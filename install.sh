@@ -492,7 +492,7 @@ say ""
 say "circle-hub 已安装。"
 say "  控制台：https://${HOST_FOR_URL}:${HTTPS_PORT}/console/"
 say "  本机 HTTP：http://127.0.0.1:${HTTP_PORT}/console/"
-say "  证书颁发机构：${DATA}/tls/ca.crt（浏览器和 Circle 信任它之前，先用 circle-hub tls status 核对指纹）"
+say "  内置 HTTPS 证书：首次在浏览器打开和首次在 Circle 连接各确认一次即可（无需手动导入证书、无需重启）；可用 circle-hub tls status 或登录页核对 SHA-256 指纹"
 if [ "${HUB_INSTALL_ADMIN_CREATED}" = 1 ]; then
   say "  管理员用户名：${HUB_INSTALL_ADMIN_NAME}；使用设置的密码或上面仅显示一次的初始密码登录。"
 fi

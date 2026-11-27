@@ -146,6 +146,8 @@ test('a macOS dry run plans init with HTTPS, key, tls and a bundle deploy with t
   assert.match(out, /tls init/);
   assert.match(out, /deploy --bundle \/srv\/synthetic-hub\/runtime\/bundles\/circle-hub-0\.3\.0-darwin-arm64-<commit> --node \/srv\/synthetic-hub\/runtime\/bundles\/circle-hub-0\.3\.0-darwin-arm64-<commit>\/node\/bin\/node/);
   assert.match(out, /https:\/\/127\.0\.0\.1:7443\/console\//);
+  assert.match(out, /首次在浏览器打开和首次在 Circle 连接各确认一次即可.*无需手动导入证书、无需重启.*circle-hub tls status/);
+  assert.doesNotMatch(out, /证书颁发机构：/);
   assert.doesNotMatch(out, /部署定义样例：/);
   assert.doesNotMatch(out, /下一步：circle-hub apply/);
   assert.doesNotMatch(out, /useradd|apparmor_parser/, 'no Linux step on macOS');

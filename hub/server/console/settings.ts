@@ -41,14 +41,17 @@ export async function authorityFingerprint(dataDir: string): Promise<string | nu
   }
 }
 
-/** Steps to trust this Hub's certificate authority in a browser, per operating system of the reader's computer. */
-export function trustSteps(): Html {
-  return html`<details><summary>浏览器信任步骤（macOS / Linux / Windows）</summary>
-<p>${tooltip('颁发机构证书','把 Hub 数据文件夹中的 tls/ca.crt 复制到装有客户端的电脑，按系统导入，并在客户端的信任证书设置中填写路径。')}</p>
+/** Explains one-time certificate confirmation for browsers and Circle without manual CA installation or restart. */
+export function trustSteps(fingerprint?: string | null): Html {
+  const digest = typeof fingerprint === 'string' && fingerprint.length > 0
+    ? html`<p>服务器证书 SHA-256 指纹：${technicalCode(fingerprint)}</p>`
+    : '';
+  return html`<details open><summary>HTTPS 证书确认说明（无需手动导入，无需重启）</summary>
+${digest}
+<p>${tooltip('内置自签证书','这个 Hub 使用本机签发的自签 HTTPS 证书；首次在浏览器打开和首次在 Circle 连接各核对并确认一次即可，无需导出或安装 ca.crt，也无需重启浏览器、Circle 或电脑。')}</p>
 <ol class="ch-meta">
-<li><b>macOS</b>：双击证书加入“钥匙串访问”的“系统”钥匙串，打开证书，在“信任”中将“使用此证书时”设为“始终信任”。</li>
-<li><b>Linux</b>：复制到 ${code('/usr/local/share/ca-certificates/circle-hub.crt')}，执行 ${code('sudo update-ca-certificates')}；Firefox 在“设置 → 隐私与安全 → 证书”中导入。</li>
-<li><b>Windows</b>：双击证书，选择“安装证书”，存储位置选“本地计算机”，放入“受信任的根证书颁发机构”。</li>
+<li><b>浏览器首次打开</b>：若提示连接存在证书风险，核对上方的服务器证书 SHA-256 指纹（也可在运行 Hub 的服务器上执行 ${code('circle-hub tls status')} 核对），确认继续访问即可。</li>
+<li><b>Circle 首次连接</b>：直接按下方地址添加或连接，首次连接弹出证书指纹确认时核对后确认信任一次，之后直接连通。</li>
 </ol>
 </details>`;
 }

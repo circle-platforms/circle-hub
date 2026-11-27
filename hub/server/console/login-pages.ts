@@ -3,10 +3,10 @@ import { DEFAULT_ADMIN_NAME, LimitError, validPassword, type Principal } from '.
 import { cookiesOf } from '../http.ts';
 import { errorLine, postForm } from './components.ts';
 import { tooltip, technical } from './presentation.ts';
-import { code, html, link, page, pre } from './html.ts';
+import { code, html, link, page, pre, type Html } from './html.ts';
 import { completeSetup } from './manage.ts';
 import { NEUTRAL } from './context.ts';
-import { circleEntry, trustSteps } from './settings.ts';
+import { certificateFacts, circleEntry, trustSteps } from './settings.ts';
 import {
   LOGIN_COOKIE, SECURE_LOGIN_COOKIE, SESSION_COOKIE, SECURE_SESSION_COOKIE,
   cookie, safeNext, type ConsoleSession,
@@ -17,6 +17,13 @@ import {
   ENDED_COOKIE, SECURE_ENDED_COOKIE, HOME,
   sendHtml, redirect, anonymous, hasAdmin, forbidden, sameOrigin, formOf, fields, mcpOrigin,
 } from './console-http.ts';
+
+function tlsNotice(options: ConsoleOptions, secure: boolean): Html | '' {
+  if (!secure) return '';
+  const now = (options.deps.now?.() ?? new Date()).getTime();
+  const cert = certificateFacts(options.hub?.certificate ?? null, now);
+  return trustSteps(cert?.fingerprint ?? null);
+}
 
 export async function loginPage(options: ConsoleOptions, response: ServerResponse, status: number, message: string | null, secure: boolean, ended = false, next: string | null = null): Promise<void> {
   const nonce = options.sessions.issueNonce(secure);
@@ -34,7 +41,8 @@ ${postForm({
 <div class="ch-field"><label class="ch-field-label" for="hub-password" title="所有账户都用用户名和密码登录；访问令牌只用于连接客户端。忘记密码时由管理员在团队页重置，管理员本人可在运行 Hub 的服务器上执行 circle-hub user password-reset">密码</label><div class="ch-input"><input id="hub-password" type="password" name="password" autocomplete="current-password" maxlength="256" required></div></div>
 ${next === null ? '' : html`<input type="hidden" name="next" value="${safeNext(next)}">`}`,
   submit: '登录',
-})}`,
+})}
+${tlsNotice(options, secure)}`,
   );
   const cookies = [cookie(secure ? SECURE_LOGIN_COOKIE : LOGIN_COOKIE, nonce, '/console/login', 15 * 60, secure)];
   if (ended) cookies.push(cookie(secure ? SECURE_ENDED_COOKIE : ENDED_COOKIE, '', '/console/login', 0, secure));
@@ -173,7 +181,7 @@ ${postForm({
 <div class="ch-field"><label class="ch-field-label" for="admin-password" title="可留空；留空则生成初始密码，仅显示一次，首次登录必须修改">管理员密码（可选）</label><div class="ch-input"><input id="admin-password" type="password" name="password" autocomplete="new-password" maxlength="256"></div></div>`,
   submit: '创建管理员',
 })}
-${secure ? trustSteps() : ''}`,
+${tlsNotice(options, secure)}`,
   );
   sendHtml(response, status, body, { 'set-cookie': cookie(secure ? SECURE_SETUP_COOKIE : SETUP_COOKIE, nonce, '/console/setup', 15 * 60, secure) });
 }
@@ -220,7 +228,7 @@ ${pre(outcome.token)}
 <pre class="ch-quote"><code>${circleEntry(mcpOrigin(request, secure), false)}</code></pre>
 <h2 class="ch-section-label">${tooltip('兼容连接方式', '客户端不支持 MCP 标准连接确认时，把令牌保存为客户端的密钥 CIRCLE_HUB_TOKEN，再采用下方配置。')}</h2>
 <pre class="ch-quote"><code>${circleEntry(mcpOrigin(request, secure))}</code></pre>
-${secure ? html`${trustSteps()}` : ''}
+${tlsNotice(options, secure)}
 <h2>接下来</h2>
 <ol class="ch-meta"><li>${link('/console/operations/member', '添加成员')}</li><li>${link('/console/operations/system', '接入业务系统')}</li><li>${link('/console/operations/pack', '发布工作流')}</li><li>${link('/console/operations/knowledge', '导入知识')}</li></ol>
 <p>${link('/console/login', '前往登录')}</p>`,
