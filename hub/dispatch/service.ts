@@ -736,7 +736,13 @@ export class DispatchService {
         else await this.unknown(binding, '提交未取得完整可信回执；缺远端作业身份或结果，必须管理员对账');
       }
       else {
-        await this.journal.append(binding, 'complete', 'validate', 'completed', { done: true, outcome: 'not_dispatched', ...(error instanceof CapabilityPolicyError || error instanceof InvocationDefinitionError || error instanceof InputVerificationError || error instanceof PrecheckFactError ? {public_reason:error.message} : notSentReason(error)!==undefined ? {public_reason:notSentReason(error)} : {}),...(error instanceof PrecheckFactError?{missing_fact:error.missing_fact,member_missing_facts:error.member_missing_facts}:notSentReason(error)!==undefined?{member_missing_facts:[{fact:notSentReason(error)!,next_action:'联系管理员恢复目标连接或租约前提后，原样重交原提交；未取得新的核对结果前不要另开运行'}]}:{}), submit_invoked:false, reason: session.redact(error instanceof Error ? error.message.toWellFormed().slice(0, 1000) : '前提核对出错'), next_action:error instanceof PrecheckFactError?error.next_action:'核对只读条件、租约和执行器定义后重新核验；没有提交' });
+        const reason = notSentReason(error);
+        const withTarget = reason && d.target && !(error instanceof ResponseStorageError);
+        const targetFact = withTarget ? `${reason}（测试环境 ${d.target} 的跳板机或执行端）` : reason;
+        const targetNext = withTarget
+          ? `联系管理员恢复测试环境 ${d.target} 的跳板机或执行端连接、认证或租约前提后，原样重交原提交；未取得新的核对结果前不要另开运行`
+          : '联系管理员恢复目标连接或租约前提后，原样重交原提交；未取得新的核对结果前不要另开运行';
+        await this.journal.append(binding, 'complete', 'validate', 'completed', { done: true, outcome: 'not_dispatched', ...(error instanceof CapabilityPolicyError || error instanceof InvocationDefinitionError || error instanceof InputVerificationError || error instanceof PrecheckFactError ? {public_reason:error.message} : reason!==undefined ? {public_reason:reason} : {}),...(error instanceof PrecheckFactError?{missing_fact:error.missing_fact,member_missing_facts:error.member_missing_facts}:targetFact!==undefined?{member_missing_facts:[{fact:targetFact,next_action:targetNext}]}:{}), submit_invoked:false, reason: session.redact(error instanceof Error ? error.message.toWellFormed().slice(0, 1000) : '前提核对出错'), next_action:error instanceof PrecheckFactError?error.next_action:'核对只读条件、租约和执行器定义后重新核验；没有提交' });
         if (remote) await this.release(binding, session, remote);
       }
       return await this.status(by, binding.job);

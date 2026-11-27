@@ -329,16 +329,18 @@ for (const [mode, reason] of [['busy', /目标拒绝了提交之前的调用（�
   });
 }
 
-test('not sent (the target cannot be reached): the reason names no address, and the same submission dispatches again', async (t) => {
+test('not sent (the target cannot be reached): the reason names no address, names the target bed for the member, and the same submission dispatches again', async (t) => {
   const c = await setup(); t.after(() => c.close());
   await c.endpoint.close();
   const first = await acceptedDispatch(c.kit, c.service, c.run, true);
   const [job] = await ended(c, 1);
   assert.deepEqual({ ended: job.ended, outcome: job.status.outcome, not_sent: job.status.not_sent }, { ended: 'done', outcome: 'not_dispatched', not_sent: true }, JSON.stringify(job.status));
   assert.equal(job.status.reason, '目标没有给出完整应答：连不上、超时或应答超限');
+  assert.ok(JSON.stringify(job.status.member_missing_facts).includes(c.executor.definition.target));
   const again = await acceptedDispatch(c.kit, c.service, c.run, true);
   assert.equal(again.length, 2, JSON.stringify(again));
   assert.match(again[0].text, /未发出；目标没有给出完整应答：连不上、超时或应答超限/);
+  assert.ok(again[0].text.includes(c.executor.definition.target));
   assert.ok(again[1].job && again[1].job !== job.job);
   for (const note of [...first, ...again]) assert.doesNotMatch(note.text, /127\.0\.0\.1|localhost|ECONN|circle-hub/);
   await ended(c, 2);
