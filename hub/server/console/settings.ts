@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { BOT_MODEL_PROTOCOL, BOT_SECRET_SLOT, labelOf, uiLabelOf } from '../../../contracts/generated/vocabulary.ts';
 import { BotSecretChangeAudit } from '../../../contracts/src/resources.ts';
 import { MANIFEST_FILE, layoutAt, listBackups } from '../../platform/api.ts';
-import { maskPlaceholder } from '../../records/api.ts';
+import { maskPlaceholder, sha256Hex } from '../../records/api.ts';
 import type { CommandRun } from '../command-bridge.ts';
 import { inspectBotRuntimeDir, probeBotSocket, readBotProfile, readChannel, readIdentity, type BotProfile } from '../personal-bot.ts';
 import { commands } from './commands.ts';
@@ -264,15 +264,18 @@ async function recentBotSecretChanges(ctx: PageContext): Promise<Array<{ slot: t
   } catch { return []; }
 }
 
-async function adminBotSettings(ctx: PageContext, run: ((argv: string[]) => Promise<CommandRun>) | null): Promise<PageResult> {
-  const secrets = await secretsOf(ctx, run);
+async function renderBotManagementCards(ctx: PageContext): Promise<Html> {
   const vault = typeof ctx.deps.records.vault?.get === 'function' ? ctx.deps.records.vault : null;
   const csrf = ctx.csrf ?? '';
-  const [profile, identity, channel, runtimeDir] = await Promise.all([
+  const botStore = ctx.deps.records.bot;
+  const [profile, identity, channel, runtimeDir, botSettings, enablements, users] = await Promise.all([
     vault ? readBotProfile(vault).catch(() => null) : Promise.resolve(null),
     vault ? readIdentity(vault).catch(() => null) : Promise.resolve(null),
     vault ? readChannel(vault).catch(() => null) : Promise.resolve(null),
     inspectBotRuntimeDir(ctx.deps.config.dataDir),
+    botStore ? botStore.getSettings().catch(() => null) : Promise.resolve(null),
+    botStore ? botStore.listMemberEnablements().catch(() => []) : Promise.resolve([]),
+    ctx.deps.records.principals.list().catch(() => []),
   ]);
   const [hostConnected, channelConnected] = runtimeDir.ok
     ? await Promise.all([probeBotSocket(ctx.deps.config.dataDir, 'host'), probeBotSocket(ctx.deps.config.dataDir, 'channel')])
@@ -293,6 +296,50 @@ async function adminBotSettings(ctx: PageContext, run: ((argv: string[]) => Prom
     hint: '配置对话接口地址、协议与密钥，供客户端发起对话与上传附件；密钥只写不回显。',
     tail: chip(profile ? '已配置' : '未配置', profile ? 'pass' : 'unchecked'),
   }, html`<p class="ch-meta">请从模型服务提供方获取接口协议、服务地址、模型标识和访问密钥。</p>${botModelForm(profile, csrf)}${profile ? html`<div class="ch-actions">${actionForm('bot-test', csrf, '', '测试连接', { primary: false })}${actionForm('bot-disable', csrf, '', '停用', { primary: false })}</div>` : ''}`);
+
+  const scope = botSettings?.enabled_scope ?? 'all';
+  const limit = botSettings?.concurrency_limit ?? 4;
+  const explicit = new Map(enablements.map((row) => [row.user_id, row.enabled]));
+  const activeMembers = users.filter((u) => !u.deleted_at);
+  const memberRows = activeMembers.map((u) => {
+    const memberEnabled = profile !== null && (scope === 'all' ? explicit.get(u.id) !== false : explicit.get(u.id) === true);
+    const toggledOn = scope === 'all' ? explicit.get(u.id) !== false : explicit.get(u.id) === true;
+    return [
+      evidence(u.name),
+      uiLabelOf('permission_role', u.role),
+      chip(memberEnabled ? '已启用' : '未启用', memberEnabled ? 'pass' : 'unchecked'),
+      actionForm(
+        toggledOn ? 'bot-member-disable' : 'bot-member-enable',
+        csrf,
+        html`<input type="hidden" name="user" value="${u.id}">`,
+        toggledOn ? '停用' : '启用',
+        { primary: false },
+      ),
+    ];
+  });
+  const scopeForm = actionForm(
+    'bot-scope',
+    csrf,
+    html`<div data-fields>${field('启用范围', html`<select name="scope"><option value="all"${scope === 'all' ? html` selected` : ''}>全部成员默认启用</option><option value="selected"${scope === 'selected' ? html` selected` : ''}>仅勾选启用的成员可用</option></select>`)}</div>`,
+    '更新范围',
+    { primary: false },
+  );
+  const limitForm = actionForm(
+    'bot-limit',
+    csrf,
+    html`<div data-fields>${field('并发任务上限', html`<input name="limit" type="number" min="1" max="64" required value="${String(limit)}">`, '同时在 Bot 宿主运行的最大任务数（1 至 64）。')}</div>`,
+    '保存并发上限',
+    { primary: false },
+  );
+  const memberCard = box(
+    {
+      title: '成员启用与并发',
+      hint: '控制哪些成员可以使用 Bot 能力，并设置 Bot 宿主全局并发上限。',
+      tail: chip(scope === 'all' ? '全部成员' : '按成员启用', 'plain'),
+    },
+    html`<div class="ch-stack">${scopeForm}${limitForm}${table(['成员', '角色', 'Bot 状态', '操作'], memberRows, { title: '尚无可用成员', text: '创建成员后在此控制 Bot 使用权限。' })}</div>`,
+    { flush: memberRows.length > 0 },
+  );
 
   const applicationForm = actionForm('bot-identity', csrf, html`<div data-fields>
     ${field('租户标识', html`<input name="tenant" id="bot-tenant" required value="${identity?.tenant ?? ''}">`, '填写外部身份平台中的组织或企业租户标识。')}
@@ -325,7 +372,26 @@ async function adminBotSettings(ctx: PageContext, run: ((argv: string[]) => Prom
     table(['配置项', '操作', '操作人', '时间'], changeRows, { title: '尚无配置变更记录', text: '保存、停用或启停机器人配置后，变更记录列在这里。' }),
     { flush: changeRows.length > 0 },
   );
-  const body = html`<div class="ch-stack" data-settings>${settingsTabs('凭据', false, secrets.rows?.length, true)}<div class="ch-stack" data-settings-tab="bot">${statusBox}${modelCard}${identityCard}${channelCard}${auditBox}</div></div>`;
+  return html`${statusBox}${modelCard}${memberCard}${identityCard}${channelCard}${auditBox}`;
+}
+
+export async function botPage(ctx: PageContext, _run: ((argv: string[]) => Promise<CommandRun>) | null): Promise<PageResult> {
+  return adminOnly(ctx, async () => {
+    const cards = await renderBotManagementCards(ctx);
+    return {
+      status: 200,
+      body: page(
+        ctx.chrome('Bot 管理', { active: 'bot', hint: '配置机器人模型、成员启用权限、并发上限、扫码登录应用与私聊通道' }),
+        pageLayout(html`<div class="ch-stack" data-bot-management>${cards}</div>`, { inspector: null }),
+      ),
+    };
+  });
+}
+
+async function adminBotSettings(ctx: PageContext, run: ((argv: string[]) => Promise<CommandRun>) | null): Promise<PageResult> {
+  const secrets = await secretsOf(ctx, run);
+  const cards = await renderBotManagementCards(ctx);
+  const body = html`<div class="ch-stack" data-settings>${settingsTabs('凭据', false, secrets.rows?.length, true)}<div class="ch-stack" data-settings-tab="bot">${cards}</div></div>`;
   return { status: 200, body: page(ctx.chrome('设置', { active: 'settings', hint: '配置机器人模型、扫码登录应用、私聊通道与运行状态' }), pageLayout(body, { inspector: null })) };
 }
 
@@ -394,13 +460,26 @@ ${liveModule('dialogs', ['member.connected'], dialogs.filter(dialog=>!selectedSe
 async function memberSettings(ctx: PageContext): Promise<PageResult> {
   const binding = await ctx.deps.records.vault?.has?.('personal-bot.identity')?.catch(() => false)
     ? html`<form method="post" action="/console/identity/bind"><input type="hidden" name="csrf" value="${ctx.csrf ?? ''}"><button class="ch-btn" type="submit">扫码绑定本人身份</button></form>`
-    : '';
+    : card({ title: '企业微信扫码绑定' }, html`<p class="ch-meta" data-bot-identity-notice>管理员尚未开通或启用企业微信扫码登录，须先由管理员配置后再在此扫码绑定本人身份。</p>`);
   const hub = ctx.url.searchParams.get('tab') === 'hub';
   const tokens = await ctx.deps.records.principals.tokens(ctx.principal.id);
   const clients = hub ? [] : await connectedClients(ctx.deps.records, tokens.filter(token => token.revoked_at === null).map(token => ({ token, owner: ctx.principal.name })));
-  const rows = clients.map(client => [...clientRow(client, clientLabel(client)), '由管理员断开']);
+  const rows = clients.map(client => [
+    ...clientRow(client, clientLabel(client)),
+    '可在下方断开',
+  ]);
+  const disconnectControls = clients.length > 0
+    ? card(
+        { title: '断开已连接的客户端' },
+        html`<div class="ch-stack">${clients.map(client => {
+          const label = clientLabel(client);
+          const tokenRef = sha256Hex(`disconnect:${client.token.id}`).slice(0, 24);
+          return html`<form method="post" action="/console/settings/disconnect" class="ch-inline"><input type="hidden" name="csrf" value="${ctx.csrf ?? ''}"><input type="hidden" name="token" value="${tokenRef}"><button class="ch-btn ch-btn--sm" type="submit">断开 ${label}</button></form>`;
+        })}</div>`,
+      )
+    : '';
   const content = hub ? await hubState(ctx) : html`<section class="ch-section" data-columns="2" id="mine">
-${liveModule('my-circles', ['member.connected'], card({ title: ctx.principal.name, lead: html`<span class="ch-avatar" aria-hidden="true">${[...ctx.principal.name][0] ?? ''}</span>`, tail: chip(uiLabelOf('permission_role', ctx.principal.role), 'plain') }, html`${sectionHead('我的客户端', undefined, undefined, undefined, '每台设备上的客户端独立连接；名称和版本照客户端报的写；断开由管理员执行')}${table([...CLIENT_COLUMNS,'操作'], rows, { title: '尚无已连接的客户端', text: '按“连接新的客户端”的配置连接后，客户端列在这里。' })}`))}
+${liveModule('my-circles', ['member.connected'], card({ title: ctx.principal.name, lead: html`<span class="ch-avatar" aria-hidden="true">${[...ctx.principal.name][0] ?? ''}</span>`, tail: chip(uiLabelOf('permission_role', ctx.principal.role), 'plain') }, html`${sectionHead('我的客户端', undefined, undefined, undefined, '每台设备上的客户端独立连接；名称和版本照客户端报的写；不再使用的设备可在下方断开')}${table([...CLIENT_COLUMNS,'操作'], rows, { title: '尚无已连接的客户端', text: '按“连接新的客户端”的配置连接后，客户端列在这里。' })}${disconnectControls}`))}
 ${card({ title: '连接新的客户端', meta: 'MCP 标准连接确认',hint:'下面是 mcpServers 格式的条目；其他客户端按各自的格式填写同一 MCP 地址。浏览器确认身份后允许连接；其他设备可使用管理员签发的邀请码。' }, html`<pre class="ch-quote"><code>${circleEntry(originOf(ctx), false)}</code></pre>`)}
 </section>`;
   const body = html`<div class="ch-stack" data-settings>${settingsTabs('我的客户端', hub, tokens.filter(token => token.revoked_at === null).length)}<div class="ch-stack" data-settings-tab="${hub ? 'hub' : 'mine'}">${binding}${content}</div></div>`;

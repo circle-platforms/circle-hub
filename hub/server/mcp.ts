@@ -47,6 +47,13 @@ export interface McpOptions {
   keepalive?: { headersAfterMs: number; keepaliveMs: number };
   /** Counts open MCP sessions (hub/health); the Hub itself stays stateless. */
   sessions?: SessionTracker;
+  /** Verifies short-lived signed member delegation tokens issued for remote-bot MCP calls (17-2). */
+  verifyBotDelegation?: (authorization: string | null | undefined) => Promise<{
+    principal: Principal;
+    token_id: null;
+    client_id: string;
+    scope: readonly import('../../contracts/generated/vocabulary.ts').TokenScope[];
+  } | null>;
 }
 
 const readCancellations = new WeakMap<ServerDeps, Map<string, Set<AbortController>>>();
@@ -221,7 +228,11 @@ export async function handleMcp(request: IncomingMessage, response: ServerRespon
   const { deps } = options;
   const authorization = request.headers.authorization;
   const credential = typeof authorization === 'string' ? authorization : null;
-  const access = await step('authenticate', () => authenticateAccessOnly(deps.records.principals, credential), { type: 'guardrail' });
+  let access = await step('authenticate', () => authenticateAccessOnly(deps.records.principals, credential), { type: 'guardrail' });
+  if (!access.ok && access.reason === 'unauthenticated' && options.verifyBotDelegation) {
+    const delegated = await options.verifyBotDelegation(credential);
+    if (delegated) access = { ok: true, ...delegated };
+  }
   if (!access.ok) {
     request.resume();
     if (access.reason === 'console_session') {

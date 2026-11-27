@@ -4,6 +4,7 @@ import { request as unixRequest, type IncomingMessage, type ServerResponse } fro
 import { connect as connectUnixSocket } from 'node:net';
 import { join } from 'node:path';
 import { z } from 'zod';
+import { BotDecisionActionSchema, ChatOperationV2 } from '../../contracts/src/bot.ts';
 import type { ProtocolCode } from '../../contracts/generated/protocol-codes.ts';
 import { ActionKindSchema, BotMessageRoleSchema, BotModelProtocolSchema, EffectOutcomeSchema, ProvenanceTypeSchema } from '../../contracts/generated/vocabulary.ts';
 import { MemberBotInbound, MemberNotificationIntent, MemberNotificationReceipt } from '../../contracts/src/resources.ts';
@@ -17,8 +18,11 @@ import {
   sendBotJson,
 } from './access-auth.ts';
 import type { ServerDeps } from './api.ts';
+import { redactDelegationTokens, type BotDelegationManager } from './bot-delegation.ts';
 import {
   commitChannelStagedFiles,
+  deliverFileToWorkspace,
+  ensureBotMemberWorkspace,
   ensureBotRuntimeDir,
   fileDescriptor,
   inspectBotRuntimeDir,
@@ -107,24 +111,18 @@ export async function readIdentity(vault: Vault): Promise<z.infer<typeof identit
 
 export type BotProfile = z.infer<typeof profileSchema>;
 
-export const chatOperation = z.discriminatedUnion('action', [
-  z.strictObject({ action: z.literal('discover') }),
-  z.strictObject({
-    action: z.literal('history'),
-    conversation: z.uuid(),
-    after: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
-  }),
-  z.strictObject({
-    action: z.literal('send'),
-    conversation: z.uuid(),
-    request: z.uuid(),
-    replyTo: z.uuid().optional(),
-    text: z.string().max(16000),
-    files: z.array(fileDescriptor).max(8).optional(),
-  }),
-  z.strictObject({ action: z.literal('new'), request: z.uuid() }),
-  z.strictObject({ action: z.literal('stop'), conversation: z.uuid(), request: z.uuid() }),
-]);
+export const chatOperation = ChatOperationV2;
+
+export async function isBotEnabledForPrincipal(
+  deps: Pick<ServerDeps, 'records'>,
+  principalId?: string,
+): Promise<boolean> {
+  if (!(await isBotEnabled(deps.records?.vault))) return false;
+  if (principalId && deps.records?.bot) {
+    return deps.records.bot.isMemberEnabled(principalId);
+  }
+  return true;
+}
 
 export async function readBotProfile(vault: Vault): Promise<BotProfile | null> {
   const sealed = await vault.get(profileName);
@@ -137,6 +135,7 @@ export async function readBotProfile(vault: Vault): Promise<BotProfile | null> {
 export async function isBotEnabled(vault: Vault | null | undefined): Promise<boolean> {
   if (!vault) return false;
   try {
+    if (!(await vault.has(profileName))) return false;
     return (await readBotProfile(vault)) !== null;
   } catch {
     return false;
@@ -317,7 +316,7 @@ export async function maskVaultSecrets(
   extraSecrets: readonly string[] = [],
 ): Promise<string> {
   const secrets = await vaultSecrets(vault, extraSecrets);
-  return maskSecrets(text, secrets);
+  return redactDelegationTokens(maskSecrets(text, secrets));
 }
 
 function mapHostError(
@@ -359,9 +358,26 @@ function mapHostError(
       rawCode,
     };
   }
+  if (rawCode === 'model_quota_exhausted') {
+    return {
+      status: 503,
+      code: 'BOT_MODEL_QUOTA_EXHAUSTED',
+      fact: '机器人上游模型配额已耗尽，待配额恢复后继续',
+      nextAction: '请联系管理员检查模型配额并在恢复后继续排队消息',
+      rawCode,
+    };
+  }
+  if (rawCode === 'model_auth_failed') {
+    return {
+      status: 502,
+      code: 'BOT_MODEL_AUTH_FAILED',
+      fact: '机器人上游模型凭证验证失败，对话已暂停',
+      nextAction: '请联系管理员在控制台 Bot 管理页更新密钥后重试',
+      rawCode,
+    };
+  }
   const upstreamStatus = status === 502 || status === 503 ? status : 502;
   const upstreamMessages: Record<string, { fact: string; nextAction?: string }> = {
-    model_auth_failed: { fact: '机器人上游模型凭证验证失败', nextAction: '请联系管理员检查配置后重试' },
     model_not_found: { fact: '机器人配置的模型不可用', nextAction: '请联系管理员检查配置后重试' },
     model_output_blocked: { fact: '机器人回复未能通过内容限制', nextAction: '请调整内容后重试' },
     model_empty_reply: { fact: '机器人未生成有效回复', nextAction: '请稍后重试' },
@@ -537,9 +553,15 @@ async function readJsonBody(
 }
 
 const botDisabledBody = () =>
-  botError('BOT_DISABLED', '机器人模型尚未启用', '请管理员在控制台配置并启用机器人模型后重试');
+  botError('BOT_DISABLED', '机器人尚未启用', '请管理员在控制台「Bot 管理」页配置模型并启用当前成员后重试');
 
-export async function handleBot(req: IncomingMessage, res: ServerResponse, deps: ServerDeps, budget: BodyBudget): Promise<void> {
+export async function handleBot(
+  req: IncomingMessage,
+  res: ServerResponse,
+  deps: ServerDeps,
+  budget: BodyBudget,
+  delegation?: BotDelegationManager,
+): Promise<void> {
   if (req.method !== 'POST') {
     req.resume();
     return sendBotJson(
@@ -550,10 +572,14 @@ export async function handleBot(req: IncomingMessage, res: ServerResponse, deps:
     );
   }
   const principal = await requireDirectAccessBearer(req, res, deps.records.principals, {
-    enabled: () => isBotEnabled(deps.records.vault),
+    enabled: (p) => isBotEnabledForPrincipal(deps, p?.id),
     disabledBody: botDisabledBody,
   });
   if (!principal) return;
+  if (deps.records.bot && !(await deps.records.bot.isMemberEnabled(principal.id))) {
+    req.resume();
+    return sendBotJson(res, 503, botDisabledBody());
+  }
   if (mediaTypeOf(req) !== 'application/json') {
     req.resume();
     return sendBotJson(
@@ -579,9 +605,6 @@ export async function handleBot(req: IncomingMessage, res: ServerResponse, deps:
       return sendBotJson(res, 401, botError('BOT_UNAUTHENTICATED'), { 'www-authenticate': 'Bearer' });
     }
     if (!canAccessBot(renewed)) {
-      if (!(await isBotEnabled(deps.records.vault))) {
-        return sendBotJson(res, 503, botDisabledBody());
-      }
       sendBotInsufficientScope(res);
       return;
     }
@@ -590,7 +613,16 @@ export async function handleBot(req: IncomingMessage, res: ServerResponse, deps:
       return sendBotJson(res, 400, botError('BOT_VERSION_INVALID'));
     }
     const nowMs = (deps.now?.() ?? new Date()).getTime();
-    const { config, configVersion } = await readBotConfigState(deps.records.vault);
+    let config: BotProfile | null = null;
+    let configVersion = 0;
+    try {
+      ({ config, configVersion } = await readBotConfigState(deps.records.vault));
+    } catch {
+      return sendBotJson(res, 503, botDisabledBody());
+    }
+    if (!config && op.data.action !== 'discover') {
+      return sendBotJson(res, 503, botDisabledBody());
+    }
     if (
       op.data.action === 'send' &&
       ((!op.data.text.trim() && !op.data.files?.length) ||
@@ -602,17 +634,48 @@ export async function handleBot(req: IncomingMessage, res: ServerResponse, deps:
         botError('BOT_INVALID_REQUEST', '消息或附件不可用', '请提供非空消息文本或重新上传有效附件后重试'),
       );
     }
-    if (op.data.action === 'send' && !config) {
-      return sendBotJson(res, 503, botDisabledBody());
+    if (op.data.action === 'send' && op.data.files?.length) {
+      for (const file of op.data.files) {
+        await deliverFileToWorkspace(deps.config.dataDir, principal.id, file).catch(() => null);
+      }
+    }
+    const botStore = deps.records.bot;
+    if (op.data.action === 'decide' && botStore) {
+      const recorded = await botStore.recordDecision(principal.id, {
+        conversation_id: op.data.conversation,
+        interaction_id: op.data.interactionId,
+        decision: op.data.decision,
+        answers: op.data.answers ?? null,
+      });
+      if (recorded.status === 'conflict') {
+        return sendBotJson(
+          res,
+          409,
+          botError('BOT_CONFLICT', '该交互请求已有不同的决定记录', '不能对同一个等待决定提交不同的结果'),
+        );
+      }
+    }
+    if (op.data.action === 'set_mode' && botStore) {
+      await botStore.upsertConversationState(principal.id, {
+        conversation_id: op.data.conversation,
+        mode: op.data.mode,
+      });
     }
     const identity =
-      op.data.action === 'send' && (await deps.records.vault.has(identityProfileName))
+      (op.data.action === 'send' || op.data.action === 'decide') && (await deps.records.vault.has(identityProfileName))
         ? await readIdentity(deps.records.vault)
         : null;
     const issuer = identity ? identityIssuer(identity.tenant) : null;
     const route = issuer
       ? { source: 'client', issuer, subject: await deps.records.principals.externalSubject(principal.id, issuer) }
       : undefined;
+    const [workspace, botSettings, memberSecrets] = await Promise.all([
+      ensureBotMemberWorkspace(deps.config.dataDir, principal.id).catch(() => null),
+      botStore ? botStore.getSettings().catch(() => null) : Promise.resolve(null),
+      botStore ? botStore.listSecrets(principal.id).catch(() => []) : Promise.resolve([]),
+    ]);
+    const concurrencyLimit = botSettings?.concurrency_limit ?? 4;
+    const delegatedToken = delegation ? delegation.mint(principal.id) : undefined;
     const result = await callBot(deps.config.dataDir, {
       owner: principal.id,
       op: op.data,
@@ -620,7 +683,30 @@ export async function handleBot(req: IncomingMessage, res: ServerResponse, deps:
       config,
       configVersion,
       route,
+      ...(workspace ? { workspace } : {}),
+      limits: { concurrencyLimit },
+      ...(delegatedToken ? { mcpDelegation: { token: delegatedToken } } : {}),
+      ...(memberSecrets.length > 0 ? { memberSecrets } : {}),
     });
+    if (
+      result.socketAbsent &&
+      botStore &&
+      (op.data.action === 'set_mode' || op.data.action === 'list_conversations' || op.data.action === 'queue_status')
+    ) {
+      if (op.data.action === 'set_mode') {
+        const state = await botStore.getConversationState(principal.id, op.data.conversation);
+        return sendBotJson(res, 200, { conversation: op.data.conversation, mode: state?.mode ?? op.data.mode, state });
+      }
+      if (op.data.action === 'list_conversations') {
+        return sendBotJson(res, 200, { conversations: await botStore.listConversationStates(principal.id) });
+      }
+      const state = op.data.conversation ? await botStore.getConversationState(principal.id, op.data.conversation) : null;
+      return sendBotJson(res, 200, {
+        conversation: op.data.conversation ?? null,
+        state,
+        concurrency_limit: concurrencyLimit,
+      });
+    }
     if (result.status >= 400) {
       const mapped = mapHostError(result.status, result.body);
       await recordHostFailure(
@@ -634,13 +720,54 @@ export async function handleBot(req: IncomingMessage, res: ServerResponse, deps:
       );
       return sendBotJson(res, mapped.status, botError(mapped.code, mapped.fact, mapped.nextAction));
     }
+    if (result.status === 200 && botStore && result.body && typeof result.body === 'object') {
+      const bodyObj = result.body as Record<string, unknown>;
+      const convId =
+        typeof bodyObj.conversation === 'string'
+          ? bodyObj.conversation
+          : 'conversation' in op.data && typeof op.data.conversation === 'string'
+            ? op.data.conversation
+            : null;
+      if (convId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(convId)) {
+        const modeVal = bodyObj.mode === 'auto' || bodyObj.mode === 'manual' ? bodyObj.mode : undefined;
+        const statusVal =
+          typeof bodyObj.status === 'string' &&
+          ['idle', 'queued', 'running', 'awaiting_decision', 'interrupted', 'done'].includes(bodyObj.status)
+            ? (bodyObj.status as 'idle' | 'queued' | 'running' | 'awaiting_decision' | 'interrupted' | 'done')
+            : undefined;
+        const queuePos =
+          bodyObj.queue_position === null || typeof bodyObj.queue_position === 'number'
+            ? (bodyObj.queue_position as number | null)
+            : undefined;
+        const pending = 'pending_interaction' in bodyObj ? bodyObj.pending_interaction ?? null : undefined;
+        if (modeVal !== undefined || statusVal !== undefined || queuePos !== undefined || pending !== undefined) {
+          await botStore
+            .upsertConversationState(principal.id, {
+              conversation_id: convId,
+              ...(modeVal !== undefined ? { mode: modeVal } : {}),
+              ...(statusVal !== undefined ? { status: statusVal } : {}),
+              ...(queuePos !== undefined ? { queue_position: queuePos } : {}),
+              ...(pending !== undefined ? { pending_interaction: pending } : {}),
+            })
+            .catch(() => undefined);
+        }
+      }
+    }
     if (op.data.action === 'discover' && result.status === 200 && (await deps.records.vault.has(profileName))) {
       const profile = await readBotProfile(deps.records.vault);
-      if (profile) result.body = { ...(result.body as object), name: profile.name };
+      if (profile) {
+        result.body = {
+          ...(result.body as object),
+          name: profile.name,
+          capabilities: ['sessions', 'member_secrets', 'mode_switch', 'decide', 'queue_status'],
+          concurrency_limit: concurrencyLimit,
+        };
+      }
     }
     const serializedReply = JSON.stringify(result.body);
     if (
       (config?.key && serializedReply.includes(config.key)) ||
+      (delegatedToken && serializedReply.includes(delegatedToken)) ||
       (await maskVaultSecrets(deps.records.vault, serializedReply)) !== serializedReply
     ) {
       await recordHostFailure(
@@ -673,6 +800,23 @@ const channelInput = z.discriminatedUnion('action', [
     platformId: word,
     text: z.string().max(16000),
     files: z.array(fileDescriptor).max(8).optional(),
+    interaction: z
+      .strictObject({
+        conversation: z.uuid().optional(),
+        interactionId: z.string().min(1).max(128),
+        decision: BotDecisionActionSchema,
+        answers: z.record(z.string().min(1), z.union([z.string(), z.array(z.string())])).optional(),
+      })
+      .optional(),
+  }),
+  z.strictObject({
+    action: z.literal('decide'),
+    subject: word,
+    platformId: word,
+    conversation: z.uuid(),
+    interactionId: z.string().min(1).max(128),
+    decision: BotDecisionActionSchema,
+    answers: z.record(z.string().min(1), z.union([z.string(), z.array(z.string())])).optional(),
   }),
   z.strictObject({ action: z.literal('next') }),
   z.strictObject({
@@ -746,7 +890,7 @@ async function handleChannelFile(
     return sendBotJson(
       res,
       403,
-      botError('BOT_CLIENT_FORBIDDEN', '外部身份未绑定有效成员', '请成员在控制台绑定外部身份并确认账号启用后重试'),
+      botError('CHANNEL_IDENTITY_UNBOUND', '外部身份未绑定有效成员', '请成员在控制台设置页扫码绑定外部身份并确认账号启用后重试'),
     );
   }
   const stillActive = async () => {
@@ -1054,6 +1198,7 @@ async function handleChannelInbound(
   issuer: string,
   channelId: string,
   bot: string,
+  delegation?: BotDelegationManager,
 ): Promise<void> {
   if (!op.text.trim() && !op.files?.length) {
     return sendBotJson(
@@ -1063,11 +1208,11 @@ async function handleChannelInbound(
     );
   }
   const { config, configVersion } = await readBotConfigState(deps.records.vault);
-  if (!config) {
+  if (!config || (deps.records.bot && !(await deps.records.bot.isMemberEnabled(member.id)))) {
     return sendBotJson(
       res,
       503,
-      botError('BOT_DISABLED', '机器人模型尚未启用', '请管理员在控制台配置并启用机器人模型后重试'),
+      botDisabledBody(),
     );
   }
 
@@ -1171,12 +1316,47 @@ async function handleChannelInbound(
     }
   }
 
+  for (const file of files) {
+    await deliverFileToWorkspace(deps.config.dataDir, member.id, file).catch(() => null);
+  }
+  const botStore = deps.records.bot;
+  if (op.interaction && op.interaction.conversation && botStore) {
+    const dec = await botStore.recordDecision(member.id, {
+      conversation_id: op.interaction.conversation,
+      interaction_id: op.interaction.interactionId,
+      decision: op.interaction.decision,
+      answers: op.interaction.answers ?? null,
+    });
+    if (dec.status === 'conflict') {
+      return sendBotJson(
+        res,
+        409,
+        botError('BOT_CONFLICT', '该交互请求已有不同的决定记录', '不能对同一个等待决定提交不同的结果'),
+      );
+    }
+  }
+  const [workspace, botSettings, memberSecrets] = await Promise.all([
+    ensureBotMemberWorkspace(deps.config.dataDir, member.id).catch(() => null),
+    botStore ? botStore.getSettings().catch(() => null) : Promise.resolve(null),
+    botStore ? botStore.listSecrets(member.id).catch(() => []) : Promise.resolve([]),
+  ]);
+  const delegatedToken = delegation ? delegation.mint(member.id) : undefined;
   const result = await callBot(deps.config.dataDir, {
     owner: member.id,
-    op: { action: 'inbound', request, text: op.text, files: op.files },
+    op: {
+      action: 'inbound',
+      request,
+      text: op.text,
+      files: op.files,
+      ...(op.interaction ? { interaction: op.interaction } : {}),
+    },
     config,
     configVersion,
     route: { source: 'channel', issuer, subject: op.subject },
+    ...(workspace ? { workspace } : {}),
+    limits: { concurrencyLimit: botSettings?.concurrency_limit ?? 4 },
+    ...(delegatedToken ? { mcpDelegation: { token: delegatedToken } } : {}),
+    ...(memberSecrets.length > 0 ? { memberSecrets } : {}),
   });
   if (result.status >= 400) {
     const mapped = mapHostError(result.status, result.body);
@@ -1200,6 +1380,7 @@ export async function handleBotChannel(
   deps: ServerDeps,
   budget: BodyBudget,
   sha?: string,
+  delegation?: BotDelegationManager,
 ): Promise<void> {
   if (sha === undefined && (req.method !== 'POST' || req.headers.origin || mediaTypeOf(req) !== 'application/json')) {
     req.resume();
@@ -1259,11 +1440,54 @@ export async function handleBotChannel(
       return sendBotJson(
         res,
         403,
-        botError('BOT_CLIENT_FORBIDDEN', '外部身份未绑定有效成员', '请成员在控制台绑定外部身份并确认账号启用后重试'),
+        botError('CHANNEL_IDENTITY_UNBOUND', '外部身份未绑定有效成员', '请成员在控制台设置页扫码绑定外部身份并确认账号启用后重试'),
       );
     }
     if (op.action === 'authorize') return sendBotJson(res, 200, { bound: true });
-    return handleChannelInbound(res, deps, member, op, issuer, channelId, channel.bot);
+    if (op.action === 'decide') {
+      const { config, configVersion } = await readBotConfigState(deps.records.vault);
+      if (!config || (deps.records.bot && !(await deps.records.bot.isMemberEnabled(member.id)))) {
+        return sendBotJson(res, 503, botDisabledBody());
+      }
+      if (deps.records.bot) {
+        const dec = await deps.records.bot.recordDecision(member.id, {
+          conversation_id: op.conversation,
+          interaction_id: op.interactionId,
+          decision: op.decision,
+          answers: op.answers ?? null,
+        });
+        if (dec.status === 'conflict') {
+          return sendBotJson(
+            res,
+            409,
+            botError('BOT_CONFLICT', '该交互请求已有不同的决定记录', '不能对同一个等待决定提交不同的结果'),
+          );
+        }
+      }
+      const workspace = await ensureBotMemberWorkspace(deps.config.dataDir, member.id).catch(() => null);
+      const delegatedToken = delegation ? delegation.mint(member.id) : undefined;
+      const result = await callBot(deps.config.dataDir, {
+        owner: member.id,
+        op: {
+          action: 'decide',
+          conversation: op.conversation,
+          interactionId: op.interactionId,
+          decision: op.decision,
+          ...(op.answers ? { answers: op.answers } : {}),
+        },
+        config,
+        configVersion,
+        route: { source: 'channel', issuer, subject: op.subject },
+        ...(workspace ? { workspace } : {}),
+        ...(delegatedToken ? { mcpDelegation: { token: delegatedToken } } : {}),
+      });
+      if (result.status >= 400) {
+        const mapped = mapHostError(result.status, result.body);
+        return sendBotJson(res, mapped.status, botError(mapped.code, mapped.fact, mapped.nextAction));
+      }
+      return sendBotJson(res, result.status, result.body);
+    }
+    return handleChannelInbound(res, deps, member, op, issuer, channelId, channel.bot, delegation);
   } finally {
     hold.release();
   }

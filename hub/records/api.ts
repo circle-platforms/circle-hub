@@ -661,6 +661,10 @@ export interface Artifacts {
   trustedBytes(sha256: string): Promise<Uint8Array | null>;
   /** Text for a reader: null when absent or forbidden; NUL stripped; the stored bytes are untouched. `record` pins it as for source(). */
   text(principal: Principal, sha256: string, options?: { maxBytes?: number; record?: string }): Promise<ArtifactText | null>;
+  /** Marks uploaded/read source_artifact digests of a private member run inaccessible to unshared admins. */
+  markPrivateMember?(owner: string, runId: string, artifactDigests: readonly string[], at: string, tx?: Transaction): Promise<void>;
+  /** True when this source_artifact digest is registered in `private_member_artifacts`. */
+  isPrivateMemberArtifact?(digest: string): Promise<boolean>;
 }
 
 // ---------------------------------------------------------------- vault
@@ -1036,7 +1040,10 @@ export interface CallLog {
 export {type MemoryIndex,type MemoryHead} from './memory-index.ts';
 export type {PurgeRequester,PurgePending,PurgeRequestBody} from './personal-sync.ts';
 export type PersonalSyncStore=Pick<PgPersonalSync,'state'|'purgeRequests'|'confirmPurge'|'usageForSpace'|'stableItem'|'registerClient'|'openSession'|'inventory'|'missing'|'upload'|'download'|'operation'|'abort'|'collect'|'object'|'limits'|'resume'|'transact'|'fingerprint'|'head'|'stage'|'bindings'|'note'|'nativeBytes'|'credit'|'reserve'|'checkpoint'|'retained'|'assertCapacity'|'commit'|'result'|'sourceBytes'|'memoryProjection'|'modeCheck'|'changeMode'|'modeOperation'|'memberMetadata'|'sessionClient'>;
+export {PgPersonalSync} from './personal-sync.ts';
+export { PgBotStore, type BotSettingsRow, type BotMemberEnablementRow, type BotConversationState, type BotInteractionDecision, type SessionListFilter } from './bot-store.ts';
 export interface RecordsKit {
+  bot?: import('./bot-store.ts').PgBotStore;
   memberDeletions?: Pick<import('./member-deletions.ts').PgMemberDeletions,'preview'|'prepare'|'finish'|'status'|'registerCacheRoot'|'registerBotFilesRoot'|'registerHandover'|'registerLeaseHandover'>;
   personalSync?:PersonalSyncStore;
   personalPayloads?:Pick<PgPersonalPayloads,'scope'|'account'|'withStagingSlot'|'stage'|'holdPack'|'get'|'put'|'object'|'inspect'|'cleared'|'purge'|'mode'|'purgedRunOriginals'>;

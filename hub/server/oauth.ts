@@ -506,18 +506,17 @@ async function formBody(request: IncomingMessage, response: ServerResponse): Pro
 }
 
 /** RFC 9728: the resource is /mcp, its authorization server this Hub on the same origin. */
-function protectedResource(issuer: string, botEnabled: boolean): Record<string, unknown> {
+function protectedResource(issuer: string, _botEnabled: boolean): Record<string, unknown> {
   return {
     resource: `${issuer}/mcp`,
     authorization_servers: [issuer],
-    ...(botEnabled ? { scopes_supported: [...TOKEN_SCOPE] } : {}),
     bearer_methods_supported: ['header'],
     resource_name: 'circle-hub',
   };
 }
 
 /** RFC 8414: public clients only, the authorization code with PKCE S256 or the device code (RFC 8628 4), no refresh token. */
-function authorizationServer(issuer: string, botEnabled: boolean): Record<string, unknown> {
+function authorizationServer(issuer: string, _botEnabled: boolean): Record<string, unknown> {
   return {
     issuer,
     authorization_endpoint: `${issuer}/oauth/authorize`,
@@ -525,7 +524,6 @@ function authorizationServer(issuer: string, botEnabled: boolean): Record<string
     token_endpoint: `${issuer}/oauth/token`,
     registration_endpoint: `${issuer}/oauth/register`,
     revocation_endpoint: `${issuer}/oauth/revoke`,
-    ...(botEnabled ? { scopes_supported: [...TOKEN_SCOPE] } : {}),
     response_types_supported: ['code'],
     response_modes_supported: ['query'],
     grant_types_supported: ['authorization_code', DEVICE_CODE_GRANT],

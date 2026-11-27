@@ -298,7 +298,7 @@ export interface RunsService {
   getRun(user: Principal, run: string, options?: RunHistoryOptions): Promise<RunDetail | null>;
   getRunSummary?(user:Principal,run:string):Promise<RunSummary|null>;
   /** The fields run visibility and `canSeeRun` decide on, null exactly when `getRun` answers null; reads no submission, result or request. */
-  runHeader?(user:Principal,run:string):Promise<Pick<RunRecord,'runner'|'host'|'pack_space'>|null>;
+  runHeader?(user:Principal,run:string):Promise<Pick<RunRecord,'runner'|'host'|'pack_space'|'private_member_run'>|null>;
   /** Whether `getRun` would answer for this run, by the same visibility rule and without reading its submissions or results. */
   runVisible?(user:Principal,run:string):Promise<boolean>;
   getRunStatistics?(user:Principal,run:string):Promise<RunStatistics|null>;

@@ -199,6 +199,7 @@ export async function originalCommand(session: Session, args: readonly string[])
       for (const record of page.items) {
         const body = record.body;
         if (!('read' in body.origin)) continue;
+        if ((await kit.artifacts.isPrivateMemberArtifact?.(record.digest)) && !(await kit.artifacts.canRead(viewer, record))) continue;
         const object = body.origin.read.object;
         if (values.external !== undefined && !object.startsWith(values.external)) continue;
         if (values.suffix !== undefined && !object.endsWith(values.suffix)) continue;
@@ -225,6 +226,20 @@ export async function originalCommand(session: Session, args: readonly string[])
       throw new CliError('Hub 没有保存这份原件');
     }
     const kit = await session.records();
+    const records = await kit.artifacts.records(sha);
+    if (records.length > 0) {
+      let allowed = false;
+      for (const rec of records) {
+        if (
+          (await kit.artifacts.canRead(viewer, rec)) ||
+          (rec.body.read_tier === 'retain_only' && !(await kit.artifacts.isPrivateMemberArtifact?.(rec.digest)))
+        ) {
+          allowed = true;
+          break;
+        }
+      }
+      if (!allowed) throw new CliError('Hub 没有保存这份原件');
+    }
     const bytes = await kit.artifacts.trustedBytes(sha);
     if (bytes === null) throw new CliError('Hub 没有保存这份原件');
     const target = resolve(values.out);
@@ -466,6 +481,10 @@ const BOT_COMMANDS = [
   'set',
   'disable',
   'test',
+  'scope',
+  'limit',
+  'member-enable',
+  'member-disable',
   'identity-set',
   'identity-remove',
   'identity-unbind',
@@ -548,6 +567,43 @@ export async function botCommand(session: Session, args: readonly string[]): Pro
     if (issuer !== undefined && issuer.length === 0) throw new UsageError('--issuer 不能为空');
     const removed = await decided(() => principals.unbindExternalIdentity(admin, target.id, issuer));
     session.out(removed > 0 ? `已解除成员 ${target.name}（${target.id}）的 ${removed} 项外部身份绑定` : `成员 ${target.name}（${target.id}）当前没有外部身份绑定`);
+    return 0;
+  }
+  if (sub === 'scope') {
+    if (rest.length !== 1 || (rest[0] !== 'all' && rest[0] !== 'selected')) {
+      throw new UsageError('bot scope <all|selected>');
+    }
+    const admin = await session.admin();
+    const kit = await session.records();
+    if (!kit.bot) throw new CliError('Bot 管理存储未初始化');
+    await decided(() => kit.bot!.setScope(admin, rest[0] as 'all' | 'selected'));
+    session.out(rest[0] === 'all' ? '已将 Bot 使用范围设为：全部成员可用' : '已将 Bot 使用范围设为：仅已启用成员可用');
+    return 0;
+  }
+  if (sub === 'limit') {
+    const n = rest.length === 1 ? Number(rest[0]) : NaN;
+    if (!Number.isInteger(n) || n < 1 || n > 64) {
+      throw new UsageError('bot limit <1..64>');
+    }
+    const admin = await session.admin();
+    const kit = await session.records();
+    if (!kit.bot) throw new CliError('Bot 管理存储未初始化');
+    await decided(() => kit.bot!.setConcurrencyLimit(admin, n));
+    session.out(`已将 Bot 并发上限设为 ${n}`);
+    return 0;
+  }
+  if (sub === 'member-enable' || sub === 'member-disable') {
+    if (rest.length !== 1 || !rest[0]) {
+      throw new UsageError(`bot ${sub} <成员>`);
+    }
+    const admin = await session.admin();
+    const kit = await session.records();
+    if (!kit.bot) throw new CliError('Bot 管理存储未初始化');
+    const target = /^usr_[0-9a-z]{26}$/.test(rest[0]) ? await kit.principals.get(rest[0]) : await kit.principals.findByName(rest[0]);
+    if (!target || target.deleted_at) throw new CliError(`没有用户 ${rest[0]}`);
+    const enabled = sub === 'member-enable';
+    await decided(() => kit.bot!.setMemberEnabled(admin, target.id, enabled));
+    session.out(enabled ? `已启用成员 ${target.name}（${target.id}）的 Bot 使用权限` : `已停用成员 ${target.name}（${target.id}）的 Bot 使用权限`);
     return 0;
   }
   if (args.length !== 1) {

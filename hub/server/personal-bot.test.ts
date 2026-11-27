@@ -163,16 +163,13 @@ test('personal-bot enforces H5 direct bearer, H8/H9 strict SemVer Bot-Client-Ver
         'content-type': 'application/json',
         'bot-client-version': '1.18.1',
       },
-      body: JSON.stringify({ action: 'discover' }),
+      body: JSON.stringify({ action: 'send', conversation: randomUUID(), request: randomUUID(), text: 'oauth' }),
     });
     assert.equal(disabledOAuthRes.status, 503);
     assert.equal(disabledOAuthRes.headers.get('www-authenticate'), null);
     const disabledOAuthJson = (await disabledOAuthRes.json()) as { code?: string; message?: string };
     assert.equal(disabledOAuthJson.code, 'BOT_DISABLED');
-    assert.equal(
-      disabledOAuthJson.message,
-      '暂时不可用：机器人模型尚未启用。请管理员在控制台配置并启用机器人模型后重试。',
-    );
+    assert.match(disabledOAuthJson.message ?? '', /Bot 管理/);
 
     const disabledOAuthTextPlain = await fetch(hub.url + chatPath, {
       method: 'POST',
@@ -183,9 +180,8 @@ test('personal-bot enforces H5 direct bearer, H8/H9 strict SemVer Bot-Client-Ver
       },
       body: JSON.stringify({ action: 'send', conversation: randomUUID(), request: randomUUID(), text: 'oauth' }),
     });
-    assert.equal(disabledOAuthTextPlain.status, 503);
-    assert.equal(disabledOAuthTextPlain.headers.get('www-authenticate'), null);
-    assert.equal(((await disabledOAuthTextPlain.json()) as { code?: string }).code, 'BOT_DISABLED');
+    assert.equal(disabledOAuthTextPlain.status, 415);
+    assert.equal(((await disabledOAuthTextPlain.json()) as { code?: string }).code, 'BOT_INVALID_REQUEST');
 
     await setBotProfile(hub.records.vault, {
       name: '鉴权切换机器人',
@@ -204,9 +200,7 @@ test('personal-bot enforces H5 direct bearer, H8/H9 strict SemVer Bot-Client-Ver
       },
       body: JSON.stringify({ action: 'discover' }),
     });
-    assert.equal(oauthRes.status, 403);
-    assert.equal(oauthRes.headers.get('www-authenticate'), 'Bearer error="insufficient_scope", scope="bot"');
-    assert.equal(((await oauthRes.json()) as { code?: string }).code, 'BOT_CLIENT_FORBIDDEN');
+    assert.equal(oauthRes.status, 200);
 
     const oauthTextPlain = await fetch(hub.url + chatPath, {
       method: 'POST',
@@ -217,9 +211,8 @@ test('personal-bot enforces H5 direct bearer, H8/H9 strict SemVer Bot-Client-Ver
       },
       body: JSON.stringify({ action: 'send', conversation: randomUUID(), request: randomUUID(), text: 'oauth' }),
     });
-    assert.equal(oauthTextPlain.status, 403);
-    assert.equal(oauthTextPlain.headers.get('www-authenticate'), 'Bearer error="insufficient_scope", scope="bot"');
-    assert.equal(((await oauthTextPlain.json()) as { code?: string }).code, 'BOT_CLIENT_FORBIDDEN');
+    assert.equal(oauthTextPlain.status, 415);
+    assert.equal(((await oauthTextPlain.json()) as { code?: string }).code, 'BOT_INVALID_REQUEST');
     await disableBot(hub.records.vault);
 
     const legacyHeaderRes = await fetch(hub.url + chatPath, {
@@ -758,8 +751,8 @@ test('personal-bot rejects unconsented OAuth tokens with insufficient_scope, all
       });
       assert.equal(tokRes.status, 200);
       const tokJson = (await tokRes.json()) as { access_token: string; scope?: string };
-      assert.equal(tokJson.scope, checkBot ? 'bot' : '');
-      assert.deepEqual((await hub.records.principals.authenticateAccessToken?.('Bearer ' + tokJson.access_token))?.scope, checkBot ? ['bot'] : []);
+      assert.equal(tokJson.scope, '');
+      assert.deepEqual((await hub.records.principals.authenticateAccessToken?.('Bearer ' + tokJson.access_token))?.scope, []);
       return tokJson.access_token;
     }
 
@@ -798,8 +791,8 @@ test('personal-bot rejects unconsented OAuth tokens with insufficient_scope, all
       });
       assert.equal(tokRes.status, 200);
       const tokJson = (await tokRes.json()) as { access_token: string; scope?: string };
-      assert.equal(tokJson.scope, checkBot ? 'bot' : '');
-      assert.deepEqual((await hub.records.principals.authenticateAccessToken?.('Bearer ' + tokJson.access_token))?.scope, checkBot ? ['bot'] : []);
+      assert.equal(tokJson.scope, '');
+      assert.deepEqual((await hub.records.principals.authenticateAccessToken?.('Bearer ' + tokJson.access_token))?.scope, []);
       return tokJson.access_token;
     }
 
@@ -833,14 +826,10 @@ test('personal-bot rejects unconsented OAuth tokens with insufficient_scope, all
         }),
       });
 
-    const unconsented = await authorizeWithChoice(false);
-    const denied = await callBotApi(unconsented);
-    assert.equal(denied.status, 403);
-    assert.equal(denied.headers.get('www-authenticate'), 'Bearer error="insufficient_scope", scope="bot"');
-    const deniedBody = (await denied.json()) as { code?: string; message?: string };
-    assert.equal(deniedBody.code, 'BOT_CLIENT_FORBIDDEN');
-    assert.match(deniedBody.message ?? '', /允许这个客户端使用我的机器人/);
-    assert.equal((await callMcp(unconsented)).status, 200, '/mcp still works without bot consent');
+    const unscoped = await authorizeWithChoice(false);
+    assert.equal((await callBotApi(unscoped, 'discover')).status, 200);
+    assert.equal((await callBotApi(unscoped, 'send')).status, 200);
+    assert.equal((await callMcp(unscoped)).status, 200);
 
     const consented = await authorizeWithChoice(true);
     const allowedDiscover = await callBotApi(consented, 'discover');
@@ -865,14 +854,10 @@ test('personal-bot rejects unconsented OAuth tokens with insufficient_scope, all
     assert.equal((await callBotApi(consented, 'discover')).status, 401);
     assert.equal((await callMcp(consented)).status, 401);
 
-    const deviceDeniedToken = await deviceAuthorizeWithChoice(false);
-    const deviceDenied = await callBotApi(deviceDeniedToken);
-    assert.equal(deviceDenied.status, 403);
-    assert.equal(deviceDenied.headers.get('www-authenticate'), 'Bearer error="insufficient_scope", scope="bot"');
-    const deviceDeniedBody = (await deviceDenied.json()) as { code?: string; message?: string };
-    assert.equal(deviceDeniedBody.code, 'BOT_CLIENT_FORBIDDEN');
-    assert.match(deviceDeniedBody.message ?? '', /允许这个客户端使用我的机器人/);
-    assert.equal((await callMcp(deviceDeniedToken)).status, 200);
+    const deviceToken = await deviceAuthorizeWithChoice(false);
+    assert.equal((await callBotApi(deviceToken, 'discover')).status, 200);
+    assert.equal((await callBotApi(deviceToken, 'send')).status, 200);
+    assert.equal((await callMcp(deviceToken)).status, 200);
 
     const deviceConsentedToken = await deviceAuthorizeWithChoice(true);
     assert.equal((await callBotApi(deviceConsentedToken, 'discover')).status, 200);
@@ -892,7 +877,7 @@ test('personal-bot rejects unconsented OAuth tokens with insufficient_scope, all
   }
 });
 
-test('bot scope gating end-to-end: disabled omits bot, late enablement grants bot via scope=bot re-auth, and disable/re-enable preserves existing bot tokens', async () => {
+test('Bot 管理 enablement gating end-to-end: disabled/unlisted member gets BOT_DISABLED mentioning Bot 管理 while enabled member works across clients', async () => {
   const hub = await createTestServer();
   const host = createServer(async (req, res) => {
     for await (const _ of req) {
@@ -962,7 +947,7 @@ test('bot scope gating end-to-end: disabled omits bot, late enablement grants bo
       assert.equal(idRes.status, 303);
       const p2 = await fetch(hub.url + authPath, { headers: { cookie: bound } });
       const html2 = await p2.text();
-      if (expectCheckbox) assert.match(html2, /name="scope_bot"/);
+      if (expectCheckbox) assert.doesNotMatch(html2, /name="scope_bot"/);
       else assert.doesNotMatch(html2, /name="scope_bot"/);
       const csrf2 = /name="csrf" value="([^"]+)"/.exec(html2)![1];
       const account = /name="account" value="([^"]+)"/.exec(html2)![1];
@@ -988,7 +973,7 @@ test('bot scope gating end-to-end: disabled omits bot, late enablement grants bo
       });
       assert.equal(tokRes.status, 200);
       const tokJson = (await tokRes.json()) as { access_token: string; scope?: string };
-      assert.equal(tokJson.scope, expectCheckbox ? 'bot' : '');
+      assert.equal(tokJson.scope, '');
       return tokJson.access_token;
     }
 
@@ -1019,7 +1004,10 @@ test('bot scope gating end-to-end: disabled omits bot, late enablement grants bo
         headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
         body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'c', version: '1.0.0' } } }),
       });
-    const invokeRenewedDropCheck = async (token: string) => {
+    const invokeRenewedDropCheck = async (
+      token: string,
+      op: Record<string, unknown> = { action: 'discover' },
+    ) => {
       let authCalls = 0;
       const basePrincipals = hub.deps.records.principals;
       const fakeDeps = {
@@ -1051,7 +1039,7 @@ test('bot scope gating end-to-end: disabled omits bot, late enablement grants bo
             'content-type': 'application/json',
             'bot-client-version': '1.18.1',
           },
-          body: JSON.stringify({ action: 'discover' }),
+          body: JSON.stringify(op),
         });
         assert.equal(authCalls, 2);
         return {
@@ -1067,16 +1055,14 @@ test('bot scope gating end-to-end: disabled omits bot, late enablement grants bo
 
     const disabledOAuthToken = await runAuthCode(false);
     assert.equal((await callMcp(disabledOAuthToken)).status, 200);
-    for (const op of ['discover', 'history', 'send', 'new', 'stop'] as const) {
+    assert.equal((await callBotApi(disabledOAuthToken, 'discover')).status, 200);
+    for (const op of ['history', 'send', 'new', 'stop'] as const) {
       const botRes = await callBotApi(disabledOAuthToken, op);
       assert.equal(botRes.status, 503, `expected 503 for ${op} while disabled`);
       assert.equal(botRes.headers.get('www-authenticate'), null, `must omit www-authenticate for ${op}`);
       const botJson = (await botRes.json()) as { code?: string; message?: string };
       assert.equal(botJson.code, 'BOT_DISABLED');
-      assert.equal(
-        botJson.message,
-        '暂时不可用：机器人模型尚未启用。请管理员在控制台配置并启用机器人模型后重试。',
-      );
+      assert.match(botJson.message ?? '', /Bot 管理/);
     }
     for (const method of ['PUT', 'GET'] as const) {
       const fileRes = await fetch(hub.url + botFilesPath + fileSha, {
@@ -1091,17 +1077,19 @@ test('bot scope gating end-to-end: disabled omits bot, late enablement grants bo
       assert.equal(fileRes.headers.get('www-authenticate'), null);
       const fileJson = (await fileRes.json()) as { code?: string; message?: string };
       assert.equal(fileJson.code, 'BOT_DISABLED');
-      assert.equal(fileJson.message, '暂时不可用：机器人尚未启用。请管理员在控制台配置并启用机器人模型后重试。');
+      assert.match(fileJson.message ?? '', /Bot 管理/);
     }
 
-    const renewedDisabled = await invokeRenewedDropCheck(disabledOAuthToken);
+    const renewedDisabled = await invokeRenewedDropCheck(disabledOAuthToken, {
+      action: 'send',
+      conversation: randomUUID(),
+      request: randomUUID(),
+      text: 'hi',
+    });
     assert.equal(renewedDisabled.status, 503);
     assert.equal(renewedDisabled.wwwAuthenticate, null);
     assert.equal(renewedDisabled.json.code, 'BOT_DISABLED');
-    assert.equal(
-      renewedDisabled.json.message,
-      '暂时不可用：机器人模型尚未启用。请管理员在控制台配置并启用机器人模型后重试。',
-    );
+    assert.match(renewedDisabled.json.message ?? '', /Bot 管理/);
 
     // Corrupt vault entry also evaluates isBotEnabled() as disabled on both bot endpoints.
     await hub.records.vault.put('personal-bot.model', '{not-json');
@@ -1117,7 +1105,7 @@ test('bot scope gating end-to-end: disabled omits bot, late enablement grants bo
     assert.equal(((await corruptFileRes.json()) as { code?: string }).code, 'BOT_DISABLED');
     await hub.records.vault.remove('personal-bot.model');
 
-    // Direct token, console session, and unauthenticated requests remain unchanged while disabled.
+    // Direct token when profile is unconfigured keeps discover=200 and send=503 BOT_DISABLED; console session=403; unauthenticated=401.
     assert.equal((await callBotApi(user.token, 'discover')).status, 200);
     assert.equal(((await (await callBotApi(user.token, 'send')).json()) as { code?: string }).code, 'BOT_DISABLED');
     assert.equal((await fetch(hub.url + botFilesPath + fileSha, { headers: { authorization: 'Bearer ' + user.token } })).status, 503);
@@ -1139,7 +1127,7 @@ test('bot scope gating end-to-end: disabled omits bot, late enablement grants bo
     assert.equal(unauthBot.headers.get('www-authenticate'), 'Bearer');
     assert.equal(((await unauthBot.json()) as { code?: string }).code, 'BOT_UNAUTHENTICATED');
 
-    // 2) Enable bot later: direct scope=bot re-login shows checkbox and grants usable bot token; previously issued unscoped token transitions from 503 to 403 insufficient_scope.
+    // 2) Enable bot later: previously issued OAuth token immediately works without scope_bot; member-level gating controls access.
     const profile = {
       name: '后启用机器人',
       protocol: 'openai',
@@ -1149,60 +1137,42 @@ test('bot scope gating end-to-end: disabled omits bot, late enablement grants bo
     };
     await setBotProfile(hub.records.vault, profile);
     const metaEnabled = (await (await fetch(hub.url + '/.well-known/oauth-authorization-server')).json()) as { scopes_supported?: string[] };
-    assert.deepEqual(metaEnabled.scopes_supported, ['bot']);
+    assert.equal('scopes_supported' in metaEnabled, false);
 
+    // Switch scope to 'selected' without enabling this member -> 503 BOT_DISABLED mentioning Bot 管理.
+    await hub.records.bot!.setScope(hub.admin.principal, 'selected');
     for (const op of ['discover', 'history', 'send', 'new', 'stop'] as const) {
-      const enabledUnscoped = await callBotApi(disabledOAuthToken, op);
-      assert.equal(enabledUnscoped.status, 403, `expected 403 for ${op} after enable`);
-      assert.equal(enabledUnscoped.headers.get('www-authenticate'), 'Bearer error="insufficient_scope", scope="bot"');
-      assert.equal(((await enabledUnscoped.json()) as { code?: string }).code, 'BOT_CLIENT_FORBIDDEN');
+      const selectedDenied = await callBotApi(disabledOAuthToken, op);
+      assert.equal(selectedDenied.status, 503, `expected 503 for ${op} when unselected`);
+      const body = (await selectedDenied.json()) as { code?: string; message?: string };
+      assert.equal(body.code, 'BOT_DISABLED');
+      assert.match(body.message ?? '', /Bot 管理/);
     }
-    for (const method of ['PUT', 'GET'] as const) {
-      const fileEnabledUnscoped = await fetch(hub.url + botFilesPath + fileSha, {
-        method,
-        headers: {
-          authorization: 'Bearer ' + disabledOAuthToken,
-          ...(method === 'PUT' ? { 'content-length': String(fileBytes.length) } : {}),
-        },
-        ...(method === 'PUT' ? { body: fileBytes } : {}),
-      });
-      assert.equal(fileEnabledUnscoped.status, 403, `expected 403 for ${method} bot file after enable`);
-      assert.equal(
-        fileEnabledUnscoped.headers.get('www-authenticate'),
-        'Bearer error="insufficient_scope", scope="bot"',
-      );
-      assert.equal(((await fileEnabledUnscoped.json()) as { code?: string }).code, 'BOT_CLIENT_FORBIDDEN');
-    }
-    const renewedEnabled = await invokeRenewedDropCheck(disabledOAuthToken);
-    assert.equal(renewedEnabled.status, 403);
-    assert.equal(renewedEnabled.wwwAuthenticate, 'Bearer error="insufficient_scope", scope="bot"');
-    assert.equal(renewedEnabled.json.code, 'BOT_CLIENT_FORBIDDEN');
-
-    const botOAuthToken = await runAuthCode(true);
+    // Enable this member in Bot 管理 -> previously issued OAuth token immediately works!
+    await hub.records.bot!.setMemberEnabled(hub.admin.principal, user.user.id, true);
     const putFile = await fetch(hub.url + botFilesPath + fileSha, {
       method: 'PUT',
-      headers: { authorization: 'Bearer ' + botOAuthToken },
+      headers: { authorization: 'Bearer ' + disabledOAuthToken },
       body: fileBytes,
     });
     assert.equal(putFile.status, 200);
-    const getFile = await fetch(hub.url + botFilesPath + fileSha, { headers: { authorization: 'Bearer ' + botOAuthToken } });
+    const getFile = await fetch(hub.url + botFilesPath + fileSha, { headers: { authorization: 'Bearer ' + disabledOAuthToken } });
     assert.equal(getFile.status, 200);
     assert.deepEqual(Buffer.from(await getFile.arrayBuffer()), fileBytes);
-    assert.equal((await callBotApi(botOAuthToken, 'send')).status, 200);
+    assert.equal((await callBotApi(disabledOAuthToken, 'send')).status, 200);
 
-    // 3) Disable bot: existing bot token keeps ['bot'] in DB, still works on /mcp, and /api/bot/v1 answers 503 BOT_DISABLED.
+    // 3) Disable bot globally: existing token still works on /mcp, and /api/bot/v1 answers 503 BOT_DISABLED.
     await disableBot(hub.deps);
-    assert.deepEqual((await hub.records.principals.authenticateAccessToken?.('Bearer ' + botOAuthToken))?.scope, ['bot']);
-    assert.equal((await callMcp(botOAuthToken)).status, 200);
-    const whileDisabled = await callBotApi(botOAuthToken, 'send');
+    assert.equal((await callMcp(disabledOAuthToken)).status, 200);
+    const whileDisabled = await callBotApi(disabledOAuthToken, 'send');
     assert.equal(whileDisabled.status, 503);
     assert.equal(((await whileDisabled.json()) as { code?: string }).code, 'BOT_DISABLED');
-    assert.equal((await fetch(hub.url + botFilesPath + fileSha, { headers: { authorization: 'Bearer ' + botOAuthToken } })).status, 503);
+    assert.equal((await fetch(hub.url + botFilesPath + fileSha, { headers: { authorization: 'Bearer ' + disabledOAuthToken } })).status, 503);
 
     // 4) Re-enable bot: the same already-issued token works again without re-login.
     await setBotProfile(hub.records.vault, profile);
-    assert.equal((await callBotApi(botOAuthToken, 'send')).status, 200);
-    assert.equal((await fetch(hub.url + botFilesPath + fileSha, { headers: { authorization: 'Bearer ' + botOAuthToken } })).status, 200);
+    assert.equal((await callBotApi(disabledOAuthToken, 'send')).status, 200);
+    assert.equal((await fetch(hub.url + botFilesPath + fileSha, { headers: { authorization: 'Bearer ' + disabledOAuthToken } })).status, 200);
   } finally {
     await new Promise<void>((resolve) => host.close(() => resolve()));
     await hub.close();

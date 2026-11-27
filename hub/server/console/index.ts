@@ -78,21 +78,22 @@ export async function handleConsole(request: IncomingMessage, response: ServerRe
   if (segments[0] === 'api') return api(request, response, url, options, session, secure, segments.slice(1));
   const isAction = segments.length === 3 && segments[0] === 'admin' && segments[1] === 'do';
   const isKnowledgeAction = segments.length === 3 && (segments[0] === 'knowledge' || segments[0] === 'workflows' || segments[0] === 'skills') && segments[1] === 'do';
-  if (isAction || isKnowledgeAction ? request.method !== 'POST' : request.method !== 'GET') {
+  const isMemberPost = segments.length === 2 && segments[0] === 'settings' && segments[1] === 'disconnect';
+  if (isAction || isKnowledgeAction || isMemberPost ? request.method !== 'POST' : request.method !== 'GET') {
     request.resume();
-    return isAction || isKnowledgeAction
-      ? sendHtml(response, 405, page(anonymous('方法不允许'), html`<p>管理操作只接受 POST</p>`), { allow: 'POST' })
+    return isAction || isKnowledgeAction || isMemberPost
+      ? sendHtml(response, 405, page(anonymous('方法不允许'), html`<p>表单操作只接受 POST</p>`), { allow: 'POST' })
       : sendHtml(response, 405, page(anonymous('方法不允许'), html`<p>这个页面只接受 GET</p>`), { allow: 'GET' });
   }
   const principal: Principal | null = session === null ? null : await principalOfConsoleSession(options.deps.records.principals, session.token);
   if (principal === null) {
-    if (isAction || isKnowledgeAction) request.resume();
+    if (isAction || isKnowledgeAction || isMemberPost) request.resume();
     if (session !== null) options.sessions.close(session.token);
     // A session cookie the store no longer knows, or one whose token stopped working: the login page says the sign-in ended.
     const sent = cookiesOf(request).get(secure ? SECURE_SESSION_COOKIE : SESSION_COOKIE) !== undefined;
     const cookies = sent ? [cookie(secure ? SECURE_SESSION_COOKIE : SESSION_COOKIE, '', '/console', 0, secure), cookie(secure ? SECURE_ENDED_COOKIE : ENDED_COOKIE, '1', '/console/login', 120, secure)] : [];
     // After signing in, a page leads back to itself (an action to its page, not to the form's target).
-    const back = isAction || isKnowledgeAction || segments.length === 0 ? null : safeNext(`${url.pathname}${url.search}`);
+    const back = isAction || isKnowledgeAction || isMemberPost || segments.length === 0 ? null : safeNext(`${url.pathname}${url.search}`);
     return redirect(response, back === null || back === HOME ? '/console/login' : `/console/login?next=${encodeURIComponent(back)}`, cookies);
   }
   if (segments.length === 0) return redirect(response, principal.role === 'admin' ? HOME : '/console/me');

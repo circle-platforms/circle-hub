@@ -66,9 +66,32 @@ async function selectedHead(ctx:EngineContext,user:Principal,stored:StoredRecord
 }
 
 /** What a record-level read needs of a run: whether `getRun` would answer, and the fields `canSeeRun` decides on. Never reads the history. */
-export async function runHeader(ctx:EngineContext,user:Principal,run:string):Promise<Pick<RunRecord,'runner'|'host'|'pack_space'>|null>{
+export async function runHeader(ctx:EngineContext,user:Principal,run:string):Promise<Pick<RunRecord,'runner'|'host'|'pack_space'|'private_member_run'>|null>{
   const stored=await visibleRun(ctx,user,run);if(stored===null)return null;
-  const {runner,host,pack_space}=stored.body;return {host,...(runner===undefined?{}:{runner}),...(pack_space===undefined?{}:{pack_space})};
+  const {runner,host,pack_space,private_member_run}=stored.body;return {host,...(runner===undefined?{}:{runner}),...(pack_space===undefined?{}:{pack_space}),...(private_member_run===undefined?{}:{private_member_run})};
+}
+
+function adminPrivateHeaderRow(user: Principal, record: RunRecord): RunRecord | null {
+  if (user.role !== 'admin' || record.private_member_run !== true || record.runner === user.id) return null;
+  return {
+    run: record.run,
+    pack: record.pack,
+    pack_digest: record.pack_digest,
+    ...(record.pack_space === undefined ? {} : { pack_space: record.pack_space }),
+    ...(record.runner === undefined ? {} : { runner: record.runner }),
+    started_at: record.started_at,
+    submission_due: record.submission_due,
+    host: record.host,
+    trigger: record.trigger,
+    target_basis: [],
+    sources: [],
+    requirements: [],
+    items: [],
+    instructions: '',
+    instructions_digest: record.instructions_digest,
+    parameters: {},
+    private_member_run: true,
+  };
 }
 /** The visibility rule of `getRun`, which answers null exactly when this is false; it reads the run record and its grounds only, never the history. */
 export async function runVisible(ctx:EngineContext,user:Principal,run:string):Promise<boolean>{return await visibleRun(ctx,user,run)!==null;}
@@ -278,7 +301,10 @@ export async function listRuns(ctx: EngineContext, user: Principal, query: { pac
       // A malformed header cannot be a continuation boundary. Scan once and skip/log it in the same fallback as adapters.
       if(candidates.some(record=>!validHeader(record))){fallback=true;rows.length=0;break;}
       const readable=await Promise.all(candidates.map(record=>runReadableBy(ctx,user,record.body)));
-      for(let i=0;i<candidates.length&&rows.length<=limit;i++)if(readable[i])rows.push(candidates[i].body);
+      for(let i=0;i<candidates.length&&rows.length<=limit;i++){
+        if(readable[i])rows.push(candidates[i].body);
+        else{const header=adminPrivateHeaderRow(user,candidates[i].body);if(header)rows.push(header);}
+      }
       if(candidates.length<count)break;
       const last=candidates.at(-1)!;candidateAfter=[last.body.started_at,last.body.run];
     }
@@ -294,7 +320,10 @@ export async function listRuns(ctx: EngineContext, user: Principal, query: { pac
     }
     const candidates=page.items.filter(record=>{if(validHeader(record))return true;diagnose(record);return false;});
     const readable=await Promise.all(candidates.map(record=>runReadableBy(ctx,user,record.body)));
-    rows.push(...candidates.filter((_,i)=>readable[i]).map(record=>record.body));
+    for(let i=0;i<candidates.length;i++){
+      if(readable[i])rows.push(candidates[i].body);
+      else{const header=adminPrivateHeaderRow(user,candidates[i].body);if(header)rows.push(header);}
+    }
     cursor = page.next;
    } while (cursor !== null);
   }
@@ -303,7 +332,7 @@ export async function listRuns(ctx: EngineContext, user: Principal, query: { pac
   rows.sort(order);
   const following = after === null ? rows : rows.filter(row => row.started_at < after!.at || row.started_at === after!.at && row.run < after!.id);
   const packages=new Map<string,Promise<LoadedWorkflow|null>>();
-  const items = await Promise.all(following.slice(0,limit).map(record=>withRulingSummary(ctx,record,packages)));
+  const items = await Promise.all(following.slice(0,limit).map(record=>record.private_member_run===true&&record.runner!==user.id?Promise.resolve(record as RunRecordView):withRulingSummary(ctx,record,packages)));
   const last = items.at(-1);
   const next = following.length > limit && last ? Buffer.from(JSON.stringify({reader:user.id,pack,at:last.started_at,id:last.run})).toString('base64url') : null;
   // These fields read every request the reader may see, whichever page is listed; a caller that shows none of them opts out.
@@ -311,7 +340,7 @@ export async function listRuns(ctx: EngineContext, user: Principal, query: { pac
   let requests=(await requestsOf(ctx,user,undefined,{waiting:true})).filter(r=>r.answered_by===null);
   if(query.pack){const matches=await Promise.all(requests.map(async request=>{const linked=request.run?await runById(ctx.deps.records.store,request.run):null;const pack=linked?.body.pack??(request.pack_digest?(await ctx.deps.workflows.byDigest(request.pack_digest))?.pack.id:null);return pack?.split('@')[0]===query.pack;}));requests=requests.filter((_,i)=>matches[i]);}
   const overdue_requests=requests.filter(request=>Date.parse(request.due)<=ctx.now().getTime());
-  const open=await Promise.all(items.map(async run=>{const superseded=await hasSuccessor(ctx,run);if((superseded||await abandonDecision(ctx,run.run))&&!requests.some(r=>r.run===run.run))return false;const latest=await latestAccepted(ctx.deps.records.store,run.run);return !latest||requests.some(r=>r.run===run.run)||latest.body.partitions.incomplete.length>0||latest.body.partitions.quarantined.length>0||latest.body.errors.some(e=>(e.rounds_left??0)>0);}));
+  const open=await Promise.all(items.map(async run=>{if(run.private_member_run===true&&run.runner!==user.id)return false;const superseded=await hasSuccessor(ctx,run);if((superseded||await abandonDecision(ctx,run.run))&&!requests.some(r=>r.run===run.run))return false;const latest=await latestAccepted(ctx.deps.records.store,run.run);return !latest||requests.some(r=>r.run===run.run)||latest.body.partitions.incomplete.length>0||latest.body.partitions.quarantined.length>0||latest.body.errors.some(e=>(e.rounds_left??0)>0);}));
   const open_runs=items.filter((_,i)=>open[i]).map(run=>run.run);
   return {items,next,...(overdue_requests.length?{overdue_requests}:{}),...(requests.length?{requests}:{}),...(open_runs.length?{open_runs}:{})};
 }

@@ -110,7 +110,7 @@ export function hasRulingSummary(record:RunRecord):record is RunRecordView {
   return record.requirements.every(row=>row.rules!==undefined && row.run_interpreters!==undefined);
 }
 export function summaryOf(record: RunRecord, workflow?:Pick<LoadedWorkflow,'pack'|'requirements'|'checks'|'ledger'> & { workflow?: Pick<import('../../../contracts/src/pack.ts').WorkflowFile,'work_class'>; effects?: LoadedWorkflow['effects'] }): RunSummary {
-  const {product_pack_digest:_productPackDigest,command_policy:_commandPolicy,accepted_criteria:_ac,criterion_requests:_cr,criterion_review:_cv,predecessor_access:_pa, runner: _r, host: _h, trigger: _t, configurer: _c, parameters: _p, policy: _po, executors: _e, groups: _g, builds: _b, client_key: _k, request_digest: _d, client_key_expires_at: _x, leases: _l, lease_context: _lc, lease_registrations: _lr, observation_context: _oc, ...summary } = record;
+  const {product_pack_digest:_productPackDigest,command_policy:_commandPolicy,accepted_criteria:_ac,criterion_requests:_cr,criterion_review:_cv,predecessor_access:_pa,private_member_run:_pmr, runner: _r, host: _h, trigger: _t, configurer: _c, parameters: _p, policy: _po, executors: _e, groups: _g, builds: _b, client_key: _k, request_digest: _d, client_key_expires_at: _x, leases: _l, lease_context: _lc, lease_registrations: _lr, observation_context: _oc, ...summary } = record;
   const requirements=record.requirements.map(row=>{
     if(row.rules!==undefined && row.run_interpreters!==undefined)return row;
     const template=workflow?.requirements.find(t=>t.key===row.key);
@@ -822,6 +822,15 @@ async function startFresh(
   const session = sessionOf(call);
   const effectRegistry=await ctx.deps.effectRegistry?.snapshot(variables);
   const frozenCommandPolicy=await commandPolicyForRoot(ctx.deps.records.store,target.root);
+  const privateMemberRun =
+    !hub &&
+    workflow.requirements.length === 0 &&
+    !target.product &&
+    !target.line &&
+    !target.buildName &&
+    !target.root &&
+    !target.unversionedRoot &&
+    !workflow.pack.team_shared;
   const record: RunRecord = RunRecord.parse({
     ...(ctx.deps.knowledge.spaces?{knowledge_spaces:await ctx.deps.knowledge.spaces.locks(user)}:{}),
     ...(target.product ? {product_pack_digest:target.product.digest}:{}),
@@ -835,6 +844,7 @@ async function startFresh(
     pack: `${workflow.pack.id}@${workflow.pack.version}`,
     ...(workflow.pack.space?{pack_space:workflow.pack.space}:{}),
     ...(workflow.pack.team_shared?{team_shared:true}:{}),
+    ...(privateMemberRun ? { private_member_run: true } : {}),
     pack_digest: workflow.pack.digest,
     ...(target.product !== null ? { product: target.product.product.id } : {}),
     ...(target.line !== null ? { version: target.line } : {}),
@@ -884,6 +894,7 @@ async function startFresh(
     if (resultTooLarge !== null) throw resultTooLarge;
   }
   let stored: StoredRecord<RunRecord>;
+  const privateDigests = privateMemberRun ? bound.flatMap((b) => (b.binding.artifact ? [b.binding.artifact] : [])) : [];
   try {
     const principals=ctx.deps.records.principals;
     const teamPacks=!isPersonalSpace(workflow.pack.space)?[...new Set([workflow.pack.id,...(record.skills??[]).filter(skill=>!isPersonalSpace(skill.space)).map(skill=>skill.pack),...(target.product?[target.product.id]:[])])].sort():[];
@@ -893,8 +904,12 @@ async function startFresh(
       if(principals?.lockActive){try{user=await principals.lockActive(user,tx,owners);}catch(error){if(error instanceof AccessError)throw unavailable('/pack','the actor or a personal owner is disabled');throw error;}}
       if(owners.length&&!await ctx.deps.workflows.forUser(user,record.pack,record.pack_space))throw unavailable('/pack','the personal workflow is no longer available');
       if(teamPacks.length>0){const current=await ctx.deps.workflows.forUser(user,input.pack,record.pack_space);if(!current||current.pack.digest!==workflow.pack.digest)throw unavailable('/pack','the workflow pack version is no longer current');if(target.product&&(await ctx.deps.packs.pack(target.product.id))?.digest!==target.product.digest)throw unavailable('/pack','the product pack version is no longer current');}
-      return putRun(store,record,startedAt,tx);
-    });}else{if(isPersonalSpace(workflow.pack.space))throw unavailable('/pack','the personal commit account boundary is unavailable');stored = await putRun(store, record, startedAt);}
+      const saved = await putRun(store,record,startedAt,tx);
+      if (privateMemberRun && privateDigests.length > 0) {
+        await ctx.deps.records.artifacts.markPrivateMember?.(user.id, runId, privateDigests, startedAt, tx);
+      }
+      return saved;
+    });}else{if(isPersonalSpace(workflow.pack.space))throw unavailable('/pack','the personal commit account boundary is unavailable');stored = await putRun(store, record, startedAt);if (privateMemberRun && privateDigests.length > 0) {await ctx.deps.records.artifacts.markPrivateMember?.(user.id, runId, privateDigests, startedAt);}}
   } catch (error) {
     if (!(error instanceof LimitError)) throw error;
     throw new Refusal([protocolError('SUBMISSION_SCHEMA_VIOLATION', `这个被判对象投影出 ${items.length} 个条目，运行记录超过 Hub 一条记录的上限，运行没有开始`, { path: subjectPath, fix: SPLIT_FIX })], describe(error));

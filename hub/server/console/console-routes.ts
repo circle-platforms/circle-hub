@@ -11,7 +11,7 @@ import { recordsPage } from './records.ts';
 import { resultPage, resultsPage } from './results.ts';
 import { searchPage } from './search.ts';
 import { needsRebuildPage } from './reset.ts';
-import { settingsPage } from './settings.ts';
+import { settingsPage, botPage } from './settings.ts';
 import { sourceArchivePage } from './source-archive.ts';
 import { spacePage, spaceDiffPage, spaceSourcePage, shareHistoryPage, batchSharePage } from './spaces.ts';
 import { teamPage, teamsPage, teamDetailPage } from './team.ts';
@@ -38,6 +38,7 @@ export const ROUTES: Record<string, Route> = {
   records: (ctx, rest) => (rest.length === 0 ? recordsPage(ctx, '/console/records') : Promise.resolve(neutralPage(ctx))),
   search: (ctx, rest) => (rest.length === 0 ? searchPage(ctx) : Promise.resolve(neutralPage(ctx))),
   settings: (ctx, rest, options, session) => (rest.length === 0 ? settingsPage(ctx, bridgeRun(options, session)) : Promise.resolve(neutralPage(ctx))),
+  bot: (ctx, rest, options, session) => (rest.length === 0 ? botPage(ctx, bridgeRun(options, session)) : Promise.resolve(neutralPage(ctx))),
   rebuild: (ctx, rest) => (rest.length === 0 ? Promise.resolve(needsRebuildPage(ctx, ctx.rebuildNeeded ?? null)) : Promise.resolve(neutralPage(ctx))),
   health: (ctx, rest, options) => (rest.length === 0 && ctx.admin ? healthPage(ctx, options.observation, options.log) : Promise.resolve(neutralPage(ctx))),
   team: (ctx, rest) => {

@@ -101,7 +101,7 @@ export async function authorizePage(request: IncomingMessage, response: ServerRe
       open.invitation = null;
       return { status: 409, error: `邀请码已失效（已使用、已过期，或账号${uiLabelOf('account_status', 'disabled')}）：请管理员重新签发` };
     }
-    const consented: readonly TokenScope[] = (await isBotEnabled(options.deps.records?.vault)) && (open.requestedScopes ?? []).includes('bot') && form.get('scope_bot') === '1' ? ['bot'] : [];
+    const consented: readonly TokenScope[] = [];
     if (open.device !== null) {
       if (!store!.decideDevice(open, named.id, consented)) return deviceGone;
       options.log(`标准授权：客户端 ${open.client.id}（${open.client.name}）获设备码授权，账号 ${named.id}`);

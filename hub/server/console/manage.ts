@@ -105,8 +105,8 @@ export function pairs(form: Form, name: string, label: string): string[] {
 function botModelAction(): Action {
   return {
     title: '保存模型配置',
-    back: '/console/settings?tab=bot',
-    active: 'settings',
+    back: '/console/bot',
+    active: 'bot',
     build: (form) => {
       const family = form.get('family').trim();
       return {
@@ -324,10 +324,42 @@ export const ACTIONS: Record<string, Action> = {
     build: (form) => fromRegistration('knowledge-sync', form),
   },
   'bot-set': botModelAction(),
+  'bot-scope': {
+    title: '更新 Bot 使用范围',
+    back: '/console/bot',
+    active: 'bot',
+    build: (form) => {
+      const scope = form.get('scope').trim();
+      if (scope !== 'all' && scope !== 'selected') throw new FormError('Bot 使用范围须为 all 或 selected');
+      return { argv: ['bot', 'scope', scope] };
+    },
+  },
+  'bot-limit': {
+    title: '保存 Bot 并发上限',
+    back: '/console/bot',
+    active: 'bot',
+    build: (form) => {
+      const limit = Number(form.get('limit').trim());
+      if (!Number.isInteger(limit) || limit < 1 || limit > 64) throw new FormError('并发上限须为 1 到 64 的整数');
+      return { argv: ['bot', 'limit', String(limit)] };
+    },
+  },
+  'bot-member-enable': {
+    title: '启用成员 Bot 权限',
+    back: '/console/bot',
+    active: 'bot',
+    build: (form) => ({ argv: ['bot', 'member-enable', word(form, 'user', '成员')] }),
+  },
+  'bot-member-disable': {
+    title: '停用成员 Bot 权限',
+    back: '/console/bot',
+    active: 'bot',
+    build: (form) => ({ argv: ['bot', 'member-disable', word(form, 'user', '成员')] }),
+  },
   'bot-identity': {
     title: '保存登录应用',
-    back: '/console/settings?tab=bot',
-    active: 'settings',
+    back: '/console/bot',
+    active: 'bot',
     build: (form) => ({
       argv: ['bot', 'identity-set'],
       secrets: {
@@ -351,8 +383,8 @@ export const ACTIONS: Record<string, Action> = {
   },
   'bot-channel': {
     title: '保存私聊通道',
-    back: '/console/settings?tab=bot',
-    active: 'settings',
+    back: '/console/bot',
+    active: 'bot',
     build: (form) => ({
       argv: ['bot', 'channel-set'],
       secrets: {
@@ -366,26 +398,26 @@ export const ACTIONS: Record<string, Action> = {
   },
   'bot-channel-start': {
     title: '启动私聊通道',
-    back: '/console/settings?tab=bot',
-    active: 'settings',
+    back: '/console/bot',
+    active: 'bot',
     build: () => ({ argv: ['bot', 'channel-start'] }),
   },
   'bot-channel-stop': {
     title: '停止私聊通道',
-    back: '/console/settings?tab=bot',
-    active: 'settings',
+    back: '/console/bot',
+    active: 'bot',
     build: () => ({ argv: ['bot', 'channel-stop'] }),
   },
   'bot-test': {
     title: '测试模型连接',
-    back: '/console/settings?tab=bot',
-    active: 'settings',
+    back: '/console/bot',
+    active: 'bot',
     build: () => ({ argv: ['bot', 'test'] }),
   },
   'bot-disable': {
     title: '停用机器人模型',
-    back: '/console/settings?tab=bot',
-    active: 'settings',
+    back: '/console/bot',
+    active: 'bot',
     build: () => ({ argv: ['bot', 'disable'] }),
   },
 };

@@ -7,7 +7,8 @@ export function isAdmin(principal: Pick<Principal, 'role'>): boolean {
   return principal.role === 'admin';
 }
 
-export function canSeeRun(principal: Principal, run: Pick<RunRecord, 'runner' | 'host' | 'pack_space'>): boolean {
+export function canSeeRun(principal: Principal, run: Pick<RunRecord, 'runner' | 'host' | 'pack_space'> & { private_member_run?: boolean }): boolean {
+  if (run.private_member_run === true) return run.runner !== undefined && run.runner === principal.id;
   if (run.pack_space && run.pack_space !== 'team') return run.runner === principal.id;
   if (isAdmin(principal)) return true;
   if (run.host === 'hub') return false;

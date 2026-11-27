@@ -31,7 +31,9 @@ import {
   pruneExpiredBotFiles,
 } from './bot-files.ts';
 import { botError } from './access-auth.ts';
-import { chatPath, handleBot, handleBotChannel, isBotEnabled, maskVaultSecrets, refreshChannel, syncHostOnStartup } from './personal-bot.ts';
+import { createBotDelegationManager } from './bot-delegation.ts';
+import { botMemberSecretsPath, botSessionsPath, handleBotMemberSecrets, handleBotSessions } from './bot-sync.ts';
+import { chatPath, handleBot, handleBotChannel, isBotEnabled, isBotEnabledForPrincipal, maskVaultSecrets, refreshChannel, syncHostOnStartup } from './personal-bot.ts';
 import { CIRCLE_LOGIN_PATH, handleCircleLogin } from './circle-login.ts';
 import { handleMcp } from './mcp.ts';
 import { AuthorizationStore, RegistrationWindow, handleOAuth, issuerOf, oauthTarget, resourceMetadataUrl } from './oauth.ts';
@@ -150,7 +152,8 @@ export function createApp(deps: ServerDeps, options: AppOptions & BotAppTimeoutO
     && request.headers.host?.toLowerCase() === proxyAuthority
     && request.socket.remoteAddress?.replace(/^::ffff:/, '') === proxyPeer);
   const clients = new DeclaredClients(deps);
-  const mcpOptions = { deps, traces: options.observation?.traces, serverVersion: packageVersion(), log, budget, clients, resourceMetadata: (request: IncomingMessage) => resourceMetadataUrl(request, secureRequest(request)), ...(options.keepalive ? { keepalive: options.keepalive } : {}), ...(options.health ? { sessions: options.health.sessions } : {}) };
+  const botDelegation = createBotDelegationManager(deps.records.principals, { now: clock });
+  const mcpOptions = { deps, traces: options.observation?.traces, serverVersion: packageVersion(), log, budget, clients, resourceMetadata: (request: IncomingMessage) => resourceMetadataUrl(request, secureRequest(request)), ...(options.keepalive ? { keepalive: options.keepalive } : {}), ...(options.health ? { sessions: options.health.sessions } : {}), verifyBotDelegation: botDelegation.verify };
   // Read when a request comes: an app may be created before its records are (the listener checks build one without).
   const oauthOptions = { get principals() { return deps.records.principals; }, botEnabled: () => isBotEnabled(deps.records?.vault), store: authorizations, registrations, secureRequest, log };
   const jobs = new JobStore(clock);
@@ -235,10 +238,12 @@ export function createApp(deps: ServerDeps, options: AppOptions & BotAppTimeoutO
       return sendText(response, 503, message, headers);
     }
     const url = target.url;
-    if (url.pathname.startsWith(botFilesPath)) return handleBotFile(request, response, deps, url.pathname.slice(botFilesPath.length), () => isBotEnabled(deps.records?.vault));
-    if (url.pathname.startsWith('/api/bot-channel/v1/files/')) return handleBotChannel(request, response, deps, budget, url.pathname.slice('/api/bot-channel/v1/files/'.length));
-    if (url.pathname === '/api/bot-channel/v1') return handleBotChannel(request, response, deps, budget);
-    if (url.pathname === chatPath) return handleBot(request, response, deps, budget);
+    if (url.pathname === botSessionsPath || url.pathname.startsWith(botSessionsPath + '/')) return handleBotSessions(request, response, deps, budget, url);
+    if (url.pathname === botMemberSecretsPath || url.pathname.startsWith(botMemberSecretsPath + '/')) return handleBotMemberSecrets(request, response, deps, budget, url);
+    if (url.pathname.startsWith(botFilesPath)) return handleBotFile(request, response, deps, url.pathname.slice(botFilesPath.length), (p) => isBotEnabledForPrincipal(deps, p?.id));
+    if (url.pathname.startsWith('/api/bot-channel/v1/files/')) return handleBotChannel(request, response, deps, budget, url.pathname.slice('/api/bot-channel/v1/files/'.length), botDelegation);
+    if (url.pathname === '/api/bot-channel/v1') return handleBotChannel(request, response, deps, budget, undefined, botDelegation);
+    if (url.pathname === chatPath) return handleBot(request, response, deps, budget, botDelegation);
     if (isBot) {
       request.resume();
       return sendJson(response, 404, botError('BOT_NOT_FOUND', '没有这个机器人接口地址', '请核对请求路径后重试'));
