@@ -261,6 +261,108 @@ export class LeaseService {
     });
   }
 
+  /** Active (unreleased, unexpired) lease rows currently held by `userId`. */
+  async activeForUser(userId: string, tx?: Transaction): Promise<Array<{ key: string; lease: string; run: string; expires_at: string | null }>> {
+    if (!isId('usr', userId)) return [];
+    const now = tx === undefined ? await this.#now() : await this.#nowIn(tx as PgTransaction);
+    const rows = await this.#db.query<Row>(
+      `SELECT key, lease_id, run_id, expires_at FROM leases
+       WHERE user_id = $1 AND released_at IS NULL AND (expires_at IS NULL OR expires_at > $2)
+       ORDER BY key`,
+      [userId, now],
+      tx,
+    );
+    return rows.rows.map((row) => ({
+      key: row.key,
+      lease: row.lease_id,
+      run: row.run_id,
+      expires_at: row.expires_at?.toISOString() ?? null,
+    }));
+  }
+
+  /** Atomically force-releases every active lease held by `userId` after `guard`, writing `force_release` action records. */
+  async releaseForUser(input: {
+    userId: string;
+    by: string;
+    reason: string;
+    tx?: Transaction;
+    guard?: (holding: Array<{ key: string; lease: string; run: string }>, tx: Transaction) => Promise<void>;
+  }): Promise<{ released: number; keys: string[] }> {
+    if (!input.reason.trim()) throw new Error('释放成员租约须写理由');
+    if (!isId('usr', input.userId)) return { released: 0, keys: [] };
+    return this.#db.transaction(async (tx) => {
+      await this.#ownershipLock(tx);
+      const now = await this.#nowIn(tx);
+      const rows = await this.#db.query<Row>(
+        `SELECT key, lease_id, run_id, user_id, token, acquired_at, expires_at, released_at
+         FROM leases WHERE user_id = $1 AND released_at IS NULL ORDER BY key FOR UPDATE`,
+        [input.userId],
+        tx,
+      );
+      const holding = rows.rows.filter((row) => row.expires_at === null || row.expires_at.getTime() > now.getTime());
+      await input.guard?.(holding.map((row) => ({ key: row.key, lease: row.lease_id, run: row.run_id })), tx);
+      if (holding.length === 0) return { released: 0, keys: [] };
+      const byLease = new Map<string, Row[]>();
+      for (const row of holding) {
+        await this.#db.query(`UPDATE leases SET released_at = $2, token = token + 1 WHERE key = $1 AND released_at IS NULL`, [row.key, now], tx);
+        const list = byLease.get(row.lease_id) ?? [];
+        list.push(row);
+        byLease.set(row.lease_id, list);
+      }
+      for (const [lease, group] of byLease) {
+        const groupKeys = group.map((row) => row.key);
+        const holder: Holder = { user: input.userId, run: group[0]!.run_id };
+        const token = group.reduce((max, row) => Math.max(max, Number(row.token)), 0) + 1;
+        const until = group[0]!.expires_at?.toISOString() ?? null;
+        await this.#appendAction(tx, 'force_release', lease, groupKeys, holder, until, token, {
+          by: input.by,
+          reason: input.reason,
+          previous_holders: group.map((row) => ({ key: row.key, user: row.user_id, run: row.run_id })),
+        });
+      }
+      return { released: holding.length, keys: holding.map((row) => row.key) };
+    }, input.tx);
+  }
+
+  /** Lease prefixes registered to `owner`. */
+  async ownedPrefixes(owner: string, tx?: Transaction): Promise<string[]> {
+    if (!isId('usr', owner)) return [];
+    const rows = await this.#db.query<{ prefix: string }>(
+      'SELECT prefix FROM lease_registrations WHERE owner = $1 ORDER BY prefix',
+      [owner],
+      tx,
+    );
+    return rows.rows.map((row) => row.prefix);
+  }
+
+  /** Atomically transfers every registered lease prefix owned by `from` to `to`, recording registration actions. */
+  async transferRegistrations(input: {
+    from: string;
+    to: string;
+    by: string;
+    reason: string;
+    tx?: Transaction;
+  }): Promise<string[]> {
+    if (!input.reason.trim()) throw new Error('转移租约登记须写理由');
+    if (!isId('usr', input.from) || !isId('usr', input.to) || input.from === input.to) return [];
+    return this.#db.transaction(async (tx) => {
+      await this.#ownershipLock(tx);
+      const now = await this.#nowIn(tx);
+      const rows = (
+        await this.#db.query<{ prefix: string; owner: string }>(
+          'SELECT prefix, owner FROM lease_registrations WHERE owner = $1 ORDER BY prefix FOR UPDATE',
+          [input.from],
+          tx,
+        )
+      ).rows;
+      for (const row of rows) {
+        await this.#db.query('UPDATE lease_registrations SET owner = $2 WHERE prefix = $1', [row.prefix, input.to], tx);
+        await this.#registrationAction(tx, 'register', row.prefix, input.to, input.from, input.by, input.reason, now);
+      }
+      return rows.map((row) => row.prefix);
+    }, input.tx);
+  }
+
   /** The rows of the given keys as they stand (holder user and run, released, expiry), for the lineage check of
    * extend and release (the caller decides whether this run's user and lineage hold them). */
   async holders(keys: string[]): Promise<Array<{ key: string; user: string; run: string; released: boolean; expires_at: string | null }>> {

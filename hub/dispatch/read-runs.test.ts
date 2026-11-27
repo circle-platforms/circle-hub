@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { RecordsKit, Principal } from '../records/api.ts';
-import { dispatchedRuns, readRunJobs, runReservations } from './read-runs.ts';
+import { activeDispatchJobsForUser, dispatchedRuns, readRunJobs, runReservations } from './read-runs.ts';
 const run='run_00000000000000000000000001',plan='run_00000000000000000000000002';
 const admin:Principal={id:'usr_00000000000000000000000001',name:'合成管理员',role:'admin'};
 test('run dispatch reads traverse all reservation pages, retain exact bindings and never write',async()=>{
@@ -99,4 +99,31 @@ test('a run job carries when its journal recorded the end: the first terminal re
   assert.deepEqual(await read([reserved]), [null, undefined], 'a running job has no end');
   assert.deepEqual(await read([reserved, event('not a time', { phase: 'complete', done: true })]), ['done', undefined], 'a record without a time gives none');
   assert.deepEqual(await read([reserved, event('2026-11-19T02:00:00.000Z', { phase: 'complete', done: true })], 1), [null, undefined], 'only the records the status counted are read');
+});
+
+test('activeDispatchJobsForUser detects unfinished and frozen user/key jobs while ignoring settled and read-only ones', async () => {
+  const user = 'usr_00000000000000000000000002', other = 'usr_00000000000000000000000003';
+  const unfinished = 'a'.repeat(64), frozen = 'b'.repeat(64), settled = 'c'.repeat(64), readOnly = 'd'.repeat(64), byKey = 'e'.repeat(64);
+  const res = (job: string, extra: Record<string, unknown>) => ({ body: { detail: { job, phase: 'reservation', ...(extra.read_only ? { read_only: true } : {}), binding: { job, user: extra.user ?? other, initiated_by: extra.initiated_by ?? other, acting_by: extra.acting_by, resources: extra.resources ?? [] } } } });
+  const reservations = [
+    res(unfinished, { user }),
+    res(frozen, { initiated_by: user }),
+    res(settled, { user }),
+    res(readOnly, { user, read_only: true }),
+    res(byKey, { resources: ['synthetic/env/k'] }),
+  ];
+  const journals: Record<string, unknown[]> = {
+    [unfinished]: [reservations[0]],
+    [frozen]: [reservations[1], { body: { detail: { job: frozen, phase: 'unknown', uncertain: true } } }],
+    [settled]: [reservations[2], { body: { detail: { job: settled, phase: 'complete', done: true } } }],
+    [readOnly]: [reservations[3]],
+    [byKey]: [reservations[4]],
+  };
+  const store = {
+    find: async () => ({ items: reservations, next: null }),
+    findMany: async (q: { key: string; values: string[] }) =>
+      q.key === 'dispatch.resource' ? [] : q.values.flatMap((v) => journals[v] ?? []),
+  } as unknown as Parameters<typeof activeDispatchJobsForUser>[0];
+  assert.deepEqual(await activeDispatchJobsForUser(store, user, []), [unfinished, frozen].sort());
+  assert.deepEqual(await activeDispatchJobsForUser(store, user, ['synthetic/env/k']), [unfinished, frozen, byKey].sort());
 });
