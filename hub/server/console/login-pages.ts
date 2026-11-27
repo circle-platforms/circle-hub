@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { DEFAULT_ADMIN_NAME, LimitError, validPassword, type Principal } from '../../records/api.ts';
+import { formatCallError } from '../../../contracts/generated/protocol.ts';
+import { DEFAULT_ADMIN_NAME, LimitError, PASSWORD_POLICY_RULES, passwordPolicyProblem, type PasswordVerifyResult, type Principal } from '../../records/api.ts';
 import { cookiesOf } from '../http.ts';
 import { errorLine, postForm } from './components.ts';
 import { tooltip, technical } from './presentation.ts';
@@ -77,14 +78,26 @@ export async function login(request: IncomingMessage, response: ServerResponse, 
   const accountKey = 'account:' + name;
   if (!options.sessions.takeLoginAttempt(accountKey) || !options.sessions.takeLoginAttempt(peerKey, 50)) return loginPage(options, response, 429, '登录失败次数过多，请在 15 分钟后重试', secure);
   const principals = options.deps.records.principals;
-  let token: string | null = null;
+  const password = form.get('password') ?? '';
+  let verified: PasswordVerifyResult;
   try {
-    const verified = await principals.verifyPassword(name, form.get('password') ?? '');
-    if (verified) token = (await principals.openConsoleSession(verified.user.id, verified.revision))?.token ?? null;
+    if (typeof principals.verifyPasswordDetailed === 'function') {
+      verified = await principals.verifyPasswordDetailed(name, password);
+    } else {
+      const result = await principals.verifyPassword(name, password);
+      verified = result ? { ok: true, user: result.user, revision: result.revision, mustChange: result.mustChange } : { ok: false, reason: 'invalid' };
+    }
   } catch (error) {
     if (error instanceof LimitError) return loginPage(options, response, 429, '密码校验繁忙，请稍后重试', secure);
     throw error;
   }
+  if (!verified.ok) {
+    if (verified.reason === 'disabled') {
+      return loginPage(options, response, 403, formatCallError('permission_denied', '这个账号已停用', '请联系管理员'), secure);
+    }
+    return loginPage(options, response, 401, '用户名或密码无效，或账号不可用', secure);
+  }
+  const token = (await principals.openConsoleSession(verified.user.id, verified.revision))?.token ?? null;
   if (token === null) return loginPage(options, response, 401, '用户名或密码无效，或账号不可用', secure);
   options.sessions.clearLoginAttempts(accountKey); options.sessions.clearLoginAttempts(peerKey);
   const session = options.sessions.open(token, secure);
@@ -100,15 +113,16 @@ export async function passwordPage(request: IncomingMessage, response: ServerRes
   if (!session || !principal) { request.resume(); return redirect(response, '/console/login'); }
   const mustChange = (await options.deps.records.principals.passwordState(principal.id)).mustChange;
   if (rest.length > 0) { request.resume(); return sendHtml(response, 404, page(anonymous(NEUTRAL), html``)); }
+  const policyList = html`<div class="ch-meta" data-password-policy><p>密码要求：</p><ul>${PASSWORD_POLICY_RULES.map((rule) => html`<li>${rule}</li>`)}</ul></div>`;
   const show = (status: number, message = '') => sendHtml(response, status, page(anonymous('修改密码'), html`
-<p>${principal.name}</p>${mustChange ? html`<p class="notice">首次登录必须修改密码。</p>` : ''}${message ? errorLine(message) : ''}
+<p>${principal.name}</p>${mustChange ? html`<p class="notice">首次登录必须修改密码。</p>` : ''}${message ? errorLine(message) : ''}${policyList}
 ${postForm({
   action: '/console/password',
   csrf: session.csrf,
   fields: html`<input type="hidden" name="next" value="${safeNext(url.searchParams.get('next'))}">
 <input type="text" name="username" value="${principal.name}" autocomplete="username" hidden readonly>
 <div class="ch-field"><label class="ch-field-label" for="current-password">当前密码</label><div class="ch-input"><input id="current-password" type="password" name="current" autocomplete="current-password" maxlength="256" required></div></div>
-<div class="ch-field"><label class="ch-field-label" for="new-password" title="12 至 256 个字符，不含控制字符">新密码</label><div class="ch-input"><input id="new-password" type="password" name="password" autocomplete="new-password" minlength="12" maxlength="256" required></div></div>
+<div class="ch-field"><label class="ch-field-label" for="new-password" title="${PASSWORD_POLICY_RULES.join('；')}">新密码</label><div class="ch-input"><input id="new-password" type="password" name="password" autocomplete="new-password" minlength="12" maxlength="256" required></div></div>
 <div class="ch-field"><label class="ch-field-label" for="confirm-password">再次输入新密码</label><div class="ch-input"><input id="confirm-password" type="password" name="confirm" autocomplete="new-password" maxlength="256" required></div></div>`,
   submit: '修改密码',
 })}`));
@@ -121,7 +135,9 @@ ${postForm({
   if (!options.sessions.takeLoginAttempt(key)) return show(429, '密码操作失败次数过多，请在 15 分钟后重试');
   try {
     const password = form.get('password') ?? '';
-    if (!validPassword(password) || password !== form.get('confirm')) return show(400, '新密码须为 12 至 256 个字符，不含控制字符，且两次输入一致');
+    const policyProblem = passwordPolicyProblem(password, { username: principal.name });
+    if (policyProblem !== null) return show(400, policyProblem);
+    if (password !== form.get('confirm')) return show(400, '两次输入的新密码不一致');
     const principals = options.deps.records.principals;
     if (!await principals.changePassword(principal, form.get('current') ?? '', password)) return show(400, '当前密码无效，或新密码与当前密码相同');
     options.sessions.clearLoginAttempts(key);
@@ -135,7 +151,7 @@ ${postForm({
     sendHtml(response, 200, page(anonymous('密码已修改'), html`<p>请用新密码重新登录。</p><p>${link('/console/login', '登录', { next })}</p>`), { 'set-cookie': cookie(secure ? SECURE_SESSION_COOKIE : SESSION_COOKIE, '', '/console', 0, secure) });
   } catch (error) {
     if (error instanceof LimitError) return show(429, '密码校验繁忙，请稍后重试');
-    if (error instanceof TypeError) return show(400, '密码格式不正确');
+    if (error instanceof TypeError) return show(400, error.message);
     throw error;
   }
 }
@@ -178,7 +194,8 @@ ${postForm({
   csrf: nonce,
   fields: html`<div class="ch-field"><label class="ch-field-label" for="setup-code">初始化码</label><div class="ch-input"><input id="setup-code" name="code" autocomplete="off" size="40" required value="${prefill}"></div></div>
 <div class="ch-field"><label class="ch-field-label" for="admin-name">管理员用户名</label><div class="ch-input"><input id="admin-name" name="name" autocomplete="off" size="24" required value="${DEFAULT_ADMIN_NAME}"></div></div>
-<div class="ch-field"><label class="ch-field-label" for="admin-password" title="可留空；留空则生成初始密码，仅显示一次，首次登录必须修改">管理员密码（可选）</label><div class="ch-input"><input id="admin-password" type="password" name="password" autocomplete="new-password" maxlength="256"></div></div>`,
+<div class="ch-field"><label class="ch-field-label" for="admin-password" title="可留空；留空则生成初始密码，仅显示一次，首次登录必须修改">管理员密码（可选）</label><div class="ch-input"><input id="admin-password" type="password" name="password" autocomplete="new-password" maxlength="256"></div></div>
+<div class="ch-meta" data-password-policy><p>自设密码要求：</p><ul>${PASSWORD_POLICY_RULES.map((rule) => html`<li>${rule}</li>`)}</ul></div>`,
   submit: '创建管理员',
 })}
 ${tlsNotice(options, secure)}`,
