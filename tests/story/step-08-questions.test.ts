@@ -1,0 +1,364 @@
+// Step 08, a member asks about the product and its versions, finds mind maps, and reads what he asked and was told.
+// Written from the owner's target page, not from the code, and only through the doors a member's Circle and an administrator have
+// (the MCP tools, the console pages, the commands of circle-hub). What Circle answers is the model's business; what these tests
+// ask is whether the Hub hands Circle the facts the answer needs: where it looked, with which words, how many it found, what is
+// missing and who does what next, and who may read what a member asked and was told.
+//
+// A test whose name ends with （今天已有） describes what the Hub does today and must keep doing; the other tests describe the
+// goal and fail until it is built; a test.todo waits for a design that is not settled, and says for which one.
+// The cases of the step that others wrote (S08-8, S08-9, S08-10) are in step-08-permissions.test.ts.
+// Run: TZ=UTC node --test --test-concurrency=1 tests/story/step-08-questions.test.ts
+import assert from 'node:assert/strict';
+import { after, before, test } from 'node:test';
+import { startPostgres, type TemporaryPostgres } from '../../hub/testing/postgres.ts';
+import type { Bed } from '../acceptance/support/hub.ts';
+import type { McpClient } from '../acceptance/support/mcp.ts';
+import { DOCUMENTS } from '../fixtures/agile/index.ts';
+import { fixtureText } from '../fixtures/mindmaps/index.ts';
+import {
+  ANSWER_PAGE,
+  QUESTION_WORDS,
+  SAME_TITLE,
+  SIMILAR_MAPS,
+  askCommand,
+  askVersion,
+  cleanup,
+  consoleViewOfRun,
+  countOf,
+  directoryWithSimilarMaps,
+  exportCallLog,
+  exportOriginal,
+  memberOf,
+  openKnowledgeBed,
+  openQuestionStory,
+  readHubSkill,
+  readOriginal,
+  readVersionNodes,
+  rootOfBuild,
+  searchKnowledge,
+  searchMindMaps,
+  shareAnswer,
+  startReviewOf,
+  waitForSearchIndex,
+  type QuestionStory,
+} from './support/knowledge.ts';
+import { lacks, pageText } from './support/story-hub.ts';
+
+const cleanups = cleanup();
+let postgres: TemporaryPostgres;
+let bed: Bed;
+let member: McpClient;
+
+before(
+  async () => {
+    postgres = await startPostgres();
+    bed = await openKnowledgeBed(cleanups, { postgres, agile: directoryWithSimilarMaps(), packs: ['hub-observability'] });
+    await waitForSearchIndex(bed);
+    member = (await memberOf(bed, 'synthetic-member-a', ['case-location', 'case-review', 'source-read'])).circle;
+  },
+  { timeout: 240_000 },
+);
+
+after(async () => {
+  await cleanups.closeAll();
+  await postgres?.stop();
+});
+
+const escaped = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+// ------------------------------------------------------------------------------------------------------------------ S08-1
+
+test('S08-1 Hub 自带的技能，成员能发现它、读到它的说明（今天已有：文档技能也要走这条路）', async () => {
+  const skill = await readHubSkill(member, 'hub-observability');
+  assert.equal(skill.listed.isError, false, skill.listed.said);
+  assert.equal(skill.kind, 'skill', '成员看得到这个技能：' + skill.listed.said);
+  assert.match(skill.description, /^---\nname: hub-observability/, '读得到它的说明（SKILL.md）');
+});
+
+// S08-1, 等 Hub 文档技能的设计定下来. The goal: how to add a Hub member, how to connect PLM and how to build and connect an
+// automation test environment are generic components, and the Hub carries a document skill (the Hub doc skill) that answers them.
+// Circle loads it, looks the answer up and only then answers. The test will list the packs a member can see (list_task_packs),
+// find the Hub's own documentation skill by what it declares, read it with get_nodes (pack, file), and check that the three
+// questions each have an answer in it: the commands or pages to add a member, the way to connect PLM, the steps to build and
+// connect a test environment. Today the Hub bundles only a skill for reading its own call records.
+test.todo('S08-1 他问的是通用组件怎么用（加 Hub 成员、连 PLM、搭和接自动化测试环境）：Circle 载入 Hub 自带的文档技能，查到确认再回答（等 Hub 文档技能的设计定下来）');
+
+// ------------------------------------------------------------------------------------------------------------------ S08-2, S09-9, S15-1
+
+// S08-2, S09-9 and S15-1 are one effect, 等 knowledge-flow 的设计定下来. The goal: a version whose manual and command tree the
+// Hub never synced (the administrator pressed nothing) is answered all the same: the Hub reads them straight from the connected
+// generic MCP platforms (PLM, agile platform, document server, SVN, the automation platform's management) and answers when it
+// reads them. The test will not sync the version, put its manual on the document server and its command tree on the build site,
+// ask for it, and check that the answer carries the manual and the command tree of that version, that no sync ran (the sync
+// page and "circle-hub knowledge sync" have no new report) and that the same question works for a new version in step 15.
+// Today the version must be synced by the administrator first (see the tests of S08-3, which ask for versions nobody synced).
+test.todo('S08-2 S09-9 S15-1 问到的、要测的、新出的版本，Hub 里还没有手册和命令树：不用同步，直接从已对接的通用 MCP 平台读，读到就回答（等 knowledge-flow 的设计定下来）');
+
+// ------------------------------------------------------------------------------------------------------------------ S08-3
+
+/** The facts a member's Circle needs to tell him that a version has no material and where the Hub looked. */
+const noMaterialFacts = (asked: string): Record<string, RegExp> => ({
+  '说明这个版本没有资料（手册、命令树）': /没有[^。\n]{0,12}(资料|手册|命令树)|(资料|手册|命令树)[^。\n]{0,12}(没有|找不到|不存在|未找到)/,
+  '写明问的是哪个版本': new RegExp(escaped(asked)),
+  '写明查过文档服务器（手册）': /合成文档库|文档服务器|文档库/,
+  '写明查过构建站（命令树）': /合成构建站|构建站|版本服务器/,
+});
+
+const versionsWithoutMaterial: Array<{ what: string; ask: () => { build?: string; line?: string }; asked: () => string }> = [
+  { what: '构建站上列着、Hub 里没有、文档库里也没有它的手册和命令树的构建', ask: () => ({ build: bed.site.UNRELEASED }), asked: () => bed.site.UNRELEASED },
+  { what: '构建站、文档库和 Hub 都没听说过的构建', ask: () => ({ build: 'Rel_FAMX_9_9_9_99' }), asked: () => 'Rel_FAMX_9_9_9_99' },
+  { what: '一条没有任何资料的版本线', ask: () => ({ line: '9.9.9' }), asked: () => '9.9.9' },
+];
+
+for (const version of versionsWithoutMaterial) {
+  test('S08-3 问到' + version.what + '：回答说明这个版本没有资料，并写明查过哪里', async () => {
+    const told = await askVersion(member, version.ask());
+    assert.ok(!told.codes.includes('SOURCE_UNAVAILABLE') && !told.codes.includes('SOURCE_RETRYABLE'), '不是笼统的「对你不可用」或「暂时不可用」：' + told.said);
+    assert.deepEqual(lacks(told.said, noMaterialFacts(version.asked())), [], '回答没有说明这些事实。成员看到的回答：\n' + told.said);
+  });
+}
+
+test('S08-3 没有这个版本的资料时，不会拿别的版本的资料当成它给出去（今天已有）', async () => {
+  const others = new Set([rootOfBuild(bed, 'two', bed.site.RELEASED), rootOfBuild(bed, 'one', 'lumen-2.0.4-b30'), rootOfBuild(bed, 'one', 'lumen-2.1.0-b7')]);
+  for (const version of versionsWithoutMaterial) {
+    const told = await askVersion(member, version.ask());
+    const run = told.out.run as { root?: string } | undefined;
+    assert.ok(run === undefined || !others.has(run.root ?? ''), version.what + '：不能锁定别的版本的资料\n' + told.said);
+    assert.equal(told.out.nodes, undefined, version.what + '：不返回别的版本的节点');
+    assert.equal(told.out.result, undefined, version.what + '：没有结果');
+  }
+});
+
+test('S08-3 有资料的版本照常问得到，锁定的就是这个版本自己的资料（今天已有）', async () => {
+  const told = await askVersion(member, { build: bed.site.RELEASED });
+  assert.equal(told.isError, false, told.said);
+  const run = told.out.run as { root?: string; build?: string } | undefined;
+  assert.equal(run?.root, rootOfBuild(bed, 'two', bed.site.RELEASED));
+});
+
+// ------------------------------------------------------------------------------------------------------------------ S08-4
+
+/** "Not found" in the words the Hub may use for it: the goal says 没有找到; 不存在 and 没有写 say the same. */
+const ABSENT = /没有找到|不存在|没有写/;
+
+test('S08-4 手册里没有写这一条：回答直接说没有找到，写明查的是哪个版本的哪些资料，不返回不相干的内容充数', async () => {
+  const root = rootOfBuild(bed, 'one', 'lumen-2.1.0-b7');
+  const LUMEN_VERSION = /lumen-2\.1\.0-b7|2\.1\.0|\b2\.1\b/;
+  const told = await readVersionNodes(member, root, '/endpoints/PATCH/v1/pools');
+  assert.deepEqual(told.out.nodes ?? [], [], '不返回不相干的内容充数');
+  assert.deepEqual(
+    lacks(told.said, {
+      '直接说没有找到（没有写）': ABSENT,
+      '写明查的是哪个版本': LUMEN_VERSION,
+      '写明查的是这个版本的手册': new RegExp('(' + LUMEN_VERSION.source + ')[\\s\\S]{0,60}手册|手册[\\s\\S]{0,60}(' + LUMEN_VERSION.source + ')'),
+      '写明找的是什么': /PATCH/,
+    }),
+    [],
+    '回答没有说明这些事实。成员看到的回答：\n' + told.said,
+  );
+});
+
+test('S08-4 命令树里没有这条命令：回答直接说没有找到，写明查的是哪个版本的命令树，不说「状态未知」', async () => {
+  const root = rootOfBuild(bed, 'two', bed.site.RELEASED);
+  const VERSION = new RegExp(escaped(bed.site.RELEASED) + '|10\\.6\\.1');
+  const told = await askCommand(member, root, 'widget nosuchcommand');
+  assert.deepEqual(told.out.references, [], '不返回不相干的内容充数');
+  const missing = lacks(told.said, {
+    '直接说没有找到（没有这条命令）': ABSENT,
+    '写明查的是哪个版本': VERSION,
+    '写明查的是这个版本的命令树': new RegExp('(' + VERSION.source + ')[\\s\\S]{0,60}命令树|命令树[\\s\\S]{0,60}(' + VERSION.source + ')'),
+    '写明找的是什么': /nosuchcommand/,
+  });
+  if (/状态未知/.test(told.text)) missing.push('命令树里确实没有它，这是「没有找到」，不是「状态未知」');
+  assert.deepEqual(missing, [], '回答没有说明这些事实。成员看到的回答：\n' + told.said);
+});
+
+test('S08-4 同一个版本里手册有写的内容、命令树里有的命令，照常给出（今天已有）', async () => {
+  const written = await readVersionNodes(member, rootOfBuild(bed, 'one', 'lumen-2.1.0-b7'), '/endpoints/GET/v1/pools');
+  assert.equal(written.isError, false, written.said);
+  assert.ok(written.said.includes('列出池，按名称排序'), '手册写的那句话给出来：' + written.said);
+  const command = await askCommand(member, rootOfBuild(bed, 'two', bed.site.RELEASED), 'show health');
+  assert.equal(command.out.resolution, 'resolved', command.said);
+});
+
+// ------------------------------------------------------------------------------------------------------------------ S08-5
+
+// S08-5 and S08-6 (the directory): the agile platform's directory (document number, title, the folders above it and the root, at
+// most 200 documents, the words only disclosed, nothing scored) is a read of the system pack (agile:search). A member's Circle
+// asks for it through the workflow that reads originals (see searchMindMaps in support/knowledge.ts). Today no input slot of any
+// workflow accepts that read, so the Hub refuses the question ("输入槽 mindmap 不接受 agile:search 类型的外部对象") and these two tests
+// fail on that refusal. They state what the answer must hold once a member can ask: every map with its title, folders and
+// number; the words used and the places read. When the way to ask changes, only searchMindMaps changes.
+test('S08-5 按名字找到好几张脑图：全部列出来，每张带着能区分它们的标题、文件夹和文档编号，让他选，不自己挑一张', async () => {
+  const told = await searchMindMaps(member, SAME_TITLE);
+  const missing: string[] = [];
+  if (countOf(told.said, SAME_TITLE) < SIMILAR_MAPS.length) missing.push('三张同名的脑图都要列出：标题只出现了 ' + countOf(told.said, SAME_TITLE) + ' 次');
+  for (const map of SIMILAR_MAPS) {
+    if (!told.said.includes(map.id)) missing.push('文档编号 ' + map.id);
+    for (const label of map.folders) if (!told.said.includes(label)) missing.push('所在文件夹 ' + label);
+  }
+  assert.deepEqual(missing, [], '回答没有说明这些事实。成员看到的回答：\n' + told.said);
+});
+
+// ------------------------------------------------------------------------------------------------------------------ S08-6
+
+test('S08-6 在资料里按词找，一份也没有找到：回答写明用了什么词、查过哪些地方，不只说「找到 0 份」', async () => {
+  const words = '完全不存在的词语';
+  const told = await searchKnowledge(member, words, 'all');
+  assert.equal(told.isError, false, told.said);
+  assert.deepEqual(told.out.matches, [], '这个词在资料里哪里都没有');
+  assert.deepEqual(
+    lacks(told.said, {
+      '用了什么词': new RegExp(words),
+      '查过公共空间': /公共空间|(全部|所有)[^。\n]{0,6}空间/,
+    }),
+    [],
+    '回答没有说明这些事实。成员看到的回答：\n' + told.said,
+  );
+});
+
+test('S08-6 在脑图目录里按名字找不到：回答写明用了什么词、查过哪些地方', async () => {
+  const words = '完全不存在的脑图名';
+  const told = await searchMindMaps(member, words);
+  assert.deepEqual(
+    lacks(told.said, {
+      '用了什么词': new RegExp(words),
+      '查过敏捷平台和它的哪些根': /敏捷(测试)?平台|ORBIT|COMET/,
+    }),
+    [],
+    '回答没有说明这些事实。成员看到的回答：\n' + told.said,
+  );
+});
+
+// ------------------------------------------------------------------------------------------------------------------ S08-7
+
+test('S08-7 脑图在他本地（KityMinder 导出文件）：上传给 Hub 以后，和敏捷平台上的脑图一样开始评审，条目一样（今天已有）', async () => {
+  const uploaded = await member.upload(Buffer.from(fixtureText('review-150.km.json')), 'review-150.km.json');
+  const fromPlatform = await startReviewOf(member, bed, { external: 'agile:mindmap:' + DOCUMENTS.review });
+  const fromFile = await startReviewOf(member, bed, { reference: uploaded });
+  assert.equal(fromPlatform.isError, false, fromPlatform.text);
+  assert.equal(fromFile.isError, false, fromFile.text);
+  const labels = (answer: typeof fromFile): string[] => (answer.out.run?.items ?? []).map((item: { label: string }) => item.label).sort();
+  assert.ok(labels(fromPlatform).length > 0, '敏捷平台上的脑图有条目');
+  assert.deepEqual(labels(fromFile), labels(fromPlatform));
+});
+
+// S08-7, 等 knowledge-flow 的设计定下来 (the local mind map file). The goal: the mind map is on his own computer, or in another
+// format (an XMind file); he puts the file into Circle's workspace folder, Circle reads and analyses it, completes it from the
+// platforms connected to the Hub (the related defects, requirements and manuals) and compiles it as it does a mind map of the
+// agile platform. The test will hand the Hub the reading of an XMind file and of a local file with the defects, requirements and
+// manual sections Circle found, start the compile with it, and check that the run binds those sources next to the mind map as it
+// does for a mind map of the platform. Today the Hub takes a KityMinder JSON file only (the test above); XMind and the
+// completion from the platforms have no door.
+test.todo('S08-7 脑图在他本地或是别的格式（XMind）：放进 Circle 的 workspace 文件夹，Circle 读取分析、对接 Hub 上的平台补全，再和敏捷平台上的脑图一样编译（等 knowledge-flow 的设计定下来）');
+
+// ------------------------------------------------------------------------------------------------------------------ S08-12
+
+// S08-12, 等 knowledge-flow 的设计定下来. The goal: he builds a knowledge base of his own with knowledge-flow: he uploads or
+// picks knowledge-base components and fixes the format, the content and the form; it may be the content and structure of an MCP
+// system, a RAG knowledge base, plain text documents, one made from Circle's memory, or an external knowledge base. Once built, he
+// asks it in Circle like any other knowledge. The test will upload a component for plain text documents, build the knowledge base
+// from three synthetic documents, ask a question only they answer through the ordinary knowledge tools (get_nodes), and check that
+// the answer quotes the document, that the Hub verifies the quote, that nobody else reads it unless he sets it to shared, and that
+// the maintainer is the member who uploaded it. Today a knowledge base and a command tree are the Hub's own code, fed by the
+// administrator's sync; there is no door for a member to build one.
+test.todo('S08-12 他想搭一个自己的知识库：用 knowledge-flow 上传或选用组件、定下格式内容形式，建好以后在 Circle 里和别的知识一样问（等 knowledge-flow 的设计定下来）');
+
+// ------------------------------------------------------------------------------------------------------------------ S08-11
+
+let question: Promise<QuestionStory> | null = null;
+/** The one story of the case, told once: a member reads a page of the document store, asks in his own words, keeps a statement. */
+const questions = (): Promise<QuestionStory> => (question ??= openQuestionStory(cleanups, postgres));
+
+test('S08-11 他问到的内容和保存下来的结果，他自己读得到（今天已有）', { timeout: 240_000 }, async () => {
+  const q = await questions();
+  const original = await readOriginal(q.asker.circle, q.reference);
+  assert.equal(original.isError, false, original.said);
+  assert.ok(original.said.includes(ANSWER_PAGE.words), '读得到他问到的页面：' + original.said);
+  const kept = await readOriginal(q.asker.circle, q.saved.reference);
+  assert.equal(kept.isError, false, kept.said);
+  assert.ok(kept.said.includes(ANSWER_PAGE.words), '读得到他保存的结果：' + kept.said);
+  const found = await searchKnowledge(q.asker.circle, '并发连接数', 'all');
+  assert.ok((found.out.matches ?? []).length >= 1, '在资料里按词找得到他保存的结果：' + found.said);
+});
+
+test('S08-11 另一位普通成员读不到他问到的内容，也读不到他保存的结果（今天已有）', { timeout: 240_000 }, async () => {
+  const q = await questions();
+  for (const [what, reference] of [['他问到的页面', q.reference], ['他保存的结果', q.saved.reference]] as const) {
+    const told = await readOriginal(q.other.circle, reference);
+    assert.equal(told.isError, true, what + '：别的成员读不到\n' + told.said);
+    assert.ok(!told.said.includes(ANSWER_PAGE.words), what + '：回答里没有内容\n' + told.said);
+  }
+  const found = await searchKnowledge(q.other.circle, '并发连接数', 'all');
+  assert.deepEqual(found.out.matches, [], '别的成员在资料里按词找不到：' + found.said);
+  const web = await consoleViewOfRun(await q.story.console(q.other.user), q.run, q.sha256);
+  assert.equal(web.status, 404, '别的成员在控制台打不开这次运行');
+  assert.ok(!web.text.includes(ANSWER_PAGE.words), '控制台上也没有内容');
+});
+
+test('S08-11 管理员通过 MCP 读不到他问到的内容', { timeout: 240_000 }, async () => {
+  const q = await questions();
+  const told = await readOriginal(q.admin.circle, q.reference);
+  assert.equal(told.isError, true, '管理员也读不到他问到的页面。管理员读到的回答：\n' + told.said);
+  assert.ok(!told.said.includes(ANSWER_PAGE.words), '回答里没有内容\n' + told.said);
+});
+
+test('S08-11 管理员在控制台看不到他问到的内容：任务页和它链到的原件页上都没有', { timeout: 240_000 }, async () => {
+  const q = await questions();
+  const web = await consoleViewOfRun(await q.story.console(q.admin.user), q.run, q.sha256);
+  assert.ok(!web.text.includes(ANSWER_PAGE.words), '管理员在控制台读到了他问到的内容（共读了 ' + web.pages + ' 个页面）');
+});
+
+test('S08-11 管理员在命令行读不到他问到的内容：导出原件、显示运行都没有', { timeout: 240_000 }, async () => {
+  const q = await questions();
+  const exported = await exportOriginal(q.story, q.sha256);
+  assert.ok(exported.bytes === null || !exported.bytes.includes(ANSWER_PAGE.words), '管理员用 original export 导出了他问到的内容');
+  const shown = await q.story.circleHub(['run', 'show', q.run, '--json']);
+  assert.ok(!shown.text.includes(ANSWER_PAGE.words), 'circle-hub run show 显示了他问到的内容');
+});
+
+test('S08-11 管理员读不到他保存在自己空间里的结果，也找不到它（今天已有）', { timeout: 240_000 }, async () => {
+  const q = await questions();
+  const told = await readOriginal(q.admin.circle, q.saved.reference);
+  assert.equal(told.isError, true, told.said);
+  assert.ok(!told.said.includes(ANSWER_PAGE.words), told.said);
+  const found = await searchKnowledge(q.admin.circle, '并发连接数', 'all');
+  assert.deepEqual(found.out.matches, [], found.said);
+});
+
+test('S08-11 管理员仍看得到谁在什么时候调用了什么，但调用记录里没有内容（今天已有）', { timeout: 240_000 }, async () => {
+  const q = await questions();
+  const log = await exportCallLog(q.story, { user: q.asker.user.user.name });
+  assert.equal(log.command.code, 0, log.command.text);
+  const started = log.lines.find((line) => line.tool === 'start_run' && line.run === q.run);
+  assert.ok(started, '调用记录里有他开始这次运行的那一行：\n' + log.command.text);
+  assert.equal(started.user, q.asker.user.user.id, '记着是谁');
+  assert.ok(!Number.isNaN(Date.parse(started.at)), '记着什么时候：' + started.at);
+  assert.ok(log.lines.some((line) => line.tool === 'get_nodes'), '他按词找的那次调用也记着');
+  assert.ok(!log.command.text.includes(ANSWER_PAGE.words), '调用记录里没有他问到的内容');
+  assert.ok(!log.command.text.includes(QUESTION_WORDS), '调用记录里没有他自己的提问');
+  const web = await q.story.console(q.admin.user);
+  const records = await web.get('/console/records?user=' + q.asker.user.user.name);
+  assert.equal(records.status, 200);
+  const shown = pageText(records.body);
+  assert.match(shown, /synthetic-member-a[^|]{0,40}start_run/, '控制台的记录页一行写着是谁调用了什么：' + shown.slice(0, 600));
+  assert.match(shown, /\d{1,2}:\d{2}/, '写着什么时候');
+  assert.ok(!records.body.includes(ANSWER_PAGE.words) && !records.body.includes(QUESTION_WORDS), '记录页上没有内容，也没有他自己的提问');
+  const listing = await web.get('/console/runs');
+  assert.equal(listing.status, 200);
+  assert.ok(listing.body.includes(q.run) && listing.body.includes('synthetic-member-a'), '控制台的任务列表写着是谁的运行');
+  assert.ok(!listing.body.includes(ANSWER_PAGE.words), '任务列表里没有内容');
+});
+
+test('S08-11 他确认后分享到公共空间，别人才读得到分享的这条（今天已有）', { timeout: 240_000 }, async () => {
+  const q = await questions();
+  assert.equal((await readOriginal(q.other.circle, q.saved.reference)).isError, true, '分享以前别人读不到');
+  assert.deepEqual((await searchKnowledge(q.other.circle, '并发连接数', 'team')).out.matches, [], '分享以前别人在公共空间里找不到');
+  const shared = await shareAnswer(q.asker.circle, q.saved);
+  assert.equal(shared.isError, false, shared.said);
+  assert.ok(shared.shared !== null, '分享给了公共空间的一个位置：' + shared.said);
+  const read = await readOriginal(q.other.circle, shared.shared);
+  assert.equal(read.isError, false, read.said);
+  assert.ok(read.said.includes(ANSWER_PAGE.words), '分享以后别人读得到：' + read.said);
+  assert.ok(((await searchKnowledge(q.other.circle, '并发连接数', 'team')).out.matches ?? []).length >= 1, '分享以后别人在公共空间里找得到');
+});
