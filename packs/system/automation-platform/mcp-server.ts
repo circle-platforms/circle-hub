@@ -304,7 +304,7 @@ export function createAutomationPlatformMcpServer(deps: AutomationServerDeps, in
 
     if (name === 'bed/precheck') {
       if (typeof args.bed_id !== 'string' || args.bed_id === '') return mcpReply({ ok: false, code: 'invalid_parameters', text: '参数无效：bed/precheck 需要指定 bed_id。请填写环境编号后重试。' });
-      return mcpReply(deps.store.precheck(caller, { bed_id: args.bed_id, ...(args.probe !== null && typeof args.probe === 'object' ? { probe: args.probe as PrecheckProbeInput } : {}) }));
+      return mcpReply(await deps.store.precheck(caller, { bed_id: args.bed_id, ...(args.probe !== null && typeof args.probe === 'object' ? { probe: args.probe as PrecheckProbeInput } : {}) }));
     }
 
     if (name === 'bed/upgrade') {

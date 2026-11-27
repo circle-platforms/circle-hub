@@ -1,5 +1,18 @@
 // Core stateful service & policy logic for the generic automation-platform MCP server.
 import { executeBedVersionUpgrade, type UpgradeExecutorHooks, type VersionServerClient, type VersionUpgradeResult } from '../version-server/api.ts';
+import {
+  executeResidualCleanupWithRecheck,
+  formatAutomationPrecheckReport,
+  runAutoFixStep,
+  runAutomationPrecheck,
+  type AutomationPrecheckInput,
+  type AutoFixCheckProbe,
+  type BedLayer2Probe,
+  type JumpHostPrecheckProbe,
+  type PerCaseSkipEntry,
+  type PrecheckLayer,
+  type WorkbookLayer2Probe,
+} from './precheck.ts';
 import type {
   AutomationBedInventory,
   BedAuditEntry,
@@ -31,10 +44,27 @@ export interface RecheckProbeSnapshot {
 }
 
 export interface PrecheckProbeInput {
-  layer?: 'pre_compile_19' | 'pre_dispatch_bed_6' | 'pre_dispatch_workbook_4';
+  layer?: PrecheckLayer;
   residual_cleanup_confirmed?: boolean;
+  residual_user_confirmed?: boolean;
   checker_error?: string;
   extra_findings?: PrecheckFinding[];
+  jump_host?: JumpHostPrecheckProbe;
+  auto_fix_checks?: readonly AutoFixCheckProbe[];
+  serial_reset_configured?: boolean;
+  check_result_channel?: () => Promise<{ export_path_reachable: boolean; status_query_reachable: boolean }>;
+  check_residuals?: () => Promise<readonly { device: string; known_ledger_items?: readonly string[]; foreign_items?: readonly string[] }[]>;
+  bed_probe?: BedLayer2Probe;
+  workbook_probe?: WorkbookLayer2Probe;
+  per_case_skips?: readonly PerCaseSkipEntry[];
+  secrets?: Readonly<Record<string, string>>;
+  /** Explicit separate post-precheck auto-fix step (never runs implicitly during read-only precheck). */
+  run_auto_fix?: boolean;
+  auto_fix_executors?: Partial<Record<'framework_mirror' | 'framework_projection' | 'excel_template' | 'excel_contract', () => Promise<{ ok: boolean; detail?: string }>>>;
+  /** Explicit S11-7 post-precheck confirmed cleanup + re-read step (refused unless user confirmed). */
+  execute_residual_cleanup?: boolean;
+  clear_residuals?: (items: readonly string[]) => Promise<void>;
+  recheck_residuals?: () => Promise<readonly { device: string; known_ledger_items?: readonly string[]; foreign_items?: readonly string[] }[]>;
 }
 
 export class AutomationPlatformStore {
@@ -472,7 +502,7 @@ export class AutomationPlatformStore {
     };
   }
 
-  precheck(caller: CallerIdentity, input: { bed_id: string; probe?: PrecheckProbeInput }): PlatformToolResult {
+  async precheck(caller: CallerIdentity, input: { bed_id: string; probe?: PrecheckProbeInput }): Promise<PlatformToolResult> {
     const bed = this.#beds.get(input.bed_id);
     if (!bed) return { ok: false, code: 'not_found', text: `不存在：自动化平台未找到环境 ${input.bed_id}。请核对环境名称后重试。` };
     if (!this.isAuthorized(bed, caller)) {
@@ -480,91 +510,69 @@ export class AutomationPlatformStore {
     }
 
     const probe = input.probe ?? {};
-    const layer = probe.layer ?? 'pre_compile_19';
-    if (probe.checker_error) {
-      const finding: PrecheckFinding = {
-        key: 'precheck_runner',
-        title_zh: '预检查执行器状态',
-        owner_component: 'automation_platform',
-        severity: '严重问题',
-        remediation_kind: 'notify_only',
-        unknown_from_checker_error: true,
-        evidence: '预检探测未取得结构化结果（执行器返回未知错误）',
-        next_action: '请检查跳板机或网关连接后重跑预检查，禁止在未知状态下直接放行',
-      };
-      return {
-        ok: true,
-        text: `环境 ${input.bed_id} 预检查结果未知：预检执行器异常，未放行`,
-        data: {
-          schema: 'env-precheck-contract@1',
-          bed_id: input.bed_id,
-          layer,
-          checklist_version: 'infotest-1127-v1',
-          ready: false,
-          auto_remediation_attempted: false,
-          findings: [finding],
-          residual_cleanup: {
-            detected: bed.residual_items.length > 0,
-            known_ledger_items: [],
-            foreign_items_to_clear: [...bed.residual_items],
-            user_confirmed: Boolean(probe.residual_cleanup_confirmed),
-          },
-          per_case_skips: [],
-        },
-      };
-    }
+    const userConfirmed = Boolean(probe.residual_user_confirmed ?? probe.residual_cleanup_confirmed);
+    const engineInput: AutomationPrecheckInput = {
+      bed_id: input.bed_id,
+      bed,
+      layer: probe.layer ?? 'pre_compile_19',
+      checker_error: probe.checker_error,
+      extra_findings: probe.extra_findings,
+      jump_host: probe.jump_host,
+      auto_fix_checks: probe.auto_fix_checks,
+      serial_reset_configured: probe.serial_reset_configured,
+      check_result_channel: probe.check_result_channel,
+      check_residuals: probe.check_residuals,
+      bed_probe: probe.bed_probe,
+      workbook_probe: probe.workbook_probe,
+      residual_user_confirmed: userConfirmed,
+      per_case_skips: probe.per_case_skips,
+      secrets: probe.secrets,
+    };
 
-    const findings: PrecheckFinding[] = [...(probe.extra_findings ?? [])];
-    for (const dev of bed.inventory.devices) {
-      if (dev.health !== 'healthy') {
-        findings.push({
-          key: `device_health:${dev.name}`,
-          title_zh: '设备连接与健康状态',
-          owner_component: 'automation_platform',
-          device: dev.name,
-          severity: '严重问题',
-          remediation_kind: 'human_action',
-          evidence: `设备 ${dev.name}（${dev.management_ip}）当前状态为 ${dev.health}`,
-          next_action: `请联系环境主人 ${bed.owner.display_name} 修复设备连接后重跑预检查`,
-        });
-      }
-    }
-
-    const residualDetected = bed.residual_items.length > 0;
-    const confirmed = Boolean(probe.residual_cleanup_confirmed);
-    if (residualDetected && !confirmed) {
-      findings.push({
-        key: 'residual_cleanup',
-        title_zh: '设备上历史残留配置检查',
-        owner_component: 'automation_platform',
-        severity: '警告',
-        remediation_kind: 'human_action',
-        evidence: `检测到 ${bed.residual_items.length} 项残留：${bed.residual_items.join('、')}`,
-        next_action: '先向使用者展示以上完整残留清单，确认后再清理；未经确认绝不自动清配置',
+    let report = await runAutomationPrecheck(engineInput);
+    let autoFixActions: Array<{ key: string; action_id: string; ok: boolean; evidence: string }> | undefined;
+    if (probe.run_auto_fix) {
+      const fixed = await runAutoFixStep({
+        report,
+        input: engineInput,
+        executors: probe.auto_fix_executors,
       });
-    } else if (residualDetected && confirmed) {
-      bed.residual_items = [];
+      report = fixed.report;
+      autoFixActions = fixed.actions;
     }
 
-    const blocked = findings.some((f) => f.severity === '严重问题' || f.severity === '警告');
+    if (probe.execute_residual_cleanup && probe.clear_residuals && probe.recheck_residuals) {
+      const cleaned = await executeResidualCleanupWithRecheck({
+        report,
+        clearFn: probe.clear_residuals,
+        recheckResiduals: probe.recheck_residuals,
+      });
+      if (!cleaned.ok) {
+        return {
+          ok: false,
+          code: report.residual_cleanup.user_confirmed ? 'temporarily_unavailable' : 'invalid_parameters',
+          text: cleaned.text,
+          data: { ...report, remaining_residuals: cleaned.remaining },
+        };
+      }
+      bed.residual_items = [];
+      report = await runAutomationPrecheck({ ...engineInput, residual_user_confirmed: true });
+    }
+
+    const formatted = formatAutomationPrecheckReport(report);
+    const summaryPrefix = report.findings.some((f) => f.unknown_from_checker_error)
+      ? `环境 ${input.bed_id} 预检查结果未知：预检执行器异常，未放行`
+      : report.ready
+        ? `环境 ${input.bed_id} 预检查通过`
+        : `环境 ${input.bed_id} 预检查发现 ${report.findings.filter((f) => f.severity !== '正常').length} 项待处理问题，暂未放行`;
+
     return {
       ok: true,
-      text: blocked ? `环境 ${input.bed_id} 预检查发现 ${findings.length} 项问题，暂未放行` : `环境 ${input.bed_id} 预检查通过`,
+      text: `${summaryPrefix}\n${formatted}`,
       data: {
-        schema: 'env-precheck-contract@1',
-        bed_id: input.bed_id,
-        layer,
-        checklist_version: 'infotest-1127-v1',
-        ready: !blocked,
-        auto_remediation_attempted: residualDetected && confirmed,
-        findings,
-        residual_cleanup: {
-          detected: residualDetected,
-          known_ledger_items: [],
-          foreign_items_to_clear: residualDetected && !confirmed ? [...bed.residual_items] : [],
-          user_confirmed: confirmed,
-        },
-        per_case_skips: [],
+        ...report,
+        formatted,
+        ...(autoFixActions ? { auto_fix_actions: autoFixActions } : {}),
       },
     };
   }
