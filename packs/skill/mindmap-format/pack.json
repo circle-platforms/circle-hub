@@ -12,6 +12,11 @@
       "size": 2255
     },
     {
+      "path": "functions/call-error.ts",
+      "sha256": "63bace9745b3dd128c6fdb94e927ca68867e20465529ae6132566213cbe7ff7f",
+      "size": 3322
+    },
+    {
       "path": "functions/format.ts",
       "sha256": "2bbc51a42b729dcabb7f587fcc3a400f867679e66f072210ec686eb73f222ff2",
       "size": 10431
@@ -20,6 +25,11 @@
       "path": "functions/generated/protocol.ts",
       "sha256": "ae29107e817a335b6fea62b616d96f3ce49ff79341d1dd51dadd2467933ad809",
       "size": 259
+    },
+    {
+      "path": "functions/generated/vocabulary.ts",
+      "sha256": "18b5252ec45fec48185200bacb1b5b3ab15623b9071fddf824bc4fa05784876d",
+      "size": 1117
     },
     {
       "path": "functions/json-walk.ts",
@@ -33,8 +43,8 @@
     },
     {
       "path": "functions/modules/case-structure/index.ts",
-      "sha256": "98b5a39d5dc21bf9017bec09e014a5f1c471a8dcdd0a7c699624ec3915e4ecbf",
-      "size": 26976
+      "sha256": "7fd4bc06f7f8930be6ba444269c3871757034a72e165653ddae93a949229c16e",
+      "size": 23575
     },
     {
       "path": "functions/modules/case-structure/policy.json",
@@ -48,8 +58,8 @@
     },
     {
       "path": "functions/search-report.ts",
-      "sha256": "b29f7a61dc7d77e296e062c4ab2f1afe7a009df2cf5a250bcf154648c7cee03b",
-      "size": 4702
+      "sha256": "341ddc83b8d8379676d9d2f58b5ceebfdd4cbb4d770671ea476d739973c01e26",
+      "size": 4684
     },
     {
       "path": "functions/selectors.ts",
@@ -63,8 +73,8 @@
     },
     {
       "path": "functions/xmind.ts",
-      "sha256": "0321e1974112ff383656717970f7276732da4a65497b47f45e40f09446b52cb7",
-      "size": 28565
+      "sha256": "313458a91740232069cc454dbcbdb2618c4eade19764662e16a09e641de34730",
+      "size": 36783
     },
     {
       "path": "skill.json",
@@ -118,13 +128,13 @@
     },
     {
       "path": "tools/read-mindmap.ts",
-      "sha256": "b85bf505ee62f35a5c14c7644081153cfe219b6022e3a987881908af5d97bf63",
-      "size": 13419
+      "sha256": "d979f81d12f93217cc26448cc7dffa5ed62032012ac5082fd6866830a50843b4",
+      "size": 13488
     },
     {
       "path": "tools/workspace-scan.ts",
-      "sha256": "1f693fda45902c4538bb297b37199c23e0371ffddb5cecd09b983275f29b8683",
-      "size": 13500
+      "sha256": "9abd51f89b424aba9211d176e130854d176007b30478cce0652ac30b67f06b25",
+      "size": 13545
     }
   ]
 }

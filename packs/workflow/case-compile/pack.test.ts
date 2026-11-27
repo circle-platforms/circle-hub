@@ -96,14 +96,14 @@ test('--run is the run id or the run directory in every declaration, and nothing
     for (const placeholder of placeholders) assert.ok(placeholder === '<运行目录>' || placeholder === '<run directory>', `${file}: ${placeholder}`);
     assert.equal(run.placeholder, '<运行目录>', file);
   }
-  assert.deepEqual(directories.sort(), ['recompose/tools/check-record.cli.json', 'tools/check-plan.cli.json', 'tools/cmd-lookup.cli.json', 'tools/cmd-select-plumb.cli.json', 'tools/cmd-verify-plumb.cli.json', 'tools/fidelity-apply.cli.json', 'tools/fidelity-brief.cli.json', 'tools/fidelity-plumb.cli.json', 'tools/generate-workbook.cli.json', 'tools/seal-recompose.cli.json', 'tools/task-brief.cli.json']);
+  assert.deepEqual(directories.sort(), ['recompose/tools/check-record.cli.json', 'tools/check-plan.cli.json', 'tools/cmd-select-plumb.cli.json', 'tools/cmd-verify-plumb.cli.json', 'tools/contract-lookup.cli.json', 'tools/fidelity-apply.cli.json', 'tools/fidelity-brief.cli.json', 'tools/fidelity-plumb.cli.json', 'tools/generate-workbook.cli.json', 'tools/seal-recompose.cli.json', 'tools/task-brief.cli.json']);
   assert.deepEqual(ids.sort(), ['recompose/tools/download-run.cli.json', 'recompose/tools/submit-records.cli.json', 'tools/download-returns.cli.json', 'tools/download-run.cli.json', 'tools/fetch-run.cli.json', 'tools/refresh-late.cli.json', 'tools/submit-plans.cli.json']);
   const texts = [
     'SKILL.md', 'recompose/SKILL.md', ...readdirSync(join(PACK_DIR, 'tools')).filter((name) => name.endsWith('.md')).map((name) => `tools/${name}`),
     ...readdirSync(join(PACK_DIR, 'agents')).map((name) => `agents/${name}`),
     ...readdirSync(join(PACK_DIR, 'tools')).filter((name) => name.endsWith('.ts') && !name.endsWith('.test.ts')).map((name) => `tools/${name}`),
     ...readdirSync(join(PACK_DIR, 'recompose', 'tools')).filter((name) => name.endsWith('.ts') && !name.endsWith('.test.ts')).map((name) => `recompose/tools/${name}`),
-    'functions/subagent-roles.ts', 'functions/plan-boundary.ts', 'functions/authoring-brief.ts', 'functions/fidelity.ts', 'functions/cmd-lookup.ts',
+    'functions/subagent-roles.ts', 'functions/plan-boundary.ts', 'functions/authoring-brief.ts', 'functions/fidelity.ts',
     '../../../docs/member-guide.md',
   ];
   for (const file of texts) assert.doesNotMatch(read(file), /--run\s+['"]?[<\w./\-\u4e00-\u9fff>]*run\.json/, file);

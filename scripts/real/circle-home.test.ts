@@ -616,6 +616,11 @@ test('the case-compile, recompose and jev skill commands, filled in as Circle ha
           expectedScripts: ['assemble-delivery.ts', 'download-returns.ts', 'download-run.ts', 'open-compile.ts', 'open-merge.ts', 'pipeline.ts', 'task-brief.ts'],
         },
         {
+          name: 'command-tools',
+          dir: fileURLToPath(new URL('../../packs/skill/command-tools/', import.meta.url)),
+          expectedScripts: ['cmd-lookup.ts'],
+        },
+        {
           name: 'mindmap-format',
           dir: fileURLToPath(new URL('../../packs/skill/mindmap-format/', import.meta.url)),
           expectedScripts: ['locate-quotes.ts', 'parse-model.ts', 'read-mindmap.ts'],
@@ -657,6 +662,10 @@ test('the case-compile, recompose and jev skill commands, filled in as Circle ha
           前缀: '0',
           '8位摘要': 'aaaaaaaa',
           运行目录: 'case-compile-run',
+          命令词: 'orbit beacon add',
+          命令词前缀: 'orbit beacon',
+          待核验命令: 'orbit link on',
+          命令列表JSON: 'commands.json',
           核对目录: 'fidelity',
           核对任务目录: 'fidelity-tasks',
           核对文件: 'fidelity/0.brief.json',
@@ -721,7 +730,7 @@ test('the case-compile, recompose and jev skill commands, filled in as Circle ha
           }
         }
       }
-      assert.deepEqual([...taskFileScripts].sort(), ['case-compile/tools/check-plan.ts', 'case-compile/tools/cmd-lookup.ts', 'recompose/tools/check-record.ts']);
+      assert.deepEqual([...taskFileScripts].sort(), ['case-compile/tools/check-plan.ts', 'case-compile/tools/contract-lookup.ts', 'command-tools/tools/cmd-lookup.ts', 'recompose/tools/check-record.ts']);
 
       const jevDir = fileURLToPath(new URL('../../packs/workflow/knowledge-contribution/tools/jev/', import.meta.url));
       const jevSkill = join(home, 'skills', 'jev');

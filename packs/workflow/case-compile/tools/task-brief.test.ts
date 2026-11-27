@@ -21,7 +21,7 @@ import { CallFailure, formatCallError, PROSE_WRAP_MAX_CHARS } from '../functions
 import { stage } from '../pack-files.ts';
 import { lookupFixture, writeLookupDownload } from '../testing/lookup-fixture.ts';
 import { signTypedRuntime } from '../testing/typed-fixtures.ts';
-import { main as lookupMain } from './cmd-lookup.ts';
+import { main as lookupMain } from '../../../skill/command-tools/tools/cmd-lookup.ts';
 import {
   buildTaskBrief,
   main,
@@ -1172,29 +1172,32 @@ test('the writer is taught the command lookup: its task file prints the command 
 
     const given = { caseRef: 'case-101', briefPath: 'briefs/01.md', outPath: 'plans/01.json', cwd: workDir, packRoot: packDir };
     const withRun = await buildTaskBrief({ ...given, role: '脚本编写', runDir: 'plan-run' });
-    const lookup = `node '${packDir}/tools/cmd-lookup.ts' --run '${workDir}/plan-run' --param '<命令词，可带参数>'`;
+    const commandToolsDir = join(realpathSync(root), 'command-tools');
+    const lookup = `node '${commandToolsDir}/tools/cmd-lookup.ts' --run '${workDir}/plan-run' --param '<命令词，可带参数>'`;
+    const contractLookup = `node '${packDir}/tools/contract-lookup.ts' --run '${workDir}/plan-run' --method '<对象>.<方法>'`;
     assert.ok(withRun.includes(`\`${lookup}\``), withRun);
+    assert.ok(withRun.includes(`\`${contractLookup}\``), withRun);
     assert.ok(withRun.includes(`\`node '${packDir}/tools/check-plan.ts' --file 'plans/01.json' --run '${workDir}/plan-run'\``), 'the check takes the run directory too');
     assert.ok(!/--run '[^']*run\.json'/.test(withRun), 'no printed command passes the run.json file');
-    assert.ok(new RegExp(`命令查询工具（\`tools/cmd-lookup\\.ts\`，[0-9.]+ (KB|MB|字节)）：${packDir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/tools/cmd-lookup\\.ts`).test(withRun), 'each reference is listed with its size');
+    assert.ok(new RegExp(`合约与块查询工具（\`tools/contract-lookup\\.ts\`，[0-9.]+ (KB|MB|字节)）：${packDir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/tools/contract-lookup\\.ts`).test(withRun), 'each reference is listed with its size');
     const listed = (name: string) => { const row = new RegExp('（`' + name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '`，([0-9.]+) (KB|MB)）').exec(withRun); assert.ok(row, name); return Number(row![1]) * (row![2] === 'MB' ? 1024 : 1); };
     assert.ok(withRun.indexOf('`tools/plan-fields.md`') < withRun.indexOf('`slots.schema.json`'));
     assert.ok(listed('slots.schema.json') > 4 * listed('tools/plan-fields.md'));
     assert.ok(withRun.includes('--heads \'<命令词前缀>\''));
-    assert.ok(withRun.includes('不在 knowledge/commands.txt、manual.txt 里逐段 grep 或分页读'));
-    for (const form of ["`--method '<对象>.<方法>'` 查某个方法能不能用及怎么写", "`--methods '<对象>'` 列某对象的方法", "`--block '<块种类>'` 查块种类的必填、可选字段和示例"]) assert.ok(withRun.includes(form), form);
+    for (const form of ["`--methods '<对象>'` 列某对象的方法", "`--block '<块种类>'` 查块种类的必填、可选字段和示例"]) assert.ok(withRun.includes(form), form);
     assert.ok(withRun.includes('不在 contract.json、profile.json、slots.schema.json、tables/blocks-format.json 里逐段读'));
     assert.ok(withRun.indexOf(lookup) < withRun.indexOf('写入后执行自检'), 'the lookup is told before the check');
     assert.ok(withRun.includes(`node '${packDir}/tools/check-plan.ts' --file`), 'the check is still told');
 
     const bare = await buildTaskBrief({ ...given, role: '脚本编写' });
-    assert.ok(bare.includes(`node '${packDir}/tools/cmd-lookup.ts' --run '<运行目录>' --param`));
+    assert.ok(bare.includes(`node '${commandToolsDir}/tools/cmd-lookup.ts' --run '<运行目录>' --param`));
+    assert.ok(bare.includes(`node '${packDir}/tools/contract-lookup.ts' --run '<运行目录>' --method`));
     assert.ok(!bare.includes('<下载目录>/run.json'));
 
     const writer = renderAgentDefinition(SUBAGENT_ROLES.find((role) => role.key === 'plan')!);
-    assert.ok(writer.includes('`check-plan.ts --file` 自检，和 `cmd-lookup.ts` 查询（`--param`/`--heads` 查命令写法，`--method`/`--methods`/`--block` 查执行器规则与块字段）'));
+    assert.ok(writer.includes('`check-plan.ts --file` 自检、`command-tools` 的 `cmd-lookup.ts` 查询（`--param`/`--heads`/`--check` 查命令写法与校验）和 `contract-lookup.ts` 查询（`--method`/`--methods`/`--block` 查执行器规则与块字段）'));
     assert.ok(writer.includes("先跑任务文件给出的 `cmd-lookup.ts --param '<命令词>'`，一次给全"));
-    assert.ok(writer.includes("查某个对象.方法能不能用及怎么写（启用与否和原因、签名、G/H/I 写法、类型化权限与允许的程序和字面命令、效果预算、取格、座位）用 `--method '<对象>.<方法>'`，列某对象的方法用 `--methods '<对象>'`，查块种类的必填、可选字段和示例用 `--block '<块种类>'`"));
+    assert.ok(writer.includes("跑 `contract-lookup.ts --method '<对象>.<方法>'`，列某对象的方法用 `--methods '<对象>'`，查块种类的必填、可选字段和示例用 `--block '<块种类>'`"));
     assert.ok(writer.includes('不在 `knowledge/commands.txt`、`manual.txt`、`contract.json`、`profile.json`、`slots.schema.json`、`tables/blocks-format.json` 里逐段 grep 或分页读'));
 
     for (const [key, turns] of [['recompose', 80], ['plan', 100], ['fidelity', 25], ['attribute', 60]] as const) {
@@ -1204,12 +1207,12 @@ test('the writer is taught the command lookup: its task file prints the command 
     }
     const recomposer = SUBAGENT_ROLES.find((role) => role.key === 'recompose')!;
     const recomposerRole = renderAgentDefinition(recomposer);
-    assert.ok(recomposerRole.includes('只有两种：`check-record.ts --file` 自检，和 `cmd-lookup.ts` 查询（`--param`/`--heads` 查命令写法）'));
+    assert.ok(recomposerRole.includes('只有两种：`check-record.ts --file` 自检，和 `command-tools` 的 `cmd-lookup.ts` 查询（`--param`/`--heads`/`--check` 查命令写法与校验）'));
     assert.ok(recomposerRole.includes("可以跑任务文件给出的 `cmd-lookup.ts --param '<命令词>'`，一次给全"));
     const recomposerTask = renderTaskBrief({ role: recomposer, caseRef: 'case-101', briefPath: 'recompose-run/items/01.json', outPath: 'records/01.json', skillDir: packDir, scopeText: '范围', frozenRunDir: join(workDir, 'recompose-run') });
-    assert.ok(recomposerTask.includes(`\`node '${packDir}/tools/cmd-lookup.ts' --run '${workDir}/recompose-run' --param '<命令词，可带参数>'\``), recomposerTask);
-    assert.ok(recomposerTask.includes("换成 `--heads '<命令词前缀>'` 列某个前缀下的命令头；只读本次下载，不调 Hub。"));
-    for (const word of ['--method', '--block', 'contract.json']) assert.ok(!recomposerTask.includes(word) && !recomposerRole.includes(word), `the recomposer is told nothing of ${word}`);
+    assert.ok(recomposerTask.includes(`\`node '${commandToolsDir}/tools/cmd-lookup.ts' --run '${workDir}/recompose-run' --param '<命令词，可带参数>'\``), recomposerTask);
+    assert.ok(recomposerTask.includes("换成 `--heads '<命令词前缀>'` 列某个前缀下的命令头"));
+    for (const word of ['--method', '--block', 'contract.json', 'contract-lookup']) assert.ok(!recomposerTask.includes(word) && !recomposerRole.includes(word), `the recomposer is told nothing of ${word}`);
     assert.ok(recomposerTask.indexOf('cmd-lookup.ts') < recomposerTask.indexOf('写入后执行自检'), 'the lookup is told before the check');
     for (const role of SUBAGENT_ROLES.filter((candidate) => candidate.key !== 'plan' && candidate.key !== 'recompose')) {
       assert.ok(!renderAgentDefinition(role).includes('cmd-lookup'), `${role.agentName} role text`);
@@ -1232,7 +1235,7 @@ test('--run means one thing in task-brief.ts and cmd-lookup.ts: the run director
     await writeLookupDownload(join(workDir, 'plan-run'), lookupFixture());
     const given = { caseRef: 'case-101', briefPath: 'briefs/01.md', outPath: 'plans/01.json', cwd: workDir, packRoot: packDir, role: '脚本编写' };
 
-    assert.ok((await buildTaskBrief({ ...given, runDir: 'plan-run' })).includes('命令查询工具'));
+    assert.ok((await buildTaskBrief({ ...given, runDir: 'plan-run' })).includes('合约与块查询工具'));
     let out = '', err = '';
     assert.equal(await lookupMain(['--run', 'plan-run', '--param', 'orbit beacon add'], { out: (text) => { out += text; }, err: (text) => { err += text; }, cwd: workDir }), 0, err);
     assert.match(out, /^# 命令 orbit beacon add/);

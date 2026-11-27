@@ -1,6 +1,7 @@
 import { lstat, readdir, readFile, realpath } from 'node:fs/promises';
 import { isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
-import { MindmapCallError, type CaseRule } from '../functions/modules/case-structure/index.ts';
+import { MindmapCallError } from '../functions/call-error.ts';
+import { type CaseRule } from '../functions/modules/case-structure/index.ts';
 import {
   readMindmapDocumentBytes,
   type MindmapClues,

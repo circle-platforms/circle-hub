@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { zipSync } from 'fflate';
+import { deflateRawSync } from 'node:zlib';
 import {
   buildMindmapSearchReport,
   detectMindmapFormat,
@@ -19,6 +19,61 @@ import { main as readMindmapCli } from '../tools/read-mindmap.ts';
 
 function enc(text: string): Uint8Array {
   return new TextEncoder().encode(text);
+}
+
+function zipSync(entries: Record<string, Uint8Array>): Uint8Array {
+  const localParts: Uint8Array[] = [];
+  const cdParts: Uint8Array[] = [];
+  let offset = 0;
+  let count = 0;
+  for (const [name, raw] of Object.entries(entries)) {
+    count += 1;
+    const nameBytes = enc(name);
+    const compressed = new Uint8Array(deflateRawSync(raw));
+    const localHeader = new Uint8Array(30 + nameBytes.length);
+    const lv = new DataView(localHeader.buffer);
+    lv.setUint32(0, 0x04034b50, true);
+    lv.setUint16(4, 20, true);
+    lv.setUint16(6, 0x0800, true);
+    lv.setUint16(8, 8, true);
+    lv.setUint32(18, compressed.length, true);
+    lv.setUint32(22, raw.length, true);
+    lv.setUint16(26, nameBytes.length, true);
+    localHeader.set(nameBytes, 30);
+
+    const cd = new Uint8Array(46 + nameBytes.length);
+    const cv = new DataView(cd.buffer);
+    cv.setUint32(0, 0x02014b50, true);
+    cv.setUint16(4, 20, true);
+    cv.setUint16(6, 20, true);
+    cv.setUint16(8, 0x0800, true);
+    cv.setUint16(10, 8, true);
+    cv.setUint32(20, compressed.length, true);
+    cv.setUint32(24, raw.length, true);
+    cv.setUint16(28, nameBytes.length, true);
+    cv.setUint32(42, offset, true);
+    cd.set(nameBytes, 46);
+
+    localParts.push(localHeader, compressed);
+    cdParts.push(cd);
+    offset += localHeader.length + compressed.length;
+  }
+  const cdSize = cdParts.reduce((s, p) => s + p.length, 0);
+  const eocd = new Uint8Array(22);
+  const ev = new DataView(eocd.buffer);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(8, count, true);
+  ev.setUint16(10, count, true);
+  ev.setUint32(12, cdSize, true);
+  ev.setUint32(16, offset, true);
+  const total = offset + cdSize + eocd.length;
+  const out = new Uint8Array(total);
+  let at = 0;
+  for (const part of [...localParts, ...cdParts, eocd]) {
+    out.set(part, at);
+    at += part.length;
+  }
+  return out;
 }
 
 test('08-4 parseXmindBytes supports Zen content.json multi-sheet, markers, labels, notes, and clues', () => {

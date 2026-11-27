@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "command-qa-input",
+  "description": "Standalone command manual Q&A and locked command checking request for command-tools.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["run", "mode"],
+  "properties": {
+    "run": { "type": "string", "minLength": 1, "description": "Frozen run directory containing run.json and knowledge/nodes.jsonl." },
+    "mode": { "type": "string", "enum": ["param", "heads", "verify"], "description": "Query or command checking mode." },
+    "query": { "type": "string", "minLength": 1, "description": "Command words or prefix for param/heads mode." },
+    "commands": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 }, "description": "Candidate commands to verify in verify mode." },
+    "json": { "type": "boolean", "description": "Emit structured JSON output instead of plain text." }
+  },
+  "allOf": [
+    { "if": { "properties": { "mode": { "enum": ["param", "heads"] } } }, "then": { "required": ["query"] } },
+    { "if": { "properties": { "mode": { "const": "verify" } } }, "then": { "required": ["commands"] } }
+  ]
+}

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
-import { MindmapCallError, formatMindmapError, type CallCategory, type CaseRule } from '../functions/modules/case-structure/index.ts';
+import { MindmapCallError, formatMindmapError, type CallCategory } from '../functions/call-error.ts';
+import { type CaseRule, type ReadMindmapReport } from '../functions/modules/case-structure/index.ts';
 import { readMindmapDocumentBytes, type MindmapFormatOption, type ReadMindmapDocumentResult } from '../functions/xmind.ts';
 import { readWorkspaceMindmaps } from './workspace-scan.ts';
 

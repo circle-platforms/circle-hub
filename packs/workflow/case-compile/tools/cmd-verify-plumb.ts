@@ -42,7 +42,7 @@ import {
 import { loadRunStructuredContext, readKnowledge } from './authoring-brief.ts';
 import { downloadedTree } from './check-plan.ts';
 import { resolveRunDirectory } from './workspace-path.ts';
-import type { LockedTree } from '../functions/catalog-selection.ts';
+import type { LockedTree } from '../functions/generated/skills/command-tools/command-check/catalog-selection.ts';
 
 const USAGE =
   'node <技能目录>/tools/cmd-verify-plumb.ts (--file <plan.json> | --plans <plansDir>) (--run <runDir> | --knowledge <knowledgeDir>) [--item <item.json>] [--context-mode <state|node>] [--base-url <url>] [--model <id>] [--ca-file <pem>] [--ca-sha256 <hex>] [--cache-dir <dir>] [--no-cache] [--audit-out <jsonl>] [--strict-review] [--tree-only] [--judge <plumb|jev>] [--out <report.json>] [--key-stdin]';

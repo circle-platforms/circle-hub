@@ -63,7 +63,7 @@ workflow({"script_path":"<技能目录>/workflows/compile-loop.js","args":{"pipe
 
 ## 2. 脚本编写
 
-先整份下载再读原始用例，本地读搜 `knowledge/`（“· 引用”行是标注，下面是原文），不逐页读 Hub；查命令写法跑 `tools/cmd-lookup.ts --run <运行目录> --param '<命令>'`，不逐段 grep。`items/<序号>.json`、`briefs/<序号>.md` 列有命令、参数、恢复法与待填计划。
+先整份下载再读原始用例，本地读搜 `knowledge/`（“· 引用”行是标注，下面是原文），不逐页读 Hub；查命令写法用 `command-tools` 技能的 `cmd-lookup.ts`（`--run <运行目录> --param '<命令>'`），查执行器方法和块种类用 `tools/contract-lookup.ts`，不逐段 grep。`items/<序号>.json`、`briefs/<序号>.md` 列有命令、参数、恢复法与待填计划。
 
 一条原始用例一个子代理，由第 0 节的流水线生成任务，由工作流派发 `case-compile:compile-writer`，不合并用例；没过关口的条目由它带着原因单独重派，主代理不整批重来。清理分工（存盘禁入 `cleanup:true`）、`adapted` 不是步骤白名单（补 `sources.states` 或手册/示例前置，附 `precondition_source` 与配对清理，不改“前置不存在”测试）与语法由包内定义与 `task-brief.ts` 注入；受限结构/示例/分块在 `<技能目录>/slots.schema.json`、`examples/submit-result.json`、`tables/blocks-format.json`。主代理和子代理都不问使用者：能查清的自己查，定不了的按第 1 节的次序自行决定并在报告说明。
 

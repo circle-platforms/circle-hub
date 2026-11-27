@@ -1,4 +1,4 @@
-import { MindmapCallError } from './modules/case-structure/index.ts';
+import { MindmapCallError } from './call-error.ts';
 import type { MindmapSourceFormat } from './xmind.ts';
 
 export type SearchLocationKind = 'agile_root' | 'circle_workspace' | 'knowledge_flow';

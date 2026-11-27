@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { kityminderParser } from '../../../api.ts';
-import { analyzeStructure, documentIdOf, normalizeMindmap, readMindmapCases, rootDocumentId } from './index.ts';
+import { kityminderParser, normalizeMindmap } from '../../../api.ts';
+import { analyzeStructure, documentIdOf, readMindmapCases, rootDocumentId } from './index.ts';
 const parse = (root: any) => kityminderParser.parse(Buffer.from(JSON.stringify({ root })), {}).model;
 const node = (id: string, text: string, children: any[] = [], data = {}) => ({ data: { id, text, ...data }, children });
 const caseNode = (text: string, children: any[], data = {}) => node('case', text, children, { autoid: 'ORBIT-1', auto: 'YES', ...data });

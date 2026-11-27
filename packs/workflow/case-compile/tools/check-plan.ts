@@ -2,14 +2,14 @@ import {frozenRunProblem,planBoundary,type HubCheckCoverage} from '../functions/
 import { callStrings, lengthAdvice, planAdvice } from '../functions/plan-advice.ts';
 import { deviceCommandLines } from '../functions/plan-commands.ts';
 import { readCommandPolicy } from '../functions/generated/skills/command-tools/command-check/command-policy.ts';
-import {lockedTree,type LockedTree} from '../functions/catalog-selection.ts';
+import {lockedTree,type LockedTree} from '../functions/generated/skills/command-tools/command-check/catalog-selection.ts';
 import {parseRuntimeContract} from '../functions/runtime-contract.ts';
 import {parseProfile} from '../functions/profile.ts';
 import {parseManifest} from '../functions/manifest.ts';
 import { formatClientCallError } from '../functions/client-cli.ts';
 import { CallFailure } from '../functions/text.ts';
 import { planStateOf } from '../functions/plan-state.ts';
-import { blockPositions, type BlockPosition } from '../functions/cmd-lookup.ts';
+import { blockPositions, type BlockPosition } from '../functions/generated/skills/command-tools/command-check/knowledge-text.ts';
 import { readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';

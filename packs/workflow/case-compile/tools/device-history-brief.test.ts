@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { PRIOR_DEVICE_HISTORY_DISCLAIMER, PRIOR_DEVICE_HISTORY_UNAVAILABLE_REASON, validateCompileBrief, type CompileBriefV1 } from '../functions/authoring-brief.ts';
 import { DEVICE_HISTORY_SCHEMA } from '../functions/device-history.ts';
-import { knowledgeFiles } from '../functions/knowledge-text.ts';
+import { knowledgeFiles } from '../functions/generated/skills/command-tools/command-check/knowledge-text.ts';
 import { loadPriorDeviceHistory, writeStructuredBriefs } from './authoring-brief.ts';
 import { buildTaskBrief } from './task-brief.ts';
 

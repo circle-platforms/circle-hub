@@ -87,7 +87,7 @@
 | `pipeline.ts` | 逐条流水线的状态（`pipeline.json`）：`init`、`resume`、`next`、`status`、`collect`、`retry`、`rework`、`judge`（编写循环开头问这次由谁判断，不要服务和标准输入） |
 | `task-brief.ts` | 为四个子代理角色写任务文件，输出短派发提示 |
 | `check-brief.ts` | 核对结构化编写简报 |
-| `cmd-lookup.ts` | 查命令写法（`--param`、`--heads`）、对象和方法（`--method`、`--methods`）、块种类（`--block`） |
+| `contract-lookup.ts` | 查对象和方法（`--method`、`--methods`）、块种类（`--block`）；查命令写法与校验（`--param`、`--heads`、`--check`）已收归 `command-tools` 的 `cmd-lookup.ts` |
 | `check-plan.ts` | 用冻结的运行离线跑 Hub 对计划的边界和检查；固定部分相同、长度不同的定长名字作为 `advice` 说出来，不影响 `ok` |
 | `cmd-select-plumb.ts`、`cmd-verify-plumb.ts` | 命令候选和命令核验；以命令树为准，Plumb 只作提示。`cmd-verify-plumb.ts --tree-only` 不问 Plumb，只做命令树核对；`--judge jev` 改问 Jev，回答一律未确认、只作参考；两个选项都由 `pipeline.ts` 运行，不手敲 |
 | `command-domain-precheck.ts` | 只披露计划里的配置命令落在运行器哪条清理规则下、可用哪条只读命令查看，不判断设备状态 |

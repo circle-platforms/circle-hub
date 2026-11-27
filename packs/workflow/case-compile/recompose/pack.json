@@ -23,7 +23,7 @@
     },
     {
       "pack": "command-tools",
-      "version": "1.1.2",
+      "version": "1.1.3",
       "module": "command-check"
     }
   ],
@@ -49,6 +49,11 @@
       "size": 2152
     },
     {
+      "path": "functions/generated/skills/command-tools/command-check/catalog-selection.ts",
+      "sha256": "e71751873d6ebbe31fbf253e27aa9de17b22815140b2cfb6b8a5fca9cd599863",
+      "size": 5218
+    },
+    {
       "path": "functions/generated/skills/command-tools/command-check/command-policy.ts",
       "sha256": "5fefb984e03ccf3f41fb4f0d5853c6c690c9e7bd7e3011564ec0e4dd175937c1",
       "size": 9682
@@ -59,14 +64,19 @@
       "size": 11347
     },
     {
+      "path": "functions/generated/skills/command-tools/command-check/knowledge-text.ts",
+      "sha256": "3fc25c3ca8f97aa82b0b931c17fc78abfcf3644f5a02f1c6d777bb4b37d1cdbb",
+      "size": 5620
+    },
+    {
       "path": "functions/generated/skills/command-tools/command-check/value-domain.ts",
       "sha256": "33a1f62cc86addc36d27df6f43b89f60d53750e5c86a1304a17a4cefd61b6f38",
       "size": 20474
     },
     {
       "path": "functions/generated/skills/mindmap-format/case-structure/index.ts",
-      "sha256": "98b5a39d5dc21bf9017bec09e014a5f1c471a8dcdd0a7c699624ec3915e4ecbf",
-      "size": 26976
+      "sha256": "7fd4bc06f7f8930be6ba444269c3871757034a72e165653ddae93a949229c16e",
+      "size": 23575
     },
     {
       "path": "functions/generated/skills/mindmap-format/case-structure/policy.json",
@@ -85,18 +95,13 @@
     },
     {
       "path": "functions/hub-retry.ts",
-      "sha256": "2d91a12520f450b5e97551abe1530f2858e93355edae9b77e73ac6807570b85c",
-      "size": 30318
-    },
-    {
-      "path": "functions/knowledge-text.ts",
-      "sha256": "93c38247d211be4f501dfc6d9f721b38d685cb93252973dfeedaf85575ab50d8",
-      "size": 5009
+      "sha256": "6b549755fad83593d083d13af3a9172911e5be909c9c60f51f3ee70b243e0c11",
+      "size": 30363
     },
     {
       "path": "functions/local-checks.ts",
-      "sha256": "9f37065fc6d31ee2cac3192be2fb1f1b12e527c4724911ee55feafc31de6ecb3",
-      "size": 19742
+      "sha256": "4b13edfb30afd13ca165bfa46438ca663da5b56d9ed2f94c472e327d6b673d4f",
+      "size": 16782
     },
     {
       "path": "functions/project.ts",

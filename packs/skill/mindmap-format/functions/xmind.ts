@@ -1,10 +1,8 @@
 import { createHash } from 'node:crypto';
-import { unzipSync } from 'fflate';
-import { SaxesParser } from 'saxes';
+import { inflateRawSync } from 'node:zlib';
 import { kityminderParser, type KityMinderModel } from './kityminder.ts';
+import { MindmapCallError, normalizeMindmap } from './call-error.ts';
 import {
-  MindmapCallError,
-  normalizeMindmap,
   readMindmapCases,
   type CaseRule,
   type ReadMindmapReport,
@@ -237,8 +235,96 @@ function xmlFrameToRaw(frame: XmlTopicFrame): RawTopicNode {
   return { data, children: frame.children.map(xmlFrameToRaw) };
 }
 
+function decodeXmlEntities(text: string): string {
+  return text.replace(/&(#x[0-9a-fA-F]+|#[0-9]+|amp|lt|gt|quot|apos);/g, (_m, ref: string) => {
+    if (ref === 'amp') return '&';
+    if (ref === 'lt') return '<';
+    if (ref === 'gt') return '>';
+    if (ref === 'quot') return '"';
+    if (ref === 'apos') return "'";
+    const code = ref.startsWith('#x') ? Number.parseInt(ref.slice(2), 16) : Number.parseInt(ref.slice(1), 10);
+    return Number.isFinite(code) && code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
+  });
+}
+
+function parseXmlAttributes(raw: string): Record<string, string> {
+  const attrs: Record<string, string> = {};
+  const attrRe = /([A-Za-z_][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+  for (let m = attrRe.exec(raw); m !== null; m = attrRe.exec(raw)) {
+    attrs[m[1]!] = decodeXmlEntities(m[2] ?? m[3] ?? '');
+  }
+  return attrs;
+}
+
+function walkXml(
+  xml: string,
+  handlers: {
+    onOpenTag: (name: string, attributes: Record<string, string>) => void;
+    onText: (text: string) => void;
+    onCloseTag: (name: string) => void;
+  },
+): void {
+  const stack: string[] = [];
+  let pos = xml.startsWith('\ufeff') ? 1 : 0;
+  const len = xml.length;
+  while (pos < len) {
+    const lt = xml.indexOf('<', pos);
+    if (lt < 0) {
+      if (pos < len) handlers.onText(decodeXmlEntities(xml.slice(pos)));
+      break;
+    }
+    if (lt > pos) handlers.onText(decodeXmlEntities(xml.slice(pos, lt)));
+    if (xml.startsWith('<!--', lt)) {
+      const end = xml.indexOf('-->', lt + 4);
+      if (end < 0) throw new Error('未闭合的 XML 注释');
+      pos = end + 3;
+      continue;
+    }
+    if (xml.startsWith('<![CDATA[', lt)) {
+      const end = xml.indexOf(']]>', lt + 9);
+      if (end < 0) throw new Error('未闭合的 CDATA 段');
+      handlers.onText(xml.slice(lt + 9, end));
+      pos = end + 3;
+      continue;
+    }
+    if (xml.startsWith('<?', lt)) {
+      const end = xml.indexOf('?>', lt + 2);
+      if (end < 0) throw new Error('未闭合的 XML 处理指令');
+      pos = end + 2;
+      continue;
+    }
+    if (xml.startsWith('<!', lt)) {
+      const end = xml.indexOf('>', lt + 2);
+      if (end < 0) throw new Error('未闭合的 XML 声明');
+      pos = end + 1;
+      continue;
+    }
+    const gt = xml.indexOf('>', lt + 1);
+    if (gt < 0) throw new Error('标签缺少 >');
+    const inner = xml.slice(lt + 1, gt).trim();
+    pos = gt + 1;
+    if (!inner) throw new Error('空 XML 标签');
+    if (inner.startsWith('/')) {
+      const closeName = inner.slice(1).trim();
+      const expected = stack.pop();
+      if (expected !== closeName) throw new Error(`关闭标签 </${closeName}> 与 <${expected ?? '无'}> 不匹配`);
+      handlers.onCloseTag(closeName);
+      continue;
+    }
+    const selfClosing = inner.endsWith('/');
+    const body = selfClosing ? inner.slice(0, -1).trim() : inner;
+    const spaceAt = body.search(/\s/);
+    const openName = spaceAt < 0 ? body : body.slice(0, spaceAt);
+    if (!openName || !/^[A-Za-z_][\w:.-]*$/.test(openName)) throw new Error(`无效 XML 标签名：${openName}`);
+    const attrs = spaceAt < 0 ? {} : parseXmlAttributes(body.slice(spaceAt + 1));
+    handlers.onOpenTag(openName, attrs);
+    if (selfClosing) handlers.onCloseTag(openName);
+    else stack.push(openName);
+  }
+  if (stack.length > 0) throw new Error(`未闭合的 XML 标签：${stack.join(', ')}`);
+}
+
 function parseLegacyContentXml(xmlText: string): Array<{ id: string | null; title: string; rootTopic: RawTopicNode }> {
-  const parser = new SaxesParser({ xmlns: false });
   const sheets: Array<{ id: string | null; title: string; rootTopic: XmlTopicFrame | null }> = [];
   let currentSheet: { id: string | null; title: string; rootTopic: XmlTopicFrame | null } | null = null;
   const topicStack: XmlTopicFrame[] = [];
@@ -250,101 +336,102 @@ function parseLegacyContentXml(xmlText: string): Array<{ id: string | null; titl
   let noteBuf = '';
   let labelBuf = '';
 
-  parser.on('error', (err) => {
+  try {
+    walkXml(xmlText, {
+      onOpenTag(rawName, attributes) {
+        const name = rawName.split(':').pop() ?? rawName;
+        if (name === 'sheet') {
+          currentSheet = { id: typeof attributes.id === 'string' ? attributes.id : null, title: '', rootTopic: null };
+          return;
+        }
+        if (name === 'topic' && currentSheet) {
+          const frame: XmlTopicFrame = {
+            id: typeof attributes.id === 'string' && attributes.id.length > 0 ? attributes.id : null,
+            title: '',
+            note: '',
+            labels: [],
+            markers: [],
+            children: [],
+          };
+          if (topicStack.length === 0) {
+            if (!currentSheet.rootTopic) currentSheet.rootTopic = frame;
+          } else {
+            topicStack[topicStack.length - 1]!.children.push(frame);
+          }
+          topicStack.push(frame);
+          return;
+        }
+        if (name === 'title') {
+          titleBuf = '';
+          if (topicStack.length > 0) inTopicTitle = true;
+          else if (currentSheet) inSheetTitle = true;
+          return;
+        }
+        if (name === 'plain' && topicStack.length > 0) {
+          inNotePlain = true;
+          noteBuf = '';
+          return;
+        }
+        if (name === 'label' && topicStack.length > 0) {
+          inLabel = true;
+          labelBuf = '';
+          return;
+        }
+        if (name === 'marker-ref' && topicStack.length > 0) {
+          const markerId = attributes['marker-id'];
+          if (typeof markerId === 'string' && markerId.length > 0) {
+            topicStack[topicStack.length - 1]!.markers.push(markerId);
+          }
+        }
+      },
+      onText(text) {
+        if (inTopicTitle || inSheetTitle) titleBuf += text;
+        if (inNotePlain) noteBuf += text;
+        if (inLabel) labelBuf += text;
+      },
+      onCloseTag(rawName) {
+        const name = rawName.split(':').pop() ?? rawName;
+        if (name === 'title') {
+          if (inTopicTitle && topicStack.length > 0) {
+            topicStack[topicStack.length - 1]!.title = titleBuf.trim();
+            inTopicTitle = false;
+          } else if (inSheetTitle && currentSheet) {
+            currentSheet.title = titleBuf.trim();
+            inSheetTitle = false;
+          }
+          titleBuf = '';
+          return;
+        }
+        if (name === 'plain' && inNotePlain && topicStack.length > 0) {
+          topicStack[topicStack.length - 1]!.note = noteBuf.trim();
+          inNotePlain = false;
+          noteBuf = '';
+          return;
+        }
+        if (name === 'label' && inLabel && topicStack.length > 0) {
+          const cleaned = labelBuf.trim();
+          if (cleaned.length > 0) topicStack[topicStack.length - 1]!.labels.push(cleaned);
+          inLabel = false;
+          labelBuf = '';
+          return;
+        }
+        if (name === 'topic' && topicStack.length > 0) {
+          topicStack.pop();
+          return;
+        }
+        if (name === 'sheet' && currentSheet) {
+          sheets.push(currentSheet);
+          currentSheet = null;
+        }
+      },
+    });
+  } catch (err) {
     throw new MindmapCallError(
       'invalid_parameters',
-      `XMind content.xml XML 解析失败：${err.message}`,
+      `XMind content.xml XML 解析失败：${err instanceof Error ? err.message : String(err)}`,
       '请检查并从 XMind 重新导出有效文件后重试',
     );
-  });
-  parser.on('opentag', (tag) => {
-    const name = tag.name.split(':').pop() ?? tag.name;
-    if (name === 'sheet') {
-      currentSheet = { id: typeof tag.attributes.id === 'string' ? tag.attributes.id : null, title: '', rootTopic: null };
-      return;
-    }
-    if (name === 'topic' && currentSheet) {
-      const frame: XmlTopicFrame = {
-        id: typeof tag.attributes.id === 'string' && tag.attributes.id.length > 0 ? tag.attributes.id : null,
-        title: '',
-        note: '',
-        labels: [],
-        markers: [],
-        children: [],
-      };
-      if (topicStack.length === 0) {
-        if (!currentSheet.rootTopic) currentSheet.rootTopic = frame;
-      } else {
-        topicStack[topicStack.length - 1]!.children.push(frame);
-      }
-      topicStack.push(frame);
-      return;
-    }
-    if (name === 'title') {
-      titleBuf = '';
-      if (topicStack.length > 0) inTopicTitle = true;
-      else if (currentSheet) inSheetTitle = true;
-      return;
-    }
-    if (name === 'plain' && topicStack.length > 0) {
-      inNotePlain = true;
-      noteBuf = '';
-      return;
-    }
-    if (name === 'label' && topicStack.length > 0) {
-      inLabel = true;
-      labelBuf = '';
-      return;
-    }
-    if (name === 'marker-ref' && topicStack.length > 0) {
-      const markerId = tag.attributes['marker-id'];
-      if (typeof markerId === 'string' && markerId.length > 0) {
-        topicStack[topicStack.length - 1]!.markers.push(markerId);
-      }
-    }
-  });
-  parser.on('text', (text) => {
-    if (inTopicTitle || inSheetTitle) titleBuf += text;
-    if (inNotePlain) noteBuf += text;
-    if (inLabel) labelBuf += text;
-  });
-  parser.on('closetag', (tag) => {
-    const name = tag.name.split(':').pop() ?? tag.name;
-    if (name === 'title') {
-      if (inTopicTitle && topicStack.length > 0) {
-        topicStack[topicStack.length - 1]!.title = titleBuf.trim();
-        inTopicTitle = false;
-      } else if (inSheetTitle && currentSheet) {
-        currentSheet.title = titleBuf.trim();
-        inSheetTitle = false;
-      }
-      titleBuf = '';
-      return;
-    }
-    if (name === 'plain' && inNotePlain && topicStack.length > 0) {
-      topicStack[topicStack.length - 1]!.note = noteBuf.trim();
-      inNotePlain = false;
-      noteBuf = '';
-      return;
-    }
-    if (name === 'label' && inLabel && topicStack.length > 0) {
-      const cleaned = labelBuf.trim();
-      if (cleaned.length > 0) topicStack[topicStack.length - 1]!.labels.push(cleaned);
-      inLabel = false;
-      labelBuf = '';
-      return;
-    }
-    if (name === 'topic' && topicStack.length > 0) {
-      topicStack.pop();
-      return;
-    }
-    if (name === 'sheet' && currentSheet) {
-      sheets.push(currentSheet);
-      currentSheet = null;
-    }
-  });
-
-  parser.write(xmlText).close();
+  }
   const valid = sheets.filter((s): s is { id: string | null; title: string; rootTopic: XmlTopicFrame } => s.rootTopic !== null);
   if (valid.length === 0) {
     throw new MindmapCallError('invalid_parameters', 'XMind content.xml 缺少 sheet/topic 根节点', '请用 XMind 重新导出完整文件后重试');
@@ -385,6 +472,146 @@ function buildModelFromSheets(
   return { kityminderBytes, model: parsed.model, sheetTitles };
 }
 
+function extractSafeZipTargets(
+  bytes: Uint8Array,
+  limits: { maxEntries: number; maxEntryBytes: number; maxTotalBytes: number },
+  wantedNames: ReadonlySet<string>,
+): Record<string, Uint8Array> {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const minPos = Math.max(0, bytes.byteLength - 65557);
+  let eocdOffset = -1;
+  for (let i = bytes.byteLength - 22; i >= minPos; i--) {
+    if (view.getUint32(i, true) === 0x06054b50) {
+      const commentLen = view.getUint16(i + 20, true);
+      if (i + 22 + commentLen === bytes.byteLength) {
+        eocdOffset = i;
+        break;
+      }
+    }
+  }
+  if (eocdOffset < 0) {
+    throw new MindmapCallError(
+      'invalid_parameters',
+      'XMind 压缩包缺少 ZIP 中央目录结束标记',
+      '请用 XMind 重新导出完整 .xmind 文件后重试',
+    );
+  }
+  const cdSize = view.getUint32(eocdOffset + 12, true);
+  const cdOffset = view.getUint32(eocdOffset + 16, true);
+  if (cdOffset === 0xffffffff || cdSize === 0xffffffff || cdOffset + cdSize > eocdOffset) {
+    throw new MindmapCallError(
+      'invalid_parameters',
+      'XMind ZIP 中央目录偏移无效或暂不支持 ZIP64 超大归档',
+      '请拆分脑图后提供标准 .xmind 文件',
+    );
+  }
+
+  let cursor = cdOffset;
+  let entryCount = 0;
+  let declaredTotal = 0;
+  let actualTotal = 0;
+  const out: Record<string, Uint8Array> = {};
+  const utf8Decoder = new TextDecoder('utf-8', { fatal: true });
+
+  while (cursor < cdOffset + cdSize) {
+    if (cursor + 46 > cdOffset + cdSize || view.getUint32(cursor, true) !== 0x02014b50) {
+      throw new MindmapCallError(
+        'invalid_parameters',
+        'XMind ZIP 中央目录条目损坏',
+        '请用 XMind 重新导出完整 .xmind 文件后重试',
+      );
+    }
+    entryCount += 1;
+    if (entryCount > limits.maxEntries) {
+      throw new MindmapCallError(
+        'invalid_parameters',
+        `XMind 压缩包内文件条目数超过 ${limits.maxEntries} 上限`,
+        '请提供正常结构的单份 .xmind 脑图文件',
+      );
+    }
+    const method = view.getUint16(cursor + 10, true);
+    const compSize = view.getUint32(cursor + 20, true);
+    const uncompSize = view.getUint32(cursor + 24, true);
+    const nameLen = view.getUint16(cursor + 28, true);
+    const extraLen = view.getUint16(cursor + 30, true);
+    const commentLen = view.getUint16(cursor + 32, true);
+    const localOffset = view.getUint32(cursor + 42, true);
+    const nameEnd = cursor + 46 + nameLen;
+    if (nameEnd + extraLen + commentLen > cdOffset + cdSize) {
+      throw new MindmapCallError('invalid_parameters', 'XMind ZIP 目录长度越界', '请重新导出完整 .xmind 文件');
+    }
+    let name: string;
+    try {
+      name = utf8Decoder.decode(bytes.subarray(cursor + 46, nameEnd));
+    } catch {
+      throw new MindmapCallError('invalid_parameters', 'XMind ZIP 文件名不是有效 UTF-8', '请重新导出完整 .xmind 文件');
+    }
+    cursor = nameEnd + extraLen + commentLen;
+    assertSafeArchivePath(name);
+
+    if (uncompSize > limits.maxEntryBytes) {
+      throw new MindmapCallError(
+        'invalid_parameters',
+        `XMind 内部文件 ${name} 解压体积超过安全上限`,
+        '请精简大附件后重新导出 .xmind 文件',
+      );
+    }
+    declaredTotal += uncompSize;
+    if (declaredTotal > limits.maxTotalBytes) {
+      throw new MindmapCallError(
+        'invalid_parameters',
+        'XMind 压缩包解压总体积超过安全上限（拒绝异常压缩比或过大文件）',
+        '请拆分大型脑图文件后重试',
+      );
+    }
+    if (!wantedNames.has(name)) continue;
+
+    if (localOffset + 30 > cdOffset || view.getUint32(localOffset, true) !== 0x04034b50) {
+      throw new MindmapCallError('invalid_parameters', `XMind 内部文件 ${name} 本地头损坏`, '请重新导出 .xmind 后重试');
+    }
+    const lNameLen = view.getUint16(localOffset + 26, true);
+    const lExtraLen = view.getUint16(localOffset + 28, true);
+    const dataStart = localOffset + 30 + lNameLen + lExtraLen;
+    if (dataStart + compSize > cdOffset) {
+      throw new MindmapCallError('invalid_parameters', `XMind 内部文件 ${name} 数据越界`, '请重新导出 .xmind 后重试');
+    }
+    const compressed = bytes.subarray(dataStart, dataStart + compSize);
+    let content: Uint8Array;
+    if (method === 0) {
+      content = new Uint8Array(compressed);
+    } else if (method === 8) {
+      try {
+        content = new Uint8Array(inflateRawSync(compressed, { maxOutputLength: limits.maxEntryBytes }));
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '';
+        if (msg.includes('buffer') || msg.includes('maxOutputLength') || (err as NodeJS.ErrnoException)?.code === 'ERR_BUFFER_TOO_LARGE') {
+          throw new MindmapCallError(
+            'invalid_parameters',
+            `XMind 内部文件 ${name} 解压体积超过安全上限`,
+            '请精简大附件后重新导出 .xmind 文件',
+          );
+        }
+        throw new MindmapCallError('invalid_parameters', `XMind 内部文件 ${name} Deflate 解压失败`, '请重新导出完整 .xmind 文件');
+      }
+    } else {
+      throw new MindmapCallError('invalid_parameters', `XMind 内部文件 ${name} 使用了不支持的压缩方式 (${method})`, '请使用标准 ZIP 压缩导出 .xmind');
+    }
+    if (content.byteLength > limits.maxEntryBytes) {
+      throw new MindmapCallError('invalid_parameters', `XMind 内部文件 ${name} 解压体积超过安全上限`, '请精简大附件后重新导出 .xmind');
+    }
+    actualTotal += content.byteLength;
+    if (actualTotal > limits.maxTotalBytes) {
+      throw new MindmapCallError(
+        'invalid_parameters',
+        'XMind 压缩包解压总体积超过安全上限（拒绝异常压缩比或过大文件）',
+        '请拆分大型脑图文件后重试',
+      );
+    }
+    out[name] = content;
+  }
+  return out;
+}
+
 export function parseXmindBytes(
   bytes: Uint8Array,
   options: { maxZipBytes?: number; maxEntries?: number; maxEntryBytes?: number; maxTotalBytes?: number } = {},
@@ -415,47 +642,11 @@ export function parseXmindBytes(
     );
   }
 
-  let entryCount = 0;
-  let declaredTotal = 0;
-  let files: Record<string, Uint8Array>;
-  try {
-    files = unzipSync(bytes, {
-      filter(file) {
-        entryCount += 1;
-        if (entryCount > maxEntries) {
-          throw new MindmapCallError(
-            'invalid_parameters',
-            `XMind 压缩包内文件条目数超过 ${maxEntries} 上限`,
-            '请提供正常结构的单份 .xmind 脑图文件',
-          );
-        }
-        assertSafeArchivePath(file.name);
-        if (file.originalSize > maxEntryBytes) {
-          throw new MindmapCallError(
-            'invalid_parameters',
-            `XMind 内部文件 ${file.name} 解压体积超过安全上限`,
-            '请精简大附件后重新导出 .xmind 文件',
-          );
-        }
-        declaredTotal += file.originalSize;
-        if (declaredTotal > maxTotalBytes) {
-          throw new MindmapCallError(
-            'invalid_parameters',
-            'XMind 压缩包解压总体积超过安全上限（拒绝异常压缩比或过大文件）',
-            '请拆分大型脑图文件后重试',
-          );
-        }
-        return file.name === 'content.json' || file.name === 'content.xml' || file.name === 'metadata.json';
-      },
-    });
-  } catch (error) {
-    if (error instanceof MindmapCallError) throw error;
-    throw new MindmapCallError(
-      'invalid_parameters',
-      `XMind 压缩包解压失败：${error instanceof Error ? error.message : '格式损坏'}`,
-      '请用 XMind 重新导出完整 .xmind 文件后重试',
-    );
-  }
+  const files = extractSafeZipTargets(
+    bytes,
+    { maxEntries, maxEntryBytes, maxTotalBytes },
+    new Set(['content.json', 'content.xml', 'metadata.json']),
+  );
 
   const contentJsonBytes = files['content.json'];
   const contentXmlBytes = files['content.xml'];

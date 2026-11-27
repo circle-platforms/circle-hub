@@ -43,7 +43,7 @@ export interface SubagentRoleSpec {
   body: string;
   localCheck?: { script: string; withBrief: boolean; skill?: string };
   maxTurns?: number;
-  localLookup?: { script: string; forms?: 'commands' };
+  localLookup?: { script: string; skill?: string; contractScript?: string; forms?: 'commands' };
 }
 
 export function subagentTypeFor(role: Pick<SubagentRoleSpec, 'agentName'>): string {
@@ -109,7 +109,7 @@ export const SUBAGENT_ROLES: readonly SubagentRoleSpec[] = [
       '把下载到本地的单条或整批原始用例重组为可交付编写的 JSON 记录（不含测试环境具体 IP），记录缺口与作者-手册不一致。在用例重组阶段由编写循环（workflows/compile-loop.js）按条派发。',
     localCheck: { script: 'check-record.ts', withBrief: false, skill: 'recompose' },
     maxTurns: 80,
-    localLookup: { script: 'cmd-lookup.ts', forms: 'commands' },
+    localLookup: { script: 'cmd-lookup.ts', skill: 'command-tools', forms: 'commands' },
     tools: ['read_file', 'write_file', 'edit_file', 'ls', 'glob', 'grep', 'execute'],
     forbiddenTools: ['question', 'task', 'Hub MCP', 'test-bed', '未列出的其它命令', 'node -e'],
     referenceFiles: [
@@ -123,7 +123,7 @@ export const SUBAGENT_ROLES: readonly SubagentRoleSpec[] = [
       hasGrep: true,
       hasExecute: true,
       executeRule:
-        '`execute` 唯一允许形式：按本次任务文件「本次执行」一节给出的单行单引号命令执行，只有两种：`check-record.ts --file` 自检，和 `cmd-lookup.ts` 查询（`--param`/`--heads` 查命令写法）（选项与值空格隔开，禁止 `=`/`"`/`\\`）；严禁通过 `execute` 运行 `ls`/`cat`/`wc`/`grep`/`find`/`mkdir`/`cp`/`mv`/`rm`/`python3`/`node -e`、`task-brief.ts` 或其它脚本。',
+        '`execute` 唯一允许形式：按本次任务文件「本次执行」一节给出的单行单引号命令执行，只有两种：`check-record.ts --file` 自检，和 `command-tools` 的 `cmd-lookup.ts` 查询（`--param`/`--heads`/`--check` 查命令写法与校验）（选项与值空格隔开，禁止 `=`/`"`/`\\`）；严禁通过 `execute` 运行 `ls`/`cat`/`wc`/`grep`/`find`/`mkdir`/`cp`/`mv`/`rm`/`python3`/`node -e`、`task-brief.ts` 或其它脚本。',
     })}
 2. 不接触 Hub、令牌与测试环境：不调用任何 Hub 工具、\`test-bed\`、\`question\` 或交付工具，不读取或写入令牌，也不预订或释放测试环境。不询问使用者，也不把问题留给主代理去问：定不了的按「内容铁律」第 4 条自行决定，写入本条结果的 \`states\` / \`unknowns\`。
 3. 形状参照：输出 JSON **只写精简格式**（参照主技能 \`recompose/SKILL.md\` 与本次任务文件「技能目录与参考文件路径」给出的 \`tables/recompose-format.json\` 路径），顶层仅允许 \`item\`、\`method\`（必填 \`{"kind":"declared|recomposed|missing","text":"怎么验证","sources":["<引用>"],"basis":"为什么这样验证"}\`）及可选 \`slots\`/\`states\`/\`adapted\`/\`concretizations\`/\`unknowns\`；**严禁写**完整记录结构的 \`schema\`/\`case\`/\`contract\`/\`atoms\`/\`expectation_slots\`/\`coverage\`/\`ledgers\`/\`handling\`（\`submit-records.ts\` 会自动补齐外层结构），严格写到任务指定的路径。
@@ -145,7 +145,7 @@ export const SUBAGENT_ROLES: readonly SubagentRoleSpec[] = [
     key: 'plan',
     maxTurns: 100,
     localCheck: { script: 'check-plan.ts', withBrief: false },
-    localLookup: { script: 'cmd-lookup.ts' },
+    localLookup: { script: 'cmd-lookup.ts', skill: 'command-tools', contractScript: 'contract-lookup.ts' },
     stageLabel: '脚本编写',
     agentName: 'compile-writer',
     description:
@@ -159,7 +159,7 @@ export const SUBAGENT_ROLES: readonly SubagentRoleSpec[] = [
       { label: '分块结构规范', relPath: 'tables/blocks-format.json' },
       { label: '返工与报告口径', relPath: 'tools/delivery.md' },
       { label: '计划本地自检工具', relPath: 'tools/check-plan.ts' },
-      { label: '命令查询工具', relPath: 'tools/cmd-lookup.ts' },
+      { label: '合约与块查询工具', relPath: 'tools/contract-lookup.ts' },
     ],
     body: `本子代理只承担单条自动化用例（plan JSON）的编写与本地只读校验职责，不执行父会话提示词中用例重组、场景保真核对、提交 Hub、生成自动化用例 Excel、环境预订/释放或询问使用者的任何动作。
 
@@ -171,12 +171,12 @@ export const SUBAGENT_ROLES: readonly SubagentRoleSpec[] = [
       hasGrep: true,
       hasExecute: true,
       executeRule:
-        '`execute` 唯一允许形式：按本次任务文件「本次执行」一节给出的单行单引号命令执行，只有两种：`check-plan.ts --file` 自检，和 `cmd-lookup.ts` 查询（`--param`/`--heads` 查命令写法，`--method`/`--methods`/`--block` 查执行器规则与块字段）（选项与值空格隔开，禁止 `=`/`"`/`\\`）；严禁通过 `execute` 运行 `ls`/`cat`/`wc`/`grep`/`find`/`mkdir`/`cp`/`mv`/`rm`/`python3`/`node -e` 或 `task-brief.ts`。',
+        '`execute` 唯一允许形式：按本次任务文件「本次执行」一节给出的单行单引号命令执行，只有三类：`check-plan.ts --file` 自检、`command-tools` 的 `cmd-lookup.ts` 查询（`--param`/`--heads`/`--check` 查命令写法与校验）和 `contract-lookup.ts` 查询（`--method`/`--methods`/`--block` 查执行器规则与块字段）（选项与值空格隔开，禁止 `=`/`"`/`\\`）；严禁通过 `execute` 运行 `ls`/`cat`/`wc`/`grep`/`find`/`mkdir`/`cp`/`mv`/`rm`/`python3`/`node -e` 或 `task-brief.ts`。',
     })}
 4. 不碰令牌、不调 Hub、不调 \`test-bed\`；子代理不问使用者：定不了的问题或资料缺口按规则写进计划的 \`unmet\`/\`missing\`，在最终回复写给主代理的报告。
 
 ## 编写核心守则
-1. 先完整读 \`items/<序号>.json\`（列有命令、手册对各参数的说明、配置恢复方法、同级命令写法与末尾待填计划）和 \`briefs/<序号>.md\`，查某条命令的写法（语法、参数类型和范围、手册原文窗与示例、逆操作）先跑任务文件给出的 \`cmd-lookup.ts --param '<命令词>'\`，一次给全；列某前缀下的命令头用 \`--heads '<前缀>'\`；查某个对象.方法能不能用及怎么写（启用与否和原因、签名、G/H/I 写法、类型化权限与允许的程序和字面命令、效果预算、取格、座位）用 \`--method '<对象>.<方法>'\`，列某对象的方法用 \`--methods '<对象>'\`，查块种类的必填、可选字段和示例用 \`--block '<块种类>'\`；不在 \`knowledge/commands.txt\`、\`manual.txt\`、\`contract.json\`、\`profile.json\`、\`slots.schema.json\`、\`tables/blocks-format.json\` 里逐段 grep 或分页读，它们答不出的再按需本地搜索 \`knowledge/\`、\`inventory\`、\`profile\`、\`contract.json\`；不逐条读 Hub。任务文件列出的同一次编译里其他用例的计划只是参考，取值和写法以本条原始用例、同构建手册和命令树为准。\`knowledge/*.txt\` 里以 \`# /\` 开头的行是节点，每个条目前的 \`· 引用 tree:…\` 行是标注、不是原文，引用照抄它；它下面到下一个标注行或 \`# \` 行之前才是原文，一字不差（含全角标点与 \`**\`）。引文 \`quote.text\` 只从这些原文行连续复制，可只取一段，不带标注，不自加省略号；读工具把长行截断显示（末尾“…”）时，按行号读全再复制。标注行末尾有 \`源 <文件号> 行 <起>-<止>\` 时，同一节点的条目就按这个原文行号排列（行号挨着即原文挨着，示例命令的先后以它为准）；没有 \`源\` 的条目按 Hub 的排列（类别、原文）列出，不是手册里的先后，示例命令的顺序不能从行序推断。
+1. 先完整读 \`items/<序号>.json\`（列有命令、手册对各参数的说明、配置恢复方法、同级命令写法与末尾待填计划）和 \`briefs/<序号>.md\`，查某条命令的写法（语法、参数类型和范围、手册原文窗与示例、逆操作）先跑任务文件给出的 \`cmd-lookup.ts --param '<命令词>'\`，一次给全；列某前缀下的命令头用 \`--heads '<前缀>'\`；查某个对象.方法能不能用及怎么写（启用与否和原因、签名、G/H/I 写法、类型化权限与允许的程序和字面命令、效果预算、取格、座位）跑 \`contract-lookup.ts --method '<对象>.<方法>'\`，列某对象的方法用 \`--methods '<对象>'\`，查块种类的必填、可选字段和示例用 \`--block '<块种类>'\`；不在 \`knowledge/commands.txt\`、\`manual.txt\`、\`contract.json\`、\`profile.json\`、\`slots.schema.json\`、\`tables/blocks-format.json\` 里逐段 grep 或分页读，它们答不出的再按需本地搜索 \`knowledge/\`、\`inventory\`、\`profile\`、\`contract.json\`；不逐条读 Hub。任务文件列出的同一次编译里其他用例的计划只是参考，取值和写法以本条原始用例、同构建手册和命令树为准。\`knowledge/*.txt\` 里以 \`# /\` 开头的行是节点，每个条目前的 \`· 引用 tree:…\` 行是标注、不是原文，引用照抄它；它下面到下一个标注行或 \`# \` 行之前才是原文，一字不差（含全角标点与 \`**\`）。引文 \`quote.text\` 只从这些原文行连续复制，可只取一段，不带标注，不自加省略号；读工具把长行截断显示（末尾“…”）时，按行号读全再复制。标注行末尾有 \`源 <文件号> 行 <起>-<止>\` 时，同一节点的条目就按这个原文行号排列（行号挨着即原文挨着，示例命令的先后以它为准）；没有 \`源\` 的条目按 Hub 的排列（类别、原文）列出，不是手册里的先后，示例命令的顺序不能从行序推断。
 2. 每条原始用例都照原意写，并明确区分**场景保真底线**与**前置步骤补齐职责**：命令须由对应构建命令树完整解析（不接受缩写、前缀、字形或大小写折叠，不从散文捞命令）；原始用例的命令可改参数、不可删命令。**不增设无来源的被测对象或测试目标，不替换作者写的对象、条件或限制**；但 **\`adapted\` 与原始步骤只是等价动作描述，不是步骤白名单——按测试环境、协议前提和手册依存绑定并补齐运行条件属于编写职责**：
 - 强制补齐有来源的前置步骤：（1）对重组记录 \`sources.states\` 里列出的每条 \`missing_prerequisite\`（或非空 \`prerequisites\`），以及（2）对同构建 \`knowledge/\` 手册正文与配置示例明确要求使作者命令或触发动作生效的前提（如全局开关、监听前提、本端与对端对称配对配置、依赖对象等，即使重组未列出也须补齐），**必须**在触发动作前补入相应前置步骤；
 - 来源标注与配对逆清理：每条新增前置步骤须在步 \`description\` 注明来源（\`sources.states\` 条目或 \`knowledge/\` 手册条文/示例）；每条新增前置步骤（重组 \`sources.states\` 已列出的也一样：命令按测试环境换过取值后，保真核对靠这条引文认出它是前置）都在扁平步骤写 \`precondition_source: { "reference": "<知识引文引用>", "text": "<手册或示例逐字原文>" }\`（\`blocks\` 模式写入 \`block_context.preconditions\` 附 \`established_by\` 与 \`quote\`），由 Hub 原文校验并列入保真核对 \`mechanical.exemptions\`（\`added_precondition\`）豁免，同时按下方两类清理边界在末尾写配对 \`cleanup: true\` 逆操作（命中 \`contract.cleanup\` 声明的自动清理或收尾命令时禁写 \`cleanup: true\`）；绝不能把非授权的无来源步骤硬塞进计划。
@@ -358,14 +358,23 @@ export function renderTaskBrief(input: TaskBriefInput): string {
       relPath: ref.relPath,
       fullPath: resolveSkillReferencePath(skillDir, ref.relPath),
     }));
+  const siblingDir = (skill: string): string => `${(skillDir.endsWith('/') ? skillDir.slice(0, -1) : skillDir).replace(/\/[^/]+$/, '')}/${skill}`;
   const checkPlanRef = resolvedReferences.find((ref) => ref.relPath === 'tools/check-plan.ts');
-  const checkSkillDir = role.localCheck?.skill ? `${(skillDir.endsWith('/') ? skillDir.slice(0, -1) : skillDir).replace(/\/[^/]+$/, '')}/${role.localCheck.skill}` : skillDir;
+  const checkSkillDir = role.localCheck?.skill ? siblingDir(role.localCheck.skill) : skillDir;
   const checkScriptPath = checkPlanRef?.fullPath ?? (role.localCheck ? resolveSkillReferencePath(checkSkillDir, `tools/${role.localCheck.script}`) : null);
   const check = role.localCheck && checkScriptPath
     ? `node ${quote(checkScriptPath)} --file ${quote(outPath)}${role.localCheck.withBrief ? ' --brief ' + quote(briefPath) : input.frozenRunDir ? ' --run ' + quote(input.frozenRunDir) : ''}`
     : null;
-  const lookupScriptPath = role.localLookup ? (resolvedReferences.find((ref) => ref.relPath === `tools/${role.localLookup!.script}`)?.fullPath ?? resolveSkillReferencePath(skillDir, `tools/${role.localLookup.script}`)) : null;
-  const lookup = lookupScriptPath ? `node ${quote(lookupScriptPath)} --run ${quote(input.frozenRunDir ?? '<运行目录>')} --param '<命令词，可带参数>'` : null;
+  const runArg = quote(input.frozenRunDir ?? '<运行目录>');
+  const lookupSkillDir = role.localLookup?.skill ? siblingDir(role.localLookup.skill) : skillDir;
+  const lookupScriptPath = role.localLookup
+    ? (role.localLookup.skill ? resolveSkillReferencePath(lookupSkillDir, `tools/${role.localLookup.script}`) : resolvedReferences.find((ref) => ref.relPath === `tools/${role.localLookup!.script}`)?.fullPath ?? resolveSkillReferencePath(skillDir, `tools/${role.localLookup.script}`))
+    : null;
+  const lookup = lookupScriptPath ? `node ${quote(lookupScriptPath)} --run ${runArg} --param '<命令词，可带参数>'` : null;
+  const contractScriptPath = role.localLookup?.contractScript
+    ? (resolvedReferences.find((ref) => ref.relPath === `tools/${role.localLookup!.contractScript}`)?.fullPath ?? resolveSkillReferencePath(skillDir, `tools/${role.localLookup.contractScript}`))
+    : null;
+  const contractLookup = contractScriptPath ? `node ${quote(contractScriptPath)} --run ${runArg} --method '<对象>.<方法>'` : null;
   const scopeBlock = scopeText.replace(/\r\n/g, '\n').replace(/\n+$/, '');
   const trimmedNote = note?.trim() ? note.trim() : '无';
   const subagentType = subagentTypeFor(role);
@@ -427,7 +436,8 @@ export function renderTaskBrief(input: TaskBriefInput): string {
     '',
     '## 本次执行',
     `固定职责和工具范围来自包内自动登记的 \`${subagentType}\`（\`${role.agentName}\`）定义；本文件仅提供本次参数与已核对路径。`,
-    ...(lookup && role.localLookup?.forms === 'commands' ? ['查命令的写法（语法、参数类型和范围、手册原文窗与示例、逆操作），一次给全；它答的是 knowledge/commands.txt、manual.txt 里这条命令的条目，不用分页读或逐词搜：', `\`${lookup}\``, '把 `--param \'<命令词，可带参数>\'` 换成 `--heads \'<命令词前缀>\'` 列某个前缀下的命令头；只读本次下载，不调 Hub。'] : lookup ? ['查命令的写法（语法、参数类型和范围、手册原文窗与示例、逆操作；不在 knowledge/commands.txt、manual.txt 里逐段 grep 或分页读）：', `\`${lookup}\``, '把 `--param \'<命令词，可带参数>\'` 换成 `--heads \'<命令词前缀>\'` 列某个前缀下的命令头；换成 `--method \'<对象>.<方法>\'` 查某个方法能不能用及怎么写（启用与否和原因、签名、G/H/I 写法、类型化权限、效果预算、取格、座位）；换成 `--methods \'<对象>\'` 列某对象的方法；换成 `--block \'<块种类>\'` 查块种类的必填、可选字段和示例（不在 contract.json、profile.json、slots.schema.json、tables/blocks-format.json 里逐段读这些）；都只读本次下载，不调 Hub。'] : []),
+    ...(lookup ? ['查命令的写法（语法、参数类型和范围、手册原文窗与示例、逆操作），一次给全；它答的是 knowledge/commands.txt、manual.txt 里这条命令的条目，不用分页读或逐词搜：', `\`${lookup}\``, '把 `--param \'<命令词，可带参数>\'` 换成 `--heads \'<命令词前缀>\'` 列某个前缀下的命令头，或换成 `--check \'<待核验命令>\'` 核对语法与逆操作；只读本次下载，不调 Hub。'] : []),
+    ...(contractLookup ? ['查执行器合约方法与块种类（不在 contract.json、profile.json、slots.schema.json、tables/blocks-format.json 里逐段读）：', `\`${contractLookup}\``, '把 `--method \'<对象>.<方法>\'` 换成 `--methods \'<对象>\'` 列某对象的方法，或换成 `--block \'<块种类>\'` 查块种类的必填、可选字段和示例；都只读本次下载，不调 Hub。'] : []),
     ...(check ? ['写入后执行自检：', `\`${check}\``, '自检一次只要几秒，可以反复运行；对还没写完的文件，它也逐条指出缺什么、哪里对不上。'] : []),
     '',
   ];

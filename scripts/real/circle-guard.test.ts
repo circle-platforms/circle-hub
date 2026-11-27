@@ -44,6 +44,12 @@ function installRealSkillSubsets(home: string) {
   writeFileSync(join(plumbDst, 'SKILL.md'), readFileSync(join(plumbSrc, 'SKILL.md'), 'utf8'));
   cpSync(join(plumbSrc, 'tools'), join(plumbDst, 'tools'), { recursive: true });
 
+  const cmdSrc = join(REPO_ROOT, 'packs/skill/command-tools');
+  const cmdDst = join(home, 'skills/command-tools');
+  mkdirSync(join(cmdDst, 'tools'), { recursive: true });
+  writeFileSync(join(cmdDst, 'SKILL.md'), readFileSync(join(cmdSrc, 'SKILL.md'), 'utf8'));
+  cpSync(join(cmdSrc, 'tools'), join(cmdDst, 'tools'), { recursive: true });
+
   const jevSrc = join(REPO_ROOT, 'packs/skill/jev-judge');
   const jevDst = join(home, 'skills/jev-judge');
   mkdirSync(join(jevDst, 'tools'), { recursive: true });
@@ -663,34 +669,40 @@ test('a compile that Plumb does not judge: its commands keep the three standard 
   }
 });
 
-test('cmd-lookup is a declared tool: the command the writer task file prints passes both guards, and what its declaration does not allow is refused', () => {
+test('cmd-lookup and contract-lookup are declared tools: writer commands pass both guards and undeclared args are refused', () => {
   for (const profile of ['ops', 'skills'] as const) {
     const h = createGuardHarness(profile);
     try {
-      const lookup = `'${h.skillPath('case-compile', 'tools/cmd-lookup.ts')}'`;
+      const lookup = `'${h.skillPath('command-tools', 'tools/cmd-lookup.ts')}'`;
+      const contractLookup = `'${h.skillPath('case-compile', 'tools/contract-lookup.ts')}'`;
       const brief = renderTaskBrief({ role: resolveSubagentRole('plan')!, caseRef: 'case-1', briefPath: 'briefs/0.md', outPath: 'plans/0.json', skillDir: h.skillPath('case-compile'), frozenRunDir: join(h.workdir, 'plan-run'), scopeText: '合成范围' });
       const printed = brief.split('\n').filter((line) => line.startsWith('`node ') && line.includes('cmd-lookup.ts'));
       assert.equal(printed.length, 1, brief);
       assert.ok(printed[0]!.includes(` --run '${join(h.workdir, 'plan-run')}' --param `) && !printed[0]!.includes('run.json'), printed[0]);
       h.assertAllowed(h.exec(printed[0]!.slice(1, -1).replace("'<命令词，可带参数>'", "'orbit beacon add'")), `${profile}: the printed lookup command`);
+      const printedContract = brief.split('\n').filter((line) => line.startsWith('`node ') && line.includes('contract-lookup.ts'));
+      assert.equal(printedContract.length, 1, brief);
+      h.assertAllowed(h.exec(printedContract[0]!.slice(1, -1).replace("'<对象>.<方法>'", "'routera.cmd'")), `${profile}: the printed contract lookup command`);
       const check = brief.split('\n').filter((line) => line.startsWith('`node ') && line.includes('check-plan.ts'));
       assert.equal(check.length, 1, brief);
       assert.ok(check[0]!.includes(` --file 'plans/0.json' --run '${join(h.workdir, 'plan-run')}'`) && !check[0]!.includes('run.json'), check[0]);
       h.assertAllowed(h.exec(check[0]!.slice(1, -1)), `${profile}: the printed check command`);
       h.assertAllowed(h.exec(`node ${lookup} --run plan-run --param 'orbit beacon add "b1" fast 3'`), `${profile}: a command with quoted arguments inside one single-quoted word`);
       h.assertAllowed(h.exec(`node ${lookup} --run plan-run --heads 'orbit beacon'`), `${profile}: heads`);
-      h.assertAllowed(h.exec(`node ${lookup} --run plan-run --method 'routera.cmd'`), `${profile}: method`);
-      h.assertAllowed(h.exec(`node ${lookup} --run plan-run --methods 'APV_0'`), `${profile}: methods`);
-      h.assertAllowed(h.exec(`node ${lookup} --run plan-run --block 'CAPTURE_COMPARE'`), `${profile}: block`);
-      h.assertRefused3(h.exec(`node ${lookup} --run plan-run --method=routera.cmd`), /不认“=”/);
-      h.assertRefused3(h.exec(`node ${lookup} --run plan-run --block 'CONFIG' <<'EOF'\n%HUB_TOKEN%\nEOF`), /声明不读标准输入/);
+      h.assertAllowed(h.exec(`node ${lookup} --run plan-run --check 'orbit link on' --json`), `${profile}: check json`);
+      h.assertAllowed(h.exec(`node ${contractLookup} --run plan-run --method 'routera.cmd'`), `${profile}: method`);
+      h.assertAllowed(h.exec(`node ${contractLookup} --run plan-run --methods 'APV_0'`), `${profile}: methods`);
+      h.assertAllowed(h.exec(`node ${contractLookup} --run plan-run --block 'CAPTURE_COMPARE'`), `${profile}: block`);
+      h.assertRefused3(h.exec(`node ${contractLookup} --run plan-run --method=routera.cmd`), /不认“=”/);
+      h.assertRefused3(h.exec(`node ${contractLookup} --run plan-run --block 'CONFIG' <<'EOF'\n%HUB_TOKEN%\nEOF`), /声明不读标准输入/);
       h.assertRefused3(h.exec(`node ${lookup} --param 'orbit beacon add'`), /缺少必填选项 --run/);
       h.assertRefused3(h.exec(`node ${lookup} --run ../outside --param 'orbit beacon add'`), /不在工作目录/);
       h.assertRefused3(h.exec(`node ${lookup} --run plan-run --param=orbit`), /不认“=”/);
       h.assertRefused3(h.exec(`node ${lookup} --run plan-run --guess orbit`), /没有 --guess 选项/);
       h.assertRefused3(h.exec(`node ${lookup} --run plan-run --param 'orbit' <<'EOF'\n%HUB_TOKEN%\nEOF`), /声明不读标准输入/);
       h.assertRefused3(h.exec(`node tools/cmd-lookup.ts --run plan-run --param 'orbit'`), /脚本路径/);
-      assert.match(h.allowedText(), /^\| case-compile\/tools\/cmd-lookup\.ts \| `node '<技能目录>\/tools\/cmd-lookup\.ts' --run '<运行目录>' \[--param '<命令词，可带参数>'\] \[--heads '<命令词前缀>'\] \[--method '<对象>\.<方法>'\] \[--methods '<对象>'\] \[--block '<块种类>'\]` \|$/m);
+      assert.match(h.allowedText(), /^\| command-tools\/tools\/cmd-lookup\.ts \| `node '<技能目录>\/tools\/cmd-lookup\.ts' --run '<运行目录>' \[--param '<命令词，可带参数>'\] \[--heads '<命令词前缀>'\] \[--check '<待核验命令>'\] \[--commands-file '<命令列表JSON>'\] \[--json\]` \|$/m);
+      assert.match(h.allowedText(), /^\| case-compile\/tools\/contract-lookup\.ts \| `node '<技能目录>\/tools\/contract-lookup\.ts' --run '<运行目录>' \[--method '<对象>\.<方法>'\] \[--methods '<对象>'\] \[--block '<块种类>'\]` \|$/m);
     } finally {
       h.close();
     }

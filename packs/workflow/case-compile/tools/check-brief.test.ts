@@ -11,7 +11,7 @@ import {
   validateCompileBrief,
 } from '../functions/authoring-brief.ts';
 import { sha256 } from '../functions/generated/skills/run-tools/hub-client/index.ts';
-import { knowledgeFiles } from '../functions/knowledge-text.ts';
+import { knowledgeFiles } from '../functions/generated/skills/command-tools/command-check/knowledge-text.ts';
 import { CONTRACT_DOC, MANIFEST_DOC, PROFILE_DOC } from '../functions/test-support.ts';
 import { CallFailure } from '../functions/text.ts';
 import { signTypedRuntime } from '../testing/typed-fixtures.ts';

@@ -6,7 +6,7 @@ import {test} from 'node:test';
 import {checkPlanObject,main} from './check-plan.ts';
 import {frozenRun} from '../testing/frozen-run.ts';
 import {lockedTreeOf,nodesText,RUN,type FlatCatalog} from '../testing/locked-tree.ts';
-import {knowledgeFiles} from '../functions/knowledge-text.ts';
+import {knowledgeFiles} from '../functions/generated/skills/command-tools/command-check/knowledge-text.ts';
 import {fixture,positiveBlocks,quote as blockQuote} from '../testing/blocks.ts';
 import {APPENDIX,CHAPTER,ECHOED,FLAGS_INTRO,HOST_ROW,HOST_SIGNED,MANUAL,PUBLISH,REPEATED,SIGN,manualReference} from '../testing/manual-fixture.ts';
 

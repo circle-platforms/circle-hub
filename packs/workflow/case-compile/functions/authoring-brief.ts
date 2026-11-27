@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import type { BedFacts } from './bed.ts';
 import type { RunnerCleanup } from './runtime-contract.ts';
 import { canonicalJson } from './canonical-json.ts';
-import { entryLines, nodeLines } from './knowledge-text.ts';
+import { entryLines, nodeLines } from './generated/skills/command-tools/command-check/knowledge-text.ts';
 import { DYNAMIC_TERMINAL, labelOf, type DynamicTerminal } from './generated/vocabulary.ts';
 import {
   analyzeRoundHistory,
