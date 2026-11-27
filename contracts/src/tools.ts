@@ -48,6 +48,7 @@ Sharing: upload_file with share_entry submits a verified personal entry; team_pa
 Personal knowledge: upload_file with personal_entry writes only to the caller's space; space=personal imports an original without drafting entries. get_nodes with search and scope searches current readable knowledge only without run. During a run, copy exact tree addresses from the frozen team/personal roots and the initiator's currently authorized content.
 If start_run or get_nodes times out, get_nodes call_query checks the exact original arguments without rerunning them. Use the original trace when known; without it matching calls are candidates, not proven to be the timed-out call.
 Hub call diagnostics: discover the bundled hub-observability skill with list_task_packs { "pack_id": "hub-observability" }, then read its SKILL.md with get_nodes. It uses this same authenticated MCP connection.
+Hub documentation: discover the bundled hub-doc skill with list_task_packs { "pack_id": "hub-doc" }, then read SKILL.md and its referenced files under references/ with get_nodes before answering Hub setup, platform integration, or test-environment questions.
 Rules: quote exact values verbatim from the sources; never invent commands, numbers or identifiers; relay the server's results unchanged and mark your own commentary as model relay.`;
 
 const Fields = {

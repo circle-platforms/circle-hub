@@ -1,0 +1,119 @@
+{
+  "schema": "system@1",
+  "title": "版本服务器",
+  "description": "通用只读版本服务器系统包：提供 XML 版本索引目录（versionserver:catalog:<index|line:线名>）与带 SHA-256 校验的构建构件下载读取（versionserver:artifact:<构建>）。所有路由均仅允许 GET 只读请求。",
+  "roles": [
+    {
+      "name": "version-server",
+      "description": "通用版本服务器基地址：承载版本目录 XML、构建元信息与只读构件下载接口"
+    }
+  ],
+  "auth": {
+    "kind": "static_header",
+    "header": {
+      "name": "Authorization",
+      "scheme": "bearer"
+    },
+    "roles": [
+      "version-server"
+    ],
+    "credential": "access_token"
+  },
+  "routes": [
+    {
+      "id": "catalog-index",
+      "role": "version-server",
+      "method": "GET",
+      "path": "/version/index.xml",
+      "response": "xml",
+      "max_bytes": 4194304,
+      "timeout_ms": 15000,
+      "read": true,
+      "description": "版本服务器全局 XML 版本索引目录（无参只读探活路由）"
+    },
+    {
+      "id": "line-catalog",
+      "role": "version-server",
+      "method": "GET",
+      "path": "/version/lines/{line}/index.xml",
+      "params": {
+        "line": {
+          "type": "string",
+          "maxLength": 100,
+          "pattern": "^[A-Za-z0-9_.-]+$"
+        }
+      },
+      "response": "xml",
+      "max_bytes": 4194304,
+      "timeout_ms": 15000,
+      "read": true,
+      "description": "指定版本线的 XML 版本索引目录"
+    },
+    {
+      "id": "artifact-meta",
+      "role": "version-server",
+      "method": "GET",
+      "path": "/version/builds/{build}/meta.json",
+      "params": {
+        "build": {
+          "type": "string",
+          "maxLength": 200,
+          "pattern": "^[A-Za-z0-9_.-]+$"
+        }
+      },
+      "response": "json",
+      "max_bytes": 1048576,
+      "timeout_ms": 15000,
+      "read": true,
+      "description": "单个构建的元数据与校验摘要（build、version、xml、artifact_url、size_bytes、sha256、estimated_install_seconds）"
+    },
+    {
+      "id": "artifact-download",
+      "role": "version-server",
+      "method": "GET",
+      "path": "/version/artifacts/{file*}",
+      "params": {
+        "file": {
+          "type": "string",
+          "maxLength": 255,
+          "pattern": "^[A-Za-z0-9_.-]+$"
+        }
+      },
+      "response": "bytes",
+      "max_bytes": 268435456,
+      "timeout_ms": 120000,
+      "read": true,
+      "description": "只读下载构件镜像或版本包字节内容，投射按 sha256 与 size_bytes 核验"
+    }
+  ],
+  "reads": [
+    {
+      "name": "catalog",
+      "external": "versionserver:catalog",
+      "description": "读取版本目录 XML（key 写 index/all 或 line:<版本线>），解析为规范条目清单",
+      "plan": {
+        "module": "functions/reads.ts",
+        "export": "catalogPlan"
+      },
+      "project": {
+        "module": "functions/reads.ts",
+        "export": "catalogProject"
+      },
+      "max_requests": 1
+    },
+    {
+      "name": "artifact",
+      "external": "versionserver:artifact",
+      "description": "读取单个构建元数据并按需拉取构件字节核验 size_bytes 与 sha256（key 写构建名）",
+      "plan": {
+        "module": "functions/reads.ts",
+        "export": "artifactPlan"
+      },
+      "project": {
+        "module": "functions/reads.ts",
+        "export": "artifactProject"
+      },
+      "max_requests": 2
+    }
+  ]
+}

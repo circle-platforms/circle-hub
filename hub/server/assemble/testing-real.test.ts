@@ -69,7 +69,7 @@ describe('createTestHub', () => {
     const client = await hub.client(alice.token, { sessionId: 'smoke-session-1' });
     const listed = await client.call('list_task_packs');
     assert.equal(listed.isError, false);
-    assert.deepEqual((listed.structuredContent.packs as { pack: string }[]).map((p) => p.pack).sort(), [`${REVIEW_PACK}@1.0.0`,...await Promise.all(['html-format','hub-observability','mindmap-format','workbook-format','xml-format'].map(async id=>id+'@'+await repositorySkillVersion(id)))].sort());
+    assert.deepEqual((listed.structuredContent.packs as { pack: string }[]).map((p) => p.pack).sort(), [`${REVIEW_PACK}@1.0.0`,...await Promise.all(['html-format','hub-doc','hub-observability','mindmap-format','workbook-format','xml-format'].map(async id=>id+'@'+await repositorySkillVersion(id)))].sort());
     assert.equal(listed.content.length, 2, 'reader text followed by model references');
     assert.ok(listed.content.every(block => block.type === 'text'));
     assert.match(listed.content[0].text ?? '', /合成用例检查/);

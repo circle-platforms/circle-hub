@@ -1,0 +1,124 @@
+// Generic contracts for the 5th universal platform: automation-platform MCP server & store.
+import { z } from 'zod';
+
+export const BedDeviceSchema = z.strictObject({
+  name: z.string().min(1).max(128),
+  role: z.string().min(1).max(64),
+  model: z.string().max(128).optional(),
+  management_ip: z.string().min(1).max(64),
+  interfaces: z.array(z.string().min(1).max(64)).max(64),
+  installed_build: z.string().max(200).optional(),
+  dispatch_target: z.boolean(),
+  health: z.enum(['healthy', 'degraded', 'unreachable', 'unknown']),
+});
+export type BedDevice = z.infer<typeof BedDeviceSchema>;
+
+export const BedCapabilitiesSchema = z.strictObject({
+  labels: z.record(z.string(), z.string().max(128)).default({}),
+  licenses: z.array(z.string().min(1).max(128)).max(128).default([]),
+});
+export type BedCapabilities = z.infer<typeof BedCapabilitiesSchema>;
+
+export const AutomationBedInventorySchema = z.strictObject({
+  schema: z.literal('automation-bed-inventory@1'),
+  bed_id: z.string().min(1).max(128),
+  jump_host: z.string().min(1).max(255),
+  gateway_endpoint: z.string().min(1).max(255),
+  devices: z.array(BedDeviceSchema).min(1).max(256),
+  capabilities: BedCapabilitiesSchema,
+  reserved_ips: z.array(z.string().min(1).max(100)).max(256).default([]),
+});
+export type AutomationBedInventory = z.infer<typeof AutomationBedInventorySchema>;
+
+export const CallerIdentitySchema = z.strictObject({
+  user_id: z.string().min(1).max(128),
+  display_name: z.string().min(1).max(128),
+  teams: z.array(z.string().min(1).max(128)).max(64).default([]),
+  is_admin: z.boolean().default(false),
+});
+export type CallerIdentity = z.infer<typeof CallerIdentitySchema>;
+
+export const BedOccupancySchema = z.strictObject({
+  holder_id: z.string().min(1).max(128),
+  holder_display: z.string().min(1).max(128),
+  since: z.string().min(1),
+  duration_seconds: z.number().int().nonnegative(),
+  booking_id: z.string().min(1).max(128),
+});
+export type BedOccupancy = z.infer<typeof BedOccupancySchema>;
+
+export const CaseRequirementSpecSchema = z.strictObject({
+  autoid: z.string().min(1).max(128),
+  devices: z.record(z.string(), z.number().int().min(1)).default({}),
+  licenses: z.array(z.string().min(1).max(128)).default([]),
+  labels: z.record(z.string(), z.string()).default({}),
+});
+export type CaseRequirementSpec = z.infer<typeof CaseRequirementSpecSchema>;
+
+export const MatchNeedInputSchema = z.strictObject({
+  target_build: z.string().min(1).max(200).optional(),
+  devices: z.record(z.string(), z.number().int().min(1)).optional(),
+  licenses: z.array(z.string().min(1).max(128)).optional(),
+  labels: z.record(z.string(), z.string()).optional(),
+  cases: z.array(CaseRequirementSpecSchema).max(5000).optional(),
+});
+export type MatchNeedInput = z.infer<typeof MatchNeedInputSchema>;
+
+export const PrecheckFindingSchema = z.strictObject({
+  key: z.string().max(64),
+  title_zh: z.string().max(200),
+  owner_component: z.enum(['automation_platform', 'knowledge_flow', 'not_applicable']),
+  device: z.string().max(128).optional(),
+  severity: z.enum(['正常', '提示', '警告', '严重问题']),
+  remediation_kind: z.enum(['auto_fix', 'human_action', 'notify_only']),
+  auto_fix_action: z.string().max(128).optional(),
+  unknown_from_checker_error: z.boolean().optional(),
+  evidence: z.string().max(1000),
+  next_action: z.string().max(500),
+});
+export type PrecheckFinding = z.infer<typeof PrecheckFindingSchema>;
+
+export const EnvironmentPrecheckReportSchema = z.strictObject({
+  schema: z.literal('env-precheck-contract@1'),
+  bed_id: z.string().min(1).max(128),
+  layer: z.enum(['pre_compile_19', 'pre_dispatch_bed_6', 'pre_dispatch_workbook_4']),
+  checklist_version: z.literal('infotest-1127-v1'),
+  ready: z.boolean(),
+  auto_remediation_attempted: z.boolean(),
+  findings: z.array(PrecheckFindingSchema).max(500),
+  residual_cleanup: z.strictObject({
+    detected: z.boolean(),
+    known_ledger_items: z.array(z.string().max(500)).max(200),
+    foreign_items_to_clear: z.array(z.string().max(500)).max(200),
+    user_confirmed: z.boolean(),
+  }),
+  per_case_skips: z.array(
+    z.strictObject({
+      autoid: z.string().max(128),
+      reason: z.enum(['config_already_present', 'no_verify_command']),
+      detail: z.string().max(500),
+    }),
+  ).max(500),
+});
+export type EnvironmentPrecheckReport = z.infer<typeof EnvironmentPrecheckReportSchema>;
+
+export interface StoredBedRecord {
+  inventory: AutomationBedInventory;
+  owner: { user_id: string; display_name: string };
+  visibility: 'owner_only' | 'shared';
+  shared_users: string[];
+  shared_teams: string[];
+  rules_identity_sha256: string | null;
+  occupancy: { holder_id: string; holder_display: string; since: string; booking_id: string } | null;
+  active_remote_jobs: string[];
+  foreign_activity: string[];
+  residual_items: string[];
+}
+
+export interface BedAuditEntry {
+  at: string;
+  action: 'register' | 'share' | 'acquire' | 'release' | 'force_release' | 'recheck' | 'upgrade';
+  bed_id: string;
+  actor_id: string;
+  detail: Record<string, unknown>;
+}

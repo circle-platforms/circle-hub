@@ -1,0 +1,20 @@
+{
+  "schema": "pack@1",
+  "id": "automation-platform",
+  "version": "1.0.0",
+  "kind": "system",
+  "title": "自动化平台管理（系统包）",
+  "description": "通用自动化测试平台管理只读接入包与 MCP 服务端：支持环境列表与档案只读检查，以及登记、匹配、分享、占床、释放、强放、重核、预检与升级工具契约",
+  "files": [
+    {
+      "path": "functions/reads.ts",
+      "sha256": "a834dcb100f3269a939f5bd7e20c9786d3b6abf3f375c6cd529f3ba4b446f8e2",
+      "size": 3258
+    },
+    {
+      "path": "system.json",
+      "sha256": "42a2d8e413854662f8d95c4f28ecb31bb641711fd92a800f3c5b10d6b1ab3af1",
+      "size": 2682
+    }
+  ]
+}

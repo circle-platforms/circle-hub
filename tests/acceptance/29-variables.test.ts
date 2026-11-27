@@ -85,7 +85,11 @@ test('two real resources share enrolled names and a rotation reaches both withou
     await namedSecretCommand(adminSession(), ['unset', '--name', 'DEMO_PORTAL_PASSWORD', '--reason', 'DEMO_REVOKE']);
     const refused = await client.call('start_run', { pack: 'case-review', product: bed.product.names[0], version: bed.site.LINE, inputs: { subject: { external: 'agile:mindmap:' + DOCUMENTS.review } } });
     assert.equal(refused.isError, true);
-    assert.match(JSON.stringify(refused.out), /对你不可用/);
+    // Revised D05 R[3] (agy-1127-goal.md Step 06): shared business-system credential failures identify the system and ask Hub admin to set/update credentials without naming secrets.
+    assert.equal(refused.out.errors[0]?.code, 'SOURCE_UNAVAILABLE');
+    assert.match(JSON.stringify(refused.out), /合成敏捷平台/);
+    assert.match(JSON.stringify(refused.out), /登录失败/);
+    assert.match(JSON.stringify(refused.out), /Hub 管理员/);
     assert.ok(!JSON.stringify(refused.out).includes('DEMO_PORTAL_PASSWORD'));
     const calls = await bed.hub.records.callLog.query(bed.hub.admin.principal, { tool: 'start_run', limit: 1 });
     assert.match((calls.items[0].admin_reasons ?? []).join('\n'), /secret set --name DEMO_PORTAL_PASSWORD/);

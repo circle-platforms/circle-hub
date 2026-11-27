@@ -44,7 +44,7 @@ describe('scenario 1: a normal review', () => {
   test('list_task_packs shows exactly assigned workflows and installed or bundled generic skills, never a product or system pack', async () => {
     const listed = await client.call('list_task_packs', {});
     assert.equal(listed.isError, false);
-    const skillIds=['html-format','hub-observability','mindmap-format','workbook-format','xml-format'];
+    const skillIds=['html-format','hub-doc','hub-observability','mindmap-format','workbook-format','xml-format'];
     assert.deepEqual(listed.out.packs.map((p) => p.id).sort(), [...Object.values(WORKFLOW),...skillIds].sort());
     assert.deepEqual(listed.out.packs.filter(p=>p.kind==='workflow').map(p=>p.id).sort(),Object.values(WORKFLOW).sort());
     assert.deepEqual(listed.out.packs.filter(p=>p.kind==='skill').map(p=>[p.id,p.version,p.requirements.length]).sort(),await Promise.all(skillIds.map(async id=>[id,await repositorySkillVersion(id),0])));

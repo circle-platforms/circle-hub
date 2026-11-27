@@ -1,0 +1,99 @@
+{
+  "schema": "system@1",
+  "title": "自动化平台管理",
+  "description": "第 5 个通用平台（自动化测试环境管理）：通过只读 GET 路由接入 Hub（automation:beds:<all>、automation:bed:<env_id>），并与标准 Streamable HTTP MCP 服务端配合完成环境登记、匹配、分享、预订、强放、重核、预检与升级。",
+  "roles": [
+    {
+      "name": "automation-api",
+      "description": "通用自动化平台管理服务只读状态与 MCP 接口基地址"
+    }
+  ],
+  "auth": {
+    "kind": "static_header",
+    "header": {
+      "name": "Authorization",
+      "scheme": "bearer"
+    },
+    "roles": [
+      "automation-api"
+    ],
+    "credential": "access_token"
+  },
+  "envelope": {
+    "code": "/code",
+    "ok": [
+      0
+    ],
+    "expired": [
+      401
+    ],
+    "message": "/message"
+  },
+  "routes": [
+    {
+      "id": "beds-list",
+      "role": "automation-api",
+      "method": "GET",
+      "path": "/automation/beds",
+      "response": "json",
+      "envelope": true,
+      "max_bytes": 4194304,
+      "timeout_ms": 15000,
+      "read": true,
+      "description": "列出通用自动化平台中当前账号可见的环境摘要（无参只读探活路由）"
+    },
+    {
+      "id": "bed-detail",
+      "role": "automation-api",
+      "method": "GET",
+      "path": "/automation/beds/{bed_id}",
+      "params": {
+        "bed_id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9_.-]+$"
+        }
+      },
+      "response": "json",
+      "envelope": true,
+      "max_bytes": 2097152,
+      "timeout_ms": 15000,
+      "read": true,
+      "description": "读取单套自动化测试环境的只读档案（拓扑、设备、能力标签与占用摘要）"
+    }
+  ],
+  "reads": [
+    {
+      "name": "beds",
+      "external": "automation:beds",
+      "description": "读取全部可见自动化测试环境摘要列表（key 写 all）",
+      "plan": {
+        "module": "functions/reads.ts",
+        "export": "bedsPlan"
+      },
+      "project": {
+        "module": "functions/reads.ts",
+        "export": "bedsProject"
+      },
+      "max_requests": 1
+    },
+    {
+      "name": "bed",
+      "external": "automation:bed",
+      "object_route": "bed-detail",
+      "description": "读取指定自动化测试环境的档案与健康状况（key 写环境 ID）",
+      "plan": {
+        "module": "functions/reads.ts",
+        "export": "bedDetailPlan"
+      },
+      "project": {
+        "module": "functions/reads.ts",
+        "export": "bedDetailProject"
+      },
+      "max_requests": 1,
+      "absent_codes": [
+        "automation-platform.absent"
+      ]
+    }
+  ]
+}

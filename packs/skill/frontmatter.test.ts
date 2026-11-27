@@ -6,6 +6,7 @@ const SKILLS: ReadonlyArray<[string, string]> = [
   ['skill/adoc-format/SKILL.md', 'adoc-format'],
   ['skill/command-tools/SKILL.md', 'command-tools'],
   ['skill/html-format/SKILL.md', 'html-format'],
+  ['skill/hub-doc/SKILL.md', 'hub-doc'],
   ['skill/hub-observability/SKILL.md', 'hub-observability'],
   ['skill/jev-judge/SKILL.md', 'jev-judge'],
   ['skill/mindmap-format/SKILL.md', 'mindmap-format'],

@@ -256,8 +256,12 @@ export async function bindInputs(
       return null;
     }
     if (!(await ctx.deps.external.accepts(id,{principal:user,run:runId,purpose:`运行输入 ${slot.slot}`,adminNote:reason=>notes.push(`${path}: ${reason}`)}))) {
-      readFailed(path, `Hub 没有能读 ${externalType(id)} 的已启用资源`, '请管理员配置能读这类外部对象的资源（circle-hub resource list）后，用同样参数重新开始', `no enabled resource reads ${externalType(id)}`);
-      return null;
+      // Distinguish "no enabled resource reads this type in the Hub" from "enabled resource(s) exist, not assigned to caller" (D05 R[3]).
+      const configured = !id.startsWith('knowledge:') && !id.startsWith('doc:') && await ctx.deps.external.accepts(id);
+      if (!configured) {
+        readFailed(path, `Hub 没有能读 ${externalType(id)} 的已启用资源`, '请管理员配置能读这类外部对象的资源（circle-hub resource list）后，用同样参数重新开始', `no enabled resource reads ${externalType(id)}`);
+        return null;
+      }
     }
     const readContext={ feeding_offset:feeding?.feeding_offset,principal: user, run: runId, variables, purpose: `运行输入 ${slot.slot}`,adminNote:(reason:string)=>notes.push(`${path}: ${reason}`), ...(composition !== undefined ? {composition} : {}),...(build!==undefined?{build}:{}),...(unversioned!==undefined?{unversioned}:{}) };
     const records = {artifacts,store};

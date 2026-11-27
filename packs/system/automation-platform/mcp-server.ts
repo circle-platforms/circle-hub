@@ -1,0 +1,472 @@
+// Standard Streamable HTTP MCP server & client + Hub read-only HTTP routes for automation-platform (06-1).
+import { createServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from 'node:http';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { Server } from '@modelcontextprotocol/sdk/server/index.js';
+import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
+import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import { z } from 'zod';
+import type { UpgradeExecutorHooks, VersionServerClient } from '../version-server/api.ts';
+import { AutomationPlatformStore, type PlatformToolResult, type PrecheckProbeInput, type RecheckProbeSnapshot } from './store.ts';
+import { AutomationBedInventorySchema, CallerIdentitySchema, MatchNeedInputSchema, type CallerIdentity } from './types.ts';
+
+const READ_ANNOTATIONS = {
+  readOnlyHint: true,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: false,
+} as const;
+
+const MUTATE_ANNOTATIONS = {
+  readOnlyHint: false,
+  destructiveHint: false,
+  idempotentHint: false,
+  openWorldHint: true,
+} as const;
+
+const INTERACTIVE_DESTRUCTIVE_ANNOTATIONS = {
+  readOnlyHint: false,
+  destructiveHint: true,
+  idempotentHint: false,
+  openWorldHint: true,
+} as const;
+
+const INTERACTIVE_META = {
+  'circle/requiresUserInteraction': true,
+} as const;
+
+export const AUTOMATION_PLATFORM_TOOL_DEFINITIONS = [
+  {
+    name: 'bed/list',
+    description: 'List authorized automation test environments with IP, build, license, and current occupancy summary.',
+    inputSchema: { type: 'object', additionalProperties: false, properties: { caller: { type: 'object' } } },
+    annotations: { ...READ_ANNOTATIONS },
+  },
+  {
+    name: 'bed/match',
+    description: 'Match authorized test environments against required devices, licenses, labels, and cases (09-2/09-4).',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        caller: { type: 'object' },
+        need: { type: 'object' },
+      },
+    },
+    annotations: { ...READ_ANNOTATIONS },
+  },
+  {
+    name: 'bed/register',
+    description: 'Register an onboarded automation bed inventory after foreign activity scan and user confirmation (11-2/11-4).',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['inventory'],
+      properties: {
+        caller: { type: 'object' },
+        inventory: { type: 'object' },
+        rules_identity_sha256: { type: 'string' },
+        foreign_activity: { type: 'array', items: { type: 'string' } },
+        foreign_activity_confirmed: { type: 'boolean' },
+        expected_devices: { type: 'object' },
+        topology_diff_confirmed: { type: 'boolean' },
+      },
+    },
+    annotations: { ...MUTATE_ANNOTATIONS },
+  },
+  {
+    name: 'bed/share',
+    description: 'Grant or revoke access to an automation bed for a member user or team (14-1).',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['bed_id', 'target_kind', 'target_id', 'op'],
+      properties: {
+        caller: { type: 'object' },
+        bed_id: { type: 'string' },
+        target_kind: { type: 'string', enum: ['user', 'team'] },
+        target_id: { type: 'string' },
+        op: { type: 'string', enum: ['grant', 'revoke'] },
+      },
+    },
+    annotations: { ...MUTATE_ANNOTATIONS, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: 'bed/acquire',
+    description: 'Acquire an idle authorized automation bed without timeout or queueing (09-2).',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['bed_id'],
+      properties: {
+        caller: { type: 'object' },
+        bed_id: { type: 'string' },
+        booking_id: { type: 'string' },
+      },
+    },
+    annotations: { ...MUTATE_ANNOTATIONS },
+  },
+  {
+    name: 'bed/release',
+    description: 'Release an automation bed booking when no active remote jobs remain.',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['bed_id'],
+      properties: {
+        caller: { type: 'object' },
+        bed_id: { type: 'string' },
+        booking_id: { type: 'string' },
+      },
+    },
+    annotations: { ...MUTATE_ANNOTATIONS, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: 'bed/force_release',
+    description: 'Force-release an occupied automation bed by an authorized caller after displaying holder and getting user confirmation (14-2).',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['bed_id', 'reason', 'confirmed'],
+      properties: {
+        caller: { type: 'object' },
+        bed_id: { type: 'string' },
+        devices: { type: 'array', items: { type: 'string' } },
+        reason: { type: 'string', minLength: 1, maxLength: 500 },
+        confirmed: { type: 'boolean' },
+      },
+    },
+    annotations: { ...INTERACTIVE_DESTRUCTIVE_ANNOTATIONS },
+    _meta: { ...INTERACTIVE_META },
+  },
+  {
+    name: 'bed/recheck',
+    description: 'Re-verify gateway rules identity, device IP/build changes, credentials, and reachability before compile (13-2/14-3).',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['bed_id'],
+      properties: {
+        caller: { type: 'object' },
+        bed_id: { type: 'string' },
+        probe: { type: 'object' },
+      },
+    },
+    annotations: { ...READ_ANNOTATIONS },
+  },
+  {
+    name: 'bed/precheck',
+    description: 'Run structured pre-compile or pre-dispatch environment precheck (env-precheck-contract@1, 11-3).',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['bed_id'],
+      properties: {
+        caller: { type: 'object' },
+        bed_id: { type: 'string' },
+        probe: { type: 'object' },
+      },
+    },
+    annotations: { ...READ_ANNOTATIONS },
+  },
+  {
+    name: 'bed/upgrade',
+    description: 'Upgrade devices of a bed via version-server after disclosing estimated duration and confirming (09-3/Step 15).',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['bed_id', 'target_build'],
+      properties: {
+        caller: { type: 'object' },
+        bed_id: { type: 'string' },
+        target_build: { type: 'string' },
+        confirmed: { type: 'boolean' },
+        multi_version_switch: { type: 'boolean' },
+        require_confirmation: { type: 'boolean' },
+      },
+    },
+    annotations: { ...INTERACTIVE_DESTRUCTIVE_ANNOTATIONS },
+    _meta: { ...INTERACTIVE_META },
+  },
+] as const;
+
+export interface AutomationServerDeps {
+  store: AutomationPlatformStore;
+  defaultCaller?: CallerIdentity;
+  versionClient?: VersionServerClient;
+  upgradeExecutor?: UpgradeExecutorHooks;
+}
+
+function mcpReply(result: PlatformToolResult) {
+  if (!result.ok) {
+    return {
+      isError: true,
+      content: [{ type: 'text' as const, text: result.text }],
+      structuredContent: { ok: false, code: result.code, message: result.text, ...(result.data ?? {}) },
+    };
+  }
+  return {
+    isError: false,
+    content: [{ type: 'text' as const, text: result.text }],
+    structuredContent: { ok: true, ...result.data },
+  };
+}
+
+const BedOpCaller = CallerIdentitySchema.optional();
+
+function parseCaller(raw: unknown, fallback: CallerIdentity): CallerIdentity | null {
+  if (raw === undefined) return fallback;
+  const parsed = BedOpCaller.safeParse(raw);
+  return parsed.success ? (parsed.data ?? fallback) : null;
+}
+
+export function createAutomationPlatformMcpServer(deps: AutomationServerDeps, info = { name: 'automation-platform', version: '1.0.0' }): Server {
+  const fallbackCaller = deps.defaultCaller ?? { user_id: 'usr_default', display_name: '默认成员', teams: [], is_admin: false };
+  const server = new Server(info, { capabilities: { tools: {} } });
+
+  server.setRequestHandler(ListToolsRequestSchema, async () => ({
+    tools: AUTOMATION_PLATFORM_TOOL_DEFINITIONS.map((tool) => ({ ...tool })),
+  }));
+
+  server.setRequestHandler(CallToolRequestSchema, async (request) => {
+    const name = request.params.name;
+    const args = (request.params.arguments ?? {}) as Record<string, unknown>;
+    const caller = parseCaller(args.caller, fallbackCaller);
+    if (caller === null) {
+      return mcpReply({ ok: false, code: 'invalid_parameters', text: '参数无效：caller 身份对象字段不合要求。请核对调用者身份字段后重试。' });
+    }
+
+    if (name === 'bed/list') {
+      const beds = deps.store.list(caller);
+      return mcpReply({ ok: true, text: `已列出授权可访问环境 ${beds.length} 套`, data: { beds } });
+    }
+
+    if (name === 'bed/match') {
+      const needParsed = args.need === undefined ? { success: true as const, data: {} } : MatchNeedInputSchema.safeParse(args.need);
+      if (!needParsed.success) return mcpReply({ ok: false, code: 'invalid_parameters', text: '参数无效：bed/match 的 need 形状不合要求。请核对设备、许可或用例条件后重试。' });
+      return mcpReply(deps.store.match(caller, needParsed.data));
+    }
+
+    if (name === 'bed/register') {
+      const inv = AutomationBedInventorySchema.safeParse(args.inventory);
+      if (!inv.success) return mcpReply({ ok: false, code: 'invalid_parameters', text: '参数无效：inventory 不符合 automation-bed-inventory@1。请补齐设备与能力清单后重试。' });
+      return mcpReply(
+        deps.store.register(caller, {
+          inventory: inv.data,
+          ...(typeof args.rules_identity_sha256 === 'string' ? { rules_identity_sha256: args.rules_identity_sha256 } : {}),
+          ...(Array.isArray(args.foreign_activity) ? { foreign_activity: args.foreign_activity.filter((x): x is string => typeof x === 'string') } : {}),
+          ...(typeof args.foreign_activity_confirmed === 'boolean' ? { foreign_activity_confirmed: args.foreign_activity_confirmed } : {}),
+          ...(args.expected_devices !== null && typeof args.expected_devices === 'object' ? { expected_devices: args.expected_devices as Record<string, number> } : {}),
+          ...(typeof args.topology_diff_confirmed === 'boolean' ? { topology_diff_confirmed: args.topology_diff_confirmed } : {}),
+        }),
+      );
+    }
+
+    if (name === 'bed/share') {
+      const parsed = z.strictObject({ bed_id: z.string().min(1), target_kind: z.enum(['user', 'team']), target_id: z.string().min(1), op: z.enum(['grant', 'revoke']) }).safeParse({
+        bed_id: args.bed_id,
+        target_kind: args.target_kind,
+        target_id: args.target_id,
+        op: args.op,
+      });
+      if (!parsed.success) return mcpReply({ ok: false, code: 'invalid_parameters', text: '参数无效：bed/share 需要 bed_id、target_kind、target_id 与 op。请检查参数后重试。' });
+      return mcpReply(deps.store.share(caller, parsed.data));
+    }
+
+    if (name === 'bed/acquire') {
+      if (typeof args.bed_id !== 'string' || args.bed_id === '') return mcpReply({ ok: false, code: 'invalid_parameters', text: '参数无效：bed/acquire 需要指定 bed_id。请选择要预订的环境后重试。' });
+      return mcpReply(deps.store.acquire(caller, { bed_id: args.bed_id, ...(typeof args.booking_id === 'string' ? { booking_id: args.booking_id } : {}) }));
+    }
+
+    if (name === 'bed/release') {
+      if (typeof args.bed_id !== 'string' || args.bed_id === '') return mcpReply({ ok: false, code: 'invalid_parameters', text: '参数无效：bed/release 需要指定 bed_id。请填写环境编号后重试。' });
+      return mcpReply(deps.store.release(caller, { bed_id: args.bed_id, ...(typeof args.booking_id === 'string' ? { booking_id: args.booking_id } : {}) }));
+    }
+
+    if (name === 'bed/force_release') {
+      if (typeof args.bed_id !== 'string' || args.bed_id === '' || typeof args.reason !== 'string' || args.reason.trim() === '') {
+        return mcpReply({ ok: false, code: 'invalid_parameters', text: '参数无效：bed/force_release 必须给出 bed_id 和非空 reason。请补全理由后重试。' });
+      }
+      return mcpReply(
+        deps.store.forceRelease(caller, {
+          bed_id: args.bed_id,
+          reason: args.reason,
+          ...(typeof args.confirmed === 'boolean' ? { confirmed: args.confirmed } : {}),
+          ...(Array.isArray(args.devices) ? { devices: args.devices.filter((x): x is string => typeof x === 'string') } : {}),
+        }),
+      );
+    }
+
+    if (name === 'bed/recheck') {
+      if (typeof args.bed_id !== 'string' || args.bed_id === '') return mcpReply({ ok: false, code: 'invalid_parameters', text: '参数无效：bed/recheck 需要指定 bed_id。请填写环境编号后重试。' });
+      return mcpReply(deps.store.recheck(caller, { bed_id: args.bed_id, ...(args.probe !== null && typeof args.probe === 'object' ? { probe: args.probe as RecheckProbeSnapshot } : {}) }));
+    }
+
+    if (name === 'bed/precheck') {
+      if (typeof args.bed_id !== 'string' || args.bed_id === '') return mcpReply({ ok: false, code: 'invalid_parameters', text: '参数无效：bed/precheck 需要指定 bed_id。请填写环境编号后重试。' });
+      return mcpReply(deps.store.precheck(caller, { bed_id: args.bed_id, ...(args.probe !== null && typeof args.probe === 'object' ? { probe: args.probe as PrecheckProbeInput } : {}) }));
+    }
+
+    if (name === 'bed/upgrade') {
+      if (typeof args.bed_id !== 'string' || args.bed_id === '' || typeof args.target_build !== 'string' || args.target_build === '') {
+        return mcpReply({ ok: false, code: 'invalid_parameters', text: '参数无效：bed/upgrade 需要提供 bed_id 与 target_build。请填写参数后重试。' });
+      }
+      if (!deps.versionClient || !deps.upgradeExecutor) {
+        return mcpReply({ ok: false, code: 'temporarily_unavailable', text: '暂时不可用：自动化平台尚未配置版本服务器或升级执行钩子。请先接入版本服务器组件后再升级。' });
+      }
+      const upgraded = await deps.store.upgrade(caller, {
+        bed_id: args.bed_id,
+        target_build: args.target_build,
+        ...(typeof args.confirmed === 'boolean' ? { confirmed: args.confirmed } : {}),
+        ...(typeof args.multi_version_switch === 'boolean' ? { multi_version_switch: args.multi_version_switch } : {}),
+        ...(typeof args.require_confirmation === 'boolean' ? { require_confirmation: args.require_confirmation } : {}),
+        versionClient: deps.versionClient,
+        executor: deps.upgradeExecutor,
+      });
+      return mcpReply(upgraded);
+    }
+
+    return mcpReply({ ok: false, code: 'invalid_parameters', text: `参数无效：未知工具 ${name}。请从 tools/list 列出的工具中选择调用。` });
+  });
+
+  return server;
+}
+
+function authorized(req: IncomingMessage, token: string | undefined): boolean {
+  if (token === undefined) return true;
+  return req.headers.authorization === `Bearer ${token}`;
+}
+
+async function readBodyBytes(req: IncomingMessage): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
+  return Buffer.concat(chunks);
+}
+
+function writeJson(res: ServerResponse, status: number, body: unknown): void {
+  const bytes = Buffer.from(JSON.stringify(body), 'utf8');
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'content-length': bytes.byteLength });
+  res.end(bytes);
+}
+
+export function createAutomationPlatformHttpHandler(options: AutomationServerDeps & { token?: string; hostLabel?: string }) {
+  const viewer = options.defaultCaller ?? { user_id: 'usr_admin', display_name: '平台管理员', teams: [], is_admin: true };
+  return async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    const parsedUrl = new URL(req.url ?? '/', options.hostLabel ?? 'http://127.0.0.1');
+    const path = parsedUrl.pathname;
+
+    if (!authorized(req, options.token)) {
+      writeJson(res, 401, { code: 401, message: 'unauthorized' });
+      return;
+    }
+
+    if (path === '/mcp') {
+      if (req.method !== 'POST') {
+        res.writeHead(405, { Allow: 'POST' }).end();
+        return;
+      }
+      const bodyBytes = await readBodyBytes(req);
+      let parsedBody: unknown;
+      try {
+        parsedBody = JSON.parse(bodyBytes.toString('utf8'));
+      } catch {
+        writeJson(res, 400, { jsonrpc: '2.0', error: { code: -32700, message: 'Parse error' }, id: null });
+        return;
+      }
+      const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+      const server = createAutomationPlatformMcpServer(options);
+      await server.connect(transport);
+      try {
+        const headers = new Headers();
+        for (const [k, v] of Object.entries(req.headers)) {
+          if (typeof v === 'string') headers.set(k, v);
+          else if (Array.isArray(v)) headers.set(k, v.join(', '));
+        }
+        const webReq = new Request(parsedUrl.toString(), { method: 'POST', headers, body: bodyBytes.toString('utf8') });
+        const webRes = await transport.handleRequest(webReq, { parsedBody });
+        const replyBytes = Buffer.from(await webRes.arrayBuffer());
+        res.writeHead(webRes.status, {
+          'content-type': webRes.headers.get('content-type') ?? 'application/json',
+          'content-length': replyBytes.byteLength,
+        });
+        res.end(replyBytes);
+      } finally {
+        await transport.close();
+        await server.close();
+      }
+      return;
+    }
+
+    if (req.method !== 'GET') {
+      res.writeHead(405, { Allow: 'GET' }).end();
+      return;
+    }
+
+    if (path === '/automation/beds') {
+      writeJson(res, 200, { code: 0, message: 'ok', data: { beds: options.store.list(viewer) } });
+      return;
+    }
+
+    const detailMatch = /^\/automation\/beds\/([A-Za-z0-9_.-]+)$/.exec(path);
+    if (detailMatch !== null) {
+      const found = options.store.getRaw(decodeURIComponent(detailMatch[1]!));
+      if (found === null) {
+        writeJson(res, 404, { code: 404, message: 'not_found' });
+        return;
+      }
+      writeJson(res, 200, {
+        code: 0,
+        message: 'ok',
+        data: {
+          bed_id: found.inventory.bed_id,
+          owner: found.owner.display_name,
+          visibility: found.visibility,
+          devices: found.inventory.devices,
+          capabilities: found.inventory.capabilities,
+          occupancy: found.occupancy,
+        },
+      });
+      return;
+    }
+
+    writeJson(res, 404, { code: 404, message: 'not_found' });
+  };
+}
+
+export interface RunningAutomationServer {
+  origin: string;
+  mcpUrl: string;
+  server: HttpServer;
+  close(): Promise<void>;
+}
+
+export async function startAutomationPlatformHttp(options: AutomationServerDeps & { token?: string; host?: string; port?: number }): Promise<RunningAutomationServer> {
+  const host = options.host ?? '127.0.0.1';
+  const server = createServer(createAutomationPlatformHttpHandler(options));
+  await new Promise<void>((resolveReady, rejectReady) => {
+    server.once('error', rejectReady);
+    server.listen(options.port ?? 0, host, () => resolveReady());
+  });
+  const addr = server.address();
+  if (addr === null || typeof addr === 'string') throw new Error('Expected TCP address');
+  const origin = `http://${host}:${addr.port}`;
+  return {
+    origin,
+    mcpUrl: `${origin}/mcp`,
+    server,
+    close: () => new Promise<void>((resolveClose) => server.close(() => resolveClose())),
+  };
+}
+
+export async function connectAutomationPlatformMcpClient(options: { mcpUrl: string; token?: string; clientName?: string }) {
+  const transport = new StreamableHTTPClientTransport(new URL(options.mcpUrl), {
+    requestInit: options.token !== undefined ? { headers: { authorization: `Bearer ${options.token}` } } : undefined,
+  });
+  const client = new Client({ name: options.clientName ?? 'automation-platform-client', version: '1.0.0' });
+  await client.connect(transport);
+  return {
+    listTools: () => client.listTools(),
+    call: (name: string, args: Record<string, unknown> = {}) => client.callTool({ name, arguments: args }),
+    close: () => client.close(),
+  };
+}
