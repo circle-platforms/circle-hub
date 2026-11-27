@@ -188,7 +188,7 @@ Personal credentials (whose reads are visible to the reader only and never enter
 
 ## Errors
 
-Internal adapter codes (`CONNECTOR_ERRORS`) retain their D01 R[5] layer. Authorized, determined read outcomes map to registered protocol codes below; private causes remain separate:
+Internal adapter codes (`CONNECTOR_ERRORS`) retain their D01 R[5] layer. Authorized, determined read outcomes map to registered protocol codes below; shared business-system login/credential failures (`LOGIN_FAILED`, `SOURCE_LOGIN_EXPIRED`, `CREDENTIAL_REFUSED`, `CREDENTIAL_MISSING`) map to `SOURCE_UNAVAILABLE` with the non-sensitive `resource.name` and system type title and prompt callers to have a Hub administrator update or reset credentials, while credential echoes (`SOURCE_CREDENTIAL`, B02 R[6]) and invalid reader accounts stay strictly neutral (`caller: null`):
 
 | Layer | Codes |
 | --- | --- |

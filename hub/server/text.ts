@@ -16,6 +16,7 @@ import { SOURCE_UNKNOWN_CODES, callErrorCategoryOf, errorPresentationOf } from '
 import { fixByRole, proseByRole, type CallerRole } from './fix-by-role.ts';
 import { packListHead } from './pack-words.ts';
 import { isEscalatedError } from './refusal-escalate.ts';
+import { UNAVAILABLE_MESSAGE } from '../refs/api.ts';
 import { toolLocalMinute } from '../telemetry/api.ts';
 
 type ListOut = z.infer<typeof ListTaskPacksOutput>;
@@ -258,7 +259,7 @@ function requirementDeterminedError(requirement: RequirementResult): boolean {
 function conclusionErrorLine(error: ProtocolError, message: string, fix: string | undefined, options: { rounds?: boolean } = {}): string {
   const withRounds = options.rounds !== false;
   const presentation = errorPresentationOf(error.code);
-  if (presentation.kind === 'unavailable') {
+  if (presentation.kind === 'unavailable' && error.message === UNAVAILABLE_MESSAGE) {
     return [
       '当前账户读不到这份资料',
       '状态未知',

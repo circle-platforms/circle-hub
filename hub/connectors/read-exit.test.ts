@@ -2,12 +2,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { CONNECTOR_ERRORS, type ConnectorErrorCode } from './errors.ts';
-import { adminCommand, READ_EXITS } from './read-exit.ts';
+import { adminCommand, READ_EXITS, systemCredentialCallerExit } from './read-exit.ts';
 
 const HOST = /\b(?:\d{1,3}\.){3}\d{1,3}\b|:[0-9a-f]{0,4}:/i;
-const SECRET = /password|token|bearer|secret|authorization/i;
+const SECRET = /password|token|bearer|secret|authorization|密钥库/i;
 const STEP = /重读|重新开始|修复|核对|调整|恢复|补上|修正|启用/;
-const PRIVATE = new Set<ConnectorErrorCode>(['ACCESS_DENIED', 'READER_INVALID', 'CREDENTIAL_MISSING', 'CREDENTIAL_REFUSED', 'LOGIN_FAILED', 'SOURCE_LOGIN_EXPIRED', 'SOURCE_FORBIDDEN', 'SOURCE_CREDENTIAL']);
+const PRIVATE = new Set<ConnectorErrorCode>(['ACCESS_DENIED', 'READER_INVALID', 'SOURCE_FORBIDDEN', 'SOURCE_CREDENTIAL']);
 
 for (const code of Object.keys(CONNECTOR_ERRORS) as ConnectorErrorCode[]) {
   test(`${code} names the missing fact and the next step without a host or a credential`, () => {
@@ -25,7 +25,16 @@ for (const code of Object.keys(CONNECTOR_ERRORS) as ConnectorErrorCode[]) {
     assert.match(text, STEP, text);
     assert.equal(HOST.test(text), false, text);
     assert.equal(SECRET.test(text), false, text);
-    assert.equal(text.includes(CONNECTOR_ERRORS[code]) || code === 'SOURCE_ABSENT', true, text);
+    const credentialExit = systemCredentialCallerExit(code, '合成 PLM（PLM 查询服务）');
+    if (credentialExit !== null) {
+      assert.equal(exit.caller.protocol, 'SOURCE_UNAVAILABLE');
+      assert.match(credentialExit.message, /合成 PLM（PLM 查询服务）/);
+      assert.match(credentialExit.message, /登录失败/);
+      assert.match(credentialExit.fix, /Hub 管理员/);
+      assert.match(credentialExit.fix, /更新|设置/);
+    } else {
+      assert.equal(text.includes(CONNECTOR_ERRORS[code]) || code === 'SOURCE_ABSENT', true, text);
+    }
   });
 }
 
@@ -36,12 +45,14 @@ test('unreachable and timeout tell Circle to retry and the administrator to show
   }
 });
 
-test('credential and identity failures stay hidden from the caller and name the administrator command', () => {
-  const hidden = /凭据|密钥库|登录/;
-  for (const code of ['SOURCE_LOGIN_EXPIRED', 'LOGIN_FAILED', 'CREDENTIAL_MISSING', 'CREDENTIAL_REFUSED', 'SOURCE_FORBIDDEN', 'SOURCE_CREDENTIAL'] as const) {
+// Revised D05 R[3] (agy-1127-goal.md Step 06): shared business-system credential/login failures identify the system and ask Hub admin to update credentials,
+// while credential echoes (SOURCE_CREDENTIAL, B02 R[6]) and invalid reader identity keep caller: null.
+test('credential echoes stay hidden while shared-system login failures identify the system and name the administrator command', () => {
+  for (const code of ['SOURCE_FORBIDDEN', 'SOURCE_CREDENTIAL', 'ACCESS_DENIED', 'READER_INVALID'] as const) {
     assert.equal(READ_EXITS[code].caller, null);
   }
   for (const code of ['SOURCE_LOGIN_EXPIRED', 'LOGIN_FAILED', 'CREDENTIAL_MISSING', 'CREDENTIAL_REFUSED'] as const) {
+    assert.equal(READ_EXITS[code].caller?.protocol, 'SOURCE_UNAVAILABLE');
     const command = adminCommand(READ_EXITS[code].admin, 'res_synthetic', ['DEMO_PORTAL_PASSWORD']);
     assert.match(command, /circle-hub secret set --name DEMO_PORTAL_PASSWORD 或 circle-hub resource reset-login res_synthetic/);
     assert.equal(command.includes('hunter2'), false);

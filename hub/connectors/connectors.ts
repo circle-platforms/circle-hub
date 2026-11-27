@@ -15,7 +15,7 @@ import { canonicalBytes, sha256Hex, VaultReadinessError, type Principal, type Re
 import { step } from '../telemetry/api.ts';
 import type { ReadDeclaration } from '../../contracts/src/resources.ts';
 import { ConnectorError, asConnectorError } from './errors.ts';
-import { adminCommand, readExit, secretNamesOf } from './read-exit.ts';
+import { adminCommand, readExit, secretNamesOf, systemCredentialCallerExit } from './read-exit.ts';
 import { HttpSource, type ConnectorLog, type FetchLike } from './http.ts';
 import { LoginManager, StaticCredential, type LoginStatus } from './login.ts';
 import { ProfileCache, type LoadedProfile } from './profiles.ts';
@@ -26,17 +26,37 @@ import { ResourceRegistry, sessionEntry, storedCredential, type AddResourceInput
 import { compileRoutes } from './routes.ts';
 import type { ResourceRecord } from '../../contracts/src/resources.ts';
 
+type ResourceContextInfo = Pick<ResourceRecord, 'id' | 'name' | 'credentials'>;
+const failedSystem = new WeakMap<object, { resource: ResourceContextInfo; systemTitle: string }>();
+
+function formatSystemLabel(resource: Pick<ResourceRecord, 'name'> | null, systemTitle?: string): string {
+  const name = resource?.name?.trim() ?? '';
+  const title = systemTitle?.trim() ?? '';
+  if (name !== '' && title !== '' && name !== title) return `${name}（${title}）`;
+  if (name !== '') return name;
+  if (title !== '') return title;
+  return '该业务系统';
+}
+
 /** Attaches the code-keyed caller exit. A retained envelope or a code with no caller row stays on the admin reason. */
-function exposeRead(id: string, outcome: Extract<ReadOutcome, { ok: false }>, resource: Pick<ResourceRecord, 'id' | 'credentials'> | null): ExternalRead {
+function exposeRead(
+  id: string,
+  outcome: Extract<ReadOutcome, { ok: false }>,
+  resource: ResourceContextInfo | null,
+  systemTitle?: string,
+  redact: (text: string) => string = (text) => text,
+): ExternalRead {
   const exit = readExit(outcome.code);
   const command = adminCommand(exit.admin, resource?.id ?? '', resource === null ? [] : secretNamesOf(resource.credentials));
   const reason = outcome.reason.includes('下一步：') ? `${outcome.code}：${outcome.reason}` : `${outcome.code}：${outcome.reason}；下一步：${command}`;
   const retry = outcome.disclosable !== false && outcome.retry ? { retry: outcome.retry } : {};
   if (outcome.disclosable === false || exit.caller === null) return { ok: false, id, manifest: outcome.manifest, reason, ...retry };
+  const label = redact(formatSystemLabel(resource, systemTitle));
+  const callerExit = systemCredentialCallerExit(outcome.code, label) ?? exit.caller;
   const redirect = outcome.redirect ? { redirect: outcome.redirect } : {};
-  const message = outcome.redirect ? `来源明确给出 HTTP ${outcome.redirect.status} 重定向；本次没有跟随该地址` : exit.caller.message;
-  const protocol = outcome.retry ? 'SOURCE_RETRYABLE' : outcome.redirect ? 'SOURCE_REDIRECT_REFUSED' : exit.caller.protocol;
-  return { ok: false, id, manifest: outcome.manifest, reason, ...retry, ...redirect, inputError: { code: protocol, message, fix: exit.caller.fix } };
+  const message = outcome.redirect ? `来源明确给出 HTTP ${outcome.redirect.status} 重定向；本次没有跟随该地址` : callerExit.message;
+  const protocol = outcome.retry ? 'SOURCE_RETRYABLE' : outcome.redirect ? 'SOURCE_REDIRECT_REFUSED' : callerExit.protocol;
+  return { ok: false, id, manifest: outcome.manifest, reason, ...retry, ...redirect, inputError: { code: protocol, message, fix: callerExit.fix } };
 }
 
 export interface ConnectorsOptions {
@@ -311,7 +331,16 @@ export function createConnectors(options: ConnectorsOptions): Connectors {
         continue;
       }
       const read = loaded.profile.reads.find((r) => r.external === type);
-      if (read !== undefined) out.push({ runtime: await runtimeOf(state, loaded, context), read });
+      if (read !== undefined) {
+        try {
+          out.push({ runtime: await runtimeOf(state, loaded, context), read });
+        } catch (error) {
+          if (typeof error === 'object' && error !== null) {
+            failedSystem.set(error, { resource: state.resource, systemTitle: loaded.profile.title });
+          }
+          throw error;
+        }
+      }
     }
     return out;
   }
@@ -392,12 +421,13 @@ export function createConnectors(options: ConnectorsOptions): Connectors {
         }
         const [{ runtime, read }] = candidates;
         const outcome = await step('read-source', () => engine.top(runtime, read, subject, context), { type: 'retriever' });
-        if (!outcome.ok) return exposeRead(subject.id, outcome, runtime.resource);
+        if (!outcome.ok) return exposeRead(subject.id, outcome, runtime.resource, runtime.profile.title, (text) => redactor.text(text));
         return { ok: true, id: subject.id, revision: outcome.revision, artifacts: outcome.artifacts, manifest: outcome.manifest,coverage:outcome.coverage,...(outcome.absent?{absent:outcome.absent}:{}) };
       } catch (error) {
         const failure = asConnectorError(error, 'STORE_FAILED');
-        event('read_failed',{reason:failure.message});
-        return exposeRead(shown, { ok: false, external: shown, code: failure.code, reason: redactor.text(failure.message), manifest: null }, null);
+        const failed = typeof error === 'object' && error !== null ? failedSystem.get(error) : undefined;
+        event('read_failed',{...(failed ? { resource: failed.resource.id } : {}), reason:failure.message});
+        return exposeRead(shown, { ok: false, external: shown, code: failure.code, reason: redactor.text(failure.message), manifest: null }, failed?.resource ?? null, failed?.systemTitle, (text) => redactor.text(text));
       }
     },
   };

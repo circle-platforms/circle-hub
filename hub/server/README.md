@@ -385,7 +385,7 @@ Semantics owned by the server:
 - `resolve_reference`, `submit_result`: `RunsService`; a `submit_result` answer that carries a result also gets its stored
   record from `runsDetail.getResult`.
 
-For readers without established permission, absent and forbidden give the same `SOURCE_UNAVAILABLE` ("对你不可用") shape; tests compare it byte for byte apart from the trace. Authorized bad cursors, missing locked roots, retry exhaustion and integrity faults have explicit corrections. Connector absence is a determined SOURCE_ABSENT observation, rather than this neutral answer.
+For readers without established permission, credential echoes (`SOURCE_CREDENTIAL`, B02 R[6]), and invalid reader accounts, absent and forbidden give the same `SOURCE_UNAVAILABLE` ("对你不可用") shape; tests compare it byte for byte apart from the trace. Disclosed shared business-system login/credential `SOURCE_UNAVAILABLE` refusals retain their non-sensitive business-system identity and Hub-administrator credential recovery guidance instead of the masked "对你不可用" sentence. Authorized bad cursors, missing locked roots, retry exhaustion and integrity faults have explicit corrections. Connector absence is a determined SOURCE_ABSENT observation, rather than this neutral answer.
 
 **Record visibility by reference (R02).** Records decides `source_artifact` records for everyone, admins included
 (`Artifacts.canRead`: a read with a person's own credential, `visibility.admins: false`, is theirs alone, B02 R[3]). A
