@@ -17,6 +17,7 @@ import type {
   AutomationBedInventory,
   BedAuditEntry,
   CallerIdentity,
+  CaseRequirementSpec,
   MatchNeedInput,
   PrecheckFinding,
   StoredBedRecord,
@@ -33,14 +34,21 @@ export interface RecheckProbeSnapshot {
   jump_host_auth_ok?: boolean;
   devices?: Array<{
     name: string;
+    role?: string;
+    model?: string;
     management_ip: string;
+    interfaces?: string[];
     installed_build?: string;
+    dispatch_target?: boolean;
     reachable: boolean;
     auth_ok?: boolean;
     error_reason?: string;
     stage?: string;
   }>;
+  replace_devices?: boolean;
   apply_topology_updates?: boolean;
+  self_heal?: boolean;
+  case_requirements?: CaseRequirementSpec[];
 }
 
 export interface PrecheckProbeInput {
@@ -145,6 +153,39 @@ export class AutomationPlatformStore {
     return { missingDevices, missingLicenses, missingLabels, ok: missingDevices.length === 0 && missingLicenses.length === 0 && missingLabels.length === 0 };
   }
 
+  #evaluateNeed(bed: StoredBedRecord, need: MatchNeedInput) {
+    const spec = this.#checkSpec(bed, need);
+    const builds = [...new Set(bed.inventory.devices.map((d) => d.installed_build).filter((b): b is string => typeof b === 'string' && b !== ''))];
+    const buildMatched = !need.target_build || builds.includes(need.target_build);
+    const missingDevicesSet = new Set([...spec.missingDevices, ...spec.missingLabels]);
+    const missingLicensesSet = new Set(spec.missingLicenses);
+    const allCases = [...(need.cases ?? []), ...(need.case_requirements ?? [])];
+    const blockedAutoids: string[] = [];
+    const compileableAutoids: string[] = [];
+    for (const c of allCases) {
+      const caseCheck = this.#checkSpec(bed, c);
+      if (caseCheck.ok) {
+        compileableAutoids.push(c.autoid);
+      } else {
+        blockedAutoids.push(c.autoid);
+        for (const d of caseCheck.missingDevices) missingDevicesSet.add(d);
+        for (const lb of caseCheck.missingLabels) missingDevicesSet.add(lb);
+        for (const lic of caseCheck.missingLicenses) missingLicensesSet.add(lic);
+      }
+    }
+    return {
+      builds,
+      buildMatched,
+      topSpecOk: spec.ok,
+      hasCases: allCases.length > 0,
+      eligible: spec.ok && buildMatched && blockedAutoids.length === 0,
+      missingDevices: [...missingDevicesSet],
+      missingLicenses: [...missingLicensesSet],
+      blockedAutoids,
+      compileableAutoids,
+    };
+  }
+
   match(caller: CallerIdentity = DEFAULT_CALLER, need: MatchNeedInput = {}): PlatformToolResult {
     const accessible = [...this.#beds.values()]
       .filter((bed) => this.isAuthorized(bed, caller))
@@ -159,36 +200,29 @@ export class AutomationPlatformStore {
     }
 
     const beds = accessible.map((bed) => {
-      const spec = this.#checkSpec(bed, need);
-      const builds = [...new Set(bed.inventory.devices.map((d) => d.installed_build).filter((b): b is string => typeof b === 'string' && b !== ''))];
+      const evaluated = this.#evaluateNeed(bed, need);
       const occ = this.#occupancyView(bed);
-      const missingDevicesSet = new Set([...spec.missingDevices, ...spec.missingLabels]);
-      const missingLicensesSet = new Set(spec.missingLicenses);
-      const blockedAutoids: string[] = [];
-      for (const c of need.cases ?? []) {
-        const caseCheck = this.#checkSpec(bed, c);
-        if (!caseCheck.ok) {
-          blockedAutoids.push(c.autoid);
-          for (const d of caseCheck.missingDevices) missingDevicesSet.add(d);
-          for (const lb of caseCheck.missingLabels) missingDevicesSet.add(lb);
-          for (const lic of caseCheck.missingLicenses) missingLicensesSet.add(lic);
-        }
-      }
       return {
         bed_id: bed.inventory.bed_id,
         owner: bed.owner.display_name,
+        owner_display: bed.owner.display_name,
         ips: bed.inventory.devices.map((d) => d.management_ip),
-        installed_builds: builds,
+        installed_builds: evaluated.builds,
         licenses: [...bed.inventory.capabilities.licenses],
-        eligible: spec.ok && blockedAutoids.length === 0,
+        capability_labels: { ...bed.inventory.capabilities.labels },
+        eligible: evaluated.eligible,
         occupancy: occ,
-        _missingDevices: [...missingDevicesSet],
-        _missingLicenses: [...missingLicensesSet],
-        _blockedAutoids: blockedAutoids,
+        _missingDevices: evaluated.missingDevices,
+        _missingLicenses: evaluated.missingLicenses,
+        _blockedAutoids: evaluated.blockedAutoids,
+        _compileableAutoids: evaluated.compileableAutoids,
       };
     });
 
     const availableFree = beds.filter((b) => b.eligible && b.occupancy === null);
+    const occupiedBeds = beds
+      .filter((b) => b.occupancy !== null)
+      .map((b) => ({ bed_id: b.bed_id, ...b.occupancy! }));
     const capabilityGaps = beds
       .filter((b) => b._missingDevices.length > 0 || b._missingLicenses.length > 0 || b._blockedAutoids.length > 0)
       .map((b) => ({
@@ -196,16 +230,25 @@ export class AutomationPlatformStore {
         missing_devices: b._missingDevices,
         missing_licenses: b._missingLicenses,
         blocked_autoids: b._blockedAutoids,
+        compileable_autoids: b._compileableAutoids,
       }));
 
-    const outBeds = beds.map(({ _missingDevices: _md, _missingLicenses: _ml, _blockedAutoids: _ba, ...rest }) => rest);
+    const outBeds = beds.map(({ _missingDevices: _md, _missingLicenses: _ml, _blockedAutoids: _ba, _compileableAutoids: _ca, ...rest }) => rest);
+    let summaryText = `匹配到授权环境 ${outBeds.length} 套，其中当前空闲且能力符合 ${availableFree.length} 套`;
+    if (availableFree.length === 0 && occupiedBeds.length > 0) {
+      const details = occupiedBeds.map((o) => `${o.bed_id} 由 ${o.holder} 自 ${o.since} 起占用（已持续 ${o.duration_seconds} 秒）`).join('；');
+      summaryText += `；占用明细（无排队）：${details}`;
+    }
+
     return {
       ok: true,
-      text: `匹配到授权环境 ${outBeds.length} 套，其中当前空闲且能力符合 ${availableFree.length} 套`,
+      text: summaryText,
       data: {
         schema: 'automation-bed-match-output@1',
         available_count: availableFree.length,
+        selection_mode: availableFree.length > 0 ? 'model_auto_select' : 'blocked_or_occupied',
         beds: outBeds,
+        occupied_beds: occupiedBeds,
         capability_gaps: capabilityGaps,
       },
     };
@@ -313,7 +356,16 @@ export class AutomationPlatformStore {
     };
   }
 
-  acquire(caller: CallerIdentity, input: { bed_id: string; booking_id?: string }): PlatformToolResult {
+  acquire(
+    caller: CallerIdentity,
+    input: {
+      bed_id: string;
+      booking_id?: string;
+      need?: MatchNeedInput;
+      case_requirements?: CaseRequirementSpec[];
+      allow_partial_cases?: boolean;
+    },
+  ): PlatformToolResult {
     const bed = this.#beds.get(input.bed_id);
     if (!bed) {
       return { ok: false, code: 'not_found', text: `不存在：自动化平台未找到环境 ${input.bed_id}。请先用 bed/list 核对可用环境后再预订。` };
@@ -334,14 +386,50 @@ export class AutomationPlatformStore {
         data: { bed_id: input.bed_id, occupancy: occ },
       };
     }
+    const mergedNeed: MatchNeedInput | undefined =
+      input.need || input.case_requirements
+        ? {
+            ...(input.need ?? {}),
+            ...(input.case_requirements ? { case_requirements: input.case_requirements } : {}),
+          }
+        : undefined;
+    let partialSummary: { compileable_autoids: string[]; blocked_autoids: string[] } | undefined;
+    if (mergedNeed) {
+      const evaluated = this.#evaluateNeed(bed, mergedNeed);
+      const hasGap = input.allow_partial_cases
+        ? !evaluated.buildMatched || !evaluated.topSpecOk || (evaluated.hasCases && evaluated.compileableAutoids.length === 0)
+        : !evaluated.eligible;
+      if (hasGap) {
+        const parts: string[] = [];
+        if (!evaluated.buildMatched && mergedNeed.target_build) parts.push(`缺少目标构建 ${mergedNeed.target_build}`);
+        if (evaluated.missingDevices.length > 0) parts.push(`缺少设备/能力：${evaluated.missingDevices.join('、')}`);
+        if (evaluated.missingLicenses.length > 0) parts.push(`缺少许可：${evaluated.missingLicenses.join('、')}`);
+        if (evaluated.blockedAutoids.length > 0) parts.push(`受阻用例（${evaluated.blockedAutoids.length} 条）：${evaluated.blockedAutoids.join('、')}`);
+        return {
+          ok: false,
+          code: 'invalid_parameters',
+          text: `参数无效：环境 ${input.bed_id} 能力不足，未占用环境（${parts.join('；')}）。可先改用满足条件的环境、补齐能力，或明确选择仅编译可编用例（${evaluated.compileableAutoids.length} 条）带 allow_partial_cases=true 预订。`,
+          data: {
+            bed_id: input.bed_id,
+            missing_devices: evaluated.missingDevices,
+            missing_licenses: evaluated.missingLicenses,
+            blocked_autoids: evaluated.blockedAutoids,
+            compileable_autoids: evaluated.compileableAutoids,
+          },
+        };
+      }
+      if (evaluated.hasCases) {
+        partialSummary = { compileable_autoids: evaluated.compileableAutoids, blocked_autoids: evaluated.blockedAutoids };
+      }
+    }
     const bookingId = input.booking_id ?? `run_syn_${++this.#seq}`;
     const since = this.#now().toISOString();
     bed.occupancy = { holder_id: caller.user_id, holder_display: caller.display_name, since, booking_id: bookingId };
-    this.#recordAudit('acquire', input.bed_id, caller.user_id, { booking_id: bookingId });
+    this.#recordAudit('acquire', input.bed_id, caller.user_id, { booking_id: bookingId, ...(partialSummary ?? {}) });
     return {
       ok: true,
       text: `已不限时预订环境 ${input.bed_id}（预订号 ${bookingId}，持有人 ${caller.display_name}）`,
-      data: { bed_id: input.bed_id, booking_id: bookingId, holder: caller.display_name, since },
+      data: { bed_id: input.bed_id, booking_id: bookingId, holder: caller.display_name, since, ...(partialSummary ?? {}) },
     };
   }
 
@@ -444,6 +532,7 @@ export class AutomationPlatformStore {
     }
 
     const probe = input.probe ?? {};
+    const applyUpdates = Boolean(probe.apply_topology_updates || probe.self_heal);
     const rulesChanged = probe.rules_identity_sha256 !== undefined && bed.rules_identity_sha256 !== null && probe.rules_identity_sha256 !== bed.rules_identity_sha256;
 
     if (probe.jump_host_auth_ok === false) {
@@ -455,7 +544,18 @@ export class AutomationPlatformStore {
       };
     }
 
-    const diffs: Array<{ device: string; field: string; before: string; after: string }> = [];
+    const diffs: Array<{ device: string; kind: string; field: string; before: string; after: string }> = [];
+    if (rulesChanged) {
+      diffs.push({
+        device: 'gateway',
+        kind: 'rules_identity_changed',
+        field: 'rules_identity_sha256',
+        before: bed.rules_identity_sha256 ?? '未登记',
+        after: probe.rules_identity_sha256!,
+      });
+    }
+
+    const observedNames = new Set((probe.devices ?? []).map((o) => o.name));
     for (const obs of probe.devices ?? []) {
       const existing = bed.inventory.devices.find((d) => d.name === obs.name);
       if (obs.auth_ok === false) {
@@ -479,26 +579,106 @@ export class AutomationPlatformStore {
       }
       if (existing) {
         if (existing.management_ip !== obs.management_ip) {
-          diffs.push({ device: obs.name, field: 'management_ip', before: existing.management_ip, after: obs.management_ip });
-          if (probe.apply_topology_updates) existing.management_ip = obs.management_ip;
+          diffs.push({ device: obs.name, kind: 'ip_changed', field: 'management_ip', before: existing.management_ip, after: obs.management_ip });
         }
         if (obs.installed_build !== undefined && existing.installed_build !== obs.installed_build) {
-          diffs.push({ device: obs.name, field: 'installed_build', before: existing.installed_build ?? '未知', after: obs.installed_build });
-          if (probe.apply_topology_updates) existing.installed_build = obs.installed_build;
+          diffs.push({ device: obs.name, kind: 'build_changed', field: 'installed_build', before: existing.installed_build ?? '未知', after: obs.installed_build });
         }
-        existing.health = 'healthy';
+        if (obs.model !== undefined && existing.model !== obs.model) {
+          diffs.push({ device: obs.name, kind: 'device_replaced', field: 'model', before: existing.model ?? '未标', after: obs.model });
+        }
+        if (obs.role !== undefined && existing.role !== obs.role) {
+          diffs.push({ device: obs.name, kind: 'device_replaced', field: 'role', before: existing.role, after: obs.role });
+        }
+        if (obs.interfaces !== undefined && JSON.stringify(existing.interfaces) !== JSON.stringify(obs.interfaces)) {
+          diffs.push({ device: obs.name, kind: 'interfaces_changed', field: 'interfaces', before: existing.interfaces.join(','), after: obs.interfaces.join(',') });
+        }
+      } else {
+        diffs.push({ device: obs.name, kind: 'device_added', field: 'device', before: '无', after: `${obs.name}(${obs.management_ip})` });
+      }
+    }
+    if (probe.replace_devices && probe.devices) {
+      for (const prev of bed.inventory.devices) {
+        if (!observedNames.has(prev.name)) {
+          diffs.push({ device: prev.name, kind: 'device_removed', field: 'device', before: `${prev.name}(${prev.management_ip})`, after: '无' });
+        }
       }
     }
 
-    if (rulesChanged && probe.apply_topology_updates && probe.rules_identity_sha256) {
-      bed.rules_identity_sha256 = probe.rules_identity_sha256;
+    let updatesApplied = false;
+    if (applyUpdates && (diffs.length > 0 || rulesChanged)) {
+      if (bed.occupancy !== null && bed.occupancy.holder_id !== caller.user_id && !caller.is_admin) {
+        return {
+          ok: false,
+          code: 'occupied',
+          text: `已被占用：环境 ${input.bed_id} 当前由 ${bed.occupancy.holder_display} 占用，暂不自动改写环境登记。请释放后重试。`,
+          data: { bed_id: input.bed_id, diffs },
+        };
+      }
+      if (bed.foreign_activity.length > 0) {
+        return {
+          ok: false,
+          code: 'occupied',
+          text: `已被占用：环境 ${input.bed_id} 存在非本系统活动记录，暂不自动改写环境登记。`,
+          data: { bed_id: input.bed_id, foreign_activity: bed.foreign_activity, diffs },
+        };
+      }
+      if (probe.replace_devices && probe.devices) {
+        bed.inventory.devices = probe.devices.map((obs) => {
+          const prev = bed.inventory.devices.find((d) => d.name === obs.name);
+          return {
+            name: obs.name,
+            role: obs.role ?? prev?.role ?? 'unknown',
+            ...(obs.model ?? prev?.model ? { model: obs.model ?? prev?.model } : {}),
+            management_ip: obs.management_ip,
+            interfaces: obs.interfaces ?? prev?.interfaces ?? [obs.management_ip],
+            ...(obs.installed_build ?? prev?.installed_build ? { installed_build: obs.installed_build ?? prev?.installed_build } : {}),
+            dispatch_target: obs.dispatch_target ?? prev?.dispatch_target ?? true,
+            health: 'healthy',
+          };
+        });
+      } else {
+        for (const obs of probe.devices ?? []) {
+          const existing = bed.inventory.devices.find((d) => d.name === obs.name);
+          if (existing) {
+            existing.management_ip = obs.management_ip;
+            if (obs.installed_build !== undefined) existing.installed_build = obs.installed_build;
+            if (obs.model !== undefined) existing.model = obs.model;
+            if (obs.role !== undefined) existing.role = obs.role;
+            if (obs.interfaces !== undefined) existing.interfaces = [...obs.interfaces];
+            existing.health = 'healthy';
+          }
+        }
+      }
+      if (probe.rules_identity_sha256) {
+        bed.rules_identity_sha256 = probe.rules_identity_sha256;
+      }
+      updatesApplied = true;
+    } else {
+      for (const obs of probe.devices ?? []) {
+        const existing = bed.inventory.devices.find((d) => d.name === obs.name);
+        if (existing) existing.health = 'healthy';
+      }
     }
 
-    this.#recordAudit('recheck', input.bed_id, caller.user_id, { rules_changed: rulesChanged, diffs });
+    const recomputedMatch = probe.case_requirements ? this.#evaluateNeed(bed, { case_requirements: probe.case_requirements }) : undefined;
+    this.#recordAudit('recheck', input.bed_id, caller.user_id, { rules_changed: rulesChanged, diffs, updates_applied: updatesApplied });
+    const diffSummary = diffs.map((d) => `${d.device}.${d.field}: ${d.before} -> ${d.after}`).join('；');
     return {
       ok: true,
-      text: diffs.length > 0 || rulesChanged ? `环境 ${input.bed_id} 重核完成，检测到 ${diffs.length} 处拓扑/版本变化` : `环境 ${input.bed_id} 重核通过，设备与规则均一致`,
-      data: { bed_id: input.bed_id, owner: bed.owner.display_name, rules_changed: rulesChanged, diffs },
+      text:
+        diffs.length > 0
+          ? `环境 ${input.bed_id} 重核完成，检测到 ${diffs.length} 处变化（${diffSummary}）${updatesApplied ? '，已免管理员直接更新平台登记' : ''}`
+          : `环境 ${input.bed_id} 重核通过，设备与规则均一致`,
+      data: {
+        bed_id: input.bed_id,
+        owner: bed.owner.display_name,
+        rules_changed: rulesChanged,
+        rules_identity_sha256: bed.rules_identity_sha256,
+        diffs,
+        updates_applied: updatesApplied,
+        ...(recomputedMatch ? { capability_summary: recomputedMatch } : {}),
+      },
     };
   }
 

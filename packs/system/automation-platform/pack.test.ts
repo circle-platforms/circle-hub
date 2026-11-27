@@ -379,3 +379,120 @@ describe('automation-platform 10 MCP tools, annotations, sharing, force_release,
     }
   });
 });
+
+describe('automation-platform 09-2 / 09-4 / 13-2+T13 matching, capacity blocking, and self-healing recheck', () => {
+  test('09-4 case_requirements block pre-acquire without claiming lease; 09-2 model auto-selects free bed or discloses occupancy; 13-2+T13 self-heals topology without admin', async () => {
+    let clockMs = Date.parse('2026-11-27T09:00:00.000Z');
+    const store = new AutomationPlatformStore({ now: () => new Date(clockMs) });
+    store.register(MEMBER_A, { inventory: sampleBed('bed-a', 'Rel_SYN_10_8_2'), rules_identity_sha256: '1'.repeat(64) });
+    store.register(MEMBER_A, { inventory: sampleBed('bed-b', 'Rel_SYN_10_8_2'), rules_identity_sha256: '1'.repeat(64) });
+    store.share(MEMBER_A, { bed_id: 'bed-a', target_kind: 'team', target_id: 'tm_net', op: 'grant' });
+    store.share(MEMBER_A, { bed_id: 'bed-b', target_kind: 'team', target_id: 'tm_net', op: 'grant' });
+
+    const apSrv = await startAutomationPlatformHttp({ store, token: AUTO_TOKEN });
+    const apMcp = await connectAutomationPlatformMcpClient({ mcpUrl: apSrv.mcpUrl, token: AUTO_TOKEN });
+
+    try {
+      // 1. 09-4: hard capacity gap on case_requirements blocks bed/acquire before claiming occupancy
+      const gapAcquire = await apMcp.call('bed/acquire', {
+        caller: MEMBER_B,
+        bed_id: 'bed-a',
+        case_requirements: [
+          { autoid: 'TC-1', devices: { 'load-balancer': 1 }, licenses: ['LIC_HTTP2'] },
+          { autoid: 'TC-2', devices: { 'load-balancer': 2 }, licenses: ['LIC_WAF'] },
+        ],
+      });
+      assert.equal(gapAcquire.isError, true);
+      assert.equal((gapAcquire.structuredContent as { code?: string }).code, 'invalid_parameters');
+      assert.deepEqual((gapAcquire.structuredContent as { blocked_autoids?: string[] }).blocked_autoids, ['TC-2']);
+      assert.deepEqual((gapAcquire.structuredContent as { compileable_autoids?: string[] }).compileable_autoids, ['TC-1']);
+      assert.ok((gapAcquire.structuredContent as { missing_licenses?: string[] }).missing_licenses?.includes('LIC_WAF'));
+      assert.equal(store.getRaw('bed-a')?.occupancy, null, 'must leave bed-a unoccupied when blocked by capacity gap');
+
+      // Explicit allow_partial_cases=true permits acquiring for compileable subset
+      const partialAcquire = await apMcp.call('bed/acquire', {
+        caller: MEMBER_B,
+        bed_id: 'bed-a',
+        booking_id: 'run_partial_1',
+        allow_partial_cases: true,
+        case_requirements: [
+          { autoid: 'TC-1', devices: { 'load-balancer': 1 }, licenses: ['LIC_HTTP2'] },
+          { autoid: 'TC-2', devices: { 'load-balancer': 2 }, licenses: ['LIC_WAF'] },
+        ],
+      });
+      assert.equal(partialAcquire.isError, false);
+
+      // 2. 09-2: compact summary lets model pick free bed-b without human selection gate
+      const freeMatch = await apMcp.call('bed/match', {
+        caller: MEMBER_B,
+        case_requirements: [{ autoid: 'TC-1', devices: { 'load-balancer': 1 }, licenses: ['LIC_HTTP2'] }],
+      });
+      assert.equal(freeMatch.isError, false);
+      const freeData = freeMatch.structuredContent as {
+        available_count: number;
+        selection_mode: string;
+        beds: Array<{ bed_id: string; owner_display: string; capability_labels: Record<string, string>; ips: string[]; installed_builds: string[]; licenses: string[]; occupancy: unknown }>;
+      };
+      assert.equal(freeData.available_count, 1);
+      assert.equal(freeData.selection_mode, 'model_auto_select');
+      const bedBView = freeData.beds.find((b) => b.bed_id === 'bed-b')!;
+      assert.equal(bedBView.owner_display, '成员甲');
+      assert.deepEqual(bedBView.capability_labels, { ha: 'single', protocol: 'http2' });
+
+      // Acquire bed-b as MEMBER_A, advance clock 120s -> match shows holder/since/duration with no queueing
+      clockMs += 60_000;
+      const acquireB = await apMcp.call('bed/acquire', { caller: MEMBER_A, bed_id: 'bed-b', booking_id: 'run_b_hold' });
+      assert.equal(acquireB.isError, false);
+      clockMs += 120_000;
+      const allBusyMatch = await apMcp.call('bed/match', {
+        caller: MEMBER_B,
+        case_requirements: [{ autoid: 'TC-1', devices: { 'load-balancer': 1 }, licenses: ['LIC_HTTP2'] }],
+      });
+      assert.equal(allBusyMatch.isError, false);
+      const busyData = allBusyMatch.structuredContent as { available_count: number; occupied_beds: Array<{ bed_id: string; holder: string; duration_seconds: number }> };
+      assert.equal(busyData.available_count, 0);
+      assert.equal(busyData.occupied_beds.length, 2);
+      const textOut = ((allBusyMatch.content as Array<{ text?: string }>)[0]?.text ?? '');
+      assert.match(textOut, /无排队/);
+      assert.match(textOut, /成员甲/);
+
+      // 3. 13-2 + T13: self-healing recheck when non-admin shared member updates IP, swapped hardware & rules_identity_sha256
+      const releaseB = await apMcp.call('bed/release', { caller: MEMBER_A, bed_id: 'bed-b' });
+      assert.equal(releaseB.isError, false);
+
+      // Jump host auth failure explicitly names jump host (not generic unreachable)
+      const jhFail = await apMcp.call('bed/recheck', { caller: MEMBER_B, bed_id: 'bed-b', probe: { jump_host_auth_ok: false } });
+      assert.equal(jhFail.isError, true);
+      assert.match(String((jhFail.structuredContent as { message?: string }).message ?? ''), /192\.0\.2\.50.*认证失败/);
+
+      // Occupied by MEMBER_A blocks MEMBER_B self-healing write; after release MEMBER_B self-heals without admin!
+      const healed = await apMcp.call('bed/recheck', {
+        caller: MEMBER_B,
+        bed_id: 'bed-b',
+        probe: {
+          rules_identity_sha256: '2'.repeat(64),
+          replace_devices: true,
+          apply_topology_updates: true,
+          devices: [
+            { name: 'lb0', role: 'load-balancer', model: 'LB-3000', management_ip: '192.0.2.25', interfaces: ['192.0.2.25/26'], installed_build: 'Rel_SYN_10_8_2', reachable: true },
+            { name: 'client0', role: 'client', management_ip: '192.0.2.10', interfaces: ['192.0.2.10/26'], reachable: true },
+          ],
+          case_requirements: [{ autoid: 'TC-1', devices: { 'load-balancer': 1 }, licenses: ['LIC_HTTP2'] }],
+        },
+      });
+      assert.equal(healed.isError, false);
+      const healData = healed.structuredContent as { rules_changed: boolean; updates_applied: boolean; rules_identity_sha256: string; diffs: Array<{ device: string; kind: string }> };
+      assert.equal(healData.rules_changed, true);
+      assert.equal(healData.updates_applied, true);
+      assert.equal(healData.rules_identity_sha256, '2'.repeat(64));
+      assert.ok(healData.diffs.some((d) => d.device === 'lb0' && d.kind === 'ip_changed'));
+      assert.ok(healData.diffs.some((d) => d.device === 'lb0' && d.kind === 'device_replaced'));
+      assert.equal(store.getRaw('bed-b')?.inventory.devices[0]?.management_ip, '192.0.2.25');
+      assert.equal(store.getRaw('bed-b')?.inventory.devices[0]?.model, 'LB-3000');
+      assert.equal(store.getRaw('bed-b')?.rules_identity_sha256, '2'.repeat(64));
+    } finally {
+      await apMcp.close();
+      await apSrv.close();
+    }
+  });
+});

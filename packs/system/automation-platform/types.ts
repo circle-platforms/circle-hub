@@ -61,6 +61,7 @@ export const MatchNeedInputSchema = z.strictObject({
   licenses: z.array(z.string().min(1).max(128)).optional(),
   labels: z.record(z.string(), z.string()).optional(),
   cases: z.array(CaseRequirementSpecSchema).max(5000).optional(),
+  case_requirements: z.array(CaseRequirementSpecSchema).max(5000).optional(),
 });
 export type MatchNeedInput = z.infer<typeof MatchNeedInputSchema>;
 
