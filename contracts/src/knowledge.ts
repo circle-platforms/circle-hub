@@ -465,8 +465,10 @@ const KnowledgeFlowExternalKbSource = z.strictObject({
   collection: z.string().min(1).max(256),
 });
 
+export const KNOWLEDGE_FLOW_SCHEMA = 'knowledge-flow@1' as const;
+
 export const KnowledgeFlowDefinition = z.strictObject({
-  schema: z.literal('knowledge-flow@1'),
+  schema: z.literal(KNOWLEDGE_FLOW_SCHEMA),
   id: SafeSlug,
   title: z.string().min(1).max(200),
   maintainer: z.string().min(1).max(128),
@@ -605,7 +607,7 @@ export const schemas: Record<string, z.ZodType> = {
   'knowledge-calibration@1': KnowledgeCalibrationBody,
   'knowledge-observation@1': KnowledgeObservationBody,
   [KNOWLEDGE_CONTRIBUTION_SCHEMA]: KnowledgeContributionBody,
-  'knowledge-flow@1': KnowledgeFlowDefinition,
+  [KNOWLEDGE_FLOW_SCHEMA]: KnowledgeFlowDefinition,
   'knowledge-version-manifest@1': KnowledgeVersionManifest,
   'rag-ingest-batch@1': RagIngestBatch,
   'rag-retrieve-result@1': RagRetrieveResult,

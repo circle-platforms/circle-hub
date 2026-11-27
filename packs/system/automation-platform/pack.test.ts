@@ -22,11 +22,20 @@ import type { AutomationBedInventory, CallerIdentity } from './types.ts';
 
 const HERE = fileURLToPath(new URL('./', import.meta.url));
 const AUTO_TOKEN = 'syn-ap-bearer-token-value-1';
+const TOKEN_A = 'syn-ap-token-member-a';
+const TOKEN_B = 'syn-ap-token-member-b';
+const TOKEN_OUTSIDER = 'syn-ap-token-outsider';
 const VS_TOKEN = 'syn-vs-bearer-token-value-2';
 
 const MEMBER_A: CallerIdentity = { user_id: 'usr_syn_a', display_name: '成员甲', teams: ['tm_net'], is_admin: false };
 const MEMBER_B: CallerIdentity = { user_id: 'usr_syn_b', display_name: '同事乙', teams: ['tm_net'], is_admin: false };
 const OUTSIDER: CallerIdentity = { user_id: 'usr_syn_c', display_name: '无关人员', teams: ['tm_other'], is_admin: false };
+const DEFAULT_TOKENS: Record<string, CallerIdentity> = {
+  [AUTO_TOKEN]: MEMBER_A,
+  [TOKEN_A]: MEMBER_A,
+  [TOKEN_B]: MEMBER_B,
+  [TOKEN_OUTSIDER]: OUTSIDER,
+};
 
 function sampleBed(bedId = 'bed-alpha', build = 'Rel_SYN_10_8_1'): AutomationBedInventory {
   return {
@@ -133,7 +142,7 @@ describe('automation-platform Step 06 Hub connector verification & reads', () =>
 
     const store = new AutomationPlatformStore();
     store.register(MEMBER_A, { inventory: sampleBed('bed-alpha') });
-    const srv = await startAutomationPlatformHttp({ store, token: AUTO_TOKEN });
+    const srv = await startAutomationPlatformHttp({ store, tokens: DEFAULT_TOKENS });
     try {
       const dead = await unusedPortOrigin();
       assert.equal((await connectors.admin.verifyConnection(adminPrincipal, {
@@ -220,15 +229,31 @@ describe('automation-platform 10 MCP tools, annotations, sharing, force_release,
       rebootAndProbeVersion: async ({ targetBuild }) => ({ ok: true, observed_build: targetBuild }),
     };
 
-    const apSrv = await startAutomationPlatformHttp({ store, token: AUTO_TOKEN, versionClient: vsClient, upgradeExecutor });
-    const apMcp = await connectAutomationPlatformMcpClient({ mcpUrl: apSrv.mcpUrl, token: AUTO_TOKEN });
+    const apSrv = await startAutomationPlatformHttp({ store, tokens: DEFAULT_TOKENS, versionClient: vsClient, upgradeExecutor });
+    const apMcp = await connectAutomationPlatformMcpClient({ mcpUrl: apSrv.mcpUrl, token: TOKEN_A });
+    const apMcpB = await connectAutomationPlatformMcpClient({ mcpUrl: apSrv.mcpUrl, token: TOKEN_B });
+    const apMcpOutsider = await connectAutomationPlatformMcpClient({ mcpUrl: apSrv.mcpUrl, token: TOKEN_OUTSIDER });
 
     try {
-      // 1. All 10 tools & strict MCP annotations for T12.5 safety
+      // 1. All 13 tools & strict MCP annotations for T12.5 safety
       const listedTools = await apMcp.listTools();
       assert.deepEqual(
         listedTools.tools.map((t) => t.name).sort(),
-        ['bed/acquire', 'bed/force_release', 'bed/list', 'bed/match', 'bed/precheck', 'bed/recheck', 'bed/register', 'bed/release', 'bed/share', 'bed/upgrade'],
+        [
+          'bed/acquire',
+          'bed/clean',
+          'bed/force_release',
+          'bed/list',
+          'bed/match',
+          'bed/onboarding_progress',
+          'bed/precheck',
+          'bed/recheck',
+          'bed/register',
+          'bed/release',
+          'bed/repair',
+          'bed/share',
+          'bed/upgrade',
+        ],
       );
       for (const t of listedTools.tools) {
         const ann = (t.annotations ?? {}) as Record<string, unknown>;
@@ -236,23 +261,27 @@ describe('automation-platform 10 MCP tools, annotations, sharing, force_release,
           assert.equal(ann.readOnlyHint, true, `${t.name} readOnlyHint`);
           assert.equal(ann.destructiveHint, false, `${t.name} destructiveHint`);
         }
-        if (t.name === 'bed/force_release' || t.name === 'bed/upgrade') {
+        if (t.name === 'bed/force_release' || t.name === 'bed/upgrade' || t.name === 'bed/clean') {
           assert.equal(ann.destructiveHint, true, `${t.name} destructiveHint`);
           const meta = (t._meta ?? {}) as Record<string, unknown>;
           assert.equal(meta['circle/requiresUserInteraction'], true, `${t.name} _meta.circle/requiresUserInteraction`);
         }
       }
 
+      // HTTP auth & caller spoofing guards (Category 1)
+      const noTokenRes = await fetch(`${apSrv.origin}/automation/beds`);
+      assert.equal(noTokenRes.status, 401);
+      const badTokenRes = await fetch(`${apSrv.origin}/automation/beds`, { headers: { authorization: 'Bearer wrong-token' } });
+      assert.equal(badTokenRes.status, 401);
+
       // 2. Register with 11-4 foreign activity check & S11-13 ownership protection
       const haltedForeign = await apMcp.call('bed/register', {
-        caller: MEMBER_A,
         inventory: sampleBed('bed-one'),
         foreign_activity: ['外部进程 runner-legacy 正在占用'],
       });
       assert.equal(haltedForeign.isError, true);
 
       const registered = await apMcp.call('bed/register', {
-        caller: MEMBER_A,
         inventory: sampleBed('bed-one', 'Rel_SYN_10_8_1'),
         rules_identity_sha256: 'a'.repeat(64),
         foreign_activity: ['外部进程 runner-legacy 正在占用'],
@@ -260,9 +289,20 @@ describe('automation-platform 10 MCP tools, annotations, sharing, force_release,
       });
       assert.equal(registered.isError, false);
 
+      // Spoofed caller arg (outsider claiming to be MEMBER_A) must fail PERMISSION_DENIED
+      const spoofed = await apMcpOutsider.call('bed/list', { caller: MEMBER_A });
+      assert.equal(spoofed.isError, true);
+      assert.equal((spoofed.structuredContent as { code?: string }).code, 'permission_denied');
+
+      // HTTP GET /automation/beds filters strictly by Bearer caller
+      const httpOutsider = await fetch(`${apSrv.origin}/automation/beds`, { headers: { authorization: `Bearer ${TOKEN_OUTSIDER}` } });
+      assert.equal(httpOutsider.status, 200);
+      assert.equal(((await httpOutsider.json()) as { data: { beds: unknown[] } }).data.beds.length, 0);
+      const httpForbiddenDetail = await fetch(`${apSrv.origin}/automation/beds/bed-one`, { headers: { authorization: `Bearer ${TOKEN_OUTSIDER}` } });
+      assert.equal(httpForbiddenDetail.status, 403);
+
       // Outsider or B cannot steal an already-owned bed even with confirmation flags
-      const hijackAttempt = await apMcp.call('bed/register', {
-        caller: MEMBER_B,
+      const hijackAttempt = await apMcpB.call('bed/register', {
         inventory: sampleBed('bed-one'),
         foreign_activity_confirmed: true,
       });
@@ -270,43 +310,48 @@ describe('automation-platform 10 MCP tools, annotations, sharing, force_release,
       assert.match(String((hijackAttempt.structuredContent as { message?: string }).message), /无权限/);
 
       // 3. Before sharing, B sees nothing; after sharing (14-1), B sees & matches bed-one + gap detection (09-4)
-      const listBeforeShare = await apMcp.call('bed/list', { caller: MEMBER_B });
+      const listBeforeShare = await apMcpB.call('bed/list', {});
       assert.equal(((listBeforeShare.structuredContent as { beds: unknown[] }).beds).length, 0);
 
-      const shared = await apMcp.call('bed/share', { caller: MEMBER_A, bed_id: 'bed-one', target_kind: 'team', target_id: 'tm_net', op: 'grant' });
+      const shared = await apMcp.call('bed/share', { bed_id: 'bed-one', target_kind: 'team', target_id: 'tm_net', op: 'grant' });
       assert.equal(shared.isError, false);
 
-      const outsiderList = await apMcp.call('bed/list', { caller: OUTSIDER });
+      const outsiderList = await apMcpOutsider.call('bed/list', {});
       assert.equal(((outsiderList.structuredContent as { beds: unknown[] }).beds).length, 0);
 
-      const matched = await apMcp.call('bed/match', {
-        caller: MEMBER_B,
+      const matched = await apMcpB.call('bed/match', {
         need: {
           cases: [
             { autoid: 'TC-OK', devices: { 'load-balancer': 1, client: 1 }, licenses: ['LIC_HTTP2'] },
             { autoid: 'TC-MISSING-LIC', devices: { 'load-balancer': 1 }, licenses: ['LIC_WAF'] },
             { autoid: 'TC-MISSING-HA', devices: { 'load-balancer': 2 }, licenses: [] },
+            { autoid: 'TC-WRONG-MODEL', devices: { 'load-balancer': 1 }, models: { 'load-balancer': 'LB-9999' }, licenses: [] },
           ],
         },
       });
       assert.equal(matched.isError, false);
       const matchData = matched.structuredContent as { schema: string; available_count: number; capability_gaps: Array<{ blocked_autoids: string[]; missing_licenses: string[] }> };
       assert.equal(matchData.schema, 'automation-bed-match-output@1');
-      assert.equal(matchData.available_count, 0); // cases require LIC_WAF and 2 load-balancers
-      assert.deepEqual(matchData.capability_gaps[0]?.blocked_autoids, ['TC-MISSING-LIC', 'TC-MISSING-HA']);
+      assert.equal(matchData.available_count, 0); // cases require LIC_WAF, 2 load-balancers, and LB-9999
+      assert.deepEqual(matchData.capability_gaps[0]?.blocked_autoids, ['TC-MISSING-LIC', 'TC-MISSING-HA', 'TC-WRONG-MODEL']);
       assert.ok(matchData.capability_gaps[0]?.missing_licenses.includes('LIC_WAF'));
 
       // 4. Non-queued acquire & 14-2 authorized-user force_release with confirmation + active remote job guard
-      const acquiredA = await apMcp.call('bed/acquire', { caller: MEMBER_A, bed_id: 'bed-one', booking_id: 'run_booking_a' });
+      const acquiredA = await apMcp.call('bed/acquire', { bed_id: 'bed-one', booking_id: 'run_booking_a' });
       assert.equal(acquiredA.isError, false);
 
       clockMs += 90_000;
-      const acquireBlocked = await apMcp.call('bed/acquire', { caller: MEMBER_B, bed_id: 'bed-one' });
+      const acquireBlocked = await apMcpB.call('bed/acquire', { bed_id: 'bed-one' });
       assert.equal(acquireBlocked.isError, true);
       assert.match(String((acquireBlocked.structuredContent as { message?: string }).message), /成员甲.*90 秒/);
 
+      // S15-2 colleague occupancy blocks upgrade (isError: true)
+      const upgradeBlockedByOcc = await apMcpB.call('bed/upgrade', { bed_id: 'bed-one', target_build: 'Rel_SYN_10_8_2', confirmed: true });
+      assert.equal(upgradeBlockedByOcc.isError, true);
+      assert.equal((upgradeBlockedByOcc.structuredContent as { code?: string }).code, 'occupied');
+
       // Unconfirmed force_release returns holder & duration confirmation prompt
-      const needConfirm = await apMcp.call('bed/force_release', { caller: MEMBER_B, bed_id: 'bed-one', reason: '急用回归测试', confirmed: false });
+      const needConfirm = await apMcpB.call('bed/force_release', { bed_id: 'bed-one', reason: '急用回归测试', confirmed: false });
       assert.equal(needConfirm.isError, true);
       assert.equal((needConfirm.structuredContent as { confirmation_required?: boolean }).confirmation_required, true);
       assert.match(String((needConfirm.structuredContent as { message?: string }).message), /成员甲/);
@@ -315,27 +360,25 @@ describe('automation-platform 10 MCP tools, annotations, sharing, force_release,
       const liveBed = store.getRaw('bed-one')!;
       liveBed.active_remote_jobs.push('job_remote_99');
       store.seed(liveBed);
-      const blockedByJob = await apMcp.call('bed/force_release', { caller: MEMBER_B, bed_id: 'bed-one', reason: '急用回归测试', confirmed: true });
+      const blockedByJob = await apMcpB.call('bed/force_release', { bed_id: 'bed-one', reason: '急用回归测试', confirmed: true });
       assert.equal(blockedByJob.isError, true);
       assert.equal((blockedByJob.structuredContent as { code?: string }).code, 'occupied');
 
       // Clear active job -> authorized shared team member B completes force_release
       liveBed.active_remote_jobs = [];
       store.seed(liveBed);
-      const forcedOk = await apMcp.call('bed/force_release', { caller: MEMBER_B, bed_id: 'bed-one', reason: '确认抢占继续测试', confirmed: true });
+      const forcedOk = await apMcpB.call('bed/force_release', { bed_id: 'bed-one', reason: '确认抢占继续测试', confirmed: true });
       assert.equal(forcedOk.isError, false);
 
       // 5. 13-2 recheck (credential failure vs hardware fault with owner name) & 11-3 precheck
-      const authFailed = await apMcp.call('bed/recheck', {
-        caller: MEMBER_B,
+      const authFailed = await apMcpB.call('bed/recheck', {
         bed_id: 'bed-one',
         probe: { devices: [{ name: 'lb0', management_ip: '192.0.2.20', reachable: true, auth_ok: false }] },
       });
       assert.equal(authFailed.isError, true);
       assert.match(String((authFailed.structuredContent as { message?: string }).message), /lb0.*认证失败/);
 
-      const hwDown = await apMcp.call('bed/recheck', {
-        caller: MEMBER_B,
+      const hwDown = await apMcpB.call('bed/recheck', {
         bed_id: 'bed-one',
         probe: { devices: [{ name: 'lb0', management_ip: '192.0.2.20', reachable: false, error_reason: 'ICMP timeout', stage: 'health_probe' }] },
       });
@@ -343,7 +386,6 @@ describe('automation-platform 10 MCP tools, annotations, sharing, force_release,
       assert.match(String((hwDown.structuredContent as { message?: string }).message), /lb0.*成员甲/);
 
       const precheckUnknown = await apMcp.call('bed/precheck', {
-        caller: MEMBER_A,
         bed_id: 'bed-one',
         probe: { checker_error: 'gateway exited 1' },
       });
@@ -351,27 +393,38 @@ describe('automation-platform 10 MCP tools, annotations, sharing, force_release,
       assert.equal((precheckUnknown.structuredContent as { ready: boolean; findings: Array<{ unknown_from_checker_error?: boolean }> }).ready, false);
       assert.equal((precheckUnknown.structuredContent as { findings: Array<{ unknown_from_checker_error?: boolean }> }).findings[0]?.unknown_from_checker_error, true);
 
-      // 6. 09-3 / Step 15 collaborative upgrade via version-server
+      // S11-10 onboarding progress checkpoint across reconnects
+      const savedStep = await apMcp.call('bed/onboarding_progress', {
+        bed_id: 'bed-one',
+        action: 'set',
+        completed_step: 'inventory',
+        current_step: 'precheck',
+        pending_steps: ['precheck', 'register'],
+      });
+      assert.equal(savedStep.isError, false);
+      const resumedStep = await apMcp.call('bed/onboarding_progress', { bed_id: 'bed-one', action: 'get' });
+      assert.equal(resumedStep.isError, false);
+      assert.equal(((resumedStep.structuredContent as { progress: { current_step: string } }).progress).current_step, 'precheck');
+
+      // 6. 09-3 / Step 15 collaborative upgrade via version-server: first call discloses duration without touching devices!
       const upGated = await apMcp.call('bed/upgrade', {
-        caller: MEMBER_A,
         bed_id: 'bed-one',
         target_build: 'Rel_SYN_10_8_2',
-        multi_version_switch: true,
-        confirmed: false,
       });
       assert.equal(upGated.isError, false);
       assert.equal(((upGated.structuredContent as { upgrade: { awaiting_confirmation: boolean } }).upgrade).awaiting_confirmation, true);
+      assert.match(String((upGated.content as Array<{ text?: string }>)[0]?.text ?? ''), /150 秒/);
 
       const upDone = await apMcp.call('bed/upgrade', {
-        caller: MEMBER_A,
         bed_id: 'bed-one',
         target_build: 'Rel_SYN_10_8_2',
-        multi_version_switch: true,
         confirmed: true,
       });
       assert.equal(upDone.isError, false);
       assert.equal(store.getRaw('bed-one')?.inventory.devices[0]?.installed_build, 'Rel_SYN_10_8_2');
     } finally {
+      await apMcpOutsider.close();
+      await apMcpB.close();
       await apMcp.close();
       await apSrv.close();
       await vsClient.close();
@@ -389,13 +442,13 @@ describe('automation-platform 09-2 / 09-4 / 13-2+T13 matching, capacity blocking
     store.share(MEMBER_A, { bed_id: 'bed-a', target_kind: 'team', target_id: 'tm_net', op: 'grant' });
     store.share(MEMBER_A, { bed_id: 'bed-b', target_kind: 'team', target_id: 'tm_net', op: 'grant' });
 
-    const apSrv = await startAutomationPlatformHttp({ store, token: AUTO_TOKEN });
-    const apMcp = await connectAutomationPlatformMcpClient({ mcpUrl: apSrv.mcpUrl, token: AUTO_TOKEN });
+    const apSrv = await startAutomationPlatformHttp({ store, tokens: DEFAULT_TOKENS });
+    const apMcpA = await connectAutomationPlatformMcpClient({ mcpUrl: apSrv.mcpUrl, token: TOKEN_A });
+    const apMcpB = await connectAutomationPlatformMcpClient({ mcpUrl: apSrv.mcpUrl, token: TOKEN_B });
 
     try {
       // 1. 09-4: hard capacity gap on case_requirements blocks bed/acquire before claiming occupancy
-      const gapAcquire = await apMcp.call('bed/acquire', {
-        caller: MEMBER_B,
+      const gapAcquire = await apMcpB.call('bed/acquire', {
         bed_id: 'bed-a',
         case_requirements: [
           { autoid: 'TC-1', devices: { 'load-balancer': 1 }, licenses: ['LIC_HTTP2'] },
@@ -410,8 +463,7 @@ describe('automation-platform 09-2 / 09-4 / 13-2+T13 matching, capacity blocking
       assert.equal(store.getRaw('bed-a')?.occupancy, null, 'must leave bed-a unoccupied when blocked by capacity gap');
 
       // Explicit allow_partial_cases=true permits acquiring for compileable subset
-      const partialAcquire = await apMcp.call('bed/acquire', {
-        caller: MEMBER_B,
+      const partialAcquire = await apMcpB.call('bed/acquire', {
         bed_id: 'bed-a',
         booking_id: 'run_partial_1',
         allow_partial_cases: true,
@@ -423,8 +475,7 @@ describe('automation-platform 09-2 / 09-4 / 13-2+T13 matching, capacity blocking
       assert.equal(partialAcquire.isError, false);
 
       // 2. 09-2: compact summary lets model pick free bed-b without human selection gate
-      const freeMatch = await apMcp.call('bed/match', {
-        caller: MEMBER_B,
+      const freeMatch = await apMcpB.call('bed/match', {
         case_requirements: [{ autoid: 'TC-1', devices: { 'load-balancer': 1 }, licenses: ['LIC_HTTP2'] }],
       });
       assert.equal(freeMatch.isError, false);
@@ -441,11 +492,10 @@ describe('automation-platform 09-2 / 09-4 / 13-2+T13 matching, capacity blocking
 
       // Acquire bed-b as MEMBER_A, advance clock 120s -> match shows holder/since/duration with no queueing
       clockMs += 60_000;
-      const acquireB = await apMcp.call('bed/acquire', { caller: MEMBER_A, bed_id: 'bed-b', booking_id: 'run_b_hold' });
+      const acquireB = await apMcpA.call('bed/acquire', { bed_id: 'bed-b', booking_id: 'run_b_hold' });
       assert.equal(acquireB.isError, false);
       clockMs += 120_000;
-      const allBusyMatch = await apMcp.call('bed/match', {
-        caller: MEMBER_B,
+      const allBusyMatch = await apMcpB.call('bed/match', {
         case_requirements: [{ autoid: 'TC-1', devices: { 'load-balancer': 1 }, licenses: ['LIC_HTTP2'] }],
       });
       assert.equal(allBusyMatch.isError, false);
@@ -456,23 +506,21 @@ describe('automation-platform 09-2 / 09-4 / 13-2+T13 matching, capacity blocking
       assert.match(textOut, /无排队/);
       assert.match(textOut, /成员甲/);
 
-      // 3. 13-2 + T13: self-healing recheck when non-admin shared member updates IP, swapped hardware & rules_identity_sha256
-      const releaseB = await apMcp.call('bed/release', { caller: MEMBER_A, bed_id: 'bed-b' });
+      // 3. 13-2 + T13: S13-5 self-healing updates devices by default without admin; S11-2 preserves registered rules_identity_sha256 unless explicitly opted in
+      const releaseB = await apMcpA.call('bed/release', { bed_id: 'bed-b' });
       assert.equal(releaseB.isError, false);
 
       // Jump host auth failure explicitly names jump host (not generic unreachable)
-      const jhFail = await apMcp.call('bed/recheck', { caller: MEMBER_B, bed_id: 'bed-b', probe: { jump_host_auth_ok: false } });
+      const jhFail = await apMcpB.call('bed/recheck', { bed_id: 'bed-b', probe: { jump_host_auth_ok: false } });
       assert.equal(jhFail.isError, true);
       assert.match(String((jhFail.structuredContent as { message?: string }).message ?? ''), /192\.0\.2\.50.*认证失败/);
 
-      // Occupied by MEMBER_A blocks MEMBER_B self-healing write; after release MEMBER_B self-heals without admin!
-      const healed = await apMcp.call('bed/recheck', {
-        caller: MEMBER_B,
+      // Default S13-5 recheck updates device IP/model/build without overwriting required rules_identity_sha256
+      const defaultHealed = await apMcpB.call('bed/recheck', {
         bed_id: 'bed-b',
         probe: {
           rules_identity_sha256: '2'.repeat(64),
           replace_devices: true,
-          apply_topology_updates: true,
           devices: [
             { name: 'lb0', role: 'load-balancer', model: 'LB-3000', management_ip: '192.0.2.25', interfaces: ['192.0.2.25/26'], installed_build: 'Rel_SYN_10_8_2', reachable: true },
             { name: 'client0', role: 'client', management_ip: '192.0.2.10', interfaces: ['192.0.2.10/26'], reachable: true },
@@ -480,18 +528,28 @@ describe('automation-platform 09-2 / 09-4 / 13-2+T13 matching, capacity blocking
           case_requirements: [{ autoid: 'TC-1', devices: { 'load-balancer': 1 }, licenses: ['LIC_HTTP2'] }],
         },
       });
-      assert.equal(healed.isError, false);
-      const healData = healed.structuredContent as { rules_changed: boolean; updates_applied: boolean; rules_identity_sha256: string; diffs: Array<{ device: string; kind: string }> };
-      assert.equal(healData.rules_changed, true);
-      assert.equal(healData.updates_applied, true);
-      assert.equal(healData.rules_identity_sha256, '2'.repeat(64));
-      assert.ok(healData.diffs.some((d) => d.device === 'lb0' && d.kind === 'ip_changed'));
-      assert.ok(healData.diffs.some((d) => d.device === 'lb0' && d.kind === 'device_replaced'));
+      assert.equal(defaultHealed.isError, false);
+      const defaultHealData = defaultHealed.structuredContent as { rules_changed: boolean; updates_applied: boolean; rules_identity_sha256: string; diffs: Array<{ device: string; kind: string }> };
+      assert.equal(defaultHealData.rules_changed, true);
+      assert.equal(defaultHealData.updates_applied, true);
+      assert.equal(defaultHealData.rules_identity_sha256, '1'.repeat(64));
       assert.equal(store.getRaw('bed-b')?.inventory.devices[0]?.management_ip, '192.0.2.25');
       assert.equal(store.getRaw('bed-b')?.inventory.devices[0]?.model, 'LB-3000');
+      assert.doesNotMatch(((defaultHealed.content as Array<{ text?: string }>)[0]?.text ?? ''), /management_ip|installed_build|rules_identity_sha256/);
+
+      // Explicit self_heal / apply_rules_identity also updates rules_identity_sha256
+      const rulesHealed = await apMcpB.call('bed/recheck', {
+        bed_id: 'bed-b',
+        probe: {
+          rules_identity_sha256: '2'.repeat(64),
+          apply_rules_identity: true,
+        },
+      });
+      assert.equal(rulesHealed.isError, false);
       assert.equal(store.getRaw('bed-b')?.rules_identity_sha256, '2'.repeat(64));
     } finally {
-      await apMcp.close();
+      await apMcpB.close();
+      await apMcpA.close();
       await apSrv.close();
     }
   });

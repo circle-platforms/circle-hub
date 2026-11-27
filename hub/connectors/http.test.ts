@@ -460,3 +460,65 @@ test('every exchange adds to the source usage of the step it runs in, a failed o
   assert.equal(rows[0].usage['source.bytes'], Buffer.byteLength(body));
   assert.ok(typeof rows[0].usage['source.ms'] === 'number');
 });
+
+test('conditional If-None-Match and If-Modified-Since accept HTTP 304 Not Modified while unconditional 304 refuses redirect', async () => {
+  const route: RouteDeclaration = {
+    id: 'manual',
+    role: 'plm-api',
+    method: 'GET',
+    path: '/manuals/{path*}',
+    response: 'text',
+    max_bytes: 10_000,
+    read: true,
+  };
+  let requests = 0;
+  let sawConditional = false;
+  const http = new HttpSource({
+    resource: 'res_01jacd5z8q3w7v9h2k4m6n8p0t',
+    origins: { 'plm-api': 'https://192.0.2.10' },
+    allowPlaintext: [],
+    routes: [route],
+    fetch: async (_input, init) => {
+      requests += 1;
+      const hdrs = init.headers as Record<string, string>;
+      if (hdrs['if-none-match'] === '"v1-etag"' || hdrs['if-modified-since']) {
+        sawConditional = true;
+        return new Response(null, { status: 304, headers: { etag: '"v1-etag"', 'last-modified': 'Thu, 26 Nov 2026 00:00:00 GMT' } });
+      }
+      if (hdrs['x-force-304'] === '1') {
+        return new Response(null, { status: 304 });
+      }
+      return new Response('manual v1 body', {
+        status: 200,
+        headers: { 'content-type': 'text/plain', etag: '"v1-etag"', 'last-modified': 'Thu, 26 Nov 2026 00:00:00 GMT' },
+      });
+    },
+  });
+
+  const first = await http.request({ method: 'GET', path: '/manuals/cli.md' });
+  assert.equal(first.status, 200);
+  assert.equal(first.etag, '"v1-etag"');
+  assert.equal(first.lastModified, 'Thu, 26 Nov 2026 00:00:00 GMT');
+  assert.equal(first.notModified, undefined);
+
+  const revalidated = await http.request({
+    method: 'GET',
+    path: '/manuals/cli.md',
+    ifNoneMatch: first.etag ?? undefined,
+    ifModifiedSince: first.lastModified ?? undefined,
+  });
+  assert.equal(sawConditional, true);
+  assert.equal(revalidated.status, 304);
+  assert.equal(revalidated.notModified, true);
+  assert.equal(revalidated.bytes.byteLength, 0);
+
+  await assert.rejects(
+    () => http.request({ method: 'GET', path: '/manuals/cli.md', headers: { 'x-force-304': '1' } }),
+    (err: unknown) => err instanceof ConnectorError && err.code === 'SOURCE_REDIRECT_REFUSED',
+  );
+  await assert.rejects(
+    () => http.request({ method: 'GET', path: '/manuals/cli.md', headers: { authorization: 'Bearer forged' } }),
+    (err: unknown) => err instanceof ConnectorError && err.code === 'ROUTE_REFUSED',
+  );
+  assert.equal(requests, 3);
+});

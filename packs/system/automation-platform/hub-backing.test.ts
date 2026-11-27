@@ -1,0 +1,126 @@
+import assert from 'node:assert/strict';
+import { describe, test } from 'node:test';
+import { LeaseService } from '../../../hub/leases/api.ts';
+import { Database, createPool } from '../../../hub/records/api.ts';
+import { startPostgres } from '../../../hub/testing/postgres.ts';
+import { openTestRecords } from '../../../hub/testing/records.ts';
+import { connectAutomationPlatformMcpClient, startAutomationPlatformHttp } from './mcp-server.ts';
+import { createHubAutomationBacking, createHubTokenCallerResolver } from './hub-backing.ts';
+import { AutomationPlatformStore } from './store.ts';
+import type { AutomationBedInventory } from './types.ts';
+
+function sampleBed(bedId = 'bed-pg-1'): AutomationBedInventory {
+  return {
+    schema: 'automation-bed-inventory@1',
+    bed_id: bedId,
+    jump_host: '192.0.2.50',
+    gateway_endpoint: 'http://192.0.2.50:8443/mcp',
+    devices: [
+      {
+        name: 'dut0',
+        role: 'load-balancer',
+        model: 'LB-2000',
+        management_ip: '192.0.2.20',
+        interfaces: ['192.0.2.20/26'],
+        installed_build: 'Rel_SYN_10_8_1',
+        dispatch_target: true,
+        health: 'healthy',
+      },
+      {
+        name: 'client0',
+        role: 'client',
+        management_ip: '192.0.2.10',
+        interfaces: ['192.0.2.10/26'],
+        dispatch_target: false,
+        health: 'healthy',
+      },
+    ],
+    capabilities: { labels: { tier: 'ha' }, licenses: ['LIC_HTTP2'] },
+    reserved_ips: [],
+  };
+}
+
+describe('automation-platform Hub PostgreSQL, LeaseService & Bearer token backing', () => {
+  test('real Hub tokens authenticate callers, reject spoofing, persist beds/onboarding, and share LeaseService ownership without split-brain', async (t) => {
+    const postgres = await startPostgres();
+    t.after(() => postgres.stop());
+    const records = await openTestRecords({ postgres });
+    t.after(() => records.close());
+    const leaseDb = new Database(createPool(records.database, 2));
+    t.after(() => leaseDb.end());
+    const leases = new LeaseService(leaseDb, { records: records.store });
+
+    const { user: admin } = await records.principals.bootstrapAdmin('ap-pg-admin');
+    const adminPrincipal = { id: admin.id, name: admin.name, role: admin.role };
+    const owner = await records.principals.createUser(adminPrincipal, 'pg-owner', 'user');
+    const { token: ownerToken } = await records.principals.issueToken(adminPrincipal, owner.id, 'owner-cli');
+    const colleague = await records.principals.createUser(adminPrincipal, 'pg-colleague', 'user');
+    const { token: colleagueToken } = await records.principals.issueToken(adminPrincipal, colleague.id, 'colleague-cli');
+    const outsider = await records.principals.createUser(adminPrincipal, 'pg-outsider', 'user');
+    const { token: outsiderToken } = await records.principals.issueToken(adminPrincipal, outsider.id, 'outsider-cli');
+    const team = await records.teams.create(adminPrincipal, 'team-pg-net');
+    await records.teams.add(adminPrincipal, team.id, owner.id);
+    await records.teams.add(adminPrincipal, team.id, colleague.id);
+
+    const backing = createHubAutomationBacking({ records, leases });
+    const store = new AutomationPlatformStore({ backing });
+    await store.init();
+    const resolveCaller = createHubTokenCallerResolver(records);
+
+    const srv = await startAutomationPlatformHttp({ store, resolveCaller });
+    t.after(() => srv.close());
+    const ownerMcp = await connectAutomationPlatformMcpClient({ mcpUrl: srv.mcpUrl, token: ownerToken });
+    const colleagueMcp = await connectAutomationPlatformMcpClient({ mcpUrl: srv.mcpUrl, token: colleagueToken });
+    const outsiderMcp = await connectAutomationPlatformMcpClient({ mcpUrl: srv.mcpUrl, token: outsiderToken });
+    t.after(async () => {
+      await outsiderMcp.close();
+      await colleagueMcp.close();
+      await ownerMcp.close();
+    });
+
+    // Register via MCP -> creates real Hub lease_registration (`bed/bed-pg-1/`) & PG record
+    const reg = await ownerMcp.call('bed/register', { inventory: sampleBed('bed-pg-1'), rules_identity_sha256: 'a'.repeat(64) });
+    assert.equal(reg.isError, false, JSON.stringify(reg));
+    const regs = await leases.registrations('bed/');
+    assert.equal(regs.some((r) => r.prefix === 'bed/bed-pg-1/' && r.owner === owner.id), true);
+
+    // Outsider cannot spoof owner identity via args.caller
+    const spoof = await outsiderMcp.call('bed/list', {
+      caller: { user_id: owner.id, display_name: owner.name, teams: [team.id], is_admin: false },
+    });
+    assert.equal(spoof.isError, true);
+    assert.equal((spoof.structuredContent as { code?: string }).code, 'permission_denied');
+
+    // Share with team & acquire via MCP -> holds real PG lease row `bed/bed-pg-1` visible to test-bed/leases!
+    await ownerMcp.call('bed/share', { bed_id: 'bed-pg-1', target_kind: 'team', target_id: team.id, op: 'grant' });
+    const acq = await ownerMcp.call('bed/acquire', { bed_id: 'bed-pg-1' });
+    assert.equal(acq.isError, false, JSON.stringify(acq));
+    const liveLeases = await leases.view('bed/', true);
+    assert.equal(liveLeases.entries.some((e) => e.key === 'bed/bed-pg-1' && e.user === owner.id), true);
+
+    // Colleague cannot acquire while held in shared PG LeaseService
+    const blocked = await colleagueMcp.call('bed/acquire', { bed_id: 'bed-pg-1' });
+    assert.equal(blocked.isError, true);
+    assert.equal((blocked.structuredContent as { code?: string }).code, 'occupied');
+
+    // Onboarding checkpoint saved & reloaded into a fresh AutomationPlatformStore over the same PG!
+    await ownerMcp.call('bed/onboarding_progress', {
+      bed_id: 'bed-pg-1',
+      action: 'set',
+      completed_step: 'inventory',
+      current_step: 'register',
+    });
+
+    const reloaded = new AutomationPlatformStore({ backing: createHubAutomationBacking({ records, leases }) });
+    await reloaded.init();
+    const rawReloaded = reloaded.getRaw('bed-pg-1');
+    assert.ok(rawReloaded);
+    assert.equal(rawReloaded.owner.user_id, owner.id);
+    assert.equal(rawReloaded.occupancy?.holder_id, owner.id);
+    const reloadedProgress = await reloaded.onboardingProgress({ user_id: owner.id, display_name: owner.name, teams: [team.id], is_admin: false }, { bed_id: 'bed-pg-1', action: 'get' });
+    assert.equal(reloadedProgress.ok, true);
+    if (reloadedProgress.ok) {
+      assert.equal((reloadedProgress.data.progress as { current_step: string }).current_step, 'register');
+    }
+  });
+});

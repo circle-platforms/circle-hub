@@ -44,9 +44,10 @@
     {
       "slot": "mindmap",
       "role": "subject",
-      "description": "脑图文档：敏捷测试平台的脑图文档（agile:mindmap:<文档编号>）",
+      "description": "脑图文档或按名称检索脑图目录：敏捷测试平台的脑图文档（agile:mindmap:<文档编号>）或目录搜索（agile:search:<关键词>）",
       "accepts": [
-        "agile:mindmap"
+        "agile:mindmap",
+        "agile:search"
       ],
       "required": false,
       "many": false
@@ -89,6 +90,16 @@
       "description": "SVN 文件：SVN 只读仓库按修订号和路径读取的文件（svn:file:<修订号>/<路径>）",
       "accepts": [
         "svn:file"
+      ],
+      "required": false,
+      "many": false
+    },
+    {
+      "slot": "external",
+      "role": "subject",
+      "description": "自定义业务系统条目：按外部对象标识（<system>:<type>:<id>）读取管理员已接入并分配给当前账户的只读系统条目",
+      "accepts": [
+        "*:*"
       ],
       "required": false,
       "many": false

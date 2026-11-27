@@ -193,7 +193,8 @@ export function declaredDependencies(): { roots: Dependency[]; reads: string[] }
     if (!dir) continue;
     visit(dir);
     const container = name.startsWith('@') ? dirname(dirname(dir)) : dirname(dir);
-    roots.push({ name, dir, base: pathToFileURL(join(container, '__resolve__.js')).href });
+    // Resolve from container's parent so Node 24's permission model probes `<parent>/node_modules/<pkg>` (granted in `reads`) rather than `node_modules/node_modules/<pkg>`.
+    roots.push({ name, dir, base: pathToFileURL(join(dirname(container), '__resolve__.js')).href });
   }
   dependencyCache = { roots, reads: [...reads].sort() };
   return dependencyCache;

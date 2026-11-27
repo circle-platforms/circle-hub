@@ -12,6 +12,9 @@ export interface Layout {
   /** Unix socket directory and pid and lock files, mode 0700. */
   run: string;
   objects: string;
+  /** Out-of-DB per-version source manifests (layer 2 cache), mode 0700. */
+  knowledgeCache: string;
+  knowledgeCacheManifests: string;
   vault: string;
   logs: string;
   /** Node's crash reports (--report-directory), inside logs: not data. */
@@ -35,7 +38,7 @@ export interface Layout {
 export const DATA_ROOT_VARIABLE = PLATFORM_VARIABLES.dataDir;
 
 /** Directories created by ensureLayout, all private to the owner. The db directory is created empty and filled by initdb. */
-const PRIVATE_DIRECTORIES = ['db', 'run', 'objects', 'vault', 'logs', 'reports', 'backups', 'releases', 'config'] as const;
+const PRIVATE_DIRECTORIES = ['db', 'run', 'objects', 'knowledgeCache', 'knowledgeCacheManifests', 'vault', 'logs', 'reports', 'backups', 'releases', 'config'] as const;
 
 // pg_ctl runs its command line through /bin/sh with double-quoted paths, and the socket directory list is comma separated.
 const UNSAFE_PATH = /["$`\\,'\n\r\0]/;
@@ -79,6 +82,8 @@ export function layoutAt(root: string): Layout {
     db: join(base, 'db'),
     run: join(base, 'run'),
     objects: join(base, 'objects'),
+    knowledgeCache: join(base, 'knowledge-cache'),
+    knowledgeCacheManifests: join(base, 'knowledge-cache', 'manifests'),
     vault: join(base, 'vault'),
     logs: join(base, 'logs'),
     reports: reportsDirectory(base),

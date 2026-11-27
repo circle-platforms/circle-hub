@@ -68,7 +68,8 @@ export async function previewReference(ctx: EngineContext, user: Principal, raw:
     const readContext = {...ctx,deps:{...ctx.deps,records:{...ctx.deps.records,artifacts:scopedArtifacts}}};
     let scope = await buildScope(readContext, stored.body, workflow, user, 'model');
     if (stored.body.product !== undefined && !(await ctx.deps.packs.readableProducts(user)).has(stored.body.product)) scope = {...scope,catalogs:[]};
-    return resolveAgainstScope(readContext, scope, input, user, false);
+    const versionLabel = stored.body.build ?? stored.body.version ?? null;
+    return resolveAgainstScope(readContext, scope, input, user, false, versionLabel);
   }
 
   // ---------------------------------------------------- root mode
@@ -102,7 +103,7 @@ export async function previewReference(ctx: EngineContext, user: Principal, raw:
   }
 
   const scope = await buildRootScope(ctx, input.root, user, 'model');
-  return resolveAgainstScope(ctx, scope, input, user, true);
+  return resolveAgainstScope(ctx, scope, input, user, true, scope.rootVersion ?? null);
 }
 
 async function resolveAgainstScope(
@@ -111,12 +112,20 @@ async function resolveAgainstScope(
   input: { text: string; expect?: string },
   user: Principal,
   isRootMode: boolean,
+  versionLabel: string | null = null,
 ): Promise<ResolveAnswer> {
   const resolver = createResolver(ctx, scope, 'model');
   const expect = expectOf(input.expect);
   const diagnostics: string[] = [PREVIEW];
   const references: { reference: string; text: string; role?: SourceRole }[] = [];
-  const answer = (resolution: Resolution): ResolveAnswer => ({ call_result: 'ok', errors: [], resolution, references, diagnostics });
+  const answer = (resolution: Resolution, commandCheck?: ResolveAnswer['command_check']): ResolveAnswer => ({
+    call_result: 'ok',
+    errors: [],
+    resolution,
+    references,
+    diagnostics,
+    ...(commandCheck !== undefined ? { command_check: commandCheck } : {}),
+  });
 
   let asReference: string | null = null;
   if (expect === 'reference' || expect === null) {
@@ -175,7 +184,21 @@ async function resolveAgainstScope(
       if (found.resolution === 'ambiguous') diagnostics.push(`可能指 ${found.options.length} 个命令：${found.options.slice(0, 10).join('；')}`);
       if (found.resolution === 'unresolved') diagnostics.push('锁定的目录里没有这个命令，已绑定的原文里也找不到');
       if (found.resolution !== 'unresolved' && expect === null) diagnostics.push('按命令解析');
-      return answer(found.resolution);
+      let commandCheck: ResolveAnswer['command_check'] | undefined;
+      if (expect === 'command') {
+        const treePresent = scope.catalogs.length > 0;
+        const treeComplete = scope.catalogs.some((c) => c.complete);
+        if (found.resolution === 'resolved') {
+          commandCheck = { command: input.text.trim(), version: versionLabel, tree_present: treePresent, tree_complete: treeComplete, evidence_status: 'found' };
+        } else if (found.resolution === 'unresolved') {
+          if (!treePresent) {
+            commandCheck = { command: input.text.trim(), version: versionLabel, tree_present: false, tree_complete: false, evidence_status: 'tree_absent' };
+          } else if (treeComplete) {
+            commandCheck = { command: input.text.trim(), version: versionLabel, tree_present: true, tree_complete: true, evidence_status: 'not_in_manual' };
+          }
+        }
+      }
+      return answer(found.resolution, commandCheck);
     }
   }
 

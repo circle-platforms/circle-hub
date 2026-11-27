@@ -1,0 +1,35 @@
+{
+  "schema": "workflow@1",
+  "inputs": [
+    {
+      "slot": "subject",
+      "role": "subject",
+      "description": "knowledge-flow 操作清单 JSON：支持 knowledge-flow@1（自建/更新知识库定义）、rag-ingest-batch@1（客户端预计算向量切片）、manual-fallback-decision@1（无官方手册降级决策）或含 items（id、title）的检索/挂载任务清单",
+      "accepts": [
+        "application/json"
+      ],
+      "required": true,
+      "many": false
+    },
+    {
+      "slot": "originals",
+      "role": "expected",
+      "description": "可选绑定的知识原件或会话记忆快照原件（src:<sha256>），用于校验向量切片、纯文本流与声明补充来源的可读性与字节摘要",
+      "accepts": [
+        "text/plain",
+        "text/markdown",
+        "application/json"
+      ],
+      "required": false,
+      "many": true
+    }
+  ],
+  "parameters": [],
+  "product": {
+    "catalogs": []
+  },
+  "subject": "subject",
+  "projection": {
+    "module": "functions/project.ts"
+  }
+}

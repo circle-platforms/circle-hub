@@ -28,6 +28,7 @@ export const PRECHECK_ITEM_TITLES: Readonly<Record<string, string>> = {
   excel_template: '自动化用例运行模板',
   excel_contract: '自动化用例函数契约',
   device_env: '设备管理地址与登录凭据',
+  device_health: '设备运行健康状态',
   serial_reset_channel: '串口复位通道',
   web_terminal_env: '网页终端环境（改用本地终端，不适用）',
   result_channel: '上机结果回读通道',
@@ -70,11 +71,19 @@ function makeRegistryFix(
 ): AutoFixRegistration['fix'] {
   return async (ctx) => {
     if (ctx.customExecutor) {
-      const outcome = await ctx.customExecutor();
-      return {
-        ok: outcome.ok,
-        evidence: outcome.detail ?? (outcome.ok ? successSummary : `自动修复动作 ${actionId} 执行未通过`),
-      };
+      try {
+        const outcome = await ctx.customExecutor();
+        return {
+          ok: outcome.ok,
+          evidence: outcome.detail ?? (outcome.ok ? successSummary : `自动修复动作 ${actionId} 执行未通过`),
+        };
+      } catch (error) {
+        const errorType = error instanceof Error && error.name ? error.name : 'RepairError';
+        return {
+          ok: false,
+          evidence: `环境未知：自动修复动作执行异常（${errorType}）`,
+        };
+      }
     }
     return {
       ok: false,
@@ -226,7 +235,7 @@ async function runProbeSafely(
       remediation_kind: 'human_action',
       unknown_from_checker_error: true,
       evidence: `环境未知：${title}探针异常（checker_exception:${errorType}）`,
-      next_action: `核查${title}探针与执行器连通状态后重新运行预检查`,
+      next_action: `恢复${title}探针与执行器连通后重跑预检查`,
     };
   }
 }
@@ -238,13 +247,13 @@ function normalizeBedFindings(bed: StoredBedRecord | undefined, secrets: Readonl
     if (dev.health !== 'healthy') {
       out.push({
         key: `device_health:${dev.name}`,
-        title_zh: titleForPrecheckKey('device_env'),
+        title_zh: titleForPrecheckKey('device_health'),
         owner_component: 'automation_platform',
         device: dev.name,
         severity: '严重问题',
         remediation_kind: 'human_action',
         evidence: sanitizePrecheckText(`设备 ${dev.name}（${dev.management_ip}）当前状态为 ${dev.health}`, secrets),
-        next_action: `联系环境主人 ${bed.owner.display_name} 检修设备后重跑预检查`,
+        next_action: `联系环境主人 ${bed.owner.display_name} 检修设备并恢复健康状态后重跑预检查`,
       });
     }
   }
@@ -460,7 +469,7 @@ export async function runAutomationPrecheck(input: AutomationPrecheckInput): Pro
             severity: pass ? '正常' : '严重问题',
             remediation_kind: 'human_action',
             evidence: pass ? '经跳板机的上机结果回读双通道至少一路由只读探活通过' : '经跳板机的结果导出与状态查询双通道均不可达',
-            next_action: pass ? '无需处理' : '核对跳板机与网关结果回读通道连通性及端口放行后重跑预检查',
+            next_action: pass ? '无需处理' : '在跳板机上设置结果导出路径并打通状态查询接口后重跑预检查',
           };
         }),
       );
@@ -519,9 +528,9 @@ export async function runAutomationPrecheck(input: AutomationPrecheckInput): Pro
       next_action: hasFreeIps ? '无需处理' : '清理过期占用或扩大环境清单中的非保留空闲 IP 地址池后再试',
     });
 
-    // 3. bed_interface_addresses: non-empty & non-duplicate interface addresses/CIDRs
-    const seenAddrs = new Set<string>();
-    const dupAddrs: string[] = [];
+    // 3. bed_interface_addresses: non-empty & non-duplicate interface addresses/CIDRs across devices
+    const addrToDevices = new Map<string, Set<string>>();
+    const totalSeen = new Set<string>();
     const emptyIfDevs: string[] = [];
     for (const dev of bed?.inventory.devices ?? []) {
       if (dev.interfaces.length === 0) emptyIfDevs.push(dev.name);
@@ -529,14 +538,18 @@ export async function runAutomationPrecheck(input: AutomationPrecheckInput): Pro
         const addr = raw.trim();
         if (!addr) {
           emptyIfDevs.push(dev.name);
-        } else if (seenAddrs.has(addr)) {
-          dupAddrs.push(addr);
         } else {
-          seenAddrs.add(addr);
+          totalSeen.add(addr);
+          const devs = addrToDevices.get(addr) ?? new Set<string>();
+          devs.add(dev.name);
+          addrToDevices.set(addr, devs);
         }
       }
     }
-    const ifOk = emptyIfDevs.length === 0 && dupAddrs.length === 0;
+    const conflicts = [...addrToDevices.entries()]
+      .filter(([, devs]) => devs.size > 1)
+      .map(([addr, devs]) => `${addr}（冲突设备：${[...devs].join('、')}）`);
+    const ifOk = emptyIfDevs.length === 0 && conflicts.length === 0;
     findings.push({
       key: 'bed_interface_addresses',
       title_zh: titleForPrecheckKey('bed_interface_addresses'),
@@ -544,8 +557,8 @@ export async function runAutomationPrecheck(input: AutomationPrecheckInput): Pro
       severity: ifOk ? '正常' : '严重问题',
       remediation_kind: 'human_action',
       evidence: ifOk
-        ? `全部设备共 ${seenAddrs.size} 个接口地址非空且无重复`
-        : `接口地址检查异常：空接口设备=[${[...new Set(emptyIfDevs)].join('、')}]，重复地址=[${[...new Set(dupAddrs)].join('、')}]`,
+        ? `全部设备共 ${totalSeen.size} 个接口地址非空且无重复`
+        : `接口地址检查异常：${emptyIfDevs.length > 0 ? `空接口设备=[${[...new Set(emptyIfDevs)].join('、')}]` : ''}${emptyIfDevs.length > 0 && conflicts.length > 0 ? '，' : ''}${conflicts.length > 0 ? `重复地址=[${conflicts.join('；')}]` : ''}`,
       next_action: ifOk ? '无需处理' : '修正重复或空接口地址并调用 bed/recheck 更新拓扑后再上机',
     });
 
@@ -576,8 +589,10 @@ export async function runAutomationPrecheck(input: AutomationPrecheckInput): Pro
       owner_component: 'automation_platform',
       severity: idOk ? '正常' : '严重问题',
       remediation_kind: 'human_action',
-      evidence: idOk ? '网关运行器规则身份 SHA-256 一致' : '网关运行器规则身份 SHA-256 摘要与已登记值不一致',
-      next_action: idOk ? '无需处理' : '重新核对网关规则身份并更新环境记录后再上机',
+      evidence: idOk
+        ? '网关运行器规则身份 SHA-256 一致'
+        : `网关上当前读到的规则身份为 ${observedIdentity}，环境登记需要的规则身份为 ${expectedIdentity}，两者不一致`,
+      next_action: idOk ? '无需处理' : `在网关更新运行器规则包并调用 bed/recheck 同步所需规则身份 ${expectedIdentity} 后再上机`,
     });
   } else {
     // Layer 2: pre_dispatch_workbook_4
@@ -711,11 +726,14 @@ export async function runAutoFixStep(options: {
  */
 export async function executeResidualCleanupWithRecheck(options: {
   report: EnvironmentPrecheckReport;
+  approvedItems?: readonly string[];
+  secrets?: Readonly<Record<string, string>>;
   clearFn: (items: readonly string[]) => Promise<void>;
   recheckResiduals: () => Promise<readonly { device: string; known_ledger_items?: readonly string[]; foreign_items?: readonly string[] }[]>;
-}): Promise<{ ok: true; cleared: string[]; remaining: string[] } | { ok: false; text: string; cleared: string[]; remaining: string[] }> {
+}): Promise<{ ok: true; cleared: string[]; remaining: string[] } | { ok: false; text: string; cleared: string[]; remaining: string[]; error_unknown?: boolean }> {
   const { detected, known_ledger_items, foreign_items_to_clear, user_confirmed } = options.report.residual_cleanup;
-  const itemsToClear = [...known_ledger_items, ...foreign_items_to_clear];
+  const disclosedSet = new Set(options.approvedItems ?? [...known_ledger_items, ...foreign_items_to_clear]);
+  const itemsToClear = [...known_ledger_items, ...foreign_items_to_clear].filter((item) => disclosedSet.has(item));
   if (!detected || itemsToClear.length === 0) {
     return { ok: true, cleared: [], remaining: [] };
   }
@@ -727,18 +745,41 @@ export async function executeResidualCleanupWithRecheck(options: {
       remaining: itemsToClear,
     };
   }
-  await options.clearFn(itemsToClear);
-  const reread = await options.recheckResiduals();
+  try {
+    await options.clearFn(itemsToClear);
+  } catch (error) {
+    const errorType = error instanceof Error && error.name ? error.name : 'CleanupError';
+    return {
+      ok: false,
+      text: `暂时不可用：环境未知，设备残留清理命令执行异常（${errorType}），未确认设备当前是否已清理。`,
+      cleared: [],
+      remaining: itemsToClear,
+      error_unknown: true,
+    };
+  }
+  let reread: readonly { device: string; known_ledger_items?: readonly string[]; foreign_items?: readonly string[] }[];
+  try {
+    reread = await options.recheckResiduals();
+  } catch (error) {
+    const errorType = error instanceof Error && error.name ? error.name : 'RecheckError';
+    return {
+      ok: false,
+      text: `暂时不可用：环境未知，清理后复读设备残留异常（${errorType}），禁止按干净放行。`,
+      cleared: itemsToClear,
+      remaining: itemsToClear,
+      error_unknown: true,
+    };
+  }
   const remaining: string[] = [];
   for (const obs of reread) {
     for (const item of [...(obs.known_ledger_items ?? []), ...(obs.foreign_items ?? [])]) {
-      remaining.push(`${obs.device}: ${item}`);
+      remaining.push(sanitizePrecheckText(`${obs.device}: ${item}`, options.secrets ?? {}));
     }
   }
   if (remaining.length > 0) {
     return {
       ok: false,
-      text: `暂时不可用：已清理申报清单后复读仍检出 ${remaining.length} 项残留（${remaining.join('；')}）。请检查后重跑预检。`,
+      text: `暂时不可用：已清理申报清单后复读仍有 ${remaining.length} 项残留未消除（${remaining.join('；')}），暂未放行。请处理残留后重新预检。`,
       cleared: itemsToClear,
       remaining,
     };

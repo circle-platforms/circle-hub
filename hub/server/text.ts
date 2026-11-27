@@ -44,6 +44,8 @@ export interface TextContext {
   unavailable?: readonly { external: string; role: SourceRole }[];
   /** start_run: what the pack's expected-sources function reported, its failure included (further evidence gaps). */
   gaps?: readonly { code: string; message: string }[];
+  searchQuery?: { search: string; scope: string };
+  nodeContext?: { version?: string };
   caller?: { role: CallerRole; name?: string };
 }
 
@@ -800,7 +802,16 @@ function nodesText(v: NodesOut, context: TextContext): string {
   if (v.observability) return observationText(v.observability);
   if (v.memory_document) return `${v.memory_document.title}\n${MEMORY_NOTE}\n${v.memory_document.markdown}`;
   if (v.memory_page) return [MEMORY_NOTE, ...v.memory_page.items.map(document => document.title)].join('\n');
-  if (v.matches !== undefined) return [`找到 ${v.matches.length} 份相关资料，仅作参考。`, ...v.matches.map(hit => hit.statement), ...(v.warnings ?? []).map(warning => `${warning.message}；下一步${warning.fix ?? '使用者核对资料'}`)].join('\n');
+  if (v.matches !== undefined) {
+    const scopeLabel = context.searchQuery?.scope === 'team' ? '公共空间'
+      : context.searchQuery?.scope === 'personal' ? '个人空间'
+        : context.searchQuery?.scope === 'shared' ? '共享空间'
+          : '公共空间、个人空间及共享空间';
+    const head = context.searchQuery
+      ? `用关键词「${context.searchQuery.search}」检索过${scopeLabel}，找到 ${v.matches.length} 份相关资料，仅作参考。`
+      : `找到 ${v.matches.length} 份相关资料，仅作参考。`;
+    return [head, ...v.matches.map(hit => hit.statement), ...(v.warnings ?? []).map(warning => `${warning.message}；下一步${warning.fix ?? '使用者核对资料'}`)].join('\n');
+  }
   if (v.call_status) {
     const status = v.call_status;
     return [`正在处理 ${status.active_total} 次，已结束 ${status.completed.length} 次。`, ...(status.active.map(call => `开始时间 ${toolLocalMinute(call.started_at)}`)), ...(status.missing ? [`状态未知；原因缺资料；${status.missing}`] : []), `下一步${status.next_action}`].join('\n');
@@ -815,6 +826,10 @@ function nodesText(v: NodesOut, context: TextContext): string {
   }
   const nodes = v.nodes ?? [];
   const role = callerRole(context);
+  if (nodes.length === 0 && context.nodeContext?.version) {
+    const missingDetail = v.coverage?.note ? `：${v.coverage.note}` : '';
+    return `版本 ${context.nodeContext.version} 的手册里没有找到相关内容${missingDetail}`;
+  }
   return ['手册和命令树', ...nodes.flatMap(node => entryLines(nodeEntry(node, v.root ?? '', role))), ...(v.next ? ['还有资料未列出，请继续读取。'] : [])].join('\n');
 }
 
@@ -857,6 +872,10 @@ function contentText(c: Content, _trace: string, context: TextContext): string {
 
 function resolveText(v: ResolveOut, context: TextContext): string {
   if (v.call_result === 'error' || v.resolution === undefined) return errorText(v, context);
+  if (v.resolution === 'unresolved' && v.command_check?.evidence_status === 'not_in_manual') {
+    const versionPrefix = v.command_check.version ? `版本 ${v.command_check.version} 的` : '';
+    return `在${versionPrefix}命令树中没有找到命令「${v.command_check.command}」。`;
+  }
   const state = v.resolution === 'resolved' ? '已确认' : '未知';
   const lines = [`原句核对状态${state}。`, ...v.references.map(reference => reference.text)];
   if (state === '未知') lines.push('原因还没查清；下一步由使用者给出更完整的原句。');

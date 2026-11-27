@@ -266,6 +266,10 @@ describe('automation-platform 11-3 two-layer precheck engine & 9 InfoTest rules'
     for (const k of ['bed_device_build', 'bed_free_ips', 'bed_interface_addresses', 'bed_executor_rules_match', 'bed_rules_identity']) {
       assert.ok(failKeys.includes(k), `expected bed6 failure key ${k}`);
     }
+    const ifFinding = bed6.findings.find((f) => f.key === 'bed_interface_addresses');
+    assert.ok(ifFinding?.evidence.includes('lb0') && ifFinding?.evidence.includes('lb1'), 'S11-6: names all clashing devices');
+    const idFinding = bed6.findings.find((f) => f.key === 'bed_rules_identity');
+    assert.ok(idFinding?.evidence.includes('a'.repeat(64)) && idFinding?.evidence.includes('b'.repeat(64)), 'S11-2: states observed & required rules identity');
     assert.deepEqual(bed6.residual_cleanup.foreign_items_to_clear, ['lb0: interface vlan 99']);
 
     const wb4 = await runAutomationPrecheck({
@@ -291,21 +295,28 @@ describe('automation-platform 11-3 two-layer precheck engine & 9 InfoTest rules'
     assert.ok(wb4.findings.every((f) => f.severity === '严重问题'));
   });
 
-  test('S11-7 residual cleanup gate: never clears before user confirmation; clears exact list & re-reads clean after confirmation', async () => {
+  test('S11-7 residual cleanup gate: bed/precheck is read-only; bed/clean requires confirmation, reports remaining items as ready=false, and skips unannounced items', async () => {
     const store = new AutomationPlatformStore();
     store.register(OWNER, { inventory: makeBed(), rules_identity_sha256: 'a'.repeat(64) });
-    let remainingOnDevice = ['route static 192.0.2.128/26', 'acl temp_11'];
+    let remainingOnDevice = ['route static 192.0.2.128/26', 'acl temp_11', 'acl temp_stuck'];
     let clearedInvoked: string[] = [];
     let rereadCount = 0;
 
-    // 1. Precheck before confirmation -> ready: false, clearFn NOT called
-    const unconfirmed = await store.precheck(OWNER, {
+    // 1. bed/precheck rejects execute_residual_cleanup mutation attempts (strictly readOnlyHint: true)
+    const precheckMutationRefused = await store.precheck(OWNER, {
       bed_id: 'bed-precheck-1',
+      probe: { execute_residual_cleanup: true },
+    });
+    assert.equal(precheckMutationRefused.ok, false);
+    assert.equal(precheckMutationRefused.ok ? '' : precheckMutationRefused.code, 'invalid_parameters');
+
+    // 2. bed/clean before confirmation -> blocked without clearing
+    const unconfirmed = await store.clean(OWNER, {
+      bed_id: 'bed-precheck-1',
+      confirmed: false,
       probe: {
         layer: 'pre_dispatch_bed_6',
-        residual_user_confirmed: false,
         check_residuals: async () => [{ device: 'lb0', foreign_items: remainingOnDevice }],
-        execute_residual_cleanup: true,
         clear_residuals: async (items) => {
           clearedInvoked = [...items];
           remainingOnDevice = [];
@@ -321,40 +332,58 @@ describe('automation-platform 11-3 two-layer precheck engine & 9 InfoTest rules'
     assert.deepEqual(clearedInvoked, [], 'must NOT execute clearFn before user confirmation');
     assert.equal(rereadCount, 0);
 
-    // Direct helper check too
-    const reportUnconfirmed = await runAutomationPrecheck({
+    // 3. Partial clean leaving 3 items -> ok: false, ready: false, all 3 reported
+    const partialClean = await store.clean(OWNER, {
       bed_id: 'bed-precheck-1',
-      bed: store.getRaw('bed-precheck-1')!,
-      layer: 'pre_dispatch_bed_6',
-      residual_user_confirmed: false,
-      check_residuals: async () => [{ device: 'lb0', foreign_items: remainingOnDevice }],
-    });
-    assert.equal(reportUnconfirmed.ready, false);
-    const blockedCleanup = await executeResidualCleanupWithRecheck({
-      report: reportUnconfirmed,
-      clearFn: async (items) => {
-        clearedInvoked = [...items];
-      },
-      recheckResiduals: async () => [],
-    });
-    assert.equal(blockedCleanup.ok, false);
-    assert.deepEqual(clearedInvoked, []);
-
-    // 2. Confirmed cleanup via store.precheck -> clears exact disclosed list + re-reads device confirming clean
-    const confirmed = await store.precheck(OWNER, {
-      bed_id: 'bed-precheck-1',
+      confirmed: true,
       probe: {
         layer: 'pre_dispatch_bed_6',
-        residual_user_confirmed: true,
         check_residuals: async () => [{ device: 'lb0', foreign_items: remainingOnDevice }],
-        execute_residual_cleanup: true,
         clear_residuals: async (items) => {
           clearedInvoked = [...items];
-          remainingOnDevice = [];
+          // Simulate clear failure leaving all 3
+        },
+        recheck_residuals: async () => [{ device: 'lb0', foreign_items: remainingOnDevice }],
+      },
+    });
+    assert.equal(partialClean.ok, false);
+    assert.equal((partialClean.data as { ready?: boolean }).ready, false);
+    assert.equal(((partialClean.data as { remaining?: string[] }).remaining ?? []).length, 3);
+
+    // 4. New unannounced residual added after disclosure must NOT be cleared, and keeps ready: false
+    const unannounced = 'acl new_unannounced_rule';
+    let deviceItems = ['route static 192.0.2.128/26', 'acl temp_11'];
+    const capturedCleared: string[] = [];
+    const clearedBeforeNew = await store.clean(OWNER, {
+      bed_id: 'bed-precheck-1',
+      confirmed: true,
+      approved_items: ['lb0: route static 192.0.2.128/26', 'lb0: acl temp_11'],
+      probe: {
+        layer: 'pre_dispatch_bed_6',
+        check_residuals: async () => [{ device: 'lb0', foreign_items: [...deviceItems, unannounced] }],
+        clear_residuals: async (items) => {
+          capturedCleared.push(...items);
+          deviceItems = deviceItems.filter((i) => !items.includes(`lb0: ${i}`));
+        },
+        recheck_residuals: async () => [{ device: 'lb0', foreign_items: [...deviceItems, unannounced] }],
+      },
+    });
+    assert.equal(capturedCleared.some((i) => i.includes(unannounced)), false, 'must NOT clear unannounced residual');
+    assert.equal(clearedBeforeNew.ok, false);
+
+    // 5. Full clean with confirmed=true clears disclosed list + re-reads clean
+    const confirmed = await store.clean(OWNER, {
+      bed_id: 'bed-precheck-1',
+      confirmed: true,
+      probe: {
+        layer: 'pre_dispatch_bed_6',
+        check_residuals: async () => [{ device: 'lb0', foreign_items: ['route static 192.0.2.128/26', 'acl temp_11'] }],
+        clear_residuals: async (items) => {
+          clearedInvoked = [...items];
         },
         recheck_residuals: async () => {
           rereadCount += 1;
-          return [{ device: 'lb0', foreign_items: remainingOnDevice }];
+          return [{ device: 'lb0', foreign_items: [] }];
         },
       },
     });

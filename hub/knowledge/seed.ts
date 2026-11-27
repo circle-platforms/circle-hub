@@ -7,6 +7,7 @@
 import { expandTemplate, type KnownBuild, type Producer, type ProducerSource, type ProductDeclaration } from '../../contracts/src/product.ts';
 import type { PacksPort, ProductHandle, ResourceCatalogPort } from '../ports.ts';
 import { EXTERNAL_ARTIFACT } from '../ports.ts';
+import { loadArtifactsBySha, originalsFromProduction, saveVersionManifest, trackExternalMeta, versionKeyOf } from './cache-manifests.ts';
 import type { Principal } from '../records/api.ts';
 import { KnowledgeError, describeError } from './errors.ts';
 import type { Knowledge } from './service.ts';
@@ -14,6 +15,7 @@ import { DEFAULT_SANDBOX, type KnowledgeContext } from './context.ts';
 import { knowledgeSourceLoader } from './sources.ts';
 import { bindDirectorySources, declaredDirectory, type DirectorySkill } from './directory-sources.ts';
 import { produceSeedling, seedlingName, type SeedlingResult } from './seedling.ts';
+import { produceTree as produceTreeForSeed } from './produce.ts';
 import { resolveProductVariables } from './variables.ts';
 import type { ReprojectionReport } from './feeding.ts';
 import { reprojectionLines } from './reproject.ts';
@@ -286,7 +288,9 @@ export async function knowledgeSeed(knowledge: Knowledge, packs: PacksPort, by: 
 
   const { bindings, gaps } = seedRoles(product.product, build.family);
   report.missing.push(...gaps);
-  const context = contextOf(knowledge);
+  const rawContext = contextOf(knowledge);
+  const tracked = trackExternalMeta(rawContext.external, rawContext.now);
+  const context: KnowledgeContext = args.dryRun ? rawContext : { ...rawContext, external: tracked.external };
   const resolved = new Map<SeedRoleName, { binding: SeedBinding; external: string }>();
   for (const role of ROLES) {
     const binding = bindings[role];
@@ -403,7 +407,23 @@ export async function knowledgeSeed(knowledge: Knowledge, packs: PacksPort, by: 
   }
 
   const before = await context.records.pointers.get(seedlingName(productId, args.line));
-  const result = await produceSeedling(context, knowledge, product, { line: args.line, build: build.name, by, basis: args.basis, roles, revisions: { cli: revisions.cli ?? null, app: revisions.app ?? null }, ...(overlay ? { sources: overlay } : {}), ...(walked ? { directorySkill: walked } : {}) });
+  const trackedKnowledge: Knowledge = args.dryRun ? knowledge : { ...knowledge, produceTree: (input) => rawContext === context ? knowledge.produceTree(input) : produceTreeForSeed(context, input) };
+  const result = await produceSeedling(context, trackedKnowledge, product, { line: args.line, build: build.name, by, basis: args.basis, roles, revisions: { cli: revisions.cli ?? null, app: revisions.app ?? null }, ...(overlay ? { sources: overlay } : {}), ...(walked ? { directorySkill: walked } : {}) });
+  if (!args.dryRun && result.ok && result.root !== null && result.production && context.dataDir) {
+    const artifactsBySha = await loadArtifactsBySha(context, result.production.sources);
+    const originals = originalsFromProduction(context, result.production.sources, artifactsBySha, tracked.meta);
+    await saveVersionManifest(context, {
+      product,
+      build,
+      line: args.line,
+      versionKey: versionKeyOf(build, args.line),
+      originals,
+      producers: [...new Set(Object.values(roles).map((r) => r.producer))],
+      overlaySources: overlay,
+      directorySkill: walked ?? null,
+      seedling: { line: args.line, basis: args.basis, roles, revisions: { cli: revisions.cli ?? null, app: revisions.app ?? null } },
+    });
+  }
   if (walked) report.directory_skill = walked;
   return await finish(context, report, result, before?.target ?? null);
 }

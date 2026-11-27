@@ -37,6 +37,10 @@ test('crash reports have a private directory under logs, ready before anything c
   assert.equal(reportsDirectory(root), layout.reports);
   await ensureLayout(layout);
   assert.equal((await stat(layout.reports)).mode & 0o777, 0o700);
+  assert.equal(layout.knowledgeCache, join(root, 'knowledge-cache'));
+  assert.equal(layout.knowledgeCacheManifests, join(root, 'knowledge-cache', 'manifests'));
+  assert.equal((await stat(layout.knowledgeCache)).mode & 0o777, 0o700);
+  assert.equal((await stat(layout.knowledgeCacheManifests)).mode & 0o777, 0o700);
 });
 
 test('Linux defaults use the service account or an absolute XDG data home', () => {

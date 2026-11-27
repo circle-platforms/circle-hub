@@ -318,3 +318,39 @@ test('personal-bot notification intents and receipts classify into history and a
   assert.deepEqual(selected.blocked, []);
   assert.deepEqual(selected.cleared, [intent.digest, receipt.digest, inbound.digest]);
 });
+
+test('knowledge-flow claims and rag/fallback records classify under knowledge scope with src references tracked', () => {
+  const srcSha = hash(77);
+  const flowClaim = record(10, 'claim', 'knowledge-flow@1', {
+    schema: 'knowledge-flow@1',
+    id: 'user-kb',
+    title: '自建库',
+    maintainer: user,
+    visibility: 'personal',
+    format: 'plain_text',
+    index_mode: 'full_text',
+    source: { kind: 'plain_text', source_refs: [`src:${srcSha}`] },
+  });
+  const ingestClaim = record(11, 'claim', 'rag-ingest-batch@1', {
+    schema: 'rag-ingest-batch@1',
+    flow_id: 'user-kb',
+    embedding_model: 'client-embed-v1',
+    dimensions: 2,
+    chunks: [{ source_ref: `src:${srcSha}`, utf8_start: 0, utf8_end: 5, text_sha256: hash(78), vector: [1, 0] }],
+  });
+  const fallbackClaim = record(12, 'claim', 'manual-fallback-decision@1', {
+    schema: 'manual-fallback-decision@1',
+    product: 'acme',
+    target_build: 'B1',
+    checked_platforms: ['manual-store', 'build-site'],
+    decision: 'force_continue_with_declared_sources',
+    mounted_sources: [{ kind: 'local_upload', external_or_ref: `src:${srcSha}`, provenance_grade: 'declared_supplement' }],
+  });
+  assert.equal(classifyCurrentRecord(flowClaim), 'knowledge');
+  assert.equal(classifyCurrentRecord(ingestClaim), 'knowledge');
+  assert.equal(classifyCurrentRecord(fallbackClaim), 'knowledge');
+  assert.ok(currentRecordReferences(flowClaim).some((r) => r.kind === 'object' && r.digest === srcSha));
+  assert.ok(currentRecordReferences(ingestClaim).some((r) => r.kind === 'object' && r.digest === srcSha));
+  assert.ok(currentRecordReferences(fallbackClaim).some((r) => r.kind === 'object' && r.digest === srcSha));
+});
+

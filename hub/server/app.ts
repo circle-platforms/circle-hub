@@ -36,6 +36,7 @@ import { botMemberSecretsPath, botSessionsPath, handleBotMemberSecrets, handleBo
 import { chatPath, handleBot, handleBotChannel, isBotEnabled, isBotEnabledForPrincipal, maskVaultSecrets, refreshChannel, syncHostOnStartup } from './personal-bot.ts';
 import { CIRCLE_LOGIN_PATH, handleCircleLogin } from './circle-login.ts';
 import { handleMcp } from './mcp.ts';
+import { closeResourceBroker } from './mcp-resources.ts';
 import { AuthorizationStore, RegistrationWindow, handleOAuth, issuerOf, oauthTarget, resourceMetadataUrl } from './oauth.ts';
 import { SYNC_DISCOVERY_PATH, handleSyncDiscovery } from './sync-discovery.ts';
 import { describeError } from './notes.ts';
@@ -527,6 +528,7 @@ export function createApp(deps: ServerDeps, options: AppOptions & BotAppTimeoutO
       await retentionSweep;
       // An event stream is a request in flight that never ends by itself.
       live.close();
+      closeResourceBroker(deps);
       const current = server;
       const listeners = [server, secureServer].filter((s): s is Server => s !== null);
       if (current !== null) {

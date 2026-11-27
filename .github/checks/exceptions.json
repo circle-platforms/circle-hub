@@ -162,6 +162,13 @@
   },
   {
     "check": "core-names-no-pack",
+    "path": "contracts/src/knowledge.ts",
+    "what": "knowledge-flow",
+    "reason": "False positive: versioned record schema literal 'knowledge-flow@1' shares a token prefix with the workflow pack id",
+    "removeWhen": "never (schema identifier 'knowledge-flow@1' overlaps pack id token)"
+  },
+  {
+    "check": "core-names-no-pack",
     "path": "contracts/src/pack.ts",
     "what": "knowledge-contribution",
     "reason": "Field schema .describe() text on line 674 names the 'knowledge-contribution' workflow pack",

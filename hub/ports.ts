@@ -141,6 +141,46 @@ export interface WorkflowStore {
 
 // ---------------------------------------------------------------- external systems (provided by connectors)
 
+export interface CachedRevision {
+  sha256: string;
+  etag?: string | null;
+  last_modified?: string | null;
+  content_length?: number | null;
+}
+
+export interface ExternalReadHttpMeta {
+  etag: string | null;
+  last_modified: string | null;
+  not_modified?: boolean;
+}
+
+export interface EnsureVersionSearched {
+  kind: string;
+  location: string;
+  outcome: string;
+  system_label?: string;
+  detail?: string;
+}
+
+export interface EnsureVersionResult {
+  ok: boolean;
+  root: RootInfo | null;
+  updated?: boolean;
+  offline_restored?: boolean;
+  searched: EnsureVersionSearched[];
+  query: string[];
+  changed_uris?: string[];
+  reason?: string;
+}
+
+export interface CacheRestoreResult {
+  product: string;
+  version_key: string;
+  restored: boolean;
+  root: string | null;
+  reason?: string;
+}
+
 export interface ExternalReadContext {
   feeding_offset?: import('../contracts/src/feeding.ts').FeedingOffset;
   /** Private diagnostics for the calling service; never part of read content. */
@@ -160,6 +200,8 @@ export interface ExternalReadContext {
   unversioned?: {root:string;composition:string} | null;
   /** Canonical name of the build selected by the run; absent on legacy callers. */
   build?:string;
+  /** Cached revision validators for conditional HTTP GET (RFC 9110 / WebDAV). */
+  cachedRevision?: CachedRevision;
 }
 
 /** Names the engine looks for in the artifacts of a read: the response as received, the content to parse, and metadata about the object. */
@@ -183,7 +225,7 @@ export interface ExternalRedirect {status:number;location:string|null;observed_a
 export interface ExternalReadRetry {code:string;at:string;attempts:number}
 
 export type ExternalRead =
-  | { ok: true; id: string; revision: string | null; artifacts: ExternalArtifact[]; manifest: string; coverage?:Coverage;absent?:SourceAbsent }
+  | { ok: true; id: string; revision: string | null; artifacts: ExternalArtifact[]; manifest: string; coverage?:Coverage;absent?:SourceAbsent; http_meta?: ExternalReadHttpMeta }
   | { ok: false; id: string; reason: string; manifest?:string|null; retry?:ExternalReadRetry; redirect?:ExternalRedirect; inputError?: InputError };
 
 /** What a reader of the system is told of an object held for review (D05 R[3]): that it exists, and when that was read. */
@@ -194,6 +236,10 @@ export type InputError = { code?:ProtocolCode; message: string; fix: string } & 
 export interface ExternalReaderPort {
   /** Whether some enabled resource declares this external object type (`system:type:id`). */
   accepts(id: string, context?:ExternalReadContext): Promise<boolean>;
+  /** Permitted external object types (`system:type`) across enabled resources for this caller. */
+  acceptedTypes?(principal: Principal): Promise<string[]>;
+  /** Human system/resource labels keyed by external type (`system:type`) and prefix (`system`) for this caller. */
+  describeExternalTypes?(principal: Principal): Promise<Record<string, string>>;
   read(id: string, context: ExternalReadContext): Promise<ExternalRead>;
 }
 
@@ -452,6 +498,7 @@ export interface KnowledgePort {
   memory?:import('./knowledge/api.ts').MemoryDocuments;
   spaces?: import('./knowledge/api.ts').KnowledgeSpaces;
   feeding?:import('./knowledge/api.ts').FeedingLayer;
+  flows?: import('./knowledge/api.ts').KnowledgeFlows;
   seedlingRoot?(product:string,line:string):Promise<RootInfo|null>;
   /** Seedling pointer of the line, otherwise the sync root. Absent on older ports; runs then keep the seedling-then-sync fallback. */
   rootForRead?(product: string, query: ReadRootQuery): Promise<ReadRoot | null>;
@@ -488,6 +535,14 @@ export interface KnowledgePort {
    * diffRoots it takes no reader: callers check the reader first.
    */
   diffEntries(from: string, to: string, options: { kinds: readonly EntryKind[]; limit?: number }): Promise<EntryDiff | null>;
+  /** Restores Layer 3 derived trees/builds/pointers offline from Layer 1 objects and Layer 2 manifests without network I/O. */
+  restoreFromCache?(by: Principal, products?: readonly string[]): Promise<CacheRestoreResult[]>;
+  /** Ensures a build/line is fetched on demand or conditionally revalidated, keeping old content-addressed copies intact. */
+  ensureVersionReady?(product: string, target: { build?: string | null; line?: string | null }, by: Principal): Promise<EnsureVersionResult>;
+  /** Lists Layer 2 out-of-DB version manifests currently persisted on disk. */
+  cachedManifests?(product?: string): Promise<import('../contracts/src/knowledge.ts').KnowledgeVersionManifest[]>;
+  /** Registers an in-process listener invoked when cached source manifests refresh on demand. */
+  subscribeCacheUpdates?(listener: (uris: readonly string[]) => void): () => void;
 }
 
 /** Internal effect-boundary metadata, frozen with the same ordinary-variable snapshot as start_run. */

@@ -5,6 +5,7 @@ import {
   formatAutomationPrecheckReport,
   runAutoFixStep,
   runAutomationPrecheck,
+  sanitizePrecheckText,
   type AutomationPrecheckInput,
   type AutoFixCheckProbe,
   type BedLayer2Probe,
@@ -16,10 +17,12 @@ import {
 import type { CallErrorCategory, KnowledgeGrantAction } from '../../../contracts/generated/vocabulary.ts';
 import type {
   AutomationBedInventory,
+  AutomationPlatformBacking,
   BedAuditEntry,
   CallerIdentity,
   CaseRequirementSpec,
   MatchNeedInput,
+  OnboardingProgressRecord,
   PrecheckFinding,
   StoredBedRecord,
 } from './types.ts';
@@ -28,10 +31,19 @@ export type PlatformToolResult<T = Record<string, unknown>> =
   | { ok: true; text: string; data: T }
   | { ok: false; text: string; code: CallErrorCategory; data?: Record<string, unknown> };
 
-const DEFAULT_CALLER: CallerIdentity = { user_id: 'usr_default', display_name: '默认成员', teams: [], is_admin: false };
+const RECHECK_FIELD_ZH: Readonly<Record<string, string>> = {
+  rules_identity_sha256: '网关规则身份',
+  management_ip: '管理地址',
+  installed_build: '已安装版本',
+  model: '设备型号',
+  role: '设备角色',
+  interfaces: '接口地址',
+  device: '设备登记',
+};
 
 export interface RecheckProbeSnapshot {
   rules_identity_sha256?: string;
+  apply_rules_identity?: boolean;
   jump_host_auth_ok?: boolean;
   devices?: Array<{
     name: string;
@@ -67,24 +79,35 @@ export interface PrecheckProbeInput {
   workbook_probe?: WorkbookLayer2Probe;
   per_case_skips?: readonly PerCaseSkipEntry[];
   secrets?: Readonly<Record<string, string>>;
-  /** Explicit separate post-precheck auto-fix step (never runs implicitly during read-only precheck). */
+  /** Explicit post-precheck auto-fix step via bed/repair (refused if passed to read-only bed/precheck). */
   run_auto_fix?: boolean;
   auto_fix_executors?: Partial<Record<'framework_mirror' | 'framework_projection' | 'excel_template' | 'excel_contract', () => Promise<{ ok: boolean; detail?: string }>>>;
-  /** Explicit S11-7 post-precheck confirmed cleanup + re-read step (refused unless user confirmed). */
+  /** Explicit post-precheck confirmed cleanup via bed/clean (refused if passed to read-only bed/precheck). */
   execute_residual_cleanup?: boolean;
+  approved_items?: readonly string[];
   clear_residuals?: (items: readonly string[]) => Promise<void>;
   recheck_residuals?: () => Promise<readonly { device: string; known_ledger_items?: readonly string[]; foreign_items?: readonly string[] }[]>;
 }
 
 export class AutomationPlatformStore {
   readonly #beds = new Map<string, StoredBedRecord>();
+  readonly #onboarding = new Map<string, OnboardingProgressRecord>();
   readonly #audit: BedAuditEntry[] = [];
   readonly #now: () => Date;
+  readonly #backing?: AutomationPlatformBacking;
   #seq = 0;
 
-  constructor(options: { now?: () => Date; initial?: StoredBedRecord[] } = {}) {
+  constructor(options: { now?: () => Date; initial?: StoredBedRecord[]; backing?: AutomationPlatformBacking } = {}) {
     this.#now = options.now ?? (() => new Date());
+    this.#backing = options.backing;
     for (const rec of options.initial ?? []) this.#beds.set(rec.inventory.bed_id, structuredClone(rec));
+  }
+
+  async init(): Promise<void> {
+    if (!this.#backing?.loadBeds) return;
+    for (const rec of await this.#backing.loadBeds()) {
+      this.#beds.set(rec.inventory.bed_id, structuredClone(rec));
+    }
   }
 
   get auditLog(): readonly BedAuditEntry[] {
@@ -121,7 +144,7 @@ export class AutomationPlatformStore {
     this.#audit.push({ at: this.#now().toISOString(), action, bed_id: bedId, actor_id: actorId, detail });
   }
 
-  list(caller: CallerIdentity = DEFAULT_CALLER) {
+  list(caller: CallerIdentity) {
     const visible = [...this.#beds.values()]
       .filter((bed) => this.isAuthorized(bed, caller))
       .sort((a, b) => a.inventory.bed_id.localeCompare(b.inventory.bed_id));
@@ -137,11 +160,42 @@ export class AutomationPlatformStore {
     }));
   }
 
-  #checkSpec(bed: StoredBedRecord, need: { devices?: Record<string, number>; licenses?: string[]; labels?: Record<string, string> }) {
+  #checkSpec(
+    bed: StoredBedRecord,
+    need: {
+      devices?: Record<string, number>;
+      models?: Record<string, string>;
+      device_models?: ReadonlyArray<{ role: string; model: string; count?: number }>;
+      licenses?: string[];
+      labels?: Record<string, string>;
+    },
+  ) {
     const missingDevices: string[] = [];
     for (const [role, count] of Object.entries(need.devices ?? {})) {
-      const actual = bed.inventory.devices.filter((d) => d.role === role).length;
-      if (actual < count) missingDevices.push(`${role}（需要 ${count} 台，现有 ${actual} 台）`);
+      const requiredModel = need.models?.[role];
+      const matching = bed.inventory.devices.filter((d) => d.role === role && (requiredModel === undefined || d.model === requiredModel));
+      if (matching.length < count) {
+        if (requiredModel !== undefined) {
+          const sameRole = bed.inventory.devices.filter((d) => d.role === role);
+          const actualModels = sameRole.map((d) => d.model ?? '未标型号').join('、') || '无';
+          missingDevices.push(`${role} 型号 ${requiredModel}（需要 ${count} 台，现有匹配 ${matching.length} 台，当前型号：${actualModels}）`);
+        } else {
+          missingDevices.push(`${role}（需要 ${count} 台，现有 ${matching.length} 台）`);
+        }
+      }
+    }
+    for (const req of need.device_models ?? []) {
+      const count = req.count ?? 1;
+      const matching = bed.inventory.devices.filter((d) => d.role === req.role && d.model === req.model);
+      if (matching.length < count) {
+        missingDevices.push(`${req.role} 型号 ${req.model}（需要 ${count} 台，现有 ${matching.length} 台）`);
+      }
+    }
+    if (need.devices === undefined) {
+      for (const [role, requiredModel] of Object.entries(need.models ?? {})) {
+        const matching = bed.inventory.devices.filter((d) => d.role === role && d.model === requiredModel);
+        if (matching.length === 0) missingDevices.push(`${role} 型号 ${requiredModel}（需要至少 1 台）`);
+      }
     }
     const missingLicenses: string[] = [];
     for (const lic of need.licenses ?? []) {
@@ -187,7 +241,7 @@ export class AutomationPlatformStore {
     };
   }
 
-  match(caller: CallerIdentity = DEFAULT_CALLER, need: MatchNeedInput = {}): PlatformToolResult {
+  match(caller: CallerIdentity, need: MatchNeedInput = {}): PlatformToolResult {
     const accessible = [...this.#beds.values()]
       .filter((bed) => this.isAuthorized(bed, caller))
       .sort((a, b) => a.inventory.bed_id.localeCompare(b.inventory.bed_id));
@@ -533,7 +587,8 @@ export class AutomationPlatformStore {
     }
 
     const probe = input.probe ?? {};
-    const applyUpdates = Boolean(probe.apply_topology_updates || probe.self_heal);
+    const applyDeviceUpdates = probe.apply_topology_updates !== false;
+    const applyRulesIdentity = Boolean(probe.apply_topology_updates === true || probe.self_heal || probe.apply_rules_identity);
     const rulesChanged = probe.rules_identity_sha256 !== undefined && bed.rules_identity_sha256 !== null && probe.rules_identity_sha256 !== bed.rules_identity_sha256;
 
     if (probe.jump_host_auth_ok === false) {
@@ -606,8 +661,9 @@ export class AutomationPlatformStore {
       }
     }
 
+    const deviceDiffs = diffs.filter((d) => d.field !== 'rules_identity_sha256');
     let updatesApplied = false;
-    if (applyUpdates && (diffs.length > 0 || rulesChanged)) {
+    if ((applyDeviceUpdates && deviceDiffs.length > 0) || (applyRulesIdentity && rulesChanged)) {
       if (bed.occupancy !== null && bed.occupancy.holder_id !== caller.user_id && !caller.is_admin) {
         return {
           ok: false,
@@ -624,37 +680,40 @@ export class AutomationPlatformStore {
           data: { bed_id: input.bed_id, foreign_activity: bed.foreign_activity, diffs },
         };
       }
-      if (probe.replace_devices && probe.devices) {
-        bed.inventory.devices = probe.devices.map((obs) => {
-          const prev = bed.inventory.devices.find((d) => d.name === obs.name);
-          return {
-            name: obs.name,
-            role: obs.role ?? prev?.role ?? 'unknown',
-            ...(obs.model ?? prev?.model ? { model: obs.model ?? prev?.model } : {}),
-            management_ip: obs.management_ip,
-            interfaces: obs.interfaces ?? prev?.interfaces ?? [obs.management_ip],
-            ...(obs.installed_build ?? prev?.installed_build ? { installed_build: obs.installed_build ?? prev?.installed_build } : {}),
-            dispatch_target: obs.dispatch_target ?? prev?.dispatch_target ?? true,
-            health: 'healthy',
-          };
-        });
-      } else {
-        for (const obs of probe.devices ?? []) {
-          const existing = bed.inventory.devices.find((d) => d.name === obs.name);
-          if (existing) {
-            existing.management_ip = obs.management_ip;
-            if (obs.installed_build !== undefined) existing.installed_build = obs.installed_build;
-            if (obs.model !== undefined) existing.model = obs.model;
-            if (obs.role !== undefined) existing.role = obs.role;
-            if (obs.interfaces !== undefined) existing.interfaces = [...obs.interfaces];
-            existing.health = 'healthy';
+      if (applyDeviceUpdates && deviceDiffs.length > 0) {
+        if (probe.replace_devices && probe.devices) {
+          bed.inventory.devices = probe.devices.map((obs) => {
+            const prev = bed.inventory.devices.find((d) => d.name === obs.name);
+            return {
+              name: obs.name,
+              role: obs.role ?? prev?.role ?? 'unknown',
+              ...(obs.model ?? prev?.model ? { model: obs.model ?? prev?.model } : {}),
+              management_ip: obs.management_ip,
+              interfaces: obs.interfaces ?? prev?.interfaces ?? [obs.management_ip],
+              ...(obs.installed_build ?? prev?.installed_build ? { installed_build: obs.installed_build ?? prev?.installed_build } : {}),
+              dispatch_target: obs.dispatch_target ?? prev?.dispatch_target ?? true,
+              health: 'healthy',
+            };
+          });
+        } else {
+          for (const obs of probe.devices ?? []) {
+            const existing = bed.inventory.devices.find((d) => d.name === obs.name);
+            if (existing) {
+              existing.management_ip = obs.management_ip;
+              if (obs.installed_build !== undefined) existing.installed_build = obs.installed_build;
+              if (obs.model !== undefined) existing.model = obs.model;
+              if (obs.role !== undefined) existing.role = obs.role;
+              if (obs.interfaces !== undefined) existing.interfaces = [...obs.interfaces];
+              existing.health = 'healthy';
+            }
           }
         }
+        updatesApplied = true;
       }
-      if (probe.rules_identity_sha256) {
+      if (applyRulesIdentity && probe.rules_identity_sha256) {
         bed.rules_identity_sha256 = probe.rules_identity_sha256;
+        updatesApplied = true;
       }
-      updatesApplied = true;
     } else {
       for (const obs of probe.devices ?? []) {
         const existing = bed.inventory.devices.find((d) => d.name === obs.name);
@@ -664,7 +723,16 @@ export class AutomationPlatformStore {
 
     const recomputedMatch = probe.case_requirements ? this.#evaluateNeed(bed, { case_requirements: probe.case_requirements }) : undefined;
     this.#recordAudit('recheck', input.bed_id, caller.user_id, { rules_changed: rulesChanged, diffs, updates_applied: updatesApplied });
-    const diffSummary = diffs.map((d) => `${d.device}.${d.field}: ${d.before} -> ${d.after}`).join('；');
+    const diffSummary = diffs
+      .map((d) => {
+        if (d.field === 'rules_identity_sha256') {
+          return `网关上当前读到的规则身份为 ${d.after}，环境登记需要的规则身份为 ${d.before}`;
+        }
+        const label = RECHECK_FIELD_ZH[d.field] ?? '参数';
+        const targetLabel = d.device === 'gateway' ? '网关' : d.device;
+        return `${targetLabel}的${label}从 ${d.before} 变成 ${d.after}`;
+      })
+      .join('；');
     return {
       ok: true,
       text:
@@ -691,6 +759,14 @@ export class AutomationPlatformStore {
     }
 
     const probe = input.probe ?? {};
+    if (probe.execute_residual_cleanup || probe.run_auto_fix) {
+      return {
+        ok: false,
+        code: 'invalid_parameters',
+        text: '参数无效：bed/precheck 为严格只读预检查工具，禁止执行设备清理或自动修复。清理残留请调用 bed/clean，自动修复请调用 bed/repair。',
+      };
+    }
+
     const userConfirmed = Boolean(probe.residual_user_confirmed ?? probe.residual_cleanup_confirmed);
     const engineInput: AutomationPrecheckInput = {
       bed_id: input.bed_id,
@@ -710,36 +786,7 @@ export class AutomationPlatformStore {
       secrets: probe.secrets,
     };
 
-    let report = await runAutomationPrecheck(engineInput);
-    let autoFixActions: Array<{ key: string; action_id: string; ok: boolean; evidence: string }> | undefined;
-    if (probe.run_auto_fix) {
-      const fixed = await runAutoFixStep({
-        report,
-        input: engineInput,
-        executors: probe.auto_fix_executors,
-      });
-      report = fixed.report;
-      autoFixActions = fixed.actions;
-    }
-
-    if (probe.execute_residual_cleanup && probe.clear_residuals && probe.recheck_residuals) {
-      const cleaned = await executeResidualCleanupWithRecheck({
-        report,
-        clearFn: probe.clear_residuals,
-        recheckResiduals: probe.recheck_residuals,
-      });
-      if (!cleaned.ok) {
-        return {
-          ok: false,
-          code: report.residual_cleanup.user_confirmed ? 'temporarily_unavailable' : 'invalid_parameters',
-          text: cleaned.text,
-          data: { ...report, remaining_residuals: cleaned.remaining },
-        };
-      }
-      bed.residual_items = [];
-      report = await runAutomationPrecheck({ ...engineInput, residual_user_confirmed: true });
-    }
-
+    const report = await runAutomationPrecheck(engineInput);
     const formatted = formatAutomationPrecheckReport(report);
     const summaryPrefix = report.findings.some((f) => f.unknown_from_checker_error)
       ? `环境 ${input.bed_id} 预检查结果未知：预检执行器异常，未放行`
@@ -753,9 +800,306 @@ export class AutomationPlatformStore {
       data: {
         ...report,
         formatted,
-        ...(autoFixActions ? { auto_fix_actions: autoFixActions } : {}),
       },
     };
+  }
+
+  async repair(caller: CallerIdentity, input: { bed_id: string; probe?: PrecheckProbeInput }): Promise<PlatformToolResult> {
+    const bed = this.#beds.get(input.bed_id);
+    if (!bed) return { ok: false, code: 'not_found', text: `不存在：自动化平台未找到环境 ${input.bed_id}。请核对环境名称后重试。` };
+    if (!this.isAuthorized(bed, caller)) {
+      return { ok: false, code: 'permission_denied', text: `无权限：当前账户未获授权修复环境 ${input.bed_id}（主人：${bed.owner.display_name}）。` };
+    }
+    const probe = input.probe ?? {};
+    const engineInput: AutomationPrecheckInput = {
+      bed_id: input.bed_id,
+      bed,
+      layer: probe.layer ?? 'pre_compile_19',
+      checker_error: probe.checker_error,
+      extra_findings: probe.extra_findings,
+      jump_host: probe.jump_host,
+      auto_fix_checks: probe.auto_fix_checks,
+      serial_reset_configured: probe.serial_reset_configured,
+      check_result_channel: probe.check_result_channel,
+      check_residuals: probe.check_residuals,
+      bed_probe: probe.bed_probe,
+      workbook_probe: probe.workbook_probe,
+      residual_user_confirmed: Boolean(probe.residual_user_confirmed ?? probe.residual_cleanup_confirmed),
+      per_case_skips: probe.per_case_skips,
+      secrets: probe.secrets,
+    };
+    try {
+      const initial = await runAutomationPrecheck(engineInput);
+      const fixed = await runAutoFixStep({
+        report: initial,
+        input: engineInput,
+        executors: probe.auto_fix_executors,
+      });
+      const report = fixed.report;
+      const formatted = formatAutomationPrecheckReport(report);
+      this.#recordAudit('repair', input.bed_id, caller.user_id, { actions: fixed.actions, ready: report.ready });
+      await this.#backing?.syncBed?.(bed);
+      const summaryPrefix = report.findings.some((f) => f.unknown_from_checker_error)
+        ? `环境 ${input.bed_id} 自动修复结果未知：检查器异常，未放行`
+        : report.ready
+          ? `环境 ${input.bed_id} 自动修复完成，检查通过`
+          : `环境 ${input.bed_id} 自动修复后仍有 ${report.findings.filter((f) => f.severity === '严重问题').length} 项未通过，暂未放行`;
+      return {
+        ok: true,
+        text: `${summaryPrefix}\n${formatted}`,
+        data: { ...report, formatted, auto_fix_actions: fixed.actions },
+      };
+    } catch (error) {
+      const errorType = error instanceof Error && error.name ? error.name : 'RepairError';
+      return {
+        ok: false,
+        code: 'temporarily_unavailable',
+        text: sanitizePrecheckText(`暂时不可用：环境未知，环境 ${input.bed_id} 自动修复执行异常（${errorType}），未放行。`, probe.secrets),
+      };
+    }
+  }
+
+  async clean(
+    caller: CallerIdentity,
+    input: { bed_id: string; confirmed?: boolean; residual_cleanup_confirmed?: boolean; approved_items?: readonly string[]; probe?: PrecheckProbeInput },
+  ): Promise<PlatformToolResult> {
+    const bed = this.#beds.get(input.bed_id);
+    if (!bed) return { ok: false, code: 'not_found', text: `不存在：自动化平台未找到环境 ${input.bed_id}。请核对环境名称后重试。` };
+    if (!this.isAuthorized(bed, caller)) {
+      return { ok: false, code: 'permission_denied', text: `无权限：当前账户未获授权清理环境 ${input.bed_id}（主人：${bed.owner.display_name}）。` };
+    }
+    const probe = input.probe ?? {};
+    const userConfirmed = Boolean(input.confirmed ?? input.residual_cleanup_confirmed ?? probe.residual_user_confirmed ?? probe.residual_cleanup_confirmed);
+    const engineInput: AutomationPrecheckInput = {
+      bed_id: input.bed_id,
+      bed,
+      layer: probe.layer ?? 'pre_dispatch_bed_6',
+      checker_error: probe.checker_error,
+      check_residuals: probe.check_residuals,
+      bed_probe: probe.bed_probe,
+      residual_user_confirmed: userConfirmed,
+      secrets: probe.secrets,
+    };
+    const initialReport = await runAutomationPrecheck(engineInput);
+    const allDisclosed = [...initialReport.residual_cleanup.known_ledger_items, ...initialReport.residual_cleanup.foreign_items_to_clear];
+    if (allDisclosed.length === 0) {
+      return {
+        ok: true,
+        text: `环境 ${input.bed_id} 当前干净，没有待清理残留`,
+        data: { ...initialReport, ready: true, cleared: [], remaining: [] },
+      };
+    }
+    if (!userConfirmed) {
+      return {
+        ok: false,
+        code: 'invalid_parameters',
+        text: `参数无效：尚有 ${allDisclosed.length} 项设备残留配置未经用户确认（${allDisclosed.join('；')}），禁止执行清理。请先展示清单并获 confirmed=true 后再试。`,
+        data: { ...initialReport, ready: false, confirmation_required: true, remaining: allDisclosed },
+      };
+    }
+    if (!probe.clear_residuals || !probe.recheck_residuals) {
+      return {
+        ok: false,
+        code: 'temporarily_unavailable',
+        text: '暂时不可用：环境未知，未配置设备残留清理或复读通道，无法清理并确认干净。',
+        data: { ...initialReport, ready: false, remaining: allDisclosed },
+      };
+    }
+
+    const approved = input.approved_items ?? probe.approved_items;
+    const cleaned = await executeResidualCleanupWithRecheck({
+      report: initialReport,
+      ...(approved ? { approvedItems: approved } : {}),
+      secrets: probe.secrets,
+      clearFn: probe.clear_residuals,
+      recheckResiduals: probe.recheck_residuals,
+    });
+    bed.residual_items = [...cleaned.remaining];
+    this.#recordAudit('clean', input.bed_id, caller.user_id, { cleared: cleaned.cleared, remaining: cleaned.remaining, ok: cleaned.ok });
+    await this.#backing?.syncBed?.(bed);
+
+    if (!cleaned.ok) {
+      const failReport = {
+        ...initialReport,
+        ready: false,
+        residual_cleanup: {
+          detected: cleaned.remaining.length > 0,
+          known_ledger_items: [],
+          foreign_items_to_clear: cleaned.remaining,
+          user_confirmed: userConfirmed,
+        },
+      };
+      return {
+        ok: false,
+        code: 'temporarily_unavailable',
+        text: cleaned.text,
+        data: { ...failReport, ready: false, cleared: cleaned.cleared, remaining: cleaned.remaining, remaining_residuals: cleaned.remaining },
+      };
+    }
+
+    const postReport = await runAutomationPrecheck({ ...engineInput, check_residuals: async () => [], bed_probe: undefined, residual_user_confirmed: true });
+    return {
+      ok: true,
+      text: `环境 ${input.bed_id} 已按确认清单完成清理（共 ${cleaned.cleared.length} 项）并复读确认设备干净`,
+      data: { ...postReport, cleared: cleaned.cleared, remaining: [] },
+    };
+  }
+
+  async onboardingProgress(
+    caller: CallerIdentity,
+    input: { bed_id: string; action: 'get' | 'set' | 'reset'; current_step?: string; completed_step?: string; pending_steps?: string[]; step_data?: Record<string, unknown> },
+  ): Promise<PlatformToolResult> {
+    const existingBed = this.#beds.get(input.bed_id);
+    if (existingBed && !this.isAuthorized(existingBed, caller)) {
+      return { ok: false, code: 'permission_denied', text: `无权限：当前账户无权读写环境 ${input.bed_id} 的接入进度。` };
+    }
+    let current = this.#onboarding.get(input.bed_id) ?? (await this.#backing?.loadOnboarding?.(input.bed_id)) ?? null;
+    if (current && current.owner_id !== caller.user_id && !caller.is_admin && !existingBed) {
+      return { ok: false, code: 'permission_denied', text: `无权限：当前账户无权读写他人接入中的环境 ${input.bed_id} 进度。` };
+    }
+    if (input.action === 'reset') {
+      current = {
+        bed_id: input.bed_id,
+        owner_id: caller.user_id,
+        current_step: input.current_step ?? 'inventory',
+        completed_steps: [],
+        pending_steps: input.pending_steps ?? [],
+        step_data: {},
+        updated_at: this.#now().toISOString(),
+      };
+      this.#onboarding.set(input.bed_id, current);
+      await this.#backing?.saveOnboarding?.(current);
+      this.#recordAudit('onboarding_progress', input.bed_id, caller.user_id, { action: 'reset' });
+      return { ok: true, text: `已重置环境 ${input.bed_id} 的接入进度，从 ${current.current_step} 开始`, data: { progress: current } };
+    }
+    if (input.action === 'set') {
+      const completed = new Set(current?.completed_steps ?? []);
+      if (input.completed_step) completed.add(input.completed_step);
+      const pending = (input.pending_steps ?? current?.pending_steps ?? []).filter((s) => !completed.has(s));
+      const nextStep = input.current_step ?? pending[0] ?? current?.current_step ?? 'completed';
+      current = {
+        bed_id: input.bed_id,
+        owner_id: current?.owner_id ?? caller.user_id,
+        current_step: nextStep,
+        completed_steps: [...completed],
+        pending_steps: pending,
+        step_data: { ...(current?.step_data ?? {}), ...(input.step_data ?? {}) },
+        updated_at: this.#now().toISOString(),
+      };
+      this.#onboarding.set(input.bed_id, current);
+      await this.#backing?.saveOnboarding?.(current);
+      this.#recordAudit('onboarding_progress', input.bed_id, caller.user_id, { action: 'set', current_step: current.current_step, completed_steps: current.completed_steps });
+      return { ok: true, text: `已记录环境 ${input.bed_id} 接入断点：已完成 [${current.completed_steps.join('、') || '无'}]，下一步从 ${current.current_step} 继续`, data: { progress: current } };
+    }
+    if (!current) {
+      return { ok: true, text: `环境 ${input.bed_id} 尚无中断接入记录，可从头开始接入`, data: { progress: null } };
+    }
+    return {
+      ok: true,
+      text: `环境 ${input.bed_id} 上次已完成 [${current.completed_steps.join('、') || '无'}]，接着从 ${current.current_step} 继续（不重复已完成步骤）`,
+      data: { progress: current },
+    };
+  }
+
+  async syncExternalAsync(bedId: string): Promise<void> {
+    const bed = this.#beds.get(bedId);
+    if (bed) await this.#backing?.syncBed?.(bed);
+  }
+
+  async registerAsync(
+    caller: CallerIdentity,
+    input: Parameters<AutomationPlatformStore['register']>[1],
+  ): Promise<PlatformToolResult> {
+    const existingBefore = this.#beds.get(input.inventory.bed_id);
+    const out = this.register(caller, input);
+    if (!out.ok) return out;
+    const saved = this.#beds.get(input.inventory.bed_id)!;
+    if (this.#backing?.onRegister) {
+      const reg = await this.#backing.onRegister({ bed: saved, owner: caller });
+      if (!reg.ok) {
+        if (existingBefore) this.#beds.set(input.inventory.bed_id, existingBefore);
+        else this.#beds.delete(input.inventory.bed_id);
+        return { ok: false, code: 'permission_denied', text: `无权限：${reg.message}` };
+      }
+    }
+    await this.#backing?.syncBed?.(saved);
+    return out;
+  }
+
+  async shareAsync(
+    caller: CallerIdentity,
+    input: Parameters<AutomationPlatformStore['share']>[1],
+  ): Promise<PlatformToolResult> {
+    const out = this.share(caller, input);
+    if (out.ok) await this.syncExternalAsync(input.bed_id);
+    return out;
+  }
+
+  async acquireAsync(
+    caller: CallerIdentity,
+    input: Parameters<AutomationPlatformStore['acquire']>[1],
+  ): Promise<PlatformToolResult> {
+    const prevOcc = this.#beds.get(input.bed_id)?.occupancy ?? null;
+    const out = this.acquire(caller, input);
+    if (!out.ok) return out;
+    const bed = this.#beds.get(input.bed_id)!;
+    const bookingId = String((out.data as { booking_id: string }).booking_id);
+    if (this.#backing?.onAcquire) {
+      const leased = await this.#backing.onAcquire({ bed, caller, bookingId });
+      if (!leased.ok) {
+        bed.occupancy = prevOcc;
+        return { ok: false, code: leased.code ?? 'occupied', text: leased.message };
+      }
+    }
+    await this.#backing?.syncBed?.(bed);
+    return out;
+  }
+
+  async releaseAsync(
+    caller: CallerIdentity,
+    input: Parameters<AutomationPlatformStore['release']>[1],
+  ): Promise<PlatformToolResult> {
+    const prevOcc = this.#beds.get(input.bed_id)?.occupancy ?? null;
+    const out = this.release(caller, input);
+    if (!out.ok) return out;
+    const bed = this.#beds.get(input.bed_id)!;
+    if (prevOcc && this.#backing?.onRelease) {
+      const rel = await this.#backing.onRelease({ bed, caller, bookingId: prevOcc.booking_id });
+      if (!rel.ok) {
+        bed.occupancy = prevOcc;
+        return { ok: false, code: rel.code ?? 'occupied', text: rel.message };
+      }
+    }
+    await this.#backing?.syncBed?.(bed);
+    return out;
+  }
+
+  async forceReleaseAsync(
+    caller: CallerIdentity,
+    input: Parameters<AutomationPlatformStore['forceRelease']>[1],
+  ): Promise<PlatformToolResult> {
+    const prevOcc = this.#beds.get(input.bed_id)?.occupancy ?? null;
+    const out = this.forceRelease(caller, input);
+    if (!out.ok) return out;
+    const bed = this.#beds.get(input.bed_id)!;
+    if (prevOcc && this.#backing?.onForceRelease) {
+      const forced = await this.#backing.onForceRelease({ bed, caller, reason: input.reason });
+      if (!forced.ok) {
+        bed.occupancy = prevOcc;
+        return { ok: false, code: forced.code ?? 'occupied', text: forced.message };
+      }
+    }
+    await this.#backing?.syncBed?.(bed);
+    return out;
+  }
+
+  async recheckAsync(
+    caller: CallerIdentity,
+    input: Parameters<AutomationPlatformStore['recheck']>[1],
+  ): Promise<PlatformToolResult> {
+    const out = this.recheck(caller, input);
+    if (out.ok) await this.syncExternalAsync(input.bed_id);
+    return out;
   }
 
   async upgrade(
@@ -770,11 +1114,19 @@ export class AutomationPlatformStore {
       executor: UpgradeExecutorHooks;
       onPreUpgradeDisclosure?: (info: { bed_id: string; target_build: string; estimated_install_seconds: number; disclosure: string }) => void;
     },
-  ): Promise<PlatformToolResult<{ upgrade: VersionUpgradeResult }>> {
+  ): Promise<PlatformToolResult<{ upgrade: VersionUpgradeResult; estimated_install_seconds?: number; confirmation_required?: boolean }>> {
     const bed = this.#beds.get(input.bed_id);
     if (!bed) return { ok: false, code: 'not_found', text: `不存在：自动化平台未找到环境 ${input.bed_id}。请核对环境名称后重试。` };
     if (!this.isAuthorized(bed, caller)) {
       return { ok: false, code: 'permission_denied', text: `无权限：当前账户未获授权升级环境 ${input.bed_id}（主人：${bed.owner.display_name}）。` };
+    }
+    if (bed.occupancy !== null && bed.occupancy.holder_id !== caller.user_id) {
+      const occ = this.#occupancyView(bed)!;
+      return {
+        ok: false,
+        code: 'occupied',
+        text: `已被占用：环境 ${input.bed_id} 当前正由 ${occ.holder} 自 ${occ.since} 起占用（已持续 ${occ.duration_seconds} 秒），不允许在他人占用期间升级版本。请等对方释放或协调确认后再试。`,
+      };
     }
     const upgradeTargets = bed.inventory.devices
       .filter((d) => d.dispatch_target)
@@ -797,6 +1149,7 @@ export class AutomationPlatformStore {
         if (dev.dispatch_target) dev.installed_build = input.target_build;
       }
       this.#recordAudit('upgrade', input.bed_id, caller.user_id, { target_build: input.target_build, status: 'succeeded' });
+      await this.#backing?.syncBed?.(bed);
       return { ok: true, text: `环境 ${input.bed_id} 已升级到 ${input.target_build}`, data: { upgrade: result } };
     }
     this.#recordAudit('upgrade', input.bed_id, caller.user_id, {
@@ -806,7 +1159,15 @@ export class AutomationPlatformStore {
       failed_device: result.failed_device,
     });
     if (result.awaiting_confirmation) {
-      return { ok: true, text: result.estimated_display, data: { upgrade: result } };
+      return {
+        ok: true,
+        text: result.estimated_display,
+        data: {
+          upgrade: result,
+          estimated_install_seconds: result.estimated_install_seconds,
+          confirmation_required: true,
+        },
+      };
     }
     return {
       ok: false,

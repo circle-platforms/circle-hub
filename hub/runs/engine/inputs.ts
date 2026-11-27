@@ -251,7 +251,7 @@ export async function bindInputs(
     if(isPersonalSpace(workflow.pack?.space)&&!personalExternalAllowed(id)){errors.push(personalCapabilityError(path));return null;}
     // The run will be refused anyway once an input is known to be wrong: do not build a large knowledge view for another one.
     if (errors.length > 0 && id.startsWith('knowledge:')) return null;
-    if (!slot.accepts.includes(externalType(id))) {
+    if (!slot.accepts.includes(externalType(id)) && !slot.accepts.includes('*:*')) {
       schemaError(path, `输入槽 ${slot.slot} 不接受 ${externalType(id)} 类型的外部对象（接受：${slot.accepts.join('、')}）`);
       return null;
     }

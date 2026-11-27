@@ -1,0 +1,40 @@
+{
+  "schema": "pack@1",
+  "id": "knowledge-flow",
+  "version": "1.0.0",
+  "kind": "workflow",
+  "title": "自建与按需知识流",
+  "description": "通用工作流包：支持五类来源（MCP 平台、客户端向量 RAG、纯文本、记忆导出、外部 KB）、维护者个人/公共两级可见性与无官方手册降级决策",
+  "files": [
+    {
+      "path": "SKILL.md",
+      "sha256": "d5e6cef15698129bd3f877f19026e3252cf55a8e3a8dfb2d40eba327decf697b",
+      "size": 2454
+    },
+    {
+      "path": "checks.json",
+      "sha256": "f5277bbab13aaf2a35ee2be2562197d38acd6cc3db1a2768b388663142812026",
+      "size": 43
+    },
+    {
+      "path": "functions/project.ts",
+      "sha256": "af190ff00510050d2e3f598fa18e35ab1840209dcb9b879afa3596ef3c378ea4",
+      "size": 4817
+    },
+    {
+      "path": "requirements.json",
+      "sha256": "fc4bc3259cc2ce828496bde69697b04f67195a012503489d145c5778ec090811",
+      "size": 55
+    },
+    {
+      "path": "slots.schema.json",
+      "sha256": "851202e03d46a4b40941830a276007f860f657166b31d30da18d0d2268567516",
+      "size": 53
+    },
+    {
+      "path": "workflow.json",
+      "sha256": "4bc7bedbe5b6a4059cd39c7fd674c2958d1048d936d54763867beef99e7ace93",
+      "size": 1043
+    }
+  ]
+}

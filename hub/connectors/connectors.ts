@@ -411,6 +411,48 @@ export function createConnectors(options: ConnectorsOptions): Connectors {
         return false;
       }
     },
+    async acceptedTypes(principal: Principal): Promise<string[]> {
+      try {
+        registry.invalidate();
+        const types = new Set<string>();
+        for (const state of await registry.states()) {
+          if (!state.enabled) continue;
+          if (!(await records.authorizations.canUseResource(principal.id, state.resource.id))) continue;
+          try {
+            for (const read of (await loadBound(state)).profile.reads) types.add(read.external);
+          } catch {
+            // Skip resources whose bound system pack cannot be loaded cleanly.
+          }
+        }
+        return [...types].sort();
+      } catch {
+        return [];
+      }
+    },
+    async describeExternalTypes(principal: Principal): Promise<Record<string, string>> {
+      try {
+        registry.invalidate();
+        const labels: Record<string, string> = {};
+        for (const state of await registry.states()) {
+          if (!state.enabled) continue;
+          if (!(await records.authorizations.canUseResource(principal.id, state.resource.id))) continue;
+          try {
+            const loaded = await loadBound(state);
+            const label = redactor.text(formatSystemLabel(state.resource, loaded.profile.title));
+            for (const read of loaded.profile.reads) {
+              labels[read.external] ??= label;
+              const prefix = read.external.split(':')[0];
+              if (prefix) labels[prefix] ??= label;
+            }
+          } catch {
+            // Skip resources whose bound system pack cannot be loaded cleanly.
+          }
+        }
+        return labels;
+      } catch {
+        return {};
+      }
+    },
     async read(id: string, context: ExternalReadContext): Promise<ExternalRead> {
       const shown = typeof id === 'string' ? id : String(id);
       try {
@@ -457,7 +499,7 @@ export function createConnectors(options: ConnectorsOptions): Connectors {
         const [{ runtime, read }] = candidates;
         const outcome = await step('read-source', () => engine.top(runtime, read, subject, context), { type: 'retriever' });
         if (!outcome.ok) return exposeRead(subject.id, outcome, runtime.resource, runtime.profile.title, (text) => redactor.text(text));
-        return { ok: true, id: subject.id, revision: outcome.revision, artifacts: outcome.artifacts, manifest: outcome.manifest,coverage:outcome.coverage,...(outcome.absent?{absent:outcome.absent}:{}) };
+        return { ok: true, id: subject.id, revision: outcome.revision, artifacts: outcome.artifacts, manifest: outcome.manifest,coverage:outcome.coverage,...(outcome.absent?{absent:outcome.absent}:{}),...(outcome.http_meta?{http_meta:outcome.http_meta}:{}) };
       } catch (error) {
         const failure = asConnectorError(error, 'STORE_FAILED');
         const failed = typeof error === 'object' && error !== null ? failedSystem.get(error) : undefined;

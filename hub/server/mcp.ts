@@ -8,7 +8,20 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { performance } from 'node:perf_hooks';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
-import { CallToolRequestSchema, ListToolsRequestSchema, CancelledNotificationSchema, JSONRPCMessageSchema, isInitializeRequest, SUPPORTED_PROTOCOL_VERSIONS, McpError } from '@modelcontextprotocol/sdk/types.js';
+import {
+  CallToolRequestSchema,
+  ListToolsRequestSchema,
+  ListResourcesRequestSchema,
+  ListResourceTemplatesRequestSchema,
+  ReadResourceRequestSchema,
+  SubscribeRequestSchema,
+  UnsubscribeRequestSchema,
+  CancelledNotificationSchema,
+  JSONRPCMessageSchema,
+  isInitializeRequest,
+  SUPPORTED_PROTOCOL_VERSIONS,
+  McpError,
+} from '@modelcontextprotocol/sdk/types.js';
 import { labelOf } from '../../contracts/generated/vocabulary.ts';
 import { SERVER_INSTRUCTIONS } from '../../contracts/src/tools.ts';
 import type { SessionTracker } from '../health/api.ts';
@@ -27,6 +40,16 @@ import { authenticateAccessOnly, CONSOLE_SESSION_REFUSED } from './access-auth.t
 import { identifyRequest } from './request-entry.ts';
 import { privateDiagnosticScope, rejectedDiagnostics } from './call-diagnostics.ts';
 import { bearerToken } from './token-echo.ts';
+import {
+  getResourceBroker,
+  handleResourceStream,
+  isResourceStreamRequest,
+  listResourceTemplates,
+  listResources,
+  readResource,
+  subscribeResource,
+  unsubscribeResource,
+} from './mcp-resources.ts';
 
 export interface McpOptions {
   deps: ServerDeps;
@@ -268,10 +291,16 @@ export async function handleMcp(request: IncomingMessage, response: ServerRespon
   };
 
   if (request.method !== 'POST') {
+    if (request.method === 'GET' && isResourceStreamRequest(request.url)) {
+      return handleResourceStream(request, response, getResourceBroker(deps), principal, session);
+    }
     request.resume();
     const message = '只接受 POST：这个服务器是无状态的 JSON 模式，没有 SSE 流';
     // The specification lets a client end its session with DELETE, even where the answer is 405: it is done with it.
-    if (request.method === 'DELETE') options.sessions?.closed(session);
+    if (request.method === 'DELETE') {
+      options.sessions?.closed(session);
+      getResourceBroker(deps).closeSession(principal.id, session);
+    }
     // A GET is the streamable HTTP client's probe for the optional server stream; the specification prescribes 405 for a
     // server without one, so it is the expected answer to every session, not a failed call, and gets no line.
     if (request.method === 'GET') return sendRpcError(response, 405, -32000, message, { allow: 'POST' });
@@ -356,7 +385,7 @@ async function answer(
 
   const server = new Server(
     { name: 'circle-hub', version: options.serverVersion },
-    { capabilities: { tools: { listChanged: false } }, instructions: SERVER_INSTRUCTIONS },
+    { capabilities: { tools: { listChanged: false }, resources: { subscribe: true, listChanged: true } }, instructions: SERVER_INSTRUCTIONS },
   );
   const noteOn = (state: CallState) => (reason: string) => {
     if (typeof reason !== 'string' || reason.length === 0) return;
@@ -386,6 +415,26 @@ async function answer(
   server.setRequestHandler(ListToolsRequestSchema, async (_message, extra) => {
     const state = stateFor(extra.requestId);
     return guarded(state, async () => ({ tools: await listTools(deps, principal, noteOn(state)) }));
+  });
+  server.setRequestHandler(ListResourcesRequestSchema, async (message, extra) => {
+    const state = stateFor(extra.requestId);
+    return guarded(state, async () => listResources(deps, principal, message.params?.cursor));
+  });
+  server.setRequestHandler(ListResourceTemplatesRequestSchema, async (_message, extra) => {
+    const state = stateFor(extra.requestId);
+    return guarded(state, async () => listResourceTemplates());
+  });
+  server.setRequestHandler(ReadResourceRequestSchema, async (message, extra) => {
+    const state = stateFor(extra.requestId);
+    return guarded(state, async () => readResource(deps, principal, message.params.uri, noteOn(state)));
+  });
+  server.setRequestHandler(SubscribeRequestSchema, async (message, extra) => {
+    const state = stateFor(extra.requestId);
+    return guarded(state, async () => subscribeResource(getResourceBroker(deps), deps, principal, session, message.params.uri, noteOn(state)));
+  });
+  server.setRequestHandler(UnsubscribeRequestSchema, async (message, extra) => {
+    const state = stateFor(extra.requestId);
+    return guarded(state, async () => unsubscribeResource(getResourceBroker(deps), principal, session, message.params.uri));
   });
   server.setRequestHandler(CallToolRequestSchema, async (message, extra) => {
     const state = stateFor(extra.requestId);

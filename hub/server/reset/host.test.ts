@@ -61,8 +61,10 @@ async function fixture(incompatible = false) {
     }
     await mkdir(join(layout.root, 'keys'), { recursive: true });
     await mkdir(join(layout.vault, 'metadata'), { recursive: true });
+    await mkdir(join(layout.knowledgeCacheManifests, 'synthetic-product'), { recursive: true });
     for (const [path, content] of [
       [join(layout.root, 'keys', 'synthetic-master'), Buffer.alloc(32, 17)],
+      [join(layout.knowledgeCacheManifests, 'synthetic-product', '1.0.json'), Buffer.from('{"schema":"knowledge-version-manifest@1"}')],
       [join(layout.vault, 'secret.synthetic_key.' + 'a'.repeat(24) + '.sealed'), Buffer.from('synthetic opaque ciphertext')],
       [join(layout.vault, 'metadata', 'secret.synthetic_key.sealed'), Buffer.from('synthetic opaque metadata')],
       [join(layout.vault, 'connector.res_' + '1'.repeat(26) + '.session.sealed'), Buffer.from('synthetic opaque session')],
