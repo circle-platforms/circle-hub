@@ -28,28 +28,47 @@ export interface TaskRow {
   lastActivityAt?: string;
 }
 
-/** The detail of each run, to derive its result; a run that cannot be read is listed without one. */
-export async function loadTasks(ctx: PageContext, runs: readonly RunRecordView[]): Promise<TaskRow[]> {
-  const rows=new Array<TaskRow>(runs.length);let next=0;
-  await Promise.all(Array.from({length:Math.min(4,runs.length)},async()=>{
-   while(next<runs.length){const index=next++,run=runs[index];
-    let statistics:RunStatistics|null=null;
-    try {
-      if(ctx.deps.runs.getRunStatistics)statistics=await ctx.deps.runs.getRunStatistics(ctx.principal,run.run);
-      else{const detail=await (ctx.deps.runs.getRunSummary?.(ctx.principal,run.run)??ctx.deps.runs.getRun(ctx.principal,run.run));statistics=detail?runStatistics(detail):null;}
-    } catch {
-      statistics=null;
-    }
-    rows[index]={run,statistics,result:statistics?.result??null,pending:statistics?.pending??0};
-   }
+async function pooled<T, R>(items: readonly T[], concurrency: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+    while (next < items.length) { const i = next++; out[i] = await fn(items[i]); }
   }));
-  return rows;
+  return out;
 }
 
-/** The unanswered requests of the listed tasks: a page never needs the requests of any other run. Asked together, its read scope batches them. */
+/** The detail of each run, to derive its result; a run that cannot be read is listed without one. */
+export async function loadTasks(ctx: PageContext, runs: readonly RunRecordView[]): Promise<TaskRow[]> {
+  if (!runs.length) return [];
+  if (ctx.deps.runs.getRunStatisticsBatch) {
+    try {
+      const stats = await ctx.deps.runs.getRunStatisticsBatch(ctx.principal, runs.map((run) => run.run));
+      return runs.map((run) => {
+        const statistics = stats.get(run.run) ?? null;
+        return { run, statistics, result: statistics?.result ?? null, pending: statistics?.pending ?? 0 };
+      });
+    } catch {
+      // Fall back to bounded per-run statistics so one unexpected fault never hides the whole list.
+    }
+  }
+  return pooled(runs, 4, async (run) => {
+    let statistics: RunStatistics | null = null;
+    try {
+      if (ctx.deps.runs.getRunStatistics) statistics = await ctx.deps.runs.getRunStatistics(ctx.principal, run.run);
+      else { const d = await (ctx.deps.runs.getRunSummary?.(ctx.principal, run.run) ?? ctx.deps.runs.getRun(ctx.principal, run.run)); statistics = d ? runStatistics(d) : null; }
+    } catch { statistics = null; }
+    return { run, statistics, result: statistics?.result ?? null, pending: statistics?.pending ?? 0 };
+  });
+}
+
+/** The unanswered requests of the listed tasks: a page never needs the requests of any other run. */
 export async function waitingRequests(ctx: PageContext, tasks: readonly TaskRow[]): Promise<RunRequestView[]> {
-  const lists = await Promise.all(tasks.map((task) => ctx.deps.runs.listRequests?.(ctx.principal, task.run.run, { waiting: true }) ?? []));
-  return lists.flat().filter((request) => request.answered_by === null);
+  if (!tasks.length) return [];
+  if (ctx.deps.runs.listWaitingRequestsForRuns) {
+    return (await ctx.deps.runs.listWaitingRequestsForRuns(ctx.principal, tasks.map((task) => task.run.run))).filter((r) => r.answered_by === null);
+  }
+  if (!ctx.deps.runs.listRequests) return [];
+  return (await pooled(tasks, 4, (task) => ctx.deps.runs.listRequests!(ctx.principal, task.run.run, { waiting: true }))).flat().filter((r) => r.answered_by === null);
 }
 
 /** `id@version` to the pack's title, for the packs the reader may list. */

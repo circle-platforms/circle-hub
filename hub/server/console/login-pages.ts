@@ -26,6 +26,26 @@ function tlsNotice(options: ConsoleOptions, secure: boolean): Html | '' {
   return trustSteps(cert?.fingerprint ?? null);
 }
 
+const fieldRow = (id: string, label: string, input: Html, title?: string): Html =>
+  html`<div class="ch-field"><label class="ch-field-label" for="${id}"${title === undefined ? '' : html` title="${title}"`}>${label}</label><div class="ch-input">${input}</div></div>`;
+
+async function verifiedPostForm(
+  request: IncomingMessage,
+  response: ServerResponse,
+  options: ConsoleOptions,
+  originError: string,
+  formatError: string,
+  checkCsrf: (form: URLSearchParams) => boolean,
+  expiredError: string,
+): Promise<URLSearchParams | null> {
+  if (!sameOrigin(request, options.ownOrigins())) { request.resume(); forbidden(response, originError); return null; }
+  const form = await formOf(request);
+  if (form === 'aborted') { response.destroy(); return null; }
+  if (typeof form === 'string') { forbidden(response, formatError); return null; }
+  if (!checkCsrf(form)) { forbidden(response, expiredError); return null; }
+  return form;
+}
+
 export async function loginPage(options: ConsoleOptions, response: ServerResponse, status: number, message: string | null, secure: boolean, ended = false, next: string | null = null): Promise<void> {
   const nonce = options.sessions.issueNonce(secure);
   const setup = await hasAdmin(options.deps) ? '' : html`<p class="notice">这个 Hub 还没有管理员：${link('/console/setup', '用初始化码创建首位管理员')}</p>`;
@@ -38,8 +58,8 @@ export async function loginPage(options: ConsoleOptions, response: ServerRespons
 ${postForm({
   action: '/console/login',
   csrf: nonce,
-  fields: html`<div class="ch-field"><label class="ch-field-label" for="hub-username">用户名</label><div class="ch-input"><input id="hub-username" name="username" autocomplete="username" maxlength="200" required></div></div>
-<div class="ch-field"><label class="ch-field-label" for="hub-password" title="所有账户都用用户名和密码登录；访问令牌只用于连接客户端。忘记密码时由管理员在团队页重置，管理员本人可在运行 Hub 的服务器上执行 circle-hub user password-reset">密码</label><div class="ch-input"><input id="hub-password" type="password" name="password" autocomplete="current-password" maxlength="256" required></div></div>
+  fields: html`${fieldRow('hub-username', '用户名', html`<input id="hub-username" name="username" autocomplete="username" maxlength="200" required>`)}
+${fieldRow('hub-password', '密码', html`<input id="hub-password" type="password" name="password" autocomplete="current-password" maxlength="256" required>`, '所有账户都用用户名和密码登录；访问令牌只用于连接客户端。忘记密码时由管理员在团队页重置，管理员本人可在运行 Hub 的服务器上执行 circle-hub user password-reset')}
 ${next === null ? '' : html`<input type="hidden" name="next" value="${safeNext(next)}">`}`,
   submit: '登录',
 })}
@@ -52,26 +72,12 @@ ${tlsNotice(options, secure)}`,
 
 export async function login(request: IncomingMessage, response: ServerResponse, options: ConsoleOptions): Promise<void> {
   const secure = options.secureRequest(request);
-  if (!sameOrigin(request, options.ownOrigins())) {
-    request.resume();
-    forbidden(response, '登录表单只能从本控制台的页面提交');
-    return;
-  }
-  const form = await formOf(request);
-  if (form === 'aborted') {
-    response.destroy();
-    return;
-  }
-  if (typeof form === 'string') {
-    forbidden(response, '登录请求的格式不对');
-    return;
-  }
-  const nonce = form.get('csrf') ?? '';
   const cookieNonce = cookiesOf(request).get(secure ? SECURE_LOGIN_COOKIE : LOGIN_COOKIE);
-  if (nonce.length === 0 || cookieNonce !== nonce || !options.sessions.takeNonce(nonce, secure)) {
-    forbidden(response, '表单已过期或不是本控制台发出的，请重新打开登录页');
-    return;
-  }
+  const form = await verifiedPostForm(request, response, options, '登录表单只能从本控制台的页面提交', '登录请求的格式不对', (f) => {
+    const n = f.get('csrf') ?? '';
+    return n.length > 0 && cookieNonce === n && options.sessions.takeNonce(n, secure);
+  }, '表单已过期或不是本控制台发出的，请重新打开登录页');
+  if (form === null) return;
   const rawName = (form.get('username') ?? '').trim();
   const name = rawName.length <= 200 && [...rawName].length <= 100 ? rawName : '';
   const peerKey = 'peer:' + (request.socket.remoteAddress ?? 'unknown');
@@ -121,9 +127,9 @@ ${postForm({
   csrf: session.csrf,
   fields: html`<input type="hidden" name="next" value="${safeNext(url.searchParams.get('next'))}">
 <input type="text" name="username" value="${principal.name}" autocomplete="username" hidden readonly>
-<div class="ch-field"><label class="ch-field-label" for="current-password">当前密码</label><div class="ch-input"><input id="current-password" type="password" name="current" autocomplete="current-password" maxlength="256" required></div></div>
-<div class="ch-field"><label class="ch-field-label" for="new-password" title="${PASSWORD_POLICY_RULES.join('；')}">新密码</label><div class="ch-input"><input id="new-password" type="password" name="password" autocomplete="new-password" minlength="12" maxlength="256" required></div></div>
-<div class="ch-field"><label class="ch-field-label" for="confirm-password">再次输入新密码</label><div class="ch-input"><input id="confirm-password" type="password" name="confirm" autocomplete="new-password" maxlength="256" required></div></div>`,
+${fieldRow('current-password', '当前密码', html`<input id="current-password" type="password" name="current" autocomplete="current-password" maxlength="256" required>`)}
+${fieldRow('new-password', '新密码', html`<input id="new-password" type="password" name="password" autocomplete="new-password" minlength="12" maxlength="256" required>`, PASSWORD_POLICY_RULES.join('；'))}
+${fieldRow('confirm-password', '再次输入新密码', html`<input id="confirm-password" type="password" name="confirm" autocomplete="new-password" maxlength="256" required>`)}`,
   submit: '修改密码',
 })}`));
   if (request.method === 'GET') return show(200);
@@ -158,22 +164,10 @@ ${postForm({
 
 export async function logout(request: IncomingMessage, response: ServerResponse, options: ConsoleOptions, session: ConsoleSession | null): Promise<void> {
   const secure = options.secureRequest(request);
-  if (!sameOrigin(request, options.ownOrigins())) {
-    request.resume();
-    forbidden(response, '退出表单只能从本控制台的页面提交');
-    return;
-  }
-  const form = await formOf(request);
-  if (form === 'aborted') {
-    response.destroy();
-    return;
-  }
-  if (typeof form === 'string' || session === null || form.get('csrf') !== session.csrf) {
-    forbidden(response, '表单已过期或不是本控制台发出的');
-    return;
-  }
-  await options.deps.records.principals.revokeTokenValue(session.token);
-  options.sessions.close(session.token);
+  const form = await verifiedPostForm(request, response, options, '退出表单只能从本控制台的页面提交', '表单已过期或不是本控制台发出的', (f) => session !== null && f.get('csrf') === session.csrf, '表单已过期或不是本控制台发出的');
+  if (form === null) return;
+  await options.deps.records.principals.revokeTokenValue(session!.token);
+  options.sessions.close(session!.token);
   redirect(response, '/console/login', [cookie(secure ? SECURE_SESSION_COOKIE : SESSION_COOKIE, '', '/console', 0, secure)]);
 }
 
@@ -192,9 +186,9 @@ export async function setupPage(options: ConsoleOptions, response: ServerRespons
 ${postForm({
   action: '/console/setup',
   csrf: nonce,
-  fields: html`<div class="ch-field"><label class="ch-field-label" for="setup-code">初始化码</label><div class="ch-input"><input id="setup-code" name="code" autocomplete="off" size="40" required value="${prefill}"></div></div>
-<div class="ch-field"><label class="ch-field-label" for="admin-name">管理员用户名</label><div class="ch-input"><input id="admin-name" name="name" autocomplete="off" size="24" required value="${DEFAULT_ADMIN_NAME}"></div></div>
-<div class="ch-field"><label class="ch-field-label" for="admin-password" title="可留空；留空则生成初始密码，仅显示一次，首次登录必须修改">管理员密码（可选）</label><div class="ch-input"><input id="admin-password" type="password" name="password" autocomplete="new-password" maxlength="256"></div></div>
+  fields: html`${fieldRow('setup-code', '初始化码', html`<input id="setup-code" name="code" autocomplete="off" size="40" required value="${prefill}">`)}
+${fieldRow('admin-name', '管理员用户名', html`<input id="admin-name" name="name" autocomplete="off" size="24" required value="${DEFAULT_ADMIN_NAME}">`)}
+${fieldRow('admin-password', '管理员密码（可选）', html`<input id="admin-password" type="password" name="password" autocomplete="new-password" maxlength="256">`, '可留空；留空则生成初始密码，仅显示一次，首次登录必须修改')}
 <div class="ch-meta" data-password-policy><p>自设密码要求：</p><ul>${PASSWORD_POLICY_RULES.map((rule) => html`<li>${rule}</li>`)}</ul></div>`,
   submit: '创建管理员',
 })}
@@ -205,26 +199,12 @@ ${tlsNotice(options, secure)}`,
 
 export async function setup(request: IncomingMessage, response: ServerResponse, options: ConsoleOptions): Promise<void> {
   const secure = options.secureRequest(request);
-  if (!sameOrigin(request, options.ownOrigins())) {
-    request.resume();
-    forbidden(response, '初始化表单只能从本控制台的页面提交');
-    return;
-  }
-  const form = await formOf(request);
-  if (form === 'aborted') {
-    response.destroy();
-    return;
-  }
-  if (typeof form === 'string') {
-    forbidden(response, '初始化请求的格式不对');
-    return;
-  }
-  const nonce = form.get('csrf') ?? '';
   const cookieNonce = cookiesOf(request).get(secure ? SECURE_SETUP_COOKIE : SETUP_COOKIE);
-  if (nonce.length === 0 || cookieNonce !== nonce || !options.sessions.takeNonce(nonce, secure)) {
-    forbidden(response, '表单已过期或不是本控制台发出的，请重新打开初始化页');
-    return;
-  }
+  const form = await verifiedPostForm(request, response, options, '初始化表单只能从本控制台的页面提交', '初始化请求的格式不对', (f) => {
+    const n = f.get('csrf') ?? '';
+    return n.length > 0 && cookieNonce === n && options.sessions.takeNonce(n, secure);
+  }, '表单已过期或不是本控制台发出的，请重新打开初始化页');
+  if (form === null) return;
   const outcome = await completeSetup(options.deps.config.dataDir, options.deps.records.principals, fields((name) => form.get(name)));
   if (!outcome.ok) {
     await setupPage(options, response, outcome.status, outcome.message, secure);

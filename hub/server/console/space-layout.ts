@@ -72,12 +72,16 @@ function ancestors(paths:readonly string[]):string[]{
 /** `packs` with the kind of the place that shows them (workflows or skills): counts, the summary and its links stay inside that kind. */
 export async function spaceLayout(ctx:PageContext,content:Html,packs?:readonly PackListing[],place:PlaceKind='workflow'):Promise<Html>{
  const scope=selectedScope(ctx),memory=ctx.url.searchParams.get('view')==='memory',sources=ctx.url.searchParams.get('view')==='sources'||ctx.url.pathname.endsWith('/sources'),base=packs?PACK_PLACES[place].path:'/console/knowledge';
- const memories=memory?await ctx.deps.knowledge.memory?.items(ctx.principal)??[]:[];
- const visible=packs||memory?[]:await ctx.deps.knowledge.spaces?.visible(ctx.principal,'all',undefined,{initialize:false})??[];
- const archive=sources?await ctx.deps.knowledge.spaces?.archive(ctx.principal,{scope:'all',limit:1}):null;
- const names=new Map(await Promise.all([...new Set([...visible.map(v=>v.space),...memories.map(v=>v.space)])].map(async space=>[space,await ctx.userName(space)] as const)));
- const readable=await ctx.deps.products?.readableProducts(ctx.principal)??new Set<string>();
- const products=await ctx.deps.products?.products?.()??[];
+ const needProducts=!packs&&!memory&&scope!=='all';
+ const [memories,visible,archive,readable,products]=await Promise.all([
+  memory?ctx.deps.knowledge.memory?.items(ctx.principal)??[]:[],
+  packs||memory?[]:ctx.deps.knowledge.spaces?.visible(ctx.principal,'all',undefined,{initialize:false})??[],
+  !packs&&sources?ctx.deps.knowledge.spaces?.archive(ctx.principal,{scope:'all',limit:1}):null,
+  needProducts?ctx.deps.products?.readableProducts(ctx.principal)??new Set<string>():new Set<string>(),
+  needProducts?ctx.deps.products?.products?.()??[]:[],
+ ]);
+ const ownerIds=!packs&&scope!=='all'?[...new Set([...visible,...memories].map(v=>v.space).filter(space=>space!=='team'&&space!==ctx.principal.id))]:[];
+ const names=new Map(await Promise.all(ownerIds.map(async space=>[space,await ctx.userName(space)] as const)));
  const productNames=new Map(products.filter(value=>readable.has(value.product.id)).map(value=>[value.product.id,value.product.title]));
  const shared=packs?packs.some(p=>p.space&&p.space!=='team'&&p.space!==ctx.principal.id):memory?memories.some(v=>v.space!=='team'&&v.space!==ctx.principal.id):visible.some(v=>v.space!=='team'&&v.space!==ctx.principal.id);
  const values=KnowledgeSearchScopeSchema.enum,scopes=[values.all,values.personal,values.shared,values.team];

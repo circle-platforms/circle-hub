@@ -106,7 +106,15 @@ async function closing(ctx:RequestContext,request:string,record:StoredRecord<Req
 }
 const REQUEST_PAGE=500;
 const SCOPE_BATCH=128;
-export async function requestRecords(ctx:RequestContext,run?:string):Promise<RequestView[]>{
+export async function requestRecords(ctx:RequestContext,run?:string|readonly string[]):Promise<RequestView[]>{
+  if(run!==undefined&&typeof run!=='string'){
+    const runs=[...new Set(run)];if(!runs.length)return [];
+    const found:StoredRecord<RequestBody>[]=[];
+    for(let at=0;at<runs.length;at+=SCOPE_BATCH)for(const r of await ctx.deps.records.store.findMany<RequestBody>({kind:'request',key:'runs.request.run',values:runs.slice(at,at+SCOPE_BATCH)},ctx.transaction))if(r.schema==='request@1')found.push(r);
+    const out:RequestView[]=[];
+    for(let at=0;at<found.length;at+=REQUEST_PAGE){const page=found.slice(at,at+REQUEST_PAGE),answers=await newestAnswers(ctx,page.map(r=>r.digest));for(const r of page)out.push(viewOf(r.body,r.digest,answers.get(r.digest)));}
+    return out;
+  }
   const out:RequestView[]=[];let cursor:string|null=null;
   do{
     const page:Page<StoredRecord<RequestBody>>=run===undefined?await ctx.deps.records.store.list<RequestBody>({kind:'request',limit:REQUEST_PAGE,cursor},ctx.transaction):await ctx.deps.records.store.find<RequestBody>({kind:'request',key:'runs.request.run',value:run,limit:REQUEST_PAGE,cursor},ctx.transaction);
@@ -118,14 +126,16 @@ export async function requestRecords(ctx:RequestContext,run?:string):Promise<Req
   return out;
 }
 /**
- * The requests still waiting, of one run or of all: the same views requestRecords gives for them, in the same order. The
+ * The requests still waiting, of one run, named runs, or of all: the same views requestRecords gives for them, in the same order. The
  * index names the requests nothing has settled, and what closed a request is read for those alone, so a run that issued
  * thousands of requests since voided costs what its waiting ones cost. A store without that index answers from all of them.
  */
-export async function waitingRequestRecords(ctx:RequestContext,run?:string):Promise<RequestView[]>{
+export async function waitingRequestRecords(ctx:RequestContext,run?:string|readonly string[]):Promise<RequestView[]>{
+  const runs=typeof run==='string'?[run]:run?[...new Set(run)]:undefined;
+  if(runs!==undefined&&!runs.length)return [];
   const store=ctx.deps.records.store;
   if(!store.findUnsettled)return (await requestRecords(ctx,run)).filter(request=>request.answered_by===null);
-  const open=(await store.findUnsettled<RequestBody>({kind:'request',...(run===undefined?{}:{key:'runs.request.run',values:[run]}),closing:'runs.request.answer',closingKind:'action',settled:'runs.request.settled'},ctx.transaction)).filter(record=>record.schema==='request@1');
+  const open=(await store.findUnsettled<RequestBody>({kind:'request',...(runs===undefined?{}:{key:'runs.request.run',values:runs}),closing:'runs.request.answer',closingKind:'action',settled:'runs.request.settled'},ctx.transaction)).filter(record=>record.schema==='request@1');
   const out:RequestView[]=[];
   for(let at=0;at<open.length;at+=REQUEST_PAGE){
     const page=open.slice(at,at+REQUEST_PAGE),answers=await newestAnswers(ctx,page.map(record=>record.digest));
@@ -195,9 +205,12 @@ async function newestAnswers(ctx:RequestContext,requests:readonly string[]):Prom
   }
   return out;
 }
-export async function requestsOf(ctx:RequestContext,user:Principal,run?:string,options:{waiting?:boolean}={}):Promise<RequestView[]>{
+export async function requestsOf(ctx:RequestContext,user:Principal,run?:string|readonly string[],options:{waiting?:boolean}={}):Promise<RequestView[]>{
   const records=options.waiting?await waitingRequestRecords(ctx,run):await requestRecords(ctx,run);
-  const allowed=await Promise.all(records.map(request=>user.role==='admin'?true:request.run?ctx.canReadRun?.(user,request.run):request.audience===user.id));
+  if(user.role==='admin'||!records.length)return records;
+  const runPerm=new Map<string,Promise<boolean>>();
+  const canRun=(id:string)=>{let p=runPerm.get(id);if(!p){p=Promise.resolve(ctx.canReadRun?.(user,id)??false);runPerm.set(id,p);}return p;};
+  const allowed=await Promise.all(records.map(request=>request.run?canRun(request.run):Promise.resolve(request.audience===user.id)));
   return records.filter((_,i)=>allowed[i]);
 }
 
@@ -207,12 +220,12 @@ export function createRequestService(records:Pick<RecordsKit,'store'>,now:()=>Da
   return {
     // inspect/all/within are trusted internal reads, never untrusted client entry points.
     inspect:async(id:string):Promise<RequestView|null>=>{if(!Sha256.safeParse(id).success)return null;const record=await records.store.get(id);if(record?.kind!=='request'||record.schema!=='request@1')return null;const parsed=Request.safeParse(record.body);if(!parsed.success)return null;const answer=await records.store.find<{detail:{answer:string;superseded?:unknown}}>({kind:'action',key:'runs.request.answer',value:id,limit:1,newestFirst:true});return viewOf(parsed.data,id,closingOf(answer.items[0]?.body.detail));},
-    all:(run?:string)=>requestRecords(ctx,run),
-    waiting:(run?:string)=>waitingRequestRecords(ctx,run),
+    all:(run?:string|readonly string[])=>requestRecords(ctx,run),
+    waiting:(run?:string|readonly string[])=>waitingRequestRecords(ctx,run),
     declared:(run:string)=>declaredRequestRecords(ctx,run),
     within:(scope:RequestScope)=>requestRecordsIn(ctx,scope),
     write:(input:RequestBody)=>putRequest(ctx,input),
-    list:(by:Principal,run?:string,options:{waiting?:boolean}={})=>requestsOf(ctx,by,run,options),
+    list:(by:Principal,run?:string|readonly string[],options:{waiting?:boolean}={})=>requestsOf(ctx,by,run,options),
     answer:(request:string,source:string)=>answerRequest(ctx,request,source),
     supersede:(requests:readonly string[],source:string)=>supersedeRequests(ctx,requests,source),
     reinstate:(requests:readonly string[],source:string)=>reinstateRequests(ctx,requests,source),

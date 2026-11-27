@@ -394,76 +394,91 @@ export class PgRecordStore implements RecordStore {
     return result.rows[0] === undefined ? null : verifiedRecord<B>(result.rows[0],tx);
   }
 
-  async find<B = unknown>(query: FindQuery, tx?: Transaction): Promise<Page<StoredRecord<B>>> {
+  #prepareFind(query: FindQuery) {
     if (typeof query.key !== 'string' || !INDEX_KEY.test(query.key)) throw new TypeError(`invalid index key ${JSON.stringify(query.key)}`);
-    // A value put() would refuse was never indexed: the answer is an empty page, not an error.
-    if (!isIndexValue(query.value)) return { items: [], next: null };
     if (query.kind !== undefined && !RecordKindSchema.safeParse(query.kind).success) throw new TypeError('unknown record kind');
-    const limit = pageLimit(query.limit);
-    const after = decodeCursor(query.cursor);
-    const descending = query.newestFirst === true;
-    const values: unknown[] = [query.key, query.value, limit + 1];
+    if (!isIndexValue(query.value)) return null;
+    return { key: query.key, value: query.value, kind: query.kind ?? null, after: decodeCursor(query.cursor), limit: pageLimit(query.limit), descending: query.newestFirst === true };
+  }
+
+  async #findRows(query: FindQuery, cols: string, tx?: Transaction): Promise<{ rows: Row[]; limit: number } | null> {
+    const q = this.#prepareFind(query);
+    if (q === null) return null;
+    const values: unknown[] = [q.key, q.value, q.limit + 1];
     let where = 'i.key = $1 AND i.value = $2';
-    if (query.kind !== undefined) {
-      values.push(query.kind);
-      where += ` AND r.kind = $${values.length}`;
-    }
-    if (after !== null) {
-      values.push(after);
-      where += ` AND i.record_seq ${descending ? '<' : '>'} $${values.length}`;
-    }
+    if (q.kind !== null) { values.push(q.kind); where += ` AND r.kind = $${values.length}`; }
+    if (q.after !== null) { values.push(q.after); where += ` AND i.record_seq ${q.descending ? '<' : '>'} $${values.length}`; }
     const result = await this.#db.query(
-      `SELECT r.seq, r.id, r.digest, r.kind, r.schema, r.provenance, r.created_at, r.body
-         FROM record_index i JOIN hub_read_records() r ON r.digest = i.digest
-        WHERE ${where} ORDER BY i.record_seq ${descending ? 'DESC' : 'ASC'} LIMIT $3`,
+      `SELECT ${cols} FROM record_index i JOIN hub_read_records() r ON r.digest = i.digest
+       WHERE ${where} ORDER BY i.record_seq ${q.descending ? 'DESC' : 'ASC'} LIMIT $3`,
       values,
       tx,
     );
-    return page<B>(result.rows, limit,tx);
+    return { rows: result.rows, limit: q.limit };
+  }
+
+  #digestsPage(rows: Row[], limit: number): Page<string> {
+    const last = rows.length > limit ? rows[limit - 1] : undefined;
+    return { items: rows.slice(0, limit).map((row) => String(row.digest)), next: last === undefined ? null : encodeCursor(String(last.seq)) };
+  }
+
+  async find<B = unknown>(query: FindQuery, tx?: Transaction): Promise<Page<StoredRecord<B>>> {
+    const found = await this.#findRows(query, COLUMNS.split(', ').map((c) => `r.${c}`).join(', '), tx);
+    return found === null ? { items: [], next: null } : page<B>(found.rows, found.limit, tx);
   }
 
   async findDigests(query: FindQuery, tx?: Transaction): Promise<Page<string>> {
-    if (typeof query.key !== 'string' || !INDEX_KEY.test(query.key)) throw new TypeError(`invalid index key ${JSON.stringify(query.key)}`);
-    if (!isIndexValue(query.value)) return { items: [], next: null };
-    if (query.kind !== undefined && !RecordKindSchema.safeParse(query.kind).success) throw new TypeError('unknown record kind');
-    const limit = pageLimit(query.limit);
-    const after = decodeCursor(query.cursor);
-    const descending = query.newestFirst === true;
-    const values: unknown[] = [query.key, query.value, limit + 1];
-    let where = 'i.key = $1 AND i.value = $2';
-    if (query.kind !== undefined) { values.push(query.kind); where += ` AND r.kind = $${values.length}`; }
-    if (after !== null) { values.push(after); where += ` AND i.record_seq ${descending ? '<' : '>'} $${values.length}`; }
     // The statement of find() with the body left out: the same rows in the same order, named by their digests.
-    const result = await this.#db.query<{ seq: string; digest: string }>(
-      `SELECT r.seq, r.digest
-         FROM record_index i JOIN hub_read_records() r ON r.digest = i.digest
-        WHERE ${where} ORDER BY i.record_seq ${descending ? 'DESC' : 'ASC'} LIMIT $3`, values, tx);
-    const last = result.rows.length > limit ? result.rows[limit - 1] : undefined;
-    return { items: result.rows.slice(0, limit).map((row) => String(row.digest)), next: last === undefined ? null : encodeCursor(String(last.seq)) };
+    const found = await this.#findRows(query, 'r.seq, r.digest', tx);
+    return found === null ? { items: [], next: null } : this.#digestsPage(found.rows, found.limit);
+  }
+
+  async findDigestsBatch(queries: readonly FindQuery[], tx?: Transaction): Promise<Page<string>[]> {
+    return this.#runFindBatch(queries, 'r.seq, r.digest', tx, (rows, limit) => this.#digestsPage(rows, limit));
   }
 
   async findBatch<B=unknown>(queries:readonly FindQuery[],tx?:Transaction):Promise<Page<StoredRecord<B>>[]>{
-    const input=queries.map((q,n)=>{
-      if(typeof q.key!=='string'||!INDEX_KEY.test(q.key))throw new TypeError(`invalid index key ${JSON.stringify(q.key)}`);
-      if(!isIndexValue(q.value))return null;
-      if(q.kind!==undefined&&!RecordKindSchema.safeParse(q.kind).success)throw new TypeError('unknown record kind');
-      return {n,key:q.key,value:q.value,kind:q.kind??null,after:decodeCursor(q.cursor),lim:pageLimit(q.limit),descending:q.newestFirst===true};
-    }).filter(q=>q!==null);
-    const groups=new Map<number,Row[]>();
-    if(input.length){const result=await this.#db.query(`SELECT q.n,r.*
-      FROM jsonb_to_recordset($1::jsonb) AS q(n int,key text,value text,kind text,after bigint,lim int,descending boolean)
-      CROSS JOIN LATERAL (
-        SELECT r.seq,r.id,r.digest,r.kind,r.schema,r.provenance,r.created_at,r.body
-        FROM record_index i JOIN hub_read_records() r ON r.digest=i.digest
-        WHERE i.key=q.key AND i.value=q.value AND (q.kind IS NULL OR r.kind=q.kind)
-          AND (q.after IS NULL OR (q.descending AND i.record_seq<q.after) OR (NOT q.descending AND i.record_seq>q.after))
-        ORDER BY CASE WHEN q.descending THEN i.record_seq END DESC,CASE WHEN NOT q.descending THEN i.record_seq END ASC
-        LIMIT q.lim+1
-      ) r ORDER BY q.n`,[JSON.stringify(input)],tx);
-      for(const row of result.rows){const n=Number(row.n);const rows=groups.get(n)??[];rows.push(row);groups.set(n,rows);}
+    return this.#runFindBatch(queries, COLUMNS.split(', ').map((c) => `r.${c}`).join(', '), tx, (rows, limit) => page<B>(rows, limit, tx));
+  }
+
+  async #runFindBatch<P>(queries: readonly FindQuery[], cols: string, tx: Transaction | undefined, build: (rows: Row[], limit: number) => P): Promise<P[]> {
+    const validated = queries.map((q, n) => {
+      const prepared = this.#prepareFind(q);
+      return prepared === null ? null : { n, key: prepared.key, value: prepared.value, kind: prepared.kind, after: prepared.after, lim: prepared.limit, descending: prepared.descending };
+    });
+    const groups = new Map<number, Row[]>();
+    for (const descending of [true, false]) {
+      const batch = validated.filter((q): q is NonNullable<typeof q> => q !== null && q.descending === descending);
+      if (!batch.length) continue;
+      // Split DESC vs ASC batches so PostgreSQL plans each with ORDER BY i.record_seq DESC/ASC directly via record_index_lookup.
+      const result = await this.#db.query(
+        `SELECT q.n, r.*
+         FROM jsonb_to_recordset($1::jsonb) AS q(n int, key text, value text, kind text, after bigint, lim int)
+         CROSS JOIN LATERAL (
+           SELECT ${cols}
+           FROM record_index i JOIN hub_read_records() r ON r.digest = i.digest
+           WHERE i.key = q.key AND i.value = q.value AND (q.kind IS NULL OR r.kind = q.kind)
+             AND (q.after IS NULL OR i.record_seq ${descending ? '<' : '>'} q.after)
+           ORDER BY i.record_seq ${descending ? 'DESC' : 'ASC'}
+           LIMIT q.lim + 1
+         ) r ORDER BY q.n`,
+        [JSON.stringify(batch)],
+        tx,
+      );
+      for (const row of result.rows) {
+        const n = Number(row.n), rows = groups.get(n) ?? [];
+        rows.push(row); groups.set(n, rows);
+      }
     }
-    // Lateral rows retain the requested order; the outer group ordering alone is not an SQL order guarantee.
-    return queries.map((q,n)=>{if(!isIndexValue(q.value))return {items:[],next:null};const rows=groups.get(n)??[];rows.sort((a,b)=>{const order=BigInt(String(a.seq))-BigInt(String(b.seq));return order===0n?0:(order>0n?1:-1)*(q.newestFirst===true?-1:1);});return page<B>(rows,pageLimit(q.limit),tx);});
+    return queries.map((q, n) => {
+      const entry = validated[n];
+      if (entry === null) return { items: [], next: null } as P;
+      const rows = (groups.get(n) ?? []).sort((a, b) => {
+        const order = BigInt(String(a.seq)) - BigInt(String(b.seq));
+        return order === 0n ? 0 : (order > 0n ? 1 : -1) * (q.newestFirst === true ? -1 : 1);
+      });
+      return build(rows, entry.lim);
+    });
   }
 
   async runCandidates<B=unknown>(query:{after?:readonly [string,string];pack?:string;limit:number},tx?:Transaction):Promise<StoredRecord<B>[]>{

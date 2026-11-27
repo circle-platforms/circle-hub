@@ -202,46 +202,39 @@ export async function carriedItems(
   // Only immutable slots from an actually offered and verified predecessor are
   // eligible for unscoped resolution. Prepare them together before rechecking
   // each item so one old source does not start one sandbox per carried item.
-  const originals=new Map<number,NonNullable<Awaited<ReturnType<typeof originalSlots>>>>();
-  const ahead:string[]=[];
-  for(const [i,entry] of submission.items.entries()){
-    if(entry.handling!=='handled'||entry.reuse===undefined||byId.get(entry.item)?.reuse!==entry.reuse)continue;
-    const ref=parsed(entry.reuse);if(ref?.scheme!=='rec'||ref.pointer===undefined)continue;
-    const record=await store.get<ValidationResult>(ref.record);
-    const fragment=record===null?undefined:valueAt(record.body,ref.pointer);
-    if(record===null||record.kind!=='validation_result'||!isObject(fragment)||fragment.item!==entry.item)continue;
-    const original=await originalSlots(ctx,record,entry.item,views);if(original===null)continue;
-    originals.set(i,original);
-    for(const key of Object.keys(workflow.slots.item)){
-      const values=original.slots[key];if(!Array.isArray(values))continue;
-      for(const value of values){const claim=SlotClaim.safeParse(value);if(!claim.success)continue;if(claim.data.location!==undefined)ahead.push(claim.data.location);ahead.push(...(claim.data.grounds??[]),...(claim.data.quotes??[]).map(quote=>quote.reference));}
+  const ahead: string[] = [];
+  const inspected = new Map<number, { original: NonNullable<Awaited<ReturnType<typeof originalSlots>>>; fragment: unknown } | string>();
+  for (const [i, entry] of submission.items.entries()) {
+    if (entry.handling !== 'handled' || entry.reuse === undefined || byId.get(entry.item)?.reuse !== entry.reuse) continue;
+    const ref = parsed(entry.reuse);
+    if (ref?.scheme !== 'rec' || ref.pointer === undefined) { inspected.set(i, '沿用引用读不回来'); continue; }
+    const record = await store.get<ValidationResult>(ref.record);
+    const fragment = record === null ? undefined : valueAt(record.body, ref.pointer);
+    if (record === null || record.kind !== 'validation_result' || !isObject(fragment) || fragment.item !== entry.item) { inspected.set(i, '沿用引用读不回来：前驱的校验结果里没有这个条目'); continue; }
+    const original = await originalSlots(ctx, record, entry.item, views);
+    if (original === null) { inspected.set(i, '沿用引用读不回来：找不到前驱提交里这个条目的槽位记录'); continue; }
+    inspected.set(i, { original, fragment });
+    for (const key of Object.keys(workflow.slots.item)) {
+      const values = original.slots[key];
+      if (!Array.isArray(values)) continue;
+      for (const value of values) {
+        const claim = SlotClaim.safeParse(value);
+        if (!claim.success) continue;
+        if (claim.data.location !== undefined) ahead.push(claim.data.location);
+        ahead.push(...(claim.data.grounds ?? []), ...(claim.data.quotes ?? []).map((quote) => quote.reference));
+      }
     }
   }
-  await resolver.prefetch(ahead,{scoped:false});
+  await resolver.prefetch(ahead, { scoped: false });
   for (const [i, entry] of submission.items.entries()) {
     if (entry.handling !== 'handled' || entry.reuse === undefined) continue;
     const item = byId.get(entry.item);
     const path = pointerOf('items', i, 'reuse');
-    const fail = (message: string): void => {
-      problems.push({ path, item: entry.item, message });
-    };
+    const fail = (message: string): void => { problems.push({ path, item: entry.item, message }); };
     if (item === undefined || item.reuse !== entry.reuse) continue; // reported by the structure check
-    const ref = parsed(entry.reuse);
-    if (ref === null || ref.scheme !== 'rec' || ref.pointer === undefined) {
-      fail('沿用引用读不回来');
-      continue;
-    }
-    const record = await store.get<ValidationResult>(ref.record);
-    const fragment = record === null ? undefined : valueAt(record.body, ref.pointer);
-    if (record === null || record.kind !== 'validation_result' || !isObject(fragment) || fragment.item !== entry.item) {
-      fail('沿用引用读不回来：前驱的校验结果里没有这个条目');
-      continue;
-    }
-    const original = originals.get(i) ?? await originalSlots(ctx, record, entry.item, views);
-    if (original === null) {
-      fail('沿用引用读不回来：找不到前驱提交里这个条目的槽位记录');
-      continue;
-    }
+    const loaded = inspected.get(i);
+    if (typeof loaded === 'string' || loaded === undefined) { fail(loaded ?? '沿用引用读不回来'); continue; }
+    const { original, fragment } = loaded;
     const claims = new Map<string, Claim[]>();
     for (const requirement of (fragment as unknown as ItemResult).requirements) {
       claims.set(requirement.requirement, requirement.claims.filter((c) => c.warrant.producer === 'model'));

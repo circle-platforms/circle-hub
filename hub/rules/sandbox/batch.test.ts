@@ -44,3 +44,14 @@ test('an oversized individual output is isolated without increasing its original
     assert.ok(result[1].ok);assert.equal(result[1].result.output,'ok');
   } finally {await rm(dir,{recursive:true,force:true});}
 });
+
+test('shared objects are deep-frozen, injected per batch item, and counted once against inputBytes', async () => {
+  const dir=await realpath(await mkdtemp(join(tmpdir(),'circle-hub-function-batch-')));
+  try {
+    await writeFile(join(dir,'fn.ts'),'export default input => { try { input.objects.doc.v = 9; } catch {} return { v: input.objects.doc.v, id: input.id }; };');
+    const opts={requireOsIsolation:await osIsolationAvailable(),objects:{doc:{v:1,pad:'x'.repeat(700)}}};
+    const out=await callPackFunctionBatch({packDir:dir,module:'fn.ts'},[{id:'a'},{id:'b'},{id:'c'}],{inputBytes:1024},opts);
+    assert.deepEqual(out.map(row=>row.ok&&row.result.output),[{v:1,id:'a'},{v:1,id:'b'},{v:1,id:'c'}]);
+    await assert.rejects(callPackFunctionBatch({packDir:dir,module:'fn.ts'},[{id:'x'.repeat(400)}],{inputBytes:1024},opts),/输入超过/);
+  } finally {await rm(dir,{recursive:true,force:true});}
+});

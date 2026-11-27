@@ -53,6 +53,9 @@
 
 ## 历史
 
+- 2026-11-28：数据库迁移 `5`（`knowledge_space_search_record`，只在 `knowledge_space_search(record, version)` 建索引，只能向前；回退要用切换前的备份；合约、接口与记录格式不变），用于加快按当前版本筛选知识全文检索，并配合记录索引批查询、运行统计与待回应请求批读消除控制台总览、知识与搜索页的 N+1 查表。
+- 2026-11-28：Hub（`T2` HTTP 不可变缓存、压缩包与引擎 `objects`）：`hub/rules/sandbox` 新增 `SandboxOptions.objects` 顶层注入（兼容未传递 `objects` 的已有函数与旧包）；`hub/runs/engine/evaluate.ts` 对 `run.groups` 按摘要解析一次后注入并新增基于输入摘要的确定性 `fact` 核对 `checkActionCache`（仅缓存确定性 `support`/`refute`，不缓存 `unknown`）；`/run-export/<run>/sources/<sha>`、`/knowledge` 与 `/local-tools/<pack>` 返回 `Cache-Control: private, max-age=31536000, immutable`、`Vary: accept` 与权鉴后生效的 `ETag`/`If-None-Match`（`304`），`/local-tools/<pack>` 按 `Accept: application/gzip` 协商返回确定性 POSIX ustar `.tar.gz`。
+
 - 2026-11-27：通用模型升至第 94 版（`MODEL_VERSION`；`08-1`）：`formatProposals.packFiles` / `PACK_FILE_PATHS` 增加包内参考目录 `references/`，`T01` 纳入内置随身通用文档技能 `hub-doc`（`packs/skill/hub-doc`），`SERVER_INSTRUCTIONS` 新增 `hub-doc` 查读指引；`hub/server/observability.ts` 的随身技能校验加载抽离为通用 `hub/server/bundled-skills.ts`，向所有已认证调用者在 `list_task_packs` 与 `get_nodes` 中按清单摘要统一提供 `hub-doc` 与 `hub-observability`。不改六个 MCP 工具输入输出 schema、记录格式或数据库迁移。
 
 - 2026-11-27：通用模型升至第 93 版（`MODEL_VERSION`；`08-6`）：修订 `R01 R[2]`、`R01 R[13]`、`D05 R[3]`、`R02 R[0]`、`displayRules[9]` 与 `SOURCE_NOT_PERMITTED` 说明及权限/连接器路径——启用中的管理员默认可读取全部已启用共享业务系统资源（无需额外 `resource_assign`，个人凭据来源与停用/无效账号除外，自动化测试环境仍沿用 `canUseEnvironment` 分配规则）；普通成员读取外部系统时明确区分「Hub 内有已启用资源但未分配给当前成员或团队」（返回 `SOURCE_NOT_PERMITTED` 并提示请 Hub 管理员分配）与「Hub 尚未接入配置读该类型的已启用资源」（请管理员配置，不答成无权限），同时放行外部业务系统返回 HTTP 403（`SOURCE_FORBIDDEN`）为 `SOURCE_NOT_PERMITTED` 并点名该系统与提示请该外部系统维护者开通权限（不引导找 Hub 管理员分配）；`routeDocs` 与 `routeKnowledgeViews` 的 `accepts` 透传调用上下文。不改六个 MCP 工具输入输出 schema、记录格式或数据库迁移。

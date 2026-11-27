@@ -9,11 +9,19 @@ import {directoryName} from './audience.ts';
 import type { PageContext } from './context.ts';
 
 export async function sharingRows(ctx:PageContext,items:readonly KnowledgeShareReceipt[]):Promise<unknown[][]>{
- return Promise.all(items.map(async row=>{
-  const view=row.source?await ctx.deps.knowledge.spaces!.entry(ctx.principal,row.source.root,row.source.path,row.source.entry):null;
+ const spaces=ctx.deps.knowledge.spaces!;
+ const byRoot=new Map<string,Array<{path:string;entry:string}>>();
+ for(const row of items)if(row.source){const list=byRoot.get(row.source.root)??[];list.push({path:row.source.path,entry:row.source.entry});byRoot.set(row.source.root,list);}
+ const viewMap=new Map<string,Awaited<ReturnType<typeof spaces.entry>>>();
+ await Promise.all([...byRoot].map(async([root,wanted])=>{
+  const views=await spaces.entries(ctx.principal,root,wanted);
+  wanted.forEach((item,i)=>viewMap.set(`${root}\0${item.path}\0${item.entry}`,views[i]));
+ }));
+ return items.map(row=>{
+  const view=row.source?(viewMap.get(`${row.source.root}\0${row.source.path}\0${row.source.entry}`)??null):null;
   const statement=view?.body.content.statement??'条目当前不可读',ref=row.reference?parseReference(row.reference):null;
   const title=ref?.scheme==='tree'?link('/console/knowledge/space',statement,{space:'team',root:ref.root,path:ref.path,entry:ref.entry}):statement;
   const location=ref?.scheme==='tree'?link('/console/knowledge/space',directoryName(ref.path),{space:'team',root:ref.root,path:ref.path,entry:ref.entry}):html`${row.code??''}：${row.message}`;
   return [title,timestamp(row.at),uiLabelOf('knowledge_share_status',row.status),location];
- }));
+ });
 }

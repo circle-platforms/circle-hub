@@ -2,7 +2,7 @@
 // submissions cited the node or its entries in the last CITATION_DAYS, from the index the runs engine writes as it
 // stores a submission (hub/runs citationIndex), and the source references each entry rests on (the tree reader's
 import type { NodeViews } from '../../ports.ts';
-import { citationsIndexedSince, countCitations } from '../../runs/api.ts';
+import { citationsIndexedSince, countCitations, countEntryCitations } from '../../runs/api.ts';
 import type { PageContext } from './context.ts';
 import { when } from './ui.ts';
 
@@ -50,22 +50,22 @@ export async function nodeCitations(ctx: PageContext, root: string, node: NodeVi
   const now = (ctx.deps.now?.() ?? new Date()).getTime();
   const since = new Date(now - CITATION_DAYS * 86_400_000).toISOString();
   const shown = node.entries.slice(0, MAX_ENTRIES);
-  const total = await countCitations(store, { nodes: [{ root, path: node.path }], entries: shown.map((entry) => entry.entry), since, cap: CITATION_CAP,personalOwner });
+  const total = await countCitations(store, { nodes: [{ root, path: node.path }], entries: shown.map((entry) => entry.entry), since, cap: CITATION_CAP, personalOwner });
   if (total === null) return null;
   const reader = ctx.deps.knowledge.treeReader();
   const identity = { user: ctx.principal.id, role: ctx.principal.role };
-  const entries: EntryCitation[] = [];
-  for (const entry of shown) {
-    const counted = (await countCitations(store, { nodes: [], entries: [entry.entry], since, cap: CITATION_CAP,personalOwner }))!;
-    let grounds: string[] | null = null;
-    try {
-      grounds = (await reader.read(root, node.path, entry.entry, identity))?.grounds ?? null;
-    } catch {
-      grounds = null;
-    }
-    entries.push({ entry: entry.entry, count: counted.count, capped: counted.capped, grounds: grounds === null ? null : grounds.slice(0, MAX_GROUNDS), grounds_truncated: grounds !== null && grounds.length > MAX_GROUNDS });
-  }
-  const indexedSince = await citationsIndexedSince(store);
+  const [entryCounts, groundsList, indexedSince] = await Promise.all([
+    countEntryCitations(store, { entries: shown.map((entry) => entry.entry), since, cap: CITATION_CAP, personalOwner }),
+    Promise.all(shown.map(async (entry) => {
+      try { return (await reader.read(root, node.path, entry.entry, identity))?.grounds ?? null; } catch { return null; }
+    })),
+    citationsIndexedSince(store),
+  ]);
+  const entries: EntryCitation[] = shown.map((entry, i) => {
+    const counted = entryCounts![i];
+    const grounds = groundsList[i];
+    return { entry: entry.entry, count: counted.count, capped: counted.capped, grounds: grounds === null ? null : grounds.slice(0, MAX_GROUNDS), grounds_truncated: grounds !== null && grounds.length > MAX_GROUNDS };
+  });
   return {
     days: CITATION_DAYS,
     since,

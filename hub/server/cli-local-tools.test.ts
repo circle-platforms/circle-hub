@@ -335,3 +335,41 @@ test('a concurrent install keeps a live staging directory that has no owner file
     syncBuiltinESMExports();
   }
 });
+
+test('installs over a single gzip bundle request and refuses tampered archive entries', async () => {
+  const { createServer } = await import('node:http');
+  const { packTarGz } = await import('./archive.ts');
+  const { digestHeader } = await import('./local-tools.ts');
+  const paths: string[] = [];
+  let acceptHeader = '';
+  let tamper = false;
+  const manifestBytes = await readFile(join(source.dir, 'pack.json'));
+  const parsed = JSON.parse(manifestBytes.toString('utf8')) as { files: Array<{ path: string }> };
+  const server = createServer(async (req, res) => {
+    paths.push(req.url ?? '');
+    acceptHeader = String(req.headers.accept ?? '');
+    const entries = [{ path: 'pack.json', bytes: manifestBytes }];
+    for (const file of parsed.files) {
+      const data = await readFile(join(source.dir, file.path));
+      entries.push({ path: file.path, bytes: tamper && file.path.startsWith('tools/') ? Buffer.from('corrupt') : data });
+    }
+    const gz = packTarGz(entries);
+    res.writeHead(200, { 'content-type': 'application/gzip', vary: 'accept', 'content-digest': digestHeader(gz), etag: `"${sha256Hex(gz)}"` });
+    res.end(gz);
+  });
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  const port = (server.address() as import('node:net').AddressInfo).port;
+  try {
+    const out = await localToolsCommand(['install', ref, '--digest', source.digest, '--into', join(root, 'tar-ok'), '--hub', `http://127.0.0.1:${port}`], io(), { input: Readable.from([token + '\n']) });
+    assert.equal(out, 0);
+    assert.deepEqual(paths, [`/local-tools/${ref}`], 'single bundle request instead of 1 + N file requests');
+    assert.match(acceptHeader, /application\/gzip/);
+    assert.equal((await verifyLocalTools(join(root, 'tar-ok', ref), source.digest)).ok, true);
+    tamper = true;
+    const bad = io();
+    assert.equal(await localToolsCommand(['install', ref, '--digest', source.digest, '--into', join(root, 'tar-bad'), '--hub', `http://127.0.0.1:${port}`], bad, { input: Readable.from([token + '\n']) }), 1);
+    assert.match(bad.err.join('\n'), /完整性核对未通过/);
+  } finally {
+    await new Promise<void>((done) => server.close(() => done()));
+  }
+});

@@ -16,6 +16,7 @@ import {groundsWithSources} from './ground-extraction.ts';
 import {resultSummaryOf,saveResult,summarize,summariesComplete,summarizeStoredResults} from './result-summary.ts';
 import {INDEX,putResult,putRun} from './store.ts';
 import {createRequestService} from '../../requests/api.ts';
+import {assertLinearGrowthAsync} from '../../testing/growth.ts';
 let pg:Awaited<ReturnType<typeof startPostgres>>;
 before(async()=>{pg=await startPostgres();});after(()=>pg?.stop());
 
@@ -240,5 +241,52 @@ test('the statistics read in the page\'s own scope: the run a page listed is not
  assert.deepEqual(await h.service.getRunStatistics!(h.alice,without.run.run),expected,'canonical-equivalent whitespace stays readable');
  await corrupt("UPDATE records SET body=replace(body,'\"accepted\"','\"not_accepted\"') WHERE digest=$1");
  await assert.rejects(h.service.getRunStatistics!(h.alice,without.run.run),IntegrityError);
+});
+
+test('getRunStatisticsBatch and listWaitingRequestsForRuns use O(1) SQL queries and linear CPU growth', async (t) => {
+  const h = await openHarness(pg);
+  t.after(h.close);
+  const requests = createRequestService({ store: h.kit.store });
+  const runs: RunRecord[] = [];
+  for (let i = 0; i < 24; i++) {
+    const run = RunRecord.parse({ ...runRecord, run: newId('run'), runner: h.alice.id, pack: `${h.review.pack.id}@${h.review.pack.version}`, pack_digest: h.review.pack.digest, requirements: [], sources: [], items: [], target_basis: [], client_key: `synthetic-batch-${i}` });
+    const record = await putRun(h.kit.store, run, at(run));
+    const result = ValidationResult.parse({ ...accepted, run: run.run, submission: record.digest });
+    await saveResult(h.kit.store, result, at(run));
+    if (i % 2 === 0) await requests.write({ run: run.run, source: record.digest, kind: 'repair', audience: h.alice.id, due: '2026-10-21T00:00:00.000Z', missing: `合成缺口 ${i}`, next_action: '原样重交', code: 'not_covered' });
+    runs.push(run);
+  }
+  const bareRun = RunRecord.parse({ ...runRecord, run: newId('run'), runner: h.alice.id, pack: `${h.review.pack.id}@${h.review.pack.version}`, pack_digest: h.review.pack.digest, requirements: [], sources: [], items: [], target_basis: [], client_key: 'synthetic-batch-bare' });
+  const bareRecord = await putRun(h.kit.store, bareRun, at(bareRun));
+  await putResult(h.kit.store, ValidationResult.parse({ ...accepted, run: bareRun.run, submission: bareRecord.digest }), at(bareRun));
+  const countSql = async (slice: RunRecord[]) => {
+    const ids = slice.map((r) => r.run);
+    const original = Database.prototype.query;
+    let calls = 0;
+    Database.prototype.query = (async function (this: Database, ...args: Parameters<typeof original>) { calls++; return original.apply(this, args); }) as typeof original;
+    try {
+      return await withReadScope(async () => {
+        const stats = await h.service.getRunStatisticsBatch!(h.alice, ids);
+        const waiting = await h.service.listWaitingRequestsForRuns!(h.alice, ids);
+        return { stats, waiting, calls };
+      });
+    } finally {
+      Database.prototype.query = original;
+    }
+  };
+  const small = await countSql(runs.slice(0, 4));
+  const large = await countSql(runs.slice(0, 24));
+  assert.equal(large.calls, small.calls, 'O(1) SQL queries regardless of summarized run count');
+  await withReadScope(async () => {
+    const mixed = [runs[0], runs[1], bareRun];
+    const stats = await h.service.getRunStatisticsBatch!(h.alice, mixed.map((r) => r.run));
+    const waiting = await h.service.listWaitingRequestsForRuns!(h.alice, mixed.map((r) => r.run));
+    assert.deepEqual(stats, new Map(await Promise.all(mixed.map(async (r) => [r.run, (await h.service.getRunStatistics!(h.alice, r.run))!] as const))));
+    assert.deepEqual(waiting.map((r) => r.record), (await Promise.all(mixed.map((r) => h.service.listRequests!(h.alice, r.run, { waiting: true })))).flat().map((r) => r.record));
+  });
+  await assertLinearGrowthAsync('batch run stats and waiting requests', (n) => runs.slice(0, n).map((r) => r.run), async (ids) => withReadScope(async () => {
+    await h.service.getRunStatisticsBatch!(h.alice, ids);
+    await h.service.listWaitingRequestsForRuns!(h.alice, ids);
+  }), { small: 4, factor: 6, runs: 3 });
 });
 

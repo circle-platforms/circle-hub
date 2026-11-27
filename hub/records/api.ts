@@ -17,7 +17,7 @@ import type {PgPersonalPayloads} from './personal-payloads.ts';
 export type { SpaceIndexScope, SpaceIndexState, SpaceSearchDocument, SpaceSearchIndex, SpaceSearchRow } from './space-index.ts';
 export { PRODUCT_QUOTA_PREFIX, pathKey } from './space-index.ts';
 export type { MemberAssetHandover, MemberHandover, MemberHandoverItem, MemberLeaseHandover, MemberDeletionPreview } from './member-deletions.ts';
-export {withReadScope,retireReadScope,scopedRecordStore,memoReadPort,memoReadValue,memoReadCall} from './read-scope.ts';
+export {withReadScope,retireReadScope,readScopeValue,scopedRecordStore,memoReadPort,memoReadValue,memoReadCall} from './read-scope.ts';
 export { knowledgeTokens } from './space-index.ts';
 // Public surface of the records package (B01 B02 B04 B05 B08, R01, R02). Other packages code against this file only.
 // Field names of stored bodies are snake_case like the contracts; enumerations come from the generated vocabulary.
@@ -383,6 +383,8 @@ export interface RecordStore {
   findFirstMany<B = unknown>(query: { key: string; values: readonly string[]; kind?: RecordKind ;}, tx?: Transaction): Promise<Map<string, StoredRecord<B>>>;
   /** The digests find would answer, page for page and with the same cursor, in a query that reads no record body. */
   findDigests?(query: FindQuery, tx?: Transaction): Promise<Page<string>>;
+  /** Batch equivalent of `findDigests`, returning one digest page per query without reading bodies. */
+  findDigestsBatch?(queries: readonly FindQuery[], tx?: Transaction): Promise<Page<string>[]>;
   /** The digests findFirstMany would answer, in one query that reads no record body. */
   firstDigests(query: { key: string; values: readonly string[]; kind?: RecordKind ;}, tx?: Transaction): Promise<Map<string, string>>;
   /** Bounded index scan retaining each matching value and the record's append position. */
@@ -1023,6 +1025,8 @@ export interface CallLog {
   declaredClient?(userId:string,mcpSession:string|null,tokenId:string|null):Promise<{name:string;version:string|null}|null>;
   /** The newest initialize declaration made with this account and token, for showing a connection; it binds no write. */
   latestDeclaredClient?(userId:string,tokenId:string):Promise<{name:string;version:string|null;at:string}|null>;
+  /** Newest call timestamp (`at`) per requested run readable by `principal`. */
+  latestAtByRun?(principal: Principal, runs: readonly string[]): Promise<Map<string, string>>;
   /** Appends to the JSONL files every call logged in [from, to) that its file is missing (after a crash). Returns the lines written. */
   repairFiles(range: { from: string; to: string }): Promise<number>;
 }

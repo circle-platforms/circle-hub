@@ -7,7 +7,8 @@ import { canonicalBytes, sha256Hex, type CallLogInput, type Principal } from '..
 import { parsePackRef } from '../runs/api.ts';
 import type { ServerDeps } from './api.ts';
 import { authenticateAccessOnly, CONSOLE_SESSION_REFUSED } from './access-auth.ts';
-import { setCommonHeaders } from './http.ts';
+import { packTarGz } from './archive.ts';
+import { finishConditionalResponse, ifNoneMatchHit, wantsGzipBundle } from './http.ts';
 import { absentPackRefusal, unassignedPackRefusal, uninstalledPackRefusal, withdrawnPackRefusal } from './pack-words.ts';
 import { newTraceId } from './trace.ts';
 const PREFIX = '/local-tools/';
@@ -97,7 +98,7 @@ export async function handleLocalTools(request: IncomingMessage, response: Serve
   const started = performance.now(); const raw = rawPath(request.url ?? ''); const rest = raw.slice(PREFIX.length); const slash = rest.indexOf('/');
   const ref = slash < 0 ? rest : rest.slice(0, slash); const path = slash < 0 ? '' : rest.slice(slash + 1);
   let principal: Principal | null = null; let status = 500; let bytes: Buffer = Buffer.from('Hub 内部错误\n'); let note = '内部错误'; let digest: string | null = null;
-  const headers: Record<string, string> = {};
+  const headers: Record<string, string> = { 'content-type': 'text/plain; charset=utf-8' };
   request.resume();
   try {
     const access = await authenticateAccessOnly(deps.records.principals, typeof request.headers.authorization === 'string' ? request.headers.authorization : null);
@@ -121,22 +122,33 @@ export async function handleLocalTools(request: IncomingMessage, response: Serve
           const manifest = PackManifest.parse(loaded.manifest); const canonical = Buffer.from(canonicalBytes(manifest));
           if (sha256Hex(canonical) !== digest) throw new Error('integrity');
           const entry = path === '' ? null : manifest.files.find((file) => file.path === path);
-          if (path === '' || entry) {
+          if (path === '' && wantsGzipBundle(request.headers.accept)) {
+            const manifestBytes = await readPublishedFile(loaded.pack.directory, 'pack.json');
+            if (!manifestBytes.equals(canonical)) throw new Error('integrity');
+            const bundle = [{ path: 'pack.json', bytes: manifestBytes }];
+            for (const file of manifest.files) {
+              const original = await readPublishedFile(loaded.pack.directory, file.path);
+              if (original.length !== file.size || sha256Hex(original) !== file.sha256) throw new Error('integrity');
+              bundle.push({ path: file.path, bytes: original });
+            }
+            status = 200; bytes = packTarGz(bundle); note = '包打包原字节已核对';
+            headers['content-digest'] = digestHeader(bytes); headers.etag = `"${sha256Hex(bytes)}"`;
+            headers['content-type'] = 'application/gzip'; headers.vary = 'accept';
+          } else if (path === '' || entry) {
             const original = await readPublishedFile(loaded.pack.directory, path || 'pack.json');
             if (entry ? original.length !== entry.size || sha256Hex(original) !== entry.sha256 : !original.equals(canonical)) throw new Error('integrity');
             status = 200; bytes = original; note = '原字节已核对';
             headers['content-digest'] = digestHeader(bytes); headers.etag = `"${sha256Hex(bytes)}"`;
             headers['content-type'] = path === '' ? 'application/json' : 'application/octet-stream';
+            if (path === '') headers.vary = 'accept';
           } else note = '清单外路径';
         } else if (loaded) note = '这个版本没有本地工具';
         else ({ note, status, bytes } = await absence(deps, principal, ref));
       }
     }
   } catch { status = 500; bytes = Buffer.from('Hub 内部错误\n'); note = '存储被改动过或读取失败'; log('本地工具出口：存储被改动过或读取失败'); }
+  const notModified = status === 200 && headers.etag !== undefined && ifNoneMatchHit(request.headers['if-none-match'], headers.etag);
   const input: CallLogInput = { ...(deps.now ? { at: deps.now() } : {}), traceId: newTraceId(), userId: principal?.id ?? null, sessionId: null, tool: 'local-tools', runId: null, arguments: { pack: { digest, sha256: sha256Hex(ref), length: Buffer.byteLength(ref) }, path: { sha256: sha256Hex(path), length: Buffer.byteLength(path) } }, callResult: status === 200 ? 'ok' : 'error', acceptance: null, errorCode: null, durationMs: Math.max(0, performance.now() - started), adminNote: note };
   try { await deps.records.callLog.append(input); } catch { log('本地工具出口：调用日志写入失败'); }
-  setCommonHeaders(response); response.statusCode = status;
-  response.setHeader('cache-control', 'no-store'); response.setHeader('content-type', 'text/plain; charset=utf-8');
-  for (const [key, value] of Object.entries(headers)) response.setHeader(key, value);
-  response.setHeader('content-length', bytes.length); response.end(request.method === 'HEAD' ? undefined : bytes);
+  finishConditionalResponse(request, response, status, bytes, headers, notModified);
 }

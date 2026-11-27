@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { runRecord } from '../../contracts/src/fixtures.ts';
 import type { ServerDeps } from './api.ts';
 import { overviewPage } from './console/overview.ts';
+import { runsPage } from './console/runs-pages.ts';
 import type { PageContext } from './console/context.ts';
 
 const NOW = new Date('2026-11-04T08:00:00.000Z');
@@ -67,4 +68,40 @@ test('the attention list puts the task that waits for someone first and says wha
   assert.match(first, /1 条请求等待回应中/, 'the row says how many requests wait');
   assert.doesNotMatch(list.slice(list.indexOf(id(0))), /条请求等待回应中/, 'and only that row does');
   assert.match(body, /内容相同的归并后 1 类/, 'the figure says how many kinds the waiting requests are');
+});
+
+test('overview and runs pages use batch statistics, waiting-request batching, hasRoot, and latestAtByRun when provided', async () => {
+  const items = Array.from({ length: RECENT }, (_, n) => ({ ...runRecord, run: `run_${String(n).padStart(26, '0')}`, started_at: new Date(NOW.getTime() - n * 60_000).toISOString() }));
+  let batchStatsCalls = 0, batchWaitCalls = 0, latestCalls = 0, hasRootCalls = 0, buildCalls = 0, perRunCalls = 0;
+  const stats = items.map((_, i) => ({ result: i === 0 ? 'awaiting' as const : 'passed' as const, pending: i === 0 ? 1 : 0, checks: [], blockers: [] }));
+  const baseCtx = {
+    deps: {
+      now: () => NOW,
+      config: { dataDir: '/nonexistent/synthetic' },
+      products: { products: async () => [{ product: { id: 'p-1', title: '合成产品', names: ['p-1'] }, lines: [{ line: '1.0', build: 'b-1', root: 'r'.repeat(64) }] }], readableProducts: async () => new Set(['p-1']) },
+      knowledge: { hasRoot: async () => { hasRootCalls++; return true; }, builds: async () => { buildCalls++; return []; } },
+      packs: { list: async () => [] },
+      resources: { list: async () => [] },
+      records: { callLog: { query: async () => { perRunCalls++; return { items: [], next: null }; }, latestAtByRun: async () => { latestCalls++; return new Map([[items[0].run, NOW.toISOString()]]); } }, store: {} },
+      runs: {
+        listRuns: async () => ({ items, next: null }),
+        getRun: async () => { perRunCalls++; return null; },
+        getRunStatistics: async () => { perRunCalls++; return null; },
+        getRunStatisticsBatch: async (_by: unknown, runs: readonly string[]) => {
+          batchStatsCalls++;
+          return new Map(runs.map((id, i) => [id, stats[i]]));
+        },
+        listRequests: async () => { perRunCalls++; return []; },
+        listWaitingRequestsForRuns: async () => { batchWaitCalls++; return []; },
+      },
+    } as unknown as ServerDeps,
+    principal: { id: runRecord.runner, name: '合成用户', role: 'user' },
+    admin: false,
+    url: new URL('/console/overview', 'http://127.0.0.1'),
+    userName: async () => '合成用户',
+    chrome: (title: string) => ({ title, user: { name: '合成用户', role: '成员', admin: false }, csrf: null }),
+  } as PageContext;
+  assert.equal((await overviewPage(baseCtx)).status, 200);
+  assert.equal((await runsPage({ ...baseCtx, url: new URL('/console/runs', 'http://127.0.0.1') })).status, 200);
+  assert.deepEqual([batchStatsCalls, batchWaitCalls, latestCalls, hasRootCalls, buildCalls, perRunCalls], [2, 2, 1, 1, 0, 0]);
 });

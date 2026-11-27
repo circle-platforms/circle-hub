@@ -18,7 +18,7 @@ import type { Submission } from '../../../contracts/src/submission.ts';
 import type { RequirementResult, ValidationResult } from '../../../contracts/src/validation.ts';
 import type { LoadedWorkflow } from '../../ports.ts';
 import { publishCheckMarks } from '../packs/marks.ts';
-import type { Principal } from '../../records/api.ts';
+import { sha256Hex, type Principal } from '../../records/api.ts';
 import { MAX_REFERENCE_LENGTH, parseReference, resolveReference, type ResolveContext, type Unresolved } from '../../refs/api.ts';
 import { SandboxError, callPackFunction, callPackFunctionBatch, DEFAULT_LIMITS, runCheck, type CatalogView, type CheckOutcome, type SourceView, type FragmentReadFailure, type UnreadSource, type SandboxOptions, type SandboxBatchItem, type PackFunctionTarget } from '../../rules/api.ts';
 import { mapLimited, receivedDigest } from './util.ts';
@@ -138,6 +138,19 @@ export const MAX_OUTCOME_DATA_DEPTH = 32;
 
 /** A context digest the claims can be bound to (HandledItem.context; other spellings stay in the stored submission only). */
 const SHA256 = /^[0-9a-f]{64}$/;
+const GROUP_OBJECT_REF = /^[^@\s]+@([0-9a-f]{64})$/;
+const CHECK_ACTION_CACHE_MAX = 512;
+const checkActionCache = new Map<string, CheckOutcome[]>();
+export function clearCheckActionCache(): void { checkActionCache.clear(); }
+function rememberCheckOutcome(key: string, outcomes: CheckOutcome[]): void {
+  checkActionCache.delete(key);
+  checkActionCache.set(key, structuredClone(outcomes));
+  while (checkActionCache.size > CHECK_ACTION_CACHE_MAX) {
+    const oldest = checkActionCache.keys().next().value;
+    if (oldest === undefined) break;
+    checkActionCache.delete(oldest);
+  }
+}
 
 /** sandboxReason of hub/rules, for subject builders the engine calls itself. */
 function sandboxReason(error: SandboxError): Reason {
@@ -277,8 +290,11 @@ async function runChecks(ctx: EngineContext, input: EvaluationInput & {replayChe
     .filter(user => user.role === 'admin' && !user.disabled).sort((a, b) => a.id.localeCompare(b.id));
   const retryAttempts: Array<Record<string, unknown>> = [];
   let parentObservedSuccess=false;
+  let groupObjects: Record<string, unknown> | undefined;
+  let groupObjectsBytes = 0;
   const sandboxFor = (_operation: string, module?: string, item?: string, extra: Record<string, unknown> = {}): SandboxOptions => ({
     ...ctx.deps.sandbox,
+    ...(groupObjects !== undefined ? { objects: groupObjects } : {}),
     retryWallTimeout: true,
     onAttempt: attempt => {
       if(attempt.code===undefined)parentObservedSuccess=true;
@@ -457,6 +473,33 @@ async function runChecks(ctx: EngineContext, input: EvaluationInput & {replayChe
     }
     return pending;
   };
+
+  const sourceRefs = new Set((run.sources ?? []).map(s => s.reference));
+  const groupShas = new Set<string>();
+  const collectGroupRefs = (value: unknown): void => {
+    if (typeof value === 'string') {
+      const match = GROUP_OBJECT_REF.exec(value);
+      if (match && sourceRefs.has(`src:${match[1]}`)) groupShas.add(match[1]);
+    } else if (Array.isArray(value)) {
+      for (const entry of value) collectGroupRefs(entry);
+    } else if (isObject(value)) {
+      for (const entry of Object.values(value)) collectGroupRefs(entry);
+    }
+  };
+  collectGroupRefs(run.groups);
+  if (groupShas.size > 0) {
+    const resolvedObjects: Record<string, unknown> = {};
+    for (const sha of groupShas) {
+      const res = await resolveBoundSource(`src:${sha}`);
+      if (res.resolved && res.text !== null && sha256Hex(Buffer.from(res.text, 'utf8')) === sha) {
+        try { resolvedObjects[sha] = JSON.parse(res.text); } catch { /* Invalid JSON stays absent. */ }
+      }
+    }
+    if (Object.keys(resolvedObjects).length > 0) {
+      groupObjects = resolvedObjects;
+      groupObjectsBytes = Buffer.byteLength(JSON.stringify(resolvedObjects));
+    }
+  }
 
   const externalTypeOf = (external: string): string | null => {
     const match = /^([a-z][a-z0-9-]*:[a-z][a-z0-9_-]*):/.exec(external);
@@ -669,32 +712,60 @@ async function runChecks(ctx: EngineContext, input: EvaluationInput & {replayChe
     }
     await warmQuoted(runtimeChecks.has(check.id)?[subject,table]:subject, check.reads?.max_bytes ?? MAX_CHECK_READ_BYTES, texts);
     const record = { ...Object.fromEntries(texts), ...boundSources, ...Object.fromEntries(warmed) };
-    const outcomes = await runCheck(
-      {
-        id: check.id,
-        ...(check.interpreter !== undefined ? { interpreter: check.interpreter } : {}),
-        ...(check.function !== undefined ? { function: check.function } : {}),
-        ...(check.tier !== undefined ? { tier: check.tier } : {}),
-        ...(check.basis !== undefined ? { basis: check.basis } : {}),
-        catalogEntries: check.function !== undefined && check.catalog !== undefined,
-        ...(check.reads !== undefined ? { reads: check.reads } : {}),
-        limits: { ...CHECK_SANDBOX, ...ctx.deps.sandboxLimits },
-      },
-      {
-        table,
-        subject,
-        ...(view !== undefined ? { catalog: view } : {}),
-        context: { run: run.run, requirement: requirementsOf.get(check.id)?.[0]?.key, pack: workflow.pack.id, sets },
-        packDir: workflow.pack.directory,
-        sourceTexts: record,
-        sources: gradedSourceView(texts),
-        unreadSources,
-        sandbox: sandboxFor('check', check.function?.module, item),
-        ...(late !== undefined ? { lateBound: true } : {}),
-        ...(item !== undefined && check.function !== undefined ? { functionRunner: functionBatches.runner(check.id, item) } : {}),
-        onError,
-      },
-    );
+    const reqs = requirementsOf.get(check.id) ?? [];
+    const deterministicFact = check.reads?.narrow === undefined && !runtimeChecks.has(check.id) && check.id !== ADMISSION_CHECK
+      && reqs.length > 0 && reqs.every(t => t.accepted_producer === 'fact');
+    const actionKey = deterministicFact ? receivedDigest({
+      packDigest: workflow.pack.digest,
+      packDir: workflow.pack.directory,
+      sandboxIsolation: ctx.deps.sandbox?.requireOsIsolation ?? true,
+      sandboxLimits: ctx.deps.sandboxLimits ?? null,
+      check: { id: check.id, interpreter: check.interpreter ?? null, fn: check.function ?? null, table: check.table ?? null, tier: check.tier ?? null, basis: check.basis ?? null, catalogEntries: check.catalog !== undefined && check.function !== undefined, limits: check.limits ?? null },
+      tableDigest: table === undefined ? null : receivedDigest(table).digest,
+      subjectDigest: receivedDigest(subject).digest,
+      objectDigests: groupObjects === undefined ? [] : Object.keys(groupObjects).sort(),
+      context: { requirement: reqs[0]?.key ?? null, pack: workflow.pack.id, sets },
+      sources: Object.entries(record).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([k, v]) => [k, sha256Hex(Buffer.from(v, 'utf8'))]),
+      unreadSources,
+      catalogDigest: view ? receivedDigest({ complete: view.complete, entries: view.entries() }).digest : null,
+      lateBound: late !== undefined,
+    }).digest : null;
+    const cachedOutcomes = actionKey !== null ? checkActionCache.get(actionKey) : undefined;
+    let outcomes: CheckOutcome[];
+    if (cachedOutcomes !== undefined) {
+      checkActionCache.delete(actionKey!); checkActionCache.set(actionKey!, cachedOutcomes);
+      outcomes = structuredClone(cachedOutcomes);
+    } else {
+      outcomes = await runCheck(
+        {
+          id: check.id,
+          ...(check.interpreter !== undefined ? { interpreter: check.interpreter } : {}),
+          ...(check.function !== undefined ? { function: check.function } : {}),
+          ...(check.tier !== undefined ? { tier: check.tier } : {}),
+          ...(check.basis !== undefined ? { basis: check.basis } : {}),
+          catalogEntries: check.function !== undefined && check.catalog !== undefined,
+          ...(check.reads !== undefined ? { reads: check.reads } : {}),
+          limits: { ...CHECK_SANDBOX, ...ctx.deps.sandboxLimits },
+        },
+        {
+          table,
+          subject,
+          ...(view !== undefined ? { catalog: view } : {}),
+          context: { run: run.run, requirement: reqs[0]?.key, pack: workflow.pack.id, sets },
+          packDir: workflow.pack.directory,
+          sourceTexts: record,
+          sources: gradedSourceView(texts),
+          unreadSources,
+          sandbox: sandboxFor('check', check.function?.module, item),
+          ...(late !== undefined ? { lateBound: true } : {}),
+          ...(item !== undefined && check.function !== undefined ? { functionRunner: functionBatches.runner(check.id, item) } : {}),
+          onError,
+        },
+      );
+      if (actionKey !== null && outcomes.length > 0 && outcomes.every(o => (o.verdict === 'support' || o.verdict === 'refute') && !o.judgment_sources?.length)) {
+        rememberCheckOutcome(actionKey, outcomes);
+      }
+    }
     return outcomes.map((o) => {
       if(o.judgment_sources?.length){
         const declaration=item?entries.get(item)?.entry:undefined;
@@ -851,7 +922,7 @@ async function runChecks(ctx: EngineContext, input: EvaluationInput & {replayChe
   builderGroups: for (const group of builders.values()) {
     if (group.entries.size < 2) continue;
     const entries = [...group.entries];
-    const batches = [...splitInputBatches(entries, ctx.deps.sandboxLimits?.inputBytes ?? DEFAULT_LIMITS.inputBytes)];
+    const batches = [...splitInputBatches(entries, Math.max(1, (ctx.deps.sandboxLimits?.inputBytes ?? DEFAULT_LIMITS.inputBytes) - groupObjectsBytes))];
     while (batches.length) {
       const batch = batches.shift()!;
       try {

@@ -339,6 +339,17 @@ test('the statistics count the reads of the window by result, with the median an
   assert.equal(capped.reads, 2);
   await w.k.connectors.admin.trial(w.k.admin, plmInput(w));
   assert.deepEqual(await readStatistics(w.k.records.store, [plm.id, idle.id], new Date(busy.until)), [busy, quiet], 'trial actions never enter real-read statistics');
+
+  const extraIds = Array.from({ length: 12 }, (_, i) => `res_${String(i + 1).padStart(26, '0')}`);
+  const measureCalls = async (ids: string[]) => {
+    const store = w.k.records.store, origFind = store.find.bind(store), origBatch = store.findBatch!.bind(store);
+    let finds = 0, batches = 0;
+    store.find = async (...args) => { finds++; return origFind(...args); };
+    store.findBatch = async (...args) => { batches++; return origBatch(...args); };
+    try { await readStatistics(store, ids, w.k.clock.now()); return { finds, batches }; } finally { store.find = origFind; store.findBatch = origBatch; }
+  };
+  assert.deepEqual(await measureCalls([plm.id, idle.id]), { finds: 0, batches: 1 });
+  assert.deepEqual(await measureCalls([plm.id, idle.id, ...extraIds]), { finds: 0, batches: 1 });
 });
 
 test('verifySystemConnection verifies reachability, plaintext policy, multi-role probes and single-attempt login before saving', async (t) => {

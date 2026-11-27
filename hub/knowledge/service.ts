@@ -288,6 +288,7 @@ export function createKnowledge(options: KnowledgeOptions): Knowledge {
     /** The context this service was created with (the seedling production and tests of this package reach for it). */
     __context: context,
     feeding,
+    hasRoot: (product: string) => builds.hasRoot(product),
     async builds(product: string, filter: { line?: string; released?: boolean } = {}): Promise<KnownBuild[]> {
       return (await builds.known(product)).filter(
         (build) => (filter.line === undefined || build.line === filter.line) && (filter.released === undefined || (build.released_at !== null) === filter.released),

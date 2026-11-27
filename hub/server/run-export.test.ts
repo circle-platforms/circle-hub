@@ -193,3 +193,27 @@ test('a run that locked no root, or a Hub without the batch read, answers the kn
   const s = await serve(deps()); t.after(s.close);
   assert.equal((await fetch(`${s.origin}/run-export/${RUN}/knowledge`, { headers: { authorization: 'Bearer runner-token' } })).status, 404);
 });
+
+test('immutable Cache-Control and If-None-Match 304 apply to /sources/<sha> and /knowledge only after authz', async (t) => {
+  const ROOT = 'a'.repeat(64), bytes = Buffer.from('合成绑定原件'), digest = createHash('sha256').update(bytes).digest('hex');
+  const d = deps();
+  (d.runs as unknown as { exportRun: unknown }).exportRun = async (principal: { id: string }, run: string) => principal.id === 'u_runner' && run === RUN ? { run_reference: RUN_REFERENCE, accepted_result_reference: null, run: { run: RUN, root: ROOT, target_basis: [], sources: [{ reference: `src:${digest}` }] }, result: null, submission: null } : null;
+  (d.records.artifacts as unknown as { sourceForRun: unknown }).sourceForRun = async (_p: unknown, target: string) => target === digest ? { bytes } : null;
+  (d as unknown as { knowledge: unknown }).knowledge = { subtree: async () => [], treeReader: () => ({ hasRoot: async () => true }) };
+  const s = await serve(d); t.after(s.close);
+  const srcUrl = `${s.origin}/run-export/${RUN}/sources/${digest}`;
+  const srcRes = await fetch(srcUrl, { headers: { authorization: 'Bearer runner-token' } });
+  assert.equal(srcRes.status, 200);
+  assert.equal(srcRes.headers.get('cache-control'), 'private, max-age=31536000, immutable');
+  const src304 = await fetch(srcUrl, { headers: { authorization: 'Bearer runner-token', 'if-none-match': `"${digest}"` } });
+  assert.equal(src304.status, 304); assert.equal((await src304.arrayBuffer()).byteLength, 0);
+  assert.equal(src304.headers.get('cache-control'), 'private, max-age=31536000, immutable');
+  assert.equal(src304.headers.get('etag'), `"${digest}"`);
+  assert.equal((await fetch(srcUrl, { headers: { authorization: 'Bearer other-token', 'if-none-match': `"${digest}"` } })).status, 404);
+  const knowUrl = `${s.origin}/run-export/${RUN}/knowledge`;
+  const kRes = await fetch(knowUrl, { headers: { authorization: 'Bearer runner-token' } });
+  assert.equal(kRes.status, 200); assert.equal(kRes.headers.get('cache-control'), 'private, max-age=31536000, immutable');
+  const k304 = await fetch(knowUrl, { headers: { authorization: 'Bearer runner-token', 'if-none-match': kRes.headers.get('etag')! } });
+  assert.equal(k304.status, 304); assert.equal((await k304.arrayBuffer()).byteLength, 0);
+  assert.equal((await fetch(`${s.origin}/run-export/${RUN}/run`, { headers: { authorization: 'Bearer runner-token' } })).headers.get('cache-control'), 'no-store');
+});

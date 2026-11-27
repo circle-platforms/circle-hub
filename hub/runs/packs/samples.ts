@@ -5,6 +5,7 @@
 import { labelOf, type QualifierMark } from '../../../contracts/generated/vocabulary.ts';
 import { SAMPLE_SOURCES, type CheckEntry, type PackSample } from '../../../contracts/src/pack.ts';
 import type { CheckOutcome } from '../../../contracts/src/tables.ts';
+import { sha256Hex } from '../../records/api.ts';
 import { buildCatalog, runCheck, sourcesFrom, type CatalogSpec, type CatalogView, type CheckContext, type SandboxOptions } from '../../rules/api.ts';
 import { sampleMarks } from './marks.ts';
 import { problem, readJsonFile } from './problems.ts';
@@ -79,6 +80,12 @@ async function runSample(input: PublishCheckInput, check: CheckEntry, table: unk
     }
   }
   if (check.function !== undefined && input.packDir === null) return ['检查是包内函数，没有解包后的目录可以运行它'];
+  const objects: Record<string, unknown> = {};
+  for (const [ref, text] of Object.entries(sample.sources ?? {})) {
+    const match = /^src:([0-9a-f]{64})$/.exec(ref);
+    if (!match || sha256Hex(Buffer.from(text, 'utf8')) !== match[1]) continue;
+    try { objects[match[1]] = JSON.parse(text); } catch { }
+  }
   const outcomes = await runCheck(
     {
       id: check.id,
@@ -98,7 +105,7 @@ async function runSample(input: PublishCheckInput, check: CheckEntry, table: unk
       unreadSources: sample.unread_sources ?? [],
       context,
       packDir: input.packDir ?? undefined,
-      sandbox: input.sandbox,
+      sandbox: { ...input.sandbox, ...(Object.keys(objects).length ? { objects } : {}) },
       onError: input.onError,
     },
   );
