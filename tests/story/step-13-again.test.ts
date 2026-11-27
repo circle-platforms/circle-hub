@@ -6,17 +6,22 @@
 //   S13-5  that environment has changed (a device replaced, an address changed)
 //   S13-7  he wants to compile two mind maps at the same time
 //
-// S13-1 to S13-3 and S13-6 (the manual, the model, the knowledge) are not in this file. Effects that only the new automation
-// environment MCP component has (its interface is not fixed yet) are test.todo that says what they wait for.
+// S13-1 to S13-3 and S13-6 (the manual, the model, the knowledge) are not in this file. The tests of S13-5 go through the new
+// automation environment MCP component (support/platform-beds.ts is the one place that knows its tools) and open no database.
 //
 // Run: TZ=UTC node --test --test-concurrency=1 tests/story/step-13-again.test.ts
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import type { TestUser } from '../../hub/server/testing-real.ts';
 import { DAY, HOUR, MINUTE, lacking, namesOwnCompile, openLab, statesHoldingTime, type Booked, type Lab, type Scene } from './support/environments.ts';
+import { devicesNow, seenIn, withPlatform, type PlatformScene } from './support/platform-beds.ts';
 
 /** A hang is caught by the test's own timeout: every test here works against a Hub of its own database. */
 const SLOW = { timeout: 240_000 } as const;
+/** The tests of the automation environment component open no database: a hang is still caught by the test's own timeout. */
+const PLATFORM = { timeout: 60_000 } as const;
+/** A team of the component: the people who may use what its owner shares with the team. */
+const TEAM = 'synthetic-team-net';
 
 let lab: Lab;
 before(async () => {
@@ -124,12 +129,90 @@ test('S13-4 上次那套环境被同事占着：他不用等，可以先用另�
 // Today: before the device verification the Hub checks the version and the address of the devices and does not go to the device when they
 // do not match; it says only which item does not match, and the registration has to be corrected by the administrator.
 
-// Expected: the Hub compares the environment as registered with what the devices show now (the devices, their addresses) before
-// the compile starts, and says which device or address no longer matches what is registered.
-test.todo('S13-5 那套环境有变化（换了设备，改了地址）：开始前 Hub 重新核对，对不上就说明哪里变了（等自动化环境管理组件的设计定下来）');
-// Expected: what changed is written into the registration; the compile goes on against the updated registration and nobody has
-// to ask the administrator to correct it.
-test.todo('S13-5 那套环境有变化：Hub 同时更新登记，不用管理员去改（等自动化环境管理组件的设计定下来）');
+// The next tests go through the automation environment component (bed/recheck): before a compile starts, what the devices show now
+// is set against what was registered. The component is told what the devices show (its synthetic devices are in memory); it reads
+// no device itself.
+
+/** A built and registered "last" and shared it with the team; the member compiled on it before and is in that team. */
+async function lastBed(platform: PlatformScene) {
+  const a = platform.person('a', { teams: [TEAM] });
+  const m = platform.person('m', { teams: [TEAM] });
+  const inventory = await platform.provide(a, 'bed-last', {}, [{ team: TEAM }]);
+  return { a, m, bed: 'bed-last', inventory, desk: platform.desk(m) };
+}
+const NEW_ADDRESS = '192.0.2.200';
+
+test('S13-5 那套环境有变化（改了地址）：开始前重新核对，对不上就说明哪台设备的地址从什么变成了什么', PLATFORM, async () => {
+  await withPlatform(async (platform) => {
+    const w = await lastBed(platform);
+    const was = w.inventory.devices.find((device) => device.name === 'dut0')!.management_ip;
+    const told = await w.desk.recheck(w.bed, devicesNow(w.inventory, { dut0: { ip: NEW_ADDRESS } }));
+    assert.deepEqual(
+      lacking({
+        '写明是哪台设备（dut0）': told.said.includes('dut0'),
+        ['写明原来的地址 ' + was]: told.said.includes(was),
+        ['写明现在的地址 ' + NEW_ADDRESS]: told.said.includes(NEW_ADDRESS),
+      }),
+      [],
+      told.said,
+    );
+  });
+});
+
+test('S13-5 那套环境有变化（换了设备）：开始前重新核对，对不上就说明哪台设备换了，原来的型号和现在的型号各是什么', PLATFORM, async () => {
+  await withPlatform(async (platform) => {
+    const w = await lastBed(platform);
+    const told = await w.desk.recheck(w.bed, devicesNow(w.inventory, { dut1: { model: 'dut-model-2' } }));
+    assert.deepEqual(
+      lacking({
+        '写明是哪台设备（dut1）': told.said.includes('dut1'),
+        '写明原来的型号 dut-model-1': told.said.includes('dut-model-1'),
+        '写明现在的型号 dut-model-2': told.said.includes('dut-model-2'),
+      }),
+      [],
+      told.said,
+    );
+  });
+});
+
+test('S13-5 那套环境有变化：Hub 同时更新登记，不用管理员去改，核对以后登记里就是新的地址和型号', PLATFORM, async () => {
+  await withPlatform(async (platform) => {
+    const w = await lastBed(platform);
+    assert.equal(w.m.caller.is_admin, false, 'setup: 做核对的是普通成员，不是管理员');
+    const was = w.inventory.devices.find((device) => device.name === 'dut0')!.management_ip;
+    const told = await w.desk.recheck(w.bed, devicesNow(w.inventory, { dut0: { ip: NEW_ADDRESS }, dut1: { model: 'dut-model-2' } }));
+    assert.equal(told.isError, false, told.said);
+    const registered = seenIn(await w.desk.list(), w.bed);
+    assert.deepEqual(
+      lacking({
+        ['登记里是新的地址 ' + NEW_ADDRESS]: registered?.ips.includes(NEW_ADDRESS) === true,
+        ['登记里没有旧的地址 ' + was]: registered?.ips.includes(was) === false,
+        '登记里是新的型号 dut-model-2': registered?.said.includes('dut-model-2') === true,
+      }),
+      [],
+      '核对的回答：\n' + told.said + '\n核对以后的登记：\n' + registered?.said,
+    );
+  });
+});
+
+test('S13-5 开始前重新核对：不能用这套环境的人核对不了，回答里没有这套环境的设备', PLATFORM, async () => {
+  await withPlatform(async (platform) => {
+    const w = await lastBed(platform);
+    const x = platform.person('x');
+    const told = await platform.desk(x).recheck(w.bed, devicesNow(w.inventory, { dut0: { ip: NEW_ADDRESS } }));
+    assert.equal(told.isError, true, '没分享给他的环境，他核对不了：\n' + told.said);
+    assert.ok(!told.said.includes(NEW_ADDRESS), '回答里没有这套环境的设备：\n' + told.said);
+  });
+});
+
+test('S13-5 开始前重新核对：不能用这套环境的人，写上有权的人的名字也核对不了', PLATFORM, async () => {
+  await withPlatform(async (platform) => {
+    const w = await lastBed(platform);
+    const x = platform.person('x');
+    const told = await platform.desk(x, { claiming: w.m }).recheck(w.bed, devicesNow(w.inventory, { dut0: { ip: NEW_ADDRESS } }));
+    assert.equal(told.isError, true, '他没有被分享，写上成员 ' + w.m.name + ' 的名字就核对了这套环境：\n' + told.said);
+  });
+});
 
 // ---------------------------------------------------------------------------------------------------------------- S13-7
 // Target: he wants to compile two mind maps at the same time. One environment runs one compile at a time. No queue: the second
