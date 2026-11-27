@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,7 +9,7 @@ import { GetNodesOutput, ListTaskPacksOutput } from '../../../contracts/src/tool
 import { canonicalBytes, sha256Hex } from '../../../hub/records/api.ts';
 import { readPackDirectory, validatePack } from '../../../hub/runs/api.ts';
 import { createTestServer, type TestServer } from '../../../hub/server/testing.ts';
-import { manifestProblems, stagePack } from '../../workflow/case-review/packaging.ts';
+import { manifestProblems, signManifest, stagePack } from '../../workflow/case-review/packaging.ts';
 
 const HERE = fileURLToPath(new URL('./', import.meta.url));
 let server: TestServer;
@@ -42,6 +42,8 @@ test('hub-doc manifest, staged directory structure, and packaging pass pack vali
   assert.match(skillMd, /references\/setup-members-and-platforms\.md/);
   assert.match(skillMd, /references\/automation-platform-guide\.md/);
   assert.match(skillMd, /references\/env-build-guide\.md/);
+  assert.match(skillMd, /references\/authoring-packs\.md/);
+  assert.match(skillMd, /references\/authoring-system-adapters\.md/);
 });
 
 test('every authenticated caller discovers hub-doc and reads references via get_nodes', async () => {
@@ -70,6 +72,8 @@ test('every authenticated caller discovers hub-doc and reads references via get_
     'references/setup-members-and-platforms.md',
     'references/automation-platform-guide.md',
     'references/env-build-guide.md',
+    'references/authoring-packs.md',
+    'references/authoring-system-adapters.md',
   ]) {
     const read = await memberClient.call('get_nodes', { pack: 'hub-doc', file: relative });
     assert.equal(read.isError, false, `${relative}: ${JSON.stringify(read.content)}`);
@@ -140,6 +144,47 @@ test('every authenticated caller discovers hub-doc and reads references via get_
   assert.match(envBuildText, /无法编译（缺设备）/);
   assert.match(envBuildText, /无法编译（缺许可）/);
 
+  const authoringPacksText = GetNodesOutput.parse(
+    (await memberClient.call('get_nodes', { pack: 'hub-doc', file: 'references/authoring-packs.md' })).structuredContent,
+  ).skill_file?.text ?? '';
+  assert.match(authoringPacksText, /SKILL\.md.*500/);
+  assert.match(authoringPacksText, /workflow@1/);
+  assert.match(authoringPacksText, /requirements@1/);
+  assert.match(authoringPacksText, /checks@1/);
+  assert.match(authoringPacksText, /slots@1/);
+  assert.match(authoringPacksText, /参数无效/);
+  assert.match(authoringPacksText, /无权限/);
+  assert.match(authoringPacksText, /不存在/);
+  assert.match(authoringPacksText, /已被占用/);
+  assert.match(authoringPacksText, /暂时不可用/);
+  assert.match(authoringPacksText, /SANDBOX_IMPORT_POLICY/);
+  assert.match(authoringPacksText, /fflate/);
+  assert.match(authoringPacksText, /publish\.version_reused/);
+  assert.match(authoringPacksText, /publish\.version_withdrawn/);
+  assert.match(authoringPacksText, /circle-hub pack retire/);
+  assert.match(authoringPacksText, /circle-hub pack publish .*--dry-run/);
+
+  const authoringAdaptersText = GetNodesOutput.parse(
+    (await memberClient.call('get_nodes', { pack: 'hub-doc', file: 'references/authoring-system-adapters.md' })).structuredContent,
+  ).skill_file?.text ?? '';
+  assert.match(authoringAdaptersText, /system@1/);
+  assert.match(authoringAdaptersText, /resources\/list/);
+  assert.match(authoringAdaptersText, /resources\/templates\/list/);
+  assert.match(authoringAdaptersText, /resources\/read/);
+  assert.match(authoringAdaptersText, /resources\/subscribe/);
+  assert.match(authoringAdaptersText, /notifications\/resources\/updated/);
+  assert.match(authoringAdaptersText, /ETag/);
+  assert.match(authoringAdaptersText, /If-None-Match/);
+  assert.match(authoringAdaptersText, /If-Modified-Since/);
+  assert.match(authoringAdaptersText, /304 Not Modified/);
+  assert.match(authoringAdaptersText, /LOGIN_FAILED/);
+  assert.match(authoringAdaptersText, /D01 R\[9\]/);
+  assert.match(authoringAdaptersText, /circle-hub resource reset-login/);
+  assert.match(authoringAdaptersText, /SOURCE_NOT_PERMITTED/);
+  assert.match(authoringAdaptersText, /SOURCE_UNAVAILABLE/);
+  assert.match(authoringAdaptersText, /SOURCE_ABSENT/);
+  assert.match(authoringAdaptersText, /尝试连接/);
+
   assert.equal((await memberClient.call('get_nodes', { pack: 'hub-doc', file: '../SKILL.md' })).isError, true);
   assert.equal((await memberClient.call('get_nodes', { pack: 'hub-doc', file: 'SKILL.md', cursor: '0' })).isError, true);
   assert.equal((await memberClient.call('get_nodes', { pack: 'hub-doc', file: 'references/missing.md' })).isError, true);
@@ -147,4 +192,34 @@ test('every authenticated caller discovers hub-doc and reads references via get_
 
   await memberClient.close();
   await adminClient.close();
+});
+
+test('documented system@1 adapter contract example passes signManifest and validatePack', async () => {
+  const adapterGuide = readFileSync(new URL('references/authoring-system-adapters.md', import.meta.url), 'utf8');
+  const packMatch = /\*\*`pack\.json`\*\*[\s\S]*?```json\n([\s\S]*?)\n```/.exec(adapterGuide);
+  const systemMatch = /\*\*`system\.json`\*\*：\n\n```json\n([\s\S]*?)\n```/.exec(adapterGuide);
+  assert.ok(packMatch?.[1], 'authoring-system-adapters.md includes pack.json example');
+  assert.ok(systemMatch?.[1], 'authoring-system-adapters.md includes system.json example');
+
+  const tempRoot = await mkdtemp(join(tmpdir(), 'hub-doc-system-example-'));
+  try {
+    const packDir = join(tempRoot, 'custom-kb');
+    mkdirSync(packDir, { recursive: true });
+    writeFileSync(join(packDir, 'pack.json'), `${packMatch[1].trim()}\n`, 'utf8');
+    writeFileSync(join(packDir, 'system.json'), `${systemMatch[1].trim()}\n`, 'utf8');
+
+    const signed = await signManifest(packDir);
+    assert.equal(signed.kind, 'system');
+    assert.deepEqual(signed.files.map((entry) => entry.path), ['system.json']);
+    assert.deepEqual(await manifestProblems(packDir), []);
+
+    const read = await readPackDirectory(packDir);
+    assert.equal(read.ok, true, read.ok ? '' : JSON.stringify(read.problems));
+    if (!read.ok) return;
+    const validated = await validatePack(read.pack);
+    assert.equal(validated.ok, true, validated.ok ? '' : JSON.stringify(validated.problems));
+    if (validated.ok) assert.equal(validated.pack.declarations.kind, 'system');
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true });
+  }
 });
