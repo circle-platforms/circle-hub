@@ -8,7 +8,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprot
 import { z } from 'zod';
 import type { UpgradeExecutorHooks, VersionServerClient } from '../version-server/api.ts';
 import { AutomationPlatformStore, type PlatformToolResult, type PrecheckProbeInput, type RecheckProbeSnapshot } from './store.ts';
-import { AutomationBedInventorySchema, CallerIdentitySchema, MatchNeedInputSchema, type CallerIdentity } from './types.ts';
+import { AutomationBedInventorySchema, CallerIdentitySchema, CaseRequirementSpecSchema, MatchNeedInputSchema, type CallerIdentity } from './types.ts';
 
 const READ_ANNOTATIONS = {
   readOnlyHint: true,
@@ -51,6 +51,7 @@ export const AUTOMATION_PLATFORM_TOOL_DEFINITIONS = [
       properties: {
         caller: { type: 'object' },
         need: { type: 'object' },
+        case_requirements: { type: 'array', items: { type: 'object' } },
       },
     },
     annotations: { ...READ_ANNOTATIONS },
@@ -93,7 +94,7 @@ export const AUTOMATION_PLATFORM_TOOL_DEFINITIONS = [
   },
   {
     name: 'bed/acquire',
-    description: 'Acquire an idle authorized automation bed without timeout or queueing (09-2).',
+    description: 'Acquire an idle authorized automation bed without timeout or queueing, blocking on capacity gaps unless partial compile confirmed (09-2/09-4).',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -102,6 +103,9 @@ export const AUTOMATION_PLATFORM_TOOL_DEFINITIONS = [
         caller: { type: 'object' },
         bed_id: { type: 'string' },
         booking_id: { type: 'string' },
+        need: { type: 'object' },
+        case_requirements: { type: 'array', items: { type: 'object' } },
+        allow_partial_cases: { type: 'boolean' },
       },
     },
     annotations: { ...MUTATE_ANNOTATIONS },
@@ -242,9 +246,19 @@ export function createAutomationPlatformMcpServer(deps: AutomationServerDeps, in
     }
 
     if (name === 'bed/match') {
-      const needParsed = args.need === undefined ? { success: true as const, data: {} } : MatchNeedInputSchema.safeParse(args.need);
+      const rawNeed =
+        args.need !== undefined
+          ? args.need
+          : args.case_requirements !== undefined
+            ? { case_requirements: args.case_requirements }
+            : undefined;
+      const needParsed = rawNeed === undefined ? { success: true as const, data: {} } : MatchNeedInputSchema.safeParse(rawNeed);
       if (!needParsed.success) return mcpReply({ ok: false, code: 'invalid_parameters', text: '参数无效：bed/match 的 need 形状不合要求。请核对设备、许可或用例条件后重试。' });
-      return mcpReply(deps.store.match(caller, needParsed.data));
+      const combined = args.need !== undefined && args.case_requirements !== undefined
+        ? MatchNeedInputSchema.safeParse({ ...(needParsed.data), case_requirements: args.case_requirements })
+        : needParsed;
+      if (!combined.success) return mcpReply({ ok: false, code: 'invalid_parameters', text: '参数无效：case_requirements 形状不合要求。请核对用例能力列表后重试。' });
+      return mcpReply(deps.store.match(caller, combined.data));
     }
 
     if (name === 'bed/register') {
@@ -275,7 +289,19 @@ export function createAutomationPlatformMcpServer(deps: AutomationServerDeps, in
 
     if (name === 'bed/acquire') {
       if (typeof args.bed_id !== 'string' || args.bed_id === '') return mcpReply({ ok: false, code: 'invalid_parameters', text: '参数无效：bed/acquire 需要指定 bed_id。请选择要预订的环境后重试。' });
-      return mcpReply(deps.store.acquire(caller, { bed_id: args.bed_id, ...(typeof args.booking_id === 'string' ? { booking_id: args.booking_id } : {}) }));
+      const needParsed = args.need === undefined ? undefined : MatchNeedInputSchema.safeParse(args.need);
+      if (needParsed && !needParsed.success) return mcpReply({ ok: false, code: 'invalid_parameters', text: '参数无效：bed/acquire 的 need 形状不合要求。' });
+      const reqsParsed = args.case_requirements === undefined ? undefined : z.array(CaseRequirementSpecSchema).safeParse(args.case_requirements);
+      if (reqsParsed && !reqsParsed.success) return mcpReply({ ok: false, code: 'invalid_parameters', text: '参数无效：bed/acquire 的 case_requirements 形状不合要求。' });
+      return mcpReply(
+        deps.store.acquire(caller, {
+          bed_id: args.bed_id,
+          ...(typeof args.booking_id === 'string' ? { booking_id: args.booking_id } : {}),
+          ...(needParsed?.success ? { need: needParsed.data } : {}),
+          ...(reqsParsed?.success ? { case_requirements: reqsParsed.data } : {}),
+          ...(typeof args.allow_partial_cases === 'boolean' ? { allow_partial_cases: args.allow_partial_cases } : {}),
+        }),
+      );
     }
 
     if (name === 'bed/release') {
@@ -304,7 +330,7 @@ export function createAutomationPlatformMcpServer(deps: AutomationServerDeps, in
 
     if (name === 'bed/precheck') {
       if (typeof args.bed_id !== 'string' || args.bed_id === '') return mcpReply({ ok: false, code: 'invalid_parameters', text: '参数无效：bed/precheck 需要指定 bed_id。请填写环境编号后重试。' });
-      return mcpReply(deps.store.precheck(caller, { bed_id: args.bed_id, ...(args.probe !== null && typeof args.probe === 'object' ? { probe: args.probe as PrecheckProbeInput } : {}) }));
+      return mcpReply(await deps.store.precheck(caller, { bed_id: args.bed_id, ...(args.probe !== null && typeof args.probe === 'object' ? { probe: args.probe as PrecheckProbeInput } : {}) }));
     }
 
     if (name === 'bed/upgrade') {

@@ -424,3 +424,97 @@ test('--booking-acquired takes only yes; any other value is said in one line and
   const twice = await run(argv(join(dir, 'twice.json'), ['--booking-acquired', 'yes', '--booking-acquired', 'yes']), hub({}).connect, root);
   assert.match(twice.out, /^无法编译：开运行工具的参数不对（选项 --booking-acquired 必须只写一次且紧跟一个值）；写法：open-compile\.ts .* --booking <test-bed 预订号> \[--booking-acquired yes\] --out <新文件>/);
 });
+
+test('preflightAutomationEnvironment: enforces 09-1 guidance, 09-2 auto-selection & non-queued occupancy, 09-4 capability gaps, 11-3 precheck & T13 rules_identity', async () => {
+  const { preflightAutomationEnvironment } = await import('./open-compile.ts');
+
+  // 09-1: empty / unauthorized beds -> 3-choice guidance
+  const none = await preflightAutomationEnvironment({
+    match: async () => ({ schema: 'automation-bed-match-output@1', available_count: 0, beds: [], capability_gaps: [] }),
+  });
+  assert.equal(none.ready, false);
+  assert.equal(none.reason, 'no_authorized_environments');
+  assert.match(none.message, /env-build-guide\.md/);
+
+  // 09-4: capability gap reported before acquire
+  const gap = await preflightAutomationEnvironment({
+    match: async () => ({
+      schema: 'automation-bed-match-output@1',
+      available_count: 0,
+      beds: [{ bed_id: 'bed-1', ips: ['192.0.2.20'], installed_builds: ['b1'], licenses: [], eligible: false, occupancy: null }],
+      capability_gaps: [{ bed_id: 'bed-1', missing_devices: ['load-balancer（需要 2 台，现有 1 台）'], missing_licenses: ['LIC_WAF'], blocked_autoids: ['TC-2'] }],
+    }),
+  });
+  assert.equal(gap.ready, false);
+  assert.equal(gap.reason, 'capability_gap');
+  assert.match(gap.message, /LIC_WAF.*TC-2/);
+
+  // 09-2: all occupied -> holder/since/duration & no queueing
+  const occupied = await preflightAutomationEnvironment({
+    match: async () => ({
+      schema: 'automation-bed-match-output@1',
+      available_count: 0,
+      beds: [{ bed_id: 'bed-1', ips: ['192.0.2.20'], installed_builds: ['b1'], licenses: ['LIC_HTTP2'], eligible: true, occupancy: { holder: '成员甲', since: '2026-11-27T08:00:00Z', duration_seconds: 120 } }],
+      capability_gaps: [],
+    }),
+  });
+  assert.equal(occupied.ready, false);
+  assert.equal(occupied.reason, 'all_occupied');
+  assert.match(occupied.message, /成员甲.*120 秒/);
+
+  // T13 rules_identity mismatch stops before precheck/compile
+  const idMismatch = await preflightAutomationEnvironment(
+    {
+      match: async () => ({
+        schema: 'automation-bed-match-output@1',
+        available_count: 1,
+        beds: [{ bed_id: 'bed-free', ips: ['192.0.2.20'], installed_builds: ['b1'], licenses: ['LIC_HTTP2'], eligible: true, occupancy: null }],
+        capability_gaps: [],
+      }),
+      recheck: async (bedId) => ({ bed_id: bedId, rules_changed: false, rules_identity_sha256: 'b'.repeat(64), diffs: [] }),
+    },
+    { expectedRulesIdentitySha256: 'a'.repeat(64) },
+  );
+  assert.equal(idMismatch.ready, false);
+  assert.equal(idMismatch.reason, 'rules_identity_mismatch');
+
+  // 11-3 precheck failure reports Chinese title without leaking raw internal key
+  const precheckFail = await preflightAutomationEnvironment({
+    match: async () => ({
+      schema: 'automation-bed-match-output@1',
+      available_count: 1,
+      beds: [{ bed_id: 'bed-free', ips: ['192.0.2.20'], installed_builds: ['b1'], licenses: ['LIC_HTTP2'], eligible: true, occupancy: null }],
+      capability_gaps: [],
+    }),
+    recheck: async (bedId) => ({ bed_id: bedId, rules_changed: false, rules_identity_sha256: 'a'.repeat(64), diffs: [] }),
+    precheck: async (bedId, layer) => ({
+      schema: 'env-precheck-contract@1',
+      bed_id: bedId,
+      layer,
+      ready: false,
+      findings: [{ key: 'result_channel', title_zh: '上机结果回读通道', severity: '严重问题', evidence: '双通道不可达', next_action: '恢复通道后重试' }],
+    }),
+  });
+  assert.equal(precheckFail.ready, false);
+  assert.equal(precheckFail.reason, 'precheck_failed');
+  assert.match(precheckFail.message, /上机结果回读通道/);
+  assert.equal(precheckFail.message.includes('result_channel'), false);
+
+  // Ready: 09-2 model_auto_select + 13-2/T13 + 11-3 all green
+  const ready = await preflightAutomationEnvironment(
+    {
+      match: async () => ({
+        schema: 'automation-bed-match-output@1',
+        available_count: 1,
+        beds: [{ bed_id: 'bed-free', ips: ['192.0.2.20'], installed_builds: ['b1'], licenses: ['LIC_HTTP2'], eligible: true, occupancy: null }],
+        capability_gaps: [],
+      }),
+      recheck: async (bedId) => ({ bed_id: bedId, rules_changed: false, rules_identity_sha256: 'a'.repeat(64), diffs: [] }),
+      precheck: async (bedId, layer) => ({ schema: 'env-precheck-contract@1', bed_id: bedId, layer, ready: true, findings: [] }),
+    },
+    { expectedRulesIdentitySha256: 'a'.repeat(64) },
+  );
+  assert.equal(ready.ready, true);
+  assert.equal(ready.selected_bed_id, 'bed-free');
+  assert.equal(ready.selection_mode, 'model_auto_select');
+});

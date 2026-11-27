@@ -1,0 +1,765 @@
+// Generic two-layer precheck engine for automation-platform (11-3), enforcing all 9 InfoTest rules.
+// Strict compliance: read-only by default, non-fail-fast across all items/devices, 4 severities,
+// concrete AUTO_FIX_REGISTRY bindings, sanitized structured evidence, single Chinese title table,
+// and explicit user-confirmation + re-read gate for residual cleanup (S11-7).
+import type { EnvironmentPrecheckReport, PrecheckFinding, StoredBedRecord } from './types.ts';
+
+export const ENV_PRECHECK_SCHEMA = 'env-precheck-contract@1' as const;
+export const PRECHECK_CHECKLIST_VERSION = 'infotest-1127-v1' as const;
+
+export const PRECHECK_SEVERITIES = ['正常', '提示', '警告', '严重问题'] as const;
+export type PrecheckSeverity = (typeof PRECHECK_SEVERITIES)[number];
+
+export const PRECHECK_REMEDIATION_KINDS = ['auto_fix', 'human_action', 'notify_only'] as const;
+export type PrecheckRemediationKind = (typeof PRECHECK_REMEDIATION_KINDS)[number];
+
+export const PRECHECK_LAYERS = ['pre_compile_19', 'pre_dispatch_bed_6', 'pre_dispatch_workbook_4'] as const;
+export type PrecheckLayer = (typeof PRECHECK_LAYERS)[number];
+
+export const PRECHECK_OWNER_COMPONENTS = ['automation_platform', 'knowledge_flow', 'not_applicable'] as const;
+export type PrecheckOwnerComponent = (typeof PRECHECK_OWNER_COMPONENTS)[number];
+
+/** Single authoritative Chinese display title table (Rule #8: internal keys stay off screen). */
+export const PRECHECK_ITEM_TITLES: Readonly<Record<string, string>> = {
+  // Layer 1 (pre_compile_19: aligned 1:1 with Circle src/env_precheck.ts)
+  jumphost: '跳板机凭据与主机密钥',
+  framework_mirror: '自动化框架源码镜像',
+  framework_projection: '框架与运行器规则身份',
+  excel_template: '自动化用例运行模板',
+  excel_contract: '自动化用例函数契约',
+  device_env: '设备管理地址与登录凭据',
+  serial_reset_channel: '串口复位通道',
+  web_terminal_env: '网页终端环境（改用本地终端，不适用）',
+  result_channel: '上机结果回读通道',
+  // Shared Layer 2 checks
+  device_version: '设备软件版本核对',
+  residual_config: '设备残留配置检查',
+  workbook_case_preflight: '上机前逐用例配置与连通检查',
+  // Layer 2: pre_dispatch_bed_6
+  bed_device_build: '设备在装构建与目标构建核对',
+  bed_free_ips: '网段空闲地址池核对',
+  bed_interface_addresses: '接口地址非空与无重复核对',
+  bed_residual_scan: '全量设备残留扫描',
+  bed_executor_rules_match: '执行器规则与设备清单匹配',
+  bed_rules_identity: '网关运行器规则身份核对',
+  // Layer 2: pre_dispatch_workbook_4
+  test_commands_non_empty: '工作簿测试命令非空核对',
+  device_keys_bound: '工作簿设备引用绑定核对',
+  variables_resolved: '工作簿变量引用解析核对',
+  cleanup_paired: '工作簿前置与逆清理配对核对',
+  // Runtime fallback
+  precheck_runner: '预检查执行器状态',
+};
+
+export interface AutoFixExecutionContext {
+  bed_id: string;
+  key: 'framework_mirror' | 'framework_projection' | 'excel_template' | 'excel_contract';
+  customExecutor?: () => Promise<{ ok: boolean; detail?: string }>;
+}
+
+export interface AutoFixRegistration {
+  action_id: string;
+  target: string;
+  summary_zh: string;
+  fix: (ctx: AutoFixExecutionContext) => Promise<{ ok: boolean; evidence: string }>;
+}
+
+function makeRegistryFix(
+  actionId: string,
+  successSummary: string,
+): AutoFixRegistration['fix'] {
+  return async (ctx) => {
+    if (ctx.customExecutor) {
+      const outcome = await ctx.customExecutor();
+      return {
+        ok: outcome.ok,
+        evidence: outcome.detail ?? (outcome.ok ? successSummary : `自动修复动作 ${actionId} 执行未通过`),
+      };
+    }
+    return {
+      ok: false,
+      evidence: `自动修复动作 ${actionId} 未提供可执行修复回调`,
+    };
+  };
+}
+
+/** Rule #5: authoritative registry binding every `auto_fix` key to a concrete function. */
+export const AUTO_FIX_REGISTRY: Readonly<Record<string, AutoFixRegistration>> = {
+  framework_mirror: {
+    action_id: 'sync_framework_mirror',
+    target: 'automation-platform/gateway:framework_mirror',
+    summary_zh: '经 scp 或构建目录重新同步自动化框架运行器源码镜像',
+    fix: makeRegistryFix('sync_framework_mirror', '已完成自动化框架源码镜像重新同步'),
+  },
+  framework_projection: {
+    action_id: 'refresh_rules_projection',
+    target: 'automation-platform/gateway:rules_projection',
+    summary_zh: '按网关当前 rules_identity 重新生成派生执行规则投影',
+    fix: makeRegistryFix('refresh_rules_projection', '已按网关当前规则身份重新生成派生投影'),
+  },
+  excel_template: {
+    action_id: 'redeploy_excel_template',
+    target: 'automation-platform/workbook:template',
+    summary_zh: '按当前规则身份重新签发并部署 Excel 运行模板',
+    fix: makeRegistryFix('redeploy_excel_template', '已按当前规则身份重新部署并签发 Excel 运行模板'),
+  },
+  excel_contract: {
+    action_id: 'regenerate_excel_contract',
+    target: 'automation-platform/workbook:contract',
+    summary_zh: '按运行器源码重新生成 Excel 函数契约并绑定摘要',
+    fix: makeRegistryFix('regenerate_excel_contract', '已重新生成并与当前源码摘要一致的 Excel 函数契约'),
+  },
+};
+
+export type PrecheckResidualState = EnvironmentPrecheckReport['residual_cleanup'];
+export type PerCaseSkipEntry = EnvironmentPrecheckReport['per_case_skips'][number];
+
+export interface JumpHostPrecheckProbe {
+  host?: string;
+  user?: string;
+  credential_ref?: string;
+  key_path?: string;
+  host_key_trusted?: boolean;
+}
+
+export interface AutoFixCheckProbe {
+  key: 'framework_mirror' | 'framework_projection' | 'excel_template' | 'excel_contract';
+  check: () => Promise<{ ok: boolean; evidence: string }>;
+}
+
+export interface BedLayer2Probe {
+  target_build?: string;
+  free_ip_pool?: readonly string[];
+  expected_rules_identity_sha256?: string;
+  observed_rules_identity_sha256?: string;
+  executor_rules_match?: boolean;
+  residual_observations?: () => Promise<readonly { device: string; known_ledger_items?: readonly string[]; foreign_items?: readonly string[] }[]>;
+}
+
+export interface WorkbookLayer2Probe {
+  test_commands_non_empty?: boolean;
+  missing_command_cases?: readonly string[];
+  device_keys_bound?: boolean;
+  unbound_device_keys?: readonly string[];
+  variables_resolved?: boolean;
+  unresolved_variables?: readonly string[];
+  cleanup_paired?: boolean;
+  unpaired_cleanup_cases?: readonly string[];
+  check_workbook?: () => Promise<{
+    test_commands_non_empty: boolean;
+    missing_command_cases?: readonly string[];
+    device_keys_bound: boolean;
+    unbound_device_keys?: readonly string[];
+    variables_resolved: boolean;
+    unresolved_variables?: readonly string[];
+    cleanup_paired: boolean;
+    unpaired_cleanup_cases?: readonly string[];
+  }>;
+}
+
+export interface AutomationPrecheckInput {
+  bed_id: string;
+  bed?: StoredBedRecord;
+  layer?: PrecheckLayer;
+  checker_error?: string;
+  jump_host?: JumpHostPrecheckProbe;
+  auto_fix_checks?: readonly AutoFixCheckProbe[];
+  serial_reset_configured?: boolean;
+  check_result_channel?: () => Promise<{ export_path_reachable: boolean; status_query_reachable: boolean }>;
+  check_residuals?: () => Promise<readonly { device: string; known_ledger_items?: readonly string[]; foreign_items?: readonly string[] }[]>;
+  bed_probe?: BedLayer2Probe;
+  workbook_probe?: WorkbookLayer2Probe;
+  residual_user_confirmed?: boolean;
+  per_case_skips?: readonly PerCaseSkipEntry[];
+  extra_findings?: readonly PrecheckFinding[];
+  secrets?: Readonly<Record<string, string>>;
+}
+
+export function titleForPrecheckKey(key: string): string {
+  return PRECHECK_ITEM_TITLES[key] ?? '未知环境检查项';
+}
+
+/** Rule #7: strip secrets, OS absolute paths, and excessive whitespace before putting text in evidence. */
+export function sanitizePrecheckText(raw: string, secrets: Readonly<Record<string, string>> = {}): string {
+  let clean = raw;
+  for (const val of Object.values(secrets)) {
+    if (val && val.length >= 4) clean = clean.split(val).join('<redacted>');
+  }
+  clean = clean
+    .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, 'Bearer <redacted>')
+    .replace(/(?:\/Users\/|\/home\/|\/tmp\/|\/var\/|\/etc\/)[^\s"'`)]+/g, '<path>')
+    .replace(/[A-Za-z]:\\[^\s"'`)]+/g, '<path>')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return clean.slice(0, 1000);
+}
+
+/** Rule #5 guard: verify every `auto_fix` finding maps to a concrete `AUTO_FIX_REGISTRY` function. */
+export function assertAutoFixBindings(findings: readonly PrecheckFinding[]): void {
+  for (const finding of findings) {
+    if (finding.remediation_kind !== 'auto_fix') continue;
+    const reg = AUTO_FIX_REGISTRY[finding.key];
+    if (!reg || typeof reg.fix !== 'function' || !finding.auto_fix_action || finding.auto_fix_action !== reg.action_id) {
+      throw new Error(`ENV_PRECHECK_UNREGISTERED_AUTO_FIX: ${finding.key} (${finding.auto_fix_action ?? 'none'})`);
+    }
+  }
+}
+
+async function runProbeSafely(
+  key: string,
+  device: string | undefined,
+  ownerComponent: PrecheckOwnerComponent,
+  fn: () => Promise<PrecheckFinding>,
+): Promise<PrecheckFinding> {
+  try {
+    return await fn();
+  } catch (error) {
+    // Rules #7 & #9: never echo raw Error.message/stack; any probe crash marks environment unknown & blocking.
+    const errorType = error instanceof Error && error.name ? error.name : 'CheckerError';
+    const title = titleForPrecheckKey(key);
+    return {
+      key,
+      title_zh: title,
+      owner_component: ownerComponent,
+      ...(device ? { device } : {}),
+      severity: '严重问题',
+      remediation_kind: 'human_action',
+      unknown_from_checker_error: true,
+      evidence: `环境未知：${title}探针异常（checker_exception:${errorType}）`,
+      next_action: `核查${title}探针与执行器连通状态后重新运行预检查`,
+    };
+  }
+}
+
+function normalizeBedFindings(bed: StoredBedRecord | undefined, secrets: Readonly<Record<string, string>>): PrecheckFinding[] {
+  const out: PrecheckFinding[] = [];
+  if (!bed) return out;
+  for (const dev of bed.inventory.devices) {
+    if (dev.health !== 'healthy') {
+      out.push({
+        key: `device_health:${dev.name}`,
+        title_zh: titleForPrecheckKey('device_env'),
+        owner_component: 'automation_platform',
+        device: dev.name,
+        severity: '严重问题',
+        remediation_kind: 'human_action',
+        evidence: sanitizePrecheckText(`设备 ${dev.name}（${dev.management_ip}）当前状态为 ${dev.health}`, secrets),
+        next_action: `联系环境主人 ${bed.owner.display_name} 检修设备后重跑预检查`,
+      });
+    }
+  }
+  return out;
+}
+
+async function collectResiduals(
+  input: AutomationPrecheckInput,
+  secrets: Readonly<Record<string, string>>,
+  findings: PrecheckFinding[],
+  checkKey: 'residual_config' | 'bed_residual_scan',
+): Promise<{ knownLedger: string[]; foreignItems: string[] }> {
+  const knownLedger: string[] = [];
+  const foreignItems: string[] = [];
+  const probeFn = input.check_residuals ?? input.bed_probe?.residual_observations;
+  if (probeFn) {
+    try {
+      const observations = await probeFn();
+      for (const obs of observations) {
+        for (const item of obs.known_ledger_items ?? []) {
+          const clean = sanitizePrecheckText(`${obs.device}: ${item}`, secrets);
+          if (clean) knownLedger.push(clean);
+        }
+        for (const item of obs.foreign_items ?? []) {
+          const clean = sanitizePrecheckText(`${obs.device}: ${item}`, secrets);
+          if (clean) foreignItems.push(clean);
+        }
+      }
+    } catch (error) {
+      const errorType = error instanceof Error && error.name ? error.name : 'CheckerError';
+      findings.push({
+        key: checkKey,
+        title_zh: titleForPrecheckKey(checkKey),
+        owner_component: 'automation_platform',
+        severity: '严重问题',
+        remediation_kind: 'human_action',
+        unknown_from_checker_error: true,
+        evidence: `环境未知：残留探测异常（checker_exception:${errorType}）`,
+        next_action: '修复所有被测设备只读查询通道后重跑残留检查',
+      });
+      return { knownLedger, foreignItems };
+    }
+  } else if (input.bed?.residual_items.length) {
+    for (const item of input.bed.residual_items) {
+      foreignItems.push(sanitizePrecheckText(item, secrets));
+    }
+  }
+
+  const confirmed = Boolean(input.residual_user_confirmed);
+  if (knownLedger.length > 0 || foreignItems.length > 0) {
+    findings.push({
+      key: checkKey,
+      title_zh: titleForPrecheckKey(checkKey),
+      owner_component: 'automation_platform',
+      severity: confirmed ? '提示' : '警告',
+      remediation_kind: 'human_action',
+      evidence: `发现 ${knownLedger.length} 项台账登记遗留与 ${foreignItems.length} 项外来残留`,
+      next_action: confirmed
+        ? '已获使用者确认，可按已披露清单执行清理并复读核验'
+        : '先向使用者完整展示全部待清理残留清单并取得确认后再调用清理动作',
+    });
+  } else if (probeFn) {
+    findings.push({
+      key: checkKey,
+      title_zh: titleForPrecheckKey(checkKey),
+      owner_component: 'automation_platform',
+      severity: '正常',
+      remediation_kind: 'human_action',
+      evidence: '全部受检设备未发现历史配置残留',
+      next_action: '无需处理',
+    });
+  }
+  return { knownLedger, foreignItems };
+}
+
+/**
+ * Strictly read-only two-layer environment precheck engine (Rules #1-#9).
+ * Never mutates disk, syncs packages, deploys templates, or clears device configurations.
+ */
+export async function runAutomationPrecheck(input: AutomationPrecheckInput): Promise<EnvironmentPrecheckReport> {
+  const secrets = input.secrets ?? {};
+  const layer = input.layer ?? 'pre_compile_19';
+  const findings: PrecheckFinding[] = [];
+  const safeBedId = sanitizePrecheckText(input.bed_id, secrets) || 'unnamed-bed';
+
+  // Rule #9: explicit upstream checker error marks environment unknown immediately (never pass).
+  if (input.checker_error) {
+    findings.push({
+      key: 'precheck_runner',
+      title_zh: titleForPrecheckKey('precheck_runner'),
+      owner_component: 'automation_platform',
+      severity: '严重问题',
+      remediation_kind: 'notify_only',
+      unknown_from_checker_error: true,
+      evidence: '环境未知：预检执行器未返回结构化结果',
+      next_action: '恢复跳板机与网关连通性后重跑预检查，禁止在未知状态下放行',
+    });
+  }
+
+  findings.push(...(input.extra_findings ?? []), ...normalizeBedFindings(input.bed, secrets));
+
+  let knownLedger: string[] = [];
+  let foreignItems: string[] = [];
+
+  if (layer === 'pre_compile_19') {
+    // #1 jumphost (local check; serious + human_action)
+    if (input.jump_host || input.bed) {
+      findings.push(
+        await runProbeSafely('jumphost', 'jump-host', 'automation_platform', async () => {
+          const host = input.jump_host?.host ?? input.bed?.inventory.jump_host;
+          const missing: string[] = [];
+          if (!host?.trim()) missing.push('跳板机地址');
+          if (input.jump_host && !input.jump_host.user?.trim()) missing.push('登录账号');
+          if (input.jump_host && !input.jump_host.credential_ref?.trim() && !input.jump_host.key_path?.trim()) missing.push('密钥凭据');
+          if (input.jump_host && !input.jump_host.host_key_trusted) missing.push('主机密钥确认');
+          if (missing.length > 0) {
+            return {
+              key: 'jumphost',
+              title_zh: titleForPrecheckKey('jumphost'),
+              owner_component: 'automation_platform',
+              device: 'jump-host',
+              severity: '严重问题',
+              remediation_kind: 'human_action',
+              evidence: `跳板机本地检查缺少：${missing.join('、')}`,
+              next_action: '在终端配置跳板机地址、账号、凭据并确认主机密钥指纹后重跑预检查',
+            };
+          }
+          return {
+            key: 'jumphost',
+            title_zh: titleForPrecheckKey('jumphost'),
+            owner_component: 'automation_platform',
+            device: 'jump-host',
+            severity: '正常',
+            remediation_kind: 'human_action',
+            evidence: sanitizePrecheckText(`跳板机 ${host ?? ''} 配置与主机密钥已就绪`, secrets),
+            next_action: '无需处理',
+          };
+        }),
+      );
+    }
+
+    // #2..#5 auto_fix items backed by AUTO_FIX_REGISTRY
+    for (const spec of input.auto_fix_checks ?? []) {
+      const reg = AUTO_FIX_REGISTRY[spec.key];
+      findings.push(
+        await runProbeSafely(spec.key, undefined, 'automation_platform', async () => {
+          const probe = await spec.check();
+          if (!reg) throw new Error('UNREGISTERED_AUTO_FIX');
+          return {
+            key: spec.key,
+            title_zh: titleForPrecheckKey(spec.key),
+            owner_component: 'automation_platform',
+            severity: probe.ok ? '正常' : '严重问题',
+            remediation_kind: 'auto_fix',
+            auto_fix_action: reg.action_id,
+            evidence: sanitizePrecheckText(probe.evidence, secrets),
+            next_action: probe.ok ? '无需处理' : `执行自动修复：${reg.summary_zh}`,
+          };
+        }),
+      );
+    }
+
+    // #16 device_env (evaluate all devices non-fail-fast; warning + notify_only)
+    if (input.bed) {
+      for (const dev of input.bed.inventory.devices) {
+        const hasIp = Boolean(dev.management_ip.trim());
+        findings.push({
+          key: 'device_env',
+          title_zh: titleForPrecheckKey('device_env'),
+          owner_component: 'automation_platform',
+          device: dev.name,
+          severity: hasIp ? '正常' : '警告',
+          remediation_kind: 'notify_only',
+          evidence: hasIp ? `设备 ${dev.name} 管理地址（${dev.management_ip}）已登记` : `设备 ${dev.name} 缺少管理地址`,
+          next_action: hasIp ? '无需处理' : `为设备 ${dev.name} 补充管理地址与登录凭据后再调试命令帮助`,
+        });
+      }
+    }
+
+    // #17 serial_reset_channel & #18 web_terminal_env (only evaluate if Layer 1 options explicitly enabled)
+    if (input.serial_reset_configured !== undefined) {
+      findings.push({
+        key: 'serial_reset_channel',
+        title_zh: titleForPrecheckKey('serial_reset_channel'),
+        owner_component: 'automation_platform',
+        severity: input.serial_reset_configured ? '正常' : '警告',
+        remediation_kind: 'notify_only',
+        evidence: input.serial_reset_configured ? '串口复位通道已配置' : '未配置串口复位通道，日常编译与上机不受阻断',
+        next_action: input.serial_reset_configured ? '无需处理' : '如需失败后串口硬复位，后续在自动化平台补充串口适配器',
+      });
+      findings.push({
+        key: 'web_terminal_env',
+        title_zh: titleForPrecheckKey('web_terminal_env'),
+        owner_component: 'not_applicable',
+        severity: '提示',
+        remediation_kind: 'notify_only',
+        evidence: '当前工作流采用本地终端接入跳板机，网页终端环境不适用',
+        next_action: '无需配置',
+      });
+    }
+
+    // #19 result_channel (serious + human_action)
+    if (input.check_result_channel) {
+      findings.push(
+        await runProbeSafely('result_channel', 'jump-host', 'automation_platform', async () => {
+          const ch = await input.check_result_channel!();
+          const pass = ch.export_path_reachable || ch.status_query_reachable;
+          return {
+            key: 'result_channel',
+            title_zh: titleForPrecheckKey('result_channel'),
+            owner_component: 'automation_platform',
+            device: 'jump-host',
+            severity: pass ? '正常' : '严重问题',
+            remediation_kind: 'human_action',
+            evidence: pass ? '经跳板机的上机结果回读双通道至少一路由只读探活通过' : '经跳板机的结果导出与状态查询双通道均不可达',
+            next_action: pass ? '无需处理' : '核对跳板机与网关结果回读通道连通性及端口放行后重跑预检查',
+          };
+        }),
+      );
+    }
+
+    const resState = await collectResiduals(input, secrets, findings, 'residual_config');
+    knownLedger = resState.knownLedger;
+    foreignItems = resState.foreignItems;
+  } else if (layer === 'pre_dispatch_bed_6') {
+    const bed = input.bed;
+    const probe = input.bed_probe ?? {};
+    const targetDevices = (bed?.inventory.devices ?? []).filter((d) => d.dispatch_target);
+
+    // 1. bed_device_build: installed build matches target build across dispatch devices
+    if (targetDevices.length === 0) {
+      findings.push({
+        key: 'bed_device_build',
+        title_zh: titleForPrecheckKey('bed_device_build'),
+        owner_component: 'automation_platform',
+        severity: '严重问题',
+        remediation_kind: 'human_action',
+        evidence: '未找到任何参与上机派发的设备条目',
+        next_action: '在环境清单至少标记一台可派发的目标设备后重跑预检查',
+      });
+    } else {
+      for (const dev of targetDevices) {
+        const expected = probe.target_build;
+        const ok = !expected || dev.installed_build === expected;
+        findings.push({
+          key: 'bed_device_build',
+          title_zh: titleForPrecheckKey('bed_device_build'),
+          owner_component: 'automation_platform',
+          device: dev.name,
+          severity: ok ? '正常' : '严重问题',
+          remediation_kind: 'human_action',
+          evidence: ok
+            ? `设备 ${dev.name} 在装构建（${dev.installed_build ?? '未标'}）与目标一致`
+            : `设备 ${dev.name} 当前在装 ${dev.installed_build ?? '未知'}，目标要求 ${expected}`,
+          next_action: ok ? '无需处理' : `调用 bed/upgrade 将设备 ${dev.name} 升级到 ${expected} 后再上机`,
+        });
+      }
+    }
+
+    // 2. bed_free_ips: non-reserved free IP pool check
+    const freePool = probe.free_ip_pool ?? [];
+    const hasFreeIps = probe.free_ip_pool === undefined || freePool.length > 0;
+    findings.push({
+      key: 'bed_free_ips',
+      title_zh: titleForPrecheckKey('bed_free_ips'),
+      owner_component: 'automation_platform',
+      severity: hasFreeIps ? '正常' : '严重问题',
+      remediation_kind: 'human_action',
+      evidence: hasFreeIps
+        ? `测试网段空闲地址池就绪（${probe.free_ip_pool ? `${freePool.length} 个可用地址` : '已登记'}）`
+        : '测试网段空闲地址池为空，无未保留空闲测试 IP 可用',
+      next_action: hasFreeIps ? '无需处理' : '清理过期占用或扩大环境清单中的非保留空闲 IP 地址池后再试',
+    });
+
+    // 3. bed_interface_addresses: non-empty & non-duplicate interface addresses/CIDRs
+    const seenAddrs = new Set<string>();
+    const dupAddrs: string[] = [];
+    const emptyIfDevs: string[] = [];
+    for (const dev of bed?.inventory.devices ?? []) {
+      if (dev.interfaces.length === 0) emptyIfDevs.push(dev.name);
+      for (const raw of dev.interfaces) {
+        const addr = raw.trim();
+        if (!addr) {
+          emptyIfDevs.push(dev.name);
+        } else if (seenAddrs.has(addr)) {
+          dupAddrs.push(addr);
+        } else {
+          seenAddrs.add(addr);
+        }
+      }
+    }
+    const ifOk = emptyIfDevs.length === 0 && dupAddrs.length === 0;
+    findings.push({
+      key: 'bed_interface_addresses',
+      title_zh: titleForPrecheckKey('bed_interface_addresses'),
+      owner_component: 'automation_platform',
+      severity: ifOk ? '正常' : '严重问题',
+      remediation_kind: 'human_action',
+      evidence: ifOk
+        ? `全部设备共 ${seenAddrs.size} 个接口地址非空且无重复`
+        : `接口地址检查异常：空接口设备=[${[...new Set(emptyIfDevs)].join('、')}]，重复地址=[${[...new Set(dupAddrs)].join('、')}]`,
+      next_action: ifOk ? '无需处理' : '修正重复或空接口地址并调用 bed/recheck 更新拓扑后再上机',
+    });
+
+    // 4. bed_residual_scan: non-fail-fast residual scan across devices
+    const resState = await collectResiduals(input, secrets, findings, 'bed_residual_scan');
+    knownLedger = resState.knownLedger;
+    foreignItems = resState.foreignItems;
+
+    // 5. bed_executor_rules_match: runtime rules match registered bed topology
+    const rulesMatch = probe.executor_rules_match !== false;
+    findings.push({
+      key: 'bed_executor_rules_match',
+      title_zh: titleForPrecheckKey('bed_executor_rules_match'),
+      owner_component: 'automation_platform',
+      severity: rulesMatch ? '正常' : '严重问题',
+      remediation_kind: 'human_action',
+      evidence: rulesMatch ? '执行器规则声明与目标环境设备拓扑匹配' : '执行器规则声明的设备角色/数量与目标环境拓扑不匹配',
+      next_action: rulesMatch ? '无需处理' : '调用 bed/match 或调整范围至匹配设备后再行派发',
+    });
+
+    // 6. bed_rules_identity: T13 rules_identity SHA-256 check
+    const expectedIdentity = probe.expected_rules_identity_sha256 ?? bed?.rules_identity_sha256;
+    const observedIdentity = probe.observed_rules_identity_sha256;
+    const idOk = !expectedIdentity || !observedIdentity || expectedIdentity === observedIdentity;
+    findings.push({
+      key: 'bed_rules_identity',
+      title_zh: titleForPrecheckKey('bed_rules_identity'),
+      owner_component: 'automation_platform',
+      severity: idOk ? '正常' : '严重问题',
+      remediation_kind: 'human_action',
+      evidence: idOk ? '网关运行器规则身份 SHA-256 一致' : '网关运行器规则身份 SHA-256 摘要与已登记值不一致',
+      next_action: idOk ? '无需处理' : '重新核对网关规则身份并更新环境记录后再上机',
+    });
+  } else {
+    // Layer 2: pre_dispatch_workbook_4
+    const wb = await runProbeSafely('workbook_case_preflight', undefined, 'automation_platform', async () => {
+      const checked = input.workbook_probe?.check_workbook ? await input.workbook_probe.check_workbook() : input.workbook_probe ?? {};
+      const cmdOk = checked.test_commands_non_empty !== false && !(checked.missing_command_cases?.length);
+      const devOk = checked.device_keys_bound !== false && !(checked.unbound_device_keys?.length);
+      const varOk = checked.variables_resolved !== false && !(checked.unresolved_variables?.length);
+      const cleanOk = checked.cleanup_paired !== false && !(checked.unpaired_cleanup_cases?.length);
+
+      findings.push(
+        {
+          key: 'test_commands_non_empty',
+          title_zh: titleForPrecheckKey('test_commands_non_empty'),
+          owner_component: 'automation_platform',
+          severity: cmdOk ? '正常' : '严重问题',
+          remediation_kind: 'human_action',
+          evidence: cmdOk ? '工作簿每条用例均含非空测试步骤命令' : `缺少测试命令的用例：${(checked.missing_command_cases ?? []).join('、') || '未指明'}`,
+          next_action: cmdOk ? '无需处理' : '补齐对应用例测试命令并重新生成工作簿后再上机',
+        },
+        {
+          key: 'device_keys_bound',
+          title_zh: titleForPrecheckKey('device_keys_bound'),
+          owner_component: 'automation_platform',
+          severity: devOk ? '正常' : '严重问题',
+          remediation_kind: 'human_action',
+          evidence: devOk ? '工作簿引用设备键已全部绑定到目标环境设备' : `未绑定设备键：${(checked.unbound_device_keys ?? []).join('、') || '未指明'}`,
+          next_action: devOk ? '无需处理' : '按 bed_id 的实际设备名重新绑定设备键并重签工作簿',
+        },
+        {
+          key: 'variables_resolved',
+          title_zh: titleForPrecheckKey('variables_resolved'),
+          owner_component: 'automation_platform',
+          severity: varOk ? '正常' : '严重问题',
+          remediation_kind: 'human_action',
+          evidence: varOk ? '工作簿全部变量与地址引用已展开解析' : `尚有未解析变量：${(checked.unresolved_variables ?? []).join('、') || '未指明'}`,
+          next_action: varOk ? '无需处理' : '用实际网段参数展开未解析变量后再重交核对',
+        },
+        {
+          key: 'cleanup_paired',
+          title_zh: titleForPrecheckKey('cleanup_paired'),
+          owner_component: 'automation_platform',
+          severity: cleanOk ? '正常' : '严重问题',
+          remediation_kind: 'human_action',
+          evidence: cleanOk ? '工作簿已配置项与逆向清理步骤全部成对存在' : `缺少配对逆清理的用例：${(checked.unpaired_cleanup_cases ?? []).join('、') || '未指明'}`,
+          next_action: cleanOk ? '无需处理' : '为变更配置的用例补齐 cleanup:true 逆向清理步骤',
+        },
+      );
+      return {
+        key: 'workbook_case_preflight',
+        title_zh: titleForPrecheckKey('workbook_case_preflight'),
+        owner_component: 'automation_platform',
+        severity: cmdOk && devOk && varOk && cleanOk ? '正常' : '提示',
+        remediation_kind: 'notify_only',
+        evidence: cmdOk && devOk && varOk && cleanOk ? '工作簿 4 项上机检查全部通过' : '工作簿 4 项检查发现待修问题',
+        next_action: cmdOk && devOk && varOk && cleanOk ? '无需处理' : '按上述逐项定位修正工作簿后重新预检查',
+      };
+    });
+    if (wb.unknown_from_checker_error) findings.push(wb);
+  }
+
+  assertAutoFixBindings(findings);
+
+  const residualDetected = knownLedger.length > 0 || foreignItems.length > 0;
+  const residualConfirmed = Boolean(input.residual_user_confirmed);
+  const hasBlocking = findings.some((f) => f.severity === '严重问题' || f.unknown_from_checker_error === true);
+  const ready = !hasBlocking && (!residualDetected || residualConfirmed);
+
+  return {
+    schema: ENV_PRECHECK_SCHEMA,
+    bed_id: safeBedId,
+    layer,
+    checklist_version: PRECHECK_CHECKLIST_VERSION,
+    ready,
+    auto_remediation_attempted: false,
+    findings,
+    residual_cleanup: {
+      detected: residualDetected,
+      known_ledger_items: knownLedger,
+      foreign_items_to_clear: foreignItems,
+      user_confirmed: residualConfirmed,
+    },
+    per_case_skips: [...(input.per_case_skips ?? [])],
+  };
+}
+
+/**
+ * Separate remediation step executing registered `AUTO_FIX_REGISTRY[key].fix` handlers
+ * for failing `auto_fix` findings, then re-running read-only precheck to prove readiness.
+ */
+export async function runAutoFixStep(options: {
+  report: EnvironmentPrecheckReport;
+  input: AutomationPrecheckInput;
+  executors?: Partial<Record<'framework_mirror' | 'framework_projection' | 'excel_template' | 'excel_contract', () => Promise<{ ok: boolean; detail?: string }>>>;
+}): Promise<{ report: EnvironmentPrecheckReport; actions: Array<{ key: string; action_id: string; ok: boolean; evidence: string }> }> {
+  const failingAutoFix = options.report.findings.filter((f) => f.remediation_kind === 'auto_fix' && f.severity === '严重问题');
+  const actions: Array<{ key: string; action_id: string; ok: boolean; evidence: string }> = [];
+
+  for (const finding of failingAutoFix) {
+    const reg = AUTO_FIX_REGISTRY[finding.key];
+    if (!reg) {
+      throw new Error(`ENV_PRECHECK_UNREGISTERED_AUTO_FIX: ${finding.key}`);
+    }
+    const key = finding.key as AutoFixExecutionContext['key'];
+    const result = await reg.fix({
+      bed_id: options.report.bed_id,
+      key,
+      customExecutor: options.executors?.[key],
+    });
+    actions.push({
+      key: finding.key,
+      action_id: reg.action_id,
+      ok: result.ok,
+      evidence: sanitizePrecheckText(result.evidence, options.input.secrets),
+    });
+  }
+
+  const nextReport = await runAutomationPrecheck(options.input);
+  return {
+    report: {
+      ...nextReport,
+      auto_remediation_attempted: actions.length > 0,
+    },
+    actions,
+  };
+}
+
+/**
+ * S11-7 confirmed residual cleanup + mandatory post-cleanup re-read check.
+ * Refuses unconditionally if `user_confirmed !== true` before running any cleanup command.
+ */
+export async function executeResidualCleanupWithRecheck(options: {
+  report: EnvironmentPrecheckReport;
+  clearFn: (items: readonly string[]) => Promise<void>;
+  recheckResiduals: () => Promise<readonly { device: string; known_ledger_items?: readonly string[]; foreign_items?: readonly string[] }[]>;
+}): Promise<{ ok: true; cleared: string[]; remaining: string[] } | { ok: false; text: string; cleared: string[]; remaining: string[] }> {
+  const { detected, known_ledger_items, foreign_items_to_clear, user_confirmed } = options.report.residual_cleanup;
+  const itemsToClear = [...known_ledger_items, ...foreign_items_to_clear];
+  if (!detected || itemsToClear.length === 0) {
+    return { ok: true, cleared: [], remaining: [] };
+  }
+  if (!user_confirmed) {
+    return {
+      ok: false,
+      text: `参数无效：尚有 ${itemsToClear.length} 项设备残留配置未经用户确认，禁止执行任何清理命令。请先向用户完整披露清单并取得确认。`,
+      cleared: [],
+      remaining: itemsToClear,
+    };
+  }
+  await options.clearFn(itemsToClear);
+  const reread = await options.recheckResiduals();
+  const remaining: string[] = [];
+  for (const obs of reread) {
+    for (const item of [...(obs.known_ledger_items ?? []), ...(obs.foreign_items ?? [])]) {
+      remaining.push(`${obs.device}: ${item}`);
+    }
+  }
+  if (remaining.length > 0) {
+    return {
+      ok: false,
+      text: `暂时不可用：已清理申报清单后复读仍检出 ${remaining.length} 项残留（${remaining.join('；')}）。请检查后重跑预检。`,
+      cleared: itemsToClear,
+      remaining,
+    };
+  }
+  return { ok: true, cleared: itemsToClear, remaining: [] };
+}
+
+/** Rule #8: formats precheck findings for display using ONLY `title_zh` (never raw internal keys). */
+export function formatAutomationPrecheckReport(report: EnvironmentPrecheckReport): string {
+  const hasUnknown = report.findings.some((f) => f.unknown_from_checker_error === true);
+  const statusLabel = hasUnknown ? '环境未知（暂不放行）' : report.ready ? '可继续' : '尚有阻断项';
+  const lines = [`环境预检查（${report.bed_id}）：${statusLabel}`];
+  for (const f of report.findings) {
+    if (f.severity === '正常' && !f.unknown_from_checker_error) continue;
+    const where = f.device ? ` | ${f.device}` : '';
+    lines.push(`- [${f.severity}${where}] ${f.title_zh}：${f.evidence}。下一步：${f.next_action}`);
+  }
+  if (report.residual_cleanup.detected) {
+    const all = [...report.residual_cleanup.known_ledger_items, ...report.residual_cleanup.foreign_items_to_clear];
+    lines.push(`待确认清理清单（共 ${all.length} 项）：`);
+    for (const item of all) lines.push(`  - ${item}`);
+  }
+  return lines.join('\n');
+}
