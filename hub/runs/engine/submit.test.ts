@@ -1,6 +1,7 @@
 import { assertLayers } from './testing/assertions.ts';
 import assert from 'node:assert/strict';
 import {PROTOCOL_CODES} from '../../../contracts/generated/protocol.ts';
+import { dirname } from 'node:path';
 import { after, before, test } from 'node:test';
 import type { Claim } from '../../../contracts/src/claim.ts';
 import type { RunSummary } from '../../../contracts/src/run.ts';
@@ -12,6 +13,7 @@ import { INDEX } from './store.ts';
 import { openHarness, sandboxSkip, type Harness } from './testing/harness.ts';
 import { ROOTS } from './testing/knowledge.ts';
 import { ITEM, standardDocument, toyMap } from './testing/mindmap.ts';
+import { reviewPack, writePack } from './testing/packs.ts';
 
 let postgres: TemporaryPostgres;
 let h: Harness;
@@ -610,4 +612,48 @@ test('same material is rechecked when catalog evidence becomes available', { ski
     assert.ok(after.layers.some(layer=>layer.terminal==='pass'));
     assert.deepEqual(second.result!.rounds,first.result!.rounds,'new evidence is not another authored material');
   } finally { h.knowledge.withoutCatalog.delete(ROOTS.meadow329); }
+});
+
+test('zero-repair-round requirements preserve clarification exit and missing note on declared_skip', { skip }, async (t) => {
+  const spec = reviewPack();
+  spec.id = 'toy-zero-round';
+  const reqJson = (spec.files['requirements.json'] as { json: { requirements: Array<Record<string, unknown>> } }).json;
+  reqJson.requirements.unshift({
+    key: 'plan',
+    name: '方案',
+    description: '零重修轮次的判断要求',
+    target: 'item',
+    required: true,
+    done_rule: 'bookkeeping',
+    layers: ['static'],
+    accepted_producer: 'judgment',
+    checks: [],
+    error_handling: [],
+  });
+  await h.workflows.add(await writePack(dirname(h.review.pack.directory), spec));
+  h.workflows.assign(h.alice.id, spec.id);
+  t.after(() => h.workflows.unassign(h.alice.id, spec.id));
+  const started = await h.service.startRun(h.alice, { pack: spec.id, product: 'Meadow', version: '3.2', inputs: { map: { reference: map } } }, h.call('zero-round'));
+  assert.equal(started.call_result, 'ok', JSON.stringify(started.errors));
+  const run = started.run!;
+  const missingNote = '前置需求尚无明确口径';
+  const answer = await h.service.submitResult(h.alice, submission(run, {
+    [ITEM.c3]: {
+      item: ITEM.c3,
+      handling: 'skipped',
+      reason: '需要用户先澄清口径',
+      missing: missingNote,
+      exit: { action: 'request', request_kind: 'clarification', audience: { user: h.alice.id }, due: '2026-10-30T00:00:00.000Z' },
+    },
+  }), h.call());
+  assert.equal(answer.acceptance, 'accepted', JSON.stringify(answer.errors));
+  const skipped = itemOf(answer.result!, ITEM.c3).item;
+  const planLayer = requirementOf(skipped, 'plan').layers[0];
+  const findingsLayer = requirementOf(skipped, 'findings').layers[0];
+  assert.equal(planLayer.reason, 'repair_exhausted');
+  assert.equal(planLayer.exit?.request_kind, 'clarification');
+  assert.equal(planLayer.missing, missingNote);
+  assert.equal(findingsLayer.reason, 'declared_skip');
+  assert.equal(findingsLayer.exit?.request_kind, 'clarification');
+  assert.equal(findingsLayer.missing, missingNote);
 });
