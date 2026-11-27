@@ -52,7 +52,8 @@ async function runIsActive(
   if (actions.some((action) => action.body.component === 'runs@1' && action.body.detail.run_disposition === 'abandon')) return false;
   const successors = await store.find<RunRecord>({ kind: 'run', key: 'runs.predecessor', value: run.body.run, limit: 1 }, tx);
   if (successors.items.length > 0) return false;
-  if (run.body.submission_due !== undefined && Date.parse(run.body.submission_due) <= now.getTime()) return false;
+  // Historical RunRecord fixtures without submission_due cannot represent active live compiles without an open dispatch job.
+  if (run.body.submission_due === undefined || Date.parse(run.body.submission_due) <= now.getTime()) return false;
   return true;
 }
 

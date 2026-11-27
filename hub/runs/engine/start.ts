@@ -837,7 +837,7 @@ async function startFresh(
       const owners=[workflow.pack.space,...(record.skills??[]).map(skill=>skill.space)].filter((space):space is string=>typeof space==='string'&&isPersonalSpace(space));
       if(principals?.lockActive){try{user=await principals.lockActive(user,tx,owners);}catch(error){if(error instanceof AccessError)throw unavailable('/pack','the actor or a personal owner is disabled');throw error;}}
       if(owners.length&&!await ctx.deps.workflows.forUser(user,record.pack,record.pack_space))throw unavailable('/pack','the personal workflow is no longer available');
-      if(teamPacks.length>0){const current=await ctx.deps.workflows.forUser(user,record.pack,record.pack_space);if(!current||current.pack.digest!==workflow.pack.digest)throw unavailable('/pack','the workflow pack version is no longer current');if(target.product&&(await ctx.deps.packs.pack(target.product.id))?.digest!==target.product.digest)throw unavailable('/pack','the product pack version is no longer current');}
+      if(teamPacks.length>0){const current=await ctx.deps.workflows.forUser(user,input.pack,record.pack_space);if(!current||current.pack.digest!==workflow.pack.digest)throw unavailable('/pack','the workflow pack version is no longer current');if(target.product&&(await ctx.deps.packs.pack(target.product.id))?.digest!==target.product.digest)throw unavailable('/pack','the product pack version is no longer current');}
       return putRun(store,record,startedAt,tx);
     });}else{if(isPersonalSpace(workflow.pack.space))throw unavailable('/pack','the personal commit account boundary is unavailable');stored = await putRun(store, record, startedAt);}
   } catch (error) {
