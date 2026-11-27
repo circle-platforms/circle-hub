@@ -579,10 +579,30 @@ export class DispatchService {
       remote = await this.acquire(binding, d, session, this.context(binding));
       pulse = this.heartbeat(binding,d,session,remote);stop=pulse.stop;
       const context: Record<string, unknown> = { ...this.context(binding), lease_id: remote.id, lease_token: remote.token, payload_base64: Buffer.from(source?.bytes??[]).toString('base64') };
-      const precheck = await this.retryRead(binding, session, 'precheck', context, Infinity);
-      if (!await this.assessConditions(binding,d.conditions,precheck,context,'precheck.evaluated')) throw new Error('只读核对未满足；未提交，请核对当前环境后重新核验');
-      if (!await this.extraPrechecks(binding, d, session, context, false)) throw new Error('附加只读核对未满足；未提交，请重新核对缓存来源');
-      const deviceIdentity = await this.probeSeats(binding,d,session,context);
+      let precheckError: unknown;
+      let precheckOk = false;
+      try {
+        const precheck = await this.retryRead(binding, session, 'precheck', context, Infinity);
+        precheckOk = await this.assessConditions(binding,d.conditions,precheck,context,'precheck.evaluated');
+      } catch (error) {
+        precheckError = error;
+        const failure = precheckFailure(error, 'precheck');
+        await this.journal.append(binding, 'precheck.failure', 'validate', 'completed', { step: 'precheck', ...failure });
+      }
+      const extraOk = await this.extraPrechecks(binding, d, session, context, true);
+      let probeError: unknown;
+      let deviceIdentity = false;
+      try {
+        deviceIdentity = await this.probeSeats(binding,d,session,context);
+      } catch (error) {
+        probeError = error;
+        const failure = precheckFailure(error, 'probe');
+        await this.journal.append(binding, 'precheck.failure', 'validate', 'completed', { step: 'probe', ...failure });
+      }
+      if (precheckError !== undefined) throw precheckError;
+      if (!precheckOk) throw new Error('只读核对未满足；未提交，请核对当前环境后重新核验');
+      if (!extraOk) throw new Error('附加只读核对未满足；未提交，请重新核对缓存来源');
+      if (probeError !== undefined) throw probeError;
       if (!deviceIdentity) throw new Error('设备版本、接口或残留核对有误。管理员查看设备输出后重新核对测试环境');
       await this.gateBed(binding, d, session, context);
       const latest = await this.registry.get(executor);

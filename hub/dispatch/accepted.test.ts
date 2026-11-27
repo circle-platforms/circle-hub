@@ -571,7 +571,8 @@ test('failed declared read-only conditions keep their item names and safe next s
   assert.match(member.text,/\/seats/);
   assert.match(member.text,/至少/);
   assert.match(member.text,/请管理员/);
-  assert.doesNotMatch(member.text,/阶段|boundary_refused|[0-9a-f]{64}|circle-hub|192\.0\.2\./);
+  assert.equal(member.text.includes(first.job!),false);
+  assert.doesNotMatch(member.text.replace(/上机验证前核对的结论 src:[0-9a-f]{64}/g,''),/阶段|boundary_refused|[0-9a-f]{64}|circle-hub|192\.0\.2\./);
   assert.equal(c.calls.includes('send_blob'),false);
 });
 

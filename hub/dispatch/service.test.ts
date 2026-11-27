@@ -111,3 +111,26 @@ test('verification support expiring during prechecks is rechecked before committ
   assert.equal(state.outcome,'not_dispatched');assert.equal(c.calls.filter(n=>n==='send_blob').length,0);
   assert.equal((await c.service.journal.events(state.job)).some(e=>e.body.detail.phase==='intent'),false);
 });
+
+test('dispatch runs extra prechecks and device probes even when gateway conditions fail', async t => {
+  const c = await setup({
+    mode: 'seats',
+    lockedBuild: 'synthetic-build',
+    extraTools: ['peek_extra'],
+    alter: (name, value) => name === 'inspect_bound_seat' && String(value.output).startsWith('version:') ? { output: 'version: wrong-build' } : name === 'peek_extra' ? { ready: false } : value,
+  });
+  t.after(() => c.close());
+  await c.registry.update(c.admin, c.executor.id, {
+    ...c.executor.definition,
+    allowed_tools: [...c.executor.definition.allowed_tools, 'peek_extra'],
+    precheck_reads: [{ tool: 'peek_extra', arguments: {}, conditions: [{ pointer: '/ready', equals: true }] }],
+  });
+  await c.freezeExecutor();
+  const state = await c.service.dispatch(c.admin, c.run, c.executor.id);
+  assert.equal(state.outcome, 'not_dispatched');
+  assert.equal(state.frozen, false);
+  assert.deepEqual(state.failed_conditions, [{ pointer: '/seats', operator: 'at_least' }, { pointer: '/ready', operator: 'equals' }]);
+  assert.deepEqual(state.failed_checks?.filter(x => x.seat).map(x => [x.seat, x.check]), [['synthetic-0', 'version'], ['synthetic-1', 'version']]);
+  assert.ok(c.calls.includes('peek_extra') && c.calls.includes('inspect_bound_seat') && c.calls.includes('close_slot'));
+  assert.equal(c.calls.includes('send_blob'), false);
+});
