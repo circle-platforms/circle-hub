@@ -111,6 +111,7 @@ export const NOT_RUN: readonly NotRunEntry[] = [
   ...withReason(STORY_REASON, [
     'tests/story/step-01-version.test.ts',
     'tests/story/step-02-install.test.ts',
+    'tests/story/step-02-rebuild.test.ts',
     'tests/story/step-03-members.test.ts',
     'tests/story/step-04-login.test.ts',
     'tests/story/step-05-packs.test.ts',
@@ -121,7 +122,9 @@ export const NOT_RUN: readonly NotRunEntry[] = [
     'tests/story/step-09-environments.test.ts',
     'tests/story/step-10-build.test.ts',
     'tests/story/step-11-onboard.test.ts',
+    'tests/story/step-12-compile.test.ts',
     'tests/story/step-13-again.test.ts',
+    'tests/story/step-13-recompile.test.ts',
     'tests/story/step-14-handover.test.ts',
     'tests/story/step-14-sharing.test.ts',
     'tests/story/step-15-new-version.test.ts',

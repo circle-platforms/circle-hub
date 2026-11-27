@@ -100,7 +100,8 @@ export interface DeployReport {
 
 /** The side effects a deploy or rollback needs; the system host composes the real modules, tests substitute fakes. */
 export interface ActiveCompile {
-  kind: 'lease' | 'dispatch';
+  /** Source row category (`lease` row or `dispatch` job). */
+  kind: string;
   run: string | null;
   job?: string;
   user: string;
