@@ -581,7 +581,7 @@ test('HTTPS member-add result instructs confirm-once with fingerprint instead of
   );
   const body = String(page.body);
   assert.equal(page.status, 200);
-  assert.match(body, /确认一次/);
+  assert.match(body, /确认一次即可，无需手动导入证书/);
   assert.match(body, /SHA-256 指纹/);
-  assert.doesNotMatch(body, /trust_cert_files|导入/);
+  assert.doesNotMatch(body, /trust_cert_files|加入/);
 });
