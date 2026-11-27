@@ -77,7 +77,7 @@ export function statusDiagnostics(job: Pick<RunJob, 'job' | 'status' | 'ended' |
     for (const condition of status.failed_conditions ?? []) missing_facts.push(readConditionFact(condition));
     for (const check of status.failed_checks ?? []) {
       if (!check.seat && !check.check && missing_facts.length) continue;
-      missing_facts.push({ fact: check.seat||check.check ? `核对项目 ${[check.seat,check.check].filter(Boolean).join(' ')}：`+(check.check === 'version' ? '设备报告的版本尚未与本次核验要求匹配' : check.check === 'interfaces' ? '设备接口集合尚未与本次绑定清单匹配' : '本次环境核对仍有未满足的条件') : '环境只读核对缺少可供成员读取的项目说明', next_action: '请管理员核对该项目的声明和受限原件，补齐这项条件后重新核验' });
+      missing_facts.push({ fact: check.seat||check.check ? `核对项目 ${[check.seat,check.check].filter(Boolean).join(' ')}：`+(check.check === 'version' ? '设备报告的版本尚未与本次核验要求匹配' : check.check === 'interfaces' ? '设备接口集合尚未与本次绑定清单匹配' : check.check?.startsWith('residue') ? '设备上仍留有未清理或未排除的残留状态' : '本次环境核对仍有未满足的条件') : '环境只读核对缺少可供成员读取的项目说明', next_action: '请管理员核对该项目的声明和受限原件，补齐这项条件后重新核验' });
     }
     if (!missing_facts.length && (status.missing_fact || status.reason || status.failed_conditions?.length)) missing_facts.push({ fact: uncertain ? '原作业是否执行或执行到哪一步尚未确认' : status.report_pending ? '原作业的完整报告尚未取得' : status.outcome === 'not_dispatched' ? '本次上机验证未发出，但缺少可供成员读取的具体原因' : '本次结果仍有缺失事实，尚不能据此确认逐条结论', next_action: next });
   }

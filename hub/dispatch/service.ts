@@ -594,7 +594,7 @@ export class DispatchService {
       let probeError: unknown;
       let deviceIdentity = false;
       try {
-        deviceIdentity = await this.probeSeats(binding,d,session,context);
+        deviceIdentity = await this.probeSeats(binding,d,session,context,true);
       } catch (error) {
         probeError = error;
         const failure = precheckFailure(error, 'probe');
@@ -1265,12 +1265,44 @@ export class DispatchService {
       return actual !== undefined && digestOfValue(actual) === bind(c.sha256, context);
     });
   }
-  private async probeSeats(binding: JobBinding, d: ExecutorDefinition, client: RpcClient, context: Record<string,unknown>): Promise<boolean> {
+  private async latestDispatchedOwner(binding: JobBinding): Promise<string | null> {
+    const queries = [
+      this.options.records.store.findMany<ActionBody>({ kind: 'action', key: 'dispatch.executor', values: [binding.executor] }),
+      ...(binding.resources.length
+        ? [this.options.records.store.findMany<ActionBody>({ kind: 'action', key: 'dispatch.resource', values: binding.resources.map((r) => sha256Hex(r)) })]
+        : []),
+    ];
+    const seen = new Set<string>();
+    const intents: Event[] = [];
+    for (const rows of await Promise.all(queries)) {
+      for (const record of rows) {
+        if (seen.has(record.digest)) continue;
+        seen.add(record.digest);
+        if (record.body.detail.phase === 'intent' && record.body.detail.job !== binding.job) intents.push(record);
+      }
+    }
+    if (!intents.length) return null;
+    intents.sort((a, b) =>
+      Date.parse(a.created_at) - Date.parse(b.created_at)
+      || (a.body.detail.sequence_scope === b.body.detail.sequence_scope ? Number(a.body.detail.dispatch_sequence ?? 0) - Number(b.body.detail.dispatch_sequence ?? 0) : 0),
+    );
+    const latest = intents.at(-1)!;
+    if (typeof latest.body.detail.on_behalf_of === 'string') return latest.body.detail.on_behalf_of;
+    try { return (await this.journal.binding(String(latest.body.detail.job))).user; } catch { return null; }
+  }
+  private async probeSeats(binding: JobBinding, d: ExecutorDefinition, client: RpcClient, context: Record<string,unknown>, allowResidueClean = false): Promise<boolean> {
     if (!d.probes) return false;
     const { assessProbes } = await import('./probes.ts');
     // What the version probe saw before a dispatch is also the device's latest observation (decision 112).
     const observed = d.manifest_sha256 ? (echo: SeatEcho) => this.recordObservation({ inventory: d.manifest_sha256!, ...echo, run: null, job: binding.job, executor: binding.executor, product: d.precheck_context?.product }).then(() => undefined) : undefined;
-    return assessProbes(this.options.records,this.options.knowledge,binding,d,client,context,this.journal,this.sleep,observed,await this.bookingReplay(binding,d));
+    const owner = allowResidueClean && binding.input !== null ? await this.latestDispatchedOwner(binding) : null;
+    const cleanSeat = owner === binding.user && owner !== null
+      ? async (seat: NonNullable<ExecutorDefinition['probes']>['seats'][number]) => {
+        try { await client.declaredRead(d.probes!.call, { ...context, command: 'clear', seat_index: seat.index }, `probe.${seat.index}.clean`); return true; }
+        catch { return false; }
+      }
+      : undefined;
+    return assessProbes(this.options.records,this.options.knowledge,binding,d,client,context,this.journal,this.sleep,observed,await this.bookingReplay(binding,d),cleanSeat);
   }
   private async bookingReplay(binding: JobBinding, d: ExecutorDefinition): Promise<{ ancestors: readonly string[]; leases: string } | undefined> {
     if (!binding.input) return undefined;

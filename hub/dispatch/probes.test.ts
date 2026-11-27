@@ -289,3 +289,74 @@ test('a seat that declares no residue probes is read exactly as before', async t
   assert.equal(reads(c).length, 4, 'version and interfaces on two seats');
   assert.equal((await probeEvents(c, state.job)).some(e => String(e.body.detail.check).startsWith('residue')), false);
 });
+
+async function prepareFollowupRun(c: Harness, user: Harness['owner'], bytesText: string): Promise<string> {
+  const { newId } = await import('../records/api.ts');
+  const nextRun = newId('run'), nextPlan = newId('run');
+  const nextPayload = await c.kit.artifacts.ingest({ bytes: new TextEncoder().encode(bytesText), mediaType: 'application/octet-stream', origin: { upload: { session: 'synthetic' } }, author: { user: user.id }, provenanceType: 'declared', visibility: { readers: [user.id], admins: true, packs: [], shareable: false } });
+  const nextManifest = await c.kit.artifacts.ingest({ bytes: canonicalBytes({ id: 'synthetic-bed', resources: c.executor.definition.resources, devices: [1, 2].map(n => ({ interfaces: [{ address: `192.0.2.${n}/24` }] })) }), mediaType: 'application/json', origin: { upload: { session: 'synthetic' } }, author: { user: user.id }, provenanceType: 'declared', visibility: { readers: [user.id], admins: true, packs: [], shareable: false } });
+  const nextDetail = structuredClone(c.detail) as any;
+  nextDetail.run.run = nextRun;
+  nextDetail.run.predecessor = nextPlan;
+  nextDetail.run.runner = user.id;
+  nextDetail.run.sources = [
+    { reference: `src:${nextPayload.body.sha256}`, slot: 'synthetic-artifact', role: 'artifact_under_verification' },
+    { reference: `src:${nextManifest.body.sha256}`, slot: 'synthetic-manifest', role: 'expected' },
+  ];
+  nextDetail.latest.result.run = nextRun;
+  const claim = nextDetail.latest.result.partitions.delivered[0].requirements[0].claims[0];
+  claim.statement.data.plan_run = nextPlan;
+  claim.statement.data.sha256 = nextPayload.body.sha256;
+  claim.statement.data.bed.manifest_sha256 = nextManifest.body.sha256;
+  await c.registry.update(c.admin, c.executor.id, { ...(await c.registry.get(c.executor.id))!.definition, manifest_sha256: nextManifest.body.sha256 });
+  nextDetail.run.executors = (await c.kit.objects.put(canonicalBytes({ [c.executor.id]: (await c.registry.get(c.executor.id))!.resolved_digest }), 'application/json')).sha256;
+  c.effectDocument.effects[0].parameters.values.sha256 = [nextPayload.body.sha256];
+  c.effectDocument.effects[0].parameters.values.manifest_sha256 = [nextManifest.body.sha256];
+  c.runs.getRun = async (_by: unknown, id: string) => id === nextRun ? nextDetail : id === nextPlan ? { ...nextDetail, run: { ...nextDetail.run, run: nextPlan, predecessor: undefined } } : null;
+  await c.leases.forceRelease({ keys: c.executor.definition.resources, by: c.admin.id, reason: '合成轮换下一运行' }).catch(() => {});
+  await c.leases.acquire({ keys: c.executor.definition.resources, prefix: 'synthetic/', ttlSeconds: 3600, maxTtlSeconds: 3600, holder: { user: user.id, run: nextRun } });
+  return nextRun;
+}
+
+test('dispatch auto-cleans own prior job residue without cleaning precheck or other-user residue', async t => {
+  let dirty = false, cleans = 0, cleanable = true;
+  const c = await setupResidue(t, (seat, command) => {
+    if (command === 'clear') { cleans++; if (cleanable) dirty = false; return { output: PROMPT }; }
+    if (dirty && seat === 1 && command === 'inspect peers') return `peers:\nname        address\n${LEAKED}\n${PROMPT}`;
+    return undefined;
+  });
+  const first = await c.service.dispatch(c.admin, c.run, c.executor.id);
+  assert.equal(first.outcome, 'effective');
+
+  dirty = true;
+  const checked = await c.service.precheck(c.admin, c.executor.id);
+  assert.equal(checked.outcome, 'not_dispatched');
+  assert.equal(cleans, 0, 'precheck never auto-cleans residue');
+
+  const secondRun = await prepareFollowupRun(c, c.owner, 'synthetic second bytes');
+  c.clock.ms += 1000;
+  const ownClean = await c.service.dispatch(c.admin, secondRun, c.executor.id);
+  assert.equal(ownClean.outcome, 'effective', JSON.stringify(ownClean));
+  assert.equal(cleans, 1);
+  assert.equal(c.calls.filter(n => n === 'send_blob').length, 2);
+
+  dirty = true;
+  cleanable = false;
+  const thirdRun = await prepareFollowupRun(c, c.owner, 'synthetic third bytes');
+  c.clock.ms += 1000;
+  const stubborn = await c.service.dispatch(c.admin, thirdRun, c.executor.id);
+  assert.equal(stubborn.outcome, 'not_dispatched');
+  assert.equal(cleans, 2);
+  assert.deepEqual(stubborn.failed_checks?.map(x => [x.seat, x.check]), [['synthetic-1', 'residue-1']]);
+  assert.equal(c.calls.filter(n => n === 'send_blob').length, 2);
+
+  cleanable = true;
+  const other = await c.kit.principals.createUser(c.admin, '合成另一位成员');
+  const otherRun = await prepareFollowupRun(c, other, 'synthetic other bytes');
+  c.clock.ms += 1000;
+  const blocked = await c.service.dispatch(c.admin, otherRun, c.executor.id);
+  assert.equal(blocked.outcome, 'not_dispatched');
+  assert.equal(cleans, 2, 'other user never auto-cleans another user leftover');
+  assert.deepEqual(blocked.failed_checks?.map(x => [x.seat, x.check]), [['synthetic-1', 'residue-1']]);
+  assert.equal(c.calls.filter(n => n === 'send_blob').length, 2);
+});

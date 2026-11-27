@@ -26,7 +26,7 @@ export function probeValues(text: unknown, pattern: string): string[] {
 /** What a version probe saw on one seat, for the device observation record (decision 112). */
 export interface SeatEcho { device: string; label: string; values: string[]; reference: string }
 
-export async function assessProbes(records: RecordsKit, knowledge: BuildKnowledge|undefined,binding:JobBinding,d:ExecutorDefinition,client:RpcClient,context:Record<string,unknown>,journal:Journal,sleep:(ms:number)=>Promise<void>,observed?:(echo:SeatEcho)=>Promise<void>,replay?:Omit<ReplayIdentity,'executor'|'executorDigest'>):Promise<boolean> {
+export async function assessProbes(records: RecordsKit, knowledge: BuildKnowledge|undefined,binding:JobBinding,d:ExecutorDefinition,client:RpcClient,context:Record<string,unknown>,journal:Journal,sleep:(ms:number)=>Promise<void>,observed?:(echo:SeatEcho)=>Promise<void>,replay?:Omit<ReplayIdentity,'executor'|'executorDigest'>,cleanSeat?:(seat:NonNullable<ExecutorDefinition['probes']>['seats'][number])=>Promise<boolean>):Promise<boolean> {
   const spec=d.probes!; const owner=await records.principals.get(binding.user);
   if(!owner || owner.disabled || !d.manifest_sha256)throw new PrecheckFactError('缺少有效探测主体或绑定清单','管理员恢复预订运行的有效主体，核对清单来源及摘要绑定后再采证');
   const replayed=replay?await replayBookingVersions(records,owner,{...replay,executor:binding.executor,executorDigest:binding.executor_digest},d):null;
@@ -110,13 +110,21 @@ export async function assessProbes(records: RecordsKit, knowledge: BuildKnowledg
     }
     for(const [position,probe] of (seat.residue??[]).entries()) {
       const key=`residue-${position+1}`;
-      const {response,refused,failedSource}=await readSeat(seat,key,probe.command);
-      const reading:ResidueReading=response?judgeResidue(at(response.value,spec.output),probe):{state:'unread',why:refused?'refused':'unavailable'};
+      let {response,refused,failedSource}=await readSeat(seat,key,probe.command);
+      let reading:ResidueReading=response?judgeResidue(at(response.value,spec.output),probe):{state:'unread',why:refused?'refused':'unavailable'};
+      let autoCleanAttempted=false;
+      if(reading.state==='residue'&&cleanSeat){
+        autoCleanAttempted=true;
+        await cleanSeat(seat);
+        const reread=await readSeat(seat,key,probe.command);
+        response=reread.response;refused=reread.refused;failedSource=reread.failedSource;
+        reading=response?judgeResidue(at(response.value,spec.output),probe):{state:'unread',why:refused?'refused':'unavailable'};
+      }
       const clean=reading.state==='clean';
       const refs=response?[response.source]:failedSource?[failedSource]:[];
       const artifact=await records.artifacts.ingest({bytes:canonicalBytes({seat:seat.seat,check:key,command:probe.command,state:reading.state,matched:clean,actual:reading.state==='residue'?reading.lines:[],expected:[],reason:reading.state==='clean'?null:residueFact(seat.seat,probe.command,reading)}),mediaType:'application/json',origin:{generated:{generator:'dispatch@1',inputs:[`src:${d.manifest_sha256}`,...refs]}},author:{user:null},provenanceType:'projected',visibility:{readers:[binding.user],admins:true,packs:[],shareable:false}});
       assessments.push(`src:${artifact.body.sha256}`);
-      await journal.append(binding,'device_probe','validate','completed',{seat:seat.seat,check:key,state:reading.state,matched:clean,lease_digest:sha256Hex(canonicalBytes([context.lease_id,context.lease_token])),...(reading.state!=='clean'?{missing_fact:residueFact(seat.seat,probe.command,reading),next_action:residueNext(reading)}:{})},[`src:${artifact.body.sha256}`,...refs]);
+      await journal.append(binding,'device_probe','validate','completed',{seat:seat.seat,check:key,state:reading.state,matched:clean,...(autoCleanAttempted?{auto_cleaned:clean,auto_clean_attempted:true}:{}),lease_digest:sha256Hex(canonicalBytes([context.lease_id,context.lease_token])),...(reading.state!=='clean'?{missing_fact:residueFact(seat.seat,probe.command,reading),next_action:residueNext(reading)}:{})},[`src:${artifact.body.sha256}`,...refs]);
       verified=verified && clean;
       if(refused)break probeLoop;
     }
