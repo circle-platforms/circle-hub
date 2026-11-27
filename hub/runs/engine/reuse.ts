@@ -13,9 +13,9 @@ import type { ProtocolError } from '../../../contracts/src/common.ts';
 import type { ItemProjection, RunRecord } from '../../../contracts/src/run.ts';
 import { Submission, type ItemSubmission } from '../../../contracts/src/submission.ts';
 import type { ItemResult, ValidationResult } from '../../../contracts/src/validation.ts';
-import type { Principal, StoredRecord } from '../../records/api.ts';
 import type { LoadedWorkflow } from '../../ports.ts';
 import { parseReference, recReference, srcFragment, type Reference } from '../../refs/api.ts';
+import { canonicalBytes, sha256Hex, type Principal, type StoredRecord } from '../../records/api.ts';
 import type { EngineContext } from './deps.ts';
 import { emptyEvidence, resolveSlots, type ItemEvidence, type QuotePlace, type Resolver, type RunScope } from './exact.ts';
 import type { ProducerOrigin } from './independence.ts';
@@ -44,6 +44,12 @@ export function hasItemJudgments(workflow: LoadedWorkflow): boolean {
   return workflow.requirements.some((t) => t.target === 'item' && t.accepted_producer !== 'fact' && keys.has(t.key));
 }
 
+export interface InputSubstitution {
+  currRecord: string;
+  prevRun?: string;
+  currRun?: string;
+}
+
 export interface OfferContext {
   ctx: EngineContext;
   user: Principal;
@@ -56,6 +62,8 @@ export interface OfferContext {
   boundShas: ReadonlySet<string>;
   boundRecords: ReadonlySet<string>;
   subjectShas: readonly string[];
+  /** Bound record/run replacements at matching input slots from predecessor to current run. */
+  inputSubstitutions?: ReadonlyMap<string, InputSubstitution>;
   /** The text of a fragment for the boundary (consumer function), or null. */
   fragmentText: (reference: string) => Promise<string | null>;
   /** Prepare cited old/new fragments together before checking individual carried claims. */
@@ -66,6 +74,86 @@ export interface OfferContext {
 function moved(reference: Extract<Reference, { scheme: 'src' }>, to: readonly string[]): string | null {
   if (to.length !== 1 || reference.parser === undefined || reference.selector === undefined) return null;
   return srcFragment(to[0], reference.parser, reference.selector, reference.range);
+}
+
+const shaOfSrc = (reference: string): string | null => /^src:([0-9a-f]{64})$/.exec(reference)?.[1] ?? null;
+
+function stripUndefined(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(stripUndefined);
+  if (!isObject(value)) return value;
+  const out: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(value)) {
+    if (entry !== undefined) out[key] = stripUndefined(entry);
+  }
+  return out;
+}
+
+interface SubstitutionTables {
+  subj: { prev: string; curr: string } | null;
+  byDigest: ReadonlyMap<string, string>;
+  byRun: ReadonlyMap<string, string>;
+}
+
+function substitutionTables(offer: OfferContext): SubstitutionTables {
+  const prevSubjectShas = offer.predecessor.sources
+    .filter((s) => s.slot === offer.workflow.workflow.subject)
+    .map((s) => shaOfSrc(s.reference))
+    .filter((sha): sha is string => sha !== null);
+  const subj = prevSubjectShas.length === 1 && offer.subjectShas.length === 1 && prevSubjectShas[0] !== offer.subjectShas[0]
+    ? { prev: prevSubjectShas[0], curr: offer.subjectShas[0] }
+    : null;
+  const byDigest = new Map<string, string>();
+  const byRun = new Map<string, string>();
+  if (offer.inputSubstitutions) {
+    for (const [prevDigest, sub] of offer.inputSubstitutions) {
+      byDigest.set(prevDigest, sub.currRecord);
+      if (sub.prevRun && sub.currRun && sub.prevRun !== sub.currRun) byRun.set(sub.prevRun, sub.currRun);
+    }
+  }
+  return { subj, byDigest, byRun };
+}
+
+function normalizeProjectedFields(
+  value: unknown,
+  tables: SubstitutionTables,
+  collectedFragments: Map<string, string>,
+): unknown {
+  if (typeof value === 'string') {
+    if (tables.subj) {
+      if (value === `src:${tables.subj.prev}`) return `src:${tables.subj.curr}`;
+      if (value.startsWith(`src:${tables.subj.prev}/`)) {
+        const next = `src:${tables.subj.curr}${value.slice(4 + tables.subj.prev.length)}`;
+        collectedFragments.set(value, next);
+        return next;
+      }
+    }
+    if (value.startsWith('rec:')) {
+      const next = tables.byDigest.get(value.slice(4));
+      if (next !== undefined) return `rec:${next}`;
+    }
+    if (tables.byRun.has(value)) return tables.byRun.get(value)!;
+    return value;
+  }
+  if (Array.isArray(value)) return value.map((entry) => normalizeProjectedFields(entry, tables, collectedFragments));
+  if (!isObject(value)) return value;
+  const out: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(value)) {
+    if (entry !== undefined) out[key] = normalizeProjectedFields(entry, tables, collectedFragments);
+  }
+  // Update sibling canonical digests whose referenced subtree was only re-bound to moved sources.
+  for (const [key, entry] of Object.entries(value)) {
+    if (typeof entry !== 'string' || !/^[0-9a-f]{64}$/.test(entry)) continue;
+    for (const [siblingKey, siblingVal] of Object.entries(value)) {
+      if (siblingKey === key || siblingVal === undefined || (!isObject(siblingVal) && !Array.isArray(siblingVal))) continue;
+      try {
+        if (sha256Hex(canonicalBytes(stripUndefined(siblingVal))) === entry) {
+          out[key] = sha256Hex(canonicalBytes(out[siblingKey]));
+          break;
+        }
+      } catch { /* ignore non-canonical siblings */ }
+    }
+  }
+  return out;
 }
 
 /**
@@ -104,26 +192,55 @@ export async function reuseOffers(offer: OfferContext, items: readonly ItemProje
   if ((await submissionView(offer.ctx, latest, views)) === null) return out;
   const previous = new Map(p.items.map((it) => [it.id, it]));
   const delivered = latest.body.partitions.delivered;
-  const ahead:string[]=[];
-  for(const item of items){
-    const before=previous.get(item.id);
-    if(before===undefined||before.digest===undefined||before.digest!==item.digest)continue;
-    const result=delivered.find(row=>row.item===item.id);if(!result)continue;
-    for(const reference of judgmentsOf(result).flatMap(citedBy)){
-      const ref=parsed(reference);
-      if(ref?.scheme!=='src'||offer.boundShas.has(ref.sha256))continue;
-      const target=moved(ref,offer.subjectShas);if(target!==null)ahead.push(reference,target);
-    }
-  }
-  await offer.prefetchFragments?.(ahead);
+  const tables = substitutionTables(offer);
+  const canNormalize = tables.subj !== null || tables.byDigest.size > 0 || tables.byRun.size > 0;
+  const candidates: Array<{ item: ItemProjection; n: number; claims: Claim[]; fragments: Map<string, string> }> = [];
+  const referenced = new Set<string>();
   for (const item of items) {
     const before = previous.get(item.id);
-    if (before === undefined || before.digest === undefined || before.digest !== item.digest) continue;
+    if (before === undefined) continue;
+    const fragments = new Map<string, string>();
+    if (before.digest === undefined || before.digest !== item.digest) {
+      if (!canNormalize || before.label !== item.label) continue;
+      const beforeLocationRef = parsed(before.location);
+      const movedLoc = beforeLocationRef?.scheme === 'src' && tables.subj ? moved(beforeLocationRef, [tables.subj.curr]) : before.location;
+      if (movedLoc !== item.location) continue;
+      if (before.location !== item.location) fragments.set(before.location, item.location);
+      const normalized = normalizeProjectedFields(before.fields, tables, fragments);
+      if (Buffer.compare(canonicalBytes(normalized), canonicalBytes(stripUndefined(item.fields))) !== 0) continue;
+    }
     const n = delivered.findIndex((d) => d.item === item.id);
     if (n < 0) continue;
     const original = await originalSlots(offer.ctx, latest, item.id, views);
     if (original === null || original.context === null) continue;
-    if (!(await unchanged(offer, judgmentsOf(delivered[n])))) continue;
+    const claims = judgmentsOf(delivered[n]);
+    for (const [oldRef, newRef] of fragments) {
+      referenced.add(oldRef);
+      referenced.add(newRef);
+    }
+    for (const reference of claims.flatMap(citedBy)) {
+      const ref = parsed(reference);
+      if (ref?.scheme !== 'src' || offer.boundShas.has(ref.sha256)) continue;
+      const target = moved(ref, offer.subjectShas);
+      if (target !== null) {
+        referenced.add(reference);
+        referenced.add(target);
+      }
+    }
+    candidates.push({ item, n, claims, fragments });
+  }
+  await offer.prefetchFragments?.([...referenced]);
+  for (const { item, n, claims, fragments } of candidates) {
+    let fieldFragmentsMatch = true;
+    for (const [oldRef, newRef] of fragments) {
+      const [oldText, nowText] = await Promise.all([offer.fragmentText(oldRef), offer.fragmentText(newRef)]);
+      if (oldText === null || nowText === null || oldText !== nowText) {
+        fieldFragmentsMatch = false;
+        break;
+      }
+    }
+    if (!fieldFragmentsMatch) continue;
+    if (!(await unchanged(offer, claims))) continue;
     out.set(item.id, recReference(latest.digest, pointerOf('partitions', 'delivered', n)));
   }
   return out;

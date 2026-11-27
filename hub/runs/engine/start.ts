@@ -764,6 +764,25 @@ async function startFresh(
     const shaOf = (reference: string): string | null => /^src:([0-9a-f]{64})$/.exec(reference)?.[1] ?? null;
     const boundShas = new Set<string>([...bound.map((b) => b.sha256), ...expected.sources.map((s) => shaOf(s.reference)).filter((s): s is string => s !== null)]);
     const boundRecords = new Set(bound.flatMap((b) => (b.record !== null ? [b.record.digest] : [])));
+    const inputSubstitutions = new Map<string, { currRecord: string; prevRun?: string; currRun?: string }>();
+    for (const b of bound) {
+      if (b.record === null || b.slot === workflow.workflow.subject) continue;
+      const sameSlotBound = bound.filter((entry) => entry.slot === b.slot);
+      const prevForSlot = previous.body.sources.filter((s) => s.slot === b.slot);
+      if (sameSlotBound.length !== 1 || prevForSlot.length !== 1) continue;
+      let prevRef: ReturnType<typeof parseReference>;
+      try { prevRef = parseReference(prevForSlot[0].reference); } catch { continue; }
+      if (prevRef.scheme !== 'rec' || prevRef.record === b.record.digest) continue;
+      const prevStored = await ctx.deps.records.store.get(prevRef.record);
+      if (prevStored === null) continue;
+      const prevRun = isObject(prevStored.body) && typeof prevStored.body.run === 'string' ? prevStored.body.run : undefined;
+      const currRun = b.record.run ?? undefined;
+      inputSubstitutions.set(prevStored.digest, {
+        currRecord: b.record.digest,
+        ...(prevRun ? { prevRun } : {}),
+        ...(currRun ? { currRun } : {}),
+      });
+    }
     const resolveCtx = { reader: identityOf(user), parsers: ctx.parsers, sources: sourceReader(artifacts, 'function'), consumer: 'function' as const, documents: ctx.documents };
     const offers = await reuseOffers(
       {
@@ -777,6 +796,7 @@ async function startFresh(
         boundShas,
         boundRecords,
         subjectShas: bound.filter((b) => b.slot === workflow.workflow.subject).map((b) => b.sha256),
+        inputSubstitutions,
         prefetchFragments: references => prefetchReferences(references,resolveCtx),
         fragmentText: async (reference) => {
           const r = await resolveReference(reference, resolveCtx);

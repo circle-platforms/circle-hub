@@ -6,7 +6,7 @@ import type { Claim } from '../../contracts/src/claim.ts';
 import { canonicalize, isSha256 } from '../records/api.ts';
 import { at, type ExecutorDefinition } from './definition.ts';
 import { versionsApart } from './warrant-version.ts';
-export type VerificationPort = Pick<RunsService, 'getRun'>;
+export type VerificationPort = Pick<RunsService, 'getRun'> & Partial<Pick<RunsService, 'exportRun' | 'exportSuccessors'>>;
 export interface VerifiedInput {
   judgments?:Claim[];
   product?: string; root?: string; build_base?: string;
