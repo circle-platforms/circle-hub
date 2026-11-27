@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { after, before, test } from 'node:test';
 import { startPostgres, type TemporaryPostgres } from '../testing/postgres.ts';
 import { openTestRecords, type TestRecordsKit } from '../testing/records.ts';
+import { Database, createPool } from './db.ts';
 import { AccessError, ConflictError } from './errors.ts';
 
 let pg: TemporaryPostgres;
@@ -60,6 +61,19 @@ test('PgBotStore manages enabled_scope, concurrency_limit, and per-member enable
   await store.setMemberEnabled(admin.user, bob.id, false);
   assert.equal(await store.isMemberEnabled(alice.id), true);
   assert.equal(await store.isMemberEnabled(bob.id), false);
+
+  const resetDb = new Database(createPool(kit.database, 1));
+  try {
+    await resetDb.query('DELETE FROM bot_settings');
+    const cleared = await store.getSettings();
+    assert.equal(cleared.enabled_scope, 'all');
+    assert.equal(cleared.concurrency_limit, 4);
+    assert.equal(await store.isMemberEnabled(alice.id), true);
+    assert.equal((await store.setConcurrencyLimit(admin.user, 6)).concurrency_limit, 6);
+    assert.equal((await store.setScope(admin.user, 'selected')).enabled_scope, 'selected');
+  } finally {
+    await resetDb.end();
+  }
 });
 
 test('PgBotStore syncs encrypted sessions monotonically, shares sanitized snapshots, and stores member secrets & decisions', async () => {
