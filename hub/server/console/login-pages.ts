@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { DEFAULT_ADMIN_NAME, LimitError, PASSWORD_POLICY_RULES, passwordPolicyProblem, type Principal } from '../../records/api.ts';
+import { formatCallError } from '../../../contracts/generated/protocol.ts';
+import { DEFAULT_ADMIN_NAME, LimitError, PASSWORD_POLICY_RULES, passwordPolicyProblem, type PasswordVerifyResult, type Principal } from '../../records/api.ts';
 import { cookiesOf } from '../http.ts';
 import { errorLine, postForm } from './components.ts';
 import { tooltip, technical } from './presentation.ts';
@@ -69,14 +70,26 @@ export async function login(request: IncomingMessage, response: ServerResponse, 
   const accountKey = 'account:' + name;
   if (!options.sessions.takeLoginAttempt(accountKey) || !options.sessions.takeLoginAttempt(peerKey, 50)) return loginPage(options, response, 429, '登录失败次数过多，请在 15 分钟后重试', secure);
   const principals = options.deps.records.principals;
-  let token: string | null = null;
+  const password = form.get('password') ?? '';
+  let verified: PasswordVerifyResult;
   try {
-    const verified = await principals.verifyPassword(name, form.get('password') ?? '');
-    if (verified) token = (await principals.openConsoleSession(verified.user.id, verified.revision))?.token ?? null;
+    if (typeof principals.verifyPasswordDetailed === 'function') {
+      verified = await principals.verifyPasswordDetailed(name, password);
+    } else {
+      const result = await principals.verifyPassword(name, password);
+      verified = result ? { ok: true, user: result.user, revision: result.revision, mustChange: result.mustChange } : { ok: false, reason: 'invalid' };
+    }
   } catch (error) {
     if (error instanceof LimitError) return loginPage(options, response, 429, '密码校验繁忙，请稍后重试', secure);
     throw error;
   }
+  if (!verified.ok) {
+    if (verified.reason === 'disabled') {
+      return loginPage(options, response, 403, formatCallError('permission_denied', '这个账号已停用', '请联系管理员'), secure);
+    }
+    return loginPage(options, response, 401, '用户名或密码无效，或账号不可用', secure);
+  }
+  const token = (await principals.openConsoleSession(verified.user.id, verified.revision))?.token ?? null;
   if (token === null) return loginPage(options, response, 401, '用户名或密码无效，或账号不可用', secure);
   options.sessions.clearLoginAttempts(accountKey); options.sessions.clearLoginAttempts(peerKey);
   const session = options.sessions.open(token, secure);

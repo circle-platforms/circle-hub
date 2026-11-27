@@ -242,3 +242,56 @@ test('console password change and setup display NIST rules and enforce all 4 rul
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('disabled account with correct password answers 403 disabled notice without clearing attempts while wrong password, deleted account and Bearer remain generic', async () => {
+  const { randomUUID } = await import('node:crypto');
+  const { wordingProblems } = await import('./console/testing-wording.ts');
+  const password = 'disabled-check-passphrase';
+  const disabledUser = await server.records.principals.createUser(server.admin.principal, '合成停用登录账户', 'user', { password, mustChange: false });
+  const bearer = await server.records.principals.issueToken(server.admin.principal, disabledUser.id, '合成停用客户端');
+  await server.records.principals.setDisabled(server.admin.principal, disabledUser.id, true);
+
+  // Bearer auth remains neutral (401 on /mcp, null on authenticate).
+  assert.equal(await server.records.principals.authenticate('Bearer ' + bearer.token), null);
+  const mcpReply = await new Promise<Reply>((resolve, reject) => {
+    const req = request(new URL('/mcp', server.url), {
+      method: 'POST',
+      headers: { authorization: 'Bearer ' + bearer.token, 'content-type': 'application/json' },
+    }, (res) => {
+      let body = '';
+      res.setEncoding('utf8');
+      res.on('data', (chunk) => body += chunk);
+      res.on('end', () => resolve({ status: res.statusCode!, body, headers: res.headers }));
+    });
+    req.on('error', reject);
+    req.end(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }));
+  });
+  assert.equal(mcpReply.status, 401);
+
+  // Wrong password on disabled account stays generic 401 (does not disclose disabled status).
+  const wrong = await login({ username: disabledUser.name, password: 'synthetic-wrong-passphrase' });
+  assert.equal(wrong.status, 401);
+  assert.match(wrong.body, /用户名或密码无效/);
+  assert.doesNotMatch(wrong.body, /已停用/);
+  assert.equal(cookie(wrong, 'circle_hub_session'), '');
+
+  // Correct password on disabled non-deleted account explains disabled status (HTTP 403) and keeps failure attempts un-cleared.
+  for (let i = 0; i < 4; i++) {
+    const res = await login({ username: disabledUser.name, password });
+    assert.equal(res.status, 403, `attempt ${i + 2}`);
+    assert.ok(res.body.includes('无权限：这个账号已停用。请联系管理员。'));
+    assert.equal(cookie(res, 'circle_hub_session'), '');
+    if (i === 0) assert.deepEqual(wordingProblems(res.body), []);
+  }
+  const throttled = await login({ username: disabledUser.name, password });
+  assert.equal(throttled.status, 429, 'rate limit still locks after 5 attempts even when disabled account submits matching password');
+
+  // Deleted account always stays generic 401 even with matching password.
+  const deletedUser = await server.records.principals.createUser(server.admin.principal, '合成已删登录账户', 'user', { password, mustChange: false });
+  const preview = await server.records.memberDeletions!.preview(server.admin.principal, deletedUser.id);
+  await server.records.memberDeletions!.prepare(server.admin.principal, { ...preview, operation_id: randomUUID() });
+  const deletedReply = await login({ username: deletedUser.name, password });
+  assert.equal(deletedReply.status, 401);
+  assert.match(deletedReply.body, /用户名或密码无效/);
+  assert.doesNotMatch(deletedReply.body, /已停用/);
+});

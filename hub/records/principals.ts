@@ -11,7 +11,7 @@ import { createHmac, randomBytes } from 'node:crypto';
 import { MemberExternalIdentityAudit } from '../../contracts/src/resources.ts';
 import { TokenActionSchema, isPermissionRole, isTokenScope, labelOf } from '../../contracts/generated/vocabulary.ts';
 import type { PermissionRole, TokenScope } from '../../contracts/generated/vocabulary.ts';
-import type { InvitationCheck, InvitationInfo, IssuedInvitation, IssuedToken, OAuthClient, Principal, Principals, RecordStore, TokenInfo, User, UserChange, Transaction } from './api.ts';
+import type { InvitationCheck, InvitationInfo, IssuedInvitation, IssuedToken, OAuthClient, PasswordVerifyResult, Principal, Principals, RecordStore, TokenInfo, User, UserChange, Transaction } from './api.ts';
 import { iso, isoOrNull } from './db.ts';
 import type { Database, PgTransaction, Row } from './db.ts';
 import { sha256Hex } from './digest.ts';
@@ -230,11 +230,17 @@ export class PgPrincipals implements Principals {
     return {configured: row?.configured === true, mustChange: row?.password_must_change === true, revision: Number(row?.password_revision ?? 0)};
   }
 
-  async verifyPassword(name: string, password: string): Promise<{ user: User; revision: number; mustChange: boolean } | null> {
+  async verifyPasswordDetailed(name: string, password: string): Promise<PasswordVerifyResult> {
     const row = typeof name === 'string' && NAME.test(name) ? (await this.#db.query('SELECT * FROM users WHERE name = $1 AND deleted_at IS NULL', [name])).rows[0] : undefined;
     const matches = await matchesPassword(password, row?.password_hash === undefined || row.password_hash === null ? null : String(row.password_hash));
-    if (!matches || row === undefined || row.disabled) return null;
-    return {user:userOf(row),revision:Number(row.password_revision),mustChange:row.password_must_change === true};
+    if (!matches || row === undefined) return { ok: false, reason: 'invalid' };
+    if (row.disabled) return { ok: false, reason: 'disabled' };
+    return { ok: true, user: userOf(row), revision: Number(row.password_revision), mustChange: row.password_must_change === true };
+  }
+
+  async verifyPassword(name: string, password: string): Promise<{ user: User; revision: number; mustChange: boolean } | null> {
+    const verified = await this.verifyPasswordDetailed(name, password);
+    return verified.ok ? { user: verified.user, revision: verified.revision, mustChange: verified.mustChange } : null;
   }
 
   async openConsoleSession(userId: string, revision: number): Promise<IssuedToken | null> {

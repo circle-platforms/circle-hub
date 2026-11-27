@@ -149,6 +149,10 @@ export type InvitationCheck = { ok: true; invitation: string; user: User; expire
 /** The first administrator's username when the installer, init-admin, user create or the setup page is given none. */
 export const DEFAULT_ADMIN_NAME = 'admin';
 
+export type PasswordVerifyResult =
+  | { ok: true; user: User; revision: number; mustChange: boolean }
+  | { ok: false; reason: 'invalid' | 'disabled' };
+
 export interface Principals {
   bindExternalIdentity(by: Principal, issuer: string, subject: string): Promise<void>;
   unbindExternalIdentity(by: Principal, userId: string, issuer?: string): Promise<number>;
@@ -161,6 +165,7 @@ export interface Principals {
   /** Password material never leaves the principals boundary; only this state is public. */
   passwordState(userId: string): Promise<{ configured: boolean; mustChange: boolean; revision: number }>;
   verifyPassword(name: string, password: string): Promise<{ user: User; revision: number; mustChange: boolean } | null>;
+  verifyPasswordDetailed?(name: string, password: string): Promise<PasswordVerifyResult>;
   /** A bounded console credential, hidden from Circle device listings. Refused after a concurrent password change. */
   openConsoleSession(userId: string, revision: number): Promise<IssuedToken | null>;
   resetPassword(by: Principal, userId: string): Promise<string>;

@@ -8,6 +8,7 @@ import { Database, createPool } from './db.ts';
 import { MIGRATIONS, migrate } from './migrations.ts';
 import { PgPrincipals } from './principals.ts';
 import { newId } from './ids.ts';
+import { randomUUID } from 'node:crypto';
 import { sha256Hex } from './digest.ts';
 import { hashPassword, initialPassword, passwordPolicyProblem } from './password.ts';
 
@@ -54,6 +55,15 @@ test('passwords stay salted and private, reset revokes browser sessions, and cha
   assert.equal(await kit.principals.authenticate('Bearer '+bounded.token),null,'browser credential has an absolute lifetime');
   await kit.principals.setDisabled(admin,user.id,true);
   assert.equal(await kit.principals.verifyPassword(user.name,'synthetic-new-password'),null);
+  assert.ok(kit.principals.verifyPasswordDetailed);
+  assert.deepEqual(await kit.principals.verifyPasswordDetailed(user.name,'synthetic-new-password'),{ok:false,reason:'disabled'});
+  assert.deepEqual(await kit.principals.verifyPasswordDetailed(user.name,'wrong'),{ok:false,reason:'invalid'});
+  assert.deepEqual(await kit.principals.verifyPasswordDetailed('不存在','synthetic-new-password'),{ok:false,reason:'invalid'});
+  await kit.principals.setDisabled(admin,user.id,false);
+  assert.equal((await kit.principals.verifyPasswordDetailed(user.name,'synthetic-new-password')).ok,true);
+  const preview=await kit.memberDeletions!.preview(admin,user.id);
+  await kit.memberDeletions!.prepare(admin,{...preview,operation_id:randomUUID()});
+  assert.deepEqual(await kit.principals.verifyPasswordDetailed(user.name,'synthetic-new-password'),{ok:false,reason:'invalid'},'deleted accounts never distinguish disabled from invalid');
 });
 
 test('the password migration preserves version-7 accounts and Circle credentials until an explicit reset',async t=>{
