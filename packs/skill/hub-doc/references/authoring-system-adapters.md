@@ -157,31 +157,31 @@
 
 ### 2. 从本地打包校验到尝试连接与上线步骤
 
-1. **生成清单并做本地打包检验**：
+1. **生成清单 `files` 签名并校验摘要**（独立包目录无需额外 `api.ts`，可直接用 Node 计算除 `pack.json`、`README.md`、`api.ts`、`*.test.ts` 外全部包文件的 `sha256` 与 `size` 并写入 `pack.json`；若为仓库内置包并已自带 `api.ts`，也可跑 `node packs/system/<包ID>/api.ts sign && check`）：
    ```sh
-   node packs/system/custom-kb/api.ts sign
-   node packs/system/custom-kb/api.ts check
+   node --input-type=module -e "import { createHash } from 'node:crypto'; import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'; import { join } from 'node:path'; const dir = process.argv[1], mode = process.argv[2], walk = (p, b = '') => readdirSync(p).sort().flatMap(n => { const f = join(p, n), r = b ? b + '/' + n : n; if (statSync(f).isDirectory()) return walk(f, r); return ['pack.json', 'README.md', 'api.ts'].includes(r) || r.endsWith('.test.ts') ? [] : [{ path: r, buf: readFileSync(f) }]; }); const files = walk(dir).map(({ path, buf }) => ({ path, sha256: createHash('sha256').update(buf).digest('hex'), size: buf.byteLength })); const m = JSON.parse(readFileSync(join(dir, 'pack.json'), 'utf8')); if (mode === 'check') { if (JSON.stringify(m.files) !== JSON.stringify(files)) throw new Error('pack.json files mismatch'); } else writeFileSync(join(dir, 'pack.json'), JSON.stringify({ ...m, files }, null, 2) + '\n');" packs/system/custom-kb sign
+   node --input-type=module -e "import { createHash } from 'node:crypto'; import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'; import { join } from 'node:path'; const dir = process.argv[1], mode = process.argv[2], walk = (p, b = '') => readdirSync(p).sort().flatMap(n => { const f = join(p, n), r = b ? b + '/' + n : n; if (statSync(f).isDirectory()) return walk(f, r); return ['pack.json', 'README.md', 'api.ts'].includes(r) || r.endsWith('.test.ts') ? [] : [{ path: r, buf: readFileSync(f) }]; }); const files = walk(dir).map(({ path, buf }) => ({ path, sha256: createHash('sha256').update(buf).digest('hex'), size: buf.byteLength })); const m = JSON.parse(readFileSync(join(dir, 'pack.json'), 'utf8')); if (mode === 'check') { if (JSON.stringify(m.files) !== JSON.stringify(files)) throw new Error('pack.json files mismatch'); } else writeFileSync(join(dir, 'pack.json'), JSON.stringify({ ...m, files }, null, 2) + '\n');" packs/system/custom-kb check
    ```
 2. **Hub 试运行预检并发布系统包**：
    ```sh
    circle-hub pack publish packs/system/custom-kb --stage --dry-run
    circle-hub pack publish packs/system/custom-kb --stage
    ```
-3. **录入所需凭据**（若 `auth.kind` 为 `static_header` 或 `login_token`，从标准输入写入密钥库）：
+3. **录入所需凭据**（若 `auth.kind` 为 `static_header` 或 `login_token`，从标准输入写入密钥库并附 `--reason`）：
    ```sh
-   printf '%s\n' '<secret-value>' | circle-hub secret set --name CUSTOM_KB_KEY
+   printf '%s\n' '<secret-value>' | circle-hub secret set --name CUSTOM_KB_KEY --reason '接入自定义知识库凭据'
    ```
 4. **先试后存——网页控制台「尝试连接（`06-2`）」**：
-   - 登录 Hub 管理控制台进入 `/console/operations/system`，选定刚发布的系统包并填写环境、`--origin` 地址与密钥名，点击 **「尝试连接」**。
+   - 登录 Hub 管理控制台进入 `/console/operations/system`，选定刚发布的系统包并填写环境（`test` / `shared` / `production`）、`--origin` 地址与密钥名，点击 **「尝试连接」**。
    - 该动作不保存资源与凭据记录，仅按同源/明文策略与 `D01 R[9]` 单次登录限制，逐一探测无参字面路径只读路由并写入 `trial-report@1`（含 HTTP 状态、内容类型、大小、耗时，绝不落盘响应正文或密钥）。需参数的路由如实报告「未尝试」。
 5. **当场核对保存并授权使用**：
    ```sh
    circle-hub resource add custom-kb \
      --name 'CUSTOM-KB-PROD' \
-     --environment prod \
+     --environment production \
      --origin kb-api=https://192.0.2.30 \
      --all
-   # 验证配置与单次试读、查看管理员调用事件：
+   # 验证配置与单次试读（可传资源唯一名称或编号）、查看管理员调用事件：
    circle-hub resource show CUSTOM-KB-PROD
    circle-hub resource read CUSTOM-KB-PROD doc DOC-001 --events
    ```

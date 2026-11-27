@@ -8,18 +8,18 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "f3c36522581bf9baac626e701fafe30de8c225a135b0feab89589b55bc7f6245",
-      "size": 5226
+      "sha256": "02ca8cbedbdf916e36831a5225c95097ec0048231005ed6d5df056eccb903032",
+      "size": 5219
     },
     {
       "path": "references/authoring-packs.md",
-      "sha256": "423d4d461a9c02d955c9e805065cb1672fe726b9007b4debba28dffb9791b9a9",
-      "size": 14287
+      "sha256": "48eb7c5bad39b2fee8768a5e187ecb2361738dcbcdfbd6eb742145161058b24a",
+      "size": 14529
     },
     {
       "path": "references/authoring-system-adapters.md",
-      "sha256": "5f7594d6875cadeaf24fb1c5839b1dcdb641a29363ff873c9a2350494982bffe",
-      "size": 13019
+      "sha256": "b3a0dfd4ceab79c4a6abf173077c909bb5c7229f39e8208d1d366f9cb291e2e6",
+      "size": 15332
     },
     {
       "path": "references/automation-platform-guide.md",
@@ -33,8 +33,8 @@
     },
     {
       "path": "references/setup-members-and-platforms.md",
-      "sha256": "9cff72441a2b043b68ef20473fa4835e322172573a8db153005f2929e6aebb6e",
-      "size": 11499
+      "sha256": "bf616ec40ec4f97cd8c5edaa4fc3b3a8ebcf2d63778a4297c9d1c12a2e7211fa",
+      "size": 11962
     },
     {
       "path": "skill.json",

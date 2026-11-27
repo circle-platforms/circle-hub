@@ -161,7 +161,8 @@ test('every authenticated caller discovers hub-doc and reads references via get_
   assert.match(authoringPacksText, /fflate/);
   assert.match(authoringPacksText, /publish\.version_reused/);
   assert.match(authoringPacksText, /publish\.version_withdrawn/);
-  assert.match(authoringPacksText, /circle-hub pack retire/);
+  assert.match(authoringPacksText, /circle-hub pack uninstall/);
+  assert.doesNotMatch(authoringPacksText, /circle-hub pack retire/);
   assert.match(authoringPacksText, /circle-hub pack publish .*--dry-run/);
 
   const authoringAdaptersText = GetNodesOutput.parse(

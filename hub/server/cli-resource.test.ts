@@ -188,4 +188,7 @@ test('resource list, update and show print names without internal ids', async ()
   assert.equal(await resourceCommand(session, ['show', listing.id]), 0);
   assert.equal(out[0], '合成资源 synthetic-system@1.0.0');
   assert.doesNotMatch(out.join('\n'), /res_/);
+  out.length = 0;
+  assert.equal(await resourceCommand(session, ['show', listing.name]), 0);
+  assert.equal(out[0], '合成资源 synthetic-system@1.0.0');
 });

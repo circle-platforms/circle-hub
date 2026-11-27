@@ -21,7 +21,7 @@ description: 要回答如何添加 Hub 成员、设置团队与角色、接入�
 | 成员、团队与权限；业务系统接入与测试 | `references/setup-members-and-platforms.md` | 初始化管理员；创建成员；邀请码与访问令牌连接；团队创建与成员分配；`admin`/`user` 权限边界；`plm`、`agile-platform`、`openkm`、`manual-store`、`svn`、`build-site`、`wecom-robot`、`version-server`、`automation-platform` 接入步骤、凭据与连接试读；HTTP 403 与 Hub 未分配故障分流 |
 | 自动化测试平台配置与环境使用 | `references/automation-platform-guide.md` | 管理员发布清单/档案与登记执行器；无环境时的三条去路；`test-bed` 搜索、自主选床、登记归属、`acquire`/`release`/`force_release` 规则；`bed-install` 装构建；共用分配、不动他人、禁止直连跑正式用例与设备报障找谁 |
 | 测试环境从头搭建与差异设备评估 | `references/env-build-guide.md` | 跳板机前置条件（系统与工具、内网全角色可达、有外网在线与无外网 `scp` 离线分支）；五类角色与接线规则（触发器-监听器与盲地址规避）；IP/子网/网关/保留段规划；少设备、异构型号或少许可时的逐条可编译性评估规程 |
-| 自建工作流包与通用技能包开发、校验与发布 | `references/authoring-packs.md` | Agent Skills 目录与 `SKILL.md <= 500` 行规范；`pack@1`、`skill@1`、`workflow@1`、`requirements@1`、`checks@1`、`slots@1` 严格契约；五类调用错误文案；沙箱纯函数与 `SANDBOX_IMPORT_POLICY` 限制；组合包依赖闭环；单版本不可覆盖与 `retire` 退役期规则；`api.ts sign/check` 与 `circle-hub pack publish --dry-run` 校验上线全流程 |
+| 自建工作流包与通用技能包开发、校验与发布 | `references/authoring-packs.md` | Agent Skills 目录与 `SKILL.md <= 500` 行规范；`pack@1`、`skill@1`、`workflow@1`、`requirements@1`、`checks@1`、`slots@1` 严格契约；五类调用错误文案；沙箱纯函数与 `SANDBOX_IMPORT_POLICY` 限制；组合包依赖闭环；单版本不可变与已下线版本隔离；`api.ts sign/check` 与 `circle-hub pack publish --dry-run` 校验上线全流程 |
 | 新增 `system@1` 只读业务系统包与 MCP 资源适配 | `references/authoring-system-adapters.md` | `system@1` 角色拆分、只读路由白名单与参数/体封闭模式；`auth`（`none`/`static_header`/`login_token`）与 `D01 R[9]` 单次登录保护；`reads` 规划/投影与 `B02 R[11]` 响应敏感隔离；标准 MCP `resources/*` 与 HTTP `ETag`/`If-None-Match`/`If-Modified-Since`/304 条件核对；`D05 R[3]` 报错分流；最小 `system@1` 示例与「尝试连接（`06-2`）」试连上线全流程 |
 
 ## 核心边界速览

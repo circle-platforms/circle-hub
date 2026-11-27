@@ -80,8 +80,8 @@ circle-hub resource unassign <资源ID> (--team=<团队名或ID> | --all)
 
 | 系统包 ID | 中文名称 | `--origin` 角色名 | 认证方式与 `--credential` 项 | 关键 `settings` 说明 | 读取前缀 |
 | --- | --- | --- | --- | --- | --- |
-| `plm` | PLM 查询服务 | `plm-oauth`、`plm-api` | `login_token`：`username`（明文）、`password`（密钥库保存 `Base64(SHA-512(明文))`） | 可选 `build_story_field`、`bug_fix_field`、`bug_fix_actions`（须按真实返回字段核实后填，勿猜默认名） | `plm:bug`、`plm:bugs`、`plm:bug-list`、`plm:story`、`plm:stories`、`plm:products`、`plm:builds` |
-| `agile-platform` | 敏捷测试平台 | `agile-oauth`、`agile-api` | `login_token`：`username`（明文）、`password`（`sha512_base64`） | `roots`（配置的根目录列表，取前 10 个枚举目录） | `agile:tree`、`agile:mindmap`、`agile:case`、`agile:search` |
+| `plm` | PLM 查询服务 | `plm-oauth`、`plm-api` | `login_token`：`username`（明文）、`password`（标准输入传**明文密码**，命令行加 `--digest <密钥名>=sha512_base64` 由 Hub 存摘要；**勿手工预散列为 `Base64(SHA-512)` 避免二次摘要**） | 可选 `build_story_field`、`bug_fix_field`、`bug_fix_actions`（须按真实返回字段核实后填，勿猜默认名） | `plm:bug`、`plm:bugs`、`plm:bug-list`、`plm:story`、`plm:stories`、`plm:products`、`plm:builds` |
+| `agile-platform` | 敏捷测试平台 | `agile-oauth`、`agile-api` | `login_token`：`username`（明文）、`password`（标准输入传**明文密码**，加 `--digest <密钥名>=sha512_base64`） | `roots`（配置的根目录列表，取前 10 个枚举目录） | `agile:tree`、`agile:mindmap`、`agile:case`、`agile:search` |
 | `openkm` | 文档库（OpenKM） | `openkm` | `static_header`（原始 Authorization 头）：`authorization` | `spec_folders`（建议显式配置可读规格目录数组）、`cli_folder`、`app_folder`、`qa_folder`、`cli_file`、`app_file` | `openkm:file`、`openkm:cli`、`openkm:app`、`openkm:spec-search`、`openkm:qa-search`、`openkm:spec-list` |
 | `manual-store` | 手册库 | `manual-store` | `none`（匿名只读，无凭据） | 同上：`spec_folders`、`cli_folder`、`app_folder`、`qa_folder`、`cli_file`、`app_file` | `manual:file`、`manual:cli`、`manual:app`、`manual:spec-search`、`manual:qa-search`、`manual:spec-list` |
 | `svn` | SVN 只读仓库 | `svn` | `static_header`（原始 Authorization 头）：`authorization` | **必填** `repository_path`（服务器 `href` 中仓库根的绝对路径，如 `/synthetic-repository`，不含协议或主机） | `svn:directory`、`svn:file`、`svn:directory-at` |
@@ -93,19 +93,19 @@ circle-hub resource unassign <资源ID> (--team=<团队名或ID> | --all)
 `version-server` 与 `automation-platform` CLI 接入示例（同样适用 `--values`、`disable|enable`、`assign --team` 或 `--all`）：
 
 ```sh
-printf '%s\n' '<version-server-bearer>' | circle-hub secret set --name VERSION_TOKEN
-printf '%s\n' '<automation-platform-bearer>' | circle-hub secret set --name AP_TOKEN
+printf '%s\n' '<version-server-bearer>' | circle-hub secret set --name VERSION_TOKEN --reason '接入版本服务器凭据'
+printf '%s\n' '<automation-platform-bearer>' | circle-hub secret set --name AP_TOKEN --reason '接入自动化平台凭据'
 
 circle-hub resource add version-server \
   --name 'VERSION-PROD' \
-  --environment prod \
+  --environment production \
   --origin version-server=https://192.0.2.25 \
   --credential access_token=VERSION_TOKEN \
   --all
 
 circle-hub resource add automation-platform \
   --name 'AP-PROD' \
-  --environment prod \
+  --environment production \
   --origin automation-api=https://192.0.2.26 \
   --credential access_token=AP_TOKEN \
   --all
@@ -114,18 +114,18 @@ circle-hub resource add automation-platform \
 ### 3. CLI 接入示例（`plm` 为例，地址使用文档示例网段）
 
 ```sh
-# 1. 从标准输入写入凭据（password 按包要求由 Hub 或管理员提供对应摘要）
-printf '%s\n' '<plm-account>' | circle-hub secret set --name PLM_USER
-printf '%s\n' '<plm-password-or-digest>' | circle-hub secret set --name PLM_PASS
+# 1. 从标准输入写入明文凭据（--reason 必填；password 加 --digest 由 Hub 按包要求转为 sha512_base64 存入）
+printf '%s\n' '<plm-account>' | circle-hub secret set --name PLM_USER --reason '接入 PLM 服务账号'
+printf '%s\n' '<plm-password>' | circle-hub secret set --name PLM_CRED --digest PLM_CRED=sha512_base64 --reason '接入 PLM 服务密码'
 
-# 2. 添加并当场验证 PLM 资源，分配给全体成员（或用 --team=<团队名或ID>）
+# 2. 添加并当场验证 PLM 资源（--environment 取 test / shared / production 之一），分配给全体成员（或用 --team=<团队名或ID>）
 circle-hub resource add plm \
   --name 'PLM-PROD' \
-  --environment prod \
+  --environment production \
   --origin plm-oauth=https://192.0.2.20 \
   --origin plm-api=https://192.0.2.21 \
   --credential username=PLM_USER \
-  --credential password=PLM_PASS \
+  --credential password=PLM_CRED \
   --all
 ```
 
