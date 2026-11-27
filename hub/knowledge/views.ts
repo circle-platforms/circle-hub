@@ -1946,7 +1946,7 @@ export function viewReader(views: KnowledgeViews): ExternalReaderPort {
 export function routeKnowledgeViews(views: ExternalReaderPort, other: ExternalReaderPort): ExternalReaderPort {
   const ours = (id: string): boolean => typeof id === 'string' && id.startsWith(`${VIEW_SYSTEM}:`);
   return {
-    accepts: (id: string) => (ours(id) ? views.accepts(id) : other.accepts(id)),
+    accepts: (id: string, context?: ExternalReadContext) => (ours(id) ? views.accepts(id, context) : other.accepts(id, context)),
     read: (id: string, context: ExternalReadContext) => (ours(id) ? views.read(id, context) : other.read(id, context)),
   };
 }

@@ -1304,8 +1304,8 @@ appends a revocation for every active member, pack and resource assignment, then
 be registered again. Team writes lock user rows in ID order before the team and authorization locks.
 
 Pack assignment accepts direct users and teams through separate wrappers. Resource assignment uses `resource_assign`
-and accepts only a team or all enabled accounts. `canUseResource(userId,resourceId)` checks the current enabled account;
-administrator status alone does not grant business reads; administrators still manage unassigned resources. A single SQL permission snapshot collects the
+and accepts only a team or all enabled accounts (for business systems; environments keep `canUseEnvironment`). `canUseResource(userId,resourceId)` checks the current enabled account:
+enabled administrators read all enabled shared business-system resources by default without an extra `resource_assign` grant (revised R01 R[2], R[13]), while non-admin members require a team or `*` grant and disabled/deleted accounts receive `false`. A single SQL permission snapshot collects the
 current account, direct decisions, team registrations, membership decisions, team grants and pack audiences. The same
 snapshot drives `canUse`, `packs`, resource grants and pack-user sharing. Batch pack/user queries use that implementation.
 Frozen runs, remote work and stored results are not cancelled or rewritten by team withdrawal.

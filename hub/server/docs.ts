@@ -326,7 +326,7 @@ export function createDocs(deps: DocsDeps): Docs {
 export function routeDocs(docs: ExternalReaderPort, other: ExternalReaderPort): ExternalReaderPort {
   const ours = (id: string): boolean => typeof id === 'string' && id.startsWith('doc:');
   return {
-    accepts: (id) => (ours(id) ? docs.accepts(id) : other.accepts(id)),
+    accepts: (id, context) => (ours(id) ? docs.accepts(id, context) : other.accepts(id, context)),
     read: (id, context) => (ours(id) ? docs.read(id, context) : other.read(id, context)),
   };
 }

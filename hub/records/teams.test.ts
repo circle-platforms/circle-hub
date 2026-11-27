@@ -4,7 +4,7 @@ import { TeamId } from '../../contracts/api.ts';
 import { openTestRecords } from '../testing/records.ts';
 import { Database, createPool } from './db.ts';
 import { AccessError, ConflictError } from './errors.ts';
-import { captureRequestPermissions, withRequestPermissions } from './request-permissions.ts';
+import { RequestPermissions, captureRequestPermissions, withRequestPermissions } from './request-permissions.ts';
 import { sha256Hex } from './digest.ts';
 
 async function world(t: import('node:test').TestContext) {
@@ -78,7 +78,11 @@ test('multiple teams union with direct assignments in snapshots, batches and pac
 
 test('resource team and all-account grants require current enabled accounts',async t=>{
   const w=await world(t),team=await w.teams.create(w.admin,'合成资源组');
-  assert.equal(await w.kit.authorizations.canUseResource(w.admin.id,'synthetic-system'),false);await w.teams.add(w.admin,team.id,w.alice.id);
+  // Revised R01 R[2], R[13] (agy-1127-goal.md Step 08): enabled administrators read shared business-system resources by default without resource_assign.
+  assert.equal(await w.kit.authorizations.canUseResource(w.admin.id,'synthetic-system'),true);
+  assert.equal(new RequestPermissions(w.admin.id,{...w.admin,disabled:true},new Date(),[]).canUseResource('synthetic-system'),false);
+  assert.equal(new RequestPermissions(w.admin.id,{...w.admin,deleted_at:new Date().toISOString()},new Date(),[]).canUseResource('synthetic-system'),false);
+  await w.teams.add(w.admin,team.id,w.alice.id);
   await w.kit.authorizations.assignResource(w.admin,'synthetic-system',team.id);
   assert.equal(await w.kit.authorizations.canUseResource(w.alice.id,'synthetic-system'),true);
   assert.equal(await w.kit.authorizations.canUseResource(w.bob.id,'synthetic-system'),false);

@@ -313,17 +313,24 @@ export function createConnectors(options: ConnectorsOptions): Connectors {
     return runtime;
   }
 
-  /** Enabled resources whose system pack declares the external type, with the read that serves it. */
-  async function resolve(type: string, context?: ExternalReadContext): Promise<{ runtime: ResourceRuntime; read: ReadDeclaration }[]> {
+  /** Enabled resources whose system pack declares the external type, distinguishing authorized vs unassigned resources. */
+  async function resolveResources(
+    type: string,
+    context?: ExternalReadContext,
+  ): Promise<{
+    allowed: { runtime: ResourceRuntime; read: ReadDeclaration }[];
+    unassigned: { resource: ResourceContextInfo; systemTitle: string }[];
+  }> {
     registry.invalidate();
-    const out: { runtime: ResourceRuntime; read: ReadDeclaration }[] = [];
+    const allowed: { runtime: ResourceRuntime; read: ReadDeclaration }[] = [];
+    const unassigned: { resource: ResourceContextInfo; systemTitle: string }[] = [];
     for (const state of await registry.states()) {
       if (!state.enabled) continue;
-      if (context && !await records.authorizations.canUseResource(context.principal.id, state.resource.id)) continue;
       let loaded;
       try {
         loaded = await loadBound(state);
       } catch(error) {
+        if (context && !await records.authorizations.canUseResource(context.principal.id, state.resource.id)) continue;
         const failed=asConnectorError(error,'PACK_UNAVAILABLE');
         const reason=redactor.text(`资源 ${state.resource.id} 的绑定不可读：${failed.code}：${failed.message}；缺少原包的核验结果，请管理员恢复原包或重新配置`);
         event('resource_binding_failed',{resource:state.resource.id,code:failed.code,reason});
@@ -331,18 +338,25 @@ export function createConnectors(options: ConnectorsOptions): Connectors {
         continue;
       }
       const read = loaded.profile.reads.find((r) => r.external === type);
-      if (read !== undefined) {
-        try {
-          out.push({ runtime: await runtimeOf(state, loaded, context), read });
-        } catch (error) {
-          if (typeof error === 'object' && error !== null) {
-            failedSystem.set(error, { resource: state.resource, systemTitle: loaded.profile.title });
-          }
-          throw error;
+      if (read === undefined) continue;
+      if (context && !await records.authorizations.canUseResource(context.principal.id, state.resource.id)) {
+        unassigned.push({ resource: state.resource, systemTitle: loaded.profile.title });
+        continue;
+      }
+      try {
+        allowed.push({ runtime: await runtimeOf(state, loaded, context), read });
+      } catch (error) {
+        if (typeof error === 'object' && error !== null) {
+          failedSystem.set(error, { resource: state.resource, systemTitle: loaded.profile.title });
         }
+        throw error;
       }
     }
-    return out;
+    return { allowed, unassigned };
+  }
+
+  async function resolve(type: string, context?: ExternalReadContext): Promise<{ runtime: ResourceRuntime; read: ReadDeclaration }[]> {
+    return (await resolveResources(type, context)).allowed;
   }
 
   const engine = new ReadEngine({
@@ -407,13 +421,30 @@ export function createConnectors(options: ConnectorsOptions): Connectors {
         }
         const subject = typeof id === 'string' ? parseExternal(id) : null;
         if (subject === null) return { ok: false, id: shown, reason: `${redactor.text(shown)} 不是外部对象标识` };
-        const candidates = await resolve(`${subject.system}:${subject.type}`,context);
+        const externalType = `${subject.system}:${subject.type}`;
+        const { allowed: candidates, unassigned } = await resolveResources(externalType, context);
+        if (candidates.length === 0 && unassigned.length > 0) {
+          const ids = unassigned.map((u) => u.resource.id);
+          const names = unassigned.map((u) => redactor.text(formatSystemLabel(u.resource, u.systemTitle))).join('、');
+          const reason = `当前用户没有权限读取声明外部类型 ${externalType} 的已启用资源 ${ids.join('、')}；下一步：${ids.map((r) => `circle-hub resource assign ${r} --team <团队名>`).join('；')}`;
+          event('read_unresolved', { external: subject.id, reason });
+          return {
+            ok: false,
+            id: subject.id,
+            reason,
+            inputError: {
+              code: 'SOURCE_NOT_PERMITTED',
+              message: `当前账户尚未在 Hub 获分配使用业务系统 ${names}（${externalType}），没有读取权限`,
+              fix: '请联系管理员在 Hub 把该业务系统资源分配给你或你所在的团队后再重新开始',
+            },
+          };
+        }
         if (candidates.length !== 1) {
           const ids = candidates.map((c) => c.runtime.resource.id);
           const reason =
             ids.length === 0
-              ? `没有启用的资源声明外部类型 ${subject.system}:${subject.type}（或其系统包不可用）`
-              : `${ids.length} 个启用的资源都声明了外部类型 ${subject.system}:${subject.type}：${ids.join('、')}`;
+              ? `没有启用的资源声明外部类型 ${externalType}（或其系统包不可用）`
+              : `${ids.length} 个启用的资源都声明了外部类型 ${externalType}：${ids.join('、')}`;
           event('read_unresolved', { external: subject.id, reason });
           const exit = readExit('RESOURCE_UNAVAILABLE');
           const command = ids.length === 0 ? adminCommand('list', '') : ids.map((resource) => adminCommand('show', resource)).join('；');
