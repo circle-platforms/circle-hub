@@ -298,15 +298,20 @@ describe('init-admin and the operator token', () => {
   });
 
   test(`init-admin without a name creates the first admin as ${DEFAULT_ADMIN_NAME}, which signs in with the password read from stdin`, async () => {
+    const rejected = await setup({ initAdmin: false });
+    rejected.stdin.push('synthetic-default-admin-password');
+    const refused = await rejected.run(['init-admin', '--password-stdin']);
+    assert.equal(refused.code, 2, refused.text);
+    assert.match(refused.text, /当前用户名/);
     const admin = await setup({ initAdmin: false });
-    admin.stdin.push('synthetic-default-admin-password');
+    admin.stdin.push('synthetic-default-root-passphrase');
     const created = await admin.run(['init-admin', '--password-stdin']);
     assert.equal(created.code, 0, created.text);
     assert.match(created.text, new RegExp(`已建立第一位管理员 ${DEFAULT_ADMIN_NAME}$`, 'm'));
     assert.doesNotMatch(created.text, /usr_/);
     if (admin.tokens?.value) secrets.add(admin.tokens.value);
     await withKit(admin, async (kit) => {
-      const signed = await kit.principals.verifyPassword(DEFAULT_ADMIN_NAME, 'synthetic-default-admin-password');
+      const signed = await kit.principals.verifyPassword(DEFAULT_ADMIN_NAME, 'synthetic-default-root-passphrase');
       assert.equal(signed?.user.role, 'admin');
       assert.equal(signed?.mustChange, false);
     });

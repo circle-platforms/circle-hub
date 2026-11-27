@@ -17,7 +17,7 @@ import type { Database, PgTransaction, Row } from './db.ts';
 import { sha256Hex } from './digest.ts';
 import { AccessError, ConflictError, IntegrityError, LimitError } from './errors.ts';
 import { newId } from './ids.ts';
-import { hashPassword, initialPassword, matchesPassword } from './password.ts';
+import { hashPassword, initialPassword, matchesPassword, passwordPolicyProblem } from './password.ts';
 import { requestPermissions } from './request-permissions.ts';
 import { createRecordStore } from './store.ts';
 import { appendTokenIssuance } from './token-issuance.ts';
@@ -257,6 +257,8 @@ export class PgPrincipals implements Principals {
   }
 
   async changePassword(by: Principal, current: string, next: string): Promise<boolean> {
+    const policyProblem = passwordPolicyProblem(next, { username: by.name });
+    if (policyProblem !== null) throw new TypeError(policyProblem);
     const found=await this.#db.query('SELECT password_hash, password_revision FROM users WHERE id = $1 AND NOT disabled',[by.id]);
     const row=found.rows[0];
     if (!row || !await matchesPassword(current,row.password_hash === null ? null : String(row.password_hash)) || next === current) return false;
