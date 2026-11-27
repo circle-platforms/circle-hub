@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "recompose",
-  "version": "1.3.3",
+  "version": "1.3.4",
   "kind": "workflow",
   "title": "recompose",
   "description": "独立重组工作阶段，非平台默认能力",
@@ -13,7 +13,7 @@
   "embeds": [
     {
       "pack": "mindmap-format",
-      "version": "1.0.27",
+      "version": "1.0.28",
       "module": "case-structure"
     },
     {
@@ -65,8 +65,8 @@
     },
     {
       "path": "functions/generated/skills/mindmap-format/case-structure/index.ts",
-      "sha256": "b69f6213de0a3b536b9e5f39c75ca315b6e2a6b9d5dabdbf5d2dded42d6212e2",
-      "size": 13681
+      "sha256": "98b5a39d5dc21bf9017bec09e014a5f1c471a8dcdd0a7c699624ec3915e4ecbf",
+      "size": 26976
     },
     {
       "path": "functions/generated/skills/mindmap-format/case-structure/policy.json",
@@ -110,8 +110,8 @@
     },
     {
       "path": "functions/recompose-evidence.ts",
-      "sha256": "9e6a499c86419beaf0f0c8b77f404a0ca097a56f32859961c7fbbb4da73a33f4",
-      "size": 4701
+      "sha256": "699ceeef900feb019c1bde9d1be6cd363c1957aa363387759852a1910b200ff4",
+      "size": 4720
     },
     {
       "path": "functions/record-shape.ts",

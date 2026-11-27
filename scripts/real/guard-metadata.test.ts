@@ -48,12 +48,15 @@ function releasedToolsFixture() {
   const dir = mkdtempSync(join(tmpdir(), 'guard-released-paths-'));
   const home = join(dir, 'home'); const { workdir } = writeHome({ home, profile: 'ops', hubUrl: 'http://127.0.0.1:7420/mcp' }, endpoint, 'synthetic');
   const tools = join(home, 'skills', 'case-compile', 'tools'); mkdirSync(tools, { recursive: true }); writeFileSync(join(tools, '..', 'SKILL.md'), '# Synthetic\n');
-  for (const name of ['generate-workbook', 'normalize-mindmap']) {
+  for (const name of ['generate-workbook']) {
     writeFileSync(join(tools, `${name}.ts`), 'export const syntheticEntry = true;');
     writeFileSync(join(tools, `${name}.cli.json`), readFileSync(new URL(`../../packs/workflow/case-compile/tools/${name}.cli.json`, import.meta.url)));
   }
+  const mmTools = join(home, 'skills', 'mindmap-format', 'tools'); mkdirSync(mmTools, { recursive: true }); writeFileSync(join(mmTools, '..', 'SKILL.md'), '# Synthetic\n');
+  writeFileSync(join(mmTools, 'read-mindmap.ts'), 'export const syntheticEntry = true;');
+  writeFileSync(join(mmTools, 'read-mindmap.cli.json'), readFileSync(new URL('../../packs/skill/mindmap-format/tools/read-mindmap.cli.json', import.meta.url)));
   const env = environment(home, workdir, 'ops-allow.declaration.json');
-  return { dir, home, workdir, tools, call: async (command: string) => decisionOf(await decideRaw(env, JSON.stringify({ hook_event_name: 'PreToolUse', cwd: workdir, tool_name: 'execute', tool_input: { command } }))), close: () => rmSync(dir, { recursive: true, force: true }) };
+  return { dir, home, workdir, tools, mmTools, call: async (command: string) => decisionOf(await decideRaw(env, JSON.stringify({ hook_event_name: 'PreToolUse', cwd: workdir, tool_name: 'execute', tool_input: { command } }))), close: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
 test('workbook CLI allows source-manifest mode without the contract, profile and inventory overrides', async () => {
@@ -74,7 +77,7 @@ test('all declared local workbook inputs and mindmap input enforce workspace con
       const result = await f.call(`node '${workbook}' ${Object.entries(values).map(([key, value]) => `--${key} '${value}'`).join(' ')}`);
       assert.equal(result.decision, 'deny', option); assert.equal(result.refusal?.category, 'permission_denied', option);
     }
-    const normalized = await f.call(`node '${join(f.tools, 'normalize-mindmap.ts')}' --in '${join(f.dir, 'outside')}' --out inputs/normalized.json`);
+    const normalized = await f.call(`node '${join(f.mmTools, 'read-mindmap.ts')}' file --source '${join(f.dir, 'outside')}' --normalize-out inputs/normalized.json`);
     assert.equal(normalized.decision, 'deny'); assert.equal(normalized.refusal?.category, 'permission_denied');
   } finally { f.close(); }
 });

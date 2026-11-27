@@ -14,7 +14,7 @@
   "embeds": [
     {
       "pack": "mindmap-format",
-      "version": "1.0.27",
+      "version": "1.0.28",
       "module": "case-structure"
     },
     {
@@ -48,8 +48,8 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "4294bfc92961196b6104471f1e76cddc47a98db358aa306ab18f2b8d3a26a1c8",
-      "size": 18233
+      "sha256": "ba6179562854a85ca37ea481b1343ebac64978fa1c6b937db730f0a0f7ca6cf8",
+      "size": 18305
     },
     {
       "path": "agents/compile-attributor.md",
@@ -195,11 +195,6 @@
       "path": "functions/canonical-json.ts",
       "sha256": "7b6ed816a84b9cc987dec0523309eb7348e0d172c78e33f6cfa9bcfee07d9e9c",
       "size": 1489
-    },
-    {
-      "path": "functions/cases.ts",
-      "sha256": "5a7ad31acbfa317d68edc1d922e253718fb2024918f4b66f1c35e4d176ac8eb7",
-      "size": 8176
     },
     {
       "path": "functions/catalog-selection.ts",
@@ -368,8 +363,8 @@
     },
     {
       "path": "functions/generated/skills/mindmap-format/case-structure/index.ts",
-      "sha256": "b69f6213de0a3b536b9e5f39c75ca315b6e2a6b9d5dabdbf5d2dded42d6212e2",
-      "size": 13681
+      "sha256": "98b5a39d5dc21bf9017bec09e014a5f1c471a8dcdd0a7c699624ec3915e4ecbf",
+      "size": 26976
     },
     {
       "path": "functions/generated/skills/mindmap-format/case-structure/policy.json",
@@ -508,8 +503,8 @@
     },
     {
       "path": "functions/project.ts",
-      "sha256": "a53435908a0b62e17da4334f871fe9b238e2c0d7fcb4ca00987a0011f614aa91",
-      "size": 32952
+      "sha256": "061ce57793405caf144dcd3ae11e5c9fe3d1744a3a4aa1f9439bde804d353679",
+      "size": 29345
     },
     {
       "path": "functions/quote-sources.ts",
@@ -538,8 +533,8 @@
     },
     {
       "path": "functions/recompose-evidence.ts",
-      "sha256": "9e6a499c86419beaf0f0c8b77f404a0ca097a56f32859961c7fbbb4da73a33f4",
-      "size": 4701
+      "sha256": "699ceeef900feb019c1bde9d1be6cd363c1957aa363387759852a1910b200ff4",
+      "size": 4720
     },
     {
       "path": "functions/recomposition.ts",
@@ -1205,16 +1200,6 @@
       "path": "tools/generate-workbook.ts",
       "sha256": "d242db2a5a638ed07bbfeddef42e9b8ecbadd01749f19a7bd26dd3878a6bd443",
       "size": 20341
-    },
-    {
-      "path": "tools/normalize-mindmap.cli.json",
-      "sha256": "ab54767004290dcfacd46a17335549b5a4e5d72d64b9c3a84fedb10bc40f100e",
-      "size": 709
-    },
-    {
-      "path": "tools/normalize-mindmap.ts",
-      "sha256": "d403dab47b02ac55f39958c2475633f66a7265b7f03812115b8ca6467ef63191",
-      "size": 3782
     },
     {
       "path": "tools/open-compile.cli.json",

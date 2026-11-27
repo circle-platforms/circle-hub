@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { kityminderParser } from '../../../api.ts';
-import { analyzeStructure } from './index.ts';
+import { analyzeStructure, documentIdOf, normalizeMindmap, readMindmapCases, rootDocumentId } from './index.ts';
 const parse = (root: any) => kityminderParser.parse(Buffer.from(JSON.stringify({ root })), {}).model;
 const node = (id: string, text: string, children: any[] = [], data = {}) => ({ data: { id, text, ...data }, children });
 const caseNode = (text: string, children: any[], data = {}) => node('case', text, children, { autoid: 'ORBIT-1', auto: 'YES', ...data });
@@ -24,3 +24,26 @@ test('a step between steps keeps its own leaves as its expectations, in document
 test('roles never depend on the words: the same tree with other text has the same kinds', () => { const shape = (a: string, b: string, c: string) => view(caseNode(a, [node('s', b, [node('e', c)])])).cases[0].atoms.map((x: any) => x.kind); assert.deepEqual(shape('期望', '成功', '配置'), shape('配置', '期望', '成功')); });
 test('a key with no value declares nothing: a group node with an empty autoid is no case and its cases are not nested', () => { const group = (value: unknown) => node('g', '分组', [caseNode('合成标题', [node('s', '步骤', [node('e', '期望')])])], { autoid: value, auto: value }); for (const value of [null, '']) { const r = analyzeStructure(parse(node('root', 'ORBIT', [group(value)])), 'a'.repeat(64)); assert.equal(r.cases.length, 1); assert.equal(r.cases[0].eligible, true); } const filled = analyzeStructure(parse(node('root', 'ORBIT', [group('ORBIT-2')])), 'a'.repeat(64)); assert.equal(filled.cases.some(c => c.missing.some(m => m.startsWith('嵌套用例'))), true); });
 test('a bare case and a declaration the tree contradicts stay explicit and say so', () => { const bare = view(caseNode('只有标题', [])); assert.equal(bare.cases[0].layout, null); assert.deepEqual(bare.cases[0].missing, ['用例节点下没有动作或期望；作者在脑图里补节点后重读']); const wrong = view(caseNode('标题', [node('e', '叶子')], { compile_layout: 'title_steps_expectations' })); assert.equal(wrong.cases[0].layout, null); assert.deepEqual(wrong.cases[0].missing, ['声明的布局与节点结构不符；作者改 compile_layout 或节点后重读']); const unknown = view(caseNode('标题', [node('s', '步骤', [node('e', '叶子')])], { compile_layout: 'other' })); assert.equal(unknown.cases[0].layout, null); });
+
+test('readMindmapCases unifies module counts, case rules, imprecise/malformed autoids, and documentIdOf in one pass', () => {
+  const m = parse(node('root', '根文档', [
+    node('m1', '模块甲', [
+      caseNode('带标签用例', [node('s1', '步骤一', [node('e1', '期望一')])], { resource: ['功能'], autoid: '990000000000000031' }),
+      node('c2', '纯标记用例', [node('s2', '步骤二', [node('e2', '期望二')])], { priority: 2, autoid: 'bad-id', auto: 'YES' }),
+    ], { priority: 1 }),
+    node('m2', '模块乙', [caseNode('排除用例', [node('e3', '期望三')], { auto: 'NO', autoid: '990000000000000033' })], { priority: 1 }),
+  ]));
+  const marked = readMindmapCases({ model: m, sha256: 'b'.repeat(64), external: 'agile:mindmap:7701@r1', rule: 'marked', autoid_pattern: '^[0-9]{18}$' });
+  assert.equal(marked.document_id, '7701');
+  assert.equal(marked.marked_only, 2);
+  assert.equal(marked.modules.length, 2);
+  assert.deepEqual(marked.modules.map((x) => [x.title, x.cases, x.automated, x.excluded]), [['模块甲', 2, 1, 0], ['模块乙', 1, 0, 1]]);
+  assert.deepEqual(marked.malformed_autoids.map((x) => x.value), ['bad-id']);
+  assert.ok(marked.problems.some((p) => p.code === 'autoid_malformed' && p.selector === 'n/c2'));
+  const tagged = readMindmapCases({ model: m, sha256: 'b'.repeat(64), rule: 'tagged' });
+  assert.equal(tagged.cases.length, 1);
+  assert.equal(tagged.candidates, 1);
+  assert.equal(documentIdOf(null, { id: 'm1' }, rootDocumentId(m)), 'm1');
+  assert.match(rootDocumentId({ nodes: [{ text: '无号树', data: {}, children: [] }] }), /^tree-[0-9a-f]{64}$/);
+  assert.throws(() => normalizeMindmap(Buffer.from('[]')), { name: 'MindmapCallError', message: /^参数无效：/ });
+});

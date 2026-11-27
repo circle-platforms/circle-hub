@@ -239,7 +239,7 @@ test('more cases than one dispatch takes are refused at the start with the cap a
   assert.equal(full.error, undefined, JSON.stringify(full.error)); assert.equal(full.items.length, DISPATCH.max_items);
 });
 
-import { rootDocumentId } from './cases.ts';
+import { rootDocumentId } from './generated/skills/mindmap-format/case-structure/index.ts';
 const outline = (leaf = '期望成功') => { const bytes = new TextEncoder().encode(JSON.stringify({ root: { data: { text: '合成文档' }, children: [{ data: { text: '合成分组' }, children: [{ data: { text: '合成标题一', resource: ['功能'], autoid: AUTOID }, children: [{ data: { text: '执行 widget health interval 60' }, children: [{ data: { text: leaf } }] }] }] }] } }));
   const read = recognize(createTestParserRegistry(), bytes, 'application/json'); assert.ok(read); return read.document.model; };
 test('an uploaded mind map is named by its root node id, not by its first case', () => {

@@ -128,9 +128,6 @@ async function fixtureInvocations(
   await writeFile(join(wbDir, 'profile.json'), profileBytes);
   await writeFile(join(wbDir, 'inventory.json'), inventoryBytes);
 
-
-  const mmIn = join(work, 'mm-in.json');
-  await writeFile(mmIn, '{"root":{"data":{"id":"c1"},"children":[]}}');
   const sealRunDir = join(work, 'seal-run');
   const sealParts = join(work, 'seal-parts.json');
   await mkdir(sealRunDir);
@@ -161,7 +158,6 @@ async function fixtureInvocations(
         '--out', join(work, 'out.xlsx'),
       ],
     },
-    'tools/normalize-mindmap.ts': { argv: ['--in', mmIn, '--out', join(work, 'mm-out.json')] },
     'tools/seal-recompose.ts': { argv: ['--run', sealRunDir, '--parts', sealParts, '--model', 'synthetic-model', '--out', join(work, 'sealed.json')] },
     'tools/task-brief.ts': { argv: ['--role', '脚本编写', '--case', 'case-101', '--brief', 'writer-brief.md', '--out', 'writer-plan.json', '--task-file', 'writer-task.md'], cwd: work },
     'tools/command-domain-precheck.ts': { argv: ['--input', 'precheck-input.json', '--out', 'precheck-output.json'], cwd: work },

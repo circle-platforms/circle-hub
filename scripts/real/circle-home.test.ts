@@ -613,7 +613,12 @@ test('the case-compile, recompose and jev skill commands, filled in as Circle ha
         {
           name: 'case-compile',
           dir: fileURLToPath(new URL('../../packs/workflow/case-compile/', import.meta.url)),
-          expectedScripts: ['assemble-delivery.ts', 'download-returns.ts', 'download-run.ts', 'normalize-mindmap.ts', 'open-compile.ts', 'open-merge.ts', 'pipeline.ts', 'task-brief.ts'],
+          expectedScripts: ['assemble-delivery.ts', 'download-returns.ts', 'download-run.ts', 'open-compile.ts', 'open-merge.ts', 'pipeline.ts', 'task-brief.ts'],
+        },
+        {
+          name: 'mindmap-format',
+          dir: fileURLToPath(new URL('../../packs/skill/mindmap-format/', import.meta.url)),
+          expectedScripts: ['locate-quotes.ts', 'parse-model.ts', 'read-mindmap.ts'],
         },
         {
           name: 'recompose',
@@ -661,6 +666,13 @@ test('the case-compile, recompose and jev skill commands, filled in as Circle ha
           新目录: 'run-out',
           导出文件: 'export.json',
           规整文件: 'normalized.json',
+          '结果.json': 'read-result.json',
+          文档号: '900001',
+          相对路径: 'workspace',
+          原件: 'export.json',
+          模型文件: 'model.json',
+          候选: 'candidates.json',
+          结果: 'quotes.json',
           '说明.json': 'notes.json',
           'scope.md': 'scope.md',
           用例或范围: 'case-01',

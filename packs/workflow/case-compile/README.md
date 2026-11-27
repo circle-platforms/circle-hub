@@ -100,7 +100,7 @@
 | `device-read.ts` | 经 test-bed 在预订的设备上读一条只读命令 |
 | `refresh-late.ts` | 刷新开运行后才受理的重组记录 |
 | `assemble-delivery.ts` | 组交付目录和最后的回复 |
-| `normalize-mindmap.ts` | 本地导出的脑图去掉导出头和外层数组，不改内容 |
+| `assemble-delivery.ts` | `--state` 组交付并释放预订（脑图读取与规整已收归 `mindmap-format`） |
 | `seal-recompose.ts` | 把重组提交无损拼成一份待交的整批（不代表 Hub 受理） |
 
 `authoring-brief.ts`、`rework-inputs.ts`、`workspace-path.ts` 是这些工具共用的模块。`tools/case-writers/` 是一个 Circle 扩展，由操作者装进 Circle 主目录的 `extensions/`。

@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mindmap-read-input@1",
+  "title": "Mindmap Read Input",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "source": { "type": "string", "minLength": 1 }, "workspace_path": { "type": "string", "minLength": 1 },
+    "format": { "type": "string", "enum": ["auto", "kityminder", "xmind", "markdown"], "default": "auto" },
+    "id": { "type": "string", "minLength": 1 }, "subject": { "type": "string", "minLength": 1 },
+    "hub": { "type": "string", "format": "uri" }, "rule": { "type": "string", "enum": ["marked", "tagged"], "default": "marked" },
+    "autoid_pattern": { "type": "string", "minLength": 1 }, "autoid": { "type": "string", "minLength": 1 },
+    "depths": { "type": "array", "items": { "type": "integer", "minimum": 0 } },
+    "normalize_out": { "type": "string", "minLength": 1 }, "out": { "type": "string", "minLength": 1 }
+  },
+  "oneOf": [{ "required": ["source"] }, { "required": ["workspace_path"] }, { "required": ["hub", "id"] }, { "required": ["hub", "subject"] }]
+}

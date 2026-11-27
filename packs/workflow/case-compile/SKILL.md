@@ -76,7 +76,7 @@ workflow({"script_path":"<技能目录>/workflows/compile-loop.js","args":{"pipe
 ```text
 不要从记忆填写旧版本。
 范围: 首次开运行时定死，words 与 scope.md 同原话；中途换或扩范围须重新开运行（open-compile.ts）
-本地规整: node '<技能目录>/tools/normalize-mindmap.ts' --in '<导出文件>' --out '<规整文件>'
+本地规整: 用 `mindmap-format` 技能的 `read-mindmap.ts`（`file` 模式 `--source '<导出文件>' --normalize-out '<规整文件>' --out '<结果.json>'`）检查并规整
 上传中性文件名，说明写两边摘要和“客户端规整”，不改内容或编号
 下载命令见下方
 本地读取: items/<序号>.json、briefs/<序号>.md、knowledge/；来源文件按sources.json的file指针读取，不猜名字
