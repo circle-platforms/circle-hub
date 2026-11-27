@@ -90,6 +90,10 @@ test('every authenticated caller discovers hub-doc and reads references via get_
   assert.match(setupText, /circle-hub resource add plm/);
   assert.match(setupText, /plm-oauth/);
   assert.match(setupText, /plm-api/);
+  assert.match(setupText, /circle-hub resource add version-server/);
+  assert.match(setupText, /circle-hub resource add automation-platform/);
+  assert.match(setupText, /versionserver:catalog/);
+  assert.match(setupText, /automation:beds/);
   assert.match(setupText, /HTTP 403/);
   assert.match(setupText, /192\.0\.2\./);
 
@@ -100,6 +104,19 @@ test('every authenticated caller discovers hub-doc and reads references via get_
   assert.match(automationText, /executor add/);
   assert.match(automationText, /test-bed/);
   assert.match(automationText, /bed-install/);
+  assert.match(automationText, /bed\/list/);
+  assert.match(automationText, /bed\/match/);
+  assert.match(automationText, /bed\/register/);
+  assert.match(automationText, /bed\/share/);
+  assert.match(automationText, /bed\/acquire/);
+  assert.match(automationText, /bed\/release/);
+  assert.match(automationText, /bed\/force_release/);
+  assert.match(automationText, /bed\/recheck/);
+  assert.match(automationText, /bed\/precheck/);
+  assert.match(automationText, /bed\/upgrade/);
+  assert.match(automationText, /version-server/);
+  assert.match(automationText, /env-precheck-contract@1/);
+  assert.match(automationText, /sha256/i);
   assert.match(automationText, /force_release/);
   assert.match(automationText, /严禁通过重试冒领/);
   assert.match(automationText, /严禁.*直连设备/);

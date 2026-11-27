@@ -13,8 +13,8 @@
     },
     {
       "path": "references/automation-platform-guide.md",
-      "sha256": "86c8a02716d84107a5da9872363da104afd5b48fdb305dc47c150972c4210834",
-      "size": 9693
+      "sha256": "bc9141d57dc397d03ae533c5022caf542d3973389b00fcd0c76a161f9d914052",
+      "size": 11674
     },
     {
       "path": "references/env-build-guide.md",
@@ -23,8 +23,8 @@
     },
     {
       "path": "references/setup-members-and-platforms.md",
-      "sha256": "3dd0da7ff1589914f8fbdf56484dfb5ea21cb1cb5668b0540c7d29711552b6af",
-      "size": 10142
+      "sha256": "9cff72441a2b043b68ef20473fa4835e322172573a8db153005f2929e6aebb6e",
+      "size": 11499
     },
     {
       "path": "skill.json",

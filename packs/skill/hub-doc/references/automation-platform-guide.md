@@ -88,3 +88,18 @@
 1. **禁止绕过 Hub 跑正式用例**：任何正式测试用例子句/步骤的上机执行与结果裁定，严禁通过 `ssh`、`telnet` 或本地终端脚本直连设备执行，必须走 Hub 核对和派发（`case-compile` / `bed-install`）。
 2. **本人预订设备上的只读调试**：可调用 `test-bed` 的 `action: "help"`（问命令行某位置语法，不按回车不执行）或 `action: "read"`（按执行器白名单读一条单行只读输出），回答需保留「目标自报」「未排除本地操作」限定，不得把设备自报输出抄作断言预期。
 3. **设备故障上报**：如遇到设备不可达、死机、网关或硬件异常，汇报时必须点明**环境名（`bed`）**、**具体设备名（`device.name`）**、报错与阶段，并提醒联系该环境的**登记主人**（其他成员可请 Hub 管理员从登记记录核对主人）检修，不能只泛泛提示「环境连不上」。
+
+---
+
+## 七、通用自动化平台 MCP 与版本升级协同（`automation-platform` + `version-server`）
+
+除 Hub 内的 `doc put` / `test-bed` 协同入口外，第 5 个通用平台 `automation-platform` 通过标准 Streamable HTTP MCP 服务端暴露以下 10 个 `bed/*` 工具，并与只读 `version-server`（XML 版本索引 `versionserver:catalog` 与构件下载 `versionserver:artifact`）协同工作：
+
+| 工具名 | 权限与标注 | 核心约束 |
+| --- | --- | --- |
+| `bed/list`、`bed/match` | 只读（`readOnlyHint: true`、`destructiveHint: false`） | 仅返回当前调用方可见环境；`bed/match` 返回「已确认」「未确认」「未知」状态 |
+| `bed/recheck`、`bed/precheck` | 只读（`readOnlyHint: true`、`destructiveHint: false`） | 核对网关规则标识（`rules_identity_sha256`）、设备 IP/版本变更与连通性；`bed/precheck` 返回 `env-precheck-contract@1` 结构化结论 |
+| `bed/register`、`bed/share` | 变更（需授权） | `bed/register` 若发现外来活动或拓扑差异须先经用户确认再登记；`bed/share` 按 `user` 或 `team` 执行 `grant`/`revoke` |
+| `bed/acquire`、`bed/release` | 预订/释放 | `bed/acquire` 仅可预订空闲且已授权环境（无超时、无排队）；`bed/release` 在仍有在途任务时拒绝释放 |
+| `bed/force_release` | 破坏性且须交互确认（`destructiveHint: true`、`_meta['circle/requiresUserInteraction']: true`） | 仅授权主人或管理员可强放，须先展示当前占用者与原因（`reason`）并获 `confirmed: true` |
+| `bed/upgrade` | 破坏性且须交互确认（`destructiveHint: true`、`_meta['circle/requiresUserInteraction']: true`） | 先从 `version-server` 读取 XML 目录并核验构建构件的 `sha256` 与 `size_bytes`；执行前披露预计耗时，跨多版本切换或要求确认时停在确认节点；一旦发生设备失联或校验失败立即中止保护现场，不继续后续设备阶段 |

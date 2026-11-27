@@ -1,0 +1,629 @@
+// Core stateful service & policy logic for the generic automation-platform MCP server.
+import { executeBedVersionUpgrade, type UpgradeExecutorHooks, type VersionServerClient, type VersionUpgradeResult } from '../version-server/api.ts';
+import type {
+  AutomationBedInventory,
+  BedAuditEntry,
+  CallerIdentity,
+  MatchNeedInput,
+  PrecheckFinding,
+  StoredBedRecord,
+} from './types.ts';
+
+export type PlatformToolResult<T = Record<string, unknown>> =
+  | { ok: true; text: string; data: T }
+  | { ok: false; text: string; code: 'invalid_parameters' | 'permission_denied' | 'not_found' | 'occupied' | 'temporarily_unavailable'; data?: Record<string, unknown> };
+
+const DEFAULT_CALLER: CallerIdentity = { user_id: 'usr_default', display_name: '默认成员', teams: [], is_admin: false };
+
+export interface RecheckProbeSnapshot {
+  rules_identity_sha256?: string;
+  jump_host_auth_ok?: boolean;
+  devices?: Array<{
+    name: string;
+    management_ip: string;
+    installed_build?: string;
+    reachable: boolean;
+    auth_ok?: boolean;
+    error_reason?: string;
+    stage?: string;
+  }>;
+  apply_topology_updates?: boolean;
+}
+
+export interface PrecheckProbeInput {
+  layer?: 'pre_compile_19' | 'pre_dispatch_bed_6' | 'pre_dispatch_workbook_4';
+  residual_cleanup_confirmed?: boolean;
+  checker_error?: string;
+  extra_findings?: PrecheckFinding[];
+}
+
+export class AutomationPlatformStore {
+  readonly #beds = new Map<string, StoredBedRecord>();
+  readonly #audit: BedAuditEntry[] = [];
+  readonly #now: () => Date;
+  #seq = 0;
+
+  constructor(options: { now?: () => Date; initial?: StoredBedRecord[] } = {}) {
+    this.#now = options.now ?? (() => new Date());
+    for (const rec of options.initial ?? []) this.#beds.set(rec.inventory.bed_id, structuredClone(rec));
+  }
+
+  get auditLog(): readonly BedAuditEntry[] {
+    return this.#audit;
+  }
+
+  seed(record: StoredBedRecord): void {
+    this.#beds.set(record.inventory.bed_id, structuredClone(record));
+  }
+
+  getRaw(bedId: string): StoredBedRecord | null {
+    const found = this.#beds.get(bedId);
+    return found ? structuredClone(found) : null;
+  }
+
+  isAuthorized(bed: StoredBedRecord, caller: CallerIdentity): boolean {
+    if (caller.is_admin) return true;
+    if (bed.owner.user_id === caller.user_id) return true;
+    if (bed.shared_users.includes(caller.user_id)) return true;
+    return bed.shared_teams.some((team) => caller.teams.includes(team));
+  }
+
+  #occupancyView(bed: StoredBedRecord) {
+    if (bed.occupancy === null) return null;
+    const durationSeconds = Math.max(0, Math.floor((this.#now().getTime() - Date.parse(bed.occupancy.since)) / 1000));
+    return {
+      holder: bed.occupancy.holder_display,
+      since: bed.occupancy.since,
+      duration_seconds: durationSeconds,
+    };
+  }
+
+  #recordAudit(action: BedAuditEntry['action'], bedId: string, actorId: string, detail: Record<string, unknown>): void {
+    this.#audit.push({ at: this.#now().toISOString(), action, bed_id: bedId, actor_id: actorId, detail });
+  }
+
+  list(caller: CallerIdentity = DEFAULT_CALLER) {
+    const visible = [...this.#beds.values()]
+      .filter((bed) => this.isAuthorized(bed, caller))
+      .sort((a, b) => a.inventory.bed_id.localeCompare(b.inventory.bed_id));
+    return visible.map((bed) => ({
+      bed_id: bed.inventory.bed_id,
+      owner: bed.owner.display_name,
+      visibility: bed.visibility,
+      ips: bed.inventory.devices.map((d) => d.management_ip),
+      installed_builds: [...new Set(bed.inventory.devices.map((d) => d.installed_build).filter((b): b is string => typeof b === 'string' && b !== ''))],
+      licenses: [...bed.inventory.capabilities.licenses],
+      occupancy: this.#occupancyView(bed),
+      devices: bed.inventory.devices.map((d) => ({ name: d.name, role: d.role, model: d.model, management_ip: d.management_ip, health: d.health })),
+    }));
+  }
+
+  #checkSpec(bed: StoredBedRecord, need: { devices?: Record<string, number>; licenses?: string[]; labels?: Record<string, string> }) {
+    const missingDevices: string[] = [];
+    for (const [role, count] of Object.entries(need.devices ?? {})) {
+      const actual = bed.inventory.devices.filter((d) => d.role === role).length;
+      if (actual < count) missingDevices.push(`${role}（需要 ${count} 台，现有 ${actual} 台）`);
+    }
+    const missingLicenses: string[] = [];
+    for (const lic of need.licenses ?? []) {
+      if (!bed.inventory.capabilities.licenses.includes(lic)) missingLicenses.push(lic);
+    }
+    const missingLabels: string[] = [];
+    for (const [k, v] of Object.entries(need.labels ?? {})) {
+      if (bed.inventory.capabilities.labels[k] !== v) missingLabels.push(`${k}=${v}`);
+    }
+    return { missingDevices, missingLicenses, missingLabels, ok: missingDevices.length === 0 && missingLicenses.length === 0 && missingLabels.length === 0 };
+  }
+
+  match(caller: CallerIdentity = DEFAULT_CALLER, need: MatchNeedInput = {}): PlatformToolResult {
+    const accessible = [...this.#beds.values()]
+      .filter((bed) => this.isAuthorized(bed, caller))
+      .sort((a, b) => a.inventory.bed_id.localeCompare(b.inventory.bed_id));
+
+    if (accessible.length === 0) {
+      return {
+        ok: false,
+        code: 'permission_denied',
+        text: `无权限：当前账户（${caller.display_name}）尚未获授权任何可用的自动化测试环境。请自建登记环境，或联系环境主人分享 / Hub 管理员分配。`,
+      };
+    }
+
+    const beds = accessible.map((bed) => {
+      const spec = this.#checkSpec(bed, need);
+      const builds = [...new Set(bed.inventory.devices.map((d) => d.installed_build).filter((b): b is string => typeof b === 'string' && b !== ''))];
+      const occ = this.#occupancyView(bed);
+      const missingDevicesSet = new Set([...spec.missingDevices, ...spec.missingLabels]);
+      const missingLicensesSet = new Set(spec.missingLicenses);
+      const blockedAutoids: string[] = [];
+      for (const c of need.cases ?? []) {
+        const caseCheck = this.#checkSpec(bed, c);
+        if (!caseCheck.ok) {
+          blockedAutoids.push(c.autoid);
+          for (const d of caseCheck.missingDevices) missingDevicesSet.add(d);
+          for (const lb of caseCheck.missingLabels) missingDevicesSet.add(lb);
+          for (const lic of caseCheck.missingLicenses) missingLicensesSet.add(lic);
+        }
+      }
+      return {
+        bed_id: bed.inventory.bed_id,
+        owner: bed.owner.display_name,
+        ips: bed.inventory.devices.map((d) => d.management_ip),
+        installed_builds: builds,
+        licenses: [...bed.inventory.capabilities.licenses],
+        eligible: spec.ok && blockedAutoids.length === 0,
+        occupancy: occ,
+        _missingDevices: [...missingDevicesSet],
+        _missingLicenses: [...missingLicensesSet],
+        _blockedAutoids: blockedAutoids,
+      };
+    });
+
+    const availableFree = beds.filter((b) => b.eligible && b.occupancy === null);
+    const capabilityGaps = beds
+      .filter((b) => b._missingDevices.length > 0 || b._missingLicenses.length > 0 || b._blockedAutoids.length > 0)
+      .map((b) => ({
+        bed_id: b.bed_id,
+        missing_devices: b._missingDevices,
+        missing_licenses: b._missingLicenses,
+        blocked_autoids: b._blockedAutoids,
+      }));
+
+    const outBeds = beds.map(({ _missingDevices: _md, _missingLicenses: _ml, _blockedAutoids: _ba, ...rest }) => rest);
+    return {
+      ok: true,
+      text: `匹配到授权环境 ${outBeds.length} 套，其中当前空闲且能力符合 ${availableFree.length} 套`,
+      data: {
+        schema: 'automation-bed-match-output@1',
+        available_count: availableFree.length,
+        beds: outBeds,
+        capability_gaps: capabilityGaps,
+      },
+    };
+  }
+
+  register(
+    caller: CallerIdentity,
+    input: {
+      inventory: AutomationBedInventory;
+      rules_identity_sha256?: string;
+      foreign_activity?: string[];
+      foreign_activity_confirmed?: boolean;
+      expected_devices?: Record<string, number>;
+      topology_diff_confirmed?: boolean;
+    },
+  ): PlatformToolResult {
+    const existing = this.#beds.get(input.inventory.bed_id);
+    if (existing !== undefined && existing.owner.user_id !== caller.user_id) {
+      // S11-13 rule: stop regardless of approval mode when owned or occupied by someone else.
+      const occ = existing.occupancy ? `（正由 ${existing.occupancy.holder_display} 自 ${existing.occupancy.since} 起占用）` : '';
+      return {
+        ok: false,
+        code: 'permission_denied',
+        text: `无权限：自动化测试环境 ${input.inventory.bed_id} 已归属 ${existing.owner.display_name}${occ}，无论当前审批设置如何都必须停下。请联系原主人分享或由管理员核对归属，严禁覆盖冒领。`,
+      };
+    }
+    if (existing?.occupancy !== null && existing?.occupancy !== undefined && existing.occupancy.holder_id !== caller.user_id) {
+      return {
+        ok: false,
+        code: 'occupied',
+        text: `已被占用：自动化测试环境 ${input.inventory.bed_id} 当前由 ${existing.occupancy.holder_display} 自 ${existing.occupancy.since} 起占用。请确认释放后再重新登记。`,
+      };
+    }
+
+    const foreign = input.foreign_activity ?? [];
+    if (foreign.length > 0 && input.foreign_activity_confirmed !== true) {
+      return {
+        ok: false,
+        code: 'occupied',
+        text: `已被占用：环境 ${input.inventory.bed_id} 检测到非本系统活动（${foreign.join('；')}），已停下且未修改他人环境。请向用户原样披露上述活动，经明确确认后再重试登记。`,
+        data: { foreign_activity: foreign, confirmation_required: true },
+      };
+    }
+
+    const diffs: string[] = [];
+    for (const [role, expectedCount] of Object.entries(input.expected_devices ?? {})) {
+      const actual = input.inventory.devices.filter((d) => d.role === role).length;
+      if (actual !== expectedCount) diffs.push(`${role}：需求 ${expectedCount} 台，实际探测 ${actual} 台`);
+    }
+    if (diffs.length > 0 && input.topology_diff_confirmed !== true) {
+      return {
+        ok: false,
+        code: 'invalid_parameters',
+        text: `参数无效：环境 ${input.inventory.bed_id} 探测拓扑与需求存在差异（${diffs.join('；')}）。请向用户列出差异决定按现状登记（带 topology_diff_confirmed=true）还是补齐设备。`,
+        data: { diffs, confirmation_required: true },
+      };
+    }
+
+    const record: StoredBedRecord = {
+      inventory: structuredClone(input.inventory),
+      owner: { user_id: caller.user_id, display_name: caller.display_name },
+      visibility: existing?.visibility ?? 'owner_only',
+      shared_users: existing?.shared_users ?? [],
+      shared_teams: existing?.shared_teams ?? [],
+      rules_identity_sha256: input.rules_identity_sha256 ?? existing?.rules_identity_sha256 ?? null,
+      occupancy: existing?.occupancy ?? null,
+      active_remote_jobs: existing?.active_remote_jobs ?? [],
+      foreign_activity: [...foreign],
+      residual_items: existing?.residual_items ?? [],
+    };
+    this.#beds.set(input.inventory.bed_id, record);
+    this.#recordAudit('register', input.inventory.bed_id, caller.user_id, { visibility: record.visibility, diffs });
+    return {
+      ok: true,
+      text: `已将自动化测试环境 ${input.inventory.bed_id} 登记到 ${caller.display_name} 名下（当前可见范围：${record.visibility === 'owner_only' ? '仅本人可用' : '已分享'}）`,
+      data: { bed_id: input.inventory.bed_id, owner: record.owner, visibility: record.visibility, diffs },
+    };
+  }
+
+  share(caller: CallerIdentity, input: { bed_id: string; target_kind: 'user' | 'team'; target_id: string; op: 'grant' | 'revoke' }): PlatformToolResult {
+    const bed = this.#beds.get(input.bed_id);
+    if (!bed) {
+      return { ok: false, code: 'not_found', text: `不存在：自动化平台未找到环境 ${input.bed_id}。请核对环境编号后重试。` };
+    }
+    if (bed.owner.user_id !== caller.user_id && !caller.is_admin) {
+      return {
+        ok: false,
+        code: 'permission_denied',
+        text: `无权限：只有环境主人 ${bed.owner.display_name} 或 Hub 管理员可以修改环境 ${input.bed_id} 的分享授权。请由主人或管理员操作。`,
+      };
+    }
+    const list = input.target_kind === 'user' ? bed.shared_users : bed.shared_teams;
+    if (input.op === 'grant') {
+      if (!list.includes(input.target_id)) list.push(input.target_id);
+    } else {
+      const idx = list.indexOf(input.target_id);
+      if (idx >= 0) list.splice(idx, 1);
+    }
+    bed.visibility = bed.shared_users.length > 0 || bed.shared_teams.length > 0 ? 'shared' : 'owner_only';
+    this.#recordAudit('share', bed.inventory.bed_id, caller.user_id, input);
+    return {
+      ok: true,
+      text: `${input.op === 'grant' ? '已授权' : '已撤回'} ${input.target_kind}:${input.target_id} 使用环境 ${input.bed_id}`,
+      data: { bed_id: input.bed_id, visibility: bed.visibility, shared_users: [...bed.shared_users], shared_teams: [...bed.shared_teams] },
+    };
+  }
+
+  acquire(caller: CallerIdentity, input: { bed_id: string; booking_id?: string }): PlatformToolResult {
+    const bed = this.#beds.get(input.bed_id);
+    if (!bed) {
+      return { ok: false, code: 'not_found', text: `不存在：自动化平台未找到环境 ${input.bed_id}。请先用 bed/list 核对可用环境后再预订。` };
+    }
+    if (!this.isAuthorized(bed, caller)) {
+      return {
+        ok: false,
+        code: 'permission_denied',
+        text: `无权限：当前账户未获授权使用环境 ${input.bed_id}（主人：${bed.owner.display_name}）。请联系环境主人分享或请 Hub 管理员分配使用权限。`,
+      };
+    }
+    if (bed.occupancy !== null) {
+      const occ = this.#occupancyView(bed)!;
+      return {
+        ok: false,
+        code: 'occupied',
+        text: `已被占用：环境 ${input.bed_id} 当前由 ${occ.holder} 自 ${occ.since} 起占用（已持续 ${occ.duration_seconds} 秒），未设排队。请等待其释放，或经用户确认后执行 bed/force_release。`,
+        data: { bed_id: input.bed_id, occupancy: occ },
+      };
+    }
+    const bookingId = input.booking_id ?? `run_syn_${++this.#seq}`;
+    const since = this.#now().toISOString();
+    bed.occupancy = { holder_id: caller.user_id, holder_display: caller.display_name, since, booking_id: bookingId };
+    this.#recordAudit('acquire', input.bed_id, caller.user_id, { booking_id: bookingId });
+    return {
+      ok: true,
+      text: `已不限时预订环境 ${input.bed_id}（预订号 ${bookingId}，持有人 ${caller.display_name}）`,
+      data: { bed_id: input.bed_id, booking_id: bookingId, holder: caller.display_name, since },
+    };
+  }
+
+  release(caller: CallerIdentity, input: { bed_id: string; booking_id?: string }): PlatformToolResult {
+    const bed = this.#beds.get(input.bed_id);
+    if (!bed) return { ok: false, code: 'not_found', text: `不存在：自动化平台未找到环境 ${input.bed_id}。请核对环境名后重试。` };
+    if (!this.isAuthorized(bed, caller)) {
+      return { ok: false, code: 'permission_denied', text: `无权限：当前账户未获授权操作环境 ${input.bed_id}（主人：${bed.owner.display_name}）。请联系环境主人或管理员。` };
+    }
+    if (bed.occupancy === null) {
+      return { ok: true, text: `环境 ${input.bed_id} 当前本来就是空闲的`, data: { bed_id: input.bed_id, released: false } };
+    }
+    if (bed.occupancy.holder_id !== caller.user_id && !caller.is_admin) {
+      return {
+        ok: false,
+        code: 'permission_denied',
+        text: `无权限：环境 ${input.bed_id} 当前由 ${bed.occupancy.holder_display} 持有，普通成员不可直接 release 他人预订；如需接管请用 bed/force_release 并取得用户确认。`,
+      };
+    }
+    if (input.booking_id !== undefined && bed.occupancy.booking_id !== input.booking_id) {
+      return {
+        ok: false,
+        code: 'invalid_parameters',
+        text: `参数无效：传入预订号 ${input.booking_id} 与当前占用的 ${bed.occupancy.booking_id} 不一致。请核对原预订运行号后重交。`,
+      };
+    }
+    if (bed.active_remote_jobs.length > 0) {
+      return {
+        ok: false,
+        code: 'occupied',
+        text: `已被占用：环境 ${input.bed_id} 仍有未终态远端作业（${bed.active_remote_jobs.join('、')}），本地释放停不了远端执行。请先等待或查清远端作业状态后再释放。`,
+      };
+    }
+    const released = bed.occupancy;
+    bed.occupancy = null;
+    this.#recordAudit('release', input.bed_id, caller.user_id, { booking_id: released.booking_id });
+    return { ok: true, text: `已释放环境 ${input.bed_id} 的预订 ${released.booking_id}`, data: { bed_id: input.bed_id, released: true, booking_id: released.booking_id } };
+  }
+
+  forceRelease(caller: CallerIdentity, input: { bed_id: string; reason: string; confirmed?: boolean; devices?: string[] }): PlatformToolResult {
+    const bed = this.#beds.get(input.bed_id);
+    if (!bed) {
+      return { ok: false, code: 'not_found', text: `不存在：自动化平台未找到环境 ${input.bed_id}。请核对环境名称后重试。` };
+    }
+    if (!this.isAuthorized(bed, caller)) {
+      return {
+        ok: false,
+        code: 'permission_denied',
+        text: `无权限：当前账户未获授权使用环境 ${input.bed_id}（主人：${bed.owner.display_name}），不可强制释放。请先请主人分享或联系 Hub 管理员授权。`,
+      };
+    }
+    if (bed.occupancy === null) {
+      return {
+        ok: false,
+        code: 'invalid_parameters',
+        text: `参数无效：环境 ${input.bed_id} 当前处于空闲状态，无需强制释放。可直接调用 bed/acquire 预订。`,
+      };
+    }
+    const occ = this.#occupancyView(bed)!;
+    if (input.confirmed !== true) {
+      return {
+        ok: false,
+        code: 'invalid_parameters',
+        text: `参数无效：环境 ${input.bed_id} 当前由 ${occ.holder} 自 ${occ.since} 起占用（已持续 ${occ.duration_seconds} 秒），尚未获得强制释放确认；请向用户展示上述信息，确认后带 confirmed=true 重新调用。`,
+        data: { bed_id: input.bed_id, confirmation_required: true, occupancy: occ },
+      };
+    }
+    if (bed.active_remote_jobs.length > 0) {
+      return {
+        ok: false,
+        code: 'occupied',
+        text: `已被占用：环境 ${input.bed_id} 尚有未终态远端作业 ${bed.active_remote_jobs.join('、')}（由 ${occ.holder} 自 ${occ.since} 起占用），强制释放无法终止设备侧运行；请等待或先查清作业状态后再释放。`,
+        data: { bed_id: input.bed_id, active_remote_jobs: [...bed.active_remote_jobs] },
+      };
+    }
+    const prev = bed.occupancy;
+    bed.occupancy = null;
+    this.#recordAudit('force_release', input.bed_id, caller.user_id, {
+      previous_holder: prev.holder_display,
+      since: prev.since,
+      reason: input.reason,
+      ...(input.devices ? { devices: input.devices } : {}),
+    });
+    return {
+      ok: true,
+      text: `已强制释放环境 ${input.bed_id}（原占有人 ${prev.holder_display}，自 ${prev.since} 起；理由：${input.reason}）`,
+      data: { bed_id: input.bed_id, forced: true, previous_holder: prev.holder_display, reason: input.reason },
+    };
+  }
+
+  recheck(caller: CallerIdentity, input: { bed_id: string; probe?: RecheckProbeSnapshot }): PlatformToolResult {
+    const bed = this.#beds.get(input.bed_id);
+    if (!bed) return { ok: false, code: 'not_found', text: `不存在：自动化平台未找到环境 ${input.bed_id}。请核对环境名称后重试。` };
+    if (!this.isAuthorized(bed, caller)) {
+      return {
+        ok: false,
+        code: 'permission_denied',
+        text: `无权限：当前账户未获授权检查环境 ${input.bed_id}（主人：${bed.owner.display_name}）。请联系主人分享或请管理员分配。`,
+      };
+    }
+
+    const probe = input.probe ?? {};
+    const rulesChanged = probe.rules_identity_sha256 !== undefined && bed.rules_identity_sha256 !== null && probe.rules_identity_sha256 !== bed.rules_identity_sha256;
+
+    if (probe.jump_host_auth_ok === false) {
+      return {
+        ok: false,
+        code: 'temporarily_unavailable',
+        text: `暂时不可用：跳板机 ${bed.inventory.jump_host} 认证失败，请更新对应的跳板机密钥条目后从断处重试。`,
+        data: { bed_id: input.bed_id, failure_kind: 'credential_failed', target: bed.inventory.jump_host, owner: bed.owner.display_name },
+      };
+    }
+
+    const diffs: Array<{ device: string; field: string; before: string; after: string }> = [];
+    for (const obs of probe.devices ?? []) {
+      const existing = bed.inventory.devices.find((d) => d.name === obs.name);
+      if (obs.auth_ok === false) {
+        return {
+          ok: false,
+          code: 'temporarily_unavailable',
+          text: `暂时不可用：设备 ${obs.name}（${obs.management_ip}）认证失败，密码或密钥可能已修改；请更新该设备的凭据条目后继续。`,
+          data: { bed_id: input.bed_id, failure_kind: 'credential_failed', device: obs.name, ip: obs.management_ip, owner: bed.owner.display_name },
+        };
+      }
+      if (!obs.reachable) {
+        if (existing) existing.health = 'unreachable';
+        const stage = obs.stage ?? 'connect';
+        const cause = obs.error_reason ?? '设备不可达或硬件失联';
+        return {
+          ok: false,
+          code: 'temporarily_unavailable',
+          text: `暂时不可用：设备 ${obs.name}（${obs.management_ip}）在 ${stage} 检测不可达：${cause}；请联系环境主人 ${bed.owner.display_name} 检查维修，修复后可从该设备续做。`,
+          data: { bed_id: input.bed_id, failure_kind: 'hardware_unreachable', device: obs.name, ip: obs.management_ip, owner: bed.owner.display_name },
+        };
+      }
+      if (existing) {
+        if (existing.management_ip !== obs.management_ip) {
+          diffs.push({ device: obs.name, field: 'management_ip', before: existing.management_ip, after: obs.management_ip });
+          if (probe.apply_topology_updates) existing.management_ip = obs.management_ip;
+        }
+        if (obs.installed_build !== undefined && existing.installed_build !== obs.installed_build) {
+          diffs.push({ device: obs.name, field: 'installed_build', before: existing.installed_build ?? '未知', after: obs.installed_build });
+          if (probe.apply_topology_updates) existing.installed_build = obs.installed_build;
+        }
+        existing.health = 'healthy';
+      }
+    }
+
+    if (rulesChanged && probe.apply_topology_updates && probe.rules_identity_sha256) {
+      bed.rules_identity_sha256 = probe.rules_identity_sha256;
+    }
+
+    this.#recordAudit('recheck', input.bed_id, caller.user_id, { rules_changed: rulesChanged, diffs });
+    return {
+      ok: true,
+      text: diffs.length > 0 || rulesChanged ? `环境 ${input.bed_id} 重核完成，检测到 ${diffs.length} 处拓扑/版本变化` : `环境 ${input.bed_id} 重核通过，设备与规则均一致`,
+      data: { bed_id: input.bed_id, owner: bed.owner.display_name, rules_changed: rulesChanged, diffs },
+    };
+  }
+
+  precheck(caller: CallerIdentity, input: { bed_id: string; probe?: PrecheckProbeInput }): PlatformToolResult {
+    const bed = this.#beds.get(input.bed_id);
+    if (!bed) return { ok: false, code: 'not_found', text: `不存在：自动化平台未找到环境 ${input.bed_id}。请核对环境名称后重试。` };
+    if (!this.isAuthorized(bed, caller)) {
+      return { ok: false, code: 'permission_denied', text: `无权限：当前账户未获授权预检环境 ${input.bed_id}（主人：${bed.owner.display_name}）。` };
+    }
+
+    const probe = input.probe ?? {};
+    const layer = probe.layer ?? 'pre_compile_19';
+    if (probe.checker_error) {
+      const finding: PrecheckFinding = {
+        key: 'precheck_runner',
+        title_zh: '预检查执行器状态',
+        owner_component: 'automation_platform',
+        severity: '严重问题',
+        remediation_kind: 'notify_only',
+        unknown_from_checker_error: true,
+        evidence: '预检探测未取得结构化结果（执行器返回未知错误）',
+        next_action: '请检查跳板机或网关连接后重跑预检查，禁止在未知状态下直接放行',
+      };
+      return {
+        ok: true,
+        text: `环境 ${input.bed_id} 预检查结果未知：预检执行器异常，未放行`,
+        data: {
+          schema: 'env-precheck-contract@1',
+          bed_id: input.bed_id,
+          layer,
+          checklist_version: 'infotest-1127-v1',
+          ready: false,
+          auto_remediation_attempted: false,
+          findings: [finding],
+          residual_cleanup: {
+            detected: bed.residual_items.length > 0,
+            known_ledger_items: [],
+            foreign_items_to_clear: [...bed.residual_items],
+            user_confirmed: Boolean(probe.residual_cleanup_confirmed),
+          },
+          per_case_skips: [],
+        },
+      };
+    }
+
+    const findings: PrecheckFinding[] = [...(probe.extra_findings ?? [])];
+    for (const dev of bed.inventory.devices) {
+      if (dev.health !== 'healthy') {
+        findings.push({
+          key: `device_health:${dev.name}`,
+          title_zh: '设备连接与健康状态',
+          owner_component: 'automation_platform',
+          device: dev.name,
+          severity: '严重问题',
+          remediation_kind: 'human_action',
+          evidence: `设备 ${dev.name}（${dev.management_ip}）当前状态为 ${dev.health}`,
+          next_action: `请联系环境主人 ${bed.owner.display_name} 修复设备连接后重跑预检查`,
+        });
+      }
+    }
+
+    const residualDetected = bed.residual_items.length > 0;
+    const confirmed = Boolean(probe.residual_cleanup_confirmed);
+    if (residualDetected && !confirmed) {
+      findings.push({
+        key: 'residual_cleanup',
+        title_zh: '设备上历史残留配置检查',
+        owner_component: 'automation_platform',
+        severity: '警告',
+        remediation_kind: 'human_action',
+        evidence: `检测到 ${bed.residual_items.length} 项残留：${bed.residual_items.join('、')}`,
+        next_action: '先向使用者展示以上完整残留清单，确认后再清理；未经确认绝不自动清配置',
+      });
+    } else if (residualDetected && confirmed) {
+      bed.residual_items = [];
+    }
+
+    const blocked = findings.some((f) => f.severity === '严重问题' || f.severity === '警告');
+    return {
+      ok: true,
+      text: blocked ? `环境 ${input.bed_id} 预检查发现 ${findings.length} 项问题，暂未放行` : `环境 ${input.bed_id} 预检查通过`,
+      data: {
+        schema: 'env-precheck-contract@1',
+        bed_id: input.bed_id,
+        layer,
+        checklist_version: 'infotest-1127-v1',
+        ready: !blocked,
+        auto_remediation_attempted: residualDetected && confirmed,
+        findings,
+        residual_cleanup: {
+          detected: residualDetected,
+          known_ledger_items: [],
+          foreign_items_to_clear: residualDetected && !confirmed ? [...bed.residual_items] : [],
+          user_confirmed: confirmed,
+        },
+        per_case_skips: [],
+      },
+    };
+  }
+
+  async upgrade(
+    caller: CallerIdentity,
+    input: {
+      bed_id: string;
+      target_build: string;
+      confirmed?: boolean;
+      multi_version_switch?: boolean;
+      require_confirmation?: boolean;
+      versionClient: VersionServerClient;
+      executor: UpgradeExecutorHooks;
+      onPreUpgradeDisclosure?: (info: { bed_id: string; target_build: string; estimated_install_seconds: number; disclosure: string }) => void;
+    },
+  ): Promise<PlatformToolResult<{ upgrade: VersionUpgradeResult }>> {
+    const bed = this.#beds.get(input.bed_id);
+    if (!bed) return { ok: false, code: 'not_found', text: `不存在：自动化平台未找到环境 ${input.bed_id}。请核对环境名称后重试。` };
+    if (!this.isAuthorized(bed, caller)) {
+      return { ok: false, code: 'permission_denied', text: `无权限：当前账户未获授权升级环境 ${input.bed_id}（主人：${bed.owner.display_name}）。` };
+    }
+    const upgradeTargets = bed.inventory.devices
+      .filter((d) => d.dispatch_target)
+      .map((d) => ({ device: d.name, current_build: d.installed_build ?? null, ...(d.model ? { model: d.model } : {}) }));
+
+    const result = await executeBedVersionUpgrade({
+      client: input.versionClient,
+      bed_id: input.bed_id,
+      target_build: input.target_build,
+      devices: upgradeTargets,
+      executor: input.executor,
+      confirmed: input.confirmed,
+      multi_version_switch: input.multi_version_switch,
+      require_confirmation: input.require_confirmation,
+      onPreUpgradeDisclosure: input.onPreUpgradeDisclosure,
+    });
+
+    if (result.ok) {
+      for (const dev of bed.inventory.devices) {
+        if (dev.dispatch_target) dev.installed_build = input.target_build;
+      }
+      this.#recordAudit('upgrade', input.bed_id, caller.user_id, { target_build: input.target_build, status: 'succeeded' });
+      return { ok: true, text: `环境 ${input.bed_id} 已升级到 ${input.target_build}`, data: { upgrade: result } };
+    }
+    this.#recordAudit('upgrade', input.bed_id, caller.user_id, {
+      target_build: input.target_build,
+      status: result.status,
+      failed_step: result.failed_step,
+      failed_device: result.failed_device,
+    });
+    if (result.awaiting_confirmation) {
+      return { ok: true, text: result.estimated_display, data: { upgrade: result } };
+    }
+    return {
+      ok: false,
+      code: 'temporarily_unavailable',
+      text: result.error_text ?? `暂时不可用：环境 ${input.bed_id} 升级到 ${input.target_build} 未完成。请查看恢复状态后再试。`,
+      data: { upgrade: result },
+    };
+  }
+}

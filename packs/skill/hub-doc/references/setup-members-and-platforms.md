@@ -87,6 +87,29 @@ circle-hub resource unassign <资源ID> (--team=<团队名或ID> | --all)
 | `svn` | SVN 只读仓库 | `svn` | `static_header`（原始 Authorization 头）：`authorization` | **必填** `repository_path`（服务器 `href` 中仓库根的绝对路径，如 `/synthetic-repository`，不含协议或主机） | `svn:directory`、`svn:file`、`svn:directory-at` |
 | `build-site` | 构建站 | `build-site` | `none`（匿名明文 HTTP，内网 `http://` 需配 `--allow-plaintext build-site`） | 可选 `index_page`（默认 `index.html`） | `buildsite:listing`、`buildsite:file` |
 | `wecom-robot` | 企业微信智能机器人 | `wecom-api` | `static_header`（Bearer 头）：`access_token` | 回调与外发由执行器/bot 宿主另外配置 | `wecom:user`、`wecom:chat` |
+| `version-server` | 版本服务器（只读构建源） | `version-server` | `static_header`（Bearer 头）：`access_token` | 无额外 `settings`，仅走 GET 只读 XML 目录与构件字节下载（投射核对 `sha256` 与 `size_bytes`）；支持 `/version/index.xml` 无参探活 | `versionserver:catalog`、`versionserver:artifact` |
+| `automation-platform` | 自动化平台管理（第 5 个通用平台） | `automation-api` | `static_header`（Bearer 头）：`access_token` | 只读状态路由 + 标准 Streamable HTTP MCP 服务端（10 个 `bed/*` 工具）；支持 `/automation/beds` 无参探活 | `automation:beds`、`automation:bed` |
+
+`version-server` 与 `automation-platform` CLI 接入示例（同样适用 `--values`、`disable|enable`、`assign --team` 或 `--all`）：
+
+```sh
+printf '%s\n' '<version-server-bearer>' | circle-hub secret set --name VERSION_TOKEN
+printf '%s\n' '<automation-platform-bearer>' | circle-hub secret set --name AP_TOKEN
+
+circle-hub resource add version-server \
+  --name 'VERSION-PROD' \
+  --environment prod \
+  --origin version-server=https://192.0.2.25 \
+  --credential access_token=VERSION_TOKEN \
+  --all
+
+circle-hub resource add automation-platform \
+  --name 'AP-PROD' \
+  --environment prod \
+  --origin automation-api=https://192.0.2.26 \
+  --credential access_token=AP_TOKEN \
+  --all
+```
 
 ### 3. CLI 接入示例（`plm` 为例，地址使用文档示例网段）
 
