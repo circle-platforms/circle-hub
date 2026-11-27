@@ -55,7 +55,7 @@ export interface DispatchOptions {
   recheckChecks?:import('../ports.ts').EffectCheckReplay;
   redactor?:Redactor;
   knowledge?: BuildKnowledge;
-  records: RecordsKit; leases: Pick<LeaseService, 'holderSnapshot' | 'withMutationLock'>; runs: VerificationPort;
+  records: RecordsKit; leases: Pick<LeaseService, 'holderSnapshot' | 'withMutationLock'> & Partial<Pick<LeaseService, 'registrations'>>; runs: VerificationPort;
   workflows: Pick<WorkflowStore, 'byDigest'>; close?: () => Promise<void>; now?: () => Date; sleep?: (ms: number) => Promise<void>;
   /** Test seam: called before a later round is opened. Production leaves it unset. */
   beforeRound?: (round: number) => Promise<void>;
@@ -1237,7 +1237,7 @@ export class DispatchService {
    */
   async observeDevices(by: Principal, run: string, targets: ReadonlyArray<{ inventory: string; device: string; label: string }>): Promise<{ observed: DeviceObservation[]; missing: string | null }> { return deviceOperations.observeDevices.call(this.deviceContext(), by, run, targets); }
 
-  private async observeSeats(by: Principal, run: string, registered: RegisteredExecutor, seats: NonNullable<ExecutorDefinition['probes']>['seats'], targets: ReadonlyMap<string, { label: string }>): Promise<DeviceObservation[]> { return deviceOperations.observeSeats.call(this.deviceContext(), by, run, registered, seats, targets); }
+  private async observeSeats(by: Principal, run: string, registered: RegisteredExecutor, seats: NonNullable<ExecutorDefinition['probes']>['seats'], targets: ReadonlyMap<string, { label: string }>): Promise<{ observed: DeviceObservation[]; failed: string[] }> { return deviceOperations.observeSeats.call(this.deviceContext(), by, run, registered, seats, targets); }
   async askDevices(by: Principal, run: string, targets: ReadonlyArray<DeviceHelpTarget>): Promise<DeviceHelpResult[]> { return deviceOperations.askDevices.call(this.deviceContext(), by, run, targets); }
 
   private async askDevice(by: Principal, run: string, target: DeviceHelpTarget): Promise<DeviceHelpResult> { return deviceOperations.askDevice.call(this.deviceContext(), by, run, target); }

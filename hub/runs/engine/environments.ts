@@ -177,3 +177,77 @@ export async function filterManifestInputsForLeases(
       ? { ...b, input: { ...b.input, meta: { ...(b.input.meta ?? {}), authorized_prefixes: authorizedPrefixes } } }
       : b);
 }
+
+/** Extracts unique bed prefixes (`<declaredPrefix><seg>/`) touched by parameter `bed` and/or lease `keys`. */
+export function prefixesForKeysAndBed(declaredPrefix: string, bed: unknown, keys: readonly string[]): string[] {
+  const prefixes = new Set<string>();
+  if (typeof bed === 'string' && bed.length > 0) prefixes.add(`${declaredPrefix}${bed}/`);
+  for (const key of keys) {
+    if (!key.startsWith(declaredPrefix)) continue;
+    const segment = key.slice(declaredPrefix.length).split('/')[0];
+    if (segment) prefixes.add(`${declaredPrefix}${segment}/`);
+  }
+  return [...prefixes];
+}
+
+/** Resolves distinct non-caller registered owner and active holder usernames for `prefixes` without gateway traffic. */
+export async function leaseOwnershipHint(
+  ctx: EngineContext,
+  user: Principal,
+  declaredPrefix: string,
+  prefixes: readonly string[],
+): Promise<string | null> {
+  if (!ctx.deps.leases || prefixes.length === 0) return null;
+  const unique = [...new Set(prefixes)];
+  const access = await loadEnvironmentAccess(ctx, user, declaredPrefix);
+  const actorId = access.actor?.id ?? user.id;
+  const ownerIds = [...new Set(
+    access.registrations
+      .filter((r) => unique.some((p) => r.prefix === p || r.prefix.startsWith(p) || p.startsWith(r.prefix)) && r.owner !== actorId)
+      .map((r) => r.owner),
+  )];
+  const nowMs = ctx.now().getTime();
+  const entries = (await ctx.deps.leases.view(declaredPrefix, true)).entries;
+  const holderIds = [...new Set(
+    entries
+      .filter((e) => (e.until === null || Date.parse(e.until) > nowMs) && unique.some((p) => e.key.startsWith(p)) && e.user !== actorId)
+      .map((e) => e.user),
+  )];
+  const namesOf = async (ids: readonly string[]) => {
+    const names: string[] = [];
+    for (const id of ids) {
+      const account = await ctx.deps.records.principals.get(id);
+      if (account && !account.deleted_at) names.push(account.name);
+    }
+    return names;
+  };
+  const ownerNames = await namesOf(ownerIds);
+  const holderNames = await namesOf(holderIds);
+  const parts: string[] = [];
+  if (ownerNames.length) parts.push(`这套环境由 ${ownerNames.join('、')} 登记`);
+  if (holderNames.length) parts.push(`现在被 ${holderNames.join('、')} 占用`);
+  return parts.length ? parts.join('，') : null;
+}
+
+/** Adds registered owner and active holder names onto unauthorized register / force_release projection refusals. */
+export async function enrichOwnershipProjectionRefusal(
+  ctx: EngineContext,
+  user: Principal,
+  workflow: LoadedWorkflow,
+  parameters: Record<string, unknown>,
+  error: unknown,
+): Promise<unknown> {
+  const prefix = workflow.workflow.leases?.prefix;
+  if (!(error instanceof Refusal) || prefix === undefined || ctx.deps.leases === undefined) return error;
+  const action = parameters.action;
+  if (action !== 'register' && action !== 'force_release') return error;
+  const first = error.errors[0];
+  if (!first || (!first.code.endsWith('.already_owned') && !first.code.endsWith('.not_owner'))) return error;
+  const hint = await leaseOwnershipHint(ctx, user, prefix, prefixesForKeysAndBed(prefix, parameters.bed, [])).catch(() => null);
+  if (!hint) return error;
+  const updated = error.errors.map((entry, idx) =>
+    idx === 0
+      ? { ...entry, message: `${entry.message}（${hint}）`, fix: `${hint}；${entry.fix ?? ''}` }
+      : entry);
+  return new Refusal(updated, error.adminNote);
+}

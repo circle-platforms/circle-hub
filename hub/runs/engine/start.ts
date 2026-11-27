@@ -39,7 +39,7 @@ import { productionEvaluationInput, evaluate, type Evaluation } from './evaluate
 import { factClaim, sourceCoverage, rootDigest, strongestRole } from './claims.ts';
 import { buildScope, createResolver } from './exact.ts';
 import { bindInputs } from './inputs.ts';
-import { filterManifestInputsForLeases, loadEnvironmentAccess } from './environments.ts';
+import { enrichOwnershipProjectionRefusal, filterManifestInputsForLeases, leaseOwnershipHint, loadEnvironmentAccess, prefixesForKeysAndBed } from './environments.ts';
 import { foreignArtifacts, packIdOf } from './lineage.ts';
 import { bindExpected, projectItems } from './projection.ts';
 import { canSeeRun, canViewRun, identityOf, runOfRecord, sourceReader } from './readers.ts';
@@ -195,7 +195,11 @@ async function lineageHolds(ctx: EngineContext, user: Principal, workflow: Loade
   const now = ctx.now();
   for (const key of keys) {
     const row = rows.find((r) => r.key === key);
-    if (!row || row.user !== user.id || !lineage.has(row.run)) refuse('LEASE_UNAVAILABLE', `设备的租约 ${key} 不在这次运行的血缘持有之下，${words.unheld}`, '先预订这台设备，开始这次运行时 predecessor 写预订那次运行的编号');
+    if (!row || row.user !== user.id || !lineage.has(row.run)) {
+      const hint = await leaseOwnershipHint(ctx, user, declared.prefix, prefixesForKeysAndBed(declared.prefix, undefined, keys)).catch(() => null);
+      const fix = hint ? `${hint}；先预订这台设备，开始这次运行时 predecessor 写预订那次运行的编号` : '先预订这台设备，开始这次运行时 predecessor 写预订那次运行的编号';
+      refuse('LEASE_UNAVAILABLE', `设备的租约 ${key} 不在这次运行的血缘持有之下，${words.unheld}${hint ? `（${hint}）` : ''}`, fix);
+    }
     if (row.released || (row.expires_at !== null && Date.parse(row.expires_at) <= now.getTime())) refuse('LEASE_EXPIRED', `设备的租约 ${key} 已释放或过期`, words.again);
   }
   return now;
@@ -275,7 +279,10 @@ export async function grantLeases(
     if(request.op==='force_release'){
       if(!request.reason.trim())refuse('LEASE_UNAVAILABLE','强制释放须写理由','reason 写用户原话');
       for(const key of keys){
-        if(!await access.canActOnKey(key))refuse('LEASE_UNAVAILABLE','这些键不在你登记或获授权使用的范围内','由主人、获分配成员或管理员带理由强制释放');
+        if(!await access.canActOnKey(key)){
+          const hint=await leaseOwnershipHint(ctx,user,prefix,prefixesForKeysAndBed(prefix,undefined,keys)).catch(()=>null);
+          refuse('LEASE_UNAVAILABLE','这些键不在你登记或获授权使用的范围内'+(hint?'（'+hint+'）':''),(hint?hint+'；':'')+'由主人、获分配成员或管理员带理由强制释放');
+        }
         const row=rows.find(r=>r.key===key);
         if(!row||row.released||(row.expires_at!==null&&Date.parse(row.expires_at)<=now.getTime()))refuse('LEASE_UNAVAILABLE','要强制释放的键没有未释放的租约','重新读取当前占用再决定是否释放');
       }
@@ -635,7 +642,17 @@ async function startFresh(
   let predecessor: StoredRecord<RunRecord> | null = null;
   if (input.predecessor !== undefined) {
     predecessor = await runById(store, input.predecessor);
-    if (predecessor === null || !(workflow.workflow.predecessor_access==='view'?await canViewRun(user,predecessor.body,store):canSeeRun(user, predecessor.body))) throw missing(predecessor !== null, '/predecessor', `运行 ${input.predecessor}`, `predecessor ${input.predecessor} is ${predecessor === null ? 'unknown' : `not visible to ${user.id}`}`, predecessor === null ? '核对运行号；用你自己的运行或别人分享给你的运行作前序' : '用你自己的运行作前序，或请这个运行的运行者分享给你');
+    if (predecessor === null || !(workflow.workflow.predecessor_access==='view'?await canViewRun(user,predecessor.body,store):canSeeRun(user, predecessor.body))) {
+      let fix = predecessor === null ? '核对运行号；用你自己的运行或别人分享给你的运行作前序' : '用你自己的运行作前序，或请这个运行的运行者分享给你';
+      const declaredPrefix = workflow.workflow.leases?.prefix;
+      if (predecessor !== null && declaredPrefix !== undefined && ctx.deps.leases !== undefined) {
+        const leaseKeys = (predecessor.body.leases ?? []).flatMap((l) => ('keys' in l ? l.keys : 'prefix' in l ? [l.prefix] : []));
+        const prefixes = prefixesForKeysAndBed(declaredPrefix, input.parameters?.bed, leaseKeys);
+        const hint = await leaseOwnershipHint(ctx, user, declaredPrefix, prefixes).catch(() => null);
+        if (hint) fix = `${hint}；${fix}`;
+      }
+      throw missing(predecessor !== null, '/predecessor', `运行 ${input.predecessor}`, `predecessor ${input.predecessor} is ${predecessor === null ? 'unknown' : `not visible to ${user.id}`}`, fix);
+    }
   }
   if (workflow.requirements.some(t => t.independent_of !== undefined&&!t.independence_by_account)) {
     if (sessionOf(call) === null) throw new Refusal([protocolError('SUBMISSION_SCHEMA_VIOLATION', '独立复核运行缺少本会话的 id，运行没有开始', {path:'',fix:'在请求头 Circle-Session-Id 里带上本会话的 id（1 到 200 个可打印 ASCII 字符），原样再开始'})]);
@@ -718,7 +735,10 @@ async function startFresh(
     ...(leaseRows !== null ? { leases: { now: startedAt, registrations: leaseView!.registrations, entries: leaseRows.map((row) => ({ ...row, mine: leaseLineageHolders.has(row.key) })) } } : {}),
   };
   const filteredBound = await filterManifestInputsForLeases(ctx, user, workflow, bound, parameters);
-  const projection = await step('project-items', () => projectItems(ctx, user, workflow, filteredBound, parameters, context, call.traceId)).catch(error=>predecessorInputRefusal(error,predecessor?.body??null,workflow));
+  const projection = await step('project-items', () => projectItems(ctx, user, workflow, filteredBound, parameters, context, call.traceId)).catch(async (error) => {
+    const enriched = await enrichOwnershipProjectionRefusal(ctx, user, workflow, parameters, error);
+    return predecessorInputRefusal(enriched, predecessor?.body ?? null, workflow);
+  });
   if(isPersonalSpace(workflow.pack.space)&&projection.leaseRequests.length)throw new Refusal([personalCapabilityError()]);
   const expected = await step('bind-expected', () => bindExpected(ctx, user, workflow, filteredBound, projection.projected, parameters, { ...context, groups: projection.groups }, runId, call.traceId, target.root?.composition ?? null,selectedBuild,variables,target.unversionedRoot ? {root:target.unversionedRoot.root,composition:target.unversionedRoot.composition} : null));
   // The leases are granted after the projection asked for them and before anything is stored; every failure from here
