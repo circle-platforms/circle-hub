@@ -273,6 +273,23 @@ export async function userCommand(args: readonly string[], ctx: CliContext, opti
     out(io, `已把 ${user.name}（${user.id}）改名为 ${renamed.name}；登录控制台和 --as 从现在起用新名字，旧名字不再可用；记录按成员编号引用，不受影响`);
     return 0;
   },
+    'set-role': async () => {
+    const { values, positionals } = parse(rest, { as: { type: 'string' } }, 2);
+    noAs(values.as);
+    const role = positionals[1];
+    if (!isPermissionRole(role)) throw new UsageError(`角色只能是 ${PERMISSION_ROLE.map((code) => `${code}（${roleText(code)}）`).join('、')}`);
+    const act = await (await tokenRules(options)).act(ctx);
+    const kit = await ctx.records();
+    const user = await requireUser(kit, positionals[0]);
+    if (user.role === role) {
+      out(io, `${user.name}（${user.id}）现在已经是${roleText(role)}`);
+      return 0;
+    }
+    const changed = await kit.principals.setRole(act.admin, user.id, role);
+    out(io, `已将 ${changed.name}（${changed.id}）的角色改为${roleText(changed.role)}；现有会话与客户端令牌保持有效，自下一次请求起按新角色鉴权`);
+    if (changed.role !== 'admin') await sayIfLost(io, act);
+    return 0;
+  },
     'invite': async () => {
     const { values, positionals } = parse(rest, { as: { type: 'string' } }, 1);
     noAs(values.as);
@@ -287,7 +304,7 @@ export async function userCommand(args: readonly string[], ctx: CliContext, opti
   },
   };
   const handler = sub !== undefined && Object.hasOwn(handlers, sub) ? handlers[sub] : undefined;
-  if (handler === undefined) throw new UsageError('user 的子命令是 create、list、disable、enable、rename、delete、password-reset 或 invite');
+  if (handler === undefined) throw new UsageError('user 的子命令是 create、list、disable、enable、rename、set-role、delete、password-reset 或 invite');
   return handler();
 }
 

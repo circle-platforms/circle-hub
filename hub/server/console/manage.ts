@@ -178,6 +178,7 @@ export const ACTIONS: Record<string, Action> = {
   'user-disable': { title: '停用用户', back: USERS, build: (form) => fromRegistration('user-disable', form) },
   'user-enable': { title: '恢复用户', back: USERS, build: (form) => fromRegistration('user-enable', form) },
   'user-rename': { title: '修改账户名', back: USERS, build: (form) => fromRegistration('user-rename', form) },
+  'user-set-role': { title: '修改角色', back: USERS, build: (form) => fromRegistration('user-set-role', form) },
   'user-invite': {
     title: '签发邀请码',
     back: USERS,

@@ -13,6 +13,7 @@ export interface Parameter {
   description: string;
   required: boolean;
   schema: Schema;
+  choices?: readonly { value: string; label: string }[];
   dynamicChoices?: true;
 }
 export interface Option {
@@ -64,7 +65,7 @@ const teamSchema = contract(TeamId), userSchema = contract(UserId), tokenSchema 
 const text = (label: string, description: string, extra: Omit<Partial<Option>, 'type' | 'label' | 'description'> = {}) => ({ type: 'string' as const, label, description, ...extra });
 const repeated = (label: string, description: string, extra: Omit<Partial<Option>, 'type' | 'label' | 'description' | 'multiple'> = {}) => ({ ...text(label, description, extra), multiple: true as const });
 const flag = (label: string, description: string, hidden = false) => ({ type: 'boolean' as const, label, description, ...(hidden ? { hidden: true as const } : {}) });
-const positional = (name: string, label: string, description: string, required = true, schema: Schema = stringSchema, dynamicChoices = false): Parameter => ({ name, label, description, required, schema, ...(dynamicChoices ? { dynamicChoices: true as const } : {}) });
+const positional = (name: string, label: string, description: string, required = true, schema: Schema = stringSchema, dynamicChoices = false, choices?: readonly { value: string; label: string }[]): Parameter => ({ name, label, description, required, schema, ...(choices ? { choices } : {}), ...(dynamicChoices ? { dynamicChoices: true as const } : {}) });
 const user = () => positional('user', '账户', '现有账户名或成员编号；原账户服务核对是否存在', true, stringSchema, true);
 const team = () => positional('team', '团队', '团队编号；成员读取时只显示所属团队的名称', true, teamSchema, true);
 const pack = () => positional('pack', '工作流', '已发布的工作流包号，不带版本；包准入仍由 registry 校验', true, packSchema, true);
@@ -136,6 +137,7 @@ export const COMMAND_PARAMETERS = {
   'user.disable': define(['user', 'disable'], '停用账户', sources.user, [user()], { as }),
   'user.enable': define(['user', 'enable'], '启用账户', sources.user, [user()], { as }),
   'user.rename': define(['user', 'rename'], '修改账户名', sources.user, [user(), positional('name', '新名称', '由原账户服务核对名称和重名')], { as }),
+  'user.set-role': define(['user', 'set-role'], '修改角色', sources.user, [user(), positional('role', '角色', '管理员或普通成员', true, { type: 'string', enum: [...PERMISSION_ROLE] }, false, PERMISSION_ROLE.map(value => ({ value, label: labelOf('permission_role', value) })))], { as }),
   'user.password-reset': define(['user', 'password-reset'], '重置初始密码', sources.user, [user()], { as }, { sensitiveOutput: true }),
   'user.invite': define(['user', 'invite'], '签发邀请码', sources.user, [user()], { as }, { sensitiveOutput: true }),
   'user.delete': define(['user', 'delete'], '检查并确认删除账户', sources.user, [positional('user', '成员编号', '永久删除只接受成员编号', true, userSchema, true)], { 'dry-run': flag('只检查', '不能和 --confirm 同时使用'), json: flag('JSON 输出', '输出检查或回执'), confirm: flag('确认删除', '确认须带原检查的 operation-id'), 'operation-id': text('操作编号', '照抄检查返回的编号'), 'expected-state': text('检查状态', '照抄检查返回值'), epoch: text('检查代数', '照抄检查返回值'), as }, { rules: [{ not: { required: ['confirm', 'dry-run'], properties: { confirm: { const: true }, 'dry-run': { const: true } } } }], validationNotes: ['永久删除的预览、确认、operation-id 校验仍全部由原处理函数执行'] }),
@@ -212,7 +214,7 @@ function fieldSchema(field: Parameter | Option): Schema {
 export function commandParameterShape(id: CommandParameterId, choices: DynamicChoices = {}) {
   const definition: Definition = COMMAND_PARAMETERS[id], properties: Record<string, Schema> = {}, fields: Array<Parameter & { location: 'positional' | 'option'; multiple?: true; choices?: readonly { value: string; label: string }[] }> = [];
   for (const parameter of definition.positionals) {
-    const selected = parameter.dynamicChoices ? choices[parameter.name] : undefined;
+    const selected = parameter.choices ?? (parameter.dynamicChoices ? choices[parameter.name] : undefined);
     properties[parameter.name] = { ...fieldSchema(parameter), ...(selected ? { enum: selected.map(item => item.value) } : {}) };
     fields.push({ ...parameter, location: 'positional', ...(selected ? { choices: selected } : {}) });
   }
