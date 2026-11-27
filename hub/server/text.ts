@@ -483,6 +483,7 @@ function listText(v: ListOut, context: TextContext): string {
     lines.push(...pack.inputs.map(input => `${input.description}，${required(input.required)}`));
     lines.push(...pack.parameters.map(parameter => `${parameter.description}，${required(parameter.required)}`));
     if (pack.local_tools) lines.push(`已提供 ${pack.local_tools.count} 个本地工具。`);
+    if (pack.engines?.circle) lines.push(`需要客户端最低版本 ${pack.engines.circle}。`);
   }
   return lines.join('\n');
 }

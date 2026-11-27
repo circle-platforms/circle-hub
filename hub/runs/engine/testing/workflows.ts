@@ -110,6 +110,7 @@ export class FakeWorkflowStore implements WorkflowStore {
         parameters: latest.workflow.parameters.map((p) => ({ name: p.name, description: p.description, required: p.required, ...(p.schema !== undefined ? { schema: p.schema } : {}) })),
         requirements: latest.requirements.map(t=>requirementSummary(t,latest.ledger,latest.checks,`${latest.pack.id}@${latest.pack.version}`)),
         ...(tools !== null ? { local_tools: tools } : {}),
+        ...(latest.manifest.engines !== undefined ? { engines: structuredClone(latest.manifest.engines) } : {}),
       });
     }
     return out;

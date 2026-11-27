@@ -247,7 +247,7 @@ export function createApp(deps: ServerDeps, options: AppOptions & BotAppTimeoutO
       return sendJson(response, 200, { status: 'ok', release });
     }
     if(personalSyncTarget(url.pathname))return handlePersonalSync(request,response,url,{deps,budget,admission:syncAdmission,origins,log,clients,issuer:r=>issuerOf(r,secureRequest(r))});
-    if(url.pathname===SYNC_DISCOVERY_PATH)return handleSyncDiscovery(request,response,issuerOf(request,secureRequest(request)));
+    if(url.pathname===SYNC_DISCOVERY_PATH)return handleSyncDiscovery(request,response,issuerOf(request,secureRequest(request)),deps.config?.minCircleVersion!==undefined?{minCircleVersion:deps.config.minCircleVersion}:{});
     if (isMcp) return handleMcp(request, response, mcpOptions, deps.config.limits.maxRequestBytes);
     if (oauthTarget(url.pathname)) return handleOAuth(request, response, url, oauthOptions, authorizeRefusal);
     if (url.pathname === '/console/rebuild' || url.pathname.startsWith('/console/rebuild/') || url.pathname.startsWith('/console/reset/status/') || url.pathname === '/console/admin/do/reset') return handleReset(request, response, url);

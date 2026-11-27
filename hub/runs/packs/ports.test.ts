@@ -325,3 +325,26 @@ test('PackCatalogPort: a user lists the packs assigned to them, an admin every v
   assert.equal(row('widget', '1.0.0')?.owner, bed.bob.id);
   assert.deepEqual(row('widget', '1.0.0')?.assigned_to, []);
 });
+
+test('summaries forward optional manifest engines on workflows and installed skills', async (t) => {
+  const bed = await testbed(t);
+  await bed.publish(bed.alice, { ...workflowPack({ id: 'engine-flow' }), engines: { circle: '1.18.1' } });
+  await bed.publish(bed.alice, {
+    id: 'engine-skill',
+    version: '1.0.0',
+    kind: 'skill',
+    title: '合成通用做法',
+    description: '带版本下限的技能',
+    engines: { circle: '1.19.0' },
+    files: { 'SKILL.md': '# 合成技能\n', 'skill.json': { schema: 'skill@1', parsers: [] } },
+  });
+  await bed.registry.assign(bed.admin, bed.bob.id, 'engine-flow');
+  await bed.registry.install(bed.admin, 'engine-skill@1.0.0');
+  const summaries = await createWorkflowStore(bed.registry).summaries(bed.bob);
+  const flow = summaries.find((s) => s.id === 'engine-flow');
+  const skill = summaries.find((s) => s.id === 'engine-skill');
+  assert.deepEqual(flow?.engines, { circle: '1.18.1' });
+  assert.deepEqual(skill?.engines, { circle: '1.19.0' });
+  assert.ok(PackSummary.safeParse(flow).success);
+  assert.ok(PackSummary.safeParse(skill).success);
+});

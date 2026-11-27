@@ -10,6 +10,10 @@ import {encodePersonalSyncObject,personalSyncObjectId} from '../../contracts/src
 import {KnowledgeShareBody} from '../../contracts/src/sharing.ts';
 import {sha256Hex} from '../records/api.ts';
 import {SYNC_DISCOVERY_PATH,SYNC_V1_BASE} from './sync-discovery.ts';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {writePack,workflowPack} from '../runs/packs/testing/builder.ts';
 const options={repositoryPacks:false,stubs:false,mindmapSkill:false,workbookSkill:false,xmlSkill:false,htmlSkill:false};
 type Hub=Awaited<ReturnType<typeof createTestHub>>;
 const http=async(hub:Hub,token:string,path:string,body?:unknown)=>{
@@ -87,4 +91,21 @@ test('single-item sharing refuses what normal sharing refuses and anything beyon
  assert.equal((await send(ok,{epoch:randomUUID()})).json.code,'SYNC_EPOCH_CHANGED');
  assert.equal((await hub.hub.knowledge.spaces!.current('team'))?.body.entries.length??0,0,'nothing reached the team');
  const recorded=await hub.records.store.findMany({kind:'knowledge_share',key:'knowledge.share.by',values:[owner.user.id]});assert.equal(recorded.length,1,'each checked refusal is recorded');
+});
+
+test('discovery exposes configured min_circle_version and list_task_packs exposes pack engines.circle',async t=>{
+ const hub=await createTestHub({...options,minCircleVersion:'1.18.1'});t.after(()=>hub.close());
+ const served=KnowledgeSyncDiscovery.parse(JSON.parse((await requestHttp(hub.port,SYNC_DISCOVERY_PATH)).body));
+ assert.equal(served.min_circle_version,'1.18.1');
+ const dir=await mkdtemp(join(tmpdir(),'circle-hub-engines-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+ await writePack(dir,{...workflowPack({id:'compat-flow'}),engines:{circle:'1.19.0'}});
+ await hub.publishPack(dir);
+ const member=await hub.createUser('合成版本读者');
+ await hub.assignPack(member.principal,'compat-flow');
+ const client=await hub.client(member.token);t.after(()=>client.close());
+ const listed=await client.call('list_task_packs',{pack_id:'compat-flow'});
+ assert.equal(listed.isError,false);
+ const pack=(listed.structuredContent.packs as Array<{id:string;engines?:{circle?:string}}>).find(row=>row.id==='compat-flow');
+ assert.deepEqual(pack?.engines,{circle:'1.19.0'});
+ assert.match(listed.content[0]?.text??'',/需要客户端最低版本 1\.19\.0/);
 });

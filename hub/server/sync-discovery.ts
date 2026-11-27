@@ -25,19 +25,24 @@ const MCP_CAPABILITIES=Object.freeze({
  [KNOWLEDGE_MCP_CAPABILITIES.teamMemoryRead]:toolUse('get_nodes','memory',{scope:'team'}),
 });
 
-export function knowledgeSyncDiscovery(issuer:string):z.infer<typeof KnowledgeSyncDiscovery>{
+export interface SyncDiscoveryOptions {
+  minCircleVersion?: string;
+}
+
+export function knowledgeSyncDiscovery(issuer:string,options:SyncDiscoveryOptions={}):z.infer<typeof KnowledgeSyncDiscovery>{
  return KnowledgeSyncDiscovery.parse({
   schema:'knowledge-sync-discovery@1',
   issuer,
   sync:{versions:[{version:'v1',base_url:issuer+SYNC_V1_BASE,capabilities:Object.values(PERSONAL_SYNC_CAPABILITIES).sort()}]},
   authorization:{resource:issuer+MCP_PATH,resource_metadata:issuer+'/.well-known/oauth-protected-resource'+MCP_PATH,bearer_methods_supported:['header']},
   local_tools:{base_url:issuer+LOCAL_TOOLS_BASE},
+  ...(options.minCircleVersion!==undefined?{min_circle_version:options.minCircleVersion}:{}),
   mcp:{endpoint:issuer+MCP_PATH,capabilities:MCP_CAPABILITIES},
  });
 }
 
-export function handleSyncDiscovery(request:IncomingMessage,response:ServerResponse,issuer:string):void{
+export function handleSyncDiscovery(request:IncomingMessage,response:ServerResponse,issuer:string,options:SyncDiscoveryOptions={}):void{
  request.resume();
  if(request.method!=='GET'&&request.method!=='HEAD')return sendText(response,405,'只接受 GET',{allow:'GET, HEAD'});
- sendJson(response,200,knowledgeSyncDiscovery(issuer),{'cache-control':'max-age=60'});
+ sendJson(response,200,knowledgeSyncDiscovery(issuer,options),{'cache-control':'max-age=60'});
 }

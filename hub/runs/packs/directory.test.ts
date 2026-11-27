@@ -323,3 +323,15 @@ test('paths that differ only in case at some level are refused: one name on a ca
   await writeManifest(written.dir, { ...m, files: other });
   has(await readPackDirectory(written.dir), 'manifest.case_collision');
 });
+
+test('engines.circle accepts a strict minimum version and refuses ranges or malformed versions at publish read', async () => {
+  const valid = await writePack(join(temp.path, `p${++n}`), { ...workflowPack(), engines: { circle: '1.18.1' } });
+  const ok = await readPackDirectory(valid.dir);
+  assert.ok(ok.ok, JSON.stringify(!ok.ok && ok.problems));
+  assert.deepEqual(ok.pack.manifest.engines, { circle: '1.18.1' });
+
+  for (const circle of ['>=1.18.1', '^1.18.0', '1.18', '01.18.1']) {
+    const bad = await writePack(join(temp.path, `p${++n}`), { ...workflowPack(), engines: { circle } });
+    has(await readPackDirectory(bad.dir), 'manifest.shape', { file: 'pack.json', field: '/engines/circle' });
+  }
+});

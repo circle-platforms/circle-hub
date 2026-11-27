@@ -14,6 +14,7 @@ export type FileContent = string | Uint8Array | Record<string, unknown> | unknow
 
 export interface PackDescription {
   dependencies?:import('../../../../contracts/src/skills.ts').SkillDependency[];
+  engines?:import('../../../../contracts/src/common.ts').PackEngines;
   id: string;
   version: string;
   kind: PackKind;
@@ -30,6 +31,7 @@ export interface ManifestEntry {
 
 export interface WrittenManifest {
   dependencies?:import('../../../../contracts/src/skills.ts').SkillDependency[];
+  engines?:import('../../../../contracts/src/common.ts').PackEngines;
   schema: 'pack@1';
   id: string;
   version: string;
@@ -76,6 +78,7 @@ function manifestOf(pack: Omit<PackDescription, 'files'>, files: ManifestEntry[]
   return {
     schema: 'pack@1',
     ...(pack.dependencies!==undefined?{dependencies:pack.dependencies}:{}),
+    ...(pack.engines!==undefined?{engines:pack.engines}:{}),
     id: pack.id,
     version: pack.version,
     kind: pack.kind,
