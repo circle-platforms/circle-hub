@@ -521,3 +521,24 @@ test('overwriting an active pack is refused while a team compile run or dispatch
   const ok = await bed.registry.publish(bed.alice, dir101);
   assert.equal(ok.ok, true, JSON.stringify(!ok.ok && ok.problems));
 });
+
+test('enabled admin overwrites another owner team pack and transferOwner updates maintainer (05-3)', async (t) => {
+  const bed = await testbed(t);
+  await bed.publish(bed.alice, workflowPack());
+  const secondCreated = await bed.kit.principals.createUser(bed.admin, '管理员乙', 'admin');
+  const admin2 = { id: secondCreated.id, name: secondCreated.name, role: 'admin' as const };
+  await bed.kit.authorizations.grantPublishRight(bed.admin, admin2.id);
+
+  // Admin2 updates alice's pack and becomes current owner.
+  const updated = await bed.publish(admin2, workflowPack({ version: '1.0.1' }));
+  assert.equal(updated.version.owner, admin2.id);
+  assert.equal((await bed.registry.getPack('demo-review'))?.owner, admin2.id);
+  const stolenBack = await bed.attempt(bed.alice, workflowPack({ version: '1.0.2' }));
+  assert.ok(!stolenBack.ok && stolenBack.problems[0].rule === 'publish.not_owner');
+
+  // Explicit transfer back to alice restores alice's ownership without changing version/digest.
+  await bed.registry.transferOwner(admin2, 'demo-review', bed.alice.id, '团队分工移交');
+  assert.equal((await bed.registry.getPack('demo-review'))?.owner, bed.alice.id);
+  const aliceNext = await bed.publish(bed.alice, workflowPack({ version: '1.0.2' }));
+  assert.equal(aliceNext.version.owner, bed.alice.id);
+});

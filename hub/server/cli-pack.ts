@@ -23,7 +23,7 @@ import { parse, decided } from './cli-arguments.ts';
 import type { Session } from './cli-session.ts';
 import { staleExecutorLines } from './cli-job.ts';
 export const PACK_USAGE =
-  'pack install <通用技能@版本> | uninstall <通用技能> | publish <目录> [--stage] [--dry-run] [--answer-request <请求摘要> ...] | grant-publish <用户> | revoke-publish <用户> | assign <用户> <工作流> | assign <工作流> --team=<团队名或ID> | unassign <用户> <工作流> | unassign <工作流> --team=<团队名或ID> | activate <产品知识来源> | deactivate <产品知识来源> | list | shapes <工作流>';
+  'pack install <通用技能@版本> | uninstall <通用技能> | publish <目录> [--stage] [--dry-run] [--answer-request <请求摘要> ...] | grant-publish <用户> | revoke-publish <用户> | transfer <包> <用户> [--reason=<理由>] | assign <用户> <工作流> | assign <工作流> --team=<团队名或ID> | unassign <用户> <工作流> | unassign <工作流> --team=<团队名或ID> | activate <产品知识来源> | deactivate <产品知识来源> | list | shapes <工作流>';
 function problemLine(problem: PackProblem): string {
   const where = [problem.file, problem.field ?? (problem.line === undefined ? '' : `第 ${problem.line} 行`)].filter((part) => part !== '').join(' ');
   return `- [${problem.rule}] ${where}：${problem.message}（处理：${problem.fix}）`;
@@ -272,6 +272,16 @@ export async function packCommand(session: Session, args: readonly string[]): Pr
       if (sub === 'grant-publish') await decided(() => kit.authorizations.grantPublishRight(admin, user.id));
       else await decided(() => kit.authorizations.revokePublishRight(admin, user.id));
       session.out(`${user.deleted_at?uiLabelOf('account_display_name','deleted_member'):user.name}（${user.id}）${sub === 'grant-publish' ? '有了发布权' : '的发布权已撤销'}`);
+      return 0;
+    }
+    case 'transfer': {
+      const { positionals, values } = parse(rest, { reason: { type: 'string' } }, 2);
+      const packId = packIdOf(positionals[0], '转移所有者');
+      const admin = await session.admin();
+      const target = await session.user(positionals[1]);
+      const hub = await session.hub();
+      await decided(() => hub.registry.transferOwner(admin, packId, target.id, values.reason ?? null));
+      session.out(`已把包 ${packId} 的所有者转移给 ${target.deleted_at ? uiLabelOf('account_display_name', 'deleted_member') : target.name}（${target.id}）`);
       return 0;
     }
     case 'assign':

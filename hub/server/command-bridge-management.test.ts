@@ -63,6 +63,21 @@ test('pack lifecycle forms retain existing registry handlers and administrator a
   assert.equal(calls.length, 2);
 });
 
+test('pack.transfer validates args and calls registry.transferOwner as admin (05-3)', async () => {
+  const calls: unknown[][] = [];
+  const target = { id: 'usr_' + '1'.repeat(26), name: '合成成员乙', role: 'user' as const };
+  const session = {
+    admin: async () => admin,
+    user: async () => target,
+    out: () => {},
+    hub: async () => ({ registry: { transferOwner: async (...args: unknown[]) => calls.push(args) } }),
+  };
+  const argv = buildCommandArgv('pack.transfer', { pack: 'synthetic-flow', user: target.name, reason });
+  assert.deepEqual(argv, ['pack', 'transfer', 'synthetic-flow', target.name, '--reason=' + reason]);
+  assert.equal(await packCommand(session as unknown as Session, argv.slice(1)), 0);
+  assert.deepEqual(calls, [[admin, 'synthetic-flow', target.id, reason]]);
+});
+
 function leaseFixture() {
   const calls: unknown[][] = [];
   let active = false, probes = 0;

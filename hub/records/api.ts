@@ -833,8 +833,12 @@ export interface Authorizations {
   usersOfMany?(packIds:readonly string[]):Promise<Map<string,string[]>>;
   isSharedWith(userId: string, object: string): Promise<boolean>;
 
-  /** Owner of a pack id: the subject of its first publication, or null when it was never published. */
+  /** Current owner of a pack id (latest publication or ownership transfer), or null when never published. */
   ownerOf(packId: string): Promise<string | null>;
+  /** Admin: explicitly transfers team pack ownership to another enabled user and returns the new publish record. */
+  transferPackOwnership(by: Principal, packId: string, toUserId: string, reason?: string | null, tx?: Transaction): Promise<AuthorizationRecord>;
+  /** Team pack IDs whose current owner is `userId`. */
+  ownedPacks(userId: string, tx?: Transaction): Promise<string[]>;
   /** The owner's active publication of `pack-id@x.y.z` (with its bound digest), or null when unpublished, withdrawn or expired. */
   publication(packVersion: string): Promise<AuthorizationRecord | null>;
   /** Latest active publication decision for `packId` (single current version per pack id), or null. */

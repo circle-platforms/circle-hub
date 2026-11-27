@@ -133,6 +133,8 @@ export interface PackRegistry {
   byDigest(digest: string): Promise<PackVersionInfo | null>;
   /** Current publications with their sample counts, newest first. */
   publications(packId?: string): Promise<PackVersionInfo[]>;
+  /** Admin: explicitly transfers ownership of the current team pack to another enabled user. */
+  transferOwner(by: Principal, packId: string, toUserId: string, reason?: string | null): Promise<AuthorizationRecord>;
   /** Admins see every assignment, a user only their own. */
   assignments(by: Principal): Promise<AssignmentInfo[]>;
   usersOf(packId: string): Promise<string[]>;
@@ -626,6 +628,22 @@ class Registry implements PackRegistry {
     return this.#records.authorizations.revoke(by, { permission: 'assign', subject: WHOLE_HUB, object: packId, note });
   }
 
+  async transferOwner(by: Principal, packId: string, toUserId: string, reason?: string | null): Promise<AuthorizationRecord> {
+    const admin = await this.#admin(by, '只有管理员可以转移包所有者');
+    const parsed = parsePackRef(packId);
+    if (parsed === null || parsed.version !== null) {
+      throw new ConflictError(`包号 ${packId} 格式无效`, { fix: '请提供不带版本号的团队包号' });
+    }
+    const target = await this.#records.principals.get(toUserId);
+    if (target === null || target.disabled || target.deleted_at) {
+      throw new ConflictError('目标用户不存在、已停用或已注销', { fix: '请选择在职有效的 Hub 账号' });
+    }
+    return this.#records.store.withTransaction(async (tx) => {
+      await this.#records.store.lock(`pack.publish:${packId}`, tx);
+      return this.#records.authorizations.transferPackOwnership(admin, packId, target.id, reason ?? null, tx);
+    });
+  }
+
   async assignments(by: Principal): Promise<AssignmentInfo[]> {
     const account = await this.account(by);
     if (account === null) return [];
@@ -748,8 +766,8 @@ class Registry implements PackRegistry {
     const outcome=await this.#exclusive(manifest.id, async ():Promise<PublishOutcome | PublishCheck> => {
       const authorizations = this.#records.authorizations;
       const currentOwner = await authorizations.ownerOf(manifest.id);
-      if (currentOwner !== null && currentOwner !== account.id) {
-        return refuse([problem('publish.not_owner', 'pack.json', `包 ${manifest.id} 的所有者是另一位用户；新版本只能由包的所有者发布（T02 R[4]）`, '用自己的包号发布，或者请所有者发布新版本', { field: '/id' })]);
+      if (currentOwner !== null && currentOwner !== account.id && account.role !== 'admin') {
+        return refuse([problem('publish.not_owner', 'pack.json', `包 ${manifest.id} 的所有者是另一位用户；新版本只能由所有者或管理员发布`, '用自己的包号发布，或者请所有者或管理员发布新版本', { field: '/id' })]);
       }
       const current = await this.latestVersion(manifest.id);
       const oldDigest = current?.digest ?? null;

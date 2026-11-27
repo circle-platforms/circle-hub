@@ -351,3 +351,30 @@ test('pack audiences follow current assignments with one append-only share decis
   await kit.authorizations.share(admin, object, [alice.id]);
   assert.deepEqual((await kit.authorizations.shares(admin, object)).map(r => r.body.subject), [alice.id]);
 });
+
+test('enabled admin overwrite and explicit transferPackOwnership update ownerOf and ownedPacks (05-3)', async t => {
+  const kit = await openTestRecords({ postgres }); t.after(() => kit.close());
+  const { admin, alice, bob } = await setup(kit);
+  await kit.authorizations.grantPublishRight(admin, alice.id);
+  await kit.authorizations.grantPublishRight(admin, admin.id);
+  await kit.authorizations.grant(alice, { permission: 'publish', subject: alice.id, object: 'team-pack@1.0.0', bound: digestOf({ v: 1 }) });
+  assert.deepEqual(await kit.authorizations.ownedPacks(alice.id), ['team-pack']);
+  assert.equal(await kit.authorizations.ownerOf('team-pack'), alice.id);
+
+  // Another non-admin cannot overwrite alice's pack.
+  await assert.rejects(kit.authorizations.grant(bob, { permission: 'publish', subject: bob.id, object: 'team-pack@1.0.1', bound: digestOf({ v: 2 }) }), AccessError);
+
+  // Enabled admin overwrites and becomes owner.
+  await kit.authorizations.grant(admin, { permission: 'publish', subject: admin.id, object: 'team-pack@1.0.1', bound: digestOf({ v: 2 }) });
+  assert.equal(await kit.authorizations.ownerOf('team-pack'), admin.id);
+  assert.deepEqual(await kit.authorizations.ownedPacks(alice.id), []);
+  assert.deepEqual(await kit.authorizations.ownedPacks(admin.id), ['team-pack']);
+
+  // Explicit transfer moves ownership to bob and keeps current publication active.
+  await assert.rejects(kit.authorizations.transferPackOwnership(alice, 'team-pack', bob.id), AccessError);
+  await kit.authorizations.transferPackOwnership(admin, 'team-pack', bob.id, '交接测试');
+  assert.equal(await kit.authorizations.ownerOf('team-pack'), bob.id);
+  assert.deepEqual(await kit.authorizations.ownedPacks(bob.id), ['team-pack']);
+  assert.deepEqual(await kit.authorizations.ownedPacks(admin.id), []);
+  assert.equal((await kit.authorizations.currentPublication('team-pack'))?.body.bound, digestOf({ v: 2 }));
+});

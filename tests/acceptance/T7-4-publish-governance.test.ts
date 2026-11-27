@@ -26,17 +26,23 @@ test('T7-4 positive and negative publish samples run before publication; only th
  assert.equal(first.version.owner,bed.alice.id);assert.equal(first.report.samples.passed,4);
  assert.equal(await bed.kit.authorizations.isPublished(id+'@1.0.0',first.version.digest),true);
  const other=await bed.attempt(bed.bob,workflowPack({id,version:'1.0.1'}));assert.equal(other.ok,false);if(!other.ok)assert.ok(other.problems.some(problem=>problem.rule==='publish.not_owner'));
+ // Per agy-1127-goal.md Step 05 (05-3), an enabled admin with publish right may overwrite another user's team pack and becomes its owner.
  await bed.kit.authorizations.grantPublishRight(bed.admin,bed.admin.id);
- const administrator=await bed.attempt(bed.admin,workflowPack({id,version:'1.0.1'}));assert.equal(administrator.ok,false);if(!administrator.ok)assert.ok(administrator.problems.some(problem=>problem.rule==='publish.not_owner'));
- const next=await bed.publish(bed.alice,workflowPack({id,version:'1.0.1'}));assert.equal(next.version.owner,bed.alice.id);
- assert.equal(await bed.registry.resolve(id+'@1.0.0'),null,'overwritten version cannot be resolved');
+ const administrator=await bed.attempt(bed.admin,workflowPack({id,version:'1.0.1'}));assert.equal(administrator.ok,true);
+ if(administrator.ok)assert.equal(administrator.version.owner,bed.admin.id);
+ assert.equal(await bed.kit.authorizations.ownerOf(id),bed.admin.id);
+ const priorOwnerBlocked=await bed.attempt(bed.alice,workflowPack({id,version:'1.0.2'}));assert.equal(priorOwnerBlocked.ok,false);if(!priorOwnerBlocked.ok)assert.ok(priorOwnerBlocked.problems.some(problem=>problem.rule==='publish.not_owner'));
+ await bed.registry.transferOwner(bed.admin,id,bed.alice.id,'交还维护人');
+ assert.equal(await bed.kit.authorizations.ownerOf(id),bed.alice.id);
+ const next=await bed.publish(bed.alice,workflowPack({id,version:'1.0.2'}));assert.equal(next.version.owner,bed.alice.id);
+ assert.equal(await bed.registry.resolve(id+'@1.0.1'),null,'overwritten version cannot be resolved');
  await assert.rejects(bed.registry.assign(bed.alice,bed.carol.id,id),AccessError);
  await bed.registry.assign(bed.admin,bed.carol.id,id);assert.equal(await bed.kit.authorizations.canUse(bed.carol.id,id),true);
- // Single current version (05-1): only 1.0.1 stays published; re-publishing 1.0.0 overwrites back cleanly.
- assert.deepEqual((await bed.registry.publications(id)).map(p=>p.version),['1.0.1']);
+ // Single current version (05-1): only 1.0.2 stays published; re-publishing 1.0.0 overwrites back cleanly.
+ assert.deepEqual((await bed.registry.publications(id)).map(p=>p.version),['1.0.2']);
  const back=await bed.publish(bed.alice,workflowPack({id}));
  assert.equal(back.version.version,'1.0.0');
- assert.equal(await bed.registry.resolve(id+'@1.0.1'),null);
+ assert.equal(await bed.registry.resolve(id+'@1.0.2'),null);
 });
 
 test('T7-4 author-only sample marks and withdrawn-rule labels remain visible without changing historical receipts',async t=>{
