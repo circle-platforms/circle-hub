@@ -6,7 +6,8 @@
 // A test whose name ends with （今天已有） describes what the Hub does today and must keep doing; the other tests describe the
 // goal and fail until it is built; a test.todo waits for a design that is not settled, and says for which one.
 // S15-1 (the manual and command tree of a new version are read straight from the connected platforms, no sync) is one effect with
-// S08-2 and S09-9: its test.todo is in step-08-questions.test.ts, with the expectation.
+// S08-2 and S09-9, which the owner has now decided how to build (the knowledge base is a cache): its tests, with the story of
+// a version nobody synced, are in step-08-questions.test.ts. The test of S15-1 below is the half that exists today.
 // Run: TZ=UTC node --test --test-concurrency=1 tests/story/step-15-new-version.test.ts
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';

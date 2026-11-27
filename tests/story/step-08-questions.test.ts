@@ -17,30 +17,43 @@ import { DOCUMENTS } from '../fixtures/agile/index.ts';
 import { fixtureText } from '../fixtures/mindmaps/index.ts';
 import {
   ANSWER_PAGE,
+  CLI_MANUAL_EDITED,
+  LINE_MANUALS,
   QUESTION_WORDS,
   SAME_TITLE,
   SIMILAR_MAPS,
+  TREE_COMMAND,
   askCommand,
   askVersion,
   cleanup,
   consoleViewOfRun,
   countOf,
   directoryWithSimilarMaps,
+  downloads,
+  editCommandManual,
   exportCallLog,
   exportOriginal,
+  forgetRequests,
+  lacksText,
+  makeVersionAnswerable,
   memberOf,
   openKnowledgeBed,
   openQuestionStory,
+  openUnsyncedBed,
+  originalsOf,
   readHubSkill,
   readOriginal,
   readVersionNodes,
+  readWholeVersion,
   rootOfBuild,
   searchKnowledge,
   searchMindMaps,
   shareAnswer,
   startReviewOf,
   waitForSearchIndex,
+  type Heard,
   type QuestionStory,
+  type VersionRead,
 } from './support/knowledge.ts';
 import { lacks, pageText } from './support/story-hub.ts';
 
@@ -85,14 +98,81 @@ test.todo('S08-1 他问的是通用组件怎么用（加 Hub 成员、连 PLM、
 
 // ------------------------------------------------------------------------------------------------------------------ S08-2, S09-9, S15-1
 
-// S08-2, S09-9 and S15-1 are one effect, 等 knowledge-flow 的设计定下来. The goal: a version whose manual and command tree the
-// Hub never synced (the administrator pressed nothing) is answered all the same: the Hub reads them straight from the connected
-// generic MCP platforms (PLM, agile platform, document server, SVN, the automation platform's management) and answers when it
-// reads them. The test will not sync the version, put its manual on the document server and its command tree on the build site,
-// ask for it, and check that the answer carries the manual and the command tree of that version, that no sync ran (the sync
-// page and "circle-hub knowledge sync" have no new report) and that the same question works for a new version in step 15.
-// Today the version must be synced by the administrator first (see the tests of S08-3, which ask for versions nobody synced).
-test.todo('S08-2 S09-9 S15-1 问到的、要测的、新出的版本，Hub 里还没有手册和命令树：不用同步，直接从已对接的通用 MCP 平台读，读到就回答（等 knowledge-flow 的设计定下来）');
+// S08-2, S09-9 and S15-1 are one effect, and the owner has decided how it is built: the knowledge base is a cache, not the data.
+// The originals (the manual, the command tree) belong to the document server and the build site; the Hub keeps the copies it
+// has read, addressed by the digest of their content; which originals make up a version is written in a list; the knowledge tree
+// and the indexes are computed from the copies. So a version nobody synced is answered the moment it is asked (the Hub reads the
+// originals then), what was read is kept (a second question downloads nothing again), and what an answer cites can be read back.
+// The Hub of these tests has the manuals of version line 10.6.1 on its document server and the command tree on its build site,
+// and has never been told to sync anything. Today an administrator has to sync first, and every one of them fails on that.
+let unsynced: Promise<{ bed: Bed; circle: McpClient }> | null = null;
+/** The Hub nobody synced: the member who asks is connected the way Circle connects. */
+const neverSynced = (): Promise<{ bed: Bed; circle: McpClient }> =>
+  (unsynced ??= (async () => {
+    const bed = await openUnsyncedBed(cleanups, postgres);
+    return { bed, circle: (await memberOf(bed, 'synthetic-member-a', ['case-location', 'source-read'])).circle };
+  })());
+
+interface FirstQuestion {
+  bed: Bed;
+  circle: McpClient;
+  asked: Heard;
+  root: string | undefined;
+  /** The whole knowledge of the version, read after the question; null when the question was not answered. */
+  read: VersionRead | null;
+}
+let firstQuestion: Promise<FirstQuestion> | null = null;
+/** The first question about the version nobody synced, asked once (what the stubs were asked before it is forgotten). */
+const askNeverSynced = (): Promise<FirstQuestion> =>
+  (firstQuestion ??= (async () => {
+    const { bed, circle } = await neverSynced();
+    assert.equal(bed.syncs.two, null, '没有人同步过这条产品线');
+    assert.equal(bed.syncs.one, null, '没有人同步过另一条产品线');
+    forgetRequests(bed);
+    const asked = await askVersion(circle, { build: bed.site.RELEASED });
+    const root = (asked.out.run as { root?: string } | undefined)?.root;
+    return { bed, circle, asked, root, read: asked.isError || root === undefined ? null : await readWholeVersion(circle, root) };
+  })());
+
+const NEVER_SYNCED = 'S08-2 S09-9 S15-1 一个版本在文档服务器和构建站上有手册和命令树，Hub 从来没有同步过它：';
+
+test(NEVER_SYNCED + '成员问到，当场得到这个版本自己的内容', { timeout: 240_000 }, async () => {
+  const first = await askNeverSynced();
+  assert.equal(first.asked.isError, false, '没有人同步过，成员问这个版本，要当场得到回答。成员看到的回答：\n' + first.asked.said);
+  assert.ok(first.read, '问到了这个版本，要能读到它的内容：\n' + first.asked.said);
+  assert.deepEqual(
+    lacksText(first.read.said, { '构建站上命令树里的命令': TREE_COMMAND, '命令手册里的话': LINE_MANUALS.cli.sentence, '应用手册里的话': LINE_MANUALS.app.sentence }),
+    [],
+    '回答里缺这个版本自己的内容：\n' + first.read.said.slice(0, 1500),
+  );
+});
+
+test(NEVER_SYNCED + '读过的留了副本，同一个问题再问一次，文档服务器和构建站没有再收到这些文档的下载请求', { timeout: 240_000 }, async () => {
+  const first = await askNeverSynced();
+  assert.equal(first.asked.isError, false, '先要问得到。成员看到的回答：\n' + first.asked.said);
+  const originals = await originalsOf(first.bed);
+  for (const original of originals) assert.ok(downloads(original.stub, original.path) >= 1, original.name + '：第一次问到，Hub 要去读过它');
+  const before = originals.map((original) => downloads(original.stub, original.path, { unconditional: true }));
+  const again = await askVersion(first.circle, { build: first.bed.site.RELEASED });
+  assert.equal(again.isError, false, again.said);
+  const root = (again.out.run as { root?: string } | undefined)?.root;
+  assert.ok(root, '再问一次也锁定这个版本：\n' + again.said);
+  await readWholeVersion(first.circle, root);
+  const after = originals.map((original) => downloads(original.stub, original.path, { unconditional: true }));
+  assert.deepEqual(after, before, '再问一次，不能把原件整份再下载一遍（核对修订号的小请求可以有）。顺序：' + originals.map((original) => original.name).join('、'));
+});
+
+test(NEVER_SYNCED + '回答引用的原文可以按引用读回来', { timeout: 240_000 }, async () => {
+  const first = await askNeverSynced();
+  assert.equal(first.asked.isError, false, '先要问得到。成员看到的回答：\n' + first.asked.said);
+  assert.ok(first.read && first.read.entries.length > 0, '回答里有可引用的条目：\n' + first.asked.said);
+  const unreadable: string[] = [];
+  for (const entry of first.read.entries) {
+    const back = await readOriginal(first.circle, entry.reference);
+    if (back.isError || !back.said.includes(entry.statement)) unreadable.push(entry.path + ' ' + entry.reference.slice(0, 48));
+  }
+  assert.deepEqual(unreadable, [], '这些引用读不回原文');
+});
 
 // ------------------------------------------------------------------------------------------------------------------ S08-3
 
@@ -263,6 +343,71 @@ test.todo('S08-7 脑图在他本地或是别的格式（XMind）：放进 Circle
 // the maintainer is the member who uploaded it. Today a knowledge base and a command tree are the Hub's own code, fed by the
 // administrator's sync; there is no door for a member to build one.
 test.todo('S08-12 他想搭一个自己的知识库：用 knowledge-flow 上传或选用组件、定下格式内容形式，建好以后在 Circle 里和别的知识一样问（等 knowledge-flow 的设计定下来）');
+
+// ------------------------------------------------------------------------------------------------------------------ S08-13
+
+// S08-13: a manual (or a command tree) is edited on the document server. The next time it is used it is the new one, without an
+// administrator syncing, and only the documents that changed are read again; what an earlier conclusion cited is still there to
+// look up. The story: a version is answerable (today's way, an administrator's sync and seeding, is in makeVersionAnswerable), the
+// member asks once and what the answer cites is kept; then one of the manuals is edited on the document server (its sentence and
+// its length, so its revision, change; the other manual and the command tree do not) and nobody syncs; the member asks again.
+interface ManualEdited {
+  circle: McpClient;
+  firstRead: VersionRead;
+  secondRead: VersionRead;
+  /** What the stubs were asked after the edit, for each original: all GETs and the GETs for the whole document. */
+  requests: Array<{ name: string; path: string; gets: number; whole: number }>;
+}
+let manualEdit: Promise<ManualEdited> | null = null;
+const editedManual = (): Promise<ManualEdited> =>
+  (manualEdit ??= (async () => {
+    const bed = await openUnsyncedBed(cleanups, postgres);
+    const { circle } = await memberOf(bed, 'synthetic-member-b', ['case-location', 'source-read']);
+    await makeVersionAnswerable(bed, bed.site.RELEASED);
+    const first = await askVersion(circle, { build: bed.site.RELEASED });
+    const firstRoot = (first.out.run as { root?: string } | undefined)?.root;
+    assert.ok(!first.isError && firstRoot, '准备：版本可问以后，第一次问就得到回答。成员看到的回答：\n' + first.said);
+    const firstRead = await readWholeVersion(circle, firstRoot);
+    assert.ok(firstRead.said.includes(LINE_MANUALS.cli.sentence), '准备：第一次的回答里有命令手册里的话\n' + firstRead.said.slice(0, 1200));
+    forgetRequests(bed);
+    editCommandManual(bed);
+    const second = await askVersion(circle, { build: bed.site.RELEASED });
+    const secondRoot = (second.out.run as { root?: string } | undefined)?.root;
+    assert.ok(!second.isError && secondRoot, '改了以后再问，也得到回答。成员看到的回答：\n' + second.said);
+    const secondRead = await readWholeVersion(circle, secondRoot);
+    const requests = (await originalsOf(bed)).map((original) => ({ name: original.name, path: original.path, gets: downloads(original.stub, original.path), whole: downloads(original.stub, original.path, { unconditional: true }) }));
+    return { circle, firstRead, secondRead, requests };
+  })());
+
+test('S08-13 手册在文档服务器上改了：没有人执行同步，下一次问到的就是改过以后的内容', { timeout: 240_000 }, async () => {
+  const story = await editedManual();
+  assert.deepEqual(
+    lacksText(story.secondRead.said, { '改过以后命令手册里的话': CLI_MANUAL_EDITED }),
+    [],
+    '改了以后再问，没有拿到新的内容；回答里的命令手册那句话：\n' + (story.secondRead.entries.filter((entry) => entry.path === '/commands/widget/health/interval').map((entry) => entry.statement).join('\n') || story.secondRead.said.slice(0, 800)),
+  );
+  assert.ok(!story.secondRead.said.includes(LINE_MANUALS.cli.sentence), '改过以后，回答里不该还有改之前的那句话');
+});
+
+test('S08-13 手册在文档服务器上改了：Hub 这一次只重新下载了改过的那一份，没改的没有重新下载', { timeout: 240_000 }, async () => {
+  const story = await editedManual();
+  const edited = story.requests.find((request) => request.path === LINE_MANUALS.cli.path)!;
+  assert.ok(edited.gets >= 1, '改过的那份（' + edited.name + '）要重新读一次，文档服务器收到的请求：' + edited.gets);
+  const again = story.requests.filter((request) => request.path !== LINE_MANUALS.cli.path && request.whole > 0).map((request) => request.name + ' 又被下载了 ' + request.whole + ' 次');
+  assert.deepEqual(again, [], '没改的原件不该重新下载');
+});
+
+test('S08-13 手册改了以后，以前的结论引用的原文还读得回改之前的内容（今天已有）', { timeout: 240_000 }, async () => {
+  const story = await editedManual();
+  const before = story.firstRead.entries.find((entry) => entry.statement === LINE_MANUALS.cli.sentence);
+  assert.ok(before, '改之前的回答里引用过命令手册里的那句话');
+  const unreadable: string[] = [];
+  for (const entry of story.firstRead.entries) {
+    const back = await readOriginal(story.circle, entry.reference);
+    if (back.isError || !back.said.includes(entry.statement)) unreadable.push(entry.path + ' ' + entry.reference.slice(0, 48));
+  }
+  assert.deepEqual(unreadable, [], '改之前引用过的这些原文读不回来');
+});
 
 // ------------------------------------------------------------------------------------------------------------------ S08-11
 
