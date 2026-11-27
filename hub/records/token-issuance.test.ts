@@ -115,30 +115,44 @@ test('each issuance, use and revocation path writes exactly one record with its 
   expected.push({ action: 'revoke', token: authorized.id, user: member.id, by: member.id, at: heldAt });
   assert.deepEqual(await records(kit), expected);
 
-  // A password change revokes the account's console sessions: one record each, by the account that changed it.
+  // A password change revokes the account's console sessions and plugin_login tokens, leaving other tokens untouched.
   tick();
   const second = await kit.principals.openConsoleSession(member.id, verified.revision);
   assert.ok(second);
-  secrets.push(second.token, sha256Hex(second.token));
-  expected.push({ action: 'issue', token: second.id, user: member.id, by: member.id, at: second.created_at, label: '控制台登录', client: null, console_session: true, expires_at: new Date(Date.parse(second.created_at) + 12 * 60 * 60 * 1000).toISOString() });
+  const pluginFirst = await kit.principals.issuePluginToken!(member.id, verified.revision, '合成插件一');
+  assert.ok(pluginFirst);
+  const keptDirect = await kit.principals.issueToken(admin, member.id, '保留直连');
+  secrets.push(second.token, sha256Hex(second.token), pluginFirst.token, sha256Hex(pluginFirst.token), keptDirect.token, sha256Hex(keptDirect.token));
+  expected.push(
+    { action: 'issue', token: second.id, user: member.id, by: member.id, at: second.created_at, label: '控制台登录', client: null, console_session: true, expires_at: new Date(Date.parse(second.created_at) + 12 * 60 * 60 * 1000).toISOString() },
+    { action: 'issue', token: pluginFirst.id, user: member.id, by: member.id, at: pluginFirst.created_at, label: '合成插件一', client: null, console_session: false, expires_at: null },
+    { action: 'issue', token: keptDirect.id, user: member.id, by: admin.id, at: keptDirect.created_at, label: '保留直连', client: null, console_session: false, expires_at: null },
+  );
   tick();
   assert.equal(await kit.principals.changePassword(asPrincipal(member), PASSWORD, PASSWORD + 'x'), true);
   const changedAt = new Date(Date.parse(second.created_at) + 1000).toISOString();
-  for (const id of [session.id, second.id].sort()) expected.push({ action: 'revoke', token: id, user: member.id, by: member.id, at: changedAt });
+  for (const id of [session.id, second.id, pluginFirst.id].sort()) expected.push({ action: 'revoke', token: id, user: member.id, by: member.id, at: changedAt });
   assert.deepEqual(await records(kit), expected);
+  assert.equal((await kit.principals.authenticate('Bearer ' + keptDirect.token))?.id, member.id);
 
-  // An administrator's reset revokes the sessions opened since, by the administrator.
+  // An administrator's reset revokes the console sessions and plugin_login tokens opened since, by the administrator.
   tick();
   const again = await kit.principals.verifyPassword(member.name, PASSWORD + 'x');
   assert.ok(again);
   const third = await kit.principals.openConsoleSession(member.id, again.revision);
   assert.ok(third);
-  secrets.push(third.token, sha256Hex(third.token));
-  expected.push({ action: 'issue', token: third.id, user: member.id, by: member.id, at: third.created_at, label: '控制台登录', client: null, console_session: true, expires_at: new Date(Date.parse(third.created_at) + 12 * 60 * 60 * 1000).toISOString() });
+  const pluginSecond = await kit.principals.issuePluginToken!(member.id, again.revision, '合成插件二');
+  assert.ok(pluginSecond);
+  secrets.push(third.token, sha256Hex(third.token), pluginSecond.token, sha256Hex(pluginSecond.token));
+  expected.push(
+    { action: 'issue', token: third.id, user: member.id, by: member.id, at: third.created_at, label: '控制台登录', client: null, console_session: true, expires_at: new Date(Date.parse(third.created_at) + 12 * 60 * 60 * 1000).toISOString() },
+    { action: 'issue', token: pluginSecond.id, user: member.id, by: member.id, at: pluginSecond.created_at, label: '合成插件二', client: null, console_session: false, expires_at: null },
+  );
   tick();
   await kit.principals.resetPassword(admin, member.id);
-  expected.push({ action: 'revoke', token: third.id, user: member.id, by: admin.id, at: new Date(Date.parse(third.created_at) + 1000).toISOString() });
+  for (const id of [third.id, pluginSecond.id].sort()) expected.push({ action: 'revoke', token: id, user: member.id, by: admin.id, at: new Date(Date.parse(third.created_at) + 1000).toISOString() });
   assert.deepEqual(await records(kit), expected);
+  assert.equal((await kit.principals.authenticate('Bearer ' + keptDirect.token))?.id, member.id);
 
   // Exactly one record per row change, findable by the account and by the subject.
   assert.equal((await kit.store.findMany({ key: 'token.issuance.user', values: [member.id], kind: 'token_issuance' })).length, expected.filter((row) => row.user === member.id).length);

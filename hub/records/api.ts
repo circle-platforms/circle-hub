@@ -146,6 +146,12 @@ export interface IssuedInvitation extends InvitationInfo {
 /** What an invitation code names: its invitation and account, or why it cannot be used. */
 export type InvitationCheck = { ok: true; invitation: string; user: User; expires_at: string } | { ok: false; reason: 'absent' | 'used' | 'expired' | 'disabled' };
 
+/** Result of checking an account name and password; only exact password match on a non-deleted disabled account surfaces `disabled`. */
+export type PasswordCheck =
+  | { status: 'ok'; user: User; revision: number; mustChange: boolean }
+  | { status: 'disabled' }
+  | { status: 'invalid' };
+
 /** The first administrator's username when the installer, init-admin, user create or the setup page is given none. */
 export const DEFAULT_ADMIN_NAME = 'admin';
 
@@ -166,8 +172,11 @@ export interface Principals {
   passwordState(userId: string): Promise<{ configured: boolean; mustChange: boolean; revision: number }>;
   verifyPassword(name: string, password: string): Promise<{ user: User; revision: number; mustChange: boolean } | null>;
   verifyPasswordDetailed?(name: string, password: string): Promise<PasswordVerifyResult>;
+  checkPassword?(name: string, password: string): Promise<PasswordCheck>;
   /** A bounded console credential, hidden from Circle device listings. Refused after a concurrent password change. */
   openConsoleSession(userId: string, revision: number): Promise<IssuedToken | null>;
+  /** Direct member access token issued via Circle plugin sign-in (revoked on password change or reset). */
+  issuePluginToken?(userId: string, revision: number, label?: string): Promise<IssuedToken | null>;
   resetPassword(by: Principal, userId: string): Promise<string>;
   changePassword(by: Principal, current: string, next: string): Promise<boolean>;
   setRole(by: Principal, userId: string, role: PermissionRole): Promise<User>;
