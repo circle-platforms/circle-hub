@@ -492,7 +492,7 @@ test('a plan repair budget records bounded unverified observations without inven
   const summary = JSON.parse(await readFile(join(out, 'delivery.json'), 'utf8'));
   assert.deepEqual([summary.cases[3].status, summary.cases[3].closing, summary.cases[3].missing.kind, summary.cases[3].missing.plan_run], ['unrun', 'authoring_failure', 'repair_exhausted', GAP]);
   const report = await readFile(join(out, 'delivery_report.md'), 'utf8');
-  assert.match(report, /原始用例 990000000000000104 合成意图 4：自动化用例没有通过脚本合并的核对，没有上机。原因：生产者错误/);
+  assert.match(report, /原始用例 990000000000000104 合成意图 4：自动化用例没有通过脚本合并的核对，没有上机。原因：编写模型的问题/);
   assert.ok(report.includes(`**核对结果摘要**：${SPENT_WORDS}`));
 });
 
@@ -1435,7 +1435,7 @@ test('Batch 3 12-2 & 12-6: clarification declared_skip batching, common target a
   const failRes = await run(hFailAll, failNotes, failOut, 'run_01failver00000000000000000', undefined, ['--open', failOpen]);
   assert.equal(failRes.code, 0, failRes.stderr);
   const failHeader = (await readFile(join(failOut, 'delivery_report.md'), 'utf8')).split('\n## ')[0]!;
-  assert.match(failHeader, /共同原因：目标侧（设备构建不对）/);
+  assert.match(failHeader, /共同原因：设备的问题（设备构建不对）/);
 
   // 3) 12-6 (S13-2): mended single-case supplement (lineageKey src:v2) merges with [WHOLE, FINAL] to deliver 3/3.
   const SUPP_PLAN = 'run_01suppplan0000000000000000', SUPP_VER = 'run_01suppver00000000000000000';

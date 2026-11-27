@@ -5,7 +5,7 @@ export const DYNAMIC_TERMINAL_LABEL = { 'pass': '通过', 'fail': '未通过', '
 export function isDynamicTerminal(value: unknown): value is DynamicTerminal { return typeof value === 'string' && (DYNAMIC_TERMINAL as readonly string[]).includes(value); }
 export const ATTRIBUTION = ['data_gap', 'author_input', 'producer_error', 'transient', 'target_side', 'unattributed'] as const;
 export type Attribution = (typeof ATTRIBUTION)[number];
-export const ATTRIBUTION_LABEL = { 'data_gap': '缺资料', 'author_input': '原始用例的问题', 'producer_error': '生产者错误', 'transient': '临时故障', 'target_side': '目标侧', 'unattributed': '还没查清' } as const satisfies Record<Attribution, string>;
+export const ATTRIBUTION_LABEL = { 'data_gap': '缺资料', 'author_input': '原始用例的问题', 'producer_error': '编写模型的问题', 'transient': '临时故障', 'target_side': '设备的问题', 'unattributed': '还没查清' } as const satisfies Record<Attribution, string>;
 export function isAttribution(value: unknown): value is Attribution { return typeof value === 'string' && (ATTRIBUTION as readonly string[]).includes(value); }
 export const CALL_ERROR_CATEGORY = ['invalid_parameters', 'permission_denied', 'not_found', 'occupied', 'temporarily_unavailable'] as const;
 export type CallErrorCategory = (typeof CALL_ERROR_CATEGORY)[number];

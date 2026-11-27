@@ -1067,6 +1067,10 @@ async function runChecks(ctx: EngineContext, input: EvaluationInput & {replayChe
           const runner = run.runner ?? run.configurer;
           if (!owner || !administrator || !runner) throw new Error('无法绑定未知出口：缺少包 ownerOf、具名管理员或运行者；请管理员补齐身份读取接线后重验');
           const bound=bindRecovery(layer, {owner, administrator, runner, due: new Date(ctx.now().getTime()+24*60*60*1000).toISOString(), location: `${it.id} / ${t.key}`}, outcomes.map(o => o.outcome));
+          if(layer.reason==='declared_skip'&&entry?.entry.handling==='skipped'&&entry.entry.exit?.action==='request'&&entry.entry.exit.request_kind==='clarification'){
+            bound.exit={action:'request',request_kind:'clarification',audience:{user:runner},due:entry.entry.exit.due};
+            if(entry.entry.missing!==undefined)bound.missing=entry.entry.missing;
+          }
           // Only Hub-observed retain-only reads can select administrator acceptance; pack data cannot grant read rights.
           const retained=[...warmedUnread].filter(([,failure])=>failure.reason==='credential_unreadable').map(([reference])=>reference);
           for(const [reference,pending] of boundSourceCache)if((await pending).reason==='credential_unreadable'&&!retained.includes(reference))retained.push(reference);

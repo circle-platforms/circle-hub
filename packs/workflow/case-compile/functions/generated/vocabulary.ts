@@ -21,7 +21,7 @@ export const ITEM_HANDLING_LABEL = { 'handled': '已处理', 'skipped': '跳过'
 export function isItemHandling(value: unknown): value is ItemHandling { return typeof value === 'string' && (ITEM_HANDLING as readonly string[]).includes(value); }
 export const ATTRIBUTION = ['data_gap', 'author_input', 'producer_error', 'transient', 'target_side', 'unattributed'] as const;
 export type Attribution = (typeof ATTRIBUTION)[number];
-export const ATTRIBUTION_LABEL = { 'data_gap': '缺资料', 'author_input': '原始用例的问题', 'producer_error': '生产者错误', 'transient': '临时故障', 'target_side': '目标侧', 'unattributed': '还没查清' } as const satisfies Record<Attribution, string>;
+export const ATTRIBUTION_LABEL = { 'data_gap': '缺资料', 'author_input': '原始用例的问题', 'producer_error': '编写模型的问题', 'transient': '临时故障', 'target_side': '设备的问题', 'unattributed': '还没查清' } as const satisfies Record<Attribution, string>;
 export function isAttribution(value: unknown): value is Attribution { return typeof value === 'string' && (ATTRIBUTION as readonly string[]).includes(value); }
 export const EXIT_ACTION = ['reread', 'reconcile', 'observe', 'request', 'rerun', 'reevaluate'] as const;
 export type ExitAction = (typeof EXIT_ACTION)[number];

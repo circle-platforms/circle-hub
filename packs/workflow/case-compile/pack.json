@@ -423,8 +423,8 @@
     },
     {
       "path": "functions/generated/skills/failure-attribution/attribution/vocabulary.ts",
-      "sha256": "62731fe653080b948b5df366024f30d913474773de3b77b66b40ff7bbaf41dc4",
-      "size": 2424
+      "sha256": "75d8d2957c24fd51eea8b42e5867ae9b2e21305f5a416368710a3bd0d5bbd082",
+      "size": 2436
     },
     {
       "path": "functions/generated/skills/judge-tools/judgment/calibration.ts",
@@ -508,8 +508,8 @@
     },
     {
       "path": "functions/generated/vocabulary.ts",
-      "sha256": "63ee8b2bc7d01ff4a14eacc6bc064c6e6c7f3c9447ceadf9d5b2d34cc690d6c8",
-      "size": 7024
+      "sha256": "6cbfa52be9aed122ac1a686dcecd4ab0f81379ce6609a29485ed3b21c2528158",
+      "size": 7036
     },
     {
       "path": "functions/hub-retry.ts",

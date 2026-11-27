@@ -1142,7 +1142,7 @@ test('recompose refusal preserves producer facts and guidance with verbatim grou
     }],
   };
   const determined = toolText('submit_result', submitAnswer(resultWith({ delivered: [], rejected: [], quarantined: [], incomplete: [determinedItem] })), { items: list });
-  assert.match(determined, /改写后的命令没有锁定目录的完整语法身份；状态已确认；判断错误；原因生产者错误；下一步由模型改正；决定者程序/);
+  assert.match(determined, /改写后的命令没有锁定目录的完整语法身份；状态已确认；判断错误；原因编写模型的问题；下一步由模型改正；决定者程序/);
   assert.doesNotMatch(determined, /状态未知；原因缺资料/);
 });
 

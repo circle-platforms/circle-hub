@@ -36,7 +36,7 @@ test('all structural gaps, attributions and named exits survive even alongside a
   const outcome:CaseOutcome={autoid:'a',status:'unrun',history:[],basis,pending:['missing case evidence']};
   const input={originals:{a:{title:'synthetic'}},assembly:{cases:[outcome]}} as unknown as ReportInput;
   const text=caseConclusion(input,outcome);
-  assert.match(text,/原因：缺资料、生产者错误/);
+  assert.match(text,/原因：缺资料、编写模型的问题/);
   assert.match(text,/first missing；second missing/);
   assert.match(text,/由Hub重评，期限 2026-11-16 09:00；由使用者处理具名请求，期限 2026-11-17 09:00/);
   assert.equal(caseBasisOf({...exported,result:{...exported.result,partitions:{pending:[...exported.result.partitions.pending,...exported.result.partitions.pending]}}},run,'a'),null);
@@ -46,7 +46,7 @@ test('free text and an unconfirmed model attribution cannot overwrite the engine
   const outcome:CaseOutcome={autoid:'a',status:'failed',history:[],pending:['设备问题、模型问题、用户问题都只是自述'],basis:{plan_run:'synthetic',attributions:[],gaps:[]}};
   const input={originals:{a:{title:'synthetic'}},notes:{cases:{a:{judged:'设备问题',remedy:'retry',attribution:'producer_error'}}}} as unknown as ReportInput;
   assert.match(caseConclusion(input,outcome),/原因（模型的分析）：设备问题。缺少：/);assert.doesNotMatch(caseConclusion(input,outcome),/原因：设备问题/);
-  assert.doesNotMatch(caseConclusion(input,outcome),/原因：生产者错误|原因（生产者错误）/);
+  assert.doesNotMatch(caseConclusion(input,outcome),/原因：编写模型的问题|原因（编写模型的问题）/);
 });
 
 test('an audited device pass preserves its original observation and remains unknown at the recorded budget',()=>{

@@ -20,7 +20,7 @@ export const AXES = {
   dynamic_terminal: { label: '动态层终态', ui: '沙箱复验结果', owner: 'V03', values: [{ code: 'pass', label: '通过' }, { code: 'fail', label: '失败', ui: '未通过' }, { code: 'no_verdict', label: '无判定', ui: '无结论' }, { code: 'not_run', label: '未运行' }, { code: 'incomplete', label: '未完成', ui: '检查未完成' }] },
   requirement_status: { label: '要求满足状态', ui: '要求项状态', owner: 'V03', values: [{ code: 'satisfied', label: '满足' }, { code: 'unsatisfied', label: '未满足' }, { code: 'pending', label: '未决' }] },
   unsatisfied_reason: { label: '未满足原因', owner: 'V03', values: [{ code: 'no_producer', label: '无生产者', ui: '无产出方' }, { code: 'abandoned', label: '已放弃' }, { code: 'outcome_mismatch', label: '终态不符合期望', ui: '结果不符合期望' }, { code: 'independence_unknown', label: '独立性未知' }] },
-  attribution: { label: '原因归类', owner: 'V04', values: [{ code: 'data_gap', label: '数据缺口', ui: '缺资料' }, { code: 'author_input', label: '作者输入', ui: '原始用例的问题' }, { code: 'producer_error', label: '生产者错误' }, { code: 'transient', label: '瞬态', ui: '临时故障' }, { code: 'target_side', label: '目标侧' }, { code: 'unattributed', label: '待归因', ui: '还没查清' }] },
+  attribution: { label: '原因归类', owner: 'V04', values: [{ code: 'data_gap', label: '数据缺口', ui: '缺资料' }, { code: 'author_input', label: '作者输入', ui: '原始用例的问题' }, { code: 'producer_error', label: '生产者错误', ui: '编写模型的问题' }, { code: 'transient', label: '瞬态', ui: '临时故障' }, { code: 'target_side', label: '目标侧', ui: '设备的问题' }, { code: 'unattributed', label: '待归因', ui: '还没查清' }] },
   partition: { label: '分区', ui: '结果分类', owner: 'V05', values: [{ code: 'delivered', label: '已交付' }, { code: 'rejected', label: '已拒收' }, { code: 'quarantined', label: '已隔离', ui: '派发结果未确认' }, { code: 'incomplete', label: '未完成' }] },
   task_result: { label: '任务结果', owner: 'V05', values: [{ code: 'passed', label: '已通过' }, { code: 'delivered_pending', label: '已交付（含未决项）' }, { code: 'delivered_unsatisfied', label: '已交付（含未满足项）' }, { code: 'rejected', label: '已拒收' }, { code: 'incomplete', label: '未完成' }, { code: 'held', label: '派发结果未确认' }, { code: 'awaiting', label: '等待提交中' }, { code: 'abandoned', label: '已放弃' }] },
   environment_state: { label: '自动化测试环境状态', owner: 'D07', values: [{ code: 'available', label: '可用' }, { code: 'in_use', label: '使用中' }, { code: 'frozen', label: '已冻结' }, { code: 'deactivated', label: '已停用' }, { code: 'unknown', label: '未知' }] },
@@ -305,7 +305,7 @@ export function isUnsatisfiedReason(value: unknown): value is UnsatisfiedReason 
 export const ATTRIBUTION = ['data_gap', 'author_input', 'producer_error', 'transient', 'target_side', 'unattributed'] as const;
 export type Attribution = (typeof ATTRIBUTION)[number];
 export const ATTRIBUTION_LABEL = { 'data_gap': '数据缺口', 'author_input': '作者输入', 'producer_error': '生产者错误', 'transient': '瞬态', 'target_side': '目标侧', 'unattributed': '待归因' } as const satisfies { readonly [K in Attribution]: string };
-export const ATTRIBUTION_UI = { 'data_gap': '缺资料', 'author_input': '原始用例的问题', 'producer_error': '生产者错误', 'transient': '临时故障', 'target_side': '目标侧', 'unattributed': '还没查清' } as const satisfies { readonly [K in Attribution]: string };
+export const ATTRIBUTION_UI = { 'data_gap': '缺资料', 'author_input': '原始用例的问题', 'producer_error': '编写模型的问题', 'transient': '临时故障', 'target_side': '设备的问题', 'unattributed': '还没查清' } as const satisfies { readonly [K in Attribution]: string };
 export const AttributionSchema = z.enum(ATTRIBUTION);
 export function isAttribution(value: unknown): value is Attribution {
   return (ATTRIBUTION as readonly unknown[]).includes(value);
