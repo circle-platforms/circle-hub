@@ -224,8 +224,16 @@ export function projectItems(input: unknown): unknown {
       }
     }
   }
+  const skippedParts: string[] = [];
+  if (unnumberedActive.length > 0) {
+    skippedParts.push(`另有 ${unnumberedActive.length} 个用例没有 autoid，不编译（${unnumberedActive.slice(0, 10).map((c) => c.title || c.selector).join('、')}${unnumberedActive.length > 10 ? ` 等 ${unnumberedActive.length} 个` : ''}；要编译请作者补 autoid 后重新上传）`);
+  }
+  if (dupSkippedCases.length > 0) {
+    skippedParts.push(`另有 ${dupSkippedCases.length} 个用例的 autoid 重复，已跳过不编译（${dupSkippedCases.slice(0, 10).map((c) => `${c.title || c.selector}［${c.autoid}］`).join('、')}${dupSkippedCases.length > 10 ? ` 等 ${dupSkippedCases.length} 个` : ''}；作者修正重复编号后重新上传）`);
+  }
+  const skipped = skippedParts.length > 0 ? `；${skippedParts.join('；')}` : '';
   const proofOf = (selector: string | null | undefined) => recompositionRequested && !lateResult ? admittedRecomposition(recompositionRun, recompositionResult, context, 'src:' + sha256, selector ?? '') : null;
-  const items = selected.map((found) => ({
+  const items = selected.map((found, idx) => ({
     id: `${documentId}:${found.duplicate_node_id && found.selector ? found.selector : found.id}`,
     label: found.title.slice(0, MAX_TITLE),
     summary: `${found.steps.length} 步；${found.expected.length + found.steps.reduce((n, step) => n + step.expected.length, 0)} 个期望结果${found.negative ? '；反向用例' : ''}${found.projection_unknowns?.length ? `；未判定：${found.projection_unknowns[0]}` : ''}${lateResult ? '；重组待受理' : ''}`,
@@ -260,6 +268,7 @@ export function projectItems(input: unknown): unknown {
       expected: found.expected,
       case_rule: rule,
       marked_only: read.marked_only,
+      ...(idx === 0 && skippedParts.length > 0 ? { autoid_warnings: skippedParts } : {}),
     },
   }));
   let planSet: unknown[] | null = null;
@@ -285,14 +294,6 @@ export function projectItems(input: unknown): unknown {
   const totalBatches = batchesMeta.length;
   const batches = batchesMeta;
   const estimatedMinutes = Math.max(1, Math.ceil(fullSelectedCount * 0.5));
-  const skippedParts: string[] = [];
-  if (unnumberedActive.length > 0) {
-    skippedParts.push(`另有 ${unnumberedActive.length} 个用例没有 autoid，不编译（${unnumberedActive.slice(0, 10).map((c) => c.title || c.selector).join('、')}${unnumberedActive.length > 10 ? ` 等 ${unnumberedActive.length} 个` : ''}；要编译请作者补 autoid 后重新上传）`);
-  }
-  if (dupSkippedCases.length > 0) {
-    skippedParts.push(`另有 ${dupSkippedCases.length} 个用例的 autoid 重复，已跳过不编译（${dupSkippedCases.slice(0, 10).map((c) => `${c.title || c.selector}［${c.autoid}］`).join('、')}${dupSkippedCases.length > 10 ? ` 等 ${dupSkippedCases.length} 个` : ''}；作者修正重复编号后重新上传）`);
-  }
-  const skipped = skippedParts.length > 0 ? `；${skippedParts.join('；')}` : '';
   const batchNote = totalBatches > 1 ? `；超过单批上限 ${batchSize} 条，自动分 ${totalBatches} 批（每批至多 ${batchSize} 条），预计共约 ${estimatedMinutes} 分钟` : '';
   const scopeNote = frozenScope ? `（按开运行 scope 纳入 ${items.length} 条${excluded.size ? `，scope 里另有 ${excluded.size} 条由 exclude 排除` : ''}，另有 ${outOfScopeCases.length} 条未纳入本次范围）` : '';
   const message = `文档 ${documentId} 选出 ${items.length} 个用例（${read.rule_summary}）${scopeNote}${skipped}${batchNote}。配置声明决定核对依据：${profileRead.profile.synthetic ? '按合成合约核对' : '按发布的运行器合约核对'}，身份 ${contractRead.contract.pinned.identity.slice(0, 12)}；不证明在真实设备上跑得通。`;

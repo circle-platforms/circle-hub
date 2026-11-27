@@ -110,8 +110,8 @@
     },
     {
       "path": "functions/project.ts",
-      "sha256": "e4796143b5a384e0f5f51f5ef729ae5371555a7e3fcf742641f9380d4c36ffda",
-      "size": 5762
+      "sha256": "28468759aaa45eee7846c80f8339190eae359f6ded25be353c55ea08ee8d1ee6",
+      "size": 5861
     },
     {
       "path": "functions/recompose-check.ts",

@@ -68,24 +68,19 @@ export default function (input: any): RecomposeProjection {
         .map((c) => ({ autoid: c.autoid as string, title: c.atoms.find((a: any) => a.kind === 'intent')?.text ?? '' }))
     : [];
 
-  const warnings: Array<{ code: string; message: string }> = [];
+  const autoidMessages: string[] = [];
   if (unnumberedCases.length > 0) {
-    warnings.push({
-      code: 'recompose.node_undetermined',
-      message: `以下 ${unnumberedCases.length} 个用例没有 autoid，不编译：${unnumberedCases.map((c) => c.title || c.selector).join('、')}`,
-    });
+    autoidMessages.push(`以下 ${unnumberedCases.length} 个用例没有 autoid，不编译：${unnumberedCases.map((c) => c.title || c.selector).join('、')}`);
   }
   if (dupCases.length > 0) {
-    warnings.push({
-      code: 'recompose.node_undetermined',
-      message: `以下 ${dupCases.length} 个用例的 autoid 重复，已跳过不编译：${dupCases.map((c) => `${c.title || c.selector}（${c.autoid}）`).join('、')}`,
-    });
+    autoidMessages.push(`以下 ${dupCases.length} 个用例的 autoid 重复，已跳过不编译：${dupCases.map((c) => `${c.title || c.selector}（${c.autoid}）`).join('、')}`);
   }
+  const warnings: Array<{ code: string; message: string }> = autoidMessages.map((message) => ({ code: 'recompose.node_undetermined', message }));
   if (report.unclassified.length) {
     warnings.push({ code: 'recompose.node_undetermined', message: '存在结构未判定节点，已逐节点保留缺事实和作者出口' });
   }
   return {
-    items: selected.map((c) => ({
+    items: selected.map((c, idx) => ({
       id: c.selector,
       label: c.autoid ?? c.id,
       location: { slot: 'subject', parser: 'kityminder@1', selector: c.selector },
@@ -98,6 +93,7 @@ export default function (input: any): RecomposeProjection {
         missing: c.missing,
         qualification: c.eligible ? 'eligible' : 'undetermined',
         layout: c.layout,
+        ...(idx === 0 && autoidMessages.length > 0 ? { autoid_warnings: autoidMessages } : {}),
       },
     })),
     groups: [

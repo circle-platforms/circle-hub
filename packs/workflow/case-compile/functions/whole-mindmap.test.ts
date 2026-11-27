@@ -269,14 +269,21 @@ test('whole mindmap skips duplicate or missing autoid cases with title warnings 
     ],
     parameters: {},
     context: { product: 'orbit', root: 'r'.repeat(64), product_pack_digest: 'p'.repeat(64), leases: { now: '2026-10-23T02:00:00.000Z', entries: [] } },
-  }) as { error?: { code: string }; items: Array<{ fields: { autoid: string } }>; groups: Array<{ message: string }>; warnings: Array<{ code: string; message: string }> };
+  }) as { error?: { code: string }; items: Array<{ fields: { autoid: string; autoid_warnings?: string[] } }>; groups: Array<{ message: string }>; warnings: Array<{ code: string; message: string }> };
   assert.equal(out.error, undefined, JSON.stringify(out.error));
   assert.deepEqual(out.items.map((i) => i.fields.autoid), [AUTOID]);
-  const summary = JSON.stringify({ warnings: out.warnings, message: out.groups[0].message });
-  for (const title of ['重复用例甲', '重复用例乙', '缺编号用例丙']) assert.ok(summary.includes(title), summary);
-  const recompOut = projectRecompose({ inputs: [{ slot: 'subject', sha256: 'a'.repeat(64), parser: 'kityminder@1', model: dupMixed }], parameters: {}, context: { run: 'run_rec' } }) as unknown as { items: Array<{ fields: { case_id: string } }>; warnings: Array<{ message: string }> };
+  const summary = JSON.stringify({ warnings: out.warnings, message: out.groups[0].message, autoid_warnings: out.items[0].fields.autoid_warnings });
+  for (const title of ['重复用例甲', '重复用例乙', '缺编号用例丙']) {
+    assert.ok(summary.includes(title), summary);
+    assert.ok(JSON.stringify(out.items[0].fields.autoid_warnings).includes(title), summary);
+  }
+  const recompOut = projectRecompose({ inputs: [{ slot: 'subject', sha256: 'a'.repeat(64), parser: 'kityminder@1', model: dupMixed }], parameters: {}, context: { run: 'run_rec' } }) as unknown as { items: Array<{ fields: { case_id: string; autoid_warnings?: string[] } }>; warnings: Array<{ message: string }> };
   assert.deepEqual(recompOut.items.map((i) => i.fields.case_id), [AUTOID]);
-  for (const title of ['重复用例甲', '重复用例乙', '缺编号用例丙']) assert.ok(JSON.stringify(recompOut.warnings).includes(title));
+  for (const title of ['重复用例甲', '重复用例乙', '缺编号用例丙']) {
+    assert.ok(JSON.stringify(recompOut.warnings).includes(title));
+    assert.ok(JSON.stringify(recompOut.items[0].fields.autoid_warnings).includes(title));
+  }
+  assert.equal((projectItems(startInput(parsed([caseOne]))) as { items: Array<{ fields: { autoid_warnings?: string[] } }> }).items[0].fields.autoid_warnings, undefined);
   assert.ok(THIRD);
 });
 

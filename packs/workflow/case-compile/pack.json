@@ -568,8 +568,8 @@
     },
     {
       "path": "functions/project.ts",
-      "sha256": "ba8b68975887e1995410da0d163b647f9e93a6c353ef90873a2754151193acfb",
-      "size": 33854
+      "sha256": "b98b1be3b52da69199d93c160427dd5a6e96481dc0bcf8abe6986cd064d59bc7",
+      "size": 33949
     },
     {
       "path": "functions/quote-sources.ts",
