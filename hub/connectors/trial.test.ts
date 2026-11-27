@@ -340,3 +340,139 @@ test('the statistics count the reads of the window by result, with the median an
   await w.k.connectors.admin.trial(w.k.admin, plmInput(w));
   assert.deepEqual(await readStatistics(w.k.records.store, [plm.id, idle.id], new Date(busy.until)), [busy, quiet], 'trial actions never enter real-read statistics');
 });
+
+test('verifySystemConnection verifies reachability, plaintext policy, multi-role probes and single-attempt login before saving', async (t) => {
+  const w = await world(t);
+  await assert.rejects(w.k.connectors.admin.verifyConnection(w.k.user, plmInput(w)), (error: unknown) => error instanceof ConnectorError && error.code === 'ACCESS_DENIED');
+
+  // Un-allowlisted plain HTTP rejects before any login attempt.
+  const plain = await w.k.connectors.admin.verifyConnection(w.k.admin, { ...plmInput(w), allow_plaintext: [w.plm.origin] });
+  assert.equal(plain.ok, false);
+  assert.equal(plain.code, 'PLAINTEXT_REFUSED');
+  assert.equal(w.agile.logins, 0);
+
+  // Wrong password fires once, records login stop, and never retries on a second submission.
+  const wrong = await w.k.connectors.admin.verifyConnection(w.k.admin, plmInput(w, 'wrong-verify-pass'));
+  assert.equal(wrong.ok, false);
+  assert.equal(wrong.code, 'LOGIN_FAILED');
+  assert.match(wrong.reason!, /登录失败/);
+  assert.doesNotMatch(wrong.reason!, /登录未成功/);
+  assert.equal(wrong.stopped, true);
+  assert.equal(w.agile.logins, 1);
+  const stoppedAgain = await w.k.connectors.admin.verifyConnection(w.k.admin, plmInput(w, 'wrong-verify-pass'));
+  assert.equal(stoppedAgain.ok, false);
+  assert.equal(stoppedAgain.stopped, true);
+  assert.match(stoppedAgain.reason!, /未再次发送/);
+  assert.equal(w.agile.logins, 1, 'no retry on identical failed credentials');
+
+  // Valid vault-stored personal or shared credentials verify end-to-end without double hashing.
+  const personalStub = await startAgileStub(agileFixture('q7w2e9r4t1y8', { username: 'personal.alice', password: PASSWORD }));
+  const personalPlm = await startPlmStub({ accepts: (token) => personalStub.tokens.has(token) });
+  t.after(async () => {
+    await personalPlm.close();
+    await personalStub.close();
+  });
+  const userSecret = 'VERIFY_PERSONAL_USER';
+  const passSecret = 'VERIFY_PERSONAL_PASS';
+  await w.k.records.variables.setSecrets(
+    w.k.admin,
+    [
+      { name: userSecret, value: 'personal.alice' },
+      { name: passSecret, value: PASSWORD, digest_rule: 'sha512_base64' },
+    ],
+    '连接验证',
+  );
+  const vaultOk = await w.k.connectors.admin.verifyConnection(w.k.admin, {
+    system_pack: 'plm-test',
+    environment: 'test',
+    origins: { 'plm-oauth': personalStub.origin, 'plm-api': personalPlm.origin },
+    allow_plaintext: [personalStub.origin, personalPlm.origin],
+    credential_names: { username: userSecret, password: passSecret },
+  });
+  assert.equal(vaultOk.ok, true, vaultOk.reason ?? '');
+  assert.equal(personalStub.logins, 1);
+
+  // Missing vault secret is rejected cleanly before connecting.
+  const missingVault = await w.k.connectors.admin.verifyConnection(w.k.admin, {
+    system_pack: 'plm-test',
+    environment: 'test',
+    origins: { 'plm-oauth': w.agile.origin, 'plm-api': w.plm.origin },
+    allow_plaintext: [w.agile.origin, w.plm.origin],
+    credential_names: { username: userSecret, password: 'VERIFY_UNSET_SECRET' },
+  });
+  assert.equal(missingVault.ok, false);
+  assert.equal(missingVault.code, 'CREDENTIAL_MISSING');
+
+  // Static header pack without argument-free routes probes role origin with credential.
+  const staticStub = await startStub((req) => (req.headers.authorization === 'Bearer valid-static' ? json({ ok: true }) : { status: 401, body: 'unauthorized' }));
+  t.after(() => staticStub.close());
+  w.k.packs.set(await writePack(w.k.packRoot, {
+    id: 'verify-static',
+    system: {
+      schema: 'system@1',
+      title: '合成静态认证',
+      roles: [{ name: 'api' }],
+      auth: { kind: 'static_header', header: { name: 'Authorization', scheme: 'bearer' }, roles: ['api'], credential: 'token' },
+      routes: [{ id: 'item', role: 'api', method: 'GET', path: '/items/{id}', params: { id: { type: 'string', maxLength: 20, pattern: '^[a-z0-9]+$' } }, response: 'json', max_bytes: 4096, read: true }],
+      reads: [{ name: 'item', external: 'verify:item', request: { route: 'item', params: { id: '{id}' } } }],
+    },
+  }));
+  const badStatic = await w.k.connectors.admin.verifyConnection(w.k.admin, {
+    system_pack: 'verify-static',
+    environment: 'test',
+    origins: { api: staticStub.origin },
+    allow_plaintext: [staticStub.origin],
+    credentials: { token: 'wrong-static' },
+  });
+  assert.equal(badStatic.ok, false);
+  assert.equal(badStatic.code, 'CREDENTIAL_REFUSED');
+  const goodStatic = await w.k.connectors.admin.verifyConnection(w.k.admin, {
+    system_pack: 'verify-static',
+    environment: 'test',
+    origins: { api: staticStub.origin },
+    allow_plaintext: [staticStub.origin],
+    credentials: { token: 'valid-static' },
+  });
+  assert.equal(goodStatic.ok, true, goodStatic.reason ?? '');
+
+  // Unreachable role origin fails even when no argument-free routes exist.
+  await staticStub.close();
+  const downStatic = await w.k.connectors.admin.verifyConnection(w.k.admin, {
+    system_pack: 'verify-static',
+    environment: 'test',
+    origins: { api: staticStub.origin },
+    allow_plaintext: [staticStub.origin],
+    credentials: { token: 'valid-static' },
+  });
+  assert.equal(downStatic.ok, false);
+  assert.equal(downStatic.code, 'SOURCE_UNREACHABLE');
+
+  // Auth `none` packs without argument-free routes verify HTTP/TCP reachability on each role origin.
+  const noneStub = await startStub(() => ({ status: 404, body: 'not found' }));
+  t.after(() => noneStub.close());
+  w.k.packs.set(await writePack(w.k.packRoot, {
+    id: 'verify-none',
+    system: {
+      schema: 'system@1',
+      title: '合成匿名站点',
+      roles: [{ name: 'site' }],
+      auth: { kind: 'none' },
+      routes: [{ id: 'page', role: 'site', method: 'GET', path: '/{page}', params: { page: { type: 'string', maxLength: 40, pattern: '^[a-z0-9-]+$' } }, response: 'html', max_bytes: 4096, read: true }],
+      reads: [{ name: 'page', external: 'verify:page', request: { route: 'page', params: { page: '{page}' } } }],
+    },
+  }));
+  const goodNone = await w.k.connectors.admin.verifyConnection(w.k.admin, {
+    system_pack: 'verify-none',
+    environment: 'shared',
+    origins: { site: noneStub.origin },
+  });
+  assert.equal(goodNone.ok, true, goodNone.reason ?? '');
+  await noneStub.close();
+  const badNone = await w.k.connectors.admin.verifyConnection(w.k.admin, {
+    system_pack: 'verify-none',
+    environment: 'shared',
+    origins: { site: noneStub.origin },
+  });
+  assert.equal(badNone.ok, false);
+  assert.equal(badNone.code, 'SOURCE_UNREACHABLE');
+});

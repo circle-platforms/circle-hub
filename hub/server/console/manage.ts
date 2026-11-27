@@ -312,7 +312,7 @@ export const ACTIONS: Record<string, Action> = {
       const secrets = credentialValues(form);
       const names = Object.keys(secrets);
       if (names.length === 0) return [add];
-      return [add, { argv: ['secret', 'set', ...names.map((name) => flag('name', name)), flag('reason', `接入业务系统 ${form.get('name')}`)], secrets }];
+      return [{ argv: ['secret', 'set', ...names.map((name) => flag('name', name)), flag('reason', `接入业务系统 ${form.get('name')}`)], secrets }, add];
     },
   },
   'knowledge-sync': {

@@ -2,16 +2,16 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { readBody } from '../http.ts';
 import { errorLine } from './components.ts';
 import { page } from './html.ts';
-import { ACTIONS, isPackStep, runAction, type Form } from './manage.ts';
+import { ACTIONS, FormError, formErrorPage, isPackStep, runAction, type Form } from './manage.ts';
 import './team-actions.ts';
 import './reset-actions.ts';
 import { UPLOAD_REFERENCE_ACTIONS, type RegisteredActionName } from './command-form.ts';
 import { mediaTypeFor } from '../upload.ts';
-import { systemForgetPage, systemTrialPage } from './operations.ts';
+import { systemForgetPage, systemTrialPage, systemVerifyFailedPage } from './operations.ts';
 import { publication } from './pack-display.ts';
 import { neutralPage, type PageContext, type PageResult } from './context.ts';
 import { sessionOriginId, type ConsoleSession } from './session.ts';
-import { runForgetTrial, runTrial } from './trial.ts';
+import { runForgetTrial, runTrial, runVerify } from './trial.ts';
 import { UploadError, boundaryOf, parseMultipart } from './upload.ts';
 import {
   type ConsoleOptions, ACTION_FORM_LIMIT, sendHtml, forbidden, sameOrigin, formOf, fields,
@@ -86,6 +86,25 @@ export async function action(request: IncomingMessage, response: ServerResponse,
   }
   if (name === 'system-test') return systemTrialPage(ctx, form, await runTrial(ctx, form));
   if (name === 'system-test-forget') return systemForgetPage(ctx, form, await runForgetTrial(ctx, form));
+  if (name === 'system-add' || name === 'resource-add') {
+    try {
+      ACTIONS[name].build(form);
+    } catch (error) {
+      if (error instanceof FormError) {
+        return name === 'system-add'
+          ? systemVerifyFailedPage(ctx, form, { ok: false, status: 400, reason: error.message, hint: null, stopped: false, report: null })
+          : formErrorPage(ctx, ACTIONS[name], error.message);
+      }
+      throw error;
+    }
+    const verified = await runVerify(ctx, form);
+    if (!verified.ok) {
+      if (verified.status === 404) return neutralPage(ctx);
+      return name === 'system-add'
+        ? systemVerifyFailedPage(ctx, form, verified)
+        : { status: verified.status, body: page(ctx.chrome(ACTIONS[name].title, { active: 'connections' }), errorLine(verified.reason)) };
+    }
+  }
   if (UPLOAD_REFERENCE_ACTIONS.has(name as RegisteredActionName)) {
     if (upload === undefined || upload.length === 0) {
       return { status: 400, body: page(ctx.chrome(ACTIONS[name]?.title ?? '管理操作', { active: 'connections' }), errorLine('请选择要上传的文件')) };

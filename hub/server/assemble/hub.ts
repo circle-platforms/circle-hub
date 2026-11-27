@@ -289,7 +289,7 @@ export async function assembleHub(config: HubConfig, records: RecordsKit, option
     ...(now === undefined ? {} : { now }),
     products: packs,
     // The trial of a business system before it is connected: the connectors recheck the administrator.
-    systems: { trial: (by, input) => connectors.admin.trial(by, input), forgetTrialLogin: (by, input) => connectors.admin.forgetTrialLogin(by, input) },
+    systems: { trial: (by, input) => connectors.admin.trial(by, input), forgetTrialLogin: (by, input) => connectors.admin.forgetTrialLogin(by, input), verify: (by, input) => connectors.admin.verifyConnection(by, input) },
     // The console's read-only view of dispatch: the registry and readRunJobs recheck the administrator themselves.
     dispatch: {
       ...(dispatch && leases ? { readiness: createEnvironmentReadiness(records, new ExecutorRegistry(records), dispatch, leases, (actor, id) => canUseEnvironment(records, actor, id), now) } : {}),

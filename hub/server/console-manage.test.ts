@@ -121,6 +121,13 @@ before(async () => {
     records: { principals, authorizations: { packsFor: async () => [], canPublish: async () => false, history: async () => ({ items: [] }) } },
     resources: { list: async () => [{ id: 'res_1', system_pack: 'synthetic-system', name: '合成系统', environment: 'shared', enabled: true, origins: { api: 'https://192.0.2.20' } }] },
     packs: { list: async () => listed },
+    systems: {
+      trial: async () => { throw new Error('unexpected trial'); },
+      forgetTrialLogin: async () => ({ found: false, cleared: false }),
+      verify: async (_by: unknown, input: { origins: Record<string, string> }) => Object.values(input.origins).some((origin) => origin.includes('refuse.example.invalid'))
+        ? { ok: false, code: 'SOURCE_UNREACHABLE', reason: '连接失败：角色「api」连不上来源。', hint: '请核对访问地址。', stopped: false, report: null }
+        : { ok: true, code: null, reason: null, hint: null, stopped: false, report: null },
+    },
   } as unknown as ServerDeps;
   const app = createApp(deps, { bridge, log: () => {} });
   port = (await app.listen()).port;
@@ -301,14 +308,14 @@ test('actions become exact argv as the signed-in administrator; flag values cann
   assert.ok(withToken.body.includes('T'.repeat(43)) && /令牌只显示这一次/.test(withToken.body) && /CIRCLE_HUB_TOKEN/.test(withToken.body));
   assert.equal((await post('member-add', { name: 'erin', role: 'user', connect: 'password' })).status, 400);
 
-  // Connecting a business system adds the resource first, then sets its credential; the value never enters argv.
+  // Connecting a business system verifies the target first, then stores typed credentials and creates the resource; values never enter argv.
   const noneAdd = await post('system-add', { system_pack: 'synthetic-system', name: '合成系统', environment: 'shared', origins: 'api=https://192.0.2.20', plaintext: '', settings: '', credentials: 'token=DEMO', secret_name_1: 'DEMO', value_1: ' synthetic value ', audience: 'none' });
   assert.equal(noneAdd.status, 200, noneAdd.body);
   assert.match(noneAdd.body, /还没有分配，暂时谁都不能使用/);
-  const [added, secretSet] = calls.slice(-2);
-  assert.deepEqual(added.argv, ['resource', 'add', 'synthetic-system', '--name=合成系统', '--environment=shared', '--origin=api=https://192.0.2.20', '--credential=token=DEMO']);
+  const [secretSet, added] = calls.slice(-2);
   assert.deepEqual(secretSet.argv, ['secret', 'set', '--name=DEMO', '--reason=接入业务系统 合成系统']);
   assert.deepEqual(secretSet.input.secrets, { DEMO: ' synthetic value ' }, 'the content is taken as typed');
+  assert.deepEqual(added.argv, ['resource', 'add', 'synthetic-system', '--name=合成系统', '--environment=shared', '--origin=api=https://192.0.2.20', '--credential=token=DEMO']);
   assert.ok(!calls.some((call) => call.argv.join(' ').includes('synthetic value')));
   await post('system-add', { system_pack: 'synthetic-system', name: '全体系统', environment: 'shared', origins: 'api=https://192.0.2.20', audience: 'all' });
   assert.deepEqual(calls.at(-1)!.argv, ['resource', 'add', 'synthetic-system', '--name=全体系统', '--environment=shared', '--origin=api=https://192.0.2.20', '--all']);
@@ -317,6 +324,13 @@ test('actions become exact argv as the signed-in administrator; flag values cann
   assert.equal((await post('system-add', { system_pack: 'synthetic-system', name: '缺团队', environment: 'shared', origins: 'api=https://192.0.2.20', audience: 'team' })).status, 400);
   const halfSecret = await post('system-add', { system_pack: 'synthetic-system', name: '合成', environment: 'shared', origins: 'api=https://192.0.2.20', secret_name_1: 'DEMO', value_1: '' });
   assert.equal(halfSecret.status, 400, 'a credential needs both its name and its content');
+  const beforeRefused = calls.length;
+  const refusedAdd = await post('system-add', { system_pack: 'synthetic-system', name: '不通系统', environment: 'shared', origins: 'api=https://refuse.example.invalid', secret_name_1: 'DEMO', value_1: 'secret-never-saved', audience: 'none' });
+  assert.equal(refusedAdd.status, 400);
+  assert.match(refusedAdd.body, /连接验证未通过，未保存业务系统/);
+  assert.match(refusedAdd.body, /连不上来源/);
+  assert.ok(!refusedAdd.body.includes('secret-never-saved'));
+  assert.equal(calls.length, beforeRefused, 'a failed verification neither saves secrets nor calls resource add');
 
   const job = await post('knowledge-sync', { product: 'synthetic', line: '', dry_run: '1' });
   assert.equal(job.status, 202);

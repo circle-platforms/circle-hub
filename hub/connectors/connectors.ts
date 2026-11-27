@@ -20,7 +20,7 @@ import { HttpSource, type ConnectorLog, type FetchLike } from './http.ts';
 import { LoginManager, StaticCredential, type LoginStatus } from './login.ts';
 import { ProfileCache, type LoadedProfile } from './profiles.ts';
 import { ReadEngine, externalRoutingType, externalSizeReason, parseExternal, type PackFunctionRunner, type ReadArgs, type ReadEngineOptions, type ReadOutcome, type ResourceRuntime } from './read.ts';
-import { TrialLoginStops, trialSystem, forgetTrialLogin, type SystemTrialInput, type SystemTrialReport, type SystemTrialForget } from './trial.ts';
+import { TrialLoginStops, trialSystem, forgetTrialLogin, verifySystemConnection, type SystemTrialInput, type SystemTrialReport, type SystemTrialForget, type SystemVerifyInput, type SystemVerifyResult } from './trial.ts';
 import { Redactor } from './redact.ts';
 import { ResourceRegistry, sessionEntry, storedCredential, type AddResourceInput, type ResourceDescription, type ResourceState, type UpdateResourceInput } from './resources.ts';
 import { compileRoutes } from './routes.ts';
@@ -103,6 +103,8 @@ export interface ResourceAdmin {
   trial(by: Principal, input: SystemTrialInput): Promise<SystemTrialReport>;
   /** Clears only the stop of the typed login, without making a request or saving its configuration. */
   forgetTrialLogin(by: Principal, input: SystemTrialInput): Promise<SystemTrialForget>;
+  /** Admins only: read-only reachability and single-attempt login verification run before adding or updating a resource. */
+  verifyConnection(by: Principal, input: SystemVerifyInput): Promise<SystemVerifyResult>;
 }
 
 export interface Connectors {
@@ -440,6 +442,24 @@ export function createConnectors(options: ConnectorsOptions): Connectors {
       const viewer = typeof by?.id === 'string' ? await records.principals.get(by.id) : null;
       if (viewer === null || viewer.disabled || !isAdmin(viewer)) throw new ConnectorError('ACCESS_DENIED', '只有管理员能清除登录失败记录');
       return forgetTrialLogin({ load: (ref) => profiles.load(ref), redactor, now, failedLogins: failedTrialLogins }, input, viewer.id);
+    },
+    async verifyConnection(by, input) {
+      const viewer = typeof by?.id === 'string' ? await records.principals.get(by.id) : null;
+      if (viewer === null || viewer.disabled || !isAdmin(viewer)) throw new ConnectorError('ACCESS_DENIED', '只有管理员能验证并接入业务系统');
+      return verifySystemConnection({
+        store: records.store,
+        load: (ref) => profiles.load(ref),
+        redactor,
+        now,
+        ...(options.fetch ? { fetch: options.fetch } : {}),
+        ...(options.log ? { log: options.log } : {}),
+        failedLogins: failedTrialLogins,
+        resolveSecret: async (name) => {
+          const [material] = await records.variables.readSecrets([{ name }]);
+          redactor.add(material.value);
+          return { value: material.value, digest_rule: material.metadata.digest_rule };
+        },
+      }, input, viewer.id);
     },
     addResource: (by, input) => registry.add(by, input),
     // Nested reads cached under the old definition are not served after a change (they are keyed by it as well).

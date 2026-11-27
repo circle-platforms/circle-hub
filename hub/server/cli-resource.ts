@@ -123,6 +123,14 @@ export async function resourceCommand(session: Session, args: readonly string[])
         ...(plaintext.size > 0 ? { allow_plaintext: [...plaintext] } : {}),
         ...(Object.keys(settings).length > 0 ? { settings } : {}),
       };
+      const verified = await decided(() => hub.connectors.admin.verifyConnection(admin, {
+        system_pack: input.system_pack,
+        environment: input.environment,
+        origins: input.origins,
+        ...(input.allow_plaintext !== undefined ? { allow_plaintext: input.allow_plaintext } : {}),
+        ...(input.credentials !== undefined ? { credential_names: input.credentials } : {}),
+      }));
+      if (!verified.ok) throw new CliError(verified.reason ?? '业务系统连接验证失败，未保存配置', verified.hint);
       const record = await decided(() => hub.connectors.admin.addResource(admin, input));
       session.out(`已添加资源 ${record.name}（业务系统接入 ${record.system_pack}，环境 ${labelOf('environment', record.environment)}）`);
       if (subject !== undefined) {
@@ -224,6 +232,22 @@ export async function resourceCommand(session: Session, args: readonly string[])
         changes.allow_plaintext = [...kept];
       }
       const notInVault=(previous?.credentials??[]).filter(c=>!c.entry.startsWith('${secret:')&&!c.set&&changes.credentials?.[c.name]);
+      if (previous && (changes.system_pack !== undefined || changes.environment !== undefined || changes.origins !== undefined || changes.allow_plaintext !== undefined || changes.credentials !== undefined)) {
+        const credentialNames: Record<string, string> = {};
+        for (const item of previous.credentials ?? []) {
+          const match = /^\$\{secret:([^}]+)\}$/.exec(item.entry);
+          if (match) credentialNames[item.name] = match[1];
+        }
+        if (changes.credentials) Object.assign(credentialNames, changes.credentials);
+        const verified = await decided(() => hub.connectors.admin.verifyConnection(admin, {
+          system_pack: changes.system_pack ?? previous.system_pack,
+          environment: (changes.environment ?? previous.environment) as Environment,
+          origins: changes.origins ?? previous.origins ?? {},
+          ...(changes.allow_plaintext !== undefined ? { allow_plaintext: changes.allow_plaintext } : previous.allow_plaintext !== undefined ? { allow_plaintext: previous.allow_plaintext } : {}),
+          ...(Object.keys(credentialNames).length > 0 ? { credential_names: credentialNames } : {}),
+        }));
+        if (!verified.ok) throw new CliError(verified.reason ?? '更新后的业务系统连接验证失败，未保存修改', verified.hint);
+      }
       const record = await decided(() => hub.connectors.admin.updateResource(admin, positionals[0], changes));
       for(const item of notInVault)session.out(`原值不在密钥库里：接着用 circle-hub secret set --name ${changes.credentials![item.name]} 设置`);
       session.out(`已更新资源 ${record.name}（业务系统接入 ${record.system_pack}，环境 ${labelOf('environment', record.environment)}）`);
