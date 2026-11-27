@@ -32,6 +32,7 @@ import {
 } from './bot-files.ts';
 import { botError } from './access-auth.ts';
 import { chatPath, handleBot, handleBotChannel, isBotEnabled, maskVaultSecrets, refreshChannel, syncHostOnStartup } from './personal-bot.ts';
+import { CIRCLE_LOGIN_PATH, handleCircleLogin } from './circle-login.ts';
 import { handleMcp } from './mcp.ts';
 import { AuthorizationStore, RegistrationWindow, handleOAuth, issuerOf, oauthTarget, resourceMetadataUrl } from './oauth.ts';
 import { SYNC_DISCOVERY_PATH, handleSyncDiscovery } from './sync-discovery.ts';
@@ -200,6 +201,7 @@ export function createApp(deps: ServerDeps, options: AppOptions & BotAppTimeoutO
     const listenerHosts = encrypted(request) ? secureHosts : hosts;
     const isMcp = target?.url.pathname === '/mcp';
     const isBot = isBotPath(target?.url.pathname);
+    const isCircleLogin = target?.url.pathname === CIRCLE_LOGIN_PATH;
     // An absolute-form target names an authority too: it must be this server, like the Host header.
     const usesProxy = proxyAuthority !== null && (request.headers.host?.toLowerCase() === proxyAuthority || target?.authority === proxyAuthority || request.headers.origin === proxyOrigin);
     const peer = request.socket.remoteAddress?.replace(/^::ffff:/, '');
@@ -209,6 +211,7 @@ export function createApp(deps: ServerDeps, options: AppOptions & BotAppTimeoutO
       const message = hostOk ? refusedOrigin : refusedHost;
       if (isMcp) sendRpcError(response, 403, -32000, message, { connection: 'close' });
       else if(target&&personalSyncTarget(target.url.pathname))sendJson(response,403,{code:'SOURCE_UNAVAILABLE'},{connection:'close'});
+      else if (isCircleLogin) sendJson(response, 403, { error: 'forbidden', message }, { connection: 'close' });
       else if (isBot) {
         const nextAction = hostOk
           ? '请确认请求来源在允许名单内后重试'
@@ -227,6 +230,7 @@ export function createApp(deps: ServerDeps, options: AppOptions & BotAppTimeoutO
       const headers = { connection: 'close', 'retry-after': '5' };
       const message = 'Hub 正在重启，这次调用没有执行，稍后原样重试';
       if (isMcp) return sendRpcError(response, 503, -32000, message, headers);
+      if (isCircleLogin) return sendJson(response, 503, { error: 'temporarily_unavailable', message }, headers);
       if (isBot) return sendJson(response, 503, botError('BOT_UPSTREAM_UNAVAILABLE', message, '请等待 Hub 重启完成后原样重试'), headers);
       return sendText(response, 503, message, headers);
     }
@@ -249,6 +253,7 @@ export function createApp(deps: ServerDeps, options: AppOptions & BotAppTimeoutO
     if(personalSyncTarget(url.pathname))return handlePersonalSync(request,response,url,{deps,budget,admission:syncAdmission,origins,log,clients,issuer:r=>issuerOf(r,secureRequest(r))});
     if(url.pathname===SYNC_DISCOVERY_PATH)return handleSyncDiscovery(request,response,issuerOf(request,secureRequest(request)));
     if (isMcp) return handleMcp(request, response, mcpOptions, deps.config.limits.maxRequestBytes);
+    if (isCircleLogin) return handleCircleLogin(request, response, { principals: deps.records.principals, sessions, ownOrigins: () => origins, maxRequestBytes: deps.config.limits.maxRequestBytes });
     if (oauthTarget(url.pathname)) return handleOAuth(request, response, url, oauthOptions, authorizeRefusal);
     if (url.pathname === '/console/rebuild' || url.pathname.startsWith('/console/rebuild/') || url.pathname.startsWith('/console/reset/status/') || url.pathname === '/console/admin/do/reset') return handleReset(request, response, url);
     if (url.pathname === '/console' || url.pathname.startsWith('/console/')) return handleConsole(request, response, url, consoleOptions);

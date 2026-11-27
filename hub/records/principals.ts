@@ -11,7 +11,7 @@ import { createHmac, randomBytes } from 'node:crypto';
 import { MemberExternalIdentityAudit } from '../../contracts/src/resources.ts';
 import { TokenActionSchema, isPermissionRole, isTokenScope, labelOf } from '../../contracts/generated/vocabulary.ts';
 import type { PermissionRole, TokenScope } from '../../contracts/generated/vocabulary.ts';
-import type { InvitationCheck, InvitationInfo, IssuedInvitation, IssuedToken, OAuthClient, Principal, Principals, RecordStore, TokenInfo, User, UserChange, Transaction } from './api.ts';
+import type { InvitationCheck, InvitationInfo, IssuedInvitation, IssuedToken, OAuthClient, PasswordCheck, Principal, Principals, RecordStore, TokenInfo, User, UserChange, Transaction } from './api.ts';
 import { iso, isoOrNull } from './db.ts';
 import type { Database, PgTransaction, Row } from './db.ts';
 import { sha256Hex } from './digest.ts';
@@ -230,11 +230,21 @@ export class PgPrincipals implements Principals {
     return {configured: row?.configured === true, mustChange: row?.password_must_change === true, revision: Number(row?.password_revision ?? 0)};
   }
 
-  async verifyPassword(name: string, password: string): Promise<{ user: User; revision: number; mustChange: boolean } | null> {
+  async #verifyPasswordRow(name: string, password: string): Promise<PasswordCheck> {
     const row = typeof name === 'string' && NAME.test(name) ? (await this.#db.query('SELECT * FROM users WHERE name = $1 AND deleted_at IS NULL', [name])).rows[0] : undefined;
     const matches = await matchesPassword(password, row?.password_hash === undefined || row.password_hash === null ? null : String(row.password_hash));
-    if (!matches || row === undefined || row.disabled) return null;
-    return {user:userOf(row),revision:Number(row.password_revision),mustChange:row.password_must_change === true};
+    if (!matches || row === undefined) return { status: 'invalid' };
+    if (row.disabled) return { status: 'disabled' };
+    return { status: 'ok', user: userOf(row), revision: Number(row.password_revision), mustChange: row.password_must_change === true };
+  }
+
+  async verifyPassword(name: string, password: string): Promise<{ user: User; revision: number; mustChange: boolean } | null> {
+    const checked = await this.#verifyPasswordRow(name, password);
+    return checked.status === 'ok' ? { user: checked.user, revision: checked.revision, mustChange: checked.mustChange } : null;
+  }
+
+  checkPassword(name: string, password: string): Promise<PasswordCheck> {
+    return this.#verifyPasswordRow(name, password);
   }
 
   async openConsoleSession(userId: string, revision: number): Promise<IssuedToken | null> {
@@ -243,6 +253,15 @@ export class PgPrincipals implements Principals {
       if (!row || row.disabled || row.password_hash === null || Number(row.password_revision) !== revision) return null;
       const token = await this.#issue(tx,userId,'控制台登录',userId,null,true);
       return token;
+    });
+  }
+
+  async issuePluginToken(userId: string, revision: number, label = ''): Promise<IssuedToken | null> {
+    if (typeof label !== 'string' || [...label].length > 100 || /\p{Cc}/u.test(label)) throw new TypeError('token labels are at most 100 characters without control characters');
+    return this.#db.transaction(async (tx) => {
+      const row = (await this.#db.query('SELECT * FROM users WHERE id = $1 FOR SHARE', [userId], tx)).rows[0];
+      if (!row || row.disabled || row.deleted_at || row.password_hash === null || row.password_must_change || Number(row.password_revision) !== revision) return null;
+      return this.#issue(tx, userId, label, userId, null, false, [], true);
     });
   }
 
@@ -272,7 +291,7 @@ export class PgPrincipals implements Principals {
 
   async #revokeConsoleSessions(tx: PgTransaction, by: string, userId: string, at: string): Promise<void> {
     const revoked = await this.#db.query(
-      'UPDATE tokens SET revoked_at=$2, revoked_by=$1 WHERE user_id=$3 AND console_session AND revoked_at IS NULL RETURNING id',
+      'UPDATE tokens SET revoked_at=$2, revoked_by=$1 WHERE user_id=$3 AND (console_session OR plugin_login) AND revoked_at IS NULL RETURNING id',
       [by, at, userId],
       tx,
     );
@@ -750,15 +769,15 @@ export class PgPrincipals implements Principals {
     );
   }
 
-  async #issue(tx: PgTransaction, userId: string, label: string, by: string | null, client: string | null = null, consoleSession = false, scope: readonly TokenScope[] = []): Promise<IssuedToken> {
+  async #issue(tx: PgTransaction, userId: string, label: string, by: string | null, client: string | null = null, consoleSession = false, scope: readonly TokenScope[] = [], pluginLogin = false): Promise<IssuedToken> {
     const token = randomBytes(32).toString('base64url');
     const id = newId('tok');
     const now = this.#now();
     const at = now.toISOString();
     const expires = consoleSession ? new Date(now.getTime() + CONSOLE_SESSION_MS).toISOString() : null;
     await this.#db.query(
-      'INSERT INTO tokens (id, user_id, sha256, label, created_at, created_by, client_id, console_session, expires_at, scope) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)',
-      [id, userId, sha256Hex(token), label, at, by, client, consoleSession, expires, [...scope]],
+      'INSERT INTO tokens (id, user_id, sha256, label, created_at, created_by, client_id, console_session, plugin_login, expires_at, scope) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)',
+      [id, userId, sha256Hex(token), label, at, by, client, consoleSession, pluginLogin, expires, [...scope]],
       tx,
     );
     await appendTokenIssuance(this.#store, { action: ISSUE, token: id, user: userId, by, at, label, client, console_session: consoleSession, expires_at: expires, ...(scope.length > 0 ? { scope: [...scope] } : {}) }, tx);

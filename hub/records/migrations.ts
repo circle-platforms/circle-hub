@@ -1864,6 +1864,7 @@ export const MIGRATIONS: readonly Migration[] = Object.freeze([
    PRIMARY KEY (issuer,subject), UNIQUE (issuer,owner)
  );` },
   { version: 3, name: 'token_scope', sql: `ALTER TABLE public.tokens ADD COLUMN scope text[] NOT NULL DEFAULT '{}'::text[] CHECK (scope <@ ARRAY['bot']::text[] AND cardinality(scope) <= 1);` },
+  { version: 4, name: 'plugin_login_tokens', sql: `ALTER TABLE public.tokens ADD COLUMN plugin_login boolean NOT NULL DEFAULT false;` },
 ]);
 
 /** Tables and what the runtime role may do with them; nothing else (DELETE only on what is not history, no TRUNCATE, no DDL, not the owner). */
