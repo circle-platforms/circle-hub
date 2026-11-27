@@ -81,35 +81,33 @@ export function scopedRecordStore(store:RecordStore):RecordStore{
  const scope=scopes.getStore();if(!scope||!current(scope))return store;
  const old=scope.stores.get(store);if(old)return old;
  type CountQuery={index:readonly IndexEntry[];kind?:import('./api.ts').RecordKind;since?:string;cap?:number};
- let counts=new Map<string,Promise<{count:number;capped:boolean}>>();
- let pendingCounts=new Map<string,{query:CountQuery;resolve:(value:{count:number;capped:boolean})=>void;reject:(error:unknown)=>void}>();
- const flushCounts=async()=>{if(!pendingCounts.size)return;const batch=pendingCounts;pendingCounts=new Map();try{const input=[...batch.values()],rows=store.countIndexedBatch?await store.countIndexedBatch(input.map(p=>p.query)):await Promise.all(input.map(p=>store.countIndexed!(p.query)));input.forEach((p,i)=>p.resolve(scope.data.freeze(rows[i])));}catch{await Promise.all([...batch.values()].map(async p=>{try{p.resolve(scope.data.freeze(await store.countIndexed!(p.query)));}catch(error){p.reject(error);}}));}};
- let gets=new Map<string,Promise<StoredRecord|null>>(),finds=new Map<string,Promise<Page<StoredRecord>>>(),other=new Map<string,Promise<unknown>>();
- let pendingGets=new Map<string,{resolve:(r:StoredRecord|null)=>void;reject:(e:unknown)=>void}>();
- let pendingFinds=new Map<string,{query:FindQuery;resolve:(r:Page<StoredRecord>)=>void;reject:(e:unknown)=>void}>();
- const flushGets=async()=>{if(!pendingGets.size)return;const batch=pendingGets;pendingGets=new Map();try{const rows=await store.getMany([...batch.keys()]);for(const [id,p]of batch)p.resolve(scope.data.freeze(rows.get(id)??null));}catch{
-  // A corrupt sibling must not make a healthy record unavailable merely because both reads were coalesced.
-  await Promise.all([...batch].map(async([id,p])=>{try{p.resolve(scope.data.freeze(await store.get(id)));}catch(error){p.reject(error);}}));
- }};
- const flushFinds=async()=>{if(!pendingFinds.size)return;const batch=pendingFinds;pendingFinds=new Map();try{const input=[...batch.values()],rows=store.findBatch?await store.findBatch(input.map(p=>p.query)):await Promise.all(input.map(p=>store.find(p.query)));input.forEach((p,i)=>p.resolve(scope.data.freeze(rows[i])));}catch{
-  await Promise.all([...batch.values()].map(async p=>{try{p.resolve(scope.data.freeze(await store.find(p.query)));}catch(error){p.reject(error);}}));
- }};
- scope.clearers.add(()=>{
-  // Detach queued batches before clearing memo identities: a new read across a write must not replace an old resolver.
-  if(pendingGets.size)void flushGets();if(pendingFinds.size)void flushFinds();if(pendingCounts.size)void flushCounts();
-  gets=new Map();finds=new Map();other=new Map();counts=new Map();
- });
+ type Slot<I,O>={input:I;resolve:(value:O)=>void;reject:(error:unknown)=>void};
+ const batched=<I,O>(load:(inputs:I[])=>Promise<O[]>,single:(input:I)=>Promise<O>,prime?:(id:string,value:O)=>void)=>{
+  let memos=new Map<string,Promise<O>>(),pending=new Map<string,Slot<I,O>>();
+  const flush=async()=>{if(!pending.size)return;const batch=pending;pending=new Map();try{const rows=await load([...batch.values()].map(p=>p.input));let i=0;for(const [id,p]of batch){const v=scope.data.freeze(rows[i++]);prime?.(id,v);p.resolve(v);}}catch{await Promise.all([...batch].map(async([id,p])=>{try{const v=scope.data.freeze(await single(p.input));prime?.(id,v);p.resolve(v);}catch(error){p.reject(error);}}));}};
+  return {
+   memos:()=>memos,
+   clear:()=>{if(pending.size)void flush();memos=new Map();},
+   read:(id:string,input:I,fallback:()=>Promise<O>):Promise<O>=>{let value=memos.get(id);if(!value){value=new Promise<O>((resolve,reject)=>{pending.set(id,{input,resolve,reject});if(pending.size===1)queueMicrotask(()=>{void flush();});});memos.set(id,value);value.catch(()=>{if(memos.get(id)===value)memos.delete(id);});}return value.then(result=>retired(scope)?fallback():result);}
+  };
+ };
+ const gets=batched<string,StoredRecord|null>(async ids=>{const rows=await store.getMany(ids);return ids.map(id=>rows.get(id)??null);},id=>store.get(id));
+ const finds=batched<FindQuery,Page<StoredRecord>>(qs=>store.findBatch?store.findBatch(qs):Promise.all(qs.map(q=>store.find(q))),q=>store.find(q));
+ const digests=batched<FindQuery,Page<string>>(qs=>store.findDigestsBatch?store.findDigestsBatch(qs):Promise.all(qs.map(q=>store.findDigests!(q))),q=>store.findDigests!(q));
+ const counts=batched<CountQuery,{count:number;capped:boolean}>(qs=>store.countIndexedBatch?store.countIndexedBatch(qs):Promise.all(qs.map(q=>store.countIndexed!(q))),q=>store.countIndexed!(q));
+ let other=new Map<string,Promise<unknown>>();
+ scope.clearers.add(()=>{gets.clear();finds.clear();digests.clear();counts.clear();other=new Map();});
  const clear=()=>{for(const active of scope.version.scopes)for(const invalidate of active.clearers)invalidate();};
  const proxy=new Proxy(store,{get(target,key){
-  if(key==='get')return async(id:string,tx?:unknown)=>{if(tx||typeof id!=='string'||!current(scope)||scopes.getStore()!==scope)return target.get(id,tx as never);let value=gets.get(id);if(!value){value=new Promise((resolve,reject)=>{pendingGets.set(id,{resolve,reject});if(pendingGets.size===1)queueMicrotask(()=>{void flushGets();});});gets.set(id,value);value.catch(()=>{if(gets.get(id)===value)gets.delete(id);});}const result=await value;return retired(scope)?target.get(id):result;};
-  if(key==='find')return async(query:FindQuery,tx?:unknown)=>{if(tx||!current(scope)||scopes.getStore()!==scope)return target.find(query,tx as never);const input=findInput(scope.data,query);if(input===null)return target.find(query,tx as never);const id=input.id;let value=finds.get(id);if(!value){value=new Promise((resolve,reject)=>{pendingFinds.set(id,{query:input.query,resolve,reject});if(pendingFinds.size===1)queueMicrotask(()=>{void flushFinds();});});finds.set(id,value);value.catch(()=>{if(finds.get(id)===value)finds.delete(id);});}const result=await value;return retired(scope)?target.find(input.query):result;};
-  if(key==='countIndexed'&&target.countIndexed)return async(query:CountQuery,tx?:unknown)=>{if(tx||!current(scope)||scopes.getStore()!==scope)return target.countIndexed!(query,tx as never);const input=scope.data.prepare([query]);if(input===null)return target.countIndexed!(query,tx as never);const id=input.id;let value=counts.get(id);if(!value){value=new Promise((resolve,reject)=>{pendingCounts.set(id,{query:input.args[0],resolve,reject});if(pendingCounts.size===1)queueMicrotask(()=>{void flushCounts();});});counts.set(id,value);value.catch(()=>{if(counts.get(id)===value)counts.delete(id);});}const result=await value;return retired(scope)?target.countIndexed!(input.args[0]):result;};
+  if(key==='get')return async(id:string,tx?:unknown)=>tx||typeof id!=='string'||!current(scope)||scopes.getStore()!==scope?target.get(id,tx as never):gets.read(id,id,()=>target.get(id));
+  if(key==='find'||key==='findDigests'&&target.findDigests){const direct=(q:FindQuery,txArg?:unknown)=>key==='find'?target.find(q,txArg as never):target.findDigests!(q,txArg as never);return async(query:FindQuery,tx?:unknown)=>{if(tx||!current(scope)||scopes.getStore()!==scope)return direct(query,tx);const input=findInput(scope.data,query);return input===null?direct(query,tx):(key==='find'?finds:digests).read(input.id,input.query,()=>direct(input.query) as never);};}
+  if(key==='countIndexed'&&target.countIndexed)return async(query:CountQuery,tx?:unknown)=>{if(tx||!current(scope)||scopes.getStore()!==scope)return target.countIndexed!(query,tx as never);const input=scope.data.prepare([query]);return input===null?target.countIndexed!(query,tx as never):counts.read(input.id,input.args[0],()=>target.countIndexed!(input.args[0]));};
   const method=Reflect.get(target,key,target);if(typeof method!=='function')return method;
   if(['put','addIndex','withTransaction'].includes(String(key)))return(...args:unknown[])=>{clear();const result=method.apply(target,args);return Promise.resolve(result).finally(clear);};
-  if(['getMany','findMany','findFirstMany','findUnsettled','findLacking','findDigests','getByKey','getById','list','runCandidates','entryTimes','entryCandidates'].includes(String(key)))return async(...args:unknown[])=>{
-   if(args[1]||!current(scope)||scopes.getStore()!==scope)return method.apply(target,args);const input=scope.data.prepare(args);if(input===null)return method.apply(target,args);const id=String(key)+input.id,getCache=gets;let value=other.get(id);if(!value){value=Promise.resolve().then(()=>method.apply(target,input.args)).then(result=>scope.data.freeze(result));other.set(id,value);value.catch(()=>{if(other.get(id)===value)other.delete(id);});}const result=await value;
+  if(['getMany','findMany','findFirstMany','findUnsettled','findLacking','findDigestsBatch','getByKey','getById','list','runCandidates','entryTimes','entryCandidates'].includes(String(key)))return async(...args:unknown[])=>{
+   if(args[1]||!current(scope)||scopes.getStore()!==scope)return method.apply(target,args);const input=scope.data.prepare(args);if(input===null)return method.apply(target,args);const id=String(key)+input.id,getCache=gets.memos();let value=other.get(id);if(!value){value=Promise.resolve().then(()=>method.apply(target,input.args)).then(result=>scope.data.freeze(result));other.set(id,value);value.catch(()=>{if(other.get(id)===value)other.delete(id);});}const result=await value;
    if(retired(scope))return method.apply(target,input.args);
-   if(key==='getMany'&&current(scope)&&gets===getCache)for(const [digest,record]of result as Map<string,StoredRecord>)if(!gets.has(digest))gets.set(digest,Promise.resolve(record));
+   if(key==='getMany'&&current(scope)&&gets.memos()===getCache)for(const [digest,record]of result as Map<string,StoredRecord>)if(!getCache.has(digest))getCache.set(digest,Promise.resolve(record));
    return result;
   };
   return method.bind(target);

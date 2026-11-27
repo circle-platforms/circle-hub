@@ -25,22 +25,18 @@ async function trials(ctx: PageContext, path: string, user: string | undefined, 
     kind: 'action', key: user === undefined ? 'action.kind' : 'action.user', value: user ?? 'trial',
     newestFirst: true, limit: 100, cursor: param(ctx, 'trial_cursor') ?? null,
   });
-  const rows = [];
-  for (const record of found.items) {
-    if (record.schema !== TRIAL_REPORT_SCHEMA || (from !== undefined && record.created_at < from) || (to !== undefined && record.created_at > to)) continue;
+  const visible = found.items.filter((record) => record.schema === TRIAL_REPORT_SCHEMA && (from === undefined || record.created_at >= from) && (to === undefined || record.created_at <= to));
+  const rows = await Promise.all(visible.map(async (record) => {
     const parsed = TrialRecord.safeParse(record.body);
-    if (!parsed.success) {
-      rows.push([when(record.created_at), uiLabelOf('action_kind', 'trial'), '记录格式不可读', '', '', '', '']);
-      continue;
-    }
+    if (!parsed.success) return [when(record.created_at), uiLabelOf('action_kind', 'trial'), '记录格式不可读', '', '', '', ''];
     const body = parsed.data;
     const outcome = (ok: boolean | null) => uiLabelOf('action_result', ok === null ? 'unknown' : ok ? 'completed' : 'error');
     const routes = body.routes.map((r) => [r.route, r.tried ? outcome(r.ok) : '未尝试读取', r.status === null ? (r.tried ? '无应答' : '不适用') : `HTTP ${r.status}`, r.code ?? '无', r.ms === null ? (r.tried ? '未记录' : '不适用') : duration(r.ms)]);
-    rows.push([when(body.started_at), uiLabelOf('action_kind', body.action), await ctx.userName(body.principal), technicalCode(`${body.system_pack.id}@${body.system_pack.version}`),
+    return [when(body.started_at), uiLabelOf('action_kind', body.action), await ctx.userName(body.principal), technicalCode(`${body.system_pack.id}@${body.system_pack.version}`),
       uiLabelOf('environment', body.environment), body.auth.sent ? `${outcome(body.auth.ok)}${body.auth.code === null ? '' : ` · ${body.auth.code}`}` : '未发送登录',
       html`<details><summary>${body.routes.length} 个接口</summary>${table(['接口', '结果', '状态码', '错误码', '耗时'], routes, '没有接口')}<p class="ch-meta">结束于 ${body.ended_at}</p></details>`,
-    ]);
-  }
+    ];
+  }));
   const next = found.next === null ? html`` : link(path, '下一页尝试读取记录', {...Object.fromEntries(ctx.url.searchParams),trial_cursor:found.next,call:null});
   return card({ title: `${uiLabelOf('action_kind', 'trial')}记录`, meta: '仅管理员可见 · 新的在前' },
     html`${table(['开始时间', '操作', '成员', uiLabelOf('pack_kind', 'system'), '环境', '登录', '接口结果'], rows, '本页没有尝试读取记录')}${next}`);

@@ -61,8 +61,14 @@ export async function runsPage(ctx: PageContext): Promise<PageResult> {
   if (wanted !== undefined && !isTaskResult(wanted)) return { status: 400, body: page(ctx.chrome('请求有误', { active: 'tasks' }), errorLine('筛选的任务结果不对')) };
   const listing = await ctx.deps.runs.listRuns(ctx.principal, { pack, limit: TASKS_PER_PAGE, cursor: cursor ?? null, requests: false });
   const [tasks, titles] = await Promise.all([loadTasks(ctx, listing.items), packTitles(ctx)]);
+  const awaitingRuns = tasks.filter((task) => task.result === 'awaiting').map((task) => task.run.run);
+  let latestByRun: Map<string, string> | null = null;
+  if (awaitingRuns.length && ctx.deps.records.callLog.latestAtByRun) {
+    try { latestByRun = await ctx.deps.records.callLog.latestAtByRun(ctx.principal, awaitingRuns); } catch { latestByRun = null; }
+  }
   await Promise.all(tasks.map(async (task) => {
     if (task.result !== 'awaiting') { task.lastActivityAt = task.run.started_at; return; }
+    if (latestByRun) { task.lastActivityAt = latestByRun.get(task.run.run) ?? task.run.started_at; return; }
     try {
       const latest = await ctx.deps.records.callLog.query(ctx.principal, { runId: task.run.run, limit: 1, newestFirst: true });
       task.lastActivityAt = latest.items[0]?.at ?? task.run.started_at;
@@ -77,18 +83,17 @@ export async function runsPage(ctx: PageContext): Promise<PageResult> {
   const waitingOf = new Map<string, number>();
   for (const request of requests) if (request.run) waitingOf.set(request.run, (waitingOf.get(request.run) ?? 0) + 1);
   const view = param(ctx, 'view') === 'requests' ? 'requests' : 'tasks';
-  const rows = [];
-  for (const task of shown) {
+  const rows = await Promise.all(shown.map(async (task) => {
     const run = task.run, waiting = waitingOf.get(run.run) ?? 0;
-    rows.push([
+    return [
       runLink(run, html`<b>${taskTitle(run, titles)}</b>`),
       [run.product, run.version, run.build].filter(Boolean).join(' / ') || '未指定',
       run.runner === undefined ? uiLabelOf('execution_host', run.host) : await ctx.userName(run.runner),
       when(run.started_at),
       run.items.length,
       html`${resultCell(task)}${waiting > 0 ? html`<p class="ch-meta">${count(waiting)} 条请求${uiLabelOf('request_status', 'waiting')}</p>` : ''}`,
-    ]);
-  }
+    ];
+  }));
   const filters = pills([
     { label: '全部', count: tasks.length, path: runsPath(), params: { pack, cursor }, on: wanted === undefined },
     ...TASK_RESULT.filter((result) => (counts.get(result) ?? 0) > 0 || result === wanted).map((result) => ({ label: uiLabelOf('task_result', result), count: counts.get(result) ?? 0, path: runsPath(), params: { pack, cursor, result }, on: result === wanted })),
@@ -402,9 +407,9 @@ ${liveModule('task-record', ['task.updated', 'request.updated'], html`<div class
 }
 
 export async function names(ctx: PageContext, lines: readonly CallLogLine[]): Promise<Map<string, string>> {
-  const out = new Map<string, string>();
-  for (const line of lines) if (line.user !== null && !out.has(line.user)) out.set(line.user, await ctx.userName(line.user));
-  return out;
+  const unique = [...new Set(lines.flatMap((line) => (line.user === null ? [] : [line.user])))];
+  const resolved = await Promise.all(unique.map(async (id) => [id, await ctx.userName(id)] as const));
+  return new Map(resolved);
 }
 
 export function callTable(lines: readonly CallLogLine[], admin: boolean, users: ReadonlyMap<string, string>,selection?:{path:string;params:Record<string,string>;selected?:string;compact?:boolean}): Html {

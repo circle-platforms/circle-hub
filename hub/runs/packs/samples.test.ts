@@ -98,6 +98,25 @@ test('a declaration that makes a check advisory does not exempt it from samples'
   assert.deepEqual(refusalsOf(report, pack).map((p) => [p.rule, p.field]), [['publish.unsampled', '/checks/0']]);
 });
 
+test('verified src:<sha256> JSON sources are injected as objects into check functions during sample verification', async () => {
+  const { createHash } = await import('node:crypto');
+  const payload = JSON.stringify({ flag: 'ok' });
+  const digest = createHash('sha256').update(payload).digest('hex');
+  const pack = editJson<Json>(
+    editJson<Json>(workflowPack(), 'checks.json', (c) => void c.checks.push({ id: 'obj_check', function: { module: 'functions/obj.ts' }, tier: 'blocking', basis: '合成测试条款', applies: 'run', judges: 'subject' })),
+    'requirements.json',
+    (r) => void r.requirements[0].checks.push('obj_check'),
+  );
+  const withObj = withFiles(pack, {
+    'functions/obj.ts': `export default (input: any) => input.objects?.['${digest}']?.flag === 'ok' ? [{ verdict: 'support', statement: '核对', grounds: [], tier: 'blocking' }] : [{ verdict: 'refute', code: 'demo-review.bad', statement: '核对', grounds: [], tier: 'blocking' }];`,
+    'samples/positive/obj-good.json': { id: 'obj_good', source: 'author', check: 'obj_check', subject: { ref: `doc@${digest}` }, sources: { [`src:${digest}`]: payload }, expect: [{ verdict: 'support' }] },
+    'samples/negative/obj-bad.json': { id: 'obj_bad', source: 'author', check: 'obj_check', subject: { ref: `doc@${digest}` }, sources: { [`src:${digest}`]: '{"flag":"tampered"}' }, expect: [{ verdict: 'refute', code: 'demo-review.bad', tier: 'blocking' }] },
+  });
+  const { report } = await checked(withObj);
+  assert.equal(report.samples.failed, 0, JSON.stringify(report.failures));
+  assert.equal(report.samples.passed, 6);
+});
+
 test("a sample's catalog is bound only for a check that declares one, as a run binds it", async () => {
   const root = 'c'.repeat(64);
   const catalogTable = { schema: 'catalog@1', origin: '决定：合成的命令目录检查', item: '/id', catalog: 'commands', commands: ['$.commands'], scope: 'all', required: true };

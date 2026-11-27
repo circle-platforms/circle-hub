@@ -51,7 +51,10 @@ export function createFunctionBatches(optionsFor: (check: string, target: PackFu
     const calls = group.ids.flatMap(id => { const call = group.calls.get(id); return call ? [call] : []; });
     if (!calls.length) return;
     void (async () => {
-      const batches = splitInputBatches(calls, calls[0].limits.inputBytes ?? DEFAULT_LIMITS.inputBytes);
+      const baseLimit = calls[0].limits.inputBytes ?? DEFAULT_LIMITS.inputBytes;
+      const shared = optionsFor(check, calls[0].target, calls.length).objects;
+      const overhead = shared === undefined ? 0 : Buffer.byteLength(JSON.stringify(shared));
+      const batches = splitInputBatches(calls, Math.max(1, baseLimit - overhead));
       for (const batch of batches) {
         if (cancelled) { for (const call of batch) call.reject(cancellation); return; }
         if (batch.length > 1 && !isSlow(batch[0].target)) {

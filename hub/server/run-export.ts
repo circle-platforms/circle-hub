@@ -7,7 +7,7 @@ import { RUN_HISTORY_MAX_RUNS } from '../../contracts/src/run.ts';
 import { canonicalBytes, sha256Hex, type CallLogInput, type Principal } from '../records/api.ts';
 import type { ServerDeps } from './api.ts';
 import { authenticateAccessOnly, CONSOLE_SESSION_REFUSED } from './access-auth.ts';
-import { setCommonHeaders } from './http.ts';
+import { finishConditionalResponse, ifNoneMatchHit } from './http.ts';
 import { digestHeader } from './local-tools.ts';
 import { newTraceId } from './trace.ts';
 
@@ -124,10 +124,8 @@ export async function handleRunExport(request: IncomingMessage, response: Server
       }
     }
   } catch { status = 500; bytes = Buffer.from('Hub 内部错误\n'); note = '存储被改动过或读取失败'; log('运行导出：存储被改动过或读取失败'); }
+  const notModified = status === 200 && headers.etag !== undefined && ifNoneMatchHit(request.headers['if-none-match'], headers.etag);
   const input: CallLogInput = { ...(deps.now ? { at: deps.now() } : {}), traceId: newTraceId(), userId: principal?.id ?? null, sessionId: null, tool: 'run-export', runId: RunId.safeParse(run).success ? run : null, arguments: { run: { sha256: sha256Hex(run), length: Buffer.byteLength(run) }, ...(sha ? { source: { sha256: sha } } : {}) }, callResult: status === 200 ? 'ok' : 'error', acceptance: null, errorCode: null, durationMs: Math.max(0, performance.now() - started), adminNote: note };
   try { await deps.records.callLog.append(input); } catch { log('运行导出：调用日志写入失败'); }
-  setCommonHeaders(response); response.statusCode = status;
-  response.setHeader('cache-control', 'no-store');
-  for (const [key, value] of Object.entries(headers)) response.setHeader(key, value);
-  response.setHeader('content-length', bytes.length); response.end(request.method === 'HEAD' ? undefined : bytes);
+  finishConditionalResponse(request, response, status, bytes, headers, notModified);
 }

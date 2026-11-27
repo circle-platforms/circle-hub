@@ -615,99 +615,25 @@ repair, previews, admin and user views, tamper detection; cluster cleanup on SIG
   with the raw arguments (only digest and size are kept), the `Circle-Session-Id` header and the Hub's span id for the call
   (retry a failed append with the same span id); call `callLog.repairFiles` for the last days at start; never show
   `call_log` record bodies, `call_notes` or `admin_note` to users; a `RecordReader` (hub/refs) must refuse `call_log` and
-  `authorization` records to non-admins; adapt `artifacts.source()` to hub/refs' `SourceReader` (consumer `function` for
-  Hub parsers and pack functions, `model` otherwise). Admin actions for `artifacts.acceptFindings` and `revokeFindings`
-  (decision 18): show the admin the line, column and detector of each finding of the `retain_only` record so they can be
-  checked in the original system, and never ask for or echo the matched text; ask for a note in the admin's own words (a
-  note that copies text around a finding is refused) and pass the refusal messages on as they are (a truncated scan, or
-  bytes only a person supplied, cannot be accepted).
+  `authorization` records to non-admins; adapt `artifacts.source()` to hub/refs' `SourceReader` (consumer `function` for Hub parsers and pack functions, `model` otherwise).
 - **refs**: accept a source read whose bytes are withheld by its tier (`ArtifactSource.bytes === null` for retain_only, and
-  for function_bytes_only read by a model) and answer with its note without hashing or parsing; today `SourceRead.bytes` is
-  required.
-- **runs**: refuse assigning or using system packs (authorizations does not know pack kinds) and check at `start_run` that the
-  bound version is published with that exact content (`isPublished(pack@version, packDigest)`, B04 R[2]); keep a submission
-  that cannot be canonicalized as an object (decision 3). A `rec:` input copy (`runs.record@1`) names the starting user as
-  author, so with a credential hit it stays `retain_only` and no acceptance lifts it (decision 18); that is right for a
-  copy of the user's own record (a submission). If a copy of a record the Hub wrote (a validation result handed to a
-  verification run) should be treated as the Hub's output, give it no person as author.
-- **knowledge, connectors**: an artifact read with a personal credential, with a credential hit (`retain_only`) or not
-  inspected (`scan.inspected === false`) never enters the knowledge tree as readable text (B02 R[3], R[4]); read bytes
-  through `source()`, never `trustedBytes()`; set `visibility` from the credential method when ingesting. Decide by the
-  effective tier `source()` and `text()` return, not by `scan.findings.length` (an accepted scan keeps its findings).
-  After an admin accepts the findings of some bytes, ingest them again: a sync that skips unchanged source digests must
-  not skip a source whose stored record is `retain_only` while `authorizations.resourceConfig(scanAcceptanceKey(sha256))`
-  is in force. Keep `author.user` null for what the Hub reads or makes: a record with a person as author is never lifted
-  by an acceptance and ranks below the Hub's records for other readers (decisions 6, 18).
-- **knowledge**: read a source by the record the connector returned: `artifacts.source(admin, sha256, { consumer,
-  record: load.artifact.digest })` in `SourceLoader.readable`. Unpinned, the admin's own later upload of the same bytes
-  (which ranks with the Hub's records for that admin) would decide the media type and the record the root cites as its
-  source; another person's upload no longer can (decision 6).
-- **connectors**: (1) `resource_config` decisions whose object is `scan:<sha256>` are findings acceptances, not
-  resources: `ResourceRegistry.#read()` (hub/connectors/resources.ts) should skip every object that is not a contracts
-  `ResourceId` (`res_…`); today it looks up the acceptance's bound (a `scanDigest`, which names no stored object) on every
-  refresh and logs `resource_unreadable` for `scan:…`, also after a withdrawal. (2) Generator ids are checked as contracts
-  `Versioned` (`name@major`, no leading-zero major): `${pack}.${read}@${majorOf(version)}` gives `name@01` for a pack
-  versioned `01.0.0`, which contracts `PackVersion` accepts, and records refuses it (`TypeError`, so every derived artifact
-  of such a pack would fail with PROJECTION_FAILED); derive the major as `String(Number(major))`. No pack in the tree has
-  such a version today.
-- **acceptance**: to run the server as a child process, start the cluster with `startPostgres({ socket: true, passwordless:
-  true })` and pass `CIRCLE_HUB_DATABASE_SOCKET_DIR` = `postgres.socketDir`; `CIRCLE_HUB_*` variables never carry a password.
+  for function_bytes_only read by a model) and answer with its note without hashing or parsing.
+- **runs**: check at `start_run` that the bound version is published with that exact content (`isPublished(pack@version, packDigest)`, B04 R[2]); keep a submission that cannot be canonicalized as an object (decision 3). A validation result copy intended as Hub output has `author.user = null`.
+- **knowledge, connectors**: an artifact read with a personal credential, with a credential hit (`retain_only`) or not inspected (`scan.inspected === false`) never enters the knowledge tree (B02 R[3], R[4]); read bytes through `source()`, pin `artifacts.source(admin, sha256, { consumer, record: load.artifact.digest })`, and keep `author.user = null` for what the Hub reads or makes.
 
-## Unique business keys
+## Unique business keys & queries
 
-`RecordInput.unique_key` atomically binds `(kind, unique_key)` to one immutable record. The key is 1–1000 UTF-8 bytes, well-formed and without NUL. Concurrent duplicates return the first verified record with `created: false`, including its original body, schema and time; a losing candidate contributes no index entries. Callers must compare that record's binding before using it. `RecordStore.getByKey` reads the binding through the public API. A caller-owned transaction rolls back the record, its index and key together. When acquiring multiple keys in an outer transaction, callers use one global key order.
+`RecordInput.unique_key` atomically binds `(kind, unique_key)` to one immutable record (1–1000 UTF-8 bytes, no NUL); concurrent duplicates return the first verified record with `created: false`, and `RecordStore.getByKey` reads through the public API. `createRecordStore` exposes a shared writer for callers owning a transaction.
 
-Migration 3 adds append-only `record_keys` with primary key `(kind,key)` and a foreign key to `records`; the runtime receives SELECT and INSERT only. Migrations 1 and 2 are unchanged. Tests: `node --test --test-concurrency=1 hub/records/*.test.ts`.
-
-`createRecordStore(database, StoreOptions)` exposes the shared writer for a component that already owns a database transaction (for example leases). Its `put` joins the same transaction; it does not open an independent commit. Prefer passing the deployment's configured RecordStore when available so its record limits and instrumentation remain authoritative.
+`RecordStore.findBatch` / `findDigestsBatch` issue uniform ascending and descending `record_index` queries in two grouped statements at most (keeping index order scans); `callLog.latestAtByRun` aggregates latest call timestamps by run in SQL, and `readScopeValue` memoizes derived request-scoped maps (such as console display names) within `withReadScope` until `retireReadScope()`. Migration 4 (`knowledge_space_search_record`) indexes `knowledge_space_search(record, version)` so `PgSpaceSearchIndex.search` filters active versions without full-table sequential scans. Migrations 1–3 (`baseline`, `external_member_identities`, `token_scope`) remain immutable and verified by `migrations.snapshot.test.ts`.
 
 ## Noncanonical stored representations
 
-The digest is defined over canonical content. Reads first verify the stored body text without reparsing for the hash. If that fast check fails, they strictly parse JSON (rejecting duplicate member names), canonicalize it, and recompute the same canonical envelope digest. Only an exact digest match is accepted. Different content, malformed JSON or noncanonicalizable values still raise IntegrityError. Historical body bytes, digests and migrations are never rewritten.
-
-Every accepted fallback is disclosed through `recordIntegrityNotes()` in the public API: the process-local total read count and per-record id/digest/read counts with the explanation “正文不是规范写法、内容与摘要一致”. Snapshots are detached, contain no body text, retain up to 1000 distinct examples and explicitly mark truncation; the total count continues beyond that cap. This is maintenance telemetry, not a new authorization or a rewritten historical fact. An operator examining old data queries it in the same process that performed the reads. Fast-path reads do not increment it.
-
-### 已应用迁移的字节基线
-
-`migrations.snapshot.test.ts` 固定三条迁移的版本、名称和 SQL 字节 SHA-256（新增 record_keys，原来两条保持原值），另固定包含它们的
-`migrations.ts` 文件摘要。新增迁移仍只能追加：复核时更新文件摘要，已有版本的 SQL 摘要保持原值。
-这是仓库内已应用迁移的防改检查，不是对持久部署数据库的检查；本任务没有接触持久服务。
-
-`RecordStore.lock(key, tx)` 为调用方给定事务持有业务键锁，提交或回滚释放；它不新开事务，不改历史。键先加 record-store.business 类型前缀再取 PostgreSQL 哈希，采用独立具名常量 BUSINESS_LOCK_SPACE，与记录库其他 advisory 锁命名空间均不同；lock-namespaces.test.ts 静态检查全部调用点的具名常量和值互不冲突。多键调用方必须排序取锁。本次合并同时保留唯一业务键与事务锁接口；回注去重继续使用事务锁，是否改用唯一业务键由集成者另定，不改写已有迁移。
-
-唯一业务键锁使用独立的 `UNIQUE_KEY_LOCK_SPACE`，与来源去重和普通业务事务锁的命名空间均不同；合并保留三种用途，不让它们互相占用同一个锁空间。
-
-完整管理员理由（hub-read-absence）：新增迁移 6 call_reasons，只追加每条理由的序号、完整正文和时刻；原 call_notes 的 2,000 字摘要与已应用迁移 1–5 的 SQL 均保留。CallLogInput.adminReasons 不参与调用记录及其摘要，在同一事务中批量写入；当前管理员查询才有 admin_reasons，普通读者无该字段。追加回执可带私有摘要；JSONL 的新写、重试与 repairFiles 重建只带调用回执字段，不带 admin_note 或 admin_reasons。部署迁移由整合者另行执行；本分支只在临时 PostgreSQL 验证。
-
-日志理由不是源文件：完整理由和摘要均拒绝保存触发凭据扫描的原文，不写命中文字或其摘要；只保留已触发日志保护这一确定说明。管理员仍可在原系统或受限原件中重现并私审，不能靠日志旁路读凭据。
-
-首轮复核修正：MCP 的管理员摘要只记理由条数，不拼接理由原文；旧调用方单独提供的 adminNote 仍只在数据库管理员查询里可见，文件序列化统一剔除所有私有备注字段。
+Canonical reads verify stored text first and fall back to strict parse+canonicalize+digest comparison, surfacing fallback counts via `recordIntegrityNotes()`. `RecordStore.lock(key, tx)` uses `BUSINESS_LOCK_SPACE` distinct from `UNIQUE_KEY_LOCK_SPACE` (`lock-namespaces.test.ts`). Call log reasons (`admin_reasons`) live in `call_reasons` alongside `call_notes` and stay admin-only and credential-screened.
 
 ## Named deployment versions
 
-`RecordsKit.variables` persists `variable@1` and metadata-only `secret@1` objects through ordinary append-only resource-configuration decisions (`var:<name>` / `secret:<name>`). Every write requires the current administrator and a scanned, nonempty reason. Both kinds share the sorted `variable-name:<name>` transaction locks; a name retains its kind after withdrawal. Ordinary canonical same-values reuse the version; every secret setting makes a fresh random vault entry and decision. Batch settings commit all decisions in one transaction; transport reads select the current decisions together and refresh the whole batch once if any vault entry has disappeared.
-
-The snapshot for ordinary variables is one verified database query. Values are loaded by those immutable decisions when used, so later settings cannot alter an existing snapshot. Cross-object validation joins the caller's transaction through `configureResourceInTransaction`; validators must use that transaction and avoid opening a second database connection while holding name locks.
-
-Secret bytes never enter these objects, records or their hashes. Current and previous vault versions remain available across one rotation; older entries and unbound entries older than an hour are collected on the next setting. `Vault.stat` exposes only the entry write time, without decryption or a master-key read. Revocation removes every entry for that name. Missing bytes, length mismatches and consumer/address changes refuse before transport, with the setting command as the next action. Listing and history remain administrator-only. If a secret was mistakenly persisted as an ordinary variable, the only remedy is to rotate it at its issuer; immutable history cannot be erased.
-
-Synthetic regressions include fifty concurrent writers, cross-kind races, coherent two-secret reads, rotation and exact consumer binding, orphan age, missing/altered vault entries and caller-transaction rollback. No schema migration or deployed history is changed.
-
-Secret withdrawal deletes only entries named by grant decisions preceding its revocation. A concurrently prepared or later committed version is not removed. A post-commit cleanup failure explicitly reports that revocation is effective and instructs the administrator to repair storage and repeat the withdrawal. Reversible spellings can be requested from `secretForms(value, {hashes:false})`; general reason redaction also includes digest spellings.
-
-短密钥的理由检查先排除每种写法的完整值，再检查长度至少 8 的连续片段；`--short` 的脱敏提示不豁免完整值检查。拒绝不写决定或密钥条目，也不引用原始理由。
-
-Ordinary JSON token screening checks both object keys and values recursively, including objects inside arrays. A key meeting the strict token rule requires the same explicit `--not-secret` confirmation; refusal never quotes that key.
-
-Every successful scan acceptance also appends an immutable read-action receipt
-(`records.scan-accept@1`) with `automatic`, the selected detector ids, the source
-hash, the linked authorization and the deciding administrator. Query indexes are
-`authz.scan-accept.receipt` (authorization digest), `authz.scan-accept.source` (source
-hash) and `authz.scan-accept.automatic` (the serialized boolean). Explicit/API
-acceptance records false; deployment-policy acceptance records true. This identifies
-the decision mechanism, not whether a human inspected every match. A later withdrawal
-does not rewrite the receipt or imply that the old decision is still effective.
-`authorizations.grant(by, input, tx?)` 可以加入调用方事务，许可核对不变；事务回滚时决定一起回滚。产品包声明变量时，在同一事务取名字锁、核对归属并写发布决定。
+`RecordsKit.variables` persists `variable@1` and metadata-only `secret@1` objects through ordinary `resource_config` decisions (`var:<name>` / `secret:<name>`), acquiring sorted `variable-name:<name>` transaction locks and keeping secret bytes out of records and logs. `Vault.stat` exposes write timestamps only; rotation retains one previous version and collects unbound older entries on next write. Scan acceptances also emit `records.scan-accept@1` receipts (`authz.scan-accept.*`) and `authorizations.grant(by, input, tx?)` joins caller transactions.
 
 ## Sharing audiences and objects (B04, decision 35 item 22)
 

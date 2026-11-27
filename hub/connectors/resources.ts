@@ -230,11 +230,7 @@ export class ResourceRegistry {
       for (const [role, oldUrl] of Object.entries(current.origins)) {
         try {
           const oldOrigin = new URL(oldUrl).origin;
-          if (current.allow_plaintext.includes(oldOrigin)) {
-            if (changes.origins[role] === oldUrl) {
-              kept.add(oldOrigin);
-            }
-          }
+          if (changes.origins[role] === oldUrl && current.allow_plaintext.includes(oldOrigin)) kept.add(oldOrigin);
         } catch {}
       }
       allowPlaintext = [...kept];
@@ -356,11 +352,9 @@ export class ResourceRegistry {
     const viewer = await this.#viewer(by);
     if (viewer === null) return [];
     const admin = isAdmin(viewer);
-    const rows: ResourceListing[] = [];
-    for (const state of await this.states()) {
-      if (admin || await this.#o.authorizations.canUseResource(viewer.id, state.resource.id)) rows.push(listing(state, admin));
-    }
-    return rows;
+    const states = await this.states();
+    const allowed = admin ? states.map(() => true) : await Promise.all(states.map((state) => this.#o.authorizations.canUseResource(viewer.id, state.resource.id)));
+    return states.filter((_, index) => allowed[index]).map((state) => listing(state, admin));
   }
 
   /** Every resource, enabled or not, by name (no access check: for the connectors themselves). */
@@ -404,17 +398,20 @@ export class ResourceRegistry {
       cursor = page.next;
     } while (cursor !== null);
     const now = this.#o.now().getTime();
+    const loaded = await Promise.all(
+      [...latest].flatMap(([id, decision]) => {
+        const bound = definition.get(id)?.body.bound;
+        return bound ? [this.#definition(bound).then((resource) => ({ id, decision, bound, resource }))] : [];
+      }),
+    );
     const states: ResourceState[] = [];
-    for (const [id, decision] of latest) {
-      const defined = definition.get(id);
-      if (defined === undefined || defined.body.bound === null) continue;
-      const resource = await this.#definition(defined.body.bound);
+    for (const { id, decision, bound, resource } of loaded) {
       if (resource === null || resource.id !== id) {
         this.#event('resource_unreadable', { resource: id });
         continue;
       }
       const expired = decision.body.expires_at !== null && Date.parse(decision.body.expires_at) <= now;
-      states.push({ resource, enabled: !decision.body.revoked && !expired, decision: decision.digest, bound: defined.body.bound });
+      states.push({ resource, enabled: !decision.body.revoked && !expired, decision: decision.digest, bound });
     }
     return states.sort((a, b) => a.resource.name.localeCompare(b.resource.name) || a.resource.id.localeCompare(b.resource.id));
   }

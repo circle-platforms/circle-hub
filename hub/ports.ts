@@ -302,6 +302,8 @@ export interface RunsService {
   /** Whether `getRun` would answer for this run, by the same visibility rule and without reading its submissions or results. */
   runVisible?(user:Principal,run:string):Promise<boolean>;
   getRunStatistics?(user:Principal,run:string):Promise<RunStatistics|null>;
+  getRunStatisticsBatch?(user:Principal,runs:readonly string[]):Promise<Map<string,RunStatistics>>;
+  listWaitingRequestsForRuns?(user:Principal,runs:readonly string[]):Promise<RunRequestView[]>;
   /** Recheck an individual immutable result against current run and ground permissions. */
   resultState?(user:Principal,result:ValidationResult):Promise<{readable:boolean;grounds_withdrawn:string[];grounds_withdrawn_hidden_count?:number}>;
   requestReadable?(user:Principal,request:import('./requests/api.ts').RequestBody):Promise<boolean>;
@@ -459,6 +461,8 @@ export interface KnowledgePort {
   rootSources?(root: string): Promise<import('../contracts/src/knowledge.ts').RootSource[]>;
   /** Builds the knowledge base knows for a product, any name family, newest first. */
   builds(product: string, filter?: { line?: string; released?: boolean }): Promise<KnownBuild[]>;
+  /** Whether this product has at least one produced root, without enumerating every build. */
+  hasRoot?(product: string): Promise<boolean>;
   /** Any build name, of any family, to the build record whose tree it uses (aliases resolved). Null when unknown. */
   resolveBuild(product: string, name: string): Promise<KnownBuild | null>;
   /** The root of the newest produced build of a version line. */

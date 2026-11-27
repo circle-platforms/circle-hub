@@ -74,19 +74,10 @@ export async function heldOccupancyForEnvironment(
     const matched = entries.filter(
       (entry) => declared.has(entry.key) && entry.user !== undefined && holderIds.has(entry.user),
     );
-    const out: HeldOccupancy[] = [];
-    for (const entry of matched) {
-      const holderId = entry.user!;
-      const name = await ctx.userName(holderId);
-      out.push({
-        key: entry.key,
-        environment: view.target,
-        since: entry.since,
-        holderId,
-        holderName: name !== '' && name !== holderId ? name : '账户',
-      });
-    }
-    return out.sort(
+    return (await Promise.all(matched.map(async (entry) => {
+      const holderId = entry.user!, name = await ctx.userName(holderId);
+      return { key: entry.key, environment: view.target, since: entry.since, holderId, holderName: name !== '' && name !== holderId ? name : '账户' };
+    }))).sort(
       (a, b) => a.since.localeCompare(b.since) || a.holderName.localeCompare(b.holderName, 'zh-CN') || a.key.localeCompare(b.key),
     );
   } catch {
@@ -192,6 +183,14 @@ function systemState(resource: ResourceListing): { text: string; tone: Tone; dot
   return resource.enabled ? { text: '启用', tone: 'pass', dot: 'ok' } : { text: '已停用', tone: 'unchecked', dot: 'idle' };
 }
 
+function executorForms(csrf: string, id: string, enabled: boolean): { update: Html; disable: Html | null } {
+  const hidden = html`<input type="hidden" name="executor" value="${id}">`;
+  return {
+    update: postForm({ action: '/console/admin/do/executor-update', csrf, multipart: true, submit: '更新', fields: html`${hidden}${field('定义文件', html`<input type="file" name="archive" accept=".json,application/json" required>`)}` }),
+    disable: enabled ? postForm({ action: '/console/admin/do/executor-disable', csrf, fields: hidden, submit: '停用', danger: true }) : null,
+  };
+}
+
 function executorsByTarget(executors: readonly ExecutorView[]): Array<{ target: string; rows: ExecutorView[] }> {
   const order: string[] = [];
   const map = new Map<string, ExecutorView[]>();
@@ -272,23 +271,8 @@ async function environmentAdminForms(ctx: PageContext, executors: readonly Execu
           const state = environmentState(row);
           let gateway = row.endpoint;
           try { gateway = new URL(gateway).origin; } catch { }
-          const update = postForm({
-            action: '/console/admin/do/executor-update',
-            csrf,
-            multipart: true,
-            fields: html`<input type="hidden" name="executor" value="${row.id}">${field('定义文件', html`<input type="file" name="archive" accept=".json,application/json" required>`)}`,
-            submit: '更新',
-          });
-          const disable = row.enabled
-            ? postForm({
-              action: '/console/admin/do/executor-disable',
-              csrf,
-              fields: html`<input type="hidden" name="executor" value="${row.id}">`,
-              submit: '停用',
-              danger: true,
-            })
-            : html`<span class="ch-meta">已停用</span>`;
-          return [technicalCode(row.id), gateway, row.resources.length, chip(state.text, state.tone), html`<div class="ch-stack" data-executor-ops>${update}${disable}</div>`];
+          const { update, disable } = executorForms(csrf, row.id, row.enabled);
+          return [technicalCode(row.id), gateway, row.resources.length, chip(state.text, state.tone), html`<div class="ch-stack" data-executor-ops>${update}${disable ?? html`<span class="ch-meta">已停用</span>`}</div>`];
         }),
       )}${targetAssignForm(csrf, target, rows, teamChoices, userChoices)}`,
     ))}`;
@@ -352,24 +336,7 @@ export async function connectionsPage(ctx:PageContext):Promise<PageResult>{
  const dialogs:CommandDialog[]=[];let inspector:Html;
  if(chosen){const toggle=commands.resourceToggle(chosen),relogin=commands.resourceResetLogin(chosen);dialogs.push(toggle,relogin);inspector=html`<div data-inspector-content><div class="ch-actions"><span class="ch-tag">业务系统</span>${chip(systemState(chosen).text,systemState(chosen).tone)}</div><h2 class="ch-panel-title">${chosen.name}</h2>${facts([['环境',isEnvironment(chosen.environment)?uiLabelOf('environment',chosen.environment):chosen.environment],['使用范围',audienceById.get(chosen.id)??'未知'],['访问方式','只读'],['访问地址',html`${Object.values(chosen.origins??{}).map(origin=>html`<p>${origin}</p>`)}`],['近 24 小时读取',reads===null?'暂不可用':readsText(reads.get(chosen.id))]])}${technical(html`${code(chosen.id)} ${code(chosen.system_pack)}`)}<footer class="ch-inspector-actions">${commandLink(toggle,chosen.enabled?'停用…':'启用…',chosen.enabled?'ch-btn ch-btn--danger':'ch-btn ch-btn--secondary')}${commandLink(relogin,'重新认证…')}</footer></div>`;
  }else if(circle){const revoke=commands.tokenRevoke(circle.token,circle.owner);if(ctx.admin)dialogs.push(revoke);inspector=html`<div data-inspector-content>${clientInspector(circle)}<footer class="ch-inspector-actions">${ctx.admin?commandLink(revoke,'断开…','ch-btn ch-btn--danger'):'由管理员断开'}</footer></div>`;
- }else if(environment){const state=environmentState(environment),actions:Html[]=[];
-  const csrf=ctx.csrf??'';
-  actions.push(postForm({
-    action:'/console/admin/do/executor-update',
-    csrf,
-    multipart:true,
-    fields:html`<input type="hidden" name="executor" value="${environment.id}">${field('定义文件',html`<input type="file" name="archive" accept=".json,application/json" required>`)}`,
-    submit:'更新',
-  }));
-  if(environment.enabled){
-    actions.push(postForm({
-      action:'/console/admin/do/executor-disable',
-      csrf,
-      fields:html`<input type="hidden" name="executor" value="${environment.id}">`,
-      submit:'停用',
-      danger:true,
-    }));
-  }
+ }else if(environment){const state=environmentState(environment),{update,disable}=executorForms(ctx.csrf??'',environment.id,environment.enabled),actions:Html[]=[update,...(disable?[disable]:[])];
   if(environment.state?.bed_hold){const clear=commands.bedHoldClear(environment);dialogs.push(clear);actions.push(commandLink(clear,'确认已恢复…'));}
   const frozen=environment.state?.holding?.find(job=>job.frozen);if(frozen){const dispose=commands.jobDispose(frozen.job);dialogs.push(dispose);actions.push(commandLink(dispose,'处置执行结果…','ch-btn ch-btn--danger'));if(frozen.run)actions.push(link('/console/runs/'+frozen.run,'查看任务'));}
   inspector=html`<div data-inspector-content><div class="ch-actions"><span class="ch-tag">运行环境</span>${chip(state.text,state.tone)}</div><h2 class="ch-panel-title">${environment.target}</h2>${state.detail.map(line=>html`<p>${line}</p>`)}${facts([...environmentCheckFacts(environment),['资源',environment.resources.length],['网关',environment.endpoint]])}${technicalCode(environment.id)}<footer class="ch-inspector-actions">${actions}</footer></div>`;

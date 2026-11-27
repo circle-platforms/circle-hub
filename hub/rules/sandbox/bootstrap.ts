@@ -33,6 +33,7 @@ const stringify = JSON.stringify;
 const arrayIsArray = Array.isArray;
 const clockNow = performance.now.bind(performance);
 const objectKeys = Object.keys;
+const objectFreeze = Object.freeze;
 const hasOwn = Object.hasOwn;
 const byteLength = Buffer.byteLength;
 const bufferFrom = Buffer.from;
@@ -63,6 +64,7 @@ interface Request {
   dependencyDirs: string[];
   outputBytes: number;
   logBytes: number;
+  objects?: Record<string, unknown>;
   input: unknown;
 }
 
@@ -123,6 +125,14 @@ if (request.linuxOsIsolation) {
 }
 const dependencies = new Map(request.dependencies.map((d) => [d.name, d] as const));
 const loadable = [request.pack, ...request.dependencyDirs];
+function deepFreeze(value: unknown, seen = new Set<object>()): unknown {
+  if (value === null || typeof value !== 'object' || seen.has(value)) return value;
+  seen.add(value);
+  if (arrayIsArray(value)) for (let i = 0; i < value.length; i++) deepFreeze(value[i], seen);
+  else for (const key of objectKeys(value)) deepFreeze((value as Record<string, unknown>)[key], seen);
+  return objectFreeze(value);
+}
+const frozenObjects = request.objects === undefined ? undefined : deepFreeze(request.objects);
 
 function writeAll(fd: number, text: string): void {
   const data = bufferFrom(text, 'utf8');
@@ -444,8 +454,12 @@ if (violations.length > 0) failViolation();
 if (typeof fn !== 'function') finish({ status: 'error', code: 'FUNCTION_NOT_FOUND', detail: { export: request.exportName } });
 
 async function invoke(input: unknown): Promise<Frame> {
+  const effectiveInput =
+    frozenObjects !== undefined && input !== null && typeof input === 'object' && !arrayIsArray(input)
+      ? { ...(input as Record<string, unknown>), objects: frozenObjects }
+      : input;
   let output: unknown;
-  try { output = await (fn as (input: unknown) => unknown)(input); }
+  try { output = await (fn as (input: unknown) => unknown)(effectiveInput); }
   catch (error) { return errorFrame(error, 'call'); }
   if (violations.length > 0) failViolation();
   let text: unknown;

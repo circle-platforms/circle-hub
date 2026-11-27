@@ -323,6 +323,23 @@ export class PgCallLog implements CallLog {
     return { items, next: rows.length > limit ? encodeCursor(String(rows[limit - 1].seq)) : null };
   }
 
+  async latestAtByRun(principal: Principal, runs: readonly string[]): Promise<Map<string, string>> {
+    const out = new Map<string, string>();
+    const wanted = [...new Set(runs.filter((run) => typeof run === 'string' && SHORT_ID.test(run)))];
+    if (!wanted.length) return out;
+    const viewer = await this.#viewer(principal);
+    if (viewer === null) return out;
+    const admin = isAdmin(viewer);
+    const result = await this.#db.query(
+      `SELECT DISTINCT ON (c.run_id) c.* FROM call_logs c
+       WHERE c.run_id = ANY($1::text[]) ${admin ? '' : 'AND c.user_id = $2'}
+       ORDER BY c.run_id, c.seq DESC`,
+      admin ? [wanted] : [wanted, viewer.id],
+    );
+    for (const row of result.rows) { const line = lineOf(row); if (line.run) out.set(line.run, line.at); }
+    return out;
+  }
+
   async repairFiles(range: { from: string; to: string }): Promise<number> {
     const from = normalizeTime(range.from, 'from');
     const to = normalizeTime(range.to, 'to');

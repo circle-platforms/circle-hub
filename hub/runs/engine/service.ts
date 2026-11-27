@@ -16,7 +16,7 @@ import type { RunRecord } from '../../../contracts/src/run.ts';
 import { createEngineContext, type EngineContext, type RunsEngineDeps } from './deps.ts';
 import { unavailableError } from './errors.ts';
 import { previewReference, type ResolveAnswer } from './preview.ts';
-import { getResult, getRun, getRunStatistics, getRunSummary, listRuns, runHeader, runsFor, resultState, runVisible, type StoredResult } from './queries.ts';
+import { getResult, getRun, getRunStatistics, getRunStatisticsBatch, getRunSummary, listRuns, runHeader, runsFor, resultState, runVisible, type StoredResult } from './queries.ts';
 import { runById, submissionByDigest, successorsOf } from './store.ts';
 import { latestSubmittedResult } from './predecessor-defaults.ts';
 import { resultReadableBy, runReadableBy } from './grounds.ts';
@@ -213,7 +213,19 @@ export function createRunsService(deps: RunsEngineDeps): RunsEngine {
     runVisible(user,run){return withRequestPermissions(ctx.deps.records.artifacts,user,()=>withQueryReads(ctx,current=>runVisible(current,user,run)));},
     // The statistics read the page's own scope: the run the page listed, and summaries of a few kilobytes. Only a result
     // with no summary yet is read whole, apart, and released before the next task (decision 153, owner 2026-11-11).
-    getRunStatistics(user,run){return withQueryReads(ctx,current=>getRunStatistics(current,user,run,{whole:(id,digest)=>withQueryReads(ctx,apart=>summarizeStored(apart.deps.records.store,id,digest),{isolated:true})}));},
+    getRunStatistics(user,run){
+      const whole=(id:string,digest:string)=>withQueryReads(ctx,apart=>summarizeStored(apart.deps.records.store,id,digest),{isolated:true});
+      return withRequestPermissions(ctx.deps.records.artifacts,user,()=>withQueryReads(ctx,current=>getRunStatistics(current,user,run,{whole})));
+    },
+    getRunStatisticsBatch(user,runs){
+      if(!runs.length)return Promise.resolve(new Map());
+      const whole=(id:string,digest:string)=>withQueryReads(ctx,apart=>summarizeStored(apart.deps.records.store,id,digest),{isolated:true});
+      return withRequestPermissions(ctx.deps.records.artifacts,user,()=>withQueryReads(ctx,current=>getRunStatisticsBatch(current,user,runs,{whole})));
+    },
+    listWaitingRequestsForRuns(user,runs){
+      if(!runs.length)return Promise.resolve([]);
+      return withRequestPermissions(ctx.deps.records.artifacts,user,()=>withQueryReads(ctx,current=>requestsOf(current,user,runs,{waiting:true})));
+    },
     resultState(user,result){return withDocuments(ctx,undefined,current=>resultState(current,user,result));},
     requestReadable(user,request){return withDocuments(ctx,undefined,current=>requestReadable(current,user,request));},
     listRuns(user, query) {

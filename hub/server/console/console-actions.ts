@@ -35,13 +35,10 @@ export async function action(request: IncomingMessage, response: ServerResponse,
   let upload: Buffer | undefined;
   let uploadName = 'upload.bin';
   const needsUpload = name === 'pack-stage' || UPLOAD_REFERENCE_ACTIONS.has(name as RegisteredActionName);
+  const fromEntries = (getAll: (key: string) => string[]) => fields((key) => { const all = getAll(key); return all.length > 1 ? all.join('\n') : all[0]; });
   if (needsUpload) {
     const boundary = boundaryOf(request.headers['content-type']);
-    if (boundary === null) {
-      request.resume();
-      forbidden(response, '上传请求的格式不对');
-      return null;
-    }
+    if (boundary === null) { request.resume(); forbidden(response, '上传请求的格式不对'); return null; }
     const body = await readBody(request, options.deps.config.limits.maxUploadBytes + ACTION_FORM_LIMIT);
     if (!body.ok) {
       if (body.reason === 'aborted') response.destroy();
@@ -49,36 +46,20 @@ export async function action(request: IncomingMessage, response: ServerResponse,
       return null;
     }
     let parsed;
-    try {
-      parsed = parseMultipart(body.bytes, boundary);
-    } catch (error) {
+    try { parsed = parseMultipart(body.bytes, boundary); } catch (error) {
       if (!(error instanceof UploadError)) throw error;
       forbidden(response, error.message);
       return null;
     }
-    form = fields((field) => {
-      const all = [...parsed.fields.entries()].filter(([key]) => key === field).map(([, value]) => value);
-      if (all.length > 1) return all.join('\n');
-      return parsed.fields.get(field);
-    });
+    form = fromEntries((field) => [...parsed.fields.entries()].filter(([key]) => key === field).map(([, value]) => value));
     const file = parsed.files.find((row) => row.field === 'archive');
     upload = file?.bytes;
     uploadName = file?.filename || uploadName;
   } else {
     const parsed = await formOf(request, ACTION_FORM_LIMIT);
-    if (parsed === 'aborted') {
-      response.destroy();
-      return null;
-    }
-    if (typeof parsed === 'string') {
-      forbidden(response, parsed === 'too_large' ? '表单太大' : '管理请求的格式不对');
-      return null;
-    }
-    form = fields((field) => {
-      const all = parsed.getAll(field);
-      if (all.length > 1) return all.join('\n');
-      return parsed.get(field);
-    });
+    if (parsed === 'aborted') { response.destroy(); return null; }
+    if (typeof parsed === 'string') { forbidden(response, parsed === 'too_large' ? '表单太大' : '管理请求的格式不对'); return null; }
+    form = fromEntries((field) => parsed.getAll(field));
   }
   if (form.get('csrf') !== session.csrf) {
     forbidden(response, '表单已过期或不是本控制台发出的，请刷新页面后重试');

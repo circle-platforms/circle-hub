@@ -16,7 +16,7 @@ import {receivedDigest} from './util.ts';
 import {unavailableError} from './errors.ts';
 import {queryRead} from './query-scope.ts';
 import {groundsOf,groundsWithSources,resultGrounds,sourceGrounds} from './ground-extraction.ts';
-import {resultSummaryOf,type ResultSummary} from './result-summary.ts';
+import {resultSummaryOf,storedSummariesOf,type ResultSummary} from './result-summary.ts';
 import {INDEX} from './store.ts';
 export {forgetExtractedGrounds,groundsOf} from './ground-extraction.ts';
 
@@ -217,27 +217,58 @@ export async function summaryReadableBy(ctx:EngineContext,run:RunRecord,summary:
  });
 }
 
+async function checkIssued(ctx:EngineContext,by:Principal,stored:import('../../records/api.ts').StoredRecord<RunRecord>,source:string,summary:ResultSummary|null,digestKnown:boolean):Promise<boolean>{
+ if(summary)return summaryReadableBy(ctx,stored.body,summary,by);
+ const store=ctx.deps.records.store;
+ if(!store.findDigests||digestKnown){const result=await resultFor(store,stored.body.run,source);if(result)return resultReadableBy(ctx,stored.body,result.body,by);}
+ const raw=await submissionByDigest(store,stored.body.run,source);
+ return !raw||groundsReadableBy(ctx,stored.body,raw.body,by);
+}
+
+/** Batch visibility filter for request lists, coalescing run headers, result digests and result summaries. */
+export async function requestsReadable(ctx:EngineContext,by:Principal,requests:readonly RequestBody[]):Promise<boolean[]>{
+ if(!requests.length)return [];
+ const runIds=[...new Set(requests.flatMap(r=>r.run?[r.run]:[]))],store=ctx.deps.records.store;
+ const runs=new Map<string,import('../../records/api.ts').StoredRecord<RunRecord>>();
+ for(let at=0;at<runIds.length;at+=500)for(const [id,row]of await store.findFirstMany<RunRecord>({key:INDEX.runId,values:runIds.slice(at,at+500),kind:'run'}))runs.set(id,row);
+ const visibleRun=new Map<string,import('../../records/api.ts').StoredRecord<RunRecord>|null>();
+ await Promise.all(runIds.map(async id=>{const row=runs.get(id);visibleRun.set(id,row&&canSeeRun(by,row.body)&&await runReadableBy(ctx,by,row.body)?row:null);}));
+ const pairs=new Map<string,{run:string;source:string}>();
+ for(const request of requests){
+  const stored=request.run?visibleRun.get(request.run):undefined;
+  if(stored&&stored.body.runner!==by.id&&stored.body.configurer!==by.id)pairs.set(`${request.run}:${request.source}`,{run:request.run!,source:request.source});
+ }
+ const pairList=[...pairs.entries()],issued=new Map<string,string|undefined>();
+ if(pairList.length&&store.findDigests){
+  const q=pairList.map(([key])=>({key:INDEX.resultSubmission,value:key,kind:'validation_result' as const,limit:1,newestFirst:true}));
+  const pages=store.findDigestsBatch?await store.findDigestsBatch(q):await Promise.all(q.map(x=>store.findDigests!(x)));
+  pairList.forEach(([key],i)=>issued.set(key,pages[i].items[0]));
+ }
+ const summaryEntries=[...issued.entries()].flatMap(([k,digest])=>digest===undefined?[]:[{run:pairs.get(k)!.run,digest}]);
+ const summaries=summaryEntries.length?await storedSummariesOf(store,summaryEntries):new Map<string,ResultSummary>();
+ const pairAllowed=new Map<string,Promise<boolean>>();
+ for(const [key,pair]of pairs){
+  const digest=issued.get(key);
+  pairAllowed.set(key,checkIssued(ctx,by,visibleRun.get(pair.run)!,pair.source,digest===undefined?null:summaries.get(`${pair.run}\0${digest}`)??null,digest!==undefined));
+ }
+ return Promise.all(requests.map(request=>{
+  if(!request.run)return Promise.resolve(by.role==='admin'||request.audience===by.id);
+  const stored=visibleRun.get(request.run);if(!stored)return Promise.resolve(false);
+  return stored.body.runner===by.id||stored.body.configurer===by.id?Promise.resolve(true):pairAllowed.get(`${request.run}:${request.source}`)!;
+ }));
+}
 /** Request instances retain run-owner/administrator scope and never lend a private submission's diagnostics. */
 export async function requestReadable(ctx:EngineContext,by:Principal,request:RequestBody):Promise<boolean>{
   if(!request.run)return by.role==='admin'||request.audience===by.id;
   // The answer rests on the run and on what issued the request, and a result issues its requests by the dozen: it is
   // worked out once for the pair within a read, not once a request.
-  return queryRead(ctx,['request-readable',by,request.run,request.source] as const,()=>issuedReadable(ctx,by,{run:request.run!,source:request.source}));
-}
-async function issuedReadable(ctx:EngineContext,by:Principal,request:{run:string;source:string}):Promise<boolean>{
-  const stored=await runById(ctx.deps.records.store,request.run);if(!stored||!canSeeRun(by,stored.body)||!await runReadableBy(ctx,by,stored.body))return false;
-  if(stored.body.runner===by.id||stored.body.configurer===by.id)return true;
-  const store=ctx.deps.records.store;
-  // The result that issued the request, by its summary: a page of waiting requests no longer reads a result for each.
-  const issued=store.findDigests?(await store.findDigests({key:INDEX.resultSubmission,value:`${request.run}:${request.source}`,kind:'validation_result',limit:1,newestFirst:true})).items[0]:undefined;
-  const summary=issued===undefined?null:await resultSummaryOf(store,request.run,issued);
-  if(summary)return summaryReadableBy(ctx,stored.body,summary,by);
-  if(!store.findDigests||issued!==undefined){
-    const result=await resultFor(store,request.run,request.source);
-    if(result)return resultReadableBy(ctx,stored.body,result.body,by);
-  }
-  const raw=await submissionByDigest(ctx.deps.records.store,request.run,request.source);
-  return !raw||await groundsReadableBy(ctx,stored.body,raw.body,by);
+  return queryRead(ctx,['request-readable',by,request.run,request.source] as const,async()=>{
+    const store=ctx.deps.records.store,stored=await runById(store,request.run!);
+    if(!stored||!canSeeRun(by,stored.body)||!await runReadableBy(ctx,by,stored.body))return false;
+    if(stored.body.runner===by.id||stored.body.configurer===by.id)return true;
+    const digest=store.findDigests?(await store.findDigests({key:INDEX.resultSubmission,value:`${request.run}:${request.source}`,kind:'validation_result',limit:1,newestFirst:true})).items[0]:undefined;
+    return checkIssued(ctx,by,stored,request.source,digest===undefined?null:await resultSummaryOf(store,request.run!,digest),digest!==undefined);
+  });
 }
 
 /** Every record-to-input and exact-value path uses the same current views as direct record reads. */

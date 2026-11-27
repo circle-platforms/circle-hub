@@ -313,6 +313,19 @@ export function createConnectors(options: ConnectorsOptions): Connectors {
     return runtime;
   }
 
+  async function requireAdmin(by: Principal, message?: string) {
+    const viewer = typeof by?.id === 'string' ? await records.principals.get(by.id) : null;
+    if (viewer === null || viewer.disabled || !isAdmin(viewer)) throw new ConnectorError('ACCESS_DENIED', message);
+    return viewer;
+  }
+
+  function noteBindingFailure(resourceId: string, error: unknown, context?: ExternalReadContext): void {
+    const failed = asConnectorError(error, 'PACK_UNAVAILABLE');
+    const reason = redactor.text(`资源 ${resourceId} 的绑定不可读：${failed.code}：${failed.message}；缺少原包的核验结果，请管理员恢复原包或重新配置`);
+    event('resource_binding_failed', { resource: resourceId, code: failed.code, reason });
+    context?.adminNote?.(reason);
+  }
+
   /** Enabled resources whose system pack declares the external type, distinguishing authorized vs unassigned resources. */
   async function resolveResources(
     type: string,
@@ -327,14 +340,10 @@ export function createConnectors(options: ConnectorsOptions): Connectors {
     for (const state of await registry.states()) {
       if (!state.enabled) continue;
       let loaded;
-      try {
-        loaded = await loadBound(state);
-      } catch(error) {
+      try { loaded = await loadBound(state); }
+      catch (error) {
         if (context && !await records.authorizations.canUseResource(context.principal.id, state.resource.id)) continue;
-        const failed=asConnectorError(error,'PACK_UNAVAILABLE');
-        const reason=redactor.text(`资源 ${state.resource.id} 的绑定不可读：${failed.code}：${failed.message}；缺少原包的核验结果，请管理员恢复原包或重新配置`);
-        event('resource_binding_failed',{resource:state.resource.id,code:failed.code,reason});
-        context?.adminNote?.(reason);
+        noteBindingFailure(state.resource.id, error, context);
         continue;
       }
       const read = loaded.profile.reads.find((r) => r.external === type);
@@ -394,12 +403,7 @@ export function createConnectors(options: ConnectorsOptions): Connectors {
         for(const state of await registry.states()) if(state.enabled) {
           if(context && !await records.authorizations.canUseResource(context.principal.id, state.resource.id))continue;
           try {if((await loadBound(state)).profile.reads.some(r=>r.external===type))return true;}
-          catch(error){
-            const failed=asConnectorError(error,'PACK_UNAVAILABLE');
-            const reason=redactor.text(`资源 ${state.resource.id} 的绑定不可读：${failed.code}：${failed.message}；缺少原包的核验结果，请管理员恢复原包或重新配置`);
-            event('resource_binding_failed',{resource:state.resource.id,code:failed.code,reason});
-            context?.adminNote?.(reason);
-          }
+          catch(error){noteBindingFailure(state.resource.id, error, context);}
         }
         return false;
       } catch (error) {
@@ -495,13 +499,11 @@ export function createConnectors(options: ConnectorsOptions): Connectors {
   const failedTrialLogins = new TrialLoginStops(records.store, records.vault);
   const admin: ResourceAdmin = {
     async trial(by, input) {
-      const viewer = typeof by?.id === 'string' ? await records.principals.get(by.id) : null;
-      if (viewer === null || viewer.disabled || !isAdmin(viewer)) throw new ConnectorError('ACCESS_DENIED', '只有管理员能尝试连接业务系统');
+      const viewer = await requireAdmin(by, '只有管理员能尝试连接业务系统');
       return trialSystem({ store: records.store, load: (ref) => profiles.load(ref), redactor, now, ...(options.fetch ? { fetch: options.fetch } : {}), ...(options.log ? { log: options.log } : {}), failedLogins: failedTrialLogins }, input, viewer.id);
     },
     async forgetTrialLogin(by, input) {
-      const viewer = typeof by?.id === 'string' ? await records.principals.get(by.id) : null;
-      if (viewer === null || viewer.disabled || !isAdmin(viewer)) throw new ConnectorError('ACCESS_DENIED', '只有管理员能清除登录失败记录');
+      const viewer = await requireAdmin(by, '只有管理员能清除登录失败记录');
       return forgetTrialLogin({ load: (ref) => profiles.load(ref), redactor, now, failedLogins: failedTrialLogins }, input, viewer.id);
     },
     async verifyConnection(by, input) {
@@ -524,41 +526,30 @@ export function createConnectors(options: ConnectorsOptions): Connectors {
     },
     addResource: (by, input) => registry.add(by, input),
     // Nested reads cached under the old definition are not served after a change (they are keyed by it as well).
-    updateResource: async (by, id, changes) => {
-      const record = await registry.update(by, id, changes);
-      engine.clearCache();
-      return record;
-    },
+    updateResource: async (by, id, changes) => { const record = await registry.update(by, id, changes); engine.clearCache(); return record; },
     listResources: (by) => resourceList(by),
     describe: (by, id) => registry.describe(by, id),
-    disable: async (by, id, note) => {
-      await registry.disable(by, id, note);
-      engine.clearCache();
-    },
-    enable: async (by, id, note) => {
-      await registry.enable(by, id, note);
-      engine.clearCache();
-    },
+    disable: async (by, id, note) => { await registry.disable(by, id, note); engine.clearCache(); },
+    enable: async (by, id, note) => { await registry.enable(by, id, note); engine.clearCache(); },
     async loginStatus(by, id) {
-      const viewer = typeof by?.id === 'string' ? await records.principals.get(by.id) : null;
-      if (viewer === null || viewer.disabled || !isAdmin(viewer)) throw new ConnectorError('ACCESS_DENIED', '只有管理员能看登录状态');
+      await requireAdmin(by, '只有管理员能看登录状态');
       const state = await registry.get(id);
       if (state === null) return null;
       const runtime = await runtimeOf(state, await loadBound(state));
-      const status=(await (runtime.login ?? runtime.credential)?.status())??null;
-      const shared=await runtime.gate?.status();
-      return status&&shared?.stopped?{...status,stopped:true,cooldownUntil:null,failure:status.failure??shared.code??'LOGIN_FAILED'}:status;
+      const status = (await (runtime.login ?? runtime.credential)?.status()) ?? null;
+      const shared = await runtime.gate?.status();
+      return status && shared?.stopped ? { ...status, stopped: true, cooldownUntil: null, failure: status.failure ?? shared.code ?? 'LOGIN_FAILED' } : status;
     },
-    resetLogin: async (by,id,note)=>{
-      const actual=await records.principals.get(by.id);if(!actual||actual.disabled||!isAdmin(actual))throw new ConnectorError('ACCESS_DENIED');
-      registry.invalidate();const state=await registry.get(id);
-      if(state) {
-        const names=Object.values(state.resource.credentials).map(secretNameOf).filter((name):name is string=>name!==null);
-        const identities=await Promise.all(names.map(name=>records.vault.secretIdentity(name)));
-        const versions=identities.filter(identity=>identity!==null).map(secretVersionKey);
-        if(versions.length)await new CredentialStop(records.store,records.vault,versions,names,id).reset();
+    resetLogin: async (by, id, note) => {
+      await requireAdmin(by);
+      registry.invalidate();
+      const state = await registry.get(id);
+      if (state) {
+        const names = Object.values(state.resource.credentials).map(secretNameOf).filter((name): name is string => name !== null);
+        const versions = (await Promise.all(names.map((name) => records.vault.secretIdentity(name)))).filter((id) => id !== null).map(secretVersionKey);
+        if (versions.length) await new CredentialStop(records.store, records.vault, versions, names, id).reset();
       }
-      await registry.resetLogin(by,id,note);
+      await registry.resetLogin(by, id, note);
     },
   };
 

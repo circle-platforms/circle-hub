@@ -9,6 +9,7 @@ import { isLoopbackAddress } from '../config/index.ts';
 import { validAllowedHosts, validListenAddress } from '../listen.ts';
 import { readSettingsFileSync, resolveLayout, resolveSettings, type PlatformSettings } from '../platform/api.ts';
 import { DEFAULT_PACK_LIMITS, parsePackRef, readPackDirectory } from '../runs/api.ts';
+import { unpackTarGz } from './archive.ts';
 import { readSecret, type SecretInput } from './assemble/secret-input.ts';
 import { terminalSafe } from './assemble/terminal.ts';
 import type { CliIo } from './api.ts';
@@ -167,7 +168,7 @@ export function localHubAddress(value: string | undefined, env: NodeJS.ProcessEn
   return url;
 }
 
-function download(url: URL, token: string, max: number, path: string, authority?: string): Promise<Buffer> {
+function download(url: URL, token: string, max: number, path: string, authority?: string, accept?: string): Promise<{ bytes: Buffer; contentType: string }> {
   const secure = url.protocol === 'https:';
   const hostname = url.hostname.startsWith('[') && url.hostname.endsWith(']') ? url.hostname.slice(1, -1) : url.hostname;
   return new Promise((resolvePromise, reject) => {
@@ -183,7 +184,7 @@ function download(url: URL, token: string, max: number, path: string, authority?
         port: url.port,
         path: `${url.pathname}${url.search}`,
         method: 'GET',
-        headers: { authorization: `Bearer ${token}`, ...(authority ? { host: `${authority}:${url.port}` } : {}) },
+        headers: { authorization: `Bearer ${token}`, ...(authority ? { host: `${authority}:${url.port}` } : {}), ...(accept ? { accept } : {}) },
         agent: secure ? httpsAgent : httpAgent,
         timeout: 30_000,
       },
@@ -224,7 +225,8 @@ function download(url: URL, token: string, max: number, path: string, authority?
             return;
           }
           settled = true;
-          resolvePromise(bytes);
+          const contentType = typeof res.headers['content-type'] === 'string' ? res.headers['content-type'].split(';')[0]!.trim().toLowerCase() : '';
+          resolvePromise({ bytes, contentType });
         });
         res.on('error', () => fail(new LocalToolsError({ kind: 'unreachable', address: url.origin })));
       },
@@ -306,7 +308,20 @@ export async function installLocalTools(ref: string, digest: string, into: strin
   requireMatch(parsed?.version && /^[a-f0-9]{64}$/.test(digest), 'pack.json');
   requireMatch(token !== '' && !/[\r\n\u0000]/.test(token), 'authorization');
   const base = new URL(`/local-tools/${ref}`, hub);
-  const bytes = await download(base, token, LIMITS.maxManifestBytes, 'pack.json', authority);
+  const maxRawTar = LIMITS.maxTotalBytes + LIMITS.maxManifestBytes + (LIMITS.maxFiles + 3) * 512;
+  const maxTransfer = Math.ceil(maxRawTar * 1.01) + 4096;
+  const initial = await download(base, token, maxTransfer, 'pack.json', authority, 'application/gzip, application/json;q=0.9');
+  let bundle: Map<string, Buffer> | null = null;
+  let bytes: Buffer;
+  if (initial.contentType === 'application/gzip') {
+    try { bundle = unpackTarGz(initial.bytes, maxRawTar); } catch { throw new LocalToolsError({ kind: 'integrity', path: 'pack.json' }); }
+    const packBytes = bundle.get('pack.json');
+    if (!packBytes || packBytes.length > LIMITS.maxManifestBytes) throw new LocalToolsError({ kind: 'integrity', path: 'pack.json' });
+    bytes = packBytes;
+  } else {
+    if (initial.bytes.length > LIMITS.maxManifestBytes) throw new LocalToolsError({ kind: 'integrity', path: 'pack.json' });
+    bytes = initial.bytes;
+  }
   requireMatch(sha256Hex(bytes) === digest);
   let manifest: Manifest;
   try {
@@ -316,6 +331,13 @@ export async function installLocalTools(ref: string, digest: string, into: strin
   }
   requireMatch(Buffer.from(canonicalBytes(manifest)).equals(bytes) && manifest.id === parsed.id && manifest.version === parsed.version && manifest.files.some((file) => file.path.startsWith('tools/')));
   requireMatch(manifest.files.length <= LIMITS.maxFiles && manifest.files.every((file) => file.size <= LIMITS.maxFileBytes && file.path.split('/').length <= LIMITS.maxDepth + 1) && manifest.files.reduce((n, file) => n + file.size, 0) <= LIMITS.maxTotalBytes);
+  if (bundle !== null) {
+    requireMatch(bundle.size === manifest.files.length + 1);
+    for (const file of manifest.files) {
+      const entry = bundle.get(file.path);
+      if (!entry || entry.length !== file.size || sha256Hex(entry) !== file.sha256) throw new LocalToolsError({ kind: 'integrity', path: file.path });
+    }
+  }
   const target = join(into, ref);
   const sameTarget = async () => {
     const verified = await verifyLocalTools(target);
@@ -356,7 +378,7 @@ export async function installLocalTools(ref: string, digest: string, into: strin
       throw filesystem(join(temporary, 'pack.json'), error);
     }
     for (const file of manifest.files) {
-      const original = await download(new URL(`${base.pathname}/${file.path}`, hub), token, file.size, file.path, authority);
+      const original = bundle?.get(file.path) ?? (await download(new URL(`${base.pathname}/${file.path}`, hub), token, file.size, file.path, authority)).bytes;
       if (original.length !== file.size || sha256Hex(original) !== file.sha256) throw new LocalToolsError({ kind: 'integrity', path: file.path });
       const path = join(temporary, file.path);
       try {

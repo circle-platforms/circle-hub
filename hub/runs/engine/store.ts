@@ -150,6 +150,11 @@ export interface CitationCount {
   capped: boolean;
 }
 
+const citationEntryKey = (entry: string, personalOwner?: string): IndexEntry =>
+  personalOwner
+    ? { key: INDEX.citesPersonalEntry, value: personalCitedEntryKey(personalOwner, entry) }
+    : { key: INDEX.citesEntry, value: entry };
+
 /** Accepted submissions created at or after `since` that cite any of `nodes` or `entries`, counted up to `cap`. */
 export async function countCitations(
   store: RecordStore,
@@ -158,9 +163,27 @@ export async function countCitations(
   if (store.countIndexed === undefined) return null;
   const index = [
     ...query.nodes.map((node) => ({ key: INDEX.citesNode, value: citedNodeKey(node.root, node.path) })),
-    ...query.entries.map((entry) => query.personalOwner?({key:INDEX.citesPersonalEntry,value:personalCitedEntryKey(query.personalOwner,entry)}):({ key: INDEX.citesEntry, value: entry })),
+    ...query.entries.map((entry) => citationEntryKey(entry, query.personalOwner)),
   ];
   return store.countIndexed({ index, kind: 'submission', since: query.since, ...(query.cap === undefined ? {} : { cap: query.cap }) });
+}
+
+/** Per-entry citation counts in one batch query when supported by the store. */
+export async function countEntryCitations(
+  store: RecordStore,
+  query: { entries: readonly string[]; since: string; cap?: number; personalOwner?: string },
+): Promise<CitationCount[] | null> {
+  if (!query.entries.length) return [];
+  const cap = query.cap === undefined ? {} : { cap: query.cap };
+  if (store.countIndexedBatch) {
+    return store.countIndexedBatch(query.entries.map((entry) => ({
+      index: [citationEntryKey(entry, query.personalOwner)], kind: 'submission', since: query.since, ...cap,
+    })));
+  }
+  if (store.countIndexed === undefined) return null;
+  return Promise.all(query.entries.map((entry) => store.countIndexed!({
+    index: [citationEntryKey(entry, query.personalOwner)], kind: 'submission', since: query.since, ...cap,
+  })));
 }
 
 /**

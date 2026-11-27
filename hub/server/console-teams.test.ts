@@ -10,40 +10,13 @@ import { wordingProblems } from './console/testing-wording.ts';
 const ADMIN: Principal = { id: 'usr_synthetic_admin', name: '合成管理员', role: 'admin' };
 const MEMBER: Principal = { id: 'usr_synthetic_member', name: '合成成员', role: 'user' };
 const OTHER: Principal = { id: 'usr_synthetic_other', name: '合成外人', role: 'user' };
+const userRow = (p: Principal) => ({ id: p.id, name: p.name, role: p.role, disabled: false, deleted_at: null, created_at: '2026-11-01T00:00:00.000Z', updated_at: '2026-11-01T00:00:00.000Z' });
+const teamRow = (id: string, name: string, created_at: string, member_count: number, pack_count: number, resource_count: number, changed_at = created_at): ConsoleTeamRow => ({ id, name, created_at, created_by: ADMIN.id, deleted_at: null, member_count, pack_count, resource_count, changed_at });
+const grantRow = (object: string, decided_at: string) => ({ body: { object, subject: TEAM_A.id, revoked: false, decided_at, decided_by: ADMIN.id, note: null } }) as never;
 
-const TEAM_A: ConsoleTeamRow = {
-  id: 'tm_01aryz0123456789abcdefghjk',
-  name: '合成甲组',
-  created_at: '2026-11-13T00:00:00.000Z',
-  created_by: ADMIN.id,
-  deleted_at: null,
-  member_count: 2,
-  pack_count: 1,
-  resource_count: 3,
-  changed_at: '2026-11-13T03:00:00.000Z',
-};
-const TEAM_B: ConsoleTeamRow = {
-  id: 'tm_01bryyz0123456789abcdefghm',
-  name: '合成乙组',
-  created_at: '2026-11-13T01:00:00.000Z',
-  created_by: ADMIN.id,
-  deleted_at: null,
-  member_count: 1,
-  pack_count: 0,
-  resource_count: 0,
-  changed_at: '2026-11-13T01:00:00.000Z',
-};
-const BUILTIN: ConsoleTeamRow = {
-  id: 'team',
-  name: '不应出现',
-  created_at: '2026-11-13T00:00:00.000Z',
-  created_by: ADMIN.id,
-  deleted_at: null,
-  member_count: 0,
-  pack_count: 0,
-  resource_count: 0,
-  changed_at: '2026-11-13T00:00:00.000Z',
-};
+const TEAM_A = teamRow('tm_01aryz0123456789abcdefghjk', '合成甲组', '2026-11-13T00:00:00.000Z', 2, 1, 3, '2026-11-13T03:00:00.000Z');
+const TEAM_B = teamRow('tm_01bryyz0123456789abcdefghm', '合成乙组', '2026-11-13T01:00:00.000Z', 1, 0, 0);
+const BUILTIN = teamRow('team', '不应出现', '2026-11-13T00:00:00.000Z', 0, 0, 0);
 
 function fakeTeams(options: {
   list?: ConsoleTeamRow[];
@@ -67,18 +40,8 @@ function fakeTeams(options: {
       if (by.role !== 'admin' && row.id !== TEAM_A.id) return null;
       return row;
     },
-    members: options.members ?? (async () => [
-      {
-        team: TEAM_A.id,
-        user: { id: MEMBER.id, name: MEMBER.name, role: 'user', disabled: false, deleted_at: null, created_at: '2026-11-01T00:00:00.000Z', updated_at: '2026-11-01T00:00:00.000Z' },
-        added_at: '2026-11-13T02:00:00.000Z',
-        added_by: ADMIN.id,
-      },
-    ]),
-    assignments: options.assignments ?? (async () => ({
-      packs: [{ body: { object: 'wf.synthetic', subject: TEAM_A.id, revoked: false, decided_at: '2026-11-13T03:00:00.000Z', decided_by: ADMIN.id, note: null } }] as never,
-      resources: [{ body: { object: 'res_synthetic', subject: TEAM_A.id, revoked: false, decided_at: '2026-11-13T03:30:00.000Z', decided_by: ADMIN.id, note: null } }] as never,
-    })),
+    members: options.members ?? (async () => [{ team: TEAM_A.id, user: userRow(MEMBER), added_at: '2026-11-13T02:00:00.000Z', added_by: ADMIN.id }]),
+    assignments: options.assignments ?? (async () => ({ packs: [grantRow('wf.synthetic', '2026-11-13T03:00:00.000Z')], resources: [grantRow('res_synthetic', '2026-11-13T03:30:00.000Z')] })),
     memberships,
     membershipsMany: async (by, userIds) => new Map(await Promise.all(userIds.map(async (id) => [id, await memberships(by, id)] as const))),
     create: async () => TEAM_A,
@@ -105,13 +68,7 @@ function context(principal: Principal, teams?: ConsoleTeams, path = TEAMS): Page
     deps: {
       records: {
         teams,
-        principals: {
-          list: async () => [
-            { id: ADMIN.id, name: ADMIN.name, role: 'admin', disabled: false, deleted_at: null, created_at: '2026-11-01T00:00:00.000Z', updated_at: '2026-11-01T00:00:00.000Z' },
-            { id: MEMBER.id, name: MEMBER.name, role: 'user', disabled: false, deleted_at: null, created_at: '2026-11-01T00:00:00.000Z', updated_at: '2026-11-01T00:00:00.000Z' },
-            { id: OTHER.id, name: OTHER.name, role: 'user', disabled: false, deleted_at: null, created_at: '2026-11-01T00:00:00.000Z', updated_at: '2026-11-01T00:00:00.000Z' },
-          ],
-        },
+        principals: { list: async () => [userRow(ADMIN), userRow(MEMBER), userRow(OTHER)] },
         authorizations: {},
       },
       packs: {
@@ -217,11 +174,8 @@ test('teamDetailPage lists executor assignments under 测试环境 with target n
   const executor = 'exe_01aryz0123456789abcdefghjk';
   const teams = fakeTeams({
     assignments: async () => ({
-      packs: [{ body: { object: 'wf.synthetic', subject: TEAM_A.id, revoked: false, decided_at: '2026-11-13T03:00:00.000Z', decided_by: ADMIN.id, note: null } }] as never,
-      resources: [
-        { body: { object: 'res_synthetic', subject: TEAM_A.id, revoked: false, decided_at: '2026-11-13T03:30:00.000Z', decided_by: ADMIN.id, note: null } },
-        { body: { object: executor, subject: TEAM_A.id, revoked: false, decided_at: '2026-11-13T04:00:00.000Z', decided_by: ADMIN.id, note: null } },
-      ] as never,
+      packs: [grantRow('wf.synthetic', '2026-11-13T03:00:00.000Z')],
+      resources: [grantRow('res_synthetic', '2026-11-13T03:30:00.000Z'), grantRow(executor, '2026-11-13T04:00:00.000Z')],
     }),
   });
   const ctx = context(ADMIN, teams, `${TEAMS}/${TEAM_A.id}`);

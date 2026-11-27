@@ -8,7 +8,7 @@ import type { ValidationResult } from '../../../contracts/src/validation.ts';
 import { ConflictError, type Principal, type StoredRecord } from '../../records/api.ts';
 import type { EngineContext } from './deps.ts';
 import { canSeeRun } from './readers.ts';
-import {requestReadable} from './grounds.ts';
+import {requestsReadable} from './grounds.ts';
 import {queryRead} from './query-scope.ts';
 import { runById, keyOwner, submissionByDigest } from './store.ts';
 import { createRequestService, type RequestBody, type RequestScope, type RequestView } from '../../requests/api.ts';
@@ -19,10 +19,13 @@ export const putRequest=(ctx:EngineContext,input:RequestBody)=>service(ctx).writ
 export const answerRequest=(ctx:EngineContext,request:string,source:string)=>service(ctx).answer(request,source);
 export const requestRecords=(ctx:EngineContext,run?:string):Promise<RequestView[]>=>service(ctx).all(run);
 export const requestRecordsIn=(ctx:EngineContext,scope:RequestScope):Promise<RequestView[]>=>service(ctx).within(scope);
-/** The requests a reader may see, of one run or of all; `waiting` asks for those still waiting only, which reads no settled request. */
-export async function requestsOf(ctx:EngineContext,by:Principal,run?:string,options:{waiting?:boolean}={}):Promise<RequestView[]>{
- return queryRead(ctx,['requests',by,run??null,options.waiting===true] as const,async([,by,run,waiting])=>{
-  const rows=await service(ctx).list(by,run??undefined,{waiting}),allowed=await Promise.all(rows.map(request=>requestReadable(ctx,by,request)));
+/** The requests a reader may see, of one run, named runs, or of all; `waiting` asks for those still waiting only, which reads no settled request. */
+export async function requestsOf(ctx:EngineContext,by:Principal,run?:string|readonly string[],options:{waiting?:boolean}={}):Promise<RequestView[]>{
+ const target=typeof run==='string'||run===undefined?run:[...new Set(run)];
+ if(Array.isArray(target)&&!target.length)return [];
+ const key=Array.isArray(target)?[...target].sort():(target??null);
+ return queryRead(ctx,['requests',by,key,options.waiting===true] as const,async([,by,,waiting])=>{
+  const rows=await service(ctx).list(by,target??undefined,{waiting}),allowed=await requestsReadable(ctx,by,rows);
   return rows.filter((_,i)=>allowed[i]);
  });
 }

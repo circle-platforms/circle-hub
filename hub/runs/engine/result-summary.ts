@@ -61,13 +61,35 @@ export async function saveResult(store: RecordStore, result: ValidationResult, c
   return tx === undefined ? store.withTransaction(write) : write(tx);
 }
 
+function summaryBodyOf(found: StoredRecord<unknown> | undefined, run: string, digest: string): ResultSummary | null {
+  if (found === undefined || found.schema !== SCHEMAS.summary || !hasSummaryShape(found)) return null;
+  const body = found.body as ResultSummary;
+  return body.result === digest && body.run === run ? body : null;
+}
+
 /** The summary record of the result `digest` of `run`, read and verified as a record; null when it has none that names this result and run. */
 export async function storedSummaryOf(store: RecordStore, run: string, digest: string): Promise<ResultSummary | null> {
   // The oldest summary of a result is the one stored with it: a record appended later cannot take its place.
   const found = (await store.find<unknown>({ kind: 'result_summary', key: INDEX.summaryResult, value: digest, limit: 1 })).items[0];
-  if (found === undefined || found.schema !== SCHEMAS.summary || !hasSummaryShape(found)) return null;
-  const body = found.body as ResultSummary;
-  return body.result === digest && body.run === run ? body : null;
+  return summaryBodyOf(found, run, digest);
+}
+
+/** Batch read of oldest verified summary records keyed by `${run}\0${digest}`. */
+export async function storedSummariesOf(store: RecordStore, entries: ReadonlyArray<{ run: string; digest: string }>): Promise<Map<string, ResultSummary>> {
+  const out = new Map<string, ResultSummary>();
+  if (!entries.length) return out;
+  const digests = [...new Set(entries.map((entry) => entry.digest))];
+  const byDigest = new Map<string, StoredRecord<unknown>>();
+  for (let at = 0; at < digests.length; at += 500) {
+    for (const [digest, record] of await store.findFirstMany<unknown>({ kind: 'result_summary', key: INDEX.summaryResult, values: digests.slice(at, at + 500) })) {
+      byDigest.set(digest, record);
+    }
+  }
+  for (const { run, digest } of entries) {
+    const summary = summaryBodyOf(byDigest.get(digest), run, digest);
+    if (summary) out.set(`${run}\0${digest}`, summary);
+  }
+  return out;
 }
 
 /** The same facts from the result itself, read whole: for a result with no summary. Null when it is not this run's or is gone. */

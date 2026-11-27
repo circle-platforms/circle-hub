@@ -83,13 +83,19 @@ ${aside ?? card({ title: '当场验证与尝试连接', meta: '接入前必检',
 </section>`;
 }
 
+function systemOutcomePage(ctx: PageContext, form: Form, ok: boolean, status: number, aside: Html, canForget: boolean): Promise<PageResult> {
+  const meta = TITLES.system;
+  return systemPage(ctx, form, aside, canForget).then((body) => ({
+    status: ok ? 200 : status,
+    body: page(ctx.chrome(meta.title, { active: meta.active, hint: meta.hint }), body),
+  }));
+}
+
 /** The system operation's page after a trial: the form as it was (without credential contents) and the trial's result. */
 export async function systemTrialPage(ctx: PageContext, form: Form, outcome: TrialOutcome): Promise<PageResult> {
   if ('status' in outcome && outcome.status === 404) return neutralPage(ctx);
   const aside = 'report' in outcome ? trialCard(outcome.report) : card({ title: '尝试连接结果' }, errorLine(outcome.message));
-  const meta = TITLES.system;
-  const canForget = 'report' in outcome && outcome.report.auth.reason === TRIAL_LOGIN_STOPPED;
-  return { status: 'report' in outcome ? 200 : outcome.status, body: page(ctx.chrome(meta.title, { active: meta.active, hint: meta.hint }), await systemPage(ctx, form, aside, canForget)) };
+  return systemOutcomePage(ctx, form, 'report' in outcome, 'status' in outcome ? outcome.status : 200, aside, 'report' in outcome && outcome.report.auth.reason === TRIAL_LOGIN_STOPPED);
 }
 
 /** Keeps typed non-secret configuration (never credential contents) when pre-save verification blocks system-add. */
@@ -111,11 +117,8 @@ export async function systemVerifyFailedPage(ctx: PageContext, form: Form, outco
 /** Keep the typed names and addresses, never the credential contents, after a targeted reset. */
 export async function systemForgetPage(ctx: PageContext, form: Form, outcome: ForgetOutcome): Promise<PageResult> {
   if ('status' in outcome && outcome.status === 404) return neutralPage(ctx);
-  const message = 'forgotten' in outcome ? forgetTrialMessage(outcome.forgotten) : outcome.message;
-  const aside = card({ title: '登录失败记录' }, html`<p>${message}</p>`);
-  const meta = TITLES.system;
-  const canForget = !('forgotten' in outcome) || (outcome.forgotten.found && !outcome.forgotten.cleared);
-  return { status: 'forgotten' in outcome ? 200 : outcome.status, body: page(ctx.chrome(meta.title, { active: meta.active, hint: meta.hint }), await systemPage(ctx, form, aside, canForget)) };
+  const aside = card({ title: '登录失败记录' }, html`<p>${'forgotten' in outcome ? forgetTrialMessage(outcome.forgotten) : outcome.message}</p>`);
+  return systemOutcomePage(ctx, form, 'forgotten' in outcome, 'status' in outcome ? outcome.status : 200, aside, !('forgotten' in outcome) || (outcome.forgotten.found && !outcome.forgotten.cleared));
 }
 
 function packPage(ctx: PageContext, staging: PackStaging): Html {

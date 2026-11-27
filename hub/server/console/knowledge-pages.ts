@@ -225,20 +225,21 @@ export async function treePage(ctx: PageContext): Promise<PageResult> {
         ...(cited === null ? [] : [['被引用', citationsLine(cited)] as [string, string]]),
       ])}
 ${table(['下级', '路径'], node.children.map((child) => [link(knowledgeTreePath(), child.name, { root, path: child.path }), technicalCode(child.path)]), '没有下级')}
-${cited === null
-  ? table(
-    ['类型', '陈述', '适用', '引用', '数据'],
-    node.entries.map((entry) => [isEntryKind(entry.kind)?uiLabelOf('entry_kind',entry.kind):entry.kind, entry.statement, entry.applicability, technicalCode(entry.reference), entry.data === undefined ? '' : pre(JSON.stringify(entry.data, null, 2))]),
-    '没有条目',
-  )
-  : table(
-    ['类型', '陈述', '适用', '引用', '来源', `近 ${cited.days} 天被引用`, '数据'],
-    node.entries.map((entry) => {
-      const counted = byEntry.get(entry.entry);
-      return [isEntryKind(entry.kind)?uiLabelOf('entry_kind',entry.kind):entry.kind, entry.statement, entry.applicability, technicalCode(entry.reference), grounds(entry.entry), counted === undefined ? '暂无数据' : countText(cited, counted.count, counted.capped), entry.data === undefined ? '' : pre(JSON.stringify(entry.data, null, 2))];
-    }),
-    '没有条目',
-  )}${cited?.entries_truncated ? html`<p class="ch-meta">条目较多，仅前 ${cited.entries.length} 条给出来源与被引用次数。</p>` : ''}`,
+${table(
+  ['类型', '陈述', '适用', '引用', ...(cited === null ? [] : ['来源', `近 ${cited.days} 天被引用`]), '数据'],
+  node.entries.map((entry) => {
+    const counted = cited === null ? undefined : byEntry.get(entry.entry);
+    return [
+      isEntryKind(entry.kind) ? uiLabelOf('entry_kind', entry.kind) : entry.kind,
+      entry.statement,
+      entry.applicability,
+      technicalCode(entry.reference),
+      ...(cited === null ? [] : [grounds(entry.entry), counted === undefined ? '暂无数据' : countText(cited, counted.count, counted.capped)]),
+      entry.data === undefined ? '' : pre(JSON.stringify(entry.data, null, 2)),
+    ];
+  }),
+  '没有条目',
+)}${cited?.entries_truncated ? html`<p class="ch-meta">条目较多，仅前 ${cited.entries.length} 条给出来源与被引用次数。</p>` : ''}`,
     );
   });
   const parent = path === '/' ? null : path.slice(0, path.lastIndexOf('/')) || '/';

@@ -37,58 +37,52 @@ interface ManifestTimes {
 
 /** The reads of each resource that started in the `windowMs` before `now`, newest manifests first. */
 export async function readStatistics(
-  store: Pick<RecordStore, 'find'>,
+  store: Pick<RecordStore, 'find'> & Partial<Pick<RecordStore, 'findBatch'>>,
   resources: readonly string[],
   now: Date,
   windowMs = STATISTICS_WINDOW_MS,
   limit = STATISTICS_SCAN_LIMIT,
 ): Promise<ReadStatistics[]> {
-  const until = now.getTime();
-  const since = until - windowMs;
-  const out: ReadStatistics[] = [];
-  for (const resource of resources) {
-    const results = Object.fromEntries(ACTION_RESULT.map((result) => [result, 0])) as Record<ActionResult, number>;
-    const durations: number[] = [];
-    let reads = 0;
-    let examined = 0;
-    let last: number | null = null;
-    let partial = false;
-    let cursor: string | null = null;
-    scan: for (;;) {
-      const page: Page<StoredRecord<ManifestTimes>> = await store.find<ManifestTimes>({ key: 'connectors.resource', value: resource, kind: 'action', newestFirst: true, limit: PAGE, cursor });
-      for (const record of page.items) {
-        const started = typeof record.body.started_at === 'string' ? Date.parse(record.body.started_at) : Number.NaN;
-        const ended = typeof record.body.ended_at === 'string' ? Date.parse(record.body.ended_at) : Number.NaN;
-        // Manifests are written when a read ends, so the newest first are the latest to end, give or take reads that ended
-        // together: one that ended well before the window closes the scan.
-        if (Number.isFinite(ended) && ended < since - ORDER_SLACK_MS) break scan;
-        if (examined >= limit) {
-          partial = true;
-          break scan;
-        }
-        examined += 1;
-        if (!Number.isFinite(started) || started < since || started > until) continue;
-        reads += 1;
-        if (isActionResult(record.body.result)) results[record.body.result] += 1;
-        if (record.body.result === 'completed' && Number.isFinite(ended) && ended >= started) durations.push(ended - started);
-        if (last === null || started > last) last = started;
-      }
-      if (page.next === null || page.next === undefined) break;
-      cursor = page.next;
+  const until = now.getTime(), since = until - windowMs;
+  const states = resources.map((resource) => ({
+    resource,
+    results: Object.fromEntries(ACTION_RESULT.map((r) => [r, 0])) as Record<ActionResult, number>,
+    durations: [] as number[],
+    reads: 0, examined: 0, last: null as number | null, partial: false, done: false, cursor: null as string | null,
+  }));
+  const apply = (s: typeof states[number], items: readonly ManifestTimes[]) => {
+    for (const body of items) {
+      const started = typeof body.started_at === 'string' ? Date.parse(body.started_at) : Number.NaN;
+      const ended = typeof body.ended_at === 'string' ? Date.parse(body.ended_at) : Number.NaN;
+      // Manifests are written when a read ends, so the newest first are the latest to end: one well before the window closes the scan.
+      if (Number.isFinite(ended) && ended < since - ORDER_SLACK_MS) { s.done = true; return; }
+      if (s.examined >= limit) { s.partial = true; s.done = true; return; }
+      s.examined += 1;
+      if (!Number.isFinite(started) || started < since || started > until) continue;
+      s.reads += 1;
+      if (isActionResult(body.result)) s.results[body.result] += 1;
+      if (body.result === 'completed' && Number.isFinite(ended) && ended >= started) s.durations.push(ended - started);
+      if (s.last === null || started > s.last) s.last = started;
     }
-    durations.sort((a, b) => a - b);
-    const median = durations.length === 0 ? null : durations.length % 2 === 1 ? durations[(durations.length - 1) / 2] : Math.round((durations[durations.length / 2 - 1] + durations[durations.length / 2]) / 2);
-    out.push({
-      resource,
-      since: new Date(since).toISOString(),
-      until: new Date(until).toISOString(),
-      reads,
-      results,
-      median_ms: median,
-      slowest_ms: durations.length === 0 ? null : durations[durations.length - 1],
-      last_at: last === null ? null : new Date(last).toISOString(),
-      partial,
+  };
+  for (let active = states; active.length; active = states.filter((s) => !s.done)) {
+    const queries = active.map((s) => ({ key: 'connectors.resource', value: s.resource, kind: 'action' as const, newestFirst: true, limit: PAGE, cursor: s.cursor }));
+    const pages: Page<StoredRecord<ManifestTimes>>[] = store.findBatch ? await store.findBatch<ManifestTimes>(queries) : [await store.find<ManifestTimes>(queries[0])];
+    pages.forEach((p, i) => {
+      apply(active[i], p.items.map((r) => r.body));
+      if (!active[i].done && p.next === null) active[i].done = true;
+      else active[i].cursor = p.next;
     });
   }
-  return out;
+  const sinceIso = new Date(since).toISOString(), untilIso = new Date(until).toISOString();
+  return states.map((s) => {
+    const n = s.durations.sort((a, b) => a - b).length;
+    return {
+      resource: s.resource, since: sinceIso, until: untilIso, reads: s.reads, results: s.results,
+      median_ms: n === 0 ? null : n % 2 === 1 ? s.durations[(n - 1) / 2] : Math.round((s.durations[n / 2 - 1] + s.durations[n / 2]) / 2),
+      slowest_ms: n === 0 ? null : s.durations[n - 1],
+      last_at: s.last === null ? null : new Date(s.last).toISOString(),
+      partial: s.partial,
+    };
+  });
 }

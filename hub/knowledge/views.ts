@@ -222,6 +222,13 @@ export function parseViewId(id: string): Parsed<ViewRequest> {
     if(revision!==null&&!Sha256.safeParse(revision).success)return {ok:false,reason:'链接视图修订是一份组成摘要'};
     return {ok:true,value:{type:'links',product,build,prefix:values.prefix!,target:values.target,rule:values.rule,composition:values.composition,cursor:values.cursor,limit,revision}};
   }
+  const validFields = (name: string): Parsed<string[] | null> => {
+    if (!query.has(name)) return { ok: true, value: null };
+    const raw = query.get(name) ?? [];
+    if (raw.length === 0) return { ok: false, reason: `${name} 要列至少一个字段名` };
+    for (const field of raw) if (!DataFieldName.safeParse(field).success) return { ok: false, reason: `字段名 ${cutText(field, 40)} 不对（小写字母开头，只有小写字母、数字和下划线）` };
+    return { ok: true, value: [...new Set(raw)].sort(compareText) };
+  };
   if (view === 'impact') {
     if (from === '' || to === '') return { ok: false, reason: '版本差要写成 <起始构建>..<目标构建>' };
     let catalog: string | null = null;
@@ -237,14 +244,9 @@ export function parseViewId(id: string): Parsed<ViewRequest> {
     if (changed.value.length === 0 && catalog === null) return { ok: false, reason: 'changed 至少要有一个条目种类' };
     const attached = kindsOf(query.get('attached') ?? [...DEFAULT_ATTACHED_KINDS], 'attached');
     if (!attached.ok) return attached;
-    let attached_fields: string[] | null = null;
-    if (query.has('attached_fields')) {
-      const raw = query.get('attached_fields') ?? [];
-      if (raw.length === 0) return { ok: false, reason: 'attached_fields 要列至少一个字段名' };
-      for (const field of raw) if (!DataFieldName.safeParse(field).success) return { ok: false, reason: `字段名 ${cutText(field, 40)} 不对（小写字母开头，只有小写字母、数字和下划线）` };
-      attached_fields = [...new Set(raw)].sort(compareText);
-    }
-    return { ok: true, value: { type: 'impact', after, product, from, to, changed: changed.value, attached: attached.value, attached_fields, catalog, revision } };
+    const attachedFields = validFields('attached_fields');
+    if (!attachedFields.ok) return attachedFields;
+    return { ok: true, value: { type: 'impact', after, product, from, to, changed: changed.value, attached: attached.value, attached_fields: attachedFields.value, catalog, revision } };
   }
   const kindText = one('kind');
   if (!kindText.ok) return kindText;
@@ -265,14 +267,9 @@ export function parseViewId(id: string): Parsed<ViewRequest> {
     only = [...new Set(query.get('only') ?? [])].sort(compareText);
     if (only.length === 0 || only.length > MAX_ONLY_VALUES) return { ok: false, reason: `only 要列 1 到 ${MAX_ONLY_VALUES} 个取值` };
   }
-  let fields: string[] | null = null;
-  if (query.has('fields')) {
-    const raw = query.get('fields') ?? [];
-    if (raw.length === 0) return { ok: false, reason: 'fields 要列至少一个字段名' };
-    for (const field of raw) if (!DataFieldName.safeParse(field).success) return { ok: false, reason: `字段名 ${cutText(field, 40)} 不对（小写字母开头，只有小写字母、数字和下划线）` };
-    fields = [...new Set(raw)].sort(compareText);
-  }
-  return { ok: true, value: { type: 'index', after, product, build, kind: kind.value[0], key: key.value, only, fields, revision } };
+  const fields = validFields('fields');
+  if (!fields.ok) return fields;
+  return { ok: true, value: { type: 'index', after, product, build, kind: kind.value[0], key: key.value, only, fields: fields.value, revision } };
 }
 
 // ---------------------------------------------------------------- data values

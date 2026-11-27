@@ -112,6 +112,14 @@ export class Builds {
     return new Set([...(await this.latestRecords(product)).values()].map((record) => record.body.build.line));
   }
 
+  /** Whether any completed tree production exists for this product, without listing every build. */
+  async hasRoot(product: string): Promise<boolean> {
+    return (await this.#store.newest<ActionBody>({ key: INDEX.produceProduct, value: product, kind: 'action' }, (record) => {
+      const produced = KnowledgeStore.produceOf(record);
+      return produced !== null && produced.completed && produced.detail.product === product;
+    }, undefined, 10)) !== null;
+  }
+
   /** Every known build with its final base and that base's production, newest first. */
   async #resolvedAll(product: string): Promise<Resolved[]> {
     const records = await this.latestRecords(product);
@@ -119,7 +127,11 @@ export class Builds {
     for (const [name, record] of records) infos.set(name, withoutLists(record.body.build));
     const bases = new Map<string, string>();
     for (const info of infos.values()) bases.set(info.name, finalBase(info, infos));
-    const roots = await this.roots(product, bases.values());
+    const roots = new Map<string, ProduceAction>();
+    for (const production of await this.#store.productions(product)) {
+      const name = production.detail.build?.name;
+      if (production.completed && name !== undefined) roots.set(name, production);
+    }
     const out: Resolved[] = [];
     for (const info of infos.values()) {
       const base = bases.get(info.name) as string;

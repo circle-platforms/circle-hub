@@ -227,11 +227,13 @@ export class RecordAuthorizations implements Authorizations {
     });
   }
 
+  async #snapshot(user: string): Promise<NonNullable<ReturnType<typeof requestPermissions>>> {
+    return requestPermissions(user) ?? captureRequestPermissions(this.#db, user, this.#now());
+  }
+
   async packsFor(user: string): Promise<string[]> {
     if (user === WHOLE_HUB) return this.#wholeHubPacks();
-    if (!UserId.safeParse(user).success) return [];
-    const snapshot = requestPermissions(user) ?? await captureRequestPermissions(this.#db, user, this.#now());
-    return snapshot.packs();
+    return UserId.safeParse(user).success ? (await this.#snapshot(user)).packs() : [];
   }
   async packsForMany(users: readonly string[]): Promise<Map<string,string[]>> {
     const snapshots=await capturePermissionSnapshots(this.#db,users.filter(id=>UserId.safeParse(id).success),this.#now());
@@ -253,26 +255,14 @@ export class RecordAuthorizations implements Authorizations {
     const assignments=await this.packsForMany(users);
     return new Map([...new Set(packs)].map(pack=>[pack,[...assignments].filter(([,assigned])=>assigned.includes(pack)).map(([id])=>id).sort()]));
   }
-  async canUse(user: string, pack: string): Promise<boolean> {
-    return (await this.packsFor(user)).includes(pack);
-  }
+  async canUse(user: string, pack: string): Promise<boolean> { return (await this.packsFor(user)).includes(pack); }
   async canUseResource(user: string, resource: string): Promise<boolean> {
-    if (!UserId.safeParse(user).success || !isTerm(resource)) return false;
-    const snapshot=requestPermissions(user)??await captureRequestPermissions(this.#db, user, this.#now());
-    return snapshot.canUseResource(resource);
+    return UserId.safeParse(user).success && isTerm(resource) ? (await this.#snapshot(user)).canUseResource(resource) : false;
   }
-  async assignTeam(by: Principal, team: string, pack: string, options: {expiresAt?:string|null;note?:string|null} = {}): Promise<AuthorizationRecord> {
-    return this.grant(by,{permission:ASSIGN,subject:TeamId.parse(team),object:packId(pack),...options});
-  }
-  async unassignTeam(by: Principal, team: string, pack: string, reason?:string|null): Promise<AuthorizationRecord> {
-    return this.revoke(by,{permission:ASSIGN,subject:TeamId.parse(team),object:packId(pack),note:reason});
-  }
-  async assignResource(by: Principal, resource: string, subject: string, options: {expiresAt?:string|null;note?:string|null} = {}): Promise<AuthorizationRecord> {
-    return this.grant(by,{permission:'resource_assign',subject:resourceSubject(subject,resource),object:term(resource,'resource'),...options});
-  }
-  async unassignResource(by: Principal, resource: string, subject: string, reason?:string|null): Promise<AuthorizationRecord> {
-    return this.revoke(by,{permission:'resource_assign',subject:resourceSubject(subject,resource),object:term(resource,'resource'),note:reason});
-  }
+  async assignTeam(by: Principal, team: string, pack: string, options: {expiresAt?:string|null;note?:string|null} = {}): Promise<AuthorizationRecord> { return this.grant(by,{permission:ASSIGN,subject:TeamId.parse(team),object:packId(pack),...options}); }
+  async unassignTeam(by: Principal, team: string, pack: string, reason?:string|null): Promise<AuthorizationRecord> { return this.revoke(by,{permission:ASSIGN,subject:TeamId.parse(team),object:packId(pack),note:reason}); }
+  async assignResource(by: Principal, resource: string, subject: string, options: {expiresAt?:string|null;note?:string|null} = {}): Promise<AuthorizationRecord> { return this.grant(by,{permission:'resource_assign',subject:resourceSubject(subject,resource),object:term(resource,'resource'),...options}); }
+  async unassignResource(by: Principal, resource: string, subject: string, reason?:string|null): Promise<AuthorizationRecord> { return this.revoke(by,{permission:'resource_assign',subject:resourceSubject(subject,resource),object:term(resource,'resource'),note:reason}); }
 
   async teamsOf(by: Principal, kind: 'pack' | 'resource', object: string): Promise<{teams:import('./teams.ts').Team[];all:boolean}> {
     const actor=await this.#decider(by);if(!isAdmin(actor))throw new AccessError('只有管理员可以查看团队分配');
@@ -284,22 +274,12 @@ export class RecordAuthorizations implements Authorizations {
   }
   async packSources(by: Principal, userId: string): Promise<Array<{pack:string;via:'user'|{team:string}}>> {
     const actor=await this.#decider(by);if(!isAdmin(actor))throw new AccessError('只有管理员可以查看分配来源');
-    if(!UserId.safeParse(userId).success)return [];
-    return (await captureRequestPermissions(this.#db,{id:userId,name:userId,role:'user'},this.#now())).packSources();
+    return UserId.safeParse(userId).success ? (await this.#snapshot(userId)).packSources() : [];
   }
 
-  async canPublish(user: string): Promise<boolean> {
-    return this.isActive(PUBLISH_RIGHT, user, WHOLE_HUB);
-  }
-
-  async usersOf(pack: string): Promise<string[]> {
-    return (await this.usersOfMany([pack])).get(pack)??[];
-  }
-
-  async isSharedWith(user: string, object: string): Promise<boolean> {
-    const snapshot=requestPermissions(user)??await captureRequestPermissions(this.#db,{id:user,name:user,role:'user'},this.#now());
-    return snapshot.shared(object);
-  }
+  async canPublish(user: string): Promise<boolean> { return this.isActive(PUBLISH_RIGHT, user, WHOLE_HUB); }
+  async usersOf(pack: string): Promise<string[]> { return (await this.usersOfMany([pack])).get(pack)??[]; }
+  async isSharedWith(user: string, object: string): Promise<boolean> { return (await this.#snapshot(user)).shared(object); }
 
   async ownerOf(pack: string): Promise<string | null> {
     if (!PackId.safeParse(pack).success) return null;

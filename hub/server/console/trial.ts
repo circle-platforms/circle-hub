@@ -101,18 +101,31 @@ export async function runVerify(ctx: PageContext, form: Form): Promise<VerifyOut
   return { ok: true, status: 200, report: result.report };
 }
 
-/** The form and JSON interface share the same administrator-only targeted reset; never run a trial afterwards. */
-export async function runForgetTrial(ctx: PageContext, form: Form): Promise<ForgetOutcome> {
+const TRIAL_INPUT_CODES = new Set(['RESOURCE_INVALID', 'PACK_UNAVAILABLE', 'PROFILE_INVALID']);
+
+async function runSystemAction<K extends 'forgotten' | 'report', R>(
+  ctx: PageContext,
+  form: Form,
+  key: K,
+  action: (input: SystemTrialInput) => Promise<R>,
+): Promise<Record<K, R> | { status: number; message: string }> {
   if (ctx.deps.systems === undefined) return { status: 503, message: '尝试连接暂不可用：这个 Hub 进程没有接上业务系统连接' };
   try {
-    return { forgotten: await ctx.deps.systems.forgetTrialLogin(ctx.principal, trialInputOf(form)) };
+    return { [key]: await action(trialInputOf(form)) } as Record<K, R>;
   } catch (error) {
     if (error instanceof FormError) return { status: 400, message: error.message };
-    if (error instanceof ConnectorError && error.code === 'ACCESS_DENIED') return { status: 404, message: '' };
-    if (error instanceof ConnectorError && error.code === 'STORE_FAILED') return { status: 503, message: '登录失败记录未能清除' };
-    if (error instanceof ConnectorError && ['RESOURCE_INVALID', 'PACK_UNAVAILABLE', 'PROFILE_INVALID'].includes(error.code)) return { status: 400, message: error.message };
+    if (error instanceof ConnectorError) {
+      if (error.code === 'ACCESS_DENIED') return { status: 404, message: '' };
+      if (error.code === 'STORE_FAILED' && key === 'forgotten') return { status: 503, message: '登录失败记录未能清除' };
+      if (TRIAL_INPUT_CODES.has(error.code)) return { status: 400, message: error.message };
+    }
     throw error;
   }
+}
+
+/** The form and JSON interface share the same administrator-only targeted reset; never run a trial afterwards. */
+export function runForgetTrial(ctx: PageContext, form: Form): Promise<ForgetOutcome> {
+  return runSystemAction(ctx, form, 'forgotten', (input) => ctx.deps.systems!.forgetTrialLogin(ctx.principal, input));
 }
 
 export function forgetTrialMessage(result: SystemTrialForget): string {
@@ -120,22 +133,8 @@ export function forgetTrialMessage(result: SystemTrialForget): string {
 }
 
 /** Runs the trial of `form` for the signed-in administrator. */
-export async function runTrial(ctx: PageContext, form: Form): Promise<TrialOutcome> {
-  if (ctx.deps.systems === undefined) return { status: 503, message: '尝试连接暂不可用：这个 Hub 进程没有接上业务系统连接' };
-  let input: SystemTrialInput;
-  try {
-    input = trialInputOf(form);
-  } catch (error) {
-    if (error instanceof FormError) return { status: 400, message: error.message };
-    throw error;
-  }
-  try {
-    return { report: await ctx.deps.systems.trial(ctx.principal, input) };
-  } catch (error) {
-    if (error instanceof ConnectorError && ['RESOURCE_INVALID', 'PACK_UNAVAILABLE', 'PROFILE_INVALID'].includes(error.code)) return { status: 400, message: error.message };
-    if (error instanceof ConnectorError && error.code === 'ACCESS_DENIED') return { status: 404, message: '' };
-    throw error;
-  }
+export function runTrial(ctx: PageContext, form: Form): Promise<TrialOutcome> {
+  return runSystemAction(ctx, form, 'report', (input) => ctx.deps.systems!.trial(ctx.principal, input));
 }
 
 const AUTH_KIND: Readonly<Record<SystemTrialReport['auth']['kind'], string>> = { none: '不需要认证', static_header: '固定凭据', login_token: '登录换取令牌' };

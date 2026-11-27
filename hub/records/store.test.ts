@@ -37,9 +37,25 @@ async function sql(config: DatabaseConfig, text: string, values: unknown[] = [])
 
 const NOW = '2026-10-21T08:00:00.000Z';
 
-test('a record is stored with the digest of its canonical envelope; an identical put is idempotent', async (t) => {
-  const kit = await openTestRecords({ postgres });
+async function openKit(t: import('node:test').TestContext, extra: Partial<Parameters<typeof openTestRecords>[0]> = {}) {
+  const kit = await openTestRecords({ postgres, ...extra });
   t.after(() => kit.close());
+  return kit;
+}
+
+async function tamper(config: DatabaseConfig, statement: string, params: unknown[]): Promise<void> {
+  const client = new pg.Client({ ...config, ssl: false });
+  await client.connect();
+  try {
+    await client.query("SET session_replication_role = 'replica'");
+    await client.query(statement, params);
+  } finally {
+    await client.end();
+  }
+}
+
+test('a record is stored with the digest of its canonical envelope; an identical put is idempotent', async (t) => {
+  const kit = await openKit(t);
   const input = { kind: 'claim' as const, schema: 'claim@1', provenance: 'observed' as const, body: { b: 2, a: [1, 'x'] }, created_at: NOW };
   const first = await kit.store.put(input);
   assert.equal(first.created, true);
@@ -63,8 +79,7 @@ test('a record is stored with the digest of its canonical envelope; an identical
 });
 
 test('any JSON body round-trips exactly, including NUL and other text PostgreSQL rejects raw', async (t) => {
-  const kit = await openTestRecords({ postgres });
-  t.after(() => kit.close());
+  const kit = await openKit(t);
   const body = {
     nul: `a${String.fromCharCode(0)}b`,
     controls: String.fromCharCode(1, 9, 10, 31, 127),
@@ -81,8 +96,7 @@ test('any JSON body round-trips exactly, including NUL and other text PostgreSQL
 });
 
 test('inputs that are not records are refused before anything is written', async (t) => {
-  const kit = await openTestRecords({ postgres, limits: { maxRecordBytes: 64 * 1024 } });
-  t.after(() => kit.close());
+  const kit = await openKit(t, { limits: { maxRecordBytes: 64 * 1024 } });
   const valid = { kind: 'claim' as const, schema: 'claim@1', provenance: 'observed' as const, body: {} };
   await assert.rejects(kit.store.put({ ...valid, kind: 'note' as never }), TypeError);
   await assert.rejects(kit.store.put({ ...valid, schema: 'Claim' }), TypeError);
@@ -97,8 +111,7 @@ test('inputs that are not records are refused before anything is written', async
 });
 
 test('every schema id registered in the contracts can be stored; anything that is not a contracts SchemaId is refused', async (t) => {
-  const kit = await openTestRecords({ postgres });
-  t.after(() => kit.close());
+  const kit = await openKit(t);
   const ids = Object.keys(SCHEMA_REGISTRY);
   for (const named of ['check-outcome@1', 'run-summary@1', 'pack-summary@1', 'submission-received@1', 'catalog-entry@1']) assert.ok(ids.includes(named), named);
   for (const schema of [...ids, ...Object.values(RECORD_SCHEMAS), 'tree_node2@1', 'x@0', 'a-b_c9@10']) {
@@ -117,32 +130,19 @@ test('every schema id registered in the contracts can be stored; anything that i
 });
 
 test('a record whose schema is not a contracts SchemaId is refused on read, although the table lets its shape through', async (t) => {
-  const kit = await openTestRecords({ postgres });
-  t.after(() => kit.close());
+  const kit = await openKit(t);
   // The table only checks the shape (migration 1 accepts a leading-zero major); a row written past put() is refused on read.
   const envelope = { kind: 'claim', schema: 'claim@01', provenance: 'observed', created_at: NOW, body: { x: 1 } };
   const digest = recordDigest(envelope);
-  await sql(kit.database, 'INSERT INTO records (id, digest, kind, schema, provenance, created_at, body, size) VALUES ($1, $2, $3, $4, $5, $6, $7, 7)', [
-    newId('rcd'),
-    digest,
-    envelope.kind,
-    envelope.schema,
-    envelope.provenance,
-    NOW,
-    '{"x":1}',
-  ]);
+  await sql(kit.database, 'INSERT INTO records (id, digest, kind, schema, provenance, created_at, body, size) VALUES ($1, $2, $3, $4, $5, $6, $7, 7)', [newId('rcd'), digest, envelope.kind, envelope.schema, envelope.provenance, NOW, '{"x":1}']);
   await assert.rejects(kit.store.get(digest), (error: unknown) => error instanceof IntegrityError && /模式名/.test(error.message));
   await assert.rejects(kit.store.list({ kind: 'claim' }), IntegrityError);
   // The table still refuses what is not name@major at all.
-  await assert.rejects(
-    sql(kit.database, 'INSERT INTO records (id, digest, kind, schema, provenance, created_at, body, size) VALUES ($1, $2, $3, $4, $5, $6, $7, 2)', [newId('rcd'), 'b'.repeat(64), 'claim', 'Claim@1', 'observed', NOW, '{}']),
-    /records_schema_check/,
-  );
+  await assert.rejects(sql(kit.database, 'INSERT INTO records (id, digest, kind, schema, provenance, created_at, body, size) VALUES ($1, $2, $3, $4, $5, $6, $7, 2)', [newId('rcd'), 'b'.repeat(64), 'claim', 'Claim@1', 'observed', NOW, '{}']), /records_schema_check/);
 });
 
 test('index values are limited in UTF-8 bytes and checked before anything is written', async (t) => {
-  const kit = await openTestRecords({ postgres });
-  t.after(() => kit.close());
+  const kit = await openKit(t);
   const randomBmp = (count: number) => Array.from(randomBytes(count * 2).subarray(0, count * 2).reduce<number[]>((out, byte, index, all) => (index % 2 === 0 ? [...out, 0x4e00 + ((byte << 8) | all[index + 1]) % 0x5000] : out), []), (code) => String.fromCharCode(code)).join('');
   // 1000 random BMP characters are 3000 bytes: refused as a TypeError (it used to reach PostgreSQL and fail with 54000).
   await assert.rejects(kit.store.put({ kind: 'claim', schema: 'claim@1', provenance: 'observed', body: { n: 1 }, index: [{ key: 'claim.title', value: randomBmp(1000) }] }), TypeError);
@@ -157,8 +157,7 @@ test('index values are limited in UTF-8 bytes and checked before anything is wri
 });
 
 test('cursors beyond the bigint range and years outside 0001-9999 are refused before the database sees them', async (t) => {
-  const kit = await openTestRecords({ postgres });
-  t.after(() => kit.close());
+  const kit = await openKit(t);
   for (const seq of ['9999999999999999999', '9223372036854775808']) {
     await assert.rejects(kit.store.list({ kind: 'claim', cursor: encodeCursor(seq) }), (error: unknown) => error instanceof RecordsError && /继续令牌无效/.test((error as Error).message), seq);
     await assert.rejects(kit.store.find({ key: 'test.key', value: 'v', cursor: encodeCursor(seq) }), RecordsError, seq);
@@ -175,8 +174,7 @@ test('cursors beyond the bigint range and years outside 0001-9999 are refused be
 });
 
 test('a submission canonicalize refuses (a lone surrogate) is kept verbatim as an object that a record references', async (t) => {
-  const kit = await openTestRecords({ postgres });
-  t.after(() => kit.close());
+  const kit = await openKit(t);
   // Syntactically valid JSON text; JSON.parse turns the escape into a lone surrogate.
   const received = `{"items":[{"statement":"${String.fromCharCode(0x5c)}ud800 broken"}]}`;
   const parsed = JSON.parse(received) as { items: Array<{ statement: string }> };
@@ -190,8 +188,7 @@ test('a submission canonicalize refuses (a lone surrogate) is kept verbatim as a
 });
 
 test('records and the other history tables are append-only: UPDATE, DELETE and TRUNCATE are rejected', async (t) => {
-  const kit = await openTestRecords({ postgres });
-  t.after(() => kit.close());
+  const kit = await openKit(t);
   const record = await kit.store.put({ kind: 'claim', schema: 'claim@1', provenance: 'observed', body: { x: 1 }, unique_key:'synthetic-record-key',index: [{ key: 'test.key', value: 'v' }] });
   await kit.objects.put(Buffer.from('bytes'), 'text/plain');
   const admin = await kit.principals.bootstrapAdmin('管理员');
@@ -228,8 +225,7 @@ test('records and the other history tables are append-only: UPDATE, DELETE and T
 });
 
 test('a stored record whose bytes were altered behind the triggers is refused on read', async (t) => {
-  const kit = await openTestRecords({ postgres });
-  t.after(() => kit.close());
+  const kit = await openKit(t);
   const record = await kit.store.put({ kind: 'claim', schema: 'claim@1', provenance: 'observed', body: { verdict: 'refute' }, index: [{ key: 'test.key', value: 'v' }] });
   // Superuser-only bypass of the triggers, to simulate tampering at the storage layer.
   const client = new pg.Client({ ...kit.database, ssl: false });
@@ -246,8 +242,7 @@ test('a stored record whose bytes were altered behind the triggers is refused on
 });
 
 test('a record read and remembered as verified is still refused once its bytes change behind the triggers', async (t) => {
-  const kit = await openTestRecords({ postgres });
-  t.after(() => kit.close());
+  const kit = await openKit(t);
   const record = await kit.store.put({ kind: 'claim', schema: 'claim@1', provenance: 'observed', body: { verdict: 'refute', remembered: true }, index: [{ key: 'test.remembered', value: 'v' }] });
   assert.deepEqual((await kit.store.get(record.digest))?.body, { verdict: 'refute', remembered: true });
   assert.deepEqual((await kit.store.get(record.digest))?.body, { verdict: 'refute', remembered: true }, 'an unchanged row reads the same');
@@ -264,8 +259,7 @@ test('a record read and remembered as verified is still refused once its bytes c
 });
 
 test('find pages through an index entry in insertion order, either way, with an optional kind filter', async (t) => {
-  const kit = await openTestRecords({ postgres });
-  t.after(() => kit.close());
+  const kit = await openKit(t);
   const digests: string[] = [];
   for (let index = 0; index < 7; index++) {
     const kind = index === 3 ? 'run' : 'claim';
@@ -302,8 +296,7 @@ test('find pages through an index entry in insertion order, either way, with an 
 });
 
 test('a transaction commits all of its records or none', async (t) => {
-  const kit = await openTestRecords({ postgres });
-  t.after(() => kit.close());
+  const kit = await openKit(t);
   await assert.rejects(
     kit.store.withTransaction(async (tx) => {
       await kit.store.put({ kind: 'claim', schema: 'claim@1', provenance: 'observed', body: { n: 1 }, index: [{ key: 'test.tx', value: 'a' }] }, tx);
@@ -367,21 +360,20 @@ test('an altered applied migration, an unknown applied version or a gap refuses 
 });
 
 test('batched record reads retain integrity checks, insertion order and complete index matches', async t => {
-  const kit=await openTestRecords({postgres}); t.after(()=>kit.close());
+  const kit=await openKit(t);
   const a=await kit.store.put({kind:'action',schema:'action@1',provenance:'observed',body:{synthetic:1},index:[{key:'batch.test',value:'one'},{key:'batch.test',value:'both'}]});
   const b=await kit.store.put({kind:'action',schema:'action@1',provenance:'observed',body:{synthetic:2},index:[{key:'batch.test',value:'two'},{key:'batch.test',value:'both'}]});
   const records=await kit.store.getMany([b.digest,a.digest,a.digest,'bad']);
   assert.equal(records.size,2); assert.deepEqual(records.get(a.digest)?.body,{synthetic:1});
   const found=await kit.store.findMany({key:'batch.test',values:['two','one','both'],kind:'action'});
   assert.deepEqual(found.map(r=>r.digest),[a.digest,b.digest]);
-  const client=new pg.Client({...kit.database,ssl:false});await client.connect();
-  try { await client.query("SET session_replication_role = 'replica'"); await client.query('UPDATE records SET body=$1 WHERE digest=$2',['{"synthetic":3}',a.digest]); } finally {await client.end();}
+  await tamper(kit.database, 'UPDATE records SET body=$1 WHERE digest=$2', ['{"synthetic":3}', a.digest]);
   await assert.rejects(kit.store.getMany([a.digest]),IntegrityError);
   await assert.rejects(kit.store.findMany({key:'batch.test',values:['one']}),IntegrityError);
 });
 
 test('batch first matches equal oldest per-value reads, including duplicates, missing values and damaged records', async t => {
-  const kit = await openTestRecords({ postgres }); t.after(() => kit.close());
+  const kit = await openKit(t);
   const first = await kit.store.put({ kind: 'action', schema: 'action@1', provenance: 'observed', body: { n: 1 }, index: [{ key: 'first.batch', value: 'x' }, { key: 'first.batch', value: 'y' }] });
   await kit.store.put({ kind: 'action', schema: 'action@1', provenance: 'observed', body: { n: 2 }, index: [{ key: 'first.batch', value: 'x' }] });
   const original = pg.Client.prototype.query; let queries = 0;

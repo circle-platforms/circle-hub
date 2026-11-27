@@ -106,7 +106,7 @@ administrator commands of `cli-admin.ts`.
 | `readers.ts` | the refs `SourceReader` on `Artifacts.source` and the `RecordReader` with R02 visibility |
 | `notes.ts` | admin notes and operator log text that records accept (no NUL, no lone surrogate, cut between code points) |
 | `upload.ts` | strict base64, media types (given, by name, sniffed), the parser structure summary |
-| `trace.ts`, `http.ts`, `release.ts` | W3C traceparent, Circle-Session-Id, loopback rules, body limits and the body budget, release.json |
+| `trace.ts`, `http.ts`, `release.ts`, `archive.ts` | W3C traceparent, Circle-Session-Id, loopback rules, body limits/budget, `release.json`, deterministic POSIX ustar/gzip tarballs, RFC 9110 `ETag`/`If-None-Match` (`304`), `Cache-Control: immutable`, and `Vary: accept` on CAS `/run-export/*/sources/<sha>`, `/knowledge`, and `/local-tools/<pack>` |
 | `console/` | sign-in, sessions, CSRF, CSP and the eight places of the design canvas: overview, tasks (list, waterfall and the run's record), knowledge, workflows (with generic skills), connections, records, team, settings; the four operations and the command dialogs; `style.ts` the stylesheet, `ui.ts` the blocks, `status.ts` the task result |
 | `main.ts` | `serve [--migrate-only] [--migrate]`, `loadServerConfig` (serve refuses the operator token, commands accept it) |
 | `cli.ts` | `main(argv)`: user, token, logs, run, platform delegation, `registerCommand` |
@@ -939,63 +939,14 @@ npx tsc --noEmit
 ```
 
 Every test uses a temporary PostgreSQL from `hub/testing/postgres.ts` (one cluster per file, a fresh database per server),
-temporary directories, synthetic packs and fakes (`hub/server/fakes.ts`: an invented product line, invented commands,
-192.0.2.0/24 addresses), operator tokens in memory (never the owner's token file) and loopback only. `mcp.test.ts` (SDK
-client over streamable HTTP, raw POSTs where the SDK would not send the body): every tool's happy and error paths;
-initialize; schemas and annotations equal to `tools.json`, `start_run` closed-world without an external input and for a
-pack whose inputs take only the knowledge views, open-world for one that also takes an external type and for a pack with
-upload-only inputs and expected sources; the isError matrix with every answer checked against
-its zod output schema (the SDK client checks the published schema) and one plain-text block; absent equals forbidden for
-every tool (byte for byte apart from the trace); the admin note; call-log lines with trace, session, run and receipt and no
-argument content (records and JSONL files); traceparent and session handling; token revocation and account disabling; 24
-concurrent calls; service answers that violate their output schema and thrown errors; `__proto__` reaching
-`submit_result` and the same digest in the call log; the content text (source text, 60 items as id | label | summary with
-the location rule said once, the compact slot schema and where the whole one is, claims under their requirement, the
-stored result named); paging through the server: a 4,000-line source read on with the `下一页` cursor every note gives
-(every line once; a cursor of another reference or a text that is none refused at `/cursor`, root, paths and depth beside a
-reference refused, an absent reference with a cursor still neutral), 3,000 start_run items read from the run record with
-the note's cursor (every item once, in order), the item details of a 1,200-item receipt read from its stored result by
-cursor, a receipt that is not accepted naming its record; the empty partitions of a stored result read by reference and
-an empty cursor read as none (reference and subtree); a stored-result lookup that throws or finds nothing (the receipt
-stands, no record named, the reason in the admin note); a production run's text (counts, per-requirement counts,
-problems, the whole result readable by reference), a production result the text cannot lay out (the minimal text, the
-reason in the admin note, the call logged as answered) and the evidence gaps of the engine's detail; a server without
-`runsDetail`; records by reference (admins and `admins: false`, the `received` submission shape, the contribution layer);
-a refused batch with a duplicate id and a cancellation (nothing ingested, one line per request); notes cut in a
-surrogate pair or quoting NUL, and a note records refuse. `text.test.ts` and `budget.test.ts`: the texts of 5 to 3,000
-items through the real text functions (budget, facts first, the note, cursors, ranges, example calls), empty partitions,
-item lists and arrays read by reference, a cursor offset inside a surrogate pair (first page, said; the offsets around it
-are positions), the fallback text, and through the server the cursors it offers and the ranges a text without paging
-gives, both read to the end. `http.test.ts`: `/healthz` and release.json; raw request targets (`//`, `///`, `//?x`, `//:80`, `//a:b`,
-`//x/healthz`, `POST //x/mcp`, `http://a:b/`, `http://%zz/`, `*`, absolute form of this server, of another host and with
-user information) with no unhandled rejection; Host, missing Host, Origin and DNS-rebinding refusals; the same 401 for
-five kinds of bad credentials; 405, 415, 400, 406; one transport_failure line per refused request (and none for a GET or
-a notification); a body that is not UTF-8; bodies over the cap (declared and chunked); the body budget (503, Retry-After,
-freed again); close with a request in flight and with a handler slower than the deadline (its line is written before
-close() resolves). `console.test.ts`: CSP, cookie flags, CSRF (missing, mismatched, forged, reused nonce, other origin,
-`Origin: null`, other media type), sign-in and sign-out with the Origin a browser derives under the pages'
-Referrer-Policy, bad tokens, sign-out, revocation ending a session, the run page (partitions, item cells, the three
-groups, not applicable, unknown symbol and colour, display order, submissions marked unverified, call log), XSS payloads
-in case labels, finding text, session ids and user names, neutral pages, knowledge pages and visibility, packs, admin
-pages. `cli.test.ts`: retired names in-process and through `bin/circle-hub`, configuration errors, migrate-only as the
-owner role with the runtime role granted (it cannot DELETE or disable triggers), serve with a placeholder module and
-with an assembly (and its unhandled-rejection listener while serving, its operator log one escaped line even for an error
-quoting a line break and control sequences; the server stops in a `finally`, so a failed check fails the test instead of
-keeping the process alive), serve refusing `CIRCLE_HUB_TOKEN` (empty too, never printing it), users and tokens as the
-operator token's admin (refused without a token, with a user's or an invalid one, nothing changed; `CIRCLE_HUB_TOKEN` for
-one command and taken out of the environment; `--as` a usage error), `token issue --raw` (in-process, and in a child
-process given the admin token as `CIRCLE_HUB_TOKEN`, never on its command line: stdout is the new token and one newline),
-log export, `logs export` and `run show` as the operator token's account (`CIRCLE_HUB_TOKEN` or the item; a user's token
-reads their own calls without notes; `--as` of another account refused; without a token `--as`), stored text with control
-sequences, a line separator and a bidirectional control in item ids and labels, build and pack names, user names and
-token labels shown as escapes by `run show`, `user list` and `token list`, and `run show --json` and `logs export` (stdout
-and file) escaping what JSON.stringify leaves raw with the same JSON values, run show through `assembleCommand` (never
-serve's `assemble`), reserved and registered commands, platform delegation with `CIRCLE_HUB_TOKEN` accepted and removed.
-`units.test.ts`: traceparent, sessions, base64, media types, escaping, the CSP hash, origins, request targets, admin
-notes, the body budget, session expiry, claim display order, terminal symbols, item cells, the run of a record, pointers,
-the knowledge views as types bound like external objects but read inside the Hub (the system name pinned to
-hub/knowledge's). The assembly's own tests are listed in `assemble/README.md`; the engine's answers that the start_run text
-uses are tested by the engine (`hub/runs/engine/start-result.test.ts`).
+temporary directories, synthetic packs and fakes (`hub/server/fakes.ts`: invented product line, `192.0.2.0/24` addresses),
+in-memory operator tokens and loopback only:
+
+- `mcp.test.ts`: streamable HTTP via SDK client + raw POSTs, tool schemas/annotations (`start_run` open/closed-world), `isError` matrix, absent=forbidden, call-log redaction/traceparent/sessions/revocation, concurrency, `__proto__`, paging cursors, stored-result lookups, and failure isolation.
+- `text.test.ts` & `budget.test.ts`: Chinese plain-text answers across 5–3,000 items, cursor slicing (including surrogate pairs), and `fallbackText`.
+- `http.test.ts`, `console.test.ts`, `cli.test.ts`, `units.test.ts`: `/healthz`/`release.json`, request-target/Host/Origin/DNS-rebinding guards, body budget/graceful close, CSP/CSRF/cookie security and read-only console views, operator-token/user/log/run CLI escaping, and unit parsers.
+- `run-export.test.ts`, `local-tools.test.ts`, `cli-local-tools.test.ts`: raw artifact/knowledge/local-tool export, `Cache-Control: private, max-age=31536000, immutable`, auth-gated `If-None-Match` (`304`), `Vary: accept`, and deterministic `application/gzip` tarball packing/unpacking.
+- Assembly tests are in `assemble/README.md`; `start_run` engine answers are tested in `hub/runs/engine/start-result.test.ts`.
 
 ## Deviations from the brief
 

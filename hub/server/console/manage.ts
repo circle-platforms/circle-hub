@@ -543,13 +543,15 @@ export async function displayCommandLine(ctx: PageContext, argv: readonly string
   return ['circle-hub', ...parts].join(' ');
 }
 
+function outputStreams(run: CommandRun, scrub: boolean): Html {
+  const stdout = scrub ? scrubInternalIds(run.stdout.join('\n')) : run.stdout.join('\n');
+  const stderr = scrub ? scrubInternalIds(run.stderr.join('\n')) : run.stderr.join('\n');
+  return html`${stdout.length > 0 ? pre(stdout) : ''}${stderr.length > 0 ? html`<pre class="error"><code>${stderr}</code></pre>` : ''}`;
+}
+
 function runLines(run: CommandRun, notice: string | null): Html {
-  const stdout = scrubInternalIds(run.stdout.join('\n'));
-  const stderr = scrubInternalIds(run.stderr.join('\n'));
   return html`<p class="${run.code === 0 ? 'ok' : 'error'}">${uiLabelOf('action_result', run.code === 0 ? 'completed' : 'error')}（退出码 ${run.code}）</p>
-${notice !== null && run.code === 0 ? html`<p class="notice">${notice}</p>` : ''}
-${stdout.length > 0 ? pre(stdout) : ''}
-${stderr.length > 0 ? html`<pre class="error"><code>${stderr}</code></pre>` : ''}`;
+${notice !== null && run.code === 0 ? html`<p class="notice">${notice}</p>` : ''}${outputStreams(run, true)}`;
 }
 
 /** The chrome of a management result: the place of the navigation the action belongs to. */
@@ -779,14 +781,13 @@ export function stageForms(stage: StagedPack, csrf: string): Html {
 
 function checkLines(run: CommandRun): Html {
   const state = run.code === 0 ? html`<p class="ok">发布校验正确（退出码 0）</p>` : run.code === 2 ? errorLine('参数不正确，未执行（退出码 2）') : errorLine(html`发布校验有错误（退出码 ${run.code}）`);
-  return html`${state}${run.stdout.length > 0 ? pre(run.stdout.join('\n')) : ''}${run.stderr.length > 0 ? html`<pre class="error"><code>${run.stderr.join('\n')}</code></pre>` : ''}`;
+  return html`${state}${outputStreams(run, false)}`;
 }
 
 function refusedPage(ctx: PageContext, refusal: StepRefusal): PageResult {
-  const action = publishAction(ctx);
   // A stage that ended, expired or belongs to someone else: the console's neutral answer.
   if (refusal.status === 404) return neutralPage(ctx);
-  return { status: refusal.status, body: page(actionChrome(ctx, action), html`${card(null, errorLine(refusal.message))}<p>${link(action.back, '返回')}</p>`) };
+  return { status: refusal.status, body: formErrorPage(ctx, publishAction(ctx), refusal.message).body };
 }
 
 /** The check's page: every result of the dry run, then the 发布 step when the pack was staged. */

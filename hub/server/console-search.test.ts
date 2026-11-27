@@ -4,7 +4,7 @@ import { request as httpRequest } from 'node:http';
 import { after, before, describe, test } from 'node:test';
 import { putSubmission } from '../runs/engine/store.ts';
 import { NEUTRAL } from './console/context.ts';
-import { SEARCH_MAX_HITS, SEARCH_MAX_QUERY, searchHub } from './console/search.ts';
+import { SEARCH_MAX_HITS, SEARCH_MAX_QUERY, searchHub, searchPage } from './console/search.ts';
 import { ROOT_1 } from './fakes.ts';
 import { testConsoleCredentials, createTestServer, type TestServer, type TestUser } from './testing.ts';
 
@@ -12,21 +12,13 @@ let server: TestServer;
 let clock = Date.parse('2026-11-01T09:00:00.000Z');
 let counter = 0;
 
-before(async () => {
-  server = await createTestServer({ now: () => new Date(clock) });
-});
-after(async () => {
-  await server?.close();
-});
+before(async () => { server = await createTestServer({ now: () => new Date(clock) }); });
+after(async () => { await server?.close(); });
 
-interface Reply {
-  status: number;
-  headers: Record<string, string | string[] | undefined>;
-  body: string;
-}
+interface Reply { status: number; headers: Record<string, string | string[] | undefined>; body: string }
 
-function send(path: string, options: { method?: string; headers?: Record<string, string>; body?: string } = {}): Promise<Reply> {
-  return new Promise((resolve, reject) => {
+const send = (path: string, options: { method?: string; headers?: Record<string, string>; body?: string } = {}): Promise<Reply> =>
+  new Promise((resolve, reject) => {
     const req = httpRequest({ host: '127.0.0.1', port: server.port, path, method: options.method ?? 'GET', headers: { host: `127.0.0.1:${server.port}`, ...options.headers }, setHost: false }, (res) => {
       const chunks: Buffer[] = [];
       res.on('data', (chunk: Buffer) => chunks.push(chunk));
@@ -36,21 +28,15 @@ function send(path: string, options: { method?: string; headers?: Record<string,
     if (options.body !== undefined) req.write(options.body);
     req.end();
   });
-}
 
-const valueOf = (header: string | undefined): string => (header ?? '').split(';')[0].split('=').slice(1).join('=');
-const cookieOf = (reply: Reply, name: string): string | undefined => ([] as string[]).concat(reply.headers['set-cookie'] ?? []).find((value) => value.startsWith(`${name}=`));
+const cookie = (reply: Reply, name: string): string => (([] as string[]).concat(reply.headers['set-cookie'] ?? []).find((value) => value.startsWith(`${name}=`)) ?? '').split(';')[0].split('=').slice(1).join('=');
 
 async function signIn(token: string): Promise<string> {
   const page = await send('/console/login');
-  const nonce = /name="csrf" value="([^"]+)"/.exec(page.body)![1];
-  const reply = await send('/console/login', {
-    method: 'POST',
-    headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: `circle_hub_login=${valueOf(cookieOf(page, 'circle_hub_login'))}`, origin: `http://127.0.0.1:${server.port}` },
-    body: new URLSearchParams({ ...testConsoleCredentials(token), csrf: nonce }).toString(),
-  });
+  const csrf = /name="csrf" value="([^"]+)"/.exec(page.body)![1];
+  const reply = await send('/console/login', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: `circle_hub_login=${cookie(page, 'circle_hub_login')}`, origin: `http://127.0.0.1:${server.port}` }, body: new URLSearchParams({ ...testConsoleCredentials(token), csrf }).toString() });
   assert.equal(reply.status, 303, reply.body);
-  return `circle_hub_session=${valueOf(cookieOf(reply, 'circle_hub_session'))}`;
+  return `circle_hub_session=${cookie(reply, 'circle_hub_session')}`;
 }
 
 async function member(packs: string[] = ['review']): Promise<TestUser> {
@@ -140,6 +126,28 @@ describe('search', () => {
     const retired = await send(`/console/api/search?q=${run}`, { headers: { cookie: session } });
     assert.equal(retired.status, 404);
     assert.equal(JSON.parse(retired.body).code, 'SOURCE_UNAVAILABLE');
+  });
+
+  test('searchPage skips knowledge.builds when knowledge.spaces is active and warms runner names', async () => {
+    const first = await member(), second = await member();
+    const run = await runOf(first);
+    let buildCalls = 0, nameReads = 0;
+    const fakeCtx = {
+      deps: {
+        ...server.deps,
+        knowledge: { ...server.deps.knowledge, spaces: { search: async () => ({ matches: [], next: null, warnings: [] }) }, builds: async () => { buildCalls++; return []; } },
+      },
+      principal: second.user.role === 'admin' ? second.principal : server.admin.principal,
+      admin: true,
+      url: new URL(`http://127.0.0.1/console/search?q=${run}`),
+      userName: async (id: string) => { nameReads++; return (await server.records.principals.get(id))?.name ?? null; },
+      chrome: (title: string, extra?: Record<string, unknown>) => ({ title, ...extra, user: { name: '管理员', role: '管理员', admin: true }, csrf: null }),
+    } as unknown as Parameters<typeof searchPage>[0];
+    const reply = await searchPage(fakeCtx);
+    assert.equal(reply.status, 200);
+    assert.ok(String(reply.body).includes(run));
+    assert.equal(buildCalls, 0);
+    assert.ok(nameReads >= 1);
   });
 });
 
