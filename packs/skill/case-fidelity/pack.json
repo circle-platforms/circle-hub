@@ -1,0 +1,75 @@
+{
+  "schema": "pack@1",
+  "id": "case-fidelity",
+  "version": "1.0.0",
+  "kind": "skill",
+  "title": "场景保真核对",
+  "description": "对照原始用例与自动化实现生成场景保真简报、渲染题面并核对独立盲审判断，不依赖任何具体工作流",
+  "files": [
+    {
+      "path": "SKILL.md",
+      "sha256": "d23e138c17342c14d5d9efa75988e7e406966ec9024585747cd15f2e0c76a035",
+      "size": 792
+    },
+    {
+      "path": "agents/fidelity-auditor.md",
+      "sha256": "54cade6c12e8b4cd75f03652a71e44244fe6c7bfedd373e19debd27c56a15830",
+      "size": 2928
+    },
+    {
+      "path": "functions/modules/fidelity-audit/agent.ts",
+      "sha256": "6147483c2cbbb9019401704caeb1ed9a486d8adf0bb0c328f2f7388bb6dd7205",
+      "size": 3478
+    },
+    {
+      "path": "functions/modules/fidelity-audit/core.ts",
+      "sha256": "21c127315c5c961e483f5b1d767de70346ef31dd2b73caa161d7e0ee57732d24",
+      "size": 35341
+    },
+    {
+      "path": "functions/modules/fidelity-audit/index.ts",
+      "sha256": "e82dc4b47df22ebf2a994be00edf9a6a6fba3785ec529fecd3937d2df26395c4",
+      "size": 117
+    },
+    {
+      "path": "functions/modules/fidelity-audit/render.ts",
+      "sha256": "302c5445284a73d6a73c4be031c6dc7d954dce16e484276cc0bf9d2e590248df",
+      "size": 9463
+    },
+    {
+      "path": "functions/modules/fidelity-audit/vocabulary.ts",
+      "sha256": "18b5252ec45fec48185200bacb1b5b3ab15623b9071fddf824bc4fa05784876d",
+      "size": 1117
+    },
+    {
+      "path": "skill.json",
+      "sha256": "22ab807bcbe597420bd2e2451c5c6af00c595202b5a0f1ccb8a08378f558bb2e",
+      "size": 335
+    },
+    {
+      "path": "tables/fidelity-brief.input.schema.json",
+      "sha256": "ba95f7717dce9852d487ebc7effbbd4f9b40bebeb99d9559a4a7902432d872da",
+      "size": 794
+    },
+    {
+      "path": "tables/fidelity-brief.output.schema.json",
+      "sha256": "16bf14e952b8a657860dfbef60a5938c2d69d2189531ec20b570526fe9137490",
+      "size": 1606
+    },
+    {
+      "path": "tables/fidelity-verdict.schema.json",
+      "sha256": "87f3d2fd58d5d49468741669b1710f2d449060a4f3e7b7e8260f70303225dd0c",
+      "size": 1155
+    },
+    {
+      "path": "tools/fidelity-audit.cli.json",
+      "sha256": "d37ffd3db03abe1afe63505ee548b59f371a7953b273bfae653cd9cfce62cb42",
+      "size": 909
+    },
+    {
+      "path": "tools/fidelity-audit.ts",
+      "sha256": "761bab13862c91c6bb5b63c45a65c9a28512713f6d116ff64ba634acd2883c53",
+      "size": 5779
+    }
+  ]
+}

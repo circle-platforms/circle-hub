@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {checkPlanObject} from './tools/check-plan.ts';
-import {frozenRun} from './testing/frozen-run.ts';
+import {caseGroup,frozenRun} from './testing/frozen-run.ts';
 import {lockedTreeOf,type FlatCatalog} from './testing/locked-tree.ts';
 import {cellFixture,cellPlan,fixture,plan as blockPlan,call as blockCall,assertion,quote as blockQuote,EXPECTED_REF,BLOCK_ROOT} from './testing/blocks.ts';
 import {frozenTexts,offlineChecks,offlineProblems,offlineReadback,offlineValidation,offlineWorkbook} from './testing/offline-hub.ts';
@@ -21,28 +21,29 @@ interface Subject {contract:unknown;profile:unknown;inventory:unknown;manifest_s
 
 function runOf(subject:Subject,review?:unknown){
  const documents={contract:bytesOf(subject.contract),profile:bytesOf(subject.profile),inventory:bytesOf(subject.inventory)};
+ const cg=caseGroup({contract:subject.contract,profile:subject.profile,manifest:subject.inventory},{leases:LEASES,criteria_review:review??{result:null,run:null},...(subject.manifest_sha256?{manifest_sha256:subject.manifest_sha256}:{})});
  const run=frozenRun({
-  groups:[{kind:'case-compile',contract:subject.contract,profile:subject.profile,manifest:subject.inventory,...(subject.manifest_sha256?{manifest_sha256:subject.manifest_sha256}:{}),leases:LEASES,criteria_review:review??{result:null,run:null}}],
+  groups:[cg.group],
   items:[{id:subject.item,label:String(subject.fields.title),location:subject.location,fields:subject.fields}],
   root:subject.catalog.root,command_policy:subject.catalog.policy,run:'run_00000000000000000000000001',
-  extra:{pack_digest:'b'.repeat(64),build:'SYN_BUILD_1',parameters:{},requirements:REQUIREMENTS.requirements.map(row=>({key:row.key,accepted_producer:row.accepted_producer})),sources:Object.entries(documents).map(([slot,bytes])=>({slot,role:'expected',reference:'src:'+sha256(bytes)}))},
+  extra:{pack_digest:'b'.repeat(64),build:'SYN_BUILD_1',parameters:{},requirements:REQUIREMENTS.requirements.map(row=>({key:row.key,accepted_producer:row.accepted_producer})),sources:cg.sources},
  });
- return {run,documents};
+ return {run,documents,objects:cg.objects};
 }
 
 function chain(subject:Subject,data:unknown,quotes:unknown[],review?:unknown,extraTexts:Array<[string,string]>=[]){
- const {run,documents}=runOf(subject,review);
+ const {run,documents,objects}=runOf(subject,review);
  const slots={plan:[{text:'合成参照计划',quotes,data}]};
  const tree=lockedTreeOf(subject.catalog,String(run.run));
- const local=checkPlanObject('plan.json',{item:subject.item,handling:'handled',slots},run,tree);
+ const local=checkPlanObject('plan.json',{item:subject.item,handling:'handled',slots},run,tree,undefined,undefined,objects);
  const texts=frozenTexts(run);for(const [reference,text] of extraTexts)texts.set(reference,text);
  const textOf=(reference:string)=>texts.get(reference);
- const rows=offlineChecks(run,subject.item,slots,tree,textOf);
+ const rows=offlineChecks(run,subject.item,slots,tree,textOf,objects);
  const ran=new Set((local.hub_checks??[]).filter(row=>row.ran).map(row=>row.check));
  assert.ok(ran.size>0,'the local check ran the Hub checks it can run');
  assert.deepEqual(unique(local.problems),unique(rows.filter(row=>ran.has(row.check)).flatMap(row=>row.outcomes.filter(outcome=>outcome.verdict!=='support').flatMap(problemsOf))),'the local check and the offline Hub name the same problems');
  const items=[{item:subject.item,handling:'handled' as const,slots}];
- return {run,slots,local,rows,problems:offlineProblems(rows),validation:offlineValidation(run,items,tree,textOf),workbook:()=>offlineWorkbook(run,items,tree,documents,textOf)};
+ return {run,slots,local,rows,problems:offlineProblems(rows),validation:offlineValidation(run,items,tree,textOf,objects),workbook:()=>offlineWorkbook(run,items,tree,documents,textOf,objects)};
 }
 
 const flatSubject=():Subject=>({contract:CONTRACT_DOC,profile:PROFILE_DOC,inventory:MANIFEST_DOC,catalog:COMMAND_CATALOG as Subject['catalog'],item:'doc:case-1',location:QUOTE.reference,
@@ -71,8 +72,8 @@ test('an expectation that is not in its quote is refused by the local check and 
 });
 
 test('a quotation the offline run has no source text for is unknown, never passed',()=>{
- const subject=flatSubject(),{run}=runOf(subject);
- const rows=offlineChecks(run,subject.item,{plan:[{text:'合成计划',quotes:[QUOTE],data:goodData()}]},lockedTreeOf(subject.catalog,String(run.run)),()=>undefined);
+ const subject=flatSubject(),{run,objects}=runOf(subject);
+ const rows=offlineChecks(run,subject.item,{plan:[{text:'合成计划',quotes:[QUOTE],data:goodData()}]},lockedTreeOf(subject.catalog,String(run.run)),()=>undefined,objects);
  const quotes=rows.find(row=>row.check==='expected_quotes')!;
  assert.equal(quotes.ran,true);assert.ok(quotes.outcomes.length>0&&quotes.outcomes.every(outcome=>outcome.verdict==='unknown'&&outcome.reason==='missing_input'));
 });

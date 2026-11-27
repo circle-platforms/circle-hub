@@ -1,4 +1,4 @@
-import type {LockedTree} from './catalog-selection.ts';
+import type {LockedTree} from './generated/skills/command-tools/command-check/catalog-selection.ts';
 import {planBoundary} from './plan-boundary.ts';
 import {isRecord} from './text.ts';
 
@@ -10,11 +10,11 @@ export interface TreeAnswer {status:TreeStatus;reason?:string;problems?:TreeProb
 
 const clip=(text:string,chars:number):string=>[...text].length>chars?[...text].slice(0,chars).join('')+'…':text;
 
-export function commandTreeCheck(input:{run:unknown;item:string;slots:unknown;catalog?:LockedTree;catalogProblem?:string}):CommandTreeCheck{
+export function commandTreeCheck(input:{run:unknown;item:string;slots:unknown;catalog?:LockedTree;catalogProblem?:string;objects?:Readonly<Record<string,unknown>>}):CommandTreeCheck{
  if(!isRecord(input.run))return {ran:false,why:'没有这次运行冻结的 run.json；命令树核对要用它冻结的合约、环境配置和锁定命令树',problems:[]};
  if(input.catalog===undefined)return {ran:false,why:input.catalogProblem??'缺这次运行冻结根的命令树（knowledge/nodes.jsonl）；没有它命令树核对跑不了',problems:[]};
  let result:ReturnType<typeof planBoundary>;
- try{result=planBoundary({run:input.run,item:input.item,slots:input.slots,catalog:input.catalog,checks:[COMMAND_TREE_CHECK]});}
+ try{result=planBoundary({run:input.run,item:input.item,slots:input.slots,catalog:input.catalog,checks:[COMMAND_TREE_CHECK],...(input.objects!==undefined?{objects:input.objects}:{})});}
  catch(error){return {ran:false,why:`命令树核对在本地无法运行：${clip(error instanceof Error?error.message:String(error),200)}`,problems:[]};}
  const row=result.coverage.find(entry=>entry.check===COMMAND_TREE_CHECK);
  const problems:TreeProblem[]=result.problems.map(problem=>({pointer:problem.pointer,message:problem.message,...(problem.verdict!==undefined?{verdict:problem.verdict}:{}),...(problem.code!==undefined?{code:problem.code}:{})}));

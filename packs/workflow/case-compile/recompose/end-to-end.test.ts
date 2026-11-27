@@ -1,8 +1,8 @@
-import { assembleRecompose } from '../tools/seal-recompose.ts';
+import { assembleRecompose } from '../functions/seal-recompose.ts';
 import { submissionFor } from './tools/submit-records.ts';
 import { fixture as blockFixture, plan as blockPlan, call as blockCall } from '../testing/blocks.ts';
 import { signTypedRuntime } from '../testing/typed-fixtures.ts';
-import { satisfiedRecipe } from '../tools/generate-workbook.ts';
+import { satisfiedRecipe } from '../functions/generate-workbook.ts';
 import { generateWorkbook } from '../functions/generate.ts';
 // The real run engine, registry, record reader and sandboxes; all systems and model decisions are synthetic.
 import assert from 'node:assert/strict';
@@ -183,6 +183,20 @@ test('a product publication, genuine independent adjudication and append-only re
         }
         const storedParts = await h.kit.store.find({ kind: 'submission', key: INDEX.submissionRun, value: partsRun.run });
         assert.equal(storedParts.items.length, 2);
+        // Sequential partial submissionFor(--partial yes) across N=3 keeps full item order so W07 firstDeclarationGrowth never spends repair rounds.
+        const passChild = JSON.parse(fixtureText('author-pass.km.json')).root.children[0];
+        const thirdChild = { ...passChild, data: { ...passChild.data, id: 'case-3', autoid: 'orbit-case-0003', text: 'widget health interval pool3 9' }, children: [{ data: { id: 'expected-3', text: 'show health 显示 pool3 的探测间隔为 9 秒' }, children: [] }] };
+        const multi3Bytes = JSON.stringify({ root: { data: { id: 'part3-root', text: 'ORBIT / COMET synthetic 3' }, children: [passChild, JSON.parse(fixtureText('author-underdetermined.km.json')).root.children[0], thirdChild] } });
+        put('agile:mindmap:synthetic-three', multi3Bytes);
+        const threeStart = await h.service.startRunDetailed(h.alice, { ...start, pack: 'recompose', inputs: { subject: { external: 'agile:mindmap:synthetic-three' } }, parameters: { case_depths: [1] } }, call());
+        assert.equal(threeStart.answer.call_result, 'ok', JSON.stringify(threeStart.answer.errors));
+        const threeRun = threeStart.answer.run!, threeFiles = threeRun.items.map((it: any) => ({ item: it.id, method: { kind: 'recomposed', text: '从作者动作取验证方法', sources: [it.fields.atoms[0].reference], basis: '合成增量' } }));
+        for (let k = 1; k <= threeRun.items.length; k++) {
+            const sub = await h.service.submitResult(h.alice, submissionFor(threeRun as any, threeFiles.slice(0, k), 'scripted-recomposer', true) as any, call());
+            assert.equal(sub.acceptance, 'accepted', JSON.stringify(sub.errors));
+            assert.equal(sub.result!.rounds.used, 0, `partial step ${k}/3 must spend zero repair rounds`);
+            assert.ok(sub.result!.cross_item.some(c => c.requirement === 'full_set' && c.statement.verdict === (k < threeRun.items.length ? 'unknown' : 'support')));
+        }
         const wholeStart = await h.service.startRunDetailed(h.alice, { ...start, pack: 'recompose', inputs: { subject: { external: multiExternal } }, parameters: { case_depths: [1] } }, call());
         assert.equal(wholeStart.answer.call_result, 'ok', JSON.stringify(wholeStart.answer.errors));
         const wholeRun = wholeStart.answer.run!;

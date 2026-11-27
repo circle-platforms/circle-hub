@@ -4,7 +4,6 @@ import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { normalizeMindmap } from './normalize-mindmap.ts';
 import { satisfiedRecipe } from './generate-workbook.ts';
 import { sha256 } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 import { canonicalJson } from '../functions/canonical-json.ts';
@@ -20,21 +19,6 @@ function fixture() {
   const result = { schema: 'validation@1', run: run.run, submission: sha256(canonicalJson(submission)), acceptance: 'accepted', errors: [], locks: { pack: GENERATOR, pack_digest: run.pack_digest, root: run.root }, coverage: { complete: true, examined: 1, total: 1 }, partitions: { delivered: [{ item: id, requirements: REQUIREMENTS.requirements.map((v) => ({ requirement: v.key, status: v.key === 'workbook_verified' ? 'unresolved' : 'satisfied', claims: v.key==='commands_known'?[{statement:{verdict:'support',data:{command_catalog:recipe.fields.command_catalog}}}]:v.key === 'contract_methods' ? [{ statement: { verdict: 'support', data: { runtime_version: recipe.contract.runtimeVersion, contract_sha256: recipe.contract.pinned.identity } } }] : [] })) }] } };
   return { run, submission, result, contract, profile, inventory };
 }
-test('normalization changes only declared wrappers and never rounds long numeric spelling', () => {
-  const original = Buffer.from('\uffff\uffff[{"data":{"id":"fixture","autoid":990000000000000031},"children":[]}]');
-  const result = normalizeMindmap(original); assert.equal(result.transformations.length, 2); assert.ok(Buffer.from(result.bytes).toString().includes('990000000000000031')); assert.equal(result.before_sha256, sha256(original)); assert.notEqual(result.before_sha256, result.after_sha256);
-  const normal = Buffer.from('{ "root": {"data":{},"children":[]} }\n'); assert.deepEqual(normalizeMindmap(normal).bytes, normal);
-  for (const raw of ['[]', '[{},{}]', '\uffff{}', '{"root":null}']) assert.throws(() => normalizeMindmap(Buffer.from(raw)));
-});
-test('normalization removes the KityMinder export head U+FFFF U+FEFF that real local exports carry', () => {
-  // Every real local export seen (2026-10-30) starts EF BF BF EF BB BF; 3.8.7 only knew two U+FFFF and refused them all.
-  const original = Buffer.concat([Buffer.from([0xef, 0xbf, 0xbf, 0xef, 0xbb, 0xbf]), Buffer.from('[{"data":{"id":"fixture","autoid":990000000000000031},"children":[]}]')]);
-  const result = normalizeMindmap(original);
-  assert.deepEqual(result.transformations, ['删除 KityMinder 导出文件头 U+FFFF U+FEFF', '单元素数组改为 root 对象，元素原文不重写']);
-  assert.equal(Buffer.from(result.bytes).toString(), '{"root":{"data":{"id":"fixture","autoid":990000000000000031},"children":[]}}');
-  assert.equal(result.before_sha256, sha256(original));
-  for (const raw of ['\ufeff\uffff[{"data":{},"children":[]}]', '\uffff\ufeff\ufeff{"root":{"data":{},"children":[]}}']) assert.throws(() => normalizeMindmap(Buffer.from(raw)));
-});
 test('local recipe comes from the exact accepted submission and bound bytes', () => {
   const value = fixture(); const recipe = satisfiedRecipe(value); assert.equal(recipe.plan_run, value.run.run); assert.deepEqual(recipe.slots, generationFixture().slots);
   assert.deepEqual(generateWorkbook(recipe), generateWorkbook(generationFixture()));
@@ -48,20 +32,14 @@ test('client CLI imports the same generator, writes only a new file and prints d
     for (const [key, value] of Object.entries(f)) { const path = join(dir, `${key}.json`); writeFileSync(path, value instanceof Uint8Array ? value : JSON.stringify(value)); args.push(`--${key}`, key === 'run' ? dir : path); }
     const out = join(dir, 'artifact.xlsx'); const result = spawnSync(process.execPath, ['packs/workflow/case-compile/tools/generate-workbook.ts', ...args, '--out', out], { encoding: 'utf8' });
     assert.equal(result.status, 0, result.stderr); const printed = JSON.parse(result.stdout); assert.equal(printed.generator, GENERATOR); assert.equal(printed.sha256, sha256(readFileSync(out))); assert.deepEqual(readFileSync(out), Buffer.from(generateWorkbook(generationFixture()))); assert.ok(!result.stdout.includes(dir));
-    const again = spawnSync(process.execPath, ['packs/workflow/case-compile/tools/generate-workbook.ts', ...args, '--out', out], { encoding: 'utf8' }); assert.equal(again.status, 1); assert.match(again.stderr, /^已被占用：/); assert.ok(again.stderr.includes(`位置：${out}。`), 'the refusal identifies the exact conflicting artifact'); assert.match(again.stderr, /另选未占用位置/); assert.equal(again.stdout, ''); assert.equal(sha256(readFileSync(out)), printed.sha256); assert.deepEqual(readFileSync(out), Buffer.from(generateWorkbook(generationFixture())));
-  } finally { rmSync(dir, { recursive: true, force: true }); }
-});
-test('normalizer CLI reports both digests and a client-normalization disclosure', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'mindmap-cli-')); try {
-    const source = join(dir, 'source.json'); const out = join(dir, 'neutral.json'); writeFileSync(source, '\uffff\uffff[{"data":{},"children":[]}]');
-    const result = spawnSync(process.execPath, ['packs/workflow/case-compile/tools/normalize-mindmap.ts', '--in', source, '--out', out], { encoding: 'utf8' }); assert.equal(result.status, 0, result.stderr); const data = JSON.parse(result.stdout); assert.equal(data.before_sha256, sha256(readFileSync(source))); assert.equal(data.after_sha256, sha256(readFileSync(out))); assert.match(data.note, /客户端规整/); assert.ok(!result.stdout.includes(dir));
+    const again = spawnSync(process.execPath, ['packs/workflow/case-compile/tools/generate-workbook.ts', ...args, '--out', out], { encoding: 'utf8' }); assert.equal(again.status, 75); assert.match(again.stderr, /^已被占用：/); assert.ok(again.stderr.includes(`位置：${out}。`), 'the refusal identifies the exact conflicting artifact'); assert.match(again.stderr, /另选未占用位置/); assert.equal(again.stdout, ''); assert.equal(sha256(readFileSync(out)), printed.sha256); assert.deepEqual(readFileSync(out), Buffer.from(generateWorkbook(generationFixture())));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 test('staging publishes identical client bytes under tools and the staged entry remains executable', async () => {
   const { stage } = await import('../pack-files.ts'); const dir = mkdtempSync(join(tmpdir(), 'staged-workbook-cli-'));
   try {
     const root = await stage(join(dir, 'pack')); const manifest = JSON.parse(readFileSync(join(root, 'pack.json'), 'utf8'));
-    for (const name of ['submit-plans.ts', 'normalize-mindmap.ts', 'generate-workbook.ts']) { const entry = manifest.files.find((v: { path: string }) => v.path === `tools/${name}`); assert.ok(entry); assert.equal(entry.sha256, sha256(readFileSync(join(root, 'tools', name)))); assert.equal(entry.sha256, sha256(readFileSync(`packs/workflow/case-compile/tools/${name}`))); }
+    for (const name of ['submit-plans.ts', 'open-compile.ts', 'generate-workbook.ts']) { const entry = manifest.files.find((v: { path: string }) => v.path === `tools/${name}`); assert.ok(entry); assert.equal(entry.sha256, sha256(readFileSync(join(root, 'tools', name)))); assert.equal(entry.sha256, sha256(readFileSync(`packs/workflow/case-compile/tools/${name}`))); }
     const f = fixture(); const args: string[] = [];
     for (const [key, value] of Object.entries(f)) { const path = join(dir, `${key}.json`); writeFileSync(path, value instanceof Uint8Array ? value : JSON.stringify(value)); args.push(`--${key}`, key === 'run' ? dir : path); }
     const result = spawnSync(process.execPath, [join(root, 'tools/generate-workbook.ts'), ...args, '--out', join(dir, 'artifact.xlsx')], { encoding: 'utf8' }); assert.equal(result.status, 0, result.stderr); assert.equal(JSON.parse(result.stdout).generator, GENERATOR);

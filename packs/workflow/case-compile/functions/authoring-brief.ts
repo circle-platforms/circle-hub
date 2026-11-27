@@ -3,7 +3,10 @@ import { createHash } from 'node:crypto';
 import type { BedFacts } from './bed.ts';
 import type { RunnerCleanup } from './runtime-contract.ts';
 import { canonicalJson } from './canonical-json.ts';
-import { entryLines, nodeLines } from './knowledge-text.ts';
+import { selectedCatalog, type LockedTree } from './generated/skills/command-tools/command-check/catalog-selection.ts';
+import { within } from './generated/skills/command-tools/command-check/command-policy.ts';
+import { entryLines, nodeLines } from './generated/skills/command-tools/command-check/knowledge-text.ts';
+import { readValueDomainClaims, type ValueDomainClaim } from './generated/skills/command-tools/command-check/value-domain.ts';
 import { DYNAMIC_TERMINAL, labelOf, type DynamicTerminal } from './generated/vocabulary.ts';
 import {
   analyzeRoundHistory,
@@ -19,10 +22,10 @@ import { MAX_ROUNDS } from './delivery.ts';
 import { isRecord, wrapProseLine, CallFailure } from './text.ts';
 import { SCOPE_RULINGS_ORIGIN } from './scope.ts';
 
-export interface BriefNode { path: string; children: Array<{ name: string; path: string }>; entries: Array<{ kind?: string; statement: string; reference: string; applicability?: string; fragments?: string[]; parameter?: { commands: string[]; name: string } }> }
+export interface BriefNode { path: string; children: Array<{ name: string; path: string }>; entries: Array<{ kind?: string; statement: string; reference: string; applicability?: string; fragments?: string[]; parameter?: { commands: string[]; name: string }; data?: Record<string, unknown> }> }
 export interface BriefPolicy { inverse_rules: Array<{ source_prefix: string; inverse_prefix: string; leading_parameters?: number }>; inverse_alternatives: string[][]; read_only: string[] }
 export interface BriefParameter { name: string; statement: string; reference: string }
-export interface BriefKnowledge { root: string; nodes: Map<string, BriefNode>; lines: Map<string, { file: string; line: number; count: number }>; parameters?: Map<string, BriefParameter[]> }
+export interface BriefKnowledge { root: string; nodes: Map<string, BriefNode>; lines: Map<string, { file: string; line: number; count: number }>; parameters?: Map<string, BriefParameter[]>; valueDomains?: readonly unknown[] }
 
 export function parameterRows(nodes: Iterable<BriefNode>): Map<string, BriefParameter[]> {
   const out = new Map<string, BriefParameter[]>();
@@ -38,12 +41,11 @@ export function parameterRows(nodes: Iterable<BriefNode>): Map<string, BriefPara
 }
 
 const COMMANDS = '/commands';
-const SIBLINGS = 40, QUOTED_BYTES = 3000, QUOTED_BLOCKS = 4;
+const SIBLINGS = 8, QUOTED_BYTES = 3000, QUOTED_BLOCKS = 4;
 
 const segments = (path: string): string[] => path.split('/').slice(1);
 const decoded = (segment: string): string => { try { return decodeURIComponent(segment); } catch { return segment; } };
 export const canonicalPath = (path: string): string => '/' + segments(path).map((segment) => encodeURIComponent(decoded(segment))).join('/');
-const within = (path: string, prefix: string): boolean => path === prefix || path.startsWith(prefix + '/');
 const words = (path: string): string => segments(path).slice(1).map(decoded).join(' ');
 
 const WHOLE = /^tree:([0-9a-f]{64})(\/[^@]*)(?:@[0-9a-f]{64})?$/;
@@ -134,27 +136,89 @@ export function planEnvelope(item: unknown, bed: string | null): Record<string, 
   };
 }
 
+function toLockedTree(knowledge: BriefKnowledge): LockedTree {
+  const nodes = new Map<string, { [key: string]: unknown }>();
+  for (const [key, node] of knowledge.nodes) {
+    const cmdPath = canonicalPath(node.path);
+    const isCmd = within(cmdPath, COMMANDS) && cmdPath !== COMMANDS;
+    nodes.set(node.path, {
+      path: node.path,
+      children: node.children,
+      entries: node.entries.map((e) =>
+        isCmd && e.kind === 'definition' && (!isRecord(e.data) || !Array.isArray(e.data.words))
+          ? { ...e, data: { words: words(cmdPath).split(' ').filter(Boolean), signatures: [] } }
+          : e,
+      ),
+    });
+  }
+  return { root: knowledge.root, complete: false, nodes };
+}
+
+function signatureBounds(node: BriefNode): string[] {
+  const out: string[] = [];
+  for (const entry of node.entries) {
+    const sigs = isRecord(entry.data) && Array.isArray(entry.data.signatures) ? entry.data.signatures : [];
+    for (const sig of sigs.slice(0, 6)) {
+      if (!isRecord(sig) || !Array.isArray(sig.params)) continue;
+      const parts: string[] = [];
+      for (const p of sig.params) {
+        if (!isRecord(p) || typeof p.name !== 'string') continue;
+        const bits: string[] = [];
+        if (Array.isArray(p.values) && p.values.length) bits.push(`可选 ${p.values.map(String).join('|')}`);
+        if (p.minimum !== undefined || p.maximum !== undefined) bits.push(`范围 ${p.minimum ?? ''}..${p.maximum ?? ''}`);
+        if (p.minLength !== undefined || p.maxLength !== undefined) bits.push(`长度 ${p.minLength ?? 0}..${p.maxLength ?? ''}`);
+        if (p.default !== undefined && p.default !== '') bits.push(`默认 ${JSON.stringify(p.default)}`);
+        if (bits.length) parts.push(`${p.name}(${typeof p.type === 'string' ? p.type : 'any'}: ${bits.join(', ')})`);
+      }
+      if (parts.length) out.push(`参数取值范围：${parts.join('；')}`);
+    }
+  }
+  return [...new Set(out)];
+}
+
 export interface AuthoringBrief { text: string; commands: string[]; others: string[]; missing: string[] }
 function collectKnowledgeSets(
   recomposition: Record<string, unknown>,
   record: Record<string, unknown>,
   knowledge: BriefKnowledge,
+  extraLines: readonly string[] = [],
 ): { commands: string[]; others: string[]; missing: string[] } {
   const named = new Set<string>(referencedPaths(recomposition, knowledge.root));
+  const topWords = new Set((knowledge.nodes.get(COMMANDS)?.children ?? []).map((c) => c.name));
+  const candidates: string[] = [...extraLines];
   const ledgers = isRecord(record.ledgers) ? record.ledgers : {};
-  const lines: string[] = [];
   for (const row of Array.isArray(ledgers.adapted) ? ledgers.adapted : []) {
     if (isRecord(row) && Array.isArray(row.commands)) {
-      for (const line of row.commands) if (typeof line === 'string') lines.push(line);
+      for (const line of row.commands) if (typeof line === 'string' && line.trim()) candidates.push(line);
     }
   }
   for (const atom of Array.isArray(record.atoms) ? record.atoms : []) {
-    if (isRecord(atom)) {
-      const txt = typeof atom.text === 'string' ? atom.text : typeof atom.content === 'string' ? atom.content : null;
-      if (txt) lines.push(...txt.split(/\r?\n/));
+    if (!isRecord(atom)) continue;
+    const txt = typeof atom.text === 'string' ? atom.text : typeof atom.content === 'string' ? atom.content : null;
+    if (!txt) continue;
+    for (const raw of txt.split(/\r?\n/)) {
+      const line = raw.trim();
+      if (!line) continue;
+      const first = line.split(/\s+/, 1)[0]!;
+      if (topWords.has(first)) candidates.push(line);
+      else {
+        const path = commandPath(knowledge, line);
+        if (path) named.add(path);
+      }
     }
   }
-  for (const line of lines) {
+  const uniqueLines = [...new Set(candidates)].slice(0, 128);
+  if (uniqueLines.length > 0 && knowledge.nodes.has(COMMANDS)) {
+    const selected = selectedCatalog(toLockedTree(knowledge), { base: COMMANDS, lines: uniqueLines }, { allowMissingSignatures: true });
+    if ('entries' in selected) {
+      for (const entry of selected.entries) {
+        if (!Array.isArray(entry.words) || entry.words.length === 0) continue;
+        const path = canonicalPath(`${COMMANDS}/${entry.words.join('/')}`);
+        if (knowledge.nodes.has(path)) named.add(path);
+      }
+    }
+  }
+  for (const line of uniqueLines) {
     const path = commandPath(knowledge, line);
     if (path) named.add(path);
   }
@@ -192,6 +256,100 @@ function runnerCleanupRuleNote(cleanup: RunnerCleanup, hit: RunnerCleanupBriefHi
   return `清配对象 ${cleanup.objects.join('、')} 命中规则 ${hit.rule + 1}${hit.line !== null ? `（${cleanup.source} 第 ${hit.line} 行）` : ''}，前缀“${hit.prefix}”${clearsText}${tailText}`;
 }
 
+type NamedCommandEntry = CompileBriefV1['materials']['commands_and_manual']['named_commands'][number];
+
+function buildNamedCommandEntry(
+  path: string,
+  knowledge: BriefKnowledge,
+  policy: BriefPolicy | null,
+  runnerCleanup: RunnerCleanup | null | undefined,
+): NamedCommandEntry {
+  const node = knowledge.nodes.get(path)!, cmdWords = words(path);
+  const parameters = [...(knowledge.parameters?.get(cmdWords) ?? [])];
+  const parameterBounds = signatureBounds(node);
+  const claims = readValueDomainClaims(knowledge.valueDomains ?? []).filter((c) => c.commands.includes(cmdWords));
+  const valueDomains = claims.map((c) => ({ parameter: c.parameter, reference: c.reference, row: c.row }));
+  let inverse: NamedCommandEntry['inverse'] = { kind: 'none_declared', detail: '产品没有为这条命令声明唯一的逆操作规则。', node_block: [] };
+  const readOnlyForms: Array<{ prefix: string; node_block: string[] }> = [];
+  const runnerHit = runnerCleanupMatch(runnerCleanup, cmdWords);
+  const runnerNote = runnerHit
+    ? `；另受运行器自动清理涵盖（${runnerCleanupRuleNote(runnerCleanup!, runnerHit)}），非已声明互逆取值时，在清配对象上可省略 cleanup:true，禁止把运行器收尾清理或保存命令写入 cleanup:true`
+    : '';
+  if (policy) {
+    if (policy.read_only.some((prefix) => within(path, canonicalPath(prefix)))) {
+      inverse = { kind: 'read_only', detail: '这条命令在产品声明的只读前缀下。', node_block: [] };
+    } else {
+      const paired = pairedSibling(policy, knowledge, path), invRule = paired ? null : inverseOf(policy, path);
+      if (paired) {
+        inverse = {
+          kind: 'paired_sibling',
+          detail: `产品声明的互逆取值 ${paired.pair.join('/')}：同级的另一条命令${runnerHit ? `；${runnerCleanupRuleNote(runnerCleanup!, runnerHit)}；仍须先在 cleanup:true 执行同设备逆操作，再交运行器清除` : ''}`,
+          node_block: nodeBlock(paired.node),
+        };
+      } else if (invRule) {
+        const carried = invRule.rule.leading_parameters === undefined ? '' : `，逆操作带这条命令的前 ${invRule.rule.leading_parameters} 个参数`;
+        const target = knowledge.nodes.get(invRule.path);
+        inverse = {
+          kind: 'prefix_rule',
+          detail: `产品规则 ${invRule.rule.source_prefix} → ${invRule.rule.inverse_prefix}${carried}${runnerNote}`,
+          node_block: target?.entries.length ? nodeBlock(target) : [],
+        };
+      } else if (runnerHit) {
+        inverse = {
+          kind: 'runner_cleanup',
+          detail: `${runnerCleanupRuleNote(runnerCleanup!, runnerHit)}；不要求手写 cleanup:true，禁止把运行器收尾清理或保存命令放入 cleanup:true（需在用例过程内执行时只写进 main）。`,
+          node_block: [],
+        };
+      }
+      for (const prefix of policy.read_only) {
+        const form = readOnlyForm(knowledge, canonicalPath(prefix), path);
+        if (form) readOnlyForms.push({ prefix, node_block: nodeBlock(form) });
+      }
+    }
+  } else if (runnerHit) {
+    inverse = {
+      kind: 'runner_cleanup',
+      detail: `${runnerCleanupRuleNote(runnerCleanup!, runnerHit)}；不要求手写 cleanup:true，禁止把运行器收尾清理或保存命令放入 cleanup:true（需在用例过程内执行时只写进 main）。`,
+      node_block: [],
+    };
+  }
+  const parent = knowledge.nodes.get(path.slice(0, path.lastIndexOf('/')));
+  const siblings = (parent?.children ?? [])
+    .filter((child) => canonicalPath(child.path) !== path)
+    .map((child) => knowledge.nodes.get(canonicalPath(child.path)))
+    .filter((sibling): sibling is BriefNode => sibling !== undefined);
+  return {
+    path,
+    words: cmdWords,
+    node_block: nodeBlock(node),
+    parameters,
+    ...(parameterBounds.length ? { parameter_bounds: parameterBounds } : {}),
+    ...(valueDomains.length ? { value_domains: valueDomains } : {}),
+    inverse,
+    read_only_forms: readOnlyForms,
+    sibling_syntaxes: {
+      parent_path: parent?.path ?? '',
+      where: parent ? `用 cmd-lookup.ts --heads '${words(canonicalPath(parent.path))}' 查询` : '用 cmd-lookup.ts --heads 查询',
+      total: siblings.length,
+      shown: siblings.slice(0, SIBLINGS).map((s) => syntaxLine(s) ?? `${words(canonicalPath(s.path))} …（下面有 ${s.children.length} 个子节点）`),
+      truncated: Math.max(0, siblings.length - SIBLINGS),
+    },
+  };
+}
+
+function commandExtrasLines(cmd: Pick<NamedCommandEntry, 'parameter_bounds' | 'value_domains' | 'parameters'>): string[] {
+  const out: string[] = [...(cmd.parameter_bounds ?? [])];
+  if (cmd.value_domains?.length) {
+    out.push(`手册取值限制（value_domains，共 ${cmd.value_domains.length} 条）：`);
+    for (const v of cmd.value_domains) out.push(`· 引用 ${v.reference}`, v.row);
+  }
+  if (cmd.parameters.length) {
+    out.push(`手册对这条命令各参数的说明（${cmd.parameters.length} 行，原文）：`);
+    for (const row of cmd.parameters) out.push(...entryLines(row));
+  }
+  return out;
+}
+
 export const RECORDS_DIRECTORY = 'records';
 export function authoringBrief(item: unknown, index: string, knowledge: BriefKnowledge, policy: BriefPolicy | null, bed: string | null = null, runnerCleanup: RunnerCleanup | null = null): AuthoringBrief | null {
   const fields = isRecord(item) && isRecord(item.fields) ? item.fields : null;
@@ -200,86 +358,56 @@ export function authoringBrief(item: unknown, index: string, knowledge: BriefKno
   if (!isRecord(item) || !fields || !record) return null;
   const { commands, others, missing } = collectKnowledgeSets(recomposition!, record, knowledge);
   const shown = new Set<string>();
-  const block = (node: BriefNode): string[] => { const path = canonicalPath(node.path); if (shown.has(path)) return [`（${node.path} 的条目已在上文）`]; shown.add(path); return nodeBlock(node); };
+  const dedup = (path: string, lines: string[]): string[] => { const c = canonicalPath(path); if (shown.has(c)) return [`（${path} 的条目已在上文）`]; shown.add(c); return lines; };
   const out: string[] = [
     `# 编写简报 ${index}：${typeof fields.title === 'string' ? fields.title : ''}`,
     '',
-    `下载运行时由程序从 items/${index}.json、run.json 和 knowledge/ 摘出，只有事实，没有判断，也不是计划：这条用例的重组记录点到的命令在锁定命令树里的条目、手册对这些命令各参数的说明、产品声明的逆操作、只读前缀下同样的词走到的命令、同级命令的语法行，记录点到的其它节点在 knowledge/ 里的位置，最后是这条用例的计划文件外壳。这条用例的重组记录全文在 ${RECORDS_DIRECTORY}/${index}.json，与外壳里的回执同时取出（record.contract 是契约，record.ledgers 是改写，record.sources.states 和 record.unknowns 是要补的缺口，record.expectation_slots 是期望判断依据）；不用再读 late.json：它是全部条目的合集，里面的 receipt 每受理一条都会变，只披露、不核对。写这条用例先读这一份，这里没有的再到 knowledge/ 里搜。每个条目前有一行“· 引用 tree:…”，那是标注，不是原文，引用照抄它；它下面到下一个“· 引用”行或“# ”行之前才是原文，一字不差（含全角标点和 ** 标记），引文只从这些行里连续复制，不带标注，不自加省略号。标注行末尾有“源 <文件号> 行 <起>-<止>”时，同一节点的条目就按这个原文行号排列，行号挨着就是原文挨着；没有“源”的条目按 Hub 的排列（类别、原文）列出，不是手册里的先后。`,
+    `下载运行时由程序从 items/${index}.json、run.json 和锁定命令树预选摘出，只有事实，没有判断，也不是计划：本条重组点到的命令在锁定命令树里的条目、参数取值范围与 value_domains 限制、手册对各参数的说明、产品声明的逆操作、只读前缀下同样的词走到的命令、同级命令语法，点到的其它引用摘录，最后是计划文件外壳。重组记录全文在 ${RECORDS_DIRECTORY}/${index}.json，与外壳里的回执同时取出；不用再读 late.json：它是全部条目的合集，里面的 receipt 每受理一条都会变，只披露、不核对。缺项通过 cmd-lookup.ts --param/--heads 查询，严禁整文件读取或搜索原始 knowledge/*.txt。每个条目前有一行“· 引用 tree:…”，那是标注，不是原文，引用照抄它；它下面到下一个“· 引用”行或“# ”行之前才是原文，一字不差（含全角标点和 ** 标记），引文只从这些行里连续复制，不带标注，不自加省略号。标注行末尾有“源 <文件号> 行 <起>-<止>”时，同一节点的条目就按这个原文行号排列，行号挨着就是原文挨着；没有“源”的条目按 Hub 的排列（类别、原文）列出，不是手册里的先后。`,
     '',
     `条目 ${String(item.id ?? '')}；锁定根 ${knowledge.root}。`,
     '',
-    '执行器规则关掉的动作不能作为排除原始用例的理由。按同一构建的手册和命令树，用该设备已开放的命令方法完成原来的效果，保留对象、动作和场景，并说明命令与原始步骤的对应关系；不修改执行器规则或测试环境配置。',
-    'expects 使用 basis:"model_judgment" 时，text 必须是设备执行后实际会输出、能在设备输出里逐字找到的一行原文，不写“输出含……”或“状态为……”等描述。对应原始用例哪句期望、为什么选择这段原文，写在 rationale 里。',
-    '分块计划里，作者在期望节点没写字面（items/<序号>.json 的 expected_nodes 里该节点没有 declaration）时，同样由模型写检查点：criteria 里写一条类型化判据（quote 逐字取该期望原句，literal 是设备输出里可逐字找到的单行原文，rationale 写为何选它，scope_root 写上面的锁定根），断言的 criterion 指向它。这是模型判断，状态未确认，不发起 criteria_review，由上机验证的设备输出裁定。',
-    '只有上机时才产生的值，在本条自动化用例里先取出再用；手册允许指定名字时，由生成器指定，本条先创建，配置、查询和清理都使用同一个名字。可在这些命令里写相同的 {{name:N|前缀|后缀}}，前后缀取手册允许的字符并区分本条；fidelity-brief.ts 或 submit-plans.ts 展开并写回文件后，Hub 核对具体命令。不写死设备生成的名字，不抄旧设备输出，不沿用设备上已有的东西。CAPTURE 保存原文，EXPECT_FROM 用于检查，整段原文不直接插入普通参数；设备不允许命名时，须有执行器规则已支持的本条取值和引用方式，缺少时说明缺什么，不猜。',
-    '长度占位的展开是确定的：{{domain:N|前缀|后缀}} 展开成“前缀.填充.后缀”，总长度正好是 N 个字符（点也计入长度），填充按每段不超过 63 个字符分段；{{name:N|前缀|后缀}} 展开成“前缀填充后缀”，总长度正好是 N 个字符，里面没有点。占位在自检和提交前就展开成字面：设备命令和主机命令的各项核对看到的都是展开后的字面，里面没有花括号。同一写法每次展开成同一个字面，所以要让生成的名字以某个固定名字结尾，就把那个名字写成后缀。check-plan.ts 输出的 expansions 列出每个占位展开后的长度和各段长度，不用读工具源码，也不手算。',
-    '设备生成的值，在本条先保存设备输出，按表格列和选行条件取一格；后续命令用 {} 引用它。',
-    '数据行按声明的字面分隔符和列数识别；取不到（零行、多行，或取出的值不合取值规则）时不猜值、不用上一次的输出：这条用例判为不通过，日志里带位置和设备原话，本条里会带上这一格的设备命令不再发出，其它步骤和其它用例照常执行。设备对同一个对象输出多行时（一个对象对应多个文件或多条记录），只按其中一列取等值会选中多行。',
+    '执行器规则关掉的动作按同一构建已开放的设备命令方法实现并说明对应；expects/criterion 用模型判断时取设备实际逐字原文并写 rationale。长度占位的展开是确定的（{{domain:N|前缀|后缀}}、{{name:N|前缀|后缀}} 在自检与提交前确定展开）；动态生成值先 CAPTURE / SELECT_CELL 取格再以 {} 引用，取不到时不猜值。',
   ];
   if (policy) out.push(`产品声明的命令规则（run.json 的 command_policy）：只读前缀 ${policy.read_only.join('、') || '无'}；互逆取值 ${policy.inverse_alternatives.map((pair) => pair.join('/')).join('、') || '无'}。`
     + (policy.inverse_alternatives.length ? '核验认逆操作的顺序：命令的枚举参数取了互逆取值之一时，逆操作是同一条命令取另一个值；命令的末词是互逆取值之一、同级又有另一个取值的命令时，逆操作是那条同级命令；都不是时按前缀规则。' : ''));
   else out.push('run.json 里没有产品声明的命令规则（command_policy），下面不列逆操作和只读命令。');
   if (runnerCleanup) out.push(runnerCleanupSummaryText(runnerCleanup));
   out.push('', `## 重组记录点到的命令（${commands.length} 条）`);
-  if (!commands.length) out.push('', '重组记录没有点到命令树里的命令；要用的命令到 knowledge/ 里搜。');
+  if (!commands.length) out.push('', '重组记录没有点到命令树里的命令；需要命令写法时调用 cmd-lookup.ts --heads \'<命令词前缀>\' 与 --param \'<命令词>\' 查询，不搜原始 knowledge/ 文件。');
   for (const path of commands) {
-    const node = knowledge.nodes.get(path)!;
-    out.push('', `### ${words(path)}`, ...block(node));
-    const stated = knowledge.parameters?.get(words(path)) ?? [];
-    if (stated.length) {
-      out.push(`手册对这条命令各参数的说明（${stated.length} 行，原文）：`);
-      for (const row of stated) out.push(...entryLines(row));
+    const cmd = buildNamedCommandEntry(path, knowledge, policy, runnerCleanup);
+    out.push('', `### ${cmd.words}`, ...dedup(path, cmd.node_block), ...commandExtrasLines(cmd));
+    const invLabel = cmd.inverse.kind === 'read_only' ? cmd.inverse.detail
+      : cmd.inverse.kind === 'runner_cleanup' ? `执行器收尾（无需手写 cleanup:true）：${cmd.inverse.detail.replace('不要求手写 cleanup:true，禁止把运行器收尾清理或保存命令放入 cleanup:true', '禁止写入 cleanup:true')}`
+      : cmd.inverse.kind === 'none_declared' ? cmd.inverse.detail
+      : `逆操作（${cmd.inverse.detail}）：`;
+    if (cmd.inverse.kind === 'paired_sibling') out.push(invLabel, ...dedup(pairedSibling(policy!, knowledge, path)!.node.path, cmd.inverse.node_block));
+    else if (cmd.inverse.kind === 'prefix_rule') {
+      const inv = inverseOf(policy!, path)!;
+      out.push(invLabel, ...(cmd.inverse.node_block.length ? dedup(inv.path, cmd.inverse.node_block) : [`按这条规则算出的 ${decodeURI(inv.path)} 不在锁定命令树里。`]));
+    } else out.push(invLabel);
+    for (const ro of cmd.read_only_forms) {
+      const form = readOnlyForm(knowledge, canonicalPath(ro.prefix), path);
+      out.push(`只读前缀 ${ro.prefix} 下同样的词走到的命令：`, ...(form ? dedup(form.path, ro.node_block) : ro.node_block));
     }
-    const runnerHit = runnerCleanupMatch(runnerCleanup, words(path));
-    if (policy) {
-      if (policy.read_only.some((prefix) => within(path, canonicalPath(prefix)))) out.push('这条命令在产品声明的只读前缀下。');
-      else {
-        const paired = pairedSibling(policy, knowledge, path), inverse = paired ? null : inverseOf(policy, path);
-        const alsoRunner = runnerHit ? `；另受运行器自动清理涵盖（${runnerCleanupRuleNote(runnerCleanup!, runnerHit)}）${paired?'；此处是已声明的互逆取值，仍须先在 cleanup:true 执行同设备逆操作，再交运行器清除':'，非已声明互逆取值时，在清配对象上可省略 cleanup:true，禁止把运行器收尾清理或保存命令写入 cleanup:true'}` : '';
-        if (paired) out.push(`逆操作（产品声明的互逆取值 ${paired.pair.join('/')}：同级的另一条命令${alsoRunner}）：`, ...block(paired.node));
-        else if (inverse) {
-          const carried = inverse.rule.leading_parameters === undefined ? '' : `，逆操作带这条命令的前 ${inverse.rule.leading_parameters} 个参数`;
-          const target = knowledge.nodes.get(inverse.path);
-          out.push(`逆操作（产品规则 ${inverse.rule.source_prefix} → ${inverse.rule.inverse_prefix}${carried}${alsoRunner}）：`);
-          if (target?.entries.length) out.push(...block(target));
-          else out.push(`按这条规则算出的 ${decodeURI(inverse.path)} 不在锁定命令树里。`);
-        } else if (runnerHit) {
-          out.push(`执行器收尾（无需手写 cleanup:true）：${runnerCleanupRuleNote(runnerCleanup!, runnerHit)}；禁止写入 cleanup:true（需在用例过程内执行时只写进 main）。`);
-        } else {
-          out.push('逆操作：产品没有为这条命令声明唯一的逆操作规则。');
-        }
-        for (const prefix of policy.read_only) {
-          const form = readOnlyForm(knowledge, canonicalPath(prefix), path);
-          if (form) out.push(`只读前缀 ${prefix} 下同样的词走到的命令：`, ...block(form));
-        }
-      }
-    } else if (runnerHit) {
-      out.push(`执行器收尾（无需手写 cleanup:true）：${runnerCleanupRuleNote(runnerCleanup!, runnerHit)}；禁止写入 cleanup:true（需在用例过程内执行时只写进 main）。`);
-    }
-    const parent = knowledge.nodes.get(path.slice(0, path.lastIndexOf('/')));
-    const siblings = (parent?.children ?? []).filter((child) => canonicalPath(child.path) !== path).map((child) => knowledge.nodes.get(canonicalPath(child.path))).filter((sibling): sibling is BriefNode => sibling !== undefined);
-    if (parent && siblings.length) {
-      const at = knowledge.lines.get(canonicalPath(parent.path));
-      out.push(`同级命令（${parent.path} 下另有 ${siblings.length} 个，完整条目在 knowledge/${at ? `${at.file} 第 ${at.line} 行起` : '里按路径找'}）：`);
-      for (const sibling of siblings.slice(0, SIBLINGS)) { const syntax = syntaxLine(sibling); out.push(syntax ? `· ${syntax}` : `· ${words(canonicalPath(sibling.path))} …（下面有 ${sibling.children.length} 个子节点）`); }
-      if (siblings.length > SIBLINGS) out.push(`（还有 ${siblings.length - SIBLINGS} 个没有列出）`);
+    if (cmd.sibling_syntaxes.total > 0) {
+      out.push(`同级命令（${cmd.sibling_syntaxes.parent_path} 下另有 ${cmd.sibling_syntaxes.total} 个，${cmd.sibling_syntaxes.where}）：`);
+      for (const s of cmd.sibling_syntaxes.shown) out.push(`· ${s}`);
+      if (cmd.sibling_syntaxes.truncated > 0) out.push(`（还有 ${cmd.sibling_syntaxes.truncated} 个未列出；用 --heads 列出）`);
     }
   }
   out.push('', `## 重组记录点到的其它节点（${others.length} 个）`);
   let quoted = 0;
   for (const path of others) {
-    const node = knowledge.nodes.get(path)!, at = knowledge.lines.get(path), text = nodeBlock(node);
-    const where = at ? `knowledge/${at.file} 第 ${at.line} 行起，共 ${at.count} 行` : 'knowledge/ 里按路径找';
-    if (quoted < QUOTED_BLOCKS && Buffer.byteLength(text.join('\n')) <= QUOTED_BYTES) { quoted++; out.push('', `${where}：`, ...block(node)); }
-    else out.push('', `# ${node.path}`, `（${where}，没有抄在这里）`);
+    const node = knowledge.nodes.get(path)!, text = nodeBlock(node);
+    if (quoted < QUOTED_BLOCKS && Buffer.byteLength(text.join('\n')) <= QUOTED_BYTES) { quoted++; out.push('', '预选摘录（锁定知识树引用）：', ...dedup(node.path, text)); }
+    else out.push('', `# ${node.path}`, '（超出简报内联字节上限；缺项请用 cmd-lookup.ts 查询，严禁整文件读或 grep 原始 knowledge/*.txt）');
   }
   if (missing.length) out.push('', '## 记录点到、锁定根里没有的路径', ...missing.map((path) => `- ${decodeURI(path)}`));
   const envelope = planEnvelope(item, bed);
   if (envelope) out.push('', '## 这条用例的计划文件外壳',
     '',
-    `一个条目一份 JSON 文件。Hub 收的形状是：plan 槽是只有一条陈述的列表，陈述是 {text, quotes, data}，计划内容都在 data 里（data 的字段一览在技能目录的 tools/plan-fields.md（由 slots.schema.json 生成，后者是同一内容的 JSON Schema 原文），完整的样子见技能目录 examples/submit-result.json）。下面已经填好的都抄自本运行的冻结内容：条目号、期望原句及其引用、${bed === null ? '' : 'bucket（本运行配置选定的自动化测试环境）、'}重组回执、用例号和期望的判断依据；空着的由编写模型填写：text 写一句话说明这份计划，steps 和 expects 照技能说明写（adapted 与原始步骤不是步骤白名单；除重组 sources.states 列出的 missing_prerequisite 外，同构建手册正文或示例明确要求的运行前提及配对 cleanup:true 逆清理也必须补齐，在扁平步骤附可选 precondition_source: {reference, text} 或 blocks 模式写入 block_context.preconditions 逐字引用 knowledge/ 供 Hub 核对并列入保真豁免），每个判断依据的 assertions 列出对应的断言（平面计划是 expects 从 1 起的序号，写成字符串）。空着的不填会被拒。写完只是草稿，交 Hub 前由主会话走完保真核对（按 SKILL.md 第 3 节依次跑 fidelity-brief → 新开子代理核对 → fidelity-apply 写入 data.fidelity）。`,
-    '',
-    '原始用例要求不存在、无残留或删除后查不到时，顺序步骤在对应查询的 expects 写 op:"not_found"，text 使用原始期望的具体原文，或本条配置后按已声明逆操作撤销的名字，after 指向对应查询；不写描述句，不另立判定标准或发起复核。分块写法的常量仍用 OBSERVE_ASSERT/op=not_found，literal 写不应出现的记录；动态值在本条先 CAPTURE，再用 EXPECT_FROM/op=not_found，expected_from 指该捕获，执行器须声明寄存器的字面否定方法，不抄旧设备输出。quote 保留原始期望。要求删除成功时，删除后再查询，指向这次查询的设备输出；这项检查不填 criterion，不为它写 criteria 或发起 criteria_review/criteria_review_run。',
+    `一个条目一份 JSON 文件。Hub 收的形状是：plan 槽是只有一条陈述的列表，陈述是 {text, quotes, data}，计划内容都在 data 里（字段一览见技能目录 tools/plan-fields.md 与 slots.schema.json，示例见 examples/submit-result.json）。已预填条目号、期望原句与引用、${bed === null ? '' : 'bucket（本运行配置选定的自动化测试环境）、'}重组回执、用例号和判断依据；空着的由编写模型填写（可用 plan-ir@1 自动下沉），空着的不填会被拒。删除/无残留用 op:"not_found"，模型检查点仅在期望节点无字面时使用。`,
     '',
     '```json', JSON.stringify(envelope, null, 2), '```');
   return { text: out.join('\n') + '\n', commands, others, missing };
@@ -293,8 +421,8 @@ export const PRIOR_DEVICE_HISTORY_UNAVAILABLE_REASON =
   '运行目录里没有 history.json：下载这次运行时没有向 Hub 取历次上机验证的记录。';
 const priorVerdictLabel = (verdict: string): string => (DYNAMIC_TERMINAL as readonly string[]).includes(verdict) ? `（${labelOf('dynamic_terminal', verdict as DynamicTerminal)}）` : '';
 export const PREREQ_SCAN_REASON =
-  '当前简报未从重组记录与产品目录提取到前置；这不证明没有其他前置。编写前仍须核对 knowledge/manual.txt 同构建功能章、配置示例与前置条件。';
-export const PREREQ_PARTIAL_RECOMPOSE_REASON = '已从用例重组记录（record.sources.states）提取如下已知前置；当前简报未提取产品目录前置，这不证明没有其他跨章节前置，仍须核对同构建手册正文、示例与前置条件。';
+  '当前简报未从重组记录与产品目录提取到前置；这不证明没有其他前置。编写前仍须核对同构建预选摘录与 cmd-lookup.ts 查询到的前置及示例（禁止整文件读取或搜索原始 knowledge/*.txt）。';
+export const PREREQ_PARTIAL_RECOMPOSE_REASON = '已从用例重组记录（record.sources.states）提取如下已知前置；当前简报未提取产品目录前置，仍须按预选摘录与 cmd-lookup.ts 查询确认其他前置条件。';
 export const PREREQ_STATES_UNREADABLE_REASON =
   '读不到重组记录的 sources.states（预期是数组）；不能据此断定没有前置。请核对重组返回的记录形状后再开编写。';
 export const RECOMPOSE_STATES_ORIGIN = 'record.sources.states' as const;
@@ -332,132 +460,28 @@ export interface CompileBriefAtom {
 }
 
 export interface PlumbBriefCandidateStep {
-  step_index: number;
-  step_text: string;
-  recalled_count: number;
+  step_index: number; step_text: string; recalled_count: number;
   selected: { command: string; path: string; definition: string } | null;
-  none_selected: boolean;
-  review_required: boolean;
-  rejected: boolean;
-  note?: string;
+  none_selected: boolean; review_required: boolean; rejected: boolean; note?: string;
   candidates: Array<{ command: string; path: string; summary: string }>;
 }
-
-export interface PlumbBriefCandidates {
-  status: '未确认';
-  decided_by: '模型';
-  model_version: string | null;
-  source_file?: string;
-  steps: PlumbBriefCandidateStep[];
-}
+export interface PlumbBriefCandidates { status: '未确认'; decided_by: '模型'; model_version: string | null; source_file?: string; steps: PlumbBriefCandidateStep[] }
 
 export interface CompileBriefV1 {
-  schema: typeof COMPILE_BRIEF_SCHEMA;
-  brief_sha256: string;
-  identity: {
-    autoid: string;
-    item_id: string;
-    index: string;
-    title: string;
-    product: string;
-    version: string;
-    build: string;
-    run: string;
-    knowledge_root: string;
-    round: number;
-    attempt_limit: number;
-    remaining_attempts: number;
-    created_at: string;
-  };
-  task: {
-    mode: CompileBriefMode;
-    target_plan_path: string;
-    plan_exists: boolean;
-    final_attempt: boolean;
-    vary_form_required: boolean;
-    directives: string[];
-    user_rulings: Array<{ source: string; target: string; ruling: string; from_scope?: true }>;
-    exclusions: string[];
-  };
+  schema: typeof COMPILE_BRIEF_SCHEMA; brief_sha256: string;
+  identity: { autoid: string; item_id: string; index: string; title: string; product: string; version: string; build: string; run: string; knowledge_root: string; round: number; attempt_limit: number; remaining_attempts: number; created_at: string };
+  task: { mode: CompileBriefMode; target_plan_path: string; plan_exists: boolean; final_attempt: boolean; vary_form_required: boolean; directives: string[]; user_rulings: Array<{ source: string; target: string; ruling: string; from_scope?: true }>; exclusions: string[] };
   materials: {
-    original_case: {
-      items_file: string;
-      atoms: CompileBriefAtom[];
-      recomposition: {
-        receipt: string;
-        case_id: string;
-        equivalence_notes: string[];
-        unresolved_unknowns: string[];
-        expectation_slots: Array<{ slot: string; quote_ref: string; text: string }>;
-      };
-    };
+    original_case: { items_file: string; atoms: CompileBriefAtom[]; recomposition: { receipt: string; case_id: string; equivalence_notes: string[]; unresolved_unknowns: string[]; expectation_slots: Array<{ slot: string; quote_ref: string; text: string }> } };
     commands_and_manual: {
-      policy_present: boolean;
-      declared_policy: BriefPolicy | null;
-      runner_cleanup?: {
-        source: string;
-        sha256: string;
-        objects: string[];
-        rule_count: number;
-        order?: RunnerCleanup['order'];
-      };
-      named_commands: Array<{
-        path: string;
-        words: string;
-        node_block: string[];
-        parameters: BriefParameter[];
-        inverse: {
-          kind: 'paired_sibling' | 'prefix_rule' | 'read_only' | 'runner_cleanup' | 'none_declared';
-          detail: string;
-          node_block: string[];
-        };
-        read_only_forms: Array<{ prefix: string; node_block: string[] }>;
-        sibling_syntaxes: {
-          parent_path: string;
-          where: string;
-          total: number;
-          shown: string[];
-          truncated: number;
-        };
-      }>;
-      referenced_other_nodes: Array<{
-        path: string;
-        where: string;
-        included: boolean;
-        node_block: string[];
-      }>;
-      missing_paths: string[];
-      local_corpus: {
-        commands_file: string;
-        manual_file: string;
-        search_note: string;
-      };
-      plumb_candidates?: PlumbBriefCandidates;
+      policy_present: boolean; declared_policy: BriefPolicy | null;
+      runner_cleanup?: { source: string; sha256: string; objects: string[]; rule_count: number; order?: RunnerCleanup['order'] };
+      named_commands: Array<{ path: string; words: string; node_block: string[]; parameters: BriefParameter[]; parameter_bounds?: string[]; value_domains?: Array<{ parameter: string; reference: string; row: string }>; inverse: { kind: 'paired_sibling' | 'prefix_rule' | 'read_only' | 'runner_cleanup' | 'none_declared'; detail: string; node_block: string[] }; read_only_forms: Array<{ prefix: string; node_block: string[] }>; sibling_syntaxes: { parent_path: string; where: string; total: number; shown: string[]; truncated: number } }>;
+      referenced_other_nodes: Array<{ path: string; where: string; included: boolean; node_block: string[] }>;
+      missing_paths: string[]; plumb_candidates?: PlumbBriefCandidates;
     };
-    prerequisites: {
-      status: 'extracted' | 'partial_recompose_only' | 'none_declared_or_found_in_recompose' | 'recompose_states_unreadable';
-      from_recompose_states: Array<{
-        atom: string;
-        reason: string;
-        prerequisites: string[];
-        state: string;
-        origin: typeof RECOMPOSE_STATES_ORIGIN;
-      }>;
-      from_product_catalog: string[];
-      ancestor_command_hints: string[];
-      manual_scan_required: boolean;
-      scan_reason: string;
-    };
-    bed_facts: {
-      bed_name: string | null;
-      facts_status: 'extracted_from_frozen_manifest' | 'manifest_unavailable';
-      segments: BedFacts['segments'];
-      listeners: BedFacts['listeners'];
-      blind: BedFacts['blind'];
-      backends: BedFacts['backends'];
-      unknowns: BedFacts['unknowns'];
-      trigger_types: string[];
-      forbidden_combinations: string[];
+    prerequisites: { status: 'extracted' | 'partial_recompose_only' | 'none_declared_or_found_in_recompose' | 'recompose_states_unreadable'; from_recompose_states: Array<{ atom: string; reason: string; prerequisites: string[]; state: string; origin: typeof RECOMPOSE_STATES_ORIGIN }>; from_product_catalog: string[]; ancestor_command_hints: string[]; manual_scan_required: boolean; scan_reason: string };
+    bed_facts: { bed_name: string | null; facts_status: 'extracted_from_frozen_manifest' | 'manifest_unavailable'; segments: BedFacts['segments']; listeners: BedFacts['listeners']; blind: BedFacts['blind']; backends: BedFacts['backends']; unknowns: BedFacts['unknowns']; trigger_types: string[]; forbidden_combinations: string[];
       execution_failure_markers: string[];
       plan_envelope: Record<string, unknown> | null;
     };
@@ -617,109 +641,22 @@ export function buildCompileBrief(input: BuildCompileBriefInput): CompileBriefV1
     unrecordedAttribution: unrecordedAttr,
   });
 
-  const { commands, others, missing } = collectKnowledgeSets(recomposition!, record, input.knowledge);
+  const extraCommands = (input.plumbCandidates?.steps ?? []).flatMap((s) => [
+    ...(s.selected?.command ? [s.selected.command] : []),
+    ...s.candidates.map((c) => c.command),
+  ]);
+  const { commands, others, missing } = collectKnowledgeSets(recomposition!, record, input.knowledge, extraCommands);
   const policy = input.policy;
 
-  const namedCommands = commands.map((path) => {
-    const node = input.knowledge.nodes.get(path)!;
-    const cmdWords = words(path);
-    const parameters = [...(input.knowledge.parameters?.get(cmdWords) ?? [])];
-    let inverse: CompileBriefV1['materials']['commands_and_manual']['named_commands'][number]['inverse'] = {
-      kind: 'none_declared',
-      detail: '产品没有为这条命令声明唯一的逆操作规则。',
-      node_block: [],
-    };
-    const readOnlyForms: Array<{ prefix: string; node_block: string[] }> = [];
-
-    const runnerHit = runnerCleanupMatch(input.runnerCleanup, cmdWords);
-    const runnerNote = runnerHit
-      ? `；另受运行器自动清理涵盖（${runnerCleanupRuleNote(input.runnerCleanup!, runnerHit)}），非已声明互逆取值时，在清配对象上可省略 cleanup:true，禁止把运行器收尾清理或保存命令写入 cleanup:true`
-      : '';
-    if (policy) {
-      if (policy.read_only.some((prefix) => within(path, canonicalPath(prefix)))) {
-        inverse = { kind: 'read_only', detail: '这条命令在产品声明的只读前缀下。', node_block: [] };
-      } else {
-        const paired = pairedSibling(policy, input.knowledge, path);
-        const invRule = paired ? null : inverseOf(policy, path);
-        if (paired) {
-          inverse = {
-            kind: 'paired_sibling',
-            detail: `产品声明的互逆取值 ${paired.pair.join('/')}：同级的另一条命令${runnerHit?`；${runnerCleanupRuleNote(input.runnerCleanup!,runnerHit)}；仍须先在 cleanup:true 执行同设备逆操作，再交运行器清除`:''}`,
-            node_block: nodeBlock(paired.node),
-          };
-        } else if (invRule) {
-          const carried =
-            invRule.rule.leading_parameters === undefined
-              ? ''
-              : `，逆操作带这条命令的前 ${invRule.rule.leading_parameters} 个参数`;
-          const target = input.knowledge.nodes.get(invRule.path);
-          inverse = {
-            kind: 'prefix_rule',
-            detail: `产品规则 ${invRule.rule.source_prefix} → ${invRule.rule.inverse_prefix}${carried}${runnerNote}`,
-            node_block: target?.entries.length ? nodeBlock(target) : [],
-          };
-        } else if (runnerHit) {
-          inverse = {
-            kind: 'runner_cleanup',
-            detail: `${runnerCleanupRuleNote(input.runnerCleanup!, runnerHit)}；不要求手写 cleanup:true，禁止把运行器收尾清理或保存命令放入 cleanup:true（需在用例过程内执行时只写进 main）。`,
-            node_block: [],
-          };
-        }
-        for (const prefix of policy.read_only) {
-          const form = readOnlyForm(input.knowledge, canonicalPath(prefix), path);
-          if (form) readOnlyForms.push({ prefix, node_block: nodeBlock(form) });
-        }
-      }
-    } else if (runnerHit) {
-      inverse = {
-        kind: 'runner_cleanup',
-        detail: `${runnerCleanupRuleNote(input.runnerCleanup!, runnerHit)}；不要求手写 cleanup:true，禁止把运行器收尾清理或保存命令放入 cleanup:true（需在用例过程内执行时只写进 main）。`,
-        node_block: [],
-      };
-    }
-
-    const parent = input.knowledge.nodes.get(path.slice(0, path.lastIndexOf('/')));
-    const siblings = (parent?.children ?? [])
-      .filter((child) => canonicalPath(child.path) !== path)
-      .map((child) => input.knowledge.nodes.get(canonicalPath(child.path)))
-      .filter((sibling): sibling is BriefNode => sibling !== undefined);
-    const parentAt = parent ? input.knowledge.lines.get(canonicalPath(parent.path)) : undefined;
-    const shownSiblings = siblings.slice(0, SIBLINGS).map((sibling) => {
-      const syntax = syntaxLine(sibling);
-      return syntax ?? `${words(canonicalPath(sibling.path))} …（下面有 ${sibling.children.length} 个子节点）`;
-    });
-
-    return {
-      path,
-      words: cmdWords,
-      node_block: nodeBlock(node),
-      parameters,
-      inverse,
-      read_only_forms: readOnlyForms,
-      sibling_syntaxes: {
-        parent_path: parent?.path ?? '',
-        where: parentAt ? `knowledge/${parentAt.file} 第 ${parentAt.line} 行起` : 'knowledge/ 里按路径找',
-        total: siblings.length,
-        shown: shownSiblings,
-        truncated: Math.max(0, siblings.length - SIBLINGS),
-      },
-    };
-  });
+  const namedCommands = commands.map((path) => buildNamedCommandEntry(path, input.knowledge, policy, input.runnerCleanup));
 
   let quotedCount = 0;
   const referencedOtherNodes = others.map((path) => {
     const node = input.knowledge.nodes.get(path)!;
-    const at = input.knowledge.lines.get(path);
     const blockLines = nodeBlock(node);
-    const where = at ? `knowledge/${at.file} 第 ${at.line} 行起，共 ${at.count} 行` : 'knowledge/ 里按路径找';
     const included = quotedCount < QUOTED_BLOCKS && Buffer.byteLength(blockLines.join('\n')) <= QUOTED_BYTES;
     if (included) quotedCount++;
-    return {
-      path,
-      where,
-      included,
-      node_block: included ? blockLines : [],
-    };
+    return { path, where: '锁定知识树引用', included, node_block: included ? blockLines : [] };
   });
 
   const ledgers = isRecord(record.ledgers) ? record.ledgers : {};
@@ -864,11 +801,6 @@ export function buildCompileBrief(input: BuildCompileBriefInput): CompileBriefV1
         named_commands: namedCommands,
         referenced_other_nodes: referencedOtherNodes,
         missing_paths: missing.map((p) => decodeURI(p)),
-        local_corpus: {
-          commands_file: 'knowledge/commands.txt',
-          manual_file: 'knowledge/manual.txt',
-          search_note: '简报只收录重组直接点到的节点；未收录章节须用 grep 检索上述本地文件。',
-        },
         ...(input.plumbCandidates ? { plumb_candidates: input.plumbCandidates } : {}),
       },
       prerequisites: prerequisitesBlock,
@@ -894,88 +826,48 @@ export function buildCompileBrief(input: BuildCompileBriefInput): CompileBriefV1
       max_entries: 6,
       entries: [],
     },
-    round_history: {
-      status: round <= 1 && priorRounds.length === 0 && !unrecordedAttr ? 'first_round_no_history' : 'has_prior_rounds',
-      gate_refusals: allGateRefusals,
-      ...(allAcceptedNotices.length > 0 ? { accepted_notices: allAcceptedNotices } : {}),
-      repeated_gate_codes: repeatedGateCodes,
-      device_evidence: latestDevice
-        ? {
-            verification_run: latestDevice.verificationRun,
-            job: latestDevice.job,
-            verdict: latestDevice.verdict,
-            ...(latestDevice.runnerVerdict ? { runner_verdict: latestDevice.runnerVerdict } : {}),
-            pass_review_audit: latestDevice.passReview,
-            syntax_rejected: latestDevice.syntaxRejected,
-            execution_refused: latestDevice.executionRefused,
-            step_excerpts: latestDevice.stepExcerpts.map((s) => ({
-              ...(s.stepIndex !== undefined ? { step_index: s.stepIndex } : {}),
-              source: s.source,
-              command: s.commandText,
-              found: s.found,
-              ...(s.sessionName ? { session: s.sessionName } : {}),
-              ...(s.missingNotice ? { missing_notice: s.missingNotice } : {}),
-              ...(s.excerpt ? { excerpt: s.excerpt } : {}),
-            })),
-            inline_tail: latestDevice.inlineTail,
-            anomaly_lines: latestDevice.anomalyLines,
-            log_file: latestDevice.logFile,
-            session_files: latestDevice.sessionFiles,
-          }
-        : null,
-      prior_attribution: latestAttribution
-        ? {
-            round: latestAttribution.round,
-            round_recorded: latestAttribution.roundRecorded ?? latestAttribution.round !== null,
-            source_file: latestAttribution.sourceFile,
-            confidence: 'hypothesis',
-            note: '以下失败分析仅是失败分析子代理或交接记录提出的未确认假设；编写前须自行核对上述原始设备输出再采纳或推翻。',
-            ...(latestAttribution.layer ? { layer: latestAttribution.layer } : {}),
-            ...(latestAttribution.disposition ? { disposition: latestAttribution.disposition } : {}),
-            judged: latestAttribution.judged,
-            fix_direction: latestAttribution.remedy || latestAttribution.fixDirection || '',
-            evidence_quotes: latestAttribution.evidenceQuotes,
-          }
-        : null,
-      ...(unrecordedAttr
-        ? {
-            unrecorded_attribution: {
-              round: null as null,
-              round_recorded: false as const,
-              source_file: unrecordedAttr.sourceFile,
-              confidence: 'hypothesis' as const,
-              note: '该分析来自未记录轮次的交付备注/失败分析文件，归作未确认假设，不代表第 1 轮结论。',
-              ...(unrecordedAttr.layer ? { layer: unrecordedAttr.layer } : {}),
-              ...(unrecordedAttr.disposition ? { disposition: unrecordedAttr.disposition } : {}),
-              judged: unrecordedAttr.judged,
-              fix_direction: unrecordedAttr.remedy || unrecordedAttr.fixDirection || '',
-              evidence_quotes: unrecordedAttr.evidenceQuotes,
-            },
-          }
-        : {}),
-      rounds: priorRounds,
-      streak,
-    },
+    round_history: (() => {
+      const attrBase = (attr: PriorAttributionItem, note: string) => ({
+        source_file: attr.sourceFile, confidence: 'hypothesis' as const, note,
+        ...(attr.layer ? { layer: attr.layer } : {}), ...(attr.disposition ? { disposition: attr.disposition } : {}),
+        judged: attr.judged, fix_direction: attr.remedy || attr.fixDirection || '', evidence_quotes: attr.evidenceQuotes,
+      });
+      return {
+        status: (round <= 1 && priorRounds.length === 0 && !unrecordedAttr ? 'first_round_no_history' : 'has_prior_rounds') as 'first_round_no_history' | 'has_prior_rounds',
+        gate_refusals: allGateRefusals,
+        ...(allAcceptedNotices.length > 0 ? { accepted_notices: allAcceptedNotices } : {}),
+        repeated_gate_codes: repeatedGateCodes,
+        device_evidence: latestDevice
+          ? {
+              verification_run: latestDevice.verificationRun, job: latestDevice.job, verdict: latestDevice.verdict,
+              ...(latestDevice.runnerVerdict ? { runner_verdict: latestDevice.runnerVerdict } : {}),
+              pass_review_audit: latestDevice.passReview, syntax_rejected: latestDevice.syntaxRejected, execution_refused: latestDevice.executionRefused,
+              step_excerpts: latestDevice.stepExcerpts.map((s) => ({
+                ...(s.stepIndex !== undefined ? { step_index: s.stepIndex } : {}), source: s.source, command: s.commandText, found: s.found,
+                ...(s.sessionName ? { session: s.sessionName } : {}), ...(s.missingNotice ? { missing_notice: s.missingNotice } : {}), ...(s.excerpt ? { excerpt: s.excerpt } : {}),
+              })),
+              inline_tail: latestDevice.inlineTail, anomaly_lines: latestDevice.anomalyLines, log_file: latestDevice.logFile, session_files: latestDevice.sessionFiles,
+            }
+          : null,
+        prior_attribution: latestAttribution ? { round: latestAttribution.round, round_recorded: latestAttribution.roundRecorded ?? latestAttribution.round !== null, ...attrBase(latestAttribution, '以下失败分析仅是失败分析子代理或交接记录提出的未确认假设；编写前须自行核对上述原始设备输出再采纳或推翻。') } : null,
+        ...(unrecordedAttr ? { unrecorded_attribution: { round: null as null, round_recorded: false as const, ...attrBase(unrecordedAttr, '该分析来自未记录轮次的交付备注/失败分析文件，归作未确认假设，不代表第 1 轮结论。') } } : {}),
+        rounds: priorRounds,
+        streak,
+      };
+    })(),
   };
 
-  return {
-    ...bodyWithoutSha,
-    brief_sha256: computeCompileBriefSha256(bodyWithoutSha),
-  };
+  return { ...bodyWithoutSha, brief_sha256: computeCompileBriefSha256(bodyWithoutSha) };
 }
 
 export function validateCompileBrief(value: unknown, expectedItem?: unknown): { ok: boolean; problems: string[] } {
   const problems: string[] = [];
   if (!isRecord(value)) return { ok: false, problems: ['简报不是 JSON 对象'] };
-  for (const key of Object.keys(value)) {
-    if (!KNOWN_TOP_KEYS.has(key)) problems.push(`发现未声明的顶层字段：${key}`);
-  }
+  for (const key of Object.keys(value)) if (!KNOWN_TOP_KEYS.has(key)) problems.push(`发现未声明的顶层字段：${key}`);
   if (value.schema !== COMPILE_BRIEF_SCHEMA) problems.push(`schema 必须为 ${COMPILE_BRIEF_SCHEMA}`);
 
   const serializedBytes = Buffer.byteLength(JSON.stringify(value), 'utf8');
-  if (serializedBytes > COMPILE_BRIEF_MAX_BYTES) {
-    problems.push(`简报体积 ${serializedBytes} 字节超过上限 ${COMPILE_BRIEF_MAX_BYTES} 字节`);
-  }
+  if (serializedBytes > COMPILE_BRIEF_MAX_BYTES) problems.push(`简报体积 ${serializedBytes} 字节超过上限 ${COMPILE_BRIEF_MAX_BYTES} 字节`);
 
   const identity = isRecord(value.identity) ? value.identity : null;
   const task = isRecord(value.task) ? value.task : null;
@@ -992,36 +884,24 @@ export function validateCompileBrief(value: unknown, expectedItem?: unknown): { 
   const remaining = typeof identity.remaining_attempts === 'number' ? identity.remaining_attempts : -1;
   if (!Number.isInteger(round) || round < 1) problems.push('identity.round 必须为正整数');
   if (!Number.isInteger(limit) || limit < 1) problems.push('identity.attempt_limit 必须为正整数');
-  if (round >= 1 && limit >= 1 && remaining !== Math.max(0, limit - round)) {
-    problems.push('identity.remaining_attempts 必须等于 max(0, attempt_limit - round)');
-  }
+  if (round >= 1 && limit >= 1 && remaining !== Math.max(0, limit - round)) problems.push('identity.remaining_attempts 必须等于 max(0, attempt_limit - round)');
 
-  if (typeof value.brief_sha256 === 'string') {
-    try {
-      const expectedSha = computeCompileBriefSha256(value as unknown as CompileBriefV1);
-      if (value.brief_sha256 !== expectedSha) problems.push('brief_sha256 与规范序列化摘要不一致（简报可能已陈旧或被手工修改）');
-    } catch {
-      problems.push('brief_sha256 计算失败：简报包含非法 JSON 值');
-    }
-  } else {
-    problems.push('缺少 brief_sha256');
+  if (typeof value.brief_sha256 !== 'string') problems.push('缺少 brief_sha256');
+  else {
+    try { if (value.brief_sha256 !== computeCompileBriefSha256(value as unknown as CompileBriefV1)) problems.push('brief_sha256 与规范序列化摘要不一致（简报可能已陈旧或被手工修改）'); }
+    catch { problems.push('brief_sha256 计算失败：简报包含非法 JSON 值'); }
   }
 
   const orig = isRecord(materials.original_case) ? materials.original_case : null;
   const atoms = orig && Array.isArray(orig.atoms) ? orig.atoms : null;
-  if (!atoms) {
-    problems.push('materials.original_case.atoms 必须是数组');
-  } else if (expectedItem !== undefined) {
+  if (!atoms) problems.push('materials.original_case.atoms 必须是数组');
+  else if (expectedItem !== undefined) {
     const expectedAtoms = extractOriginalAtoms(expectedItem);
-    if (atoms.length !== expectedAtoms.length) {
-      problems.push(`original_case.atoms 条数（${atoms.length}）与原始条目不一致（期望 ${expectedAtoms.length}）`);
-    } else {
+    if (atoms.length !== expectedAtoms.length) problems.push(`original_case.atoms 条数（${atoms.length}）与原始条目不一致（期望 ${expectedAtoms.length}）`);
+    else {
       for (let i = 0; i < expectedAtoms.length; i++) {
         const a = isRecord(atoms[i]) ? atoms[i] : {};
-        if (a.text !== expectedAtoms[i].text || a.quote_ref !== expectedAtoms[i].quote_ref) {
-          problems.push(`original_case.atoms[${i}] 与原始条目原文或引用不一致`);
-          break;
-        }
+        if (a.text !== expectedAtoms[i].text || a.quote_ref !== expectedAtoms[i].quote_ref) { problems.push(`original_case.atoms[${i}] 与原始条目原文或引用不一致`); break; }
       }
     }
   }
@@ -1029,50 +909,31 @@ export function validateCompileBrief(value: unknown, expectedItem?: unknown): { 
   const cmdManual = isRecord(materials.commands_and_manual) ? materials.commands_and_manual : null;
   const rootHex = typeof identity.knowledge_root === 'string' && /^[0-9a-f]{64}$/.test(identity.knowledge_root) ? identity.knowledge_root : '';
   if (cmdManual) {
-    const namedCmds = Array.isArray(cmdManual.named_commands) ? cmdManual.named_commands : [];
-    for (const nc of namedCmds) {
+    for (const nc of Array.isArray(cmdManual.named_commands) ? cmdManual.named_commands : []) {
       if (!isRecord(nc)) continue;
-      if (isRecord(nc.sibling_syntaxes) && Array.isArray(nc.sibling_syntaxes.shown) && nc.sibling_syntaxes.shown.length > SIBLINGS) {
-        problems.push(`sibling_syntaxes.shown 超过 ${SIBLINGS} 条上限`);
-      }
-      if (rootHex && Array.isArray(nc.node_block)) {
-        for (const line of nc.node_block) {
-          if (typeof line === 'string' && line.includes('引用 tree:') && !line.includes(`tree:${rootHex}/`)) {
-            problems.push(`命令节点引用未锚定当前 knowledge_root ${rootHex}`);
-          }
-        }
+      if (isRecord(nc.sibling_syntaxes) && Array.isArray(nc.sibling_syntaxes.shown) && nc.sibling_syntaxes.shown.length > SIBLINGS) problems.push(`sibling_syntaxes.shown 超过 ${SIBLINGS} 条上限`);
+      if (rootHex && Array.isArray(nc.node_block) && nc.node_block.some((line) => typeof line === 'string' && line.includes('引用 tree:') && !line.includes(`tree:${rootHex}/`))) {
+        problems.push(`命令节点引用未锚定当前 knowledge_root ${rootHex}`);
       }
     }
-    const otherNodes = Array.isArray(cmdManual.referenced_other_nodes) ? cmdManual.referenced_other_nodes : [];
-    const includedOthers = otherNodes.filter((n) => isRecord(n) && n.included === true);
+    const includedOthers = (Array.isArray(cmdManual.referenced_other_nodes) ? cmdManual.referenced_other_nodes : []).filter((n) => isRecord(n) && n.included === true);
     if (includedOthers.length > QUOTED_BLOCKS) problems.push(`referenced_other_nodes included 条数超过 ${QUOTED_BLOCKS}`);
-    for (const n of includedOthers) {
-      if (isRecord(n) && Array.isArray(n.node_block) && Buffer.byteLength(n.node_block.join('\n')) > QUOTED_BYTES) {
-        problems.push(`referenced_other_nodes 单块字节数超过 ${QUOTED_BYTES}`);
-      }
-    }
+    for (const n of includedOthers) if (isRecord(n) && Array.isArray(n.node_block) && Buffer.byteLength(n.node_block.join('\n')) > QUOTED_BYTES) problems.push(`referenced_other_nodes 单块字节数超过 ${QUOTED_BYTES}`);
     if (cmdManual.plumb_candidates !== undefined) {
       const pc = isRecord(cmdManual.plumb_candidates) ? cmdManual.plumb_candidates : null;
-      if (!pc || pc.status !== '未确认' || pc.decided_by !== '模型' || !Array.isArray(pc.steps)) {
-        problems.push('commands_and_manual.plumb_candidates 必须标明 status=未确认、decided_by=模型 且含 steps 数组');
-      }
+      if (!pc || pc.status !== '未确认' || pc.decided_by !== '模型' || !Array.isArray(pc.steps)) problems.push('commands_and_manual.plumb_candidates 必须标明 status=未确认、decided_by=模型 且含 steps 数组');
     }
   }
 
   const prereqs = isRecord(materials.prerequisites) ? materials.prerequisites : null;
-  if (!prereqs) {
-    problems.push('缺少 materials.prerequisites');
-  } else {
+  if (!prereqs) problems.push('缺少 materials.prerequisites');
+  else {
     const hasRecomp = Array.isArray(prereqs.from_recompose_states) && prereqs.from_recompose_states.length > 0;
     const hasCatalog = Array.isArray(prereqs.from_product_catalog) && prereqs.from_product_catalog.length > 0;
     if (!hasRecomp && !hasCatalog) {
       if (prereqs.status === 'recompose_states_unreadable') {
-        if (prereqs.manual_scan_required !== true || typeof prereqs.scan_reason !== 'string' || !prereqs.scan_reason.includes('sources.states')) {
-          problems.push('读不到 sources.states 时 prerequisites.status 必须为 recompose_states_unreadable，且 scan_reason 须写明该路径');
-        }
-      } else if (prereqs.status !== 'none_declared_or_found_in_recompose' || prereqs.manual_scan_required !== true) {
-        problems.push('前置为空时 prerequisites.status 必须为 none_declared_or_found_in_recompose 且 manual_scan_required === true');
-      }
+        if (prereqs.manual_scan_required !== true || typeof prereqs.scan_reason !== 'string' || !prereqs.scan_reason.includes('sources.states')) problems.push('读不到 sources.states 时 prerequisites.status 必须为 recompose_states_unreadable，且 scan_reason 须写明该路径');
+      } else if (prereqs.status !== 'none_declared_or_found_in_recompose' || prereqs.manual_scan_required !== true) problems.push('前置为空时 prerequisites.status 必须为 none_declared_or_found_in_recompose 且 manual_scan_required === true');
     }
     if (hasRecomp && !hasCatalog && (prereqs.status !== 'partial_recompose_only' || prereqs.manual_scan_required !== true)) problems.push('仅重组前置要求 partial_recompose_only 且仍须核对手册');
     if (hasCatalog && prereqs.status !== 'extracted') problems.push('已提取产品目录前置要求 extracted');
@@ -1082,9 +943,9 @@ export function validateCompileBrief(value: unknown, expectedItem?: unknown): { 
   if (!entries || entries.length > 6) problems.push('prior_device_history.entries 要是不超过 6 条的数组');
   if (priorHistory.match_key !== 'autoid') problems.push('prior_device_history.match_key 只能是 autoid');
   if (priorHistory.disclaimer !== PRIOR_DEVICE_HISTORY_DISCLAIMER) problems.push('prior_device_history.disclaimer 不是这个版本的说明句');
-  if (priorHistory.status !== 'unavailable_from_hub' && priorHistory.status !== 'none_found' && priorHistory.status !== 'available') problems.push('prior_device_history.status 只能是 unavailable_from_hub、none_found 或 available');
+  if (!['unavailable_from_hub', 'none_found', 'available'].includes(String(priorHistory.status))) problems.push('prior_device_history.status 只能是 unavailable_from_hub、none_found 或 available');
   if (entries && (entries.length === 0) !== (priorHistory.status !== 'available')) problems.push('prior_device_history.status 为 available 时 entries 至少一条，其余状态 entries 为空');
-  const counted = (value: unknown): boolean => isRecord(value) && Number.isInteger(value.total) && Array.isArray(value.shown) && value.shown.every((row) => isRecord(row) && typeof row.command === 'string');
+  const counted = (v: unknown): boolean => isRecord(v) && Number.isInteger(v.total) && Array.isArray(v.shown) && v.shown.every((r) => isRecord(r) && typeof r.command === 'string');
   for (const [at, entry] of (entries ?? []).entries()) {
     if (!isRecord(entry) || typeof entry.verification_run !== 'string' || typeof entry.verdict !== 'string' || !(entry.log === null || typeof entry.log === 'string') || !Array.isArray(entry.sessions) || !entry.sessions.every((name) => typeof name === 'string')
       || !(entry.device_commands === null || Number.isInteger(entry.device_commands)) || !counted(entry.execution_refused) || !counted(entry.syntax_rejected)) {
@@ -1093,36 +954,25 @@ export function validateCompileBrief(value: unknown, expectedItem?: unknown): { 
     if (isRecord(entry) && entry.passed_commands !== undefined && !(isRecord(entry.passed_commands) && Number.isInteger(entry.passed_commands.total) && Array.isArray(entry.passed_commands.shown) && entry.passed_commands.shown.every((line) => typeof line === 'string'))) problems.push(`prior_device_history.entries[${at}].passed_commands 要有整数 total 和字符串数组 shown`);
   }
 
-  if (roundHistory.device_evidence !== null && isRecord(roundHistory.device_evidence)) {
+  if (isRecord(roundHistory.device_evidence)) {
     const tail = typeof roundHistory.device_evidence.inline_tail === 'string' ? roundHistory.device_evidence.inline_tail : '';
     const anomalies = Array.isArray(roundHistory.device_evidence.anomaly_lines) ? roundHistory.device_evidence.anomaly_lines : [];
     if (tail.length > INLINE_TAIL_CHARS) problems.push(`device_evidence.inline_tail 超过 ${INLINE_TAIL_CHARS} 字符上限`);
     if (anomalies.length > MAX_ANOMALY_LINES) problems.push(`device_evidence.anomaly_lines 超过 ${MAX_ANOMALY_LINES} 条上限`);
   }
-  if (roundHistory.prior_attribution !== null && isRecord(roundHistory.prior_attribution)) {
-    if (roundHistory.prior_attribution.confidence !== 'hypothesis') {
-      problems.push('round_history.prior_attribution.confidence 必须严格为 hypothesis');
-    }
-  }
-  if (roundHistory.unrecorded_attribution !== undefined && roundHistory.unrecorded_attribution !== null && isRecord(roundHistory.unrecorded_attribution)) {
-    if (roundHistory.unrecorded_attribution.confidence !== 'hypothesis') {
-      problems.push('round_history.unrecorded_attribution.confidence 必须严格为 hypothesis');
-    }
+  for (const key of ['prior_attribution', 'unrecorded_attribution'] as const) {
+    const attr = roundHistory[key];
+    if (isRecord(attr) && attr.confidence !== 'hypothesis') problems.push(`round_history.${key}.confidence 必须严格为 hypothesis`);
   }
 
   if (round > 1 && (task.mode === 'rework_device' || task.mode === 'rework_gate')) {
-    if (roundHistory.status !== 'has_prior_rounds') {
-      problems.push('第 2 轮及以上返工时 round_history.status 不能为 first_round_no_history');
-    }
+    if (roundHistory.status !== 'has_prior_rounds') problems.push('第 2 轮及以上返工时 round_history.status 不能为 first_round_no_history');
     const gateCount = Array.isArray(roundHistory.gate_refusals) ? roundHistory.gate_refusals.length : 0;
-    const roundsCount = Array.isArray(roundHistory.rounds) ? roundHistory.rounds.length : 0;
+    const roundsList = Array.isArray(roundHistory.rounds) ? roundHistory.rounds : [];
     const hasUnrecorded = isRecord(roundHistory.unrecorded_attribution);
-    if (gateCount === 0 && roundHistory.device_evidence === null && roundsCount === 0 && !hasUnrecorded) {
-      problems.push('第 2 轮及以上返工简报至少应包含上一轮机械规则未受理、设备证据、历轮计划或未记录轮次失败分析之一');
-    }
+    if (gateCount === 0 && roundHistory.device_evidence === null && roundsList.length === 0 && !hasUnrecorded) problems.push('第 2 轮及以上返工简报至少应包含上一轮机械规则未受理、设备证据、历轮计划或未记录轮次失败分析之一');
     const streak = isRecord(roundHistory.streak) ? roundHistory.streak : null;
     const repeatedCodes = Array.isArray(roundHistory.repeated_gate_codes) ? roundHistory.repeated_gate_codes.length : 0;
-    const roundsList = Array.isArray(roundHistory.rounds) ? roundHistory.rounds : [];
     const hasFrozen =
       roundsList.some((r) => isRecord(r) && isRecord(r.attribution) && r.attribution.disposition === 'frozen') ||
       (isRecord(roundHistory.unrecorded_attribution) && roundHistory.unrecorded_attribution.disposition === 'frozen');
@@ -1157,70 +1007,32 @@ export function renderPrerequisiteLines(prereqs: CompileBriefV1['materials']['pr
     : prereqs.from_recompose_states.length ? PREREQ_PARTIAL_RECOMPOSE_REASON : PREREQ_SCAN_REASON;
   const out: string[] = [...wrapProseLine(`- 前置检查状态（${prereqs.status}）：`, explanation)];
   for (const pre of prereqs.from_recompose_states) {
-    const origin = pre.origin ?? RECOMPOSE_STATES_ORIGIN;
-    const stateLabel = pre.state ? `，状态 ${pre.state}` : '';
-    const header = `  · 出处：用例重组记录（${origin}）${stateLabel}，原子 ${pre.atom}：`;
-    out.push(...wrapProseLine(header, pre.reason || '已声明运行前置'));
-    for (const line of pre.prerequisites) {
-      out.push(...wrapProseLine('    - ', line));
-    }
+    out.push(...wrapProseLine(`  · 出处：用例重组记录（${pre.origin ?? RECOMPOSE_STATES_ORIGIN}）${pre.state ? `，状态 ${pre.state}` : ''}，原子 ${pre.atom}：`, pre.reason || '已声明运行前置'));
+    for (const line of pre.prerequisites) out.push(...wrapProseLine('    - ', line));
   }
-  for (const item of prereqs.from_product_catalog) {
-    out.push(...wrapProseLine('  · 出处：产品目录：', item));
-  }
-  for (const hint of prereqs.ancestor_command_hints) {
-    out.push(...wrapProseLine('  · 出处：命令祖先提示：', hint));
-  }
+  for (const item of prereqs.from_product_catalog) out.push(...wrapProseLine('  · 出处：产品目录：', item));
+  for (const hint of prereqs.ancestor_command_hints) out.push(...wrapProseLine('  · 出处：命令祖先提示：', hint));
   return out;
 }
 
-export function renderPriorDeviceHistoryLines(
-  priorHistory: CompileBriefV1['prior_device_history'],
-  opts: { prefixKey?: string } = {},
-): string[] {
+export function renderPriorDeviceHistoryLines(priorHistory: CompileBriefV1['prior_device_history'], opts: { prefixKey?: string } = {}): string[] {
   const statusLabel = opts.prefixKey ? `${opts.prefixKey}=${priorHistory.status}` : priorHistory.status;
-  if (priorHistory.status === 'unavailable_from_hub') {
-    return wrapProseLine(
-      `- 同用例历史上机记录（${statusLabel}）：`,
-      `没有取到。${priorHistory.unavailable_reason ?? PRIOR_DEVICE_HISTORY_UNAVAILABLE_REASON}`,
-    );
-  }
-  if (priorHistory.status === 'none_found' || priorHistory.entries.length === 0) {
-    return wrapProseLine(
-      `- 同用例历史上机记录（${statusLabel}）：`,
-      `Hub 列出的此前上机里，没有哪一次的报告带这一条用例（按 ${priorHistory.match_key} 对，0 条）。`,
-    );
-  }
-  const out: string[] = [
-    ...wrapProseLine(
-      `- 同用例历史上机记录（${statusLabel}，共 ${priorHistory.entries.length} 条，按 ${priorHistory.match_key} 对）：`,
-      priorHistory.disclaimer,
-    ),
-  ];
-  const folderOf = (path: string): string => path.slice(0, path.lastIndexOf('/') + 1);
-  const nameOf = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
+  if (priorHistory.status === 'unavailable_from_hub') return wrapProseLine(`- 同用例历史上机记录（${statusLabel}）：`, `没有取到。${priorHistory.unavailable_reason ?? PRIOR_DEVICE_HISTORY_UNAVAILABLE_REASON}`);
+  if (priorHistory.status === 'none_found' || priorHistory.entries.length === 0) return wrapProseLine(`- 同用例历史上机记录（${statusLabel}）：`, `Hub 列出的此前上机里，没有哪一次的报告带这一条用例（按 ${priorHistory.match_key} 对，0 条）。`);
+  const out: string[] = [...wrapProseLine(`- 同用例历史上机记录（${statusLabel}，共 ${priorHistory.entries.length} 条，按 ${priorHistory.match_key} 对）：`, priorHistory.disclaimer)];
+  const folderOf = (p: string) => p.slice(0, p.lastIndexOf('/') + 1), nameOf = (p: string) => p.slice(p.lastIndexOf('/') + 1);
   for (const entry of priorHistory.entries) {
-    const facts = [
-      `上机 ${entry.verification_run}`,
-      entry.plan_run ? `计划 ${entry.plan_run}` : '计划未记录',
-      entry.build ? `构建 ${entry.build}` : '构建未记录',
-      entry.ended_at ? `结束 ${entry.ended_at}` : '结束时刻未记录',
-      `结论 ${entry.verdict}${priorVerdictLabel(entry.verdict)}`,
-    ].join(' | ');
+    const facts = [`上机 ${entry.verification_run}`, entry.plan_run ? `计划 ${entry.plan_run}` : '计划未记录', entry.build ? `构建 ${entry.build}` : '构建未记录', entry.ended_at ? `结束 ${entry.ended_at}` : '结束时刻未记录', `结论 ${entry.verdict}${priorVerdictLabel(entry.verdict)}`].join(' | ');
     const parts: string[] = [];
     if (entry.log) parts.push(`运行日志 ${entry.log}`);
     if (entry.sessions.length) {
-      const folder = folderOf(entry.sessions[0]!), together = entry.sessions.every((path) => folderOf(path) === folder);
+      const folder = folderOf(entry.sessions[0]!), together = entry.sessions.every((p) => folderOf(p) === folder);
       parts.push(together ? `设备会话 ${entry.sessions.length} 份，在 ${folder}：${entry.sessions.map(nameOf).join('、')}` : `设备会话 ${entry.sessions.join('、')}`);
     }
     if (!entry.log && !entry.sessions.length) parts.push(entry.files_missing ?? '这次上机的设备输出没有下载到本地');
     if (entry.device_commands !== null) parts.push(`会话里发给设备的命令 ${entry.device_commands} 条（命令原文在日志和会话里）`);
-    if (entry.execution_refused.total > 0) {
-      parts.push(`设备拒绝执行 ${entry.execution_refused.total} 条${entry.execution_refused.total > entry.execution_refused.shown.length ? `（列前 ${entry.execution_refused.shown.length} 条）` : ''}：${entry.execution_refused.shown.map((row) => `“${row.command}” 设备答 “${row.reply}”`).join('；')}`);
-    }
-    if (entry.syntax_rejected.total > 0) {
-      parts.push(`设备没有解析 ${entry.syntax_rejected.total} 条${entry.syntax_rejected.total > entry.syntax_rejected.shown.length ? `（列前 ${entry.syntax_rejected.shown.length} 条）` : ''}：${entry.syntax_rejected.shown.map((row) => `“${row.command}”${row.token ? `（停在 ${row.token}）` : ''}`).join('；')}`);
-    }
+    if (entry.execution_refused.total > 0) parts.push(`设备拒绝执行 ${entry.execution_refused.total} 条${entry.execution_refused.total > entry.execution_refused.shown.length ? `（列前 ${entry.execution_refused.shown.length} 条）` : ''}：${entry.execution_refused.shown.map((r) => `“${r.command}” 设备答 “${r.reply}”`).join('；')}`);
+    if (entry.syntax_rejected.total > 0) parts.push(`设备没有解析 ${entry.syntax_rejected.total} 条${entry.syntax_rejected.total > entry.syntax_rejected.shown.length ? `（列前 ${entry.syntax_rejected.shown.length} 条）` : ''}：${entry.syntax_rejected.shown.map((r) => `“${r.command}”${r.token ? `（停在 ${r.token}）` : ''}`).join('；')}`);
     out.push(...wrapProseLine(`  · [${facts}] `, parts.join('；')));
     if (entry.passed_commands?.shown.length) {
       const { total, shown } = entry.passed_commands;
@@ -1231,65 +1043,23 @@ export function renderPriorDeviceHistoryLines(
   return out;
 }
 
-export function renderBedFactsLines(
-  bf: CompileBriefV1['materials']['bed_facts'],
-  opts: { heading?: boolean } = {},
-): string[] {
+export function renderBedFactsLines(bf: CompileBriefV1['materials']['bed_facts'], opts: { heading?: boolean } = {}): string[] {
   const out: string[] = [];
   if (bf.facts_status === 'manifest_unavailable') {
     if (opts.heading) out.push('## 测试环境事实（manifest_unavailable）');
-    out.push(
-      ...wrapProseLine(
-        `- 测试环境事实（${bf.bed_name ?? '未指定'} / manifest_unavailable）：`,
-        '当前运行目录未提供冻结环境清单或 profile 未选定可用测试环境，无法列出网段、监听候选与盲区；编写前须核对实际测试环境配置，禁止猜测地址。',
-      ),
-    );
+    out.push(...wrapProseLine(`- 测试环境事实（${bf.bed_name ?? '未指定'} / manifest_unavailable）：`, '当前运行目录未提供冻结环境清单或 profile 未选定可用测试环境，无法列出网段、监听候选与盲区；编写前须核对实际测试环境配置，禁止猜测地址。'));
   } else {
     if (opts.heading) out.push(`## 测试环境事实（${bf.bed_name ?? '未知'}）`);
-    const segDesc =
-      bf.segments.length > 0
-        ? bf.segments
-            .map((s) => `${s.subnet}(${s.family})[${s.members.map((m) => `${m.device}(${m.type})@${m.address}`).join(', ')}]`)
-            .join('；')
-        : '无';
-    const prefix = opts.heading ? `- 网段数 ${bf.segments.length}：` : `- 测试环境 ${bf.bed_name ?? '未知'}（网段数 ${bf.segments.length}）：`;
-    out.push(...wrapProseLine(prefix, segDesc));
-    out.push(
-      ...wrapProseLine(
-        '  · 监听候选（listeners；括号里是同网段能直接向它发起访问的主机）：',
-        bf.listeners.map((l) => `${l.device}@${l.address}${Array.isArray(l.triggers) && l.triggers.length > 0 ? `（${l.triggers.map((t) => `${t.device}@${t.address}`).join('、')}）` : ''}`).join('；') || '无',
-      ),
-    );
-    out.push(
-      ...wrapProseLine(
-        '  · 盲区禁用（blind，禁用作监听/触发目标）：',
-        bf.blind.map((b) => `${b.device}@${b.address}`).join('、') || '无',
-      ),
-    );
-    out.push(
-      ...wrapProseLine(
-        '  · 后端服务/服务器（backends）：',
-        bf.backends.map((b) => `${b.device}@${b.address}${b.service ? `(${b.service})` : ''}`).join('、') || '无',
-      ),
-    );
-    if (bf.unknowns.length > 0) {
-      out.push(
-        ...wrapProseLine(
-          '  · 未知接口设备（unknowns）：',
-          bf.unknowns.map((u) => `${u.device}（${u.reason}）`).join('；'),
-        ),
-      );
-    }
+    const segDesc = bf.segments.length > 0 ? bf.segments.map((s) => `${s.subnet}(${s.family})[${s.members.map((m) => `${m.device}(${m.type})@${m.address}`).join(', ')}]`).join('；') : '无';
+    out.push(...wrapProseLine(opts.heading ? `- 网段数 ${bf.segments.length}：` : `- 测试环境 ${bf.bed_name ?? '未知'}（网段数 ${bf.segments.length}）：`, segDesc));
+    out.push(...wrapProseLine('  · 监听候选（listeners；括号里是同网段能直接向它发起访问的主机）：', bf.listeners.map((l) => `${l.device}@${l.address}${Array.isArray(l.triggers) && l.triggers.length > 0 ? `（${l.triggers.map((t) => `${t.device}@${t.address}`).join('、')}）` : ''}`).join('；') || '无'));
+    out.push(...wrapProseLine('  · 盲区禁用（blind，禁用作监听/触发目标）：', bf.blind.map((b) => `${b.device}@${b.address}`).join('、') || '无'));
+    out.push(...wrapProseLine('  · 后端服务/服务器（backends）：', bf.backends.map((b) => `${b.device}@${b.address}${b.service ? `(${b.service})` : ''}`).join('、') || '无'));
+    if (bf.unknowns.length > 0) out.push(...wrapProseLine('  · 未知接口设备（unknowns）：', bf.unknowns.map((u) => `${u.device}（${u.reason}）`).join('；')));
   }
-  if (bf.trigger_types.length > 0) {
-    out.push(...wrapProseLine('  · 可用触发设备类型（trigger_types）：', bf.trigger_types.join('、')));
-  }
-  if (bf.forbidden_combinations.length > 0) {
-    out.push(...wrapProseLine('  · 禁止组合（forbidden_combinations）：', bf.forbidden_combinations.join('；')));
-  }
-  if (bf.execution_failure_markers.length > 0) {
-    out.push(...wrapProseLine('  · 声明的执行失败标志原话：', bf.execution_failure_markers.join(' | ')));
-  }
+  if (bf.trigger_types.length > 0) out.push(...wrapProseLine('  · 可用触发设备类型（trigger_types）：', bf.trigger_types.join('、')));
+  if (bf.forbidden_combinations.length > 0) out.push(...wrapProseLine('  · 禁止组合（forbidden_combinations）：', bf.forbidden_combinations.join('；')));
+  if (bf.execution_failure_markers.length > 0) out.push(...wrapProseLine('  · 声明的执行失败标志原话：', bf.execution_failure_markers.join(' | ')));
   return out;
 }
 
@@ -1314,7 +1084,7 @@ export function renderSupplementaryDisclosureLines(brief: CompileBriefV1): strin
   if (brief.materials.commands_and_manual.missing_paths.length > 0) {
     out.push(
       ...wrapProseLine(
-        '- 知识树未命中路径（须 grep 本地 knowledge/commands.txt 或 knowledge/manual.txt）：',
+        '- 知识树未命中路径（缺项用 cmd-lookup.ts --heads/--param 查询，严禁整文件读或 grep 原始 knowledge/*.txt）：',
         brief.materials.commands_and_manual.missing_paths.join('、'),
       ),
     );
@@ -1384,11 +1154,7 @@ export function renderCompileBriefMd(brief: CompileBriefV1): string {
     );
   }
   for (const cmd of materials.commands_and_manual.named_commands) {
-    out.push('', `### ${cmd.words}`, ...cmd.node_block);
-    if (cmd.parameters.length > 0) {
-      out.push(`手册对这条命令各参数的说明（${cmd.parameters.length} 行，原文）：`);
-      for (const row of cmd.parameters) out.push(...entryLines(row));
-    }
+    out.push('', `### ${cmd.words}`, ...cmd.node_block, ...commandExtrasLines(cmd));
     out.push(`逆操作（${cmd.inverse.kind}：${cmd.inverse.detail}）：`, ...cmd.inverse.node_block);
   }
 
@@ -1408,6 +1174,9 @@ export function renderCompileBriefMd(brief: CompileBriefV1): string {
 
   if (materials.bed_facts.plan_envelope) {
     out.push('', '## 这条用例的计划文件外壳', '', '```json', JSON.stringify(materials.bed_facts.plan_envelope, null, 2), '```');
+    const irSlots = materials.original_case.recomposition.expectation_slots.map((s) => ({ slot: s.slot, assertions: [] }));
+    const irEnv = { schema: 'plan-ir@1', item: brief.identity.item_id, handling: 'handled', text: '', address_bindings: {}, cleanup_mode: 'auto', ...(irSlots.length ? { slot_bindings: irSlots } : {}), steps: [], expects: [] };
+    out.push('', '### 模型计划 IR 输入模板（由 check-plan / pipeline 下沉为上壳）', '', '```json', JSON.stringify(irEnv, null, 2), '```');
   }
   return out.join('\n') + '\n';
 }

@@ -9,7 +9,8 @@ import { formatClientCallError, parseHubOrigin } from '../functions/client-cli.t
 import { DEVICE_HISTORY_SCHEMA, HISTORY_BUDGET_MS, HISTORY_DIRECTORY, HISTORY_FETCHING_FILE, HISTORY_FILE, HISTORY_MAX_RUNS, HISTORY_PENDING_REASON, parseDeviceHistory, parseHubHistory, type DeviceHistoryFile, type HistoryReturn, type HubHistory } from '../functions/device-history.ts';
 import { writeBriefs } from './authoring-brief.ts';
 import { downloadReturns, RETURNS_FORMAT } from './download-returns.ts';
-import { fetchLate, lateSummary, writeNewLateFile } from './refresh-late.ts';
+import { fetchLate, lateSummary, writeNewLateFile } from '../functions/refresh-late.ts';
+import { SYSEXITS, clientErrorExitCode } from '../functions/sysexits.ts';
 import { CallFailure, isRecord, failCall, parseCliOptions } from '../functions/text.ts';
 
 async function saveRunReference(origin: string, bearer: string, run: string, out: string, retry?: RetryControl): Promise<string | undefined> {
@@ -142,36 +143,40 @@ export async function startHistory(input: { hub: string; bearer: string; run: st
   return { status: 'fetching', runs: 0, downloaded: 0, file: target };
 }
 
+export async function downloadRunToDir(input: { hub: string; bearer: string; run: string; out: string; historyReuse?: string; historyFetch?: string }, brief: (directory: string) => Promise<{ briefs: number }> = writeBriefs, retry?: RetryControl, history?: HistoryControl): Promise<Record<string, unknown>> {
+  if (!RUN_ID.test(input.run)) failCall('invalid_parameters', '--run 不是声明格式的运行编号', '请使用本次用例重组或脚本编写的编号后重试');
+  const origin = parseHubOrigin(input.hub), shared = input.historyReuse ?? join(dirname(input.out), HISTORY_DIRECTORY);
+  if (input.historyFetch !== undefined) {
+    let fetched: HistoryReport;
+    try { fetched = await deviceHistory({ origin, bearer: input.bearer, run: input.run, out: input.out, shared, reuseOnly: false, replace: true }, retry, history); }
+    catch (error) { fetched = { status: 'unavailable_from_hub', runs: 0, downloaded: 0, file: join(input.out, HISTORY_FILE), reason: `上机历史没有存下来：${said(error)}` }; }
+    finally { await rm(join(shared, HISTORY_FETCHING_FILE), { force: true }); }
+    return { run: input.run, history: fetched };
+  }
+  const late = await fetchLate(origin, input.bearer, input.run, retry);
+  const { files, ...report } = await downloadRunRetrying(origin, input.bearer, input.run, input.out, retry);
+  const runReference = await saveRunReference(origin, input.bearer, input.run, input.out, retry);
+  if (late) await writeNewLateFile(input.out, late);
+  let briefs = 0, note: string | undefined;
+  try { briefs = (await brief(input.out)).briefs; } catch (error) { note = `脚本编写所需的原始用例和手册未保存。原因${error instanceof Error ? error.message : '还没查清'}；其余原始资料已下载，请从原始资料继续脚本编写`; }
+  const historyFile = join(input.out, HISTORY_FILE);
+  let historyReport: HistoryReport;
+  try {
+    historyReport = input.historyReuse !== undefined || history?.inline
+      ? await deviceHistory({ origin, bearer: input.bearer, run: input.run, out: input.out, shared, reuseOnly: input.historyReuse !== undefined }, retry, history)
+      : await startHistory({ hub: input.hub, bearer: input.bearer, run: input.run, out: input.out, shared }, history);
+  } catch (error) { historyReport = { status: 'unavailable_from_hub', runs: 0, downloaded: 0, file: historyFile, reason: `上机历史没有存下来：${said(error)}` }; }
+  const lateReport = late ? (() => { const summary = lateSummary(late, null); return { late: { accepted: summary.accepted.length, waiting: summary.waiting.length, note: `${summary.waiting.length} 条用例的重组记录还没被受理；每受理一条，用 refresh-late.ts 重取 late.json 并补写它的编写简报` } }; })() : {};
+  return { ...report, ...(runReference ? { run_reference: runReference } : {}), ...lateReport, written: Object.keys(files).length + (runReference ? 1 : 0) + (late ? 1 : 0) + briefs, briefs, ...(note ? { briefs_note: note } : {}), history: historyReport };
+}
+
 export async function main(argv: string[], readToken: () => Promise<string> = readTokenFromStdin, brief: (directory: string) => Promise<{ briefs: number }> = writeBriefs, retry?: RetryControl, history?: HistoryControl): Promise<number> {
   try {
     const args = parseCliOptions(argv, { hub: true, run: true, out: true, 'history-reuse': false, 'history-fetch': false }, 'download-run.ts --hub <MCP地址> --run <运行编号> --out <新的空目录>') as Record<string, string>;
     if (!RUN_ID.test(args.run)) failCall('invalid_parameters', '--run 不是声明格式的运行编号', '请使用本次用例重组或脚本编写的编号后重试');
-    const origin = parseHubOrigin(args.hub);
-    const bearer = await requireBearerToken(readToken);
-    const shared = args['history-reuse'] ?? join(dirname(args.out), HISTORY_DIRECTORY);
-    if (args['history-fetch'] !== undefined) {
-      let fetched: HistoryReport;
-      try { fetched = await deviceHistory({ origin, bearer, run: args.run, out: args.out, shared, reuseOnly: false, replace: true }, retry, history); }
-      catch (error) { fetched = { status: 'unavailable_from_hub', runs: 0, downloaded: 0, file: join(args.out, HISTORY_FILE), reason: `上机历史没有存下来：${said(error)}` }; }
-      finally { await rm(join(shared, HISTORY_FETCHING_FILE), { force: true }); }
-      process.stdout.write(JSON.stringify({ run: args.run, history: fetched }) + '\n'); return 0;
-    }
-    const late = await fetchLate(origin, bearer, args.run, retry);
-    const { files, ...report } = await downloadRunRetrying(origin, bearer, args.run, args.out, retry);
-    const runReference = await saveRunReference(origin, bearer, args.run, args.out, retry);
-    if (late) await writeNewLateFile(args.out, late);
-    let briefs = 0, note: string | undefined;
-    try { briefs = (await brief(args.out)).briefs; } catch (error) { note = `脚本编写所需的原始用例和手册未保存。原因${error instanceof Error ? error.message : '还没查清'}；其余原始资料已下载，请从原始资料继续脚本编写`; }
-    const historyFile = join(args.out, HISTORY_FILE);
-    let historyReport: HistoryReport;
-    try {
-      historyReport = args['history-reuse'] !== undefined || history?.inline
-        ? await deviceHistory({ origin, bearer, run: args.run, out: args.out, shared, reuseOnly: args['history-reuse'] !== undefined }, retry, history)
-        : await startHistory({ hub: args.hub, bearer, run: args.run, out: args.out, shared }, history);
-    }
-    catch (error) { historyReport = { status: 'unavailable_from_hub', runs: 0, downloaded: 0, file: historyFile, reason: `上机历史没有存下来：${said(error)}` }; }
-    const lateReport = late ? (() => { const summary = lateSummary(late, null); return { late: { accepted: summary.accepted.length, waiting: summary.waiting.length, note: `${summary.waiting.length} 条用例的重组记录还没被受理；每受理一条，用 refresh-late.ts 重取 late.json 并补写它的编写简报` } }; })() : {};
-    process.stdout.write(JSON.stringify({ ...report, ...(runReference ? { run_reference: runReference } : {}), ...lateReport, written: Object.keys(files).length + (runReference ? 1 : 0) + (late ? 1 : 0) + briefs, briefs, ...(note ? { briefs_note: note } : {}), history: historyReport }) + '\n'); return 0;
-  } catch (error) { process.stderr.write(formatClientCallError(error) + '\n'); return 1; }
+    parseHubOrigin(args.hub);
+    const out = await downloadRunToDir({ hub: args.hub, bearer: await requireBearerToken(readToken), run: args.run, out: args.out, ...(args['history-reuse'] !== undefined ? { historyReuse: args['history-reuse'] } : {}), ...(args['history-fetch'] !== undefined ? { historyFetch: args['history-fetch'] } : {}) }, brief, retry, history);
+    process.stdout.write(JSON.stringify(out) + '\n'); return SYSEXITS.EX_OK;
+  } catch (error) { process.stderr.write(formatClientCallError(error) + '\n'); return clientErrorExitCode(error); }
 }
 if (process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url))) process.exitCode = await main(process.argv.slice(2));

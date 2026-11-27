@@ -5,7 +5,7 @@ import {PROTOCOL_CODES} from '../../../../contracts/generated/protocol.ts';
 import {ReferenceUri} from '../../../../contracts/src/reference.ts';
 import {createDefaultRegistry,parseReference,resolveReference} from '../../../../hub/refs/api.ts';
 import {getInterpreter,quoteMatches as hubQuoteMatches,type CheckRequest} from '../../../../hub/rules/api.ts';
-import {frozenRun} from '../testing/frozen-run.ts';
+import {caseGroup,frozenRun} from '../testing/frozen-run.ts';
 import {lockedTreeOf,treeLines,type FlatCatalog} from '../testing/locked-tree.ts';
 import {fixture,positiveBlocks} from '../testing/blocks.ts';
 import {treeReaderOf} from '../testing/manual-tree.ts';
@@ -191,8 +191,8 @@ describe('the verdicts are the interpreter\'s, quote by quote, on one tree',()=>
 });
 
 describe('the quotes of a plan, and the place of each',()=>{
-  const frozen=(subjectFixture:ReturnType<typeof fixture>)=>frozenRun({groups:[{kind:'case-compile',contract:subjectFixture.contractDoc,profile:subjectFixture.profileDoc,manifest:subjectFixture.inventory,manifest_sha256:subjectFixture.manifest_sha256,leases:{now:'2026-10-23T02:00:00.000Z',entries:[]}}],items:[{id:'synthetic-case',label:'合成用例',location:'src:'+'a'.repeat(64)+'/kityminder@1/n/expected',fields:subjectFixture.fields}],root:ROOT,command_policy:(subjectFixture.catalog as {policy:unknown}).policy});
-  const rawOf=(data:unknown,subjectFixture=f)=>{const run=frozen(subjectFixture);return checkInput(run,(run.items as Array<Record<string,unknown>>)[0]!,{plan:[{text:'合成计划',data}]},{entries:subjectFixture.catalog.entries as unknown[],complete:true});};
+  const frozen=(subjectFixture:ReturnType<typeof fixture>)=>{const cg=caseGroup({contract:subjectFixture.contractDoc,profile:subjectFixture.profileDoc,manifest:subjectFixture.inventory},{leases:{now:'2026-10-23T02:00:00.000Z',entries:[]}});return {objects:cg.objects,run:frozenRun({groups:[cg.group],sources:cg.sources,items:[{id:'synthetic-case',label:'合成用例',location:'src:'+'a'.repeat(64)+'/kityminder@1/n/expected',fields:subjectFixture.fields}],root:ROOT,command_policy:(subjectFixture.catalog as {policy:unknown}).policy})};};
+  const rawOf=(data:unknown,subjectFixture=f)=>{const {run,objects}=frozen(subjectFixture);return checkInput(run,(run.items as Array<Record<string,unknown>>)[0]!,{plan:[{text:'合成计划',data}]},{entries:subjectFixture.catalog.entries as unknown[],complete:true},undefined,objects);};
   const placesFor=(data:unknown,subjectFixture=f)=>{const found=quotePlaces(rawOf(data,subjectFixture));assert.equal(found.kind,'quotes',JSON.stringify(found));return found.kind==='quotes'?found.places:[];};
   const manualQuote=(statement:string)=>({reference:ref(CHAPTER,statement),text:statement});
 
@@ -203,9 +203,10 @@ describe('the quotes of a plan, and the place of each',()=>{
     assert.deepEqual((quoteSubject(raw) as {quotes:unknown[]}).quotes,found.kind==='quotes'?found.places.map(row=>row.quote):[]);
   });
   test('a flat plan: an expectation and a step\'s precondition source, at the places the writer wrote them',()=>{
-    const run=frozenRun({groups:[{kind:'case-compile',contract:CONTRACT_DOC,profile:PROFILE_DOC,manifest:MANIFEST_DOC,leases:{now:'2026-10-23T02:00:00.000Z',entries:[]}}],items:[{id:'doc:case-1',label:'合成用例',location:QUOTE.reference,fields:{}}],root:(COMMAND_CATALOG as {root:string}).root,command_policy:(COMMAND_CATALOG as {policy:unknown}).policy});
+    const cg=caseGroup({},{leases:{now:'2026-10-23T02:00:00.000Z',entries:[]}});
+    const run=frozenRun({groups:[cg.group],sources:cg.sources,items:[{id:'doc:case-1',label:'合成用例',location:QUOTE.reference,fields:{}}],root:(COMMAND_CATALOG as {root:string}).root,command_policy:(COMMAND_CATALOG as {policy:unknown}).policy});
     const data=goodData();data.steps[1]!.precondition_source=manualQuote(SIGN);
-    const found=quotePlaces(checkInput(run,(run.items as Array<Record<string,unknown>>)[0]!,{plan:[{text:'合成计划',data}]},{entries:(COMMAND_CATALOG as {entries:unknown[]}).entries,complete:true}));
+    const found=quotePlaces(checkInput(run,(run.items as Array<Record<string,unknown>>)[0]!,{plan:[{text:'合成计划',data}]},{entries:(COMMAND_CATALOG as {entries:unknown[]}).entries,complete:true},undefined,cg.objects));
     assert.equal(found.kind,'quotes',JSON.stringify(found));
     assert.deepEqual(found.kind==='quotes'?found.places.map(row=>[row.place,row.quote.text]):[],[['/expects/0/quote',QUOTE.text],['/steps/1/precondition_source',SIGN]]);
   });
@@ -251,7 +252,7 @@ describe('the quotes of a plan, and the place of each',()=>{
     assert.deepEqual([...found].sort(),Object.keys(READ).sort(),'a quote the schema gained has to be put here with the way the Hub reads it (or the plan check will not say where it is refused)');
   });
   test('the frozen item\'s own texts: an expectation node and an atom are the texts of their src: references, the declared assertion under /@assertion',()=>{
-    const texts=frozenSourceTexts(frozen(f));
+    const texts=frozenSourceTexts(frozen(f).run);
     assert.equal(texts.get(f.fields.expected_nodes[0]!.reference),f.fields.expected_nodes[0]!.text);
     assert.equal(texts.get(f.fields.expected_nodes[0]!.reference+'/@assertion'),JSON.stringify(f.fields.expected_nodes[0]!.declaration));
     assert.deepEqual(frozenQuoteView({root:ROOT,items:[]},TREE).texts.size,0);

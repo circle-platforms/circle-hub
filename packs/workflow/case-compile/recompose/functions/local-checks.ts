@@ -1,6 +1,7 @@
 import { lstat, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { selectedCatalog as selectTreeCatalog, UNREADABLE_PATH } from './generated/skills/command-tools/command-check/catalog-selection.ts';
 import { commandTokens } from './generated/skills/command-tools/command-check/grammar.ts';
 import { checkRecomposition } from './recompose-check.ts';
 import { shapeIssues } from './record-shape.ts';
@@ -43,60 +44,8 @@ export async function readKnowledgeNodes(runDir: string, run: Row): Promise<Know
   return new Map(nodes.filter(isRecord).filter((node) => typeof node.path === 'string').map((node) => [node.path as string, node]));
 }
 
-function catalogData(data: unknown): { words: string[]; signatures: Row[] } | null {
-  if (!isRecord(data) || !Array.isArray(data.words) || data.words.length === 0 || data.words.some((word) => typeof word !== 'string' || word.length === 0)) return null;
-  const signatures = data.signatures ?? [];
-  if (!Array.isArray(signatures) || signatures.some((signature) => !isRecord(signature) || !Array.isArray(signature.params) || Object.keys(signature).some((key) => !['id', 'params', 'reference', 'access'].includes(key)))) return null;
-  return { words: data.words as string[], signatures };
-}
-
-const SELECTION_ERROR = '目录选择必须声明路径和至多 128 条完整命令，每条至多 8192 字节；拆分计划后重核';
-const UNREADABLE_PATH = '缺锁定目录的所选路径；管理员修复目录读取后原样重交，不用整棵目录代替';
-
 export function selectedCatalog(nodes: KnowledgeNodes, selection: unknown): { entries: Row[] } | { missing: string } {
-  if (!isRecord(selection) || typeof selection.base !== 'string' || !Array.isArray(selection.lines) || selection.lines.length > 128
-    || selection.lines.some((line) => typeof line !== 'string' || Buffer.byteLength(line) > 8192)) return { missing: SELECTION_ERROR };
-  const start = nodes.get(selection.base);
-  const selected = new Map<string, Row>();
-  const passed = new Set<string>();
-  for (const line of new Set(selection.lines as string[])) {
-    const tokens = commandTokens(line);
-    if (!tokens) continue;
-    if (tokens.length > 128) return { missing: '单条命令超过 128 个语法令牌；拆分计划后重核' };
-    let current = start;
-    for (const token of tokens) {
-      if (!current || token.quoted) break;
-      const edge = (current.children as Row[] | undefined)?.find((child) => child.name === token.value);
-      if (!edge) break;
-      const next = nodes.get(edge.path);
-      if (next === undefined) return { missing: UNREADABLE_PATH };
-      current = next;
-      if (Array.isArray(next.entries) && next.entries.length > 0) passed.add(next.path);
-    }
-  }
-  let bytes = 0;
-  for (const path of passed) {
-    const kept = (nodes.get(path)!.entries as Row[]).filter((row) => row.kind === 'definition');
-    if (selected.size + kept.length > 512) return { missing: '所选路径超过 512 个目录条目；拆分计划后重核' };
-    for (const row of kept) {
-      const data = catalogData(row.data);
-      if (data === null) continue;
-      const entry = { words: data.words, signatures: data.signatures, reference: row.reference };
-      bytes += Buffer.byteLength(JSON.stringify(entry));
-      if (bytes > 1024 * 1024) return { missing: '所选目录超过 1 MiB；拆分计划后重核' };
-      selected.set(path + '@' + row.entry, entry);
-    }
-  }
-  const merged = new Map<string, Row>();
-  for (const entry of selected.values()) {
-    const words = (entry.words as string[]).map((word) => word.normalize('NFC'));
-    const key = words.join('\0');
-    const same = merged.get(key);
-    if (same) same.signatures.push(...entry.signatures);
-    else merged.set(key, { ...entry, words, signatures: [...entry.signatures] });
-  }
-  const head = (entry: Row) => (entry.words as string[]).join(' ');
-  return { entries: [...merged.values()].sort((a, b) => (head(a) < head(b) ? -1 : head(a) > head(b) ? 1 : 0)) };
+  return selectTreeCatalog({ root: '', complete: false, nodes }, selection, { allowMissingSignatures: true });
 }
 
 const productNamesOf = (run: Row): string[] => {

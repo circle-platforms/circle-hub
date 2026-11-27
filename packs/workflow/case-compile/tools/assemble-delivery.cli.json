@@ -32,10 +32,26 @@
     },
     {
       "name": "notes",
-      "required": true,
+      "required": false,
       "kind": "string",
       "multiple": false,
       "placeholder": "<说明.json>",
+      "type": "path"
+    },
+    {
+      "name": "state",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "pipeline.json",
+      "type": "path"
+    },
+    {
+      "name": "returns",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<回传目录>",
       "type": "path"
     },
     {
@@ -101,7 +117,17 @@
         {
           "name": "notes",
           "placeholder": "<说明.json>",
-          "optional": false
+          "optional": true
+        },
+        {
+          "name": "state",
+          "placeholder": "pipeline.json",
+          "optional": true
+        },
+        {
+          "name": "returns",
+          "placeholder": "<回传目录>",
+          "optional": true
         },
         {
           "name": "out",

@@ -1,6 +1,6 @@
 import {quoteMatches} from './quote.ts';
-import {ENTRY_HEADING,nodeLines,type EntryText} from './knowledge-text.ts';
-import type {LockedTree} from './catalog-selection.ts';
+import {ENTRY_HEADING,nodeLines,type EntryText} from './generated/skills/command-tools/command-check/knowledge-text.ts';
+import type {LockedTree} from './generated/skills/command-tools/command-check/catalog-selection.ts';
 import {LISTED_LIMIT,PLAN_DATA,refusalText} from './refusal-form.ts';
 import {isRecord,type Outcome} from './text.ts';
 import type {QuotePlace} from './subject.ts';

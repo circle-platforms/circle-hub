@@ -3,7 +3,7 @@
 // (W01 R[3] as clarified), the run starts with an empty result. A scope that would not fit the sandbox's output budget
 // is a clean refusal (too_large), never a sandbox memory failure.
 
-import { scopeOf, readParameters, type ScopeItem } from './scope.ts';
+import { affectedCompiledCases, scopeOf, readParameters, type ScopeItem } from './scope.ts';
 import { PACK, guarded, isRecord } from './text.ts';
 import { parseView } from './view.ts';
 import { FacetsError, readFacets, unknownSentence, unplacedMessage, FACETS_FIX } from './facets.ts';
@@ -40,6 +40,8 @@ function itemOf(item: ScopeItem, sha256: string) {
       node: item.node,
       priority: item.priority,
       negative: item.negative,
+      ...(item.autoid !== undefined ? { autoid: item.autoid } : {}),
+      ...(item.automation_case !== undefined ? { automation_case: item.automation_case } : {}),
       reasons: item.reasons,
     },
   };
@@ -87,8 +89,10 @@ export function projectItems(input: unknown, limits: Partial<ProjectLimits> = {}
   // unknown, and the checks keep any completeness claim unknown. They could change the scope only through a considered path.
   const open = scope.note.considered.length > 0;
   const unknown = facets.unknown > 0 ? { unknown_entries: facets.unknown, facet_notes: facets.notes } : {};
+  const compiledItems = scope.items.filter((item) => item.autoid !== undefined || item.automation_case !== undefined);
+  const affectedCompiled = compiledItems.length > 0 ? { affected_compiled_cases: affectedCompiledCases(scope.items, compiledItems, scope.note.details) } : {};
   // The run note also names the view itself: the command-diff summary of the check cites it as its ground.
-  const note = { ...scope.note, view: `src:${sha256}`, unplaced: facets.unplaced, unplaced_build: facets.build, message: `${scope.note.message} ${unplacedMessage(facets)}${facets.unknown > 0 ? `另有 ${unknownSentence(facets.unknown, facets.notes, open)}` : ''}`, ...unknown };
+  const note = { ...scope.note, view: `src:${sha256}`, unplaced: facets.unplaced, unplaced_build: facets.build, message: `${scope.note.message} ${unplacedMessage(facets)}${facets.unknown > 0 ? `另有 ${unknownSentence(facets.unknown, facets.notes, open)}` : ''}`, ...unknown, ...affectedCompiled };
   const budget = { ...LIMITS, ...limits };
   if (scope.items.length > budget.maxItems) {
     return refusal('too_large', `范围内有 ${scope.items.length} 条用例，一次运行最多 ${budget.maxItems} 条`, '范围只按命令定义的变化算：先看定义变化是否已经把范围缩小，再用 priorities 参数收窄（例如先只看优先级 1 的），按优先级分几次运行', scope.warnings.slice(0, 20));

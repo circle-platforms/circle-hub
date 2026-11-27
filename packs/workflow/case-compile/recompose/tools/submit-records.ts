@@ -22,6 +22,7 @@ const ALLOWED_RECOMPOSE_FILE_KEYS = new Set([
   'adapted',
   'concretizations',
   'unknowns',
+  'parameter_bindings',
   'intent',
   'expectation',
   'candidates',
@@ -52,7 +53,7 @@ export function assertValidRecomposeShape(value: unknown, contextLabel: string, 
       : '';
     throw new CallFailure("invalid_parameters", `${contextLabel} 必须使用精简格式（${kindNote}不允许顶层字段 ${extraKeys.join('、')}）。请按单一精简格式改写为 ${LITE_SHAPE_HINT}`, "移除不允许的顶层字段，仅提交精简重组形状；完整机械字段由工具生成");
   }
-  for (const listKey of ['slots', 'states', 'adapted', 'concretizations', 'unknowns', 'candidates'] as const) {
+  for (const listKey of ['slots', 'states', 'adapted', 'concretizations', 'unknowns', 'parameter_bindings', 'candidates'] as const) {
     if (value[listKey] !== undefined && !Array.isArray(value[listKey])) {
       throw new CallFailure("invalid_parameters", `${contextLabel} 必须使用精简格式（顶层 "${listKey}" 应为数组，禁止写包装对象）。请改写为 ${LITE_SHAPE_HINT}`, "把错误点名的精简记录列表字段改为数组，勿套额外包装对象");
     }
@@ -117,6 +118,7 @@ export function recordFor(item: Row, file: Row, model: string): Row {
       adapted: list(file.adapted).map((row) => ({ commands: [], equivalence_refs: [], load_bearing: false, conditions: [], source_of_value: atom(row.atom)?.reference, ...row })),
       concretizations: list(file.concretizations).map((row) => ({ decided_by: model, source_of_value: row.value_ref, ...row })),
       rebindings: [],
+      ...(file.parameter_bindings !== undefined ? { parameter_bindings: list(file.parameter_bindings) } : {}),
     },
     status: 'complete',
     unknowns: list(file.unknowns),
@@ -131,14 +133,19 @@ export function itemSubmission(item: Row, file: Row, model: string): Row {
 
 export function submissionFor(run: Row, files: Row[], model: string, partial = false): Row {
   const items = list(run.items), byId = new Map(items.map((item) => [item.id, item]));
-  const missing = items.filter((item) => !files.some((file) => file.item === item.id)).map((item) => item.id);
-  if (missing.length && !partial) throw new CallFailure("invalid_parameters", `还有 ${missing.length} 条原始用例没有重组后的用例；请每条原始用例写一个文件，一起交给 Hub 核对`, "为缺失的每条原始用例补一份精简重组记录，完整覆盖当前运行后再提交；逐条流水线里单条提交时加 --partial yes");
+  const byFile = new Map<string, Row>();
+  for (const file of files) {
+    if (!byId.has(file.item)) throw new CallFailure("invalid_parameters", `自动化用例文件不属于本次用例重组的原始用例`, "只提交本次下载运行 items 中的原始用例，其他运行另行重组");
+    byFile.set(file.item, file);
+  }
+  const missingCount = items.filter((item) => !byFile.has(item.id)).length;
+  if (missingCount && !partial) throw new CallFailure("invalid_parameters", `还有 ${missingCount} 条原始用例没有重组后的用例；请每条原始用例写一个文件，一起交给 Hub 核对`, "为缺失的每条原始用例补一份精简重组记录，完整覆盖当前运行后再提交；逐条流水线里单条提交时加 --partial yes");
   return {
     run: run.run, model,
-    items: files.map((file) => {
-      const item = byId.get(file.item);
-      if (item === undefined) throw new CallFailure("invalid_parameters", `自动化用例文件不属于本次用例重组的原始用例`, "只提交本次下载运行 items 中的原始用例，其他运行另行重组");
-      return itemSubmission(item, file, model);
+    // Retain every frozen item in order so incremental --partial submissions satisfy W07 firstDeclarationGrowth without spending repair rounds.
+    items: items.map((item) => {
+      const file = byFile.get(item.id);
+      return file ? itemSubmission(item, file, model) : { item: item.id, handling: 'handled', slots: { record: [] } };
     }),
   };
 }

@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "command-qa-output",
+  "description": "Structured command manual Q&A and command checking output with verifiable references.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "mode", "run", "root", "matched", "references", "bounds", "text"],
+  "properties": {
+    "schema": { "const": "command-qa@1" },
+    "mode": { "type": "string", "enum": ["param", "heads", "verify"] },
+    "run": { "type": "string", "minLength": 1 },
+    "root": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "query": { "type": "string" },
+    "matched": { "type": "boolean" },
+    "evidence_status": { "type": "string", "enum": ["found", "not_in_manual", "partial_search"], "description": "Explicit evidence state so missing manual coverage never guesses or fabricates commands (08-7)." },
+    "all_valid": { "type": "boolean" },
+    "references": { "type": "array", "items": { "type": "object", "additionalProperties": false, "required": ["reference", "kind"], "properties": { "reference": { "type": "string", "pattern": "^(?:tree:[0-9a-f]{64}/|src:[0-9a-f]{64}/)" }, "kind": { "type": "string", "enum": ["definition", "signature", "manual", "inverse", "value_domain"] } } } },
+    "provenance_refs": { "type": "array", "items": { "type": "string", "pattern": "^(?:tree:[0-9a-f]{64}/|src:[0-9a-f]{64}/)" }, "description": "Full provenance reference ledger retained for Hub audit and resolve_reference." },
+    "searched_scope": { "type": "object", "additionalProperties": false, "required": ["tree_root", "complete_manual_searched", "sources"], "properties": { "tree_root": { "type": "string", "pattern": "^[0-9a-f]{64}$" }, "complete_manual_searched": { "type": "boolean" }, "sources": { "type": "array", "items": { "type": "string" } } } },
+    "disclosure_rule": { "type": "string" },
+    "bounds": { "type": "object", "additionalProperties": false, "required": ["truncated", "notes"], "properties": { "truncated": { "type": "boolean" }, "notes": { "type": "array", "items": { "type": "string" } } } },
+    "verify_results": { "type": "array", "items": { "type": "object", "additionalProperties": false, "required": ["line", "matched", "status", "path", "signature", "parameters", "value_domain_violations", "read_only", "undo", "confirmations", "references"], "properties": {
+      "line": { "type": "string" },
+      "matched": { "type": "boolean" },
+      "status": { "type": "string", "enum": ["parsed", "parameters_unchecked", "not_command", "value_domain_violation"] },
+      "path": { "type": ["string", "null"] },
+      "signature": { "type": ["string", "null"] },
+      "parameters": { "type": "array", "items": { "type": "object", "additionalProperties": false, "required": ["position", "name", "raw", "catalog_type", "value"], "properties": { "position": { "type": "integer", "minimum": 0 }, "name": { "type": "string" }, "raw": { "type": "string" }, "catalog_type": { "type": ["string", "null"] }, "value": { "type": "string" } } } },
+      "value_domain_violations": { "type": "array", "items": { "type": "object", "additionalProperties": false, "required": ["parameter", "value", "message", "rule_quote", "reference"], "properties": { "parameter": { "type": "string" }, "value": { "type": "string" }, "message": { "type": "string" }, "rule_quote": { "type": "string" }, "reference": { "type": "string" } } } },
+      "read_only": { "type": ["boolean", "null"] },
+      "undo": { "type": "object", "additionalProperties": false, "required": ["kind", "candidates"], "properties": { "kind": { "type": "string", "enum": ["none_needed", "alternative", "inverse_rule", "unknown"] }, "candidates": { "type": "array", "items": { "type": "object", "additionalProperties": false, "required": ["line", "in_tree", "reference"], "properties": { "line": { "type": "string" }, "in_tree": { "type": "boolean" }, "reference": { "type": ["string", "null"] } } } }, "note": { "type": "string" } } },
+      "confirmations": { "type": "array", "items": { "type": "object", "additionalProperties": false, "required": ["prompt", "answer"], "properties": { "prompt": { "type": "string" }, "answer": { "type": "string" } } } },
+      "references": { "type": "array", "items": { "type": "string" } },
+      "diagnostic": { "type": "string" }
+    } } },
+    "member_text": { "type": "string", "description": "Member-facing response stripped of inline provenance noise tags (08-7)." },
+    "text": { "type": "string" }
+  }
+}

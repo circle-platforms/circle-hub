@@ -1,0 +1,18 @@
+{
+  "schema": "tool-cli@2",
+  "stdin": [],
+  "options": [
+    { "name": "run", "required": true, "kind": "string", "multiple": false, "placeholder": "<运行目录>", "type": "path" },
+    { "name": "param", "required": false, "kind": "string", "multiple": false, "placeholder": "<命令词，可带参数>", "type": "text" },
+    { "name": "heads", "required": false, "kind": "string", "multiple": false, "placeholder": "<命令词前缀>", "type": "text" },
+    { "name": "check", "required": false, "kind": "string", "multiple": false, "placeholder": "<待核验命令>", "type": "text" },
+    { "name": "commands-file", "required": false, "kind": "string", "multiple": false, "placeholder": "<命令列表JSON>", "type": "path" },
+    { "name": "json", "required": false, "kind": "boolean", "multiple": false, "placeholder": null, "type": "text" }
+  ],
+  "forms": [
+    { "positional": null, "pairs": [{ "name": "run", "placeholder": "<运行目录>", "optional": false }, { "name": "param", "placeholder": "<命令词，可带参数>", "optional": false }, { "name": "json", "placeholder": null, "optional": true }] },
+    { "positional": null, "pairs": [{ "name": "run", "placeholder": "<运行目录>", "optional": false }, { "name": "heads", "placeholder": "<命令词前缀>", "optional": false }, { "name": "json", "placeholder": null, "optional": true }] },
+    { "positional": null, "pairs": [{ "name": "run", "placeholder": "<运行目录>", "optional": false }, { "name": "check", "placeholder": "<待核验命令>", "optional": false }, { "name": "json", "placeholder": null, "optional": true }] },
+    { "positional": null, "pairs": [{ "name": "run", "placeholder": "<运行目录>", "optional": false }, { "name": "commands-file", "placeholder": "<命令列表JSON>", "optional": false }, { "name": "json", "placeholder": null, "optional": true }] }
+  ]
+}

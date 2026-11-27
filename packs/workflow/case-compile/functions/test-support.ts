@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import {catalogFor} from '../testing/command-catalog.ts';
 import IDENTITIES from '../examples/command-identities-v2.json' with {type:'json'};
 import type {CommandIdentity} from '../../../../contracts/generated/shared-interfaces.ts';
@@ -7,6 +8,21 @@ import { parseRuntimeContract, runtimeDigest, type RuntimeContract } from './run
 import { parseManifest, type ManifestBed } from './manifest.ts';
 import type { PlanSlots } from './slots.ts';
 import type { PlanSubject } from './subject.ts';
+import { isRecord, readObjectByRef } from './text.ts';
+
+const shaHex = (value: unknown): string => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+export function packObjectRef(name: string, doc: unknown): { ref: string; sha256: string; doc: unknown } {
+  const digest = shaHex(doc);
+  return { ref: `${name}@${digest}`, sha256: digest, doc };
+}
+export function packObjects(entries: Array<[string, unknown]>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [, doc] of entries) out[shaHex(doc)] = doc;
+  return out;
+}
+export function objectSources(objects: Record<string, unknown>): Record<string, string> {
+  return Object.fromEntries(Object.entries(objects).map(([sha, doc]) => [`src:${sha}`, JSON.stringify(doc)]));
+}
 export const COMMAND_IDENTITIES=structuredClone(IDENTITIES.command_identities) as CommandIdentity[];
 export const COMMAND_CATALOG=catalogFor(COMMAND_IDENTITIES);
 const interval61=structuredClone(COMMAND_IDENTITIES[0]);interval61.parameters[0].raw='61';interval61.parameters[0].parsed={kind:'int',value:61};COMMAND_IDENTITIES.push(interval61);
@@ -48,7 +64,69 @@ export function goodData(): PlanSlots { return { bucket: 'bed-a', blocks: [], re
   { object: 'widget-host', method: 'shell', args: ['echo 192.0.2.90'], keywords: {} },
   { object: 'widget-clock', method: 'pause', args: ['1'], keywords: {} },
 ], expects: [{ text: '健康检查间隔设置成功', quote: { ...QUOTE }, after: 1 }] }; }
-export function subjectOf(data: unknown, options: { contractDoc?: unknown; profileDoc?: unknown; manifestDoc?: unknown; leases?: PlanSubject['leases']; item?: string; caseTexts?: string[]; criteria?: PlanSubject['criteria'] } = {}): { subject: PlanSubject } { return { subject: { command_catalog:structuredClone(COMMAND_CATALOG),command_identities:structuredClone(COMMAND_IDENTITIES),criteria: options.criteria ?? [], case_texts: options.caseTexts ?? ['健康检查间隔配置测试', 'widget health interval 60', QUOTE.text], item: options.item ?? 'doc-1:c-1', location: QUOTE.reference, data, contract: options.contractDoc ?? CONTRACT_DOC, profile: options.profileDoc ?? PROFILE_DOC, manifest: options.manifestDoc ?? MANIFEST_DOC, leases: options.leases ?? [], now: '2026-10-23T02:00:00.000Z' } }; }
+export function withSubjectDocs<T extends { subject: Record<string, any>; objects?: Record<string, unknown> }>(
+  input: T,
+  docs: { contract?: unknown; profile?: unknown; manifest?: unknown },
+): T {
+  const objects: Record<string, unknown> = { ...(input.objects ?? {}) };
+  const subject: Record<string, any> = { ...input.subject };
+  for (const key of ['contract', 'profile', 'manifest'] as const) {
+    if (!Object.hasOwn(docs, key)) continue;
+    const doc = docs[key];
+    if (doc === undefined || doc === null || typeof doc === 'string') { subject[key] = doc; continue; }
+    const { ref, sha256 } = packObjectRef(key === 'manifest' ? 'inventory' : key, doc);
+    objects[sha256] = doc;
+    subject[key] = ref;
+  }
+  return { ...input, subject, objects };
+}
+export function editSubjectDoc<T extends { subject: Record<string, any>; objects?: Record<string, unknown> }>(
+  input: T,
+  key: 'contract' | 'profile' | 'manifest',
+  edit: (doc: any) => unknown,
+): T {
+  const cur = readObjectByRef(input.objects, input.subject[key]);
+  const copy = structuredClone(cur);
+  const next = edit(copy);
+  return withSubjectDocs(input, { [key]: next === undefined ? copy : next });
+}
+export function subjectOf(
+  data: unknown,
+  options: { contractDoc?: unknown; profileDoc?: unknown; manifestDoc?: unknown; leases?: PlanSubject['leases']; item?: string; caseTexts?: string[]; criteria?: PlanSubject['criteria'] } = {},
+): { subject: PlanSubject; objects: Record<string, unknown> } {
+  const contractDoc = Object.hasOwn(options, 'contractDoc') ? options.contractDoc : CONTRACT_DOC;
+  const profileDoc = Object.hasOwn(options, 'profileDoc') ? options.profileDoc : PROFILE_DOC;
+  const manifestDoc = Object.hasOwn(options, 'manifestDoc') ? options.manifestDoc : MANIFEST_DOC;
+  const base = {
+    subject: {
+      command_catalog: structuredClone(COMMAND_CATALOG),
+      command_identities: structuredClone(COMMAND_IDENTITIES),
+      criteria: options.criteria ?? [],
+      case_texts: options.caseTexts ?? ['健康检查间隔配置测试', 'widget health interval 60', QUOTE.text],
+      item: options.item ?? 'doc-1:c-1',
+      location: QUOTE.reference,
+      data,
+      contract: null as unknown,
+      profile: null as unknown,
+      manifest: null as unknown,
+      leases: options.leases ?? [],
+      now: '2026-10-23T02:00:00.000Z',
+    } as PlanSubject & Record<string, unknown>,
+    objects: {},
+  };
+  return withSubjectDocs(base, { contract: contractDoc, profile: profileDoc, manifest: manifestDoc }) as { subject: PlanSubject; objects: Record<string, unknown> };
+}
+export function objectDocsFromSources(sources: unknown): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  if (!isRecord(sources)) return out;
+  for (const [ref, raw] of Object.entries(sources)) {
+    const match = /^src:([0-9a-f]{64})$/.exec(ref);
+    if (match && typeof raw === 'string') {
+      try { out[match[1]!] = JSON.parse(raw); } catch { }
+    }
+  }
+  return out;
+}
 /** The kityminder@1 model of the reviewed document: a tagged case and a marked-only case, each with a step and leaves. */
 export const MINDMAP_MODEL = {
   meta: { id: 'doc-1' },

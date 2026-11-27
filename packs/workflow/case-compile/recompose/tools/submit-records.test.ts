@@ -11,17 +11,25 @@ const atom = (id: string, kind: string, text: string, after: string[] = []) => (
 const item = (id = 'n/case') => ({ id, fields: { case_id: 'ORBIT-1', source_ref: 'src:' + 'a'.repeat(64), node: 'n/case', atoms: [atom('a1', 'action', '合成动作一'), atom('a2', 'action', '合成动作二'), atom('a3', 'expectation', '合成期望', ['a2'])] } });
 const method = { kind: 'declared', text: '合成方法', sources: ['ref'], basis: '合成依据' };
 
+async function runCapture(argv: string[], token: string, retry?: Parameters<typeof main>[2]) {
+  const out: string[] = [], err: string[] = [];
+  const stdout = process.stdout.write.bind(process.stdout), stderr = process.stderr.write.bind(process.stderr);
+  process.stdout.write = ((chunk: string | Uint8Array) => { out.push(String(chunk)); return true; }) as typeof process.stdout.write;
+  process.stderr.write = ((chunk: string | Uint8Array) => { err.push(String(chunk)); return true; }) as typeof process.stderr.write;
+  try { return { code: await main(argv, async () => token, retry), out: out.join(''), err: err.join('') }; } finally { process.stdout.write = stdout; process.stderr.write = stderr; }
+}
+
 async function checkSent(run: { run: string; items: ReturnType<typeof item>[] }, sent: ReturnType<typeof submissionFor>, seal: 'unknown' | 'support') {
   assert.equal(sent.run, run.run);
   const checks = await runLocalChecks({ run, items: sent.items, complete: true, nodes: new Map() });
   assert.deepEqual(checks.checks, ['record', 'full_set']);
   assert.deepEqual(checks.outcomes.filter(row => row.check === 'full_set').map(row => row.outcome.verdict), [seal]);
-  for (const { item } of sent.items) {
-    const outcomes = checks.outcomes.filter(row => row.check === 'record' && row.item === item);
-    assert.deepEqual(outcomes.map(({ outcome }) => [outcome.verdict, outcome.reason, outcome.pointer]), [
-      ['unknown', 'missing_input', '/record/contract/method/sources/0'],
-      ['unknown', 'missing_input', '/record'],
-    ]);
+  for (const entry of sent.items) {
+    const outcomes = checks.outcomes.filter(row => row.check === 'record' && row.item === entry.item);
+    const expected = entry.slots.record.length > 0
+      ? [['unknown', 'missing_input', '/record/contract/method/sources/0'], ['unknown', 'missing_input', '/record']]
+      : [['unknown', 'missing_input', '/record']];
+    assert.deepEqual(outcomes.map(({ outcome }) => [outcome.verdict, outcome.reason, outcome.pointer]), expected);
   }
 }
 
@@ -176,14 +184,7 @@ test('submit-records main retries GET /run and explicit non-execution 503 on sub
 });
 
 test('H1/H3/H4: submit-records checks empty stdin, names --records and offending filename (never --plans or re-export), and enforces single lite shape', async () => {
-  const runCapture = async (argv: string[], token: string) => {
-    const out: string[] = [], err: string[] = [];
-    const stdout = process.stdout.write.bind(process.stdout), stderr = process.stderr.write.bind(process.stderr);
-    process.stdout.write = ((chunk: string | Uint8Array) => { out.push(String(chunk)); return true; }) as typeof process.stdout.write;
-    process.stderr.write = ((chunk: string | Uint8Array) => { err.push(String(chunk)); return true; }) as typeof process.stderr.write;
-    try { return { code: await main(argv, async () => token), out: out.join(''), err: err.join('') }; } finally { process.stdout.write = stdout; process.stderr.write = stderr; }
-  };
-
+  const runCaptureHere = runCapture;
   assert.throws(
     () => recordFor(item(), {}, 'scripted'),
     (error: Error) => /缺少用例重组的方法/.test(error.message) && /\bmethod\b/.test(error.message) && /declared/.test(error.message),
@@ -237,13 +238,15 @@ test('H1/H3/H4: submit-records checks empty stdin, names --records and offending
   assert.match(noTokRes.err, /切勿在 <<'EOF' 前换行/);
 });
 
-test('a partial submission covers the cases written so far; a whole one still refuses a missing case', async () => {
-  const run = { run: 'run_x', items: [item('one'), item('two')] };
-  assert.throws(() => submissionFor(run, [{ item: 'one', method }], 'scripted'), /还有 1 条原始用例没有重组后的用例/);
+test('a partial submission covers the cases written so far while preserving frozen item slots; a whole one still refuses a missing case', async () => {
+  const run = { run: 'run_x', items: [item('one'), item('two'), item('three')] };
+  assert.throws(() => submissionFor(run, [{ item: 'one', method }], 'scripted'), /还有 2 条原始用例没有重组后的用例/);
   const sent = submissionFor(run, [{ item: 'one', method }], 'scripted', true);
   await checkSent(run, sent, 'unknown');
-  assert.deepEqual(sent.items.map((row: any) => row.item), ['one']);
-  assert.throws(() => submissionFor(run, [{ item: 'three', method }], 'scripted', true), /不属于本次用例重组的原始用例/);
+  assert.deepEqual(sent.items.map((row: any) => [row.item, row.slots.record.length]), [['one', 1], ['two', 0], ['three', 0]]);
+  const sentTwo = submissionFor(run, [{ item: 'one', method }, { item: 'two', method }], 'scripted', true);
+  assert.deepEqual(sentTwo.items.map((row: any) => [row.item, row.slots.record.length]), [['one', 1], ['two', 1], ['three', 0]]);
+  assert.throws(() => submissionFor(run, [{ item: 'four', method }], 'scripted', true), /不属于本次用例重组的原始用例/);
 });
 
 test('parallel per-case submissions take turns, each reading the directory inside the lock, so the later one holds every record', async () => {
@@ -279,7 +282,7 @@ test('parallel per-case submissions take turns, each reading the directory insid
     assert.equal(seen.length, 1, 'the second submission waits for the lock');
     release();
     assert.deepEqual([await first, await second], [0, 0]);
-    assert.deepEqual(seen.map(sent => sent.items.map((row: { item: string }) => row.item)), [['one'], ['one', 'two']]);
+    assert.deepEqual(seen.map(sent => sent.items.map((row: { item: string; slots: { record: unknown[] } }) => [row.item, row.slots.record.length])), [[['one', 1], ['two', 0]], [['one', 1], ['two', 1]]]);
     await checkSent(run, seen[0]!, 'unknown');
     await checkSent(run, seen[1]!, 'support');
     await assert.rejects(readFile(join(directory, '.submit.lock')), 'the lock is gone afterwards');

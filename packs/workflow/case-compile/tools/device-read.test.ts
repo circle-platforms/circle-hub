@@ -64,7 +64,7 @@ test('a booking that is no run number, or a line with a control character, is re
     ['--hub', 'https://hub.example.invalid/mcp', '--booking', BOOKING, '--device', 'dev0', '--line', 'show widget\tname', '--out', 'x.txt'],
   ]) {
     const got = await capture(() => main(argv, async () => 'synthetic-token-1234', answering({ failed: false, text: '合成', envelope: observation('x') }, seen)));
-    assert.equal(got.code, 1); assert.match(got.errors, /^参数无效：/);
+    assert.equal(got.code, 65); assert.match(got.errors, /^参数无效：/);
   }
   assert.deepEqual(seen, []);
 });

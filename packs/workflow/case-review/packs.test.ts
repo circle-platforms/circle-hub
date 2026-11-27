@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join, relative, sep } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { packVocabularyFiles } from '../../../tools/gen-contracts.ts';
+import { embeddedPackFiles, packVocabularyFiles } from '../../../tools/gen-contracts.ts';
 import { AXES, PackKindSchema } from '../../../contracts/generated/vocabulary.ts';
 import { Submission } from '../../../contracts/src/submission.ts';
 import { StartRunInput } from '../../../contracts/src/tools.ts';
@@ -341,7 +341,8 @@ describe('the vocabulary', () => {
 
   it('uses generated axes in hub and every pack without handwritten exceptions', () => {
     const found: string[] = [];
-    const generated = packVocabularyFiles(root);
+    const baseVocab = packVocabularyFiles(root);
+    const generated = { ...baseVocab, ...embeddedPackFiles(root, baseVocab) };
     const paths = owned.flatMap(sources);
     const program = ts.createProgram(paths.map(path => join(root, path)), { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.NodeNext, moduleResolution: ts.ModuleResolutionKind.NodeNext, allowImportingTsExtensions: true, noEmit: true });
     const checker = program.getTypeChecker();

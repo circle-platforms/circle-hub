@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto';
-import {lockedTree,type LockedTree} from '../functions/catalog-selection.ts';
+import {lockedTree,type LockedTree} from '../functions/generated/skills/command-tools/command-check/catalog-selection.ts';
 import {pathOf} from '../../../../hub/refs/api.ts';
 
 type Row={[key:string]:any};

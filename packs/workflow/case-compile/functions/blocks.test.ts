@@ -33,7 +33,7 @@ test('last configuration, explicit causal links and W07 declarations are indepen
 test('found_times uses an explicit runner capability and the I count role',()=>{
  const data=plan([{kind:'OBSERVE_ASSERT',id:'observe',call:call(),assertions:[assertion('count','observe','found_times')]}]);const parsed=readSlots(data);assert.ok(parsed.ok);if(!parsed.ok)return;
  assert.deepEqual(typedAuthorityGaps(f.contract,f.profile,parsed.slots,undefined,f.catalog,[],f.manifest_sha256),[]);
- const document=structuredClone(f.contractDoc) as any;document.runtime.found_times_supported=false;const changed=signTypedRuntime(document);const subject=f.subject(data);subject.subject.contract=changed;subject.subject.profile={...f.profileDoc,runtime:{...f.profileDoc.runtime }};
+ const document=structuredClone(f.contractDoc) as any;document.runtime.found_times_supported=false;const changed=signTypedRuntime(document);const subject=f.subject(data,{contract:changed,profile:{...f.profileDoc,runtime:{...f.profileDoc.runtime}}});
  assert.ok(checkContractShape(subject).some(outcome=>outcome.verdict==='unknown'&&outcome.missing?.includes('found_times_supported')));
  const invalid=structuredClone(data);invalid.blocks[0].assertions[0].count=0;assert.equal(readSlots(invalid).ok,false);
 });
@@ -42,7 +42,7 @@ test('captured regex metacharacters stay raw and use literal comparison; differs
  const data=positiveBlocks().CAPTURE_COMPARE,parsed=readSlots(data);assert.ok(parsed.ok);if(!parsed.ok)return;
  assert.equal(parsed.slots.expects.length,2);assert.ok(parsed.slots.expects.every(expect=>expect.operator==='abs_found'&&expect.register&&expect.actual_register));
  const differs=structuredClone(data);differs.blocks[2].relation='differs';differs.obligations![0].assertions=['comparison'];assert.ok(readSlots(differs).ok);
- const doc=structuredClone(f.contractDoc) as any;delete doc.runtime.block_model.differs;const contract=signTypedRuntime(doc);const subject=f.subject(differs);subject.subject.contract=contract;subject.subject.profile={...f.profileDoc,runtime:{...f.profileDoc.runtime }};assert.ok(checkContractShape(subject).some(outcome=>outcome.verdict==='unknown'&&outcome.missing?.includes('全值字面不等')));
+ const doc=structuredClone(f.contractDoc) as any;delete doc.runtime.block_model.differs;const contract=signTypedRuntime(doc);const subject=f.subject(differs,{contract,profile:{...f.profileDoc,runtime:{...f.profileDoc.runtime}}});assert.ok(checkContractShape(subject).some(outcome=>outcome.verdict==='unknown'&&outcome.missing?.includes('全值字面不等')));
 });
 test('author expectation coverage never substitutes one quoted node for another',()=>{
  const data=positiveBlocks().OBSERVE_ASSERT;
@@ -62,7 +62,7 @@ test('author expectation coverage never substitutes one quoted node for another'
 test('restore requires a pre-change capture, exact target and guarded executor capability',()=>{
  const early=positiveBlocks().RESTORE_FROM;[early.blocks[0],early.blocks[1]]=[early.blocks[1],early.blocks[0]];assert.equal(readSlots(early).ok,false);
  const wrong=positiveBlocks().RESTORE_FROM;wrong.blocks[3].call.method='command';assert.ok(checkContractShape(f.subject(wrong)).some(outcome=>outcome.verdict==='refute'||outcome.verdict==='unknown'));
- const document=structuredClone(f.contractDoc) as any;document.runtime.block_model.restore_methods=[];const contract=signTypedRuntime(document),subject=f.subject(positiveBlocks().RESTORE_FROM);subject.subject.contract=contract;subject.subject.profile={...f.profileDoc,runtime:{...f.profileDoc.runtime }};assert.ok(checkContractShape(subject).some(outcome=>outcome.verdict==='unknown'&&outcome.missing?.includes('守卫')));
+ const document=structuredClone(f.contractDoc) as any;document.runtime.block_model.restore_methods=[];const contract=signTypedRuntime(document),subject=f.subject(positiveBlocks().RESTORE_FROM,{contract,profile:{...f.profileDoc,runtime:{...f.profileDoc.runtime}}});assert.ok(checkContractShape(subject).some(outcome=>outcome.verdict==='unknown'&&outcome.missing?.includes('守卫')));
 });
 for(const kind of ['OBSERVE_DIST','OBSERVE_MEMBER','OBSERVE_EXIT'])test(kind+' is declared but remains unknown with a named capability exit',()=>{const data=plan([{kind,id:'deferred',payload:{}}]);const result=checkContractShape(f.subject(data));assert.ok(result.some(outcome=>outcome.verdict==='unknown'&&outcome.missing?.includes('下一步')));const absent=structuredClone(data);delete absent.blocks[0].payload;assert.equal(readSlots(absent).ok,false);const mixed=structuredClone(data);mixed.expects=[{text:'x',quote:quote(),after:1}];assert.equal(readSlots(mixed).ok,false);});
 

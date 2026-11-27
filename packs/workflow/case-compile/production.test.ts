@@ -3,12 +3,18 @@ import {createTestParserRegistry as createDefaultRegistry} from '../../../hub/te
 import {readAddress} from './functions/bed.ts';
 import {bedsOf} from './functions/test-support.ts';
 import { createHash } from 'node:crypto';
-import {readFileSync} from 'node:fs';
-import { satisfiedRecipe, satisfiedRecipes } from './tools/generate-workbook.ts';
+import { readFileSync } from 'node:fs';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { handleRunExport } from '../../../hub/server/run-export.ts';
+import { INDEX } from '../../../hub/runs/engine/store.ts';
+import { downloadRunRetrying } from './functions/hub-retry.ts';
+import { satisfiedRecipe, satisfiedRecipes } from './functions/generate-workbook.ts';
 import { generateWorkbook, generateWorkbookSet, GENERATOR } from './functions/generate.ts';
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
-import { join } from 'node:path';
 import { StartRunOutput, SubmitResultOutput } from '../../../contracts/src/tools.ts';
 import { ValidationResult } from '../../../contracts/src/validation.ts';
 import { osIsolationAvailable } from '../../../hub/rules/api.ts';
@@ -16,7 +22,7 @@ import { parserKey, recognize } from '../../../hub/refs/api.ts';
 import { startPostgres, type TemporaryPostgres } from '../../../hub/testing/postgres.ts';
 import { temporaryDirectory } from '../../../hub/runs/api.ts';
 import { stage as stageBed } from '../test-bed/pack-files.ts';
-import { CONTRACT_DOC, PROFILE_DOC, MANIFEST_DOC, AUTOID, COMMAND_IDENTITIES, goodData } from './functions/test-support.ts';
+import { CONTRACT_DOC, PROFILE_DOC, MANIFEST_DOC, AUTOID, COMMAND_IDENTITIES, goodData, packObjectRef } from './functions/test-support.ts';
 import { checkAddresses } from './functions/checks.ts';
 import { planSubject } from './functions/subject.ts';
 import {parseRuntimeContract,runtimeDigest,stripAdditions} from './functions/runtime-contract.ts';
@@ -169,7 +175,9 @@ describe('case-compile 2.0 against the real engine', { skip }, () => {
     const first = await hub.service.submitResult(hub.alice, submission(run.run, (v) => { v.steps[0].args = ['=fixture']; }), call());
     const error = first.errors.find((v) => v.code === 'case-compile.method_forbidden'); assert.ok(error, JSON.stringify(first)); assert.equal(error.rounds_left, 2);
     const fixed = await hub.service.submitResult(hub.alice, submission(run.run), call()); assert.equal(fixed.acceptance, 'accepted');
-    const stored = (await hub.service.getRun(hub.alice, run.run))!; assert.deepEqual(stored.run.groups?.[0].contract, CONTRACT_DOC);
+    const stored = (await hub.service.getRun(hub.alice, run.run))!;
+    assert.equal(String(stored.run.groups?.[0].contract).split('@')[1], packObjectRef('contract', CONTRACT_DOC).sha256);
+    assert.equal(String(stored.run.groups?.[0].manifest).split('@')[1], packObjectRef('inventory', MANIFEST_DOC).sha256);
   });
   it('returns slot-shape repair instructions from the complete published schema', async () => {
     const detail = await hub.service.startRunDetailed(hub.alice, start(), call());
@@ -260,6 +268,76 @@ describe('case-compile 2.0 against the real engine', { skip }, () => {
     assert.match(err?.fix ?? '', /inputs\.plan_result/);
   });
   it('keeps the pack unavailable to an unassigned user', async () => { const result = await hub.service.startRunDetailed(hub.bob, start(), call()); assert.equal(result.answer.call_result, 'error'); });
+  it('downloads /knowledge once across initial + 2 rework + merge compiles and shrinks run_started bytes with identical verdicts', async (t) => {
+    const tmp = await mkdtemp(join(tmpdir(), 'cc-t2-e2e-'));
+    const cacheDir = join(tmp, 'cache');
+    const knowledgeDir = Object.assign(Object.create(hub.knowledge), {
+      subtree: async () => [{
+        path: '/commands/widget', reference: `tree:${ROOT}/commands/widget`, name: 'widget', level: 'leaf', digest: sha('node'), children: [],
+        entries: [{ entry: sha('entry'), kind: 'definition', statement: 'widget health interval', reference: `tree:${ROOT}/commands/widget@${sha('entry')}`, data: { words: ['widget', 'health', 'interval'] } }],
+      }],
+    });
+    let knowledgeGets = 0; let sourceGets = 0;
+    const server = createServer((req, res) => {
+      if (/\/knowledge$/.test(req.url ?? '')) knowledgeGets++;
+      if (/\/sources\/[0-9a-f]{64}$/.test(req.url ?? '')) sourceGets++;
+      void handleRunExport(req, res, { records: hub.kit, runs: hub.service, knowledge: knowledgeDir } as never, () => {});
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    try {
+      const tok = await hub.kit.principals.issueToken(hub.alice, hub.alice.id, 't2-proof');
+      const args = start(); delete (args.inputs as Partial<typeof args.inputs>).case_index;
+      const first = await hub.service.startRunDetailed(hub.alice, args, call());
+      assert.equal(first.answer.call_result, 'ok', JSON.stringify(first.answer.errors));
+      const planRun = first.answer.run!;
+      const storedRecord = (await hub.kit.store.find({ kind: 'run', key: INDEX.runId, value: planRun.run })).items[0]!;
+      const refOnlyBytes = Buffer.byteLength(JSON.stringify(storedRecord.body), 'utf8');
+      const g0 = (storedRecord.body as { groups: Array<Record<string, unknown>> }).groups[0]!;
+      assert.equal(g0.contract, `${String(g0.contract).split('@')[0]}@${sha(JSON.stringify(CONTRACT_DOC))}`);
+      assert.equal(g0.profile, `${String(g0.profile).split('@')[0]}@${sha(JSON.stringify(PROFILE_DOC))}`);
+      assert.equal(g0.manifest, `${String(g0.manifest).split('@')[0]}@${sha(JSON.stringify(MANIFEST_DOC))}`);
+      assert.match(String(g0.contract), /^fixture-runtime-contract(?:_\d+)?@[0-9a-f]{64}$/);
+      assert.match(String(g0.profile), /^fixture-runtime-profile(?:_\d+)?@[0-9a-f]{64}$/);
+      assert.match(String(g0.manifest), /^fixture-bed(?:_\d+)?@[0-9a-f]{64}$/);
+      const embeddedBytes = Buffer.byteLength(JSON.stringify({ ...storedRecord.body as object, groups: [{ ...g0, contract: CONTRACT_DOC, profile: PROFILE_DOC, manifest: MANIFEST_DOC }] }), 'utf8');
+      assert.ok(refOnlyBytes < embeddedBytes, `expected ${refOnlyBytes} < ${embeddedBytes}`);
+      t.diagnostic(`run_started bytes: ref-only=${refOnlyBytes} vs embedded=${embeddedBytes} (-${embeddedBytes - refOnlyBytes} bytes)`);
+
+      await downloadRunRetrying(origin, tok.token, planRun.run, join(tmp, 'd1'), { sourceCacheDirectory: cacheDir });
+      assert.equal(knowledgeGets, 1);
+
+      const rework1 = await hub.service.submitResult(hub.alice, submission(planRun.run, (v) => { v.steps[0].args = ['=bad-rework-1']; }), call());
+      assert.equal(rework1.errors.find((e) => e.code === 'case-compile.method_forbidden')?.rounds_left, 2);
+      await downloadRunRetrying(origin, tok.token, planRun.run, join(tmp, 'd2'), { sourceCacheDirectory: cacheDir });
+      assert.equal(knowledgeGets, 1);
+
+      const rework2Sent = submission(planRun.run);
+      const rework2 = await hub.service.submitResult(hub.alice, rework2Sent, call());
+      assert.equal(rework2.acceptance, 'accepted', JSON.stringify(rework2.errors));
+      const reqs2 = ValidationResult.parse(rework2.result).partitions.delivered[0].requirements;
+      assert.ok(reqs2.filter((r) => r.requirement !== 'workbook_verified').every((r) => r.status === 'satisfied'));
+      await downloadRunRetrying(origin, tok.token, planRun.run, join(tmp, 'd3'), { sourceCacheDirectory: cacheDir });
+      assert.equal(knowledgeGets, 1);
+
+      const recipe = satisfiedRecipe({ run: first.answer, result: rework2, submission: rework2Sent, contract: Buffer.from(JSON.stringify(CONTRACT_DOC)), profile: Buffer.from(JSON.stringify(PROFILE_DOC)), inventory: Buffer.from(JSON.stringify(MANIFEST_DOC)) });
+      const workbook = generateWorkbook(recipe);
+      const wbSha = createHash('sha256').update(workbook).digest('hex');
+      await hub.kit.artifacts.ingest({ bytes: workbook, mediaType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', origin: { read: { object: 'fixture:workbook:t2' } }, author: { user: null }, provenanceType: 'observed', visibility: { readers: [hub.alice.id], admins: true, packs: [], shareable: false }, name: 't2.xlsx' });
+      const merge = await hub.service.startRunDetailed(hub.alice, { ...args, predecessor: planRun.run, parameters: { ...args.parameters, plan_run: planRun.run }, inputs: { ...args.inputs, workbook: { reference: `src:${wbSha}` } } }, call());
+      assert.equal(merge.answer.call_result, 'ok', JSON.stringify(merge.answer.errors));
+      const merged = await hub.service.submitResult(hub.alice, submission(merge.answer.run!.run), call());
+      assert.equal(merged.acceptance, 'accepted', JSON.stringify(merged.errors));
+      assert.ok(ValidationResult.parse(merged.result).partitions.delivered[0].requirements.every((r) => r.status === 'satisfied'));
+      await downloadRunRetrying(origin, tok.token, merge.answer.run!.run, join(tmp, 'd4'), { sourceCacheDirectory: cacheDir });
+      assert.equal(knowledgeGets, 1, '4 downloads across initial + 2 reworks + merge fetch /knowledge only once');
+      assert.ok(sourceGets <= 5, `sources deduplicated across 4 runs: sourceGets=${sourceGets}`);
+      t.diagnostic(`4 downloads: knowledgeGets=${knowledgeGets}, sourceGets=${sourceGets}`);
+    } finally {
+      server.close();
+      await rm(tmp, { recursive: true, force: true });
+    }
+  });
 });
 it('closure 02 prerequisite pointers survive both requirements and repaired submissions resume catalog and quote checks',{skip},async()=>{
  const started=await hub.service.startRunDetailed(hub.alice,start(),call());assert.ok(started.answer.run);const id=started.answer.run.run;

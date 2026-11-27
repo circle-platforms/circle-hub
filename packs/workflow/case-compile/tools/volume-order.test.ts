@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,6 +6,7 @@ import { test } from 'node:test';
 import REQUIREMENTS from '../requirements.json' with { type: 'json' };
 import { canonicalJson } from '../functions/canonical-json.ts';
 import { GENERATOR, type GenerationInput } from '../functions/generate.ts';
+import { generateWorkbookFile, satisfiedRecipes } from '../functions/generate-workbook.ts';
 import { readWorkbook } from '../functions/workbook.ts';
 import { assemble, deliveryReport, type ReportInput } from '../functions/delivery.ts';
 import { sha256 } from '../functions/generated/skills/run-tools/hub-client/index.ts';
@@ -26,11 +26,11 @@ function planRunFiles(recipes: GenerationInput[]) {
   const result = { schema: 'validation@1', run: PLAN_RUN, submission: sha256(canonicalJson(submission)), acceptance: 'accepted', errors: [], locks: { pack: GENERATOR, pack_digest: run.pack_digest, root: ROOT }, coverage: { complete: true, examined: recipes.length, total: recipes.length }, partitions: { delivered: recipes.map((input, k) => ({ item: ids[k], requirements: REQUIREMENTS.requirements.map((v) => ({ requirement: v.key, status: v.key === 'workbook_verified' ? 'unresolved' : 'satisfied', claims: v.key === 'commands_known' ? [{ statement: { verdict: 'support', data: { command_catalog: input.fields.command_catalog } } }] : v.key === 'contract_methods' ? [{ statement: { verdict: 'support', data: { runtime_version: input.contract.runtimeVersion, contract_sha256: input.contract.pinned.identity } } }] : [] })) })) } };
   return { run, submission, result, contract, profile, inventory };
 }
-function generate(recipes: GenerationInput[], withManifest = false) {
+async function generate(recipes: GenerationInput[], withManifest = false) {
   const dir = mkdtempSync(join(tmpdir(), 'volume-order-'));
   try {
-    const args: string[] = [];
-    for (const [key, value] of Object.entries(planRunFiles(recipes))) { const path = join(dir, `${key}.json`); writeFileSync(path, value instanceof Uint8Array ? value : JSON.stringify(value)); args.push(`--${key}`, key === 'run' ? dir : path); }
+    const paths: Record<string, string> = {};
+    for (const [key, value] of Object.entries(planRunFiles(recipes))) { const path = join(dir, `${key}.json`); writeFileSync(path, value instanceof Uint8Array ? value : JSON.stringify(value)); paths[key] = key === 'run' ? dir : path; }
     if (withManifest) {
       mkdirSync(join(dir, 'sources'));
       const input = planRunFiles(recipes), manifest: unknown[] = [];
@@ -38,38 +38,44 @@ function generate(recipes: GenerationInput[], withManifest = false) {
         const file = `sources/source-${index}.bin`;
         writeFileSync(join(dir, file), input[slot]);
         manifest.push({ slot, file, reference: `src:${sha256(input[slot])}` });
-        const at = args.indexOf('--' + slot); args.splice(at, 2);
+        delete paths[slot];
       }
       writeFileSync(join(dir, 'sources.json'), JSON.stringify(manifest));
     }
     const out = join(dir, 'case.xlsx');
-    const done = spawnSync(process.execPath, ['packs/workflow/case-compile/tools/generate-workbook.ts', ...args, '--out', out], { encoding: 'utf8' });
-    return { status: done.status, stdout: done.stdout, stderr: done.stderr, written: existsSync(out), bytes: existsSync(out) ? readFileSync(out) : null };
+    const printed = await generateWorkbookFile({ runDir: paths.run!, resultPath: paths.result!, submissionPath: paths.submission!, outPath: out, contractPath: paths.contract, profilePath: paths.profile, inventoryPath: paths.inventory });
+    return { printed, written: existsSync(out), bytes: existsSync(out) ? readFileSync(out) : null };
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
-test('the client generator writes the cases that leave state behind last and names them', () => {
+test('the client generator writes the cases that leave state behind last and names them', async () => {
   const recipes = [recipe(A, [STORE]), recipe(B, [SHOW]), recipe(C, [SHOW])];
-  const done = generate(recipes);
-  assert.equal(done.status, 0, done.stderr);
-  const printed = JSON.parse(done.stdout);
+  const { printed, bytes } = await generate(recipes);
   assert.equal(printed.generator, GENERATOR);
-  assert.deepEqual(printed.moved_tail.map((row: { autoid: string; channels: Array<{ id: string }> }) => [row.autoid, row.channels.map((channel) => channel.id)]), [[A, ['disk']]]);
-  assert.match(printed.moved_text, new RegExp(`原始用例 ${A} 合成用例 41 的命令会留下用例结束后仍未清除的配置，已在自动化用例 Excel 中排到最后。决定者程序。$`));
-  const read = readWorkbook(coreModel(done.bytes!), recipes);
+  assert.deepEqual(printed.moved_tail!.map((row) => [row.autoid, row.channels.map((channel) => channel.id)]), [[A, ['disk']]]);
+  assert.match(printed.moved_text!, new RegExp(`原始用例 ${A} 合成用例 41 的命令会留下用例结束后仍未清除的配置，已在自动化用例 Excel 中排到最后。决定者程序。$`));
+  const read = readWorkbook(coreModel(bytes!), recipes);
   assert.ok(read.ok, JSON.stringify(read)); if (read.ok) assert.deepEqual(read.autoids, [B, C, A]);
-  const plain = generate([recipe(B, [SHOW]), recipe(C, [SHOW])]);
-  assert.equal(plain.status, 0, plain.stderr);
-  assert.deepEqual(Object.keys(JSON.parse(plain.stdout)).sort(), ['bytes', 'generator', 'sha256']);
+  const plain = await generate([recipe(B, [SHOW]), recipe(C, [SHOW])]);
+  assert.deepEqual(Object.keys(plain.printed).sort(), ['bytes', 'generator', 'sha256']);
 });
 
-test('the client generator refuses a volume with both sides of a forbidden combination and writes nothing', () => {
-  const done = generate([recipe(A, [BOOT_ON]), recipe(B, [SHOW]), recipe(C, [RELOAD])]);
-  assert.equal(done.status, 1);
-  assert.equal(done.written, false);
-  assert.equal(done.stdout, '');
-  for (const part of ['参数无效：同一份自动化用例 Excel 中有产品文档声明不能一起使用的命令', A, C, BOOT_ON, RELOAD, '未生成自动化用例 Excel', '请使用者决定是否修改原始用例']) assert.ok(done.stderr.includes(part), part);
-  assert.ok(!done.stderr.includes(B), 'a case on neither side is not named');
+test('the client generator refuses a volume with both sides of a forbidden combination and writes nothing', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'volume-order-refuse-'));
+  try {
+    const paths: Record<string, string> = {};
+    for (const [key, value] of Object.entries(planRunFiles([recipe(A, [BOOT_ON]), recipe(B, [SHOW]), recipe(C, [RELOAD])]))) { const p = join(dir, `${key}.json`); writeFileSync(p, value instanceof Uint8Array ? value : JSON.stringify(value)); paths[key] = key === 'run' ? dir : p; }
+    const out = join(dir, 'case.xlsx');
+    await assert.rejects(
+      generateWorkbookFile({ runDir: paths.run!, resultPath: paths.result!, submissionPath: paths.submission!, outPath: out, contractPath: paths.contract, profilePath: paths.profile, inventoryPath: paths.inventory }),
+      (error: any) => {
+        for (const part of ['同一份自动化用例 Excel 中有产品文档声明不能一起使用的命令', A, C, BOOT_ON, RELOAD, '未生成自动化用例 Excel', '请使用者决定是否修改原始用例']) assert.ok(error.fact.includes(part), part);
+        assert.ok(!error.fact.includes(B), 'a case on neither side is not named');
+        return error.category === 'invalid_parameters';
+      },
+    );
+    assert.equal(existsSync(out), false);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('the delivery report declares the cases placed last in each volume', () => {
@@ -84,7 +90,6 @@ test('the delivery report declares the cases placed last in each volume', () => 
 });
 
 test('the generator isolates skipped cases while keeping current submission identity mandatory', async () => {
-  const { satisfiedRecipes } = await import('./generate-workbook.ts');
   const input = planRunFiles([recipe(A, [SHOW]), recipe(B, [SHOW])]);
   (input.submission.items[1] as unknown as { handling: string }).handling = 'skipped';
   input.result.submission = sha256(canonicalJson(input.submission));
@@ -95,8 +100,8 @@ test('the generator isolates skipped cases while keeping current submission iden
 });
 
 
-test('the generator reads downloaded source pointers rather than assumed slot filenames', () => {
-  const done = generate([recipe(B, [SHOW])], true);
-  assert.equal(done.status, 0, done.stderr);
+test('the generator reads downloaded source pointers rather than assumed slot filenames', async () => {
+  const done = await generate([recipe(B, [SHOW])], true);
+  assert.equal(done.printed.generator, GENERATOR);
   assert.ok(done.written);
 });

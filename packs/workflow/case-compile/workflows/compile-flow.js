@@ -1,0 +1,527 @@
+export const meta = {
+  name: 'compile-flow',
+  description: '把一份脑图编成自动化用例 Excel 并上机验证到交付：开运行、重组和编写（子代理）、分段合并、上机、失败分析与返工、组交付目录，最后只交回一份结果（done、needs_decision 或 stopped）',
+  whenToUse: 'case-compile：写好 scope.md 且已有 test-bed 预订后启动一次（只需给 subject 和可选用例范围；model 默认沿用 Circle 当前会话模型，其余由工具自动推导）；返回 needs_decision 时问使用者，带着答复再启动一次；返回 stopped 照它的下一步办',
+  phases: [{ title: '开运行' }, { title: '重组' }, { title: '编写' }, { title: '审计' }, { title: '合并' }, { title: '上机' }, { title: '失败分析' }, { title: '交付' }],
+}
+// Durable deterministic state graph for one compile inside the workflow VM: side effects go through CLI tools, checkpoints
+// persist in compile-checkpoint.json via pipeline.ts checkpoint, sysexits & AIP-151 envelopes drive retries and stops.
+
+const EX = { OK: 0, USAGE: 64, DATAERR: 65, UNAVAILABLE: 69, SOFTWARE: 70, TEMPFAIL: 75, NOPERM: 77, CONFIG: 78 }
+const LIMIT = 600, MERGE_SUBMIT_WAIT = 480, MERGE_STEPS_MAX = 8, WAIT_SLICE = 420, WAIT_SLICES = 12
+const REFUSALS_MAX = 2, ANALYSIS_TRIES = 2, GRAPH_STEPS_MAX = 256, RECOMPOSE_DIR = 'recompose-run', PLAN_DIR = 'plan-run'
+const WORD = { invalid: '参数无效', missing: '不存在', denied: '无权限', occupied: '已被占用', unavailable: '暂时不可用' }
+const CATEGORY_PREFIX = /^(参数无效|无权限|不存在|已被占用|暂时不可用)：/u
+const RETRY_NOTE = '自动重做这一条：上一次停下的原因见任务文件里“停下前最后一次没有通过”'
+const NON_DET_UNSENT = /过期|重新预订|先预订|联系管理员|未登记基线|缺少登记基线|缺少.*预订|残留|没有.*权限|无权限/u
+const PLUMB_NOT_READY = /Plumb 判定服务没有就绪|问不到 Plumb 状态/
+const HAND_BACK = '结论用结构化输出交回：judged、cause、remedy、evidence 必填；evidence 从这条用例这一轮的一个设备输出文件（log.txt 或一份设备会话）里连续复制一段原话，不改写、不拼接、不缩短；有 defect_candidate 或 author_conflict 才填。'
+const again = '再启动 compile-flow（参数不变），它从状态接着做'
+const DELIVERY_NEXT = '逐条补齐后' + again + '；交付会写进新的目录，已写出的这个目录不代表收尾完成，测试环境的预订也还没有释放'
+
+const given = args ?? {}
+class Stop extends Error { constructor(result) { super(result.reason ?? result.question ?? 'stop'); this.result = result } }
+const sentence = (t) => String(t).trim().replace(/[。．.!！;；]+$/u, '') + '。'
+const failure = (word, fact, next) => new Stop({ status: 'stopped', reason: word + '：' + sentence(fact) + sentence(next) })
+const clip = (t, n) => (t.length > n ? t.slice(0, n - 1) + '…' : t)
+const q = (v) => "'" + String(v) + "'"
+const safe = (w, n = 1500) => clip(String(w).replace(/[\r\n\0]+/g, ' ').replace(/'/g, '’').trim(), n)
+const within = (dir, name) => (dir === '.' ? name : dir + '/' + name)
+const firstLine = (out) => out.split('\n').map((l) => l.trim()).find((l) => l !== '') ?? ''
+const lastJson = (out) => { const l = out.split('\n').map((r) => r.trim()).findLast((r) => r.startsWith('{')); if (l === undefined) return null; try { return JSON.parse(l) } catch { return null } }
+const exitWord = (c) => (c === EX.USAGE || c === EX.DATAERR ? WORD.invalid : c === EX.TEMPFAIL ? WORD.occupied : c === EX.NOPERM || c === EX.CONFIG ? WORD.denied : WORD.unavailable)
+const idemKey = (scope, node, step) => scope + ':' + node + ':' + step
+
+function text(name, required = false) {
+  const value = given[name]
+  if (value === undefined || value === null || value === '') {
+    if (required) throw failure(WORD.invalid, 'args.' + name + ' 没有写', '补上这个参数后再启动 compile-flow')
+    return undefined
+  }
+  if (typeof value !== 'string' || !value.trim() || /['\\\n\r]/.test(value)) throw failure(WORD.invalid, 'args.' + name + ' 要写成不含单引号、反斜杠和换行的文字', '改写这个参数后再启动 compile-flow')
+  return value
+}
+function parameters() {
+  const stop = given.stop === true || given.stop === 'yes' || given.stop === 'true'
+  const skill = text('skill', true).replace(/\/+$/, ''), judge = text('judge') ?? 'plumb', answer = text('answer')
+  if (!['plumb', 'jev', 'model'].includes(judge)) throw failure(WORD.invalid, 'args.judge 只能写 plumb、jev 或 model', '改写这个参数后再启动 compile-flow')
+  if (answer !== undefined && !['wait', 'jev', 'model', 'modify_condition', 'report_device_issue'].includes(answer)) throw failure(WORD.invalid, 'args.answer 不是 needs_decision 给的选项', '照上一次返回的 options 写 answer 后再启动 compile-flow')
+  const autoid = text('autoid'), scope = text('scope'), exclude = text('exclude')
+  if (autoid !== undefined && (scope !== undefined || exclude !== undefined)) throw failure(WORD.invalid, 'args.autoid 只编译单条用例，不能和 args.scope 或 args.exclude 一起写', '删掉冲突的参数后再启动 compile-flow')
+  return {
+    skill, recompose: text('recompose') ?? skill.replace(/[^/]+\/?$/, 'recompose'), state: text('state') ?? 'pipeline.json', open: text('open') ?? 'open-compile.json',
+    subject: text('subject', !stop), product: text('product'), build: text('build'), booking: text('booking'), model: text('model') ?? 'circle-session',
+    version: text('version'), autoid, scope, exclude, contract: text('contract'), inventory: text('inventory'), profile: text('profile'),
+    recomposeRun: text('recompose_run'), recomposeRecord: text('recompose_record'),
+    bookingAcquired: given.booking_acquired === true, keepBooking: given.keep_booking === true, releaseBooking: given.release_booking === true, stop,
+    judge: answer === 'jev' || answer === 'model' ? answer : judge, answer, decision_note: text('decision_note'),
+  }
+}
+let ctx
+
+const nodeCmd = (name) => "node '" + ctx.skill + '/tools/' + name + "'"
+const HUB = '--hub %HUB_URL%', THREE = "<<'EOF'\n%HUB_TOKEN%\n%PLUMB_API_KEY%\n%JEV_API_KEY%\nEOF", ONE = "<<'EOF'\n%HUB_TOKEN%\nEOF"
+const services = (judge) => HUB + ' ' + (judge === 'plumb' ? '--plumb %PLUMB_URL% ' : '') + THREE
+
+const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+function base64(value) {
+  const bytes = []
+  let whole = ''
+  for (const ch of String(value)) whole += ch.length === 1 && /[\uD800-\uDFFF]/.test(ch) ? '\uFFFD' : ch
+  for (const p of encodeURIComponent(whole).split(/(%[0-9A-F]{2})/)) {
+    if (p.length === 3 && p.startsWith('%')) bytes.push(parseInt(p.slice(1), 16))
+    else for (let i = 0; i < p.length; i++) bytes.push(p.charCodeAt(i))
+  }
+  let out = ''
+  for (let i = 0; i < bytes.length; i += 3) {
+    const n = (bytes[i] << 16) | ((bytes[i + 1] ?? 0) << 8) | (bytes[i + 2] ?? 0)
+    out += B64[(n >> 18) & 63] + B64[(n >> 12) & 63] + (i + 1 < bytes.length ? B64[(n >> 6) & 63] : '=') + (i + 2 < bytes.length ? B64[n & 63] : '=')
+  }
+  return out
+}
+
+function toolStop(ran, what, next) {
+  const raw = clip(firstLine(ran.output), 800)
+  if (!raw) return failure(exitWord(ran.code), what + '没有给出结果（退出码 ' + ran.code + '）', next)
+  if (CATEGORY_PREFIX.test(raw)) return new Stop({ status: 'stopped', reason: sentence(raw) + sentence(next) })
+  return failure(exitWord(ran.code), raw, next)
+}
+
+async function sh(command, label) {
+  let ran, rejected = false
+  try { ran = await execute(command, { timeout: LIMIT, label }) }
+  catch (error) { rejected = true; ran = { code: EX.UNAVAILABLE, output: String(error?.message ?? error) } }
+  const code = typeof ran?.code === 'number' ? ran.code : (rejected ? EX.UNAVAILABLE : EX.SOFTWARE), output = String(ran?.output ?? '')
+  return { code, output, timedOut: code !== EX.OK && /Command ended: timeout/i.test(output), rejected }
+}
+async function runTransient(command, label, maxAttempts = 2) {
+  let ran = await sh(command, label)
+  for (let n = 1; n < maxAttempts && !ran.rejected && !ran.timedOut && ran.code === EX.UNAVAILABLE; n++) ran = await sh(command, label)
+  return ran
+}
+async function pipeline(words, label, judge) {
+  const ran = await sh(nodeCmd('pipeline.ts') + ' ' + words + (judge === undefined ? '' : ' ' + services(judge)), label)
+  const value = lastJson(ran.output)
+  if (ran.code !== EX.OK || value === null) throw toolStop(ran, 'pipeline.ts ' + words.split(' ')[0], again)
+  return value
+}
+async function readPosition() {
+  const value = await pipeline('position --state ' + q(ctx.state) + ' --open ' + q(ctx.open) + ' --recompose-run ' + q(RECOMPOSE_DIR) + ' --plan-run ' + q(PLAN_DIR), '读状态')
+  if (value.schema !== 'compile-position@1') throw failure(WORD.unavailable, 'pipeline.ts position 的答复不是 compile-position@1', again)
+  return value
+}
+
+const emptyCheckpoint = () => ({ schema: 'compile-checkpoint@1', node: 'load_position', idempotency: {}, refusals: 0, verified: 0, counted_refusals: [], resubmitted_merges: {}, stopped_unsent: {}, batch_merges: {} })
+function normalizeCheckpoint(raw) {
+  if (!raw || typeof raw !== 'object' || raw.schema !== 'compile-checkpoint@1') return null
+  const cp = emptyCheckpoint()
+  if (typeof raw.node === 'string') cp.node = raw.node
+  if (typeof raw.refusals === 'number') cp.refusals = raw.refusals
+  if (typeof raw.verified === 'number') cp.verified = raw.verified
+  if (Array.isArray(raw.counted_refusals)) cp.counted_refusals = [...raw.counted_refusals]
+  for (const k of ['idempotency', 'resubmitted_merges', 'stopped_unsent', 'batch_merges']) if (raw[k] && typeof raw[k] === 'object') cp[k] = { ...raw[k] }
+  return cp
+}
+const saveCheckpoint = (cp) => pipeline('checkpoint --state ' + q(ctx.state) + ' --result ' + base64(JSON.stringify(cp)), '写检查点')
+
+async function runStateGraph({ initialNode, state, nodes, edges, onTransition, maxSteps = GRAPH_STEPS_MAX }) {
+  let node = initialNode
+  for (let steps = 0; steps < maxSteps; steps++) {
+    const handler = nodes[node]
+    if (typeof handler !== 'function') throw failure(WORD.unavailable, '工作流状态图缺少节点 ' + node, again)
+    const out = await handler(state)
+    if (out && out.terminal !== undefined) {
+      if (onTransition) await onTransition(state, node, 'done', null)
+      return out.terminal
+    }
+    const nextNode = edges[node]?.[out?.event]
+    if (!nextNode) throw failure(WORD.unavailable, '工作流状态图没有定义转移：' + node + ' -(' + String(out?.event) + ')-> ?', again)
+    if (onTransition) await onTransition(state, node, out.event, nextNode)
+    node = nextNode
+  }
+  throw failure(WORD.unavailable, '工作流状态图超过最大步数 ' + maxSteps + ' 仍未结束', again)
+}
+
+async function writeLoop(judge) {
+  phase('编写')
+  const stateArg = '--state ' + q(ctx.state), run = (words, label) => pipeline(words, label, judge), running = new Map()
+  const launch = (action) => running.set(action.label, agent(action.description, { agentType: action.subagent_type, label: action.label, phase: action.label.split(' ')[0] }).then((v) => ({ action, byItself: v !== null && v !== undefined }), () => ({ action, byItself: false })))
+  const start = (step) => { for (const action of step.actions ?? []) if (!running.has(action.label)) launch(action); return step }
+  let step = start(await run('resume ' + stateArg, 'resume')), broken = 0, interrupted
+  for (let pauses = 0; ; ) {
+    if (running.size) {
+      const { action, byItself } = await Promise.race([...running.values()])
+      const label = action.label
+      if (!byItself) {
+        if (++broken >= 6) { interrupted = '子代理连续 ' + broken + ' 次没有跑成（模型服务出错，或被停下），流水线状态没有动，没有一条用例为此耗次数'; break }
+        step = start(await run('resume ' + stateArg + ' --pause ' + Math.min(60 * broken, 300), label + ' 没有跑成，稍后再派'))
+        running.delete(label); launch(action); continue
+      }
+      broken = 0; running.delete(label)
+      step = start(await run('next ' + stateArg + " --finished '" + label + "'", '处理 ' + label + ' 的结果'))
+      pauses = 0; continue
+    }
+    const waiting = (step.waiting ?? []).length
+    if ((!waiting && !(step.running ?? []).length) || ++pauses > 40) break
+    step = start(await run('resume ' + stateArg + (waiting ? ' --pause 60' : ''), waiting ? '等服务恢复' : 'resume'))
+  }
+  const { actions, ...result } = step
+  log(interrupted ?? '编写循环结束：就绪 ' + result.ready.length + ' 条，停下 ' + result.stopped.length + ' 条')
+  if (interrupted) throw failure(WORD.unavailable, interrupted, '服务恢复后' + again)
+  if (!result.all_done) {
+    const reasons = (result.waiting ?? []).map((r) => r.label + '：' + clip(String(r.reason), 160)).join('；')
+    throw failure(WORD.unavailable, (result.waiting ?? []).length + ' 条用例的关口在等服务恢复，等了一阵仍没有好（' + reasons + '）', '稍后' + again)
+  }
+  return result
+}
+
+async function openCompile() {
+  phase('开运行')
+  const judge = ctx.judge
+  const flags = (list) => list.filter(([, v]) => v !== undefined).map(([k, v]) => '--' + k + ' ' + q(v))
+  const headOpt = flags([['product', ctx.product], ['build', ctx.build], ['booking', ctx.booking]])
+  const tailOpt = flags([['version', ctx.version], ['autoid', ctx.autoid], ['scope', ctx.scope], ['exclude', ctx.exclude], ['contract', ctx.contract], ['inventory', ctx.inventory], ['profile', ctx.profile]])
+  const words = [
+    HUB, ...(judge === 'plumb' ? ['--plumb %PLUMB_URL%'] : []), '--subject ' + q(ctx.subject), ...headOpt,
+    ...(ctx.bookingAcquired ? ['--booking-acquired yes'] : []), '--out ' + q(ctx.open), ...tailOpt,
+    ...(ctx.recomposeRun !== undefined && ctx.recomposeRecord !== undefined ? ['--recompose-run ' + q(ctx.recomposeRun), '--recompose-record ' + q(ctx.recomposeRecord)] : []),
+    ...(judge === 'plumb' ? [] : ['--judge ' + judge]),
+  ]
+  const ran = await sh(nodeCmd('open-compile.ts') + ' ' + words.join(' ') + ' ' + THREE, '开运行')
+  const line = firstLine(ran.output), dec = lastJson(ran.output)
+  if (ran.code === EX.OK && line.startsWith('就绪：')) { log(line); return }
+  if (ran.code !== EX.OK && dec?.schema === 'open-compile-decision@1') {
+    throw new Stop({ status: 'needs_decision', question: dec.question, options: dec.options, pass_back: dec.pass_back })
+  }
+  // Plumb not ready requires a user choice; returning needs_decision leaves no open-compile.json so re-entry re-runs cleanly.
+  if (judge === 'plumb' && ran.code !== EX.OK && line !== '' && line.split('；另：').every((p) => PLUMB_NOT_READY.test(p))) {
+    throw new Stop({
+      status: 'needs_decision', question: 'Plumb 判定服务现在没有就绪，这次编译还没有开始（工具的原话：' + clip(line, 500) + '）。这次怎么办？',
+      options: [
+        { answer: 'wait', label: '等 Plumb 就绪后再试：判断方式仍是 Plumb' },
+        { answer: 'jev', label: '这次改用 Jev 判断：原始用例的步骤、写出的命令和手册片段会发到 TypeSafe，Jev 的回答只作参考，未经确认' },
+        { answer: 'model', label: '这次不经 Plumb，改用通用大模型判断：命令核验只做命令树的程序核对，场景保真由独立盲审判断，独立性比 Plumb 弱' },
+      ],
+      pass_back: '把使用者的选择写成 answer（wait、jev 或 model），其余参数不变，再启动 compile-flow',
+    })
+  }
+  throw toolStop(ran, 'open-compile.ts', '处理这一行说的问题后' + again)
+}
+
+async function mergeSegmented(g, s, plansDir, outDir = s.merge.dir, batchNo = undefined) {
+  phase('合并')
+  const cmd = nodeCmd('open-merge.ts') + ' ' + HUB + ' --open ' + q(s.open) + ' --plans ' + q(plansDir) + ' --model ' + q(ctx.model) + ' --out ' + q(outDir) + (batchNo !== undefined ? ' --batch ' + batchNo : '') + ' ' + ONE
+  for (let step = 1; step <= MERGE_STEPS_MAX; step++) {
+    const ran = await runTransient(cmd, '合并（第 ' + step + ' 步）'), op = lastJson(ran.output), line = firstLine(ran.output)
+    if (ran.code === EX.OK) {
+      if (op && op.done === false) {
+        const meta = op.metadata && typeof op.metadata === 'object' ? op.metadata : {}, stepName = String(meta.step ?? step)
+        g.cp.idempotency[idemKey(s.plan_run, 'open_merge', outDir + ':' + stepName)] = String(meta.merge_run ?? stepName)
+        g.dirty = true; log('合并进度：' + stepName + (meta.next_step ? ' → ' + meta.next_step : '')); continue
+      }
+      if ((op && op.done === true && op.response) || line.startsWith('合并通过：')) {
+        const res = op?.response ?? op
+        g.cp.idempotency[idemKey(s.plan_run, 'open_merge', outDir)] = String(res?.merge_run ?? 'done')
+        g.dirty = true; log(res?.merge_run ? ('合并通过：脚本合并运行 ' + res.merge_run) : line); return null
+      }
+    }
+    const errObj = op && typeof op.error === 'object' ? op.error : null, cases = errObj?.cases ?? op?.cases
+    if (Array.isArray(cases) && cases.length) return { line: String(errObj?.message ?? line), cases }
+    throw toolStop(ran, 'open-merge.ts', again)
+  }
+  throw failure(WORD.unavailable, '脚本合并超过 ' + MERGE_STEPS_MAX + ' 步仍未完成', again)
+}
+
+async function waitReturns(s, run = s.merge.run, outDir = s.returns.dir) {
+  phase('上机')
+  for (let slice = 1, unavailable = 0; slice <= WAIT_SLICES; slice++) {
+    const ran = await sh(nodeCmd('download-returns.ts') + ' ' + HUB + ' --run ' + q(run) + ' --out ' + q(outDir) + ' --wait ' + WAIT_SLICE + ' ' + ONE, '等上机结果（第 ' + slice + ' 段）')
+    const op = lastJson(ran.output), line = firstLine(ran.output)
+    if (ran.code === EX.OK && op) return op.done === true && op.response && typeof op.response === 'object' ? op.response : op
+    const fatal = ran.rejected || ran.timedOut || [EX.USAGE, EX.DATAERR, EX.NOPERM, EX.CONFIG, EX.SOFTWARE].includes(ran.code)
+    const sliceIncomplete = ran.code === EX.TEMPFAIL || (!fatal && ((op && op.done === false) || line === '' || /还没有结束/.test(line)))
+    if (ran.code === EX.UNAVAILABLE && !(op && op.done === false && /还没有结束/.test(String(op.error?.message ?? line)))) {
+      if (++unavailable > 2) throw toolStop(ran, 'download-returns.ts', again)
+    } else if (!sliceIncomplete) throw toolStop(ran, 'download-returns.ts', again)
+    else unavailable = 0
+    log('上机验证还没有结束，接着等（第 ' + slice + ' 段）')
+  }
+  throw failure(WORD.unavailable, '上机验证等了 ' + Math.round((WAIT_SLICES * WAIT_SLICE) / 60) + ' 分钟还没有结束，设备输出尚未保存', again + '，接着等这一轮')
+}
+
+const ANALYSIS = {
+  type: 'object', additionalProperties: false,
+  properties: {
+    judged: { type: 'string', description: 'The conclusion for this case and its cause, in one or two sentences, as the model judgment it is (not confirmed). Use the conclusion words the task file names.' },
+    cause: { type: 'string', description: 'One line, at most 200 characters, without line breaks: how the device answered and where that differs from the expectation.' },
+    remedy: { type: 'string', description: 'What happens next and who does it. When the manual or an example supports a hypothesis that has not been tried yet, name it here.' },
+    evidence: { type: 'string', description: 'One contiguous passage copied verbatim from ONE device output file of this round for this case (its log.txt or one session file). Do not paraphrase, join, shorten or take it from two files.' },
+    attribution: { type: 'string', description: 'Optional. The code of the cause, from the list the task file gives. Leave it out when unsure.' },
+    defect_candidate: { type: 'object', additionalProperties: false, description: 'Optional, only when the device itself is suspected and the task file allows it.', properties: { repro: { type: 'string' }, expected: { type: 'string', description: 'Copied verbatim from the original case.' }, actual: { type: 'string', description: 'Copied verbatim from the device output.' } }, required: ['repro', 'expected', 'actual'] },
+    author_conflict: { type: 'object', additionalProperties: false, description: 'Optional, only when the original case and the manual of the same build contradict each other.', properties: { author: { type: 'string', description: 'Copied verbatim from the original case.' }, manual: { type: 'string', description: 'Copied verbatim from the manual.' }, reference: { type: 'string', description: 'The manual reference line of the downloaded files.' } }, required: ['author', 'manual', 'reference'] },
+  },
+  required: ['judged', 'cause', 'remedy', 'evidence'],
+}
+
+async function analyze(g, s, rows) {
+  phase('失败分析')
+  const kept = new Set(), told = new Map()
+  for (let attempt = 1; attempt <= ANALYSIS_TRIES; attempt++) {
+    const todo = rows.filter((r) => !kept.has(r.index) && !g.cp.idempotency[idemKey(s.round_dir, 'note', r.index + ':' + (r.prior.length + 1))])
+    if (!todo.length) break
+    const tasks = []
+    for (const r of todo) {
+      const n = r.prior.length + 1
+      const hist = n === 1 ? '' : ' --round ' + n + ' --prior-plans ' + q(r.prior.map((p) => p.plans).join(',')) + ' --prior-returns ' + q(r.prior.map((p) => p.returns).join(',')) + (r.prior.every((p) => p.notes) ? ' --prior-notes ' + q(r.prior.map((p) => p.notes).join(',')) : '')
+      const note = '这一轮跑的计划在 cases/' + r.k + '/ready/' + r.index + '.json，这一轮的设备回传在 ' + s.returns.done + '（索引 index.json）'
+      const made = await sh(nodeCmd('task-brief.ts') + " --role '失败分析' --case " + q(r.autoid) + ' --brief ' + q(r.log ? s.returns.done + '/' + r.log : s.returns.done) + ' --out ' + q(within(s.round_dir, 'analysis/' + r.index + '.json')) + ' --task-file ' + q('tasks/analysis/' + r.k + '-' + n + '-' + attempt + '.md') + ' --run ' + q(s.plan_dir) + ' --item ' + q(r.item_file) + hist + ' --note ' + q(safe(note)), '派失败分析 ' + r.k)
+      if (made.code !== EX.OK || firstLine(made.output) === '') throw toolStop(made, 'task-brief.ts', again)
+      tasks.push({ row: r, prompt: made.output.trim() })
+    }
+    const answers = await Promise.all(tasks.map(async ({ row: r, prompt }) => {
+      const earlier = told.get(r.index)
+      try { return await agent(prompt + '\n\n' + HAND_BACK + (earlier === undefined ? '' : '\n上一次交回的结论没有被收下：' + earlier + '。请改正后再交回。'), { agentType: 'failure-attribution:failure-attributor', label: '失败分析 ' + r.k, phase: '失败分析', schema: ANALYSIS }) } catch { return null }
+    }))
+    for (const [n, { row: r }] of tasks.entries()) {
+      const answer = answers[n]
+      if (answer === null || typeof answer !== 'object') { told.set(r.index, '没有收到结构化的结论'); continue }
+      const ran = await sh(nodeCmd('pipeline.ts') + ' note --dir ' + q(s.notes.dir) + ' --autoid ' + q(r.autoid) + ' --index ' + q(r.index) + ' --round ' + (r.prior.length + 1) + ' --returns ' + q(s.returns.done) + ' --result ' + base64(JSON.stringify(answer)), '记下失败分析 ' + r.k)
+      if (ran.code === EX.OK) { kept.add(r.index); g.cp.idempotency[idemKey(s.round_dir, 'note', r.index + ':' + (r.prior.length + 1))] = r.autoid; g.dirty = true }
+      else told.set(r.index, clip(firstLine(ran.output), 600))
+    }
+  }
+  const left = rows.filter((r) => !kept.has(r.index) && !s.notes.have.includes(r.index)).map((r) => r.k)
+  log('失败分析：' + kept.size + ' 条已记下' + (left.length ? '；' + left.join('、') + ' 没有得到可收下的结论，交付说明里只写流水线记下的事实' : ''))
+  return kept.size
+}
+
+function activeBatchesFor(g, s) {
+  const rec = g?.pos?.opened?.record
+  if (!rec || !Array.isArray(rec.batches) || rec.batches.length <= 1) return []
+  const excluded = new Set((s.excluded ?? []).map((row) => row.autoid))
+  return rec.batches.filter((b) => Array.isArray(b.cases) && b.cases.some((id) => !excluded.has(id)))
+}
+
+async function deliver(pos, g) {
+  phase('交付')
+  const s = pos.state, rec = pos.opened?.record
+  const batchRuns = ((g?.cp?.batch_merges?.[s.plan_run] ?? []).map((row) => row.merge_run).filter(Boolean))
+  const allRuns = [...new Set([...(s.merge_runs ?? []), ...batchRuns])]
+  const words = [HUB, '--runs ' + q(allRuns.join(',')), '--recompose ' + q(s.recompose_run), '--state ' + q(ctx.state), ...(s.returns.done ? ['--returns ' + q(s.returns.done)] : []), '--open ' + q(s.open), '--out ' + q(s.delivery.dir), ...(ctx.keepBooking ? ['--keep-booking yes'] : ctx.releaseBooking ? ['--release-booking yes'] : [])]
+  const ran = await sh(nodeCmd('assemble-delivery.ts') + ' ' + words.join(' ') + ' ' + ONE, '组交付目录'), value = lastJson(ran.output)
+  if (value !== null && Array.isArray(value.hints)) {
+    if (ran.code === EX.OK && value.hints.length === 0) {
+      log(String(value.message ?? '交付目录已组好'))
+      return {
+        status: 'done', delivery: value.out, reply: value.reply, totals: value.totals, files: Object.keys(value.files ?? {}), cases: value.cases, booking: value.booking, judge: s.judge, reviewed: s.reviewed, excluded: s.excluded,
+        ...(value.clarification_batch ? { clarification_batch: value.clarification_batch } : {}),
+        ...(typeof rec?.estimated_minutes === 'number' ? { estimated_minutes: rec.estimated_minutes } : {}),
+        ...(Array.isArray(rec?.batches) ? { batches: rec.batches } : {}),
+      }
+    }
+    const shown = value.hints.slice(0, 5).map((h) => h.autoid + '：' + h.missing).join('；')
+    throw new Stop({ status: 'stopped', reason: sentence(WORD.unavailable + '：交付目录还缺 ' + value.hints.length + ' 项（' + clip(shown, 600) + '）') + sentence(DELIVERY_NEXT + (value.hints[0]?.next_action ? '；第一项的下一步：' + value.hints[0].next_action : '')), hints: value.hints, delivery: value.out })
+  }
+  throw toolStop(ran, 'assemble-delivery.ts', again)
+}
+
+async function stopCompile() {
+  const words = ['stop --state ' + q(ctx.state), HUB, '--open ' + q(ctx.open), ...(ctx.keepBooking ? ['--keep-booking yes'] : ctx.releaseBooking ? ['--release-booking yes'] : [])]
+  const ran = await sh(nodeCmd('pipeline.ts') + ' ' + words.join(' ') + ' ' + ONE, '停下编译'), value = lastJson(ran.output)
+  if (ran.code !== EX.OK || value === null) throw toolStop(ran, 'pipeline.ts stop', again)
+  log(String(value.message ?? '已停下编译'))
+  return {
+    status: 'stopped',
+    stopped_by_user: true,
+    stopped_at_step: value.stopped_at_step,
+    active_remote_jobs: value.active_remote_jobs ?? [],
+    ...(value.active_remote_jobs_unknown ? { active_remote_jobs_unknown: true } : {}),
+    environment_released: value.environment_released === true,
+    booking: value.booking ?? null,
+    reason: sentence(String(value.message ?? '已停下编译')),
+    message: value.message,
+  }
+}
+
+function nothingDelivered(pos) {
+  const s = pos.state, n = s.excluded.length, lines = s.excluded.map((r) => '- 原始用例 ' + r.autoid + ' ' + r.title + '：' + r.reason)
+  return { status: 'done', delivery: null, reply: ['原始脑图共 ' + n + ' 条用例：生成成功 0 条，失败 ' + n + ' 条。', '没有生成成功的用例，没有自动化用例 Excel。', '', '失败的 ' + n + ' 条：', ...lines, '', '测试环境的预订仍保留。不再使用时请要求释放。'].join('\n'), totals: { cases: n, delivered: 0, failed: 0, unsettled: 0, unrun: n }, files: [], judge: s.judge, reviewed: s.reviewed, excluded: s.excluded }
+}
+
+const refusedTooOften = (w) => failure(WORD.unavailable, 'Hub 一再不接受脚本合并，重交 ' + REFUSALS_MAX + ' 次仍没有判正确（' + clip(String(w), 600) + '）', '这几条的写法要使用者或维护者看过 Hub 的原话后再定；定好后' + again)
+const pendingResidueChecks = (g, s) => (s.residue_checks?.checks ?? []).filter((c) => !g.cp.idempotency[idemKey(s.merge.run ?? s.plan_run, 'residue_check', c.device + ':' + c.line)])
+const residueSummary = (g, s) => { const k = (s.merge.run ?? s.plan_run) + ':residue_check:', d = Object.entries(g.cp.idempotency).filter(([x]) => x.startsWith(k)).map(([, v]) => String(v)); return d.length ? '；已只读核对设备残留：' + d.join('，') : '' }
+const countRefusal = async (g, key, line) => {
+  if (key && !g.cp.counted_refusals.includes(key)) g.cp.counted_refusals.push(key)
+  g.cp.refusals += 1; g.dirty = true
+  if (g.cp.refusals > REFUSALS_MAX) { await saveCheckpoint(g.cp); throw refusedTooOften(line) }
+}
+
+const NEXT_SELF = { next: 'load_position' }
+const EDGES = {
+  load_position: { need_open: 'open_compile', need_init: 'download_and_init', route: 'route_round' },
+  open_compile: { opened: 'load_position' }, download_and_init: { initialized: 'load_position' },
+  route_round: { write_cases: 'write_cases', resolve_conflict: 'resolve_conflict', retry_stopped: 'retry_stopped', reopen_stopped: 'reopen_stopped', reopen_refused: 'reopen_refused', merge_step: 'merge_step', wait_returns: 'wait_returns', residue_check: 'residue_check', handle_unsent: 'handle_unsent', analyze_and_rework: 'analyze_and_rework', deliver: 'deliver' },
+  write_cases: NEXT_SELF, resolve_conflict: NEXT_SELF, retry_stopped: NEXT_SELF, reopen_stopped: NEXT_SELF, reopen_refused: NEXT_SELF, merge_step: NEXT_SELF, wait_returns: NEXT_SELF, residue_check: NEXT_SELF, handle_unsent: NEXT_SELF, analyze_and_rework: NEXT_SELF, deliver: {},
+}
+
+async function compile() {
+  if (ctx.stop) return stopCompile()
+  phase('开运行')
+  const state = { pos: null, cp: null, cpSynced: false, dirty: false, lastMark: '', lastUnsent: null }
+  const nodes = {
+    async load_position(g) {
+      g.pos = await readPosition()
+      if (!g.cpSynced) { g.cp = normalizeCheckpoint(g.pos.checkpoint) ?? emptyCheckpoint(); g.cpSynced = true }
+      if (!g.pos.scope_card) throw failure(WORD.missing, '工作目录里没有 scope.md（使用者的范围原话）', '请主会话先写好 scope.md（首行 # 使用者原话，由主会话记录，正文逐字抄录范围）后' + again)
+      if (!g.pos.opened.exists) return { event: 'need_open' }
+      if (!g.pos.state) return { event: 'need_init' }
+      const s = g.pos.state
+      const mark = JSON.stringify([s.plan_run, s.counts, s.merge, s.returns, s.volume, s.notes, s.stopped, s.conflicts ?? [], g.cp.resubmitted_merges, g.cp.stopped_unsent, Object.keys(g.cp.idempotency).filter((k) => k.includes(':residue_check:'))])
+      if (mark === g.lastMark) throw failure(WORD.unavailable, '上一步没有让状态往前走', '请维护者看一眼状态文件（' + ctx.state + '）；' + again)
+      g.lastMark = mark; return { event: 'route' }
+    },
+    async open_compile(g) { await openCompile(); g.cp.idempotency[idemKey('compile', 'open_compile', '1')] = ctx.open; g.dirty = true; return { event: 'opened' } },
+    async download_and_init(g) {
+      const r = g.pos.opened.record
+      if (r === null || typeof r.recompose_run !== 'string' || typeof r.plan_run !== 'string') throw failure(WORD.invalid, ctx.open + ' 读不出 open-compile.ts 写的记录', '核对这个文件，不手改；它不是这次编译的就另给一个 args.open 名字后' + again)
+      if (!g.pos.downloads.recompose) { const ran = await runTransient("node '" + ctx.recompose + "/tools/download-run.ts' " + HUB + ' --run ' + q(r.recompose_run) + ' --out ' + q(RECOMPOSE_DIR) + ' ' + ONE, '下载重组运行'); if (ran.code !== EX.OK) throw toolStop(ran, 'download-run.ts', again) }
+      if (!g.pos.downloads.plan) { const ran = await runTransient(nodeCmd('download-run.ts') + ' ' + HUB + ' --run ' + q(r.plan_run) + ' --out ' + q(PLAN_DIR) + ' ' + ONE, '下载脚本编写运行'); if (ran.code !== EX.OK) throw toolStop(ran, 'download-run.ts', again) }
+      await pipeline('init --recompose-run ' + q(RECOMPOSE_DIR) + ' --plan-run ' + q(PLAN_DIR) + ' --open ' + q(ctx.open) + ' --model ' + q(ctx.model) + ' --state ' + q(ctx.state), '开流水线')
+      g.cp.idempotency[idemKey(r.plan_run, 'init', '1')] = ctx.state; g.dirty = true; return { event: 'initialized' }
+    },
+    async route_round(g) {
+      const s = g.pos.state
+      if (s.counts.unfinished > 0) return { event: 'write_cases' }
+      if (Array.isArray(s.conflicts) && s.conflicts.length > 0) {
+        const cf = s.conflicts[0]
+        if ((ctx.answer === 'modify_condition' || ctx.answer === 'report_device_issue') && !g.cp.idempotency[idemKey(s.plan_run, 'conflict', cf.k + ':' + cf.step_n)]) return { event: 'resolve_conflict' }
+        throw new Stop({
+          status: 'needs_decision',
+          question: '第 ' + cf.prior_rejection.round + ' 轮设备拒收与保真审计冲突（' + cf.autoid + ' 作者步骤 ' + cf.step_n + '：' + (cf.reason || cf.fidelity_rationale) + '）。怎么裁决？',
+          options: [
+            { answer: 'modify_condition', label: '按修改条件继续：允许编写器按设备约束修改条件并说明理由后重走核对' },
+            { answer: 'report_device_issue', label: '上报设备问题：将本条标为不进卷，在交付报告里按设备拒收与保真冲突披露' },
+          ],
+          pass_back: { conflict: cf },
+        })
+      }
+      if (s.stopped.some((r) => !r.retried)) return { event: 'retry_stopped' }
+      if (s.stopped.length) return { event: 'reopen_stopped' }
+      if (s.counts.ready === 0) return { event: 'deliver' }
+      if (!s.merge.run) return { event: s.merge.refused ? 'reopen_refused' : 'merge_step' }
+      if (pendingResidueChecks(g, s).length) return { event: 'residue_check' }
+      if (!s.returns.done) return { event: s.returns.unsent && g.cp.resubmitted_merges[s.merge.run] !== s.returns.dir && g.cp.stopped_unsent[s.merge.run] !== s.returns.dir ? 'handle_unsent' : 'wait_returns' }
+      return { event: s.returns.all_passed || s.volume?.result ? 'deliver' : 'analyze_and_rework' }
+    },
+    async write_cases(g) { await writeLoop(g.pos.state.judge); return { event: 'next' } },
+    async resolve_conflict(g) {
+      const s = g.pos.state, cf = s.conflicts[0], note = ctx.decision_note || (ctx.answer === 'modify_condition' ? '按设备限制调整作者步骤条件' : '上报设备不支持，按不进卷披露')
+      await pipeline('retry --state ' + q(ctx.state) + ' --case ' + q(cf.k) + ' --ruling ' + ctx.answer + ' --note ' + q(note), '裁决冲突 ' + cf.k)
+      g.cp.idempotency[idemKey(s.plan_run, 'conflict', cf.k + ':' + cf.step_n)] = ctx.answer; g.dirty = true; return { event: 'next' }
+    },
+    async retry_stopped(g) { for (const r of g.pos.state.stopped.filter((x) => !x.retried)) await pipeline('retry --state ' + q(ctx.state) + ' --case ' + q(r.k) + ' --note ' + q(RETRY_NOTE), '重做 ' + r.k); return { event: 'next' } },
+    async reopen_stopped(g) { const s = g.pos.state; await pipeline('reopen --state ' + q(ctx.state) + ' --open ' + q(s.open), '排除停下的用例，新开运行', s.judge); return { event: 'next' } },
+    async reopen_refused(g) { const s = g.pos.state; if (!g.cp.counted_refusals.includes(s.merge.refused)) await countRefusal(g, s.merge.refused, s.merge.refused); await pipeline('reopen --state ' + q(ctx.state) + ' --open ' + q(s.open) + ' --refused ' + q(s.merge.refused), '合并被拒，新开运行', s.judge); return { event: 'next' } },
+    async merge_step(g) {
+      const s = g.pos.state, resume = s.merge.in_progress && typeof s.plans.latest === 'string' && s.plans.latest !== '', plansDir = resume ? s.plans.latest : s.plans.dir
+      if (!resume) { await pipeline('collect --state ' + q(ctx.state) + ' --out ' + q(plansDir), '收拢就绪的计划'); g.cp.idempotency[idemKey(s.plan_run, 'collect', plansDir)] = plansDir; g.dirty = true }
+      const batches = activeBatchesFor(g, s)
+      const handleRefused = async (refused) => {
+        const refusedFile = (await readPosition()).state.merge.refused
+        if (refusedFile) { await countRefusal(g, refusedFile, refused.line); return { event: 'next' } }
+        await countRefusal(g, null, refused.line)
+        for (const item of new Set(refused.cases.map((r) => String(r.item)))) {
+          const words = refused.cases.filter((r) => String(r.item) === item).map((r) => r.words).join('；')
+          await pipeline('retry --state ' + q(ctx.state) + ' --case ' + q(item) + ' --note ' + q(safe('Hub 在脚本编写运行里的原话：' + words)), '退回 ' + item)
+        }
+        return { event: 'next' }
+      }
+      if (batches.length > 1) {
+        const merged = []
+        for (let idx = 0; idx < batches.length; idx++) {
+          const b = batches[idx], dir = idx === 0 ? s.merge.dir : s.merge.dir + '-b' + b.batch
+          const refused = await mergeSegmented(g, s, plansDir, dir, b.batch)
+          if (refused !== null) return handleRefused(refused)
+          merged.push({ batch: b.batch, dir, merge_run: g.cp.idempotency[idemKey(s.plan_run, 'open_merge', dir)] })
+        }
+        g.cp.batch_merges[s.plan_run] = merged; g.dirty = true; return { event: 'next' }
+      }
+      const onlyBatch = batches.length === 1 && Array.isArray(g.pos.opened.record?.batches) && g.pos.opened.record.batches.length > 1 ? batches[0].batch : undefined
+      const refused = await mergeSegmented(g, s, plansDir, s.merge.dir, onlyBatch)
+      if (refused === null) return { event: 'next' }
+      return handleRefused(refused)
+    },
+    async wait_returns(g) {
+      const s = g.pos.state, batchRows = g.cp.batch_merges?.[s.plan_run]
+      if (Array.isArray(batchRows) && batchRows.length > 1) {
+        let anyUnsent = null
+        for (let idx = 0; idx < batchRows.length; idx++) {
+          const row = batchRows[idx], outDir = idx === 0 ? s.returns.dir : s.returns.dir + '-b' + row.batch, key = idemKey(row.merge_run, 'returns', outDir)
+          if (g.cp.idempotency[key] === 'effective') continue
+          const waited = await waitReturns(s, row.merge_run, outDir), unsentOnly = Number(waited?.outcomes?.not_dispatched ?? 0) > 0 && !Number(waited?.outcomes?.effective ?? 0)
+          if (unsentOnly) { anyUnsent = waited; break }
+          g.cp.idempotency[key] = 'effective'; g.dirty = true
+        }
+        g.lastUnsent = anyUnsent
+        if (!anyUnsent && ++g.cp.verified > s.limits.device_rounds + s.limits.volumes) { g.dirty = true; await saveCheckpoint(g.cp); throw failure(WORD.unavailable, '上机验证已经做了 ' + (g.cp.verified - 1) + ' 次，超过了每条用例最多 ' + s.limits.device_rounds + ' 轮加交付卷最多 ' + s.limits.volumes + ' 次', '请维护者看一眼状态文件（' + ctx.state + '）；' + again) }
+        return { event: 'next' }
+      }
+      const waited = await waitReturns(s), unsentOnly = Number(waited?.outcomes?.not_dispatched ?? 0) > 0 && !Number(waited?.outcomes?.effective ?? 0)
+      g.lastUnsent = unsentOnly ? waited : null
+      if (!unsentOnly) {
+        if (++g.cp.verified > s.limits.device_rounds + s.limits.volumes) { g.dirty = true; await saveCheckpoint(g.cp); throw failure(WORD.unavailable, '上机验证已经做了 ' + (g.cp.verified - 1) + ' 次，超过了每条用例最多 ' + s.limits.device_rounds + ' 轮加交付卷最多 ' + s.limits.volumes + ' 次', '请维护者看一眼状态文件（' + ctx.state + '）；' + again) }
+        g.cp.idempotency[idemKey(s.merge.run, 'returns', s.returns.dir)] = 'effective'; g.dirty = true
+      }
+      return { event: 'next' }
+    },
+    async residue_check(g) {
+      phase('上机')
+      const s = g.pos.state, rc = s.residue_checks
+      for (const chk of pendingResidueChecks(g, s)) {
+        const key = idemKey(s.merge.run ?? s.plan_run, 'residue_check', chk.device + ':' + chk.line)
+        const ran = await runTransient(nodeCmd('device-read.ts') + ' ' + HUB + ' --booking ' + q(rc.booking) + ' --device ' + q(chk.device) + ' --line ' + q(chk.line) + ' --out ' + q(chk.out) + (rc.bed ? ' --bed ' + q(rc.bed) : '') + (rc.inventory ? ' --inventory ' + q(rc.inventory) : '') + ' ' + ONE, '只读核查设备残留 ' + chk.device)
+        if ([EX.USAGE, EX.NOPERM, EX.CONFIG].includes(ran.code)) throw toolStop(ran, 'device-read.ts', again)
+        const res = lastJson(ran.output)
+        g.cp.idempotency[key] = res?.read ? String(res.file ?? chk.out) : 'unread:' + String(res?.why ?? clip(firstLine(ran.output), 120))
+        g.dirty = true; log('设备残留核查（' + chk.device + '）：' + g.cp.idempotency[key])
+      }
+      return { event: 'next' }
+    },
+    async handle_unsent(g) {
+      phase('上机')
+      const s = g.pos.state, raw = s.returns.unsent_facts ?? g.lastUnsent?.missing_facts ?? []
+      const facts = raw.map((r) => (typeof r === 'string' ? { fact: r, next_action: '' } : { fact: String(r?.fact ?? ''), next_action: String(r?.next_action ?? '') })).filter((r) => r.fact !== '')
+      const already = g.cp.resubmitted_merges[s.merge.run], blocked = facts.some((r) => NON_DET_UNSENT.test(r.fact + ' ' + r.next_action))
+      if (!already && !blocked && typeof s.plans.latest === 'string' && s.plans.latest !== '') {
+        g.cp.resubmitted_merges[s.merge.run] = s.returns.dir; g.cp.idempotency[idemKey(s.merge.run, 'resubmit_plans', '1')] = s.returns.dir; g.dirty = false; await saveCheckpoint(g.cp)
+        const ran = await runTransient(nodeCmd('submit-plans.ts') + ' ' + HUB + ' --run ' + q(s.merge.run) + ' --model ' + q(ctx.model) + ' --plans ' + q(s.plans.latest) + ' --timeout-sec ' + MERGE_SUBMIT_WAIT + ' ' + ONE, '原样重交计划 ' + s.merge.run)
+        if (ran.code !== EX.OK) throw toolStop(ran, 'submit-plans.ts', again)
+        log('上机验证未发到设备，已自动原样重交（' + s.merge.run + '），继续等待回传'); return { event: 'next' }
+      }
+      const factText = facts.map((f) => f.fact).join('；'), nextHint = facts.map((f) => f.next_action).filter(Boolean).join('；')
+      g.cp.stopped_unsent[s.merge.run] = s.returns.dir; g.dirty = false; await saveCheckpoint(g.cp)
+      throw failure(WORD.unavailable, '这次上机验证没有发到设备' + (factText ? '（' + clip(factText, 600) + '）' : '') + residueSummary(g, s), (nextHint ? '按这些原因处理（' + clip(nextHint, 300) + '），处理好后' : already ? '已自动原样重交 1 次仍未发到设备，请核对原因后' : '按这些原因处理后') + again + '；这次不算一轮上机，也不返工')
+    },
+    async analyze_and_rework(g) {
+      const s = g.pos.state, todo = s.returns.rows.filter((r) => r.output && !s.notes.have.includes(r.index)), written = todo.length ? await analyze(g, s, todo) : 0
+      if (g.dirty) { await saveCheckpoint(g.cp); g.dirty = false }
+      await pipeline('rework --state ' + q(ctx.state) + ' --open ' + q(s.open) + ' --returns ' + q(s.returns.done) + (s.notes.have.length + written > 0 ? ' --notes ' + q(s.notes.dir) : ''), '返工', s.judge)
+      return { event: 'next' }
+    },
+    async deliver(g) {
+      const s = g.pos.state
+      if (s.counts.ready === 0 && s.merge_runs.length === 0) return { terminal: nothingDelivered(g.pos) }
+      const result = await deliver(g.pos, g)
+      g.cp.idempotency[idemKey('compile', 'deliver', s.delivery.dir)] = 'done'; g.cp.node = 'deliver'; g.dirty = false; await saveCheckpoint(g.cp)
+      return { terminal: result }
+    },
+  }
+  return runStateGraph({
+    initialNode: 'load_position', state, nodes, edges: EDGES,
+    onTransition: async (g, _from, _ev, to) => { if (to) g.cp.node = to; if (g.dirty && g.pos?.opened?.exists) { await saveCheckpoint(g.cp); g.dirty = false } },
+  })
+}
+
+try { ctx = parameters(); return await compile() }
+catch (error) { return error instanceof Stop ? error.result : { status: 'stopped', reason: WORD.unavailable + '：' + sentence(String(error?.message ?? error)) + sentence(again) } }

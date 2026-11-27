@@ -104,21 +104,20 @@ test('read failures, hash mismatch and truncation only add disclosure gaps; dupl
   assert.equal(forgedReads, 0); assert.ok(rejected.gaps.length);
 });
 
-test('offline CLI writes a private disclosure even when mappings are missing and prints only counts/digest', async () => {
+test('domain precheck helper writes a private disclosure even when mappings are missing and returns only counts/digest', async () => {
   const { mkdtemp, readFile, rm, writeFile } = await import('node:fs/promises');
   const { tmpdir } = await import('node:os'); const { join } = await import('node:path');
-  const { main } = await import('../tools/command-domain-precheck.ts');
+  const { runDomainPrecheck } = await import('./command-domain-precheck.ts');
   const directory = await mkdtemp(join(tmpdir(), 'cc-domain-precheck-'));
   try {
     const input = fixture(); delete (input.contract as any).cleanup.rules[0].probe; (input.contract as any).contract_sha256 = runtimeDigest(input.contract as any);
-    await writeFile(join(directory, 'input.json'), JSON.stringify(input)); const lines: string[] = [];
-    assert.equal(await main(['--input', 'input.json', '--out', 'report.json'], line => lines.push(line), directory), 0);
+    await writeFile(join(directory, 'input.json'), JSON.stringify(input));
+    const summary = await runDomainPrecheck({ inputPath: 'input.json', outPath: 'report.json', cwdPath: directory });
     const report = JSON.parse(await readFile(join(directory, 'report.json'), 'utf8')); assert.equal(report.disclosure_only, true); assert.equal(report.rows[0].query, null);
-    assert.doesNotMatch(lines.join(''), /widget|inspect|fixture|command_domain|source:/); assert.equal(JSON.parse(lines[0]).missing, 1);
-    assert.equal(await main(['--input', 'input.json', '--out', 'report.json'], () => {}, directory), 1, 'never overwrite');
-    assert.equal(await main(['--input', 'input.json', '--out', '../escape.json'], () => {}, directory), 1);
+    assert.equal(summary.missing, 1);
+    await assert.rejects(runDomainPrecheck({ inputPath: 'input.json', outPath: 'report.json', cwdPath: directory }), { code: 'EEXIST' });
+    await assert.rejects(runDomainPrecheck({ inputPath: 'input.json', outPath: '../escape.json', cwdPath: directory }), /参数无效|工作目录/);
     await writeFile(join(directory, 'broken.json'), Buffer.from([0xff]));
-    const rejected: string[] = []; assert.equal(await main(['--input', 'broken.json', '--out', 'broken-report.json'], line => rejected.push(line), directory), 1);
-    assert.match(rejected[0], /参数无效.*UTF-8 JSON/);
+    await assert.rejects(runDomainPrecheck({ inputPath: 'broken.json', outPath: 'broken-report.json', cwdPath: directory }), /UTF-8 JSON/);
   } finally { await rm(directory, { recursive: true, force: true }); }
 });

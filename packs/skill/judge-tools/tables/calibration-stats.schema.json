@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "calibration-stats",
+  "description": "Precision, recall, F1, confusion matrix, and Cohen's kappa per question type and task.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["overall", "by_question_type", "by_task", "by_provider"],
+  "properties": {
+    "overall": { "$ref": "#/$defs/bucket" },
+    "by_question_type": { "type": "object", "additionalProperties": { "$ref": "#/$defs/bucket" } },
+    "by_task": { "type": "object", "additionalProperties": { "$ref": "#/$defs/bucket" } },
+    "by_provider": { "type": "object", "additionalProperties": { "$ref": "#/$defs/bucket" } }
+  },
+  "$defs": {
+    "bucket": {
+      "type": "object",
+      "required": ["total", "observed", "excluded_unobserved", "tp", "fn", "fp", "tn", "accuracy", "precision", "recall", "f1", "macro_f1", "cohens_kappa", "confusion_matrix"],
+      "properties": {
+        "total": { "type": "integer", "minimum": 0 },
+        "observed": { "type": "integer", "minimum": 0 },
+        "excluded_unobserved": { "type": "integer", "minimum": 0 },
+        "tp": { "type": "integer", "minimum": 0 },
+        "fn": { "type": "integer", "minimum": 0 },
+        "fp": { "type": "integer", "minimum": 0 },
+        "tn": { "type": "integer", "minimum": 0 },
+        "accuracy": { "type": ["number", "null"] },
+        "precision": { "type": ["number", "null"] },
+        "recall": { "type": ["number", "null"] },
+        "f1": { "type": ["number", "null"] },
+        "macro_f1": { "type": ["number", "null"] },
+        "cohens_kappa": { "type": ["number", "null"] },
+        "confusion_matrix": { "type": "object" }
+      }
+    }
+  }
+}

@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "plan-ir@1",
+  "title": "ModelPlanIr",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "item", "handling"],
+  "properties": {
+    "schema": { "const": "plan-ir@1" },
+    "item": { "type": "string", "minLength": 1 },
+    "handling": { "enum": ["handled", "skipped"] },
+    "reason": { "type": "string", "minLength": 1 },
+    "text": { "type": "string", "minLength": 1 },
+    "address_bindings": {
+      "type": "object",
+      "additionalProperties": { "type": "object", "additionalProperties": false, "required": ["role", "family"], "properties": { "role": { "enum": ["dut_interface", "backend_server", "client_host", "leased_ip", "custom"] }, "family": { "enum": ["ipv4", "ipv6"] }, "device": { "type": "string", "minLength": 1 }, "same_subnet_as": { "type": "string", "minLength": 1 }, "exclude_seats": { "type": "array", "items": { "type": "string", "minLength": 1 } }, "literal": { "type": "string", "minLength": 1 }, "author_case_literal": { "type": "string", "minLength": 1 } } }
+    },
+    "cleanup_mode": { "enum": ["auto", "none", "manual"] },
+    "manual_cleanup_blocks": {
+      "type": "array",
+      "items": { "type": "object", "additionalProperties": false, "required": ["step_or_block_id", "call", "reason", "rationale"], "properties": { "step_or_block_id": { "type": "string", "minLength": 1 }, "call": { "$ref": "#/$defs/call" }, "description": { "type": "string", "minLength": 1 }, "author_step_refs": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } }, "precondition_locator": { "$ref": "#/$defs/quoteLocator" }, "reason": { "type": "string", "minLength": 1 }, "rationale": { "type": "string", "minLength": 1 } } }
+    },
+    "slot_bindings": {
+      "type": "array",
+      "items": { "type": "object", "additionalProperties": false, "required": ["slot", "assertions"], "properties": { "slot": { "type": "string", "minLength": 1 }, "assertions": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } } } }
+    },
+    "steps": {
+      "type": "array",
+      "items": { "type": "object", "additionalProperties": false, "required": ["object", "method", "args", "keywords"], "properties": { "id": { "type": "string", "minLength": 1 }, "object": { "type": "string", "minLength": 1 }, "method": { "type": "string", "minLength": 1 }, "args": { "type": "array", "items": { "type": "string" } }, "keywords": { "type": "object", "additionalProperties": { "anyOf": [{ "type": "string" }, { "type": "integer", "minimum": 0 }] } }, "description": { "type": "string", "minLength": 1 }, "author_step_refs": { "type": "array", "minItems": 1, "maxItems": 32, "items": { "type": "string", "minLength": 1 } }, "precondition_locator": { "$ref": "#/$defs/quoteLocator" } } }
+    },
+    "expects": {
+      "type": "array",
+      "items": { "type": "object", "additionalProperties": false, "required": ["after", "locator"], "properties": { "id": { "type": "string", "minLength": 1 }, "op": { "enum": ["not_found"] }, "after": { "type": "integer", "minimum": 1 }, "text": { "type": "string", "minLength": 1 }, "locator": { "$ref": "#/$defs/quoteLocator" }, "basis": { "enum": ["model_judgment"] }, "rationale": { "type": "string", "minLength": 1 } } }
+    },
+    "blocks": {
+      "type": "array",
+      "items": {
+        "type": "object", "additionalProperties": false, "required": ["id", "kind"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 }, "kind": { "enum": ["CONFIG", "OBSERVE_ASSERT", "OBSERVE_ONLY", "CAPTURE", "SELECT_CELL", "CAPTURE_COMPARE", "EXPECT_FROM", "SLEEP", "STEP", "RESTORE_FROM"] },
+          "description": { "type": "string", "minLength": 1 }, "author_step_refs": { "type": "array", "minItems": 1, "maxItems": 32, "items": { "type": "string", "minLength": 1 } }, "call": { "$ref": "#/$defs/call" },
+          "output": { "type": "string", "minLength": 1 }, "register": { "type": "string", "minLength": 1 }, "input_register": { "type": "string", "minLength": 1 }, "from": { "type": "string", "minLength": 1 }, "for": { "type": "string", "minLength": 1 }, "expected_from": { "type": "string", "minLength": 1 },
+          "left": { "type": "string", "minLength": 1 }, "right": { "type": "string", "minLength": 1 }, "relation": { "type": "string", "minLength": 1 }, "op": { "type": "string", "minLength": 1 }, "locator": { "$ref": "#/$defs/quoteLocator" }, "expectation": { "type": "string", "minLength": 1 }, "criterion": { "type": "string", "minLength": 1 },
+          "table": { "type": "object", "additionalProperties": false, "required": ["format", "separator", "columns", "header"], "properties": { "format": { "type": "string", "minLength": 1 }, "separator": { "type": "string" }, "columns": { "type": "integer", "minimum": 1 }, "header": { "type": "boolean" } } },
+          "column": { "type": "integer", "minimum": 1 }, "select": { "type": "object" },
+          "assertions": { "type": "array", "items": { "type": "object", "additionalProperties": false, "required": ["id", "output", "op", "expectation", "locator"], "properties": { "id": { "type": "string", "minLength": 1 }, "output": { "type": "string", "minLength": 1 }, "op": { "type": "string", "minLength": 1 }, "literal": { "type": "string", "minLength": 1 }, "count": { "type": "integer", "minimum": 1 }, "expectation": { "type": "string", "minLength": 1 }, "locator": { "$ref": "#/$defs/quoteLocator" }, "criterion": { "type": "string", "minLength": 1 } } } }
+        }
+      }
+    },
+    "block_context": { "type": "object", "additionalProperties": false, "properties": { "preconditions": { "type": "array", "items": { "type": "object" } }, "causal_links": { "type": "array", "items": { "type": "object" } }, "responders": { "type": "array", "items": { "type": "object" } } } },
+    "criteria": {
+      "type": "array",
+      "items": { "type": "object", "additionalProperties": false, "required": ["id", "expectation", "locator", "kind", "operator", "rationale"], "properties": { "id": { "type": "string", "minLength": 1 }, "expectation": { "type": "string", "minLength": 1 }, "locator": { "$ref": "#/$defs/quoteLocator" }, "kind": { "enum": ["literal", "count", "capture_relation"] }, "operator": { "type": "string", "minLength": 1 }, "literal": { "type": "string", "minLength": 1 }, "count": { "type": "integer", "minimum": 1 }, "relation": { "type": "string", "minLength": 1 }, "rationale": { "type": "string", "minLength": 1 } } }
+    },
+    "obligations": { "type": "array", "items": { "type": "object" } }
+  },
+  "$defs": {
+    "call": { "type": "object", "additionalProperties": false, "required": ["object", "method", "args", "keywords"], "properties": { "object": { "type": "string", "minLength": 1 }, "method": { "type": "string", "minLength": 1 }, "args": { "type": "array", "items": { "type": "string" } }, "keywords": { "type": "object", "additionalProperties": { "anyOf": [{ "type": "string" }, { "type": "integer", "minimum": 0 }] } } } },
+    "quoteLocator": {
+      "anyOf": [
+        { "type": "object", "additionalProperties": false, "required": ["reference"], "properties": { "reference": { "type": "string", "minLength": 1 }, "line_range": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "integer", "minimum": 1 } }, "span": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "integer", "minimum": 0 } } } },
+        { "type": "object", "additionalProperties": false, "required": ["atom_id"], "properties": { "atom_id": { "type": "string", "minLength": 1 }, "span": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "integer", "minimum": 0 } } } }
+      ]
+    }
+  }
+}

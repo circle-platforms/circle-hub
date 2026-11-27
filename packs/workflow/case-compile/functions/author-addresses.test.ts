@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkAddresses, checkCommandsKnown } from './checks.ts';
 import { runtimeDigest } from './runtime-contract.ts';
+import { editSubjectDoc } from './test-support.ts';
 import { fixture, cleanup } from '../testing/inverse-alternatives.ts';
 
 const OFF = '198.51.100.7', ON = '192.0.2.10';
@@ -49,10 +50,10 @@ test('an inverse with several valid leading-parameter counts accepts the cleanup
         { id: '2', reference: `src:${catalog.root}/xml@1/x/commands/gate[3]/arguments`, params: [param('p0', 'string', 0), param('p1', 'int', 1)] },
       ] },
     );
-    const doc = value.subject.contract as Record<string, any>;
-    doc.effects.effect_0.command_scope = [...doc.effects.effect_0.command_scope, '/commands/demo/gate', '/commands/no/demo/gate'];
-    doc.contract_sha256 = runtimeDigest(doc);
-    return value;
+    return editSubjectDoc(value, 'contract', (doc: Record<string, any>) => {
+      doc.effects.effect_0.command_scope = [...doc.effects.effect_0.command_scope, '/commands/demo/gate', '/commands/no/demo/gate'];
+      doc.contract_sha256 = runtimeDigest(doc);
+    });
   };
   for (const written of ['no demo gate set g1', 'no demo gate set g1 5']) {
     const rows = checkCommandsKnown(ambiguous(['demo gate set g1 5', cleanup(written)]));

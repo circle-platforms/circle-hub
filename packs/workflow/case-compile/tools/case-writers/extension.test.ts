@@ -84,7 +84,7 @@ test('the extension registers one writer subagent with the exact tool list, one 
   assert.equal(spec.name, WRITER_NAME);
   assert.ok(spec.description && spec.system_prompt);
   assert.deepEqual(tools, [...WRITER_TOOLS]);
-  assert.deepEqual(tools, ['read_file', 'write_file', 'edit_file', 'ls', 'glob', 'grep']);
+  assert.deepEqual(tools, ['read_file', 'write_file', 'edit_file', 'ls', 'glob']);
   assert.equal(registered.tools.length, 1);
   const [tool] = registered.tools as [(typeof registered.tools)[number]];
   assert.equal(tool.name, TOOL_NAME);

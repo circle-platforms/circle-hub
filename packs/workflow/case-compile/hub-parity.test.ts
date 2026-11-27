@@ -6,15 +6,17 @@ import {createTestParserRegistry} from '../../../hub/testing/parsers.ts';
 import {recognize} from '../../../hub/refs/api.ts';
 import {call,openHub,sha,ROOT,type Hub} from './testing/hub.ts';
 import {attachRecompositionFields,runSyntheticRecomposition,type RecompositionResult} from './testing/recompose-hub-helper.ts';
-import {CONTRACT_DOC,PROFILE_DOC,MANIFEST_DOC,AUTOID,goodData} from './functions/test-support.ts';
-import {checkPlanObject} from './tools/check-plan.ts';
-import {lockedTreeOf} from './testing/locked-tree.ts';
-import {hubProblems,unique} from './testing/hub-answer.ts';
-import {PairKnowledge} from './testing/pair-knowledge.ts';
-import {catalogFor,SYNTHETIC_COMMAND_POLICY} from './testing/command-catalog.ts';
-import {COMMAND_IDENTITIES} from './functions/test-support.ts';
-import {CHAPTER,FLAGS_INTRO,HOST_ROW,MANUAL,PUBLISH,SIGN,manualReference} from './testing/manual-fixture.ts';
-import CHECKS from './checks.json' with {type:'json'};
+import { CONTRACT_DOC, PROFILE_DOC, MANIFEST_DOC, AUTOID, goodData, packObjects } from './functions/test-support.ts';
+import { checkPlanObject } from './tools/check-plan.ts';
+import { lockedTreeOf } from './testing/locked-tree.ts';
+import { hubProblems, unique } from './testing/hub-answer.ts';
+import { PairKnowledge } from './testing/pair-knowledge.ts';
+import { catalogFor, SYNTHETIC_COMMAND_POLICY } from './testing/command-catalog.ts';
+import { COMMAND_IDENTITIES } from './functions/test-support.ts';
+import { CHAPTER, FLAGS_INTRO, HOST_ROW, MANUAL, PUBLISH, SIGN, manualReference } from './testing/manual-fixture.ts';
+import CHECKS from './checks.json' with { type: 'json' };
+
+const OBJECTS = packObjects([['contract', CONTRACT_DOC], ['profile', PROFILE_DOC], ['inventory', MANIFEST_DOC]]);
 
 const skip=(await osIsolationAvailable())?false:'no OS network isolation on this machine (sandbox-exec)';
 let postgres:TemporaryPostgres,hub:Hub,recomp:RecompositionResult;
@@ -71,7 +73,7 @@ describe('check-plan against the real Hub',{skip},()=>{
  it('names the same structure problems for the same slot records',{timeout:180_000},async()=>{
   const result=await parity(STRUCTURE);
   for(const [index,[label]] of STRUCTURE.entries()){
-   const item=result.run.items[index].id,local=checkPlanObject('plan.json',result.items[index],result.frozen,result.catalog),hubSide=hubProblems(result.answer,item,index);
+   const item=result.run.items[index].id,local=checkPlanObject('plan.json',result.items[index],result.frozen,result.catalog,undefined,undefined,OBJECTS),hubSide=hubProblems(result.answer,item,index);
    const localStructure=local.problems.filter(problem=>problem.code==='SUBMISSION_SCHEMA_VIOLATION').map(({code,pointer,message})=>({code,pointer,message}));
    assert.deepEqual(localStructure.map(row=>[row.code,row.pointer]).sort(),hubSide.structure.map(row=>[row.code,row.pointer]).sort(),label);
    if(index<=4&&!EXTENDED.has(label))assert.deepEqual(unique(localStructure),unique(hubSide.structure),label);
@@ -79,21 +81,21 @@ describe('check-plan against the real Hub',{skip},()=>{
    assert.equal(local.ok,hubSide.structure.length===0&&local.problems.length===0,label);
    if(hubSide.structure.length)assert.equal(local.ok,false,`${label}: the Hub refuses it, so the local check does not pass it`);
   }
-  assert.equal(checkPlanObject('plan.json',result.items[1],result.frozen,result.catalog).ok,false);
+  assert.equal(checkPlanObject('plan.json',result.items[1],result.frozen,result.catalog,undefined,undefined,OBJECTS).ok,false);
  });
  it('names the same problems of the Hub checks for the same plans, and passes the plan the Hub passes',{timeout:180_000},async()=>{
   const result=await parity(CHECKED);
   for(const [index,[label]] of CHECKED.entries()){
-   const item=result.run.items[index].id,local=checkPlanObject('plan.json',result.items[index],result.frozen,result.catalog),hubSide=hubProblems(result.answer,item,index);
+   const item=result.run.items[index].id,local=checkPlanObject('plan.json',result.items[index],result.frozen,result.catalog,undefined,undefined,OBJECTS),hubSide=hubProblems(result.answer,item,index);
    assert.deepEqual(hubSide.structure,[],label);
    assert.deepEqual(unique(local.problems),unique(hubSide.checks),label);
    assert.equal(local.ok,hubSide.checks.length===0,label);
   }
-  const over=checkPlanObject('plan.json',result.items[1],result.frozen,result.catalog);assert.equal(over.ok,false);assert.ok(over.problems.some(problem=>problem.message==='效果 effect_0 的计划调用 11 次超过声明预算 10 次'));
-  assert.equal(checkPlanObject('plan.json',result.items[0],result.frozen,result.catalog).ok,true,'the plan the Hub passes is passed here');
+  const over=checkPlanObject('plan.json',result.items[1],result.frozen,result.catalog,undefined,undefined,OBJECTS);assert.equal(over.ok,false);assert.ok(over.problems.some(problem=>problem.message==='效果 effect_0 的计划调用 11 次超过声明预算 10 次'));
+  assert.equal(checkPlanObject('plan.json',result.items[0],result.frozen,result.catalog,undefined,undefined,OBJECTS).ok,true,'the plan the Hub passes is passed here');
  });
  it('lists every check the Hub runs on a plan and says why the ones it cannot run were not',{timeout:180_000},async()=>{
-  const result=await parity(CHECKED),local=checkPlanObject('plan.json',result.items[0],result.frozen,result.catalog);
+  const result=await parity(CHECKED),local=checkPlanObject('plan.json',result.items[0],result.frozen,result.catalog,undefined,undefined,OBJECTS);
   assert.deepEqual(local.hub_checks!.map(row=>row.check),CHECKS.checks.map(row=>row.id),'one row per declared check, in declaration order');
   const ran=local.hub_checks!.filter(row=>row.ran).map(row=>row.check),notRun=local.hub_checks!.filter(row=>!row.ran);
   assert.deepEqual(ran,['contract_shape','bed_addresses','commands_catalog','expected_sources','expected_quotes','author_step_coverage']);
@@ -149,7 +151,7 @@ describe('check-plan against the real Hub: the quotation check',{skip},()=>{
   const answer=await quoteHub.service.submitResult(quoteHub.alice,{run:run.run,model:'synthetic-model',items} as never,call());
   let refused=0;
   for(const [index,[label]] of VARIANTS.entries()){
-   const item=run.items[index].id,local=checkPlanObject('plan.json',items[index],frozen,tree),hubSide=hubProblems(answer,item,index);
+   const item=run.items[index].id,local=checkPlanObject('plan.json',items[index],frozen,tree,undefined,undefined,OBJECTS),hubSide=hubProblems(answer,item,index);
    assert.deepEqual(hubSide.structure,[],label);
    const isQuote=(row:unknown)=>(row as {code?:string}).code==='QUOTE_MISMATCH';
    const hubQuotes=hubSide.checks.filter(isQuote) as Array<{message:string;verdict:string}>,localQuotes=local.problems.filter(isQuote);

@@ -73,5 +73,5 @@ test('the case CLI records an explicit selection and still refuses an agile resp
 test('selection normalizes the two documented local original forms without changing case order', () => {
   const raw = mindmap(5); const expected = autoCases(Buffer.from(JSON.stringify(raw)));
   for (const value of ['\uffff\uffff' + JSON.stringify(raw), JSON.stringify([raw]), '\uffff\uffff' + JSON.stringify([raw.root])]) assert.deepEqual(autoCases(Buffer.from(value)), expected);
-  assert.throws(() => autoCases(Buffer.from(JSON.stringify([raw, raw]))), /normalize-mindmap\.ts.*重跑/);
+  assert.throws(() => autoCases(Buffer.from(JSON.stringify([raw, raw]))), /read-mindmap\.ts.*重跑/);
 });

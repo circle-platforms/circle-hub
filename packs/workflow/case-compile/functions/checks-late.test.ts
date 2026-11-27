@@ -8,8 +8,8 @@ import { RECOMPOSE_RUN, digestOf as recordSha256 } from '../testing/late-binding
 const AUTOID = '990000000000000031';
 const waiting = (state: string, extra: Record<string, unknown> = {}) => ({ run: RECOMPOSE_RUN, result: state === 'no_result' ? null : 'rec:' + 'e'.repeat(64), state, item: 'recompose-item-2', autoid: AUTOID, ...extra });
 const waitingSubject = (overlay: Record<string, unknown> | undefined, data: unknown = goodData()) => {
-  const base = subjectOf(data).subject;
-  return { subject: { ...base, recomposition_requested: true, recomposition_late: { slot: 'recomposition_result', run: RECOMPOSE_RUN, source: 'src:' + 'a'.repeat(64), node: 'n/c-2' }, ...(overlay ?? {}) } };
+  const base = subjectOf(data);
+  return { ...base, subject: { ...base.subject, recomposition_requested: true, recomposition_late: { slot: 'recomposition_result', run: RECOMPOSE_RUN, source: 'src:' + 'a'.repeat(64), node: 'n/c-2' }, ...(overlay ?? {}) } };
 };
 
 test('a plan whose late recomposition is not accepted yet waits, and says what, where, what was seen, what is allowed and what next', () => {
@@ -75,8 +75,9 @@ test('an accepted late record is judged as the frozen one: by its digest, whatev
   const record = { case: { id: AUTOID, node: 'n/c-1', source_ref: 'src:' + 'a'.repeat(64) }, atoms: [{ id: 'a1', kind: 'expectation', quote_ref: QUOTE.reference, text: QUOTE.text }], expectation_slots: [{ slot: 'e1', atom: 'a1' }] };
   const declaration = { receipt: 'rec:' + '1'.repeat(64), record_sha256: recordSha256(record), case_id: AUTOID, slots: [{ slot: 'e1', assertions: ['1'] }], rebindings: [] };
   const data = { ...goodData(), recomposition: declaration };
-  const late = checkContractShape({ subject: { ...subjectOf(data).subject, recomposition_requested: true, recomposition: { record, receipt: 'rec:' + '2'.repeat(64), late: true, record_sha256: recordSha256(record) } } });
-  const frozen = checkContractShape({ subject: { ...subjectOf(data).subject, recomposition_requested: true, recomposition: { record, receipt: 'rec:' + '1'.repeat(64) } } });
+  const base = subjectOf(data);
+  const late = checkContractShape({ ...base, subject: { ...base.subject, recomposition_requested: true, recomposition: { record, receipt: 'rec:' + '2'.repeat(64), late: true, record_sha256: recordSha256(record) } } });
+  const frozen = checkContractShape({ ...base, subject: { ...base.subject, recomposition_requested: true, recomposition: { record, receipt: 'rec:' + '1'.repeat(64) } } });
   assert.deepEqual(late, frozen);
   assert.ok(late.every((o) => o.code !== 'case-compile.slots_invalid'), JSON.stringify(late));
 });

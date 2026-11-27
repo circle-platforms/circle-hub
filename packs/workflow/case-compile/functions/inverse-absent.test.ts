@@ -4,7 +4,7 @@ import {checkCommandsKnown} from './checks.ts';
 import {selectCommandCatalog} from './subject.ts';
 import {inverseLine,inverseLines,readCommandPolicy} from './generated/skills/command-tools/command-check/command-policy.ts';
 import {ROOT,policy,fixture,cleanup} from '../testing/authority-scope.ts';
-import {PROFILE_DOC,MANIFEST_DOC} from './test-support.ts';
+import {caseGroup} from '../testing/frozen-run.ts';
 
 const withoutInverse=(lines:Parameters<typeof fixture>[0])=>{
  const value=fixture(lines);const catalog=value.input.subject.command_catalog as {entries:Array<{words:string[]}>};
@@ -52,8 +52,8 @@ test('the selection reads each rule line with the plan, and all of them or none 
 });
 
 test('the catalog selection adds the rule lines to what the plan and the author send, and reads no more',()=>{
- const value=fixture(['demo pool add one 10']);
- const raw={context:{root:ROOT,command_policy:policy,groups:[{kind:'case-compile',contract:value.contract,profile:PROFILE_DOC,manifest:MANIFEST_DOC}]},item:{id:'case-1',group:'frozen',fields:{steps:[{text:'demo pool add omitted 20'}]}},slots:{plan:value.data}};
+ const value=fixture(['demo pool add one 10']),cg=caseGroup({contract:value.contract});
+ const raw={context:{root:ROOT,command_policy:policy,groups:[cg.group]},objects:cg.objects,item:{id:'case-1',group:'frozen',fields:{steps:[{text:'demo pool add omitted 20'}]}},slots:{plan:value.data}};
  const selected=selectCommandCatalog(raw) as {lines:string[]};
  assert.deepEqual([...selected.lines].sort(),['demo pool add omitted 20','demo pool add one 10','no demo pool add omitted 20','no demo pool add one 10'].sort());
 });

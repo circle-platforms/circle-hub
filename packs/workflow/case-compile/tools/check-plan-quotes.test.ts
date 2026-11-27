@@ -4,9 +4,9 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 import {checkPlanObject,main} from './check-plan.ts';
-import {frozenRun} from '../testing/frozen-run.ts';
+import {caseGroup,frozenRun,writeSources} from '../testing/frozen-run.ts';
 import {lockedTreeOf,nodesText,RUN,type FlatCatalog} from '../testing/locked-tree.ts';
-import {knowledgeFiles} from '../functions/knowledge-text.ts';
+import {knowledgeFiles} from '../functions/generated/skills/command-tools/command-check/knowledge-text.ts';
 import {fixture,positiveBlocks,quote as blockQuote} from '../testing/blocks.ts';
 import {APPENDIX,CHAPTER,ECHOED,FLAGS_INTRO,HOST_ROW,HOST_SIGNED,MANUAL,PUBLISH,REPEATED,SIGN,manualReference} from '../testing/manual-fixture.ts';
 
@@ -15,13 +15,14 @@ const f=fixture();
 const ROOT=f.catalog.root;
 const CATALOG:FlatCatalog={...(f.catalog as unknown as FlatCatalog),manual:MANUAL};
 const ref=(words:readonly string[],statement:string)=>manualReference(ROOT,words,statement);
-const run=()=>frozenRun({groups:[{kind:'case-compile',contract:f.contractDoc,profile:f.profileDoc,manifest:f.inventory,manifest_sha256:f.manifest_sha256,leases:LEASES}],items:[{id:'synthetic-case',label:'合成用例',location:'src:'+'a'.repeat(64)+'/kityminder@1/n/expected',fields:f.fields}],root:ROOT,command_policy:(f.catalog as {policy:unknown}).policy});
+const cg=caseGroup({contract:f.contractDoc,profile:f.profileDoc,manifest:f.inventory},{leases:LEASES});
+const run=()=>frozenRun({groups:[cg.group],sources:cg.sources,items:[{id:'synthetic-case',label:'合成用例',location:'src:'+'a'.repeat(64)+'/kityminder@1/n/expected',fields:f.fields}],root:ROOT,command_policy:(f.catalog as {policy:unknown}).policy});
 const planOf=(quotes:Array<{reference:string;text:string}>)=>{
  const data=positiveBlocks().CONFIG;
  data.block_context!.causal_links=quotes.map(quote=>({from:'configure',to:'observe',quote}));
  return {item:'synthetic-case',handling:'handled',slots:{plan:[{text:'合成块计划',quotes:[blockQuote()],data}]}};
 };
-const check=(quotes:Array<{reference:string;text:string}>)=>checkPlanObject('plan.json',planOf(quotes),run(),lockedTreeOf(CATALOG));
+const check=(quotes:Array<{reference:string;text:string}>)=>checkPlanObject('plan.json',planOf(quotes),run(),lockedTreeOf(CATALOG),undefined,undefined,cg.objects);
 const quotesOf=(result:ReturnType<typeof check>)=>result.problems.filter(row=>row.code==='QUOTE_MISMATCH');
 const HUB_WORDS='原文与引用对不上（T03 整份不受理之一）：';
 
@@ -37,7 +38,7 @@ test('the quotes the claim itself carries are the Hub\'s own step when it takes 
  const withQuotes=check([{reference:ref(CHAPTER,PUBLISH),text:PUBLISH}]);
  assert.match(withQuotes.disclosure!,/计划记录自己写的 quotes（1 条）由 Hub 受理提交时另外逐条核对，原文不在所引片段里会整份不受理；这里没有核这一步，以提交回执为准/);
  const plan=planOf([{reference:ref(CHAPTER,PUBLISH),text:PUBLISH}]);delete (plan.slots.plan[0] as Record<string,unknown>).quotes;
- const without=checkPlanObject('plan.json',plan,run(),lockedTreeOf(CATALOG));
+ const without=checkPlanObject('plan.json',plan,run(),lockedTreeOf(CATALOG),undefined,undefined,cg.objects);
  assert.equal(without.ok,true);assert.ok(!without.disclosure!.includes('计划记录自己写的 quotes'),without.disclosure);
 });
 
@@ -114,6 +115,7 @@ test('from a run download the refusal says which lines of knowledge/manual.txt t
   await mkdir(join(dir,'knowledge'));
   for(const file of files)await writeFile(join(dir,file.name),file.bytes);
   await writeFile(join(dir,'run.json'),JSON.stringify(run()));
+  await writeSources(dir,cg.sources,cg.objects);
   const planFile=join(dir,'plan.json');
   await writeFile(planFile,JSON.stringify(planOf([{reference:ref(CHAPTER,HOST_ROW),text:PUBLISH},{reference:ref(CHAPTER,FLAGS_INTRO),text:HOST_SIGNED}])));
   const refused=await runCli(['--file',planFile,'--run',dir]);

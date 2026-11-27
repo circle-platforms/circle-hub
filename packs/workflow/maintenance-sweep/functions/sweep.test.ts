@@ -273,3 +273,43 @@ describe('a named definition the view did not carry', () => {
     assert.ok(output.warnings.some((w) => w.code === 'maintenance-sweep.missing_entry'), JSON.stringify(output.warnings));
   });
 });
+
+describe('optional autoid, automation_case and affectedCompiledCases (Batch 3 15-1)', () => {
+  it('propagates optional autoid/automation_case when present and matches compiled cases without changing legacy fields', async () => {
+    const { affectedCompiledCases } = await import('./sweep.ts');
+    const legacy = projected(buildImpact([{ path: '/commands/drop', change: 'removed', before: [{ name: 'drop' }], from: [{ document: 'doc-leg', node: 'n0', title: '无扩展字段' }] }]));
+    assert.equal(Object.hasOwn(legacy.output.items[0]!.fields, 'autoid'), false);
+    assert.equal(Object.hasOwn(legacy.output.items[0]!.fields, 'automation_case'), false);
+    assert.equal(Object.hasOwn(legacy.output.groups[0]!, 'affected_compiled_cases'), false);
+
+    const view = buildImpact([{ path: '/commands/drop', change: 'removed', before: [{ name: 'drop' }], from: [{ document: 'doc-1', node: 'n1', title: '带已编用例' }] }]);
+    for (const entry of Object.values(view.entries as Record<string, { kind: string; data: Record<string, unknown> }>)) {
+      if (entry.kind === 'case') {
+        entry.data.autoid = '990000000000001001';
+        entry.data.automation_case = { run: 'run_01prev00000000000000000000', reference: 'rec:' + '1'.repeat(64) };
+      }
+    }
+    const run = projected(view);
+    const fields = run.output.items[0]!.fields as Record<string, unknown>;
+    assert.equal(fields.autoid, '990000000000001001');
+    assert.deepEqual(fields.automation_case, { run: 'run_01prev00000000000000000000', reference: 'rec:' + '1'.repeat(64) });
+    const note = run.output.groups[0] as { affected_compiled_cases?: { schema: string; count: number; matches: Array<{ autoid?: string; paths: string[] }> } };
+    assert.equal(note.affected_compiled_cases?.schema, 'affected-compiled-cases@1');
+    assert.equal(note.affected_compiled_cases?.count, 1);
+    assert.deepEqual(note.affected_compiled_cases?.matches[0]?.paths, ['/commands/drop']);
+
+    const parsedView = parsed(view)!;
+    const sweepRes = sweepOf(parsedView, NONE);
+    const matched = affectedCompiledCases(
+      sweepRes.items,
+      [
+        { autoid: '990000000000001001', run: 'run_01a', reference: 'rec:a' },
+        { document: 'doc-other', node: 'n9', autoid: '990000000000009999' },
+      ],
+      sweepRes.note.details,
+    );
+    assert.equal(matched.count, 1);
+    assert.equal(matched.unmatched_compiled.length, 1);
+    assert.equal(matched.matches[0]!.id, 'doc-1:n1');
+  });
+});

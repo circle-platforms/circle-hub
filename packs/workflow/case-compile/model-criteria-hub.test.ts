@@ -7,7 +7,7 @@ import {fixture,positiveBlocks,EXPECTED,BLOCK_ROOT} from './testing/blocks.ts';
 import {generateWorkbook} from './functions/generate.ts';
 import {readWorkbook} from './functions/workbook.ts';
 import {modelCheckpointsOf} from './functions/delivery.ts';
-import {satisfiedRecipe} from './tools/generate-workbook.ts';
+import {satisfiedRecipe} from './functions/generate-workbook.ts';
 import {coreModel} from './testing/workbook-model.ts';
 
 const skip = (await osIsolationAvailable()) ? false : 'no OS network isolation on this machine (sandbox-exec)';

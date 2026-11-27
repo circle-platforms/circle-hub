@@ -10,7 +10,7 @@ import checkWorkbook from './workbook.ts';
 import checkDispatch from './dispatch-policy.ts';
 import { generationFixture } from '../testing/workbook.ts';
 import { workbookCheckInput } from '../testing/workbook-model.ts';
-import { goodData, subjectOf, LEGACY_CONTRACT_DOC, LEGACY_PROFILE_DOC, contractOf, bedsOf } from './test-support.ts';
+import { goodData, subjectOf, LEGACY_CONTRACT_DOC, LEGACY_PROFILE_DOC, contractOf, bedsOf, withSubjectDocs } from './test-support.ts';
 import type { Outcome } from './text.ts';
 
 const frozen = JSON.parse(readFileSync(new URL('../testing/legacy-untyped-workbook.json', import.meta.url), 'utf8')) as { base64: string; sha256: string };
@@ -27,7 +27,7 @@ test('the client generator refuses signature-only authority despite reviewed loc
 });
 test('a frozen legacy workbook cannot acquire verification or dispatch support', () => {
   assert.equal(createHash('sha256').update(legacyBytes).digest('hex'), frozen.sha256, 'the historical fixture is not rewritten');
-  const input = workbookCheckInput(legacyBytes);input.subject.contract=LEGACY_CONTRACT_DOC as never;input.subject.profile=LEGACY_PROFILE_DOC;
+  const input = withSubjectDocs(workbookCheckInput(legacyBytes), { contract: LEGACY_CONTRACT_DOC, profile: LEGACY_PROFILE_DOC });
   missingAuthority(checkWorkbook(input));
   missingAuthority(checkDispatch(input));
 });

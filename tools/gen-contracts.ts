@@ -77,6 +77,10 @@ export const GENERATED_DIR = 'contracts/generated';
 /** Runtime vocabulary snapshots shipped inside sandboxed packs. Only these model axes belong to each target. */
 interface PackVocabularyTarget { axes: readonly string[]; labels?: boolean; resourceTags?: boolean; uiLabels?: boolean }
 export const PACK_VOCABULARY_TARGETS: Readonly<Record<string, PackVocabularyTarget>> = {
+  'packs/skill/command-tools/functions/generated/vocabulary.ts': {axes:['call_error_category'],labels:true},
+  'packs/skill/run-tools/functions/modules/hub-client/vocabulary.ts': {axes:['call_error_category'],labels:true},
+  'packs/skill/judge-tools/functions/modules/judgment/vocabulary.ts': {axes:['call_error_category','dynamic_terminal'],labels:true,uiLabels:true},
+  'packs/skill/mindmap-format/functions/generated/vocabulary.ts': {axes:['call_error_category'],labels:true},
   'packs/workflow/case-compile/authority/functions/generated/vocabulary.ts': {axes:['call_error_category'],labels:true},
   'packs/workflow/case-compile/recompose/functions/generated/vocabulary.ts': {axes:['call_error_category','verdict'],labels:true},
   'packs/workflow/case-compile/adjudicate/functions/generated/vocabulary.ts': {axes:['call_error_category'],labels:true},
@@ -91,6 +95,8 @@ export const PACK_VOCABULARY_TARGETS: Readonly<Record<string, PackVocabularyTarg
   'packs/workflow/maintenance-sweep/functions/generated/vocabulary.ts': { axes: ['entry_kind', 'change_kind'] },
   'packs/workflow/regression-scope/functions/generated/vocabulary.ts': { axes: ['entry_kind', 'change_kind'] },
   'packs/workflow/case-review-report/functions/generated/vocabulary.ts': { axes: ['requirement_status', 'reason', 'static_terminal', 'dynamic_terminal', 'unsatisfied_reason', 'layer'], labels: true },
+  'packs/skill/case-fidelity/functions/modules/fidelity-audit/vocabulary.ts': { axes: ['call_error_category'], labels: true },
+  'packs/skill/failure-attribution/functions/modules/attribution/vocabulary.ts': { axes: ['dynamic_terminal', 'attribution', 'call_error_category'], labels: true, uiLabels: true },
 };
 
 const RESOURCE_TAG_SOURCE = 'packs/workflow/case-review/tables/resource-tags.json';

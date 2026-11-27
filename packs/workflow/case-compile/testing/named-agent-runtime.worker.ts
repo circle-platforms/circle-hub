@@ -3,8 +3,9 @@ import { parentPort, workerData } from 'node:worker_threads';
 import { mkdtempSync, mkdirSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { stage } from '../pack-files.ts';
+import { stagePack } from '../../case-review/packaging.ts';
 import { SUBAGENT_ROLES, subagentTypeFor } from '../functions/subagent-roles.ts';
 
 if (parentPort) {
@@ -17,6 +18,8 @@ if (parentPort) {
     const skillsRoot = join(userHome, '.agents', 'skills');
     mkdirSync(skillsRoot, { recursive: true, mode: 0o700 });
     await stage(join(skillsRoot, 'case-compile'));
+    await stagePack(fileURLToPath(new URL('../../../skill/case-fidelity', import.meta.url)), join(skillsRoot, 'case-fidelity'));
+    await stagePack(fileURLToPath(new URL('../../../skill/failure-attribution', import.meta.url)), join(skillsRoot, 'failure-attribution'));
     const load = (name: string) => import(pathToFileURL(join(workerData.app, 'dist', `${name}.js`)).href);
     const [{ AgentRuntime }, { defaultSettings }, { emptyUsage }] = await Promise.all(['runtime', 'settings', 'types'].map(load));
     const observed = new Map<string, { tools: string[]; system: string }>();

@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkContractShape, checkAddresses, checkExpectedSources } from './checks.ts';
 import { goodData, subjectOf, CONTRACT_DOC, PROFILE_DOC, MANIFEST_DOC, MINDMAP_MODEL, AUTOID, bedsOf, contractOf } from './test-support.ts';
+import { caseGroup } from '../testing/frozen-run.ts';
 import { profileDocument, entry } from '../testing/runtime.ts';
 import { parseProfile } from './profile.ts';
 import { projectItems } from './project.ts';
@@ -35,7 +36,8 @@ test('review 04 address verification cannot report support for a roleless device
 test('review 05 catalog normalization cannot introduce an unrepaired quote error', () => {
   const data = goodData(); data.steps[0].args = ['widget description ＂abc'];
   assert.ok(checkContractShape(subjectOf(data)).every(v=>v.verdict!=='support'));
-  const value = commandSubject({ item: 'fixture', slots: { plan: [{ data }] }, context: { groups: [{ kind: 'case-compile', contract: CONTRACT_DOC, profile: PROFILE_DOC, manifest: MANIFEST_DOC }] } }) as Record<string, unknown>;
+  const cg = caseGroup();
+  const value = commandSubject({ item: 'fixture', slots: { plan: [{ data }] }, context: { groups: [cg.group] }, objects: cg.objects }) as Record<string, unknown>;
   assert.ok(!Object.hasOwn(value, 'phrases'));
 });
 test('review 06 expectations obey the same single-line and edge-whitespace constraints', () => {
@@ -61,7 +63,8 @@ import { readFileSync } from 'node:fs';
 import { runCheck } from '../../../../hub/rules/api.ts';
 test('review 12 unreadable inputs retain document pointers and cannot become vacuous interpreter support', async () => {
   const bad = subjectOf(goodData(), { contractDoc: {} }); const result = checkContractShape(bad)[0]; assert.equal(result.verdict, 'unknown'); assert.match(result.statement, /contract.*\/schema/); assert.ok(Array.isArray(result.data?.problems));
-  const data = { ...goodData(), extra: true }; const raw = { item: 'fixture', slots: { plan: [{ data }] }, context: { groups: [{ kind: 'case-compile', contract: CONTRACT_DOC, profile: PROFILE_DOC, manifest: MANIFEST_DOC }] } };
+  const cg = caseGroup();
+  const data = { ...goodData(), extra: true }; const raw = { item: 'fixture', slots: { plan: [{ data }] }, context: { groups: [cg.group] }, objects: cg.objects };
   const command = commandSubject(raw) as Record<string, unknown>; assert.ok(!Object.hasOwn(command, 'phrases'));
   const quotes = quoteSubject(raw) as {blocked:Array<{pointer:string;code:string}>}; assert.ok(quotes.blocked.some(v=>v.pointer==='/data/extra'&&v.code==='case-compile.slots_invalid'));
 });

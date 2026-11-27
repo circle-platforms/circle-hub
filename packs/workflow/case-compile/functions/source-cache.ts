@@ -2,6 +2,7 @@ import { constants } from 'node:fs';
 import { lstat, mkdir, open, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { sha256 } from './generated/skills/run-tools/hub-client/index.ts';
+import { isRecord } from './text.ts';
 
 const ownedByUser = (uid: number) => uid === process.getuid!();
 const regularDirectory = async (path: string): Promise<boolean> => {
@@ -28,6 +29,35 @@ async function readRegular(path: string, limit: number): Promise<Buffer | null> 
     }
     return offset <= limit ? output.subarray(0, offset) : null;
   } finally { await handle.close(); }
+}
+
+export async function writeOwnedRegularFile(file: string, bytes: string | Uint8Array): Promise<boolean> {
+  const info = await lstat(file).catch(() => null);
+  if (info) {
+    if (!info.isFile() || !ownedByUser(info.uid) || (info.mode & 0o077) !== 0 || info.isSymbolicLink() || info.nlink !== 1) return false;
+    const handle = await open(file, constants.O_WRONLY | constants.O_NOFOLLOW);
+    try {
+      const actual = await handle.stat();
+      if (!actual.isFile() || actual.nlink !== 1 || actual.dev !== info.dev || actual.ino !== info.ino) return false;
+      await handle.truncate(0);
+      await handle.writeFile(bytes);
+    } finally { await handle.close(); }
+    return true;
+  }
+  await writeFile(file, bytes, { flag: 'wx', mode: 0o600 });
+  return true;
+}
+
+async function saveOwnedEntry(root: string, version: string, scope: string, file: string, receipt: string, bytes: Uint8Array, receiptText: string, checkReceipt: () => Promise<boolean>, intactExisting: () => Promise<boolean>): Promise<void> {
+  try {
+    if (!await createDirectory(root) || !await createDirectory(version) || !await createDirectory(scope)) return;
+    const info = await lstat(file).catch(() => null);
+    if (info) {
+      if (await intactExisting()) return;
+      if (!await checkReceipt()) return;
+    }
+    if (await writeOwnedRegularFile(file, bytes)) await writeOwnedRegularFile(receipt, receiptText).catch(() => {});
+  } catch { }
 }
 
 export interface LocalSourceCache {
@@ -61,26 +91,76 @@ export function localSourceCache(url: string, bearer: string, limit: number, dir
     },
     async save(bytes) {
       if (bytes.byteLength > limit || sha256(bytes) !== digest) return;
+      await saveOwnedEntry(root, version, scope, file, receipt, bytes, JSON.stringify({ schema: 'case-source-cache@1', sha256: digest }) + '\n', owned, async () => {
+        const existing = await readRegular(file, limit);
+        return !!existing && sha256(existing) === digest;
+      });
+    },
+  };
+}
+
+export interface LocalKnowledgeCache {
+  load(run: string): Promise<{ bytes: Uint8Array; bodySha256: string; etag?: string } | null>;
+  save(bytes: Uint8Array, etag?: string): Promise<void>;
+}
+
+interface KnowledgeReceipt {
+  schema: 'case-knowledge-cache@1';
+  root: string;
+  composition: string | null;
+  nodes: number;
+  entries: number;
+  body_sha256: string;
+  etag?: string;
+}
+
+export function localKnowledgeCache(origin: string, bearer: string, rootId: string, composition: string | null, limit: number, directory?: string | false): LocalKnowledgeCache | null {
+  if (!directory || !rootId) return null;
+  const root = resolve(directory), version = join(root, 'knowledge-v1');
+  const scope = join(version, sha256(Buffer.from(origin + '\0' + bearer)));
+  const key = sha256(Buffer.from(`${rootId}\u0000${composition ?? ''}`));
+  const file = join(scope, `${key}.jsonl`), receipt = join(scope, `${key}.json`);
+  const parents = async () => await regularDirectory(root) && await regularDirectory(version) && await regularDirectory(scope);
+  const readReceipt = async (): Promise<KnowledgeReceipt | null> => {
+    const raw = await readRegular(receipt, 4096);
+    if (!raw) return null;
+    try {
+      const value = JSON.parse(raw.toString('utf8'));
+      if (!isRecord(value) || value.schema !== 'case-knowledge-cache@1' || value.root !== rootId || (value.composition ?? null) !== composition) return null;
+      if (!Number.isInteger(value.nodes) || !Number.isInteger(value.entries) || typeof value.body_sha256 !== 'string') return null;
+      return value as unknown as KnowledgeReceipt;
+    } catch { return null; }
+  };
+  return {
+    async load(run) {
       try {
-        if (!await createDirectory(root) || !await createDirectory(version) || !await createDirectory(scope)) return;
-        const info = await lstat(file).catch(() => null);
-        if (info) {
-          if (!info.isFile() || !ownedByUser(info.uid) || (info.mode & 0o077) !== 0 || info.isSymbolicLink() || info.nlink !== 1) return;
-          const existing = await readRegular(file, limit);
-          if (existing && sha256(existing) === digest) return;
-          if (!await owned()) return;
-          const handle = await open(file, constants.O_WRONLY | constants.O_NOFOLLOW);
-          try {
-            const actual = await handle.stat();
-            if (!actual.isFile() || actual.nlink !== 1 || actual.dev !== info.dev || actual.ino !== info.ino) return;
-            await handle.truncate(0);
-            await handle.writeFile(bytes);
-          } finally { await handle.close(); }
-        } else {
-          await writeFile(file, bytes, { flag: 'wx', mode: 0o600 });
-          await writeFile(receipt, JSON.stringify({ schema: 'case-source-cache@1', sha256: digest }) + '\n', { flag: 'wx', mode: 0o600 });
-        }
-      } catch { }
+        if (!await parents()) return null;
+        const meta = await readReceipt();
+        if (!meta) return null;
+        const body = await readRegular(file, limit);
+        if (!body || sha256(body) !== meta.body_sha256) return null;
+        const head = Buffer.from(JSON.stringify({ schema: 'run-knowledge@1', run, root: rootId, composition: meta.composition, nodes: meta.nodes, entries: meta.entries }) + '\n');
+        if (head.length + body.length > limit) return null;
+        return { bytes: Buffer.concat([head, body]), bodySha256: meta.body_sha256, ...(typeof meta.etag === 'string' ? { etag: meta.etag } : {}) };
+      } catch { return null; }
+    },
+    async save(bytes, etag) {
+      if (bytes.byteLength > limit) return;
+      const buf = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      const nl = buf.indexOf(0x0a);
+      if (nl < 0) return;
+      let head: unknown;
+      try { head = JSON.parse(buf.subarray(0, nl).toString('utf8')); } catch { return; }
+      if (!isRecord(head) || head.schema !== 'run-knowledge@1' || head.root !== rootId || (head.composition ?? null) !== composition) return;
+      if (!Number.isInteger(head.nodes) || !Number.isInteger(head.entries)) return;
+      const body = buf.subarray(nl + 1);
+      const bodySha = sha256(body);
+      const nextReceipt: KnowledgeReceipt = { schema: 'case-knowledge-cache@1', root: rootId, composition, nodes: head.nodes as number, entries: head.entries as number, body_sha256: bodySha, ...(etag ? { etag } : {}) };
+      await saveOwnedEntry(root, version, scope, file, receipt, body, JSON.stringify(nextReceipt) + '\n', async () => (await readReceipt()) !== null, async () => {
+        const existingMeta = await readReceipt();
+        const existingBody = await readRegular(file, limit);
+        return !!existingMeta && !!existingBody && sha256(existingBody) === existingMeta.body_sha256 && existingMeta.body_sha256 === bodySha;
+      });
     },
   };
 }

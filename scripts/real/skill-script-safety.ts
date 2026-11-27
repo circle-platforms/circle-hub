@@ -20,6 +20,12 @@ export interface ScriptAudit { files: number; issues: ScriptIssue[]; reviewed: C
 
 /** Only this source fragment was reviewed; no filesystem operation is exempt as a whole. */
 export const REVIEWED_SKILL_CALLS: readonly CallReview[] = [{
+  file: 'packs/workflow/case-compile/functions/refresh-late.ts',
+  operation: 'rename', call: 'rename(staged, target)',
+  snippetSha256: '79411553b8a7a0d246b1675da7ae2137bc60233f25676695ce8d44bb602ddcd6',
+  reviewer: 'Claude', date: '2026-11-22',
+  reason: '临时文件由本方法用 wx 新建为普通文件，rename 只作同目录文件原子替换，失败时删除临时文件；不能创建链接。',
+}, {
   file: 'packs/workflow/case-compile/tools/download-run.ts',
   operation: 'node:child_process.spawn', call: "spawn(process.execPath, [fileURLToPath(import.meta.url), ...argv], { detached: true, stdio: ['pipe', 'ignore', 'ignore'] })",
   snippetSha256: 'd2890cc44046984363d4ffc72b500de01521879fc23ab465d97d6e832f1d6e56',
@@ -52,8 +58,8 @@ export const REVIEWED_SKILL_CALLS: readonly CallReview[] = [{
 }, {
   file: 'packs/workflow/case-compile/tools/pipeline.ts',
   operation: 'rename', call: 'rename(join(audits, name), kept(name))',
-  snippetSha256: '12e75855ad023c16cccdc10623059e1cd60f70893fa46327c69c0982f4ae123b',
-  reviewer: 'Claude', date: '2026-11-23',
+  snippetSha256: '4d048bfb17c60e6c223fe4aad77576769d84f4863623d65930d431a68aa2106a',
+  reviewer: 'Antigravity', date: '2026-11-28',
   reason: '在同一审计目录里把列出的 *.verdict.json 改名为 *.plumb-review.json（判断方式为 Jev 时 *.jev-review.json）；kept 只把文件名后缀换成这两个之一，源和目标都在 audits 目录里，不出目录，不创建链接。',
 }, {
   file: 'packs/workflow/case-compile/tools/pipeline.ts',
@@ -61,12 +67,6 @@ export const REVIEWED_SKILL_CALLS: readonly CallReview[] = [{
   snippetSha256: '5b381a45e52fa260c191fef328eb46c5da4c425da14314d07a6f4ce7a6e0b533',
   reviewer: 'Claude', date: '2026-11-22',
   reason: '状态文件原子替换：同目录的临时文件刚由本方法写入，rename 只替换目标文件，不能创建链接。',
-}, {
-  file: 'packs/workflow/case-compile/tools/refresh-late.ts',
-  operation: 'rename', call: 'rename(staged, target)',
-  snippetSha256: '79411553b8a7a0d246b1675da7ae2137bc60233f25676695ce8d44bb602ddcd6',
-  reviewer: 'Claude', date: '2026-11-22',
-  reason: '临时文件由本方法用 wx 新建为普通文件，rename 只作同目录文件原子替换，失败时删除临时文件；不能创建链接。',
 }, {
   file: 'packs/workflow/knowledge-contribution/tools/jev/lib/local.ts',
   operation: 'rename', call: 'rename(temp,file)',

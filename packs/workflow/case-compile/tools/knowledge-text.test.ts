@@ -225,11 +225,11 @@ for (const tool of ['case-compile', 'recompose'] as const) describe(`what a mode
 
 describe('the words that explain the files to a model', () => {
   test('the skill texts and the writer and recomposer roles name the heading line, and the brief says it is no part of the text', async () => {
-    const { ENTRY_HEADING } = await import('../functions/knowledge-text.ts').catch(() => ({ ENTRY_HEADING: undefined as string | undefined }));
+    const { ENTRY_HEADING } = await import('../functions/generated/skills/command-tools/command-check/knowledge-text.ts').catch(() => ({ ENTRY_HEADING: undefined as string | undefined }));
     const heading = ENTRY_HEADING?.trim();
     assert.equal(heading, '· 引用', 'the pack names its heading line');
     const read = (path: string): string => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
-    for (const text of [read('SKILL.md'), read('recompose/SKILL.md')]) assert.ok(text.includes(heading), 'a SKILL.md names the heading line');
+    assert.ok(read('recompose/SKILL.md').includes(heading), 'the recompose skill names the heading line');
     for (const key of ['recompose', 'plan'] as const) {
       const role = SUBAGENT_ROLES.find((candidate) => candidate.key === key)!;
       assert.ok(role.body.includes(heading), `the ${key} role names the heading line`);

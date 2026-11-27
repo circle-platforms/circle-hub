@@ -1,0 +1,16 @@
+{
+  "schema": "tool-cli@2",
+  "stdin": [],
+  "subcommands": {
+    "brief": [],
+    "check": []
+  },
+  "options": [
+    { "name": "original", "required": false, "kind": "string", "multiple": false, "placeholder": "<原始用例JSON>", "type": "path" },
+    { "name": "plan", "required": false, "kind": "string", "multiple": false, "placeholder": "<自动化用例JSON>", "type": "path" },
+    { "name": "item", "required": false, "kind": "string", "multiple": false, "placeholder": "<条目编号>", "type": "text" },
+    { "name": "out", "required": false, "kind": "string", "multiple": false, "placeholder": "<简报输出JSON>", "type": "path" },
+    { "name": "file", "required": false, "kind": "string", "multiple": false, "placeholder": "<判断JSON>", "type": "path" },
+    { "name": "brief", "required": false, "kind": "string", "multiple": false, "placeholder": "<简报JSON>", "type": "path" }
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "failure-analysis-input@1",
+  "title": "失败分析与证据抽取输入",
+  "description": "Device outputs (returns directory or raw session/log text) paired with case id, optional failure markers, notes, and locked knowledge statements.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["item"],
+  "properties": {
+    "item": { "type": "string", "minLength": 1 },
+    "returns_dir": { "type": "string", "minLength": 1 },
+    "sessions": { "type": "array", "items": { "type": "string" } },
+    "log": { "type": "string" },
+    "markers": { "type": "array", "items": { "type": "string" } },
+    "notes": { "type": "object" },
+    "original": { "type": "array", "items": { "type": "string" } }
+  }
+}

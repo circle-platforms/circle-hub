@@ -56,6 +56,20 @@ import {
   type VersionRead,
 } from './support/knowledge.ts';
 import { lacks, pageText } from './support/story-hub.ts';
+import {
+  commandsOfBlock,
+  documentedCommands,
+  fencedBlocks,
+  findHubDoc,
+  inlineCommands,
+  loadHubDoc,
+  platformTools,
+  requiredWords,
+  runDocumented,
+  withAddress,
+  type Documented,
+} from './support/hub-doc.ts';
+import { ACCOUNT, PASSWORD, listedAsActive, openStory, plmOrigins, readPlm } from './support/story-hub.ts';
 
 const cleanups = cleanup();
 let postgres: TemporaryPostgres;
@@ -88,13 +102,140 @@ test('S08-1 Hub 自带的技能，成员能发现它、读到它的说明（今�
   assert.match(skill.description, /^---\nname: hub-observability/, '读得到它的说明（SKILL.md）');
 });
 
-// S08-1, 等 Hub 文档技能的设计定下来. The goal: how to add a Hub member, how to connect PLM and how to build and connect an
-// automation test environment are generic components, and the Hub carries a document skill (the Hub doc skill) that answers them.
-// Circle loads it, looks the answer up and only then answers. The test will list the packs a member can see (list_task_packs),
-// find the Hub's own documentation skill by what it declares, read it with get_nodes (pack, file), and check that the three
-// questions each have an answer in it: the commands or pages to add a member, the way to connect PLM, the steps to build and
-// connect a test environment. Today the Hub bundles only a skill for reading its own call records.
-test.todo('S08-1 他问的是通用组件怎么用（加 Hub 成员、连 PLM、搭和接自动化测试环境）：Circle 载入 Hub 自带的文档技能，查到确认再回答（等 Hub 文档技能的设计定下来）');
+// S08-1, he asks how a generic component is used: how to add a Hub member, how to connect PLM, how to build and connect an
+// automation test environment. These are generic components, and the Hub carries a document skill (the Hub doc skill) that answers
+// them: Circle loads it, looks the answer up, and only then answers. The tests have no model, so they ask what Circle is given: that a
+// member who has been assigned nothing finds the skill, that its entry tells the model to read the documents before it answers and to
+// say so when they do not have the answer, and that the documents hold the three answers. Where a document gives commands, the test
+// runs them as printed (with the reader's own addresses and secrets put in), because a command that does not run is no answer.
+// How the skill is found and read, and how a command is taken out of a document, is in support/hub-doc.ts.
+
+test('S08-1 他问的是通用组件怎么用（加 Hub 成员、连 PLM、搭和接自动化测试环境）：Circle 载入 Hub 自带的文档技能，什么都没分配的成员也找得到它，说明里写着它管这三件事', async () => {
+  const bare = (await memberOf(bed, 'synthetic-member-bare', [])).circle;
+  const listed = await findHubDoc(bare);
+  assert.ok(listed !== null, '成员的 list_task_packs 里找不到 Hub 自带的文档技能');
+  assert.equal(listed.kind, 'skill');
+  assert.deepEqual(
+    lacks(listed.title + '\n' + listed.description, {
+      '加 Hub 成员': /成员/,
+      '连业务系统（PLM）': /PLM|业务系统/,
+      '搭和接自动化测试环境': /测试环境|自动化/,
+    }),
+    [],
+    '技能的标题和说明没有写到这些事：' + listed.title + '，' + listed.description,
+  );
+});
+
+test('S08-1 Circle 载入 Hub 自带的文档技能，查到确认再回答：技能的说明要求先读文档再回答，文档里没有写的直说没有写，不编', async () => {
+  const doc = await loadHubDoc(member);
+  assert.deepEqual(
+    lacks(doc.entry, {
+      '回答前先读文档': /先[^。\n]{0,40}(读|查)/,
+      '用 get_nodes 读文档': /get_nodes/,
+      '文档里没有写的直说没有写': /没有记载|未记载|没有写|没写|未写明/,
+      '不编': /(不得|不要|严禁|禁止|不能)[^。\n]{0,12}(编造|编|猜测|杜撰)/,
+    }),
+    [],
+    '技能的说明没有要求这些。Circle 读到的说明：\n' + doc.entry,
+  );
+});
+
+test('S08-1 Circle 载入 Hub 自带的文档技能，查到确认再回答：技能的说明里写到的每份参考文档，Circle 都读得到', async () => {
+  const doc = await loadHubDoc(member);
+  assert.ok(Object.keys(doc.files).length > 0, '技能的说明里没有写到任何参考文档。Circle 读到的说明：\n' + doc.entry);
+  assert.deepEqual(doc.unreadable, [], '技能的说明里写到、但读不到的参考文档');
+});
+
+test('S08-1 他问的是通用组件怎么用（加 Hub 成员）：文档里写明怎么加：建账号的命令，和让成员连上 Hub 的办法', async () => {
+  const doc = await loadHubDoc(member);
+  assert.deepEqual(
+    lacks(doc.all, {
+      '建账号的命令（circle-hub user create）': /circle-hub\s+user\s+create/,
+      '让成员连上 Hub 的办法（邀请码或令牌）': /user\s+invite|token\s+issue/,
+    }),
+    [],
+    '文档里没有写明这些。',
+  );
+});
+
+test('S08-1 他问的是通用组件怎么用（加 Hub 成员）：照文档里的命令做，成员加得上，拿到令牌就连得上 Hub', { timeout: 120_000 }, async (t) => {
+  const { story } = await openStory(t, { postgres });
+  const doc = await loadHubDoc(await story.mcp(await story.member('synthetic-reader', [])));
+  const commands = [...documentedCommands(doc.all), ...inlineCommands(doc.all)];
+  const create = commands.find((command) => /^circle-hub user create\b/.test(command.text));
+  const invite = commands.find((command) => /^circle-hub user invite\b/.test(command.text));
+  const issue = commands.find((command) => /^circle-hub token issue\b/.test(command.text));
+  assert.ok(create !== undefined && invite !== undefined && issue !== undefined, '文档里要有建账号、签发邀请码和签发令牌的命令：' + commands.map((command) => command.text).join('；'));
+  const name = 'synthetic-new-member';
+  const filled = (command: Documented): string[] => requiredWords(command.words).map((word) => word.replace('<名字>', name).replace('<用户>', name));
+  for (const command of [create, invite]) {
+    const done = await runDocumented(story, command, { words: filled(command) });
+    assert.equal(done.code, 0, '文档里的命令 ' + command.text + ' 照着执行：\n' + done.text);
+  }
+  const issued = await runDocumented(story, issue, { words: filled(issue) });
+  assert.equal(issued.code, 0, '文档里的命令 ' + issue.text + ' 照着执行：\n' + issued.text);
+  const token = issued.stdout.at(-1) ?? '';
+  const joined = await story.mcp({ token });
+  assert.notEqual(await findHubDoc(joined), null, '拿着签发的令牌，新成员连上 Hub 以后，读得到 Hub 自带的文档技能');
+});
+
+test('S08-1 他问的是通用组件怎么用（连 PLM）：文档里写明怎么连：接入命令、登录和数据两个地址、账号密码放进密钥库', async () => {
+  const doc = await loadHubDoc(member);
+  assert.deepEqual(
+    lacks(doc.all, {
+      'PLM 的接入命令（resource add plm）': /resource\s+add\s+plm\b/,
+      'PLM 的登录地址和数据地址': /plm-oauth[\s\S]*plm-api|plm-api[\s\S]*plm-oauth/,
+      '账号和密码放进密钥库（secret set）': /secret\s+set/,
+    }),
+    [],
+    '文档里没有写明这些。',
+  );
+});
+
+test('S08-1 他问的是通用组件怎么用（连 PLM）：照文档里的命令做（地址换成自己的），连得上 PLM，成员读得到缺陷', { timeout: 120_000 }, async (t) => {
+  const { story, systems } = await openStory(t, { postgres });
+  const reader = await story.member('synthetic-member-a', ['source-read']);
+  const doc = await loadHubDoc(await story.mcp(reader));
+  const block = fencedBlocks(doc.all).find((one) => /circle-hub resource add plm\b/.test(one.text));
+  assert.ok(block !== undefined, '文档里没有 resource add plm 的示例');
+  const failed: string[] = [];
+  let added = '';
+  for (const command of commandsOfBlock(block.text)) {
+    let words = command.words;
+    let stdin = command.stdin ?? undefined;
+    if (stdin !== undefined) stdin = stdin.replace(/<[^<>]*(account|user)[^<>]*>/i, ACCOUNT).replace(/<[^<>]*(password|digest)[^<>]*>/i, PASSWORD.plm);
+    if (/^circle-hub resource add\b/.test(command.text)) {
+      // The document's example addresses (192.0.2.x) are the reader's own: the loopback systems. The document says an http address needs --allow-plaintext.
+      words = [...withAddress(words, plmOrigins(systems)), ...Object.keys(plmOrigins(systems)).flatMap((role) => ['--allow-plaintext', role])];
+      added = words[words.indexOf('--name') + 1] ?? '';
+    }
+    const done = await runDocumented(story, command, { words, ...(stdin === undefined ? {} : { stdin }) });
+    if (done.code !== 0) failed.push(command.text + '\n  -> 退出码 ' + done.code + '：' + done.text);
+  }
+  assert.deepEqual(failed, [], '文档里的这些命令照着执行不成功');
+  assert.equal(listedAsActive(await story.circleHub(['resource', 'list']), added), true, '接入以后资源列表里是启用的');
+  const told = await readPlm(story, reader);
+  assert.equal(told.isError, false, told.said);
+});
+
+test('S08-1 他问的是通用组件怎么用（搭和接自动化测试环境）：文档里写明怎么搭、怎么接，文档里写到的 bed 工具自动化平台上都有', async () => {
+  const doc = await loadHubDoc(member);
+  assert.deepEqual(
+    lacks(doc.all, {
+      '从头搭建环境': /从头搭建/,
+      '跳板机怎么准备': /跳板机/,
+      '线怎么接': /接线|连线/,
+      '地址怎么配': /(规划|配置|分配)[^\n]{0,10}(IP|地址|网段)|(IP|地址|网段)[^\n]{0,10}(规划|配置)/,
+      '接入已有的环境（登记）': /bed\/register|登记/,
+      '把自动化平台接到 Hub（resource add automation-platform）': /resource\s+add\s+automation-platform/,
+    }),
+    [],
+    '文档里没有写明这些。',
+  );
+  const named = [...new Set(doc.all.match(/\bbed\/[a-z_]+/g) ?? [])];
+  const tools = await platformTools();
+  assert.deepEqual(named.filter((tool) => !tools.includes(tool)), [], '文档里写到、自动化平台上没有的工具（平台上有：' + tools.join('、') + '）');
+});
 
 // ------------------------------------------------------------------------------------------------------------------ S08-2, S09-9, S15-1
 

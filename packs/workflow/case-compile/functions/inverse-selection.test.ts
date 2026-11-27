@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {selectCommandCatalog} from './subject.ts';
 import {runtimeDigest} from './runtime-contract.ts';
-import {QUOTE} from './test-support.ts';
+import {QUOTE,editSubjectDoc} from './test-support.ts';
 import {fixture,cleanup,catalog,policy} from '../testing/inverse-alternatives.ts';
-import {frozenRun} from '../testing/frozen-run.ts';
+import {frozenRun,groupFromSubject} from '../testing/frozen-run.ts';
 import {lockedTreeOf,treeLines,type FlatCatalog} from '../testing/locked-tree.ts';
 import {hubSide,ENGINE_LIMIT} from '../testing/hub-side.ts';
 import {checkPlanObject} from '../tools/check-plan.ts';
@@ -15,21 +15,23 @@ const param=(index:number)=>({id:'1',reference:`src:${'b'.repeat(64)}/xml@1/x/co
 const clearAll={words:['clear','demo','all'],signatures:[param(99)]};
 
 function scenario(steps:Step[],options:{runner?:boolean;catalog?:FlatCatalog;scope?:string[];readOnly?:string[]}={}){
- const value=fixture(steps),contract=value.subject.contract as Doc,flat=options.catalog??catalog;
- if(options.runner!==false)contract.cleanup={source:'fixture/clear',sha256:'a'.repeat(64),objects:['widget-seat'],rules:[{prefixes:['demo'],clears:['clear demo all']}]};
- contract.effects.effect_0.command_scope.push(...options.scope??[]);contract.contract_sha256=runtimeDigest(contract);
+ const value=editSubjectDoc(fixture(steps),'contract',(contract:Doc)=>{
+  if(options.runner!==false)contract.cleanup={source:'fixture/clear',sha256:'a'.repeat(64),objects:['widget-seat'],rules:[{prefixes:['demo'],clears:['clear demo all']}]};
+  contract.effects.effect_0.command_scope.push(...options.scope??[]);contract.contract_sha256=runtimeDigest(contract);
+ });
+ const flat=options.catalog??catalog,cg=groupFromSubject(value);
  const rules=structuredClone(policy) as Doc;rules.read_only.push(...options.readOnly??[]);
- const run=frozenRun({groups:[{kind:'case-compile',contract,profile:value.subject.profile,manifest:value.subject.manifest}],items:[{id:'synthetic-item'}],root:flat.root,command_policy:rules});
+ const run=frozenRun({groups:[cg.group],sources:cg.sources,items:[{id:'synthetic-item'}],root:flat.root,command_policy:rules});
  const slots={plan:[{text:'合成计划',data:{...(value.subject.data as Doc),expects:[{text:QUOTE.text,quote:{...QUOTE},after:1}]}}]};
- return {run,slots,plan:{item:'synthetic-item',handling:'handled',slots},flat};
+ return {run,slots,plan:{item:'synthetic-item',handling:'handled',slots},flat,objects:cg.objects};
 }
 const withClear={catalog:{...catalog,entries:[...catalog.entries,clearAll]} as FlatCatalog,scope:['/commands/clear'],readOnly:['/commands/clear']};
 const canonical=(rows:unknown[])=>[...new Set(rows.map(row=>JSON.stringify(row,(_key,value)=>value!==null&&typeof value==='object'&&!Array.isArray(value)?Object.fromEntries(Object.entries(value).sort(([a],[b])=>a<b?-1:1)):value)))].sort();
 const problemKey=(row:{code?:string;pointer:string;message:string})=>({code:row.code??null,pointer:row.pointer,message:row.message});
 
 async function decide(steps:Step[],options:Parameters<typeof scenario>[1]={}){
- const made=scenario(steps,options),hub=await hubSide(made.run,'synthetic-item',made.slots,treeLines(made.flat));
- const local=checkPlanObject('plan.json',made.plan,made.run,lockedTreeOf(made.flat));
+ const made=scenario(steps,options),hub=await hubSide(made.run,'synthetic-item',made.slots,treeLines(made.flat),made.objects);
+ const local=checkPlanObject('plan.json',made.plan,made.run,lockedTreeOf(made.flat),undefined,undefined,made.objects);
  return {hub,local,made,hubProblems:hub.problems.map(problemKey),localProblems:local.problems.map(problemKey)};
 }
 const says=(rows:Array<{message:string}>,text:string)=>rows.some(row=>row.message.includes(text));
@@ -87,7 +89,7 @@ test('the sibling lines are never dropped: when they do not fit the limit the se
  const big:FlatCatalog={...catalog,entries:[...catalog.entries,...banks,...peers]};
  const steps=Array.from({length:70},(_,index)=>`demo bank${index} on`);
  const options={catalog:big,scope:['/commands/demo']};
- const made=scenario(steps,options),raw={context:{root:big.root,command_policy:made.run.command_policy,groups:made.run.groups},item:{id:'synthetic-item'},slots:made.slots};
+ const made=scenario(steps,options),raw={context:{root:big.root,command_policy:made.run.command_policy,groups:made.run.groups},item:{id:'synthetic-item'},slots:made.slots,objects:made.objects};
  const asked=(selectCommandCatalog(raw) as {lines:string[]}).lines;
  assert.equal(asked.length,140,'70 lines of the plan and the 70 siblings they are undone with');
  const over=await decide(steps,options);
@@ -104,10 +106,10 @@ test('the sibling lines are never dropped: when they do not fit the limit the se
 test('the prefix rules\' lines are all or none, and the sibling lines come first and in full',async()=>{
  const rules=[...Array.from({length:60},(_,index)=>`demo pool add n${index} ${index}`)];
  const made=scenario([...rules,'demo switch on'],{runner:false});
- const raw={context:{root:made.flat.root,command_policy:made.run.command_policy,groups:made.run.groups},item:{id:'synthetic-item'},slots:made.slots};
+ const raw={context:{root:made.flat.root,command_policy:made.run.command_policy,groups:made.run.groups},item:{id:'synthetic-item'},slots:made.slots,objects:made.objects};
  const asked=(selectCommandCatalog(raw) as {lines:string[]}).lines;
  assert.equal(asked.length,61+1+60);assert.ok(asked.includes('demo switch off'));
  const more=scenario([...rules,...Array.from({length:6},(_,index)=>`demo pool add m${index} ${index}`),'demo switch on'],{runner:false});
- const asked2=(selectCommandCatalog({context:{root:more.flat.root,command_policy:more.run.command_policy,groups:more.run.groups},item:{id:'synthetic-item'},slots:more.slots}) as {lines:string[]}).lines;
+ const asked2=(selectCommandCatalog({context:{root:more.flat.root,command_policy:more.run.command_policy,groups:more.run.groups},item:{id:'synthetic-item'},slots:more.slots,objects:more.objects}) as {lines:string[]}).lines;
  assert.equal(asked2.length,67+1);assert.ok(asked2.includes('demo switch off'));
 });

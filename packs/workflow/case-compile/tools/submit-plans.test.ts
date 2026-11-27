@@ -4,7 +4,8 @@ import { mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { goodData, QUOTE, COMMAND_CATALOG, COMMAND_IDENTITIES, CONTRACT_DOC, MANIFEST_DOC, PROFILE_DOC } from '../functions/test-support.ts';
+import { goodData, QUOTE, COMMAND_CATALOG, COMMAND_IDENTITIES } from '../functions/test-support.ts';
+import { caseGroup } from '../testing/frozen-run.ts';
 import { checkScenarioFidelity } from '../functions/checks.ts';
 import { planSubject } from '../functions/subject.ts';
 import { lockedTreeOf } from '../testing/locked-tree.ts';
@@ -14,15 +15,16 @@ import { main, planItems } from './submit-plans.ts';
 
 const RUN = 'run_01aaaaaaaaaaaaaaaaaaaaaaaa';
 const TOKEN = 'synthetic-token-1234';
+const baseGroup = caseGroup({}, { leases: { entries: [] } });
 const item = (name: string) => ({ item: name, handling: 'handled', slots: { plan: [{ text: name, quotes: [QUOTE], data: goodData() }] } });
 function checkSent(args: { run: string; items: OfflineSubmissionItem[] }, ids: string[]) {
   assert.equal(args.run, RUN);
   const run = {
     run: RUN, root: COMMAND_CATALOG.root, command_policy: COMMAND_CATALOG.policy, pack_digest: 'b'.repeat(64),
     items: ids.map(id => ({ id, location: QUOTE.reference, fields: { title: '合成用例', steps: [{ text: 'widget health interval 60', expected: [QUOTE.text] }], command_identities: COMMAND_IDENTITIES } })),
-    groups: [{ kind: 'case-compile', contract: CONTRACT_DOC, profile: PROFILE_DOC, manifest: MANIFEST_DOC, leases: { entries: [] } }],
+    groups: [baseGroup.group],
   };
-  const checked = offlineValidation(run, args.items, lockedTreeOf(COMMAND_CATALOG, RUN), ref => ref === QUOTE.reference ? QUOTE.text : undefined);
+  const checked = offlineValidation(run, args.items, lockedTreeOf(COMMAND_CATALOG, RUN), ref => ref === QUOTE.reference ? QUOTE.text : undefined, baseGroup.objects);
   return checked.checked.map(({ item, rows }) => ({
     item,
     ran: rows.filter(row => row.ran).map(row => row.check),
@@ -32,9 +34,9 @@ function checkSent(args: { run: string; items: OfflineSubmissionItem[] }, ids: s
 function sentFidelity(entry: { item: string; slots: unknown }, fields: Record<string, unknown>, late?: unknown) {
   const subject = planSubject({
     item: { id: entry.item, fields, late }, slots: entry.slots,
-    context: { groups: [{ kind: 'case-compile', contract: CONTRACT_DOC, profile: PROFILE_DOC, manifest: MANIFEST_DOC }] },
+    context: { groups: [baseGroup.group] }, objects: baseGroup.objects,
   });
-  return checkScenarioFidelity({ subject });
+  return checkScenarioFidelity({ subject, objects: baseGroup.objects });
 }
 const planChecks = ['contract_shape', 'bed_addresses', 'commands_catalog', 'expected_sources', 'expected_quotes', 'author_step_coverage', 'scenario_fidelity'];
 async function plans(files: Record<string, unknown>) {
@@ -118,11 +120,11 @@ test('a case handed in as skipped is answered with the closing rule after the Hu
 });
 
 test('nothing is sent when a file is not an item, two files name one item, or there are no files', async () => {
-  for (const [files, message] of [[{ '01.json': { plan: [] } }, /不是一个条目/], [{ '01.json': item('doc:a'), '02.json': item('doc:a') }, /同一个条目/], [{}, /没有 \.json 文件/], [{ '01.json': 'not json' }, /参数无效：/]] as const) {
+  for (const [files, message, code] of [[{ '01.json': { plan: [] } }, /不是一个条目/, 65], [{ '01.json': item('doc:a'), '02.json': item('doc:a') }, /同一个条目/, 75], [{}, /没有 \.json 文件/, 65], [{ '01.json': 'not json' }, /参数无效：/, 65]] as const) {
     const stub = await hub(said('受理'));
     const result = await run(stub.url, await plans(files));
     await stub.close();
-    assert.equal(result.code, 1);
+    assert.equal(result.code, code);
     assert.match(result.err, message);
     assert.equal(stub.seen.length, 0);
   }
@@ -132,7 +134,7 @@ test('Circle\'s unexpanded placeholder is no token and is never sent', async () 
   const stub = await hub(said('受理'));
   const result = await run(stub.url, await plans({ '01.json': item('doc:a') }), '%HUB_TOKEN%');
   await stub.close();
-  assert.equal(result.code, 1);
+  assert.equal(result.code, 78);
   assert.equal(stub.seen.length, 0);
 });
 
@@ -140,7 +142,7 @@ test('a refusal from the Hub is shown as it came and fails the command', async (
   const stub = await hub(said('未受理：引文不在片段里', true));
   const result = await run(stub.url, await plans({ '01.json': item('doc:a') }));
   await stub.close();
-  assert.equal(result.code, 1);
+  assert.equal(result.code, 65);
   assert.match(result.out, /未受理：引文不在片段里/);
 });
 
@@ -192,7 +194,7 @@ test('a length placeholder is expanded, written back to its file and sent as wri
   const stub2 = await hub(said('受理'));
   const refused = await run(stub2.url, bad);
   await stub2.close();
-  assert.equal(refused.code, 1);
+  assert.equal(refused.code, 65);
   assert.equal(stub2.seen.length, 0);
   assert.match(refused.err, /01\.json：长度占位写法不对/);
 });
@@ -212,7 +214,7 @@ test('a final verification takes the same plan directory: files of items the run
     const stub2 = await hub(said('受理'));
     const none = await run(stub2.url, directory);
     await stub2.close();
-    assert.equal(none.code, 1);
+    assert.equal(none.code, 65);
     assert.equal(stub2.seen.length, 0);
     assert.match(none.err, /--plans 目录里没有本次脚本编写的自动化用例，本次共有 1 条原始用例/);
   } finally { RUN_ITEMS = ['doc:a', 'doc:b']; }
@@ -224,7 +226,7 @@ test('invalid JSON is located by filename with explicit unknown offset, and noth
   const stub = await hub(said('受理'));
   const result = await run(stub.url, directory);
   await stub.close();
-  assert.equal(result.code, 1);
+  assert.equal(result.code, 65);
   assert.equal(stub.seen.length, 0);
   assert.match(result.err, /02\.json 不是合法的 JSON.*具体字符位置未知.*JSON 结构.*位置：02\.json.*合法写法/);
   const bytes = await plans({ '01.json': Buffer.from([0x7b, 0xff, 0x7d]).toString('latin1') });
@@ -255,14 +257,13 @@ test('local fidelity precheck blocks missing, stale, or malformed data.fidelity 
     const stubMissing = await hub(said('受理'));
     const resMissing = await run(stubMissing.url, missingDir);
     await stubMissing.close();
-    assert.equal(resMissing.code, 1);
+    assert.equal(resMissing.code, 65);
     assert.equal(stubMissing.seen.length, 0);
     assert.match(resMissing.err, /990000000000000101 合成用例 1（doc:a）/);
-    assert.match(resMissing.err, /fidelity-brief\.ts/);
+    assert.match(resMissing.err, /fidelity-brief/);
     assert.match(resMissing.err, /\.verdict\.json/);
-    assert.match(resMissing.err, /fidelity-apply\.ts/);
-    assert.match(resMissing.err, /fidelity-plumb\.ts --run <脚本编写目录> --plans /);
-    assert.match(resMissing.err, /fidelity-apply\.ts --run <脚本编写目录> --plans /);
+    assert.match(resMissing.err, /fidelity-apply/);
+    assert.match(resMissing.err, /pipeline\.ts/);
     assert.doesNotMatch(resMissing.err, /run\.json/);
 
     const stalePlan = { ...plan, steps: [{ object: 'Device_0', method: 'cli', args: ['interval 120'], keywords: {} }], fidelity: { brief_sha256: brief.brief_sha256, steps: [{ n: 'A1', verdict: 'preserved', step_indices: [1], rationale: 'ok' }], disclosure: '保住' } };
@@ -270,19 +271,19 @@ test('local fidelity precheck blocks missing, stale, or malformed data.fidelity 
     const stubStale = await hub(said('受理'));
     const resStale = await run(stubStale.url, staleDir);
     await stubStale.close();
-    assert.equal(resStale.code, 1);
+    assert.equal(resStale.code, 65);
     assert.equal(stubStale.seen.length, 0);
     assert.match(resStale.err, /不是这份计划的简报/);
-    assert.match(resStale.err, /fidelity-apply\.ts/);
+    assert.match(resStale.err, /fidelity-apply/);
 
     const badShapePlan = { ...plan, fidelity: { brief_sha256: brief.brief_sha256, steps: [], disclosure: '空步骤' } };
     const shapeDir = await plans({ '01.json': { item: 'doc:a', handling: 'handled', slots: { plan: [{ text: 'p', quotes: [], data: badShapePlan }] } } });
     const stubShape = await hub(said('受理'));
     const resShape = await run(stubShape.url, shapeDir);
     await stubShape.close();
-    assert.equal(resShape.code, 1);
+    assert.equal(resShape.code, 65);
     assert.equal(stubShape.seen.length, 0);
-    assert.match(resShape.err, /fidelity-brief\.ts/);
+    assert.match(resShape.err, /保真简报/);
 
     const validPlan = { ...plan, fidelity: { brief_sha256: brief.brief_sha256, steps: [{ n: 'A1', verdict: 'preserved', step_indices: [1], rationale: '第 1 步实现' }], disclosure: '已保住' } };
     const validDir = await plans({ '01.json': { item: 'doc:a', handling: 'handled', slots: { plan: [{ text: 'p', quotes: [], data: validPlan }] } } });
@@ -352,7 +353,7 @@ test('submit_plans retries ONLY on 503 saying 这次调用没有执行, and neve
   const exhaustUrl = `http://127.0.0.1:${(serverExhaust.address() as { port: number }).port}/mcp`;
   let now2 = 0; const pauses2: number[] = [];
   const exhausted = await run(exhaustUrl, dir, TOKEN, { timing: { now: () => now2, pause: async (ms) => { pauses2.push(ms); now2 += ms; } } });
-  assert.equal(exhausted.code, 1);
+  assert.equal(exhausted.code, 69);
   assert.equal(exhaustPosts, 10);
   assert.deepEqual(pauses2, [2_000, 4_000, 8_000, 8_000, 8_000, 8_000, 8_000, 8_000, 6_000]);
   assert.match(exhausted.err, /^暂时不可用：Hub 答复 503：.*这次调用没有执行.*已等待 60 秒并尝试 10 次.*。请.*。$/m);
@@ -380,7 +381,7 @@ test('submit_plans retries ONLY on 503 saying 这次调用没有执行, and neve
     const url = `http://127.0.0.1:${(server.address() as { port: number }).port}/mcp`;
     let now = 0; const pauses: number[] = [];
     const failed = await run(url, dir, TOKEN, { timing: { now: () => now, pause: async (ms) => { pauses.push(ms); now += ms; } } });
-    assert.equal(failed.code, 1, mode);
+    assert.equal(failed.code, 69, mode);
     assert.equal(posts, 1, mode);
     assert.deepEqual(pauses, [], mode);
     assert.match(failed.err, /^暂时不可用：.*没有自动重发。请先查回原调用.*。$/m, mode);
@@ -400,7 +401,7 @@ test('submit_plans retries ONLY on 503 saying 这次调用没有执行, and neve
         return globalThis.fetch(input, init);
       },
     });
-    assert.equal(failed.code, 1);
+    assert.equal(failed.code, 69);
     assert.equal(postCalls, 1);
     assert.deepEqual(pauses, []);
     assert.match(failed.err, /^暂时不可用：.*没有自动重发。请先查回原调用.*。$/m);
@@ -416,14 +417,14 @@ test('planItems reports offending filename without saying re-export bytes, and e
   const h = await hub(said('受理')); t.after(h.close);
   const okDir = await plans({ '01.json': item('doc:a') });
   const emptyTok = await run(h.url, okDir, '');
-  assert.equal(emptyTok.code, 1);
+  assert.equal(emptyTok.code, 78);
   assert.match(emptyTok.err, /^参数无效：标准输入里没有令牌/);
   assert.match(emptyTok.err, /切勿在 <<'EOF' 前换行/);
 });
 
 test('a malformed Hub address is a parameter failure before reading files or a token', async () => {
   const reply = await run('not a URL', 'not-an-existing-plan-directory');
-  assert.equal(reply.code, 1);
+  assert.equal(reply.code, 64);
   assert.match(reply.err, /^参数无效：--hub/);
   assert.match(reply.err, /HTTP\(S\).*核对 Hub 地址/);
 });
@@ -444,9 +445,9 @@ test('a record bound after the run started is the one the Hub resolves now: the 
     const stub = await hub(said('受理'));
     const result = await run(stub.url, directory);
     await stub.close();
-    assert.equal(result.code, 1, result.out);
+    assert.equal(result.code, 65, result.out);
     assert.equal(stub.seen.length, 0);
-    assert.match(result.err, /fidelity-brief\.ts/);
+    assert.match(result.err, /fidelity-brief/);
     RUN_LATE = { ...RUN_LATE, items: [{ id: 'doc:a', late: { recomposition_problem: '重组运行还没有已受理提交', recomposition_waiting: { run: 'run_01bbbbbbbbbbbbbbbbbbbbbbbb', result: null, state: 'no_result', item: null } } }] };
     const waiting = await hub(said('受理'));
     const sent = await run(waiting.url, directory);
@@ -456,4 +457,57 @@ test('a record bound after the run started is the one the Hub resolves now: the 
     const [outcome] = sentFidelity(waiting.seen[0].body.params.arguments.items[0], {}, (RUN_LATE.items as Array<{ late: unknown }>)[0]!.late);
     assert.deepEqual([outcome!.verdict, outcome!.reason], ['unknown', 'awaiting_step']);
   } finally { RUN_ITEMS = ['doc:a', 'doc:b']; RUN_LATE = undefined; }
+});
+
+test('submitPlansDir lowers plan-ir@1 files in memory using Hub run sources and knowledge without mutating IR on disk', async (t) => {
+  const { CONTRACT_DOC, MANIFEST_DOC, PROFILE_DOC } = await import('../functions/test-support.ts');
+  const { sha256 } = await import('../functions/generated/skills/run-tools/hub-client/index.ts');
+  const knowledgeBytes = Buffer.from([
+    JSON.stringify({ schema: 'run-knowledge@1', run: RUN, root: COMMAND_CATALOG.root, nodes: 1 }),
+    JSON.stringify({ path: '/commands/widget/health', children: [], entries: [{ reference: QUOTE.reference, statement: QUOTE.text }] }),
+  ].join('\n') + '\n', 'utf8');
+  const submitted: Array<Record<string, unknown>> = [];
+  const ir = {
+    schema: 'plan-ir@1', item: 'doc:a', handling: 'handled', text: 'IR 提交计划',
+    address_bindings: { vip: { role: 'dut_interface', family: 'ipv4', author_case_literal: '198.51.100.10' } },
+    steps: [{ object: 'Device_0', method: 'cli', args: ['widget health interval ${addr:vip}'], keywords: {} }],
+    expects: [{ after: 1, locator: { reference: QUOTE.reference } }],
+  };
+  const dir = await plans({ '01.json': ir });
+  const server = createServer((req, res) => {
+    const u = req.url ?? '';
+    if (req.method === 'GET' && u === `/run-export/${RUN}/run`) {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ schema: 'run-export@1', run: { run: RUN, root: COMMAND_CATALOG.root, groups: [{ kind: 'case-compile', contract: CONTRACT_DOC, profile: PROFILE_DOC, manifest: MANIFEST_DOC, leases: { now: '2026-10-23T02:00:00.000Z', entries: [] } }], items: [{ id: 'doc:a', label: '合成用例 1', fields: { autoid: '990000000000000101', title: '合成 1', expected_nodes: [{ reference: QUOTE.reference, text: QUOTE.text }] } }] } }));
+      return;
+    }
+    if (req.method === 'GET' && u === `/run-export/${RUN}/late`) { res.writeHead(404); res.end(); return; }
+    if (req.method === 'GET' && u === `/run-export/${RUN}/knowledge`) {
+      res.writeHead(200, { 'content-type': 'application/octet-stream', 'x-circle-digest': sha256(knowledgeBytes) });
+      res.end(knowledgeBytes);
+      return;
+    }
+    if (req.method === 'POST' && u === '/mcp') {
+      const chunks: Buffer[] = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', () => {
+        const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        submitted.push(body.params.arguments);
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ jsonrpc: '2.0', id: body.id, result: { content: [{ type: 'text', text: '回执：已受理' }] } }));
+      });
+      return;
+    }
+    res.writeHead(404); res.end();
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => new Promise<void>((done) => server.close(() => done())));
+  const url = `http://127.0.0.1:${(server.address() as { port: number }).port}/mcp`;
+  const result = await run(url, dir);
+  assert.equal(result.code, 0, result.err + result.out);
+  const sentItem = (submitted[0]!.items as Array<Record<string, unknown>>)[0]!;
+  assert.equal(sentItem.schema, undefined);
+  assert.equal((sentItem.slots as any).plan[0].data.bucket, PROFILE_DOC.bed);
+  assert.match((sentItem.slots as any).plan[0].data.steps[0].args[0], /^widget health interval 192\.0\.2\./);
+  assert.equal(JSON.parse(await readFile(join(dir, '01.json'), 'utf8')).schema, 'plan-ir@1');
 });

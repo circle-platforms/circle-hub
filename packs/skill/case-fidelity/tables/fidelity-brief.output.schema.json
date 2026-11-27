@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "scenario-fidelity-brief@2",
+  "title": "场景保真盲审简报输出",
+  "description": "Digest-locked blind scenario-fidelity audit brief.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "item", "intent", "author_steps", "expectations", "blocks", "replacements", "rebindings", "literal_lengths", "mechanical", "verdicts", "policy", "rules", "brief_sha256"],
+  "properties": {
+    "schema": { "const": "scenario-fidelity-brief@2" },
+    "item": { "type": "string", "minLength": 1 },
+    "intent": { "type": "string" },
+    "author_steps": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["n", "text"],
+        "properties": {
+          "n": { "type": "string", "minLength": 1 },
+          "text": { "type": "string" },
+          "author_text": { "type": "string" },
+          "adapted_commands": { "type": "array", "items": { "type": "string" } },
+          "basis": { "type": "string" }
+        }
+      }
+    },
+    "expectations": { "type": "array" },
+    "blocks": { "type": "array" },
+    "replacements": { "type": "array" },
+    "rebindings": { "type": "array" },
+    "literal_lengths": { "type": "array" },
+    "mechanical": { "type": "object" },
+    "verdicts": { "const": ["preserved", "changed", "unrealized"] },
+    "policy": { "type": "object" },
+    "rules": { "type": "array", "items": { "type": "string" } },
+    "brief_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+  }
+}

@@ -6,7 +6,7 @@ import { generateWorkbookSet, type GenerationInput } from './generate.ts';
 import { conflictText, movedText, volumeOrder, volumeProblems } from './channels.ts';
 import { workbookCheckInput, coreModel, digest } from '../testing/workbook-model.ts';
 import { AUTOIDS, BOOT, DISK, PEER, contractDoc, plainPolicy, planInput, profileDoc, rawCatalog, recipe } from '../testing/channels.ts';
-import { MANIFEST_DOC } from './test-support.ts';
+import { MANIFEST_DOC, withSubjectDocs } from './test-support.ts';
 
 const [A, B, C, D, E] = AUTOIDS;
 const SHOW = 'show pool', STORE = 'demo store file backup', PUSH = 'demo mirror push unit-b', BOOT_ON = 'demo mirror boot on', BOOT_OFF = 'demo mirror boot off', RELOAD = 'demo reload file backup';
@@ -15,9 +15,9 @@ const codes = (outcomes: Array<{ verdict: string; code?: string }>) => outcomes.
 const autoids = (inputs: readonly GenerationInput[]) => inputs.map((input) => input.fields.autoid);
 
 function itemInput(inputs: GenerationInput[], bytes: Uint8Array, k: number) {
-  const base = workbookCheckInput(bytes).subject;
+  const base = workbookCheckInput(bytes);
   const planSet = inputs.map((input, at) => ({ item: `doc-1:c-${at + 1}`, fields: { autoid: input.fields.autoid, title: input.fields.title, path: input.fields.path, priority: input.fields.priority, steps: input.fields.steps }, plan: input.slots, command_catalog: input.fields.command_catalog }));
-  return { subject: { ...base, item: `doc-1:c-${k + 1}`, data: inputs[k].slots, fields: inputs[k].fields, contract: contractDoc, profile: profileDoc, manifest: MANIFEST_DOC, command_identities: [], command_catalog: rawCatalog(), case_texts: [], plan_set: planSet } };
+  return withSubjectDocs({ ...base, subject: { ...base.subject, item: `doc-1:c-${k + 1}`, data: inputs[k].slots, fields: inputs[k].fields, command_identities: [], command_catalog: rawCatalog(), case_texts: [], plan_set: planSet } }, { contract: contractDoc, profile: profileDoc, manifest: MANIFEST_DOC });
 }
 
 test('the cases that leave state behind are written last, in the order they had, and everything else keeps its place', () => {
