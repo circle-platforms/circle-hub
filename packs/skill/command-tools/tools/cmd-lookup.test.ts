@@ -135,3 +135,23 @@ test('subprocess execution, tool-cli@2 declaration, pack manifest and caller-agn
     assert.equal(direct.status, 0, direct.stderr); assert.match(direct.stdout, /^# 命令 orbit link on/);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+test('reads UTF-8 BOM and Windows CRLF in nodes.jsonl, text blocks and commands-file', async () => {
+  const { dir, run: runDir } = await download({ withText: true });
+  try {
+    const nodesPath = join(dir, runDir, 'knowledge', 'nodes.jsonl');
+    const manualPath = join(dir, runDir, 'knowledge', 'manual.txt');
+    await writeFile(nodesPath, `\uFEFF${(await readFile(nodesPath, 'utf8')).replace(/\r?\n/g, '\r\n')}`);
+    await writeFile(manualPath, `\uFEFF${(await readFile(manualPath, 'utf8')).replace(/\r?\n/g, '\r\n')}`);
+    await writeFile(join(dir, 'cmds-bom.json'), '\uFEFF{\r\n  "commands": ["orbit beacon add \\"b1\\" fast 3"]\r\n}\r\n');
+    const paramRes = await run(['--run', runDir, '--param', 'orbit beacon add', '--json'], dir);
+    assert.equal(paramRes.code, 0, paramRes.stderr);
+    const paramJson = JSON.parse(paramRes.stdout) as { references: unknown[] };
+    assert.ok(paramJson.references.length > 0);
+    const verifyRes = await run(['--run', runDir, '--commands-file', 'cmds-bom.json', '--json'], dir);
+    assert.equal(verifyRes.code, 0, verifyRes.stderr);
+    const verifyJson = JSON.parse(verifyRes.stdout) as { all_valid?: boolean; verify_results?: Array<{ status?: string }> };
+    assert.equal(verifyJson.all_valid, true);
+    assert.equal(verifyJson.verify_results?.length, 1);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});

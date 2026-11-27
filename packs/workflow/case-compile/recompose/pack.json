@@ -65,8 +65,8 @@
     },
     {
       "path": "functions/generated/skills/command-tools/command-check/knowledge-text.ts",
-      "sha256": "3fc25c3ca8f97aa82b0b931c17fc78abfcf3644f5a02f1c6d777bb4b37d1cdbb",
-      "size": 5620
+      "sha256": "34583a2e9f7898fca2b95a95218b1cffe77c824f54ae1030476591799835f478",
+      "size": 5672
     },
     {
       "path": "functions/generated/skills/command-tools/command-check/value-domain.ts",

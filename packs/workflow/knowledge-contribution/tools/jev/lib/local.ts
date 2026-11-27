@@ -43,7 +43,7 @@ export class LocalStore {
     const bytes=JSON.stringify(value,null,2)+'\n';const stat=await lstat(file).catch(()=>null);if(stat){need(stat.isFile()&&!stat.isSymbolicLink()&&stat.nlink===1,'结果文件不能含链接');if(await readFile(file,'utf8')===bytes)return;need(replace,'已有回执不覆盖；使用新的输出目录或查看已有回执');}
     if(!replace)await writeFile(file,bytes,{mode:0o600,flag:'wx'});else{const temp=file+'.'+randomUUID()+'.tmp';await writeFile(temp,bytes,{mode:0o600,flag:'wx'});await rename(temp,file);}
   }
-  async records(name: string): Promise<any[]> { const file = resolve(this.directory, name); const stat = await lstat(file).catch(() => null); if (!stat) return []; need(stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1, '记录文件不能是链接；核对输出目录'); const text = await readFile(file, 'utf8'); this.guard(text); return text.trim() === '' ? [] : text.trimEnd().split('\n').map((line) => JSON.parse(line)); }
+  async records(name: string): Promise<any[]> { const file = resolve(this.directory, name); const stat = await lstat(file).catch(() => null); if (!stat) return []; need(stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1, '记录文件不能是链接；核对输出目录'); const text = (await readFile(file, 'utf8')).replace(/^\uFEFF/, ''); this.guard(text); return text.trim() === '' ? [] : text.trimEnd().split(/\r?\n/).map((line) => JSON.parse(line)); }
 }
 
 export async function readJsonFile(name:string,cwd:string,guard:(value:unknown)=>void){

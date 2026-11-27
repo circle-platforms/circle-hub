@@ -43,8 +43,8 @@
     },
     {
       "path": "functions/modules/command-check/knowledge-text.ts",
-      "sha256": "3fc25c3ca8f97aa82b0b931c17fc78abfcf3644f5a02f1c6d777bb4b37d1cdbb",
-      "size": 5620
+      "sha256": "34583a2e9f7898fca2b95a95218b1cffe77c824f54ae1030476591799835f478",
+      "size": 5672
     },
     {
       "path": "functions/modules/command-check/value-domain.ts",
@@ -53,8 +53,8 @@
     },
     {
       "path": "functions/modules/plan-lowering/index.ts",
-      "sha256": "ae862bfa870e4ce28bf5ecdbb3db99a19ddec5666acbd81acc5eb0f380f16819",
-      "size": 32569
+      "sha256": "a677a8b8073211caba2b56475f9cd27acc734cfc32a4d24d95b9938df691f92f",
+      "size": 32572
     },
     {
       "path": "functions/modules/plan-lowering/plan-ir.schema.json",
@@ -83,8 +83,8 @@
     },
     {
       "path": "tools/cmd-lookup.ts",
-      "sha256": "4bb7da78f17a6612817189fb76b990ecf9cda8e56436f1925d49751fe28bedfa",
-      "size": 6175
+      "sha256": "a6900ef20eef3bcad8f4effb4fee10d134678307e22b183541b915dc73911e34",
+      "size": 6201
     }
   ]
 }

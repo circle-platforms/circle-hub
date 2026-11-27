@@ -260,7 +260,7 @@ function resolveQuoteLocator(locator: QuoteLocator, ctx: PlanLoweringContext, po
     if (raw === undefined) { problems.push({ code: 'quote_source_absent', pointer, message: `SOURCE_ABSENT：冻结知识里找不到引文 ${reference}` }); return null; }
     source = raw;
     if (locator.line_range) {
-      const [s, e] = locator.line_range, lines = source.split('\n');
+      const [s, e] = locator.line_range, lines = source.split(/\r?\n/);
       if (s < 1 || e < s || e > lines.length) { problems.push({ code: 'quote_locator_out_of_range', pointer, message: `line_range [${s}, ${e}] 超出共 ${lines.length} 行` }); return null; }
       source = lines.slice(s - 1, e).join('\n');
     }

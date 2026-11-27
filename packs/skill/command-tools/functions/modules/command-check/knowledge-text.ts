@@ -40,7 +40,7 @@ export function nodeLines(path: string, children: readonly string[], entries: re
 }
 
 export function blockPositions(file: string, text: string): Map<string, BlockPosition> {
-  const found = new Map<string, BlockPosition>(), lines = text.split('\n');
+  const found = new Map<string, BlockPosition>(), lines = text.replace(/^\uFEFF/, '').split(/\r?\n/);
   for (let at = 0; at < lines.length; at++) if (lines[at]!.startsWith('# /') && !found.has(lines[at]!.slice(2))) found.set(lines[at]!.slice(2), { file, line: at + 1 });
   return found;
 }
@@ -50,7 +50,7 @@ const json = (v: unknown) => Buffer.from(JSON.stringify(v, null, 2) + '\n');
 
 export function knowledgeFiles(bytes: Uint8Array, run: string): { outputs: Array<{ name: string; bytes: Uint8Array }>; knowledge: RunKnowledge } {
   let lines: unknown[];
-  try { lines = new TextDecoder('utf-8', { fatal: true }).decode(bytes).split('\n').filter(Boolean).map((line) => JSON.parse(line)); }
+  try { lines = new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/^\uFEFF/, '').split(/\r?\n/).filter(Boolean).map((line) => JSON.parse(line)); }
   catch { throw new Error('Hub 给的知识根不是逐行的 UTF-8 JSON，什么都没有写入'); }
   const [head, ...nodes] = lines;
   if (!isRecord(head) || head.schema !== 'run-knowledge@1' || head.run !== run || typeof head.root !== 'string' || head.nodes !== nodes.length) throw new Error(`Hub 给的知识根不是 --run 指定的 ${run} 的，或行数与首行不符，什么都没有写入`);

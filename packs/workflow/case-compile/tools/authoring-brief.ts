@@ -46,7 +46,7 @@ const parameterOf = (data: unknown): { parameter?: { commands: string[]; name: s
 export async function readKnowledge(directory: string): Promise<BriefKnowledge | null> {
   let raw: string;
   try { raw = await readFile(join(directory, 'knowledge', 'nodes.jsonl'), 'utf8'); } catch (error) { if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return null; throw error; }
-  const [head, ...rows] = raw.split('\n').filter((line) => line.length > 0).map((line) => parsed('knowledge/nodes.jsonl', line));
+  const [head, ...rows] = raw.replace(/^\uFEFF/, '').split(/\r?\n/).filter((line) => line.length > 0).map((line) => parsed('knowledge/nodes.jsonl', line));
   if (!isRecord(head) || head.schema !== 'run-knowledge@1' || typeof head.root !== 'string') throw new CallFailure("invalid_parameters", 'knowledge/nodes.jsonl 不是运行下载写的手册和命令树', "重新下载该运行的知识根，保留 run-knowledge@1 首行及锁定 root");
   const nodes = new Map<string, BriefNode>();
   for (const row of rows) {
@@ -65,7 +65,7 @@ export async function readKnowledge(directory: string): Promise<BriefKnowledge |
   }
   const lines: BriefKnowledge['lines'] = new Map();
   for (const file of (await readdir(join(directory, 'knowledge'))).filter((name) => name.endsWith('.txt')).sort()) {
-    const text = (await readFile(join(directory, 'knowledge', file), 'utf8')).split('\n');
+    const text = (await readFile(join(directory, 'knowledge', file), 'utf8')).replace(/^\uFEFF/, '').split(/\r?\n/);
     const starts: Array<{ path: string; at: number }> = [];
     text.forEach((value, at) => { if (value.startsWith('# /')) { const path = canonicalPath(value.slice(2)); if (nodes.has(path)) starts.push({ path, at }); } });
     starts.forEach((start, order) => {

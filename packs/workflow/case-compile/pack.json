@@ -388,8 +388,8 @@
     },
     {
       "path": "functions/generated/skills/command-tools/command-check/knowledge-text.ts",
-      "sha256": "3fc25c3ca8f97aa82b0b931c17fc78abfcf3644f5a02f1c6d777bb4b37d1cdbb",
-      "size": 5620
+      "sha256": "34583a2e9f7898fca2b95a95218b1cffe77c824f54ae1030476591799835f478",
+      "size": 5672
     },
     {
       "path": "functions/generated/skills/command-tools/command-check/value-domain.ts",
@@ -398,8 +398,8 @@
     },
     {
       "path": "functions/generated/skills/command-tools/plan-lowering/index.ts",
-      "sha256": "ae862bfa870e4ce28bf5ecdbb3db99a19ddec5666acbd81acc5eb0f380f16819",
-      "size": 32569
+      "sha256": "a677a8b8073211caba2b56475f9cd27acc734cfc32a4d24d95b9938df691f92f",
+      "size": 32572
     },
     {
       "path": "functions/generated/skills/command-tools/plan-lowering/plan-ir.schema.json",
@@ -1113,8 +1113,8 @@
     },
     {
       "path": "tools/authoring-brief.ts",
-      "sha256": "2379c739a3f65b4c250c80612ddc798440a6a8b52778a7a93f3cc31cba89901f",
-      "size": 26466
+      "sha256": "37f2553852145f72744328c661e5e8055ffb689b2c445d7ddf02ea369efd7c59",
+      "size": 26518
     },
     {
       "path": "tools/case-writers/extension.json",
@@ -1133,8 +1133,8 @@
     },
     {
       "path": "tools/check-plan.ts",
-      "sha256": "09d9ac92e3551cd6dc9506e0d774693cef2ccea06fed0a54620f21bfb8de5189",
-      "size": 33114
+      "sha256": "18e955fec0b9fbd30a790c529a41a3838a961af95bac7f06801916b62784995e",
+      "size": 33139
     },
     {
       "path": "tools/contract-lookup.cli.json",
@@ -1238,8 +1238,8 @@
     },
     {
       "path": "tools/pipeline.ts",
-      "sha256": "0bd284a1cd7b53a4f313cb4144fad9ceca9c56c258337f5cbdf7f737db7f09ee",
-      "size": 115174
+      "sha256": "1835d7307b25da52f19c67f7fb4da76695fed098d553fb53751c34597d0e8bc9",
+      "size": 115183
     },
     {
       "path": "tools/plan-fields.md",

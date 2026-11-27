@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -347,4 +347,23 @@ test('writeBriefs supports on-demand indices and skips loading knowledge when ev
   await writeFile(join(directory, 'knowledge', 'nodes.jsonl'), '{corrupted');
   assert.deepEqual(await writeBriefs(directory, { indices: ['01'] }), { briefs: 0, kept: 1, without_record: 0 }, 'knowledge is not parsed when all target briefs exist');
   assert.deepEqual(await writeBriefs(directory, { indices: [] }), { briefs: 0, kept: 0, without_record: 0 });
+});
+
+test('readKnowledge, knowledgeFiles and writeBriefs tolerate UTF-8 BOM and Windows CRLF', async () => {
+  const crlfBytes = Buffer.from(`\uFEFF${batch().toString('utf8').replace(/\r?\n/g, '\r\n')}`);
+  const built = knowledgeFiles(crlfBytes, RUN);
+  assert.ok(built.knowledge.nodes > 0 && built.outputs.length > 0);
+  const directory = await downloaded([ITEM]);
+  try {
+    const nodesPath = join(directory, 'knowledge', 'nodes.jsonl');
+    await writeFile(nodesPath, crlfBytes);
+    for (const file of (await readdir(join(directory, 'knowledge'))).filter((name) => name.endsWith('.txt'))) {
+      const p = join(directory, 'knowledge', file);
+      await writeFile(p, `\uFEFF${(await readFile(p, 'utf8')).replace(/\r?\n/g, '\r\n')}`);
+    }
+    const knowledge = (await readKnowledge(directory))!;
+    assert.ok(knowledge.nodes.has('/commands/widget/on'));
+    assert.ok(knowledge.lines.has('/commands/widget/on'));
+    assert.deepEqual(await writeBriefs(directory), { briefs: 1, kept: 0, without_record: 0 });
+  } finally { await rm(directory, { recursive: true, force: true }); }
 });

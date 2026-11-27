@@ -267,7 +267,7 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
 export async function downloadedTree(runDirectory:string,run:unknown):Promise<LockedTree|undefined>{
  if(!isRecord(run)||typeof run.root!=='string')return undefined;
  let bytes:string;try{bytes=await readFile(join(runDirectory,'knowledge','nodes.jsonl'),'utf8');}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return undefined;throw error;}
- const tree=lockedTree(bytes.split('\n').filter(Boolean).map(line=>JSON.parse(line) as unknown),{run:run.run,root:run.root});
+ const tree=lockedTree(bytes.replace(/^\uFEFF/,'').split(/\r?\n/).filter(Boolean).map(line=>JSON.parse(line) as unknown),{run:run.run,root:run.root});
  if(typeof tree==='string')throw new CallFailure('invalid_parameters',tree,'重新下载本次运行完整 knowledge/nodes.jsonl，不拼接其他运行的命令树');
  let positions:ReadonlyMap<string,BlockPosition>|undefined;
  return {...tree,blocks:()=>positions??=textFilePositions(join(runDirectory,'knowledge'))};

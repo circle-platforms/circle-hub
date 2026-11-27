@@ -276,7 +276,7 @@ async function deviceReadReference(state: PipelineState, c: CaseState, gates: Pi
       continue;
     }
     const text = await readFile(kept, 'utf8').catch(() => null);
-    if (text !== null) have.push({ line, file: kept, lines: Math.max(0, text.replace(/\n$/, '').split('\n').length - 2) });
+    if (text !== null) have.push({ line, file: kept, lines: Math.max(0, text.replace(/\r?\n$/, '').split(/\r?\n/).length - 2) });
     else if (now - (asked[line] ?? 0) <= READ_WAIT_MS) coming.push({ line, file: kept });
   }
   return deviceReadNote(reads.device, have, coming);
@@ -1041,7 +1041,7 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
     for (const c of failed) {
       await writeFile(join(priorPlans, `${c.plan.index}.json`), collapseJsonText(JSON.stringify({ ...((await readJson(join('cases', c.k, 'ready', `${c.plan.index}.json`))) as Record<string, unknown>), plan_run: state.plan_run }, null, 1) + '\n'));
       const ran = await g.run('case-compile', 'check-plan.ts', ['--file', join('cases', c.k, 'plan', `${c.plan.index}.json`), '--run', state.plan_dir]).catch(() => null);
-      try { const said: unknown = JSON.parse(ran?.stdout.trim().split('\n').pop() ?? 'null'); if (isRecord(said) && Array.isArray(said.advice)) noticed.set(c, said.advice.filter((line): line is string => typeof line === 'string').slice(0, 4)); } catch { }
+      try { const said: unknown = JSON.parse(ran?.stdout.trim().split(/\r?\n/).pop() ?? 'null'); if (isRecord(said) && Array.isArray(said.advice)) noticed.set(c, said.advice.filter((line): line is string => typeof line === 'string').slice(0, 4)); } catch { }
     }
   });
   await switchRun(state, opened.target, opened.planDir, opened.openFile);

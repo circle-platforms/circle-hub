@@ -23,7 +23,7 @@ async function knowledgeFile(directory: string, name: string): Promise<Buffer | 
   return readFile(path);
 }
 const utf8 = (bytes: Uint8Array, what: string, next = RUN_DOWNLOAD_AGAIN): string => {
-  try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/^\uFEFF/, ''); }
   catch { throw new CallFailure('invalid_parameters', `${what} 不是完整的 UTF-8`, next); }
 };
 const parseJson = (bytes: Uint8Array, label: string, next = RUN_DOWNLOAD_AGAIN): unknown => {
@@ -37,7 +37,7 @@ export async function readLookupSource(directory: string): Promise<LookupSource>
   const nodes = await knowledgeFile(directory, 'nodes.jsonl');
   if (nodes === null) throw new CallFailure('not_found', '下载目录里没有 knowledge/nodes.jsonl，查不了命令树', RUN_DOWNLOAD_AGAIN);
   let rows: unknown[];
-  try { rows = utf8(nodes, 'knowledge/nodes.jsonl').split('\n').filter(Boolean).map((line) => JSON.parse(line) as unknown); }
+  try { rows = utf8(nodes, 'knowledge/nodes.jsonl').split(/\r?\n/).filter(Boolean).map((line) => JSON.parse(line) as unknown); }
   catch (error) { throw error instanceof CallFailure ? error : new CallFailure('invalid_parameters', 'knowledge/nodes.jsonl 不是逐行的 JSON', RUN_DOWNLOAD_AGAIN); }
   const tree = lockedTree(rows, { run: run.run, root: run.root });
   if (typeof tree === 'string') throw new CallFailure('invalid_parameters', tree, RUN_DOWNLOAD_AGAIN);
