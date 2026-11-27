@@ -7,6 +7,12 @@ import { ExecutorStableName } from '../../contracts/api.ts';
 import { ExecutorNames } from './executor-names.ts';
 import { ExecutorSource, resolveExecutor, checkedReferences } from './source.ts';
 export { ExecutorSource } from './source.ts';
+export interface ExecutorBinding {
+    id: string;
+    target: string;
+    enabled: boolean;
+    resources: string[];
+}
 export type RegisteredExecutor = {
     id: string;
     digest: string;
@@ -134,6 +140,10 @@ export class ExecutorRegistry {
     async get(id: string, snapshot?: VariableSnapshot): Promise<RegisteredExecutor | null> { const current = await this.readSource(id); if (!current)
         return null; const resolved = await resolveExecutor(this.records, current.source, snapshot); return { ...current, ...resolved, resolved_digest: sha256Hex(canonicalBytes(resolved.definition)) }; }
     async sources(by: Principal) {await this.admin(by);return this.internalSources();}
+    /** Minimal non-secret target and lease-resource bindings of configured executors. */
+    async bindings(): Promise<ExecutorBinding[]> {
+        return (await this.internalSources()).map((entry) => ({ id: entry.id, target: entry.source.target, enabled: entry.source.enabled, resources: entry.source.resources }));
+    }
     /** Every enabled executor that declares version probes and an inventory, read without borrowing a caller's privileges: for the Hub's own device observations (decision 112). */
     async probed(): Promise<RegisteredExecutor[]> { const sources = await this.internalSources(); const entries = await Promise.all(sources.map(e => this.get(e.id))); return entries.filter((e): e is RegisteredExecutor => e !== null && e.definition.enabled && e.definition.probes !== undefined && typeof e.definition.manifest_sha256 === 'string'); }
     private async internalSources() { const ids = new Set<string>(); let cursor: string | null = null; do {

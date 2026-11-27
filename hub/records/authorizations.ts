@@ -481,7 +481,9 @@ export class RecordAuthorizations implements Authorizations {
           await this.#checkPublication(decider, subject, published.pack, object, bound as string, tx);
         }
       } else if (!isAdmin(decider)) {
-        throw new AccessError('只有管理员可以分配包、授予发布权、配置资源和分享');
+        if (permission !== 'resource_assign' || !(await this.#ownsExecutorResources(decider.id, object, tx))) {
+          throw new AccessError('只有管理员可以分配包、授予发布权、配置资源和分享');
+        }
       }
       const key = `${permission}|${subject}|${object}`;
       await this.#db.query('SELECT pg_advisory_xact_lock($1, hashtext($2))', [DECISION_LOCK_SPACE, key], tx);
@@ -539,6 +541,24 @@ export class RecordAuthorizations implements Authorizations {
     const first = await this.#store.find<AuthorizationBody>({ key: 'authz.published', value: object, kind: 'authorization', limit: 1 }, tx);
     const earlier = first.items[0];
     if (earlier !== undefined && earlier.body.bound !== bound) throw new ConflictError('这个版本已经以另一份内容发布过；内容变了请发布新版本');
+  }
+
+  /** Whether `userId` owns every lease resource prefix configured on executor `object`. */
+  async #ownsExecutorResources(userId: string, object: string, tx: Transaction): Promise<boolean> {
+    if (!EnvironmentId.safeParse(object).success) return false;
+    const config = await this.#latest(RESOURCE_CONFIG, WHOLE_HUB, `executor.${object}`, tx);
+    if (!config || !this.#active(config) || config.body.bound === null) return false;
+    const bytes = await this.#objects.get(config.body.bound);
+    if (!bytes) return false;
+    let parsed: unknown;
+    try { parsed = JSON.parse(Buffer.from(bytes).toString()); } catch { return false; }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return false;
+    const rawResources = (parsed as { resources?: unknown }).resources;
+    if (!Array.isArray(rawResources)) return false;
+    const resources = rawResources.filter((r): r is string => typeof r === 'string' && r.length > 0);
+    if (resources.length === 0) return false;
+    const owned = (await this.#db.query<{ prefix: string }>('SELECT prefix FROM lease_registrations WHERE owner = $1', [userId], tx)).rows.map((r) => String(r.prefix));
+    return resources.every((resource) => owned.some((prefix) => resource.startsWith(prefix)));
   }
 
   /** The decider as stored now: an enabled account (its current role decides, not the one in the token's Principal). */

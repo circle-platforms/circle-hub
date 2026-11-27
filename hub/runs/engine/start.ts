@@ -39,6 +39,7 @@ import { productionEvaluationInput, evaluate, type Evaluation } from './evaluate
 import { factClaim, sourceCoverage, rootDigest, strongestRole } from './claims.ts';
 import { buildScope, createResolver } from './exact.ts';
 import { bindInputs } from './inputs.ts';
+import { filterManifestInputsForLeases } from './environments.ts';
 import { foreignArtifacts, packIdOf } from './lineage.ts';
 import { bindExpected, projectItems } from './projection.ts';
 import { canSeeRun, canViewRun, identityOf, runOfRecord, sourceReader } from './readers.ts';
@@ -703,9 +704,10 @@ async function startFresh(
     ...(builds !== null ? { builds } : {}),
     ...(leaseRows !== null ? { leases: { now: startedAt, registrations: leaseView!.registrations, entries: leaseRows.map((row) => ({ ...row, mine: leaseLineageHolders.has(row.key) })) } } : {}),
   };
-  const projection = await step('project-items', () => projectItems(ctx, user, workflow, bound, parameters, context, call.traceId)).catch(error=>predecessorInputRefusal(error,predecessor?.body??null,workflow));
+  const filteredBound = await filterManifestInputsForLeases(ctx, user, workflow, bound, parameters);
+  const projection = await step('project-items', () => projectItems(ctx, user, workflow, filteredBound, parameters, context, call.traceId)).catch(error=>predecessorInputRefusal(error,predecessor?.body??null,workflow));
   if(isPersonalSpace(workflow.pack.space)&&projection.leaseRequests.length)throw new Refusal([personalCapabilityError()]);
-  const expected = await step('bind-expected', () => bindExpected(ctx, user, workflow, bound, projection.projected, parameters, { ...context, groups: projection.groups }, runId, call.traceId, target.root?.composition ?? null,selectedBuild,variables,target.unversionedRoot ? {root:target.unversionedRoot.root,composition:target.unversionedRoot.composition} : null));
+  const expected = await step('bind-expected', () => bindExpected(ctx, user, workflow, filteredBound, projection.projected, parameters, { ...context, groups: projection.groups }, runId, call.traceId, target.root?.composition ?? null,selectedBuild,variables,target.unversionedRoot ? {root:target.unversionedRoot.root,composition:target.unversionedRoot.composition} : null));
   // The leases are granted after the projection asked for them and before anything is stored; every failure from here
   // on compensates by releasing what was granted (D04 R[0]: no lease outlives the run it was taken for).
   let grantedLeases: Array<LeaseDone> = [];

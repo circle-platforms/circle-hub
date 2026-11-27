@@ -8,7 +8,8 @@ import { dirname, join, resolve, basename } from 'node:path';
 import { ExecutorNames, ExecutorRegistry, ExecutorSource, registrationMissing, observationHashes, staleWarrant, type DispatchService, type JobStatus } from '../dispatch/api.ts';
 import type { BuildKnowledge } from '../dispatch/api.ts';
 import {VariableInputError,referencesIn} from '../../contracts/src/variables.ts';
-import { isSha256, sha256Hex, VariableError, type Principal, type RecordsKit } from '../records/api.ts';
+import { isAdmin, isSha256, sha256Hex, VariableError, type Principal, type RecordsKit } from '../records/api.ts';
+import type { LeaseService } from '../leases/api.ts';
 import { labelOf } from '../../contracts/generated/vocabulary.ts';
 import { ResourceAssignmentSubject, UserId } from '../../contracts/src/common.ts';
 import { CliError, UsageError } from './errors.ts';
@@ -59,6 +60,8 @@ export interface JobCommandSession {
   out(line: string): void;
   err(line: string): void;
   admin(): Promise<Principal>;
+  member?(): Promise<Principal>;
+  leases?(): Promise<Pick<LeaseService, 'registrations'>>;
   records(): Promise<RecordsKit>;
   hub(requireVaultKey?: boolean): Promise<{ dispatch: DispatchService | null; records: RecordsKit; knowledge?: BuildKnowledge; deps?: { dispatch?: Pick<DispatchView, 'readiness'> }; registry?: PackVersionsInUse }>;
 }
@@ -127,7 +130,7 @@ export async function executorCommand(s: JobCommandSession, args: readonly strin
   const fileCount = sub === 'add' ? 1 : sub === 'update' ? 2 : null;
   if (reference !== undefined && (fileCount === null || parsed.positionals.length !== fileCount - 1) || fileCount !== null && reference === undefined && parsed.positionals.length !== fileCount) throw new UsageError('定义文件和 --reference 必须且只能提供一种；引用只用于 add/update');
   if (reference !== undefined && (!reference.startsWith('src:') || !isSha256(reference.slice(4)))) throw new UsageError('上传引用须为 src:<完整摘要>');
-  const by = await s.admin();
+  const by = assignment && s.member ? await s.member() : await s.admin();
   const hub = await s.hub(sub === 'add' || sub === 'update'); const registry = new ExecutorRegistry(hub.records);
   if(sub==='name'){
     const result=await new ExecutorNames(hub.records).assign(by,parsed.positionals[0],parsed.positionals[1]);
@@ -136,9 +139,28 @@ export async function executorCommand(s: JobCommandSession, args: readonly strin
   if (assignment) {
     const current = await registry.readSource(parsed.positionals[0]);
     if (!current) throw new CliError('执行器不可用');
-    const recipient = parsed.values.team !== undefined
-      ? await hub.records.teams.get(by, await teamOf(hub.records.teams, by, parsed.values.team))
-      : UserId.safeParse(parsed.values.user).success ? await hub.records.principals.get(parsed.values.user!) : await hub.records.principals.findByName(parsed.values.user!);
+    if (!isAdmin(by)) {
+      if (!s.leases) throw new CliError('只有管理员或环境登记主人可以分享测试环境');
+      const registrations = await (await s.leases()).registrations('');
+      const owned = registrations.filter(row => row.owner === by.id).map(row => row.prefix);
+      if (!current.source.resources.length || !current.source.resources.every(res => owned.some(prefix => res.startsWith(prefix)))) {
+        throw new CliError('只有管理员或环境登记主人可以分享测试环境');
+      }
+    }
+    let recipient: { id: string; name: string } | null = null;
+    if (parsed.values.team !== undefined) {
+      const teamArg = parsed.values.team;
+      if (isAdmin(by)) {
+        recipient = await hub.records.teams.get(by, await teamOf(hub.records.teams, by, teamArg));
+      } else if (hub.records.teams.findForShare) {
+        const matched = await decided(() => hub.records.teams.findForShare!(by, teamArg));
+        if (matched.status === 'ambiguous') throw new UsageError(`有 ${matched.count} 个团队都叫「${teamArg.slice(0, 80)}」；请联系管理员在控制台处理`);
+        if (matched.status === 'not_found') throw new UsageError(`没有叫「${teamArg.slice(0, 80)}」的团队`);
+        recipient = matched.team;
+      }
+    } else {
+      recipient = UserId.safeParse(parsed.values.user).success ? await hub.records.principals.get(parsed.values.user!) : await hub.records.principals.findByName(parsed.values.user!);
+    }
     if (!recipient) throw new CliError(parsed.values.team !== undefined ? '团队不可用' : '账户不可用');
     const subject = ResourceAssignmentSubject.parse(recipient.id);
     if (sub === 'assign') await decided(() => hub.records.authorizations.assignResource(by, current.id, subject));

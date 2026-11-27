@@ -267,7 +267,8 @@ export function acquirePlan(beds: ManifestBed[], need: BedNeed, bedParam: string
     // taken bed is refused by the Hub's lease grant with LEASE_UNAVAILABLE and the earliest free moment, not here.
     chosen = matches.find((m) => m.devices_ok && (need.build === undefined || m.build_ok !== 'mismatch'));
     if (chosen === undefined) {
-      return { ok: false, failure: { code: 'test-bed.no_bed', message: '没有满足需求的自动化测试环境', fix: '缩小 need；各自动化测试环境的最早空闲时刻见 search 的结论' } };
+      const reasons = matches.map((m) => `${m.bed}：${m.conclusion}`).join('；');
+      return { ok: false, failure: { code: 'test-bed.no_bed', message: reasons ? `没有满足需求的自动化测试环境（${reasons}）` : '没有满足需求的自动化测试环境', fix: '缩小 need；各自动化测试环境的最早空闲时刻见 search 的结论' } };
     }
   }
   const bed = beds.find((b) => b.name === (chosen as SearchFields).bed) as ManifestBed;

@@ -14,9 +14,14 @@ export interface TeamRow extends Team { member_count:number; pack_count:number; 
 export interface TeamMember { team: string; user: User; added_at: string; added_by: string }
 export interface TeamAssignments { packs: AuthorizationRecord[]; resources: AuthorizationRecord[] }
 export interface TeamDeletion extends Team { revoked_packs: number; revoked_resources: number }
+export type ShareTeamMatch =
+  | { status: 'found'; team: Team }
+  | { status: 'ambiguous'; count: number }
+  | { status: 'not_found' };
 export interface Teams {
   list(by: Principal): Promise<TeamRow[]>;
   get(by: Principal, id: string): Promise<Team | null>;
+  findForShare?(by: Principal, nameOrId: string): Promise<ShareTeamMatch>;
   members(by: Principal, id: string): Promise<TeamMember[]>;
   assignments(by: Principal, id: string): Promise<TeamAssignments>;
   memberships(by: Principal, userId?: string): Promise<Team[]>;
@@ -92,6 +97,18 @@ export class PgTeams implements Teams {
   async get(by: Principal, id: string): Promise<Team | null> {
     if (!TeamId.safeParse(id).success) return null;
     return (await this.list(by)).find(team => team.id === id) ?? null;
+  }
+  async findForShare(by: Principal, nameOrId: string): Promise<ShareTeamMatch> {
+    await this.#reader(by);
+    const all = await this.#all();
+    if (TeamId.safeParse(nameOrId).success) {
+      const hit = all.find(team => team.id === nameOrId);
+      return hit ? { status: 'found', team: hit } : { status: 'not_found' };
+    }
+    const named = all.filter(team => team.name === nameOrId);
+    if (named.length === 1) return { status: 'found', team: named[0]! };
+    if (named.length > 1) return { status: 'ambiguous', count: named.length };
+    return { status: 'not_found' };
   }
   async memberships(by: Principal, userId = by.id): Promise<Team[]> {
     const actor = await this.#reader(by);

@@ -40,16 +40,17 @@ export class MemberEnvironments {
   async list(actor: Principal): Promise<MemberEnvironment[]> {
     const viewer = (await this.records.artifacts.capturePermissionSnapshot?.(actor))?.user;
     if (!viewer || viewer.disabled || viewer.deleted_at) return [];
+    const registered = await this.leases.registrations('').catch(() => [] as Array<{ prefix: string; owner: string }>);
     const out: MemberEnvironment[] = [];
     for (const id of await this.ids()) {
-      if (!await this.permission(actor, id)) continue;
       const entry = await this.registry.readSource(id);
       if (!entry) continue;
+      const ownsAll = entry.source.resources.length > 0 && entry.source.resources.every(key => registered.some(registration => registration.owner === viewer.id && key.startsWith(registration.prefix)));
+      if (!ownsAll && !await this.permission(actor, id)) continue;
       const row: MemberEnvironment = { name: entry.source.target, enabled: entry.source.enabled, assigned: true, can_use: entry.source.enabled, occupancy: null, missing: [] };
       try {
         const keys = new Set(entry.source.resources);
         const entries = (await this.leases.view('', true)).entries.filter(lease => keys.has(lease.key));
-        const registered = await this.leases.registrations('');
         const occupants = new Map<string, NonNullable<MemberEnvironment['occupancy']>[number]>();
         for (const lease of entries) {
           const visible = lease.user === viewer.id || isAdmin(viewer) || registered.some(registration => registration.owner === viewer.id && lease.key.startsWith(registration.prefix));
