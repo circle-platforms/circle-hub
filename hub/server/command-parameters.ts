@@ -156,7 +156,6 @@ export const COMMAND_PARAMETERS = {
   'pack.uninstall': define(['pack', 'uninstall'], '卸载通用技能', sources.pack, [positional('pack', '通用技能', '包号，不带版本；旧运行仍按冻结摘要复核', true, packSchema, true)], {}),
   'pack.activate': define(['pack', 'activate'], '启用产品知识来源', sources.pack, [positional('pack', '产品知识来源', '已发布的产品包号，不带版本；由原 registry 核验', true, packSchema, true)], {}),
   'pack.deactivate': define(['pack', 'deactivate'], '停用产品知识来源', sources.pack, [positional('pack', '产品知识来源', '已启用的产品包号，不带版本', true, packSchema, true)], {}),
-  'pack.retire': define(['pack', 'retire'], '退役包版本', sources.pack, [positional('pack', '包版本', '已发布的包号@精确版本；已有运行仍可读取和完成，由原 registry 核验', true, stringSchema, true)], {}),
   'pack.grant-publish': define(['pack', 'grant-publish'], '授予发布权', sources.pack, [user()], {}),
   'pack.revoke-publish': define(['pack', 'revoke-publish'], '撤回发布权', sources.pack, [user()], {}),
   'resource.add': define(['resource', 'add'], '接入业务系统资源', sources.resource, [positional('system-pack', '业务系统接入包', '已发布的系统包号或号@版本', true, stringSchema, true)], { ...resourceOptions, ...resourceAudienceOptions, name: { ...resourceOptions.name, required: true }, environment: { ...resourceOptions.environment, required: true }, origin: { ...resourceOptions.origin, required: true } }, { rules: [{ not: { required: Object.keys(resourceAudienceOptions), properties: { all: { const: true } } } }], validationNotes: ['所需角色、凭据项和设置来自选定系统包；不预设产品字段', '未指定 --all 或 --team 时不分配；接入和分配分步执行，分配未确认时资源仍已添加'] }),

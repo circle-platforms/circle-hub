@@ -207,11 +207,15 @@ test('a publication needs the publish right, a SHA-256 bound and the pack owner;
   // Withdrawn by an admin: not published, and an admin's withdrawal under another subject changes nothing for the owner.
   await a.revoke(admin, { permission: 'publish', subject: alice.id, object: 'case-review@1.0.0', note: '退役' });
   assert.equal(await a.publication('case-review@1.0.0'), null);
+  assert.equal(await a.hasRevokedPublication('case-review@1.0.0'), true);
   await a.revoke(admin, { permission: 'publish', subject: bob.id, object: 'case-review@1.1.0' });
   assert.equal(await a.isPublished('case-review@1.1.0', v2), true);
-  // The owner may list the withdrawn version again with the same content; ownership outlives a revoked publish right.
+  assert.equal((await a.currentPublication('case-review'))?.body.object, 'case-review@1.1.0');
+  // Re-publishing 1.0.0 with the same content overwrites 1.1.0 as current publication (05-1); ownership outlives a revoked publish right.
   await publish(alice, 'case-review@1.0.0', v1);
   assert.equal(await a.isPublished('case-review@1.0.0', v1), true);
+  assert.equal(await a.hasRevokedPublication('case-review@1.0.0'), false);
+  assert.equal((await a.currentPublication('case-review'))?.body.object, 'case-review@1.0.0');
   await a.revokePublishRight(admin, alice.id);
   await assert.rejects(publish(alice, 'case-review@1.2.0', v2), AccessError);
   assert.equal(await a.ownerOf('case-review'), alice.id);

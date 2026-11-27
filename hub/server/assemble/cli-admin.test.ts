@@ -626,7 +626,6 @@ describe('init-admin and the operator token', () => {
       ['pack', 'revoke-publish', '甲'],
       ['pack', 'assign', '甲', REVIEW_PACK],
       ['pack', 'unassign', '甲', REVIEW_PACK],
-      ['pack', 'retire', `${REVIEW_PACK}@1.0.0`],
       ['pack', 'activate', PRODUCT_PACK],
       ['pack', 'deactivate', PRODUCT_PACK],
       ['resource', 'add', AGILE_PACK, '--name', '合成敏捷', '--environment', 'test', '--origin', `agile-oauth=${agile.origin}`, ...syntheticCredentialArgs('username','password')],
@@ -1093,9 +1092,7 @@ describe('pack', () => {
 
     await expectOk(admin, ['pack', 'unassign', '甲', REVIEW_PACK]);
     assert.deepEqual((await expectOk(admin, ['pack', 'list'], { [OPERATOR_TOKEN_VARIABLE]: userToken })).out, ['当前账户没有可用的工作流']);
-    await expectOk(admin, ['pack', 'retire', `${REVIEW_PACK}@1.0.0`]);
-    assert.ok((await expectOk(admin, ['pack', 'list'])).out.some((line) => line.startsWith('demo-check@1.0.0\t工作流\t合成用例检查\t已退役')));
-    assert.equal((await admin.run(['pack', 'retire', REVIEW_PACK])).code, 2, 'retire names a version');
+    assert.equal((await admin.run(['pack', 'rollback', REVIEW_PACK])).code, 2, 'rollback is not a pack command');
     assert.equal((await admin.run(['pack'])).code, 2);
     assert.equal((await admin.run(['pack', 'revoke-publish', '根管理员'])).code, 0);
     assert.equal((await admin.run(['pack', 'publish', packs.site])).code, 1, 'without the right again');
@@ -1161,7 +1158,7 @@ describe('pack', () => {
       'resource', 'add', AGILE_PACK, '--name', `合成${ESC}]0;改了标题${BEL}`, '--environment', 'test',
       '--origin', `agile-oauth=${agile.origin}`, '--origin', `agile-api=${agile.origin}`, '--allow-plaintext', 'agile-oauth', '--allow-plaintext', 'agile-api',
       '--credential', 'username=DEMO_ESC_USER', '--credential', 'password=DEMO_ESC_PASS']);
-    const usage = await admin.run(['pack', 'retire', `${ESC}[31m坏${BEL}`]);
+    const usage = await admin.run(['pack', 'assign', `${ESC}[31m坏${BEL}`, `${REVIEW_PACK}@1.0.0`]);
     assert.equal(usage.code, 2);
     const printed = [...listed.out, ...listed.err, ...usage.out, ...usage.err, ...renamed.out, ...renamed.err];
     for (const text of printed) {
@@ -1169,7 +1166,7 @@ describe('pack', () => {
     }
     // The line breaks in the title cannot fake a line (the server core's own usage block is one multi-line text by design).
     assert.ok(!line.includes('\n'));
-    assert.ok(usage.err.some((l) => l === '错误：退役要写 <包号>@<版本>：\\x1b[31m坏\\x07'), usage.text);
+    assert.ok(usage.err.some((l) => l === '错误：分配按包号写，不带版本：demo-check@1.0.0'), usage.text);
     assert.ok(renamed.out.some((l) => l.includes('合成\\x1b]0;改了标题\\x07')), renamed.text);
   });
 });

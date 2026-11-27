@@ -83,13 +83,13 @@ test('unassigned workflow count uses distinct current public publications and ta
   assert.equal(await count(), 2, 'versions count once and installed format skills are excluded');
   await hub.records.authorizations.assign(admin, alice.principal.id, one);
   assert.equal(await count(), 1, 'preview subtracts the target grant, not administrator access');
-  await registry.retire(admin, one, '2.0.0');
-  assert.equal(await count(), 1, 'retired newest version falls back to the still-published version');
+  // Single current version replaces 1.0.0 with 2.0.0 (counts once); a historical revocation removes it from active set.
+  assert.equal((await registry.publications(one)).length, 1, 'only the latest overwritten version stays active');
   await hub.records.authorizations.unassign(admin, alice.principal.id, one);
   assert.equal(await count(), 2, 'revoked assignments become unassigned again');
-  await registry.retire(admin, two, '1.0.0');
-  assert.equal(await count(), 1, 'a fully retired workflow is no longer in the available public set');
-  await registry.retire(admin, one, '1.0.0');
+  await hub.records.authorizations.revoke(admin, { permission: 'publish', subject: admin.id, object: `${two}@1.0.0`, note: '历史退役' });
+  assert.equal(await count(), 1, 'a revoked workflow is no longer in the available public set');
+  await hub.records.authorizations.revoke(admin, { permission: 'publish', subject: admin.id, object: `${one}@2.0.0`, note: '历史退役' });
   assert.equal(await count(), 0);
   await hub.records.principals.setDisabled(admin, alice.principal.id, true);
   assert.equal(await count(), 0, 'disabled accounts receive no catalog projection');

@@ -19,6 +19,7 @@ test('catalog metadata batches grow neither admin nor member queries with workfl
  for(let n=3;n<8;n++)await add(n);await catalog.list(bed.admin);await catalog.list(bed.bob);
  calls=0;const admin=await catalog.list(bed.admin);assert.equal(admin.length,8);assert.equal(calls,adminCalls);calls=0;const user=await catalog.list(bed.bob);assert.equal(user.length,8);assert.equal(calls,userCalls);assert.ok(admin.every(pack=>pack.assigned_to?.includes(bed.bob.id)));assert.ok(user.every(pack=>pack.assigned_to===undefined));
  await bed.registry.unassign(bed.admin,bed.bob.id,'synthetic-review-0');assert.ok(!(await catalog.list(bed.bob)).some(pack=>pack.id==='synthetic-review-0'));
- await bed.registry.retire(bed.admin,'synthetic-review-1','1.0.0');assert.equal((await catalog.list(bed.admin)).find(pack=>pack.id==='synthetic-review-1')?.withdrawn,true);assert.ok(!(await catalog.list(bed.bob)).some(pack=>pack.id==='synthetic-review-1'));
+ // Historical explicit revocation removes the pack from active listings while remaining readable as revoked.
+ await bed.kit.authorizations.revoke(bed.admin,{permission:'publish',subject:bed.alice.id,object:'synthetic-review-1@1.0.0',note:'历史退役兼容性验证'});assert.equal(await bed.registry.hasRevoked?.('synthetic-review-1@1.0.0'),true);assert.ok(!(await catalog.list(bed.admin)).some(pack=>pack.id==='synthetic-review-1'));assert.ok(!(await catalog.list(bed.bob)).some(pack=>pack.id==='synthetic-review-1'));
  await bed.kit.principals.setDisabled(bed.admin,bed.bob.id,true);assert.deepEqual(await catalog.list(bed.bob),[]);
 });

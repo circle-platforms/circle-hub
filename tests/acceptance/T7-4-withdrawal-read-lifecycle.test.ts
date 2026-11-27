@@ -65,7 +65,7 @@ test('T7-4 read-time effective conditions survive new-version reassignment and a
   assert.ok((await read()).every(value=>!value.startsWith(WITHDRAWN)));await unchanged();
  });
  const [id,version]=run.pack.split('@');
- await bed.hub.hub.registry.retire(bed.hub.admin.principal,id,version,'合成版本退役');
+ await bed.hub.records.authorizations.revoke(bed.hub.admin.principal,{permission:'publish',subject:bed.hub.admin.user.id,object:`${id}@${version}`,note:'合成版本退役'});
  await t.test('after withdrawal every conclusion effective condition displays the current qualifier',async()=>{
   assert.ok((await read()).every(value=>value.startsWith(WITHDRAWN)));await unchanged();
  });

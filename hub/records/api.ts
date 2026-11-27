@@ -837,6 +837,10 @@ export interface Authorizations {
   ownerOf(packId: string): Promise<string | null>;
   /** The owner's active publication of `pack-id@x.y.z` (with its bound digest), or null when unpublished, withdrawn or expired. */
   publication(packVersion: string): Promise<AuthorizationRecord | null>;
+  /** Latest active publication decision for `packId` (single current version per pack id), or null. */
+  currentPublication(packId: string, tx?: Transaction): Promise<AuthorizationRecord | null>;
+  /** True when the pack or version has an un-superseded historical revocation record (read-only compatibility). */
+  hasRevokedPublication(packOrVersion: string): Promise<boolean>;
   /** True when publication() is non-null and, when `bound` is given, binds exactly that digest (B04 R[1], R[2]). */
   isPublished(packVersion: string, bound?: string): Promise<boolean>;
 }

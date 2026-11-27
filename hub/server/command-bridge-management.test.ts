@@ -15,7 +15,6 @@ const reason = '合成维护理由';
 const cases = [
   ['pack.activate', { pack: 'synthetic-product' }, ['pack', 'activate', 'synthetic-product']],
   ['pack.deactivate', { pack: 'synthetic-product' }, ['pack', 'deactivate', 'synthetic-product']],
-  ['pack.retire', { pack: 'synthetic-workflow@1.0.0' }, ['pack', 'retire', 'synthetic-workflow@1.0.0']],
   ['lease.register', { prefix: 'synthetic/environment/', owner: '合成成员', reason }, ['lease', 'register', 'synthetic/environment/', '--owner=合成成员', '--reason=' + reason]],
   ['lease.unregister', { prefix: 'synthetic/environment/', reason }, ['lease', 'unregister', 'synthetic/environment/', '--reason=' + reason]],
   ['lease.release', { key: 'synthetic/environment/a', reason }, ['lease', 'release', 'synthetic/environment/a', '--reason=' + reason]],
@@ -57,11 +56,11 @@ test('management forms require their existing reason, owner and probe inputs', (
 test('pack lifecycle forms retain existing registry handlers and administrator authority', async () => {
   const calls: unknown[][] = [];
   const session = { admin: async () => admin, out: () => {}, hub: async () => ({ registry: { activate: async (...args: unknown[]) => calls.push(['activate', ...args]), deactivate: async (...args: unknown[]) => calls.push(['deactivate', ...args]), retire: async (...args: unknown[]) => calls.push(['retire', ...args]) }, connectors: { refresh: () => calls.push(['refresh']) } }) };
-  for (const [id, values] of cases.slice(0, 3)) assert.equal(await packCommand(session as unknown as Session, buildCommandArgv(id, values).slice(1)), 0);
-  assert.deepEqual(calls, [['activate', admin, 'synthetic-product'], ['deactivate', admin, 'synthetic-product'], ['retire', admin, 'synthetic-workflow', '1.0.0'], ['refresh']]);
+  for (const [id, values] of cases.slice(0, 2)) assert.equal(await packCommand(session as unknown as Session, buildCommandArgv(id, values).slice(1)), 0);
+  assert.deepEqual(calls, [['activate', admin, 'synthetic-product'], ['deactivate', admin, 'synthetic-product']]);
   session.admin = async () => { throw new Error('管理员已停用'); };
   await assert.rejects(packCommand(session as unknown as Session, ['activate', 'synthetic-product']), /管理员已停用/);
-  assert.equal(calls.length, 4);
+  assert.equal(calls.length, 2);
 });
 
 function leaseFixture() {
@@ -73,7 +72,7 @@ function leaseFixture() {
 
 test('lease management forms preserve registration checks and both release guard checks', async () => {
   const f = leaseFixture();
-  for (const [id, values] of cases.slice(3, 6)) assert.equal(await leaseCommand(f.session as unknown as Session, buildCommandArgv(id, values).slice(1)), 0);
+  for (const [id, values] of cases.slice(2, 5)) assert.equal(await leaseCommand(f.session as unknown as Session, buildCommandArgv(id, values).slice(1)), 0);
   assert.deepEqual(f.calls[0], ['register', { prefix: 'synthetic/environment/', declaredPrefix: 'synthetic/', owner: 'synthetic-member', by: admin.id, admin: true, reason }]);
   assert.deepEqual(f.calls[1], ['unregister', { prefix: 'synthetic/environment/', by: admin.id, admin: true, reason }]);
   assert.deepEqual(f.calls[2], ['release']); assert.equal(f.probes(), 2);
@@ -88,7 +87,7 @@ test('lease management forms preserve registration checks and both release guard
 test('bed management forms keep original dispatch ownership and close the borrowed service', async () => {
   const calls: unknown[][] = []; let closed = 0;
   const session = { ctx: { io: { cwd: '/synthetic/commands' } }, options: {}, out: () => {}, err: () => {}, admin: async () => admin, hub: async () => ({ dispatch: { recordBaseline: async (...args: unknown[]) => { calls.push(['record', ...args]); return { executor: 'synthetic-executor', probe: 'synthetic-probe', sha256: 'a'.repeat(64), reference: 'src:' + 'a'.repeat(64) }; }, clearBedHold: async (...args: unknown[]) => { calls.push(['clear', ...args]); return { cleared: false }; }, close: async () => { closed++; } } }) };
-  for (const [id, values] of cases.slice(6)) assert.equal(await bedCommand(session as unknown as JobCommandSession, buildCommandArgv(id, values).slice(1)), 0);
+  for (const [id, values] of cases.slice(5)) assert.equal(await bedCommand(session as unknown as JobCommandSession, buildCommandArgv(id, values).slice(1)), 0);
   assert.deepEqual(calls, [['record', admin, 'synthetic-executor', 'synthetic-probe', undefined], ['clear', admin, 'synthetic-executor', reason]]);
   assert.equal(closed, 2);
   session.admin = async () => { throw new Error('管理员已停用'); };

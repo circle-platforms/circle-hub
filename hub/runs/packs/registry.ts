@@ -42,6 +42,7 @@ import type { ImportPolicy } from './imports.ts';
 import { packJsonReader, parseDeclarations } from './load.ts';
 import { problem } from './problems.ts';
 import { needsSandbox, refusalsOf, runPublishCheck } from './samples.ts';
+import { removeTree } from './tree.ts';
 import type {
   AssignmentInfo,
   PackDeclarations,
@@ -104,12 +105,6 @@ export interface PackRegistry {
   publish(owner: Principal, directory: string, options?:{answerRequests?:readonly string[]}): Promise<PublishOutcome>;
   /** Runs every check and refusal of publish for the pack in `directory` and stores nothing (pack publish --dry-run). */
   check(owner: Principal, directory: string, options?:{answerRequests?:readonly string[];deferCredentials?:boolean;stagedSkills?:ReadonlyMap<string,EmbeddedSkill>}): Promise<PublishCheck>;
-  /**
-   * Admin: withdraws a published version (R01 R[1], T02 R[4]); existing runs keep it, new runs cannot use it (T02 R[6]). For
-   * anyone else absent and forbidden are the same AccessError. Refused (ConflictError with the fix) when the version is the
-   * one in use of an active product pack and the version that would take its place claims a name or line id of another one.
-   */
-  retire(by: Principal, packId: string, version: string, note?: string | null): Promise<AuthorizationRecord>;
   /** Admin: assigns a workflow pack to a user; WHOLE_HUB as the user activates a product pack. */
   assign(by: Principal, userId: string, packId: string, options?: { expiresAt?: string | null; note?: string | null }): Promise<AuthorizationRecord>;
   unassign(by: Principal, userId: string, packId: string, note?: string | null): Promise<AuthorizationRecord>;
@@ -125,15 +120,17 @@ export interface PackRegistry {
   isActive(packId: string): Promise<boolean>;
   listPacks(): Promise<PackInfo[]>;
   getPack(packId: string): Promise<PackInfo | null>;
-  /** A published version, withdrawn or not; null when never published. */
+  /** The current published version when it matches `version`; null otherwise. */
   getVersion(packId: string, version: string): Promise<PackVersionInfo | null>;
-  /** The highest version (semantic version order) that is not withdrawn. */
+  /** The current active published version of `packId`. */
   latestVersion(packId: string): Promise<PackVersionInfo | null>;
-  /** `id` (latest) or `id@x.y.z`, only when published and not withdrawn. */
+  /** `id` or `id@x.y.z`, only when matching the current active published version. */
   resolve(ref: string): Promise<PackVersionInfo | null>;
-  /** The version a pack digest names, when it was ever published (withdrawn ones included). */
+  /** True when `packOrVersion` carries an explicit historical revocation record without a newer publish. */
+  hasRevoked?(packOrVersion: string): Promise<boolean>;
+  /** The current version a pack digest names, when currently published. */
   byDigest(digest: string): Promise<PackVersionInfo | null>;
-  /** Publications with their sample counts, newest first. */
+  /** Current publications with their sample counts, newest first. */
   publications(packId?: string): Promise<PackVersionInfo[]>;
   /** Admins see every assignment, a user only their own. */
   assignments(by: Principal): Promise<AssignmentInfo[]>;
@@ -218,7 +215,7 @@ interface Claim {
 }
 
 /** Where a collision is found, for its fix. */
-type CollisionAt = 'activate' | 'publish' | 'retire';
+type CollisionAt = 'activate' | 'publish';
 
 class Registry implements PackRegistry {
   readonly personal: PersonalPacks;
@@ -320,32 +317,23 @@ class Registry implements PackRegistry {
     const out = new Map<string, Publication>();
     if (parsePackRef(packId) === null) return out;
     const authorizations = this.#records.authorizations;
-    const owner = await authorizations.ownerOf(packId);
-    if (owner === null) return out;
-    const decisions = await allPages((cursor) => authorizations.history({ permission: 'publish', subject: owner, newestFirst: false, limit: 500, cursor }));
-    const byVersion = new Map<string, AuthorizationRecord[]>();
-    for (const decision of decisions) {
-      const ref = parsePackRef(decision.body.object);
-      if (ref === null || ref.id !== packId || ref.version === null) continue;
-      const list = byVersion.get(ref.version) ?? [];
-      list.push(decision);
-      byVersion.set(ref.version, list);
-    }
-    const now = this.#now().getTime();
-    for (const [version, list] of byVersion) {
-      const grant = list.find((d) => !d.body.revoked && d.body.bound !== null);
-      if (grant === undefined) continue;
-      const latest = list[list.length - 1].body;
-      const active = !latest.revoked && latest.bound === grant.body.bound && (latest.expires_at === null || Date.parse(latest.expires_at) > now);
-      out.set(version, {
-        owner,
-        digest: grant.body.bound as string,
-        grant,
-        withdrawn: !active,
-        withdrawnAt: active ? null : latest.revoked ? latest.decided_at : latest.expires_at,
-      });
-    }
+    const decision = await authorizations.currentPublication(packId);
+    if (decision === null || decision.body.bound === null) return out;
+    const ref = parsePackRef(decision.body.object);
+    if (ref === null || ref.id !== packId || ref.version === null) return out;
+    const owner = (await authorizations.ownerOf(packId)) ?? decision.body.subject;
+    out.set(ref.version, {
+      owner,
+      digest: decision.body.bound,
+      grant: decision,
+      withdrawn: false,
+      withdrawnAt: null,
+    });
     return out;
+  }
+
+  async hasRevoked(packOrVersion: string): Promise<boolean> {
+    return this.#records.authorizations.hasRevokedPublication(packOrVersion);
   }
 
   async #versionInfo(packId: string, version: string, publication: Publication): Promise<PackVersionInfo | null> {
@@ -414,9 +402,16 @@ class Registry implements PackRegistry {
   async byDigest(digest: string): Promise<PackVersionInfo | null> {
     const record = await this.#recordByDigest(digest);
     if (record === null) return null;
-    const publication = (await this.#publications(record.body.pack)).get(record.body.version);
-    if (publication === undefined || publication.digest !== digest) return null;
-    return this.#info(record, publication);
+    const publications = await this.#publications(record.body.pack);
+    const current = publications.get(record.body.version);
+    if (current !== undefined && current.digest === digest) return this.#info(record, current);
+    const history = (await this.#records.authorizations.history({ permission: 'publish', object: packVersionKey(record.body.pack, record.body.version), newestFirst: true, limit: 20 })).items;
+    const pub = history.find((d) => d.body.bound === digest);
+    if (pub === undefined) return null;
+    const latest = history[0];
+    const revoked = latest !== undefined && latest.body.revoked;
+    const owner = (await this.#records.authorizations.ownerOf(record.body.pack)) ?? pub.body.subject;
+    return this.#info(record, { owner, digest, grant: pub, withdrawn: revoked, withdrawnAt: revoked ? latest.body.decided_at : null });
   }
 
   async getPack(packId: string): Promise<PackInfo | null> {
@@ -531,22 +526,19 @@ class Registry implements PackRegistry {
     return this.#unique((await this.activeProducts()).filter((a) => a.product.id === id), `产品线号 ${id}`);
   }
 
-  /** What the versions of a pack that are not withdrawn claim, highest (the one in use) first; empty for other kinds. */
+  /** What the current version of a product pack claims; empty for other kinds or when unpublished. */
   async #claims(packId: string): Promise<Claim[]> {
-    const out: Claim[] = [];
-    for (const info of (await this.#versions(packId)).filter((v) => !v.withdrawn)) {
-      if (info.kind !== 'product') return [];
-      const declarations = await this.declarations(info.digest);
-      if (declarations?.kind === 'product') out.push({ id: info.id, version: info.version, product: declarations.product, inUse: out.length === 0 });
-    }
-    return out;
+    const info = await this.latestVersion(packId);
+    if (info === null || info.kind !== 'product') return [];
+    const declarations = await this.declarations(info.digest);
+    return declarations?.kind === 'product' ? [{ id: info.id, version: info.version, product: declarations.product, inUse: true }] : [];
   }
 
-  /** What every active product pack other than `except` claims, in every version not withdrawn (`inUse` only: the ones in use). */
-  async #activeClaims(except: string, inUse = false): Promise<Claim[]> {
+  /** What every active product pack other than `except` claims in its current version. */
+  async #activeClaims(except: string): Promise<Claim[]> {
     const out: Claim[] = [];
     for (const id of await this.#records.authorizations.packsFor(WHOLE_HUB)) {
-      if (id !== except) out.push(...(await this.#claims(id)).filter((c) => !inUse || c.inUse));
+      if (id !== except) out.push(...(await this.#claims(id)));
     }
     return out;
   }
@@ -554,16 +546,14 @@ class Registry implements PackRegistry {
   /** Product line ids and names (NFC, lower case, as ProductDeclaration compares them) that claims share with other packs' claims. */
   #collisions(mine: readonly Claim[], others: readonly Claim[], at: CollisionAt): PackProblem[] {
     const out: PackProblem[] = [];
-    const ref = (c: Claim): string => `${packVersionKey(c.id, c.version)}${c.inUse ? '' : '（未退役的旧版本，退役在用版本后会成为在用版本）'}`;
+    const ref = (c: Claim): string => packVersionKey(c.id, c.version);
     for (const m of mine) {
       for (const o of others) {
         if (o.id === m.id) continue;
         const fix =
           at === 'publish'
-            ? `换一个产品名（或产品线号）后发布，或者请管理员先停用 ${o.id}${o.inUse ? '' : `、退役 ${packVersionKey(o.id, o.version)}`}`
-            : at === 'retire'
-              ? `先停用 ${m.id} 或 ${o.id}，再退役这一版`
-              : `先停用 ${o.id}，${m.inUse && o.inUse ? '' : '或者退役撞名的旧版本，'}或者改名后发布新版本`;
+            ? `换一个产品名（或产品线号）后发布，或者请管理员先停用 ${o.id}`
+            : `先停用 ${o.id}，或者改名后发布新版本`;
         if (o.product.id === m.product.id) {
           out.push(problem('product.id_collision', 'product.json', `${ref(m)} 的产品线号 ${m.product.id} 已经属于启用中的${labelOf('pack_kind', 'product')} ${ref(o)}`, fix, { field: '/id' }));
         }
@@ -692,27 +682,6 @@ class Registry implements PackRegistry {
     return this.#records.authorizations.canUse(userId, packId);
   }
 
-  async retire(by: Principal, packId: string, version: string, note?: string | null): Promise<AuthorizationRecord> {
-    // The right first: whoever may not withdraw learns nothing about which versions exist.
-    await this.#admin(by, '只有管理员可以退役包或版本（R01 R[1]、T02 R[4]）');
-    const info = await this.getVersion(packId, version);
-    const key = packVersionKey(packId, version);
-    if (info === null || info.withdrawn) throw new ConflictError(`没有已发布的 ${key}`, { fix: '核对包号和版本' });
-    const withdraw = (): Promise<AuthorizationRecord> => this.#records.authorizations.revoke(by, { permission: 'publish', subject: info.owner, object: key, note });
-    if (info.kind !== 'product') return withdraw();
-    return this.#exclusive(PRODUCTS_LOCK, async () => {
-      // Withdrawing the version in use of an active product pack puts the next one in use: it must not claim what another
-      // active product pack uses.
-      const claims = await this.#claims(packId);
-      if (claims[0]?.version === version && claims.length > 1 && (await this.#records.authorizations.isActive('assign', WHOLE_HUB, packId))) {
-        const next: Claim = { ...claims[1], inUse: true };
-        const collisions = this.#collisions([next], await this.#activeClaims(packId, true), 'retire');
-        if (collisions.length > 0) throw this.#collisionError(collisions, `退役 ${key} 之后 ${packVersionKey(packId, next.version)} 会成为在用版本：`);
-      }
-      return withdraw();
-    });
-  }
-
   // ---------------------------------------------------------------- reading published versions
 
   async declarations(digest: string): Promise<PackDeclarations | null> {
@@ -792,7 +761,9 @@ class Registry implements PackRegistry {
       if (currentOwner !== null && currentOwner !== account.id) {
         return refuse([problem('publish.not_owner', 'pack.json', `包 ${manifest.id} 的所有者是另一位用户；新版本只能由包的所有者发布（T02 R[4]）`, '用自己的包号发布，或者请所有者发布新版本', { field: '/id' })]);
       }
-      const earlier = await this.getVersion(manifest.id, manifest.version);
+      const current = await this.latestVersion(manifest.id);
+      const oldDigest = current?.digest ?? null;
+      const earlier = current !== null && current.version === manifest.version ? current : null;
       for(const id of answers){
         const request=await requests.inspect(id);
         const previous=request?.pack_digest?await this.byDigest(request.pack_digest):null;
@@ -802,13 +773,12 @@ class Registry implements PackRegistry {
       }
 
       if (earlier !== null) {
-        if (earlier.digest === digest && !earlier.withdrawn) return dryRun ? checked(earlier.report, earlier) : { ok: true, created: false, version: earlier, report: earlier.report };
-        if (earlier.withdrawn) return refuse([problem('publish.version_withdrawn', 'pack.json', `${packVersionKey(manifest.id, manifest.version)} 已经退役；退役的版本号不再使用`, '改大版本号后发布新版本', { field: '/version' })]);
+        if (earlier.digest === digest) return dryRun ? checked(earlier.report, earlier) : { ok: true, created: false, version: earlier, report: earlier.report };
         return refuse([problem('publish.version_reused', 'pack.json', `${packVersionKey(manifest.id, manifest.version)} 已经以另一份内容发布过；发布过的版本不再改变`, '改大版本号后发布', { field: '/version' })]);
       }
-      const decided = await authorizations.history({ permission: 'publish', object: packVersionKey(manifest.id, manifest.version), limit: 1 });
-      if (decided.items.length > 0) {
-        return refuse([problem('publish.version_reused', 'pack.json', `${packVersionKey(manifest.id, manifest.version)} 已经有发布决定；版本号不再使用`, '改大版本号后发布', { field: '/version' })]);
+      const decided = (await authorizations.history({ permission: 'publish', object: packVersionKey(manifest.id, manifest.version), limit: 50 })).items.find((d) => !d.body.revoked && d.body.bound !== null);
+      if (decided !== undefined && decided.body.bound !== digest) {
+        return refuse([problem('publish.version_reused', 'pack.json', `${packVersionKey(manifest.id, manifest.version)} 已经以另一份内容发布过；发布过的版本不再改变`, '改大版本号后发布', { field: '/version' })]);
       }
       const kind = await this.#kindOf(manifest.id);
       if (kind !== null && kind !== manifest.kind) {
@@ -903,13 +873,23 @@ class Registry implements PackRegistry {
           return {ok:true,created:true,version,report};
         };
 
-        if (manifest.kind !== 'product') return await store();
-        // A version of an active product pack can become the version in use whatever its number (a withdrawal falls back
-        // to it), so it must claim nothing another active product pack claims in any version that is not withdrawn.
+        const cleanupReplacedDigest = async (): Promise<void> => {
+          if (oldDigest === null || oldDigest === digest) return;
+          this.#recordCache.delete(oldDigest);
+          this.#declarationCache.delete(oldDigest);
+          const stillUsed = (await this.listPacks()).some((p) => p.id !== manifest.id && p.versions.some((v) => v.digest === oldDigest));
+          if (!stillUsed) await removeTree(this.#extractor.directoryOf(oldDigest)).catch(() => undefined);
+        };
+
+        if (manifest.kind !== 'product') {
+          const outcome = await store();
+          if (!dryRun && outcome.ok && 'created' in outcome && outcome.created) await cleanupReplacedDigest();
+          return outcome;
+        }
+        // Each product pack keeps a single current version, so publish only checks its claim against active product packs.
         const product = (pack.declarations as ProductDeclarations).product;
         return await this.#exclusive(PRODUCTS_LOCK, async () => {
-          const latest = (await this.#claims(manifest.id))[0];
-          const claim: Claim = { id: manifest.id, version: manifest.version, product, inUse: latest === undefined || compareVersions(manifest.version, latest.version) > 0 };
+          const claim: Claim = { id: manifest.id, version: manifest.version, product, inUse: true };
           const colliding = async (): Promise<PackProblem[]> =>
             (await authorizations.isActive('assign', WHOLE_HUB, manifest.id)) ? this.#collisions([claim], await this.#activeClaims(manifest.id), 'publish') : [];
           const before = await colliding();
@@ -919,7 +899,10 @@ class Registry implements PackRegistry {
           // As for activation: another Hub process may have activated a colliding pack (or this one) meanwhile. The owner's
           // publication is then withdrawn again, and its version number stays used.
           const after = await colliding();
-          if (after.length === 0) return outcome;
+          if (after.length === 0) {
+            await cleanupReplacedDigest();
+            return outcome;
+          }
           const key = packVersionKey(manifest.id, manifest.version);
           await authorizations.revoke(owner, { permission: 'publish', subject: account.id, object: key, note: '发布的同时另一个决定造成撞名，发布撤回' });
           return refuse(

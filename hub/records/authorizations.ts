@@ -307,12 +307,31 @@ export class RecordAuthorizations implements Authorizations {
   }
 
   async publication(packVersion: string): Promise<AuthorizationRecord | null> {
-    const parsed = packVersionOf(packVersion);
-    if (parsed === null) return null;
-    const owner = await this.#ownerOf(parsed.pack);
-    if (owner === null) return null;
-    const record = await this.#latest(PUBLISH, owner, packVersion);
+    if (packVersionOf(packVersion) === null) return null;
+    const latestPub = (await this.#store.find<AuthorizationBody>({ key: 'authz.published', value: packVersion, kind: 'authorization', newestFirst: true, limit: 1 })).items[0];
+    if (latestPub === undefined) return null;
+    const record = await this.#latest(PUBLISH, latestPub.body.subject, packVersion);
     return record !== null && this.#active(record) ? record : null;
+  }
+
+  async currentPublication(pack: string, tx?: Transaction): Promise<AuthorizationRecord | null> {
+    if (!PackId.safeParse(pack).success) return null;
+    const latestPub = (await this.#store.find<AuthorizationBody>({ key: 'authz.published-pack', value: pack, kind: 'authorization', newestFirst: true, limit: 1 }, tx)).items[0];
+    if (latestPub === undefined) return null;
+    const record = await this.#latest(PUBLISH, latestPub.body.subject, latestPub.body.object, tx);
+    return record !== null && this.#active(record) ? record : null;
+  }
+
+  async hasRevokedPublication(packOrVersion: string): Promise<boolean> {
+    if (packVersionOf(packOrVersion) !== null) {
+      const latest = (await this.#store.find<AuthorizationBody>({ key: 'authz.object', value: `${PUBLISH}|${packOrVersion}`, kind: 'authorization', newestFirst: true, limit: 1 })).items[0];
+      return latest?.body.revoked === true;
+    }
+    if (!PackId.safeParse(packOrVersion).success) return false;
+    const latestPub = (await this.#store.find<AuthorizationBody>({ key: 'authz.published-pack', value: packOrVersion, kind: 'authorization', newestFirst: true, limit: 1 })).items[0];
+    if (latestPub === undefined) return false;
+    const latest = await this.#latest(PUBLISH, latestPub.body.subject, latestPub.body.object);
+    return latest?.body.revoked === true;
   }
 
   async isPublished(packVersion: string, bound?: string): Promise<boolean> {

@@ -41,7 +41,6 @@ export const REGISTERED_ACTIONS = {
   'pack-uninstall': 'pack.uninstall',
   'pack-activate': 'pack.activate',
   'pack-deactivate': 'pack.deactivate',
-  'pack-retire': 'pack.retire',
   'secret-set': 'secret.set',
   'secret-unset': 'secret.unset',
   'knowledge-sync': 'knowledge.sync',

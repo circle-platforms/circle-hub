@@ -83,10 +83,6 @@ export const commands = {
     id: dialogId('pack-maintainer', pack), title: '调整维护人',
     text: `维护人可发布新版本；${pack} 的新版本只能由其所有者发布。`, command: `${command('pack', 'grant-publish', '成员编号')}\n${command('pack', 'revoke-publish', '成员编号')}`,
   }),
-  packRetire: (ref: string): CommandDialog => ({
-    id: dialogId('pack-retire', ref), title: `退役版本 ${ref}`,
-    text: '退役后该版本不再可用于新任务；已有任务照旧可读、可完成。', command: command('pack', 'retire', ref),
-  }),
   packActivate: (pack: string, active: boolean): CommandDialog => ({
     id: dialogId(active ? 'pack-deactivate' : 'pack-activate', pack), title: `${active ? '停用' : '启用'}产品知识来源 ${pack}`,
     text: active ? '停用后该产品线的知识不再对全 Hub 生效。' : '启用后该产品线的知识对全 Hub 生效。', command: command('pack', active ? 'deactivate' : 'activate', pack),
