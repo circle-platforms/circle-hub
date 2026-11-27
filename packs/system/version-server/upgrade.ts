@@ -57,7 +57,7 @@ function unverifiedRecoverableState(step: UpgradeStageName, hookResult: { observ
 /** Runs pre-install duration disclosure, confirmation gate, checksum verification, and failure-protected staged upgrade. */
 export async function executeBedVersionUpgrade(input: RunUpgradePlanInput): Promise<VersionUpgradeResult> {
   const stages: UpgradeStageRecord[] = [];
-  const needConfirm = Boolean(input.multi_version_switch || input.require_confirmation);
+  const needConfirm = input.confirmed !== true;
   const targets = input.devices.filter((d) => d.current_build !== input.target_build);
   const estimateCount = Math.max(targets.length, 1);
 

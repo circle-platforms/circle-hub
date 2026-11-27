@@ -51,6 +51,8 @@ export type BedOccupancy = z.infer<typeof BedOccupancySchema>;
 export const CaseRequirementSpecSchema = z.strictObject({
   autoid: z.string().min(1).max(128),
   devices: z.record(z.string(), z.number().int().min(1)).default({}),
+  models: z.record(z.string(), z.string().min(1).max(128)).optional(),
+  device_models: z.array(z.strictObject({ role: z.string().min(1).max(64), model: z.string().min(1).max(128), count: z.number().int().min(1).optional() })).optional(),
   licenses: z.array(z.string().min(1).max(128)).default([]),
   labels: z.record(z.string(), z.string()).default({}),
 });
@@ -59,6 +61,8 @@ export type CaseRequirementSpec = z.infer<typeof CaseRequirementSpecSchema>;
 export const MatchNeedInputSchema = z.strictObject({
   target_build: z.string().min(1).max(200).optional(),
   devices: z.record(z.string(), z.number().int().min(1)).optional(),
+  models: z.record(z.string(), z.string().min(1).max(128)).optional(),
+  device_models: z.array(z.strictObject({ role: z.string().min(1).max(64), model: z.string().min(1).max(128), count: z.number().int().min(1).optional() })).optional(),
   licenses: z.array(z.string().min(1).max(128)).optional(),
   labels: z.record(z.string(), z.string()).optional(),
   cases: z.array(CaseRequirementSpecSchema).max(5000).optional(),
@@ -117,7 +121,7 @@ export interface StoredBedRecord {
   residual_items: string[];
 }
 
-export type BedAuditAction = Extract<LeaseOp, 'register' | 'acquire' | 'release' | 'force_release'> | 'share' | 'recheck' | 'upgrade';
+export type BedAuditAction = Extract<LeaseOp, 'register' | 'acquire' | 'release' | 'force_release'> | 'share' | 'recheck' | 'upgrade' | 'clean' | 'repair' | 'onboarding_progress';
 
 export interface BedAuditEntry {
   at: string;
@@ -125,4 +129,27 @@ export interface BedAuditEntry {
   bed_id: string;
   actor_id: string;
   detail: Record<string, unknown>;
+}
+
+export const OnboardingProgressRecordSchema = z.strictObject({
+  bed_id: z.string().min(1).max(128),
+  owner_id: z.string().min(1).max(128),
+  current_step: z.string().min(1).max(128),
+  completed_steps: z.array(z.string().min(1).max(128)).max(64),
+  pending_steps: z.array(z.string().min(1).max(128)).max(64).default([]),
+  step_data: z.record(z.string(), z.unknown()).default({}),
+  updated_at: z.string().min(1),
+});
+export type OnboardingProgressRecord = z.infer<typeof OnboardingProgressRecordSchema>;
+
+export interface AutomationPlatformBacking {
+  loadBeds?(): Promise<StoredBedRecord[]>;
+  syncBed?(bed: StoredBedRecord): Promise<void>;
+  onRegister?(input: { bed: StoredBedRecord; owner: CallerIdentity }): Promise<{ ok: true } | { ok: false; message: string }>;
+  onAcquire?(input: { bed: StoredBedRecord; caller: CallerIdentity; bookingId: string }): Promise<{ ok: true } | { ok: false; code?: 'occupied' | 'permission_denied' | 'invalid_parameters'; message: string }>;
+  onRelease?(input: { bed: StoredBedRecord; caller: CallerIdentity; bookingId: string }): Promise<{ ok: true } | { ok: false; code?: 'occupied' | 'permission_denied' | 'invalid_parameters'; message: string }>;
+  onForceRelease?(input: { bed: StoredBedRecord; caller: CallerIdentity; reason: string }): Promise<{ ok: true } | { ok: false; code?: 'occupied' | 'permission_denied' | 'invalid_parameters'; message: string }>;
+  onAudit?(entry: BedAuditEntry): Promise<void>;
+  loadOnboarding?(bedId: string): Promise<OnboardingProgressRecord | null>;
+  saveOnboarding?(progress: OnboardingProgressRecord): Promise<void>;
 }
