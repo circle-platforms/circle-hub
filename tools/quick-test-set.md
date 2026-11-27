@@ -73,7 +73,7 @@
   - `packs/workflow/case-compile/pack.test.ts`、`packs/workflow/case-compile/publish.test.ts`、`packs/workflow/case-compile/review/end-to-end.test.ts`
   - `packs/workflow/case-compile/functions/whole-mindmap.test.ts`、`generate.test.ts`、`runtime-contract.test.ts`、`fidelity.test.ts`、`recomposition.test.ts`、`recompose-check.test.ts`、`block-workbook.test.ts`、`binding.test.ts`
   - `packs/skill/mindmap-format/tools/read-mindmap.test.ts`
-  - `packs/workflow/case-compile/recompose/tools/submit-records.test.ts`、`packs/workflow/case-compile/tools/seal-recompose.test.ts`
+  - `packs/workflow/case-compile/recompose/tools/submit-records.test.ts`、`packs/workflow/case-compile/tools/open-compile.test.ts`
 - **快速验收路径（7 个；另有 `tests/acceptance/06-user-without-pack.test.ts`、`46-knowledge-spaces.test.ts` 与 `54-member-deletion.test.ts` 归于「团队和权限」验收）**：
   - `tests/acceptance/38-r5-t4-1-block-cases.test.ts`（块用例生成与校验）
   - `tests/acceptance/56-fed-case-reprojection.test.ts`（投喂用例重投影不变性）

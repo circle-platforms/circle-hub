@@ -178,7 +178,7 @@ export const QUICK_CATEGORIES: readonly QuickCategory[] = [
       'packs/workflow/case-compile/functions/block-workbook.test.ts',
       'packs/workflow/case-compile/functions/binding.test.ts',
       'packs/workflow/case-compile/recompose/tools/submit-records.test.ts',
-      'packs/workflow/case-compile/tools/seal-recompose.test.ts',
+      'packs/workflow/case-compile/tools/open-compile.test.ts',
     ],
     acceptanceFiles: [
       'tests/acceptance/38-r5-t4-1-block-cases.test.ts',
