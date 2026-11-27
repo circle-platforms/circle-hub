@@ -200,6 +200,170 @@ function scopeFrom(path: string | undefined): OpenOptions['scope'] {
   return { words: value.words, cases: value.cases as string[] };
 }
 
+export interface AutomationCaseRequirement {
+  autoid: string;
+  devices?: Record<string, number>;
+  licenses?: string[];
+  labels?: Record<string, string>;
+}
+
+export interface AutomationMatchResponse {
+  schema: 'automation-bed-match-output@1';
+  available_count: number;
+  beds: Array<{
+    bed_id: string;
+    owner?: string;
+    owner_display?: string;
+    ips: string[];
+    installed_builds: string[];
+    licenses: string[];
+    capability_labels?: Record<string, string>;
+    eligible: boolean;
+    occupancy: { holder: string; since: string; duration_seconds: number } | null;
+  }>;
+  occupied_beds?: Array<{ bed_id: string; holder: string; since: string; duration_seconds: number }>;
+  capability_gaps: Array<{
+    bed_id: string;
+    missing_devices: string[];
+    missing_licenses: string[];
+    blocked_autoids: string[];
+    compileable_autoids?: string[];
+  }>;
+}
+
+export interface AutomationPrecheckResponse {
+  schema: 'env-precheck-contract@1';
+  bed_id: string;
+  layer: 'pre_compile_19' | 'pre_dispatch_bed_6' | 'pre_dispatch_workbook_4';
+  ready: boolean;
+  findings: Array<{
+    key: string;
+    title_zh: string;
+    severity: '正常' | '提示' | '警告' | '严重问题';
+    unknown_from_checker_error?: boolean;
+    evidence: string;
+    next_action: string;
+  }>;
+}
+
+export interface AutomationRecheckResponse {
+  bed_id: string;
+  rules_changed: boolean;
+  rules_identity_sha256: string | null;
+  diffs: Array<{ device: string; kind?: string; field: string; before: string; after: string }>;
+}
+
+export interface AutomationEnvironmentClient {
+  match(input: { target_build?: string; case_requirements?: AutomationCaseRequirement[] }): Promise<AutomationMatchResponse | { permission_denied: true; message: string }>;
+  precheck?(bedId: string, layer: 'pre_compile_19' | 'pre_dispatch_bed_6'): Promise<AutomationPrecheckResponse>;
+  recheck?(bedId: string): Promise<AutomationRecheckResponse>;
+}
+
+export interface AutomationPreflightOptions {
+  targetBuild?: string;
+  caseRequirements?: AutomationCaseRequirement[];
+  precheckLayer?: 'pre_compile_19' | 'pre_dispatch_bed_6';
+  expectedRulesIdentitySha256?: string;
+}
+
+export interface AutomationPreflightResult {
+  ready: boolean;
+  reason?: 'no_authorized_environments' | 'all_occupied' | 'capability_gap' | 'precheck_failed' | 'rules_identity_mismatch';
+  selected_bed_id?: string;
+  selection_mode?: 'model_auto_select';
+  message: string;
+  capability_gaps?: AutomationMatchResponse['capability_gaps'];
+  occupied_beds?: Array<{ bed_id: string; holder: string; since: string; duration_seconds: number }>;
+  precheck?: AutomationPrecheckResponse;
+  recheck?: AutomationRecheckResponse;
+}
+
+/**
+ * Self-contained read-only planning preflight helper aligning case-compile with automation-platform
+ * (09-1, 09-2, 09-4, 11-3, 13-2/T13) without introducing device side effects into start_run (D06 F[2]).
+ */
+export async function preflightAutomationEnvironment(
+  client: AutomationEnvironmentClient,
+  options: AutomationPreflightOptions = {},
+): Promise<AutomationPreflightResult> {
+  const matched = await client.match({
+    ...(options.targetBuild ? { target_build: options.targetBuild } : {}),
+    ...(options.caseRequirements ? { case_requirements: options.caseRequirements } : {}),
+  });
+  if ('permission_denied' in matched || matched.beds.length === 0) {
+    return {
+      ready: false,
+      reason: 'no_authorized_environments',
+      message: '未找到当前账号可用的自动化测试环境（09-1）：可选择接入现成指定地址环境（11-1）、查阅 hub-doc references/env-build-guide.md 从头搭建，或请管理员分配已有环境。',
+    };
+  }
+
+  const freeEligible = matched.beds.filter((b) => b.eligible && b.occupancy === null);
+  if (matched.available_count === 0 || freeEligible.length === 0) {
+    const busyEligible = matched.beds.filter((b) => b.eligible && b.occupancy !== null);
+    if (busyEligible.length > 0) {
+      const occupiedList = busyEligible.map((b) => ({ bed_id: b.bed_id, ...b.occupancy! }));
+      const desc = occupiedList.map((o) => `${o.bed_id}（${o.holder} 自 ${o.since} 起，已占 ${o.duration_seconds} 秒）`).join('；');
+      return {
+        ready: false,
+        reason: 'all_occupied',
+        occupied_beds: occupiedList,
+        message: `可用测试环境当前均被占用（无排队）：${desc}。可等待释放、经用户确认强放或另接环境。`,
+      };
+    }
+    return {
+      ready: false,
+      reason: 'capability_gap',
+      capability_gaps: matched.capability_gaps,
+      message: `测试环境能力或版本不满足当前用例需求（${matched.capability_gaps.map((g) => `${g.bed_id}: 缺设备[${g.missing_devices.join('、')}] 缺许可[${g.missing_licenses.join('、')}] 受阻用例[${g.blocked_autoids.join('、')}]`).join('；')}）。`,
+    };
+  }
+
+  const selected = freeEligible[0]!;
+  let recheck: AutomationRecheckResponse | undefined;
+  if (client.recheck) {
+    recheck = await client.recheck(selected.bed_id);
+    const idMismatch = Boolean(
+      options.expectedRulesIdentitySha256 &&
+        recheck.rules_identity_sha256 &&
+        recheck.rules_identity_sha256 !== options.expectedRulesIdentitySha256,
+    );
+    if (recheck.rules_changed || idMismatch) {
+      return {
+        ready: false,
+        reason: 'rules_identity_mismatch',
+        selected_bed_id: selected.bed_id,
+        recheck,
+        message: `环境 ${selected.bed_id} 开编前重核发现网关规则身份（rules_identity）或设备拓扑变化，请确认更新后再开编。`,
+      };
+    }
+  }
+
+  let precheck: AutomationPrecheckResponse | undefined;
+  if (client.precheck) {
+    precheck = await client.precheck(selected.bed_id, options.precheckLayer ?? 'pre_compile_19');
+    const bad = precheck.findings.filter((f) => f.severity === '严重问题' || f.unknown_from_checker_error);
+    if (!precheck.ready || bad.length > 0) {
+      return {
+        ready: false,
+        reason: 'precheck_failed',
+        selected_bed_id: selected.bed_id,
+        precheck,
+        message: `环境 ${selected.bed_id} 预检查未放行：${bad.map((b) => `${b.title_zh}（${b.evidence}）`).join('；') || '存在阻断项'}`,
+      };
+    }
+  }
+
+  return {
+    ready: true,
+    selected_bed_id: selected.bed_id,
+    selection_mode: 'model_auto_select',
+    message: `已自动选定空闲环境 ${selected.bed_id} 并通过开编前核验`,
+    ...(precheck ? { precheck } : {}),
+    ...(recheck ? { recheck } : {}),
+  };
+}
+
 export async function main(argv: string[], readStdin: () => Promise<string[]> = readStdinByPosition, connect: (origin: string, bearer: string) => CallTool = hubTools, skillsRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..'), plumbStatus: PlumbStatus = plumbStatusVia(skillsRoot)): Promise<number> {
   let args: Record<string, string>;
   try {

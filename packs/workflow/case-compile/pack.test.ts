@@ -18,7 +18,7 @@ const json = (path: string): any => JSON.parse(read(path));
 test('version 2.0 manifest lists exactly the published files and excludes development fixtures', async () => {
   const manifest = await computeManifest();
   assert.equal(PackManifest.safeParse(manifest).success, true);
-  assert.equal(manifest.version, '3.26.12');
+  assert.equal(manifest.version, '3.26.13');
   assert.equal(json('tables/workbook-format.json').generator, `case-compile@${manifest.version}`);
   assert.deepEqual(json('pack.json'), manifest);
   const files = await packFiles();
@@ -393,7 +393,13 @@ test('H1/H4/Effort-AB: SKILL.md, recompose/SKILL.md, delivery.md and compile-rec
     }
   }
   assert.match(skill, /切勿在 <<'EOF' 前换行|同一行/);
-  assert.match(skill, /不要用终端工具直连|严禁.*终端工具.*直连/);
+  // Two-tier S11-11 boundary (design §5 #4): keep Hub-gated formal execution while permitting jump-host ssh + scp offline install;
+  // also verify 09-1/09-2 onboarding & auto-selection guidance stays present within SKILL_BUDGET.
+  assert.match(skill, /禁止绕过 Hub.*直连被测设备/);
+  assert.match(skill, /允许自带 `ssh`/);
+  assert.match(skill, /scp.*跳板机/);
+  assert.match(skill, /references\/env-build-guide\.md/);
+  assert.match(skill, /不弹窗让用户手选/);
   assert.match(delivery, /tools\/download-returns\.ts/);
   assert.doesNotMatch(delivery, /(?:^|\n)(?:ssh|telnet|nc)\s/m, 'delivery must consume downloaded returns instead of teaching direct terminal connections');
   assert.match(skill, /第 3 轮.*严禁第 4 轮|最多.*3 轮.*严禁第 4 轮/);
