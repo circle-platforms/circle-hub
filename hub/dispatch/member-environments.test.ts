@@ -55,8 +55,10 @@ test('member occupancy shows names and times only within assigned keys and never
   assert.equal((await w.leases.acquire({keys:['synthetic/zone/allowed'],prefix:'synthetic/',holder:{user:w.bob.id,run},ttlSeconds:300,maxTtlSeconds:600})).ok,true);
   assert.equal((await w.leases.acquire({keys:['synthetic/zone/hidden'],prefix:'synthetic/',holder:{user:w.admin.id,run:otherRun},ttlSeconds:300,maxTtlSeconds:600})).ok,true);
   const visible = await w.environments.list(w.alice);
-  assert.equal(visible.length,1);assert.equal(visible[0].occupancy?.[0].name,'其他成员');
-  assert.equal((await w.environments.list({...w.alice,role:'admin'}))[0].occupancy?.[0].name,'其他成员','claimed admin role cannot expose a holder');
+  // 09-2 (briefs/agy-1127-goal.md): every authorized member of an environment sees who holds its lease, while forged admin role still reveals no unassigned holder.
+  assert.equal(visible.length,1);assert.equal(visible[0].occupancy?.[0].name,w.bob.name);
+  assert.deepEqual(await w.environments.list({...w.bob,role:'admin'}),[],'claimed admin role cannot expose an unassigned environment or holder');
+  assert.equal((await w.environments.list({...w.alice,role:'admin'})).length,1,'claimed admin role never exposes unassigned second environment');
   assert.equal((await w.leases.register({prefix:'synthetic/zone/',declaredPrefix:'synthetic/',owner:w.alice.id,by:w.alice.id,reason:'合成登记'})).ok,true);
   assert.equal((await w.environments.list(w.alice))[0].occupancy?.[0].name,w.bob.name,'the current registered prefix owner can see the name');
   assert.equal(visible[0].occupancy?.[0].mine,false);assert.ok(visible[0].occupancy?.[0].since);

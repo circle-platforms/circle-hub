@@ -56,7 +56,7 @@ function support(item: string, at: number, statement: string, location: unknown,
 }
 
 /** The frozen run context: the groups' first record carries the manifest, the parameters and the lease view. */
-function frozenOf(subject: unknown): { action: Action; need: BedNeed; bed: string | null; addresses: { segment: string; count: number } | null; booking: string | null; reason:string; devices:string[]|null; device: string | null; line: string | null; mode: string | null; manifest: unknown; inventory: string | null; observations: Observation[]; leases: FrozenLeases; surface: { declaration: unknown; probes: unknown } | null; authorizedPrefixes: string[] | null } | null {
+function frozenOf(subject: unknown): { action: Action; need: BedNeed; bed: string | null; addresses: { segment: string; count: number } | null; booking: string | null; reason:string; devices:string[]|null; device: string | null; line: string | null; mode: string | null; manifest: unknown; inventory: string | null; observations: Observation[]; leases: FrozenLeases; surface: { declaration: unknown; probes: unknown } | null; authorizedPrefixes: string[] | null; forceReleasePrefixes: string[] | null } | null {
   const raw = isRecord(subject) && isRecord(subject.context) && Array.isArray(subject.context.groups) ? subject.context.groups[0] : undefined;
   if (!isRecord(raw) || raw.manifest === undefined) return null;
   const read = readParameters({ action: raw.action, need: raw.need, reason:raw.reason,devices:Array.isArray(raw.devices)?raw.devices:undefined, bed: raw.bed, addresses: raw.addresses, booking: raw.booking, device: raw.device ?? undefined, line: raw.line ?? undefined, mode: raw.mode ?? undefined });
@@ -64,7 +64,8 @@ function frozenOf(subject: unknown): { action: Action; need: BedNeed; bed: strin
   const leases = isRecord(raw.leases) && typeof raw.leases.now === 'string' && Array.isArray(raw.leases.entries) ? (raw.leases as unknown as FrozenLeases) : { now: new Date(0).toISOString(), entries: [] };
   const surface = raw.surface !== undefined ? { declaration: raw.surface, probes: raw.probes } : null;
   const authorizedPrefixes = Array.isArray(raw.authorized_prefixes) ? raw.authorized_prefixes.filter((value): value is string => typeof value === 'string') : null;
-  return { action: read.action, need: read.need, bed: read.bed, addresses: read.addresses, booking: read.booking, reason:read.reason, devices:read.devices, device: read.device ?? null, line: read.line ?? null, mode: read.mode ?? null, manifest: raw.manifest, leases, surface, inventory: typeof raw.inventory === 'string' ? raw.inventory : null, observations: observationsOf(raw.observations), authorizedPrefixes };
+  const forceReleasePrefixes = Array.isArray(raw.force_release_prefixes) ? raw.force_release_prefixes.filter((value): value is string => typeof value === 'string') : null;
+  return { action: read.action, need: read.need, bed: read.bed, addresses: read.addresses, booking: read.booking, reason:read.reason, devices:read.devices, device: read.device ?? null, line: read.line ?? null, mode: read.mode ?? null, manifest: raw.manifest, leases, surface, inventory: typeof raw.inventory === 'string' ? raw.inventory : null, observations: observationsOf(raw.observations), authorizedPrefixes, forceReleasePrefixes };
 }
 
 /** Outcomes of the bed check for a subject: one per item whose fields carry an action. */
@@ -141,7 +142,7 @@ export function bedOutcomes(subject: unknown): CheckOutcome[] {
         continue;
       }
       if(isAction(action)&&(action==='register'||action==='unregister'||action==='force_release')){
-        const plan=ownershipPlan(manifest.beds,{action:frozen.action,need:frozen.need,bed:frozen.bed,addresses:frozen.addresses,booking:frozen.booking,reason:frozen.reason,devices:frozen.devices},frozen.leases);
+        const plan=ownershipPlan(manifest.beds,{action:frozen.action,need:frozen.need,bed:frozen.bed,addresses:frozen.addresses,booking:frozen.booking,reason:frozen.reason,devices:frozen.devices},frozen.leases,frozen.forceReleasePrefixes);
         const code='test-bed.'+action+'_mismatch';
         if(!plan.ok){out.push(refute(id,at,code,plan.failure.message,item.location,{failure:plan.failure.code}));continue;}
         const diff=differing(fields,plan.fields,Object.keys(plan.fields));

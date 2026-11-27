@@ -14,30 +14,35 @@ export interface EnvironmentAccess {
   registrations: ReadonlyArray<{ prefix: string; owner: string }>;
   /** Whether the verified caller may see or use a named environment bed under `prefix`. */
   canUseBed(bedName: string): Promise<boolean>;
+  /** Whether the verified caller may force-release `bedName` (DB admin, registered owner, or executor assignment; never empty covering). */
+  canForceReleaseBed(bedName: string): Promise<boolean>;
   /** Whether the verified caller may view holder identities or force-release `key` via DB admin, ownership, or assignment. */
   canActOnKey(key: string): Promise<boolean>;
+  /** Whether the verified caller holds an executor `resource_assign` grant covering `key` (beyond registration ownership). */
+  canUseExecutorForKey(key: string): Promise<boolean>;
   /** Username of the active registered owner for `exactPrefix` when distinct from caller, else null. */
   ownerName(exactPrefix: string): Promise<string | null>;
 }
 
 /** Resolves the verified DB principal and executor bindings covering `prefix` for one start_run call. */
 export async function loadEnvironmentAccess(ctx: EngineContext, user: Principal, prefix: string): Promise<EnvironmentAccess> {
-  const snapshot = await ctx.deps.records.artifacts?.capturePermissionSnapshot?.(user);
-  const dbUser = snapshot?.user ?? await ctx.deps.records.principals.get(user.id);
-  const actor = dbUser && !dbUser.disabled && !dbUser.deleted_at ? dbUser : null;
+  const records = ctx.deps.records as Partial<RecordsKit> | undefined;
+  const snapshot = records?.artifacts ? await records.artifacts.capturePermissionSnapshot?.(user) : undefined;
+  const dbUser = snapshot?.user ?? (records?.principals ? await records.principals.get(user.id) : user);
+  const actor = dbUser && (!('disabled' in dbUser) || !dbUser.disabled) && (!('deleted_at' in dbUser) || !dbUser.deleted_at) ? dbUser : null;
   const activeAdmin = actor !== null && isAdmin(actor);
   const registrations = ctx.deps.leases ? await ctx.deps.leases.registrations(prefix) : [];
-  const authz = (ctx.deps.records as Partial<RecordsKit>).authorizations;
+  const authz = records?.authorizations;
   const bindings: ExecutorBinding[] = authz && typeof authz.history === 'function' && typeof authz.resourceConfig === 'function'
-    ? await new ExecutorRegistry(ctx.deps.records as unknown as RecordsKit).bindings()
+    ? await new ExecutorRegistry(records as RecordsKit).bindings()
     : [];
 
   const assignedCache = new Map<string, boolean>();
   const canUseExecutor = async (id: string): Promise<boolean> => {
-    if (actor === null) return false;
+    if (actor === null || !records?.artifacts) return false;
     const hit = assignedCache.get(id);
     if (hit !== undefined) return hit;
-    const allowed = await canUseEnvironment(ctx.deps.records, actor, id);
+    const allowed = await canUseEnvironment(records as Pick<RecordsKit, 'artifacts'>, actor, id);
     assignedCache.set(id, allowed);
     return allowed;
   };
@@ -65,26 +70,40 @@ export async function loadEnvironmentAccess(ctx: EngineContext, user: Principal,
     return covering.length === 0;
   };
 
-  const canActOnKey = async (key: string): Promise<boolean> => {
+  const canForceReleaseBed = async (bedName: string): Promise<boolean> => {
+    const bedPrefix = `${prefix}${bedName}/`;
     if (activeAdmin) return true;
-    if (actor !== null && registrations.some((r) => r.owner === actor.id && key.startsWith(r.prefix))) return true;
+    if (actor !== null && registrations.some((r) => r.prefix === bedPrefix && r.owner === actor.id)) return true;
+    for (const exe of coveringForBed(bedName)) {
+      if (await canUseExecutor(exe.id)) return true;
+    }
+    return false;
+  };
+
+  const canUseExecutorForKey = async (key: string): Promise<boolean> => {
     for (const exe of coveringForKey(key)) {
       if (await canUseExecutor(exe.id)) return true;
     }
     return false;
   };
 
+  const canActOnKey = async (key: string): Promise<boolean> => {
+    if (activeAdmin) return true;
+    if (actor !== null && registrations.some((r) => r.owner === actor.id && key.startsWith(r.prefix))) return true;
+    return canUseExecutorForKey(key);
+  };
+
   const ownerName = async (exactPrefix: string): Promise<string | null> => {
     const registration = registrations.find((r) => r.prefix === exactPrefix);
-    if (!registration || registration.owner === actor?.id) return null;
-    const account = await ctx.deps.records.principals.get(registration.owner);
+    if (!registration || registration.owner === actor?.id || !records?.principals) return null;
+    const account = await records.principals.get(registration.owner);
     return account && !account.deleted_at ? account.name : null;
   };
 
-  return { actor, activeAdmin, registrations, canUseBed, canActOnKey, ownerName };
+  return { actor, activeAdmin, registrations, canUseBed, canForceReleaseBed, canActOnKey, canUseExecutorForKey, ownerName };
 }
 
-/** Filters bed-manifest inputs to authorized beds before search/facts/acquire projection, refusing unauthorized requests early. */
+/** Filters bed-manifest inputs to authorized beds before search/facts/acquire projection, and attaches force-release allowances. */
 export async function filterManifestInputsForLeases(
   ctx: EngineContext,
   user: Principal,
@@ -95,7 +114,7 @@ export async function filterManifestInputsForLeases(
   const prefix = workflow.workflow.leases?.prefix;
   if (prefix === undefined || ctx.deps.leases === undefined) return bound;
   const action = typeof parameters.action === 'string' ? parameters.action : 'search';
-  if (action !== 'search' && action !== 'facts' && action !== 'acquire') return bound;
+  if (action !== 'search' && action !== 'facts' && action !== 'acquire' && action !== 'force_release') return bound;
 
   const manifestSlots = bound.filter((b) => isObject(b.input.model) && Array.isArray(b.input.model.beds));
   if (manifestSlots.length === 0) return bound;
@@ -109,6 +128,16 @@ export async function filterManifestInputsForLeases(
   }
 
   const access = await loadEnvironmentAccess(ctx, user, prefix);
+  if (action === 'force_release') {
+    const forceReleasePrefixes: string[] = [];
+    for (const name of bedNames) {
+      if (await access.canForceReleaseBed(name)) forceReleasePrefixes.push(`${prefix}${name}/`);
+    }
+    return bound.map((b) =>
+      isObject(b.input.model) && Array.isArray(b.input.model.beds)
+        ? { ...b, input: { ...b.input, meta: { ...(b.input.meta ?? {}), force_release_prefixes: forceReleasePrefixes } } }
+        : b);
+  }
   const authorized: string[] = [];
   for (const name of bedNames) {
     if (await access.canUseBed(name)) authorized.push(name);

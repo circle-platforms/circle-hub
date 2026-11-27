@@ -46,14 +46,15 @@ export class MemberEnvironments {
       const entry = await this.registry.readSource(id);
       if (!entry) continue;
       const ownsAll = entry.source.resources.length > 0 && entry.source.resources.every(key => registered.some(registration => registration.owner === viewer.id && key.startsWith(registration.prefix)));
-      if (!ownsAll && !await this.permission(actor, id)) continue;
+      const assigned = await this.permission(actor, id);
+      if (!ownsAll && !assigned) continue;
       const row: MemberEnvironment = { name: entry.source.target, enabled: entry.source.enabled, assigned: true, can_use: entry.source.enabled, occupancy: null, missing: [] };
       try {
         const keys = new Set(entry.source.resources);
         const entries = (await this.leases.view('', true)).entries.filter(lease => keys.has(lease.key));
         const occupants = new Map<string, NonNullable<MemberEnvironment['occupancy']>[number]>();
         for (const lease of entries) {
-          const visible = lease.user === viewer.id || isAdmin(viewer) || registered.some(registration => registration.owner === viewer.id && lease.key.startsWith(registration.prefix));
+          const visible = lease.user === viewer.id || isAdmin(viewer) || ownsAll || assigned || registered.some(registration => registration.owner === viewer.id && lease.key.startsWith(registration.prefix));
           const account = visible ? await this.records.principals.get(lease.user) : null;
           occupants.set([lease.user, lease.run, lease.since, lease.until].join('\0'), {
             name: account && !account.deleted_at ? account.name : '其他成员',

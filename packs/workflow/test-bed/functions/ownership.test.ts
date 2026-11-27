@@ -8,8 +8,8 @@ import type { FrozenLeases } from './conclude.ts';
 const manifest={schema:'test-bed-manifest@1',beds:[{name:'sample',devices:[{name:'client',type:'client',ipv4:['192.0.2.10/26'],ipv6:[]}],services:[],reserved:[]}]};
 const now='2026-10-24T08:00:00.000Z';
 const view=(mine=true):FrozenLeases=>({now,registrations:[{prefix:'bed/sample/',mine}],entries:[{key:'bed/sample/client',until:null,since:now,run:'run_synthetic',mine:false,holder:{user:'usr_synthetic',name:'合成持有人'},jobs:['synthetic-job']}]});
-function run(parameters:Record<string,unknown>,leases:FrozenLeases={now,entries:[],registrations:[]}){
-  return project({inputs:[{slot:'inventory',model:manifest}],parameters,context:{leases}});
+function run(parameters:Record<string,unknown>,leases:FrozenLeases={now,entries:[],registrations:[]},meta?:Record<string,unknown>){
+  return project({inputs:[{slot:'inventory',model:manifest,...(meta?{meta}:{})}],parameters,context:{leases}});
 }
 const subject=(out:any)=>({items:out.items.map((row:any)=>({...row,location:'src:'+'a'.repeat(64)+'/json@1/'+row.location.selector})),context:{groups:out.groups}});
 
@@ -35,6 +35,15 @@ test('refusals disclose the missing or conflicting fact and its correction',()=>
     [{action:'force_release',bed:'sample',reason:'合成原因'},view(false),'test-bed.not_owner'],
     [{action:'force_release',bed:'sample'},view(),'test-bed.reason_required'],
   ] as const){const out=run(parameters,leases) as any;assert.equal(out.error.code,code);assert.ok(out.error.fix);}
+});
+
+test('14-2: authorized non-owner member projects and recomputes force_release when granted by the Hub',()=>{
+  const out=run({action:'force_release',bed:'sample',reason:'  同事要用  '},view(false),{force_release_prefixes:['bed/sample/']}) as any;
+  assert.ok(!out.error,JSON.stringify(out));
+  assert.equal(out.lease_requests[0].op,'force_release');
+  assert.equal(bedOutcomes(subject(out))[0]!.verdict,'support');
+  const blocked=run({action:'unregister',bed:'sample',reason:'  非主人不能注销  '},view(false),{force_release_prefixes:['bed/sample/']}) as any;
+  assert.equal(blocked.error.code,'test-bed.not_owner');
 });
 
 test('default search and facts disclose every occupied device without inventing an end or leaking a hidden holder',()=>{

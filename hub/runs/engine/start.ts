@@ -39,7 +39,7 @@ import { productionEvaluationInput, evaluate, type Evaluation } from './evaluate
 import { factClaim, sourceCoverage, rootDigest, strongestRole } from './claims.ts';
 import { buildScope, createResolver } from './exact.ts';
 import { bindInputs } from './inputs.ts';
-import { filterManifestInputsForLeases } from './environments.ts';
+import { filterManifestInputsForLeases, loadEnvironmentAccess } from './environments.ts';
 import { foreignArtifacts, packIdOf } from './lineage.ts';
 import { bindExpected, projectItems } from './projection.ts';
 import { canSeeRun, canViewRun, identityOf, runOfRecord, sourceReader } from './readers.ts';
@@ -141,7 +141,8 @@ export async function contextLeases(ctx: EngineContext, workflow: LoadedWorkflow
   if (!(workflow.workflow.context ?? []).includes('leases')) return null;
   if (!ctx.deps.leases || !ctx.deps.leaseJobs) throw new Refusal([protocolError('SUBMISSION_SCHEMA_VIOLATION','租约或只读作业端口未配置',{path:'/pack',fix:'请管理员配置租约服务和按键只读作业端口后重开运行'})]);
   const prefix=workflow.workflow.leases?.prefix ?? workflow.pack.id+'/';
-  const registered=await ctx.deps.leases.registrations(prefix);
+  const access=await loadEnvironmentAccess(ctx,user,prefix);
+  const registered=access.registrations;
   const rows=(await ctx.deps.leases.view(prefix,true)).entries;
   const jobs=await ctx.deps.leaseJobs(rows.map(row=>row.key));
   const identity=async(id:string)=>{
@@ -151,8 +152,8 @@ export async function contextLeases(ctx: EngineContext, workflow: LoadedWorkflow
   };
   return {now:ctx.now().toISOString(),entries:await Promise.all(rows.map(async row=>({key:row.key,since:row.since,until:row.until,run:row.run,mine:false,
     jobs:jobs.filter(job=>job.key===row.key).map(job=>job.job),
-    ...(user.role==='admin'||registered.some(r=>r.owner===user.id&&row.key.startsWith(r.prefix))?{holder:await identity(row.user)}:{})}))),
-    registrations:await Promise.all(registered.map(async row=>({prefix:row.prefix,mine:row.owner===user.id,...(user.role==='admin'?{owner:await identity(row.owner)}:{})})))};
+    ...(await access.canActOnKey(row.key)?{holder:await identity(row.user)}:{})}))),
+    registrations:await Promise.all(registered.map(async row=>({prefix:row.prefix,mine:row.owner===(access.actor?.id??user.id),...(access.activeAdmin?{owner:await identity(row.owner)}:{})})))};
 }
 
 /**
@@ -252,7 +253,8 @@ export async function grantLeases(
   const now = ctx.now(); const service=ctx.deps.leases;
   const lineage=await lineageOf(ctx,runId,predecessor);
   const rows=await service.holders([...new Set(requests.flatMap(requestKeys))]);
-  const registered=await service.registrations(prefix);
+  const access=await loadEnvironmentAccess(ctx,user,prefix);
+  const registered=access.registrations;
   function refuse(code:ProtocolError['code'],message:string,fix:string):never { throw new Refusal([{code,message,fix}]); }
   // Validate the entire operation list before any irreversible mutation.
   for(const request of requests){
@@ -266,14 +268,14 @@ export async function grantLeases(
     }
     if(request.op==='unregister'){
       const owner=registered.find(row=>row.prefix===request.prefix);
-      if(!owner || user.role!=='admin'&&owner.owner!==user.id)refuse('LEASE_UNAVAILABLE','这个前缀不能由你注销','由主人或管理员带理由注销');
+      if(!owner || !access.activeAdmin&&owner.owner!==(access.actor?.id??user.id))refuse('LEASE_UNAVAILABLE','这个前缀不能由你注销','由主人或管理员带理由注销');
       if((await service.view(request.prefix)).entries.length)refuse('LEASE_UNAVAILABLE','这个前缀还有未释放的租约','先强制释放，或等它释放');
       continue;
     }
     if(request.op==='force_release'){
       if(!request.reason.trim())refuse('LEASE_UNAVAILABLE','强制释放须写理由','reason 写用户原话');
       for(const key of keys){
-        if(user.role!=='admin'&&!registered.some(row=>row.owner===user.id&&key.startsWith(row.prefix)))refuse('LEASE_UNAVAILABLE','这些键不在你登记的前缀下','由主人或管理员带理由强制释放');
+        if(!await access.canActOnKey(key))refuse('LEASE_UNAVAILABLE','这些键不在你登记或获授权使用的范围内','由主人、获分配成员或管理员带理由强制释放');
         const row=rows.find(r=>r.key===key);
         if(!row||row.released||(row.expires_at!==null&&Date.parse(row.expires_at)<=now.getTime()))refuse('LEASE_UNAVAILABLE','要强制释放的键没有未释放的租约','重新读取当前占用再决定是否释放');
       }
@@ -297,15 +299,18 @@ export async function grantLeases(
   try{
     for(const request of requests){
       if(request.op==='register'||request.op==='unregister'){
-        const outcome=request.op==='register'?await service.register({prefix:request.prefix,declaredPrefix:prefix,owner:user.id,by:user.id,reason:'用户登记'}):await service.unregister({prefix:request.prefix,by:user.id,admin:user.role==='admin',reason:request.reason});
+        const actorId=access.actor?.id??user.id;
+        const outcome=request.op==='register'?await service.register({prefix:request.prefix,declaredPrefix:prefix,owner:actorId,by:actorId,reason:'用户登记'}):await service.unregister({prefix:request.prefix,by:actorId,admin:access.activeAdmin,reason:request.reason});
         if(!outcome.ok)refuse(outcome.code,outcome.message,'重新读取登记状态，注销前先强制释放，或等它释放');
         done.push({op:request.op,prefix:request.prefix,owner:outcome.owner});
       }
       if(request.op==='force_release'){
-        const outcome=await service.forceRelease({keys:request.keys,by:user.id,reason:request.reason,guard:async()=>{
+        const actorId=access.actor?.id??user.id;
+        const canUseViaExecutor=(await Promise.all(request.keys.map(key=>access.canUseExecutorForKey(key)))).every(Boolean);
+        const outcome=await service.forceRelease({keys:request.keys,by:actorId,reason:request.reason,guard:async()=>{
           const jobs=await ctx.deps.leaseJobs!(request.keys);
           if(jobs.length)refuse('LEASE_UNAVAILABLE','作业 '+jobs.map(job=>job.job).join('、')+' 还没有终态，本地释放停不了网关上的作业','等它结束，或者请管理员用 circle-hub job status 看、用 job dispose 处置');
-        },...(user.role==='admin'?{}:{owner:user.id})});
+        },...(access.activeAdmin||canUseViaExecutor?{}:{owner:actorId})});
         if(!outcome.ok)refuse(outcome.code,outcome.message,'重新读取占用和登记后再决定是否释放');
         done.push({op:'force_release',keys:request.keys,reason:request.reason,until:outcome.until,previous_holders:rows.filter(r=>request.keys.includes(r.key)).map(r=>({key:r.key,run:r.run}))});
       }
@@ -319,10 +324,18 @@ export async function grantLeases(
     for(const request of requests)if(request.op===undefined||request.op==='acquire'){
       const outcome=await service.acquire({keys:request.keys,ttlSeconds:request.ttl_seconds,holder:{user:user.id,run:runId},prefix,maxTtlSeconds:cap});
       if(!outcome.ok){
-        // The refusal names the holding run and when it took the key (B01 grounds), and says when that run is the caller's own.
+        // The refusal names the holding run, when it took the key, and the holder's name for authorized callers (09-2, 14-2).
         const when=outcome.earliestFree?'，最早空闲时刻 '+outcome.earliestFree:'';const holder=outcome.holder;const own=holder!==undefined&&holder.user===user.id;
-        const held=holder===undefined?'':'（持有运行 '+holder.run+'，取得于 '+holder.acquired_at+(own?'，是你自己的运行'+(lineage.has(holder.run)?'，在这次运行的前驱谱系里':''):'')+'）';
-        const fix=outcome.code!=='LEASE_UNAVAILABLE'?'核对租约前缀和期限后重开运行':own?'这个键已在你自己的运行 '+holder!.run+' 名下：计划、核验和派发把 predecessor 写成这个运行（或它的后继），沿用这份租约；要一次取得更多键，先由这个运行的谱系释放，再一起取得':'等持有谱系释放、请主人带理由处置，或改用别的键'+when;
+        let holderName:string|null=null;
+        if(holder!==undefined&&!own){
+          const busyKey=request.keys.find(key=>outcome.message.includes(key))??request.keys[0];
+          if(busyKey&&await access.canActOnKey(busyKey)){
+            const account=await ctx.deps.records.principals?.get(holder.user);
+            if(account)holderName=account.deleted_at?uiLabelOf('account_display_name','deleted_member'):account.name;
+          }
+        }
+        const held=holder===undefined?'':own?'（持有运行 '+holder.run+'，取得于 '+holder.acquired_at+'，是你自己的运行'+(lineage.has(holder.run)?'，在这次运行的前驱谱系里':'')+'）':holderName!==null?'（被 '+holderName+' 的运行 '+holder.run+' 占用，自 '+holder.acquired_at+' 起）':'（持有运行 '+holder.run+'，取得于 '+holder.acquired_at+'）';
+        const fix=outcome.code!=='LEASE_UNAVAILABLE'?'核对租约前缀和期限后重开运行':own?'这个键已在你自己的运行 '+holder!.run+' 名下：计划、核验和派发把 predecessor 写成这个运行（或它的后继），沿用这份租约；要一次取得更多键，先由这个运行的谱系释放，再一起取得':'等持有谱系释放、请授权成员或管理员带理由处置，或改用别的键'+when;
         refuse(outcome.code,outcome.message+held+when,fix);
       }
       acquired.push(...outcome.keys);done.push({lease:outcome.lease,keys:outcome.keys,until:outcome.until});

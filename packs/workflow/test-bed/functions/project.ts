@@ -99,6 +99,9 @@ export default function project(input: unknown): Out | Failure {
   const allowedPrefixes = isRecord(slot.meta) && Array.isArray(slot.meta.authorized_prefixes)
     ? slot.meta.authorized_prefixes.filter((value): value is string => typeof value === 'string')
     : null;
+  const forceReleasePrefixes = isRecord(slot.meta) && Array.isArray(slot.meta.force_release_prefixes)
+    ? slot.meta.force_release_prefixes.filter((value): value is string => typeof value === 'string')
+    : null;
   const visibleBeds = allowedPrefixes !== null ? beds.filter((bed) => allowedPrefixes.includes(`bed/${bed.name}/`)) : beds;
   const context = isRecord(params.context) ? params.context : {};
   const frozenLeases = isRecord(context.leases) ? (context.leases as unknown as FrozenLeases) : undefined;
@@ -128,6 +131,7 @@ export default function project(input: unknown): Out | Failure {
       observations,
       leases: { now, entries: frozenLeases?.entries ?? [], registrations: frozenLeases?.registrations ?? [] },
       ...(allowedPrefixes !== null ? { authorized_prefixes: allowedPrefixes } : {}),
+      ...(forceReleasePrefixes !== null ? { force_release_prefixes: forceReleasePrefixes } : {}),
       ...(surface ? { surface: context.surface, probes: context.probes } : {}),
     },
   ];
@@ -191,7 +195,7 @@ export default function project(input: unknown): Out | Failure {
     };
   }
   if(action==='register'||action==='unregister'||action==='force_release'){
-    const planned=ownershipPlan(beds,normalized,frozenLeases);
+    const planned=ownershipPlan(beds,normalized,frozenLeases,forceReleasePrefixes);
     if(!planned.ok)return failure(planned.failure.code,planned.failure.message,planned.failure.fix);
     return {items:[{id:planned.fields.bed,label:planned.fields.bed,summary:planned.fields.conclusion,location:locationOf(slot.model,planned.fields.bed),fields:planned.fields}],groups:[{...groups[0],lease_requests:[planned.request]}],warnings,lease_requests:[planned.request]};
   }
