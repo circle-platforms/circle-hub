@@ -55,6 +55,18 @@ export type SchemaId = z.infer<typeof SchemaId>;
 export const PackVersion = z.string().regex(/^[0-9]+\.[0-9]+\.[0-9]+$/);
 export const PackId = z.string().regex(/^[a-z][a-z0-9-]{1,40}$/);
 
+/** Strict `MAJOR.MINOR.PATCH` version without leading zeros or range operators, for client compatibility floors. */
+export const MinSemverVersion = z
+  .string()
+  .regex(/^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$/, 'minimum version in MAJOR.MINOR.PATCH form without ranges');
+export type MinSemverVersion = z.infer<typeof MinSemverVersion>;
+
+/** Minimum compatible client versions declared by a pack manifest or summary (like npm `engines`). */
+export const PackEngines = z.strictObject({
+  circle: MinSemverVersion.optional().describe('minimum Circle client version required (MAJOR.MINOR.PATCH); omit when unconstrained'),
+});
+export type PackEngines = z.infer<typeof PackEngines>;
+
 /** W3C Trace Context trace-id: 32 lowercase hex characters, not all zero. */
 export const TraceId = z
   .string()

@@ -20,7 +20,7 @@ import {
   TriggerSchema,
 } from '../generated/vocabulary.ts';
 import { Claim } from './claim.ts';
-import { Coverage, Versioned, IsoTime, ItemId, LeaseId, PackId, PackVersion, RunId, Sha256, UserId } from './common.ts';
+import { Coverage, Versioned, IsoTime, ItemId, LeaseId, PackEngines, PackId, PackVersion, RunId, Sha256, UserId } from './common.ts';
 import { ContextBuild, ContextKeySchema, DeviceObservation, IndexBindingDefault, LeaseContextRow, LeaseRegistrationRow, PredecessorInputDefault, RunResultSource } from './pack.ts';
 import { ExternalObjectId, ReferenceUri, referenceUriOf } from './reference.ts';
 import { LateLocks } from './validation.ts';
@@ -133,6 +133,7 @@ export const PackSummary = z.strictObject({
   parameters: z.array(z.strictObject({ name: z.string(), description: z.string(), required: z.boolean(), schema: z.record(z.string(), z.unknown()).optional().describe('JSON Schema 2020-12 of the value, as the pack declares it; absent when the pack declares none') })),
   requirements: z.array(RequirementSummary),
   local_tools: LocalToolsSummary.optional().describe('the tools/ files this version ships for client installation; absent when it ships none'),
+  engines: PackEngines.optional().describe('minimum client engine versions required by this pack (MAJOR.MINOR.PATCH, no ranges); absent when unconstrained'),
   run_context: z.strictObject({ parts: z.array(ContextKeySchema), lease_prefix: z.string().min(1).optional() }).optional()
     .describe('the run-context parts the workflow declares beyond the defaults and its lease prefix; absent when it declares none (decision 113)'),
 });

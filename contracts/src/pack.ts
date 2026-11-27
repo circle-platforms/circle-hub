@@ -32,7 +32,8 @@ import {
   type Target,
 } from '../generated/vocabulary.ts';
 import { PACK_FILE_PATHS } from '../generated/protocol.ts';
-import { ErrorClaimFields, ItemId, IsoTime, JsonPointer, PackId, PackVersion, RunId, Sha256, Versioned } from './common.ts';
+import { ErrorClaimFields, ItemId, IsoTime, JsonPointer, PackEngines, PackId, PackVersion, RunId, Sha256, Versioned } from './common.ts';
+export { PackEngines } from './common.ts';
 import { MissingFact } from './recovery.ts';
 import { LateInputRow } from './validation.ts';
 import { CommandPolicy, FragmentRef, PackFunctionRef } from './product.ts';
@@ -117,6 +118,7 @@ export const PackManifest = z
     title: z.string().min(1),
     description: z.string().min(1),
     dependencies: SkillDependencies.optional(),
+    engines: PackEngines.optional().describe('minimum client engine versions required by this pack (MAJOR.MINOR.PATCH, no ranges)'),
     embeds: EmbeddedModules.optional().describe('skill modules this pack carries as generated files; publication compares them with the named skill version (T01 R[6])'),
     files: z.array(PackFileEntry).describe('every file of the pack except pack.json, sorted by path'),
   })

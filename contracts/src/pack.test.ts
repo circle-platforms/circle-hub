@@ -212,3 +212,12 @@ test('SkillDeclaration accepts both published v1 parsers with optional migration
   );
   assert.ok(!SkillDeclaration.safeParse({ schema: 'skill@1', parsers: [{ ...parser, unexpected_key: 'x' }] }).success);
 });
+
+test('PackManifest accepts strict minimum engines.circle versions and rejects ranges or unknown keys', () => {
+  assert.ok(PackManifest.safeParse({ ...manifest, engines: { circle: '1.18.1' } }).success);
+  assert.ok(PackManifest.safeParse({ ...manifest, engines: {} }).success);
+  for (const circle of ['>=1.18.1', '^1.18.0', '1.18', '01.18.1', '1.18.1-beta.1', '']) {
+    assert.equal(PackManifest.safeParse({ ...manifest, engines: { circle } }).success, false, circle);
+  }
+  assert.equal(PackManifest.safeParse({ ...manifest, engines: { circle: '1.18.1', node: '24.0.0' } }).success, false);
+});

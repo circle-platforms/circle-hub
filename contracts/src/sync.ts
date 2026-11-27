@@ -1,6 +1,6 @@
 // Personal HTTP sync contracts. These schemas are deliberately absent from MCP tool inputs.
 import {z} from 'zod';
-import {Sha256,IsoTime,Versioned,PackVersion} from './common.ts';
+import {Sha256,IsoTime,MinSemverVersion,Versioned,PackVersion} from './common.ts';
 import {Ground,TreePath} from './reference.ts';
 import {SpaceEntryContent} from './spaces.ts';
 import {PackManifest} from './pack.ts';
@@ -97,6 +97,7 @@ export const KnowledgeSyncDiscovery=z.strictObject({
  sync:z.strictObject({versions:z.array(z.strictObject({version:z.string().regex(/^v[1-9][0-9]{0,3}$/),base_url:HttpUrl,capabilities:z.array(CapabilityName).max(64).refine(sortedNames,'sorted unique capability names')})).min(1).max(16)}),
  authorization:z.strictObject({resource:HttpUrl,resource_metadata:HttpUrl,bearer_methods_supported:z.array(z.literal('header')).min(1).max(1)}),
  local_tools:z.strictObject({base_url:HttpUrl}),
+ min_circle_version:MinSemverVersion.optional().describe('minimum Circle client version required by this Hub (MAJOR.MINOR.PATCH, no ranges); absent when unconfigured'),
  mcp:z.strictObject({endpoint:HttpUrl,capabilities:z.record(CapabilityName,McpToolUse)}).optional(),
 });
 Object.assign(PERSONAL_SYNC_SCHEMAS,{'knowledge-sync-discovery@1':KnowledgeSyncDiscovery});
