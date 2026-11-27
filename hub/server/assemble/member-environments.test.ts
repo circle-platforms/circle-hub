@@ -40,7 +40,7 @@ test('real assembly lists assigned environments in the member projection and pre
   const occupancy = preview.environments[0].occupancy;
   assert.equal(occupancy?.length, 2, 'other member occupancy must not disappear or collapse into the first holder');
   assert.ok(occupancy?.some(row => row.mine && row.name === alice.user.name));
-  assert.ok(occupancy?.some(row => !row.mine && row.name === '其他成员'));
+  assert.ok(occupancy?.some(row => !row.mine && row.name === bob.user.name));
   assert.ok(occupancy?.every(row => row.since && row.until));
   const serialized = JSON.stringify(preview);
   for (const secret of [assigned.id, hidden.id, team.id, bob.principal.id, run, otherRun, 'synthetic/hidden', '未分配合成环境']) assert.equal(serialized.includes(secret), false);

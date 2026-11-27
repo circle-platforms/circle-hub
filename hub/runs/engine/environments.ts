@@ -1,6 +1,7 @@
 // Environment authorization and registration/holder helpers for workflows declaring leases.
 // Strictly verifies caller permissions from DB snapshots and executor resource bindings, never trusted from claims.
 import { ExecutorRegistry, type ExecutorBinding } from '../../dispatch/api.ts';
+import { LeaseOpSchema } from '../../../contracts/generated/vocabulary.ts';
 import type { LoadedWorkflow } from '../../ports.ts';
 import { canUseEnvironment, isAdmin, type Principal, type RecordsKit } from '../../records/api.ts';
 import type { EngineContext } from './deps.ts';
@@ -103,6 +104,9 @@ export async function loadEnvironmentAccess(ctx: EngineContext, user: Principal,
   return { actor, activeAdmin, registrations, canUseBed, canForceReleaseBed, canActOnKey, canUseExecutorForKey, ownerName };
 }
 
+const MANIFEST_LEASE_OPS = LeaseOpSchema.extract(['acquire', 'force_release']);
+const OWNERSHIP_REFUSAL_OPS = LeaseOpSchema.extract(['register', 'force_release']);
+
 /** Filters bed-manifest inputs to authorized beds before search/facts/acquire projection, and attaches force-release allowances. */
 export async function filterManifestInputsForLeases(
   ctx: EngineContext,
@@ -114,7 +118,7 @@ export async function filterManifestInputsForLeases(
   const prefix = workflow.workflow.leases?.prefix;
   if (prefix === undefined || ctx.deps.leases === undefined) return bound;
   const action = typeof parameters.action === 'string' ? parameters.action : 'search';
-  if (action !== 'search' && action !== 'facts' && action !== 'acquire' && action !== 'force_release') return bound;
+  if (action !== 'search' && action !== 'facts' && !MANIFEST_LEASE_OPS.safeParse(action).success) return bound;
 
   const manifestSlots = bound.filter((b) => isObject(b.input.model) && Array.isArray(b.input.model.beds));
   if (manifestSlots.length === 0) return bound;
@@ -240,7 +244,7 @@ export async function enrichOwnershipProjectionRefusal(
   const prefix = workflow.workflow.leases?.prefix;
   if (!(error instanceof Refusal) || prefix === undefined || ctx.deps.leases === undefined) return error;
   const action = parameters.action;
-  if (action !== 'register' && action !== 'force_release') return error;
+  if (!OWNERSHIP_REFUSAL_OPS.safeParse(action).success) return error;
   const first = error.errors[0];
   if (!first || (!first.code.endsWith('.already_owned') && !first.code.endsWith('.not_owner'))) return error;
   const hint = await leaseOwnershipHint(ctx, user, prefix, prefixesForKeysAndBed(prefix, parameters.bed, [])).catch(() => null);
