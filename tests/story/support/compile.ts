@@ -1,0 +1,775 @@
+// The compile bed of the story tests of steps 12 and 13: a Hub assembled from the real packages on a temporary PostgreSQL with
+// the packs of a compile (case-compile, recompose, test-bed, a synthetic product and its build site), one synthetic test
+// environment (a "bed") whose executor is a loopback gateway this file plays, and the calls a member's Circle makes to compile:
+// search, book, release, force-release, open a compile, hand in plans, upload the workbook, read what the Hub dispatched and
+// what came back, and close the compile with the pack's delivery tool.
+//
+// Everything that depends on HOW a compile is opened, handed in, dispatched or read is in this file and nowhere else: when the
+// interface of a compile changes, this is the one file to change; the tests state a situation and read an effect. Everything is
+// synthetic: loopback listeners, addresses of 192.0.2.0/24, invented names, scripted answers. No model is called.
+import assert from 'node:assert/strict';
+import { execFile, execFileSync } from 'node:child_process';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
+import CASE_COMPILE_PACK from '../../../packs/workflow/case-compile/pack.json' with { type: 'json' };
+import type { StartRunOutput, SubmitResultOutput } from '../../../contracts/src/tools.ts';
+import type { z } from 'zod';
+import { ExecutorDefinition } from '../../../hub/dispatch/api.ts';
+import { addSyntheticExecutor } from '../../../hub/dispatch/testing/credentials.ts';
+import { definition } from '../../../hub/dispatch/testing/definition.ts';
+import { startEndpoint } from '../../../hub/dispatch/testing/server.ts';
+import { sha256Hex } from '../../../hub/records/api.ts';
+import { osIsolationAvailable } from '../../../hub/rules/api.ts';
+import type { TestUser } from '../../../hub/server/testing-real.ts';
+import { stage } from '../../../packs/workflow/case-compile/pack-files.ts';
+import { stageRecompose } from '../../../packs/workflow/case-compile/testing/stage-recompose.ts';
+import { entry } from '../../../packs/workflow/case-compile/testing/runtime.ts';
+import { templateDocument } from '../../../packs/workflow/case-compile/testing/template.ts';
+import { attachRecompositionFields } from '../../../packs/workflow/case-compile/testing/recompose-hub-helper.ts';
+import { recordFor } from '../../../packs/workflow/case-compile/recompose/tools/submit-records.ts';
+import { compileGrammar, commandIdentity } from '../../../packs/workflow/case-compile/functions/generated/skills/command-tools/command-check/grammar.ts';
+import { contractCanonical, runtimeDigest, stripAdditions } from '../../../packs/workflow/case-compile/functions/runtime-contract.ts';
+import { CONTRACT_DOC as BASE_CONTRACT, MANIFEST_DOC as BASE_MANIFEST, PROFILE_DOC as BASE_PROFILE, goodData } from '../../../packs/workflow/case-compile/functions/test-support.ts';
+import { productSite, twoNameProduct, type ProductPack, type ProductSite } from '../../acceptance/support/env.ts';
+import { requestHttp } from '../../acceptance/support/console.ts';
+import type { Answer as McpAnswer, McpClient } from '../../acceptance/support/mcp.ts';
+import { openWorld, type World } from './s05-14/world.ts';
+
+/** Whether this machine can run the pack functions under operating-system isolation (a compile needs them). */
+export const COMPILE_SKIP: string | false = (await osIsolationAvailable()) ? false : 'no operating-system isolation here: the pack functions of a compile cannot run';
+
+export type { TestUser, World, McpClient };
+export type StartAnswer = z.infer<typeof StartRunOutput>;
+/** What a call that starts a run answers (start_run: a booking, a release, a compile). */
+export type Answer = McpAnswer<StartAnswer>;
+export type SubmitAnswer = z.infer<typeof SubmitResultOutput>;
+
+// ---------------------------------------------------------------- the documents of the synthetic test environment
+
+const inspectEntry = {
+  ...entry('widget-seat', 'inspect', [{ name: 'query', kind: 'positional_only', required: true, default: null }]),
+  typed_authority: { source: BASE_CONTRACT.effects.effect_0.source, parameters: { query: { type: 'text', role: 'device_cli' } }, effects: ['effect_0'] },
+};
+const CONTRACT_DOC = { ...structuredClone(BASE_CONTRACT), entries: [...structuredClone(BASE_CONTRACT.entries), inspectEntry] };
+{
+  const recovered = stripAdditions(CONTRACT_DOC)!;
+  recovered.contract_sha256 = runtimeDigest(recovered);
+  CONTRACT_DOC.original = { contract_sha256: String(recovered.contract_sha256), sha256: sha256Hex(Buffer.from(contractCanonical(recovered))) };
+  CONTRACT_DOC.contract_sha256 = runtimeDigest(CONTRACT_DOC);
+}
+/** The inventory of the one synthetic bed: two load balancers (the dispatch targets), a router, a client, a server, a console. */
+export const MANIFEST_DOC = { ...BASE_MANIFEST, beds: BASE_MANIFEST.beds.map((bed) => ({ ...bed, devices: bed.devices.map((device) => ({ ...device, interfaces: [...device.ipv4, ...device.ipv6] })) })) };
+const PROFILE_DOC = {
+  ...BASE_PROFILE,
+  device_count: MANIFEST_DOC.beds[0].devices.length,
+  runtime: { ...BASE_PROFILE.runtime },
+  workbook: { ...BASE_PROFILE.workbook, template: templateDocument(BASE_PROFILE.workbook, BASE_PROFILE.runtime.minimum_version, CONTRACT_DOC.original.contract_sha256) },
+  allowed: [...BASE_PROFILE.allowed, { object: 'widget-seat', method: 'inspect', parameters: { query: 'device_cli' }, reviewed: true }],
+};
+
+export const BED = 'bed-a';
+/** The devices of the bed in the order of the inventory; the first two are the dispatch targets. */
+export const DEVICES: string[] = MANIFEST_DOC.beds[0].devices.map((device) => device.name);
+/** The line that closes the log of a case the device ran to its end. */
+export const CLOSING = '#######   end case: ';
+const FULL_BED = { devices: [{ type: 'load-balancer', count: 2 }, { type: 'router', count: 1 }, { type: 'client', count: 1 }, { type: 'server', count: 1 }, { type: 'console', count: 1 }] };
+const bytes = (value: unknown): Buffer => Buffer.from(JSON.stringify(value));
+export const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+// ---------------------------------------------------------------- the cases of a mind map
+
+/** One original case of a synthetic mind map. An absent autoid means the case has no number; the step is what the author wrote. */
+export interface CaseSpec {
+  key: string;
+  autoid?: string;
+  title?: string;
+  step?: string;
+  expected?: string;
+}
+
+/** The command line every standard case configures: in the command tree of the synthetic product, in range. */
+export const GOOD_STEP = 'widget health interval pool-a 60';
+/** The expected result every standard case states, quoted verbatim by its plan. */
+export const GOOD_EXPECTED = '合成健康检查生效';
+/** A command that is not in the command tree of the synthetic product. */
+export const UNKNOWN_COMMAND = 'widget health nosuch pool-a 60';
+/** A command whose second parameter is outside the range [1 - 60] its command tree declares. */
+export const OUT_OF_RANGE = 'widget health interval pool-a 61';
+
+let serial = 0;
+/** Fresh case numbers (autoids), never shared between two calls: 18 digits as the pack's configured shape wants. */
+export function autoids(count: number): string[] {
+  const base = 990000000000000000n + BigInt(1000 * ++serial);
+  return Array.from({ length: count }, (_, k) => String(base + BigInt(k)));
+}
+
+export function standardCases(ids: readonly string[]): CaseSpec[] {
+  return ids.map((autoid, k) => ({ key: String(k), autoid, title: '合成健康检查 ' + k, step: GOOD_STEP, expected: GOOD_EXPECTED }));
+}
+
+/** The mind map (KityMinder JSON) of these cases: a root and one branch per case with its step and its expected result. */
+export function mindmapOf(cases: readonly CaseSpec[]): Buffer {
+  return bytes({
+    root: {
+      data: { id: 'synthetic-map', text: '合成用例' },
+      children: cases.map((one) => ({
+        data: { id: 'case-' + one.key, text: one.title ?? '合成健康检查 ' + one.key, priority: 2, resource: ['合成'], auto: 'YES', ...(one.autoid === undefined ? {} : { autoid: one.autoid }) },
+        children: [{ data: { id: 'step-' + one.key, text: one.step ?? GOOD_STEP }, children: [{ data: { id: 'expected-' + one.key, text: one.expected ?? GOOD_EXPECTED } }] }],
+      })),
+    },
+  });
+}
+
+// ---------------------------------------------------------------- the gateway of the bed (what the executor talks to)
+
+/** One request the Hub sent to the gateway to run a workbook on the bed. */
+export interface Submission {
+  request: string;
+  key: string;
+  digest: string;
+  ids: string[];
+  payload: Buffer;
+}
+
+/** What the fake gateway does. A test changes it before the Hub's next call; the bed brings it back to normal before each test. */
+export interface Behaviour {
+  /** The verdict the device reports for a case (default good), by autoid. */
+  verdict: Map<string, 'good' | 'bad'>;
+  /** The device output a case leaves in its log (default one line of its own), by autoid. */
+  log: Map<string, string>;
+  /** The answer to a submission is lost: the request is run, the receipt never arrives. */
+  loseReceipt: boolean;
+  /** Seats (index in the inventory) whose device cannot be logged in to: their reads are refused. */
+  loginRefused: Set<number>;
+  /** The device died while the workbook ran: the cases before this position have results, the case at it started and broke off, the later ones never began; null for none. */
+  diedAt: number | null;
+  /** Which device was lost and since when (an ISO instant), as the gateway reports it beside the results when the device died. */
+  deviceDown: { device: string; since: string } | null;
+  /** Whether the gateway can clean a seat's leftovers when it is asked to (a clean/clear/reset request); false: it never clears them. */
+  cleanable: boolean;
+  /** Lines a seat's device still holds from an earlier run, by seat index (what the residue probes find). */
+  residue: Map<number, string[]>;
+  /** Every call fails at the connection. */
+  down: boolean;
+}
+
+const normalBehaviour = (): Behaviour => ({ verdict: new Map(), log: new Map(), loseReceipt: false, loginRefused: new Set(), diedAt: null, deviceDown: null, cleanable: true, residue: new Map(), down: false });
+
+export interface Gateway {
+  behaviour: Behaviour;
+  submissions: Submission[];
+  /** Counts of the lifecycle calls the Hub made to the gateway. */
+  calls: { open: number; close: number; send: number; status: number; result: number; seat: number; clean: number };
+  reset(): void;
+}
+
+interface Played extends Gateway {
+  handle(name: string, args: Record<string, unknown>, response: { destroy(): void }): unknown;
+}
+
+function playGateway(): Played {
+  const gateway: Played = {
+    behaviour: normalBehaviour(),
+    submissions: [],
+    calls: { open: 0, close: 0, send: 0, status: 0, result: 0, seat: 0, clean: 0 },
+    reset() {
+      gateway.behaviour = normalBehaviour();
+    },
+    handle(name, args, response) {
+      const b = gateway.behaviour;
+      if (b.down) { response.destroy(); return {}; }
+      const latest = gateway.submissions.at(-1);
+      // A request to clean (by the tool's name or by the command it carries) clears the leftovers of a seat that can be cleaned.
+      if (/clean|clear|reset|purge/i.test(name) || /^(?:clean|clear|reset|no)\b/i.test(String(args.command ?? ''))) {
+        gateway.calls.clean++;
+        if (b.cleanable) { if (args.seat === undefined) b.residue.clear(); else b.residue.delete(Number(args.seat)); }
+        return { ok: true, output: 'DEMO#' };
+      }
+      if (name === 'open_slot') { gateway.calls.open++; return { ok: true, ticket: 'synthetic-ticket', token: 'synthetic-fence', ttl: 60000 }; }
+      if (name === 'touch_slot') return { ok: true, ticket: 'synthetic-ticket', token: 'synthetic-fence', ttl: 60000 };
+      if (name === 'close_slot') { gateway.calls.close++; return { ok: true }; }
+      if (name === 'inspect_slot') return { build: 'Rel_FAMX_10_6_1_57', seats: MANIFEST_DOC.beds[0].devices.length, reachable: true };
+      if (name === 'inspect_seat') {
+        gateway.calls.seat++;
+        const seat = Number(args.seat);
+        const device = MANIFEST_DOC.beds[0].devices[seat];
+        assert.ok(device);
+        if (b.loginRefused.has(seat)) return { ok: false, error: 'login refused' };
+        if (args.command === 'inspect version') return { output: 'version: Rel_FAMX_10_6_1_57' };
+        if (args.command === 'inspect peers') return { output: ['peers:', 'name address', ...(b.residue.get(seat) ?? []), 'DEMO#'].join('\n') };
+        return { output: device.interfaces.map((address) => 'address: ' + address).join('\n') };
+      }
+      if (name === 'send_blob') {
+        gateway.calls.send++;
+        const payload = Buffer.from(String(args.blob), 'base64');
+        const sent: Submission = { request: String(args.request), key: 'synthetic-remote-' + (gateway.submissions.length + 1), digest: sha256Hex(payload), ids: args.ids as string[], payload };
+        gateway.submissions.push(sent);
+        if (b.loseReceipt) { response.destroy(); return {}; }
+        return { request: sent.request, ok: true, key: sent.key, digest: sent.digest, ids: sent.ids };
+      }
+      if (name === 'inspect_blob') { gateway.calls.status++; return { state: 'ended', exit: 0 }; }
+      if (name === 'read_blob') {
+        gateway.calls.result++;
+        const ids = latest?.ids ?? [];
+        const rows = ids.map((id, k) => {
+          const verdict = b.verdict.get(id) ?? 'good';
+          const text = b.log.get(id) ?? 'check ' + id + ' done';
+          if (b.diedAt !== null && k > b.diedAt) return { id, outcome: null, log: '', stale: false };
+          if (b.diedAt !== null && k === b.diedAt) return { id, outcome: null, log: 'step1 done\nERROR: lost the connection to ' + (b.deviceDown?.device ?? 'the device'), stale: false };
+          return {
+            id,
+            outcome: verdict,
+            log: text + '\n' + CLOSING + id,
+            stale: false,
+            ...(verdict === 'bad' ? { sessions: { 'dut0.txt': 'device session of ' + id + ': ' + text } } : {}),
+          };
+        });
+        return { ...latest, ownership: 'staging_directory', rows, complete: b.diedAt === null, ...(b.deviceDown === null ? {} : { device_down: b.deviceDown }) };
+      }
+      return {};
+    },
+  };
+  return gateway;
+}
+
+// ---------------------------------------------------------------- what a compile is
+
+/** What a member's Circle holds after it opened the plan run of some cases. */
+export interface Compile {
+  member: TestUser;
+  /** The original cases, in the order of the mind map. */
+  cases: CaseSpec[];
+  /** The mind map as uploaded (a src: reference) and its bytes. */
+  subject: string;
+  original: Buffer;
+  /** The booking run this compile continues. */
+  booking: string;
+  /** The run the plans are handed in to. */
+  planRun: string;
+  /** The item id of each case in the plan run, by autoid. */
+  items: Map<string, string>;
+  /** What start_run answered when the plan run was opened (an error answer has no run). */
+  started: StartAnswer;
+  options: StartOptions;
+  /** The recomposition of a whole mind map (it comes before the plans); absent for a compile of one case. */
+  recomposition?: { run: string; runRef: string; resultRef: string; started?: StartAnswer };
+  /** What the Hub answered to the step before the plans of a whole mind map (the recomposition), when it did not accept it. */
+  recomposing?: Answer | McpAnswer<SubmitAnswer>;
+  /** The choices of the plans last handed in: the verification hands in the very same plans. */
+  choices?: Record<string, PlanChoice>;
+}
+
+export interface StartOptions {
+  member?: TestUser;
+  cases: CaseSpec[];
+  booking: string;
+  /** Compile this one number only (autoid), leave these numbers out (exclude), or keep to this scope. */
+  autoid?: string;
+  exclude?: string[];
+  scope?: { words: string; cases: string[] };
+  /** Another mind map than the one the cases describe: these bytes are uploaded instead. */
+  original?: Buffer;
+  /** Open the plan run without recomposing the mind map first (false); by default a whole mind map is recomposed. */
+  recompose?: boolean;
+  /** Continue the recomposition of an earlier compile of this mind map instead of recomposing again (a rework, a volume of passed cases). */
+  reuse?: Compile;
+  /** The run this one continues, when it is not the booking (the earlier plan run of a rework). */
+  predecessor?: string;
+  /** The recomposition run this mind map's recomposition continues (the mind map is a new version of an earlier one). */
+  recomposePredecessor?: string;
+}
+
+/** What a plan of one case looks like when it is handed in; the default is the correct plan for the case. */
+export interface PlanChoice {
+  /** The step the plan configures (default: the author's own step). */
+  step?: string;
+  /** Skip the case: the plan declares it cannot be compiled, and says what is missing. */
+  skip?: { missing: string; reason?: string };
+}
+
+export interface HandInOptions {
+  /** The person handing in (default the member of the compile), the client session and the model that wrote the plans. */
+  as?: TestUser;
+  session?: string;
+  model?: string;
+  identity?: { model_id: string; model_family_id: string };
+}
+
+export interface Verification {
+  /** The run that verifies the workbook: the one the Hub dispatches for. */
+  run: string;
+  started: StartAnswer;
+  /** What submit_result answered for the verification run. */
+  submitted: SubmitAnswer;
+  /** The submission as sent (to hand in again). */
+  sent: Record<string, unknown>;
+  workbook: Buffer;
+  /** The job the Hub dispatched, as named in the answer (absent when nothing was dispatched). */
+  job?: string;
+}
+
+/** One job of a run as the member reads it (the run-export door of Circle's local tools). */
+export interface JobRow {
+  item: string;
+  dynamic_terminal: string;
+  missing_fact?: string;
+  missing_facts?: string[];
+  next_action?: string;
+  evidence?: { log?: string; sessions?: Record<string, string> };
+  report_check?: { mapped_terminal?: string; [key: string]: unknown };
+  [key: string]: unknown;
+}
+export interface Job {
+  job: string;
+  verification_run: string;
+  plan_run: string;
+  items: string[];
+  ended: 'done' | 'unknown' | null;
+  outcome: string;
+  frozen: boolean;
+  result: string | null;
+  device_return: string | null;
+  rows: JobRow[] | null;
+  missing_facts?: Array<{ fact: string; next_action: string }>;
+  member_missing_facts?: Array<{ fact: string; next_action: string }>;
+  next_action?: string;
+  [key: string]: unknown;
+}
+
+/** What the compile's closing tool wrote and said: the files of the delivery directory and the final reply. */
+export interface Delivery {
+  code: number;
+  /** The tool's answer (reply, totals, hints, booking, message) as JSON. */
+  out: Record<string, unknown>;
+  stderr: string;
+  dir: string;
+  files: string[];
+  /** delivery.json, the machine summary (absent when the tool wrote none). */
+  summary: { cases: Array<Record<string, unknown>>; totals?: Record<string, number>; [key: string]: unknown } | null;
+  /** delivery_report.md, the report a person reads (absent when the tool wrote none). */
+  report: string | null;
+}
+
+export interface DeliverOptions {
+  /** The booking was taken by this compile itself (the closing tool then releases it when the delivery is complete). Default true. */
+  tookBooking?: boolean;
+  keepBooking?: boolean;
+  releaseBooking?: boolean;
+}
+
+export interface CompileBed {
+  world: World;
+  admin: TestUser;
+  member: TestUser;
+  other: TestUser;
+  product: ProductPack;
+  site: ProductSite;
+  gateway: Gateway;
+  /** The number of the bed's executor (its booking environment) and the resource keys of the bed. */
+  executor: string;
+  keys: string[];
+  /** An MCP connection of a person, optionally as another client session (the same connection for the same session). */
+  connect(as: TestUser, session?: string): Promise<McpClient>;
+  /** Closes a connection of this bed (the person's own client leaves). */
+  disconnect(as: TestUser, session?: string): Promise<void>;
+  scratch: string;
+  /** Search the beds that fit the need of a whole bed (the search action of the test-bed workflow). */
+  search(as?: TestUser): Promise<Answer>;
+  /** Book the whole bed until a run releases it; the run that holds it is the booking. */
+  book(as?: TestUser): Promise<{ answer: Answer; run: string }>;
+  /** Release a booking through its lineage, as the member's Circle does when a compile ends or is given up. */
+  release(booking: string, as?: TestUser): Promise<Answer>;
+  /** The administrator's force release of every held key of the bed, with a reason. */
+  forceRelease(reason: string): Promise<void>;
+  /** The keys of the bed somebody holds right now: what the administrator's lease list shows. */
+  held(): Promise<Array<{ key: string; owner: string; holder: string; run: string }>>;
+  /** Opens the plan run of a compile (one run for the cases of one mind map); hands in nothing. */
+  startCompile(options: StartOptions): Promise<Compile>;
+  /** Hands in the plans of a compile (the correct plan of every case unless a choice says otherwise). */
+  handIn(compile: Compile, choices?: Record<string, PlanChoice>, options?: HandInOptions): Promise<SubmitAnswer>;
+  /** Compile one case again and only that one (what Circle does when he asks for it): a compile of that case's number alone, handed in and verified. */
+  recompileOne(compile: Compile, autoid: string, choices?: Record<string, PlanChoice>): Promise<{ compile: Compile; verification: Verification; job: Job }>;
+  /** After the cause of a broken-off verification is mended: what Circle does to go on (today a new compile of the same cases, handed in again and verified). */
+  continueAfterRepair(compile: Compile): Promise<{ compile: Compile; verification: Verification }>;
+  /** Builds the workbook of the accepted plans, uploads it, opens the verification run and hands the plans in again: the Hub then dispatches. */
+  verify(compile: Compile): Promise<Verification>;
+  /** Hands the verification in again (what Circle does to read the progress of a job). */
+  progress(verification: Verification, as?: TestUser): Promise<SubmitAnswer>;
+  /** The jobs of a run, as the member reads them. */
+  jobs(run: string, as?: TestUser): Promise<Job[]>;
+  /** Waits until the Hub's job of a verification has ended (done or unknown) and returns it. */
+  settle(verification: Pick<Verification, 'run'>, as?: TestUser): Promise<Job>;
+  /** Reads a stored reference through get_nodes as the member does; the text, when it is readable. */
+  read(reference: string, as?: TestUser): Promise<string | null>;
+  /**
+   * Closes the compile the way Circle does with its delivery tool: gives it the verification runs, the model's notes on the
+   * cases that did not pass (by autoid), and reads what it wrote; it also releases the booking the compile took when the delivery is complete.
+   */
+  deliver(compile: Compile, runs: string[], notes?: Record<string, unknown>, options?: DeliverOptions): Promise<Delivery>;
+  /** Puts the bed back as a test found it: the gateway is normal and nobody holds the bed. */
+  tidy(): Promise<void>;
+  close(): Promise<void>;
+}
+
+/** The part of a delivery report that is about one original case (its heading to the next heading). */
+export function caseSection(report: string, autoid: string): string {
+  const at = report.indexOf('### 原始用例 ' + autoid);
+  if (at < 0) return '';
+  const next = report.slice(at + 4).search(/\n#{2,3} /);
+  return report.slice(at, next < 0 ? report.length : at + 4 + next);
+}
+
+/** The part of a delivery report that speaks about the whole batch: what comes before the first section of a single case. */
+export function batchPart(report: string): string {
+  const at = report.indexOf('\n## ');
+  return at < 0 ? report : report.slice(0, at);
+}
+
+let opening: Promise<CompileBed> | null = null;
+
+/** The one compile bed of this test file; opened on first use, closed by closeCompileBed. */
+export function openCompileBed(): Promise<CompileBed> {
+  opening ??= buildBed();
+  return opening;
+}
+
+export async function closeCompileBed(): Promise<void> {
+  const open = opening;
+  opening = null;
+  if (open !== null) await (await open.catch(() => null))?.close();
+}
+
+async function buildBed(): Promise<CompileBed> {
+  const staged = await mkdtemp(join(tmpdir(), 'circle-hub-story-compile-'));
+  const product = await twoNameProduct();
+  const site = await productSite();
+  const files = site.site();
+  const treeKey = site.SITE_BASE + '/command_tree-' + site.RELEASED + '.xml';
+  const inverse = '<menu name="no"><menu name="widget"><menu name="health"><item name="interval"><arguments><arg name="pool" type="STRING"/></arguments></item></menu></menu><menu name="relay"><menu name="endpoint"><item name="add"><arguments><arg name="address" type="IPADDR"/><arg name="port" type="U16"/></arguments></item></menu></menu></menu>';
+  const xml = Buffer.from(files[treeKey].body).toString('latin1');
+  files[treeKey] = { ...files[treeKey], body: Buffer.from(xml.replace('</scope>', () => inverse + '</scope>'), 'latin1') };
+  const compilePack = await stage(join(staged, 'case-compile'));
+  const world = await openWorld({
+    repositoryPacks: ['famx', 'build-site', 'test-bed'],
+    packs: [compilePack, await stageRecompose('recompose', join(staged, 'recompose'))],
+    buildSite: files,
+    stubs: true,
+    mindmapSkill: true,
+    workbookSkill: true,
+    xmlSkill: true,
+    htmlSkill: true,
+    requireOsIsolation: true,
+  });
+  let endpoint: Awaited<ReturnType<typeof startEndpoint>> | undefined;
+  try {
+    const hub = world.hub;
+    const admin = hub.admin;
+    await hub.addResource({ system_pack: 'build-site', name: '合成构建站', environment: 'test', origins: { 'build-site': hub.stubs!.buildSite.origin + site.SITE_BASE }, settings: { index_page: 'index.html' } });
+    for (const active of await hub.hub.registry.activeProducts()) for (const variable of active.product.variables ?? []) await hub.records.variables.setVariable(admin.principal, variable.name, variable.default, '合成编译故事的显式部署设置');
+    const synced = await hub.knowledgeSync(product.line, { options: { case_index: false } });
+    assert.equal(synced.error, null, JSON.stringify(synced));
+    const root = synced.builds.find((build) => build.name === site.RELEASED)?.root;
+    assert.ok(root, 'the synthetic build is in the knowledge');
+    const lines = [GOOD_STEP, 'relay endpoint add 192.0.2.74 80', 'no widget health interval pool-a', 'no relay endpoint add 192.0.2.74 80'];
+    const catalog = await hub.hub.knowledge.catalog(root, 'commands@1', { base: '/commands', lines });
+    assert.ok(catalog);
+    const grammar = compileGrammar(catalog.entries().map((one) => ({ path: '/commands/' + one.words.map(encodeURIComponent).join('/'), words: one.words, signatures: one.signatures })));
+    const identities = lines.map((text) => { const found = commandIdentity(grammar, text); assert.ok(found, text); return found; });
+    delete (CONTRACT_DOC.effects.effect_0 as { commands?: unknown }).commands;
+    CONTRACT_DOC.effects.effect_0.command_scope = ['/commands/widget', '/commands/no/widget', '/commands/relay', '/commands/no/relay'];
+    CONTRACT_DOC.roles.bed_address = { source: BASE_CONTRACT.effects.effect_0.source, bed_member: true } as never;
+    CONTRACT_DOC.effects.effect_0.roles.push('bed_address');
+    CONTRACT_DOC.effects.effect_0.command_roles = [1, 3].map((index) => ({ signature: identities[index].signature, position: 0, role: 'bed_address' })) as never;
+    CONTRACT_DOC.contract_sha256 = runtimeDigest(CONTRACT_DOC);
+    for (const [id, value] of [['runner-contract', CONTRACT_DOC], ['runtime-profile', PROFILE_DOC], ['bed-topology', MANIFEST_DOC]] as const) await hub.hub.docs.put(admin.principal, id, bytes(value), { fileName: id + '.json' });
+
+    const member = await world.person('synthetic-member-a');
+    const other = await world.person('synthetic-member-b');
+    for (const person of [member, other]) for (const pack of ['test-bed', 'recompose', 'case-compile']) await hub.assignPack(person.principal, pack);
+
+    // The gateway: the loopback executor the Hub dispatches to.
+    const gateway = playGateway();
+    endpoint = await startEndpoint([...definition('x').allowed_tools, 'inspect_seat'], (name, args, response) => gateway.handle(name, args, response));
+    const certification = await hub.records.artifacts.ingest({
+      bytes: Buffer.from('synthetic ownership certification of the story bed'),
+      mediaType: 'text/plain',
+      origin: { upload: { session: 'synthetic' } },
+      author: { user: admin.user.id },
+      provenanceType: 'declared',
+      visibility: { readers: [admin.user.id], admins: true, packs: [], shareable: false },
+    });
+    const raw = definition(endpoint.endpoint);
+    const configured = ExecutorDefinition.parse({
+      ...raw,
+      target: BED,
+      manifest_sha256: sha256Hex(bytes(MANIFEST_DOC)),
+      resources: MANIFEST_DOC.beds[0].devices.map((device) => 'bed/' + BED + '/' + device.name),
+      precheck_context: { product: product.line },
+      allowed_tools: [...raw.allowed_tools, 'inspect_seat'],
+      refused_tools: ['synthetic_admin_reset'],
+      conditions: raw.conditions.map((condition) => (condition.pointer === '/seats' ? { ...condition, at_least: PROFILE_DOC.device_count } : condition)),
+      probes: {
+        devices: '/beds/0/devices',
+        command_pattern: '^inspect (?:version|interfaces|peers)' + '$',
+        call: { tool: 'inspect_seat', arguments: { seat: { $value: 'seat_index' }, command: { $value: 'command' }, ticket: { $value: 'lease_id' } } },
+        output: '/output',
+        seats: MANIFEST_DOC.beds[0].devices.map((device, index) => ({
+          seat: device.name,
+          index,
+          manifest: { device: '/beds/0/devices/' + index, addresses: '/interfaces', address: '' },
+          version: { command: 'inspect version', pattern: '^version: (?<value>.+)' + '$' },
+          interfaces: { command: 'inspect interfaces', pattern: '^address: (?<value>.+)' + '$' },
+          residue: [{ command: 'inspect peers', closing: 'DEMO#', header_patterns: ['peers:', 'name\\s+address'] }],
+        })),
+      },
+      result: {
+        ...raw.result,
+        request_id: '/request',
+        ownership: { pointer: '/ownership', value: 'staging_directory', reason: '/ownership_reason' },
+        log: '/log',
+        log_stale: '/stale',
+        sessions: '/sessions',
+        closing_marker: CLOSING,
+      },
+      premises: { result_ownership: { version: '1', evidence: ['src:' + certification.body.sha256] } },
+      proof: { ...raw.proof, package: 'case-compile', slot: 'workbook', warrant_id: 'case-compile.workbook_verified@' + CASE_COMPILE_PACK.version },
+    });
+    const registered = await addSyntheticExecutor(hub.records, hub.hub.dispatch!.registry, admin.principal, configured, 'synthetic-dispatch-key');
+    for (const person of [member, other]) await hub.records.authorizations.assignResource(admin.principal, registered.id, person.user.id);
+
+    const connected = new Map<string, McpClient>();
+    const sessionKey = (as: TestUser, session?: string): string => as.user.id + '/' + (session ?? '');
+    const clientOf = async (as: TestUser, session?: string): Promise<McpClient> => {
+      const key = sessionKey(as, session);
+      if (!connected.has(key)) connected.set(key, await world.mcp(as, session));
+      return connected.get(key)!;
+    };
+    const inventory = { external: 'doc:doc:bed-topology' };
+    const inputsOf = (subject: string) => ({ subject: { reference: subject }, contract: { external: 'doc:doc:runner-contract' }, profile: { external: 'doc:doc:runtime-profile' }, inventory });
+    const planOf = (spec: CaseSpec, original: Buffer, choice: PlanChoice | undefined) => {
+      const data = goodData();
+      const step = choice?.step ?? spec.step ?? GOOD_STEP;
+      data.steps[0].args = [step];
+      // the case undoes what it configured: the same command without its last word (the value), behind a "no"
+      data.steps.push({ object: 'widget-seat', method: 'configure', args: ['no ' + step.split(' ').slice(0, -1).join(' ')], keywords: {}, cleanup: true });
+      data.expects[0].text = spec.expected ?? GOOD_EXPECTED;
+      data.expects[0].quote = { reference: 'src:' + sha256Hex(original) + '/kityminder@1/n/expected-' + spec.key, text: spec.expected ?? GOOD_EXPECTED };
+      return { text: '合成计划', quotes: [data.expects[0].quote], data };
+    };
+    const submission = (compile: Compile, run: string, frozen: StartAnswer, choices: Record<string, PlanChoice> = {}) => ({
+      run,
+      model: 'synthetic-scripted-model',
+      items: (frozen.run?.items ?? []).map((item) => {
+        const autoid = String((item.fields as Record<string, unknown>).autoid ?? '');
+        const spec = compile.cases.find((one) => one.autoid === autoid)!;
+        const choice = choices[autoid];
+        if (choice?.skip !== undefined) {
+          return { item: item.id, handling: 'skipped', reason: choice.skip.reason ?? '资料定不了：' + choice.skip.missing, missing: choice.skip.missing, exit: { action: 'request', request_kind: 'clarification', audience: { user: compile.member.user.id }, due: new Date(Date.now() + 86_400_000).toISOString() } };
+        }
+        const plan = planOf(spec, compile.original, choice);
+        if (compile.recomposition !== undefined) attachRecompositionFields(item, compile.recomposition.resultRef, plan.data);
+        return { item: item.id, handling: 'handled', context: sha256Hex('context of ' + item.id + ' ' + JSON.stringify(plan.data)), slots: { plan: [plan] } };
+      }),
+    });
+    const stagedTool = (name: string): string => join(compilePack, 'tools', name);
+    const verified: Array<{ run: string; as: TestUser }> = [];
+
+    const open: CompileBed = {
+      world, admin, member, other, product, site, gateway, executor: registered.id, keys: configured.resources, scratch: staged,
+      connect: clientOf,
+      async disconnect(as, session) {
+        const key = sessionKey(as, session);
+        await connected.get(key)?.close().catch(() => undefined);
+        connected.delete(key);
+      },
+      async search(as = member) {
+        return (await clientOf(as)).call('start_run', { pack: 'test-bed', inputs: { inventory }, parameters: { action: 'search', need: FULL_BED } });
+      },
+      async book(as = member) {
+        const answer = await (await clientOf(as)).call('start_run', { pack: 'test-bed', inputs: { inventory }, parameters: { action: 'acquire', bed: BED, need: FULL_BED } });
+        return { answer, run: answer.out.run?.run ?? '' };
+      },
+      async release(booking, as = member) {
+        return (await clientOf(as)).call('start_run', { pack: 'test-bed', inputs: { inventory }, predecessor: booking, parameters: { action: 'release', booking } });
+      },
+      async forceRelease(reason) {
+        const held = await open.held();
+        if (held.length > 0) await hub.leases.forceRelease({ keys: held.map((row) => row.key), by: admin.principal.id, reason });
+      },
+      async held() {
+        const listing = await world.cli(admin, ['lease', 'list', '--prefix', 'bed/' + BED + '/']);
+        assert.equal(listing.code, 0, listing.text);
+        return listing.out.map((line) => line.split('\t')).filter((cols) => cols[2] !== undefined && cols[2] !== '空闲').map((cols) => ({ key: cols[0], owner: cols[1], holder: cols[2], run: cols[3] ?? '' }));
+      },
+      async startCompile(options) {
+        const owner = options.member ?? member;
+        const client = await clientOf(owner);
+        const original = options.original ?? mindmapOf(options.cases);
+        const subject = await client.upload(original, 'synthetic-cases.json');
+        const parameters: Record<string, unknown> = {};
+        if (options.autoid !== undefined) parameters.autoid = options.autoid;
+        if (options.exclude !== undefined) parameters.exclude = options.exclude;
+        if (options.scope !== undefined) parameters.scope = options.scope;
+        // A whole mind map is recomposed first, case by case (one case compiled by its number needs no recomposition).
+        let recomposition: Compile['recomposition'] = options.reuse?.recomposition;
+        let recomposing: Answer | McpAnswer<SubmitAnswer> | undefined;
+        if (recomposition === undefined && options.autoid === undefined && options.recompose !== false) {
+          recomposing = await client.call('start_run', { pack: 'recompose', product: product.names[0], build: site.RELEASED, ...(options.recomposePredecessor === undefined ? {} : { predecessor: options.recomposePredecessor }), inputs: { subject: { reference: subject } } });
+          if (!recomposing.isError) {
+            const recomposed = await client.call('submit_result', {
+              run: recomposing.out.run!.run,
+              model: 'synthetic-scripted-model',
+              items: recomposing.out.run!.items.map((item) => {
+                const atoms = Array.isArray((item.fields as Record<string, unknown>).atoms) ? ((item.fields as Record<string, unknown>).atoms as Array<{ reference?: string }>) : [];
+                const data = recordFor(item as never, { method: { kind: 'declared', text: '配置健康检查命令后核对预期输出', sources: [atoms[0]?.reference ?? item.location], basis: '作者步骤已给出可执行命令和预期输出' } }, 'synthetic-scripted-model');
+                return { item: item.id, handling: 'handled', context: sha256Hex('recomposition context of ' + item.id + ' ' + JSON.stringify(data.atoms)), slots: { record: [{ text: '合成重组判断', quotes: (data.atoms as Array<{ quote_ref: string; text: string }>).map((one) => ({ reference: one.quote_ref, text: one.text })), data }] } };
+              }),
+            });
+            if (recomposed.out.acceptance === 'accepted') recomposition = { run: recomposing.out.run!.run, runRef: recomposing.out.record!, resultRef: recomposed.out.record!, started: recomposing.out };
+            else recomposing = recomposed;
+          }
+        }
+        const started = await client.call('start_run', {
+          pack: 'case-compile',
+          product: product.names[0],
+          build: site.RELEASED,
+          predecessor: options.predecessor ?? options.booking,
+          inputs: { ...inputsOf(subject), ...(recomposition === undefined ? {} : { recomposition_run: { reference: recomposition.runRef }, recomposition_result: { reference: recomposition.resultRef } }) },
+          ...(Object.keys(parameters).length === 0 ? {} : { parameters }),
+        });
+        const compile: Compile = { member: owner, cases: options.cases, subject, original, booking: options.booking, planRun: started.out.run?.run ?? '', items: new Map(), started: started.out, options, ...(recomposition === undefined ? {} : { recomposition }), ...(recomposing === undefined || recomposing.out.acceptance === 'accepted' ? {} : { recomposing }) };
+        for (const item of started.out.run?.items ?? []) compile.items.set(String((item.fields as Record<string, unknown>).autoid ?? ''), item.id);
+        return compile;
+      },
+      async handIn(compile, choices = {}, options = {}) {
+        compile.choices = choices;
+        const handed = { ...submission(compile, compile.planRun, compile.started, choices), ...(options.model === undefined ? {} : { model: options.model }), ...(options.identity === undefined ? {} : { model_identity: options.identity }) };
+        const answer = await (await clientOf(options.as ?? compile.member, options.session)).call('submit_result', handed);
+        return answer.out;
+      },
+      async recompileOne(compile, autoid, choices) {
+        const one = await open.startCompile({ cases: compile.cases, booking: compile.booking, autoid });
+        assert.ok(one.planRun, '只编这一条的编译开得出来：' + JSON.stringify(one.started.errors));
+        await open.handIn(one, choices ?? compile.choices ?? {});
+        const verification = await open.verify(one);
+        return { compile: one, verification, job: await open.settle(verification) };
+      },
+      async continueAfterRepair(compile) {
+        const next = await open.startCompile({ ...compile.options, reuse: compile, predecessor: compile.planRun });
+        await open.handIn(next, compile.choices ?? {});
+        return { compile: next, verification: await open.verify(next) };
+      },
+      async verify(compile) {
+        const client = await clientOf(compile.member);
+        const directory = await mkdtemp(join(staged, 'verify-'));
+        const fetching = promisify(execFile)(process.execPath, [stagedTool('fetch-run.ts'), '--hub', hub.mcpUrl, '--run', compile.planRun, '--out', directory], { encoding: 'utf8' });
+        fetching.child.stdin!.end(compile.member.token);
+        await fetching;
+        const output = join(directory, 'case.xlsx');
+        const argv = ['run', 'result', 'submission'].flatMap((name) => ['--' + name, name === 'run' ? directory : join(directory, name + '.json')]);
+        const receipt = JSON.parse(execFileSync(process.execPath, [stagedTool('generate-workbook.ts'), ...argv, '--out', output], { encoding: 'utf8' }));
+        const workbook = await readFile(output);
+        assert.equal(receipt.sha256, sha256Hex(workbook));
+        const reference = await client.upload(workbook, 'synthetic-cases.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        const parameters: Record<string, unknown> = { plan_run: compile.planRun };
+        const { autoid, exclude, scope } = compile.options;
+        if (autoid !== undefined) parameters.autoid = autoid;
+        if (exclude !== undefined) parameters.exclude = exclude;
+        if (scope !== undefined) parameters.scope = scope;
+        const started = await client.call('start_run', {
+          pack: 'case-compile',
+          product: product.names[0],
+          build: site.RELEASED,
+          predecessor: compile.planRun,
+          inputs: {
+            ...inputsOf(compile.subject),
+            workbook: { reference },
+            ...(compile.recomposition === undefined ? {} : { recomposition_run: { reference: compile.recomposition.runRef }, recomposition_result: { reference: compile.recomposition.resultRef } }),
+            ...(compile.items.size > 1 ? { plan_result: { run: compile.planRun } } : {}),
+          },
+          parameters,
+        });
+        assert.equal(started.isError, false, JSON.stringify(started.out.errors));
+        const run = started.out.run!.run;
+        const sent = submission(compile, run, started.out, compile.choices ?? {});
+        const submitted = (await client.call('submit_result', sent)).out;
+        const job = submitted.dispatch?.find((note) => note.job !== undefined)?.job;
+        verified.push({ run, as: compile.member });
+        return { run, started: started.out, submitted, sent, workbook, ...(job === undefined ? {} : { job }) };
+      },
+      async progress(verification, as = member) {
+        return (await (await clientOf(as)).call('submit_result', verification.sent)).out;
+      },
+      async deliver(compile, runs, notes = {}, options = {}) {
+        const directory = await mkdtemp(join(staged, 'deliver-'));
+        const openFile = join(directory, 'open-compile.json');
+        await writeFile(openFile, JSON.stringify({
+          schema: 'open-compile@1',
+          ready: true,
+          plan_run: compile.planRun,
+          ...(compile.recomposition === undefined ? {} : { recompose_run: compile.recomposition.run }),
+          booking: compile.booking,
+          ...(options.tookBooking === false ? {} : { booking_acquired: true }),
+          inventory: 'doc:doc:bed-topology',
+        }));
+        const notesFile = join(directory, 'notes.json');
+        await writeFile(notesFile, JSON.stringify({ cases: notes }));
+        const out = join(directory, 'out');
+        const argv = [stagedTool('assemble-delivery.ts'), '--hub', hub.mcpUrl, '--runs', runs.join(','), ...(compile.recomposition === undefined ? [] : ['--recompose', compile.recomposition.run]), '--notes', notesFile, '--open', openFile, '--out', out, '--name', '合成编译',
+          ...(options.keepBooking ? ['--keep-booking', 'yes'] : []), ...(options.releaseBooking ? ['--release-booking', 'yes'] : [])];
+        const running = promisify(execFile)(process.execPath, argv, { encoding: 'utf8' });
+        running.child.stdin!.end(compile.member.token);
+        let code = 0, stdout = '', stderr = '';
+        try { ({ stdout, stderr } = await running); } catch (error) { const failed = error as { code?: number; stdout?: string; stderr?: string }; code = typeof failed.code === 'number' ? failed.code : 1; stdout = failed.stdout ?? ''; stderr = failed.stderr ?? ''; }
+        let parsed: Record<string, unknown> = {};
+        try { parsed = JSON.parse(stdout) as Record<string, unknown>; } catch { /* the tool said nothing in JSON */ }
+        const written = await readdir(out).catch(() => [] as string[]);
+        const text = async (name: string) => (written.includes(name) ? readFile(join(out, name), 'utf8') : null);
+        const summary = await text('delivery.json');
+        return { code, out: parsed, stderr, dir: out, files: written, summary: summary === null ? null : JSON.parse(summary), report: await text('delivery_report.md') };
+      },
+      async jobs(run, as = member) {
+        const reply = await requestHttp(hub.port, '/run-export/' + run + '/jobs', { headers: { authorization: 'Bearer ' + as.token } });
+        assert.equal(reply.status, 200, 'the jobs of ' + run + ': ' + reply.body.slice(0, 300));
+        return (JSON.parse(reply.body) as { jobs: Job[] }).jobs;
+      },
+      async settle(verification, as = member) {
+        let last: Job | undefined;
+        for (let tries = 0; tries < 1200; tries++) {
+          last = (await open.jobs(verification.run, as)).at(-1);
+          if (last !== undefined && last.ended !== null) return last;
+          await sleep(50);
+        }
+        throw new Error('the job of ' + verification.run + ' did not end: ' + JSON.stringify(last ?? 'no job was dispatched'));
+      },
+      async read(reference, as = member) {
+        const answer = await (await clientOf(as)).call('get_nodes', { reference });
+        return answer.isError ? null : answer.out.content?.text ?? null;
+      },
+      async tidy() {
+        gateway.reset();
+        // A job that was left frozen (its effect unknown) blocks the bed until an administrator disposes of it: the story's own clean-up.
+        for (const { run, as } of verified.splice(0)) {
+          for (const job of await open.jobs(run, as).catch(() => [] as Job[])) {
+            if (job.frozen) await hub.hub.dispatch!.dispose(admin.principal, job.job, { choice: 'mark_failed', reason: '合成编译故事：清理上一个情形留下的冻结', acceptPossibleDuplicateEffects: true }).catch(() => undefined);
+          }
+        }
+        await open.forceRelease('合成编译故事：每个情形开始前放回原状');
+      },
+      async close() {
+        for (const client of connected.values()) await client.close().catch(() => undefined);
+        await endpoint?.close().catch(() => undefined);
+        await world.close().catch(() => undefined);
+        await rm(staged, { recursive: true, force: true });
+      },
+    };
+    return open;
+  } catch (error) {
+    await endpoint?.close().catch(() => undefined);
+    await world.close().catch(() => undefined);
+    await rm(staged, { recursive: true, force: true });
+    throw error;
+  }
+}

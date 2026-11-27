@@ -1,0 +1,807 @@
+// Story step 12, "编译和上机验证的过程": what the Hub does and keeps while a member's Circle compiles the original cases of a mind map
+// into automated cases and has them verified on a test environment, and the cases of steps 09 and 13 that belong to a compile.
+// Written from the owner's target page, not from the code. Only Circle's own doors are used: the MCP tools a member's Circle calls,
+// the run-export doors of its local tools, the pack's delivery tool, and the administrator's commands. Every call that depends on how
+// a compile is opened, handed in, dispatched or read is in support/compile.ts; the tests state a situation and read an effect.
+//
+// The Hub calls no model. "Circle edits it itself", "Circle asks him" are Circle's and the model's: here the tests read what the Hub
+// checked and why, what it dispatched and recorded, whether the work can go on, what the delivery says, and whether the test
+// environment was released. The device is a loopback gateway (compile.ts plays it); the model is a script.
+//
+// What the owner's page says today and the effect differ in some cases: those tests state the target and fail today; a case with
+// no door at all today is a test.todo that names what it waits for.
+//
+// Run: TZ=UTC node --test --test-concurrency=1 tests/story/step-12-compile.test.ts
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { after, before, beforeEach, test } from 'node:test';
+import { ATTRIBUTION_UI } from '../../contracts/generated/vocabulary.ts';
+import { requestHttp } from '../acceptance/support/console.ts';
+import {
+  COMPILE_SKIP, GOOD_STEP, OUT_OF_RANGE, UNKNOWN_COMMAND, autoids, batchPart, caseSection, closeCompileBed, openCompileBed, standardCases,
+  type Compile, type CompileBed, type Delivery, type Job, type SubmitAnswer, type Verification,
+} from './support/compile.ts';
+
+const skip = COMPILE_SKIP;
+let bed: CompileBed;
+
+before(async () => {
+  if (!skip) bed = await openCompileBed();
+}, { timeout: 300_000 });
+beforeEach(async () => {
+  if (!skip) await bed.tidy();
+}, { timeout: 120_000 });
+after(async () => {
+  await closeCompileBed();
+});
+
+const T = { skip, timeout: 280_000 } as const;
+const sha256 = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
+
+/** Where the Hub put one case of a result: its partition, its reason when it is not delivered, and its requirements. */
+function placed(answer: SubmitAnswer, item: string) {
+  for (const [partition, rows] of Object.entries(answer.result?.partitions ?? {})) {
+    const found = (rows as Array<{ item: string; reason?: string; skip_reason?: string; requirements: Array<{ requirement: string; status: string; unsatisfied_reason?: string; layers: Array<Record<string, unknown>> }> }>).find((row) => row.item === item);
+    if (found !== undefined) return { partition, ...found };
+  }
+  return undefined;
+}
+const layersOf = (row: NonNullable<ReturnType<typeof placed>>, requirement: string) => row.requirements.find((one) => one.requirement === requirement)?.layers ?? [];
+const said = (answer: SubmitAnswer): string => answer.errors.map((error) => error.message + '\n' + (error.fix ?? '')).join('\n');
+/** The jobs of a run and what they say to the member, together: statements, missing facts and next steps. */
+const jobWords = (job: Job): string => JSON.stringify([job.missing_facts, job.member_missing_facts, job.next_action, ...(job.rows ?? []).map((row) => [row.missing_fact, row.missing_facts, row.next_action])]);
+
+// ================================================================ S12-3: a case the sources cannot decide
+
+/** Four cases, two of which the sources cannot decide: planned, the rest compiled and delivered, the two answered and compiled after. */
+interface Ambiguous {
+  a: string; b1: string; b2: string; c: string;
+  first: Compile;
+  planAnswer: SubmitAnswer;
+  rest: Compile;
+  verification: Verification;
+  job: Job;
+  delivery: Delivery;
+  /** The jobs of the first verification as they were before the two were compiled, and after. */
+  rowsBefore: string;
+  rowsAfter: string;
+  supplements: Array<{ id: string; job: Job }>;
+}
+const undecided = (id: string): string => '手册、命令树和设备输出都定不了原始用例 ' + id + ' 的期望该怎么核对';
+let ambiguous: Promise<Ambiguous> | null = null;
+function ambiguousStory(): Promise<Ambiguous> {
+  ambiguous ??= (async () => {
+    const [a, b1, b2, c] = autoids(4);
+    const cases = standardCases([a, b1, b2, c]);
+    const booked = await bed.book();
+    const first = await bed.startCompile({ cases, booking: booked.run });
+    const planAnswer = await bed.handIn(first, { [b1]: { skip: { missing: undecided(b1) } }, [b2]: { skip: { missing: undecided(b2) } } });
+    // the others go on without them: their own plan and verification leave the two out
+    const rest = await bed.startCompile({ cases, booking: booked.run, exclude: [b1, b2], reuse: first, predecessor: first.planRun });
+    assert.ok(rest.planRun, '其余的照常开始编：' + JSON.stringify(rest.started.errors));
+    await bed.handIn(rest);
+    const verification = await bed.verify(rest);
+    const job = await bed.settle(verification);
+    const delivery = await bed.deliver(rest, [verification.run], {});
+    const rowsBefore = JSON.stringify((await bed.jobs(verification.run)).map((one) => one.rows));
+    // he has answered: only the two are compiled afterwards, on a booking of their own
+    await bed.release(booked.run);
+    const later = await bed.book();
+    assert.equal(later.answer.isError, false, '补编前重新预订：' + later.answer.text);
+    const supplements: Ambiguous['supplements'] = [];
+    for (const id of [b1, b2]) {
+      const one = await bed.startCompile({ cases, booking: later.run, autoid: id });
+      await bed.handIn(one);
+      supplements.push({ id, job: await bed.settle(await bed.verify(one)) });
+    }
+    await bed.release(later.run);
+    return { a, b1, b2, c, first, planAnswer, rest, verification, job, delivery, rowsBefore, rowsAfter: JSON.stringify((await bed.jobs(verification.run)).map((one) => one.rows)), supplements };
+  })();
+  return ambiguous;
+}
+
+test('S12-3 原始用例有歧义，手册、命令树和设备输出都定不了：这一条被跳过并写明缺什么、问谁，提交照常受理，其余的不受影响', T, async () => {
+  const s = await ambiguousStory();
+  assert.equal(s.planAnswer.acceptance, 'accepted', '编译没有停下，提交被受理：\n' + said(s.planAnswer));
+  for (const id of [s.a, s.c]) {
+    const row = placed(s.planAnswer, s.first.items.get(id)!);
+    assert.equal(row?.partition, 'delivered', id + ' 照常编：' + JSON.stringify(row));
+    assert.equal(row?.requirements.find((one) => one.requirement === 'plan')?.status, 'satisfied');
+  }
+  for (const id of [s.b1, s.b2]) {
+    const skipped = placed(s.planAnswer, s.first.items.get(id)!);
+    assert.equal(skipped?.partition, 'incomplete', '定不了的那条没有编成，列为未完成：' + JSON.stringify(skipped?.partition));
+    assert.ok(skipped?.skip_reason?.includes(undecided(id)), '写明缺什么：' + JSON.stringify(skipped?.skip_reason));
+    const exits = skipped!.requirements.flatMap((one) => one.layers).map((layer) => layer.exit as { action?: string; audience?: { user?: string } } | undefined).filter((exit) => exit !== undefined);
+    assert.ok(exits.length > 0 && exits.every((exit) => exit?.action === 'request' && exit.audience?.user === bed.member.user.id), '问谁：每一项都向使用者发一个请求：' + JSON.stringify(exits));
+  }
+});
+
+test('S12-3 原始用例有歧义：向使用者发的请求是澄清（问他这条该怎么核对），不是叫编写模型去修复', T, async () => {
+  const s = await ambiguousStory();
+  for (const id of [s.b1, s.b2]) {
+    const skipped = placed(s.planAnswer, s.first.items.get(id)!)!;
+    const kinds = skipped.requirements.flatMap((one) => one.layers).map((layer) => (layer.exit as { request_kind?: string } | undefined)?.request_kind);
+    assert.ok(kinds.length > 0 && kinds.every((kind) => kind === 'clarification'), id + ' 的请求种类：' + JSON.stringify(kinds));
+  }
+});
+
+test('S12-3 原始用例有歧义：定不了的几条不拖住别的，其余的照常上机，结果在 Hub 里', T, async () => {
+  const s = await ambiguousStory();
+  assert.deepEqual(s.job.items.slice().sort(), [s.a, s.c].sort(), '上机的是定得了的两条：' + JSON.stringify(s.job.items));
+  assert.deepEqual((s.job.rows ?? []).map((row) => row.dynamic_terminal), ['pass', 'pass']);
+});
+
+test('S12-3 原始用例有歧义：编译结束时，交付里把定不了的几条一起列出来（各自缺什么），其余的照常交付', T, async () => {
+  const s = await ambiguousStory();
+  assert.equal(s.delivery.code, 0, '交付没有被拒绝：' + s.delivery.stderr + JSON.stringify(s.delivery.out.hints));
+  assert.deepEqual(s.delivery.summary?.totals, { cases: 4, delivered: 2, failed: 0, unsettled: 0, unrun: 2 }, JSON.stringify(s.delivery.summary?.totals));
+  for (const id of [s.b1, s.b2]) assert.ok(caseSection(s.delivery.report ?? '', id).includes(undecided(id)), '这一条写明缺什么：\n' + (s.delivery.report ?? '').slice(0, 1200));
+});
+
+test('S12-3 原始用例有歧义：他回答以后补编，只编这几条，已经交付的结果不动', T, async () => {
+  const s = await ambiguousStory();
+  for (const { id, job } of s.supplements) assert.deepEqual(job.items, [id], '补编只编这一条：' + id);
+  assert.equal(s.rowsAfter, s.rowsBefore, '补编以后，已经交付的几条的结果没有变');
+});
+
+// Waits for the compile-flow task. Expected: whatever the sources cannot decide is not asked about one by one while the compile runs; the
+// compile goes on with the other cases and, when it ends, the member is asked once, with every open question of the batch in that one
+// question (each with what is missing and who can answer). Today there is no door that gathers the open requests of a compile into one
+// question; they are only listed together in the delivery.
+test.todo('S12-3 原始用例有歧义：定不了的问题集中成一次提问，在编译结束时问他一次（等编译流程的任务：今天没有把几条问题合成一次提问的入口）');
+
+// ================================================================ S12-4: the automated case is wrong for the Hub's check
+
+/** The plans of two cases handed in again and again: what the Hub answered each time. */
+interface Wrong {
+  a: string;
+  b: string;
+  compile: Compile;
+  answers: SubmitAnswer[];
+}
+let wrong: Promise<Wrong> | null = null;
+function wrongPlans(): Promise<Wrong> {
+  wrong ??= (async () => {
+    const [a, b] = autoids(2);
+    const booked = await bed.book();
+    try {
+      const compile = await bed.startCompile({ cases: standardCases([a, b]), booking: booked.run });
+      const answers: SubmitAnswer[] = [];
+      // 1: a command that is not in the command tree, and a parameter out of range. 2 and 3: the first is still wrong in another way each time; the other is mended.
+      answers.push(await bed.handIn(compile, { [a]: { step: UNKNOWN_COMMAND }, [b]: { step: OUT_OF_RANGE } }));
+      answers.push(await bed.handIn(compile, { [a]: { step: 'widget health nosuch2 pool-a 60' } }));
+      answers.push(await bed.handIn(compile, { [a]: { step: 'widget health nosuch3 pool-a 60' } }));
+      return { a, b, compile, answers };
+    } finally {
+      await bed.release(booked.run);
+    }
+  })();
+  return wrong;
+}
+
+test('S12-4 自动化用例里有一条命令不在命令树里：Hub 的核对是错误，写明是第几步的哪个参数、谁来改', T, async () => {
+  const { a, compile, answers } = await wrongPlans();
+  const row = placed(answers[0], compile.items.get(a)!)!;
+  const layers = layersOf(row, 'commands_known');
+  assert.ok(layers.some((layer) => layer.terminal === 'violation'), '命令核对是错误（不通过）：' + JSON.stringify(layers));
+  assert.ok(row.requirements.find((one) => one.requirement === 'commands_known')?.status === 'unsatisfied');
+  const error = answers[0].errors.find((one) => one.item === compile.items.get(a) && one.requirement === 'contract_methods');
+  assert.ok(error, '错误指到这一条的这项核对：' + said(answers[0]).slice(0, 600));
+  assert.match(error.message, /第 1 步第 1 个参数/, '写明是第几步的哪个参数：' + error.message);
+  assert.ok(error.message.includes('下一步') && (error.fix ?? '').length > 0, '带着下一步和怎么改：' + error.message);
+  assert.ok(layers.some((layer) => layer.attribution === 'producer_error'), '原因归在编写这一方：' + JSON.stringify(layers));
+});
+
+test('S12-4 自动化用例里有一个参数超出范围：同样是错误，指到这一条，别的用例不受影响', T, async () => {
+  const { b, compile, answers } = await wrongPlans();
+  const row = placed(answers[0], compile.items.get(b)!)!;
+  const layers = layersOf(row, 'commands_known');
+  assert.ok(layers.some((layer) => layer.terminal === 'violation'), '超出范围的参数也是错误：' + JSON.stringify(layers));
+  const error = answers[0].errors.find((one) => one.item === compile.items.get(b) && one.requirement === 'contract_methods');
+  assert.ok(error, '错误指到这一条：' + said(answers[0]).slice(0, 600));
+  assert.match(error.message, /第 1 步第 1 个参数/);
+});
+
+test('S12-4 改对以后再提交：被接受，这一条的核对全部满足', T, async () => {
+  const { b, compile, answers } = await wrongPlans();
+  assert.equal(answers[1].acceptance, 'accepted', said(answers[1]).slice(0, 400));
+  const row = placed(answers[1], compile.items.get(b)!)!;
+  for (const one of ['contract_methods', 'bed_addresses', 'commands_known', 'expected_grounded', 'scenario_kept']) {
+    assert.equal(row.requirements.find((r) => r.requirement === one)?.status, 'satisfied', one + ' 改对以后满足：' + JSON.stringify(row.requirements));
+  }
+});
+
+test('S12-4 有轮数上限：一直改不对，到了上限这一条被标成没编成并带原因，其余的照常进行', T, async () => {
+  const { a, b, compile, answers } = await wrongPlans();
+  const last = answers[2];
+  assert.equal(last.result?.rounds.used, last.result?.rounds.max, '改的次数用到了上限：' + JSON.stringify(last.result?.rounds));
+  assert.ok((last.result?.rounds.max ?? 0) > 0);
+  const stuck = placed(last, compile.items.get(a)!)!;
+  assert.equal(stuck.partition, 'incomplete', '没编成：' + JSON.stringify(stuck.partition));
+  assert.equal(stuck.reason, 'repair_exhausted', '原因是修复轮数用完');
+  assert.ok(layersOf(stuck, 'contract_methods').some((layer) => typeof layer.missing === 'string' && layer.missing.length > 0 && (layer.exit as { action?: string } | undefined)?.action === 'request'), '带原因和下一步：' + JSON.stringify(layersOf(stuck, 'contract_methods')));
+  const other = placed(last, compile.items.get(b)!)!;
+  assert.equal(other.partition, 'delivered', '其余的照常进行');
+  assert.equal(other.requirements.find((one) => one.requirement === 'commands_known')?.status, 'satisfied');
+  assert.equal(last.errors.find((one) => one.item === compile.items.get(a))?.rounds_left, 0, '提示里剩下的次数是 0');
+});
+
+// ================================================================ the compile that only partly passes (S12-5, 6, 7, 16, 18, 20, 21, 22)
+
+/**
+ * One compile of four cases, told once and read many times: one passes; one fails because the automated case was written wrong;
+ * one fails because the original case itself is at odds with the manual; one fails because of the device. The client leaves while
+ * the job runs and comes back; the passed case is verified again alone as the volume to deliver; the model's notes on the three
+ * go to the delivery tool, which also releases the booking this compile took.
+ */
+interface Mixed {
+  pass: string; wrong: string; original: string; device: string;
+  first: Compile;
+  verification: Verification;
+  job: Job;
+  /** After the client's connection was closed and a new session of the member handed the verification in again. */
+  back: { answer: SubmitAnswer; sends: number };
+  volume: Verification;
+  volumeJob: Job;
+  delivery: Delivery;
+  heldAfter: Array<{ key: string }>;
+  /** The device output of the failed cases as the member reads it from the Hub, by autoid. */
+  deviceOutput: Map<string, string>;
+  /** The manual statement the Hub locked for the compile (the command tree entry of the command the cases configure). */
+  manual: { reference: string; statement: string };
+  /** The workbook the delivery holds (case.xlsx) and what the Hub says about the bytes. */
+  delivered: Buffer | null;
+  hubHolds: { status: number; same: boolean };
+}
+const DEVICE_LOG = {
+  wrong: 'ERROR: pool-a: interval not applied',
+  original: 'ERROR: interval out of range, allowed 1 to 60',
+  device: 'ERROR: no answer from the device within 30 seconds',
+} as const;
+let mixedStory: Promise<Mixed> | null = null;
+function mixed(): Promise<Mixed> {
+  mixedStory ??= (async () => {
+    const [pass, wrong, original, device] = autoids(4);
+    const cases = [
+      { key: 'p', autoid: pass, title: '通过的用例', step: GOOD_STEP, expected: '合成健康检查生效（通过的用例）' },
+      { key: 'w', autoid: wrong, title: '写错的用例', step: GOOD_STEP, expected: '合成健康检查生效（写错的用例）' },
+      { key: 'o', autoid: original, title: '原始用例有问题', step: OUT_OF_RANGE, expected: '合成健康检查生效（原始用例有问题）' },
+      { key: 'd', autoid: device, title: '设备有问题', step: GOOD_STEP, expected: '合成健康检查生效（设备有问题）' },
+    ];
+    const behaviour = bed.gateway.behaviour;
+    for (const [id, text] of [[wrong, DEVICE_LOG.wrong], [original, DEVICE_LOG.original], [device, DEVICE_LOG.device]] as const) {
+      behaviour.verdict.set(id, 'bad');
+      behaviour.log.set(id, text);
+    }
+    const sendsBefore = bed.gateway.submissions.length;
+    const booked = await bed.book();
+    // the author of the second failed case wrote an interval the manual excludes: the plan can only implement it with a valid one
+    const choices = { [original]: { step: GOOD_STEP } };
+    const first = await bed.startCompile({ cases, booking: booked.run });
+    await bed.handIn(first, choices);
+    const verification = await bed.verify(first);
+    // the client leaves while the job is still running (the Hub is read through the member's token, not through the client)
+    await bed.disconnect(bed.member);
+    const job = await bed.settle(verification);
+    // a new session of the same member comes back and hands the verification in again
+    const returned = await bed.connect(bed.member, 'story-second-session');
+    const again = await returned.call('submit_result', verification.sent);
+    const back = { answer: again.out, sends: bed.gateway.submissions.length - sendsBefore };
+    // the passed case alone, verified as a whole volume
+    const volumeCompile = await bed.startCompile({ cases, booking: booked.run, exclude: [wrong, original, device], reuse: first, predecessor: first.planRun });
+    await bed.handIn(volumeCompile, choices);
+    const volume = await bed.verify(volumeCompile);
+    const volumeJob = await bed.settle(volume);
+    const knowledge = await requestHttp(bed.world.hub.port, '/run-export/' + first.planRun + '/knowledge', { headers: { authorization: 'Bearer ' + bed.member.token } });
+    const node = knowledge.body.split('\n').filter(Boolean).map((line) => JSON.parse(line) as { path?: string; entries?: Array<{ reference: string; statement: string }> }).find((one) => one.path === '/commands/widget/health/interval');
+    const manual = { reference: node!.entries![0].reference, statement: node!.entries![0].statement };
+    const notes = {
+      [wrong]: { round: 1, judged: '模型的判断：自动化用例没有让间隔生效', cause: '间隔没有生效', remedy: '由编写模型改写自动化用例后重新上机', evidence: DEVICE_LOG.wrong, attribution: 'producer_error' },
+      [original]: { round: 1, judged: '模型的判断：原始用例要的间隔 61 超出手册的范围', remedy: '由作者或使用者裁定原始用例', evidence: DEVICE_LOG.original, attribution: 'author_input', author_conflict: { author: OUT_OF_RANGE, manual: 'arg2:int 1..60', reference: manual.reference } },
+      [device]: { round: 1, judged: '模型的判断：设备没有应答', cause: '设备没有应答', remedy: '由使用者联系管理员检查设备', evidence: DEVICE_LOG.device, attribution: 'target_side', defect_candidate: { repro: GOOD_STEP, expected: '合成健康检查生效（设备有问题）', actual: DEVICE_LOG.device } },
+    };
+    const delivery = await bed.deliver(first, [verification.run, volume.run], notes);
+    const heldAfter = await bed.held();
+    const deviceOutput = new Map<string, string>();
+    for (const row of job.rows ?? []) if (row.evidence?.log !== undefined) deviceOutput.set(row.item, (await bed.read(row.evidence.log)) ?? '');
+    const delivered = delivery.files.includes('case.xlsx') ? await readFile(join(delivery.dir, 'case.xlsx')) : null;
+    const sha = String(volumeJob.sha256);
+    const served = await fetch('http://127.0.0.1:' + bed.world.hub.port + '/run-export/' + volume.run + '/sources/' + sha, { headers: { authorization: 'Bearer ' + bed.member.token } });
+    const hubHolds = { status: served.status, same: delivered !== null && sha256(Buffer.from(await served.arrayBuffer())) === sha256(delivered) };
+    await bed.release(booked.run).catch(() => undefined);
+    return { pass, wrong, original, device, first, verification, job, back, volume, volumeJob, delivery, heldAfter, deviceOutput, manual, delivered, hubHolds };
+  })();
+  return mixedStory;
+}
+const failedCase = (m: Mixed, id: string) => (m.delivery.summary?.cases ?? []).find((one) => one.autoid === id) as { status: string; closing?: string; rounds?: number; model_claims?: { attribution?: string; evidence?: string }; dispatches?: unknown[] } | undefined;
+
+test('S12-5 上机没跑通，原因是自动化用例写错了：设备输出留在 Hub 里，交付里这一条写明未通过、设备输出原话、原因和下一步', T, async () => {
+  const m = await mixed();
+  const row = (m.job.rows ?? []).find((one) => one.item === m.wrong)!;
+  assert.equal(row.dynamic_terminal, 'fail', '设备报这一条没通过');
+  assert.ok(m.deviceOutput.get(m.wrong)?.includes(DEVICE_LOG.wrong), 'Hub 里留着这一条的设备输出原话：' + m.deviceOutput.get(m.wrong));
+  assert.equal(failedCase(m, m.wrong)?.status, 'failed', '交付里这一条是上机未通过');
+  const part = caseSection(m.delivery.report ?? '', m.wrong);
+  assert.ok(part.includes(DEVICE_LOG.wrong), '交付里引了设备输出原话：\n' + part);
+  assert.ok(part.includes('原因'), '写明原因：\n' + part);
+  assert.ok(part.includes('下一步'), '写明下一步：\n' + part);
+  assert.ok(part.includes(ATTRIBUTION_UI.producer_error), '原因的说法是词表里的：' + ATTRIBUTION_UI.producer_error + '\n' + part);
+});
+
+test('S12-6 上机没跑通，原因是原始用例本身有问题：不硬改，标出来，写明原因和依据（原始用例原句、手册原话），由使用者裁定', T, async () => {
+  const m = await mixed();
+  const one = failedCase(m, m.original);
+  assert.equal(one?.closing, 'author_conflict', '标成原始用例与手册冲突，等裁定：' + JSON.stringify(one?.closing));
+  assert.equal(one?.dispatches?.length, 1, '不硬改，没有为它再上机：' + JSON.stringify(one?.dispatches));
+  const part = caseSection(m.delivery.report ?? '', m.original);
+  assert.ok(part.includes(OUT_OF_RANGE), '依据一，原始用例原句：\n' + part);
+  assert.ok(part.includes('arg2:int 1..60'), '依据二，手册原话：\n' + part);
+  assert.ok(m.manual.statement.includes('arg2:int 1..60'), 'Hub 锁定的手册里确有这句');
+  assert.ok(part.includes(ATTRIBUTION_UI.author_input), '原因的说法是词表里的：' + ATTRIBUTION_UI.author_input + '\n' + part);
+  assert.match(part, /下一步：由使用者/, '下一步写明由谁做什么：\n' + part);
+});
+
+test('S12-7 上机没跑通，原因是设备的问题：标出来，附上设备输出', T, async () => {
+  const m = await mixed();
+  const one = failedCase(m, m.device);
+  assert.equal(one?.closing, 'device_defect', '标成设备的问题，待仲裁：' + JSON.stringify(one?.closing));
+  const part = caseSection(m.delivery.report ?? '', m.device);
+  assert.ok(part.includes(DEVICE_LOG.device), '附上设备输出：\n' + part);
+  assert.ok(m.deviceOutput.get(m.device)?.includes(DEVICE_LOG.device), '这段设备输出就是 Hub 里留着的那一份');
+  assert.ok(part.includes(ATTRIBUTION_UI.target_side), '原因的说法是词表里的：' + ATTRIBUTION_UI.target_side + '\n' + part);
+  assert.ok(part.includes('下一步'), '写明下一步：\n' + part);
+});
+
+test('S12-5 原因的六个说法：词表里原因的显示文字，就是所有者定的那六个（缺资料、原始用例的问题、编写模型的问题、临时故障、设备的问题、还没查清）', T, () => {
+  assert.deepEqual(
+    Object.values(ATTRIBUTION_UI).sort(),
+    ['缺资料', '原始用例的问题', '编写模型的问题', '临时故障', '设备的问题', '还没查清'].sort(),
+    '词表：' + JSON.stringify(ATTRIBUTION_UI),
+  );
+});
+
+test('S12-18 只有一部分跑通：跑通的照常交付，没跑通的逐条写原因和下一步（谁做什么）', T, async () => {
+  const m = await mixed();
+  assert.equal(m.delivery.code, 0, m.delivery.stderr + JSON.stringify(m.delivery.out.hints));
+  assert.deepEqual(m.delivery.summary?.totals, { cases: 4, delivered: 1, failed: 3, unsettled: 0, unrun: 0 });
+  assert.ok(m.delivery.files.includes('case.xlsx'), '跑通的这一条交付了自动化用例 Excel：' + m.delivery.files.join('、'));
+  assert.equal(failedCase(m, m.pass)?.status, 'delivered');
+  assert.deepEqual((m.volumeJob.rows ?? []).map((row) => [row.item, row.dynamic_terminal]), [[m.pass, 'pass']], '交付的那一卷整卷上机，逐条通过');
+  for (const id of [m.wrong, m.original, m.device]) {
+    const part = caseSection(m.delivery.report ?? '', id);
+    assert.ok(part.includes('原因') && part.includes('下一步'), id + ' 写明原因和下一步：\n' + part);
+    assert.match(part, /下一步[：:][^\n]*由/, id + ' 下一步写明谁做什么：\n' + part);
+  }
+});
+
+test('S12-20 他不认同某一条的结论：Hub 能拿出依据——原始用例原句、手册原话、设备输出', T, async () => {
+  const m = await mixed();
+  const found = await (await bed.connect(bed.member)).call('resolve_reference', { run: m.first.planRun, text: '合成健康检查生效（写错的用例）' });
+  assert.notEqual(found.out.resolution, 'unresolved', '这句原始用例原句 Hub 找得到：' + JSON.stringify(found.out));
+  assert.ok(found.out.references.some((one) => one.text === '合成健康检查生效（写错的用例）' && one.reference.includes('/kityminder@1/n/expected-w')), '原始用例原句，带出处（这一条自己的期望结果节点）：' + JSON.stringify(found.out.references));
+  assert.ok(m.manual.statement.includes('arg2:int 1..60') && m.manual.reference.startsWith('tree:'), '手册原话，带出处：' + JSON.stringify(m.manual));
+  assert.ok(m.deviceOutput.get(m.wrong)?.includes(DEVICE_LOG.wrong), '设备输出原话');
+});
+
+test('S12-20 他可以要求重编这一条：只开这一条的编译，别的结论不动', T, async () => {
+  const m = await mixed();
+  const before = JSON.stringify((await bed.jobs(m.verification.run)).map((one) => one.rows));
+  const booked = await bed.book();
+  try {
+    const one = await bed.recompileOne(m.first, m.wrong);
+    assert.deepEqual([...one.compile.items.keys()], [m.wrong], '只编这一条');
+    assert.deepEqual(one.job.items, [m.wrong], '上机的也只有这一条');
+  } finally {
+    await bed.release(booked.run);
+  }
+  assert.equal(JSON.stringify((await bed.jobs(m.verification.run)).map((one) => one.rows)), before, '别的几条的结论没有变');
+});
+
+test('S12-21 交付的文件写在 Circle 的项目文件夹里，交付的工作簿就是 Hub 里验证过并留有记录的那一份', T, async () => {
+  const m = await mixed();
+  assert.ok(m.delivery.files.includes('case.xlsx') && m.delivery.files.includes('delivery_report.md') && m.delivery.files.includes('delivery.json'), '交付目录里的文件：' + m.delivery.files.join('、'));
+  assert.ok(m.delivered !== null, '读得到交付的工作簿');
+  assert.equal(sha256(m.delivered!), m.volumeJob.sha256, '交付的工作簿，字节就是 Hub 派发验证的那一份');
+  assert.equal(m.hubHolds.status, 200, 'Hub 里留着这份工作簿的原字节');
+  assert.equal(m.hubHolds.same, true, '而且与交付目录里的一致');
+});
+
+test('S12-22 编译结束以后（有的没通过）：测试环境自动释放，交付里说明已经释放', T, async () => {
+  const m = await mixed();
+  assert.deepEqual(m.heldAfter, [], '交付完成后没有人占着测试环境：' + JSON.stringify(m.heldAfter));
+  assert.equal((m.delivery.out.booking as { state?: string } | undefined)?.state, 'released');
+  assert.match(String(m.delivery.out.reply), /测试环境的预订已释放/);
+});
+
+test('S12-16 他合上电脑、关了 Circle：已经发到设备上的继续跑，回来以后接着来，不重做', T, async () => {
+  const m = await mixed();
+  assert.equal(m.job.ended, 'done', '离开期间设备上跑完的结果被 Hub 收下');
+  assert.equal(m.job.rows?.length, 4, '四条的结果都在');
+  const note = m.back.answer.dispatch?.[0];
+  assert.ok(note?.result, '回来以后重交，答复里就有设备输出的引用，不用重做：' + JSON.stringify(m.back.answer.dispatch));
+  assert.equal(m.back.sends, 1, '这期间 Hub 只向设备发过这一次');
+});
+
+// ================================================================ S12-5 the cap of rounds, S12-19 nothing passes
+
+test('S12-5 有轮数上限：同一条改了三份不同内容仍没跑通，交付里标成没编成，写明原因和下一步，不再要第四轮', T, async () => {
+  const [x] = autoids(1);
+  const cases = standardCases([x]);
+  bed.gateway.behaviour.verdict.set(x, 'bad');
+  bed.gateway.behaviour.log.set(x, DEVICE_LOG.wrong);
+  const booked = await bed.book();
+  try {
+    const compiles: Compile[] = [];
+    const runs: string[] = [];
+    for (const step of [GOOD_STEP, 'widget health interval pool-a 59', 'widget health interval pool-a 58']) {
+      const compile = await bed.startCompile({ cases, booking: booked.run, autoid: x });
+      await bed.handIn(compile, { [x]: { step } });
+      const verification = await bed.verify(compile);
+      assert.equal((await bed.settle(verification)).rows?.[0]?.dynamic_terminal, 'fail');
+      compiles.push(compile);
+      runs.push(verification.run);
+    }
+    const delivery = await bed.deliver(compiles[0], runs, { [x]: { round: 3, judged: '模型的判断：三种写法设备都没有让间隔生效', cause: '间隔没有生效', remedy: '由使用者决定怎么办', evidence: DEVICE_LOG.wrong, attribution: 'producer_error' } });
+    const one = (delivery.summary?.cases ?? []).find((row) => row.autoid === x) as { status: string; closing?: string; rounds?: number } | undefined;
+    assert.equal(one?.rounds, 3, '做了三轮：' + JSON.stringify(one));
+    assert.equal(one?.closing, 'authoring_failure', '到了上限，这一条标成没编成：' + JSON.stringify(one));
+    const part = caseSection(delivery.report ?? '', x);
+    assert.ok(part.includes('原因') && part.includes('下一步'), '写明原因和下一步：\n' + part);
+  } finally {
+    await bed.release(booked.run);
+  }
+});
+
+/** Two cases that both fail the same way on the device: delivered, and the booking this compile took is released by the delivery. */
+let noneStory: Promise<{ cases: ReturnType<typeof standardCases>; delivery: Delivery; heldAfter: unknown[]; shared: string }> | null = null;
+function noneePassed() {
+  noneStory ??= (async () => {
+    const cases = standardCases(autoids(2));
+    const shared = 'ERROR: the build on the device is not the build these cases need';
+    for (const one of cases) { bed.gateway.behaviour.verdict.set(one.autoid!, 'bad'); bed.gateway.behaviour.log.set(one.autoid!, shared); }
+    const booked = await bed.book();
+    try {
+      const compile = await bed.startCompile({ cases, booking: booked.run });
+      await bed.handIn(compile);
+      const verification = await bed.verify(compile);
+      await bed.settle(verification);
+      const notes: Record<string, unknown> = {};
+      for (const one of cases) notes[one.autoid!] = { round: 1, judged: '模型的判断：设备上的构建不对', cause: '构建不对', remedy: '由使用者联系管理员换构建', evidence: shared, attribution: 'target_side' };
+      const delivery = await bed.deliver(compile, [verification.run], notes);
+      return { cases, delivery, heldAfter: await bed.held(), shared };
+    } finally {
+      await bed.release(booked.run).catch(() => undefined);
+    }
+  })();
+  return noneStory;
+}
+
+test('S12-19 一条都没跑通：逐条写原因和下一步，最后说明测试环境有没有释放', T, async () => {
+  const { cases, delivery, heldAfter } = await noneePassed();
+  assert.equal(delivery.code, 0, delivery.stderr + JSON.stringify(delivery.out.hints));
+  assert.deepEqual(delivery.summary?.totals, { cases: 2, delivered: 0, failed: 2, unsettled: 0, unrun: 0 });
+  assert.ok(!delivery.files.includes('case.xlsx'), '没有可交付的自动化用例 Excel');
+  for (const one of cases) {
+    const part = caseSection(delivery.report ?? '', one.autoid!);
+    assert.ok(part.includes('原因') && part.includes('下一步'), one.autoid + ' 写明原因和下一步：\n' + part);
+  }
+  assert.match(String(delivery.out.reply), /测试环境的预订已释放/, '最后说明环境已经释放');
+  assert.deepEqual(heldAfter, [], '环境确实释放了');
+});
+
+test('S12-19 一条都没跑通：交付里另外指出共同的原因（两条都是设备的问题，设备上的构建不对）', T, async () => {
+  const { delivery } = await noneePassed();
+  const batch = batchPart(delivery.report ?? '');
+  assert.ok(batch.includes(ATTRIBUTION_UI.target_side) || batch.includes('设备的问题'), '总的部分点出共同的原因：\n' + batch);
+});
+
+// ================================================================ S12-8: the device refuses what the original case demands
+
+// Waits for the compile-flow task. Expected: when the device refused a command and the original case demands exactly that, the compile
+// stops before the second round and asks the member to decide: change the condition, or report it as a device problem. Today a
+// rework whose plan equals the one the device refused is verified on the device again (three rounds, about forty minutes, were spent
+// this way on 2026-11-23); no door asks first.
+test.todo('S12-8 设备拒绝了某条命令，而原始用例偏偏要求这样做：第二轮之前停下来问使用者，改条件还是报设备的问题（等编译流程的任务：今天没有这样停下来问的入口，上一轮的计划与被拒的相同时也照样再上机）');
+
+// ================================================================ S12-9: a device dies while the workbook runs
+
+interface Died {
+  ids: string[];
+  compile: Compile;
+  verification: Verification;
+  job: Job;
+  since: string;
+  next: { compile: Compile; verification: Verification; sends: string[][] };
+}
+const DOWN_SINCE = '2026-11-27T03:47:09.000Z';
+let died: Promise<Died> | null = null;
+function diedStory(): Promise<Died> {
+  died ??= (async () => {
+    const ids = autoids(3);
+    const cases = standardCases(ids);
+    const booked = await bed.book();
+    try {
+      bed.gateway.behaviour.diedAt = 1;
+      bed.gateway.behaviour.deviceDown = { device: 'dut1', since: DOWN_SINCE };
+      const compile = await bed.startCompile({ cases, booking: booked.run });
+      await bed.handIn(compile);
+      const verification = await bed.verify(compile);
+      const job = await bed.settle(verification);
+      // he mends the device: the gateway is whole again, and Circle goes on
+      bed.gateway.reset();
+      const before = bed.gateway.submissions.length;
+      const next = await bed.continueAfterRepair(compile);
+      await bed.settle(next.verification).catch(() => undefined);
+      return { ids, compile, verification, job, since: DOWN_SINCE, next: { ...next, sends: bed.gateway.submissions.slice(before).map((one) => one.ids) } };
+    } finally {
+      await bed.release(booked.run);
+    }
+  })();
+  return died;
+}
+
+test('S12-9 中途设备死机：已经跑完的那一条，结果保留（通过）', { ...T, timeout: 290_000 }, async () => {
+  const s = await diedStory();
+  const row = (s.job.rows ?? []).find((one) => one.item === s.ids[0])!;
+  assert.ok(row?.evidence?.log !== undefined, '这一条的设备输出留着');
+  assert.equal(row.dynamic_terminal, 'pass', '跑完的这一条的结果保留，不因为后面的设备死机而丢：' + JSON.stringify(row));
+});
+
+test('S12-9 中途设备死机：没跑的两条不丢，各有一条记录，写明没有跑到', T, async () => {
+  const s = await diedStory();
+  assert.deepEqual((s.job.rows ?? []).map((one) => one.item), s.ids, '三条都有记录');
+  for (const id of s.ids.slice(1)) {
+    const row = (s.job.rows ?? []).find((one) => one.item === id)!;
+    assert.notEqual(row.dynamic_terminal, 'pass');
+    assert.ok(typeof row.missing_fact === 'string' && row.missing_fact.length > 0 && typeof row.next_action === 'string', id + ' 写明缺什么、下一步：' + JSON.stringify(row));
+  }
+});
+
+// The time is said in the Hub's own clock (the run command of this file sets TZ=UTC): 03:47 is the minute the gateway reports.
+test('S12-9 中途设备死机：回答写明是哪一台设备、从什么时候开始连不上', T, async () => {
+  const s = await diedStory();
+  const words = jobWords(s.job);
+  assert.ok(words.includes('dut1'), '写明是哪一台：' + words.slice(0, 800));
+  assert.ok(words.includes('03:47'), '写明从什么时候开始：' + words.slice(0, 800));
+});
+
+test('S12-9 中途设备死机：他修好以后从断的地方接着派发，只发没有结果的两条，不重跑已经有结果的', { ...T, timeout: 290_000 }, async () => {
+  const s = await diedStory();
+  const last = s.next.sends.at(-1);
+  assert.ok(last !== undefined, '修好以后又派发了：' + JSON.stringify(s.next.sends));
+  assert.deepEqual(last, s.ids.slice(1), '只发没有结果的两条：' + JSON.stringify(s.next.sends));
+});
+
+// ================================================================ S12-10: the receipt of a submission never came
+
+interface Lost { compile: Compile; verification: Verification; job: Job; workbookDigest: string; sendsOfIt: () => number }
+let lostStory: Promise<Lost> | null = null;
+function lost(): Promise<Lost> {
+  lostStory ??= (async () => {
+    const cases = standardCases(autoids(1));
+    const booked = await bed.book();
+    try {
+      const compile = await bed.startCompile({ cases, booking: booked.run, autoid: cases[0].autoid });
+      await bed.handIn(compile);
+      bed.gateway.behaviour.loseReceipt = true;
+      const verification = await bed.verify(compile);
+      const job = await bed.settle(verification);
+      bed.gateway.behaviour.loseReceipt = false;
+      // Circle reads the progress again and again, and the administrator is not asked
+      for (let k = 0; k < 3; k++) await bed.progress(verification);
+      const workbookDigest = sha256(verification.workbook);
+      return { compile, verification, job, workbookDigest, sendsOfIt: () => bed.gateway.submissions.filter((one) => one.digest === workbookDigest).length };
+    } finally {
+      await bed.release(booked.run).catch(() => undefined);
+    }
+  })();
+  return lostStory;
+}
+
+test('S12-10 发到设备上以后没收到回执：系统自己向执行器查清这一次请求的下落并接着做，不需要管理员介入', T, async () => {
+  const s = await lost();
+  assert.equal(s.job.frozen, false, '没有因为不知道跑没跑而冻结，等管理员：' + JSON.stringify([s.job.outcome, s.job.next_action]));
+  assert.equal(s.job.outcome, 'effective', '查清以后接着做完了：' + JSON.stringify([s.job.outcome, s.job.next_action]));
+});
+
+test('S12-10 发到设备上以后没收到回执：不管怎么读进展、读多少遍，都绝不重复发送', T, async () => {
+  const s = await lost();
+  assert.equal(s.sendsOfIt(), 1, '同一份工作簿只向设备发过一次');
+});
+
+// ================================================================ S12-12: what the last run left on the device
+
+/** One compile, verified, and the leftover on seat 0 after it: what the next compile finds on the bed. */
+async function leftover(who: 'member' | 'other', lines: string[]) {
+  const person = who === 'member' ? bed.member : bed.other;
+  const [x] = autoids(1);
+  const booked = await bed.book(person);
+  assert.equal(booked.answer.isError, false, booked.answer.text);
+  const compile = await bed.startCompile({ member: person, cases: standardCases([x]), booking: booked.run, autoid: x });
+  await bed.handIn(compile);
+  const job = await bed.settle(await bed.verify(compile), person);
+  assert.equal(job.outcome, 'effective', '前一次编译正常跑完：' + JSON.stringify(job.next_action));
+  bed.gateway.behaviour.residue.set(0, lines);
+  return { person, booked };
+}
+
+test('S12-12 设备上有他自己上一次编译留下的东西：开始前自动清理，然后接着上机，不用找管理员', T, async () => {
+  const { booked } = await leftover('member', ['peer-x 192.0.2.99']);
+  try {
+    const [y] = autoids(1);
+    const compile = await bed.startCompile({ cases: standardCases([y]), booking: booked.run, autoid: y });
+    await bed.handIn(compile);
+    const verification = await bed.verify(compile);
+    const job = await bed.settle(verification);
+    assert.equal(job.outcome, 'effective', '清理以后上机了：' + JSON.stringify([job.outcome, jobWords(job).slice(0, 400)]));
+    assert.equal(bed.gateway.submissions.filter((one) => one.digest === sha256(verification.workbook)).length, 1, '发到设备上一次');
+    assert.equal(bed.gateway.behaviour.residue.size, 0, '设备上他自己留下的东西已经清掉');
+  } finally {
+    await bed.release(booked.run);
+  }
+});
+
+test('S12-12 设备上有别人留下的东西：不动它，写明留下的是什么（哪一台、哪条核对），这次不上机', T, async () => {
+  const left = await leftover('other', ['peer-x 192.0.2.99']);
+  await bed.release(left.booked.run, left.person);
+  const booked = await bed.book();
+  try {
+    const [y] = autoids(1);
+    const compile = await bed.startCompile({ cases: standardCases([y]), booking: booked.run, autoid: y });
+    await bed.handIn(compile);
+    const cleans = bed.gateway.calls.clean;
+    const verification = await bed.verify(compile);
+    const job = await bed.settle(verification);
+    assert.equal(job.outcome, 'not_dispatched', '没有上机：' + job.outcome);
+    assert.equal(bed.gateway.submissions.filter((one) => one.digest === sha256(verification.workbook)).length, 0, '什么也没有发到设备上');
+    assert.equal(bed.gateway.calls.clean, cleans, '没有动设备上别人留下的东西');
+    assert.deepEqual(bed.gateway.behaviour.residue.get(0), ['peer-x 192.0.2.99'], '留着的原样还在');
+    assert.ok(jobWords(job).includes('dut0'), '写明留下东西的是哪一台：' + jobWords(job).slice(0, 600));
+  } finally {
+    await bed.release(booked.run);
+  }
+});
+
+test('S12-12 设备上自己留下的东西清不掉：写明留下的是什么，这次不上机，也不动别的', T, async () => {
+  const { booked } = await leftover('member', ['peer-y 192.0.2.98']);
+  bed.gateway.behaviour.cleanable = false;
+  try {
+    const [y] = autoids(1);
+    const compile = await bed.startCompile({ cases: standardCases([y]), booking: booked.run, autoid: y });
+    await bed.handIn(compile);
+    const verification = await bed.verify(compile);
+    const job = await bed.settle(verification);
+    assert.equal(job.outcome, 'not_dispatched', '没有上机：' + job.outcome);
+    assert.equal(bed.gateway.submissions.filter((one) => one.digest === sha256(verification.workbook)).length, 0, '什么也没有发到设备上');
+    assert.ok(jobWords(job).includes('dut0'), '写明留下东西的是哪一台：' + jobWords(job).slice(0, 600));
+  } finally {
+    await bed.release(booked.run);
+  }
+});
+
+// ================================================================ S12-17: he wants to stop in the middle
+
+test('S12-17 他中途停下，把测试环境还回去：停了以后不会再有新的派发，Hub 说明这次没有发到设备', T, async () => {
+  const [x] = autoids(1);
+  const booked = await bed.book();
+  const compile = await bed.startCompile({ cases: standardCases([x]), booking: booked.run, autoid: x });
+  await bed.handIn(compile);
+  // the plans are accepted; he says stop, and Circle gives the environment back before the workbook goes anywhere
+  const released = await bed.release(booked.run);
+  assert.equal(released.isError, false, released.text);
+  assert.deepEqual(await bed.held(), [], '环境释放了');
+  const before = bed.gateway.calls.send;
+  const verification = await bed.verify(compile);
+  assert.ok((verification.submitted.dispatch ?? []).every((note) => (note as { outcome?: string }).outcome === 'not_dispatched'), '这次没有发到设备：' + JSON.stringify(verification.submitted.dispatch));
+  assert.equal(bed.gateway.calls.send, before, '没有再向设备发任何东西');
+  assert.ok((verification.submitted.dispatch ?? []).every((note) => note.text.length > 0), '答复写明这次为什么没有发：' + JSON.stringify(verification.submitted.dispatch));
+});
+
+// Waits for the compile-flow task. Expected: when he says stop, the compile stops at once and the answer says at which step it stopped,
+// whether the device still has a job that has not finished, and whether the test environment was released; nothing is dispatched after
+// the stop. Today the member has no door that stops a compile (the stop key stops the conversation only; 'circle-hub run abandon'
+// is the administrator's and "does not stop remote execution"), so none of the three facts can be read.
+test.todo('S12-17 他说停就停：回答写明停在哪一步、设备上是不是还有没跑完的、测试环境有没有释放（等编译流程的任务：今天使用者没有“停下这次编译”的入口，按停止键只停当前对话，已经发到设备上的照常跑，环境还占着）');
+// Waits for the compile-flow task. Expected: a job already on the device when he stops is named in the answer as still running, with what
+// happens to its result and to the environment when it ends.
+test.todo('S12-17 他中途停下时设备上已经有一份在跑：回答写明那一份还在跑，跑完以后结果和环境怎么处理（等编译流程的任务）');
+
+// ================================================================ S09-6, S09-7, S09-8: starting a compile
+
+const everything = (compile: Compile): string => JSON.stringify({ recomposition: compile.recomposition?.started, recomposing: compile.recomposing?.out, started: compile.started });
+
+test('S09-6 脑图里个别原始用例的编号重复：开始前把这几条列出来，其余照常编', T, async () => {
+  const [good, twice] = autoids(2);
+  const cases = [
+    { key: 'g', autoid: good, title: '编号没问题的用例', step: GOOD_STEP, expected: '合成健康检查生效' },
+    { key: 'd1', autoid: twice, title: '编号重复的用例甲', step: GOOD_STEP, expected: '合成健康检查生效' },
+    { key: 'd2', autoid: twice, title: '编号重复的用例乙', step: GOOD_STEP, expected: '合成健康检查生效' },
+  ];
+  const booked = await bed.book();
+  try {
+    const compile = await bed.startCompile({ cases, booking: booked.run });
+    assert.equal(compile.started.call_result, 'ok', '整张脑图没有被拒绝，其余的照常编：' + JSON.stringify(compile.started.errors).slice(0, 500));
+    assert.ok(compile.items.has(good), '编号没问题的这条在这次编译里');
+    const words = everything(compile);
+    for (const title of ['编号重复的用例甲', '编号重复的用例乙']) assert.ok(words.includes(title), '开始前列出了 ' + title + '：' + words.slice(0, 800));
+  } finally {
+    await bed.release(booked.run);
+  }
+});
+
+test('S09-6 脑图里个别原始用例没有编号：开始前把这几条列出来，其余照常编', T, async () => {
+  const [good] = autoids(1);
+  const cases = [
+    { key: 'g', autoid: good, title: '编号没问题的用例', step: GOOD_STEP, expected: '合成健康检查生效' },
+    { key: 'n', title: '没有编号的用例', step: GOOD_STEP, expected: '合成健康检查生效' },
+  ];
+  const booked = await bed.book();
+  try {
+    const compile = await bed.startCompile({ cases, booking: booked.run });
+    assert.equal(compile.started.call_result, 'ok', '整张脑图没有被拒绝：' + JSON.stringify(compile.started.errors).slice(0, 500));
+    assert.deepEqual([...compile.items.keys()], [good], '其余的照常编');
+    assert.ok(everything(compile).includes('没有编号的用例'), '开始前列出了没有编号的这条：' + everything(compile).slice(0, 800));
+  } finally {
+    await bed.release(booked.run);
+  }
+});
+
+test('S09-7 脑图很大，有上百条原始用例：自动分批，不用使用者指定怎么分（一次开始，不被拒绝）', { ...T, timeout: 290_000 }, async () => {
+  const booked = await bed.book();
+  try {
+    const compile = await bed.startCompile({ cases: standardCases(autoids(100)), booking: booked.run });
+    assert.equal(compile.started.call_result, 'ok', '上百条不被拒绝，也不要使用者自己拆脑图：' + JSON.stringify(compile.started.errors).slice(0, 600));
+  } finally {
+    await bed.release(booked.run);
+  }
+});
+
+// Waits for the compile-flow task. Expected: before the compile of a mind map of a hundred cases or more begins, the answer gives the
+// estimated time (and the batches it will be done in). Today the answer to the start of a compile carries no estimate.
+test.todo('S09-7 脑图很大，有上百条原始用例：开始前先给出预计时间（等编译流程的任务：今天开始编译的答复里没有预计时间）');
+
+test('S09-8 编译不绑定某一个大模型：他中途换了客户端和模型，用同一个运行接着做，已有的结果都在', T, async () => {
+  const [a, b] = autoids(2);
+  const booked = await bed.book();
+  try {
+    const compile = await bed.startCompile({ cases: standardCases([a, b]), booking: booked.run });
+    const first = await bed.handIn(compile, {}, { session: 'story-client-one', model: 'scripted-model-one', identity: { model_id: 'story-model-one', model_family_id: 'story-family-one' } });
+    assert.equal(first.acceptance, 'accepted', said(first).slice(0, 300));
+    // another client, another model: the same run goes on, one of the plans is written again
+    const second = await bed.handIn(compile, { [b]: { step: 'widget health interval pool-a 59' } }, { session: 'story-client-two', model: 'scripted-model-two', identity: { model_id: 'story-model-two', model_family_id: 'story-family-two' } });
+    assert.equal(second.acceptance, 'accepted', said(second).slice(0, 300));
+    assert.equal(second.result?.run, compile.planRun, '还是同一个运行');
+    for (const id of [a, b]) assert.equal(placed(second, compile.items.get(id)!)?.partition, 'delivered', id + ' 的结果都在');
+    assert.ok(first.record !== undefined && (await bed.read(first.record)) !== null, '换模型之前的结果还读得到');
+  } finally {
+    await bed.release(booked.run);
+  }
+});
+
+// ================================================================ S12-22: when it is over, the test environment is released
+
+test('S12-22 编译正常结束（全部跑通）：测试环境自动释放，不用他再说一遍', T, async () => {
+  const cases = standardCases(autoids(2));
+  const booked = await bed.book();
+  try {
+    const compile = await bed.startCompile({ cases, booking: booked.run });
+    await bed.handIn(compile);
+    const verification = await bed.verify(compile);
+    await bed.settle(verification);
+    assert.ok((await bed.held()).length > 0, '交付之前，环境还是他占着');
+    const delivery = await bed.deliver(compile, [verification.run], {});
+    assert.equal(delivery.code, 0, delivery.stderr + JSON.stringify(delivery.out.hints));
+    assert.deepEqual(delivery.summary?.totals, { cases: 2, delivered: 2, failed: 0, unsettled: 0, unrun: 0 });
+    assert.deepEqual(await bed.held(), [], '交付完成，环境已经释放');
+    assert.equal((delivery.out.booking as { state?: string } | undefined)?.state, 'released');
+  } finally {
+    await bed.release(booked.run).catch(() => undefined);
+  }
+});
+
+// Waits for the compile-flow task. Expected: a compile that was stopped gives its test environment back by itself. Today the environment
+// stays booked until a run releases it (the stopped compile does not).
+test.todo('S12-22 编译被中途停下：测试环境自动释放（等编译流程的任务：今天停下以后环境还占着，要他另外说释放才会还）');
