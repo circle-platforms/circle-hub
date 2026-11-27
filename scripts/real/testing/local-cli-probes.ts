@@ -128,16 +128,12 @@ async function fixtureInvocations(
   await writeFile(join(wbDir, 'profile.json'), profileBytes);
   await writeFile(join(wbDir, 'inventory.json'), inventoryBytes);
 
-
-  const mmIn = join(work, 'mm-in.json');
-  await writeFile(mmIn, '{"root":{"data":{"id":"c1"},"children":[]}}');
   const sealRunDir = join(work, 'seal-run');
   const sealParts = join(work, 'seal-parts.json');
   await mkdir(sealRunDir);
   await writeFile(join(sealRunDir, 'run.json'), JSON.stringify({ run: RUN_ID, items: [] }));
   await writeFile(sealParts, '[]');
 
-  await writeLookupDownload(join(work, 'lookup-run'), lookupFixture());
   await writeContractDownload(join(work, 'contract-run'), contractFixture());
 
   await writeFile(join(work, 'scope.md'), '只做 case-101 合成用例。\n');
@@ -161,11 +157,10 @@ async function fixtureInvocations(
         '--out', join(work, 'out.xlsx'),
       ],
     },
-    'tools/normalize-mindmap.ts': { argv: ['--in', mmIn, '--out', join(work, 'mm-out.json')] },
     'tools/seal-recompose.ts': { argv: ['--run', sealRunDir, '--parts', sealParts, '--model', 'synthetic-model', '--out', join(work, 'sealed.json')] },
     'tools/task-brief.ts': { argv: ['--role', '脚本编写', '--case', 'case-101', '--brief', 'writer-brief.md', '--out', 'writer-plan.json', '--task-file', 'writer-task.md'], cwd: work },
     'tools/command-domain-precheck.ts': { argv: ['--input', 'precheck-input.json', '--out', 'precheck-output.json'], cwd: work },
-    'tools/cmd-lookup.ts': { argv: ['--run', 'lookup-run', '--param', 'orbit beacon add'], cwd: work },
+    'tools/contract-lookup.ts': { argv: ['--run', 'contract-run', '--method', 'widget-host.shell'], cwd: work },
   };
 }
 
@@ -245,7 +240,7 @@ export async function buildLocalCliProbes(stagedCaseDir: string, workRoot: strin
   const invocations = await fixtureInvocations(workRoot, stagedCaseDir);
   const caseCompile: Record<string, CliProbe[]> = {};
   for (const [tool, spec] of Object.entries(invocations)) caseCompile[tool] = [{ argv: spec.argv, cwd: spec.cwd ?? workRoot, subcommand: null, stdinValues: [], complete: { status: 0 } }];
-  for (const form of [['--method', 'widget-host.shell'], ['--methods', 'widget-seat'], ['--block', 'CAPTURE_COMPARE']]) caseCompile['tools/cmd-lookup.ts']!.push({ argv: ['--run', 'contract-run', ...form], cwd: invocations['tools/cmd-lookup.ts']!.cwd ?? workRoot, subcommand: null, stdinValues: [], complete: { status: 0 } });
+  for (const form of [['--methods', 'widget-seat'], ['--block', 'CAPTURE_COMPARE']]) caseCompile['tools/contract-lookup.ts']!.push({ argv: ['--run', 'contract-run', ...form], cwd: invocations['tools/contract-lookup.ts']!.cwd ?? workRoot, subcommand: null, stdinValues: [], complete: { status: 0 } });
   caseCompile['tools/pipeline.ts'] = await pipelineProbes(workRoot);
   const mergeDir = join(workRoot, 'open-merge');
   await mkdir(join(mergeDir, 'plans'), { recursive: true });

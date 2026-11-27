@@ -1,4 +1,4 @@
-import type {LockedTree} from './catalog-selection.ts';
+import type {LockedTree} from './generated/skills/command-tools/command-check/catalog-selection.ts';
 import {planBoundary} from './plan-boundary.ts';
 import {isRecord} from './text.ts';
 

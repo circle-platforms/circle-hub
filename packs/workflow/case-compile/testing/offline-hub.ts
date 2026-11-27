@@ -4,7 +4,7 @@ import * as checkModule from '../functions/checks.ts';
 import * as subjectModule from '../functions/subject.ts';
 import {canonicalJson} from '../functions/canonical-json.ts';
 import {checkInput} from '../functions/plan-boundary.ts';
-import {selectedCatalog,type LockedTree,type SelectedCatalog} from '../functions/catalog-selection.ts';
+import {selectedCatalog,type LockedTree,type SelectedCatalog} from '../functions/generated/skills/command-tools/command-check/catalog-selection.ts';
 import {frozenSourceTexts} from '../functions/quote-sources.ts';
 import {GENERATOR,generateWorkbookSet,type GenerationInput} from '../functions/generate.ts';
 import {sha256} from '../functions/generated/skills/run-tools/hub-client/index.ts';

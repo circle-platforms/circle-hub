@@ -6,7 +6,7 @@ import {
   sha256,
   type RunKnowledge,
 } from './generated/skills/run-tools/hub-client/index.ts';
-import { knowledgeFiles } from './knowledge-text.ts';
+import { knowledgeFiles } from './generated/skills/command-tools/command-check/knowledge-text.ts';
 import { isRecord, failCall, CallFailure, formatCallError, callFailureData } from './text.ts';
 import { localSourceCache } from './source-cache.ts';
 import { assertEmptySourceOutput, sourceMaterialNames, type SourceMaterial } from './source-materials.ts';

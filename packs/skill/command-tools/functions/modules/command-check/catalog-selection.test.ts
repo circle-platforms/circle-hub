@@ -1,0 +1,111 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { selectCatalog } from '../../../../../../hub/knowledge/catalog-selection.ts';
+import { pathOf } from '../../../../../../hub/refs/api.ts';
+import { lockedTree, selectedCatalog, SELECTION_LIMIT, UNREADABLE_PATH, type LockedTree } from './catalog-selection.ts';
+
+type Row = { [key: string]: any };
+const ROOT = 'c'.repeat(64);
+const RUN = 'run_synthetic';
+const sha = (text: string): string => createHash('sha256').update(text).digest('hex');
+const signature = (id: string, params: Row[] = [{ name: 'pool', type: 'string', native_type: { name: 'STRING', declaration: `src:${ROOT}/xml@1/x/arg`, grammar: 'synthetic-tree@1' } }]) =>
+  ({ id, reference: `src:${ROOT}/xml@1/x/${id}/arguments`, params });
+const entry = (words: string[], id = '1', params?: Row[]) => ({ words, signatures: [signature(`${words.join('/')}${id}`, params)] });
+
+function treeLines(entries: ReadonlyArray<{ words: string[]; signatures: unknown[] }>): Row[] {
+  const nodes = new Map<string, Row>();
+  const at = (path: string, name: string): Row => nodes.get(path) ?? nodes.set(path, { path, reference: `tree:${ROOT}${path}`, name, level: 'branch', digest: sha(`node ${path}`), children: [], entries: [] }).get(path)!;
+  const top = at('/', '');
+  at('/commands', 'commands'); top.children.push({ name: 'commands', path: '/commands', digest: sha('node /commands') });
+  for (const row of entries) {
+    let cur = at('/commands', 'commands');
+    row.words.forEach((word, i) => {
+      const p = pathOf(['commands', ...row.words.slice(0, i + 1)]);
+      if (!(cur.children as Row[]).some((c) => c.name === word)) (cur.children as Row[]).push({ name: word, path: p, digest: sha(`node ${p}`) });
+      cur = at(p, word);
+    });
+    const d = sha(`def ${cur.path} ${cur.entries.length}`);
+    (cur.entries as Row[]).push({ entry: d, kind: 'definition', statement: row.words.join(' '), reference: `tree:${ROOT}${cur.path}@${d}`, data: { words: row.words, signatures: row.signatures } });
+  }
+  const rows = [...nodes.values()];
+  return [{ schema: 'run-knowledge@1', run: RUN, root: ROOT, nodes: rows.length, entries: rows.reduce((n, r) => n + r.entries.length, 0) }, ...rows];
+}
+
+const treeFrom = (lines: Row[]): LockedTree => {
+  const t = lockedTree(lines, { run: RUN, root: ROOT });
+  if (typeof t === 'string') throw new Error(t);
+  return t;
+};
+
+async function hubView(lines: Row[], selection: { base: string; lines: string[] }) {
+  const byPath = new Map<string, Row>(lines.slice(1).map((r) => [String(r.path), r]));
+  const byDigest = new Map<string, Row>(lines.slice(1).map((r) => [String(r.digest), r]));
+  const body = (node: Row) => ({ name: node.name, height: 0, level: node.level, children: node.children.map((c: Row) => ({ name: c.name, digest: c.digest })), entries: node.entries.map((e: Row) => e.entry) });
+  const rowOf = (path: string, e: Row) => ({ path, entry: e.entry, kind: e.kind, producers: Array.isArray(e.data?.signatures) ? ['command-tree'] : ['manual'], content: { kind: e.kind, statement: e.statement, data: e.data, applicability: null } });
+  try {
+    const view = await selectCatalog({
+      root: ROOT,
+      selection,
+      declaration: { id: 'commands@1', entry_kind: 'definition', producer: 'command-tree', complete: true, case_sensitive: true } as never,
+      nodeAt: async (segments: string[]) => { const n = byPath.get(segments.length ? pathOf(segments) : '/'); return n ? { digest: n.digest, node: body(n) as never } : null; },
+      node: async (digest: string) => { const n = byDigest.get(digest); return n ? (body(n) as never) : null; },
+      rowsAt: async (path: string) => new Map((byPath.get(path)?.entries ?? []).map((e: Row) => [e.entry, rowOf(path, e) as never])),
+      entries: async (ids: string[]) => new Map(ids.map((id) => { for (const n of byPath.values()) for (const e of n.entries) if (e.entry === id) return [id, rowOf(n.path, e).content as never] as const; throw new Error('no such entry'); })),
+    });
+    return { entries: JSON.parse(JSON.stringify(view.entries())) };
+  } catch (error) {
+    return { missing: error instanceof RangeError ? error.message : UNREADABLE_PATH };
+  }
+}
+
+const catalogEntries = [
+  entry(['widget', 'health', 'interval'], '1', [signature('p').params[0], { name: 'value', type: 'int', native_type: { name: 'U16', declaration: `src:${ROOT}/xml@1/x/arg2`, grammar: 'synthetic-tree@1' } }]),
+  entry(['widget', 'health', 'probe']), entry(['widget', 'pool', 'add']), entry(['widget', 'pool']), entry(['show', 'health']),
+  entry(['gadget']), entry(['widget', 'overload'], 'a'), entry(['widget', 'overload'], 'b', [{ name: 'mode', type: 'string', native_type: { name: 'STRING', declaration: `src:${ROOT}/xml@1/x/mode`, grammar: 'synthetic-tree@1' } }]),
+  entry(['widget', 'pooling']), entry(['café']), entry(['café'], '2'),
+];
+const lines = treeLines(catalogEntries);
+lines.find((r) => r.path === '/commands/widget/pool/add')!.entries.push({ entry: 'd'.repeat(64), kind: 'definition', statement: 'widget pool add [manual text]', reference: `tree:${ROOT}/commands/widget/pool/add@${'d'.repeat(64)}`, data: { form: 'signature', manual_name: 'cli', words: ['widget', 'pool', 'add'], params: [] } });
+lines.find((r) => r.path === '/commands/widget/health/probe')!.entries.push({ entry: 'e'.repeat(64), kind: 'definition', statement: 'broken', reference: `tree:${ROOT}/commands/widget/health/probe@${'e'.repeat(64)}`, data: { words: [], signatures: [] } });
+const withManual = treeFrom(lines);
+
+test('selectedCatalog matches Hub selectCatalog entry for entry including NFC normalization and skips manual signatures', async () => {
+  for (const selected of [['widget health interval pool1 5'], ['widget pool add pool1', 'widget pool add pool1', 'show health pool1'], ['widget overload x', 'gadget'], ['widget health "interval" pool1', 'widget health probe pool1'], ['widget "health" interval pool1'], ['nothing here', 'widget', '', 'widget pool'], ['widget health interval \'pool1\' 5'], ['widget "unterminated'], ['widget pooling', 'widget pool'], ['café', 'café'], []]) {
+    const selection = { base: '/commands', lines: selected };
+    assert.deepEqual(selectedCatalog(withManual, selection), await hubView(lines, selection), JSON.stringify(selected));
+  }
+  const ans = selectedCatalog(withManual, { base: '/commands', lines: ['widget pool add p', 'widget overload x', 'widget health probe p'] });
+  assert.ok('entries' in ans);
+  assert.deepEqual(ans.entries.map((r) => r.words.join(' ')), ['widget health probe', 'widget overload', 'widget pool', 'widget pool add']);
+  assert.equal(ans.entries.find((r) => r.words.join(' ') === 'widget overload')!.signatures.length, 2);
+  assert.equal(ans.entries.find((r) => r.words.join(' ') === 'widget pool add')!.signatures.length, 1);
+  assert.deepEqual(selectedCatalog(withManual, { base: '/nowhere', lines: ['widget'] }), { entries: [] });
+  assert.ok('entries' in selectedCatalog(treeFrom(treeLines([{ words: ['widget', 'bare'], signatures: undefined as unknown as Row[] }])), { base: '/commands', lines: ['widget bare'] }, { allowMissingSignatures: true }));
+});
+
+test('selectedCatalog enforces identical bounds and wording as Hub selectCatalog and handles corrupted/unreadable trees', async () => {
+  const manyLines = treeLines([...Array.from({ length: 513 }, (_, i) => entry(['many'], String(i))), entry(['widget'])]);
+  const manyTree = treeFrom(manyLines);
+  for (const sel of [['many'], [Array.from({ length: 129 }, () => 'widget').join(' ')]]) {
+    assert.deepEqual(selectedCatalog(manyTree, { base: '/commands', lines: sel }), await hubView(manyLines, { base: '/commands', lines: sel }));
+  }
+  const tooMany = selectedCatalog(manyTree, { base: '/commands', lines: Array.from({ length: 129 }, (_, i) => `widget ${i}`) });
+  const tooLong = selectedCatalog(manyTree, { base: '/commands', lines: ['x'.repeat(8193)] });
+  assert.deepEqual(tooMany, { missing: SELECTION_LIMIT }); assert.deepEqual(tooLong, { missing: SELECTION_LIMIT });
+  assert.ok('entries' in selectedCatalog(manyTree, { base: '/commands', lines: Array.from({ length: 128 }, (_, i) => `widget ${i}`) }));
+  const heavyLines = treeLines([0, 1, 2].map((i) => ({ words: [`heavy${i}`], signatures: [{ id: `w${i}`, reference: `src:${ROOT}/xml@1/x/${i}`, params: [{ name: 'note', type: 'string', description: 'x'.repeat(400_000) }] }] })));
+  assert.deepEqual(selectedCatalog(treeFrom(heavyLines), { base: '/commands', lines: ['heavy0', 'heavy1', 'heavy2'] }), await hubView(heavyLines, { base: '/commands', lines: ['heavy0', 'heavy1', 'heavy2'] }));
+  const chainLines = treeLines(Array.from({ length: 33 }, (_, c) => ({ words: Array.from({ length: 128 }, (__, w) => `c${c}w${w}`), signatures: [] })));
+  assert.deepEqual(selectedCatalog(treeFrom(chainLines), { base: '/commands', lines: Array.from({ length: 33 }, (_, c) => Array.from({ length: 128 }, (__, w) => `c${c}w${w}`).join(' ')) }), await hubView(chainLines, { base: '/commands', lines: Array.from({ length: 33 }, (_, c) => Array.from({ length: 128 }, (__, w) => `c${c}w${w}`).join(' ')) }));
+  const evaluate = readFileSync(new URL('../../../../../../hub/runs/engine/evaluate.ts', import.meta.url), 'utf8');
+  for (const words of [SELECTION_LIMIT, UNREADABLE_PATH]) assert.ok(evaluate.includes(words), words);
+  const cut = structuredClone(lines.slice(1)) as Row[];
+  const rows = [lines[0], ...cut.filter((r) => r.path !== '/commands/widget/health')]; rows[0] = { ...rows[0], nodes: rows.length - 1 };
+  assert.deepEqual(selectedCatalog(treeFrom(rows), { base: '/commands', lines: ['widget health interval p 5'] }), { missing: UNREADABLE_PATH });
+  assert.equal(typeof lockedTree(lines, { run: 'run_other', root: ROOT }), 'string');
+  assert.equal(typeof lockedTree(lines, { run: RUN, root: 'd'.repeat(64) }), 'string');
+  assert.equal(typeof lockedTree(lines.slice(0, -1), { run: RUN, root: ROOT }), 'string');
+  assert.equal(typeof lockedTree([lines[0], { ...lines[1], children: undefined }, ...lines.slice(2)], { run: RUN, root: ROOT }), 'string');
+});

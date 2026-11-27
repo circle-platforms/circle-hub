@@ -3,7 +3,7 @@ import REQUIREMENTS from '../requirements.json' with {type:'json'};
 import * as checkModule from './checks.ts';
 import * as subjectModule from './subject.ts';
 import {slotRecordProblems} from './slot-record.ts';
-import {selectedCatalog,type LockedTree,type SelectedCatalog} from './catalog-selection.ts';
+import {selectedCatalog,type LockedTree,type SelectedCatalog} from './generated/skills/command-tools/command-check/catalog-selection.ts';
 import {isRecord,type Outcome} from './text.ts';
 import {overlayOf,type RunLate} from './late.ts';
 import {PLAN_DATA,listed,refusalText,shownValue} from './refusal-form.ts';

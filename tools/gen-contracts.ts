@@ -77,6 +77,8 @@ export const GENERATED_DIR = 'contracts/generated';
 /** Runtime vocabulary snapshots shipped inside sandboxed packs. Only these model axes belong to each target. */
 interface PackVocabularyTarget { axes: readonly string[]; labels?: boolean; resourceTags?: boolean; uiLabels?: boolean }
 export const PACK_VOCABULARY_TARGETS: Readonly<Record<string, PackVocabularyTarget>> = {
+  'packs/skill/command-tools/functions/generated/vocabulary.ts': {axes:['call_error_category'],labels:true},
+  'packs/skill/mindmap-format/functions/generated/vocabulary.ts': {axes:['call_error_category'],labels:true},
   'packs/workflow/case-compile/authority/functions/generated/vocabulary.ts': {axes:['call_error_category'],labels:true},
   'packs/workflow/case-compile/recompose/functions/generated/vocabulary.ts': {axes:['call_error_category','verdict'],labels:true},
   'packs/workflow/case-compile/adjudicate/functions/generated/vocabulary.ts': {axes:['call_error_category'],labels:true},

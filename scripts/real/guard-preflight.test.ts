@@ -42,6 +42,12 @@ function installSkills(home: string): void {
   writeFileSync(join(plumbDst, 'SKILL.md'), readFileSync(join(plumbSrc, 'SKILL.md')));
   cpSync(join(plumbSrc, 'tools'), join(plumbDst, 'tools'), { recursive: true });
 
+  const cmdSrc = join(REPO_ROOT, 'packs/skill/command-tools');
+  const cmdDst = join(home, 'skills/command-tools');
+  mkdirSync(join(cmdDst, 'tools'), { recursive: true });
+  writeFileSync(join(cmdDst, 'SKILL.md'), readFileSync(join(cmdSrc, 'SKILL.md')));
+  cpSync(join(cmdSrc, 'tools'), join(cmdDst, 'tools'), { recursive: true });
+
   const rcSrc = join(ccSrc, 'recompose');
   const rcDst = join(home, 'skills/recompose');
   mkdirSync(join(rcDst, 'tools'), { recursive: true });
@@ -215,7 +221,7 @@ test('preflight checks the commands the task files hand to subagents', () => {
     const fresh = runPreflight(home);
     assert.equal(fresh.ok, true, fresh.mismatches.map((m) => `${m.name} ${m.reason ?? ''}`).join('\n'));
     const taskFileCases = fresh.results.filter((r) => r.name.startsWith('任务文件'));
-    for (const script of ['case-compile/tools/check-plan.ts', 'case-compile/tools/cmd-lookup.ts', 'recompose/tools/check-record.ts']) {
+    for (const script of ['case-compile/tools/check-plan.ts', 'case-compile/tools/contract-lookup.ts', 'command-tools/tools/cmd-lookup.ts', 'recompose/tools/check-record.ts']) {
       assert.ok(taskFileCases.some((r) => r.name.includes(script) && r.want === 'allow' && r.ok), `${script}: ${taskFileCases.map((r) => r.name).join('; ')}`);
     }
 

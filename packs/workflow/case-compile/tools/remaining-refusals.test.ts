@@ -14,19 +14,6 @@ import { readKnowledge } from './authoring-brief.ts';
 const cli = (name: string, args: string[], cwd: string) => spawnSync(process.execPath, [fileURLToPath(new URL(name, import.meta.url)), ...args], { cwd, encoding: 'utf8' });
 const invalid = (error: unknown): boolean => error instanceof CallFailure && error.category === 'invalid_parameters' && error.next_action.length > 0;
 
-test('normalization refuses missing inputs and occupied outputs using native filesystem codes', async (t) => {
-  const scratch = await mkdtemp(join(tmpdir(), 'typed-normalize-')); t.after(() => rm(scratch, { recursive: true, force: true }));
-  const missing = cli('normalize-mindmap.ts', ['--in', 'missing.json', '--out', 'new.json'], scratch);
-  assert.equal(missing.status, 1); assert.match(missing.stderr, /^不存在：/); assert.doesNotMatch(missing.stderr, /缺少结构化错误原因/);
-  await writeFile(join(scratch, 'source.json'), '{"root":{"data":{},"children":[]}}');
-  await writeFile(join(scratch, 'existing.json'), 'original output');
-  const occupied = cli('normalize-mindmap.ts', ['--in', 'source.json', '--out', 'existing.json'], scratch);
-  assert.equal(occupied.status, 1); assert.match(occupied.stderr, /^已被占用：/);
-  assert.equal(await readFile(join(scratch, 'existing.json'), 'utf8'), 'original output');
-  const malformed = cli('normalize-mindmap.ts', ['--in', 'source.json', '--out'], scratch);
-  assert.equal(malformed.status, 1); assert.match(malformed.stderr, /^参数无效：/); assert.match(malformed.stderr, /--out/);
-});
-
 test('recomposition CLI declares JSON and argument failures at their producer boundary', async (t) => {
   const scratch = await mkdtemp(join(tmpdir(), 'typed-recompose-')); t.after(() => rm(scratch, { recursive: true, force: true }));
   await writeFile(join(scratch, 'run.json'), '{'); await writeFile(join(scratch, 'parts.json'), '[]');

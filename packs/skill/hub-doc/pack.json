@@ -8,8 +8,18 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "ec13299a5b6395b2f3a7dc314d0969e10ed3feb7c4565ee95428e7efdc299604",
-      "size": 4081
+      "sha256": "f3c36522581bf9baac626e701fafe30de8c225a135b0feab89589b55bc7f6245",
+      "size": 5226
+    },
+    {
+      "path": "references/authoring-packs.md",
+      "sha256": "423d4d461a9c02d955c9e805065cb1672fe726b9007b4debba28dffb9791b9a9",
+      "size": 14287
+    },
+    {
+      "path": "references/authoring-system-adapters.md",
+      "sha256": "5f7594d6875cadeaf24fb1c5839b1dcdb641a29363ff873c9a2350494982bffe",
+      "size": 13019
     },
     {
       "path": "references/automation-platform-guide.md",

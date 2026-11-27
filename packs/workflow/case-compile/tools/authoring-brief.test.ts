@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { authoringBrief, canonicalPath, commandPath, inverseOf, nodeBlock, pairedSibling, parameterRows, planEnvelope, policyOf, referencedPaths } from '../functions/authoring-brief.ts';
-import { knowledgeFiles } from '../functions/knowledge-text.ts';
+import { knowledgeFiles } from '../functions/generated/skills/command-tools/command-check/knowledge-text.ts';
 import * as authoringBriefTool from './authoring-brief.ts';
 import { readKnowledge, writeBriefs } from './authoring-brief.ts';
 
