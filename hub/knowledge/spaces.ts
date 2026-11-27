@@ -6,7 +6,7 @@ import {historyUsage,capacityUsage,requireCapacity,chargedBytes,safeBytes,type C
 import type {ProtocolError} from '../../contracts/src/common.ts';
 import { KnowledgeShareInput, KnowledgeShareBody, type KnowledgeShareReceipt } from '../../contracts/src/sharing.ts';
 import { SpaceId, SpaceEntryInput, SpaceEntryContent, SpaceEntryBody, SpaceVersionBody, SpaceGrantBody, SpaceQuotaBody, SpaceSourceBody, SpaceTreeNode, TeamSourceAttributionBody,SourceAttributionBody, type SpaceRow, type ClientDeclaration, } from '../../contracts/src/spaces.ts';
-import { SyncModeSchema, KnowledgeEntryStatusSchema, ShareCheckSchema, labelOf, type ShareCheck, type StaticTerminal, type KnowledgeSearchScope, type KnowledgeGrantee, type SourceAttributionStatus } from '../../contracts/generated/vocabulary.ts';
+import { SyncModeSchema, KnowledgeEntryStatusSchema, ShareCheckSchema, labelOf, type ShareCheck, type StaticTerminal, type KnowledgeSearchScope, type KnowledgeGrantee, type SourceAttributionStatus, type ReadTier } from '../../contracts/generated/vocabulary.ts';
 import { PROTOCOL_CODES, type ProtocolCode, type RecordKind } from '../../contracts/generated/protocol.ts';
 import { noteRecordIntegrity,requestRead,withReadScope,scopedRecordStore,memoReadPort, canonicalize, isSha256, sha256Hex, scanContent, RecordsError, PRODUCT_QUOTA_PREFIX, type Principal, type Transaction, type StoredRecord, type ArtifactSource, type Page, type IngestInput, type SpaceIndexScope, type SpaceIndexState } from '../records/api.ts';
 import { pathOf, pathSegments, parseReference, resolveReference, verifyQuote, type TreeReader, type ReaderIdentity, type TreeRead } from '../refs/api.ts';
@@ -782,7 +782,7 @@ export class KnowledgeSpaces {
     }
     return owners;
   }
-  async #prepareTeamGrounds(by:Principal,previous:SpaceVersion|null,teamPath:string,groundList:ReadonlyArray<{reference:string;quotation:string;source?:string}>,sources:Map<string,{sha256:string;artifact:string;size:number;attribution?:string;team?:boolean}>,readSource:(hash:string)=>Promise<ArtifactSource|{bytes:Uint8Array|null;size:number;mediaType:string;readTier:'model_readable'|'retain_only'}|null>,tx?:Transaction,onPhase?:()=>void){
+  async #prepareTeamGrounds(by:Principal,previous:SpaceVersion|null,teamPath:string,groundList:ReadonlyArray<{reference:string;quotation:string;source?:string}>,sources:Map<string,{sha256:string;artifact:string;size:number;attribution?:string;team?:boolean}>,readSource:(hash:string)=>Promise<ArtifactSource|{bytes:Uint8Array|null;size:number;mediaType:string;readTier:ReadTier}|null>,tx?:Transaction,onPhase?:()=>void){
     const resolved=[];
     for(const ground of groundList){
       const result=await resolveReference(ground.reference,{reader:{user:by.id,role:by.role},teamParsersOnly:true,parsers:this.#ctx.parsers,trees:this.treeReader(),sources:{read:readSource}});

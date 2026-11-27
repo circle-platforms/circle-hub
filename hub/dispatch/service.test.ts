@@ -135,13 +135,42 @@ test('dispatch runs extra prechecks and device probes even when gateway conditio
   assert.equal(c.calls.includes('send_blob'), false);
 });
 
-test('a lost submit reply reconciles via status and result without resending when result.request_id is declared', async t => {
-  const c = await setup({ mode: 'disconnect-once' });
+test('a lost submit reply reconciles via status and result without resending only when request_id and result_ownership are certified', async t => {
+  const unowned = await setup({ mode: 'disconnect-once' });
+  t.after(() => unowned.close());
+  const { reconciliation: _r0, ...unownedDef } = unowned.executor.definition;
+  await unowned.registry.update(unowned.admin, unowned.executor.id, {
+    ...unownedDef,
+    result: { ...unowned.executor.definition.result, request_id: '/request' },
+  });
+  await unowned.freezeExecutor();
+  const frozen = await unowned.service.dispatch(unowned.admin, unowned.run, unowned.executor.id);
+  assert.equal(frozen.outcome, 'unknown');
+  assert.equal(frozen.frozen, true);
+  assert.equal(unowned.calls.filter(n => n === 'send_blob').length, 1);
+
+  const c = await setup({
+    mode: 'disconnect-once',
+    alter: (name, value) => name === 'read_blob' ? { ...value, ownership: 'staging_directory' } : value,
+  });
   t.after(() => c.close());
+  const certification = await c.kit.artifacts.ingest({
+    bytes: Buffer.from('synthetic ownership certification'),
+    mediaType: 'text/plain',
+    origin: { upload: { session: 'synthetic' } },
+    author: { user: c.admin.id },
+    provenanceType: 'declared',
+    visibility: { readers: [c.admin.id], admins: true, packs: [], shareable: false },
+  });
   const { reconciliation: _reconcile, ...withoutQuery } = c.executor.definition;
   await c.registry.update(c.admin, c.executor.id, {
     ...withoutQuery,
-    result: { ...c.executor.definition.result, request_id: '/request' },
+    premises: { result_ownership: { version: '1', evidence: [`src:${certification.body.sha256}`] } },
+    result: {
+      ...c.executor.definition.result,
+      request_id: '/request',
+      ownership: { pointer: '/ownership', value: 'staging_directory', reason: '/ownership_reason' },
+    },
   });
   await c.freezeExecutor();
   const state = await c.service.dispatch(c.admin, c.run, c.executor.id);

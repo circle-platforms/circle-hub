@@ -739,9 +739,11 @@ export class DispatchService {
         if((!flags.submitInvoked || error instanceof SubmissionNotSentError || error instanceof InvocationDefinitionError) && remote) {await this.notSent(binding,session,remote,stop,'当前进程证明未调用提交或未写出请求字节',error instanceof SubmissionNotSentError?[error.source]:[]);return this.status(by,binding.job);}
         const events = await this.journal.events(binding.job);
         const receipt = receiptOf(events);
+        const canQuery = Boolean(d.reconciliation && d.calls.query);
+        const canByResult = !canQuery && d.result.request_id !== undefined && d.result.ownership !== undefined && d.premises.result_ownership !== undefined && Boolean(d.calls.status && d.calls.result);
         if (receipt && !isFrozen(events)) await this.pendingRead(binding);
-        else if (d.reconciliation && d.calls.query) return await this.reconcileRequest(by,binding,d,session,stop);
-        else if (!receipt && d.result.request_id !== undefined && d.calls.status && d.calls.result) return await this.reconcileByResult(by,binding,d,session,stop);
+        else if (canQuery) return await this.reconcileRequest(by,binding,d,session,stop);
+        else if (!receipt && canByResult) return await this.reconcileByResult(by,binding,d,session,stop);
         else await this.unknown(binding, '提交未取得完整可信回执；缺远端作业身份或结果，必须管理员对账');
       }
       else {
@@ -834,7 +836,7 @@ export class DispatchService {
     if(reportRefresh){const prior=projectedResult(events)!;await this.journal.append(binding,'result','read_back','completed',{reference:prior.body.detail.reference,...(typeof prior.body.detail.items==='number'?{items:prior.body.detail.items}:{}),...(typeof prior.body.detail.no_verdict==='number'?{no_verdict:prior.body.detail.no_verdict}:{}),report_pending:true,execution_integrity:reportRefresh,refresh_of:'rec:'+prior.digest},['rec:'+prior.digest]);}
     const d = await this.readingDefinition(binding);
     const canReconcileQuery = Boolean(d.reconciliation && d.calls.query);
-    const canReconcileResult = !canReconcileQuery && d.result.request_id !== undefined && Boolean(d.calls.status && d.calls.result);
+    const canReconcileResult = !canReconcileQuery && d.result.request_id !== undefined && d.result.ownership !== undefined && d.premises.result_ownership !== undefined && Boolean(d.calls.status && d.calls.result);
     if ((!receipt || isFrozen(events)) && !canReconcileQuery && !canReconcileResult) { await this.unknown(binding, '有意图但无完整可信回执或仍被冻结；下一步由管理员对账'); return this.status(by, job); }
     const material=await this.secret(binding,d);if(material===null)return this.status(by,job);
     const client = this.session(binding, d, material);
@@ -1015,8 +1017,17 @@ export class DispatchService {
     try { result = await this.retryRead(binding, client, 'result', context, deadline); }
     catch { await this.unknown(binding, '提交回执未取得且尚未读到远端结果；不得重交', [state.source], { next_action: `请管理员 ${binding.acting_by ?? binding.initiated_by} 恢复只读通道后运行 circle-hub job resume ${binding.job}；不得重交` }); return this.status(by, binding.job); }
     const remoteId = at(result.value, d.result.id);
-    if (at(result.value, d.result.request_id!) !== intent.body.detail.request_id || at(result.value, d.result.sha256) !== binding.input!.sha256 || !this.opaque(remoteId) || (knownReceipt && !same(knownReceipt.body.detail.remote_id, remoteId))) {
-      await this.unknown(binding, '提交回执缺失且结果中的远端编号、请求标识或摘要不符；必须管理员对账', [result.source], { observed_outcome: 'read_back_mismatch' });
+    const reqMatch = at(result.value, d.result.request_id!) === intent.body.detail.request_id;
+    const shaMatch = at(result.value, d.result.sha256) === binding.input!.sha256;
+    const idOk = this.opaque(remoteId) && (!knownReceipt || same(knownReceipt.body.detail.remote_id, remoteId));
+    const attribution = d.result.ownership;
+    const ownershipCertified = attribution ? await this.certified(binding, d, client, 'result_ownership') : false;
+    const ownershipReported = attribution ? at(result.value, attribution.pointer) : undefined;
+    const ownershipReason = attribution ? at(result.value, attribution.reason) : undefined;
+    const ownershipMatched = !!attribution && ownershipReported === attribution.value;
+    const ownershipConflict = ownershipMatched && ownershipReason !== null && ownershipReason !== undefined;
+    if (!reqMatch || !shaMatch || !idOk || !ownershipCertified || !ownershipMatched || ownershipConflict) {
+      await this.unknown(binding, '提交回执缺失且结果中的归属认证、远端编号、请求标识或摘要不符；必须管理员对账', [result.source], !reqMatch || !shaMatch || !idOk ? { observed_outcome: 'read_back_mismatch' } : {});
       return this.status(by, binding.job);
     }
     await this.answerRequests(binding, 'reconciled', 'read_back', 'completed', { remote_id: remoteId, acceptance: 'accepted', outcome: 'issued', unfreeze: true, reconciled: true, reconciled_by: 'result' }, [state.source, result.source]);
