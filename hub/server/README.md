@@ -719,8 +719,7 @@ The refresh target reader follows the [HTML shared declarative refresh steps](ht
 Owner decision 122 (2026-10-31): administrators manage the Hub from the browser. Decision 124 keeps four of the operations
 as console pages under `/console/operations/`: adding a member (`member-add`: `user create`, then `user invite`, the
 initial password and invitation code shown once with this Hub's Circle entry for the standard authorization; or `token issue` for a client
-without it), connecting a business system (`system-add`: `resource add`, then `secret set` for the credentials typed with
-it), publishing a task pack (`pack-stage`, then `pack-publish` or `pack-discard`, below) and importing knowledge
+without it), connecting a business system (`system-add`: live read-only verification of reachability and single-attempt login first, then `secret set` for typed credentials and `resource add`), publishing a task pack (`pack-stage`, then `pack-publish` or `pack-discard`, below) and importing knowledge
 (`knowledge-sync`). Every
 other operation (disabling a member, disconnecting a Circle, a spare login token, changing or withdrawing a credential,
 switching a system or a product pack, use and maintenance of a pack, retiring a version, an environment, the stopping

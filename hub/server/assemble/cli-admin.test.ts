@@ -1149,9 +1149,13 @@ describe('pack', () => {
     const shown = ['\\x1b[2K\\x1b[1A伪造的行\\x0a第二行\\x9b31m', '\\', 'u202e反向\\x07'].join('');
     assert.equal(line.split('\t')[2], shown);
     await expectOk(admin, ['pack', 'publish', packs.agile]);
+    admin.stdin.push('reader', PASSWORD);
+    await expectOk(admin, ['secret', 'set', '--name', 'DEMO_ESC_USER', '--short', 'DEMO_ESC_USER', '--reason', '合成转义接入']);
+    await expectOk(admin, ['secret', 'set', '--name', 'DEMO_ESC_PASS', '--digest', 'DEMO_ESC_PASS=sha512_base64', '--reason', '合成转义接入']);
     const renamed = await expectOk(admin, [
       'resource', 'add', AGILE_PACK, '--name', `合成${ESC}]0;改了标题${BEL}`, '--environment', 'test',
-      '--origin', `agile-oauth=${agile.origin}`, '--origin', `agile-api=${agile.origin}`, '--allow-plaintext', 'agile-oauth', '--allow-plaintext', 'agile-api', ...syntheticCredentialArgs('username','password')]);
+      '--origin', `agile-oauth=${agile.origin}`, '--origin', `agile-api=${agile.origin}`, '--allow-plaintext', 'agile-oauth', '--allow-plaintext', 'agile-api',
+      '--credential', 'username=DEMO_ESC_USER', '--credential', 'password=DEMO_ESC_PASS']);
     const usage = await admin.run(['pack', 'retire', `${ESC}[31m坏${BEL}`]);
     assert.equal(usage.code, 2);
     const printed = [...listed.out, ...listed.err, ...usage.out, ...usage.err, ...renamed.out, ...renamed.err];
@@ -1179,6 +1183,72 @@ describe('resource and secret', () => {
     ];
     for (const argv of usage) assert.equal((await admin.run(argv)).code, 2, argv.join(' '));
     assert.match((await admin.run(usage[0])).text, /test（测试）、shared（共享）、production（生产）/);
+    // Adding before secrets exist, with wrong password, without allow-plaintext, or pointing at an unreachable port must refuse before saving.
+    const unsetSecret = await admin.run([
+      'resource', 'add', AGILE_PACK, '--name', '未设密钥系统', '--environment', 'test',
+      '--origin', `agile-oauth=${agile.origin}`, '--origin', `agile-api=${agile.origin}`,
+      '--allow-plaintext', 'agile-oauth', '--allow-plaintext', 'agile-api',
+      '--credential', 'username=DEMO_UNSET_U', '--credential', 'password=DEMO_UNSET_P',
+    ]);
+    assert.equal(unsetSecret.code, 1);
+    assert.match(unsetSecret.text, /不可用|还没有设置/);
+    assert.deepEqual((await expectOk(admin, ['resource', 'list'])).out, ['还没有资源']);
+
+    const userKey = 'DEMO_ADD_USER_1';
+    const passKey = 'DEMO_ADD_PASS_1';
+    admin.stdin.push('reader', WRONG_PASSWORD);
+    await expectOk(admin, ['secret', 'set', '--name', userKey, '--short', userKey, '--reason', 'DEMO_ADD']);
+    const wrongSet = await expectOk(admin, ['secret', 'set', '--name', passKey, '--digest', `${passKey}=sha512_base64`, '--reason', 'DEMO_ADD']);
+    assert.match(wrongSet.text, /Base64\(SHA-512\)/);
+
+    const loginsBeforeWrong = agile.logins;
+    const badLoginAdd = await admin.run([
+      'resource', 'add', AGILE_PACK, '--name', '错密码系统', '--environment', 'test',
+      '--origin', `agile-oauth=${agile.origin}`, '--origin', `agile-api=${agile.origin}`,
+      '--allow-plaintext', 'agile-oauth', '--allow-plaintext', 'agile-api',
+      '--credential', `username=${userKey}`, '--credential', `password=${passKey}`,
+    ]);
+    assert.equal(badLoginAdd.code, 1);
+    assert.match(badLoginAdd.text, /连接失败/);
+    assert.equal(agile.logins, loginsBeforeWrong + 1);
+    const noRetryAdd = await admin.run([
+      'resource', 'add', AGILE_PACK, '--name', '错密码系统', '--environment', 'test',
+      '--origin', `agile-oauth=${agile.origin}`, '--origin', `agile-api=${agile.origin}`,
+      '--allow-plaintext', 'agile-oauth', '--allow-plaintext', 'agile-api',
+      '--credential', `username=${userKey}`, '--credential', `password=${passKey}`,
+    ]);
+    assert.equal(noRetryAdd.code, 1);
+    assert.match(noRetryAdd.text, /未再次发送/);
+    assert.equal(agile.logins, loginsBeforeWrong + 1, 'same wrong credentials must never retry');
+    assert.deepEqual((await expectOk(admin, ['resource', 'list'])).out, ['还没有资源']);
+
+    admin.stdin.push(PASSWORD);
+    const set = await expectOk(admin, ['secret', 'set', '--name', passKey, '--digest', `${passKey}=sha512_base64`, '--reason', 'DEMO_FIX']);
+    assert.match(set.text, /Base64\(SHA-512\)/);
+    assert.match(set.text, /第 2 版/);
+    assert.equal(admin.stdin.length, 0, 'named credential values were consumed');
+
+    const noPlainAdd = await admin.run([
+      'resource', 'add', AGILE_PACK, '--name', '未放行明文系统', '--environment', 'test',
+      '--origin', `agile-oauth=${agile.origin}`, '--origin', `agile-api=${agile.origin}`,
+      '--credential', `username=${userKey}`, '--credential', `password=${passKey}`,
+    ]);
+    assert.equal(noPlainAdd.code, 1);
+    assert.match(noPlainAdd.text, /明文 HTTP/);
+    assert.deepEqual((await expectOk(admin, ['resource', 'list'])).out, ['还没有资源']);
+
+    const closedPort = await freePort();
+    const unreachableAdd = await admin.run([
+      'resource', 'add', AGILE_PACK, '--name', '端口不通系统', '--environment', 'test',
+      '--origin', `agile-oauth=http://127.0.0.1:${closedPort}`, '--origin', `agile-api=http://127.0.0.1:${closedPort}`,
+      '--allow-plaintext', 'agile-oauth', '--allow-plaintext', 'agile-api',
+      '--credential', `username=${userKey}`, '--credential', `password=${passKey}`,
+    ]);
+    assert.equal(unreachableAdd.code, 1);
+    assert.match(unreachableAdd.text, /连不上来源|连接失败/);
+    assert.deepEqual((await expectOk(admin, ['resource', 'list'])).out, ['还没有资源']);
+
+    const loginsBeforeOk = agile.logins;
     const added = await expectOk(admin, [
       'resource',
       'add',
@@ -1196,26 +1266,19 @@ describe('resource and secret', () => {
       '--allow-plaintext',
       'agile-api',
       '--setting-json',
-      'roots=["7714"]', ...syntheticCredentialArgs('username','password')]);
+      'roots=["7714"]',
+      '--credential', `username=${userKey}`, '--credential', `password=${passKey}`]);
     assert.match(added.text, /已添加资源 合成敏捷平台（业务系统接入 demo-agile@1\.0\.0，环境 测试）/);
     assert.doesNotMatch(added.out.join('\n'), /res_/);
     const id = resourceIdFromAdded(added);
     await expectOk(admin,['resource','assign',id,'--all']);
-    assert.match(added.text,/密钥 DEMO_.*还没有设置/);assert.match(added.text,/secret set --name/);
     const listed = await expectOk(admin, ['resource', 'list']);
     assert.equal(listed.out.length, 1);
     assert.doesNotMatch(listed.out.join('\n'), /res_/);
     const fields = listed.out[0].split('\t');
     assert.deepEqual(fields.slice(0, 4), ['合成敏捷平台', 'demo-agile@1.0.0', '测试', '启用']);
     assert.deepEqual(fields[4].split(' ').sort(), [`agile-api=${agile.origin}`, `agile-oauth=${agile.origin}`]);
-    assert.equal(fields[5],`允许明文 ${agile.origin}`);assert.match(fields[6],/secret set --name/);
-
-    admin.stdin.push('reader', PASSWORD);
-    assert.match((await expectOk(admin, await setArgs(admin,id,'username'))).text, /第 1 版/);
-    const set = await expectOk(admin, await setArgs(admin,id,'password'));
-    assert.match(set.text, /Base64\(SHA-512\)/);
-    assert.match(set.text,/已设置/);
-    assert.equal(admin.stdin.length,0,'both named credential values were consumed');
+    assert.equal(fields[5],`允许明文 ${agile.origin}`);
     await withKit(admin, async (kit) => {
       assert.equal(await storedNamed(kit,id,'password'), passwordDigest(PASSWORD), 'Base64(SHA-512) as the profile says, never the value');
       assert.equal(await storedNamed(kit,id,'username'), 'reader');
@@ -1225,10 +1288,10 @@ describe('resource and secret', () => {
       const read = await hub.external.read(`agile:mindmap:${DOCUMENT}`, { principal: { id: by.id, name: by.name, role: by.role }, purpose: '测试' });
       assert.equal(read.ok, true, read.ok ? '' : read.reason);
     });
-    assert.equal(agile.logins, 1);
+    assert.equal(agile.logins, loginsBeforeOk + 2, 'one login during add verification and one during first read');
 
     const names = await expectOk(admin, ['secret', 'list']);
-    assert.match(names.text,/第 1 版/);assert.ok(!names.text.includes(PASSWORD));
+    assert.match(names.text,/第 2 版/);assert.ok(!names.text.includes(PASSWORD));
     const userToken = await userWithToken(admin, '甲');
     assert.equal((await admin.run(['secret', 'list'], { [OPERATOR_TOKEN_VARIABLE]: userToken })).code, 1, 'names are for admins');
     const forUser = await admin.run(['resource', 'list'], { [OPERATOR_TOKEN_VARIABLE]: userToken });
@@ -1250,7 +1313,11 @@ describe('resource and secret', () => {
     const admin = await setup();
     await expectOk(admin, ['pack', 'grant-publish', '根管理员']);
     await expectOk(admin, ['pack', 'publish', packs.agile]);
-    const added = await expectOk(admin, ['resource', 'add', AGILE_PACK, '--name', '甲', '--environment', 'test', '--origin', `agile-oauth=${agile.origin}`, '--origin', `agile-api=${agile.origin}`, '--allow-plaintext', 'agile-oauth', '--allow-plaintext', 'agile-api', '--setting-json', 'roots=["7714"]', ...syntheticCredentialArgs('username','password')]);
+    admin.stdin.push('reader', PASSWORD);
+    const credArgs = syntheticCredentialArgs('username', 'password');
+    await expectOk(admin, ['secret', 'set', '--name', credArgs[1].split('=')[1], '--short', credArgs[1].split('=')[1], '--reason', 'DEMO_UPDATE']);
+    await expectOk(admin, ['secret', 'set', '--name', credArgs[3].split('=')[1], '--digest', `${credArgs[3].split('=')[1]}=sha512_base64`, '--reason', 'DEMO_UPDATE']);
+    const added = await expectOk(admin, ['resource', 'add', AGILE_PACK, '--name', '甲', '--environment', 'test', '--origin', `agile-oauth=${agile.origin}`, '--origin', `agile-api=${agile.origin}`, '--allow-plaintext', 'agile-oauth', '--allow-plaintext', 'agile-api', '--setting-json', 'roots=["7714"]', ...credArgs]);
     assert.doesNotMatch(added.out.join('\n'), /res_/);
     const id = resourceIdFromAdded(added);
     const renamed = await expectOk(admin, ['resource', 'update', id, '--name', '乙', '--environment', 'shared', '--setting-json', 'roots=["7714","7001"]']);
@@ -1274,7 +1341,11 @@ describe('resource and secret', () => {
     const admin = await setup();
     await expectOk(admin, ['pack', 'grant-publish', '根管理员']);
     await expectOk(admin, ['pack', 'publish', packs.agile]);
-    const added = await expectOk(admin, ['resource', 'add', AGILE_PACK, '--name', '甲', '--environment', 'test', '--origin', `agile-oauth=${agile.origin}`, '--origin', `agile-api=${agile.origin}`, '--allow-plaintext', 'agile-oauth', '--allow-plaintext', 'agile-api', ...syntheticCredentialArgs('username', 'password')]);
+    admin.stdin.push('reader', PASSWORD);
+    const credArgs = syntheticCredentialArgs('username', 'password');
+    await expectOk(admin, ['secret', 'set', '--name', credArgs[1].split('=')[1], '--short', credArgs[1].split('=')[1], '--reason', 'DEMO_LEGACY']);
+    await expectOk(admin, ['secret', 'set', '--name', credArgs[3].split('=')[1], '--digest', `${credArgs[3].split('=')[1]}=sha512_base64`, '--reason', 'DEMO_LEGACY']);
+    const added = await expectOk(admin, ['resource', 'add', AGILE_PACK, '--name', '甲', '--environment', 'test', '--origin', `agile-oauth=${agile.origin}`, '--origin', `agile-api=${agile.origin}`, '--allow-plaintext', 'agile-oauth', '--allow-plaintext', 'agile-api', ...credArgs]);
     const id = resourceIdFromAdded(added);
     await withKit(admin, async (kit) => {
       const { canonicalBytes } = await import('../../records/api.ts');
@@ -1288,6 +1359,9 @@ describe('resource and secret', () => {
       assert.ok(by);
       await kit.authorizations.configureResource(by, id, object.sha256, 'DEMO_LEGACY');
     });
+    admin.stdin.push('reader', PASSWORD);
+    await expectOk(admin, ['secret', 'set', '--name', 'DEMO_RENAMED_USER', '--short', 'DEMO_RENAMED_USER', '--reason', 'DEMO_RENAMED']);
+    await expectOk(admin, ['secret', 'set', '--name', 'DEMO_RENAMED_PASSWORD', '--digest', 'DEMO_RENAMED_PASSWORD=sha512_base64', '--reason', 'DEMO_RENAMED']);
     const updated = await expectOk(admin, ['resource', 'update', id, '--credential', 'username=DEMO_RENAMED_USER']);
     assert.match(updated.text, /原值不在密钥库里：接着用 circle-hub secret set --name DEMO_RENAMED_USER 设置/);
     assert.match(updated.text, /已更新资源 甲/);
@@ -1297,91 +1371,116 @@ describe('resource and secret', () => {
 
   test('resource update origins prunes stale allow-plaintext entries with notification, clear-plaintext, and validates plaintext matching', async () => {
     const admin = await setup();
-    await expectOk(admin, ['pack', 'grant-publish', '根管理员']);
-    await expectOk(admin, ['pack', 'publish', packs.agile]);
+    const secondSite = await startBuildSiteStub(syncSiteFiles());
+    const thirdSite = await startBuildSiteStub(syncSiteFiles());
+    try {
+      await expectOk(admin, ['pack', 'grant-publish', '根管理员']);
+      await expectOk(admin, ['pack', 'publish', packs.site]);
+      await expectOk(admin, ['pack', 'publish', packs.agile]);
+      admin.stdin.push('reader', PASSWORD);
+      const credArgs = syntheticCredentialArgs('username', 'password');
+      await expectOk(admin, ['secret', 'set', '--name', credArgs[1].split('=')[1], '--short', credArgs[1].split('=')[1], '--reason', 'DEMO_PLAINTEXT']);
+      await expectOk(admin, ['secret', 'set', '--name', credArgs[3].split('=')[1], '--digest', `${credArgs[3].split('=')[1]}=sha512_base64`, '--reason', 'DEMO_PLAINTEXT']);
 
-    const added = await expectOk(admin, [
-      'resource', 'add', AGILE_PACK,
-      '--name', '明文测试资源',
-      '--environment', 'test',
-      '--origin', `agile-oauth=${agile.origin}`,
-      '--origin', `agile-api=${agile.origin}`,
-      '--allow-plaintext', 'agile-oauth',
-      '--allow-plaintext', 'agile-api',
-      '--setting-json', 'roots=["7714"]',
-      ...syntheticCredentialArgs('username', 'password'),
-    ]);
-    assert.doesNotMatch(added.out.join('\n'), /res_/);
-    const id = resourceIdFromAdded(added);
+      const siteAdded = await expectOk(admin, [
+        'resource', 'add', SITE_PACK,
+        '--name', '明文构建站',
+        '--environment', 'test',
+        '--origin', `build-site=${site.origin}`,
+        '--allow-plaintext', 'build-site',
+      ]);
+      const siteId = resourceIdFromAdded(siteAdded);
+      const siteMoved = await expectOk(admin, [
+        'resource', 'update', siteId,
+        '--origin', `build-site=${secondSite.origin}`,
+      ]);
+      assert.match(siteMoved.text, /已清掉角色 build-site 的明文放行/);
+      assert.ok(!(await expectOk(admin, ['resource', 'list'])).out.some((line) => line.includes('允许明文')));
 
-    const renamed = await expectOk(admin, ['resource', 'update', id, '--name', '改名测试', '--setting-json', 'roots=["7714","7002"]']);
-    assert.ok(!renamed.text.includes('已清掉角色'));
-    assert.ok(!renamed.text.includes('已清空所有明文放行'));
-    const listAfterRename = await expectOk(admin, ['resource', 'list']);
-    assert.ok(listAfterRename.out[0].includes(`允许明文 ${agile.origin}`), 'allow-plaintext remains when changing name/settings only');
+      const added = await expectOk(admin, [
+        'resource', 'add', AGILE_PACK,
+        '--name', '明文测试资源',
+        '--environment', 'test',
+        '--origin', `agile-oauth=${agile.origin}`,
+        '--origin', `agile-api=${agile.origin}`,
+        '--allow-plaintext', 'agile-oauth',
+        '--allow-plaintext', 'agile-api',
+        '--setting-json', 'roots=["7714"]',
+        ...credArgs,
+      ]);
+      assert.doesNotMatch(added.out.join('\n'), /res_/);
+      const id = resourceIdFromAdded(added);
 
-    const moved = await expectOk(admin, [
-      'resource', 'update', id,
-      '--origin', 'agile-oauth=https://oauth.example.invalid',
-      '--origin', 'agile-api=http://192.0.2.11:8080',
-    ]);
-    assert.match(moved.text, /已清掉角色 agile-api、agile-oauth 的明文放行/);
-    const listAfterMove = await expectOk(admin, ['resource', 'list']);
-    assert.ok(!listAfterMove.out[0].includes('允许明文'), 'old allow-plaintext entries were pruned');
+      const renamed = await expectOk(admin, ['resource', 'update', id, '--name', '改名测试', '--setting-json', 'roots=["7714","7002"]']);
+      assert.ok(!renamed.text.includes('已清掉角色'));
+      assert.ok(!renamed.text.includes('已清空所有明文放行'));
+      const listAfterRename = await expectOk(admin, ['resource', 'list']);
+      assert.ok(listAfterRename.out.some((line) => line.includes(`允许明文 ${agile.origin}`)), 'allow-plaintext remains when changing name/settings only');
 
-    const allowed = await expectOk(admin, [
-      'resource', 'update', id,
-      '--origin', 'agile-oauth=http://192.0.2.12:8080',
-      '--origin', 'agile-api=http://192.0.2.12:8080',
-      '--allow-plaintext', 'agile-oauth',
-      '--allow-plaintext', 'agile-api',
-    ]);
-    assert.ok(!allowed.text.includes('已清掉角色'));
-    const listAfterAllow = await expectOk(admin, ['resource', 'list']);
-    assert.ok(listAfterAllow.out[0].includes('允许明文 http://192.0.2.12:8080'));
+      const refusedUnallowlisted = await admin.run([
+        'resource', 'update', id,
+        '--origin', `agile-oauth=${secondSite.origin}`,
+        '--origin', `agile-api=${thirdSite.origin}`,
+      ]);
+      assert.equal(refusedUnallowlisted.code, 1, 'moving plain-http agile origin without re-declaring allow-plaintext fails live verification');
 
-    const conflict = await admin.run(['resource', 'update', id, '--clear-plaintext', '--allow-plaintext', 'agile-api']);
-    assert.equal(conflict.code, 2);
-    assert.match(conflict.text, /--clear-plaintext 与 --allow-plaintext 不能同时给/);
+      const agile2 = await startAgileStub(agileFixture(DOCUMENT, { password: PASSWORD }));
+      try {
+        const allowed = await expectOk(admin, [
+          'resource', 'update', id,
+          '--origin', `agile-oauth=${agile2.origin}`,
+          '--origin', `agile-api=${agile2.origin}`,
+          '--allow-plaintext', 'agile-oauth',
+          '--allow-plaintext', 'agile-api',
+        ]);
+        assert.ok(!allowed.text.includes('已清掉角色'));
+        const listAfterAllow = await expectOk(admin, ['resource', 'list']);
+        assert.ok(listAfterAllow.out.some((line) => line.includes(`允许明文 ${agile2.origin}`)));
 
-    const httpsRole = await admin.run([
-      'resource', 'update', id,
-      '--origin', 'agile-oauth=https://oauth.example.invalid',
-      '--origin', 'agile-api=http://192.0.2.12:8080',
-      '--allow-plaintext', 'agile-oauth',
-    ]);
-    assert.equal(httpsRole.code, 2);
-    assert.match(httpsRole.text, /--allow-plaintext agile-oauth：只有 http 地址才需要允许明文/);
+        const conflict = await admin.run(['resource', 'update', id, '--clear-plaintext', '--allow-plaintext', 'agile-api']);
+        assert.equal(conflict.code, 2);
+        assert.match(conflict.text, /--clear-plaintext 与 --allow-plaintext 不能同时给/);
 
-    const missingRole = await admin.run([
-      'resource', 'update', id,
-      '--origin', 'agile-oauth=http://192.0.2.12:8080',
-      '--origin', 'agile-api=http://192.0.2.12:8080',
-      '--allow-plaintext', 'other-role',
-    ]);
-    assert.equal(missingRole.code, 2);
-    assert.match(missingRole.text, /--allow-plaintext other-role：同一条命令里要用 --origin 给出这个角色的地址（地址整项替换）/);
+        const httpsRole = await admin.run([
+          'resource', 'update', id,
+          '--origin', 'agile-oauth=https://oauth.example.invalid',
+          '--origin', `agile-api=${agile2.origin}`,
+          '--allow-plaintext', 'agile-oauth',
+        ]);
+        assert.equal(httpsRole.code, 2);
+        assert.match(httpsRole.text, /--allow-plaintext agile-oauth：只有 http 地址才需要允许明文/);
 
-    const cleared = await expectOk(admin, ['resource', 'update', id, '--clear-plaintext']);
-    assert.match(cleared.text, /已清空所有明文放行/);
-    const listAfterClear = await expectOk(admin, ['resource', 'list']);
-    assert.ok(!listAfterClear.out[0].includes('允许明文'), 'all plaintext cleared');
+        const missingRole = await admin.run([
+          'resource', 'update', id,
+          '--origin', `agile-oauth=${agile2.origin}`,
+          '--origin', `agile-api=${agile2.origin}`,
+          '--allow-plaintext', 'other-role',
+        ]);
+        assert.equal(missingRole.code, 2);
+        assert.match(missingRole.text, /--allow-plaintext other-role：同一条命令里要用 --origin 给出这个角色的地址（地址整项替换）/);
 
-    await expectOk(admin, [
-      'resource', 'update', id,
-      '--origin', 'agile-oauth=http://192.0.2.13:8080',
-      '--origin', 'agile-api=http://192.0.2.14:8080',
-      '--allow-plaintext', 'agile-oauth',
-      '--allow-plaintext', 'agile-api',
-    ]);
-    const partial = await expectOk(admin, [
-      'resource', 'update', id,
-      '--origin', 'agile-oauth=https://oauth.example.invalid',
-      '--origin', 'agile-api=http://192.0.2.14:8080',
-    ]);
-    assert.match(partial.text, /已清掉角色 agile-oauth 的明文放行/);
-    const listAfterPartial = await expectOk(admin, ['resource', 'list']);
-    assert.ok(listAfterPartial.out[0].includes('允许明文 http://192.0.2.14:8080'), 'kept agile-api plaintext allowance');
+        const clearedPlain = await admin.run(['resource', 'update', id, '--clear-plaintext']);
+        assert.equal(clearedPlain.code, 1, 'clearing allow-plaintext on a credentialed plain-http resource refuses during live verification');
+        assert.match(clearedPlain.text, /明文 HTTP/);
+        const listAfterRefusedClear = await expectOk(admin, ['resource', 'list']);
+        assert.ok(listAfterRefusedClear.out.some((line) => line.includes(`允许明文 ${agile2.origin}`)), 'plaintext preserved when clear update fails verification');
+
+        await expectOk(admin, [
+          'resource', 'update', siteId,
+          '--origin', `build-site=${secondSite.origin}`,
+          '--allow-plaintext', 'build-site',
+        ]);
+        const clearedSite = await expectOk(admin, ['resource', 'update', siteId, '--clear-plaintext']);
+        assert.match(clearedSite.text, /已清空所有明文放行/);
+        const listAfterClear = await expectOk(admin, ['resource', 'list']);
+        assert.ok(!listAfterClear.out.some((line) => line.includes(`允许明文 ${secondSite.origin}`)), 'site-pack plaintext cleared');
+      } finally {
+        await agile2.close();
+      }
+    } finally {
+      await secondSite.close();
+      await thirdSite.close();
+    }
   });
 
   test('a credential set or a login reset clears the vault\'s login state; a running Hub ends its stop at its next read, without a restart, and both commands say so', async () => {
@@ -1390,10 +1489,14 @@ describe('resource and secret', () => {
     try {
       await expectOk(admin, ['pack', 'grant-publish', '根管理员']);
       await expectOk(admin, ['pack', 'publish', packs.agile]);
+      admin.stdin.push('reader', PASSWORD);
+      const credArgs = syntheticCredentialArgs('username', 'password');
+      await expectOk(admin, ['secret', 'set', '--name', credArgs[1].split('=')[1], '--short', credArgs[1].split('=')[1], '--reason', 'DEMO_LOGIN_STATE']);
+      await expectOk(admin, ['secret', 'set', '--name', credArgs[3].split('=')[1], '--digest', `${credArgs[3].split('=')[1]}=sha512_base64`, '--reason', 'DEMO_LOGIN_STATE']);
       const added = await expectOk(admin, [
         'resource', 'add', AGILE_PACK, '--name', '合成敏捷平台', '--environment', 'test',
         '--origin', `agile-oauth=${stub.origin}`, '--origin', `agile-api=${stub.origin}`,
-        '--allow-plaintext', 'agile-oauth', '--allow-plaintext', 'agile-api', '--setting-json', 'roots=["7714"]', ...syntheticCredentialArgs('username','password')]);
+        '--allow-plaintext', 'agile-oauth', '--allow-plaintext', 'agile-api', '--setting-json', 'roots=["7714"]', ...credArgs]);
       assert.doesNotMatch(added.out.join('\n'), /res_/);
       const id = resourceIdFromAdded(added);
       await expectOk(admin,['resource','assign',id,'--all']);
@@ -1412,7 +1515,7 @@ describe('resource and secret', () => {
         const refused = await read();
         assert.equal(refused.ok, false);
         assert.match(refused.ok ? '' : refused.reason, /LOGIN_FAILED/);
-        assert.equal(stub.logins, 1);
+        assert.equal(stub.logins, 2);
         assert.equal((await server.connectors.admin.loginStatus(principal, id))?.stopped, true);
         assert.match(
           (await expectOk(admin, ['resource', 'list'])).out[0],
@@ -1421,7 +1524,7 @@ describe('resource and secret', () => {
 
         admin.stdin.push(PASSWORD);
         const set = await expectOk(admin, await setArgs(admin,id,'password'));
-        assert.match(set.text,/第 2 版/);
+        assert.match(set.text,/第 3 版/);
         assert.match(set.text,/在签发方吊销或换掉旧值/);
         assert.doesNotMatch(set.text, /要重启 Hub 才解除/);
         assert.match((await expectOk(admin, ['resource', 'list'])).out[0], /\t密钥库里的登录状态：还没有登录$/, 'the column is the vault\'s state, read fresh');
@@ -1429,18 +1532,18 @@ describe('resource and secret', () => {
         // its next read that needs the credential, ends the stop it held and logs in once with the new value.
         const after = await read();
         assert.equal(after.ok, true, after.ok ? '' : after.reason);
-        assert.equal(stub.logins, 2, 'one login with the new value, no restart');
+        assert.equal(stub.logins, 3, 'one login with the new value, no restart');
         const reset = await expectOk(admin, ['resource', 'reset-login', id]);
         assert.match(reset.out.join('\n'), new RegExp(`资源 ${id} 在密钥库里的登录状态已清除：Hub 下一次要用这个资源的凭据时用已存的凭据登录一次`));
         assert.match(reset.err.join('\n'),/旧令牌、停止和冷却不再沿用/);
         // The running Hub holds a usable token: it keeps using it, no new login.
         assert.equal((await read()).ok, true);
-        assert.equal(stub.logins,3,'reset invalidates the old token at the next read');
+        assert.equal(stub.logins,4,'reset invalidates the old token at the next read');
         // A restart takes the new version-bound session already stored by that read.
         const restarted = await assembleHub(loadServerConfig(admin.deployment.env), kit, options);
         const again = await read(restarted);
         assert.equal(again.ok, true, again.ok ? '' : again.reason);
-        assert.equal(stub.logins,3);
+        assert.equal(stub.logins,4);
       } finally {
         await kit.close();
       }
@@ -1449,22 +1552,26 @@ describe('resource and secret', () => {
     }
   });
 
-  test('without the vault master key the listings work, the login column says why, a reset works and secret set is refused before a value is read', async () => {
+  test('without the vault master key the listings work, uncredentialed connect works while credentialed add and secret set refuse before reading', async () => {
     const admin = await setup({ deployment: { key: false } });
     await expectOk(admin, ['pack', 'grant-publish', '根管理员']);
     await expectOk(admin, ['pack', 'publish', packs.agile]);
-    const added = await expectOk(admin, [
+    await expectOk(admin, ['pack', 'publish', packs.site]);
+    const refusedAgile = await admin.run([
       'resource', 'add', AGILE_PACK, '--name', '合成敏捷平台', '--environment', 'test',
       '--origin', `agile-oauth=${agile.origin}`, '--origin', `agile-api=${agile.origin}`, '--allow-plaintext', 'agile-oauth', '--allow-plaintext', 'agile-api', ...syntheticCredentialArgs('username','password')]);
-    assert.doesNotMatch(added.out.join('\n'), /res_/);
-    const id = resourceIdFromAdded(added);
-    assert.match((await expectOk(admin, ['pack', 'list'])).out[0], /^demo-agile@1\.0\.0\t业务系统接入/);
+    assert.equal(refusedAgile.code, 1);
+    assert.match(refusedAgile.text, /不可用（密钥 DEMO_USERNAME_\d+ 名字不存在或已撤回|主密钥、封存或认证元数据不可核对|密钥库主密钥不存在/);
+    const addedSite = await expectOk(admin, [
+      'resource', 'add', SITE_PACK, '--name', '合成无密钥构建站', '--environment', 'shared',
+      '--origin', `build-site=${site.origin}`]);
+    const id = resourceIdFromAdded(addedSite);
+    assert.ok((await expectOk(admin, ['pack', 'list'])).out.some((line) => /^demo-agile@1\.0\.0\t业务系统接入/.test(line)));
     assert.ok(!(await expectOk(admin,['secret','list'])).text.includes(PASSWORD));
-    const listed = await expectOk(admin, ['resource', 'list']);
-    assert.match(listed.out[0], /\t登录状态读不出：密钥库主密钥不存在；密钥只在显式初始化时创建$/);
+    assert.match((await expectOk(admin, ['resource', 'list'])).out[0], /合成无密钥构建站/);
     await expectOk(admin, ['resource', 'reset-login', id]);
     admin.stdin.push(PASSWORD);
-    for (const argv of [await setArgs(admin,id,'password'), ['knowledge', 'sync', '--product', 'DEMO']]) {
+    for (const argv of [['secret', 'set', '--name', 'DEMO_KEYLESS_PASS', '--reason', 'DEMO_KEYLESS'], ['knowledge', 'sync', '--product', 'DEMO']]) {
       const refused = await admin.run(argv);
       assert.equal(refused.code, 1, argv.join(' '));
       assert.match(refused.text, /错误：密钥库主密钥不可用，这个命令要用密钥库，没有执行：密钥库主密钥不存在/, argv.join(' '));
@@ -1683,7 +1790,12 @@ function resourceIdFromAdded(added: RunResult): string {
   return id;
 }
 async function addImportResource(admin: Admin,environment:Environment='test'): Promise<string> {
-  const added = await expectOk(admin, ['resource', 'add', AGILE_PACK, '--name', '合成导入', '--environment', environment, '--origin', `agile-oauth=${agile.origin}`, '--origin', `agile-api=${agile.origin}`, '--allow-plaintext', 'agile-oauth', '--allow-plaintext', 'agile-api', ...syntheticCredentialArgs('username','password')]);
+  const credArgs = syntheticCredentialArgs('username','password');
+  const userName = credArgs[1].split('=')[1], passName = credArgs[3].split('=')[1];
+  admin.stdin.push('reader', PASSWORD);
+  await expectOk(admin, ['secret', 'set', '--name', userName, '--short', userName, '--reason', 'DEMO_PREPARE']);
+  await expectOk(admin, ['secret', 'set', '--name', passName, '--digest', `${passName}=sha512_base64`, '--reason', 'DEMO_PREPARE']);
+  const added = await expectOk(admin, ['resource', 'add', AGILE_PACK, '--name', '合成导入', '--environment', environment, '--origin', `agile-oauth=${agile.origin}`, '--origin', `agile-api=${agile.origin}`, '--allow-plaintext', 'agile-oauth', '--allow-plaintext', 'agile-api', ...credArgs]);
   assert.doesNotMatch(added.out.join('\n'), /res_/);
   const id = resourceIdFromAdded(added);
   await expectOk(admin,['resource','assign',id,'--all']);
@@ -1700,13 +1812,22 @@ const importArgs = async (admin:Admin,file:string,id:string) => {
 
 describe('secret import', () => {
   test('imports grouped credentials, hashes the password, shares a key across resources and supports dry run', async () => {
-    const admin = await setup(); const id = await importResource(admin); const second = await addImportResource(admin,'production');
+    const admin = await setup();
+    await expectOk(admin, ['pack', 'grant-publish', '根管理员']);
+    await expectOk(admin, ['pack', 'publish', packs.agile]);
+    const idx = ++syntheticCredentialCounter;
+    const u1 = `DEMO_USER_${idx}`, p1 = `DEMO_PASS_${idx}`, u2 = `DEMO_USER_${idx + 1}`, p2 = `DEMO_PASS_${idx + 1}`;
+    syntheticCredentialCounter += 1;
     const unrelated = 'SyntheticUnrelatedValue47'; secrets.add(unrelated); secrets.add('reader');
     const file = await importFile(admin, `# --- synthetic ---\nPORTAL_USER = reader\nPORTAL_PASSWORD = "${PASSWORD}"\nUNRELATED = ${unrelated}\n`);
-    const args = [...await importArgs(admin,file,id), '--key', `PORTAL_USER=${await nameOf(admin,second,'username')}`, '--short',await nameOf(admin,second,'username')];
+    const args = ['secret', 'import', '--env-file', file, '--key', `PORTAL_USER=${u1}`, '--key', `PORTAL_USER=${u2}`, '--key', `PORTAL_PASSWORD=${p1}`, '--key', `PORTAL_PASSWORD=${p2}`, '--digest', `${p1}=sha512_base64`, '--digest', `${p2}=sha512_base64`, '--short', u1, '--short', u2, '--reason', 'DEMO_IMPORT'];
     const dry = await expectOk(admin, [...args, '--dry-run']); assert.match(dry.text, /PORTAL_USER：找到，长度 6/);
     assert.deepEqual(await withKit(admin, (kit) => kit.vault.list()), []);
     const result = await expectOk(admin, args); assert.match(result.text, /Base64\(SHA-512\)/);
+    const id = resourceIdFromAdded(await expectOk(admin, ['resource', 'add', AGILE_PACK, '--name', '合成导入', '--environment', 'test', '--origin', `agile-oauth=${agile.origin}`, '--origin', `agile-api=${agile.origin}`, '--allow-plaintext', 'agile-oauth', '--allow-plaintext', 'agile-api', '--credential', `username=${u1}`, '--credential', `password=${p1}`]));
+    const second = resourceIdFromAdded(await expectOk(admin, ['resource', 'add', AGILE_PACK, '--name', '合成导入二', '--environment', 'production', '--origin', `agile-oauth=${agile.origin}`, '--origin', `agile-api=${agile.origin}`, '--allow-plaintext', 'agile-oauth', '--allow-plaintext', 'agile-api', '--credential', `username=${u2}`, '--credential', `password=${p2}`]));
+    await expectOk(admin, ['resource', 'assign', id, '--all']);
+    await expectOk(admin, ['resource', 'assign', second, '--all']);
     await withKit(admin, async (kit) => {
       assert.equal(await storedNamed(kit,id,'password'), passwordDigest(PASSWORD));
       assert.equal(await storedNamed(kit,second,'username'), 'reader');
@@ -1715,53 +1836,56 @@ describe('secret import', () => {
       const by = (await kit.principals.findByName('根管理员'))!;
       assert.equal((await hub.connectors.executeRead(id, 'mindmap', { id: DOCUMENT }, { principal: by, purpose: '合成导入核对' })).ok, true);
     });
-
   });
 
   test('review 5: an invalid later resource value is refused before any credential is written', async () => {
-    const admin = await setup(); const first = await importResource(admin); const second = await addImportResource(admin,'production');
+    const admin = await setup();
+    const u1 = 'DEMO_REV5_USER_1', p2 = 'DEMO_REV5_PASS_2';
     const bad = 'Synthetic\tInvalidValue85'; secrets.add(bad); secrets.add('reader');
     const file = await importFile(admin, `PORTAL_USER=reader\nBAD=${bad}`);
-    const result = await admin.run(['secret', 'import', '--env-file', file, '--key', `PORTAL_USER=${await nameOf(admin,first,'username')}`, '--key', `BAD=${await nameOf(admin,second,'password')}`, '--reason', 'DEMO_IMPORT']);
-    assert.equal(result.code, 1); assert.ok(!result.text.includes(`已设置资源 ${first}`));
-    assert.equal(await withKit(admin, (kit) => storedNamed(kit,first,'username')), null);
-    assert.equal(await withKit(admin, (kit) => storedNamed(kit,second,'password')), null);
+    const result = await admin.run(['secret', 'import', '--env-file', file, '--key', `PORTAL_USER=${u1}`, '--key', `BAD=${p2}`, '--reason', 'DEMO_IMPORT']);
+    assert.equal(result.code, 1); assert.ok(!result.text.includes('已设置'));
+    assert.deepEqual(await withKit(admin, (kit) => kit.vault.list()), []);
   });
 
   test('missing and commented keys write nothing, malformed files disclose no values or paths', async () => {
-    const admin = await setup(); const id = await importResource(admin);
+    const admin = await setup();
+    const u = 'DEMO_MALFORMED_USER', p = 'DEMO_MALFORMED_PASS';
+    const argsFor = (file: string) => ['secret', 'import', '--env-file', file, '--key', `PORTAL_USER=${u}`, '--key', `PORTAL_PASSWORD=${p}`, '--digest', `${p}=sha512_base64`, '--short', u, '--reason', 'DEMO_IMPORT'];
     const value = 'SyntheticMalformedValue58'; secrets.add(value); secrets.add(value.slice(0, 12));
     for (const bytes of [`PORTAL_USER=${value}\n# PORTAL_PASSWORD=${value}\n`, `PORTAL_USER=${value}\nPORTAL_USER=${value}\n`, `PORTAL_USER=${value}\0\n`, Buffer.from([0xff, 0xfe]), `PORTAL_USER=${value}\n${'x'.repeat(65536)}`]) {
-      const file = await importFile(admin, bytes); const result = await admin.run(await importArgs(admin,file,id));
+      const file = await importFile(admin, bytes); const result = await admin.run(argsFor(file));
       assert.equal(result.code, 1); assert.ok(!result.text.includes(file)); assert.ok(!result.text.includes(value.slice(0, 12)));
       assert.deepEqual(await withKit(admin, (kit) => kit.vault.list()), []);
     }
     const emptyFile = await importFile(admin, `PORTAL_USER=\nPORTAL_PASSWORD=${value}`);
-    const empty = await admin.run(await importArgs(admin,emptyFile,id));
+    const empty = await admin.run(argsFor(emptyFile));
     assert.equal(empty.code, 1); assert.match(empty.text, /PORTAL_USER：是空的/);
     assert.deepEqual(await withKit(admin, (kit) => kit.vault.list()), []);
     const linked = join(admin.deployment.dataDir, 'linked.env');
     await symlink(join(admin.deployment.dataDir, 'synthetic.env'), linked);
     for (const path of [admin.deployment.dataDir, linked]) {
-      const refused = await admin.run(await importArgs(admin,path,id));
+      const refused = await admin.run(argsFor(path));
       assert.equal(refused.code, 1); assert.ok(!refused.text.includes(path));
     }
     const file = await importFile(admin, `PORTAL_USER=has:colon\nPORTAL_PASSWORD=${value}`); secrets.add('has:colon');
-    assert.equal((await admin.run(['secret', 'import', '--env-file', file, '--basic', `PORTAL_USER:PORTAL_PASSWORD=${await nameOf(admin,id,'username')}`, '--reason', 'DEMO_IMPORT'])).code, 1);
+    assert.equal((await admin.run(['secret', 'import', '--env-file', file, '--basic', `PORTAL_USER:PORTAL_PASSWORD=${u}`, '--reason', 'DEMO_IMPORT'])).code, 1);
     assert.deepEqual(await withKit(admin, (kit) => kit.vault.list()), []);
   });
 
   test('authorization, vault and mapping syntax are checked before opening the environment file', async () => {
-    const admin = await setup(); const id = await importResource(admin); const missingFile = join(admin.deployment.dataDir, 'must-not-open');
-    const duplicate = await admin.run([...await importArgs(admin,missingFile,id), '--key', `OTHER=${await nameOf(admin,id,'username')}`]);
+    const admin = await setup(); const missingFile = join(admin.deployment.dataDir, 'must-not-open');
+    const u = 'DEMO_ORDER_USER', p = 'DEMO_ORDER_PASS';
+    const baseArgs = ['secret', 'import', '--env-file', missingFile, '--key', `PORTAL_USER=${u}`, '--key', `PORTAL_PASSWORD=${p}`, '--digest', `${p}=sha512_base64`, '--short', u, '--reason', 'DEMO_IMPORT'];
+    const duplicate = await admin.run([...baseArgs, '--key', `OTHER=${u}`]);
     assert.notEqual(duplicate.code, 0); assert.doesNotMatch(duplicate.text, /环境文件/);
     const user = await userWithToken(admin, '导入普通用户');
-    assert.match((await admin.run(await importArgs(admin,missingFile,id), { [OPERATOR_TOKEN_VARIABLE]: user })).text, /管理员/);
+    assert.match((await admin.run(baseArgs, { [OPERATOR_TOKEN_VARIABLE]: user })).text, /管理员/);
     admin.tokens!.value = null;
-    assert.match((await admin.run(await importArgs(admin,missingFile,id))).text, /没有找到/);
-    const noKey = await setup({ deployment: { key: false } }); const noKeyId = await importResource(noKey);
-    assert.match((await noKey.run(await importArgs(noKey,missingFile,noKeyId))).text, /主密钥不可用/);
-    const dry = await noKey.run([...await importArgs(noKey,missingFile,noKeyId), '--dry-run']);
+    assert.match((await admin.run(baseArgs)).text, /没有找到/);
+    const noKey = await setup({ deployment: { key: false } });
+    assert.match((await noKey.run(baseArgs)).text, /主密钥不可用/);
+    const dry = await noKey.run([...baseArgs, '--dry-run']);
     assert.match(dry.text, /环境文件/); assert.doesNotMatch(dry.text, /主密钥不可用/);
   });
 });
@@ -1935,38 +2059,43 @@ test('review 1: resource read exposes connector diagnostics only with the explic
 
 
 test('review 5: dry-run and real import validate every value before the first write', async () => {
-  const admin = await setup(); const first = await importResource(admin); const second = await addImportResource(admin,'production');
+  const admin = await setup();
+  const u1 = 'DEMO_REV5_USER_A', p2 = 'DEMO_REV5_PASS_B';
   for (const value of ['SensitiveCtlPrivate95\tValue', 'X'.repeat(4097)]) {
     secrets.add(value); secrets.add(value.slice(0, 12));
     const file = await importFile(admin, `PORTAL_USER=reader\nBAD=${value}`);
-    const args = ['secret', 'import', '--env-file', file, '--key', `PORTAL_USER=${await nameOf(admin,first,'username')}`, '--key', `BAD=${await nameOf(admin,second,'password')}`, '--reason', 'DEMO_IMPORT'];
+    const args = ['secret', 'import', '--env-file', file, '--key', `PORTAL_USER=${u1}`, '--key', `BAD=${p2}`, '--reason', 'DEMO_IMPORT'];
     for (const suffix of [['--dry-run'], []]) {
       const result = await admin.run([...args, ...suffix]); assert.equal(result.code, 1); assert.match(result.text, /BAD/);
       assert.deepEqual(await withKit(admin, kit => kit.vault.list()), []);
     }
-    await withKit(admin, async kit => {
-      const hub = await assembleHub(loadServerConfig(admin.deployment.env), kit, { requireOsIsolation, log: line => admin.deployment.printed.push(line) });
-      const by = (await kit.principals.findByName('根管理员'))!;
-      await assert.rejects(setSyntheticCredentials(kit, hub.connectors, by, second, { password: value }));
-    });
   }
+  const id = await importResource(admin);
+  await withKit(admin, async kit => {
+    const hub = await assembleHub(loadServerConfig(admin.deployment.env), kit, { requireOsIsolation, log: line => admin.deployment.printed.push(line) });
+    const by = (await kit.principals.findByName('根管理员'))!;
+    for (const value of ['SensitiveCtlPrivate95\tValue', 'X'.repeat(4097)]) {
+      await assert.rejects(setSyntheticCredentials(kit, hub.connectors, by, id, { password: value }));
+    }
+  });
   const valid = 'V'.repeat(4096); secrets.add(valid);
   const file = await importFile(admin, `PORTAL_USER=${valid}`);
-  const args = ['secret', 'import', '--env-file', file, '--key', `PORTAL_USER=${await nameOf(admin,first,'username')}`, '--reason', 'DEMO_IMPORT'];
+  const userSecret = await nameOf(admin, id, 'username');
+  const args = ['secret', 'import', '--env-file', file, '--key', `PORTAL_USER=${userSecret}`, '--reason', 'DEMO_IMPORT'];
   await expectOk(admin, [...args, '--dry-run']); await expectOk(admin, args);
-  assert.equal((await withKit(admin, kit => storedNamed(kit,first,'username')))?.length, 4096);
+  assert.equal((await withKit(admin, kit => storedNamed(kit, id, 'username')))?.length, 4096);
 });
 
 
 test('review 6: missing and empty keys refuse explicitly with corrective hints and no writes', async () => {
-  const admin = await setup(); const id = await importResource(admin);
+  const admin = await setup();
+  const args = (file: string) => ['secret', 'import', '--env-file', file, '--key', 'PORTAL_USER=DEMO_REV6_U', '--key', 'PORTAL_PASSWORD=DEMO_REV6_P', '--digest', 'DEMO_REV6_P=sha512_base64', '--short', 'DEMO_REV6_U', '--reason', 'DEMO_IMPORT'];
   for (const body of [`PORTAL_USER=reader`, `PORTAL_USER=\nPORTAL_PASSWORD=${PASSWORD}`]) {
-    const file = await importFile(admin, body); const result = await admin.run(await importArgs(admin,file,id));
+    const file = await importFile(admin, body); const result = await admin.run(args(file));
     assert.equal(result.code, 1); assert.match(result.text, /未写入任何密钥/); assert.match(result.text, /--dry-run/);
     assert.deepEqual(await withKit(admin, kit => kit.vault.list()), []);
     if (body.includes('PORTAL_USER=\n')) assert.match(result.text, /PORTAL_USER：是空的/);
   }
-
 });
 
 
@@ -2005,22 +2134,23 @@ test('Basic import validates encoding and sends the declared static Authorizatio
     const pack = await writePack(join(packRoot, 'synthetic-basic'), { id: 'demo-basic', version: '1.0.0', kind: 'system',
       title: '合成头值认证', description: '合成只读认证核对', files: { 'system.json': profile } });
     await expectOk(admin, ['pack', 'publish', pack.dir]);
+    const authSecret = 'DEMO_BASIC_AUTH_1';
+    const args = (file: string) => ['secret', 'import', '--env-file', file, '--basic', `USER:PASS=${authSecret}`, '--reason', 'DEMO_IMPORT'];
+    const colonFile = await importFile(admin, `USER=has:colon\nPASS=${password}`); secrets.add('has:colon');
+    const colon = await admin.run(args(colonFile)); assert.equal(colon.code, 1); assert.match(colon.text, /用户名含冒号/);
+    assert.deepEqual(await withKit(admin, kit => kit.vault.list()), []);
+    const file = await importFile(admin, `USER=${username}\nPASS=${password}`);
+    await expectOk(admin, [...args(file), '--dry-run']);
+    assert.deepEqual(await withKit(admin, kit => kit.vault.list()), []);
+    await expectOk(admin, args(file));
     const added = await expectOk(admin, ['resource', 'add', 'demo-basic', '--name', '合成认证', '--environment', 'test',
-      '--origin', `repository=${stub.origin}`, '--allow-plaintext', 'repository', ...syntheticCredentialArgs('authorization')]);
+      '--origin', `repository=${stub.origin}`, '--allow-plaintext', 'repository', '--credential', `authorization=${authSecret}`]);
     assert.doesNotMatch(added.out.join('\n'), /res_/);
     const id = resourceIdFromAdded(added);
     await expectOk(admin,['resource','assign',id,'--all']);
-    const args = async (file: string) => ['secret', 'import', '--env-file', file, '--basic', `USER:PASS=${await nameOf(admin,id,'authorization')}`, '--reason', 'DEMO_IMPORT'];
-    const colonFile = await importFile(admin, `USER=has:colon\nPASS=${password}`); secrets.add('has:colon');
-    const colon = await admin.run(await args(colonFile)); assert.equal(colon.code, 1); assert.match(colon.text, /用户名含冒号/);
-    assert.deepEqual(await withKit(admin, kit => kit.vault.list()), []);
-    const file = await importFile(admin, `USER=${username}\nPASS=${password}`);
-    await expectOk(admin, [...await args(file), '--dry-run']);
-    assert.deepEqual(await withKit(admin, kit => kit.vault.list()), []);
-    await expectOk(admin, await args(file));
     assert.equal(await withKit(admin, kit => storedNamed(kit,id,'authorization')), header);
     await expectOk(admin, ['resource', 'read', id, 'document', 'synthetic-file', '--events']);
-    assert.equal(stub.requests.length, 1);
+    assert.equal(stub.requests.length, 2, 'one reachability probe during add verification and one read');
   } finally { await stub.close(); }
 });
 

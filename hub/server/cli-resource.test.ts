@@ -12,13 +12,17 @@ const team = 'tm_0123456789abcdefghjkmnpqrs';
 const admin: Principal = { id: 'usr_0123456789abcdefghjkmnpqrs', name: '合成管理员', role: 'admin' };
 const record = { id: 'synthetic-resource', name: '合成资源', system_pack: 'synthetic-system', environment: ENVIRONMENT[0] };
 const args = ['add', record.system_pack, '--name=' + record.name, '--environment=' + record.environment, '--origin=api=https://192.0.2.1'];
-function fixture(options: { denied?: boolean; addError?: Error; assignmentError?: Error } = {}) {
+function fixture(options: { denied?: boolean; addError?: Error; assignmentError?: Error; verifyResult?: { ok: boolean; reason: string | null; hint: string | null; code: string | null; stopped: boolean; report: null } } = {}) {
   const out: string[] = [], calls: unknown[][] = [];
   const unused = () => { throw new Error('must not access storage'); };
   const ctx: CliContext = { io: { stdout: line => out.push(line), stderr: unused, env: {}, cwd: tmpdir() }, config: unused, records: async () => unused(), deps: async () => unused(), actingAdmin: async () => unused() };
   const hub = {
     resources: { list: async () => [record] },
     connectors: { admin: {
+      verifyConnection: async (by: Principal, input: unknown) => {
+        calls.push(['verify', by, input]);
+        return options.verifyResult ?? { ok: true, reason: null, hint: null, code: null, stopped: false, report: null };
+      },
       addResource: async (by: Principal, input: unknown) => { calls.push(['add', by, input]); if (options.addError) throw options.addError; return record; },
       describe: async () => ({ credentials: [] }),
     } },
@@ -41,8 +45,8 @@ test('resource add uses the created resource identity for explicit whole-Hub or 
   for (const [flag, subject] of [['--all', WHOLE_HUB], ['--team=' + team, team], ['--team=合成团队', team]]) {
     const f = fixture();
     assert.equal(await resourceCommand(f.session, [...args, flag]), 0);
-    assert.deepEqual(f.calls.map(call => call[0]), ['add', 'assign']);
-    assert.deepEqual(f.calls[1], ['assign', admin, record.id, subject]);
+    assert.deepEqual(f.calls.map(call => call[0]), ['verify', 'add', 'assign']);
+    assert.deepEqual(f.calls[2], ['assign', admin, record.id, subject]);
     assert.match(f.out[0], /已添加资源 合成资源/);
     assert.doesNotMatch(f.out.join('\n'), /synthetic-resource|res_/);
     assert.match(f.out[1], subject === WHOLE_HUB ? /已分配给全体成员/ : /已分配给团队 合成团队/);
@@ -72,10 +76,24 @@ test('resource assign and unassign name a team by its name or its number, and th
 test('resource add without an audience stays unassigned and discloses that nobody can use it', async () => {
   const f = fixture();
   assert.equal(await resourceCommand(f.session, args), 0);
-  assert.deepEqual(f.calls.map(call => call[0]), ['add']);
+  assert.deepEqual(f.calls.map(call => call[0]), ['verify', 'add']);
   assert.match(f.out[0], /已添加资源 合成资源/);
   assert.doesNotMatch(f.out.join('\n'), /synthetic-resource|res_/);
   assert.match(f.out[1], /还没有分配，暂时谁都不能使用/);
+});
+
+test('resource add refuses without calling addResource when live verification fails', async () => {
+  const f = fixture({
+    verifyResult: { ok: false, reason: '连接失败：角色「api」连不上来源。', hint: '请核对访问地址后重试。', code: 'SOURCE_UNREACHABLE', stopped: false, report: null },
+  });
+  await assert.rejects(resourceCommand(f.session, [...args, '--all']), (error: unknown) => {
+    assert.ok(error instanceof CliError);
+    assert.match(error.message, /连不上来源/);
+    assert.equal(error.hint, '请核对访问地址后重试。');
+    return true;
+  });
+  assert.deepEqual(f.calls.map(call => call[0]), ['verify']);
+  assert.deepEqual(f.out, []);
 });
 
 test('resource add rejects conflicting or malformed targets and retains administrator permission before writes', async () => {
@@ -109,14 +127,14 @@ test('resource add reports the committed creation when assignment fails without 
       assert.equal(error.hint, assignmentError instanceof CliError ? '请核对团队' : null);
       return true;
     });
-    assert.deepEqual(f.calls.map(call => call[0]), ['add', 'assign']);
+    assert.deepEqual(f.calls.map(call => call[0]), ['verify', 'add', 'assign']);
     assert.equal(f.out.length, 1);
     assert.match(f.out[0], /已添加资源 合成资源/);
     assert.doesNotMatch(f.out[0], /synthetic-resource|res_/);
   }
   const f = fixture({ addError: new CliError('接入失败') });
   await assert.rejects(resourceCommand(f.session, [...args, '--all']), /接入失败/);
-  assert.deepEqual(f.calls.map(call => call[0]), ['add']);
+  assert.deepEqual(f.calls.map(call => call[0]), ['verify', 'add']);
   assert.deepEqual(f.out, []);
 });
 
@@ -128,11 +146,14 @@ test('resource list, update and show print names without internal ids', async ()
   const unused = () => { throw new Error('must not access storage'); };
   const ctx: CliContext = { io: { stdout: line => out.push(line), stderr: unused, env: {}, cwd: tmpdir() }, config: unused, records: async () => unused(), deps: async () => unused(), actingAdmin: async () => unused() };
   const described = { ...listing, credentials: [] as { name: string; entry: string; set: boolean; digest: string }[] };
+  let verifyOk = true;
+  let updated = false;
   const hub = {
     resources: { list: async () => [listing] },
     connectors: { admin: {
+      verifyConnection: async () => verifyOk ? { ok: true, reason: null, hint: null, code: null, stopped: false, report: null } : { ok: false, reason: '连接失败：新地址不可达。', hint: '请核对地址。', code: 'SOURCE_UNREACHABLE', stopped: false, report: null },
       describe: async () => described,
-      updateResource: async () => ({ ...listing, name: '乙' }),
+      updateResource: async () => { updated = true; return { ...listing, name: '乙' }; },
     } },
     records: {
       authorizations: {
@@ -156,6 +177,13 @@ test('resource list, update and show print names without internal ids', async ()
   assert.equal(await resourceCommand(session, ['update', listing.id, '--name', '乙']), 0);
   assert.match(out[0], /已更新资源 乙（业务系统接入 synthetic-system@1\.0\.0，环境 测试）/);
   assert.doesNotMatch(out.join('\n'), /res_/);
+  assert.equal(updated, true);
+  updated = false;
+  out.length = 0;
+  verifyOk = false;
+  await assert.rejects(resourceCommand(session, ['update', listing.id, '--origin', 'api=https://192.0.2.2']), /新地址不可达/);
+  assert.equal(updated, false, 'failed update verification must not save');
+  verifyOk = true;
   out.length = 0;
   assert.equal(await resourceCommand(session, ['show', listing.id]), 0);
   assert.equal(out[0], '合成资源 synthetic-system@1.0.0');

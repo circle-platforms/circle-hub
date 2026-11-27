@@ -487,6 +487,49 @@ export class HttpSource {
     return declaration.timeout_ms ?? this.#timeoutMs;
   }
 
+  /**
+   * Read-only reachability probe for a role that had no argument-free route exercised during connection verification.
+   * Enforces URL canonicalization, manual redirects, plaintext refusal when credentials apply, byte limits, and timeout.
+   */
+  async probeRole(role: string, credential: { name: string; value: string } | null = null): Promise<{ status: number; code: string | null }> {
+    const base = this.#bases.get(role);
+    if (base === undefined) throw new ConnectorError('ORIGIN_REFUSED', `资源没有为角色 ${role} 配置地址`, { layer: 'transport', detail: { role } });
+    const url = this.#url(role, '/', {});
+    if (credential !== null) {
+      this.#redactor.addSent(credential.value);
+      this.#plaintext(url, role);
+    }
+    const headers: Record<string, string> = { accept: '*/*', 'user-agent': 'circle-hub' };
+    if (credential !== null) headers[credential.name] = credential.value;
+    const release = await this.#limiter.acquire();
+    let raw: RawAnswer;
+    try {
+      raw = await this.#send(url, 'GET', headers, undefined, LOGIN_MAX_BYTES, this.#timeoutMs, `probe:${role}`);
+    } finally {
+      release();
+    }
+    let code: string | null = null;
+    if (this.#envelope !== null) {
+      try {
+        const json = JSON.parse(decodeText(raw.bytes, raw.mediaType || 'application/json'));
+        const envCode = atPointer(json, this.#envelope.code);
+        if (typeof envCode === 'string' || typeof envCode === 'number') code = String(envCode);
+        if (credential !== null && envCode !== undefined && sameCode(envCode, this.#envelope.expired)) {
+          throw new ConnectorError('SOURCE_LOGIN_EXPIRED', `角色 ${role} 的凭据失效（信封码 ${code}）`, { layer: 'envelope', detail: { route: role, status: raw.status, envelope_code: code } });
+        }
+      } catch (error) {
+        if (error instanceof ConnectorError) throw error;
+      }
+    }
+    if (credential !== null && (raw.status === 401 || raw.status === 403)) {
+      throw new ConnectorError('CREDENTIAL_REFUSED', `角色 ${role} 的凭据被拒绝（HTTP ${raw.status}）`, { layer: 'transport', detail: { route: role, status: raw.status } });
+    }
+    if (raw.status >= 500) {
+      throw new ConnectorError('SOURCE_HTTP_STATUS', `角色 ${role} 返回服务错误（HTTP ${raw.status}）`, { layer: 'transport', detail: { route: role, status: raw.status } });
+    }
+    return { status: raw.status, code };
+  }
+
   #url(role: string, path: string, query: Record<string, string>): URL {
     const base = this.#bases.get(role);
     if (base === undefined) throw new ConnectorError('ORIGIN_REFUSED', `资源没有为角色 ${role} 配置地址`, { layer: 'transport', detail: { role } });

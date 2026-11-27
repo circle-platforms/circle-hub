@@ -577,3 +577,9 @@ Shared-stop repair messages retain the actual secret names and the resource id s
 外部对象解析、带操作者的接受探测及直接 executeRead 均经 records 的 authorizations.canUseResource 核对。嵌套读取在使用缓存前重新解析资源，沿同一权限边界检查。没有操作者的接受探测只检查声明并返回布尔值，不发业务读取请求。管理 catalog 保持仅管理员可用；已有运行、冻结记录和历史原件的读取语义不在这里改写。
 
 合成资源读取夹具显式写入全体成员的 resource_assign 分配；新权限测试直接配置未分配资源，覆盖无分配、全体分配撤回、团队移出和停用。开发和验证仅使用临时 PostgreSQL、合成记录及回环 HTTP 来源。
+
+## 2026-11-27 接入前当场验证（`verifySystemConnection`）
+
+- 无论是控制台 `system-add` / `resource-add` 还是 CLI `resource add` / `resource update`（修改包、环境、地址、明文放行或凭据项时），保存配置前一律经 `connectors.admin.verifyConnection`（`trial.ts` 的 `verifySystemConnection`）当场做一次只读可达性与至多一次登录验证：
+  - 同时支持控制台当场填写的原始凭据与 CLI/密钥库预置的具名密钥（按 `digest_rule` 处理，不重复计算摘要），所有声明的角色在未命中无参试读路由时会经 `HttpSource.probeRole` 发送只读 `GET /` 探测；
+  - 对含认证的角色在发请求前校验明文 HTTP 放行，失败登录共用 `TrialLoginStops` 绝不重试，支持公用与个人账号；任一检查不通过立即返回带原因与修复提示的结果并在 CLI / 控制台当场拒收，不写入资源配置或密钥。

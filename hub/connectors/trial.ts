@@ -11,10 +11,11 @@
 // is the refusal a read meets. A route that needs arguments is reported as not tried: no argument is invented. The report names routes, statuses, codes, sizes and times, never a body,
 // a header value, a host or a credential; the admin log events pass the redactor.
 import { createHash } from 'node:crypto';
-import type { Environment } from '../../contracts/generated/vocabulary.ts';
+import type { DigestRule, Environment } from '../../contracts/generated/vocabulary.ts';
 import { ResourceRecord, type HttpMethod, type RouteDeclaration, type SystemProfile } from '../../contracts/src/resources.ts';
-import { canonicalBytes, type RecordStore, type Vault } from '../records/api.ts';
-import { CONNECTOR_ERRORS, ConnectorError, isConnectorErrorCode } from './errors.ts';
+import { VariableName } from '../../contracts/src/variables.ts';
+import { canonicalBytes, VariableError, VaultReadinessError, type RecordStore, type Vault } from '../records/api.ts';
+import { CONNECTOR_ERRORS, ConnectorError, isConnectorErrorCode, type ConnectorErrorCode } from './errors.ts';
 import { HttpSource, type ConnectorLog, type FetchLike } from './http.ts';
 import { fillTemplate } from './login.ts';
 import type { LoadedProfile } from './profiles.ts';
@@ -158,6 +159,20 @@ export interface SystemTrialReport {
   saved: false;
 }
 
+export interface SystemVerifyInput extends SystemTrialInput {
+  /** Vault secret names referenced by credential items (`--credential item=NAME` or console field). */
+  credential_names?: Record<string, string>;
+}
+
+export interface SystemVerifyResult {
+  ok: boolean;
+  reason: string | null;
+  hint: string | null;
+  code: ConnectorErrorCode | null;
+  stopped: boolean;
+  report: SystemTrialReport | null;
+}
+
 export interface SystemTrialOptions {
   store: Pick<RecordStore, 'put'>;
   load: (ref: string) => Promise<LoadedProfile>;
@@ -167,6 +182,11 @@ export interface SystemTrialOptions {
   log?: ConnectorLog;
   /** The logins that failed in earlier trials, by digest (TrialLoginStops). */
   failedLogins: FailedLogins;
+}
+
+export interface SystemVerifyOptions extends SystemTrialOptions {
+  /** Reads and redacts a stored secret from the vault when raw values are not supplied inline. */
+  resolveSecret?: (name: string) => Promise<{ value: string; digest_rule: DigestRule }>;
 }
 
 const PLACEHOLDER_RESOURCE = `res_${'0'.repeat(26)}`;
@@ -262,7 +282,6 @@ export async function forgetTrialLogin(options: Pick<SystemTrialOptions, 'load' 
 /** Runs one trial. The caller has checked that `by` is an administrator. */
 export async function trialSystem(options: SystemTrialOptions, input: SystemTrialInput, by: string): Promise<SystemTrialReport> {
   const { started, pack, profile, declared, resource, values } = await prepareTrial(options, input, by);
-  const auth = profile.auth;
   const event = (name: string, detail: Record<string, unknown>) => {
     if (options.log === undefined) return;
     try {
@@ -271,7 +290,76 @@ export async function trialSystem(options: SystemTrialOptions, input: SystemTria
       // A failing log sink never fails a trial.
     }
   };
-  event('resource_trial', { system_pack: `${pack.id}@${pack.version}`, environment: input.environment });
+  const { answer } = await executeProbe(options, { started, pack, profile, declared, resource, values, event }, false);
+  await saveTrialRecord(options.store, by, pack, input.environment, answer, event);
+  return answer;
+}
+
+function verifyHint(code: string | null): string {
+  switch (code) {
+    case 'PLAINTEXT_REFUSED':
+      return '请改用 https:// 地址，或在配置中明确为该角色允许明文 HTTP。';
+    case 'LOGIN_FAILED':
+      return '请核对用户名、密码与登录地址（可用公用或个人账号）；同一组失败凭据不会自动重试。';
+    case 'CREDENTIAL_MISSING':
+      return '请填写凭据内容，或先用 circle-hub secret set 设置密钥并通过 --credential 关联。';
+    case 'CREDENTIAL_REFUSED':
+    case 'SOURCE_LOGIN_EXPIRED':
+      return '请核对凭据内容、摘要规则或账号权限后重试。';
+    case 'SOURCE_UNREACHABLE':
+    case 'SOURCE_TIMEOUT':
+    case 'ORIGIN_REFUSED':
+      return '请核对访问地址（协议、主机、端口）、网络连通性与 TLS 证书后重试。';
+    default:
+      return '请根据错误信息修正配置或目标系统状态后再试。';
+  }
+}
+
+async function saveTrialRecord(
+  store: Pick<RecordStore, 'put'>,
+  by: string,
+  pack: LoadedProfile['pack'],
+  environment: Environment,
+  answer: SystemTrialReport,
+  event: (name: string, detail: Record<string, unknown>) => void,
+): Promise<void> {
+  try {
+    const body = TrialRecord.parse({
+      action: 'trial', run: null, item: null, inputs: [], component: 'connectors@1', lease: null,
+      started_at: answer.started_at, ended_at: answer.ended_at, result: 'completed', error_code: null,
+      principal: by, system_pack: { id: pack.id, version: pack.version }, environment,
+      auth: { sent: answer.auth.sent, ok: answer.auth.ok, code: answer.auth.code },
+      routes: answer.routes.map(({ route, tried, ok, status, code, ms }) => ({ route, tried, ok, status, code, ms })),
+    });
+    await store.put({ kind: 'action', schema: TRIAL_REPORT_SCHEMA, provenance: 'observed', body,
+      index: [{ key: 'action.kind', value: body.action }, { key: 'action.user', value: by }],
+    });
+  } catch {
+    event('resource_trial_record_failed', { code: 'STORE_FAILED' });
+  }
+}
+
+interface PreparedProbe {
+  started: Date;
+  pack: LoadedProfile['pack'];
+  profile: SystemProfile;
+  declared: { name: string; digest: DigestRule }[];
+  resource: ReturnType<typeof ResourceRecord.parse>;
+  values: Record<string, string>;
+  event: (name: string, detail: Record<string, unknown>) => void;
+}
+
+async function executeProbe(options: SystemTrialOptions, prepared: PreparedProbe, enforcePlaintextEarly: boolean): Promise<{
+  answer: SystemTrialReport;
+  http: HttpSource;
+  header: { name: string; value: string } | null;
+  carriers: Set<string>;
+  probedRoles: Set<string>;
+  loginStopped: boolean;
+}> {
+  const { started, pack, profile, declared, resource, values, event } = prepared;
+  const auth = profile.auth;
+  event('resource_trial', { system_pack: `${pack.id}@${pack.version}`, environment: resource.environment });
   const http = new HttpSource({
     resource: 'trial',
     origins: resource.origins,
@@ -288,6 +376,33 @@ export async function trialSystem(options: SystemTrialOptions, input: SystemTria
   const report: SystemTrialReport['auth'] = { kind: auth.kind, sent: false, ok: null, reason: null, code: null, message: null, ms: null };
   let header: { name: string; value: string } | null = null;
   let carriers = new Set<string>();
+  const probedRoles = new Set<string>();
+  let loginStopped = false;
+
+  // Check plaintext rules on all credential-carrying roles before sending any login request.
+  if (enforcePlaintextEarly && auth.kind !== 'none') {
+    const checkedRoles = auth.kind === 'login_token' ? [...new Set([auth.login.role, ...auth.roles])] : auth.roles;
+    for (const role of checkedRoles) {
+      const originUrl = new URL(resource.origins[role]);
+      if (originUrl.protocol === 'http:' && !resource.allow_plaintext.includes(originUrl.origin)) {
+        report.ok = false;
+        report.code = 'PLAINTEXT_REFUSED';
+        report.message = CONNECTOR_ERRORS.PLAINTEXT_REFUSED;
+        report.reason = `角色 ${role} 的地址是明文 HTTP，资源没有为它声明允许明文`;
+        const answer: SystemTrialReport = {
+          system_pack: { id: pack.id, version: pack.version, digest: pack.digest },
+          environment: resource.environment,
+          auth: report,
+          routes: [],
+          started_at: started.toISOString(),
+          ended_at: options.now().toISOString(),
+          saved: false,
+        };
+        return { answer, http, header, carriers, probedRoles, loginStopped };
+      }
+    }
+  }
+
   if (auth.kind === 'none') {
     report.reason = '系统包声明不需要认证';
   } else if (auth.kind === 'static_header') {
@@ -309,9 +424,12 @@ export async function trialSystem(options: SystemTrialOptions, input: SystemTria
       // A record of failures that cannot be read may hold these very values: the login is not sent.
       const failedBefore = await options.failedLogins.has(key).catch(() => null);
       if (failedBefore !== false) {
+        if (enforcePlaintextEarly) report.code = failedBefore === true ? 'LOGIN_FAILED' : 'STORE_FAILED';
         report.reason = failedBefore === true ? TRIAL_LOGIN_STOPPED : '登录失败记录不可读，未登录';
+        loginStopped = failedBefore === true;
       } else {
         const sentAt = options.now().getTime();
+        probedRoles.add(auth.login.role);
         try {
           const answer = await http.login(auth.login, body);
           report.sent = true;
@@ -327,7 +445,10 @@ export async function trialSystem(options: SystemTrialOptions, input: SystemTria
           report.message = failure(error);
           // A login the source may have judged is never sent again with the same values; one that provably never reached
           // the source (no connection) may be.
-          if (sent && error.detail.delivered !== false && !(await options.failedLogins.add(key))) event('resource_trial_failure_unkept', {});
+          if (sent && error.detail.delivered !== false) {
+            loginStopped = true;
+            if (!(await options.failedLogins.add(key))) event('resource_trial_failure_unkept', {});
+          }
         }
         report.ms = options.now().getTime() - sentAt;
       }
@@ -359,6 +480,7 @@ export async function trialSystem(options: SystemTrialOptions, input: SystemTria
     }
     tried += 1;
     row.tried = true;
+    probedRoles.add(route.role);
     const sentAt = options.now().getTime();
     try {
       // No `received` hook: the answer is interpreted in memory and dropped, never stored.
@@ -385,26 +507,138 @@ export async function trialSystem(options: SystemTrialOptions, input: SystemTria
   event('resource_trial_done', { system_pack: `${pack.id}@${pack.version}`, login: report.ok, tried, routes: routes.length });
   const answer: SystemTrialReport = {
     system_pack: { id: pack.id, version: pack.version, digest: pack.digest },
-    environment: input.environment,
+    environment: resource.environment,
     auth: report,
     routes,
     started_at: started.toISOString(),
     ended_at: ended.toISOString(),
     saved: false,
   };
+  return { answer, http, header, carriers, probedRoles, loginStopped };
+}
+
+/**
+ * Verifies target reachability and single-attempt authentication right before adding or updating a resource.
+ * Never retries a failed login and never saves resource configuration or credential contents on failure.
+ */
+export async function verifySystemConnection(options: SystemVerifyOptions, input: SystemVerifyInput, by: string): Promise<SystemVerifyResult> {
+  const fail = (code: ConnectorErrorCode | null, reason: string, hint: string | null = verifyHint(code), stopped = false, report: SystemTrialReport | null = null): SystemVerifyResult => ({
+    ok: false, reason, hint, code, stopped, report,
+  });
+  const started = options.now();
+  const safeBy = /^usr_[0-9a-z]{26}$/.test(by) ? by : PLACEHOLDER_USER;
+  const event = (name: string, detail: Record<string, unknown>) => {
+    if (options.log === undefined) return;
+    try {
+      options.log({ at: options.now().toISOString(), event: name, resource: null, ...(options.redactor.value(detail) as Record<string, unknown>) });
+    } catch {
+      // A failing log sink never fails verification.
+    }
+  };
+  let loaded: LoadedProfile;
   try {
-    const body = TrialRecord.parse({
-      action: 'trial', run: null, item: null, inputs: [], component: 'connectors@1', lease: null,
-      started_at: answer.started_at, ended_at: answer.ended_at, result: 'completed', error_code: null,
-      principal: by, system_pack: { id: pack.id, version: pack.version }, environment: input.environment,
-      auth: { sent: report.sent, ok: report.ok, code: report.code },
-      routes: routes.map(({ route, tried, ok, status, code, ms }) => ({ route, tried, ok, status, code, ms })),
-    });
-    await options.store.put({ kind: 'action', schema: TRIAL_REPORT_SCHEMA, provenance: 'observed', body,
-      index: [{ key: 'action.kind', value: body.action }, { key: 'action.user', value: by }],
-    });
-  } catch {
-    event('resource_trial_record_failed', { code: 'STORE_FAILED' });
+    loaded = await options.load(String(input?.system_pack));
+  } catch (error) {
+    const code = error instanceof ConnectorError ? error.code : 'PACK_UNAVAILABLE';
+    return fail(code, `连接失败：${error instanceof ConnectorError ? error.message : '业务系统接入不可用'}。`);
   }
-  return answer;
+  const { pack, profile } = loaded;
+  const declared = declaredCredentials(profile);
+  const parsed = ResourceRecord.safeParse({
+    schema: 'resource@1',
+    id: PLACEHOLDER_RESOURCE,
+    system_pack: `${pack.id}@${pack.version}`,
+    system_pack_digest: pack.digest,
+    name: '连接验证',
+    environment: input.environment,
+    origins: input.origins,
+    allow_plaintext: input.allow_plaintext ?? [],
+    credentials: Object.fromEntries(declared.map((c) => [c.name, PLACEHOLDER_SECRET])),
+    credential_digests: Object.fromEntries(declared.map((c) => [c.name, c.digest])),
+    settings: {},
+    created_by: safeBy,
+    created_at: started.toISOString(),
+  });
+  if (!parsed.success) return fail('RESOURCE_INVALID', `连接失败：配置不符合资源规则（${issuesOf(parsed.error)}）。`);
+  const problem = profileProblem(parsed.data, profile);
+  if (problem !== null) return fail('RESOURCE_INVALID', `连接失败：${problem}。`);
+  const typed = input.credentials ?? {};
+  const named = input.credential_names ?? {};
+  for (const name of [...Object.keys(typed), ...Object.keys(named)]) {
+    if (!declared.some((c) => c.name === name)) return fail('RESOURCE_INVALID', `连接失败：系统包没有声明凭据 ${name}。`);
+  }
+  const values: Record<string, string> = {};
+  for (const credential of declared) {
+    const inline = typed[credential.name];
+    if (typeof inline === 'string' && inline !== '') {
+      options.redactor.add(inline);
+      values[credential.name] = storedCredential(inline, credential.digest);
+      options.redactor.addSent(values[credential.name]);
+      continue;
+    }
+    const secretName = named[credential.name];
+    if (typeof secretName !== 'string' || secretName.trim() === '') {
+      return fail('CREDENTIAL_MISSING', `连接失败：缺少凭据「${credential.name}」。`, `请先设置密钥并用 --credential ${credential.name}=<密钥名> 关联，或在控制台填写凭据名称与内容后再接入。`);
+    }
+    const validName = VariableName.safeParse(secretName.trim());
+    if (!validName.success) {
+      return fail('RESOURCE_INVALID', `连接失败：凭据「${credential.name}」的密钥名称不合法。`);
+    }
+    if (options.resolveSecret === undefined) {
+      return fail('CREDENTIAL_MISSING', `连接失败：凭据「${credential.name}」关联的密钥 ${validName.data} 无法在当前上下文读取。`);
+    }
+    let material: { value: string; digest_rule: DigestRule };
+    try {
+      material = await options.resolveSecret(validName.data);
+    } catch (error) {
+      const safe = error instanceof ConnectorError || error instanceof VaultReadinessError || error instanceof VariableError
+        ? error.message
+        : '密钥还没有设置或密钥库不可读';
+      return fail('CREDENTIAL_MISSING', `连接失败：凭据「${credential.name}」的密钥 ${validName.data} 不可用（${safe}）。`, `请先执行 circle-hub secret set --name ${validName.data} 并确认密钥库可用后再接入。`);
+    }
+    if (material.digest_rule !== 'plain' && material.digest_rule !== credential.digest) {
+      return fail('CREDENTIAL_MISSING', `连接失败：密钥 ${validName.data} 的摘要规则与系统包声明不一致。`, '请改用新的密钥名重新设置并调整摘要规则后接入。');
+    }
+    options.redactor.add(material.value);
+    const wire = material.digest_rule === credential.digest ? material.value : storedCredential(material.value, credential.digest);
+    options.redactor.addSent(wire);
+    values[credential.name] = wire;
+  }
+
+  const probe = await executeProbe(options, { started, pack, profile, declared, resource: parsed.data, values, event }, true);
+  const { answer, http, header, carriers, probedRoles, loginStopped } = probe;
+
+  if (answer.auth.code === 'PLAINTEXT_REFUSED') {
+    await saveTrialRecord(options.store, safeBy, pack, parsed.data.environment, answer, event);
+    return fail('PLAINTEXT_REFUSED', `连接失败：${answer.auth.reason ?? CONNECTOR_ERRORS.PLAINTEXT_REFUSED}。`, verifyHint('PLAINTEXT_REFUSED'), false, answer);
+  }
+  if (profile.auth.kind === 'login_token' && answer.auth.ok !== true) {
+    await saveTrialRecord(options.store, safeBy, pack, parsed.data.environment, answer, event);
+    const reason = answer.auth.reason === TRIAL_LOGIN_STOPPED ? TRIAL_LOGIN_STOPPED : (answer.auth.message ?? answer.auth.reason ?? '登录验证未通过');
+    return fail(isConnectorErrorCode(answer.auth.code) ? answer.auth.code : 'LOGIN_FAILED', `连接失败：${reason}。`, verifyHint(answer.auth.code ?? 'LOGIN_FAILED'), loginStopped, answer);
+  }
+  const failedRoute = answer.routes.find((r) => r.tried && r.ok === false);
+  if (failedRoute !== undefined) {
+    await saveTrialRecord(options.store, safeBy, pack, parsed.data.environment, answer, event);
+    const code = isConnectorErrorCode(failedRoute.code) ? failedRoute.code : null;
+    return fail(code, `连接失败：接口 ${failedRoute.route} 验证未通过（${failedRoute.message ?? code ?? '请求失败'}）。`, verifyHint(code), false, answer);
+  }
+  for (const role of profile.roles) {
+    if (probedRoles.has(role.name)) continue;
+    try {
+      await http.probeRole(role.name, carriers.has(role.name) ? header : null);
+      if (profile.auth.kind === 'static_header' && carriers.has(role.name) && answer.auth.ok === null) answer.auth.ok = true;
+    } catch (error) {
+      if (!(error instanceof ConnectorError)) throw error;
+      if (profile.auth.kind === 'static_header' && carriers.has(role.name) && (error.code === 'CREDENTIAL_REFUSED' || error.code === 'SOURCE_LOGIN_EXPIRED')) {
+        answer.auth.ok = false;
+        answer.auth.code = error.code;
+        answer.auth.message = failure(error);
+      }
+      await saveTrialRecord(options.store, safeBy, pack, parsed.data.environment, answer, event);
+      return fail(error.code, `连接失败：角色「${role.name}」${failure(error)}。`, verifyHint(error.code), false, answer);
+    }
+  }
+  await saveTrialRecord(options.store, safeBy, pack, parsed.data.environment, answer, event);
+  return { ok: true, reason: null, hint: null, code: null, stopped: false, report: answer };
 }

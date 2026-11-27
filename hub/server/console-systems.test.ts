@@ -5,7 +5,7 @@ import { request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
-import { ConnectorError, Redactor, TrialLoginStops, forgetTrialLogin, readProfile, trialSystem, type ConnectorLogEvent } from '../connectors/api.ts';
+import { ConnectorError, Redactor, TrialLoginStops, forgetTrialLogin, readProfile, trialSystem, verifySystemConnection, type ConnectorLogEvent } from '../connectors/api.ts';
 import { PLM_FUNCTIONS, PLM_PRODUCTS, agileFixture, plmSystem, startAgileStub, startPlmStub, writePack, type AgileStub, type PlmStub } from '../connectors/testing/api.ts';
 import type { PackHandle } from '../ports.ts';
 import { testConsoleCredentials, createTestServer, type TestServer } from './testing.ts';
@@ -42,6 +42,14 @@ before(async () => {
   server.deps.systems = {
     trial: (by, input) => trialSystem(options, input, by.id),
     forgetTrialLogin: (by, input) => forgetTrialLogin(options, input, by.id),
+    verify: (by, input) => verifySystemConnection({
+      ...options,
+      resolveSecret: async (name) => {
+        const [material] = await server.records.variables.readSecrets([{ name }]);
+        redactor.add(material.value);
+        return { value: material.value, digest_rule: material.metadata.digest_rule };
+      },
+    }, input, by.id),
   };
 });
 after(async () => {
@@ -207,6 +215,39 @@ describe('尝试连接', () => {
       assert.match(failed.body, /登录失败记录未能清除/);
       assert.ok(!failed.body.includes('synthetic-private-password'));
     } finally { server.deps.systems!.forgetTrialLogin = original; }
+  });
+
+  test('system-add blocks saving before target reachability and single-attempt login pass, preserving form without credentials', async () => {
+    const admin = await signIn(server.admin.token);
+    const listedBefore = await server.deps.resources.list(server.admin.principal);
+    const submit = (overrides: Record<string, string>) => send('/console/admin/do/system-add', {
+      method: 'POST',
+      headers: { cookie: admin.cookie, origin: origin(), 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ ...fields(), audience: 'none', ...overrides, csrf: admin.csrf }).toString(),
+    });
+
+    const loginsBefore = agile.logins;
+    const noPlaintext = await submit({ plaintext: '' });
+    assert.equal(noPlaintext.status, 400);
+    assert.match(noPlaintext.body, /连接验证未通过，未保存业务系统/);
+    assert.match(noPlaintext.body, /明文 HTTP/);
+    assert.equal(agile.logins, loginsBefore, 'plaintext refusal happens before login');
+
+    const badPass = 'Wrong#Verify77';
+    const wrongLogin = await submit({ value_2: badPass });
+    assert.equal(wrongLogin.status, 400);
+    assert.match(wrongLogin.body, /连接验证未通过，未保存业务系统/);
+    assert.match(wrongLogin.body, /清除这组凭据的失败记录/);
+    assert.ok(!wrongLogin.body.includes(badPass));
+    assert.equal(agile.logins, loginsBefore + 1);
+
+    const retriedWrong = await submit({ value_2: badPass });
+    assert.equal(retriedWrong.status, 400);
+    assert.match(retriedWrong.body, /未再次发送/);
+    assert.equal(agile.logins, loginsBefore + 1, 'identical failed credentials never retry');
+
+    assert.deepEqual(await server.deps.resources.list(server.admin.principal), listedBefore);
+    assert.equal(await server.records.vault.readSecret('PLM_PASS'), null);
   });
 });
 
