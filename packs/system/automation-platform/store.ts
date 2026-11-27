@@ -13,6 +13,7 @@ import {
   type PrecheckLayer,
   type WorkbookLayer2Probe,
 } from './precheck.ts';
+import type { CallErrorCategory, KnowledgeGrantAction } from '../../../contracts/generated/vocabulary.ts';
 import type {
   AutomationBedInventory,
   BedAuditEntry,
@@ -25,7 +26,7 @@ import type {
 
 export type PlatformToolResult<T = Record<string, unknown>> =
   | { ok: true; text: string; data: T }
-  | { ok: false; text: string; code: 'invalid_parameters' | 'permission_denied' | 'not_found' | 'occupied' | 'temporarily_unavailable'; data?: Record<string, unknown> };
+  | { ok: false; text: string; code: CallErrorCategory; data?: Record<string, unknown> };
 
 const DEFAULT_CALLER: CallerIdentity = { user_id: 'usr_default', display_name: '默认成员', teams: [], is_admin: false };
 
@@ -328,7 +329,7 @@ export class AutomationPlatformStore {
     };
   }
 
-  share(caller: CallerIdentity, input: { bed_id: string; target_kind: 'user' | 'team'; target_id: string; op: 'grant' | 'revoke' }): PlatformToolResult {
+  share(caller: CallerIdentity, input: { bed_id: string; target_kind: 'user' | 'team'; target_id: string; op: KnowledgeGrantAction }): PlatformToolResult {
     const bed = this.#beds.get(input.bed_id);
     if (!bed) {
       return { ok: false, code: 'not_found', text: `不存在：自动化平台未找到环境 ${input.bed_id}。请核对环境编号后重试。` };

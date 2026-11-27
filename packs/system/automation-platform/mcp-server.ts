@@ -6,6 +6,7 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
+import { KNOWLEDGE_GRANT_ACTION, KnowledgeGrantActionSchema } from '../../../contracts/generated/vocabulary.ts';
 import type { UpgradeExecutorHooks, VersionServerClient } from '../version-server/api.ts';
 import { AutomationPlatformStore, type PlatformToolResult, type PrecheckProbeInput, type RecheckProbeSnapshot } from './store.ts';
 import { AutomationBedInventorySchema, CallerIdentitySchema, CaseRequirementSpecSchema, MatchNeedInputSchema, type CallerIdentity } from './types.ts';
@@ -87,7 +88,7 @@ export const AUTOMATION_PLATFORM_TOOL_DEFINITIONS = [
         bed_id: { type: 'string' },
         target_kind: { type: 'string', enum: ['user', 'team'] },
         target_id: { type: 'string' },
-        op: { type: 'string', enum: ['grant', 'revoke'] },
+        op: { type: 'string', enum: [...KNOWLEDGE_GRANT_ACTION] },
       },
     },
     annotations: { ...MUTATE_ANNOTATIONS, idempotentHint: true, openWorldHint: false },
@@ -277,7 +278,7 @@ export function createAutomationPlatformMcpServer(deps: AutomationServerDeps, in
     }
 
     if (name === 'bed/share') {
-      const parsed = z.strictObject({ bed_id: z.string().min(1), target_kind: z.enum(['user', 'team']), target_id: z.string().min(1), op: z.enum(['grant', 'revoke']) }).safeParse({
+      const parsed = z.strictObject({ bed_id: z.string().min(1), target_kind: z.enum(['user', 'team']), target_id: z.string().min(1), op: KnowledgeGrantActionSchema }).safeParse({
         bed_id: args.bed_id,
         target_kind: args.target_kind,
         target_id: args.target_id,

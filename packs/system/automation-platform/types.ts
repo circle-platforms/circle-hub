@@ -1,5 +1,6 @@
 // Generic contracts for the 5th universal platform: automation-platform MCP server & store.
 import { z } from 'zod';
+import type { LeaseOp } from '../../../contracts/generated/vocabulary.ts';
 
 export const BedDeviceSchema = z.strictObject({
   name: z.string().min(1).max(128),
@@ -116,9 +117,11 @@ export interface StoredBedRecord {
   residual_items: string[];
 }
 
+export type BedAuditAction = Extract<LeaseOp, 'register' | 'acquire' | 'release' | 'force_release'> | 'share' | 'recheck' | 'upgrade';
+
 export interface BedAuditEntry {
   at: string;
-  action: 'register' | 'share' | 'acquire' | 'release' | 'force_release' | 'recheck' | 'upgrade';
+  action: BedAuditAction;
   bed_id: string;
   actor_id: string;
   detail: Record<string, unknown>;
