@@ -14,7 +14,7 @@ import {
 } from './generated/skills/run-tools/hub-client/index.ts';
 import { knowledgeFiles } from './generated/skills/command-tools/command-check/knowledge-text.ts';
 import { CallFailure } from './text.ts';
-import { localSourceCache } from './source-cache.ts';
+import { localKnowledgeCache, localSourceCache } from './source-cache.ts';
 import { assertEmptySourceOutput, sourceMaterialNames } from './source-materials.ts';
 export { sourceFileName } from './source-materials.ts';
 export {
@@ -47,7 +47,7 @@ const rethrowAsync = async <T>(fn: () => Promise<T>): Promise<T> => {
     throw e;
   }
 };
-const HOOKS: RetryHooks = { localSourceCache, sourceMaterialNames, knowledgeFiles, assertEmptyOutput: assertEmptySourceOutput };
+const HOOKS: RetryHooks = { localSourceCache, localKnowledgeCache, sourceMaterialNames, knowledgeFiles, assertEmptyOutput: assertEmptySourceOutput };
 const withHooks = (control?: RetryControl): RetryControl => ({ ...control, hooks: control?.hooks ?? HOOKS });
 
 export const downloadRetryControl = (_out: string, control?: RetryControl): RetryControl => ({

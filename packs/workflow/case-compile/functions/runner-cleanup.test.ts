@@ -5,6 +5,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkCommandsKnown, checkContractShape } from './checks.ts';
 import { parseRuntimeContract, runtimeDigest, stripAdditions } from './runtime-contract.ts';
+import { editSubjectDoc } from './test-support.ts';
+import { readObjectByRef } from './text.ts';
 import { fixture, cleanup } from '../testing/inverse-alternatives.ts';
 import { lockedTreeOf, type FlatCatalog } from '../testing/locked-tree.ts';
 
@@ -18,15 +20,14 @@ function declared(
   rules: Array<{ prefixes: string[]; clears?: string[]; line?: number }>,
   options: { objects?: string[]; pin?: string; order?: { rule_match: 'first_hit'; tail: string[]; before: Array<[string, string]> } } = {},
 ): Value {
-  const doc = value.subject.contract as Doc;
-  doc.cleanup = { source: SOURCE, sha256: SHA, objects: options.objects ?? ['widget-seat'], ...(options.order ? { order: options.order } : {}), rules };
-  if (options.pin !== undefined) {
-    doc.source_hashes = { ...doc.source_hashes, [SOURCE]: options.pin };
-    doc.original.contract_sha256 = runtimeDigest(stripAdditions(doc)!);
-    value.subject.profile = structuredClone(value.subject.profile) as typeof value.subject.profile;
-  }
-  doc.contract_sha256 = runtimeDigest(doc);
-  return value;
+  return editSubjectDoc(value, 'contract', (doc: Doc) => {
+    doc.cleanup = { source: SOURCE, sha256: SHA, objects: options.objects ?? ['widget-seat'], ...(options.order ? { order: options.order } : {}), rules };
+    if (options.pin !== undefined) {
+      doc.source_hashes = { ...doc.source_hashes, [SOURCE]: options.pin };
+      doc.original.contract_sha256 = runtimeDigest(stripAdditions(doc)!);
+    }
+    doc.contract_sha256 = runtimeDigest(doc);
+  });
 }
 const verdicts = (rows: Array<{ verdict: string }>) => rows.map((row) => row.verdict);
 
@@ -71,36 +72,40 @@ test('an explicit inverse of a covered command is still accepted, and uncovered 
 
 test('the declaration is a closed @2 addition: pinned by the original source digest when recorded, refused when it differs', () => {
   const pinned = declared(fixture(['demo pool add one 10']), [{ prefixes: ['demo pool'] }], { pin: SHA });
-  const parsed = parseRuntimeContract(pinned.subject.contract);
+  const pinnedDoc = readObjectByRef(pinned.objects, pinned.subject.contract) as Doc;
+  const parsed = parseRuntimeContract(pinnedDoc);
   assert.ok(parsed.ok, JSON.stringify(parsed));
   assert.equal(parsed.contract.cleanup?.pinned, true);
-  assert.equal(parsed.contract.pinned.identity, (pinned.subject.contract as Doc).original.contract_sha256, 'the gateway identity is the original one, without the addition');
+  assert.equal(parsed.contract.pinned.identity, pinnedDoc.original.contract_sha256, 'the gateway identity is the original one, without the addition');
   assert.match(checkContractShape(pinned)[0]!.statement, /原合约的源文件摘要表记了同一摘要/);
   const differs = declared(fixture(['demo pool add one 10']), [{ prefixes: ['demo pool'] }], { pin: 'd'.repeat(64) });
-  const refused = parseRuntimeContract(differs.subject.contract);
+  const refused = parseRuntimeContract(readObjectByRef(differs.objects, differs.subject.contract));
   assert.ok(!refused.ok && refused.problems.some((p) => p.pointer === '/cleanup/sha256'), JSON.stringify(refused));
   const unknownObject = declared(fixture(['demo pool add one 10']), [{ prefixes: ['demo pool'] }], { objects: ['widget-absent'] });
-  const absent = parseRuntimeContract(unknownObject.subject.contract);
+  const absent = parseRuntimeContract(readObjectByRef(unknownObject.objects, unknownObject.subject.contract));
   assert.ok(!absent.ok && absent.problems.some((p) => p.pointer === '/cleanup/objects/0'), JSON.stringify(absent));
-  const extra = declared(fixture(['demo pool add one 10']), [{ prefixes: ['demo pool'] }]);
-  (extra.subject.contract as Doc).cleanup.commands = ['clear demo all'];
-  (extra.subject.contract as Doc).contract_sha256 = runtimeDigest(extra.subject.contract as Doc);
-  const closed = parseRuntimeContract(extra.subject.contract);
+  const extra = editSubjectDoc(declared(fixture(['demo pool add one 10']), [{ prefixes: ['demo pool'] }]), 'contract', (doc: Doc) => {
+    doc.cleanup.commands = ['clear demo all'];
+    doc.contract_sha256 = runtimeDigest(doc);
+  });
+  const closed = parseRuntimeContract(readObjectByRef(extra.objects, extra.subject.contract));
   assert.ok(!closed.ok && closed.problems.some((p) => p.pointer === '/cleanup'), 'clear commands are never declared');
 });
 
 test('optional clears and order are validated, disclosed when present, and refuse runner-owned save/cleanup steps placed in cleanup:true', () => {
   const order = { rule_match: 'first_hit' as const, tail: ['demo mode manual'], before: [['clear demo a', 'clear demo b'] as [string, string]] };
   const rules = [{ prefixes: ['demo pool'], clears: ['clear demo pool'], line: 17 }, { prefixes: ['demo mode'], clears: ['demo mode manual'], line: 120 }];
-  const parsed = parseRuntimeContract(declared(fixture(['demo mode auto']), rules, { order }).subject.contract);
+  const withOrder = declared(fixture(['demo mode auto']), rules, { order });
+  const parsed = parseRuntimeContract(readObjectByRef(withOrder.objects, withOrder.subject.contract));
   assert.ok(parsed.ok, JSON.stringify(parsed));
   assert.deepEqual(parsed.contract.cleanup?.order, order);
   assert.deepEqual(parsed.contract.cleanup?.rules[1]?.clears, ['demo mode manual']);
 
-  const badOrder = declared(fixture(['demo mode auto']), rules, { order });
-  (badOrder.subject.contract as Doc).cleanup.order = { rule_match: 'last_hit', tail: [], before: [] };
-  (badOrder.subject.contract as Doc).contract_sha256 = runtimeDigest(badOrder.subject.contract as Doc);
-  assert.equal(parseRuntimeContract(badOrder.subject.contract).ok, false);
+  const badOrder = editSubjectDoc(declared(fixture(['demo mode auto']), rules, { order }), 'contract', (doc: Doc) => {
+    doc.cleanup.order = { rule_match: 'last_hit', tail: [], before: [] };
+    doc.contract_sha256 = runtimeDigest(doc);
+  });
+  assert.equal(parseRuntimeContract(readObjectByRef(badOrder.objects, badOrder.subject.contract)).ok, false);
 
   const inMain = declared(fixture(['demo mode auto', 'demo mode manual']), rules, { order });
   const [okShape] = checkContractShape(inMain);
@@ -134,10 +139,11 @@ test('runner-wide clearing does not discharge a declared sibling or enum inverse
   const value=declared(fixture([command]),[{prefixes:['demo'],clears:['clear demo all']}]);
   const rows=checkContractShape(value);assert.ok(rows.some(row=>row.verdict==='refute'&&row.statement.includes('off')),JSON.stringify(rows));
   const {checkPlanObject}=await import('../tools/check-plan.ts');
-  const {frozenRun}=await import('../testing/frozen-run.ts');
-  const run=frozenRun({groups:[{kind:'case-compile',contract:value.subject.contract,profile:value.subject.profile,manifest:value.subject.manifest}],items:[{id:'synthetic-item'}],root:(value.subject.command_catalog as any).root,command_policy:(value.subject.command_catalog as any).policy});
+  const {frozenRun,groupFromSubject}=await import('../testing/frozen-run.ts');
+  const cg=groupFromSubject(value);
+  const run=frozenRun({groups:[cg.group],sources:cg.sources,items:[{id:'synthetic-item'}],root:(value.subject.command_catalog as any).root,command_policy:(value.subject.command_catalog as any).policy});
   const plan={item:'synthetic-item',handling:'handled',slots:{plan:[{text:'合成计划',data:value.subject.data}]}};
-  const local=checkPlanObject('synthetic.json',plan,run,lockedTreeOf(value.subject.command_catalog as FlatCatalog));
+  const local=checkPlanObject('synthetic.json',plan,run,lockedTreeOf(value.subject.command_catalog as FlatCatalog),undefined,undefined,cg.objects);
   assert.equal(local.ok,false);assert.ok(local.problems.some(problem=>problem.message.includes('off')));
  }
 });
@@ -152,10 +158,9 @@ test('declared inverse before runner cleanup is required on the same device, inc
 
 test('an explicit runner clear cannot run before the declared paired inverse',()=>{
  const build=(lines:Array<string|{line:string;cleanup:true}>)=>{
-  const value=declared(fixture(lines),[{prefixes:['demo'],clears:['clear demo all']}]),catalog=value.subject.command_catalog as any;
+  const value=editSubjectDoc(declared(fixture(lines),[{prefixes:['demo'],clears:['clear demo all']}]),'contract',(contract:Doc)=>{contract.effects.effect_0.command_scope.push('/commands/clear');contract.contract_sha256=runtimeDigest(contract);}),catalog=value.subject.command_catalog as any;
   catalog.entries.push({words:['clear','demo','all'],reference:'tree:'+catalog.root+'/commands/clear/demo/all',signatures:[{id:'1',reference:'src:'+'b'.repeat(64)+'/xml@1/x/clear/arguments',params:[]}]});
   catalog.policy.read_only.push('/commands/clear');
-  const contract=value.subject.contract as Doc;contract.effects.effect_0.command_scope.push('/commands/clear');contract.contract_sha256=runtimeDigest(contract);
   return value;
  };
  for(const clear of ['clear demo all','clear   demo all']){

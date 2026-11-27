@@ -11,9 +11,13 @@ import { CallFailure } from '../functions/text.ts';
 import { planStateOf } from '../functions/plan-state.ts';
 import { blockPositions, type BlockPosition } from '../functions/generated/skills/command-tools/command-check/knowledge-text.ts';
 import { readdirSync, readFileSync, realpathSync } from 'node:fs';
-import { readdir, readFile, stat } from 'node:fs/promises';
+import { lstat, readdir, readFile, stat } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { sha256 } from '../functions/generated/skills/run-tools/hub-client/index.ts';
+import { writeOwnedRegularFile } from '../functions/source-cache.ts';
+import { loadRunObjects } from '../functions/source-materials.ts';
+export { loadRunObjects };
 import {
   BRIEF_SCHEMA,
   fidelityJudgmentProblems,
@@ -24,7 +28,7 @@ import { isItemHandling, ITEM_HANDLING, type ItemHandling } from '../functions/g
 import { readSlots, type PlanSlots } from '../functions/slots.ts';
 import { planDataOf } from '../functions/subject.ts';
 import { assertNoLoweredLiterals, isPlanIr, lowerPlanIrRecord, type PlanReviewFlag } from '../functions/plan-ir.ts';
-import { isRecord, parseCliOptions } from '../functions/text.ts';
+import { isRecord, parseCliOptions, readObjectByRef } from '../functions/text.ts';
 import { parsedPlanFile } from './submit-plans.ts';
 import { resolveRun } from './workspace-path.ts';
 import { LATE_FILE, readLateFile, recompositionRecordOf, type RunLate } from '../functions/late.ts';
@@ -34,6 +38,12 @@ import type {Verdict} from '../../../../contracts/generated/vocabulary.ts';
 
 const OPTIONS: Record<string, boolean> = { file: true, brief: false, run: false };
 const USAGE = 'node <技能目录>/tools/check-plan.ts --file <计划或判断JSON> [--brief <核对文件>] [--run <运行目录>]';
+const CHECK_CACHE_FILE = 'check-plan-cache.json';
+const CHECK_CACHE_SCHEMA = 'case-check-plan-cache@1';
+const CHECK_CACHE_MAX = 64;
+const CODE_DIGEST = (() => {
+  try { return sha256(readFileSync(new URL('./check-plan.ts', import.meta.url))); } catch { return 'dev'; }
+})();
 
 export interface CheckProblem {
   code?: string;
@@ -93,7 +103,7 @@ export function readyPlansBeside(file: string): Array<{ path: string; text: stri
   return found;
 }
 
-export function checkPlanObject(file: string, parsed: unknown, run?:unknown,catalog?:LockedTree,late?:RunLate|null,ready:ReadonlyArray<{path:string;text:string}>=[]): PlanCheckResult {
+export function checkPlanObject(file: string, parsed: unknown, run?:unknown,catalog?:LockedTree,late?:RunLate|null,ready:ReadonlyArray<{path:string;text:string}>=[],objects?:Readonly<Record<string,unknown>>): PlanCheckResult {
   const problems: CheckProblem[] = [];
   let advice: string[] = [];
   if (!isRecord(parsed)) {
@@ -158,7 +168,7 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
     }
     const items = Array.isArray(run.items) ? run.items : [];
     const frozenItem = items.find((row) => isRecord(row) && row.id === item) as Record<string, unknown> | undefined;
-    const lowered = lowerPlanIrRecord(expanded.value, { run, item: frozenItem, catalog, late });
+    const lowered = lowerPlanIrRecord(expanded.value, { run, item: frozenItem, catalog, late, objects });
     if (!lowered.ok) {
       return { ok: false, file, item, handling, kind: null, ir_lowered: true, expansions: describeExpansions(file, expanded.expansions), counts: null, problems: lowered.problems.map((p) => ({ code: p.code, verdict: 'refute', pointer: p.pointer, message: p.message })) };
     }
@@ -204,22 +214,17 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
     return result(checked.slots, { structureOk: true, authorityChecked: false, cleanupChecked: false, coverage: undefined });
   }
 
-  const groups = isRecord(run) && Array.isArray(run.groups) ? run.groups : [];
-  const groupsForPack = groups.filter(group => isRecord(group) && group.kind === 'case-compile');
-  const group = groupsForPack.length === 1 ? groupsForPack[0] : null;
+  const cfg = frozenConfig(run, objects);
   const items = isRecord(run) && Array.isArray(run.items) ? run.items : [];
   let coverage: HubCheckCoverage[] | undefined, structureOk = checked.ok, authorityChecked = false, cleanupChecked = false;
-  if (!isRecord(run) || !isRecord(group) || !items.some(row => isRecord(row) && row.id === item)) {
+  if (!isRecord(run) || !cfg?.hasGroup || !items.some(row => isRecord(row) && row.id === item)) {
     problems.push(frozenRunProblem(run, item));
   } else {
-    const contract = parseRuntimeContract(group.contract), manifest = parseManifest(group.manifest);
-    const profile = contract.ok && manifest.ok ? parseProfile(group.profile, contract.contract, manifest.beds) : null;
-    const frozenValid = contract.ok && manifest.ok && profile?.ok === true;
-    if (!frozenValid) problems.push({ pointer: '/run/groups', message: '冻结合约、清单或运行环境配置无效；重新下载本次运行完整 run.json，不手写冻结输入' });
-    if (frozenValid && catalog === undefined) problems.push({ code: 'missing_input', pointer: '/run/knowledge', message: '缺本次冻结根的命令树；保留下载目录 knowledge/nodes.jsonl 与 run.json 一起重检，没有它命令身份、逆操作和运行器清理都核对不了' });
+    if (!cfg.valid) problems.push({ pointer: '/run/groups', message: '冻结合约、清单或运行环境配置无效；重新下载本次运行完整 run.json，不手写冻结输入' });
+    if (cfg.valid && catalog === undefined) problems.push({ code: 'missing_input', pointer: '/run/knowledge', message: '缺本次冻结根的命令树；保留下载目录 knowledge/nodes.jsonl 与 run.json 一起重检，没有它命令身份、逆操作和运行器清理都核对不了' });
     const frozenItem = items.find(row => isRecord(row) && row.id === item);
     if (late == null && isRecord(frozenItem) && isRecord(frozenItem.fields) && isRecord(frozenItem.fields.recomposition_late)) problems.push(lateMissingProblem(String(frozenItem.fields.recomposition_late.run)));
-    const boundary = planBoundary({ run, item: item!, slots: expandedRecord.slots, catalog, late });
+    const boundary = planBoundary({ run, item: item!, slots: expandedRecord.slots, catalog, late, objects });
     problems.push(...boundary.problems);
     if (isRecord(frozenItem) && isRecord(planData)) {
       const { fidelity: _judged, ...authored } = planData;
@@ -228,17 +233,9 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
     }
     coverage = boundary.coverage;
     structureOk = checked.ok && boundary.structure_ok;
-    authorityChecked = frozenValid && coverage.some(row => row.check === 'contract_shape' && row.ran);
-    cleanupChecked = frozenValid && contract.ok && contract.contract.cleanup !== undefined && catalog !== undefined && catalog.root === run.root && run.command_policy !== undefined && structureOk && authorityChecked;
-    if (frozenValid && contract.ok && profile?.ok === true && checked.ok && catalog !== undefined) {
-      const tree = catalog, device = deviceCommandLines(contract.contract, profile.profile, checked.slots);
-      const deviceSteps = new Set(device.map((row) => /^\/steps\/(\d+)/.exec(row.pointer)?.[1]));
-      const other = checked.slots.steps.flatMap((step, index) => (deviceSteps.has(String(index)) ? [] : step.args.filter((value): value is string => typeof value === 'string')));
-      const siblings = ready.flatMap((sibling) => {
-        try { const slots = readSlots(planDataOf(JSON.parse(sibling.text))); return slots.ok ? [{ path: sibling.path, device: deviceCommandLines(contract.contract, profile.profile, slots.slots).map((row) => row.line) }] : []; } catch { return []; }
-      });
-      advice = [...planAdvice({ device: device.map((row) => row.line), other, has: (path) => tree.nodes.has(path), pairs: readCommandPolicy(run.command_policy)?.inverse_alternatives ?? [], siblings }), ...advice];
-    }
+    authorityChecked = cfg.valid && coverage.some(row => row.check === 'contract_shape' && row.ran);
+    cleanupChecked = cfg.valid && cfg.contract!.cleanup !== undefined && catalog !== undefined && catalog.root === run.root && run.command_policy !== undefined && structureOk && authorityChecked;
+    if (cfg.valid && checked.ok && catalog !== undefined) advice = [...adviceForRun(checked.slots, cfg.contract!, cfg.profile!, catalog, run, ready), ...advice];
   }
   return result(checked.ok ? checked.slots : null, { structureOk, authorityChecked, cleanupChecked, coverage });
 
@@ -331,15 +328,58 @@ function formatProblemError(
   return formatClientCallError(new CallFailure(category, `${summary}（${detail}${suffix}）`, nextStep, { path: problems[0]?.pointer }));
 }
 
+type CachedCheckReply = { code: number; stdout: string; stderr: string };
+async function readPlanCache(cachePath: string): Promise<Record<string, CachedCheckReply>> {
+  const info = await lstat(cachePath).catch(() => null);
+  if (!info?.isFile() || info.isSymbolicLink() || info.uid !== process.getuid!() || info.size > 1024 * 1024) return {};
+  try {
+    const parsed = JSON.parse(await readFile(cachePath, 'utf8'));
+    if (!isRecord(parsed) || parsed.schema !== CHECK_CACHE_SCHEMA || !isRecord(parsed.entries)) return {};
+    return parsed.entries as Record<string, CachedCheckReply>;
+  } catch { return {}; }
+}
+async function writePlanCache(cachePath: string, key: string, value: CachedCheckReply): Promise<void> {
+  try {
+    const current = await readPlanCache(cachePath);
+    delete current[key];
+    current[key] = value;
+    const keys = Object.keys(current);
+    while (keys.length > CHECK_CACHE_MAX) delete current[keys.shift()!];
+    await writeOwnedRegularFile(cachePath, JSON.stringify({ schema: CHECK_CACHE_SCHEMA, entries: current }));
+  } catch { }
+}
+
+type ParsedContract = Extract<ReturnType<typeof parseRuntimeContract>, { ok: true }>['contract'];
+type ParsedProfile = Extract<NonNullable<ReturnType<typeof parseProfile>>, { ok: true }>['profile'];
+function frozenConfig(run: unknown, objects?: Readonly<Record<string, unknown>>) {
+  if (!isRecord(run)) return null;
+  const groups = (Array.isArray(run.groups) ? run.groups : []).filter((g) => isRecord(g) && g.kind === 'case-compile');
+  const group = groups.length === 1 ? groups[0] : null;
+  if (!isRecord(group)) return { hasGroup: false, valid: false as const, contract: null, profile: null };
+  const contract = parseRuntimeContract(readObjectByRef(objects, group.contract)), manifest = parseManifest(readObjectByRef(objects, group.manifest));
+  const profile = contract.ok && manifest.ok ? parseProfile(readObjectByRef(objects, group.profile), contract.contract, manifest.beds) : null;
+  return contract.ok && manifest.ok && profile?.ok === true
+    ? { hasGroup: true, valid: true as const, contract: contract.contract, profile: profile.profile }
+    : { hasGroup: true, valid: false as const, contract: null, profile: null };
+}
+function adviceForRun(slots: PlanSlots, contract: ParsedContract, profile: ParsedProfile, catalog: LockedTree, run: Record<string, unknown>, ready: ReadonlyArray<{ path: string; text: string }>): string[] {
+  const device = deviceCommandLines(contract, profile, slots), deviceSteps = new Set(device.map((r) => /^\/steps\/(\d+)/.exec(r.pointer)?.[1]));
+  const other = slots.steps.flatMap((step, i) => (deviceSteps.has(String(i)) ? [] : step.args.filter((v): v is string => typeof v === 'string')));
+  const siblings = ready.flatMap((s) => { try { const p = readSlots(planDataOf(JSON.parse(s.text))); return p.ok ? [{ path: s.path, device: deviceCommandLines(contract, profile, p.slots).map((r) => r.line) }] : []; } catch { return []; } });
+  return planAdvice({ device: device.map((r) => r.line), other, has: (p) => catalog.nodes.has(p), pairs: readCommandPolicy(run.command_policy)?.inverse_alternatives ?? [], siblings });
+}
+
 export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
   let stdout = '', stderr = '';
   try {
     const args = parseOptions(argv);
     const targetInfo = await stat(args.file);
     const frozen=args.run!==undefined?resolveRun(args.run):undefined;
-    const run=frozen!==undefined?parsedPlanFile('run.json',await readFile(frozen.file.lexical)):undefined;
+    const runBytes = frozen!==undefined ? await readFile(frozen.file.lexical) : undefined;
+    const run=runBytes!==undefined?parsedPlanFile('run.json',runBytes):undefined;
     const catalog=frozen!==undefined?await downloadedTree(frozen.directory.lexical,run):undefined;
     const late=frozen!==undefined?readLateFile(frozen.directory.lexical,isRecord(run)&&typeof run.run==='string'?run.run:undefined):undefined;
+    const objects=frozen!==undefined?await loadRunObjects(frozen.directory.lexical,run):undefined;
 
     if (targetInfo.isDirectory()) {
       if (args.brief !== undefined) {
@@ -371,7 +411,7 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
           });
           continue;
         }
-        const res = checkPlanObject(name, parsed, run, catalog, late);
+        const res = checkPlanObject(name, parsed, run, catalog, late, [], objects);
         if (res.item) {
           const earlier = seenItems.get(res.item);
           if (earlier !== undefined) {
@@ -502,13 +542,48 @@ export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdo
       return { code: 0, stdout, stderr };
     }
 
-    const res = checkPlanObject(name, parsed, run, catalog, late, readyPlansBeside(args.file));
-    stdout = JSON.stringify({ mode: 'plan', ...res }) + '\n';
-    if (!res.ok) {
-      stderr = formatProblemError('invalid_parameters', `${name} 本地核对未通过`, res.problems, planNextStep(res.problems)) + '\n';
-      return { code: 1, stdout, stderr };
+    const ready = readyPlansBeside(args.file);
+    let cachePath: string | null = null, cacheKey: string | null = null;
+    if (frozen !== undefined && runBytes !== undefined) {
+      const kDir = join(frozen.directory.lexical, 'knowledge');
+      const kNames = (await readdir(kDir).catch(() => [] as string[])).filter((n) => n === 'nodes.jsonl' || n.endsWith('.txt')).sort();
+      const kHashes = await Promise.all(kNames.map(async (n) => [n, sha256(await readFile(join(kDir, n)))] as const));
+      const lateBytes = await readFile(join(frozen.directory.lexical, LATE_FILE)).catch(() => null);
+      cachePath = join(frozen.directory.lexical, CHECK_CACHE_FILE);
+      // Key Hub checks solely on frozen inputs + plan bytes so parallel sibling ready-plans do not invalidate the Hub check cache.
+      cacheKey = sha256(JSON.stringify({ code: CODE_DIGEST, file: name, plan: sha256(bytes), run: sha256(runBytes), knowledge: kHashes, late: lateBytes ? sha256(lateBytes) : null, objects: objects ? Object.keys(objects).sort() : [] }));
+      const cached = (await readPlanCache(cachePath))[cacheKey];
+      if (cached && typeof cached.code === 'number' && typeof cached.stdout === 'string' && typeof cached.stderr === 'string') {
+        if (ready.length === 0) return cached;
+        const cfg = frozenConfig(run, objects);
+        if (cfg?.valid && catalog !== undefined && isRecord(run)) {
+          try {
+            const exp = expandValue(parsed);
+            let rec: Record<string, unknown> = isRecord(exp.value) ? exp.value : {};
+            if (isPlanIr(rec)) {
+              const items = Array.isArray(run.items) ? run.items : [];
+              const fi = items.find((r) => isRecord(r) && r.id === rec.item) as Record<string, unknown> | undefined;
+              const lowered = lowerPlanIrRecord(rec, { run, item: fi, catalog, late, objects });
+              if (lowered.ok) rec = lowered.value as unknown as Record<string, unknown>;
+            }
+            const slots = readSlots(planDataOf(rec));
+            if (slots.ok) {
+              const payload = JSON.parse(cached.stdout) as Record<string, unknown>;
+              const recomputed = [...adviceForRun(slots.slots, cfg.contract!, cfg.profile!, catalog, run, ready), ...lengthAdvice(callStrings(slots.slots, rec))];
+              if (recomputed.length > 0) payload.advice = recomputed; else delete payload.advice;
+              return { code: cached.code, stdout: JSON.stringify(payload) + '\n', stderr: cached.stderr };
+            }
+          } catch { }
+        }
+      }
     }
-    return { code: 0, stdout, stderr };
+    const res = checkPlanObject(name, parsed, run, catalog, late, ready, objects);
+    stdout = JSON.stringify({ mode: 'plan', ...res }) + '\n';
+    const reply: CachedCheckReply = res.ok
+      ? { code: 0, stdout, stderr: '' }
+      : { code: 1, stdout, stderr: formatProblemError('invalid_parameters', `${name} 本地核对未通过`, res.problems, planNextStep(res.problems)) + '\n' };
+    if (cachePath !== null && cacheKey !== null) await writePlanCache(cachePath, cacheKey, reply);
+    return reply;
   } catch (error) {
     return { code: 1, stdout, stderr: formatClientCallError(error) + '\n' };
   }

@@ -18,7 +18,7 @@ import { checkContractShape, checkAddresses, checkExpectedSources } from './chec
 import { generateWorkbookSet, caseRecipe, recipeDigest, pathCell, describedRun, type GenerationInput, type GenerationFields } from './generate.ts';
 import { CONFLICT_FIX, conflictText, movedText, volumeOrder, volumeProblems } from './channels.ts';
 import { readTemplate, TemplateError, type WorkbookTemplate } from './generated/skills/runner-workbook/workbook-writer/workbook-template.ts';
-import { isRecord, markers, type Outcome, opened } from './text.ts';
+import { isRecord, markers, readObjectByRef, type Outcome, opened } from './text.ts';
 export interface WorkbookProblem { rule: string; pointer: string; message: string }
 export interface ReadExecution { row: number; object: string; method: string; args: string[]; keywords: Record<string, string | number>; assertion: boolean;h?:string;i?:string }
 export type WorkbookRead = { ok: true; executions: ReadExecution[]; autoids: string[] } | { ok: false; problems: WorkbookProblem[] };
@@ -150,22 +150,24 @@ function generationFields(value: unknown): GenerationFields | null {
 }
 export default function check(input: unknown): Outcome[] {
   const given = isRecord(input) && isRecord(input.subject) ? input.subject : {};
+  const objects = isRecord(input) ? input.objects : undefined;
   const s: Record<string, unknown> = { ...given, plan_set: opened(given.plan_set), fields: isRecord(given.fields) ? { ...given.fields, command_catalog: opened(given.fields.command_catalog) } : given.fields };
   const item = typeof s.item === 'string' ? s.item : undefined;
   const unknown = (reason: NonNullable<Outcome['reason']>, statement: string): Outcome[] => [{ verdict: 'unknown', missing: '尚未取得本检查所需的事实：' + (statement), reason, statement, grounds: [], tier: 'blocking', ...(item ? { item } : {}) }];
   if (!s.workbook) {
-    const identity = parseRuntimeContract(s.contract);
-    const basis = identity.ok && isRecord(s.profile) && typeof s.profile.synthetic === 'boolean' ? markers(s.profile.synthetic, identity.contract) : '（不证明在真实设备上跑得通）';
+    const identity = parseRuntimeContract(readObjectByRef(objects, s.contract));
+    const profileDoc = readObjectByRef(objects, s.profile);
+    const basis = identity.ok && isRecord(profileDoc) && typeof profileDoc.synthetic === 'boolean' ? markers(profileDoc.synthetic, identity.contract) : '（不证明在真实设备上跑得通）';
     return unknown('missing_input', '缺少自动化用例 Excel。下一步由编写模型把自动化用例核对正确，生成并上传自动化用例 Excel，再继续脚本合并' + basis);
   }
   const raw = isRecord(s.workbook) ? s.workbook : {}; const generation = isRecord(s.generation) ? s.generation : {};
-  const contract = parseRuntimeContract(s.contract); const inventory = parseManifest(s.manifest); const slots = readSlots(s.data); const fields = generationFields(s.fields);
-  const profile = contract.ok && inventory.ok ? parseProfile(s.profile, contract.contract, inventory.beds) : null;
+  const contract = parseRuntimeContract(readObjectByRef(objects, s.contract)); const inventory = parseManifest(readObjectByRef(objects, s.manifest)); const slots = readSlots(s.data); const fields = generationFields(s.fields);
+  const profile = contract.ok && inventory.ok ? parseProfile(readObjectByRef(objects, s.profile), contract.contract, inventory.beds) : null;
   if (!contract.ok || !inventory.ok || !profile?.ok || !slots.ok || !fields || typeof generation.plan_run !== 'string' || typeof generation.build !== 'string' || generation.generator !== FORMAT.generator || typeof s.manifest_sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(s.manifest_sha256)) return unknown('check_error', '缺少执行器规则、测试环境或自动化用例的原始资料；下一步由编写模型重新下载已核对正确的自动化用例和原始资料，再做脚本合并。');
   const qualifier = markers(profile.profile.synthetic, contract.contract); const pointer = '/workbook';
   const grounds = typeof raw.sha256 === 'string' && /^[a-f0-9]{64}$/.test(raw.sha256) ? [`src:${raw.sha256}`, `src:${s.manifest_sha256}`] : [];
   const fail = (message: string, at = pointer): Outcome[] => [{ verdict: 'refute', code: 'case-compile.workbook_invalid', statement: message + qualifier, grounds, tier: 'blocking', ...(item ? { item } : {}), pointer: at }];
-  const checked = [checkContractShape, checkAddresses, checkExpectedSources].flatMap((fn) => fn({ subject: s }));
+  const checked = [checkContractShape, checkAddresses, checkExpectedSources].flatMap((fn) => fn({ subject: s, objects }));
   if (checked.some(v => v.verdict === 'refute')) return fail('自动化用例中的步骤、地址或期望有错误；下一步由编写模型改好自动化用例，再生成自动化用例 Excel');
   const unverified = checked.find(v => v.verdict === 'unknown');
   if (unverified) return [{ ...unverified, statement: '自动化用例 Excel 尚未核对。' + unverified.statement, grounds, ...(item ? { item } : {}) }];

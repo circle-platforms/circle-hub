@@ -11,6 +11,7 @@ import {commandIdentity} from './generated/skills/command-tools/command-check/gr
 import {selectCommandCatalog} from './subject.ts';
 import {namedCommand} from './command-obligations.ts';
 import {ROOT,policy,entries,catalog,grammar,fixture,cleanup} from '../testing/authority-scope.ts';
+import {caseGroup} from '../testing/frozen-run.ts';
 const good=['demo pool add one 10','demo pool add two 20',cleanup('no demo pool add two'),cleanup('no demo pool add one')];
 
 test('prefix scopes authorize parsed commands without enumerating identities and require exact path segments',()=>{
@@ -39,8 +40,8 @@ test('authored duplicate identities are counted, parameters may change, and miss
 });
 
 test('selection grows with the submitted and source commands and their rule lines, never the whole namespace',()=>{
- const value=fixture(['demo pool add one 10']);
- const raw={context:{root:ROOT,command_policy:policy,groups:[{kind:'case-compile',contract:value.contract,profile:PROFILE_DOC,manifest:MANIFEST_DOC}]},item:{id:'case-1',group:'frozen',fields:{steps:[{text:'demo pool add omitted 20'}]}},slots:{plan:value.data}};
+ const value=fixture(['demo pool add one 10']),cg=caseGroup({contract:value.contract});
+ const raw={context:{root:ROOT,command_policy:policy,groups:[cg.group]},objects:cg.objects,item:{id:'case-1',group:'frozen',fields:{steps:[{text:'demo pool add omitted 20'}]}},slots:{plan:value.data}};
  // use the exact existing raw input adapter shape below
  const selected=selectCommandCatalog(raw) as {lines:string[]};
  assert.ok(selected.lines.includes('demo pool add omitted 20'));

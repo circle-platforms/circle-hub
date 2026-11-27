@@ -6,8 +6,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { after, test } from 'node:test';
 import { knowledgeFiles } from './generated/skills/command-tools/command-check/knowledge-text.ts';
-import { COMMAND_CATALOG, CONTRACT_DOC, MANIFEST_DOC, PROFILE_DOC, QUOTE } from './test-support.ts';
-import { frozenRun, writeDownload } from '../testing/frozen-run.ts';
+import { COMMAND_CATALOG, QUOTE } from './test-support.ts';
+import { caseGroup, frozenRun, writeDownload } from '../testing/frozen-run.ts';
 import type { FlatCatalog } from '../testing/locked-tree.ts';
 import { FakeCallError, JEV_WIRE_KEY, JEV_WIRE_VERSION, filesBelow, jevFake, jevWire, sha256Text, textForms, validAnswer } from '../testing/jev-fake.ts';
 import { DEFAULT_JEV_ENDPOINT as JEV_ENDPOINT, estimateJudgmentTokens as estimateTokens } from './generated/skills/judge-tools/judgment/index.ts';
@@ -334,21 +334,16 @@ test('a flat step keeps its own description even when it names author steps; wit
 async function frozenWorkspace(steps: unknown[]) {
   const dir = await mkdtemp(join(tmpdir(), 'cc-cmd-verify-frozen-'));
   const item = { id: 'doc:case-1', label: '合成用例', location: QUOTE.reference, fields: { autoid: '990000000000000031', title: '健康检查间隔配置', path: ['合成文档', '合成分组', '健康检查间隔配置'], steps: [{ text: '配置健康检查间隔 widget health interval 60' }] } };
+  const cg = caseGroup({}, { leases: { now: '2026-10-23T02:00:00.000Z', entries: [] } });
   const run = frozenRun({
-    groups: [{ kind: 'case-compile', contract: CONTRACT_DOC, profile: PROFILE_DOC, manifest: MANIFEST_DOC, leases: { now: '2026-10-23T02:00:00.000Z', entries: [] } }],
+    groups: [cg.group],
+    sources: cg.sources,
     items: [item],
     root: (COMMAND_CATALOG as { root: string }).root,
     command_policy: (COMMAND_CATALOG as { policy: unknown }).policy,
     extra: { product: 'widget', version: '1.0', build: 'b1' },
   });
-  await writeDownload(dir, run, COMMAND_CATALOG as FlatCatalog);
-  await mkdir(join(dir, 'sources'));
-  const rows = [];
-  for (const [slot, doc] of [['contract', CONTRACT_DOC], ['profile', PROFILE_DOC], ['inventory', MANIFEST_DOC]] as const) {
-    await writeFile(join(dir, 'sources', `${slot}.json`), JSON.stringify(doc));
-    rows.push({ slot, role: 'expected', reference: `src:${'b'.repeat(64)}`, label: slot, media_type: 'application/json', file: `sources/${slot}.json`, sha256: 'b'.repeat(64) });
-  }
-  await writeFile(join(dir, 'sources.json'), JSON.stringify(rows));
+  await writeDownload(dir, run, COMMAND_CATALOG as FlatCatalog, cg.objects);
   await mkdir(join(dir, 'items'));
   await writeFile(join(dir, 'items', '00.json'), JSON.stringify(item));
   const plans = join(dir, 'plans');

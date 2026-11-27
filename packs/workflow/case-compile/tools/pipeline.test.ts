@@ -41,6 +41,13 @@ function tools(script: (tool: string, args: string[], stdin?: string) => ToolRun
 const gates = (run: RunTool): Gates => ({ run, hub: 'http://127.0.0.1:9/mcp', plumb: 'https://127.0.0.1:9', token: 'synthetic-token-1234', plumbKey: 'synthetic-plumb-key', jevKey: 'synthetic-jev-key' });
 const OPEN = { recompose_run: 'run_01recomposerecompose00', plan_run: 'run_01planplanplanplanplan00' };
 
+async function runPipe(argv: string[], stdin: string[], run?: RunTool) {
+  const out: string[] = [], err: string[] = [], wOut = process.stdout.write, wErr = process.stderr.write;
+  process.stdout.write = ((s: string | Uint8Array) => { out.push(String(s)); return true; }) as typeof process.stdout.write;
+  process.stderr.write = ((s: string | Uint8Array) => { err.push(String(s)); return true; }) as typeof process.stderr.write;
+  try { return { code: await main(argv, async () => stdin, run), out: out.join(''), err: err.join('') }; } finally { process.stdout.write = wOut; process.stderr.write = wErr; }
+}
+
 test('init queues every case paired by node and starts six recomposers; the seventh waits', async () => {
   await world(8);
   const t = tools(() => undefined);
@@ -191,7 +198,7 @@ test('a record the Hub refuses goes back to a recomposer with the Hub words, and
   assert.equal(last.all_done, true);
 });
 
-test('a written case is ready only after the plan check, the command check, the fidelity audit and a last plan check all pass', async () => {
+test('a written case is ready once check-plan, command check, and fidelity audit pass without re-running check-plan after fidelity-apply', async () => {
   await world(1);
   let checks = 0;
   const t = tools((tool) => tool === 'check-plan.ts' ? (++checks === 1 ? bad('计划自检：合成问题') : ok()) : undefined);
@@ -201,7 +208,7 @@ test('a written case is ready only after the plan check, the command check, the 
   const retry = await next(state, '编写 00', gates(t.run));
   assert.equal(retry.actions[0]!.label, '编写 00', 'a failed plan check goes back to the writer');
   const done = await next(state, '编写 00', gates(t.run));
-  assert.deepEqual(t.calls.slice(-5).map((x) => x.tool), ['case-compile/check-plan.ts', 'case-compile/cmd-verify-plumb.ts', 'case-compile/fidelity-plumb.ts', 'case-compile/fidelity-apply.ts', 'case-compile/check-plan.ts']);
+  assert.deepEqual(t.calls.slice(-4).map((x) => x.tool), ['case-compile/check-plan.ts', 'case-compile/cmd-verify-plumb.ts', 'case-compile/fidelity-plumb.ts', 'case-compile/fidelity-apply.ts']);
   assert.equal(t.calls.find((x) => x.tool === 'case-compile/cmd-verify-plumb.ts')!.stdin, 'synthetic-plumb-key\n');
   assert.deepEqual(done.ready, ['00']); assert.equal(done.all_done, true);
   await collect(state, 'plans');
@@ -326,7 +333,7 @@ test('a case Plumb cannot judge goes to a blind fidelity review and is ready onc
   await writeFile(join('cases', '00', 'audit', '00.abcd1234.verdict.json'), '{}');
   const done = await next(state, '审计 00', gates(t.run));
   assert.deepEqual(done.ready, ['00']);
-  assert.deepEqual(t.calls.slice(-2).map((x) => x.tool), ['case-compile/fidelity-apply.ts', 'case-compile/check-plan.ts']);
+  assert.deepEqual(t.calls.slice(-1).map((x) => x.tool), ['case-compile/fidelity-apply.ts']);
 });
 
 test('a plan no fidelity brief can be made of goes back to a writer with the tool\'s words; another failure of the audit tool stops the case', async () => {
@@ -1759,17 +1766,11 @@ test('recordNote and pipeline.ts note validate failure analysis notes against de
   assert.equal(sessionNote.note.evidence, 'dut0# widget init');
   await assert.rejects(recordNote({ dir: 'notes', autoid, index: '00', round: 1, result: { ...result, evidence: '不在设备输出里' }, returns: returnsDir }), /的设备输出不是最近一次上机验证的原话/);
   await assert.rejects(recordNote({ dir: 'notes', autoid, index: '../0', round: 1, result }), /--index 不是计划序号/);
-  const runNote = async (...argv: string[]) => {
-    const out: string[] = [], err: string[] = [], wOut = process.stdout.write, wErr = process.stderr.write;
-    process.stdout.write = ((chunk: string | Uint8Array) => { out.push(String(chunk)); return true; }) as typeof process.stdout.write;
-    process.stderr.write = ((chunk: string | Uint8Array) => { err.push(String(chunk)); return true; }) as typeof process.stderr.write;
-    try { return { code: await main(argv, async () => []), out: out.join(''), err: err.join('') }; } finally { process.stdout.write = wOut; process.stderr.write = wErr; }
-  };
   const b64 = Buffer.from(JSON.stringify(result)).toString('base64');
-  const okNote = await runNote('note', '--dir', 'notes-cli', '--autoid', autoid, '--index', '00', '--round', '1', '--returns', returnsDir, '--result', b64);
+  const okNote = await runPipe(['note', '--dir', 'notes-cli', '--autoid', autoid, '--index', '00', '--round', '1', '--returns', returnsDir, '--result', b64], []);
   assert.deepEqual([okNote.code, JSON.parse(okNote.out), okNote.err], [0, { written: join('notes-cli', '00.json'), autoid, round: 1 }, '']);
-  assert.equal((await runNote('note', '--dir', 'notes-cli', '--autoid', autoid, '--index', '00', '--round', '1', '--result', '%%%%')).code, 64);
-  assert.equal((await runNote('note', '--dir', 'notes-cli', '--autoid', autoid, '--index', '00', '--round', '0', '--result', b64)).code, 64);
+  assert.equal((await runPipe(['note', '--dir', 'notes-cli', '--autoid', autoid, '--index', '00', '--round', '1', '--result', '%%%%'], [])).code, 64);
+  assert.equal((await runPipe(['note', '--dir', 'notes-cli', '--autoid', autoid, '--index', '00', '--round', '0', '--result', b64], [])).code, 64);
 });
 
 function stateAutoid(n: number) { return '99000000000000' + String(1000 + n); }
@@ -1937,4 +1938,17 @@ test('Batch 3 12-5: pipeline.ts stop reports step/remote jobs, keeps booking whi
   const cp = JSON.parse(readFileSync('compile-checkpoint.json', 'utf8'));
   assert.equal(cp.stopped_by_user, true);
   assert.equal(cp.environment_released, true);
+});
+
+test('toWriter passes --item and --index to refresh-late for on-demand single-case brief creation', async () => {
+  await world(2);
+  const t = tools((tool) => tool === 'submit-records.ts' ? accepted('n/r00') : undefined);
+  const state = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model');
+  state.cases[0]!.stage = 'recomposing'; state.cases[0]!.attempts.recompose = 1;
+  await writeFile(join('records', '00.json'), '{}');
+  await next(state, '重组 00', gates(t.run));
+  const refreshCalls = t.calls.filter((call) => call.tool === 'case-compile/refresh-late.ts').map((call) => call.args);
+  assert.equal(refreshCalls.length, 1);
+  assert.equal(flagOf(refreshCalls[0]!, '--item'), 'doc:00');
+  assert.equal(flagOf(refreshCalls[0]!, '--index'), '00');
 });

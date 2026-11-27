@@ -1,4 +1,4 @@
-import { lstat, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { lstat, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { HubReplyError, RUN_ID, sha256 } from './generated/skills/run-tools/hub-client/index.ts';
 import { fetchBytesRetrying, MAX_BYTES, type RetryControl } from './hub-retry.ts';
@@ -50,8 +50,18 @@ export function lateSummary(late: RunLate, before: RunLate | null): { accepted: 
   return { accepted, waiting, newly_accepted: newly, changed };
 }
 
+async function indicesForItems(directory: string, targets: ReadonlySet<string>): Promise<string[]> {
+  if (!targets.size) return [];
+  const names = (await readdir(join(directory, 'items')).catch(() => [] as string[])).filter((v) => /^\d+\.json$/.test(v)).sort();
+  const out: string[] = [];
+  for (const name of names) {
+    try { const v: unknown = JSON.parse(await readFile(join(directory, 'items', name), 'utf8')); if (isRecord(v) && typeof v.id === 'string' && targets.has(v.id)) out.push(name.slice(0, -5)); } catch { }
+  }
+  return out;
+}
+
 export async function refreshLateDir(
-  input: { origin: string; bearer: string; run: string; dir: string },
+  input: { origin: string; bearer: string; run: string; dir: string; items?: readonly string[]; indices?: readonly string[]; brief?: (directory: string, options?: { indices?: readonly string[] }) => Promise<{ briefs: number }> },
   retry?: RetryControl,
 ): Promise<Record<string, unknown>> {
   if (!RUN_ID.test(input.run)) failCall('invalid_parameters', 'run 不是声明格式的运行编号', '请使用本次脚本编写的运行编号后重试');
@@ -67,8 +77,13 @@ export async function refreshLateDir(
     return { run: input.run, dir: input.dir, late: false, note: `Hub 说运行 ${input.run} 没有开运行后再绑定的输入（晚绑定导出答 404），${LATE_FILE} 不写；条目的重组记录都冻结在 items/<序号>.json` };
   }
   await replaceLateFile(directory, late);
-  let briefs = 0, note: string | undefined;
-  try { briefs = (await writeBriefs(directory)).briefs; } catch (error) { note = `编写简报没有写成：${error instanceof Error ? error.message : '原因还没查清'}；${LATE_FILE} 已更新，写手可直接读它和 items/<序号>.json`; }
   const summary = lateSummary(late, before);
+  const targetIndices = input.indices?.length
+    ? [...new Set(input.indices)]
+    : await indicesForItems(directory, new Set(input.items?.length ? input.items : summary.accepted));
+  let briefs = 0, note: string | undefined;
+  if (targetIndices.length > 0) {
+    try { briefs = (await (input.brief ?? writeBriefs)(directory, { indices: targetIndices })).briefs; } catch (error) { note = `编写简报没有写成：${error instanceof Error ? error.message : '原因还没查清'}；${LATE_FILE} 已更新，写手可直接读它和 items/<序号>.json`; }
+  }
   return { run: input.run, dir: input.dir, resolved_at: late.resolved_at, inputs: late.late.inputs, accepted: summary.accepted.length, newly_accepted: summary.newly_accepted, ...(summary.changed.length ? { changed: summary.changed, changed_note: '这些用例的重组记录在上次取之后又被受理了一份不同的记录（record_sha256 变了）；已写的简报和计划要按新记录核对' } : {}), waiting: summary.waiting, briefs, ...(note ? { briefs_note: note } : {}) };
 }

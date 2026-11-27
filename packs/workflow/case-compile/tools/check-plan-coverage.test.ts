@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {checkPlanObject} from './check-plan.ts';
-import {frozenRun} from '../testing/frozen-run.ts';
+import {caseGroup,frozenRun} from '../testing/frozen-run.ts';
 import {lockedTreeOf,type FlatCatalog} from '../testing/locked-tree.ts';
 import {cellFixture,cellPlan} from '../testing/blocks.ts';
-import {CONTRACT_DOC,PROFILE_DOC,MANIFEST_DOC,COMMAND_CATALOG,QUOTE,goodData} from '../functions/test-support.ts';
+import {COMMAND_CATALOG,QUOTE,goodData} from '../functions/test-support.ts';
 
 const LEASES={now:'2026-10-23T02:00:00.000Z',entries:[]};
+const baseGroup=caseGroup({},{leases:LEASES});
 const CODE='case-compile.author_step_unreferenced';
 const SOURCE='src:'+'a'.repeat(64),RECEIPT='rec:'+'9'.repeat(64),CASE_ID='980000000000044789';
 const atom=(id:string,kind:string,text:string,node:string)=>({id,kind,quote_ref:SOURCE+'/kityminder@1/n/'+node,span:[0,[...text].length],text});
@@ -18,15 +19,14 @@ const record=(extra:Array<Record<string,unknown>>=[])=>({
  ledgers:{original:[],adapted:[],concretizations:[],rebindings:[]},
 });
 const proof=(rec:Record<string,unknown>=record())=>({receipt:RECEIPT,run:'run_synthetic_recompose',source:SOURCE,conditional_on_judgment:true,record:rec});
-const group=()=>({kind:'case-compile',contract:CONTRACT_DOC,profile:PROFILE_DOC,manifest:MANIFEST_DOC,leases:LEASES});
-const frozen=(fields:Record<string,unknown>)=>frozenRun({run:'run_synthetic_plan',groups:[group()],items:[{id:'doc:case-1',label:'合成用例',location:QUOTE.reference,fields}],root:(COMMAND_CATALOG as {root:string}).root,command_policy:(COMMAND_CATALOG as {policy:unknown}).policy,extra:{pack:'case-compile@3.21.6'}});
+const frozen=(fields:Record<string,unknown>)=>frozenRun({run:'run_synthetic_plan',groups:[baseGroup.group],sources:baseGroup.sources,items:[{id:'doc:case-1',label:'合成用例',location:QUOTE.reference,fields}],root:(COMMAND_CATALOG as {root:string}).root,command_policy:(COMMAND_CATALOG as {policy:unknown}).policy,extra:{pack:'case-compile@3.21.6'}});
 const declared=()=>({receipt:RECEIPT,case_id:CASE_ID,slots:[{slot:'e1',assertions:['1']}],rebindings:[]});
 const flat=(refs:Array<string[]|undefined>):Record<string,unknown>=>{
  const data=goodData() as unknown as Record<string,any>;data.recomposition=declared();
  refs.forEach((ids,index)=>{if(ids!==undefined)data.steps[index].author_step_refs=ids;});
  return {item:'doc:case-1',handling:'handled',slots:{plan:[{text:'合成计划',quotes:[QUOTE],data}]}};
 };
-const check=(value:unknown,fields:Record<string,unknown>={recomposition:proof()})=>checkPlanObject('plan.json',value,frozen(fields),lockedTreeOf(COMMAND_CATALOG as FlatCatalog));
+const check=(value:unknown,fields:Record<string,unknown>={recomposition:proof()})=>checkPlanObject('plan.json',value,frozen(fields),lockedTreeOf(COMMAND_CATALOG as FlatCatalog),undefined,undefined,baseGroup.objects);
 const own=(result:ReturnType<typeof check>)=>result.problems.filter(row=>row.code===CODE);
 const has=(text:string,...parts:string[])=>{for(const part of parts)assert.ok(text.includes(part),`missing ${JSON.stringify(part)} in: ${text}`);};
 
@@ -90,25 +90,25 @@ test('a case declared skipped with its reason is not judged: nothing was planned
 });
 
 function blockRun(rec:Record<string,unknown>){
- const f=cellFixture();
- return {f,run:frozenRun({run:'run_synthetic_plan',groups:[{kind:'case-compile',contract:f.contractDoc,profile:f.profileDoc,manifest:f.inventory,manifest_sha256:f.manifest_sha256,leases:LEASES}],items:[{id:'synthetic-case',label:'合成取格用例',location:f.fields.expected_nodes[0].reference,fields:{...f.fields,recomposition:proof(rec)}}],root:f.catalog.root,command_policy:f.catalog.policy,extra:{pack:'case-compile@3.21.6'}})};
+ const f=cellFixture(),cg=caseGroup({contract:f.contractDoc,profile:f.profileDoc,manifest:f.inventory},{leases:LEASES});
+ return {f,objects:cg.objects,run:frozenRun({run:'run_synthetic_plan',groups:[cg.group],sources:cg.sources,items:[{id:'synthetic-case',label:'合成取格用例',location:f.fields.expected_nodes[0].reference,fields:{...f.fields,recomposition:proof(rec)}}],root:f.catalog.root,command_policy:f.catalog.policy,extra:{pack:'case-compile@3.21.6'}})};
 }
 const blockItem=(data:unknown)=>({item:'synthetic-case',handling:'handled',slots:{plan:[{text:'合成块计划',quotes:[QUOTE],data}]}});
 const blockRecord=()=>{const rec=record();rec.atoms=rec.atoms.map(entry=>entry.id==='a4'?{...entry,quote_ref:cellFixture().fields.expected_nodes[0].reference,text:cellFixture().fields.expected_nodes[0].text}:entry);return rec;};
 const withRefs=(refs:Array<string[]|undefined>)=>{const data=cellPlan() as unknown as Record<string,any>;refs.forEach((ids,index)=>{if(ids!==undefined)data.blocks[index].author_step_refs=ids;});return data;};
 
 test('a block plan is judged on its blocks: an action no block names is refused at /blocks with the block ids',()=>{
- const {f,run}=blockRun(blockRecord());
+ const {f,run,objects}=blockRun(blockRecord());
  const data=withRefs([['a3'],undefined]);
- const result=checkPlanObject('plan.json',blockItem(data),run,lockedTreeOf(f.catalog));
+ const result=checkPlanObject('plan.json',blockItem(data),run,lockedTreeOf(f.catalog),undefined,undefined,objects);
  const problems=own(result);assert.equal(problems.length,1,JSON.stringify(result.problems));
  assert.equal(problems[0]!.verdict,'refute');assert.equal(problems[0]!.pointer,'/blocks');
  has(problems[0]!.message,'作者步骤 a2','"HA 已配置"','没有任何计划块声明实现它','/slots/plan/0/data/blocks/<序号>/author_step_refs',`计划共 ${data.blocks.length} 块`,'"a3"：第 1 块','允许：a2、a3','在实现它的块的 author_step_refs 里加上 "a2"');
 });
 
 test('a block plan whose blocks name every authored action has no coverage refusal',()=>{
- const {f,run}=blockRun(blockRecord());
- const result=checkPlanObject('plan.json',blockItem(withRefs([['a2'],['a3']])),run,lockedTreeOf(f.catalog));
+ const {f,run,objects}=blockRun(blockRecord());
+ const result=checkPlanObject('plan.json',blockItem(withRefs([['a2'],['a3']])),run,lockedTreeOf(f.catalog),undefined,undefined,objects);
  assert.equal(own(result).length,0,JSON.stringify(result.problems));
  assert.equal(result.hub_checks!.find(entry=>entry.check==='author_step_coverage')!.problems,0);
 });

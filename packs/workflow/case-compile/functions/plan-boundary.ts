@@ -75,9 +75,9 @@ export function frozenContext(run:Record<string,unknown>,late?:RunLate|null):Rec
  const names=(Array.isArray(run.target_basis)?run.target_basis:[]).flatMap(claim=>isRecord(claim)&&isRecord(claim.statement)&&isRecord(claim.statement.data)&&claim.statement.data.field==='product'&&Array.isArray(claim.statement.data.names)?claim.statement.data.names:[]);
  return {run:run.run,predecessor:run.predecessor??null,...(run.product_pack_digest?{product_pack_digest:run.product_pack_digest}:{}),...(run.skills!==undefined?{skills:run.skills}:{}),...(run.command_policy?{command_policy:run.command_policy}:{}),...(run.feeding_offset?{feeding_offset:run.feeding_offset}:{}),product:run.product??null,names,line:run.version??null,build:run.build??null,root:run.root??null,parameters:run.parameters??{},groups:Array.isArray(run.groups)?run.groups:[],...(lateInputs!==undefined?{late_inputs:lateInputs}:{})};
 }
-export function checkInput(run:Record<string,unknown>,item:Record<string,unknown>,slots:unknown,catalog?:{entries:unknown[];complete:boolean;missing?:string},late?:RunLate|null):Record<string,unknown>{
+export function checkInput(run:Record<string,unknown>,item:Record<string,unknown>,slots:unknown,catalog?:{entries:unknown[];complete:boolean;missing?:string},late?:RunLate|null,objects?:Readonly<Record<string,unknown>>):Record<string,unknown>{
  const overlay=typeof item.id==='string'?overlayOf(late,item.id):undefined;
- return {applies:'item',item:{id:item.id,label:item.label,location:item.location,fields:item.fields,...(overlay!==undefined?{late:overlay}:{})},slots,evidence:[],context:frozenContext(run,late),...(catalog!==undefined?{catalog:catalog.entries,catalog_complete:catalog.complete,...(catalog.missing!==undefined?{catalog_missing:catalog.missing}:{})}:{})};
+ return {applies:'item',item:{id:item.id,label:item.label,location:item.location,fields:item.fields,...(overlay!==undefined?{late:overlay}:{})},slots,evidence:[],context:frozenContext(run,late),...(objects!==undefined?{objects}:{}),...(catalog!==undefined?{catalog:catalog.entries,catalog_complete:catalog.complete,...(catalog.missing!==undefined?{catalog_missing:catalog.missing}:{})}:{})};
 }
 export function problemsOf(outcome:Outcome):BoundaryProblem[]{
  const code=outcome.code??outcome.reason;
@@ -98,7 +98,7 @@ function quoteCheck(found:QuotePlaces,run:Record<string,unknown>,tree:LockedTree
  return {rows,coverage:{ran:decided>0||found.places.length===0,problems:rows.length,...(unread.length?{why:`${decided>0?`其中 ${unread.length} 条`:`这 ${unread.length} 条`}引文的原文本地读不到（${reasons}），${decided>0?'这几条':'它们'}以提交回执为准`,unread}:{})}};
 }
 
-export function planBoundary(input:{run:Record<string,unknown>;item:string;slots:unknown;catalog?:LockedTree;checks?:readonly string[];late?:RunLate|null}):BoundaryResult{
+export function planBoundary(input:{run:Record<string,unknown>;item:string;slots:unknown;catalog?:LockedTree;checks?:readonly string[];late?:RunLate|null;objects?:Readonly<Record<string,unknown>>}):BoundaryResult{
  const coverage:HubCheckCoverage[]=[],problems:BoundaryProblem[]=[],seen=new Set<string>();
  const add=(row:BoundaryProblem):void=>{const key=canonical(row);if(!seen.has(key)){seen.add(key);problems.push(row);}};
  const frozen=isRecord(input.run.slots)?input.run.slots.schema:undefined;
@@ -121,8 +121,8 @@ export function planBoundary(input:{run:Record<string,unknown>;item:string;slots
   const fn=(check as unknown as {function:{module:string;export?:string}}).function,subject=(check as unknown as {subject:{module:string;export:string}}).subject;
   if('interpreter' in check){
    try{
-    const bare=checkInput(input.run,item,input.slots,undefined,input.late);
-    const raw='catalog' in check&&input.catalog!==undefined?checkInput(input.run,item,input.slots,catalogOf(check,bare,input.catalog),input.late):bare;
+    const bare=checkInput(input.run,item,input.slots,undefined,input.late,input.objects);
+    const raw='catalog' in check&&input.catalog!==undefined?checkInput(input.run,item,input.slots,catalogOf(check,bare,input.catalog),input.late,input.objects):bare;
     const found=(MODULES[subject.module][PLACES_OF[subject.export]!] as (value:unknown)=>QuotePlaces)(raw);
     const done=quoteCheck(found,input.run,input.catalog);
     for(const row of done.rows)add(row);
@@ -135,10 +135,10 @@ export function planBoundary(input:{run:Record<string,unknown>;item:string;slots
   }
   let outcomes:Outcome[];
   try{
-   const bare=checkInput(input.run,item,input.slots,undefined,input.late);
-   const raw='catalog' in check&&input.catalog!==undefined?checkInput(input.run,item,input.slots,catalogOf(check,bare,input.catalog),input.late):bare;
+   const bare=checkInput(input.run,item,input.slots,undefined,input.late,input.objects);
+   const raw='catalog' in check&&input.catalog!==undefined?checkInput(input.run,item,input.slots,catalogOf(check,bare,input.catalog),input.late,input.objects):bare;
    const built=(MODULES[subject.module][subject.export] as (value:unknown)=>unknown)(raw);
-   outcomes=(MODULES[fn.module][fn.export??'default'] as (value:unknown)=>Outcome[])({check:check.id,subject:built,context:{run:input.run.run,requirement:requirements[0],pack:'case-compile',sets:{}},sources:{},unread_sources:[]});
+   outcomes=(MODULES[fn.module][fn.export??'default'] as (value:unknown)=>Outcome[])({check:check.id,subject:built,context:{run:input.run.run,requirement:requirements[0],pack:'case-compile',sets:{}},sources:{},unread_sources:[],...(input.objects!==undefined?{objects:input.objects}:{})});
   }catch(error){
    add({code:'check_error',pointer:'',message:`检查 ${check.id} 在本地无法运行：${error instanceof Error?error.message:String(error)}`,verdict:'unknown'});
    coverage.push({check:check.id,requirements,ran:false,why:'本地运行时出错'});continue;

@@ -8,7 +8,7 @@ import {
 import { readCommandPolicy } from './generated/skills/command-tools/command-check/command-policy.ts';
 import { HubReplyError, sha256 } from './generated/skills/run-tools/hub-client/index.ts';
 import { lockedTree, type LockedTree } from './generated/skills/command-tools/command-check/catalog-selection.ts';
-import { fetchBytesRetrying, getRetrying, KNOWLEDGE_MAX_BYTES, type RetryControl } from './hub-retry.ts';
+import { fetchBytesRetrying, getRetrying, KNOWLEDGE_MAX_BYTES, MAX_BYTES, type RetryControl } from './hub-retry.ts';
 import { knowledgeFiles } from './generated/skills/command-tools/command-check/knowledge-text.ts';
 import { fetchLate } from './refresh-late.ts';
 import { expandValue } from './length-literals.ts';
@@ -17,7 +17,8 @@ import { parseManifest } from './manifest.ts';
 import { parseProfile } from './profile.ts';
 import { frozenSourceTexts } from './quote-sources.ts';
 import { parseRuntimeContract } from './runtime-contract.ts';
-import { CallFailure, isRecord } from './text.ts';
+import { loadRunObjects } from './source-materials.ts';
+import { CallFailure, isRecord, objectRefSha256, readObjectByRef } from './text.ts';
 
 export { BASE_IR_SCHEMA, PLAN_IR_SCHEMA_VERSION, assertNoLoweredLiterals, specializePlanIrSchema, type LoweredPlanPayload, type PlanLoweringProblem, type PlanReviewFlag };
 export const isPlanIr = (value: unknown): value is Record<string, unknown> => isRecord(value) && value.schema === PLAN_IR_SCHEMA_VERSION;
@@ -47,12 +48,13 @@ export function collectKnowledgeTexts(run: Record<string, unknown>, catalog?: Lo
   return texts;
 }
 
-function resolveGroupInputs(run: Record<string, unknown>, _objects?: Readonly<Record<string, unknown>>) {
+function resolveGroupInputs(run: Record<string, unknown>, objects?: Readonly<Record<string, unknown>>) {
   const groups = (Array.isArray(run.groups) ? run.groups : []).filter((g) => isRecord(g) && g.kind === 'case-compile');
   const group = groups.length === 1 ? groups[0] as Record<string, unknown> : null;
   if (!group) return null;
-  const rawContract = group.contract, contract = parseRuntimeContract(rawContract), manifest = parseManifest(group.manifest);
-  const profile = contract.ok && manifest.ok ? parseProfile(group.profile, contract.contract, manifest.beds) : null;
+  const readObj = (value: unknown) => (typeof value === 'string' ? readObjectByRef(objects, value) : value);
+  const rawContract = readObj(group.contract), contract = parseRuntimeContract(rawContract), manifest = parseManifest(readObj(group.manifest));
+  const profile = contract.ok && manifest.ok ? parseProfile(readObj(group.profile), contract.contract, manifest.beds) : null;
   return contract.ok && manifest.ok && profile?.ok ? { group, rawContract, contract: contract.contract, beds: manifest.beds, profile: profile.profile } : null;
 }
 
@@ -98,8 +100,8 @@ export function lowerPlanIrRecord(parsed: Record<string, unknown>, params: { run
   return lowered.ok ? { ok: true, value: lowered.payload, review_flags: lowered.review_flags } : lowered;
 }
 
-export async function loadRunLoweringInputs(_runDirectory: string, _run: Record<string, unknown>): Promise<Readonly<Record<string, unknown>>> {
-  return {};
+export async function loadRunLoweringInputs(runDirectory: string, run: Record<string, unknown>): Promise<Readonly<Record<string, unknown>>> {
+  return loadRunObjects(runDirectory, run);
 }
 
 const parseLockedNodes = (text: string, run: Record<string, unknown>): LockedTree | undefined => {
@@ -119,6 +121,22 @@ export async function lowerIrPlansForSubmit(origin: string, bearer: string, runI
       if (nodesEntry) catalog = parseLockedNodes(new TextDecoder('utf-8').decode(nodesEntry.bytes), runRecord);
     }
   } catch (error) { if (!(error instanceof HubReplyError && error.status === 404)) throw error; }
+  const objects: Record<string, unknown> = {};
+  const sourceRefs = new Set((Array.isArray(runRecord.sources) ? runRecord.sources : []).filter(isRecord).map((s) => String(s.reference ?? '')));
+  const wanted = new Set<string>();
+  const walk = (v: unknown): void => {
+    const d = objectRefSha256(v);
+    if (d !== null && sourceRefs.has(`src:${d}`)) wanted.add(d);
+    else if (Array.isArray(v)) v.forEach(walk);
+    else if (isRecord(v)) Object.values(v).forEach(walk);
+  };
+  walk(runRecord.groups);
+  for (const digest of wanted) {
+    try {
+      const fetched = await fetchBytesRetrying(`${origin}/run-export/${runId}/sources/${digest}`, bearer, MAX_BYTES, retry);
+      if (sha256(fetched.bytes) === digest) objects[digest] = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(fetched.bytes));
+    } catch { }
+  }
   const runItems = Array.isArray(runRecord.items) ? runRecord.items.filter(isRecord) : [];
   for (let i = 0; i < items.length; i++) {
     const raw = items[i]!;
@@ -126,7 +144,7 @@ export async function lowerIrPlansForSubmit(origin: string, bearer: string, runI
     let expandedIr: unknown = raw;
     try { expandedIr = expandValue(raw).value; } catch (error) { throw new CallFailure('invalid_parameters', `${String(raw.item)}：${error instanceof Error ? error.message : '长度占位无法展开'}`, '请修正计划 IR 后重试 submit-plans.ts'); }
     if (!isRecord(expandedIr)) continue;
-    const item = runItems.find((r) => r.id === expandedIr.item), lowered = lowerPlanIrRecord(expandedIr, { run: runRecord, ...(item ? { item } : {}), catalog, late });
+    const item = runItems.find((r) => r.id === expandedIr.item), lowered = lowerPlanIrRecord(expandedIr, { run: runRecord, ...(item ? { item } : {}), catalog, late, objects });
     if (!lowered.ok) throw new CallFailure('invalid_parameters', `${String(expandedIr.item)}：${lowered.problems.map((p) => p.message).join('；')}`, '请修正计划 IR 后重试 submit-plans.ts');
     items[i] = lowered.value as unknown as Record<string, unknown>;
   }

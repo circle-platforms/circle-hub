@@ -6,6 +6,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkCommandsKnown, checkContractShape } from './checks.ts';
 import { runtimeDigest } from './runtime-contract.ts';
+import { withSubjectDocs } from './test-support.ts';
+import { readObjectByRef } from './text.ts';
 import { fixture as oneDevice } from '../testing/inverse-alternatives.ts';
 import { signTypedRuntime } from '../testing/typed-fixtures.ts';
 
@@ -20,18 +22,16 @@ const undo = (object: string, line: string): Step => ({ object, line, cleanup: t
 function twoDevices(steps: Step[], runner?: string[]) {
   const value = oneDevice([]);
   (value.subject.data as Doc).steps = steps.map((step) => ({ object: step.object, method: 'configure', args: [step.line], keywords: {}, ...(step.cleanup ? { cleanup: true } : {}) }));
-  const contract = structuredClone(value.subject.contract) as Doc;
+  const contract = structuredClone(readObjectByRef(value.objects, value.subject.contract)) as Doc;
   contract.objects.push({ name: B, status: 'enabled' });
   contract.entries.push({ ...structuredClone(contract.entries.find((row: Doc) => row.e === A && row.f === 'configure')), e: B });
   if (runner) contract.cleanup = { source: 'fixture/runner-cleanup-rules', sha256: 'c'.repeat(64), objects: [A, B], rules: [{ prefixes: runner }] };
   const signed = signTypedRuntime(contract) as Doc;
   signed.contract_sha256 = runtimeDigest(signed);
-  const profile = structuredClone(value.subject.profile) as Doc;
+  const profile = structuredClone(readObjectByRef(value.objects, value.subject.profile)) as Doc;
   profile.allowed.push({ object: B, method: 'configure', parameters: { line: 'device_cli' }, reviewed: true });
   profile.seats.push({ object: B, device: 'dut1', ordinal: 1 });
-  value.subject.contract = signed as never;
-  value.subject.profile = profile as never;
-  return value;
+  return withSubjectDocs(value, { contract: signed, profile });
 }
 const rows = (value: ReturnType<typeof twoDevices>) => checkCommandsKnown(value);
 const supported = (value: ReturnType<typeof twoDevices>) => { const result = rows(value); assert.ok(result.length > 0 && result.every((row) => row.verdict === 'support'), JSON.stringify(result)); };

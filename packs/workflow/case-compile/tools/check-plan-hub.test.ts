@@ -1,16 +1,17 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {checkPlanObject} from './check-plan.ts';
-import {frozenRun} from '../testing/frozen-run.ts';
+import {caseGroup,frozenRun} from '../testing/frozen-run.ts';
 import {lockedTreeOf,type FlatCatalog} from '../testing/locked-tree.ts';
 import {cellFixture,cellPlan,fixture,plan as blockPlan,call as blockCall,assertion,quote as blockQuote} from '../testing/blocks.ts';
-import {CONTRACT_DOC,PROFILE_DOC,MANIFEST_DOC,COMMAND_CATALOG,QUOTE,goodData} from '../functions/test-support.ts';
+import {COMMAND_CATALOG,QUOTE,goodData} from '../functions/test-support.ts';
 import {SUBAGENT_ROLES} from '../functions/subagent-roles.ts';
 
 const LEASES={now:'2026-10-23T02:00:00.000Z',entries:[]};
-const flatRun=()=>frozenRun({groups:[{kind:'case-compile',contract:CONTRACT_DOC,profile:PROFILE_DOC,manifest:MANIFEST_DOC,leases:LEASES}],items:[{id:'doc:case-1',label:'合成用例',location:QUOTE.reference,fields:{}}],root:(COMMAND_CATALOG as {root:string}).root,command_policy:(COMMAND_CATALOG as {policy:unknown}).policy});
+const baseGroup=caseGroup({},{leases:LEASES});
+const flatRun=()=>frozenRun({groups:[baseGroup.group],sources:baseGroup.sources,items:[{id:'doc:case-1',label:'合成用例',location:QUOTE.reference,fields:{}}],root:(COMMAND_CATALOG as {root:string}).root,command_policy:(COMMAND_CATALOG as {policy:unknown}).policy});
 const flatPlan=(data=goodData(),claim:Record<string,unknown>={})=>({item:'doc:case-1',handling:'handled',slots:{plan:[{text:'合成计划',quotes:[QUOTE],data,...claim}]}});
-const check=(value:unknown,run:Record<string,unknown>=flatRun(),catalog:FlatCatalog=COMMAND_CATALOG as FlatCatalog)=>checkPlanObject('plan.json',value,run,lockedTreeOf(catalog));
+const check=(value:unknown,run:Record<string,unknown>=flatRun(),catalog:FlatCatalog=COMMAND_CATALOG as FlatCatalog,objects=baseGroup.objects)=>checkPlanObject('plan.json',value,run,lockedTreeOf(catalog),undefined,undefined,objects);
 
 test('a plan the Hub accepts passes, and says which Hub checks ran and which did not',()=>{
  const result=check(flatPlan());
@@ -65,21 +66,22 @@ test('a frozen run without the slot schema is refused instead of passing the pla
 });
 
 function blockRun(f:ReturnType<typeof cellFixture>){
- return frozenRun({groups:[{kind:'case-compile',contract:f.contractDoc,profile:f.profileDoc,manifest:f.inventory,manifest_sha256:f.manifest_sha256,leases:LEASES}],items:[{id:'synthetic-case',label:'合成取格用例',location:'src:'+'a'.repeat(64)+'/kityminder@1/n/expected',fields:f.fields}],root:f.catalog.root,command_policy:(f.catalog as {policy:unknown}).policy});
+ const cg=caseGroup({contract:f.contractDoc,profile:f.profileDoc,manifest:f.inventory},{leases:LEASES});
+ return {objects:cg.objects,run:frozenRun({groups:[cg.group],sources:cg.sources,items:[{id:'synthetic-case',label:'合成取格用例',location:'src:'+'a'.repeat(64)+'/kityminder@1/n/expected',fields:f.fields}],root:f.catalog.root,command_policy:(f.catalog as {policy:unknown}).policy})};
 }
 const blockItem=(data:unknown)=>({item:'synthetic-case',handling:'handled',slots:{plan:[{text:'合成块计划',quotes:[blockQuote()],data}]}});
 
 test('the refusal of a one-space separator reaches the writer here with its field, value and rule (item 1)',()=>{
- const f=cellFixture(),data=cellPlan();data.blocks[1].table={format:'delimited',separator:' ',columns:2,header:false};data.blocks[1].column=2;data.blocks[1].select={row:1};
- const result=check(blockItem(data),blockRun(f),f.catalog);
+ const f=cellFixture(),data=cellPlan(),built=blockRun(f);data.blocks[1].table={format:'delimited',separator:' ',columns:2,header:false};data.blocks[1].column=2;data.blocks[1].select={row:1};
+ const result=check(blockItem(data),built.run,f.catalog,built.objects);
  const own=result.problems.filter(row=>row.pointer==='/blocks/1/table/separator');assert.equal(own.length,1,JSON.stringify(result.problems));
  assert.ok(own[0].message.includes('" "')&&own[0].message.includes('首尾带空白'),own[0].message);assert.ok(!own[0].message.includes('不以 = 开头'));
 });
 
 test('a responder output that is a saved name is refused here with the observation ids and the block id (item 2)',()=>{
- const f=fixture(),data=blockPlan([{kind:'CAPTURE',id:'b_show',call:blockCall(),register:'show_raw'},{kind:'OBSERVE_ASSERT',id:'b_probe',call:{object:'client',method:'shell',args:['echo SYNTHETIC_READY'],keywords:{}},assertions:[assertion('a_ready','b_probe')]}]);
+ const f=fixture(),built=blockRun(f as ReturnType<typeof cellFixture>),data=blockPlan([{kind:'CAPTURE',id:'b_show',call:blockCall(),register:'show_raw'},{kind:'OBSERVE_ASSERT',id:'b_probe',call:{object:'client',method:'shell',args:['echo SYNTHETIC_READY'],keywords:{}},assertions:[assertion('a_ready','b_probe')]}]);
  data.block_context!.responders=[{output:'show_raw',kind:'device',ref:'dut0',quote:blockQuote()},{output:'b_probe',kind:'device',ref:'dut0',quote:blockQuote()}];
- const result=check(blockItem(data),blockRun(f as ReturnType<typeof cellFixture>),f.catalog);
+ const result=check(blockItem(data),built.run,f.catalog,built.objects);
  const own=result.problems.find(row=>row.pointer==='/block_context/responders/0/output')!;assert.ok(own,JSON.stringify(result.problems));
  assert.ok(own.message.includes('"show_raw"')&&own.message.includes('应填块 id b_show')&&own.message.includes('b_probe'),own.message);
 });

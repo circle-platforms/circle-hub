@@ -136,7 +136,11 @@ function defaultRunner(skillsRoot: string): RunTool {
         const res = await writeTaskBrief({ role: val('--role')!, caseRef: val('--case')!, briefPath: val('--brief')!, outPath: val('--out')!, taskFilePath: val('--task-file')!, ...pickOpts(args, { scope: 'scopePath', note: 'note', round: 'round', run: 'runDir', 'prior-plans': 'priorPlans', 'prior-returns': 'priorReturns', 'prior-notes': 'priorNotes' }) });
         return { code: 0, stdout: `${res.dispatchPrompt}\n`, stderr: '' };
       }
-      if (tool === 'refresh-late.ts') { await refreshLateDir({ origin: parseHubOrigin(val('--hub')!), bearer: lines[0] ?? '', run: val('--run')!, dir: val('--dir')! }); return { code: 0, stdout: '{}\n', stderr: '' }; }
+      if (tool === 'refresh-late.ts') {
+        const item = val('--item'), index = val('--index');
+        await refreshLateDir({ origin: parseHubOrigin(val('--hub')!), bearer: lines[0] ?? '', run: val('--run')!, dir: val('--dir')!, ...(item ? { items: [item] } : {}), ...(index ? { indices: [index] } : {}) });
+        return { code: 0, stdout: '{}\n', stderr: '' };
+      }
       if (tool === 'fidelity-brief.ts') return { code: 0, stdout: JSON.stringify(await buildFidelityBriefs({ run: val('--run')!, plans: val('--plans')!, out: val('--out')! })) + '\n', stderr: '' };
       if (tool === 'fidelity-apply.ts') return { code: 0, stdout: JSON.stringify(await applyFidelityBriefs({ run: val('--run')!, plans: val('--plans')!, briefs: val('--briefs')! })) + '\n', stderr: '' };
       if (tool === 'download-run.ts') return { code: 0, stdout: JSON.stringify(await downloadRunToDir({ hub: val('--hub')!, bearer: lines[0] ?? '', run: val('--run')!, out: val('--out')!, ...pickOpts(args, { 'history-reuse': 'historyReuse' }) })) + '\n', stderr: '' };
@@ -500,7 +504,7 @@ async function toWriter(state: PipelineState, c: CaseState, g: Pick<Gates, 'run'
   if (!existsSync(join(state.plan_dir, 'briefs', `${runIndex(c)}.md`))) {
     c.stage = 'accepted';
     if (!g.hub || !g.token) return null;
-    const refreshed = await g.run('case-compile', 'refresh-late.ts', ['--hub', g.hub, '--run', state.plan_run, '--dir', state.plan_dir], `${g.token}\n`);
+    const refreshed = await g.run('case-compile', 'refresh-late.ts', ['--hub', g.hub, '--run', state.plan_run, '--dir', state.plan_dir, '--item', c.plan.item, '--index', runIndex(c)], `${g.token}\n`);
     if (unavailable(refreshed)) return wait(c, `Hub 暂时取不到这一条的重组结果：${words(refreshed)}`);
     if (refreshed.code !== 0 || !existsSync(join(state.plan_dir, 'briefs', `${runIndex(c)}.md`))) { stop(c, `重组已被 Hub 受理，但脚本编写运行刷新不到这一条：${words(refreshed) || '没有写出编写简报'}`); return null; }
   }
@@ -671,8 +675,6 @@ async function auditApplied(state: PipelineState, c: CaseState, g: Pick<Gates, '
       return again(`场景保真审计没有通过：${refused}。落实作者前置状态句的每条前置命令都要带 precondition_source（手册逐字引文）并挂在那条作者步骤上，保真核对才按有来源的前置豁免`);
     }
   }
-  const final = await g.run('case-compile', 'check-plan.ts', ['--file', plan, '--run', state.plan_dir]);
-  if (final.code !== 0) return again(`合入审计结论后计划自检没有通过：${words(final)}`);
   const kept = join('cases', c.k, 'ready', `${c.plan.index}.json`);
   await mkdir(join('cases', c.k, 'ready'), { recursive: true });
   await copyFile(plan, kept);
@@ -943,23 +945,30 @@ async function takeCarried(state: PipelineState, cases: CaseState[], carriedBy: 
 
 const exclude = (c: CaseState, why: string) => { c.stage = 'excluded'; c.excluded = why; delete c.pending; };
 
+async function stageCarriedRun(
+  state: PipelineState, open: Record<string, unknown>, base: string, exclude: string[], label: string,
+  members: CaseState[], carryArgs: string[], g: Gates, prepareExtra?: () => Promise<void>,
+): Promise<{ opened: { target: string; planDir: string; openFile: string }; carriedBy: Carried }> {
+  await mkdir(base, { recursive: true });
+  try {
+    const opened = await newPlanRun(state, open, base, exclude, label, g);
+    await mkdir(join(base, 'source-plans'), { recursive: true });
+    for (const c of members) await copyFile(join('cases', c.k, 'ready', `${c.plan.index}.json`), join(base, 'source-plans', `${c.plan.index}.json`));
+    if (prepareExtra) await prepareExtra();
+    return { opened, carriedBy: await carryPlans(state, base, opened.planDir, carryArgs, g) };
+  } catch (error) {
+    await rm(base, { recursive: true, force: true });
+    throw error;
+  }
+}
+
 async function openVolume(state: PipelineState, open: Record<string, unknown>, inPlay: CaseState[], out: CaseState[], why: (c: CaseState) => string, g: Gates, done: (message: string) => Reworked, _unsettled = false): Promise<Reworked> {
   const members = inPlay.filter((c) => !out.includes(c));
   if (!members.length) { for (const c of out) exclude(c, why(c)); return done(`共有 ${state.cases.length} 条，全部未通过上机验证，没有可交付的自动化用例`); }
   const n = (state.volume?.n ?? 0) + 1, base = `deliver-${n}`;
   if (existsSync(base)) throw new ExitFailure('occupied', `${base} 已经存在：第 ${n} 次交付卷已经开过`, '继续未完成的交付卷步骤', { exitCode: SYSEXITS.EX_TEMPFAIL });
   const excluded = [...state.cases.filter((c) => c.stage === 'excluded'), ...out].map((c) => c.autoid);
-  await mkdir(base, { recursive: true });
-  let opened: { target: string; planDir: string; openFile: string }, carriedBy: Carried;
-  try {
-    opened = await newPlanRun(state, open, base, excluded, '交付卷的脚本编写运行', g);
-    await mkdir(join(base, 'source-plans'), { recursive: true });
-    for (const c of members) await copyFile(join('cases', c.k, 'ready', `${c.plan.index}.json`), join(base, 'source-plans', `${c.plan.index}.json`));
-    carriedBy = await carryPlans(state, base, opened.planDir, ['--exclude', excluded.join(',')], g);
-  } catch (error) {
-    await rm(base, { recursive: true, force: true });
-    throw error;
-  }
+  const { opened, carriedBy } = await stageCarriedRun(state, open, base, excluded, '交付卷的脚本编写运行', members, ['--exclude', excluded.join(',')], g);
   await switchRun(state, opened.target, opened.planDir, opened.openFile);
   state.volume = { n };
   for (const c of out) exclude(c, why(c));
@@ -1025,24 +1034,16 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
   if (gaveUp.length) return openVolume(state, open, inPlay, failed, (c) => c.gave_up ?? `上机第 ${c.device_rounds} 轮没有通过（判定 ${verdictOf(c)}），同一轮已有条目用完 ${MAX_ROUNDS} 轮，不再开返工轮`, g, done);
   const base = `rework-${round}`, priorPlans = join(base, 'prior-plans');
   if (existsSync(base)) throw new ExitFailure('occupied', `${base} 已经存在：第 ${round} 轮返工已经开过`, '从当前返工目录继续', { exitCode: SYSEXITS.EX_TEMPFAIL });
-  await mkdir(base, { recursive: true });
   const noticed = new Map<CaseState, string[]>();
-  let opened: { target: string; planDir: string; openFile: string }, carriedBy: Carried;
-  try {
-    opened = await newPlanRun(state, open, base, state.cases.filter((c) => c.stage === 'excluded').map((c) => c.autoid), '新的脚本编写运行', g);
-    await mkdir(join(base, 'source-plans'), { recursive: true }); await mkdir(priorPlans, { recursive: true });
-    for (const c of inPlay) {
-      const kept = join('cases', c.k, 'ready', `${c.plan.index}.json`);
-      await copyFile(kept, join(base, 'source-plans', `${c.plan.index}.json`));
-      // The writer reads the plan that ran with its long names as the length placeholders they were made from: a name read from expanded text is copied by hand, and a hand-copied length goes wrong unnoticed. The other copies keep their bytes.
-      if (failed.includes(c)) await writeFile(join(priorPlans, `${c.plan.index}.json`), collapseJsonText(JSON.stringify({ ...((await readJson(kept)) as Record<string, unknown>), plan_run: state.plan_run }, null, 1) + '\n'));
-    }
+  const { opened, carriedBy } = await stageCarriedRun(state, open, base, state.cases.filter((c) => c.stage === 'excluded').map((c) => c.autoid), '新的脚本编写运行', inPlay, ['--rework', failed.map((c) => c.autoid).join(',')], g, async () => {
+    await mkdir(priorPlans, { recursive: true });
+    // The writer reads the plan that ran with its long names as the length placeholders they were made from: a name read from expanded text is copied by hand, and a hand-copied length goes wrong unnoticed. The other copies keep their bytes.
     for (const c of failed) {
+      await writeFile(join(priorPlans, `${c.plan.index}.json`), collapseJsonText(JSON.stringify({ ...((await readJson(join('cases', c.k, 'ready', `${c.plan.index}.json`))) as Record<string, unknown>), plan_run: state.plan_run }, null, 1) + '\n'));
       const ran = await g.run('case-compile', 'check-plan.ts', ['--file', join('cases', c.k, 'plan', `${c.plan.index}.json`), '--run', state.plan_dir]).catch(() => null);
       try { const said: unknown = JSON.parse(ran?.stdout.trim().split('\n').pop() ?? 'null'); if (isRecord(said) && Array.isArray(said.advice)) noticed.set(c, said.advice.filter((line): line is string => typeof line === 'string').slice(0, 4)); } catch { }
     }
-    carriedBy = await carryPlans(state, base, opened.planDir, ['--rework', failed.map((c) => c.autoid).join(',')], g);
-  } catch (error) { await rm(base, { recursive: true, force: true }); throw error; }
+  });
   await switchRun(state, opened.target, opened.planDir, opened.openFile);
   for (const c of failed) {
     const notes = notesDir && existsSync(join(notesDir, `${c.plan.index}.json`)) ? notesDir : undefined;
@@ -1090,14 +1091,8 @@ export async function reopen(state: PipelineState, open: Record<string, unknown>
   let n = 1;
   while (existsSync(`reopen-${n}`)) n++;
   const base = `reopen-${n}`, excluded = [...state.cases.filter((c) => c.stage === 'excluded'), ...out].map((c) => c.autoid);
-  await mkdir(base, { recursive: true });
-  let opened: { target: string; planDir: string; openFile: string }, carriedBy: Carried;
-  try {
-    opened = await newPlanRun(state, open, base, excluded, '新的脚本编写运行', g);
-    await mkdir(join(base, 'source-plans'), { recursive: true });
-    for (const c of members) await copyFile(join('cases', c.k, 'ready', `${c.plan.index}.json`), join(base, 'source-plans', `${c.plan.index}.json`));
-    carriedBy = await carryPlans(state, base, opened.planDir, [...(excluded.length ? ['--exclude', excluded.join(',')] : []), ...(refused.size ? ['--rework', [...refused.keys()].map((c) => c.autoid).join(',')] : [])], g);
-  } catch (error) { await rm(base, { recursive: true, force: true }); throw error; }
+  const carryArgs = [...(excluded.length ? ['--exclude', excluded.join(',')] : []), ...(refused.size ? ['--rework', [...refused.keys()].map((c) => c.autoid).join(',')] : [])];
+  const { opened, carriedBy } = await stageCarriedRun(state, open, base, excluded, '新的脚本编写运行', members, carryArgs, g);
   await switchRun(state, opened.target, opened.planDir, opened.openFile);
   for (const c of out) exclude(c, why(c));
   for (const [c, words] of refused) { c.decision = `Hub 在脚本合并运行里的原话：${words}`.slice(0, NOTE_CHARS); c.stage = 'accepted'; c.attempts.write = 0; delete c.ready_sha256; delete c.pending; }

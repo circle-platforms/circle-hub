@@ -80,7 +80,7 @@ const ITEM = {
 async function downloaded(items: unknown[], policy: unknown = POLICY): Promise<string> {
   const directory = await mkdtemp(join(tmpdir(), 'cc-brief-'));
   for (const { name, bytes } of knowledgeFiles(batch(), RUN).outputs) { await mkdir(dirname(join(directory, name)), { recursive: true }); await writeFile(join(directory, name), bytes); }
-  await writeFile(join(directory, 'run.json'), JSON.stringify({ run: RUN, groups: [{ kind: 'other' }, { kind: 'case-compile', profile: { bed: 'bed-a' } }], ...(policy === null ? {} : { command_policy: policy }) }));
+  await writeFile(join(directory, 'run.json'), JSON.stringify({ run: RUN, groups: [{ kind: 'other' }, { kind: 'case-compile', bed: 'bed-a' }], ...(policy === null ? {} : { command_policy: policy }) }));
   await mkdir(join(directory, 'items'));
   for (const [at, item] of items.entries()) await writeFile(join(directory, 'items', `${String(at).padStart(2, '0')}.json`), JSON.stringify(item));
   return directory;
@@ -336,4 +336,15 @@ test('both writer brief formats retain declared paired inverses despite automati
  const detail=brief.materials.commands_and_manual.named_commands.find(command=>command.path==='/commands/widget/on')!.inverse;
  assert.equal(detail.kind,'paired_sibling');assert.match(detail.detail,/仍须先在 cleanup:true 执行同设备逆操作，再交运行器清除/);assert.doesNotMatch(detail.detail,/可省略 cleanup:true/);
  assert.ok(detail.node_block.join('\n').includes('widget off'));
+});
+
+test('writeBriefs supports on-demand indices and skips loading knowledge when every requested brief is already kept or lacks a record', async () => {
+  const second = { ...ITEM, id: 'doc-1:c-2', fields: { ...ITEM.fields, title: '第二条' } };
+  const directory = await downloaded([ITEM, second]);
+  assert.deepEqual(await writeBriefs(directory, { indices: ['01'] }), { briefs: 1, kept: 0, without_record: 0 });
+  assert.deepEqual(await readdir(join(directory, 'briefs')), ['01.md']);
+
+  await writeFile(join(directory, 'knowledge', 'nodes.jsonl'), '{corrupted');
+  assert.deepEqual(await writeBriefs(directory, { indices: ['01'] }), { briefs: 0, kept: 1, without_record: 0 }, 'knowledge is not parsed when all target briefs exist');
+  assert.deepEqual(await writeBriefs(directory, { indices: [] }), { briefs: 0, kept: 0, without_record: 0 });
 });

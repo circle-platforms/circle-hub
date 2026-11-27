@@ -99,3 +99,26 @@ test('check-plan without late.json says the late record cannot be judged here an
   for (const part of ['late.json', '没有这个文件', 'download-run.ts', RECOMPOSE, '下一步']) assert.ok(problem.message.includes(part), part);
   assert.equal(checkPlanObject('plan.json', plan, run, undefined, late([waits(0)]) as never).problems.some((row) => row.pointer === '/run/late.json'), false);
 });
+
+test('refreshLateDir generates briefs on demand only for requested items and skips brief/knowledge work when nothing is newly writable', async (t) => {
+  const directory = await runDirectory();
+  let current: unknown = late([waits(0), waits(1)]);
+  const h = await hub(() => current); t.after(h.close);
+  let briefCalls = 0;
+  const spyBrief = async (dir: string, options?: { indices?: readonly string[] }) => {
+    briefCalls++;
+    const { writeBriefs } = await import('../tools/authoring-brief.ts');
+    return writeBriefs(dir, options);
+  };
+  await refreshLateDir({ origin: h.url, bearer: TOKEN, run: RUN, dir: directory, brief: spyBrief });
+  assert.equal(briefCalls, 0, 'waiting run never invokes writeBriefs or reads knowledge/');
+
+  current = late([accepted(0, '1'), accepted(1, '2')]);
+  const one = await refreshLateDir({ origin: h.url, bearer: TOKEN, run: RUN, dir: directory, items: ['case-0'], indices: ['00'], brief: spyBrief }) as { briefs: number };
+  assert.deepEqual([briefCalls, one.briefs], [1, 1]);
+  assert.deepEqual(await readdir(join(directory, 'briefs')), ['00.md'], 'on-demand refresh only writes requested case 00');
+
+  const second = await refreshLateDir({ origin: h.url, bearer: TOKEN, run: RUN, dir: directory, items: ['case-1'], indices: ['01'], brief: spyBrief }) as { briefs: number };
+  assert.deepEqual([briefCalls, second.briefs], [2, 1]);
+  assert.deepEqual(await readdir(join(directory, 'briefs')), ['00.md', '01.md']);
+});

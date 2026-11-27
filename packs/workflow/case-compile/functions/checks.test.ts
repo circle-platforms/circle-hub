@@ -6,15 +6,16 @@ import { profileDocument } from '../testing/runtime.ts';
 import { signTypedRuntime } from '../testing/typed-fixtures.ts';
 import { commandSubject, quoteSubject } from './subject.ts';
 import { readSlots } from './slots.ts';
-import { COMMAND_CATALOG,goodData, subjectOf, CONTRACT_DOC, PROFILE_DOC, MANIFEST_DOC, COMMAND_IDENTITIES, QUOTE } from './test-support.ts';
+import { COMMAND_CATALOG,goodData, subjectOf, COMMAND_IDENTITIES, QUOTE } from './test-support.ts';
+import { caseGroup } from '../testing/frozen-run.ts';
 import { replacedQuote, deniedCommand } from './addresses.ts';
-const group = () => ({ kind: 'case-compile', contract: CONTRACT_DOC, profile: PROFILE_DOC, manifest: MANIFEST_DOC, leases: { now: '2026-10-23T02:00:00.000Z', entries: [] } });
+const baseGroup = caseGroup({}, { leases: { now: '2026-10-23T02:00:00.000Z', entries: [] } });
 test('catalog subject contains device command roles only, never host shell', () => {
-  const out = commandSubject({ slots: { plan: [{ data: goodData() }] }, item: {id:'doc-1:c-1',fields:{command_identities:COMMAND_IDENTITIES}}, context: {command_policy:COMMAND_CATALOG.policy,root:COMMAND_CATALOG.root, groups: [group()] } }) as { command_identities: unknown };
+  const out = commandSubject({ slots: { plan: [{ data: goodData() }] }, item: {id:'doc-1:c-1',fields:{command_identities:COMMAND_IDENTITIES}}, context: {command_policy:COMMAND_CATALOG.policy,root:COMMAND_CATALOG.root, groups: [baseGroup.group] }, objects: baseGroup.objects }) as { command_identities: unknown };
   assert.deepEqual(out.command_identities, COMMAND_IDENTITIES);
 });
 test('quote subject uses original unmodified source text', () => {
-  const out = quoteSubject({catalog:COMMAND_CATALOG.entries,catalog_complete:true, slots: { plan: [{ data: goodData() }] }, item: {id:'doc-1:c-1',fields:{command_identities:COMMAND_IDENTITIES}}, context: {command_policy:COMMAND_CATALOG.policy,root:COMMAND_CATALOG.root, groups: [group()] } }) as { quotes: unknown[] };
+  const out = quoteSubject({catalog:COMMAND_CATALOG.entries,catalog_complete:true, slots: { plan: [{ data: goodData() }] }, item: {id:'doc-1:c-1',fields:{command_identities:COMMAND_IDENTITIES}}, context: {command_policy:COMMAND_CATALOG.policy,root:COMMAND_CATALOG.root, groups: [baseGroup.group] }, objects: baseGroup.objects }) as { quotes: unknown[] };
   assert.deepEqual(out.quotes, [QUOTE]);
 });
 test('grounded final expectation follows the command it judges', () => assert.equal(checkExpectedSources(subjectOf(goodData()))[0].verdict, 'support'));
@@ -84,7 +85,8 @@ test('precondition_source on flat steps passes readSlots and flows into quoteSub
     catalog_complete: true,
     slots: { plan: [{ data: valid }] },
     item: { id: 'doc-1:c-1', fields: { command_identities: COMMAND_IDENTITIES } },
-    context: { command_policy: COMMAND_CATALOG.policy, root: COMMAND_CATALOG.root, groups: [group()] },
+    context: { command_policy: COMMAND_CATALOG.policy, root: COMMAND_CATALOG.root, groups: [baseGroup.group] },
+    objects: baseGroup.objects,
   }) as { quotes: Array<{ reference: string; text: string }> };
   assert.ok(out.quotes.some((q) => q.reference === QUOTE.reference && q.text === QUOTE.text), 'retains expectation quote');
   assert.ok(out.quotes.some((q) => q.reference === manualQuote.reference && q.text === manualQuote.text), 'routes step precondition_source into quote@1');
@@ -97,7 +99,8 @@ test('precondition_source on flat steps passes readSlots and flows into quoteSub
     catalog_complete: true,
     slots: { plan: [{ data: badEmpty }] },
     item: { id: 'doc-1:c-1', fields: { command_identities: COMMAND_IDENTITIES } },
-    context: { command_policy: COMMAND_CATALOG.policy, root: COMMAND_CATALOG.root, groups: [group()] },
+    context: { command_policy: COMMAND_CATALOG.policy, root: COMMAND_CATALOG.root, groups: [baseGroup.group] },
+    objects: baseGroup.objects,
   }) as { blocked?: Array<{ code: string; pointer: string }> };
   assert.ok(badQuote.blocked?.some((b) => b.code === 'case-compile.slots_invalid' && b.pointer.includes('/precondition_source')), JSON.stringify(badQuote));
 

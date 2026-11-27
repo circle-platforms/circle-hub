@@ -89,3 +89,50 @@ test('download reauthenticates current metadata before source reuse and survives
     assert.equal(metadata, 4); assert.equal(sources, 2);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+test('knowledge batch cache keys by (origin, bearer, root, composition), reconstructs header per run, verifies body sha256, and handles 304', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'cc-cache-know-'));
+  const cache = join(root, 'cache');
+  const rootId = 'a'.repeat(64), compA = 'b'.repeat(64), compB = 'c'.repeat(64);
+  const run1 = 'run_' + '1'.repeat(26), run2 = 'run_' + '2'.repeat(26), run3 = 'run_' + '3'.repeat(26), run4 = 'run_' + '4'.repeat(26);
+  const node = { path: '/widgets', reference: `tree:${rootId}/widgets`, name: 'widgets', level: 'leaf', digest: 'd'.repeat(64), children: [], entries: [{ entry: 'e'.repeat(64), kind: 'definition', statement: '合成知识条目', reference: `tree:${rootId}/widgets@${'e'.repeat(64)}` }] };
+  const makeBatch = (run: string, composition: string) => Buffer.from(JSON.stringify({ schema: 'run-knowledge@1', run, root: rootId, composition, nodes: 1, entries: 1 }) + '\n' + JSON.stringify(node) + '\n');
+  let kCalls = 0;
+  const runComp = new Map([[run1, compA], [run2, compA], [run3, compB], [run4, compA]]);
+  const control = {
+    sourceCacheDirectory: cache,
+    fetch: async (input: string | URL | Request) => {
+      const p = new URL(String(input)).pathname;
+      const run = p.split('/')[2]!;
+      const comp = runComp.get(run)!;
+      if (p.endsWith('/run')) return Response.json({ schema: 'run-export@1', run: { run, root: rootId, target_basis: [{ statement: { data: { root: rootId, composition: comp } } }], items: [], sources: [] } });
+      if (p.endsWith('/knowledge')) {
+        kCalls++;
+        const payload = makeBatch(run, comp);
+        return new Response(payload, { headers: { 'content-digest': `sha-256=:${Buffer.from(sha256(payload), 'hex').toString('base64')}:`, etag: `"${sha256(payload)}"` } });
+      }
+      return new Response('', { status: 404 });
+    },
+  };
+  try {
+    const out1 = await downloadRunRetrying('http://127.0.0.1:1', credential, run1, join(root, 'r1'), control);
+    const out2 = await downloadRunRetrying('http://127.0.0.1:1', credential, run2, join(root, 'r2'), control);
+    assert.equal(kCalls, 1, 'same (origin, bearer, root, composition) across runs downloads /knowledge once');
+    assert.equal(out2.knowledge?.root, rootId); assert.equal(out2.knowledge?.composition, compA);
+    assert.deepEqual(await readFile(join(root, 'r2', 'knowledge', 'widgets.txt')), await readFile(join(root, 'r1', 'knowledge', 'widgets.txt')));
+    const expectedRun2 = makeBatch(run2, compA);
+    assert.deepEqual(await readFile(join(root, 'r2', 'knowledge', 'nodes.jsonl')), expectedRun2);
+    assert.equal(JSON.parse(await readFile(join(root, 'r2', 'knowledge', 'index.json'), 'utf8')).sha256, sha256(expectedRun2));
+    await downloadRunRetrying('http://127.0.0.1:1', credential, run3, join(root, 'r3'), control);
+    assert.equal(kCalls, 2, 'composition change misses cache');
+    const scopeDir = join(cache, 'knowledge-v1', sha256(Buffer.from('http://127.0.0.1:1\0' + credential)));
+    await writeFile(join(scopeDir, `${sha256(Buffer.from(`${rootId}\u0000${compA}`))}.jsonl`), 'tampered');
+    await downloadRunRetrying('http://127.0.0.1:1', credential, run4, join(root, 'r4'), control);
+    assert.equal(kCalls, 3, 'tampered body refetches and repairs without trusting bad bytes');
+    const cond = await fetchBytesRetrying('http://127.0.0.1:1/run-export/' + run1 + '/knowledge', credential, 1024, {
+      ifNoneMatch: '"etag-1"', cachedBytes: expectedRun2,
+      fetch: async () => new Response(null, { status: 304, headers: { etag: '"etag-1"' } }),
+    });
+    assert.equal(cond.cached, true); assert.deepEqual(Buffer.from(cond.bytes), expectedRun2);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

@@ -1,17 +1,21 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {assertion,call,fixture,plan as blockPlan,quote as blockQuote} from '../testing/blocks.ts';
-import {frozenRun} from '../testing/frozen-run.ts';
+import {caseGroup,frozenRun} from '../testing/frozen-run.ts';
 import {lockedTreeOf,type FlatCatalog} from '../testing/locked-tree.ts';
 import {commandTreeAnswer,commandTreeCheck,judgeStep,treeOnlyStep,type CommandTreeCheck,type TreeAnswer} from './command-tree-verdict.ts';
 import {planBoundary} from './plan-boundary.ts';
-import {COMMAND_CATALOG,CONTRACT_DOC,LEGACY_CONTRACT_DOC,LEGACY_PROFILE_DOC,MANIFEST_DOC,PROFILE_DOC,QUOTE,goodData} from './test-support.ts';
+import {COMMAND_CATALOG,CONTRACT_DOC,LEGACY_CONTRACT_DOC,LEGACY_PROFILE_DOC,PROFILE_DOC,QUOTE,goodData} from './test-support.ts';
 
 const LEASES={now:'2026-10-23T02:00:00.000Z',entries:[]};
-const flatRun=(contract:unknown=CONTRACT_DOC,profile:unknown=PROFILE_DOC)=>frozenRun({groups:[{kind:'case-compile',contract,profile,manifest:MANIFEST_DOC,leases:LEASES}],items:[{id:'doc:case-1',label:'合成用例',location:QUOTE.reference,fields:{}}],root:(COMMAND_CATALOG as {root:string}).root,command_policy:(COMMAND_CATALOG as {policy:unknown}).policy});
+const flatSpec=(contract:unknown=CONTRACT_DOC,profile:unknown=PROFILE_DOC)=>{
+ const cg=caseGroup({contract,profile},{leases:LEASES});
+ return {objects:cg.objects,run:frozenRun({groups:[cg.group],sources:cg.sources,items:[{id:'doc:case-1',label:'合成用例',location:QUOTE.reference,fields:{}}],root:(COMMAND_CATALOG as {root:string}).root,command_policy:(COMMAND_CATALOG as {policy:unknown}).policy})};
+};
+const baseFlat=flatSpec();
 const flatSlots=(data=goodData())=>({plan:[{text:'合成计划',quotes:[QUOTE],data}]});
 const flatTree=lockedTreeOf(COMMAND_CATALOG as FlatCatalog);
-const flat=(data=goodData())=>commandTreeCheck({run:flatRun(),item:'doc:case-1',slots:flatSlots(data),catalog:flatTree});
+const flat=(data=goodData())=>commandTreeCheck({run:baseFlat.run,item:'doc:case-1',slots:flatSlots(data),catalog:flatTree,objects:baseFlat.objects});
 const problem=(pointer:string,verdict='refute',message='合成问题')=>({pointer,message,verdict,code:'case-compile.method_forbidden'});
 const made=(problems:CommandTreeCheck['problems']):CommandTreeCheck=>({ran:true,problems});
 
@@ -36,7 +40,7 @@ test('the check is the one check-plan runs: only commands_catalog, on the frozen
 });
 
 test('planBoundary runs and lists only the checks it is asked for, and all of them when it is asked for none in particular',()=>{
- const input={run:flatRun(),item:'doc:case-1',slots:flatSlots(),catalog:flatTree};
+ const input={run:baseFlat.run,item:'doc:case-1',slots:flatSlots(),catalog:flatTree,objects:baseFlat.objects};
  assert.deepEqual(planBoundary({...input,checks:['commands_catalog']}).coverage.map(row=>row.check),['commands_catalog']);
  assert.deepEqual(planBoundary({...input,checks:['commands_catalog','bed_addresses']}).coverage.map(row=>row.check),['bed_addresses','commands_catalog'],'in the order of checks.json');
  const every=planBoundary(input).coverage.map(row=>row.check);
@@ -63,34 +67,35 @@ test('what the tree could not settle is undetermined, never accepted: an unknown
 });
 
 test('a check that could not run says why and speaks for no step',()=>{
- const none=commandTreeCheck({run:flatRun(),item:'doc:case-1',slots:flatSlots(),catalog:undefined});
+ const none=commandTreeCheck({run:baseFlat.run,item:'doc:case-1',slots:flatSlots(),catalog:undefined,objects:baseFlat.objects});
  assert.equal(none.ran,false);assert.match(none.why!,/命令树/);
  const answer=commandTreeAnswer(none,'/steps/0');assert.equal(answer.status,'not_run');assert.equal(answer.reason,none.why);
- for(const run of [undefined,null,{run:'run_synthetic'},{...flatRun(),items:[]}]){
-  const check=commandTreeCheck({run,item:'doc:case-1',slots:flatSlots(),catalog:flatTree});
+ for(const run of [undefined,null,{run:'run_synthetic'},{...baseFlat.run,items:[]}]){
+  const check=commandTreeCheck({run,item:'doc:case-1',slots:flatSlots(),catalog:flatTree,objects:baseFlat.objects});
   assert.equal(check.ran,false,JSON.stringify(run)?.slice(0,60));assert.ok(check.why&&check.why.length>6);assert.equal(commandTreeAnswer(check,'/steps/0').status,'not_run');
  }
  const broken=flatSlots();delete (broken.plan[0] as Record<string,unknown>).text;
- const refused=commandTreeCheck({run:flatRun(),item:'doc:case-1',slots:broken,catalog:flatTree});
+ const refused=commandTreeCheck({run:baseFlat.run,item:'doc:case-1',slots:broken,catalog:flatTree,objects:baseFlat.objects});
  assert.equal(refused.ran,false);assert.match(refused.why!,/槽位/);
 });
 
 test('a contract without typed authority leaves the commands undetermined instead of accepting them',()=>{
- const check=commandTreeCheck({run:flatRun(LEGACY_CONTRACT_DOC,LEGACY_PROFILE_DOC),item:'doc:case-1',slots:flatSlots(),catalog:flatTree});
+ const legacy=flatSpec(LEGACY_CONTRACT_DOC,LEGACY_PROFILE_DOC);
+ const check=commandTreeCheck({run:legacy.run,item:'doc:case-1',slots:flatSlots(),catalog:flatTree,objects:legacy.objects});
  assert.equal(check.ran,true);
  assert.notEqual(commandTreeAnswer(check,'/steps/0').status,'accepted',JSON.stringify(check.problems));
 });
 
 test('block plans are judged the same way, by the block that holds the command',()=>{
- const f=fixture();
- const run=frozenRun({groups:[{kind:'case-compile',contract:f.contractDoc,profile:f.profileDoc,manifest:f.inventory,manifest_sha256:f.manifest_sha256,leases:LEASES}],items:[{id:'synthetic-case',label:'合成块计划',location:'src:'+'a'.repeat(64)+'/kityminder@1/n/expected',fields:f.fields}],root:f.catalog.root,command_policy:(f.catalog as {policy:unknown}).policy});
+ const f=fixture(),cg=caseGroup({contract:f.contractDoc,profile:f.profileDoc,manifest:f.inventory},{leases:LEASES});
+ const run=frozenRun({groups:[cg.group],sources:cg.sources,items:[{id:'synthetic-case',label:'合成块计划',location:'src:'+'a'.repeat(64)+'/kityminder@1/n/expected',fields:f.fields}],root:f.catalog.root,command_policy:(f.catalog as {policy:unknown}).policy});
  const tree=lockedTreeOf(f.catalog as unknown as FlatCatalog);
  const slots=(blocks:Array<Record<string,unknown>>)=>({plan:[{text:'合成块计划',quotes:[blockQuote()],data:blockPlan(blocks)}]});
  const observe={kind:'OBSERVE_ASSERT',id:'observe',call:call('demo show'),assertions:[assertion('assertA','observe')]};
- const good=commandTreeCheck({run,item:'synthetic-case',slots:slots([observe]),catalog:tree});
+ const good=commandTreeCheck({run,item:'synthetic-case',slots:slots([observe]),catalog:tree,objects:cg.objects});
  assert.equal(good.ran,true,good.why);
  assert.equal(commandTreeAnswer(good,'/blocks/0/call').status,'accepted',JSON.stringify(good.problems));
- const bad=commandTreeCheck({run,item:'synthetic-case',slots:slots([{kind:'CONFIG',id:'configure',call:call('demo nothing 9')},observe]),catalog:tree});
+ const bad=commandTreeCheck({run,item:'synthetic-case',slots:slots([{kind:'CONFIG',id:'configure',call:call('demo nothing 9')},observe]),catalog:tree,objects:cg.objects});
  assert.equal(bad.ran,true);assert.equal(commandTreeAnswer(bad,'/blocks/0/call').status,'refused',JSON.stringify(bad.problems));
 });
 

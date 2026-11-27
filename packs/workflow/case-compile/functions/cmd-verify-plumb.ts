@@ -39,7 +39,7 @@ import { readSlots, type PlanStep } from './slots.ts';
 import { isRecord } from './text.ts';
 import { readCommandPolicy, type CommandPolicy } from './generated/skills/command-tools/command-check/command-policy.ts';
 import { loadRunStructuredContext, readKnowledge } from '../tools/authoring-brief.ts';
-import { downloadedTree } from '../tools/check-plan.ts';
+import { downloadedTree, loadRunObjects } from '../tools/check-plan.ts';
 import { resolveRunDirectory } from '../tools/workspace-path.ts';
 import type { LockedTree } from './generated/skills/command-tools/command-check/catalog-selection.ts';
 
@@ -215,6 +215,7 @@ function extractUnitsForPlan(params: {
   contextMode: 'state' | 'node';
   productLine: string;
   frozenRun: Record<string, unknown> | null;
+  runObjects?: Record<string, unknown>;
   commandTree: LockedTree | undefined;
   treeProblem?: string;
   judge?: JudgeName;
@@ -262,7 +263,7 @@ function extractUnitsForPlan(params: {
   const fields = params.itemRecord && isRecord(params.itemRecord.fields) ? params.itemRecord.fields : {};
   const caseTitle = typeof fields.title === 'string' ? fields.title : '';
   const itemId = String(params.planObj.item ?? '');
-  const treeCheck = commandTreeCheck({ run: params.frozenRun, item: itemId, slots: expanded.slots, ...(params.commandTree !== undefined ? { catalog: params.commandTree } : {}), ...(params.treeProblem !== undefined ? { catalogProblem: params.treeProblem } : {}) });
+  const treeCheck = commandTreeCheck({ run: params.frozenRun, item: itemId, slots: expanded.slots, ...(params.runObjects !== undefined ? { objects: params.runObjects } : {}), ...(params.commandTree !== undefined ? { catalog: params.commandTree } : {}), ...(params.treeProblem !== undefined ? { catalogProblem: params.treeProblem } : {}) });
   const executedSoFar: string[] = [];
   const units: ExtractedCommandUnit[] = [];
   const overBudgetList: string[] = [];
@@ -402,6 +403,7 @@ export async function runCmdVerifyPlumb(
     let rawPolicy: BriefPolicy | null = ctx?.policy ?? null;
     let rawPolicyObj: unknown = null;
     let frozenRun: Record<string, unknown> | null = null;
+    let runObjects: Record<string, unknown> | undefined;
     let commandTree: LockedTree | undefined;
     let treeProblem: string | undefined;
     if (runDir) {
@@ -415,6 +417,10 @@ export async function runCmdVerifyPlumb(
       } catch {
       }
       if (frozenRun) {
+        try {
+          runObjects = await loadRunObjects(runDir, frozenRun);
+        } catch {
+        }
         try {
           commandTree = await downloadedTree(runDir, frozenRun);
         } catch (error) {
@@ -466,6 +472,7 @@ export async function runCmdVerifyPlumb(
           contextMode,
           productLine,
           frozenRun,
+          ...(runObjects !== undefined ? { runObjects } : {}),
           commandTree,
           judge,
           ...(treeProblem !== undefined ? { treeProblem } : {}),

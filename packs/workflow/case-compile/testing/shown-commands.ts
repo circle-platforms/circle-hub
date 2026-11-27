@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PACK_DIR } from '../pack-files.ts';
+import { objectRefSha256 } from '../functions/text.ts';
 
 type Row = Record<string, unknown>;
 const isRow = (value: unknown): value is Row => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -15,11 +16,14 @@ function syntheticFixtures(): { heads: Set<string>; deviceCalls: Set<string> } {
   const heads = new Set<string>(), deviceCalls = new Set<string>();
   const profiles: unknown[] = [];
   for (const path of sampleFiles()) {
-    const subject = (readJson(path) as Row).subject;
+    const sample = readJson(path) as Row;
+    const subject = sample.subject;
     if (!isRow(subject)) continue;
     const catalog = subject.command_catalog;
     if (isRow(catalog) && Array.isArray(catalog.entries)) for (const entry of catalog.entries) if (isRow(entry) && Array.isArray(entry.words) && typeof entry.words[0] === 'string') heads.add(entry.words[0]);
-    profiles.push(subject.profile);
+    const sha = objectRefSha256(subject.profile);
+    const rawProfile = sha !== null && isRow(sample.sources) ? sample.sources[`src:${sha}`] : undefined;
+    profiles.push(typeof rawProfile === 'string' ? JSON.parse(rawProfile) : subject.profile);
   }
   for (const name of readdirSync(join(PACK_DIR, 'examples'))) {
     if (name.endsWith('.xml')) for (const item of readFileSync(join(PACK_DIR, 'examples', name), 'utf8').matchAll(/<item name="([^"]+)"/g)) heads.add(item[1]!.split(' ')[0]!);

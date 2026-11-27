@@ -4,7 +4,8 @@ import { mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { goodData, QUOTE, COMMAND_CATALOG, COMMAND_IDENTITIES, CONTRACT_DOC, MANIFEST_DOC, PROFILE_DOC } from '../functions/test-support.ts';
+import { goodData, QUOTE, COMMAND_CATALOG, COMMAND_IDENTITIES } from '../functions/test-support.ts';
+import { caseGroup } from '../testing/frozen-run.ts';
 import { checkScenarioFidelity } from '../functions/checks.ts';
 import { planSubject } from '../functions/subject.ts';
 import { lockedTreeOf } from '../testing/locked-tree.ts';
@@ -14,15 +15,16 @@ import { main, planItems } from './submit-plans.ts';
 
 const RUN = 'run_01aaaaaaaaaaaaaaaaaaaaaaaa';
 const TOKEN = 'synthetic-token-1234';
+const baseGroup = caseGroup({}, { leases: { entries: [] } });
 const item = (name: string) => ({ item: name, handling: 'handled', slots: { plan: [{ text: name, quotes: [QUOTE], data: goodData() }] } });
 function checkSent(args: { run: string; items: OfflineSubmissionItem[] }, ids: string[]) {
   assert.equal(args.run, RUN);
   const run = {
     run: RUN, root: COMMAND_CATALOG.root, command_policy: COMMAND_CATALOG.policy, pack_digest: 'b'.repeat(64),
     items: ids.map(id => ({ id, location: QUOTE.reference, fields: { title: '合成用例', steps: [{ text: 'widget health interval 60', expected: [QUOTE.text] }], command_identities: COMMAND_IDENTITIES } })),
-    groups: [{ kind: 'case-compile', contract: CONTRACT_DOC, profile: PROFILE_DOC, manifest: MANIFEST_DOC, leases: { entries: [] } }],
+    groups: [baseGroup.group],
   };
-  const checked = offlineValidation(run, args.items, lockedTreeOf(COMMAND_CATALOG, RUN), ref => ref === QUOTE.reference ? QUOTE.text : undefined);
+  const checked = offlineValidation(run, args.items, lockedTreeOf(COMMAND_CATALOG, RUN), ref => ref === QUOTE.reference ? QUOTE.text : undefined, baseGroup.objects);
   return checked.checked.map(({ item, rows }) => ({
     item,
     ran: rows.filter(row => row.ran).map(row => row.check),
@@ -32,9 +34,9 @@ function checkSent(args: { run: string; items: OfflineSubmissionItem[] }, ids: s
 function sentFidelity(entry: { item: string; slots: unknown }, fields: Record<string, unknown>, late?: unknown) {
   const subject = planSubject({
     item: { id: entry.item, fields, late }, slots: entry.slots,
-    context: { groups: [{ kind: 'case-compile', contract: CONTRACT_DOC, profile: PROFILE_DOC, manifest: MANIFEST_DOC }] },
+    context: { groups: [baseGroup.group] }, objects: baseGroup.objects,
   });
-  return checkScenarioFidelity({ subject });
+  return checkScenarioFidelity({ subject, objects: baseGroup.objects });
 }
 const planChecks = ['contract_shape', 'bed_addresses', 'commands_catalog', 'expected_sources', 'expected_quotes', 'author_step_coverage', 'scenario_fidelity'];
 async function plans(files: Record<string, unknown>) {

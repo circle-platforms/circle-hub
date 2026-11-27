@@ -18,6 +18,7 @@ import { lockedTreeOf } from './testing/locked-tree.ts';
 import { hubProblems, unique, PLAN_REQUIREMENTS } from './testing/hub-answer.ts';
 import { itemSubmission, recordFor } from './recompose/tools/submit-records.ts';
 import { checkPlanObject } from './tools/check-plan.ts';
+import { packObjects } from './functions/test-support.ts';
 import { readLate, type RunLate } from './functions/late.ts';
 import { recordSha256 } from './functions/recomposition.ts';
 
@@ -127,11 +128,12 @@ test('a plan waits for its case\'s recomposition, then the same plan is satisfie
 
     const exported = (await h.service.exportRun!(h.alice, planRun.run))!;
     const frozen = JSON.parse(JSON.stringify(exported.run)) as Record<string, unknown>;
+    const objects = packObjects([['contract', contract], ['profile', profile], ['inventory', runtime.inventory]]);
     const view = await h.knowledge.catalog(build.root, 'commands@1');
     assert.ok(view);
     const catalog = lockedTreeOf({ root: build.root, complete: view.complete, entries: view.entries() });
     for (const [index, item] of planRun.items.entries()) {
-      const local = checkPlanObject('plan.json', planItems[index], frozen, catalog, late), hubSide = hubProblems(after, item.id, index);
+      const local = checkPlanObject('plan.json', planItems[index], frozen, catalog, late, undefined, objects), hubSide = hubProblems(after, item.id, index);
       assert.deepEqual(hubSide.structure, [], item.id);
       const localAwaiting = local.problems.filter((row) => row.code === 'awaiting_step');
       const hubAwaiting = Object.values(after.result?.partitions ?? {}).flat().filter((row: any) => row.item === item.id).flatMap((row: any) => row.requirements).filter((requirement: any) => PLAN_REQUIREMENTS.has(requirement.requirement)).flatMap((requirement: any) => requirement.claims).filter((claim: any) => claim.statement?.reason === 'awaiting_step' && String(claim.statement?.text ?? '').includes('的重组记录还没有被 Hub 受理')).map((claim: any) => claim.statement.text);
@@ -139,7 +141,7 @@ test('a plan waits for its case\'s recomposition, then the same plan is satisfie
       assert.deepEqual(unique(local.problems.filter((row) => row.code !== 'awaiting_step')), unique(hubSide.checks), `${item.id}: the same problems of the Hub checks`);
       assert.equal(local.ok, hubSide.checks.length === 0 && hubAwaiting.length === 0, `${item.id}: the verdict of the Hub`);
     }
-    assert.ok(checkPlanObject('plan.json', planItems[0], frozen, catalog).problems.some((row) => row.pointer === '/run/late.json'));
+    assert.ok(checkPlanObject('plan.json', planItems[0], frozen, catalog, undefined, undefined, objects).problems.some((row) => row.pointer === '/run/late.json'));
   } finally {
     await h?.close();
     await temp.remove();

@@ -61,48 +61,30 @@ function flatPlan(item = 'doc:case-1', args: string[] = ['widget health interval
 function b1Plan(item = 'doc:case-b1') {
   const quote = { reference: `src:${'a'.repeat(64)}/kityminder@1/n/exp`, text: 'OK' };
   return {
-    item,
-    handling: 'handled',
-    slots: {
-      plan: [
-        {
-          text: '合成 B1 块状计划',
-          quotes: [quote],
-          data: {
-            bucket: 'bed-a',
-            steps: [],
-            expects: [],
-            replacements: [],
-            block_context: { preconditions: [], causal_links: [{ from: 'b1', to: 'observe', quote }], responders: [] },
-            criteria: [],
-            obligations: [{ expectation: quote.reference, status: 'asserted', assertions: ['a1'] }],
-            blocks: [
-              {
-                id: 'b1',
-                kind: 'CONFIG',
-                call: { object: 'widget-seat', method: 'configure', args: ['widget health {{domain:253}}'], keywords: {} },
-              },
-              {
-                id: 'observe',
-                kind: 'OBSERVE_ASSERT',
-                call: { object: 'widget-seat', method: 'show', args: ['show widget'], keywords: {} },
-                assertions: [
-                  {
-                    id: 'a1',
-                    output: 'observe',
-                    op: 'abs_found',
-                    literal: 'OK',
-                    quote,
-                    expectation: quote.reference,
-                  },
-                ],
-              },
-            ],
-          },
-        },
+    item, handling: 'handled',
+    slots: { plan: [{ text: '合成 B1 块状计划', quotes: [quote], data: {
+      bucket: 'bed-a', steps: [], expects: [], replacements: [],
+      block_context: { preconditions: [], causal_links: [{ from: 'b1', to: 'observe', quote }], responders: [] },
+      criteria: [], obligations: [{ expectation: quote.reference, status: 'asserted', assertions: ['a1'] }],
+      blocks: [
+        { id: 'b1', kind: 'CONFIG', call: { object: 'widget-seat', method: 'configure', args: ['widget health {{domain:253}}'], keywords: {} } },
+        { id: 'observe', kind: 'OBSERVE_ASSERT', call: { object: 'widget-seat', method: 'show', args: ['show widget'], keywords: {} }, assertions: [{ id: 'a1', output: 'observe', op: 'abs_found', literal: 'OK', quote, expectation: quote.reference }] },
       ],
-    },
+    } }] },
   };
+}
+
+async function setupFrozenPlanDir(dir: string, planFile = join(dir, 'plan.json')) {
+  const { COMMAND_CATALOG, QUOTE, goodData } = await import('../functions/test-support.ts');
+  const { caseGroup, frozenRun, writeDownload } = await import('../testing/frozen-run.ts');
+  const cg = caseGroup({}, { leases: { now: '2026-10-23T02:00:00.000Z', entries: [] } });
+  const frozen = frozenRun({ groups: [cg.group], sources: cg.sources, items: [{ id: 'doc:c', label: '合成', location: QUOTE.reference, fields: {} }], root: COMMAND_CATALOG.root, command_policy: COMMAND_CATALOG.policy });
+  const runDir = join(dir, 'run');
+  await writeDownload(runDir, frozen, COMMAND_CATALOG as never, cg.objects);
+  const planObj = { item: 'doc:c', handling: 'handled', slots: { plan: [{ text: '合成计划', quotes: [QUOTE], data: goodData() }] } };
+  await mkdir(join(planFile, '..'), { recursive: true });
+  await writeFile(planFile, JSON.stringify(planObj));
+  return { runDir, planFile, planObj, cg, QUOTE, goodData };
 }
 
 test('valid flat and B1 block plans expand length placeholders in memory without modifying disk', async () => {
@@ -217,17 +199,15 @@ test('directory mode checks every plan file and catches duplicates with 已被�
     const okReport = JSON.parse(okRes.stdout);
     assert.deepEqual([okReport.mode, okReport.checked, okReport.passed, okReport.failed], ['directory', 2, 0, 2]);
 
-    const dupDir = join(dir, 'dup-plans');
-    await mkdir(dupDir);
-    const {CONTRACT_DOC,PROFILE_DOC,MANIFEST_DOC,COMMAND_CATALOG,QUOTE,goodData}=await import('../functions/test-support.ts');
-    const {frozenRun,writeDownload}=await import('../testing/frozen-run.ts');
-    const accepted=(item:string)=>({item,handling:'handled',slots:{plan:[{text:'合成计划',quotes:[QUOTE],data:goodData()}]}});
-    await writeFile(join(dupDir, '01.json'), JSON.stringify(accepted('doc:dup')));
-    await writeFile(join(dupDir, '02.json'), JSON.stringify(accepted('doc:dup')));
-    const frozen=frozenRun({groups:[{kind:'case-compile',contract:CONTRACT_DOC,profile:PROFILE_DOC,manifest:MANIFEST_DOC,leases:{now:'2026-10-23T02:00:00.000Z',entries:[]}}],items:[{id:'doc:dup',label:'合成',location:QUOTE.reference,fields:{}}],root:COMMAND_CATALOG.root,command_policy:COMMAND_CATALOG.policy});
-    await writeDownload(join(dir,'download'),frozen,COMMAND_CATALOG as never);
-    const run=join(dir,'download');
-    const dupRes = await runCli(['--file', dupDir,'--run',run]);
+    const { runDir, cg, QUOTE, goodData } = await setupFrozenPlanDir(dir);
+    const { frozenRun, writeDownload } = await import('../testing/frozen-run.ts');
+    const { COMMAND_CATALOG } = await import('../functions/test-support.ts');
+    const dupDir = join(dir, 'dup-plans'); await mkdir(dupDir);
+    const accepted = { item: 'doc:dup', handling: 'handled', slots: { plan: [{ text: '合成计划', quotes: [QUOTE], data: goodData() }] } };
+    await writeFile(join(dupDir, '01.json'), JSON.stringify(accepted));
+    await writeFile(join(dupDir, '02.json'), JSON.stringify(accepted));
+    await writeDownload(runDir, frozenRun({ groups: [cg.group], sources: cg.sources, items: [{ id: 'doc:dup', label: '合成', location: QUOTE.reference, fields: {} }], root: COMMAND_CATALOG.root, command_policy: COMMAND_CATALOG.policy }), COMMAND_CATALOG as never, cg.objects);
+    const dupRes = await runCli(['--file', dupDir, '--run', runDir]);
     assert.equal(dupRes.code, 1);
     assert.match(dupRes.stderr, /^已被占用：/);
   } finally {
@@ -398,13 +378,14 @@ test('check-plan accepts valid precondition_source on flat steps and rejects mal
 test('plan checks disclose missing frozen run and share Hub method refusal with --run',async()=>{
  const dir=await mkdtemp(join(tmpdir(),'plan-frozen-'));
  try {
-  const {CONTRACT_DOC,PROFILE_DOC,MANIFEST_DOC}=await import('../functions/test-support.ts');
   const plan=flatPlan();const file=join(dir,'plan.json'),runFile=join(dir,'run.json');
   await writeFile(file,JSON.stringify(plan));
   const syntax=await runCli(['--file',file]);
   const syntaxResult=JSON.parse(syntax.stdout);assert.equal(syntaxResult.ok,false);assert.equal(syntaxResult.structure_ok,true);assert.equal(syntaxResult.authority_checked,false);assert.match(syntaxResult.disclosure,/冻结/);assert.match(syntax.stderr,/本地核对未通过/);assert.doesNotMatch(syntax.stderr,/结构检查未通过/);
-  const {frozenRun}=await import('../testing/frozen-run.ts');
-  await writeFile(runFile,JSON.stringify(frozenRun({groups:[{kind:'case-compile',contract:CONTRACT_DOC,profile:PROFILE_DOC,manifest:MANIFEST_DOC}],items:[{id:plan.item}]})));
+  const {caseGroup,frozenRun,writeSources}=await import('../testing/frozen-run.ts');
+  const cg=caseGroup();
+  await writeFile(runFile,JSON.stringify(frozenRun({groups:[cg.group],sources:cg.sources,items:[{id:plan.item}]})));
+  await writeSources(dir,cg.sources,cg.objects);
   plan.slots.plan[0].data.steps[0].object='invented-seat';await writeFile(file,JSON.stringify(plan));
   const checked=await runCli(['--file',file,'--run',dir]);assert.equal(checked.code,1,checked.stderr);
   const result=JSON.parse(checked.stdout);assert.equal(result.authority_checked,true);
@@ -423,15 +404,16 @@ test('CLI checks declared inverse before runner clear using only the matching do
  const dir=await mkdtemp(join(tmpdir(),'plan-runner-cleanup-'));
  try{
   const {fixture,cleanup}=await import('../testing/inverse-alternatives.ts');const {runtimeDigest}=await import('../functions/runtime-contract.ts');
-  const value=fixture(['demo switch on']);const contract=value.subject.contract as any;
-  contract.cleanup={source:'fixture/clear',sha256:'a'.repeat(64),objects:['widget-seat'],rules:[{prefixes:['demo'],clears:['clear demo all']}]};contract.contract_sha256=runtimeDigest(contract);
+  const {editSubjectDoc}=await import('../functions/test-support.ts');
+  const value=editSubjectDoc(fixture(['demo switch on']),'contract',(contract:any)=>{contract.cleanup={source:'fixture/clear',sha256:'a'.repeat(64),objects:['widget-seat'],rules:[{prefixes:['demo'],clears:['clear demo all']}]};contract.contract_sha256=runtimeDigest(contract);});
   const catalog=value.subject.command_catalog as any,runId='run_synthetic_cleanup';
-  const {frozenRun}=await import('../testing/frozen-run.ts');
-  const run=frozenRun({run:runId,root:catalog.root,command_policy:catalog.policy,groups:[{kind:'case-compile',contract,profile:value.subject.profile,manifest:value.subject.manifest}],items:[{id:'synthetic-item'}]});
+  const {frozenRun,groupFromSubject,writeSources}=await import('../testing/frozen-run.ts');
+  const cg=groupFromSubject(value);
+  const run=frozenRun({run:runId,root:catalog.root,command_policy:catalog.policy,groups:[cg.group],sources:cg.sources,items:[{id:'synthetic-item'}]});
   const {QUOTE}=await import('../functions/test-support.ts');
   const withExpect=(data:any)=>({...data,expects:[{text:QUOTE.text,quote:{...QUOTE},after:1}]});
   const plan={item:'synthetic-item',handling:'handled',slots:{plan:[{text:'合成计划',data:withExpect(value.subject.data)}]}};
-  const file=join(dir,'plan.json'),runFile=join(dir,'run.json');await writeFile(file,JSON.stringify(plan));await writeFile(runFile,JSON.stringify(run));
+  const file=join(dir,'plan.json'),runFile=join(dir,'run.json');await writeFile(file,JSON.stringify(plan));await writeFile(runFile,JSON.stringify(run));await writeSources(dir,cg.sources,cg.objects);
   const {treeLines}=await import('../testing/locked-tree.ts');
   await mkdir(join(dir,'knowledge'));const [head,...nodes]=treeLines(catalog,runId);
   const nodesFile=join(dir,'knowledge','nodes.jsonl');
@@ -451,20 +433,21 @@ test('the next step on stderr names --run only for a problem that is about the f
   try {
     const { fixture } = await import('../testing/inverse-alternatives.ts');
     const { runtimeDigest } = await import('../functions/runtime-contract.ts');
-    const { frozenRun } = await import('../testing/frozen-run.ts');
+    const { frozenRun, groupFromSubject, writeSources } = await import('../testing/frozen-run.ts');
     const { treeLines } = await import('../testing/locked-tree.ts');
-    const { QUOTE } = await import('../functions/test-support.ts');
-    const value = fixture(['demo switch on']);
-    const contract = value.subject.contract as any;
-    contract.cleanup = { source: 'fixture/clear', sha256: 'a'.repeat(64), objects: ['widget-seat'], rules: [{ prefixes: ['demo'], clears: ['clear demo all'] }] };
-    contract.contract_sha256 = runtimeDigest(contract);
+    const { editSubjectDoc, QUOTE } = await import('../functions/test-support.ts');
+    const value = editSubjectDoc(fixture(['demo switch on']), 'contract', (contract: any) => {
+      contract.cleanup = { source: 'fixture/clear', sha256: 'a'.repeat(64), objects: ['widget-seat'], rules: [{ prefixes: ['demo'], clears: ['clear demo all'] }] };
+      contract.contract_sha256 = runtimeDigest(contract);
+    });
+    const cg = groupFromSubject(value);
     const catalog = value.subject.command_catalog as any, runId = 'run_synthetic_next_step';
-    const group = { kind: 'case-compile', contract, profile: value.subject.profile, manifest: value.subject.manifest };
-    const frozen = (over: Record<string, unknown> = {}) => frozenRun({ run: runId, root: catalog.root, command_policy: catalog.policy, groups: [group], items: [{ id: 'synthetic-item' }], ...over });
+    const frozen = (over: Record<string, unknown> = {}) => frozenRun({ run: runId, root: catalog.root, command_policy: catalog.policy, groups: [cg.group], sources: cg.sources, items: [{ id: 'synthetic-item' }], ...over });
     const plan: any = { item: 'synthetic-item', handling: 'handled', slots: { plan: [{ text: '合成计划', data: { ...(value.subject.data as any), expects: [{ text: QUOTE.text, quote: { ...QUOTE }, after: 1 }] } }] } };
     const file = join(dir, 'plan.json'), runFile = join(dir, 'run.json');
     await writeFile(file, JSON.stringify(plan));
     await writeFile(runFile, JSON.stringify(frozen()));
+    await writeSources(dir, cg.sources, cg.objects);
     const [head, ...nodes] = treeLines(catalog, runId);
     await mkdir(join(dir, 'knowledge'));
     await writeFile(join(dir, 'knowledge', 'nodes.jsonl'), [head, ...nodes].map((row) => JSON.stringify(row)).join('\n') + '\n');
@@ -506,6 +489,7 @@ test('the next step on stderr names --run only for a problem that is about the f
 
     const bare = join(dir, 'bare'); await mkdir(bare);
     await writeFile(join(bare, 'run.json'), JSON.stringify(frozen()));
+    await writeSources(bare, cg.sources, cg.objects);
     const noTree = await runCli(['--file', file, '--run', bare]);
     assert.equal(noTree.code, 1);
     assert.ok(JSON.parse(noTree.stdout).problems.some((p: { pointer: string }) => p.pointer === '/run/knowledge'), noTree.stdout);
@@ -517,12 +501,13 @@ test('names of a fixed length that share their fixed parts and differ in length 
   const dir = await mkdtemp(join(tmpdir(), 'plan-length-advice-'));
   try {
     const { fixture, cleanup } = await import('../testing/inverse-alternatives.ts');
-    const { frozenRun } = await import('../testing/frozen-run.ts');
+    const { frozenRun, groupFromSubject, writeSources } = await import('../testing/frozen-run.ts');
     const { treeLines } = await import('../testing/locked-tree.ts');
     const { QUOTE } = await import('../functions/test-support.ts');
     const { expandText } = await import('../functions/length-literals.ts');
-    const value = fixture(['demo switch on']), catalog = value.subject.command_catalog as any, runId = 'run_synthetic_length';
-    await writeFile(join(dir, 'run.json'), JSON.stringify(frozenRun({ run: runId, root: catalog.root, command_policy: catalog.policy, groups: [{ kind: 'case-compile', contract: value.subject.contract, profile: value.subject.profile, manifest: value.subject.manifest }], items: [{ id: 'synthetic-item' }] })));
+    const value = fixture(['demo switch on']), cg = groupFromSubject(value), catalog = value.subject.command_catalog as any, runId = 'run_synthetic_length';
+    await writeFile(join(dir, 'run.json'), JSON.stringify(frozenRun({ run: runId, root: catalog.root, command_policy: catalog.policy, groups: [cg.group], sources: cg.sources, items: [{ id: 'synthetic-item' }] })));
+    await writeSources(dir, cg.sources, cg.objects);
     const [head, ...nodes] = treeLines(catalog, runId);
     await mkdir(join(dir, 'knowledge'));
     await writeFile(join(dir, 'knowledge', 'nodes.jsonl'), [head, ...nodes].map((row) => JSON.stringify(row)).join('\n') + '\n');
@@ -570,13 +555,68 @@ test('the advice of check-plan names both lengths of the shape of a real run, wi
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
+test('check-plan-cache.json hits atomically on repeat identical runs and invalidates on plan or knowledge changes', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'plan-action-cache-'));
+  try {
+    const { runDir, planFile, planObj } = await setupFrozenPlanDir(dir);
+    const first = await runCli(['--file', planFile, '--run', runDir]);
+    assert.equal(first.code, 0, first.stderr);
+    const cachePath = join(runDir, 'check-plan-cache.json');
+    const cacheDoc = JSON.parse(await readFile(cachePath, 'utf8')) as { schema: string; entries: Record<string, { code: number; stdout: string; stderr: string }> };
+    assert.equal(cacheDoc.schema, 'case-check-plan-cache@1');
+    const keys = Object.keys(cacheDoc.entries);
+    assert.equal(keys.length, 1);
+    cacheDoc.entries[keys[0]!]!.stdout = JSON.stringify({ ...JSON.parse(first.stdout), cache_hit_sentinel: 1 }) + '\n';
+    await writeFile(cachePath, JSON.stringify(cacheDoc));
+
+    const hit = await runCli(['--file', planFile, '--run', runDir]);
+    assert.equal(hit.code, 0);
+    assert.equal(JSON.parse(hit.stdout).cache_hit_sentinel, 1);
+
+    const changed = structuredClone(planObj); changed.slots.plan[0]!.data.steps[0]!.args = ['widget unknown cmd'];
+    await writeFile(planFile, JSON.stringify(changed));
+    const missPlan = await runCli(['--file', planFile, '--run', runDir]);
+    assert.equal(missPlan.code, 1);
+    assert.equal(Object.keys(JSON.parse(await readFile(cachePath, 'utf8')).entries).length, 2);
+
+    const oldNodes = await readFile(join(runDir, 'knowledge', 'nodes.jsonl'), 'utf8');
+    const newNodes = oldNodes.replace('widget health interval', 'widget other interval');
+    assert.notEqual(newNodes, oldNodes);
+    await writeFile(join(runDir, 'knowledge', 'nodes.jsonl'), newNodes);
+    await runCli(['--file', planFile, '--run', runDir]);
+    assert.equal(Object.keys(JSON.parse(await readFile(cachePath, 'utf8')).entries).length, 3);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('check-plan-cache.json keeps the Hub check cache hit when parallel sibling ready plans appear', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'plan-cache-ready-'));
+  try {
+    const { runDir, planFile, planObj } = await setupFrozenPlanDir(dir, join(dir, 'cases', '00', 'plan', '00.json'));
+    const first = await runCli(['--file', planFile, '--run', runDir]);
+    assert.equal(first.code, 0, first.stderr);
+    const cachePath = join(runDir, 'check-plan-cache.json');
+    const cacheDoc = JSON.parse(await readFile(cachePath, 'utf8')) as { schema: string; entries: Record<string, { code: number; stdout: string; stderr: string }> };
+    const [key] = Object.keys(cacheDoc.entries);
+    cacheDoc.entries[key!]!.stdout = JSON.stringify({ ...JSON.parse(first.stdout), cache_hit_sentinel: 1 }) + '\n';
+    await writeFile(cachePath, JSON.stringify(cacheDoc));
+
+    await mkdir(join(dir, 'cases', '01', 'ready'), { recursive: true });
+    await writeFile(join(dir, 'cases', '01', 'ready', '01.json'), JSON.stringify(planObj));
+    const hitWithSibling = await runCli(['--file', planFile, '--run', runDir]);
+    assert.equal(hitWithSibling.code, 0, hitWithSibling.stderr);
+    assert.equal(JSON.parse(hitWithSibling.stdout).cache_hit_sentinel, 1, 'Hub check output stays from cache even when sibling ready plans appear');
+    assert.equal(Object.keys(JSON.parse(await readFile(cachePath, 'utf8')).entries).length, 1);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
 test('plan-ir@1 lowers via check-plan --run, leaves source IR intact on disk, and fails closed on literal leaks', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'cc-check-ir-'));
   try {
-    const { COMMAND_CATALOG, CONTRACT_DOC, MANIFEST_DOC, PROFILE_DOC, QUOTE } = await import('../functions/test-support.ts');
-    const { frozenRun, writeDownload } = await import('../testing/frozen-run.ts');
+    const { COMMAND_CATALOG, PROFILE_DOC, QUOTE } = await import('../functions/test-support.ts');
+    const { caseGroup, frozenRun, writeDownload } = await import('../testing/frozen-run.ts');
+    const cg = caseGroup({}, { leases: { now: '2026-10-23T02:00:00.000Z', entries: [] } });
     const runDir = join(dir, 'ir-run');
-    await writeDownload(runDir, frozenRun({ groups: [{ kind: 'case-compile', contract: CONTRACT_DOC, profile: PROFILE_DOC, manifest: MANIFEST_DOC }], items: [{ id: 'doc:c', label: '合成', location: QUOTE.reference, fields: { expected_nodes: [{ reference: QUOTE.reference, text: QUOTE.text }] } }], root: COMMAND_CATALOG.root, command_policy: COMMAND_CATALOG.policy }), COMMAND_CATALOG as never);
+    await writeDownload(runDir, frozenRun({ groups: [cg.group], sources: cg.sources, items: [{ id: 'doc:c', label: '合成', location: QUOTE.reference, fields: { expected_nodes: [{ reference: QUOTE.reference, text: QUOTE.text }] } }], root: COMMAND_CATALOG.root, command_policy: COMMAND_CATALOG.policy }), COMMAND_CATALOG as never, cg.objects);
     const irObj = {
       schema: 'plan-ir@1', item: 'doc:c', handling: 'handled', text: 'IR 合成计划',
       address_bindings: { srv: { role: 'backend_server', family: 'ipv4' } },
