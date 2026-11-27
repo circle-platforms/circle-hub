@@ -44,25 +44,36 @@ function changeLines(checked: PublishCheck & { ok: true }): string[] {
   return lines;
 }
 
-async function stagePackDirectory(source: string): Promise<string> {
-  let manifest: { files?: Array<{ path?: unknown }> };
+async function stagePackDirectory(source: string, packRef?: string): Promise<string> {
+  let manifest: { id?: unknown; version?: unknown; files?: Array<{ path?: unknown }> };
   try {
     manifest = JSON.parse(await readFile(join(source, 'pack.json'), 'utf8'));
   } catch {
-    throw new CliError(`读不出 ${source} 里的 pack.json`, '目录要含 pack.json，它列出包的文件');
+    throw new CliError(
+      packRef ? `读不出包 ${packRef} 里的 pack.json` : `读不出 ${source} 里的 pack.json`,
+      '目录要含 pack.json，它列出包的文件',
+    );
   }
-  if (!Array.isArray(manifest.files)) throw new CliError('pack.json 没有 files 清单', '先按包的工具生成 pack.json');
+  const label =
+    packRef ??
+    (typeof manifest.id === 'string' && manifest.id.trim() !== ''
+      ? typeof manifest.version === 'string' && manifest.version.trim() !== ''
+        ? `${manifest.id}@${manifest.version}`
+        : manifest.id
+      : null);
+  const manifestSubject = label !== null ? `包 ${label} 的 pack.json` : 'pack.json';
+  if (!Array.isArray(manifest.files)) throw new CliError(`${manifestSubject} 没有 files 清单`, '先按包的工具生成 pack.json');
   const root = await mkdtemp(join(tmpdir(), 'circle-hub-stage-'));
   const target = join(root, 'pack');
   try {
     await mkdir(target);
     for (const path of ['pack.json', ...manifest.files.map((f) => f.path)]) {
       if (typeof path !== 'string' || path.startsWith('/') || path.split('/').some((part) => part === '' || part === '.' || part === '..')) {
-        throw new CliError(`pack.json 里有不合法的文件路径：${String(path).slice(0, 120)}`);
+        throw new CliError(`${manifestSubject} 里有不合法的文件路径：${String(path).slice(0, 120)}`);
       }
       const from = join(source, path);
       const info = await lstat(from).catch(() => null);
-      if (info === null || !info.isFile()) throw new CliError(`pack.json 列出的 ${path} 不是目录里的普通文件`, '补上这个文件，或重新生成 pack.json');
+      if (info === null || !info.isFile()) throw new CliError(`${manifestSubject} 列出的 ${path} 不是目录里的普通文件`, '补上这个文件，或重新生成 pack.json');
       await mkdir(dirname(join(target, path)), { recursive: true });
       await copyFile(from, join(target, path));
     }
@@ -107,7 +118,12 @@ export async function packCommand(session: Session, args: readonly string[]): Pr
       const source = isAbsolute(positionals[0]) ? positionals[0] : resolve(session.ctx.io.cwd, positionals[0]);
       const admin = await session.admin();
       const hub = await session.hub();
-      const refused = (outcome: { problems: PackProblem[]; report: PublishReport | null }, what: string): never => {
+      const refused = (
+        outcome: { problems: PackProblem[]; report: PublishReport | null },
+        what: string,
+        packRef: string | null = null,
+      ): never => {
+        if (packRef !== null) session.err(`包 ${packRef} 未通过校验：`);
         for (const problem of outcome.problems) session.err(problemLine(problem));
         for (const problem of outcome.report?.warnings ?? []) session.err(`注意：${problemLine(problem).slice(2)}`);
         const fix = outcome.problems.some((p) => p.rule === 'publish.no_right') ? `管理员先授予发布权：circle-hub pack grant-publish ${admin.name}` : '按上面每条问题的处理改好后重新发布';
@@ -122,10 +138,11 @@ export async function packCommand(session: Session, args: readonly string[]): Pr
         throw error;
       }
 
-      const publishTargets: Array<{ dir: string; ref: string }> = [];
+      const publishTargets: Array<{ dir: string; ref: string | null }> = [];
       const isBundle = discovered?.mode === 'bundle';
       if (discovered === null || (!isBundle && typeof hub.registry.publications !== 'function')) {
-        publishTargets.push({ dir: source, ref: source });
+        const first = discovered?.packs[0];
+        publishTargets.push({ dir: first?.dir ?? source, ref: first ? `${first.id}@${first.version}` : null });
       } else {
         const published = await hub.registry.publications();
         const plan = planPackBundle(discovered, published);
@@ -145,10 +162,10 @@ export async function packCommand(session: Session, args: readonly string[]): Pr
         }
       }
 
-      if (values['dry-run'] === true) {
+      const precheckTargets = async (reportOutput: boolean): Promise<void> => {
         const stagedEmbedded = new Map<string, EmbeddedSkill>();
         for (const item of publishTargets) {
-          const staged = values.stage === true ? await stagePackDirectory(item.dir) : null;
+          const staged = values.stage === true ? await stagePackDirectory(item.dir, item.ref ?? undefined) : null;
           let checked;
           try {
             const targetDir = staged ?? item.dir;
@@ -177,7 +194,15 @@ export async function packCommand(session: Session, args: readonly string[]): Pr
           } finally {
             if (staged !== null) await rm(dirname(staged), { recursive: true, force: true });
           }
-          if (!checked.ok) return refused(checked, isBundle ? `发布内容 ${item.ref} 未通过发布校验` : '发布内容未通过发布校验');
+          if (!checked.ok) {
+            const verb = reportOutput ? '未通过发布校验' : '没有发布';
+            return refused(
+              checked,
+              isBundle && item.ref !== null ? `发布内容 ${item.ref} ${verb}` : `发布内容${verb}`,
+              !isBundle ? item.ref : null,
+            );
+          }
+          if (!reportOutput) continue;
           const ref = `${checked.manifest.id}@${checked.manifest.version}`;
           const samples = checked.report.samples;
           session.out(
@@ -188,19 +213,32 @@ export async function packCommand(session: Session, args: readonly string[]): Pr
           for (const line of changeLines(checked)) session.out(line);
           for (const warning of checked.report.warnings) session.err(`注意：${problemLine(warning).slice(2)}`);
         }
+      };
+
+      if (values['dry-run'] === true) {
+        await precheckTargets(true);
         session.out('试运行：没有发布，也没有写入任何内容；去掉 --dry-run 即发布');
         return 0;
       }
 
+      // Multi-pack bundles validate every target completely before writing any pack publication.
+      if (isBundle || publishTargets.length > 1) await precheckTargets(false);
+
       for (const item of publishTargets) {
-        const staged = values.stage === true ? await stagePackDirectory(item.dir) : null;
+        const staged = values.stage === true ? await stagePackDirectory(item.dir, item.ref ?? undefined) : null;
         let outcome;
         try {
           outcome = await decided(() => hub.registry.publish(admin, staged ?? item.dir, options));
         } finally {
           if (staged !== null) await rm(dirname(staged), { recursive: true, force: true });
         }
-        if (!outcome.ok) return refused(outcome, isBundle ? `发布内容 ${item.ref} 没有发布` : '发布内容没有发布');
+        if (!outcome.ok) {
+          return refused(
+            outcome,
+            isBundle && item.ref !== null ? `发布内容 ${item.ref} 没有发布` : '发布内容没有发布',
+            !isBundle ? item.ref : null,
+          );
+        }
         const version = outcome.version;
         const ref = `${version.id}@${version.version}`;
         const samples = outcome.report.samples;

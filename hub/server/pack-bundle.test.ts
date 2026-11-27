@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -21,6 +21,7 @@ import type { ServerDeps } from './api.ts';
 import { createApp } from './app.ts';
 import { packCommand } from './cli-pack.ts';
 import type { Session } from './cli-session.ts';
+import { createCommandBridge } from './command-bridge.ts';
 import { CliError } from './errors.ts';
 import {
   discoverPackBundle,
@@ -297,6 +298,86 @@ describe('CLI pack publish with bundled dependencies and real registry', () => {
     await assert.rejects(packCommand(cliSession([], modErr), ['publish', modifiedDir]), CliError);
     assert.match(modErr.join('\n'), /publish\.version_reused/);
   });
+
+  test('refuses multi-pack publish atomically when a workflow or skill pack is incomplete, naming both pack and missing file without loading any pack', async () => {
+    const publicationsBefore = (await registry.publications()).length;
+
+    // 1. Incomplete workflow pack after a complete dependency skill pack
+    const wfBrokenBundle = join(root, 'bundle-missing-workflow-file');
+    await writeBundleSkill(join(wfBrokenBundle, '1-skill'), {
+      id: 'atomic-sk-ok',
+      modules: [{ id: 'mod-a', file: 'index.ts', content: 'export const ok = 1;\n' }],
+    });
+    await writeBundleWorkflow(join(wfBrokenBundle, '2-workflow'), {
+      id: 'atomic-wf-broken',
+      dependencies: [{ pack: 'atomic-sk-ok', version: '1.0.0' }],
+    });
+    await rm(join(wfBrokenBundle, '2-workflow', 'SKILL.md'));
+
+    for (const extraArgs of [[], ['--stage']] as const) {
+      const err: string[] = [];
+      await assert.rejects(
+        packCommand(cliSession([], err), ['publish', wfBrokenBundle, ...extraArgs]),
+        (error: unknown) => {
+          if (!(error instanceof CliError)) return false;
+          const combined = `${err.join('\n')}\n${error.message}`;
+          return combined.includes('atomic-wf-broken@1.0.0') && combined.includes('SKILL.md');
+        },
+      );
+      assert.equal((await registry.publications()).length, publicationsBefore, 'incomplete workflow bundle writes zero packs');
+      assert.equal(await registry.getVersion('atomic-sk-ok', '1.0.0'), null);
+      assert.equal(await registry.getVersion('atomic-wf-broken', '1.0.0'), null);
+    }
+
+    // 2. Incomplete skill pack after complete peer workflow & prerequisite skill packs
+    const skBrokenBundle = join(root, 'bundle-missing-skill-file');
+    await writeBundleSkill(join(skBrokenBundle, '1-prereq'), { id: 'atomic-prereq-sk' });
+    await writeBundleWorkflow(join(skBrokenBundle, '2-independent-wf'), { id: 'atomic-wf-good' });
+    await writeBundleSkill(join(skBrokenBundle, '3-broken-skill'), {
+      id: 'atomic-sk-broken',
+      dependencies: [{ pack: 'atomic-prereq-sk', version: '1.0.0' }],
+      modules: [{ id: 'mod-broken', file: 'index.ts', content: 'export const x = 1;\n' }],
+    });
+    await rm(join(skBrokenBundle, '3-broken-skill', 'functions/modules/mod-broken/index.ts'));
+
+    for (const extraArgs of [[], ['--stage']] as const) {
+      const err: string[] = [];
+      await assert.rejects(
+        packCommand(cliSession([], err), ['publish', skBrokenBundle, ...extraArgs]),
+        (error: unknown) => {
+          if (!(error instanceof CliError)) return false;
+          const combined = `${err.join('\n')}\n${error.message}`;
+          return combined.includes('atomic-sk-broken@1.0.0') && combined.includes('functions/modules/mod-broken/index.ts');
+        },
+      );
+      assert.equal((await registry.publications()).length, publicationsBefore, 'incomplete skill bundle writes zero packs');
+      assert.equal(await registry.getVersion('atomic-prereq-sk', '1.0.0'), null);
+      assert.equal(await registry.getVersion('atomic-wf-good', '1.0.0'), null);
+      assert.equal(await registry.getVersion('atomic-sk-broken', '1.0.0'), null);
+    }
+
+    // 3. Complete bundle with dependencies, embeds, and from_runs passes precheck and publishes with --stage
+    const completeBundle = join(root, 'bundle-complete-staged');
+    const stageModCode = 'export function staged(): string { return "ok"; }\n';
+    await writeBundleSkill(join(completeBundle, '1-embed'), {
+      id: 'atomic-stage-embed',
+      modules: [{ id: 'mod-s', file: 'index.ts', content: stageModCode }],
+    });
+    await writeBundleSkill(join(completeBundle, '2-dep'), { id: 'atomic-stage-dep' });
+    await writeBundleWorkflow(join(completeBundle, '3-upstream'), { id: 'atomic-stage-upstream' });
+    await writeBundleWorkflow(join(completeBundle, '4-main'), {
+      id: 'atomic-stage-main',
+      dependencies: [{ pack: 'atomic-stage-dep', version: '1.0.0' }],
+      embeds: [{ pack: 'atomic-stage-embed', version: '1.0.0', module: 'mod-s', files: { 'index.ts': stageModCode } }],
+      fromRuns: 'atomic-stage-upstream',
+    });
+    const okOut: string[] = [];
+    assert.equal(await packCommand(cliSession(okOut, []), ['publish', completeBundle, '--stage']), 0);
+    assert.ok(await registry.getVersion('atomic-stage-embed', '1.0.0'));
+    assert.ok(await registry.getVersion('atomic-stage-dep', '1.0.0'));
+    assert.ok(await registry.getVersion('atomic-stage-upstream', '1.0.0'));
+    assert.ok(await registry.getVersion('atomic-stage-main', '1.0.0'));
+  });
 });
 
 describe('web console pack-stage and pack-publish with multi-pack bundle zip', () => {
@@ -429,5 +510,204 @@ describe('web console pack-stage and pack-publish with multi-pack bundle zip', (
     assert.equal(published.status, 200, published.body);
     assert.deepEqual(bridgeCalls[1], ['pack', 'publish', stagedDir, '--stage']);
     await assert.rejects(access(stagedDir), 'bundle directory removed after publish');
+  });
+
+  test('web pack-stage through real command bridge rejects incomplete workflow or skill bundle, naming both pack and missing file without loading any pack', async (t: TestContext) => {
+    const pg = await startPostgres();
+    t.after(() => pg.stop());
+    const kit = await openTestRecords({ postgres: pg });
+    t.after(() => kit.close());
+    const boot = await kit.principals.bootstrapAdmin('root');
+    const admin = { id: boot.user.id, name: boot.user.name, role: 'admin' as const };
+    await kit.authorizations.grantPublishRight(admin, admin.id, '测试授予发布权');
+    const extractDir = await mkdtemp(join(tmpdir(), 'circle-hub-console-real-extract-'));
+    t.after(() => rm(extractDir, { recursive: true, force: true }));
+    const registry = createPackRegistry({
+      records: kit,
+      extractDir,
+      sandbox: { requireOsIsolation: false },
+    });
+
+    const dataDir = await mkdtemp(join(tmpdir(), 'circle-hub-console-real-bundle-'));
+    t.after(() => rm(dataDir, { recursive: true, force: true }));
+    const users = [{ id: admin.id, name: 'root', role: 'admin' as const, disabled: false, created_at: '2026-11-27T00:00:00.000Z' }];
+    const passwords = new Map([[admin.id, { password: 'synthetic-console-password', mustChange: false, revision: 1 }]]);
+    const sessions = new Map<string, string>();
+    const listedPacks = async () =>
+      (await registry.publications()).map((p) => ({
+        id: p.id,
+        version: p.version,
+        kind: p.kind,
+        title: p.title,
+        owner: p.owner,
+        digest: p.digest,
+        published_at: p.published_at,
+        withdrawn: p.withdrawn,
+        active: false,
+        samples: p.samples,
+        assigned_to: [],
+      }));
+
+    const deps = {
+      config: { dataDir, host: '127.0.0.1', port: 0, limits: { maxRequestBytes: 1024 * 1024, maxUploadBytes: 4 * 1024 * 1024 } },
+      records: {
+        principals: {
+          list: async () => users,
+          verifyPassword: async (name: string, pw: string) => {
+            const u = users.find((x) => x.name === name);
+            const s = u ? passwords.get(u.id) : undefined;
+            return u && s?.password === pw ? { user: u, revision: s.revision, mustChange: false } : null;
+          },
+          openConsoleSession: async (uid: string) => {
+            const token = `tok_${sessions.size + 1}`;
+            sessions.set(token, uid);
+            return { id: token, token };
+          },
+          passwordState: async () => ({ configured: true, mustChange: false, revision: 1 }),
+          authenticateConsoleSession: async (hdr: string | undefined) => {
+            const uid = sessions.get(String(hdr).replace(/^Bearer /, ''));
+            return users.find((u) => u.id === uid) ?? null;
+          },
+          authenticate: async () => null,
+        },
+        authorizations: { canPublish: async () => true, teamsOf: async () => ({ all: false, teams: [] }), usersOf: async () => [] },
+        teams: { list: async () => [] },
+        runs: {},
+      },
+      packs: { list: listedPacks },
+      workflows: { byDigest: async () => null },
+      knowledge: {},
+      resources: { list: async () => [] },
+      runs: { listRuns: async () => ({ items: [], next: null }) },
+    } as unknown as ServerDeps;
+
+    const bridge = createCommandBridge({
+      env: {},
+      cwd: dataDir,
+      adminCommands: () => [
+        {
+          name: 'pack',
+          summary: '管理工作流包',
+          run: async (argv, ctx) =>
+            packCommand(
+              {
+                ctx,
+                admin: async () => admin,
+                hub: async () => ({ registry, connectors: { refresh: () => {} } }),
+                out: (line: string) => ctx.io.stdout(line),
+                err: (line: string) => ctx.io.stderr(line),
+              } as unknown as Session,
+              argv,
+            ),
+        },
+      ],
+      assembly: async () => ({
+        assemble: () => {
+          throw new Error('unused');
+        },
+      }),
+    });
+
+    const app = createApp(deps, { bridge, log: () => {} });
+    const info = await app.listen();
+    t.after(() => app.close());
+
+    const send = (method: string, path: string, headers: Record<string, string> = {}, body?: Buffer | string) =>
+      new Promise<{ status: number; location: string | undefined; cookies: string[]; body: string }>((resolve, reject) => {
+        const req = request({ host: '127.0.0.1', port: info.port, path, method, headers: { origin: info.url, ...headers }, agent: false }, (res) => {
+          const chunks: Buffer[] = [];
+          res.on('data', (c: Buffer) => chunks.push(c));
+          res.on('end', () => resolve({ status: res.statusCode ?? 0, location: res.headers.location, cookies: res.headers['set-cookie'] ?? [], body: Buffer.concat(chunks).toString('utf8') }));
+        });
+        req.on('error', reject);
+        if (body !== undefined) req.write(body);
+        req.end();
+      });
+
+    await issueSetupCode(dataDir);
+    const loginPage = await send('GET', '/console/login');
+    const loginCookie = loginPage.cookies.find((c) => c.startsWith('circle_hub_login='))!.split(';')[0];
+    const loginCsrf = /name="csrf" value="([^"]+)"/.exec(loginPage.body)![1];
+    const signed = await send(
+      'POST',
+      '/console/login',
+      { cookie: loginCookie, 'content-type': 'application/x-www-form-urlencoded' },
+      new URLSearchParams({ username: 'root', password: 'synthetic-console-password', csrf: loginCsrf }).toString(),
+    );
+    assert.equal(signed.status, 303);
+    const cookie = signed.cookies.find((c) => c.startsWith('circle_hub_session='))!.split(';')[0];
+    const opsPage = await send('GET', '/console/operations/pack', { cookie });
+    assert.equal(opsPage.status, 200);
+    const csrf = /name="csrf" value="([^"]+)"/.exec(opsPage.body)![1];
+
+    const collectZip = async (rootDir: string, prefix = ''): Promise<Record<string, Uint8Array>> => {
+      const entries: Record<string, Uint8Array> = {};
+      for (const entry of await readdir(rootDir, { withFileTypes: true })) {
+        const full = join(rootDir, entry.name);
+        const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+        if (entry.isDirectory()) Object.assign(entries, await collectZip(full, rel));
+        else if (entry.isFile()) entries[rel] = new Uint8Array(await readFile(full));
+      }
+      return entries;
+    };
+
+    const uploadZipDir = async (dir: string) => {
+      const zip = Buffer.from(zipSync(await collectZip(dir)));
+      const boundary = 'synthetic-real-bundle-boundary';
+      const body = Buffer.concat([
+        Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="csrf"\r\n\r\n${csrf}\r\n`),
+        Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="archive"; filename="bundle.zip"\r\nContent-Type: application/zip\r\n\r\n`),
+        zip,
+        Buffer.from(`\r\n--${boundary}--\r\n`),
+      ]);
+      return send('POST', '/console/admin/do/pack-stage', { cookie, 'content-type': `multipart/form-data; boundary=${boundary}` }, body);
+    };
+
+    // 1. Bundle with incomplete workflow (listed SKILL.md omitted)
+    const wfStageRoot = await mkdtemp(join(tmpdir(), 'circle-hub-web-wf-broken-'));
+    t.after(() => rm(wfStageRoot, { recursive: true, force: true }));
+    await writeBundleSkill(join(wfStageRoot, '1-skill'), { id: 'web-sk-ok' });
+    await writeBundleWorkflow(join(wfStageRoot, '2-workflow'), {
+      id: 'web-wf-broken',
+      dependencies: [{ pack: 'web-sk-ok', version: '1.0.0' }],
+    });
+    await rm(join(wfStageRoot, '2-workflow', 'SKILL.md'));
+    const wfRes = await uploadZipDir(wfStageRoot);
+    assert.equal(wfRes.status, 409, wfRes.body);
+    assert.match(wfRes.body, /包 web-wf-broken@1\.0\.0 的 pack\.json 列出的 SKILL\.md 不是目录里的普通文件/);
+    assert.doesNotMatch(wfRes.body, /action="\/console\/admin\/do\/pack-publish"/);
+    assert.deepEqual(await registry.publications(), []);
+
+    // 2. Bundle with incomplete skill (listed module source omitted)
+    const skStageRoot = await mkdtemp(join(tmpdir(), 'circle-hub-web-sk-broken-'));
+    t.after(() => rm(skStageRoot, { recursive: true, force: true }));
+    await writeBundleSkill(join(skStageRoot, '1-skill'), {
+      id: 'web-sk-broken',
+      modules: [{ id: 'mod-web', file: 'index.ts', content: 'export const x = 1;\n' }],
+    });
+    await writeBundleWorkflow(join(skStageRoot, '2-workflow'), {
+      id: 'web-wf-ok',
+      dependencies: [{ pack: 'web-sk-broken', version: '1.0.0' }],
+    });
+    await rm(join(skStageRoot, '1-skill', 'functions/modules/mod-web/index.ts'));
+    const skRes = await uploadZipDir(skStageRoot);
+    assert.equal(skRes.status, 409, skRes.body);
+    assert.match(skRes.body, /包 web-sk-broken@1\.0\.0 的 pack\.json 列出的 functions\/modules\/mod-web\/index\.ts 不是目录里的普通文件/);
+    assert.doesNotMatch(skRes.body, /action="\/console\/admin\/do\/pack-publish"/);
+    assert.deepEqual(await registry.publications(), []);
+
+    // 3. Bundle where readPackDirectory fails (digest mismatch on skill SKILL.md) still names pack & file
+    const tamperedRoot = await mkdtemp(join(tmpdir(), 'circle-hub-web-tampered-'));
+    t.after(() => rm(tamperedRoot, { recursive: true, force: true }));
+    await writeBundleSkill(join(tamperedRoot, '1-skill'), { id: 'web-sk-tampered' });
+    await writeBundleWorkflow(join(tamperedRoot, '2-workflow'), { id: 'web-wf-peer' });
+    const origSkillMd = await readFile(join(tamperedRoot, '1-skill', 'SKILL.md'), 'utf8');
+    await writeFile(join(tamperedRoot, '1-skill', 'SKILL.md'), origSkillMd.replace('测', '改'));
+    const tamperedRes = await uploadZipDir(tamperedRoot);
+    assert.equal(tamperedRes.status, 409, tamperedRes.body);
+    assert.match(tamperedRes.body, /web-sk-tampered@1\.0\.0/);
+    assert.match(tamperedRes.body, /SKILL\.md/);
+    assert.doesNotMatch(tamperedRes.body, /action="\/console\/admin\/do\/pack-publish"/);
+    assert.deepEqual(await registry.publications(), []);
   });
 });
