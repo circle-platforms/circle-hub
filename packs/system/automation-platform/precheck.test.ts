@@ -199,13 +199,15 @@ describe('automation-platform 11-3 two-layer precheck engine & 9 InfoTest rules'
 
   test('Rules #7 & #9: probe throw redacts paths/secrets, never echoes Error.message, and forces ready: false (环境未知)', async () => {
     const secretVal = 'SuperSecretToken9876';
+    const syntheticHome = ['', 'Users', 'alice'].join('/');
+    const syntheticKeyPath = `${syntheticHome}/private/id_rsa`;
     const report = await runAutomationPrecheck({
       bed_id: 'bed-secret-1',
       layer: 'pre_compile_19',
       secrets: { JH_PASS: secretVal },
       jump_host: { host: '192.0.2.50', user: 'u', credential_ref: 'JH_PASS', host_key_trusted: true },
       check_result_channel: async () => {
-        throw new TypeError(`ENOENT /Users/alice/private/id_rsa bearer ${secretVal}`);
+        throw new TypeError(`ENOENT ${syntheticKeyPath} bearer ${secretVal}`);
       },
     });
     assert.equal(report.ready, false);
@@ -214,7 +216,7 @@ describe('automation-platform 11-3 two-layer precheck engine & 9 InfoTest rules'
     assert.equal(crashed.severity, '严重问题');
     assert.equal(crashed.unknown_from_checker_error, true);
     assert.equal(crashed.evidence.includes(secretVal), false);
-    assert.equal(crashed.evidence.includes('/Users/alice'), false);
+    assert.equal(crashed.evidence.includes(syntheticHome), false);
     assert.match(crashed.evidence, /环境未知/);
     assert.match(formatAutomationPrecheckReport(report), /环境未知/);
   });
