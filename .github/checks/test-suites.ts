@@ -111,6 +111,7 @@ export const NOT_RUN: readonly NotRunEntry[] = [
   ...withReason(STORY_REASON, [
     'tests/story/step-01-version.test.ts',
     'tests/story/step-02-install.test.ts',
+    'tests/story/step-02-rebuild.test.ts',
     'tests/story/step-03-members.test.ts',
     'tests/story/step-04-login.test.ts',
     'tests/story/step-05-packs.test.ts',
