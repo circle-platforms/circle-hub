@@ -22,6 +22,7 @@ const ALLOWED_RECOMPOSE_FILE_KEYS = new Set([
   'adapted',
   'concretizations',
   'unknowns',
+  'parameter_bindings',
   'intent',
   'expectation',
   'candidates',
@@ -52,7 +53,7 @@ export function assertValidRecomposeShape(value: unknown, contextLabel: string, 
       : '';
     throw new CallFailure("invalid_parameters", `${contextLabel} 必须使用精简格式（${kindNote}不允许顶层字段 ${extraKeys.join('、')}）。请按单一精简格式改写为 ${LITE_SHAPE_HINT}`, "移除不允许的顶层字段，仅提交精简重组形状；完整机械字段由工具生成");
   }
-  for (const listKey of ['slots', 'states', 'adapted', 'concretizations', 'unknowns', 'candidates'] as const) {
+  for (const listKey of ['slots', 'states', 'adapted', 'concretizations', 'unknowns', 'parameter_bindings', 'candidates'] as const) {
     if (value[listKey] !== undefined && !Array.isArray(value[listKey])) {
       throw new CallFailure("invalid_parameters", `${contextLabel} 必须使用精简格式（顶层 "${listKey}" 应为数组，禁止写包装对象）。请改写为 ${LITE_SHAPE_HINT}`, "把错误点名的精简记录列表字段改为数组，勿套额外包装对象");
     }
@@ -117,6 +118,7 @@ export function recordFor(item: Row, file: Row, model: string): Row {
       adapted: list(file.adapted).map((row) => ({ commands: [], equivalence_refs: [], load_bearing: false, conditions: [], source_of_value: atom(row.atom)?.reference, ...row })),
       concretizations: list(file.concretizations).map((row) => ({ decided_by: model, source_of_value: row.value_ref, ...row })),
       rebindings: [],
+      ...(file.parameter_bindings !== undefined ? { parameter_bindings: list(file.parameter_bindings) } : {}),
     },
     status: 'complete',
     unknowns: list(file.unknowns),

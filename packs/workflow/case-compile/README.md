@@ -6,8 +6,8 @@
 
 整份编译由工作流 `workflows/compile-flow.js` 跑完；主代理只取得预订、启动它、回答它的问题（仅限 `needs_decision`）、报告它的结果（`SKILL.md`）。每条用例的编写关口由 `tools/pipeline.ts` 推进，子代理由工作流编写循环派发（并发至多 6 个）：
 
-1. 开运行：`tools/open-compile.ts` 按 `--booking` 核对技能分配/版本、Plumb/Jev 配置、预订与脑图，并开用例重组与脚本编写运行写入 `open-compile.json` 供后续复用（支持 `--autoid` 单条、`--scope` 范围与 `--booking-acquired yes`）。
-2. 重组与编写：`compile-recomposer` 提交重组后，`compile-writer` 写计划；`pipeline.ts` 在包内调用自检、`functions/cmd-verify-plumb.ts` 和场景保真（`functions/fidelity-brief.ts`/`fidelity-plumb.ts`/`fidelity-apply.ts`，判不了交 `compile-fidelity` 盲审）并入 `ready`。
+1. 开运行：`tools/open-compile.ts` 从当前账户有效预订、设备版本观察与工作流绑定自动推导参数（支持显式覆盖、`--autoid` 单条、`--scope` 范围与 `--booking-acquired yes`，多有效预订/多产品返回 `open-compile-decision@1`），核对技能分配/版本、Plumb/Jev 配置与脑图后开用例重组与脚本编写运行写入 `open-compile.json`。
+2. 重组与编写：`compile-recomposer` 提交重组后，`compile-writer` 优先输出 `plan-ir@1` 由 `check-plan.ts`/`pipeline.ts` 自动下沉；`pipeline.ts` 在包内调用自检、`functions/cmd-verify-plumb.ts` 和场景保真（`functions/fidelity-brief.ts`/`fidelity-plumb.ts`/`fidelity-apply.ts`，判不了交 `compile-fidelity` 盲审）并入 `ready`。
 3. 合并与上机：`pipeline.ts collect` 收拢就绪计划；`tools/open-merge.ts` 分段执行（每步经 `<out>/merge-state.json` 断点续跑并返 AIP-151 长运行信封）；`tools/download-returns.ts` 分段等回传（仅 `index.json` 有作业到过设备才算数）。
 4. 失败分析与返工：`compile-attributor` 经 JSON Schema 交回结构化结论，由 `pipeline.ts note` 核对写入 `<轮目录>/notes/<序号>.json`；`pipeline.ts rework` 新开运行并调用 `functions/carry-plans.ts` 结转通过的计划，每条最多 3 轮（`MAX_ROUNDS`/`MAX_VOLUMES` 只在 `functions/delivery.ts` 定义）。`rework-<n>/prior-plans/` 把展开的长名字写回定长占位。
 5. 交付：`tools/assemble-delivery.ts --state` 直接汇总最终说明并组交付目录（工作簿、`delivery_report.md`、`delivery.json`）与最后回复；无 hints 时释放 `booking_acquired` 的预订（`--keep-booking yes` / `--release-booking yes`），释放失败或未答复不改交付与退出码。
@@ -23,7 +23,7 @@
 
 `workflows/compile-flow.js` 是确定性可恢复状态机（`runStateGraph` + `<工作目录>/compile-checkpoint.json` 幂等键 `<run_or_round>:<node>:<step>`，通过 `pipeline.ts checkpoint` 持久化），只用 `agent()`、`execute()`、`log()`、`phase()`，不手改文件、不泄漏密钥，工具统一按 `sysexits` 返回与分派。
 
-- **输入与返回**：`args` 传 `skill`、`subject`、`product`、`build`、`booking`、`model`（可选 `autoid`、`scope`、`exclude`、`judge`、`answer`、`booking_acquired`/`keep_booking`/`release_booking` 等；`autoid` 与 `scope`/`exclude` 互斥）。只返回一个 JSON：`done`、`needs_decision`（Plumb 未就绪时的 `wait`/`jev`/`model`）或 `stopped`（`<类别词>：<事实>。<下一步>。`）。
+- **输入与返回**：`args` 传 `skill`、`subject`（`product`、`build`、`booking`、`model` 可选；`model` 默认沿用当前会话模型；另支持 `autoid`、`scope`、`exclude`、`judge`、`answer`、`booking_acquired`/`keep_booking`/`release_booking` 等；`autoid` 与 `scope`/`exclude` 互斥）。只返回一个 JSON：`done`、`needs_decision`（Plumb 未就绪或有效 `booking`/产品多选）或 `stopped`（`<类别词>：<事实>。<下一步>。`）。
 - **幂等与断点恢复**：每步通过 `pipeline.ts position` 读文件路由下一节点：缺 `scope.md` 立即 `stopped`；编写循环并发上限 6，模型出错自动重派、服务等待以 `--pause` 推进。
 - **合并限制**：同一 `plan_run` 尚未进入 `merge_run` 前 Hub 拒收的计划，随 Hub 原话 `retry` 退回重交；脚本合并运行已开出而被拒则取代旧运行：合并被拒、上机返工和排除停下的条目都新开脚本编写运行（`reopen`、`rework` + `functions/carry-plans.ts`），禁止把改过的计划直接交进 `merge_run`。拒绝合计最多 2 次。`open-merge.ts` 每段一步落盘 `merge-state.json`，中断后可在同一 `merge-<n>` 安全续跑。
 - **确定性自动化**：`not_dispatched` 且属确定性排队阻塞时按同一 `merge.run` 上限 1 次自动用 `submit-plans.ts` 原样重交（过期/缺预订/残留/无权限等直接带原因停下）；运行中止（`aborted`）或失败/阻塞命中执行器清理探测规则时，工作流自动只读运行 `tools/device-read.ts` 并把结果写入归因事实与 checkpoint。非确定性缺口（作者冲突缺引文、需首次交 Hub 取具名请求等）仍以 `stopped` 交还处理。

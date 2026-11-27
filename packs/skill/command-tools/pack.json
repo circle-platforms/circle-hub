@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "command-tools",
-  "version": "1.1.3",
+  "version": "1.1.5",
   "kind": "skill",
   "title": "命令工具",
   "description": "按锁定命令树解答命令写法、核对语法与参数取值并推出逆操作（含双轨引用过滤与未命中如实披露），并供上层工作流内嵌命令核对模块；只读查证，不写命令",
@@ -18,8 +18,8 @@
     },
     {
       "path": "functions/cmd-lookup.ts",
-      "sha256": "d5b63df27d33c5b872a21b530648819b50b9c16ea0c28311c7ddabdcaac95908",
-      "size": 48322
+      "sha256": "c6c58d57b4ac0ce81e7b63b522761330c2e08d87f84d762368ea9e47d9e30a92",
+      "size": 50854
     },
     {
       "path": "functions/generated/vocabulary.ts",
@@ -52,9 +52,19 @@
       "size": 20474
     },
     {
+      "path": "functions/modules/plan-lowering/index.ts",
+      "sha256": "ae862bfa870e4ce28bf5ecdbb3db99a19ddec5666acbd81acc5eb0f380f16819",
+      "size": 32569
+    },
+    {
+      "path": "functions/modules/plan-lowering/plan-ir.schema.json",
+      "sha256": "79e4499ec2c15a8f65f3b7e61c35d093cacc40b5ec8d212ff234124b4de11587",
+      "size": 7723
+    },
+    {
       "path": "skill.json",
-      "sha256": "546bbc809f1e34968e3ce6e0365f8f3262506f3ca9a61f882b3b0ac3ba03822d",
-      "size": 340
+      "sha256": "64588d7a5cce03183dd924ab3730516c1dcc208fe3721811f104c12a6142284a",
+      "size": 549
     },
     {
       "path": "tables/command-qa.input.schema.json",

@@ -456,3 +456,56 @@ test('a record bound after the run started is the one the Hub resolves now: the 
     assert.deepEqual([outcome!.verdict, outcome!.reason], ['unknown', 'awaiting_step']);
   } finally { RUN_ITEMS = ['doc:a', 'doc:b']; RUN_LATE = undefined; }
 });
+
+test('submitPlansDir lowers plan-ir@1 files in memory using Hub run sources and knowledge without mutating IR on disk', async (t) => {
+  const { CONTRACT_DOC, MANIFEST_DOC, PROFILE_DOC } = await import('../functions/test-support.ts');
+  const { sha256 } = await import('../functions/generated/skills/run-tools/hub-client/index.ts');
+  const knowledgeBytes = Buffer.from([
+    JSON.stringify({ schema: 'run-knowledge@1', run: RUN, root: COMMAND_CATALOG.root, nodes: 1 }),
+    JSON.stringify({ path: '/commands/widget/health', children: [], entries: [{ reference: QUOTE.reference, statement: QUOTE.text }] }),
+  ].join('\n') + '\n', 'utf8');
+  const submitted: Array<Record<string, unknown>> = [];
+  const ir = {
+    schema: 'plan-ir@1', item: 'doc:a', handling: 'handled', text: 'IR 提交计划',
+    address_bindings: { vip: { role: 'dut_interface', family: 'ipv4', author_case_literal: '198.51.100.10' } },
+    steps: [{ object: 'Device_0', method: 'cli', args: ['widget health interval ${addr:vip}'], keywords: {} }],
+    expects: [{ after: 1, locator: { reference: QUOTE.reference } }],
+  };
+  const dir = await plans({ '01.json': ir });
+  const server = createServer((req, res) => {
+    const u = req.url ?? '';
+    if (req.method === 'GET' && u === `/run-export/${RUN}/run`) {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ schema: 'run-export@1', run: { run: RUN, root: COMMAND_CATALOG.root, groups: [{ kind: 'case-compile', contract: CONTRACT_DOC, profile: PROFILE_DOC, manifest: MANIFEST_DOC, leases: { now: '2026-10-23T02:00:00.000Z', entries: [] } }], items: [{ id: 'doc:a', label: '合成用例 1', fields: { autoid: '990000000000000101', title: '合成 1', expected_nodes: [{ reference: QUOTE.reference, text: QUOTE.text }] } }] } }));
+      return;
+    }
+    if (req.method === 'GET' && u === `/run-export/${RUN}/late`) { res.writeHead(404); res.end(); return; }
+    if (req.method === 'GET' && u === `/run-export/${RUN}/knowledge`) {
+      res.writeHead(200, { 'content-type': 'application/octet-stream', 'x-circle-digest': sha256(knowledgeBytes) });
+      res.end(knowledgeBytes);
+      return;
+    }
+    if (req.method === 'POST' && u === '/mcp') {
+      const chunks: Buffer[] = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', () => {
+        const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        submitted.push(body.params.arguments);
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ jsonrpc: '2.0', id: body.id, result: { content: [{ type: 'text', text: '回执：已受理' }] } }));
+      });
+      return;
+    }
+    res.writeHead(404); res.end();
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => new Promise<void>((done) => server.close(() => done())));
+  const url = `http://127.0.0.1:${(server.address() as { port: number }).port}/mcp`;
+  const result = await run(url, dir);
+  assert.equal(result.code, 0, result.err + result.out);
+  const sentItem = (submitted[0]!.items as Array<Record<string, unknown>>)[0]!;
+  assert.equal(sentItem.schema, undefined);
+  assert.equal((sentItem.slots as any).plan[0].data.bucket, PROFILE_DOC.bed);
+  assert.match((sentItem.slots as any).plan[0].data.steps[0].args[0], /^widget health interval 192\.0\.2\./);
+  assert.equal(JSON.parse(await readFile(join(dir, '01.json'), 'utf8')).schema, 'plan-ir@1');
+});

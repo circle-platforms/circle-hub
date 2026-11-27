@@ -1,7 +1,7 @@
 export const meta = {
   name: 'compile-flow',
   description: '把一份脑图编成自动化用例 Excel 并上机验证到交付：开运行、重组和编写（子代理）、分段合并、上机、失败分析与返工、组交付目录，最后只交回一份结果（done、needs_decision 或 stopped）',
-  whenToUse: 'case-compile：已有 test-bed 预订之后启动一次；返回 needs_decision 时问使用者，带着答复再启动一次；返回 stopped 照它的下一步办',
+  whenToUse: 'case-compile：写好 scope.md 且已有 test-bed 预订后启动一次（只需给 subject 和可选用例范围；model 默认沿用 Circle 当前会话模型，其余由工具自动推导）；返回 needs_decision 时问使用者，带着答复再启动一次；返回 stopped 照它的下一步办',
   phases: [{ title: '开运行' }, { title: '重组' }, { title: '编写' }, { title: '审计' }, { title: '合并' }, { title: '上机' }, { title: '失败分析' }, { title: '交付' }],
 }
 // Durable deterministic state graph for one compile inside the workflow VM: side effects go through CLI tools, checkpoints
@@ -49,7 +49,7 @@ function parameters() {
   if (autoid !== undefined && (scope !== undefined || exclude !== undefined)) throw failure(WORD.invalid, 'args.autoid 只编译单条用例，不能和 args.scope 或 args.exclude 一起写', '删掉冲突的参数后再启动 compile-flow')
   return {
     skill, recompose: text('recompose') ?? skill.replace(/[^/]+\/?$/, 'recompose'), state: text('state') ?? 'pipeline.json', open: text('open') ?? 'open-compile.json',
-    subject: text('subject', true), product: text('product', true), build: text('build', true), booking: text('booking', true), model: text('model', true),
+    subject: text('subject', true), product: text('product'), build: text('build'), booking: text('booking'), model: text('model') ?? 'circle-session',
     version: text('version'), autoid, scope, exclude, contract: text('contract'), inventory: text('inventory'), profile: text('profile'),
     recomposeRun: text('recompose_run'), recomposeRecord: text('recompose_record'),
     bookingAcquired: given.booking_acquired === true, keepBooking: given.keep_booking === true, releaseBooking: given.release_booking === true,
@@ -177,16 +177,21 @@ async function writeLoop(judge) {
 async function openCompile() {
   phase('开运行')
   const judge = ctx.judge
-  const opt = [['version', ctx.version], ['autoid', ctx.autoid], ['scope', ctx.scope], ['exclude', ctx.exclude], ['contract', ctx.contract], ['inventory', ctx.inventory], ['profile', ctx.profile]].filter(([, v]) => v !== undefined).map(([k, v]) => '--' + k + ' ' + q(v))
+  const flags = (list) => list.filter(([, v]) => v !== undefined).map(([k, v]) => '--' + k + ' ' + q(v))
+  const headOpt = flags([['product', ctx.product], ['build', ctx.build], ['booking', ctx.booking]])
+  const tailOpt = flags([['version', ctx.version], ['autoid', ctx.autoid], ['scope', ctx.scope], ['exclude', ctx.exclude], ['contract', ctx.contract], ['inventory', ctx.inventory], ['profile', ctx.profile]])
   const words = [
-    HUB, ...(judge === 'plumb' ? ['--plumb %PLUMB_URL%'] : []), '--subject ' + q(ctx.subject), '--product ' + q(ctx.product), '--build ' + q(ctx.build), '--booking ' + q(ctx.booking),
-    ...(ctx.bookingAcquired ? ['--booking-acquired yes'] : []), '--out ' + q(ctx.open), ...opt,
+    HUB, ...(judge === 'plumb' ? ['--plumb %PLUMB_URL%'] : []), '--subject ' + q(ctx.subject), ...headOpt,
+    ...(ctx.bookingAcquired ? ['--booking-acquired yes'] : []), '--out ' + q(ctx.open), ...tailOpt,
     ...(ctx.recomposeRun !== undefined && ctx.recomposeRecord !== undefined ? ['--recompose-run ' + q(ctx.recomposeRun), '--recompose-record ' + q(ctx.recomposeRecord)] : []),
     ...(judge === 'plumb' ? [] : ['--judge ' + judge]),
   ]
   const ran = await sh(nodeCmd('open-compile.ts') + ' ' + words.join(' ') + ' ' + THREE, '开运行')
-  const line = firstLine(ran.output)
+  const line = firstLine(ran.output), dec = lastJson(ran.output)
   if (ran.code === EX.OK && line.startsWith('就绪：')) { log(line); return }
+  if (ran.code !== EX.OK && dec?.schema === 'open-compile-decision@1') {
+    throw new Stop({ status: 'needs_decision', question: dec.question, options: dec.options, pass_back: dec.pass_back })
+  }
   // Plumb not ready requires a user choice; returning needs_decision leaves no open-compile.json so re-entry re-runs cleanly.
   if (judge === 'plumb' && ran.code !== EX.OK && line !== '' && line.split('；另：').every((p) => PLUMB_NOT_READY.test(p))) {
     throw new Stop({

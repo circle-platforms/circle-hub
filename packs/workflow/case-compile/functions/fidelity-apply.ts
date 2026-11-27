@@ -21,7 +21,7 @@ export interface FidelityApplyResult {
 export async function applyFidelityBriefs(input: { run: string; plans: string; briefs: string }): Promise<FidelityApplyResult> {
   const { cases, skipped } = await planCases(input.run, input.plans);
   const merged: Array<Record<string, unknown>> = [], attention: Array<{ file: string; state: string; message: string }> = [];
-  for (const { file, base, value, brief } of cases) {
+  for (const { file, base, value, brief, wasIr } of cases) {
     const note = (state: string, message: string) => attention.push({ file, state, message });
     let stored: unknown = null;
     try { stored = JSON.parse(await readFile(briefFile(input.briefs, base, brief.brief_sha256), 'utf8')); } catch { }
@@ -37,7 +37,7 @@ export async function applyFidelityBriefs(input: { run: string; plans: string; b
     const data = planData(value);
     if (!data) { note('未知', '原因编写模型的问题。文件里缺少自动化用例；下一步由编写模型补齐自动化用例再合并核对结果'); continue; }
     data.fidelity = embedFidelity(brief, verdict as Record<string, unknown>);
-    await writeFile(join(input.plans, file), JSON.stringify(value, null, 2) + '\n');
+    if (!wasIr || judged.problems.length === 0) await writeFile(join(input.plans, file), JSON.stringify(value, null, 2) + '\n');
     const count = (verdictName: string) => judged.rows.filter((row) => row.verdict === verdictName).length;
     merged.push({ file, preserved: count('preserved'), changed: count('changed'), unrealized: count('unrealized') });
     for (const problem of judged.problems) note('未确认', `${problem.message}；判断错误，原因编写模型的问题，下一步由编写模型修改这条自动化用例，再交给独立模型核对。决定者模型`);

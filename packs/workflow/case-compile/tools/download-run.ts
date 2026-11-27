@@ -143,15 +143,9 @@ export async function startHistory(input: { hub: string; bearer: string; run: st
   return { status: 'fetching', runs: 0, downloaded: 0, file: target };
 }
 
-export async function downloadRunToDir(
-  input: { hub: string; bearer: string; run: string; out: string; historyReuse?: string; historyFetch?: string },
-  brief: (directory: string) => Promise<{ briefs: number }> = writeBriefs,
-  retry?: RetryControl,
-  history?: HistoryControl,
-): Promise<Record<string, unknown>> {
+export async function downloadRunToDir(input: { hub: string; bearer: string; run: string; out: string; historyReuse?: string; historyFetch?: string }, brief: (directory: string) => Promise<{ briefs: number }> = writeBriefs, retry?: RetryControl, history?: HistoryControl): Promise<Record<string, unknown>> {
   if (!RUN_ID.test(input.run)) failCall('invalid_parameters', '--run 不是声明格式的运行编号', '请使用本次用例重组或脚本编写的编号后重试');
-  const origin = parseHubOrigin(input.hub);
-  const shared = input.historyReuse ?? join(dirname(input.out), HISTORY_DIRECTORY);
+  const origin = parseHubOrigin(input.hub), shared = input.historyReuse ?? join(dirname(input.out), HISTORY_DIRECTORY);
   if (input.historyFetch !== undefined) {
     let fetched: HistoryReport;
     try { fetched = await deviceHistory({ origin, bearer: input.bearer, run: input.run, out: input.out, shared, reuseOnly: false, replace: true }, retry, history); }
@@ -171,8 +165,7 @@ export async function downloadRunToDir(
     historyReport = input.historyReuse !== undefined || history?.inline
       ? await deviceHistory({ origin, bearer: input.bearer, run: input.run, out: input.out, shared, reuseOnly: input.historyReuse !== undefined }, retry, history)
       : await startHistory({ hub: input.hub, bearer: input.bearer, run: input.run, out: input.out, shared }, history);
-  }
-  catch (error) { historyReport = { status: 'unavailable_from_hub', runs: 0, downloaded: 0, file: historyFile, reason: `上机历史没有存下来：${said(error)}` }; }
+  } catch (error) { historyReport = { status: 'unavailable_from_hub', runs: 0, downloaded: 0, file: historyFile, reason: `上机历史没有存下来：${said(error)}` }; }
   const lateReport = late ? (() => { const summary = lateSummary(late, null); return { late: { accepted: summary.accepted.length, waiting: summary.waiting.length, note: `${summary.waiting.length} 条用例的重组记录还没被受理；每受理一条，用 refresh-late.ts 重取 late.json 并补写它的编写简报` } }; })() : {};
   return { ...report, ...(runReference ? { run_reference: runReference } : {}), ...lateReport, written: Object.keys(files).length + (runReference ? 1 : 0) + (late ? 1 : 0) + briefs, briefs, ...(note ? { briefs_note: note } : {}), history: historyReport };
 }
@@ -182,8 +175,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     const args = parseCliOptions(argv, { hub: true, run: true, out: true, 'history-reuse': false, 'history-fetch': false }, 'download-run.ts --hub <MCP地址> --run <运行编号> --out <新的空目录>') as Record<string, string>;
     if (!RUN_ID.test(args.run)) failCall('invalid_parameters', '--run 不是声明格式的运行编号', '请使用本次用例重组或脚本编写的编号后重试');
     parseHubOrigin(args.hub);
-    const bearer = await requireBearerToken(readToken);
-    const out = await downloadRunToDir({ hub: args.hub, bearer, run: args.run, out: args.out, ...(args['history-reuse'] !== undefined ? { historyReuse: args['history-reuse'] } : {}), ...(args['history-fetch'] !== undefined ? { historyFetch: args['history-fetch'] } : {}) }, brief, retry, history);
+    const out = await downloadRunToDir({ hub: args.hub, bearer: await requireBearerToken(readToken), run: args.run, out: args.out, ...(args['history-reuse'] !== undefined ? { historyReuse: args['history-reuse'] } : {}), ...(args['history-fetch'] !== undefined ? { historyFetch: args['history-fetch'] } : {}) }, brief, retry, history);
     process.stdout.write(JSON.stringify(out) + '\n'); return SYSEXITS.EX_OK;
   } catch (error) { process.stderr.write(formatClientCallError(error) + '\n'); return clientErrorExitCode(error); }
 }

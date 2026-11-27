@@ -4,16 +4,16 @@ import { join, resolve } from 'node:path';
 
 export const WRITER_NAME = 'case-plan-writer';
 export const TOOL_NAME = 'write_case_plans';
-export const WRITER_TOOLS = ['read_file', 'write_file', 'edit_file', 'ls', 'glob', 'grep'] as const;
+export const WRITER_TOOLS = ['read_file', 'write_file', 'edit_file', 'ls', 'glob'] as const;
 
-export const WRITER_DESCRIPTION = 'Writes the plan file of one case of a downloaded case-compile run from the case\'s brief. It reads and searches files and writes one file; it cannot ask the user and cannot start agents. The write_case_plans tool starts it, one per case; do not start it with task.';
+export const WRITER_DESCRIPTION = 'Writes the plan file of one case of a downloaded case-compile run from the case\'s brief. It reads files and writes one file; it cannot grep raw knowledge files, ask the user, or start agents. The write_case_plans tool starts it, one per case; do not start it with task.';
 
 export const WRITER_SYSTEM_PROMPT = [
   '你是自动化用例的编写者，一次只写一条用例的自动化用例文件。',
   '',
   '- 收到的第一条消息给出这条用例的编写简报、要写的文件路径和几个目录。先读完简报，再读技能目录里的 agents/compile-writer.md，按它写自动化用例的规则写。开运行、提交、生成工作簿、上机以及测试环境预订的沿用由主代理按规则处理，编写者不做。',
   '- 只写一个文件，就是消息里给的路径，内容是这条用例的自动化用例（简报末尾有文件外壳）。不写别的文件，也不往自动化用例目录放任何别的东西。该文件已经存在时，它是这条用例上一轮的自动化用例，先读它。',
-  '- 你没有问使用者的工具，也不能开子代理。资料里查得到的自己查；定不了的不要猜，写进报告。',
+  '- 你没有 grep 和问使用者的工具，也不能开子代理。仅使用简报预选摘录与命令行查证工具，严禁整文件读取或搜索原始 `knowledge/manual.txt`、`knowledge/commands.txt`；定不了的不要猜，写进报告。',
   '- 最后一条回复就是交给主代理的报告，最多 8 行：写出的文件路径；没定下来的缺口，每条一行，写明缺什么事实、你怎么处理的。不重述自动化用例内容。',
 ].join('\n');
 

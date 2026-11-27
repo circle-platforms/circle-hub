@@ -569,3 +569,42 @@ test('the advice of check-plan names both lengths of the shape of a real run, wi
     assert.equal(JSON.parse((await runCli(['--file', plain])).stdout).advice, undefined, 'the same name behind other characters is the same name');
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+test('plan-ir@1 lowers via check-plan --run, leaves source IR intact on disk, and fails closed on literal leaks', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'cc-check-ir-'));
+  try {
+    const { COMMAND_CATALOG, CONTRACT_DOC, MANIFEST_DOC, PROFILE_DOC, QUOTE } = await import('../functions/test-support.ts');
+    const { frozenRun, writeDownload } = await import('../testing/frozen-run.ts');
+    const runDir = join(dir, 'ir-run');
+    await writeDownload(runDir, frozenRun({ groups: [{ kind: 'case-compile', contract: CONTRACT_DOC, profile: PROFILE_DOC, manifest: MANIFEST_DOC }], items: [{ id: 'doc:c', label: '合成', location: QUOTE.reference, fields: { expected_nodes: [{ reference: QUOTE.reference, text: QUOTE.text }] } }], root: COMMAND_CATALOG.root, command_policy: COMMAND_CATALOG.policy }), COMMAND_CATALOG as never);
+    const irObj = {
+      schema: 'plan-ir@1', item: 'doc:c', handling: 'handled', text: 'IR 合成计划',
+      address_bindings: { srv: { role: 'backend_server', family: 'ipv4' } },
+      steps: [
+        { object: 'widget-seat', method: 'configure', args: ['widget health interval 60'], keywords: {}, author_step_refs: ['A1'] },
+        { object: 'widget-host', method: 'shell', args: ['echo ${addr:srv}'], keywords: {} },
+      ],
+      expects: [{ after: 2, locator: { reference: QUOTE.reference, span: [0, QUOTE.text.length] } }],
+    };
+    const irFile = join(dir, 'ir.json'), rawIr = JSON.stringify(irObj, null, 2);
+    await writeFile(irFile, rawIr);
+    const ok = await runCli(['--file', irFile, '--run', runDir]);
+    assert.equal(ok.code, 0, ok.stderr + ok.stdout);
+    const out = JSON.parse(ok.stdout);
+    assert.equal(out.ir_lowered, true);
+    assert.equal(out.ok, true);
+    assert.equal(await readFile(irFile, 'utf8'), rawIr);
+
+    for (const bad of [
+      { ...irObj, bucket: PROFILE_DOC.bed },
+      { ...irObj, steps: [{ object: 'widget-host', method: 'shell', args: ['echo 2001:db8::1'], keywords: {} }] },
+      { ...irObj, steps: [{ object: 'widget-host', method: 'shell', args: ['echo 192.0.2.10'], keywords: {} }] },
+    ]) {
+      const badFile = join(dir, 'bad-ir.json');
+      await writeFile(badFile, JSON.stringify(bad));
+      const res = await runCli(['--file', badFile, '--run', runDir]);
+      assert.equal(res.code, 1);
+      assert.equal(JSON.parse(res.stdout).ok, false);
+    }
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});

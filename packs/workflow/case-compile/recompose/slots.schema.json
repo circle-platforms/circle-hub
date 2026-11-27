@@ -701,6 +701,45 @@
                 },
                 "minItems": 0,
                 "maxItems": 2048
+              },
+              "parameter_bindings": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "slot": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "role": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "family": {
+                      "type": "string",
+                      "enum": [
+                        "ipv4",
+                        "ipv6"
+                      ]
+                    },
+                    "seat": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "description": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "slot",
+                    "role",
+                    "family"
+                  ]
+                },
+                "minItems": 0,
+                "maxItems": 2048
               }
             },
             "required": [

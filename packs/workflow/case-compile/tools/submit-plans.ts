@@ -10,6 +10,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fidelityBrief, fidelityProblems, type FidelityCode, type FidelityProblem } from '../functions/fidelity.ts';
 import { describeExpansions, expandValue } from '../functions/length-literals.ts';
+import { isPlanIr, lowerIrPlansForSubmit } from '../functions/plan-ir.ts';
 import { planDataOf } from '../functions/subject.ts';
 import { readSubmittedItemFiles, readTokenFromStdin, requireBearerToken, getRetrying, submitResultRetrying, type RetryControl } from '../functions/hub-retry.ts';
 import { hubOrigin, RUN_ID } from '../functions/generated/skills/run-tools/hub-client/index.ts';
@@ -47,6 +48,7 @@ export async function expandPlanFiles(directory: string): Promise<string[]> {
   for (const name of names) {
     const path = join(directory, name);
     const value = parsedPlanFile(name, await readFile(path));
+    if (isPlanIr(value)) continue;
     const text = JSON.stringify(value);
     if (!text.includes('{{')) continue;
     let expanded: ReturnType<typeof expandValue>;
@@ -122,6 +124,7 @@ export async function submitPlansDir(
   const held = await runItems(origin, input.bearer, input.run, retry);
   const items = files.filter((item) => held.has(String(item.item))), left = files.filter((item) => !held.has(String(item.item)));
   if (!items.length) throw new CallFailure('invalid_parameters', `--plans 目录里没有本次脚本编写的自动化用例，本次共有 ${held.size} 条原始用例；请使用下载的原始用例继续编写`, "请依据本次错误的位置和说明修正计划或参数，再重试 submit-plans.ts");
+  if (items.some(isPlanIr)) await lowerIrPlansForSubmit(origin, input.bearer, input.run, items, retry);
   const fidelityBlocks = localFidelityBlocks(items, held);
   if (fidelityBlocks.length) {
     const detail = fidelityBlocks.map((b) => `- ${b.label}（${b.item}）：${b.problem.message}`).join('\n');

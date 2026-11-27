@@ -127,7 +127,7 @@ test('Plumb not ready yields needs_decision with safe re-entry across wait, mode
   assert.ok(jWorld.commands.every((c) => !c.includes('%PLUMB_URL%')));
 });
 
-test('args validation rejects malformed inputs and conflicting autoid/scope before any tool executes', async () => {
+test('args validation rejects malformed inputs and conflicting autoid/scope before any tool executes, while zero-manual-arg starts derive, default model, and surface ambiguity decisions', async () => {
   for (const [given, pattern] of [
     [{ subject: undefined }, /^参数无效：args\.subject 没有写。/],
     [{ build: "it's" }, /^参数无效：args\.build 要写成不含单引号、反斜杠和换行的文字。/],
@@ -139,6 +139,22 @@ test('args validation rejects malformed inputs and conflicting autoid/scope befo
     const world = await makeWorld({}), result = await world.run(startArgs(given));
     assert.equal(result.status, 'stopped'); assert.match(String(result.reason), CATEGORY_RE); assert.match(String(result.reason), pattern); assert.deepEqual(world.commands, []);
   }
+  const minimal = { skill: SKILL, subject: 'agile:mindmap:900001' };
+  const autoWorld = await makeWorld({}), autoDone = await autoWorld.run(minimal);
+  assertMatchesWorkflowCommands(autoWorld.commands);
+  const openCmd = autoWorld.commands.find((c) => toolOf(c) === 'open-compile.ts')!;
+  assert.ok(!openCmd.includes('--booking ') && !openCmd.includes('--product ') && !openCmd.includes('--build '), openCmd);
+  assert.deepEqual([autoDone.status, readJson('open-compile.json').booking, readJson('open-compile.json').product, readJson('open-compile.json').build, readJson('pipeline.json').model], ['done', BOOKING, 'widget', 'Fixture_Build_A', 'circle-session']);
+
+  const ambigWorld = await makeWorld({
+    openDecision: (argv) => argv.includes('--booking') ? undefined : {
+      code: SYSEXITS.EX_DATAERR,
+      output: '参数无效：当前账户同时持有多个有效测试环境预订。\n' + JSON.stringify({ schema: 'open-compile-decision@1', decision: 'booking', question: '请选择预订', options: [{ booking: BOOKING, label: 'bed-a' }, { booking: 'run_01otherotherother0', label: 'bed-b' }], pass_back: '补写 booking 后再启动 compile-flow' }),
+    },
+  });
+  const paused = await ambigWorld.run(minimal);
+  assert.deepEqual([paused.status, paused.question, (paused.options as Array<{ booking: string }>).length], ['needs_decision', '请选择预订', 2]);
+  assert.equal((await ambigWorld.run({ ...minimal, booking: BOOKING })).status, 'done');
 });
 
 test('segmented open-merge crash before and after start_merge_run resumes idempotently without re-opening', async () => {

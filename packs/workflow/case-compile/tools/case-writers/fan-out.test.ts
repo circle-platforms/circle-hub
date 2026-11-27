@@ -8,9 +8,9 @@ import {
 const later = () => new Promise<void>((resolve) => setImmediate(resolve));
 const item = (id: string | null, title = '合成用例') => ({ ...(id === null ? {} : { id }), fields: { title } });
 
-test('the writer has exactly read, write and search tools: no question tool, no task tool, no shell', () => {
-  assert.deepEqual([...WRITER_TOOLS], ['read_file', 'write_file', 'edit_file', 'ls', 'glob', 'grep']);
-  for (const forbidden of ['question', 'task', 'execute', 'skill', 'webfetch', 'websearch', 'write_todos', 'delete', 'apply_patch']) assert.ok(!(WRITER_TOOLS as readonly string[]).includes(forbidden), forbidden);
+test('the writer has exactly read, write and search tools: no question tool, no task tool, no shell, no grep', () => {
+  assert.deepEqual([...WRITER_TOOLS], ['read_file', 'write_file', 'edit_file', 'ls', 'glob']);
+  for (const forbidden of ['grep', 'question', 'task', 'execute', 'skill', 'webfetch', 'websearch', 'write_todos', 'delete', 'apply_patch']) assert.ok(!(WRITER_TOOLS as readonly string[]).includes(forbidden), forbidden);
   assert.equal(WRITER_NAME, 'case-plan-writer');
   assert.ok(WRITER_DESCRIPTION.includes('do not start it with task'));
   assert.ok(WRITER_SYSTEM_PROMPT.length > 100 && WRITER_SYSTEM_PROMPT.split('\n').length < 12, 'standing instructions stay short');

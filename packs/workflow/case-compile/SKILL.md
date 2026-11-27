@@ -20,16 +20,16 @@ description: 使用者要把一份测试脑图的原始用例编成自动化用�
 ## 2. 启动
 
 ```
-workflow({"name":"case-compile:compile-flow","args":{"skill":"<技能目录>","subject":"agile:mindmap:<文档号>","product":"<产品>","build":"<构建>","booking":"<预订号>","booking_acquired":true,"model":"<模型>"}})
+workflow({"name":"case-compile:compile-flow","args":{"skill":"<技能目录>","subject":"agile:mindmap:<文档号>"}})
 ```
 
-`booking_acquired:true` 表示预订是这次编译自己取得的，交付完整后由交付工具释放；沿用使用者已有的预订就去掉它。可选参数只在使用者要求或需要时给：`scope`（范围文件）、`exclude`（先不编译的 autoid，逗号隔开）、`version`、`contract`/`inventory`/`profile`（通常省略，由预订决定）、`recompose_run`+`recompose_record`（沿用已有重组）、`keep_booking:true`（使用者说保留预订）、`release_booking:true`（使用者要求释放沿用的预订）。返工期间预订照旧保留，交付完整后交付工具释放这次编译取得的预订；别的时候要释放，使用者要求了才发 `{"pack":"test-bed","inputs":{"inventory":{"external":"doc:doc:bed-topology"}},"predecessor":"<预订号>","parameters":{"action":"release","booking":"<同一预订号>"}}`。它在后台运行，期间不查、不等，结束通知里的 `Result` 就是下面三种之一。
+启动只需 `subject`（或 `src:`）；`booking`、`build`、`product`/`version` 和 `inventory`/`contract`/`profile` 由开运行工具从当前账户有效预订、设备版本观察与工作流绑定自动推导，`model` 可选（默认沿用 Circle 当前会话模型），仅多个有效 `booking` 或多产品无法区分时停下 `needs_decision` 问使用者。`booking_acquired:true` 仅在这次编译自己预订时传，返工期间预订照旧保留，交付完整后自动释放。其余可选参数：`autoid`/`scope`/`exclude`、`recompose_run`+`recompose_record`（沿用已有重组）、`keep_booking:true`、`release_booking:true`、`model`，或 `needs_decision` 回填的 `booking`/`product`/`build`/`version`/`contract`/`inventory`/`profile`。别的时候要释放预订，使用者要求了才发 `{"pack":"test-bed","inputs":{"inventory":{"external":"doc:doc:bed-topology"}},"predecessor":"<预订号>","parameters":{"action":"release","booking":"<同一预订号>"}}`。它在后台运行，期间不查、不等，结束通知里的 `Result` 就是下面三种之一。
 
 判断方式默认是 Plumb。使用者明确说这次用 Jev，才给 `"judge":"jev"`；明确说这次不经 Plumb，才给 `"judge":"model"`。Jev 是 TypeSafe 的线上判断服务，原始用例的步骤、写出的命令和手册片段会发给它；它的回答是模型的判断，未经确认，一律只作参考：命令核验每一步标需人工复核，命令树核对不通过的照样挡住，场景保真逐条交独立盲审。model 的命令核验只做命令树的程序核对，场景保真由独立盲审判断。标准输入的三行密钥由客户端展开，主代理不碰。Plumb 没就绪时不自行改用 jev 或 model，由使用者决定。
 
 ## 3. 它返回什么
 
-- `needs_decision`：编译还没有往下走，等使用者的决定。把 `question` 和 `options` 的 `label` 原样问使用者，不替他选；把他选的 `answer` 写进 `args`，其余参数不变，再启动一次。它从文件接着做，不重做已经做完的。
+- `needs_decision`：编译还没有往下走，等使用者的决定。把 `question` 和 `options` 的 `label` 原样问使用者，不替他选；把他选的 `answer` 写进 `args`，其余参数不变，再启动一次。它从文件接着做，不重做已经做完的（预订或产品多选按 `pass_back` 补 `booking`/`product`）。
 - `stopped`：把 `reason` 原样告诉使用者（它已写明事实和下一步），不分析、不提问、不换参数重试。使用者处理之后，或下一步写的是“再启动”时，用同样的参数再启动一次，它从状态接着做。
 - `done`：最后回复原样用 `reply`（原始脑图共几条用例、生成成功几条、失败几条，自动化用例 Excel 的路径，每条失败用例一行，报告路径、测试环境预订的结果），不另加表格或逐条重述，细节在报告里；判断方式不是 Plumb 时，把 `reviewed` 里每条用例的复核说明照录。`delivery` 为空表示没有一条用例写到能上机，`reply` 已写明每条停下的原因。
 

@@ -10,6 +10,7 @@ import {
 import { commandTreeAnswer, commandTreeCheck, jevUnansweredStep, judgeStep, treeOnlyStep, type PlumbCall, type TreeAnswer } from './command-tree-verdict.ts';
 import { expandValue } from './length-literals.ts';
 import { parseManifest } from './manifest.ts';
+import { isPlanIr, lowerPlanIrRecord } from './plan-ir.ts';
 import { confirmationSteps, deviceCommandLines } from './plan-commands.ts';
 import {
   createCaseJudge,
@@ -218,7 +219,17 @@ function extractUnitsForPlan(params: {
   treeProblem?: string;
   judge?: JudgeName;
 }): VerifiedCasePlan {
-  const expanded = expandValue(params.planObj).value;
+  let expanded = expandValue(params.planObj).value;
+  if (isPlanIr(expanded)) {
+    if (!params.frozenRun) throw plumbFailure('参数无效', `${params.file} 是 plan-ir@1，离线检验需要 --run <运行目录>`, '请传入 --run <运行目录> 后重试');
+    const lowered = lowerPlanIrRecord(expanded, {
+      run: params.frozenRun,
+      ...(params.itemRecord ? { item: params.itemRecord } : {}),
+      ...(params.commandTree !== undefined ? { catalog: params.commandTree } : {}),
+    });
+    if (!lowered.ok) throw plumbFailure('参数无效', `${params.file}：${lowered.problems.map((p) => p.message).join('；')}`, '请修正计划 IR 后重试');
+    expanded = lowered.value;
+  }
   if (!isRecord(expanded) || !isRecord(expanded.slots) || !Array.isArray(expanded.slots.plan) || expanded.slots.plan.length === 0) {
     throw plumbFailure('参数无效', `计划文件 ${params.file} 缺少 slots.plan[0]`, '请先用 check-plan.ts 修复计划格式');
   }

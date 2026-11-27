@@ -33,6 +33,7 @@ export interface Options {
   attributor?: (call: { prompt: string; autoid: string; run: number; attempt: number }) => unknown;
   assemble?: (call: { words: string[]; notes: Record<string, unknown> }) => { out: string; code: number };
   submitPlans?: (call: { run: string; model: string; plans: string }) => Out | undefined;
+  openDecision?: (argv: string[]) => Out | undefined;
   deviceRead?: (call: { booking: string; device: string; line: string; out: string; bed?: string; inventory?: string }) => Out | undefined;
   refuse?: (attempt: number) => { kind: 'plan' | 'merge'; cases: Array<{ item: string; requirement: string; words: string }> } | undefined;
 }
@@ -116,12 +117,13 @@ export async function makeWorld(options: Options = {}) {
         return await capturing(() => pipelineMain(argv.map(expand), async () => stdin, inner, undefined, () => now));
       }
       if (tool === 'open-compile.ts') {
-        const out = at(argv, '--out')!;
+        const out = at(argv, '--out')!, decided = options.openDecision?.(argv);
+        if (decided) return decided;
         if (existsSync(out)) return { code: SYSEXITS.EX_TEMPFAIL, output: '已被占用：--out ' + out + ' 已经存在，不覆盖。另给一个新文件名' };
         if (!argv.includes('--judge') && !(options.plumbReady?.() ?? true)) return { code: SYSEXITS.EX_UNAVAILABLE, output: '无法编译：Plumb 判定服务没有就绪（status=waking，phase=loading）；下一步：唤醒 Plumb，等状态为 ready 后重跑' };
         opens++;
-        const judge = at(argv, '--judge');
-        await writeJson(out, record({ plan_run: planRunOf(opens), ...(at(argv, '--autoid') ? { autoid: at(argv, '--autoid') } : {}), ...(at(argv, '--booking-acquired') ? { booking_acquired: true } : {}), ...(judge ? { judge } : {}), ...(at(argv, '--exclude') ? { exclude: at(argv, '--exclude')!.split(',') } : {}) }));
+        const judge = at(argv, '--judge'), booking = at(argv, '--booking') ?? BOOKING, product = at(argv, '--product') ?? 'widget', build = at(argv, '--build') ?? 'Fixture_Build_A';
+        await writeJson(out, record({ product, build, booking, plan_run: planRunOf(opens), ...(at(argv, '--autoid') ? { autoid: at(argv, '--autoid') } : {}), ...(at(argv, '--booking-acquired') ? { booking_acquired: true } : {}), ...(judge ? { judge } : {}), ...(at(argv, '--exclude') ? { exclude: at(argv, '--exclude')!.split(',') } : {}) }));
         return { code: 0, output: '就绪：用例重组运行 ' + RECOMPOSE_RUN + '、脚本编写运行 ' + planRunOf(opens) + '，共 ' + count + ' 条用例。\n' + readFileSync(out, 'utf8') };
       }
       if (tool === 'download-run.ts') { await downloadRun(at(argv, '--out')!, at(argv, '--run')!, words[1]!.includes('/recompose/') ? 'recompose' : 'plan'); return { code: 0, output: JSON.stringify({ run: at(argv, '--run'), written: 3 }) }; }

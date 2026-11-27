@@ -11,6 +11,11 @@ import { generationFixture } from '../../../packs/workflow/case-compile/testing/
 import type { CliProbe } from '../verify-tool-cli.ts';
 const sha256 = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex');
 const RUN_ID = 'run_01aaaaaaaaaaaaaaaaaaaaaaaa', RUN_ID_2 = 'run_01bbbbbbbbbbbbbbbbbbbbbbbb';
+const PINNED_DOCS = {
+  contract: 'doc:doc:runner-contract@' + '1'.repeat(64),
+  inventory: 'doc:doc:bed-topology@' + '2'.repeat(64),
+  profile: 'doc:doc:runtime-profile@' + '3'.repeat(64),
+};
 
 async function fixtureInvocations(
   workRoot: string, stagedCaseDir: string,
@@ -133,7 +138,7 @@ async function pipelineProbes(workRoot: string): Promise<CliProbe[]> {
   await writeFile(join(dirs.collect, 'pipeline.json'), state([row(0, 'ready', { recompose: 1, write: 1 }), row(1, 'stopped', { recompose: 1, write: 3 }, { stopped: STOPPED })]));
   await mkdir(join(dirs.rework, 'returns-1'), { recursive: true });
   await writeFile(join(dirs.rework, 'pipeline.json'), state([row(0, 'ready', { recompose: 1, write: 1 })]));
-  await writeFile(join(dirs.rework, 'open-compile.json'), JSON.stringify({ schema: 'open-compile@1', ready: true, subject: 'agile:mindmap:900001', product: 'widget', build: 'Fixture_Build_A', booking: RUN_ID, recompose_run: RUN_ID, recompose_record: 'rec:' + 'a'.repeat(64), plan_run: RUN_ID_2 }));
+  await writeFile(join(dirs.rework, 'open-compile.json'), JSON.stringify({ schema: 'open-compile@1', ready: true, subject: 'agile:mindmap:900001', product: 'widget', build: 'Fixture_Build_A', booking: RUN_ID, recompose_run: RUN_ID, recompose_record: 'rec:' + 'a'.repeat(64), plan_run: RUN_ID_2, ...PINNED_DOCS }));
   await writeFile(join(dirs.rework, 'returns-1', 'index.json'), JSON.stringify({ schema: 'device-returns@1', jobs: [{ outcome: 'not_dispatched', missing_facts: [{ fact: '合成原因' }], rows: [] }] }));
   await mkdir(dirs.reopen, { recursive: true });
   await writeFile(join(dirs.reopen, 'pipeline.json'), state([row(0, 'stopped', { recompose: 1, write: 3 }, { stopped: STOPPED, retried: RUN_ID_2 })]));
@@ -183,7 +188,7 @@ export async function buildLocalCliProbes(stagedCaseDir: string, workRoot: strin
   caseCompile['tools/pipeline.ts'] = await pipelineProbes(workRoot);
   const mergeDir = join(workRoot, 'open-merge');
   await mkdir(join(mergeDir, 'plans'), { recursive: true });
-  await writeFile(join(mergeDir, 'open-compile.json'), JSON.stringify({ schema: 'open-compile@1', ready: true, subject: 'agile:mindmap:900001', product: 'widget', build: 'Fixture_Build_A', booking: 'run_01cccccccccccccccccccccccc', recompose_run: RUN_ID, recompose_record: `rec:${'a'.repeat(64)}`, plan_run: RUN_ID_2 }));
+  await writeFile(join(mergeDir, 'open-compile.json'), JSON.stringify({ schema: 'open-compile@1', ready: true, subject: 'agile:mindmap:900001', product: 'widget', build: 'Fixture_Build_A', booking: 'run_01cccccccccccccccccccccccc', recompose_run: RUN_ID, recompose_record: `rec:${'a'.repeat(64)}`, plan_run: RUN_ID_2, ...PINNED_DOCS }));
   caseCompile['tools/open-merge.ts'] = [{
     argv: ['--hub', 'https://hub.example.invalid/mcp', '--open', 'open-compile.json', '--plans', 'plans', '--model', 'synthetic-model', '--out', 'merge'], cwd: mergeDir, subcommand: null, stdinValues: ['synthetic-hub-token'],
     complete: { status: 65, stdout: '' },

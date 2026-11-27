@@ -58,6 +58,7 @@ export async function readKnowledge(directory: string): Promise<BriefKnowledge |
         ...(typeof entry.kind === 'string' ? { kind: entry.kind } : {}), statement: entry.statement as string, reference: entry.reference as string,
         ...(typeof entry.applicability === 'string' && entry.applicability ? { applicability: entry.applicability } : {}),
         ...(Array.isArray(entry.fragments) ? { fragments: entry.fragments.filter((fragment): fragment is string => typeof fragment === 'string') } : {}),
+        ...(isRecord(entry.data) ? { data: entry.data } : {}),
         ...parameterOf(entry.data),
       })),
     });
@@ -83,6 +84,9 @@ export async function writeBriefs(directory: string): Promise<BriefReport> {
   const knowledge = await readKnowledge(directory);
   if (!knowledge) return report;
   const run = parsed('run.json', await readFile(join(directory, 'run.json'), 'utf8'));
+  const runKnowledge: BriefKnowledge = isRecord(run) && Array.isArray(run.value_domains)
+    ? { ...knowledge, valueDomains: run.value_domains }
+    : knowledge;
   const policy = policyOf(isRecord(run) ? run.command_policy : null);
   const groups = isRecord(run) && Array.isArray(run.groups) ? run.groups.filter(isRecord) : [];
   const bed = groups.map((group) => (isRecord(group.profile) && typeof group.profile.bed === 'string' ? group.profile.bed : null)).find((value) => value !== null) ?? null;
@@ -92,7 +96,7 @@ export async function writeBriefs(directory: string): Promise<BriefReport> {
   for (const name of (await readdir(join(directory, 'items'))).filter((value) => /^\d+\.json$/.test(value)).sort()) {
     const index = name.slice(0, -'.json'.length);
     const item = withLate(parsed(`items/${name}`, await readFile(join(directory, 'items', name), 'utf8')), late);
-    const brief = authoringBrief(item, index, knowledge, policy, bed, runnerCleanup);
+    const brief = authoringBrief(item, index, runKnowledge, policy, bed, runnerCleanup);
     if (!brief) { report.without_record++; continue; }
     if (present.has(`${index}.md`)) { report.kept++; continue; }
     await mkdir(join(directory, 'briefs'), { recursive: true, mode: 0o700 });
@@ -279,9 +283,13 @@ export async function loadRunStructuredContext(directory: string): Promise<RunSt
     exclusions,
   };
 
+  const runKnowledge: BriefKnowledge = Array.isArray(runRec.value_domains)
+    ? { ...knowledge, valueDomains: runRec.value_domains }
+    : knowledge;
+
   return {
     directory,
-    knowledge,
+    knowledge: runKnowledge,
     policy,
     runMeta,
     late: readLateFile(directory, runMeta.run || undefined),

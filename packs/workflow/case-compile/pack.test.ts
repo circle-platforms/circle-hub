@@ -18,7 +18,7 @@ const json = (path: string): any => JSON.parse(read(path));
 test('version 2.0 manifest lists exactly the published files and excludes development fixtures', async () => {
   const manifest = await computeManifest();
   assert.equal(PackManifest.safeParse(manifest).success, true);
-  assert.equal(manifest.version, '3.28.0');
+  assert.equal(manifest.version, '3.29.0');
   assert.equal(json('tables/workbook-format.json').generator, `case-compile@${manifest.version}`);
   assert.deepEqual(json('pack.json'), manifest);
   const files = await packFiles();
@@ -156,11 +156,11 @@ test('every device command the roles, the skills, the tool documents, the declar
   ]) assert.ok(role.body.includes(phrase) && writer.includes(phrase), phrase);
   for (const file of ['tables/blocks-format.json', 'tables/block-plan.schema.json', 'slots.schema.json']) assert.ok(read(file).includes('存盘等由执行器在收尾时做的命令禁止标为 cleanup:true'), file);
 });
-test('the writer is told that the documentation address the recomposition record put into its adapted commands is no replacement source, and what to write instead (round 37)', () => {
+test('the writer is told to write plan-ir@1 with address_bindings/locator/cleanup_mode and never hand-write RFC 3849 or runtime fields (T5)', () => {
   const writer = read('agents/compile-writer.md'), role = SUBAGENT_ROLES.find((r) => r.key === 'plan')!;
-  const line = '- 重组记录的改写命令里按规则暂用的文档保留地址（RFC 5737/3849，记在它的 unknowns 里）不是作者写的地址：不进 replacements，用到它的位置在步骤命令里直接写测试环境清单里的地址；replacements 只放作者原文命令里的地址，没有就写 []。';
+  const line = '- 编写优先输出模型计划 IR（`schema: "plan-ir@1"`，由 `check-plan.ts` / `pipeline.ts` 自动下沉）：禁止在 IR 写 RFC 3849（`2001:db8::/32`）或测试环境清单具体 IP 字面值、禁止写运行期字段（`bucket`/`recomposition`/`scope_root`/`slots`/`replacements`/`fidelity`）或 `quote.text`，改声明 `address_bindings` 与 `${addr:<key>}`、`locator`（`reference+line_range/span` 或 `atom_id+span`）、`cleanup_mode`（`"auto"|"none"|"manual"`）和 `slot_bindings`；除规则未覆盖的 `manual` 情形外禁止手写可推导清理命令。';
   assert.ok(role.body.includes(line) && writer.includes(line), 'role text and the bundled agent file carry the line, identically');
-  assert.equal(writer.split('\n').filter((row) => row.includes('文档保留地址')).length, 1, 'one line');
+  assert.equal(writer.split('\n').filter((row) => row.includes('schema: "plan-ir@1"')).length, 1, 'one line');
 });
 test('the writer is told that every authored action of the record must be named by some step\'s author_step_refs, and that a step it cannot realize is reported, not forced (round 36, a2)', () => {
   const writer = read('agents/compile-writer.md'), role = SUBAGENT_ROLES.find((r) => r.key === 'plan')!;
@@ -280,7 +280,7 @@ test('the client skill starts compile-flow by name and leaves the dispatch of th
 test('bundled subagent definitions match single-source role specs and exclude model/question/task', () => {
   const expected: Record<string, string[]> = {
     'compile-recomposer': ['read_file', 'write_file', 'edit_file', 'ls', 'glob', 'grep', 'execute'],
-    'compile-writer': ['read_file', 'write_file', 'edit_file', 'ls', 'glob', 'grep', 'execute'],
+    'compile-writer': ['read_file', 'write_file', 'edit_file', 'ls', 'glob', 'execute'],
     'compile-fidelity': ['read_file', 'write_file', 'edit_file', 'ls', 'glob', 'execute'],
     'compile-attributor': ['read_file', 'write_file', 'ls', 'glob', 'grep'],
   };
@@ -429,11 +429,11 @@ test('P1.3 & P2: role specs enforce exact tool schemas/execute boundaries, fidel
   assert.ok(!attributor.includes('调 `edit_file`'), 'attributor must not instruct calling edit_file');
   for (const [name, content] of [
     ['compile-recomposer', recomposer],
-    ['compile-writer', writer],
     ['compile-attributor', attributor],
   ] as const) {
     assert.ok(content.includes('<字面文字>') && !content.includes('<正则>'), `${name} must describe grep pattern as literal text`);
   }
+  assert.ok(!writer.includes('grep({') && !writer.includes('按需本地搜索 `knowledge/`') && writer.includes('严禁对原始 `knowledge/manual.txt` 或 `knowledge/commands.txt` 整文件读取或搜索'));
 
   assert.ok(!recomposer.includes('严禁调用 execute') && recomposer.includes('check-record.ts --file'), 'recomposer runs only the check of its own record');
   assert.ok(attributor.includes('严禁调用'), 'attributor must ban execute even if exposed');

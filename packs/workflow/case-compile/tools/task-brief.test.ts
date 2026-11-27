@@ -114,110 +114,21 @@ test('task-brief rejects missing, header-only, oversized, binary, or escaping sc
     await mkdir(workDir);
     await mkdir(outsideDir);
 
-    await assert.rejects(
-      buildTaskBrief({
-        role: 'recompose',
-        caseRef: 'all',
-        briefPath: 'inputs/mindmap.json',
-        outPath: 'recomposed.json',
-        cwd: workDir,
-        packRoot: packDir,
-      }),
-      /不存在：找不到 --scope 文件 scope\.md/,
-    );
-
+    const badRun = (opts: Parameters<typeof buildTaskBrief>[0], err: RegExp) => assert.rejects(buildTaskBrief(opts), err);
+    await badRun({ role: 'recompose', caseRef: 'all', briefPath: 'inputs/mindmap.json', outPath: 'recomposed.json', cwd: workDir, packRoot: packDir }, /不存在：找不到 --scope 文件 scope\.md/);
     await writeFile(join(workDir, 'scope.md'), '# 本轮范围\n\n## 备注\n   \n', 'utf8');
-    await assert.rejects(
-      buildTaskBrief({
-        role: 'recompose',
-        caseRef: 'all',
-        briefPath: 'inputs/mindmap.json',
-        outPath: 'recomposed.json',
-        cwd: workDir,
-        packRoot: packDir,
-      }),
-      /为空或只有标题/,
-    );
-
+    await badRun({ role: 'recompose', caseRef: 'all', briefPath: 'inputs/mindmap.json', outPath: 'recomposed.json', cwd: workDir, packRoot: packDir }, /为空或只有标题/);
     await writeFile(join(workDir, 'scope.md'), 'a'.repeat(16_385), 'utf8');
-    await assert.rejects(
-      buildTaskBrief({
-        role: 'plan',
-        caseRef: 'c1',
-        briefPath: 'briefs/1.md',
-        outPath: 'plans/1.json',
-        cwd: workDir,
-        packRoot: packDir,
-      }),
-      /超过 16384 字节上限/,
-    );
-
+    await badRun({ role: 'plan', caseRef: 'c1', briefPath: 'briefs/1.md', outPath: 'plans/1.json', cwd: workDir, packRoot: packDir }, /超过 16384 字节上限/);
     await writeFile(join(workDir, 'bad-scope.md'), Buffer.from('scope\0text', 'utf8'));
-    await assert.rejects(
-      buildTaskBrief({
-        role: 'plan',
-        caseRef: 'c1',
-        briefPath: 'briefs/1.md',
-        outPath: 'plans/1.json',
-        scopePath: 'bad-scope.md',
-        cwd: workDir,
-        packRoot: packDir,
-      }),
-      /包含空字节/,
-    );
-
+    await badRun({ role: 'plan', caseRef: 'c1', briefPath: 'briefs/1.md', outPath: 'plans/1.json', scopePath: 'bad-scope.md', cwd: workDir, packRoot: packDir }, /包含空字节/);
     await writeFile(join(workDir, 'real-scope.md'), '全部 3 条用例', 'utf8');
     await symlink(join(workDir, 'real-scope.md'), join(workDir, 'link-scope.md'));
-    await assert.rejects(
-      buildTaskBrief({
-        role: 'fidelity',
-        caseRef: 'c1',
-        briefPath: 'audit/c1.brief.json',
-        outPath: 'audit/c1.verdict.json',
-        scopePath: 'link-scope.md',
-        cwd: workDir,
-        packRoot: packDir,
-      }),
-      /不能是符号链接/,
-    );
-
+    await badRun({ role: 'fidelity', caseRef: 'c1', briefPath: 'audit/c1.brief.json', outPath: 'audit/c1.verdict.json', scopePath: 'link-scope.md', cwd: workDir, packRoot: packDir }, /不能是符号链接/);
     await writeFile(join(outsideDir, 'outside-scope.md'), 'x', 'utf8');
-    await assert.rejects(
-      buildTaskBrief({
-        role: 'fidelity',
-        caseRef: 'c1',
-        briefPath: '../outside/b.json',
-        outPath: 'audit/c1.verdict.json',
-        scopePath: 'real-scope.md',
-        cwd: workDir,
-        packRoot: packDir,
-      }),
-      /超出当前工作目录/,
-    );
-    await assert.rejects(
-      buildTaskBrief({
-        role: 'fidelity',
-        caseRef: 'c1',
-        briefPath: 'audit/c1.brief.json',
-        outPath: outsideDir,
-        scopePath: 'real-scope.md',
-        cwd: workDir,
-        packRoot: packDir,
-      }),
-      /超出当前工作目录/,
-    );
-    await assert.rejects(
-      buildTaskBrief({
-        role: 'unknown-role',
-        caseRef: 'c1',
-        briefPath: 'briefs/1.md',
-        outPath: 'plans/1.json',
-        scopePath: 'real-scope.md',
-        cwd: workDir,
-        packRoot: packDir,
-      }),
-      /未知子代理角色/,
-    );
+    await badRun({ role: 'fidelity', caseRef: 'c1', briefPath: '../outside/b.json', outPath: 'audit/c1.verdict.json', scopePath: 'real-scope.md', cwd: workDir, packRoot: packDir }, /超出当前工作目录/);
+    await badRun({ role: 'fidelity', caseRef: 'c1', briefPath: 'audit/c1.brief.json', outPath: outsideDir, scopePath: 'real-scope.md', cwd: workDir, packRoot: packDir }, /超出当前工作目录/);
+    await badRun({ role: 'unknown-role', caseRef: 'c1', briefPath: 'briefs/1.md', outPath: 'plans/1.json', scopePath: 'real-scope.md', cwd: workDir, packRoot: packDir }, /未知子代理角色/);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -234,23 +145,7 @@ test('staged task-brief CLI resolves installed skill dir from import.meta.url an
     await mkdir(join(workDir, 'audit'), { recursive: true });
     await writeFile(join(workDir, 'audit', 'case-201.abcdef12.brief.json'), '{"schema":"fidelity-brief@1"}', 'utf8');
 
-    const run = spawnSync(
-      process.execPath,
-      [
-        join(packDir, 'tools/task-brief.ts'),
-        '--role',
-        '保真核对',
-        '--case',
-        'case-201',
-        '--brief',
-        'audit/case-201.abcdef12.brief.json',
-        '--out',
-        'audit/case-201.abcdef12.verdict.json',
-        '--task-file',
-        'audit/case-201.abcdef12.task.md',
-      ],
-      { cwd: workDir, encoding: 'utf8' },
-    );
+    const run = spawnSync(process.execPath, [join(packDir, 'tools/task-brief.ts'), '--role', '保真核对', '--case', 'case-201', '--brief', 'audit/case-201.abcdef12.brief.json', '--out', 'audit/case-201.abcdef12.verdict.json', '--task-file', 'audit/case-201.abcdef12.task.md'], { cwd: workDir, encoding: 'utf8' });
     assert.equal(run.status, 0, run.stderr);
     assert.ok(run.stdout.includes('subagent_type="case-compile:compile-fidelity"'));
     assert.ok(!run.stdout.includes('general-purpose'));
@@ -294,79 +189,26 @@ test('task-brief round 2+ embeds single-case prior plan, device output or 12,000
     const CASE = '990000000000000301';
     const OTHER = '990000000000000302';
     const planDoc = (cmd1: string, cmd2: string) => ({
-      item: `case-${CASE}`,
-      handling: 'handled',
-      slots: {
-        plan: [
-          {
-            text: '合成自动化用例',
-            quotes: [{ reference: `src:${'2'.repeat(64)}/kityminder@1/n/e1`, text: '期望命中' }],
-            data: {
-              bucket: 'bed-a',
-              blocks: [],
-              replacements: [],
-              steps: [
-                { object: 'dut0', method: 'exec', args: [cmd1], keywords: {}, description: '设置前置' },
-                { object: 'dut0', method: 'exec', args: [cmd2], keywords: {}, description: '执行查询' },
-              ],
-              expects: [{ text: '期望命中', quote: { reference: `src:${'2'.repeat(64)}/kityminder@1/n/e1`, text: '期望命中' }, after: 2 }],
-            },
-          },
-        ],
-      },
+      item: `case-${CASE}`, handling: 'handled',
+      slots: { plan: [{
+        text: '合成自动化用例', quotes: [{ reference: `src:${'2'.repeat(64)}/kityminder@1/n/e1`, text: '期望命中' }],
+        data: { bucket: 'bed-a', blocks: [], replacements: [], steps: [{ object: 'dut0', method: 'exec', args: [cmd1], keywords: {}, description: '设置前置' }, { object: 'dut0', method: 'exec', args: [cmd2], keywords: {}, description: '执行查询' }], expects: [{ text: '期望命中', quote: { reference: `src:${'2'.repeat(64)}/kityminder@1/n/e1`, text: '期望命中' }, after: 2 }] },
+      }] },
     });
-
     await mkdir(join(workDir, 'run', 'items'), { recursive: true });
     await mkdir(join(workDir, 'run', 'briefs'), { recursive: true });
     await writeFile(join(workDir, 'run', 'briefs', '00.md'), '# 编写简报 00\n', 'utf8');
-    await writeFile(
-      join(workDir, 'run', 'items', '00.json'),
-      JSON.stringify({ id: `case-${CASE}`, fields: { autoid: CASE, title: '合成 301' } }),
-    );
-
-    await mkdir(join(workDir, 'plans-r1'));
-    await mkdir(join(workDir, 'plans-r2'));
+    await writeFile(join(workDir, 'run', 'items', '00.json'), JSON.stringify({ id: `case-${CASE}`, fields: { autoid: CASE, title: '合成 301' } }));
+    await mkdir(join(workDir, 'plans-r1')); await mkdir(join(workDir, 'plans-r2'));
     await writeFile(join(workDir, 'plans-r1', '00.json'), JSON.stringify(planDoc('widget init-alpha', 'show widget v1')));
     await writeFile(join(workDir, 'plans-r2', '00.json'), JSON.stringify(planDoc('widget init-beta', 'show widget v1')));
-
     const makeReturns = async (dirName: string, runId: string, omitStep1: boolean) => {
-      const base = join(workDir, dirName);
-      const caseDir = join(base, 'd'.repeat(12), 'cases', CASE);
+      const base = join(workDir, dirName), caseDir = join(base, 'd'.repeat(12), 'cases', CASE), tailCmd = 'seat#show widget v1\nError: object missing\nseat#\n';
       await mkdir(caseDir, { recursive: true });
-      const tailCmd = 'seat#show widget v1\nError: object missing\nseat#\n';
-      const rawSession = omitStep1
-        ? Array.from({ length: 750 }, (_, i) => `seat#noise filler ${String(i).padStart(3, '0')}`).join('\n') + '\n' + tailCmd
-        : 'seat#widget init-beta\nok\n' + tailCmd;
-      const body = rawSession.length > 12_000 ? rawSession.slice(-12_000) : rawSession;
-      await writeFile(join(caseDir, 'dut0.txt'), body, 'utf8');
+      const rawSession = omitStep1 ? Array.from({ length: 750 }, (_, i) => `seat#noise filler ${String(i).padStart(3, '0')}`).join('\n') + '\n' + tailCmd : 'seat#widget init-beta\nok\n' + tailCmd;
+      await writeFile(join(caseDir, 'dut0.txt'), rawSession.length > 12_000 ? rawSession.slice(-12_000) : rawSession, 'utf8');
       await writeFile(join(caseDir, 'log.txt'), `dispatched show widget v1\nError: object missing\n`, 'utf8');
-      await writeFile(
-        join(base, 'index.json'),
-        JSON.stringify({
-          schema: 'device-returns@1',
-          run: runId,
-          jobs: [
-            {
-              job: 'd'.repeat(64),
-              verification_run: runId,
-              rows: [
-                {
-                  item: OTHER,
-                  verdict: 'fail',
-                  execution_refused: [{ session: 'dut0.txt', prompt: 'seat#', command: 'forbidden other cmd', reply: ['other err'] }],
-                },
-                {
-                  item: CASE,
-                  verdict: 'fail',
-                  log: join('d'.repeat(12), 'cases', CASE, 'log.txt'),
-                  sessions: { 'dut0.txt': join('d'.repeat(12), 'cases', CASE, 'dut0.txt') },
-                  execution_refused: [{ session: 'dut0.txt', prompt: 'seat#', command: 'show widget v1', reply: ['Error: object missing'] }],
-                },
-              ],
-            },
-          ],
-        }),
-      );
+      await writeFile(join(base, 'index.json'), JSON.stringify({ schema: 'device-returns@1', run: runId, jobs: [{ job: 'd'.repeat(64), verification_run: runId, rows: [{ item: OTHER, verdict: 'fail', execution_refused: [{ session: 'dut0.txt', prompt: 'seat#', command: 'forbidden other cmd', reply: ['other err'] }] }, { item: CASE, verdict: 'fail', log: join('d'.repeat(12), 'cases', CASE, 'log.txt'), sessions: { 'dut0.txt': join('d'.repeat(12), 'cases', CASE, 'dut0.txt') }, execution_refused: [{ session: 'dut0.txt', prompt: 'seat#', command: 'show widget v1', reply: ['Error: object missing'] }] }] }] }));
     };
 
     await makeReturns('ret-r1', 'run_01aaaaaaaaaaaaaaaaaaaaaaaa', true);

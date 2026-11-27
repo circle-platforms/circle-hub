@@ -14,9 +14,11 @@ import { allowedCall, type RuntimeProfile } from './profile.ts';
 import { runtimeMethod, type RuntimeContract } from './runtime-contract.ts';
 import { bindArguments, hasSingleLineValue } from './binding.ts';
 import { encodeG, type GOptions } from './generated/skills/runner-workbook/workbook-writer/g-syntax.ts';
-import { fillTemplate, readTemplate, TemplateError } from './generated/skills/runner-workbook/workbook-writer/workbook-template.ts';
+import { PATH_SEPARATOR, WorkbookCellError, describedRun as formatDescribedRun, pathCell, renderWorkbookXlsx, stepDescription, type WorkbookCaseRowsInput, type WorkbookStepRow } from './generated/skills/runner-workbook/workbook-writer/workbook-rows.ts';
 import { volumeOrder } from './channels.ts';
 export const GENERATOR = FORMAT.generator;
+export { PATH_SEPARATOR, pathCell, stepDescription };
+export const describedRun = (planRun: string, build: string): string => formatDescribedRun(GENERATOR, planRun, build);
 export interface GenerationFields {source_atoms?:unknown;bed_services?:unknown;manifest_sha256?:string;criteria_review?:unknown;expected_nodes?:unknown; command_catalog?:unknown;command_identities?:unknown; autoid: string; title: string; path?: string[]; priority?: string | null; steps: Array<{ text: string }> }
 export interface GenerationInput { slots: PlanSlots; fields: GenerationFields; contract: RuntimeContract; profile: RuntimeProfile; plan_run: string; build: string; generator?: string }
 export class GenerationError extends CallFailure { readonly rule: string; readonly pointer: string; constructor(pointer: string, message: string, rule = 'generation') { super('invalid_parameters', `${pointer}：${message}`, rule === 'xstring_escape' ? `按 ${pointer} 核对原文字符；使用不含 _xNNNN_ 转义外观序列的原文，无法保持原意时交来源维护者核对` : `按 ${pointer} 所列生成约束修正对应输入；来源资料不满足时请来源维护者补齐，重新核对后再生成`, { path: pointer }); this.name = 'GenerationError'; this.pointer = pointer; this.rule = rule; } }
@@ -24,18 +26,6 @@ const reject = (at: string, message: string): never => { throw new GenerationErr
 export function gOptions(object: string, method: string, contract: RuntimeContract, profile: RuntimeProfile): GOptions {
   const entry = runtimeMethod(contract, object, method); const allowed = allowedCall(profile, object, method);
   return { keywordNames: entry?.parameters.filter((p) => p.kind === 'positional_or_keyword' || p.kind === 'keyword_only').map((p) => p.name) ?? [], foldNewlines: profile.fold_newlines.some((v) => v.object === object && v.method === method), wait: Object.values(allowed?.parameters ?? {}).length > 0 && Object.values(allowed?.parameters ?? {}).every((v) => v === 'wait') };
-}
-function escape(text: string, at: string, xstring = true): string {
-  if (typeof text !== 'string' || !text.isWellFormed() || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\uFFFE\uFFFF]/.test(text) || text.length > FORMAT.max_cell_chars || text.startsWith('=')) reject(at, '单元格文字不属于生成子集（公式前缀、无效 XML 字符或过长），不作静默修复');
-  if (/_x[0-9a-fA-F]{4}_/.test(text)) throw new GenerationError(at, 'xstring_escape：内联文字的转义读法不一致；改用没有该序列的原文', 'xstring_escape');
-  return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&apos;').replaceAll('\r', '&#13;');
-}
-/** Column D of a case's first row (issue #144): the case's place in the mind map, the node texts from the root to the case
- * joined by ">". The runner only logs D, so it is free text for people. */
-export const PATH_SEPARATOR = '>';
-export function stepDescription(path: string | null, description: string | undefined): string { return [path, description].filter((value) => value !== null && value !== undefined).join('\n'); }
-export function pathCell(path: unknown): string | null {
-  return Array.isArray(path) && path.length > 0 && path.every((v) => typeof v === 'string') ? path.join(PATH_SEPARATOR) : null;
 }
 /** The canonical recipe of one case: everything its rows are generated from. */
 export function caseRecipe(input: GenerationInput, slots: PlanSlots): unknown {
@@ -62,28 +52,23 @@ export function generateWorkbookSet(given: GenerationInput[], options: { merged?
   if(profile.seats.some(seat=>!Number.isSafeInteger(seat.ordinal)||seat.ordinal<0||seat.ordinal>=profile.device_count))reject('/profile/seats','框架取不到那台设备，整卷不跑：对象序号超出冻结预检容量');
   const plans: PlanSlots[] = inputs.map((input, k) => { const read = readSlots(input.slots); if (!read.ok) reject(at(k, '/slots'), read.problems[0].pointer + ' ' + read.problems[0].message); return read.ok ? read.slots : input.slots; });
   const digest = recipeDigest(inputs.map((input, k) => caseRecipe(input, plans[k])));
-  const rows: Array<Array<string | number>> = [['', '', 0, describedRun(planRuns.join('、'), first.build)]];
-  for (const [k, input] of inputs.entries()) { rows.push(...caseRows(input, plans[k], (pointer) => at(k, pointer))); rows.push([]); }
-  rows.push(closingRow(profile.workbook.closing_row));
-  if (rows.length > FORMAT.max_rows) reject('/rows', `工作簿 ${rows.length} 行，超过本包上限 ${FORMAT.max_rows} 行；把脑图拆成几份分别上传、各开一次运行，或填 autoid 一次编一条`);
+  const cases = inputs.map((input, k) => buildCaseInput(input, plans[k], (pointer) => at(k, pointer)));
+  const column = (number: number) => String.fromCharCode(64 + number);
   try {
-    const template = readTemplate(profile.workbook);
-    if (template.members.length < 1 || template.members.length > 65535) reject('/profile/workbook/template', '运行器模板的 ZIP 成员数不在 1..65535 范围内');
-    const memberNames = new Set<string>();
-    for (const member of template.members) {
-      const segments = member.name.split('/');
-      if (memberNames.has(member.name) || member.name.includes('\\') || member.name.includes('\0') || segments.some(segment => segment === '' || segment === '.' || segment === '..')) reject('/profile/workbook/template', `运行器模板的 ZIP 成员名不是唯一的相对路径：${JSON.stringify(member.name)}`);
-      if (Buffer.byteLength(member.name, 'utf8') > 65535 || member.bytes.length > 0xffffffff) reject('/profile/workbook/template', '运行器模板的 ZIP 成员名或字节超过 ZIP32 STORE 上限');
-      memberNames.add(member.name);
-    }
-    const column = (number: number) => String.fromCharCode(64 + number);
-    return fillTemplate(template, { B: contract.runtimeVersion, C: contract.pinned.identity, [column(FORMAT.identity_generator_column)]: GENERATOR, [column(FORMAT.identity_recipe_column)]: digest }, rows, escape);
-  } catch (error) { if (error instanceof TemplateError) reject('/profile/workbook/template', error.message); throw error; }
+    return renderWorkbookXlsx({
+      book: profile.workbook,
+      identity: { B: contract.runtimeVersion, C: contract.pinned.identity, [column(FORMAT.identity_generator_column)]: GENERATOR, [column(FORMAT.identity_recipe_column)]: digest },
+      description: describedRun(planRuns.join('、'), first.build),
+      cases,
+      maxRows: FORMAT.max_rows,
+      maxCellChars: FORMAT.max_cell_chars,
+    });
+  } catch (error) {
+    if (error instanceof WorkbookCellError) throw new GenerationError(error.pointer, error.message, error.rule);
+    throw error;
+  }
 }
-export function describedRun(planRun: string, build: string): string { return `Author         : ${GENERATOR}\n计划运行 ${planRun}；构建 ${build}`; }
-function closingRow(row: readonly string[]): Array<string | number> { return row.map((value, column) => column === 2 && value !== '' ? Number(value) : value); }
-/** One case's rows; `at` places a pointer inside the case. */
-function caseRows(input: GenerationInput, slots: PlanSlots, at: (pointer: string) => string): Array<Array<string | number>> {
+function buildCaseInput(input: GenerationInput, slots: PlanSlots, at: (pointer: string) => string): WorkbookCaseRowsInput {
   const { fields, contract, profile } = input;
   const gaps = typedAuthorityGaps(contract, profile, slots,fields.command_identities,fields.command_catalog,authorTexts(fields),fields.manifest_sha256,fields.bed_services);
   if (gaps.length) reject(at('/contract'), authorityRecovery(gaps));
@@ -91,7 +76,8 @@ function caseRows(input: GenerationInput, slots: PlanSlots, at: (pointer: string
   if (typeof fields.title !== 'string' || !fields.title || !Array.isArray(fields.steps) || fields.steps.some((v) => typeof v.text !== 'string')) reject(at('/fields'), '缺少条目标题或步骤原文');
   const path = pathCell(fields.path); if (path === null || fields.path!.at(-1) !== fields.title) reject(at('/fields/path'), '缺少用例在脑图里的层级路径（从根到本用例的节点原文），或路径末尾不是本用例标题；重新开始运行以取得当前投影');
   if (!slots.expects.length) reject(at('/expects'), '至少一条溯源期望才可生成');
-  const rows: Array<Array<string | number>> = []; let statement = FORMAT.statement_type;
+  const includeBlockCols = Boolean(blockMeta(slots));
+  const steps: WorkbookStepRow[] = [];
   for (const [i, step] of slots.steps.entries()) {
     const method = runtimeMethod(contract, step.object, step.method); const allowed = allowedCall(profile, step.object, step.method);
     if (!method) reject(at(`/steps/${i}`), '步骤必须是合约启用的调用');
@@ -107,7 +93,7 @@ function caseRows(input: GenerationInput, slots: PlanSlots, at: (pointer: string
     const seat = profile.seats.find((v) => v.object === step.object);
     if (seat && seat.ordinal >= profile.device_count) reject(at(`/steps/${i}`), '座位序号超出预检设备数；派发前还须重核实际设备数');
     let g: string; try { g = encodeG(step, gOptions(step.object, step.method, contract, profile)); } catch (e) { return reject(at(`/steps/${i}/G`), e instanceof Error ? e.message : 'G 无法往返'); }
-    rows.push([i === 0 ? fields.autoid : '', i === 0 ? FORMAT.case_priority : '', statement++, stepDescription(i === 0 ? path! : null, step.description), step.object, step.method, g,...(blockMeta(slots)?[step.save_as??'',step.input_register??'']:[])]);
+    const assertions = [];
     for (const [k, expect] of slots.expects.entries()) if (expect.after === i + 1) {
       if (!blockMeta(slots)&&!Object.values(allowed!.parameters).some((v) => v === 'device_cli' || v === 'host_shell')) reject(at(`/expects/${k}/after`), '期望不能跟在等待或断言之后');
       if (!expect.register&&!hasSingleLineValue(expect.text)) reject(at(`/expects/${k}/text`), '断言必须是有效单行原文，没有边缘空白、公式前缀或占位符');
@@ -116,9 +102,10 @@ function caseRows(input: GenerationInput, slots: PlanSlots, at: (pointer: string
       if(assertionSeat&&assertionSeat.ordinal>=profile.device_count)reject(at(`/expects/${k}`),'断言对象的座位超出预检设备数');
       const cells=assertionCells(expect,target!);
       const text=expect.register?'':encodeG({args:[cells.g],keywords:{}},{literalAssertion:true});
-      rows.push(['', '', statement++, '',target!.call.object,target!.call.method,text,...(blockMeta(slots)?[cells.h,cells.i]:[])]);
+      assertions.push({ object: target!.call.object, method: target!.call.method, g: text, h: cells.h, i: cells.i, includeBlockCols });
     }
+    steps.push({ description: step.description, object: step.object, method: step.method, g, h: step.save_as ?? '', i: step.input_register ?? '', includeBlockCols, assertions });
   }
   if (slots.expects.some((v) => v.after < 1 || v.after > slots.steps.length)) reject(at('/expects/after'), '期望的步骤号越界');
-  return rows;
+  return { autoid: fields.autoid, path, priority: FORMAT.case_priority, statementStart: FORMAT.statement_type, steps };
 }

@@ -176,6 +176,12 @@ test('verifyCommands and lookupCommandQa validate grammar, value_domains, read_o
   assert.equal(results[6]!.matched, false); assert.equal(results[6]!.status, 'parameters_unchecked');
 
   const qa = lookupCommandQa(source, { mode: 'param', query: 'orbit beacon add' });
+  const domainParam = lookupParam(withDomain, 'orbit beacon add');
+  assert.match(domainParam, /^# 参数取值范围：arg1\(string: 长度 1\.\.40\)/m);
+  assert.match(domainParam, /^# 参数取值限制（value_domains，共 1 条）：\n# · 参数 arg1：禁用字符 !\n· 引用 tree:/m);
+  assert.ok(domainParam.includes('| name | 禁用 ! |'));
+  const domainQa = lookupCommandQa(withDomain, { mode: 'param', query: 'orbit beacon add' });
+  assert.ok(domainQa.references.some((r) => r.reference === claimRef && r.kind === 'value_domain'));
   const outSchema = JSON.parse(readFileSync(new URL('../tables/command-qa.output.schema.json', import.meta.url), 'utf8'));
   const inSchema = JSON.parse(readFileSync(new URL('../tables/command-qa.input.schema.json', import.meta.url), 'utf8'));
   assert.deepEqual(

@@ -23,6 +23,7 @@ import { describeExpansions, expandValue } from '../functions/length-literals.ts
 import { isItemHandling, ITEM_HANDLING, type ItemHandling } from '../functions/generated/vocabulary.ts';
 import { readSlots, type PlanSlots } from '../functions/slots.ts';
 import { planDataOf } from '../functions/subject.ts';
+import { assertNoLoweredLiterals, isPlanIr, lowerPlanIrRecord, type PlanReviewFlag } from '../functions/plan-ir.ts';
 import { isRecord, parseCliOptions } from '../functions/text.ts';
 import { parsedPlanFile } from './submit-plans.ts';
 import { resolveRun } from './workspace-path.ts';
@@ -59,6 +60,8 @@ export interface PlanCheckResult {
   item: string | null;
   handling: string | null;
   kind: 'flat' | 'blocks' | 'skipped' | null;
+  ir_lowered?: boolean;
+  review_flags?: PlanReviewFlag[];
   expansions: string[];
   counts: {
     blocks: number;
@@ -140,6 +143,27 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
       message: error instanceof Error ? error.message : '长度占位无法展开',
     });
     return { ok: false, file, item, handling, kind: null, expansions: [], counts: null, problems };
+  }
+
+  let irLowered = false;
+  let reviewFlags: PlanReviewFlag[] = [];
+  if (isPlanIr(expanded.value)) {
+    irLowered = true;
+    const preProblems = assertNoLoweredLiterals(expanded.value);
+    if (preProblems.length) {
+      return { ok: false, file, item, handling, kind: null, ir_lowered: true, expansions: describeExpansions(file, expanded.expansions), counts: null, problems: preProblems.map((p) => ({ code: p.code, verdict: 'refute', pointer: p.pointer, message: p.message })) };
+    }
+    if (!isRecord(run)) {
+      return { ok: false, file, item, handling, kind: null, ir_lowered: true, expansions: describeExpansions(file, expanded.expansions), counts: null, problems: [{ code: 'missing_input', pointer: '/run', message: 'plan-ir@1 需要 --run <运行目录> 完成地址绑定、引文切片与逆清理下沉' }] };
+    }
+    const items = Array.isArray(run.items) ? run.items : [];
+    const frozenItem = items.find((row) => isRecord(row) && row.id === item) as Record<string, unknown> | undefined;
+    const lowered = lowerPlanIrRecord(expanded.value, { run, item: frozenItem, catalog, late });
+    if (!lowered.ok) {
+      return { ok: false, file, item, handling, kind: null, ir_lowered: true, expansions: describeExpansions(file, expanded.expansions), counts: null, problems: lowered.problems.map((p) => ({ code: p.code, verdict: 'refute', pointer: p.pointer, message: p.message })) };
+    }
+    expanded = { value: lowered.value, expansions: expanded.expansions };
+    reviewFlags = lowered.review_flags;
   }
 
   const expandedRecord = isRecord(expanded.value) ? expanded.value : {};
@@ -227,6 +251,7 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
       item,
       handling,
       kind: slots === null ? null : slots.blocks.length > 0 ? 'blocks' : 'flat',
+      ...(irLowered ? { ir_lowered: true, ...(reviewFlags.length ? { review_flags: reviewFlags } : {}) } : {}),
       expansions: describeExpansions(file, expanded.expansions),
       ...(state.coverage !== undefined ? { hub_checks: state.coverage } : {}),
       cleanup_checked: state.cleanupChecked,

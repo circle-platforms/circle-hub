@@ -4,7 +4,7 @@ import { alternativeLines, inverseLine, readCommandPolicy, within, type CommandP
 import { commandIdentity, commandTokens, compileGrammar, parseCommandState, type CommandDefinition, type CommandGrammar } from './modules/command-check/grammar.ts';
 import type { LockedTree } from './modules/command-check/catalog-selection.ts';
 import { blockPositions, ENTRY_HEADING, entryLines, nodeLines, sourceLines, type BlockPosition, type EntryText } from './modules/command-check/knowledge-text.ts';
-import { readValueDomainClaims, TEXT_PARAMETER_TYPES, valueDomainRefusals } from './modules/command-check/value-domain.ts';
+import { readValueDomainClaims, TEXT_PARAMETER_TYPES, valueDomainRefusals, type ValueRule } from './modules/command-check/value-domain.ts';
 
 export { blockPositions, type BlockPosition };
 type Row = { [key: string]: any };
@@ -331,6 +331,41 @@ function exampleLines(source: LookupSource, located: Located, words: readonly st
 
 const usage = (flag: string, shape: string): string => `写法：${flag} '${shape}'`;
 
+const RULE_LABELS: Record<ValueRule['kind'], (r: any) => string> = {
+  max_bytes: (r) => `不超过 ${r.limit} 字节`,
+  max_characters: (r) => `不超过 ${r.limit} 字符`,
+  part_max_characters: (r) => `按“${r.separator}”分段每段不超过 ${r.limit} 字符`,
+  allowed_specials: (r) => `仅允许字母数字及 ${r.characters.join(' ')}`,
+  forbidden_characters: (r) => `禁用字符 ${r.characters.join(' ')}`,
+  not_at_start: (r) => `不能以 ${r.characters.join(' ')} 开头`,
+  not_at_end: (r) => `不能以 ${r.characters.join(' ')} 结尾`,
+  wildcard: (r) => `通配符 ${r.character} 仅限首位`,
+  reserved_words: (r) => `禁用保留字 ${r.words.join('、')}`,
+  no_whitespace: () => '禁止空白字符',
+};
+
+function signatureParamLines(def: Row): string[] {
+  const sigs = (Array.isArray(def.data?.signatures) ? def.data.signatures : []) as Row[];
+  return sigs.slice(0, LOOKUP_BOUNDS.signatures).flatMap((sig) => {
+    const parts = ((isRecord(sig) && Array.isArray(sig.params) ? sig.params : []) as Row[]).flatMap((p) => {
+      if (!isRecord(p) || typeof p.name !== 'string') return [];
+      const bits = [
+        Array.isArray(p.values) && p.values.length ? `可选 ${p.values.map(String).join('|')}` : '',
+        p.minimum !== undefined || p.maximum !== undefined ? `范围 ${p.minimum ?? ''}..${p.maximum ?? ''}` : '',
+        p.minLength !== undefined || p.maxLength !== undefined ? `长度 ${p.minLength ?? 0}..${p.maxLength ?? ''}` : '',
+        p.default !== undefined && p.default !== '' ? `默认 ${JSON.stringify(p.default)}` : '',
+      ].filter(Boolean);
+      return bits.length ? [`${p.name}(${typeof p.type === 'string' ? p.type : 'any'}: ${bits.join(', ')})`] : [];
+    });
+    return parts.length ? [`# 参数取值范围：${parts.join('；')}。`] : [];
+  });
+}
+
+function valueDomainLines(source: LookupSource, head: string): string[] {
+  const claims = readValueDomainClaims(source.run.value_domains ?? []).filter((c) => c.commands.includes(head));
+  return claims.length ? [`# 参数取值限制（value_domains，共 ${claims.length} 条）：`, ...claims.flatMap((c) => [`# · 参数 ${c.parameter}：${c.rules.map((r) => RULE_LABELS[r.kind](r)).join('；')}`, `· 引用 ${c.reference}`, c.row])] : [];
+}
+
 export function lookupParam(source: LookupSource, query: string): string {
   const tokens = tokensOf(query, '--param', usage('--param', '<命令词>'));
   const words = leadingWords(tokens);
@@ -352,7 +387,7 @@ export function lookupParam(source: LookupSource, query: string): string {
   if (signatures.length > LOOKUP_BOUNDS.signatures) out.push(`# 手册签名条目共 ${signatures.length} 条，只显示前 ${LOOKUP_BOUNDS.signatures} 条。`);
   const forms = (def.data.signatures as unknown[]).length;
   if (forms > 1) out.push(`# 命令树有 ${forms} 种参数形式，合并写在上面的一条签名里（同一位置的不同类型用 / 连接）。`);
-  out.push(...uncheckedLines(def));
+  out.push(...uncheckedLines(def), ...signatureParamLines(def), ...valueDomainLines(source, head));
   const below = subtreeHeads(source.tree, found.node).length - 1;
   if (below > 0) out.push(`# ${head} 之下还有 ${below} 条命令头（下一词 ${list(childNames(found.node).slice(0, 12))}${childNames(found.node).length > 12 ? '…' : ''}）：--heads '${head}' 列出它们的语法行。`);
   out.push(...policyLines(source, { node: found.node, def, words: headWords }));
@@ -634,14 +669,15 @@ function buildSearchedScope(source: LookupSource, override?: { complete_manual_s
 
 function extractTextCitations(text: string): CommandQaOutput['references'] {
   const seen = new Set<string>(), out: CommandQaOutput['references'] = [];
-  let inInverse = false;
+  let section: 'default' | 'inverse' | 'value_domain' = 'default';
   for (const line of text.split('\n')) {
-    if (line.startsWith('# 逆操作')) inInverse = true;
-    else if (line.startsWith('# 手册')) inInverse = false;
+    if (line.startsWith('# 参数取值限制')) section = 'value_domain';
+    else if (line.startsWith('# 逆操作')) section = 'inverse';
+    else if (line.startsWith('# 手册')) section = 'default';
     const tree = /^· 引用 ((?:tree|src):[0-9a-f]{64}\S+)/.exec(line)?.[1];
     if (tree && !seen.has(tree)) {
       seen.add(tree);
-      out.push({ reference: tree, kind: inInverse ? 'inverse' : tree.includes('/commands/') ? 'definition' : 'manual' });
+      out.push({ reference: tree, kind: section === 'value_domain' ? 'value_domain' : section === 'inverse' ? 'inverse' : tree.includes('/commands/') ? 'definition' : 'manual' });
     }
   }
   return out;
