@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { request as plainRequest } from 'node:http';
+import { X509Certificate } from 'node:crypto';
+import { request as plainRequest, type IncomingHttpHeaders } from 'node:http';
 import { request as secureRequest } from 'node:https';
 import { test } from 'node:test';
 import { HubConfigError, loadConfig } from '../config/index.ts';
@@ -9,6 +10,7 @@ import { newSettingsFile, resolveSettings } from '../platform/settings.ts';
 import { createAuthority, issueServerCertificate } from '../platform/tls.ts';
 import type { ServerDeps } from './api.ts';
 import { createApp } from './app.ts';
+import { trustSteps } from './console/settings.ts';
 
 const BASE = { CIRCLE_HUB_DATA_DIR: '/srv/synthetic', CIRCLE_HUB_PORT: '8000', CIRCLE_HUB_DATABASE_SOCKET_DIR: '/srv/synthetic/run' };
 
@@ -49,13 +51,16 @@ test('deployment settings carry the HTTPS listener to the service and refuse a v
 interface Answer {
   status: number;
   cookies: string[];
+  headers: IncomingHttpHeaders;
+  body: string;
 }
 
 function plain(port: number, host: string, path = '/healthz', headers: Record<string, string> = {}, method = 'GET'): Promise<Answer> {
   return new Promise((resolve, reject) => {
     const req = plainRequest({ host: '127.0.0.1', port, path, method, headers: { host, ...headers }, agent: false }, (res) => {
-      res.resume();
-      res.on('end', () => resolve({ status: res.statusCode ?? 0, cookies: res.headers['set-cookie'] ?? [] }));
+      const chunks: Buffer[] = [];
+      res.on('data', (chunk: Buffer) => chunks.push(chunk));
+      res.on('end', () => resolve({ status: res.statusCode ?? 0, cookies: res.headers['set-cookie'] ?? [], headers: res.headers, body: Buffer.concat(chunks).toString('utf8') }));
     });
     req.on('error', reject);
     req.end();
@@ -66,8 +71,9 @@ function secure(port: number, host: string, ca: string, path = '/healthz', heade
   const name = servername ?? host.slice(0, host.lastIndexOf(':'));
   return new Promise((resolve, reject) => {
     const req = secureRequest({ host: '127.0.0.1', port, path, method, ca, servername: /^[0-9.]+$/.test(name) ? undefined : name, headers: { host, ...headers }, agent: false }, (res) => {
-      res.resume();
-      res.on('end', () => resolve({ status: res.statusCode ?? 0, cookies: res.headers['set-cookie'] ?? [] }));
+      const chunks: Buffer[] = [];
+      res.on('data', (chunk: Buffer) => chunks.push(chunk));
+      res.on('end', () => resolve({ status: res.statusCode ?? 0, cookies: res.headers['set-cookie'] ?? [], headers: res.headers, body: Buffer.concat(chunks).toString('utf8') }));
     });
     req.on('error', reject);
     req.end();
@@ -77,9 +83,10 @@ function secure(port: number, host: string, ca: string, path = '/healthz', heade
 test('the HTTPS listener serves the same routes with its own authorities, secure cookies and the session origin rules', async () => {
   const authority = createAuthority();
   const tls = issueServerCertificate(authority, ['hub.example']);
+  const fingerprint = new X509Certificate(tls.cert).fingerprint256;
   const deps = {
     config: { host: '127.0.0.1', port: 0, allowedHosts: ['hub.example'], https: { host: '127.0.0.1', port: 0 }, limits: { maxRequestBytes: 1024 } },
-    records: { principals: { authenticate: async () => null } },
+    records: { principals: { authenticate: async () => null, list: async () => [] } },
   } as unknown as ServerDeps;
   const app = createApp(deps, { tls, log: () => {} });
   const info = await app.listen();
@@ -90,7 +97,9 @@ test('the HTTPS listener serves the same routes with its own authorities, secure
     assert.equal(info.https.url, `https://127.0.0.1:${httpsPort}`);
     assert.notEqual(httpsPort, httpPort);
 
-    assert.equal((await secure(httpsPort, `127.0.0.1:${httpsPort}`, authority.cert)).status, 200);
+    const httpsHealth = await secure(httpsPort, `127.0.0.1:${httpsPort}`, authority.cert);
+    assert.equal(httpsHealth.status, 200);
+    assert.equal(httpsHealth.headers['strict-transport-security'], undefined, 'internal self-signed HTTPS must never send HSTS');
     assert.equal((await secure(httpsPort, `hub.example:${httpsPort}`, authority.cert)).status, 200);
     assert.equal((await plain(httpPort, `127.0.0.1:${httpPort}`)).status, 200, 'plain HTTP on loopback keeps working');
     assert.equal((await plain(httpPort, `127.0.0.1:${httpsPort}`)).status, 403, 'an HTTPS authority over plain HTTP is refused');
@@ -99,8 +108,20 @@ test('the HTTPS listener serves the same routes with its own authorities, secure
 
     const login = await secure(httpsPort, `127.0.0.1:${httpsPort}`, authority.cert, '/console/login');
     assert.equal(login.status, 200);
+    assert.equal(login.headers['strict-transport-security'], undefined);
+    assert.ok(login.body.includes(fingerprint), 'HTTPS login page displays the server certificate SHA-256 fingerprint');
+    assert.match(login.body, /首次在浏览器打开和首次在 Circle 连接各核对并确认一次即可.*无需导出或安装 ca\.crt.*无需重启/);
+    assert.doesNotMatch(login.body, /钥匙串访问|update-ca-certificates|受信任的根证书颁发机构/);
     assert.ok(login.cookies.some((cookie) => cookie.startsWith('__Secure-circle_hub_login=') && /; Secure/.test(cookie)), 'a console reached over TLS gets Secure cookies');
+
+    const setup = await secure(httpsPort, `127.0.0.1:${httpsPort}`, authority.cert, '/console/setup');
+    assert.equal(setup.status, 200);
+    assert.equal(setup.headers['strict-transport-security'], undefined);
+    assert.ok(setup.body.includes(fingerprint), 'HTTPS setup page displays the server certificate SHA-256 fingerprint');
+    assert.match(setup.body, /首次在浏览器打开和首次在 Circle 连接各核对并确认一次即可/);
+
     const direct = await plain(httpPort, `127.0.0.1:${httpPort}`, '/console/login');
+    assert.doesNotMatch(direct.body, /HTTPS 证书确认说明/);
     assert.ok(direct.cookies.some((cookie) => cookie.startsWith('circle_hub_login=') && !/; Secure/.test(cookie)));
 
     const mcp = { 'content-type': 'application/json', accept: 'application/json, text/event-stream' };
@@ -109,6 +130,14 @@ test('the HTTPS listener serves the same routes with its own authorities, secure
   } finally {
     await app.close();
   }
+});
+
+test('trustSteps explains confirm-once without manual CA import or restart and renders an optional SHA-256 fingerprint', () => {
+  const withoutDigest = trustSteps().text;
+  assert.match(withoutDigest, /首次在浏览器打开和首次在 Circle 连接各核对并确认一次即可.*无需导出或安装 ca\.crt.*无需重启/);
+  assert.doesNotMatch(withoutDigest, /钥匙串访问|update-ca-certificates|受信任的根证书颁发机构|服务器证书 SHA-256 指纹：/);
+  const withDigest = trustSteps('AA:BB:CC').text;
+  assert.match(withDigest, /服务器证书 SHA-256 指纹：.*AA:BB:CC/);
 });
 
 test('the app refuses HTTPS without a certificate, beside a proxy, or on a non-loopback address without allowed hosts', () => {

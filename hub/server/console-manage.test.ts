@@ -16,7 +16,8 @@ import type { ServerDeps } from './api.ts';
 import { createApp } from './app.ts';
 import type { CommandBridge, CommandInput } from './command-bridge.ts';
 import { manifestDigest } from '../runs/api.ts';
-import { ACTIONS } from './console/manage.ts';
+import { ACTIONS, resultPage } from './console/manage.ts';
+import type { PageContext } from './console/context.ts';
 import './console/team-actions.ts';
 import { NEUTRAL } from './console/context.ts';
 import { withoutNonces } from './console/testing-security.ts';
@@ -558,4 +559,29 @@ test('closing the app removes every staged directory', async () => {
   await access(dir);
   await close();
   await assert.rejects(access(dir), 'no staged directory outlives the app');
+});
+
+test('HTTPS member-add result instructs confirm-once with fingerprint instead of trust_cert_files', async () => {
+  const ctx = {
+    principal: { id: 'usr_admin', name: '管理员', role: 'admin' },
+    admin: true,
+    url: new URL('https://hub.example:7443/console/operations/member'),
+    csrf: 'csrf',
+    secure: true,
+    origin: 'https://hub.example:7443',
+    chrome: (title: string, extra = {}) => ({ title, user: { name: '管理员', role: '管理员', admin: true }, csrf: 'csrf', ...extra }),
+    userName: async (id: string) => id,
+    deps: {} as unknown as ServerDeps,
+  } as unknown as PageContext;
+  const page = await resultPage(
+    ctx,
+    ACTIONS['member-add'],
+    [{ argv: ['user', 'create', 'carol', '--role=user'], run: { code: 0, stdout: ['已创建成员 carol'], stderr: [] } }],
+    { get: (name) => (name === 'connect' ? 'oauth' : '') },
+  );
+  const body = String(page.body);
+  assert.equal(page.status, 200);
+  assert.match(body, /确认一次即可，无需手动导入证书/);
+  assert.match(body, /SHA-256 指纹/);
+  assert.doesNotMatch(body, /trust_cert_files|加入/);
 });

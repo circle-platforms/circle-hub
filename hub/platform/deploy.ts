@@ -25,6 +25,7 @@ import { findRelease, prepareRelease, readCurrentRelease, switchCurrent, type Re
 import { restoreBackup, setAside } from './restore.ts';
 import { assertApplicationRole } from './roles.ts';
 import { assertApplicationRoleName, type PlatformSettings } from './settings.ts';
+import { withSession, type SqlSession } from './sql.ts';
 
 /**
  * Arguments after bin/circle-hub that run the server's migrations and exit. Roles (records decision 16): the child runs
@@ -98,10 +99,29 @@ export interface DeployReport {
 }
 
 /** The side effects a deploy or rollback needs; the system host composes the real modules, tests substitute fakes. */
+export interface ActiveCompile {
+  kind: 'lease' | 'dispatch';
+  run: string | null;
+  job?: string;
+  user: string;
+  userName: string;
+  since?: string;
+}
+
+export interface DeployOptions {
+  compileGraceMs?: number;
+  compilePollMs?: number;
+}
+
+export const DEFAULT_COMPILE_GRACE_MS = 15_000;
+export const DEFAULT_COMPILE_POLL_MS = 1_000;
+
 export interface DeployHost {
   /** The real Linux host uses systemd; omitted fake and macOS hosts retain the launchd wording. */
   linuxService?: boolean;
   log(event: Record<string, unknown>): Promise<void>;
+  note?(message: string): void;
+  activeCompiles?(): Promise<ActiveCompile[]>;
   currentRelease(): Promise<ReleaseRef | undefined>;
   findRelease(id: string): Promise<ReleaseRef | undefined>;
   serviceLoaded(): Promise<boolean>;
@@ -302,7 +322,62 @@ async function buildRelease(host: DeployHost, progress: Progress, previous: Rele
   return next;
 }
 
-export async function runDeploy(host: DeployHost, now: () => Date = () => new Date()): Promise<DeployReport> {
+function formatCompiles(compiles: readonly ActiveCompile[]): string {
+  const seen = new Set<string>();
+  const labels: string[] = [];
+  for (const compile of compiles) {
+    const key = `${compile.userName}|${compile.run ?? ''}|${compile.job ?? ''}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const refs = [compile.run ? `运行 ${compile.run}` : '', compile.job ? `作业 ${compile.job}` : ''].filter(Boolean);
+    labels.push(refs.length > 0 ? `${compile.userName}（${refs.join('，')}）` : compile.userName);
+  }
+  return labels.join('、');
+}
+
+async function waitForActiveCompiles(
+  host: DeployHost,
+  previous: ReleaseRef | undefined,
+  graceMs: number,
+  pollMs: number,
+): Promise<void> {
+  if (!host.activeCompiles) return;
+  let active = await host.activeCompiles();
+  if (active.length === 0) return;
+  const summary = formatCompiles(active);
+  await host.log({ event: 'deploy', phase: 'waiting-compiles', count: active.length, summary, graceMs });
+  host.note?.(
+    graceMs > 0
+      ? `发现 ${active.length} 项进行中的编译（${summary}），先等待最多 ${Math.ceil(graceMs / 1000)} 秒待其结束`
+      : `发现 ${active.length} 项进行中的编译（${summary}）`,
+  );
+  const deadline = Date.now() + Math.max(0, graceMs);
+  while (active.length > 0 && Date.now() < deadline) {
+    const signal = host.interrupted();
+    if (signal !== undefined) throw new Interrupted(signal, undefined);
+    const slice = Math.min(Math.max(1, pollMs), Math.max(0, deadline - Date.now()));
+    if (slice <= 0) break;
+    await delay(slice);
+    active = await host.activeCompiles();
+  }
+  if (active.length === 0) {
+    await host.log({ event: 'deploy', phase: 'compiles-cleared' });
+    host.note?.('进行中的编译已结束，继续停服务并升级');
+    return;
+  }
+  const finalSummary = formatCompiles(active);
+  await host.log({ event: 'deploy', phase: 'refused-active-compiles', count: active.length, summary: finalSummary });
+  throw new PlatformError(
+    `仍有 ${active.length} 项进行中的编译未结束，已拒绝停机打断：${finalSummary}`,
+    `等待这些编译结束后重跑 circle-hub deploy（或重跑 install.sh）；服务、数据库和当前版本（${previous?.id ?? '无'}）均未改动`,
+  );
+}
+
+export async function runDeploy(
+  host: DeployHost,
+  now: () => Date = () => new Date(),
+  options: DeployOptions = {},
+): Promise<DeployReport> {
   const pending = await host.loadProgress();
   if (pending) return finishPending(host, pending, 'deploy', now);
   const previous = await host.currentRelease();
@@ -310,6 +385,12 @@ export async function runDeploy(host: DeployHost, now: () => Date = () => new Da
   const progress: Progress = { step: 'start', steps: [] };
   await host.log({ event: 'deploy', phase: 'begin', previous: previous?.id ?? null });
   const next = await buildRelease(host, progress, previous);
+  await waitForActiveCompiles(
+    host,
+    previous,
+    options.compileGraceMs ?? DEFAULT_COMPILE_GRACE_MS,
+    options.compilePollMs ?? DEFAULT_COMPILE_POLL_MS,
+  );
 
   // From here on things change; the progress file says how far they got.
   const state: DeployProgress = {
@@ -671,6 +752,103 @@ export function guardSignals(log: (line: string) => void): SignalGuard {
   };
 }
 
+async function queryOptional(session: SqlSession, sql: string): Promise<Record<string, unknown>[]> {
+  try {
+    return await session.query(sql);
+  } catch (error) {
+    // A brand-new cluster or synthetic test DB may not have Hub records/leases tables yet.
+    if ((error as { code?: unknown }).code === '42P01') return [];
+    throw error;
+  }
+}
+
+/** Reads active leases and in-flight non-terminal dispatch jobs from PostgreSQL before stopping the Hub service. */
+export async function activeCompilesInCluster(context: PlatformContext, current: ReleaseRef | undefined): Promise<ActiveCompile[]> {
+  const control = postgresFor(context, current?.dir);
+  const status = await control.status();
+  if (!status.initialised || !status.running) return [];
+  return withSession(control.connector, control.target.database, async (session) => {
+    const out: ActiveCompile[] = [];
+    const leaseRows = await queryOptional(
+      session,
+      `SELECT l.run_id AS run,
+              l.user_id AS user_id,
+              coalesce(u.name, l.user_id) AS user_name,
+              min(l.acquired_at)::text AS since
+         FROM public.leases l
+         LEFT JOIN public.users u ON u.id = l.user_id
+        WHERE l.released_at IS NULL
+          AND (l.expires_at IS NULL OR l.expires_at > now())
+        GROUP BY l.run_id, l.user_id, u.name
+        ORDER BY min(l.acquired_at) ASC, l.run_id ASC`,
+    );
+    for (const row of leaseRows) {
+      out.push({
+        kind: 'lease',
+        run: row.run === null || row.run === undefined ? null : String(row.run),
+        user: String(row.user_id ?? 'unknown'),
+        userName: String(row.user_name ?? row.user_id ?? '未知用户'),
+        ...(row.since ? { since: String(row.since) } : {}),
+      });
+    }
+    const dispatchRows = await queryOptional(
+      session,
+      `WITH job_events AS (
+         SELECT ri.value AS job,
+                r.seq,
+                r.created_at,
+                r.body::jsonb AS body
+           FROM public.record_index ri
+           JOIN public.records r ON r.digest = ri.digest
+          WHERE ri.key = 'dispatch.job'
+            AND r.kind = 'action'
+       ),
+       job_summary AS (
+         SELECT job,
+                max(seq) FILTER (WHERE (body->'detail'->>'phase') IN ('reservation', 'intent', 'probe_intent')) AS active_seq,
+                max(seq) FILTER (WHERE (body->'detail'->>'done') = 'true') AS done_seq,
+                max(seq) FILTER (WHERE (body->'detail'->>'uncertain') = 'true') AS uncertain_seq,
+                max(seq) FILTER (WHERE (body->'detail'->>'unfreeze') = 'true') AS unfreeze_seq,
+                max(body->>'run') FILTER (WHERE body->>'run' IS NOT NULL) AS run_id,
+                max(coalesce(
+                  body->'detail'->'binding'->'input'->>'run',
+                  body->'detail'->'binding'->>'run'
+                )) AS binding_run,
+                max(coalesce(
+                  body->'detail'->>'acting_by',
+                  body->'detail'->>'initiated_by',
+                  body->'detail'->'binding'->>'user'
+                )) AS user_id,
+                min(created_at)::text AS since
+           FROM job_events
+          GROUP BY job
+       )
+       SELECT js.job,
+              coalesce(js.run_id, js.binding_run) AS run,
+              coalesce(js.user_id, 'unknown') AS user_id,
+              coalesce(u.name, js.user_id, '未知用户') AS user_name,
+              js.since
+         FROM job_summary js
+         LEFT JOIN public.users u ON u.id = js.user_id
+        WHERE js.active_seq IS NOT NULL
+          AND (js.done_seq IS NULL OR js.active_seq > js.done_seq)
+          AND (js.uncertain_seq IS NULL OR js.uncertain_seq < coalesce(js.unfreeze_seq, 0) OR js.active_seq > js.uncertain_seq)
+        ORDER BY js.since ASC, js.job ASC`,
+    );
+    for (const row of dispatchRows) {
+      out.push({
+        kind: 'dispatch',
+        run: row.run === null || row.run === undefined ? null : String(row.run),
+        job: String(row.job),
+        user: String(row.user_id ?? 'unknown'),
+        userName: String(row.user_name ?? row.user_id ?? '未知用户'),
+        ...(row.since ? { since: String(row.since) } : {}),
+      });
+    }
+    return out;
+  });
+}
+
 /** The real host: launchd, the data root's cluster, backups, releases and the loopback health check. */
 export function systemDeployHost(context: PlatformContext, settings: PlatformSettings, source?: ReleaseSource, guard?: SignalGuard): DeployHost {
   // Children run in their own process group: a Ctrl-C reaches this process only, and the running step can finish.
@@ -684,6 +862,8 @@ export function systemDeployHost(context: PlatformContext, settings: PlatformSet
   return {
     linuxService: context.platform === 'linux',
     log: (event) => appendLine(deployLogPath(own), JSON.stringify({ at: own.now().toISOString(), ...event })),
+    note: (message) => own.log(message),
+    activeCompiles: async () => activeCompilesInCluster(own, await readCurrentRelease(layout)),
     currentRelease: () => readCurrentRelease(layout),
     findRelease: (id) => findRelease(layout, id),
     serviceLoaded: async () => (await agent.status()).loaded,
@@ -789,14 +969,19 @@ async function guarded<T>(context: PlatformContext, fn: (guard: SignalGuard) => 
 }
 
 /** Deploys `source` to the data root of `context`, then prunes old backups (the ones a rollback may need are kept). */
-export async function deploy(context: PlatformContext, source: ReleaseSource, host?: DeployHost): Promise<DeployReport> {
+export async function deploy(
+  context: PlatformContext,
+  source: ReleaseSource,
+  host?: DeployHost,
+  options: DeployOptions = {},
+): Promise<DeployReport> {
   const settings = await settingsOf(context);
   // Settings written before these rules existed would fail only after the service stopped: the migration would refuse
   // to grant such a role, and serve would refuse a vault master key on the operator token's account.
   assertApplicationRoleName(settings.database.role);
   keyNamesFor(context, settings);
   return guarded(context, async (guard) => {
-    const report = await runDeploy(host ?? systemDeployHost(context, settings, source, guard), context.now);
+    const report = await runDeploy(host ?? systemDeployHost(context, settings, source, guard), context.now, options);
     try {
       await pruneBackups(context.layout, settings.backupsKeep, await protectedBackups(context));
     } catch (error) {
