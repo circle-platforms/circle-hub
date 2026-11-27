@@ -1,6 +1,6 @@
 // Generic contracts for the 5th universal platform: automation-platform MCP server & store.
 import { z } from 'zod';
-import type { LeaseOp } from '../../../contracts/generated/vocabulary.ts';
+import type { CallErrorCategory, LeaseOp } from '../../../contracts/generated/vocabulary.ts';
 
 export const BedDeviceSchema = z.strictObject({
   name: z.string().min(1).max(128),
@@ -146,9 +146,9 @@ export interface AutomationPlatformBacking {
   loadBeds?(): Promise<StoredBedRecord[]>;
   syncBed?(bed: StoredBedRecord): Promise<void>;
   onRegister?(input: { bed: StoredBedRecord; owner: CallerIdentity }): Promise<{ ok: true } | { ok: false; message: string }>;
-  onAcquire?(input: { bed: StoredBedRecord; caller: CallerIdentity; bookingId: string }): Promise<{ ok: true } | { ok: false; code?: 'occupied' | 'permission_denied' | 'invalid_parameters'; message: string }>;
-  onRelease?(input: { bed: StoredBedRecord; caller: CallerIdentity; bookingId: string }): Promise<{ ok: true } | { ok: false; code?: 'occupied' | 'permission_denied' | 'invalid_parameters'; message: string }>;
-  onForceRelease?(input: { bed: StoredBedRecord; caller: CallerIdentity; reason: string }): Promise<{ ok: true } | { ok: false; code?: 'occupied' | 'permission_denied' | 'invalid_parameters'; message: string }>;
+  onAcquire?(input: { bed: StoredBedRecord; caller: CallerIdentity; bookingId: string }): Promise<{ ok: true } | { ok: false; code?: CallErrorCategory; message: string }>;
+  onRelease?(input: { bed: StoredBedRecord; caller: CallerIdentity; bookingId: string }): Promise<{ ok: true } | { ok: false; code?: CallErrorCategory; message: string }>;
+  onForceRelease?(input: { bed: StoredBedRecord; caller: CallerIdentity; reason: string }): Promise<{ ok: true } | { ok: false; code?: CallErrorCategory; message: string }>;
   onAudit?(entry: BedAuditEntry): Promise<void>;
   loadOnboarding?(bedId: string): Promise<OnboardingProgressRecord | null>;
   saveOnboarding?(progress: OnboardingProgressRecord): Promise<void>;

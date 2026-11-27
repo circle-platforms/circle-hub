@@ -5,6 +5,7 @@
 // - Performs deterministic cosine similarity & lexical retrieval in Hub with ZERO LLM or embedding model calls.
 // - Records manual-fallback-decision@1 (15-2) when official docs are absent and user chooses waiting or declared supplements.
 import { PROTOCOL_CODES, type ProtocolCode } from '../../contracts/generated/protocol.ts';
+import type { CallErrorCategory } from '../../contracts/generated/vocabulary.ts';
 import {
   KNOWLEDGE_FLOW_SCHEMA,
   KnowledgeFlowDefinition,
@@ -16,12 +17,7 @@ import { sha256Hex, type Principal, type StoredRecord } from '../records/api.ts'
 import type { KnowledgeContext } from './context.ts';
 import { ACTION, INDEX, SCHEMAS } from './store.ts';
 
-export type KnowledgeFlowErrorCategory =
-  | 'invalid_parameters'
-  | 'permission_denied'
-  | 'not_found'
-  | 'occupied'
-  | 'temporarily_unavailable';
+export type KnowledgeFlowErrorCategory = CallErrorCategory;
 
 export class KnowledgeFlowError extends Error {
   readonly category: KnowledgeFlowErrorCategory;

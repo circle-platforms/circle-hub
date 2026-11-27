@@ -1,4 +1,5 @@
 // Hub PostgreSQL, LeaseService, DispatchService, and Bearer-token authentication adapter for automation-platform.
+import type { CallErrorCategory } from '../../../contracts/generated/vocabulary.ts';
 import { isId, newId, sha256Hex, type Page, type RecordsKit, type StoredRecord, type User } from '../../../hub/records/api.ts';
 import type { LeaseService } from '../../../hub/leases/api.ts';
 import type { DispatchService } from '../../../hub/dispatch/api.ts';
@@ -161,7 +162,7 @@ export function createHubAutomationBacking(deps: {
       return res.ok ? { ok: true } : { ok: false, message: res.message };
     },
 
-    async onAcquire({ bed, caller, bookingId }): Promise<{ ok: true } | { ok: false; code?: 'occupied' | 'permission_denied' | 'invalid_parameters'; message: string }> {
+    async onAcquire({ bed, caller, bookingId }): Promise<{ ok: true } | { ok: false; code?: CallErrorCategory; message: string }> {
       if (!isId('usr', caller.user_id)) return { ok: true };
       const run = toRunId(bookingId);
       const outcome = await deps.leases.acquire({
@@ -179,7 +180,7 @@ export function createHubAutomationBacking(deps: {
       return { ok: true };
     },
 
-    async onRelease({ bed, caller, bookingId }): Promise<{ ok: true } | { ok: false; code?: 'occupied' | 'permission_denied' | 'invalid_parameters'; message: string }> {
+    async onRelease({ bed, caller, bookingId }): Promise<{ ok: true } | { ok: false; code?: CallErrorCategory; message: string }> {
       const key = `bed/${bed.inventory.bed_id}`;
       if (deps.dispatch) {
         const active = await deps.dispatch.activeLeaseJobs([key]);
@@ -196,7 +197,7 @@ export function createHubAutomationBacking(deps: {
       return { ok: true };
     },
 
-    async onForceRelease({ bed, caller, reason }): Promise<{ ok: true } | { ok: false; code?: 'occupied' | 'permission_denied' | 'invalid_parameters'; message: string }> {
+    async onForceRelease({ bed, caller, reason }): Promise<{ ok: true } | { ok: false; code?: CallErrorCategory; message: string }> {
       const key = `bed/${bed.inventory.bed_id}`;
       if (deps.dispatch) {
         const active = await deps.dispatch.activeLeaseJobs([key]);
