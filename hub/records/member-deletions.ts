@@ -203,6 +203,13 @@ export class PgMemberDeletions {
    const existing=await this.store.getByKey<Receipt>('member_deletion',operation_id,tx);if(existing)return {record:existing.digest,...MemberDeletionBody.parse(existing.body)};
    await this.payloads.beforePurge?.(member,by,tx);
    try{await this.db.query('SELECT hub_finish_member_deletion($1,$2)',[member,operation_id],tx);}catch(cause){throw new ConflictError('私人内容尚未完成清除，请修复存储后重试同一删除操作',{cause});}
+   await this.db.query('DELETE FROM bot_interaction_decisions WHERE owner = $1',[member],tx);
+   await this.db.query('DELETE FROM bot_conversation_states WHERE owner = $1',[member],tx);
+   await this.db.query('DELETE FROM bot_member_secrets WHERE owner = $1',[member],tx);
+   await this.db.query('DELETE FROM bot_shared_sessions WHERE owner = $1 OR recipient = $1',[member],tx);
+   await this.db.query('DELETE FROM bot_encrypted_sessions WHERE owner = $1',[member],tx);
+   await this.db.query('DELETE FROM bot_member_enablements WHERE user_id = $1',[member],tx);
+   await this.db.query('DELETE FROM private_member_artifacts WHERE owner = $1',[member],tx);
    const removedIdentities=await this.db.query<{issuer:string;subject:string}>('DELETE FROM external_member_identities WHERE owner = $1 RETURNING issuer, subject',[member],tx);
    const at=this.now().toISOString();
    const sortedIdentities=[...removedIdentities.rows].sort((a,b)=>String(a.issuer).localeCompare(String(b.issuer))||String(a.subject).localeCompare(String(b.subject)));

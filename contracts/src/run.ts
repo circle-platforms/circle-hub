@@ -238,6 +238,7 @@ export const RunRecord = RunSummary.omit({criterion_changes:true}).extend({
   criterion_requests:z.array(Sha256).optional(),
   criterion_review:z.strictObject({submission:Sha256,requests:z.array(Sha256)}).optional(),
   predecessor_access:z.literal('view').optional(),
+  private_member_run:z.literal(true).optional().describe('private lookup or member-private run excluded from unshared administrator content reads (B02 R[3])'),
   requirements:z.array(PersistedRequirementSummary),
   runner: UserId.optional().describe('the user the run is executed for; absent only when the Hub itself executes a standing obligation'),
   host: ExecutionHostSchema,

@@ -2366,6 +2366,11 @@
       "type": "string",
       "const": "view"
     },
+    "private_member_run": {
+      "description": "private lookup or member-private run excluded from unshared administrator content reads (B02 R[3])",
+      "type": "boolean",
+      "const": true
+    },
     "runner": {
       "description": "the user the run is executed for; absent only when the Hub itself executes a standing obligation",
       "type": "string",

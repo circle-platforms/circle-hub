@@ -97,8 +97,8 @@ test('H10a: upgrading from Migration 1 preserves users, tokens and records and g
     body: { space: member.id, markdown: 'synthetic-v1-preserved-content' },
   });
 
-  // Upgrade from Migration 1 to latest (Migrations 2, 3, 4, and 5) and apply runtime role grants.
-  assert.deepEqual(await migrate(ownerDb, MIGRATIONS), [2, 3, 4, 5]);
+  // Upgrade from Migration 1 to latest (Migrations 2 through 6) and apply runtime role grants.
+  assert.deepEqual(await migrate(ownerDb, MIGRATIONS), [2, 3, 4, 5, 6]);
   await grantRuntime(ownerDb, runtimeRole);
 
   // Open RecordsKit as the least-privilege runtime role against the upgraded database.

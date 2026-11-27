@@ -1866,6 +1866,90 @@ export const MIGRATIONS: readonly Migration[] = Object.freeze([
   { version: 3, name: 'token_scope', sql: `ALTER TABLE public.tokens ADD COLUMN scope text[] NOT NULL DEFAULT '{}'::text[] CHECK (scope <@ ARRAY['bot']::text[] AND cardinality(scope) <= 1);` },
   { version: 4, name: 'plugin_login_tokens', sql: `ALTER TABLE public.tokens ADD COLUMN plugin_login boolean NOT NULL DEFAULT false;` },
   { version: 5, name: 'knowledge_space_search_record', sql: `CREATE INDEX knowledge_space_search_record ON public.knowledge_space_search USING btree (record, version);` },
+  { version: 6, name: 'bot_management_and_private_runs', sql: `CREATE TABLE public.bot_settings (
+   id integer PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+   enabled_scope text NOT NULL DEFAULT 'all' CHECK (enabled_scope IN ('all', 'selected')),
+   concurrency_limit integer NOT NULL DEFAULT 4 CHECK (concurrency_limit BETWEEN 1 AND 64),
+   updated_by text,
+   updated_at timestamp with time zone NOT NULL DEFAULT now()
+ );
+ INSERT INTO public.bot_settings (id, enabled_scope, concurrency_limit) VALUES (1, 'all', 4) ON CONFLICT DO NOTHING;
+
+ CREATE TABLE public.bot_member_enablements (
+   user_id text PRIMARY KEY REFERENCES public.users(id),
+   enabled boolean NOT NULL DEFAULT true,
+   updated_by text,
+   updated_at timestamp with time zone NOT NULL DEFAULT now()
+ );
+
+ CREATE TABLE public.bot_encrypted_sessions (
+   owner text NOT NULL REFERENCES public.users(id),
+   session_id text NOT NULL CHECK (length(session_id) BETWEEN 1 AND 128),
+   seq bigint NOT NULL CHECK (seq >= 0),
+   origin text NOT NULL CHECK (origin IN ('bot', 'local')),
+   origin_device_label text NOT NULL DEFAULT '' CHECK (length(origin_device_label) <= 200),
+   blind_mindmap_tags text[] NOT NULL DEFAULT '{}'::text[],
+   started_at timestamp with time zone NOT NULL,
+   updated_at timestamp with time zone NOT NULL,
+   envelope text NOT NULL,
+   PRIMARY KEY (owner, session_id)
+ );
+ CREATE INDEX bot_encrypted_sessions_owner_updated_idx ON public.bot_encrypted_sessions USING btree (owner, updated_at DESC, session_id);
+
+ CREATE TABLE public.bot_shared_sessions (
+   share_id text PRIMARY KEY CHECK (length(share_id) BETWEEN 1 AND 128),
+   owner text NOT NULL REFERENCES public.users(id),
+   source_session_id text NOT NULL CHECK (length(source_session_id) BETWEEN 1 AND 128),
+   audience text NOT NULL CHECK (audience IN ('team', 'user')),
+   recipient text REFERENCES public.users(id),
+   mindmap_id text,
+   title text NOT NULL CHECK (length(title) BETWEEN 1 AND 300),
+   snapshot text NOT NULL,
+   created_at timestamp with time zone NOT NULL DEFAULT now(),
+   revoked_at timestamp with time zone,
+   CHECK ((audience = 'team' AND recipient IS NULL) OR (audience = 'user' AND recipient IS NOT NULL))
+ );
+ CREATE INDEX bot_shared_sessions_owner_idx ON public.bot_shared_sessions USING btree (owner, created_at DESC);
+ CREATE INDEX bot_shared_sessions_recipient_idx ON public.bot_shared_sessions USING btree (recipient, created_at DESC) WHERE revoked_at IS NULL;
+
+ CREATE TABLE public.bot_member_secrets (
+   owner text NOT NULL REFERENCES public.users(id),
+   name text NOT NULL CHECK (name ~ '^[A-Z_][A-Z0-9_]{0,127}$'),
+   envelope text NOT NULL,
+   updated_at timestamp with time zone NOT NULL,
+   PRIMARY KEY (owner, name)
+ );
+
+ CREATE TABLE public.bot_conversation_states (
+   owner text NOT NULL REFERENCES public.users(id),
+   conversation_id uuid NOT NULL,
+   mode text NOT NULL DEFAULT 'auto' CHECK (mode IN ('auto', 'manual')),
+   status text NOT NULL DEFAULT 'idle' CHECK (status IN ('idle', 'queued', 'running', 'awaiting_decision', 'interrupted', 'done')),
+   mindmaps text[] NOT NULL DEFAULT '{}'::text[],
+   pending_interaction jsonb,
+   queue_position integer,
+   updated_at timestamp with time zone NOT NULL DEFAULT now(),
+   PRIMARY KEY (owner, conversation_id)
+ );
+
+ CREATE TABLE public.bot_interaction_decisions (
+   owner text NOT NULL REFERENCES public.users(id),
+   conversation_id uuid NOT NULL,
+   interaction_id text NOT NULL CHECK (length(interaction_id) BETWEEN 1 AND 128),
+   decision text NOT NULL CHECK (decision IN ('allow_once', 'allow_session', 'deny', 'answer')),
+   answers jsonb,
+   decided_at timestamp with time zone NOT NULL DEFAULT now(),
+   PRIMARY KEY (owner, conversation_id, interaction_id)
+ );
+
+ CREATE TABLE public.private_member_artifacts (
+   artifact text PRIMARY KEY,
+   owner text NOT NULL REFERENCES public.users(id),
+   run_id text NOT NULL,
+   created_at timestamp with time zone NOT NULL DEFAULT now(),
+   CONSTRAINT private_member_artifacts_digest_check CHECK (artifact ~ '^[0-9a-f]{64}$')
+ );
+ CREATE INDEX private_member_artifacts_owner_idx ON public.private_member_artifacts USING btree (owner);` },
 ]);
 
 /** Tables and what the runtime role may do with them; nothing else (DELETE only on what is not history, no TRUNCATE, no DDL, not the owner). */
@@ -1929,6 +2013,14 @@ export const RUNTIME_GRANTS: Readonly<Record<string, string>> = Object.freeze({
   leases: "SELECT, INSERT, UPDATE (lease_id, run_id, user_id, token, acquired_at, expires_at, released_at)",
   teams: "SELECT, INSERT, UPDATE",
   team_members: "SELECT, INSERT, DELETE",
+  bot_settings: "SELECT, INSERT, UPDATE (enabled_scope, concurrency_limit, updated_by, updated_at)",
+  bot_member_enablements: "SELECT, INSERT, UPDATE (enabled, updated_by, updated_at), DELETE",
+  bot_encrypted_sessions: "SELECT, INSERT, UPDATE (seq, origin, origin_device_label, blind_mindmap_tags, started_at, updated_at, envelope), DELETE",
+  bot_shared_sessions: "SELECT, INSERT, UPDATE (revoked_at), DELETE",
+  bot_member_secrets: "SELECT, INSERT, UPDATE (envelope, updated_at), DELETE",
+  bot_conversation_states: "SELECT, INSERT, UPDATE (mode, status, mindmaps, pending_interaction, queue_position, updated_at), DELETE",
+  bot_interaction_decisions: "SELECT, INSERT, DELETE",
+  private_member_artifacts: "SELECT, INSERT, DELETE",
 
 });
 
