@@ -622,6 +622,12 @@ const packs=[packOf(1),packOf(2)];const answer=ListTaskPacksOutput.parse({call_r
 const install='circle-hub local-tools install toy-pack-1@1.0.1 --digest '+H('a')+' --into <目录>';const tools={count:2,files:[{path:'tools/fetch-run.ts',sha256:H('b'),size:81},{path:'tools/generate-workbook.ts',sha256:H('c'),size:97}],install};const answer=ListTaskPacksOutput.parse({call_result:'ok',errors:[],packs:[{...packOf(1),local_tools:tools},packOf(2)],trace:TRACE});const text=toolText('list_task_packs',answer);assert.equal(linesOf(text).filter(line=>line==='已提供 2 个本地工具。').length,1);assert.equal(answer.packs[0].local_tools?.install,install);assert.doesNotMatch(text,/--digest|a{64}/);
 });
 
+  test('a pack declaring engines.circle shows its minimum client version line; a pack without none', () => {
+    const answer = ListTaskPacksOutput.parse({ call_result: 'ok', errors: [], packs: [{ ...packOf(1), engines: { circle: '2.4.0' } }, packOf(2)], trace: TRACE });
+    const text = toolText('list_task_packs', answer);
+    assert.equal(linesOf(text).filter((line) => line === '需要客户端最低版本 2.4.0。').length, 1);
+  });
+
   test('an upload with a large structure summary gives it whole', () => {
 const summary=Object.fromEntries(Array.from({length:5000},(_,i)=>['element'+i,i]));const answer=UploadFileOutput.parse({call_result:'ok',errors:[],acceptance:'accepted',reference:'src:'+H('e'),sha256:H('e'),size:12,media_type:'application/xml',structure:{parser:'xml@1',summary},trace:TRACE});const text=toolText('upload_file',answer);assert.equal(text,'资料已上传，共 12 字节。');assert.equal(Object.keys(answer.structure!.summary as object).length,5000);assert.doesNotMatch(text,/src:|sha256|element0/);
 });
