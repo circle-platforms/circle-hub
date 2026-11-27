@@ -391,6 +391,8 @@ describe('operations and commands', () => {
     const settings = await get('/console/team/'+user.user.id, admin);
     const [token] = await server.records.principals.tokens(user.user.id);
     managementForm(settings.body,'user-disable',{user:user.user.id});
+    managementForm(settings.body,'user-set-role',{user:user.user.id});
+    assert.match(settings.body, /action="\/console\/admin\/do\/user-set-role"[\s\S]*?<select name="role">[\s\S]*?<option value="user" selected>/);
     managementForm(settings.body,'token-issue',{user:user.user.id,label:'客户端'});
     const [resource] = await server.deps.resources.list(server.admin.principal);
     const connections = await get('/console/connections?system='+resource.id, admin);
@@ -482,4 +484,104 @@ test('record periods constrain the list and chart together, and an unresolved me
  const store=server.deps.records.store,original=store.countIndexed;let countCalls=0;t.after(()=>{store.countIndexed=original;});store.countIndexed=async()=>{countCalls++;return {count:999,capped:false};};
  const none=await get('/console/records?user=synthetic-nobody&days=30',admin);assert.equal(none.status,200);assert.equal(countCalls,0,'an unresolved member must not count all private refusal records');assert.match(none.body,/ch-stat-value">0/);assert.doesNotMatch(none.body,new RegExp(recent.digest+'|'+old.digest));
  assert.equal((await get(base+'&from=2099-01-01',admin)).status,400);assert.equal((await get(base+'&from=2026-11-02&to=2026-11-01',admin)).status,400);
+});
+
+test('changing a member role from /console/team takes effect on the next request without revoking sessions, tokens or assignments', async t => {
+  const { createCommandBridge } = await import('./command-bridge.ts');
+  const { startPostgres } = await import('../testing/postgres.ts');
+  const pg = await startPostgres({ socket: true, passwordless: true });
+  t.after(() => pg.stop());
+  const bridged = await createTestServer({
+    postgres: pg,
+    bridge: (records) => createCommandBridge({
+      cwd: records.dataDir,
+      env: {
+        CIRCLE_HUB_DATA_DIR: records.dataDir,
+        CIRCLE_HUB_LOG_DIR: records.dataDir + '/logs',
+        CIRCLE_HUB_HOST: '127.0.0.1',
+        CIRCLE_HUB_PORT: '0',
+        ...(records.database.host.startsWith('/') ? { CIRCLE_HUB_DATABASE_SOCKET_DIR: records.database.host } : { CIRCLE_HUB_DATABASE_HOST: records.database.host }),
+        CIRCLE_HUB_DATABASE_PORT: String(records.database.port),
+        CIRCLE_HUB_DATABASE_NAME: records.database.database,
+        CIRCLE_HUB_DATABASE_USER: records.database.user,
+      },
+      overrides: { keyProvider: () => records.keyProvider },
+    }),
+  });
+  t.after(() => bridged.close());
+
+  const target = await bridged.createUser('合成调角成员', 'user');
+  await bridged.assign(target.principal, 'review');
+  const postTo = async (path: string, fields: Record<string, string>, cookieHeader = '') => {
+    return new Promise<Reply>((resolve, reject) => {
+      const encoded = new URLSearchParams(fields).toString();
+      const req = httpRequest(new URL(path, bridged.url), {
+        method: 'POST',
+        headers: {
+          origin: bridged.url,
+          'content-type': 'application/x-www-form-urlencoded',
+          ...(cookieHeader ? { cookie: cookieHeader } : {}),
+        },
+      }, (res) => {
+        let body = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk) => body += chunk);
+        res.on('end', () => resolve({ status: res.statusCode!, headers: res.headers, body }));
+      });
+      req.on('error', reject);
+      req.end(encoded);
+    });
+  };
+  const getFrom = (path: string, cookieHeader = '') => new Promise<Reply>((resolve, reject) => {
+    const req = httpRequest(new URL(path, bridged.url), { headers: cookieHeader ? { cookie: cookieHeader } : {} }, (res) => {
+      let body = '';
+      res.setEncoding('utf8');
+      res.on('data', (chunk) => body += chunk);
+      res.on('end', () => resolve({ status: res.statusCode!, headers: res.headers, body }));
+    });
+    req.on('error', reject);
+    req.end();
+  });
+  const signInBridged = async (token: string) => {
+    const page = await getFrom('/console/login');
+    const loginCookie = (page.headers['set-cookie'] as string[] ?? []).find((row) => row.startsWith('circle_hub_login='))!.split(';')[0];
+    const tokenVal = /name="csrf" value="([^"]+)"/.exec(page.body)![1];
+    const reply = await postTo('/console/login', { ...testConsoleCredentials(token), csrf: tokenVal }, loginCookie);
+    assert.equal(reply.status, 303);
+    return (reply.headers['set-cookie'] as string[] ?? []).find((row) => row.startsWith('circle_hub_session='))!.split(';')[0];
+  };
+
+  const adminCookie = await signInBridged(bridged.admin.token);
+  const targetCookie = await signInBridged(target.token);
+  assert.equal((await getFrom('/console/operations/member', targetCookie)).status, 404, 'user cannot open admin operations before promotion');
+
+  const detail = await getFrom('/console/team/' + target.user.id, adminCookie);
+  const csrf = /action="\/console\/admin\/do\/user-set-role"[\s\S]*?name="csrf" value="([^"]+)"/.exec(detail.body)![1];
+  const promoted = await postTo('/console/admin/do/user-set-role', { csrf, user: target.user.id, role: 'admin' }, adminCookie);
+  assert.equal(promoted.status, 200, promoted.body);
+  assert.match(promoted.body, /角色改为管理员/);
+
+  // Existing console session and Bearer token remain valid and authorize as admin on the next request.
+  assert.equal((await getFrom('/console/operations/member', targetCookie)).status, 200);
+  assert.equal((await bridged.records.principals.authenticate('Bearer ' + target.token))?.role, 'admin');
+
+  // Ordinary member cannot submit role-change form.
+  const denied = await postTo('/console/admin/do/user-set-role', { csrf: 'synthetic', user: bridged.admin.user.id, role: 'user' }, targetCookie);
+  assert.equal(denied.status, 403);
+
+  // Demote back to user: direct workflow assignment stays intact.
+  const detail2 = await getFrom('/console/team/' + target.user.id, adminCookie);
+  const csrf2 = /action="\/console\/admin\/do\/user-set-role"[\s\S]*?name="csrf" value="([^"]+)"/.exec(detail2.body)![1];
+  const demoted = await postTo('/console/admin/do/user-set-role', { csrf: csrf2, user: target.user.id, role: 'user' }, adminCookie);
+  assert.equal(demoted.status, 200, demoted.body);
+  assert.equal((await getFrom('/console/operations/member', targetCookie)).status, 404);
+  assert.deepEqual(await bridged.records.authorizations.packsFor(target.user.id), ['review']);
+
+  // Last remaining enabled admin cannot be demoted.
+  const adminDetail = await getFrom('/console/team/' + bridged.admin.user.id, adminCookie);
+  const adminCsrf = /action="\/console\/admin\/do\/user-set-role"[\s\S]*?name="csrf" value="([^"]+)"/.exec(adminDetail.body)![1];
+  const lastAdmin = await postTo('/console/admin/do/user-set-role', { csrf: adminCsrf, user: bridged.admin.user.id, role: 'user' }, adminCookie);
+  assert.equal(lastAdmin.status, 409);
+  assert.match(lastAdmin.body, /至少保留一名|最后/);
+  assert.equal((await bridged.records.principals.get(bridged.admin.user.id))?.role, 'admin');
 });
