@@ -15544,6 +15544,42 @@
           "items": {
             "type": "string"
           }
+        },
+        "command_check": {
+          "description": "Optional deterministic state when resolve_reference checked a command against a loaded command tree",
+          "type": "object",
+          "properties": {
+            "command": {
+              "type": "string"
+            },
+            "version": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "tree_present": {
+              "type": "boolean"
+            },
+            "tree_complete": {
+              "type": "boolean"
+            },
+            "evidence_status": {
+              "type": "string",
+              "enum": [
+                "found",
+                "not_in_manual",
+                "tree_absent"
+              ]
+            }
+          },
+          "required": [
+            "command",
+            "tree_present",
+            "tree_complete",
+            "evidence_status"
+          ],
+          "additionalProperties": {}
         }
       },
       "required": [

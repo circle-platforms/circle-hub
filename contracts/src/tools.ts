@@ -357,6 +357,16 @@ export const ResolveReferenceOutput = Envelope.extend({
     .array(z.strictObject({ reference: Ground, text: z.string(), role: SourceRoleSchema.optional() }))
     .describe('Possible referents, citable as grounds; empty on a protocol error'),
   diagnostics: z.array(z.string()),
+  command_check: z
+    .strictObject({
+      command: z.string(),
+      version: z.string().nullable().optional(),
+      tree_present: z.boolean(),
+      tree_complete: z.boolean(),
+      evidence_status: z.enum(['found', 'not_in_manual', 'tree_absent']),
+    })
+    .optional()
+    .describe('Optional deterministic state when resolve_reference checked a command against a loaded command tree'),
 }).superRefine((o, ctx) => {
   if (o.call_result === 'ok' && o.resolution === undefined) issue(ctx, ['resolution'], 'an ok answer states the resolution');
   if (o.call_result === 'error' && (o.resolution !== undefined || o.references.length > 0)) {

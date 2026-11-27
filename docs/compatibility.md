@@ -53,6 +53,7 @@
 
 ## 历史
 
+- 2026-11-28：新增第 4 批知识流与知识缓存契约（`contracts/src/knowledge.ts` 登记 `knowledge-flow@1`、`knowledge-version-manifest@1`、`rag-ingest-batch@1`、`rag-retrieve-result@1`、`mindmap-search-report@1`、`manual-fallback-decision@1`，并生成对应的 `contracts/generated/schemas/*.v1.schema.json`）与 `ResolveReferenceOutput` 可选输出字段 `command_check`（`contracts/src/tools.ts`）；数据库迁移（仍停在 `5`）、六个工具输入与既有 schema 均未改，完全向后兼容 `release/2026-11-25`。
 - 2026-11-28：词表 `attribution` 的显示用语 `ui` 为 `producer_error` 补齐「编写模型的问题」、为 `target_side` 补齐「设备的问题」（`ATTRIBUTION_UI` 供界面与交付展示使用，正式枚举代码与 `label` 不变；依据目标页面第 12 步第 5 种 / `12-4`），重生成合约与随附包词表并重签 `failure-attribution`、`recompose`、`case-compile`；运行引擎 `hub/runs/engine/evaluate.ts` 对携带 `request_kind: 'clarification'` 澄清意图的 `declared_skip` 保留 `clarification` 请求种类，其余跳过保持 `repair`。数据库迁移与六个 MCP 工具输入输出格式不变。
 - 2026-11-28：数据库迁移 `5`（`knowledge_space_search_record`，只在 `knowledge_space_search(record, version)` 建索引，只能向前；回退要用切换前的备份；合约、接口与记录格式不变），用于加快按当前版本筛选知识全文检索，并配合记录索引批查询、运行统计与待回应请求批读消除控制台总览、知识与搜索页的 N+1 查表。
 - 2026-11-28：Hub（`T2` HTTP 不可变缓存、压缩包与引擎 `objects`）：`hub/rules/sandbox` 新增 `SandboxOptions.objects` 顶层注入（兼容未传递 `objects` 的已有函数与旧包）；`hub/runs/engine/evaluate.ts` 对 `run.groups` 按摘要解析一次后注入并新增基于输入摘要的确定性 `fact` 核对 `checkActionCache`（仅缓存确定性 `support`/`refute`，不缓存 `unknown`）；`/run-export/<run>/sources/<sha>`、`/knowledge` 与 `/local-tools/<pack>` 返回 `Cache-Control: private, max-age=31536000, immutable`、`Vary: accept` 与权鉴后生效的 `ETag`/`If-None-Match`（`304`），`/local-tools/<pack>` 按 `Accept: application/gzip` 协商返回确定性 POSIX ustar `.tar.gz`。

@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schema": {
+      "type": "string",
+      "const": "rag-retrieve-result@1"
+    },
+    "flow_id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "evidence_status": {
+      "type": "string",
+      "enum": [
+        "found",
+        "not_in_manual",
+        "partial_search"
+      ]
+    },
+    "searched_sources": {
+      "maxItems": 100,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "maxLength": 512
+      }
+    },
+    "hits": {
+      "maxItems": 50,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "chunk_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 32768
+          },
+          "score": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "provenance_ref": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          }
+        },
+        "required": [
+          "chunk_id",
+          "text",
+          "score",
+          "provenance_ref"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "audit_provenance_ref": {
+      "type": "string",
+      "maxLength": 256
+    }
+  },
+  "required": [
+    "schema",
+    "flow_id",
+    "evidence_status",
+    "searched_sources",
+    "hits",
+    "audit_provenance_ref"
+  ],
+  "additionalProperties": false
+}
