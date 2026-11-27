@@ -224,7 +224,7 @@ const tls: Handler = async (args, context, io) => {
   if (result.createdAuthority) {
     io.stdout(`已建立证书颁发机构：${result.paths.authorityCert}`);
     io.stdout(`SHA-256 指纹：${result.authorityFingerprint}`);
-    io.stdout('让浏览器和 Circle 信任这份证书：在浏览器或系统钥匙串里导入它，Circle 在设置的 trust_cert_files 里加上它；信任前核对指纹');
+    io.stdout('连接内置 HTTPS 前请核对上面的 SHA-256 指纹；浏览器和 Circle 各自在首次打开或首次连接时确认一次即可，不需要手动导入证书或重启');
   } else {
     io.stdout(`沿用已有的证书颁发机构：${result.paths.authorityCert}（指纹 ${result.authorityFingerprint}）`);
   }

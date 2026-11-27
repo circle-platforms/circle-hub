@@ -562,7 +562,7 @@ export async function resultPage(ctx: PageContext, action: Action, runs: Command
   const body = html`${await Promise.all(steps.map(async (step, index) => several
     ? card({ title: `第 ${index + 1} 步`, meta: html`<code>${await displayCommandLine(ctx, step.argv, form)}</code>` }, runLines(step.run, action.once === true ? onceNotice(step.argv) : null))
     : card(null, runLines(step.run, action.once === true ? action.onceNotice ?? TOKEN_ONCE : null))))}`;
-  const trust = ctx.secure ? '把颁发机构证书加入 trust_cert_files。' : '';
+  const trust = ctx.secure ? '首次连接时核对页眉或登录页上的 SHA-256 指纹并确认一次即可，无需手动导入证书。' : '';
   const connected = html`<p>${link('/console/team','查看团队')}</p>`;
   const afterMember = last.code !== 0 || action !== ACTIONS['member-add'] || form === undefined
     ? ''
