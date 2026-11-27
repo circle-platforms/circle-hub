@@ -70,7 +70,7 @@ export class FakeWorkflowStore implements WorkflowStore {
     if (this.#withdrawn.has(id)) return null;
     if (user.role !== 'admin' && !this.#assigned.get(user.id)?.has(id)) return null;
     const versions = this.#versions.get(id) ?? [];
-    const selected=(version === null ? versions[versions.length - 1] : versions.find((v) => v.pack.version === version)) ?? null;
+    const selected=(version === null ? versions[versions.length - 1] : versions.findLast((v) => v.pack.version === version)) ?? null;
     if(selected?.pack.space&&selected.pack.space!=='team')await this.freezePersonal?.(selected);
     return selected;
   }

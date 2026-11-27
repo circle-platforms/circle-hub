@@ -57,7 +57,7 @@ const SOURCES: Readonly<Partial<Record<LiveEventName, readonly RecordKind[]>>> =
   'system.added': ['authorization'],
   'system.status': ['authorization', 'action'],
   'environment.status': ['authorization', 'action'],
-  'pack.published': ['pack_version'],
+  'pack.published': ['pack_version', 'authorization'],
   'knowledge.published': ['root_pointer'],
 };
 /** Records read per kind and tick: pages of PAGE, at most PAGES of them. */
@@ -130,6 +130,10 @@ export function eventsOf(record: Pick<StoredRecord, 'kind' | 'digest' | 'body'>)
     case 'authorization': {
       // A business system is a resource configuration of the whole Hub: the first decision for its id adds it, a later
       // one changes it (enabled, disabled, changed). A runtime environment is the configuration of an executor.
+      if (body.permission === 'publish' && body.revoked === false && typeof body.object === 'string') {
+        const at = body.object.lastIndexOf('@');
+        return at > 0 ? [{ name: 'pack.published', data: { pack: body.object.slice(0, at), version: body.object.slice(at + 1) } }] : [];
+      }
       if (body.permission !== RESOURCE_CONFIG || typeof body.object !== 'string') return [];
       if (RESOURCE_ID.test(body.object)) {
         return body.revoked === false && body.supersedes === null

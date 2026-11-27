@@ -138,7 +138,7 @@ export async function teamPage(ctx:PageContext,member?:string):Promise<PageResul
  }else if(selectedUser?.deleted_at){
   inspector=html`<div data-inspector-content><div class="ch-actions"><span class="ch-tag">成员</span>${chip(uiLabelOf('account_status','deleted'),'plain')}</div><h2 class="ch-panel-title">${uiLabelOf('account_display_name','deleted_member')}</h2>${definitions([['成员编号',selectedUser.id],['删除时间',when(selectedUser.deleted_at)]])}${ctx.admin?await memberDeletionProgress(ctx,selectedUser.id):''}${await externalIdentityAuditCard(ctx,selectedUser.id)}</div>`;
  }else if(selectedUser){
-  const deletion=ctx.admin&&ctx.url.searchParams.get('deletion')==='preview'?await memberDeletionDialog(ctx,selectedUser.id):html``;
+  const deletion=ctx.admin&&ctx.url.searchParams.get('deletion')==='preview'?await memberDeletionDialog(ctx,selectedUser.id,ctx.url.searchParams.get('handover_to')??undefined):html``;
   confirmations=html`${confirmations}${deletion}`;
   const user=selectedUser,assigned=assignedByUser.get(user.id)??[],canPublish=await authorizations.canPublish(user.id);
   const csrf=ctx.csrf??'';

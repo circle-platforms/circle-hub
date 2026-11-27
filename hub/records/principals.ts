@@ -328,14 +328,20 @@ export class PgPrincipals implements Principals {
     }).finally(retireReadScope);
   }
 
-  async setDisabled(by: Principal, userId: string, disabled: boolean): Promise<User> {
+  async setDisabled(
+    by: Principal,
+    userId: string,
+    disabled: boolean,
+    options?: { beforeDisable?: (target: User, tx: Transaction) => Promise<void> },
+  ): Promise<User> {
     if (typeof disabled !== 'boolean') throw new TypeError('disabled must be a boolean');
     return this.#db.transaction(async (tx) => {
       await this.#db.query('SELECT pg_advisory_xact_lock($1)', [ADMIN_SET_LOCK], tx);
       await this.#decider(tx, by, true);
       const current = await this.#locked(tx, userId);
+      if (disabled && !current.disabled && isAdmin(current)) await this.#keepAnAdmin(tx, current.id);
+      if (disabled && options?.beforeDisable) await options.beforeDisable(current, tx);
       if (current.disabled === disabled) return current;
-      if (disabled && isAdmin(current)) await this.#keepAnAdmin(tx, current.id);
       const updated = await this.#update(tx, current, { role: current.role, disabled }, by.id);
       if (disabled) {
         const at = this.#now().toISOString();

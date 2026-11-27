@@ -434,3 +434,31 @@ test('waiting for the mutation lock does not backdate a capped acquisition to tr
     assert.ok(since.getTime()>=checkpoint.getTime(),'acquisition clock must be read after obtaining the lock');
   }finally{release();await Promise.allSettled([blocking,attempt]);db.query=original;}
 });
+
+test('releaseForUser and transferRegistrations act atomically with guard checks and audit records', async () => {
+  const service = new LeaseService(db, { now: clock('2026-10-25T08:00:00Z') });
+  const admin = { user: 'usr_0123456789abcdefghjkmnpqa1', run: 'run_0123456789abcdefghjkmnpqa1' };
+  const leaver = { user: 'usr_0123456789abcdefghjkmnpqa2', run: 'run_0123456789abcdefghjkmnpqa2' };
+  const receiver = 'usr_0123456789abcdefghjkmnpqa3';
+  assert.ok((await service.register({ prefix: 'handover/one/', declaredPrefix: 'handover/', owner: leaver.user, by: admin.user, admin: true, reason: '合成初始登记' })).ok);
+  assert.ok((await service.acquire({ keys: ['handover/one/a', 'handover/one/b'], prefix: 'handover/', holder: leaver })).ok);
+  assert.deepEqual((await service.activeForUser(leaver.user)).map((r) => r.key), ['handover/one/a', 'handover/one/b']);
+  await assert.rejects(service.releaseForUser({
+    userId: leaver.user,
+    by: admin.user,
+    reason: '测试守卫拒绝',
+    guard: async () => { throw new Error('unfinished remote job'); },
+  }), /unfinished remote job/);
+  assert.equal((await service.activeForUser(leaver.user)).length, 2, 'guard rejection keeps leases held');
+  const released = await service.releaseForUser({ userId: leaver.user, by: admin.user, reason: '成员停用自动释放' });
+  assert.equal(released.released, 2);
+  assert.deepEqual(released.keys, ['handover/one/a', 'handover/one/b']);
+  assert.deepEqual(await service.activeForUser(leaver.user), []);
+  assert.deepEqual(await service.ownedPrefixes(leaver.user), ['handover/one/']);
+  assert.deepEqual(await service.transferRegistrations({ from: leaver.user, to: receiver, by: admin.user, reason: '成员离职交接' }), ['handover/one/']);
+  assert.deepEqual(await service.ownedPrefixes(leaver.user), []);
+  assert.deepEqual(await service.ownedPrefixes(receiver), ['handover/one/']);
+  const actions = await service.actionLog('handover/one/');
+  assert.ok(actions.some((a) => a.op === 'force_release' && a.reason === '成员停用自动释放'));
+  assert.ok(actions.some((a) => a.op === 'register' && a.owner === receiver && a.previous_owner === leaver.user && a.reason === '成员离职交接'));
+});

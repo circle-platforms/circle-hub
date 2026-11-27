@@ -405,7 +405,7 @@ describe('operations and commands', () => {
     assert.ok(connections.body.includes(`circle-hub resource disable ${resource.id}`) || connections.body.includes(`circle-hub resource enable ${resource.id}`));
     assert.ok((await get('/console/connections?tab=environments', admin)).body.includes('这个 Hub 进程未接入在运行环境上执行'), 'no runtime environments without the dispatch port');
     const pack = await get('/console/workflows/review', admin);
-    managementForm(pack.body,'pack-retire',{pack:'review@1.0.0'});
+    assert.doesNotMatch(pack.body, /pack-retire/);
     assert.ok(pack.body.includes('要求项') && pack.body.includes('检查项'));
     for (const path of ['/console/workflows/absent', '/console/workflows/__proto__', '/console/packs', '/console/operations/backup']) assert.equal((await get(path, admin)).status, 404, path);
     assert.match(CSS, /\.ch-dialog:target/);

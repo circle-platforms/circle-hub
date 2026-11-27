@@ -189,11 +189,13 @@ export function createWorkflowStore(registry: PackRegistry): WorkflowStore {
       if (account === null) return 'disabled';
       const parsed = parsePackRef(ref);
       if (parsed === null) return 'unknown';
-      // A bare id names the newest version that is not withdrawn; with every version withdrawn there is none to use.
-      const info = parsed.version === null ? await registry.latestVersion(parsed.id) : await registry.getVersion(parsed.id, parsed.version);
-      if (info === null) return parsed.version === null && (await registry.publications(parsed.id)).length > 0 ? 'withdrawn' : 'unknown';
-      if (info.withdrawn) return 'withdrawn';
-      if (info.kind==='skill'&&!(await registry.installedSkills()).some(p=>p.info.digest===info.digest)) return 'uninstalled';
+      // Only the current published version of a team pack exists; explicit historical revocations stay `withdrawn` for read-only audit compatibility.
+      const current = await registry.latestVersion(parsed.id);
+      if (current === null || (parsed.version !== null && current.version !== parsed.version)) {
+        const probe = parsed.version === null ? parsed.id : ref;
+        return (await registry.hasRevoked?.(probe)) ? 'withdrawn' : 'unknown';
+      }
+      if (current.kind==='skill'&&!(await registry.installedSkills()).some(p=>p.info.digest===current.digest)) return 'uninstalled';
       if (!(await registry.canUse(account.id, parsed.id))) return 'unassigned';
       return null;
     },

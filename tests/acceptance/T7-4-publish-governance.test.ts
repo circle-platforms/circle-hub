@@ -26,14 +26,23 @@ test('T7-4 positive and negative publish samples run before publication; only th
  assert.equal(first.version.owner,bed.alice.id);assert.equal(first.report.samples.passed,4);
  assert.equal(await bed.kit.authorizations.isPublished(id+'@1.0.0',first.version.digest),true);
  const other=await bed.attempt(bed.bob,workflowPack({id,version:'1.0.1'}));assert.equal(other.ok,false);if(!other.ok)assert.ok(other.problems.some(problem=>problem.rule==='publish.not_owner'));
+ // Per agy-1127-goal.md Step 05 (05-3), an enabled admin with publish right may overwrite another user's team pack and becomes its owner.
  await bed.kit.authorizations.grantPublishRight(bed.admin,bed.admin.id);
- const administrator=await bed.attempt(bed.admin,workflowPack({id,version:'1.0.1'}));assert.equal(administrator.ok,false);if(!administrator.ok)assert.ok(administrator.problems.some(problem=>problem.rule==='publish.not_owner'));
- const next=await bed.publish(bed.alice,workflowPack({id,version:'1.0.1'}));assert.equal(next.version.owner,bed.alice.id);
+ const administrator=await bed.attempt(bed.admin,workflowPack({id,version:'1.0.1'}));assert.equal(administrator.ok,true);
+ if(administrator.ok)assert.equal(administrator.version.owner,bed.admin.id);
+ assert.equal(await bed.kit.authorizations.ownerOf(id),bed.admin.id);
+ const priorOwnerBlocked=await bed.attempt(bed.alice,workflowPack({id,version:'1.0.2'}));assert.equal(priorOwnerBlocked.ok,false);if(!priorOwnerBlocked.ok)assert.ok(priorOwnerBlocked.problems.some(problem=>problem.rule==='publish.not_owner'));
+ await bed.registry.transferOwner(bed.admin,id,bed.alice.id,'交还维护人');
+ assert.equal(await bed.kit.authorizations.ownerOf(id),bed.alice.id);
+ const next=await bed.publish(bed.alice,workflowPack({id,version:'1.0.2'}));assert.equal(next.version.owner,bed.alice.id);
+ assert.equal(await bed.registry.resolve(id+'@1.0.1'),null,'overwritten version cannot be resolved');
  await assert.rejects(bed.registry.assign(bed.alice,bed.carol.id,id),AccessError);
  await bed.registry.assign(bed.admin,bed.carol.id,id);assert.equal(await bed.kit.authorizations.canUse(bed.carol.id,id),true);
- await assert.rejects(bed.registry.retire(bed.alice,id,'1.0.0'),AccessError);
- await bed.registry.retire(bed.admin,id,'1.0.0');assert.equal(await bed.registry.resolve(id+'@1.0.0'),null);
- assert.equal((await bed.registry.byDigest(first.version.digest))?.withdrawn,true,'old bytes remain addressable after withdrawal');
+ // Single current version (05-1): only 1.0.2 stays published; re-publishing 1.0.0 overwrites back cleanly.
+ assert.deepEqual((await bed.registry.publications(id)).map(p=>p.version),['1.0.2']);
+ const back=await bed.publish(bed.alice,workflowPack({id}));
+ assert.equal(back.version.version,'1.0.0');
+ assert.equal(await bed.registry.resolve(id+'@1.0.2'),null);
 });
 
 test('T7-4 author-only sample marks and withdrawn-rule labels remain visible without changing historical receipts',async t=>{
@@ -54,7 +63,7 @@ test('T7-4 author-only sample marks and withdrawn-rule labels remain visible wit
  await bed.hub.hub.registry.unassign(bed.hub.admin.principal,bed.reviewer.user.id,id);
  assert.equal((await bed.hub.deps.runs.getRun(bed.reviewer.principal,run.run))!.rule_withdrawn,undefined,'unassignment is not rule withdrawal');
  await bed.hub.hub.registry.assign(bed.hub.admin.principal,bed.reviewer.user.id,id);
-await bed.hub.hub.registry.retire(bed.hub.admin.principal,id,version,'合成规则撤回');
+ await bed.hub.records.authorizations.revoke(bed.hub.admin.principal,{permission:'publish',subject:bed.hub.admin.user.id,object:`${id}@${version}`,note:'合成规则撤回'});
  const refused=await client.call('start_run',{pack:run.pack,product:bed.second.names[0],version:'2.1',inputs:{subject:{reference:subject}}});
  assert.equal(refused.isError,true);assert.ok(refused.out.errors.some(error=>error.code==='SOURCE_ABSENT'&&/已退役/.test(error.message)),JSON.stringify(refused.out.errors));
  assert.equal(JSON.stringify((await bed.hub.records.store.get(record))!.body),before,'withdrawal never edits the stored conclusion');
@@ -70,7 +79,8 @@ await bed.hub.hub.registry.retire(bed.hub.admin.principal,id,version,'合成规�
  const productionRun=production.out.run!;
  const produced=(await bed.hub.deps.runs.getRun(bed.reviewer.principal,productionRun.run))!;assert.ok(produced.production);
  const productionBytes=JSON.stringify(produced.production.result),productionRecord=produced.production.record;
- const [producer,producerVersion]=productionRun.pack.split('@');await bed.hub.hub.registry.retire(bed.hub.admin.principal,producer,producerVersion,'合成生产规则撤回');
+ const [producer,producerVersion]=productionRun.pack.split('@');
+ await bed.hub.records.authorizations.revoke(bed.hub.admin.principal,{permission:'publish',subject:bed.hub.admin.user.id,object:`${producer}@${producerVersion}`,note:'合成生产规则撤回'});
  const projected=(await bed.hub.deps.runs.getRun(bed.reviewer.principal,productionRun.run))!;
  assert.equal(projected.rule_withdrawn,true);assert.equal(projected.production!.record,productionRecord);assert.equal(JSON.stringify(projected.production!.result),productionBytes);
  const productionPage=await consoleClient.get('/console/results/'+productionRun.run);assert.equal(productionPage.status,200);assert.ok(productionPage.body.includes('规则已撤回（版本已退役）'));

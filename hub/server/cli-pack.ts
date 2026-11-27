@@ -23,7 +23,7 @@ import { parse, decided } from './cli-arguments.ts';
 import type { Session } from './cli-session.ts';
 import { staleExecutorLines } from './cli-job.ts';
 export const PACK_USAGE =
-  'pack install <通用技能@版本> | uninstall <通用技能> | publish <目录> [--stage] [--dry-run] [--answer-request <请求摘要> ...] | grant-publish <用户> | revoke-publish <用户> | assign <用户> <工作流> | assign <工作流> --team=<团队名或ID> | unassign <用户> <工作流> | unassign <工作流> --team=<团队名或ID> | retire <发布版本> | activate <产品知识来源> | deactivate <产品知识来源> | list | shapes <工作流>';
+  'pack install <通用技能@版本> | uninstall <通用技能> | publish <目录> [--stage] [--dry-run] [--answer-request <请求摘要> ...] | grant-publish <用户> | revoke-publish <用户> | transfer <包> <用户> [--reason=<理由>] | assign <用户> <工作流> | assign <工作流> --team=<团队名或ID> | unassign <用户> <工作流> | unassign <工作流> --team=<团队名或ID> | activate <产品知识来源> | deactivate <产品知识来源> | list | shapes <工作流>';
 function problemLine(problem: PackProblem): string {
   const where = [problem.file, problem.field ?? (problem.line === undefined ? '' : `第 ${problem.line} 行`)].filter((part) => part !== '').join(' ');
   return `- [${problem.rule}] ${where}：${problem.message}（处理：${problem.fix}）`;
@@ -274,6 +274,16 @@ export async function packCommand(session: Session, args: readonly string[]): Pr
       session.out(`${user.deleted_at?uiLabelOf('account_display_name','deleted_member'):user.name}（${user.id}）${sub === 'grant-publish' ? '有了发布权' : '的发布权已撤销'}`);
       return 0;
     }
+    case 'transfer': {
+      const { positionals, values } = parse(rest, { reason: { type: 'string' } }, 2);
+      const packId = packIdOf(positionals[0], '转移所有者');
+      const admin = await session.admin();
+      const target = await session.user(positionals[1]);
+      const hub = await session.hub();
+      await decided(() => hub.registry.transferOwner(admin, packId, target.id, values.reason ?? null));
+      session.out(`已把包 ${packId} 的所有者转移给 ${target.deleted_at ? uiLabelOf('account_display_name', 'deleted_member') : target.name}（${target.id}）`);
+      return 0;
+    }
     case 'assign':
     case 'unassign': {
       const { positionals, values } = parse(rest, { team: { type: 'string' }, note: { type: 'string' } }, 1, 2);
@@ -301,17 +311,6 @@ export async function packCommand(session: Session, args: readonly string[]): Pr
       const packTitle = (await hub.registry.latestVersion(packId))?.title ?? packId;
       // The withdrawal is of the personal assignment only: what a team of the account is assigned stays usable.
       session.out(sub === 'assign' ? `已把 ${packTitle} 分配给 ${name}` : `已撤回 ${name} 的 ${packTitle} 个人分配；经团队分配的不受影响`);
-      return 0;
-    }
-    case 'retire': {
-      const { positionals } = parse(rest, {}, 1);
-      const ref = parsePackRef(positionals[0]);
-      if (ref === null || ref.version === null) throw new UsageError(`退役要写 <包号>@<版本>：${positionals[0].slice(0, 120)}`);
-      const admin = await session.admin();
-      const hub = await session.hub();
-      await decided(() => hub.registry.retire(admin, ref.id, ref.version as string));
-      hub.connectors.refresh();
-      session.out(`${ref.id}@${ref.version} 已退役：新的运行不再用它，已有的运行照常读取和完成`);
       return 0;
     }
     case 'activate':

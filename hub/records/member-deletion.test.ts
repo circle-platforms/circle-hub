@@ -94,3 +94,26 @@ test('deleting an uploader retains only a genuine frozen ordinary-upload declara
  assert.ok(await w.kit.artifacts.sourceForRun(other,artifact.body.sha256,snapshot.run));assert.ok(await w.kit.artifacts.sourceForRun(w.admin,artifact.body.sha256,snapshot.run));assert.equal(await w.kit.artifacts.source(other,artifact.body.sha256),null);assert.equal(await w.kit.artifacts.source(w.admin,artifact.body.sha256),null);assert.deepEqual((await w.kit.store.get(run.digest))?.body,snapshot);
  assert.equal((await w.db.query('SELECT count(*)::int n FROM personal_payloads WHERE owner=$1',[w.member.id])).rows[0].n,0);
 });
+
+test('handover targets earliest active admin by default, honors explicit admin override, and transfers team packs atomically',async t=>{
+ const w=await world(t);
+ const adminB=await w.kit.principals.createUser(w.admin,'synthetic-second-handover-admin','admin');
+ const adminDisabled=await w.kit.principals.createUser(w.admin,'synthetic-disabled-admin','admin');
+ await w.kit.principals.setDisabled(w.admin,adminDisabled.id,true);
+ await w.kit.authorizations.grantPublishRight(w.admin,w.member.id);
+ await w.kit.authorizations.grant(w.member,{permission:'publish',subject:w.member.id,object:'synthetic-team-handover@1.0.0',bound:'a'.repeat(64)});
+ const previewByB=await w.deletions.preview(adminB,w.member.id);
+ assert.equal(previewByB.handover_to,w.admin.id);
+ assert.equal(previewByB.handover_source,'earliest');
+ assert.deepEqual(previewByB.handover_assets?.team_packs,['synthetic-team-handover']);
+ await assert.rejects(w.deletions.preview(adminB,w.member.id,{handoverTo:adminDisabled.id}),/启用中的管理员/);
+ await assert.rejects(w.deletions.preview(adminB,w.member.id,{handoverTo:w.member.id}),/成员自己/);
+ const explicitPreview=await w.deletions.preview(adminB,w.member.id,{handoverTo:adminB.id});
+ assert.equal(explicitPreview.handover_to,adminB.id);
+ assert.equal(explicitPreview.handover_source,'explicit');
+ await assert.rejects(w.deletions.prepare(adminB,{...previewByB,handover_to:adminB.id,operation_id:randomUUID()}),/重新检查/);
+ const intent=await w.deletions.prepare(adminB,{...previewByB,operation_id:randomUUID()});
+ await w.deletions.finish(adminB,w.member.id,intent.operation_id);
+ assert.equal(await w.kit.authorizations.ownerOf('synthetic-team-handover'),w.admin.id);
+ assert.deepEqual(await w.kit.authorizations.ownedPacks(w.member.id),[]);
+});

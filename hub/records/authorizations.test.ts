@@ -207,11 +207,15 @@ test('a publication needs the publish right, a SHA-256 bound and the pack owner;
   // Withdrawn by an admin: not published, and an admin's withdrawal under another subject changes nothing for the owner.
   await a.revoke(admin, { permission: 'publish', subject: alice.id, object: 'case-review@1.0.0', note: '退役' });
   assert.equal(await a.publication('case-review@1.0.0'), null);
+  assert.equal(await a.hasRevokedPublication('case-review@1.0.0'), true);
   await a.revoke(admin, { permission: 'publish', subject: bob.id, object: 'case-review@1.1.0' });
   assert.equal(await a.isPublished('case-review@1.1.0', v2), true);
-  // The owner may list the withdrawn version again with the same content; ownership outlives a revoked publish right.
+  assert.equal((await a.currentPublication('case-review'))?.body.object, 'case-review@1.1.0');
+  // Re-publishing 1.0.0 with the same content overwrites 1.1.0 as current publication (05-1); ownership outlives a revoked publish right.
   await publish(alice, 'case-review@1.0.0', v1);
   assert.equal(await a.isPublished('case-review@1.0.0', v1), true);
+  assert.equal(await a.hasRevokedPublication('case-review@1.0.0'), false);
+  assert.equal((await a.currentPublication('case-review'))?.body.object, 'case-review@1.0.0');
   await a.revokePublishRight(admin, alice.id);
   await assert.rejects(publish(alice, 'case-review@1.2.0', v2), AccessError);
   assert.equal(await a.ownerOf('case-review'), alice.id);
@@ -346,4 +350,31 @@ test('pack audiences follow current assignments with one append-only share decis
   await assert.rejects(kit.authorizations.shares(alice, object), AccessError);
   await kit.authorizations.share(admin, object, [alice.id]);
   assert.deepEqual((await kit.authorizations.shares(admin, object)).map(r => r.body.subject), [alice.id]);
+});
+
+test('enabled admin overwrite and explicit transferPackOwnership update ownerOf and ownedPacks (05-3)', async t => {
+  const kit = await openTestRecords({ postgres }); t.after(() => kit.close());
+  const { admin, alice, bob } = await setup(kit);
+  await kit.authorizations.grantPublishRight(admin, alice.id);
+  await kit.authorizations.grantPublishRight(admin, admin.id);
+  await kit.authorizations.grant(alice, { permission: 'publish', subject: alice.id, object: 'team-pack@1.0.0', bound: digestOf({ v: 1 }) });
+  assert.deepEqual(await kit.authorizations.ownedPacks(alice.id), ['team-pack']);
+  assert.equal(await kit.authorizations.ownerOf('team-pack'), alice.id);
+
+  // Another non-admin cannot overwrite alice's pack.
+  await assert.rejects(kit.authorizations.grant(bob, { permission: 'publish', subject: bob.id, object: 'team-pack@1.0.1', bound: digestOf({ v: 2 }) }), AccessError);
+
+  // Enabled admin overwrites and becomes owner.
+  await kit.authorizations.grant(admin, { permission: 'publish', subject: admin.id, object: 'team-pack@1.0.1', bound: digestOf({ v: 2 }) });
+  assert.equal(await kit.authorizations.ownerOf('team-pack'), admin.id);
+  assert.deepEqual(await kit.authorizations.ownedPacks(alice.id), []);
+  assert.deepEqual(await kit.authorizations.ownedPacks(admin.id), ['team-pack']);
+
+  // Explicit transfer moves ownership to bob and keeps current publication active.
+  await assert.rejects(kit.authorizations.transferPackOwnership(alice, 'team-pack', bob.id), AccessError);
+  await kit.authorizations.transferPackOwnership(admin, 'team-pack', bob.id, '交接测试');
+  assert.equal(await kit.authorizations.ownerOf('team-pack'), bob.id);
+  assert.deepEqual(await kit.authorizations.ownedPacks(bob.id), ['team-pack']);
+  assert.deepEqual(await kit.authorizations.ownedPacks(admin.id), []);
+  assert.equal((await kit.authorizations.currentPublication('team-pack'))?.body.bound, digestOf({ v: 2 }));
 });

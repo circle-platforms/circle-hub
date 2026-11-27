@@ -211,10 +211,10 @@ describe('createTestHub', () => {
   });
 
   test('the four reasons a pack cannot be used are said in one sentence by start_run, list_task_packs and the local-tools download, each ending with where the usable ones are listed', async (t) => {
-    // One name never published, a workflow pack retired, a skill pack published and not installed, a workflow pack not assigned.
+    // One name never published, a historical revoked workflow pack, a skill pack published and not installed, a workflow pack not assigned.
     const hub = await createTestHub({ postgres, repositoryPacks: false, xmlSkill: false, packs: [packs.review, locate, packs.xml], stubs: false });
     t.after(() => hub.close());
-    await hub.hub.registry.retire(hub.admin.principal, LOCATE_PACK, '1.0.0');
+    await hub.records.authorizations.revoke(hub.admin.principal, { permission: 'publish', subject: hub.admin.user.id, object: `${LOCATE_PACK}@1.0.0`, note: '历史退役记录' });
     const bob = await hub.createUser('乙');
     const client = await hub.client(bob.token, { sessionId: 'same-words-1' });
     t.after(() => client.close());
@@ -246,7 +246,7 @@ describe('createTestHub', () => {
   test('an enabled secondary administrator reads list_task_packs, local-tools and starts runs without assignment, while withdrawn stays absent (R01 R[1])', async (t) => {
     const hub = await createTestHub({ postgres, repositoryPacks: false, packs: [packs.review, locate], stubs: false });
     t.after(() => hub.close());
-    await hub.hub.registry.retire(hub.admin.principal, LOCATE_PACK, '1.0.0');
+    await hub.records.authorizations.revoke(hub.admin.principal, { permission: 'publish', subject: hub.admin.user.id, object: `${LOCATE_PACK}@1.0.0`, note: '历史退役记录' });
     const admin2 = await hub.createUser('管理员乙', 'admin');
     const client = await hub.client(admin2.token, { sessionId: 'admin-default-1' });
     t.after(() => client.close());

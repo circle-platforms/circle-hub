@@ -27,7 +27,7 @@ export const commands = {
   }),
   memberPublish: (user: string, granted: boolean): CommandDialog => ({
     id: dialogId('member-publish', user), title: '调整发布权',
-    text: '发布权只允许发布本人拥有的内容。', command: command('pack', granted ? 'revoke-publish' : 'grant-publish', user),
+    text: '在职成员持发布权可发布和更新自己的包，管理员持发布权可覆盖更新任何团队包。', command: command('pack', granted ? 'revoke-publish' : 'grant-publish', user),
   }),
   userDisable: (user: { id: string; name: string }): CommandDialog => ({
     id: dialogId('user-disable', user.id), title: `停用成员 ${user.name}`,
@@ -81,11 +81,7 @@ export const commands = {
   }),
   packMaintainer: (pack: string): CommandDialog => ({
     id: dialogId('pack-maintainer', pack), title: '调整维护人',
-    text: `维护人可发布新版本；${pack} 的新版本只能由其所有者发布。`, command: `${command('pack', 'grant-publish', '成员编号')}\n${command('pack', 'revoke-publish', '成员编号')}`,
-  }),
-  packRetire: (ref: string): CommandDialog => ({
-    id: dialogId('pack-retire', ref), title: `退役版本 ${ref}`,
-    text: '退役后该版本不再可用于新任务；已有任务照旧可读、可完成。', command: command('pack', 'retire', ref),
+    text: `维护人可发布新版本；任意启用管理员也可更新 ${pack} 并成为当前所有者，或显式转移所有者。`, command: `${command('pack', 'grant-publish', '成员编号')}\n${command('pack', 'revoke-publish', '成员编号')}\n${command('pack', 'transfer', pack, '成员编号')}`,
   }),
   packActivate: (pack: string, active: boolean): CommandDialog => ({
     id: dialogId(active ? 'pack-deactivate' : 'pack-activate', pack), title: `${active ? '停用' : '启用'}产品知识来源 ${pack}`,

@@ -91,7 +91,7 @@ test('forUser: an assigned user gets the loaded workflow; unknown, unassigned, w
   assert.equal(await store.absence?.(bed.carol, 'demo-review@1.0.0'), 'unassigned');
   assert.equal(await store.absence?.(bed.bob, 'unknown-pack@10.6.0'), 'unknown');
   assert.equal(await store.absence?.(bed.bob, 'demo-review@1.0.0'), null);
-  await bed.registry.retire(bed.admin, 'demo-review', '1.0.0');
+  await bed.kit.authorizations.revoke(bed.admin, { permission: 'publish', subject: bed.alice.id, object: 'demo-review@1.0.0', note: '历史退役兼容性验证' });
   assert.equal(await store.absence?.(bed.bob, 'demo-review@1.0.0'), 'withdrawn');
   assert.equal(await store.forUser(bed.bob, 'demo-review'), null, 'withdrawn: no latest version');
   assert.equal(await store.forUser(bed.bob, 'demo-review@1.0.0'), null, 'withdrawn: not by its version either');
@@ -162,7 +162,7 @@ test('summaries: the packs a user may use, with the names of the bound product l
   assert.deepEqual(bound.products, ['Sprocket'], 'a workflow with product.id binds that line only');
 });
 
-test('summaries read each publish decision once: a further version costs its row, not a row per pack listed', async (t) => {
+test('summaries read each assigned pack current decision once: publishing versions of other packs adds no rows', async (t) => {
   const bed = await testbed(t);
   for (const id of ['first-review', 'second-review', 'third-review']) {
     await bed.publish(bed.alice, workflowPack({ id }));
@@ -174,7 +174,7 @@ test('summaries read each publish decision once: a further version costs its row
   const versions = ['1.0.0', '1.0.1', '1.0.2', '1.0.3', '1.0.4'];
   for (const version of versions) await bed.publish(bed.alice, workflowPack({ id: 'other-review', version }));
   const after = await usageOf(() => store.summaries(bed.bob));
-  assert.equal(after['db.rows'], (before['db.rows'] ?? 0) + versions.length, 'on a real deployment every decision was read again for each pack listed');
+  assert.equal(after['db.rows'], before['db.rows'] ?? 0, 'single current publication lookup per assigned pack ignores unrelated versions');
   assert.equal(after['db.queries'], before['db.queries']);
 });
 
@@ -248,7 +248,7 @@ test('PacksPort: packs by reference, active product lines only, readable product
   await bed.registry.deactivate(bed.admin, 'widget');
   assert.deepEqual([...(await port.readableProducts(bed.bob))], []);
 
-  await bed.registry.retire(bed.admin, 'demo-review', '1.0.0');
+  await bed.kit.authorizations.revoke(bed.admin, { permission: 'publish', subject: bed.alice.id, object: 'demo-review@1.0.0', note: '历史退役兼容性验证' });
   assert.equal(await port.pack('demo-review'), null);
   assert.equal(await port.pack('demo-review@1.0.0'), null);
 });
@@ -282,45 +282,44 @@ test('publishCheckMarks gives a run the marks of the stored publish report (T02 
   assert.deepEqual(marks, { titles: [], codes: ['author_samples_only'] });
   assert.deepEqual(marks, Object.fromEntries(version.report.checks.map((c) => [c.check, c.marks])), 'the same marks as the stored report');
   // Withdrawn: the frozen version still loads by digest while the reference names nothing usable.
-  await bed.registry.retire(bed.admin, 'demo-review', '1.0.0');
+  await bed.kit.authorizations.revoke(bed.admin, { permission: 'publish', subject: bed.alice.id, object: 'demo-review@1.0.0', note: '历史退役兼容性验证' });
   assert.equal(await createPacksPort(bed.registry).pack('demo-review@1.0.0'), null);
   assert.ok(await store.byDigest(version.digest));
   assert.equal((await bed.registry.byDigest(version.digest))?.withdrawn, true);
 });
 
-test('PackCatalogPort: a user lists the packs assigned to them, an admin every version with owner, digest, withdrawal, activation, samples and assignments', async (t) => {
+test('PackCatalogPort: a user lists assigned packs and an admin sees the single current version with owner, digest, activation, samples and assignments', async (t) => {
   const bed = await testbed(t);
-  const first = await bed.publish(bed.alice, workflowPack());
-  await bed.publish(bed.alice, workflowPack({ version: '1.1.0' }));
+  await bed.publish(bed.alice, workflowPack());
+  const second = await bed.publish(bed.alice, workflowPack({ version: '1.1.0' }));
   await bed.publish(bed.bob, productPack());
   await bed.registry.activate(bed.admin, 'widget');
   await bed.registry.assign(bed.admin, bed.bob.id, 'demo-review');
-  await bed.registry.retire(bed.admin, 'demo-review', '1.1.0');
   const catalog = createPackCatalog(bed.registry);
 
   const mine = await catalog.list(bed.bob);
   assert.equal(mine.length, 1);
-  assert.equal(mine[0].version, '1.0.0', 'the newest version that is not withdrawn');
+  assert.equal(mine[0].version, '1.1.0', 'publishing a new version replaces the previous one');
   assert.equal(mine[0].assigned_to, undefined, 'assignments are for admins');
   assert.deepEqual(await catalog.list(bed.carol), []);
   assert.deepEqual(await catalog.list(ghost), []);
 
   const everything = await catalog.list(bed.admin);
   const row = (id: string, version: string) => everything.find((l) => l.id === id && l.version === version);
-  assert.deepEqual(row('demo-review', '1.0.0'), {
+  assert.equal(everything.filter((l) => l.id === 'demo-review').length, 1);
+  assert.deepEqual(row('demo-review', '1.1.0'), {
     id: 'demo-review',
-    version: '1.0.0',
+    version: '1.1.0',
     kind: 'workflow',
     title: '合成评审',
     owner: bed.alice.id,
-    digest: first.version.digest,
-    published_at: first.version.published_at,
+    digest: second.version.digest,
+    published_at: second.version.published_at,
     withdrawn: false,
     active: false,
     samples: { author: 3, returned_counterexample: 1, retained_delivery: 0 },
     assigned_to: [bed.bob.id],
   });
-  assert.equal(row('demo-review', '1.1.0')?.withdrawn, true);
   assert.equal(row('widget', '1.0.0')?.active, true);
   assert.equal(row('widget', '1.0.0')?.owner, bed.bob.id);
   assert.deepEqual(row('widget', '1.0.0')?.assigned_to, []);
@@ -353,7 +352,7 @@ test('enabled admins use published team workflows by default while withdrawn, di
   const bed = await testbed(t);
   await bed.publish(bed.alice, workflowPack());
   await bed.publish(bed.alice, workflowPack({ id: 'retired-flow' }));
-  await bed.registry.retire(bed.admin, 'retired-flow', '1.0.0');
+  await bed.kit.authorizations.revoke(bed.admin, { permission: 'publish', subject: bed.alice.id, object: 'retired-flow@1.0.0', note: '历史退役兼容性验证' });
   const priv = await bed.registry.personal!.publish(bed.carol, (await bed.write(workflowPack({ id: 'carol-private' }))).dir);
   assert.equal(priv.ok, true);
   const created = await bed.kit.principals.createUser(bed.admin, '管理员乙', 'admin');

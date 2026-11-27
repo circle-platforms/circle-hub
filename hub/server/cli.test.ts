@@ -854,3 +854,49 @@ test('member deletion commands are read-only until confirmed, compare the previe
   for(const args of [['token','list'],['token','list',member.id]]){const listed=await run(args,env,operator);assert.equal(listed.code,0,listed.text);assert.ok(listed.text.includes(memberToken.id)&&listed.text.includes(member.id)&&listed.text.includes(uiLabelOf('account_display_name','deleted_member')));assert.ok(!listed.text.includes(member.name));assert.ok(!listed.text.includes(memberToken.token));}
  }finally{await kit.close();}
 });
+
+test('user disable releases held leases atomically unless an unfinished dispatch job exists, and user delete supports --handover-to', async t => {
+ const env = await migrated();
+ const kit = await openRecords(loadServerConfig(env), { migrate: false });
+ t.after(() => kit.close());
+ const { newId, Database, createPool } = await import('../records/api.ts');
+ const db = new Database(createPool(loadServerConfig(env).database, 2));
+ t.after(() => db.end());
+ const { LeaseService } = await import('../leases/api.ts');
+ const leases = new LeaseService(db, { records: kit.store });
+ const { user: earliest, token } = await kit.principals.bootstrapAdmin('合成最早管理员');
+ const secondAdmin = await kit.principals.createUser(earliest, '合成第二管理员', 'admin');
+ const member = await kit.principals.createUser(earliest, '合成交接成员');
+ const other = await kit.principals.createUser(earliest, '合成同组接手成员');
+ const operator = tokensIn(memoryOperatorTokens(token.token, 'synthetic-handover-cli-op'));
+ // Unfinished dispatch job blocks disabling without releasing leases.
+ assert.ok((await leases.register({ prefix: 'cli-handover/one/', declaredPrefix: 'cli-handover/', owner: member.id, by: earliest.id, admin: true, reason: '合成前缀' })).ok);
+ assert.ok((await leases.acquire({ keys: ['cli-handover/one/env-1'], prefix: 'cli-handover/', holder: { user: member.id, run: newId('run') } })).ok);
+ const time = new Date().toISOString();
+ const job = 'a'.repeat(64);
+ const binding = { job, initiated_by: member.id, user: member.id, executor: 'synthetic', executor_digest: 'b'.repeat(64), target_key: 'synthetic', input: null, resources: ['cli-handover/one/env-1'] };
+ await kit.store.put({ kind: 'action', schema: 'action@1', provenance: 'observed', created_at: time, body: { action: 'validate', run: null, item: null, inputs: [], component: 'dispatch@1', lease: null, started_at: time, ended_at: time, result: 'completed', error_code: null, acceptance: null, codes: [], detail: { job, phase: 'reservation', binding } }, index: [{ key: 'dispatch.phase', value: 'reservation' }, { key: 'dispatch.job', value: job }] });
+ const blocked = await run(['user', 'disable', member.name], env, operator);
+ assert.equal(blocked.code, 1, blocked.text);
+ assert.match(blocked.text, /还没有终态/);
+ assert.equal((await kit.principals.get(member.id))?.disabled, false);
+ assert.equal((await leases.activeForUser(member.id)).length, 1);
+ // Once the job finishes, disabling succeeds and releases the lease immediately.
+ await kit.store.put({ kind: 'action', schema: 'action@1', provenance: 'observed', created_at: time, body: { action: 'validate', run: null, item: null, inputs: [], component: 'dispatch@1', lease: null, started_at: time, ended_at: time, result: 'completed', error_code: null, acceptance: null, codes: [], detail: { job, phase: 'complete', done: true } }, index: [{ key: 'dispatch.job', value: job }] });
+ const disabled = await run(['user', 'disable', member.name], env, operator);
+ assert.equal(disabled.code, 0, disabled.text);
+ assert.equal((await kit.principals.get(member.id))?.disabled, true);
+ assert.equal((await leases.activeForUser(member.id)).length, 0);
+ assert.ok((await leases.acquire({ keys: ['cli-handover/one/env-1'], prefix: 'cli-handover/', holder: { user: other.id, run: newId('run') } })).ok);
+ // Delete with explicit --handover-to transfers lease registration to secondAdmin, not earliest.
+ const dryRun = await run(['user', 'delete', member.id, '--dry-run', '--json', '--handover-to', secondAdmin.name], env, operator);
+ assert.equal(dryRun.code, 0, dryRun.text);
+ const check = JSON.parse(dryRun.out[0]);
+ assert.equal(check.preview.handover_to, secondAdmin.id);
+ assert.equal(check.preview.handover_source, 'explicit');
+ assert.match(check.command, new RegExp(`--handover-to=${secondAdmin.id}`));
+ const deleted = await run(['user', 'delete', member.id, '--confirm', '--json', '--operation-id=' + check.operation_id, '--expected-state=' + check.preview.state, '--epoch=' + check.preview.epoch, '--handover-to=' + secondAdmin.id], env, operator);
+ assert.equal(deleted.code, 0, deleted.text);
+ assert.deepEqual(await leases.ownedPrefixes(secondAdmin.id), ['cli-handover/one/']);
+ assert.deepEqual(await leases.ownedPrefixes(earliest.id), []);
+});

@@ -202,7 +202,6 @@ export const ACTIONS: Record<string, Action> = {
   'pack-unassign': { title: '取消分配', back: PACKS, build: (form) => fromRegistration('pack-unassign', form) },
   'pack-install': { title: '安装通用技能', back: '/console/skills', build: (form) => fromRegistration('pack-install', form) },
   'pack-uninstall': { title: '卸载通用技能', back: '/console/skills', build: (form) => fromRegistration('pack-uninstall', form) },
-  'pack-retire': { title: '退役包版本', back: PACKS, build: (form) => fromRegistration('pack-retire', form) },
   'pack-activate': { title: '启用产品知识来源', back: PACKS, build: (form) => fromRegistration('pack-activate', form) },
   'pack-deactivate': { title: '停用产品知识来源', back: PACKS, build: (form) => fromRegistration('pack-deactivate', form) },
   'executor-disable': { title: '停用执行器', back: RESOURCES, build: (form) => fromRegistration('executor-disable', form) },

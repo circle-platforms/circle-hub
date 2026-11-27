@@ -626,7 +626,6 @@ describe('init-admin and the operator token', () => {
       ['pack', 'revoke-publish', '甲'],
       ['pack', 'assign', '甲', REVIEW_PACK],
       ['pack', 'unassign', '甲', REVIEW_PACK],
-      ['pack', 'retire', `${REVIEW_PACK}@1.0.0`],
       ['pack', 'activate', PRODUCT_PACK],
       ['pack', 'deactivate', PRODUCT_PACK],
       ['resource', 'add', AGILE_PACK, '--name', '合成敏捷', '--environment', 'test', '--origin', `agile-oauth=${agile.origin}`, ...syntheticCredentialArgs('username','password')],
@@ -1093,9 +1092,7 @@ describe('pack', () => {
 
     await expectOk(admin, ['pack', 'unassign', '甲', REVIEW_PACK]);
     assert.deepEqual((await expectOk(admin, ['pack', 'list'], { [OPERATOR_TOKEN_VARIABLE]: userToken })).out, ['当前账户没有可用的工作流']);
-    await expectOk(admin, ['pack', 'retire', `${REVIEW_PACK}@1.0.0`]);
-    assert.ok((await expectOk(admin, ['pack', 'list'])).out.some((line) => line.startsWith('demo-check@1.0.0\t工作流\t合成用例检查\t已退役')));
-    assert.equal((await admin.run(['pack', 'retire', REVIEW_PACK])).code, 2, 'retire names a version');
+    assert.equal((await admin.run(['pack', 'rollback', REVIEW_PACK])).code, 2, 'rollback is not a pack command');
     assert.equal((await admin.run(['pack'])).code, 2);
     assert.equal((await admin.run(['pack', 'revoke-publish', '根管理员'])).code, 0);
     assert.equal((await admin.run(['pack', 'publish', packs.site])).code, 1, 'without the right again');
@@ -1161,7 +1158,7 @@ describe('pack', () => {
       'resource', 'add', AGILE_PACK, '--name', `合成${ESC}]0;改了标题${BEL}`, '--environment', 'test',
       '--origin', `agile-oauth=${agile.origin}`, '--origin', `agile-api=${agile.origin}`, '--allow-plaintext', 'agile-oauth', '--allow-plaintext', 'agile-api',
       '--credential', 'username=DEMO_ESC_USER', '--credential', 'password=DEMO_ESC_PASS']);
-    const usage = await admin.run(['pack', 'retire', `${ESC}[31m坏${BEL}`]);
+    const usage = await admin.run(['pack', 'assign', `${ESC}[31m坏${BEL}`, `${REVIEW_PACK}@1.0.0`]);
     assert.equal(usage.code, 2);
     const printed = [...listed.out, ...listed.err, ...usage.out, ...usage.err, ...renamed.out, ...renamed.err];
     for (const text of printed) {
@@ -1169,7 +1166,7 @@ describe('pack', () => {
     }
     // The line breaks in the title cannot fake a line (the server core's own usage block is one multi-line text by design).
     assert.ok(!line.includes('\n'));
-    assert.ok(usage.err.some((l) => l === '错误：退役要写 <包号>@<版本>：\\x1b[31m坏\\x07'), usage.text);
+    assert.ok(usage.err.some((l) => l === '错误：分配按包号写，不带版本：demo-check@1.0.0'), usage.text);
     assert.ok(renamed.out.some((l) => l.includes('合成\\x1b]0;改了标题\\x07')), renamed.text);
   });
 });
@@ -2197,7 +2194,10 @@ test('administrator listings mask deleted owners, assignees, lease principals an
  await kit.authorizations.share(actor,newId('run'),[member.id],'合成分享身份回归');
  const api=kit.memberDeletions!,preview=await api.preview(actor,member.id),intent=await api.prepare(actor,{...preview,operation_id:randomUUID()});await api.finish(actor,member.id,intent.operation_id);
  const expected=uiLabelOf('account_display_name','deleted_member')+'（'+member.id+'）';
- const packsListed=await expectOk(admin,['pack','list']);assert.ok(packsListed.text.includes('所有者 '+expected),packsListed.text);assert.ok(packsListed.text.includes('分配给 无'),packsListed.text);assert.ok(!(await kit.authorizations.usersOf(REVIEW_PACK)).includes(member.id));
+ // Per agy-1127-goal.md Step 14 (14-4), member deletion automatically transfers owned team packs to the earliest
+ // active administrator (`actor`), while deleted-member identity masking remains enforced in lease/share/revocation
+ // views (here `openRecords` alone leaves leases unwired so lease list still masks the deleted holder/owner).
+ const packsListed=await expectOk(admin,['pack','list']);assert.ok(packsListed.text.includes('所有者 '+actor.name),packsListed.text);assert.ok(packsListed.text.includes('分配给 无'),packsListed.text);assert.ok(!(await kit.authorizations.usersOf(REVIEW_PACK)).includes(member.id));
  for(const command of [['lease','list'],['share','list']]){const listed=await expectOk(admin,command);assert.ok(listed.text.includes(expected),listed.text);assert.ok(!listed.text.includes(name),listed.text);}
  assert.ok(!packsListed.text.includes(name));assert.equal((await kit.principals.get(member.id))?.name,name);
  const changed=await expectOk(admin,['pack','revoke-publish',member.id]);assert.ok(changed.text.includes(uiLabelOf('account_display_name','deleted_member'))&&changed.text.includes(member.id));assert.ok(!changed.text.includes(name),changed.text);
