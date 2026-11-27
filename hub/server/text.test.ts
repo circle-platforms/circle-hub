@@ -637,6 +637,36 @@ const summary=Object.fromEntries(Array.from({length:5000},(_,i)=>['element'+i,i]
   test('resolve_reference with many long candidates lists every one, long texts shortened by field', () => {
 const references=Array.from({length:2000},(_,i)=>({reference:'src:'+H('e')+'/text@1/l/'+(i+1),text:'候选 '+i+'：'+'原文'.repeat(i%50===0?3000:20),role:'expected' as const}));const answer=ResolveReferenceOutput.parse({call_result:'ok',errors:[],resolution:'ambiguous',references,diagnostics:['这是预览，不是证据'],trace:TRACE});const text=toolText('resolve_reference',answer);assert.equal(linesOf(text).filter(line=>/^候选 \d+：/.test(line)).length,2000);assert.match(text,/原句核对状态未知/);assert.ok(text.includes(references[0].text));assert.doesNotMatch(text,/src:|解析状态/);
 });
+
+  test('S08-4 & S08-6: command_check not_in_manual avoids unknown state and empty node/search queries disclose version and scope', () => {
+    const cmdAnswer = ResolveReferenceOutput.parse({
+      call_result: 'ok',
+      errors: [],
+      resolution: 'unresolved',
+      references: [],
+      diagnostics: ['这是预览，不是证据'],
+      command_check: {
+        command: 'widget nosuchcommand',
+        version: 'Rel_SYN_10_6_1',
+        tree_present: true,
+        tree_complete: true,
+        evidence_status: 'not_in_manual',
+      },
+      trace: TRACE,
+    });
+    const cmdText = toolText('resolve_reference', cmdAnswer);
+    assert.match(cmdText, /Rel_SYN_10_6_1[\s\S]*命令树[\s\S]*没有找到[\s\S]*widget nosuchcommand/);
+    assert.doesNotMatch(cmdText, /状态未知/);
+
+    const searchAnswer = { call_result: 'ok', errors: [], matches: [], warnings: [], trace: TRACE };
+    const searchText = toolText('get_nodes', searchAnswer as never, { searchQuery: { search: '不存在的词', scope: 'all' } });
+    assert.match(searchText, /不存在的词/);
+    assert.match(searchText, /公共空间/);
+
+    const emptyNodeAnswer = { call_result: 'ok', errors: [], root: H('a'), nodes: [], coverage: { complete: true, examined: 0, total: 0, note: '这些路径在这个根里不存在：/endpoints/PATCH/v1/pools' }, next: null, trace: TRACE };
+    const nodeText = toolText('get_nodes', emptyNodeAnswer as never, { nodeContext: { version: 'lumen-2.1.0-b7' } });
+    assert.match(nodeText, /lumen-2\.1\.0-b7[\s\S]*手册[\s\S]*没有找到[\s\S]*PATCH/);
+  });
 });
 
 // ---------------------------------------------------------------- property

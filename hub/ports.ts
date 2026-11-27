@@ -194,6 +194,8 @@ export type InputError = { code?:ProtocolCode; message: string; fix: string } & 
 export interface ExternalReaderPort {
   /** Whether some enabled resource declares this external object type (`system:type:id`). */
   accepts(id: string, context?:ExternalReadContext): Promise<boolean>;
+  /** Permitted external object types (`system:type`) across enabled resources for this caller. */
+  acceptedTypes?(principal: Principal): Promise<string[]>;
   read(id: string, context: ExternalReadContext): Promise<ExternalRead>;
 }
 

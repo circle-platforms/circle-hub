@@ -411,6 +411,24 @@ export function createConnectors(options: ConnectorsOptions): Connectors {
         return false;
       }
     },
+    async acceptedTypes(principal: Principal): Promise<string[]> {
+      try {
+        registry.invalidate();
+        const types = new Set<string>();
+        for (const state of await registry.states()) {
+          if (!state.enabled) continue;
+          if (!(await records.authorizations.canUseResource(principal.id, state.resource.id))) continue;
+          try {
+            for (const read of (await loadBound(state)).profile.reads) types.add(read.external);
+          } catch {
+            // Skip resources whose bound system pack cannot be loaded cleanly.
+          }
+        }
+        return [...types].sort();
+      } catch {
+        return [];
+      }
+    },
     async read(id: string, context: ExternalReadContext): Promise<ExternalRead> {
       const shown = typeof id === 'string' ? id : String(id);
       try {

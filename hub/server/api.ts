@@ -8,7 +8,7 @@ import type { Disposition, EffectOutcome } from '../../contracts/generated/vocab
 import type { EnvironmentCalls, EnvironmentFacts, EnvironmentReadiness } from '../dispatch/api.ts';
 import type { HubConfig } from '../config/index.ts';
 import type { SystemTrialInput, SystemTrialReport, SystemTrialForget, SystemVerifyInput, SystemVerifyResult } from '../connectors/api.ts';
-import type { PacksPort, KnowledgePort, PackCatalogPort, ResourceCatalogPort, RunsService, WorkflowStore } from '../ports.ts';
+import type { PacksPort, KnowledgePort, PackCatalogPort, ResourceCatalogPort, ExternalReaderPort, RunsService, WorkflowStore } from '../ports.ts';
 import type { Principal, RecordsKit, MemberCapabilities } from '../records/api.ts';
 import type { ParserRegistry } from '../refs/api.ts';
 import type { RunsEngine } from '../runs/api.ts';
@@ -44,6 +44,7 @@ export interface ServerDeps {
   workflows: WorkflowStore;
   packs: PackCatalogPort;
   resources: ResourceCatalogPort;
+  external?: Pick<ExternalReaderPort, 'acceptedTypes'>;
   /** Core parsers: the upload structure summary and get_nodes reference reads. */
   parsers: ParserRegistry;
   /** Clock for call-log times and console sessions; default the system clock. */

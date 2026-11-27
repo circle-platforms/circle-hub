@@ -643,7 +643,21 @@ const listTaskPacks: Handler = async (deps, call, args) => {
   }
   checkReadCancellation(call);
   const bundledPacks = new Set(BUNDLED_SKILL_SUMMARIES.map((pack) => pack.pack));
-  const packs = [...assigned.filter((pack) => (pack.space ?? 'team') !== 'team' || !bundledPacks.has(pack.pack)), ...BUNDLED_SKILL_SUMMARIES];
+  const rawPacks = [...assigned.filter((pack) => (pack.space ?? 'team') !== 'team' || !bundledPacks.has(pack.pack)), ...BUNDLED_SKILL_SUMMARIES];
+  const needsDynamicExternal = deps.external?.acceptedTypes !== undefined && rawPacks.some((pack) => pack.inputs.some((input) => input.accepts.includes('*:*')));
+  const dynamicExternal = needsDynamicExternal ? await deps.external!.acceptedTypes!(call.principal).catch(() => []) : [];
+  const packs = dynamicExternal.length > 0
+    ? rawPacks.map((pack) =>
+        pack.inputs.some((input) => input.accepts.includes('*:*'))
+          ? {
+              ...pack,
+              inputs: pack.inputs.map((input) =>
+                input.accepts.includes('*:*') ? { ...input, accepts: [...new Set([...input.accepts, ...dynamicExternal])] } : input,
+              ),
+            }
+          : pack,
+      )
+    : rawPacks;
   const { kind, pack_id: packId, offset = 0 } = parsed.data;
   const filtered = packs.filter((pack) => (kind === undefined || pack.kind === kind) && (packId === undefined || pack.id === packId));
   if (packId !== undefined && !isBundledSkillId(packId) && filtered.length === 0) {
@@ -850,7 +864,7 @@ export async function acceptedBy(deps: Pick<ServerDeps, 'workflows'>, principal:
   if (types.length === 0) return [];
   const packs = await deps.workflows.summaries(principal);
   return types.flatMap((type) => {
-    const inputs = packs.flatMap((p) => p.inputs.filter((i) => i.accepts.includes(type)).map((i) => ({ pack: p.pack, slot: i.slot, role: i.role })));
+    const inputs = packs.flatMap((p) => p.inputs.filter((i) => i.accepts.includes(type) || i.accepts.includes('*:*')).map((i) => ({ pack: p.pack, slot: i.slot, role: i.role })));
     return inputs.length > 0 ? [{ type, inputs }] : [];
   });
 }
@@ -976,7 +990,7 @@ const getNodes: Handler = async (deps, call, args) => {
     if(input.run!==undefined)return {answer:errorAnswer('get_nodes',[{code:'SPACE_SEARCH_IN_RUN',message:PROTOCOL_CODES.SPACE_SEARCH_IN_RUN.when,fix:PROTOCOL_CODES.SPACE_SEARCH_IN_RUN.fix}])};
     if(input.reference!==undefined||input.root!==undefined||input.paths!==undefined||input.depth!==undefined||input.space!==undefined)return {answer:errorAnswer('get_nodes',[violation('get_nodes','/search','搜索只接受 search、scope 与 cursor')])};
     if(!deps.knowledge.spaces)return {answer:errorAnswer('get_nodes',[unavailable()])};
-    try{return {answer:{call_result:'ok',errors:[],...await deps.knowledge.spaces.search(call.principal,input.search,input.scope??'all',input.cursor??null)}}}
+    try{return {answer:{call_result:'ok',errors:[],...await deps.knowledge.spaces.search(call.principal,input.search,input.scope??'all',input.cursor??null)},text:{searchQuery:{search:input.search,scope:input.scope??'all'}}}}
     catch(error){if(error instanceof KnowledgeError&&error.code)return {answer:errorAnswer('get_nodes',[{code:error.code,message:knowledgeMessage(error),fix:error.fix!}])};throw error;}
   }
   // An empty cursor is no cursor (a model may fill an optional string with ''), for a reference as for a subtree.
@@ -1065,7 +1079,16 @@ const getNodes: Handler = async (deps, call, args) => {
     const exists = probe ? await Promise.resolve(probe(root)).catch(() => null) : null;
     return { answer: errorAnswer('get_nodes', [exists === null ? unavailable() : missingObject(exists, `知识树根 ${root}`, exists ? ROOT_FORBIDDEN_FIX : ROOT_ABSENT_FIX)]) };
   }
-  return { answer: { call_result: 'ok', errors: [], root, nodes: page.nodes, coverage: page.coverage, next: page.next } };
+  let nodeVersion: string | undefined;
+  if (input.space === undefined && (page.nodes.length === 0 || page.coverage.note?.includes('不存在'))) {
+    const infos = await deps.knowledge.rootInfo(root).catch(() => []);
+    const build = infos.find((info) => info.build !== null)?.build;
+    if (build) nodeVersion = build.name || build.line;
+  }
+  return {
+    answer: { call_result: 'ok', errors: [], root, nodes: page.nodes, coverage: page.coverage, next: page.next },
+    ...(nodeVersion ? { text: { nodeContext: { version: nodeVersion } } } : {}),
+  };
 };
 
 /**

@@ -19,6 +19,7 @@ const call = Function.prototype.call;
 const startsWith = call.bind(String.prototype.startsWith) as unknown as (s: string, prefix: string) => boolean;
 const endsWith = call.bind(String.prototype.endsWith) as unknown as (s: string, suffix: string) => boolean;
 const stringSlice = call.bind(String.prototype.slice) as unknown as (s: string, start: number, end?: number) => string;
+const stringLastIndexOf = call.bind(String.prototype.lastIndexOf) as unknown as (s: string, search: string) => number;
 const arrayPush = call.bind(Array.prototype.push) as unknown as <T>(array: T[], value: T) => number;
 const arrayIncludes = call.bind(Array.prototype.includes) as unknown as (array: readonly unknown[], value: unknown) => boolean;
 const setHas = call.bind(Set.prototype.has) as unknown as (set: Set<string>, value: string) => boolean;
@@ -410,7 +411,26 @@ registerHooks({
       return nextResolve(specifier, context);
     }
     if (!fromPack) {
-      const resolved = nextResolve(specifier, context);
+      let resolveContext = context;
+      if (isBare(specifier) && inside(parent, request.dependencyDirs)) {
+        const marker = `/node_modules/${packageOf(specifier)}/`;
+        let matchedBase: string | undefined;
+        let matchedDepth = -1;
+        for (let i = 0; i < request.dependencyDirs.length; i++) {
+          const dirUrl = request.dependencyDirs[i];
+          if (!endsWith(dirUrl, marker)) continue;
+          const at = stringLastIndexOf(dirUrl, marker);
+          const containerPrefix = stringSlice(dirUrl, 0, at + 1);
+          if (startsWith(parent, containerPrefix) && at > matchedDepth) {
+            matchedDepth = at;
+            matchedBase = `${stringSlice(dirUrl, 0, at)}/__resolve__.js`;
+          } else if (matchedDepth < 0) {
+            matchedBase = `${stringSlice(dirUrl, 0, at)}/__resolve__.js`;
+          }
+        }
+        if (matchedBase !== undefined) resolveContext = { ...context, parentURL: matchedBase };
+      }
+      const resolved = nextResolve(specifier, resolveContext);
       if (!inside(resolved.url, loadable) && !startsWith(resolved.url, 'node:')) deny('SANDBOX_VIOLATION', `load outside the pack: ${resolved.url}`);
       return resolved;
     }

@@ -61,6 +61,7 @@ export interface RunScope {
   /** The judged source: the sources and records bound through the workflow's subject slot (where a statement's location lies). */
   subject: { shas: ReadonlySet<string>; records: ReadonlySet<string> };
   root: string | null;
+  rootVersion?: string | null;
   unversionedRoot?: string | null;
   compositions?: string[];
   catalogs: readonly CatalogView[];
@@ -207,6 +208,8 @@ export async function buildRootScope(ctx: EngineContext, root: string, reader: P
 
   const rootInfos = await readScope(`root:${root}`, () => ctx.deps.knowledge.rootInfo(root));
   const compositions = [...new Set(rootInfos.map((i) => i.composition))];
+  const firstBuild = rootInfos.find((i) => i.build !== null)?.build ?? null;
+  const rootVersion = firstBuild ? (firstBuild.name || firstBuild.line || null) : null;
   const spaces=ctx.deps.knowledge.spaces;
   if(spaces)for(const hash of await spaces.basisSources(reader,root))sources.set(hash,'expected');
 
@@ -266,6 +269,7 @@ export async function buildRootScope(ctx: EngineContext, root: string, reader: P
     records,
     subject,
     root,
+    rootVersion,
     unversionedRoot: null,
     compositions,
     catalogs,

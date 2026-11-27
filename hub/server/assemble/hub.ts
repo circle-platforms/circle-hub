@@ -287,6 +287,7 @@ export async function assembleHub(config: HubConfig, records: RecordsKit, option
     workflows,
     packs: catalog,
     resources,
+    external,
     parsers,
     ...(now === undefined ? {} : { now }),
     products: packs,
