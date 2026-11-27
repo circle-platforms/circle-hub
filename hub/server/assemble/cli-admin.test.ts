@@ -1210,6 +1210,8 @@ describe('resource and secret', () => {
     ]);
     assert.equal(badLoginAdd.code, 1);
     assert.match(badLoginAdd.text, /连接失败/);
+    assert.match(badLoginAdd.text, /登录失败/);
+    assert.doesNotMatch(badLoginAdd.text, /登录未成功/);
     assert.equal(agile.logins, loginsBeforeWrong + 1);
     const noRetryAdd = await admin.run([
       'resource', 'add', AGILE_PACK, '--name', '错密码系统', '--environment', 'test',

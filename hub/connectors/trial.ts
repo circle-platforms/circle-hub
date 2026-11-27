@@ -614,7 +614,8 @@ export async function verifySystemConnection(options: SystemVerifyOptions, input
   }
   if (profile.auth.kind === 'login_token' && answer.auth.ok !== true) {
     await saveTrialRecord(options.store, safeBy, pack, parsed.data.environment, answer, event);
-    const reason = answer.auth.reason === TRIAL_LOGIN_STOPPED ? TRIAL_LOGIN_STOPPED : (answer.auth.message ?? answer.auth.reason ?? '登录验证未通过');
+    const rawReason = answer.auth.reason === TRIAL_LOGIN_STOPPED ? TRIAL_LOGIN_STOPPED : (answer.auth.message ?? answer.auth.reason ?? '登录失败');
+    const reason = rawReason.replace(/^登录未成功/, '登录失败');
     return fail(isConnectorErrorCode(answer.auth.code) ? answer.auth.code : 'LOGIN_FAILED', `连接失败：${reason}。`, verifyHint(answer.auth.code ?? 'LOGIN_FAILED'), loginStopped, answer);
   }
   const failedRoute = answer.routes.find((r) => r.tried && r.ok === false);

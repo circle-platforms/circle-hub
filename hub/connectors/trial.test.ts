@@ -355,6 +355,8 @@ test('verifySystemConnection verifies reachability, plaintext policy, multi-role
   const wrong = await w.k.connectors.admin.verifyConnection(w.k.admin, plmInput(w, 'wrong-verify-pass'));
   assert.equal(wrong.ok, false);
   assert.equal(wrong.code, 'LOGIN_FAILED');
+  assert.match(wrong.reason!, /登录失败/);
+  assert.doesNotMatch(wrong.reason!, /登录未成功/);
   assert.equal(wrong.stopped, true);
   assert.equal(w.agile.logins, 1);
   const stoppedAgain = await w.k.connectors.admin.verifyConnection(w.k.admin, plmInput(w, 'wrong-verify-pass'));
