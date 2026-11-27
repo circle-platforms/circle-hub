@@ -460,21 +460,24 @@ ${liveModule('dialogs', ['member.connected'], dialogs.filter(dialog=>!selectedSe
 async function memberSettings(ctx: PageContext): Promise<PageResult> {
   const binding = await ctx.deps.records.vault?.has?.('personal-bot.identity')?.catch(() => false)
     ? html`<form method="post" action="/console/identity/bind"><input type="hidden" name="csrf" value="${ctx.csrf ?? ''}"><button class="ch-btn" type="submit">扫码绑定本人身份</button></form>`
-    : card({ title: '企业微信扫码绑定' }, html`<p class="ch-meta" data-bot-identity-notice>管理员尚未开通或启用企业微信扫码登录，须先由管理员配置后再在此扫码绑定本人身份。</p>`);
+    : card({ title: '企业微信绑定' }, html`<p class="ch-meta" data-bot-identity-notice>管理员尚未开通企业微信通道，须先由管理员配置并启用后才可绑定企业微信。</p>`);
   const hub = ctx.url.searchParams.get('tab') === 'hub';
   const tokens = await ctx.deps.records.principals.tokens(ctx.principal.id);
   const clients = hub ? [] : await connectedClients(ctx.deps.records, tokens.filter(token => token.revoked_at === null).map(token => ({ token, owner: ctx.principal.name })));
+  const refOf = (id: string) => sha256Hex(`disconnect:${id}`).slice(0, 24);
+  const selectedRef = (ctx.url.searchParams.get('disconnect') ?? '').trim();
+  const selectedClient = selectedRef ? clients.find(client => refOf(client.token.id) === selectedRef) : undefined;
   const rows = clients.map(client => [
     ...clientRow(client, clientLabel(client)),
-    '可在下方断开',
+    html`<a href="/console/settings?disconnect=${refOf(client.token.id)}">断开</a>`,
   ]);
-  const disconnectControls = clients.length > 0
+  const formsFor = selectedClient ? [selectedClient] : clients;
+  const disconnectControls = formsFor.length > 0
     ? card(
         { title: '断开已连接的客户端' },
-        html`<div class="ch-stack">${clients.map(client => {
+        html`<div class="ch-stack">${formsFor.map(client => {
           const label = clientLabel(client);
-          const tokenRef = sha256Hex(`disconnect:${client.token.id}`).slice(0, 24);
-          return html`<form method="post" action="/console/settings/disconnect" class="ch-inline"><input type="hidden" name="csrf" value="${ctx.csrf ?? ''}"><input type="hidden" name="token" value="${tokenRef}"><button class="ch-btn ch-btn--sm" type="submit">断开 ${label}</button></form>`;
+          return html`<form method="post" action="/console/settings/disconnect" class="ch-inline"><input type="hidden" name="csrf" value="${ctx.csrf ?? ''}"><input type="hidden" name="token" value="${refOf(client.token.id)}"><button class="ch-btn ch-btn--sm" type="submit">断开 ${label}</button></form>`;
         })}</div>`,
       )
     : '';
