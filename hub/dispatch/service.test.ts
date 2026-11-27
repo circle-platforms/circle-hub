@@ -134,3 +134,20 @@ test('dispatch runs extra prechecks and device probes even when gateway conditio
   assert.ok(c.calls.includes('peek_extra') && c.calls.includes('inspect_bound_seat') && c.calls.includes('close_slot'));
   assert.equal(c.calls.includes('send_blob'), false);
 });
+
+test('a lost submit reply reconciles via status and result without resending when result.request_id is declared', async t => {
+  const c = await setup({ mode: 'disconnect-once' });
+  t.after(() => c.close());
+  const { reconciliation: _reconcile, ...withoutQuery } = c.executor.definition;
+  await c.registry.update(c.admin, c.executor.id, {
+    ...withoutQuery,
+    result: { ...c.executor.definition.result, request_id: '/request' },
+  });
+  await c.freezeExecutor();
+  const state = await c.service.dispatch(c.admin, c.run, c.executor.id);
+  assert.equal(state.outcome, 'effective');
+  assert.equal(state.frozen, false);
+  assert.equal(c.calls.filter(n => n === 'send_blob').length, 1);
+  const events = await c.service.journal.events(state.job);
+  assert.ok(events.some(e => e.body.detail.phase === 'reconciled' && e.body.detail.reconciled_by === 'result'));
+});

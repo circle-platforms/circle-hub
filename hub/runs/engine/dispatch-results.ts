@@ -40,8 +40,9 @@ export async function exportedJobsWithEnd(ctx:EngineContext,run:string,reader:Pr
   for(const job of await ctx.deps.dispatch.jobs(journalReader,run,reservations)){
     const report=await readProjection(ctx,reader,job);
     const notRun=job.status.outcome==='not_dispatched'||job.status.outcome==='target_rejected'||job.status.outcome==='proven_not_executed';
-    const why=notRun?statusDiagnostics(job,reader.role==='admin').missing_facts:[];
-    out.push({ended_at:job.ended_at??null,exported:{job:job.job,verification_run:job.verification_run,plan_run:job.plan_run,items:[...job.items],sha256:job.sha256,ended:job.ended,outcome:job.status.outcome,frozen:job.status.frozen,result:job.status.result??null,device_return:job.status.device_return??null,rows:report?report.rows.map(exportedJobRow):null,...(why.length?{missing_facts:why,next_action:why.map(f=>f.next_action).join('；')}:{}),...(notRun&&job.status.member_missing_facts?.length?{member_missing_facts:job.status.member_missing_facts.map(f=>({...f}))}:{})}});
+    const hasMemberFacts=Boolean(job.status.member_missing_facts?.length);
+    const why=(notRun||hasMemberFacts)?statusDiagnostics(job,reader.role==='admin').missing_facts:[];
+    out.push({ended_at:job.ended_at??null,exported:{job:job.job,verification_run:job.verification_run,plan_run:job.plan_run,items:[...job.items],sha256:job.sha256,ended:job.ended,outcome:job.status.outcome,frozen:job.status.frozen,result:job.status.result??null,device_return:job.status.device_return??null,rows:report?report.rows.map(exportedJobRow):null,...(why.length?{missing_facts:why,next_action:why.map(f=>f.next_action).join('；')}:{}),...((notRun||hasMemberFacts)&&job.status.member_missing_facts?.length?{member_missing_facts:job.status.member_missing_facts.map(f=>({...f}))}:{})}});
   }
   return out;
 }

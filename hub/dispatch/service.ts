@@ -4,7 +4,7 @@ import * as bedOperations from './bed-lifecycle.ts';
 import * as deviceOperations from './devices.ts';
 import * as baselineOperations from './baselines.ts';
 import { environmentOf, runBound } from './precheck-context.ts';
-import { reportOutcome, runStop } from './report-outcome.ts';
+import { parseDeviceDown, reportOutcome, runStop, type DeviceDown, type RunStop } from './report-outcome.ts';
 import { REPORT_READ_ATTEMPTS, REPORT_READ_WINDOW_MS, reportPending, reportReadDelay, trustedStatus } from './report-read.ts';
 import { releaseDigest, releaseField, releaseFailure, type ReleaseCheck } from './release-diagnostics.ts';
 import { formatReleaseRefusal } from './refusal-text.ts';
@@ -21,7 +21,7 @@ import type { WorkflowStore } from '../ports.ts';
 import { labelOf, isCallErrorCategory, type CallErrorCategory, type EffectOutcome, type Disposition, type EffectMark, type QualifierMark, type RequestKind, type ActionKind, type ActionResult, type LeaseOp, type EffectClass, type RetrySafety, type Signing, type DynamicTerminal, type Reason, isDisposition, isEffectOutcome, isDynamicTerminal } from '../../contracts/generated/vocabulary.ts';
 import { at, bind, mapped, registrationMissing, type CallRole, type ExecutorDefinition } from './definition.ts';
 import { Redactor } from '../connectors/api.ts';
-import { background } from '../telemetry/api.ts';
+import { background, toolLocalMinute } from '../telemetry/api.ts';
 import { resolveExecutor } from './source.ts';
 import { ExecutorRegistry, ExecutorAccessError, lockExecutorConfiguration, containsSecret, type RegisteredExecutor } from './executors.ts';
 import { Journal, digestOfValue, eventOf, receiptOf, openRequests, isDone, isFrozen, newJob, type JobBinding, type Event } from './journal.ts';
@@ -737,8 +737,11 @@ export class DispatchService {
       if(error instanceof EffectBoundaryError&&!flags.intended&&!eventOf(await this.journal.events(binding.job),'intent')){await stop();if(remote)await this.release(binding,session,remote);return this.boundaryRefused(by,binding,error.failure);}
       if (flags.intended || eventOf(await this.journal.events(binding.job), 'intent')) {
         if((!flags.submitInvoked || error instanceof SubmissionNotSentError || error instanceof InvocationDefinitionError) && remote) {await this.notSent(binding,session,remote,stop,'当前进程证明未调用提交或未写出请求字节',error instanceof SubmissionNotSentError?[error.source]:[]);return this.status(by,binding.job);}
-        if (receiptOf(await this.journal.events(binding.job))) await this.pendingRead(binding);
+        const events = await this.journal.events(binding.job);
+        const receipt = receiptOf(events);
+        if (receipt && !isFrozen(events)) await this.pendingRead(binding);
         else if (d.reconciliation && d.calls.query) return await this.reconcileRequest(by,binding,d,session,stop);
+        else if (!receipt && d.result.request_id !== undefined && d.calls.status && d.calls.result) return await this.reconcileByResult(by,binding,d,session,stop);
         else await this.unknown(binding, '提交未取得完整可信回执；缺远端作业身份或结果，必须管理员对账');
       }
       else {
@@ -830,13 +833,21 @@ export class DispatchService {
     }
     if(reportRefresh){const prior=projectedResult(events)!;await this.journal.append(binding,'result','read_back','completed',{reference:prior.body.detail.reference,...(typeof prior.body.detail.items==='number'?{items:prior.body.detail.items}:{}),...(typeof prior.body.detail.no_verdict==='number'?{no_verdict:prior.body.detail.no_verdict}:{}),report_pending:true,execution_integrity:reportRefresh,refresh_of:'rec:'+prior.digest},['rec:'+prior.digest]);}
     const d = await this.readingDefinition(binding);
-    if ((!receipt || isFrozen(events)) && (!d.reconciliation || !d.calls.query)) { await this.unknown(binding, '有意图但无完整可信回执或仍被冻结；下一步由管理员对账'); return this.status(by, job); }
+    const canReconcileQuery = Boolean(d.reconciliation && d.calls.query);
+    const canReconcileResult = !canReconcileQuery && d.result.request_id !== undefined && Boolean(d.calls.status && d.calls.result);
+    if ((!receipt || isFrozen(events)) && !canReconcileQuery && !canReconcileResult) { await this.unknown(binding, '有意图但无完整可信回执或仍被冻结；下一步由管理员对账'); return this.status(by, job); }
     const material=await this.secret(binding,d);if(material===null)return this.status(by,job);
     const client = this.session(binding, d, material);
     await client.connect();
     const remote = intent.body.detail.remote_lease as unknown as RemoteLease;
     const stop = reportRefresh?async()=>{}:this.heartbeat(binding, d, client, remote).stop;
-    if (!receipt || isFrozen(events)) { try { return await this.reconcileRequest(by,binding,d,client,stop); } finally { await stop(); } }
+    if (!receipt || isFrozen(events)) {
+      try {
+        return canReconcileQuery
+          ? await this.reconcileRequest(by,binding,d,client,stop)
+          : await this.reconcileByResult(by,binding,d,client,stop);
+      } finally { await stop(); }
+    }
     if(!reportRefresh)await this.checkContinuity(binding,d,client,remote);
     try { return await this.observe(by, binding, d, client, receipt!.body.detail.remote_id, intent.body.detail.fences as unknown as HolderSnapshot[], stop, {...(typeof intent.body.detail.round==='number'?{round:intent.body.detail.round}:{}),...(reportRefresh?{execution:reportRefresh}:{})}); }
     catch { if(reportRefresh)await this.journal.append(binding,'report_wait','read','error',{report_pending:true,missing_fact:'原执行已结束，报告只读补取尚未成功；未重交',next_action:`恢复只读通道后 circle-hub job resume ${job}`});else await this.pendingRead(binding); return this.status(by, job); }
@@ -977,6 +988,43 @@ export class DispatchService {
     return this.status(by,binding.job);
   }
 
+  /** When a submit reply is lost without a request journal, correlate status and result via declared `result.request_id`. */
+  private async reconcileByResult(by: Principal, binding: JobBinding, d: ExecutorDefinition, client: RpcClient, stop: () => Promise<void>): Promise<JobStatus> {
+    const events = await this.journal.events(binding.job);
+    const intent = eventOf(events, 'intent')!;
+    const lease = intent.body.detail.remote_lease as unknown as RemoteLease;
+    const knownReceipt = receiptOf(events);
+    const probeRemoteId = knownReceipt?.body.detail.remote_id ?? intent.body.detail.request_id;
+    const dispatchItems = Array.isArray(intent.body.detail.dispatch_items) && intent.body.detail.dispatch_items.every((id): id is string => typeof id === 'string')
+      ? intent.body.detail.dispatch_items
+      : binding.input!.items;
+    const context = { ...this.context(binding), items: dispatchItems, request_id: intent.body.detail.request_id, not_after: intent.body.detail.not_after, remote_id: probeRemoteId, lease_id: lease.id, lease_token: lease.token };
+    const deadline = Date.parse(String(intent.body.detail.not_after)) + d.max_run_ms;
+    await this.journal.append(binding, 'receipt_pending', 'read', 'completed', { missing_fact: '提交回执未取得，按请求标识核对状态与结果', next_action: '自动只读核对原请求状态与结果；不重发提交' });
+    let state!: Exchange;
+    for (;;) {
+      try { state = await this.retryRead(binding, client, 'status', context, deadline); }
+      catch { await this.unknown(binding, '提交回执未取得且原请求状态没有可用应答；不得重交', [], { next_action: `请管理员 ${binding.acting_by ?? binding.initiated_by} 恢复只读通道后运行 circle-hub job resume ${binding.job}；不得重交` }); return this.status(by, binding.job); }
+      const mapping = mapped(d.status.map, at(state.value, d.status.pointer));
+      if (!trustedStatus(mapping)) { await this.unknown(binding, '目标状态不能作为可信终态；下一步管理员对账', [state.source], { reported_state: mapping ?? null }); return this.status(by, binding.job); }
+      if (mapping && (mapping.action_result === 'completed' || mapping.action_result === 'error' || mapping.effect_outcome === 'effective' || mapping.effect_outcome === 'read_back_consistent' || mapping.dynamic_terminal !== undefined)) break;
+      if (this.now().getTime() >= deadline) { await this.unknown(binding, '最长运行窗口已过且未取得可信终态；下一步管理员对账', [state.source]); return this.status(by, binding.job); }
+      await this.sleep(d.poll_ms);
+    }
+    let result!: Exchange;
+    try { result = await this.retryRead(binding, client, 'result', context, deadline); }
+    catch { await this.unknown(binding, '提交回执未取得且尚未读到远端结果；不得重交', [state.source], { next_action: `请管理员 ${binding.acting_by ?? binding.initiated_by} 恢复只读通道后运行 circle-hub job resume ${binding.job}；不得重交` }); return this.status(by, binding.job); }
+    const remoteId = at(result.value, d.result.id);
+    if (at(result.value, d.result.request_id!) !== intent.body.detail.request_id || at(result.value, d.result.sha256) !== binding.input!.sha256 || !this.opaque(remoteId) || (knownReceipt && !same(knownReceipt.body.detail.remote_id, remoteId))) {
+      await this.unknown(binding, '提交回执缺失且结果中的远端编号、请求标识或摘要不符；必须管理员对账', [result.source], { observed_outcome: 'read_back_mismatch' });
+      return this.status(by, binding.job);
+    }
+    await this.answerRequests(binding, 'reconciled', 'read_back', 'completed', { remote_id: remoteId, acceptance: 'accepted', outcome: 'issued', unfreeze: true, reconciled: true, reconciled_by: 'result' }, [state.source, result.source]);
+    await this.checkContinuity(binding, d, client, lease);
+    try { return await this.observe(by, binding, d, client, remoteId, intent.body.detail.fences as unknown as HolderSnapshot[], stop, typeof intent.body.detail.round === 'number' ? { round: intent.body.detail.round } : undefined); }
+    catch { await this.pendingRead(binding); return this.status(by, binding.job); }
+  }
+
   private async certified(binding: JobBinding, d: ExecutorDefinition, client: RpcClient, premise: keyof ExecutorDefinition['premises'],delivery?:{version:unknown}): Promise<boolean> {
     const reject = async (fact:string,next_action:string):Promise<boolean> => {await this.journal.append(binding,'premise','validate','completed',{premise,certified:false,member_missing_facts:[{fact,next_action}]}).catch(()=>{});return false;};
     const current = await this.registry.get(binding.executor);
@@ -1106,7 +1154,7 @@ export class DispatchService {
   }
 
   private context(binding: JobBinding): Record<string, unknown> { return { ...binding.context, job: binding.job, user: binding.user, actor: binding.acting_by ?? binding.initiated_by, build_base:binding.input?.build_base ?? binding.context?.build_base, product:binding.input?.product ?? binding.context?.product, root:binding.input?.root ?? binding.context?.root, target: binding.input?.target ?? binding.context?.target, build: binding.input?.build ?? binding.context?.build, sha256: binding.input?.sha256, items: binding.input?.items, seats: binding.context?.seats ?? (binding.resources.length ? binding.resources.length : undefined), manifest_sha256: binding.input?.manifest_sha256 ?? binding.context?.manifest_sha256 }; }
-  private async rowEvidence(binding: JobBinding, d: ExecutorDefinition, response: { value: unknown; source: string }, items: readonly string[]): Promise<{ found: Map<string, { log?: string; sessions?: Record<string, string> }>; returned: Map<string, ReturnedPiece[]> }> {
+  private async rowEvidence(binding: JobBinding, d: ExecutorDefinition, response: { value: unknown; source: string }, items: readonly string[], stop: RunStop | null = null, deviceDown: DeviceDown | null = null): Promise<{ found: Map<string, { log?: string; sessions?: Record<string, string> }>; returned: Map<string, ReturnedPiece[]> }> {
     const found = new Map<string, { log?: string; sessions?: Record<string, string> }>(), returned = new Map<string, ReturnedPiece[]>();
     if (!d.result.log && !d.result.sessions) return { found, returned };
     // A session name that is no valid source name (empty, over 300 characters, control characters) gets a positional one,
@@ -1121,7 +1169,7 @@ export class DispatchService {
       catch (error) { try { this.options.adminLog?.({ traceId: null, run: binding.input?.run ?? binding.run ?? null, what: 'failure evidence ' + binding.job, detail: error instanceof Error ? error.message : String(error) }); } catch { /* logging never stalls the job */ } return undefined; }
     };
     for (const id of items) {
-      const { row, reported } = reportOutcome(response.value, d, id);
+      const { row, reported } = reportOutcome(response.value, d, id, stop, deviceDown);
       if (!object(row)) continue;
       const relay = reported !== 'pass';
       const log = d.result.log ? at(row, d.result.log) : undefined;
@@ -1426,6 +1474,7 @@ export class DispatchService {
     for(let attempt=1;attempt<=REPORT_READ_ATTEMPTS;attempt++){
       // A wrong identity is never a missing report and must take the existing reconciliation exit.
       if(!same(at(response.value,d.result.id),remoteId)||at(response.value,d.result.sha256)!==input.sha256)break;
+      if(parseDeviceDown(response.value)&&at(response.value,d.result.complete)!==true)break;
       if(!reportPending(response.value,d,checkItems))break;
       pending=true;
       if(attempt===REPORT_READ_ATTEMPTS||remaining()<=0)break;
@@ -1439,7 +1488,8 @@ export class DispatchService {
         response=await this.retryRead(binding,client,'result',context,reportDeadline,remaining);pending=false;
       }catch{await this.journal.append(binding,'report_wait','read','error',{attempt:attempt+1,missing_fact:'报告补读未取得可用应答，已有投递不重交',next_action:`circle-hub job resume ${binding.job}`});break;}
     }
-    pending=reportPending(response.value,d,checkItems);
+    const deviceDown=parseDeviceDown(response.value);
+    pending=!(deviceDown&&at(response.value,d.result.complete)!==true)&&reportPending(response.value,d,checkItems);
     if (!same(at(response.value, d.result.id), remoteId) || at(response.value, d.result.sha256) !== input.sha256) {
       await this.unknown(binding, '结果身份或摘要不符，整份不采信；请管理员对账', [response.source], { observed_outcome: 'read_back_mismatch' }); return this.status(by, binding.job);
     }
@@ -1463,17 +1513,17 @@ export class DispatchService {
     const ownershipObservation={declared:!!attribution,certified:ownershipCertified,matched:ownershipMatched,consistent:!ownershipConflict,reported:typeof ownershipReported==='string'?ownershipReported:null,reason:ownershipReason===undefined?null:ownershipReason,source:response.source};
     const admin=binding.acting_by ?? binding.initiated_by;
     const ownershipFailure=!attribution?{missing_fact:'执行器尚未声明本次结果的归属字段和唯一归属值',next_action:`请管理员 ${admin} 核对 ${response.source} 并登记 result.ownership 的字段、唯一归属值及原因指针声明；本作业保留无判定，不重交`}:!ownershipMatched?{missing_fact:'本结果未报告声明的唯一归属；具体原因见归属观察及原件',next_action:`请管理员 ${admin} 依据 ${response.source} 检查原派发日志、收集器目录和保留证据，恢复归属或登记该版本的能力缺口；本作业保留无判定，不重交`}:ownershipConflict?{missing_fact:'本结果的唯一归属值与原因字段相互矛盾，不能采用为归属事实',next_action:`请管理员 ${admin} 依据 ${response.source} 核对目标协议实现及报告归属，修复肯定值与原因的矛盾或登记能力缺口；本作业保留无判定，不重交`}:{missing_fact:'本结果的归属值相符，但当前目标版本的归属前提尚未认证',next_action:`请管理员 ${admin} 复核 ${response.source} 的归属证据，为该目标版本登记 result_ownership 认证；认证用于后续核验，本作业保留无判定，不重交`};
-    const { found: evidence, returned } = await this.rowEvidence(binding, d, response, checkItems);
     const stop = complete ? null : runStop(response.value, d, checkItems);
+    const { found: evidence, returned } = await this.rowEvidence(binding, d, response, checkItems, stop, deviceDown);
     const projected = input.items.map(id => {
       const carriedRow = reusedRows.get(id);
       if (carriedRow) {
         return carriedRow as ReturnType<typeof dynamicDisposition> & { item: string; reported_terminal: DynamicTerminal | null; report_check: ReturnType<typeof reportOutcome>['check']; evidence?: { log?: string; sessions?: Record<string, string> }; judgment_premises?: VerifiedInput['judgments']; unmet_premises?: ReturnType<typeof unmetPremises>; missing_fact?: string; next_action?: string; limits: string[] };
       }
-      const resolution=reportOutcome(response.value,d,id,stop),{row,reported}=resolution;
+      const resolution=reportOutcome(response.value,d,id,stop,deviceDown),{row,reported}=resolution;
       if(!resolution.check.resolved)try{this.options.adminLog?.({traceId:null,run:binding.input?.run??binding.run??null,what:'result interpretation '+binding.job,detail:JSON.stringify(resolution.check)});}catch{}
       const log = d.result.log ? at(row,d.result.log) : undefined;
-      const disposition = dynamicDisposition(reported,{owned:ownership,request:!!d.result.request_id && at(response.value,d.result.request_id) === intent.body.detail.request_id,remote:same(at(response.value,d.result.id),remoteId),digest:at(response.value,d.result.sha256) === input.sha256,complete:complete && Array.isArray(rows) && rows.length === checkItems.length,unique:resolution.matches === 1,closed:!!d.result.closing_marker && typeof log === 'string' && log.includes(d.result.closing_marker),device:intent.body.detail.device_identity_proven === true && intent.body.detail.device_lease_digest === digestOfValue([remoteLease.id,remoteLease.token]),continuity:options?.execution?.continuity??(!drift&&!leaseInterrupted)},input.judgments?.length?['conditional_on_judgment']:[]);
+      const disposition = dynamicDisposition(reported,{owned:ownership,request:!!d.result.request_id && at(response.value,d.result.request_id) === intent.body.detail.request_id,remote:same(at(response.value,d.result.id),remoteId),digest:at(response.value,d.result.sha256) === input.sha256,complete:(complete && Array.isArray(rows) && rows.length === checkItems.length) || (deviceDown !== null && resolution.check.resolved && reported !== null),unique:resolution.matches === 1,closed:!!d.result.closing_marker && typeof log === 'string' && log.includes(d.result.closing_marker),device:intent.body.detail.device_identity_proven === true && intent.body.detail.device_lease_digest === digestOfValue([remoteLease.id,remoteLease.token]),continuity:options?.execution?.continuity??(!drift&&!leaseInterrupted)},input.judgments?.length?['conditional_on_judgment']:[]);
       const gaps=disposition.dynamic_terminal==='no_verdict'?unmetPremises(disposition.missing_facts,ownershipUnmet(ownershipObservation,ownershipFailure)):[];
       const named=gaps.length?{missing_fact:gaps.map(gap=>gap.missing_fact).join('；'),next_action:gaps.map(gap=>gap.next_action).join('；')}:{missing_fact:'动态完整性事实尚不齐全；见 missing_facts 和下一步',next_action:'管理员按 unmet_premises 补齐所列前提；本结果保留无判定，不重交'};
       return {item:id,reported_terminal:reported,...disposition,report_check:resolution.check,...(evidence.has(id)?{evidence:evidence.get(id)}:{}),...(input.judgments?.length?{judgment_premises:input.judgments}:{}),...(disposition.dynamic_terminal==='no_verdict'?{unmet_premises:gaps,...(!resolution.check.resolved?{missing_fact:resolution.check.missing_fact!,next_action:resolution.check.next_action!}:!ownership?ownershipFailure:named)}:{}),limits:disposition.qualifier.marks.map(mark=>labelOf('qualifier_mark',mark))};
@@ -1494,7 +1544,11 @@ export class DispatchService {
     await this.journal.append(binding, 'result', 'read_back', 'completed', {reference:`src:${artifact.body.sha256}`,items:projected.length,...(deviceReturn?{device_return:deviceReturn}:{}),no_verdict:projected.filter(row=>row.dynamic_terminal==='no_verdict').length,report_pending:pending,execution_integrity:options?.execution??{intent:intent.digest,continuity:!drift&&!leaseInterrupted,drift,lease_interrupted:leaseInterrupted}}, [response.source]);
     if(!options?.execution)await this.release(binding,client,remoteLease);
     const unresolved=projected.filter(row=>row.dynamic_terminal==='no_verdict');
-    await this.journal.append(binding, 'complete', 'read_back', 'completed', { done: true, outcome: 'effective',...(pending?{report_pending:true,missing_fact:'原请求已执行结束，判定仍缺事实：'+[...new Set(unresolved.map(row=>'missing_fact' in row?row.missing_fact:row.missing_facts.join('、')))].join('；'),next_action:unresolved.find(row=>'next_action'in row)?.next_action??`circle-hub job resume ${binding.job}；只读补齐报告，不重交`}:{}),...(!pending&&unresolved.length?{missing_fact:[...new Set(unresolved.map(row=>'missing_fact' in row?row.missing_fact:'动态完整性事实尚不齐全；见 missing_facts'))].join('；'),next_action:[...new Set(unresolved.map(row=>row.next_action))].join('；')}:{} ) });
+    const deviceMemberFacts = deviceDown && unresolved.length ? [{
+      fact: `设备 ${deviceDown.device} 自 ${toolLocalMinute(deviceDown.since)} 起不可用；未完成条目（${unresolved.map(row => row.item).join('、')}）没有结果，已完成条目照常保留`,
+      next_action: `设备 ${deviceDown.device} 自 ${toolLocalMinute(deviceDown.since)} 起不可用；待设备恢复后只对未完成条目（${unresolved.map(row => row.item).join('、')}）重开上机验证，不要重跑已完成条目`,
+    }] : [];
+    await this.journal.append(binding, 'complete', 'read_back', 'completed', { done: true, outcome: 'effective',...(pending?{report_pending:true,missing_fact:'原请求已执行结束，判定仍缺事实：'+[...new Set(unresolved.map(row=>'missing_fact' in row?row.missing_fact:row.missing_facts.join('、')))].join('；'),next_action:unresolved.find(row=>'next_action'in row)?.next_action??`circle-hub job resume ${binding.job}；只读补齐报告，不重交`}:{}),...(!pending&&unresolved.length?{missing_fact:[...new Set(unresolved.map(row=>'missing_fact' in row?row.missing_fact:'动态完整性事实尚不齐全；见 missing_facts'))].join('；'),next_action:[...new Set(unresolved.map(row=>row.next_action))].join('；'),...(deviceMemberFacts.length?{device_down:deviceDown,member_missing_facts:deviceMemberFacts}:{})}:{} ) });
     return this.status(by, binding.job);
   }
 

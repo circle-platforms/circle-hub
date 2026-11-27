@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { reportOutcome, runStop, type ReportCheck } from './report-outcome.ts';
+import { parseDeviceDown, reportOutcome, runStop, type ReportCheck } from './report-outcome.ts';
 import type { ExecutorDefinition } from './definition.ts';
 
 const MARKER = '#######   end case: ';
@@ -119,4 +119,39 @@ test('a complete report is read as before', () => {
   assert.deepEqual(withItems, without, 'the list of the items of the job changes nothing once the executor says the report is complete');
   assert.equal(withItems[0].resolved, true);
   assert.equal(withItems[1].condition, 'result.item_outcome');
+});
+
+test('device_down resolves cleanly finished items and names device and UTC minute on unfinished ones', () => {
+  const down = { device: 'dut1', since: '2026-11-27T03:47:09.000Z' };
+  const value = {
+    ...report([
+      { case_id: ITEMS[0], result: 'PASS', log: closed(ITEMS[0]) },
+      { case_id: ITEMS[1], result: null, log: '' },
+      { case_id: ITEMS[2], result: null, log: '' },
+    ]),
+    device_down: down,
+  };
+  const parsed = parseDeviceDown(value);
+  assert.deepEqual(parsed, down);
+  const stop = runStop(value, declared(), ITEMS);
+  const checks = ITEMS.map(id => reportOutcome(value, declared(), id, stop, parsed).check);
+  assert.equal(checks[0].resolved, true);
+  assert.equal(checks[0].mapped_terminal, 'pass');
+  for (const unresolved of checks.slice(1)) {
+    assert.equal(unresolved.resolved, false);
+    assert.match(unresolved.missing_fact!, /dut1/);
+    assert.match(unresolved.missing_fact!, /03:47/);
+    assert.match(unresolved.next_action!, /dut1/);
+    assert.match(unresolved.next_action!, /03:47/);
+    assert.match(unresolved.next_action!, /不要重跑已完成条目/);
+  }
+  const truncated = { ...report([{ case_id: ITEMS[0], result: 'PASS', log: closed(ITEMS[0]) }]), device_down: down };
+  const partialChecks = ITEMS.slice(0, 2).map(id => reportOutcome(truncated, declared(), id, null, parsed).check);
+  assert.equal(partialChecks[0].resolved, true);
+  assert.equal(partialChecks[0].mapped_terminal, 'pass');
+  assert.equal(partialChecks[1].resolved, false);
+  assert.match(partialChecks[1].missing_fact!, /dut1/);
+  assert.match(partialChecks[1].missing_fact!, /03:47/);
+  const unclosedValue = { ...report([{ case_id: ITEMS[0], result: 'PASS', log: unclosed(ITEMS[0]) }]), device_down: down };
+  assert.equal(reportOutcome(unclosedValue, declared(), ITEMS[0], null, parsed).check.resolved, false);
 });
