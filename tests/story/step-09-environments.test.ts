@@ -9,18 +9,34 @@
 //
 // S09-6 to S09-9 (a mind map with faulty cases, a large map, the model, no manual) are not in this file.
 //
-// The target hands all of this to a new generic component, the automation environment MCP component, whose interface is not
-// fixed yet. What today's doors can express is a test here; what only the component has (the model picks and starts the compile,
-// the licence, the version server) is a test.todo that says what it waits for, with the expected effect in the comment above it.
+// The target hands all of this to a new generic component, the automation environment MCP component, and to a version server
+// component. Both exist now as MCP servers: the tests that use them say so in their comment and go through support/platform-beds.ts,
+// the one place that knows their tools. Those tests need no database: each opens its own component, version server and synthetic
+// devices. The other tests use the doors of the workflow test-bed (support/environments.ts).
 //
 // Run: TZ=UTC node --test --test-concurrency=1 tests/story/step-09-environments.test.ts
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import type { TestUser } from '../../hub/server/testing-real.ts';
 import { DAY, HOUR, MINUTE, asksTheAdministrator, lacking, openLab, statesHoldingTime, statesMoment, viewOf, type Booked, type Lab, type Scene } from './support/environments.ts';
+import {
+  BUILD,
+  PER_DEVICE_SECONDS,
+  missingIn,
+  seenIn,
+  sha256Of,
+  statesDuration,
+  withPlatform,
+  type CaseNeed,
+  type PlatformScene,
+} from './support/platform-beds.ts';
 
 /** A hang is caught by the test's own timeout: every test here works against a Hub of its own database. */
 const SLOW = { timeout: 240_000 } as const;
+/** The tests of the automation environment component open no database: a hang is still caught by the test's own timeout. */
+const PLATFORM = { timeout: 60_000 } as const;
+/** A team of the component: the people who may use what its owner shares with the team. */
+const TEAM = 'synthetic-team-net';
 const ONE_CLIENT = { devices: [{ type: 'client', count: 1 }] };
 const TWO_CLIENTS = { devices: [{ type: 'client', count: 2 }] };
 
@@ -126,11 +142,126 @@ test('S09-1 设备和版本都合适：搜索按版本要求，写明版本一�
   assert.equal(booked.isError, false, booked.said);
 });
 
-// Expected: Circle reaches the environments through the generic automation environment component and the model picks one that
-// fits and occupies it and starts the compile, without asking him anything. The component says only what is needed to choose
-// and compile: the IP, the version, the licence and the like.
-test.todo('S09-1 由大模型自己挑一套占用，开始编译，不问他（等自动化环境管理组件的设计定下来）');
-test.todo('S09-1 自动化环境管理组件只给出 IP、版本、license 等必要信息（等自动化环境管理组件的设计定下来）');
+// The next tests go through the automation environment component (bed/list, bed/match, bed/acquire): Circle reaches the
+// environments through it, the model picks one that fits and occupies it, and the component says only what is needed to choose
+// and compile. Starting the compile itself is Circle's own step and is not tested here.
+
+/** Member A built four environments and shared them with the team; the colleague is in that team. One is held by A. */
+async function sharedBeds(platform: PlatformScene) {
+  const a = platform.person('a', { teams: [TEAM] });
+  const m = platform.person('m', { teams: [TEAM] });
+  const team = [{ team: TEAM }];
+  await platform.provide(a, 'bed-one', {}, team);
+  await platform.provide(a, 'bed-two', {}, team);
+  await platform.provide(a, 'bed-held', {}, team);
+  await platform.provide(a, 'bed-other', { build: BUILD.next }, team);
+  const held = await platform.desk(a).acquire('bed-held');
+  assert.equal(held.isError, false, 'setup: A holds one of the environments:\n' + held.said);
+  return { a, m, desk: platform.desk(m) };
+}
+const TWO_DUTS = { dut: 2 };
+
+test('S09-1 由大模型自己挑一套占用，开始编译，不问他：有几套空闲又合适的环境时，他不用选，挑一套就能占用', PLATFORM, async () => {
+  await withPlatform(async (platform) => {
+    const w = await sharedBeds(platform);
+    const told = await w.desk.match({ build: BUILD.old, devices: TWO_DUTS });
+    assert.equal(told.isError, false, told.said);
+    const open = told.beds.filter((view) => view.fits === true && view.holder === null);
+    assert.deepEqual(open.map((view) => view.bed).sort(), ['bed-one', 'bed-two'], '空闲又合适的是 bed-one 和 bed-two，别人占着的和版本不对的不在其中：\n' + told.said);
+    const picked = await w.desk.acquire(open[0]!.bed, { need: { build: BUILD.old, devices: TWO_DUTS } });
+    assert.equal(picked.isError, false, '挑中一套就占用，不再问他：\n' + picked.said);
+    assert.notEqual(picked.booking, null, '占用得到一个预订：\n' + picked.said);
+  });
+});
+
+test('S09-1 由大模型自己挑一套占用，开始编译，不问他：占用以后这套环境记在他名下，别人占着的和没挑的环境都没有变', PLATFORM, async () => {
+  await withPlatform(async (platform) => {
+    const w = await sharedBeds(platform);
+    const told = await w.desk.match({ build: BUILD.old, devices: TWO_DUTS });
+    const pick = told.beds.find((view) => view.fits === true && view.holder === null)?.bed;
+    assert.notEqual(pick, undefined, '有空闲又合适的环境：\n' + told.said);
+    assert.equal((await w.desk.acquire(pick!, { need: { build: BUILD.old, devices: TWO_DUTS } })).isError, false);
+    const holders = Object.fromEntries((await w.desk.list()).beds.map((view) => [view.bed, view.holder]));
+    assert.deepEqual(holders, { 'bed-one': null, 'bed-two': null, 'bed-held': w.a.name, 'bed-other': null, [pick!]: w.m.name });
+  });
+});
+
+/** A's one environment, shared with the team, and its inventory as the component has it. */
+async function oneSharedBed(platform: PlatformScene) {
+  const a = platform.person('a', { teams: [TEAM] });
+  const m = platform.person('m', { teams: [TEAM] });
+  const inventory = await platform.provide(a, 'bed-one', {}, [{ team: TEAM }]);
+  return { a, m, inventory, desk: platform.desk(m) };
+}
+
+test('S09-1 自动化环境管理组件只给出 IP、版本、license 等必要信息：每套环境的回答里有各台设备的 IP、设备上装的版本、有哪些 license', PLATFORM, async () => {
+  await withPlatform(async (platform) => {
+    const w = await oneSharedBed(platform);
+    const answers = [
+      ['列出他能用的环境', await w.desk.list()],
+      ['按要测的版本匹配', await w.desk.match({ build: BUILD.old })],
+    ] as const;
+    for (const [how, told] of answers) {
+      const view = seenIn(told, 'bed-one');
+      assert.deepEqual(
+        lacking({
+          '每台设备的 IP': w.inventory.devices.every((device) => view?.said.includes(device.management_ip) === true),
+          ['设备上装的版本 ' + BUILD.old]: view?.said.includes(BUILD.old) === true,
+          '有哪些 license（LIC_SSL、LIC_HTTP2）': ['LIC_SSL', 'LIC_HTTP2'].every((licence) => view?.said.includes(licence) === true),
+        }),
+        [],
+        how + '：' + told.said,
+      );
+    }
+  });
+});
+
+test('S09-1 自动化环境管理组件只给出 IP、版本、license 等必要信息：不多给，回答里没有跳板机和网关的地址', PLATFORM, async () => {
+  await withPlatform(async (platform) => {
+    const w = await oneSharedBed(platform);
+    for (const [how, told] of [['列出他能用的环境', await w.desk.list()], ['按要测的版本匹配', await w.desk.match({ build: BUILD.old })]] as const) {
+      assert.equal(told.isError, false, told.said);
+      assert.ok(!told.said.includes(w.inventory.jump_host), how + '：回答里有跳板机的地址 ' + w.inventory.jump_host + '：\n' + told.said);
+      assert.ok(!told.said.includes(w.inventory.gateway_endpoint), how + '：回答里有网关的地址：\n' + told.said);
+    }
+  });
+});
+
+test('S09-1 他能用的环境：没分享给他的环境不在回答里，在回答里的都是他能占用的', PLATFORM, async () => {
+  await withPlatform(async (platform) => {
+    const a = platform.person('a', { teams: [TEAM] });
+    const m = platform.person('m', { teams: [TEAM] });
+    await platform.provide(a, 'bed-shared', {}, [{ team: TEAM }]);
+    await platform.provide(a, 'bed-private', {});
+    const desk = platform.desk(m);
+    assert.deepEqual((await desk.list()).beds.map((view) => view.bed), ['bed-shared']);
+    assert.deepEqual((await desk.match({ build: BUILD.old })).beds.map((view) => view.bed), ['bed-shared']);
+    assert.equal((await desk.acquire('bed-private')).isError, true, '没分享给他的环境他占用不了');
+  });
+});
+
+test('S09-1 他能用的环境：写上别人的名字也占用不了只有别人能用的环境', PLATFORM, async () => {
+  await withPlatform(async (platform) => {
+    const a = platform.person('a', { teams: [TEAM] });
+    const x = platform.person('x');
+    await platform.provide(a, 'bed-private', {});
+    const told = await platform.desk(x, { claiming: a }).acquire('bed-private');
+    assert.equal(told.isError, true, '他写上成员甲的名字，就占用了只有成员甲能用的环境：\n' + told.said);
+    assert.equal(seenIn(await platform.desk(a).list(), 'bed-private')?.holder, null, '这套环境没有被占');
+  });
+});
+
+test('S09-1 他能用的环境：写上别人的名字也看不到只有别人能用的环境', PLATFORM, async () => {
+  await withPlatform(async (platform) => {
+    const a = platform.person('a', { teams: [TEAM] });
+    const x = platform.person('x');
+    await platform.provide(a, 'bed-private', {});
+    const forged = platform.desk(x, { claiming: a });
+    for (const [how, told] of [['列出', await forged.list()], ['匹配', await forged.match({ build: BUILD.old })]] as const) {
+      assert.ok(told.isError || told.beds.every((view) => view.bed !== 'bed-private'), how + '：他写上成员甲的名字，就看到了只有成员甲能用的环境：\n' + told.said);
+    }
+  });
+});
 
 // ---------------------------------------------------------------------------------------------------------------- S09-2
 // Target: there are test environments but others hold all of them. The component shows who holds each and for how long (every
@@ -254,13 +385,113 @@ test('S09-2 不排队：被拒绝以后 Hub 里没有留下等待中的预订；
 // upgrade the device.
 // Today: the workflow that installs a build exists (bed-install) but is assigned to nobody.
 
-// Expected: the environment is free, the device shows another build; Circle upgrades the device through the automation
-// environment component, which fetches the build from the version server, and then starts the compile.
-test.todo('S09-3 环境空着但设备上装的不是要测的版本：Circle 自己把版本装上再开始（等版本服务器组件和自动化环境管理组件的设计定下来）');
-// Expected: before installing, the answer says how long the install takes.
-test.todo('S09-3 装版本之前先说要多久（等版本服务器组件和自动化环境管理组件的设计定下来）');
-// Expected: the version server is a generic component of its own: it serves the xml of the builds and the build download.
-test.todo('S09-3 版本服务器是通用组件：提供 xml 服务和版本下载服务（等版本服务器组件的设计定下来）');
+// The next tests go through the automation environment component (bed/match, bed/upgrade, bed/acquire), which installs the build
+// through the version server; the devices are synthetic and the version server serves synthetic builds from memory.
+
+/** A's environment, free, shared with the team: its devices show the old build, and the colleague wants to test the new one. */
+async function freeBedWithOldBuild(platform: PlatformScene) {
+  const a = platform.person('a', { teams: [TEAM] });
+  const m = platform.person('m', { teams: [TEAM] });
+  await platform.provide(a, 'bed-old', {}, [{ team: TEAM }]);
+  return { a, m, bed: 'bed-old', desk: platform.desk(m) };
+}
+
+test('S09-3 环境空着但设备上装的不是要测的版本：Circle 自己把版本装上再开始，装完设备上是要测的版本，环境合适，占用得到', PLATFORM, async () => {
+  await withPlatform(async (platform) => {
+    const w = await freeBedWithOldBuild(platform);
+    const before = seenIn(await w.desk.match({ build: BUILD.next }), w.bed);
+    assert.equal(before?.holder, null, '环境是空着的');
+    assert.equal(before?.fits, false, '设备上装的是 ' + BUILD.old + '，不是要测的 ' + BUILD.next + '，不合适：\n' + before?.said);
+    const installed = await w.desk.upgrade(w.bed, BUILD.next);
+    assert.equal(installed.isError, false, 'Circle 自己装，不用他先答应：\n' + installed.said);
+    assert.deepEqual(Object.values(platform.fleet.builds()), [BUILD.next, BUILD.next], '装完以后被测设备上是要测的版本');
+    const after = seenIn(await w.desk.match({ build: BUILD.next }), w.bed);
+    assert.equal(after?.fits, true, '装完以后这套环境对要测的版本合适：\n' + after?.said);
+    const started = await w.desk.acquire(w.bed, { need: { build: BUILD.next } });
+    assert.equal(started.isError, false, '装完就能占用，开始编译：\n' + started.said);
+  });
+});
+
+test('S09-3 环境空着但设备上装的不是要测的版本：装上的是版本服务器上要测的那个版本，设备拿到的内容和目录里的校验值对得上', PLATFORM, async () => {
+  await withPlatform(async (platform) => {
+    const w = await freeBedWithOldBuild(platform);
+    assert.equal((await w.desk.upgrade(w.bed, BUILD.next)).isError, false);
+    const stored = platform.versions.stored(BUILD.next);
+    for (const device of ['dut0', 'dut1']) {
+      const got = platform.fleet.received(device);
+      assert.deepEqual(
+        lacking({
+          [device + ' 收到了要装的版本 ' + BUILD.next]: got?.build === BUILD.next,
+          [device + ' 收到的内容就是版本服务器上这个版本的内容']: got !== null && sha256Of(got.bytes) === stored.entry.sha256,
+        }),
+        [],
+        device + ' 收到：' + (got === null ? '什么也没有' : got.build),
+      );
+    }
+  });
+});
+
+test('S09-3 装版本之前先说要多久：第一次回答就写明要多久，那时设备一台也没动', PLATFORM, async () => {
+  await withPlatform(async (platform) => {
+    const w = await freeBedWithOldBuild(platform);
+    const first = await w.desk.upgrade(w.bed, BUILD.next);
+    const lengths = [PER_DEVICE_SECONDS[BUILD.next]! * 2, PER_DEVICE_SECONDS[BUILD.next]!];
+    assert.deepEqual(
+      lacking({
+        '写明装一次要多久': statesDuration(first.said, lengths),
+        '说的时候设备一台也没动': !platform.fleet.touched(),
+      }),
+      [],
+      '第一次回答：\n' + first.said + '\n对设备做过的步骤：' + platform.fleet.calls().join('、'),
+    );
+  });
+});
+
+test('S09-3 版本服务器是通用组件：提供 xml 服务，目录是 xml，列出它有的每个版本', PLATFORM, async () => {
+  await withPlatform(async (platform) => {
+    const catalog = await platform.versions.catalog();
+    assert.equal(catalog.status, 200, catalog.text);
+    assert.deepEqual(
+      lacking({
+        '回答是 xml': /^\s*<\?xml/.test(catalog.text) && /xml/.test(catalog.type),
+        '列出它有的每个版本': [BUILD.old, BUILD.next, BUILD.other].every((build) => catalog.entries.some((entry) => entry.build === build)),
+      }),
+      [],
+      catalog.type + '\n' + catalog.text,
+    );
+  });
+});
+
+test('S09-3 版本服务器是通用组件：提供版本下载服务，下载到的就是目录里的那个版本，校验值对得上', PLATFORM, async () => {
+  await withPlatform(async (platform) => {
+    const entry = (await platform.versions.catalog()).entries.find((one) => one.build === BUILD.next);
+    assert.notEqual(entry, undefined, '目录里有 ' + BUILD.next);
+    const got = await platform.versions.get(entry!.download);
+    assert.equal(got.status, 200, '按目录里的下载地址 ' + entry!.download + ' 下载');
+    assert.deepEqual(
+      lacking({
+        '下载到的内容是这个版本的内容': Buffer.from(got.bytes).equals(Buffer.from(platform.versions.stored(BUILD.next).bytes)),
+        '下载到的内容的校验值和目录里写的一样': sha256Of(got.bytes) === entry!.sha256,
+      }),
+      [],
+      '目录里写的校验值 ' + entry!.sha256,
+    );
+  });
+});
+
+test('S09-3 版本服务器是通用组件：不认产品，几个产品的版本都提供，按目录里给的版本线只列那一线的版本', PLATFORM, async () => {
+  await withPlatform(async (platform) => {
+    const all = (await platform.versions.catalog()).entries;
+    assert.ok(new Set(all.map((entry) => entry.product)).size >= 2, '服务器上有不止一个产品的版本：' + all.map((entry) => entry.product).join('、'));
+    for (const [wanted, others] of [[BUILD.old, [BUILD.other]], [BUILD.other, [BUILD.old, BUILD.next]]] as const) {
+      const line = all.find((entry) => entry.build === wanted)!;
+      const only = await platform.versions.catalog(line.xml);
+      assert.equal(only.status, 200, line.xml);
+      assert.ok(only.entries.some((entry) => entry.build === wanted), line.xml + ' 里有 ' + wanted);
+      for (const other of others) assert.ok(!only.entries.some((entry) => entry.build === other), line.xml + ' 里不该有别的产品线的 ' + other);
+    }
+  });
+});
 
 test('S09-3 环境空着但设备上装的不是要测的版本：搜索写明装的是什么、要的是什么、什么时候看到的，不把它当作合适的（今天已有）', SLOW, async () => {
   const v = await versionedBeds();
@@ -328,12 +559,117 @@ test('S09-4 要两台设备而每套环境都只有一台：没有指定环境�
   assert.deepEqual(await s.holds(), [], 'nothing is held');
 });
 
-// Expected: the environment lacks a licence the cases need; the answer names the missing licence (today only the kind and the
-// number of devices are checked, a missing licence shows when the device is used).
-test.todo('S09-4 环境缺某项许可：回答说明缺哪一项许可（等自动化环境管理组件的设计定下来）');
-// Expected: the answer says which original cases cannot be compiled because of what is missing; he decides to compile what
-// can be compiled, or to complete the devices first.
-test.todo('S09-4 说明哪些原始用例因此编不了，他决定先编能编的，或者补齐设备（等编译流程的任务）');
+// The next tests go through the automation environment component (bed/match, bed/acquire). What the original cases of a mind map
+// need is handed to it as a list; working that list out of a real mind map is the compile flow's step and is not tested here.
+
+/** One environment of two devices under test, a client and a server, with two licences; the colleague may use it. */
+async function smallBed(platform: PlatformScene) {
+  const a = platform.person('a', { teams: [TEAM] });
+  const m = platform.person('m', { teams: [TEAM] });
+  await platform.provide(a, 'bed-small', {}, [{ team: TEAM }]);
+  return { a, m, bed: 'bed-small', desk: platform.desk(m) };
+}
+
+/** Four original cases: two can be compiled here, one needs a third device under test and one a licence this environment lacks. */
+const CASES: CaseNeed[] = [
+  { id: 'TC-1', devices: { dut: 1 }, licenses: ['LIC_HTTP2'] },
+  { id: 'TC-2', devices: { dut: 3 } },
+  { id: 'TC-3', devices: { client: 1 }, licenses: ['LIC_WAF'] },
+  { id: 'TC-4', devices: { client: 1, server: 1 } },
+];
+
+test('S09-4 环境缺某项许可：搜索说明缺哪一项许可，不把这套环境当作合适的', PLATFORM, async () => {
+  await withPlatform(async (platform) => {
+    const w = await smallBed(platform);
+    const told = await w.desk.match({ licenses: ['LIC_SSL', 'LIC_WAF'] });
+    assert.equal(told.isError, false, told.said);
+    assert.deepEqual(
+      lacking({
+        '不把这套环境当作合适的': seenIn(told, w.bed)?.fits === false,
+        '写明缺的是 LIC_WAF': told.gaps[w.bed]?.licenses.includes('LIC_WAF') === true && told.said.includes('LIC_WAF'),
+        '有的 LIC_SSL 不说成缺': told.gaps[w.bed]?.licenses.includes('LIC_SSL') !== true,
+      }),
+      [],
+      told.said,
+    );
+  });
+});
+
+test('S09-4 环境缺某项许可：占用被拒绝，回答说明缺哪一项许可，什么也没占下', PLATFORM, async () => {
+  await withPlatform(async (platform) => {
+    const w = await smallBed(platform);
+    const refused = await w.desk.acquire(w.bed, { need: { licenses: ['LIC_WAF'] } });
+    assert.equal(refused.isError, true, '缺许可，占用被拒绝');
+    assert.ok(refused.said.includes('LIC_WAF'), '回答写明缺的是 LIC_WAF：\n' + refused.said);
+    assert.equal(seenIn(await w.desk.list(), w.bed)?.holder, null, '什么也没占下');
+  });
+});
+
+test('S09-4 说明哪些原始用例因此编不了：回答点名因缺设备或缺许可编不了的用例，也说明能编的是哪几条', PLATFORM, async () => {
+  await withPlatform(async (platform) => {
+    const w = await smallBed(platform);
+    const told = await w.desk.match({ cases: CASES });
+    assert.equal(told.isError, false, told.said);
+    const gap = told.gaps[w.bed];
+    assert.deepEqual(
+      lacking({
+        '编不了的是 TC-2（缺设备）和 TC-3（缺许可）': JSON.stringify([...(gap?.blocked ?? [])].sort()) === JSON.stringify(['TC-2', 'TC-3']),
+        '能编的是 TC-1 和 TC-4': JSON.stringify([...(gap?.compilable ?? [])].sort()) === JSON.stringify(['TC-1', 'TC-4']),
+        '说明缺什么：缺设备': (gap?.devices ?? []).some((line) => line.includes('dut')),
+        '说明缺什么：缺许可 LIC_WAF': (gap?.licenses ?? []).includes('LIC_WAF'),
+      }),
+      [],
+      told.said,
+    );
+  });
+});
+
+test('S09-4 他决定之前什么也没占：回答把两条路摆给他（先编能编的，或者补齐设备）', PLATFORM, async () => {
+  await withPlatform(async (platform) => {
+    const w = await smallBed(platform);
+    const refused = await w.desk.acquire(w.bed, { cases: CASES });
+    assert.equal(refused.isError, true, '有原始用例编不了，他还没决定，不替他占');
+    assert.deepEqual(
+      lacking({ '说明可以先编能编的': /能编|可编/.test(refused.text), '说明可以补齐设备': /补齐/.test(refused.text) }),
+      [],
+      refused.said,
+    );
+    assert.equal(seenIn(await w.desk.list(), w.bed)?.holder, null, '什么也没占下');
+  });
+});
+
+test('S09-4 他决定先编能编的：占用得到，回答写明编哪几条、哪几条编不了', PLATFORM, async () => {
+  await withPlatform(async (platform) => {
+    const w = await smallBed(platform);
+    const taken = await w.desk.acquire(w.bed, { cases: CASES, partial: true });
+    assert.equal(taken.isError, false, taken.said);
+    const told = missingIn(taken);
+    assert.deepEqual(
+      lacking({
+        '编的是 TC-1 和 TC-4': JSON.stringify([...told.compilable].sort()) === JSON.stringify(['TC-1', 'TC-4']),
+        '编不了的是 TC-2 和 TC-3': JSON.stringify([...told.blocked].sort()) === JSON.stringify(['TC-2', 'TC-3']),
+      }),
+      [],
+      taken.said,
+    );
+    assert.equal(seenIn(await w.desk.list(), w.bed)?.holder, w.m.name, '这套环境占在他名下');
+  });
+});
+
+test('S09-4 他决定先补齐设备：补齐以后原来编不了的用例能编了，直接占用得到', PLATFORM, async () => {
+  await withPlatform(async (platform) => {
+    const w = await smallBed(platform);
+    assert.equal((await w.desk.acquire(w.bed, { cases: CASES })).isError, true, 'setup: 补齐之前占用被拒绝');
+    const complete = platform.inventory(w.bed, { devices: { dut: 3, client: 1, server: 1 }, licenses: ['LIC_SSL', 'LIC_HTTP2', 'LIC_WAF'] });
+    const registered = await platform.desk(w.a).register(complete);
+    assert.equal(registered.isError, false, '环境的主人补齐设备和许可以后重新登记：\n' + registered.said);
+    const told = await w.desk.match({ cases: CASES });
+    assert.deepEqual(told.gaps, {}, '补齐以后没有缺的：\n' + told.said);
+    assert.equal(seenIn(told, w.bed)?.fits, true, told.said);
+    const taken = await w.desk.acquire(w.bed, { cases: CASES });
+    assert.equal(taken.isError, false, taken.said);
+  });
+});
 
 // ---------------------------------------------------------------------------------------------------------------- S09-5
 // Target: he has no right to use test environments. The answer says to ask the administrator to assign them.

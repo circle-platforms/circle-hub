@@ -8,16 +8,22 @@
 //   S14-5  the colleague is an ordinary member                    S14-7  a device breaks while he uses it
 //   S12-11 a compile runs for a long time                         S12-22 afterwards
 //
-// S14-6 (somebody leaves) is in step-14-handover.test.ts. Effects that only the new automation environment MCP component has
-// (its interface is not fixed yet) are test.todo that says what they wait for, with the expected effect in the comment above.
+// S14-6 (somebody leaves) is in step-14-handover.test.ts. The tests of S14-3 (the confirmation of a force release) and S14-4 go
+// through the new automation environment MCP component (support/platform-beds.ts is the one place that knows its tools) and open no
+// database; the other tests use the doors of the workflow test-bed.
 //
 // Run: TZ=UTC node --test --test-concurrency=1 tests/story/step-14-sharing.test.ts
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { DAY, HOUR, MINUTE, asksTheAdministrator, lacking, openLab, statesHoldingTime, type Lab, type Told } from './support/environments.ts';
+import { seenIn, statesHeld, withPlatform, type PlatformScene } from './support/platform-beds.ts';
 
 /** A hang is caught by the test's own timeout: every test here works against a Hub of its own database. */
 const SLOW = { timeout: 240_000 } as const;
+/** The tests of the automation environment component open no database: a hang is still caught by the test's own timeout. */
+const PLATFORM = { timeout: 60_000 } as const;
+/** A team of the component: the people who may use what its owner shares with the team. */
+const TEAM = 'synthetic-team-net';
 const TWO_CLIENTS = { devices: [{ type: 'client', count: 2 }] };
 
 let lab: Lab;
@@ -299,9 +305,79 @@ test('S14-3 管理员用命令也能强制释放，释放以后同事订得到�
   assert.equal(booked.isError, false, booked.said);
 });
 
-// Expected: before the release the answer says who holds the environment and for how long and asks whether to go on; the Hub
-// releases after he has confirmed, and not before. How the confirmation is given is not fixed yet.
-test.todo('S14-3 强制释放前先提示谁在占用、占了多久，问是否继续，确认以后再释放（等强制释放的确认方式定下来）');
+// The next tests go through the automation environment component (bed/force_release): the call without a confirmation only says whose
+// the environment is and for how long it has been held; it is released when the call is made again with the confirmation, which the
+// member's Circle gives after it has asked him.
+
+/** A built "bed-held", shared it with the team and holds it; a day and a bit later a colleague of the team and an outsider come. */
+async function heldAndAway(platform: PlatformScene) {
+  const a = platform.person('a', { teams: [TEAM] });
+  const c = platform.person('c', { teams: [TEAM] });
+  const x = platform.person('x');
+  await platform.provide(a, 'bed-held', {}, [{ team: TEAM }]);
+  const held = await platform.desk(a).acquire('bed-held');
+  assert.equal(held.isError, false, 'setup: A holds it:\n' + held.said);
+  const since = platform.clock.now();
+  platform.clock.advance(DAY + 2 * HOUR + 13 * MINUTE);
+  return { a, c, x, bed: 'bed-held', since, now: platform.clock.now() };
+}
+
+test('S14-3 强制释放前先提示谁在占用、占了多久，问是否继续：第一次调用写明占用的人和占了多久，请他确认', PLATFORM, async () => {
+  await withPlatform(async (platform) => {
+    const w = await heldAndAway(platform);
+    const told = await platform.desk(w.c).forceRelease(w.bed, REASON);
+    assert.deepEqual(
+      lacking({
+        ['写明占着的是 ' + w.a.name]: told.said.includes(w.a.name),
+        '写明占了多久，或者从什么时候起占的': statesHeld(told.said, w.since, w.now),
+        '问他是否继续（要他确认）': /确认|是否继续/.test(told.said),
+      }),
+      [],
+      told.said,
+    );
+  });
+});
+
+test('S14-3 强制释放前先提示谁在占用、占了多久，问是否继续：他确认之前什么也没释放，占用的人还占着', PLATFORM, async () => {
+  await withPlatform(async (platform) => {
+    const w = await heldAndAway(platform);
+    const colleague = platform.desk(w.c);
+    await colleague.forceRelease(w.bed, REASON);
+    assert.equal(seenIn(await colleague.list(), w.bed)?.holder, w.a.name, '确认之前，占用的人还占着');
+    assert.equal((await colleague.acquire(w.bed)).isError, true, '确认之前，同事订不了');
+  });
+});
+
+test('S14-3 强制释放前先提示谁在占用、占了多久，问是否继续，确认以后再释放：他确认以后释放得到，环境空了，他自己能订', PLATFORM, async () => {
+  await withPlatform(async (platform) => {
+    const w = await heldAndAway(platform);
+    const colleague = platform.desk(w.c);
+    await colleague.forceRelease(w.bed, REASON);
+    const released = await colleague.forceRelease(w.bed, REASON, true);
+    assert.equal(released.isError, false, '他确认以后释放：\n' + released.said);
+    assert.equal(seenIn(await colleague.list(), w.bed)?.holder, null, '释放以后环境空着');
+    const booked = await colleague.acquire(w.bed);
+    assert.equal(booked.isError, false, booked.said);
+  });
+});
+
+test('S14-3 能用这套环境的人才能强制释放：没分享给他的成员，确认了也被拒绝，占用不变', PLATFORM, async () => {
+  await withPlatform(async (platform) => {
+    const w = await heldAndAway(platform);
+    const told = await platform.desk(w.x).forceRelease(w.bed, REASON, true);
+    assert.equal(told.isError, true, '没分享给他的成员强制释放：\n' + told.said);
+    assert.equal(seenIn(await platform.desk(w.a).list(), w.bed)?.holder, w.a.name, '占用不变');
+  });
+});
+
+test('S14-3 能用这套环境的人才能强制释放：没分享给他的成员，写上有权的人的名字也被拒绝，占用不变', PLATFORM, async () => {
+  await withPlatform(async (platform) => {
+    const w = await heldAndAway(platform);
+    const told = await platform.desk(w.x, { claiming: w.c }).forceRelease(w.bed, REASON, true);
+    assert.equal(told.isError, true, '他写上同事 ' + w.c.name + ' 的名字，就把别人占着的环境释放了：\n' + told.said);
+    assert.equal(seenIn(await platform.desk(w.a).list(), w.bed)?.holder, w.a.name, '占用不变');
+  });
+});
 
 test('S14-3 占用没有时间限制：占得再久也不会被自动释放，占用人的调用也没有错误或提醒', SLOW, async () => {
   const w = await awayHolder('s14-3g');
@@ -316,9 +392,68 @@ test('S14-3 占用没有时间限制：占得再久也不会被自动释放，�
 // ---------------------------------------------------------------------------------------------------------------- S14-4
 // Target: the colleague wants to build one of his own: the same as steps 09 to 11.
 // Today: not possible.
-// Expected: he builds, registers and connects an environment of his own through the same automation environment component and
-// the same steps as the first person did (steps 09 to 11).
-test.todo('S14-4 同事想自己再搭一套：和第 09 到 11 步一样（等自动化环境管理组件的设计定下来）');
+// The next tests go through the automation environment component (bed/register, bed/list, bed/acquire), the same door the first person
+// used. Which questions Circle asks him on the way (step 09) and how it explains the build (step 10) are not this component's.
+
+/** A built "bed-a" and shared it with the team; the colleague B, in that team, builds and registers a second environment of his own. */
+async function colleagueWithOwnBed(platform: PlatformScene) {
+  const a = platform.person('a', { teams: [TEAM] });
+  const b = platform.person('b', { teams: [TEAM] });
+  const first = await platform.provide(a, 'bed-a', {}, [{ team: TEAM }]);
+  const own = await platform.provide(b, 'bed-b', { devices: { dut: 1, client: 1 } });
+  return { a, b, first, own, deskA: platform.desk(a), deskB: platform.desk(b) };
+}
+
+test('S14-4 同事想自己再搭一套，和第 09 到 11 步一样：他和成员甲一样登记，登记以后这套环境在他名下，列表里是他的', PLATFORM, async () => {
+  await withPlatform(async (platform) => {
+    const w = await colleagueWithOwnBed(platform);
+    assert.equal(seenIn(await w.deskB.list(), 'bed-b')?.owner, w.b.name, '他自己搭的环境在他名下');
+    assert.equal(seenIn(await w.deskA.list(), 'bed-a')?.owner, w.a.name, '成员甲搭的环境在成员甲名下，是同样的结果');
+  });
+});
+
+test('S14-4 同事想自己再搭一套，和第 09 到 11 步一样：他搭的环境默认只有他能用，成员甲看不到也订不了，他分享以后才订得到', PLATFORM, async () => {
+  await withPlatform(async (platform) => {
+    const w = await colleagueWithOwnBed(platform);
+    assert.equal(seenIn(await w.deskA.list(), 'bed-b'), undefined, '成员甲看不到');
+    assert.equal((await w.deskA.acquire('bed-b')).isError, true, '成员甲订不了');
+    const shared = await w.deskB.share('bed-b', { user: w.a });
+    assert.equal(shared.isError, false, shared.said);
+    assert.equal((await w.deskA.acquire('bed-b')).isError, false, '他分享以后成员甲订得到');
+  });
+});
+
+test('S14-4 同事想自己再搭一套，和第 09 到 11 步一样：搭好以后他像成员甲一样占用自己的环境，用完释放', PLATFORM, async () => {
+  await withPlatform(async (platform) => {
+    const w = await colleagueWithOwnBed(platform);
+    const booked = await w.deskB.acquire('bed-b');
+    assert.equal(booked.isError, false, booked.said);
+    assert.equal(seenIn(await w.deskB.list(), 'bed-b')?.holder, w.b.name, '占用的是他');
+    assert.equal((await w.deskB.release('bed-b')).isError, false);
+    assert.equal(seenIn(await w.deskB.list(), 'bed-b')?.holder, null, '释放以后环境空着');
+  });
+});
+
+test('S14-4 同事想自己再搭一套：已经在成员甲名下的环境，他登记不了，成员甲的登记没有变', PLATFORM, async () => {
+  await withPlatform(async (platform) => {
+    const w = await colleagueWithOwnBed(platform);
+    const told = await w.deskB.register(platform.inventory('bed-a', { devices: { dut: 1 } }));
+    assert.equal(told.isError, true, '成员甲名下的环境，他登记不了：\n' + told.said);
+    assert.deepEqual(seenIn(await w.deskA.list(), 'bed-a')?.ips, w.first.devices.map((device) => device.management_ip), '成员甲的登记没有变');
+  });
+});
+
+test('S14-4 同事想自己再搭一套：他写上成员甲的名字，也登记不了成员甲名下的环境，成员甲的登记没有变', PLATFORM, async () => {
+  await withPlatform(async (platform) => {
+    const w = await colleagueWithOwnBed(platform);
+    const told = await platform.desk(w.b, { claiming: w.a }).register(platform.inventory('bed-a', { devices: { dut: 1 } }));
+    assert.deepEqual(
+      seenIn(await w.deskA.list(), 'bed-a')?.ips,
+      w.first.devices.map((device) => device.management_ip),
+      '他写上成员甲的名字，就改了成员甲的登记：\n' + told.said,
+    );
+  });
+});
 
 // ---------------------------------------------------------------------------------------------------------------- S14-5
 // Target: the colleague is an ordinary member: he cannot load packs and cannot connect business systems; he can use only what

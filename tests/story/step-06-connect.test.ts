@@ -17,6 +17,7 @@ import {
   ACCOUNT, NAME, PASSWORD, closedOrigin, connectAgile, connectPlm, lacks, listedAsActive, openStory, plmOrigins, pressSystem, readAgile, readPlm,
   resourceAdd, setSecrets, tableRows, type StoryHub, type SystemFormFields, type Systems,
 } from './support/story-hub.ts';
+import { ENTRY_TEXT, adapterExample, below, connectAdapter, documented, installAdapter, loadHubDoc, manifestPaths, openAdapter, readThroughCircle, runDocumented, signFiles } from './support/hub-doc.ts';
 
 let postgres: TemporaryPostgres;
 before(async () => {
@@ -240,7 +241,125 @@ test('S06-4 公司没有某个系统、或暂时不连：成员用到它时，�
 
 // ------------------------------------------------------------------------------------------------------------------ S06-5
 
-// 目标：公司还有别的数据系统要接、不在 Hub 已有的几个里：他在 Circle 里载入 Hub 自带的文档技能，照着里面的通用文档开发这个系统的接入，
-// 再装到 Hub 上；之后和已有的系统一样用。今天 Hub 没有教人开发接入的文档技能（只有仓库里的设计文档）。
-// 等设计定下来以后写：list_task_packs 里有这个文档技能；get_nodes 读得到它的通用文档；照文档写出的系统接入能经 pack publish 装上并用 resource add 接入。
-test.todo('S06-5 等 Hub 文档技能的设计定下来：Hub 自带教人开发系统接入的文档技能，照着开发的接入装到 Hub 上以后和已有的系统一样用');
+// S06-5, the company has another data system to connect, one that is not among the four. He loads the Hub's own documentation skill in
+// Circle, develops the connection (the adapter) of that system by the general document in it, installs it on the Hub, and from then on uses
+// the system like the four. The tests take the example out of the skill's reference document as it is printed (its pack.json and
+// system.json, and the commands of its steps), publish and connect it the way the reference says, and then read through it as one reads the
+// four. Nothing is written by hand. Where a printed step does not run, its test says so, and the tests after it go on with what the step
+// would have produced (the signed manifest, an environment the Hub takes), so that one broken step does not hide what comes next. The
+// company's own system is a loopback system that answers the example's one route with invented content. See support/hub-doc.ts.
+
+test('S06-5 Hub 自带教人开发系统接入的文档技能：成员在 Circle 里载入它，读得到通用的系统接入文档，文档里有 pack.json 和 system.json 的例子', async (t) => {
+  const { story } = await openStory(t, { postgres });
+  const doc = await loadHubDoc(await story.mcp(await story.member('synthetic-member-a', [])));
+  assert.equal(doc.listed.kind, 'skill');
+  const example = adapterExample(doc);
+  assert.equal(example.kind, 'system', '例子是一个业务系统接入包');
+});
+
+test('S06-5 照着文档开发系统接入：文档里让开发者运行的签名命令，在照例子建好的接入目录里运行得了，pack.json 随之列出文件', { timeout: 120_000 }, async (t) => {
+  const adapter = await openAdapter(t, postgres);
+  const sign = documented(adapter, /\bsign\b/);
+  const done = await runDocumented(adapter.story, sign, { cwd: adapter.dev.root });
+  assert.equal(done.code, 0, '文档里的命令 ' + sign.text + ' 在照例子建好的包目录里照着执行：\n' + done.text);
+  assert.ok((await manifestPaths(adapter.dev.dir)).includes('system.json'), '签名以后 pack.json 要列出 system.json');
+});
+
+test('S06-5 照着开发的接入装到 Hub 上：文档里的 pack publish 命令先试运行，校验正确，再发布成功，包列表里有它', { timeout: 120_000 }, async (t) => {
+  const adapter = await openAdapter(t, postgres);
+  await signFiles(adapter.dev.dir);
+  const publishes = adapter.commands.filter((command) => /^circle-hub pack publish\b/.test(command.text));
+  assert.ok(publishes.length > 0, '文档里没有 pack publish 的命令');
+  for (const command of publishes) {
+    const done = await runDocumented(adapter.story, command, { words: below(adapter.dev.root, command.words) });
+    assert.equal(done.code, 0, '文档里的命令 ' + command.text + ' 照着执行：\n' + done.text);
+  }
+  const listed = await adapter.story.circleHub(['pack', 'list']);
+  assert.ok(listed.stdout.some((line) => line.startsWith(adapter.example.id + '@')), '包列表里要有装上的系统接入：\n' + listed.text);
+});
+
+test('S06-5 装到 Hub 上以后和已有的系统一样用（接入）：文档里写的 resource add 命令，只把示例地址换成那个系统的真实地址，照着执行就接入成功', { timeout: 120_000 }, async (t) => {
+  const adapter = await openAdapter(t, postgres);
+  await installAdapter(adapter);
+  const connected = await connectAdapter(adapter);
+  assert.equal(connected.run.code, 0, '文档里的命令 ' + connected.add.text + ' 换上真实地址照着执行：\n' + connected.run.text);
+});
+
+test('S06-5 装到 Hub 上以后和已有的系统一样用（接入）：接入后资源列表里显示启用，控制台的连接页也列出它', { timeout: 120_000 }, async (t) => {
+  const adapter = await openAdapter(t, postgres);
+  await installAdapter(adapter);
+  const connected = await connectAdapter(adapter, { environment: 'test' });
+  assert.equal(connected.run.code, 0, '接入没有成功：\n' + connected.run.text);
+  assert.equal(listedAsActive(await adapter.story.circleHub(['resource', 'list']), connected.name), true, '资源列表里要显示成启用');
+  assert.equal(await consoleListsAsActive(adapter.story, connected.name), true, '连接页里要显示成启用');
+});
+
+test('S06-5 装到 Hub 上以后和已有的系统一样用（当场验证）：地址填错，resource add 被拒绝，输出说明连不上，资源列表里没有显示成已接入', { timeout: 120_000 }, async (t) => {
+  const adapter = await openAdapter(t, postgres);
+  await installAdapter(adapter);
+  const connected = await connectAdapter(adapter, { origin: await closedOrigin(), environment: 'test' });
+  assert.notEqual(connected.run.code, 0, '添加应当被拒绝，实际输出：\n' + connected.run.text);
+  assert.match(connected.run.text, /连不上/, '输出要说明连不上');
+  assert.doesNotMatch(connected.run.text, /已添加资源/, '被拒绝的添加不能说已添加');
+  assert.equal(listedAsActive(await adapter.story.circleHub(['resource', 'list']), connected.name), false, '资源列表里不能把它显示成启用');
+});
+
+test('S06-5 装到 Hub 上以后和已有的系统一样用（控制台）：在控制台的「接入业务系统」页选它、填地址、点「接入」，接入成功', { timeout: 120_000 }, async (t) => {
+  const adapter = await openAdapter(t, postgres);
+  await installAdapter(adapter);
+  const web = await adapter.story.console();
+  const name = '合成内部知识系统';
+  const pressed = await pressSystem(web, 'add', { system: adapter.example.id, name, origins: { [adapter.example.system.roles[0].name]: adapter.company.origin }, credentials: {}, values: {} });
+  assert.match(pressed.text, /已接入业务系统|已添加资源/, '页面要说接入成功：' + pressed.main.slice(0, 700));
+  assert.equal(listedAsActive(await adapter.story.circleHub(['resource', 'list']), name), true, '资源列表里要显示成启用');
+});
+
+test('S06-5 装到 Hub 上以后和已有的系统一样用（尝试连接）：控制台点「尝试连接」，页面逐项列出这个系统声明的读取，不会添加系统', { timeout: 120_000 }, async (t) => {
+  const adapter = await openAdapter(t, postgres);
+  await installAdapter(adapter);
+  const web = await adapter.story.console();
+  const name = '合成内部知识系统';
+  const tried = await pressSystem(web, 'tryConnect', { system: adapter.example.id, name, origins: { [adapter.example.system.roles[0].name]: adapter.company.origin }, credentials: {}, values: {} });
+  assert.equal(tried.status, 200);
+  assert.match(tried.text, /尝试连接结果/);
+  assert.ok(tableRows(tried.page).some((row) => row.includes(adapter.example.system.routes[0].path)), '报告要逐项列出系统声明的读取：' + tried.main.slice(0, 700));
+  assert.equal(listedAsActive(await adapter.story.circleHub(['resource', 'list']), name), false, '尝试连接不添加系统');
+});
+
+test('S06-5 装到 Hub 上以后和已有的系统一样用（管理员核对）：文档里写的 resource show 和 resource read 命令照着执行，读得到那个系统里的条目', { timeout: 120_000 }, async (t) => {
+  const adapter = await openAdapter(t, postgres);
+  await installAdapter(adapter);
+  const connected = await connectAdapter(adapter, { environment: 'test' });
+  assert.equal(connected.run.code, 0, '接入没有成功：\n' + connected.run.text);
+  const failed: string[] = [];
+  for (const pattern of [/^circle-hub resource show\b/, /^circle-hub resource read\b/]) {
+    const command = documented(adapter, pattern);
+    const done = await runDocumented(adapter.story, command);
+    if (done.code !== 0) failed.push(command.text + '\n  -> 退出码 ' + done.code + '：' + done.text);
+  }
+  assert.deepEqual(failed, [], '文档里的这些命令照着执行不成功');
+});
+
+test('S06-5 装到 Hub 上以后和已有的系统一样用（只读）：管理员试读以后，那个系统收到的请求全是 GET，Hub 不往里写', { timeout: 120_000 }, async (t) => {
+  const adapter = await openAdapter(t, postgres);
+  await installAdapter(adapter);
+  const connected = await connectAdapter(adapter, { environment: 'test' });
+  assert.equal(connected.run.code, 0, '接入没有成功：\n' + connected.run.text);
+  const id = await adapter.story.resourceId(connected.name);
+  const read = await adapter.story.circleHub(['resource', 'read', id, adapter.example.system.reads[0].name, adapter.key]);
+  assert.equal(read.code, 0, '试读没有成功：\n' + read.text);
+  assert.ok(adapter.company.requests.some((request) => request.path.endsWith('/' + adapter.key)), '那个系统要收到读这一条的请求');
+  assert.deepEqual([...new Set(adapter.company.requests.map((request) => request.method))], ['GET'], 'Hub 只向那个系统发读取请求');
+});
+
+test('S06-5 装到 Hub 上以后和已有的系统一样用（成员读）：成员的 Circle 读得到那个系统里的条目，和读 PLM 一样', { timeout: 120_000 }, async (t) => {
+  const adapter = await openAdapter(t, postgres);
+  await installAdapter(adapter);
+  const connected = await connectAdapter(adapter, { environment: 'test' });
+  assert.equal(connected.run.code, 0, '接入没有成功：\n' + connected.run.text);
+  const external = adapter.example.system.reads[0].external + ':' + adapter.key;
+  const told = await readThroughCircle(adapter.story, adapter.member, external);
+  assert.notEqual(told.slot, null, '成员读不到：' + told.said);
+  assert.equal(told.isError, false, told.said);
+  assert.ok(told.content.includes(ENTRY_TEXT), '成员读到的原件里要有那个系统里的内容：\n' + told.content);
+});
