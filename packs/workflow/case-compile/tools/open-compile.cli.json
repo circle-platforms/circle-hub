@@ -79,6 +79,14 @@
       "type": "text"
     },
     {
+      "name": "autoid",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<autoid>",
+      "type": "text"
+    },
+    {
       "name": "scope",
       "required": false,
       "kind": "string",
@@ -190,6 +198,11 @@
         {
           "name": "version",
           "placeholder": "<版本线>",
+          "optional": true
+        },
+        {
+          "name": "autoid",
+          "placeholder": "<autoid>",
           "optional": true
         },
         {

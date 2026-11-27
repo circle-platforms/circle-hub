@@ -5,7 +5,7 @@ import {test} from 'node:test';
 import {osIsolationAvailable} from '../../../hub/rules/api.ts';
 import {startPostgres} from '../../../hub/testing/postgres.ts';
 import {call,openHub,sha} from './testing/hub.ts';
-import {satisfiedRecipes} from './tools/generate-workbook.ts';
+import {satisfiedRecipes} from './functions/generate-workbook.ts';
 import {generateWorkbookSet} from './functions/generate.ts';
 import {createTestParserRegistry} from '../../../hub/testing/parsers.ts';
 import {recognize} from '../../../hub/refs/api.ts';

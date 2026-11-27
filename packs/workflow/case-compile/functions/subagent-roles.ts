@@ -106,7 +106,7 @@ export const SUBAGENT_ROLES: readonly SubagentRoleSpec[] = [
     stageLabel: '用例重组',
     agentName: 'compile-recomposer',
     description:
-      '把下载到本地的单条或整批原始用例重组为可交付编写的 JSON 记录（不含测试环境具体 IP），记录缺口与作者-手册不一致。在用例重组阶段由编写循环（workflows/compile-loop.js）按条派发。',
+      '把下载到本地的单条或整批原始用例重组为可交付编写的 JSON 记录（不含测试环境具体 IP），记录缺口与作者-手册不一致。在用例重组阶段由 compile-flow（workflows/compile-flow.js）的编写循环按条派发。',
     localCheck: { script: 'check-record.ts', withBrief: false, skill: 'recompose' },
     maxTurns: 80,
     localLookup: { script: 'cmd-lookup.ts', skill: 'command-tools', forms: 'commands' },
@@ -149,7 +149,7 @@ export const SUBAGENT_ROLES: readonly SubagentRoleSpec[] = [
     stageLabel: '脚本编写',
     agentName: 'compile-writer',
     description:
-      '读取一条原始用例的下载资料与编写简报，在工作目录写出唯一对应的自动化用例 JSON 并用 check-plan.ts 本地自检。在脚本编写或返工阶段由编写循环（workflows/compile-loop.js）按条派发。',
+      '读取一条原始用例的下载资料与编写简报，在工作目录写出唯一对应的自动化用例 JSON 并用 check-plan.ts 本地自检。在脚本编写或返工阶段由 compile-flow（workflows/compile-flow.js）的编写循环按条派发。',
     tools: ['read_file', 'write_file', 'edit_file', 'ls', 'glob', 'grep', 'execute'],
     forbiddenTools: ['question', 'task', 'Hub MCP', 'test-bed', '未列出的其它命令', 'node -e'],
     referenceFiles: [
@@ -274,7 +274,7 @@ RESTORE_FROM: 改动前取原文，末尾同设备逆序恢复，for 指配置�
 2. 禁止抄写旧值或编造设备输出：引用的设备报错、命令或手册条款必须逐字复制自本次下载的返回文件与锁定 \`knowledge/\`，并附来源路径或引用。读取单条失败证据时，必须同时检查返还目录下的 \`index.json\`（\`execution_refused\`、\`syntax_rejected\`）、逐条设备会话原始文本（每台设备一份的终端交互记录，文件名见 \`index.json\` 的 \`sessions\`）以及框架日志 \`log.txt\`（\`log.txt\` 只记下发命令与框架层超时/异常，部分 CLI 拒绝只出现在会话记录与 \`index.json\`，且超长会话开头可能被截断，须三者互校）。
 3. 命令或设备输出里长名字的长度，读设备输出索引 \`index.json\` 里 \`syntax_rejected\`、\`execution_refused\` 各条的 \`names[].chars\`（名字达 64 字符才有这个字段）。\`chars\` 数的是名字本身的字符，不含名字外面的引号、括号和句末标点；名字后面带着点的，这一项另有 \`final_dot: true\`，那个点没有算进 \`chars\`（句末的点和绝对域名末尾的点在文字里看不出区别，要不要算进长度，对照命令的写法自己判断）。不凭眼估，也不按计划本意假定。
 
-## 强制分析层序（对照本次任务文件列出的 \`tools/delivery.md\` 与主技能第 5 节）
+## 强制分析层序（对照本次任务文件列出的 \`tools/delivery.md\`）
 1. 先查 \`syntax_rejected\`（设备用脱字符 \`^\` 指出命令中的词）：此时命令尚未执行，优先核对该命令在当前设备提示符下同构建 \`knowledge/\` 中的完整语法或参数，先修命令写法/下发方法；此时严禁给出 \`defect_candidate\` 或 \`author_conflict\`。
 2. 再查 \`execution_refused\`、会话终端记录与执行器规则标明的命令失败原话：这些记录只说明声明的拒绝或失败条件命中，不证明原因属于命令顺序、前置、取值、设备或其他一方。逐项核对命令、前置与同构建规则；缺少可区分的证据时保留未知，写明缺什么、下一步由谁补。
 3. 再核对运行构建一致性（\`run.json\` 锁定构建与实际设备返回版本；锁定构建已写在本次任务文件「本次运行锁定的构建」）、配置是否真正生效、同构建手册跨章前置与配置示例（含本端与对端对称配对配置），以及多个原始用例的共同症状。再次失败时须确认上次修改已进入本次 Excel；已改而同一句设备输出仍出现，即证伪上一轮假设并必须更换不同机制/命令形式。当设备报错明确点出所缺对象、参数或条件，且同构建锁定手册正文或配置示例存在尚未试过的可行假设时：尚有轮次时，下一轮返工必须优先测试该假设，不得借“缺资料”或“剩一次机会”拦住不试；轮次已用完时不建议再开轮，把该假设与试法写进 remedy 交使用者决定。只有在锁定手册正文、示例、命令树与环境声明均没有任何来源支持任何未试假设时，才可归为“缺资料”。

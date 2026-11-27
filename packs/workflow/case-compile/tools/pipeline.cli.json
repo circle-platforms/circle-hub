@@ -13,7 +13,6 @@
       "%PLUMB_API_KEY%",
       "%JEV_API_KEY%"
     ],
-    "status": [],
     "collect": [],
     "retry": [],
     "rework": [
@@ -26,7 +25,9 @@
       "%PLUMB_API_KEY%",
       "%JEV_API_KEY%"
     ],
-    "judge": []
+    "position": [],
+    "note": [],
+    "checkpoint": []
   },
   "options": [
     {
@@ -156,6 +157,46 @@
       "multiple": false,
       "placeholder": "60",
       "type": "int"
+    },
+    {
+      "name": "dir",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "notes",
+      "type": "path"
+    },
+    {
+      "name": "autoid",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<autoid>",
+      "type": "text"
+    },
+    {
+      "name": "index",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "00",
+      "type": "text"
+    },
+    {
+      "name": "round",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "1",
+      "type": "int"
+    },
+    {
+      "name": "result",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<base64>",
+      "type": "text"
     }
   ]
 }

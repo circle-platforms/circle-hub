@@ -195,10 +195,10 @@ const LEAD_ASKS_NOBODY_RULE = {
   id: 'lead-asks-nobody',
   tool: 'question',
   what: '不允许：这个主目录跑的是无人值守的编译，全程不向使用者提问。',
-  how: '这次可以这样做：按技能第 1 节的次序自行决定（与同构建手册和命令树一致、保住作者步骤与边界、已声明执行器能判定、改动最小），把决定记为“模型决定：”并写进最终报告，然后继续往下做。',
+  how: '这次可以这样做：按技能第 4 节的次序自行决定（与同构建手册和命令树一致、保住作者步骤与边界、已声明执行器能判定、改动最小），把决定记为“模型决定：”并写进最终报告，然后继续往下做。',
 };
 
-const OPEN_COMPILE_HOW = "这次可以这样做：跑 node '<case-compile 技能目录>/tools/open-compile.ts' --hub %HUB_URL% --plumb %PLUMB_URL% --subject … --product … --build … --booking … --out 'open-compile.json'（标准输入三行 %HUB_TOKEN%、%PLUMB_API_KEY%、%JEV_API_KEY%；使用者明确说用 Jev 或不经 Plumb 时才加 --judge jev 或 --judge model，那时不写 --plumb；返工加 --recompose-run 与 --recompose-record）；它输出“无法编译：…”时把这一行原样告诉使用者并停止。";
+const OPEN_COMPILE_HOW = '这次可以这样做：启动工作流 compile-flow，参数写法见技能第 2 节：workflow({"name":"case-compile:compile-flow","args":{"skill":"<case-compile 技能目录>","subject":"agile:mindmap:<文档号>","product":"…","build":"…","booking":"…","model":"…"}})。它先跑开运行工具 open-compile.ts 开出这两个运行（使用者明确说用 Jev 或不经 Plumb 时才加 "judge":"jev" 或 "judge":"model"；沿用已有重组加 recompose_run 与 recompose_record），再往下做；它返回 stopped 时把 reason 原样告诉使用者并停止。';
 const RECOMPOSE_OPENS_BY_TOOL_RULE = {
   id: 'recompose-opens-by-tool',
   tool: `mcp__${SERVER_NAME}__start_run`,
@@ -334,18 +334,6 @@ export function profileDeclaration(profile: 'skills' | 'ops'): GuardDeclaration 
           judge: ['%PLUMB_API_KEY%'],
           ask: ['%PLUMB_API_KEY%'],
         },
-      },
-      {
-        path: 'case-compile/tools/cmd-select-plumb.ts',
-        stdin: ['%PLUMB_API_KEY%'],
-      },
-      {
-        path: 'case-compile/tools/cmd-verify-plumb.ts',
-        stdin: ['%PLUMB_API_KEY%'],
-      },
-      {
-        path: 'case-compile/tools/fidelity-plumb.ts',
-        stdin: ['%PLUMB_API_KEY%'],
       },
     ],
     shellAlternatives: {

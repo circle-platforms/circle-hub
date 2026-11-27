@@ -5,12 +5,12 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { after, test } from 'node:test';
-import { localFidelityBlocks } from './submit-plans.ts';
-import { main as applyMain } from './fidelity-apply.ts';
+import { localFidelityBlocks } from '../tools/submit-plans.ts';
+import { applyFidelityBriefs } from './fidelity-apply.ts';
 import { FakeCallError, JEV_WIRE_KEY, JEV_WIRE_VERSION, filesBelow, jevFake, jevWire, sha256Text, textForms, validAnswer } from '../testing/jev-fake.ts';
-import { JEV_ENDPOINT } from '../functions/generated/skills/jev-judge/jev-client/index.ts';
-import { FIDELITY_CRITERIA, JEV_STATE_BUDGET_EST_TOKENS, fidelityInstructions } from '../functions/jev-judge.ts';
-import { estimateTokens } from '../functions/generated/skills/plumb/plumb-client/index.ts';
+import { JEV_ENDPOINT } from './generated/skills/jev-judge/jev-client/index.ts';
+import { FIDELITY_CRITERIA, JEV_STATE_BUDGET_EST_TOKENS, fidelityInstructions } from './jev-judge.ts';
+import { estimateTokens } from './generated/skills/plumb/plumb-client/index.ts';
 import { runFidelityPlumb } from './fidelity-plumb.ts';
 
 let mode: 'pass' | 'review' | 'reject' | 'service_down' = 'pass';
@@ -151,16 +151,7 @@ test('fidelity-plumb evaluates batch <=32 chunks, writes .verdict.json, and merg
     assert.equal(postCount, 0);
     assert.equal(JSON.parse(second.stdout).reused.length, 18);
 
-    const oldWrite = process.stdout.write.bind(process.stdout);
-    const applyChunks: string[] = [];
-    process.stdout.write = ((c: string | Uint8Array) => { applyChunks.push(String(c)); return true; }) as typeof process.stdout.write;
-    try {
-      const code = await applyMain(['--run', w.dir, '--plans', w.plans, '--briefs', w.briefs]);
-      assert.equal(code, 0);
-    } finally {
-      process.stdout.write = oldWrite;
-    }
-    const applyJson = JSON.parse(applyChunks.join(''));
+    const applyJson = await applyFidelityBriefs({ run: w.dir, plans: w.plans, briefs: w.briefs });
     assert.equal(applyJson.ready, true);
     assert.equal(applyJson.merged.length, 18);
 
@@ -173,32 +164,6 @@ test('fidelity-plumb evaluates batch <=32 chunks, writes .verdict.json, and merg
     );
     const p0 = JSON.parse(await readFile(join(w.plans, '00.json'), 'utf8'));
     assert.deepEqual(localFidelityBlocks([p0], held), []);
-  } finally {
-    await rm(w.dir, { recursive: true, force: true });
-  }
-});
-
-test('fidelity-plumb takes the run directory as --run like task-brief.ts and refuses its run.json file with the one-line correct form before any call', async () => {
-  const w = await setupWorkspace(1);
-  try {
-    mode = 'pass';
-    postCount = 0;
-    const refused = await runFidelityPlumb(
-      ['--run', w.runPath, '--plans', w.plans, '--briefs', w.briefs, '--base-url', baseUrl, '--no-cache', '--key-stdin'],
-      { stdinText: 'plumb_sk_test_123456\n' },
-    );
-    assert.equal(refused.code, 1);
-    assert.equal(refused.stdout, '');
-    assert.ok(refused.stderr.startsWith(`参数无效：--run ${w.runPath} 不是普通目录。`), refused.stderr);
-    assert.ok(refused.stderr.trimEnd().endsWith("合法写法：--run '<运行目录>'（放 run.json 的目录，不是 run.json 文件）。"), refused.stderr);
-    assert.equal(refused.stderr.trim().split('\n').length, 1);
-    assert.equal(postCount, 0, 'no question was asked of Plumb');
-    await assert.rejects(readdir(w.briefs), { code: 'ENOENT' }, 'no brief directory was made');
-    const answered = await runFidelityPlumb(
-      ['--run', w.dir, '--plans', w.plans, '--briefs', w.briefs, '--base-url', baseUrl, '--no-cache', '--key-stdin'],
-      { stdinText: 'plumb_sk_test_123456\n' },
-    );
-    assert.equal(answered.code, 0, answered.stderr);
   } finally {
     await rm(w.dir, { recursive: true, force: true });
   }
@@ -321,7 +286,7 @@ test('fidelity-plumb judges the cases that fit, names the cases that do not and 
     assert.match(res.stderr, /其余 1 条已由 Plumb 核对/u);
     assert.match(res.stderr, /task-brief\.ts.*--role '保真核对'.*--case.*--brief.*--out.*--task-file/u);
     assert.match(res.stderr, /不要对整个核对目录用 --batch/u);
-    assert.match(res.stderr, /fidelity-apply\.ts/u);
+    assert.match(res.stderr, /pipeline\.ts/u);
   } finally {
     await rm(w.dir, { recursive: true, force: true });
   }
@@ -426,11 +391,7 @@ test('--judge jev: one choice request per author step, every verdict held for th
     assert.doesNotMatch(doc.disclosure, /Plumb/);
 
     // fidelity-apply does not merge them as satisfied: the case waits for the blind audit, as a verdict in Plumb's review zone does.
-    const chunks: string[] = [];
-    const write = process.stdout.write.bind(process.stdout);
-    process.stdout.write = ((c: string | Uint8Array) => { chunks.push(String(c)); return true; }) as typeof process.stdout.write;
-    try { assert.equal(await applyMain(['--run', w.dir, '--plans', w.plans, '--briefs', w.briefs]), 0); } finally { process.stdout.write = write; }
-    const applied = JSON.parse(chunks.join(''));
+    const applied = await applyFidelityBriefs({ run: w.dir, plans: w.plans, briefs: w.briefs });
     assert.equal(applied.ready, false);
     assert.equal(applied.attention.length, 4, 'two changed steps in each of the two cases');
 

@@ -1,7 +1,8 @@
 import { formatClientCallError } from '../functions/client-cli.ts';
 import { recompositionRecordOf } from '../functions/late.ts';
-import { fetchLate } from './refresh-late.ts';
-import { CallFailure } from '../functions/text.ts';
+import { fetchLate } from '../functions/refresh-late.ts';
+import { SYSEXITS, ExitFailure, clientErrorExitCode } from '../functions/sysexits.ts';
+import { CallFailure, isRecord, parseCliOptions } from '../functions/text.ts';
 import { planStateOf } from '../functions/plan-state.ts';
 import { realpathSync } from 'node:fs';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
@@ -10,10 +11,8 @@ import { fileURLToPath } from 'node:url';
 import { fidelityBrief, fidelityProblems, type FidelityCode, type FidelityProblem } from '../functions/fidelity.ts';
 import { describeExpansions, expandValue } from '../functions/length-literals.ts';
 import { planDataOf } from '../functions/subject.ts';
-import { isRecord } from '../functions/text.ts';
 import { readSubmittedItemFiles, readTokenFromStdin, requireBearerToken, getRetrying, submitResultRetrying, type RetryControl } from '../functions/hub-retry.ts';
 import { hubOrigin, RUN_ID } from '../functions/generated/skills/run-tools/hub-client/index.ts';
-import { parseCliOptions } from '../functions/text.ts';
 
 export async function planItems(directory: string): Promise<Array<{ [key: string]: unknown }>> {
   return readSubmittedItemFiles(directory, {
@@ -96,45 +95,65 @@ async function runItems(origin: string, bearer: string, run: string, retry?: Ret
   }));
 }
 
+export interface SubmitPlansResult {
+  expanded: string[];
+  itemsCount: number;
+  leftCount: number;
+  skippedLabels: string[];
+  text: string;
+  failed: boolean;
+  answerPath: string;
+}
+
+export async function submitPlansDir(
+  input: { hub: string; bearer: string; run: string; model: string; plans: string; timeoutSec?: number },
+  retry?: RetryControl,
+): Promise<SubmitPlansResult> {
+  if (!RUN_ID.test(input.run)) throw new CallFailure('invalid_parameters', '--run 请使用本次脚本编写的编号', "请依据本次错误的位置和说明修正计划或参数，再重试 submit-plans.ts");
+  if (input.timeoutSec !== undefined) {
+    if (!Number.isInteger(input.timeoutSec) || input.timeoutSec < 60 || input.timeoutSec > 3600) throw new CallFailure('invalid_parameters', `--timeout-sec 写 60 到 3600 的整数秒（看到 ${String(input.timeoutSec).slice(0, 20)}）`, '改成等 Hub 答复的秒数后重试 submit-plans.ts');
+    retry = { ...(retry ?? {}), timeoutMs: input.timeoutSec * 1000 };
+  }
+  let origin: string;
+  try { origin = hubOrigin(input.hub); }
+  catch { throw new ExitFailure('invalid_parameters', '--hub 不是可用的 HTTP(S) Hub 地址', '核对 Hub 地址并重试；令牌仅从标准输入传入', { path: '--hub', legal_form: '--hub <HTTP(S) Hub 地址>', exitCode: SYSEXITS.EX_USAGE }); }
+  const expanded = await expandPlanFiles(input.plans);
+  const files = await planItems(input.plans);
+  const held = await runItems(origin, input.bearer, input.run, retry);
+  const items = files.filter((item) => held.has(String(item.item))), left = files.filter((item) => !held.has(String(item.item)));
+  if (!items.length) throw new CallFailure('invalid_parameters', `--plans 目录里没有本次脚本编写的自动化用例，本次共有 ${held.size} 条原始用例；请使用下载的原始用例继续编写`, "请依据本次错误的位置和说明修正计划或参数，再重试 submit-plans.ts");
+  const fidelityBlocks = localFidelityBlocks(items, held);
+  if (fidelityBlocks.length) {
+    const detail = fidelityBlocks.map((b) => `- ${b.label}（${b.item}）：${b.problem.message}`).join('\n');
+    throw new CallFailure('invalid_parameters', `以下 ${fidelityBlocks.length} 份自动化用例尚未完成场景保真审计，未发往 Hub（不占修复次数；Hub 的核对结论仍为准）：\n`
+      + `${detail}。\n`
+      + '请经流水线 pipeline.ts 走完场景保真核对并将 .verdict.json 并入自动化用例（data.fidelity）后再重跑 submit-plans.ts',
+      "请先由流水线完成保真简报计算、独立审计和 data.fidelity 并入，再重试 submit-plans.ts");
+  }
+  const { text, failed } = await submitResultRetrying(origin, input.bearer, { run: input.run, model: input.model, items }, retry);
+  const answerPath = join(input.plans, `answer-${Date.now()}.txt`);
+  await writeFile(answerPath, Buffer.from(text), { flag: 'wx', mode: 0o600 });
+  const skippedLabels = items.filter((item) => item.handling === 'skipped').map((item) => held.get(String(item.item))!.label);
+  return { expanded, itemsCount: items.length, leftCount: left.length, skippedLabels, text, failed, answerPath };
+}
+
 export async function main(argv: string[], readToken: () => Promise<string> = readTokenFromStdin, retry?: RetryControl): Promise<number> {
   try {
     const parsedArgs = parseCliOptions(argv, { hub: true, run: true, model: true, plans: true, 'timeout-sec': false }, 'node <技能目录>/tools/submit-plans.ts --hub <hub> --run <run> --model <model> --plans <plans> [--timeout-sec <秒>]');
     const args = { hub: parsedArgs.hub!, run: parsedArgs.run!, model: parsedArgs.model!, plans: parsedArgs.plans! };
-    if (!RUN_ID.test(args.run)) throw new CallFailure('invalid_parameters', '--run 请使用本次脚本编写的编号', "请依据本次错误的位置和说明修正计划或参数，再重试 submit-plans.ts");
+    let timeoutSec: number | undefined;
     if (parsedArgs['timeout-sec'] !== undefined) {
-      const seconds = Number(parsedArgs['timeout-sec']);
-      if (!Number.isInteger(seconds) || seconds < 60 || seconds > 3600) throw new CallFailure('invalid_parameters', `--timeout-sec 写 60 到 3600 的整数秒（看到 ${String(parsedArgs['timeout-sec']).slice(0, 20)}）`, '改成等 Hub 答复的秒数后重试 submit-plans.ts');
-      retry = { ...(retry ?? {}), timeoutMs: seconds * 1000 };
+      timeoutSec = Number(parsedArgs['timeout-sec']);
+      if (!Number.isInteger(timeoutSec) || timeoutSec < 60 || timeoutSec > 3600) throw new ExitFailure('invalid_parameters', `--timeout-sec 写 60 到 3600 的整数秒（看到 ${String(parsedArgs['timeout-sec']).slice(0, 20)}）`, '改成等 Hub 答复的秒数后重试 submit-plans.ts', { exitCode: SYSEXITS.EX_USAGE });
     }
-    let origin: string;
-    try { origin = hubOrigin(args.hub); }
-    catch { throw new CallFailure('invalid_parameters', '--hub 不是可用的 HTTP(S) Hub 地址', '核对 Hub 地址并重试；令牌仅从标准输入传入', { path: '--hub', legal_form: '--hub <HTTP(S) Hub 地址>' }); }
-    const expanded = await expandPlanFiles(args.plans);
-    if (expanded.length) process.stdout.write(`自动化用例的具体取值已写回文件：\n${expanded.join('\n')}\n`);
-    const files = await planItems(args.plans);
     const bearer = await requireBearerToken(readToken);
-    const held = await runItems(origin, bearer, args.run, retry);
-    const items = files.filter((item) => held.has(String(item.item))), left = files.filter((item) => !held.has(String(item.item)));
-    if (!items.length) throw new CallFailure('invalid_parameters', `--plans 目录里没有本次脚本编写的自动化用例，本次共有 ${held.size} 条原始用例；请使用下载的原始用例继续编写`, "请依据本次错误的位置和说明修正计划或参数，再重试 submit-plans.ts");
-    const fidelityBlocks = localFidelityBlocks(items, held);
-    if (fidelityBlocks.length) {
-      const detail = fidelityBlocks.map((b) => `- ${b.label}（${b.item}）：${b.problem.message}`).join('\n');
-      throw new CallFailure('invalid_parameters', `以下 ${fidelityBlocks.length} 份自动化用例尚未完成场景保真审计，未发往 Hub（不占修复次数；Hub 的核对结论仍为准）：\n`
-        + `${detail}。\n`
-        + '请依次完成 Plumb 场景保真核对后再重跑 submit-plans.ts：\n'
-        + '1) node <技能目录>/tools/fidelity-plumb.ts --run <脚本编写目录> --plans <自动化用例目录> --briefs <核对目录> --base-url <Plumb地址>（写出 <核对目录>/<idx>.verdict.json；未配置 Plumb 时改用 fidelity-brief.ts 生成简报并落盘 .verdict.json）\n'
-        + '2) node <技能目录>/tools/fidelity-apply.ts --run <脚本编写目录> --plans <自动化用例目录> --briefs <核对目录>（确认 ready=true）',
-        "请依据本次错误的位置和说明修正计划或参数，再重试 submit-plans.ts");
-    }
-    if (left.length) process.stdout.write(`另有 ${left.length} 份自动化用例不属于本次脚本编写，未做脚本合并\n`);
-    const { text, failed } = await submitResultRetrying(origin, bearer, { run: args.run, model: args.model, items }, retry);
-    const path = join(args.plans, `answer-${Date.now()}.txt`);
-    await writeFile(path, Buffer.from(text), { flag: 'wx', mode: 0o600 });
-    const clipped = text.length > SHOWN_CHARS;
-    process.stdout.write(`${items.length} 份自动化用例已交给 Hub 做脚本合并\n${text.slice(0, SHOWN_CHARS)}\n${clipped ? `Hub 答复共 ${text.length} 字符，全文在 ${path}，请分段读完\n` : `全文在 ${path}\n`}`);
-    const skipped = items.filter((item) => item.handling === 'skipped').map((item) => held.get(String(item.item))!.label);
-    if (skipped.length) process.stdout.write(SKIPPED_NOTE(skipped));
-    return failed ? 1 : 0;
-  } catch (error) { process.stderr.write(formatClientCallError(error) + '\n'); return 1; }
+    const out = await submitPlansDir({ hub: args.hub, bearer, run: args.run, model: args.model, plans: args.plans, ...(timeoutSec !== undefined ? { timeoutSec } : {}) }, retry);
+    if (out.expanded.length) process.stdout.write(`自动化用例的具体取值已写回文件：\n${out.expanded.join('\n')}\n`);
+    if (out.leftCount) process.stdout.write(`另有 ${out.leftCount} 份自动化用例不属于本次脚本编写，未做脚本合并\n`);
+    const clipped = out.text.length > SHOWN_CHARS;
+    process.stdout.write(`${out.itemsCount} 份自动化用例已交给 Hub 做脚本合并\n${out.text.slice(0, SHOWN_CHARS)}\n${clipped ? `Hub 答复共 ${out.text.length} 字符，全文在 ${out.answerPath}，请分段读完\n` : `全文在 ${out.answerPath}\n`}`);
+    if (out.skippedLabels.length) process.stdout.write(SKIPPED_NOTE(out.skippedLabels));
+    return out.failed ? SYSEXITS.EX_DATAERR : SYSEXITS.EX_OK;
+  } catch (error) { process.stderr.write(formatClientCallError(error) + '\n'); return clientErrorExitCode(error); }
 }
 if (process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url))) process.exitCode = await main(process.argv.slice(2));

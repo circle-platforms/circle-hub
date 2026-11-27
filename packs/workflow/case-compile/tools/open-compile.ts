@@ -6,13 +6,21 @@ import { fileURLToPath } from 'node:url';
 import { RUN_ID } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 import { requireBearerToken } from '../functions/hub-retry.ts';
 import { parseHubOrigin } from '../functions/client-cli.ts';
-import { isRecord, parseCliOptions } from '../functions/text.ts';
+import { SYSEXITS, clientErrorExitCode, httpStatusExitCode, type SysExitCode } from '../functions/sysexits.ts';
+import { CallFailure, formatCallError, isRecord, parseCliOptions } from '../functions/text.ts';
 
 const CALL_TIMEOUT_MS = 180_000;
 export const DEFAULT_DOCS = { contract: 'doc:doc:runner-contract', inventory: 'doc:doc:bed-topology', profile: 'doc:doc:runtime-profile' } as const;
-const USAGE = "open-compile.ts --hub <MCP地址> [--plumb <Plumb地址>] --subject <脑图外部标识或 src: 引用> --product <产品> --build <构建> --booking <test-bed 预订号> [--booking-acquired yes] --out <新文件> [--version <版本线>] [--scope <范围文件>] [--exclude <autoid,...>] [--contract <doc:doc:名字>] [--inventory <doc:doc:名字>] [--profile <doc:doc:名字>] [--recompose-run <重组运行编号> --recompose-record <rec:引用>] [--judge plumb|jev|model]";
+const USAGE = "open-compile.ts --hub <MCP地址> [--plumb <Plumb地址>] --subject <脑图外部标识或 src: 引用> --product <产品> --build <构建> --booking <test-bed 预订号> [--booking-acquired yes] --out <新文件> [--version <版本线>] [--autoid <autoid>] [--scope <范围文件>] [--exclude <autoid,...>] [--contract <doc:doc:名字>] [--inventory <doc:doc:名字>] [--profile <doc:doc:名字>] [--recompose-run <重组运行编号> --recompose-record <rec:引用>] [--judge plumb|jev|model]";
 
-export class NotReady extends Error {}
+export class NotReady extends Error {
+  readonly exitCode: SysExitCode;
+  constructor(message: string, exitCode: SysExitCode = SYSEXITS.EX_UNAVAILABLE) {
+    super(message);
+    this.exitCode = exitCode;
+  }
+}
+class BookingRefusal extends CallFailure {}
 
 export interface ToolAnswer { failed: boolean; text: string; envelope: Record<string, unknown> | null }
 export type CallTool = (name: string, args: Record<string, unknown>) => Promise<ToolAnswer>;
@@ -39,12 +47,12 @@ export function hubTools(origin: string, bearer: string, timeoutMs = CALL_TIMEOU
       if (error instanceof Error && error.name === 'TimeoutError') throw new NotReady(`Hub ${timeoutMs / 1000} 秒内没有答复 ${name}；读运行列表确认有没有开出运行，再重跑本工具`);
       throw new NotReady(`Hub 不可达（${error instanceof Error ? error.message.slice(0, 120) : '未知原因'}）；核对 --hub 和网络后重跑本工具`);
     }
-    if (!reply.ok) throw new NotReady(`Hub 答复 ${reply.status}：${body.trim().slice(0, 300)}`);
-    let answer: unknown; try { answer = JSON.parse(body); } catch { throw new NotReady('Hub 的答复不是 JSON'); }
-    if (isRecord(answer) && isRecord(answer.error)) throw new NotReady(`Hub 拒绝了 ${name} 调用：${String(answer.error.message).slice(0, 500)}`);
+    if (!reply.ok) throw new NotReady(`Hub 答复 ${reply.status}：${body.trim().slice(0, 300)}`, httpStatusExitCode(reply.status));
+    let answer: unknown; try { answer = JSON.parse(body); } catch { throw new NotReady('Hub 的答复不是 JSON', SYSEXITS.EX_SOFTWARE); }
+    if (isRecord(answer) && isRecord(answer.error)) throw new NotReady(`Hub 拒绝了 ${name} 调用：${String(answer.error.message).slice(0, 500)}`, SYSEXITS.EX_DATAERR);
     const result = isRecord(answer) && isRecord(answer.result) ? answer.result : null;
     const text = (Array.isArray(result?.content) ? result.content : []).flatMap((part) => (isRecord(part) && typeof part.text === 'string' ? [part.text] : [])).join('\n');
-    if (result === null || !text) throw new NotReady(`Hub 对 ${name} 的答复没有文字内容`);
+    if (result === null || !text) throw new NotReady(`Hub 对 ${name} 的答复没有文字内容`, SYSEXITS.EX_SOFTWARE);
     return { failed: result.isError === true, text, envelope: envelopeOf(text) };
   };
 }
@@ -115,7 +123,7 @@ function installedVersion(skillsRoot: string, pack: string): string | null {
 
 export interface OpenOptions {
   subject: string; product: string; build: string; booking: string; version?: string;
-  scope?: { words: string; cases: string[] }; exclude?: string[];
+  autoid?: string; scope?: { words: string; cases: string[] }; exclude?: string[];
   contract?: string; inventory?: string; profile?: string;
   reuse?: { run: string; record: string };
 }
@@ -160,18 +168,40 @@ export function jevProblems(jev: JevJudgeInput): string[] {
 
 export async function openCompile(call: CallTool, options: OpenOptions, skillsRoot: string, plumb?: PlumbJudge, jev?: JevJudgeInput): Promise<Opened> {
   const listed = await call('list_task_packs', {});
-  if (listed.failed) throw new NotReady(`读不到 Hub 的工作流：${refusalWords(listed)}`);
+  if (listed.failed) {
+    const error = Array.isArray(listed.envelope?.errors) ? listed.envelope.errors.find(isRecord) : undefined;
+    if (error?.code === 'SOURCE_NOT_PERMITTED' || error?.code === 'SOURCE_ABSENT') {
+      throw new BookingRefusal(error.code === 'SOURCE_NOT_PERMITTED' ? 'permission_denied' : 'not_found', String(error.message ?? `读不到 Hub 的工作流：${refusalWords(listed)}`), String(error.fix ?? '请核对预订编号和工作流分配'));
+    }
+    throw new NotReady(`读不到 Hub 的工作流：${refusalWords(listed)}`);
+  }
   const packs = Array.isArray(listed.envelope?.packs) ? listed.envelope.packs.filter(isRecord) : [];
-  const problems = [...workflowProblems(packs, skillsRoot), ...(plumb ? await plumbProblems(plumb, skillsRoot) : []), ...(jev ? jevProblems(jev) : [])];
-  if (problems.length) throw new NotReady(problems.join('；另：'));
+  const workflow = workflowProblems(packs, skillsRoot);
+  const plumbCheck = plumb ? await plumbProblems(plumb, skillsRoot) : [];
+  const jevCheck = jev ? jevProblems(jev) : [];
+  const problems = [...workflow, ...plumbCheck, ...jevCheck];
+  if (problems.length) {
+    const keyMissing = plumbCheck.some((p) => p.includes('没有 Plumb 密钥')) || jevCheck.length > 0;
+    const serviceMissing = workflow.length > 0 || plumbCheck.some((p) => !p.includes('没有 Plumb 密钥'));
+    throw new NotReady(problems.join('；另：'), keyMissing && !serviceMissing ? SYSEXITS.EX_CONFIG : SYSEXITS.EX_UNAVAILABLE);
+  }
+  if (options.autoid !== undefined && (options.scope !== undefined || options.exclude?.length)) {
+    throw new NotReady('--autoid 只编译单条用例，不能和 --scope 或 --exclude 一起用', SYSEXITS.EX_USAGE);
+  }
   const top = { product: options.product, build: options.build, ...(options.version ? { version: options.version } : {}) };
-  const parameters = { ...(options.scope ? { scope: options.scope } : {}) };
+  const recomposeParameters = options.autoid !== undefined
+    ? { scope: { words: `单条原始用例 ${options.autoid}`, cases: [options.autoid] } }
+    : (options.scope ? { scope: options.scope } : {});
+  const parameters = {
+    ...(options.autoid !== undefined ? { autoid: options.autoid } : {}),
+    ...(options.scope ? { scope: options.scope } : {}),
+  };
   let recomposeRun: Record<string, unknown>, recomposeRecord: string;
   if (options.reuse) { recomposeRun = { run: options.reuse.run }; recomposeRecord = options.reuse.record; }
   else {
-    const recompose = await call('start_run', { pack: 'recompose', ...top, inputs: { subject: subjectInput(options.subject) }, ...(Object.keys(parameters).length ? { parameters } : {}) });
+    const recompose = await call('start_run', { pack: 'recompose', ...top, inputs: { subject: subjectInput(options.subject) }, ...(Object.keys(recomposeParameters).length ? { parameters: recomposeParameters } : {}) });
     const opened = runOf(recompose);
-    if (recompose.failed || !opened || typeof recompose.envelope?.record !== 'string') throw new NotReady(`用例重组运行开不起来：${refusalWords(recompose)}`);
+    if (recompose.failed || !opened || typeof recompose.envelope?.record !== 'string') throw new NotReady(`用例重组运行开不起来：${refusalWords(recompose)}`, SYSEXITS.EX_DATAERR);
     recomposeRun = opened; recomposeRecord = recompose.envelope.record;
   }
   const plan = await call('start_run', {
@@ -187,7 +217,7 @@ export async function openCompile(call: CallTool, options: OpenOptions, skillsRo
     parameters: { ...parameters, ...(options.exclude?.length ? { exclude: options.exclude } : {}) },
   });
   const planRun = runOf(plan);
-  if (plan.failed || !planRun) throw new NotReady(`${refusalWords(plan)}${options.reuse ? '' : `。已开的用例重组运行 ${String(recomposeRun.run)} 没有用到，不影响下一次`}`);
+  if (plan.failed || !planRun) throw new NotReady(`${refusalWords(plan)}${options.reuse ? '' : `。已开的用例重组运行 ${String(recomposeRun.run)} 没有用到，不影响下一次`}`, SYSEXITS.EX_DATAERR);
   const items = Array.isArray(planRun.items) ? planRun.items.length : typeof planRun.item_count === 'number' ? planRun.item_count : 0;
   return { recomposeRun: String(recomposeRun.run), recomposeRecord, planRun: String(planRun.run), planRecord: typeof plan.envelope?.record === 'string' ? plan.envelope.record : null, items };
 }
@@ -195,9 +225,32 @@ export async function openCompile(call: CallTool, options: OpenOptions, skillsRo
 function scopeFrom(path: string | undefined): OpenOptions['scope'] {
   if (path === undefined) return undefined;
   let value: unknown;
-  try { value = JSON.parse(readFileSync(resolve(path), 'utf8')); } catch { throw new NotReady(`--scope 文件 ${path} 读不出 JSON；写成 {"words":"<范围原话>","cases":["<autoid>",...]}`); }
-  if (!isRecord(value) || typeof value.words !== 'string' || !Array.isArray(value.cases) || value.cases.some((v) => typeof v !== 'string')) throw new NotReady(`--scope 文件 ${path} 的形状不对；写成 {"words":"<范围原话>","cases":["<autoid>",...]}`);
+  try { value = JSON.parse(readFileSync(resolve(path), 'utf8')); } catch { throw new NotReady(`--scope 文件 ${path} 读不出 JSON；写成 {"words":"<范围原话>","cases":["<autoid>",...]}`, SYSEXITS.EX_DATAERR); }
+  if (!isRecord(value) || typeof value.words !== 'string' || !Array.isArray(value.cases) || value.cases.some((v) => typeof v !== 'string')) throw new NotReady(`--scope 文件 ${path} 的形状不对；写成 {"words":"<范围原话>","cases":["<autoid>",...]}`, SYSEXITS.EX_DATAERR);
   return { words: value.words, cases: value.cases as string[] };
+}
+
+export async function openCompileToFile(input: {
+  hub: string; bearer: string; plumbUrl?: string; plumbKey?: string; jevKey?: string;
+  judge?: 'plumb' | 'jev' | 'model'; subject: string; product: string; build: string; booking: string;
+  bookingAcquired?: boolean; out: string; version?: string; autoid?: string;
+  scope?: OpenOptions['scope']; exclude?: string[]; contract?: string; inventory?: string; profile?: string;
+  reuse?: { run: string; record: string };
+}, connect: (origin: string, bearer: string) => CallTool = hubTools, skillsRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..'), plumbStatus: PlumbStatus = plumbStatusVia(skillsRoot)): Promise<{ opened: Opened; record: Record<string, unknown>; judge?: string }> {
+  const judge = input.judge ?? 'plumb';
+  if (judge !== 'plumb' && judge !== 'jev' && judge !== 'model') throw new NotReady('--judge 只能写 plumb、jev 或 model；不写就是 plumb', SYSEXITS.EX_USAGE);
+  if (judge === 'plumb' && !input.plumbUrl) throw new NotReady('缺 --plumb <Plumb地址>；只有使用者明确说这次不经 Plumb 时才写 --judge model 或 --judge jev', SYSEXITS.EX_USAGE);
+  if (!RUN_ID.test(input.booking)) throw new NotReady('--booking 不是运行编号；写 test-bed 预订运行的编号（run_ 开头）', SYSEXITS.EX_USAGE);
+  if (input.reuse !== undefined && (!RUN_ID.test(input.reuse.run) || !/^rec:[0-9a-f]{64}$/.test(input.reuse.record))) throw new NotReady('--recompose-run 或 --recompose-record 格式不对', SYSEXITS.EX_USAGE);
+  if (existsSync(resolve(input.out))) throw new NotReady(`--out ${input.out} 已经存在，不覆盖；另给一个新文件名`, SYSEXITS.EX_TEMPFAIL);
+  const origin = parseHubOrigin(input.hub);
+  const autoid = input.autoid === undefined ? undefined : input.autoid.trim();
+  if (autoid !== undefined && !autoid) throw new NotReady('--autoid 不能为空；填要单条编译的原始用例 autoid', SYSEXITS.EX_USAGE);
+  if (autoid !== undefined && (input.scope !== undefined || input.exclude?.length)) throw new NotReady('--autoid 只编译单条用例，不能和 --scope 或 --exclude 一起用', SYSEXITS.EX_USAGE);
+  const opened = await openCompile(connect(origin, input.bearer), { subject: input.subject, product: input.product, build: input.build, booking: input.booking, ...(input.version ? { version: input.version } : {}), ...(autoid !== undefined ? { autoid } : {}), ...(input.scope ? { scope: input.scope } : {}), ...(input.exclude?.length ? { exclude: input.exclude } : {}), ...(input.contract ? { contract: input.contract } : {}), ...(input.inventory ? { inventory: input.inventory } : {}), ...(input.profile ? { profile: input.profile } : {}), ...(input.reuse ? { reuse: input.reuse } : {}) }, skillsRoot, judge === 'plumb' ? { url: input.plumbUrl!, key: input.plumbKey ?? '', status: plumbStatus } : undefined, judge === 'jev' ? { key: input.jevKey ?? '' } : undefined);
+  const record = { schema: 'open-compile@1', ready: true, subject: input.subject, product: input.product, build: input.build, booking: input.booking, ...(input.bookingAcquired ? { booking_acquired: true } : {}), recompose_run: opened.recomposeRun, recompose_record: opened.recomposeRecord, plan_run: opened.planRun, plan_record: opened.planRecord, items: opened.items, ...(input.version ? { version: input.version } : {}), ...(input.contract ? { contract: input.contract } : {}), ...(input.inventory ? { inventory: input.inventory } : {}), ...(input.profile ? { profile: input.profile } : {}), ...(autoid !== undefined ? { autoid } : {}), ...(input.scope ? { scope: input.scope } : {}), ...(input.exclude?.length ? { exclude: input.exclude } : {}), ...(judge === 'model' || judge === 'jev' ? { judge } : {}) };
+  await writeFile(resolve(input.out), JSON.stringify(record, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+  return { opened, record, judge };
 }
 
 export interface AutomationCaseRequirement {
@@ -367,37 +420,38 @@ export async function preflightAutomationEnvironment(
 export async function main(argv: string[], readStdin: () => Promise<string[]> = readStdinByPosition, connect: (origin: string, bearer: string) => CallTool = hubTools, skillsRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..'), plumbStatus: PlumbStatus = plumbStatusVia(skillsRoot)): Promise<number> {
   let args: Record<string, string>;
   try {
-    args = parseCliOptions(argv, { hub: true, plumb: false, judge: false, subject: true, product: true, build: true, booking: true, 'booking-acquired': false, out: true, version: false, scope: false, exclude: false, contract: false, inventory: false, profile: false, 'recompose-run': false, 'recompose-record': false }, USAGE) as Record<string, string>;
+    args = parseCliOptions(argv, { hub: true, plumb: false, judge: false, subject: true, product: true, build: true, booking: true, 'booking-acquired': false, out: true, version: false, autoid: false, scope: false, exclude: false, contract: false, inventory: false, profile: false, 'recompose-run': false, 'recompose-record': false }, USAGE) as Record<string, string>;
   } catch (error) {
     process.stdout.write(`无法编译：开运行工具的参数不对（${error instanceof Error ? error.message : String(error)}）；写法：${USAGE}\n`);
-    return 1;
+    return SYSEXITS.EX_USAGE;
   }
   try {
     const judge = args.judge ?? 'plumb';
-    if (judge !== 'plumb' && judge !== 'jev' && judge !== 'model') throw new NotReady('--judge 只能写 plumb、jev 或 model；不写就是 plumb');
-    if (judge === 'plumb' && !args.plumb) throw new NotReady('缺 --plumb <Plumb地址>；只有使用者明确说这次不经 Plumb 时才写 --judge model 或 --judge jev');
-    if (!RUN_ID.test(args.booking)) throw new NotReady('--booking 不是运行编号；写 test-bed 预订运行的编号（run_ 开头）');
-    if (args['booking-acquired'] !== undefined && args['booking-acquired'] !== 'yes') throw new NotReady('--booking-acquired 只能写 yes：这次编译自己预订了测试环境才写，沿用使用者已有的预订就不写这个选项');
-    for (const slot of ['contract', 'inventory', 'profile'] as const) if (args[slot] !== undefined && !/^doc:doc:[a-z][a-z0-9-]{0,63}(@[0-9a-f]{64})?$/.test(args[slot])) throw new NotReady(`--${slot} 不是命名文档；写 doc:doc:<名字>`);
-    if ((args['recompose-run'] === undefined) !== (args['recompose-record'] === undefined)) throw new NotReady('--recompose-run 和 --recompose-record 要一起写（沿用已有重组时），或都不写');
-    if (args['recompose-run'] !== undefined && !RUN_ID.test(args['recompose-run'])) throw new NotReady('--recompose-run 不是运行编号');
-    if (args['recompose-record'] !== undefined && !/^rec:[0-9a-f]{64}$/.test(args['recompose-record'])) throw new NotReady('--recompose-record 写重组运行记录的 rec: 引用（下载目录 references.json 的 run_reference）');
-    if (existsSync(resolve(args.out))) throw new NotReady(`--out ${args.out} 已经存在，不覆盖；另给一个新文件名`);
-    const origin = parseHubOrigin(args.hub);
+    if (judge !== 'plumb' && judge !== 'jev' && judge !== 'model') throw new NotReady('--judge 只能写 plumb、jev 或 model；不写就是 plumb', SYSEXITS.EX_USAGE);
+    if (judge === 'plumb' && !args.plumb) throw new NotReady('缺 --plumb <Plumb地址>；只有使用者明确说这次不经 Plumb 时才写 --judge model 或 --judge jev', SYSEXITS.EX_USAGE);
+    if (!RUN_ID.test(args.booking)) throw new NotReady('--booking 不是运行编号；写 test-bed 预订运行的编号（run_ 开头）', SYSEXITS.EX_USAGE);
+    if (args['booking-acquired'] !== undefined && args['booking-acquired'] !== 'yes') throw new NotReady('--booking-acquired 只能写 yes：这次编译自己预订了测试环境才写，沿用使用者已有的预订就不写这个选项', SYSEXITS.EX_USAGE);
+    for (const slot of ['contract', 'inventory', 'profile'] as const) if (args[slot] !== undefined && !/^doc:doc:[a-z][a-z0-9-]{0,63}(@[0-9a-f]{64})?$/.test(args[slot])) throw new NotReady(`--${slot} 不是命名文档；写 doc:doc:<名字>`, SYSEXITS.EX_USAGE);
+    if ((args['recompose-run'] === undefined) !== (args['recompose-record'] === undefined)) throw new NotReady('--recompose-run 和 --recompose-record 要一起写（沿用已有重组时），或都不写', SYSEXITS.EX_USAGE);
+    if (args['recompose-run'] !== undefined && !RUN_ID.test(args['recompose-run'])) throw new NotReady('--recompose-run 不是运行编号', SYSEXITS.EX_USAGE);
+    if (args['recompose-record'] !== undefined && !/^rec:[0-9a-f]{64}$/.test(args['recompose-record'])) throw new NotReady('--recompose-record 写重组运行记录的 rec: 引用（下载目录 references.json 的 run_reference）', SYSEXITS.EX_USAGE);
+    if (existsSync(resolve(args.out))) throw new NotReady(`--out ${args.out} 已经存在，不覆盖；另给一个新文件名`, SYSEXITS.EX_TEMPFAIL);
+    parseHubOrigin(args.hub);
     const lines = await readStdin();
     const bearer = await requireBearerToken(async () => lines[0] ?? '');
     const key = lines[1] ?? '', jevKey = lines[2] ?? '';
+    const autoid = args.autoid === undefined ? undefined : args.autoid.trim();
+    if (autoid !== undefined && !autoid) throw new NotReady('--autoid 不能为空；填要单条编译的原始用例 autoid', SYSEXITS.EX_USAGE);
     const exclude = args.exclude ? args.exclude.split(',').map((v) => v.trim()).filter(Boolean) : undefined;
     const scope = args.scope ? scopeFrom(args.scope) : undefined;
-    const opened = await openCompile(connect(origin, bearer), { subject: args.subject, product: args.product, build: args.build, booking: args.booking, ...(args.version ? { version: args.version } : {}), ...(scope ? { scope } : {}), ...(exclude ? { exclude } : {}), ...(args.contract ? { contract: args.contract } : {}), ...(args.inventory ? { inventory: args.inventory } : {}), ...(args.profile ? { profile: args.profile } : {}), ...(args['recompose-run'] ? { reuse: { run: args['recompose-run'], record: args['recompose-record']! } } : {}) }, skillsRoot, judge === 'plumb' ? { url: args.plumb, key, status: plumbStatus } : undefined, judge === 'jev' ? { key: jevKey } : undefined);
-    const record = { schema: 'open-compile@1', ready: true, subject: args.subject, product: args.product, build: args.build, booking: args.booking, ...(args['booking-acquired'] ? { booking_acquired: true } : {}), recompose_run: opened.recomposeRun, recompose_record: opened.recomposeRecord, plan_run: opened.planRun, plan_record: opened.planRecord, items: opened.items, ...(args.version ? { version: args.version } : {}), ...(args.contract ? { contract: args.contract } : {}), ...(args.inventory ? { inventory: args.inventory } : {}), ...(args.profile ? { profile: args.profile } : {}), ...(scope ? { scope } : {}), ...(exclude?.length ? { exclude } : {}), ...(judge === 'model' || judge === 'jev' ? { judge } : {}) };
-    await writeFile(resolve(args.out), JSON.stringify(record, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+    const { opened, record } = await openCompileToFile({ hub: args.hub, bearer, plumbUrl: args.plumb, plumbKey: key, jevKey, judge, subject: args.subject, product: args.product, build: args.build, booking: args.booking, bookingAcquired: args['booking-acquired'] === 'yes', out: args.out, ...(args.version ? { version: args.version } : {}), ...(autoid !== undefined ? { autoid } : {}), ...(scope ? { scope } : {}), ...(exclude ? { exclude } : {}), ...(args.contract ? { contract: args.contract } : {}), ...(args.inventory ? { inventory: args.inventory } : {}), ...(args.profile ? { profile: args.profile } : {}), ...(args['recompose-run'] ? { reuse: { run: args['recompose-run'], record: args['recompose-record']! } } : {}) }, connect, skillsRoot, plumbStatus);
     process.stdout.write(`就绪：用例重组运行 ${opened.recomposeRun}、脚本编写运行 ${opened.planRun}，共 ${opened.items} 条用例${judge === 'model' ? '；判断方式 model：这次不经 Plumb，命令核验只做命令树的程序核对，场景保真由独立盲审判断，结论都要在最后报告里照实写' : judge === 'jev' ? '；判断方式 jev：命令核验和场景保真由 Jev（TypeSafe 的线上判断服务）判断，原始用例的步骤、写出的命令和手册片段会发到 TypeSafe；Jev 的回答是模型的判断，未经确认，一律只作参考、逐条进复核，结论都要在最后报告里照实写' : ''}。下一步下载两个运行（download-run.ts），再按编排开始编译。\n${JSON.stringify(record)}\n`);
-    return 0;
+    return SYSEXITS.EX_OK;
   } catch (error) {
     const words = error instanceof NotReady ? error.message : `开运行工具出错：${error instanceof Error ? error.message : String(error)}`;
-    process.stdout.write(`无法编译：${words}\n`);
-    return 1;
+    process.stdout.write(`${error instanceof BookingRefusal ? formatCallError(error) : '无法编译：' + words}\n`);
+    if (error instanceof NotReady) return error.exitCode;
+    return clientErrorExitCode(error);
   }
 }
 

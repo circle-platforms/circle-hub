@@ -2,7 +2,7 @@ import REQUIREMENTS from '../requirements.json' with { type: 'json' };
 import { canonicalJson } from '../functions/canonical-json.ts';
 import { GENERATOR, generateWorkbookSet } from '../functions/generate.ts';
 import { sha256 } from '../functions/generated/skills/run-tools/hub-client/index.ts';
-import { satisfiedRecipes } from '../tools/generate-workbook.ts';
+import { satisfiedRecipes } from '../functions/generate-workbook.ts';
 import { generationFixture } from './workbook.ts';
 
 export interface PlanRunFixture { run: string; autoids: string[]; exclude: string[]; pause?: string; contract: Uint8Array; profile: Uint8Array; inventory: Uint8Array; predecessor: string; recomposed: string }

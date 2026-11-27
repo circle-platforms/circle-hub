@@ -4,7 +4,7 @@ import {readAddress} from './functions/bed.ts';
 import {bedsOf} from './functions/test-support.ts';
 import { createHash } from 'node:crypto';
 import {readFileSync} from 'node:fs';
-import { satisfiedRecipe, satisfiedRecipes } from './tools/generate-workbook.ts';
+import { satisfiedRecipe, satisfiedRecipes } from './functions/generate-workbook.ts';
 import { generateWorkbook, generateWorkbookSet, GENERATOR } from './functions/generate.ts';
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';

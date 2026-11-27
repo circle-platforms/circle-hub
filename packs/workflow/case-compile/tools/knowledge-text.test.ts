@@ -229,7 +229,7 @@ describe('the words that explain the files to a model', () => {
     const heading = ENTRY_HEADING?.trim();
     assert.equal(heading, '· 引用', 'the pack names its heading line');
     const read = (path: string): string => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
-    for (const text of [read('SKILL.md'), read('recompose/SKILL.md')]) assert.ok(text.includes(heading), 'a SKILL.md names the heading line');
+    assert.ok(read('recompose/SKILL.md').includes(heading), 'the recompose skill names the heading line');
     for (const key of ['recompose', 'plan'] as const) {
       const role = SUBAGENT_ROLES.find((candidate) => candidate.key === key)!;
       assert.ok(role.body.includes(heading), `the ${key} role names the heading line`);

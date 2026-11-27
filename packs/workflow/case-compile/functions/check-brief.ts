@@ -1,20 +1,14 @@
-import { formatClientCallError } from '../functions/client-cli.ts';
-import { realpathSync } from 'node:fs';
 import { lstat, readdir, readFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { validateCompileBrief } from '../functions/authoring-brief.ts';
-import { CallFailure, isRecord, parseCliOptions } from '../functions/text.ts';
-import { parsedPlanFile } from './submit-plans.ts';
+import { join } from 'node:path';
+import { validateCompileBrief } from './authoring-brief.ts';
+import { CallFailure, isRecord } from './text.ts';
+import { parsedPlanFile } from '../tools/submit-plans.ts';
 import {
   resolveCwdRoots,
   resolveExistingDirInsideCwd,
   resolveExistingFileInsideCwd,
   resolveInsideCwd,
-} from './workspace-path.ts';
-
-const OPTIONS: Record<string, boolean> = { file: true, item: false };
-const USAGE = 'node <技能目录>/tools/check-brief.ts --file <brief.round-n.json或目录> [--item <原始条目JSON>]';
+} from '../tools/workspace-path.ts';
 
 export interface CheckedBriefFile {
   ok: boolean;
@@ -91,23 +85,4 @@ export async function checkBriefTarget(options: {
     ok: checked.every((c) => c.ok),
     checked,
   };
-}
-
-export async function main(argv: string[]): Promise<number> {
-  try {
-    const args = parseCliOptions(argv, OPTIONS, USAGE);
-    const report = await checkBriefTarget({
-      file: args.file!,
-      ...(args.item !== undefined ? { item: args.item } : {}),
-    });
-    process.stdout.write(JSON.stringify(report, null, 2) + '\n');
-    return report.ok ? 0 : 1;
-  } catch (error) {
-    process.stderr.write(formatClientCallError(error) + '\n');
-    return 1;
-  }
-}
-
-if (process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url))) {
-  process.exitCode = await main(process.argv.slice(2));
 }

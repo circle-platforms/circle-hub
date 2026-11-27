@@ -9,14 +9,13 @@ import {
   computeCompileBriefSha256,
   PRIOR_DEVICE_HISTORY_DISCLAIMER,
   validateCompileBrief,
-} from '../functions/authoring-brief.ts';
-import { sha256 } from '../functions/generated/skills/run-tools/hub-client/index.ts';
-import { knowledgeFiles } from '../functions/generated/skills/command-tools/command-check/knowledge-text.ts';
-import { CONTRACT_DOC, MANIFEST_DOC, PROFILE_DOC } from '../functions/test-support.ts';
-import { CallFailure } from '../functions/text.ts';
+} from './authoring-brief.ts';
+import { knowledgeFiles, sha256 } from './generated/skills/run-tools/hub-client/index.ts';
+import { CONTRACT_DOC, MANIFEST_DOC, PROFILE_DOC } from './test-support.ts';
+import { CallFailure } from './text.ts';
 import { signTypedRuntime } from '../testing/typed-fixtures.ts';
-import { readKnowledge, writeStructuredBriefs } from './authoring-brief.ts';
-import { checkBriefTarget, main as checkBriefMain } from './check-brief.ts';
+import { readKnowledge, writeStructuredBriefs } from '../tools/authoring-brief.ts';
+import { checkBriefTarget } from './check-brief.ts';
 
 const RUN = 'run_01aaaaaaaaaaaaaaaaaaaaaaaa';
 const ROOT = 'a'.repeat(64);
@@ -322,27 +321,20 @@ test('validateCompileBrief rejects tampered SHA, mutated atoms, missing hypothes
     })!;
     assert.equal(validateCompileBrief(emptyR2).ok, false);
 
-    const origErr = process.stderr.write.bind(process.stderr);
-    let errText = '';
-    process.stderr.write = ((chunk: string | Uint8Array) => { errText += String(chunk); return true; }) as typeof process.stderr.write;
-    try {
-      assert.equal(await checkBriefMain(['--file', 'missing-brief.json']), 1);
-      assert.match(errText, /^不存在：/);
-      assert.match(errText, /missing-brief\.json/);
-      assert.match(errText, /核对当前工作目录/);
-    } finally {
-      process.stderr.write = origErr;
-    }
+    await assert.rejects(
+      checkBriefTarget({ file: 'missing-brief.json' }),
+      (error: unknown) => error instanceof CallFailure && error.category === 'not_found' && /missing-brief\.json/.test(error.fact) && /核对当前工作目录/.test(error.next_action),
+    );
   } finally {
     await rm(workDir, { recursive: true, force: true });
   }
 });
 
 test('buildCompileBrief and renderCompileBriefMd disclose contract.cleanup for runner-covered commands', async () => {
-  const { CONTRACT_DOC } = await import('../functions/test-support.ts');
-  const { parseRuntimeContract, runtimeDigest } = await import('../functions/runtime-contract.ts');
-  const { loadRunStructuredContext, buildSingleCaseStructuredBrief } = await import('./authoring-brief.ts');
-  const { renderCompileBriefMd, validateCompileBrief } = await import('../functions/authoring-brief.ts');
+  const { CONTRACT_DOC } = await import('./test-support.ts');
+  const { parseRuntimeContract, runtimeDigest } = await import('./runtime-contract.ts');
+  const { loadRunStructuredContext, buildSingleCaseStructuredBrief } = await import('../tools/authoring-brief.ts');
+  const { renderCompileBriefMd, validateCompileBrief } = await import('./authoring-brief.ts');
   const workDir = await mkdtemp(join(tmpdir(), 'cc-brief-cleanup-'));
   try {
     await mkdir(join(workDir, 'knowledge'), { recursive: true });
@@ -433,7 +425,7 @@ test('buildCompileBrief and renderCompileBriefMd disclose contract.cleanup for r
         ],
       }),
     );
-    const { loadPlumbCandidates } = await import('./authoring-brief.ts');
+    const { loadPlumbCandidates } = await import('../tools/authoring-brief.ts');
     const pc = await loadPlumbCandidates(workDir, '00', 'item-save-1');
     assert.ok(pc);
     const withPlumb = buildSingleCaseStructuredBrief({ ctx, item, index: '00', round: 1, plumbCandidates: pc })!;

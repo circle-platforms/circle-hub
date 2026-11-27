@@ -5,14 +5,14 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { after, test } from 'node:test';
-import { knowledgeFiles } from '../functions/generated/skills/command-tools/command-check/knowledge-text.ts';
-import { COMMAND_CATALOG, CONTRACT_DOC, MANIFEST_DOC, PROFILE_DOC, QUOTE } from '../functions/test-support.ts';
+import { knowledgeFiles } from './generated/skills/command-tools/command-check/knowledge-text.ts';
+import { COMMAND_CATALOG, CONTRACT_DOC, MANIFEST_DOC, PROFILE_DOC, QUOTE } from './test-support.ts';
 import { frozenRun, writeDownload } from '../testing/frozen-run.ts';
 import type { FlatCatalog } from '../testing/locked-tree.ts';
 import { FakeCallError, JEV_WIRE_KEY, JEV_WIRE_VERSION, filesBelow, jevFake, jevWire, sha256Text, textForms, validAnswer } from '../testing/jev-fake.ts';
-import { JEV_ENDPOINT } from '../functions/generated/skills/jev-judge/jev-client/index.ts';
-import { COMMAND_CRITERIA, JEV_STATE_BUDGET_EST_TOKENS, SINGLE_INSTRUCTIONS } from '../functions/jev-judge.ts';
-import { estimateTokens } from '../functions/generated/skills/plumb/plumb-client/index.ts';
+import { JEV_ENDPOINT } from './generated/skills/jev-judge/jev-client/index.ts';
+import { COMMAND_CRITERIA, JEV_STATE_BUDGET_EST_TOKENS, SINGLE_INSTRUCTIONS } from './jev-judge.ts';
+import { estimateTokens } from './generated/skills/plumb/plumb-client/index.ts';
 import { runCmdVerifyPlumb } from './cmd-verify-plumb.ts';
 
 const RUN = 'run_01aaaaaaaaaaaaaaaaaaaaaaaa';
@@ -269,23 +269,6 @@ async function runOn(args: string[], io: { stdinText?: string } = KEY) {
   return runCmdVerifyPlumb([...args, '--base-url', baseUrl, '--no-cache', '--key-stdin'], io);
 }
 
-test('cmd-verify-plumb takes the run directory as --run and refuses its run.json file with the one-line correct form before any call', async () => {
-  const w = await setupWorkspace();
-  try {
-    seenBatches.length = 0;
-    const file = join(w.dir, 'run.json');
-    const refused = await runOn(['--plans', w.plans, '--run', file]);
-    assert.equal(refused.code, 1);
-    assert.equal(refused.stdout, '');
-    assert.ok(refused.stderr.startsWith(`参数无效：--run ${file} 不是普通目录。`), refused.stderr);
-    assert.ok(refused.stderr.trimEnd().endsWith("合法写法：--run '<运行目录>'（放 run.json 的目录，不是 run.json 文件）。"), refused.stderr);
-    assert.equal(refused.stderr.trim().split('\n').length, 1);
-    assert.equal(seenBatches.length, 0, 'no question was asked of Plumb');
-  } finally {
-    await rm(w.dir, { recursive: true, force: true });
-  }
-});
-
 test('a block plan: the intent of a command is the description of its block, as for a flat step; without one it is the case title and the report says so', async () => {
   const w = await setupWorkspace();
   try {
@@ -482,10 +465,6 @@ test('without a frozen run the tree cannot speak: a Plumb reject blocks as befor
       assert.match(step.tree_check.reason, /\S/);
       assert.match(step.disclosure, /命令树核对没有给出结论/);
     }
-    const helped = await runCmdVerifyPlumb(['--help'], {});
-    assert.equal(helped.code, 0);
-    assert.match(helped.stdout, /命令树/);
-    assert.match(helped.stdout, /需人工复核/);
   } finally {
     await rm(w.dir, { recursive: true, force: true });
   }
@@ -631,13 +610,6 @@ test('--tree-only has said nothing about a command it did not look at: plans all
   } finally {
     await rm(w.dir, { recursive: true, force: true });
   }
-});
-
-test('--tree-only is run by pipeline.ts: the help says so, since the declaration still asks for the address and the key that the option does not need', async () => {
-  const helped = await runCmdVerifyPlumb(['--help'], {});
-  assert.equal(helped.code, 0);
-  assert.match(helped.stdout, /此时工具本身不需要 --base-url 和密钥；但命令行声明（cmd-verify-plumb\.cli\.json）仍要求它们，守卫会拒绝没带它们的直接调用，所以这个选项由 pipeline\.ts 运行，不由主代理手敲/);
-  assert.match(helped.stdout, /一步命令也没有核对.*状态也是未知，写明缺什么和下一步/);
 });
 
 // ---- Jev as the judge: pipeline.ts runs the tool with --judge jev when the user chose Jev for this compile ----

@@ -1,11 +1,9 @@
-import {CallFailure} from '../functions/text.ts';
-import { realpathSync } from 'node:fs';
+import { CallFailure } from './text.ts';
 import { mkdir, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { buildFidelityVerdictDocument, fidelityPromptOf, mapPlumbSequenceToFidelityRow, type BoundStepDecision } from '../functions/fidelity-bind.ts';
-import { FIDELITY_MAX_EST_TOKENS, partitionFidelityBlocks, renderFidelityStepState, type LiteralSubstitution, type PartitionedFidelityBlocks } from '../functions/fidelity-render.ts';
-import { JEV_STATE_BUDGET_EST_TOKENS } from '../functions/jev-judge.ts';
+import { buildFidelityVerdictDocument, fidelityPromptOf, mapPlumbSequenceToFidelityRow, type BoundStepDecision } from './fidelity-bind.ts';
+import { FIDELITY_MAX_EST_TOKENS, partitionFidelityBlocks, renderFidelityStepState, type LiteralSubstitution, type PartitionedFidelityBlocks } from './fidelity-render.ts';
+import { JEV_STATE_BUDGET_EST_TOKENS } from './jev-judge.ts';
 import {
   createCaseJudge,
   extractPlumbCliOptions,
@@ -17,8 +15,8 @@ import {
   SHARED_PLUMB_VALUE_FLAGS,
   type JudgeName,
   type PlumbToolIo,
-} from '../functions/plumb-cli.ts';
-import { writeNew } from '../functions/generated/skills/run-tools/hub-client/index.ts';
+} from './plumb-cli.ts';
+import { writeNew } from './generated/skills/run-tools/hub-client/index.ts';
 import {
   formatPlumbCallError,
   normalizeJudgeAnswer,
@@ -26,11 +24,11 @@ import {
   stableStringify,
   writePrivateFile,
   type PlumbBatchQuestion,
-} from '../functions/generated/skills/plumb/plumb-client/index.ts';
+} from './generated/skills/plumb/plumb-client/index.ts';
 import { briefFile, planCases, verdictFile, type PlanCase } from './fidelity-brief.ts';
 
 const USAGE =
-  'node <技能目录>/tools/fidelity-plumb.ts --run <运行目录> --plans <plansDir> --briefs <briefsDir> --base-url <url> [--model <id>] [--ca-file <pem>] [--ca-sha256 <hex>] [--cache-dir <dir>] [--no-cache] [--audit-out <jsonl>] [--strict-review] [--judge <plumb|jev>] [--out <summary.json>] [--key-stdin]';
+  'fidelity-plumb --run <运行目录> --plans <plansDir> --briefs <briefsDir> --base-url <url> [--model <id>] [--ca-file <pem>] [--ca-sha256 <hex>] [--cache-dir <dir>] [--no-cache] [--audit-out <jsonl>] [--strict-review] [--judge <plumb|jev>] [--out <summary.json>] [--key-stdin]';
 
 const VALUE_FLAGS = new Set(['--run', '--plans', '--briefs', '--out', '--judge', ...SHARED_PLUMB_VALUE_FLAGS]);
 const BOOL_FLAGS = new Set(['--strict-review', ...SHARED_PLUMB_BOOL_FLAGS]);
@@ -91,7 +89,7 @@ function overBudgetStop(waiting: readonly OverBudgetCase[], judgedByPlumb: numbe
   const fact = `${waiting.length} 条自动化用例的保真核对题面${exceeded}，工具不在命令块中间截断，这些用例没有交给 ${name}：${waiting.map(describe).join('；')}${judgedByPlumb > 0 ? `。其余 ${judgedByPlumb} 条已由 ${name} 核对并写入核对目录` : ''}`;
   const next = [
     '这些用例改走独立模型盲审：对上面每份简报运行 node \'<技能目录>/tools/task-brief.ts\' --role \'保真核对\' --case \'<用例文件名>\' --brief \'<简报>\' --out \'<同前缀的 .verdict.json>\' --task-file \'<任务文件>\'，派 compile-fidelity 写出判断（只用这种单条形式，不要对整个核对目录用 --batch，它会覆盖 NAME 已写的判断）'.replace('NAME', name),
-    '写完运行 fidelity-apply.ts 并入自动化用例',
+    '写完后由 pipeline.ts 并入自动化用例',
     '也可以缩短这些用例的命令块后重跑本工具',
   ].join('；');
   return formatPlumbCallError('参数无效', fact, next);
@@ -280,15 +278,4 @@ export async function runFidelityPlumb(
   } catch (error) {
     return { code: 1, stdout: '', stderr: formatPlumbCliError(error) + '\n' };
   }
-}
-
-export async function main(argv: string[]): Promise<number> {
-  const res = await runFidelityPlumb(argv);
-  if (res.stdout) process.stdout.write(res.stdout);
-  if (res.stderr) process.stderr.write(res.stderr);
-  return res.code;
-}
-
-if (process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url))) {
-  process.exitCode = await main(process.argv.slice(2));
 }

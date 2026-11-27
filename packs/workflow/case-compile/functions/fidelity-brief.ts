@@ -1,16 +1,12 @@
-import { formatClientCallError } from '../functions/client-cli.ts';
-import { CallFailure } from '../functions/text.ts';
-import { planStateOf } from '../functions/plan-state.ts';
-import { realpathSync } from 'node:fs';
+import { CallFailure, isRecord } from './text.ts';
+import { planStateOf } from './plan-state.ts';
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { fidelityBrief, unknownAuthorStepRefs, type FidelityBrief } from '../functions/fidelity.ts';
-import { planDataOf } from '../functions/subject.ts';
-import { readLateFile, recompositionRecordOf } from '../functions/late.ts';
-import { parseCliOptions, isRecord } from '../functions/text.ts';
-import { expandPlanFiles, parsedPlanFile } from './submit-plans.ts';
-import { resolveRun } from './workspace-path.ts';
+import { fidelityBrief, unknownAuthorStepRefs, type FidelityBrief } from './fidelity.ts';
+import { planDataOf } from './subject.ts';
+import { readLateFile, recompositionRecordOf } from './late.ts';
+import { expandPlanFiles, parsedPlanFile } from '../tools/submit-plans.ts';
+import { resolveRun } from '../tools/workspace-path.ts';
 
 export interface PlanCase { file: string; base: string; item: string; value: Record<string, unknown>; brief: FidelityBrief }
 export const briefFile = (directory: string, base: string, sha256: string): string => join(directory, `${base}.${sha256.slice(0, 8)}.brief.json`);
@@ -45,22 +41,22 @@ export async function planCases(runDirectory: string, plans: string): Promise<{ 
 }
 const readText = async (path: string): Promise<string | null> => { try { return await readFile(path, 'utf8'); } catch { return null; } };
 
-export async function main(argv: string[]): Promise<number> {
-  try {
-    const parsedArgs = parseCliOptions(argv, { run: true, plans: true, out: true }, 'node <技能目录>/tools/fidelity-brief.ts --run <运行目录> --plans <plans> --out <out>');
-    const args = { run: parsedArgs.run!, plans: parsedArgs.plans!, out: parsedArgs.out! };
-    const { cases, skipped } = await planCases(args.run, args.plans);
-    await mkdir(args.out, { recursive: true, mode: 0o700 });
-    const briefs: Array<Record<string, unknown>> = [], toAudit: string[] = [];
-    for (const { file, base, item, brief } of cases) {
-      const at = briefFile(args.out, base, brief.brief_sha256), verdict = verdictFile(args.out, base, brief.brief_sha256);
-      if ((await readText(at)) === null) await writeFile(at, Buffer.from(JSON.stringify(brief, null, 2) + '\n'), { flag: 'wx', mode: 0o600 });
-      const audited = (await readText(verdict)) !== null;
-      if (!audited) toAudit.push(resolve(at));
-      briefs.push({ file, item, brief: resolve(at), verdict: resolve(verdict), brief_sha256: brief.brief_sha256, author_steps: brief.author_steps.length, state: audited ? '未确认' : '未知' });
-    }
-    process.stdout.write(JSON.stringify({ briefs, to_audit: toAudit, skipped }) + '\n');
-    return 0;
-  } catch (error) { process.stderr.write(formatClientCallError(error) + '\n'); return 1; }
+export interface FidelityBriefsResult {
+  briefs: Array<Record<string, unknown>>;
+  to_audit: string[];
+  skipped: Array<{ file: string; reason: string }>;
 }
-if (process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url))) process.exitCode = await main(process.argv.slice(2));
+
+export async function buildFidelityBriefs(input: { run: string; plans: string; out: string }): Promise<FidelityBriefsResult> {
+  const { cases, skipped } = await planCases(input.run, input.plans);
+  await mkdir(input.out, { recursive: true, mode: 0o700 });
+  const briefs: Array<Record<string, unknown>> = [], toAudit: string[] = [];
+  for (const { file, base, item, brief } of cases) {
+    const at = briefFile(input.out, base, brief.brief_sha256), verdict = verdictFile(input.out, base, brief.brief_sha256);
+    if ((await readText(at)) === null) await writeFile(at, Buffer.from(JSON.stringify(brief, null, 2) + '\n'), { flag: 'wx', mode: 0o600 });
+    const audited = (await readText(verdict)) !== null;
+    if (!audited) toAudit.push(resolve(at));
+    briefs.push({ file, item, brief: resolve(at), verdict: resolve(verdict), brief_sha256: brief.brief_sha256, author_steps: brief.author_steps.length, state: audited ? '未确认' : '未知' });
+  }
+  return { briefs, to_audit: toAudit, skipped };
+}

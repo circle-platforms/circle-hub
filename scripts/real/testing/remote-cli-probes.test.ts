@@ -43,7 +43,7 @@ test('seven staged remote CLI tools accept synthetic stdin or reach a declared b
         for (const tool of tools) {
           const probe = probes[tool][0], before = (await fixture.receipts()).length;
           const empty = spawnSync(process.execPath, [join(directory, tool), ...probe.argv], { cwd: probe.cwd, input: '', encoding: 'utf8', env: { NODE_NO_WARNINGS: '1' }, timeout: 30_000 });
-          assert.equal(empty.error, undefined, tool); assert.equal(empty.status, 1, tool);
+          assert.equal(empty.error, undefined, tool); assert.equal(empty.status, probe.empty!.status, tool);
           assert.equal(empty.stdout, '', tool); assert.equal(empty.stderr, probe.empty!.stderr, tool);
           assert.equal((await fixture.receipts()).length, before, `${tool}: empty stdin must stop before HTTP`);
         }

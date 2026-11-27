@@ -11,22 +11,7 @@ import { parsePriorPlanSnapshot } from '../functions/rework-history.ts';
 import { parseCommaRoundList } from './rework-inputs.ts';
 import { readKnowledge } from './authoring-brief.ts';
 
-const cli = (name: string, args: string[], cwd: string) => spawnSync(process.execPath, [fileURLToPath(new URL(name, import.meta.url)), ...args], { cwd, encoding: 'utf8' });
 const invalid = (error: unknown): boolean => error instanceof CallFailure && error.category === 'invalid_parameters' && error.next_action.length > 0;
-
-test('recomposition CLI declares JSON and argument failures at their producer boundary', async (t) => {
-  const scratch = await mkdtemp(join(tmpdir(), 'typed-recompose-')); t.after(() => rm(scratch, { recursive: true, force: true }));
-  await writeFile(join(scratch, 'run.json'), '{'); await writeFile(join(scratch, 'parts.json'), '[]');
-  const malformed = cli('seal-recompose.ts', ['--run', '.', '--parts', 'parts.json', '--model', 'synthetic-model', '--out', 'draft.json'], scratch);
-  assert.equal(malformed.status, 1); assert.match(malformed.stderr, /^参数无效：--run 不是完整的 UTF-8 JSON/);
-  const asFile = cli('seal-recompose.ts', ['--run', 'run.json', '--parts', 'parts.json', '--model', 'synthetic-model', '--out', 'draft.json'], scratch);
-  assert.equal(asFile.status, 1); assert.equal(asFile.stdout, '');
-  assert.match(asFile.stderr, /^参数无效：--run \S*run\.json 不是普通目录。/);
-  assert.ok(asFile.stderr.trimEnd().endsWith("合法写法：--run '<运行目录>'（放 run.json 的目录，不是 run.json 文件）。"), asFile.stderr);
-  assert.equal(asFile.stderr.trim().split('\n').length, 1);
-  const unknown = cli('seal-recompose.ts', ['--network', 'poison prose'], scratch);
-  assert.equal(unknown.status, 1); assert.match(unknown.stderr, /^参数无效：未知选项 --network/);
-});
 
 test('prior-round input validation is typed regardless of source-label prose', () => {
   assert.throws(() => parseCommaRoundList('', 2, '--prior-plans'), invalid);

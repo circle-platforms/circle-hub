@@ -1,0 +1,242 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { labelOf } from '../functions/generated/vocabulary.ts';
+import { MAX_ROUNDS, MAX_VOLUMES } from '../functions/delivery.ts';
+import { SYSEXITS } from '../functions/sysexits.ts';
+import { lookupFixture, writeLookupDownload } from '../testing/lookup-fixture.ts';
+import { autoidOf, BOOKING, LOG_LINE, makeWorld, RECOMPOSE_RUN, SECRETS, SKILL, startArgs, type Options } from '../testing/flow-bench.ts';
+
+const SOURCE = readFileSync(new URL('./compile-flow.js', import.meta.url), 'utf8');
+const COMMANDS_DECL = JSON.parse(readFileSync(new URL('./compile-flow.commands.json', import.meta.url), 'utf8')) as {
+  schema: string; workflow: string;
+  commands: Array<{ id: string; tool: string; subcommand: string | null; stdin: string[]; options: Record<string, string>; optional?: string[] }>;
+};
+const PLACEHOLDERS = ['%HUB_URL%', '%PLUMB_URL%', '%HUB_TOKEN%', '%PLUMB_API_KEY%', '%JEV_API_KEY%'];
+const CATEGORY_RE = /^(参数无效|无权限|不存在|已被占用|暂时不可用)：[\s\S]+。$/;
+const toolOf = (c: string): string => c.split('\n')[0]!.replace(/^node '[^']*\/(?:recompose|case-compile)\/tools\/|^node '[^']*\/tools\//, '').split("'")[0]!;
+const shape = (cs: string[]): string[] => cs.map((c) => { const t = toolOf(c), w = c.split('\n')[0]!.slice(c.split('\n')[0]!.indexOf(t) + t.length + 2).split(' '); return t === 'pipeline.ts' ? t + ' ' + w[0] : t; });
+const word = (c: string, name: string): string => { const f = [...c.split('\n')[0]!.matchAll(/'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2]!); return f[f.indexOf(name) + 1]!; };
+const readJson = (path: string): any => JSON.parse(readFileSync(path, 'utf8'));
+const failFirstTwo: Options = { verdict: (run) => (run < 3 ? 'fail' : 'pass'), slices: 1 };
+
+function assertMatchesWorkflowCommands(commands: readonly string[]): void {
+  for (const command of commands) {
+    const [first, ...rest] = command.split('\n'), heredoc = first!.endsWith(" <<'EOF'");
+    const tokens = [...(heredoc ? first!.slice(0, -" <<'EOF'".length) : first!).matchAll(/'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2]!);
+    const scriptMatch = /\/([^/'"]+\/tools\/[a-z-]+\.ts)$/.exec(tokens[1]!);
+    assert.ok(scriptMatch, command);
+    const tool = scriptMatch[1]!, sub = tool.endsWith('/pipeline.ts') ? tokens[2]! : null, opts = new Set<string>();
+    for (let i = sub ? 3 : 2; i < tokens.length; i += 2) { assert.ok(tokens[i]!.startsWith('--'), command); opts.add(tokens[i]!.slice(2)); }
+    const stdin = heredoc ? rest.slice(0, rest.indexOf('EOF')) : [];
+    const matched = COMMANDS_DECL.commands.some((spec) => {
+      if (spec.tool !== tool || spec.subcommand !== sub || JSON.stringify(spec.stdin) !== JSON.stringify(stdin)) return false;
+      const optSet = new Set(spec.optional ?? []), declared = new Set(Object.keys(spec.options));
+      return [...opts].every((o) => declared.has(o)) && [...declared].filter((d) => !optSet.has(d)).every((r) => opts.has(r));
+    });
+    assert.ok(matched, `command not covered by compile-flow.commands.json: ${first}`);
+  }
+}
+
+test('workflow metadata, VM determinism, generated vocabulary labels, and command declaration schema hold', () => {
+  assert.ok(SOURCE.startsWith('export const meta = {\n'));
+  const literal = SOURCE.slice('export const meta = '.length, SOURCE.indexOf('\n}\n') + 2);
+  const meta = new Function('return ' + literal)() as { name: string; phases: Array<{ title: string }> };
+  assert.equal(meta.name, 'compile-flow');
+  assert.ok(!/\$\{/.test(literal), 'no template in meta');
+  assert.equal(/^export const meta = \{[\s\S]*?\bname:\s*['"]([A-Za-z0-9][A-Za-z0-9_-]{0,63})['"]/.exec(SOURCE.slice(0, 4000))?.[1], 'compile-flow');
+  const stripped = SOURCE.replace(/^\/\/.*$/gm, '');
+  for (const p of [/\bimport\b/, /\brequire\(/, /Date\.now|new Date\b|\bDate\(/, /Math\.random/, /Intl\.\w+\(\s*\)/, /setTimeout|setInterval/, /process\./]) assert.ok(!p.test(stripped), String(p));
+  const titles = new Set(meta.phases.map((p) => p.title));
+  for (const used of [...SOURCE.matchAll(/phase\('([^']+)'\)|phase:\s*'([^']+)'/g)].map((m) => (m[1] ?? m[2])!)) assert.ok(titles.has(used), used);
+  assert.ok(!existsSync(new URL('./compile-loop.js', import.meta.url)));
+  const words = /const WORD = \{ invalid: '([^']+)', missing: '([^']+)', denied: '([^']+)', occupied: '([^']+)', unavailable: '([^']+)' \}/.exec(SOURCE)!;
+  assert.deepEqual([words[1], words[2], words[3], words[4], words[5]], ['invalid_parameters', 'not_found', 'permission_denied', 'occupied', 'temporarily_unavailable'].map((c) => labelOf('call_error_category', c as any)));
+  assert.deepEqual([COMMANDS_DECL.schema, COMMANDS_DECL.workflow, COMMANDS_DECL.commands.length >= 16], ['workflow-commands@1', 'compile-flow', true]);
+  const tool = (name: string) => readFileSync(new URL('../tools/' + name, import.meta.url), 'utf8');
+  for (const [n, p] of [['download-returns.ts', '上机验证还没有结束'], ['open-compile.ts', 'Plumb 判定服务没有就绪'], ['open-compile.ts', '问不到 Plumb 状态'], ['open-compile.ts', '就绪：']] as const) assert.ok(tool(n).includes(p), n + ': ' + p);
+});
+
+test('three device rounds end-to-end: segmented merge, pipeline.ts note, --state delivery, checkpoint, and command declaration parity', async () => {
+  const world = await makeWorld(failFirstTwo), result = await world.run(startArgs());
+  assertMatchesWorkflowCommands(world.commands);
+  const roundShape = (pre: string[]) => [...pre, 'pipeline.ts collect', 'open-merge.ts', 'open-merge.ts', 'open-merge.ts', 'open-merge.ts', 'pipeline.ts position', 'download-returns.ts', 'download-returns.ts', 'pipeline.ts position'];
+  assert.deepEqual(shape(world.commands).filter((c) => c !== 'pipeline.ts checkpoint'), [
+    'pipeline.ts position', 'open-compile.ts', 'pipeline.ts position', 'download-run.ts', 'download-run.ts', 'pipeline.ts init',
+    ...roundShape(['pipeline.ts position', 'pipeline.ts resume', 'pipeline.ts next', 'pipeline.ts next', 'pipeline.ts position']),
+    'task-brief.ts', 'pipeline.ts note', 'pipeline.ts rework',
+    ...roundShape(['pipeline.ts position', 'pipeline.ts resume', 'pipeline.ts next', 'pipeline.ts position']),
+    'task-brief.ts', 'pipeline.ts note', 'pipeline.ts rework',
+    ...roundShape(['pipeline.ts position', 'pipeline.ts resume', 'pipeline.ts next', 'pipeline.ts position']),
+    'assemble-delivery.ts',
+  ]);
+  const cp = readJson('compile-checkpoint.json');
+  assert.deepEqual([cp.schema, cp.node, cp.verified, Boolean(cp.idempotency['compile:open_compile:1']), Boolean(cp.idempotency['compile:deliver:delivery-1'])], ['compile-checkpoint@1', 'deliver', 3, true, true]);
+  const at = (t: string, n = 0) => world.commands.filter((c) => toolOf(c) === t)[n]!;
+  const ONE = "<<'EOF'\n%HUB_TOKEN%\nEOF", THREE = "<<'EOF'\n%HUB_TOKEN%\n%PLUMB_API_KEY%\n%JEV_API_KEY%\nEOF", run = (t: string) => SKILL + '/tools/' + t;
+  assert.equal(at('open-compile.ts'), "node '" + run('open-compile.ts') + "' --hub %HUB_URL% --plumb %PLUMB_URL% --subject 'agile:mindmap:900001' --product 'widget' --build 'Fixture_Build_A' --booking '" + BOOKING + "' --booking-acquired yes --out 'open-compile.json' " + THREE);
+  assert.equal(at('download-returns.ts', 0), "node '" + run('download-returns.ts') + "' --hub %HUB_URL% --run 'run_01mergemergemergemerge01' --out 'returns-1' --wait 420 " + ONE);
+  assert.equal(at('download-returns.ts', 0), at('download-returns.ts', 1));
+  assert.equal(at('assemble-delivery.ts'), "node '" + run('assemble-delivery.ts') + "' --hub %HUB_URL% --runs 'run_01mergemergemergemerge01,run_01mergemergemergemerge02,run_01mergemergemergemerge03' --recompose '" + RECOMPOSE_RUN + "' --state 'pipeline.json' --returns 'rework-3/returns-1' --open 'rework-3/open-compile.json' --out 'delivery-1' " + ONE);
+  assert.deepEqual([world.delivered[0]!.notes, result.status, result.delivery, world.deviceRuns.n], [{ cases: {} }, 'done', 'delivery-1', 3]);
+  const kept = readJson(join('rework-2', 'notes', '00.json'));
+  assert.deepEqual([kept.round, Object.keys(kept.cases), kept.cases[autoidOf(0)].evidence], [2, [autoidOf(0)], LOG_LINE]);
+  for (const command of [...world.commands, ...world.logs]) for (const secret of SECRETS) assert.ok(!command.includes(secret), command);
+  for (const command of world.commands) {
+    assert.ok((command.match(/%[A-Z_]+%/g) ?? []).every((n) => PLACEHOLDERS.includes(n)), command);
+    const [, ...body] = command.split('\n');
+    assert.ok(body.length === 0 || (body.at(-1) === 'EOF' && body.slice(0, -1).every((l) => PLACEHOLDERS.includes(l))), command);
+  }
+});
+
+const assembled = (cases: number, delivered: number) => ({ code: 0, out: JSON.stringify({ out: 'delivery-1', totals: { cases, delivered, failed: cases - delivered, unsettled: 0, unrun: 0 }, files: { 'case.xlsx': 'a'.repeat(64) }, runs: [], added_runs: [], hints: [], booking: { run: BOOKING, state: 'released' }, reply: '原始脑图共 ' + cases + ' 条用例：生成成功 ' + delivered + ' 条，失败 ' + (cases - delivered) + ' 条。', message: '交付目录已组好', cases: [] }) });
+
+test('max device rounds, delivery volume exclusion, and single-case --autoid forwarding work accurately', async () => {
+  const maxWorld = await makeWorld({ verdict: () => 'fail', assemble: () => assembled(1, 0) }), rMax = await maxWorld.run(startArgs());
+  assert.deepEqual([maxWorld.deviceRuns.n, rMax.status, (maxWorld.delivered[0]!.notes.cases as any)[autoidOf(0)].round], [MAX_ROUNDS, 'done', MAX_ROUNDS]);
+  const volWorld = await makeWorld({ cases: 2, verdict: (_r, a) => (a === autoidOf(1) ? 'fail' : 'pass'), assemble: () => assembled(2, 1) }), rVol = await volWorld.run(startArgs());
+  assert.deepEqual([volWorld.deviceRuns.n, rVol.status, existsSync(join('deliver-1', 'open-compile.json')), Object.keys(volWorld.delivered[0]!.notes.cases as any)], [MAX_ROUNDS + 1, 'done', true, [autoidOf(1)]]);
+  const autoWorld = await makeWorld({}), rAuto = await autoWorld.run(startArgs({ autoid: autoidOf(3) }));
+  assertMatchesWorkflowCommands(autoWorld.commands);
+  assert.deepEqual([rAuto.status, word(autoWorld.commands.find((c) => toolOf(c) === 'open-compile.ts')!, '--autoid'), readJson('open-compile.json').autoid], ['done', autoidOf(3), autoidOf(3)]);
+});
+
+test('Plumb not ready yields needs_decision with safe re-entry across wait, model, and jev', async () => {
+  let ready = false;
+  const world = await makeWorld({ plumbReady: () => ready }), first = await world.run(startArgs());
+  assert.equal(first.status, 'needs_decision');
+  assert.deepEqual((first.options as Array<{ answer: string }>).map((o) => o.answer), ['wait', 'jev', 'model']);
+  assert.deepEqual(shape(world.commands), ['pipeline.ts position', 'open-compile.ts']);
+  assert.equal((await world.run(startArgs({ answer: 'wait' }))).status, 'needs_decision');
+  assert.equal(world.commands[3], world.commands[1]);
+  ready = true;
+  const donePlumb = await world.run(startArgs({ answer: 'wait' }));
+  assert.deepEqual([donePlumb.status, donePlumb.judge], ['done', 'plumb']);
+
+  const mWorld = await makeWorld({ plumbReady: () => false });
+  assert.equal((await mWorld.run(startArgs())).status, 'needs_decision');
+  const mDone = await mWorld.run(startArgs({ answer: 'model' }));
+  assert.deepEqual([mDone.status, mDone.judge], ['done', 'model']);
+  assert.ok(mWorld.commands.slice(4).every((c) => !c.includes('%PLUMB_URL%') && !c.includes('--plumb')));
+
+  const jWorld = await makeWorld({}), jDone = await jWorld.run(startArgs({ judge: 'jev' }));
+  assert.deepEqual([jDone.status, readJson('pipeline.json').judge], ['done', 'jev']);
+  assert.ok(jWorld.commands.every((c) => !c.includes('%PLUMB_URL%')));
+});
+
+test('args validation rejects malformed inputs and conflicting autoid/scope before any tool executes', async () => {
+  for (const [given, pattern] of [
+    [{ subject: undefined }, /^参数无效：args\.subject 没有写。/],
+    [{ build: "it's" }, /^参数无效：args\.build 要写成不含单引号、反斜杠和换行的文字。/],
+    [{ judge: 'someone' }, /^参数无效：args\.judge 只能写 plumb、jev 或 model。/],
+    [{ answer: 'maybe' }, /^参数无效：args\.answer 不是 needs_decision 给的选项/],
+    [{ autoid: '100', scope: 'scope.json' }, /^参数无效：args\.autoid 只编译单条用例/],
+    [{ autoid: '100', exclude: '200' }, /^参数无效：args\.autoid 只编译单条用例/],
+  ] as const) {
+    const world = await makeWorld({}), result = await world.run(startArgs(given));
+    assert.equal(result.status, 'stopped'); assert.match(String(result.reason), CATEGORY_RE); assert.match(String(result.reason), pattern); assert.deepEqual(world.commands, []);
+  }
+});
+
+test('segmented open-merge crash before and after start_merge_run resumes idempotently without re-opening', async () => {
+  let cutEarly = true;
+  const early = await makeWorld({ intercept: (tool) => (tool === 'open-merge.ts' && cutEarly ? (cutEarly = false, mkdirSync('merge-1'), { code: SYSEXITS.EX_TEMPFAIL, output: '' }) : undefined) });
+  const first = await early.run(startArgs());
+  assert.equal(first.status, 'stopped'); assert.match(String(first.reason), CATEGORY_RE); assert.ok(!String(first.reason).includes('合并工具也许已经在 Hub 上开出了合并运行'));
+  const beforeLen = early.commands.length;
+  assert.equal((await early.run(startArgs())).status, 'done');
+  assert.equal(word(early.commands.slice(beforeLen).find((c) => toolOf(c) === 'open-merge.ts')!, '--out'), 'merge-2');
+
+  let crashedOnce = false;
+  const mid = await makeWorld({ intercept: (tool, _argv, count) => (tool === 'open-merge.ts' && count === 4 && !crashedOnce ? (crashedOnce = true, { code: SYSEXITS.EX_SOFTWARE, output: '暂时不可用：断连' }) : undefined) });
+  assert.equal((await mid.run(startArgs())).status, 'stopped');
+  assert.equal(readJson('merge-1/merge-state.json').step, 'submit_merge');
+  assert.equal(mid.commands.filter((c) => toolOf(c) === 'open-merge.ts').length, 4);
+  const mark = mid.commands.length;
+  assert.equal((await mid.run(startArgs())).status, 'done');
+  const resumed = mid.commands.slice(mark);
+  assert.ok(!resumed.some((c) => c.includes(' collect ')), 'reuses already collected plans');
+  assert.deepEqual([resumed.filter((c) => toolOf(c) === 'open-merge.ts').length, word(resumed.find((c) => toolOf(c) === 'open-merge.ts')!, '--out'), mid.merges.size, readJson('compile-checkpoint.json').idempotency['run_01planplanplanplanplan01:open_merge:merge-1']], [1, 'merge-1', 1, 'run_01mergemergemergemerge01']);
+});
+
+test('not_dispatched auto-resubmits unchanged up to cap=1 per merge.run, and stops on non-deterministic blocker or second miss', async () => {
+  let asks = 0;
+  const auto = await makeWorld({ unsent: () => (++asks === 1 ? { fact: '合成：作业尚未派发', next_action: '原样重交' } : undefined) }), done = await auto.run(startArgs());
+  assertMatchesWorkflowCommands(auto.commands);
+  assert.deepEqual([done.status, auto.resubmits.length, auto.resubmits[0]!.run, auto.resubmits[0]!.plans, auto.merges.size], ['done', 1, 'run_01mergemergemergemerge01', 'plans-1', 1]);
+
+  const capped = await makeWorld({ unsent: () => ({ fact: '合成：派发排队仍未下发', next_action: '原样重交' }) }), stopCapped = await capped.run(startArgs());
+  assert.equal(stopCapped.status, 'stopped'); assert.match(String(stopCapped.reason), CATEGORY_RE);
+  assert.deepEqual([capped.resubmits.length, readJson('compile-checkpoint.json').resubmitted_merges['run_01mergemergemergemerge01']], [1, 'returns-2']);
+  const mark = capped.commands.length, stopAgain = await capped.run(startArgs());
+  assert.deepEqual([stopAgain.status, capped.commands.slice(mark).filter((c) => toolOf(c) === 'submit-plans.ts').length], ['stopped', 0]);
+
+  const expired = await makeWorld({ unsent: (n) => (n === 1 ? '合成：测试环境的预订已经过期' : undefined) }), stopExp = await expired.run(startArgs());
+  assert.equal(stopExp.status, 'stopped'); assert.match(String(stopExp.reason), /^暂时不可用：这次上机验证没有发到设备（合成：测试环境的预订已经过期）。/);
+  assert.deepEqual([expired.resubmits.length, (await expired.run(startArgs())).status], [0, 'done']);
+});
+
+test('deterministic read-only device-read.ts runs automatically for cleanup probes on aborted/failing or residue runs', async () => {
+  const probe = { device: 'dev0', bed: 'bed-a', command: 'show widget residue' };
+  const w1 = await makeWorld({ cleanupProbe: probe, abortedRun: true, verdict: (r) => (r < 2 ? 'fail' : 'pass') }), r1 = await w1.run(startArgs());
+  assertMatchesWorkflowCommands(w1.commands);
+  assert.deepEqual([r1.status, w1.deviceReads.length >= 1, w1.deviceReads[0]!.device, w1.deviceReads[0]!.line, existsSync(w1.deviceReads[0]!.out)], ['done', true, 'dev0', 'show widget residue', true]);
+
+  const w2 = await makeWorld({ cleanupProbe: probe, unsent: () => ({ fact: '合成：存在环境残留未清理', next_action: '清环境后重试' }) }), r2 = await w2.run(startArgs());
+  assert.equal(r2.status, 'stopped'); assert.match(String(r2.reason), CATEGORY_RE); assert.match(String(r2.reason), /已只读核对设备残留/);
+  assert.deepEqual([w2.deviceReads.length, w2.resubmits.length], [1, 0]);
+});
+
+test('wait slices, plan/merge refusals, writeLoop outages/retries, and Circle execute/agent failures handle bounds safely', async () => {
+  const wWait = await makeWorld({ slices: 13 }), sWait = await wWait.run(startArgs());
+  assert.equal(sWait.status, 'stopped'); assert.match(String(sWait.reason), CATEGORY_RE);
+  assert.deepEqual([wWait.commands.filter((c) => toolOf(c) === 'download-returns.ts').length, (await wWait.run(startArgs())).status, wWait.merges.size], [12, 'done', 1]);
+
+  const wMergeRef = await makeWorld({ refuse: (n) => (n === 1 ? { kind: 'merge', cases: [{ item: 'doc:00', requirement: 'workbook_verified', words: '合成：工作簿对不上' }] } : undefined) });
+  assert.equal((await wMergeRef.run(startArgs())).status, 'done');
+  assert.equal(word(wMergeRef.commands.find((c) => c.includes(' reopen '))!, '--refused'), 'merge-1/refused.json');
+
+  const wPlanCap = await makeWorld({ refuse: () => ({ kind: 'plan', cases: [{ item: 'doc:00', requirement: 'expected_grounded', words: '合成原话' }] }) }), sPlan = await wPlanCap.run(startArgs());
+  assert.equal(sPlan.status, 'stopped'); assert.match(String(sPlan.reason), /^暂时不可用：Hub 一再不接受脚本合并，重交 2 次仍没有判正确/);
+
+  const noCard = await makeWorld({ card: false });
+  assert.match(String((await noCard.run(startArgs())).reason), /^不存在：工作目录里没有 scope\.md/);
+  assert.deepEqual(shape(noCard.commands), ['pipeline.ts position']);
+
+  const rejWorld = await makeWorld({ intercept: (tool) => (tool === 'open-compile.ts' ? Promise.reject(new Error('hook denied execute')) : undefined) }), rRej = await rejWorld.run(startArgs());
+  assert.equal(rRej.status, 'stopped'); assert.match(String(rRej.reason), /^暂时不可用：hook denied execute/);
+
+  const timeoutWorld = await makeWorld({ intercept: (tool) => (tool === 'open-compile.ts' ? { code: 1, output: 'Command ended: timeout' } : undefined) });
+  assert.match(String((await timeoutWorld.run(startArgs())).reason), /^暂时不可用：Command ended: timeout/);
+
+  const badAgent = await makeWorld({ cases: 3, ends: () => false }), rBad = await badAgent.run(startArgs());
+  assert.deepEqual([rBad.status, badAgent.pauses], ['stopped', [60, 120, 180, 240, 300]]);
+
+  let dlCalls = 0;
+  const retryDl = await makeWorld({ intercept: (tool) => (tool === 'download-run.ts' && ++dlCalls === 1 ? { code: SYSEXITS.EX_UNAVAILABLE, output: '暂时不可用：503 Service Unavailable' } : undefined) });
+  assert.deepEqual([(await retryDl.run(startArgs())).status, dlCalls], ['done', 3]);
+});
+
+test('failure analysis notes reject invalid evidence, keep UTF-8/quotes via pipeline.ts note, and assemble hints stop cleanly', async () => {
+  const good = { judged: '无结论：设备不认这条命令（模型的判断，未经确认）', cause: '设备回答未知命令', remedy: '改用手册里的写法后再上机', evidence: LOG_LINE };
+  const wRetry = await makeWorld({ verdict: (r) => (r < 2 ? 'fail' : 'pass'), attributor: ({ attempt }) => (attempt === 1 ? { ...good, evidence: '非原话' } : good) });
+  assert.deepEqual([(await wRetry.run(startArgs())).status, wRetry.commands.filter((c) => c.includes(' note ')).length], ['done', 2]);
+
+  const odd = { judged: '无结论：含\'单引号\'"双引号"\\斜杠😀\n换行\t制表', cause: 'it\'s 😀', remedy: '$HOME `echo` %HUB_TOKEN%', evidence: LOG_LINE };
+  const wOdd = await makeWorld({ verdict: (r) => (r < 2 ? 'fail' : 'pass'), attributor: () => odd });
+  assert.equal((await wOdd.run(startArgs())).status, 'done');
+  assert.deepEqual(readJson(join('notes', '00.json')).cases[autoidOf(0)], { ...odd, round: 1 });
+  assert.ok(!wOdd.commands.find((c) => c.includes(' note '))!.includes('%HUB_TOKEN%'));
+
+  const brief = fileURLToPath(new URL('../tools/task-brief.ts', import.meta.url)), asked = wOdd.commands.filter((c) => toolOf(c) === 'task-brief.ts');
+  await writeLookupDownload(word(asked[0]!, '--run'), lookupFixture());
+  const words = [...asked[0]!.split('\n')[0]!.matchAll(/'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2]!).slice(2);
+  assert.equal(spawnSync(process.execPath, [brief, ...words], { encoding: 'utf8', cwd: process.cwd() }).status, 0);
+
+  const hint = { autoid: autoidOf(0), missing: '缺失事实', next_action: '补齐', legal_form: '{}' };
+  const wHints = await makeWorld({ assemble: () => ({ code: SYSEXITS.EX_DATAERR, out: JSON.stringify({ out: 'delivery-1', hints: [hint] }) }) }), rHints = await wHints.run(startArgs());
+  assert.equal(rHints.status, 'stopped'); assert.match(String(rHints.reason), CATEGORY_RE); assert.deepEqual([rHints.hints, rHints.delivery], [[hint], 'delivery-1']);
+});

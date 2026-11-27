@@ -4,13 +4,26 @@ import { existsSync, realpathSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isRecord, parseCliOptions } from '../functions/text.ts';
+import { ExitFailure, SYSEXITS, clientErrorExitCode, type SysExitCode } from '../functions/sysexits.ts';
+import { CallFailure, isRecord, parseCliOptions } from '../functions/text.ts';
+import { formatClientCallError, parseHubOrigin } from '../functions/client-cli.ts';
+import { buildFidelityBriefs } from '../functions/fidelity-brief.ts';
+import { applyFidelityBriefs } from '../functions/fidelity-apply.ts';
+import { runCmdVerifyPlumb } from '../functions/cmd-verify-plumb.ts';
+import { runFidelityPlumb } from '../functions/fidelity-plumb.ts';
+import { refreshLateDir } from '../functions/refresh-late.ts';
+import { carryPlansRun } from '../functions/carry-plans.ts';
+import { writeTaskBrief } from './task-brief.ts';
+import { runCheckPlan } from './check-plan.ts';
+import { NotReady, openCompileToFile } from './open-compile.ts';
+import { downloadRunToDir } from './download-run.ts';
 import { JEV_LOG_FAILED, JEV_STATE_BUDGET_EST_TOKENS } from '../functions/jev-judge.ts';
 import { collapseJsonText } from '../functions/length-literals.ts';
 import { chooseSiblings, neededShapes, planCommandLines, siblingNote, type SiblingPlan } from '../functions/sibling-reference.ts';
 import { deviceReadNote, readableLines, readFileName, READ_LINES_PER_CASE, READS_DIRECTORY } from '../functions/device-read-lines.ts';
 import { HISTORY_DIRECTORY } from '../functions/device-history.ts';
-import { allPassed, culprits, failed as failedRow, notDispatched, nothingPassed, nothingReady, progress, ranJob, reopened, reworkOpened, toStart, unjudged, volumeClosed, volumeOpened, volumePassed, volumesUsed } from '../functions/next-step.ts';
+import { culprits, deviceOutputs, evidenceProblems, failed as failedRow, MAX_ROUNDS, MAX_VOLUMES, ranJob, readNotes, reportableProse, unjudged, type CaseNote } from '../functions/delivery.ts';
+import { position } from '../functions/round-position.ts';
 
 export type Stage = 'queued' | 'recomposing' | 'accepted' | 'writing' | 'auditing' | 'ready' | 'stopped' | 'excluded';
 export interface CaseState {
@@ -45,7 +58,7 @@ export interface PipelineState {
   judge?: 'model' | 'jev';
   plan_history?: Array<{ run: string; dir: string }>;
   volume?: { n: number; result?: 'passed' | 'failed' };
-  device_reads?: { booking: string; device: string; bed?: string; lines: Record<string, string>; asked: Record<string, number> };
+  device_reads?: { booking: string; inventory?: string; device: string; bed?: string; lines: Record<string, string>; asked: Record<string, number> };
 }
 export interface Action { label: string; subagent_type: string; description: string }
 export interface Step {
@@ -79,6 +92,54 @@ export function startTool(skillsRoot: string): StartTool {
     child.on('error', () => undefined); child.stdin.on('error', () => undefined);
     child.stdin.end(stdin ?? '');
     child.unref();
+  };
+}
+
+function optValue(args: readonly string[], name: string): string | undefined {
+  const at = args.indexOf(name);
+  return at >= 0 ? args[at + 1] : undefined;
+}
+const pickOpts = (args: readonly string[], map: Record<string, string>): Record<string, string> =>
+  Object.fromEntries(Object.entries(map).flatMap(([flag, key]) => { const v = optValue(args, `--${flag}`); return v !== undefined ? [[key, v]] : []; }));
+const splitCsv = (v: string | undefined): string[] | undefined => (v ? v.split(',').map((s) => s.trim()).filter(Boolean) : undefined);
+
+function stdinLinesByPosition(stdin: string | undefined): string[] {
+  const lines = (stdin ?? '').split(/\r?\n/).map((line) => line.trim());
+  if (lines.at(-1) === '') lines.pop();
+  return lines;
+}
+
+function defaultRunner(skillsRoot: string): RunTool {
+  const external = spawnTool(skillsRoot);
+  return async (skill, tool, args, stdin) => {
+    if (skill !== 'case-compile') return external(skill, tool, args, stdin);
+    const val = (name: string) => optValue(args, name), lines = stdinLinesByPosition(stdin);
+    try {
+      if (tool === 'check-plan.ts') return runCheckPlan(args);
+      if (tool === 'cmd-verify-plumb.ts') return runCmdVerifyPlumb(args, { stdinText: stdin ?? '' });
+      if (tool === 'fidelity-plumb.ts') return runFidelityPlumb(args, { stdinText: stdin ?? '' });
+      if (tool === 'task-brief.ts') {
+        const res = await writeTaskBrief({ role: val('--role')!, caseRef: val('--case')!, briefPath: val('--brief')!, outPath: val('--out')!, taskFilePath: val('--task-file')!, ...pickOpts(args, { scope: 'scopePath', note: 'note', round: 'round', run: 'runDir', 'prior-plans': 'priorPlans', 'prior-returns': 'priorReturns', 'prior-notes': 'priorNotes' }) });
+        return { code: 0, stdout: `${res.dispatchPrompt}\n`, stderr: '' };
+      }
+      if (tool === 'refresh-late.ts') { await refreshLateDir({ origin: parseHubOrigin(val('--hub')!), bearer: lines[0] ?? '', run: val('--run')!, dir: val('--dir')! }); return { code: 0, stdout: '{}\n', stderr: '' }; }
+      if (tool === 'fidelity-brief.ts') return { code: 0, stdout: JSON.stringify(await buildFidelityBriefs({ run: val('--run')!, plans: val('--plans')!, out: val('--out')! })) + '\n', stderr: '' };
+      if (tool === 'fidelity-apply.ts') return { code: 0, stdout: JSON.stringify(await applyFidelityBriefs({ run: val('--run')!, plans: val('--plans')!, briefs: val('--briefs')! })) + '\n', stderr: '' };
+      if (tool === 'download-run.ts') return { code: 0, stdout: JSON.stringify(await downloadRunToDir({ hub: val('--hub')!, bearer: lines[0] ?? '', run: val('--run')!, out: val('--out')!, ...pickOpts(args, { 'history-reuse': 'historyReuse' }) })) + '\n', stderr: '' };
+      if (tool === 'carry-plans.ts') {
+        const exclude = splitCsv(val('--exclude')), rework = splitCsv(val('--rework'));
+        return { code: 0, stdout: JSON.stringify(await carryPlansRun({ source: val('--source')!, target: val('--target')!, plans: val('--plans')!, sourcePlans: val('--source-plans')!, ...(exclude ? { exclude } : {}), ...(rework ? { rework } : {}) })) + '\n', stderr: '' };
+      }
+      if (tool === 'open-compile.ts') {
+        const j = val('--judge'), scopePath = val('--scope'), exclude = splitCsv(val('--exclude')), reuseRun = val('--recompose-run'), reuseRec = val('--recompose-record');
+        const scope = scopePath !== undefined ? JSON.parse(await readFile(resolve(scopePath), 'utf8')) as { words: string; cases: string[] } : undefined;
+        const res = await openCompileToFile({ hub: val('--hub')!, bearer: lines[0] ?? '', plumbUrl: val('--plumb'), plumbKey: lines[1] ?? '', jevKey: lines[2] ?? '', judge: j === 'jev' || j === 'model' ? j : 'plumb', subject: val('--subject')!, product: val('--product')!, build: val('--build')!, booking: val('--booking')!, bookingAcquired: val('--booking-acquired') === 'yes', out: val('--out')!, ...pickOpts(args, { version: 'version', autoid: 'autoid', contract: 'contract', inventory: 'inventory', profile: 'profile' }), ...(scope ? { scope } : {}), ...(exclude ? { exclude } : {}), ...(reuseRun && reuseRec ? { reuse: { run: reuseRun, record: reuseRec } } : {}) }, undefined, skillsRoot);
+        return { code: 0, stdout: JSON.stringify(res.record) + '\n', stderr: '' };
+      }
+      throw new CallFailure('invalid_parameters', `未知内部工具 ${tool}`, '请检查流水线调用的工具名');
+    } catch (error) {
+      return { code: error instanceof NotReady ? error.exitCode : clientErrorExitCode(error), stdout: '', stderr: formatClientCallError(error) + '\n' };
+    }
   };
 }
 
@@ -149,7 +210,7 @@ async function deviceReadsOf(planDir: string, open: Record<string, unknown>): Pr
     const profile: unknown = JSON.parse(await readFile(join(planDir, 'sources', 'profile.json'), 'utf8'));
     const seat = isRecord(profile) && Array.isArray(profile.seats) ? profile.seats.find(isRecord) : undefined;
     if (!isRecord(profile) || !seat || typeof seat.device !== 'string' || !seat.device) return undefined;
-    return { booking: open.booking, device: seat.device, ...(typeof profile.bed === 'string' && profile.bed ? { bed: profile.bed } : {}), lines: {}, asked: {} };
+    return { booking: open.booking, ...(typeof open.inventory === 'string' && open.inventory ? { inventory: open.inventory } : {}), device: seat.device, ...(typeof profile.bed === 'string' && profile.bed ? { bed: profile.bed } : {}), lines: {}, asked: {} };
   } catch { return undefined; }
 }
 
@@ -192,7 +253,7 @@ async function deviceReadReference(state: PipelineState, c: CaseState, gates: Pi
       if (none || !gates.start || !gates.hub || !gates.token || Object.keys(reads.lines).length >= READS_PER_COMPILE) continue;
       const target = join(READS_DIRECTORY, readFileName(line));
       await mkdir(READS_DIRECTORY, { recursive: true }); await rm(target, { force: true });
-      gates.start('case-compile', 'device-read.ts', ['--hub', gates.hub, '--booking', reads.booking, '--device', reads.device, '--line', line, '--out', target, ...(reads.bed ? ['--bed', reads.bed] : [])], `${gates.token}\n`);
+      gates.start('case-compile', 'device-read.ts', ['--hub', gates.hub, '--booking', reads.booking, ...(reads.inventory ? ['--inventory', reads.inventory] : []), '--device', reads.device, '--line', line, '--out', target, ...(reads.bed ? ['--bed', reads.bed] : [])], `${gates.token}\n`);
       reads.lines[line] = target; asked[line] = now; coming.push({ line, file: target });
       continue;
     }
@@ -228,7 +289,7 @@ const runIndex = (c: CaseState) => c.run_index ?? c.plan.index;
 function stop(c: CaseState, reason: string) { c.stage = 'stopped'; c.stopped = reason.slice(0, NOTE_CHARS); delete c.pending; }
 // The tool's own failure line is the first thing on its standard error. A report, a plan or a case title that says the same words is no outage
 // of a service, and the same holds for a refusal that quotes them.
-export const unavailable = (run: ToolRun) => run.code !== 0 && /^暂时不可用：/u.test(run.stderr.trim());
+export const unavailable = (run: ToolRun) => run.code !== 0 && (run.code === SYSEXITS.EX_UNAVAILABLE || /^暂时不可用：/u.test(run.stderr.trim()));
 function wait(c: CaseState, reason: string): null { c.pending = reason.slice(0, NOTE_CHARS); return null; }
 const sha256File = async (path: string) => createHash('sha256').update(await readFile(path)).digest('hex');
 const PLUMB_WAKE_SECONDS = 240;
@@ -243,17 +304,17 @@ function unsettledCommands(verified: ToolRun): number {
 function noCommandChecked(verified: ToolRun): { skipped: boolean } | null {
   try { const value: unknown = JSON.parse(verified.stdout); return isRecord(value) && value.steps_checked === 0 ? { skipped: value.checked === 0 } : null; } catch { return null; }
 }
-const STDIN_LINES = '标准输入要三行：第一行 %HUB_TOKEN%，第二行 %PLUMB_API_KEY%，第三行 %JEV_API_KEY%';
+const STDIN_LINES = '标准输入要三行：第一行 %HUB_TOKEN%、第二行 %PLUMB_API_KEY%、第三行 %JEV_API_KEY%';
 const KEY_PLACEHOLDER = /^%[A-Z][A-Z0-9_]*%$/;
 // What each judge needs of this call: Plumb its address and key, Jev its key (a placeholder the client did not expand is no key), the model nothing.
 function needJudge(state: PipelineState, plumb: string | undefined, plumbKey: string | undefined, jevKey: string | undefined): void {
   if (state.judge === 'model') return;
   if (state.judge === 'jev') {
-    if (!jevKey || KEY_PLACEHOLDER.test(jevKey)) throw new Error('缺 Jev 密钥：标准输入第三行要是 %JEV_API_KEY% 展开后的密钥（这次编译的判断方式是 Jev）；还没有 Jev 密钥时向管理员申请，保存为客户端密钥 JEV_API_KEY 后再启动编写循环');
+    if (!jevKey || KEY_PLACEHOLDER.test(jevKey)) throw new ExitFailure('permission_denied', '缺 Jev 密钥：标准输入第三行要是 %JEV_API_KEY% 展开后的密钥（这次编译的判断方式是 Jev）', '还没有 Jev 密钥时向管理员申请，保存为客户端密钥 JEV_API_KEY 后再启动 compile-flow', { exitCode: SYSEXITS.EX_CONFIG });
     return;
   }
-  if (!plumb) throw new Error('缺 --plumb <Plumb地址>（这次编译的判断方式是 Plumb）');
-  if (!plumbKey || KEY_PLACEHOLDER.test(plumbKey)) throw new Error('缺 Plumb 密钥：标准输入第二行要是 %PLUMB_API_KEY% 展开后的密钥，现在它是客户端没有展开的占位符或空行（这次编译的判断方式是 Plumb）；还没有 Plumb 密钥时向管理员申请，保存为客户端密钥 PLUMB_API_KEY 后再启动编写循环');
+  if (!plumb) throw new ExitFailure('invalid_parameters', '缺 --plumb <Plumb地址>（这次编译的判断方式是 Plumb）', '传入 --plumb <Plumb地址> 后重试', { exitCode: SYSEXITS.EX_USAGE });
+  if (!plumbKey || KEY_PLACEHOLDER.test(plumbKey)) throw new ExitFailure('permission_denied', '缺 Plumb 密钥：标准输入第二行要是 %PLUMB_API_KEY% 展开后的密钥，现在它是客户端没有展开的占位符或空行（这次编译的判断方式是 Plumb）', '还没有 Plumb 密钥时向管理员申请，保存为客户端密钥 PLUMB_API_KEY 后再启动 compile-flow', { exitCode: SYSEXITS.EX_CONFIG });
 }
 // The user chose Jev for this compile (Jev's answers are 未确认 advice: nothing passes or fails on one). The same two gates run with the
 // Jev judge, without a wake, and every case says so in its review notes.
@@ -609,7 +670,16 @@ export function summary(state: PipelineState, actions: Action[]): Step {
   const excluded = state.cases.filter((c) => c.stage === 'excluded').map((c) => ({ label: `${c.k} ${c.autoid}`, reason: c.excluded ?? '' }));
   const allDone = !running.length && !queued && !actions.length;
   const waiting = state.cases.filter((c) => c.pending && c.stage !== 'stopped' && c.stage !== 'ready').map((c) => ({ label: c.stage === 'accepted' ? c.k : label(c.stage === 'recomposing' ? 'recompose' : c.stage === 'writing' ? 'write' : 'audit', c.k), reason: c.pending! }));
-  const message = progress({ cases: state.cases.length, toStart: actions.length, running: running.length, queued, ready: ready.length, stopped: stopped.length, retried: stopped.filter((row) => row.retried).length, excluded: excluded.length, waiting: waiting.map((w) => w.label), allDone, ...(state.open ? { open: state.open } : {}) });
+  const retried = stopped.filter((row) => row.retried).length;
+  const message = [
+    actions.length ? `待派 ${actions.length} 个子代理` : '',
+    running.length ? `在跑 ${running.length} 个` : '',
+    queued ? `排队 ${queued} 条` : '',
+    `就绪 ${ready.length} 条`,
+    stopped.length ? `停下 ${stopped.length} 条${retried ? `（${retried} 条已重试）` : ''}` : '',
+    excluded.length ? `不进卷 ${excluded.length} 条` : '',
+    waiting.length ? `等待 ${waiting.length} 条` : '',
+  ].filter(Boolean).join('，');
   return { actions, running, ready, stopped, queued, all_done: allDone, message, ...(waiting.length ? { waiting } : {}), ...(excluded.length ? { excluded } : {}) };
 }
 
@@ -627,10 +697,10 @@ function advanceGate(state: PipelineState, c: CaseState, g: Gates, finished: boo
 
 export async function next(state: PipelineState, finished: string, g: Gates): Promise<Step> {
   const match = /^(重组|编写|审计) (\d+)$/.exec(finished.trim());
-  if (!match) throw new Error(`--finished 写这个工具派发时给的标签，形如“重组 03”“编写 03”或“审计 03”（看到 ${finished.slice(0, 40)}）`);
+  if (!match) throw new ExitFailure('invalid_parameters', `--finished 写派发时的标签，形如“重组 03”“编写 03”或“审计 03”（看到 ${finished.slice(0, 40)}）`, '传入正确标签后重试', { exitCode: SYSEXITS.EX_USAGE });
   const c = state.cases.find((row) => row.k === match[2]);
   const expected: Stage = match[1] === '重组' ? 'recomposing' : match[1] === '编写' ? 'writing' : 'auditing';
-  if (!c || c.stage !== expected) throw new Error(`标签 ${finished} 对不上：${c ? `这一条现在是 ${c.stage}` : '没有这一条'}；用 pipeline.ts status 看各条现在在哪一步`);
+  if (!c || c.stage !== expected) throw new CallFailure('invalid_parameters', `标签 ${finished} 对不上：${c ? `这一条现在是 ${c.stage}` : '没有这一条'}`, '核对状态文件里的阶段和序号后重试');
   const actions: Action[] = [];
   const action = await advanceGate(state, c, g, true);
   if (action) actions.push(action);
@@ -649,22 +719,17 @@ export async function resume(state: PipelineState, g: Gates): Promise<Step> {
   await fill(state, g, fresh);
   const running = state.cases.filter((c) => RUNNING.includes(c.stage) && !c.pending);
   const lost = running.filter((c) => c.action?.label !== labelOf(c));
-  if (lost.length) throw new Error(`这份状态没有记下 ${lost.map(labelOf).join('、')} 派出的任务：不能接着派，从 init 重新开始`);
+  if (lost.length) throw new CallFailure('invalid_parameters', `这份状态没有记下 ${lost.map(labelOf).join('、')} 派出的任务：不能接着派，从 init 重新开始`, '用 pipeline.ts init 重新建状态文件后重试');
   return summary(state, running.map((c) => c.action!));
-}
-
-export function forLead(step: Step): Omit<Step, 'actions'> & { to_start: string[] } {
-  const { actions, message, ...rest } = step;
-  return { ...rest, to_start: actions.map((a) => a.label), message: actions.length ? `${message}。${toStart(actions.length)}` : message };
 }
 
 export async function retry(state: PipelineState, which: string, decision: string, g: Pick<Gates, 'run'> & Partial<Gates>): Promise<Step> {
   const key = which.trim(), c = state.cases.find((row) => row.k === key || row.autoid === key || row.plan.item === key);
-  if (!c) throw new Error(`--case 写 status 里的序号、autoid 或 Hub 答复里的 item（看到 ${which.slice(0, 40)}）`);
-  if (c.stage === 'excluded') throw new Error(`${c.k} 不在交付卷里（${c.excluded ?? '没有通过上机'}），不再重写；它照实进报告`);
-  if (c.stage !== 'stopped' && c.stage !== 'ready') throw new Error(`${c.k} 现在是 ${c.stage}，子代理还在做；只有停下的和已就绪的条目能 retry`);
-  if (c.stage === 'stopped' && c.retried === state.plan_run) throw new Error(`${c.k} 在这次脚本编写运行里 retry 过一次又停下，不再 retry：等其余的走完，照汇总的 message 跑 pipeline.ts reopen 把它排除出这次编译，停下的原因照实写进报告`);
-  if (!decision.trim()) throw new Error('--note 写对这一条的决定或 Hub 退回它的原话');
+  if (!c) throw new ExitFailure('invalid_parameters', `--case 写状态文件里的序号、autoid 或 Hub 答复里的 item（看到 ${which.slice(0, 40)}）`, '传入状态文件里的条目编号后重试', { exitCode: SYSEXITS.EX_USAGE });
+  if (c.stage === 'excluded') throw new CallFailure('invalid_parameters', `${c.k} 不在交付卷里（${c.excluded ?? '没有通过上机'}），不再重写；它照实进报告`, '继续后续步骤');
+  if (c.stage !== 'stopped' && c.stage !== 'ready') throw new CallFailure('invalid_parameters', `${c.k} 现在是 ${c.stage}，子代理还在做；只有停下的和已就绪的条目能 retry`, '等待当前步骤结束后再试');
+  if (c.stage === 'stopped' && c.retried === state.plan_run) throw new CallFailure('invalid_parameters', `${c.k} 在这次脚本编写运行里 retry 过一次又停下，不再 retry`, '等待其余条目结束后由 reopen 排除这一条');
+  if (!decision.trim()) throw new ExitFailure('invalid_parameters', '--note 写对这一条的决定或 Hub 退回它的原话', '补充 --note 内容后重试', { exitCode: SYSEXITS.EX_USAGE });
   if (c.stage === 'ready') {
     c.decision = decision.trim().slice(0, NOTE_CHARS); c.stage = 'accepted'; c.attempts.write = 0; delete c.ready_sha256; delete c.pending;
     const again: Action[] = [];
@@ -690,43 +755,54 @@ export async function retry(state: PipelineState, which: string, decision: strin
   return summary(state, actions);
 }
 
-const MAX_DEVICE_ROUNDS = 3;
-const MAX_VOLUMES = 2;
 export interface Reworked extends Step { round: number; carried: string[]; reworked: string[]; gave_up: Array<{ label: string; reason: string }> }
 
 async function deviceRows(returnsDir: string): Promise<Map<string, Record<string, unknown>>> {
   let index: unknown;
-  try { index = JSON.parse(await readFile(join(returnsDir, 'index.json'), 'utf8')); } catch { throw new Error(`--returns ${returnsDir} 里没有 index.json；写 download-returns.ts 存回传的那个目录`); }
+  try { index = JSON.parse(await readFile(join(returnsDir, 'index.json'), 'utf8')); } catch { throw new CallFailure('not_found', `--returns ${returnsDir} 里没有 index.json；写 download-returns.ts 存回传的那个目录`, '传入有效回传目录后重试'); }
   const jobs = isRecord(index) && Array.isArray(index.jobs) ? index.jobs.filter(isRecord) : [];
   const ran = ranJob(jobs);
   if (!ran) {
     const last = jobs.at(-1);
     const why = last && Array.isArray(last.missing_facts) ? last.missing_facts.filter(isRecord).map((f) => String(f.fact ?? '')).filter(Boolean).join('；') : '';
-    throw new Error(`${returnsDir} 里没有一轮上机的结果：${notDispatched(why.slice(0, 400))}`);
+    throw new CallFailure('invalid_parameters', `${returnsDir} 里没有一轮上机的结果：这次上机没有发到设备${why ? `（${why.slice(0, 400)}）` : ''}，不算一轮上机，也不返工`, '按 missing_facts 处理后再重交或重开');
   }
   return new Map((ran.rows as unknown[]).filter(isRecord).map((row) => [String(row.item), row]));
 }
 
 type Carried = Map<string, { autoid?: string; file?: string; sha256?: string }>;
 
+function recordedAutoid(open: Record<string, unknown>): string | undefined {
+  if (open.autoid === undefined) return undefined;
+  if (typeof open.autoid !== 'string' || !open.autoid.trim()) throw new CallFailure('invalid_parameters', '--open 里的 autoid 不能为空；--open 写 open-compile.ts 写的文件，不手改', '重新运行 open-compile.ts 生成开运行记录');
+  return open.autoid.trim();
+}
+
+function stepFailure(what: string, run: ToolRun): CallFailure {
+  const code = (run.code >= 64 ? run.code : SYSEXITS.EX_DATAERR) as SysExitCode;
+  return new ExitFailure(code === SYSEXITS.EX_UNAVAILABLE ? 'temporarily_unavailable' : code === SYSEXITS.EX_NOPERM || code === SYSEXITS.EX_CONFIG ? 'permission_denied' : code === SYSEXITS.EX_TEMPFAIL ? 'occupied' : 'invalid_parameters', `${what}：${words(run) || '没有输出'}`, '按错误信息处理后重试', { exitCode: code });
+}
+
 async function newPlanRun(state: PipelineState, open: Record<string, unknown>, base: string, exclude: string[], what: string, g: Gates): Promise<{ target: string; planDir: string; openFile: string }> {
   const planDir = join(base, 'plan-run'), openFile = join(base, 'open-compile.json'), scopeFile = join(base, 'compile-scope.json');
-  // The scope is the user's own words and cases, written as the record has them; the cases left out are the record's and the ones this pipeline dropped, each once, in the order met.
+  const autoid = recordedAutoid(open);
   const scope = recordedScope(open), left = [...new Set([...recordedExclude(open), ...exclude])];
+  if (autoid && (scope || left.length)) throw new CallFailure('invalid_parameters', '--open 里的 autoid 与 scope/exclude 互斥；--open 写 open-compile.ts 写的文件，不手改', '重新生成单一模式开运行记录');
   if (scope) { await mkdir(base, { recursive: true }); await writeFile(scopeFile, JSON.stringify(scope, null, 2) + '\n'); }
-  const opened = await g.run('case-compile', 'open-compile.ts', ['--hub', g.hub, ...(state.judge === 'model' || state.judge === 'jev' ? ['--judge', state.judge] : ['--plumb', g.plumb]), '--subject', String(open.subject), '--product', String(open.product), '--build', String(open.build), '--booking', String(open.booking), ...recordedBooking(open), ...recordedNames(open), ...(scope ? ['--scope', scopeFile] : []), ...(left.length ? ['--exclude', left.join(',')] : []), '--recompose-run', String(open.recompose_run), '--recompose-record', String(open.recompose_record), '--out', openFile], standardInput(state, g));
-  if (opened.code !== 0 || !existsSync(openFile)) throw new Error(`${what}没有开成：${words(opened) || '没有输出'}`);
+  const names = recordedNames(open);
+  const opened = await g.run('case-compile', 'open-compile.ts', ['--hub', g.hub, ...(state.judge === 'model' || state.judge === 'jev' ? ['--judge', state.judge] : ['--plumb', g.plumb]), '--subject', String(open.subject), '--product', String(open.product), '--build', String(open.build), '--booking', String(open.booking), ...recordedBooking(open), ...names, ...(autoid ? ['--autoid', autoid] : [...(scope ? ['--scope', scopeFile] : []), ...(left.length ? ['--exclude', left.join(',')] : [])]), '--recompose-run', String(open.recompose_run), '--recompose-record', String(open.recompose_record), '--out', openFile], standardInput(state, g));
+  if (opened.code !== 0 || !existsSync(openFile)) throw stepFailure(`${what}没有开成`, opened);
   const target = String(((await readJson(openFile)) as Record<string, unknown>).plan_run ?? '');
-  if (!target || target === state.plan_run) throw new Error(`open-compile.ts 没有给出新的脚本编写运行（看到 ${target || '空'}）`);
+  if (!target || target === state.plan_run) throw new CallFailure('invalid_parameters', `open-compile.ts 没有给出新的脚本编写运行（看到 ${target || '空'}）`, '核对开运行记录后重试');
   const history = join(dirname(state.plan_history?.[0]?.dir ?? state.plan_dir), HISTORY_DIRECTORY);
   const got = await g.run('case-compile', 'download-run.ts', ['--hub', g.hub, '--run', target, '--out', planDir, '--history-reuse', history], `${g.token}\n`);
-  if (got.code !== 0 || !existsSync(join(planDir, 'run.json'))) throw new Error(`${what} ${target} 没有下载下来：${words(got) || '没有输出'}`);
+  if (got.code !== 0 || !existsSync(join(planDir, 'run.json'))) throw stepFailure(`${what} ${target} 没有下载下来`, got);
   return { target, planDir, openFile };
 }
 
 async function carryPlans(state: PipelineState, base: string, planDir: string, which: string[], g: Pick<Gates, 'run'>): Promise<Carried> {
   const carry = await g.run('case-compile', 'carry-plans.ts', ['--source', state.plan_dir, '--target', planDir, '--plans', join(base, 'carried'), '--source-plans', join(base, 'source-plans'), ...which]);
-  if (carry.code !== 0) throw new Error(`结转没有做成：${words(carry)}`);
+  if (carry.code !== 0) throw new CallFailure('invalid_parameters', `结转没有做成：${words(carry)}`, '修正结转条件后重试');
   const manifest = JSON.parse(carry.stdout.slice(carry.stdout.indexOf('{'))) as { carried?: Array<{ autoid?: string; file?: string; sha256?: string }> };
   return new Map((manifest.carried ?? []).map((row) => [String(row.autoid), row]));
 }
@@ -743,19 +819,21 @@ async function switchRun(state: PipelineState, target: string, planDir: string, 
 
 function checkOpen(state: PipelineState, open: Record<string, unknown>): void {
   const recorded = open.judge === 'model' || open.judge === 'jev' ? open.judge : 'plumb', chosen = state.judge ?? 'plumb';
-  if (recorded !== chosen) throw new Error(`--open 记的判断方式是 ${recorded}，这次编译的状态文件里是 ${chosen}；--open 写这一轮用的 open-compile 文件，不手改`);
-  if (open.plan_run !== state.plan_run) throw new Error(`--open 写这一轮用的 open-compile 文件（它的脚本编写运行应是 ${state.plan_run}）；新的那个由本工具开`);
-  for (const field of ['subject', 'product', 'build', 'booking', 'recompose_run', 'recompose_record']) if (typeof open[field] !== 'string' || !open[field]) throw new Error(`--open 不是 open-compile.ts 写的文件（缺 ${field}）`);
-  recordedScope(open); recordedExclude(open); recordedNames(open); recordedBooking(open);
+  if (recorded !== chosen) throw new CallFailure('invalid_parameters', `--open 记的判断方式是 ${recorded}，这次编译的状态文件里是 ${chosen}；--open 写这一轮用的 open-compile 文件，不手改`, '使用本次运行匹配的开运行记录');
+  if (open.plan_run !== state.plan_run) throw new CallFailure('invalid_parameters', `--open 写这一轮用的 open-compile 文件（它的脚本编写运行应是 ${state.plan_run}）；新的那个由本工具开`, '传入当前轮次的开运行记录');
+  for (const field of ['subject', 'product', 'build', 'booking', 'recompose_run', 'recompose_record']) if (typeof open[field] !== 'string' || !open[field]) throw new CallFailure('invalid_parameters', `--open 不是 open-compile.ts 写的文件（缺 ${field}）`, '使用 open-compile.ts 写出的开运行记录');
+  const autoid = recordedAutoid(open);
+  const scope = recordedScope(open);
+  const left = recordedExclude(open);
+  if (autoid && (scope || left.length)) throw new CallFailure('invalid_parameters', '--open 里的 autoid 不能和 scope 或 exclude 一起写；--open 写 open-compile.ts 写的文件，不手改', '重新生成单条开运行记录');
+  recordedNames(open); recordedBooking(open);
 }
 
-// What the first open was given and a later plan run must be given again: open-compile.ts writes the scope (the user's words and the cases they
-// name, which the recomposition run froze), the cases left out, the version line and the three named documents into its record when it has
-// them, and whether this compile took the booking itself (the delivery releases only that one). A record without them has none.
+// Carry the original scope and exclusions into the next round.
 function recordedScope(open: Record<string, unknown>): { words: string; cases: string[] } | null {
   const scope = open.scope;
   if (scope === undefined) return null;
-  if (!isRecord(scope) || typeof scope.words !== 'string' || !Array.isArray(scope.cases) || scope.cases.some((v) => typeof v !== 'string')) throw new Error('--open 里的 scope 不是 {"words":"…","cases":[…]} 的形状；--open 写 open-compile.ts 写的文件，不手改');
+  if (!isRecord(scope) || typeof scope.words !== 'string' || !Array.isArray(scope.cases) || scope.cases.some((v) => typeof v !== 'string')) throw new CallFailure('invalid_parameters', '--open 里的 scope 不是 {"words":"…","cases":[…]} 的形状；--open 写 open-compile.ts 写的文件，不手改', '重新生成开运行记录');
   return { words: scope.words, cases: scope.cases as string[] };
 }
 const RECORDED_NAMES = ['version', 'contract', 'inventory', 'profile'] as const;
@@ -764,7 +842,7 @@ function recordedNames(open: Record<string, unknown>): string[] {
   for (const name of RECORDED_NAMES) {
     const value = open[name];
     if (value === undefined) continue;
-    if (typeof value !== 'string' || !value) throw new Error(`--open 里的 ${name} 不是${name === 'version' ? '版本线' : '命名文档'}的名字；--open 写 open-compile.ts 写的文件，不手改`);
+    if (typeof value !== 'string' || !value) throw new CallFailure('invalid_parameters', `--open 里的 ${name} 不是${name === 'version' ? '版本线' : '命名文档'}的名字；--open 写 open-compile.ts 写的文件，不手改`, '使用开运行记录原件');
     options.push(`--${name}`, value);
   }
   return options;
@@ -772,13 +850,13 @@ function recordedNames(open: Record<string, unknown>): string[] {
 function recordedBooking(open: Record<string, unknown>): string[] {
   const acquired = open.booking_acquired;
   if (acquired === undefined) return [];
-  if (acquired !== true) throw new Error('--open 里的 booking_acquired 不是 true；--open 写 open-compile.ts 写的文件，不手改');
+  if (acquired !== true) throw new CallFailure('invalid_parameters', '--open 里的 booking_acquired 不是 true；--open 写 open-compile.ts 写的文件，不手改', '使用 open-compile.ts 写出的开运行记录');
   return ['--booking-acquired', 'yes'];
 }
 function recordedExclude(open: Record<string, unknown>): string[] {
   const left = open.exclude;
   if (left === undefined) return [];
-  if (!Array.isArray(left) || left.some((v) => typeof v !== 'string')) throw new Error('--open 里的 exclude 不是 autoid 的列表；--open 写 open-compile.ts 写的文件，不手改');
+  if (!Array.isArray(left) || left.some((v) => typeof v !== 'string')) throw new CallFailure('invalid_parameters', '--open 里的 exclude 不是 autoid 的列表；--open 写 open-compile.ts 写的文件，不手改', '使用 open-compile.ts 写出的开运行记录');
   return left as string[];
 }
 
@@ -798,11 +876,11 @@ async function takeCarried(state: PipelineState, cases: CaseState[], carriedBy: 
 
 const exclude = (c: CaseState, why: string) => { c.stage = 'excluded'; c.excluded = why; delete c.pending; };
 
-async function openVolume(state: PipelineState, open: Record<string, unknown>, inPlay: CaseState[], out: CaseState[], why: (c: CaseState) => string, g: Gates, done: (message: string) => Reworked, unsettled = false): Promise<Reworked> {
+async function openVolume(state: PipelineState, open: Record<string, unknown>, inPlay: CaseState[], out: CaseState[], why: (c: CaseState) => string, g: Gates, done: (message: string) => Reworked, _unsettled = false): Promise<Reworked> {
   const members = inPlay.filter((c) => !out.includes(c));
-  if (!members.length) { for (const c of out) exclude(c, why(c)); return done(nothingPassed(state.cases.length)); }
+  if (!members.length) { for (const c of out) exclude(c, why(c)); return done(`共有 ${state.cases.length} 条，全部未通过上机验证，没有可交付的自动化用例`); }
   const n = (state.volume?.n ?? 0) + 1, base = `deliver-${n}`;
-  if (existsSync(base)) throw new Error(`${base} 已经存在：第 ${n} 次交付卷已经开过，照 pipeline.ts status 的 message 接着做`);
+  if (existsSync(base)) throw new ExitFailure('occupied', `${base} 已经存在：第 ${n} 次交付卷已经开过`, '继续未完成的交付卷步骤', { exitCode: SYSEXITS.EX_TEMPFAIL });
   const excluded = [...state.cases.filter((c) => c.stage === 'excluded'), ...out].map((c) => c.autoid);
   await mkdir(base, { recursive: true });
   let opened: { target: string; planDir: string; openFile: string }, carriedBy: Carried;
@@ -821,45 +899,52 @@ async function openVolume(state: PipelineState, open: Record<string, unknown>, i
   const actions: Action[] = [];
   const { carried, regated } = await takeCarried(state, members, carriedBy, g, actions);
   const step = summary(state, actions);
-  return { ...step, message: volumeOpened({ n, run: opened.target, open: opened.openFile, out: out.map((c) => c.k), unsettled, carried: carried.length, regated, status: step.message }), round: n, carried, reworked: [], gave_up: out.filter((c) => c.gave_up).map((c) => ({ label: `${c.k} ${c.autoid}`, reason: c.gave_up! })) };
+  const message = `第 ${n} 次交付卷：${out.length} 条不进卷（${out.map((c) => c.k).join('、')}），${carried.length} 条已原样结转到新开的脚本编写运行 ${opened.target}（${opened.openFile}）${regated ? `，${regated} 条重新过关口` : ''}。${step.message}`;
+  return { ...step, message, round: n, carried, reworked: [], gave_up: out.filter((c) => c.gave_up).map((c) => ({ label: `${c.k} ${c.autoid}`, reason: c.gave_up! })) };
 }
 
 export async function rework(state: PipelineState, open: Record<string, unknown>, returnsDir: string, notesDir: string | undefined, g: Gates): Promise<Reworked> {
   const inPlay = state.cases.filter((c) => c.stage !== 'excluded');
   const unfinished = inPlay.filter((c) => c.stage !== 'ready');
-  if (unfinished.length) throw new Error(`还有 ${unfinished.length} 条不是就绪（${unfinished.map((c) => c.k).join('、')}）；返工在一轮上机回来之后做`);
-  if (state.volume?.result) throw new Error(volumeClosed(state.volume.result === 'passed', state.volume.result === 'passed' ? state.cases.length - inPlay.length : state.cases.length));
+  if (unfinished.length) throw new CallFailure('invalid_parameters', `还有 ${unfinished.length} 条不是就绪（${unfinished.map((c) => c.k).join('、')}）；返工在一轮上机回来之后做`, '等待所有条目完成后重试');
+  if (state.volume?.result) throw new CallFailure('invalid_parameters', state.volume.result === 'passed' ? `交付卷已经整体通过，不再返工：共有 ${state.cases.length} 条（其中 ${state.cases.length - inPlay.length} 条不进卷）` : `交付卷两次上机都没有整体通过，上机到此为止（共 ${state.cases.length} 条）`, '直接组装交付目录');
   checkOpen(state, open);
   const rows = await deviceRows(returnsDir);
   const blamed = culprits(rows.values());
   const failed: CaseState[] = [];
   for (const c of inPlay) {
     const row = rows.get(c.autoid);
-    if (!row) throw new Error(`${returnsDir} 的这一轮上机里没有条目 ${c.autoid}；写这次合并运行的回传目录`);
+    if (!row) throw new CallFailure('invalid_parameters', `${returnsDir} 的这一轮上机里没有条目 ${c.autoid}；写这次合并运行的回传目录`, '核对回传目录与当前编译运行后重试');
     if (!state.volume && (!unjudged(row) || blamed.has(c.autoid))) c.device_rounds = (c.device_rounds ?? 0) + 1;
     c.device_passed = row.verdict === 'pass';
     if (failedRow(row, blamed)) failed.push(c);
   }
   const round = Math.max(1, ...state.cases.map((c) => c.device_rounds ?? 0)) + 1;
-  const gaveUp = failed.filter((c) => (c.device_rounds ?? 0) >= MAX_DEVICE_ROUNDS);
+  const gaveUp = failed.filter((c) => (c.device_rounds ?? 0) >= MAX_ROUNDS);
   for (const c of gaveUp) c.gave_up = `上机 ${c.device_rounds} 轮仍未通过（最后一轮判定 ${String(rows.get(c.autoid)!.verdict)}）`;
   const done = (message: string): Reworked => ({ ...summary(state, []), message, round, carried: [], reworked: [], gave_up: gaveUp.map((c) => ({ label: `${c.k} ${c.autoid}`, reason: c.gave_up! })) });
   const verdictOf = (c: CaseState) => String(rows.get(c.autoid)!.verdict);
   if (state.volume) {
     const notPassed = inPlay.filter((c) => verdictOf(c) !== 'pass');
-    if (!notPassed.length) { state.volume.result = 'passed'; return done(volumePassed(inPlay.length, state.cases.length - inPlay.length)); }
-    if (state.volume.n >= MAX_VOLUMES) { state.volume.result = 'failed'; return done(volumesUsed(state.volume.n, notPassed.map((c) => c.k), state.cases.length)); }
+    if (!notPassed.length) {
+      state.volume.result = 'passed';
+      return done(`交付卷整体通过：${inPlay.length} 条在同一次上机里逐条正确${state.cases.length - inPlay.length ? `（另有 ${state.cases.length - inPlay.length} 条不进卷）` : ''}`);
+    }
+    if (state.volume.n >= MAX_VOLUMES) {
+      state.volume.result = 'failed';
+      return done(`第 ${state.volume.n} 次交付卷仍有 ${notPassed.length} 条没有通过（${notPassed.map((c) => c.k).join('、')}），上机到此为止：没有整体核验通过的交付卷`);
+    }
     const out = failed.length ? failed : notPassed, verified = state.volume.n;
     return openVolume(state, open, inPlay, out, (c) => `交付卷第 ${verified} 次上机${failed.length ? '没有通过' : '的报告不完整、没有结论'}（判定 ${verdictOf(c)}）`, g, done, !failed.length);
   }
   if (!failed.length) {
     const unsettled = inPlay.filter((c) => verdictOf(c) !== 'pass');
-    if (!unsettled.length) return done(allPassed(inPlay.length, state.cases.length - inPlay.length));
+    if (!unsettled.length) return done(`这一轮上机 ${inPlay.length} 条全部通过${state.cases.length - inPlay.length ? `（另有 ${state.cases.length - inPlay.length} 条不进卷）` : ''}，没有要返工的`);
     return openVolume(state, open, inPlay, unsettled, (c) => `上机第 ${round - 1} 轮的报告不完整、没有结论（判定 ${verdictOf(c)}）`, g, done, true);
   }
-  if (gaveUp.length) return openVolume(state, open, inPlay, failed, (c) => c.gave_up ?? `上机第 ${c.device_rounds} 轮没有通过（判定 ${verdictOf(c)}），同一轮已有条目用完 ${MAX_DEVICE_ROUNDS} 轮，不再开返工轮`, g, done);
+  if (gaveUp.length) return openVolume(state, open, inPlay, failed, (c) => c.gave_up ?? `上机第 ${c.device_rounds} 轮没有通过（判定 ${verdictOf(c)}），同一轮已有条目用完 ${MAX_ROUNDS} 轮，不再开返工轮`, g, done);
   const base = `rework-${round}`, priorPlans = join(base, 'prior-plans');
-  if (existsSync(base)) throw new Error(`${base} 已经存在：第 ${round} 轮返工已经开过，照 pipeline.ts status 的 message 接着做`);
+  if (existsSync(base)) throw new ExitFailure('occupied', `${base} 已经存在：第 ${round} 轮返工已经开过`, '从当前返工目录继续', { exitCode: SYSEXITS.EX_TEMPFAIL });
   await mkdir(base, { recursive: true });
   const noticed = new Map<CaseState, string[]>();
   let opened: { target: string; planDir: string; openFile: string }, carriedBy: Carried;
@@ -890,34 +975,38 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
   const { carried } = await takeCarried(state, inPlay.filter((c) => !failed.includes(c)), carriedBy, g, actions);
   await fill(state, g, actions, (c, error) => stop(c, `第 ${round} 轮的编写任务没有生成：${error instanceof Error ? error.message : String(error)}`));
   const step = summary(state, actions);
-  return { ...step, message: reworkOpened({ round, run: opened.target, open: opened.openFile, carried: carried.length, reworked: failed.length, status: step.message }), round, carried, reworked: failed.map((c) => c.k), gave_up: [] };
+  const message = `第 ${round} 轮返工：新开脚本编写运行 ${opened.target}（${opened.openFile}），${carried.length} 条通过的已结转，${failed.length} 条没通过的带着上一轮计划和设备回传重新派编写。${step.message}`;
+  return { ...step, message, round, carried, reworked: failed.map((c) => c.k), gave_up: [] };
 }
 
 async function refusedCases(state: PipelineState, path: string): Promise<Map<CaseState, string>> {
   let value: unknown;
-  try { value = await readJson(path); } catch { throw new Error(`--refused ${path} 读不出 JSON；写合并工具在它的输出目录里写的 refused.json`); }
-  if (!isRecord(value) || value.plan_run !== state.plan_run || !Array.isArray(value.cases)) throw new Error(`--refused ${path} 不是这一轮合并写的（它的脚本编写运行应是 ${state.plan_run}）`);
+  try { value = await readJson(path); } catch { throw new CallFailure('invalid_parameters', `--refused ${path} 读不出 JSON；写合并工具在它的输出目录里写的 refused.json`, '传入有效的 refused.json 后重试'); }
+  if (!isRecord(value) || value.plan_run !== state.plan_run || !Array.isArray(value.cases)) throw new CallFailure('invalid_parameters', `--refused ${path} 不是这一轮合并写的（它的脚本编写运行应是 ${state.plan_run}）`, '传入与当前脚本编写运行匹配的 refused.json');
   const named = new Map<CaseState, string>();
   for (const row of value.cases.filter(isRecord)) {
     const c = state.cases.find((x) => x.plan.item === String(row.item));
-    if (!c || c.stage !== 'ready') throw new Error(`--refused 里的条目 ${String(row.item)}${c ? ` 现在是 ${c.stage}，不是就绪的` : ' 不在这次编译里'}`);
+    if (!c || c.stage !== 'ready') throw new CallFailure('invalid_parameters', `--refused 里的条目 ${String(row.item)}${c ? ` 现在是 ${c.stage}，不是就绪的` : ' 不在这次编译里'}`, '核对 refused.json 中的条目编号后重试');
     named.set(c, [named.get(c), String(row.words ?? '')].filter(Boolean).join('；'));
   }
-  if (!named.size) throw new Error(`--refused ${path} 里没有被拒的条目`);
+  if (!named.size) throw new CallFailure('invalid_parameters', `--refused ${path} 里没有被拒的条目`, '传入包含被拒条目的 refused.json 后重试');
   return named;
 }
 
 export async function reopen(state: PipelineState, open: Record<string, unknown>, refusedFile: string | undefined, g: Gates): Promise<Step> {
-  if (state.volume?.result) throw new Error(volumeClosed(state.volume.result === 'passed', state.volume.result === 'passed' ? state.cases.filter((c) => c.stage === 'excluded').length : state.cases.length));
+  if (state.volume?.result) throw new CallFailure('invalid_parameters', `交付卷已结束，不再重开`, '直接组装交付目录');
   checkOpen(state, open);
   const busy = state.cases.filter((c) => c.stage !== 'ready' && c.stage !== 'stopped' && c.stage !== 'excluded');
-  if (busy.length) throw new Error(`还有 ${busy.length} 条没走完流水线（${busy.map((c) => c.k).join('、')}）；等它们结束再新开`);
+  if (busy.length) throw new CallFailure('invalid_parameters', `还有 ${busy.length} 条没走完流水线（${busy.map((c) => c.k).join('、')}）；等它们结束再新开`, '等待所有条目走完流水线后再试');
   const untried = state.cases.filter((c) => c.stage === 'stopped' && c.retried !== state.plan_run);
-  if (untried.length) throw new Error(`${untried.map((c) => c.k).join('、')} 停下后还没有 retry 过：先各跑一次 pipeline.ts retry，再启动编写循环`);
+  if (untried.length) throw new CallFailure('invalid_parameters', `${untried.map((c) => c.k).join('、')} 停下后还没有 retry 过`, '对停下条目先执行 retry 再重试');
   const refused = refusedFile === undefined ? new Map<CaseState, string>() : await refusedCases(state, refusedFile);
   const out = state.cases.filter((c) => c.stage === 'stopped'), members = state.cases.filter((c) => c.stage === 'ready');
   const why = (c: CaseState) => `retry 后仍停下：${c.stopped ?? ''}`.slice(0, NOTE_CHARS);
-  if (!members.length) { for (const c of out) exclude(c, why(c)); return { ...summary(state, []), message: nothingReady(out.map((c) => c.k)) }; }
+  if (!members.length) {
+    for (const c of out) exclude(c, why(c));
+    return { ...summary(state, []), message: `retry 后又停下的 ${out.length} 条（${out.map((c) => c.k).join('、')}）不进这次编译，没有就绪的计划可以合并` };
+  }
   let n = 1;
   while (existsSync(`reopen-${n}`)) n++;
   const base = `reopen-${n}`, excluded = [...state.cases.filter((c) => c.stage === 'excluded'), ...out].map((c) => c.autoid);
@@ -936,22 +1025,39 @@ export async function reopen(state: PipelineState, open: Record<string, unknown>
   const { carried, regated } = await takeCarried(state, members.filter((c) => !refused.has(c)), carriedBy, g, actions);
   await fill(state, g, actions, (c, error) => stop(c, `新开运行后的编写任务没有生成：${error instanceof Error ? error.message : String(error)}`));
   const step = summary(state, actions);
-  return { ...step, message: reopened({ run: opened.target, open: opened.openFile, carried: carried.length, regated, rewritten: refused.size, out: out.map((c) => c.k), status: step.message }) };
+  const message = `新开脚本编写运行 ${opened.target}（${opened.openFile}）：${carried.length} 条就绪的计划已原样结转${regated ? `，${regated} 条重新过关口` : ''}${refused.size ? `，${refused.size} 条带着 Hub 的原话重新派编写` : ''}${out.length ? `；retry 后又停下的 ${out.length} 条不进这次编译（${out.map((c) => c.k).join('、')}）` : ''}。${step.message}`;
+  return { ...step, message };
 }
 
 export async function collect(state: PipelineState, out: string): Promise<{ copied: number; stopped: Array<{ autoid: string; reason: string }>; not_done: string[]; reviewed?: Array<{ autoid: string; notes: string[] }>; excluded?: Array<{ autoid: string; reason: string }> }> {
   const notDone = state.cases.filter((c) => c.stage !== 'ready' && c.stage !== 'stopped' && c.stage !== 'excluded').map((c) => c.k);
-  if (notDone.length) throw new Error(`还有 ${notDone.length} 条没走完流水线（${notDone.join('、')}）；等它们结束再收拢`);
+  if (notDone.length) throw new CallFailure('invalid_parameters', `还有 ${notDone.length} 条没走完流水线（${notDone.join('、')}）；等它们结束再收拢`, '等待所有条目走完流水线后重试');
   await mkdir(out, { recursive: true });
   let copied = 0;
   for (const c of state.cases.filter((row) => row.stage === 'ready')) {
     const kept = join('cases', c.k, 'ready', `${c.plan.index}.json`), from = existsSync(kept) ? kept : join('cases', c.k, 'plan', `${c.plan.index}.json`);
-    if (c.ready_sha256 && (await sha256File(from)) !== c.ready_sha256) throw new Error(`${c.k} 就绪时留下的计划 ${from} 被改过（摘要对不上）；用 pipeline.ts retry --case ${c.k} 重新过关口`);
+    if (c.ready_sha256 && (await sha256File(from)) !== c.ready_sha256) throw new CallFailure('invalid_parameters', `${c.k} 就绪时留下的计划 ${from} 被改过（摘要对不上）`, `用 pipeline.ts retry --case ${c.k} 重新过关口`);
     await copyFile(from, join(out, `${c.plan.index}.json`), 1 ); copied++;
   }
   const reviewed = state.cases.filter((c) => c.stage !== 'excluded' && c.review?.length).map((c) => ({ autoid: c.autoid, notes: c.review! }));
   const excluded = state.cases.filter((c) => c.stage === 'excluded').map((c) => ({ autoid: c.autoid, reason: c.excluded ?? '' }));
   return { copied, stopped: state.cases.filter((c) => c.stage === 'stopped').map((c) => ({ autoid: c.autoid, reason: c.stopped ?? '' })), not_done: [], ...(reviewed.length ? { reviewed } : {}), ...(excluded.length ? { excluded } : {}) };
+}
+
+export async function recordNote(input: { dir: string; autoid: string; index: string; round: number; result: unknown; returns?: string }): Promise<{ file: string; note: CaseNote }> {
+  if (!/^[0-9]{1,4}$/.test(input.index)) throw new CallFailure('invalid_parameters', '--index 不是计划序号', '写状态文件里的计划序号（如 00）');
+  if (!Number.isInteger(input.round) || input.round < 1) throw new CallFailure('invalid_parameters', '--round 要写大于等于 1 的整数', '写这次上机验证是这条用例的第几轮');
+  if (!isRecord(input.result)) throw new CallFailure('invalid_parameters', '失败分析的结论不是一个对象', '按交付说明的字段交回：judged、remedy，可带 cause、evidence、attribution、defect_candidate、author_conflict');
+  const note = readNotes({ cases: { [input.autoid]: { ...input.result, round: input.round } } }, [input.autoid]).cases[input.autoid]!;
+  if (!reportableProse(note.judged) || !reportableProse(note.remedy)) throw new CallFailure('invalid_parameters', `用例 ${input.autoid} 的结论或下一步含内部引用（运行号、来源引用）`, 'judged 和 remedy 改写成人能阅读的解释，运行号和来源引用不写进去');
+  if (input.returns !== undefined) {
+    const problems = evidenceProblems({ cases: { [input.autoid]: note } }, { [input.autoid]: await deviceOutputs(input.returns, input.autoid) });
+    if (problems.length) throw new CallFailure('invalid_parameters', problems.join('；'), '从这条用例最近一次上机验证的 log.txt 或一份设备会话里，连续复制一段原句交回 evidence');
+  }
+  await mkdir(input.dir, { recursive: true });
+  const file = join(input.dir, `${input.index}.json`);
+  await writeFile(file, JSON.stringify({ round: input.round, cases: { [input.autoid]: note } }, null, 2) + '\n', { mode: 0o600 });
+  return { file, note };
 }
 
 // The three stdin lines are read by position (token, Plumb key, Jev key): a blank line stays a line, so a key that expands to
@@ -964,101 +1070,94 @@ export async function readStdinLines(): Promise<string[]> {
   return lines;
 }
 
+const NOTE_USAGE = 'pipeline.ts note --dir <目录> --autoid <autoid> --index <序号> --round <轮次> --result <base64> [--returns <回传目录>]';
+
 export async function main(argv: string[], readStdin = readStdinLines, run?: RunTool, skillsRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..'), now: () => number = Date.now): Promise<number> {
-  const [command, ...rest] = argv;
-  const tools = run ?? spawnTool(skillsRoot);
-  const starts = run ? undefined : startTool(skillsRoot);
+  const [command, ...rest] = argv, tools = run ?? defaultRunner(skillsRoot), starts = run ? undefined : startTool(skillsRoot);
+  const serviceState = async (a: Record<string, string>) => {
+    const [token, plumbKey, jevKey] = await readStdin();
+    if (!token) throw new ExitFailure('permission_denied', STDIN_LINES, '从标准输入传入展开后的 %HUB_TOKEN%、%PLUMB_API_KEY%、%JEV_API_KEY%', { exitCode: SYSEXITS.EX_CONFIG });
+    const state = (await readJson(a.state!)) as PipelineState;
+    needJudge(state, a.plumb, plumbKey, jevKey);
+    return { state, gates: { run: tools, hub: a.hub!, plumb: a.plumb ?? '', token, plumbKey: plumbKey ?? '', jevKey: jevKey ?? '', start: starts, now } };
+  };
+  const decodeJson = (raw: string, what: string) => {
+    try { return JSON.parse(Buffer.from(raw, 'base64').toString('utf8')) as unknown; }
+    catch { throw new ExitFailure('invalid_parameters', `--result 不是 base64 编码的 JSON`, `把${what}编成 JSON 再取 base64 交给 --result`, { exitCode: SYSEXITS.EX_USAGE }); }
+  };
+  const reply = async (path: string, state: PipelineState, out: unknown) => { await saveState(path, state); process.stdout.write(JSON.stringify(out) + '\n'); return SYSEXITS.EX_OK; };
   try {
     if (command === 'init') {
       const a = parseCliOptions(rest, { 'recompose-run': true, 'plan-run': true, open: true, model: true, state: true, width: false }, 'pipeline.ts init --recompose-run <目录> --plan-run <目录> --open open-compile.json --model <模型> --state <新文件>') as Record<string, string>;
-      if (existsSync(a.state)) throw new Error(`--state ${a.state} 已经存在，不覆盖；用 pipeline.ts status 查看进度`);
+      if (existsSync(a.state)) throw new ExitFailure('occupied', `--state ${a.state} 已经存在，不覆盖`, '使用新文件名或从已有状态恢复', { exitCode: SYSEXITS.EX_TEMPFAIL });
       const width = a.width === undefined ? 6 : Number(a.width);
-      if (!Number.isInteger(width) || width < 1 || width > 20) throw new Error('--width 写 1 到 20 的整数');
+      if (!Number.isInteger(width) || width < 1 || width > 20) throw new ExitFailure('invalid_parameters', '--width 写 1 到 20 的整数', '修改 --width 为 1 到 20 的整数后重试', { exitCode: SYSEXITS.EX_USAGE });
       const state = await initState(a['recompose-run'], a['plan-run'], (await readJson(a.open)) as Record<string, unknown>, a.model, width);
       state.open = a.open;
       const actions: Action[] = [];
       await fill(state, { run: tools }, actions);
-      await saveState(a.state, state);
-      process.stdout.write(JSON.stringify(forLead(summary(state, actions))) + '\n');
-      return 0;
+      return reply(a.state, state, summary(state, actions));
     }
     if (command === 'resume') {
       const a = parseCliOptions(rest, { state: true, hub: true, plumb: false, pause: false }, 'pipeline.ts resume --state <文件> --hub <MCP地址> --plumb <Plumb地址> [--pause <秒>]') as Record<string, string>;
       const pause = a.pause === undefined ? 0 : Number(a.pause);
-      if (!Number.isInteger(pause) || pause < 0 || pause > 300) throw new Error('--pause 写 0 到 300 的整数（先等这么多秒再看）');
-      const [token, plumbKey, jevKey] = await readStdin();
-      if (!token) throw new Error(STDIN_LINES);
+      if (!Number.isInteger(pause) || pause < 0 || pause > 300) throw new ExitFailure('invalid_parameters', '--pause 写 0 到 300 的整数（先等这么多秒再看）', '修改 --pause 后重试', { exitCode: SYSEXITS.EX_USAGE });
+      const { state, gates } = await serviceState(a);
       if (pause) await new Promise((done) => setTimeout(done, pause * 1000));
-      const state = (await readJson(a.state)) as PipelineState;
-      needJudge(state, a.plumb, plumbKey, jevKey);
-      const step = await resume(state, { run: tools, hub: a.hub, plumb: a.plumb ?? '', token, plumbKey: plumbKey ?? '', jevKey: jevKey ?? '', start: starts, now });
-      await saveState(a.state, state);
-      process.stdout.write(JSON.stringify(step) + '\n');
-      return 0;
+      return reply(a.state, state, await resume(state, gates));
     }
     if (command === 'next') {
       const a = parseCliOptions(rest, { state: true, finished: true, hub: true, plumb: false }, "pipeline.ts next --state <文件> --finished '<标签>' --hub <MCP地址> --plumb <Plumb地址>") as Record<string, string>;
-      const [token, plumbKey, jevKey] = await readStdin();
-      if (!token) throw new Error(STDIN_LINES);
-      const state = (await readJson(a.state)) as PipelineState;
-      needJudge(state, a.plumb, plumbKey, jevKey);
-      const step = await next(state, a.finished, { run: tools, hub: a.hub, plumb: a.plumb ?? '', token, plumbKey: plumbKey ?? '', jevKey: jevKey ?? '', start: starts, now });
-      await saveState(a.state, state);
-      process.stdout.write(JSON.stringify(step) + '\n');
-      return 0;
-    }
-    if (command === 'status') {
-      const a = parseCliOptions(rest, { state: true }, 'pipeline.ts status --state <文件>') as Record<string, string>;
-      process.stdout.write(JSON.stringify(summary((await readJson(a.state)) as PipelineState, [])) + '\n');
-      return 0;
+      const { state, gates } = await serviceState(a);
+      return reply(a.state, state, await next(state, a.finished, gates));
     }
     if (command === 'collect') {
       const a = parseCliOptions(rest, { state: true, out: true }, 'pipeline.ts collect --state <文件> --out <计划目录>') as Record<string, string>;
       process.stdout.write(JSON.stringify(await collect((await readJson(a.state)) as PipelineState, a.out)) + '\n');
-      return 0;
+      return SYSEXITS.EX_OK;
     }
     if (command === 'retry') {
       const a = parseCliOptions(rest, { state: true, case: true, note: true }, "pipeline.ts retry --state <文件> --case <序号> --note '<决定或退回的原话>'") as Record<string, string>;
       const state = (await readJson(a.state)) as PipelineState;
-      const step = await retry(state, a.case, a.note, { run: tools });
-      await saveState(a.state, state);
-      process.stdout.write(JSON.stringify(forLead(step)) + '\n');
-      return 0;
+      return reply(a.state, state, await retry(state, a.case, a.note, { run: tools }));
     }
     if (command === 'rework') {
       const a = parseCliOptions(rest, { state: true, open: true, returns: true, notes: false, hub: true, plumb: false }, "pipeline.ts rework --state <文件> --open <这一轮的 open-compile 文件> --returns <上机回传目录> [--notes <失败分析目录>] --hub <MCP地址> --plumb <Plumb地址>") as Record<string, string>;
-      const [token, plumbKey, jevKey] = await readStdin();
-      if (!token) throw new Error(STDIN_LINES);
-      const state = (await readJson(a.state)) as PipelineState;
-      needJudge(state, a.plumb, plumbKey, jevKey);
-      const step = await rework(state, (await readJson(a.open)) as Record<string, unknown>, a.returns, a.notes, { run: tools, hub: a.hub, plumb: a.plumb ?? '', token, plumbKey: plumbKey ?? '', jevKey: jevKey ?? '', start: starts, now });
-      await saveState(a.state, state);
-      process.stdout.write(JSON.stringify(forLead(step)) + '\n');
-      return 0;
+      const { state, gates } = await serviceState(a);
+      return reply(a.state, state, await rework(state, (await readJson(a.open)) as Record<string, unknown>, a.returns, a.notes, gates));
     }
     if (command === 'reopen') {
       const a = parseCliOptions(rest, { state: true, open: true, refused: false, hub: true, plumb: false }, "pipeline.ts reopen --state <文件> --open <这一轮的 open-compile 文件> [--refused <合并工具写的 refused.json>] --hub <MCP地址> --plumb <Plumb地址>") as Record<string, string>;
-      const [token, plumbKey, jevKey] = await readStdin();
-      if (!token) throw new Error(STDIN_LINES);
-      const state = (await readJson(a.state)) as PipelineState;
-      needJudge(state, a.plumb, plumbKey, jevKey);
-      const step = await reopen(state, (await readJson(a.open)) as Record<string, unknown>, a.refused, { run: tools, hub: a.hub, plumb: a.plumb ?? '', token, plumbKey: plumbKey ?? '', jevKey: jevKey ?? '', start: starts, now });
-      await saveState(a.state, state);
-      process.stdout.write(JSON.stringify(forLead(step)) + '\n');
-      return 0;
+      const { state, gates } = await serviceState(a);
+      return reply(a.state, state, await reopen(state, (await readJson(a.open)) as Record<string, unknown>, a.refused, gates));
     }
-    if (command === 'judge') {
-      // The loop asks this before any other command, to know whether the commands that follow name Plumb at all (and which key line they need); it needs no service and no standard input.
-      const a = parseCliOptions(rest, { state: true }, 'pipeline.ts judge --state <文件>') as Record<string, string>;
-      const state = await readJson(a.state);
-      if (!isRecord(state) || state.schema !== 'compile-pipeline@1') throw new Error(`--state ${a.state} 不是流水线的状态文件；用 pipeline.ts init 建一份`);
-      process.stdout.write(JSON.stringify({ judge: state.judge === 'model' || state.judge === 'jev' ? state.judge : 'plumb' }) + '\n');
-      return 0;
+    if (command === 'position') {
+      const a = parseCliOptions(rest, { state: true, open: true, 'recompose-run': false, 'plan-run': false }, 'pipeline.ts position --state <文件> --open <open-compile 文件> [--recompose-run <目录>] [--plan-run <目录>]') as Record<string, string>;
+      process.stdout.write(JSON.stringify(await position({ state: a.state, open: a.open, recomposeDir: a['recompose-run'] ?? 'recompose-run', planDir: a['plan-run'] ?? 'plan-run' })) + '\n');
+      return SYSEXITS.EX_OK;
     }
-    throw new Error('子命令只有 init、resume、next、status、collect、retry、rework、reopen、judge');
+    if (command === 'note') {
+      const a = parseCliOptions(rest, { dir: true, autoid: true, index: true, round: true, result: true, returns: false }, NOTE_USAGE) as Record<string, string>;
+      if (!/^[1-9][0-9]{0,2}$/.test(a.round)) throw new ExitFailure('invalid_parameters', '--round 要写大于等于 1 的整数', `请按 ${NOTE_USAGE} 重试`, { exitCode: SYSEXITS.EX_USAGE });
+      const written = await recordNote({ dir: a.dir, autoid: a.autoid, index: a.index, round: Number(a.round), result: decodeJson(a.result, '失败分析的结论整个'), ...(a.returns === undefined ? {} : { returns: a.returns }) });
+      process.stdout.write(JSON.stringify({ written: written.file, autoid: a.autoid, round: Number(a.round) }) + '\n');
+      return SYSEXITS.EX_OK;
+    }
+    if (command === 'checkpoint') {
+      const a = parseCliOptions(rest, { state: true, result: true }, 'pipeline.ts checkpoint --state <文件> --result <base64>') as Record<string, string>;
+      const checkpoint = decodeJson(a.result, '检查点状态');
+      if (!isRecord(checkpoint) || checkpoint.schema !== 'compile-checkpoint@1') throw new ExitFailure('invalid_parameters', '--result 不是 compile-checkpoint@1 检查点 JSON', '使用有效的 compile-checkpoint@1 检查点重试', { exitCode: SYSEXITS.EX_DATAERR });
+      const target = join(dirname(a.state), 'compile-checkpoint.json');
+      await mkdir(dirname(target), { recursive: true, mode: 0o700 });
+      await writeFile(target, JSON.stringify(checkpoint, null, 2) + '\n', { mode: 0o600 });
+      process.stdout.write(JSON.stringify({ schema: 'compile-checkpoint@1', written: target, node: checkpoint.node }) + '\n');
+      return SYSEXITS.EX_OK;
+    }
+    throw new ExitFailure('invalid_parameters', '子命令只有 init、resume、next、collect、retry、rework、reopen、position、note、checkpoint', '请使用合法子命令重试', { exitCode: SYSEXITS.EX_USAGE });
   } catch (error) {
-    process.stdout.write(`流水线工具没有完成：${error instanceof Error ? error.message : String(error)}\n`);
-    return 1;
+    const code = error instanceof NotReady ? error.exitCode : clientErrorExitCode(error);
+    process.stderr.write(formatClientCallError(error) + '\n');
+    return code;
   }
 }
 

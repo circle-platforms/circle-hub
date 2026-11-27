@@ -1,6 +1,6 @@
 ---
 name: compile-writer
-description: 读取一条原始用例的下载资料与编写简报，在工作目录写出唯一对应的自动化用例 JSON 并用 check-plan.ts 本地自检。在脚本编写或返工阶段由编写循环（workflows/compile-loop.js）按条派发。
+description: 读取一条原始用例的下载资料与编写简报，在工作目录写出唯一对应的自动化用例 JSON 并用 check-plan.ts 本地自检。在脚本编写或返工阶段由 compile-flow（workflows/compile-flow.js）的编写循环按条派发。
 tools: read_file, write_file, edit_file, ls, glob, grep, execute
 maxTurns: 100
 sessionPrompt: false

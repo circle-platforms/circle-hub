@@ -1,8 +1,6 @@
-import { readLateFile, recompositionRecordOf, withLate } from '../functions/late.ts';
-import { realpathSync } from 'node:fs';
+import { readLateFile, recompositionRecordOf, withLate } from './late.ts';
 import { mkdir, readdir, readFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import {
   buildCommandIndex,
   buildPlumbNode,
@@ -12,7 +10,7 @@ import {
   partitionChoiceChunks,
   recallCommandCandidates,
   type CommandCandidate,
-} from '../functions/cmd-recall.ts';
+} from './cmd-recall.ts';
 import {
   formatPlumbCallError,
   normalizeJudgeAnswer,
@@ -20,7 +18,7 @@ import {
   type PlumbBatchQuestion,
   type PlumbGate,
   type PlumbMindmapNode,
-} from '../functions/generated/skills/plumb/plumb-client/index.ts';
+} from './generated/skills/plumb/plumb-client/index.ts';
 import {
   createCasePlumbClient,
   extractPlumbCliOptions,
@@ -30,13 +28,13 @@ import {
   SHARED_PLUMB_BOOL_FLAGS,
   SHARED_PLUMB_VALUE_FLAGS,
   type PlumbToolIo,
-} from '../functions/plumb-cli.ts';
-import { isRecord } from '../functions/text.ts';
-import { loadRunStructuredContext, readKnowledge } from './authoring-brief.ts';
-import { resolveRunDirectory } from './workspace-path.ts';
+} from './plumb-cli.ts';
+import { isRecord } from './text.ts';
+import { loadRunStructuredContext, readKnowledge } from '../tools/authoring-brief.ts';
+import { resolveRunDirectory } from '../tools/workspace-path.ts';
 
 const USAGE =
-  'node <技能目录>/tools/cmd-select-plumb.ts --run <runDir> [--out-dir <dir>] [--item <id|index>] [--limit <1..40>] [--base-url <url>] [--model <id>] [--ca-file <pem>] [--ca-sha256 <hex>] [--cache-dir <dir>] [--no-cache] [--audit-out <jsonl>] [--strict-review] [--out <summary.json>] [--key-stdin]';
+  'cmd-select-plumb --run <runDir> [--out-dir <dir>] [--item <id|index>] [--limit <1..40>] [--base-url <url>] [--model <id>] [--ca-file <pem>] [--ca-sha256 <hex>] [--cache-dir <dir>] [--no-cache] [--audit-out <jsonl>] [--strict-review] [--out <summary.json>] [--key-stdin]';
 
 const VALUE_FLAGS = new Set(['--run', '--out-dir', '--item', '--limit', '--out', ...SHARED_PLUMB_VALUE_FLAGS]);
 const BOOL_FLAGS = new Set(['--strict-review', ...SHARED_PLUMB_BOOL_FLAGS]);
@@ -528,15 +526,4 @@ export async function runCmdSelectPlumb(
   } catch (error) {
     return { code: 1, stdout: '', stderr: formatPlumbCliError(error) + '\n' };
   }
-}
-
-export async function main(argv: string[]): Promise<number> {
-  const res = await runCmdSelectPlumb(argv);
-  if (res.stdout) process.stdout.write(res.stdout);
-  if (res.stderr) process.stderr.write(res.stderr);
-  return res.code;
-}
-
-if (process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url))) {
-  process.exitCode = await main(process.argv.slice(2));
 }

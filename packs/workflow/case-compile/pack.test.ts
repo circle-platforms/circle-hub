@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync, lstatSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import ts from 'typescript';
@@ -18,7 +18,7 @@ const json = (path: string): any => JSON.parse(read(path));
 test('version 2.0 manifest lists exactly the published files and excludes development fixtures', async () => {
   const manifest = await computeManifest();
   assert.equal(PackManifest.safeParse(manifest).success, true);
-  assert.equal(manifest.version, '3.26.13');
+  assert.equal(manifest.version, '3.28.0');
   assert.equal(json('tables/workbook-format.json').generator, `case-compile@${manifest.version}`);
   assert.deepEqual(json('pack.json'), manifest);
   const files = await packFiles();
@@ -76,9 +76,9 @@ test('the examples use the original synthetic contract, matching profile and fin
   const start = json('examples/start-run.json').arguments; assert.equal(typeof start.parameters.autoid, 'string'); assert.ok(start.inputs.profile.external.startsWith('doc:doc:'));
   const data = json('examples/submit-result.json').items[0].slots.plan[0].data; assert.deepEqual(data.blocks, []); assert.ok(Array.isArray(data.steps[0].args)); assert.equal(typeof data.expects[0].after, 'number');
 });
-const SKILL_BUDGET = 9630;
+const SKILL_BUDGET = 5000;
 test('the client skill specifies verification and continuation without a Hub content generator', () => {
-  const skill = read('SKILL.md'); assert.ok(skill.length <= SKILL_BUDGET, `SKILL.md is ${skill.length} chars, budget ${SKILL_BUDGET}`); for (const phrase of ['受限结构', '按合成执行器规则或发布的执行器规则核对', '不证明在真实设备上跑得通', '自动重交', '最多重交 2 次', '后台**跑合并工具', "open-merge.ts' --hub %HUB_URL% --open 'open-compile.json' --plans 'plans'", '脚本合并运行只由合并工具开，不手写 `start_run`', 'predecessor', '有失败不停在报告、不问使用者，直接按下节返工', '返工（只改失败案）']) assert.ok(skill.includes(phrase), phrase);
+  const skill = read('SKILL.md'); assert.ok(skill.length <= SKILL_BUDGET, `SKILL.md is ${skill.length} chars, budget ${SKILL_BUDGET}`); for (const phrase of ['按合成执行器规则或发布的执行器规则核对', '不证明在真实设备上跑得通', '主代理只做四件事：取得预订、启动它、回答它的问题、报告它的结果', '重组运行和脚本编写运行只经 `compile-flow` 开，`start_run` 只开 `test-bed`', '返工期间预订照旧保留', 'Hub 已接收不等于全部正确']) assert.ok(skill.includes(phrase), phrase);
 });
 test('--run is the run id or the run directory in every declaration, and nothing taught or printed passes the run.json file as --run', () => {
   const declared = [
@@ -96,8 +96,8 @@ test('--run is the run id or the run directory in every declaration, and nothing
     for (const placeholder of placeholders) assert.ok(placeholder === '<运行目录>' || placeholder === '<run directory>', `${file}: ${placeholder}`);
     assert.equal(run.placeholder, '<运行目录>', file);
   }
-  assert.deepEqual(directories.sort(), ['recompose/tools/check-record.cli.json', 'tools/check-plan.cli.json', 'tools/cmd-select-plumb.cli.json', 'tools/cmd-verify-plumb.cli.json', 'tools/contract-lookup.cli.json', 'tools/fidelity-apply.cli.json', 'tools/fidelity-brief.cli.json', 'tools/fidelity-plumb.cli.json', 'tools/generate-workbook.cli.json', 'tools/seal-recompose.cli.json', 'tools/task-brief.cli.json']);
-  assert.deepEqual(ids.sort(), ['recompose/tools/download-run.cli.json', 'recompose/tools/submit-records.cli.json', 'tools/download-returns.cli.json', 'tools/download-run.cli.json', 'tools/fetch-run.cli.json', 'tools/refresh-late.cli.json', 'tools/submit-plans.cli.json']);
+  assert.deepEqual(directories.sort(), ['recompose/tools/check-record.cli.json', 'tools/check-plan.cli.json', 'tools/contract-lookup.cli.json', 'tools/generate-workbook.cli.json', 'tools/task-brief.cli.json']);
+  assert.deepEqual(ids.sort(), ['recompose/tools/download-run.cli.json', 'recompose/tools/submit-records.cli.json', 'tools/download-returns.cli.json', 'tools/download-run.cli.json', 'tools/fetch-run.cli.json', 'tools/submit-plans.cli.json']);
   const texts = [
     'SKILL.md', 'recompose/SKILL.md', ...readdirSync(join(PACK_DIR, 'tools')).filter((name) => name.endsWith('.md')).map((name) => `tools/${name}`),
     ...readdirSync(join(PACK_DIR, 'agents')).map((name) => `agents/${name}`),
@@ -172,7 +172,7 @@ test('the writer is told that every authored action of the record must be named 
 });
 test('the client skill says that nobody asks the user and in which order a choice is made', () => {
   const skill = read('SKILL.md');
-  for (const phrase of ['全程不问使用者（不调用 `question`）', '有多种做法时依次取：合同构建手册和命令树、保住作者步骤与边界、执行器能判定、改动最小', '`states.reason` 以“模型决定：”开头', '主代理和子代理都不问使用者：能查清的自己查，定不了的按第 1 节的次序自行决定并在报告说明']) assert.ok(skill.includes(phrase), phrase);
+  for (const phrase of ['除了它返回 `needs_decision` 的那一次，编译全程不问使用者（不调用 `question`）', '有多种做法时依次取：合同构建手册和命令树、保住作者步骤与边界、执行器能判定、改动最小', '`states.reason` 以“模型决定：”开头', '子代理也不问，能查清的自己查，定不了的自行决定并记入记录和报告']) assert.ok(skill.includes(phrase), phrase);
   assert.ok(!/问使用者（设备的问题|先让使用者决定|攒齐问一次/.test(skill), 'the skill no longer sends a choice to the user');
 });
 test('the client skill and the closing procedure carry the reference rules on parameter values, authored negatives and refused commands', () => {
@@ -259,25 +259,18 @@ test('the recompose skill leaves opening, checking and submitting to the case-co
   assert.match(recompose, /^---\nname: recompose\ndescription: [^\n]*时使用/);
 });
 
-test('the client skill dispatches case-compile:compile-* subagents via task-brief and scope.md while role specs keep writer rules', () => {
+test('the client skill starts compile-flow by name and leaves the dispatch of the case-compile:compile-* subagents to it, while role specs keep writer rules', () => {
   const skill = read('SKILL.md'), writer = read('agents/compile-writer.md');
   assert.ok(skill.includes('scope.md'));
-  assert.ok(skill.includes('task-brief.ts'));
-  assert.ok(skill.includes('case-compile:compile-writer'));
+  assert.ok(skill.includes('workflow({"name":"case-compile:compile-flow","args":{"skill":"<技能目录>"'));
   assert.ok(!skill.includes('general-purpose'));
-  assert.ok(skill.includes('装进当前主目录的 `skills` 目录'));
-  assert.ok(skill.includes("tools/open-compile.ts' --hub %HUB_URL% --plumb %PLUMB_URL%"));
-  assert.ok(skill.includes('“无法编译：…”时把这一行原样告诉使用者，然后停止'));
-  assert.ok(skill.includes('workflow({"script_path":"<技能目录>/workflows/compile-loop.js","args":{"pipeline":"<技能目录>/tools/pipeline.ts","state":"pipeline.json"}})'));
-  assert.ok(skill.includes('子代理由编写循环派发，主代理不逐个派 `task`'));
-  assert.ok(skill.includes('同时在跑的子代理在 6 个以内，结束一个补一个'));
-  assert.ok(skill.includes('照第 0 节启动循环'));
-  for (const hand of ['--finished', '交标签', '派一个 `task`']) assert.ok(!skill.includes(hand), `the lead is no longer told: ${hand}`);
-  assert.ok(!skill.includes('每批最多 6 个'));
-  assert.ok(!skill.includes('严禁用 `background`'));
-  assert.ok(!skill.includes('前台方式并列多个 `task`'));
-  assert.ok(!skill.includes('install-agents.ts'));
-  assert.ok(!skill.includes('.circle/agents'));
+  assert.ok(skill.includes('要装进当前主目录的 `skills` 目录'));
+  for (const status of ['needs_decision', 'stopped', 'done']) assert.ok(skill.includes('- `' + status + '`：'), status + ' is told what to do');
+  assert.ok(skill.includes('把 `reason` 原样告诉使用者（它已写明事实和下一步），不分析、不提问、不换参数重试'));
+  assert.ok(skill.includes('把他选的 `answer` 写进 `args`，其余参数不变，再启动一次。它从文件接着做，不重做已经做完的'));
+  assert.ok(skill.includes('最后回复原样用 `reply`'));
+  assert.ok(skill.includes('Plumb 没就绪时不自行改用 jev 或 model，由使用者决定'));
+  for (const gone of ['--finished', '交标签', '派一个 `task`', 'task-brief.ts', 'pipeline.ts', 'open-merge.ts', 'download-returns.ts', 'compile-loop', 'install-agents.ts', '.circle/agents', '每批最多 6 个', '严禁用 `background`']) assert.ok(!skill.includes(gone), 'the lead is no longer told: ' + gone);
   for (const phrase of ['按测试环境改写、前置与清理', '不得选用承载监听或触发通路的接口', '恢复原地址', '要查询的记录先在步骤前部创建', '应答状态码、应答条数', '按改动逆序排列', '查询类步骤不需要清理']) assert.ok(writer.includes(phrase), phrase);
   const plan = json('requirements.json').requirements.find((r: any) => r.key === 'plan');
   for (const phrase of ['先在前部创建', '逆序对应的逆操作', '恢复原地址']) assert.ok(plan.description.includes(phrase), phrase);
@@ -364,20 +357,18 @@ test('repository manifest paths directly name ordinary files with their declared
     assert.equal(createHash('sha256').update(bytes).digest('hex'),file.sha256,file.path);
   }
 });
-test('SKILL.md and delivery.md distinguish same-run resubmit from the three start_run rework boundaries', () => {
-  const skill = read('SKILL.md');
+test('the README tells when the flow resubmits the same plan run and when it opens a new one, and delivery.md shows the new-run restart', () => {
+  const readme = read('README.md');
   const delivery = read('tools/delivery.md');
-  assert.ok(skill.includes('open-compile.ts') && skill.includes('--recompose-run'));
-  assert.ok(skill.includes('同一 `plan_run` 尚未进入 `merge_run`'), 'must allow same-run resubmit before merge_run');
-  assert.ok(skill.includes('rounds_left=0'), 'must name repair_exhausted boundary');
-  assert.ok(skill.includes('scope`/`exclude`/`inputs` 变化'), 'must name scope/exclude/inputs change boundary');
-  assert.ok(skill.includes('禁止把改过的计划直接交进 `merge_run`'), 'must forbid direct plan edits into merge_run');
-  assert.ok(skill.includes('carry-plans.ts'), 'SKILL.md must reference carry-plans.ts on new-run restarts');
+  assert.ok(readme.includes('同一 `plan_run` 尚未进入 `merge_run`'), 'must allow same-run resubmit before merge_run');
+  assert.ok(readme.includes('合并被拒、上机返工和排除停下的条目都新开脚本编写运行'), 'must name the new-run boundaries');
+  assert.ok(readme.includes('禁止把改过的计划直接交进 `merge_run`'), 'must forbid direct plan edits into merge_run');
+  assert.ok(readme.includes('carry-plans.ts'), 'README must reference carry-plans.ts on new-run restarts');
   assert.ok(delivery.includes('open-compile.ts` 新开一次脚本编写运行'));
-  assert.ok(delivery.includes('tools/carry-plans.ts'), 'delivery.md must show carry-plans.ts command');
+  assert.ok(delivery.includes('carry-plans.ts'), 'delivery.md must show carry-plans.ts module');
 });
 
-test('H1/H4/Effort-AB: SKILL.md, recompose/SKILL.md, delivery.md and compile-recomposer enforce single lite shape, same-line heredoc, no direct terminal connection, 3-round stop and ls before dispatch', () => {
+test('H1/H4/Effort-AB: recompose/SKILL.md, delivery.md and compile-recomposer enforce single lite shape, same-line heredoc and no direct terminal connection; SKILL.md keeps the terminal ban, the release call and the one-line commands', () => {
   const skill = read('SKILL.md');
   const recomposeSkill = read('recompose/SKILL.md');
   const delivery = read('tools/delivery.md');
@@ -385,14 +376,13 @@ test('H1/H4/Effort-AB: SKILL.md, recompose/SKILL.md, delivery.md and compile-rec
 
   assert.ok(!recomposer.includes('recompose-record.schema.json'), 'compile-recomposer must not reference full recompose-record.schema.json');
   assert.ok(recomposeSkill.includes("<<'EOF'"), 'recompose SKILL commands show same-line heredoc');
-  assert.ok(skill.includes("<<'EOF'"), 'case-compile SKILL commands show same-line heredoc');
   assert.ok(delivery.includes("<<'EOF'"), 'delivery.md commands show same-line heredoc');
   for (const line of [...skill.split('\n'), ...recomposeSkill.split('\n'), ...delivery.split('\n')]) {
     if (/(?:download-run|submit-records|submit-plans|fetch-run|download-returns|assemble-delivery)\.ts\b/.test(line) && line.includes('%HUB_URL%')) {
-      assert.ok(line.includes("<<'EOF'"), `same-line <<'EOF' missing on: ${line}`);
+      assert.ok(line.includes("<<'EOF'"), "same-line <<'EOF' missing on: " + line);
     }
   }
-  assert.match(skill, /切勿在 <<'EOF' 前换行|同一行/);
+  assert.match(skill, /命令只占一行/);
   // Two-tier S11-11 boundary (design §5 #4): keep Hub-gated formal execution while permitting jump-host ssh + scp offline install;
   // also verify 09-1/09-2 onboarding & auto-selection guidance stays present within SKILL_BUDGET.
   assert.match(skill, /禁止绕过 Hub.*直连被测设备/);
@@ -402,12 +392,10 @@ test('H1/H4/Effort-AB: SKILL.md, recompose/SKILL.md, delivery.md and compile-rec
   assert.match(skill, /不弹窗让用户手选/);
   assert.match(delivery, /tools\/download-returns\.ts/);
   assert.doesNotMatch(delivery, /(?:^|\n)(?:ssh|telnet|nc)\s/m, 'delivery must consume downloaded returns instead of teaching direct terminal connections');
-  assert.match(skill, /第 3 轮.*严禁第 4 轮|最多.*3 轮.*严禁第 4 轮/);
-  assert.match(skill, /pipeline\.ts' init --recompose-run/);
+  assert.match(delivery, /最多编写并上机 3 轮/);
   assert.match(skill, /"action":\s*"release"/);
   assert.match(skill, /"booking":/);
-  assert.ok(skill.includes('--task-file') && skill.includes('短派发提示') && !skill.includes('标准输出全文'), 'SKILL.md uses --task-file short dispatch notice');
-  assert.ok(skill.includes('--wait 3600') && delivery.includes('--wait 3600') && !skill.includes('--wait 600'), 'SKILL.md and delivery.md unify --wait 3600 with background');
+  assert.ok(delivery.includes('--wait 3600'), 'delivery.md keeps the long wait for a hand-run download');
   assert.ok(!skill.includes('管道或重定向') && !skill.includes('管道重定向'), 'SKILL.md drops unenforceable pipe/redirection ban');
   assert.ok(recomposeSkill.includes('check-record.ts'), 'recompose/SKILL.md runs check-record.ts before submit-records.ts');
 });
@@ -474,12 +462,12 @@ test('start examples delegate version selection to Hub and skill forbids memory-
  assert.match(read('SKILL.md'),/不要从记忆填写旧版本/);
 });
 
-test('--judge stays undeclared in the CLI declarations of the two judge tools: only the pipeline passes it, so the guard refuses a model that writes it', () => {
-  for (const tool of ['cmd-verify-plumb', 'fidelity-plumb']) {
-    const declared = (JSON.parse(read(`tools/${tool}.cli.json`)) as { options: Array<{ name: string }>; forms?: Array<{ pairs: Array<{ name: string }> }> });
-    assert.ok(!declared.options.some((option) => option.name === 'judge'), `${tool}.cli.json declares --judge`);
-    assert.ok(!(declared.forms ?? []).some((form) => form.pairs.some((pair) => pair.name === 'judge')), `a form of ${tool}.cli.json names --judge`);
-    // The tool itself does take the option (the pipeline passes it): it is the declaration alone that keeps the model from writing it.
-    assert.match(read(`tools/${tool}.ts`), /'--judge'/);
+test('--judge stays in-process in pipeline.ts and out of pipeline.cli.json: only open-compile accepts --judge, while judge modules live in functions/', () => {
+  const pipeCli = JSON.parse(read('tools/pipeline.cli.json')) as { options: Array<{ name: string }>; forms?: Array<{ pairs: Array<{ name: string }> }> };
+  assert.ok(!pipeCli.options.some((option) => option.name === 'judge'));
+  assert.ok(!(pipeCli.forms ?? []).some((form) => form.pairs.some((pair) => pair.name === 'judge')));
+  for (const mod of ['cmd-verify-plumb', 'fidelity-plumb']) {
+    assert.ok(!existsSync(join(PACK_DIR, `tools/${mod}.cli.json`)), `${mod}.cli.json must not exist`);
+    assert.ok(existsSync(join(PACK_DIR, `functions/${mod}.ts`)), `functions/${mod}.ts exists`);
   }
 });

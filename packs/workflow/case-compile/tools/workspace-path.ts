@@ -124,7 +124,7 @@ export function resolveExistingDirInsideCwd(
 }
 
 export const RUN_DIRECTORY_FORM = "--run '<运行目录>'（放 run.json 的目录，不是 run.json 文件）";
-export const RUN_DOWNLOAD_AGAIN = '用 tools/download-run.ts 或 tools/fetch-run.ts 重新下载本次运行，run.json 留在运行目录里';
+export const RUN_DOWNLOAD_AGAIN = '用 tools/download-run.ts 重新下载本次运行，run.json 留在运行目录里';
 
 function withRunForm(error: unknown): unknown {
   if (!(error instanceof CallFailure)) return error;

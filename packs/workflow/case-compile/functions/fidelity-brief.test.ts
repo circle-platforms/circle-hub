@@ -3,19 +3,29 @@ import { mkdtemp, readFile, readdir, writeFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { fidelityBrief, fidelityProblems } from '../functions/fidelity.ts';
-import { goodData } from '../functions/test-support.ts';
-import { briefFile, main as brief, verdictFile } from './fidelity-brief.ts';
-import { main as apply } from './fidelity-apply.ts';
+import { fidelityBrief, fidelityProblems } from './fidelity.ts';
+import { goodData } from './test-support.ts';
+import { formatCallError } from './text.ts';
+import { applyFidelityBriefs } from './fidelity-apply.ts';
+import { briefFile, buildFidelityBriefs, verdictFile } from './fidelity-brief.ts';
 
 const RECORD = { schema: 'recompose-record@1', contract: { intent: { text: '合成意图' } }, atoms: [{ id: 'a1', kind: 'intent', text: '合成意图' }, { id: 'a2', kind: 'action', text: '配置合成名字' }], ledgers: { original: [{ atom: 'a2', text: '配置合成名字' }], adapted: [], concretizations: [], rebindings: [] } };
 
-async function quiet(run: () => Promise<number>) {
-  const out: string[] = [], err: string[] = [];
-  const stdout = process.stdout.write.bind(process.stdout), stderr = process.stderr.write.bind(process.stderr);
-  process.stdout.write = ((c: string | Uint8Array) => { out.push(String(c)); return true; }) as typeof process.stdout.write;
-  process.stderr.write = ((c: string | Uint8Array) => { err.push(String(c)); return true; }) as typeof process.stderr.write;
-  try { return { code: await run(), stdout: out.join(''), stderr: err.join('') }; } finally { process.stdout.write = stdout; process.stderr.write = stderr; }
+async function runBriefCall(run: string, plans: string, briefs: string) {
+  try {
+    const out = await buildFidelityBriefs({ run, plans, out: briefs });
+    return { code: 0, stdout: JSON.stringify(out) + '\n', stderr: '' };
+  } catch (error) {
+    return { code: 1, stdout: '', stderr: formatCallError(error) + '\n' };
+  }
+}
+async function runApplyCall(run: string, plans: string, briefs: string) {
+  try {
+    const out = await applyFidelityBriefs({ run, plans, briefs });
+    return { code: 0, stdout: JSON.stringify(out) + '\n', stderr: '' };
+  } catch (error) {
+    return { code: 1, stdout: '', stderr: formatCallError(error) + '\n' };
+  }
 }
 async function workspace() {
   const dir = await mkdtemp(join(tmpdir(), 'cc-fidelity-')); const plans = join(dir, 'plans'), briefs = join(dir, 'briefs'); await mkdir(plans);
@@ -23,21 +33,21 @@ async function workspace() {
   const data = goodData() as unknown as Record<string, unknown>; (data.steps as Array<Record<string, unknown>>)[0].args = ['widget name {{name:40}}'];
   await writeFile(join(plans, '00.json'), JSON.stringify({ item: 'doc-1:c-1', handling: 'handled', slots: { plan: [{ data }] } }));
   await writeFile(join(plans, '01.json'), JSON.stringify({ item: 'doc-1:c-2', handling: 'handled', slots: { plan: [{ data: goodData() }] } }));
-  const runBrief = () => quiet(() => brief(['--run', dir, '--plans', plans, '--out', briefs]));
-  const runApply = () => quiet(() => apply(['--run', dir, '--plans', plans, '--briefs', briefs]));
+  const runBrief = () => runBriefCall(dir, plans, briefs);
+  const runApply = () => runApplyCall(dir, plans, briefs);
   const planOf = async () => JSON.parse(await readFile(join(plans, '00.json'), 'utf8'));
   const verdictPath = async () => { const { fidelity: _f, ...rest } = (await planOf()).slots.plan[0].data; return verdictFile(briefs, '00', fidelityBrief('doc-1:c-1', RECORD, rest)!.brief_sha256); };
-  return { dir, plans, briefs, runBrief, runApply, planOf, verdictPath, quiet };
+  return { dir, plans, briefs, runBrief, runApply, planOf, verdictPath };
 }
 const VERDICT = { steps: [{ n: 'a2', verdict: 'preserved', step_indices: [1], rationale: '合成理由：第 1 步配置了名字' }], disclosure: '合成说明：作者的一步由第 1 步实现。' };
 
-test('--run is the run directory like task-brief.ts: the run.json file is refused by the brief and the merge tools with the one-line correct form, and nothing is written', async () => {
+test('--run is the run directory like task-brief.ts: the run.json file is refused by the brief and the merge helpers with the one-line correct form, and nothing is written', async () => {
   const w = await workspace();
   const runFile = join(w.dir, 'run.json');
   const form = "合法写法：--run '<运行目录>'（放 run.json 的目录，不是 run.json 文件）。";
   for (const [name, refused] of [
-    ['fidelity-brief', await w.quiet(() => brief(['--run', runFile, '--plans', w.plans, '--out', w.briefs]))],
-    ['fidelity-apply', await w.quiet(() => apply(['--run', runFile, '--plans', w.plans, '--briefs', w.briefs]))],
+    ['fidelity-brief', await runBriefCall(runFile, w.plans, w.briefs)],
+    ['fidelity-apply', await runApplyCall(runFile, w.plans, w.briefs)],
   ] as const) {
     assert.equal(refused.code, 1, name);
     assert.equal(refused.stdout, '', name);
@@ -47,7 +57,7 @@ test('--run is the run directory like task-brief.ts: the run.json file is refuse
   }
   await assert.rejects(readdir(w.briefs), { code: 'ENOENT' }, 'a refused call creates no brief directory');
   const bare = await mkdtemp(join(tmpdir(), 'cc-fidelity-bare-'));
-  const empty = await w.quiet(() => brief(['--run', bare, '--plans', w.plans, '--out', w.briefs]));
+  const empty = await runBriefCall(bare, w.plans, w.briefs);
   assert.equal(empty.code, 1);
   assert.match(empty.stderr, /^不存在：找不到 --run 目录里的 run\.json 文件 /);
   assert.equal((await w.runBrief()).code, 0);
@@ -181,15 +191,6 @@ test('fidelityBrief populates added_precondition exemptions from sources.states,
   assert.equal(JSON.stringify(briefUnsourced).includes('擅自添加但自称前置'), false);
 });
 
-test('fidelity CLI missing arguments are declared parameter failures', async () => {
-  for (const entry of [brief, apply]) {
-    const reply = await quiet(() => entry([]));
-    assert.equal(reply.code, 1);
-    assert.match(reply.stderr, /^参数无效：/);
-    assert.match(reply.stderr, /请/);
-  }
-});
-
 test('Bug #17 & #18: handling=skipped is skipped by fidelity-brief, and standalone verdict + model_disclosure merge cleanly in fidelity-apply', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'cc-fidelity-bugs-'));
   try {
@@ -205,7 +206,7 @@ test('Bug #17 & #18: handling=skipped is skipped by fidelity-brief, and standalo
     await writeFile(join(plans, '00.json'), JSON.stringify({ item: 'doc-1:c-1', handling: 'handled', slots: { plan: [{ data: goodData() }] } }));
     await writeFile(join(plans, '01.json'), JSON.stringify({ item: 'doc-1:c-skip', handling: 'skipped', reason: '前置暂不具备' }));
 
-    const briefRes = await quiet(() => brief(['--run', dir, '--plans', plans, '--out', briefs]));
+    const briefRes = await runBriefCall(dir, plans, briefs);
     assert.equal(briefRes.code, 0, briefRes.stderr);
     const briefJson = JSON.parse(briefRes.stdout);
     assert.equal(briefJson.briefs.length, 1);
@@ -233,7 +234,7 @@ test('Bug #17 & #18: handling=skipped is skipped by fidelity-brief, and standalo
         review_required_steps: [],
       },
     }));
-    const applyRes = await quiet(() => apply(['--run', dir, '--plans', plans, '--briefs', briefs]));
+    const applyRes = await runApplyCall(dir, plans, briefs);
     assert.equal(applyRes.code, 0, applyRes.stderr);
     const applyJson = JSON.parse(applyRes.stdout);
     assert.equal(applyJson.ready, true);

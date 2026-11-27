@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { LATE_FILE, readLate, readLateFile, recompositionOf, recompositionRecordOf, withLate } from './late.ts';
 import { buildCaseIdSet } from './rework-history.ts';
 import { planEnvelope } from './authoring-brief.ts';
-import { planCases } from '../tools/fidelity-brief.ts';
+import { planCases } from './fidelity-brief.ts';
 
 const RUN = 'run_01aaaaaaaaaaaaaaaaaaaaaaaa', RECOMPOSE = 'run_01bbbbbbbbbbbbbbbbbbbbbbbb';
 const record = { schema: 'recompose-record@1', case: { id: 'synthetic-case-7' }, atoms: [{ id: 'A1', kind: 'action', text: 'Configure interval 60' }, { id: 'E1', kind: 'expectation', text: 'Interval is 60' }], expectation_slots: [{ slot: 'e1', atom: 'E1' }], ledgers: { original: [{ atom: 'A1', text: 'Configure interval 60' }], adapted: [], rebindings: [] }, contract: { intent: { text: 'Configure interval' } } };

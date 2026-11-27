@@ -613,7 +613,7 @@ test('the case-compile, recompose and jev skill commands, filled in as Circle ha
         {
           name: 'case-compile',
           dir: fileURLToPath(new URL('../../packs/workflow/case-compile/', import.meta.url)),
-          expectedScripts: ['assemble-delivery.ts', 'download-returns.ts', 'download-run.ts', 'open-compile.ts', 'open-merge.ts', 'pipeline.ts', 'task-brief.ts'],
+          expectedScripts: ['assemble-delivery.ts', 'download-returns.ts', 'task-brief.ts'],
         },
         {
           name: 'command-tools',

@@ -110,15 +110,15 @@ export function jevFailure(error: unknown, secret: string): unknown {
   const said = own ? `：${clip(secret ? own.split(secret).join('***') : own, 200)}` : '';
   const code = CODE_OF[error.category]!;
   // The request log is the caller's own file: when it cannot be written the service is not at fault and the question was not refused.
-  if (named === 'audit_failed') return new JevJudgeFailure(code, `${JEV_LOG_FAILED}（${where}）${said}`, '先修好请求记录的位置和权限，再启动编写循环；计划不用改', status, named);
+  if (named === 'audit_failed') return new JevJudgeFailure(code, `${JEV_LOG_FAILED}（${where}）${said}`, '先修好请求记录的位置和权限，再启动 compile-flow；计划不用改', status, named);
   // A key the client's own shape check turns down was never sent: it is not a key that Jev refused.
-  if (named === 'invalid_key') return new JevJudgeFailure(code, `${JEV_NAME} 密钥照现在的写法用不了（密钥为空、太长或含不允许的字符），没有发出任何请求（${where}）`, '请使用者向管理员重新领取 Jev 密钥，保存为客户端密钥 JEV_API_KEY，再启动编写循环；计划不用改', status, named);
-  if (code === 'permission_denied') return new JevJudgeFailure(code, `${JEV_NAME} 拒绝了密钥（${where}）${said}`, '请使用者向管理员重新领取 Jev 密钥，保存为客户端密钥 JEV_API_KEY，再启动编写循环；计划不用改', status, named);
-  if (code === 'temporarily_unavailable') return new JevJudgeFailure(code, `${JEV_NAME} 暂时不可用（${where}）${said}`, '稍后再启动编写循环重试；计划不用改', status, named);
+  if (named === 'invalid_key') return new JevJudgeFailure(code, `${JEV_NAME} 密钥照现在的写法用不了（密钥为空、太长或含不允许的字符），没有发出任何请求（${where}）`, '请使用者向管理员重新领取 Jev 密钥，保存为客户端密钥 JEV_API_KEY，再启动 compile-flow；计划不用改', status, named);
+  if (code === 'permission_denied') return new JevJudgeFailure(code, `${JEV_NAME} 拒绝了密钥（${where}）${said}`, '请使用者向管理员重新领取 Jev 密钥，保存为客户端密钥 JEV_API_KEY，再启动 compile-flow；计划不用改', status, named);
+  if (code === 'temporarily_unavailable') return new JevJudgeFailure(code, `${JEV_NAME} 暂时不可用（${where}）${said}`, '稍后再启动 compile-flow 重试；计划不用改', status, named);
   return new JevJudgeFailure(code, `${JEV_NAME} 拒收了这道题（${where}）${said}`, '按这条说明缩短题面或改正后重跑', status, named);
 }
 
-const unusable = (fact: string): JevJudgeFailure => new JevJudgeFailure('temporarily_unavailable', fact, '稍后再启动编写循环重试；计划不用改');
+const unusable = (fact: string): JevJudgeFailure => new JevJudgeFailure('temporarily_unavailable', fact, '稍后再启动 compile-flow 重试；计划不用改');
 const digestOf = (value: unknown): string => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
 /** A question that got no answer because it was turned down: what the tool says of the unit, never a text of the question. */

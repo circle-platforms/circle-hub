@@ -1,18 +1,16 @@
-import { realpathSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { policyOf, type BriefKnowledge, type BriefPolicy } from '../functions/authoring-brief.ts';
+import { policyOf, type BriefKnowledge, type BriefPolicy } from './authoring-brief.ts';
 import {
   buildPlumbNode,
   CMD_VERIFY_MAX_EST_TOKENS,
   lookupCommandDefinition,
   truncateCmdVerifyState,
-} from '../functions/cmd-recall.ts';
-import { commandTreeAnswer, commandTreeCheck, jevUnansweredStep, judgeStep, treeOnlyStep, type PlumbCall, type TreeAnswer } from '../functions/command-tree-verdict.ts';
-import { expandValue } from '../functions/length-literals.ts';
-import { parseManifest } from '../functions/manifest.ts';
-import { confirmationSteps, deviceCommandLines } from '../functions/plan-commands.ts';
+} from './cmd-recall.ts';
+import { commandTreeAnswer, commandTreeCheck, jevUnansweredStep, judgeStep, treeOnlyStep, type PlumbCall, type TreeAnswer } from './command-tree-verdict.ts';
+import { expandValue } from './length-literals.ts';
+import { parseManifest } from './manifest.ts';
+import { confirmationSteps, deviceCommandLines } from './plan-commands.ts';
 import {
   createCaseJudge,
   extractPlumbCliOptions,
@@ -24,13 +22,13 @@ import {
   SHARED_PLUMB_VALUE_FLAGS,
   type JudgeName,
   type PlumbToolIo,
-} from '../functions/plumb-cli.ts';
-import { JEV_COMMAND_PROMPT, JEV_STATE_BUDGET_EST_TOKENS, type JevUnanswered } from '../functions/jev-judge.ts';
-import { parseProfile, type RuntimeProfile } from '../functions/profile.ts';
-import { parseRuntimeContract, type RuntimeContract } from '../functions/runtime-contract.ts';
-import { readSlots, type PlanStep } from '../functions/slots.ts';
-import { isRecord } from '../functions/text.ts';
-import { readCommandPolicy, type CommandPolicy } from '../functions/generated/skills/command-tools/command-check/command-policy.ts';
+} from './plumb-cli.ts';
+import { JEV_COMMAND_PROMPT, JEV_STATE_BUDGET_EST_TOKENS, type JevUnanswered } from './jev-judge.ts';
+import { parseProfile, type RuntimeProfile } from './profile.ts';
+import { parseRuntimeContract, type RuntimeContract } from './runtime-contract.ts';
+import { readSlots, type PlanStep } from './slots.ts';
+import { isRecord } from './text.ts';
+import { readCommandPolicy, type CommandPolicy } from './generated/skills/command-tools/command-check/command-policy.ts';
 import {
   formatPlumbCallError,
   normalizeJudgeAnswer,
@@ -38,21 +36,21 @@ import {
   type PlumbBatchQuestion,
   type PlumbGate,
   type PlumbMindmapNode,
-} from '../functions/generated/skills/plumb/plumb-client/index.ts';
-import { loadRunStructuredContext, readKnowledge } from './authoring-brief.ts';
-import { downloadedTree } from './check-plan.ts';
-import { resolveRunDirectory } from './workspace-path.ts';
-import type { LockedTree } from '../functions/generated/skills/command-tools/command-check/catalog-selection.ts';
+} from './generated/skills/plumb/plumb-client/index.ts';
+import { loadRunStructuredContext, readKnowledge } from '../tools/authoring-brief.ts';
+import { downloadedTree } from '../tools/check-plan.ts';
+import { resolveRunDirectory } from '../tools/workspace-path.ts';
+import type { LockedTree } from './generated/skills/command-tools/command-check/catalog-selection.ts';
 
 const USAGE =
-  'node <技能目录>/tools/cmd-verify-plumb.ts (--file <plan.json> | --plans <plansDir>) (--run <runDir> | --knowledge <knowledgeDir>) [--item <item.json>] [--context-mode <state|node>] [--base-url <url>] [--model <id>] [--ca-file <pem>] [--ca-sha256 <hex>] [--cache-dir <dir>] [--no-cache] [--audit-out <jsonl>] [--strict-review] [--tree-only] [--judge <plumb|jev>] [--out <report.json>] [--key-stdin]';
+  'cmd-verify-plumb (--file <plan.json> | --plans <plansDir>) (--run <runDir> | --knowledge <knowledgeDir>) [--item <item.json>] [--context-mode <state|node>] [--base-url <url>] [--model <id>] [--ca-file <pem>] [--ca-sha256 <hex>] [--cache-dir <dir>] [--no-cache] [--audit-out <jsonl>] [--strict-review] [--tree-only] [--judge <plumb|jev>] [--out <report.json>] [--key-stdin]';
 const RULES = [
   'Plumb 的判断是未确认的模型判断，只作参考；命令对不对由命令树核对说了算（Hub 的 commands_catalog 检查，同 check-plan.ts，在 --run 目录的 run.json 与 knowledge/nodes.jsonl 上本地重算）。',
   '- 命令树核对通过而 Plumb 拒绝：标需人工复核（review_required），带 Plumb 的概率，不阻断，退出码 0；加 --strict-review 才阻断。',
   '- 命令树核对不通过：阻断（退出码 1），不论 Plumb 怎么说；先照 check-plan.ts 的同名问题改命令。',
   '- 命令树核对没有运行或没有结论（没有 --run 的冻结运行与命令树，或这一步缺事实）：只有 Plumb 的判断，它拒绝就阻断，并在这一步写明命令树核对为什么没有结论。',
-  '- --tree-only：不问 Plumb，只做命令树核对（使用者选定判断方式为 model 时由流水线带上）。命令树核对不通过照样阻断；通过就过；没有结论的步骤标需人工复核、状态未知并写明原因，不阻断，加 --strict-review 才阻断。一步命令也没有核对（计划都标为跳过，或没有一步下发设备命令）时状态也是未知，写明缺什么和下一步。此时工具本身不需要 --base-url 和密钥；但命令行声明（cmd-verify-plumb.cli.json）仍要求它们，守卫会拒绝没带它们的直接调用，所以这个选项由 pipeline.ts 运行，不由主代理手敲。',
-  '- --judge jev：由 Jev 判断，不问 Plumb（使用者选定判断方式为 jev 时由流水线带上，密钥只从标准输入第一行读入，不需要 --base-url）。Jev 的回答一律未确认、只作参考：每一步都标需人工复核并带 Jev 给的概率，不放行也不拒绝；命令树核对不通过的照样阻断。',
+  '- --tree-only：不问 Plumb，只做命令树核对（使用者选定判断方式为 model 时由流水线内部调用带上）。命令树核对不通过照样阻断；通过就过；没有结论的步骤标需人工复核、状态未知并写明原因，不阻断，加 --strict-review 才阻断。一步命令也没有核对（计划都标为跳过，或没有一步下发设备命令）时状态也是未知，写明缺什么和下一步。',
+  '- --judge jev：由 Jev 判断，不问 Plumb（使用者选定判断方式为 jev 时由流水线内部调用带上，密钥只从标准输入第一行读入，不需要 --base-url）。Jev 的回答一律未确认、只作参考：每一步都标需人工复核并带 Jev 给的概率，不放行也不拒绝；命令树核对不通过的照样阻断。',
   '- 步骤意图取这一步（块或顺序步骤）自己写的 description；没写就用用例标题，并在这一步的 disclosure 里说明，不借脑图里同位置的步骤，也不用作者步骤的摘要。',
 ].join('\n');
 
@@ -775,15 +773,4 @@ export async function runCmdVerifyPlumb(
   } catch (error) {
     return { code: 1, stdout: '', stderr: formatPlumbCliError(error) + '\n' };
   }
-}
-
-export async function main(argv: string[]): Promise<number> {
-  const res = await runCmdVerifyPlumb(argv);
-  if (res.stdout) process.stdout.write(res.stdout);
-  if (res.stderr) process.stderr.write(res.stderr);
-  return res.code;
-}
-
-if (process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url))) {
-  process.exitCode = await main(process.argv.slice(2));
 }

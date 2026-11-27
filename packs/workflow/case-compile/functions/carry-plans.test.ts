@@ -4,10 +4,11 @@ import { mkdtemp, mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { fidelityBrief } from '../functions/fidelity.ts';
-import { goodData } from '../functions/test-support.ts';
+import { fidelityBrief } from './fidelity.ts';
+import { goodData } from './test-support.ts';
+import { CallFailure } from './text.ts';
 import { briefFile, verdictFile } from './fidelity-brief.ts';
-import { main, type CarryIo } from './carry-plans.ts';
+import { carryPlansRun, type CarryIo } from './carry-plans.ts';
 
 const SOURCE_RUN = 'run_01aaaaaaaaaaaaaaaaaaaaaaaa';
 const TARGET_RUN = 'run_01bbbbbbbbbbbbbbbbbbbbbbbb';
@@ -31,27 +32,6 @@ const VERDICT_A = {
 };
 
 const shaHex = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex');
-
-async function runCli(argv: string[], io?: CarryIo): Promise<{ code: number; stdout: string; stderr: string }> {
-  const out: string[] = [];
-  const err: string[] = [];
-  const stdoutWrite = process.stdout.write.bind(process.stdout);
-  const stderrWrite = process.stderr.write.bind(process.stderr);
-  process.stdout.write = ((chunk: string | Uint8Array) => {
-    out.push(String(chunk));
-    return true;
-  }) as typeof process.stdout.write;
-  process.stderr.write = ((chunk: string | Uint8Array) => {
-    err.push(String(chunk));
-    return true;
-  }) as typeof process.stderr.write;
-  try {
-    return { code: await main(argv, io), stdout: out.join(''), stderr: err.join('') };
-  } finally {
-    process.stdout.write = stdoutWrite;
-    process.stderr.write = stderrWrite;
-  }
-}
 
 function makeSources() {
   return [
@@ -136,17 +116,15 @@ test('carry-plans selectively carries verified unchanged plans and fidelity arti
   const prevCwd = process.cwd();
   process.chdir(w.root);
   try {
-    const res = await runCli([
-      '--source', 'run1',
-      '--target', 'run2',
-      '--source-plans', 'plans1',
-      '--plans', 'plans2',
-      '--source-briefs', 'briefs1',
-      '--briefs', 'briefs2',
-      '--rework', '100000000000000002',
-    ]);
-    assert.equal(res.code, 0, res.stderr);
-    const out = JSON.parse(res.stdout);
+    const out = await carryPlansRun({
+      source: 'run1',
+      target: 'run2',
+      sourcePlans: 'plans1',
+      plans: 'plans2',
+      sourceBriefs: 'briefs1',
+      briefs: 'briefs2',
+      rework: ['100000000000000002'],
+    });
     assert.equal(out.schema, 'carry-plans@1');
     assert.equal(out.source_run, SOURCE_RUN);
     assert.equal(out.target_run, TARGET_RUN);
@@ -155,7 +133,7 @@ test('carry-plans selectively carries verified unchanged plans and fidelity arti
     assert.deepEqual(out.needs_recheck, ['plans2/03.json']);
 
     assert.equal(out.carried.length, 2);
-    const c1Entry = out.carried.find((c: Record<string, unknown>) => c.item === 'doc:c1');
+    const c1Entry = out.carried.find((c) => c.item === 'doc:c1');
     assert.ok(c1Entry);
     assert.equal(c1Entry.fidelity, 'reused');
     assert.equal(c1Entry.sha256, shaHex(w.p1Bytes));
@@ -164,7 +142,7 @@ test('carry-plans selectively carries verified unchanged plans and fidelity arti
     assert.equal(c1Entry.verdict_verified, true);
     assert.deepEqual(await readFile(join(w.targetPlans, '00.json')), w.p1Bytes);
 
-    const c4Entry = out.carried.find((c: Record<string, unknown>) => c.item === 'doc:c4');
+    const c4Entry = out.carried.find((c) => c.item === 'doc:c4');
     assert.ok(c4Entry);
     assert.equal(c4Entry.fidelity, 'stripped');
     assert.equal(c4Entry.verified, true);
@@ -191,68 +169,52 @@ test('carry-plans fails closed on mismatched build/root/sources, changed item sp
     const run2BadBuild = JSON.parse(await readFile(join(w.targetDir, 'run.json'), 'utf8'));
     run2BadBuild.build = 'Rel_ORBIT_2';
     await writeFile(join(w.targetDir, 'run.json'), JSON.stringify(run2BadBuild));
-    const badBuild = await runCli(['--source', 'run1', '--target', 'run2', '--source-plans', 'plans1', '--plans', 'plans_bad_build']);
-    assert.equal(badBuild.code, 1);
-    assert.match(badBuild.stderr, /build|构建/);
+    await assert.rejects(carryPlansRun({ source: 'run1', target: 'run2', sourcePlans: 'plans1', plans: 'plans_bad_build' }), /build|构建/);
     await assert.rejects(readdir(join(w.root, 'plans_bad_build')));
 
     run2BadBuild.build = 'Rel_ORBIT_1';
     run2BadBuild.product = 'other-product';
     await writeFile(join(w.targetDir, 'run.json'), JSON.stringify(run2BadBuild));
-    const badProd = await runCli(['--source', 'run1', '--target', 'run2', '--source-plans', 'plans1', '--plans', 'plans_bad_product']);
-    assert.equal(badProd.code, 1);
-    assert.match(badProd.stderr, /product|产品/);
+    await assert.rejects(carryPlansRun({ source: 'run1', target: 'run2', sourcePlans: 'plans1', plans: 'plans_bad_product' }), /product|产品/);
 
     run2BadBuild.product = 'orbit';
     run2BadBuild.root = '9'.repeat(64);
     await writeFile(join(w.targetDir, 'run.json'), JSON.stringify(run2BadBuild));
-    assert.equal((await runCli(['--source', 'run1', '--target', 'run2', '--source-plans', 'plans1', '--plans', 'plans_bad_root'])).code, 1);
+    await assert.rejects(carryPlansRun({ source: 'run1', target: 'run2', sourcePlans: 'plans1', plans: 'plans_bad_root' }), CallFailure);
 
     run2BadBuild.root = 'e'.repeat(64);
     run2BadBuild.sources[1].reference = 'src:' + '0'.repeat(64);
     await writeFile(join(w.targetDir, 'run.json'), JSON.stringify(run2BadBuild));
-    assert.equal((await runCli(['--source', 'run1', '--target', 'run2', '--source-plans', 'plans1', '--plans', 'plans_bad_src'])).code, 1);
+    await assert.rejects(carryPlansRun({ source: 'run1', target: 'run2', sourcePlans: 'plans1', plans: 'plans_bad_src' }), CallFailure);
 
     run2BadBuild.sources = makeSources();
     run2BadBuild.parameters = { scope: { words: '只要 1 号', cases: ['100000000000000001', '100000000000000004'] } };
     run2BadBuild.items[3].fields.recomposition = { record: { ...RECORD_A, atoms: [...RECORD_A.atoms, { id: 'a3', kind: 'action', text: '新增动作' }] } };
     await writeFile(join(w.targetDir, 'run.json'), JSON.stringify(run2BadBuild));
-    const scoped = await runCli(['--source', 'run1', '--target', 'run2', '--source-plans', 'plans1', '--plans', 'plans_scoped']);
-    assert.equal(scoped.code, 0, scoped.stderr);
-    const scopedOut = JSON.parse(scoped.stdout);
+    const scopedOut = await carryPlansRun({ source: 'run1', target: 'run2', sourcePlans: 'plans1', plans: 'plans_scoped' });
     assert.deepEqual(scopedOut.skipped.spec_changed, ['100000000000000004']);
     assert.ok(scopedOut.skipped.out_of_scope.includes('100000000000000002'));
     assert.deepEqual((await readdir(join(w.root, 'plans_scoped'))).sort(), ['00.json']);
 
     run2BadBuild.parameters = { scope: { words: '只要 1 号', cases: ['100000000000000001', '100000000000000004'] }, exclude: ['100000000000000004'] };
     await writeFile(join(w.targetDir, 'run.json'), JSON.stringify(run2BadBuild));
-    const scopedExcluded = await runCli(['--source', 'run1', '--target', 'run2', '--source-plans', 'plans1', '--plans', 'plans_scoped_excluded']);
-    assert.equal(scopedExcluded.code, 0, scopedExcluded.stderr);
-    const scopedExcludedOut = JSON.parse(scopedExcluded.stdout);
+    const scopedExcludedOut = await carryPlansRun({ source: 'run1', target: 'run2', sourcePlans: 'plans1', plans: 'plans_scoped_excluded' });
     assert.ok(scopedExcludedOut.skipped.excluded.includes('100000000000000004'), JSON.stringify(scopedExcludedOut.skipped));
     assert.ok(scopedExcludedOut.skipped.out_of_scope.includes('100000000000000002'));
     assert.deepEqual((await readdir(join(w.root, 'plans_scoped_excluded'))).sort(), ['00.json']);
 
-    const collision = await runCli(['--source', 'run1', '--target', 'run2', '--source-plans', 'plans1', '--plans', 'plans_scoped']);
-    assert.equal(collision.code, 1);
-    assert.match(collision.stderr, /^已被占用：.*已存在/);
+    await assert.rejects(carryPlansRun({ source: 'run1', target: 'run2', sourcePlans: 'plans1', plans: 'plans_scoped' }), (e: any) => e instanceof CallFailure && e.category === 'occupied' && /已存在/.test(e.fact));
 
     await symlink(join(w.sourcePlans, '00.json'), join(w.sourcePlans, 'link.json'));
-    const symRes = await runCli(['--source', 'run1', '--target', 'run2', '--source-plans', 'plans1', '--plans', 'plans_sym']);
-    assert.equal(symRes.code, 1);
-    assert.match(symRes.stderr, /符号链接/);
+    await assert.rejects(carryPlansRun({ source: 'run1', target: 'run2', sourcePlans: 'plans1', plans: 'plans_sym' }), /符号链接/);
     await rm(join(w.sourcePlans, 'link.json'));
 
-    const escapeRes = await runCli(['--source', 'run1', '--target', 'run2', '--source-plans', 'plans1', '--plans', '../outside']);
-    assert.equal(escapeRes.code, 1);
-    assert.match(escapeRes.stderr, /超出当前工作目录/);
+    await assert.rejects(carryPlansRun({ source: 'run1', target: 'run2', sourcePlans: 'plans1', plans: '../outside' }), /超出当前工作目录/);
 
     const tamperedIo: CarryIo = {
       readBack: async () => Buffer.from('tampered'),
     };
-    const shaFail = await runCli(['--source', 'run1', '--target', 'run2', '--source-plans', 'plans1', '--plans', 'plans_sha_fail'], tamperedIo);
-    assert.equal(shaFail.code, 1);
-    assert.match(shaFail.stderr, /^暂时不可用：.*SHA-256/);
+    await assert.rejects(carryPlansRun({ source: 'run1', target: 'run2', sourcePlans: 'plans1', plans: 'plans_sha_fail' }, tamperedIo), (e: any) => e instanceof CallFailure && e.category === 'temporarily_unavailable' && /SHA-256/.test(e.fact));
   } finally {
     process.chdir(prevCwd);
     await rm(w.root, { recursive: true, force: true });

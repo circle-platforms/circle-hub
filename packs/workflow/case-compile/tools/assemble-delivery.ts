@@ -4,35 +4,106 @@ import { realpathSync } from 'node:fs';
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { SYSEXITS, clientErrorExitCode, failExit } from '../functions/sysexits.ts';
 import { isRecord, failCall, CallFailure, localMinute } from '../functions/text.ts';
 import { generateWorkbookSet, GENERATOR } from '../functions/generate.ts';
 import { volumeOrder, type MovedCase } from '../functions/channels.ts';
-import { JUDGE_LINES, openedJudge, openRecordBelongs, closingHints, modelCheckpointsOf, neverReachedBed, unsentOf, type Unsent, assemble, auditKey, auditPasses, closeFailed, closeUnrun, caseConclusion, caseBasisOf, REPORT_FILES, CLOSING, resultLine, deliveryReport, evidenceProblems, failureLine, lockedStatements, parseRunJobs, readNotes, reworked, settledDispatch, STATUS, terminalLabel, trailingUnreached, unexecutedAfter, unsuccessfulReport, type CaseOutcome, type ModelCheckpoint, type ConflictGround, type Dispatch, type JobRow, type MissingFact, type Original, type OutOfScopeCase, type ReportInput, type RowAudit, type ScopeSummary } from '../functions/delivery.ts';
+import { deviceOutputs, JUDGE_LINES, openedJudge, openRecordBelongs, closingHints, modelCheckpointsOf, neverReachedBed, ranRows, reportableProse, unsentOf, type Unsent, assemble, auditKey, auditPasses, closeFailed, closeUnrun, caseConclusion, caseBasisOf, REPORT_FILES, CLOSING, resultLine, deliveryReport, evidenceProblems, failureLine, lockedStatements, parseRunJobs, readNotes, reworked, settledDispatch, STATUS, terminalLabel, trailingUnreached, unexecutedAfter, unsuccessfulReport, type CaseNote, type CaseOutcome, type ModelCheckpoint, type ConflictGround, type Dispatch, type JobRow, type MissingFact, type Original, type OutOfScopeCase, type ReportInput, type RowAudit, type ScopeSummary } from '../functions/delivery.ts';
+import { latestReturns, NOTES_DIRECTORY, roundDirectories, type CaseView, type StateView } from '../functions/round-position.ts';
 import { canonicalJson } from '../functions/canonical-json.ts';
 import { HubReplyError, RUN_ID, sha256 } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 import { fetchBytesRetrying, getRetrying, downloadRetryControl, KNOWLEDGE_MAX_BYTES, KNOWLEDGE_TIMEOUT_MS, readSubmittedFileBytes, readTokenFromStdin, requireBearerToken, type RetryControl } from '../functions/hub-retry.ts';
-import { fetchRunInputs, type RunInputs } from './fetch-run.ts';
-import { passReviewInputs, satisfiedRecipes } from './generate-workbook.ts';
+import { fetchRunInputs, type RunInputs } from '../functions/fetch-run.ts';
+import { passReviewInputs, satisfiedRecipes } from '../functions/generate-workbook.ts';
 import { parsedPlanFile } from './submit-plans.ts';
-import { afterDelivery } from '../functions/next-step.ts';
 import { DEFAULT_DOCS, hubTools, NotReady, refusalWords, type CallTool } from './open-compile.ts';
 
-const OPTIONS = { hub: true, runs: true, notes: true, out: true, open: true, recompose: false, name: false, 'keep-booking': false, 'release-booking': false } as const;
+const OPTIONS = { hub: true, runs: true, notes: false, state: false, returns: false, out: true, open: true, recompose: false, name: false, 'keep-booking': false, 'release-booking': false } as const;
 const BOOKING_OPTIONS = '；预订另有可选的 --keep-booking yes（保留）和 --release-booking yes（释放），不能一起写';
 function options(argv: string[]): Record<string, string> {
   const values: Record<string, string> = {};
   for (let i = 0; i < argv.length; i += 2) {
     const key = argv[i]?.startsWith('--') ? argv[i].slice(2) : '';
-    if (!Object.hasOwn(OPTIONS, key) || !argv[i + 1] || Object.hasOwn(values, key)) failCall('invalid_parameters', `参数写法：--hub --runs --notes --out --open 必填，--recompose --name 可选，每个只写一次${BOOKING_OPTIONS}`, '请使用 --hub、--runs、--notes、--out 和 --open 的合法写法重试');
+    if (!Object.hasOwn(OPTIONS, key) || !argv[i + 1] || Object.hasOwn(values, key)) failExit('invalid_parameters', `参数写法：--hub --runs --notes --out --open 必填，--recompose --name 可选，每个只写一次${BOOKING_OPTIONS}`, '请使用 --hub、--runs、--notes、--out 和 --open 的合法写法重试', { exitCode: SYSEXITS.EX_USAGE });
     values[key] = argv[i + 1];
   }
   const missing = Object.entries(OPTIONS).filter(([key, required]) => required && !values[key]).map(([key]) => '--' + key);
+  if (!values.notes && !values.state) missing.push('--notes');
   if (missing.length) {
-    failCall('invalid_parameters', `缺少参数：${missing.join('、')}${missing.includes('--notes') ? '（--notes 为模型手写的说明 JSON 文件路径）' : ''}${missing.includes('--open') ? '（--open 为这一轮用的开运行记录，pipeline.json 的 open）' : ''}。参数写法：--hub --runs --notes --out --open 必填，--recompose --name 可选，每个只写一次${BOOKING_OPTIONS}`, '请使用 --hub、--runs、--notes、--out 和 --open 的合法写法重试');
+    failExit('invalid_parameters', `缺少参数：${missing.join('、')}${missing.includes('--notes') ? '（--notes 为模型手写的说明 JSON 文件路径）' : ''}${missing.includes('--open') ? '（--open 为这一轮用的开运行记录，pipeline.json 的 open）' : ''}。参数写法：--hub --runs --notes --out --open 必填，--recompose --name 可选，每个只写一次${BOOKING_OPTIONS}`, '请使用 --hub、--runs、--notes、--out 和 --open 的合法写法重试', { exitCode: SYSEXITS.EX_USAGE });
   }
-  if (values['keep-booking'] !== undefined && values['release-booking'] !== undefined) failCall('invalid_parameters', '--keep-booking 和 --release-booking 不能一起写：一个要保留预订，一个要释放它', '只写其中一个后重试');
-  for (const key of ['keep-booking', 'release-booking']) if (values[key] !== undefined && values[key] !== 'yes') failCall('invalid_parameters', `--${key} 只能写 yes`, `要${key === 'keep-booking' ? '保留' : '释放'}预订就写 --${key} yes，不要就不写这个选项`);
+  if (values['keep-booking'] !== undefined && values['release-booking'] !== undefined) failExit('invalid_parameters', '--keep-booking 和 --release-booking 不能一起写：一个要保留预订，一个要释放它', '只写其中一个后重试', { exitCode: SYSEXITS.EX_USAGE });
+  for (const key of ['keep-booking', 'release-booking']) if (values[key] !== undefined && values[key] !== 'yes') failExit('invalid_parameters', `--${key} 只能写 yes`, `要${key === 'keep-booking' ? '保留' : '释放'}预订就写 --${key} yes，不要就不写这个选项`, { exitCode: SYSEXITS.EX_USAGE });
   return values;
+}
+
+const CAUSE_CHARS = 200, REASON_CHARS = 600, EVIDENCE_CHARS = 300;
+const REFERENCE_RE = /(?:run|usr|exe)_[a-z0-9]{26}\b|(?:src|rec):[a-f0-9]{64}|tree:[a-f0-9]{64}(?:\/[^\s，；。]+)?/gu;
+const clipText = (text: string, chars: number): string => (text.length > chars ? `${text.slice(0, chars - 1)}…` : text);
+const plainWords = (text: string): string => text.replace(REFERENCE_RE, '（对应记录见机器资料）').replace(/\s+/g, ' ').trim();
+const readJsonOrNull = async (path: string): Promise<unknown> => { try { return JSON.parse(await readFile(path, 'utf8')); } catch { return null; } };
+const lastOwnLine = (texts: readonly string[]): string | undefined => {
+  for (const text of texts) {
+    const line = text.replace(/\r/g, '').split('\n').map((row) => row.trim()).filter((row) => row !== '' && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(row) && row.length <= EVIDENCE_CHARS).at(-1);
+    if (line !== undefined) return line;
+  }
+  return undefined;
+};
+function neverRanNote(c: CaseView): CaseNote {
+  const reason = clipText(plainWords(c.excluded ?? c.stopped ?? '没有记下原因'), REASON_CHARS);
+  return {
+    judged: `无结论：这条原始用例的自动化用例没有写成，没有上机验证。停下的原因（取自编译流水线的记录）：${reason}`,
+    cause: clipText(`没有写成，没有上机验证：${reason}`, CAUSE_CHARS),
+    remedy: '由使用者决定：补充停下原因里缺的资料后重新编译这一条，或这次不再编译它。',
+  };
+}
+export async function finalNotes(input: { state: string; returns?: string; add?: string[]; drop?: string[] }): Promise<{ notes: { cases: Record<string, CaseNote> }; delivered: string[]; undelivered: Array<{ autoid: string; source: string }> }> {
+  const raw = await readJsonOrNull(input.state);
+  if (!isRecord(raw) || raw.schema !== 'compile-pipeline@1' || !Array.isArray(raw.cases)) failCall('invalid_parameters', `--state ${input.state} 不是流水线的状态文件`, '写 pipeline.json');
+  const state = raw as unknown as StateView;
+  const record = typeof state.open === 'string' ? await readJsonOrNull(state.open) : null;
+  const left = isRecord(record) && Array.isArray(record.exclude) ? record.exclude.filter((value): value is string => typeof value === 'string') : [];
+  const rows = input.returns === undefined ? null : ranRows(await readJsonOrNull(join(input.returns, 'index.json')));
+  const byCase = new Map((rows ?? []).map((row) => [String(row.item), row]));
+  const members = state.cases.filter((c) => c.stage === 'ready');
+  const whole = rows !== null && members.length > 0 && members.every((c) => byCase.get(c.autoid)?.verdict === 'pass');
+  const delivered = whole ? members.map((c) => c.autoid) : [];
+  const dropped = new Set(input.drop ?? []);
+  const wanted = [...new Set([...state.cases.map((c) => c.autoid), ...left, ...(input.add ?? [])])].filter((autoid) => !delivered.includes(autoid) && !dropped.has(autoid));
+  const rounds = roundDirectories(state).reverse();
+  const candidates: Array<{ autoid: string; source: string; note: CaseNote }> = [];
+  for (const autoid of wanted) {
+    const c = state.cases.find((row) => row.autoid === autoid);
+    let found: { autoid: string; source: string; note: CaseNote } | null = null;
+    if (c) for (const round of rounds) {
+      const kept = await readJsonOrNull(join(round, NOTES_DIRECTORY, `${c.plan.index}.json`));
+      const note = isRecord(kept) && isRecord(kept.cases) && isRecord(kept.cases[autoid]) ? kept.cases[autoid] : null;
+      if (!note) continue;
+      try { found = { autoid, source: 'analysis', note: readNotes({ cases: { [autoid]: note } }, [autoid]).cases[autoid]! }; break; } catch { continue; }
+    }
+    if (found) { candidates.push(found); continue; }
+    if (!c) { candidates.push({ autoid, source: 'excluded', note: { judged: '无结论：使用者要求这次先不编译这条原始用例，没有上机验证。', remedy: '由使用者决定什么时候补编。' } }); continue; }
+    let texts: string[] = [];
+    for (const round of rounds) {
+      const returned = await latestReturns(round);
+      if (!returned) continue;
+      texts = await deviceOutputs(returned.dir, autoid);
+      if (texts.length) break;
+    }
+    if (!texts.length) { candidates.push({ autoid, source: 'pipeline', note: neverRanNote(c) }); continue; }
+    const passed = byCase.get(autoid)?.verdict === 'pass';
+    const evidence = lastOwnLine(texts);
+    candidates.push({
+      autoid, source: 'pipeline',
+      note: {
+        judged: passed ? '无结论：这条在最近一次上机验证里通过，但这次没有整体通过的交付卷，尚不能交付。' : '无结论：这条在最近一次上机验证里没有通过，失败分析没有交回可采用的结论。',
+        cause: passed ? '最近一次上机通过，但交付卷没有整体通过，没有整卷核验通过的交付卷。' : '最近一次上机没有通过，失败分析没有交回可采用的结论。',
+        remedy: '由使用者核对设备输出后决定下一步。',
+        ...(evidence === undefined ? {} : { evidence }),
+      },
+    });
+  }
+  return { notes: { cases: Object.fromEntries(candidates.map((row) => [row.autoid, row.note])) }, delivered, undelivered: candidates.map((row) => ({ autoid: row.autoid, source: row.source })) };
 }
 const json = (value: unknown) => Buffer.from(JSON.stringify(value, null, 2) + '\n');
 function hubDocument(bytes: Uint8Array): unknown {
@@ -184,7 +255,9 @@ function openedBooking(record: unknown): OpenedBooking | null {
   if (!isRecord(record)) return null;
   const acquired = record.booking_acquired;
   if (acquired !== undefined && acquired !== true) failCall('invalid_parameters', `--open 里的 booking_acquired 是 ${JSON.stringify(acquired).slice(0, 40)}，只能是 true（没有这一项就是这次编译没有自己预订测试环境）`, '--open 写 open-compile.ts 写的文件，不手改');
-  if (typeof record.booking === 'string' && RUN_ID.test(record.booking)) return { run: record.booking, acquired: acquired === true, inventory: typeof record.inventory === 'string' && record.inventory ? record.inventory : DEFAULT_DOCS.inventory };
+  if (typeof record.booking === 'string' && RUN_ID.test(record.booking)) {
+    return { run: record.booking, acquired: acquired === true, inventory: typeof record.inventory === 'string' && record.inventory ? record.inventory : DEFAULT_DOCS.inventory };
+  }
   if (acquired === true) failCall('invalid_parameters', '--open 说这次编译自己预订了测试环境，却没有写预订的运行编号（booking）', '--open 写 open-compile.ts 写的文件，不手改');
   return null;
 }
@@ -203,10 +276,14 @@ async function releaseBooking(call: CallTool, run: string, inventory: string): P
     return { run, state: 'unknown', reason: (error instanceof NotReady ? error.message.replace(CLIENT_ADVICE, '') : `释放没有做成：${error instanceof Error ? error.message : String(error)}`).slice(0, 300) };
   }
 }
-async function settleBooking(booking: OpenedBooking, args: Record<string, string>, call: CallTool): Promise<Settled> {
-  if (args['keep-booking'] !== undefined) return { run: booking.run, state: 'kept', asked: true };
-  if (!booking.acquired && args['release-booking'] === undefined) return { run: booking.run, state: 'kept', asked: false };
-  return releaseBooking(call, booking.run, booking.inventory);
+function bookingSettlement(booking: OpenedBooking, args: Record<string, string>, call: CallTool): () => Promise<Settled> {
+  const keep = args['keep-booking'] !== undefined;
+  if (keep || (!booking.acquired && args['release-booking'] === undefined)) {
+    return async () => ({ run: booking.run, state: 'kept', asked: keep });
+  }
+  const { run, inventory } = booking;
+  if (typeof inventory !== 'string' || !inventory) failCall('invalid_parameters', '开编译记录没有绑定的设备清单', '使用带本次预订清单的开编译记录');
+  return () => releaseBooking(call, run, inventory);
 }
 const bookingJson = (settled: Settled) => ({ run: settled.run, state: settled.state, ...('reason' in settled && settled.reason ? { reason: settled.reason } : {}) });
 function bookingReply(settled: Settled): string {
@@ -226,7 +303,8 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     const args = options(argv);
     const runs = [...new Set(args.runs.split(',').map((v) => v.trim()).filter(Boolean))];
     if (!runs.length || runs.some((run) => !RUN_ID.test(run)) || (args.recompose !== undefined && !RUN_ID.test(args.recompose))) failCall('invalid_parameters', '--runs 请按上机验证的先后顺序填写编号，以逗号分隔；--recompose 请填写用例重组的编号', '请核对运行、范围、产物身份和原始输入，修正后重试');
-    const notesValue = parsedPlanFile(`说明文件 ${basename(args.notes)}`, await readSubmittedFileBytes(args.notes, 'notes'));
+    const notesValue = args.notes ? parsedPlanFile(`说明文件 ${basename(args.notes)}`, await readSubmittedFileBytes(args.notes, 'notes')) : null;
+    if (args.state && !args.notes) await finalNotes({ state: args.state, ...(args.returns ? { returns: args.returns } : {}) });
     // The record that opened this compile says who judged its commands and scenarios (no field means Plumb); the report says it in a line the program writes.
     const openRecord = parsedPlanFile(`开运行记录 ${basename(args.open)}`, await readSubmittedFileBytes(args.open, 'open'));
     const judge = openedJudge(openRecord);
@@ -432,7 +510,14 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     }
     const assembly = assemble(inScope, dispatches);
     const undelivered = assembly.cases.filter((c) => c.status !== 'delivered').map((c) => c.autoid);
-    const notes = readNotes(notesValue, undelivered);
+    const deliveredIds = assembly.cases.filter((c) => c.status === 'delivered').map((c) => c.autoid);
+    const rawNotes = notesValue ?? (await finalNotes({
+      state: args.state!,
+      ...(args.returns ? { returns: args.returns } : {}),
+      add: undelivered,
+      drop: deliveredIds,
+    })).notes;
+    const notes = readNotes(rawNotes, undelivered);
     const unissuedPlans = assembly.cases.filter(c => c.status === 'unrun' && (unsent.some(u => u.items.includes(c.autoid)) || c.not_executed?.length));
     if (unissuedPlans.length) {
       const volume = assembly.unsuccessful ?? { items: [], sources: {} };
@@ -599,13 +684,14 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     };
     outputs.push({ name: REPORT_FILES.summary, bytes: json(summary) });
 
+    const settleBooking = booking && !hints.length ? bookingSettlement(booking, args, hubTools(origin, bearer, RELEASE_TIMEOUT_MS)) : null;
     await emptyOrAbsent(args.out);
     await mkdir(args.out, { recursive: true, mode: 0o700 });
     const written: string[] = []; const files: Record<string, string> = {};
     try { for (const { name, bytes } of outputs) { const path = join(args.out, name); await writeFile(path, bytes, { flag: 'wx', mode: 0o600 }); written.push(path); files[name] = sha256(bytes); } if (canonicalJson(Object.keys(files).sort()) !== canonicalJson(input.artifacts.slice().sort())) failCall('invalid_parameters', '实际写出的文件与报告清单不一致，交付目录已撤回', '请核对运行、范围、产物身份和原始输入，修正后重试'); }
     catch (error) { await Promise.all(written.map((path) => rm(path, { force: true }))); throw error; }
     const out = resolve(args.out);
-    const bookingOutcome = booking && !hints.length ? await settleBooking(booking, args, hubTools(origin, bearer, RELEASE_TIMEOUT_MS)) : null;
+    const bookingOutcome = settleBooking ? await settleBooking() : null;
     process.stdout.write(JSON.stringify({
       out,
       totals: assembly.totals,
@@ -613,12 +699,13 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       files,
       runs: dispatches.map((d) => d.run),
       added_runs: added,
+      cases: assembly.cases.map((c) => ({ autoid: c.autoid, title: originals[c.autoid]?.title ?? null, status: c.status, label: STATUS[c.status], ...(c.closing ? { closing: c.closing, closing_label: CLOSING[c.closing] } : {}) })),
       hints,
       ...(bookingOutcome ? { booking: bookingJson(bookingOutcome) } : {}),
       reply: [replyText(out, Object.keys(files), assembly.cases, input), ...(bookingOutcome ? [bookingReply(bookingOutcome)] : [])].join('\n'),
-      message: [afterDelivery(hints.length), ...(bookingOutcome ? bookingNext(bookingOutcome) : [])].join('。'),
+      message: [hints.length ? `交付目录还缺 ${hints.length} 项（见 hints）` : '交付目录已组好', ...(bookingOutcome ? bookingNext(bookingOutcome) : [])].join('。'),
     }) + '\n');
-    return hints.length ? 1 : 0;
-  } catch (error) { process.stderr.write(formatClientCallError(error) + '\n'); return 1; }
+    return hints.length ? SYSEXITS.EX_DATAERR : SYSEXITS.EX_OK;
+  } catch (error) { process.stderr.write(formatClientCallError(error) + '\n'); return clientErrorExitCode(error); }
 }
 if (process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url))) process.exitCode = await main(process.argv.slice(2));

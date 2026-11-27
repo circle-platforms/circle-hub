@@ -1,4 +1,7 @@
 import { createHash } from 'node:crypto';
+import { existsSync, realpathSync } from 'node:fs';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { parseRuntimeContract, type CommandDomainProbe } from './runtime-contract.ts';
 import { parseManifest } from './manifest.ts';
 import { parseProfile } from './profile.ts';
@@ -8,9 +11,10 @@ import { commandDefinitions, runnerRule, type CatalogCommandDefinition } from '.
 import { commandIdentity, compileGrammar } from './generated/skills/command-tools/command-check/grammar.ts';
 import { readCommandPolicy, within } from './generated/skills/command-tools/command-check/command-policy.ts';
 import { identityOf } from './typed-contract.ts';
-import { isRecord } from './text.ts';
+import { failCall, isRecord } from './text.ts';
 import { planDataOf } from './subject.ts';
 import { planStateOf } from './plan-state.ts';
+import { resolveCwdRoots, resolveExistingFileInsideCwd, resolveInsideCwd } from '../tools/workspace-path.ts';
 import type { CommandIdentity } from '../../../../contracts/generated/shared-interfaces.ts';
 
 export interface PrecheckInputs { root: string; contract: unknown; profile: unknown; inventory: unknown; catalog: unknown; plan: unknown }
@@ -100,4 +104,26 @@ export async function collectCommandDomainObservations(input: PrecheckInputs, re
     } catch { row.gaps.push(gap(query.mapping.pointer, '只读探测没有交付可核验观察', '由运输维护者核对原请求与只读回执；不据此判断设备状态')); }
   }
   return output;
+}
+
+export async function runDomainPrecheck(options: { inputPath: string; outPath: string; cwdPath?: string }): Promise<{ rows: number; queries: number; missing: number; sha256: string }> {
+  const cwd = resolveCwdRoots(options.cwdPath), input = resolveExistingFileInsideCwd(cwd, options.inputPath, 'input');
+  const target = resolveInsideCwd(cwd, options.outPath, 'out');
+  let existing = dirname(target.canonical);
+  while (!existsSync(existing)) existing = dirname(existing);
+  let ancestor = realpathSync(existing);
+  while (true) {
+    if (existsSync(join(ancestor, '.git'))) failCall('permission_denied', '报告目录位于 Git 工作树', '改用 Git 外的私有工作目录后重试', { path: options.outPath });
+    const next = dirname(ancestor); if (next === ancestor) break; ancestor = next;
+  }
+  const bytes = await readFile(input.canonical);
+  let value: unknown;
+  try { value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)); } catch { failCall('invalid_parameters', '冻结资料不是合法 UTF-8 JSON', '修正资料语法，不修改来源原文冒充有效记录', { path: options.inputPath }); }
+  const required = ['root', 'contract', 'profile', 'inventory', 'catalog', 'plan'];
+  if (!isRecord(value) || Object.keys(value).some(key => !required.includes(key)) || required.some(key => !Object.hasOwn(value, key)) || typeof value.root !== 'string') failCall('invalid_parameters', '冻结资料字段不符合声明', '只提供 root、contract、profile、inventory、catalog、plan 六项完整资料', { path: options.inputPath });
+  const report = commandDomainPrecheck(value as unknown as PrecheckInputs);
+  const output = Buffer.from(JSON.stringify({ ...report, input_sha256: digest(bytes) }, null, 2) + '\n');
+  await mkdir(dirname(target.canonical), { recursive: true, mode: 0o700 });
+  await writeFile(target.canonical, output, { mode: 0o600, flag: 'wx' });
+  return { rows: report.rows.length, queries: report.rows.filter(row => row.query !== null).length, missing: report.gaps.length + report.rows.reduce((n, row) => n + row.gaps.length, 0), sha256: digest(output) };
 }

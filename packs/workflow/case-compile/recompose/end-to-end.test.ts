@@ -1,8 +1,8 @@
-import { assembleRecompose } from '../tools/seal-recompose.ts';
+import { assembleRecompose } from '../functions/seal-recompose.ts';
 import { submissionFor } from './tools/submit-records.ts';
 import { fixture as blockFixture, plan as blockPlan, call as blockCall } from '../testing/blocks.ts';
 import { signTypedRuntime } from '../testing/typed-fixtures.ts';
-import { satisfiedRecipe } from '../tools/generate-workbook.ts';
+import { satisfiedRecipe } from '../functions/generate-workbook.ts';
 import { generateWorkbook } from '../functions/generate.ts';
 // The real run engine, registry, record reader and sandboxes; all systems and model decisions are synthetic.
 import assert from 'node:assert/strict';

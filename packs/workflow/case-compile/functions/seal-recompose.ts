@@ -1,9 +1,5 @@
-import { formatClientCallError } from '../functions/client-cli.ts';
 // Client-side lossless assembly only. This never confers Hub admission or chooses a semantic state.
-import { readFileSync, writeFileSync } from 'node:fs';
-import { createHash } from 'node:crypto';
-import { CallFailure, parseCliOptions } from '../functions/text.ts';
-import { resolveRun } from './workspace-path.ts';
+import { CallFailure } from './text.ts';
 const object = (v: unknown): v is Record<string, any> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const body = (v: any, kind: string) => object(v) && v.kind === kind && object(v.body) ? v.body : v;
 export function assembleRecompose(runExport: unknown, parts: unknown[], model: string) {
@@ -36,24 +32,4 @@ export function assembleRecompose(runExport: unknown, parts: unknown[], model: s
     }
     const missing = run.items.filter((i: any) => !latest.has(i.id)).map((i: any) => i.id), draft = { run: run.run, model, items: run.items.map((i: any) => ({ item: i.id, handling: 'handled', slots: { record: latest.has(i.id) ? [latest.get(i.id)] : [] } })) };
     return { draft, missing, admitted: false as const };
-}
-if (import.meta.main) {
-    try {
-        const opts = parseCliOptions(process.argv.slice(2), { run: true, parts: true, model: true, out: true }, 'seal-recompose.ts --run <运行目录> --parts <提交数组JSON> --model <模型标识> --out <新文件>');
-        const readJson = (path: string, argument: string): unknown => {
-            const bytes = readFileSync(path);
-            try { return JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)); }
-            catch { throw new CallFailure('invalid_parameters', `${argument} 不是完整的 UTF-8 JSON`, '重新导出本次运行对应的完整原始 JSON 文件后重试', { path }); }
-        };
-        const run = readJson(resolveRun(opts.run!).file.lexical, '--run'), parts = readJson(opts.parts!, '--parts');
-        if (!Array.isArray(parts))
-            throw new CallFailure("invalid_parameters", '请使用原始的用例重组结果', "把 --parts 指向保存原始重组提交的 JSON 数组，而非单条计划或运行导出");
-        const result = assembleRecompose(run, parts, opts.model!), bytes = JSON.stringify(result.draft, null, 2) + '\n';
-        writeFileSync(opts.out!, bytes, { flag: 'wx', mode: 0o600 });
-        console.log(JSON.stringify({ preview: true, admitted: false, items: result.draft.items.length, missing: result.missing.length, sha256: createHash('sha256').update(bytes).digest('hex'), next_action: result.missing.length ? '用例重组模型继续逐条补齐原始用例' : '把重组后的用例交给 Hub，重新核对全部原始用例' }));
-    }
-    catch (error) {
-        process.stderr.write(formatClientCallError(error) + '\n');
-        process.exitCode = 1;
-    }
 }

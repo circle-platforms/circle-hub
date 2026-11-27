@@ -7,10 +7,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { createHash } from 'node:crypto';
-import { main as importedMain } from './fetch-run.ts';
-import { readSourceBytes } from '../functions/source-materials.ts';
+import { fetchRunToDir } from './fetch-run.ts';
+import { readSourceBytes } from './source-materials.ts';
+import { formatClientCallError } from './client-cli.ts';
+import type { RetryControl } from './hub-retry.ts';
 
-const main: typeof importedMain = (argv, token, retry) => importedMain(argv, token, { ...retry, sourceCacheDirectory: false });
+const fetchRun = (input: { origin: string; bearer: string; run: string; out: string }, retry?: RetryControl) =>
+  fetchRunToDir(input, { ...retry, sourceCacheDirectory: false });
 
 const RUN = 'run_01aaaaaaaaaaaaaaaaaaaaaaaa';
 const OTHER = 'run_01bbbbbbbbbbbbbbbbbbbbbbbb';
@@ -34,21 +37,20 @@ async function hub(change: (sources: Map<string, Buffer>) => void = () => {}, al
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address() as { port: number };
-  return { url: `http://127.0.0.1:${port}/mcp`, requests: () => requests, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
+  return { url: `http://127.0.0.1:${port}`, requests: () => requests, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
 }
-async function stderrOf(run: () => Promise<number>): Promise<{ code: number; text: string }> {
-  const written: string[] = []; const write = process.stderr.write.bind(process.stderr);
-  process.stderr.write = ((chunk: string | Uint8Array) => { written.push(String(chunk)); return true; }) as typeof process.stderr.write;
-  try { return { code: await run(), text: written.join('') }; } finally { process.stderr.write = write; }
+async function catchCall(run: () => Promise<unknown>): Promise<{ code: number; text: string }> {
+  try { await run(); return { code: 0, text: '' }; }
+  catch (error) { return { code: 1, text: formatClientCallError(error) }; }
 }
 
-test('fetches the run, result, submission and the three bound originals with the token from standard input', async (t) => {
+test('fetches the run, result, submission and the three bound originals', async (t) => {
   const h = await hub(); t.after(h.close); const out = await mkdtemp(join(tmpdir(), 'cc-fetch-'));
-  assert.equal(await main(['--hub', h.url, '--run', RUN, '--out', out], async () => TOKEN), 0);
+  await fetchRun({ origin: h.url, bearer: TOKEN, run: RUN, out });
   for (const [slot, bytes] of Object.entries(originals)) assert.deepEqual(Buffer.from(await readSourceBytes(out, slot)), bytes);
   assert.deepEqual(JSON.parse(await readFile(join(out, 'submission.json'), 'utf8')), { run: RUN, items: [] });
   assert.equal(JSON.parse(await readFile(join(out, 'run.json'), 'utf8')).run, RUN);
-  assert.equal(await main(['--hub', h.url, '--run', RUN, '--out', out], async () => TOKEN), 1, 'existing files are never overwritten');
+  assert.equal((await catchCall(() => fetchRun({ origin: h.url, bearer: TOKEN, run: RUN, out }))).code, 1, 'existing files are never overwritten');
 });
 
 test('an unreachable Hub is reported as unreachable after bounded retries, never as a malformed answer', async () => {
@@ -56,47 +58,28 @@ test('an unreachable Hub is reported as unreachable after bounded retries, never
   const { port } = closed.address() as { port: number }; await new Promise<void>((resolve) => closed.close(() => resolve()));
   let nowMs = 0;
   const pauses: number[] = [];
-  const written: string[] = []; const write = process.stderr.write.bind(process.stderr);
-  process.stderr.write = ((chunk: string | Uint8Array) => { written.push(String(chunk)); return true; }) as typeof process.stderr.write;
-  try {
-    assert.equal(
-      await main(
-        ['--hub', `http://127.0.0.1:${port}/mcp`, '--run', RUN, '--out', await mkdtemp(join(tmpdir(), 'cc-fetch-'))],
-        async () => TOKEN,
-        { timing: { now: () => nowMs, pause: async (ms) => { pauses.push(ms); nowMs += ms; } } },
-      ),
-      1,
-    );
-  }
-  finally { process.stderr.write = write; }
+  const { code, text: err } = await catchCall(() => fetchRun(
+    { origin: `http://127.0.0.1:${port}`, bearer: TOKEN, run: RUN, out: join(tmpdir(), `cc-fetch-down-${Date.now()}`) },
+    { timing: { now: () => nowMs, pause: async (ms) => { pauses.push(ms); nowMs += ms; } } },
+  ));
+  assert.equal(code, 1);
   assert.deepEqual(pauses, [2_000, 4_000, 8_000, 8_000, 8_000, 8_000, 8_000, 8_000, 6_000]);
-  const err = written.join('');
   assert.match(err, /暂时不可用：Hub 不可达（ECONNREFUSED）/);
   assert.match(err, /60 秒/);
   assert.match(err, /10 次/);
 });
 
-test('a source whose bytes do not match the bound digest, a missing token and a refused token fail', async (t) => {
+test('a source whose bytes do not match the bound digest and a refused token fail', async (t) => {
   const h = await hub((sources) => { const [key] = [...sources.keys()]; sources.set(key, Buffer.from('changed')); }); t.after(h.close);
-  assert.equal(await main(['--hub', h.url, '--run', RUN, '--out', await mkdtemp(join(tmpdir(), 'cc-fetch-'))], async () => TOKEN), 1);
-  assert.equal(await main(['--hub', h.url, '--run', RUN, '--out', await mkdtemp(join(tmpdir(), 'cc-fetch-'))], async () => ''), 1);
-  assert.equal(await main(['--hub', h.url, '--run', RUN, '--out', await mkdtemp(join(tmpdir(), 'cc-fetch-'))], async () => 'wrong-token-5678'), 1);
-});
-
-test('a secret Circle does not store arrives as its placeholder: nothing is sent and the answer says to store HUB_TOKEN', async (t) => {
-  const h = await hub(); t.after(h.close); const out = await mkdtemp(join(tmpdir(), 'cc-fetch-'));
-  const { code, text } = await stderrOf(() => main(['--hub', h.url, '--run', RUN, '--out', out], async () => '%HUB_TOKEN%'));
-  assert.equal(code, 1); assert.match(text, /Circle 里没有存密钥 HUB_TOKEN/); assert.match(text, /\/secrets HUB_TOKEN/);
-  assert.equal(h.requests(), 0, 'the placeholder never reaches the Hub'); assert.deepEqual(await readdir(out), []);
-  const missing = await stderrOf(() => main(['--hub', h.url, '--run', RUN, '--out', out], async () => ''));
-  assert.equal(missing.code, 1); assert.match(missing.text, /<<'EOF'/); assert.doesNotMatch(missing.text, /<<</);
+  assert.equal((await catchCall(() => fetchRun({ origin: h.url, bearer: TOKEN, run: RUN, out: join(tmpdir(), `cc-fetch-bad-${Date.now()}`) }))).code, 1);
+  assert.equal((await catchCall(() => fetchRun({ origin: h.url, bearer: 'wrong-token-5678', run: RUN, out: join(tmpdir(), `cc-fetch-unauth-${Date.now()}`) }))).code, 1);
 });
 
 test('an export of another run is refused and nothing is written', async () => {
   for (const alter of [(e: Exported) => { e.run.run = OTHER; }, (e: Exported) => { e.result.run = OTHER; }, (e: Exported) => { e.submission.run = OTHER; }]) {
     const h = await hub(undefined, alter); const out = join(await mkdtemp(join(tmpdir(), 'cc-fetch-')), 'fresh');
     try {
-      const { code, text } = await stderrOf(() => main(['--hub', h.url, '--run', RUN, '--out', out], async () => TOKEN));
+      const { code, text } = await catchCall(() => fetchRun({ origin: h.url, bearer: TOKEN, run: RUN, out }));
       assert.equal(code, 1); assert.match(text, /不属于本次脚本编写/); assert.equal(existsSync(out), false);
     } finally { await h.close(); }
   }
@@ -106,11 +89,11 @@ test('a source that fails its digest leaves no file behind, and a directory that
   // The last original fails, after the first two were fetched and checked.
   const h = await hub((sources) => { const keys = [...sources.keys()]; sources.set(keys[2], Buffer.from('changed')); }); t.after(h.close);
   const out = join(await mkdtemp(join(tmpdir(), 'cc-fetch-')), 'fresh');
-  const failed = await stderrOf(() => main(['--hub', h.url, '--run', RUN, '--out', out], async () => TOKEN));
+  const failed = await catchCall(() => fetchRun({ origin: h.url, bearer: TOKEN, run: RUN, out }));
   assert.equal(failed.code, 1); assert.match(failed.text, /来源槽 inventory 的字节与脚本编写时的原件不一致/); assert.equal(existsSync(out), false);
   const good = await hub(); t.after(good.close); const taken = await mkdtemp(join(tmpdir(), 'cc-fetch-'));
   await writeFile(join(taken, 'profile.json'), 'kept');
-  const refused = await stderrOf(() => main(['--hub', good.url, '--run', RUN, '--out', taken], async () => TOKEN));
+  const refused = await catchCall(() => fetchRun({ origin: good.url, bearer: TOKEN, run: RUN, out: taken }));
   assert.equal(refused.code, 1); assert.match(refused.text, /输出位置不是空的普通目录/);
   assert.deepEqual(await readdir(taken), ['profile.json']); assert.equal(await readFile(join(taken, 'profile.json'), 'utf8'), 'kept');
 });
@@ -119,12 +102,7 @@ test('saves run_reference and accepted_result_reference when present in run-expo
   const runRef = `rec:${'a'.repeat(64)}`, resRef = `rec:${'b'.repeat(64)}`;
   const h = await hub(undefined, (e) => { e.run_reference = runRef; e.accepted_result_reference = resRef; }); t.after(h.close);
   const out = join(await mkdtemp(join(tmpdir(), 'cc-fetch-')), 'refs');
-  const chunks: string[] = []; const write = process.stdout.write.bind(process.stdout);
-  process.stdout.write = ((chunk: string | Uint8Array) => { chunks.push(String(chunk)); return true; }) as typeof process.stdout.write;
-  let code = -1;
-  try { code = await main(['--hub', h.url, '--run', RUN, '--out', out], async () => TOKEN); } finally { process.stdout.write = write; }
-  assert.equal(code, 0);
-  const printed = JSON.parse(chunks.join(''));
+  const printed = await fetchRun({ origin: h.url, bearer: TOKEN, run: RUN, out });
   assert.equal(printed.run_reference, runRef);
   assert.equal(printed.accepted_result_reference, resRef);
   assert.deepEqual(JSON.parse(await readFile(join(out, 'references.json'), 'utf8')), { schema: 'run-references@1', run: RUN, run_reference: runRef, accepted_result_reference: resRef });
@@ -165,15 +143,13 @@ test('retries 503 Retry-After and ECONNREFUSED transparently before succeeding o
     return globalThis.fetch(input, init);
   };
   const out = join(await mkdtemp(join(tmpdir(), 'cc-fetch-retry-')), 'out');
-  const code = await main(
-    ['--hub', `http://127.0.0.1:${port}/mcp`, '--run', RUN, '--out', out],
-    async () => TOKEN,
+  await fetchRun(
+    { origin: `http://127.0.0.1:${port}`, bearer: TOKEN, run: RUN, out },
     {
       timing: { now: () => nowMs, pause: async (ms) => { pauses.push(ms); nowMs += ms; } },
       fetch: wrappedFetch,
     },
   );
-  assert.equal(code, 0);
   assert.equal(pauses.length, 2);
   assert.equal(pauses[0], 5_000);
   assert.ok(pauses[1] > 0);

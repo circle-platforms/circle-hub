@@ -1,42 +1,51 @@
-import { formatClientCallError } from '../functions/client-cli.ts';
-import { CallFailure } from '../functions/text.ts';
-import { planStateOf } from '../functions/plan-state.ts';
+import { CallFailure, isRecord } from './text.ts';
+import { planStateOf } from './plan-state.ts';
 import { createHash } from 'node:crypto';
-import { realpathSync } from 'node:fs';
 import { lstat, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
-import { basename, dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { canonicalJson } from '../functions/canonical-json.ts';
-import { fidelityBrief, fidelityProblems, fidelityJudgmentProblems } from '../functions/fidelity.ts';
-import { RUN_ID } from '../functions/generated/skills/run-tools/hub-client/index.ts';
-import { planDataOf } from '../functions/subject.ts';
-import { overlayOf, readLateFile, recompositionRecordOf } from '../functions/late.ts';
-import { isRecord, parseCliOptions } from '../functions/text.ts';
+import { basename, dirname, join } from 'node:path';
+import { canonicalJson } from './canonical-json.ts';
+import { fidelityBrief, fidelityProblems, fidelityJudgmentProblems } from './fidelity.ts';
+import { RUN_ID } from './generated/skills/run-tools/hub-client/index.ts';
+import { planDataOf } from './subject.ts';
+import { overlayOf, readLateFile, recompositionRecordOf } from './late.ts';
 import { briefFile, verdictFile } from './fidelity-brief.ts';
-import { parsedPlanFile } from './submit-plans.ts';
+import { parsedPlanFile } from '../tools/submit-plans.ts';
 import {
   resolveCwdRoots,
   resolveExistingDirInsideCwd,
   resolveExistingFileInsideCwd,
   resolveInsideCwd,
   type ResolvedCwd,
-} from './workspace-path.ts';
-
-const OPTIONS: Record<string, boolean> = {
-  source: true,
-  target: true,
-  plans: true,
-  'source-plans': false,
-  briefs: false,
-  'source-briefs': false,
-  rework: false,
-  exclude: false,
-};
-
-const USAGE =
-  'node <技能目录>/tools/carry-plans.ts --source <上一轮脚本编写目录> --target <新脚本编写目录> --plans <自动化用例目录> [--source-plans <上一轮自动化用例目录>] [--source-briefs <上一轮核对目录> --briefs <核对目录>] [--rework <逗号分隔autoid>] [--exclude <逗号分隔autoid>]';
+} from '../tools/workspace-path.ts';
 
 const SHARED_SLOTS = ['subject', 'contract', 'inventory', 'profile'] as const;
+
+export interface CarryPlansOptions {
+  source: string;
+  target: string;
+  plans: string;
+  sourcePlans?: string;
+  briefs?: string;
+  sourceBriefs?: string;
+  rework?: readonly string[];
+  exclude?: readonly string[];
+}
+
+export interface CarryManifest {
+  schema: 'carry-plans@1';
+  source_run: string;
+  target_run: string;
+  carried: Array<Record<string, unknown>>;
+  needs_recheck: string[];
+  skipped: {
+    rework: string[];
+    excluded: string[];
+    out_of_scope: string[];
+    spec_changed: string[];
+    missing_in_target: string[];
+  };
+  written: number;
+}
 
 export interface CarryIo {
   readBack?: (path: string) => Promise<Uint8Array>;
@@ -72,11 +81,11 @@ interface PlannedWrite {
 
 const sha256Hex = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 
-function parseCommaList(raw: string | undefined, flag: string): Set<string> {
+function parseIdList(raw: readonly string[] | undefined, flag: string): Set<string> {
   if (raw === undefined) return new Set();
-  const tokens = raw.split(',').map((s) => s.trim());
-  if (!tokens.length || tokens.some((s) => !s)) {
-    throw new CallFailure('invalid_parameters', `参数无效：${flag} 必须是英文逗号分隔的非空标识列表`, "请核对源目标运行的身份、范围和计划对应关系，修正后重试 carry-plans.ts");
+  const tokens = raw.map((s) => s.trim());
+  if (tokens.some((s) => !s)) {
+    throw new CallFailure('invalid_parameters', `参数无效：${flag} 必须是非空标识列表`, "请核对源目标运行的身份、范围和计划对应关系，修正后重试结转");
   }
   return new Set(tokens);
 }
@@ -297,42 +306,40 @@ async function resolveDestDir(cwd: ResolvedCwd, arg: string, label: string): Pro
   return { canonical: checked.canonical, relative: checked.relative };
 }
 
-export async function main(argv: string[], io: CarryIo = {}): Promise<number> {
-  try {
-    const args = parseCliOptions(argv, OPTIONS, USAGE);
-    if ((args.briefs !== undefined) !== (args['source-briefs'] !== undefined)) {
-      throw new CallFailure('invalid_parameters', '参数无效：传入 --briefs 与 --source-briefs 时必须成对提供', "请核对源目标运行的身份、范围和计划对应关系，修正后重试 carry-plans.ts");
-    }
+export async function carryPlansRun(input: CarryPlansOptions, io: CarryIo = {}): Promise<CarryManifest> {
+  if ((input.briefs !== undefined) !== (input.sourceBriefs !== undefined)) {
+    throw new CallFailure('invalid_parameters', '参数无效：传入 briefs 与 sourceBriefs 时必须成对提供', "请核对源目标运行的身份、范围和计划对应关系，修正后重试结转");
+  }
 
-    const cwd = resolveCwdRoots();
-    const sourceDir = resolveExistingDirInsideCwd(cwd, args.source!, '--source');
-    const targetDir = resolveExistingDirInsideCwd(cwd, args.target!, '--target');
-    if (sourceDir.canonical === targetDir.canonical) {
-      throw new CallFailure('invalid_parameters', '参数无效：--source 与 --target 不能是同一个目录', "请核对源目标运行的身份、范围和计划对应关系，修正后重试 carry-plans.ts");
-    }
+  const cwd = resolveCwdRoots();
+  const sourceDir = resolveExistingDirInsideCwd(cwd, input.source, 'source');
+  const targetDir = resolveExistingDirInsideCwd(cwd, input.target, 'target');
+  if (sourceDir.canonical === targetDir.canonical) {
+    throw new CallFailure('invalid_parameters', '参数无效：source 与 target 不能是同一个目录', "请核对源目标运行的身份、范围和计划对应关系，修正后重试结转");
+  }
 
-    const sourcePlansArg = args['source-plans'] ?? join(sourceDir.relative, 'plans');
-    const sourcePlans = resolveExistingDirInsideCwd(cwd, sourcePlansArg, '--source-plans');
-    const destPlans = await resolveDestDir(cwd, args.plans!, '--plans');
-    if (sourcePlans.canonical === destPlans.canonical) {
-      throw new CallFailure('invalid_parameters', '参数无效：--source-plans 与 --plans 不能是同一个目录', "请核对源目标运行的身份、范围和计划对应关系，修正后重试 carry-plans.ts");
-    }
+  const sourcePlansArg = input.sourcePlans ?? join(sourceDir.relative, 'plans');
+  const sourcePlans = resolveExistingDirInsideCwd(cwd, sourcePlansArg, 'sourcePlans');
+  const destPlans = await resolveDestDir(cwd, input.plans, 'plans');
+  if (sourcePlans.canonical === destPlans.canonical) {
+    throw new CallFailure('invalid_parameters', '参数无效：sourcePlans 与 plans 不能是同一个目录', "请核对源目标运行的身份、范围和计划对应关系，修正后重试结转");
+  }
 
-    const sourceBriefs = args['source-briefs']
-      ? resolveExistingDirInsideCwd(cwd, args['source-briefs'], '--source-briefs')
-      : null;
-    const destBriefs = args.briefs ? await resolveDestDir(cwd, args.briefs, '--briefs') : null;
-    if (sourceBriefs && destBriefs && sourceBriefs.canonical === destBriefs.canonical) {
-      throw new CallFailure('invalid_parameters', '参数无效：--source-briefs 与 --briefs 不能是同一个目录', "请核对源目标运行的身份、范围和计划对应关系，修正后重试 carry-plans.ts");
-    }
+  const sourceBriefs = input.sourceBriefs
+    ? resolveExistingDirInsideCwd(cwd, input.sourceBriefs, 'sourceBriefs')
+    : null;
+  const destBriefs = input.briefs ? await resolveDestDir(cwd, input.briefs, 'briefs') : null;
+  if (sourceBriefs && destBriefs && sourceBriefs.canonical === destBriefs.canonical) {
+    throw new CallFailure('invalid_parameters', '参数无效：sourceBriefs 与 briefs 不能是同一个目录', "请核对源目标运行的身份、范围和计划对应关系，修正后重试结转");
+  }
 
-    const sourceRun = await readRunRecord(cwd, sourceDir.relative, '--source');
-    const targetRun = await readRunRecord(cwd, targetDir.relative, '--target');
-    assertCompatibleRuns(sourceRun, targetRun);
+  const sourceRun = await readRunRecord(cwd, sourceDir.relative, '--source');
+  const targetRun = await readRunRecord(cwd, targetDir.relative, '--target');
+  assertCompatibleRuns(sourceRun, targetRun);
 
-    const cliExcluded = parseCommaList(args.exclude, '--exclude');
-    const excluded = new Set([...targetRun.excluded, ...cliExcluded]);
-    const rework = parseCommaList(args.rework, '--rework');
+  const extraExcluded = parseIdList(input.exclude, 'exclude');
+  const excluded = new Set([...targetRun.excluded, ...extraExcluded]);
+  const rework = parseIdList(input.rework, 'rework');
 
     const names = (await readdir(sourcePlans.canonical)).filter((n) => n.endsWith('.json')).sort();
     if (!names.length) {
@@ -501,7 +508,7 @@ export async function main(argv: string[], io: CarryIo = {}): Promise<number> {
       }
     }
 
-    const manifest = {
+    return {
       schema: 'carry-plans@1',
       source_run: sourceRun.run,
       target_run: targetRun.run,
@@ -521,14 +528,4 @@ export async function main(argv: string[], io: CarryIo = {}): Promise<number> {
       skipped,
       written: plannedWrites.length,
     };
-    process.stdout.write(JSON.stringify(manifest, null, 2) + '\n');
-    return 0;
-  } catch (error) {
-    process.stderr.write(formatClientCallError(error) + '\n');
-    return 1;
-  }
-}
-
-if (process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url))) {
-  process.exitCode = await main(process.argv.slice(2));
 }

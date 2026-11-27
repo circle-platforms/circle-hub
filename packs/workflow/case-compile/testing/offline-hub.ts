@@ -12,7 +12,7 @@ import {quoteMatches} from '../functions/quote.ts';
 import type {ItemHandling} from '../functions/generated/vocabulary.ts';
 import {isRecord,type Outcome} from '../functions/text.ts';
 import {readWorkbook} from '../functions/workbook.ts';
-import {satisfiedRecipes} from '../tools/generate-workbook.ts';
+import {satisfiedRecipes} from '../functions/generate-workbook.ts';
 import {coreModel} from './workbook-model.ts';
 
 const MODULES:Record<string,Record<string,unknown>>={'functions/checks.ts':checkModule,'functions/subject.ts':subjectModule};

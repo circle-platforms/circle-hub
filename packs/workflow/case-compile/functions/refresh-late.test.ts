@@ -5,9 +5,10 @@ import { mkdir, mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { main } from './refresh-late.ts';
-import { readLateFile } from '../functions/late.ts';
-import { checkPlanObject } from './check-plan.ts';
+import { refreshLateDir } from './refresh-late.ts';
+import { readLateFile } from './late.ts';
+import { formatClientCallError } from './client-cli.ts';
+import { checkPlanObject } from '../tools/check-plan.ts';
 
 const RUN = 'run_01aaaaaaaaaaaaaaaaaaaaaaaa', RECOMPOSE = 'run_01bbbbbbbbbbbbbbbbbbbbbbbb', TOKEN = 'synthetic-token-1234';
 const ROOT = 'a'.repeat(64), ENTRY = 'e'.repeat(64);
@@ -42,35 +43,30 @@ async function hub(answer: () => unknown | null) {
     response.setHeader('content-digest', `sha-256=:${createHash('sha256').update(bytes).digest('base64')}:`); response.end(bytes);
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  return { url: `http://127.0.0.1:${(server.address() as { port: number }).port}/mcp`, paths, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
+  return { url: `http://127.0.0.1:${(server.address() as { port: number }).port}`, paths, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
 }
-async function outputOf(run: () => Promise<number>): Promise<{ code: number; stdout: string; stderr: string }> {
-  const out: string[] = [], err: string[] = [];
-  const stdout = process.stdout.write.bind(process.stdout), stderr = process.stderr.write.bind(process.stderr);
-  process.stdout.write = ((chunk: string | Uint8Array) => { out.push(String(chunk)); return true; }) as typeof process.stdout.write;
-  process.stderr.write = ((chunk: string | Uint8Array) => { err.push(String(chunk)); return true; }) as typeof process.stderr.write;
-  try { return { code: await run(), stdout: out.join(''), stderr: err.join('') }; } finally { process.stdout.write = stdout; process.stderr.write = stderr; }
+async function catchRefresh(input: { origin: string; bearer: string; run: string; dir: string }): Promise<{ code: number; stdout: string; stderr: string }> {
+  try { return { code: 0, stdout: JSON.stringify(await refreshLateDir(input)), stderr: '' }; }
+  catch (error) { return { code: 1, stdout: '', stderr: formatClientCallError(error) + '\n' }; }
 }
 
 test('each acceptance rewrites late.json whole and briefs the case just accepted; a waiting case is listed with what it waits for', async (t) => {
   const directory = await runDirectory();
   let current: unknown = late([waits(0), waits(1)]);
   const h = await hub(() => current); t.after(h.close);
-  const refresh = () => outputOf(() => main(['--hub', h.url, '--run', RUN, '--dir', directory], async () => TOKEN));
-  const first = await refresh();
-  assert.equal(first.code, 0, first.stderr);
-  assert.deepEqual(JSON.parse(first.stdout).waiting.map((row: { item: string; state: string }) => [row.item, row.state]), [['case-0', 'no_result'], ['case-1', 'no_result']]);
+  const refresh = () => refreshLateDir({ origin: h.url, bearer: TOKEN, run: RUN, dir: directory });
+  const first = await refresh() as { waiting: Array<{ item: string; state: string }> };
+  assert.deepEqual(first.waiting.map((row) => [row.item, row.state]), [['case-0', 'no_result'], ['case-1', 'no_result']]);
   assert.deepEqual(readLateFile(directory, RUN), current);
   await assert.rejects(readdir(join(directory, 'briefs')), 'no case is accepted, so nothing is briefed');
   current = late([accepted(0, '1'), waits(1)]);
-  const second = await refresh();
-  const report = JSON.parse(second.stdout);
-  assert.deepEqual([second.code, report.accepted, report.newly_accepted, report.briefs, report.waiting.length], [0, 1, ['case-0'], 1, 1]);
+  const report = await refresh() as { accepted: number; newly_accepted: string[]; briefs: number; waiting: unknown[] };
+  assert.deepEqual([report.accepted, report.newly_accepted, report.briefs, report.waiting.length], [1, ['case-0'], 1, 1]);
   assert.deepEqual(await readdir(join(directory, 'briefs')), ['00.md']);
   assert.ok((await readFile(join(directory, 'briefs', '00.md'), 'utf8')).includes(`"record_sha256": "${'1'.repeat(64)}"`), 'the envelope names the record by its digest');
   assert.deepEqual(readLateFile(directory, RUN), current, 'late.json is the answer as it came');
   current = late([accepted(0, '2'), accepted(1, '3')]);
-  const third = JSON.parse((await refresh()).stdout);
+  const third = await refresh() as { newly_accepted: string[]; changed: string[]; briefs: number };
   assert.deepEqual([third.newly_accepted, third.changed, third.briefs], [['case-1'], ['case-0'], 1]);
   assert.deepEqual(await readdir(join(directory, 'briefs')), ['00.md', '01.md']);
   assert.deepEqual((await readdir(directory)).filter((name) => name.endsWith('.tmp')), [], 'no staged file is left behind');
@@ -80,18 +76,17 @@ test('a run without late inputs writes nothing; another run\'s directory, a bad 
   const directory = await runDirectory();
   let current: unknown = null;
   const h = await hub(() => current); t.after(h.close);
-  const none = await outputOf(() => main(['--hub', h.url, '--run', RUN, '--dir', directory], async () => TOKEN));
-  assert.equal(none.code, 0, none.stderr);
-  assert.equal(JSON.parse(none.stdout).late, false);
+  const none = await refreshLateDir({ origin: h.url, bearer: TOKEN, run: RUN, dir: directory });
+  assert.equal(none.late, false);
   await assert.rejects(readFile(join(directory, 'late.json')));
-  const other = await outputOf(() => main(['--hub', h.url, '--run', 'run_01zzzzzzzzzzzzzzzzzzzzzzzz', '--dir', directory], async () => TOKEN));
-  assert.equal(other.code, 1); assert.match(other.stderr, /run\.json 是运行 run_01aaaaaaaaaaaaaaaaaaaaaaaa 的，不是 --run 的/);
-  assert.equal((await outputOf(() => main(['--hub', h.url, '--run', 'not-a-run', '--dir', directory], async () => TOKEN))).code, 1);
+  const other = await catchRefresh({ origin: h.url, bearer: TOKEN, run: 'run_01zzzzzzzzzzzzzzzzzzzzzzzz', dir: directory });
+  assert.equal(other.code, 1); assert.match(other.stderr, /run\.json 是运行 run_01aaaaaaaaaaaaaaaaaaaaaaaa 的/);
+  assert.equal((await catchRefresh({ origin: h.url, bearer: TOKEN, run: 'not-a-run', dir: directory })).code, 1);
   current = { ...late([]), run: 'run_01zzzzzzzzzzzzzzzzzzzzzzzz' };
-  const forged = await outputOf(() => main(['--hub', h.url, '--run', RUN, '--dir', directory], async () => TOKEN));
+  const forged = await catchRefresh({ origin: h.url, bearer: TOKEN, run: RUN, dir: directory });
   assert.equal(forged.code, 1); assert.match(forged.stderr, /不是运行 run_01aaaaaaaaaaaaaaaaaaaaaaaa 的 run-late@1 答复/);
   await assert.rejects(readFile(join(directory, 'late.json')), 'nothing was written');
-  const missing = await outputOf(() => main(['--hub', h.url, '--run', RUN, '--dir', join(directory, 'items')], async () => TOKEN));
+  const missing = await catchRefresh({ origin: h.url, bearer: TOKEN, run: RUN, dir: join(directory, 'items') });
   assert.equal(missing.code, 1); assert.match(missing.stderr, /没有 run\.json/);
 });
 
@@ -101,6 +96,6 @@ test('check-plan without late.json says the late record cannot be judged here an
   const without = checkPlanObject('plan.json', plan, run);
   const problem = without.problems.find((row) => row.pointer === '/run/late.json');
   assert.ok(problem, JSON.stringify(without.problems));
-  for (const part of ['late.json', '没有这个文件', 'refresh-late.ts', RECOMPOSE, '下一步']) assert.ok(problem.message.includes(part), part);
+  for (const part of ['late.json', '没有这个文件', 'download-run.ts', RECOMPOSE, '下一步']) assert.ok(problem.message.includes(part), part);
   assert.equal(checkPlanObject('plan.json', plan, run, undefined, late([waits(0)]) as never).problems.some((row) => row.pointer === '/run/late.json'), false);
 });

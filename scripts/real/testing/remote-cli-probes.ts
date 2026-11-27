@@ -17,7 +17,6 @@ export interface RemoteCliReceipt { method: string; path: string; authorized: bo
 export interface RemoteCliProbes {
   caseCompile: Record<string, CliProbe[]>;
   plumbCaseCompile: Record<string, CliProbe[]>;
-  lateCaseCompile: Record<string, CliProbe[]>;
   readCaseCompile: Record<string, CliProbe[]>;
   recompose: Record<string, CliProbe[]>;
   receipts(): Promise<RemoteCliReceipt[]>;
@@ -66,7 +65,8 @@ export async function buildRemoteCliProbes(stagedCaseDir: string, stagedRecompos
     child.once('message', value => resolve((value as { origin: string }).origin));
     child.send({ token, run: RUN, receipt, routes });
   });
-  const probe = (argv: string[], complete: CliProbe['complete'] = { status: 0 }): CliProbe[] => [{ argv, cwd: workRoot, subcommand: null, stdinValues: [token], complete, empty: { status: 1, stdout: '', stderr: EMPTY_TOKEN_STDERR } }];
+  const probe = (argv: string[], complete: CliProbe['complete'] = { status: 0 }): CliProbe[] => [{ argv, cwd: workRoot, subcommand: null, stdinValues: [token], complete, empty: { status: 78, stdout: '', stderr: EMPTY_TOKEN_STDERR } }];
+  const recomposeProbe = (argv: string[], complete: CliProbe['complete'] = { status: 0 }): CliProbe[] => [{ argv, cwd: workRoot, subcommand: null, stdinValues: [token], complete, empty: { status: 1, stdout: '', stderr: EMPTY_TOKEN_STDERR } }];
   const plumbDir = join(workRoot, 'plumb-run');
   const plumbKnowledgeRoot = 'a'.repeat(64);
   const kNodes = [
@@ -117,33 +117,26 @@ export async function buildRemoteCliProbes(stagedCaseDir: string, stagedRecompos
   const openArgv = ['--hub', origin + '/mcp', '--plumb', origin, '--subject', 'agile:mindmap:990001', '--product', 'synth-switch', '--build', 'b1', '--booking', PLAN, '--out', join(workRoot, 'open-compile.json')];
   const openProbe: CliProbe = {
     argv: openArgv, cwd: workRoot, subcommand: null, stdinValues: [token, 'synthetic-plumb-key', 'synthetic-jev-key'],
-    complete: { status: 1, stdout: '无法编译：Hub 答复 400：\n', stderr: '' },
-    empty: { status: 1, stdout: OPEN_EMPTY_STDOUT, stderr: '' },
+    complete: { status: 64, stdout: '无法编译：Hub 答复 400：\n', stderr: '' },
+    empty: { status: 78, stdout: OPEN_EMPTY_STDOUT, stderr: '' },
   };
-  const plumbProbe = (argv: string[]): CliProbe[] => [{ argv, cwd: workRoot, subcommand: null, stdinValues: [token], complete: { status: 0 }, empty: { status: 1, stdout: '' } }];
   return {
     caseCompile: {
-      'tools/assemble-delivery.ts': probe(['--hub', origin + '/mcp', '--runs', EMPTY, '--notes', notes, '--out', join(workRoot, 'delivery'), '--open', opened], { status: 1, stdout: '', stderr: NO_DISPATCH_STDERR }),
+      'tools/assemble-delivery.ts': probe(['--hub', origin + '/mcp', '--runs', EMPTY, '--notes', notes, '--out', join(workRoot, 'delivery'), '--open', opened], { status: 69, stdout: '', stderr: NO_DISPATCH_STDERR }),
       'tools/download-returns.ts': probe(['--hub', origin + '/mcp', '--run', RUN, '--out', join(workRoot, 'returns')]),
       'tools/download-run.ts': probe(['--hub', origin + '/mcp', '--run', RUN, '--out', join(workRoot, 'compile-download')]),
       'tools/fetch-run.ts': probe(['--hub', origin + '/mcp', '--run', RUN, '--out', join(workRoot, 'fetched')]),
       'tools/submit-plans.ts': probe(['--hub', origin + '/mcp', '--run', RUN, '--model', 'synthetic-model', '--plans', plans]),
     },
     plumbCaseCompile: {
-      'tools/cmd-select-plumb.ts': plumbProbe(['--run', plumbDir, '--base-url', origin, '--no-cache', '--key-stdin']),
-      'tools/cmd-verify-plumb.ts': plumbProbe(['--plans', plumbPlans, '--run', plumbDir, '--base-url', origin, '--no-cache', '--key-stdin']),
-      'tools/fidelity-plumb.ts': plumbProbe(['--run', plumbDir, '--plans', plumbPlans, '--briefs', plumbBriefs, '--base-url', origin, '--no-cache', '--key-stdin']),
       'tools/open-compile.ts': [openProbe],
     },
     readCaseCompile: {
       'tools/device-read.ts': probe(['--hub', origin + '/mcp', '--booking', PLAN, '--device', 'dev0', '--line', 'show widget name', '--out', join(workRoot, 'device-read.txt')], { status: 0, stdout: JSON.stringify({ read: false, why: 'Hub 答复 400' }) + '\n', stderr: '' }),
     },
-    lateCaseCompile: {
-      'tools/refresh-late.ts': probe(['--hub', origin + '/mcp', '--run', LATE, '--dir', 'late-run'], { status: 0, stdout: JSON.stringify(lateReport) + '\n', stderr: '' }),
-    },
     recompose: {
-      'tools/download-run.ts': probe(['--hub', origin + '/mcp', '--run', RUN, '--out', join(workRoot, 'recompose-download')]),
-      'tools/submit-records.ts': probe(['--hub', origin + '/mcp', '--run', RUN, '--model', 'synthetic-model', '--records', records]),
+      'tools/download-run.ts': recomposeProbe(['--hub', origin + '/mcp', '--run', RUN, '--out', join(workRoot, 'recompose-download')]),
+      'tools/submit-records.ts': recomposeProbe(['--hub', origin + '/mcp', '--run', RUN, '--model', 'synthetic-model', '--records', records]),
     },
     async receipts() { return (await readFile(receipt, 'utf8')).split('\n').filter(Boolean).map(line => JSON.parse(line) as RemoteCliReceipt); },
     async close() { if (child.exitCode !== null) return; const ended = new Promise<void>(resolve => child.once('exit', () => resolve())); child.disconnect(); await ended; },

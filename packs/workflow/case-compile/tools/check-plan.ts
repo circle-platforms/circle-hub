@@ -262,7 +262,7 @@ function lateMissingProblem(run: string): CheckProblem {
     what: '这条用例的重组记录是开运行后再绑定的，运行目录里没有 late.json，本地核对拿不到 Hub 为它取的重组结果',
     place: `--run 运行目录的 ${LATE_FILE}`,
     seen: '没有这个文件',
-    next: `用 refresh-late.ts --hub %HUB_URL% --run <本次脚本编写运行号> --dir <运行目录> 取一次（download-run.ts 下载时也会写；重组运行 ${run} 受理这一条以后再取），再重检`,
+    next: `用 download-run.ts 重新下载（重组运行 ${run} 受理这一条以后由流水线刷新），再重检`,
   }) };
 }
 
@@ -292,21 +292,22 @@ export function planNextStep(problems: readonly CheckProblem[]): string {
   return (problems.some(concernsRun) ? '先提供正确的 --run 冻结输入，再' : '') + PLAN_NEXT_STEP;
 }
 
-function writeProblemStderr(
+function formatProblemError(
   category: import('../functions/generated/vocabulary.ts').CallErrorCategory,
   summary: string,
   problems: readonly CheckProblem[],
   nextStep: string,
-): void {
+): string {
   const detail = problems
     .slice(0, 5)
     .map((p) => (p.pointer ? `${p.pointer}: ${p.message}` : p.message))
     .join('；');
   const suffix = problems.length > 5 ? `（另有 ${problems.length - 5} 处见 stdout）` : '';
-  process.stderr.write(formatClientCallError(new CallFailure(category, `${summary}（${detail}${suffix}）`, nextStep, { path: problems[0]?.pointer })) + '\n');
+  return formatClientCallError(new CallFailure(category, `${summary}（${detail}${suffix}）`, nextStep, { path: problems[0]?.pointer }));
 }
 
-export async function main(argv: string[]): Promise<number> {
+export async function runCheckPlan(argv: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
+  let stdout = '', stderr = '';
   try {
     const args = parseOptions(argv);
     const targetInfo = await stat(args.file);
@@ -373,7 +374,7 @@ export async function main(argv: string[]): Promise<number> {
         ),
       ];
       const ok = failedItems.length === 0;
-      process.stdout.write(
+      stdout =
         JSON.stringify({
           ok,
           mode: 'directory',
@@ -383,22 +384,21 @@ export async function main(argv: string[]): Promise<number> {
           failed: failedItems.length,
           items: results,
           problems: allProblems,
-        }) + '\n',
-      );
+        }) + '\n';
       if (!ok) {
         const onlyDuplicate =
           allProblems.length > 0 && allProblems.every((p) => p.code === 'duplicate_item');
-        writeProblemStderr(
+        stderr = formatProblemError(
           onlyDuplicate ? 'occupied' : 'invalid_parameters',
           onlyDuplicate
             ? `目录 ${args.file} 中存在重复对应同一条原始用例的文件`
             : `目录 ${args.file} 中有 ${failedItems.length} 份文件未通过检查`,
           allProblems,
           onlyDuplicate ? '请只保留每条原始用例对应的唯一计划文件后重检' : '请按 stdout 中的 problems 字段修改对应文件后重检',
-        );
-        return 1;
+        ) + '\n';
+        return { code: 1, stdout, stderr };
       }
-      return 0;
+      return { code: 0, stdout, stderr };
     }
 
     if (!targetInfo.isFile()) {
@@ -413,11 +413,10 @@ export async function main(argv: string[]): Promise<number> {
     } catch (error) {
       const msg = error instanceof Error ? error.message : '无法解析文件';
       const problem: CheckProblem = { pointer: '', message: msg };
-      process.stdout.write(
-        JSON.stringify({ ok: false, mode: args.brief || name.endsWith('.verdict.json') ? 'verdict' : 'plan', file: args.file, problems: [problem] }) + '\n',
-      );
-      process.stderr.write(formatClientCallError(error) + '\n');
-      return 1;
+      stdout =
+        JSON.stringify({ ok: false, mode: args.brief || name.endsWith('.verdict.json') ? 'verdict' : 'plan', file: args.file, problems: [problem] }) + '\n';
+      stderr = formatClientCallError(error) + '\n';
+      return { code: 1, stdout, stderr };
     }
 
     if (args.brief !== undefined || looksLikeVerdict(args.file, parsed)) {
@@ -432,7 +431,7 @@ export async function main(argv: string[]): Promise<number> {
         }
         const checked = fidelityJudgmentProblems(briefObj, parsed);
         const ok = checked.problems.length === 0;
-        process.stdout.write(
+        stdout =
           JSON.stringify({
             ok,
             mode: 'verdict',
@@ -441,23 +440,22 @@ export async function main(argv: string[]): Promise<number> {
             steps: checked.rows.length,
             rows: checked.rows,
             problems: checked.problems,
-          }) + '\n',
-        );
+          }) + '\n';
         if (!ok) {
-          writeProblemStderr(
+          stderr = formatProblemError(
             'invalid_parameters',
             `${name} 对照 ${basename(args.brief)} 未通过检查`,
             checked.problems,
             '请按 stdout 中的 problems 修正判断文件或重跑 fidelity-brief.ts 后重检',
-          );
-          return 1;
+          ) + '\n';
+          return { code: 1, stdout, stderr };
         }
-        return 0;
+        return { code: 0, stdout, stderr };
       }
 
       const checked = fidelityJudgmentProblems(null, parsed);
       const ok = checked.problems.length === 0;
-      process.stdout.write(
+      stdout =
         JSON.stringify({
           ok,
           mode: 'verdict',
@@ -466,31 +464,36 @@ export async function main(argv: string[]): Promise<number> {
           steps: checked.rows.length,
           rows: checked.rows,
           problems: checked.problems,
-        }) + '\n',
-      );
+        }) + '\n';
       if (!ok) {
-        writeProblemStderr(
+        stderr = formatProblemError(
           'invalid_parameters',
           `${name} 结构检查未通过`,
           checked.problems,
           '请按 stdout 中的 problems 字段修正 .verdict.json 后重检',
-        );
-        return 1;
+        ) + '\n';
+        return { code: 1, stdout, stderr };
       }
-      return 0;
+      return { code: 0, stdout, stderr };
     }
 
     const res = checkPlanObject(name, parsed, run, catalog, late, readyPlansBeside(args.file));
-    process.stdout.write(JSON.stringify({ mode: 'plan', ...res }) + '\n');
+    stdout = JSON.stringify({ mode: 'plan', ...res }) + '\n';
     if (!res.ok) {
-      writeProblemStderr('invalid_parameters', `${name} 本地核对未通过`, res.problems, planNextStep(res.problems));
-      return 1;
+      stderr = formatProblemError('invalid_parameters', `${name} 本地核对未通过`, res.problems, planNextStep(res.problems)) + '\n';
+      return { code: 1, stdout, stderr };
     }
-    return 0;
+    return { code: 0, stdout, stderr };
   } catch (error) {
-    process.stderr.write(formatClientCallError(error) + '\n');
-    return 1;
+    return { code: 1, stdout, stderr: formatClientCallError(error) + '\n' };
   }
+}
+
+export async function main(argv: string[]): Promise<number> {
+  const res = await runCheckPlan(argv);
+  if (res.stdout) process.stdout.write(res.stdout);
+  if (res.stderr) process.stderr.write(res.stderr);
+  return res.code;
 }
 
 if (process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url))) {

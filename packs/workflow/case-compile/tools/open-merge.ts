@@ -1,129 +1,222 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
-import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { RUN_ID } from '../functions/generated/skills/run-tools/hub-client/index.ts';
-import { requireBearerToken } from '../functions/hub-retry.ts';
-import { parseHubOrigin } from '../functions/client-cli.ts';
+import { requireBearerToken, type RetryControl } from '../functions/hub-retry.ts';
+import { formatClientCallError, parseHubOrigin } from '../functions/client-cli.ts';
+import { fetchRunToDir } from '../functions/fetch-run.ts';
+import { generateWorkbookFile } from '../functions/generate-workbook.ts';
+import { ExitFailure, SYSEXITS, clientErrorExitCode, type SysExitCode } from '../functions/sysexits.ts';
 import { isRecord, parseCliOptions } from '../functions/text.ts';
-import { hubTools, readStdinLines, refusalWords, type CallTool, type ToolAnswer } from './open-compile.ts';
-import { hubAnswer, spawnTool, words, type RunTool } from './pipeline.ts';
-import { mergePassed, mergeRefused, plansMissing, retryNamed } from '../functions/next-step.ts';
+import { envelopeOf, hubTools, readStdinLines, refusalWords, type CallTool, type ToolAnswer } from './open-compile.ts';
+import { submitPlansDir } from './submit-plans.ts';
 
-const USAGE = "open-merge.ts --hub <MCP地址> --open <open-compile.json> --plans <收拢的计划目录> --model <模型> --out <新目录>";
+const USAGE = "open-merge.ts --hub <MCP地址> --open <open-compile.json> --plans <收拢的计划目录> --model <模型> --out <工作目录>";
 const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-const SUBMIT_SECONDS = 1200;
+export const SUBMIT_SECONDS = 480;
 const WORKBOOK = 'workbook_verified';
+export const MERGE_STATE_SCHEMA = 'open-merge-state@1';
 
-export class MergeRefused extends Error {
+export class MergeRefused extends ExitFailure {
   readonly cases: Array<{ item: string; requirement: string; words: string }>;
-  constructor(message: string, cases: Array<{ item: string; requirement: string; words: string }> = []) { super(message); this.cases = cases; }
+  readonly refusedPath?: string;
+  constructor(fact: string, nextAction = '按返回信息修正后重新合并', cases: Array<{ item: string; requirement: string; words: string }> = [], exitCode: SysExitCode = SYSEXITS.EX_DATAERR, refusedPath?: string) {
+    super(exitCode === SYSEXITS.EX_TEMPFAIL ? 'occupied' : 'invalid_parameters', fact, nextAction, { exitCode });
+    this.cases = cases;
+    this.refusedPath = refusedPath;
+  }
 }
+
 export interface Merged { planRun: string; mergeRun: string; workbook: string; xlsx: string; items: number }
+export type MergeStep = 'submit_plan' | 'build_and_upload_workbook' | 'start_merge_run' | 'submit_merge' | 'done';
+export interface OpenMergeState { schema: typeof MERGE_STATE_SCHEMA; plan_run: string; recompose_run: string; product: string; build: string; step: MergeStep; plan_submitted?: boolean; xlsx?: string; workbook?: string; merge_run?: string; items?: number; refused?: string }
+export interface OpenMergeOperation { name: string; done: boolean; metadata: Record<string, unknown>; response?: Record<string, unknown>; error?: Record<string, unknown> }
+export interface OpenMergeDeps { submitPlans?: typeof submitPlansDir; fetchRun?: typeof fetchRunToDir; generateWorkbook?: typeof generateWorkbookFile; retry?: RetryControl }
 
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
+const writeJson = (path: string, value: unknown) => writeFile(path, JSON.stringify(value, null, 2) + '\n', { mode: 0o600 });
+const runOf = (answer: ToolAnswer) => isRecord(answer.envelope?.run) && typeof answer.envelope.run.run === 'string' ? answer.envelope.run.run : null;
 
 export function unsatisfied(envelope: Record<string, unknown>, except: string[] = []): { items: number; rows: Array<{ item: string; requirement: string; words: string }> } {
-  const result = isRecord(envelope.result) ? envelope.result : {};
-  const partitions = isRecord(result.partitions) ? result.partitions : {};
+  const partitions = isRecord(envelope.result) && isRecord(envelope.result.partitions) ? envelope.result.partitions : {};
   const rows: Array<{ item: string; requirement: string; words: string }> = [];
   let items = 0;
   for (const list of Object.values(partitions)) {
     for (const row of Array.isArray(list) ? list.filter(isRecord) : []) {
       items++;
-      for (const requirement of Array.isArray(row.requirements) ? row.requirements.filter(isRecord) : []) {
-        if (requirement.status === 'satisfied' || except.includes(String(requirement.requirement))) continue;
-        const said = (Array.isArray(requirement.claims) ? requirement.claims.filter(isRecord) : []).flatMap((claim) => isRecord(claim.statement) && typeof claim.statement.text === 'string' && claim.statement.verdict !== 'support' ? [claim.statement.text] : []);
-        rows.push({ item: String(row.item), requirement: String(requirement.requirement), words: [...new Set(said)].slice(0, 3).join('；').slice(0, 900) || `状态 ${String(requirement.status ?? '没有结论')}` });
+      for (const req of Array.isArray(row.requirements) ? row.requirements.filter(isRecord) : []) {
+        if (req.status === 'satisfied' || except.includes(String(req.requirement))) continue;
+        const said = (Array.isArray(req.claims) ? req.claims.filter(isRecord) : []).flatMap((c) => isRecord(c.statement) && typeof c.statement.text === 'string' && c.statement.verdict !== 'support' ? [c.statement.text] : []);
+        rows.push({ item: String(row.item), requirement: String(req.requirement), words: [...new Set(said)].slice(0, 3).join('；').slice(0, 900) || `状态 ${String(req.status ?? '没有结论')}` });
       }
     }
   }
   return { items, rows };
 }
 
-async function submit(tools: RunTool, hub: string, run: string, model: string, plans: string, token: string, what: string): Promise<Record<string, unknown>> {
-  const sent = await tools('case-compile', 'submit-plans.ts', ['--hub', hub, '--run', run, '--model', model, '--plans', plans, '--timeout-sec', String(SUBMIT_SECONDS)], `${token}\n`);
-  const answer = await hubAnswer(sent);
-  if (!answer) throw new MergeRefused(`${what}没有交上去：${words(sent) || '没有输出'}`);
-  if (answer.acceptance !== 'accepted') {
-    const errors = Array.isArray(answer.errors) ? answer.errors.filter(isRecord) : [];
+function envelopeRefusal(text: string, what: string): Record<string, unknown> {
+  const envelope = envelopeOf(text);
+  if (!envelope) throw new MergeRefused(`${what}没有交上去：${text.trim().slice(0, 600) || '没有输出'}`);
+  if (envelope.acceptance !== 'accepted') {
+    const errors = Array.isArray(envelope.errors) ? envelope.errors.filter(isRecord) : [];
     throw new MergeRefused(`${what}整份没有被 Hub 受理：${errors.map((e) => `${String(e.message ?? e.code)}${e.path ? `（位置 ${String(e.path)}）` : ''}${e.fix ? `；下一步：${String(e.fix)}` : ''}`).slice(0, 6).join('；另：') || '没有说明'}`);
   }
-  return answer;
+  return envelope;
 }
 
-const runOf = (answer: ToolAnswer) => isRecord(answer.envelope?.run) && typeof answer.envelope.run.run === 'string' ? answer.envelope.run.run : null;
 function inputOf(sources: Array<Record<string, unknown>>, slot: string): Record<string, string> {
   const source = sources.find((row) => row.slot === slot);
-  if (!source) throw new MergeRefused(`脚本编写运行没有输入槽 ${slot}，开不了脚本合并运行；重新下载这个运行核对`);
+  if (!source) throw new MergeRefused(`脚本编写运行没有输入槽 ${slot}，开不了脚本合并运行`, '重新下载这个运行核对');
   if (typeof source.external === 'string' && source.external) return { external: source.external.replace(/@[0-9a-f]{64}$/, '') };
   if (typeof source.reference === 'string' && source.reference) return { reference: source.reference };
   throw new MergeRefused(`脚本编写运行的输入槽 ${slot} 没有外部名字也没有引用`);
 }
 
-export async function openMerge(call: CallTool, tools: RunTool, options: { hub: string; open: Record<string, unknown>; openFile: string; plans: string; model: string; out: string; token: string }): Promise<Merged> {
-  const { open } = options;
-  const planRun = String(open.plan_run ?? ''), recomposeRun = String(open.recompose_run ?? '');
-  if (!RUN_ID.test(planRun) || !RUN_ID.test(recomposeRun) || typeof open.product !== 'string' || typeof open.build !== 'string') throw new MergeRefused('--open 不是 open-compile.ts 写的文件（缺 plan_run、recompose_run、product 或 build）');
-  const held = (await readdir(options.plans)).filter((name) => name.endsWith('.json')).length;
-  if (typeof open.items === 'number' && held !== open.items) throw new MergeRefused(`${options.plans} 里有 ${held} 份计划，这次编译有 ${open.items} 条，没有提交。${plansMissing(open.items)}`);
-  const planned = unsatisfied(await submit(tools, options.hub, planRun, options.model, options.plans, options.token, '计划'), [WORKBOOK]);
-  if (planned.rows.length) throw new MergeRefused(`Hub 没有判正确的计划有 ${new Set(planned.rows.map((row) => row.item)).size} 条，不能合并；${retryNamed}`, planned.rows);
-  const fetched = join(options.out, 'plan-run'), xlsx = join(options.out, 'case.xlsx');
-  await mkdir(options.out, { recursive: true });
-  const got = await tools('case-compile', 'fetch-run.ts', ['--hub', options.hub, '--run', planRun, '--out', fetched], `${options.token}\n`);
-  if (got.code !== 0) throw new MergeRefused(`取不到脚本编写运行的受理结果：${words(got)}`);
-  const made = await tools('case-compile', 'generate-workbook.ts', ['--run', fetched, '--result', join(fetched, 'result.json'), '--submission', join(fetched, 'submission.json'), '--out', xlsx]);
-  if (made.code !== 0 || !existsSync(xlsx)) throw new MergeRefused(`自动化用例 Excel 没有生成：${words(made)}`);
-  const bytes = await readFile(xlsx), digest = sha256(bytes);
-  const uploaded = await call('upload_file', { file_path: bytes.toString('base64'), name: 'case.xlsx', media_type: XLSX, provenance_type: 'declared' });
-  const reference = typeof uploaded.envelope?.reference === 'string' ? uploaded.envelope.reference : '';
-  if (uploaded.failed || reference !== `src:${digest}`) throw new MergeRefused(`自动化用例 Excel 没有传上去：${uploaded.failed ? refusalWords(uploaded) : `Hub 记下的是 ${reference || '（没有引用）'}，本地生成的是 src:${digest}`}`);
-  const frozen = JSON.parse(await readFile(join(fetched, 'run.json'), 'utf8')) as Record<string, unknown>;
-  const sources = Array.isArray(frozen.sources) ? frozen.sources.filter(isRecord) : [];
-  const record = sources.find((row) => row.slot === 'recomposition_run');
-  if (typeof record?.reference !== 'string') throw new MergeRefused('脚本编写运行没有绑定用例重组运行的记录，开不了脚本合并运行');
-  const started = await call('start_run', {
-    pack: 'case-compile', product: open.product, build: open.build, predecessor: planRun,
-    parameters: { ...(isRecord(frozen.parameters) ? frozen.parameters : {}), plan_run: planRun },
-    inputs: {
-      subject: inputOf(sources, 'subject'), contract: inputOf(sources, 'contract'), inventory: inputOf(sources, 'inventory'), profile: inputOf(sources, 'profile'),
-      recomposition_run: { reference: record.reference }, recomposition_result: { run: recomposeRun },
-      plan_result: { run: planRun }, workbook: { reference },
-    },
-  });
-  const mergeRun = runOf(started);
-  if (started.failed || !mergeRun) throw new MergeRefused(`脚本合并运行开不起来：${refusalWords(started)}`);
-  const merged = unsatisfied(await submit(tools, options.hub, mergeRun, options.model, options.plans, options.token, `脚本合并运行 ${mergeRun} 的计划`));
-  if (merged.rows.length) {
-    const refused = join(options.out, 'refused.json');
-    await writeFile(refused, JSON.stringify({ schema: 'merge-refused@1', plan_run: planRun, merge_run: mergeRun, cases: merged.rows }, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
-    throw new MergeRefused(`脚本合并运行 ${mergeRun} 里 Hub 没有判正确的有 ${new Set(merged.rows.map((row) => row.item)).size} 条；${mergeRefused(planRun, options.openFile, refused)}`, merged.rows);
+async function readMergeState(out: string, planRun: string): Promise<OpenMergeState | null> {
+  const statePath = join(out, 'merge-state.json');
+  if (existsSync(statePath)) {
+    let raw: unknown;
+    try { raw = JSON.parse(await readFile(statePath, 'utf8')); }
+    catch { throw new MergeRefused(`--out ${out} 的 merge-state.json 不是合法 JSON`, '另给一个新的输出目录重试', [], SYSEXITS.EX_TEMPFAIL); }
+    if (!isRecord(raw) || raw.schema !== MERGE_STATE_SCHEMA || typeof raw.plan_run !== 'string' || typeof raw.step !== 'string') throw new MergeRefused(`--out ${out} 的 merge-state.json 结构无效`, '另给一个新的输出目录重试', [], SYSEXITS.EX_TEMPFAIL);
+    if (raw.plan_run !== planRun) throw new MergeRefused(`--out ${out} 已有另一个脚本编写运行 ${raw.plan_run} 的合并状态，不覆盖`, '另给一个新的输出目录重试', [], SYSEXITS.EX_TEMPFAIL);
+    return raw as unknown as OpenMergeState;
   }
-  return { planRun, mergeRun, workbook: reference, xlsx, items: merged.items };
+  if ((await readdir(out).catch(() => [] as string[])).length) throw new MergeRefused(`--out ${out} 已经存在且不是可恢复的合并目录，不覆盖`, '另给一个新的输出目录重试', [], SYSEXITS.EX_TEMPFAIL);
+  return null;
 }
 
-export async function main(argv: string[], readStdin: () => Promise<string[]> = readStdinLines, connect: (origin: string, bearer: string) => CallTool = hubTools, tools?: RunTool, skillsRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')): Promise<number> {
+export async function openMergeStep(
+  call: CallTool,
+  options: { hub: string; origin: string; open: Record<string, unknown>; openFile: string; plans: string; model: string; out: string; token: string },
+  deps: OpenMergeDeps = {},
+): Promise<OpenMergeOperation> {
+  const { open } = options;
+  const planRun = String(open.plan_run ?? ''), recomposeRun = String(open.recompose_run ?? '');
+  if (!RUN_ID.test(planRun) || !RUN_ID.test(recomposeRun) || typeof open.product !== 'string' || typeof open.build !== 'string') {
+    throw new MergeRefused('--open 不是 open-compile.ts 写的文件（缺 plan_run、recompose_run、product 或 build）');
+  }
+  const opName = `operations/merge/${planRun}`, statePath = join(options.out, 'merge-state.json'), recordPath = join(options.out, 'open-merge.json'), refusedPath = join(options.out, 'refused.json');
+  const saveOp = async (next: OpenMergeState, step: MergeStep, next_step: MergeStep, extra: Record<string, unknown> = {}): Promise<OpenMergeOperation> => {
+    await writeJson(statePath, next);
+    return { name: opName, done: false, metadata: { schema: 'open-merge-operation@1', plan_run: planRun, step, next_step, ...extra, poll_interval_seconds: 0 } };
+  };
+
+  if (existsSync(recordPath)) {
+    let existing: unknown;
+    try { existing = JSON.parse(await readFile(recordPath, 'utf8')); }
+    catch { throw new MergeRefused(`--out ${options.out} 里的 open-merge.json 损坏`, '另给一个新的输出目录重试', [], SYSEXITS.EX_TEMPFAIL); }
+    if (!isRecord(existing) || existing.schema !== 'open-merge@1' || existing.plan_run !== planRun) throw new MergeRefused(`--out ${options.out} 属于另一个脚本编写运行，不覆盖`, '另给一个新的输出目录重试', [], SYSEXITS.EX_TEMPFAIL);
+    return { name: opName, done: true, metadata: { schema: 'open-merge-operation@1', plan_run: planRun, merge_run: existing.merge_run, step: 'done', resumed: true }, response: existing };
+  }
+
+  let state = await readMergeState(options.out, planRun);
+  if (existsSync(refusedPath) && state?.refused) {
+    let refusedDoc: unknown = null;
+    try { refusedDoc = JSON.parse(await readFile(refusedPath, 'utf8')); } catch { refusedDoc = null; }
+    const cases = isRecord(refusedDoc) && Array.isArray(refusedDoc.cases) ? refusedDoc.cases as Array<{ item: string; requirement: string; words: string }> : [];
+    throw new MergeRefused(`脚本合并运行 ${state.merge_run ?? ''} 之前已被 Hub 拒绝，记录在 ${refusedPath}`, `用 ${refusedPath} 重开编写（reopen）后再试`, cases, SYSEXITS.EX_DATAERR, refusedPath);
+  }
+
+  const submitPlans = deps.submitPlans ?? submitPlansDir;
+  const fetchRun = deps.fetchRun ?? fetchRunToDir;
+  const generateWorkbook = deps.generateWorkbook ?? generateWorkbookFile;
+
+  if (!state || state.step === 'submit_plan') {
+    const held = (await readdir(options.plans)).filter((name) => name.endsWith('.json')).length;
+    if (typeof open.items === 'number' && held !== open.items) throw new MergeRefused(`${options.plans} 里有 ${held} 份计划，这次编译有 ${open.items} 条，没有提交`, '按缺失条目的编写状态补齐计划并重新收拢后重试');
+    const sent = await submitPlans({ hub: options.hub, bearer: options.token, run: planRun, model: options.model, plans: options.plans, timeoutSec: SUBMIT_SECONDS }, deps.retry);
+    const planned = unsatisfied(envelopeRefusal(sent.text, '计划'), [WORKBOOK]);
+    if (planned.rows.length) throw new MergeRefused(`Hub 没有判正确的计划有 ${new Set(planned.rows.map((row) => row.item)).size} 条，不能合并`, '按返回的 cases 修正计划并重新收拢后重试', planned.rows);
+    await mkdir(options.out, { recursive: true, mode: 0o700 });
+    return saveOp({ schema: MERGE_STATE_SCHEMA, plan_run: planRun, recompose_run: recomposeRun, product: open.product, build: open.build, step: 'build_and_upload_workbook', plan_submitted: true }, 'submit_plan', 'build_and_upload_workbook');
+  }
+
+  if (state.step === 'build_and_upload_workbook') {
+    const fetched = join(options.out, 'plan-run'), xlsx = join(options.out, 'case.xlsx');
+    await rm(fetched, { recursive: true, force: true });
+    await rm(xlsx, { force: true });
+    await fetchRun({ origin: options.origin, bearer: options.token, run: planRun, out: fetched }, deps.retry);
+    await generateWorkbook({ runDir: fetched, resultPath: join(fetched, 'result.json'), submissionPath: join(fetched, 'submission.json'), outPath: xlsx });
+    const bytes = await readFile(xlsx), digest = sha256(bytes);
+    const uploaded = await call('upload_file', { file_path: bytes.toString('base64'), name: 'case.xlsx', media_type: XLSX, provenance_type: 'declared' });
+    const reference = typeof uploaded.envelope?.reference === 'string' ? uploaded.envelope.reference : '';
+    if (uploaded.failed || reference !== `src:${digest}`) throw new MergeRefused(`自动化用例 Excel 没有传上去：${uploaded.failed ? refusalWords(uploaded) : `Hub 记下的是 ${reference || '（没有引用）'}，本地生成的是 src:${digest}`}`);
+    return saveOp({ ...state, xlsx, workbook: reference, step: 'start_merge_run' }, 'build_and_upload_workbook', 'start_merge_run', { workbook: reference, xlsx });
+  }
+
+  if (state.step === 'start_merge_run') {
+    if (state.merge_run) return saveOp({ ...state, step: 'submit_merge' }, 'start_merge_run', 'submit_merge', { merge_run: state.merge_run, workbook: state.workbook, xlsx: state.xlsx, resumed: true });
+    const frozen = JSON.parse(await readFile(join(options.out, 'plan-run', 'run.json'), 'utf8')) as Record<string, unknown>;
+    const sources = Array.isArray(frozen.sources) ? frozen.sources.filter(isRecord) : [];
+    const record = sources.find((row) => row.slot === 'recomposition_run');
+    if (typeof record?.reference !== 'string') throw new MergeRefused('脚本编写运行没有绑定用例重组运行的记录，开不了脚本合并运行');
+    if (!state.workbook) throw new MergeRefused('合并状态缺少已上传的工作簿引用');
+    const started = await call('start_run', {
+      pack: 'case-compile', product: state.product, build: state.build, predecessor: planRun,
+      parameters: { ...(isRecord(frozen.parameters) ? frozen.parameters : {}), plan_run: planRun },
+      inputs: {
+        subject: inputOf(sources, 'subject'), contract: inputOf(sources, 'contract'), inventory: inputOf(sources, 'inventory'), profile: inputOf(sources, 'profile'),
+        recomposition_run: { reference: record.reference }, recomposition_result: { run: recomposeRun }, plan_result: { run: planRun }, workbook: { reference: state.workbook },
+      },
+    });
+    const mergeRun = runOf(started);
+    if (started.failed || !mergeRun) throw new MergeRefused(`脚本合并运行开不起来：${refusalWords(started)}`);
+    return saveOp({ ...state, merge_run: mergeRun, step: 'submit_merge' }, 'start_merge_run', 'submit_merge', { merge_run: mergeRun, workbook: state.workbook, xlsx: state.xlsx });
+  }
+
+  if (!state.merge_run || !state.workbook || !state.xlsx) throw new MergeRefused('合并状态不完整，缺少 merge_run 或工作簿路径', '另给一个新的输出目录重做脚本合并', [], SYSEXITS.EX_TEMPFAIL);
+  const mergeRun = state.merge_run;
+  const sent = await submitPlans({ hub: options.hub, bearer: options.token, run: mergeRun, model: options.model, plans: options.plans, timeoutSec: SUBMIT_SECONDS }, deps.retry);
+  const merged = unsatisfied(envelopeRefusal(sent.text, `脚本合并运行 ${mergeRun} 的计划`));
+  if (merged.rows.length) {
+    await writeJson(refusedPath, { schema: 'merge-refused@1', plan_run: planRun, merge_run: mergeRun, cases: merged.rows });
+    await writeJson(statePath, { ...state, refused: refusedPath });
+    throw new MergeRefused(`脚本合并运行 ${mergeRun} 里 Hub 没有判正确的有 ${new Set(merged.rows.map((row) => row.item)).size} 条；脚本编写运行 ${planRun} 已被这次脚本合并运行取代，不能再交`, `按 ${refusedPath} 的拒收明细重开编写（reopen）后再试`, merged.rows, SYSEXITS.EX_DATAERR, refusedPath);
+  }
+  const record = { schema: 'open-merge@1', plan_run: planRun, merge_run: mergeRun, workbook: state.workbook, xlsx: state.xlsx, items: merged.items };
+  await writeJson(recordPath, record);
+  await writeJson(statePath, { ...state, step: 'done', items: merged.items });
+  return { name: opName, done: true, metadata: { schema: 'open-merge-operation@1', plan_run: planRun, merge_run: mergeRun, step: 'done' }, response: record };
+}
+
+export async function openMerge(call: CallTool, options: { hub: string; open: Record<string, unknown>; openFile: string; plans: string; model: string; out: string; token: string }, deps: OpenMergeDeps = {}): Promise<Merged> {
+  const origin = parseHubOrigin(options.hub);
+  while (true) {
+    const op = await openMergeStep(call, { ...options, origin }, deps);
+    if (op.done && op.response) return { planRun: String(op.response.plan_run), mergeRun: String(op.response.merge_run), workbook: String(op.response.workbook), xlsx: String(op.response.xlsx), items: Number(op.response.items) };
+  }
+}
+
+export async function main(argv: string[], readStdin: () => Promise<string[]> = readStdinLines, connect: (origin: string, bearer: string) => CallTool = hubTools, deps: OpenMergeDeps = {}): Promise<number> {
+  let planRun = '';
   try {
     const args = parseCliOptions(argv, { hub: true, open: true, plans: true, model: true, out: true }, USAGE) as Record<string, string>;
-    if (existsSync(resolve(args.out))) throw new MergeRefused(`--out ${args.out} 已经存在，不覆盖；另给一个新目录名`);
-    if (!existsSync(resolve(args.plans))) throw new MergeRefused(`--plans ${args.plans} 不存在；先跑 pipeline.ts collect 收拢就绪的计划`);
+    if (!existsSync(resolve(args.plans))) throw new MergeRefused(`--plans ${args.plans} 不存在`, '先由流水线收拢就绪的计划后重试');
     let open: unknown;
-    try { open = JSON.parse(readFileSync(resolve(args.open), 'utf8')); } catch { throw new MergeRefused(`--open ${args.open} 读不出 JSON；写 open-compile.ts 写出的那个文件`); }
+    try { open = JSON.parse(readFileSync(resolve(args.open), 'utf8')); }
+    catch { throw new MergeRefused(`--open ${args.open} 读不出 JSON`, '使用 open-compile.ts 写出的文件重试'); }
     if (!isRecord(open)) throw new MergeRefused(`--open ${args.open} 不是 open-compile.ts 写的文件`);
-    const origin = parseHubOrigin(args.hub);
-    const lines = await readStdin();
+    if (typeof open.plan_run === 'string') planRun = open.plan_run;
+    const origin = parseHubOrigin(args.hub), lines = await readStdin();
     const token = await requireBearerToken(async () => lines[0] ?? '');
-    const merged = await openMerge(connect(origin, token), tools ?? spawnTool(skillsRoot), { hub: args.hub, open, openFile: args.open, plans: args.plans, model: args.model, out: args.out, token });
-    const record = { schema: 'open-merge@1', plan_run: merged.planRun, merge_run: merged.mergeRun, workbook: merged.workbook, xlsx: merged.xlsx, items: merged.items };
-    await writeFile(join(args.out, 'open-merge.json'), JSON.stringify(record, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
-    process.stdout.write(`合并通过：脚本合并运行 ${merged.mergeRun}，${merged.items} 条全部正确，Excel 在 ${merged.xlsx}（${merged.workbook}）。${mergePassed(merged.mergeRun)}\n${JSON.stringify(record)}\n`);
-    return 0;
+    const op = await openMergeStep(connect(origin, token), { hub: args.hub, origin, open, openFile: args.open, plans: args.plans, model: args.model, out: args.out, token }, deps);
+    process.stdout.write(JSON.stringify(op) + '\n');
+    return SYSEXITS.EX_OK;
   } catch (error) {
-    const refused = error instanceof MergeRefused ? error : null;
-    process.stdout.write(`合并不了：${refused ? refused.message : `合并工具出错：${error instanceof Error ? error.message : String(error)}`}\n${refused?.cases.length ? JSON.stringify({ cases: refused.cases }) + '\n' : ''}`);
-    return 1;
+    const exitCode = clientErrorExitCode(error), message = formatClientCallError(error), refused = error instanceof MergeRefused ? error : null;
+    process.stderr.write(message + '\n');
+    if (refused) {
+      const op: OpenMergeOperation = {
+        name: `operations/merge/${planRun || 'unknown'}`, done: true,
+        metadata: { schema: 'open-merge-operation@1', ...(planRun ? { plan_run: planRun } : {}), ...(refused.refusedPath ? { refused: refused.refusedPath } : {}) },
+        error: { code: exitCode, message, ...(refused.cases.length ? { cases: refused.cases } : {}), ...(refused.refusedPath ? { refused: refused.refusedPath } : {}) },
+      };
+      process.stdout.write(JSON.stringify(op) + '\n');
+    }
+    return exitCode;
   }
 }
 

@@ -1,0 +1,256 @@
+// Where a compile stands, read from the files it keeps and from nothing else: the open record, the two downloaded runs, the pipeline
+// state, and what has been produced for the plan run the state points at (the collected plans, the merge attempts, the device returns
+// and the failure notes), all of which live in the directory of that plan run. A script that drives the compile asks this after every
+// step and acts on the answer, so a rerun after an interruption continues where the files say it stopped.
+import { existsSync } from 'node:fs';
+import { readdir, readFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { MAX_ROUNDS, MAX_VOLUMES, culprits, failed as failedRow, ranJob, unjudged } from './delivery.ts';
+import { readFileName, READS_DIRECTORY } from './device-read-lines.ts';
+import { isRecord } from './text.ts';
+
+/** The names the artifacts of a plan run carry inside its directory ('.' for the first run, rework-<n>, reopen-<n>, deliver-<n> after it). */
+export const PLANS_PREFIX = 'plans-';
+export const NOTES_DIRECTORY = 'notes';
+export const MERGE_PREFIX = 'merge-';
+export const RETURNS_PREFIX = 'returns-';
+export const DELIVERY_PREFIX = 'delivery-';
+
+/** What this module reads of a pipeline state; the types of tools/pipeline.ts satisfy it. */
+export interface CaseView {
+  k: string; autoid: string; title: string; plan: { index: string; item: string }; stage: string;
+  stopped?: string; excluded?: string; retried?: string; run_index?: string; device_rounds?: number; review?: string[];
+  prior?: Array<{ plans: string; returns: string; notes?: string }>;
+}
+export interface StateView {
+  schema: string; recompose_run: string; plan_run: string; plan_dir: string; open?: string; judge?: 'model' | 'jev';
+  volume?: { n: number; result?: 'passed' | 'failed' }; plan_history?: Array<{ run: string; dir: string }>; cases: CaseView[];
+}
+
+export interface ReturnRow {
+  k: string; autoid: string; /** The plan index: the name of the case's plan file and of its notes file. */ index: string;
+  verdict: string; failed: boolean; unjudged: boolean;
+  /** Whether the row has device output to read (a log or a session), which a failure note has to quote. */ output: boolean;
+  /** The log of the row, relative to the returns directory, or null. */ log: string | null;
+  /** The item file of the case in the plan run these returns belong to: it names the item the case's plans are filed under. */ item_file: string;
+  prior: Array<{ plans: string; returns: string; notes?: string }>;
+}
+export interface ResidueCheck { device: string; line: string; out: string }
+export interface Position {
+  schema: 'compile-position@1';
+  /** Whether the card of the user's words (scope.md) is in the working directory: no task file is written without it. */
+  scope_card: boolean;
+  opened: { exists: boolean; record: Record<string, unknown> | null };
+  downloads: { recompose: boolean; plan: boolean };
+  checkpoint?: Record<string, unknown>;
+  state: null | {
+    judge: 'plumb' | 'jev' | 'model';
+    recompose_run: string; plan_run: string; plan_dir: string; open: string; round_dir: string;
+    limits: { device_rounds: number; volumes: number };
+    volume: { n: number; result?: 'passed' | 'failed' } | null;
+    counts: { cases: number; in_play: number; ready: number; stopped: number; excluded: number; unfinished: number };
+    device_rounds: number;
+    stopped: Array<{ k: string; autoid: string; reason: string; retried: boolean }>;
+    /** The cases that are out of the compile, with the reason each was left out. */
+    excluded: Array<{ autoid: string; title: string; reason: string }>;
+    /** The review notes of the cases still in play (collect puts them in the final report). */
+    reviewed: Array<{ autoid: string; notes: string[] }>;
+    /** Where the plans are collected to next: a collection never goes into a directory that holds one. */
+    plans: { dir: string; latest?: string };
+    merge: { dir: string; run: string | null; refused: string | null; in_progress?: boolean };
+    /** The merge run of every round that has one, oldest first. */
+    merge_runs: string[];
+    delivery: { dir: string };
+    returns: { dir: string; done: string | null; unsent?: boolean; unsent_facts?: Array<{ fact: string; next_action: string }>; passed: number; all_passed: boolean; rows: ReturnRow[] };
+    residue_checks?: { booking: string; inventory: string; bed?: string; checks: ResidueCheck[] };
+    notes: { dir: string; have: string[] };
+  };
+}
+
+const RUNNING = new Set(['queued', 'recomposing', 'accepted', 'writing', 'auditing']);
+
+async function readJson(path: string): Promise<unknown> {
+  try { return JSON.parse(await readFile(path, 'utf8')); } catch { return null; }
+}
+async function numbered(directory: string, prefix: string): Promise<Array<{ n: number; dir: string }>> {
+  const names = await readdir(directory).catch(() => [] as string[]);
+  return names.flatMap((name) => {
+    const found = name.startsWith(prefix) ? /^[1-9][0-9]*$/.exec(name.slice(prefix.length)) : null;
+    return found ? [{ n: Number(found[0]), dir: join(directory, name) }] : [];
+  }).sort((a, b) => a.n - b.n);
+}
+
+/** The merge run a round directory kept for a plan run: the latest attempt whose record is whole and names that plan run, plus any unfinished checkpoint. */
+async function mergeRunOf(round: string, planRun: string): Promise<{ run: string | null; latest: { n: number; dir: string } | undefined; refused: string | null; inProgress: boolean }> {
+  const attempts = await numbered(round, MERGE_PREFIX);
+  let run: string | null = null;
+  let refused: string | null = null;
+  for (const attempt of attempts) {
+    const made = await readJson(join(attempt.dir, 'open-merge.json'));
+    if (isRecord(made) && made.schema === 'open-merge@1' && made.plan_run === planRun && typeof made.merge_run === 'string') {
+      run = made.merge_run;
+      refused = null;
+    } else if (existsSync(join(attempt.dir, 'refused.json'))) {
+      refused = join(attempt.dir, 'refused.json');
+    }
+  }
+  const latest = attempts.at(-1);
+  let inProgress = false;
+  if (latest && !existsSync(join(latest.dir, 'open-merge.json')) && !existsSync(join(latest.dir, 'refused.json'))) {
+    const state = await readJson(join(latest.dir, 'merge-state.json'));
+    inProgress = isRecord(state) && state.schema === 'open-merge-state@1' && state.plan_run === planRun;
+  }
+  return { run, latest, refused, inProgress };
+}
+
+/** The directory the artifacts of a plan run are kept in: the one that holds its downloaded run. */
+export const roundDirectory = (planDir: string): string => dirname(planDir);
+/** Every round directory of a compile, oldest first: the earlier plan runs the state remembers, then the current one. */
+export const roundDirectories = (state: Pick<StateView, 'plan_dir' | 'plan_history'>): string[] =>
+  [...new Set([...(state.plan_history ?? []).map((row) => row.dir), state.plan_dir].map(roundDirectory))];
+
+/** The latest device returns of a round directory that reached a device: an attempt counts when its index.json is there and a job of it has rows. */
+export async function latestReturns(round: string): Promise<{ dir: string; index: Record<string, unknown> } | null> {
+  for (const attempt of (await numbered(round, RETURNS_PREFIX)).reverse()) {
+    const index = await readJson(join(attempt.dir, 'index.json'));
+    if (isRecord(index) && index.schema === 'device-returns@1' && Array.isArray(index.jobs) && ranJob((index.jobs as unknown[]).filter(isRecord)) !== undefined) return { dir: attempt.dir, index };
+  }
+  return null;
+}
+
+const itemFile = (state: StateView, c: CaseView): string => join(state.plan_dir, 'items', `${c.run_index ?? c.plan.index}.json`);
+
+async function deterministicResidueChecks(input: {
+  round: string;
+  planDir: string;
+  openRecord: Record<string, unknown> | null;
+  done: { dir: string; index: Record<string, unknown> } | null;
+  unsent: boolean;
+  unsentFacts: Array<{ fact: string; next_action: string }>;
+  allPassed: boolean;
+}): Promise<{ booking: string; inventory: string; bed?: string; checks: ResidueCheck[] } | undefined> {
+  const booking = typeof input.openRecord?.booking === 'string' && /^run_[0-9a-z]{16,32}$/.test(input.openRecord.booking) ? input.openRecord.booking : '';
+  if (!booking) return undefined;
+  const needResidue =
+    (input.unsent && input.unsentFacts.some((f) => /残留/.test(`${f.fact} ${f.next_action}`))) ||
+    (input.done !== null && (!input.allPassed || (Array.isArray(input.done.index.jobs) && input.done.index.jobs.some((j) => isRecord(j) && (j.aborted !== undefined || (Array.isArray(j.rows) && j.rows.some((r) => isRecord(r) && Array.isArray(r.execution_refused) && r.execution_refused.length > 0)))))));
+  if (!needResidue) return undefined;
+  const profile = await readJson(join(input.planDir, 'sources', 'profile.json'));
+  const contract = await readJson(join(input.planDir, 'sources', 'contract.json'));
+  const prof = isRecord(profile) ? profile : null;
+  const seats = prof && Array.isArray(prof.seats) ? prof.seats.filter((s): s is Record<string, unknown> => isRecord(s) && typeof s.device === 'string' && s.device !== '') : [];
+  const cleanup = isRecord(contract) && isRecord(contract.cleanup) && Array.isArray(contract.cleanup.rules) ? contract.cleanup : null;
+  if (!prof || !seats.length || !cleanup) return undefined;
+  const objects = Array.isArray(cleanup.objects) ? cleanup.objects.filter((v): v is string => typeof v === 'string') : [];
+  const targetSeat = seats.find((s) => typeof s.object === 'string' && objects.includes(s.object)) ?? seats[0]!;
+  const device = String(targetSeat.device);
+  const bed = typeof prof.bed === 'string' && prof.bed ? prof.bed : undefined;
+  const inventory = typeof input.openRecord?.inventory === 'string' && input.openRecord.inventory ? input.openRecord.inventory : 'doc:doc:bed-topology';
+  const checks: ResidueCheck[] = [];
+  const seen = new Set<string>();
+  for (const rule of cleanup.rules as unknown[]) {
+    const probe = isRecord(rule) && isRecord(rule.probe) ? rule.probe : null;
+    if (!probe || probe.read_only !== true || typeof probe.command !== 'string' || !probe.command.trim()) continue;
+    const line = probe.command.trim();
+    const key = `${device}\0${line}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const out = join(input.round, READS_DIRECTORY, `cleanup-${readFileName(`${device}-${line}`)}`);
+    if (!existsSync(out)) checks.push({ device, line, out });
+  }
+  return checks.length ? { booking, inventory, ...(bed ? { bed } : {}), checks } : undefined;
+}
+
+export async function position(input: { state: string; open: string; recomposeDir: string; planDir: string }): Promise<Position> {
+  const record = await readJson(input.open);
+  const raw = await readJson(input.state);
+  const cpRaw = await readJson(join(dirname(input.state), 'compile-checkpoint.json'));
+  const checkpoint = isRecord(cpRaw) && cpRaw.schema === 'compile-checkpoint@1' ? cpRaw : undefined;
+  const base = {
+    schema: 'compile-position@1' as const,
+    scope_card: existsSync('scope.md'),
+    opened: { exists: existsSync(input.open), record: isRecord(record) ? record : null },
+    downloads: { recompose: existsSync(join(input.recomposeDir, 'run.json')), plan: existsSync(join(input.planDir, 'run.json')) },
+    ...(checkpoint ? { checkpoint } : {}),
+  };
+  if (raw === null) return { ...base, state: null };
+  if (!isRecord(raw) || raw.schema !== 'compile-pipeline@1' || !Array.isArray(raw.cases)) throw new Error(`--state ${input.state} 不是流水线的状态文件；用 pipeline.ts init 建一份`);
+  const state = raw as unknown as StateView;
+  const round = roundDirectory(state.plan_dir);
+  const inPlay = state.cases.filter((c) => c.stage !== 'excluded');
+
+  const { run, latest, refused, inProgress } = await mergeRunOf(round, state.plan_run);
+  const everyRun: string[] = [];
+  for (const row of [...(state.plan_history ?? []), { run: state.plan_run, dir: state.plan_dir }]) {
+    const found = row.run === state.plan_run ? run : (await mergeRunOf(roundDirectory(row.dir), row.run)).run;
+    if (found !== null) everyRun.push(found);
+  }
+
+  const attempts = await numbered(round, RETURNS_PREFIX);
+  const done = await latestReturns(round);
+  let unsent = false;
+  const unsentFacts: Array<{ fact: string; next_action: string }> = [];
+  if (!done) {
+    for (const attempt of attempts.slice().reverse()) {
+      const idx = await readJson(join(attempt.dir, 'index.json'));
+      if (!isRecord(idx) || idx.schema !== 'device-returns@1' || !Array.isArray(idx.jobs)) continue;
+      const jobs = (idx.jobs as unknown[]).filter(isRecord);
+      unsent = jobs.some((job) => job.outcome === 'not_dispatched') && ranJob(jobs) === undefined;
+      if (unsent) {
+        for (const job of jobs) {
+          if (job.outcome !== 'not_dispatched') continue;
+          const rows = Array.isArray(job.member_missing_facts) ? job.member_missing_facts : Array.isArray(job.missing_facts) ? job.missing_facts : [];
+          for (const row of rows) {
+            if (isRecord(row) && typeof row.fact === 'string') unsentFacts.push({ fact: row.fact, next_action: typeof row.next_action === 'string' ? row.next_action : '' });
+          }
+        }
+      }
+      break;
+    }
+  }
+  let passed = 0;
+  const rows: ReturnRow[] = [];
+  if (done) {
+    const reached = ranJob((done.index.jobs as unknown[]).filter(isRecord))!;
+    const byCase = new Map((reached.rows as unknown[]).filter(isRecord).map((row) => [String(row.item), row]));
+    const blamed = culprits(byCase.values());
+    for (const c of state.cases.filter((row) => row.stage === 'ready')) {
+      const row = byCase.get(c.autoid);
+      if (row?.verdict === 'pass') { passed++; continue; }
+      if (!row) { rows.push({ k: c.k, autoid: c.autoid, index: c.plan.index, verdict: 'missing', failed: true, unjudged: false, output: false, log: null, item_file: itemFile(state, c), prior: (c.prior ?? []).map((p) => ({ ...p })) }); continue; }
+      rows.push({
+        k: c.k, autoid: c.autoid, index: c.plan.index, verdict: String(row.verdict ?? ''), failed: failedRow(row, blamed), unjudged: unjudged(row),
+        output: typeof row.log === 'string' || (isRecord(row.sessions) && Object.values(row.sessions).some((file) => typeof file === 'string')),
+        log: typeof row.log === 'string' ? row.log : null, item_file: itemFile(state, c), prior: (c.prior ?? []).map((p) => ({ ...p })),
+      });
+    }
+  }
+  const allPassed = done !== null && rows.length === 0;
+  const residueChecks = await deterministicResidueChecks({ round, planDir: state.plan_dir, openRecord: isRecord(record) ? record : null, done, unsent, unsentFacts, allPassed });
+  const notesDir = join(round, NOTES_DIRECTORY);
+  const have = (await readdir(notesDir).catch(() => [] as string[])).filter((name) => name.endsWith('.json')).map((name) => name.slice(0, -5)).sort();
+  const count = (stage: string) => state.cases.filter((c) => c.stage === stage).length;
+  const planDirs = await numbered(round, PLANS_PREFIX);
+  const latestPlanDir = planDirs.at(-1)?.dir;
+  return {
+    ...base,
+    state: {
+      judge: state.judge === 'model' || state.judge === 'jev' ? state.judge : 'plumb',
+      recompose_run: state.recompose_run, plan_run: state.plan_run, plan_dir: state.plan_dir, open: state.open ?? '', round_dir: round,
+      limits: { device_rounds: MAX_ROUNDS, volumes: MAX_VOLUMES },
+      volume: state.volume ? { ...state.volume } : null,
+      counts: { cases: state.cases.length, in_play: inPlay.length, ready: count('ready'), stopped: count('stopped'), excluded: count('excluded'), unfinished: state.cases.filter((c) => RUNNING.has(c.stage)).length },
+      device_rounds: Math.max(0, ...state.cases.map((c) => c.device_rounds ?? 0)),
+      stopped: state.cases.filter((c) => c.stage === 'stopped').map((c) => ({ k: c.k, autoid: c.autoid, reason: c.stopped ?? '', retried: c.retried === state.plan_run })),
+      excluded: state.cases.filter((c) => c.stage === 'excluded').map((c) => ({ autoid: c.autoid, title: c.title, reason: c.excluded ?? '' })),
+      reviewed: inPlay.filter((c) => c.review?.length).map((c) => ({ autoid: c.autoid, notes: c.review! })),
+      plans: { dir: join(round, `${PLANS_PREFIX}${(planDirs.at(-1)?.n ?? 0) + 1}`), ...(latestPlanDir ? { latest: latestPlanDir } : {}) },
+      merge: { dir: inProgress ? latest!.dir : join(round, `${MERGE_PREFIX}${(latest?.n ?? 0) + 1}`), run, refused, ...(inProgress ? { in_progress: true } : {}) },
+      merge_runs: everyRun,
+      delivery: { dir: `${DELIVERY_PREFIX}${((await numbered('.', DELIVERY_PREFIX)).at(-1)?.n ?? 0) + 1}` },
+      returns: { dir: join(round, `${RETURNS_PREFIX}${(attempts.at(-1)?.n ?? 0) + 1}`), done: done?.dir ?? null, ...(unsent ? { unsent: true } : {}), ...(unsentFacts.length ? { unsent_facts: unsentFacts } : {}), passed, all_passed: allPassed, rows },
+      ...(residueChecks ? { residue_checks: residueChecks } : {}),
+      notes: { dir: notesDir, have },
+    },
+  };
+}

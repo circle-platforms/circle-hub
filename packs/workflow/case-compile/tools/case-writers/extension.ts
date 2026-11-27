@@ -11,7 +11,7 @@ export const WRITER_DESCRIPTION = 'Writes the plan file of one case of a downloa
 export const WRITER_SYSTEM_PROMPT = [
   '你是自动化用例的编写者，一次只写一条用例的自动化用例文件。',
   '',
-  '- 收到的第一条消息给出这条用例的编写简报、要写的文件路径和几个目录。先读完简报，再读技能目录里的 SKILL.md，按它写自动化用例的规则写。开运行、提交、生成工作簿、上机以及测试环境预订的沿用由主代理按规则处理，编写者不做。',
+  '- 收到的第一条消息给出这条用例的编写简报、要写的文件路径和几个目录。先读完简报，再读技能目录里的 agents/compile-writer.md，按它写自动化用例的规则写。开运行、提交、生成工作簿、上机以及测试环境预订的沿用由主代理按规则处理，编写者不做。',
   '- 只写一个文件，就是消息里给的路径，内容是这条用例的自动化用例（简报末尾有文件外壳）。不写别的文件，也不往自动化用例目录放任何别的东西。该文件已经存在时，它是这条用例上一轮的自动化用例，先读它。',
   '- 你没有问使用者的工具，也不能开子代理。资料里查得到的自己查；定不了的不要猜，写进报告。',
   '- 最后一条回复就是交给主代理的报告，最多 8 行：写出的文件路径；没定下来的缺口，每条一行，写明缺什么事实、你怎么处理的。不重述自动化用例内容。',
@@ -112,7 +112,7 @@ export function writerMessage(value: PlannedCase, where: { runDirectory: string;
     '',
     `原始用例 ${value.item}。`,
     `运行下载目录：${where.runDirectory}（items/${value.index}.json 是这条用例，briefs/${value.index}.md 是下面的简报，knowledge/ 和 sources/ 也在其中）。`,
-    `技能目录：${where.skillDirectory}（SKILL.md 是写自动化用例的规则，slots.schema.json（在技能根目录，不在 tables/）和 examples/submit-result.json 是自动化用例的形状，可用 tools/check-plan.ts --file <文件路径> 本地核对）。`,
+    `技能目录：${where.skillDirectory}（agents/compile-writer.md 是写自动化用例的规则，slots.schema.json（在技能根目录，不在 tables/）和 examples/submit-result.json 是自动化用例的形状，可用 tools/check-plan.ts --file <文件路径> 本地核对）。`,
     `要写的文件：${value.path}。${value.exists ? '它已经存在，是这条用例上一轮的自动化用例，先读它；返工的规矩见技能目录里 tools/delivery.md 的第 1 步。' : '它还不存在。'}`,
     '只写这一个文件。最后一条回复是给主代理的报告，格式照系统提示。',
     ...(value.note === null ? [] : ['', '## 主代理的补充', '', value.note]),

@@ -81,13 +81,13 @@ test('a run with nothing submitted yet lands on disk: the record, one file per i
   assert.deepEqual(bindings[3], { slot: 'profile', role: 'expected', reference: `src:${sha(secret)}`, label: null, media_type: null, file: null, sha256: sha(secret), withheld: '你的读取层级不给这份原件的字节' });
   assert.equal(bindings[4].file, null, 'a record reference has no original to download');
   const again = await outputOf(() => main(['--hub', h.url, '--run', RUN, '--out', out], async () => TOKEN));
-  assert.equal(again.code, 1); assert.match(again.stderr, /输出位置不是空的普通目录/);
+  assert.equal(again.code, 75); assert.match(again.stderr, /输出位置不是空的普通目录/);
 });
 
 test('bytes that do not match the bound digest write nothing at all', async (t) => {
   const h = await hub({ tamper: true }); t.after(h.close); const out = join(await mkdtemp(join(tmpdir(), 'cc-download-')), 'run');
   const { code, stderr } = await outputOf(() => main(['--hub', h.url, '--run', RUN, '--out', out], async () => TOKEN));
-  assert.equal(code, 1); assert.match(stderr, /来源字节与运行绑定摘要不一致/);
+  assert.equal(code, 65); assert.match(stderr, /来源字节与运行绑定摘要不一致/);
   await assert.rejects(readdir(out), 'the directory is not even made');
 });
 
@@ -186,7 +186,7 @@ test('a knowledge batch whose bytes do not match the digest, or that is another 
   ] as const) {
     const h = await hub({ knowledge }); t.after(h.close);
     const result = await outputOf(() => main(['--hub', h.url, '--run', RUN, '--out', join(dir, name)], async () => TOKEN));
-    assert.equal(result.code, 1, name); assert.match(result.stderr, message, name);
+    assert.equal(result.code, 65, name); assert.match(result.stderr, message, name);
     await assert.rejects(readdir(join(dir, name)), name + ': nothing was written');
   }
 });
@@ -235,7 +235,7 @@ test('download-run and recompose download-run retry 503 Retry-After and ECONNREF
       timing: { now: () => failNow, pause: async (ms) => { failPauses.push(ms); failNow += ms; } },
       fetch: async () => { throw new TypeError('fetch failed', { cause: Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }) }); },
     }));
-    assert.equal(fail.code, 1, label);
+    assert.equal(fail.code, label === 'compile' ? 69 : 1, label);
     assert.deepEqual(failPauses, [2_000, 4_000, 8_000, 8_000, 8_000, 8_000, 8_000, 8_000, 6_000], label);
     assert.match(fail.stderr, /^暂时不可用：Hub 不可达（ECONNREFUSED），已等待 60 秒并尝试 10 次仍未恢复。请.*。$/m, label);
     await assert.rejects(readdir(failDir), `${label}: nothing written after retry exhaustion`);
@@ -248,7 +248,7 @@ test('download-run and recompose download-run reject empty stdin without token w
     for (const rawToken of ['', '   \n\t ']) {
       const out = join(await mkdtemp(join(tmpdir(), `cc-dl-notok-${label}-`)), 'run');
       const res = await outputOf(() => entry(['--hub', h.url, '--run', RUN, '--out', out], async () => rawToken));
-      assert.equal(res.code, 1, label);
+      assert.equal(res.code, label === 'plan' ? 78 : 1, label);
       assert.match(res.stderr, /^参数无效：标准输入里没有令牌/, label);
       assert.match(res.stderr, /切勿在 <<'EOF' 前换行/, label);
       await assert.rejects(readdir(out), `${label}: nothing written without token`);
@@ -282,7 +282,7 @@ test('a run with a recomposition bound after its start keeps the late answer as 
   const forged = await hub({ late: { ...late, run: 'run_01zzzzzzzzzzzzzzzzzzzzzzzz' } }); t.after(forged.close);
   const refused = join(await mkdtemp(join(tmpdir(), 'cc-download-')), 'run');
   const answer = await outputOf(() => main(['--hub', forged.url, '--run', RUN, '--out', refused], async () => TOKEN));
-  assert.equal(answer.code, 1);
+  assert.equal(answer.code, 65);
   assert.match(answer.stderr, /不是运行 run_01aaaaaaaaaaaaaaaaaaaaaaaa 的 run-late@1 答复/);
   await assert.rejects(readdir(refused), 'nothing was written');
   const plain = await hub({}); t.after(plain.close);

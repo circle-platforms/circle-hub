@@ -1,3 +1,5 @@
+import { readFile } from 'node:fs/promises';
+import { isAbsolute, join, resolve, sep } from 'node:path';
 import { isRecord, failCall, localMinute, reportStatement } from './text.ts';
 import { movedText, type MovedCase } from './channels.ts';
 import { tokensOf } from './length-literals.ts';
@@ -346,6 +348,8 @@ export function evidenceProblems(notes: Notes, deviceTexts: Record<string, strin
 }
 
 export const MAX_ROUNDS = 3;
+/** How many delivery volumes (one verified workbook of the cases that passed) the pipeline opens before it stops verifying on a device. */
+export const MAX_VOLUMES = 2;
 export const CLOSING = { authoring_failure: '所记录的核验尚未通过', device_defect: '声明与设备行为冲突（待仲裁）', missing_fact: '缺少 Hub 点名的事实（待补齐）', author_conflict: '作者步骤与手册冲突（待作者或用户裁定）' } as const;
 export type Closing = keyof typeof CLOSING;
 
@@ -748,4 +752,37 @@ export function unsuccessfulReport(input: ReportInput): string {
     }
   }
   return lines.join('\n') + '\n';
+}
+
+type ReturnRowRaw = Record<string, unknown>;
+export function culprits(rows: Iterable<ReturnRowRaw>): Set<string> {
+  const named = new Set<string>();
+  for (const row of rows) if (isRecord(row.not_executed) && isRecord(row.not_executed.aborted_by)) named.add(String(row.not_executed.aborted_by.item));
+  return named;
+}
+export const unjudged = (row: ReturnRowRaw): boolean => row.verdict === 'not_run' || (isRecord(row.report_check) && row.report_check.resolved === false);
+export const failed = (row: ReturnRowRaw, blamed: ReadonlySet<string>): boolean => row.verdict !== 'pass' && (blamed.has(String(row.item)) || !unjudged(row));
+export const ranJob = <T extends { rows?: unknown }>(jobs: readonly T[]): T | undefined => jobs.filter((job) => Array.isArray(job.rows) && job.rows.length > 0).at(-1);
+/** The rows of the last job of a device-returns index that reached a device, or null when no job of it did. */
+export function ranRows(index: unknown): ReturnRowRaw[] | null {
+  const ran = ranJob(isRecord(index) && Array.isArray(index.jobs) ? index.jobs.filter(isRecord) : []);
+  return ran ? (ran.rows as unknown[]).filter(isRecord) : null;
+}
+
+/** Device output texts (log.txt and session files) inside a returns directory for one autoid. */
+export async function deviceOutputs(returnsDir: string, autoid: string): Promise<string[]> {
+  let index: unknown = null;
+  try { index = JSON.parse(await readFile(join(returnsDir, 'index.json'), 'utf8')); } catch { return []; }
+  const row = ranRows(index)?.find((candidate) => String(candidate.item) === autoid);
+  if (!row) return [];
+  const root = resolve(returnsDir);
+  const names = [row.log, ...(isRecord(row.sessions) ? Object.values(row.sessions) : [])].filter((name): name is string => typeof name === 'string' && name !== '');
+  const texts: string[] = [];
+  for (const name of names) {
+    const file = resolve(root, name);
+    if (isAbsolute(name) || !(file === root || file.startsWith(root + sep))) continue;
+    const text = await readFile(file, 'utf8').catch(() => null);
+    if (text !== null) texts.push(text);
+  }
+  return texts;
 }

@@ -12,9 +12,9 @@ import { sha256 } from '../functions/generated/skills/run-tools/hub-client/index
 import { CONTRACT_DOC, MANIFEST_DOC, PROFILE_DOC } from '../functions/test-support.ts';
 import { signTypedRuntime } from '../testing/typed-fixtures.ts';
 import { planRunFixture } from '../testing/plan-run.ts';
-import { satisfiedRecipes } from './generate-workbook.ts';
-import { lineageKeyOf, main, planDigest } from './assemble-delivery.ts';
-import { assemble, timeline } from '../functions/delivery.ts';
+import { satisfiedRecipes } from '../functions/generate-workbook.ts';
+import { lineageKeyOf, main, planDigest, finalNotes } from './assemble-delivery.ts';
+import { assemble, readNotes, timeline } from '../functions/delivery.ts';
 
 const TOKEN = 'synthetic-token-1234';
 const BOOKING = 'run_01zzzzzzzzzzzzzzzzzzzzzzzz', RECOMPOSED = `rec:${'7'.repeat(64)}`;
@@ -146,6 +146,7 @@ test('the pass volume is the dispatched final workbook, the unsuccessful volume 
   const { code, stdout, stderr } = await run(h, await notes(NOTES), out);
   assert.equal(code, 0, stderr);
   assert.deepEqual(JSON.parse(stdout).totals, { cases: 4, delivered: 2, failed: 1, unsettled: 0, unrun: 1 });
+  assert.deepEqual(JSON.parse(stdout).cases.map((c: { autoid: string; status: string; label: string }) => [c.autoid, c.status, c.label]), CASES.map((autoid, n) => [autoid, ['delivered', 'failed', 'delivered', 'unrun'][n], ['交付', '上机未通过', '交付', '没有上机'][n]]), 'the answer says what became of each case, in the order of the cases');
   assert.deepEqual((await readdir(out)).sort(), ['case.xlsx', 'delivery.json', 'delivery_report.md', 'unsuccessful_cases.md', 'unsuccessful_cases.xlsx']);
   assert.deepEqual(await readFile(join(out, 'case.xlsx')), Buffer.from(plan2.workbook), 'byte for byte the workbook the final verification dispatched');
   const plan1Inputs = { run: plan1.record, result: plan1.result, submission: plan1.submission, contract, profile, inventory };
@@ -171,9 +172,9 @@ test('mixed verdicts and absent case notes remain local while workbook identity 
   const dir = await mkdtemp(join(tmpdir(), 'cc-delivery-'));
   const mixedOut = join(dir, 'mixed');
   const partial = await run(mixed, await notes(NOTES), mixedOut);
-  assert.equal(partial.code, 1, partial.stderr);
+  assert.equal(partial.code, 65, partial.stderr);
   assert.ok(JSON.parse(partial.stdout).hints.some((hint:{autoid:string})=>hint.autoid===CASES[2]));
-  assert.match(JSON.parse(partial.stdout).message, /^交付目录还缺 \d+ 项（见 hints）：逐条补齐后在新的输出目录重跑 assemble-delivery\.ts，这次的 reply 不作最后回复$/);
+  assert.match(JSON.parse(partial.stdout).message, /^交付目录还缺 \d+ 项（见 hints）$/);
   const mixedSummary = JSON.parse(await readFile(join(mixedOut, 'delivery.json'), 'utf8'));
   assert.equal(mixedSummary.pass_volume, null);
   assert.ok(mixedSummary.cases[0].pending.length);
@@ -185,9 +186,9 @@ test('mixed verdicts and absent case notes remain local while workbook identity 
   assert.equal(missing.code, 0, missing.stderr); assert.equal(JSON.parse(await readFile(join(missingOut, 'delivery.json'), 'utf8')).cases[3].model_claims.absent, true);
   const bad = join(dir, 'bad');
   const other = await hub(['pass', 'pass'], Buffer.from('另一份工作簿')); t.after(other.close);
-  const wrongWorkbook = await run(other, await notes(NOTES), bad); assert.equal(wrongWorkbook.code, 1); assert.match(wrongWorkbook.stderr, /上机验证工作簿摘要与其脚本编写结果不一致/);
+  const wrongWorkbook = await run(other, await notes(NOTES), bad); assert.equal(wrongWorkbook.code, 69); assert.match(wrongWorkbook.stderr, /上机验证工作簿摘要与其脚本编写结果不一致/);
   const extra = await run(both, await notes({ ...NOTES, [CASES[0]]: NOTES[CASES[1]] }), bad);
-  assert.equal(extra.code, 1); assert.match(extra.stderr, /多了 990000000000000101（交付的用例不写说明）/);
+  assert.equal(extra.code, 65); assert.match(extra.stderr, /多了 990000000000000101（交付的用例不写说明）/);
   await assert.rejects(readdir(bad), 'invalid batch inputs write nothing');
 });
 
@@ -276,7 +277,7 @@ test('the verification runs the model left out are found in the Hub lineage, and
   assert.match(replyLines[6], /^- 原始用例 990000000000000104 合成意图 4：缺少脚本编写所需的资料，没有上机。原因：缺资料，缺少：.+。模型的分析：合成判断：缺事实。$/);
   assert.deepEqual(replyLines.slice(7), ['', `失败用例的详细说明：${join(out,'unsuccessful_cases.md')}`, `失败用例的 Excel（没有整卷上机验证）：${join(out,'unsuccessful_cases.xlsx')}`, `交付报告：${join(out,'delivery_report.md')}`]);
   assert.doesNotMatch(printed.reply, /合成用例 101|合成用例 103|状态未|判断正确|判断错误|决定者|目标自报|设备自报|不升级观察性质|Hub|运行器|下一步/);
-  assert.deepEqual([printed.hints, printed.message], [[], '交付目录已组好：最后回复原样用 reply，不另加表格或逐条重述'], 'the answer names the next step: the reply is the closing answer');
+  assert.deepEqual([printed.hints, printed.message], [[], '交付目录已组好'], 'the answer names the next step: the reply is the closing answer');
   assert.match(await readFile(join(out, 'delivery_report.md'), 'utf8'), /原因：缺资料.*下一步：由使用者处理具名请求，期限 2026-11-09 09:00/);
   const summary = JSON.parse(await readFile(join(out, 'delivery.json'), 'utf8'));
   assert.deepEqual(summary.added_runs, [WHOLE]);
@@ -300,14 +301,14 @@ test("a case not delivered that went to the bed is explained with the device's o
   const h = await hub(); t.after(() => h.close());
   const dir = await mkdtemp(join(tmpdir(), 'cc-delivery-'));
   const missing = await run(h, await notes({ ...NOTES, [CASES[1]]: { judged: '合成判断', remedy: '合成修法' } }), join(dir, 'a'));
-  assert.equal(missing.code, 1, missing.stderr);
+  assert.equal(missing.code, 65, missing.stderr);
   assert.match(JSON.parse(missing.stdout).hints[0].next_action,/一个文件/);
   const missingSummary = JSON.parse(await readFile(join(dir,'a','delivery.json'),'utf8'));
   assert.ok(missingSummary.cases[1].pending.some((fact:string) => fact.includes('说明缺少设备输出')));
   assert.equal(missingSummary.cases[1].closing,undefined);
   assert.equal(missingSummary.cases[0].status,'delivered');
   const invented = await run(h, await notes({ ...NOTES, [CASES[1]]: { judged: '合成判断', remedy: '合成修法', evidence: '设备说一切正常' } }), join(dir, 'b'));
-  assert.equal(invented.code, 1, invented.stderr);
+  assert.equal(invented.code, 65, invented.stderr);
   const inventedSummary = JSON.parse(await readFile(join(dir,'b','delivery.json'),'utf8'));
   assert.ok(inventedSummary.cases[1].pending.some((fact:string) => fact.includes('不是最近一次上机验证的原话')));
   assert.equal(inventedSummary.cases[1].closing,undefined);
@@ -341,7 +342,7 @@ test('recorded distinct failed versions have bounded conclusions and invalid def
   assert.ok(earlySummary.cases[1].pending.some((fact:string)=>fact.includes('已记录 1 份不同内容')));
   assert.equal(earlySummary.cases[1].dispatches[0].dynamic_terminal,'fail');
   const unquoted = await run(once, await notes({ ...NOTES, [CASES[1]]: { ...NOTES[CASES[1]], defect_candidate: { ...CANDIDATE, expected: '作者没写过的期望', actual: '设备说一切正常' } } }), join(dir, 'b'));
-  assert.equal(unquoted.code, 1,unquoted.stderr);
+  assert.equal(unquoted.code, 65,unquoted.stderr);
   assert.equal(JSON.parse(unquoted.stdout).hints[0].autoid, CASES[1]);
   const unquotedSummary=JSON.parse(await readFile(join(dir,'b','delivery.json'),'utf8'));
   assert.equal(unquotedSummary.cases[1].closing,undefined);
@@ -391,7 +392,7 @@ test('a pass whose device words carry an execution-failure line its assertions d
     [FINAL3]: [jobOf('n', FINAL3, PLAN8, [CASES[0], CASES[2]], plan8.workbook, rows([CASES[0], CASES[2]], ['pass', 'pass'], [clean, refused]))],
   }, { [PLAN7]: plan7, [PLAN8]: plan8 }, [WHOLE2, FINAL3], false, [marked, clean, refused, read]); t.after(refusedFinal.close);
   const refusedRun = await run(refusedFinal, notesPath, join(dir, 'a'), `${WHOLE2},${FINAL3}`);
-  assert.equal(refusedRun.code, 1, refusedRun.stderr);
+  assert.equal(refusedRun.code, 65, refusedRun.stderr);
   assert.ok(JSON.parse(refusedRun.stdout).hints.some((hint:{autoid:string})=>hint.autoid===CASES[2]));
   const pendingSummary = JSON.parse(await readFile(join(dir, 'a', 'delivery.json'), 'utf8')); assert.equal(pendingSummary.pass_volume, null); assert.equal(pendingSummary.cases[2].dispatches.at(-1).terminal, 'no_verdict'); assert.ok(pendingSummary.cases[2].pending.length);
   assert.match(await readFile(join(dir, 'a', 'delivery_report.md'), 'utf8'), /Failed to run the synthetic command/);
@@ -467,7 +468,7 @@ test('a case never dispatched closes only on a fact the Hub recorded missing for
     const g = await hub(undefined, undefined, {}, {}, undefined, false, [], gap); t.after(g.close);
     const refusedOut = join(await mkdtemp(join(tmpdir(), 'cc-delivery-')), 'out');
     const refused = await run(g, await notes(NOTES), refusedOut);
-    assert.equal(refused.code, 1, refused.stderr);
+    assert.equal(refused.code, 65, refused.stderr);
     assert.equal(JSON.parse(refused.stdout).hints[0].autoid, CASES[3]);
     const caseRow = JSON.parse(await readFile(join(refusedOut, 'delivery.json'), 'utf8')).cases[3];
     assert.equal(caseRow.closing, undefined, gap); assert.ok(caseRow.pending.length, gap);
@@ -500,7 +501,7 @@ test('an invalid notes file is identified without echoing its content before any
   const dir = await mkdtemp(join(tmpdir(), 'cc-notes-')), broken = join(dir, 'notes.json');
   await writeFile(broken, '{"cases":{"990000000000000102":{"judged":"合成判断：设备回 "拒绝"","remedy":"合成修法"}}}');
   const refused = await run(h, broken, join(dir, 'out'));
-  assert.equal(refused.code, 1);
+  assert.equal(refused.code, 65);
   assert.match(refused.stderr, /参数无效：说明文件 notes\.json 不是合法的 JSON/);
   assert.match(refused.stderr, /位置：说明文件 notes\.json/);
   assert.doesNotMatch(refused.stderr, /设备回|附近原文/);
@@ -546,7 +547,7 @@ test('invalid conflict quotes or unavailable citations remain case-local while w
   ];
   for (const [name, conflict, expected] of refusals) {
     const out = join(dir, name), refused = await run(served, await note(conflict), out);
-    assert.equal(refused.code, 1, refused.stderr);
+    assert.equal(refused.code, 65, refused.stderr);
     assert.equal(JSON.parse(refused.stdout).hints[0].autoid, CASES[1]);
     const caseRow = JSON.parse(await readFile(join(out, 'delivery.json'), 'utf8')).cases[1];
     assert.equal(caseRow.closing, undefined, name); assert.match(caseRow.pending.join('；'), expected, name);
@@ -561,10 +562,10 @@ test('invalid conflict quotes or unavailable citations remain case-local while w
     const h = await hub(undefined, undefined, {}, {}, undefined, false, [], 'recorded', mode); t.after(h.close);
     const out = join(dir, mode), refused = await run(h, await note(CONFLICT), out);
     if (mode === 'absent') {
-      assert.equal(refused.code, 1, refused.stderr);
+      assert.equal(refused.code, 65, refused.stderr);
     assert.equal(JSON.parse(refused.stdout).hints[0].autoid, CASES[1]); const row = JSON.parse(await readFile(join(out, 'delivery.json'), 'utf8')).cases[1]; assert.equal(row.closing, undefined); assert.match(row.pending.join('；'), expected);
     } else {
-      assert.equal(refused.code, 1, mode); assert.match(refused.stderr, expected, mode); await assert.rejects(readdir(out), `${mode}: nothing was written`);
+      assert.equal(refused.code, 69, mode); assert.match(refused.stderr, expected, mode); await assert.rejects(readdir(out), `${mode}: nothing was written`);
     }
   }
   const unread = await hub(undefined, undefined, {}, {}, undefined, false, [], 'recorded', 'absent'); t.after(unread.close);
@@ -598,7 +599,7 @@ test('assemble-delivery retries 503 Retry-After and ECONNREFUSED on reads and st
     timing: { now: () => now2, pause: async (ms) => { pauses2.push(ms); now2 += ms; } },
     fetch: async () => { throw new TypeError('fetch failed', { cause: Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }) }); },
   });
-  assert.equal(failed.code, 1);
+  assert.equal(failed.code, 69);
   assert.deepEqual(pauses2, [2_000, 4_000, 8_000, 8_000, 8_000, 8_000, 8_000, 8_000, 6_000]);
   assert.match(failed.stderr, /^暂时不可用：/);
   assert.match(failed.stderr, /ECONNREFUSED/);
@@ -615,7 +616,7 @@ test('a --scope option is refused: the scope of a delivery is the one frozen in 
   await writeFile(scopePath, `范围：${CASES[0]}\n`);
   const out = join(dir, 'out');
   const refused = await run(h, await notes(NOTES), out, `${WHOLE},${FINAL}`, undefined, ['--scope', scopePath]);
-  assert.equal(refused.code, 1);
+  assert.equal(refused.code, 64);
   assert.match(refused.stderr, /^参数无效：参数写法：--hub --runs --notes --out --open 必填，--recompose --name 可选，每个只写一次/);
   await assert.rejects(readdir(out));
 });
@@ -650,7 +651,7 @@ test('assemble-delivery refuses when runs carry conflicting frozen parameters.sc
   t.after(h.close);
   const out = join(await mkdtemp(join(tmpdir(), 'cc-scope-conflict-')), 'out');
   const refused = await run(h, await notes({ [CASES[1]]: NOTES[CASES[1]] }), out, `${WHOLE},${FINAL}`);
-  assert.equal(refused.code, 1);
+  assert.equal(refused.code, 65);
   assert.match(refused.stderr, /^参数无效：/);
   assert.match(refused.stderr, /scope/);
   assert.match(refused.stderr, new RegExp(`${PLAN1}|${WHOLE}`));
@@ -739,7 +740,7 @@ test('assemble-delivery refuses one scoped run paired with an unscoped run, and 
   t.after(mismatch.close);
   const outConflict = join(await mkdtemp(join(tmpdir(), 'cc-scope-half-')), 'out');
   const refused = await run(mismatch, await notes({ [CASES[1]]: NOTES[CASES[1]] }), outConflict, `${WHOLE},${FINAL}`);
-  assert.equal(refused.code, 1);
+  assert.equal(refused.code, 65);
   assert.match(refused.stderr, /^参数无效：所选运行的冻结 parameters\.scope 不一致/);
   await assert.rejects(readdir(outConflict));
 
@@ -782,7 +783,7 @@ test('assemble-delivery refuses one scoped run paired with an unscoped run, and 
   t.after(unclosed.close);
   const outUnclosed = join(await mkdtemp(join(tmpdir(), 'cc-scope-unclosed-')), 'out');
   const blocked = await run(unclosed, await notes({ [CASES[1]]: NOTES[CASES[1]] }), outUnclosed, WHOLE);
-  assert.equal(blocked.code, 1, blocked.stderr);
+  assert.equal(blocked.code, 65, blocked.stderr);
   assert.equal(JSON.parse(blocked.stdout).hints[0].autoid, CASES[1]);
   const pendingCase = JSON.parse(await readFile(join(outUnclosed, 'delivery.json'), 'utf8')).cases.find((c: { autoid: string }) => c.autoid === CASES[1]);
   assert.ok(pendingCase.pending.length); assert.equal(pendingCase.closing, undefined);
@@ -802,7 +803,7 @@ test('assemble-delivery refuses one scoped run paired with an unscoped run, and 
   t.after(strayDispatch.close);
   const outStray = join(await mkdtemp(join(tmpdir(), 'cc-scope-stray-')), 'out');
   const refusedStray = await run(strayDispatch, await notes({}), outStray, WHOLE);
-  assert.equal(refusedStray.code, 1);
+  assert.equal(refusedStray.code, 65);
   assert.match(refusedStray.stderr, new RegExp(`^参数无效：上机验证 ${WHOLE} 包含未纳入本次 parameters\\.scope 的原始用例 ${CASES[1]}`));
   await assert.rejects(readdir(outStray));
 });
@@ -866,7 +867,7 @@ test('a missing pass-review original leaves local unknown eligibility while a mi
     const h=await hub(undefined,undefined,{[WHOLE]:[checkedJob]},{[PLAN1]:plan},[WHOLE],false,[marked,output],'recorded','served',recomposed,{sha:sourceSha,mode});t.after(h.close);
     const out=join(dir,mode);const result=await run(h,await notes({}),out,WHOLE);
     if(mode==='tampered'){
-      assert.equal(result.code,1);assert.match(result.stderr,/字节与摘要不一致/);assert.deepEqual(await readdir(out).catch(()=>[]),[]);
+      assert.equal(result.code,69);assert.match(result.stderr,/字节与摘要不一致/);assert.deepEqual(await readdir(out).catch(()=>[]),[]);
     }else{
       assert.equal(result.code,0,result.stderr);
       const summary=JSON.parse(await readFile(join(out,'delivery.json'),'utf8'));
@@ -914,7 +915,7 @@ test('each dispatched item list must match the actual generated workbook',async(
   const h=await hub(undefined,undefined,{[FINAL]:[job('b',FINAL,PLAN2,[CASES[0]],plan2.workbook,['pass'])]});t.after(h.close);
   const out=join(await mkdtemp(join(tmpdir(),'cc-workbook-binding-')),'out');
   const result=await run(h,await notes(NOTES),out);
-  assert.equal(result.code,1,'a partial job item list must not ship the larger workbook');assert.match(result.stderr,/用例清单.*实际工作簿/);
+  assert.equal(result.code,69,'a partial job item list must not ship the larger workbook');assert.match(result.stderr,/用例清单.*实际工作簿/);
   assert.deepEqual(await readdir(out).catch(()=>[]),[]);
 });
 
@@ -923,7 +924,7 @@ test('every dispatched workbook digest must match its original plan even outside
   const h=await hub(undefined,undefined,{[WHOLE]:[earlier]});t.after(h.close);
   const out=join(await mkdtemp(join(tmpdir(),'cc-workbook-binding-')),'out');
   const result=await run(h,await notes(NOTES),out);
-  assert.equal(result.code,1,'an earlier dispatch digest mismatch must not become case-local pending');assert.match(result.stderr,/工作簿摘要.*脚本编写结果/);
+  assert.equal(result.code,69,'an earlier dispatch digest mismatch must not become case-local pending');assert.match(result.stderr,/工作簿摘要.*脚本编写结果/);
   assert.deepEqual(await readdir(out).catch(()=>[]),[]);
 });
 
@@ -971,7 +972,7 @@ test('run31 unrecognized unrun cases return a named repair form and a nonzero st
   const data = structuredClone(NOTES) as Record<string, Record<string, unknown>>; data[CASES[3]].round = 1;
   const out = join(await mkdtemp(join(tmpdir(), 'cc-run31-')), 'delivery');
   const result = await run(h, await notes(data), out);
-  assert.equal(result.code, 1);
+  assert.equal(result.code, 65);
   const stdout = JSON.parse(result.stdout);
   const hint = stdout.hints.find((h: {autoid:string}) => h.autoid === CASES[3]);
   assert.ok(hint.missing); assert.match(hint.next_action, /Hub.*具名|author_conflict/); assert.match(hint.legal_form, /author_conflict/);
@@ -1123,7 +1124,7 @@ test('the cases a stopped run did not reach are reported as not executed with th
   assert.doesNotMatch(report, new RegExp(`原始用例 ${CASES[1]}[^\\n]*(稍后 job resume|完整字段)`), 'the Hub advice for a report that is not yet complete does not stand for a case that did not run');
 
   const claimed = await run(h, await notes({ ...note, [CASES[1]]: { judged: '合成说明', remedy: '合成下一步', round: 1 } }), join(dir, 'claimed'), WHOLE);
-  assert.equal(claimed.code, 1);
+  assert.equal(claimed.code, 65);
   assert.deepEqual(JSON.parse(claimed.stdout).hints.map((hint: { autoid: string; missing: string }) => [hint.autoid, hint.missing]), [[CASES[1], '本条没有到过设备，不能声明上机轮次']]);
 });
 
@@ -1162,12 +1163,12 @@ test('--open says who judged: the report and the reply carry the line of the jud
   // --open is required, so the line cannot be forgotten: a call without it is refused before the Hub is read, and nothing is written.
   const noOpen = join(dir, 'out-no-open'), notesPath = await notes(NOTES), asked = h.requests.length;
   const missing = await outputOf(() => main(['--hub', h.url, '--runs', `${WHOLE},${FINAL}`, '--recompose', RECOMPOSE, '--notes', notesPath, '--out', noOpen], async () => TOKEN));
-  assert.equal(missing.code, 1);
+  assert.equal(missing.code, 64);
   assert.match(missing.stderr, /^参数无效：缺少参数：--open（--open 为这一轮用的开运行记录，pipeline\.json 的 open）。参数写法：--hub --runs --notes --out --open 必填/);
   await assert.rejects(readdir(noOpen));
   assert.equal(h.requests.length, asked, 'the hub was not asked for this call');
   // A file that is no open record, or names a judge nobody knows, is refused before the Hub is read, and nothing is written.
-  const refuse = async (path: string, said: RegExp) => { const out = join(dir, `out-${basename(path)}`); const res = await run(h, await notes(NOTES), out, `${WHOLE},${FINAL}`, undefined, ['--open', path]); assert.equal(res.code, 1); assert.match(res.stderr, said); await assert.rejects(readdir(out)); };
+  const refuse = async (path: string, said: RegExp) => { const out = join(dir, `out-${basename(path)}`); const res = await run(h, await notes(NOTES), out, `${WHOLE},${FINAL}`, undefined, ['--open', path]); assert.equal(res.code, 65); assert.match(res.stderr, said); await assert.rejects(readdir(out)); };
   const other = join(dir, 'other.json'); await writeFile(other, JSON.stringify({ schema: 'pipeline@1' }));
   await refuse(other, /^参数无效：--open 不是 open-compile\.ts 写的开运行记录/);
   await refuse(await opened('gpt', { judge: 'gpt' }), /^参数无效：--open 里的判断方式 "gpt" 不认识（应当是 jev 或 model，没有这一项就是 plumb）/);
@@ -1186,7 +1187,7 @@ test('--open says who judged: the report and the reply carry the line of the jud
   const bare = await opened('bare', { judge: 'jev', ...ELSEWHERE, recompose_run: RECOMPOSE });
   const bareNotes = await notes(NOTES);
   const withoutRecompose = await outputOf(() => main(['--hub', h.url, '--runs', `${WHOLE},${FINAL}`, '--notes', bareNotes, '--out', join(dir, 'out-bare'), '--open', bare], async () => TOKEN));
-  assert.equal(withoutRecompose.code, 1);
+  assert.equal(withoutRecompose.code, 65);
   assert.match(withoutRecompose.stderr, /^参数无效：--open 的开运行记录不是这次编译的/);
   await assert.rejects(readdir(join(dir, 'out-bare')));
 });
@@ -1195,7 +1196,7 @@ test('--open says who judged: the report and the reply carry the line of the jud
 const openWith = async (extra: Record<string, unknown>) => { const dir = await mkdtemp(join(tmpdir(), 'cc-open-')); const path = join(dir, 'open-compile.json'); await writeFile(path, JSON.stringify({ schema: 'open-compile@1', ready: true, subject: 'agile:mindmap:900001', product: 'widget', build: 'Fixture_Build_A', booking: BOOKING, recompose_run: RECOMPOSE, plan_run: PLAN1, ...extra })); return path; };
 const RELEASE_CALL = { name: 'start_run', arguments: { pack: 'test-bed', inputs: { inventory: { external: 'doc:doc:bed-topology' } }, predecessor: BOOKING, parameters: { action: 'release', booking: BOOKING } } };
 const ALL_FILES = ['case.xlsx', 'delivery.json', 'delivery_report.md', 'unsuccessful_cases.md', 'unsuccessful_cases.xlsx'];
-const PLAIN_MESSAGE = '交付目录已组好：最后回复原样用 reply，不另加表格或逐条重述';
+const PLAIN_MESSAGE = '交付目录已组好';
 const bookingOf = async (extra: string[], openExtra: Record<string, unknown>, setup?: (h: Awaited<ReturnType<typeof hub>>) => void, notesOf: Record<string, unknown> = NOTES) => {
   const h = await hub(); setup?.(h);
   try {
@@ -1263,12 +1264,12 @@ test('a delivery that still has hints releases nothing and says nothing of the b
   const unverified = { ...NOTES, [CASES[1]]: { ...NOTES[CASES[1]], evidence: '这句话设备没有输出过' } };
   for (const [name, extra, open] of [['taken', [], { booking_acquired: true }], ['not taken', [], {}], ['forced', ['--release-booking', 'yes'], {}], ['kept', ['--keep-booking', 'yes'], { booking_acquired: true }]] as const) {
     const done = await bookingOf([...extra], open, undefined, unverified);
-    assert.equal(done.code, 1, `${name}: ${done.stderr}`);
+    assert.equal(done.code, 65, `${name}: ${done.stderr}`);
     assert.ok(done.answer.hints.length > 0, name);
     assert.deepEqual(done.h.mcp.calls, [], name);
     assert.equal(done.answer.booking, undefined, name);
     assert.ok(!/预订/.test(`${done.answer.reply}${done.answer.message}`), name);
-    assert.equal(done.answer.message, `交付目录还缺 ${done.answer.hints.length} 项（见 hints）：逐条补齐后在新的输出目录重跑 assemble-delivery.ts，这次的 reply 不作最后回复`, name);
+    assert.equal(done.answer.message, `交付目录还缺 ${done.answer.hints.length} 项（见 hints）`, name);
   }
 });
 
@@ -1305,10 +1306,10 @@ test('a Hub that says the booking holds nothing has nothing left to release: it 
 
 test('the two booking options exclude each other and take only yes, and --release-booking needs a booking to release; each is refused before the Hub is read', async (t) => {
   const h = await hub(); t.after(h.close); const dir = await mkdtemp(join(tmpdir(), 'cc-delivery-')); const path = await notes(NOTES), open = await openWith({ booking_acquired: true });
-  const refuse = async (name: string, extra: string[], said: RegExp, openPath = open) => {
+  const refuse = async (name: string, extra: string[], said: RegExp, openPath = open, code = 64) => {
     const out = join(dir, name), asked = h.requests.length;
     const res = await outputOf(() => main(['--hub', h.url, '--runs', `${WHOLE},${FINAL}`, '--recompose', RECOMPOSE, '--notes', path, '--out', out, '--open', openPath, ...extra], async () => TOKEN));
-    assert.equal(res.code, 1, name); assert.match(res.stderr, said, name);
+    assert.equal(res.code, code, name); assert.match(res.stderr, said, name);
     await assert.rejects(readdir(out), name);
     assert.equal(h.requests.length, asked, `${name}: the Hub was not read`); assert.deepEqual(h.mcp.calls, [], name);
   };
@@ -1317,9 +1318,9 @@ test('the two booking options exclude each other and take only yes, and --releas
   await refuse('bad keep', ['--keep-booking', 'true'], /^参数无效：--keep-booking 只能写 yes。要保留预订就写 --keep-booking yes，不要就不写这个选项/);
   await refuse('bad release', ['--release-booking', 'no'], /^参数无效：--release-booking 只能写 yes。要释放预订就写 --release-booking yes，不要就不写这个选项/);
   await refuse('twice', ['--keep-booking', 'yes', '--keep-booking', 'yes'], /^参数无效：参数写法：/);
-  await refuse('no booking', ['--release-booking', 'yes'], /^参数无效：--release-booking 没有预订可释放：--open 的开运行记录里没有预订的运行编号（booking）/, PLAIN_OPEN);
-  await refuse('mangled', [], /^参数无效：--open 里的 booking_acquired 是 "yes"，只能是 true（没有这一项就是这次编译没有自己预订测试环境）/, await openWith({ booking_acquired: 'yes' }));
-  await refuse('taken without a booking', [], /^参数无效：--open 说这次编译自己预订了测试环境，却没有写预订的运行编号（booking）/, await openWith({ booking_acquired: true, booking: undefined }));
+  await refuse('no booking', ['--release-booking', 'yes'], /^参数无效：--release-booking 没有预订可释放：--open 的开运行记录里没有预订的运行编号（booking）/, PLAIN_OPEN, 65);
+  await refuse('mangled', [], /^参数无效：--open 里的 booking_acquired 是 "yes"，只能是 true（没有这一项就是这次编译没有自己预订测试环境）/, await openWith({ booking_acquired: 'yes' }), 65);
+  await refuse('taken without a booking', [], /^参数无效：--open 说这次编译自己预订了测试环境，却没有写预订的运行编号（booking）/, await openWith({ booking_acquired: true, booking: undefined }), 65);
 });
 
 test('a tab inside a quote of the device output goes through the delivery as it is: the verbatim check, the report, the log tail and delivery.json; the same quote with spaces is refused', async (t) => {
@@ -1340,6 +1341,43 @@ test('a tab inside a quote of the device output goes through the delivery as it 
   assert.ok((await readdir(out)).includes('unsuccessful_cases.xlsx'));
   const spaced = { ...NOTES, [CASES[1]]: { ...NOTES[CASES[1]], evidence: quoted.replace('\t', ' ') } };
   const refused = await run(h, await notes(spaced), join(await mkdtemp(join(tmpdir(), 'cc-delivery-')), 'out'));
-  assert.equal(refused.code, 1, refused.stderr);
+  assert.equal(refused.code, 65, refused.stderr);
   assert.ok(JSON.parse(refused.stdout).hints.some((hint: { missing: string }) => hint.missing === '设备引文未通过逐字核对'), 'the quote with spaces is not what the device printed');
+});
+
+test('finalNotes omits delivered volume cases, picks latest analysis, falls back to pipeline and returns facts without references', async () => {
+  const cwd = process.cwd();
+  const dir = await mkdtemp(join(tmpdir(), 'cc-final-notes-'));
+  try {
+    process.chdir(dir);
+    const { mkdirSync } = await import('node:fs');
+    const c = (n: number, extra: Record<string, unknown> = {}) => ({ k: '0' + n, autoid: CASES[n]!, title: `合成用例 0${n}`, recompose: { index: '0' + n, item: 'n/r0' + n }, plan: { index: '0' + n, item: 'doc:0' + n }, stage: 'ready', attempts: { recompose: 1, write: 1 }, ...extra });
+    const ret = async (d: string, verdicts: Record<string, string>, text = '步骤 1\n第 3 步断言没有命中\n运行 7\n') => {
+      const rows = Object.entries(verdicts).map(([item, verdict]) => ({ item, verdict, log: join('j', 'cases', item, 'log.txt'), sessions: {} }));
+      for (const row of rows) mkdirSync(join(d, 'j', 'cases', row.item), { recursive: true });
+      await Promise.all(rows.map(row => writeFile(join(d, row.log), text)));
+      await writeFile(join(d, 'index.json'), JSON.stringify({ schema: 'device-returns@1', jobs: [{ outcome: 'effective', rows }] }));
+    };
+    const LINE = '第 3 步断言没有命中', rNote = { judged: '无结论：设备不认命令（模型的判断，未经确认）', cause: '设备回答未知命令', remedy: '改用手册写法', evidence: LINE };
+    await writeFile('open-compile.json', JSON.stringify({ exclude: [CASES[3]] }));
+    await writeFile('pipeline.json', JSON.stringify({
+      schema: 'compile-pipeline@1', plan_run: PLAN1, plan_dir: join('rework-2', 'plan-run'), open: 'open-compile.json',
+      plan_history: [{ run: 'r0', dir: 'plan-run' }],
+      cases: [c(0), c(1, { stage: 'excluded', excluded: 'retry 后仍停下：见 run_01aaaaaaaaaaaaaaaaaaaaaaaa 和 src:' + 'a'.repeat(64) + '\n第二行' }), c(2, { stage: 'stopped', stopped: '用例重组 5 次仍未通过' })],
+    }));
+    await ret(join('rework-2', 'returns-1'), { [CASES[0]]: 'pass' });
+    mkdirSync('notes', { recursive: true }); mkdirSync(join('rework-2', 'notes'), { recursive: true });
+    await writeFile(join('notes', '02.json'), JSON.stringify({ round: 1, cases: { [CASES[2]]: { ...rNote, round: 1, judged: '无结论：第一轮' } } }));
+    await writeFile(join('rework-2', 'notes', '02.json'), JSON.stringify({ round: 2, cases: { [CASES[2]]: { ...rNote, round: 2, judged: '无结论：第二轮' } } }));
+    const made = await finalNotes({ state: 'pipeline.json', returns: join('rework-2', 'returns-1') });
+    assert.deepEqual(made.delivered, [CASES[0]]);
+    assert.equal(made.notes.cases[CASES[2]]!.judged, '无结论：第二轮');
+    assert.equal(made.notes.cases[CASES[3]]!.judged, '无结论：使用者要求这次先不编译这条原始用例，没有上机验证。');
+    assert.ok(made.notes.cases[CASES[1]]!.judged.includes('（对应记录见机器资料）') && !made.notes.cases[CASES[1]]!.cause!.includes('\n'));
+    const dropped = await finalNotes({ state: 'pipeline.json', returns: join('rework-2', 'returns-1'), drop: [CASES[1], CASES[2], CASES[3]] });
+    assert.deepEqual([dropped.notes.cases, dropped.undelivered], [{}, []]);
+    await assert.rejects(finalNotes({ state: 'open-compile.json' }), /不是流水线的状态文件/);
+    const fine = readNotes(made.notes, made.undelivered.map((row) => row.autoid));
+    assert.equal(Object.keys(fine.cases).length, 3);
+  } finally { process.chdir(cwd); }
 });

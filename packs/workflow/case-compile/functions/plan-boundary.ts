@@ -15,7 +15,7 @@ const MODULES:Record<string,Record<string,unknown>>={'functions/checks.ts':check
 const LOCAL_INTERPRETER='quote@1';
 const PLACES_OF:Record<string,string>={quoteSubject:'quotePlaces'};
 export const LATER_STAGE:Readonly<Record<string,string>>={
- scenario_fidelity:'场景保真审计在计划写完后由 fidelity-plumb 与 fidelity-apply 把判断写进 data.fidelity；submit-plans 发送前用同一个 fidelityProblems 函数复核',
+ scenario_fidelity:'场景保真审计在计划写完后由流水线内部计算简报、审计并把判断写进 data.fidelity；submit-plans 发送前用同一个 fidelityProblems 函数复核',
 };
 export interface HubCheckCoverage {
  check:string;requirements:string[];ran:boolean;

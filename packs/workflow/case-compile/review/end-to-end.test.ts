@@ -12,7 +12,7 @@ import {criterionReviewed} from '../functions/block-expected.ts';
 import {checkExpectedSources} from '../functions/checks.ts';
 import {generateWorkbook} from '../functions/generate.ts';
 import {readWorkbook} from '../functions/workbook.ts';
-import {satisfiedRecipe} from '../tools/generate-workbook.ts';
+import {satisfiedRecipe} from '../functions/generate-workbook.ts';
 import {coreModel} from '../testing/workbook-model.ts';
 import {createCatalogView,osIsolationAvailable} from '../../../../hub/rules/api.ts';
 import {fileURLToPath} from 'node:url';
