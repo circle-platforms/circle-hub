@@ -195,6 +195,7 @@ export async function assembleHub(config: HubConfig, records: RecordsKit, option
     parsers,
     packs,
     external,
+    dataDir: config.dataDir,
     sandbox: { requireOsIsolation: sandbox.requireOsIsolation },
     ...(now === undefined ? {} : { clock: now }),
     admin: options.knowledgeAdmin ?? null,

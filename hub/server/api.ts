@@ -44,7 +44,7 @@ export interface ServerDeps {
   workflows: WorkflowStore;
   packs: PackCatalogPort;
   resources: ResourceCatalogPort;
-  external?: Pick<ExternalReaderPort, 'acceptedTypes'>;
+  external?: Pick<ExternalReaderPort, 'acceptedTypes'> & Partial<Pick<ExternalReaderPort, 'accepts' | 'read'>>;
   /** Core parsers: the upload structure summary and get_nodes reference reads. */
   parsers: ParserRegistry;
   /** Clock for call-log times and console sessions; default the system clock. */

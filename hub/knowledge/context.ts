@@ -133,6 +133,10 @@ export interface KnowledgeContext {
   limits: KnowledgeLimits;
   /** Default admin context of standing syncs when a call names none. */
   admin: Principal | null;
+  /** Persistent Hub data root for Layer 2 out-of-DB knowledge manifests (`<dataDir>/knowledge-cache/manifests`). */
+  dataDir?: string | null;
+  /** Optional listener invoked when cached source manifests are updated on demand. */
+  onCacheUpdated?: (uris: readonly string[]) => void;
   writes: WriteQueue;
 }
 

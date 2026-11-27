@@ -257,6 +257,8 @@ export interface AutomationServerDeps {
   resolveCaller?: CallerTokenResolver;
   /** Per-token caller directory for synthetic tests or static deployments. */
   tokens?: Readonly<Record<string, CallerIdentity>>;
+  /** Single token ONLY for unauthenticated tool-listing probes when no caller directory/resolver is configured. */
+  token?: string;
   versionClient?: VersionServerClient;
   upgradeExecutor?: UpgradeExecutorHooks;
 }
@@ -291,11 +293,15 @@ function bearerTokenOf(req: IncomingMessage): string | null {
   return match ? match[1]! : null;
 }
 
-async function authenticateRequest(req: IncomingMessage, deps: AutomationServerDeps): Promise<CallerIdentity | null> {
+async function authenticateRequest(req: IncomingMessage, deps: AutomationServerDeps): Promise<{ caller: CallerIdentity | null; listingOnly: boolean } | null> {
   const token = bearerTokenOf(req);
   if (!token) return null;
-  if (deps.resolveCaller) return await deps.resolveCaller(token);
-  if (deps.tokens && Object.hasOwn(deps.tokens, token)) return deps.tokens[token]!;
+  if (deps.resolveCaller) {
+    const caller = await deps.resolveCaller(token);
+    return caller ? { caller, listingOnly: false } : null;
+  }
+  if (deps.tokens && Object.hasOwn(deps.tokens, token)) return { caller: deps.tokens[token]!, listingOnly: false };
+  if (!deps.resolveCaller && !deps.tokens && deps.token && token === deps.token) return { caller: null, listingOnly: true };
   return null;
 }
 
@@ -501,8 +507,8 @@ export function createAutomationPlatformHttpHandler(options: AutomationServerDep
     const parsedUrl = new URL(req.url ?? '/', options.hostLabel ?? 'http://127.0.0.1');
     const path = parsedUrl.pathname;
 
-    const authenticatedCaller = await authenticateRequest(req, options);
-    if (authenticatedCaller === null) {
+    const auth = await authenticateRequest(req, options);
+    if (auth === null) {
       writeJson(res, 401, { code: 401, message: 'unauthorized' });
       return;
     }
@@ -521,7 +527,7 @@ export function createAutomationPlatformHttpHandler(options: AutomationServerDep
         return;
       }
       const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
-      const server = createAutomationPlatformMcpServer({ ...options, caller: authenticatedCaller });
+      const server = createAutomationPlatformMcpServer({ ...options, ...(auth.caller ? { caller: auth.caller } : {}) });
       await server.connect(transport);
       try {
         const headers = new Headers();
@@ -548,6 +554,12 @@ export function createAutomationPlatformHttpHandler(options: AutomationServerDep
       res.writeHead(405, { Allow: 'GET' }).end();
       return;
     }
+
+    if (!auth.caller) {
+      writeJson(res, 401, { code: 401, message: 'unauthorized' });
+      return;
+    }
+    const authenticatedCaller = auth.caller;
 
     if (path === '/automation/beds') {
       writeJson(res, 200, { code: 0, message: 'ok', data: { beds: options.store.list(authenticatedCaller) } });

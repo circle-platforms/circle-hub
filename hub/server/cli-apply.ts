@@ -359,6 +359,7 @@ export async function applyDeployment(session: Session, input: unknown, base = s
       if (await hub.registry.isActive(pack)) report.skipped++;
       else { await hub.registry.activate(by, pack); report.created++; }
     }
+    await hub.knowledge.restoreFromCache?.(by, definition.knowledgeSources);
     if (definition.knowledgeSync !== undefined && report.differences.length === 0) {
       for (const target of definition.knowledgeSync) {
         const product = await hub.packs.productById(target.product);

@@ -91,7 +91,7 @@ const Journal = z.object({
   database: z.string(), archive: z.string().max(63), failed: z.string().max(63), originalOid: z.string().regex(/^[0-9]+$/),
   wasLoaded: z.boolean(), wasRunning: z.boolean(),
   botRuntimeStage: z.string().regex(/^reset-bot-[0-9a-f-]+$/).optional(),
-  originals: z.array(z.strictObject({ area: z.enum(['keys','vault']), path: z.string(), sha256: z.string().regex(/^[0-9a-f]{64}$/), size: z.number().int().nonnegative() })),
+  originals: z.array(z.strictObject({ area: z.enum(['keys', 'vault', 'objects', 'knowledge-cache/manifests']), path: z.string(), sha256: z.string().regex(/^[0-9a-f]{64}$/), size: z.number().int().nonnegative() })),
 });
 export async function recoverPendingReset(context: PlatformContext): Promise<void> {
   const path = join(context.layout.run, 'reset-operation.json');
