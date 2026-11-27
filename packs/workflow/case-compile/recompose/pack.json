@@ -110,8 +110,8 @@
     },
     {
       "path": "functions/project.ts",
-      "sha256": "e8505643e6333acd0fdef27c5e8f47ee20dd900e4fc3f027c6971c4397e23e5c",
-      "size": 4783
+      "sha256": "e4796143b5a384e0f5f51f5ef729ae5371555a7e3fcf742641f9380d4c36ffda",
+      "size": 5762
     },
     {
       "path": "functions/recompose-check.ts",
@@ -255,8 +255,8 @@
     },
     {
       "path": "workflow.json",
-      "sha256": "9effa4d037ed2e0963956db1b57dc7fe7e0d0fea552954097742f1c59f23212d",
-      "size": 3214
+      "sha256": "bd09c18182760e7ad2ca3b8ae684976d750e5180899b902c6ffd597bdc39eb6c",
+      "size": 3216
     }
   ]
 }

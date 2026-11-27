@@ -235,3 +235,43 @@ describe('projection refusals', () => {
     assert.equal(bad.error.code, 'regression-scope.invalid_parameter');
   });
 });
+
+describe('optional autoid, automation_case and affectedCompiledCases (Batch 3 15-1)', () => {
+  it('propagates optional autoid/automation_case when present and matches compiled cases without changing legacy fields', async () => {
+    const { affectedCompiledCases } = await import('./scope.ts');
+    const legacy = projected(buildImpact([{ path: '/commands/add', change: 'modified', before: [{ name: 'add' }], after: [{ name: 'add', v: 2 }], to: [{ document: 'doc-leg', node: 'n0', title: '无扩展字段' }] }]));
+    assert.equal(Object.hasOwn(legacy.output.items[0]!.fields, 'autoid'), false);
+    assert.equal(Object.hasOwn(legacy.output.items[0]!.fields, 'automation_case'), false);
+    assert.equal(Object.hasOwn(legacy.output.groups[0]!, 'affected_compiled_cases'), false);
+
+    const view = buildImpact([{ path: '/commands/add', change: 'modified', before: [{ name: 'add' }], after: [{ name: 'add', v: 2 }], to: [{ document: 'doc-1', node: 'n1', title: '带已编用例' }] }]);
+    for (const entry of Object.values(view.entries as Record<string, { kind: string; data: Record<string, unknown> }>)) {
+      if (entry.kind === 'case') {
+        entry.data.autoid = '990000000000002002';
+        entry.data.automation_case = { run: 'run_01prev00000000000000000000', reference: 'rec:' + '2'.repeat(64) };
+      }
+    }
+    const run = projected(view);
+    const fields = run.output.items[0]!.fields as Record<string, unknown>;
+    assert.equal(fields.autoid, '990000000000002002');
+    assert.deepEqual(fields.automation_case, { run: 'run_01prev00000000000000000000', reference: 'rec:' + '2'.repeat(64) });
+    const note = run.output.groups[0] as { affected_compiled_cases?: { schema: string; count: number; matches: Array<{ autoid?: string; paths: string[] }> } };
+    assert.equal(note.affected_compiled_cases?.schema, 'affected-compiled-cases@1');
+    assert.equal(note.affected_compiled_cases?.count, 1);
+    assert.deepEqual(note.affected_compiled_cases?.matches[0]?.paths, ['/commands/add']);
+
+    const parsedView = parsed(view)!;
+    const scopeRes = scopeOf(parsedView, PARAMETERS);
+    const matched = affectedCompiledCases(
+      scopeRes.items,
+      [
+        { document: 'doc-1', node: 'n1', run: 'run_01b', reference: 'rec:b' },
+        { document: 'doc-other', node: 'n9', autoid: '990000000000009999' },
+      ],
+      scopeRes.note.details,
+    );
+    assert.equal(matched.count, 1);
+    assert.equal(matched.unmatched_compiled.length, 1);
+    assert.equal(matched.matches[0]!.autoid, '990000000000002002');
+  });
+});

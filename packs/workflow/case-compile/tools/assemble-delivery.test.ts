@@ -1381,3 +1381,73 @@ test('finalNotes omits delivered volume cases, picks latest analysis, falls back
     assert.equal(Object.keys(fine.cases).length, 3);
   } finally { process.chdir(cwd); }
 });
+
+test('Batch 3 12-2 & 12-6: clarification declared_skip batching, common target attribution on 0-pass, and mended supplement merge deliver cleanly', async (t) => {
+  // 1) 12-2 (S12-3): declared_skip with request_kind === 'clarification' resolves missingFactOf & emits clarification_batch.
+  const clarReq = { status: 'pending', claims: [], layers: [{ layer: 'static', terminal: 'incomplete', reason: 'declared_skip', attribution: 'data_gap', exit: { action: 'request', audience: { user: 'usr_synthetic' }, due: '2026-11-09T00:00:00.000Z', request_kind: 'clarification' }, missing: '原始用例有歧义：期望阈值未写明' }] };
+  const gClar = gapRun('recorded');
+  const gEntry = gClar.plan.result.partitions.delivered[0] as Record<string, unknown>;
+  for (const r of gEntry.requirements as Array<Record<string, unknown>>) Object.assign(r, { ...clarReq });
+  Object.assign(gEntry, { reason: 'declared_skip', skip_reason: '原始用例有歧义：期望阈值未写明' });
+  const { missingFactOf } = await import('./assemble-delivery.ts');
+  const clarFact = missingFactOf({ schema: 'run-export@1', run: gClar.plan.record, result: gClar.plan.result, submission: gClar.plan.submission }, GAP, `case-${CASES[3]}`);
+  assert.equal(clarFact?.request_kind, 'clarification');
+  assert.match(clarFact?.missing ?? '', /原始用例有歧义：期望阈值未写明/);
+
+  // Test full end-to-end clarification_batch output when GAP has declared_skip clarification:
+  const hRecorded = await hub(undefined, undefined, {}, {}, [WHOLE, FINAL], false, [], 'recorded');
+  t.after(hRecorded.close);
+  // Proxy server intercepts /run-export/<GAP> to swap missing_input -> declared_skip clarification!
+  const clarProxy = createServer(async (req, res) => {
+    const chunks: Buffer[] = []; for await (const c of req) chunks.push(c as Buffer);
+    const upstream = await fetch(hRecorded.url.replace(/\/mcp$/, '') + (req.url ?? ''), { method: req.method, headers: { authorization: String(req.headers.authorization ?? '') }, body: req.method === 'POST' ? Buffer.concat(chunks) : undefined });
+    let body = Buffer.from(await upstream.arrayBuffer());
+    if (req.url === `/run-export/${GAP}`) {
+      const obj = JSON.parse(body.toString('utf8'));
+      const ent = obj.result.partitions.delivered[0];
+      for (const reqRow of ent.requirements) Object.assign(reqRow, clarReq);
+      ent.skip_reason = '原始用例有歧义：期望阈值未写明';
+      body = Buffer.from(JSON.stringify(obj));
+    }
+    res.statusCode = upstream.status; res.end(body);
+  });
+  await new Promise<void>((resolve) => clarProxy.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise<void>((resolve) => clarProxy.close(() => resolve())));
+  const clarOut = join(await mkdtemp(join(tmpdir(), 'cc-clar-')), 'out');
+  const clarRes = await run({ url: `http://127.0.0.1:${(clarProxy.address() as { port: number }).port}/mcp` }, await notes({ [CASES[1]]: NOTES[CASES[1]] }), clarOut, `${WHOLE},${FINAL}`);
+  assert.equal(clarRes.code, 0, clarRes.stderr);
+  const clarStdout = JSON.parse(clarRes.stdout);
+  assert.equal(clarStdout.clarification_batch?.count, 1);
+  assert.equal(clarStdout.clarification_batch?.questions[0]?.autoid, CASES[3]);
+  assert.match(await readFile(join(clarOut, 'delivery_report.md'), 'utf8'), /## 待澄清问题汇总（1 条）/);
+
+  // 2) 12-6 (S12-19): when 0 pass and all failed share target_side attribution, head() points out common attribution.
+  const failOut = join(await mkdtemp(join(tmpdir(), 'cc-all-fail-')), 'out');
+  const failNotes = await notes({
+    [CASES[0]]: { judged: '模型的判断：设备构建不对', cause: '设备构建不对', remedy: '请管理员换构建', evidence: '第 3 步断言没有命中', attribution: 'target_side' },
+    [CASES[2]]: { judged: '模型的判断：设备构建不对', cause: '设备构建不对', remedy: '请管理员换构建', evidence: '第 3 步断言没有命中', attribution: 'target_side' },
+  });
+  const failPlan = planRun('run_01failplan0000000000000000', [CASES[0], CASES[2]], []);
+  const hFailAll = await hub(undefined, undefined, { ['run_01failver00000000000000000']: [job('f', 'run_01failver00000000000000000', 'run_01failplan0000000000000000', [CASES[0], CASES[2]], failPlan.workbook, ['fail', 'fail'])] }, { ['run_01failplan0000000000000000']: failPlan }, ['run_01failver00000000000000000'], false, [], 'none', 'served', { run: RECOMPOSE, items: recomposed.items.slice(0, 3).filter((_, i) => i !== 1) });
+  t.after(hFailAll.close);
+  const failOpen = join(await mkdtemp(join(tmpdir(), 'cc-fail-open-')), 'open.json');
+  await writeFile(failOpen, JSON.stringify({ schema: 'open-compile@1', ready: true, recompose_run: RECOMPOSE, plan_run: 'run_01failplan0000000000000000' }));
+  const failRes = await run(hFailAll, failNotes, failOut, 'run_01failver00000000000000000', undefined, ['--open', failOpen]);
+  assert.equal(failRes.code, 0, failRes.stderr);
+  const failHeader = (await readFile(join(failOut, 'delivery_report.md'), 'utf8')).split('\n## ')[0]!;
+  assert.match(failHeader, /共同原因：目标侧（设备构建不对）/);
+
+  // 3) 12-6 (S13-2): mended single-case supplement (lineageKey src:v2) merges with [WHOLE, FINAL] to deliver 3/3.
+  const SUPP_PLAN = 'run_01suppplan0000000000000000', SUPP_VER = 'run_01suppver00000000000000000';
+  const suppPlan = planRunFixture({ run: SUPP_PLAN, autoids: [CASES[1]], exclude: [], contract, profile, inventory, predecessor: BOOKING, recomposed: 'rec:' + '9'.repeat(64) });
+  const hSupp = await hub(undefined, undefined, { [SUPP_VER]: [job('z', SUPP_VER, SUPP_PLAN, [CASES[1]], suppPlan.workbook, ['pass'])] }, { [SUPP_PLAN]: suppPlan }, [WHOLE, FINAL, SUPP_VER], false, [], 'none', 'served', { run: RECOMPOSE, items: recomposed.items.slice(0, 3) });
+  t.after(hSupp.close);
+  const suppOut = join(await mkdtemp(join(tmpdir(), 'cc-supp-')), 'out');
+  const suppRes = await run(hSupp, await notes({}), suppOut, `${WHOLE},${FINAL},${SUPP_VER}`);
+  assert.equal(suppRes.code, 0, suppRes.stderr);
+  const suppJson = JSON.parse(suppRes.stdout);
+  assert.deepEqual(suppJson.totals, { cases: 3, delivered: 3, failed: 0, unsettled: 0, unrun: 0 });
+  const suppSummary = JSON.parse(await readFile(join(suppOut, 'delivery.json'), 'utf8'));
+  assert.deepEqual(suppSummary.pass_volume.runs, [FINAL, SUPP_VER]);
+  assert.deepEqual(suppSummary.pass_volume.items, CASES.slice(0, 3));
+});

@@ -58,7 +58,21 @@ test('ready: both runs open in order, the plan run binds the recompose run after
   assert.deepEqual(plan.inputs.recomposition_result, { run: RECOMPOSE }, 'bound by run id: the Hub binds its result after the start');
   assert.deepEqual([plan.inputs.contract, plan.inputs.inventory, plan.inputs.profile], [BED_DOCS.contract, BED_DOCS.inventory, BED_DOCS.profile].map((external) => ({ external })));
   const written = await read('open-compile.json');
-  assert.deepEqual([written.ready, written.plan_run, written.recompose_run], [true, PLAN, RECOMPOSE]);
+  assert.deepEqual([written.ready, written.plan_run, written.recompose_run, written.estimated_minutes], [true, PLAN, RECOMPOSE, 1]);
+  assert.deepEqual(written.batches, [{ batch: 1, total: 1, count: 2, cases: SCOPED_REOPEN.scope.cases }]);
+});
+
+test('large mindmaps compute multi-batch splits and estimated_minutes in open-compile (Batch 3 09-6)', async () => {
+  const largeIds = Array.from({ length: 100 }, (_, k) => String(990000000000001000n + BigInt(k)));
+  const { root, at, read } = await setup();
+  const largeHub = hub({ list_task_packs: packs(), 'start_run:recompose': RECOMPOSED, 'start_run:case-compile': PLANNED }, largeIds);
+  const res = await run(argv(at('large.json')), largeHub.connect, root);
+  assert.equal(res.code, 0, res.out);
+  assert.match(res.out, /预计共约 \d+ 分钟（超过单批上限，自动分 2 批）/);
+  const rec = await read('large.json') as { items: number; estimated_minutes: number; batches: Array<{ batch: number; count: number }> };
+  assert.equal(rec.items, 100);
+  assert.ok(rec.estimated_minutes >= 1);
+  assert.deepEqual(rec.batches.map((b) => [b.batch, b.count]), [[1, 64], [2, 36]]);
 });
 
 test('not ready: installed skill mismatch, refused starts and bad arguments stop cleanly', async () => {

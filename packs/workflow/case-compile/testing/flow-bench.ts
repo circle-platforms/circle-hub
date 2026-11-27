@@ -24,7 +24,7 @@ const mergeRunOf = (n: number): string => 'run_01mergemergemergemerge' + two(n);
 
 export interface Out { code: number; output: string }
 export interface Options {
-  cases?: number; verdict?: (run: number, autoid: string) => string; slices?: number | ((run: number) => number); card?: boolean;
+  cases?: number; batchSize?: number; hubUrl?: string; verdict?: (run: number, autoid: string) => string; slices?: number | ((run: number) => number); card?: boolean;
   unsent?: (asked: number) => string | { fact: string; next_action?: string } | undefined; abortedRun?: boolean;
   cleanupProbe?: { device: string; bed?: string; command: string }; plumbReady?: () => boolean;
   intercept?: (tool: string, words: string[], count: number) => Out | Promise<Out | undefined> | undefined;
@@ -50,8 +50,16 @@ export async function makeWorld(options: Options = {}) {
   let opens = 0, now = Date.UTC(2026, 10, 26, 4, 0, 0), inCommand = false, working = 0, most = 0;
   const wordsOf = (line: string): string[] => [...line.matchAll(/'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2]!);
   const at = (words: string[], name: string): string | undefined => { const i = words.indexOf(name); return i < 0 ? undefined : words[i + 1]; };
-  const expand = (word: string): string => (word === '%HUB_URL%' ? 'http://127.0.0.1:9/mcp' : word === '%PLUMB_URL%' ? 'https://127.0.0.1:9' : word);
-  const record = (extra: Record<string, unknown> = {}) => ({ schema: 'open-compile@1', ready: true, subject: 'agile:mindmap:900001', product: 'widget', build: 'Fixture_Build_A', booking: BOOKING, recompose_run: RECOMPOSE_RUN, recompose_record: REFERENCE, items: count, ...DOCS, ...extra });
+  const expand = (word: string): string => (word === '%HUB_URL%' ? (options.hubUrl ?? 'http://127.0.0.1:9/mcp') : word === '%PLUMB_URL%' ? 'https://127.0.0.1:9' : word);
+  const allAutoids = Array.from({ length: count }, (_, n) => autoidOf(n));
+  const batchSize = options.batchSize ?? 64;
+  const totalBatches = Math.max(1, Math.ceil(allAutoids.length / batchSize));
+  const batches = Array.from({ length: totalBatches }, (_, idx) => {
+    const slice = allAutoids.slice(idx * batchSize, (idx + 1) * batchSize);
+    return { batch: idx + 1, total: totalBatches, count: slice.length, cases: slice };
+  });
+  const estimated_minutes = Math.max(1, Math.ceil(count * 0.5));
+  const record = (extra: Record<string, unknown> = {}) => ({ schema: 'open-compile@1', ready: true, subject: 'agile:mindmap:900001', product: 'widget', build: 'Fixture_Build_A', booking: BOOKING, recompose_run: RECOMPOSE_RUN, recompose_record: REFERENCE, items: count, estimated_minutes, batches, ...DOCS, ...extra });
   const writeJson = async (path: string, value: unknown) => { await mkdir(join(path, '..'), { recursive: true }); await writeFile(path, JSON.stringify(value)); };
   const lroOut = (name: string, done: boolean, meta: Record<string, unknown>, key: 'response' | 'error', body: Record<string, unknown>) => JSON.stringify({ name, done, metadata: meta, [key]: body });
 
@@ -128,7 +136,7 @@ export async function makeWorld(options: Options = {}) {
       }
       if (tool === 'download-run.ts') { await downloadRun(at(argv, '--out')!, at(argv, '--run')!, words[1]!.includes('/recompose/') ? 'recompose' : 'plan'); return { code: 0, output: JSON.stringify({ run: at(argv, '--run'), written: 3 }) }; }
       if (tool === 'open-merge.ts') {
-        const plans = at(argv, '--plans')!, out = at(argv, '--out')!, opened = JSON.parse(readFileSync(at(argv, '--open')!, 'utf8')) as { plan_run: string }, statePath = join(out, 'merge-state.json'), op = 'operations/merge/' + opened.plan_run;
+        const plans = at(argv, '--plans')!, out = at(argv, '--out')!, batchNo = at(argv, '--batch'), opened = JSON.parse(readFileSync(at(argv, '--open')!, 'utf8')) as { plan_run: string; batches?: Array<{ batch: number; cases: string[] }> }, statePath = join(out, 'merge-state.json'), op = 'operations/merge/' + opened.plan_run;
         await mkdir(out, { recursive: true });
         let st = existsSync(statePath) ? JSON.parse(readFileSync(statePath, 'utf8')) as { step: string; merge_run?: string; xlsx?: string; workbook?: string } : null;
         if (!st || st.step === 'submit_plan') {
@@ -144,7 +152,9 @@ export async function makeWorld(options: Options = {}) {
           await writeJson(statePath, { schema: 'open-merge-state@1', plan_run: opened.plan_run, step: 'start_merge_run', workbook: 'src:' + 'c'.repeat(64), xlsx: join(out, 'case.xlsx') });
           return { code: 0, output: JSON.stringify({ name: op, done: false, metadata: { schema: 'open-merge-operation@1', plan_run: opened.plan_run, step: 'build_and_upload_workbook', next_step: 'start_merge_run', poll_interval_seconds: 0 } }) };
         }
-        const cases = readdirSync(plans).filter((name) => name.endsWith('.json')).map((name) => autoidOf(Number(name.slice(0, -5))));
+        const allCases = readdirSync(plans).filter((name) => name.endsWith('.json')).map((name) => autoidOf(Number(name.slice(0, -5))));
+        const matchedBatch = batchNo ? opened.batches?.find((b) => String(b.batch) === batchNo) : undefined;
+        const cases = matchedBatch ? allCases.filter((id) => matchedBatch.cases.includes(id)) : allCases;
         if (st.step === 'start_merge_run') {
           const merge = st.merge_run ?? mergeRunOf(merges.size + 1);
           if (!merges.has(merge)) merges.set(merge, { plan: opened.plan_run, cases });

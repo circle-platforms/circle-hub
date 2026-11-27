@@ -43,6 +43,14 @@
       "multiple": false,
       "placeholder": "<新目录>",
       "type": "path"
+    },
+    {
+      "name": "batch",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<批号>",
+      "type": "int"
     }
   ],
   "forms": [
@@ -73,6 +81,11 @@
           "name": "out",
           "placeholder": "<新目录>",
           "optional": false
+        },
+        {
+          "name": "batch",
+          "placeholder": "<批号>",
+          "optional": true
         }
       ]
     }

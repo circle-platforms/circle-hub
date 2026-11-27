@@ -229,14 +229,55 @@ test('two block-plan cases that both capture into baseline verify, and a registe
   assert.ok(!moved.ok && moved.problems.some((problem) => problem.rule === 'register' && /寄存器未先捕获/.test(problem.message)), JSON.stringify(moved));
 });
 
-test('more cases than one dispatch takes are refused at the start with the cap and a split the workflow offers', () => {
+test('more cases than one dispatch takes run as automatic plan batches with an estimate, while a bound workbook still refuses above max_items (Batch 3 09-6)', () => {
   const cases = (n: number) => parsed(Array.from({ length: n }, (_, k) => ({ ...caseOne, id: `case-${k}`, autoid: String(990000000000000100n + BigInt(k)) })));
-  const over = project(recomposedStartInput(cases(DISPATCH.max_items + 1))).error;
+  const large = project(recomposedStartInput(cases(100))) as { error?: { code: string }; items: unknown[]; groups: Array<{ message: string; batches: Array<{ batch: number; count: number }>; estimated_minutes: number }> };
+  assert.equal(large.error, undefined, JSON.stringify(large.error));
+  assert.equal(large.items.length, 100);
+  assert.deepEqual(large.groups[0].batches.map((b) => [b.batch, b.count]), [[1, DISPATCH.max_items], [2, 100 - DISPATCH.max_items]]);
+  assert.ok(large.groups[0].estimated_minutes >= 1);
+  assert.match(large.groups[0].message, /自动分 2 批.*预计共约/);
+
+  const workbook = { slot: 'workbook', parser: 'xlsx@1', sha256: 'b'.repeat(64), model: coreModel(generateWorkbook(generationFixture())) };
+  const over = project(recomposedStartInput(cases(DISPATCH.max_items + 1), { plan_run: 'run_plan' }, [workbook])).error;
   assert.equal(over?.code, 'case-compile.too_many_cases', JSON.stringify(over));
   assert.ok(over!.message.includes(`${DISPATCH.max_items + 1} 个自动化用例`) && over!.message.includes(`最多 ${DISPATCH.max_items} 个`), over!.message);
-  assert.match(over!.fix, /拆成几份/); assert.match(over!.fix, /parameters\.autoid/);
   const full = project(recomposedStartInput(cases(DISPATCH.max_items)));
   assert.equal(full.error, undefined, JSON.stringify(full.error)); assert.equal(full.items.length, DISPATCH.max_items);
+});
+
+test('whole mindmap skips duplicate or missing autoid cases with title warnings when valid cases remain, while all-duplicate still refuses (Batch 3 09-5)', () => {
+  const THIRD = '990000000000000033';
+  const dupMixed = parsed([
+    caseOne,
+    { id: 'dup-1', autoid: SECOND, title: '重复用例甲', step: 'widget health interval pool-b 61', expect: '生效二' },
+    { id: 'dup-2', autoid: SECOND, title: '重复用例乙', step: 'widget health interval pool-c 62', expect: '生效三' },
+    { id: 'no-id', autoid: undefined, title: '缺编号用例丙', step: 'widget health interval pool-d 63', expect: '生效四' },
+  ]);
+  const out = projectItems({
+    inputs: [
+      { slot: 'subject', sha256: 'a'.repeat(64), parser: 'kityminder@1', model: dupMixed },
+      { slot: 'contract', model: runtimeDocument() }, { slot: 'profile', model: profileDocument() }, { slot: 'inventory', model: MANIFEST_DOC },
+      {
+        slot: 'recomposition_run', external: null, meta: { kind: 'run', record: 'f'.repeat(64) },
+        model: { kind: 'run', body: { run: 'run_recompose_dup', pack: 'recompose@1.3.2', pack_digest: 'd'.repeat(64), product: 'orbit', root: 'r'.repeat(64), product_pack_digest: 'p'.repeat(64), predecessor: null, items: [{ id: 'recompose-item-1', fields: { source_ref: `src:${'a'.repeat(64)}`, node: 'n/case-a', case_id: AUTOID } }] } },
+      },
+      {
+        slot: 'recomposition_result', external: null, meta: { kind: 'validation_result', record: 'e'.repeat(64) },
+        model: { kind: 'validation_result', body: { schema: 'validation@1', run: 'run_recompose_dup', acceptance: 'accepted', locks: { pack: 'recompose@1.3.2', pack_digest: 'd'.repeat(64) }, partitions: {} } },
+      },
+    ],
+    parameters: {},
+    context: { product: 'orbit', root: 'r'.repeat(64), product_pack_digest: 'p'.repeat(64), leases: { now: '2026-10-23T02:00:00.000Z', entries: [] } },
+  }) as { error?: { code: string }; items: Array<{ fields: { autoid: string } }>; groups: Array<{ message: string }>; warnings: Array<{ code: string; message: string }> };
+  assert.equal(out.error, undefined, JSON.stringify(out.error));
+  assert.deepEqual(out.items.map((i) => i.fields.autoid), [AUTOID]);
+  const summary = JSON.stringify({ warnings: out.warnings, message: out.groups[0].message });
+  for (const title of ['重复用例甲', '重复用例乙', '缺编号用例丙']) assert.ok(summary.includes(title), summary);
+  const recompOut = projectRecompose({ inputs: [{ slot: 'subject', sha256: 'a'.repeat(64), parser: 'kityminder@1', model: dupMixed }], parameters: {}, context: { run: 'run_rec' } }) as unknown as { items: Array<{ fields: { case_id: string } }>; warnings: Array<{ message: string }> };
+  assert.deepEqual(recompOut.items.map((i) => i.fields.case_id), [AUTOID]);
+  for (const title of ['重复用例甲', '重复用例乙', '缺编号用例丙']) assert.ok(JSON.stringify(recompOut.warnings).includes(title));
+  assert.ok(THIRD);
 });
 
 import { rootDocumentId } from './generated/skills/mindmap-format/case-structure/index.ts';

@@ -291,3 +291,88 @@ test('T8.2 compile-flow pauses with needs_decision on fidelity-vs-device conflic
     if (choice === 'report_device_issue') assert.deepEqual([resumed.delivery, (resumed.excluded as Array<{ reason: string }>).length, (resumed.excluded as Array<{ reason: string }>)[0]!.reason.includes('上报设备问题')], ['delivery-1', 1, true]);
   }
 });
+
+test('Batch 3 09-6, 12-2 & 12-5: multi-batch compile, clarification_batch forwarding, and explicit stop auto-release work cleanly', async (t) => {
+  // 1) Multi-batch compile (5 cases across 3 batches of 2) + clarification_batch forwarding
+  const clarBatch = { schema: 'clarification-batch@1', count: 1, questions: [{ autoid: autoidOf(0), title: '合成', plan_run: 'run_01p', requirement: 'plan', missing: '原始用例有歧义' }] };
+  const wBatch = await makeWorld({
+    cases: 5,
+    batchSize: 2,
+    assemble: ({ words }) => ({
+      code: 0,
+      out: JSON.stringify({
+        out: words[words.indexOf('--out') + 1],
+        totals: { cases: 5, delivered: 5, failed: 0, unsettled: 0, unrun: 0 },
+        files: { 'case.xlsx': 'd'.repeat(64) },
+        runs: words[words.indexOf('--runs') + 1]!.split(','),
+        added_runs: [],
+        hints: [],
+        booking: { run: BOOKING, state: 'released' },
+        clarification_batch: clarBatch,
+        reply: '交付 5/5',
+        message: '交付目录已组好',
+        cases: [],
+      }),
+    }),
+  });
+  const resBatch = await wBatch.run(startArgs());
+  assertMatchesWorkflowCommands(wBatch.commands);
+  assert.equal(resBatch.status, 'done');
+  assert.equal(resBatch.estimated_minutes, 3);
+  assert.equal((resBatch.batches as unknown[]).length, 3);
+  assert.deepEqual(resBatch.clarification_batch, clarBatch);
+  assert.equal(wBatch.merges.size, 3);
+  assert.equal(word(wBatch.commands.find((c) => c.includes('assemble-delivery.ts'))!, '--runs').split(',').length, 3);
+
+  // 2) Explicit stop via args.stop keeps booking when remote job active, and auto-releases when remote job ended
+  const { createServer } = await import('node:http');
+  let remoteEnded: string | null = null;
+  let releasedBooking: string | null = null;
+  const srv = createServer(async (req, res) => {
+    const url = req.url ?? '';
+    const chunks: Buffer[] = [];
+    for await (const c of req) chunks.push(c as Buffer);
+    if (url.startsWith('/run-export/') && url.endsWith('/successors')) {
+      const planRun = url.split('/')[2]!;
+      res.end(JSON.stringify({ schema: 'run-successors@1', run: planRun, successors: [] }));
+      return;
+    }
+    if (url.startsWith('/run-export/') && url.endsWith('/jobs')) {
+      const run = url.split('/')[2]!;
+      res.end(JSON.stringify({ schema: 'run-jobs@1', run, jobs: [{ job: 'e'.repeat(64), verification_run: run, plan_run: 'run_01p00000000000000000000000', items: [autoidOf(0)], sha256: '1'.repeat(64), frozen: false, outcome: 'effective', ended: remoteEnded, rows: null }] }));
+      return;
+    }
+    if (url === '/mcp') {
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { params?: { name?: string; arguments?: Record<string, unknown> } };
+      if (body.params?.name === 'start_run' && body.params.arguments?.pack === 'test-bed') {
+        releasedBooking = String((body.params.arguments.parameters as Record<string, unknown>)?.booking ?? '');
+        res.end(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: '已释放\n供模型引用\n{"call_result":"ok","acceptance":"accepted"}' }], isError: false } }));
+        return;
+      }
+    }
+    res.statusCode = 404; res.end('{}');
+  });
+  await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise<void>((resolve) => srv.close(() => resolve())));
+  const hubUrl = `http://127.0.0.1:${(srv.address() as { port: number }).port}/mcp`;
+
+  const wStop = await makeWorld({ cases: 1, hubUrl });
+  writeFileSync(join(wStop.dir, 'open-compile.json'), JSON.stringify({ schema: 'open-compile@1', ready: true, recompose_run: RECOMPOSE_RUN, plan_run: 'run_01plan00000000000000000000', booking: BOOKING, booking_acquired: true }));
+  mkdirSync(join(wStop.dir, 'merge-1'), { recursive: true });
+  writeFileSync(join(wStop.dir, 'merge-1', 'open-merge.json'), JSON.stringify({ schema: 'open-merge@1', plan_run: 'run_01plan00000000000000000000', merge_run: 'run_01mrg000000000000000000000' }));
+
+  const stoppedBusy = await wStop.run(startArgs({ stop: true }));
+  assertMatchesWorkflowCommands(wStop.commands);
+  assert.equal(stoppedBusy.status, 'stopped');
+  assert.equal(stoppedBusy.stopped_by_user, true);
+  assert.equal((stoppedBusy.active_remote_jobs as unknown[]).length, 1);
+  assert.equal(stoppedBusy.environment_released, false);
+  assert.equal(releasedBooking, null);
+  assert.equal(wStop.started.length, 0);
+
+  remoteEnded = 'done';
+  const stoppedIdle = await wStop.run(startArgs({ stop: true }));
+  assert.equal(stoppedIdle.status, 'stopped');
+  assert.equal(stoppedIdle.environment_released, true);
+  assert.equal(releasedBooking, BOOKING);
+});

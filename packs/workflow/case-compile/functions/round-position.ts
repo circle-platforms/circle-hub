@@ -82,27 +82,50 @@ async function numbered(directory: string, prefix: string): Promise<Array<{ n: n
   }).sort((a, b) => a.n - b.n);
 }
 
-/** The merge run a round directory kept for a plan run: the latest attempt whose record is whole and names that plan run, plus any unfinished checkpoint. */
-async function mergeRunOf(round: string, planRun: string): Promise<{ run: string | null; latest: { n: number; dir: string } | undefined; refused: string | null; inProgress: boolean }> {
+async function batchSiblings(round: string, baseName: string): Promise<string[]> {
+  const names = await readdir(round).catch(() => [] as string[]);
+  const prefix = `${baseName}-b`;
+  const siblings = names.flatMap((name) => {
+    const m = name.startsWith(prefix) ? /^[1-9][0-9]*$/.exec(name.slice(prefix.length)) : null;
+    return m ? [{ b: Number(m[0]), dir: join(round, name) }] : [];
+  }).sort((a, b) => a.b - b.b).map((row) => row.dir);
+  return [join(round, baseName), ...siblings];
+}
+
+/** The merge runs a round directory kept for a plan run: the latest attempt's batch records that match that plan run, plus any unfinished checkpoint. */
+async function mergeRunOf(round: string, planRun: string): Promise<{ run: string | null; runs: string[]; latest: { n: number; dir: string } | undefined; refused: string | null; inProgress: boolean }> {
   const attempts = await numbered(round, MERGE_PREFIX);
   let run: string | null = null;
+  let runs: string[] = [];
   let refused: string | null = null;
   for (const attempt of attempts) {
-    const made = await readJson(join(attempt.dir, 'open-merge.json'));
-    if (isRecord(made) && made.schema === 'open-merge@1' && made.plan_run === planRun && typeof made.merge_run === 'string') {
-      run = made.merge_run;
-      refused = null;
-    } else if (existsSync(join(attempt.dir, 'refused.json'))) {
-      refused = join(attempt.dir, 'refused.json');
+    const dirs = await batchSiblings(round, `${MERGE_PREFIX}${attempt.n}`);
+    const attemptRuns: string[] = [];
+    for (const dir of dirs) {
+      const made = await readJson(join(dir, 'open-merge.json'));
+      if (isRecord(made) && made.schema === 'open-merge@1' && made.plan_run === planRun && typeof made.merge_run === 'string') {
+        attemptRuns.push(made.merge_run);
+        refused = null;
+      } else if (existsSync(join(dir, 'refused.json'))) {
+        refused = join(dir, 'refused.json');
+      }
+    }
+    if (attemptRuns.length) {
+      runs = attemptRuns;
+      run = attemptRuns[0]!;
     }
   }
   const latest = attempts.at(-1);
   let inProgress = false;
-  if (latest && !existsSync(join(latest.dir, 'open-merge.json')) && !existsSync(join(latest.dir, 'refused.json'))) {
-    const state = await readJson(join(latest.dir, 'merge-state.json'));
-    inProgress = isRecord(state) && state.schema === 'open-merge-state@1' && state.plan_run === planRun;
+  if (latest) {
+    for (const dir of await batchSiblings(round, `${MERGE_PREFIX}${latest.n}`)) {
+      if (!existsSync(join(dir, 'open-merge.json')) && !existsSync(join(dir, 'refused.json'))) {
+        const state = await readJson(join(dir, 'merge-state.json'));
+        if (isRecord(state) && state.schema === 'open-merge-state@1' && state.plan_run === planRun) inProgress = true;
+      }
+    }
   }
-  return { run, latest, refused, inProgress };
+  return { run, runs, latest, refused, inProgress };
 }
 
 /** The directory the artifacts of a plan run are kept in: the one that holds its downloaded run. */
@@ -110,6 +133,18 @@ export const roundDirectory = (planDir: string): string => dirname(planDir);
 /** Every round directory of a compile, oldest first: the earlier plan runs the state remembers, then the current one. */
 export const roundDirectories = (state: Pick<StateView, 'plan_dir' | 'plan_history'>): string[] =>
   [...new Set([...(state.plan_history ?? []).map((row) => row.dir), state.plan_dir].map(roundDirectory))];
+
+async function readBatchReturns(attemptDir: string): Promise<Array<{ dir: string; index: Record<string, unknown> }>> {
+  const dirs = await batchSiblings(dirname(attemptDir), `${attemptDir.split(/[/\\]/).pop()}`);
+  const out: Array<{ dir: string; index: Record<string, unknown> }> = [];
+  for (const dir of dirs) {
+    const index = await readJson(join(dir, 'index.json'));
+    if (isRecord(index) && index.schema === 'device-returns@1' && Array.isArray(index.jobs) && ranJob((index.jobs as unknown[]).filter(isRecord)) !== undefined) {
+      out.push({ dir, index });
+    }
+  }
+  return out;
+}
 
 /** The latest device returns of a round directory that reached a device: an attempt counts when its index.json is there and a job of it has rows. */
 export async function latestReturns(round: string): Promise<{ dir: string; index: Record<string, unknown> } | null> {
@@ -181,15 +216,16 @@ export async function position(input: { state: string; open: string; recomposeDi
   const round = roundDirectory(state.plan_dir);
   const inPlay = state.cases.filter((c) => c.stage !== 'excluded');
 
-  const { run, latest, refused, inProgress } = await mergeRunOf(round, state.plan_run);
+  const { run, runs: currentRuns, latest, refused, inProgress } = await mergeRunOf(round, state.plan_run);
   const everyRun: string[] = [];
   for (const row of [...(state.plan_history ?? []), { run: state.plan_run, dir: state.plan_dir }]) {
-    const found = row.run === state.plan_run ? run : (await mergeRunOf(roundDirectory(row.dir), row.run)).run;
-    if (found !== null) everyRun.push(found);
+    const found = row.run === state.plan_run ? currentRuns : (await mergeRunOf(roundDirectory(row.dir), row.run)).runs;
+    everyRun.push(...found);
   }
 
   const attempts = await numbered(round, RETURNS_PREFIX);
   const done = await latestReturns(round);
+  const doneBatches = done ? await readBatchReturns(done.dir) : [];
   let unsent = false;
   const unsentFacts: Array<{ fact: string; next_action: string }> = [];
   if (!done) {
@@ -213,8 +249,11 @@ export async function position(input: { state: string; open: string; recomposeDi
   let passed = 0;
   const rows: ReturnRow[] = [];
   if (done) {
-    const reached = ranJob((done.index.jobs as unknown[]).filter(isRecord))!;
-    const byCase = new Map((reached.rows as unknown[]).filter(isRecord).map((row) => [String(row.item), row]));
+    const byCase = new Map<string, Record<string, unknown>>();
+    for (const batch of doneBatches) {
+      const reached = ranJob((batch.index.jobs as unknown[]).filter(isRecord))!;
+      for (const row of (reached.rows as unknown[]).filter(isRecord)) byCase.set(String(row.item), row);
+    }
     const blamed = culprits(byCase.values());
     for (const c of state.cases.filter((row) => row.stage === 'ready')) {
       const row = byCase.get(c.autoid);

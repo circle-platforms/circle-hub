@@ -1876,3 +1876,65 @@ test('T8.1 & T8.2: rework short-circuits repeated device-rejected commands befor
   assert.equal(state.cases[0]!.stage, 'ready');
   assert.equal(fin.ready.length, 1);
 });
+
+test('Batch 3 12-5: pipeline.ts stop reports step/remote jobs, keeps booking while job runs, and auto-releases booking when idle', async (t) => {
+  const { createServer } = await import('node:http');
+  const { stopCompile } = await import('./pipeline.ts');
+  const MERGE_RUN = 'run_01stopmerge000000000000000';
+  const PLAN_RUN_STOP = 'run_01stopplan0000000000000000';
+  const BOOKING_RUN = 'run_01stopbook0000000000000000';
+  const JOB_ID = 'f'.repeat(64);
+  let activeEnded: string | null = null;
+  let releasedBooking: string | null = null;
+  const srv = createServer(async (req, res) => {
+    const url = req.url ?? '';
+    const chunks: Buffer[] = [];
+    for await (const c of req) chunks.push(c as Buffer);
+    if (url === `/run-export/${PLAN_RUN_STOP}/successors`) {
+      res.end(JSON.stringify({ schema: 'run-successors@1', run: PLAN_RUN_STOP, successors: [{ run: MERGE_RUN, pack: 'case-compile', started_at: '2026-11-28T00:00:00.000Z', parameters: {}, sources: [{ slot: 'workbook', reference: 'src:' + '1'.repeat(64) }] }] }));
+      return;
+    }
+    if (url === `/run-export/${MERGE_RUN}/jobs`) {
+      res.end(JSON.stringify({ schema: 'run-jobs@1', run: MERGE_RUN, jobs: [{ job: JOB_ID, verification_run: MERGE_RUN, plan_run: PLAN_RUN_STOP, items: ['990000000000001000'], sha256: '2'.repeat(64), frozen: false, outcome: 'effective', ended: activeEnded, rows: null }] }));
+      return;
+    }
+    if (url === '/mcp') {
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { params?: { name?: string; arguments?: Record<string, unknown> } };
+      if (body.params?.name === 'start_run' && body.params.arguments?.pack === 'test-bed') {
+        releasedBooking = String((body.params.arguments.parameters as Record<string, unknown>)?.booking ?? '');
+        res.end(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: '已释放\n供模型引用\n{"call_result":"ok","acceptance":"accepted"}' }], isError: false } }));
+        return;
+      }
+    }
+    res.statusCode = 404; res.end('{}');
+  });
+  await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise<void>((resolve) => srv.close(() => resolve())));
+  const hubUrl = `http://127.0.0.1:${(srv.address() as { port: number }).port}/mcp`;
+
+  const dir = await mkdtemp(join(tmpdir(), 'pipeline-stop-'));
+  process.chdir(dir);
+  await mkdir('recompose-run/items', { recursive: true });
+  await mkdir('plan-run/items', { recursive: true });
+  await writeFile('open-compile.json', JSON.stringify({ recompose_run: OPEN.recompose_run, plan_run: PLAN_RUN_STOP, booking: BOOKING_RUN, booking_acquired: true, inventory: 'doc:doc:bed-topology' }));
+  await writeFile('pipeline.json', JSON.stringify({ schema: 'compile-pipeline@1', width: 6, max_attempts: 5, model: 'm', recompose_run: OPEN.recompose_run, plan_run: PLAN_RUN_STOP, recompose_dir: 'recompose-run', plan_dir: 'plan-run', records_dir: 'records', open: 'open-compile.json', cases: [] }));
+  await writeFile('compile-checkpoint.json', JSON.stringify({ schema: 'compile-checkpoint@1', node: 'wait_returns', idempotency: {}, refusals: 0, verified: 0, counted_refusals: [], resubmitted_merges: {}, stopped_unsent: {} }));
+
+  // Case 1: remote job still active -> keep booking, report active job
+  const running = await stopCompile({ statePath: 'pipeline.json', hub: hubUrl, token: 'tok' });
+  assert.equal(running.stopped_at_step, '等待设备上机验证');
+  assert.equal(running.active_remote_jobs.length, 1);
+  assert.equal(running.active_remote_jobs[0]!.run, MERGE_RUN);
+  assert.equal(running.environment_released, false);
+  assert.equal(running.booking?.state, 'kept');
+  assert.equal(releasedBooking, null);
+
+  // Case 2: remote job finished -> auto-release booking via test-bed release
+  activeEnded = 'done';
+  const idle = await main(['stop', '--state', 'pipeline.json', '--hub', hubUrl], async () => ['tok']);
+  assert.equal(idle, 0);
+  assert.equal(releasedBooking, BOOKING_RUN);
+  const cp = JSON.parse(readFileSync('compile-checkpoint.json', 'utf8'));
+  assert.equal(cp.stopped_by_user, true);
+  assert.equal(cp.environment_released, true);
+});

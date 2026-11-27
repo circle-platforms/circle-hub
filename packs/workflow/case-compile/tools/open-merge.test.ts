@@ -203,3 +203,27 @@ test('what is not satisfied is read from every partition of the answer; the work
   assert.deepEqual(unsatisfied(envelope, ['workbook_verified']), { items: 3, rows: [{ item: 'doc:3', requirement: 'scenario_kept', words: '审计判场景被改' }] });
   assert.equal(unsatisfied(envelope).rows.length, 3);
 });
+
+test('open-merge passes selected batch cases filter and batch parameter for >1 batch (Batch 3 09-6)', async () => {
+  const dir = await world({ items: 1, batches: [{ batch: 1, total: 2, count: 1, cases: [ids[0]] }, { batch: 2, total: 2, count: 1, cases: [ids[1]] }] });
+  const missingBatch = await step(dir, hub({}).connect, makeDeps({ plan: '', merge: '' }).deps);
+  assert.equal(missingBatch.code, 65);
+  assert.match(missingBatch.err, /自动分成 2 批/);
+  const seenFilter: Array<readonly string[] | undefined> = [];
+  const d = makeDeps({ plan: answerOf(ROWS('pending')), merge: answerOf(ROWS('satisfied')) });
+  const baseGen = d.deps.generateWorkbook!;
+  d.deps.generateWorkbook = async (input) => { seenFilter.push(input.casesFilter); return baseGen(input); };
+  const h = hub({ upload_file: UPLOADED, start_run: STARTED }, ['900001:1', '900001:2']);
+  const runBatch = async () => {
+    const out: string[] = [], err: string[] = [], wOut = process.stdout.write, wErr = process.stderr.write, cwd = process.cwd();
+    process.chdir(dir); process.stdout.write = ((t: string) => (out.push(t), true)) as typeof process.stdout.write; process.stderr.write = ((t: string) => (err.push(t), true)) as typeof process.stderr.write;
+    try { return await main(['--hub', 'http://127.0.0.1:9/mcp', '--open', 'open-compile.json', '--plans', 'plans', '--model', 'synthetic-model', '--out', 'merge-b1', '--batch', '1'], async () => ['synthetic-token-1234'], h.connect, d.deps); }
+    finally { process.stdout.write = wOut; process.stderr.write = wErr; process.chdir(cwd); }
+  };
+  assert.equal(await runBatch(), 0);
+  assert.equal(await runBatch(), 0);
+  assert.equal(await runBatch(), 0);
+  assert.equal(await runBatch(), 0);
+  assert.deepEqual(seenFilter, [[ids[0]]]);
+  assert.equal((h.calls.find((c) => c.name === 'start_run')?.args.parameters as { batch?: number } | undefined)?.batch, 1);
+});

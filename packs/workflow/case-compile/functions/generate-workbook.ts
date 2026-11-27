@@ -108,6 +108,7 @@ export async function generateWorkbookFile(input: {
   contractPath?: string;
   profilePath?: string;
   inventoryPath?: string;
+  casesFilter?: readonly string[];
 }): Promise<GeneratedWorkbookResult> {
   const run = resolveRun(input.runDir);
   const runPath = run.file.lexical, directory = run.directory.lexical;
@@ -116,7 +117,9 @@ export async function generateWorkbookFile(input: {
   if (hasManifest && (['contract', 'profile', 'inventory'] as const).some(slot => overrides[slot] !== undefined)) throw new CallFailure('invalid_parameters', '本次下载已有来源清单，不能另指三份来源文件', '去掉覆盖来源参数，按 sources.json 的已核验指针读取本次来源');
   const sourceBytes = (slot: 'contract' | 'profile' | 'inventory') => { const path = overrides[slot]; return !hasManifest && path !== undefined ? readSubmittedFileBytes(path, slot) : readSourceBytes(directory, slot); };
   const [runBytes, result, submission, contract, profile, inventory] = await Promise.all([readSubmittedFileBytes(runPath, 'run'), readSubmittedFileBytes(input.resultPath, 'result'), readSubmittedFileBytes(input.submissionPath, 'submission'), sourceBytes('contract'), sourceBytes('profile'), sourceBytes('inventory')]);
-  const recipes = satisfiedRecipes({ run: parseSubmittedJson('run', runPath, runBytes, '重新核对后生成工作簿'), result: parseSubmittedJson('result', input.resultPath, result, '重新核对后生成工作簿'), submission: parseSubmittedJson('submission', input.submissionPath, submission, '重新核对后生成工作簿'), contract, profile, inventory });
+  const allRecipes = satisfiedRecipes({ run: parseSubmittedJson('run', runPath, runBytes, '重新核对后生成工作簿'), result: parseSubmittedJson('result', input.resultPath, result, '重新核对后生成工作簿'), submission: parseSubmittedJson('submission', input.submissionPath, submission, '重新核对后生成工作簿'), contract, profile, inventory });
+  const allowed = input.casesFilter?.length ? new Set(input.casesFilter) : null;
+  const recipes = allowed ? allRecipes.filter((r) => allowed.has(String(r.fields.autoid))) : allRecipes;
   const forbidden = volumeProblems(recipes);
   if (forbidden.length) throw new CallFailure('invalid_parameters', `${forbidden.map(conflictText).join('；')}。未生成自动化用例 Excel。${CONFLICT_FIX}`, "请根据本次核验中的条目、要求项和错误位置修正计划，再重新核验和生成工作簿");
   const bytes = generateWorkbookSet(recipes);

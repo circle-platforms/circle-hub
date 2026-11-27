@@ -40,6 +40,8 @@ export interface SweepItem {
   title: string;
   priority: number | null;
   negative: boolean;
+  autoid?: string;
+  automation_case?: string | Record<string, unknown>;
   /** Digest of the case entry the item's location points at (the least digest). */
   entry: string;
   reasons: Reason[];
@@ -86,8 +88,19 @@ interface Acc {
   title: string;
   priority: number | null;
   negative: boolean;
+  autoid?: string;
+  automation_case?: string | Record<string, unknown>;
   chosen: string;
   reasons: Map<string, Extract<ChangeKind, Extract<ChangeKind, Extract<ChangeKind, 'removed' | 'modified'>>>>;
+}
+
+function automationCaseOf(value: unknown): string | Record<string, unknown> | undefined {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed === '' ? undefined : trimmed;
+  }
+  if (isRecord(value) && Object.keys(value).length > 0) return structuredClone(value);
+  return undefined;
 }
 
 const MAX_ID = 200;
@@ -238,15 +251,22 @@ export function sweepOf(view: NormView, parameters: Parameters, unknown = 0): Sw
       const title = typeof entry.data.title === 'string' && entry.data.title.trim() !== '' ? entry.data.title.trim() : entry.statement.trim() !== '' ? entry.statement.trim() : '（无标题）';
       const priority = typeof entry.data.priority === 'number' && Number.isFinite(entry.data.priority) ? entry.data.priority : null;
       const negative = entry.data.negative === true;
+      const autoid = scalar(entry.data.autoid) ?? undefined;
+      const automationCase = automationCaseOf(entry.data.automation_case);
       let acc = byId.get(id);
       if (acc === undefined) {
-        acc = { document, node, title, priority, negative, chosen: digest, reasons: new Map() };
+        acc = { document, node, title, priority, negative, ...(autoid !== undefined ? { autoid } : {}), ...(automationCase !== undefined ? { automation_case: automationCase } : {}), chosen: digest, reasons: new Map() };
         byId.set(id, acc);
       } else if (digest < acc.chosen) {
         acc.chosen = digest;
         acc.title = title;
         acc.priority = priority;
         acc.negative = negative;
+        if (autoid !== undefined) acc.autoid = autoid;
+        if (automationCase !== undefined) acc.automation_case = automationCase;
+      } else {
+        if (acc.autoid === undefined && autoid !== undefined) acc.autoid = autoid;
+        if (acc.automation_case === undefined && automationCase !== undefined) acc.automation_case = automationCase;
       }
       if (acc.reasons.get(path) === undefined) {
         // The field differences and the tree references stay on the per-path detail (once); the item only remembers
@@ -283,6 +303,8 @@ export function sweepOf(view: NormView, parameters: Parameters, unknown = 0): Sw
       title: acc.title,
       priority: acc.priority,
       negative: acc.negative,
+      ...(acc.autoid !== undefined ? { autoid: acc.autoid } : {}),
+      ...(acc.automation_case !== undefined ? { automation_case: acc.automation_case } : {}),
       entry: acc.chosen,
       reasons,
     };
@@ -322,4 +344,71 @@ export function sweepOf(view: NormView, parameters: Parameters, unknown = 0): Sw
  * references live once per path in note.details, never repeated per claim). */
 export function groundsOf(item: { location?: unknown }): string[] {
   return typeof item.location === 'string' ? [item.location] : [];
+}
+
+export interface CompiledCaseRef {
+  autoid?: string;
+  document?: string;
+  node?: string;
+  id?: string;
+  title?: string;
+  run?: string;
+  reference?: string;
+  automation_case?: string | Record<string, unknown>;
+}
+export interface AffectedCompiledCaseMatch {
+  id: string;
+  document: string;
+  node: string;
+  title: string;
+  autoid?: string;
+  automation_case: string | Record<string, unknown> | null;
+  run?: string;
+  reference?: string;
+  paths: string[];
+  reasons: Reason[];
+}
+export interface AffectedCompiledCases {
+  schema: 'affected-compiled-cases@1';
+  count: number;
+  matches: AffectedCompiledCaseMatch[];
+  unmatched_compiled: CompiledCaseRef[];
+}
+
+export function affectedCompiledCases(
+  items: readonly SweepItem[],
+  compiledCases: readonly CompiledCaseRef[],
+  details: readonly PathDetail[] = [],
+): AffectedCompiledCases {
+  const byAutoid = new Map<string, SweepItem>();
+  const byId = new Map<string, SweepItem>();
+  for (const item of items) {
+    if (item.autoid) byAutoid.set(item.autoid, item);
+    byId.set(item.id, item);
+  }
+  const matches: AffectedCompiledCaseMatch[] = [];
+  const unmatched_compiled: CompiledCaseRef[] = [];
+  for (const c of compiledCases) {
+    const docNodeId = c.document && c.node ? `${c.document}:${c.node}` : undefined;
+    const item = (c.autoid ? byAutoid.get(c.autoid) : undefined) ?? (docNodeId ? byId.get(docNodeId) : undefined) ?? (c.id ? byId.get(c.id) : undefined);
+    if (!item) {
+      unmatched_compiled.push(c);
+      continue;
+    }
+    const paths = uniqueSorted(item.reasons.map((r) => details[r.detail]?.path).filter((p): p is string => typeof p === 'string'));
+    matches.push({
+      id: item.id,
+      document: item.document,
+      node: item.node,
+      title: item.title,
+      ...(item.autoid ?? c.autoid ? { autoid: item.autoid ?? c.autoid } : {}),
+      automation_case: c.automation_case ?? item.automation_case ?? c.reference ?? null,
+      ...(c.run ? { run: c.run } : {}),
+      ...(c.reference ? { reference: c.reference } : {}),
+      paths,
+      reasons: item.reasons,
+    });
+  }
+  matches.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return { schema: 'affected-compiled-cases@1', count: matches.length, matches, unmatched_compiled };
 }

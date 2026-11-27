@@ -1,6 +1,6 @@
-import { analyzeStructure } from './generated/skills/mindmap-format/case-structure/index.ts';
+import { readMindmapCases } from './generated/skills/mindmap-format/case-structure/index.ts';
 
-const MAX_SCOPE_CASES = 64;
+const MAX_SCOPE_CASES = 1024;
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 type RecomposeProjection = {
   error?: { code: string; message: string; fix: string; pointer?: string };
@@ -25,8 +25,12 @@ export default function (input: any): RecomposeProjection {
     return fail('重组必须绑定完整脑图结构', '作者重新导出并重读完整脑图');
   }
   const context = input.context ?? {};
-  const report = analyzeStructure(subject.model, subject.sha256, input.parameters?.case_depths);
-  const allSelected = report.cases.filter((c) => !c.excluded.length && c.autoid !== null);
+  const read = readMindmapCases({ model: subject.model, sha256: subject.sha256, depths: input.parameters?.case_depths, rule: 'marked' });
+  const report = read.structure;
+  const dupIds = new Set(read.duplicate_autoids);
+  const dupCases = read.cases.filter((c) => !c.excluded.length && c.autoid !== null && dupIds.has(c.autoid));
+  const unnumberedCases = read.cases.filter((c) => !c.excluded.length && c.unnumbered);
+  const allSelected = report.cases.filter((c) => !c.excluded.length && c.autoid !== null && !dupIds.has(c.autoid));
   const excluded = report.cases.filter((c) => c.excluded.length);
 
   const scopeAsked = input.parameters?.scope;
@@ -64,6 +68,22 @@ export default function (input: any): RecomposeProjection {
         .map((c) => ({ autoid: c.autoid as string, title: c.atoms.find((a: any) => a.kind === 'intent')?.text ?? '' }))
     : [];
 
+  const warnings: Array<{ code: string; message: string }> = [];
+  if (unnumberedCases.length > 0) {
+    warnings.push({
+      code: 'recompose.node_undetermined',
+      message: `以下 ${unnumberedCases.length} 个用例没有 autoid，不编译：${unnumberedCases.map((c) => c.title || c.selector).join('、')}`,
+    });
+  }
+  if (dupCases.length > 0) {
+    warnings.push({
+      code: 'recompose.node_undetermined',
+      message: `以下 ${dupCases.length} 个用例的 autoid 重复，已跳过不编译：${dupCases.map((c) => `${c.title || c.selector}（${c.autoid}）`).join('、')}`,
+    });
+  }
+  if (report.unclassified.length) {
+    warnings.push({ code: 'recompose.node_undetermined', message: '存在结构未判定节点，已逐节点保留缺事实和作者出口' });
+  }
   return {
     items: selected.map((c) => ({
       id: c.selector,
@@ -93,6 +113,6 @@ export default function (input: any): RecomposeProjection {
         predecessor: context.predecessor,
       },
     ],
-    warnings: report.unclassified.length ? [{ code: 'recompose.node_undetermined', message: '存在结构未判定节点，已逐节点保留缺事实和作者出口' }] : [],
+    warnings,
   };
 }

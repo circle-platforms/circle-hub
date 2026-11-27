@@ -13,7 +13,7 @@ import { isRecord, parseCliOptions } from '../functions/text.ts';
 import { envelopeOf, hubTools, readStdinLines, refusalWords, type CallTool, type ToolAnswer } from './open-compile.ts';
 import { submitPlansDir } from './submit-plans.ts';
 
-const USAGE = "open-merge.ts --hub <MCP地址> --open <open-compile.json> --plans <收拢的计划目录> --model <模型> --out <工作目录>";
+const USAGE = "open-merge.ts --hub <MCP地址> --open <open-compile.json> --plans <收拢的计划目录> --model <模型> --out <工作目录> [--batch <批号>]";
 const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 export const SUBMIT_SECONDS = 480;
 const WORKBOOK = 'workbook_verified';
@@ -31,7 +31,7 @@ export class MergeRefused extends ExitFailure {
 
 export interface Merged { planRun: string; mergeRun: string; workbook: string; xlsx: string; items: number }
 export type MergeStep = 'submit_plan' | 'build_and_upload_workbook' | 'start_merge_run' | 'submit_merge' | 'done';
-export interface OpenMergeState { schema: typeof MERGE_STATE_SCHEMA; plan_run: string; recompose_run: string; product: string; build: string; step: MergeStep; plan_submitted?: boolean; xlsx?: string; workbook?: string; merge_run?: string; items?: number; refused?: string }
+export interface OpenMergeState { schema: typeof MERGE_STATE_SCHEMA; plan_run: string; recompose_run: string; product: string; build: string; batch?: number; step: MergeStep; plan_submitted?: boolean; xlsx?: string; workbook?: string; merge_run?: string; items?: number; refused?: string }
 export interface OpenMergeOperation { name: string; done: boolean; metadata: Record<string, unknown>; response?: Record<string, unknown>; error?: Record<string, unknown> }
 export interface OpenMergeDeps { submitPlans?: typeof submitPlansDir; fetchRun?: typeof fetchRunToDir; generateWorkbook?: typeof generateWorkbookFile; retry?: RetryControl }
 
@@ -88,9 +88,22 @@ async function readMergeState(out: string, planRun: string): Promise<OpenMergeSt
   return null;
 }
 
+function batchCasesOf(open: Record<string, unknown>, batch: number | undefined): { batch?: number; cases?: string[] } {
+  const batches = Array.isArray(open.batches) ? open.batches.filter(isRecord) : [];
+  if (batch === undefined) {
+    if (batches.length > 1) throw new MergeRefused(`本次编译自动分成 ${batches.length} 批，请用 --batch 1..${batches.length} 指定当前批次`);
+    return {};
+  }
+  if (!Number.isInteger(batch) || batch < 1 || batch > 64) throw new MergeRefused('--batch 必须是从 1 开始的整数批号', '请传合法 --batch 后重试', [], SYSEXITS.EX_USAGE);
+  if (!batches.length) return { batch };
+  const found = batches.find((b) => b.batch === batch);
+  if (!found || !Array.isArray(found.cases) || !found.cases.every((v) => typeof v === 'string')) throw new MergeRefused(`--batch ${batch} 超出本次编译总批数（共 ${batches.length} 批）`, `请传 1 至 ${batches.length} 的批号`);
+  return { batch, cases: [...(found.cases as string[])] };
+}
+
 export async function openMergeStep(
   call: CallTool,
-  options: { hub: string; origin: string; open: Record<string, unknown>; openFile: string; plans: string; model: string; out: string; token: string },
+  options: { hub: string; origin: string; open: Record<string, unknown>; openFile: string; plans: string; model: string; out: string; token: string; batch?: number },
   deps: OpenMergeDeps = {},
 ): Promise<OpenMergeOperation> {
   const { open } = options;
@@ -98,6 +111,7 @@ export async function openMergeStep(
   if (!RUN_ID.test(planRun) || !RUN_ID.test(recomposeRun) || typeof open.product !== 'string' || typeof open.build !== 'string') {
     throw new MergeRefused('--open 不是 open-compile.ts 写的文件（缺 plan_run、recompose_run、product 或 build）');
   }
+  const resolvedBatch = batchCasesOf(open, options.batch);
   const opName = `operations/merge/${planRun}`, statePath = join(options.out, 'merge-state.json'), recordPath = join(options.out, 'open-merge.json'), refusedPath = join(options.out, 'refused.json');
   const saveOp = async (next: OpenMergeState, step: MergeStep, next_step: MergeStep, extra: Record<string, unknown> = {}): Promise<OpenMergeOperation> => {
     await writeJson(statePath, next);
@@ -131,7 +145,7 @@ export async function openMergeStep(
     const planned = unsatisfied(envelopeRefusal(sent.text, '计划'), [WORKBOOK]);
     if (planned.rows.length) throw new MergeRefused(`Hub 没有判正确的计划有 ${new Set(planned.rows.map((row) => row.item)).size} 条，不能合并`, '按返回的 cases 修正计划并重新收拢后重试', planned.rows);
     await mkdir(options.out, { recursive: true, mode: 0o700 });
-    return saveOp({ schema: MERGE_STATE_SCHEMA, plan_run: planRun, recompose_run: recomposeRun, product: open.product, build: open.build, step: 'build_and_upload_workbook', plan_submitted: true }, 'submit_plan', 'build_and_upload_workbook');
+    return saveOp({ schema: MERGE_STATE_SCHEMA, plan_run: planRun, recompose_run: recomposeRun, product: open.product, build: open.build, ...(resolvedBatch.batch ? { batch: resolvedBatch.batch } : {}), step: 'build_and_upload_workbook', plan_submitted: true }, 'submit_plan', 'build_and_upload_workbook');
   }
 
   if (state.step === 'build_and_upload_workbook') {
@@ -139,7 +153,7 @@ export async function openMergeStep(
     await rm(fetched, { recursive: true, force: true });
     await rm(xlsx, { force: true });
     await fetchRun({ origin: options.origin, bearer: options.token, run: planRun, out: fetched }, deps.retry);
-    await generateWorkbook({ runDir: fetched, resultPath: join(fetched, 'result.json'), submissionPath: join(fetched, 'submission.json'), outPath: xlsx });
+    await generateWorkbook({ runDir: fetched, resultPath: join(fetched, 'result.json'), submissionPath: join(fetched, 'submission.json'), outPath: xlsx, ...(resolvedBatch.cases?.length ? { casesFilter: resolvedBatch.cases } : {}) });
     const bytes = await readFile(xlsx), digest = sha256(bytes);
     const uploaded = await call('upload_file', { file_path: bytes.toString('base64'), name: 'case.xlsx', media_type: XLSX, provenance_type: 'declared' });
     const reference = typeof uploaded.envelope?.reference === 'string' ? uploaded.envelope.reference : '';
@@ -156,7 +170,7 @@ export async function openMergeStep(
     if (!state.workbook) throw new MergeRefused('合并状态缺少已上传的工作簿引用');
     const started = await call('start_run', {
       pack: 'case-compile', product: state.product, build: state.build, predecessor: planRun,
-      parameters: { ...(isRecord(frozen.parameters) ? frozen.parameters : {}), plan_run: planRun },
+      parameters: { ...(isRecord(frozen.parameters) ? frozen.parameters : {}), plan_run: planRun, ...(resolvedBatch.batch ? { batch: resolvedBatch.batch } : {}) },
       inputs: {
         subject: inputOf(sources, 'subject'), contract: inputOf(sources, 'contract'), inventory: inputOf(sources, 'inventory'), profile: inputOf(sources, 'profile'),
         recomposition_run: { reference: record.reference }, recomposition_result: { run: recomposeRun }, plan_result: { run: planRun }, workbook: { reference: state.workbook },
@@ -182,7 +196,7 @@ export async function openMergeStep(
   return { name: opName, done: true, metadata: { schema: 'open-merge-operation@1', plan_run: planRun, merge_run: mergeRun, step: 'done' }, response: record };
 }
 
-export async function openMerge(call: CallTool, options: { hub: string; open: Record<string, unknown>; openFile: string; plans: string; model: string; out: string; token: string }, deps: OpenMergeDeps = {}): Promise<Merged> {
+export async function openMerge(call: CallTool, options: { hub: string; open: Record<string, unknown>; openFile: string; plans: string; model: string; out: string; token: string; batch?: number }, deps: OpenMergeDeps = {}): Promise<Merged> {
   const origin = parseHubOrigin(options.hub);
   while (true) {
     const op = await openMergeStep(call, { ...options, origin }, deps);
@@ -193,7 +207,12 @@ export async function openMerge(call: CallTool, options: { hub: string; open: Re
 export async function main(argv: string[], readStdin: () => Promise<string[]> = readStdinLines, connect: (origin: string, bearer: string) => CallTool = hubTools, deps: OpenMergeDeps = {}): Promise<number> {
   let planRun = '';
   try {
-    const args = parseCliOptions(argv, { hub: true, open: true, plans: true, model: true, out: true }, USAGE) as Record<string, string>;
+    const args = parseCliOptions(argv, { hub: true, open: true, plans: true, model: true, out: true, batch: false }, USAGE) as Record<string, string>;
+    let batch: number | undefined;
+    if (args.batch !== undefined) {
+      if (!/^[1-9][0-9]*$/.test(args.batch)) throw new MergeRefused('--batch 必须是从 1 开始的整数批号', '请传合法 --batch 后重试', [], SYSEXITS.EX_USAGE);
+      batch = Number(args.batch);
+    }
     if (!existsSync(resolve(args.plans))) throw new MergeRefused(`--plans ${args.plans} 不存在`, '先由流水线收拢就绪的计划后重试');
     let open: unknown;
     try { open = JSON.parse(readFileSync(resolve(args.open), 'utf8')); }
@@ -202,7 +221,7 @@ export async function main(argv: string[], readStdin: () => Promise<string[]> = 
     if (typeof open.plan_run === 'string') planRun = open.plan_run;
     const origin = parseHubOrigin(args.hub), lines = await readStdin();
     const token = await requireBearerToken(async () => lines[0] ?? '');
-    const op = await openMergeStep(connect(origin, token), { hub: args.hub, origin, open, openFile: args.open, plans: args.plans, model: args.model, out: args.out, token }, deps);
+    const op = await openMergeStep(connect(origin, token), { hub: args.hub, origin, open, openFile: args.open, plans: args.plans, model: args.model, out: args.out, token, ...(batch !== undefined ? { batch } : {}) }, deps);
     process.stdout.write(JSON.stringify(op) + '\n');
     return SYSEXITS.EX_OK;
   } catch (error) {

@@ -17,7 +17,7 @@ test('all thirteen staged release CLI entry points match declared argv and stdin
     const local = await buildLocalCliProbes(cc, root);
     const remote = await buildRemoteCliProbes(cc, rc, join(root, 'remote'));
     try {
-      assert.deepEqual(verifyCliInvocations(cc, CASE_COMPILE_CLI_HELPERS, { ...local.caseCompile, ...remote.caseCompile, ...remote.plumbCaseCompile, ...remote.readCaseCompile }), { declarations: 14, invocations: 25, processes: 37 });
+      assert.deepEqual(verifyCliInvocations(cc, CASE_COMPILE_CLI_HELPERS, { ...local.caseCompile, ...remote.caseCompile, ...remote.plumbCaseCompile, ...remote.readCaseCompile }), { declarations: 14, invocations: 26, processes: 39 });
       assert.deepEqual(verifyCliInvocations(rc, new Set(), { ...local.recompose, ...remote.recompose }), { declarations: 3, invocations: 3, processes: 5 });
       const receipts = await remote.receipts();
       assert.ok(receipts.length > 0);

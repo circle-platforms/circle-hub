@@ -42,6 +42,7 @@ function text(name, required = false) {
   return value
 }
 function parameters() {
+  const stop = given.stop === true || given.stop === 'yes' || given.stop === 'true'
   const skill = text('skill', true).replace(/\/+$/, ''), judge = text('judge') ?? 'plumb', answer = text('answer')
   if (!['plumb', 'jev', 'model'].includes(judge)) throw failure(WORD.invalid, 'args.judge 只能写 plumb、jev 或 model', '改写这个参数后再启动 compile-flow')
   if (answer !== undefined && !['wait', 'jev', 'model', 'modify_condition', 'report_device_issue'].includes(answer)) throw failure(WORD.invalid, 'args.answer 不是 needs_decision 给的选项', '照上一次返回的 options 写 answer 后再启动 compile-flow')
@@ -49,10 +50,10 @@ function parameters() {
   if (autoid !== undefined && (scope !== undefined || exclude !== undefined)) throw failure(WORD.invalid, 'args.autoid 只编译单条用例，不能和 args.scope 或 args.exclude 一起写', '删掉冲突的参数后再启动 compile-flow')
   return {
     skill, recompose: text('recompose') ?? skill.replace(/[^/]+\/?$/, 'recompose'), state: text('state') ?? 'pipeline.json', open: text('open') ?? 'open-compile.json',
-    subject: text('subject', true), product: text('product'), build: text('build'), booking: text('booking'), model: text('model') ?? 'circle-session',
+    subject: text('subject', !stop), product: text('product'), build: text('build'), booking: text('booking'), model: text('model') ?? 'circle-session',
     version: text('version'), autoid, scope, exclude, contract: text('contract'), inventory: text('inventory'), profile: text('profile'),
     recomposeRun: text('recompose_run'), recomposeRecord: text('recompose_record'),
-    bookingAcquired: given.booking_acquired === true, keepBooking: given.keep_booking === true, releaseBooking: given.release_booking === true,
+    bookingAcquired: given.booking_acquired === true, keepBooking: given.keep_booking === true, releaseBooking: given.release_booking === true, stop,
     judge: answer === 'jev' || answer === 'model' ? answer : judge, answer, decision_note: text('decision_note'),
   }
 }
@@ -110,7 +111,7 @@ async function readPosition() {
   return value
 }
 
-const emptyCheckpoint = () => ({ schema: 'compile-checkpoint@1', node: 'load_position', idempotency: {}, refusals: 0, verified: 0, counted_refusals: [], resubmitted_merges: {}, stopped_unsent: {} })
+const emptyCheckpoint = () => ({ schema: 'compile-checkpoint@1', node: 'load_position', idempotency: {}, refusals: 0, verified: 0, counted_refusals: [], resubmitted_merges: {}, stopped_unsent: {}, batch_merges: {} })
 function normalizeCheckpoint(raw) {
   if (!raw || typeof raw !== 'object' || raw.schema !== 'compile-checkpoint@1') return null
   const cp = emptyCheckpoint()
@@ -118,7 +119,7 @@ function normalizeCheckpoint(raw) {
   if (typeof raw.refusals === 'number') cp.refusals = raw.refusals
   if (typeof raw.verified === 'number') cp.verified = raw.verified
   if (Array.isArray(raw.counted_refusals)) cp.counted_refusals = [...raw.counted_refusals]
-  for (const k of ['idempotency', 'resubmitted_merges', 'stopped_unsent']) if (raw[k] && typeof raw[k] === 'object') cp[k] = { ...raw[k] }
+  for (const k of ['idempotency', 'resubmitted_merges', 'stopped_unsent', 'batch_merges']) if (raw[k] && typeof raw[k] === 'object') cp[k] = { ...raw[k] }
   return cp
 }
 const saveCheckpoint = (cp) => pipeline('checkpoint --state ' + q(ctx.state) + ' --result ' + base64(JSON.stringify(cp)), '写检查点')
@@ -207,20 +208,20 @@ async function openCompile() {
   throw toolStop(ran, 'open-compile.ts', '处理这一行说的问题后' + again)
 }
 
-async function mergeSegmented(g, s, plansDir) {
+async function mergeSegmented(g, s, plansDir, outDir = s.merge.dir, batchNo = undefined) {
   phase('合并')
-  const cmd = nodeCmd('open-merge.ts') + ' ' + HUB + ' --open ' + q(s.open) + ' --plans ' + q(plansDir) + ' --model ' + q(ctx.model) + ' --out ' + q(s.merge.dir) + ' ' + ONE
+  const cmd = nodeCmd('open-merge.ts') + ' ' + HUB + ' --open ' + q(s.open) + ' --plans ' + q(plansDir) + ' --model ' + q(ctx.model) + ' --out ' + q(outDir) + (batchNo !== undefined ? ' --batch ' + batchNo : '') + ' ' + ONE
   for (let step = 1; step <= MERGE_STEPS_MAX; step++) {
     const ran = await runTransient(cmd, '合并（第 ' + step + ' 步）'), op = lastJson(ran.output), line = firstLine(ran.output)
     if (ran.code === EX.OK) {
       if (op && op.done === false) {
         const meta = op.metadata && typeof op.metadata === 'object' ? op.metadata : {}, stepName = String(meta.step ?? step)
-        g.cp.idempotency[idemKey(s.plan_run, 'open_merge', s.merge.dir + ':' + stepName)] = String(meta.merge_run ?? stepName)
+        g.cp.idempotency[idemKey(s.plan_run, 'open_merge', outDir + ':' + stepName)] = String(meta.merge_run ?? stepName)
         g.dirty = true; log('合并进度：' + stepName + (meta.next_step ? ' → ' + meta.next_step : '')); continue
       }
       if ((op && op.done === true && op.response) || line.startsWith('合并通过：')) {
         const res = op?.response ?? op
-        g.cp.idempotency[idemKey(s.plan_run, 'open_merge', s.merge.dir)] = String(res?.merge_run ?? 'done')
+        g.cp.idempotency[idemKey(s.plan_run, 'open_merge', outDir)] = String(res?.merge_run ?? 'done')
         g.dirty = true; log(res?.merge_run ? ('合并通过：脚本合并运行 ' + res.merge_run) : line); return null
       }
     }
@@ -231,10 +232,10 @@ async function mergeSegmented(g, s, plansDir) {
   throw failure(WORD.unavailable, '脚本合并超过 ' + MERGE_STEPS_MAX + ' 步仍未完成', again)
 }
 
-async function waitReturns(s) {
+async function waitReturns(s, run = s.merge.run, outDir = s.returns.dir) {
   phase('上机')
   for (let slice = 1, unavailable = 0; slice <= WAIT_SLICES; slice++) {
-    const ran = await sh(nodeCmd('download-returns.ts') + ' ' + HUB + ' --run ' + q(s.merge.run) + ' --out ' + q(s.returns.dir) + ' --wait ' + WAIT_SLICE + ' ' + ONE, '等上机结果（第 ' + slice + ' 段）')
+    const ran = await sh(nodeCmd('download-returns.ts') + ' ' + HUB + ' --run ' + q(run) + ' --out ' + q(outDir) + ' --wait ' + WAIT_SLICE + ' ' + ONE, '等上机结果（第 ' + slice + ' 段）')
     const op = lastJson(ran.output), line = firstLine(ran.output)
     if (ran.code === EX.OK && op) return op.done === true && op.response && typeof op.response === 'object' ? op.response : op
     const fatal = ran.rejected || ran.timedOut || [EX.USAGE, EX.DATAERR, EX.NOPERM, EX.CONFIG, EX.SOFTWARE].includes(ran.code)
@@ -294,20 +295,52 @@ async function analyze(g, s, rows) {
   return kept.size
 }
 
-async function deliver(pos) {
+function activeBatchesFor(g, s) {
+  const rec = g?.pos?.opened?.record
+  if (!rec || !Array.isArray(rec.batches) || rec.batches.length <= 1) return []
+  const excluded = new Set((s.excluded ?? []).map((row) => row.autoid))
+  return rec.batches.filter((b) => Array.isArray(b.cases) && b.cases.some((id) => !excluded.has(id)))
+}
+
+async function deliver(pos, g) {
   phase('交付')
-  const s = pos.state
-  const words = [HUB, '--runs ' + q(s.merge_runs.join(',')), '--recompose ' + q(s.recompose_run), '--state ' + q(ctx.state), ...(s.returns.done ? ['--returns ' + q(s.returns.done)] : []), '--open ' + q(s.open), '--out ' + q(s.delivery.dir), ...(ctx.keepBooking ? ['--keep-booking yes'] : ctx.releaseBooking ? ['--release-booking yes'] : [])]
+  const s = pos.state, rec = pos.opened?.record
+  const batchRuns = ((g?.cp?.batch_merges?.[s.plan_run] ?? []).map((row) => row.merge_run).filter(Boolean))
+  const allRuns = [...new Set([...(s.merge_runs ?? []), ...batchRuns])]
+  const words = [HUB, '--runs ' + q(allRuns.join(',')), '--recompose ' + q(s.recompose_run), '--state ' + q(ctx.state), ...(s.returns.done ? ['--returns ' + q(s.returns.done)] : []), '--open ' + q(s.open), '--out ' + q(s.delivery.dir), ...(ctx.keepBooking ? ['--keep-booking yes'] : ctx.releaseBooking ? ['--release-booking yes'] : [])]
   const ran = await sh(nodeCmd('assemble-delivery.ts') + ' ' + words.join(' ') + ' ' + ONE, '组交付目录'), value = lastJson(ran.output)
   if (value !== null && Array.isArray(value.hints)) {
     if (ran.code === EX.OK && value.hints.length === 0) {
       log(String(value.message ?? '交付目录已组好'))
-      return { status: 'done', delivery: value.out, reply: value.reply, totals: value.totals, files: Object.keys(value.files ?? {}), cases: value.cases, booking: value.booking, judge: s.judge, reviewed: s.reviewed, excluded: s.excluded }
+      return {
+        status: 'done', delivery: value.out, reply: value.reply, totals: value.totals, files: Object.keys(value.files ?? {}), cases: value.cases, booking: value.booking, judge: s.judge, reviewed: s.reviewed, excluded: s.excluded,
+        ...(value.clarification_batch ? { clarification_batch: value.clarification_batch } : {}),
+        ...(typeof rec?.estimated_minutes === 'number' ? { estimated_minutes: rec.estimated_minutes } : {}),
+        ...(Array.isArray(rec?.batches) ? { batches: rec.batches } : {}),
+      }
     }
     const shown = value.hints.slice(0, 5).map((h) => h.autoid + '：' + h.missing).join('；')
     throw new Stop({ status: 'stopped', reason: sentence(WORD.unavailable + '：交付目录还缺 ' + value.hints.length + ' 项（' + clip(shown, 600) + '）') + sentence(DELIVERY_NEXT + (value.hints[0]?.next_action ? '；第一项的下一步：' + value.hints[0].next_action : '')), hints: value.hints, delivery: value.out })
   }
   throw toolStop(ran, 'assemble-delivery.ts', again)
+}
+
+async function stopCompile() {
+  const words = ['stop --state ' + q(ctx.state), HUB, '--open ' + q(ctx.open), ...(ctx.keepBooking ? ['--keep-booking yes'] : ctx.releaseBooking ? ['--release-booking yes'] : [])]
+  const ran = await sh(nodeCmd('pipeline.ts') + ' ' + words.join(' ') + ' ' + ONE, '停下编译'), value = lastJson(ran.output)
+  if (ran.code !== EX.OK || value === null) throw toolStop(ran, 'pipeline.ts stop', again)
+  log(String(value.message ?? '已停下编译'))
+  return {
+    status: 'stopped',
+    stopped_by_user: true,
+    stopped_at_step: value.stopped_at_step,
+    active_remote_jobs: value.active_remote_jobs ?? [],
+    ...(value.active_remote_jobs_unknown ? { active_remote_jobs_unknown: true } : {}),
+    environment_released: value.environment_released === true,
+    booking: value.booking ?? null,
+    reason: sentence(String(value.message ?? '已停下编译')),
+    message: value.message,
+  }
 }
 
 function nothingDelivered(pos) {
@@ -333,6 +366,7 @@ const EDGES = {
 }
 
 async function compile() {
+  if (ctx.stop) return stopCompile()
   phase('开运行')
   const state = { pos: null, cp: null, cpSynced: false, dirty: false, lastMark: '', lastUnsent: null }
   const nodes = {
@@ -392,19 +426,48 @@ async function compile() {
     async merge_step(g) {
       const s = g.pos.state, resume = s.merge.in_progress && typeof s.plans.latest === 'string' && s.plans.latest !== '', plansDir = resume ? s.plans.latest : s.plans.dir
       if (!resume) { await pipeline('collect --state ' + q(ctx.state) + ' --out ' + q(plansDir), '收拢就绪的计划'); g.cp.idempotency[idemKey(s.plan_run, 'collect', plansDir)] = plansDir; g.dirty = true }
-      const refused = await mergeSegmented(g, s, plansDir)
-      if (refused === null) return { event: 'next' }
-      const refusedFile = (await readPosition()).state.merge.refused
-      if (refusedFile) { await countRefusal(g, refusedFile, refused.line); return { event: 'next' } }
-      await countRefusal(g, null, refused.line)
-      for (const item of new Set(refused.cases.map((r) => String(r.item)))) {
-        const words = refused.cases.filter((r) => String(r.item) === item).map((r) => r.words).join('；')
-        await pipeline('retry --state ' + q(ctx.state) + ' --case ' + q(item) + ' --note ' + q(safe('Hub 在脚本编写运行里的原话：' + words)), '退回 ' + item)
+      const batches = activeBatchesFor(g, s)
+      const handleRefused = async (refused) => {
+        const refusedFile = (await readPosition()).state.merge.refused
+        if (refusedFile) { await countRefusal(g, refusedFile, refused.line); return { event: 'next' } }
+        await countRefusal(g, null, refused.line)
+        for (const item of new Set(refused.cases.map((r) => String(r.item)))) {
+          const words = refused.cases.filter((r) => String(r.item) === item).map((r) => r.words).join('；')
+          await pipeline('retry --state ' + q(ctx.state) + ' --case ' + q(item) + ' --note ' + q(safe('Hub 在脚本编写运行里的原话：' + words)), '退回 ' + item)
+        }
+        return { event: 'next' }
       }
-      return { event: 'next' }
+      if (batches.length > 1) {
+        const merged = []
+        for (let idx = 0; idx < batches.length; idx++) {
+          const b = batches[idx], dir = idx === 0 ? s.merge.dir : s.merge.dir + '-b' + b.batch
+          const refused = await mergeSegmented(g, s, plansDir, dir, b.batch)
+          if (refused !== null) return handleRefused(refused)
+          merged.push({ batch: b.batch, dir, merge_run: g.cp.idempotency[idemKey(s.plan_run, 'open_merge', dir)] })
+        }
+        g.cp.batch_merges[s.plan_run] = merged; g.dirty = true; return { event: 'next' }
+      }
+      const onlyBatch = batches.length === 1 && Array.isArray(g.pos.opened.record?.batches) && g.pos.opened.record.batches.length > 1 ? batches[0].batch : undefined
+      const refused = await mergeSegmented(g, s, plansDir, s.merge.dir, onlyBatch)
+      if (refused === null) return { event: 'next' }
+      return handleRefused(refused)
     },
     async wait_returns(g) {
-      const s = g.pos.state, waited = await waitReturns(s), unsentOnly = Number(waited?.outcomes?.not_dispatched ?? 0) > 0 && !Number(waited?.outcomes?.effective ?? 0)
+      const s = g.pos.state, batchRows = g.cp.batch_merges?.[s.plan_run]
+      if (Array.isArray(batchRows) && batchRows.length > 1) {
+        let anyUnsent = null
+        for (let idx = 0; idx < batchRows.length; idx++) {
+          const row = batchRows[idx], outDir = idx === 0 ? s.returns.dir : s.returns.dir + '-b' + row.batch, key = idemKey(row.merge_run, 'returns', outDir)
+          if (g.cp.idempotency[key] === 'effective') continue
+          const waited = await waitReturns(s, row.merge_run, outDir), unsentOnly = Number(waited?.outcomes?.not_dispatched ?? 0) > 0 && !Number(waited?.outcomes?.effective ?? 0)
+          if (unsentOnly) { anyUnsent = waited; break }
+          g.cp.idempotency[key] = 'effective'; g.dirty = true
+        }
+        g.lastUnsent = anyUnsent
+        if (!anyUnsent && ++g.cp.verified > s.limits.device_rounds + s.limits.volumes) { g.dirty = true; await saveCheckpoint(g.cp); throw failure(WORD.unavailable, '上机验证已经做了 ' + (g.cp.verified - 1) + ' 次，超过了每条用例最多 ' + s.limits.device_rounds + ' 轮加交付卷最多 ' + s.limits.volumes + ' 次', '请维护者看一眼状态文件（' + ctx.state + '）；' + again) }
+        return { event: 'next' }
+      }
+      const waited = await waitReturns(s), unsentOnly = Number(waited?.outcomes?.not_dispatched ?? 0) > 0 && !Number(waited?.outcomes?.effective ?? 0)
       g.lastUnsent = unsentOnly ? waited : null
       if (!unsentOnly) {
         if (++g.cp.verified > s.limits.device_rounds + s.limits.volumes) { g.dirty = true; await saveCheckpoint(g.cp); throw failure(WORD.unavailable, '上机验证已经做了 ' + (g.cp.verified - 1) + ' 次，超过了每条用例最多 ' + s.limits.device_rounds + ' 轮加交付卷最多 ' + s.limits.volumes + ' 次', '请维护者看一眼状态文件（' + ctx.state + '）；' + again) }
@@ -449,7 +512,7 @@ async function compile() {
     async deliver(g) {
       const s = g.pos.state
       if (s.counts.ready === 0 && s.merge_runs.length === 0) return { terminal: nothingDelivered(g.pos) }
-      const result = await deliver(g.pos)
+      const result = await deliver(g.pos, g)
       g.cp.idempotency[idemKey('compile', 'deliver', s.delivery.dir)] = 'done'; g.cp.node = 'deliver'; g.dirty = false; await saveCheckpoint(g.cp)
       return { terminal: result }
     },

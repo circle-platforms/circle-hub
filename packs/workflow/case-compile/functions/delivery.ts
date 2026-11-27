@@ -67,6 +67,18 @@ export function parseRunJobs(value: unknown, run: string): ExportedJob[] {
   });
 }
 
+export function parseSuccessors(value: unknown, run: string): Array<{ run: string; pack: string; started_at: string; parameters: Record<string, unknown>; sources: unknown }> {
+  if (!isRecord(value) || value.schema !== 'run-successors@1' || value.run !== run || !Array.isArray(value.successors)) {
+    failCall('temporarily_unavailable', 'Hub 返回的后续脚本编写和上机验证信息不完整', '请维护者核对原运行导出协议与完整性后重试');
+  }
+  return value.successors.map((r) => {
+    if (!isRecord(r) || typeof r.run !== 'string' || !RUN.test(r.run) || typeof r.pack !== 'string' || typeof r.started_at !== 'string' || !isRecord(r.parameters) || !Array.isArray(r.sources)) {
+      failCall('temporarily_unavailable', 'Hub 返回的后续脚本编写和上机验证信息不完整', '请维护者核对原运行导出协议与完整性后重试');
+    }
+    return { run: r.run, pack: r.pack, started_at: r.started_at, parameters: r.parameters, sources: r.sources };
+  });
+}
+
 export function settledDispatch(run: string, jobs: ExportedJob[]): Dispatch {
   const own = jobs.filter((job) => job.verification_run === run);
   const settled = own.filter((job) => job.ended === 'done' && !job.frozen && job.rows !== null);
@@ -84,7 +96,9 @@ export function settledDispatch(run: string, jobs: ExportedJob[]): Dispatch {
 }
 
 export interface CaseOutcome { autoid: string; status: Status; history: Array<{ report_check?: JobRow['report_check']; qualifier?: JobRow['qualifier']; accepted_as_fact?: boolean; missing_facts?: string[]; missing_fact?: string; next_action?: string; ordinal: number; run: string; job: string; terminal: string; reported_terminal?: string; log?: string; sessions?: Record<string, string>; audit?: RowAudit }>; not_executed?: Array<NotExecuted & { ordinal: number; run: string; job: string; plan_run: string }>; rounds?: number; pending?: string[]; evidence_unverified?: true; basis?: CaseBasis; closing?: Closing; missing?: MissingFact; conflict?: AuthorConflict }
-export interface MissingFact { kind: 'data_gap' | 'repair_exhausted'; plan_run: string; requirement: string; missing: string; attributions?: Attribution[]; gaps?: Array<{ reason?: string; missing: string; exit?: unknown }>; exit?: unknown }
+export interface MissingFact { kind: 'data_gap' | 'repair_exhausted'; request_kind?: string; plan_run: string; requirement: string; missing: string; attributions?: Attribution[]; gaps?: Array<{ reason?: string; missing: string; exit?: unknown }>; exit?: unknown }
+export interface ClarificationQuestion { autoid: string; title: string; plan_run: string; requirement: string; missing: string; audience?: unknown; exit?: unknown }
+export interface ClarificationBatch { schema: 'clarification-batch@1'; count: number; questions: ClarificationQuestion[] }
 export interface CaseBasis {
   plan_run: string;
   attributions: Attribution[];
@@ -110,19 +124,40 @@ export function caseBasisOf(exported: unknown, run: string, id: string): CaseBas
 export interface Assembly {
   cases: CaseOutcome[];
   pass: Dispatch | null;
+  passRuns?: Dispatch[];
   unsuccessful: { items: string[]; sources: Record<string, { plan_run: string; run: string | null }> } | null;
   totals: Record<Status, number> & { cases: number };
 }
 
-export function assemble(population: string[], dispatches: Dispatch[]): Assembly {
+export function assemble(population: string[], dispatches: Dispatch[], options?: { combineDisjointPasses?: boolean }): Assembly {
   if (!population.length || new Set(population).size !== population.length) failCall('invalid_parameters', '原始用例清单为空或用例 ID 重复', '请提供同一文档范围内、互不重复的上机验证记录');
   if (new Set(dispatches.map((d) => d.run)).size !== dispatches.length) failCall('invalid_parameters', '--runs 中重复选择了同一次上机验证', '请提供同一文档范围内、互不重复的上机验证记录');
   for (const d of dispatches) for (const item of d.items) if (!population.includes(item)) failCall('invalid_parameters', `上机验证包含不在这份原始用例清单里的原始用例 ${item}`, '请提供同一文档范围内、互不重复的上机验证记录');
   const passedWhole = (d: Dispatch) => d.rows.length > 0 && d.rows.every((r) => r.dynamic_terminal === 'pass');
   const holds = (k: number) => dispatches.slice(k + 1).every((later) => later.rows.every((r) => r.not_executed !== undefined || !dispatches[k].items.includes(r.item) || r.dynamic_terminal === 'pass'));
   const at = dispatches.findLastIndex((d, k) => passedWhole(d) && holds(k));
-  const pass = at < 0 ? null : dispatches[at];
-  const delivered = new Set(pass?.items ?? []);
+  let passRuns: Dispatch[] | undefined;
+  if (options?.combineDisjointPasses) {
+    const contributingIndices: number[] = [];
+    let allPopulationPassed = true;
+    for (const autoid of population) {
+      let lastAt = -1;
+      let lastRow: JobRow | undefined;
+      for (let k = 0; k < dispatches.length; k++) {
+        const found = dispatches[k]!.rows.find((r) => r.item === autoid && r.not_executed === undefined);
+        if (found) { lastAt = k; lastRow = found; }
+      }
+      if (lastAt < 0 || !lastRow || lastRow.dynamic_terminal !== 'pass' || !passedWhole(dispatches[lastAt]!) || !holds(lastAt)) {
+        allPopulationPassed = false;
+        break;
+      }
+      contributingIndices.push(lastAt);
+    }
+    const distinctIndices = [...new Set(contributingIndices)].sort((a, b) => a - b);
+    if (allPopulationPassed && distinctIndices.length > 1) passRuns = distinctIndices.map((idx) => dispatches[idx]!);
+  }
+  const pass = passRuns ? passRuns.at(-1)! : (at < 0 ? null : dispatches[at]);
+  const delivered = new Set(passRuns ? population : (pass?.items ?? []));
   const cases: CaseOutcome[] = population.map((autoid) => {
     const skipped: NonNullable<CaseOutcome['not_executed']> = [];
     const history = dispatches.flatMap((d, k) => d.rows.filter((r) => r.item === autoid).flatMap((r) => {
@@ -144,7 +179,7 @@ export function assemble(population: string[], dispatches: Dispatch[]): Assembly
   }
   const totals = { cases: cases.length, delivered: 0, failed: 0, unsettled: 0, unrun: 0 } as Assembly['totals'];
   for (const c of cases) totals[c.status]++;
-  return { cases, pass, unsuccessful, totals };
+  return { cases, pass, ...(passRuns ? { passRuns } : {}), unsuccessful, totals };
 }
 
 export function auditPasses(dispatches: readonly Dispatch[], hits: ReadonlyMap<string, RowAudit>): Dispatch[] {
@@ -349,6 +384,7 @@ export interface ReportInput {
   userRulings?:Record<string,Array<{source:string;target:string;ruling:string}>>;
   unsent?: Unsent[];
   checkpoints?: Record<string, ModelCheckpoint[]>;
+  clarificationBatch?: ClarificationBatch;
 }
 const title = (input: ReportInput, autoid: string) => input.originals[autoid]?.title || '标题未知';
 export function closingCounts(cases: CaseOutcome[]): string {
@@ -432,15 +468,28 @@ export function resultLine(input: ReportInput): string {
     : `原始脑图共 ${cases} 条用例：${counts}。`;
 }
 function head(input: ReportInput): string[] {
-  const { pass, unsuccessful } = input.assembly;
+  const { pass, passRuns, unsuccessful } = input.assembly;
+  const passCount = passRuns ? new Set(passRuns.flatMap((d) => d.items)).size : (pass?.items.length ?? 0);
   const lines = [
     resultLine(input),
     ...(input.scope ? [`本次范围：${input.scope.words}`] : []),
     ...(input.judge ? [JUDGE_LINES[input.judge]] : []),
-    pass && input.files.pass ? `自动化用例 Excel case.xlsx：${pass.items.length} 条原始用例，已整卷上机验证，全部通过。` : '没有整卷上机验证通过的自动化用例 Excel。',
+    pass && input.files.pass ? `自动化用例 Excel case.xlsx：${passCount} 条原始用例，已整卷上机验证，全部通过。` : '没有整卷上机验证通过的自动化用例 Excel。',
     unsuccessful && input.files.unsuccessful ? `自动化用例 Excel unsuccessful_cases.xlsx：${unsuccessful.items.length} 条未通过或无结论的原始用例，各用最后一次写好的自动化用例；这些写法是否上过机见逐条记录，没有整卷上机验证。` : '没有其他自动化用例 Excel。',
   ];
   if (input.build) lines.push(`构建 ${input.build}。`);
+  if (input.assembly.totals.delivered === 0 && input.assembly.totals.failed > 0) {
+    const failedCases = input.assembly.cases.filter((c) => c.status === 'failed');
+    const attrs = failedCases.map((c) => input.notes.cases[c.autoid]?.attribution).filter((a): a is Attribution => a !== undefined && isAttribution(a));
+    const causes = [...new Set(failedCases.map((c) => input.notes.cases[c.autoid]?.cause?.trim() ?? '').filter(Boolean))];
+    const sameAttr = attrs.length === failedCases.length && new Set(attrs).size === 1 ? attrs[0] : undefined;
+    if (sameAttr) {
+      const causeText = causes.length === 1 ? `（${clip(publicWords(causes[0]), CAUSE_SHOWN)}）` : '';
+      lines.push(`本次 ${failedCases.length} 条失败的共同原因：${labelOf('attribution', sameAttr)}${causeText}。`);
+    } else if (causes.length === 1) {
+      lines.push(`本次 ${failedCases.length} 条失败的共同原因：${clip(publicWords(causes[0]), CAUSE_SHOWN)}。`);
+    }
+  }
   for (const u of input.unsent ?? []) lines.push(`另有一次上机验证没有发到设备，不算一次上机验证（涉及 ${u.items.length} 条原始用例）：${reportFacts(u).length ? [...new Set(reportFacts(u).map((m) => publicWords(m.fact)))].join('；') : '原因缺少可读取的记录'}。下一步：${reportFacts(u).length ? [...new Set(reportFacts(u).map((m) => publicWords(m.next_action)))].join('；') : publicWords(u.next_action ?? '联系测试环境管理员核对未发出的原因')}。`);
   for (const moved of [input.placedLast?.pass, input.placedLast?.unsuccessful]) if (moved?.length) lines.push(movedText(moved, new Map(moved.map((row) => [row.autoid, input.originals[row.autoid]?.title ?? ''] as const))).replace(/决定者程序。$/u, ''));
   const audit = input.passAudit;
@@ -511,6 +560,12 @@ export function deliveryReport(input: ReportInput): string {
     if (drafted.length) {
       lines.push('', '## 需要复核的检查点', '', CHECKPOINT_HEAD);
       for (const outcome of drafted) lines.push('', `原始用例 ${outcome.autoid} ${title(input, outcome.autoid)}`, ...checkpointItems(input, outcome));
+    }
+  }
+  if (input.clarificationBatch && input.clarificationBatch.questions.length > 0) {
+    lines.push('', `## 待澄清问题汇总（${input.clarificationBatch.count} 条）`, '');
+    for (const q of input.clarificationBatch.questions) {
+      lines.push(`- 原始用例 ${q.autoid} ${q.title || '标题未知'}（${q.requirement}）：${publicWords(q.missing)}`);
     }
   }
   if (input.scope && input.scope.outOfScope.length > 0) {

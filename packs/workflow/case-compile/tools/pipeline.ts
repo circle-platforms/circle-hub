@@ -17,15 +17,17 @@ import { isPlanIr, resolvePlanWithRunDir } from '../functions/plan-ir.ts';
 import { extractPriorDeviceRejections, findRepeatedDeviceRejection, type PriorDeviceRejection } from '../functions/rework-history.ts';
 import { writeTaskBrief } from './task-brief.ts';
 import { runCheckPlan } from './check-plan.ts';
-import { NotReady, openCompileToFile } from './open-compile.ts';
+import { hubTools, NotReady, openCompileToFile, openedBooking, releaseBooking, type Settled } from './open-compile.ts';
 import { downloadRunToDir } from './download-run.ts';
 import { JEV_LOG_FAILED, JEV_STATE_BUDGET_EST_TOKENS } from '../functions/plumb-cli.ts';
 import { collapseJsonText } from '../functions/length-literals.ts';
 import { chooseSiblings, neededShapes, planCommandLines, siblingNote, type SiblingPlan } from '../functions/sibling-reference.ts';
 import { deviceReadNote, readableLines, readFileName, READ_LINES_PER_CASE, READS_DIRECTORY } from '../functions/device-read-lines.ts';
 import { HISTORY_DIRECTORY } from '../functions/device-history.ts';
-import { culprits, deviceOutputs, evidenceProblems, failed as failedRow, MAX_ROUNDS, MAX_VOLUMES, ranJob, readNotes, reportableProse, unjudged, type CaseNote } from '../functions/delivery.ts';
-import { position } from '../functions/round-position.ts';
+import { culprits, deviceOutputs, evidenceProblems, failed as failedRow, MAX_ROUNDS, MAX_VOLUMES, parseRunJobs, parseSuccessors, ranJob, readNotes, reportableProse, unjudged, type CaseNote } from '../functions/delivery.ts';
+import { position, roundDirectories } from '../functions/round-position.ts';
+import { getRetrying, type RetryControl } from '../functions/hub-retry.ts';
+import { RUN_ID } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 
 export type Stage = 'queued' | 'recomposing' | 'accepted' | 'writing' | 'auditing' | 'ready' | 'stopped' | 'excluded';
 export interface FidelityDeviceConflict {
@@ -1138,6 +1140,180 @@ export async function recordNote(input: { dir: string; autoid: string; index: st
   return { file, note };
 }
 
+const STOP_STEP_NAMES: Record<string, string> = {
+  open_compile: '开运行',
+  download_and_init: '下载运行与初始化',
+  load_position: '检查编译位置',
+  write_cases: '用例重组与脚本编写',
+  resolve_conflict: '等待冲突裁决',
+  retry_stopped: '重试停下条目',
+  reopen_stopped: '重开脚本编写运行',
+  reopen_refused: '合并被拒后重开运行',
+  merge_step: '分段合并与提交',
+  wait_returns: '等待设备上机验证',
+  residue_check: '核查设备残留',
+  handle_unsent: '处理未下发上机作业',
+  analyze_and_rework: '失败分析与返工',
+  deliver: '组装交付目录',
+};
+
+export interface ActiveRemoteJob { run: string; job: string; items: string[] }
+export interface StopCompileResult {
+  schema: 'compile-stop@1';
+  stopped: true;
+  stopped_by_user: true;
+  stopped_at_step: string;
+  active_remote_jobs: ActiveRemoteJob[];
+  active_remote_jobs_unknown?: true;
+  environment_released: boolean;
+  booking: { run: string; state: Settled['state']; asked?: boolean; reason?: string } | null;
+  message: string;
+}
+
+export async function stopCompile(
+  input: { statePath: string; hub: string; openPath?: string; runs?: string[]; keepBooking?: boolean; releaseBooking?: boolean; token: string },
+  deps: { retry?: RetryControl; release?: (run: string, inventory: string) => Promise<Settled> } = {},
+): Promise<StopCompileResult> {
+  const origin = parseHubOrigin(input.hub);
+  const state = existsSync(input.statePath) ? ((await readJson(input.statePath)) as PipelineState) : null;
+  const openFile = input.openPath ?? state?.open ?? 'open-compile.json';
+  const openRecord = existsSync(openFile) ? await readJson(openFile).catch(() => null) : null;
+  const cpPath = join(dirname(input.statePath), 'compile-checkpoint.json');
+  const existingCp = existsSync(cpPath) ? await readJson(cpPath).catch(() => null) : null;
+
+  let stoppedAtStep = '开运行前';
+  if (isRecord(existingCp) && typeof existingCp.node === 'string' && STOP_STEP_NAMES[existingCp.node] && existingCp.node !== 'load_position') {
+    stoppedAtStep = STOP_STEP_NAMES[existingCp.node]!;
+  } else if (state) {
+    stoppedAtStep = state.cases.some((c) => RUNNING.includes(c.stage)) ? '用例重组与脚本编写' : '编写后待合并或交付';
+  } else if (isRecord(openRecord)) {
+    stoppedAtStep = '开运行后等待下一步';
+  }
+
+  const mergeRuns = new Set<string>(input.runs ?? []);
+  for (const r of mergeRuns) {
+    if (!RUN_ID.test(r)) throw new ExitFailure('invalid_parameters', `--runs 里的 ${r} 不是运行编号`, '只传有效的 merge run 编号后重试', { exitCode: SYSEXITS.EX_USAGE });
+  }
+  const roundDirs = state ? roundDirectories(state) : [dirname(input.statePath)];
+  for (const dir of roundDirs) {
+    const names = await readdir(dir).catch(() => [] as string[]);
+    for (const name of names) {
+      if (!name.startsWith('merge-')) continue;
+      for (const file of ['open-merge.json', 'merge-state.json']) {
+        const doc = await readJson(join(dir, name, file)).catch(() => null);
+        if (isRecord(doc) && typeof doc.merge_run === 'string' && RUN_ID.test(doc.merge_run)) mergeRuns.add(doc.merge_run);
+      }
+    }
+  }
+
+  const planRuns = new Set<string>();
+  for (const row of state?.plan_history ?? []) if (typeof row.run === 'string' && RUN_ID.test(row.run)) planRuns.add(row.run);
+  if (typeof state?.plan_run === 'string' && RUN_ID.test(state.plan_run)) planRuns.add(state.plan_run);
+  if (isRecord(openRecord) && typeof openRecord.plan_run === 'string' && RUN_ID.test(openRecord.plan_run)) planRuns.add(openRecord.plan_run);
+
+  let remoteJobsUnknown = false;
+  for (const planRun of planRuns) {
+    try {
+      const raw = JSON.parse(new TextDecoder('utf-8').decode(await getRetrying(`${origin}/run-export/${encodeURIComponent(planRun)}/successors`, input.token, deps.retry)));
+      for (const succ of parseSuccessors(raw, planRun)) {
+        if (succ.pack.split('@')[0] === 'case-compile' && Array.isArray(succ.sources) && succ.sources.some((s) => isRecord(s) && s.slot === 'workbook')) {
+          mergeRuns.add(succ.run);
+        }
+      }
+    } catch {
+      remoteJobsUnknown = true;
+    }
+  }
+
+  const activeRemoteJobs: ActiveRemoteJob[] = [];
+  for (const run of mergeRuns) {
+    try {
+      const raw = JSON.parse(new TextDecoder('utf-8').decode(await getRetrying(`${origin}/run-export/${encodeURIComponent(run)}/jobs`, input.token, deps.retry)));
+      for (const job of parseRunJobs(raw, run)) {
+        if (job.verification_run === run && job.ended === null) activeRemoteJobs.push({ run, job: job.job, items: [...job.items] });
+      }
+    } catch {
+      remoteJobsUnknown = true;
+    }
+  }
+
+  const bookingInfo = openedBooking(openRecord);
+  let bookingOutcome: Settled | null = null;
+  let environmentReleased = false;
+  if (bookingInfo) {
+    if (activeRemoteJobs.length > 0 || remoteJobsUnknown) {
+      bookingOutcome = {
+        run: bookingInfo.run,
+        state: 'kept',
+        asked: false,
+        reason: activeRemoteJobs.length > 0 ? '设备上仍有未结束的验证作业' : '无法确认设备上是否还有未结束的验证作业',
+      };
+    } else if (input.keepBooking) {
+      bookingOutcome = { run: bookingInfo.run, state: 'kept', asked: true };
+    } else if (bookingInfo.acquired || input.releaseBooking) {
+      const doRelease = deps.release ?? ((run: string, inventory: string) => releaseBooking(hubTools(origin, input.token, 60_000), run, inventory));
+      bookingOutcome = await doRelease(bookingInfo.run, bookingInfo.inventory);
+      environmentReleased = bookingOutcome.state === 'released';
+    } else {
+      bookingOutcome = { run: bookingInfo.run, state: 'kept', asked: false };
+    }
+  }
+
+  const jobLine = activeRemoteJobs.length > 0
+    ? `设备上仍有 ${activeRemoteJobs.length} 个未跑完的验证作业（${activeRemoteJobs.map((j) => `${j.run}/${j.job}`).join('、')}），跑完后可用该运行继续组装交付，或确认不再使用后释放测试环境`
+    : remoteJobsUnknown
+      ? '暂时无法从 Hub 核清设备上是否还有未跑完的验证作业'
+      : '设备上没有正在运行的验证作业';
+  const envLine = !bookingOutcome
+    ? '本次编译未登记测试环境预订'
+    : bookingOutcome.state === 'released'
+      ? `测试环境预订 ${bookingOutcome.run} 已自动释放`
+      : bookingOutcome.state === 'kept'
+        ? activeRemoteJobs.length > 0 || remoteJobsUnknown
+          ? `测试环境预订 ${bookingOutcome.run} 暂未释放（${bookingOutcome.reason}）`
+          : bookingOutcome.asked
+            ? `测试环境预订 ${bookingOutcome.run} 按要求保留`
+            : `测试环境预订 ${bookingOutcome.run} 仍保留（不是本次编译预订的，不再使用时可要求释放）`
+        : `测试环境预订 ${bookingOutcome.run} ${bookingOutcome.state === 'unknown' ? '是否已释放未知' : '未释放'}（${bookingOutcome.reason}）`;
+
+  const message = `已按要求停在「${stoppedAtStep}」步骤，之后不再继续派发。${jobLine}；${envLine}。`;
+  const bookingJson = bookingOutcome
+    ? { run: bookingOutcome.run, state: bookingOutcome.state, ...('asked' in bookingOutcome ? { asked: bookingOutcome.asked } : {}), ...('reason' in bookingOutcome && bookingOutcome.reason ? { reason: bookingOutcome.reason } : {}) }
+    : null;
+  const result: StopCompileResult = {
+    schema: 'compile-stop@1',
+    stopped: true,
+    stopped_by_user: true,
+    stopped_at_step: stoppedAtStep,
+    active_remote_jobs: activeRemoteJobs,
+    ...(remoteJobsUnknown ? { active_remote_jobs_unknown: true } : {}),
+    environment_released: environmentReleased,
+    booking: bookingJson,
+    message,
+  };
+  if (state || isRecord(openRecord)) {
+    const nextCp = {
+      schema: 'compile-checkpoint@1',
+      idempotency: {},
+      refusals: 0,
+      verified: 0,
+      counted_refusals: [],
+      resubmitted_merges: {},
+      stopped_unsent: {},
+      ...(isRecord(existingCp) ? existingCp : {}),
+      stopped_by_user: true,
+      stopped_at_step: stoppedAtStep,
+      active_remote_jobs: activeRemoteJobs,
+      ...(remoteJobsUnknown ? { active_remote_jobs_unknown: true } : {}),
+      environment_released: environmentReleased,
+      booking: bookingJson,
+    };
+    await mkdir(dirname(cpPath), { recursive: true, mode: 0o700 });
+    await writeFile(cpPath, JSON.stringify(nextCp, null, 2) + '\n', { mode: 0o600 });
+  }
+  return result;
+}
+
 // The three stdin lines are read by position (token, Plumb key, Jev key): a blank line stays a line, so a key that expands to
 // nothing is "no key" and does not move the next one up.
 export async function readStdinLines(): Promise<string[]> {
@@ -1232,7 +1408,18 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
       process.stdout.write(JSON.stringify({ schema: 'compile-checkpoint@1', written: target, node: checkpoint.node }) + '\n');
       return SYSEXITS.EX_OK;
     }
-    throw new ExitFailure('invalid_parameters', '子命令只有 init、resume、next、collect、retry、rework、reopen、position、note、checkpoint', '请使用合法子命令重试', { exitCode: SYSEXITS.EX_USAGE });
+    if (command === 'stop') {
+      const a = parseCliOptions(rest, { state: true, hub: true, open: false, runs: false, 'keep-booking': false, 'release-booking': false }, 'pipeline.ts stop --state <文件> --hub <MCP地址> [--open <open-compile 文件>] [--runs <运行,...>] [--keep-booking yes|--release-booking yes]') as Record<string, string>;
+      if (a['keep-booking'] !== undefined && a['release-booking'] !== undefined) throw new ExitFailure('invalid_parameters', '--keep-booking 和 --release-booking 不能一起写', '只写其中一个或都不写后重试', { exitCode: SYSEXITS.EX_USAGE });
+      if (a['keep-booking'] !== undefined && a['keep-booking'] !== 'yes') throw new ExitFailure('invalid_parameters', '--keep-booking 只能写 yes', '写 --keep-booking yes 或省略该选项后重试', { exitCode: SYSEXITS.EX_USAGE });
+      if (a['release-booking'] !== undefined && a['release-booking'] !== 'yes') throw new ExitFailure('invalid_parameters', '--release-booking 只能写 yes', '写 --release-booking yes 或省略该选项后重试', { exitCode: SYSEXITS.EX_USAGE });
+      const [token] = await readStdin();
+      if (!token) throw new ExitFailure('permission_denied', '标准输入第一行必须传 %HUB_TOKEN%', '从标准输入传入展开后的 %HUB_TOKEN% 后重试', { exitCode: SYSEXITS.EX_CONFIG });
+      const out = await stopCompile({ statePath: a.state!, hub: a.hub!, openPath: a.open, runs: splitCsv(a.runs), keepBooking: a['keep-booking'] === 'yes', releaseBooking: a['release-booking'] === 'yes', token });
+      process.stdout.write(JSON.stringify(out) + '\n');
+      return SYSEXITS.EX_OK;
+    }
+    throw new ExitFailure('invalid_parameters', '子命令只有 init、resume、next、collect、retry、rework、reopen、position、note、checkpoint、stop', '请使用合法子命令重试', { exitCode: SYSEXITS.EX_USAGE });
   } catch (error) {
     const code = error instanceof NotReady ? error.exitCode : clientErrorExitCode(error);
     process.stderr.write(formatClientCallError(error) + '\n');

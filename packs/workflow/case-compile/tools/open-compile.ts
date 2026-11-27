@@ -7,7 +7,7 @@ import { get as hubGet, HubReplyError, RUN_ID } from '../functions/generated/ski
 import { requireBearerToken } from '../functions/hub-retry.ts';
 import { parseHubOrigin } from '../functions/client-cli.ts';
 import { SYSEXITS, clientErrorExitCode, httpStatusExitCode, type SysExitCode } from '../functions/sysexits.ts';
-import { CallFailure, formatCallError, isRecord, parseCliOptions } from '../functions/text.ts';
+import { CallFailure, failCall, formatCallError, isRecord, parseCliOptions } from '../functions/text.ts';
 
 export const DEFAULT_DOCS = { contract: 'doc:doc:runner-contract', inventory: 'doc:doc:bed-topology', profile: 'doc:doc:runtime-profile' } as const;
 const CALL_TIMEOUT_MS = 180_000, PLUMB_KEY_PLACEHOLDER = /^%[A-Z][A-Z0-9_]*%$/;
@@ -31,7 +31,8 @@ export type ReadRun = (runId: string) => Promise<Record<string, unknown> | null>
 export type PlumbStatus = (url: string, key: string) => Promise<unknown>;
 export interface PlumbJudge { url: string; key: string; status: PlumbStatus }
 export interface OpenOptions { subject: string; product?: string; build?: string; booking?: string; version?: string; autoid?: string; scope?: { words: string; cases: string[] }; exclude?: string[]; contract?: string; inventory?: string; profile?: string; reuse?: { run: string; record: string } }
-export interface Opened { booking: string; product: string; build: string; version?: string; documents: CompileDocuments; recomposeRun: string; recomposeRecord: string; planRun: string; planRecord: string | null; items: number }
+export interface CompileBatch { batch: number; total: number; count: number; cases: string[] }
+export interface Opened { booking: string; product: string; build: string; version?: string; documents: CompileDocuments; recomposeRun: string; recomposeRecord: string; planRun: string; planRecord: string | null; items: number; batches: CompileBatch[]; estimatedMinutes: number }
 export function envelopeOf(text: string): Record<string, unknown> | null {
   const marker = text.lastIndexOf('供模型引用'), start = text.indexOf('{', marker < 0 ? 0 : marker);
   if (start < 0) return null;
@@ -62,6 +63,35 @@ export function hubRunReader(origin: string, bearer: string): ReadRun {
 export function refusalWords(answer: ToolAnswer): string {
   const errors = Array.isArray(answer.envelope?.errors) ? answer.envelope.errors.filter(isRecord) : [];
   return errors.length ? errors.map((e) => `${String(e.message ?? e.code ?? '未说明')}${typeof e.path === 'string' && e.path ? `（位置 ${e.path}）` : ''}${typeof e.fix === 'string' && e.fix ? `；下一步：${e.fix}` : ''}`).join('；另：') : answer.text.split('\n')[0]!.slice(0, 600);
+}
+// What the client adds to its own words when the Hub does not answer: it tells to run the opening tool again, which is not what a release needs.
+export const CLIENT_ADVICE = /；(?:读运行列表确认有没有开出运行，再重跑本工具|核对 --hub 和网络后重跑本工具)$/u;
+export interface OpenedBooking { run: string; acquired: boolean; inventory: string }
+/** The booking the open record names and whether this compile took it itself; a record that names no booking says nothing about one. */
+export function openedBooking(record: unknown): OpenedBooking | null {
+  if (!isRecord(record)) return null;
+  const acquired = record.booking_acquired;
+  if (acquired !== undefined && acquired !== true) failCall('invalid_parameters', `--open 里的 booking_acquired 是 ${JSON.stringify(acquired).slice(0, 40)}，只能是 true（没有这一项就是这次编译没有自己预订测试环境）`, '--open 写 open-compile.ts 写的文件，不手改');
+  if (typeof record.booking === 'string' && RUN_ID.test(record.booking)) {
+    return { run: record.booking, acquired: acquired === true, inventory: typeof record.inventory === 'string' && record.inventory ? record.inventory : DEFAULT_DOCS.inventory };
+  }
+  if (acquired === true) failCall('invalid_parameters', '--open 说这次编译自己预订了测试环境，却没有写预订的运行编号（booking）', '--open 写 open-compile.ts 写的文件，不手改');
+  return null;
+}
+export type Settled = { run: string; state: 'released'; reason?: string } | { run: string; state: 'kept'; asked: boolean; reason?: string } | { run: string; state: 'not_released'; reason: string } | { run: string; state: 'unknown'; reason: string };
+/** One start_run of the test-bed release action as the test-bed skill gives it: the booking is the predecessor and the booking released, with the inventory the compile was opened with. */
+export async function releaseBooking(call: CallTool, run: string, inventory: string): Promise<Settled> {
+  try {
+    const answer = await call('start_run', { pack: 'test-bed', inputs: { inventory: { external: inventory } }, predecessor: run, parameters: { action: 'release', booking: run } });
+    if (!answer.failed) return { run, state: 'released' };
+    const words = refusalWords(answer).slice(0, 300);
+    const errors = Array.isArray(answer.envelope?.errors) ? answer.envelope.errors.filter(isRecord) : [];
+    // test-bed answers a release of a booking that holds nothing with not_holder: nothing is left to release.
+    return errors.some((error) => error.code === 'test-bed.not_holder') ? { run, state: 'released', reason: words } : { run, state: 'not_released', reason: words };
+  } catch (error) {
+    // No answer to go by (no reply in time, no connection, an HTTP error, a broken body): whether the Hub released the booking is not known.
+    return { run, state: 'unknown', reason: (error instanceof NotReady ? error.message.replace(CLIENT_ADVICE, '') : `释放没有做成：${error instanceof Error ? error.message : String(error)}`).slice(0, 300) };
+  }
 }
 const readStdinRaw = async (): Promise<string[]> => { const chunks: Buffer[] = []; for await (const c of process.stdin) chunks.push(c as Buffer); return Buffer.concat(chunks).toString('utf8').split(/\r?\n/).map((l) => l.trim()); };
 export const readStdinLines = async (): Promise<string[]> => (await readStdinRaw()).filter(Boolean);
@@ -280,7 +310,22 @@ export async function openCompile(call: CallTool, options: OpenOptions, skillsRo
   });
   const planRun = runOf(plan);
   if (plan.failed || !planRun) throw new NotReady(`${refusalWords(plan)}${options.reuse ? '' : `。已开的用例重组运行 ${String(recomposeRun.run)} 没有用到，不影响下一次`}`, SYSEXITS.EX_DATAERR);
-  return { booking, product, build, ...(version ? { version } : {}), documents, recomposeRun: String(recomposeRun.run), recomposeRecord, planRun: String(planRun.run), planRecord: typeof plan.envelope?.record === 'string' ? plan.envelope.record : null, items: Array.isArray(planRun.items) ? planRun.items.length : typeof planRun.item_count === 'number' ? planRun.item_count : 0 };
+  const planItems = Array.isArray(planRun.items) ? planRun.items : [];
+  const itemCount = planItems.length || (typeof planRun.item_count === 'number' ? planRun.item_count : 0);
+  const planGroup = Array.isArray(planRun.groups) && isRecord(planRun.groups[0]) ? planRun.groups[0] : null;
+  const batchSize = 64, totalBatches = Math.max(1, Math.ceil(itemCount / batchSize));
+  const batches: CompileBatch[] = Array.isArray(planGroup?.batches)
+    ? (planGroup.batches as CompileBatch[])
+    : Array.from({ length: totalBatches }, (_, idx) => {
+        const slice = planItems.slice(idx * batchSize, (idx + 1) * batchSize);
+        const count = slice.length || Math.min(batchSize, Math.max(0, itemCount - idx * batchSize));
+        const cases = slice.map((item) => (isRecord(item) && isRecord(item.fields) && typeof item.fields.autoid === 'string' ? item.fields.autoid : '')).filter(Boolean);
+        return { batch: idx + 1, total: totalBatches, count, cases };
+      });
+  const estimatedMinutes = typeof planGroup?.estimated_minutes === 'number' && Number.isFinite(planGroup.estimated_minutes)
+    ? planGroup.estimated_minutes
+    : Math.max(1, Math.ceil(itemCount * 0.5));
+  return { booking, product, build, ...(version ? { version } : {}), documents, recomposeRun: String(recomposeRun.run), recomposeRecord, planRun: String(planRun.run), planRecord: typeof plan.envelope?.record === 'string' ? plan.envelope.record : null, items: itemCount, batches, estimatedMinutes };
 }
 
 function scopeFrom(path: string | undefined): OpenOptions['scope'] {
@@ -307,7 +352,7 @@ export async function openCompileToFile(input: { hub: string; bearer: string; pl
   const { origin, judge, autoid } = validateOpenInput(input), reader = readRun ?? (connect === hubTools ? hubRunReader(origin, input.bearer) : async () => null);
   const opts: OpenOptions = compact({ subject: input.subject, product: input.product, build: input.build, booking: input.booking, version: input.version, autoid, scope: input.scope, exclude: input.exclude?.length ? input.exclude : undefined, contract: input.contract, inventory: input.inventory, profile: input.profile, reuse: input.reuse }) as OpenOptions;
   const opened = await openCompile(connect(origin, input.bearer), opts, skillsRoot, judge === 'plumb' ? { url: input.plumbUrl!, key: input.plumbKey ?? '', status: plumbStatus } : undefined, judge === 'jev' ? { key: input.jevKey ?? '' } : undefined, reader);
-  const record = compact({ schema: 'open-compile@1', ready: true, subject: input.subject, product: opened.product, build: opened.build, booking: opened.booking, booking_acquired: input.bookingAcquired || undefined, recompose_run: opened.recomposeRun, recompose_record: opened.recomposeRecord, plan_run: opened.planRun, plan_record: opened.planRecord, items: opened.items, version: opened.version, ...opened.documents, autoid, scope: input.scope, exclude: opts.exclude, judge: judge === 'model' || judge === 'jev' ? judge : undefined });
+  const record = compact({ schema: 'open-compile@1', ready: true, subject: input.subject, product: opened.product, build: opened.build, booking: opened.booking, booking_acquired: input.bookingAcquired || undefined, recompose_run: opened.recomposeRun, recompose_record: opened.recomposeRecord, plan_run: opened.planRun, plan_record: opened.planRecord, items: opened.items, estimated_minutes: opened.estimatedMinutes, batches: opened.batches, version: opened.version, ...opened.documents, autoid, scope: input.scope, exclude: opts.exclude, judge: judge === 'model' || judge === 'jev' ? judge : undefined });
   await writeFile(resolve(input.out), JSON.stringify(record, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
   return { opened, record, judge };
 }
@@ -487,7 +532,8 @@ export async function main(argv: string[], readStdin: () => Promise<string[]> = 
     validateOpenInput({ hub: args.hub!, plumbUrl: args.plumb, judge: args.judge, booking: args.booking, out: args.out!, autoid: args.autoid, scope: args.scope, exclude, reuse });
     const lines = await readStdin(), bearer = await requireBearerToken(async () => lines[0] ?? ''), scope = args.scope ? scopeFrom(args.scope) : undefined;
     const { opened, record, judge } = await openCompileToFile({ hub: args.hub!, bearer, plumbUrl: args.plumb, plumbKey: lines[1] ?? '', jevKey: lines[2] ?? '', judge: args.judge as 'plumb' | 'jev' | 'model' | undefined, subject: args.subject!, product: args.product, build: args.build, booking: args.booking, bookingAcquired: args['booking-acquired'] === 'yes', out: args.out!, version: args.version, autoid: args.autoid, scope, exclude, contract: args.contract, inventory: args.inventory, profile: args.profile, reuse }, connect, skillsRoot, plumbStatus, readRun);
-    process.stdout.write(`就绪：用例重组运行 ${opened.recomposeRun}、脚本编写运行 ${opened.planRun}，共 ${opened.items} 条用例${judge === 'model' ? '；判断方式 model：这次不经 Plumb，命令核验只做命令树的程序核对，场景保真由独立盲审判断，结论都要在最后报告里照实写' : judge === 'jev' ? '；判断方式 jev：命令核验和场景保真由 Jev（TypeSafe 的线上判断服务）判断，原始用例的步骤、写出的命令和手册片段会发到 TypeSafe；Jev 的回答是模型的判断，未经确认，一律只作参考、逐条进复核，结论都要在最后报告里照实写' : ''}\n${JSON.stringify(record)}\n`);
+    const batchWords = `，预计共约 ${opened.estimatedMinutes} 分钟${opened.batches.length > 1 ? `（超过单批上限，自动分 ${opened.batches.length} 批）` : ''}`;
+    process.stdout.write(`就绪：用例重组运行 ${opened.recomposeRun}、脚本编写运行 ${opened.planRun}，共 ${opened.items} 条用例${batchWords}${judge === 'model' ? '；判断方式 model：这次不经 Plumb，命令核验只做命令树的程序核对，场景保真由独立盲审判断，结论都要在最后报告里照实写' : judge === 'jev' ? '；判断方式 jev：命令核验和场景保真由 Jev（TypeSafe 的线上判断服务）判断，原始用例的步骤、写出的命令和手册片段会发到 TypeSafe；Jev 的回答是模型的判断，未经确认，一律只作参考、逐条进复核，结论都要在最后报告里照实写' : ''}\n${JSON.stringify(record)}\n`);
     return SYSEXITS.EX_OK;
   } catch (error) {
     if (error instanceof OpenDecision) { process.stdout.write(`${formatCallError(new CallFailure('invalid_parameters', error.payload.question, error.payload.pass_back))}\n${JSON.stringify(error.payload)}\n`); return SYSEXITS.EX_DATAERR; }

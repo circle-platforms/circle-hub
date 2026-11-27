@@ -27,7 +27,10 @@
     ],
     "position": [],
     "note": [],
-    "checkpoint": []
+    "checkpoint": [],
+    "stop": [
+      "%HUB_TOKEN%"
+    ]
   },
   "options": [
     {
@@ -204,6 +207,30 @@
       "kind": "string",
       "multiple": false,
       "placeholder": "<base64>",
+      "type": "text"
+    },
+    {
+      "name": "runs",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "run1,run2",
+      "type": "text"
+    },
+    {
+      "name": "keep-booking",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "yes",
+      "type": "text"
+    },
+    {
+      "name": "release-booking",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "yes",
       "type": "text"
     }
   ]
