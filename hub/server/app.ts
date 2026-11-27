@@ -152,7 +152,8 @@ export function createApp(deps: ServerDeps, options: AppOptions & BotAppTimeoutO
     && request.headers.host?.toLowerCase() === proxyAuthority
     && request.socket.remoteAddress?.replace(/^::ffff:/, '') === proxyPeer);
   const clients = new DeclaredClients(deps);
-  const botDelegation = createBotDelegationManager(deps.records.principals, { now: clock });
+  // Defer reading deps.records until verification so listener checks can build an app without records.
+  const botDelegation = createBotDelegationManager({ get: (id: string) => deps.records.principals.get(id) }, { now: clock });
   const mcpOptions = { deps, traces: options.observation?.traces, serverVersion: packageVersion(), log, budget, clients, resourceMetadata: (request: IncomingMessage) => resourceMetadataUrl(request, secureRequest(request)), ...(options.keepalive ? { keepalive: options.keepalive } : {}), ...(options.health ? { sessions: options.health.sessions } : {}), verifyBotDelegation: botDelegation.verify };
   // Read when a request comes: an app may be created before its records are (the listener checks build one without).
   const oauthOptions = { get principals() { return deps.records.principals; }, botEnabled: () => isBotEnabled(deps.records?.vault), store: authorizations, registrations, secureRequest, log };

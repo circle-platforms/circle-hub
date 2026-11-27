@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { uiLabelOf } from '../contracts/generated/vocabulary.ts';
 import {
+  botPath,
   connectionsPath,
   faviconPath,
   healthPath,
@@ -85,6 +86,7 @@ export const ADMIN_GET_ROUTES: readonly RouteProbeSpec[] = [
   { path: recordsPath(), expectedTitle: '记录' },
   { path: settingsPath(), expectedTitle: '设置' },
   { path: `${settingsPath()}?tab=hub`, expectedTitle: '设置' },
+  { path: botPath(), expectedTitle: 'Bot 管理' },
   { path: passwordPath(), expectedTitle: '修改密码' },
   { path: healthPath(), expectedTitle: '运行状况' },
   { path: operationsPath(), expectedTitle: '管理操作' },
@@ -100,6 +102,7 @@ export const PROTECTED_REDIRECT_PATHS: readonly string[] = [
 ];
 
 export const MEMBER_BLOCKED_ADMIN_PATHS: readonly string[] = [
+  botPath(),
   healthPath(),
   operationsPath(),
   operationsMemberPath(),

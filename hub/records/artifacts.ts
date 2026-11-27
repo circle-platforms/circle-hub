@@ -575,16 +575,30 @@ export class RecordArtifacts implements Artifacts {
 
   /** B02 R[3] for one record; a share names this record, not the bytes, so other uploads of the same bytes stay private. */
   async #mayRead(viewer: Viewer, artifact: SourceArtifact): Promise<boolean> {
-    const privateOwner = await this.#privateOwner(artifact.digest);
-    if (privateOwner !== null && privateOwner !== viewer.id) {
-      if (artifact.body.visibility.shareable && (await this.#authorizations.isSharedWith(viewer.id, artifactShareKey(artifact)))) return true;
-      return this.#isTeamSharedSource(artifact, privateOwner);
-    }
     const visibility = artifact.body.visibility;
-    if (visibility.readers.includes(viewer.id)) return true;
-    if (visibility.admins && isAdmin(viewer)) return true;
+    const isAuthorOrPersonal = artifact.body.author.user === viewer.id || artifact.body.personal_scope?.owner === viewer.id;
+    // Author uploads, personal-space files, and non-admin connector reads cannot be hidden by private_member_artifacts; avoid per-read SQL on the hot path.
+    if (visibility.readers.includes(viewer.id) && (isAuthorOrPersonal || (!isAdmin(viewer) && 'read' in artifact.body.origin))) {
+      return true;
+    }
+    let checkedPrivate = false;
+    const isPrivateRestricted = async (): Promise<boolean> => {
+      checkedPrivate = true;
+      if (isAuthorOrPersonal || visibility.packs.length > 0) return false;
+      const privateOwner = await this.#privateOwner(artifact.digest);
+      if (privateOwner === null || privateOwner === viewer.id) return false;
+      if (visibility.shareable && (await this.#authorizations.isSharedWith(viewer.id, artifactShareKey(artifact)))) return false;
+      return !(await this.#isTeamSharedSource(artifact, privateOwner));
+    };
+    if (visibility.readers.includes(viewer.id)) return !(await isPrivateRestricted());
+    if (visibility.admins && isAdmin(viewer)) return !(await isPrivateRestricted());
     for (const pack of visibility.packs) if (await this.#authorizations.canUse(viewer.id, pack)) return true;
-    return visibility.shareable && (await this.#authorizations.isSharedWith(viewer.id, artifactShareKey(artifact)));
+    if (visibility.shareable && (await this.#authorizations.isSharedWith(viewer.id, artifactShareKey(artifact)))) return true;
+    if (artifact.body.personal_scope === undefined && !checkedPrivate && visibility.packs.length === 0) {
+      const privateOwner = await this.#privateOwner(artifact.digest);
+      if (privateOwner !== null) return this.#isTeamSharedSource(artifact, privateOwner);
+    }
+    return false;
   }
 
   /**
