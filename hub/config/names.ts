@@ -26,6 +26,7 @@ export const HUB_ENVIRONMENT = {
   CIRCLE_HUB_DATA_DIR: '数据目录，绝对路径，必填；对象、密钥库和日志默认都在它下面',
   CIRCLE_HUB_LOG_DIR: '日志目录，绝对路径，默认是 <数据目录>/logs',
   CIRCLE_HUB_HOST: '监听地址，默认回环；指定内网地址时须同时声明允许主机',
+  CIRCLE_HUB_MIN_CIRCLE_VERSION: '客户端连接到此 Hub 所需的最低 Circle 版本（MAJOR.MINOR.PATCH）；不设置则不限制',
   CIRCLE_HUB_ALLOWED_HOSTS: '允许的主机名或 IP 字面，以逗号分隔，不含端口、协议、路径或通配符',
   CIRCLE_HUB_PROXY_ORIGIN: '可选的 HTTPS 代理公开来源，必须属于允许主机且与直接 HTTP 监听权威不同',
   CIRCLE_HUB_PROXY_PEER: 'HTTPS 代理连接到 Hub 时的可信对端 IP，必须与代理来源同时配置',

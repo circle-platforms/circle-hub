@@ -429,6 +429,18 @@
       ],
       "additionalProperties": false
     },
+    "engines": {
+      "description": "minimum client engine versions required by this pack (MAJOR.MINOR.PATCH, no ranges); absent when unconstrained",
+      "type": "object",
+      "properties": {
+        "circle": {
+          "description": "minimum Circle client version required (MAJOR.MINOR.PATCH); omit when unconstrained",
+          "type": "string",
+          "pattern": "^(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)$"
+        }
+      },
+      "additionalProperties": false
+    },
     "run_context": {
       "description": "the run-context parts the workflow declares beyond the defaults and its lease prefix; absent when it declares none (decision 113)",
       "type": "object",

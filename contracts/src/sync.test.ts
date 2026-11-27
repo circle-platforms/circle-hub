@@ -87,4 +87,9 @@ test('additive v1 capability vectors: discovery and error detail parse, the froz
   if(body.detail!==undefined)assert.equal(body.detail,personalSyncErrorDetail(body.code as Parameters<typeof personalSyncErrorDetail>[0]));
  }
  assert.equal(PersonalSyncError.safeParse({code:'SYNC_OBJECT_INVALID',detail:''}).success,false,'detail is never empty');
+ const baseDiscovery = vectors('discovery.json');
+ assert.ok(KnowledgeSyncDiscovery.safeParse({ ...baseDiscovery, min_circle_version: '1.18.1' }).success);
+ for (const bad of ['>=1.18.1', '^1.18.0', '1.18', '01.18.1', '']) {
+  assert.equal(KnowledgeSyncDiscovery.safeParse({ ...baseDiscovery, min_circle_version: bad }).success, false, bad);
+ }
 });

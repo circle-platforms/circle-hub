@@ -48,6 +48,8 @@ export interface HubConfig {
   port: number;
   /** The Hub's own HTTPS listener (its certificate and key are in <dataDir>/tls); absent when HTTPS is off. */
   https?: { host: string; port: number };
+  /** Minimum Circle client version required by this Hub (MAJOR.MINOR.PATCH); absent when unconfigured. */
+  minCircleVersion?: string;
   database: DatabaseConfig;
   limits: Limits;
 }
@@ -80,6 +82,7 @@ const REQUEST_MAX = 512 * MIB;
 /** macOS sun_path holds 104 bytes including the terminating NUL. */
 const SOCKET_PATH_MAX = 103;
 const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_$-]{0,62}$/;
+const MIN_CIRCLE_VERSION = /^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$/;
 const SECRET_LIKE = /PASSWORD|PASSWD|SECRET|TOKEN|CREDENTIAL|PRIVATE|API_KEY/;
 
 /**
@@ -176,6 +179,15 @@ export function loadConfig(
   if (!validListenAddress(host)) problems.push(`CIRCLE_HUB_HOST 只允许回环地址或明确的内网 IP，不能用通配地址${host === 'localhost' ? '，请写 127.0.0.1' : ''}`);
   else if (!isLoopbackAddress(host) && !allowedHosts) problems.push('CIRCLE_HUB_HOST 只允许回环地址；非回环监听必须显式设置 CIRCLE_HUB_ALLOWED_HOSTS');
   const port = integer('CIRCLE_HUB_PORT', undefined, 0, 65535);
+  const minCircleVersionRaw = read('CIRCLE_HUB_MIN_CIRCLE_VERSION');
+  let minCircleVersion: string | undefined;
+  if (minCircleVersionRaw !== undefined) {
+    if (!MIN_CIRCLE_VERSION.test(minCircleVersionRaw)) {
+      problems.push(`CIRCLE_HUB_MIN_CIRCLE_VERSION 的写法不对：${HUB_ENVIRONMENT.CIRCLE_HUB_MIN_CIRCLE_VERSION}`);
+    } else {
+      minCircleVersion = minCircleVersionRaw;
+    }
+  }
   const proxyOrigin = read('CIRCLE_HUB_PROXY_ORIGIN');
   const proxyPeer = read('CIRCLE_HUB_PROXY_PEER');
   if (proxyOrigin && (port === undefined || !validProxyOrigin(proxyOrigin, allowedHosts, port))) problems.push('CIRCLE_HUB_PROXY_ORIGIN 必须是允许主机上的精确 HTTPS 来源，与直接 HTTP 监听权威不同');
@@ -243,6 +255,7 @@ export function loadConfig(
     ...(proxyPeer ? { proxyPeer } : {}),
     port,
     ...(https ? { https } : {}),
+    ...(minCircleVersion !== undefined ? { minCircleVersion } : {}),
     database: { host: resolvedDatabaseHost, port: databasePort, database, user },
     limits: { syncRequestsPerMinute,maxSyncBatchBytes,maxUploadBytes, maxRecordBytes, maxRequestBytes,maxEntryIndexBytes,maxSpaceIndexBytes,maxProductIndexBytes,maxMemoryDocumentBytes,maxMemorySpaceBytes,maxMemorySpaceDocuments },
   };

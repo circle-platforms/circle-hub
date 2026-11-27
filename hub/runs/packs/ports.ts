@@ -84,6 +84,7 @@ export function packSummary(info: Pick<PackVersionInfo, 'id' | 'version' | 'kind
     })),
     ...((declarations.workflow.context ?? []).length > 0 ? { run_context: { parts: [...declarations.workflow.context!], ...(declarations.workflow.leases ? { lease_prefix: declarations.workflow.leases.prefix } : {}) } } : {}),
     ...(tools !== null ? { local_tools: tools } : {}),
+    ...(info.manifest.engines !== undefined ? { engines: structuredClone(info.manifest.engines) } : {}),
   };
 }
 
@@ -229,7 +230,7 @@ export function createWorkflowStore(registry: PackRegistry): WorkflowStore {
   };
 }
 
-function skillSummary(info:PackVersionInfo):PackSummary{return {...(info.space?{space:info.space}:{}),pack:info.id+'@'+info.version,id:info.id,version:info.version,kind:info.kind,title:info.title,description:info.description,digest:info.digest,products:[],inputs:[],parameters:[],requirements:[]};}
+function skillSummary(info:PackVersionInfo):PackSummary{return {...(info.space?{space:info.space}:{}),pack:info.id+'@'+info.version,id:info.id,version:info.version,kind:info.kind,title:info.title,description:info.description,digest:info.digest,products:[],inputs:[],parameters:[],requirements:[],...(info.manifest.engines!==undefined?{engines:structuredClone(info.manifest.engines)}:{})};}
 
 function listing(info: PackVersionInfo, active: boolean, assigned?: string[]): PackListing {
   const out: PackListing = {

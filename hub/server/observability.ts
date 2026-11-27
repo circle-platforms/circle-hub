@@ -17,6 +17,7 @@ export const observabilitySkill: PackSummary = {
   kind: manifest.kind, title: manifest.title, description: manifest.description,
   digest: sha256Hex(canonicalBytes(manifest)),
   products: [], inputs: [], parameters: [], requirements: [],
+  ...(manifest.engines !== undefined ? { engines: structuredClone(manifest.engines) } : {}),
 };
 
 export function observabilitySkillFile(path = 'SKILL.md') {

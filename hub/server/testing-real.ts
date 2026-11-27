@@ -56,6 +56,7 @@ export interface TestHubOptions {
   postgres?: TemporaryPostgres;
   now?: () => Date;
   limits?: Partial<Limits>;
+  minCircleVersion?: string;
   /** Code root whose release.json /healthz names; default a directory without one. */
   codeRoot?: string;
   /**
@@ -237,6 +238,7 @@ export async function createTestHub(options: TestHubOptions = {}): Promise<TestH
       logDir: join(records.dataDir, 'logs'),
       host: '127.0.0.1',
       port: 0,
+      ...(options.minCircleVersion !== undefined ? { minCircleVersion: options.minCircleVersion } : {}),
       database: records.database,
       limits: { ...records.config.limits },
     };
