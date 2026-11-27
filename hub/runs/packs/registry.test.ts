@@ -425,3 +425,99 @@ test('an owning pack can publish after deployment starts using its variable whil
  const changed=await publish('1.2.0',{type:'integer'},1);
  assert.equal(changed.ok,false);if(!changed.ok)assert.equal(changed.problems[0].rule,'variables.schema_changed');
 });
+
+test('overwriting an active pack is refused while a team compile run or dispatch job is unfinished, and succeeds once finished (05-2)', async (t) => {
+  const bed = await testbed(t);
+  const first = await bed.publish(bed.alice, workflowPack());
+  const runId = newId('run');
+  const jobId = 'd'.repeat(64);
+  const baseRun = (id: string, overrides: Record<string, unknown> = {}) => ({
+    schema: 'run@1',
+    run: id,
+    pack: `demo-review@1.0.0`,
+    pack_digest: first.version.digest,
+    product: 'widget',
+    target_basis: [],
+    sources: [],
+    requirements: [],
+    items: [],
+    instructions: '# synthetic',
+    instructions_digest: 'e'.repeat(64),
+    runner: bed.bob.id,
+    host: 'local_circle',
+    trigger: 'manual',
+    parameters: {},
+    started_at: '2026-11-27T01:00:00.000Z',
+    submission_due: '2099-01-01T00:00:00.000Z',
+    ...overrides,
+  });
+  await bed.kit.store.put({
+    kind: 'run',
+    schema: 'run@1',
+    provenance: 'observed',
+    body: baseRun(runId),
+    index: [{ key: 'runs.id', value: runId }, { key: 'runs.pack', value: 'demo-review' }],
+  });
+
+  // In-flight compile blocks both check (stage) and publish, naming the compiler and run.
+  const dir101 = (await bed.write(workflowPack({ version: '1.0.1' }))).dir;
+  const checked = await bed.registry.check(bed.alice, dir101);
+  assert.equal(checked.ok, false);
+  if (!checked.ok) {
+    assert.equal(checked.problems[0].rule, 'publish.compiling');
+    assert.ok(checked.problems[0].message.includes(bed.bob.name));
+    assert.ok(checked.problems[0].message.includes(runId));
+  }
+  const blocked = await bed.registry.publish(bed.alice, dir101);
+  assert.equal(blocked.ok, false);
+  if (!blocked.ok) assert.equal(blocked.problems[0].rule, 'publish.compiling');
+
+  // Rejected validation result still counts as compiling.
+  await bed.kit.store.put({
+    kind: 'validation_result',
+    schema: 'validation@1',
+    provenance: 'projected',
+    body: { run: runId, acceptance: 'rejected' },
+    index: [{ key: 'runs.result.run', value: runId }],
+  });
+  assert.equal((await bed.registry.publish(bed.alice, dir101)).ok, false);
+
+  // Accepted validation result PLUS an unfinished dispatch job still blocks until the job finishes.
+  await bed.kit.store.put({
+    kind: 'validation_result',
+    schema: 'validation@1',
+    provenance: 'projected',
+    body: { run: runId, acceptance: 'accepted' },
+    index: [{ key: 'runs.result.run', value: runId }],
+  });
+  await bed.kit.store.put({
+    kind: 'action',
+    schema: 'action@1',
+    provenance: 'observed',
+    body: { action: 'dispatch', run: runId, component: 'dispatch@1', result: 'completed', detail: { job: jobId, phase: 'reservation', binding: { job: jobId, input: { run: runId, plan_run: runId, item: 'i1', items: ['i1'], sha256: 'f'.repeat(64) } } } },
+    index: [{ key: 'dispatch.phase', value: 'reservation' }, { key: 'dispatch.job', value: jobId }],
+  });
+  assert.equal((await bed.registry.publish(bed.alice, dir101)).ok, false);
+
+  // Finishing the dispatch job clears the blocker; personal-space runs of the same pack id never block team publish.
+  await bed.kit.store.put({
+    kind: 'action',
+    schema: 'action@1',
+    provenance: 'observed',
+    body: { action: 'dispatch', run: runId, component: 'dispatch@1', result: 'completed', detail: { job: jobId, phase: 'done', done: true } },
+    index: [{ key: 'dispatch.phase', value: 'done' }, { key: 'dispatch.job', value: jobId }],
+  });
+  const personalPub = await bed.registry.personal!.publish(bed.bob, (await bed.write(workflowPack())).dir);
+  assert.equal(personalPub.ok, true);
+  if (!personalPub.ok) return;
+  const personalRun = newId('run');
+  await bed.kit.store.put({
+    kind: 'run',
+    schema: 'run@1',
+    provenance: 'observed',
+    body: baseRun(personalRun, { pack_space: bed.bob.id, pack_digest: personalPub.version.digest }),
+    index: [{ key: 'runs.id', value: personalRun }, { key: 'runs.pack', value: 'demo-review' }],
+  });
+  const ok = await bed.registry.publish(bed.alice, dir101);
+  assert.equal(ok.ok, true, JSON.stringify(!ok.ok && ok.problems));
+});

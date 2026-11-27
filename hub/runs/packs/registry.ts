@@ -57,6 +57,7 @@ import type {
   PublishReport,
 } from './types.ts';
 import { validatePack, versionProblems } from './validate.ts';
+import { allPages, findActiveCompile } from './active-compiles.ts';
 import { compareVersions, packVersionKey, parsePackRef } from './versions.ts';
 
 export const PACK_VERSION_SCHEMA = 'pack_version@1';
@@ -184,17 +185,6 @@ const MEDIA_TYPES: Readonly<Record<string, string>> = {
 const mediaTypeOf = (path: string): string => MEDIA_TYPES[extname(path).toLowerCase()] ?? 'application/octet-stream';
 /** Product names compare as ProductDeclaration compares them: NFC, lower case. */
 export const productNameKey = (name: string): string => name.normalize('NFC').toLowerCase();
-
-async function allPages<T>(fetch: (cursor: string | null) => Promise<Page<T>>): Promise<T[]> {
-  const out: T[] = [];
-  let cursor: string | null = null;
-  do {
-    const page: Page<T> = await fetch(cursor);
-    out.push(...page.items);
-    cursor = page.next;
-  } while (cursor !== null);
-  return out;
-}
 
 interface Publication {
   owner: string;
@@ -816,6 +806,21 @@ class Registry implements PackRegistry {
           // Immutable bytes may precede the decision. Name ownership and publication become visible together.
           const product = pack.declarations.kind==='product' ? pack.declarations.product : null;
           const committed = await this.#records.store.withTransaction(async tx => {
+          await this.#records.store.lock('pack.publish:' + manifest.id, tx);
+          const currentPub = await authorizations.currentPublication(manifest.id, tx);
+          const activeDigest = currentPub?.body.bound ?? oldDigest;
+          if (currentPub !== null || oldDigest !== null) {
+            const active = await findActiveCompile(this.#records, manifest.id, manifest.kind, activeDigest, this.#now(), tx);
+            if (active !== null) {
+              return refuse([problem(
+                'publish.compiling',
+                'pack.json',
+                `${active.runnerName} 正在用包 ${manifest.id} 编译（运行 ${active.run}，开始于 ${active.startedAt}），暂时不能覆盖发布`,
+                `等 ${active.runnerName} 的编译运行 ${active.run} 结束后再重新发布`,
+                { field: '/id' },
+              )], report);
+            }
+          }
           if(product){
             if(product.variables?.length && !this.#options.variableNameAvailable)return refuse([problem('variables.port_missing','product.json','产品变量的部署名字核对端口未接线','请管理员修正装配端口后重新发布')],report);
             await this.#records.store.lock('pack-products',tx);
