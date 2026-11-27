@@ -838,7 +838,7 @@ export async function publishFollowUp(ctx: PageContext, stage: StagedPack | unde
     const teamField = teams.length === 0
       ? html`<p class="ch-meta">尚无团队；请先在团队页新建，再分配这个工作流。</p>`
       : html`${field('团队', selectControl('team', teams.map((row) => ({ value: row.id, label: row.name })), undefined, { required: true }))}<input type="hidden" name="pack" value="${stage.pack}">`;
-    return card({ title: '分配给团队', hint: '工作流须分配给团队后，成员才能使用；下拉显示团队名。' },
+    return card({ title: '分配给团队', hint: '启用的管理员默认可用已发布的团队工作流；普通成员须通过团队或个人分配后才能使用；下拉显示团队名。' },
       teams.length === 0 ? teamField : postForm({
         action: '/console/admin/do/pack-assign-team',
         csrf,

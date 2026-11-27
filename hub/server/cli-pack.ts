@@ -212,7 +212,7 @@ export async function packCommand(session: Session, args: readonly string[]): Pr
         if (values['answer-request']?.length) session.out(`请求作答：发布记录 rec:${version.record} 对应 ${new Set(values['answer-request']).size} 个指定请求（重复作答不增写）`);
         for (const warning of outcome.report.warnings) session.err(`注意：${problemLine(warning).slice(2)}`);
         if (version.kind === 'product' && !(await hub.registry.isActive(version.id))) session.out(`产品知识来源启用后才生效：circle-hub pack activate ${version.id}`);
-        if (version.kind === 'workflow') session.out(`工作流分配给用户后才能用：circle-hub pack assign <用户> ${version.id}`);
+        if (version.kind === 'workflow') session.out(`工作流对启用的管理员默认可用；普通成员分配后可用：circle-hub pack assign <用户> ${version.id}`);
         if (version.kind === 'workflow') {
           // The publication stands whatever this read does: an executor that still names another version is only pointed out.
           try {

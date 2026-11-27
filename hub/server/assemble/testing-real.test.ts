@@ -243,6 +243,26 @@ describe('createTestHub', () => {
     assert.equal(said.size, 4, 'one sentence for each fact');
   });
 
+  test('an enabled secondary administrator reads list_task_packs, local-tools and starts runs without assignment, while withdrawn stays absent (R01 R[1])', async (t) => {
+    const hub = await createTestHub({ postgres, repositoryPacks: false, packs: [packs.review, locate], stubs: false });
+    t.after(() => hub.close());
+    await hub.hub.registry.retire(hub.admin.principal, LOCATE_PACK, '1.0.0');
+    const admin2 = await hub.createUser('管理员乙', 'admin');
+    const client = await hub.client(admin2.token, { sessionId: 'admin-default-1' });
+    t.after(() => client.close());
+    const listed = await client.call('list_task_packs', { kind: 'workflow' });
+    assert.equal(listed.isError, false);
+    assert.deepEqual((listed.structuredContent.packs as { id: string }[]).map((p) => p.id), [REVIEW_PACK]);
+    const started = await client.call('start_run', { pack: REVIEW_PACK, inputs: { map: { reference: `src:${'a'.repeat(64)}` } } });
+    assert.ok(!JSON.stringify(started).includes('未获授权') && !JSON.stringify(started).includes('SOURCE_NOT_PERMITTED'));
+    const download = await fetch(`${hub.url}/local-tools/${REVIEW_PACK}@1.0.0`, { headers: { authorization: `Bearer ${admin2.token}` } });
+    assert.notEqual(download.status, 403);
+    assert.ok(!(await download.text()).includes('未获授权'));
+    const withdrawn = await client.call('list_task_packs', { pack_id: LOCATE_PACK });
+    assert.equal(withdrawn.isError, true);
+    assert.match(withdrawn.content[0]?.text ?? '', /^不存在：/);
+  });
+
   test('by default the repository\'s packs are published with product packs activated; publishPack and knowledgeSync work on them', async (t) => {
     // A synthetic tree stands in for packs/ (the repository's own packs are other work and change under it).
     const repository = await mkdtemp(join(tmpdir(), 'circle-hub-repository-'));

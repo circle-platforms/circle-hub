@@ -509,6 +509,16 @@ export function readsExternalFor(summaries: readonly PackSummary[]): boolean {
   return summaries.some((pack) => pack.inputs.some((input) => input.accepts.some(readsOutside)));
 }
 
+/** D06 R[4], F[2]: default-usable team workflows for admins do not enter start_run / submit_result annotation inference; only assigned workflows (plus personal/skills) do. */
+async function assignedForAnnotations(deps: ServerDeps, principal: Principal, listed?: readonly PackSummary[]): Promise<readonly PackSummary[]> {
+  const summaries = listed ?? (await deps.workflows.summaries(principal));
+  if (principal.role !== 'admin' || !deps.records?.authorizations?.packsFor) return summaries;
+  const assigned = new Set(await deps.records.authorizations.packsFor(principal.id));
+  return summaries.filter(
+    (pack) => pack.kind !== 'workflow' || (pack.space !== undefined && pack.space !== 'team') || assigned.has(pack.id),
+  );
+}
+
 /**
  * Whether start_run reads an external system for this caller (D06 F[2], D03 R[6]): an assigned pack has an input slot that
  * takes an external object (the Hub's knowledge views are not one), or binds expected sources at start_run (workflow
@@ -516,7 +526,7 @@ export function readsExternalFor(summaries: readonly PackSummary[]): boolean {
  * cannot be loaded counts as reading outside (the cautious annotation), with the reason in the admin note.
  */
 export async function startRunReadsExternal(deps: ServerDeps, principal: Principal, note: (reason: string) => void = () => {}, listed?: readonly PackSummary[]): Promise<boolean> {
-  const summaries = listed ?? await deps.workflows.summaries(principal);
+  const summaries = listed ?? (await assignedForAnnotations(deps, principal));
   if (readsExternalFor(summaries)) return true;
   for (const summary of summaries) {
     let loaded;
@@ -535,7 +545,7 @@ export async function startRunReadsExternal(deps: ServerDeps, principal: Princip
 /** D06 R[4], decision 105: submit_result makes the Hub dispatch for this caller when one of the caller's packs declares a
  * hub_template effect row; a pack that cannot be loaded counts as dispatching, so the hints stay conservative. */
 export async function submitDispatchesJobs(deps: ServerDeps, principal: Principal, note: (reason: string) => void = () => {}, listed?: readonly PackSummary[]): Promise<boolean> {
-  for (const summary of listed ?? await deps.workflows.summaries(principal)) {
+  for (const summary of listed ?? (await assignedForAnnotations(deps, principal))) {
     let loaded;
     try {
       loaded = await deps.workflows.forUser(principal, summary.pack);
@@ -556,8 +566,9 @@ export function listTools(deps: ServerDeps, principal: Principal, note: (reason:
 
 async function publishedTools(deps: ServerDeps, principal: Principal, note: (reason: string) => void): Promise<PublishedTool[]> {
   const summaries = await deps.workflows.summaries(principal);
-  const external = await startRunReadsExternal(deps, principal, note, summaries);
-  const dispatches = await submitDispatchesJobs(deps, principal, note, summaries);
+  const assignedSummaries = await assignedForAnnotations(deps, principal, summaries);
+  const external = await startRunReadsExternal(deps, principal, note, assignedSummaries);
+  const dispatches = await submitDispatchesJobs(deps, principal, note, assignedSummaries);
   return TOOLS.map((tool) => {
     const published = PUBLISHED.get(tool.name)!;
     return {

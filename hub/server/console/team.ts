@@ -158,11 +158,11 @@ export async function teamPage(ctx:PageContext,member?:string):Promise<PageResul
    return [link('/console/team/'+user.id,pack.title,{workflow:pack.id}),note?`${mark} · ${note}`:mark];
   });
   let selectedAssignment=html``;
-  if(assignment&&ctx.admin){
+  if(assignment&&ctx.admin&&(user.role!=='admin'||assigned.includes(assignment.id))){
    const hasDirect=assigned.includes(assignment.id);
    selectedAssignment=card({title:assignment.title},html`<p>${usable(assignment.id)?'可使用':'不可使用'}</p>${registeredActionForm(hasDirect?'pack-unassign':'pack-assign',csrf,hasDirect?'移出使用范围':'加入使用范围',{values:{user:user.id,pack:assignment.id},primary:!hasDirect})}`);
   }else if(assignment){
-   selectedAssignment=card({title:assignment.title},html`<p>${usable(assignment.id)?'可使用':'不可使用'}</p>`);
+   selectedAssignment=card({title:assignment.title},html`<p>${user.role==='admin'?'可使用（管理员默认可用，无需分配）':usable(assignment.id)?'可使用':'不可使用'}</p>`);
   }
   const enableConsequence='启用后，私人空间和仍有效的分享恢复可用，已收回的分享不会恢复。未吊销且未过期的客户端访问令牌恢复可用；已关闭的控制台会话需要重新登录。';
   const disableConsequence='停用后，该成员无法访问 Hub，私人空间冻结，已分享的私人内容暂停访问。团队已取得的内容保留。重新启用后恢复仍有效的分享；不会清除内容或停止远程客户端。';

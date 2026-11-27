@@ -673,12 +673,22 @@ class Registry implements PackRegistry {
     return new Map([...rows].map(([id,users])=>[id,users.filter(user=>user!==WHOLE_HUB)]));
   }
 
-  packsFor(userId: string): Promise<string[]> {
-    return this.#records.authorizations.packsFor(userId);
+  async packsFor(userId: string): Promise<string[]> {
+    const assigned = await this.#records.authorizations.packsFor(userId);
+    if (userId === WHOLE_HUB) return assigned;
+    const account = await this.#records.principals.get(userId);
+    if (account === null || account.disabled || account.deleted_at || account.role !== 'admin') return assigned;
+    const workflows = (await this.listPacks()).filter((pack) => pack.kind === 'workflow' && pack.latest !== null).map((pack) => pack.id);
+    return [...new Set([...assigned, ...workflows])].sort();
   }
 
   async canUse(userId: string, packId: string): Promise<boolean> {
-    if(await this.#kindOf(packId)==='skill'){const user=await this.#records.principals.get(userId);return !!user&&!user.disabled&&(await this.installedSkills()).some(p=>p.info.id===packId);}
+    const account = await this.#records.principals.get(userId);
+    if (account === null || account.disabled || account.deleted_at) return false;
+    const versions = await this.#versions(packId);
+    const kind = versions[0]?.kind ?? null;
+    if (kind === 'skill') return (await this.installedSkills()).some((p) => p.info.id === packId);
+    if (kind === 'workflow' && account.role === 'admin') return versions.some((v) => !v.withdrawn);
     return this.#records.authorizations.canUse(userId, packId);
   }
 

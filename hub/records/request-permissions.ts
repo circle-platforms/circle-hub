@@ -127,8 +127,9 @@ export async function capturePermissionSnapshots(db: Database, userIds: readonly
   }
   return snapshots;
 }
-export async function captureRequestPermissions(db: Database, principal: Principal, at: Date, tx?: Transaction): Promise<RequestPermissions> {
-  return (await capturePermissionSnapshots(db,[principal.id],at,tx)).get(principal.id)!;
+export async function captureRequestPermissions(db: Database, principal: Principal | string, at: Date, tx?: Transaction): Promise<RequestPermissions> {
+  const id = typeof principal === 'string' ? principal : principal.id;
+  return (await capturePermissionSnapshots(db, [id], at, tx)).get(id)!;
 }
 
 /** Keep a snapshot only for the request; detached background work reverts to current permissions after it ends. */

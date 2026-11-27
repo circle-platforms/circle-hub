@@ -161,8 +161,9 @@ export class FakeWorkflows implements WorkflowStore {
 
   async usable(user: Principal): Promise<FakePack[]> {
     if (!(await isActive(this.#records, user))) return [];
+    const admin = await isAdmin(this.#records, user);
     const out: FakePack[] = [];
-    for (const pack of this.packs) if (pack.kind === 'workflow' && (await this.#records.authorizations.canUse(user.id, pack.id))) out.push(pack);
+    for (const pack of this.packs) if (pack.kind === 'workflow' && (admin || (await this.#records.authorizations.canUse(user.id, pack.id)))) out.push(pack);
     return out;
   }
 
@@ -193,7 +194,7 @@ export class FakeWorkflows implements WorkflowStore {
     if (pack === undefined) return 'unknown';
     if (pack.kind === 'skill') return 'uninstalled';
     if (!(await isActive(this.#records, user))) return 'unknown';
-    if (!(await this.#records.authorizations.canUse(user.id, pack.id))) return 'unassigned';
+    if (!(await isAdmin(this.#records, user)) && !(await this.#records.authorizations.canUse(user.id, pack.id))) return 'unassigned';
     return null;
   }
 }

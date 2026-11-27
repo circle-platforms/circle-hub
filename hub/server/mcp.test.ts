@@ -218,6 +218,38 @@ describe('initialize and tools/list', () => {
     await assert.rejects(client.client.callTool({ name: 'delete_everything', arguments: {} }), (error: unknown) => error instanceof McpError && /没有这个工具/.test(error.message));
     await client.close();
   });
+
+  test('enabled admins use published team workflows by default without widening ungranted start_run or submit_result annotations (R01 R[1], D06 R[4])', async () => {
+    const packs = [
+      ...defaultPacks(),
+      fakeWorkflowPack('template-dispatch', '合成模板派发', ['application/json'], { hubTemplate: true }),
+      fakeWorkflowPack('expected-review', '合成期望来源评审', ['application/json'], { expectedSources: true }),
+    ];
+    const other = await createTestServer({ postgres, packs });
+    try {
+      const admin2 = await other.createUser('默认管理员', 'admin');
+      await other.assign(admin2.principal, 'local-review');
+      const client = await other.client(admin2.token);
+      const listed = await client.call('list_task_packs', { kind: 'workflow' });
+      assert.equal(listed.isError, false);
+      const ids = (listed.structuredContent.packs as { id: string }[]).map((p) => p.id).sort();
+      assert.deepEqual(ids, ['expected-review', 'local-review', 'review', 'template-dispatch']);
+      const view = listed.structuredContent.member_capabilities as import('../records/api.ts').MemberCapabilities;
+      assert.equal(view.unassigned_workflows_count, 0);
+      const initialTools = (await client.listTools()).tools;
+      assert.deepEqual(initialTools.find((t) => t.name === 'start_run')!.annotations, { readOnlyHint: false, destructiveHint: false, openWorldHint: false });
+      assert.deepEqual(initialTools.find((t) => t.name === 'submit_result')!.annotations, PUBLISHED.find((t) => t.name === 'submit_result')!.annotations);
+
+      await other.assign(admin2.principal, 'expected-review');
+      await other.assign(admin2.principal, 'template-dispatch');
+      const grantedTools = (await client.listTools()).tools;
+      assert.equal(grantedTools.find((t) => t.name === 'start_run')!.annotations?.openWorldHint, true);
+      assert.deepEqual(grantedTools.find((t) => t.name === 'submit_result')!.annotations, { readOnlyHint: false, destructiveHint: true, openWorldHint: true, idempotentHint: true });
+      await client.close();
+    } finally {
+      await other.close();
+    }
+  });
 });
 
 describe('list_task_packs', () => {
