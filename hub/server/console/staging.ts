@@ -10,10 +10,19 @@ import { join } from 'node:path';
 import { isPackKind, type PackKind } from '../../../contracts/generated/vocabulary.ts';
 import { MANIFEST_FILE, manifestDigest } from '../../runs/api.ts';
 import { background } from '../../telemetry/api.ts';
+import { bundleDigest, discoverPackBundle } from '../pack-bundle.ts';
 
 export const STAGE_TTL_MS = 30 * 60 * 1000;
 /** Stages kept at once over all administrators; a new one beyond it ends the oldest. */
 export const MAX_STAGES = 10;
+
+export interface StagedBundleItem {
+  pack: string;
+  version: string;
+  kind: PackKind;
+  digest: string;
+  alreadyPublished?: boolean;
+}
 
 export interface StagedPack {
   /** Random id the pages carry. */
@@ -21,13 +30,15 @@ export interface StagedPack {
   /** User id of the administrator who staged it, the only one who may publish it. */
   by: string;
   space?:string;
-  /** The pack's id and version as its pack.json names them. */
+  /** The pack's id and version as its pack.json names them (or the bundle's primary pack). */
   pack: string;
   version: string;
   /** Presentation metadata only; the command remains responsible for all manifest validation. */
   kind?: PackKind;
-  /** The pack digest that passed the check: a publication of the stage must still have it. */
+  /** The pack digest (or bundle digest) that passed the check: a publication of the stage must still have it. */
   digest: string;
+  /** Ordered packs when a bundle zip was staged; absent for a single-pack upload. */
+  bundle?: StagedBundleItem[];
   created: number;
   expires: number;
 }
@@ -64,19 +75,54 @@ export class PackStaging {
     this.#max = options.max ?? MAX_STAGES;
   }
 
+  /** The bundle digest over every pack.json in `dir`, matched cleanly against `stage.bundle` at publish time. */
+  async bundleDigestOf(dir: string, items: readonly StagedBundleItem[]): Promise<string | null> {
+    try {
+      const discovered = await discoverPackBundle(dir, { strictSingle: true });
+      if (discovered === null) return null;
+      const byKey = new Map(discovered.packs.map((p) => [`${p.id}@${p.version}`, p]));
+      const ordered = items.map((item) => byKey.get(`${item.pack}@${item.version}`));
+      if (ordered.some((p) => p === undefined) || ordered.length !== discovered.packs.length) return null;
+      return bundleDigest(ordered.map((p) => p!));
+    } catch {
+      return null;
+    }
+  }
+
   /**
    * Keeps a checked directory for the administrator `by`. Null, with the directory removed, when its pack.json cannot be
    * read or the store is closed.
    */
-  async add(by: string, unpacked: { root: string; dir: string },space?:string): Promise<StagedPack | null> {
-    const read = this.#closed ? null : await stagedDigest(unpacked.dir);
-    if (read === null || this.#closed) {
+  async add(by: string, unpacked: { root: string; dir: string }, space?: string, bundle?: StagedBundleItem[]): Promise<StagedPack | null> {
+    if (this.#closed) {
+      await rm(unpacked.root, { recursive: true, force: true });
+      return null;
+    }
+    let meta: { digest: string; pack: string; version: string; kind?: PackKind } | null = null;
+    if (bundle !== undefined && bundle.length > 0) {
+      const primary = bundle.findLast((item) => !item.alreadyPublished && item.kind === 'workflow')
+        ?? bundle.findLast((item) => !item.alreadyPublished)
+        ?? bundle.at(-1)!;
+      const digest = await this.bundleDigestOf(unpacked.dir, bundle);
+      if (digest !== null) meta = { pack: primary.pack, version: primary.version, kind: primary.kind, digest };
+    } else {
+      meta = await stagedDigest(unpacked.dir);
+    }
+    if (meta === null || this.#closed) {
       await rm(unpacked.root, { recursive: true, force: true });
       return null;
     }
     while (this.#entries.size >= this.#max) await this.remove(this.#entries.keys().next().value!);
     const created = this.#now();
-    const stage: StagedPack = { ...(space?{space}:{}),id: randomBytes(18).toString('base64url'), by, ...read, created, expires: created + this.#ttlMs };
+    const stage: StagedPack = {
+      ...(space ? { space } : {}),
+      id: randomBytes(18).toString('base64url'),
+      by,
+      ...meta,
+      ...(bundle ? { bundle: bundle.map((item) => ({ ...item })) } : {}),
+      created,
+      expires: created + this.#ttlMs,
+    };
     const timer = setTimeout(() => void background('clean-staging', () => this.remove(stage.id)), this.#ttlMs);
     timer.unref();
     this.#entries.set(stage.id, { stage, root: unpacked.root, dir: unpacked.dir, timer });

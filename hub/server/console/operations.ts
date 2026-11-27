@@ -9,7 +9,7 @@ import { publication, publishingKind, packHome, packPurpose } from './pack-displ
 import { ENVIRONMENT, PERMISSION_ROLE, isPackKind, uiLabelOf } from '../../../contracts/generated/vocabulary.ts';
 import { TRIAL_LOGIN_STOPPED } from '../../connectors/api.ts';
 import { code, href, html, link, liveModule, page, table, type Html } from './html.ts';
-import { actionForm, jobsSection, stageForms, type Form, type JobStore } from './manage.ts';
+import { actionForm, bundleSummaryList, jobsSection, stageForms, type Form, type JobStore } from './manage.ts';
 import { neutralPage, type PageContext, type PageResult } from './context.ts';
 import type { PackStaging } from './staging.ts';
 import { forgetTrialMessage, trialCard, type ForgetOutcome, type TrialOutcome } from './trial.ts';
@@ -104,13 +104,13 @@ export async function systemForgetPage(ctx: PageContext, form: Form, outcome: Fo
 
 function packPage(ctx: PageContext, staging: PackStaging): Html {
   const kind=publishingKind(ctx), label=uiLabelOf('pack_kind',kind);
-  const form = actionForm('pack-stage', ctx.csrf ?? '', html`<div data-fields>${field(`${label} zip 文件`, html`<input type="file" name="archive" accept=".zip,application/zip" required>`, { hint: '发布文件夹压缩成的 zip，文件夹中要有 pack.json', full: true })}</div>`, '上传并校验', { multipart: true, primary: true, kind });
-  const staged = staging.list(ctx.principal.id).filter(stage=>!stage.space&&(stage.kind??'workflow')===kind);
-  const waiting = staged.length === 0 ? '' : html`<div>${card({ title: `暂存的${label}`, tail: chip('等待发布中', 'judgment'), hint: '仅暂存人可见，30 分钟内有效' }, html`<div class="ch-section">${staged.map((stage) => html`<div><p>${technicalCode(`${stage.pack}@${stage.version} · ${stage.digest}`)} <span class="ch-meta">暂存至 ${when(new Date(stage.expires).toISOString())}</span></p>${stageForms(stage, ctx.csrf ?? '')}</div>`)}</div>`)}</div>`;
+  const form = actionForm('pack-stage', ctx.csrf ?? '', html`<div data-fields>${field(`${label}或组合包 zip 文件`, html`<input type="file" name="archive" accept=".zip,application/zip" required>`, { hint: '单个包文件夹压缩成的 zip，或在同一个 zip 内带齐工作流与所依赖的技能/系统/前置工作流包（各自含 pack.json）', full: true })}</div>`, '上传并校验', { multipart: true, primary: true, kind });
+  const staged = staging.list(ctx.principal.id).filter(stage=>!stage.space&&((stage.kind??'workflow')===kind||(stage.bundle?.some(item=>item.kind===kind)??false)));
+  const waiting = staged.length === 0 ? '' : html`<div>${card({ title: `暂存的${label}`, tail: chip('等待发布中', 'judgment'), hint: '仅暂存人可见，30 分钟内有效' }, html`<div class="ch-section">${staged.map((stage) => html`<div><p>${technicalCode(`${stage.pack}@${stage.version} · ${stage.digest}`)}${stage.bundle ? html` <span class="ch-meta">（组合包 ${stage.bundle.length} 个包）</span>` : ''} <span class="ch-meta">暂存至 ${when(new Date(stage.expires).toISOString())}</span></p>${stage.bundle ? bundleSummaryList(stage.bundle) : ''}${stageForms(stage, ctx.csrf ?? '')}</div>`)}</div>`)}</div>`;
   const kinds = ([['workflow', '完成有验收要求的任务'], ['skill', '提供通用做法'], ...(ctx.admin ? [['system', '接入业务系统'], ['product', '提供产品知识来源']] as const : [])] as const);
   return html`<section class="ch-section" aria-label="选择发布用途"><p>${packPurpose(kind)}</p>${segments('发布用途', kinds.map(([value, text]) => ({ href: href(operationsPackPath(), { kind: value }), label: text, current: value === kind })))}<p class="ch-meta">选择的是发布入口；上传内容的类型仍由 pack.json 声明并按原规则校验。</p></section>${steps(['上传', '发布校验', '发布', '完成'], 0)}
 <section class="ch-section" data-columns="2">
-${card({ title: `上传${label}`, hint: '上传人需为维护人；先检查结构、样例和来源，检查正确后暂存 30 分钟，确认发布时重新检查，相同内容不重复发布。' }, html`${form}`)}
+${card({ title: `上传${label}`, hint: '上传人需为维护人；先校验包依赖闭包与结构/样例/来源（支持单包 zip 或一次带齐依赖的组合包 zip），检查正确后暂存 30 分钟，确认发布时按拓扑顺序逐一发布，相同内容不重复发布。' }, html`${form}`)}
 ${card({ title: '在运行 Hub 的服务器上发布',hint:'维护人在运行 Hub 的服务器上先检查再发布，检查与记录和控制台相同。' }, html`<pre class="ch-quote"><code>${'circle-hub pack publish <文件夹> --dry-run\ncircle-hub pack publish <文件夹>'}</code></pre><p>${link(packHome(kind).path,'查看已发布版本')}</p>`)}
 </section>${waiting}`;
 }
