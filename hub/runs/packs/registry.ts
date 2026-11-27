@@ -103,7 +103,7 @@ export interface PackRegistry {
   /** Publishes the pack in `directory` for its owner (T02); every refusal comes back as problems, never half a publication. */
   publish(owner: Principal, directory: string, options?:{answerRequests?:readonly string[]}): Promise<PublishOutcome>;
   /** Runs every check and refusal of publish for the pack in `directory` and stores nothing (pack publish --dry-run). */
-  check(owner: Principal, directory: string, options?:{answerRequests?:readonly string[];deferCredentials?:boolean}): Promise<PublishCheck>;
+  check(owner: Principal, directory: string, options?:{answerRequests?:readonly string[];deferCredentials?:boolean;stagedSkills?:ReadonlyMap<string,EmbeddedSkill>}): Promise<PublishCheck>;
   /**
    * Admin: withdraws a published version (R01 R[1], T02 R[4]); existing runs keep it, new runs cannot use it (T02 R[6]). For
    * anyone else absent and forbidden are the same AccessError. Refused (ConflictError with the fix) when the version is the
@@ -673,12 +673,22 @@ class Registry implements PackRegistry {
     return new Map([...rows].map(([id,users])=>[id,users.filter(user=>user!==WHOLE_HUB)]));
   }
 
-  packsFor(userId: string): Promise<string[]> {
-    return this.#records.authorizations.packsFor(userId);
+  async packsFor(userId: string): Promise<string[]> {
+    const assigned = await this.#records.authorizations.packsFor(userId);
+    if (userId === WHOLE_HUB) return assigned;
+    const account = await this.#records.principals.get(userId);
+    if (account === null || account.disabled || account.deleted_at || account.role !== 'admin') return assigned;
+    const workflows = (await this.listPacks()).filter((pack) => pack.kind === 'workflow' && pack.latest !== null).map((pack) => pack.id);
+    return [...new Set([...assigned, ...workflows])].sort();
   }
 
   async canUse(userId: string, packId: string): Promise<boolean> {
-    if(await this.#kindOf(packId)==='skill'){const user=await this.#records.principals.get(userId);return !!user&&!user.disabled&&(await this.installedSkills()).some(p=>p.info.id===packId);}
+    const account = await this.#records.principals.get(userId);
+    if (account === null || account.disabled || account.deleted_at) return false;
+    const versions = await this.#versions(packId);
+    const kind = versions[0]?.kind ?? null;
+    if (kind === 'skill') return (await this.installedSkills()).some((p) => p.info.id === packId);
+    if (kind === 'workflow' && account.role === 'admin') return versions.some((v) => !v.withdrawn);
     return this.#records.authorizations.canUse(userId, packId);
   }
 
@@ -755,7 +765,7 @@ class Registry implements PackRegistry {
     throw new Error('a publication ended as a check');
   }
 
-  async check(owner: Principal, directory: string, options:{answerRequests?:readonly string[];deferCredentials?:boolean}={}): Promise<PublishCheck> {
+  async check(owner: Principal, directory: string, options:{answerRequests?:readonly string[];deferCredentials?:boolean;stagedSkills?:ReadonlyMap<string,EmbeddedSkill>}={}): Promise<PublishCheck> {
     const outcome = await this.#publication(owner, directory, options, true);
     if (!outcome.ok || !('created' in outcome)) return outcome;
     throw new Error('a check ended as a publication');
@@ -765,7 +775,7 @@ class Registry implements PackRegistry {
    * Publication and its check share every step up to the first write: a check (`dryRun`) runs every refusal, the product
    * variable names under their locks included, and stops before the bytes, the pack_version record and the decision.
    */
-  async #publication(owner: Principal, directory: string, options:{answerRequests?:readonly string[];deferCredentials?:boolean}, dryRun: boolean): Promise<PublishOutcome | PublishCheck> {
+  async #publication(owner: Principal, directory: string, options:{answerRequests?:readonly string[];deferCredentials?:boolean;stagedSkills?:ReadonlyMap<string,EmbeddedSkill>}, dryRun: boolean): Promise<PublishOutcome | PublishCheck> {
     const refuse = (problems: PackProblem[], report: PublishReport | null = null): PublishOutcome => ({ ok: false, problems, report });
     const account = await this.account(owner);
     if (account === null) return refuse([problem('publish.account', '.', '发布人不是有效的 Hub 账号（不存在或已停用）', '用有效的账号发布')]);
@@ -804,10 +814,21 @@ class Registry implements PackRegistry {
       if (kind !== null && kind !== manifest.kind) {
         return refuse([problem('publish.kind_changed', 'pack.json', `包 ${manifest.id} 已发布的版本是${labelOf('pack_kind', kind)}，这一版写的是${labelOf('pack_kind', manifest.kind)}`, '种类不能改；换一个包号发布', { field: '/kind' })]);
       }
-      const validation = await validatePack(read.pack, { policy: this.#options.policy,deferCredentials:dryRun&&options.deferCredentials });
+      const validation = await validatePack(read.pack, {
+        policy: this.#options.policy,
+        deferCredentials: dryRun && options.deferCredentials,
+      });
       if (!validation.ok) return refuse(validation.problems);
-      if(manifest.dependencies?.some(dep=>dep.space))return refuse([problem('publish.personal_dependency','pack.json','团队发布不能依赖个人空间中的通用技能','先将依赖发布并安装到团队，再移除依赖的个人空间限定')]);
-      const embedded=await embeddedProblems(manifest,(pack,version)=>this.embeddedSkill(pack,version));if(embedded.length)return refuse(embedded);
+      if (manifest.dependencies?.some((dep) => dep.space)) {
+        return refuse([problem('publish.personal_dependency', 'pack.json', '团队发布不能依赖个人空间中的通用技能', '先将依赖发布并安装到团队，再移除依赖的个人空间限定')]);
+      }
+      const embedded = await embeddedProblems(
+        manifest,
+        async (pack, version) =>
+          (dryRun ? options.stagedSkills?.get(packVersionKey(pack, version)) : undefined) ??
+          this.embeddedSkill(pack, version),
+      );
+      if (embedded.length) return refuse(embedded);
       // validatePack refuses these too; nothing below may run for a version no reference can name.
       const unnamable = versionProblems(manifest);
       if (unnamable.length > 0) return refuse(unnamable);

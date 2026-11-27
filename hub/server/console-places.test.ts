@@ -384,6 +384,10 @@ describe('operations and commands', () => {
     const disabled=await get(`/console/team/${other.user.id}`,admin);
     assert.ok(disabled.body.includes(uiLabelOf('account_status','disabled')));
     assert.doesNotMatch(disabled.body,/使用中/);
+    const otherAdmin=await server.createUser('默认可用管理员','admin');
+    const adminWorkflow=await get(`/console/team/${otherAdmin.user.id}?workflow=review`,admin);
+    assert.match(adminWorkflow.body,/可使用（管理员默认可用，无需分配）/);
+    assert.doesNotMatch(adminWorkflow.body,/action="\/console\/admin\/do\/pack-assign"/);
   });
   test('registered management forms and remaining command dialogs retain exact administrative targets', async () => {
     const user = await member();

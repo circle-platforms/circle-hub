@@ -10,6 +10,7 @@ export {primaryRunResult,runTaskResult,runPendingCount,runStatistics} from './st
 // ---------------------------------------------------------------- pack registry (T01 T02 B04)
 export { createPackRegistry, PACK_VERSION_SCHEMA, productNameKey } from './packs/registry.ts';
 export type { ActiveProduct, OpenedPack, PackRegistry, PackRegistryOptions, RegistryRecords } from './packs/registry.ts';
+export type { EmbeddedSkill } from './packs/embedded.ts';
 export { PersonalPacks } from './packs/personal.ts';
 
 export { createPackCatalog, createPacksPort, createWorkflowStore, boundProducts, packSummary, localToolsOf } from './packs/ports.ts';
@@ -27,7 +28,7 @@ export type { FunctionEntry, ImportPolicy } from './packs/imports.ts';
 export { PackFileError } from './packs/load.ts';
 export type { TamperEvent } from './packs/extract.ts';
 export {sweepPackStages} from './packs/extract.ts';
-export { compareVersions, highestVersion, isCanonicalVersion, MAX_PACK_REF_LENGTH, parsePackRef } from './packs/versions.ts';
+export { compareVersions, highestVersion, isCanonicalVersion, MAX_PACK_REF_LENGTH, packVersionKey, parsePackRef } from './packs/versions.ts';
 export { packChanges, type PackFileChange } from './packs/changes.ts';
 export type { PackRef } from './packs/versions.ts';
 export { DEFAULT_PACK_LIMITS } from './packs/types.ts';

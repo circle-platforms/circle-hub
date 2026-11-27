@@ -15,13 +15,16 @@ import {technicalCode} from './presentation.ts';
 //
 // The first administrator is created at /console/setup with the one-time setup code (`circle-hub setup-code`) while no
 import { randomBytes } from 'node:crypto';
-import { rm } from 'node:fs/promises';
+import { lstat, rm } from 'node:fs/promises';
+import { join } from 'node:path';
 import { ENVIRONMENT, PERMISSION_ROLE, isEnvironment, uiLabelOf, type PackKind } from '../../../contracts/generated/vocabulary.ts';
 import { initialPassword, passwordPolicyProblem } from '../../records/api.ts';
 import type { Principal } from '../../records/api.ts';
+import { MANIFEST_FILE } from '../../runs/api.ts';
 import type { CommandBridge, CommandRun } from '../command-bridge.ts';
+import { discoverPackBundle, formatMissingDependencies, PackBundleError, planPackBundle } from '../pack-bundle.ts';
 import { NEUTRAL, neutralPage } from './context.ts';
-import { stagedDigest, type PackStaging, type StagedPack } from './staging.ts';
+import { stagedDigest, type PackStaging, type StagedBundleItem, type StagedPack } from './staging.ts';
 import { checkSetupCode, removeSetupCode } from '../setup-code.ts';
 import { code, html, link, liveModule, page, pre, section, table, type Html, type PageChrome } from './html.ts';
 import { circleEntry, originOf } from './context.ts';
@@ -660,14 +663,20 @@ export interface PublishStageResult {
   refused: StepRefusal | null;
 }
 
+/** Renders an ordered pack list when staging or checking a multi-pack bundle. */
+export function bundleSummaryList(items: readonly StagedBundleItem[]): Html {
+  return html`<ul class="ch-plain-list">${items.map((item) => html`<li>${technicalCode(`${item.pack}@${item.version}`)} <span class="ch-meta">${uiLabelOf('pack_kind', item.kind)}${item.alreadyPublished ? ' · 已在 Hub 发布（同内容将跳过）' : ''}</span></li>`)}</ul>`;
+}
+
 /**
  * Checks an uploaded zip as the signed-in administrator (`token`): unpacked into a private temporary directory, checked
- * with the dry run of `pack publish --stage`, then kept in the staging store when it passed and is new, removed otherwise.
+ * for multi-pack discovery and dependency closure over (uploaded ∪ already-published), then checked with the dry run of
+ * `pack publish --stage` and kept in the staging store when new.
  */
 export async function stagePack(ctx: PageContext, deps: ManageDeps, token: string, upload: Buffer | undefined): Promise<StageResult> {
   const none = { run: null, stage: null, published: null };
   if (deps.bridge === undefined) return { ...none, refused: { status: 503, message: BRIDGE_MISSING } };
-  if (upload === undefined || upload.length === 0) return { ...none, refused: { status: 400, message: `请选择要上传的${uiLabelOf('pack_kind',publishingKind(ctx))} zip 文件` } };
+  if (upload === undefined || upload.length === 0) return { ...none, refused: { status: 400, message: `请选择要上传的${uiLabelOf('pack_kind', publishingKind(ctx))} zip 文件` } };
   let unpacked: { root: string; dir: string };
   try {
     unpacked = await unpackZip(upload);
@@ -677,11 +686,47 @@ export async function stagePack(ctx: PageContext, deps: ManageDeps, token: strin
   }
   let kept = false;
   try {
+    let discovered;
+    try {
+      discovered = await discoverPackBundle(unpacked.dir);
+    } catch (error) {
+      if (error instanceof PackBundleError) return { ...none, refused: { status: 400, message: error.message } };
+      throw error;
+    }
+    const listed = await ctx.deps.packs.list(ctx.principal);
+    let orderedBundle: StagedBundleItem[] | undefined;
+    if (discovered === null) {
+      // Preserve single-pack CLI error output when root pack.json is unreadable, and reject empty zips cleanly.
+      const hasRootManifest = (await lstat(join(unpacked.dir, MANIFEST_FILE)).catch(() => null)) !== null;
+      if (!hasRootManifest) return { ...none, refused: { status: 400, message: '上传的 zip 里没有找到有效的 pack.json' } };
+    } else {
+      const plan = planPackBundle(discovered, listed);
+      if (plan.duplicate !== null) return { ...none, refused: { status: 400, message: plan.duplicate } };
+      if (plan.cycle !== null) return { ...none, refused: { status: 400, message: plan.cycle } };
+      if (plan.missing.length > 0) return { ...none, refused: { status: 409, message: formatMissingDependencies(plan.missing) } };
+      if (discovered.mode === 'bundle') {
+        orderedBundle = plan.ordered.map((entry) => ({
+          pack: entry.id,
+          version: entry.version,
+          kind: entry.kind,
+          digest: entry.digest,
+          alreadyPublished: listed.some((pack) => !pack.withdrawn && (!pack.space || pack.space === 'team') && pack.id === entry.id && pack.version === entry.version && pack.digest === entry.digest),
+        }));
+      }
+    }
+
     const run = withoutPaths(await deps.bridge.run(['pack', 'publish', unpacked.dir, '--stage', '--dry-run'], { token }), unpacked.dir, unpacked.root);
     deps.log(`控制台管理操作 pack publish --dry-run（${ctx.principal.name}）：退出码 ${run.code}`);
     if (run.code !== 0) return { run, stage: null, published: null, refused: null };
+    if (orderedBundle !== undefined) {
+      if (orderedBundle.every((item) => item.alreadyPublished)) {
+        const tail = orderedBundle.at(-1)!;
+        return { run, stage: null, published: { pack: tail.pack, version: tail.version }, refused: null };
+      }
+      kept = true;
+      return { run, stage: await deps.staging.add(ctx.principal.id, unpacked, undefined, orderedBundle), published: null, refused: null };
+    }
     const read = await stagedDigest(unpacked.dir);
-    const listed = read === null ? [] : await ctx.deps.packs.list(ctx.principal);
     if (read !== null && listed.some((pack) => pack.id === read.pack && pack.version === read.version && pack.digest === read.digest && !pack.withdrawn)) {
       return { run, stage: null, published: { pack: read.pack, version: read.version }, refused: null };
     }
@@ -702,8 +747,9 @@ export async function publishStage(ctx: PageContext, deps: ManageDeps, token: st
   if (taken === null) return { run: null, stage: null, refused: { status: 404, message: NEUTRAL } };
   const { stage, dir } = taken;
   try {
-    if(stage.space)return {run:null,stage,refused:{status:404,message:NEUTRAL}};
-    if ((await stagedDigest(dir))?.digest !== stage.digest) return { run: null, stage, refused: { status: 409, message: '暂存内容在校验后发生了变化，未发布；请重新上传并校验' } };
+    if (stage.space) return { run: null, stage, refused: { status: 404, message: NEUTRAL } };
+    const digestNow = stage.bundle ? await deps.staging.bundleDigestOf(dir, stage.bundle) : (await stagedDigest(dir))?.digest ?? null;
+    if (digestNow !== stage.digest) return { run: null, stage, refused: { status: 409, message: '暂存内容在校验后发生了变化，未发布；请重新上传并校验' } };
     const run = withoutPaths(await deps.bridge.run(['pack', 'publish', dir, '--stage'], { token }), dir);
     deps.log(`控制台管理操作 pack publish（${ctx.principal.name}）：退出码 ${run.code}`);
     return { run, stage, refused: null };
@@ -751,7 +797,12 @@ export function stageResultPage(ctx: PageContext, result: StageResult): PageResu
   const run = result.run!;
   const stage = result.stage;
   const next = stage !== null
-    ? card({ title: '发布',hint:'确认后写入发布记录；暂存 30 分钟内有效，过期后需重新上传。', tail: chip('等待发布中', 'judgment'), meta: html`暂存至 ${when(new Date(stage.expires).toISOString())}` }, html`<p>${uiLabelOf('pack_kind',stage.kind??publishingKind(ctx))} 已暂存 ${technicalCode(`${stage.pack}@${stage.version} · ${stage.digest}`)}。</p>${stageForms(stage, ctx.csrf ?? '')}`)
+    ? card(
+        { title: '发布', hint: '确认后按依赖顺序写入发布记录；暂存 30 分钟内有效，过期后需重新上传。', tail: chip('等待发布中', 'judgment'), meta: html`暂存至 ${when(new Date(stage.expires).toISOString())}` },
+        stage.bundle
+          ? html`<p>组合包已按依赖拓扑序暂存 ${technicalCode(`${stage.bundle.length} 个包`)}：</p>${bundleSummaryList(stage.bundle)}${stageForms(stage, ctx.csrf ?? '')}`
+          : html`<p>${uiLabelOf('pack_kind', stage.kind ?? publishingKind(ctx))} 已暂存 ${technicalCode(`${stage.pack}@${stage.version} · ${stage.digest}`)}。</p>${stageForms(stage, ctx.csrf ?? '')}`,
+      )
     : result.published !== null
       ? callout('info', html`相同内容已发布为 ${technicalCode(`${result.published.pack}@${result.published.version}`)}，无需再次发布；未暂存。`)
       : run.code === 0
@@ -788,7 +839,7 @@ export async function publishFollowUp(ctx: PageContext, stage: StagedPack | unde
     const teamField = teams.length === 0
       ? html`<p class="ch-meta">尚无团队；请先在团队页新建，再分配这个工作流。</p>`
       : html`${field('团队', selectControl('team', teams.map((row) => ({ value: row.id, label: row.name })), undefined, { required: true }))}<input type="hidden" name="pack" value="${stage.pack}">`;
-    return card({ title: '分配给团队', hint: '工作流须分配给团队后，成员才能使用；下拉显示团队名。' },
+    return card({ title: '分配给团队', hint: '启用的管理员默认可用已发布的团队工作流；普通成员须通过团队或个人分配后才能使用；下拉显示团队名。' },
       teams.length === 0 ? teamField : postForm({
         action: '/console/admin/do/pack-assign-team',
         csrf,

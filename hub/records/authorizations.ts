@@ -230,7 +230,7 @@ export class RecordAuthorizations implements Authorizations {
   async packsFor(user: string): Promise<string[]> {
     if (user === WHOLE_HUB) return this.#wholeHubPacks();
     if (!UserId.safeParse(user).success) return [];
-    const snapshot = requestPermissions(user) ?? await captureRequestPermissions(this.#db,{id:user,name:user,role:'user'},this.#now());
+    const snapshot = requestPermissions(user) ?? await captureRequestPermissions(this.#db, user, this.#now());
     return snapshot.packs();
   }
   async packsForMany(users: readonly string[]): Promise<Map<string,string[]>> {
@@ -258,7 +258,7 @@ export class RecordAuthorizations implements Authorizations {
   }
   async canUseResource(user: string, resource: string): Promise<boolean> {
     if (!UserId.safeParse(user).success || !isTerm(resource)) return false;
-    const snapshot=requestPermissions(user)??await captureRequestPermissions(this.#db,{id:user,name:user,role:'user'},this.#now());
+    const snapshot=requestPermissions(user)??await captureRequestPermissions(this.#db, user, this.#now());
     return snapshot.canUseResource(resource);
   }
   async assignTeam(by: Principal, team: string, pack: string, options: {expiresAt?:string|null;note?:string|null} = {}): Promise<AuthorizationRecord> {

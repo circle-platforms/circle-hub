@@ -70,7 +70,7 @@ export async function packsPage(ctx: PageContext, kind: PlaceKind = 'workflow'):
   const canPublish=await ctx.deps.records.authorizations.canPublish(ctx.principal.id);
   const body=await spaceLayout(ctx,liveModule('packs',['pack.published'],await packList(ctx,listings,scope,kind)),listings,kind);
   return { status: 200, body: page(ctx.chrome(place.title, {
-    active: place.active, hint: packPurpose(kind)+'这里只列出当前账户可用的内容。',
+    active: place.active, hint: packPurpose(kind)+'这里只列出当前账户可用的内容；发布时可传单包或一次带齐依赖的组合包。',
     actions:html`${button(PERSONAL_PUBLISH,`发布我的${noun}`,{icon:'upload'})}${canPublish?button(operationsPackPath(), '发布到团队', {primary:true,icon:'upload',...(kind==='workflow'?{}:{params:{kind}})}):html`<span title="没有发布权。可以先把我的${noun}分享给指定成员使用；发布权由管理员在团队页设置">${submitButton('发布到团队', { secondary: true, disabled: true })}</span>`}`,
   }), body) };
 }

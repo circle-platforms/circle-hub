@@ -125,7 +125,12 @@ export function fakeDeps(
     config,
     records,
     memberCapabilities: (by, userId, packSummaries) => memberCapabilities(records, {
-      canUsePack: (target, pack) => records.authorizations.canUse(target.id, pack),
+      canUsePack: async (target, pack) => {
+        const stored = await records.principals.get(target.id);
+        if (!stored || stored.disabled || stored.deleted_at) return false;
+        if (stored.role === 'admin' && workflows.packs.some(p => p.id === pack && p.kind === 'workflow')) return true;
+        return records.authorizations.canUse(target.id, pack);
+      },
       publicWorkflowIds: async () => workflows.packs.filter(pack => pack.kind === 'workflow' && pack.summary !== null).map(pack => pack.id),
       packs: target => packSummaries !== undefined ? Promise.resolve(packSummaries) : workflows.summaries(target),
       connections: async target => (await fakes.resources.list(target)).map(item => ({

@@ -348,3 +348,33 @@ test('summaries forward optional manifest engines on workflows and installed ski
   assert.ok(PackSummary.safeParse(flow).success);
   assert.ok(PackSummary.safeParse(skill).success);
 });
+
+test('enabled admins use published team workflows by default while withdrawn, disabled, unknown and ungranted personal workflows remain excluded (R01 R[1])', async (t) => {
+  const bed = await testbed(t);
+  await bed.publish(bed.alice, workflowPack());
+  await bed.publish(bed.alice, workflowPack({ id: 'retired-flow' }));
+  await bed.registry.retire(bed.admin, 'retired-flow', '1.0.0');
+  const priv = await bed.registry.personal!.publish(bed.carol, (await bed.write(workflowPack({ id: 'carol-private' }))).dir);
+  assert.equal(priv.ok, true);
+  const created = await bed.kit.principals.createUser(bed.admin, '管理员乙', 'admin');
+  const admin2: Principal = { id: created.id, name: created.name, role: created.role };
+  const store = createWorkflowStore(bed.registry);
+  const catalog = createPackCatalog(bed.registry);
+
+  assert.equal((await store.forUser(admin2, 'demo-review'))?.manifest.id, 'demo-review');
+  assert.equal(await store.absence?.(admin2, 'demo-review@1.0.0'), null);
+  assert.deepEqual((await store.summaries(admin2)).map((s) => s.id), ['demo-review']);
+  assert.equal((await catalog.list(admin2)).some((item) => item.id === 'demo-review'), true);
+  assert.equal(await store.absence?.(admin2, 'retired-flow@1.0.0'), 'withdrawn');
+  assert.equal(await store.forUser(admin2, 'carol-private', bed.carol.id), null);
+  assert.equal(await store.absence?.(admin2, 'carol-private', bed.carol.id), 'unassigned');
+  assert.equal(await store.forUser(bed.bob, 'demo-review'), null);
+  assert.equal(await store.absence?.(bed.bob, 'demo-review@1.0.0'), 'unassigned');
+  assert.equal(await store.forUser(ghost, 'demo-review'), null);
+  assert.deepEqual(await store.summaries(ghost), []);
+
+  await bed.kit.principals.setDisabled(bed.admin, admin2.id, true);
+  assert.equal(await store.forUser(admin2, 'demo-review'), null);
+  assert.equal(await store.absence?.(admin2, 'demo-review@1.0.0'), 'disabled');
+  assert.deepEqual(await store.summaries(admin2), []);
+});

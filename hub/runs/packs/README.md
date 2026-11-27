@@ -168,9 +168,11 @@ artifact under verification, W02 F[7]), `publish.author_samples_only`.
    not match is moved to `.quarantine/` (kept for inspection), reported to `onTamper` and rebuilt from the verified objects.
    One build per digest at a time in a process.
 8. **Ports.** Every call re-reads the account (absent or disabled: null or empty; the role stored now, not the one in the
-   Principal). `WorkflowStore.forUser` needs the pack assigned to the caller, admins included; absent, unassigned, withdrawn,
-   unknown, malformed and other kinds give the same `null`. `summaries` lists the newest usable version of every assigned
-   workflow pack; `products` are the names of the bound lines, `repair_rounds` the most rounds any repair row allows.
+   Principal). `WorkflowStore.forUser` lets enabled administrators use every published, non-withdrawn team workflow pack
+   without an assignment (R01 R[1]), while other callers need an assignment and personal-space packs keep their owner or
+   explicitly shared audience; absent, unassigned, withdrawn, unknown, malformed and other kinds give the same `null`.
+   `summaries` lists the newest usable version of every usable workflow pack; `products` are the names of the bound lines,
+   `repair_rounds` the most rounds any repair row allows.
    `PacksPort` shows workflow and system packs by reference and product packs only while active; `readableProducts` is the
    lines bound by the assigned workflow packs (`product.id`, else every active product pack offering every required catalog),
    and every active line for admins. `PackCatalogPort` lists for a user the newest usable version of each assigned workflow
@@ -282,7 +284,6 @@ test file (`hub/testing/postgres.ts`) for the registry and port tests, and run p
 
 ## Open questions
 
-- Should admins use workflow packs without being assigned them? Here they need an assignment like everyone else.
 - Should the W02 F[7] `reject` rule refuse instead of warn?
 - A withdrawal that would put a colliding version in use is refused with the fix to deactivate first. Should it instead
   deactivate the pack itself as part of the admin's decision?
