@@ -16,7 +16,7 @@ import type {PgPersonalSync} from './personal-sync.ts';
 import type {PgPersonalPayloads} from './personal-payloads.ts';
 export type { SpaceIndexScope, SpaceIndexState, SpaceSearchDocument, SpaceSearchIndex, SpaceSearchRow } from './space-index.ts';
 export { PRODUCT_QUOTA_PREFIX, pathKey } from './space-index.ts';
-export type { MemberHandover, MemberHandoverItem, MemberDeletionPreview } from './member-deletions.ts';
+export type { MemberAssetHandover, MemberHandover, MemberHandoverItem, MemberLeaseHandover, MemberDeletionPreview } from './member-deletions.ts';
 export {withReadScope,retireReadScope,scopedRecordStore,memoReadPort,memoReadValue,memoReadCall} from './read-scope.ts';
 export { knowledgeTokens } from './space-index.ts';
 // Public surface of the records package (B01 B02 B04 B05 B08, R01, R02). Other packages code against this file only.
@@ -180,7 +180,7 @@ export interface Principals {
   resetPassword(by: Principal, userId: string): Promise<string>;
   changePassword(by: Principal, current: string, next: string): Promise<boolean>;
   setRole(by: Principal, userId: string, role: PermissionRole): Promise<User>;
-  setDisabled(by: Principal, userId: string, disabled: boolean): Promise<User>;
+  setDisabled(by: Principal, userId: string, disabled: boolean, options?: { beforeDisable?: (target: User, tx: Transaction) => Promise<void> }): Promise<User>;
   /**
    * Admins rename an account, a disabled one included: same name rules as createUser. Refused (ConflictError) for a deleted
    * member, an unchanged name and a name a live account holds (a deleted member's name is free, as for createUser).
@@ -1033,7 +1033,7 @@ export {type MemoryIndex,type MemoryHead} from './memory-index.ts';
 export type {PurgeRequester,PurgePending,PurgeRequestBody} from './personal-sync.ts';
 export type PersonalSyncStore=Pick<PgPersonalSync,'state'|'purgeRequests'|'confirmPurge'|'usageForSpace'|'stableItem'|'registerClient'|'openSession'|'inventory'|'missing'|'upload'|'download'|'operation'|'abort'|'collect'|'object'|'limits'|'resume'|'transact'|'fingerprint'|'head'|'stage'|'bindings'|'note'|'nativeBytes'|'credit'|'reserve'|'checkpoint'|'retained'|'assertCapacity'|'commit'|'result'|'sourceBytes'|'memoryProjection'|'modeCheck'|'changeMode'|'modeOperation'|'memberMetadata'|'sessionClient'>;
 export interface RecordsKit {
-  memberDeletions?: Pick<import('./member-deletions.ts').PgMemberDeletions,'preview'|'prepare'|'finish'|'status'|'registerCacheRoot'|'registerBotFilesRoot'|'registerHandover'>;
+  memberDeletions?: Pick<import('./member-deletions.ts').PgMemberDeletions,'preview'|'prepare'|'finish'|'status'|'registerCacheRoot'|'registerBotFilesRoot'|'registerHandover'|'registerLeaseHandover'>;
   personalSync?:PersonalSyncStore;
   personalPayloads?:Pick<PgPersonalPayloads,'scope'|'account'|'withStagingSlot'|'stage'|'holdPack'|'get'|'put'|'object'|'inspect'|'cleared'|'purge'|'mode'|'purgedRunOriginals'>;
   memoryIndex?:import('./memory-index.ts').MemoryIndex;

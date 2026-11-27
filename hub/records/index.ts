@@ -96,7 +96,7 @@ export async function openRecords(config: RecordsConfig, options: OpenRecordsOpt
   const principals = new PgPrincipals(db, now, store, getAuditKey);
   const teams = new PgTeams(db, store, objects, principals, authorizations, now);
   const variables = new RecordVariables({ database: db, store, objects, vault, principals, authorizations, now });
-  const memberDeletions=new PgMemberDeletions(db,store,store.personalPayloads,now,getAuditKey);
+  const memberDeletions=new PgMemberDeletions(db,store,store.personalPayloads,now,getAuditKey,authorizations);
   memberDeletions.registerCacheRoot(join(config.dataDir,'packs','personal'));
   memberDeletions.registerCacheRoot(join(config.dataDir,'packs'),{shared:true});
   memberDeletions.registerBotFilesRoot(join(config.dataDir,'bot-runtime','files'));

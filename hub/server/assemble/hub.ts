@@ -46,6 +46,7 @@ import {
 import type { AssembleFunction, CommandIo, ExecutorView, ServerDeps } from '../api.ts';
 import { createDocs, routeDocs, type Docs } from '../docs.ts';
 import { CallNotes, withCallNotes } from './notes.ts';
+import { attachLeaseHandover } from '../member-deletion.ts';
 import { terminalSafe } from './terminal.ts';
 import { requireVaultKey } from './vault.ts';
 
@@ -212,6 +213,7 @@ export async function assembleHub(config: HubConfig, records: RecordsKit, option
   // keep a read-only command from opening a pool it does not need.
   const leaseDatabase = options.leases === undefined ? new Database(createPool(config.database, 2)) : null;
   const leases = options.leases === null ? undefined : options.leases ?? new LeaseService(leaseDatabase!, { records: records.store, ...(now === undefined ? {} : { now: async () => now() }) });
+  if (leases) attachLeaseHandover(records, leases);
   const environments = leases ? new MemberEnvironments(records, new ExecutorRegistry(records), leases, (actor, id) => canUseEnvironment(records, actor, id)) : null;
   let dispatch: DispatchService | null = null;
   const engineDeps:RunsEngineDeps = {

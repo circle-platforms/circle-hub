@@ -25,7 +25,7 @@ import type {SkillDependency} from '../../../contracts/src/skills.ts';
 export const PERSONAL_PACK_HANDOVER_KEY='personal.pack.handover.from';
 export class PersonalPacks {
   #options:PackRegistryOptions; #team:PackRegistry; #extractor:Extractor; #writes:Promise<unknown>=Promise.resolve();
-  constructor(options:PackRegistryOptions,team:PackRegistry){this.#options=options;this.#team=team;options.records.memberDeletions?.registerCacheRoot(join(options.extractDir,'personal'));options.records.memberDeletions?.registerCacheRoot(options.extractDir,{shared:true});options.records.memberDeletions?.registerHandover({plan:(admin,member,tx)=>this.handoverPlan(admin,member,tx),transfer:(by,member,tx)=>this.handover(by,member,tx)});this.#extractor=new Extractor({root:join(options.extractDir,'personal'),onTamper:options.onTamper});}
+  constructor(options:PackRegistryOptions,team:PackRegistry){this.#options=options;this.#team=team;options.records.memberDeletions?.registerCacheRoot(join(options.extractDir,'personal'));options.records.memberDeletions?.registerCacheRoot(options.extractDir,{shared:true});options.records.memberDeletions?.registerHandover({plan:(admin,member,tx)=>this.handoverPlan(admin,member,tx),transfer:(by,member,tx,recipient)=>this.handover(by,member,tx,recipient)});this.#extractor=new Extractor({root:join(options.extractDir,'personal'),onTamper:options.onTamper});}
   #now(){return (this.#options.now?.()??new Date()).toISOString();}
   async #account(by:Principal){const account=await this.#team.account(by);if(!account)throw new AccessError('对象不存在或无权读取');return account;}
   async #own(by:Principal,space=by.id){by=await this.#account(by);if(by.id!==space)throw new AccessError('对象不存在或无权读取');return by;}
@@ -195,13 +195,14 @@ export class PersonalPacks {
   }
   /**
    * Inside the deletion transaction: append exact copies (manifest, files, captures and the original check report) in
-   * the administrator's own space, each with a personal_pack_transfer record naming the member. Grants do not move.
+   * the receiving administrator's own space, each with a personal_pack_transfer record naming the member. Grants do not move.
    */
-  async handover(by:Principal,member:string,tx:Transaction):Promise<number>{
-    const plan=(await this.handoverPlan(by.id,member,tx)).filter(item=>item.status===MemberHandoverStatusSchema.enum.transfer);if(!plan.length)return 0;
-    await this.#options.records.store.lock('knowledge-space:'+by.id,tx);
-    for(const pack of [...new Set(plan.map(item=>item.pack))].sort())await this.#options.records.store.lock('personal-pack:'+personalPackKey(by.id,pack),tx);
-    by=await this.#options.records.principals.lockActive(by,tx);
+  async handover(by:Principal,member:string,tx:Transaction,recipient?:Principal):Promise<number>{
+    const target=recipient??by;
+    const plan=(await this.handoverPlan(target.id,member,tx)).filter(item=>item.status===MemberHandoverStatusSchema.enum.transfer);if(!plan.length)return 0;
+    await this.#options.records.store.lock('knowledge-space:'+target.id,tx);
+    for(const pack of [...new Set(plan.map(item=>item.pack))].sort())await this.#options.records.store.lock('personal-pack:'+personalPackKey(target.id,pack),tx);
+    const receiving=await this.#options.records.principals.lockActive(target,tx);
     const artifacts=this.#options.records.artifacts,store=this.#options.records.store;if(!store.addIndex)throw new IntegrityError('个人包文件索引端口暂不可用');
     let count=0;
     for(const item of plan){
@@ -209,15 +210,15 @@ export class PersonalPacks {
       const source=PersonalPackVersionBody.parse(record.body),files:Record<string,string>={};
       for(const file of source.manifest.files){
         const bytes=await this.#options.records.objects.get(file.sha256,tx);if(!bytes)throw new IntegrityError('待转移的个人包文件暂不可读');
-        await this.#options.records.objects.put(bytes,'application/octet-stream',tx,by.id,true);
-        if(artifacts&&source.files[file.path]){const artifact=await artifacts.ingest({personalOwner:by.id,accountOwned:true,bytes,mediaType:extname(file.path)==='.json'?'application/json':'text/plain',name:file.path,origin:{upload:{session:null,message:null}},author:{user:by.id,declared:null},provenanceType:'declared',visibility:{readers:[by.id],admins:false,packs:[],shareable:false},readTier:'model_readable'},tx);files[file.path]=artifact.digest;}
+        await this.#options.records.objects.put(bytes,'application/octet-stream',tx,receiving.id,true);
+        if(artifacts&&source.files[file.path]){const artifact=await artifacts.ingest({personalOwner:receiving.id,accountOwned:true,bytes,mediaType:extname(file.path)==='.json'?'application/json':'text/plain',name:file.path,origin:{upload:{session:null,message:null}},author:{user:receiving.id,declared:null},provenanceType:'declared',visibility:{readers:[receiving.id],admins:false,packs:[],shareable:false},readTier:'model_readable'},tx);files[file.path]=artifact.digest;}
       }
       const manifest=await this.#options.records.objects.get(source.digest,tx);if(!manifest)throw new IntegrityError('待转移的个人包清单暂不可读');
-      await this.#options.records.objects.put(manifest,'application/json',tx,by.id,true);
-      const at=this.#now(),body=PersonalPackVersionBody.parse({...source,space:by.id,publisher:by.id,at,files});
-      const stored=await this.#options.records.store.put({kind:'personal_pack_version',schema:'personal-pack-version@1',provenance:'declared',body,index:[{key:'personal.pack.owner',value:by.id},{key:'personal.pack.id',value:personalPackKey(by.id,body.pack)},{key:'personal.pack.digest',value:by.id+'/'+body.digest}]},tx);
+      await this.#options.records.objects.put(manifest,'application/json',tx,receiving.id,true);
+      const at=this.#now(),body=PersonalPackVersionBody.parse({...source,space:receiving.id,publisher:receiving.id,at,files});
+      const stored=await this.#options.records.store.put({kind:'personal_pack_version',schema:'personal-pack-version@1',provenance:'declared',body,index:[{key:'personal.pack.owner',value:receiving.id},{key:'personal.pack.id',value:personalPackKey(receiving.id,body.pack)},{key:'personal.pack.digest',value:receiving.id+'/'+body.digest}]},tx);
       const hashes=[...new Set(body.manifest.files.map(file=>file.sha256))];for(let at=0;at<hashes.length;at+=100)await store.addIndex!(stored.digest,hashes.slice(at,at+100).map(value=>({key:'personal.pack.file',value})),tx);
-      await this.#options.records.store.put({kind:'personal_pack_transfer',schema:'personal-pack-transfer@1',provenance:'declared',body:PersonalPackTransferBody.parse({space:by.id,pack:body.pack,version:body.version,digest:body.digest,source:record.digest,target:stored.digest,by:by.id,at,from:member}),index:[{key:PERSONAL_PACK_HANDOVER_KEY,value:member}]},tx);
+      await this.#options.records.store.put({kind:'personal_pack_transfer',schema:'personal-pack-transfer@1',provenance:'declared',body:PersonalPackTransferBody.parse({space:receiving.id,pack:body.pack,version:body.version,digest:body.digest,source:record.digest,target:stored.digest,by:by.id,at,from:member}),index:[{key:PERSONAL_PACK_HANDOVER_KEY,value:member}]},tx);
       count++;
     }
     return count;

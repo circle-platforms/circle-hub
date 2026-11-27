@@ -2194,7 +2194,10 @@ test('administrator listings mask deleted owners, assignees, lease principals an
  await kit.authorizations.share(actor,newId('run'),[member.id],'合成分享身份回归');
  const api=kit.memberDeletions!,preview=await api.preview(actor,member.id),intent=await api.prepare(actor,{...preview,operation_id:randomUUID()});await api.finish(actor,member.id,intent.operation_id);
  const expected=uiLabelOf('account_display_name','deleted_member')+'（'+member.id+'）';
- const packsListed=await expectOk(admin,['pack','list']);assert.ok(packsListed.text.includes('所有者 '+expected),packsListed.text);assert.ok(packsListed.text.includes('分配给 无'),packsListed.text);assert.ok(!(await kit.authorizations.usersOf(REVIEW_PACK)).includes(member.id));
+ // Per agy-1127-goal.md Step 14 (14-4), member deletion automatically transfers owned team packs to the earliest
+ // active administrator (`actor`), while deleted-member identity masking remains enforced in lease/share/revocation
+ // views (here `openRecords` alone leaves leases unwired so lease list still masks the deleted holder/owner).
+ const packsListed=await expectOk(admin,['pack','list']);assert.ok(packsListed.text.includes('所有者 '+actor.name),packsListed.text);assert.ok(packsListed.text.includes('分配给 无'),packsListed.text);assert.ok(!(await kit.authorizations.usersOf(REVIEW_PACK)).includes(member.id));
  for(const command of [['lease','list'],['share','list']]){const listed=await expectOk(admin,command);assert.ok(listed.text.includes(expected),listed.text);assert.ok(!listed.text.includes(name),listed.text);}
  assert.ok(!packsListed.text.includes(name));assert.equal((await kit.principals.get(member.id))?.name,name);
  const changed=await expectOk(admin,['pack','revoke-publish',member.id]);assert.ok(changed.text.includes(uiLabelOf('account_display_name','deleted_member'))&&changed.text.includes(member.id));assert.ok(!changed.text.includes(name),changed.text);
