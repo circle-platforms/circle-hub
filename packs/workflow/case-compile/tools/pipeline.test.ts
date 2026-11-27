@@ -319,7 +319,7 @@ test('a case Plumb cannot judge goes to a blind fidelity review and is ready onc
   await mkdir(join('cases', '00', 'plan'), { recursive: true }); await writeFile(join('cases', '00', 'plan', '00.json'), '{}');
   await mkdir(join('cases', '00', 'audit'), { recursive: true }); await writeFile(join('cases', '00', 'audit', '00.abcd1234.brief.json'), '{}');
   const step = await next(state, '编写 00', gates(t.run));
-  assert.deepEqual(step.actions.map((a) => [a.label, a.subagent_type]), [['审计 00', 'case-compile:compile-fidelity']]);
+  assert.deepEqual(step.actions.map((a) => [a.label, a.subagent_type]), [['审计 00', 'case-fidelity:fidelity-auditor']]);
   assert.deepEqual(step.running, ['审计 00']);
   const made = t.calls.filter((x) => x.tool === 'case-compile/task-brief.ts').at(-1)!.args;
   assert.deepEqual([made[made.indexOf('--role') + 1], made[made.indexOf('--out') + 1]], ['保真核对', join('cases', '00', 'audit', '00.abcd1234.verdict.json')]);
@@ -436,7 +436,7 @@ test('a judgment Plumb holds for review goes to the blind auditor once; one Plum
   await mkdir(join('cases', '00', 'plan'), { recursive: true }); await writeFile(join('cases', '00', 'plan', '00.json'), '{}');
   await mkdir(audit, { recursive: true }); await writeFile(join(audit, '00.aaaa1111.brief.json'), '{}'); await writeFile(join(audit, '00.aaaa1111.verdict.json'), plumbVerdict('review'));
   const second = await next(state, '编写 00', gates(t.run));
-  assert.deepEqual([second.actions.map((a) => [a.label, a.subagent_type]), c.attempts.write], [[['审计 00', 'case-compile:compile-fidelity']], 1], 'a second opinion, not another writer');
+  assert.deepEqual([second.actions.map((a) => [a.label, a.subagent_type]), c.attempts.write], [[['审计 00', 'case-fidelity:fidelity-auditor']], 1], 'a second opinion, not another writer');
   assert.deepEqual(readdirSync(audit).sort(), ['00.aaaa1111.brief.json', '00.aaaa1111.plumb-review.json'], 'the Plumb judgment is kept beside the brief');
   assert.match(c.review![0]!, /^场景保真：第 1 版计划里有 Plumb 拿不准、标为“待人工复核”的步骤；本次无人值守，改由独立盲审给出结论（Plumb 的原判断保存在 cases\/00\/audit\/[^）]+\.plumb-review\.json）$/);
   await writeFile(join(audit, '00.aaaa1111.verdict.json'), JSON.stringify({ steps: [{ n: 'a2', verdict: 'changed', step_indices: [1], rationale: '合成：盲审也判改变' }] }));
@@ -950,7 +950,7 @@ test('judge model: a written case passes the tree-only command check and the bli
   const c = state.cases[0]!; c.stage = 'writing'; c.attempts = { recompose: 1, write: 1 }; c.record_accepted = true;
   await mkdir(join('cases', '00', 'plan'), { recursive: true }); await writeFile(join('cases', '00', 'plan', '00.json'), '{}');
   const step = await next(state, '编写 00', withoutPlumb(t.run));
-  assert.deepEqual(step.actions.map((a) => [a.label, a.subagent_type]), [['审计 00', 'case-compile:compile-fidelity']]);
+  assert.deepEqual(step.actions.map((a) => [a.label, a.subagent_type]), [['审计 00', 'case-fidelity:fidelity-auditor']]);
   const verify = t.calls.find((x) => x.tool === 'case-compile/cmd-verify-plumb.ts')!;
   assert.deepEqual(verify.args, ['--plans', join('cases', '00', 'plan'), '--run', 'plan-run', '--tree-only']);
   assert.equal(verify.stdin, undefined, 'no key is handed over');
@@ -1191,7 +1191,7 @@ test('judge jev: a written case runs the command check and the fidelity audit wi
   assert.deepEqual(fidelity!.args, ['--run', 'plan-run', '--plans', join('cases', '00', 'plan'), '--briefs', audit, '--judge', 'jev', '--key-stdin']);
   assert.deepEqual([verify!.stdin, fidelity!.stdin], ['synthetic-jev-key\n', 'synthetic-jev-key\n'], 'the Jev key alone, on the first line; no Plumb address or key reaches a tool');
   assert.deepEqual(t.calls.filter((x) => x.tool.startsWith('plumb/') || x.args.includes('--base-url')), [], 'no wake and no Plumb address');
-  assert.deepEqual(step.actions.map((a) => [a.label, a.subagent_type]), [['审计 00', 'case-compile:compile-fidelity']], 'what Jev said releases nothing: a second opinion is asked for');
+  assert.deepEqual(step.actions.map((a) => [a.label, a.subagent_type]), [['审计 00', 'case-fidelity:fidelity-auditor']], 'what Jev said releases nothing: a second opinion is asked for');
   assert.deepEqual(readdirSync(audit).sort(), ['00.aaaa1111.brief.json', '00.aaaa1111.jev-review.json'], 'the Jev judgment is kept beside the brief under its own name');
   assert.equal(c.review!.length, 3);
   assert.match(c.review![0]!, /^判断方式：这次按使用者选定的方式由 Jev（TypeSafe 的线上判断服务）判断命令核验和场景保真，这条用例的原始用例步骤、写出的命令和手册片段发给 TypeSafe（从第一次问 Jev 起）；Jev 的回答是模型的判断，未经确认，一律只作参考，不放行也不拒绝/);
@@ -1648,7 +1648,7 @@ test('judge jev: a question the service rejected is said in the review notes wit
   // The fidelity tool left the brief of this case where it is, with no verdict, as it does for a case it could not put to Jev whole.
   await mkdir(audits, { recursive: true }); await writeFile(join(audits, '00.aaaa1111.brief.json'), '{}');
   const step = await next(state, '编写 00', jevGates(t.run, clockAt()));
-  assert.deepEqual([step.actions.map((a) => [a.label, a.subagent_type]), c.stage, c.attempts.write, c.jev_unanswered, c.pending], [[['审计 00', 'case-compile:compile-fidelity']], 'auditing', 1, undefined, undefined], 'the blind audit is asked, and nothing goes back to the writer');
+  assert.deepEqual([step.actions.map((a) => [a.label, a.subagent_type]), c.stage, c.attempts.write, c.jev_unanswered, c.pending], [[['审计 00', 'case-fidelity:fidelity-auditor']], 'auditing', 1, undefined, undefined], 'the blind audit is asked, and nothing goes back to the writer');
   assert.deepEqual(c.review!.slice(1), [
     `命令核验：第 1 版计划有 2 步 Jev 没有给出答复（${reason}），这些步骤只有命令树核对的结论，没有 Jev 的判断`,
     '命令核验：第 1 版计划有 1 步命令由 Jev 判断，一律只作参考，报告里每一步标需人工复核并带 Jev 给的概率；命令树核对不通过的已经挡住',
@@ -1670,7 +1670,7 @@ test('judge jev: a case whose fidelity state is over the budget of a Jev state w
   // The fidelity tool wrote the brief of the case and no verdict, as it does for a case it does not put to Jev.
   await mkdir(audits, { recursive: true }); await writeFile(join(audits, '00.aaaa1111.brief.json'), '{}');
   const step = await next(state, '编写 00', jevGates(t.run, clockAt()));
-  assert.deepEqual([step.actions.map((a) => [a.label, a.subagent_type]), c.stage, c.attempts.write, c.jev_unanswered, c.pending], [[['审计 00', 'case-compile:compile-fidelity']], 'auditing', 1, undefined, undefined], 'the blind audit is asked, and nothing goes back to the writer');
+  assert.deepEqual([step.actions.map((a) => [a.label, a.subagent_type]), c.stage, c.attempts.write, c.jev_unanswered, c.pending], [[['审计 00', 'case-fidelity:fidelity-auditor']], 'auditing', 1, undefined, undefined], 'the blind audit is asked, and nothing goes back to the writer');
   assert.equal(c.review!.at(-1), '场景保真：第 1 版计划的题面约 39500 个估算 token，超过给 Jev 的题面预算（32768），没有问 Jev；这条用例整个交独立盲审给出结论');
   assert.ok(c.review!.every((line) => !/Jev 的判断（未确认）一律只作参考，逐条交独立盲审/.test(line)), 'no note says that Jev judged the case: it did not');
 });
@@ -1787,4 +1787,92 @@ test('rework forwards --autoid for single-case compiles and rejects conflicting 
   assert.equal(flagOf(opened, '--autoid'), singleState.cases[0]!.autoid);
   assert.equal(opened.includes('--scope'), false);
   assert.equal(opened.includes('--exclude'), false);
+});
+
+test('T8.1 & T8.2: rework short-circuits repeated device-rejected commands before judges and pauses fidelity-vs-device conflicts for user ruling', async () => {
+  await world(1);
+  let gateCalls = 0, fidelityVerdict: 'changed' | 'preserved' = 'changed', returnsRound = 0;
+  const autoid = `990000000000001000`, sources = Object.entries(OTHER_BED_DOCS).map(([slot, external]) => ({ slot, external, reference: 'src:' + external.split('@')[1] }));
+  await writeFile(join('plan-run', 'run.json'), JSON.stringify({ run: OPEN.plan_run, sources }));
+  const t = tools((tool) => {
+    if (tool === 'cmd-verify-plumb.ts' || tool === 'fidelity-brief.ts' || tool === 'fidelity-plumb.ts') gateCalls += 1;
+    if (tool === 'fidelity-apply.ts') {
+      return ok(JSON.stringify({
+        ready: fidelityVerdict === 'preserved',
+        merged: [],
+        attention: fidelityVerdict === 'preserved' ? [] : [{ file: '00.json', state: '未确认', message: '判断错误，步骤 1 改动' }],
+        skipped: [],
+        rows: [{ file: '00.json', n: '1', verdict: fidelityVerdict, step_indices: [0], rationale: '为避开设备拒收改写了命令条件' }],
+      }));
+    }
+    if (tool === 'submit-records.ts') return accepted('n/r00');
+    if (tool === 'open-compile.ts') {
+      const idx = t.calls.filter((c) => c.tool === 'case-compile/open-compile.ts').length + 1;
+      const out = t.calls.findLast((c) => c.tool === 'case-compile/open-compile.ts')!.args;
+      const outPath = out[out.indexOf('--out') + 1]!;
+      writeFileSync(outPath, JSON.stringify({ ...OPENED, schema: 'open-compile@1', plan_run: `run_01rework000000000000000${idx}` }));
+    }
+    if (tool === 'download-run.ts') {
+      const out = t.calls.findLast((c) => c.tool === 'case-compile/download-run.ts')!.args;
+      const dir = out[out.indexOf('--out') + 1]!;
+      mkdirSync(join(dir, 'items'), { recursive: true }); mkdirSync(join(dir, 'briefs'), { recursive: true });
+      writeFileSync(join(dir, 'items', '00.json'), JSON.stringify({ id: 'doc:00', fields: { autoid, title: '合成 00' } }));
+      writeFileSync(join(dir, 'briefs', '00.md'), '合成简报');
+      writeFileSync(join(dir, 'run.json'), JSON.stringify({ run: out[out.indexOf('--run') + 1]!, sources }));
+    }
+    if (tool === 'carry-plans.ts') return ok(JSON.stringify({ schema: 'carry-plans@1', carried: [], needs_recheck: [], skipped: { rework: [autoid] } }));
+    return undefined;
+  });
+  const state = await initState('recompose-run', 'plan-run', OPEN, 'synthetic-model');
+  await writeFile(join('records', '00.json'), '{}');
+  await resume(state, gates(t.run));
+  await next(state, '重组 00', gates(t.run));
+  await mkdir(join('cases', '00', 'plan'), { recursive: true });
+  const badPlan = { item: 'doc:00', handling: 'handled', slots: { plan: [{ text: 'p', quotes: [], data: { steps: [{ object: 'dut0', method: 'cmd_config', args: ['widget bad cmd'], keywords: {}, author_step_refs: ['1'] }], blocks: [], expects: [] } }] } };
+  await writeFile(join('cases', '00', 'plan', '00.json'), JSON.stringify(badPlan));
+  fidelityVerdict = 'preserved';
+  await next(state, '编写 00', gates(t.run));
+  assert.equal(state.cases[0]!.stage, 'ready');
+
+  const writeReturns = async (name: string) => {
+    returnsRound += 1;
+    await mkdir(name, { recursive: true });
+    await writeFile(join(name, 'index.json'), JSON.stringify({
+      schema: 'device-returns@1',
+      jobs: [{ outcome: 'effective', rows: [{ item: autoid, verdict: 'fail', syntax_rejected: [{ command: 'widget bad cmd', token: 'bad', prompt: 'dut0(config)#' }] }] }],
+    }));
+  };
+  await writeReturns('returns-r1');
+  await rework(state, OPENED, 'returns-r1', undefined, gates(t.run));
+  assert.equal(state.cases[0]!.prior_rejections?.length, 1);
+  assert.deepEqual(state.cases[0]!.prior_rejections![0]!.author_step_refs, ['1']);
+
+  // Repeating the rejected command in round 2 short-circuits BEFORE judge gates without touching device_rounds
+  const gatesBefore = gateCalls;
+  await writeFile(join('cases', '00', 'plan', '00.json'), JSON.stringify(badPlan));
+  const rep = await next(state, '编写 00', gates(t.run));
+  assert.equal(gateCalls, gatesBefore, 'short-circuit must invoke zero judge gates');
+  assert.equal(state.cases[0]!.device_rounds, 1);
+  const noteCall = t.calls.findLast((c) => c.tool === 'case-compile/task-brief.ts')!.args;
+  assert.match(noteCall[noteCall.indexOf('--note') + 1] ?? '', /widget bad cmd/);
+
+  // Rewriting the command triggers T8.2 conflict pause when fidelity flags step 1 as changed
+  fidelityVerdict = 'changed';
+  await writeFile(join('cases', '00', 'plan', '00.json'), JSON.stringify({ item: 'doc:00', handling: 'handled', slots: { plan: [{ text: 'p', quotes: [], data: { steps: [{ object: 'dut0', method: 'cmd_config', args: ['widget safe alt'], keywords: {}, author_step_refs: ['1'] }], blocks: [], expects: [] } }] } }));
+  const stoppedStep = await next(state, '编写 00', gates(t.run));
+  assert.equal(state.cases[0]!.stage, 'stopped');
+  assert.equal(stoppedStep.conflicts?.length, 1);
+  assert.equal(stoppedStep.conflicts![0]!.step_n, '1');
+
+  // Ruling: modify_condition unblocks and resolves on re-audit; report_device_issue excludes cleanly
+  const reportCopy = structuredClone(state);
+  const exclStep = await retry(reportCopy, '00', '设备不支持旧语法', gates(t.run), 'report_device_issue');
+  assert.equal(reportCopy.cases[0]!.stage, 'excluded');
+  assert.match(exclStep.excluded![0]!.reason, /上报设备问题/);
+
+  await retry(state, '00', '改按新条件实现', gates(t.run), 'modify_condition');
+  assert.equal(state.cases[0]!.stage, 'writing');
+  const fin = await next(state, '编写 00', gates(t.run));
+  assert.equal(state.cases[0]!.stage, 'ready');
+  assert.equal(fin.ready.length, 1);
 });

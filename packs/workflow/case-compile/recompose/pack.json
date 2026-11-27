@@ -18,7 +18,7 @@
     },
     {
       "pack": "run-tools",
-      "version": "1.0.3",
+      "version": "1.0.4",
       "module": "hub-client"
     },
     {
@@ -85,8 +85,13 @@
     },
     {
       "path": "functions/generated/skills/run-tools/hub-client/index.ts",
-      "sha256": "a108ab67eca392a3c59fa57fb1ff99f5e7bebfccbc1fad15181857fb85fdc4fc",
-      "size": 15494
+      "sha256": "bcc0a10bd3012c2f73981dc6a385b09bbb2e12d216d079df024aec4de8e75c86",
+      "size": 37246
+    },
+    {
+      "path": "functions/generated/skills/run-tools/hub-client/vocabulary.ts",
+      "sha256": "18b5252ec45fec48185200bacb1b5b3ab15623b9071fddf824bc4fa05784876d",
+      "size": 1117
     },
     {
       "path": "functions/generated/vocabulary.ts",
@@ -95,8 +100,8 @@
     },
     {
       "path": "functions/hub-retry.ts",
-      "sha256": "6b549755fad83593d083d13af3a9172911e5be909c9c60f51f3ee70b243e0c11",
-      "size": 30363
+      "sha256": "2b9eb427e42c83331dcbe44961111c7834d19e8ec9c7bcd1b6397436e790a817",
+      "size": 5623
     },
     {
       "path": "functions/local-checks.ts",

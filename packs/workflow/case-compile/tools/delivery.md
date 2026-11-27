@@ -2,7 +2,7 @@
 
 第一次上机验证后按这里完成失败分析、重新编写和交付目录，不在中途让使用者替模型选择常规写法。要交付的自动化用例必须放在同一份自动化用例 Excel 中上机验证，每条都正确；其余原始用例另写 Excel 并逐条说明原因和下一步。
 
-整份编译由 `workflows/compile-flow.js` 跑完：它调用 `tools/download-returns.ts` 分段等回传（`--wait 420`），按第 2–3 节派 `compile-attributor` 写失败分析并用 `pipeline.ts note` 记入说明，再由 `assemble-delivery.ts --state` 组交付。手工运行示例见下（包括 `--wait 3600`）。
+整份编译由 `workflows/compile-flow.js` 跑完：它调用 `tools/download-returns.ts` 分段等回传（`--wait 420`），按第 2–3 节派 `failure-attributor` 写失败分析并用 `pipeline.ts note` 记入说明，再由 `assemble-delivery.ts --state` 组交付。手工运行示例见下（包括 `--wait 3600`）。
 
 ## 1. 上机验证
 

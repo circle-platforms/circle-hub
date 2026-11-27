@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "fidelity-verdict@1",
+  "title": "场景保真盲审判断",
+  "description": "Blind scenario-fidelity judgment per author step.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["steps", "disclosure"],
+  "properties": {
+    "brief_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "disclosure": { "type": "string", "minLength": 1, "maxLength": 8192 },
+    "model_disclosure": { "type": "object" },
+    "steps": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 256,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["n", "verdict", "step_indices", "rationale"],
+        "properties": {
+          "n": { "type": "string", "minLength": 1 },
+          "verdict": { "enum": ["preserved", "changed", "unrealized"] },
+          "step_indices": { "type": "array", "maxItems": 256, "items": { "type": "integer", "minimum": 0 } },
+          "rationale": { "type": "string", "minLength": 1, "maxLength": 4096 },
+          "model_judgment": { "type": "object" }
+        }
+      }
+    }
+  }
+}

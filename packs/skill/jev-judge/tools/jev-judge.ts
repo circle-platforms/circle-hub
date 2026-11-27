@@ -3,11 +3,11 @@ import { lstat, open } from 'node:fs/promises';
 import type { FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { formatCallError, redactSecret, type CallErrorCategory } from '../functions/generated/skills/run-tools/http-resilience/index.ts';
 import { JevClient, parseJevJson, validateJevRequest } from '../functions/modules/jev-client/index.ts';
 import type { JevAnswer, JevRequest, JevResponse, JevTransport } from '../functions/modules/jev-client/index.ts';
 import { MAX_KEY_LENGTH } from '../functions/modules/jev-client/client.ts';
 import { writeNewPrivateFile } from '../functions/modules/jev-client/files.ts';
-import { redactSecret } from '../functions/modules/jev-client/redact.ts';
 import { MAX_BODY_BYTES, isPlainObject } from '../functions/modules/jev-client/validate.ts';
 
 // What the tool reads is bounded by what the client would send: a request file is at most as large as the largest request body, and the
@@ -48,14 +48,10 @@ const HELP_TEXT = [
   '  --key-stdin           密钥只从标准输入第一行传入（最长 ' + MAX_STDIN_LINE_BYTES + ' 字节，只读这一行；命令里写占位符 ' + KEY_PLACEHOLDER + '），没有别的传法',
 ].join('\n');
 
-type Category = '参数无效' | '无权限' | '暂时不可用' | '不存在' | '已被占用';
-
-const sentence = (text: string): string => `${text.trim().replace(/[。.!！?？]+$/u, '')}。`;
-
 /** A refusal in the call-error form of this repository: category word, the fact, the next step. */
 class ToolFailure extends Error {
-  constructor(category: Category, fact: string, nextAction: string) {
-    super(`${category}：${sentence(fact)}${sentence(nextAction)}`);
+  constructor(category: CallErrorCategory, fact: string, nextAction: string) {
+    super(formatCallError(category, fact, nextAction));
     this.name = 'ToolFailure';
   }
 }

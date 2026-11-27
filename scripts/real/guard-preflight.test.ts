@@ -33,9 +33,17 @@ function installSkills(home: string): void {
   writeFileSync(join(ccDst, 'SKILL.md'), readFileSync(join(ccSrc, 'SKILL.md')));
   cpSync(join(ccSrc, 'tools'), join(ccDst, 'tools'), { recursive: true });
   writeFileSync(join(ccDst, 'workflows/compile-flow.commands.json'), readFileSync(join(ccSrc, 'workflows/compile-flow.commands.json')));
-  for (const name of ['compile-writer.md', 'compile-fidelity.md', 'compile-recomposer.md', 'compile-attributor.md']) {
+  for (const name of ['compile-writer.md', 'compile-recomposer.md']) {
     const src = join(ccSrc, 'agents', name);
     if (existsSync(src)) writeFileSync(join(ccDst, 'agents', name), readFileSync(src));
+  }
+  for (const name of ['case-fidelity', 'failure-attribution']) {
+    const src = join(REPO_ROOT, 'packs/skill', name), dst = join(home, 'skills', name);
+    mkdirSync(join(dst, 'tools'), { recursive: true });
+    mkdirSync(join(dst, 'agents'), { recursive: true });
+    writeFileSync(join(dst, 'SKILL.md'), readFileSync(join(src, 'SKILL.md')));
+    cpSync(join(src, 'tools'), join(dst, 'tools'), { recursive: true });
+    cpSync(join(src, 'agents'), join(dst, 'agents'), { recursive: true });
   }
 
   const plumbSrc = join(REPO_ROOT, 'packs/skill/plumb');

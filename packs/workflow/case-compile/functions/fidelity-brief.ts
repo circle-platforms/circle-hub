@@ -53,22 +53,18 @@ export async function planCases(runDirectory: string, plans: string): Promise<{ 
 }
 const readText = async (path: string): Promise<string | null> => { try { return await readFile(path, 'utf8'); } catch { return null; } };
 
-export interface FidelityBriefsResult {
-  briefs: Array<Record<string, unknown>>;
-  to_audit: string[];
-  skipped: Array<{ file: string; reason: string }>;
-}
+export interface FidelityBriefsResult { briefs: Array<Record<string, unknown>>; to_audit: string[]; skipped: Array<{ file: string; reason: string }> }
 
 export async function buildFidelityBriefs(input: { run: string; plans: string; out: string }): Promise<FidelityBriefsResult> {
   const { cases, skipped } = await planCases(input.run, input.plans);
   await mkdir(input.out, { recursive: true, mode: 0o700 });
-  const briefs: Array<Record<string, unknown>> = [], toAudit: string[] = [];
+  const briefs: Array<Record<string, unknown>> = [], to_audit: string[] = [];
   for (const { file, base, item, brief } of cases) {
     const at = briefFile(input.out, base, brief.brief_sha256), verdict = verdictFile(input.out, base, brief.brief_sha256);
     if ((await readText(at)) === null) await writeFile(at, Buffer.from(JSON.stringify(brief, null, 2) + '\n'), { flag: 'wx', mode: 0o600 });
     const audited = (await readText(verdict)) !== null;
-    if (!audited) toAudit.push(resolve(at));
+    if (!audited) to_audit.push(resolve(at));
     briefs.push({ file, item, brief: resolve(at), verdict: resolve(verdict), brief_sha256: brief.brief_sha256, author_steps: brief.author_steps.length, state: audited ? '未确认' : '未知' });
   }
-  return { briefs, to_audit: toAudit, skipped };
+  return { briefs, to_audit, skipped };
 }

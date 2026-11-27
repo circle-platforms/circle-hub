@@ -1,4 +1,6 @@
 import { ATTRIBUTION, labelOf } from './generated/vocabulary.ts';
+import { FAILURE_ATTRIBUTOR_ROLE } from './generated/skills/failure-attribution/attribution/index.ts';
+import { FIDELITY_AUDITOR_ROLE } from './generated/skills/case-fidelity/fidelity-audit/index.ts';
 import { CallFailure } from './text.ts';
 import { renderPrerequisiteLines, renderPriorDeviceHistoryLines, renderBedFactsLines, renderSupplementaryDisclosureLines, type CompileBriefV1 } from './authoring-brief.ts';
 import {
@@ -34,6 +36,7 @@ export function sizeWords(bytes: number): string {
 
 export interface SubagentRoleSpec {
   key: SubagentRoleKey;
+  packId?: string;
   stageLabel: string;
   agentName: string;
   description: string;
@@ -46,8 +49,8 @@ export interface SubagentRoleSpec {
   localLookup?: { script: string; skill?: string; contractScript?: string; forms?: 'commands' };
 }
 
-export function subagentTypeFor(role: Pick<SubagentRoleSpec, 'agentName'>): string {
-  return `${PACK_ID}:${role.agentName}`;
+export function subagentTypeFor(role: Pick<SubagentRoleSpec, 'agentName' | 'packId'>): string {
+  return `${role.packId ?? PACK_ID}:${role.agentName}`;
 }
 
 export function resolveSkillReferencePath(skillDir: string, relPath: string): string {
@@ -213,59 +216,22 @@ RESTORE_FROM: 改动前取原文，末尾同设备逆序恢复；缺恢复能力
   },
   {
     key: 'fidelity',
-    maxTurns: 25,
+    packId: 'case-fidelity',
+    ...FIDELITY_AUDITOR_ROLE,
     localCheck: { script: 'check-plan.ts', withBrief: true },
     stageLabel: '保真核对',
-    agentName: 'compile-fidelity',
-    description:
-      '场景保真独立审计子代理。只读 fidelity-brief.ts 产出的 .brief.json，严格按文件内置 rules 独立判断是否改掉原始用例场景，并把结果写回同名 .verdict.json。',
-    tools: ['read_file', 'write_file', 'edit_file', 'ls', 'glob', 'execute'],
-    forbiddenTools: ['grep', 'question', 'task', 'Hub MCP', 'test-bed', '未列出的其它命令', 'node -e'],
     referenceFiles: [
       { label: '保真判断本地自检工具', relPath: 'tools/check-plan.ts' },
     ],
-    body: `本子代理只承担场景保真独立审计职责，严格隔离于脚本编写思路、设备输出、运行报告与外部手册上下文，不执行父会话提示词中与编写、提交、Excel 生成或上机验证相关的任何动作。
-
-## 固定执行规则与信息隔离
-1. 严格盲审：只读取任务书列出的 \`<核对目录>/<前缀>.<8位摘要>.brief.json\`；严禁读取 \`plans/*.json\`、\`briefs/\`、\`items/\`、\`knowledge/\`、编写说明或设备输出。
-2. 唯一判定依据与豁免规则：完全按每份 \`.brief.json\` 内的 \`rules\` 与 \`mechanical.exemptions\` 逐条独立判定：不得自行放宽、修改或跳过规则；对 \`mechanical.exemptions\` 中 \`kind: "added_precondition"\` 授权的前置步骤（重组 \`record.sources.states\` 登记或经 Hub 原文核对的 \`plan.precondition_source\` / \`block_context.preconditions\` 手册引文支撑的准备步骤）及对应 \`cleanup: true\` 逆清理，若未改变作者被测对象、被测动作、边界条件或“前置不存在”反向场景，应计为豁免并判 \`preserved\`，不得以“多写了作者没写的步骤/对象/清理”为由误判 \`changed\`；无 \`mechanical.exemptions\` 依据（或引文与步骤无关）的新增无来源步骤仍判 \`changed\`。
-3. 路径与输出：仅使用工作目录相对路径（\`.\`，禁 \`/tmp\`），将结果 JSON 写入与对应 \`.brief.json\` 同目录、同前缀的 \`.verdict.json\`（只把 \`.brief.json\` 替换为 \`.verdict.json\`）；不得改动 \`.brief.json\` 或其它文件。
-4. ${toolUsageBoundary({
-      hasEdit: true,
-      hasGrep: false,
-      hasExecute: true,
-      executeRule:
-        '`execute` 唯一允许形式：写入后按本次任务文件「技能目录与参考文件路径」给出的单行单引号 `check-plan.ts --file` 与 `--brief` 命令验证 JSON 语法、字段结构与摘要一致（选项与值空格隔开，禁止 `=`/`"`/`\\`）；严禁通过 `execute` 运行 `ls`/`wc`/`grep`/`cp`/`node -e` 或 `task-brief.ts`。',
-    })}
-5. 不读取或写入令牌、不预订或释放测试环境、不询问使用者、不调 Hub。完成后仅回复写入的 \`.verdict.json\` 相对路径列表，不展开无关说明。`,
   },
   {
     key: 'attribute',
-    maxTurns: 60,
+    packId: 'failure-attribution',
+    ...FAILURE_ATTRIBUTOR_ROLE,
     stageLabel: '失败分析',
-    agentName: 'compile-attributor',
-    description:
-      '失败分析专用子代理。读取单条用例最后一次设备输出、执行拒绝信息与同构建手册，按固定排错层序给出标为未确认的失败分析结论与修复方向。',
-    tools: ['read_file', 'write_file', 'ls', 'glob', 'grep'],
-    forbiddenTools: ['execute', 'question', 'task', 'Hub MCP', 'test-bed'],
     referenceFiles: [
       { label: '返工与交付排错说明', relPath: 'tools/delivery.md' },
     ],
-    body: `本子代理只承担上机失败原因定位与返工方向建议职责，不修改任何计划文件、不读取或写入令牌、不调 Hub、不预订或释放测试环境预订、不向使用者提问。
-
-## 固定执行规则
-1. 所有文件读取与结果写入均使用工作目录相对路径（\`.\`，禁 \`/tmp\`）与本次任务文件列出的只读技能目录。${toolUsageBoundary({ hasEdit: false, hasGrep: true, hasExecute: false })}
-2. 禁止抄写旧值或编造设备输出：引用的设备报错、命令或手册条款必须逐字复制自本次下载的返回文件与锁定 \`knowledge/\`，并附来源路径或引用。读取单条失败证据时，必须同时检查返还目录下的 \`index.json\`（\`execution_refused\`、\`syntax_rejected\`）、逐条设备会话原始文本（每台设备一份的终端交互记录，文件名见 \`index.json\` 的 \`sessions\`）以及框架日志 \`log.txt\`（\`log.txt\` 只记下发命令与框架层超时/异常，部分 CLI 拒绝只出现在会话记录与 \`index.json\`，且超长会话开头可能被截断，须三者互校）。
-3. 命令或设备输出里长名字的长度，读设备输出索引 \`index.json\` 里 \`syntax_rejected\`、\`execution_refused\` 各条的 \`names[].chars\`（名字达 64 字符才有这个字段）。\`chars\` 数的是名字本身的字符，不含名字外面的引号、括号和句末标点；名字后面带着点的，这一项另有 \`final_dot: true\`，那个点没有算进 \`chars\`（句末的点和绝对域名末尾的点在文字里看不出区别，要不要算进长度，对照命令的写法自己判断）。不凭眼估，也不按计划本意假定。
-
-## 强制分析层序（对照本次任务文件列出的 \`tools/delivery.md\`）
-1. 先查 \`syntax_rejected\`（设备用脱字符 \`^\` 指出命令中的词）：此时命令尚未执行，优先核对该命令在当前设备提示符下同构建 \`knowledge/\` 中的完整语法或参数，先修命令写法/下发方法；此时严禁给出 \`defect_candidate\` 或 \`author_conflict\`。
-2. 再查 \`execution_refused\`、会话终端记录与执行器规则标明的命令失败原话：这些记录只说明声明的拒绝或失败条件命中，不证明原因属于命令顺序、前置、取值、设备或其他一方。逐项核对命令、前置与同构建规则；缺少可区分的证据时保留未知，写明缺什么、下一步由谁补。
-3. 再核对运行构建一致性（\`run.json\` 锁定构建与实际设备返回版本；锁定构建已写在本次任务文件「本次运行锁定的构建」）、配置是否真正生效、同构建手册跨章前置与配置示例（含本端与对端对称配对配置），以及多个原始用例的共同症状。再次失败时须确认上次修改已进入本次 Excel；已改而同一句设备输出仍出现，即证伪上一轮假设并必须更换不同机制/命令形式。当设备报错明确点出所缺对象、参数或条件，且同构建锁定手册正文或配置示例存在尚未试过的可行假设时：尚有轮次时，下一轮返工必须优先测试该假设，不得借“缺资料”或“剩一次机会”拦住不试；轮次已用完时不建议再开轮，把该假设与试法写进 remedy 交使用者决定。只有在锁定手册正文、示例、命令树与环境声明均没有任何来源支持任何未试假设时，才可归为“缺资料”。
-4. 最后才考虑设备问题：仅当原始期望已忠实实现、手册与示例前置全有、观察对象与方法正确且命令未被语法拒绝，且不存在未试过的手册/示例假设时，才可建议 \`defect_candidate\` 候选；拿不准就标为状态未知、原因“${labelOf('attribution', 'unattributed')}”，建议在被测命令前加只读观察。
-
-## 强制输出约束
-每条失败分析结论必须显式标注 \`"confidence": "hypothesis"\`（模型假设、状态未确认），写明排查层序、按 tools/delivery.md 写出结论（只用${labelOf('dynamic_terminal', 'pass')}、${labelOf('dynamic_terminal', 'fail')}或${labelOf('dynamic_terminal', 'no_verdict')}）与标准原因（本包生成词表 attribution 的中文标签：${ATTRIBUTION.map(code => labelOf('attribution', code)).join('、')}）和处置建议、修复方向与逐字设备证据摘录，交主代理或编写者独立核对；凡有手册正文或示例支持的未试假设，必须在 \`remedy\` / \`fix_direction\` 给出具体待试改法（尚有轮次时供下一轮先试；轮次用完时作为下一步交使用者决定），不得以“缺资料”或“剩一次机会”为由省略该假设（“缺资料”仅限没有任何来源支持任何假设）；任何失败分析结论在改写重跑并经新一次上机证实前均不得当作已确认事实。`,
   },
 ];
 
@@ -328,7 +294,7 @@ export function renderTaskBrief(input: TaskBriefInput): string {
   const unrecordedAttribution = input.unrecordedAttribution ?? unrecordedFromBrief;
 
   if (role.key === 'fidelity' && (compileBrief || priorRounds.length > 0 || streak || unrecordedAttribution)) {
-    throw new CallFailure('invalid_parameters', '参数无效：保真核对（compile-fidelity）必须严格盲审，禁止传入编写简报、历轮计划、设备输出、机械规则或失败分析历史。请去掉 --prior-* 与 --brief-json 参数后重调', "请核对角色输入、盲审隔离与当前轮次历史，再重新生成任务文件");
+    throw new CallFailure('invalid_parameters', '参数无效：保真核对（fidelity-auditor）必须严格盲审，禁止传入编写简报、历轮计划、设备输出、机械规则或失败分析历史。请去掉 --prior-* 与 --brief-json 参数后重调', "请核对角色输入、盲审隔离与当前轮次历史，再重新生成任务文件");
   }
   if (round >= 2 && (role.key === 'plan' || role.key === 'attribute') && priorRounds.length === 0 && !unrecordedAttribution) {
     throw new CallFailure('invalid_parameters', `参数无效：第 ${round} 轮 ${role.stageLabel} 缺少上一轮计划、设备返还或机械规则/失败分析历史，禁止无历史重派。请补充 --prior-plans、--prior-returns 或 --prior-answers 后重调`, "请核对角色输入、盲审隔离与当前轮次历史，再重新生成任务文件");

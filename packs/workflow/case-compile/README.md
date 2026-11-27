@@ -7,17 +7,17 @@
 整份编译由工作流 `workflows/compile-flow.js` 跑完；主代理只取得预订、启动它、回答它的问题（仅限 `needs_decision`）、报告它的结果（`SKILL.md`）。每条用例的编写关口由 `tools/pipeline.ts` 推进，子代理由工作流编写循环派发（并发至多 6 个）：
 
 1. 开运行：`tools/open-compile.ts` 从当前账户有效预订、设备版本观察与工作流绑定自动推导参数（支持显式覆盖、`--autoid` 单条、`--scope` 范围与 `--booking-acquired yes`，多有效预订/多产品返回 `open-compile-decision@1`），核对技能分配/版本、Plumb/Jev 配置与脑图后开用例重组与脚本编写运行写入 `open-compile.json`。
-2. 重组与编写：`compile-recomposer` 提交重组后，`compile-writer` 优先输出 `plan-ir@1` 由 `check-plan.ts`/`pipeline.ts` 自动下沉；`pipeline.ts` 在包内调用自检、`functions/cmd-verify-plumb.ts` 和场景保真（`functions/fidelity-brief.ts`/`fidelity-plumb.ts`/`fidelity-apply.ts`，判不了交 `compile-fidelity` 盲审）并入 `ready`。
+2. 重组与编写：`compile-recomposer` 提交重组后，`compile-writer` 优先输出 `plan-ir@1` 由 `check-plan.ts`/`pipeline.ts` 自动下沉；`pipeline.ts` 在包内调用自检、`functions/cmd-verify-plumb.ts` 和场景保真（`functions/fidelity-brief.ts`/`fidelity-plumb.ts`/`fidelity-apply.ts`，判不了交独立技能 `case-fidelity:fidelity-auditor` 盲审）并入 `ready`。
 3. 合并与上机：`pipeline.ts collect` 收拢就绪计划；`tools/open-merge.ts` 分段执行（每步经 `<out>/merge-state.json` 断点续跑并返 AIP-151 长运行信封）；`tools/download-returns.ts` 分段等回传（仅 `index.json` 有作业到过设备才算数）。
-4. 失败分析与返工：`compile-attributor` 经 JSON Schema 交回结构化结论，由 `pipeline.ts note` 核对写入 `<轮目录>/notes/<序号>.json`；`pipeline.ts rework` 新开运行并调用 `functions/carry-plans.ts` 结转通过的计划，每条最多 3 轮（`MAX_ROUNDS`/`MAX_VOLUMES` 只在 `functions/delivery.ts` 定义）。`rework-<n>/prior-plans/` 把展开的长名字写回定长占位。
+4. 失败分析与返工：`failure-attribution:failure-attributor` 经 JSON Schema 交回结构化结论，由 `pipeline.ts note` 核对写入 `<轮目录>/notes/<序号>.json`（另有 `tools/judge-stats.ts` 汇总判断校准与设备结果对比）；`pipeline.ts rework` 新开运行并调用 `functions/carry-plans.ts` 结转通过的计划，每条最多 3 轮（`MAX_ROUNDS`/`MAX_VOLUMES` 只在 `functions/delivery.ts` 定义）。`rework-<n>/prior-plans/` 把展开的长名字写回定长占位。
 5. 交付：`tools/assemble-delivery.ts --state` 直接汇总最终说明并组交付目录（工作簿、`delivery_report.md`、`delivery.json`）与最后回复；无 hints 时释放 `booking_acquired` 的预订（`--keep-booking yes` / `--release-booking yes`），释放失败或未答复不改交付与退出码。
 
 ### 判断方式（可选：`plumb` / `jev` / `model`）
 
 默认用 Plumb。选 `--judge jev` 或 `--judge model` 时由 `open-compile.ts` 冻结到 `open-compile.json` 和 `pipeline.json`，整批后续运行沿用；Plumb 没就绪由使用者在 `needs_decision` 决定，不自动改选。需要密钥的工具（`open-compile.ts`、`pipeline.ts` 的 `resume`/`next`/`rework`/`reopen`）从标准输入按声明读取三行（`%HUB_TOKEN%`、`%PLUMB_API_KEY%`、`%JEV_API_KEY%`）。`delivery_report.md` 开头与 `reply` 写明判断方式。
 
-- **Jev**（`--judge jev`）：使用包内嵌 `jev-judge` 客户端直接请求 TypeSafe（`jev-noul@command-v1`、`jev-choice@fidelity-v1`），预算 `32768` 估算 token；所有结论均属未确认且落 `review` 区（场景保真另存 `*.jev-review.json` 交 `compile-fidelity` 盲审，答案摘要缓存在 `*.answers.jsonl` 避免重复计费，拒答记 `jev_no_opinion`）。`Jev` 连续 5 次未答（每次至少间隔 1 分钟）停下等待 `pipeline.ts retry`。
-- **model**（`--judge model`）：命令核验仅做命令树程序核对（`--tree-only`），未覆盖步骤标未知；场景保真直接经 `compile-fidelity` 盲审（独立性弱于 Plumb）。
+- **Jev**（`--judge jev`）：使用包内嵌 `judge-tools`（配 `run-tools/http-resilience`）直接请求 TypeSafe（`jev-noul@command-v1`、`jev-choice@fidelity-v1`），预算 `32768` 估算 token；所有结论均属未确认且落 `review` 区（场景保真另存 `*.jev-review.json` 交 `case-fidelity:fidelity-auditor` 盲审，答案摘要缓存在 `*.answers.jsonl` 避免重复计费，拒答记 `jev_no_opinion`）。`Jev` 连续 5 次未答（每次至少间隔 1 分钟）停下等待 `pipeline.ts retry`。
+- **model**（`--judge model`）：命令核验仅做命令树程序核对（`--tree-only`），未覆盖步骤标未知；场景保真直接经 `case-fidelity:fidelity-auditor` 盲审（独立性弱于 Plumb）。
 
 ## 编排：compile-flow
 

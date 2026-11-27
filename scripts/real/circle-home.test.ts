@@ -613,7 +613,7 @@ test('the case-compile, recompose and jev skill commands, filled in as Circle ha
         {
           name: 'case-compile',
           dir: fileURLToPath(new URL('../../packs/workflow/case-compile/', import.meta.url)),
-          expectedScripts: ['assemble-delivery.ts', 'download-returns.ts', 'task-brief.ts'],
+          expectedScripts: ['assemble-delivery.ts', 'download-returns.ts'],
         },
         {
           name: 'command-tools',
@@ -624,6 +624,16 @@ test('the case-compile, recompose and jev skill commands, filled in as Circle ha
           name: 'mindmap-format',
           dir: fileURLToPath(new URL('../../packs/skill/mindmap-format/', import.meta.url)),
           expectedScripts: ['locate-quotes.ts', 'parse-model.ts', 'read-mindmap.ts'],
+        },
+        {
+          name: 'case-fidelity',
+          dir: fileURLToPath(new URL('../../packs/skill/case-fidelity/', import.meta.url)),
+          expectedScripts: ['fidelity-audit.ts'],
+        },
+        {
+          name: 'failure-attribution',
+          dir: fileURLToPath(new URL('../../packs/skill/failure-attribution/', import.meta.url)),
+          expectedScripts: ['attribute-failure.ts'],
         },
         {
           name: 'recompose',
@@ -701,6 +711,18 @@ test('the case-compile, recompose and jev skill commands, filled in as Circle ha
           CA证书: 'certs/plumb-ca.pem',
           请求JSON: 'plumb-req.json',
           模型: 'synthetic-model',
+          原始用例JSON: 'orig.json',
+          自动化用例JSON: 'impl.json',
+          简报JSON: 'audit.brief.json',
+          判断JSON: 'audit.verdict.json',
+          返回目录: 'returns',
+          用例编号: 'case-01',
+          失败标志JSON: '["Refused"]',
+          输出JSON: 'out.json',
+          会话文件: 'session.txt',
+          日志文件: 'log.txt',
+          说明JSON: 'notes.json',
+          设备文本文件: 'session.txt',
         };
         const seenScripts = new Set<string>();
         for (const usage of parsed) {

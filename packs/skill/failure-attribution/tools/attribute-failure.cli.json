@@ -1,0 +1,18 @@
+{
+  "schema": "tool-cli@2",
+  "stdin": [],
+  "subcommands": {
+    "extract": [],
+    "check": []
+  },
+  "options": [
+    { "name": "returns", "required": false, "kind": "string", "multiple": false, "placeholder": "<返回目录>", "type": "path" },
+    { "name": "item", "required": false, "kind": "string", "multiple": false, "placeholder": "<用例编号>", "type": "text" },
+    { "name": "session", "required": false, "kind": "string", "multiple": false, "placeholder": "<会话文件>", "type": "path" },
+    { "name": "log", "required": false, "kind": "string", "multiple": false, "placeholder": "<日志文件>", "type": "path" },
+    { "name": "device-text", "required": false, "kind": "string", "multiple": false, "placeholder": "<设备文本文件>", "type": "path" },
+    { "name": "markers", "required": false, "kind": "string", "multiple": false, "placeholder": "<失败标志JSON>", "type": "text" },
+    { "name": "notes", "required": false, "kind": "string", "multiple": false, "placeholder": "<说明JSON>", "type": "path" },
+    { "name": "out", "required": false, "kind": "string", "multiple": false, "placeholder": "<输出JSON>", "type": "path" }
+  ]
+}

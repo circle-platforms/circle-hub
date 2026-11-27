@@ -21,6 +21,7 @@ export interface CaseView {
   k: string; autoid: string; title: string; plan: { index: string; item: string }; stage: string;
   stopped?: string; excluded?: string; retried?: string; run_index?: string; device_rounds?: number; review?: string[];
   prior?: Array<{ plans: string; returns: string; notes?: string }>;
+  conflict?: Record<string, unknown>;
 }
 export interface StateView {
   schema: string; recompose_run: string; plan_run: string; plan_dir: string; open?: string; judge?: 'model' | 'jev';
@@ -51,6 +52,7 @@ export interface Position {
     counts: { cases: number; in_play: number; ready: number; stopped: number; excluded: number; unfinished: number };
     device_rounds: number;
     stopped: Array<{ k: string; autoid: string; reason: string; retried: boolean }>;
+    conflicts?: Array<{ k: string; autoid: string; reason: string; step_n: string; fidelity_verdict: 'changed' | 'unrealized'; fidelity_rationale: string; prior_rejection: { round: number; command: string; source: 'syntax_rejected' | 'execution_refused'; device_reply: string } }>;
     /** The cases that are out of the compile, with the reason each was left out. */
     excluded: Array<{ autoid: string; title: string; reason: string }>;
     /** The review notes of the cases still in play (collect puts them in the final report). */
@@ -242,6 +244,7 @@ export async function position(input: { state: string; open: string; recomposeDi
       counts: { cases: state.cases.length, in_play: inPlay.length, ready: count('ready'), stopped: count('stopped'), excluded: count('excluded'), unfinished: state.cases.filter((c) => RUNNING.has(c.stage)).length },
       device_rounds: Math.max(0, ...state.cases.map((c) => c.device_rounds ?? 0)),
       stopped: state.cases.filter((c) => c.stage === 'stopped').map((c) => ({ k: c.k, autoid: c.autoid, reason: c.stopped ?? '', retried: c.retried === state.plan_run })),
+      ...(state.cases.some((c) => c.stage === 'stopped' && isRecord(c.conflict)) ? { conflicts: state.cases.filter((c) => c.stage === 'stopped' && isRecord(c.conflict)).map((c) => ({ k: c.k, autoid: c.autoid, reason: c.stopped ?? '', ...(c.conflict as any) })) } : {}),
       excluded: state.cases.filter((c) => c.stage === 'excluded').map((c) => ({ autoid: c.autoid, title: c.title, reason: c.excluded ?? '' })),
       reviewed: inPlay.filter((c) => c.review?.length).map((c) => ({ autoid: c.autoid, notes: c.review! })),
       plans: { dir: join(round, `${PLANS_PREFIX}${(planDirs.at(-1)?.n ?? 0) + 1}`), ...(latestPlanDir ? { latest: latestPlanDir } : {}) },

@@ -1,0 +1,65 @@
+{
+  "schema": "pack@1",
+  "id": "failure-attribution",
+  "version": "1.0.0",
+  "kind": "skill",
+  "title": "上机失败归因分析",
+  "description": "从设备终端会话、返回索引和日志提取语法拒绝、执行拒绝与超长标识证据，并按生成词表核对模型失败分析结论与逐字引文",
+  "files": [
+    {
+      "path": "SKILL.md",
+      "sha256": "aaa23a21b7a3d692034c3586c3cea3dac115909d63dc89205e12b10e3d08e752",
+      "size": 1229
+    },
+    {
+      "path": "agents/failure-attributor.md",
+      "sha256": "ee4eea462db1a1bd7d7f1f4d731bb08d85e220b9e3a983e54b570e40a3ee0a66",
+      "size": 5563
+    },
+    {
+      "path": "functions/modules/attribution/agent.ts",
+      "sha256": "b25bdd9bb726be873cb3b45fc2375d20ac43aa8b61effc544ae8059a5017cd0d",
+      "size": 6257
+    },
+    {
+      "path": "functions/modules/attribution/core.ts",
+      "sha256": "388a4a51ad10656f20928a087d8493a9635920081bac01cf6133d2786ec5e2ab",
+      "size": 21022
+    },
+    {
+      "path": "functions/modules/attribution/index.ts",
+      "sha256": "32341503b631790257a3ffaf49f0e992b4ba81870d18cbd1a89da789726e84ff",
+      "size": 88
+    },
+    {
+      "path": "functions/modules/attribution/vocabulary.ts",
+      "sha256": "62731fe653080b948b5df366024f30d913474773de3b77b66b40ff7bbaf41dc4",
+      "size": 2424
+    },
+    {
+      "path": "skill.json",
+      "sha256": "6e7ab33fd2e8156c3c00cfba2546d8d25cf75d39188466471273c5f21a700404",
+      "size": 322
+    },
+    {
+      "path": "tables/failure-analysis.input.schema.json",
+      "sha256": "576704f804f9d194a83ddb96710e648864128a431359e3dd7819b2fbb21e61d3",
+      "size": 792
+    },
+    {
+      "path": "tables/failure-analysis.output.schema.json",
+      "sha256": "02148ad246d6459235a3b8119ed36679f362670e03b5bd9bc06321c5b1b1c2c8",
+      "size": 729
+    },
+    {
+      "path": "tools/attribute-failure.cli.json",
+      "sha256": "f442f7d1c154310d56ac763ae91b0b389106f5456e8101f0bbdd1040db3201d2",
+      "size": 1175
+    },
+    {
+      "path": "tools/attribute-failure.ts",
+      "sha256": "99da52080824cbf1ad6f3e84d812cca47c5688329c22b0e94c89f3c5cf07c161",
+      "size": 6076
+    }
+  ]
+}

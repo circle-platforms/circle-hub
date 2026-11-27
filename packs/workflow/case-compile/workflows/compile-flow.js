@@ -44,7 +44,7 @@ function text(name, required = false) {
 function parameters() {
   const skill = text('skill', true).replace(/\/+$/, ''), judge = text('judge') ?? 'plumb', answer = text('answer')
   if (!['plumb', 'jev', 'model'].includes(judge)) throw failure(WORD.invalid, 'args.judge 只能写 plumb、jev 或 model', '改写这个参数后再启动 compile-flow')
-  if (answer !== undefined && !['wait', 'jev', 'model'].includes(answer)) throw failure(WORD.invalid, 'args.answer 不是 needs_decision 给的选项（wait、jev 或 model）', '照上一次返回的 options 写 answer 后再启动 compile-flow')
+  if (answer !== undefined && !['wait', 'jev', 'model', 'modify_condition', 'report_device_issue'].includes(answer)) throw failure(WORD.invalid, 'args.answer 不是 needs_decision 给的选项', '照上一次返回的 options 写 answer 后再启动 compile-flow')
   const autoid = text('autoid'), scope = text('scope'), exclude = text('exclude')
   if (autoid !== undefined && (scope !== undefined || exclude !== undefined)) throw failure(WORD.invalid, 'args.autoid 只编译单条用例，不能和 args.scope 或 args.exclude 一起写', '删掉冲突的参数后再启动 compile-flow')
   return {
@@ -53,7 +53,7 @@ function parameters() {
     version: text('version'), autoid, scope, exclude, contract: text('contract'), inventory: text('inventory'), profile: text('profile'),
     recomposeRun: text('recompose_run'), recomposeRecord: text('recompose_record'),
     bookingAcquired: given.booking_acquired === true, keepBooking: given.keep_booking === true, releaseBooking: given.release_booking === true,
-    judge: answer === 'jev' || answer === 'model' ? answer : judge, answer,
+    judge: answer === 'jev' || answer === 'model' ? answer : judge, answer, decision_note: text('decision_note'),
   }
 }
 let ctx
@@ -279,7 +279,7 @@ async function analyze(g, s, rows) {
     }
     const answers = await Promise.all(tasks.map(async ({ row: r, prompt }) => {
       const earlier = told.get(r.index)
-      try { return await agent(prompt + '\n\n' + HAND_BACK + (earlier === undefined ? '' : '\n上一次交回的结论没有被收下：' + earlier + '。请改正后再交回。'), { agentType: 'case-compile:compile-attributor', label: '失败分析 ' + r.k, phase: '失败分析', schema: ANALYSIS }) } catch { return null }
+      try { return await agent(prompt + '\n\n' + HAND_BACK + (earlier === undefined ? '' : '\n上一次交回的结论没有被收下：' + earlier + '。请改正后再交回。'), { agentType: 'failure-attribution:failure-attributor', label: '失败分析 ' + r.k, phase: '失败分析', schema: ANALYSIS }) } catch { return null }
     }))
     for (const [n, { row: r }] of tasks.entries()) {
       const answer = answers[n]
@@ -328,8 +328,8 @@ const NEXT_SELF = { next: 'load_position' }
 const EDGES = {
   load_position: { need_open: 'open_compile', need_init: 'download_and_init', route: 'route_round' },
   open_compile: { opened: 'load_position' }, download_and_init: { initialized: 'load_position' },
-  route_round: { write_cases: 'write_cases', retry_stopped: 'retry_stopped', reopen_stopped: 'reopen_stopped', reopen_refused: 'reopen_refused', merge_step: 'merge_step', wait_returns: 'wait_returns', residue_check: 'residue_check', handle_unsent: 'handle_unsent', analyze_and_rework: 'analyze_and_rework', deliver: 'deliver' },
-  write_cases: NEXT_SELF, retry_stopped: NEXT_SELF, reopen_stopped: NEXT_SELF, reopen_refused: NEXT_SELF, merge_step: NEXT_SELF, wait_returns: NEXT_SELF, residue_check: NEXT_SELF, handle_unsent: NEXT_SELF, analyze_and_rework: NEXT_SELF, deliver: {},
+  route_round: { write_cases: 'write_cases', resolve_conflict: 'resolve_conflict', retry_stopped: 'retry_stopped', reopen_stopped: 'reopen_stopped', reopen_refused: 'reopen_refused', merge_step: 'merge_step', wait_returns: 'wait_returns', residue_check: 'residue_check', handle_unsent: 'handle_unsent', analyze_and_rework: 'analyze_and_rework', deliver: 'deliver' },
+  write_cases: NEXT_SELF, resolve_conflict: NEXT_SELF, retry_stopped: NEXT_SELF, reopen_stopped: NEXT_SELF, reopen_refused: NEXT_SELF, merge_step: NEXT_SELF, wait_returns: NEXT_SELF, residue_check: NEXT_SELF, handle_unsent: NEXT_SELF, analyze_and_rework: NEXT_SELF, deliver: {},
 }
 
 async function compile() {
@@ -343,7 +343,7 @@ async function compile() {
       if (!g.pos.opened.exists) return { event: 'need_open' }
       if (!g.pos.state) return { event: 'need_init' }
       const s = g.pos.state
-      const mark = JSON.stringify([s.plan_run, s.counts, s.merge, s.returns, s.volume, s.notes, s.stopped, g.cp.resubmitted_merges, g.cp.stopped_unsent, Object.keys(g.cp.idempotency).filter((k) => k.includes(':residue_check:'))])
+      const mark = JSON.stringify([s.plan_run, s.counts, s.merge, s.returns, s.volume, s.notes, s.stopped, s.conflicts ?? [], g.cp.resubmitted_merges, g.cp.stopped_unsent, Object.keys(g.cp.idempotency).filter((k) => k.includes(':residue_check:'))])
       if (mark === g.lastMark) throw failure(WORD.unavailable, '上一步没有让状态往前走', '请维护者看一眼状态文件（' + ctx.state + '）；' + again)
       g.lastMark = mark; return { event: 'route' }
     },
@@ -359,6 +359,19 @@ async function compile() {
     async route_round(g) {
       const s = g.pos.state
       if (s.counts.unfinished > 0) return { event: 'write_cases' }
+      if (Array.isArray(s.conflicts) && s.conflicts.length > 0) {
+        const cf = s.conflicts[0]
+        if ((ctx.answer === 'modify_condition' || ctx.answer === 'report_device_issue') && !g.cp.idempotency[idemKey(s.plan_run, 'conflict', cf.k + ':' + cf.step_n)]) return { event: 'resolve_conflict' }
+        throw new Stop({
+          status: 'needs_decision',
+          question: '第 ' + cf.prior_rejection.round + ' 轮设备拒收与保真审计冲突（' + cf.autoid + ' 作者步骤 ' + cf.step_n + '：' + (cf.reason || cf.fidelity_rationale) + '）。怎么裁决？',
+          options: [
+            { answer: 'modify_condition', label: '按修改条件继续：允许编写器按设备约束修改条件并说明理由后重走核对' },
+            { answer: 'report_device_issue', label: '上报设备问题：将本条标为不进卷，在交付报告里按设备拒收与保真冲突披露' },
+          ],
+          pass_back: { conflict: cf },
+        })
+      }
       if (s.stopped.some((r) => !r.retried)) return { event: 'retry_stopped' }
       if (s.stopped.length) return { event: 'reopen_stopped' }
       if (s.counts.ready === 0) return { event: 'deliver' }
@@ -368,6 +381,11 @@ async function compile() {
       return { event: s.returns.all_passed || s.volume?.result ? 'deliver' : 'analyze_and_rework' }
     },
     async write_cases(g) { await writeLoop(g.pos.state.judge); return { event: 'next' } },
+    async resolve_conflict(g) {
+      const s = g.pos.state, cf = s.conflicts[0], note = ctx.decision_note || (ctx.answer === 'modify_condition' ? '按设备限制调整作者步骤条件' : '上报设备不支持，按不进卷披露')
+      await pipeline('retry --state ' + q(ctx.state) + ' --case ' + q(cf.k) + ' --ruling ' + ctx.answer + ' --note ' + q(note), '裁决冲突 ' + cf.k)
+      g.cp.idempotency[idemKey(s.plan_run, 'conflict', cf.k + ':' + cf.step_n)] = ctx.answer; g.dirty = true; return { event: 'next' }
+    },
     async retry_stopped(g) { for (const r of g.pos.state.stopped.filter((x) => !x.retried)) await pipeline('retry --state ' + q(ctx.state) + ' --case ' + q(r.k) + ' --note ' + q(RETRY_NOTE), '重做 ' + r.k); return { event: 'next' } },
     async reopen_stopped(g) { const s = g.pos.state; await pipeline('reopen --state ' + q(ctx.state) + ' --open ' + q(s.open), '排除停下的用例，新开运行', s.judge); return { event: 'next' } },
     async reopen_refused(g) { const s = g.pos.state; if (!g.cp.counted_refusals.includes(s.merge.refused)) await countRefusal(g, s.merge.refused, s.merge.refused); await pipeline('reopen --state ' + q(ctx.state) + ' --open ' + q(s.open) + ' --refused ' + q(s.merge.refused), '合并被拒，新开运行', s.judge); return { event: 'next' } },

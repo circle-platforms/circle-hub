@@ -4,11 +4,9 @@ import {
   type BriefKnowledge,
   type BriefNode,
 } from './authoring-brief.ts';
-import {
-  estimateTokens,
-  type PlumbCandidate,
-  type PlumbMindmapNode,
-} from './generated/skills/plumb/plumb-client/index.ts';
+import { estimateJudgmentTokens as estimateTokens } from './generated/skills/judge-tools/judgment/index.ts';
+export type PlumbCandidate = string | { name: string; text?: string };
+export interface PlumbMindmapNode { line?: string; module?: string | null; path?: string[]; title?: string }
 import { isRecord } from './text.ts';
 
 export const CMD_RECALL_LIMIT = 40;

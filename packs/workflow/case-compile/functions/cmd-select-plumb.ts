@@ -12,21 +12,19 @@ import {
   type CommandCandidate,
 } from './cmd-recall.ts';
 import {
-  formatPlumbCallError,
-  normalizeJudgeAnswer,
-  writePrivateFile,
-  type PlumbBatchQuestion,
-  type PlumbGate,
-  type PlumbMindmapNode,
-} from './generated/skills/plumb/plumb-client/index.ts';
-import {
   createCasePlumbClient,
   extractPlumbCliOptions,
+  formatPlumbCallError,
   formatPlumbCliError,
+  normalizeJudgeAnswer,
   parseFlagMap,
   plumbFailure,
   SHARED_PLUMB_BOOL_FLAGS,
   SHARED_PLUMB_VALUE_FLAGS,
+  writePrivateFile,
+  type PlumbBatchQuestion,
+  type PlumbGate,
+  type PlumbMindmapNode,
   type PlumbToolIo,
 } from './plumb-cli.ts';
 import { isRecord } from './text.ts';

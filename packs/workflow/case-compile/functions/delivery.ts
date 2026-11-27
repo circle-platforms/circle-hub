@@ -1,15 +1,42 @@
-import { readFile } from 'node:fs/promises';
-import { isAbsolute, join, resolve, sep } from 'node:path';
 import { isRecord, failCall, localMinute, reportStatement } from './text.ts';
 import { movedText, type MovedCase } from './channels.ts';
-import { tokensOf } from './length-literals.ts';
-import { quoteMatches } from './quote.ts';
 import { labelOf, isAttribution, isExitAction, type Attribution } from './generated/vocabulary.ts';
+import {
+  AttributionCallError,
+  authorConflictProblems as authorConflictProblemsBase, deviceOutputs as deviceOutputsBase,
+  evidenceProblems, executionRefusals, failureLine, LEADING_PROMPT,
+  lockedStatements as lockedStatementsBase, LOG_STAMP, longNames, MAX_ROUNDS, ranJob, ranRows,
+  readNotes as readNotesBase, runnerAbort, syntaxRejectionBlockMessage, syntaxRejections,
+  type AuthorConflict, type CaseNote, type ConflictGround, type DefectCandidate, type ExecutionRefusal,
+  type LongName, type Notes, type RowAudit, type RunnerAbort, type SyntaxRejection,
+} from './generated/skills/failure-attribution/attribution/index.ts';
+
+export {
+  evidenceProblems, executionRefusals, failureLine, LEADING_PROMPT,
+  LOG_STAMP, longNames, MAX_ROUNDS, ranJob, ranRows, runnerAbort, syntaxRejections,
+  type AuthorConflict, type CaseNote, type ConflictGround, type DefectCandidate, type ExecutionRefusal,
+  type LongName, type Notes, type RowAudit, type RunnerAbort, type SyntaxRejection,
+};
+
+function rethrowAttr<T>(fn: () => T): T {
+  try { return fn(); } catch (e) { if (e instanceof AttributionCallError) failCall(e.category, e.fact, e.next_action); throw e; }
+}
+
+export const deviceOutputs = (returnsDir: string, autoid: string): Promise<string[]> =>
+  deviceOutputsBase(returnsDir, autoid).catch((e) => { if (e instanceof AttributionCallError) failCall(e.category, e.fact, e.next_action); throw e; });
+
+export const readNotes = (value: unknown, undelivered: string[]): Notes =>
+  rethrowAttr(() => readNotesBase(value, undelivered, { guideHint: '交付工具说明', nextHint: '请按交付说明提供模型说明文件并保留原句' }));
+
+export const lockedStatements = (bytes: Uint8Array, run: string, wanted: ReadonlySet<string>): { root: string; statements: Map<string, string> } =>
+  rethrowAttr(() => lockedStatementsBase(bytes, run, wanted, '本次脚本编写'));
+
+export const authorConflictProblems = (autoid: string, conflict: AuthorConflict, ground: ConflictGround | undefined, deviceTexts: readonly string[], maxRounds = MAX_ROUNDS): string[] =>
+  authorConflictProblemsBase(autoid, conflict, ground, deviceTexts, maxRounds, { sourceHint: '用例重组或脚本编写时的原始用例', manualHint: '脚本编写时使用的手册和命令树' });
 
 export const STATUS = { delivered: '交付', failed: '上机未通过', unsettled: '无结论', unrun: '没有上机' } as const;
 export type Status = keyof typeof STATUS;
 
-export interface RowAudit { where: string; line: string }
 export interface NotExecuted { by: { item: string; step: number | null }; reason: string; next_action: string }
 export interface JobRow { report_check?: { mapped_terminal?: string; [key: string]: unknown }; reported_terminal?: string; qualifier?: { nature: string; marks: string[] }; accepted_as_fact?: boolean; missing_facts?: string[]; missing_fact?: string; next_action?: string; item: string; dynamic_terminal: string; evidence?: { log?: string; sessions?: Record<string, string> }; audit?: RowAudit; not_executed?: NotExecuted }
 export interface ExportedJob { job: string; verification_run: string; plan_run: string; items: string[]; sha256: string; ended: 'done' | 'unknown' | null; outcome: string; frozen: boolean; result: string | null; device_return: string | null; rows: JobRow[] | null;
@@ -25,18 +52,10 @@ export function unsentOf(run: string, jobs: readonly ExportedJob[]): Unsent {
 }
 const reportFacts = (u: Unsent) => u.member_missing_facts ?? u.missing_facts;
 export interface Dispatch { run: string; job: string; plan_run: string; sha256: string; items: string[]; rows: JobRow[] }
-export interface DefectCandidate { repro: string; expected: string; actual: string }
-export interface AuthorConflict { author: string; manual: string; reference: string }
-export interface CaseNote { attribution?: Attribution; absent?: true; judged: string; remedy: string; cause?: string; round?: number; evidence?: string; defect_candidate?: DefectCandidate; author_conflict?: AuthorConflict }
-export interface Notes { round?: number; batch?: string; cases: Record<string, CaseNote> }
 export interface Original { title: string; lines: Array<{ text: string; expected: string[] }> }
 
 const SHA = /^[0-9a-f]{64}$/;
 const RUN = /^run_[0-9a-z]{26}$/;
-const CAUSE_MAX = 200;
-const NOTE_MAX = 4000;
-// What a note text may not hold: the control characters except the tab, the line feed and the carriage return (which is taken out of what is kept).
-const NOTE_CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
 const strings = (value: unknown): value is string[] => Array.isArray(value) && value.every((v) => typeof v === 'string' && v.length > 0);
 
 export function parseRunJobs(value: unknown, run: string): ExportedJob[] {
@@ -128,35 +147,11 @@ export function assemble(population: string[], dispatches: Dispatch[]): Assembly
   return { cases, pass, unsuccessful, totals };
 }
 
-export function failureLine(texts: Readonly<Record<string, string>>, markers: readonly string[], assertions: readonly string[]): RowAudit | null {
-  for (const [where, text] of Object.entries(texts)) for (const raw of text.replace(/\r/g, '').split('\n')) {
-    const line = raw.trim();
-    if (!line || !markers.some((marker) => line.includes(marker))) continue;
-    if (STEP_LINE.test(line.replace(LOG_STAMP, ''))) continue;
-    if (assertions.some((assertion) => assertion.length > 0 && line.includes(assertion))) continue;
-    return { where, line };
-  }
-  return null;
-}
 export function auditPasses(dispatches: readonly Dispatch[], hits: ReadonlyMap<string, RowAudit>): Dispatch[] {
   return dispatches.map((d) => ({ ...d, rows: d.rows.map((r) => { const hit = r.dynamic_terminal === 'pass' ? hits.get(auditKey(d.run, r.item)) : undefined; return hit ? { ...r, reported_terminal: r.dynamic_terminal, dynamic_terminal: 'no_verdict', audit: hit } : r; }) }));
 }
 export const auditKey = (run: string, item: string): string => `${run}\u0000${item}`;
 
-export const LOG_STAMP = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?\s+/;
-// The runner's exception report (pytest's) marks the source line that raised with ">" and the exception text with "E".
-const FAILING_SOURCE = /^>\s{3,}\S/, EXCEPTION_TEXT = /^E\s{3,}\S/;
-const STEP_LINE = /^#{2,}\s+step(\d+):/;
-export interface RunnerAbort { step: number | null }
-export function runnerAbort(log: string): RunnerAbort | null {
-  const lines = log.replace(/\r/g, '').split('\n').map((line) => line.replace(LOG_STAMP, ''));
-  const exception = lines.findIndex((line) => EXCEPTION_TEXT.test(line));
-  if (exception < 0) return null;
-  const source = lines.findLastIndex((line, index) => index < exception && FAILING_SOURCE.test(line));
-  if (source < 0) return null;
-  for (let index = source - 1; index >= 0; index--) { const step = STEP_LINE.exec(lines[index]); if (step) return { step: Number(step[1]) }; }
-  return { step: null };
-}
 export interface ReachRow { item: string; reached: boolean; log?: string | null }
 export const NOT_EXECUTED_NEXT = '修正前一条后重新上机；本次不算本条的一次上机';
 export function notExecutedReason(by: NotExecuted['by'], title: string | undefined): string {
@@ -191,163 +186,6 @@ export function workbookAbort(stopped: ReadonlyMap<string, NotExecuted>, titleOf
   };
 }
 
-/**
- * A name of 64 characters or more that the device was sent or answered with, its length counted in the text the device printed.
- * chars, head and tail are of the name itself: not the quotes, brackets or sentence punctuation around it, and not a dot after it.
- * final_dot says that a dot followed the name in the text and was left out: a sentence ends with one, and so does an absolute
- * domain name as DNS tools print it, which the text cannot tell apart, so the reader decides.
- */
-export interface LongName { chars: number; in: 'command' | 'reply'; head: string; tail: string; final_dot?: true }
-const LONG_NAME_CHARS = 64, NAME_EDGE_CHARS = 16;
-const NAME_OPENING = /^[(\[{<,;:!?]+/, NAME_CLOSING = /[)\]}>,;:!?]+$/, NAME_DOTS = /\.+$/;
-/** The name inside a run of characters that has no blank or quote in it, and whether a dot was left off its end. */
-function nameWithin(token: string): { name: string; finalDot: boolean } {
-  let name = token.replace(NAME_OPENING, ''), finalDot = false;
-  for (;;) {
-    const closed = name.replace(NAME_CLOSING, ''), undotted = closed.replace(NAME_DOTS, '');
-    if (undotted.length === name.length) return { name, finalDot };
-    if (undotted.length !== closed.length) finalDot = true;
-    name = undotted;
-  }
-}
-/** The long names of a command and of the lines the device replied with, one for each place a name occurs in; none when there is no such name. */
-export function longNames(command: string, reply: readonly string[] = []): LongName[] {
-  const found = new Map<string, LongName>();
-  const take = (text: string, place: LongName['in']) => {
-    for (const { token } of tokensOf(text)) {
-      const { name, finalDot } = nameWithin(token);
-      if (name.length < LONG_NAME_CHARS) continue;
-      const key = `${place}\0${name}`, known = found.get(key);
-      if (known) { if (finalDot) known.final_dot = true; continue; }
-      found.set(key, { chars: name.length, in: place, head: name.slice(0, NAME_EDGE_CHARS), tail: name.slice(-NAME_EDGE_CHARS), ...(finalDot ? { final_dot: true as const } : {}) });
-    }
-  };
-  take(command, 'command');
-  for (const line of reply) take(line, 'reply');
-  return [...found.values()];
-}
-export interface SyntaxRejection { command: string; token?: string; prompt?: string; names?: LongName[] }
-const isCaretLine = (line: string): boolean => { const s = line.trim(); return s === '^' || (s.length <= 3 && s.includes('^')); };
-export const LEADING_PROMPT = /^([A-Za-z][A-Za-z0-9_.-]{0,20}(?:\([A-Za-z0-9_\- ]+\))?[#>])/;
-const PROMPT_LOOKBACK = 8;
-function wordAt(line: string, column: number): string | null {
-  const words = [...line.matchAll(/\S+/g)];
-  const hit = words.find((w) => w.index <= column && column < w.index + w[0].length) ?? words.find((w) => w.index > column);
-  return hit ? hit[0] : null;
-}
-export function syntaxRejections(session: string): SyntaxRejection[] {
-  const lines = session.replace(/\r/g, '').split('\n'), found: SyntaxRejection[] = [], seen = new Set<string>();
-  for (let i = 1; i < lines.length; i++) {
-    if (!isCaretLine(lines[i]) || !lines[i - 1].trim()) continue;
-    const above = lines[i - 1], prompted = LEADING_PROMPT.exec(above);
-    const rejection: SyntaxRejection = { command: (prompted ? above.slice(prompted[1].length) : above).trim() };
-    if (!rejection.command) continue;
-    if (prompted) rejection.prompt = prompted[1];
-    else {
-      const word = wordAt(above, lines[i].indexOf('^'));
-      if (word) rejection.token = word;
-      for (let j = i - 2; j >= 0 && j >= i - PROMPT_LOOKBACK; j--) {
-        const typed = LEADING_PROMPT.exec(lines[j]);
-        if (typed && lines[j].slice(typed[1].length).trim() === rejection.command) { rejection.prompt = typed[1]; break; }
-      }
-    }
-    const names = longNames(rejection.command);
-    if (names.length) rejection.names = names;
-    const key = JSON.stringify([rejection.command, rejection.token ?? null, rejection.prompt ?? null]);
-    if (!seen.has(key)) { seen.add(key); found.push(rejection); }
-  }
-  return found;
-}
-
-export interface ExecutionRefusal { command: string; prompt: string; reply: string[]; echo_cut?: true; names?: LongName[] }
-const REPLY_LINES = 6, REPLY_CHARS = 400;
-export function executionRefusals(session: string, markers: readonly string[]): ExecutionRefusal[] {
-  if (!markers.length) return [];
-  const lines = session.replace(/\r/g, '').split('\n'), found: ExecutionRefusal[] = [], seen = new Set<string>();
-  for (let i = 0; i < lines.length; i++) {
-    const typed = LEADING_PROMPT.exec(lines[i]);
-    if (!typed) continue;
-    const echoed = lines[i].slice(typed[1].length), control = echoed.search(/[\u0000-\u001f\u007f]/);
-    const command = (control < 0 ? echoed : echoed.slice(0, control)).trim();
-    if (!command) continue;
-    const reply: string[] = [], said: string[] = [];
-    let markerHit = false;
-    for (let j = i + 1; j < lines.length && !LEADING_PROMPT.test(lines[j]); j++) {
-      const line = lines[j].trim();
-      if (!line) continue;
-      said.push(line);
-      reply.push(line.length > REPLY_CHARS ? line.slice(0, REPLY_CHARS) + '…' : line);
-      if (markers.some((marker) => line.includes(marker))) { markerHit = true; break; }
-    }
-    if (!markerHit) continue;
-    const trimmedReply = reply.slice(-REPLY_LINES);
-    // the names are counted in the lines as the device printed them, not in the clipped copy the entry keeps
-    const names = longNames(command, said.slice(-REPLY_LINES));
-    const refusal: ExecutionRefusal = { command, prompt: typed[1], reply: trimmedReply, ...(control < 0 ? {} : { echo_cut: true as const }), ...(names.length ? { names } : {}) };
-    const key = JSON.stringify([refusal.command, refusal.prompt, refusal.reply]);
-    if (!seen.has(key)) { seen.add(key); found.push(refusal); }
-  }
-  return found;
-}
-
-export function readNotes(value: unknown, undelivered: string[]): Notes {
-  if (!isRecord(value) || !isRecord(value.cases) || Object.keys(value).some((key) => key !== 'cases' && key !== 'batch' && key !== 'round')) failCall('invalid_parameters', '说明文件请按原始用例分别写结论、下一步和设备输出，格式见交付工具说明', '请按交付说明提供模型说明文件并保留原句');
-  const parseRound = (v: unknown, where: string): number => {
-    if (typeof v !== 'number' || !Number.isInteger(v) || v < 1) failCall('invalid_parameters', `${where} 的轮次（round）须是大于等于 1 的整数`, '请按交付说明提供模型说明文件；没有到过设备的条目不写 round，有上机记录时填写对应的正整数轮次');
-    return v;
-  };
-  const text = (v: unknown, where: string): string => {
-    const given = typeof v === 'string' ? v : '', said = given.replace(/\r/g, '');
-    if (!said.trim()) failCall('invalid_parameters', `${where}没有写`, '请按交付说明提供模型说明文件并保留原句');
-    if (said.length > NOTE_MAX) failCall('invalid_parameters', `${where}有 ${said.length} 字，上限 ${NOTE_MAX} 字`, '只引用说明问题的那一段，逐字复制，不改写');
-    const control = given.search(NOTE_CONTROL);
-    if (control >= 0) failCall('invalid_parameters', `${where}的第 ${control + 1} 个字符是控制字符 U+${given.charCodeAt(control).toString(16).toUpperCase().padStart(4, '0')}，这里只能有换行和制表符`, '去掉这个字符后重试；引用设备输出时逐字复制，制表符照原样保留');
-    return said.trim();
-  };
-  const sentence = (v: unknown, where: string): string => {
-    const said = text(v, where);
-    if (said.length > CAUSE_MAX || said.includes('\n')) failCall('invalid_parameters', `${where}要是一句话：不换行，不超过 ${CAUSE_MAX} 字`, '请按交付说明提供模型说明文件并保留原句');
-    return said;
-  };
-  const keys = Object.keys(value.cases);
-  const missing = undelivered.filter((a) => !keys.includes(a)), extra = keys.filter((a) => !undelivered.includes(a));
-  if (extra.length) failCall('invalid_parameters', `说明要恰好覆盖没有交付的用例：${missing.length ? `缺 ${missing.join('、')}` : ''}${missing.length && extra.length ? '；' : ''}${extra.length ? `多了 ${extra.join('、')}（交付的用例不写说明）` : ''}`, '请按交付说明提供模型说明文件并保留原句');
-  const cases: Record<string, CaseNote> = {};
-  for (const autoid of undelivered) {
-    const note = value.cases[autoid];
-    if (note === undefined) { cases[autoid] = { judged: '尚未提供模型说明', remedy: '尚未提供模型建议', absent: true }; continue; }
-    if (!isRecord(note) || Object.keys(note).some((k) => !['judged', 'remedy', 'cause', 'round', 'evidence', 'defect_candidate', 'author_conflict', 'attribution'].includes(k))) failCall('invalid_parameters', `用例 ${autoid} 的说明请只写结论、下一步、可选的一句话原因 cause、可选轮次 round、设备输出，以及判断设备问题或原始用例问题所需的原文`, '请按交付说明提供模型说明文件并保留原句');
-    if (note.attribution !== undefined && !isAttribution(note.attribution)) failCall('invalid_parameters', `用例 ${autoid} 的 attribution 必须来自已声明原因代码`, '请按交付说明提供模型说明文件并保留原句');
-    const candidate = note.defect_candidate, conflict = note.author_conflict;
-    if (candidate !== undefined && (!isRecord(candidate) || Object.keys(candidate).sort().join() !== 'actual,expected,repro')) failCall('invalid_parameters', `用例 ${autoid} 判断设备的问题时，请只写复现步骤、原始用例期望原句和设备输出三项`, '请按交付说明提供模型说明文件并保留原句');
-    if (conflict !== undefined && (!isRecord(conflict) || Object.keys(conflict).sort().join() !== 'author,manual,reference')) failCall('invalid_parameters', `用例 ${autoid} 判断原始用例的问题时，请只写原始用例原句、手册原话和对应的手册三项`, '请按交付说明提供模型说明文件并保留原句');
-    if (candidate !== undefined && conflict !== undefined) failCall('invalid_parameters', `用例 ${autoid} 不能同时判断为设备的问题和原始用例的问题；手册排除这个取值时请核对原始用例，手册支持这个取值时请核对设备输出`, '请按交付说明提供模型说明文件并保留原句');
-    cases[autoid] = {
-      judged: text(note.judged, `用例 ${autoid} 的结论`), remedy: text(note.remedy, `用例 ${autoid} 的下一步`),
-      ...(isAttribution(note.attribution) ? { attribution: note.attribution } : {}),
-      ...(note.cause === undefined ? {} : { cause: sentence(note.cause, `用例 ${autoid} 的一句话原因`) }),
-      ...(note.round === undefined ? {} : { round: parseRound(note.round, `用例 ${autoid}`) }),
-      ...(note.evidence === undefined ? {} : { evidence: text(note.evidence, `用例 ${autoid} 的设备输出`) }),
-      ...(isRecord(candidate) ? { defect_candidate: { repro: text(candidate.repro, `用例 ${autoid} 的复现步骤`), expected: text(candidate.expected, `用例 ${autoid} 的期望原句`), actual: text(candidate.actual, `用例 ${autoid} 的设备输出`) } } : {}),
-      ...(isRecord(conflict) ? { author_conflict: { author: text(conflict.author, `用例 ${autoid} 的原始用例原句`), manual: text(conflict.manual, `用例 ${autoid} 的手册原话`), reference: text(conflict.reference, `用例 ${autoid} 对应的手册`) } } : {}),
-    };
-  }
-  return { ...(value.round === undefined ? {} : { round: parseRound(value.round, '说明文件') }), ...(value.batch === undefined ? {} : { batch: text(value.batch, '补充说明') }), cases };
-}
-
-export function evidenceProblems(notes: Notes, deviceTexts: Record<string, string[]>): string[] {
-  const problems: string[] = [];
-  const plain = (text: string) => text.replace(/\r/g, '');
-  for (const [autoid, texts] of Object.entries(deviceTexts)) {
-    if (!texts.length) continue;
-    const evidence = notes.cases[autoid]?.evidence;
-    if (evidence === undefined) problems.push(`用例 ${autoid} 已做上机验证，但说明缺少设备输出；请逐字复制最近一次上机验证说明错误的那段设备输出`);
-    else if (!texts.some((text) => plain(text).includes(plain(evidence)))) problems.push(`用例 ${autoid} 的设备输出不是最近一次上机验证的原话；逐字复制，不改写、不拼接`);
-  }
-  return problems;
-}
-
-export const MAX_ROUNDS = 3;
 /** How many delivery volumes (one verified workbook of the cases that passed) the pipeline opens before it stops verifying on a device. */
 export const MAX_VOLUMES = 2;
 export const CLOSING = { authoring_failure: '所记录的核验尚未通过', device_defect: '声明与设备行为冲突（待仲裁）', missing_fact: '缺少 Hub 点名的事实（待补齐）', author_conflict: '作者步骤与手册冲突（待作者或用户裁定）' } as const;
@@ -355,48 +193,6 @@ export type Closing = keyof typeof CLOSING;
 
 export const droppedPass = (outcome: CaseOutcome): RowAudit | undefined => (outcome.status === 'unsettled' ? outcome.history.at(-1)?.audit : undefined);
 export const reworked = (outcome: CaseOutcome): boolean => outcome.status === 'failed' || droppedPass(outcome) !== undefined;
-
-export interface ConflictGround { authored: Readonly<Record<string, readonly string[]>>; statements: ReadonlyMap<string, string>; unavailable?: ReadonlyMap<string, string> }
-const CONFLICT_MIN_QUOTE = 4;
-const shownRejections = (refused: readonly SyntaxRejection[]): string => refused.slice(0, 3).map((r) => `“${r.command.length > 80 ? `${r.command.slice(0, 80)}…` : r.command}”${r.prompt ? `（在 ${r.prompt} 下）` : ''}`).join('、');
-
-export function authorConflictProblems(autoid: string, conflict: AuthorConflict, ground: ConflictGround | undefined, deviceTexts: readonly string[]): string[] {
-  const refused = deviceTexts.flatMap((text) => syntaxRejections(text));
-  if (refused.length) return [`用例 ${autoid} 判断原始用例的问题时，它最后一次上机里设备用 ^ 拒绝了命令 ${shownRejections(refused)}。设备没有接受这条命令的写法，作者的场景没有在设备上实现，够不上作者步骤与手册冲突：请重新判断原因，先修这条命令再做上机验证；最多重交 ${MAX_ROUNDS} 次，仍未核对正确时只陈述这些内容的核验结果，原因未查清就保留未知`];
-  const plain = (text: string) => text.replace(/\r/g, '');
-  const wrong: string[] = [];
-  if (plain(conflict.author).length < CONFLICT_MIN_QUOTE || plain(conflict.manual).length < CONFLICT_MIN_QUOTE) wrong.push(`原始用例原句和手册原话各要逐字引用一整句，至少 ${CONFLICT_MIN_QUOTE} 个字，几个字指不出作者要的是什么、手册排除的是什么`);
-  else {
-    const words = ground?.authored[autoid];
-    if (!words?.length) wrong.push('这条原始用例的原文取不到，请补齐用例重组或脚本编写时的原始用例');
-    else if (!words.some((line) => quoteMatches(plain(line), plain(conflict.author)))) wrong.push('原始用例引文不是标题、步骤或期望的原句');
-    const statement = ground?.statements.get(conflict.reference);
-    if (statement === undefined) wrong.push(ground?.unavailable?.get(conflict.reference) ?? '所选手册不属于脚本编写时使用的手册和命令树，请使用同一构建的手册和命令树');
-    else if (!quoteMatches(plain(statement), plain(conflict.manual))) wrong.push('手册引文不是所选手册的原话');
-  }
-  return wrong.length ? [`用例 ${autoid} 判断原始用例的问题时，${wrong.join('；')}；逐字复制，不改写、不拼接`] : [];
-}
-
-export function lockedStatements(bytes: Uint8Array, run: string, wanted: ReadonlySet<string>): { root: string; statements: Map<string, string> } {
-  let head: Record<string, unknown> | null = null, nodes = 0;
-  const statements = new Map<string, string>();
-  let lines: string[];
-  try { lines = new TextDecoder('utf-8', { fatal: true }).decode(bytes).split('\n'); } catch { failCall('temporarily_unavailable', '手册和命令树无法读取', '请维护者恢复与原摘要和冻结根一致的完整手册字节后重试'); }
-  for (const line of lines) {
-    if (line.length === 0) continue;
-    let value: unknown;
-    try { value = JSON.parse(line); } catch { failCall('temporarily_unavailable', '手册和命令树内容不完整', '请维护者恢复与原摘要和冻结根一致的完整手册字节后重试'); }
-    if (head === null) {
-      if (!isRecord(value) || value.schema !== 'run-knowledge@1' || value.run !== run || typeof value.root !== 'string') failCall('temporarily_unavailable', `手册和命令树不属于本次脚本编写或内容不完整`, '请维护者恢复与原摘要和冻结根一致的完整手册字节后重试');
-      head = value; continue;
-    }
-    if (!isRecord(value) || !Array.isArray(value.entries)) failCall('temporarily_unavailable', '手册和命令树内容不完整', '请维护者恢复与原摘要和冻结根一致的完整手册字节后重试');
-    nodes++;
-    for (const entry of value.entries) if (isRecord(entry) && typeof entry.reference === 'string' && typeof entry.statement === 'string' && wanted.has(entry.reference)) statements.set(entry.reference, entry.statement);
-  }
-  if (head === null || head.nodes !== nodes) failCall('temporarily_unavailable', `手册和命令树缺少内容`, '请维护者恢复与原摘要和冻结根一致的完整手册字节后重试');
-  return { root: head.root as string, statements };
-}
 
 export function closeFailed(cases: CaseOutcome[], notes: Notes, rounds: Record<string, number>, authored: Record<string, string[]>, deviceTexts: Record<string, string[]>, ground?: ConflictGround): { cases: CaseOutcome[]; problems: string[] } {
   const plain = (text: string) => text.replace(/\r/g, '');
@@ -413,11 +209,8 @@ export function closeFailed(cases: CaseOutcome[], notes: Notes, rounds: Record<s
       const used = rounds[outcome.autoid] ?? 0;
       const candidate = notes.cases[outcome.autoid]?.defect_candidate;
       if (candidate) {
-        const refused = (deviceTexts[outcome.autoid] ?? []).flatMap((text) => syntaxRejections(text));
-        if (refused.length) {
-          problems.push(`用例 ${outcome.autoid} 判断设备的问题时，它最后一次上机里设备用 ^ 拒绝了命令 ${shownRejections(refused)}。设备没有接受这条命令的写法，作者的场景没有在设备上实现，够不上声明与设备行为冲突：请重新判断原因，先修这条命令再做上机验证；最多重交 ${MAX_ROUNDS} 次，仍未核对正确时只陈述这些内容的核验结果，原因未查清就保留未知`);
-          return outcome;
-        }
+        const refused = syntaxRejectionBlockMessage(outcome.autoid, deviceTexts[outcome.autoid] ?? [], '设备的问题', '声明与设备行为冲突', MAX_ROUNDS);
+        if (refused) { problems.push(refused); return outcome; }
         const wrong: string[] = [];
         if (!(authored[outcome.autoid] ?? []).some((text) => plain(text).includes(plain(candidate.expected)))) wrong.push('期望不是原始用例的原句');
         if (!(deviceTexts[outcome.autoid] ?? []).some((text) => plain(text).includes(plain(candidate.actual)))) wrong.push('设备输出不是最近一次上机验证的原话');
@@ -762,27 +555,3 @@ export function culprits(rows: Iterable<ReturnRowRaw>): Set<string> {
 }
 export const unjudged = (row: ReturnRowRaw): boolean => row.verdict === 'not_run' || (isRecord(row.report_check) && row.report_check.resolved === false);
 export const failed = (row: ReturnRowRaw, blamed: ReadonlySet<string>): boolean => row.verdict !== 'pass' && (blamed.has(String(row.item)) || !unjudged(row));
-export const ranJob = <T extends { rows?: unknown }>(jobs: readonly T[]): T | undefined => jobs.filter((job) => Array.isArray(job.rows) && job.rows.length > 0).at(-1);
-/** The rows of the last job of a device-returns index that reached a device, or null when no job of it did. */
-export function ranRows(index: unknown): ReturnRowRaw[] | null {
-  const ran = ranJob(isRecord(index) && Array.isArray(index.jobs) ? index.jobs.filter(isRecord) : []);
-  return ran ? (ran.rows as unknown[]).filter(isRecord) : null;
-}
-
-/** Device output texts (log.txt and session files) inside a returns directory for one autoid. */
-export async function deviceOutputs(returnsDir: string, autoid: string): Promise<string[]> {
-  let index: unknown = null;
-  try { index = JSON.parse(await readFile(join(returnsDir, 'index.json'), 'utf8')); } catch { return []; }
-  const row = ranRows(index)?.find((candidate) => String(candidate.item) === autoid);
-  if (!row) return [];
-  const root = resolve(returnsDir);
-  const names = [row.log, ...(isRecord(row.sessions) ? Object.values(row.sessions) : [])].filter((name): name is string => typeof name === 'string' && name !== '');
-  const texts: string[] = [];
-  for (const name of names) {
-    const file = resolve(root, name);
-    if (isAbsolute(name) || !(file === root || file.startsWith(root + sep))) continue;
-    const text = await readFile(file, 'utf8').catch(() => null);
-    if (text !== null) texts.push(text);
-  }
-  return texts;
-}

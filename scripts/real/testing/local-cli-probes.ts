@@ -96,6 +96,19 @@ async function fixtureInvocations(
 
   await writeFile(join(work, 'scope.md'), '只做 case-101 合成用例。\n');
   await writeFile(join(work, 'writer-brief.md'), '# 合成编写简报\n');
+  await mkdir(join(work, 'judge-returns'));
+  await mkdir(join(work, 'judge-verify'));
+  await writeFile(join(work, 'judge-returns', 'index.json'), JSON.stringify({
+    schema: 'device-returns@1',
+    jobs: [{ outcome: 'effective', rows: [{ item: 'A1', verdict: 'fail' }, { item: 'A2', verdict: 'pass' }] }],
+  }));
+  await writeFile(join(work, 'judge-verify', 'cmd.json'), JSON.stringify({
+    judge: 'plumb',
+    results: [
+      { item: 'A1', steps: [{ verdict: 'reject', blocked: true }] },
+      { item: 'A2', steps: [{ verdict: 'pass', blocked: false }] },
+    ],
+  }));
 
   return {
     'tools/check-plan.ts': { argv: ['--file', skippedPlanPath] },
@@ -112,6 +125,7 @@ async function fixtureInvocations(
     },
     'tools/task-brief.ts': { argv: ['--role', '脚本编写', '--case', 'case-101', '--brief', 'writer-brief.md', '--out', 'writer-plan.json', '--task-file', 'writer-task.md'], cwd: work },
     'tools/contract-lookup.ts': { argv: ['--run', 'contract-run', '--method', 'widget-host.shell'], cwd: work },
+    'tools/judge-stats.ts': { argv: ['--returns', 'judge-returns', '--verify', 'judge-verify'], cwd: work },
   };
 }
 

@@ -28,9 +28,10 @@ test('version 2.0 manifest lists exactly the published files and excludes develo
   assert.ok(files.includes('tools/task-brief.ts'));
   assert.ok(!files.includes('tools/install-agents.ts'));
   assert.ok(files.includes('tools/workspace-path.ts'));
-  for (const agent of ['compile-recomposer.md', 'compile-writer.md', 'compile-fidelity.md', 'compile-attributor.md']) {
+  for (const agent of ['compile-recomposer.md', 'compile-writer.md']) {
     assert.ok(files.includes(`agents/${agent}`), agent);
   }
+  assert.ok(!files.includes('agents/compile-fidelity.md') && !files.includes('agents/compile-attributor.md'));
   assert.ok(!files.some((path) => path.endsWith('.test.ts') || path === 'functions/test-support.ts' || path.startsWith('testing/')));
   assert.ok(!files.includes('functions/contract.ts') && !files.includes('functions/plan.ts'));
 });
@@ -242,7 +243,7 @@ test('the recompose skill rewrites an author step the manual excludes by the man
 });
 
 test('the recompose skill and the attributor name conclusions, causes and deciders by the labels of the generated vocabulary', () => {
-  const recompose = read('recompose/SKILL.md'), attributor = read('agents/compile-attributor.md');
+  const recompose = read('recompose/SKILL.md'), attributor = read('../../skill/failure-attribution/agents/failure-attributor.md');
   const conclusions = (['pass', 'fail', 'no_verdict'] as const).map((code) => labelOf('dynamic_terminal', code));
   assert.ok(recompose.includes(`结论只用${conclusions.join('、')}`), 'recompose conclusions');
   assert.ok(recompose.includes(`原因只用生成词表的归因标签：${ATTRIBUTION.map((code) => labelOf('attribution', code)).join('、')}`), 'recompose causes');
@@ -281,12 +282,12 @@ test('bundled subagent definitions match single-source role specs and exclude mo
   const expected: Record<string, string[]> = {
     'compile-recomposer': ['read_file', 'write_file', 'edit_file', 'ls', 'glob', 'grep', 'execute'],
     'compile-writer': ['read_file', 'write_file', 'edit_file', 'ls', 'glob', 'execute'],
-    'compile-fidelity': ['read_file', 'write_file', 'edit_file', 'ls', 'glob', 'execute'],
-    'compile-attributor': ['read_file', 'write_file', 'ls', 'glob', 'grep'],
+    'fidelity-auditor': ['read_file', 'write_file', 'edit_file', 'ls', 'glob', 'execute'],
+    'failure-attributor': ['read_file', 'write_file', 'ls', 'glob', 'grep'],
   };
   assert.deepEqual(SUBAGENT_ROLES.map((r) => r.agentName).sort(), Object.keys(expected).sort());
   for (const role of SUBAGENT_ROLES) {
-    const raw = read(`agents/${role.agentName}.md`);
+    const raw = read(role.packId ? `../../skill/${role.packId}/agents/${role.agentName}.md` : `agents/${role.agentName}.md`);
     assert.equal(raw, renderAgentDefinition(role), role.agentName);
     const match = /^---\n([\s\S]*?)\n---\n([\s\S]+)$/.exec(raw);
     assert.ok(match, role.agentName);
@@ -400,19 +401,18 @@ test('H1/H4/Effort-AB: recompose/SKILL.md, delivery.md and compile-recomposer en
   assert.ok(recomposeSkill.includes('check-record.ts'), 'recompose/SKILL.md runs check-record.ts before submit-records.ts');
 });
 
-test('P1.3 & P2: role specs enforce exact tool schemas/execute boundaries, fidelity.md uses task-brief, and recomposer teaches concrete CLI syntax', () => {
+test('P1.3 & P2: role specs enforce exact tool schemas/execute boundaries and recomposer teaches concrete CLI syntax', () => {
   const recomposer = read('agents/compile-recomposer.md');
   const writer = read('agents/compile-writer.md');
-  const fidelityAgent = read('agents/compile-fidelity.md');
-  const attributor = read('agents/compile-attributor.md');
+  const fidelityAgent = read('../../skill/case-fidelity/agents/fidelity-auditor.md');
+  const attributor = read('../../skill/failure-attribution/agents/failure-attributor.md');
   const recomposeSkill = read('recompose/SKILL.md');
-  const fidelityDoc = read('tools/fidelity.md');
 
   for (const [name, content] of [
     ['compile-recomposer', recomposer],
     ['compile-writer', writer],
-    ['compile-fidelity', fidelityAgent],
-    ['compile-attributor', attributor],
+    ['fidelity-auditor', fidelityAgent],
+    ['failure-attributor', attributor],
   ] as const) {
     assert.ok(content.includes('file_path'), `${name} must state file_path parameter`);
     assert.ok(content.includes('write_file('), `${name} must state write_file parameter schema`);
@@ -421,7 +421,7 @@ test('P1.3 & P2: role specs enforce exact tool schemas/execute boundaries, fidel
   for (const [name, content] of [
     ['compile-recomposer', recomposer],
     ['compile-writer', writer],
-    ['compile-fidelity', fidelityAgent],
+    ['fidelity-auditor', fidelityAgent],
   ] as const) {
     assert.ok(content.includes('edit_file(') && content.includes('read_file'), `${name} must require read_file before edit_file`);
   }
@@ -429,7 +429,7 @@ test('P1.3 & P2: role specs enforce exact tool schemas/execute boundaries, fidel
   assert.ok(!attributor.includes('调 `edit_file`'), 'attributor must not instruct calling edit_file');
   for (const [name, content] of [
     ['compile-recomposer', recomposer],
-    ['compile-attributor', attributor],
+    ['failure-attributor', attributor],
   ] as const) {
     assert.ok(content.includes('<字面文字>') && !content.includes('<正则>'), `${name} must describe grep pattern as literal text`);
   }
@@ -438,13 +438,10 @@ test('P1.3 & P2: role specs enforce exact tool schemas/execute boundaries, fidel
   assert.ok(!recomposer.includes('严禁调用 execute') && recomposer.includes('check-record.ts --file'), 'recomposer runs only the check of its own record');
   assert.ok(attributor.includes('严禁调用'), 'attributor must ban execute even if exposed');
   assert.ok(!writer.includes('严禁调用 execute'), 'writer must keep check-plan.ts execute permission');
-  assert.ok(!fidelityAgent.includes('严禁调用 execute'), 'fidelity must keep check-plan.ts execute permission');
+  assert.ok(!fidelityAgent.includes('严禁调用 execute'), 'fidelity must keep execute permission');
   assert.ok(writer.includes('check-plan.ts --file'));
-  assert.ok(fidelityAgent.includes('check-plan.ts --file'));
+  assert.ok(fidelityAgent.includes('fidelity-audit.ts check --file'));
   assert.ok(!writer.includes('<技能目录>') && !fidelityAgent.includes('<技能目录>'));
-
-  assert.ok(!fidelityDoc.includes('核对这些自动化用例是否改掉原始用例的场景：<文件路径，逐个列出>'));
-  assert.ok(fidelityDoc.includes("task-brief.ts' --role '保真核对'"));
 
   assert.ok(!recomposer.includes('保持命令树可解析原值'));
   assert.ok(!recomposeSkill.includes('保持 command_tree 可解析的原值'));

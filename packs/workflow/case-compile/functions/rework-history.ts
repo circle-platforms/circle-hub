@@ -25,6 +25,14 @@ export interface PriorPlanSnapshot { item: string; planRun?: string; handling: s
 export interface PlanDiffSummary { fromRound: number; toRound: number; handlingChanged?: { from: string; to: string }; replacementsChanged?: { from: number; to: number }; added: string[]; removed: string[]; modified: string[]; unchanged: boolean; lines: string[] }
 export interface SyntaxRejectionItem { session?: string; command: string; token?: string; prompt?: string; runner_own?: true; unlogged?: true }
 export interface ExecutionRefusalItem { session?: string; command: string; prompt: string; reply: string[]; echo_cut?: true; runner_own?: true; unlogged?: true }
+export interface PriorDeviceRejection {
+  round: number;
+  command: string;
+  normalized_command: string;
+  source: 'syntax_rejected' | 'execution_refused';
+  device_reply: string;
+  author_step_refs: string[];
+}
 export interface GateRefusalItem { round: number; source: 'hub_gate' | 'local_check'; code: string; path: string; message: string; fix: string }
 export interface PriorAttributionItem {
   round: number | null; roundRecorded?: boolean; sourceFile: string; confidence: 'hypothesis'; judged: string; remedy: string;
@@ -1627,4 +1635,69 @@ export function renderPriorRoundsMarkdown(params: {
   for (const applyStep of steps) { applyStep(); rendered = assemble(state); if (rendered.text.length <= budget) return rendered.text; }
   const marker = `\n…（已达篇幅上限 ${budget} 字符，截断 ${Math.max(0, rendered.text.length - budget + 48)} 字符）`;
   return `${rendered.text.slice(0, Math.max(0, budget - marker.length))}${marker}`;
+}
+
+function extractPlanCommandItems(raw: unknown): Array<{ command: string; cleanup: boolean; author_step_refs: string[] }> {
+  if (!isRecord(raw)) return [];
+  const slots = isRecord(raw.slots) ? raw.slots : null;
+  const plan0 = slots && Array.isArray(slots.plan) && isRecord(slots.plan[0]) ? slots.plan[0] : null;
+  const data = plan0 && isRecord(plan0.data) ? plan0.data : raw;
+  const items: Array<{ command: string; cleanup: boolean; author_step_refs: string[] }> = [];
+  const pushLines = (rawCmd: unknown, cleanup: boolean, refs: string[]) => {
+    const list = Array.isArray(rawCmd) ? rawCmd.map(String) : typeof rawCmd === 'string' ? [rawCmd] : [];
+    for (const line of list) for (const part of line.split(/\r?\n/u)) if (part.trim()) items.push({ command: part.trim(), cleanup, author_step_refs: refs });
+  };
+  const refsOf = (r: Record<string, unknown>): string[] => Array.isArray(r.author_step_refs) ? r.author_step_refs.filter((v): v is string => typeof v === 'string' && v.trim().length > 0) : [];
+  for (const b of Array.isArray(data.blocks) ? data.blocks.filter(isRecord) : []) {
+    const cleanup = b.cleanup === true || b.role === 'cleanup', refs = refsOf(b);
+    pushLines(b.commands ?? b.command ?? b.args, cleanup, refs);
+    for (const c of Array.isArray(b.calls) ? b.calls.filter(isRecord) : []) pushLines(c.commands ?? c.command ?? c.args, cleanup || c.cleanup === true, refsOf(c).length ? refsOf(c) : refs);
+  }
+  for (const s of Array.isArray(data.steps) ? data.steps.filter(isRecord) : []) {
+    const cleanup = s.cleanup === true || s.role === 'cleanup', refs = refsOf(s);
+    pushLines(s.commands ?? s.command ?? s.args, cleanup, refs);
+    for (const c of Array.isArray(s.calls) ? s.calls.filter(isRecord) : []) pushLines(c.commands ?? c.command ?? c.args, cleanup || c.cleanup === true, refsOf(c).length ? refsOf(c) : refs);
+  }
+  return items;
+}
+
+export function extractPriorDeviceRejections(params: {
+  returnsIndex: unknown;
+  caseIds: ReadonlySet<string>;
+  priorPlanRaw?: unknown;
+  round: number;
+  logText?: string | null;
+}): PriorDeviceRejection[] {
+  const ev = extractCaseDeviceEvidence({ round: params.round, returnsIndex: params.returnsIndex, caseIds: params.caseIds, sessionTexts: new Map(), ...(params.logText !== undefined ? { logText: params.logText } : {}) });
+  if (!ev) return [];
+  const planCmds = extractPlanCommandItems(params.priorPlanRaw);
+  const refsFor = (cmd: string, allowPrefix: boolean): string[] => {
+    const n = normWs(cmd), u = unquoteSimpleTokens(n), refs = new Set<string>();
+    for (const entry of planCmds) {
+      const en = normWs(entry.command), eu = unquoteSimpleTokens(en);
+      if (en === n || eu === u || (allowPrefix && n.length >= 16 && en.startsWith(n))) for (const r of entry.author_step_refs) refs.add(r);
+    }
+    return [...refs];
+  };
+  const out: PriorDeviceRejection[] = [], seen = new Set<string>();
+  const add = (source: PriorDeviceRejection['source'], command: string, reply: string, allowPrefix: boolean) => {
+    const norm = normWs(command), key = `${params.round}:${source}:${norm}`;
+    if (!norm || seen.has(key)) return;
+    seen.add(key);
+    out.push({ round: params.round, command, normalized_command: norm, source, device_reply: reply, author_step_refs: refsFor(command, allowPrefix) });
+  };
+  for (const sr of ev.syntaxRejected) if (!sr.runner_own) add('syntax_rejected', sr.command, [sr.prompt, sr.command, sr.token ? `语法标记：${sr.token}` : ''].filter(Boolean).join(' '), false);
+  for (const er of ev.executionRefused) if (!er.runner_own) add('execution_refused', er.command, [er.prompt, er.command, ...er.reply].filter(Boolean).join(' | '), er.echo_cut === true);
+  return out;
+}
+
+export function findRepeatedDeviceRejection(planRaw: unknown, priorRejections: readonly PriorDeviceRejection[]): PriorDeviceRejection | null {
+  if (!priorRejections.length) return null;
+  const cmds = extractPlanCommandItems(planRaw).filter((item) => !item.cleanup);
+  for (const item of cmds) {
+    const n = normWs(item.command), u = unquoteSimpleTokens(n);
+    const hit = priorRejections.find((r) => r.normalized_command === n || unquoteSimpleTokens(r.normalized_command) === u);
+    if (hit) return hit;
+  }
+  return null;
 }

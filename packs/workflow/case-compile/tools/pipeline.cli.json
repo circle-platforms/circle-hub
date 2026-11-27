@@ -127,6 +127,14 @@
       "type": "text"
     },
     {
+      "name": "ruling",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<modify_condition|report_device_issue>",
+      "type": "text"
+    },
+    {
       "name": "returns",
       "required": false,
       "kind": "string",

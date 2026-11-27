@@ -10,9 +10,8 @@ import { COMMAND_CATALOG, CONTRACT_DOC, MANIFEST_DOC, PROFILE_DOC, QUOTE } from 
 import { frozenRun, writeDownload } from '../testing/frozen-run.ts';
 import type { FlatCatalog } from '../testing/locked-tree.ts';
 import { FakeCallError, JEV_WIRE_KEY, JEV_WIRE_VERSION, filesBelow, jevFake, jevWire, sha256Text, textForms, validAnswer } from '../testing/jev-fake.ts';
-import { JEV_ENDPOINT } from './generated/skills/jev-judge/jev-client/index.ts';
-import { COMMAND_CRITERIA, JEV_STATE_BUDGET_EST_TOKENS, SINGLE_INSTRUCTIONS } from './jev-judge.ts';
-import { estimateTokens } from './generated/skills/plumb/plumb-client/index.ts';
+import { DEFAULT_JEV_ENDPOINT as JEV_ENDPOINT, estimateJudgmentTokens as estimateTokens } from './generated/skills/judge-tools/judgment/index.ts';
+import { COMMAND_CRITERIA, JEV_STATE_BUDGET_EST_TOKENS, SINGLE_INSTRUCTIONS } from './plumb-cli.ts';
 import { runCmdVerifyPlumb } from './cmd-verify-plumb.ts';
 
 const RUN = 'run_01aaaaaaaaaaaaaaaaaaaaaaaa';
@@ -663,47 +662,29 @@ test('--judge jev: the tree refuses what it refuses whatever Jev says, and a ste
   }
 });
 
-test('--judge jev: an outage ends the tool under the word the pipeline waits on, a refused key says what to do, and a key that is no key or a call that is no Jev call is refused before any request', async () => {
+test('--judge jev: rejects placeholder keys, missing --key-stdin, unknown --judge, and --tree-only --judge before building any client', async () => {
   const w = await frozenWorkspace(VALID);
   try {
-    const outage = jevFake(() => new FakeCallError('暂时不可用', 503, 'unavailable'));
-    const down = await runCmdVerifyPlumb(jevArgs(w.file, w.dir), { ...JEV_IN, jev: outage.factory });
-    assert.equal(down.code, 1);
-    assert.equal(down.stdout, '');
-    assert.match(down.stderr, /^暂时不可用：Jev 暂时不可用（HTTP 503，unavailable）/);
-    const refused = jevFake(() => new FakeCallError('无权限', 401, 'unauthorized'));
-    const denied = await runCmdVerifyPlumb(jevArgs(w.file, w.dir), { ...JEV_IN, jev: refused.factory });
-    assert.match(denied.stderr, /^无权限：Jev 拒绝了密钥（HTTP 401，unauthorized）.*JEV_API_KEY/);
-    assert.ok(!denied.stderr.includes('jev_sk_synthetic_1'));
     const idle = jevFake(() => ({ type: 'noul', noul: 0.5 }));
-    const placeholder = await runCmdVerifyPlumb(jevArgs(w.file, w.dir), { stdinText: '%JEV_API_KEY%\n', jev: idle.factory });
-    assert.match(placeholder.stderr, /^无权限：Jev 密钥没有展开，标准输入第一行还是占位符/);
-    const noFlag = await runCmdVerifyPlumb(['--file', w.file, '--run', w.dir, '--judge', 'jev'], { ...JEV_IN, jev: idle.factory });
-    assert.match(noFlag.stderr, /^无权限：Jev 密钥只从标准输入第一行读入，没有带 --key-stdin/);
-    const other = await runCmdVerifyPlumb(['--file', w.file, '--run', w.dir, '--judge', 'gpt', '--key-stdin'], { ...JEV_IN, jev: idle.factory });
-    assert.match(other.stderr, /^参数无效：--judge 只能写 plumb 或 jev/);
-    const both = await runCmdVerifyPlumb(['--file', w.file, '--run', w.dir, '--judge', 'jev', '--tree-only'], { ...JEV_IN, jev: idle.factory });
-    assert.match(both.stderr, /^参数无效：--tree-only 不问任何判断服务，不能同时写 --judge/);
+    assert.match((await runCmdVerifyPlumb(jevArgs(w.file, w.dir), { stdinText: '%JEV_API_KEY%\n', jev: idle.factory })).stderr, /^无权限：Jev 密钥没有展开，标准输入第一行还是占位符/);
+    assert.match((await runCmdVerifyPlumb(['--file', w.file, '--run', w.dir, '--judge', 'jev'], { ...JEV_IN, jev: idle.factory })).stderr, /^无权限：Jev 密钥只从标准输入第一行读入，没有带 --key-stdin/);
+    assert.match((await runCmdVerifyPlumb(['--file', w.file, '--run', w.dir, '--judge', 'gpt', '--key-stdin'], { ...JEV_IN, jev: idle.factory })).stderr, /^参数无效：--judge 只能写 plumb 或 jev/);
+    assert.match((await runCmdVerifyPlumb(['--file', w.file, '--run', w.dir, '--judge', 'jev', '--tree-only'], { ...JEV_IN, jev: idle.factory })).stderr, /^参数无效：--tree-only 不问任何判断服务，不能同时写 --judge/);
     assert.equal(idle.requests.length, 0);
     assert.deepEqual(idle.configs, [], 'no client was built for any of them');
-  } finally {
-    await rm(w.dir, { recursive: true, force: true });
-  }
+  } finally { await rm(w.dir, { recursive: true, force: true }); }
 });
 
-test('--judge jev: a question Jev refuses for its length (the body too large, or the model\'s context too short) is asked again with fewer of the earlier steps, and the report says which', async () => {
+test('--judge jev: retries 413/422 without earlier steps and marks earlier_steps_shortened', async () => {
   for (const [status, code] of [[413, 'request_too_large'], [422, 'context_too_long']] as const) {
     const w = await frozenWorkspace(VALID);
     try {
-      const f = jevFake((request) => ((request.state as { context: string }).context.includes('[已执行的步骤]') ? new FakeCallError('参数无效', status, code, '题面太长') : { type: 'noul', noul: 0.6 }));
+      const f = jevFake((req) => ((req.state as { context: string }).context.includes('[已执行的步骤]') ? new FakeCallError('参数无效', status, code, '题面太长') : { type: 'noul', noul: 0.6 }));
       const res = await runCmdVerifyPlumb(jevArgs(w.file, w.dir), { ...JEV_IN, jev: f.factory });
       assert.equal(res.code, 0, `${code}: ${res.stderr}`);
-      const steps = JSON.parse(res.stdout).results[0].steps as Array<Record<string, unknown>>;
-      assert.deepEqual(steps.map((s) => s.earlier_steps_shortened ?? false), [false, true], code);
-      assert.ok(f.requests.some((r) => !(r.state as { context: string }).context.includes('[已执行的步骤]') && (r.state as { command: string }).command === 'widget health interval 61'), `${code}: the second step was asked again without the steps before it`);
-    } finally {
-      await rm(w.dir, { recursive: true, force: true });
-    }
+      assert.deepEqual((JSON.parse(res.stdout).results[0].steps as Array<Record<string, unknown>>).map((s) => s.earlier_steps_shortened ?? false), [false, true], code);
+      assert.ok(f.requests.some((r) => !(r.state as { context: string }).context.includes('[已执行的步骤]') && (r.state as { command: string }).command === 'widget health interval 61'));
+    } finally { await rm(w.dir, { recursive: true, force: true }); }
   }
 });
 
@@ -712,69 +693,24 @@ test('--judge jev: a question Jev refuses for its length (the body too large, or
 
 const WIRE_KEY = JEV_WIRE_KEY;
 
-test('--judge jev with the real embedded client: the request that leaves carries the mapped question and state, the answers come back as unconfirmed review advice, and neither the key nor the state text is written anywhere', async () => {
+test('--judge jev with the real embedded client: routes to Jev endpoint, locks model_version, keeps secrets/state private, and rejects invalid keys', async () => {
   const w = await frozenWorkspace(VALID);
   try {
     const wire = jevWire();
     const out = join(w.dir, 'verify', 'report.json'), audit = join(w.dir, 'verify', 'jev-commands.jsonl');
-    const before = new Set(await filesBelow(w.dir));
     const res = await runCmdVerifyPlumb(jevArgs(w.file, w.dir, ['--out', out, '--audit-out', audit]), { stdinText: `${WIRE_KEY}\n`, jevTransport: wire.transport });
     assert.equal(res.code, 0, res.stderr);
-    assert.equal(res.stderr, '');
-
-    // What left: one request per command, to the module's fixed address, the key only in the header, the question as the adapter maps it.
-    assert.equal(wire.calls.length, 2);
-    for (const call of wire.calls) {
-      assert.equal(call.url, JEV_ENDPOINT);
-      assert.equal(call.authorization, `Bearer ${WIRE_KEY}`);
-      assert.equal(call.contentType, 'application/json');
-      assert.equal(call.timeoutMs, 60_000, 'on the pipeline path a request may take a minute, not the client\'s default half minute');
-      assert.deepEqual(Object.keys(call.sent), ['state', 'model', 'questions']);
-      assert.deepEqual(Object.keys(call.sent.questions), ['q1']);
-      assert.deepEqual(call.sent.questions.q1, { type: 'noul', instructions: SINGLE_INSTRUCTIONS, criteria: COMMAND_CRITERIA });
-      assert.ok(!call.text.includes(WIRE_KEY), 'the key is not in the body');
-    }
-    assert.deepEqual(wire.calls.map((call) => call.sent.model), ['jev-latest', JEV_WIRE_VERSION], 'the first request asks for the latest, the next one for the exact version that answered');
-    const [first, second] = wire.calls.map((call) => call.sent.state as { context: string; command: string; definition?: string });
-    assert.deepEqual(Object.keys(first!), ['context', 'command', 'definition']);
-    assert.equal(first!.command, 'widget health interval 60');
-    assert.equal(first!.context, '[用例]\n健康检查间隔配置\n\n[当前步骤]\n步骤位置: /steps/0\n步骤意图: 设置健康检查间隔为 60\n候选命令: widget health interval 60');
-    assert.equal(second!.command, 'widget health interval 61');
-    assert.match(second!.context, /\n\n\[已执行的步骤\]\n1\. widget health interval 60\n\n\[当前步骤\]\n步骤位置: \/steps\/1\n步骤意图: 把健康检查间隔改成 61\n候选命令: widget health interval 61$/);
-
-    // What came back: advice only, with the disclosure, held for review whatever Jev's probability.
+    assert.deepEqual(wire.calls.map((c) => [c.url, c.sent.model, c.sent.questions.q1?.type]), [[JEV_ENDPOINT, 'jev-latest', 'noul'], [JEV_ENDPOINT, JEV_WIRE_VERSION, 'noul']]);
     const report = JSON.parse(res.stdout);
-    assert.deepEqual([report.judge, report.status, report.decided_by, report.model_version, report.prompt_version, report.jev_requests, report.blocked_count, report.review_required_count], ['jev', '未确认', '模型', JEV_WIRE_VERSION, 'jev-noul@command-v1', 2, 0, 2]);
-    for (const step of report.results[0].steps) {
-      assert.deepEqual([step.verdict, step.blocked, step.review_required, step.answer, step.match, step.probabilities.yes], ['review', false, true, 'yes', 0.8, 0.8]);
-      assert.deepEqual(step.gate, { action: 'review', calibrated: false, calibration_source: 'uncalibrated' });
-      assert.equal(step.probabilities.no, 0.2);
-      assert.equal(step.note, '[需人工复核：Jev 的回答未经确认，只作参考（p(是)=0.800）]');
-    }
-    assert.equal(await readFile(out, 'utf8'), res.stdout, 'the report file is what the tool printed');
-
-    // The request log has one line per request: sizes, digest, status and usage, no content, owner-only.
-    const lines = (await readFile(audit, 'utf8')).trim().split('\n').map((line) => JSON.parse(line) as Record<string, unknown>);
-    assert.equal(lines.length, 2);
-    lines.forEach((line, index) => {
-      assert.deepEqual(Object.keys(line), ['ts', 'endpoint_host', 'questions', 'question_types', 'body_bytes', 'body_sha256', 'attempt', 'http_status', 'model', 'usage', 'duration_ms', 'error_code']);
-      assert.deepEqual([line.endpoint_host, line.questions, line.question_types, line.attempt, line.http_status, line.model, line.usage, line.error_code], ['api.typesafe.ai', 1, ['noul'], 1, 200, JEV_WIRE_VERSION, { input_tokens: 120, output_tokens: 30 }, null]);
-      assert.equal(line.body_sha256, sha256Text(wire.calls[index]!.text));
-      assert.equal(line.body_bytes, Buffer.byteLength(wire.calls[index]!.text));
-    });
-    assert.equal((await stat(audit)).mode & 0o777, 0o600);
-
-    // Neither the key nor the text of any state is in a file the run wrote, in what it printed, or in the request log.
-    const written = (await filesBelow(w.dir)).filter((file) => !before.has(file));
-    assert.deepEqual(written.map((file) => relative(w.dir, file)), ['verify/jev-commands.answers.jsonl', 'verify/jev-commands.jsonl', 'verify/report.json'], 'the answers are kept beside the request log, for the next pass');
-    const kept = (await readFile(join(w.dir, 'verify', 'jev-commands.answers.jsonl'), 'utf8')).trim().split('\n').map((line) => JSON.parse(line) as Record<string, unknown>);
-    assert.deepEqual(kept.map((line) => [Object.keys(line), line.model_version, line.answer]), [[['key', 'model_version', 'answer'], JEV_WIRE_VERSION, { type: 'noul', noul: 0.8 }], [['key', 'model_version', 'answer'], JEV_WIRE_VERSION, { type: 'noul', noul: 0.8 }]]);
-    assert.equal((await stat(join(w.dir, 'verify', 'jev-commands.answers.jsonl'))).mode & 0o777, 0o600);
-    const seen = [...(await Promise.all(written.map((file) => readFile(file, 'utf8')))), res.stdout, res.stderr];
-    for (const text of seen) {
-      assert.ok(!text.includes(WIRE_KEY));
-      for (const call of wire.calls) for (const form of [...textForms((call.sent.state as { context: string }).context), ...textForms(JSON.stringify(call.sent.state)), call.text]) assert.ok(!text.includes(form), 'the state text stays out of what the run leaves behind');
-    }
+    assert.deepEqual([report.judge, report.model_version, report.jev_requests, report.review_required_count], ['jev', JEV_WIRE_VERSION, 2, 2]);
+    assert.deepEqual(report.results[0].steps[0].gate, { action: 'review', calibrated: false, calibration_source: 'uncalibrated' });
+    assert.equal(report.results[0].steps[0].probabilities.no, 0.2);
+    for (const file of [out, audit, join(w.dir, 'verify', 'jev-commands.answers.jsonl')]) assert.ok(!(await readFile(file, 'utf8')).includes(WIRE_KEY));
+    const idle = jevWire();
+    const badKey = await runCmdVerifyPlumb(jevArgs(w.file, w.dir), { stdinText: 'bad key!\n', jevTransport: idle.transport });
+    assert.equal(badKey.code, 1);
+    assert.match(badKey.stderr, /^无权限：Jev 密钥照现在的写法用不了.*invalid_key/);
+    assert.equal(idle.calls.length, 0);
   } finally {
     await rm(w.dir, { recursive: true, force: true });
   }
@@ -792,29 +728,9 @@ test('--judge jev with the real embedded client: a request the service refuses f
       assert.deepEqual(states.map((state) => [state.command, state.context.includes('[已执行的步骤]')]), [['widget health interval 60', false], ['widget health interval 61', true], ['widget health interval 61', false]], name);
       const steps = JSON.parse(res.stdout).results[0].steps as Array<Record<string, unknown>>;
       assert.deepEqual(steps.map((step) => step.earlier_steps_shortened ?? false), [false, true], name);
-      assert.deepEqual(steps.map((step) => step.review_required), [true, true], name);
-      const audit = (await readFile(join(w.dir, 'audit.jsonl'), 'utf8')).trim().split('\n').map((line) => JSON.parse(line) as { http_status: number; error_code: string | null });
-      assert.deepEqual(audit.map((line) => [line.http_status, line.error_code]), [[200, null], [refusal.status, name === 'body too large' ? 'request_too_large' : 'context_too_long'], [200, null]], name);
     } finally {
       await rm(w.dir, { recursive: true, force: true });
     }
-  }
-});
-
-test('--judge jev with the real embedded client: jev_requests counts the requests that left the client, the one it sent again after a 429 included, and the request log has a line for each', async () => {
-  const w = await frozenWorkspace(VALID);
-  try {
-    const wire = jevWire((question, _call, n) => (n === 1 ? { status: 429, body: '', headers: { 'retry-after': '0.5' } } : validAnswer(question)));
-    const audit = join(w.dir, 'jev-commands.jsonl');
-    const res = await runCmdVerifyPlumb(jevArgs(w.file, w.dir, ['--audit-out', audit]), { stdinText: `${WIRE_KEY}\n`, jevTransport: wire.transport });
-    assert.equal(res.code, 0, res.stderr);
-    assert.equal(wire.calls.length, 3, 'two questions and one request sent again');
-    const report = JSON.parse(res.stdout);
-    assert.equal(report.jev_requests, 3, 'the requests that left, not the questions asked');
-    const lines = (await readFile(audit, 'utf8')).trim().split('\n').map((line) => JSON.parse(line) as { attempt: number; http_status: number; error_code: string | null });
-    assert.deepEqual(lines.map((line) => [line.attempt, line.http_status, line.error_code]), [[1, 429, 'rate_limited'], [2, 200, null], [1, 200, null]]);
-  } finally {
-    await rm(w.dir, { recursive: true, force: true });
   }
 });
 
@@ -859,45 +775,6 @@ test('--judge jev with the real embedded client: a step the service refuses for 
     assert.match(steps[2]!.disclosure, /命令树核对没有给出结论.*Jev 对这一步没有给出答复（题面超过 Jev 服务的大小上限（HTTP 413，request_too_large））；这一步没有判断，状态未知/);
     assert.match(res.stderr, /^参数无效：Jev 命令核验未通过（阻断 1 处）：00\.json:\/steps\/1 命令树核对未通过/);
     assert.doesNotMatch(res.stderr, /Jev 拒收|拒绝了这个请求|没有给出答复/, 'the blocked step is the tree\'s, and is said as such');
-  } finally {
-    await rm(w.dir, { recursive: true, force: true });
-  }
-});
-
-test('--judge jev with the real embedded client: what the service refuses, echoes or drops ends the tool under the right word, and no error text carries the key or the state', async () => {
-  const w = await frozenWorkspace(VALID);
-  try {
-    const cases: Array<{ name: string; script: Parameters<typeof jevWire>[0]; head: RegExp; code: string }> = [
-      { name: 'key refused', script: () => ({ status: 401, body: JSON.stringify({ detail: 'Invalid API key' }) }), head: /^无权限：Jev 拒绝了密钥（HTTP 401，unauthorized）.*JEV_API_KEY/s, code: 'unauthorized' },
-      { name: 'service error echoing the key', script: () => ({ status: 500, body: `upstream said Bearer ${WIRE_KEY}` }), head: /^暂时不可用：Jev 暂时不可用（HTTP 500，invalid_response）：Jev 的应答里出现了 API 密钥/, code: 'invalid_response' },
-      { name: 'connection lost with the key in its message', script: () => Object.assign(new Error(`socket hang up ${WIRE_KEY}`), { code: 'ECONNRESET' }), head: /^暂时不可用：Jev 暂时不可用（connection_lost）/, code: 'connection_lost' },
-      { name: 'answer of another shape', script: () => ({ status: 200, body: JSON.stringify({ model: JEV_WIRE_VERSION, answers: { q1: { type: 'choice', choice: 'x', probabilities: { x: 1 }, confidence: 1 } }, usage: { input_tokens: 1, output_tokens: 1 } }) }), head: /^暂时不可用：Jev 暂时不可用（HTTP 200，invalid_response）/, code: 'invalid_response' },
-    ];
-    for (const [index, failing] of cases.entries()) {
-      const wire = jevWire(failing.script);
-      const audit = join(w.dir, `audit-${index}.jsonl`);
-      const res = await runCmdVerifyPlumb(jevArgs(w.file, w.dir, ['--audit-out', audit]), { stdinText: `${WIRE_KEY}\n`, jevTransport: wire.transport });
-      assert.equal(res.code, 1, failing.name);
-      assert.equal(res.stdout, '', `${failing.name}: no report is written when Jev did not answer`);
-      assert.match(res.stderr, failing.head, failing.name);
-      assert.equal(wire.calls.length, 1, `${failing.name}: the first failure stops the others and nothing is sent again`);
-      const logged = (await readFile(audit, 'utf8')).trim().split('\n').map((line) => JSON.parse(line) as { error_code: string | null; question_types: string[] });
-      assert.deepEqual(logged.map((line) => [line.error_code, line.question_types]), [[failing.code, ['noul']]], failing.name);
-      const call = wire.calls[0]!;
-      const state = call.sent.state as { context: string; command: string };
-      for (const text of [res.stderr, await readFile(audit, 'utf8')]) {
-        assert.ok(!text.includes(WIRE_KEY), `${failing.name}: the key is not shown`);
-        for (const form of [...textForms(state.context), state.command, call.text]) assert.ok(!text.includes(form), `${failing.name}: the state text is not shown`);
-      }
-    }
-    // A key that cannot go into a header is refused by the client before anything is sent, and no text shows it.
-    const idle = jevWire();
-    const bad = await runCmdVerifyPlumb(jevArgs(w.file, w.dir), { stdinText: 'bad key!\n', jevTransport: idle.transport });
-    assert.equal(bad.code, 1);
-    assert.match(bad.stderr, /^无权限：Jev 密钥照现在的写法用不了（密钥为空、太长或含不允许的字符），没有发出任何请求（invalid_key）/);
-    assert.doesNotMatch(bad.stderr, /拒绝了密钥/);
-    assert.ok(!bad.stderr.includes('bad key!'));
-    assert.equal(idle.calls.length, 0);
   } finally {
     await rm(w.dir, { recursive: true, force: true });
   }

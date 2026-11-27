@@ -221,13 +221,13 @@ export async function makeWorld(options: Options = {}) {
 
   const agent = async (prompt: string, opts: { agentType?: string; label?: string; phase?: string; schema?: object }): Promise<unknown> => {
     const label = opts.label!;
-    if (opts.agentType === 'case-compile:compile-attributor') {
+    if (opts.agentType === 'failure-attribution:failure-attributor') {
       const autoid = autoidOf(Number(label.split(' ')[1])), attempt = tally('analysis ' + autoid + ' run ' + deviceRuns.n);
       started.push(label); assert.ok(opts.schema, 'the answer of the failure analysis comes through a schema');
       return options.attributor?.({ prompt, autoid, run: deviceRuns.n, attempt }) ?? { judged: '无结论：设备不认这条命令（模型的判断，未经确认）', cause: '设备回答未知命令，命令写法与设备不符', remedy: '改用手册里的写法后再上机', evidence: LOG_LINE };
     }
     const [kind, k] = label.split(' ') as [string, string];
-    assert.equal(opts.agentType, kind === '重组' ? 'case-compile:compile-recomposer' : kind === '编写' ? 'case-compile:compile-writer' : 'case-compile:compile-fidelity');
+    assert.equal(opts.agentType, kind === '重组' ? 'case-compile:compile-recomposer' : kind === '编写' ? 'case-compile:compile-writer' : 'case-fidelity:fidelity-auditor');
     assert.equal(opts.phase, kind); started.push(label);
     const start = started.filter((name) => name === label).length;
     working++; most = Math.max(most, working);

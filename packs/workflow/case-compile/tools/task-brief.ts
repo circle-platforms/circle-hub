@@ -69,6 +69,8 @@ const MAX_SCOPE_BYTES = 16_384;
 export const VERBATIM_LINE_DISCLOSURE_THRESHOLD = 1_800;
 const MAX_DISCLOSED_LONG_LINES = 50;
 const DEFAULT_PACK_ROOT = realpathSync(resolve(fileURLToPath(new URL('..', import.meta.url))));
+const FIDELITY_BLIND_ERROR = '参数无效：保真核对（fidelity-auditor）必须严格盲审，禁止传入 --brief-json、--run 或 --prior-* 历史参数';
+const BLIND_NEXT = '请核对当前角色、工作目录内的输入输出路径和任务参数后重试 task-brief.ts';
 
 export interface BuildTaskBriefOptions {
   role: string;
@@ -447,7 +449,7 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
     || options.priorAnswers !== undefined
     || options.priorNotes !== undefined;
   if (role.key === 'fidelity' && (options.briefJsonPath !== undefined || options.runDir !== undefined || hasExplicitPriorArgs)) {
-    throw new CallFailure('invalid_parameters', '参数无效：保真核对（compile-fidelity）必须严格盲审，禁止传入 --brief-json、--run 或 --prior-* 历史参数', "请核对当前角色、工作目录内的输入输出路径和任务参数后重试 task-brief.ts");
+    throw new CallFailure('invalid_parameters', FIDELITY_BLIND_ERROR, BLIND_NEXT);
   }
 
   let round = parseRoundNumber(options.round);
@@ -813,7 +815,7 @@ async function resolveBatchItems(
       throw new CallFailure('invalid_parameters', '参数无效：使用目录形式的 --batch 时必须同时指定 --task-dir <核对任务目录>', "请核对当前角色、工作目录内的输入输出路径和任务参数后重试 task-brief.ts");
     }
     if (args.run !== undefined || args['brief-json'] !== undefined || args['prior-plans'] !== undefined || args['prior-returns'] !== undefined || args['prior-answers'] !== undefined || args['prior-notes'] !== undefined) {
-      throw new CallFailure('invalid_parameters', '参数无效：保真核对（compile-fidelity）必须严格盲审，禁止传入 --brief-json、--run 或 --prior-* 历史参数', "请核对当前角色、工作目录内的输入输出路径和任务参数后重试 task-brief.ts");
+      throw new CallFailure('invalid_parameters', FIDELITY_BLIND_ERROR, BLIND_NEXT);
     }
     const batchDir = resolveExistingDirInsideCwd(cwd, args.batch!, '--batch');
     const taskDir = resolveInsideCwd(cwd, args['task-dir'], '--task-dir');

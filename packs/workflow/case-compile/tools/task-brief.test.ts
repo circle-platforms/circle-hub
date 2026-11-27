@@ -95,7 +95,7 @@ test('single-source roles drive both bundled agents/*.md and rendered task brief
       cwd: workDir,
       packRoot: packDir,
     });
-    assert.ok(attrBrief.includes('compile-attributor'));
+    assert.ok(attrBrief.includes('failure-attributor'));
     assert.ok(attrBrief.includes('index.json'));
     assert.ok(SUBAGENT_ROLES.find(role => role.key === 'attribute')!.body.includes('文件名见 `index.json` 的 `sessions`'), 'the device sessions are found by the index, not by a product file name');
     assert.ok(SUBAGENT_ROLES.find(role => role.key === 'attribute')!.body.includes('log.txt'));
@@ -147,14 +147,14 @@ test('staged task-brief CLI resolves installed skill dir from import.meta.url an
 
     const run = spawnSync(process.execPath, [join(packDir, 'tools/task-brief.ts'), '--role', '保真核对', '--case', 'case-201', '--brief', 'audit/case-201.abcdef12.brief.json', '--out', 'audit/case-201.abcdef12.verdict.json', '--task-file', 'audit/case-201.abcdef12.task.md'], { cwd: workDir, encoding: 'utf8' });
     assert.equal(run.status, 0, run.stderr);
-    assert.ok(run.stdout.includes('subagent_type="case-compile:compile-fidelity"'));
+    assert.ok(run.stdout.includes('subagent_type="case-fidelity:fidelity-auditor"'));
     assert.ok(!run.stdout.includes('general-purpose'));
     assert.ok(!run.stdout.includes('Circle 1.17.0'));
     assert.ok(run.stdout.includes('audit/case-201.abcdef12.task.md'));
     assert.ok(!run.stdout.includes(scope));
     assert.ok(run.stdout.length <= 500);
     const taskContent = await readFile(join(workDir, 'audit/case-201.abcdef12.task.md'), 'utf8');
-    assert.ok(taskContent.includes('case-compile:compile-fidelity'));
+    assert.ok(taskContent.includes('case-fidelity:fidelity-auditor'));
     assert.ok(taskContent.includes(scope));
     assert.ok(taskContent.includes(`技能目录（只读）：${packDir}`));
     assert.ok(!taskContent.includes('<技能目录>'));
@@ -932,7 +932,7 @@ test('task-brief dispatches named roles using workspace paths and supports batch
     assert.equal(batchFidelity.status, 0, batchFidelity.stderr);
     const fidSummary = JSON.parse(batchFidelity.stdout);
     assert.equal(fidSummary.written, 2);
-    assert.ok((await readFile(join(workDir, 'audit-tasks', '00.aaaaaaaa.task.md'), 'utf8')).includes('compile-fidelity'));
+    assert.ok((await readFile(join(workDir, 'audit-tasks', '00.aaaaaaaa.task.md'), 'utf8')).includes('fidelity-auditor'));
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -942,7 +942,6 @@ test('authoring, recomposition, fidelity and attribution rules allow sourced pre
   const skill = await readFile(new URL('../SKILL.md', import.meta.url), 'utf8');
   const recomposeSkill = await readFile(new URL('../recompose/SKILL.md', import.meta.url), 'utf8');
   const deliveryDoc = await readFile(new URL('./delivery.md', import.meta.url), 'utf8');
-  const fidelityDoc = await readFile(new URL('./fidelity.md', import.meta.url), 'utf8');
   const roleByKey = (key: string) => renderAgentDefinition(SUBAGENT_ROLES.find((r) => r.key === key)!);
   const recomposer = roleByKey('recompose');
   const writer = roleByKey('plan');
@@ -955,14 +954,13 @@ test('authoring, recomposition, fidelity and attribution rules allow sourced pre
   assert.ok(recomposer.includes('不替换作者的被测对象、被测动作或边界条件') && recomposer.includes('配置示例'));
   assert.ok(recomposeSkill.includes('states`（`missing_prerequisite`') && recomposeSkill.includes('配置示例'));
   assert.ok(fidelity.includes('mechanical.exemptions') && fidelity.includes('added_precondition') && fidelity.includes('无 `mechanical.exemptions` 依据'));
-  assert.ok(fidelityDoc.includes('added_precondition'));
 
   for (const [label, text] of [['compile-writer', writer], ['SKILL.md', skill]] as const) {
     assert.equal(text.includes(['作者没写的对象或动作','不自己加'].join('')), false, `${label} still has unqualified blocker`);
     assert.equal(text.includes('不能加原始用例没写的对象或动作'), false, `${label} still has unqualified blocker`);
   }
 
-  for (const [label, text] of [['compile-attributor', attributor], ['delivery.md', deliveryDoc]] as const) {
+  for (const [label, text] of [['failure-attributor', attributor], ['delivery.md', deliveryDoc]] as const) {
     assert.ok(text.includes('证伪上一轮假设') || text.includes('证伪上轮假设') || text.includes('假设已证伪'), `${label} missing falsification rule`);
     assert.ok(text.includes('缺资料'), `${label} missing 缺资料 narrow rule`);
   }
@@ -989,13 +987,13 @@ test('attribution instructions disclose marker observations and consume generate
 test('the failure analysis takes the length of a long name from names[].chars of the returns index, in the role text and in the delivery guide', async () => {
   const attributor = renderAgentDefinition(resolveSubagentRole('attribute')!);
   const guide = await readFile(new URL('./delivery.md', import.meta.url), 'utf8');
-  for (const [label, text] of [['compile-attributor', attributor], ['delivery.md', guide]] as const) {
+  for (const [label, text] of [['failure-attributor', attributor], ['delivery.md', guide]] as const) {
     assert.ok(text.includes('names[].chars') && text.includes('syntax_rejected') && text.includes('不凭眼估，也不按计划本意假定'), label);
     assert.ok(text.includes('读设备输出索引') && !text.includes('取回传'), `${label} says in plain words where the lengths are read`);
     assert.ok(text.includes('`chars` 数的是名字本身的字符，不含名字外面的引号、括号和句末标点') && text.includes('`final_dot: true`'), `${label} says what the number counts and where a dot left off the end is said`);
     assert.equal(text.split('names[].chars').length - 1, 1, `${label} says it once`);
   }
-  assert.equal(await readFile(new URL('../agents/compile-attributor.md', import.meta.url), 'utf8'), attributor, 'the agent file is the rendered role');
+  assert.equal(await readFile(new URL('../../../skill/failure-attribution/agents/failure-attributor.md', import.meta.url), 'utf8'), attributor, 'the agent file is the rendered role');
 });
 
 test('the writer is taught the command lookup: its task file prints the command with the frozen run, its role names it; the recomposer has its two command forms, the other roles have none', async () => {

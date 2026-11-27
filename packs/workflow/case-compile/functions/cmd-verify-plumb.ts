@@ -15,29 +15,29 @@ import { confirmationSteps, deviceCommandLines } from './plan-commands.ts';
 import {
   createCaseJudge,
   extractPlumbCliOptions,
+  formatPlumbCallError,
   formatPlumbCliError,
   judgeOf,
+  normalizeJudgeAnswer,
   parseFlagMap,
   plumbFailure,
   SHARED_PLUMB_BOOL_FLAGS,
   SHARED_PLUMB_VALUE_FLAGS,
+  writePrivateFile,
+  JEV_COMMAND_PROMPT,
+  JEV_STATE_BUDGET_EST_TOKENS,
+  type JevUnanswered,
   type JudgeName,
+  type PlumbBatchQuestion,
+  type PlumbGate,
+  type PlumbMindmapNode,
   type PlumbToolIo,
 } from './plumb-cli.ts';
-import { JEV_COMMAND_PROMPT, JEV_STATE_BUDGET_EST_TOKENS, type JevUnanswered } from './jev-judge.ts';
 import { parseProfile, type RuntimeProfile } from './profile.ts';
 import { parseRuntimeContract, type RuntimeContract } from './runtime-contract.ts';
 import { readSlots, type PlanStep } from './slots.ts';
 import { isRecord } from './text.ts';
 import { readCommandPolicy, type CommandPolicy } from './generated/skills/command-tools/command-check/command-policy.ts';
-import {
-  formatPlumbCallError,
-  normalizeJudgeAnswer,
-  writePrivateFile,
-  type PlumbBatchQuestion,
-  type PlumbGate,
-  type PlumbMindmapNode,
-} from './generated/skills/plumb/plumb-client/index.ts';
 import { loadRunStructuredContext, readKnowledge } from '../tools/authoring-brief.ts';
 import { downloadedTree } from '../tools/check-plan.ts';
 import { resolveRunDirectory } from '../tools/workspace-path.ts';
@@ -505,9 +505,30 @@ export async function runCmdVerifyPlumb(
       // the passes before this one are kept in a file next to it, so that a pass asks only what has no answer yet.
       const auditOut = plumbOptions.auditOut ?? (judge === 'jev' && outPath ? join(dirname(resolve(outPath)), 'jev-audit.jsonl') : undefined);
       const { client, jev } = await createCaseJudge({ ...plumbOptions, ...(judge === 'jev' && auditOut ? { auditOut, jevAnswers: `${auditOut.replace(/\.jsonl$/u, '')}.answers.jsonl` } : {}) }, io);
-      // A request the service refuses for its size (the body too large, or the model's context too short for it) is asked again with fewer earlier steps.
+      // A request the service refuses for its size is asked again per question with fewer earlier steps; Jev also preserves unanswered isolation.
       const refusedForLength = (error: unknown): boolean => isRecord(error) && (error.status === 413 || error.code === 'request_too_large' || error.code === 'context_too_long');
-      const ask = async (task: 'single_cmd_judge' | 'steplist_judge', questions: Record<string, PlumbBatchQuestion>) => {
+      const tooLong = (why: JevUnanswered | undefined): boolean => why !== undefined && (why.code === 'request_too_large' || why.code === 'context_too_long');
+      const askAll = async (task: 'single_cmd_judge' | 'steplist_judge', questions: Record<string, PlumbBatchQuestion>) => {
+        if (judge === 'jev') {
+          const first = await client.judgeBatched({ task, questions });
+          const answered = { ...first.answers }, gone: Record<string, JevUnanswered> = { ...(first.unanswered ?? {}) };
+          let model = first.model_version;
+          for (const [qid, why] of Object.entries(first.unanswered ?? {})) {
+            const { unit } = qLookup.get(qid)!;
+            let current = questions[qid]!, reason: JevUnanswered | undefined = why;
+            while (tooLong(reason)) {
+              const state = current.state === undefined ? null : unit.shorter?.() ?? null;
+              if (state === null) break;
+              current = { ...current, state }; shortened.add(qid);
+              const one = await client.judgeBatched({ task, questions: { [qid]: current } });
+              model = one.model_version ?? model;
+              if (one.answers[qid]) { answered[qid] = one.answers[qid]!; delete gone[qid]; break; }
+              reason = one.unanswered?.[qid];
+              if (reason) gone[qid] = reason;
+            }
+          }
+          return { answers: answered, unanswered: gone, model_version: model };
+        }
         try { return await client.judgeBatched({ task, questions }); } catch (error) { if (!refusedForLength(error)) throw error; }
         const answered: Record<string, unknown> = {};
         let model: string | null = null;
@@ -517,45 +538,17 @@ export async function runCmdVerifyPlumb(
           for (;;) {
             try {
               const one = await client.judgeBatched({ task, questions: { [qid]: current } });
-              answered[qid] = one.answers[qid];
-              model = one.model_version ?? model;
-              break;
+              answered[qid] = one.answers[qid]; model = one.model_version ?? model; break;
             } catch (error) {
               if (!refusedForLength(error)) throw error;
               const state = current.state === undefined ? null : unit.shorter?.() ?? null;
               if (state === null) { tooLongAlone.push(`${basename(activeCases[caseIdx].file)}:${unit.pointer}（${unit.lines[0].length > 60 ? unit.lines[0].slice(0, 60) + '…' : unit.lines[0]}）`); break; }
-              current = { ...current, state };
-              shortened.add(qid);
+              current = { ...current, state }; shortened.add(qid);
             }
           }
         }
         return { answers: answered as Awaited<ReturnType<typeof client.judgeBatched>>['answers'], model_version: model };
       };
-      // Jev: a question the service turns down for its size is asked again with fewer earlier steps, as for Plumb; what is turned down alone, or for
-      // another reason, has no Jev opinion and the batch goes on.
-      const tooLong = (why: JevUnanswered | undefined): boolean => why !== undefined && (why.code === 'request_too_large' || why.code === 'context_too_long');
-      const askJev = async (task: 'single_cmd_judge' | 'steplist_judge', questions: Record<string, PlumbBatchQuestion>) => {
-        const first = await client.judgeBatched({ task, questions });
-        const answered = { ...first.answers }, gone: Record<string, JevUnanswered> = { ...(first.unanswered ?? {}) };
-        let model = first.model_version;
-        for (const [qid, why] of Object.entries(first.unanswered ?? {})) {
-          const { unit } = qLookup.get(qid)!;
-          let current = questions[qid]!, reason: JevUnanswered | undefined = why;
-          while (tooLong(reason)) {
-            const state = current.state === undefined ? null : unit.shorter?.() ?? null;
-            if (state === null) break;
-            current = { ...current, state };
-            shortened.add(qid);
-            const one = await client.judgeBatched({ task, questions: { [qid]: current } });
-            model = one.model_version ?? model;
-            if (one.answers[qid]) { answered[qid] = one.answers[qid]!; delete gone[qid]; break; }
-            reason = one.unanswered?.[qid];
-            if (reason) gone[qid] = reason;
-          }
-        }
-        return { answers: answered, unanswered: gone, model_version: model };
-      };
-      const askAll = (task: 'single_cmd_judge' | 'steplist_judge', questions: Record<string, PlumbBatchQuestion>) => (judge === 'jev' ? askJev(task, questions) : ask(task, questions));
       if (Object.keys(singleQuestions).length > 0) {
         const sRes = await askAll('single_cmd_judge', singleQuestions);
         modelVersion = sRes.model_version;

@@ -3,8 +3,8 @@
 import { createHash } from 'node:crypto';
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { JevAnswer, JevQuestion, JevRequest, JevResponse, JevTransport, JevTransportRequest } from '../functions/generated/skills/jev-judge/jev-client/index.ts';
-import type { JevAsker } from '../functions/jev-judge.ts';
+import type { JevAnswer, JevQuestion } from '../functions/generated/skills/judge-tools/judgment/index.ts';
+import type { JevAsker, JevRequest, JevResponse, JevTransport, JevTransportRequest } from '../functions/plumb-cli.ts';
 
 export const JEV_TEST_VERSION = 'jev-1.13.0';
 

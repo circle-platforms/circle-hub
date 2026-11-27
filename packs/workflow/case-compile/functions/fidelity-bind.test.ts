@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { embedFidelity, fidelityBrief, fidelityJudgmentProblems, fidelityProblems } from './fidelity.ts';
-import { partitionFidelityBlocks } from './fidelity-render.ts';
+import { embedFidelity, fidelityBrief, fidelityJudgmentProblems, fidelityProblems, partitionFidelityBlocks } from './fidelity.ts';
 import { buildFidelityVerdictDocument, mapPlumbSequenceToFidelityRow, mapStepIndices } from './fidelity-bind.ts';
 
 const RECORD = {

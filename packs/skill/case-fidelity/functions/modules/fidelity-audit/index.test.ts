@@ -1,0 +1,86 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import {
+  authorStepCoverage, embedFidelity, estimateTokens, FIDELITY_MAX_EST_TOKENS, fidelityBrief, fidelityJudgmentProblems,
+  fidelityProblems, formatBlockForFidelity, literalLengths, partitionFidelityBlocks, renderFidelityStepState,
+  shortenRepeatedLiterals, unknownAuthorStepRefs, uncoveredAuthorStepText, validateModelDisclosure, validateModelJudgment,
+} from './index.ts';
+
+const RECORD = {
+  schema: 'recompose-record@1',
+  contract: { intent: { text: '验证接口地址与对端互通配置' } },
+  atoms: [
+    { id: 'a1', kind: 'action', text: '进入接口 eth0 视图' },
+    { id: 'a2', kind: 'action', text: '配置接口地址 192.0.2.30/24 并启用' },
+    { id: 'e1', kind: 'expectation', text: '接口 eth0 显示 192.0.2.30 UP' },
+  ],
+  ledgers: { original: [], adapted: [], rebindings: [] },
+};
+const LONG_NAME = ['a'.repeat(63), 'b'.repeat(63), 'c'.repeat(63), 'd'.repeat(61)].join('.');
+const JEV_BUDGET = 32_768;
+
+test('fidelityBrief handles both human-written standalone cases and structured records cleanly', () => {
+  const human = fidelityBrief('h-1', { intent: '人工用例测试', author_steps: ['开启服务', { n: 's2', text: '校验回显' }], expectations: ['状态正常'] }, {
+    steps: [{ object: 'dut0', method: 'cmd_config', args: ['service enable'], keywords: {}, author_step_refs: ['1'] }, { object: 'dut0', method: 'cmd_show', args: ['show service'], keywords: {}, author_step_refs: ['s2'] }],
+    expects: [{ text: 'normal', after: 2 }],
+  })!;
+  assert.equal(human.schema, 'scenario-fidelity-brief@2');
+  assert.deepEqual(human.author_steps.map((s) => s.n), ['1', 's2']);
+  assert.deepEqual(unknownAuthorStepRefs(human, { blocks: [], steps: [{ author_step_refs: ['missing'] }] }), [{ pointer: '/steps/0/author_step_refs/0', value: 'missing' }]);
+  const cov = authorStepCoverage(human, { steps: [{ author_step_refs: ['1'] }] });
+  assert.deepEqual(cov.uncovered.map((s) => s.n), ['s2']);
+  assert.match(uncoveredAuthorStepText(human, cov, cov.uncovered[0]!), /author_step_refs/);
+  assert.equal(fidelityBrief('empty', { author_steps: [] }, {}), null);
+});
+
+test('fidelityBrief populates exemptions, guards unknown refs/shapes/stale digests, and validates metadata', () => {
+  const plan = {
+    bucket: 'bed-1', blocks: [],
+    steps: [
+      { object: 'dut0', method: 'cmd_config', args: ['widget peer 192.0.2.2'], keywords: {}, description: '内部描述', precondition_source: { reference: 'knowledge:manual#peer', text: 'Configure peer' } },
+      { object: 'dut0', method: 'cmd_config', args: ['interface eth0'], keywords: {}, author_step_refs: ['a1', 'a2'] },
+      { object: 'dut0', method: 'cmd_config', args: ['no widget peer 192.0.2.2'], keywords: {}, cleanup: true, precondition_source: { reference: 'knowledge:manual#peer', text: 'Remove peer' } },
+    ],
+    expects: [{ text: 'UP', after: 2 }], replacements: [],
+  };
+  const brief = fidelityBrief('doc:1', RECORD, plan)!;
+  assert.equal(brief.mechanical.exemptions.length, 2);
+  const part = partitionFidelityBlocks(brief);
+  assert.deepEqual(part.candidateBlocks.map((b) => b.index), [1, 2, 3]);
+  const rendered = renderFidelityStepState(brief, 1, part);
+  assert.ok(!rendered.overBudget && !rendered.state.includes('内部描述') && rendered.state.includes('block[2]'));
+  assert.deepEqual(fidelityProblems(brief, undefined).problems.map((p) => p.code), ['fidelity_missing']);
+  assert.deepEqual(fidelityProblems(brief, { brief_sha256: '0'.repeat(64), steps: [{ n: 'a1', verdict: 'preserved', step_indices: [2], rationale: 'ok' }, { n: 'a2', verdict: 'preserved', step_indices: [2], rationale: 'ok' }], disclosure: 'ok' }).problems.map((p) => p.code), ['fidelity_stale']);
+  const j = { steps: [{ n: 'a1', verdict: 'changed', step_indices: [], rationale: 'changed' }, { n: 'a2', verdict: 'preserved', step_indices: [], rationale: 'missing idx' }], disclosure: '汇总' };
+  assert.deepEqual(fidelityJudgmentProblems(brief, j).problems.map((p) => p.code), ['scenario_changed', 'author_step_unbound']);
+  const env = embedFidelity(brief, j);
+  assert.equal(env.brief_sha256, brief.brief_sha256);
+  assert.ok(validateModelDisclosure({ status: '未确认', decided_by: '模型', model_version: 'm1' }, '/md').ok);
+  assert.ok(!validateModelJudgment({ status: '已确认', decided_by: '模型', model_version: 'm1', task: 'sequence', choice: '保持', confidence: 0.9 }, '/mj').ok);
+});
+
+test('renderFidelityStepState truncates oldest steps first, folds repeated >=32-char literals, and keeps Jev budget high', () => {
+  assert.deepEqual(literalLengths([{ a: `cmd "${LONG_NAME}"` }]), [{ literal: LONG_NAME, length: 253, labels: [63, 63, 63, 61] }]);
+  const atoms = Array.from({ length: 35 }, (_, i) => ({ id: String(i + 1), kind: 'action', text: `第 ${i + 1} 步参数 ${'alpha '.repeat(55)}` }));
+  const big = fidelityBrief('doc:big', { atoms, contract: { intent: { text: '长流程' } } }, { steps: [{ object: 'dut1', method: 'cmd_show', args: ['show run'], keywords: {} }] })!;
+  const res = renderFidelityStepState(big, 34, partitionFidelityBlocks(big));
+  assert.ok(res.truncated && !res.overBudget && res.estTokensAfter <= FIDELITY_MAX_EST_TOKENS);
+
+  const manyAtoms = Array.from({ length: 420 }, (_, i) => ({ id: String(i + 1), kind: 'action', text: `第 ${i + 1} 步参数 ${'alpha '.repeat(55)}` }));
+  const longFlow = fidelityBrief('doc:flow', { atoms: manyAtoms }, { steps: [{ object: 'dut1', method: 'cmd_show', args: ['show run'], keywords: {} }] })!;
+  assert.equal(renderFidelityStepState(longFlow, 99, partitionFidelityBlocks(longFlow), JEV_BUDGET).truncated, false);
+  assert.equal(renderFidelityStepState(longFlow, 419, partitionFidelityBlocks(longFlow), JEV_BUDGET).truncated, true);
+
+  const repSteps = Array.from({ length: 60 }, (_, i) => ({ object: 'dut1', method: 'cmd_config', args: [i % 4 === 0 ? `host "${LONG_NAME}" 60` : `feature ${i} option ${i * 7} profile ${i * 13}`], keywords: {}, author_step_refs: [String((i % 2) + 1)] }));
+  const rep = fidelityBrief('doc:rep', { atoms: [{ id: '1', kind: 'action', text: '配域名' }, { id: '2', kind: 'action', text: '启功能' }] }, { steps: repSteps })!;
+  const folded = renderFidelityStepState(rep, 1, partitionFidelityBlocks(rep));
+  assert.ok(!folded.overBudget && folded.substitutions.length === 1 && folded.state.includes('[长字面量对照]') && folded.state.split(LONG_NAME).length - 1 === 1);
+
+  const huge = fidelityBrief('doc:huge', RECORD, { steps: [{ object: 'dut1', method: 'cmd_config', args: ['cmd ' + 'longtoken '.repeat(900)], keywords: {} }] })!;
+  const ov = renderFidelityStepState(huge, 0, partitionFidelityBlocks(huge));
+  assert.ok(ov.overBudget && ov.estTokensAfter > FIDELITY_MAX_EST_TOKENS && formatBlockForFidelity(huge.blocks[0]!).length > 0 && estimateTokens(ov.state) > FIDELITY_MAX_EST_TOKENS);
+
+  const sh = shortenRepeatedLiterals([`a "${LONG_NAME}"`, `b ${LONG_NAME}`, 'c short']);
+  assert.equal(sh.substitutions[0]?.occurrences, 2);
+  assert.match(sh.legend, /«L1» = /);
+});
