@@ -41,6 +41,7 @@ test('hub-doc manifest, staged directory structure, and packaging pass pack vali
   assert.match(skillMd, /严禁编造/);
   assert.match(skillMd, /references\/setup-members-and-platforms\.md/);
   assert.match(skillMd, /references\/automation-platform-guide\.md/);
+  assert.match(skillMd, /references\/env-build-guide\.md/);
 });
 
 test('every authenticated caller discovers hub-doc and reads references via get_nodes', async () => {
@@ -68,6 +69,7 @@ test('every authenticated caller discovers hub-doc and reads references via get_
     'SKILL.md',
     'references/setup-members-and-platforms.md',
     'references/automation-platform-guide.md',
+    'references/env-build-guide.md',
   ]) {
     const read = await memberClient.call('get_nodes', { pack: 'hub-doc', file: relative });
     assert.equal(read.isError, false, `${relative}: ${JSON.stringify(read.content)}`);
@@ -102,6 +104,24 @@ test('every authenticated caller discovers hub-doc and reads references via get_
   assert.match(automationText, /严禁通过重试冒领/);
   assert.match(automationText, /严禁.*直连设备/);
   assert.match(automationText, /登记主人/);
+
+  const envBuildText = GetNodesOutput.parse(
+    (await memberClient.call('get_nodes', { pack: 'hub-doc', file: 'references/env-build-guide.md' })).structuredContent,
+  ).skill_file?.text ?? '';
+  assert.match(envBuildText, /Linux 或 macOS/);
+  assert.match(envBuildText, /load-balancer/);
+  assert.match(envBuildText, /router/);
+  assert.match(envBuildText, /client/);
+  assert.match(envBuildText, /server/);
+  assert.match(envBuildText, /console/);
+  assert.match(envBuildText, /无外网（离线环境）[\s\S]*scp/);
+  assert.match(envBuildText, /listener/);
+  assert.match(envBuildText, /192\.0\.2\.0\/26/);
+  assert.match(envBuildText, /reserved/);
+  assert.match(envBuildText, /随身文档未记载该项/);
+  assert.match(envBuildText, /可编译/);
+  assert.match(envBuildText, /无法编译（缺设备）/);
+  assert.match(envBuildText, /无法编译（缺许可）/);
 
   assert.equal((await memberClient.call('get_nodes', { pack: 'hub-doc', file: '../SKILL.md' })).isError, true);
   assert.equal((await memberClient.call('get_nodes', { pack: 'hub-doc', file: 'SKILL.md', cursor: '0' })).isError, true);

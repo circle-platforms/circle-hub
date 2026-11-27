@@ -4,17 +4,22 @@
   "version": "1.0.0",
   "kind": "skill",
   "title": "Hub 通用文档",
-  "description": "Hub 成员与权限配置、业务系统接入与测试、自动化测试平台使用通用参考指南",
+  "description": "Hub 成员与权限配置、业务系统接入与测试、自动化测试平台使用及环境搭建通用参考指南",
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "8aaa997faa020222a22a6742281891aaa7c9cde7bb0c3e92f08cc57946065166",
-      "size": 3368
+      "sha256": "ec13299a5b6395b2f3a7dc314d0969e10ed3feb7c4565ee95428e7efdc299604",
+      "size": 4081
     },
     {
       "path": "references/automation-platform-guide.md",
       "sha256": "86c8a02716d84107a5da9872363da104afd5b48fdb305dc47c150972c4210834",
       "size": 9693
+    },
+    {
+      "path": "references/env-build-guide.md",
+      "sha256": "f38a5e9cb6087ed7e3ae005eafac05cce48730208880fed9089c44b84332d127",
+      "size": 9137
     },
     {
       "path": "references/setup-members-and-platforms.md",

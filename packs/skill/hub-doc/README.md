@@ -11,6 +11,7 @@ Built-in generic documentation skill bundled by Circle Hub (`hub/server/bundled-
 - `SKILL.md`: Diátaxis entry router and strict grounding/no-fabrication instructions (`<= 500` lines).
 - `references/setup-members-and-platforms.md`: Member/admin onboarding, teams & authorization boundaries, business-system integration, connection verification, and HTTP 403 vs Hub assignment diagnostics.
 - `references/automation-platform-guide.md`: Automation test platform setup (`bed-topology`, `bed-install-profile`, executors), booking (`test-bed`), build installation (`bed-install`), sharing, `force_release`, and device fault escalation.
+- `references/env-build-guide.md`: From-scratch testbed build guide — jump-host prerequisites (OS/tools, internal network reachability, online vs offline `scp` branch), topology wiring, RFC 5737 IP/subnet/gateway/reserved-range planning, and heterogeneous device/license compilation feasibility evaluation.
 
 ## Verification
 
