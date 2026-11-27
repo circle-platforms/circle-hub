@@ -255,9 +255,9 @@ test('the PostgreSQL library links are made when npm skipped the postinstall, ke
   await assert.rejects(hydratePostgresLinks(app, 'linux-x64'), /应为 libz\.so\.1\.3\.1/);
 });
 
-async function listenPort(t: TestContext, host = '127.0.0.1'): Promise<number> {
+async function listenPort(t: TestContext, wildcard = false): Promise<number> {
   const server: Server = createServer();
-  await new Promise<void>((resolve) => server.listen(0, host, resolve));
+  await new Promise<void>((resolve) => (wildcard ? server.listen(0, resolve) : server.listen(0, '127.0.0.1', resolve)));
   t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
   const address = server.address();
   assert.ok(address && typeof address === 'object');
@@ -268,7 +268,7 @@ test('fresh installation probes occupied HTTP and HTTPS ports before downloading
   const dir = await mkdtemp(join(tmpdir(), 'circle-hub-install-ports-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const busyHttp = await listenPort(t);
-  const busyHttps = await listenPort(t, '0.0.0.0');
+  const busyHttps = await listenPort(t, true);
   const idlePort = await freePort();
   assert.notEqual(busyHttp, busyHttps);
   assert.notEqual(busyHttps, idlePort);

@@ -275,4 +275,69 @@ describe('deploy through the system host', { skip: libpq ? false : LIBPQ_MISSING
       await withSession(control.connector, control.target.database, (s) => s.query('DROP TABLE handed_over'));
     }
   });
+
+  test('deploy checks PostgreSQL for active leases and non-terminal dispatch jobs before stopping the running Hub', async () => {
+    const current = await readCurrentRelease(layout);
+    const control = postgresFor(context, current?.dir);
+    await withSession(control.connector, control.target.database, async (s) => {
+      await s.query(`
+        CREATE TABLE public.users (id text PRIMARY KEY, name text NOT NULL);
+        CREATE TABLE public.leases (
+          key text PRIMARY KEY, lease_id text NOT NULL, run_id text NOT NULL, user_id text NOT NULL,
+          token bigint NOT NULL, acquired_at timestamptz NOT NULL, expires_at timestamptz, released_at timestamptz
+        );
+        CREATE TABLE public.records (
+          seq bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+          digest text UNIQUE NOT NULL, kind text NOT NULL, created_at timestamptz NOT NULL, body text NOT NULL
+        );
+        CREATE TABLE public.record_index (
+          key text NOT NULL, value text NOT NULL, digest text NOT NULL, record_seq bigint NOT NULL,
+          PRIMARY KEY (key, value, digest)
+        );
+        INSERT INTO public.users (id, name) VALUES
+          ('usr_0123456789abcdefghjkmnpqr1', '编译员甲'),
+          ('usr_0123456789abcdefghjkmnpqr2', '编译员乙');
+        INSERT INTO public.leases (key, lease_id, run_id, user_id, token, acquired_at, expires_at, released_at)
+        VALUES ('bed:01', 'lse_0123456789abcdefghjkmnpqr1', 'run_0123456789abcdefghjkmnpqr1', 'usr_0123456789abcdefghjkmnpqr1', 1, now(), now() + interval '10 minutes', NULL);
+        INSERT INTO public.records (digest, kind, created_at, body) VALUES
+          ('1111111111111111111111111111111111111111111111111111111111111111', 'action', now(),
+           '{"run":"run_0123456789abcdefghjkmnpqr2","component":"dispatch@1","detail":{"job":"job_active_pg","phase":"intent","acting_by":"usr_0123456789abcdefghjkmnpqr2"}}');
+        INSERT INTO public.record_index (key, value, digest, record_seq)
+        VALUES ('dispatch.job', 'job_active_pg', '1111111111111111111111111111111111111111111111111111111111111111', 1);
+      `);
+    });
+    const before = launchctl.length;
+    const backups = (await readdir(layout.backups)).length;
+    try {
+      await assert.rejects(
+        deploy(context, { path: await source(parent, 'v5-compile-guard'), copy: true }, undefined, { compileGraceMs: 0 }),
+        (error: unknown) => {
+          assert.ok(error instanceof PlatformError);
+          assert.match(error.message, /编译员甲（运行 run_0123456789abcdefghjkmnpqr1）/);
+          assert.match(error.message, /编译员乙（运行 run_0123456789abcdefghjkmnpqr2，作业 job_active_pg）/);
+          return true;
+        },
+      );
+      assert.ok(!launchctl.slice(before).some((line) => line.startsWith('bootout')), 'the running service was not stopped');
+      assert.ok(server, 'still serves');
+      assert.equal((await readdir(layout.backups)).length, backups, 'no backup was started');
+
+      await withSession(control.connector, control.target.database, async (s) => {
+        await s.query('UPDATE public.leases SET released_at = now()');
+        await s.query(`
+          INSERT INTO public.records (digest, kind, created_at, body) VALUES
+            ('2222222222222222222222222222222222222222222222222222222222222222', 'action', now(),
+             '{"run":"run_0123456789abcdefghjkmnpqr2","component":"dispatch@1","detail":{"job":"job_active_pg","phase":"complete","done":true,"acting_by":"usr_0123456789abcdefghjkmnpqr2"}}');
+          INSERT INTO public.record_index (key, value, digest, record_seq)
+          VALUES ('dispatch.job', 'job_active_pg', '2222222222222222222222222222222222222222222222222222222222222222', 2);
+        `);
+      });
+      const report = await deploy(context, { path: await source(parent, 'v5-compile-guard'), copy: true }, undefined, { compileGraceMs: 0 });
+      assert.equal((await readCurrentRelease(layout))?.id, report.release);
+    } finally {
+      await withSession(control.connector, control.target.database, (s) =>
+        s.query('DROP TABLE IF EXISTS public.record_index, public.records, public.leases, public.users'),
+      );
+    }
+  });
 });
