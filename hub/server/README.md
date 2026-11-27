@@ -1384,8 +1384,8 @@ The owner's 18:40 decision moves reset orchestration into `hub/server/reset`. Th
 
 T8：submit_result 的未派发/目标拒绝/已证明未执行注记按 outcome 保留具名原因与下一步；带预检 result 引用不再显示为设备输出已取回，不由未执行推断用例判断错误。
 
-## Bundled call observability
+## Bundled skills (documentation and call observability)
 
-`list_task_packs` includes the manifest-pinned `hub-observability` team skill for every caller: it is added after the member-capability filter, is not an assignment and is left out of the pack context. `get_nodes` reads its declared text files directly from the verified release bytes. These are built-in method files, separate from the publication registry and from sources admitted as evidence.
+`list_task_packs` includes the manifest-pinned `hub-doc` and `hub-observability` team skills (`hub/server/bundled-skills.ts`) for every caller: they are added after the member-capability filter, are not assignments and are left out of the pack context. `get_nodes` reads their declared text files (`SKILL.md` and `references/*.md` under `hub-doc`) directly from the verified release bytes. These are built-in method files, separate from the publication registry and from sources admitted as evidence.
 
 `get_nodes.observability` reads call metadata or a bounded MCP trace tree using the authenticated caller. The records and telemetry readers resolve the live account role. The response omits call payload fields, administrative notes and trace status messages; diagnostic replies bypass read recovery. On this line the session filter reads the call log without a dedicated index; the indexes are left to the next schema migration.

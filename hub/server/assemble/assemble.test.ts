@@ -242,7 +242,7 @@ describe('start-up order and failure modes', () => {
         assert.deepEqual(tools.tools.map((tool) => tool.name).sort(), ['get_nodes', 'list_task_packs', 'resolve_reference', 'start_run', 'submit_result', 'upload_file']);
         const listed = (await client.callTool({ name: 'list_task_packs', arguments: {} })) as { isError?: boolean; structuredContent?: { packs?: { id: string }[] } };
         assert.equal(listed.isError, false);
-        assert.deepEqual(listed.structuredContent?.packs?.map(pack => pack.id), ['hub-observability'], 'the real registry: nothing published yet, only the bundled skill');
+        assert.deepEqual(listed.structuredContent?.packs?.map(pack => pack.id), ['hub-doc', 'hub-observability'], 'the real registry: nothing published yet, only the bundled skills');
         const run = (await client.callTool({ name: 'start_run', arguments: { pack: 'demo-none', inputs: {} } })) as { isError?: boolean; structuredContent?: { errors?: { code: string }[] } };
         assert.equal(run.isError, true);
         assert.equal(run.structuredContent?.errors?.[0]?.code, 'SOURCE_ABSENT');

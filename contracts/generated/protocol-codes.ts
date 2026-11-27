@@ -139,6 +139,6 @@ export function isCoreViolationCode(value: unknown): value is CoreViolationCode 
 export const RECORD_KINDS = ['claim', 'source_artifact', 'authorization', 'action', 'effect', 'request', 'call_log', 'run', 'submission', 'validation_result', 'pack_version', 'tree_node', 'tree_root', 'root_pointer', 'knowledge_space_version', 'knowledge_space_entry', 'knowledge_space_grant', 'knowledge_space_source', 'knowledge_space_quota', 'knowledge_share', 'personal_pack_version', 'personal_pack_grant', 'personal_pack_retirement', 'personal_pack_transfer', 'memory_document', 'memory_version', 'memory_grant', 'memory_share', 'knowledge_source_attribution', 'member_deletion', 'knowledge_team_source_attribution', 'token_issuance', 'result_summary'] as const;
 export type RecordKind = (typeof RECORD_KINDS)[number];
 
-export const PACK_FILE_PATHS = ['pack.json', 'requirements.json', 'SKILL.md', 'slots.schema.json', 'checks.json', 'knowledge.json', 'policies/', 'capabilities.json', 'functions/', 'samples/positive/', 'samples/negative/', 'examples/', 'tools/', 'agents/', 'workflows/', 'tables/', 'product.json', 'workflow.json', 'system.json', 'ledger.json', 'skill.json'] as const;
+export const PACK_FILE_PATHS = ['pack.json', 'requirements.json', 'SKILL.md', 'slots.schema.json', 'checks.json', 'knowledge.json', 'policies/', 'capabilities.json', 'functions/', 'samples/positive/', 'samples/negative/', 'examples/', 'tools/', 'agents/', 'workflows/', 'tables/', 'product.json', 'workflow.json', 'system.json', 'ledger.json', 'skill.json', 'references/'] as const;
 
-export const MODEL_VERSION = 93;
+export const MODEL_VERSION = 94;

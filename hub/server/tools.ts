@@ -34,7 +34,8 @@ import { recordReaderFor, sourceReaderFor } from './readers.ts';
 import { fixByRole, type CallerRole } from './fix-by-role.ts';
 import { modelReferencesText, fallbackText, pageCursorProblem, toolText, type TextContext } from './text.ts';
 import { callStatus } from './call-status.ts';
-import { observabilitySkill, observabilitySkillFile, observedCall, observedStep } from './observability.ts';
+import { BUNDLED_SKILL_SUMMARIES, findBundledSkill, isBundledSkillId } from './bundled-skills.ts';
+import { observedCall, observedStep } from './observability.ts';
 import { cachedReadReply } from './read-replies.ts';
 import { recoverRead } from './recover-read.ts';
 import { escalateProtocolErrors } from './refusal-escalate.ts';
@@ -641,10 +642,11 @@ const listTaskPacks: Handler = async (deps, call, args) => {
       (personal ? owner !== null && item.owner === owner.name : item.owner === undefined))) assigned.push(pack);
   }
   checkReadCancellation(call);
-  const packs = [...assigned.filter(pack => (pack.space ?? 'team') !== 'team' || pack.pack !== observabilitySkill.pack), observabilitySkill];
+  const bundledPacks = new Set(BUNDLED_SKILL_SUMMARIES.map((pack) => pack.pack));
+  const packs = [...assigned.filter((pack) => (pack.space ?? 'team') !== 'team' || !bundledPacks.has(pack.pack)), ...BUNDLED_SKILL_SUMMARIES];
   const { kind, pack_id: packId, offset = 0 } = parsed.data;
   const filtered = packs.filter((pack) => (kind === undefined || pack.kind === kind) && (packId === undefined || pack.id === packId));
-  if (packId !== undefined && packId !== observabilitySkill.id && filtered.length === 0) {
+  if (packId !== undefined && !isBundledSkillId(packId) && filtered.length === 0) {
     const absence = await deps.workflows.absence?.(call.principal, packId) ?? null;
     if (absence !== null) {
       call.context.adminNote(`list_task_packs: pack_id ${packId} is ${absence} for ${call.principal.id}`.slice(0, 1000));
@@ -657,7 +659,8 @@ const listTaskPacks: Handler = async (deps, call, args) => {
   let contextUnread = false;
   if (deps.runs.packContext !== undefined) {
     try {
-      context = await deps.runs.packContext(call.principal, filtered.filter(pack => pack !== observabilitySkill));
+      const bundledSet = new Set(BUNDLED_SKILL_SUMMARIES);
+      context = await deps.runs.packContext(call.principal, filtered.filter((pack) => !bundledSet.has(pack)));
     } catch (error) {
       contextUnread = true;
       call.context.adminNote(`list_task_packs: the run context of the listed packs was not read: ${error instanceof Error ? error.message : String(error)}`.slice(0, 1000));
@@ -947,9 +950,10 @@ const getNodes: Handler = async (deps, call, args) => {
   if(input.pack!==undefined){
     if(input.run!==undefined||input.search!==undefined||input.reference!==undefined||input.root!==undefined||input.paths!==undefined||input.depth!==undefined||input.space!==undefined||input.scope!==undefined)return {answer:errorAnswer('get_nodes',[violation('get_nodes','/pack','读取工作流或通用技能文件时只给 pack、pack_space、file 与 cursor')])};
     const space=input.pack_space??'team';
-    if (space === 'team' && (input.pack === observabilitySkill.id || input.pack === observabilitySkill.pack)) {
+    const bundled = space === 'team' ? findBundledSkill(input.pack) : null;
+    if (bundled !== null) {
       if (input.cursor !== undefined) return { answer: errorAnswer('get_nodes', [violation('get_nodes', '/cursor', '内置技能文件一次读完')]) };
-      const skill_file = observabilitySkillFile(input.file);
+      const skill_file = bundled.readFile(input.file);
       return skill_file === null
         ? { answer: errorAnswer('get_nodes', [unavailable()]) }
         : { answer: { call_result: 'ok', errors: [], skill_file } };

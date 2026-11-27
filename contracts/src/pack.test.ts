@@ -72,10 +72,10 @@ test('every pack kind has required files that are legal pack paths', () => {
 });
 
 test('pack paths stay inside the places packs keep files', () => {
-  for (const ok of ['pack.json', 'SKILL.md', 'functions/a.ts', 'functions/sub/b.ts', 'tables/structure.json', 'samples/positive/one.json', 'policies/x.json', 'product.json', 'system.json']) {
+  for (const ok of ['pack.json', 'SKILL.md', 'functions/a.ts', 'functions/sub/b.ts', 'references/setup-members-and-platforms.md', 'tables/structure.json', 'samples/positive/one.json', 'policies/x.json', 'product.json', 'system.json']) {
     assert.equal(packPathProblem(ok), null, ok);
   }
-  for (const bad of ['', '/etc/passwd', '../x', 'functions/../x.ts', 'functions//a.ts', 'functions/.hidden', 'functions', 'node_modules/x.js', 'other.json', 'functions/a b.ts', 'functions/ü.ts', 'functions/a.ts/', 'x'.repeat(201)]) {
+  for (const bad of ['', '/etc/passwd', '../x', 'functions/../x.ts', 'functions//a.ts', 'functions/.hidden', 'functions', 'references', 'references/../x.md', 'references/.hidden.md', 'node_modules/x.js', 'other.json', 'functions/a b.ts', 'functions/ü.ts', 'functions/a.ts/', 'x'.repeat(201)]) {
     assert.notEqual(packPathProblem(bad), null, JSON.stringify(bad));
   }
 });

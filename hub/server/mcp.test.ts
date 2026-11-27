@@ -274,7 +274,7 @@ describe('list_task_packs', () => {
     assert.deepEqual(view.teams, ['投影团队']);
     assert.equal(view.unassigned_workflows_count, 0);
     assert.deepEqual(view.workflows.map(item => item.ref).sort(), ['local-review@1.0.0', 'review@1.0.0']);
-    assert.deepEqual((result.structuredContent.packs as { id: string }[]).map(item => item.id).sort(), ['hub-observability', 'local-review', 'review']);
+    assert.deepEqual((result.structuredContent.packs as { id: string }[]).map(item => item.id).sort(), ['hub-doc', 'hub-observability', 'local-review', 'review']);
     assert.equal(JSON.stringify(result).includes('hidden-pack'), false);
     assert.equal(JSON.stringify(result).includes('不应泄露的候选'), false);
     assert.equal(JSON.stringify(view).includes(team.id), false);
@@ -364,8 +364,9 @@ describe('list_task_packs', () => {
     const client = await connect(user);
     const all = await client.call('list_task_packs', {});
     assert.equal(all.isError, false);
-    assert.deepEqual((all.structuredContent.packs as { id: string }[]).map((p) => p.id).sort(), ['hub-observability', 'local-review', 'review']);
-    assert.match(all.content[0].text ?? '', /^当前账户可用的工作流和技能共 3 个。/);
+    assert.deepEqual((all.structuredContent.packs as { id: string }[]).map((p) => p.id).sort(), ['hub-doc', 'hub-observability', 'local-review', 'review']);
+    assert.match(all.content[0].text ?? '', /^当前账户可用的工作流和技能共 4 个。/);
+    assert.match(all.content[1].text ?? '', /hub-doc@1\.0\.0/);
     assert.match(all.content[1].text ?? '', /hub-observability@1\.0\.0/);
     const products = await client.call('list_task_packs', { kind: 'product' });
     assert.deepEqual(products.structuredContent.packs, []);
@@ -386,7 +387,7 @@ describe('list_task_packs', () => {
     const client = await connect(await person([]));
     const result = await client.call('list_task_packs', {});
     assert.equal(result.isError, false);
-    assert.deepEqual((result.structuredContent.packs as { id: string }[]).map(pack => pack.id), ['hub-observability']);
+    assert.deepEqual((result.structuredContent.packs as { id: string }[]).map(pack => pack.id), ['hub-doc', 'hub-observability']);
     assert.equal((result.structuredContent.member_capabilities as import('../records/api.ts').MemberCapabilities).unassigned_workflows_count,
       server.fakes.workflows.packs.filter(pack => pack.kind === 'workflow' && pack.summary !== null).length);
     await client.close();
