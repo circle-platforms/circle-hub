@@ -32,8 +32,9 @@ import {
 } from './bot-files.ts';
 import { botError } from './access-auth.ts';
 import { certificateSha256Of, createBotDelegationManager } from './bot-delegation.ts';
+import { createBotRenewal } from './bot-renewal.ts';
 import { botMemberSecretsPath, botSessionsPath, handleBotMemberSecrets, handleBotSessions } from './bot-sync.ts';
-import { chatPath, handleBot, handleBotChannel, isBotEnabled, isBotEnabledForPrincipal, maskVaultSecrets, refreshChannel, syncHostOnStartup } from './personal-bot.ts';
+import { callBot, chatPath, handleBot, handleBotChannel, isBotEnabled, isBotEnabledForPrincipal, maskVaultSecrets, refreshChannel, syncHostOnStartup } from './personal-bot.ts';
 import { CIRCLE_LOGIN_PATH, handleCircleLogin } from './circle-login.ts';
 import { handleMcp } from './mcp.ts';
 import { closeResourceBroker } from './mcp-resources.ts';
@@ -112,6 +113,12 @@ export interface BotAppTimeoutOptions {
   requestTimeoutMs?: number;
   botFileUploadTimeoutMs?: number;
   channelSyncIntervalMs?: number;
+  /** How long the credential the bot host acts as a member with lives; fifteen minutes by default. */
+  botCredentialTtlMs?: number;
+  /** How long after the own last call of a member the Hub still renews his credential for a request that runs on; twenty-four hours by default. */
+  botRenewalCapMs?: number;
+  /** How often the Hub asks the host who has a request queued or running and renews for each; a third of the credential's life by default. */
+  botRenewalIntervalMs?: number;
 }
 
 export function createApp(deps: ServerDeps, options: AppOptions & BotAppTimeoutOptions = {}): HubApp {
@@ -159,11 +166,24 @@ export function createApp(deps: ServerDeps, options: AppOptions & BotAppTimeoutO
   const hostCertificate = options.tls === undefined ? null : certificateSha256Of(options.tls.cert);
   const botDelegation = createBotDelegationManager({ get: (id: string) => deps.records.principals.get(id) }, {
     now: clock,
+    ...(options.botCredentialTtlMs === undefined ? {} : { ttlMs: options.botCredentialTtlMs }),
+    ...(options.botRenewalCapMs === undefined ? {} : { renewalCapMs: options.botRenewalCapMs }),
     endpoint: (request) => {
       const origin = issuerOf(request, secureRequest(request));
       if (!origins.has(origin)) return null;
       return { url: `${origin}/mcp`, ...(encrypted(request) && hostCertificate !== null ? { certificateSha256: hostCertificate } : {}) };
     },
+  });
+  // While a request of a member is queued or running on the bot host the Hub renews his credential, with no call of his (hub/server/
+  // bot-renewal.ts). Who may still use his bot is decided as for his own calls: his account is active and the bot is enabled for him.
+  const botRenewal = createBotRenewal({
+    delegation: botDelegation,
+    callHost: (frame) => callBot(deps.config.dataDir, frame),
+    mayUse: async (memberId) => {
+      const account = await deps.records.principals.get(memberId);
+      return account !== null && !account.disabled && !account.deleted_at && (await isBotEnabledForPrincipal(deps, memberId));
+    },
+    log,
   });
   const mcpOptions = { deps, traces: options.observation?.traces, serverVersion: packageVersion(), log, budget, clients, resourceMetadata: (request: IncomingMessage) => resourceMetadataUrl(request, secureRequest(request)), ...(options.keepalive ? { keepalive: options.keepalive } : {}), ...(options.health ? { sessions: options.health.sessions } : {}), verifyBotDelegation: botDelegation.verify };
   // Read when a request comes: an app may be created before its records are (the listener checks build one without).
@@ -176,6 +196,8 @@ export function createApp(deps: ServerDeps, options: AppOptions & BotAppTimeoutO
   let lastChannelFailureKey: string | null = null;
   let retentionTimer: ReturnType<typeof setInterval> | undefined;
   let retentionSweep: Promise<void> | undefined;
+  let renewalTimer: ReturnType<typeof setInterval> | undefined;
+  let renewalRound: Promise<unknown> | undefined;
   const consoleOptions = {
     deps, sessions, ownOrigins: () => origins, log, jobs, live,
     staging,
@@ -482,6 +504,16 @@ export function createApp(deps: ServerDeps, options: AppOptions & BotAppTimeoutO
         options.botRetentionSweepIntervalMs ?? DEFAULT_BOT_RETENTION_SWEEP_INTERVAL_MS,
       );
       retentionTimer.unref();
+      const renewBotCredentials = () => {
+        renewalRound ??= botRenewal
+          .round()
+          .catch((error: unknown) => log(`续机器人宿主的凭据出错：${describeError(error)}`))
+          .finally(() => {
+            renewalRound = undefined;
+          });
+      };
+      renewalTimer = setInterval(renewBotCredentials, options.botRenewalIntervalMs ?? botDelegation.renewEveryMs);
+      renewalTimer.unref();
     }
     if (typeof deps.records?.vault?.has === 'function') {
       const reportChannelFailure = async (key: string, detail: string) => {
@@ -534,8 +566,10 @@ export function createApp(deps: ServerDeps, options: AppOptions & BotAppTimeoutO
       stopping = true;
       clearInterval(channelTimer);
       clearInterval(retentionTimer);
+      clearInterval(renewalTimer);
       await channelSync;
       await retentionSweep;
+      await renewalRound;
       // An event stream is a request in flight that never ends by itself.
       live.close();
       closeResourceBroker(deps);

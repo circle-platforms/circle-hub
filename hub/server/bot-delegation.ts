@@ -1,5 +1,5 @@
 // Ephemeral, signed member-scoped MCP delegation credentials passed to remote-bot over the local Unix socket (17-2), with the
-// address they are used at.
+// address they are used at, and the renewal of one while a request of the member that it serves is still queued or running.
 import { createHmac, randomBytes, timingSafeEqual, X509Certificate } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import type { Principal, Principals } from '../records/api.ts';
@@ -7,6 +7,8 @@ import type { TokenScope } from '../../contracts/generated/vocabulary.ts';
 
 const DELEGATION_PREFIX = 'cbd_';
 const DEFAULT_TTL_MS = 15 * 60 * 1000;
+/** How long after a member's own last call the Hub still renews his credential, for a request that runs on while he is away. */
+export const DEFAULT_RENEWAL_CAP_MS = 24 * 60 * 60 * 1000;
 const USER_ID = /^usr_[0-9a-z]{26}$/;
 const TOKEN_PATTERN = /\bcbd_[A-Za-z0-9_-]+\.[0-9a-f]{64}\b/g;
 
@@ -30,13 +32,26 @@ export interface BotHostCredential extends BotHostEndpoint {
   token: string;
 }
 
+/** Whether this is the form of a member's id the Hub gives; what the host names as a member is checked against it before anything is minted. */
+export const isMemberId = (value: unknown): value is string => typeof value === 'string' && USER_ID.test(value);
+
 export interface BotDelegationManager {
   mint(memberId: string): string;
   /**
    * The credential the host acts as `memberId` with, and where. Null, with no token minted, when the Hub has no address of its
-   * own to give for this request: a token without an address is of no use to the host.
+   * own to give for this request: a token without an address is of no use to the host. A credential given is a call of the
+   * member: the time of it is kept, and the renewal of his credential is measured from the latest.
    */
   credentialFor(request: IncomingMessage, memberId: string): BotHostCredential | null;
+  /** How often the credential of a member whose request runs is renewed: a third of its life, so two renewals may fail and it still holds. */
+  readonly renewEveryMs: number;
+  /**
+   * A new token for a member whose request is queued or running on the host, with no call of his and no address: the host
+   * keeps the address his last call brought. Null, and the chain of renewals ends, when no call of his is known to this
+   * process (it started after it: the signing secret and this record are made at start) or when more than the cap has gone by
+   * since the latest. A renewal is not a call of his, so renewing never moves the time the cap is measured from.
+   */
+  renewalFor(memberId: string): string | null;
   verify(authorization: string | null | undefined): Promise<{
     principal: Principal;
     token_id: null;
@@ -64,6 +79,8 @@ export function createBotDelegationManager(
     now?: () => Date;
     secret?: Buffer;
     ttlMs?: number;
+    /** How long after the own last call of a member his credential is still renewed; twenty-four hours by default. */
+    renewalCapMs?: number;
     /** The Hub's own address for a request (see BotHostEndpoint); null when the request did not reach one of the Hub's own origins. */
     endpoint?: (request: IncomingMessage) => BotHostEndpoint | null;
   } = {},
@@ -71,6 +88,13 @@ export function createBotDelegationManager(
   const secret = options.secret ? Buffer.from(options.secret) : randomBytes(32);
   const now = options.now ?? (() => new Date());
   const ttlMs = options.ttlMs ?? DEFAULT_TTL_MS;
+  const renewalCapMs = options.renewalCapMs ?? DEFAULT_RENEWAL_CAP_MS;
+  // A life that is no positive number would mint tokens that are never good, or a timer that never rests
+  for (const [name, value] of [['ttlMs', ttlMs], ['renewalCapMs', renewalCapMs]] as const) {
+    if (!Number.isFinite(value) || value <= 0) throw new TypeError(`invalid ${name} for delegation`);
+  }
+  /** The time of the latest call of each member that was given a credential: in memory only, as the secret is. */
+  const lastCall = new Map<string, number>();
 
   const sign = (payloadB64u: string): string =>
     createHmac('sha256', secret).update(payloadB64u).digest('hex');
@@ -88,7 +112,22 @@ export function createBotDelegationManager(
 
     credentialFor(request: IncomingMessage, memberId: string): BotHostCredential | null {
       const endpoint = options.endpoint?.(request) ?? null;
-      return endpoint === null ? null : { token: mint(memberId), ...endpoint };
+      if (endpoint === null) return null;
+      const credential = { token: mint(memberId), ...endpoint };
+      lastCall.set(memberId, now().getTime());
+      return credential;
+    },
+
+    renewEveryMs: Math.max(1, Math.floor(ttlMs / 3)),
+
+    renewalFor(memberId: string): string | null {
+      const last = lastCall.get(memberId);
+      if (last === undefined) return null;
+      if (now().getTime() - last >= renewalCapMs) {
+        lastCall.delete(memberId);
+        return null;
+      }
+      return mint(memberId);
     },
 
     async verify(authorization: string | null | undefined) {

@@ -11,7 +11,7 @@ const SYNC_STEPS = [
   'sync-operation', 'sync-abort', 'sync-mode-check', 'sync-mode', 'sync-share',
 ] as const;
 
-export const BACKGROUND_STEPS = ['maintain-runs', 'index-citations', 'summarize-results', 'index-knowledge', 'sync-knowledge', 'poll-console', 'clean-staging', 'renew-lease', 'project-document', 'purge-traces'] as const;
+export const BACKGROUND_STEPS = ['maintain-runs', 'index-citations', 'summarize-results', 'index-knowledge', 'sync-knowledge', 'poll-console', 'clean-staging', 'renew-lease', 'project-document', 'purge-traces', 'renew-bot-credential'] as const;
 export type BackgroundStep = (typeof BACKGROUND_STEPS)[number];
 
 export const TIMED_BACKGROUND_STEPS = ['maintain-runs', 'index-citations', 'summarize-results', 'index-knowledge', 'poll-console', 'purge-traces'] as const satisfies readonly BackgroundStep[];
