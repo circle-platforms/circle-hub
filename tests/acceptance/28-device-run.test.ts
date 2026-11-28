@@ -24,6 +24,7 @@ import { executorCommand } from '../../hub/server/cli-job.ts';
 import { mkdtemp, mkdir, rm, writeFile, readFile } from 'node:fs/promises';
 import { execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
+import { pathToFileURL } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { stage } from '../../packs/workflow/case-compile/pack-files.ts';
@@ -328,6 +329,7 @@ describe('scenario 28: published documents to real Hub workbook dispatch and rel
       resources:alternate.beds[0].devices.map(d => `bed/${other}/${d.name}`),manifest_sha256:sha256Hex(bytes(alternate)),
       input_documents:{contract:'other-contract',profile:'other-profile'}});
     t.after(() => dispatch().registry.disable(admin,second.id).then(() => {}));
+    await bed.hub.records.authorizations.assignResource(admin,second.id,bed.reviewer.principal.id);
     const call = hubTools(new URL(bed.hub.url).origin, bed.reviewer.token);
     for (const [target, inventory, rules, profile] of [
       ['bed-a','bed-topology','runner-contract','runtime-profile'],
@@ -388,12 +390,15 @@ describe('scenario 28: published documents to real Hub workbook dispatch and rel
     await mkdir(join(directory,'plans'));
     const originalPlan = JSON.stringify(plan);
     await writeFile(join(directory,'plans','00.json'),originalPlan);
-    const carry = (targetDir: string, output: string) => promisify(execFile)(process.execPath,[
-      join(staged,'case-compile/tools/carry-plans.ts'), '--source','source','--target',targetDir,'--source-plans','plans','--plans',output,
-    ],{cwd:directory,encoding:'utf8'});
-    const carried = await carry('target','carried');
-    const manifest = JSON.parse(carried.stdout.slice(carried.stdout.indexOf('{')));
-    assert.deepEqual(manifest.carried.map((row:{item:string})=>row.item),[plan.item]);
+    // The pack carries a plan in process (functions/carry-plans.ts): the staged copy of it, with the directories read from the working directory.
+    const { carryPlansRun } = await import(pathToFileURL(join(staged,'case-compile/functions/carry-plans.ts')).href) as typeof import('../../packs/workflow/case-compile/functions/carry-plans.ts');
+    const carry = async (targetDir: string, output: string) => {
+      const before = process.cwd();
+      process.chdir(directory);
+      try { return await carryPlansRun({source:'source',target:targetDir,sourcePlans:'plans',plans:output}); } finally { process.chdir(before); }
+    };
+    const manifest = await carry('target','carried');
+    assert.deepEqual(manifest.carried.map(row=>row.item),[plan.item]);
     assert.equal(await readFile(join(directory,'carried','00.json'),'utf8'),originalPlan);
     await mkdir(join(directory,'fresh'));
     await writeFile(join(directory,'fresh','run.json'),JSON.stringify(await run(fresh.planRun)));
