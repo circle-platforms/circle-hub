@@ -156,6 +156,14 @@ export class AutomationPlatformStore {
     }
   }
 
+  /**
+   * Who holds an environment is saved with the environment only where nothing else knows it: a backing that reads the holder from the
+   * Hub's leases (`leaseStates`) has the leases for that and saves no copy.
+   */
+  async #saveHolder(bed: StoredBedRecord): Promise<void> {
+    if (this.#backing?.leaseStates === undefined) await this.#backing?.syncBed?.(bed);
+  }
+
   /** The jobs the dispatch service says still run on the leases of an environment, put where the release checks look for them. */
   async #askActiveJobs(bedId: string): Promise<void> {
     const bed = this.#beds.get(bedId);
@@ -1222,6 +1230,7 @@ export class AutomationPlatformStore {
         return { ok: false, code: leased.code ?? 'occupied', text: leased.message };
       }
     }
+    await this.#saveHolder(bed);
     await this.#keepAudit(made);
     return out;
   }
@@ -1252,6 +1261,7 @@ export class AutomationPlatformStore {
         return { ok: false, code: released.code ?? 'occupied', text: released.message };
       }
     }
+    await this.#saveHolder(bed);
     await this.#keepAudit(made);
     return out;
   }
@@ -1282,6 +1292,7 @@ export class AutomationPlatformStore {
         return { ok: false, code: forced.code ?? 'occupied', text: forced.message };
       }
     }
+    await this.#saveHolder(bed);
     await this.#keepAudit(made);
     return out;
   }
