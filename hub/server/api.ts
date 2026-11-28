@@ -8,7 +8,7 @@ import type { Disposition, EffectOutcome } from '../../contracts/generated/vocab
 import type { EnvironmentCalls, EnvironmentFacts, EnvironmentReadiness } from '../dispatch/api.ts';
 import type { HubConfig } from '../config/index.ts';
 import type { SystemTrialInput, SystemTrialReport, SystemTrialForget, SystemVerifyInput, SystemVerifyResult } from '../connectors/api.ts';
-import type { PacksPort, KnowledgePort, PackCatalogPort, ResourceCatalogPort, ExternalReaderPort, RunsService, WorkflowStore } from '../ports.ts';
+import type { PacksPort, KnowledgePort, PackCatalogPort, ResourceCatalogPort, ExternalReaderPort, RunsService, WorkflowStore, HostedComponent } from '../ports.ts';
 import type { Principal, RecordsKit, MemberCapabilities } from '../records/api.ts';
 import type { ParserRegistry } from '../refs/api.ts';
 import type { RunsEngine } from '../runs/api.ts';
@@ -64,6 +64,11 @@ export interface ServerDeps {
       entries: Array<{ key: string; since: string; until: string | null; run: string; user?: string }>;
     }>;
   };
+  /**
+   * The components this Hub hosts in its own process (D06 R[8]), each at /components/<id>/mcp; the assembly hands them over and
+   * closes them, the server only hosts them and lists them in the discovery document. Absent: none.
+   */
+  components?: readonly HostedComponent[];
 }
 
 /** Business systems as the console's administrators try and verify them; the connectors recheck the administrator themselves. */

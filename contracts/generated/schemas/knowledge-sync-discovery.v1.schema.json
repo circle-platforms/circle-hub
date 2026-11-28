@@ -153,6 +153,37 @@
         "capabilities"
       ],
       "additionalProperties": false
+    },
+    "components": {
+      "description": "components the Hub hosts in its own process, each reached at its endpoint with the caller's own Hub access token; absent when the Hub hosts none (D06 R[8])",
+      "minItems": 1,
+      "maxItems": 64,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "endpoint": {
+            "type": "string",
+            "maxLength": 2000,
+            "format": "uri"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "endpoint"
+        ],
+        "additionalProperties": false
+      }
     }
   },
   "required": [

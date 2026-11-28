@@ -1,0 +1,397 @@
+// The component as a Hub hosts it, over a real PostgreSQL, real leases and a fake dispatch service: what it keeps in the Hub's records,
+// what it reads from the Hub's leases when asked, what it asks of dispatch before a release, and who it answers as. Members are real
+// accounts of the temporary Hub; each call builds a server for the member as the host does and closes it after the call.
+import assert from 'node:assert/strict';
+import { after, before, describe, test } from 'node:test';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { LeaseService } from '../../../hub/leases/api.ts';
+import type { HostedComponent } from '../../../hub/ports.ts';
+import { Database, createPool, newId, type Principal } from '../../../hub/records/api.ts';
+import { startPostgres, type TemporaryPostgres } from '../../../hub/testing/postgres.ts';
+import { openTestRecords, type TestRecordsKit } from '../../../hub/testing/records.ts';
+import { COMPONENT_ID, COMPONENT_TITLE, createAutomationPlatformComponent } from './component.ts';
+import { AUTOMATION_PLATFORM_TOOL_DEFINITIONS } from './mcp-server.ts';
+import type { AutomationBedInventory, BedAuditEntry } from './types.ts';
+
+let postgres: TemporaryPostgres;
+before(async () => {
+  postgres = await startPostgres();
+});
+after(async () => {
+  await postgres?.stop();
+});
+
+function inventory(bedId: string, names: { dut?: string; client?: string } = {}): AutomationBedInventory {
+  return {
+    schema: 'automation-bed-inventory@1',
+    bed_id: bedId,
+    jump_host: '192.0.2.50',
+    gateway_endpoint: 'http://192.0.2.50:8443/mcp',
+    devices: [
+      { name: names.dut ?? 'dut0', role: 'dut', model: 'M-1', management_ip: '192.0.2.20', interfaces: ['192.0.2.20/26'], installed_build: 'Rel_SYN_1', dispatch_target: true, health: 'healthy' },
+      { name: names.client ?? 'client0', role: 'client', management_ip: '192.0.2.10', interfaces: ['192.0.2.10/26'], dispatch_target: false, health: 'healthy' },
+    ],
+    capabilities: { labels: {}, licenses: ['LIC_SYN'] },
+    reserved_ips: [],
+  };
+}
+
+interface Answer { isError: boolean; text: string; data: Record<string, unknown>; code: string | null }
+
+/** One Hub: records, leases over their own pool, a dispatch service whose answer the test sets, and the members. */
+async function launch(t: { after(fn: () => unknown): void }, options: { postgres?: TemporaryPostgres } = {}) {
+  const records: TestRecordsKit = await openTestRecords({ postgres: options.postgres ?? postgres });
+  t.after(() => records.close());
+  const leaseDb = new Database(createPool(records.database, 2));
+  t.after(() => leaseDb.end());
+  const realLeases = new LeaseService(leaseDb, { records: records.store });
+  const control = { unreadable: false, jobs: [] as Array<{ key: string; job: string }>, logs: [] as string[] };
+  const leases = new Proxy(realLeases, {
+    get(target, property) {
+      const value = Reflect.get(target, property, target) as unknown;
+      if ((property === 'view' || property === 'registrations') && typeof value === 'function') {
+        return (...args: unknown[]) => (control.unreadable ? Promise.reject(new Error('synthetic: the leases cannot be read')) : (value as (...a: unknown[]) => unknown).apply(target, args));
+      }
+      return typeof value === 'function' ? (value as (...a: unknown[]) => unknown).bind(target) : value;
+    },
+  }) as LeaseService;
+  const { user: adminUser } = await records.principals.bootstrapAdmin('组件管理员');
+  const admin: Principal = { id: adminUser.id, name: adminUser.name, role: adminUser.role };
+  const member = async (name: string): Promise<Principal> => {
+    const user = await records.principals.createUser(admin, name, 'user');
+    return { id: user.id, name: user.name, role: user.role };
+  };
+  const [owner, colleague, outsider] = [await member('甲'), await member('乙'), await member('丙')];
+  const start = (): Promise<HostedComponent> =>
+    createAutomationPlatformComponent({
+      records,
+      leases,
+      dispatch: { activeLeaseJobs: async (keys: readonly string[]) => control.jobs.filter((row) => keys.includes(row.key)) },
+      now: () => new Date(),
+      log: (line) => control.logs.push(line),
+    });
+  return { records, leases: realLeases, control, admin, owner, colleague, outsider, start, member };
+}
+
+/** One call of one member, as the host makes it: a server for him alone, closed afterwards. */
+async function ask(component: HostedComponent, as: Principal, name: string, args: Record<string, unknown> = {}): Promise<Answer> {
+  const server = await component.serverFor(as);
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: 'synthetic', version: '0' });
+  await Promise.all([server.connect(serverSide), client.connect(clientSide)]);
+  try {
+    const raw = (await client.callTool({ name, arguments: args })) as { isError?: boolean; content?: Array<{ type: string; text?: string }>; structuredContent?: Record<string, unknown> };
+    const data = raw.structuredContent ?? {};
+    return {
+      isError: raw.isError === true,
+      text: (raw.content ?? []).map((block) => block.text ?? '').join('\n'),
+      data,
+      code: typeof data.code === 'string' ? data.code : null,
+    };
+  } finally {
+    await client.close();
+    await server.close();
+  }
+}
+
+/** What was done to one environment, as the Hub's records keep it, oldest first. */
+async function trail(records: TestRecordsKit, bedId: string): Promise<BedAuditEntry[]> {
+  const page = await records.store.find<{ detail: { audit: BedAuditEntry } }>({ kind: 'action', key: 'automation.audit', value: bedId, limit: 200 });
+  return page.items.map((record) => record.body.detail.audit);
+}
+
+describe('the component hosted by a Hub', () => {
+  test('it is named for the Hub, and has the tools of the pack and no others', async (t) => {
+    const hub = await launch(t);
+    const component = await hub.start();
+    assert.equal(component.id, COMPONENT_ID);
+    assert.equal(component.title, COMPONENT_TITLE);
+    assert.match(component.id, /^[a-z0-9][a-z0-9-]{0,63}$/);
+    assert.ok(component.title.length > 0 && component.title.length <= 120);
+    const server = await component.serverFor(hub.owner);
+    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 'synthetic', version: '0' });
+    await Promise.all([server.connect(serverSide), client.connect(clientSide)]);
+    t.after(() => client.close());
+    const listed = (await client.listTools()).tools.map((tool) => tool.name).sort();
+    assert.deepEqual(listed, AUTOMATION_PLATFORM_TOOL_DEFINITIONS.map((tool) => tool.name).sort());
+    assert.equal(listed.length, 13);
+  });
+
+  test('a member sees the environments that are his or shared with him and no others; an administrator sees all; nobody is shown the jump host or the gateway', async (t) => {
+    const hub = await launch(t);
+    const component = await hub.start();
+    assert.equal((await ask(component, hub.owner, 'bed/register', { inventory: inventory('bed-a') })).isError, false);
+    assert.equal((await ask(component, hub.owner, 'bed/register', { inventory: inventory('bed-b') })).isError, false);
+    const team = await hub.records.teams.create(hub.admin, 'team-net');
+    await hub.records.teams.add(hub.admin, team.id, hub.outsider.id);
+    const beds = async (who: Principal) => ((await ask(component, who, 'bed/list')).data.beds as Array<{ bed_id: string }>).map((bed) => bed.bed_id);
+    assert.deepEqual(await beds(hub.owner), ['bed-a', 'bed-b']);
+    assert.deepEqual(await beds(hub.colleague), []);
+    assert.deepEqual(await beds(hub.outsider), []);
+    // Shared with a member: he sees it and no more; shared with a team: its members do.
+    assert.equal((await ask(component, hub.owner, 'bed/share', { bed_id: 'bed-a', target_kind: 'user', target_id: hub.colleague.id, op: 'grant' })).isError, false);
+    assert.deepEqual(await beds(hub.colleague), ['bed-a']);
+    assert.deepEqual(await beds(hub.outsider), []);
+    assert.equal((await ask(component, hub.owner, 'bed/share', { bed_id: 'bed-b', target_kind: 'team', target_id: team.id, op: 'grant' })).isError, false);
+    assert.deepEqual(await beds(hub.outsider), ['bed-b']);
+    assert.deepEqual(await beds(hub.admin), ['bed-a', 'bed-b']);
+    // Only the owner or an administrator changes who may use it.
+    const refused = await ask(component, hub.colleague, 'bed/share', { bed_id: 'bed-a', target_kind: 'user', target_id: hub.outsider.id, op: 'grant' });
+    assert.equal(refused.code, 'permission_denied');
+    assert.deepEqual(await beds(hub.outsider), ['bed-b']);
+    const listing = JSON.stringify((await ask(component, hub.colleague, 'bed/list')).data);
+    assert.equal(/192\.0\.2\.50|8443/.test(listing), false, 'the jump host and the gateway are not for the colleague');
+    // Somebody else's environment is not to be taken over by registering it again.
+    const taken = await ask(component, hub.outsider, 'bed/register', { inventory: inventory('bed-a') });
+    assert.equal(taken.isError, true);
+    assert.equal((await ask(component, hub.owner, 'bed/list')).data.count, 2);
+  });
+
+  test('a booking is the lease: its number is the run the lease rows are held under, the other members are told who holds it, and it is the same after a restart', async (t) => {
+    const hub = await launch(t);
+    let component = await hub.start();
+    await ask(component, hub.owner, 'bed/register', { inventory: inventory('bed-a') });
+    await ask(component, hub.owner, 'bed/share', { bed_id: 'bed-a', target_kind: 'user', target_id: hub.colleague.id, op: 'grant' });
+    const booked = await ask(component, hub.owner, 'bed/acquire', { bed_id: 'bed-a' });
+    assert.equal(booked.isError, false, booked.text);
+    const booking = String(booked.data.booking_id);
+    assert.match(booking, /^run_[0-9a-z]{26}$/);
+    const rows = (await hub.leases.view('bed/', true)).entries;
+    assert.deepEqual(rows.map((row) => [row.key, row.user, row.run]), [['bed/bed-a/client0', hub.owner.id, booking], ['bed/bed-a/dut0', hub.owner.id, booking]]);
+    // The colleague is told who holds it and since when, by name.
+    const blocked = await ask(component, hub.colleague, 'bed/acquire', { bed_id: 'bed-a' });
+    assert.equal(blocked.code, 'occupied');
+    assert.match(blocked.text, /甲/);
+    assert.equal(/usr_[0-9a-z]{26}/.test(blocked.text), false, 'an account number is not an answer');
+    const seen = (await ask(component, hub.colleague, 'bed/list')).data.beds as Array<{ occupancy: { holder: string } | null }>;
+    assert.equal(seen[0]?.occupancy?.holder, '甲');
+    // A new process over the same Hub knows the booking by the same number and releases it by that number.
+    component = await hub.start();
+    const again = (await ask(component, hub.owner, 'bed/list')).data.beds as Array<{ occupancy: { holder: string } | null }>;
+    assert.equal(again[0]?.occupancy?.holder, '甲');
+    assert.equal((await ask(component, hub.owner, 'bed/release', { bed_id: 'bed-a', booking_id: 'run_00000000000000000000000000' })).isError, true, 'another number is not this booking');
+    const released = await ask(component, hub.owner, 'bed/release', { bed_id: 'bed-a', booking_id: booking });
+    assert.equal(released.isError, false, released.text);
+    assert.deepEqual((await hub.leases.view('bed/', true)).entries, []);
+    // Nobody picks the number: it is the lease's own.
+    const chosen = await ask(component, hub.owner, 'bed/acquire', { bed_id: 'bed-a', booking_id: newId('run') });
+    assert.equal(chosen.code, 'invalid_parameters');
+    assert.deepEqual((await hub.leases.view('bed/', true)).entries, []);
+  });
+
+  test('a booking made through the test-bed workflow on the same devices is held here without a restart, and so is its end', async (t) => {
+    const hub = await launch(t);
+    const component = await hub.start();
+    await ask(component, hub.owner, 'bed/register', { inventory: inventory('bed-a') });
+    await ask(component, hub.owner, 'bed/share', { bed_id: 'bed-a', target_kind: 'user', target_id: hub.colleague.id, op: 'grant' });
+    const free = (await ask(component, hub.owner, 'bed/list')).data.beds as Array<{ occupancy: unknown }>;
+    assert.equal(free[0]?.occupancy, null);
+    // The workflow books the device under its own run, by the lease service, as a run of the engine does.
+    const testBedRun = newId('run');
+    const taken = await hub.leases.acquire({ keys: ['bed/bed-a/dut0'], prefix: 'bed/', holder: { user: hub.colleague.id, run: testBedRun } });
+    assert.equal(taken.ok, true);
+    const held = (await ask(component, hub.owner, 'bed/list')).data.beds as Array<{ occupancy: { holder: string; duration_seconds: number } | null }>;
+    assert.equal(held[0]?.occupancy?.holder, '乙', 'the component shows what the leases hold now');
+    const blocked = await ask(component, hub.owner, 'bed/acquire', { bed_id: 'bed-a' });
+    assert.equal(blocked.code, 'occupied');
+    assert.match(blocked.text, /乙/);
+    const match = await ask(component, hub.owner, 'bed/match', {});
+    assert.equal((match.data.occupied_beds as Array<{ holder: string }>)[0]?.holder, '乙');
+    // The member who holds it may let it go from either side; here the workflow lets it go and the component sees that too.
+    const released = await hub.leases.release({ keys: ['bed/bed-a/dut0'], holder: { user: hub.colleague.id, run: testBedRun } });
+    assert.equal(released.ok, true);
+    const after = (await ask(component, hub.owner, 'bed/list')).data.beds as Array<{ occupancy: unknown }>;
+    assert.equal(after[0]?.occupancy, null);
+    assert.equal((await ask(component, hub.owner, 'bed/acquire', { bed_id: 'bed-a' })).isError, false);
+    // An administrator frees it from the command line: the next question sees it free.
+    const held2 = await hub.leases.forceRelease({ keys: ['bed/bed-a/client0', 'bed/bed-a/dut0'], by: hub.admin.id, reason: '合成：管理员在命令行释放' });
+    assert.equal(held2.ok, true);
+    assert.equal(((await ask(component, hub.owner, 'bed/list')).data.beds as Array<{ occupancy: unknown }>)[0]?.occupancy, null);
+  });
+
+  test('the owner is the Hub\'s: when an administrator hands an environment to another member, the next question names the new owner and he may share it', async (t) => {
+    const hub = await launch(t);
+    const component = await hub.start();
+    await ask(component, hub.owner, 'bed/register', { inventory: inventory('bed-a') });
+    await ask(component, hub.owner, 'bed/share', { bed_id: 'bed-a', target_kind: 'user', target_id: hub.colleague.id, op: 'grant' });
+    assert.equal((await ask(component, hub.colleague, 'bed/share', { bed_id: 'bed-a', target_kind: 'user', target_id: hub.outsider.id, op: 'grant' })).code, 'permission_denied');
+    const moved = await hub.leases.transferRegistrations({ from: hub.owner.id, to: hub.colleague.id, by: hub.admin.id, reason: '合成：成员离职，环境移交' });
+    assert.deepEqual(moved, ['bed/bed-a/']);
+    const named = (await ask(component, hub.colleague, 'bed/list')).data.beds as Array<{ owner: string }>;
+    assert.equal(named[0]?.owner, '乙');
+    assert.equal((await ask(component, hub.colleague, 'bed/share', { bed_id: 'bed-a', target_kind: 'user', target_id: hub.outsider.id, op: 'grant' })).isError, false, 'the new owner shares it');
+    assert.equal((await ask(component, hub.owner, 'bed/share', { bed_id: 'bed-a', target_kind: 'user', target_id: hub.outsider.id, op: 'revoke' })).code, 'permission_denied', 'and the former owner no longer does (it is still shared with him)');
+  });
+});
+
+describe('what a release asks of the Hub', () => {
+  test('while the dispatch service says a job still runs on the lease, release and force release are refused naming the job, the lease stays held and the refused change is not in what was done', async (t) => {
+    const hub = await launch(t);
+    const component = await hub.start();
+    await ask(component, hub.owner, 'bed/register', { inventory: inventory('bed-a') });
+    await ask(component, hub.owner, 'bed/share', { bed_id: 'bed-a', target_kind: 'user', target_id: hub.colleague.id, op: 'grant' });
+    const booked = await ask(component, hub.owner, 'bed/acquire', { bed_id: 'bed-a' });
+    const booking = String(booked.data.booking_id);
+    hub.control.jobs = [{ key: 'bed/bed-a/dut0', job: 'job_synthetic_one' }];
+    const refused = await ask(component, hub.owner, 'bed/release', { bed_id: 'bed-a' });
+    assert.equal(refused.code, 'occupied');
+    assert.match(refused.text, /job_synthetic_one/);
+    const forced = await ask(component, hub.colleague, 'bed/force_release', { bed_id: 'bed-a', reason: '合成：同事要用', confirmed: true });
+    assert.equal(forced.code, 'occupied');
+    assert.match(forced.text, /job_synthetic_one/);
+    assert.deepEqual((await hub.leases.view('bed/', true)).entries.map((row) => row.run), [booking, booking], 'still held by the booking');
+    assert.deepEqual((await trail(hub.records, 'bed-a')).map((entry) => entry.action), ['register', 'share', 'acquire'], 'neither refusal is a thing that was done');
+    // The job ends: the release goes through, and what the member may do is the same for both.
+    hub.control.jobs = [];
+    const done = await ask(component, hub.colleague, 'bed/force_release', { bed_id: 'bed-a', reason: '合成：同事要用', confirmed: true });
+    assert.equal(done.isError, false, done.text);
+    assert.deepEqual((await hub.leases.view('bed/', true)).entries, []);
+    assert.deepEqual((await trail(hub.records, 'bed-a')).map((entry) => entry.action), ['register', 'share', 'acquire', 'force_release']);
+  });
+
+  test('anyone who may use the environment may force its release after the holder is shown, and not before; only the holder releases', async (t) => {
+    const hub = await launch(t);
+    const component = await hub.start();
+    await ask(component, hub.owner, 'bed/register', { inventory: inventory('bed-a') });
+    await ask(component, hub.owner, 'bed/share', { bed_id: 'bed-a', target_kind: 'user', target_id: hub.colleague.id, op: 'grant' });
+    await ask(component, hub.owner, 'bed/acquire', { bed_id: 'bed-a' });
+    // Somebody who may not use it is told so, and is told nothing of the booking: not since when, not for how long.
+    const stranger = await ask(component, hub.outsider, 'bed/force_release', { bed_id: 'bed-a', reason: '合成', confirmed: true });
+    assert.equal(stranger.code, 'permission_denied');
+    assert.doesNotMatch(stranger.text, /已持续|起占用/);
+    assert.equal(stranger.data.occupancy, undefined);
+    assert.equal((await hub.leases.view('bed/', true)).entries.length, 2);
+    // The colleague may, but first he is shown who holds it and since when, and nothing is released.
+    const shown = await ask(component, hub.colleague, 'bed/force_release', { bed_id: 'bed-a', reason: '合成：同事要用' });
+    assert.equal(shown.isError, true);
+    assert.match(shown.text, /甲/);
+    assert.equal(shown.data.confirmation_required, true);
+    assert.equal((await hub.leases.view('bed/', true)).entries.length, 2);
+    // Releasing is for the holder: the colleague is pointed to the forced release; an administrator is too.
+    const notHolder = await ask(component, hub.colleague, 'bed/release', { bed_id: 'bed-a' });
+    assert.equal(notHolder.code, 'permission_denied');
+    assert.match(notHolder.text, /bed\/force_release/);
+    const byAdmin = await ask(component, hub.admin, 'bed/release', { bed_id: 'bed-a' });
+    assert.equal(byAdmin.code, 'permission_denied');
+    assert.equal((await hub.leases.view('bed/', true)).entries.length, 2, 'the booking was not touched');
+    const forced = await ask(component, hub.colleague, 'bed/force_release', { bed_id: 'bed-a', reason: '合成：同事要用', confirmed: true });
+    assert.equal(forced.isError, false, forced.text);
+    assert.deepEqual((await hub.leases.view('bed/', true)).entries, []);
+    const entry = (await trail(hub.records, 'bed-a')).find((one) => one.action === 'force_release');
+    assert.equal(entry?.actor_id, hub.colleague.id);
+    assert.equal(entry?.detail.previous_holder, '甲');
+    assert.equal(entry?.detail.reason, '合成：同事要用');
+  });
+});
+
+describe('what was done is kept in the Hub', () => {
+  test('the trail of an environment survives a restart, in order, with who did each thing; a refused change is not in it', async (t) => {
+    const hub = await launch(t);
+    let component = await hub.start();
+    await ask(component, hub.owner, 'bed/register', { inventory: inventory('bed-a') });
+    await ask(component, hub.outsider, 'bed/acquire', { bed_id: 'bed-a' });
+    await ask(component, hub.owner, 'bed/share', { bed_id: 'bed-a', target_kind: 'user', target_id: hub.colleague.id, op: 'grant' });
+    await ask(component, hub.colleague, 'bed/acquire', { bed_id: 'bed-a' });
+    await ask(component, hub.owner, 'bed/acquire', { bed_id: 'bed-a' });
+    component = await hub.start();
+    await ask(component, hub.colleague, 'bed/release', { bed_id: 'bed-a' });
+    await ask(component, hub.owner, 'bed/onboarding_progress', { bed_id: 'bed-a', action: 'set', completed_step: 'inventory', current_step: 'register' });
+    const kept = await trail(hub.records, 'bed-a');
+    assert.deepEqual(kept.map((entry) => [entry.action, entry.actor_id]), [
+      ['register', hub.owner.id],
+      ['share', hub.owner.id],
+      ['acquire', hub.colleague.id],
+      ['release', hub.colleague.id],
+      ['onboarding_progress', hub.owner.id],
+    ]);
+    assert.ok(kept.every((entry) => entry.bed_id === 'bed-a' && !Number.isNaN(Date.parse(entry.at))));
+    assert.deepEqual(kept.map((entry) => entry.at), [...kept.map((entry) => entry.at)].sort(), 'in the order it was done');
+    assert.equal(kept[2]?.detail.booking_id !== undefined, true);
+    assert.equal(hub.control.logs.length, 0, 'nothing the operator needs to hear of');
+  });
+});
+
+describe('what the leases and the Hub cannot hold or say', () => {
+  test('an environment or a device the leases could not hold keys under is refused when it is registered, naming what is wrong; one that fits is booked', async (t) => {
+    const hub = await launch(t);
+    const component = await hub.start();
+    for (const [label, inv] of [
+      ['an upper-case environment name', inventory('Bed-A')],
+      ['a slash in the name', inventory('bed/a')],
+      ['an upper-case device name', inventory('bed-a', { dut: 'DUT0' })],
+      ['two devices of one name', inventory('bed-a', { client: 'dut0' })],
+      ['a name that makes the key too long', inventory('b'.repeat(120), { dut: 'd'.repeat(100) })],
+    ] as const) {
+      const answer = await ask(component, hub.owner, 'bed/register', { inventory: inv });
+      assert.equal(answer.code, 'invalid_parameters', label);
+      assert.match(answer.text, /^参数无效：/, label);
+    }
+    assert.equal(((await ask(component, hub.owner, 'bed/list')).data.beds as unknown[]).length, 0, 'none of them is registered');
+    assert.deepEqual(await hub.leases.registrations('bed/'), [], 'and none of them took a lease prefix');
+    assert.equal((await ask(component, hub.owner, 'bed/register', { inventory: inventory('bed-a.1', { dut: 'dut_0', client: 'client-0' }) })).isError, false);
+    assert.equal((await ask(component, hub.owner, 'bed/acquire', { bed_id: 'bed-a.1' })).isError, false);
+  });
+
+  test('when the leases cannot be read the answer is unknown, and never an environment shown as free from a copy made earlier', async (t) => {
+    const hub = await launch(t);
+    const component = await hub.start();
+    await ask(component, hub.owner, 'bed/register', { inventory: inventory('bed-a') });
+    await ask(component, hub.owner, 'bed/acquire', { bed_id: 'bed-a' });
+    hub.control.unreadable = true;
+    for (const [name, args] of [['bed/list', {}], ['bed/match', {}], ['bed/acquire', { bed_id: 'bed-a' }], ['bed/release', { bed_id: 'bed-a' }]] as const) {
+      const answer = await ask(component, hub.owner, name, args);
+      assert.equal(answer.isError, true, name);
+      assert.equal(answer.code, 'temporarily_unavailable', name);
+      assert.match(answer.text, /^暂时不可用：环境未知/, name);
+    }
+    hub.control.unreadable = false;
+    const back = (await ask(component, hub.owner, 'bed/list')).data.beds as Array<{ occupancy: { holder: string } | null }>;
+    assert.equal(back[0]?.occupancy?.holder, '甲', 'once the Hub can be read again it is what the leases say');
+  });
+
+  test('two members who ask for the same free environment at once: one has it, the other is told who does, and the lease and the booking number agree', async (t) => {
+    const hub = await launch(t);
+    const component = await hub.start();
+    await ask(component, hub.owner, 'bed/register', { inventory: inventory('bed-a') });
+    await ask(component, hub.owner, 'bed/share', { bed_id: 'bed-a', target_kind: 'user', target_id: hub.colleague.id, op: 'grant' });
+    const [a, b] = await Promise.all([ask(component, hub.owner, 'bed/acquire', { bed_id: 'bed-a' }), ask(component, hub.colleague, 'bed/acquire', { bed_id: 'bed-a' })]);
+    assert.deepEqual([a.isError, b.isError].sort(), [false, true]);
+    const winner = a.isError ? b : a;
+    const loser = a.isError ? a : b;
+    assert.equal(loser.code, 'occupied');
+    const rows = (await hub.leases.view('bed/', true)).entries;
+    assert.equal(new Set(rows.map((row) => row.user)).size, 1, 'one holder');
+    assert.deepEqual([...new Set(rows.map((row) => row.run))], [String(winner.data.booking_id)]);
+    assert.deepEqual((await trail(hub.records, 'bed-a')).filter((entry) => entry.action === 'acquire').length, 1, 'one acquisition was done');
+  });
+
+  test('an account that is disabled between the check of its token and the call is nobody; one named in an argument other than the caller is refused, for a member and for an administrator', async (t) => {
+    const hub = await launch(t);
+    const component = await hub.start();
+    await ask(component, hub.owner, 'bed/register', { inventory: inventory('bed-a') });
+    const claim = (who: Principal) => ({ user_id: who.id, display_name: who.name, teams: [], is_admin: who.role === 'admin' });
+    for (const [caller, claimed] of [[hub.outsider, hub.owner], [hub.colleague, hub.admin], [hub.admin, hub.owner], [hub.owner, hub.admin]] as const) {
+      const answer = await ask(component, caller, 'bed/list', { caller: claim(claimed) });
+      assert.equal(answer.code, 'permission_denied', caller.name + ' as ' + claimed.name);
+      assert.deepEqual(answer.data.beds, [], 'and no environment is shown in the refusal');
+    }
+    assert.deepEqual(((await ask(component, hub.owner, 'bed/list', { caller: claim(hub.owner) })).data.beds as unknown[]).length, 1, 'naming himself is not an offence');
+    await hub.records.principals.setDisabled(hub.admin, hub.colleague.id, true);
+    await assert.rejects(component.serverFor(hub.colleague), /disabled or gone/);
+  });
+
+  test('an environment registered before an unreadable moment at start is loaded when the first tool is asked for, and until then the answer is unknown', async (t) => {
+    const hub = await launch(t);
+    const first = await hub.start();
+    await ask(first, hub.owner, 'bed/register', { inventory: inventory('bed-a') });
+    hub.control.unreadable = true;
+    const second = await hub.start();
+    assert.match(hub.control.logs.join('\n'), /启动时没有读到环境清单/);
+    const unknown = await ask(second, hub.owner, 'bed/list');
+    assert.equal(unknown.code, 'temporarily_unavailable');
+    hub.control.unreadable = false;
+    assert.equal(((await ask(second, hub.owner, 'bed/list')).data.beds as unknown[]).length, 1, 'loaded now');
+  });
+});

@@ -325,6 +325,10 @@ export function createAutomationPlatformMcpServer(deps: AutomationServerDeps, in
         }
       }
 
+      // Who holds an environment and whose it is are read from the Hub when a tool is asked for, never taken from what this process
+      // remembers; when they cannot be read the answer below is unknown.
+      await deps.store.refresh();
+
       if (name === 'bed/list') {
         const beds = deps.store.list(caller);
         return mcpReply({ ok: true, text: `已列出授权可访问环境 ${beds.length} 套`, data: { count: beds.length, beds } });
@@ -556,12 +560,24 @@ export function createAutomationPlatformHttpHandler(options: AutomationServerDep
     }
     const authenticatedCaller = auth.caller;
 
+    const detailMatch = /^\/automation\/beds\/([A-Za-z0-9_.-]+)$/.exec(path);
+    if (path !== '/automation/beds' && detailMatch === null) {
+      writeJson(res, 404, { code: 404, message: 'not_found' });
+      return;
+    }
+    // What the Hub's leases say of who holds an environment is read for this request, not taken from what the process remembers.
+    try {
+      await options.store.refresh();
+    } catch {
+      writeJson(res, 503, { code: 503, message: 'unavailable' });
+      return;
+    }
+
     if (path === '/automation/beds') {
       writeJson(res, 200, { code: 0, message: 'ok', data: { beds: options.store.list(authenticatedCaller) } });
       return;
     }
 
-    const detailMatch = /^\/automation\/beds\/([A-Za-z0-9_.-]+)$/.exec(path);
     if (detailMatch !== null) {
       const found = options.store.getRaw(decodeURIComponent(detailMatch[1]!));
       if (found === null) {

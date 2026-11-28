@@ -19,7 +19,7 @@ description: 要回答如何添加 Hub 成员、设置团队与角色、接入�
 | 问题类型 | 要读取的文件（`get_nodes.file`） | 涵盖内容 |
 | --- | --- | --- |
 | 成员、团队与权限；业务系统接入与测试 | `references/setup-members-and-platforms.md` | 初始化管理员；创建成员；邀请码与访问令牌连接；团队创建与成员分配；`admin`/`user` 权限边界；`plm`、`agile-platform`、`openkm`、`manual-store`、`svn`、`build-site`、`wecom-robot`、`version-server`、`automation-platform` 接入步骤、凭据与连接试读；HTTP 403 与 Hub 未分配故障分流 |
-| 自动化测试平台配置与环境使用 | `references/automation-platform-guide.md` | 管理员发布清单/档案与登记执行器；无环境时的三条去路；`test-bed` 搜索、自主选床、登记归属、`acquire`/`release`/`force_release` 规则；`bed-install` 装构建；共用分配、不动他人、禁止直连跑正式用例与设备报障找谁 |
+| 自动化测试平台配置与环境使用 | `references/automation-platform-guide.md` | 管理员发布清单/档案与登记执行器；无环境时的三条去路；`test-bed` 搜索、自主选床、登记归属、`acquire`/`release`/`force_release` 规则；`bed-install` 装构建；共用分配、不动他人、禁止直连跑正式用例与设备报障找谁；**Hub 自带的自动化环境管理组件**（`/components/automation-platform/mcp`）在哪里、成员的 Circle 连上 Hub 后它的 13 个 `bed/*` 工具怎么作为一个 MCP 服务器条目出现（缺了就重新连接 Hub，不要编地址）、谁能做什么（包括谁能强制释放） |
 | 测试环境从头搭建与差异设备评估 | `references/env-build-guide.md` | 跳板机前置条件（系统与工具、内网全角色可达、有外网在线与无外网 `scp` 离线分支）；五类角色与接线规则（触发器-监听器与盲地址规避）；IP/子网/网关/保留段规划；少设备、异构型号或少许可时的逐条可编译性评估规程 |
 | 自建工作流包与通用技能包开发、校验与发布 | `references/authoring-packs.md` | Agent Skills 目录与 `SKILL.md <= 500` 行规范；`pack@1`、`skill@1`、`workflow@1`、`requirements@1`、`checks@1`、`slots@1` 严格契约；五类调用错误文案；沙箱纯函数与 `SANDBOX_IMPORT_POLICY` 限制；组合包依赖闭环；单版本不可变与已下线版本隔离；`api.ts sign/check` 与 `circle-hub pack publish --dry-run` 校验上线全流程 |
 | 新增 `system@1` 只读业务系统包与 MCP 资源适配 | `references/authoring-system-adapters.md` | `system@1` 角色拆分、只读路由白名单与参数/体封闭模式；`auth`（`none`/`static_header`/`login_token`）与 `D01 R[9]` 单次登录保护；`reads` 规划/投影与 `B02 R[11]` 响应敏感隔离；标准 MCP `resources/*` 与 HTTP `ETag`/`If-None-Match`/`If-Modified-Since`/304 条件核对；`D05 R[3]` 报错分流；最小 `system@1` 示例与「尝试连接（`06-2`）」试连上线全流程 |
@@ -30,3 +30,4 @@ description: 要回答如何添加 Hub 成员、设置团队与角色、接入�
 - **团队与公共空间**：Hub 级共享知识空间界面称「公共空间」（内部标识 `team`）；管理员创建的「团队」用于工作流、业务系统与执行器的分配，目前不按单个团队另建独立知识空间。
 - **业务系统只读与单次登录**：接入前 Hub 会当场做一次只读可达性与至多一次登录核对，失败绝不自动重试；普通成员仅能访问获分配给本人团队或全体成员的业务系统，管理员默认可读已启用共享业务系统资源。
 - **自动化测试环境**：预订不限时长、不设排队；`register` 严禁对已有主人环境重试冒领；正式用例执行与裁定严禁终端工具直连设备，须经 Hub 核对后派发。
+- **Hub 自带的自动化环境管理组件**：装好的 Hub 自己带着，管理员不用做任何事；它和 `test-bed` 用同一套设备租约，谁占着以租约为准，Hub 现在读不了也写不了设备。组件的 `bed/*` 工具不在 Hub 自己的 6 个工具里，而是成员的 Circle 连上 Hub 以后自己出现的一个 MCP 服务器条目。

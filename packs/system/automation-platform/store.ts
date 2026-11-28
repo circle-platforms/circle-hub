@@ -98,6 +98,9 @@ const unknownTitles = (findings: readonly PrecheckFinding[]): string[] => [...ne
 /** One member's own entry for one environment name: two members' entries never share a key, whatever name they use. */
 const memberKey = (userId: string, bedId: string): string => JSON.stringify([userId, bedId]);
 
+/** How much of what was done a store keeps in memory when the Hub keeps all of it. */
+const AUDIT_IN_MEMORY = 1000;
+
 export class AutomationPlatformStore {
   readonly #beds = new Map<string, StoredBedRecord>();
   /** The onboarding progress of each member for each environment name. */
@@ -107,21 +110,89 @@ export class AutomationPlatformStore {
    * call does not carry one. Another member's answer is not his, so what one reads never lets another clear.
    */
   readonly #disclosed = new Map<string, readonly string[]>();
+  /** What was done, in the order it was done: the latest of it when the Hub keeps the whole of it (the backing's `onAudit`). */
   readonly #audit: BedAuditEntry[] = [];
   readonly #now: () => Date;
   readonly #backing?: AutomationPlatformBacking;
+  readonly #log?: (line: string) => void;
+  #loaded = false;
   #seq = 0;
 
-  constructor(options: { now?: () => Date; initial?: StoredBedRecord[]; backing?: AutomationPlatformBacking } = {}) {
+  constructor(options: { now?: () => Date; initial?: StoredBedRecord[]; backing?: AutomationPlatformBacking; log?: (line: string) => void } = {}) {
     this.#now = options.now ?? (() => new Date());
     this.#backing = options.backing;
+    this.#log = options.log;
     for (const rec of options.initial ?? []) this.#beds.set(rec.inventory.bed_id, structuredClone(rec));
   }
 
+  /** Loads the environments the Hub's records hold. Without a backing there is nothing to load. */
   async init(): Promise<void> {
-    if (!this.#backing?.loadBeds) return;
-    for (const rec of await this.#backing.loadBeds()) {
-      this.#beds.set(rec.inventory.bed_id, structuredClone(rec));
+    if (this.#backing?.loadBeds) {
+      for (const rec of await this.#backing.loadBeds()) {
+        this.#beds.set(rec.inventory.bed_id, structuredClone(rec));
+      }
+    }
+    this.#loaded = true;
+  }
+
+  /**
+   * What the Hub's other writers change under this store, read when it is asked and never remembered: who holds each environment and
+   * whose it is, from the Hub's leases (the test-bed workflow books the same keys, an administrator releases from the command line,
+   * a deleted member's environments change hands). A store that could not load its environments at start loads them here. When the
+   * Hub cannot be read this throws: the answer is unknown, never a copy made at start. A store with no backing has no other writer.
+   */
+  async refresh(): Promise<void> {
+    const backing = this.#backing;
+    if (backing === undefined) return;
+    if (!this.#loaded) await this.init();
+    if (backing.leaseStates === undefined || this.#beds.size === 0) return;
+    const states = await backing.leaseStates([...this.#beds.values()].map((bed) => ({ bed_id: bed.inventory.bed_id, owner_id: bed.owner.user_id })));
+    for (const state of states) {
+      const bed = this.#beds.get(state.bed_id);
+      if (bed === undefined) continue;
+      bed.occupancy = state.occupancy === null ? null : { ...state.occupancy };
+      if (backing.activeJobs !== undefined) bed.active_remote_jobs = [];
+      if (state.owner !== null) bed.owner = { ...state.owner };
+    }
+  }
+
+  /**
+   * Who holds an environment is saved with the environment only where nothing else knows it: a backing that reads the holder from the
+   * Hub's leases (`leaseStates`) has the leases for that and saves no copy.
+   */
+  async #saveHolder(bed: StoredBedRecord): Promise<void> {
+    if (this.#backing?.leaseStates === undefined) await this.#backing?.syncBed?.(bed);
+  }
+
+  /** The jobs the dispatch service says still run on the leases of an environment, put where the release checks look for them. */
+  async #askActiveJobs(bedId: string): Promise<void> {
+    const bed = this.#beds.get(bedId);
+    if (bed === undefined || bed.occupancy === null || this.#backing?.activeJobs === undefined) return;
+    bed.active_remote_jobs = await this.#backing.activeJobs(bed);
+  }
+
+  /**
+   * Keeps what a change did once the change is carried through: in the Hub's records, and here only the latest. A record that cannot
+   * be written does not turn what was done into an error (the call log has the call); it is the operator's to hear of.
+   */
+  async #keepAudit(entries: readonly BedAuditEntry[]): Promise<void> {
+    const backing = this.#backing;
+    if (backing?.onAudit === undefined) return;
+    for (const entry of entries) {
+      try {
+        await backing.onAudit(entry);
+      } catch (error) {
+        this.#log?.(`自动化平台组件的审计记录没有写入（环境 ${entry.bed_id}，${entry.action}）：${error instanceof Error ? error.name : 'Error'}`);
+      }
+    }
+    if (this.#audit.length > AUDIT_IN_MEMORY) this.#audit.splice(0, this.#audit.length - AUDIT_IN_MEMORY);
+  }
+
+  /** What a change that was refused or failed would have recorded: it did not happen, so it is not in what was done. */
+  #dropAudit(entries: readonly BedAuditEntry[]): void {
+    for (const entry of entries) {
+      const at = this.#audit.indexOf(entry);
+      if (at >= 0) this.#audit.splice(at, 1);
     }
   }
 
@@ -155,8 +226,10 @@ export class AutomationPlatformStore {
     };
   }
 
-  #recordAudit(action: BedAuditEntry['action'], bedId: string, actorId: string, detail: Record<string, unknown>): void {
-    this.#audit.push({ at: this.#now().toISOString(), action, bed_id: bedId, actor_id: actorId, detail });
+  #recordAudit(action: BedAuditEntry['action'], bedId: string, actorId: string, detail: Record<string, unknown>): BedAuditEntry {
+    const entry: BedAuditEntry = { at: this.#now().toISOString(), action, bed_id: bedId, actor_id: actorId, detail };
+    this.#audit.push(entry);
+    return entry;
   }
 
   list(caller: CallerIdentity) {
@@ -492,7 +565,7 @@ export class AutomationPlatformStore {
         partialSummary = { compileable_autoids: evaluated.compileableAutoids, blocked_autoids: evaluated.blockedAutoids };
       }
     }
-    const bookingId = input.booking_id ?? `run_syn_${++this.#seq}`;
+    const bookingId = input.booking_id ?? this.#backing?.newBookingId?.() ?? `run_syn_${++this.#seq}`;
     const since = this.#now().toISOString();
     bed.occupancy = { holder_id: caller.user_id, holder_display: caller.display_name, since, booking_id: bookingId };
     this.#recordAudit('acquire', input.bed_id, caller.user_id, { booking_id: bookingId, ...(partialSummary ?? {}) });
@@ -859,8 +932,9 @@ export class AutomationPlatformStore {
       });
       const report = fixed.report;
       const formatted = formatAutomationPrecheckReport(report);
-      this.#recordAudit('repair', input.bed_id, caller.user_id, { actions: fixed.actions, ready: report.ready });
+      const entry = this.#recordAudit('repair', input.bed_id, caller.user_id, { actions: fixed.actions, ready: report.ready });
       await this.#backing?.syncBed?.(bed);
+      await this.#keepAudit([entry]);
       const unknownItems = unknownTitles(report.findings);
       const summaryPrefix = unknownItems.length > 0
         ? `环境 ${input.bed_id} 自动修复结果未知：${unknownItems.join('、')}没有得到结果，未放行`
@@ -977,8 +1051,9 @@ export class AutomationPlatformStore {
     });
     this.#disclosed.delete(disclosure);
     bed.residual_items = [...cleaned.remaining];
-    this.#recordAudit('clean', input.bed_id, caller.user_id, { cleared: cleaned.cleared, remaining: cleaned.remaining, ok: cleaned.ok });
+    const entry = this.#recordAudit('clean', input.bed_id, caller.user_id, { cleared: cleaned.cleared, remaining: cleaned.remaining, ok: cleaned.ok });
     await this.#backing?.syncBed?.(bed);
+    await this.#keepAudit([entry]);
 
     if (!cleaned.ok) {
       const failReport = {
@@ -1036,7 +1111,7 @@ export class AutomationPlatformStore {
       };
       this.#onboarding.set(key, current);
       await this.#backing?.saveOnboarding?.(current);
-      this.#recordAudit('onboarding_progress', input.bed_id, caller.user_id, { action: 'reset' });
+      await this.#keepAudit([this.#recordAudit('onboarding_progress', input.bed_id, caller.user_id, { action: 'reset' })]);
       return { ok: true, text: `已重置环境 ${input.bed_id} 的接入进度，从 ${current.current_step} 开始`, data: { progress: current } };
     }
     if (input.action === 'set') {
@@ -1055,7 +1130,7 @@ export class AutomationPlatformStore {
       };
       this.#onboarding.set(key, current);
       await this.#backing?.saveOnboarding?.(current);
-      this.#recordAudit('onboarding_progress', input.bed_id, caller.user_id, { action: 'set', current_step: current.current_step, completed_steps: current.completed_steps });
+      await this.#keepAudit([this.#recordAudit('onboarding_progress', input.bed_id, caller.user_id, { action: 'set', current_step: current.current_step, completed_steps: current.completed_steps })]);
       return { ok: true, text: `已记录环境 ${input.bed_id} 接入断点：已完成 [${current.completed_steps.join('、') || '无'}]，下一步从 ${current.current_step} 继续`, data: { progress: current } };
     }
     if (!current) {
@@ -1078,18 +1153,32 @@ export class AutomationPlatformStore {
     input: Parameters<AutomationPlatformStore['register']>[1],
   ): Promise<PlatformToolResult> {
     const existingBefore = this.#beds.get(input.inventory.bed_id);
+    const mark = this.#audit.length;
     const out = this.register(caller, input);
+    const made = this.#audit.slice(mark);
     if (!out.ok) return out;
+    const undo = (): void => {
+      if (existingBefore) this.#beds.set(input.inventory.bed_id, existingBefore);
+      else this.#beds.delete(input.inventory.bed_id);
+      this.#dropAudit(made);
+    };
     const saved = this.#beds.get(input.inventory.bed_id)!;
-    if (this.#backing?.onRegister) {
-      const reg = await this.#backing.onRegister({ bed: saved, owner: caller });
-      if (!reg.ok) {
-        if (existingBefore) this.#beds.set(input.inventory.bed_id, existingBefore);
-        else this.#beds.delete(input.inventory.bed_id);
-        return { ok: false, code: 'permission_denied', text: `无权限：${reg.message}` };
+    try {
+      if (this.#backing?.onRegister) {
+        const reg = await this.#backing.onRegister({ bed: saved, owner: caller });
+        if (!reg.ok) {
+          undo();
+          return reg.code === undefined
+            ? { ok: false, code: 'permission_denied', text: `无权限：${reg.message}` }
+            : { ok: false, code: reg.code, text: reg.message };
+        }
       }
+      await this.#backing?.syncBed?.(saved);
+    } catch (error) {
+      undo();
+      throw error;
     }
-    await this.#backing?.syncBed?.(saved);
+    await this.#keepAudit(made);
     return out;
   }
 
@@ -1097,8 +1186,17 @@ export class AutomationPlatformStore {
     caller: CallerIdentity,
     input: Parameters<AutomationPlatformStore['share']>[1],
   ): Promise<PlatformToolResult> {
+    const mark = this.#audit.length;
     const out = this.share(caller, input);
-    if (out.ok) await this.syncExternalAsync(input.bed_id);
+    const made = this.#audit.slice(mark);
+    if (!out.ok) return out;
+    try {
+      await this.syncExternalAsync(input.bed_id);
+    } catch (error) {
+      this.#dropAudit(made);
+      throw error;
+    }
+    await this.#keepAudit(made);
     return out;
   }
 
@@ -1106,19 +1204,34 @@ export class AutomationPlatformStore {
     caller: CallerIdentity,
     input: Parameters<AutomationPlatformStore['acquire']>[1],
   ): Promise<PlatformToolResult> {
+    if (input.booking_id !== undefined) {
+      const problem = this.#backing?.bookingIdProblem?.(input.booking_id);
+      if (problem !== undefined && problem !== null) return { ok: false, code: 'invalid_parameters', text: problem };
+    }
     const prevOcc = this.#beds.get(input.bed_id)?.occupancy ?? null;
+    const mark = this.#audit.length;
     const out = this.acquire(caller, input);
+    const made = this.#audit.slice(mark);
     if (!out.ok) return out;
     const bed = this.#beds.get(input.bed_id)!;
     const bookingId = String((out.data as { booking_id: string }).booking_id);
     if (this.#backing?.onAcquire) {
-      const leased = await this.#backing.onAcquire({ bed, caller, bookingId });
+      let leased: Awaited<ReturnType<NonNullable<AutomationPlatformBacking['onAcquire']>>>;
+      try {
+        leased = await this.#backing.onAcquire({ bed, caller, bookingId });
+      } catch (error) {
+        bed.occupancy = prevOcc;
+        this.#dropAudit(made);
+        throw error;
+      }
       if (!leased.ok) {
         bed.occupancy = prevOcc;
+        this.#dropAudit(made);
         return { ok: false, code: leased.code ?? 'occupied', text: leased.message };
       }
     }
-    await this.#backing?.syncBed?.(bed);
+    await this.#saveHolder(bed);
+    await this.#keepAudit(made);
     return out;
   }
 
@@ -1126,18 +1239,30 @@ export class AutomationPlatformStore {
     caller: CallerIdentity,
     input: Parameters<AutomationPlatformStore['release']>[1],
   ): Promise<PlatformToolResult> {
+    await this.#askActiveJobs(input.bed_id);
     const prevOcc = this.#beds.get(input.bed_id)?.occupancy ?? null;
+    const mark = this.#audit.length;
     const out = this.release(caller, input);
+    const made = this.#audit.slice(mark);
     if (!out.ok) return out;
     const bed = this.#beds.get(input.bed_id)!;
     if (prevOcc && this.#backing?.onRelease) {
-      const rel = await this.#backing.onRelease({ bed, caller, bookingId: prevOcc.booking_id });
-      if (!rel.ok) {
+      let released: Awaited<ReturnType<NonNullable<AutomationPlatformBacking['onRelease']>>>;
+      try {
+        released = await this.#backing.onRelease({ bed, caller, bookingId: prevOcc.booking_id });
+      } catch (error) {
         bed.occupancy = prevOcc;
-        return { ok: false, code: rel.code ?? 'occupied', text: rel.message };
+        this.#dropAudit(made);
+        throw error;
+      }
+      if (!released.ok) {
+        bed.occupancy = prevOcc;
+        this.#dropAudit(made);
+        return { ok: false, code: released.code ?? 'occupied', text: released.message };
       }
     }
-    await this.#backing?.syncBed?.(bed);
+    await this.#saveHolder(bed);
+    await this.#keepAudit(made);
     return out;
   }
 
@@ -1145,18 +1270,30 @@ export class AutomationPlatformStore {
     caller: CallerIdentity,
     input: Parameters<AutomationPlatformStore['forceRelease']>[1],
   ): Promise<PlatformToolResult> {
+    await this.#askActiveJobs(input.bed_id);
     const prevOcc = this.#beds.get(input.bed_id)?.occupancy ?? null;
+    const mark = this.#audit.length;
     const out = this.forceRelease(caller, input);
+    const made = this.#audit.slice(mark);
     if (!out.ok) return out;
     const bed = this.#beds.get(input.bed_id)!;
     if (prevOcc && this.#backing?.onForceRelease) {
-      const forced = await this.#backing.onForceRelease({ bed, caller, reason: input.reason });
+      let forced: Awaited<ReturnType<NonNullable<AutomationPlatformBacking['onForceRelease']>>>;
+      try {
+        forced = await this.#backing.onForceRelease({ bed, caller, reason: input.reason });
+      } catch (error) {
+        bed.occupancy = prevOcc;
+        this.#dropAudit(made);
+        throw error;
+      }
       if (!forced.ok) {
         bed.occupancy = prevOcc;
+        this.#dropAudit(made);
         return { ok: false, code: forced.code ?? 'occupied', text: forced.message };
       }
     }
-    await this.#backing?.syncBed?.(bed);
+    await this.#saveHolder(bed);
+    await this.#keepAudit(made);
     return out;
   }
 
@@ -1164,8 +1301,17 @@ export class AutomationPlatformStore {
     caller: CallerIdentity,
     input: Parameters<AutomationPlatformStore['recheck']>[1],
   ): Promise<PlatformToolResult> {
+    const mark = this.#audit.length;
     const out = this.recheck(caller, input);
-    if (out.ok) await this.syncExternalAsync(input.bed_id);
+    const made = this.#audit.slice(mark);
+    if (!out.ok) return out;
+    try {
+      await this.syncExternalAsync(input.bed_id);
+    } catch (error) {
+      this.#dropAudit(made);
+      throw error;
+    }
+    await this.#keepAudit(made);
     return out;
   }
 
@@ -1215,16 +1361,17 @@ export class AutomationPlatformStore {
       for (const dev of bed.inventory.devices) {
         if (dev.dispatch_target) dev.installed_build = input.target_build;
       }
-      this.#recordAudit('upgrade', input.bed_id, caller.user_id, { target_build: input.target_build, status: 'succeeded' });
+      const done = this.#recordAudit('upgrade', input.bed_id, caller.user_id, { target_build: input.target_build, status: 'succeeded' });
       await this.#backing?.syncBed?.(bed);
+      await this.#keepAudit([done]);
       return { ok: true, text: `环境 ${input.bed_id} 已升级到 ${input.target_build}`, data: { upgrade: result } };
     }
-    this.#recordAudit('upgrade', input.bed_id, caller.user_id, {
+    await this.#keepAudit([this.#recordAudit('upgrade', input.bed_id, caller.user_id, {
       target_build: input.target_build,
       status: result.status,
       failed_step: result.failed_step,
       failed_device: result.failed_device,
-    });
+    })]);
     if (result.awaiting_confirmation) {
       return {
         ok: true,

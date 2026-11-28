@@ -16,6 +16,7 @@ import { box, button, card, chip, commandLink, commandModal, duration, when, typ
 import { count, errorLine, segments, postForm } from './components.ts';
 import { field } from './presentation.ts';
 import { byId, shownVersion } from './packs.ts';
+import { componentEndpointPath } from '../component-path.ts';
 
 export type Circle = ConnectedClient;
 
@@ -279,6 +280,28 @@ async function environmentAdminForms(ctx: PageContext, executors: readonly Execu
   return html`<div class="ch-stack" data-environment-admin>${docPut}${executorAdd}${grouped}</div>`;
 }
 
+/**
+ * The components this Hub hosts in its own process (D06 R[8]), as the page of the business systems shows them: provided by this Hub,
+ * read-only, with no address and no account to enter. Nothing here is a form: the component needs none, and what a connected
+ * system is configured with is not what this is. Empty when the Hub hosts none.
+ */
+export function hostedComponentsCard(ctx: PageContext): Html {
+  const components = [...(ctx.deps.components ?? [])].sort((a, b) => a.id.localeCompare(b.id));
+  if (components.length === 0) return html``;
+  return card(
+    { title: '本 Hub 提供的组件', hint: '这些组件跑在 Hub 自己的进程里，成员用自己的 Hub 令牌调用：不用填地址，也不用填账号，这里只读。' },
+    table(
+      ['组件', '来源', '入口', '成员怎么用'],
+      components.map((component) => [
+        component.title,
+        chip('由本 Hub 提供', 'judgment'),
+        code(componentEndpointPath(component.id)),
+        '成员的 Circle 用地址连上这个 Hub 以后，它的工具作为一个 MCP 服务器条目出现；条目缺了，重新连接 Hub。',
+      ]),
+    ),
+  );
+}
+
 export async function resourceAudienceText(ctx: PageContext, resourceId: string): Promise<string> {
   if (!ctx.admin) return '未知';
   const of = await ctx.deps.records.authorizations.teamsOf(ctx.principal, 'resource', resourceId);
@@ -345,7 +368,7 @@ export async function connectionsPage(ctx:PageContext):Promise<PageResult>{
  const selected=!!(chosen||circle||environment);
  const clients=liveModule('circles',['member.connected'],html`<p class="ch-meta" data-tab-facts>${tooltip(`24 小时内使用过 ${count(recent)} 个`,'每行对应有效凭据；名称优先取最近报告，其次登记名称或令牌标签。最近凭据使用不是在线状态，未记录不表示离线。')}</p>${box(null,table(CLIENT_COLUMNS,circles.map(item=>clientRow(item,link('/console/connections',clientLabel(item),{circle:item.token.id}))),noClients(ctx.admin),undefined,{selected:circles.findIndex(item=>item.token.id===circleId),hrefs:circles.map(item=>href('/console/connections',{circle:item.token.id}))}),{flush:true})}${ctx.admin?'':html`<p class="ch-meta">业务系统的配置仅管理员可见。测试环境与占用见 ${link("/console/me","我能做的事")}；只读就绪报告在「运行环境」页签，任务中的读取显示在各任务的执行过程中。</p>`}`);
  const content=tab==='clients'?clients
-  :tab==='systems'?liveModule('systems',['system.added','system.status'],html`${systemFacts}${box(null,systems,{flush:true})}`)
+  :tab==='systems'?liveModule('systems',['system.added','system.status'],html`${systemFacts}${box(null,systems,{flush:true})}${ctx.admin?hostedComponentsCard(ctx):''}`)
   :tab==='packs'?await packSources(ctx,'system',resources,{listings,bare:true})
   :liveModule('environments',['environment.status'],html`${executors?.length?html`<p class="ch-meta" data-tab-facts>${environmentNote(executors)}</p>`:''}${readinessSection}${box(null,environmentTable,{flush:true})}${ctx.admin?await environmentAdminForms(ctx,executors):''}`);
  const body=html`<div class="ch-stack" data-connections>${tabs}<div data-connection-tab="${tab}">${content}</div></div>`;

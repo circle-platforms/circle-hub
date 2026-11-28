@@ -88,9 +88,9 @@ circle-hub resource unassign <资源ID> (--team=<团队名或ID> | --all)
 | `build-site` | 构建站 | `build-site` | `none`（匿名明文 HTTP，内网 `http://` 需配 `--allow-plaintext build-site`） | 可选 `index_page`（默认 `index.html`） | `buildsite:listing`、`buildsite:file` |
 | `wecom-robot` | 企业微信智能机器人 | `wecom-api` | `static_header`（Bearer 头）：`access_token` | 回调与外发由执行器/bot 宿主另外配置 | `wecom:user`、`wecom:chat` |
 | `version-server` | 版本服务器（只读构建源） | `version-server` | `static_header`（Bearer 头）：`access_token` | 无额外 `settings`，仅走 GET 只读 XML 目录与构件字节下载（投射核对 `sha256` 与 `size_bytes`）；支持 `/version/index.xml` 无参探活 | `versionserver:catalog`、`versionserver:artifact` |
-| `automation-platform` | 自动化平台管理（第 5 个通用平台） | `automation-api` | `static_header`（Bearer 头）：`access_token` | 只读状态路由 + 标准 Streamable HTTP MCP 服务端（10 个 `bed/*` 工具）；支持 `/automation/beds` 无参探活 | `automation:beds`、`automation:bed` |
+| `automation-platform` | 自动化平台管理（第 5 个通用平台，只用于接**别处另外运行的实例**；这个 Hub 自带的组件不用接，见 `references/automation-platform-guide.md` 第七节） | `automation-api` | `static_header`（Bearer 头）：`access_token` | 实例提供只读状态路由；支持 `/automation/beds` 无参探活 | `automation:beds`、`automation:bed` |
 
-`version-server` 与 `automation-platform` CLI 接入示例（同样适用 `--values`、`disable|enable`、`assign --team` 或 `--all`）：
+`version-server` 与**外部**的 `automation-platform` 实例的 CLI 接入示例（同样适用 `--values`、`disable|enable`、`assign --team` 或 `--all`）。这个 Hub 自带的自动化环境管理组件不用这样接：成员的 Circle 用 Hub 的地址连上 Hub，它的 `bed/*` 工具就作为一个 MCP 服务器条目自己出现（见 `references/automation-platform-guide.md` 第七节）；下面第二条 `resource add automation-platform` 只在自动化环境管理服务是别处另外运行的实例时用：
 
 ```sh
 printf '%s\n' '<version-server-bearer>' | circle-hub secret set --name VERSION_TOKEN --reason '接入版本服务器凭据'

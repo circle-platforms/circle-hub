@@ -9,6 +9,7 @@ import { GetNodesOutput, ListTaskPacksOutput } from '../../../contracts/src/tool
 import { canonicalBytes, sha256Hex } from '../../../hub/records/api.ts';
 import { readPackDirectory, validatePack } from '../../../hub/runs/api.ts';
 import { createTestServer, type TestServer } from '../../../hub/server/testing.ts';
+import { AUTOMATION_PLATFORM_TOOL_DEFINITIONS } from '../../system/automation-platform/mcp-server.ts';
 import { manifestProblems, signManifest, stagePack } from '../../workflow/case-review/packaging.ts';
 
 const HERE = fileURLToPath(new URL('./', import.meta.url));
@@ -223,4 +224,42 @@ test('documented system@1 adapter contract example passes signManifest and valid
   } finally {
     await rm(tempRoot, { recursive: true, force: true });
   }
+});
+
+test('the guide says where the automation environment component is and what it offers, as the code has it', () => {
+  const guide = readFileSync(new URL('references/automation-platform-guide.md', import.meta.url), 'utf8');
+  const setup = readFileSync(new URL('references/setup-members-and-platforms.md', import.meta.url), 'utf8');
+  const skill = readFileSync(new URL('SKILL.md', import.meta.url), 'utf8');
+  const section = guide.slice(guide.indexOf('## 七、'));
+  // Where it is, and how its tools reach a member.
+  assert.match(section, /\/components\/automation-platform\/mcp/);
+  assert.match(section, /管理员不用做任何事/);
+  assert.match(section, /用 Hub 的地址连上 Hub[\s\S]{0,80}\/hub <Hub 地址>/, 'the command that connects a Hub by its address');
+  assert.match(section, /作为一个 MCP 服务器条目自己出现/);
+  assert.match(section, /重新连接 Hub/);
+  assert.match(section, /不要自己编地址/);
+  assert.match(section, /`\/mcp` 仍然只有 6 个工具/);
+  assert.match(skill, /\/components\/automation-platform\/mcp/);
+  assert.match(skill, /重新连接 Hub，不要编地址/);
+  // The tools it has: every one of them, the count, and no other bed/ tool.
+  const tools: string[] = AUTOMATION_PLATFORM_TOOL_DEFINITIONS.map((tool) => tool.name);
+  assert.equal(tools.length, 13);
+  assert.match(section, new RegExp('现有 ' + tools.length + ' 个工具'), 'the number of tools is the number the code has');
+  for (const name of tools) assert.ok(section.includes('`' + name + '`'), name + ' is described in the section');
+  const named = new Set([...(guide + setup + skill).matchAll(/\bbed\/[a-z_]+/g)].map((found) => found[0]));
+  assert.deepEqual([...named].filter((name) => !tools.includes(name)), [], 'no tool is named that the component does not have');
+  assert.doesNotMatch(guide + setup, /10 个 `bed\/\*` 工具|暴露以下 10 个/, 'the old count is gone');
+  // Who may do what: the page says anyone who may use the environment may force a release; the component's code is that.
+  assert.match(section, /bed\/force_release[^\n]*能用这套环境的人都可以/);
+  assert.doesNotMatch(section, /仅授权主人或管理员/);
+  assert.match(guide, /在现有 `test-bed` 实现中仅限该环境的登记主人或管理员调用/, 'what the test-bed workflow does is still said of the workflow');
+  assert.match(section, /bed\/release[^\n]*占用人本人/);
+  assert.match(section, /bed\/acquire[^\n]*不限时、不排队/);
+  assert.match(section, /Hub 不读也不写设备/);
+  assert.match(section, /谁占着是租约说了算/);
+  // Connecting an external instance stays true: the command is there, for an instance run elsewhere, and not for the Hub's own component.
+  assert.match(setup, /circle-hub resource add automation-platform/);
+  assert.match(setup, /别处另外运行的实例/);
+  assert.match(setup, /这个 Hub 自带的自动化环境管理组件不用这样接/);
+  assert.match(section, /### 3\. 接外部实例（`resource add automation-platform`）[\s\S]*别处另外运行的一个实例[\s\S]*不要对它做 `resource add`/);
 });

@@ -15,7 +15,10 @@ import type { RunRecord, RunRecordView } from '../contracts/src/run.ts';
 import type { PackContextView, ResolveReferenceInput, ResolveReferenceOutput, StartRunInput, StartRunOutput, SubmitResultOutput, GetNodesOutput } from '../contracts/src/tools.ts';
 import type { ValidationResult } from '../contracts/src/validation.ts';
 import type { Acceptance } from '../contracts/generated/vocabulary.ts';
-import type { Page, Principal, SourceArtifact, RecordStore, StoredRecord } from './records/api.ts';
+import type { Server } from '@modelcontextprotocol/sdk/server/index.js';
+import type { DispatchService } from './dispatch/api.ts';
+import type { LeaseService } from './leases/api.ts';
+import type { Page, Principal, RecordsKit, SourceArtifact, RecordStore, StoredRecord } from './records/api.ts';
 import type { TreeReader } from './refs/api.ts';
 import type { CatalogView } from './rules/api.ts';
 
@@ -570,4 +573,38 @@ export interface EffectRegistryPort {
 /** Pure re-evaluation of named frozen-package checks; it cannot store submissions or spend repair rounds. */
 export interface EffectCheckReplay {
  (input:{run:string;submission:string;result?:string;checks:readonly string[]}):Promise<Record<string,import('../contracts/src/tables.ts').CheckOutcome[]>>;
+}
+
+// ---------------------------------------------------------------- hosted components (provided by a component, consumed by the server)
+
+/**
+ * What the Hub that hosts a component hands it (D06 R[8]): the services it keeps its state in. A component remembers nothing
+ * that these hold, so what it says of who holds an environment is what the leases say when it is asked.
+ */
+export interface HostedComponentDeps {
+  records: Pick<RecordsKit, 'store' | 'principals' | 'teams' | 'authorizations'>;
+  leases: Pick<LeaseService, 'register' | 'acquire' | 'release' | 'forceRelease' | 'registrations' | 'view'>;
+  dispatch: Pick<DispatchService, 'activeLeaseJobs'>;
+  now(): Date;
+  /** The operator's log, one line each; never arguments or secrets. */
+  log(line: string): void;
+}
+
+/**
+ * A generic component the Hub hosts in its own process as a standard MCP server at /components/<id>/mcp (D06 R[8]). The server
+ * package hosts it without naming it: the assembly hands the components over. The Hub authenticates every request (the caller's
+ * own access token, as on /mcp), writes its call-log line as a call of that member and bounds its body; the component answers.
+ */
+export interface HostedComponent {
+  /** The component's own name: lowercase letters, digits and hyphens, at most 64 characters. */
+  readonly id: string;
+  /** A short name for people, at most 120 characters. */
+  readonly title: string;
+  /**
+   * A server for one request of this caller, who is the member the Hub authenticated: never somebody an argument names. The host
+   * connects it to one stateless exchange and closes it afterwards, so it holds nothing between requests.
+   */
+  serverFor(caller: Principal): Promise<Server>;
+  /** Releases what the component holds when the Hub stops: the assembly calls it once the app has answered what was in flight. */
+  close?(): Promise<void>;
 }

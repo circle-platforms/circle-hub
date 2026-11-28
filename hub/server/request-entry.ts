@@ -3,6 +3,7 @@
 // path, so a path is kept only up to its first segment that is not a plain lowercase word, and never its query.
 import type { IncomingMessage } from 'node:http';
 import type { RequestEnd, RequestInfo, RequestLog } from '../health/api.ts';
+import { componentIdOf } from './component-path.ts';
 import { personalSyncTarget } from './personal-sync.ts';
 import { traceIdFrom } from './trace.ts';
 
@@ -16,7 +17,7 @@ const entries = new WeakMap<IncomingMessage, RequestEnd>();
 
 /** Where a request enters, as its trace says it (B08): MCP and sync by their paths, everything else the console's web surface. */
 function originOf(path: string | null): string {
-  if (path === '/mcp') return 'mcp';
+  if (path === '/mcp' || componentIdOf(path ?? undefined) !== null) return 'mcp';
   return path !== null && personalSyncTarget(path) ? 'sync' : 'console';
 }
 

@@ -91,15 +91,39 @@
 
 ---
 
-## 七、通用自动化平台 MCP 与版本升级协同（`automation-platform` + `version-server`）
+## 七、Hub 自带的自动化环境管理组件（`automation-platform`）与版本升级协同（`version-server`）
 
-除 Hub 内的 `doc put` / `test-bed` 协同入口外，第 5 个通用平台 `automation-platform` 通过标准 Streamable HTTP MCP 服务端暴露以下 10 个 `bed/*` 工具，并与只读 `version-server`（XML 版本索引 `versionserver:catalog` 与构件下载 `versionserver:artifact`）协同工作：
+### 1. 它在哪里，成员怎么用上
 
-| 工具名 | 权限与标注 | 核心约束 |
+- **装好的 Hub 自己带着它，管理员不用做任何事。** 它跑在 Hub 自己的进程里，入口是 `<Hub 地址>/components/automation-platform/mcp`，用成员自己的 Hub 令牌调用（和 `/mcp` 是同一种令牌；控制台登录得到的会话令牌不行）。Hub 的发现文档（`/.well-known/knowledge-sync`）的 `components` 里列着它。
+- **工具怎么出现。** 成员的 Circle 用 Hub 的地址连上 Hub（`/hub <Hub 地址>`）以后，这个组件的工具作为一个 MCP 服务器条目自己出现，不用再填地址，也不用再登录一次。Hub 自己的 `/mcp` 仍然只有 6 个工具，`bed/*` 不在其中。
+- **工具没有出现时。** 说明这次连接 Hub 没有带上它（连接是旧的，或 Circle 太旧）：请使用者用 Hub 的地址重新连接 Hub。不要自己编地址，不要把 `/components/...` 拼进配置，也不要让管理员 `resource add`（那是接外部实例用的，见第 3 条）。
+- **控制台上。** 管理员在「连接」页的「业务系统」页签能看到「本 Hub 提供的组件」一栏：只读，不用填地址和账号。
+
+### 2. 现有 13 个工具（`bed/*`）和谁能做什么
+
+| 工具 | 标注 | 谁能做，做什么 |
 | --- | --- | --- |
-| `bed/list`、`bed/match` | 只读（`readOnlyHint: true`、`destructiveHint: false`） | 仅返回当前调用方可见环境；`bed/match` 返回「已确认」「未确认」「未知」状态 |
-| `bed/recheck`、`bed/precheck` | 只读（`readOnlyHint: true`、`destructiveHint: false`） | 核对网关规则标识（`rules_identity_sha256`）、设备 IP/版本变更与连通性；`bed/precheck` 返回 `env-precheck-contract@1` 结构化结论 |
-| `bed/register`、`bed/share` | 变更（需授权） | `bed/register` 若发现外来活动或拓扑差异须先经用户确认再登记；`bed/share` 按 `user` 或 `team` 执行 `grant`/`revoke` |
-| `bed/acquire`、`bed/release` | 预订/释放 | `bed/acquire` 仅可预订空闲且已授权环境（无超时、无排队）；`bed/release` 在仍有在途任务时拒绝释放 |
-| `bed/force_release` | 破坏性且须交互确认（`destructiveHint: true`、`_meta['circle/requiresUserInteraction']: true`） | 仅授权主人或管理员可强放，须先展示当前占用者与原因（`reason`）并获 `confirmed: true` |
-| `bed/upgrade` | 破坏性且须交互确认（`destructiveHint: true`、`_meta['circle/requiresUserInteraction']: true`） | 先从 `version-server` 读取 XML 目录并核验构建构件的 `sha256` 与 `size_bytes`；执行前披露预计耗时，跨多版本切换或要求确认时停在确认节点；一旦发生设备失联或校验失败立即中止保护现场，不继续后续设备阶段 |
+| `bed/list`、`bed/match` | 只读（`readOnlyHint: true`） | 任何成员；只列调用者能用的环境：自己登记的、别人分享给他或他所在团队的，管理员全部。给出每台设备的 IP、版本、许可，和现在谁占着、占了多久；不给跳板机和网关的地址。`bed/match` 把环境和需求对照，缺设备或缺许可时写明缺什么、哪些原始用例因此编不了 |
+| `bed/recheck`、`bed/precheck` | 只读 | 能用这套环境的人。Hub 自己没有通道读设备：需要读设备才能知道的项目，除非调用里带着 Circle 读到的结果，答案是「未知」并写明缺什么，不写成正常或干净；`bed/precheck` 返回 `env-precheck-contract@1` 逐项结论。注意：`probe.layer` 为 `pre_dispatch_bed_6` 时，空闲地址池、执行器规则匹配、规则身份三项只看调用里带来的读数，没带读数就读作「正常」；已装版本和接口地址是拿环境登记的数据核对的。这些「正常」都不表示 Hub 读过设备，回答使用者时要这样说 |
+| `bed/register` | 变更 | 任何成员把环境登记到自己名下。环境名和设备名只用小写字母、数字、点、下划线和连字符（租约的键就是 `bed/<环境>/<设备>`），设备名不重复，否则当场写明哪个名字不行。已有主人的环境不能重新登记，管理员也一样；发现外来活动或拓扑差异，先经使用者确认再登记 |
+| `bed/share` | 变更 | 只有环境主人或管理员；按 `user` 或 `team` 做 `grant` 或 `revoke`。要写账号编号或团队编号，组件没有按名字找人的工具：拿不到编号时如实告诉使用者，请他去问管理员 |
+| `bed/acquire` | 变更 | 能用这套环境的人预订空闲的环境：不限时、不排队。预订号由组件给出，就是这条租约的运行号（`run_…`），重启以后不变，调用里不能自己写 `booking_id`。被占着时写明谁占着、占了多久，由使用者决定等，或用 `bed/force_release` |
+| `bed/release` | 变更 | 占用人本人。仍有未结束的上机作业时拒绝：本地释放停不了设备上的作业，先等作业结束或查清作业状态 |
+| `bed/force_release` | 破坏性，须使用者当面确认（`circle/requiresUserInteraction`） | 能用这套环境的人都可以：环境主人、被分享的成员或团队成员、管理员；不止主人和管理员。先把谁占着、占了多久告诉使用者，他确认以后带 `confirmed: true` 和释放的理由（`reason`，必填）再调用；仍有未结束的上机作业时同样拒绝 |
+| `bed/repair`、`bed/clean` | `bed/clean` 破坏性，须使用者当面确认 | 能用这套环境的人。清理只清使用者看过清单、同意了的那几项；Hub 现在读不了也清不了设备，答复「未知」并写明缺什么，什么也不清，不说设备干净 |
+| `bed/onboarding_progress` | 变更 | 每个成员对每个环境名各存一份接入进度（`get`、`set`、`reset`），换了会话或 Hub 重启以后接着做；别人的进度读不到也改不了 |
+| `bed/upgrade` | 破坏性，须使用者当面确认 | 装版本。Hub 自带的组件现在没有接版本服务，答复「暂时不可用」并说明缺的是版本服务；别处另外运行、接了版本服务的实例，先从 `version-server` 读取 XML 目录并核验构件的 `sha256` 与 `size_bytes`，执行前披露预计耗时，设备失联或校验失败立即中止 |
+
+- **调用者永远是令牌的主人。** 调用里写的 `caller` 与令牌的主人不一致时被拒绝（无权限），不会按调用里写的人去做。
+- **谁占着是租约说了算。** 组件每次被问到都从 Hub 的租约表读谁占着，不另存一份副本：在 `test-bed` 里预订的同一批设备（租约的键是 `bed/<环境>/<设备>`），组件当场看到被占用，反过来也一样；管理员在命令行释放了，下一次提问就是空闲。Hub 读不了租约时答复「未知」，不会按旧的记忆说空闲。
+- **做过什么留在 Hub 里。** 登记、分享、预订、释放、强制释放、核对、清理、修复、升级和接入进度都带着是谁做的留在 Hub 的记录里，重启以后还在；被拒绝的操作不算做过。
+- **Hub 不读也不写设备。** 清理、升级、修复这类要动设备的事，现在组件只会如实说明做不了和缺什么；使用者在自己的电脑上让 Circle 去读、去做，读到什么放进调用里交给组件。
+
+### 3. 接外部实例（`resource add automation-platform`）
+
+只有一种情况用：自动化环境管理服务不是这个 Hub 带的，而是别处另外运行的一个实例（它提供只读状态路由 `/automation/beds`），要把它当第 5 个业务系统读进 Hub。步骤和示例见 `references/setup-members-and-platforms.md`。这个 Hub 自带的组件不需要，也不要对它做 `resource add`。
+
+### 4. 版本升级协同（`version-server`）
+
+`version-server` 是只读的构建源：XML 版本索引（`versionserver:catalog`）和构件下载（`versionserver:artifact`）。`bed/upgrade` 用它给设备升级版本，前提是组件接了版本服务（见上表）；没有接时，升级这件事如实说「暂时不可用」，不要说成已经装好。

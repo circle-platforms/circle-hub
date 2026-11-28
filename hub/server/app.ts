@@ -37,6 +37,8 @@ import { botMemberSecretsPath, botSessionsPath, handleBotMemberSecrets, handleBo
 import { callBot, chatPath, handleBot, handleBotChannel, isBotEnabled, isBotEnabledForPrincipal, maskVaultSecrets, refreshChannel, syncHostOnStartup } from './personal-bot.ts';
 import { CIRCLE_LOGIN_PATH, handleCircleLogin } from './circle-login.ts';
 import { handleMcp } from './mcp.ts';
+import { componentIdOf } from './component-path.ts';
+import { handleComponent, hostedComponents } from './components.ts';
 import { closeResourceBroker } from './mcp-resources.ts';
 import { AuthorizationStore, RegistrationWindow, handleOAuth, issuerOf, oauthTarget, resourceMetadataUrl } from './oauth.ts';
 import { SYNC_DISCOVERY_PATH, handleSyncDiscovery } from './sync-discovery.ts';
@@ -85,7 +87,7 @@ function encrypted(request: IncomingMessage): boolean {
 /** Where a request enters (B08): MCP and sync by their paths; everything else is the Hub's web surface, under the console. */
 function requestEntry(pathname: string | undefined): Pick<TraceOptions, 'name' | 'origin'> {
   // A plain exchange until it gets its call-log line (mcp.ts): a GET, a notification or a refused token never does.
-  if (pathname === '/mcp') return { name: 'serve-http', origin: 'mcp' };
+  if (pathname === '/mcp' || componentIdOf(pathname) !== null) return { name: 'serve-http', origin: 'mcp' };
   if (pathname !== undefined && personalSyncTarget(pathname)) return { name: 'serve-sync', origin: 'sync' };
   if (pathname === '/console' || pathname?.startsWith('/console/')) return { name: consoleStep(pathname), origin: 'console' };
   return { name: 'serve-http', origin: 'console' };
@@ -133,6 +135,7 @@ export function createApp(deps: ServerDeps, options: AppOptions & BotAppTimeoutO
   const https = deps.config.https;
   if (https && (!validListenAddress(https.host) || (!isLoopbackAddress(https.host) && !declared) || proxyOrigin)) throw new Error('内置 HTTPS 的监听地址无效，或与 HTTPS 代理同时配置');
   if (https && !options.tls) throw new Error('配置了内置 HTTPS，但没有给证书和私钥');
+  hostedComponents(deps);
   const release = readReleaseId(options.codeRoot);
   const log = options.log ?? ((line: string) => process.stderr.write(`${line}\n`));
   const closeTimeoutMs = options.closeTimeoutMs ?? 10_000;
@@ -237,6 +240,9 @@ export function createApp(deps: ServerDeps, options: AppOptions & BotAppTimeoutO
     // Each listener answers only to its own authorities: an HTTPS name sent over plain HTTP (or the reverse) is refused.
     const listenerHosts = encrypted(request) ? secureHosts : hosts;
     const isMcp = target?.url.pathname === '/mcp';
+    const component = componentIdOf(target?.url.pathname);
+    // Both are JSON-RPC endpoints: their refusals before the route are JSON-RPC errors.
+    const isRpc = isMcp || component !== null;
     const isBot = isBotPath(target?.url.pathname);
     const isCircleLogin = target?.url.pathname === CIRCLE_LOGIN_PATH;
     // An absolute-form target names an authority too: it must be this server, like the Host header.
@@ -246,7 +252,7 @@ export function createApp(deps: ServerDeps, options: AppOptions & BotAppTimeoutO
     if (!hostOk || !originAllowed(request, declared ? origins : undefined)) {
       request.resume();
       const message = hostOk ? refusedOrigin : refusedHost;
-      if (isMcp) sendRpcError(response, 403, -32000, message, { connection: 'close' });
+      if (isRpc) sendRpcError(response, 403, -32000, message, { connection: 'close' });
       else if(target&&personalSyncTarget(target.url.pathname))sendJson(response,403,{code:'SOURCE_UNAVAILABLE'},{connection:'close'});
       else if (isCircleLogin) sendJson(response, 403, { error: 'forbidden', message }, { connection: 'close' });
       else if (isBot) {
@@ -266,7 +272,7 @@ export function createApp(deps: ServerDeps, options: AppOptions & BotAppTimeoutO
       request.resume();
       const headers = { connection: 'close', 'retry-after': '5' };
       const message = 'Hub 正在重启，这次调用没有执行，稍后原样重试';
-      if (isMcp) return sendRpcError(response, 503, -32000, message, headers);
+      if (isRpc) return sendRpcError(response, 503, -32000, message, headers);
       if (isCircleLogin) return sendJson(response, 503, { error: 'temporarily_unavailable', message }, headers);
       if (isBot) return sendJson(response, 503, botError('BOT_UPSTREAM_UNAVAILABLE', message, '请等待 Hub 重启完成后原样重试'), headers);
       return sendText(response, 503, message, headers);
@@ -290,8 +296,9 @@ export function createApp(deps: ServerDeps, options: AppOptions & BotAppTimeoutO
       return sendJson(response, 200, { status: 'ok', release });
     }
     if(personalSyncTarget(url.pathname))return handlePersonalSync(request,response,url,{deps,budget,admission:syncAdmission,origins,log,clients,issuer:r=>issuerOf(r,secureRequest(r))});
-    if(url.pathname===SYNC_DISCOVERY_PATH)return handleSyncDiscovery(request,response,issuerOf(request,secureRequest(request)),deps.config?.minCircleVersion!==undefined?{minCircleVersion:deps.config.minCircleVersion}:{});
+    if(url.pathname===SYNC_DISCOVERY_PATH)return handleSyncDiscovery(request,response,issuerOf(request,secureRequest(request)),{...(deps.config?.minCircleVersion!==undefined?{minCircleVersion:deps.config.minCircleVersion}:{}),components:[...hostedComponents(deps).values()]});
     if (isMcp) return handleMcp(request, response, mcpOptions, deps.config.limits.maxRequestBytes);
+    if (component !== null) return handleComponent(request, response, mcpOptions, deps.config.limits.maxRequestBytes, component);
     if (isCircleLogin) return handleCircleLogin(request, response, { principals: deps.records.principals, sessions, ownOrigins: () => origins, maxRequestBytes: deps.config.limits.maxRequestBytes });
     if (oauthTarget(url.pathname)) return handleOAuth(request, response, url, oauthOptions, authorizeRefusal);
     if (url.pathname === '/console/rebuild' || url.pathname.startsWith('/console/rebuild/') || url.pathname.startsWith('/console/reset/status/') || url.pathname === '/console/admin/do/reset') return handleReset(request, response, url);

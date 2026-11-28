@@ -387,6 +387,7 @@ vector `contracts/test-fixtures/sync/v1-capabilities/discovery.json` is circle-h
 | `authorization.resource_metadata` | Its RFC 9728 metadata URL, which names the authorization server. |
 | `local_tools.base_url` | Base of the read-only local-tools distribution (circle-hub: `<issuer>/local-tools`, the MCP endpoint with `/mcp` replaced). |
 | `mcp.endpoint`, `mcp.capabilities` | Optional. The MCP endpoint and, per named operation, which `tool` and input `argument` serve it, with `fixed` argument members, so clients need not hard-code them. |
+| `components[]` | Optional; absent when the server hosts no component. One entry for each component the server hosts in its own process: `id` (lowercase letters, digits and hyphens, at most 64 characters; the component's own name), `title` (a short name for people, at most 120 characters) and `endpoint` (the absolute URL of the component's MCP endpoint, always on the origin of the request the document answers, as `mcp.endpoint` is; the entries are sorted by `id`). A client adds one ordinary MCP server entry for each, with the member's own access token for this server (one sign-in, one renewal); the component's tools are not tools of `mcp.endpoint`. circle-hub: `<issuer>/components/<id>/mcp`, with the same Bearer check, 401 challenge and call log as `/mcp`. |
 
 MCP capabilities defined for version 1:
 
