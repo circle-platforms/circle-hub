@@ -12,6 +12,7 @@ export * from './precheck.ts';
 export * from './store.ts';
 export * from './mcp-server.ts';
 export * from './hub-backing.ts';
+export * from './component.ts';
 
 if (import.meta.main) {
   const { packagingCli } = await import('../../workflow/case-review/packaging.ts');

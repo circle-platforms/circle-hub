@@ -5,6 +5,7 @@ import { Database, createPool } from '../../../hub/records/api.ts';
 import { startPostgres } from '../../../hub/testing/postgres.ts';
 import { openTestRecords } from '../../../hub/testing/records.ts';
 import { connectAutomationPlatformMcpClient, startAutomationPlatformHttp } from './mcp-server.ts';
+import { SYNTHETIC_CONSOLE_PASSWORD } from '../../../hub/server/testing.ts';
 import { createHubAutomationBacking, createHubTokenCallerResolver } from './hub-backing.ts';
 import { AutomationPlatformStore } from './store.ts';
 import type { AutomationBedInventory } from './types.ts';
@@ -201,5 +202,65 @@ describe('automation-platform Hub PostgreSQL, LeaseService & Bearer token backin
     const adminNow = await read(admin, true);
     assert.deepEqual(adminNow?.completed_steps, []);
     assert.equal(adminNow?.owner_id, admin.id);
+  });
+
+  test('the resolver of a token takes an access token only, as /mcp does: the token of a console session stands for nobody here', async (t) => {
+    const postgres = await startPostgres();
+    t.after(() => postgres.stop());
+    const records = await openTestRecords({ postgres });
+    t.after(() => records.close());
+    const { user: admin } = await records.principals.bootstrapAdmin('ap-pg-admin-session');
+    const adminPrincipal = { id: admin.id, name: admin.name, role: admin.role };
+    const member = await records.principals.createUser(adminPrincipal, 'pg-session-member', 'user', { password: SYNTHETIC_CONSOLE_PASSWORD, mustChange: false });
+    const { token } = await records.principals.issueToken(adminPrincipal, member.id, 'member-cli');
+    const verified = await records.principals.verifyPassword(member.name, SYNTHETIC_CONSOLE_PASSWORD);
+    assert.ok(verified);
+    const session = await records.principals.openConsoleSession(member.id, verified.revision);
+    assert.ok(session);
+    const resolve = createHubTokenCallerResolver(records);
+    assert.equal((await resolve(token))?.user_id, member.id);
+    assert.equal(await resolve(session.token), null, 'a console session is not a caller of the component');
+    assert.equal(await resolve('chub_not-a-token-of-this-hub'), null);
+  });
+
+  test('a start reads the list of environments and the newest state of each: what it costs is the number of environments, not of the changes made to them, and the state does not say who holds one', async (t) => {
+    const postgres = await startPostgres();
+    t.after(() => postgres.stop());
+    const records = await openTestRecords({ postgres });
+    t.after(() => records.close());
+    const leaseDb = new Database(createPool(records.database, 2));
+    t.after(() => leaseDb.end());
+    const leases = new LeaseService(leaseDb, { records: records.store });
+    const { user: admin } = await records.principals.bootstrapAdmin('ap-pg-admin-start');
+    const adminPrincipal = { id: admin.id, name: admin.name, role: admin.role };
+    const owner = await records.principals.createUser(adminPrincipal, 'pg-start-owner', 'user');
+    const other = await records.principals.createUser(adminPrincipal, 'pg-start-other', 'user');
+    const caller = { user_id: owner.id, display_name: owner.name, teams: [], is_admin: false };
+    const store = new AutomationPlatformStore({ backing: createHubAutomationBacking({ records, leases }) });
+    await store.init();
+    for (const id of ['bed-one', 'bed-two']) assert.equal((await store.registerAsync(caller, { inventory: sampleBed(id) })).ok, true);
+    for (let round = 0; round < 12; round++) {
+      for (const op of ['grant', 'revoke'] as const) await store.shareAsync(caller, { bed_id: 'bed-one', target_kind: 'user', target_id: other.id, op });
+    }
+    assert.equal((await store.acquireAsync(caller, { bed_id: 'bed-two' })).ok, true);
+    const reads: string[] = [];
+    const counting = {
+      ...records,
+      store: new Proxy(records.store, {
+        get(target, property) {
+          const value = Reflect.get(target, property, target) as unknown;
+          if (property === 'find' && typeof value === 'function') return (query: { key: string }) => (reads.push(query.key), (value as (q: unknown) => unknown).call(target, query));
+          return typeof value === 'function' ? (value as (...a: unknown[]) => unknown).bind(target) : value;
+        },
+      }),
+    };
+    const reloaded = new AutomationPlatformStore({ backing: createHubAutomationBacking({ records: counting, leases }) });
+    await reloaded.init();
+    assert.deepEqual(reads.sort(), ['automation.bed_state', 'automation.bed_state', 'automation.beds'], 'one page of the list, one read of the newest state of each environment');
+    assert.deepEqual(reloaded.getRaw('bed-one')?.shared_users, [], 'the newest state: the last change was a revoke');
+    assert.equal(reloaded.getRaw('bed-two')?.occupancy?.holder_id, owner.id, 'who holds it is the leases\' word');
+    const states = await records.store.find<{ detail: { bed: { occupancy: unknown; active_remote_jobs: unknown[] } } }>({ kind: 'action', key: 'automation.bed_state', value: 'bed-two', newestFirst: true, limit: 1 });
+    assert.equal(states.items[0]?.body.detail.bed.occupancy, null, 'the saved state does not say who holds it');
+    assert.deepEqual(states.items[0]?.body.detail.bed.active_remote_jobs, []);
   });
 });

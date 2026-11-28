@@ -143,10 +143,30 @@ export const OnboardingProgressRecordSchema = z.strictObject({
 });
 export type OnboardingProgressRecord = z.infer<typeof OnboardingProgressRecordSchema>;
 
+/** What the Hub's leases say of one environment when they are asked: who holds it, and whose it is. */
+export interface BedLeaseState {
+  bed_id: string;
+  /** The holder of the earliest lease row under the environment's prefix; null when no row is held. */
+  occupancy: StoredBedRecord['occupancy'];
+  /** The owner the lease registration of the environment's prefix names when it is not the one the store knows (a hand-over of a deleted member's environments does that); null otherwise. */
+  owner: { user_id: string; display_name: string } | null;
+}
+
 export interface AutomationPlatformBacking {
   loadBeds?(): Promise<StoredBedRecord[]>;
   syncBed?(bed: StoredBedRecord): Promise<void>;
-  onRegister?(input: { bed: StoredBedRecord; owner: CallerIdentity }): Promise<{ ok: true } | { ok: false; message: string }>;
+  /**
+   * Who holds each environment and who owns it, read from the Hub's leases now (the store asks on every call of a tool: what it
+   * remembers of this is only what the last answer said). An error is the caller's to pass on as unknown, never a stale copy.
+   */
+  leaseStates?(beds: ReadonlyArray<{ bed_id: string; owner_id?: string }>): Promise<BedLeaseState[]>;
+  /** The jobs the dispatch service says still run on the leases of an environment: asked when a release is asked for, never remembered. */
+  activeJobs?(bed: StoredBedRecord): Promise<string[]>;
+  /** A booking number the backing can hold a lease under, which stays the same after a restart: the run id of the lease. */
+  newBookingId?(): string;
+  /** Why the backing cannot hold a lease under the booking number a caller chose, or null: the number is the lease's own and is not the caller's to pick. */
+  bookingIdProblem?(bookingId: string): string | null;
+  onRegister?(input: { bed: StoredBedRecord; owner: CallerIdentity }): Promise<{ ok: true } | { ok: false; code?: CallErrorCategory; message: string }>;
   onAcquire?(input: { bed: StoredBedRecord; caller: CallerIdentity; bookingId: string }): Promise<{ ok: true } | { ok: false; code?: CallErrorCategory; message: string }>;
   onRelease?(input: { bed: StoredBedRecord; caller: CallerIdentity; bookingId: string }): Promise<{ ok: true } | { ok: false; code?: CallErrorCategory; message: string }>;
   onForceRelease?(input: { bed: StoredBedRecord; caller: CallerIdentity; reason: string }): Promise<{ ok: true } | { ok: false; code?: CallErrorCategory; message: string }>;
