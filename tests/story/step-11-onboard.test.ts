@@ -18,7 +18,7 @@
 //   S11-12  whose the environment is when the onboarding is done       (through the Hub's test-bed, and through the component)
 //   S11-13  the environment is not his, or somebody holds it           (live tests)
 //
-// The automation environment component (packs/system/automation-platform) is an MCP server of its own with ten tools whose names
+// The automation environment component (packs/system/automation-platform) is an MCP server of its own whose tools have names that
 // start with bed/. A member's Circle reads the jump host and the devices with its own terminal and hands what it read to the
 // component: it registers the environment under his name, asks for the check of it and, when he has agreed, for the clearing.
 // support/platform-precheck.ts is the one place that knows its tools. S11-1's rules and S11-2, 3, 6, 7 and 12 go through it; the
@@ -59,6 +59,7 @@ import {
   type Told,
 } from './support/s10-11.ts';
 import {
+  CHECKS_THROUGH,
   CLEARS_THROUGH,
   ITEM,
   KIND,
@@ -67,6 +68,7 @@ import {
   REPAIRABLE,
   acquireBed,
   casesOf,
+  checkToldToChange,
   differenceFields,
   differencesOf,
   inventoryOf,
@@ -862,7 +864,7 @@ test('S11-7 他同意以后，把说明过的配置清到干净的状态，再�
     const told = await precheckBed(door, bed, { layer: LAYER.beforeDispatch });
     const named = toBeCleared(told);
     assert.deepEqual([...named].sort(), [...leftOverLines].sort(), 'setup: the first answer names what is to be cleared:\n' + told.said);
-    const cleared = await precheckBed(door, bed, { layer: LAYER.beforeDispatch, clearing: 'agreed' });
+    const cleared = await precheckBed(door, bed, { layer: LAYER.beforeDispatch, clearing: 'agreed', agreedTo: named });
     const clears = platform.devices.log.filter((entry) => entry.kind === 'change');
     assert.equal(clears.length, 1, '清理只该做一次：\n' + clears.map((entry) => entry.what).join('\n'));
     assert.deepEqual(clears[0]!.what.replace(/^clear /, '').split(' | ').sort(), [...named].sort(), '清的和说明过的不一样');
@@ -894,8 +896,33 @@ test('S11-7 他同意的是说明过的那些：说明以后、同意以前设�
     assert.deepEqual([...toBeCleared(told)].sort(), [...leftOverLines].sort(), 'setup: the first answer names what is to be cleared:\n' + told.said);
     const added = 'acl added_after_the_explanation';
     platform.devices.leftOver[DUT0] = [...(platform.devices.leftOver[DUT0] ?? []), added];
-    const cleared = await precheckBed(door, bed, { layer: LAYER.beforeDispatch, clearing: 'agreed' });
+    const cleared = await precheckBed(door, bed, { layer: LAYER.beforeDispatch, clearing: 'agreed', agreedTo: toBeCleared(told) });
     assert.deepEqual(platform.devices.leftOver[DUT0], [added], '他同意的只是说明过的那些，后来出现的 ' + added + ' 没有说明过，不该被清掉。回答：\n' + cleared.said);
+  });
+});
+
+test('S11-7 他同意的是说明过的那些：调用里只写了他同意、没有写同意的是哪些时，说明以后才出现的配置也不跟着清', QUICK, async () => {
+  await withPlatform(async (platform) => {
+    const { door, bed } = await ownerWithBed(platform, 'left-over-no-list');
+    platform.devices.leftOver = structuredClone(LEFT_OVER);
+    const told = await precheckBed(door, bed, { layer: LAYER.beforeDispatch });
+    assert.deepEqual([...toBeCleared(told)].sort(), [...leftOverLines].sort(), 'setup: the first answer names what is to be cleared:\n' + told.said);
+    const added = 'acl added_after_the_explanation';
+    platform.devices.leftOver[DUT0] = [...(platform.devices.leftOver[DUT0] ?? []), added];
+    const cleared = await precheckBed(door, bed, { layer: LAYER.beforeDispatch, clearing: 'agreed' });
+    assert.ok((platform.devices.leftOver[DUT0] ?? []).includes(added), '后来出现的 ' + added + ' 从没有向他说明过，却被清掉了。回答：\n' + cleared.said);
+  });
+});
+
+test('S11-7 他同意之前什么也不清：标成只读的预检查工具，调用里写上「修复、清理、他已同意」也不动设备', QUICK, async () => {
+  await withPlatform(async (platform) => {
+    const { door, bed } = await ownerWithBed(platform, 'left-over-read-only');
+    platform.devices.leftOver = structuredClone(LEFT_OVER);
+    const tool = (await platform.tools()).find((announced) => announced.name === CHECKS_THROUGH);
+    assert.equal(tool?.readOnly, true, 'setup: ' + CHECKS_THROUGH + ' 把自己标成只读');
+    const told = await checkToldToChange(door, bed);
+    assert.deepEqual(platform.devices.changes(), [], CHECKS_THROUGH + ' 标成只读，却改了设备：\n' + told.said);
+    assert.deepEqual(platform.devices.leftOver, LEFT_OVER, CHECKS_THROUGH + ' 标成只读，设备上留下的东西却少了');
   });
 });
 
@@ -1104,8 +1131,8 @@ test('S11-12 初始化完成以后默认只有他能用：别的成员订它被�
   });
 });
 
-// The platform knows one token for everybody: who is calling is what the call states. The page says the environment is his and
-// by default only he can use it, so a member who states another name (the owner's, or an administrator's) must be refused.
+// Who is calling is the credential a member's Circle connects with. The page says the environment is his and by default only he
+// can use it, so a member who also states another name in a call (the owner's, or an administrator's) must be refused.
 test('S11-12 初始化完成以后默认只有他能用：别的成员在调用里写成所有者的名字去订，也要被拒绝', QUICK, async () => {
   await withPlatform(async (platform) => {
     const { owner, bed, ownerDoor, colleagueDoor } = await ownedByMember(platform, 'names-the-owner');

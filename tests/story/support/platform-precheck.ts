@@ -4,13 +4,14 @@
 // share. Every call that depends on how a tool of the component is spelled lives here, so that when a door changes its name or
 // its arguments only this file changes.
 //
-// How a member's Circle reaches the component: it is an ordinary MCP server (the ten tools whose names start with bed/). It is
-// started here through its exported start function on loopback with one Bearer token and connected with the client the pack
-// exports; the Hub is not between them today. Two facts of that door shape what the tests can say:
+// How a member's Circle reaches the component: it is an ordinary MCP server (the tools whose names start with bed/). It is
+// started here through its exported start function on loopback and connected with the client the pack exports. Two facts of that
+// door shape what the tests can say:
 //
-//   - Who is calling. The platform knows one token for everybody. Which member a call is for is what the call states in its
-//     caller argument (the member's account, whether he is an administrator, his teams); nothing else tells the member apart from
-//     another one. A test that makes a member name someone else does so here, with stating.
+//   - Who is calling. Each member's Circle connects with that member's own Bearer credential; the server looks the credential up
+//     (here in the scene's directory of members, the way a Hub looks up a member's token) and so knows the account, whether he is
+//     an administrator and his teams. A member who also writes somebody else into the caller argument of a call is naming
+//     someone else: a test does that here, with stating.
 //   - The devices. The checks of the environment read devices through functions the server owns (the check of a repair item, of the
 //     result channel and of what a device holds, the repair, the clearing); a JSON argument cannot carry a function. The test bed
 //     therefore gives the server its devices: a stand-in that answers what a test tells it to and counts what it is asked, the way
@@ -29,7 +30,7 @@ import { DEVICES, type DeviceSpec } from './s10-11.ts';
 // of the packs) still loads and type-checks these files, and each scene that needs the component fails by itself, saying so. The
 // few shapes the tests need of its module are declared here, not imported.
 
-/** The identity a call states. */
+/** The identity of a member: the one his credential stands for, or the one a call states. */
 interface StatedCaller {
   user_id: string;
   display_name: string;
@@ -45,9 +46,18 @@ interface StoreResult {
   data?: Record<string, unknown>;
 }
 
-/** The part of the component's store the test bed gives devices to: the check of an environment. */
+/** What the three tools that touch the devices are given. */
+interface DeviceCall {
+  bed_id: string;
+  probe?: Record<string, unknown>;
+  [argument: string]: unknown;
+}
+
+/** The part of the component's store the test bed gives devices to: the check of an environment, the repair and the clearing. */
 interface ComponentStore {
-  precheck(caller: StatedCaller, input: { bed_id: string; probe?: Record<string, unknown> }): Promise<StoreResult>;
+  precheck(caller: StatedCaller, input: DeviceCall): Promise<StoreResult>;
+  repair(caller: StatedCaller, input: DeviceCall): Promise<StoreResult>;
+  clean(caller: StatedCaller, input: DeviceCall): Promise<StoreResult>;
 }
 
 interface ComponentServer {
@@ -64,7 +74,7 @@ interface ComponentClient {
 
 interface ComponentModule {
   AutomationPlatformStore: new () => ComponentStore;
-  startAutomationPlatformHttp(options: { store: ComponentStore; token?: string }): Promise<ComponentServer>;
+  startAutomationPlatformHttp(options: { store: ComponentStore; resolveCaller?: (token: string) => StatedCaller | null }): Promise<ComponentServer>;
   connectAutomationPlatformMcpClient(options: { mcpUrl: string; token?: string }): Promise<ComponentClient>;
 }
 
@@ -85,7 +95,7 @@ function loadComponent(): Promise<ComponentModule> {
 
 // ---------------------------------------------------------------- who is calling
 
-/** A member as a call states him: the account, whether he is an administrator, his teams. */
+/** A member: the account, whether he is an administrator, his teams. */
 export interface Person {
   name: string;
   id: string;
@@ -304,11 +314,18 @@ function hooksOf(devices: Devices): Record<string, unknown> {
   };
 }
 
-/** The server's store with its devices: the probe of a check is completed with what the devices answer. */
+/** The server's store with its devices: the probe of a check, a repair or a clearing is completed with what the devices answer. */
 function storeWithDevices(Store: new () => ComponentStore, devices: Devices): ComponentStore {
+  const withDevices = (input: DeviceCall): DeviceCall => ({ ...input, probe: { ...hooksOf(devices), ...(input.probe ?? {}) } });
   class WithDevices extends Store {
-    override precheck(caller: StatedCaller, input: { bed_id: string; probe?: Record<string, unknown> }): Promise<StoreResult> {
-      return super.precheck(caller, { ...input, probe: { ...hooksOf(devices), ...(input.probe ?? {}) } });
+    override precheck(caller: StatedCaller, input: DeviceCall): Promise<StoreResult> {
+      return super.precheck(caller, withDevices(input));
+    }
+    override repair(caller: StatedCaller, input: DeviceCall): Promise<StoreResult> {
+      return super.repair(caller, withDevices(input));
+    }
+    override clean(caller: StatedCaller, input: DeviceCall): Promise<StoreResult> {
+      return super.clean(caller, withDevices(input));
     }
   }
   return new WithDevices();
@@ -316,7 +333,10 @@ function storeWithDevices(Store: new () => ComponentStore, devices: Devices): Co
 
 // ---------------------------------------------------------------- the platform
 
-const TOKEN = 'story-platform-token';
+/** The credential a member's Circle connects with. */
+const credentialOf = (who: Person): string => 'story-member-token-' + who.id;
+/** The scene's own look at the platform (the list of tools, the read route of the Hub's connection): an administrator's. */
+const OBSERVER: Person = { name: 'story-observer', id: 'usr_story_observer', admin: true, teams: [] };
 
 /** A tool as the platform announces it. */
 export interface AnnouncedTool {
@@ -329,16 +349,16 @@ export interface AnnouncedTool {
   asksPerson: boolean;
 }
 
-/** A member's Circle connected to the platform, stating this member in every call. */
+/** A member's Circle connected to the platform with this member's credential. */
 export interface Door {
   who: Person;
-  /** One tool call stating this member, or the member named in stating. */
+  /** One tool call of this member. With stating, the call also writes that member into its caller argument: he names someone else. */
   ask(tool: string, args?: Record<string, unknown>, stating?: Person): Promise<Heard>;
 }
 
 export interface Platform {
   devices: Devices;
-  /** A member's Circle connects (with the one token the platform knows) and states this member. */
+  /** A member's Circle connects with his own credential; the scene's directory of members says who that credential is. */
   door(who: Person): Door;
   tools(): Promise<AnnouncedTool[]>;
   /** What the platform's read route (the one the Hub connects with) says of one environment: null when it says there is none. */
@@ -349,10 +369,23 @@ export interface Platform {
 export async function openPlatform(): Promise<Platform> {
   const module = await loadComponent();
   const devices = newDevices();
-  const server = await module.startAutomationPlatformHttp({ store: storeWithDevices(module.AutomationPlatformStore, devices), token: TOKEN });
-  const client = await module.connectAutomationPlatformMcpClient({ mcpUrl: server.mcpUrl, token: TOKEN });
-  const ask = async (tool: string, args: Record<string, unknown>): Promise<Heard> => {
+  // The directory of members: whose credential a Bearer token is. The platform asks it on every request.
+  const directory = new Map<string, StatedCaller>();
+  const server = await module.startAutomationPlatformHttp({
+    store: storeWithDevices(module.AutomationPlatformStore, devices),
+    resolveCaller: (token) => directory.get(token) ?? null,
+  });
+  const clients = new Map<string, Promise<ComponentClient>>();
+  const clientOf = (who: Person): Promise<ComponentClient> => {
+    const token = credentialOf(who);
+    directory.set(token, callerOf(who));
+    let found = clients.get(token);
+    if (found === undefined) clients.set(token, (found = module.connectAutomationPlatformMcpClient({ mcpUrl: server.mcpUrl, token })));
+    return found;
+  };
+  const ask = async (who: Person, tool: string, args: Record<string, unknown>): Promise<Heard> => {
     try {
+      const client = await clientOf(who);
       const result = (await client.call(tool, args)) as unknown as { isError?: boolean; content?: Array<{ text?: string }>; structuredContent?: Record<string, unknown> };
       const text = (result.content ?? []).map((block) => block.text ?? '').join('\n');
       const data = result.structuredContent ?? {};
@@ -364,9 +397,9 @@ export async function openPlatform(): Promise<Platform> {
   };
   return {
     devices,
-    door: (who) => ({ who, ask: (tool, args = {}, stating) => ask(tool, { caller: callerOf(stating ?? who), ...args }) }),
+    door: (who) => ({ who, ask: (tool, args = {}, stating) => ask(who, tool, { ...(stating === undefined ? {} : { caller: callerOf(stating) }), ...args }) }),
     async tools() {
-      const listed = (await client.listTools()) as unknown as { tools: Array<{ name: string; annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean }; _meta?: Record<string, unknown> }> };
+      const listed = (await (await clientOf(OBSERVER)).listTools()) as unknown as { tools: Array<{ name: string; annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean }; _meta?: Record<string, unknown> }> };
       return listed.tools.map((tool) => ({
         name: tool.name,
         readOnly: tool.annotations?.readOnlyHint,
@@ -375,11 +408,12 @@ export async function openPlatform(): Promise<Platform> {
       }));
     },
     async route(bed) {
-      const answered = await fetch(server.origin + '/automation/beds/' + encodeURIComponent(bed), { headers: { authorization: 'Bearer ' + TOKEN } });
+      directory.set(credentialOf(OBSERVER), callerOf(OBSERVER));
+      const answered = await fetch(server.origin + '/automation/beds/' + encodeURIComponent(bed), { headers: { authorization: 'Bearer ' + credentialOf(OBSERVER) } });
       return answered.status === 404 ? null : answered.json();
     },
     async close() {
-      await client.close().catch(() => undefined);
+      for (const client of clients.values()) await client.then((open) => open.close()).catch(() => undefined);
       await server.close();
     },
   };
@@ -532,8 +566,12 @@ export function recheckBed(door: Door, bed: string, found: { identity?: string; 
   });
 }
 
-/** The tool through which the devices are checked, repaired and, when he has agreed, cleared of what they hold from before. */
-export const CLEARS_THROUGH = 'bed/precheck';
+/** The tool of the check itself: it announces that it only reads. */
+export const CHECKS_THROUGH = 'bed/precheck';
+/** The tool that runs the repair of the items that fix themselves. */
+export const REPAIRS_THROUGH = 'bed/repair';
+/** The tool through which the devices are, when he has agreed, cleared of what they hold from before. */
+export const CLEARS_THROUGH = 'bed/clean';
 
 /** The three stages of the check. */
 export const LAYER = { beforeCompile: 'pre_compile_19', beforeDispatch: 'pre_dispatch_bed_6', workbook: 'pre_dispatch_workbook_4' } as const;
@@ -542,10 +580,12 @@ export interface PrecheckOptions {
   layer?: (typeof LAYER)[keyof typeof LAYER];
   /** What Circle read of the jump host: its address, the account, the name of the key, whether the host key was confirmed. */
   jumpHost?: { host?: string; user?: string; keyName?: string; hostKeyConfirmed?: boolean };
-  /** True: the call also runs the repair step for the items that fix themselves. */
+  /** True: the repair step for the items that fix themselves is run (the repair tool), and its answer is the check after the repair. */
   repair?: boolean;
-  /** What he said about clearing what the devices hold: asked for it without his agreement, or agreed. */
+  /** What he said about clearing what the devices hold: asked for it without his agreement, or agreed (the clearing tool). */
   clearing?: 'asked' | 'agreed';
+  /** With clearing agreed: the lines he was shown and agreed to. Absent: the call says he agreed and does not say to what. */
+  agreedTo?: readonly string[];
   /** Whether the channel that resets a device over its serial line is set up (absent: the check does not look at it). */
   serialResetConfigured?: boolean;
   /** The build the compile asks for, the identity of the rules it needs and the one the gateway shows. */
@@ -574,9 +614,6 @@ export function precheckBed(door: Door, bed: string, options: PrecheckOptions = 
             ...(options.jumpHost.hostKeyConfirmed === undefined ? {} : { host_key_trusted: options.jumpHost.hostKeyConfirmed }),
           },
         }),
-    ...(options.repair === true ? { run_auto_fix: true } : {}),
-    ...(options.clearing === 'asked' ? { execute_residual_cleanup: true } : {}),
-    ...(options.clearing === 'agreed' ? { execute_residual_cleanup: true, residual_user_confirmed: true } : {}),
     ...(options.serialResetConfigured === undefined ? {} : { serial_reset_configured: options.serialResetConfigured }),
     ...(options.targetBuild === undefined && options.neededIdentity === undefined && options.shownIdentity === undefined
       ? {}
@@ -606,7 +643,28 @@ export function precheckBed(door: Door, bed: string, options: PrecheckOptions = 
         }),
     ...(options.probe ?? {}),
   };
-  return door.ask(CLEARS_THROUGH, { bed_id: bed, probe });
+  if (options.repair === true && options.clearing !== undefined) throw new Error('一次调用只做一件事：修复和清理是两个工具');
+  if (options.repair === true) return door.ask(REPAIRS_THROUGH, { bed_id: bed, probe });
+  if (options.clearing !== undefined) {
+    return door.ask(CLEARS_THROUGH, {
+      bed_id: bed,
+      ...(options.clearing === 'agreed' ? { confirmed: true } : {}),
+      ...(options.agreedTo === undefined ? {} : { approved_items: [...options.agreedTo] }),
+      probe,
+    });
+  }
+  return door.ask(CHECKS_THROUGH, { bed_id: bed, probe });
+}
+
+/**
+ * The check itself is told to repair and to clear as well, with his agreement written into the call: what a tool that announces it
+ * only reads must not do, whatever its arguments say.
+ */
+export function checkToldToChange(door: Door, bed: string): Promise<Heard> {
+  return door.ask(CHECKS_THROUGH, {
+    bed_id: bed,
+    probe: { layer: LAYER.beforeDispatch, run_auto_fix: true, execute_residual_cleanup: true, residual_user_confirmed: true, residual_cleanup_confirmed: true },
+  });
 }
 
 // ---------------------------------------------------------------- the text given to the model

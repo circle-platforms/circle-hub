@@ -103,7 +103,7 @@ test('S15-1 新版本的命令树问得到，而且是新版本自己的，不�
 test('S15-2 设备上要装新版本：他占用环境以后，Circle 自己装，装完设备上是新版本，他还占着这套环境', PLATFORM, async () => {
   await withPlatform(async (platform) => {
     const w = await heldWithOldBuild(platform);
-    const installed = await w.desk.upgrade(w.bed, BUILD.next);
+    const installed = await w.desk.install(w.bed, BUILD.next);
     assert.equal(installed.isError, false, installed.said);
     assert.deepEqual(Object.values(platform.fleet.builds()), [BUILD.next, BUILD.next], '装完以后被测设备上是新版本');
     const after = seenIn(await w.desk.list(), w.bed);
@@ -115,7 +115,7 @@ test('S15-2 设备上要装新版本：他占用环境以后，Circle 自己装�
 test('S15-2 设备上要装新版本：由自动化环境组件调用版本服务器升级，设备拿到的是版本服务器上新版本的内容', PLATFORM, async () => {
   await withPlatform(async (platform) => {
     const w = await heldWithOldBuild(platform);
-    assert.equal((await w.desk.upgrade(w.bed, BUILD.next)).isError, false);
+    assert.equal((await w.desk.install(w.bed, BUILD.next)).isError, false);
     const stored = platform.versions.stored(BUILD.next);
     for (const device of ['dut0', 'dut1']) {
       const got = platform.fleet.received(device);
@@ -150,7 +150,7 @@ test('S15-2 设备上要装新版本：没分享给他的成员不能往这套�
   await withPlatform(async (platform) => {
     const w = await heldWithOldBuild(platform);
     const x = platform.person('x');
-    const told = await platform.desk(x).upgrade(w.bed, BUILD.next);
+    const told = await platform.desk(x).install(w.bed, BUILD.next);
     assert.deepEqual(
       lacking({ '被拒绝': told.isError, '设备一台也没动': !platform.fleet.touched() }),
       [],
@@ -163,7 +163,7 @@ test('S15-2 设备上要装新版本：没分享给他的成员，写上占用�
   await withPlatform(async (platform) => {
     const w = await heldWithOldBuild(platform);
     const x = platform.person('x');
-    const told = await platform.desk(x, { claiming: w.m }).upgrade(w.bed, BUILD.next);
+    const told = await platform.desk(x, { claiming: w.m }).install(w.bed, BUILD.next);
     assert.deepEqual(
       lacking({ '被拒绝': told.isError, '设备一台也没动': !platform.fleet.touched() }),
       [],
@@ -178,7 +178,7 @@ test('S15-2 设备上要装新版本：这套环境被同事占着时，不往�
     const m = platform.person('m', { teams: [TEAM] });
     await platform.provide(a, 'bed-hold', {}, [{ team: TEAM }]);
     assert.equal((await platform.desk(a).acquire('bed-hold')).isError, false, 'setup: 成员甲占着这套环境');
-    const told = await platform.desk(m).upgrade('bed-hold', BUILD.next);
+    const told = await platform.desk(m).install('bed-hold', BUILD.next);
     assert.deepEqual(
       lacking({ '被拒绝': told.isError, '设备一台也没动': !platform.fleet.touched() }),
       [],
@@ -260,7 +260,7 @@ test('S15-5 设备装新版本失败：说明失败在哪台设备、哪一步�
   await withPlatform(async (platform) => {
     const w = await heldWithOldBuild(platform);
     platform.fleet.failAt('dut0', 'apply_image', 'synthetic write error');
-    const told = await w.desk.upgrade(w.bed, BUILD.next);
+    const told = await w.desk.install(w.bed, BUILD.next);
     assert.equal(told.isError, true, '装失败，回答是失败：\n' + told.said);
     assert.deepEqual(
       lacking({ '写明失败的设备 dut0': told.text.includes('dut0'), '写明失败在写入镜像这一步（apply_image）': told.text.includes('apply_image') }),
@@ -274,7 +274,7 @@ test('S15-5 设备装新版本失败：失败在别的设备、别的一步时�
   await withPlatform(async (platform) => {
     const w = await heldWithOldBuild(platform);
     platform.fleet.failAt('dut1', 'transfer_to_bed', 'synthetic connection reset');
-    const told = await w.desk.upgrade(w.bed, BUILD.next);
+    const told = await w.desk.install(w.bed, BUILD.next);
     assert.equal(told.isError, true, told.said);
     assert.deepEqual(
       lacking({
@@ -293,7 +293,7 @@ test('S15-5 设备装新版本失败：设备保持在能恢复的状态，失�
   await withPlatform(async (platform) => {
     const w = await heldWithOldBuild(platform);
     platform.fleet.failAt('dut0', 'apply_image', 'synthetic write error');
-    assert.equal((await w.desk.upgrade(w.bed, BUILD.next)).isError, true);
+    assert.equal((await w.desk.install(w.bed, BUILD.next)).isError, true);
     const calls = platform.fleet.calls();
     assert.deepEqual(
       lacking({
@@ -310,7 +310,7 @@ test('S15-5 设备装新版本失败：回答说明设备现在是什么状态�
   await withPlatform(async (platform) => {
     const w = await heldWithOldBuild(platform);
     platform.fleet.failAt('dut0', 'apply_image', 'synthetic write error');
-    const told = await w.desk.upgrade(w.bed, BUILD.next);
+    const told = await w.desk.install(w.bed, BUILD.next);
     assert.deepEqual(
       lacking({
         '说明怎么恢复': /恢复/.test(told.said),
@@ -326,7 +326,7 @@ test('S15-5 设备装新版本失败：没装成功的版本不写进登记，�
   await withPlatform(async (platform) => {
     const w = await heldWithOldBuild(platform);
     platform.fleet.failAt('dut0', 'apply_image', 'synthetic write error');
-    assert.equal((await w.desk.upgrade(w.bed, BUILD.next)).isError, true);
+    assert.equal((await w.desk.install(w.bed, BUILD.next)).isError, true);
     const listed = seenIn(await w.desk.list(), w.bed);
     assert.deepEqual(listed?.builds, [BUILD.old], '环境上显示的还是原来的版本：\n' + listed?.said);
     assert.equal(seenIn(await w.desk.match({ build: BUILD.next }), w.bed)?.fits, false, '对新版本仍然不合适');

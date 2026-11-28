@@ -402,8 +402,8 @@ test('S09-3 环境空着但设备上装的不是要测的版本：Circle 自己�
     const before = seenIn(await w.desk.match({ build: BUILD.next }), w.bed);
     assert.equal(before?.holder, null, '环境是空着的');
     assert.equal(before?.fits, false, '设备上装的是 ' + BUILD.old + '，不是要测的 ' + BUILD.next + '，不合适：\n' + before?.said);
-    const installed = await w.desk.upgrade(w.bed, BUILD.next);
-    assert.equal(installed.isError, false, 'Circle 自己装，不用他先答应：\n' + installed.said);
+    const installed = await w.desk.install(w.bed, BUILD.next);
+    assert.equal(installed.isError, false, 'Circle 自己装，没有装上：\n' + installed.said);
     assert.deepEqual(Object.values(platform.fleet.builds()), [BUILD.next, BUILD.next], '装完以后被测设备上是要测的版本');
     const after = seenIn(await w.desk.match({ build: BUILD.next }), w.bed);
     assert.equal(after?.fits, true, '装完以后这套环境对要测的版本合适：\n' + after?.said);
@@ -415,7 +415,7 @@ test('S09-3 环境空着但设备上装的不是要测的版本：Circle 自己�
 test('S09-3 环境空着但设备上装的不是要测的版本：装上的是版本服务器上要测的那个版本，设备拿到的内容和目录里的校验值对得上', PLATFORM, async () => {
   await withPlatform(async (platform) => {
     const w = await freeBedWithOldBuild(platform);
-    assert.equal((await w.desk.upgrade(w.bed, BUILD.next)).isError, false);
+    assert.equal((await w.desk.install(w.bed, BUILD.next)).isError, false);
     const stored = platform.versions.stored(BUILD.next);
     for (const device of ['dut0', 'dut1']) {
       const got = platform.fleet.received(device);
