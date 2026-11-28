@@ -215,16 +215,19 @@ async function installScene() {
   const client = await connectVersionServerMcpClient({ mcpUrl: server.mcpUrl, token: 'synthetic-version-token' });
   const fleet = devices();
   const base = scene();
-  const upgrade = (as: CallerIdentity, build: string, given: { confirmed?: boolean; switching?: boolean; bed?: string } = {}) =>
+  const upgrade = (as: CallerIdentity, build: string, given: { confirmed?: boolean; plan?: string; switching?: boolean; bed?: string } = {}) =>
     base.store.upgrade(as, {
       bed_id: given.bed ?? 'bed-a',
       target_build: build,
       ...(given.confirmed === undefined ? {} : { confirmed: given.confirmed }),
+      ...(given.plan === undefined ? {} : { plan: given.plan }),
       ...(given.switching === true ? { multi_version_switch: true } : {}),
       versionClient: client,
       executor: fleet.hooks,
     });
-  return { ...base, fleet, upgrade, close: async () => { await client.close(); await server.close(); } };
+  const acquire = (as: CallerIdentity) => base.store.acquireAsync(as, { bed_id: 'bed-a' });
+  const release = (as: CallerIdentity) => base.store.releaseAsync(as, { bed_id: 'bed-a' });
+  return { ...base, fleet, upgrade, acquire, release, close: async () => { await client.close(); await server.close(); } };
 }
 
 const buildsOf = (store: AutomationPlatformStore): string[] => store.getRaw('bed-a')!.inventory.devices.filter((d) => d.dispatch_target).map((d) => d.installed_build ?? '');
@@ -277,6 +280,95 @@ describe('an install is taken on what the member was told', () => {
       assert.match(changed.text, /^使用者确认的是之前说明过的那一次安装，现在要装的已经不一样，所以没有装。/);
       assert.deepEqual(kit.fleet.steps, []);
       assert.equal((await kit.upgrade(COLLEAGUE, NEW, { confirmed: true })).ok, true);
+      assert.deepEqual(buildsOf(kit.store), [NEW, NEW]);
+    });
+  });
+
+  test('an install that is not his to decide goes ahead on the plan the first answer named, with no confirmation claimed for him', async () => {
+    await withInstallScene(async (kit) => {
+      const told = await kit.upgrade(OWNER, NEW);
+      const plan = told.ok ? told.data.plan : undefined;
+      assert.match(String(plan), /^[0-9a-f]{16}$/, 'the first answer names the plan');
+      assert.match(told.text, /300 秒/);
+      assert.equal(told.text.includes('这次安装不用使用者确认：请把要多久告诉他，然后带 plan="' + String(plan) + '" 再调用，才开始装。'), true, told.text);
+      assert.deepEqual(kit.fleet.steps, [], 'telling touches nothing');
+      const done = await kit.upgrade(OWNER, NEW, { plan: plan! });
+      assert.equal(done.ok, true, done.text);
+      assert.equal(done.ok ? done.data.confirmation_required : true, undefined);
+      assert.deepEqual(buildsOf(kit.store), [NEW, NEW]);
+      assert.equal(kit.fleet.steps.length, 8);
+    });
+  });
+
+  test('a plan is good for the member, the environment and the install it was named for, and only after he was told', async () => {
+    await withInstallScene(async (kit) => {
+      // A plan nobody was told: the answer is the disclosure, and it says why nothing was installed.
+      const early = await kit.upgrade(OWNER, NEW, { plan: '0'.repeat(16) });
+      assert.match(early.text, /^调用里带了安装计划，但还没有向使用者说明过要装多久、会改动哪些设备，所以没有装。/);
+      assert.deepEqual(kit.fleet.steps, []);
+      const plan = early.ok ? early.data.plan! : '';
+      // The owner's plan is not the colleague's: he was told nothing, and a plan names its member.
+      const others = await kit.upgrade(COLLEAGUE, NEW, { plan });
+      assert.match(others.text, /^调用里带了安装计划，但还没有向使用者说明过/);
+      assert.notEqual(others.ok ? others.data.plan : plan, plan, 'the colleague is named a plan of his own');
+      assert.deepEqual(kit.fleet.steps, []);
+      // Told about one build, the plan does not install another.
+      const other = await kit.upgrade(OWNER, OTHER, { plan });
+      assert.match(other.text, /^调用里带的安装计划不是现在要装的这一次，所以没有装。/);
+      assert.match(other.text, /180 秒/);
+      assert.deepEqual(kit.fleet.steps, []);
+      // A plan that is not the one named does not install either, though he was told about this install.
+      assert.equal((await kit.upgrade(OWNER, NEW)).ok, true);
+      const wrong = await kit.upgrade(OWNER, NEW, { plan: 'f'.repeat(16) });
+      assert.match(wrong.text, /^调用里带的安装计划不是现在要装的这一次，所以没有装。/);
+      assert.deepEqual(kit.fleet.steps, []);
+      assert.equal((await kit.upgrade(OWNER, NEW, { plan })).ok, true);
+      assert.deepEqual(buildsOf(kit.store), [NEW, NEW]);
+      // It is spent by the install: the same plan again installs nothing more.
+      const after = kit.fleet.steps.length;
+      await kit.upgrade(OWNER, NEW, { plan });
+      assert.equal(kit.fleet.steps.length, after);
+    });
+  });
+
+  test('switching versions is his to decide: a plan alone does not install, and no plan is named; his confirmation after he was told does', async () => {
+    await withInstallScene(async (kit) => {
+      const told = await kit.upgrade(OWNER, NEW, { switching: true });
+      assert.match(told.text, /换版本由使用者自己决定：请把这些告诉他，问他是否装，他确认以后再带 confirmed=true 调用。/);
+      assert.equal(told.ok ? 'plan' in told.data : true, false, 'no plan is named for an install he decides');
+      // The plan a call that is not a switch would be named does not carry a switch.
+      const plain = await kit.upgrade(OWNER, NEW);
+      const plan = plain.ok ? plain.data.plan! : '';
+      const only = await kit.upgrade(OWNER, NEW, { switching: true, plan });
+      assert.match(only.text, /^换版本要使用者自己确认，只带安装计划不够，所以没有装。/);
+      assert.deepEqual(kit.fleet.steps, []);
+      assert.equal((await kit.upgrade(OWNER, NEW, { switching: true, confirmed: true })).ok, true);
+      assert.deepEqual(buildsOf(kit.store), [NEW, NEW]);
+    });
+  });
+
+  test('a second build on an environment that was just put on another one is a switch, whatever the call declares: the plan does not install it, his confirmation does', async () => {
+    await withInstallScene(async (kit) => {
+      assert.equal((await kit.acquire(OWNER)).ok, true);
+      const first = await kit.upgrade(OWNER, NEW);
+      assert.equal((await kit.upgrade(OWNER, NEW, { plan: first.ok ? first.data.plan! : '' })).ok, true, 'the build that is to be tested is put on by itself');
+      const after = kit.fleet.steps.length;
+      // Back to the other build, and the call does not say it is a switch.
+      const told = await kit.upgrade(OWNER, OLD);
+      assert.match(told.text, /120 秒/);
+      assert.match(told.text, /换版本由使用者自己决定/);
+      assert.equal(told.ok ? 'plan' in told.data : true, false);
+      const only = await kit.upgrade(OWNER, OLD, { plan: first.ok ? first.data.plan! : '' });
+      assert.match(only.text, /^换版本要使用者自己确认，只带安装计划不够，所以没有装。/);
+      assert.equal(kit.fleet.steps.length, after, 'nothing was installed');
+      assert.equal((await kit.upgrade(OWNER, OLD, { confirmed: true })).ok, true);
+      assert.deepEqual(buildsOf(kit.store), [OLD, OLD]);
+      // He lets the environment go and takes it again: the first install of the new booking is not a switch.
+      assert.equal((await kit.release(OWNER)).ok, true);
+      assert.equal((await kit.acquire(OWNER)).ok, true);
+      const fresh = await kit.upgrade(OWNER, NEW);
+      assert.match(fresh.text, /这次安装不用使用者确认/);
+      assert.equal((await kit.upgrade(OWNER, NEW, { plan: fresh.ok ? fresh.data.plan! : '' })).ok, true);
       assert.deepEqual(buildsOf(kit.store), [NEW, NEW]);
     });
   });
@@ -374,6 +466,9 @@ describe('an install is taken on what the member was told', () => {
     assert.deepEqual(meta['circle/confirmationArguments'], ['confirmed'], 'the confirmation is his');
     assert.equal(tool.annotations.destructiveHint, true);
     assert.equal(tool.annotations.readOnlyHint, false);
-    assert.match(tool.description, /A call with confirmed=true installs only after this same member was given that answer/);
+    assert.match(tool.description, /Either way a call goes ahead only after this same member was given that answer for this environment and this install/);
+    assert.match(tool.description, /call again with plan set to what the answer named, and it installs; plan claims no confirmation of his/);
+    assert.match(tool.description, /Switching between versions .* is his to decide: it installs only on confirmed=true/);
+    assert.equal('plan' in tool.inputSchema.properties, true, 'the plan is an argument of the tool');
   });
 });

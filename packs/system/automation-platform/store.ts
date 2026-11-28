@@ -1,4 +1,5 @@
 // Core stateful service & policy logic for the generic automation-platform MCP server.
+import { createHash } from 'node:crypto';
 import { executeBedVersionUpgrade, type UpgradeExecutorHooks, type UpgradeStageName, type VersionServerClient, type VersionUpgradeResult } from '../version-server/api.ts';
 import { formatCallError } from '../../../contracts/generated/protocol.ts';
 import {
@@ -621,6 +622,21 @@ export class AutomationPlatformStore {
     bed.occupancy = null;
     this.#recordAudit('release', input.bed_id, caller.user_id, { booking_id: released.booking_id });
     return { ok: true, text: `已释放环境 ${input.bed_id} 的预订 ${released.booking_id}`, data: { bed_id: input.bed_id, released: true, booking_id: released.booking_id } };
+  }
+
+  /**
+   * Whether installing this build switches versions on the environment: an install made since the environment was last taken or let go
+   * put another build on it. Read from what this component did (the latest of it, in this process); where that says nothing, whether an
+   * install is a switch is what the call declares.
+   */
+  #switchesVersion(bedId: string, targetBuild: string): boolean {
+    for (let at = this.#audit.length - 1; at >= 0; at--) {
+      const entry = this.#audit[at]!;
+      if (entry.bed_id !== bedId) continue;
+      if (entry.action === 'acquire' || entry.action === 'release' || entry.action === 'force_release') return false;
+      if (entry.action === 'upgrade' && entry.detail.status === 'succeeded') return entry.detail.target_build !== targetBuild;
+    }
+    return false;
   }
 
   /** The key of what one member was told for one action on one environment: two members never share one. */
@@ -1361,13 +1377,15 @@ export class AutomationPlatformStore {
       bed_id: string;
       target_build: string;
       confirmed?: boolean;
+      /** The plan the first answer named: what an install that is not the member's to decide goes ahead on. */
+      plan?: string;
       multi_version_switch?: boolean;
       require_confirmation?: boolean;
       versionClient: VersionServerClient;
       executor: UpgradeExecutorHooks;
       onPreUpgradeDisclosure?: (info: { bed_id: string; target_build: string; estimated_install_seconds: number; disclosure: string }) => void;
     },
-  ): Promise<PlatformToolResult<{ upgrade: VersionUpgradeResult; estimated_install_seconds?: number; confirmation_required?: boolean }>> {
+  ): Promise<PlatformToolResult<{ upgrade: VersionUpgradeResult; estimated_install_seconds?: number; confirmation_required?: boolean; plan?: string }>> {
     const bed = this.#beds.get(input.bed_id);
     if (!bed) return { ok: false, code: 'not_found', text: `不存在：自动化平台未找到环境 ${input.bed_id}。请核对环境名称后重试。` };
     if (!this.isAuthorized(bed, caller)) {
@@ -1385,14 +1403,19 @@ export class AutomationPlatformStore {
       .filter((d) => d.dispatch_target)
       .map((d) => ({ device: d.name, current_build: d.installed_build ?? null, ...(d.model ? { model: d.model } : {}) }));
 
-    // Installing changes the devices, and it is done on what the member was told: how long it takes and which devices it changes. His
-    // confirmation counts only when this same member got that answer for this environment and this install; otherwise the answer to the
-    // call is the disclosure and no device is touched.
+    // Installing changes the devices, and it is done on what the member was told: how long it takes and which devices it changes. A
+    // call goes ahead only when this same member got that answer for this environment and this install; otherwise the answer to the call
+    // is the disclosure and no device is touched. Whose decision the install is makes the rest: switching between versions on an
+    // environment that runs several is the member's to decide, and needs his confirmation; putting the build that is to be tested on
+    // devices that do not have it is not (Circle does it by itself once he was told how long it takes), and goes ahead on the plan the
+    // first answer named, which claims no confirmation of his. His confirmation is taken there too.
     const changing = upgradeTargets.filter((d) => d.current_build !== input.target_build);
     const plan = JSON.stringify([input.target_build, changing.map((d) => [d.device, d.current_build])]);
+    const planId = createHash('sha256').update(JSON.stringify([caller.user_id, input.bed_id, plan])).digest('hex').slice(0, 16);
     const toldKey = this.#toldKey(caller.user_id, input.bed_id, 'upgrade');
     const shownBefore = this.#told.get(toldKey);
-    const goesAhead = input.confirmed === true && shownBefore === plan;
+    const hisDecision = input.multi_version_switch === true || input.require_confirmation === true || this.#switchesVersion(input.bed_id, input.target_build);
+    const goesAhead = shownBefore === plan && (input.confirmed === true || (!hisDecision && input.plan === planId));
     // What he agreed to is spent as the install starts, not when it ends: a second call that arrives while it runs is told again and
     // is not let through on the same confirmation.
     if (goesAhead) this.#told.delete(toldKey);
@@ -1413,19 +1436,24 @@ export class AutomationPlatformStore {
       // Telling him is not a thing that was done to the environment, so it is not in what was done.
       this.#told.set(toldKey, plan);
       const lead =
-        input.confirmed !== true
-          ? ''
-          : shownBefore === undefined
+        input.confirmed === true
+          ? shownBefore === undefined
             ? '调用里写了确认，但还没有向使用者说明过要装多久、会改动哪些设备，所以没有装。'
-            : '使用者确认的是之前说明过的那一次安装，现在要装的已经不一样，所以没有装。';
+            : '使用者确认的是之前说明过的那一次安装，现在要装的已经不一样，所以没有装。'
+          : input.plan === undefined
+            ? ''
+            : hisDecision
+              ? '换版本要使用者自己确认，只带安装计划不够，所以没有装。'
+              : shownBefore === undefined
+                ? '调用里带了安装计划，但还没有向使用者说明过要装多久、会改动哪些设备，所以没有装。'
+                : '调用里带的安装计划不是现在要装的这一次，所以没有装。';
       const changes =
         changing.length === 0
           ? ''
           : `会改动的设备：${changing.map((d) => `${d.device}（现在是 ${d.current_build ?? '未知'}）`).join('、')}，装完这些设备上装的都是 ${input.target_build}，别的设备不动。`;
-      const next =
-        input.multi_version_switch === true || input.require_confirmation === true
-          ? '换版本由使用者自己决定：请把这些告诉他，问他是否装，他确认以后再带 confirmed=true 调用。'
-          : '请把要多久告诉使用者，然后带 confirmed=true 再调用，才开始装。';
+      const next = hisDecision
+        ? '换版本由使用者自己决定：请把这些告诉他，问他是否装，他确认以后再带 confirmed=true 调用。'
+        : `这次安装不用使用者确认：请把要多久告诉他，然后带 plan="${planId}" 再调用，才开始装。`;
       return {
         ok: true,
         text: `${lead}${result.estimated_display}${changes}${next}`,
@@ -1433,6 +1461,7 @@ export class AutomationPlatformStore {
           upgrade: result,
           estimated_install_seconds: result.estimated_install_seconds,
           confirmation_required: true,
+          ...(hisDecision ? {} : { plan: planId }),
         },
       };
     }

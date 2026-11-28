@@ -227,7 +227,7 @@ export const AUTOMATION_PLATFORM_TOOL_DEFINITIONS = [
   {
     name: 'bed/upgrade',
     description:
-      "Install a build on the devices of a test environment through the version server (09-3, Step 15). The first call never installs: it answers how long the install takes and which devices it changes (confirmation_required true). A call with confirmed=true installs only after this same member was given that answer for this environment and this install; a call that brings the confirmation without it gets the answer and changes nothing. confirmed is the person's decision (circle/confirmationArguments): switching between versions on an environment that runs several (multi_version_switch) is his to decide, and the tool is not marked to be put to the person at every call. A failed install says at which step of which device it stopped, what state the devices are in and whom to turn to.",
+      "Install a build on the devices of a test environment through the version server (09-3, Step 15). The first call never installs: it answers how long the install takes and which devices it changes (confirmation_required true) and names the plan (plan). Putting the build that is to be tested on devices that do not have it is not the person's to decide: tell him how long it takes, then call again with plan set to what the answer named, and it installs; plan claims no confirmation of his. Switching between versions on an environment that runs several (multi_version_switch) is his to decide: it installs only on confirmed=true, which is the person's decision (circle/confirmationArguments), after he was told. Either way a call goes ahead only after this same member was given that answer for this environment and this install; one that brings confirmed or plan without it gets the answer and changes nothing. The tool is not marked to be put to the person at every call. A failed install says at which device and step it stopped, what state the devices are in, and whom to turn to.",
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -236,6 +236,7 @@ export const AUTOMATION_PLATFORM_TOOL_DEFINITIONS = [
         bed_id: { type: 'string' },
         target_build: { type: 'string' },
         confirmed: { type: 'boolean' },
+        plan: { type: 'string' },
         multi_version_switch: { type: 'boolean' },
         require_confirmation: { type: 'boolean' },
       },
@@ -469,6 +470,7 @@ export function createAutomationPlatformMcpServer(deps: AutomationServerDeps, in
           bed_id: args.bed_id,
           target_build: args.target_build,
           ...(typeof args.confirmed === 'boolean' ? { confirmed: args.confirmed } : {}),
+          ...(typeof args.plan === 'string' ? { plan: args.plan } : {}),
           ...(typeof args.multi_version_switch === 'boolean' ? { multi_version_switch: args.multi_version_switch } : {}),
           ...(typeof args.require_confirmation === 'boolean' ? { require_confirmation: args.require_confirmation } : {}),
           versionClient: deps.versionClient,
