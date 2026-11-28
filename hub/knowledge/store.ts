@@ -108,6 +108,9 @@ export const INDEX = {
   contribution: 'knowledge.contribution.product',
   flow: 'knowledge.flow',
   flowAll: 'knowledge.flow.all',
+  /** An administrator's decision on who may use a flow: the flow id -> its decisions, and all of them. */
+  flowDecision: 'knowledge.flow.decision',
+  flowDecisionAll: 'knowledge.flow.decision.all',
   ragIngest: 'knowledge.rag.ingest',
   manualFallback: 'knowledge.manual.fallback',
   /** A list source the knowledge package loaded: external id -> its read action. */

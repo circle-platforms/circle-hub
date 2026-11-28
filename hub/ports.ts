@@ -173,6 +173,18 @@ export interface EnsureVersionResult {
   reason?: string;
 }
 
+/**
+ * The manual of a version that is not in its knowledge (K01, step 15): what the system that holds the manuals answered when the
+ * Hub asked for each manual the product pack declares for the build. absent: every one was asked for and is not there;
+ * published: one is there now and the root does not hold it; unknown: a system could not be asked or did not say.
+ */
+export interface ManualState {
+  state: 'absent' | 'published' | 'unknown';
+  build: string;
+  line: string | null;
+  asked: Array<{ external: string; label: string | null; outcome: 'absent' | 'present' | 'unavailable' }>;
+}
+
 export interface CacheRestoreResult {
   product: string;
   version_key: string;
@@ -543,6 +555,11 @@ export interface KnowledgePort {
   cachedManifests?(product?: string): Promise<import('../contracts/src/knowledge.ts').KnowledgeVersionManifest[]>;
   /** Registers an in-process listener invoked when cached source manifests refresh on demand. */
   subscribeCacheUpdates?(listener: (uris: readonly string[]) => void): () => void;
+  /**
+   * Whether the version a root is the knowledge of has no manual: null when the product pack declares none for the build or the
+   * root holds one, else what the system holding the manuals answered for each manual the pack declares.
+   */
+  manualOf?(product: string, root: string, by: Principal): Promise<ManualState | null>;
 }
 
 /** Internal effect-boundary metadata, frozen with the same ordinary-variable snapshot as start_run. */

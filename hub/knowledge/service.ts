@@ -8,9 +8,9 @@ import {requestKnowledgeFact} from './requests.ts';
 // createKnowledge: wires the knowledge service. It provides KnowledgePort exactly as hub/ports.ts declares it, plus the
 // production, sync, current-root, calibration, placement, provenance and layer operations of this package.
 import type { JevClient } from '../jev/api.ts';
-import type { CacheRestoreResult, EnsureVersionResult, EnsureVersionSearched, EntryDiff, ExternalRead, ExternalReaderPort, KnowledgeRunReadPort, KnowledgePackReadPort, KnowledgePort, NodesPage, NodesQuery, PacksPort, ProductHandle, ReadRoot, ReadRootQuery, RootDiff, RootInfo } from '../ports.ts';
+import type { CacheRestoreResult, EnsureVersionResult, EnsureVersionSearched, EntryDiff, ManualState, ExternalRead, ExternalReaderPort, KnowledgeRunReadPort, KnowledgePackReadPort, KnowledgePort, NodesPage, NodesQuery, PacksPort, ProductHandle, ReadRoot, ReadRootQuery, RootDiff, RootInfo } from '../ports.ts';
 import { produceSeedling, seedlingName } from './seedling.ts';
-import { findManifest, hydrateOfflineProduct, isOfflineRestoredRoot, listProductManifests, loadArtifactsBySha, originalsFromProduction, readCacheMeta, saveVersionManifest, trackExternalMeta, versionKeyOf } from './cache-manifests.ts';
+import { findManifest, hydrateOfflineProduct, isOfflineRestoredRoot, listProductManifests, loadArtifactsBySha, originalsFromProduction, readCacheMeta, roleForSource, saveVersionManifest, trackExternalMeta, versionKeyOf } from './cache-manifests.ts';
 import type { KnownBuild } from '../../contracts/src/product.ts';
 import type { RootSource } from '../../contracts/src/knowledge.ts';
 import type { EntryKind } from '../../contracts/generated/vocabulary.ts';
@@ -27,7 +27,7 @@ import { ContributionLayer } from './contributions.ts';
 import { contributionNodes } from './contribution-pages.ts';
 import { withoutEmptyApplicability } from './applicability-fields.ts';
 import { MAX_DESCRIPTION, Placer, type PlaceOptions, type PlacementChild, type PlacementOutcome, type PlacementSpan, type PlacementTree } from './placement.ts';
-import { produceTree, type ProduceInput, type ProduceResult } from './produce.ts';
+import { infoOf, plannedSources, produceTree, type ProduceInput, type ProduceResult } from './produce.ts';
 import { TreeReading, type ProvenanceRow, type TreeLock } from './read.ts';
 import { KnowledgeStore, INDEX } from './store.ts';
 import { canonicalize, withReadScope } from '../records/api.ts';
@@ -551,7 +551,37 @@ export function createKnowledge(options: KnowledgeOptions): Knowledge {
   };
 
   const memory=new MemoryDocuments(context,spaces);
-  const flows = new KnowledgeFlows(context);
+  /**
+   * The manual of a version that is not in its knowledge: the product pack declares which manuals each build has (producer
+   * inputs the manual role gives, K01); a root made without any of them is asked of the system that holds them, with the
+   * Hub's own reading identity, so that what is said is what the system answered and not what is missing from the root.
+   */
+  const manualOf = async (productId: string, root: string, by: Principal): Promise<ManualState | null> => {
+    const product = (await context.packs.products()).find((p) => p.product.id === productId || p.id === productId) ?? null;
+    if (product === null) return null;
+    const info = (await builds.rootInfo(root)).find((row) => row.product === product.product.id && row.build !== null);
+    if (info === undefined || info.build === null) return null;
+    const declared = [...new Set(plannedSources(product, infoOf(info.build)).flatMap((source) => (source.external !== null && !source.many && ['cli_manual', 'app_manual'].includes(roleForSource(source.slot, source.external)) ? [source.external] : [])))];
+    if (declared.length === 0) return null;
+    const held = new Set(((await api.rootSources?.(root)) ?? []).map((source) => source.external));
+    if (declared.some((external) => held.has(external))) return null;
+    const admin = await activeAdmin(by);
+    const labels: Record<string, string> = admin === null ? {} : (await context.external.describeExternalTypes?.(admin).catch((): Record<string, string> => ({}))) ?? {};
+    const labelFor = (external: string): string | null => labels[external.split(':').slice(0, 2).join(':')] ?? labels[external.split(':')[0] ?? ''] ?? null;
+    const asked: ManualState['asked'] = [];
+    for (const external of declared) {
+      const read = admin === null ? null : await context.external.read(external, { principal: admin, run: null, purpose: 'knowledge manual probe' }).catch(() => null);
+      const outcome = read === null || !read.ok ? 'unavailable' : read.absent !== undefined ? 'absent' : read.artifacts.length > 0 ? 'present' : 'unavailable';
+      asked.push({ external, label: labelFor(external), outcome });
+    }
+    const state = asked.some((row) => row.outcome === 'present') ? 'published' : asked.some((row) => row.outcome === 'unavailable') ? 'unknown' : 'absent';
+    return { state, build: info.build.name, line: info.build.line, asked };
+  };
+
+  // The versions a root is the knowledge of: the bases of a reader that name that product (and line) are attached to it for him.
+  const flows = new KnowledgeFlows(context, {
+    rootScopes: async (root) => (await builds.rootInfo(root)).map((info) => ({ product: info.product, line: info.build?.line ?? null, build: info.build?.name ?? null })),
+  });
   const personalSync=context.records.personalSync?new PersonalKnowledgeSync(context,spaces,memory,context.records.personalSync):undefined;
   const api: Knowledge = {
     personalSync,memory,
@@ -564,6 +594,7 @@ export function createKnowledge(options: KnowledgeOptions): Knowledge {
     hasRoot: (product: string) => builds.hasRoot(product),
     restoreFromCache,
     ensureVersionReady,
+    manualOf,
     cachedManifests: (product?: string) => listProductManifests(context.dataDir, product),
     subscribeCacheUpdates: (listener: (uris: readonly string[]) => void) => {
       cacheListeners.add(listener);

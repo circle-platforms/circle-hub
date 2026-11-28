@@ -89,6 +89,15 @@ const EXAMPLES: Record<string, unknown> = {
     format: 'markdown',
     index_mode: 'vector_chunks',
   },
+  'knowledge-flow-visibility@1': {
+    schema: 'knowledge-flow-visibility@1',
+    flow: 'synthetic-rag-flow',
+    maintainer: 'usr_01jacd5z8q3w7v9h2k4m6n8p0t',
+    visibility: 'public',
+    decided_by: 'usr_01jacd5z8q3w7v9h2k4m6n8p0t',
+    decided_at: '2026-01-03T00:00:00.000Z',
+    reason: '合成：大家都要用',
+  },
   'knowledge-version-manifest@1': {
     schema: 'knowledge-version-manifest@1',
     product: 'acme',
