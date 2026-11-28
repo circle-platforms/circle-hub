@@ -518,12 +518,16 @@ test('S12-19 一条都没跑通：交付里另外指出共同的原因（两条�
 
 // ================================================================ S12-8: the device refuses what the original case demands
 
-// What is missing is an entry that can be driven from outside. The question is asked inside the compile workflow only: pipeline.ts
-// stops the case when the plan a writer wrote again no longer keeps the original case (a blind audit says so, a model's judgment) and
-// the device refused a command of the first round, and compile-flow then answers needs_decision with the two choices. The second
-// round is opened again by pipeline.ts rework through open-compile.ts, which this Hub refuses at its first call (see S09-7). Nothing
-// the Hub itself answers asks him: handed a second plan with the refused command, it dispatches it again.
-test.todo('S12-8 设备拒绝了某条命令，而原始用例偏偏要求这样做：第二轮之前停下来问使用者，改条件还是报设备的问题（缺入口：问使用者只发生在编译流程里，要先有模型写的第二版计划和保真审计的判断；第二轮由 pipeline.ts 经 open-compile.ts 重开运行，而 open-compile.ts 在这个 Hub 上第一次调用就被拒绝；Hub 自己不会问，把第二版提转给它就照样再派发）');
+// What is missing is a way to drive the one step that asks him from outside. The compile's start tool takes the booking now (open-compile.ts is
+// accepted: the tests of S09-7 start compiles with it), so that is no longer what is missing. The question is asked inside the compile workflow
+// only: after a device round, pipeline.ts opens the next round and hands the case to a writer; when the second plan the writer wrote changes a step the
+// original case demands, a blind audit (a model's judgment) says so, and the device refused a command of the first round for that step, pipeline.ts stops
+// the case and answers with the conflict (modify_condition or report_device_issue); compile-flow.js, which Circle's workflow runner executes, turns that
+// into needs_decision with the two choices. To reach it from outside a test needs a stand-in of the workflow runner (its contract is in Circle's repository,
+// not here; the synthetic world of the pack's own tests, testing/flow-bench.ts, is the pack author's reading of it, so it is not a stand-in to use) and two
+// scripted outputs of models: the writer's second plan and the auditor's judgment. The Hub itself asks nothing: tried with the compile of this file's world,
+// a first round on which the device refuses the command the case demands, and then the same plan handed in again, is dispatched to the device a second time.
+test.todo('S12-8 设备拒绝了某条命令，而原始用例偏偏要求这样做：第二轮之前停下来问使用者，改条件还是报设备的问题（缺入口：开运行工具现在照常受理，缺的不是它；缺的是问他的那一步，它在 compile-flow.js 里，由 Circle 的工作流运行器执行：pipeline.ts 在第二版计划被保真审计判为改了作者步骤、而上一轮设备拒收过这一步的命令时，把这一条停下，compile-flow.js 再答 needs_decision 给出两个选项。从外面走到这一步，要有工作流运行器的替身，加上模型写的第二版计划和独立盲审的判断这两份脚本化的输出；运行器的合约不在这个仓库里。Hub 自己不问：上一轮被设备拒收的命令，同一份计划再提上来，它照样派发到设备上）');
 
 // ================================================================ S12-9: a device dies while the workbook runs
 

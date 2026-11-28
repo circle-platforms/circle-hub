@@ -24,6 +24,8 @@ import type { Bed } from '../../acceptance/support/hub.ts';
 import type { Answer, McpClient } from '../../acceptance/support/mcp.ts';
 import type { Cleanup } from './knowledge.ts';
 import { openStoryHub, type StoryHub } from './story-hub.ts';
+import type { CommandRun } from './story-hub.ts';
+import type { ConsoleReply } from '../../acceptance/support/console.ts';
 
 /** A file of the repository, by its parts: the path is built at run time, so that a commit without the file still loads this one. */
 const repositoryFile = (...parts: string[]): string => fileURLToPath(new URL(['..', '..', '..', ...parts].join('/'), import.meta.url));
@@ -334,4 +336,62 @@ export async function readFlow(scene: FlowScene, person: Person, id: string): Pr
   } finally {
     await raw.close();
   }
+}
+
+// ================================================================ S08-12: the administrator decides who may use a base
+
+// How an administrator reaches the bases the members built, and how he decides who may use one: the command `circle-hub knowledge flows`
+// (the list) and `circle-hub knowledge flow-set <base> <personal|public>` (the decision), and the page of the console that runs the same
+// command (the list, and a form for each base). The tests ask what a member who is not an administrator gets of the command and of the page.
+// They say only what the page says: the administrator decides, a base is the maintainer's own until he does, and a general base is
+// used by everyone.
+
+/** The route of the console page that lists the bases members built; it is the administrator's, for a member it is not there. */
+const FLOWS_PAGE = '/console/knowledge/flows';
+
+/** The lines the list of the bases members built prints, as the holder of this token runs the command; with `naming` he also writes another account's name into the command. */
+export async function listFlowsAs(scene: FlowScene, as: { token: string }, naming?: string): Promise<{ run: CommandRun; lines: string[] }> {
+  const run = await scene.story.circleHub(['knowledge', 'flows', ...(naming === undefined ? [] : ['--as', naming])], { token: as.token });
+  return { run, lines: [...run.stdout, ...run.stderr] };
+}
+
+/** The decision of who may use a base, as the holder of this token runs the command (the administrator when none is given). */
+export function decideFlow(scene: FlowScene, id: string, visibility: 'personal' | 'public', as: { token: string } = scene.admin.user): Promise<CommandRun> {
+  return scene.story.circleHub(['knowledge', 'flow-set', id, visibility], { token: as.token });
+}
+
+/** The page of the console that lists the bases members built, as this person opens it. */
+export async function flowsPageAs(scene: FlowScene, as: TestUser): Promise<ConsoleReply> {
+  return (await scene.story.console(as)).get(FLOWS_PAGE);
+}
+
+/** What a form of the page sends: where to, and the token of the session it carries. Null when the page has no form for this base. */
+export function decisionFormOf(page: ConsoleReply, id: string): { action: string; csrf: string } | null {
+  const form = [...page.body.matchAll(/<form\b[^>]*>[\s\S]*?<\/form>/g)].map((one) => one[0]).find((text) => text.includes('name="flow" value="' + id + '"'));
+  const action = form === undefined ? undefined : /<form[^>]*\saction="([^"]+)"/.exec(form)?.[1];
+  const csrf = form === undefined ? undefined : /name="csrf" value="([^"]+)"/.exec(form)?.[1];
+  return action === undefined || csrf === undefined ? null : { action, csrf };
+}
+
+/**
+ * The administrator decides on the console: he opens the page, finds the form of this base and sends it with the choice he wants.
+ * `page` is the page he opened; `done` is the answer to the form, null when the page had no form for the base.
+ */
+export async function decideFlowOnConsole(scene: FlowScene, id: string, visibility: 'personal' | 'public', as: TestUser = scene.admin.user): Promise<{ page: ConsoleReply; done: ConsoleReply | null }> {
+  const web = await scene.story.console(as);
+  const page = await web.get(FLOWS_PAGE);
+  const form = decisionFormOf(page, id);
+  if (form === null) return { page, done: null };
+  return { page, done: await web.post(form.action, { csrf: form.csrf, flow: id, visibility }) };
+}
+
+/**
+ * A person who is not an administrator sends the form the administrator's page has (he knows where it goes) with the token of his own
+ * session, which any page of his console carries. The answer to it.
+ */
+export async function pressDecisionAs(scene: FlowScene, as: TestUser, action: string, id: string, visibility: 'personal' | 'public'): Promise<ConsoleReply> {
+  const web = await scene.story.console(as);
+  const own = await web.get('/console/me');
+  const csrf = /name="csrf" value="([^"]+)"/.exec(own.body)?.[1] ?? '';
+  return web.post(action, { csrf, flow: id, visibility });
 }

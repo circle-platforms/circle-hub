@@ -57,7 +57,7 @@ import {
 } from './support/knowledge.ts';
 import { lacks, pageText } from './support/story-hub.ts';
 import {
-  FLOW_KINDS, FLOW_QUESTION, NOTED_MINDMAP, boundBesidesSubject, buildFlow, flowDefinition, flowsOf, localFolder, openFlowScene, readFlow, readLocalMindmap, scanWorkspace, startReviewWith, xmindOf,
+  FLOW_KINDS, FLOW_QUESTION, NOTED_MINDMAP, boundBesidesSubject, buildFlow, decideFlow, decideFlowOnConsole, decisionFormOf, flowDefinition, flowsOf, flowsPageAs, listFlowsAs, localFolder, openFlowScene, pressDecisionAs, readFlow, readLocalMindmap, scanWorkspace, startReviewWith, xmindOf,
   type FlowKind, type FlowScene, type Minder, type MindmapReading, type Person,
 } from './support/knowledge-flow.ts';
 import {
@@ -688,7 +688,168 @@ test('S08-12 他搭自己的知识库，上传的文档是他自己的：另一�
 });
 
 // The page also says the administrator can set a base to "only for myself" or to general, and a general base is used by everyone.
-test.todo('S08-12 管理员可以把知识库的权限设成只给自己用，或者设成通用，通用的大家共享使用（缺入口：没有管理员的命令或控制台页面，能列出成员建的知识库、把它的可见范围设成只给自己用或通用）');
+// Read: "only for myself" is the base as it is when built, the maintainer's own (decision: personal); general is shared by everybody. The
+// administrator decides with `circle-hub knowledge flow-set` or on the console page of the bases members built; what the member and the
+// others see afterwards is read the way they read any knowledge: the list of knowledge bases, the definition of one, the question by words.
+// The scene is a Hub of its own, so that a base made general here is not seen by the tests above.
+let decidingScene: Promise<FlowScene> | null = null;
+const deciding = (): Promise<FlowScene> => (decidingScene ??= openFlowScene(cleanups, postgres));
+
+type Who = '维护人' | '另一位成员' | '管理员';
+type Uses = Record<Who, { listed: boolean; reads: boolean; asks: boolean }>;
+/** Who can read the base now: for each person, whether the base is in his list, whether he reads its definition and whether the question by words finds its text. */
+async function whoUses(scene: FlowScene, id: string): Promise<Uses> {
+  const result = {} as Uses;
+  for (const [who, person] of [['维护人', scene.maintainer], ['另一位成员', scene.other], ['管理员', scene.admin]] as const) {
+    const found = await searchKnowledge(person.circle, FLOW_QUESTION.words, 'all');
+    result[who] = { listed: (await flowsOf(scene, person)).includes(id), reads: (await readFlow(scene, person, id)).definition !== null, asks: found.said.includes(FLOW_QUESTION.sentence) };
+  }
+  return result;
+}
+const only = (who: Who): Uses => {
+  const uses = (yes: boolean) => ({ listed: yes, reads: yes, asks: yes });
+  return { 维护人: uses(who === '维护人'), 另一位成员: uses(false), 管理员: uses(false) };
+};
+const everybody: Uses = { 维护人: { listed: true, reads: true, asks: true }, 另一位成员: { listed: true, reads: true, asks: true }, 管理员: { listed: true, reads: true, asks: true } };
+
+test('S08-12 管理员看得到成员建了哪些知识库：他的列表里有这个库，写着是谁建的，看不到库里的内容；别的成员用这条命令看不到它', { timeout: 240_000 }, async () => {
+  const scene = await deciding();
+  const { id, built } = await buildBase(scene, 'plain_text');
+  assert.equal(built.isError, false, '开始搭这个知识库：' + built.text);
+  const listed = await listFlowsAs(scene, scene.admin.user);
+  assert.equal(listed.run.code, 0, '管理员列出成员建的知识库：' + listed.run.text);
+  const line = listed.lines.find((one) => one.includes(id));
+  assert.ok(line !== undefined, '列表里有这个库（' + id + '）：\n' + listed.lines.join('\n'));
+  assert.ok(line.includes(scene.maintainer.user.user.name), '写着是谁建的（' + scene.maintainer.user.user.name + '）：' + line);
+  assert.ok(!listed.lines.join('\n').includes(FLOW_QUESTION.sentence), '管理员读不到库里的内容：\n' + listed.lines.join('\n'));
+  const asOther = await listFlowsAs(scene, scene.other.user);
+  assert.ok(!asOther.lines.some((one) => one.includes(id)), '另一位成员用这条命令也列出了他的库：\n' + asOther.lines.join('\n'));
+  // a member who writes the administrator's name into the command is still the member his token says
+  const posing = await listFlowsAs(scene, scene.other.user, scene.admin.user.user.name);
+  assert.ok(!posing.lines.some((one) => one.includes(id)), '另一位成员在命令里写上管理员的名字，也列出了他的库：\n' + posing.lines.join('\n'));
+});
+
+test('S08-12 管理员把它设成通用：另一位成员和管理员的知识库列表里都有它，读得到它，按词问得到文档里的原话，大家共享使用', { timeout: 240_000 }, async () => {
+  const scene = await deciding();
+  const { id, built } = await buildBase(scene, 'plain_text');
+  assert.equal(built.isError, false, '开始搭这个知识库：' + built.text);
+  assert.deepEqual(await whoUses(scene, id), only('维护人'), '没有决定以前，它是他自己的');
+  try {
+    const decided = await decideFlow(scene, id, 'public');
+    assert.equal(decided.code, 0, '管理员设成通用：' + decided.text);
+    assert.deepEqual(await whoUses(scene, id), everybody, '设成通用以后，大家都列得出它、读得到它、问得出它的内容');
+  } finally {
+    await decideFlow(scene, id, 'personal');
+  }
+});
+
+test('S08-12 管理员把它设回只给自己用：另一位成员马上读不到、问不出，维护人自己照常用', { timeout: 240_000 }, async () => {
+  const scene = await deciding();
+  const { id, built } = await buildBase(scene, 'plain_text');
+  assert.equal(built.isError, false, '开始搭这个知识库：' + built.text);
+  try {
+    assert.equal((await decideFlow(scene, id, 'public')).code, 0, '先设成通用');
+    assert.deepEqual(await whoUses(scene, id), everybody, '准备：设成通用以后大家都用得到');
+  } catch (error) {
+    await decideFlow(scene, id, 'personal');
+    throw error;
+  }
+  const back = await decideFlow(scene, id, 'personal');
+  assert.equal(back.code, 0, '管理员设回只给自己用：' + back.text);
+  assert.deepEqual(await whoUses(scene, id), only('维护人'), '设回以后，只有维护人用得到它');
+});
+
+test('S08-12 通用的知识库还是他维护的：维护人没有变，别的成员改不了它', { timeout: 240_000 }, async () => {
+  const scene = await deciding();
+  const mine = await buildBase(scene, 'plain_text');
+  assert.equal(mine.built.isError, false, '开始搭这个知识库：' + mine.built.text);
+  try {
+    assert.equal((await decideFlow(scene, mine.id, 'public')).code, 0, '管理员设成通用');
+    const before = await readFlow(scene, scene.maintainer, mine.id);
+    assert.equal(before.definition?.maintainer, scene.maintainer.user.user.id, '谁上传谁维护：设成通用以后，维护的人还是他：' + JSON.stringify(before.definition));
+    // another member, who can now read it, writes a base under the same id and names himself as its maintainer
+    const theirs = await scene.other.circle.upload(Buffer.from('# 别人的文档\n\n合成别人的备忘。\n'), 'other-general.md', 'text/markdown');
+    await buildFlow(scene.other, flowDefinition('plain_text', { id: mine.id, maintainer: scene.other.user.user.id, references: [theirs] }), [theirs]);
+    const after = await readFlow(scene, scene.maintainer, mine.id);
+    assert.deepEqual(after.definition, before.definition, '他的库没有被别人改');
+    const seen = await readFlow(scene, scene.other, mine.id);
+    assert.equal(seen.definition?.maintainer, scene.maintainer.user.user.id, '别的成员读到的，维护人仍然是他：' + JSON.stringify(seen.definition));
+    assert.ok((await flowsOf(scene, scene.maintainer)).includes(mine.id), '他自己的列表里仍然有它');
+  } finally {
+    await decideFlow(scene, mine.id, 'personal');
+  }
+});
+
+test('S08-12 通用的知识库他还能维护：他加一份文档，大家按词问到的就有新的内容，它还是通用的', { timeout: 240_000 }, async () => {
+  const scene = await deciding();
+  const mine = await buildBase(scene, 'plain_text');
+  assert.equal(mine.built.isError, false, '开始搭这个知识库：' + mine.built.text);
+  try {
+    assert.equal((await decideFlow(scene, mine.id, 'public')).code, 0, '管理员设成通用');
+    const added = { words: '重传间隔上限', sentence: '合成新增文档：重传间隔上限是 8192 毫秒。' };
+    assert.ok(!(await searchKnowledge(scene.other.circle, added.words, 'all')).said.includes(added.sentence), '准备：新文档还没有加，别的成员问不到它');
+    const reference = await scene.maintainer.circle.upload(Buffer.from('# 新增\n\n' + added.sentence + '\n'), 'added-by-maintainer.md', 'text/markdown');
+    const references = [...scene.documents.map((one) => one.reference), reference];
+    const rebuilt = await buildFlow(scene.maintainer, flowDefinition('plain_text', { id: mine.id, maintainer: scene.maintainer.user.user.id, references }), references);
+    assert.equal(rebuilt.isError, false, '维护人改自己的库：' + rebuilt.text);
+    const found = await searchKnowledge(scene.other.circle, added.words, 'all');
+    assert.ok(found.said.includes(added.sentence), '另一位成员按词问，问得到维护人新加的内容：\n' + found.said);
+    assert.deepEqual(await whoUses(scene, mine.id), everybody, '改过以后它还是通用的，大家都用得到');
+  } finally {
+    await decideFlow(scene, mine.id, 'personal');
+  }
+});
+
+test('S08-12 要由管理员来决定：维护人自己想把它设成通用被拒绝，别的成员也一样，它仍然只有维护人用得到', { timeout: 240_000 }, async () => {
+  const scene = await deciding();
+  const { id, built } = await buildBase(scene, 'plain_text');
+  assert.equal(built.isError, false, '开始搭这个知识库：' + built.text);
+  for (const [who, person] of [['维护人自己', scene.maintainer], ['另一位成员', scene.other]] as const) {
+    const tried = await decideFlow(scene, id, 'public', person.user);
+    assert.notEqual(tried.code, 0, who + '用命令把它设成通用，被接受了：\n' + tried.text);
+  }
+  assert.deepEqual(await whoUses(scene, id), only('维护人'), '被拒绝以后，它仍然只有维护人用得到');
+});
+
+test('S08-12 维护人在定义里写了通用，只是提出申请：管理员没有决定以前，别的成员读不到、问不出', { timeout: 240_000 }, async () => {
+  const scene = await deciding();
+  const id = nextFlowId('asks-public');
+  const built = await buildFlow(scene.maintainer, flowDefinition('plain_text', { id, maintainer: scene.maintainer.user.user.id, references: scene.documents.map((one) => one.reference), visibility: 'public' }), scene.documents.map((one) => one.reference));
+  assert.equal(built.isError, false, '开始搭这个知识库：' + built.text);
+  assert.deepEqual(await whoUses(scene, id), only('维护人'), '他在定义里写了通用，管理员还没有决定，它仍然只有他自己用');
+});
+
+test('S08-12 管理员在控制台上也能决定：控制台上列着成员建的知识库和维护的人，按这个库的表单设成通用以后，另一位成员读得到它', { timeout: 240_000 }, async () => {
+  const scene = await deciding();
+  const { id, built } = await buildBase(scene, 'plain_text');
+  assert.equal(built.isError, false, '开始搭这个知识库：' + built.text);
+  try {
+    const { page, done } = await decideFlowOnConsole(scene, id, 'public');
+    assert.equal(page.status, 200, '管理员打开这一页：' + page.status);
+    assert.ok(page.body.includes(id) && page.body.includes(scene.maintainer.user.user.name), '页上列着这个库和维护的人');
+    assert.ok(!page.body.includes(FLOW_QUESTION.sentence), '页上看不到库里的内容');
+    assert.ok(done !== null, '页上有这个库的表单');
+    assert.equal(done!.status, 200, '表单被接受：' + done!.status + ' ' + done!.body.slice(0, 300));
+    assert.deepEqual(await whoUses(scene, id), everybody, '在控制台设成通用以后，大家都用得到');
+  } finally {
+    await decideFlow(scene, id, 'personal');
+  }
+});
+
+test('S08-12 控制台上的这一页是管理员的：成员的控制台上没有它，他照样提交那个表单也不起作用，库仍然只有维护人用得到', { timeout: 240_000 }, async () => {
+  const scene = await deciding();
+  const { id, built } = await buildBase(scene, 'plain_text');
+  assert.equal(built.isError, false, '开始搭这个知识库：' + built.text);
+  const adminPage = await flowsPageAs(scene, scene.admin.user);
+  const form = decisionFormOf(adminPage, id);
+  assert.ok(form !== null, '准备：管理员的页上有这个库的表单');
+  for (const [who, person] of [['维护人', scene.maintainer], ['另一位成员', scene.other]] as const) {
+    const page = await flowsPageAs(scene, person.user);
+    assert.ok(page.status !== 200 || !page.body.includes(id), who + '在自己的控制台上看到了这个库的页：' + page.status);
+    await pressDecisionAs(scene, person.user, form!.action, id, 'public');
+  }
+  assert.deepEqual(await whoUses(scene, id), only('维护人'), '没有人能越过管理员：它仍然只有维护人用得到');
+});
 
 // ------------------------------------------------------------------------------------------------------------------ S08-13
 
