@@ -395,3 +395,63 @@ describe('what the leases and the Hub cannot hold or say', () => {
     assert.equal(((await ask(second, hub.owner, 'bed/list')).data.beds as unknown[]).length, 1, 'loaded now');
   });
 });
+
+describe('what the component says of itself on the administrator\'s page of components', () => {
+  const REGISTERED = '已登记的环境';
+  const HELD = '现在被占用的环境';
+  const asked = async (component: HostedComponent, who: Principal) => Object.fromEntries((await component.facts!(who)).map((fact) => [fact.label, fact.value]));
+
+  test('how many environments are registered and how many are held now, counted as the caller may see them: an administrator sees every one', async (t) => {
+    const hub = await launch(t);
+    const component = await hub.start();
+    assert.deepEqual(await asked(component, hub.admin), { [REGISTERED]: 0, [HELD]: 0 }, 'none yet: that is known, and it is zero');
+    await ask(component, hub.owner, 'bed/register', { inventory: inventory('bed-a') });
+    await ask(component, hub.owner, 'bed/register', { inventory: inventory('bed-b') });
+    await ask(component, hub.colleague, 'bed/register', { inventory: inventory('bed-c') });
+    assert.deepEqual(await asked(component, hub.admin), { [REGISTERED]: 3, [HELD]: 0 });
+    assert.equal((await ask(component, hub.owner, 'bed/acquire', { bed_id: 'bed-a' })).isError, false);
+    assert.deepEqual(await asked(component, hub.admin), { [REGISTERED]: 3, [HELD]: 1 });
+    // A member's own count is what he may see: his own two, one of them held; the colleague's one is not his.
+    assert.deepEqual(await asked(component, hub.owner), { [REGISTERED]: 2, [HELD]: 1 });
+    assert.deepEqual(await asked(component, hub.colleague), { [REGISTERED]: 1, [HELD]: 0 });
+    assert.deepEqual(await asked(component, hub.outsider), { [REGISTERED]: 0, [HELD]: 0 });
+  });
+
+  test('who holds an environment is what the leases say now: a booking made through the test-bed workflow is counted without a restart, and so is its end', async (t) => {
+    const hub = await launch(t);
+    const component = await hub.start();
+    await ask(component, hub.owner, 'bed/register', { inventory: inventory('bed-a') });
+    assert.equal((await asked(component, hub.admin))[HELD], 0);
+    const run = newId('run');
+    assert.equal((await hub.leases.acquire({ keys: ['bed/bed-a/dut0'], prefix: 'bed/', holder: { user: hub.colleague.id, run } })).ok, true);
+    assert.equal((await asked(component, hub.admin))[HELD], 1);
+    assert.equal((await hub.leases.release({ keys: ['bed/bed-a/dut0'], holder: { user: hub.colleague.id, run } })).ok, true);
+    assert.equal((await asked(component, hub.admin))[HELD], 0);
+  });
+
+  test('what cannot be read is unknown and never zero: not the leases, and not the environments of a start that could not load them', async (t) => {
+    const hub = await launch(t);
+    const first = await hub.start();
+    await ask(first, hub.owner, 'bed/register', { inventory: inventory('bed-a') });
+    await ask(first, hub.owner, 'bed/acquire', { bed_id: 'bed-a' });
+    hub.control.unreadable = true;
+    assert.deepEqual(await asked(first, hub.admin), { [REGISTERED]: null, [HELD]: null }, 'the leases cannot be read: neither number is a copy made earlier');
+    // A component that started while the Hub could not be read has loaded nothing: its two numbers are not zero either.
+    const second = await hub.start();
+    assert.match(hub.control.logs.join('\n'), /启动时没有读到环境清单/);
+    assert.deepEqual(await asked(second, hub.admin), { [REGISTERED]: null, [HELD]: null });
+    hub.control.unreadable = false;
+    assert.deepEqual(await asked(second, hub.admin), { [REGISTERED]: 1, [HELD]: 1 }, 'and once the Hub can be read they are what it holds');
+  });
+
+  test('only labels in Chinese and numbers or nothing; an account that is disabled or gone is nobody it answers', async (t) => {
+    const hub = await launch(t);
+    const component = await hub.start();
+    for (const fact of await component.facts!(hub.admin)) {
+      assert.match(fact.label, /^[\p{Script=Han}]+$/u);
+      assert.ok(fact.value === null || typeof fact.value === 'number');
+    }
+    await hub.records.principals.setDisabled(hub.admin, hub.colleague.id, true);
+    await assert.rejects(component.facts!(hub.colleague), /disabled or gone/);
+  });
+});

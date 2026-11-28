@@ -8,7 +8,7 @@ import type { Disposition, EffectOutcome } from '../../contracts/generated/vocab
 import type { EnvironmentCalls, EnvironmentFacts, EnvironmentReadiness } from '../dispatch/api.ts';
 import type { HubConfig } from '../config/index.ts';
 import type { SystemTrialInput, SystemTrialReport, SystemTrialForget, SystemVerifyInput, SystemVerifyResult } from '../connectors/api.ts';
-import type { PacksPort, KnowledgePort, PackCatalogPort, ResourceCatalogPort, ExternalReaderPort, RunsService, WorkflowStore, HostedComponent } from '../ports.ts';
+import type { PacksPort, KnowledgePort, PackCatalogPort, ResourceCatalogPort, ExternalReaderPort, RunsService, WorkflowStore, HostedComponent, HostedComponentAttempt } from '../ports.ts';
 import type { Principal, RecordsKit, MemberCapabilities } from '../records/api.ts';
 import type { ParserRegistry } from '../refs/api.ts';
 import type { RunsEngine } from '../runs/api.ts';
@@ -69,6 +69,11 @@ export interface ServerDeps {
    * closes them, the server only hosts them and lists them in the discovery document. Absent: none.
    */
   components?: readonly HostedComponent[];
+  /**
+   * What the assembly tried to bring up and how it went, one entry for each component of its list, the ones that did not start
+   * included: what the console's page of components lists. Absent where the assembly hands none over; the page then lists `components`.
+   */
+  componentAttempts?: readonly HostedComponentAttempt[];
 }
 
 /** Business systems as the console's administrators try and verify them; the connectors recheck the administrator themselves. */

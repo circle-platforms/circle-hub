@@ -605,6 +605,35 @@ export interface HostedComponent {
    * connects it to one stateless exchange and closes it afterwards, so it holds nothing between requests.
    */
   serverFor(caller: Principal): Promise<Server>;
+  /**
+   * Optional: a few facts of its own for the administrator's page of components and `circle-hub component list`, read for `caller`,
+   * the administrator who is looking, so that what it says is what he may see. The Hub shows every label and value as given and
+   * knows nothing of what they mean. A value the component cannot read is `null`, which is shown as unknown and never as zero;
+   * rejecting means none could be read.
+   */
+  facts?(caller: Principal): Promise<readonly HostedComponentFact[]>;
   /** Releases what the component holds when the Hub stops: the assembly calls it once the app has answered what was in flight. */
   close?(): Promise<void>;
+}
+
+/** One thing a component says of itself on the page of components: a label and its value, in Chinese for people (see `HostedComponent.facts`). */
+export interface HostedComponentFact {
+  readonly label: string;
+  /** A number or a short text; `null` is a value that could not be read. */
+  readonly value: string | number | null;
+}
+
+/**
+ * What the assembly did with one component it was to bring up (D06 R[8]), for the page of components, which lists every one of them,
+ * the ones that did not start too. `place` is the position in the assembly's list, from 1: the number the operator's log line names.
+ */
+export interface HostedComponentAttempt {
+  readonly place: number;
+  /** The id the assembly declared for it, or its own once it started; null for one that did not start and was declared none. */
+  readonly id: string | null;
+  /** The title, the same way. */
+  readonly title: string | null;
+  readonly started: boolean;
+  /** The line the operator's log got when it did not start (the error's name, never what it said); null when it started. */
+  readonly log: string | null;
 }
