@@ -12,6 +12,7 @@ import {CONSOLE_CSS,CONSOLE_THEME,CONSOLE_LIVE} from './assets.ts';
 import { count } from './numbers.ts';
 import {
   botPath,
+  componentsPath,
   connectionsPath,
   healthPath,
   knowledgePath,
@@ -190,7 +191,7 @@ export function secureConsoleResponse(body:Html,policy=CONTENT_SECURITY_POLICY):
  * The ten places (decision 151: skills left the workflows place and the places stand in four groups); only the current
  * place may expand its authorized navigation.
  */
-export type NavKey = 'overview' | 'tasks' | 'knowledge' | 'workflows' | 'skills' | 'connections' | 'records' | 'team' | 'settings' | 'health' | 'bot';
+export type NavKey = 'overview' | 'tasks' | 'knowledge' | 'workflows' | 'skills' | 'connections' | 'records' | 'team' | 'settings' | 'health' | 'bot' | 'components';
 /** The name of the skills place. The kind it lists keeps its vocabulary name (pack_kind skill). */
 export const SKILLS_PLACE = '技能';
 
@@ -273,13 +274,14 @@ const NAV: readonly (readonly [NavKey, string, string, keyof typeof ICONS])[] = 
   ['settings', '设置', settingsPath(), 'gear'],
   ['health', '运行状况', healthPath(), 'flow'],
   ['bot', 'Bot 管理', botPath(), 'chat'],
+  ['components', '组件', componentsPath(), 'pack'],
 ];
 
 /** The first place of each later group: the overview, the work, the team and its connections, the Hub itself. A line separates the groups. */
 const GROUP_STARTS: ReadonlySet<NavKey> = new Set<NavKey>(['tasks', 'connections', 'settings']);
 
 /** A place only an administrator's navigation lists; its page answers a member as any other administrators' page does. */
-const ADMIN_PLACES: ReadonlySet<NavKey> = new Set<NavKey>(['health', 'bot']);
+const ADMIN_PLACES: ReadonlySet<NavKey> = new Set<NavKey>(['health', 'bot', 'components']);
 
 function htmlDocument(title: string, body: Html, script = false): Html {
   return html`<!doctype html>

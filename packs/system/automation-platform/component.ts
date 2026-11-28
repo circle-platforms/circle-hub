@@ -11,6 +11,8 @@ import { AutomationPlatformStore } from './store.ts';
 export const COMPONENT_ID = 'automation-platform';
 /** A short name for people. */
 export const COMPONENT_TITLE = '自动化环境管理';
+const REGISTERED_LABEL = '已登记的环境';
+const HELD_LABEL = '现在被占用的环境';
 
 /**
  * Brings the component up over the services of the Hub that hosts it. No version service and no device functions are given to the
@@ -32,6 +34,22 @@ export async function createAutomationPlatformComponent(deps: HostedComponentDep
       // The token was valid a moment ago; an account that is disabled or gone since then is nobody this component answers.
       if (caller === null) throw new Error('the account of the caller is disabled or gone');
       return createAutomationPlatformMcpServer({ store, caller });
+    },
+    /**
+     * What the administrator's page of components shows of this component: how many environments are registered and how many are held now,
+     * counted as the caller may see them (an administrator sees every one) from what the Hub keeps. The environments are loaded again and
+     * who holds each is read from the leases, as a tool does; when the Hub cannot be read neither number is known and neither is zero.
+     */
+    async facts(principal) {
+      const caller = await identityOf(principal);
+      if (caller === null) throw new Error('the account of the caller is disabled or gone');
+      try {
+        await store.refresh();
+      } catch {
+        return [{ label: REGISTERED_LABEL, value: null }, { label: HELD_LABEL, value: null }];
+      }
+      const beds = store.list(caller);
+      return [{ label: REGISTERED_LABEL, value: beds.length }, { label: HELD_LABEL, value: beds.filter((bed) => bed.occupancy !== null).length }];
     },
   };
 }

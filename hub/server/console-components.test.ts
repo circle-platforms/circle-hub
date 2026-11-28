@@ -3,8 +3,10 @@
 // a member does not see the page of the systems, and a Hub that hosts nothing shows nothing. Over a real Hub on a temporary PostgreSQL.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { openConsole } from '../../tests/acceptance/support/console.ts';
 import { startPostgres, type TemporaryPostgres } from '../testing/postgres.ts';
+import { wordingProblems } from './console/testing-wording.ts';
 import { createTestHub } from './testing-real.ts';
 
 const options = { repositoryPacks: false, stubs: false, mindmapSkill: false, workbookSkill: false, xmlSkill: false, htmlSkill: false };
@@ -36,7 +38,33 @@ test('the administrator sees the component as provided by this Hub, with its add
   assert.match(card, /<code>\/components\/automation-platform\/mcp<\/code>/);
   assert.match(card, /重新连接 Hub/);
   assert.doesNotMatch(card, /<form|<input|<button|<select|<textarea|password|凭据|令牌值/, 'read-only: there is nothing to fill in or to press');
-  assert.doesNotMatch(card, /https?:\/\/|href=/, 'and no address of its own to enter or follow');
+  assert.doesNotMatch(card, /https?:\/\//, 'and no address of its own to enter');
+  assert.deepEqual([...card.matchAll(/href="([^"]+)"/g)].map((link) => link[1]), ['/console/components'], 'the one thing to follow is the page of the components');
+  assert.match(card, /<a href="\/console\/components">查看全部组件<\/a>/);
+});
+
+test('the card is one line for each component, the one that did not start included, and each line is on the page of the components too', async (t) => {
+  const broken = { id: 'demo-broken', title: '合成损坏的组件', start: () => { throw new Error('synthetic'); } };
+  const good = { id: 'demo-good', title: '合成好的组件', start: () => ({ id: 'demo-good', title: '合成好的组件', serverFor: async () => new Server({ name: 'demo-good', version: '1.0.0' }, { capabilities: { tools: {} } }) }) };
+  const hub = await createTestHub({ ...options, postgres, components: [broken, good] });
+  t.after(() => hub.close());
+  const admin = await openConsole(hub, hub.admin.token);
+  const card = sectionOf((await admin.get('/console/connections')).body, TITLE);
+  assert.equal((card.match(/<tr>/g) ?? []).length, 3, 'the head of the table and one line for each of the two');
+  assert.match(card, /合成损坏的组件[\s\S]*没有启动[\s\S]*<code>\/components\/demo-broken\/mcp<\/code>/);
+  assert.match(card, /合成好的组件[\s\S]*由本 Hub 提供[\s\S]*<code>\/components\/demo-good\/mcp<\/code>/);
+  const page = (await admin.get('/console/components')).body;
+  for (const title of ['合成损坏的组件', '合成好的组件']) assert.ok(page.includes(`<h2 class="ch-card-title">${title}</h2>`), title);
+  assert.deepEqual(wordingProblems(card), []);
+});
+
+test('a Hub whose every component did not start still has the card, so that the administrator is not left without a word', async (t) => {
+  const hub = await createTestHub({ ...options, postgres, components: [{ id: 'demo-broken', title: '合成损坏的组件', start: () => { throw new Error('synthetic'); } }] });
+  t.after(() => hub.close());
+  assert.equal(hub.deps.components, undefined);
+  const card = sectionOf((await (await openConsole(hub, hub.admin.token)).get('/console/connections')).body, TITLE);
+  assert.match(card, /合成损坏的组件/);
+  assert.match(card, /没有启动，原因记在管理员日志里/);
 });
 
 test('connecting an external instance stays what it was: the page of the systems still has its button, and the hosted component is no resource', async (t) => {

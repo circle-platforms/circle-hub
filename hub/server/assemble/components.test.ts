@@ -4,12 +4,12 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
-import type { HostedComponent, HostedComponentDeps } from '../../ports.ts';
+import type { HostedComponent, HostedComponentAttempt, HostedComponentDeps } from '../../ports.ts';
 import { startPostgres, type TemporaryPostgres } from '../../testing/postgres.ts';
 import { createTestHub } from '../testing-real.ts';
 import { openAssemblyRuntimeRecords } from './testing-runtime-records.ts';
 import { assembleHub } from './hub.ts';
-import { INSTALLED_COMPONENTS, closeComponents, startComponents, type HostedComponentFactory } from './components.ts';
+import { INSTALLED_COMPONENTS, closeComponents, declaredComponents, startComponents, type HostedComponentFactory } from './components.ts';
 
 const options = { repositoryPacks: false, stubs: false, mindmapSkill: false, workbookSkill: false, xmlSkill: false, htmlSkill: false };
 let postgres: TemporaryPostgres;
@@ -155,5 +155,67 @@ describe('assembleHub', () => {
     assert.deepEqual(order, ['start first-one', 'start second-one', 'close first-one', 'close second-one']);
     assert.equal(a.closed, 1);
     assert.equal(b.closed, 1);
+  });
+});
+
+describe('what the assembly tried and how it went, for the console\'s page of components', () => {
+  const deps = { records: {}, leases: {}, dispatch: {}, now: () => new Date(0), log: () => {} } as unknown as HostedComponentDeps;
+
+  test('one entry for each entry of the list, in its order: the one that started with its own name, the ones that did not with what the assembly declared and the line the operator\'s log got', async () => {
+    const lines: string[] = [];
+    const good = spy('good-one');
+    const attempts: HostedComponentAttempt[] = [];
+    const declaredFailure = { id: 'declared-one', title: '合成声明过的组件', start: () => { throw new TypeError('synthetic failure secret-detail'); } };
+    const declaredGood = { id: 'declared-good', title: '这个标题以组件自己的为准', start: good.factory };
+    const started = await startComponents({ ...deps, log: (line) => lines.push(line) }, [declaredFailure, declaredGood, async () => { throw new RangeError('synthetic'); }, good.factory], attempts);
+    assert.deepEqual(started.map((component) => component.id), ['good-one', 'good-one']);
+    assert.deepEqual(attempts, [
+      { place: 1, id: 'declared-one', title: '合成声明过的组件', started: false, log: lines[0] },
+      { place: 2, id: 'good-one', title: '合成组件 good-one', started: true, log: null },
+      { place: 3, id: null, title: null, started: false, log: lines[1] },
+      { place: 4, id: 'good-one', title: '合成组件 good-one', started: true, log: null },
+    ]);
+    assert.equal(lines.length, 2);
+    assert.match(lines[0]!, /^第 1 个托管组件没有启动，Hub 的其余部分照常服务：TypeError$/);
+    assert.match(lines[1]!, /^第 3 个托管组件没有启动，Hub 的其余部分照常服务：RangeError$/);
+    assert.equal(JSON.stringify(attempts).includes('secret-detail'), false, 'what the error said is in neither the log nor the attempts');
+  });
+
+  test('without a place to put them the attempts change nothing: the started components and the log lines are what they were', async () => {
+    const lines: string[] = [];
+    const good = spy('good-one');
+    const started = await startComponents({ ...deps, log: (line) => lines.push(line) }, [{ id: 'x-one', title: 'x', start: () => { throw new Error('synthetic'); } }, good.factory]);
+    assert.deepEqual(started.map((component) => component.id), ['good-one']);
+    assert.deepEqual(lines, ['第 1 个托管组件没有启动，Hub 的其余部分照常服务：Error']);
+  });
+
+  test('the installed set declares each component by the id and title the component calls itself, so that one that does not start is listed by its name', async () => {
+    const declared = declaredComponents();
+    assert.deepEqual(declared, [{ place: 1, id: 'automation-platform', title: '自动化环境管理' }]);
+    assert.deepEqual(declaredComponents([async () => { throw new Error('x'); }, { id: 'a-one', title: 'A', start: () => { throw new Error('x'); } }]), [{ place: 1, id: null, title: null }, { place: 2, id: 'a-one', title: 'A' }]);
+    // The component, started over the Hub's services, is named as the assembly declares it.
+    const hub = await createTestHub({ ...options, postgres });
+    try {
+      assert.deepEqual(hub.deps.components?.map((component) => ({ id: component.id, title: component.title })), declared.map(({ id, title }) => ({ id, title })));
+      assert.deepEqual(hub.deps.componentAttempts, [{ place: 1, id: 'automation-platform', title: '自动化环境管理', started: true, log: null }]);
+    } finally {
+      await hub.close();
+    }
+  });
+
+  test('the Hub hands the attempts to the server; a Hub that hosts none, or a command assembly, hands none', async (t) => {
+    const broken = await createTestHub({ ...options, postgres, components: [{ id: 'broken-one', title: '合成', start: () => { throw new Error('synthetic'); } }, spy('good-one').factory] });
+    t.after(() => broken.close());
+    assert.deepEqual(broken.deps.componentAttempts?.map((attempt) => [attempt.place, attempt.id, attempt.started]), [[1, 'broken-one', false], [2, 'good-one', true]]);
+    assert.deepEqual(broken.deps.components?.map((component) => component.id), ['good-one']);
+    const none = await createTestHub({ ...options, postgres, components: false });
+    t.after(() => none.close());
+    assert.equal(none.deps.componentAttempts, undefined);
+    const records = await openAssemblyRuntimeRecords({ postgres });
+    t.after(() => records.close());
+    const config = { dataDir: records.dataDir, logDir: records.dataDir + '/logs', host: '127.0.0.1', port: 0, database: records.database, limits: { ...records.config.limits } };
+    const forCommand = await assembleHub(config, records, { command: true, requireVaultKey: false, requireOsIsolation: false, components: [spy('never-started').factory], log: () => {} });
+    t.after(() => forCommand.deps.close?.());
+    assert.equal(forCommand.deps.componentAttempts, undefined);
   });
 });

@@ -20,14 +20,14 @@ import {
   type FetchLike,
 } from '../../connectors/api.ts';
 import { createKnowledge, createKnowledgeReader, routeKnowledgeViews, type Knowledge } from '../../knowledge/api.ts';
-import type { ExternalReaderPort, HostedComponent, PackCatalogPort, PacksPort, ResourceCatalogPort, WorkflowStore } from '../../ports.ts';
+import type { ExternalReaderPort, HostedComponent, HostedComponentAttempt, PackCatalogPort, PacksPort, ResourceCatalogPort, WorkflowStore } from '../../ports.ts';
 import { canUseEnvironment, memberCapabilities, type Principal, type RecordsKit } from '../../records/api.ts';
 import { LeaseService } from '../../leases/api.ts';
 import { createPool, Database } from '../../records/api.ts';
 import { createSkillParserRegistry, type ParserRegistry } from '../../refs/api.ts';
 import { isolationFailureText, osIsolationAvailable, osIsolationFailure, type SandboxOptions } from '../../rules/api.ts';
 import { AssemblyError } from './errors.ts';
-import { closeComponents, startComponents, type HostedComponentFactory } from './components.ts';
+import { closeComponents, startComponents, type InstalledComponent } from './components.ts';
 import {
   runById,
   canViewRun,
@@ -89,10 +89,10 @@ export interface AssemblyOptions {
   leases?: LeaseService | null;
   /**
    * The generic components the Hub hosts in its own process (D06 R[8]): by default the ones an installed Hub brings up
-   * (assemble/components.ts); `false` or an empty list for none; a list of factories for a test that hosts its own. A command
-   * assembly, and one without leases, hosts none.
+   * (assemble/components.ts); `false` or an empty list for none; a list of factories (each with or without the id and title the
+   * assembly declares for it) for a test that hosts its own. A command assembly, and one without leases, hosts none.
    */
-  components?: false | readonly HostedComponentFactory[];
+  components?: false | readonly InstalledComponent[];
 }
 
 /** Everything the assembly built: the server's dependencies and the services the administrator commands use. */
@@ -275,9 +275,10 @@ export async function assembleHub(config: HubConfig, records: RecordsKit, option
 
   // 8. The components the Hub hosts in its own process (D06 R[8]), over the services they keep their state in. A command assembly
   // serves nobody and hosts none.
+  const componentAttempts: HostedComponentAttempt[] = [];
   const hosted: readonly HostedComponent[] = options.command === true || options.components === false || leases === undefined || dispatch === null
     ? []
-    : await startComponents({ records, leases, dispatch, now: now ?? (() => new Date()), log: line => notes.log(line) }, options.components);
+    : await startComponents({ records, leases, dispatch, now: now ?? (() => new Date()), log: line => notes.log(line) }, options.components, componentAttempts);
 
   const deps: ServerDeps = {
     startupSecretIssues: () => startupSecretIssues,
@@ -344,6 +345,7 @@ export async function assembleHub(config: HubConfig, records: RecordsKit, option
     },
     ...(leases !== undefined ? { leases: { view: (prefix: string, withHolder?: true) => withHolder === true ? leases.view(prefix, true) : leases.view(prefix) } } : {}),
     ...(hosted.length > 0 ? { components: hosted } : {}),
+    ...(componentAttempts.length > 0 ? { componentAttempts } : {}),
   };
   return { deps, config, records, parsers, registry, executorRegistry, packs, workflows, catalog, connectors, external, runsExternal, resources, docs, knowledge, runs, leases: leases as LeaseService, dispatch, components: hosted, notes, notices };
 }

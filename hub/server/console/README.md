@@ -183,6 +183,15 @@ PostgreSQL、独立浏览器目录和模拟钥匙串，不读取个人配置。�
 - 后台任务的中文名是截图稿的写法，还在 `health.ts` 里，进词表要经集成者改模型；进程事件的名字用 `hub/health` 的 `KIND_TEXT`。
 - 告警、最慢的查询、追踪详情、会话视图和记录页的新功能都不在这一步。最慢的查询先写一句话指向主机上的 `circle-hub db top`。
 
+## 组件（决定 201，D06 R[8]）
+
+`/console/components`，只给管理员：导航里只有管理员看得到，成员打开地址得到和其他管理员页面一样的中性页。页面在 `components-page.ts`，只读，不点名任何组件：列哪些由装配给出的 `ServerDeps.componentAttempts` 决定（没有它时列 `ServerDeps.components`），组件自己报告的几项数字由 `component-facts.ts` 读并限定大小。「连接」页的「本 Hub 提供的组件」卡每个组件一行，链接到这一页。
+
+- **读多少**。每个在服务的组件：一次 `serverFor` 和一次内存里的工具列表（最多 100 个工具，5 秒），一次它自己的 `facts`（最多 12 项，5 秒），每个工具一次调用日志查询（时间窗 24 小时，最新 500 行）。没启动的组件什么也不读。页面没有实时更新。
+- **未知写未知**。工具列表读不到、调用日志读不到、组件自己的数字读不到或某一项是 `null`，都写未知，不写 0；一个组件读失败，只有它的这一块写未知，原因（错误类别，不含错误的内容）进服务日志，其余照常。
+- **次数的限制**。调用日志只记工具名，不记组件：同名的工具算在一起，`/mcp` 上对同名工具的被拒调用也算。一个工具在 24 小时里超过 500 行时写“至少 500”。页面只给次数，不写是哪位成员调用的。
+- 工具的类别来自工具自己的声明：`annotations.readOnlyHint`（只读或会改动，没有声明写未知）和 `_meta['circle/requiresUserInteraction']`（先问使用者）。说明按工具写的原样显示，作为数据（`data-evidence`）。
+
 ## Task page history window (B1, #200)
 
 The task page (`/console/runs/<id>`) asks the runs service for the newest `RUN_HISTORY_LIMIT` (10) submissions and reaches older ones with `?older=<cursor>` (the cursor is the service's opaque token; one longer than 512 characters is ignored). Under the submissions table it says how many it lists, that the first row is the submission behind the current result when one is pinned, and that the withdrawn-grounds notice follows the results shown; it links to older submissions and back to the newest. The other task views keep the whole read.
