@@ -121,6 +121,7 @@ export const NOT_RUN: readonly NotRunEntry[] = [
     'tests/story/step-08-questions.test.ts',
     'tests/story/step-09-environments.test.ts',
     'tests/story/step-10-build.test.ts',
+    'tests/story/step-11-12-environment.test.ts',
     'tests/story/step-11-onboard.test.ts',
     'tests/story/step-12-compile.test.ts',
     'tests/story/step-13-again.test.ts',
