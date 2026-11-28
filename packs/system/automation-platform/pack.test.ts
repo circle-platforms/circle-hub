@@ -256,15 +256,23 @@ describe('automation-platform 10 MCP tools, annotations, sharing, force_release,
         ],
       );
       for (const t of listedTools.tools) {
+        const props = ((t.inputSchema as { properties?: Record<string, unknown> } | undefined)?.properties) ?? {};
+        assert.equal('caller' in props, false, `${t.name} must not advertise caller in inputSchema`);
         const ann = (t.annotations ?? {}) as Record<string, unknown>;
+        const meta = (t._meta ?? {}) as Record<string, unknown>;
         if (['bed/list', 'bed/match', 'bed/recheck', 'bed/precheck'].includes(t.name)) {
           assert.equal(ann.readOnlyHint, true, `${t.name} readOnlyHint`);
           assert.equal(ann.destructiveHint, false, `${t.name} destructiveHint`);
         }
         if (t.name === 'bed/force_release' || t.name === 'bed/upgrade' || t.name === 'bed/clean') {
           assert.equal(ann.destructiveHint, true, `${t.name} destructiveHint`);
-          const meta = (t._meta ?? {}) as Record<string, unknown>;
           assert.equal(meta['circle/requiresUserInteraction'], true, `${t.name} _meta.circle/requiresUserInteraction`);
+        }
+        if (t.name === 'bed/register') {
+          assert.deepEqual(meta['circle/confirmationArguments'], ['foreign_activity_confirmed', 'topology_diff_confirmed']);
+        }
+        if (t.name === 'bed/acquire') {
+          assert.deepEqual(meta['circle/confirmationArguments'], ['allow_partial_cases']);
         }
       }
 

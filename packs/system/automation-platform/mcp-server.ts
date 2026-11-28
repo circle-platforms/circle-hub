@@ -36,11 +36,13 @@ const INTERACTIVE_META = {
   'circle/requiresUserInteraction': true,
 } as const;
 
+const CONFIRMATION_ARGS_META = 'circle/confirmationArguments';
+
 export const AUTOMATION_PLATFORM_TOOL_DEFINITIONS = [
   {
     name: 'bed/list',
     description: 'List authorized automation test environments with IP, build, license, and current occupancy summary.',
-    inputSchema: { type: 'object', additionalProperties: false, properties: { caller: { type: 'object' } } },
+    inputSchema: { type: 'object', additionalProperties: false, properties: {} },
     annotations: { ...READ_ANNOTATIONS },
   },
   {
@@ -50,7 +52,6 @@ export const AUTOMATION_PLATFORM_TOOL_DEFINITIONS = [
       type: 'object',
       additionalProperties: false,
       properties: {
-        caller: { type: 'object' },
         need: { type: 'object' },
         case_requirements: { type: 'array', items: { type: 'object' } },
       },
@@ -65,7 +66,6 @@ export const AUTOMATION_PLATFORM_TOOL_DEFINITIONS = [
       additionalProperties: false,
       required: ['inventory'],
       properties: {
-        caller: { type: 'object' },
         inventory: { type: 'object' },
         rules_identity_sha256: { type: 'string' },
         foreign_activity: { type: 'array', items: { type: 'string' } },
@@ -75,6 +75,7 @@ export const AUTOMATION_PLATFORM_TOOL_DEFINITIONS = [
       },
     },
     annotations: { ...MUTATE_ANNOTATIONS },
+    _meta: { [CONFIRMATION_ARGS_META]: ['foreign_activity_confirmed', 'topology_diff_confirmed'] },
   },
   {
     name: 'bed/share',
@@ -84,7 +85,6 @@ export const AUTOMATION_PLATFORM_TOOL_DEFINITIONS = [
       additionalProperties: false,
       required: ['bed_id', 'target_kind', 'target_id', 'op'],
       properties: {
-        caller: { type: 'object' },
         bed_id: { type: 'string' },
         target_kind: { type: 'string', enum: ['user', 'team'] },
         target_id: { type: 'string' },
@@ -101,7 +101,6 @@ export const AUTOMATION_PLATFORM_TOOL_DEFINITIONS = [
       additionalProperties: false,
       required: ['bed_id'],
       properties: {
-        caller: { type: 'object' },
         bed_id: { type: 'string' },
         booking_id: { type: 'string' },
         need: { type: 'object' },
@@ -110,6 +109,7 @@ export const AUTOMATION_PLATFORM_TOOL_DEFINITIONS = [
       },
     },
     annotations: { ...MUTATE_ANNOTATIONS },
+    _meta: { [CONFIRMATION_ARGS_META]: ['allow_partial_cases'] },
   },
   {
     name: 'bed/release',
@@ -119,7 +119,6 @@ export const AUTOMATION_PLATFORM_TOOL_DEFINITIONS = [
       additionalProperties: false,
       required: ['bed_id'],
       properties: {
-        caller: { type: 'object' },
         bed_id: { type: 'string' },
         booking_id: { type: 'string' },
       },
@@ -134,7 +133,6 @@ export const AUTOMATION_PLATFORM_TOOL_DEFINITIONS = [
       additionalProperties: false,
       required: ['bed_id', 'reason', 'confirmed'],
       properties: {
-        caller: { type: 'object' },
         bed_id: { type: 'string' },
         devices: { type: 'array', items: { type: 'string' } },
         reason: { type: 'string', minLength: 1, maxLength: 500 },
@@ -152,7 +150,6 @@ export const AUTOMATION_PLATFORM_TOOL_DEFINITIONS = [
       additionalProperties: false,
       required: ['bed_id'],
       properties: {
-        caller: { type: 'object' },
         bed_id: { type: 'string' },
         probe: { type: 'object' },
       },
@@ -167,7 +164,6 @@ export const AUTOMATION_PLATFORM_TOOL_DEFINITIONS = [
       additionalProperties: false,
       required: ['bed_id'],
       properties: {
-        caller: { type: 'object' },
         bed_id: { type: 'string' },
         probe: { type: 'object' },
       },
@@ -182,7 +178,6 @@ export const AUTOMATION_PLATFORM_TOOL_DEFINITIONS = [
       additionalProperties: false,
       required: ['bed_id'],
       properties: {
-        caller: { type: 'object' },
         bed_id: { type: 'string' },
         probe: { type: 'object' },
       },
@@ -197,7 +192,6 @@ export const AUTOMATION_PLATFORM_TOOL_DEFINITIONS = [
       additionalProperties: false,
       required: ['bed_id'],
       properties: {
-        caller: { type: 'object' },
         bed_id: { type: 'string' },
         confirmed: { type: 'boolean' },
         residual_cleanup_confirmed: { type: 'boolean' },
@@ -216,7 +210,6 @@ export const AUTOMATION_PLATFORM_TOOL_DEFINITIONS = [
       additionalProperties: false,
       required: ['bed_id', 'action'],
       properties: {
-        caller: { type: 'object' },
         bed_id: { type: 'string' },
         action: { type: 'string', enum: ['get', 'set', 'reset'] },
         current_step: { type: 'string' },
@@ -235,7 +228,6 @@ export const AUTOMATION_PLATFORM_TOOL_DEFINITIONS = [
       additionalProperties: false,
       required: ['bed_id', 'target_build'],
       properties: {
-        caller: { type: 'object' },
         bed_id: { type: 'string' },
         target_build: { type: 'string' },
         confirmed: { type: 'boolean' },
@@ -326,13 +318,13 @@ export function createAutomationPlatformMcpServer(deps: AutomationServerDeps, in
           return mcpReply({ ok: false, code: 'invalid_parameters', text: '参数无效：caller 身份对象字段不合要求。请核对调用者身份字段后重试。' });
         }
         if (!callerMatches(caller, claimed.data)) {
-          return mcpReply({ ok: false, code: 'permission_denied', text: '无权限：传入的 caller 身份与当前认证令牌所属账户不符，拒绝冒名调用。' });
+          return mcpReply({ ok: false, code: 'permission_denied', text: '无权限：传入的 caller 身份与当前认证令牌所属账户不符，拒绝冒名调用。', data: { count: 0, beds: [] } });
         }
       }
 
       if (name === 'bed/list') {
         const beds = deps.store.list(caller);
-        return mcpReply({ ok: true, text: `已列出授权可访问环境 ${beds.length} 套`, data: { beds } });
+        return mcpReply({ ok: true, text: `已列出授权可访问环境 ${beds.length} 套`, data: { count: beds.length, beds } });
       }
 
       if (name === 'bed/match') {

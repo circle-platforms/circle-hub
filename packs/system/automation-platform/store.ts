@@ -787,6 +787,9 @@ export class AutomationPlatformStore {
     };
 
     const report = await runAutomationPrecheck(engineInput);
+    if (probe.check_residuals || probe.bed_probe?.residual_observations || bed.residual_items.length > 0) {
+      bed.disclosed_residuals = [...report.residual_cleanup.known_ledger_items, ...report.residual_cleanup.foreign_items_to_clear];
+    }
     const formatted = formatAutomationPrecheckReport(report);
     const summaryPrefix = report.findings.some((f) => f.unknown_from_checker_error)
       ? `环境 ${input.bed_id} 预检查结果未知：预检执行器异常，未放行`
@@ -890,6 +893,7 @@ export class AutomationPlatformStore {
       };
     }
     if (!userConfirmed) {
+      bed.disclosed_residuals = [...allDisclosed];
       return {
         ok: false,
         code: 'invalid_parameters',
@@ -906,14 +910,15 @@ export class AutomationPlatformStore {
       };
     }
 
-    const approved = input.approved_items ?? probe.approved_items;
+    const approved = input.approved_items ?? probe.approved_items ?? bed.disclosed_residuals;
     const cleaned = await executeResidualCleanupWithRecheck({
       report: initialReport,
-      ...(approved ? { approvedItems: approved } : {}),
+      ...(approved !== undefined ? { approvedItems: approved } : {}),
       secrets: probe.secrets,
       clearFn: probe.clear_residuals,
       recheckResiduals: probe.recheck_residuals,
     });
+    delete bed.disclosed_residuals;
     bed.residual_items = [...cleaned.remaining];
     this.#recordAudit('clean', input.bed_id, caller.user_id, { cleared: cleaned.cleared, remaining: cleaned.remaining, ok: cleaned.ok });
     await this.#backing?.syncBed?.(bed);
@@ -1169,10 +1174,12 @@ export class AutomationPlatformStore {
         },
       };
     }
+    const baseText = result.error_text ?? `暂时不可用：环境 ${input.bed_id} 升级到 ${input.target_build} 未完成。请查看恢复状态后再试。`;
+    const recoveryNote = result.recoverable_state?.summary;
     return {
       ok: false,
       code: 'temporarily_unavailable',
-      text: result.error_text ?? `暂时不可用：环境 ${input.bed_id} 升级到 ${input.target_build} 未完成。请查看恢复状态后再试。`,
+      text: recoveryNote && !baseText.includes(recoveryNote) ? `${baseText}（${recoveryNote}）` : baseText,
       data: { upgrade: result },
     };
   }

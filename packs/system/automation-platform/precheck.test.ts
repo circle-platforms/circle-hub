@@ -394,4 +394,55 @@ describe('automation-platform 11-3 two-layer precheck engine & 9 InfoTest rules'
       assert.equal((confirmed.data as { ready: boolean }).ready, true);
     }
   });
+
+  test('S11-1 Rule #3 & S11-7: device_health key stays stable across device names, and bed/clean leaves post-disclosure residuals untouched', async () => {
+    const store = new AutomationPlatformStore();
+    const bedA = makeBed({
+      bed_id: 'bed-stable-a',
+      devices: [{ name: 'dut-alpha', role: 'load-balancer', management_ip: '192.0.2.30', interfaces: ['192.0.2.30/26'], dispatch_target: true, health: 'unreachable' }],
+    });
+    const bedB = makeBed({
+      bed_id: 'bed-stable-b',
+      devices: [{ name: 'dut-beta', role: 'load-balancer', management_ip: '192.0.2.31', interfaces: ['192.0.2.31/26'], dispatch_target: true, health: 'degraded' }],
+    });
+    store.register(OWNER, { inventory: bedA });
+    store.register(OWNER, { inventory: bedB });
+
+    const preA = await store.precheck(OWNER, { bed_id: 'bed-stable-a', probe: { layer: 'pre_compile_19' } });
+    const preB = await store.precheck(OWNER, { bed_id: 'bed-stable-b', probe: { layer: 'pre_compile_19' } });
+    assert.equal(preA.ok && preB.ok, true);
+    if (preA.ok && preB.ok) {
+      const fA = (preA.data.findings as Array<{ key: string; title_zh: string; device?: string }>).find((f) => f.device === 'dut-alpha');
+      const fB = (preB.data.findings as Array<{ key: string; title_zh: string; device?: string }>).find((f) => f.device === 'dut-beta');
+      assert.equal(fA?.key, 'device_health');
+      assert.equal(fB?.key, 'device_health');
+      assert.equal(fA?.title_zh, fB?.title_zh);
+    }
+
+    // S11-7: store.precheck records disclosed snapshot; items appearing afterward are NOT cleared by bed/clean
+    let deviceItems = ['acl old_disclosed'];
+    const pre = await store.precheck(OWNER, {
+      bed_id: 'bed-stable-a',
+      probe: {
+        layer: 'pre_dispatch_bed_6',
+        check_residuals: async () => [{ device: 'dut-alpha', foreign_items: deviceItems }],
+      },
+    });
+    assert.equal(pre.ok, true);
+    deviceItems = ['acl old_disclosed', 'acl added_after_precheck'];
+    const cleaned = await store.clean(OWNER, {
+      bed_id: 'bed-stable-a',
+      confirmed: true,
+      probe: {
+        layer: 'pre_dispatch_bed_6',
+        check_residuals: async () => [{ device: 'dut-alpha', foreign_items: deviceItems }],
+        clear_residuals: async (items) => {
+          deviceItems = deviceItems.filter((it) => !items.includes(`dut-alpha: ${it}`));
+        },
+        recheck_residuals: async () => [{ device: 'dut-alpha', foreign_items: deviceItems }],
+      },
+    });
+    assert.equal(cleaned.ok, false);
+    assert.deepEqual(deviceItems, ['acl added_after_precheck']);
+  });
 });

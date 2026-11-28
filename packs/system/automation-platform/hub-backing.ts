@@ -47,13 +47,21 @@ export function createHubTokenCallerResolver(
  * and optional `DispatchService` active-job guards so `test-bed` and `automation-platform` share one source of truth.
  */
 export function createHubAutomationBacking(deps: {
-  records: Pick<RecordsKit, 'store'>;
+  records: Pick<RecordsKit, 'store'> & Partial<Pick<RecordsKit, 'principals'>>;
   leases: Pick<LeaseService, 'register' | 'acquire' | 'release' | 'forceRelease' | 'registrations' | 'view'>;
   dispatch?: Pick<DispatchService, 'activeLeaseJobs'>;
   now?: () => Date;
 }): AutomationPlatformBacking {
   const nowIso = () => (deps.now?.() ?? new Date()).toISOString();
   const bookingRunIds = new Map<string, string>();
+  const deviceKeysOf = (bed: StoredBedRecord): string[] =>
+    bed.inventory.devices.map((d) => `bed/${bed.inventory.bed_id}/${d.name}`);
+  const activeBedEntries = async (bedId: string) => {
+    const view = await deps.leases.view('bed/', true).catch(() => ({ entries: [] }));
+    const prefix = `bed/${bedId}/`;
+    const legacy = `bed/${bedId}`;
+    return view.entries.filter((entry) => entry.key === legacy || entry.key.startsWith(prefix));
+  };
 
   const toRunId = (bookingId: string): string => {
     if (isId('run', bookingId)) return bookingId;
@@ -114,18 +122,21 @@ export function createHubAutomationBacking(deps: {
 
       const registrations = await deps.leases.registrations('bed/').catch(() => [] as Array<{ prefix: string; owner: string }>);
       const leased = await deps.leases.view('bed/', true).catch(() => ({ entries: [] }));
-      const byKey = new Map(leased.entries.map((entry) => [entry.key, entry]));
       const out: StoredBedRecord[] = [];
       for (const bed of latest.values()) {
         const clone = structuredClone(bed);
-        const prefix = `bed/${clone.inventory.bed_id}/`;
+        const bedId = clone.inventory.bed_id;
+        const prefix = `bed/${bedId}/`;
         const reg = registrations.find((r) => r.prefix === prefix);
         if (reg) clone.owner.user_id = reg.owner;
-        const activeLease = byKey.get(`bed/${clone.inventory.bed_id}`);
+        const activeLease = leased.entries.find((entry) => entry.key === `bed/${bedId}` || entry.key.startsWith(prefix));
         if (activeLease) {
+          const holderUser = activeLease.user && deps.records.principals
+            ? await deps.records.principals.get(activeLease.user).catch(() => null)
+            : null;
           clone.occupancy = {
             holder_id: activeLease.user ?? clone.occupancy?.holder_id ?? 'usr_unknown',
-            holder_display: clone.occupancy?.holder_display ?? activeLease.user ?? '占用成员',
+            holder_display: holderUser?.name ?? clone.occupancy?.holder_display ?? activeLease.user ?? '占用成员',
             since: activeLease.since,
             booking_id: activeLease.run,
           };
@@ -163,10 +174,20 @@ export function createHubAutomationBacking(deps: {
     },
 
     async onAcquire({ bed, caller, bookingId }): Promise<{ ok: true } | { ok: false; code?: CallErrorCategory; message: string }> {
+      const existing = await activeBedEntries(bed.inventory.bed_id);
+      if (existing.length > 0) {
+        const first = existing[0]!;
+        return {
+          ok: false,
+          code: 'occupied',
+          message: `已被占用：环境 ${bed.inventory.bed_id} 存在有效租约 ${first.key}${first.user ? `（持有者 ${first.user}，自 ${first.since} 起）` : ''}`,
+        };
+      }
       if (!isId('usr', caller.user_id)) return { ok: true };
       const run = toRunId(bookingId);
+      const keys = deviceKeysOf(bed);
       const outcome = await deps.leases.acquire({
-        keys: [`bed/${bed.inventory.bed_id}`],
+        keys: keys.length > 0 ? keys : [`bed/${bed.inventory.bed_id}`],
         prefix: 'bed/',
         holder: { user: caller.user_id, run },
       });
@@ -181,16 +202,18 @@ export function createHubAutomationBacking(deps: {
     },
 
     async onRelease({ bed, caller, bookingId }): Promise<{ ok: true } | { ok: false; code?: CallErrorCategory; message: string }> {
-      const key = `bed/${bed.inventory.bed_id}`;
+      const active = await activeBedEntries(bed.inventory.bed_id);
+      const keys = [...new Set([...deviceKeysOf(bed), ...active.map((e) => e.key)])];
       if (deps.dispatch) {
-        const active = await deps.dispatch.activeLeaseJobs([key]);
-        if (active.length > 0) {
-          return { ok: false, code: 'occupied', message: `已被占用：环境 ${bed.inventory.bed_id} 仍有未终态远端作业（${active.map((a) => a.job).join('、')}）` };
+        const activeJobs = await deps.dispatch.activeLeaseJobs(keys);
+        if (activeJobs.length > 0) {
+          return { ok: false, code: 'occupied', message: `已被占用：环境 ${bed.inventory.bed_id} 仍有未终态远端作业（${activeJobs.map((a) => a.job).join('、')}）` };
         }
       }
       if (!isId('usr', caller.user_id)) return { ok: true };
       const run = toRunId(bookingId);
-      const res = await deps.leases.release({ keys: [key], holder: { user: caller.user_id, run } });
+      const releaseKeys = active.length > 0 ? active.map((e) => e.key) : deviceKeysOf(bed);
+      const res = await deps.leases.release({ keys: releaseKeys, holder: { user: caller.user_id, run } });
       if (!res.ok && res.code !== 'LEASE_NO_ROW') {
         return { ok: false, code: 'permission_denied', message: res.message };
       }
@@ -198,15 +221,17 @@ export function createHubAutomationBacking(deps: {
     },
 
     async onForceRelease({ bed, caller, reason }): Promise<{ ok: true } | { ok: false; code?: CallErrorCategory; message: string }> {
-      const key = `bed/${bed.inventory.bed_id}`;
+      const active = await activeBedEntries(bed.inventory.bed_id);
+      const keys = [...new Set([...deviceKeysOf(bed), ...active.map((e) => e.key)])];
       if (deps.dispatch) {
-        const active = await deps.dispatch.activeLeaseJobs([key]);
-        if (active.length > 0) {
-          return { ok: false, code: 'occupied', message: `已被占用：环境 ${bed.inventory.bed_id} 尚有未终态远端作业（${active.map((a) => a.job).join('、')}），禁止强制释放` };
+        const activeJobs = await deps.dispatch.activeLeaseJobs(keys);
+        if (activeJobs.length > 0) {
+          return { ok: false, code: 'occupied', message: `已被占用：环境 ${bed.inventory.bed_id} 尚有未终态远端作业（${activeJobs.map((a) => a.job).join('、')}），禁止强制释放` };
         }
       }
       if (!isId('usr', caller.user_id)) return { ok: true };
-      const res = await deps.leases.forceRelease({ keys: [key], by: caller.user_id, reason });
+      const forceKeys = active.length > 0 ? active.map((e) => e.key) : deviceKeysOf(bed);
+      const res = await deps.leases.forceRelease({ keys: forceKeys, by: caller.user_id, reason });
       if (!res.ok && res.code !== 'LEASE_NO_ROW') {
         return { ok: false, code: 'occupied', message: res.message };
       }

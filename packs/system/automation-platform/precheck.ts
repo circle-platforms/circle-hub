@@ -246,7 +246,7 @@ function normalizeBedFindings(bed: StoredBedRecord | undefined, secrets: Readonl
   for (const dev of bed.inventory.devices) {
     if (dev.health !== 'healthy') {
       out.push({
-        key: `device_health:${dev.name}`,
+        key: 'device_health',
         title_zh: titleForPrecheckKey('device_health'),
         owner_component: 'automation_platform',
         device: dev.name,

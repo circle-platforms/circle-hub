@@ -91,12 +91,17 @@ describe('automation-platform Hub PostgreSQL, LeaseService & Bearer token backin
     assert.equal(spoof.isError, true);
     assert.equal((spoof.structuredContent as { code?: string }).code, 'permission_denied');
 
-    // Share with team & acquire via MCP -> holds real PG lease row `bed/bed-pg-1` visible to test-bed/leases!
+    // Share with team & acquire via MCP -> holds real PG device lease keys (`bed/<bed_id>/<device>`) shared with test-bed!
     await ownerMcp.call('bed/share', { bed_id: 'bed-pg-1', target_kind: 'team', target_id: team.id, op: 'grant' });
     const acq = await ownerMcp.call('bed/acquire', { bed_id: 'bed-pg-1' });
     assert.equal(acq.isError, false, JSON.stringify(acq));
     const liveLeases = await leases.view('bed/', true);
-    assert.equal(liveLeases.entries.some((e) => e.key === 'bed/bed-pg-1' && e.user === owner.id), true);
+    assert.equal(liveLeases.entries.some((e) => e.key === 'bed/bed-pg-1/dut0' && e.user === owner.id), true);
+    assert.equal(liveLeases.entries.some((e) => e.key === 'bed/bed-pg-1/client0' && e.user === owner.id), true);
+
+    // test-bed format lease acquire on dut0 is blocked while automation-platform holds bed-pg-1
+    const tbConflict = await leases.acquire({ keys: ['bed/bed-pg-1/dut0'], prefix: 'bed/', holder: { user: colleague.id, run: 'run_01m5h9zh07x7amhg4bwmye5yhw' } });
+    assert.equal(tbConflict.ok, false);
 
     // Colleague cannot acquire while held in shared PG LeaseService
     const blocked = await colleagueMcp.call('bed/acquire', { bed_id: 'bed-pg-1' });
@@ -122,5 +127,18 @@ describe('automation-platform Hub PostgreSQL, LeaseService & Bearer token backin
     if (reloadedProgress.ok) {
       assert.equal((reloadedProgress.data.progress as { current_step: string }).current_step, 'register');
     }
+
+    // Release via MCP -> test-bed LeaseService acquire succeeds, and blocks automation-platform bed/acquire & shows up in init()
+    const rel = await ownerMcp.call('bed/release', { bed_id: 'bed-pg-1' });
+    assert.equal(rel.isError, false, JSON.stringify(rel));
+    const tbRun = 'run_01m5h9zh07x7amhg4bwmye5yhx';
+    const tbAcquire = await leases.acquire({ keys: ['bed/bed-pg-1/dut0'], prefix: 'bed/', holder: { user: colleague.id, run: tbRun } });
+    assert.equal(tbAcquire.ok, true);
+    const apAfterTb = await ownerMcp.call('bed/acquire', { bed_id: 'bed-pg-1' });
+    assert.equal(apAfterTb.isError, true);
+    assert.equal((apAfterTb.structuredContent as { code?: string }).code, 'occupied');
+    const seenAfterTb = new AutomationPlatformStore({ backing: createHubAutomationBacking({ records, leases }) });
+    await seenAfterTb.init();
+    assert.equal(seenAfterTb.getRaw('bed-pg-1')?.occupancy?.holder_id, colleague.id);
   });
 });
