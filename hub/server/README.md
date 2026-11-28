@@ -913,6 +913,34 @@ pages and tools described elsewhere in this README are what exists.
 18. **The knowledge views do not make start_run open-world**: the server names their system (`KNOWLEDGE_VIEW_SYSTEM`,
     pinned by a test to hub/knowledge's `VIEW_SYSTEM`) instead of importing hub/knowledge, as decision 10.
 19. **A valid answer is never lost to its text** (`fallbackText`, the reason in the admin note).
+20. **The bot host is told where to use its credential.** The frame the Hub hands the host carries
+    `mcpDelegation: { token, url, certificateSha256? }` (`bot-delegation.ts`; built in `personal-bot.ts` for the member door
+    and for the two channel actions that reach the host). `url` is the origin the request that caused the call reached the Hub
+    on (`issuerOf`, the issuer OAuth uses), when that origin is one of the Hub's own, plus `/mcp`; a request from any other
+    origin gets no credential at all, because the host starts knowing nothing of the Hub and must never guess an address for a
+    member's credential. `certificateSha256` (64 lowercase hex digits; the console shows the same bytes as `AA:BB:...`) is the
+    SHA-256 of the server certificate the built-in HTTPS listener serves, not the authority's that `circle-hub tls status`
+    prints, and is present only when that request arrived on that listener: behind the configured proxy or over plain HTTP the
+    host would not meet the Hub's certificate. The token is the only secret: `redactDelegationTokens` still masks it in logs and
+    records, the address stays.
+21. **The approval mode is the member's setting, and the Hub keeps it** (`bot_conversation_states.mode`; `personal-bot.ts`,
+    `bot-mode.ts`, `PgBotStore.setConversationMode` and `recordHostState`). The host works with the mode it was told; a host
+    that was away, restarted or never received a `set_mode` says its own default (auto) in every answer. So: (1) only the member
+    changes the mode, by `set_mode` or by the `mode` a `send` or `new` carries (`ChatOperationV2`), and it is kept only once
+    the host has accepted it, or while the host is away (socket absent) for a conversation the Hub already has a row for; a
+    conversation the Hub knows nothing of cannot be told from another member's, so it answers `503 BOT_UPSTREAM_UNAVAILABLE`
+    and writes nothing, and a setting the host refuses (or any other error) is not kept either; a setting kept while the host
+    is away is answered `200` with `host_told: false` and a note, so that kept is not read as done; (2) what the host reports
+    (status, place in the queue, the question it waits on) is kept as before, but its mode never replaces a kept one, it only
+    starts a conversation the Hub has not seen; (3) a `send` that names no mode carries the kept one in the `op` it hands the
+    host, so the host is told with the next call; (4) every answer about a conversation shows the kept mode, over a host that
+    says another one (`withKeptModes`). Limit: the channel's `inbound` names no conversation (the host picks the member's
+    current one, which the Hub does not track), so a mode set while the host was away reaches the host with his next `send`
+    from Circle, not with a chat-platform message.
+22. **A decision is the member's first answer** (`recordDecision`, README of records, decision 21): the same answer again is
+    passed on to the host once more and answered `200`, a different one is `409 BOT_CONFLICT` and is not passed on. An answer
+    is recorded before it is passed on; one that could not be delivered (the host is away) stays the answer, and the same one
+    sent again is delivered; it cannot be changed to another.
 
 ## Limits
 

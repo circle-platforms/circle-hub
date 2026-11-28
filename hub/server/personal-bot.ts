@@ -18,7 +18,8 @@ import {
   sendBotJson,
 } from './access-auth.ts';
 import type { ServerDeps } from './api.ts';
-import { redactDelegationTokens, type BotDelegationManager } from './bot-delegation.ts';
+import { redactDelegationTokens, type BotDelegationManager, type BotHostCredential } from './bot-delegation.ts';
+import { conversationsIn, withKeptModes } from './bot-mode.ts';
 import {
   commitChannelStagedFiles,
   deliverFileToWorkspace,
@@ -655,11 +656,12 @@ export async function handleBot(
         );
       }
     }
-    if (op.data.action === 'set_mode' && botStore) {
-      await botStore.upsertConversationState(principal.id, {
-        conversation_id: op.data.conversation,
-        mode: op.data.mode,
-      });
+    // The approval mode is the member's setting and the Hub keeps it: a send that names none carries the one kept for its conversation,
+    // so a host that was away, restarted or never got the setting is told with the next call.
+    let hostOp: ChatOperationV2 = op.data;
+    if (op.data.action === 'send' && op.data.mode === undefined && botStore) {
+      const kept = await botStore.getConversationState(principal.id, op.data.conversation);
+      if (kept !== null) hostOp = { ...op.data, mode: kept.mode };
     }
     const identity =
       (op.data.action === 'send' || op.data.action === 'decide') && (await deps.records.vault.has(identityProfileName))
@@ -675,17 +677,18 @@ export async function handleBot(
       botStore ? botStore.listSecrets(principal.id).catch(() => []) : Promise.resolve([]),
     ]);
     const concurrencyLimit = botSettings?.concurrency_limit ?? 4;
-    const delegatedToken = delegation ? delegation.mint(principal.id) : undefined;
+    const credential = delegation?.credentialFor(req, principal.id) ?? null;
+    const delegatedToken = credential?.token;
     const result = await callBot(deps.config.dataDir, {
       owner: principal.id,
-      op: op.data,
+      op: hostOp,
       version,
       config,
       configVersion,
       route,
       ...(workspace ? { workspace } : {}),
       limits: { concurrencyLimit },
-      ...(delegatedToken ? { mcpDelegation: { token: delegatedToken } } : {}),
+      ...(credential ? { mcpDelegation: credential } : {}),
       ...(memberSecrets.length > 0 ? { memberSecrets } : {}),
     });
     if (
@@ -694,8 +697,24 @@ export async function handleBot(
       (op.data.action === 'set_mode' || op.data.action === 'list_conversations' || op.data.action === 'queue_status')
     ) {
       if (op.data.action === 'set_mode') {
-        const state = await botStore.getConversationState(principal.id, op.data.conversation);
-        return sendBotJson(res, 200, { conversation: op.data.conversation, mode: state?.mode ?? op.data.mode, state });
+        // The host is away. The setting is the member's: for a conversation of his that the Hub knows it is kept, and the host is told
+        // with the next send. One the Hub knows nothing of cannot be told from another member's, so it is not taken.
+        if ((await botStore.getConversationState(principal.id, op.data.conversation)) === null) {
+          return sendBotJson(
+            res,
+            503,
+            botError('BOT_UPSTREAM_UNAVAILABLE', '机器人宿主暂不可用，这个会话的审批设置没有保存', '请稍后重试；若持续出现请联系管理员检查宿主进程'),
+          );
+        }
+        const state = await botStore.setConversationMode(principal.id, op.data.conversation, op.data.mode);
+        // Kept is not told: the answer says that the host has not heard of it, so it is not read as the bot already working so.
+        return sendBotJson(res, 200, {
+          conversation: op.data.conversation,
+          mode: state.mode,
+          state,
+          host_told: false,
+          note: '机器人宿主暂不可用：这个审批设置已由 Hub 记下，宿主回来后随你的下一条消息送到。',
+        });
       }
       if (op.data.action === 'list_conversations') {
         return sendBotJson(res, 200, { conversations: await botStore.listConversationStates(principal.id) });
@@ -729,6 +748,13 @@ export async function handleBot(
             ? op.data.conversation
             : null;
       if (convId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(convId)) {
+        // The mode the member put on this call, which the host has accepted, is kept as he set it, for the conversation he named (a new
+        // one is the conversation the host made); what the host reports never replaces it.
+        const asked =
+          op.data.action === 'set_mode' || op.data.action === 'send'
+            ? op.data.mode === undefined ? null : { conversation: op.data.conversation, mode: op.data.mode }
+            : op.data.action === 'new' && op.data.mode !== undefined ? { conversation: convId, mode: op.data.mode } : null;
+        if (asked !== null) await botStore.setConversationMode(principal.id, asked.conversation, asked.mode);
         const modeVal = bodyObj.mode === 'auto' || bodyObj.mode === 'manual' ? bodyObj.mode : undefined;
         const statusVal =
           typeof bodyObj.status === 'string' &&
@@ -742,7 +768,7 @@ export async function handleBot(
         const pending = 'pending_interaction' in bodyObj ? bodyObj.pending_interaction ?? null : undefined;
         if (modeVal !== undefined || statusVal !== undefined || queuePos !== undefined || pending !== undefined) {
           await botStore
-            .upsertConversationState(principal.id, {
+            .recordHostState(principal.id, {
               conversation_id: convId,
               ...(modeVal !== undefined ? { mode: modeVal } : {}),
               ...(statusVal !== undefined ? { status: statusVal } : {}),
@@ -752,6 +778,8 @@ export async function handleBot(
             .catch(() => undefined);
         }
       }
+      // What he reads about a conversation is the mode the Hub keeps for it, not the host's default.
+      result.body = withKeptModes(result.body, await botStore.conversationModes(principal.id, conversationsIn(result.body)));
     }
     if (op.data.action === 'discover' && result.status === 200 && (await deps.records.vault.has(profileName))) {
       const profile = await readBotProfile(deps.records.vault);
@@ -1198,7 +1226,7 @@ async function handleChannelInbound(
   issuer: string,
   channelId: string,
   bot: string,
-  delegation?: BotDelegationManager,
+  credentialFor?: (memberId: string) => BotHostCredential | null,
 ): Promise<void> {
   if (!op.text.trim() && !op.files?.length) {
     return sendBotJson(
@@ -1340,7 +1368,7 @@ async function handleChannelInbound(
     botStore ? botStore.getSettings().catch(() => null) : Promise.resolve(null),
     botStore ? botStore.listSecrets(member.id).catch(() => []) : Promise.resolve([]),
   ]);
-  const delegatedToken = delegation ? delegation.mint(member.id) : undefined;
+  const credential = credentialFor?.(member.id) ?? null;
   const result = await callBot(deps.config.dataDir, {
     owner: member.id,
     op: {
@@ -1355,7 +1383,7 @@ async function handleChannelInbound(
     route: { source: 'channel', issuer, subject: op.subject },
     ...(workspace ? { workspace } : {}),
     limits: { concurrencyLimit: botSettings?.concurrency_limit ?? 4 },
-    ...(delegatedToken ? { mcpDelegation: { token: delegatedToken } } : {}),
+    ...(credential ? { mcpDelegation: credential } : {}),
     ...(memberSecrets.length > 0 ? { memberSecrets } : {}),
   });
   if (result.status >= 400) {
@@ -1433,6 +1461,8 @@ export async function handleBotChannel(
     const issuer = identityIssuer(identity.tenant);
     const channelId = sha256Hex(JSON.stringify([issuer, channel.bot]));
     const op = parsed.data;
+    // The host is given the Hub's address (as the adapter's request reached it) together with the credential it acts as the member with.
+    const credentialFor = delegation ? (memberId: string) => delegation.credentialFor(req, memberId) : undefined;
     if (op.action === 'receipt') return handleChannelReceipt(res, deps, op, channelId);
     if (op.action === 'next') return handleChannelNext(res, deps, issuer, channelId);
     const member = await deps.records.principals.externalMember(issuer, op.subject);
@@ -1465,7 +1495,7 @@ export async function handleBotChannel(
         }
       }
       const workspace = await ensureBotMemberWorkspace(deps.config.dataDir, member.id).catch(() => null);
-      const delegatedToken = delegation ? delegation.mint(member.id) : undefined;
+      const credential = credentialFor?.(member.id) ?? null;
       const result = await callBot(deps.config.dataDir, {
         owner: member.id,
         op: {
@@ -1479,7 +1509,7 @@ export async function handleBotChannel(
         configVersion,
         route: { source: 'channel', issuer, subject: op.subject },
         ...(workspace ? { workspace } : {}),
-        ...(delegatedToken ? { mcpDelegation: { token: delegatedToken } } : {}),
+        ...(credential ? { mcpDelegation: credential } : {}),
       });
       if (result.status >= 400) {
         const mapped = mapHostError(result.status, result.body);
@@ -1487,7 +1517,7 @@ export async function handleBotChannel(
       }
       return sendBotJson(res, result.status, result.body);
     }
-    return handleChannelInbound(res, deps, member, op, issuer, channelId, channel.bot, delegation);
+    return handleChannelInbound(res, deps, member, op, issuer, channelId, channel.bot, credentialFor);
   } finally {
     hold.release();
   }

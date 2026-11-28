@@ -31,7 +31,7 @@ import {
   pruneExpiredBotFiles,
 } from './bot-files.ts';
 import { botError } from './access-auth.ts';
-import { createBotDelegationManager } from './bot-delegation.ts';
+import { certificateSha256Of, createBotDelegationManager } from './bot-delegation.ts';
 import { botMemberSecretsPath, botSessionsPath, handleBotMemberSecrets, handleBotSessions } from './bot-sync.ts';
 import { chatPath, handleBot, handleBotChannel, isBotEnabled, isBotEnabledForPrincipal, maskVaultSecrets, refreshChannel, syncHostOnStartup } from './personal-bot.ts';
 import { CIRCLE_LOGIN_PATH, handleCircleLogin } from './circle-login.ts';
@@ -154,7 +154,17 @@ export function createApp(deps: ServerDeps, options: AppOptions & BotAppTimeoutO
     && request.socket.remoteAddress?.replace(/^::ffff:/, '') === proxyPeer);
   const clients = new DeclaredClients(deps);
   // Defer reading deps.records until verification so listener checks can build an app without records.
-  const botDelegation = createBotDelegationManager({ get: (id: string) => deps.records.principals.get(id) }, { now: clock });
+  // The bot host uses a delegated credential at this request's own origin (the issuer OAuth uses), when that is one of the Hub's own
+  // origins; the certificate the Hub serves goes with it only when the request arrived on the Hub's own HTTPS listener.
+  const hostCertificate = options.tls === undefined ? null : certificateSha256Of(options.tls.cert);
+  const botDelegation = createBotDelegationManager({ get: (id: string) => deps.records.principals.get(id) }, {
+    now: clock,
+    endpoint: (request) => {
+      const origin = issuerOf(request, secureRequest(request));
+      if (!origins.has(origin)) return null;
+      return { url: `${origin}/mcp`, ...(encrypted(request) && hostCertificate !== null ? { certificateSha256: hostCertificate } : {}) };
+    },
+  });
   const mcpOptions = { deps, traces: options.observation?.traces, serverVersion: packageVersion(), log, budget, clients, resourceMetadata: (request: IncomingMessage) => resourceMetadataUrl(request, secureRequest(request)), ...(options.keepalive ? { keepalive: options.keepalive } : {}), ...(options.health ? { sessions: options.health.sessions } : {}), verifyBotDelegation: botDelegation.verify };
   // Read when a request comes: an app may be created before its records are (the listener checks build one without).
   const oauthOptions = { get principals() { return deps.records.principals; }, botEnabled: () => isBotEnabled(deps.records?.vault), store: authorizations, registrations, secureRequest, log };

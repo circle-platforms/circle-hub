@@ -60,6 +60,16 @@ export interface BotInteractionDecision {
   decided_at: string;
 }
 
+/** What a write to the state of a conversation may name; a field left out keeps what is stored. */
+export interface ConversationStateInput {
+  conversation_id: string;
+  mode?: BotApprovalMode;
+  status?: BotConversationStatus;
+  mindmaps?: string[];
+  pending_interaction?: unknown | null;
+  queue_position?: number | null;
+}
+
 export interface SessionListFilter {
   origin?: BotConversationOrigin;
   query?: string;
@@ -495,17 +505,52 @@ export class PgBotStore {
     return res.rows.map(mapConversationRow);
   }
 
-  async upsertConversationState(
-    owner: string,
-    input: {
-      conversation_id: string;
-      mode?: BotApprovalMode;
-      status?: BotConversationStatus;
-      mindmaps?: string[];
-      pending_interaction?: unknown | null;
-      queue_position?: number | null;
-    },
-  ): Promise<BotConversationState> {
+  /** The modes the Hub keeps for these conversations of one member; a conversation it keeps no row for is not in the map. Keys are lower case. */
+  async conversationModes(owner: string, conversationIds: readonly string[]): Promise<Map<string, BotApprovalMode>> {
+    const ids = [...new Set(conversationIds.filter((id) => UUID_RE.test(id)).map((id) => id.toLowerCase()))];
+    if (!USER_ID.test(owner) || ids.length === 0) return new Map();
+    const res = await this.#db.query(
+      'SELECT conversation_id, mode FROM bot_conversation_states WHERE owner = $1 AND conversation_id = ANY($2::uuid[])',
+      [owner, ids],
+    );
+    return new Map(res.rows.map((row) => [String(row.conversation_id).toLowerCase(), BotApprovalModeSchema.parse(row.mode)]));
+  }
+
+  /**
+   * The approval mode the member set for a conversation, which the Hub keeps. One statement that touches only the mode (a first write
+   * creates the row with the other fields at their defaults), so it cannot undo what the host reported at the same moment.
+   */
+  async setConversationMode(owner: string, conversationId: string, mode: BotApprovalMode): Promise<BotConversationState> {
+    await this.#requireActiveMember(owner);
+    if (!UUID_RE.test(conversationId)) throw new TypeError('invalid conversation uuid');
+    const row = (
+      await this.#db.query(
+        `INSERT INTO bot_conversation_states (owner, conversation_id, mode, updated_at)
+         VALUES ($1, $2, $3, $4)
+         ON CONFLICT (owner, conversation_id) DO UPDATE SET mode = EXCLUDED.mode, updated_at = EXCLUDED.updated_at
+         RETURNING owner, conversation_id, mode, status, mindmaps, pending_interaction, queue_position, updated_at`,
+        [owner, conversationId, BotApprovalModeSchema.parse(mode), this.#now().toISOString()],
+      )
+    ).rows[0];
+    return mapConversationRow(row);
+  }
+
+  /**
+   * What the bot host reported about a conversation: where it stands, its place in the queue and what it waits on. The approval mode
+   * is the member's setting and belongs to the Hub, so a report never changes the mode of a conversation the Hub has a row for (the
+   * host says its own default after it was away or restarted); a conversation the Hub has not seen yet starts with the mode the host
+   * reports, or auto.
+   */
+  async recordHostState(owner: string, input: ConversationStateInput): Promise<BotConversationState> {
+    return this.#writeConversationState(owner, input, true);
+  }
+
+  /** Writes a conversation's state as given, mode included; what the member sets goes through setConversationMode. */
+  async upsertConversationState(owner: string, input: ConversationStateInput): Promise<BotConversationState> {
+    return this.#writeConversationState(owner, input, false);
+  }
+
+  async #writeConversationState(owner: string, input: ConversationStateInput, keepMode: boolean): Promise<BotConversationState> {
     await this.#requireActiveMember(owner);
     if (!UUID_RE.test(input.conversation_id)) throw new TypeError('invalid conversation uuid');
     const at = this.#now().toISOString();
@@ -518,7 +563,7 @@ export class PgBotStore {
         )
       ).rows[0];
       const existing = prior ? mapConversationRow(prior) : null;
-      const mode = input.mode !== undefined ? BotApprovalModeSchema.parse(input.mode) : existing?.mode ?? 'auto';
+      const mode = keepMode && existing !== null ? existing.mode : input.mode !== undefined ? BotApprovalModeSchema.parse(input.mode) : existing?.mode ?? 'auto';
       const status =
         input.status !== undefined ? BotConversationStatusSchema.parse(input.status) : existing?.status ?? 'idle';
       const mindmaps = input.mindmaps !== undefined ? [...new Set(input.mindmaps)] : existing?.mindmaps ?? [];
@@ -532,7 +577,7 @@ export class PgBotStore {
              (owner, conversation_id, mode, status, mindmaps, pending_interaction, queue_position, updated_at)
            VALUES ($1, $2, $3, $4, $5::text[], $6::jsonb, $7, $8)
            ON CONFLICT (owner, conversation_id) DO UPDATE SET
-             mode = EXCLUDED.mode,
+             mode = ${keepMode ? 'bot_conversation_states.mode' : 'EXCLUDED.mode'},
              status = EXCLUDED.status,
              mindmaps = EXCLUDED.mindmaps,
              pending_interaction = EXCLUDED.pending_interaction,
@@ -556,6 +601,12 @@ export class PgBotStore {
     });
   }
 
+  /**
+   * A decision is written once: the first answer to an interaction is the answer, and nothing rewrites or removes it afterwards (the
+   * runtime role has no UPDATE on bot_interaction_decisions, so there is no row lock either). The first answer is claimed by an
+   * insert that cannot be duplicated, and what is stored is then read back: the same answer again is a `duplicate`, a different one a
+   * `conflict` that changes nothing. Two answers arriving together are decided by which insert the database lets through.
+   */
   async recordDecision(
     owner: string,
     input: {
@@ -571,24 +622,11 @@ export class PgBotStore {
     const answers = input.answers ?? null;
     const at = this.#now().toISOString();
     return this.#db.transaction(async (tx) => {
-      const existing = (
-        await this.#db.query(
-          'SELECT owner, conversation_id, interaction_id, decision, answers, decided_at FROM bot_interaction_decisions WHERE owner = $1 AND conversation_id = $2 AND interaction_id = $3 FOR UPDATE',
-          [owner, input.conversation_id, input.interaction_id],
-          tx,
-        )
-      ).rows[0];
-      if (existing) {
-        const mapped = mapDecisionRow(existing);
-        const same =
-          mapped.decision === decision &&
-          canonicalize(mapped.answers ?? null) === canonicalize(answers ?? null);
-        return { status: same ? 'duplicate' : 'conflict', row: mapped };
-      }
-      const inserted = (
+      const claimed = (
         await this.#db.query(
           `INSERT INTO bot_interaction_decisions (owner, conversation_id, interaction_id, decision, answers, decided_at)
            VALUES ($1, $2, $3, $4, $5::jsonb, $6)
+           ON CONFLICT (owner, conversation_id, interaction_id) DO NOTHING
            RETURNING owner, conversation_id, interaction_id, decision, answers, decided_at`,
           [
             owner,
@@ -601,12 +639,26 @@ export class PgBotStore {
           tx,
         )
       ).rows[0];
-      await this.#db.query(
-        'UPDATE bot_conversation_states SET pending_interaction = NULL, updated_at = $3 WHERE owner = $1 AND conversation_id = $2',
-        [owner, input.conversation_id, at],
-        tx,
-      );
-      return { status: 'recorded', row: mapDecisionRow(inserted) };
+      if (claimed) {
+        await this.#db.query(
+          'UPDATE bot_conversation_states SET pending_interaction = NULL, updated_at = $3 WHERE owner = $1 AND conversation_id = $2',
+          [owner, input.conversation_id, at],
+          tx,
+        );
+        return { status: 'recorded', row: mapDecisionRow(claimed) };
+      }
+      const stored = (
+        await this.#db.query(
+          'SELECT owner, conversation_id, interaction_id, decision, answers, decided_at FROM bot_interaction_decisions WHERE owner = $1 AND conversation_id = $2 AND interaction_id = $3',
+          [owner, input.conversation_id, input.interaction_id],
+          tx,
+        )
+      ).rows[0];
+      // The insert found the answer of someone who got there first; it can only be gone again when the member was deleted meanwhile.
+      if (!stored) throw new ConflictError('这个决定记录刚被删除，请重新提交');
+      const mapped = mapDecisionRow(stored);
+      const same = mapped.decision === decision && canonicalize(mapped.answers ?? null) === canonicalize(answers ?? null);
+      return { status: same ? 'duplicate' : 'conflict', row: mapped };
     });
   }
 }
