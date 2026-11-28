@@ -6,6 +6,7 @@ import {z} from 'zod';
 import {TOOLS} from '../../contracts/src/tools.ts';
 import {KnowledgeSyncDiscovery,PERSONAL_SYNC_CAPABILITIES,KNOWLEDGE_MCP_CAPABILITIES} from '../../contracts/src/sync.ts';
 import {sendJson,sendText} from './http.ts';
+import {componentEndpointPath} from './component-path.ts';
 
 export const SYNC_DISCOVERY_PATH='/.well-known/knowledge-sync';
 /** Route templates stay fixed relative to this base: the idempotency hash of a request includes the template. */
@@ -27,6 +28,8 @@ const MCP_CAPABILITIES=Object.freeze({
 
 export interface SyncDiscoveryOptions {
   minCircleVersion?: string;
+  /** The components this Hub hosts (D06 R[8]): each is listed with its MCP endpoint on the issuer's origin, sorted by id; none listed, no member. */
+  components?: readonly {id:string;title:string}[];
 }
 
 export function knowledgeSyncDiscovery(issuer:string,options:SyncDiscoveryOptions={}):z.infer<typeof KnowledgeSyncDiscovery>{
@@ -38,6 +41,7 @@ export function knowledgeSyncDiscovery(issuer:string,options:SyncDiscoveryOption
   local_tools:{base_url:issuer+LOCAL_TOOLS_BASE},
   ...(options.minCircleVersion!==undefined?{min_circle_version:options.minCircleVersion}:{}),
   mcp:{endpoint:issuer+MCP_PATH,capabilities:MCP_CAPABILITIES},
+  ...(options.components!==undefined&&options.components.length>0?{components:[...options.components].sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0).map(({id,title})=>({id,title,endpoint:issuer+componentEndpointPath(id)}))}:{}),
  });
 }
 

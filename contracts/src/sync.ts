@@ -89,7 +89,14 @@ export const KNOWLEDGE_MCP_CAPABILITIES=Object.freeze({teamMemoryRead:'team-memo
 const CapabilityName=z.string().regex(/^[a-z][a-z0-9-]{0,63}$/);
 const sortedNames=(a:readonly string[])=>a.every((v,i)=>i===0||a[i-1]<v);
 const HttpUrl=z.url({protocol:/^https?$/}).max(2000);
+/** The origin of a URL, null for text that is not one (a refinement also runs on a document whose members already failed). */
+const originOf=(url:string):string|null=>{try{return new URL(url).origin;}catch{return null;}};
 const McpToolUse=z.strictObject({tool:z.string().regex(/^[a-z][a-z0-9_]{0,63}$/),argument:z.string().regex(/^[a-z][a-z0-9_]{0,63}$/),fixed:z.record(z.string(),z.union([z.string(),z.boolean()])).optional()});
+/** A component's own name: lowercase letters, digits and hyphens, at most 64 characters (the path /components/<id>/ addresses it). */
+export const HOSTED_COMPONENT_ID=/^[a-z0-9][a-z0-9-]{0,63}$/;
+/** One hosted component in the discovery document: its id, a short name for people (at most 120 characters) and the absolute URL of its MCP endpoint. */
+const ComponentEntry=z.strictObject({id:z.string().regex(HOSTED_COMPONENT_ID),title:z.string().min(1).max(120),endpoint:HttpUrl});
+export type HostedComponentEntry=z.infer<typeof ComponentEntry>;
 /** RFC 8615 document at `/.well-known/knowledge-sync`. Unauthenticated; it names addresses and capabilities, nothing private. */
 export const KnowledgeSyncDiscovery=z.strictObject({
  schema:z.literal('knowledge-sync-discovery@1'),
@@ -99,7 +106,9 @@ export const KnowledgeSyncDiscovery=z.strictObject({
  local_tools:z.strictObject({base_url:HttpUrl}),
  min_circle_version:MinSemverVersion.optional().describe('minimum Circle client version required by this Hub (MAJOR.MINOR.PATCH, no ranges); absent when unconfigured'),
  mcp:z.strictObject({endpoint:HttpUrl,capabilities:z.record(CapabilityName,McpToolUse)}).optional(),
-});
+ components:z.array(ComponentEntry).min(1).max(64).refine(list=>new Set(list.map(entry=>entry.id)).size===list.length,'unique component ids').optional()
+  .describe('components the Hub hosts in its own process, each reached at its endpoint with the caller\'s own Hub access token; absent when the Hub hosts none (D06 R[8])'),
+}).refine(document=>document.components===undefined||document.components.every(entry=>{const origin=originOf(entry.endpoint);return origin!==null&&origin===originOf(document.issuer);}),'every component endpoint is on the origin of the issuer');
 Object.assign(PERSONAL_SYNC_SCHEMAS,{'knowledge-sync-discovery@1':KnowledgeSyncDiscovery});
 
 /**
