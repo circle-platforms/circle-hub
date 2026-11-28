@@ -18,7 +18,7 @@ import {
   sendBotJson,
 } from './access-auth.ts';
 import type { ServerDeps } from './api.ts';
-import { redactDelegationTokens, type BotDelegationManager } from './bot-delegation.ts';
+import { redactDelegationTokens, type BotDelegationManager, type BotHostCredential } from './bot-delegation.ts';
 import {
   commitChannelStagedFiles,
   deliverFileToWorkspace,
@@ -675,7 +675,8 @@ export async function handleBot(
       botStore ? botStore.listSecrets(principal.id).catch(() => []) : Promise.resolve([]),
     ]);
     const concurrencyLimit = botSettings?.concurrency_limit ?? 4;
-    const delegatedToken = delegation ? delegation.mint(principal.id) : undefined;
+    const credential = delegation?.credentialFor(req, principal.id) ?? null;
+    const delegatedToken = credential?.token;
     const result = await callBot(deps.config.dataDir, {
       owner: principal.id,
       op: op.data,
@@ -685,7 +686,7 @@ export async function handleBot(
       route,
       ...(workspace ? { workspace } : {}),
       limits: { concurrencyLimit },
-      ...(delegatedToken ? { mcpDelegation: { token: delegatedToken } } : {}),
+      ...(credential ? { mcpDelegation: credential } : {}),
       ...(memberSecrets.length > 0 ? { memberSecrets } : {}),
     });
     if (
@@ -1198,7 +1199,7 @@ async function handleChannelInbound(
   issuer: string,
   channelId: string,
   bot: string,
-  delegation?: BotDelegationManager,
+  credentialFor?: (memberId: string) => BotHostCredential | null,
 ): Promise<void> {
   if (!op.text.trim() && !op.files?.length) {
     return sendBotJson(
@@ -1340,7 +1341,7 @@ async function handleChannelInbound(
     botStore ? botStore.getSettings().catch(() => null) : Promise.resolve(null),
     botStore ? botStore.listSecrets(member.id).catch(() => []) : Promise.resolve([]),
   ]);
-  const delegatedToken = delegation ? delegation.mint(member.id) : undefined;
+  const credential = credentialFor?.(member.id) ?? null;
   const result = await callBot(deps.config.dataDir, {
     owner: member.id,
     op: {
@@ -1355,7 +1356,7 @@ async function handleChannelInbound(
     route: { source: 'channel', issuer, subject: op.subject },
     ...(workspace ? { workspace } : {}),
     limits: { concurrencyLimit: botSettings?.concurrency_limit ?? 4 },
-    ...(delegatedToken ? { mcpDelegation: { token: delegatedToken } } : {}),
+    ...(credential ? { mcpDelegation: credential } : {}),
     ...(memberSecrets.length > 0 ? { memberSecrets } : {}),
   });
   if (result.status >= 400) {
@@ -1433,6 +1434,8 @@ export async function handleBotChannel(
     const issuer = identityIssuer(identity.tenant);
     const channelId = sha256Hex(JSON.stringify([issuer, channel.bot]));
     const op = parsed.data;
+    // The host is given the Hub's address (as the adapter's request reached it) together with the credential it acts as the member with.
+    const credentialFor = delegation ? (memberId: string) => delegation.credentialFor(req, memberId) : undefined;
     if (op.action === 'receipt') return handleChannelReceipt(res, deps, op, channelId);
     if (op.action === 'next') return handleChannelNext(res, deps, issuer, channelId);
     const member = await deps.records.principals.externalMember(issuer, op.subject);
@@ -1465,7 +1468,7 @@ export async function handleBotChannel(
         }
       }
       const workspace = await ensureBotMemberWorkspace(deps.config.dataDir, member.id).catch(() => null);
-      const delegatedToken = delegation ? delegation.mint(member.id) : undefined;
+      const credential = credentialFor?.(member.id) ?? null;
       const result = await callBot(deps.config.dataDir, {
         owner: member.id,
         op: {
@@ -1479,7 +1482,7 @@ export async function handleBotChannel(
         configVersion,
         route: { source: 'channel', issuer, subject: op.subject },
         ...(workspace ? { workspace } : {}),
-        ...(delegatedToken ? { mcpDelegation: { token: delegatedToken } } : {}),
+        ...(credential ? { mcpDelegation: credential } : {}),
       });
       if (result.status >= 400) {
         const mapped = mapHostError(result.status, result.body);
@@ -1487,7 +1490,7 @@ export async function handleBotChannel(
       }
       return sendBotJson(res, result.status, result.body);
     }
-    return handleChannelInbound(res, deps, member, op, issuer, channelId, channel.bot, delegation);
+    return handleChannelInbound(res, deps, member, op, issuer, channelId, channel.bot, credentialFor);
   } finally {
     hold.release();
   }

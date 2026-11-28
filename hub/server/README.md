@@ -913,6 +913,16 @@ pages and tools described elsewhere in this README are what exists.
 18. **The knowledge views do not make start_run open-world**: the server names their system (`KNOWLEDGE_VIEW_SYSTEM`,
     pinned by a test to hub/knowledge's `VIEW_SYSTEM`) instead of importing hub/knowledge, as decision 10.
 19. **A valid answer is never lost to its text** (`fallbackText`, the reason in the admin note).
+20. **The bot host is told where to use its credential.** The frame the Hub hands the host carries
+    `mcpDelegation: { token, url, certificateSha256? }` (`bot-delegation.ts`; built in `personal-bot.ts` for the member door
+    and for the two channel actions that reach the host). `url` is the origin the request that caused the call reached the Hub
+    on (`issuerOf`, the issuer OAuth uses), when that origin is one of the Hub's own, plus `/mcp`; a request from any other
+    origin gets no credential at all, because the host starts knowing nothing of the Hub and must never guess an address for a
+    member's credential. `certificateSha256` (64 lowercase hex digits; the console shows the same bytes as `AA:BB:...`) is the
+    SHA-256 of the server certificate the built-in HTTPS listener serves, not the authority's that `circle-hub tls status`
+    prints, and is present only when that request arrived on that listener: behind the configured proxy or over plain HTTP the
+    host would not meet the Hub's certificate. The token is the only secret: `redactDelegationTokens` still masks it in logs and
+    records, the address stays.
 
 ## Limits
 
