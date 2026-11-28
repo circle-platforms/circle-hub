@@ -462,3 +462,56 @@ test('releaseForUser and transferRegistrations act atomically with guard checks 
   assert.ok(actions.some((a) => a.op === 'force_release' && a.reason === '成员停用自动释放'));
   assert.ok(actions.some((a) => a.op === 'register' && a.owner === receiver && a.previous_owner === leaver.user && a.reason === '成员离职交接'));
 });
+
+describe('the claim guard: a claim by a non-administrator is asked of the assembly first', () => {
+  const claimant = { user: 'usr_0123456789abcdefghjkmnpqb1' };
+  const input = { prefix: 'guarded/a/', declaredPrefix: 'guarded/', owner: claimant.user, by: claimant.user, reason: '合成登记' };
+
+  test('the guard is given the prefix, the declared prefix, the owner and who claims, and its sentence refuses the claim whole', async () => {
+    const asked: unknown[] = [];
+    const s = new LeaseService(db, { now: clock('2026-11-28T09:00:00Z'), claimGuard: async (claim) => { asked.push(claim); return '合成：这个环境是管理员的，没有分配给你'; } });
+    const refused = await s.register(input);
+    assert.ok(!refused.ok && refused.code === 'LEASE_UNAVAILABLE');
+    assert.equal(refused.message, '合成：这个环境是管理员的，没有分配给你');
+    assert.deepEqual(asked, [{ prefix: 'guarded/a/', declaredPrefix: 'guarded/', owner: claimant.user, by: claimant.user }]);
+    assert.deepEqual(await s.registrations('guarded/'), [], 'nothing was registered');
+    assert.deepEqual(await s.actionLog('guarded/'), [], 'and no action record was written');
+  });
+
+  test('a guard with nothing in the way lets the claim through, and the registration rules are still the service\'s own', async () => {
+    const s = new LeaseService(db, { now: clock('2026-11-28T09:00:00Z'), claimGuard: async () => null });
+    assert.ok((await s.register(input)).ok);
+    const second = await s.register({ ...input, owner: other.user, by: other.user });
+    assert.ok(!second.ok);
+    assert.match(second.message, /已经有主人/);
+    assert.ok(!(await s.register({ ...input, prefix: 'guarded/a/nested/' })).ok, 'an overlapping prefix is still refused');
+  });
+
+  test('an administrator is not asked and not stopped, and the same service refuses the member who is asked', async () => {
+    let calls = 0;
+    const s = new LeaseService(db, { now: clock('2026-11-28T09:00:00Z'), claimGuard: async () => { calls += 1; return '合成：不给'; } });
+    const byAdmin = await s.register({ prefix: 'guarded/b/', declaredPrefix: 'guarded/', owner: claimant.user, by: 'usr_0123456789abcdefghjkmnpqb2', admin: true, reason: '管理员登记给成员' });
+    assert.ok(byAdmin.ok);
+    assert.equal(calls, 0, 'the guard is not asked for an administrator');
+    assert.ok(!(await s.register({ ...input, prefix: 'guarded/c/' })).ok);
+    assert.equal(calls, 1);
+    assert.deepEqual((await s.registrations('guarded/')).map((row) => row.prefix).filter((prefix) => prefix !== 'guarded/a/'), ['guarded/b/']);
+  });
+
+  test('a guard that cannot answer refuses: a failed look is not a free name', async () => {
+    const s = new LeaseService(db, { now: clock('2026-11-28T09:00:00Z'), claimGuard: async () => { throw new Error('合成：读不到执行器'); } });
+    const refused = await s.register({ ...input, prefix: 'guarded/d/' });
+    assert.ok(!refused.ok && refused.code === 'LEASE_UNAVAILABLE');
+    assert.match(refused.message, /核对不了/);
+    assert.ok(!refused.message.includes('读不到执行器'), 'the cause stays out of what the claimant is told');
+    assert.equal((await s.registrations('guarded/d/')).length, 0);
+  });
+
+  test('a claim that breaks the shape rules is refused before the guard is asked', async () => {
+    let calls = 0;
+    const s = new LeaseService(db, { claimGuard: async () => { calls += 1; return null; } });
+    assert.ok(!(await s.register({ ...input, prefix: 'guarded/' })).ok);
+    assert.ok(!(await s.register({ ...input, by: other.user })).ok, 'a member registers only for himself');
+    assert.equal(calls, 0);
+  });
+});

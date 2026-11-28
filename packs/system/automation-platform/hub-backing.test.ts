@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
+import { ExecutorRegistry } from '../../../hub/dispatch/api.ts';
+import { definition } from '../../../hub/dispatch/testing/definition.ts';
 import { LeaseService } from '../../../hub/leases/api.ts';
 import { Database, createPool } from '../../../hub/records/api.ts';
 import { startPostgres } from '../../../hub/testing/postgres.ts';
 import { openTestRecords } from '../../../hub/testing/records.ts';
 import { connectAutomationPlatformMcpClient, startAutomationPlatformHttp } from './mcp-server.ts';
+import { createClaimGuard, notGivenSentence } from '../../../hub/server/assemble/claim-guard.ts';
 import { SYNTHETIC_CONSOLE_PASSWORD } from '../../../hub/server/testing.ts';
 import { createHubAutomationBacking, createHubTokenCallerResolver } from './hub-backing.ts';
 import { AutomationPlatformStore } from './store.ts';
@@ -141,6 +144,51 @@ describe('automation-platform Hub PostgreSQL, LeaseService & Bearer token backin
     const seenAfterTb = new AutomationPlatformStore({ backing: createHubAutomationBacking({ records, leases }) });
     await seenAfterTb.init();
     assert.equal(seenAfterTb.getRaw('bed-pg-1')?.occupancy?.holder_id, colleague.id);
+  });
+
+  test('a name that is not his stops a member at registration, saying whose it is: an administrator\'s executor that was not given to him, or another member\'s environment', async (t) => {
+    const postgres = await startPostgres();
+    t.after(() => postgres.stop());
+    const records = await openTestRecords({ postgres });
+    t.after(() => records.close());
+    const leaseDb = new Database(createPool(records.database, 2));
+    t.after(() => leaseDb.end());
+    const registry = new ExecutorRegistry(records);
+    const leases = new LeaseService(leaseDb, { records: records.store, claimGuard: createClaimGuard({ records, executors: registry }) });
+    const { user: admin } = await records.principals.bootstrapAdmin('ap-pg-admin-claims');
+    const adminPrincipal = { id: admin.id, name: admin.name, role: admin.role };
+    const owner = await records.principals.createUser(adminPrincipal, 'pg-claims-owner', 'user');
+    const { token: ownerToken } = await records.principals.issueToken(adminPrincipal, owner.id, 'owner-cli');
+    const other = await records.principals.createUser(adminPrincipal, 'pg-claims-other', 'user');
+    const { token: otherToken } = await records.principals.issueToken(adminPrincipal, other.id, 'other-cli');
+    const given = await records.principals.createUser(adminPrincipal, 'pg-claims-given', 'user');
+    const { token: givenToken } = await records.principals.issueToken(adminPrincipal, given.id, 'given-cli');
+    // An environment the administrator registered by hand: an executor over the devices of bed-pg-1.
+    const executor = await registry.add(adminPrincipal, { ...definition('http://127.0.0.1:1/mcp'), target: 'bed-pg-1', resources: ['bed/bed-pg-1/dut0', 'bed/bed-pg-1/client0'] });
+    await records.authorizations.assignResource(adminPrincipal, executor.id, given.id);
+    const store = new AutomationPlatformStore({ backing: createHubAutomationBacking({ records, leases }) });
+    await store.init();
+    const srv = await startAutomationPlatformHttp({ store, resolveCaller: createHubTokenCallerResolver(records) });
+    t.after(() => srv.close());
+    const ownerMcp = await connectAutomationPlatformMcpClient({ mcpUrl: srv.mcpUrl, token: ownerToken });
+    const otherMcp = await connectAutomationPlatformMcpClient({ mcpUrl: srv.mcpUrl, token: otherToken });
+    const givenMcp = await connectAutomationPlatformMcpClient({ mcpUrl: srv.mcpUrl, token: givenToken });
+    t.after(async () => { await givenMcp.close(); await otherMcp.close(); await ownerMcp.close(); });
+
+    // He was never given it: the name stays the administrator's, with the invented devices he wrote.
+    const takeover = await ownerMcp.call('bed/register', { inventory: sampleBed('bed-pg-1') });
+    assert.equal(takeover.isError, true, JSON.stringify(takeover));
+    assert.match(JSON.stringify(takeover), new RegExp(notGivenSentence('bed-pg-1').slice(0, 30)));
+    assert.deepEqual(await leases.registrations('bed/'), [], 'nobody owns the prefix');
+    assert.equal((((await ownerMcp.call('bed/list')).structuredContent ?? {}) as { count?: number }).count, 0, 'and it is not in his list');
+    // The member who was given it may register it (the design the page keeps: an environment of his own is his).
+    assert.equal((await givenMcp.call('bed/register', { inventory: sampleBed('bed-pg-1') })).isError, false);
+    // A name another member registered stops the next one, with the name of the owner.
+    assert.equal((await ownerMcp.call('bed/register', { inventory: sampleBed('bed-own-1') })).isError, false);
+    const second = await otherMcp.call('bed/register', { inventory: sampleBed('bed-own-1') });
+    assert.equal(second.isError, true, JSON.stringify(second));
+    assert.ok(JSON.stringify(second).includes(owner.name), 'the owner is named');
+    assert.deepEqual((await leases.registrations('bed/')).map((row) => [row.prefix, row.owner]), [['bed/bed-own-1/', owner.id], ['bed/bed-pg-1/', given.id]]);
   });
 
   test('onboarding progress is kept in the Hub records for each member and environment name: one name written by two members and reset by an administrator gives each member his own record back after a restart', async (t) => {

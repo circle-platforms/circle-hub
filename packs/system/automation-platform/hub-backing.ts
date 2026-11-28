@@ -217,6 +217,12 @@ export function createHubAutomationBacking(deps: {
       const prefix = `bed/${bed.inventory.bed_id}/`;
       const existing = await deps.leases.registrations(prefix);
       if (existing.some((r) => r.prefix === prefix && r.owner === owner.user_id)) return { ok: true };
+      // An environment somebody else registered stops here, saying whose it is (an administrator's takeover is the lease service's).
+      const taken = existing.find((r) => r.prefix === prefix);
+      if (taken !== undefined && !owner.is_admin) {
+        const who = await nameOf(taken.owner, '另一位成员');
+        return { ok: false, message: `环境 ${bed.inventory.bed_id} 已经登记在 ${who} 名下，不是你的：请联系他分享，或请管理员核对归属` };
+      }
       const res = await deps.leases.register({
         prefix,
         declaredPrefix: 'bed/',

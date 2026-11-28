@@ -28,6 +28,7 @@ import { createSkillParserRegistry, type ParserRegistry } from '../../refs/api.t
 import { isolationFailureText, osIsolationAvailable, osIsolationFailure, type SandboxOptions } from '../../rules/api.ts';
 import { AssemblyError } from './errors.ts';
 import { closeComponents, startComponents, type HostedComponentFactory } from './components.ts';
+import { createClaimGuard } from './claim-guard.ts';
 import {
   runById,
   canViewRun,
@@ -229,7 +230,7 @@ export async function assembleHub(config: HubConfig, records: RecordsKit, option
   // and the test hub alike give lease-declaring workflows a service (C3); a CLI command's assembly may pass null to
   // keep a read-only command from opening a pool it does not need.
   const leaseDatabase = options.leases === undefined ? new Database(createPool(config.database, 2)) : null;
-  const leases = options.leases === null ? undefined : options.leases ?? new LeaseService(leaseDatabase!, { records: records.store, ...(now === undefined ? {} : { now: async () => now() }) });
+  const leases = options.leases === null ? undefined : options.leases ?? new LeaseService(leaseDatabase!, { records: records.store, claimGuard: createClaimGuard({ records, executors: executorRegistry }), ...(now === undefined ? {} : { now: async () => now() }) });
   if (leases) attachLeaseHandover(records, leases);
   const environments = leases ? new MemberEnvironments(records, new ExecutorRegistry(records), leases, (actor, id) => canUseEnvironment(records, actor, id)) : null;
   let dispatch: DispatchService | null = null;
