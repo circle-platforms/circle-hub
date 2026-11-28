@@ -566,6 +566,21 @@ test('ledger shapes require a declared runtime table, an installed interpreter a
   assert.deepEqual((await accepted(base)).pack.warnings, []);
 });
 
+test('a workflow that builds knowledge bases names one JSON slot and has facts only, because the Hub registers the base when the run starts', async () => {
+  const declared = workflow((w) => { w.knowledge_flow = { slot: 'target' }; });
+  // The synthetic workflow has requirements a model judges: nothing is computed when its run starts, so nothing would be registered.
+  const p = await refused(declared, 'workflow.knowledge_flow', { file: 'workflow.json', field: '/knowledge_flow' });
+  assert.match(p.message, /开运行时/);
+  const factOnly = withFiles(editJson<Json>(editJson<Json>(editJson<Json>(declared, 'requirements.json', (f) => {
+    f.requirements = f.requirements.filter((r: Json) => r.accepted_producer === 'fact');
+  }), 'slots.schema.json', (f) => { f.item = {}; f.run = {}; }), 'checks.json', (f) => { f.checks = f.checks.filter((c: Json) => c.id !== 'codes'); }), { 'samples/negative/codes-bad.json': null, 'samples/positive/codes-good.json': null });
+  await accepted(factOnly);
+  // The slot is a declared slot that holds one JSON document.
+  await refused(editJson<Json>(factOnly, 'workflow.json', (w) => void (w.knowledge_flow = { slot: 'absent' })), 'workflow.shape', { file: 'workflow.json', field: '/knowledge_flow/slot' });
+  await refused(editJson<Json>(factOnly, 'workflow.json', (w) => void (w.inputs[0].many = true)), 'workflow.shape', { file: 'workflow.json', field: '/knowledge_flow/slot' });
+  await refused(editJson<Json>(factOnly, 'workflow.json', (w) => void (w.inputs[0].accepts = ['text/plain'])), 'workflow.shape', { file: 'workflow.json', field: '/knowledge_flow/slot' });
+});
+
 test('read-only predecessor publication requires every requirement to be independently checked',async()=>{
  await refused(workflow(f=>{f.predecessor_access='view';}),'workflow.predecessor_access',{field:'/predecessor_access'});
 });

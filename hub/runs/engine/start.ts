@@ -29,6 +29,7 @@ import { RunRecord, RunSummary, type RequirementSummary, type RunRecordView } fr
 import { StartRunInput, type StartRunOutput } from '../../../contracts/src/tools.ts';
 import { partitionCountsOf, type PartitionCounts, type ValidationResult } from '../../../contracts/src/validation.ts';
 import { CanonicalizationError, RecordsError, AccessError, LimitError, scanContent, canonicalize, newId, type VariableSnapshot, type Principal, type StoredRecord } from '../../records/api.ts';
+import { KnowledgeFlowError, describeFlowOutcome, type FlowManifestOutcome } from '../../knowledge/api.ts';
 import type { CallContext, LoadedWorkflow, Untraced } from '../../ports.ts';
 import { parseReference, prefetchReferences, recReference, resolveReference } from '../../refs/api.ts';
 import type { EngineContext } from './deps.ts';
@@ -81,6 +82,11 @@ export interface StartRunDetail {
    * source was bound): further evidence gaps, as code and Chinese message. At most 100, like the parse action keeps them.
    */
   gaps?: { code: string; message: string }[];
+  /**
+   * What the Hub did on its own account when it accepted the run, in words the caller reads (the knowledge base a run of a
+   * knowledge_flow workflow built, the vectors it stored, the choice it recorded). Only a fresh start has it.
+   */
+  notices?: string[];
 }
 
 export interface StartMode {
@@ -893,6 +899,11 @@ async function startFresh(
     const resultTooLarge = tooLarge(ctx, production.evaluation.result, `这个被判对象的校验结果（${items.length} 个条目）`, subjectPath);
     if (resultTooLarge !== null) throw resultTooLarge;
   }
+  // A run of a workflow that builds knowledge bases builds the runner's base when the Hub accepts it: before the run is stored, so
+  // that a refusal leaves no run behind, and for the runner alone (the maintainer is the caller, whatever the document names).
+  const registered = production !== null && workflow.workflow.knowledge_flow !== undefined && production.evaluation.result.acceptance === 'accepted'
+    ? await registerKnowledgeFlow(ctx, user, workflow.workflow.knowledge_flow!.slot, bound)
+    : null;
   let stored: StoredRecord<RunRecord>;
   const privateDigests = privateMemberRun ? bound.flatMap((b) => (b.binding.artifact ? [b.binding.artifact] : [])) : [];
   try {
@@ -943,6 +954,7 @@ async function startFresh(
     answer: {...okAnswer(record, result),run:{...summaryOf(record),...(criterionSnapshot.notices.length?{criterion_changes:criterionSnapshot.notices}:{})}},
     production: result,
     runRecord: stored.digest,
+    ...(registered === null ? {} : { notices: describeFlowOutcome(registered) }),
     unavailable: expected.unavailable.map(({ external, role }) => ({ external, role })),
     // A run without items says so in the answer and carries the projection's notes; with items the projection warnings stay in the parse action.
     gaps: gapsFrom([...(items.length === 0 ? [EMPTY_ITEMS_NOTE, ...projection.warnings] : []), ...absences, ...expected.warnings]),
@@ -957,6 +969,34 @@ async function startFresh(
     throw error;
   }
   });
+}
+
+/**
+ * What the Hub does for the runner when it accepts a run of a workflow that declares knowledge_flow: the one JSON document
+ * bound to the declared slot is a knowledge base definition, a batch of vectors or a choice, and it is registered for the
+ * runner (the knowledge package checks who may keep what). Anything it refuses is the refusal of the start: no run is stored.
+ */
+async function registerKnowledgeFlow(ctx: EngineContext, user: Principal, slot: string, bound: ReadonlyArray<{ slot: string; sha256: string }>): Promise<FlowManifestOutcome> {
+  const path = `/inputs/${slot}`;
+  const flows = ctx.deps.knowledge.flows;
+  if (flows === undefined) throw new Refusal([protocolError('SOURCE_READ_FAILED', 'Hub 没有装上自建知识库的登记', { path, fix: '请管理员用当前版本装配 Hub 后重试' })]);
+  const held = bound.filter((row) => row.slot === slot);
+  if (held.length !== 1) throw new Refusal([protocolError('SUBMISSION_SCHEMA_VIOLATION', `输入槽 ${slot} 要绑定一份 JSON 文档`, { path })]);
+  const source = await ctx.deps.records.artifacts.source(user, held[0]!.sha256, { consumer: 'function' });
+  if (source === null || source.bytes === null) throw unavailable(path, `the document bound to ${slot} of ${user.id} could not be read again`);
+  let manifest: unknown;
+  try {
+    manifest = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(source.bytes));
+  } catch {
+    throw new Refusal([protocolError('SUBMISSION_SCHEMA_VIOLATION', '绑定的文档不是合法的 JSON', { path })]);
+  }
+  try {
+    return await flows.acceptManifest(user, manifest);
+  } catch (error) {
+    if (!(error instanceof KnowledgeFlowError)) throw error;
+    if (error.code === 'SOURCE_UNAVAILABLE') throw unavailable(path, error.adminNote ?? error.message);
+    throw new Refusal([protocolError(error.code, error.message, { path, fix: error.nextAction })], error.adminNote ?? null);
+  }
 }
 
 /** The evaluation of a production run, made before its run record is stored (the result names the record's digest). */

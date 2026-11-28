@@ -262,6 +262,7 @@ async function validateWorkflow(c: Collector, directory: PackDirectory, policy: 
   if(workflow&&requirements&&requirements.requirements.every(row=>row.accepted_producer==='fact'))workflow.inputs.forEach((row,k)=>{
     if(row.from_runs?.after_start===true)c.add(problem('workflow.late_binding','workflow.json',`输入槽 ${row.slot} 声明了开运行后再绑定（from_runs.after_start），可这个工作流的要求项全是事实，开运行时就算出结果，之后不再核验`,'去掉 after_start，在开运行时绑定已受理结果；或者给工作流加上由模型提交的要求项',{field:`/inputs/${k}/from_runs/after_start`}));
   });
+  if(workflow?.knowledge_flow!==undefined&&requirements&&requirements.requirements.some(row=>row.accepted_producer!=='fact'))c.add(problem('workflow.knowledge_flow','workflow.json','工作流声明了 knowledge_flow（Hub 在开运行时登记知识库），可它有由模型提交的要求项，开运行时算不出结果，也就不会登记','让工作流的要求项全是事实，或者去掉 knowledge_flow',{field:'/knowledge_flow'}));
   if(workflow?.criterion_review&&requirements&&(workflow.predecessor_access!=='view'||requirements.requirements.length!==1||requirements.requirements.some(row=>!row.independence_by_account)))c.add(problem('workflow.criterion_review','workflow.json','判据复核需要只读前驱和一个按账号独立的要求项','声明 predecessor_access: view 和 independence_by_account: true',{field:'/criterion_review'}));
   if (requirements) {
     for (const [i, row] of (ledger?.shapes ?? []).entries()) {
