@@ -602,6 +602,19 @@ export interface RunGrant {
   readonly values: readonly string[];
 }
 
+/**
+ * What only the Hub may do for a member's environment, done as the Hub's own act with the member named (decision 2): it writes the
+ * named documents an environment's runs read. A component asks; it writes none of them itself and no member's request writes one.
+ */
+export interface HostedEnvironments {
+  /**
+   * Publishes the named inventory document of one member's environment (the document the booking workflow reads) and answers its
+   * name and digest; the same manifest again changes nothing. Refused, with the reason, when the name is taken by a document the Hub
+   * did not make for this environment.
+   */
+  publishInventory(input: { owner: { id: string; name: string }; environment: string; manifest: unknown }): Promise<{ ok: true; document: string; sha256: string } | { ok: false; message: string }>;
+}
+
 /** The run port of a hosted component: start a run of the granted pack for a member, and read a run back. */
 export interface HostedRuns {
   startRun(user: Principal, input: z.infer<typeof StartRunInput>): Promise<Untraced<z.infer<typeof StartRunOutput>>>;
@@ -618,6 +631,8 @@ export interface HostedComponentDeps {
   dispatch: Pick<DispatchService, 'activeLeaseJobs'>;
   /** Runs, as far as the component's grant reaches and no further: a component without a grant is handed a port that starts nothing. */
   runs: HostedRuns;
+  /** The documents the Hub writes for a member's environment. */
+  environments: HostedEnvironments;
   now(): Date;
   /** The operator's log, one line each; never arguments or secrets. */
   log(line: string): void;

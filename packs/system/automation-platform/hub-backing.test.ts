@@ -10,6 +10,7 @@ import { connectAutomationPlatformMcpClient, startAutomationPlatformHttp } from 
 import { createClaimGuard, notGivenSentence } from '../../../hub/server/assemble/claim-guard.ts';
 import { SYNTHETIC_CONSOLE_PASSWORD } from '../../../hub/server/testing.ts';
 import { createHubAutomationBacking, createHubTokenCallerResolver } from './hub-backing.ts';
+import { scriptedBooking } from './scripted-booking.ts';
 import { AutomationPlatformStore } from './store.ts';
 import type { AutomationBedInventory } from './types.ts';
 
@@ -66,7 +67,7 @@ describe('automation-platform Hub PostgreSQL, LeaseService & Bearer token backin
     await records.teams.add(adminPrincipal, team.id, owner.id);
     await records.teams.add(adminPrincipal, team.id, colleague.id);
 
-    const backing = createHubAutomationBacking({ records, leases });
+    const backing = createHubAutomationBacking({ records, leases, ...scriptedBooking(leases) });
     const store = new AutomationPlatformStore({ backing });
     await store.init();
     const resolveCaller = createHubTokenCallerResolver(records);
@@ -120,7 +121,7 @@ describe('automation-platform Hub PostgreSQL, LeaseService & Bearer token backin
       current_step: 'register',
     });
 
-    const reloaded = new AutomationPlatformStore({ backing: createHubAutomationBacking({ records, leases }) });
+    const reloaded = new AutomationPlatformStore({ backing: createHubAutomationBacking({ records, leases, ...scriptedBooking(leases) }) });
     await reloaded.init();
     const rawReloaded = reloaded.getRaw('bed-pg-1');
     assert.ok(rawReloaded);
@@ -141,7 +142,7 @@ describe('automation-platform Hub PostgreSQL, LeaseService & Bearer token backin
     const apAfterTb = await ownerMcp.call('bed/acquire', { bed_id: 'bed-pg-1' });
     assert.equal(apAfterTb.isError, true);
     assert.equal((apAfterTb.structuredContent as { code?: string }).code, 'occupied');
-    const seenAfterTb = new AutomationPlatformStore({ backing: createHubAutomationBacking({ records, leases }) });
+    const seenAfterTb = new AutomationPlatformStore({ backing: createHubAutomationBacking({ records, leases, ...scriptedBooking(leases) }) });
     await seenAfterTb.init();
     assert.equal(seenAfterTb.getRaw('bed-pg-1')?.occupancy?.holder_id, colleague.id);
   });
@@ -166,7 +167,7 @@ describe('automation-platform Hub PostgreSQL, LeaseService & Bearer token backin
     // An environment the administrator registered by hand: an executor over the devices of bed-pg-1.
     const executor = await registry.add(adminPrincipal, { ...definition('http://127.0.0.1:1/mcp'), target: 'bed-pg-1', resources: ['bed/bed-pg-1/dut0', 'bed/bed-pg-1/client0'] });
     await records.authorizations.assignResource(adminPrincipal, executor.id, given.id);
-    const store = new AutomationPlatformStore({ backing: createHubAutomationBacking({ records, leases }) });
+    const store = new AutomationPlatformStore({ backing: createHubAutomationBacking({ records, leases, ...scriptedBooking(leases) }) });
     await store.init();
     const srv = await startAutomationPlatformHttp({ store, resolveCaller: createHubTokenCallerResolver(records) });
     t.after(() => srv.close());
@@ -208,7 +209,7 @@ describe('automation-platform Hub PostgreSQL, LeaseService & Bearer token backin
     const colleague = await records.principals.createUser(adminPrincipal, 'pg-progress-colleague', 'user');
     const { token: colleagueToken } = await records.principals.issueToken(adminPrincipal, colleague.id, 'colleague-cli');
 
-    const store = new AutomationPlatformStore({ backing: createHubAutomationBacking({ records, leases }) });
+    const store = new AutomationPlatformStore({ backing: createHubAutomationBacking({ records, leases, ...scriptedBooking(leases) }) });
     await store.init();
     const srv = await startAutomationPlatformHttp({ store, resolveCaller: createHubTokenCallerResolver(records) });
     t.after(() => srv.close());
@@ -232,7 +233,7 @@ describe('automation-platform Hub PostgreSQL, LeaseService & Bearer token backin
     assert.equal(reset.isError, false, JSON.stringify(reset));
 
     // After a restart (a fresh store over the same records) each of them reads his own record, and only his own.
-    const reloaded = new AutomationPlatformStore({ backing: createHubAutomationBacking({ records, leases }) });
+    const reloaded = new AutomationPlatformStore({ backing: createHubAutomationBacking({ records, leases, ...scriptedBooking(leases) }) });
     await reloaded.init();
     const read = async (who: { id: string; name: string }, isAdmin = false) => {
       const told = await reloaded.onboardingProgress({ user_id: who.id, display_name: who.name, teams: [], is_admin: isAdmin }, { bed_id: 'bed-shared-name', action: 'get' });
@@ -284,7 +285,7 @@ describe('automation-platform Hub PostgreSQL, LeaseService & Bearer token backin
     const owner = await records.principals.createUser(adminPrincipal, 'pg-start-owner', 'user');
     const other = await records.principals.createUser(adminPrincipal, 'pg-start-other', 'user');
     const caller = { user_id: owner.id, display_name: owner.name, teams: [], is_admin: false };
-    const store = new AutomationPlatformStore({ backing: createHubAutomationBacking({ records, leases }) });
+    const store = new AutomationPlatformStore({ backing: createHubAutomationBacking({ records, leases, ...scriptedBooking(leases) }) });
     await store.init();
     for (const id of ['bed-one', 'bed-two']) assert.equal((await store.registerAsync(caller, { inventory: sampleBed(id) })).ok, true);
     for (let round = 0; round < 12; round++) {
@@ -302,7 +303,7 @@ describe('automation-platform Hub PostgreSQL, LeaseService & Bearer token backin
         },
       }),
     };
-    const reloaded = new AutomationPlatformStore({ backing: createHubAutomationBacking({ records: counting, leases }) });
+    const reloaded = new AutomationPlatformStore({ backing: createHubAutomationBacking({ records: counting, leases, ...scriptedBooking(leases) }) });
     await reloaded.init();
     assert.deepEqual(reads.sort(), ['automation.bed_state', 'automation.bed_state', 'automation.beds'], 'one page of the list, one read of the newest state of each environment');
     assert.deepEqual(reloaded.getRaw('bed-one')?.shared_users, [], 'the newest state: the last change was a revoke');

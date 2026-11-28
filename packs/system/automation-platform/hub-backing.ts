@@ -6,7 +6,16 @@ import type { CallErrorCategory } from '../../../contracts/generated/vocabulary.
 import { isId, newId, sha256Hex, type Page, type Principal, type RecordInput, type RecordsKit, type StoredRecord, type User } from '../../../hub/records/api.ts';
 import type { LeaseService } from '../../../hub/leases/api.ts';
 import type { DispatchService } from '../../../hub/dispatch/api.ts';
+import type { HostedEnvironments, HostedRuns, RunGrant } from '../../../hub/ports.ts';
+import { DEVICE_NAME, ENVIRONMENT_NAME, inventoryDocumentOf } from './inventory-document.ts';
 import type { AutomationPlatformBacking, BedAuditEntry, BedLeaseState, CallerIdentity, OnboardingProgressRecord, StoredBedRecord } from './types.ts';
+
+/**
+ * What the component starts on a member's behalf, and nothing else (D06 R[8]): the booking workflow's actions to take an environment, let
+ * it go and force it free. The member need not have that workflow assigned; the Hub hands the component a run port that reaches no
+ * further than this (hub/server/assemble/component-runs.ts).
+ */
+export const COMPONENT_RUN_GRANT: RunGrant = { pack: 'test-bed', parameter: 'action', values: ['acquire', 'release', 'force_release'] };
 
 /** One record for each environment name, written once: the list a start reads, so that it costs the number of environments and not of their changes. */
 const BED_LISTED_KEY = 'automation.beds';
@@ -22,28 +31,25 @@ const COMPONENT = 'automation-platform@1';
 const onboardingIndexValue = (ownerId: string, bedId: string): string => JSON.stringify([ownerId, bedId]);
 
 /**
- * What an environment's name and its devices' names must be for the Hub's leases to hold keys under them: the key is
- * bed/<bed>/<device> and a lease key is lowercase (hub/leases), with no slash inside a name. An environment that the leases would
- * refuse to book is not registered, so that nobody is told a booking is impossible only when he asks for one.
+ * What an environment's name and its devices' names must be for the Hub to book them: the lease key is bed/<bed>/<device>, the booking
+ * workflow reads the environment from a document named for it, and that workflow's inventory takes names of this shape only
+ * (inventory-document.ts). An environment that cannot be booked is not registered, so that nobody is told a booking is impossible only
+ * when he asks for one.
  */
-const NAME = /^[a-z0-9][a-z0-9._-]*$/;
-const MAX_KEY = 200;
-
 function nameProblem(bed: StoredBedRecord): string | null {
   const bedId = bed.inventory.bed_id;
   const clip = (text: string): string => (text.length > 40 ? text.slice(0, 40) + '…' : text);
   const wrong: string[] = [];
-  if (!NAME.test(bedId)) wrong.push(`环境编号「${clip(bedId)}」`);
+  if (!ENVIRONMENT_NAME.test(bedId)) wrong.push(`环境编号「${clip(bedId)}」`);
   const seen = new Set<string>();
   for (const device of bed.inventory.devices) {
-    if (!NAME.test(device.name)) wrong.push(`设备名「${clip(device.name)}」`);
+    if (!DEVICE_NAME.test(device.name)) wrong.push(`设备名「${clip(device.name)}」`);
     else if (seen.has(device.name)) wrong.push(`设备名「${clip(device.name)}」写了两次`);
-    else if (`bed/${bedId}/${device.name}`.length > MAX_KEY) wrong.push(`设备名「${clip(device.name)}」（加上环境编号太长）`);
     seen.add(device.name);
   }
   return wrong.length === 0
     ? null
-    : `参数无效：${wrong.join('、')}不能用作租约的键（只用小写字母、数字、点、下划线和连字符，以字母或数字开头，不含斜杠，设备名不重复）。请改名后重新登记环境 ${clip(bedId)}。`;
+    : `参数无效：${wrong.join('、')}不合要求。环境编号只用小写字母、数字和连字符，至多 53 个字符；设备名以小写字母或数字开头，只用小写字母、数字、下划线和连字符，至多 64 个字符，不重复。请改名后重新登记环境 ${clip(bedId)}。`;
 }
 
 /** The identity of an authenticated principal as the component works with it: the account, its name, its teams and whether it administers. */
@@ -101,9 +107,13 @@ export function createHubTokenCallerResolver(
  * test-bed workflow) and the dispatch service's word on whether a job still runs on them.
  */
 export function createHubAutomationBacking(deps: {
-  records: Pick<RecordsKit, 'store'> & Partial<Pick<RecordsKit, 'principals'>>;
-  leases: Pick<LeaseService, 'register' | 'acquire' | 'release' | 'forceRelease' | 'registrations' | 'view'>;
+  records: Pick<RecordsKit, 'store' | 'principals'>;
+  leases: Pick<LeaseService, 'register' | 'release' | 'registrations' | 'view'>;
   dispatch?: Pick<DispatchService, 'activeLeaseJobs'>;
+  /** The runs the component may start on a member's behalf (COMPONENT_RUN_GRANT): taking, releasing and force-releasing an environment. */
+  runs: HostedRuns;
+  /** What the Hub writes for the environment: its inventory document. */
+  environments: HostedEnvironments;
   now?: () => Date;
 }): AutomationPlatformBacking {
   const nowIso = () => (deps.now?.() ?? new Date()).toISOString();
@@ -116,7 +126,7 @@ export function createHubAutomationBacking(deps: {
     if (userId === undefined) return fallback;
     const known = cache?.get(userId);
     if (known !== undefined) return known;
-    const user = deps.records.principals ? await deps.records.principals.get(userId).catch(() => null) : null;
+    const user = await deps.records.principals.get(userId).catch(() => null);
     const name = user?.name ?? fallback;
     cache?.set(userId, name);
     return name;
@@ -136,6 +146,33 @@ export function createHubAutomationBacking(deps: {
       index,
       ...(uniqueKey === undefined ? {} : { unique_key: uniqueKey }),
     };
+  };
+
+  /** The account a run is started for, or null when it is disabled or gone: the member is the runner, never anybody the component names. */
+  const principalOf = async (userId: string): Promise<Principal | null> => {
+    const user = await deps.records.principals.get(userId);
+    return user === null || user.disabled || Boolean(user.deleted_at) ? null : { id: user.id, name: user.name, role: user.role };
+  };
+
+  /** The inventory document of an environment, published (the same document again changes nothing), and what a booking of all of it asks for. */
+  const inventoryOf = async (bed: StoredBedRecord): Promise<{ ok: true; document: string; need: Array<{ type: string; count: number }> } | { ok: false; code: CallErrorCategory; message: string }> => {
+    const built = inventoryDocumentOf(bed.inventory);
+    if (!built.ok) return { ok: false, code: 'invalid_parameters', message: built.message };
+    const published = await deps.environments.publishInventory({ owner: { id: bed.owner.user_id, name: bed.owner.display_name }, environment: bed.inventory.bed_id, manifest: built.manifest });
+    return published.ok ? { ok: true, document: published.document, need: built.need } : { ok: false, code: 'invalid_parameters', message: published.message };
+  };
+
+  /** What a run the engine refused says to the member, in the words of the category it belongs to. */
+  const refusedByRun = (bedId: string, errors: ReadonlyArray<{ code: string; message: string; fix?: string }> | undefined, what: string): { ok: false; code: CallErrorCategory; message: string } => {
+    const first = errors?.[0];
+    const said = first === undefined ? '没有说明原因' : `${first.message}${first.fix === undefined || first.fix === '' ? '' : `。${first.fix}`}`;
+    switch (first?.code) {
+      case 'LEASE_UNAVAILABLE': return { ok: false, code: 'occupied', message: `已被占用：环境 ${bedId} ${what}没有成功：${said}。请重新查看谁占着，不排队。` };
+      case 'SOURCE_NOT_PERMITTED': return { ok: false, code: 'permission_denied', message: `无权限：${said}` };
+      case 'SOURCE_ABSENT': return { ok: false, code: 'not_found', message: `不存在：${said}` };
+      case 'SUBMISSION_SCHEMA_VIOLATION': return { ok: false, code: 'invalid_parameters', message: `参数无效：${said}` };
+      default: return { ok: false, code: 'temporarily_unavailable', message: `暂时不可用：环境 ${bedId} ${what}没有成功：${said}` };
+    }
   };
 
   const leaseStates = async (beds: ReadonlyArray<{ bed_id: string; owner_id?: string }>): Promise<BedLeaseState[]> => {
@@ -206,35 +243,40 @@ export function createHubAutomationBacking(deps: {
       return [...new Set((await deps.dispatch.activeLeaseJobs(keys)).map((row) => row.job))];
     },
 
-    newBookingId: () => newId('run'),
-
     bookingIdProblem,
 
     async onRegister({ bed, owner }): Promise<{ ok: true } | { ok: false; code?: CallErrorCategory; message: string }> {
       const problem = nameProblem(bed);
       if (problem !== null) return { ok: false, code: 'invalid_parameters', message: problem };
+      // The environment must make an inventory the booking workflow reads, before anything is claimed or written.
+      const document = inventoryDocumentOf(bed.inventory);
+      if (!document.ok) return { ok: false, code: 'invalid_parameters', message: document.message };
       if (!isId('usr', owner.user_id)) return { ok: true };
       const prefix = `bed/${bed.inventory.bed_id}/`;
       const existing = await deps.leases.registrations(prefix);
-      if (existing.some((r) => r.prefix === prefix && r.owner === owner.user_id)) return { ok: true };
-      // An environment somebody else registered stops here, saying whose it is (an administrator's takeover is the lease service's).
-      const taken = existing.find((r) => r.prefix === prefix);
-      if (taken !== undefined && !owner.is_admin) {
-        const who = await nameOf(taken.owner, '另一位成员');
-        return { ok: false, message: `环境 ${bed.inventory.bed_id} 已经登记在 ${who} 名下，不是你的：请联系他分享，或请管理员核对归属` };
+      if (!existing.some((r) => r.prefix === prefix && r.owner === owner.user_id)) {
+        // An environment somebody else registered stops here, saying whose it is (an administrator's takeover is the lease service's).
+        const taken = existing.find((r) => r.prefix === prefix);
+        if (taken !== undefined && !owner.is_admin) {
+          const who = await nameOf(taken.owner, '另一位成员');
+          return { ok: false, message: `环境 ${bed.inventory.bed_id} 已经登记在 ${who} 名下，不是你的：请联系他分享，或请管理员核对归属` };
+        }
+        const res = await deps.leases.register({
+          prefix,
+          declaredPrefix: 'bed/',
+          owner: owner.user_id,
+          by: owner.user_id,
+          admin: owner.is_admin,
+          reason: `自动化平台登记环境 ${bed.inventory.bed_id}`,
+        });
+        if (!res.ok) return { ok: false, message: res.message };
       }
-      const res = await deps.leases.register({
-        prefix,
-        declaredPrefix: 'bed/',
-        owner: owner.user_id,
-        by: owner.user_id,
-        admin: owner.is_admin,
-        reason: `自动化平台登记环境 ${bed.inventory.bed_id}`,
-      });
-      return res.ok ? { ok: true } : { ok: false, message: res.message };
+      // The registered environment is his; the Hub writes the document its bookings read, naming him in the record of it.
+      const published = await deps.environments.publishInventory({ owner: { id: owner.user_id, name: owner.display_name }, environment: bed.inventory.bed_id, manifest: document.manifest });
+      return published.ok ? { ok: true } : { ok: false, code: 'invalid_parameters', message: published.message };
     },
 
-    async onAcquire({ bed, caller, bookingId }): Promise<{ ok: true } | { ok: false; code?: CallErrorCategory; message: string }> {
+    async onAcquire({ bed, caller }): Promise<{ ok: true; bookingId?: string } | { ok: false; code?: CallErrorCategory; message: string }> {
       const existing = await activeBedEntries(bed.inventory.bed_id);
       if (existing.length > 0) {
         const first = existing[0]!;
@@ -242,19 +284,19 @@ export function createHubAutomationBacking(deps: {
         return { ok: false, code: 'occupied', message: `已被占用：环境 ${bed.inventory.bed_id} 已由 ${holder} 自 ${first.since} 起占用，未设排队。请等待其释放，或经使用者确认后用 bed/force_release。` };
       }
       if (!isId('usr', caller.user_id)) return { ok: true };
-      // The booking is the lease: its number is the run the lease is held under, so it is the same after a restart.
-      if (!isId('run', bookingId)) return { ok: false, code: 'invalid_parameters', message: bookingIdProblem(bookingId) };
-      const keys = deviceKeysOf(bed);
-      const outcome = await deps.leases.acquire({
-        keys: keys.length > 0 ? keys : [`bed/${bed.inventory.bed_id}`],
-        prefix: 'bed/',
-        holder: { user: caller.user_id, run: bookingId },
+      const member = await principalOf(caller.user_id);
+      if (member === null) return { ok: false, code: 'permission_denied', message: '无权限：你的账号现在不能预订环境' };
+      const inventory = await inventoryOf(bed);
+      if (!inventory.ok) return inventory;
+      // The booking is a run of the booking workflow with the member as its runner: its number is the booking number, and the lease rows
+      // are held under it, so it is the same after a restart and the compile finds it (list_task_packs with the booking).
+      const started = await deps.runs.startRun(member, {
+        pack: COMPONENT_RUN_GRANT.pack,
+        inputs: { inventory: { external: `doc:doc:${inventory.document}` } },
+        parameters: { action: 'acquire', bed: bed.inventory.bed_id, need: { devices: inventory.need } },
       });
-      if (!outcome.ok) {
-        const holder = outcome.holder === undefined ? null : await nameOf(outcome.holder.user, '另一位成员');
-        return { ok: false, code: 'occupied', message: `已被占用：环境 ${bed.inventory.bed_id} 刚被别人占用${holder === null ? '' : `（${holder} 自 ${outcome.holder!.acquired_at} 起）`}，没有预订成功。请重新查看谁占着，不排队。` };
-      }
-      return { ok: true };
+      if (started.call_result !== 'ok' || started.run === undefined) return refusedByRun(bed.inventory.bed_id, started.errors, '预订');
+      return { ok: true, bookingId: started.run.run };
     },
 
     async onRelease({ bed, caller, bookingId }): Promise<{ ok: true } | { ok: false; code?: CallErrorCategory; message: string }> {
@@ -274,11 +316,26 @@ export function createHubAutomationBacking(deps: {
       }
       const releaseKeys = active.filter((entry) => entry.run === bookingId).map((entry) => entry.key);
       if (releaseKeys.length === 0) return { ok: true };
-      const res = await deps.leases.release({ keys: releaseKeys, holder: { user: caller.user_id, run: bookingId } });
-      if (!res.ok && res.code !== 'LEASE_NO_ROW') {
-        return { ok: false, code: 'permission_denied', message: `无权限：环境 ${bed.inventory.bed_id} 的租约释放没有成功（${res.message}）。请重新查看谁占着。` };
+      const member = await principalOf(caller.user_id);
+      if (member === null) return { ok: false, code: 'permission_denied', message: '无权限：你的账号现在不能释放环境' };
+      if ((await deps.runs.getRun(member, bookingId)) === null) {
+        // A booking made before bookings were runs holds lease rows and nothing else: the rows are what there is to release.
+        const res = await deps.leases.release({ keys: releaseKeys, holder: { user: caller.user_id, run: bookingId } });
+        if (!res.ok && res.code !== 'LEASE_NO_ROW') {
+          return { ok: false, code: 'permission_denied', message: `无权限：环境 ${bed.inventory.bed_id} 的租约释放没有成功（${res.message}）。请重新查看谁占着。` };
+        }
+        return { ok: true };
       }
-      return { ok: true };
+      const inventory = await inventoryOf(bed);
+      if (!inventory.ok) return inventory;
+      // Let go through the booking's own lineage: the release run names the booking as its predecessor.
+      const started = await deps.runs.startRun(member, {
+        pack: COMPONENT_RUN_GRANT.pack,
+        inputs: { inventory: { external: `doc:doc:${inventory.document}` } },
+        predecessor: bookingId,
+        parameters: { action: 'release', booking: bookingId },
+      });
+      return started.call_result === 'ok' ? { ok: true } : refusedByRun(bed.inventory.bed_id, started.errors, '释放');
     },
 
     async onForceRelease({ bed, caller, reason }): Promise<{ ok: true } | { ok: false; code?: CallErrorCategory; message: string }> {
@@ -292,11 +349,16 @@ export function createHubAutomationBacking(deps: {
       }
       if (!isId('usr', caller.user_id)) return { ok: true };
       if (active.length === 0) return { ok: true };
-      const res = await deps.leases.forceRelease({ keys: active.map((entry) => entry.key), by: caller.user_id, reason });
-      if (!res.ok && res.code !== 'LEASE_NO_ROW') {
-        return { ok: false, code: 'occupied', message: `已被占用：环境 ${bed.inventory.bed_id} 的强制释放没有成功（${res.message}）。请重新查看谁占着。` };
-      }
-      return { ok: true };
+      const member = await principalOf(caller.user_id);
+      if (member === null) return { ok: false, code: 'permission_denied', message: '无权限：你的账号现在不能强制释放环境' };
+      const inventory = await inventoryOf(bed);
+      if (!inventory.ok) return inventory;
+      const started = await deps.runs.startRun(member, {
+        pack: COMPONENT_RUN_GRANT.pack,
+        inputs: { inventory: { external: `doc:doc:${inventory.document}` } },
+        parameters: { action: 'force_release', bed: bed.inventory.bed_id, reason },
+      });
+      return started.call_result === 'ok' ? { ok: true } : refusedByRun(bed.inventory.bed_id, started.errors, '强制释放');
     },
 
     async onAudit(entry: BedAuditEntry): Promise<void> {

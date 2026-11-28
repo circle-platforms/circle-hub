@@ -95,6 +95,19 @@ export interface PrecheckProbeInput {
 /** The names, once each, of the items whose result is not known. */
 const unknownTitles = (findings: readonly PrecheckFinding[]): string[] => [...new Set(findings.filter((f) => f.unknown_from_checker_error === true).map((f) => f.title_zh))];
 
+/** What an acquire asks for. */
+interface AcquireInput {
+  bed_id: string;
+  booking_id?: string;
+  need?: MatchNeedInput;
+  case_requirements?: CaseRequirementSpec[];
+  allow_partial_cases?: boolean;
+}
+
+/** What an acquire may do, decided before anything changes: the environment to take, or the answer that refuses it. */
+type AcquirePlan = { ok: false; result: PlatformToolResult } | { ok: true; bed: StoredBedRecord; partial: { compileable_autoids: string[]; blocked_autoids: string[] } | undefined };
+const refusal = (result: PlatformToolResult): AcquirePlan => ({ ok: false, result });
+
 /** One member's own entry for one environment name: two members' entries never share a key, whatever name they use. */
 const memberKey = (userId: string, bedId: string): string => JSON.stringify([userId, bedId]);
 
@@ -499,35 +512,33 @@ export class AutomationPlatformStore {
     };
   }
 
-  acquire(
-    caller: CallerIdentity,
-    input: {
-      bed_id: string;
-      booking_id?: string;
-      need?: MatchNeedInput;
-      case_requirements?: CaseRequirementSpec[];
-      allow_partial_cases?: boolean;
-    },
-  ): PlatformToolResult {
+  acquire(caller: CallerIdentity, input: AcquireInput): PlatformToolResult {
+    const plan = this.#planAcquire(caller, input);
+    if (!plan.ok) return plan.result;
+    return this.#commitAcquire(caller, input.bed_id, plan, input.booking_id ?? this.#backing?.newBookingId?.() ?? `run_syn_${++this.#seq}`);
+  }
+
+  /** Every check of an acquire and nothing else: the environment the caller may take, or the answer that refuses it. Changes nothing. */
+  #planAcquire(caller: CallerIdentity, input: AcquireInput): AcquirePlan {
     const bed = this.#beds.get(input.bed_id);
     if (!bed) {
-      return { ok: false, code: 'not_found', text: `不存在：自动化平台未找到环境 ${input.bed_id}。请先用 bed/list 核对可用环境后再预订。` };
+      return refusal({ ok: false, code: 'not_found', text: `不存在：自动化平台未找到环境 ${input.bed_id}。请先用 bed/list 核对可用环境后再预订。` });
     }
     if (!this.isAuthorized(bed, caller)) {
-      return {
+      return refusal({
         ok: false,
         code: 'permission_denied',
         text: `无权限：当前账户未获授权使用环境 ${input.bed_id}（主人：${bed.owner.display_name}）。请联系环境主人分享或请 Hub 管理员分配使用权限。`,
-      };
+      });
     }
     if (bed.occupancy !== null) {
       const occ = this.#occupancyView(bed)!;
-      return {
+      return refusal({
         ok: false,
         code: 'occupied',
         text: `已被占用：环境 ${input.bed_id} 当前由 ${occ.holder} 自 ${occ.since} 起占用（已持续 ${occ.duration_seconds} 秒），未设排队。请等待其释放，或经用户确认后执行 bed/force_release。`,
         data: { bed_id: input.bed_id, occupancy: occ },
-      };
+      });
     }
     const mergedNeed: MatchNeedInput | undefined =
       input.need || input.case_requirements
@@ -548,7 +559,7 @@ export class AutomationPlatformStore {
         if (evaluated.missingDevices.length > 0) parts.push(`缺少设备/能力：${evaluated.missingDevices.join('、')}`);
         if (evaluated.missingLicenses.length > 0) parts.push(`缺少许可：${evaluated.missingLicenses.join('、')}`);
         if (evaluated.blockedAutoids.length > 0) parts.push(`受阻用例（${evaluated.blockedAutoids.length} 条）：${evaluated.blockedAutoids.join('、')}`);
-        return {
+        return refusal({
           ok: false,
           code: 'invalid_parameters',
           text: `参数无效：环境 ${input.bed_id} 能力不足，未占用环境（${parts.join('；')}）。可先改用满足条件的环境、补齐能力，或明确选择仅编译可编用例（${evaluated.compileableAutoids.length} 条）带 allow_partial_cases=true 预订。`,
@@ -559,20 +570,24 @@ export class AutomationPlatformStore {
             blocked_autoids: evaluated.blockedAutoids,
             compileable_autoids: evaluated.compileableAutoids,
           },
-        };
+        });
       }
       if (evaluated.hasCases) {
         partialSummary = { compileable_autoids: evaluated.compileableAutoids, blocked_autoids: evaluated.blockedAutoids };
       }
     }
-    const bookingId = input.booking_id ?? this.#backing?.newBookingId?.() ?? `run_syn_${++this.#seq}`;
+    return { ok: true, bed, partial: partialSummary };
+  }
+
+  /** The caller holds the environment under the booking: the one change of an acquire. */
+  #commitAcquire(caller: CallerIdentity, bedId: string, plan: Extract<AcquirePlan, { ok: true }>, bookingId: string): PlatformToolResult {
     const since = this.#now().toISOString();
-    bed.occupancy = { holder_id: caller.user_id, holder_display: caller.display_name, since, booking_id: bookingId };
-    this.#recordAudit('acquire', input.bed_id, caller.user_id, { booking_id: bookingId, ...(partialSummary ?? {}) });
+    plan.bed.occupancy = { holder_id: caller.user_id, holder_display: caller.display_name, since, booking_id: bookingId };
+    this.#recordAudit('acquire', bedId, caller.user_id, { booking_id: bookingId, ...(plan.partial ?? {}) });
     return {
       ok: true,
-      text: `已不限时预订环境 ${input.bed_id}（预订号 ${bookingId}，持有人 ${caller.display_name}）`,
-      data: { bed_id: input.bed_id, booking_id: bookingId, holder: caller.display_name, since, ...(partialSummary ?? {}) },
+      text: `已不限时预订环境 ${bedId}（预订号 ${bookingId}，持有人 ${caller.display_name}）`,
+      data: { bed_id: bedId, booking_id: bookingId, holder: caller.display_name, since, ...(plan.partial ?? {}) },
     };
   }
 
@@ -1202,35 +1217,26 @@ export class AutomationPlatformStore {
 
   async acquireAsync(
     caller: CallerIdentity,
-    input: Parameters<AutomationPlatformStore['acquire']>[1],
+    input: AcquireInput,
   ): Promise<PlatformToolResult> {
     if (input.booking_id !== undefined) {
       const problem = this.#backing?.bookingIdProblem?.(input.booking_id);
       if (problem !== undefined && problem !== null) return { ok: false, code: 'invalid_parameters', text: problem };
     }
-    const prevOcc = this.#beds.get(input.bed_id)?.occupancy ?? null;
-    const mark = this.#audit.length;
-    const out = this.acquire(caller, input);
-    const made = this.#audit.slice(mark);
-    if (!out.ok) return out;
-    const bed = this.#beds.get(input.bed_id)!;
-    const bookingId = String((out.data as { booking_id: string }).booking_id);
+    const plan = this.#planAcquire(caller, input);
+    if (!plan.ok) return plan.result;
+    let bookingId = input.booking_id ?? this.#backing?.newBookingId?.() ?? `run_syn_${++this.#seq}`;
     if (this.#backing?.onAcquire) {
-      let leased: Awaited<ReturnType<NonNullable<AutomationPlatformBacking['onAcquire']>>>;
-      try {
-        leased = await this.#backing.onAcquire({ bed, caller, bookingId });
-      } catch (error) {
-        bed.occupancy = prevOcc;
-        this.#dropAudit(made);
-        throw error;
-      }
-      if (!leased.ok) {
-        bed.occupancy = prevOcc;
-        this.#dropAudit(made);
-        return { ok: false, code: leased.code ?? 'occupied', text: leased.message };
-      }
+      // Nothing has changed yet: a backing that refuses, or fails, leaves the environment free and nothing in what was done. A backing
+      // that books through a run answers with the run's number, which is the booking number.
+      const leased = await this.#backing.onAcquire({ bed: plan.bed, caller, bookingId });
+      if (!leased.ok) return { ok: false, code: leased.code ?? 'occupied', text: leased.message };
+      if (leased.bookingId !== undefined) bookingId = leased.bookingId;
     }
-    await this.#saveHolder(bed);
+    const mark = this.#audit.length;
+    const out = this.#commitAcquire(caller, input.bed_id, plan, bookingId);
+    const made = this.#audit.slice(mark);
+    await this.#saveHolder(plan.bed);
     await this.#keepAudit(made);
     return out;
   }

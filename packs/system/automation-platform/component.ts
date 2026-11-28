@@ -2,7 +2,7 @@
 // Hub's own process, at /components/automation-platform/mcp. The Hub authenticates each request and hands over the member the token
 // stands for; the component answers as that member and keeps nothing the Hub keeps: its environments and what was done are records,
 // who holds an environment is read from the leases when asked, and whether a job still runs on a lease is asked of dispatch.
-import type { HostedComponent, HostedComponentDeps, RunGrant } from '../../../hub/ports.ts';
+import type { HostedComponent, HostedComponentDeps } from '../../../hub/ports.ts';
 import { createHubAutomationBacking, createHubCallerIdentity } from './hub-backing.ts';
 import { createAutomationPlatformMcpServer } from './mcp-server.ts';
 import { AutomationPlatformStore } from './store.ts';
@@ -11,11 +11,6 @@ import { AutomationPlatformStore } from './store.ts';
 export const COMPONENT_ID = 'automation-platform';
 /** A short name for people. */
 export const COMPONENT_TITLE = '自动化环境管理';
-/**
- * What the component starts on a member's behalf, and nothing else (D06 R[8]): the test-bed workflow's booking actions. The member need
- * not have that workflow assigned; the Hub hands the component a run port that reaches no further than this.
- */
-export const COMPONENT_RUN_GRANT: RunGrant = { pack: 'test-bed', parameter: 'action', values: ['acquire', 'release', 'force_release'] };
 
 /**
  * Brings the component up over the services of the Hub that hosts it. No version service and no device functions are given to the
@@ -23,7 +18,7 @@ export const COMPONENT_RUN_GRANT: RunGrant = { pack: 'test-bed', parameter: 'act
  * `bed/repair`) answers unknown and names what is missing, until the Hub has a channel to the devices.
  */
 export async function createAutomationPlatformComponent(deps: HostedComponentDeps): Promise<HostedComponent> {
-  const backing = createHubAutomationBacking({ records: deps.records, leases: deps.leases, dispatch: deps.dispatch, now: deps.now });
+  const backing = createHubAutomationBacking({ records: deps.records, leases: deps.leases, dispatch: deps.dispatch, runs: deps.runs, environments: deps.environments, now: deps.now });
   const store = new AutomationPlatformStore({ now: deps.now, backing, log: deps.log });
   // A Hub whose records cannot be read at this moment still starts: the store loads its environments again when a tool is asked for
   // and answers unknown until it can.

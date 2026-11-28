@@ -167,7 +167,11 @@ export interface AutomationPlatformBacking {
   /** Why the backing cannot hold a lease under the booking number a caller chose, or null: the number is the lease's own and is not the caller's to pick. */
   bookingIdProblem?(bookingId: string): string | null;
   onRegister?(input: { bed: StoredBedRecord; owner: CallerIdentity }): Promise<{ ok: true } | { ok: false; code?: CallErrorCategory; message: string }>;
-  onAcquire?(input: { bed: StoredBedRecord; caller: CallerIdentity; bookingId: string }): Promise<{ ok: true } | { ok: false; code?: CallErrorCategory; message: string }>;
+  /**
+   * Takes the environment for the caller. The number it answers with, when it has one, is the booking number: a backing that books
+   * through a run answers with the run's number. Nothing in the store has changed when this is asked, and nothing changes if it refuses.
+   */
+  onAcquire?(input: { bed: StoredBedRecord; caller: CallerIdentity; bookingId: string }): Promise<{ ok: true; bookingId?: string } | { ok: false; code?: CallErrorCategory; message: string }>;
   onRelease?(input: { bed: StoredBedRecord; caller: CallerIdentity; bookingId: string }): Promise<{ ok: true } | { ok: false; code?: CallErrorCategory; message: string }>;
   onForceRelease?(input: { bed: StoredBedRecord; caller: CallerIdentity; reason: string }): Promise<{ ok: true } | { ok: false; code?: CallErrorCategory; message: string }>;
   onAudit?(entry: BedAuditEntry): Promise<void>;

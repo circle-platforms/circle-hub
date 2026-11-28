@@ -29,6 +29,7 @@ import { isolationFailureText, osIsolationAvailable, osIsolationFailure, type Sa
 import { AssemblyError } from './errors.ts';
 import { closeComponents, startComponents, type HostedComponentFactory } from './components.ts';
 import { createComponentRuns } from './component-runs.ts';
+import { createHostedEnvironments } from './environments.ts';
 import { createClaimGuard } from './claim-guard.ts';
 import {
   runById,
@@ -279,7 +280,7 @@ export async function assembleHub(config: HubConfig, records: RecordsKit, option
   // serves nobody and hosts none.
   const hosted: readonly HostedComponent[] = options.command === true || options.components === false || leases === undefined || dispatch === null
     ? []
-    : await startComponents({ records, leases, dispatch, runs: createComponentRuns(undefined, undefined), now: now ?? (() => new Date()), log: line => notes.log(line) }, options.components, runs);
+    : await startComponents({ records, leases, dispatch, runs: createComponentRuns(undefined, undefined), environments: createHostedEnvironments({ records, docs }), now: now ?? (() => new Date()), log: line => notes.log(line) }, options.components, runs);
 
   const deps: ServerDeps = {
     startupSecretIssues: () => startupSecretIssues,

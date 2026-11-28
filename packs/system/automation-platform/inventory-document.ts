@@ -1,0 +1,58 @@
+// A member's environment as the booking workflow reads an inventory (test-bed-manifest@1). The component's registration lists devices with
+// free roles and interface addresses; the workflow books keys bed/<environment>/<device> from a document whose devices have one of five
+// types, so the Hub writes that document for the environment (hub/server/assemble/environments.ts publishes it) and the booking run
+// reads it. Everything here is a pure function of the registered inventory: the same inventory is the same document, byte for byte.
+import { DEVICE_TYPES, DEVICE_TYPE_LABEL, parseManifest, type DeviceType } from '../../workflow/test-bed/functions/manifest.ts';
+import type { AutomationBedInventory } from './types.ts';
+
+/** An environment's name as the leases hold it and the document is named: the workflow's bed name, short enough for the Hub's document name (member-bed-<name>). */
+export const ENVIRONMENT_NAME = /^[a-z0-9-]{1,53}$/;
+/** A device's name as the workflow's inventory takes it. */
+export const DEVICE_NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+
+export interface InventoryDocument {
+  /** The document: one bed, the environment itself. */
+  manifest: { schema: 'test-bed-manifest@1'; beds: Array<{ name: string; devices: unknown[]; services: unknown[]; reserved: string[] }> };
+  /** What a booking of the whole environment asks of the workflow: the devices of each type, all of them. */
+  need: Array<{ type: DeviceType; count: number }>;
+}
+
+const isDeviceType = (role: string): role is DeviceType => (DEVICE_TYPES as readonly string[]).includes(role);
+
+/** The reserved addresses as the workflow writes them: a range, "first-last"; a single address is the range of itself. */
+const reservedRange = (entry: string): string => (entry.includes('-') ? entry : `${entry}-${entry}`);
+
+/**
+ * The inventory document of an environment, or the reasons it cannot be one, in words for the member. The workflow's own parser has
+ * the last word: a document it would refuse is not made, so that no member finds out only when he books.
+ */
+export function inventoryDocumentOf(inventory: AutomationBedInventory): ({ ok: true } & InventoryDocument) | { ok: false; message: string } {
+  const wrongRole = inventory.devices.filter((device) => !isDeviceType(device.role));
+  if (wrongRole.length > 0) {
+    const kinds = DEVICE_TYPES.map((type) => `${type}（${DEVICE_TYPE_LABEL[type]}）`).join('、');
+    return { ok: false, message: `参数无效：设备 ${wrongRole.slice(0, 3).map((device) => `${device.name.slice(0, 40)}（角色 ${device.role.slice(0, 40)}）`).join('、')} 的角色不是测试环境清单认得的类型。角色只写这五种之一：${kinds}。请改正后重新登记环境 ${inventory.bed_id.slice(0, 40)}。` };
+  }
+  const manifest: InventoryDocument['manifest'] = {
+    schema: 'test-bed-manifest@1',
+    beds: [{
+      name: inventory.bed_id,
+      devices: inventory.devices.map((device) => ({
+        name: device.name,
+        type: device.role,
+        ...(device.installed_build === undefined || device.installed_build === '' ? {} : { installed: { build: device.installed_build } }),
+        ipv4: device.interfaces.filter((entry) => !entry.includes(':')),
+        ipv6: device.interfaces.filter((entry) => entry.includes(':')),
+      })),
+      services: [],
+      reserved: inventory.reserved_ips.map(reservedRange),
+    }],
+  };
+  const parsed = parseManifest(manifest);
+  if (!parsed.ok) {
+    const told = parsed.problems.slice(0, 3).map((problem) => `${problem.message}（${problem.fix}）`).join('；');
+    return { ok: false, message: `参数无效：环境 ${inventory.bed_id.slice(0, 40)} 的设备清单做不成预订用的清单：${told}${parsed.problems.length > 3 ? `；还有 ${parsed.problems.length - 3} 处` : ''}。请改正后重新登记。` };
+  }
+  const counts = new Map<DeviceType, number>();
+  for (const device of inventory.devices) counts.set(device.role as DeviceType, (counts.get(device.role as DeviceType) ?? 0) + 1);
+  return { ok: true, manifest, need: DEVICE_TYPES.filter((type) => counts.has(type)).map((type) => ({ type, count: counts.get(type)! })) };
+}
