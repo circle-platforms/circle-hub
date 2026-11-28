@@ -18,7 +18,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { performance } from 'node:perf_hooks';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import type { Server } from '@modelcontextprotocol/sdk/server/index.js';
-import { labelOf } from '../../contracts/generated/vocabulary.ts';
+import { labelOf, type CallResult } from '../../contracts/generated/vocabulary.ts';
 import { HOSTED_COMPONENT_ID } from '../../contracts/src/sync.ts';
 import type { HostedComponent } from '../ports.ts';
 import type { Principal } from '../records/api.ts';
@@ -70,7 +70,7 @@ const INTERNAL = (trace: string): string => `Hub 内部错误，原因已记入�
 const INTERNAL_ERROR = -32603;
 
 /** The call result of an answer, and what the admin note keeps of an error: never what the caller sent. */
-function outcomeOf(text: string, id: string | number): { result: 'ok' | 'error'; code: string | null; note: string | null; internal: boolean } {
+function outcomeOf(text: string, id: string | number): { result: CallResult; code: string | null; note: string | null; internal: boolean } {
   let parsed: unknown;
   try {
     parsed = text.length === 0 ? null : JSON.parse(text);
