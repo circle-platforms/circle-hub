@@ -2,7 +2,7 @@
 // reached in onboarding), its leases (who holds an environment and whose it is: read when asked, never copied), its dispatch service
 // (whether a job still runs on a lease) and its access tokens (who is calling). Beside it the test-bed workflow books the same
 // devices under the same keys (bed/<bed>/<device>), so a lease taken there is a lease here.
-import type { CallErrorCategory } from '../../../contracts/generated/vocabulary.ts';
+import { LeaseOpSchema, type CallErrorCategory } from '../../../contracts/generated/vocabulary.ts';
 import { isId, newId, sha256Hex, type Page, type Principal, type RecordInput, type RecordsKit, type StoredRecord, type User } from '../../../hub/records/api.ts';
 import type { LeaseService } from '../../../hub/leases/api.ts';
 import type { DispatchService } from '../../../hub/dispatch/api.ts';
@@ -16,7 +16,7 @@ import type { AutomationPlatformBacking, BedAuditEntry, BedLeaseState, CallerIde
  * it go and force it free. The member need not have that workflow assigned; the Hub hands the component a run port that reaches no
  * further than this (hub/server/assemble/component-runs.ts).
  */
-export const COMPONENT_RUN_GRANT: RunGrant = { pack: 'test-bed', parameter: 'action', values: ['acquire', 'release', 'force_release'] };
+export const COMPONENT_RUN_GRANT: RunGrant = { pack: 'test-bed', parameter: 'action', values: LeaseOpSchema.extract(['acquire', 'release', 'force_release']).options };
 
 /** One record for each environment name, written once: the list a start reads, so that it costs the number of environments and not of their changes. */
 const BED_LISTED_KEY = 'automation.beds';
