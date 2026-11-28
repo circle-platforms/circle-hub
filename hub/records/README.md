@@ -471,6 +471,18 @@ Record kinds and schemas this package writes: `source_artifact@1`, `action@1` (v
     `recordHostState` takes what the host reports but never changes the mode of an existing row, in the SQL of its conflict
     branch too, so a first write of either kind cannot undo the other; `conversationModes` gives back the kept modes of
     conversations of one member. `upsertConversationState` keeps writing exactly what it is given.
+23. **A question the member answered waits until the host has taken the answer** (`bot-store.ts`; goal page 17-3). `recordDecision` only
+    writes the answer (decision 21); it no longer clears `bot_conversation_states.pending_interaction`, which is what the host reported it waits on and
+    is read by the member's other computers while the host is away. Every state the store gives back carries `pending_answer`
+    (`{ interaction_id, decision, decided_at, delivered: false }`, or null): his answer to the question that still waits, found in
+    `bot_interaction_decisions` through the id of the question (`interactionIdOf`: `interactionId`, `interaction_id` or `id` of the host's
+    document), so there is no second copy that could disagree with the record. `answerTaken` removes the question once the host has
+    taken the answer: only when the answer is on record, and only the question it is for (a newer question stays; a document that names no id
+    goes, as it did before); the statements are SELECT … FOR UPDATE and UPDATE of `pending_interaction`, `updated_at`, which the runtime grants
+    allow (`bot-store-runtime.test.ts` runs them as that role). `conversationsOfInteraction` names, for one member, the conversations a question
+    waits in or an answer is on record in for an interaction id; `answersTo` gives the answers on record to questions; and
+    `modeOfCurrentConversation` gives the mode to tell the host with a message that names no conversation: that of the conversation last
+    worked in when it is manual or when none is manual, null when it is auto and another is manual (the guess never weakens what he set).
 
 ## Following the append log (decision 146)
 

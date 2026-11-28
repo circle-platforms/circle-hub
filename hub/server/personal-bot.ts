@@ -4,7 +4,7 @@ import { request as unixRequest, type IncomingMessage, type ServerResponse } fro
 import { connect as connectUnixSocket } from 'node:net';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { BotDecisionActionSchema, ChatOperationV2, type MemberSecretEnvelope } from '../../contracts/src/bot.ts';
+import { BotApprovalModeSchema, BotConversationStatusSchema, BotDecisionActionSchema, ChatOperationV2, type MemberSecretEnvelope } from '../../contracts/src/bot.ts';
 import type { ProtocolCode } from '../../contracts/generated/protocol-codes.ts';
 import { ActionKindSchema, BotMessageRoleSchema, BotModelProtocolSchema, EffectOutcomeSchema, ProvenanceTypeSchema } from '../../contracts/generated/vocabulary.ts';
 import { MemberBotInbound, MemberNotificationIntent, MemberNotificationReceipt } from '../../contracts/src/resources.ts';
@@ -19,7 +19,7 @@ import {
 } from './access-auth.ts';
 import type { ServerDeps } from './api.ts';
 import { redactDelegationTokens, type BotDelegationManager, type BotHostCredential } from './bot-delegation.ts';
-import { conversationsIn, withKeptModes } from './bot-mode.ts';
+import { conversationsIn, pendingIn, withKeptAnswers, withKeptModes } from './bot-mode.ts';
 import {
   commitChannelStagedFiles,
   deliverFileToWorkspace,
@@ -581,6 +581,50 @@ async function sealedCopiesOf(
   }
 }
 
+type BotStore = NonNullable<ServerDeps['records']['bot']>;
+
+const CONVERSATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * The words for an answer of his that could not be passed on to the host. The answer is on record and the question goes on waiting, so
+ * when the host was not there (or gave no reason of its own) he is told that, and that the same answer sent again goes through once the
+ * host is back; a reason the host gave is told as it is.
+ */
+function undeliveredAnswerWords(mapped: ReturnType<typeof mapHostError>): { fact?: string; nextAction?: string } {
+  if (mapped.code !== 'BOT_UPSTREAM_UNAVAILABLE' || mapped.fact !== undefined) {
+    return { ...(mapped.fact !== undefined ? { fact: mapped.fact } : {}), ...(mapped.nextAction !== undefined ? { nextAction: mapped.nextAction } : {}) };
+  }
+  return { fact: '这个答案已记下，机器人宿主还没有收到', nextAction: '宿主恢复后，请用同一个答案再回答一次' };
+}
+
+type HostReport = Omit<Parameters<BotStore['recordHostState']>[1], 'conversation_id'>;
+
+/** What an answer of the host reports about a conversation, in the fields the Hub keeps: mode, status, place in the queue, the question it waits on. */
+function hostReportOf(body: Record<string, unknown>): HostReport {
+  const mode = BotApprovalModeSchema.safeParse(body.mode);
+  const status = BotConversationStatusSchema.safeParse(body.status);
+  return {
+    ...(mode.success ? { mode: mode.data } : {}),
+    ...(status.success ? { status: status.data } : {}),
+    ...(body.queue_position === null || typeof body.queue_position === 'number' ? { queue_position: body.queue_position } : {}),
+    ...('pending_interaction' in body ? { pending_interaction: body.pending_interaction ?? null } : {}),
+  };
+}
+
+/**
+ * Keeps what an answer of the host reports about a conversation (its mode never replaces the one the member set, PgBotStore.recordHostState).
+ * An answer that does not name its conversation is about `named`, the one the call was about, when there is one.
+ */
+async function keepHostReport(botStore: BotStore, memberId: string, body: unknown, named: string | null): Promise<void> {
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) return;
+  const answer = body as Record<string, unknown>;
+  const conversation = typeof answer.conversation === 'string' ? answer.conversation : named;
+  if (conversation === null || !CONVERSATION_ID.test(conversation)) return;
+  const report = hostReportOf(answer);
+  if (Object.keys(report).length === 0) return;
+  await botStore.recordHostState(memberId, { conversation_id: conversation, ...report }).catch(() => undefined);
+}
+
 export async function handleBot(
   req: IncomingMessage,
   res: ServerResponse,
@@ -775,7 +819,12 @@ export async function handleBot(
         result.adminDetail,
         memberSecretKey !== undefined ? [memberSecretKey] : [],
       );
-      return sendBotJson(res, mapped.status, botError(mapped.code, mapped.fact, mapped.nextAction));
+      const words = op.data.action === 'decide' ? undeliveredAnswerWords(mapped) : { fact: mapped.fact, nextAction: mapped.nextAction };
+      return sendBotJson(res, mapped.status, botError(mapped.code, words.fact, words.nextAction));
+    }
+    // The host has his answer: the question it was for no longer waits. Until then it did, and what he read said so.
+    if (op.data.action === 'decide' && botStore) {
+      await botStore.answerTaken(principal.id, { conversation_id: op.data.conversation, interaction_id: op.data.interactionId }).catch(() => false);
     }
     if (result.status === 200 && botStore && result.body && typeof result.body === 'object') {
       const bodyObj = result.body as Record<string, unknown>;
@@ -785,7 +834,7 @@ export async function handleBot(
           : 'conversation' in op.data && typeof op.data.conversation === 'string'
             ? op.data.conversation
             : null;
-      if (convId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(convId)) {
+      if (convId && CONVERSATION_ID.test(convId)) {
         // The mode the member put on this call, which the host has accepted, is kept as he set it, for the conversation he named (a new
         // one is the conversation the host made); what the host reports never replaces it.
         const asked =
@@ -793,31 +842,12 @@ export async function handleBot(
             ? op.data.mode === undefined ? null : { conversation: op.data.conversation, mode: op.data.mode }
             : op.data.action === 'new' && op.data.mode !== undefined ? { conversation: convId, mode: op.data.mode } : null;
         if (asked !== null) await botStore.setConversationMode(principal.id, asked.conversation, asked.mode);
-        const modeVal = bodyObj.mode === 'auto' || bodyObj.mode === 'manual' ? bodyObj.mode : undefined;
-        const statusVal =
-          typeof bodyObj.status === 'string' &&
-          ['idle', 'queued', 'running', 'awaiting_decision', 'interrupted', 'done'].includes(bodyObj.status)
-            ? (bodyObj.status as 'idle' | 'queued' | 'running' | 'awaiting_decision' | 'interrupted' | 'done')
-            : undefined;
-        const queuePos =
-          bodyObj.queue_position === null || typeof bodyObj.queue_position === 'number'
-            ? (bodyObj.queue_position as number | null)
-            : undefined;
-        const pending = 'pending_interaction' in bodyObj ? bodyObj.pending_interaction ?? null : undefined;
-        if (modeVal !== undefined || statusVal !== undefined || queuePos !== undefined || pending !== undefined) {
-          await botStore
-            .recordHostState(principal.id, {
-              conversation_id: convId,
-              ...(modeVal !== undefined ? { mode: modeVal } : {}),
-              ...(statusVal !== undefined ? { status: statusVal } : {}),
-              ...(queuePos !== undefined ? { queue_position: queuePos } : {}),
-              ...(pending !== undefined ? { pending_interaction: pending } : {}),
-            })
-            .catch(() => undefined);
-        }
+        await keepHostReport(botStore, principal.id, bodyObj, convId);
       }
-      // What he reads about a conversation is the mode the Hub keeps for it, not the host's default.
+      // What he reads about a conversation is the mode the Hub keeps for it, not the host's default; and where the host still says a
+      // question waits that he has answered, his answer is shown beside it: the host has not taken it.
       result.body = withKeptModes(result.body, await botStore.conversationModes(principal.id, conversationsIn(result.body)));
+      result.body = withKeptAnswers(result.body, await botStore.answersTo(principal.id, pendingIn(result.body)));
     }
     if (op.data.action === 'discover' && result.status === 200 && (await deps.records.vault.has(profileName))) {
       const profile = await readBotProfile(deps.records.vault);
@@ -1283,6 +1313,23 @@ async function handleChannelInbound(
     );
   }
 
+  // An answer to a question the bot asked can come with the message. It is his answer as much as one he gives in Circle, so it goes through
+  // the same record and the same rule (the first answer counts), and a record is of a conversation: the one the adapter names, or else the
+  // only conversation of his that the Hub knows the question, or an answer to it, in. Where there is none the answer is not passed on.
+  const botStore = deps.records.bot;
+  let answeredIn: string | null = null;
+  if (op.interaction && botStore) {
+    const found = op.interaction.conversation === undefined ? await botStore.conversationsOfInteraction(member.id, op.interaction.interactionId) : [op.interaction.conversation];
+    if (found.length !== 1) {
+      return sendBotJson(
+        res,
+        404,
+        botError('BOT_NOT_FOUND', '无法确定答案对应的会话，答案没有送给机器人', '请带上会话编号重新发送，或在 Circle 的「我的机器人」里回答'),
+      );
+    }
+    answeredIn = found[0]!;
+  }
+
   // RFC 9562 v8 deterministic request UUID derived from the inbound message identity.
   const hash = createHash('sha256').update(JSON.stringify([issuer, bot, op.subject, op.platformId])).digest();
   hash[6] = (hash[6] & 15) | 0x80;
@@ -1386,10 +1433,9 @@ async function handleChannelInbound(
   for (const file of files) {
     await deliverFileToWorkspace(deps.config.dataDir, member.id, file).catch(() => null);
   }
-  const botStore = deps.records.bot;
-  if (op.interaction && op.interaction.conversation && botStore) {
+  if (op.interaction && answeredIn !== null && botStore) {
     const dec = await botStore.recordDecision(member.id, {
-      conversation_id: op.interaction.conversation,
+      conversation_id: answeredIn,
       interaction_id: op.interaction.interactionId,
       decision: op.interaction.decision,
       answers: op.interaction.answers ?? null,
@@ -1402,6 +1448,16 @@ async function handleChannelInbound(
       );
     }
   }
+  // The approval mode is the member's setting and the Hub keeps it: a message of the chat platform carries the mode kept for the conversation
+  // it goes on in, as a send from Circle does, so a host that was away, restarted or never got the setting works with it. The adapter has
+  // no say in it. The message names no conversation (the host puts it in his current one, which the Hub does not see), so the Hub goes by
+  // the one he last worked in, never to the weaker mode on a guess (PgBotStore.modeOfCurrentConversation); an answer to a question goes on
+  // in the conversation of that question.
+  const keptMode = botStore
+    ? answeredIn !== null
+      ? ((await botStore.getConversationState(member.id, answeredIn))?.mode ?? null)
+      : await botStore.modeOfCurrentConversation(member.id)
+    : null;
   const [workspace, botSettings, memberSecrets] = await Promise.all([
     ensureBotMemberWorkspace(deps.config.dataDir, member.id).catch(() => null),
     botStore ? botStore.getSettings().catch(() => null) : Promise.resolve(null),
@@ -1416,6 +1472,7 @@ async function handleChannelInbound(
       text: op.text,
       files: op.files,
       ...(op.interaction ? { interaction: op.interaction } : {}),
+      ...(keptMode !== null ? { mode: keptMode } : {}),
     },
     config,
     configVersion,
@@ -1438,7 +1495,15 @@ async function handleChannelInbound(
       mapped.code,
       result.adminDetail,
     );
-    return sendBotJson(res, mapped.status, botError(mapped.code, mapped.fact, mapped.nextAction));
+    const words = answeredIn !== null ? undeliveredAnswerWords(mapped) : { fact: mapped.fact, nextAction: mapped.nextAction };
+    return sendBotJson(res, mapped.status, botError(mapped.code, words.fact, words.nextAction));
+  }
+  // The host has his message, and with it his answer: the question no longer waits. What the host says of the conversation is kept.
+  if (botStore) {
+    if (op.interaction && answeredIn !== null) {
+      await botStore.answerTaken(member.id, { conversation_id: answeredIn, interaction_id: op.interaction.interactionId }).catch(() => false);
+    }
+    await keepHostReport(botStore, member.id, result.body, null);
   }
   return sendBotJson(res, result.status, { accepted: result.status === 200 });
 }
@@ -1558,7 +1623,13 @@ export async function handleBotChannel(
       });
       if (result.status >= 400) {
         const mapped = mapHostError(result.status, result.body);
-        return sendBotJson(res, mapped.status, botError(mapped.code, mapped.fact, mapped.nextAction));
+        const words = undeliveredAnswerWords(mapped);
+        return sendBotJson(res, mapped.status, botError(mapped.code, words.fact, words.nextAction));
+      }
+      // The host has his answer: the question no longer waits, and what the host says of the conversation is kept as it is for his own calls.
+      if (deps.records.bot) {
+        await deps.records.bot.answerTaken(member.id, { conversation_id: op.conversation, interaction_id: op.interactionId }).catch(() => false);
+        await keepHostReport(deps.records.bot, member.id, result.body, op.conversation);
       }
       return sendBotJson(res, result.status, result.body);
     }

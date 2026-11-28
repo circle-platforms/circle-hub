@@ -1041,7 +1041,7 @@ export {type MemoryIndex,type MemoryHead} from './memory-index.ts';
 export type {PurgeRequester,PurgePending,PurgeRequestBody} from './personal-sync.ts';
 export type PersonalSyncStore=Pick<PgPersonalSync,'state'|'purgeRequests'|'confirmPurge'|'usageForSpace'|'stableItem'|'registerClient'|'openSession'|'inventory'|'missing'|'upload'|'download'|'operation'|'abort'|'collect'|'object'|'limits'|'resume'|'transact'|'fingerprint'|'head'|'stage'|'bindings'|'note'|'nativeBytes'|'credit'|'reserve'|'checkpoint'|'retained'|'assertCapacity'|'commit'|'result'|'sourceBytes'|'memoryProjection'|'modeCheck'|'changeMode'|'modeOperation'|'memberMetadata'|'sessionClient'>;
 export {PgPersonalSync} from './personal-sync.ts';
-export { PgBotStore, type BotSettingsRow, type BotMemberEnablementRow, type BotConversationState, type BotInteractionDecision, type SessionListFilter } from './bot-store.ts';
+export { PgBotStore, interactionIdOf, type BotSettingsRow, type BotMemberEnablementRow, type BotConversationState, type BotInteractionDecision, type BotPendingAnswer, type SessionListFilter } from './bot-store.ts';
 export interface RecordsKit {
   bot?: import('./bot-store.ts').PgBotStore;
   memberDeletions?: Pick<import('./member-deletions.ts').PgMemberDeletions,'preview'|'prepare'|'finish'|'status'|'registerCacheRoot'|'registerBotFilesRoot'|'registerHandover'|'registerLeaseHandover'>;
