@@ -92,6 +92,8 @@ Model 90 (decision 194 item 4, 2026-11-24) adds the R01 vocabulary axis `token_s
 
 Model 91 (decision 197 item 2, 2026-11-24) adds `R01.changes91` recording that standard MCP authorization advertises `scopes_supported: ["bot"]` (omitting `scopes_supported` per RFC 8414 3.2 and RFC 9728 3.2 when disabled) and renders/records `bot` consent only when a bot model is configured and enabled on the deployment, while personal bot endpoints return `503 BOT_DISABLED` (without `insufficient_scope`) to OAuth tokens carrying `client_id` without `bot` when disabled and `403 BOT_CLIENT_FORBIDDEN` with `insufficient_scope` once enabled; `MODEL_VERSION` advances to `91` in `generated/protocol-codes.ts` with no vocabulary, protocol code, schema, or tool change.
 
+Model 96 (the owner, 2026-11-28) adds `D06 R[8]` and `D06.changes96`: the Hub may host generic components (standard MCP servers) in its own process, each at `/components/<id>/mcp` with the caller's own Hub access token, the 401 challenge and the call log of `/mcp`, and the discovery document may list them as `components` (`id`, `title`, `endpoint` on the origin of the request). The Hub's `/mcp` keeps exactly its six tools. `MODEL_VERSION` advances to `96` in `generated/protocol-codes.ts` with no vocabulary, protocol code, record kind or tool change.
+
 ## Editing `contracts/codes.json`
 
 One entry per core interpreter result: `{ "code": "core.<interpreter>.<name>", "interpreter": "<interpreter>", "when": "…", "fix": "…" }`.
