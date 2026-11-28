@@ -366,7 +366,9 @@ describe('list_task_packs', () => {
     assert.equal(all.isError, false);
     assert.deepEqual((all.structuredContent.packs as { id: string }[]).map((p) => p.id).sort(), ['hub-doc', 'hub-observability', 'local-review', 'review']);
     assert.match(all.content[0].text ?? '', /^当前账户可用的工作流和技能共 4 个。/);
-    assert.match(all.content[1].text ?? '', /hub-doc@1\.0\.0/);
+    // The version of the bundled documentation skill is its manifest's: it moves when the skill's text does.
+    const hubDocVersion = (JSON.parse(readFileSync(new URL('../../packs/skill/hub-doc/pack.json', import.meta.url), 'utf8')) as { version: string }).version;
+    assert.match(all.content[1].text ?? '', new RegExp('hub-doc@' + hubDocVersion.replaceAll('.', '\\.')));
     assert.match(all.content[1].text ?? '', /hub-observability@1\.0\.0/);
     const products = await client.call('list_task_packs', { kind: 'product' });
     assert.deepEqual(products.structuredContent.packs, []);

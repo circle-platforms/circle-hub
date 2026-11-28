@@ -212,7 +212,7 @@ describe('automation-platform Step 06 Hub connector verification & reads', () =>
   });
 });
 
-describe('automation-platform 10 MCP tools, annotations, sharing, force_release, precheck & upgrade', () => {
+describe('automation-platform 13 MCP tools, annotations, sharing, force_release, precheck & upgrade', () => {
   test('full lifecycle over Streamable HTTP MCP + version-server upgrade collaboration', async () => {
     const buildOld = makeSyntheticVersionBuild({ product: 'SYNTH', version_line: '10.8', build: 'Rel_SYN_10_8_1', version: '10.8.1', estimated_install_seconds: 60 });
     const buildNew = makeSyntheticVersionBuild({ product: 'SYNTH', version_line: '10.8', build: 'Rel_SYN_10_8_2', version: '10.8.2', estimated_install_seconds: 150 });
