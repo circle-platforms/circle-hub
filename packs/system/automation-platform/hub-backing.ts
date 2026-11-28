@@ -8,6 +8,9 @@ import type { AutomationPlatformBacking, BedAuditEntry, CallerIdentity, Onboardi
 const BED_STATE_INDEX_KEY = 'automation.bed_state';
 const ONBOARDING_INDEX_KEY = 'automation.onboarding';
 
+/** The index value of one member's progress for one environment name: the pair, so that two members' records never share a value. */
+const onboardingIndexValue = (ownerId: string, bedId: string): string => JSON.stringify([ownerId, bedId]);
+
 /** Authenticates Hub Bearer tokens into server-verified CallerIdentity records (no args.caller trust). */
 export function createHubTokenCallerResolver(
   records: Pick<RecordsKit, 'principals' | 'teams' | 'authorizations'>,
@@ -242,20 +245,20 @@ export function createHubAutomationBacking(deps: {
       await appendDispatchRecord('automation.audit', entry.bed_id, { audit: entry });
     },
 
-    async loadOnboarding(bedId: string): Promise<OnboardingProgressRecord | null> {
+    async loadOnboarding(ownerId: string, bedId: string): Promise<OnboardingProgressRecord | null> {
       let cursor: string | null = null;
       do {
         const page: Page<StoredRecord<{ detail?: { progress?: OnboardingProgressRecord } }>> = await deps.records.store.find({
           kind: 'action',
           key: ONBOARDING_INDEX_KEY,
-          value: bedId,
+          value: onboardingIndexValue(ownerId, bedId),
           limit: 20,
           newestFirst: true,
           cursor,
         });
         for (const rec of page.items) {
           const p = rec.body?.detail?.progress;
-          if (p) return p;
+          if (p && p.owner_id === ownerId && p.bed_id === bedId) return p;
         }
         cursor = page.next;
       } while (cursor !== null);
@@ -263,7 +266,7 @@ export function createHubAutomationBacking(deps: {
     },
 
     async saveOnboarding(progress: OnboardingProgressRecord): Promise<void> {
-      await appendDispatchRecord(ONBOARDING_INDEX_KEY, progress.bed_id, { progress: structuredClone(progress) });
+      await appendDispatchRecord(ONBOARDING_INDEX_KEY, onboardingIndexValue(progress.owner_id, progress.bed_id), { progress: structuredClone(progress) });
     },
   };
 }

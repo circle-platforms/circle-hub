@@ -100,6 +100,7 @@ const memberKey = (userId: string, bedId: string): string => JSON.stringify([use
 
 export class AutomationPlatformStore {
   readonly #beds = new Map<string, StoredBedRecord>();
+  /** The onboarding progress of each member for each environment name. */
   readonly #onboarding = new Map<string, OnboardingProgressRecord>();
   /**
    * What each member was last told the devices of an environment still hold, by his own reads: the list a clearing may be done on when his
@@ -1007,6 +1008,10 @@ export class AutomationPlatformStore {
     };
   }
 
+  /**
+   * The progress of an onboarding belongs to the member who is onboarding: one record for each member and environment name. A name
+   * another member used first, or an administrator's reset, never touches his record, and nobody reads or changes another member's.
+   */
   async onboardingProgress(
     caller: CallerIdentity,
     input: { bed_id: string; action: 'get' | 'set' | 'reset'; current_step?: string; completed_step?: string; pending_steps?: string[]; step_data?: Record<string, unknown> },
@@ -1015,10 +1020,10 @@ export class AutomationPlatformStore {
     if (existingBed && !this.isAuthorized(existingBed, caller)) {
       return { ok: false, code: 'permission_denied', text: `无权限：当前账户无权读写环境 ${input.bed_id} 的接入进度。` };
     }
-    let current = this.#onboarding.get(input.bed_id) ?? (await this.#backing?.loadOnboarding?.(input.bed_id)) ?? null;
-    if (current && current.owner_id !== caller.user_id && !caller.is_admin && !existingBed) {
-      return { ok: false, code: 'permission_denied', text: `无权限：当前账户无权读写他人接入中的环境 ${input.bed_id} 进度。` };
-    }
+    const key = memberKey(caller.user_id, input.bed_id);
+    // A record that a backing hands back under his key but names somebody else is not his progress, and is not read as such.
+    const stored = this.#onboarding.get(key) ?? (await this.#backing?.loadOnboarding?.(caller.user_id, input.bed_id)) ?? null;
+    let current = stored !== null && stored.owner_id === caller.user_id && stored.bed_id === input.bed_id ? stored : null;
     if (input.action === 'reset') {
       current = {
         bed_id: input.bed_id,
@@ -1029,7 +1034,7 @@ export class AutomationPlatformStore {
         step_data: {},
         updated_at: this.#now().toISOString(),
       };
-      this.#onboarding.set(input.bed_id, current);
+      this.#onboarding.set(key, current);
       await this.#backing?.saveOnboarding?.(current);
       this.#recordAudit('onboarding_progress', input.bed_id, caller.user_id, { action: 'reset' });
       return { ok: true, text: `已重置环境 ${input.bed_id} 的接入进度，从 ${current.current_step} 开始`, data: { progress: current } };
@@ -1041,14 +1046,14 @@ export class AutomationPlatformStore {
       const nextStep = input.current_step ?? pending[0] ?? current?.current_step ?? 'completed';
       current = {
         bed_id: input.bed_id,
-        owner_id: current?.owner_id ?? caller.user_id,
+        owner_id: caller.user_id,
         current_step: nextStep,
         completed_steps: [...completed],
         pending_steps: pending,
         step_data: { ...(current?.step_data ?? {}), ...(input.step_data ?? {}) },
         updated_at: this.#now().toISOString(),
       };
-      this.#onboarding.set(input.bed_id, current);
+      this.#onboarding.set(key, current);
       await this.#backing?.saveOnboarding?.(current);
       this.#recordAudit('onboarding_progress', input.bed_id, caller.user_id, { action: 'set', current_step: current.current_step, completed_steps: current.completed_steps });
       return { ok: true, text: `已记录环境 ${input.bed_id} 接入断点：已完成 [${current.completed_steps.join('、') || '无'}]，下一步从 ${current.current_step} 继续`, data: { progress: current } };

@@ -133,6 +133,7 @@ export interface BedAuditEntry {
 
 export const OnboardingProgressRecordSchema = z.strictObject({
   bed_id: z.string().min(1).max(128),
+  /** The member the progress belongs to: one record for each member and environment name. */
   owner_id: z.string().min(1).max(128),
   current_step: z.string().min(1).max(128),
   completed_steps: z.array(z.string().min(1).max(128)).max(64),
@@ -150,6 +151,7 @@ export interface AutomationPlatformBacking {
   onRelease?(input: { bed: StoredBedRecord; caller: CallerIdentity; bookingId: string }): Promise<{ ok: true } | { ok: false; code?: CallErrorCategory; message: string }>;
   onForceRelease?(input: { bed: StoredBedRecord; caller: CallerIdentity; reason: string }): Promise<{ ok: true } | { ok: false; code?: CallErrorCategory; message: string }>;
   onAudit?(entry: BedAuditEntry): Promise<void>;
-  loadOnboarding?(bedId: string): Promise<OnboardingProgressRecord | null>;
+  /** The progress one member keeps for one environment name: a record belongs to the member, never to the name alone. */
+  loadOnboarding?(ownerId: string, bedId: string): Promise<OnboardingProgressRecord | null>;
   saveOnboarding?(progress: OnboardingProgressRecord): Promise<void>;
 }

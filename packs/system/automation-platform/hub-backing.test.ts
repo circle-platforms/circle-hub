@@ -141,4 +141,65 @@ describe('automation-platform Hub PostgreSQL, LeaseService & Bearer token backin
     await seenAfterTb.init();
     assert.equal(seenAfterTb.getRaw('bed-pg-1')?.occupancy?.holder_id, colleague.id);
   });
+
+  test('onboarding progress is kept in the Hub records for each member and environment name: one name written by two members and reset by an administrator gives each member his own record back after a restart', async (t) => {
+    const postgres = await startPostgres();
+    t.after(() => postgres.stop());
+    const records = await openTestRecords({ postgres });
+    t.after(() => records.close());
+    const leaseDb = new Database(createPool(records.database, 2));
+    t.after(() => leaseDb.end());
+    const leases = new LeaseService(leaseDb, { records: records.store });
+
+    const { user: admin } = await records.principals.bootstrapAdmin('ap-pg-admin-progress');
+    const adminPrincipal = { id: admin.id, name: admin.name, role: admin.role };
+    const { token: adminToken } = await records.principals.issueToken(adminPrincipal, admin.id, 'admin-cli');
+    const owner = await records.principals.createUser(adminPrincipal, 'pg-progress-owner', 'user');
+    const { token: ownerToken } = await records.principals.issueToken(adminPrincipal, owner.id, 'owner-cli');
+    const colleague = await records.principals.createUser(adminPrincipal, 'pg-progress-colleague', 'user');
+    const { token: colleagueToken } = await records.principals.issueToken(adminPrincipal, colleague.id, 'colleague-cli');
+
+    const store = new AutomationPlatformStore({ backing: createHubAutomationBacking({ records, leases }) });
+    await store.init();
+    const srv = await startAutomationPlatformHttp({ store, resolveCaller: createHubTokenCallerResolver(records) });
+    t.after(() => srv.close());
+    const ownerMcp = await connectAutomationPlatformMcpClient({ mcpUrl: srv.mcpUrl, token: ownerToken });
+    const colleagueMcp = await connectAutomationPlatformMcpClient({ mcpUrl: srv.mcpUrl, token: colleagueToken });
+    const adminMcp = await connectAutomationPlatformMcpClient({ mcpUrl: srv.mcpUrl, token: adminToken });
+    t.after(async () => {
+      await adminMcp.close();
+      await colleagueMcp.close();
+      await ownerMcp.close();
+    });
+
+    // The colleague uses the name first; the owner, who is onboarding the environment, is not turned away from it.
+    const theirs = await colleagueMcp.call('bed/onboarding_progress', { bed_id: 'bed-shared-name', action: 'set', completed_step: 'login', current_step: 'install', step_data: { jump_host: '192.0.2.99' } });
+    assert.equal(theirs.isError, false, JSON.stringify(theirs));
+    const mine = await ownerMcp.call('bed/onboarding_progress', { bed_id: 'bed-shared-name', action: 'set', completed_step: 'login', current_step: 'install', step_data: { jump_host: '192.0.2.77' } });
+    assert.equal(mine.isError, false, JSON.stringify(mine));
+    await ownerMcp.call('bed/onboarding_progress', { bed_id: 'bed-shared-name', action: 'set', completed_step: 'install', current_step: 'read_devices' });
+    // An administrator who resets the name starts his own record over.
+    const reset = await adminMcp.call('bed/onboarding_progress', { bed_id: 'bed-shared-name', action: 'reset' });
+    assert.equal(reset.isError, false, JSON.stringify(reset));
+
+    // After a restart (a fresh store over the same records) each of them reads his own record, and only his own.
+    const reloaded = new AutomationPlatformStore({ backing: createHubAutomationBacking({ records, leases }) });
+    await reloaded.init();
+    const read = async (who: { id: string; name: string }, isAdmin = false) => {
+      const told = await reloaded.onboardingProgress({ user_id: who.id, display_name: who.name, teams: [], is_admin: isAdmin }, { bed_id: 'bed-shared-name', action: 'get' });
+      assert.equal(told.ok, true, told.text);
+      return told.ok ? (told.data.progress as { owner_id: string; completed_steps: string[]; current_step: string; step_data: Record<string, unknown> } | null) : null;
+    };
+    const ownerNow = await read(owner);
+    assert.deepEqual(ownerNow?.completed_steps, ['login', 'install']);
+    assert.equal(ownerNow?.current_step, 'read_devices');
+    assert.deepEqual(ownerNow?.step_data, { jump_host: '192.0.2.77' });
+    assert.equal(ownerNow?.owner_id, owner.id);
+    const colleagueNow = await read(colleague);
+    assert.deepEqual(colleagueNow?.completed_steps, ['login']);
+    assert.deepEqual(colleagueNow?.step_data, { jump_host: '192.0.2.99' });
+    const adminNow = await read(admin, true);
+    assert.deepEqual(adminNow?.completed_steps, []);
+    assert.equal(adminNow?.owner_id, admin.id);
+  });
 });

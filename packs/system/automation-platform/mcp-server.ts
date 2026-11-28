@@ -206,7 +206,8 @@ export const AUTOMATION_PLATFORM_TOOL_DEFINITIONS = [
   },
   {
     name: 'bed/onboarding_progress',
-    description: 'Read, save, or reset per-environment onboarding checkpoints so interrupted onboarding resumes cleanly (S11-10).',
+    description:
+      "Read, save, or reset the calling member's own onboarding checkpoints for an environment name so an interrupted onboarding resumes cleanly (S11-10). One record per member and environment name: another member's record under the same name is neither read nor changed, and reset only starts the caller's own record over.",
     inputSchema: {
       type: 'object',
       additionalProperties: false,
