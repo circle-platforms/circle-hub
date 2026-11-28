@@ -80,7 +80,7 @@ test('with knowledge spaces, as the real assembly always has, the product source
   const body = String((await productSourcesPage(ctx)).body);
   assert.match(body, /id="live-product-sources"/); assert.match(body, /知识入库待处理/); assert.ok(body.includes(todo.missing));
   const tabs = /<nav class="ch-seg" aria-label="知识库内容">([\s\S]*?)<\/nav>/.exec(body)?.[1] ?? '';
-  assert.deepEqual([...tabs.matchAll(/<a href="[^"]+"( aria-current="page")?>([^<]+)<\/a>/g)].map((match) => [match[2], !!match[1]]), [['知识', false], ['记忆', false], ['原文', false], ['产品知识来源', true]]);
+  assert.deepEqual([...tabs.matchAll(/<a href="[^"]+"( aria-current="page")?>([^<]+)<\/a>/g)].map((match) => [match[2], !!match[1]]), [['知识', false], ['记忆', false], ['原文', false], ['产品知识来源', true], ['成员建的知识库', false]], 'the administrator has a fifth tab, the bases members built; a member has the four (space-layout.test.ts)');
   assert.doesNotMatch(body, /<aside class="ch-inspector"/);
 });
 
