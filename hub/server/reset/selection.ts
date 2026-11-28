@@ -1,5 +1,5 @@
 import { KNOWLEDGE_CONTRIBUTION_SCHEMA } from '../../../contracts/src/contributions.ts';
-import { KNOWLEDGE_FLOW_SCHEMA } from '../../../contracts/src/knowledge.ts';
+import { KNOWLEDGE_FLOW_SCHEMA, KNOWLEDGE_FLOW_VISIBILITY_SCHEMA } from '../../../contracts/src/knowledge.ts';
 import { RECORD_KINDS, type RecordKind } from '../../../contracts/generated/protocol.ts';
 import { AcceptanceSchema, ActionKindSchema, ActionResultSchema, CallResultSchema, LeaseOpSchema, PermissionKindSchema } from '../../../contracts/generated/vocabulary.ts';
 import { SCHEMA_REGISTRY } from '../../../contracts/src/index.ts';
@@ -118,6 +118,7 @@ function classifyClaim(record: CurrentRecord, body: Body): ResetDataScope | null
     KNOWLEDGE_CONTRIBUTION_SCHEMA,
     'seedling@1',
     KNOWLEDGE_FLOW_SCHEMA,
+    KNOWLEDGE_FLOW_VISIBILITY_SCHEMA,
     'rag-ingest-batch@1',
     'rag-retrieve-result@1',
     'manual-fallback-decision@1',
