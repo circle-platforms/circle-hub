@@ -35,7 +35,7 @@ interface Frame {
 }
 
 /** A stand-in bot host on the Hub's private socket that keeps every frame it is handed and answers each with an empty success. */
-async function startHost(t: TestContext, hub: TestServer): Promise<Frame[]> {
+async function startHost(t: TestContext, hub: TestServer, answer: (frame: Frame) => unknown = () => ({ ok: true, accepted: true })): Promise<Frame[]> {
   const frames: Frame[] = [];
   const host: Server = createServer(async (request, response) => {
     const chunks: Buffer[] = [];
@@ -43,17 +43,17 @@ async function startHost(t: TestContext, hub: TestServer): Promise<Frame[]> {
     const frame = JSON.parse(Buffer.concat(chunks).toString('utf8')) as Frame;
     frames.push(frame);
     response.setHeader('content-type', 'application/json');
-    response.end(JSON.stringify({ ok: true, accepted: true }));
+    response.end(JSON.stringify(answer(frame)));
   });
   await new Promise<void>((resolve) => host.listen(join(hub.deps.config.dataDir, 'bot-runtime', 'host.sock'), resolve));
   t.after(() => new Promise<void>((resolve) => host.close(() => resolve())));
   return frames;
 }
 
-async function openHub(t: TestContext): Promise<{ hub: TestServer; frames: Frame[]; alice: TestUser; bob: TestUser }> {
+async function openHub(t: TestContext, answer?: (frame: Frame) => unknown): Promise<{ hub: TestServer; frames: Frame[]; alice: TestUser; bob: TestUser }> {
   const hub = await createTestServer({ postgres });
   t.after(() => hub.close());
-  const frames = await startHost(t, hub);
+  const frames = await startHost(t, hub, answer);
   await setBotProfile(hub.records.vault, { name: '合成机器人', protocol: 'openai', endpoint: 'https://model.example.invalid/v1', model: 'demo', key: 'synthetic-model-key' });
   return { hub, frames, alice: await hub.createUser('合成成员甲'), bob: await hub.createUser('合成成员乙') };
 }
@@ -220,4 +220,162 @@ test('a manager with no address of its own to give, or none for this request, gi
   assert.equal((await manager.verify('Bearer ' + given.token))?.principal.id, account.id, 'the token is the member\'s');
   assert.equal(await manager.verify('Bearer ' + given.token.slice(0, -1) + (given.token.endsWith('0') ? '1' : '0')), null, 'a changed token is refused');
   assert.throws(() => manager.credentialFor(request, 'not-a-member'), TypeError);
+});
+
+// ---- the renewal of the credential while a request of the member is queued or running (hub/server/bot-renewal.ts) ----------------------
+
+/** A ceiling for a failure, not a measure: the timer of these tests runs every few milliseconds. */
+const CEILING_MS = 60_000;
+
+async function eventually(check: () => boolean, label: string): Promise<void> {
+  const deadline = Date.now() + CEILING_MS;
+  while (!check()) {
+    if (Date.now() > deadline) assert.fail('waited for ' + label);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+
+/** What the stand-in host says: which members have a request queued or running, and whether it took a renewal (it does for one who has). */
+const hostThatWorks = (working: ReadonlySet<string>) => (frame: Frame): unknown =>
+  frame.op.action === 'working'
+    ? { members: [...working] }
+    : frame.op.action === 'renew'
+      ? { renewed: working.has(frame.owner) }
+      : { ok: true, accepted: true };
+
+/**
+ * A second app on the same records, as one that has been up a while: its timer asks the host every few milliseconds, and its clock is
+ * the test's own, so that the life of a credential and the cap since his own last call are moved, not waited for.
+ */
+async function renewingApp(t: TestContext, hub: TestServer, options: { ttlMs?: number; capMs?: number } = {}) {
+  let at = Date.parse('2026-11-28T08:00:00Z');
+  const logs: string[] = [];
+  const app = createApp({ ...hub.deps, now: () => new Date(at) }, { log: (line) => logs.push(line), codeRoot: hub.deps.config.dataDir, botCredentialTtlMs: options.ttlMs ?? 600_000, botRenewalCapMs: options.capMs ?? 3_600_000, botRenewalIntervalMs: 10 });
+  const info = await app.listen();
+  t.after(() => app.close());
+  return {
+    info,
+    /** What the app wrote to the operator's log. */
+    logs,
+    advance: (ms: number) => void (at += ms),
+    memberCall: (token: string, body: unknown) => fetch(info.url + chatPath, { method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json', 'bot-client-version': '1.18.1' }, body: JSON.stringify(body) }),
+  };
+}
+
+const framesOf = (frames: readonly Frame[], action: string, owner?: string): Frame[] => frames.filter((frame) => frame.op.action === action && (owner === undefined || frame.owner === owner));
+
+/** Waits for this many more questions of the Hub to the host: rounds do not overlap, so the rounds of before the change are over by then. */
+async function afterRounds(frames: readonly Frame[], rounds: number): Promise<void> {
+  const seen = framesOf(frames, 'working').length;
+  await eventually(() => framesOf(frames, 'working').length >= seen + rounds, rounds + ' more rounds');
+}
+
+test('while a request of a member is queued or running the Hub gives the host a new token of his on a timer, with no call of his, and a renewal is no call of his', async (t) => {
+  const working = new Set<string>();
+  const { hub, frames, alice } = await openHub(t, hostThatWorks(working));
+  const app = await renewingApp(t, hub);
+  assert.equal((await app.memberCall(alice.token, { action: 'discover' })).status, 200);
+  const given = lastFor(frames, alice).mcpDelegation!;
+  // What he can see of himself on the Hub: the sign-ins of his computers, and the state the Hub keeps of his conversations
+  const visible = async () => JSON.stringify([(await hub.records.principals.tokens(alice.user.id)).map((token) => token.id), await hub.records.bot!.listConversationStates(alice.user.id)]);
+  const seenBefore = await visible();
+  // Nobody has a request: the Hub asks, and has nothing to give
+  await eventually(() => framesOf(frames, 'working').length >= 2, 'the Hub to ask the host who works');
+  assert.deepEqual(framesOf(frames, 'working')[0], { owner: '_hub', op: { action: 'working' } });
+  assert.equal(framesOf(frames, 'renew').length, 0);
+
+  working.add(alice.user.id);
+  await eventually(() => framesOf(frames, 'renew', alice.user.id).length >= 2, 'two renewals');
+  const [first, second] = framesOf(frames, 'renew', alice.user.id);
+  for (const frame of [first!, second!]) {
+    assert.deepEqual(Object.keys(frame).sort(), ['mcpDelegation', 'op', 'owner']);
+    assert.deepEqual(frame.op, { action: 'renew' });
+    assert.deepEqual(Object.keys(frame.mcpDelegation ?? {}), ['token'], 'the token alone: the host keeps the address his last call brought');
+    assert.ok(frame.mcpDelegation!.token.startsWith('cbd_'));
+    assert.notEqual(frame.mcpDelegation!.token, given.token);
+  }
+  assert.notEqual(first!.mcpDelegation!.token, second!.mcpDelegation!.token, 'a new token each time');
+  assert.equal(framesOf(frames, 'renew').every((frame) => frame.owner === alice.user.id), true, 'only for the member who has a request');
+
+  // No renewal is a call of his: the Hub's call log holds nothing of his after them (the door that took his own call logs only a failure)
+  const logged = async () => (await hub.records.callLog.query(hub.admin.principal, { userId: alice.user.id, limit: 50 })).items.map((row) => row.tool).sort();
+  assert.deepEqual(await logged(), []);
+  // The renewed token is his: the MCP endpoint takes it at the address he was given, as him, and that use is his call
+  await listPacksWith({ token: first!.mcpDelegation!.token, url: given.url });
+  assert.equal(await callsOf(hub, alice, 'list_task_packs'), 1);
+  await afterRounds(frames, 3);
+  assert.deepEqual(await logged(), ['initialize', 'list_task_packs'], 'the two requests of that use, and not a line for the renewals that went on meanwhile');
+  // His request ends: the host no longer names him, and the Hub gives nothing more
+  working.delete(alice.user.id);
+  await afterRounds(frames, 2);
+  const renewed = framesOf(frames, 'renew').length;
+  await afterRounds(frames, 3);
+  assert.equal(framesOf(frames, 'renew').length, renewed);
+  // A renewal changes nothing he can see, and no secret is in a line the app wrote
+  assert.equal(await visible(), seenBefore);
+  const handed = framesOf(frames, 'renew').map((frame) => frame.mcpDelegation!.token);
+  assert.ok(handed.length >= 2);
+  assert.equal(app.logs.some((line) => handed.some((token) => line.includes(token)) || line.includes(given.token)), false);
+});
+
+test('the Hub stops renewing when he or his bot is disabled, or when the cap since his own last call has run out, and a call of his starts it again', async (t) => {
+  const working = new Set<string>();
+  const { hub, frames, alice } = await openHub(t, hostThatWorks(working));
+  const app = await renewingApp(t, hub, { capMs: 3_600_000 });
+  assert.equal((await app.memberCall(alice.token, { action: 'discover' })).status, 200);
+  working.add(alice.user.id);
+  const renewals = () => framesOf(frames, 'renew', alice.user.id).length;
+  /** The Hub gives nothing more while this holds, for several rounds after the ones that were under way. */
+  const stopped = async (why: string) => {
+    await afterRounds(frames, 2);
+    const before = renewals();
+    await afterRounds(frames, 3);
+    assert.equal(renewals(), before, why);
+  };
+  const goes = async (why: string) => {
+    const before = renewals();
+    await eventually(() => renewals() >= before + 2, why);
+  };
+  await goes('renewals while he may use his bot');
+
+  await hub.records.bot!.setMemberEnabled(hub.admin.principal, alice.user.id, false);
+  await stopped('the administrator disabled his bot');
+  await hub.records.bot!.setMemberEnabled(hub.admin.principal, alice.user.id, true);
+  await goes('renewals once his bot is enabled again');
+
+  await hub.records.principals.setDisabled(hub.admin.principal, alice.user.id, true);
+  await stopped('his account is disabled');
+  await hub.records.principals.setDisabled(hub.admin.principal, alice.user.id, false);
+  await goes('renewals once his account is enabled again');
+
+  app.advance(3_600_000);
+  await stopped('the cap since his own last call has run out');
+  // He opens his window: his own call, and the cap runs from it
+  assert.equal((await app.memberCall(alice.token, { action: 'discover' })).status, 200);
+  await goes('renewals again after a call of his');
+});
+
+test('the Hub renews for a member whose last call came through the chat platform\'s door, and no member can send the host a renewal or ask it who works', async (t) => {
+  const working = new Set<string>();
+  const { hub, frames, alice } = await openHub(t, hostThatWorks(working));
+  const app = await renewingApp(t, hub);
+  await hub.records.vault.put(identityProfileName, JSON.stringify({ tenant: 't1', application: 'app1', secret: 'id-sec' }));
+  const channel = newChannel({ bot: 'bot-1', hub: app.info.url + '/', secret: 'chan-sec' });
+  await hub.records.vault.put(channelProfileName, JSON.stringify({ ...channel, enabled: true }));
+  await hub.records.principals.bindExternalIdentity(alice.principal, identityIssuer('t1'), 'wx-alice');
+  const adapter = (body: unknown) => fetch(app.info.url + '/api/bot-channel/v1', { method: 'POST', headers: { authorization: 'Bearer ' + channel.token, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  assert.equal((await adapter({ action: 'inbound', subject: 'wx-alice', platformId: 'wx-msg-1', text: '帮我编译这张脑图' })).status, 200);
+  working.add(alice.user.id);
+  await eventually(() => framesOf(frames, 'renew', alice.user.id).length >= 1, 'a renewal after a message of his from the chat platform');
+  // The doors of members take the operations of the contract and no other: the member cannot ask who works, or give a token to the host
+  const before = frames.length;
+  for (const body of [{ action: 'working' }, { action: 'renew', mcpDelegation: { token: 'cbd_x' } }, { action: 'renew', owner: 'usr_' + 'b'.repeat(26), mcpDelegation: { token: 'cbd_x' } }]) {
+    const refused = await memberCall(hub.url, alice.token, body);
+    assert.equal(refused.status, 400, JSON.stringify(body));
+  }
+  // Nor can the adapter of the chat platform: its door takes its own operations and no other
+  for (const body of [{ action: 'working' }, { action: 'renew', subject: 'wx-alice', mcpDelegation: { token: 'cbd_x' } }]) {
+    assert.equal((await adapter(body)).status, 400, JSON.stringify(body));
+  }
+  assert.equal(frames.slice(before).some((frame) => frame.owner !== '_hub' && frame.op.action === 'renew' && frame.mcpDelegation?.token === 'cbd_x'), false, 'nothing a member sends reaches the host as a renewal');
 });
