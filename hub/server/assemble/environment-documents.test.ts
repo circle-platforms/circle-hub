@@ -15,7 +15,9 @@ const inventoryOf = (environment: string): Uint8Array => new TextEncoder().encod
 
 const binding = (over: Partial<ExecutorBinding>): ExecutorBinding => ({ id: 'exe_01hsynthet1cexecutor0000a', target: 'env-one', enabled: true, resources: ['bed/env-one/lb0'], documents: [], manifest: null, program: null, ...over });
 
-function rule(over: Partial<EnvironmentDocumentSources> & { bindings?: ExecutorBinding[]; documents?: Record<string, string>; given?: Record<string, string[]> } = {}) {
+const NAMES: Record<string, string> = { [OWNER.id]: OWNER.name, [COLLEAGUE.id]: COLLEAGUE.name, [STRANGER.id]: STRANGER.name };
+
+function rule(over: Partial<EnvironmentDocumentSources> & { bindings?: ExecutorBinding[]; documents?: Record<string, string>; given?: Record<string, string[]>; held?: Record<string, string[]> } = {}) {
   const asked: string[] = [];
   const documents = over.documents ?? {};
   const given = over.given ?? {};
@@ -28,20 +30,39 @@ function rule(over: Partial<EnvironmentDocumentSources> & { bindings?: ExecutorB
       asked.push(reader.id + ' ' + executor);
       return (given[executor] ?? []).includes(reader.id);
     },
+    nameOf: async (account) => NAMES[account] ?? null,
+    holding: async (prefix) => over.held?.[prefix] ?? [],
   };
   return { check: createEnvironmentDocumentRule(sources), asked };
 }
 
 test('a document an executor made from a program names is read by those who may use that executor, and by nobody else', async () => {
   const made = binding({ program: 'exe_01hsynthet1cpr0gram000000a', documents: ['member-contract-env-one', 'member-profile-env-one'], manifest: INVENTORY_SHA });
-  const { check } = rule({ bindings: [made], documents: { 'member-contract-env-one': OTHER_SHA, 'member-bed-env-one': INVENTORY_SHA }, given: { [made.id]: [OWNER.id, COLLEAGUE.id] } });
+  const { check } = rule({
+    bindings: [made],
+    documents: { 'member-contract-env-one': OTHER_SHA, 'member-bed-env-one': INVENTORY_SHA },
+    given: { [made.id]: [OWNER.id, COLLEAGUE.id] },
+    registrations: async () => [{ prefix: 'bed/env-one/', owner: OWNER.id }, { prefix: 'bed/env-two/', owner: STRANGER.id }],
+    held: { 'bed/env-one/': [COLLEAGUE.id, COLLEAGUE.id] },
+  });
   for (const name of ['member-contract-env-one', 'member-profile-env-one', 'member-bed-env-one']) {
     assert.equal(await check(name, OWNER), null, name);
     assert.equal(await check(name, COLLEAGUE), null, name + ' for the one it was shared with');
     const refused = await check(name, STRANGER);
-    assert.match(String(refused), /这份文档是测试环境 env-one 的，只有能用这套环境的账户可以读/, name);
-    assert.equal(String(refused).includes(OWNER.name), false, 'the owner is not named to somebody who may not use it');
+    // He is told whose it is and who holds it now, so that he knows whom to turn to; once each.
+    assert.equal(refused, '这份文档是测试环境 env-one 的，只有能用这套环境的账户可以读。这套环境由 合成成员甲 登记，现在被 合成成员乙 占用', name);
   }
+});
+
+test('the refusal says that nobody holds the environment when nobody does, and names no owner it cannot find', async () => {
+  const made = binding({ program: 'exe_01hsynthet1cpr0gram000000a', documents: ['member-contract-env-one'] });
+  const free = rule({ bindings: [made], documents: { 'member-contract-env-one': OTHER_SHA }, registrations: async () => [{ prefix: 'bed/env-one/', owner: OWNER.id }] });
+  assert.equal(await free.check('member-contract-env-one', STRANGER), '这份文档是测试环境 env-one 的，只有能用这套环境的账户可以读。这套环境由 合成成员甲 登记，现在没有人占着');
+  // An owner whose account is gone is not named; a registration that cannot be found leaves the sentence as it is.
+  const gone = rule({ bindings: [made], documents: { 'member-contract-env-one': OTHER_SHA }, registrations: async () => [{ prefix: 'bed/env-one/', owner: 'usr_01hsynthet1cg0ne0000000000' }] });
+  assert.equal(await gone.check('member-contract-env-one', STRANGER), '这份文档是测试环境 env-one 的，只有能用这套环境的账户可以读。现在没有人占着');
+  const unregistered = rule({ bindings: [made], documents: { 'member-contract-env-one': OTHER_SHA } });
+  assert.equal(await unregistered.check('member-contract-env-one', STRANGER), '这份文档是测试环境 env-one 的，只有能用这套环境的账户可以读');
 });
 
 test('the inventory is known by its content: the document whose digest the executor names, whatever it is called', async () => {
@@ -69,7 +90,7 @@ test('the inventory of a registered environment that no executor covers is read 
   };
   const { check } = rule(sources);
   assert.equal(await check('member-bed-env-two', OWNER), null);
-  assert.match(String(await check('member-bed-env-two', COLLEAGUE)), /这份文档是测试环境 env-two 的清单，只有能用这套环境的账户可以读/);
+  assert.equal(await check('member-bed-env-two', COLLEAGUE), '这份文档是测试环境 env-two 的清单，只有能用这套环境的账户可以读。这套环境由 合成成员甲 登记，现在没有人占着');
   assert.match(String(await check('member-bed-env-two', STRANGER)), /env-two/);
 });
 

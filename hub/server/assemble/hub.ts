@@ -244,6 +244,11 @@ export async function assembleHub(config: HubConfig, records: RecordsKit, option
     bytes: (sha256) => records.objects.get(sha256),
     registrations: async () => (leases === undefined ? [] : leases.registrations('')),
     mayUse: (reader, executor) => canUseEnvironment(records, reader, executor),
+    nameOf: async (account) => {
+      const found = await records.principals.get(account);
+      return found === null || found.deleted_at ? null : found.name;
+    },
+    holding: async (prefix) => (leases === undefined ? [] : (await leases.view(prefix, true)).entries.map((entry) => entry.user)),
   });
   if (leases) attachLeaseHandover(records, leases);
   const environments = leases ? new MemberEnvironments(records, new ExecutorRegistry(records), leases, (actor, id) => canUseEnvironment(records, actor, id)) : null;

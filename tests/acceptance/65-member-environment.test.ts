@@ -186,7 +186,7 @@ describe('scenario 65: a member\'s environment is one environment for the compon
       assert.equal(refused.isError, true, name + ': ' + JSON.stringify(refused.out).slice(0, 300));
       assert.equal(refused.out.errors?.[0]?.code, 'SOURCE_NOT_PERMITTED', name + ': ' + JSON.stringify(refused.out.errors));
       assert.match(String(refused.out.errors?.[0]?.message), /只有能用这套环境的账户可以读/, name);
-      assert.equal(JSON.stringify(refused.out).includes(maker.user.name), false, name + ': the owner is not named to him');
+      assert.match(String(refused.out.errors?.[0]?.message), new RegExp('这套环境由 ' + maker.user.name + ' 登记'), name + ': he is told whose it is, so that he knows whom to turn to');
     }
     // The owner reads his own inventory through the same workflow (he has it here; the next test takes it away).
     const own = await searchWith(maker, 'member-bed-' + ENVIRONMENT);
