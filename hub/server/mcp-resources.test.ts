@@ -212,3 +212,41 @@ test('MCP resources expose circle-flow:// with strict personal vs public ACLs', 
   await assert.rejects(() => otherClient.client.readResource({ uri: 'circle-flow://owner-private-kb' }), (err: unknown) => err instanceof McpError);
 });
 
+test('MCP resources describe a knowledge base by who may use it now, not by what its maintainer asked for, and accept the identifiers members write', { timeout: 15_000 }, async (t) => {
+  const server = await createTestServer({ postgres });
+  t.after(() => server.close());
+
+  const owner = await server.createUser('flow-owner');
+  const definition = {
+    schema: 'knowledge-flow@1' as const,
+    id: 'asked_public_kb',
+    title: '申请通用的笔记',
+    maintainer: owner.principal.id,
+    visibility: 'public' as const,
+    format: 'plain_text' as const,
+    index_mode: 'full_text' as const,
+    source: { kind: 'plain_text' as const, source_refs: [`src:${'a'.repeat(64)}`] },
+  };
+  const rows = [
+    { record: 'b'.repeat(64), flow: definition, visibility: 'personal' as const },
+    { record: 'c'.repeat(64), flow: { ...definition, id: 'decided-public-kb', title: '管理员设成通用的笔记' }, visibility: 'public' as const },
+  ];
+  server.deps.knowledge.flows = {
+    list: async () => rows,
+    get: async (_principal: unknown, id: string) => rows.find((row) => row.flow.id === id) ?? null,
+  } as unknown as NonNullable<typeof server.deps.knowledge.flows>;
+
+  const client = await server.client(owner.token);
+  t.after(() => client.close());
+  const listed = (await client.client.listResources()).resources;
+  const asked = listed.find((r) => r.uri === 'circle-flow://asked_public_kb');
+  assert.ok(asked, 'an identifier with an underscore is listed and addressable');
+  assert.match(asked.description ?? '', /^自建知识库（只有维护人能用，来源是纯文本/, 'what the maintainer asked for is no permission');
+  assert.doesNotMatch(asked.description ?? '', /public|personal/, 'no internal word is shown');
+  assert.match(listed.find((r) => r.uri === 'circle-flow://decided-public-kb')?.description ?? '', /^自建知识库（通用，大家都能用/);
+
+  const read = await client.client.readResource({ uri: 'circle-flow://asked_public_kb' });
+  const meta = (read.contents[0] as { _meta?: Record<string, unknown> })._meta;
+  assert.equal(meta?.visibility, 'personal', 'the read says who may use the base now');
+  assert.equal(JSON.parse((read.contents[0] as { text: string }).text).visibility, 'public', 'the definition is shown as written, with its own request');
+});

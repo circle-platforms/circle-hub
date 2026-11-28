@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {spaceLayout,inScope,knowledgeTabs} from './space-layout.ts';
+import {spaceLayout,inScope,knowledgeTabs,FLOWS_PATH} from './space-layout.ts';
 import {html,pageLayout,type Html} from './html.ts';
 const render=(content:Html)=>content.text+(content.layout.sidebar?.text??'');
 import type { PageContext } from './context.ts';
@@ -40,4 +40,13 @@ test('the memory panel derives directories from memory permissions without query
  assert.match(String(knowledgeTabs(ctx)),/view=memory" aria-current="page"/);
  const own=render(await spaceLayout({...ctx,principal:{...ctx.principal,id:'owner'},url:new URL('http://127.0.0.1/console/knowledge?scope=personal&view=memory')},html``));assert.doesNotMatch(own,/<summary>个人<\/summary>/);
  items.length=0;assert.doesNotMatch(render(await spaceLayout(ctx,html``)),/与我共享/);
+});
+test('the tab of the bases members built belongs to the administrator: shown to him, marked on its own page, never to a member',()=>{
+ const tabs=(admin:boolean,path:string)=>String(knowledgeTabs({admin,principal:{id:'reader'},url:new URL('http://127.0.0.1'+path)} as unknown as PageContext));
+ assert.match(tabs(true,'/console/knowledge'),/<a href="\/console\/knowledge\/flows">成员建的知识库<\/a>/);
+ assert.match(tabs(true,FLOWS_PATH),/<a href="\/console\/knowledge\/flows" aria-current="page">成员建的知识库<\/a>/);
+ assert.doesNotMatch(tabs(true,FLOWS_PATH),/view=[a-z]+" aria-current="page"|aria-current="page">知识</,'on its own page none of the three views is current');
+ assert.doesNotMatch(tabs(true,'/console/knowledge'),/flows" aria-current/);
+ assert.doesNotMatch(tabs(false,'/console/knowledge'),/成员建的知识库|knowledge\/flows/);
+ assert.doesNotMatch(tabs(false,FLOWS_PATH),/成员建的知识库|knowledge\/flows/,'even on that address a member is shown no tab');
 });

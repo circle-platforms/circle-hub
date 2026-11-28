@@ -325,7 +325,7 @@ describe('tool shapes: zod and the published schema agree', () => {
     assert.deepEqual(TOOLS.map(({ name, input }) => ({ name, inputSchema: z.toJSONSchema(input, { target: 'draft-2020-12', io: 'input', unrepresentable: 'throw' }) })), published.map(({ name, inputSchema }) => ({ name, inputSchema })));
     assert.equal(hash(JSON.stringify(TOOLS.map(({ name, title, description }) => ({ name, title, description })))), '1cb501e66426544276347082f42c4003cadd4264c5ce3fe291cf7b2fd127b83b');
     assert.equal(hash(SERVER_INSTRUCTIONS), 'b0dc6b5e661def1aa72393bbc9f4e4fb3506c4d3258b35ec3de8bd08d9c4296b');
-    assert.equal(hash(readFileSync(new URL('../../hub/server/text.ts', import.meta.url))), '517328da9ab8bfc302caa19e5bf41674d23fa7952dd957b0365a7bbf5fb2b99b');
+    assert.equal(hash(readFileSync(new URL('../../hub/server/text.ts', import.meta.url))), '16457bf0b19440300f557bea6d6b9c83cdd72bce6a9edb9d231242687f7761c1');
   });
   test('a protocol error never needs invented run, lock or digest values (D05 R[3], T03 R[3])', () => {
     const submit = TOOLS.find((t) => t.name === 'submit_result');

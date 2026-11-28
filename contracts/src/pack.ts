@@ -731,6 +731,7 @@ export const WorkflowFile = z
     expected_sources: PackFunctionRef.optional().describe('ExpectedSourcesInput -> ExpectedSourcesOutput: external objects to bind as expected sources'),
     feeding:z.strictObject({require_version:z.boolean().optional(),classifications:z.array(z.string().min(1)).max(1000).optional(),declared_line_parameter:Key.optional()}).optional(),
     contribution: z.strictObject({slot:Key,requirement:Key}).optional().describe('a dedicated knowledge-contribution run; slot holds the artifact and requirement names its item-level fact verification'),
+    knowledge_flow: z.strictObject({slot:Key}).optional().describe('a run of this workflow builds a knowledge base of the person who runs it: the one JSON document bound to this slot is a knowledge base definition, a batch of slice vectors or a recorded choice about a missing manual, which the Hub registers for the runner when it accepts the run at start_run (so every requirement of the workflow is a fact); the runner is the maintainer whatever the document names, and the base is the runner\'s own until an administrator sets it general'),
     outputs: WorkflowOutputs.optional().describe('task-specific outputs stay in ordinary run submissions'),
     leases: z
       .strictObject({
@@ -748,6 +749,11 @@ export const WorkflowFile = z
       ctx.addIssue({ code: 'custom', path: ['context'], message: 'observations are of the devices behind a lease prefix: a workflow that asks for them declares leases' });
     }
     if (!w.inputs.some((i) => i.slot === w.subject)) ctx.addIssue({ code: 'custom', path: ['subject'], message: 'the subject names an input slot' });
+    if (w.knowledge_flow !== undefined) {
+      const held = w.inputs.find((i) => i.slot === w.knowledge_flow!.slot);
+      if (held === undefined) ctx.addIssue({ code: 'custom', path: ['knowledge_flow', 'slot'], message: `knowledge_flow names an unknown slot ${w.knowledge_flow.slot}` });
+      else if (held.many || !held.accepts.some((type) => type.toLowerCase() === 'application/json')) ctx.addIssue({ code: 'custom', path: ['knowledge_flow', 'slot'], message: 'the knowledge_flow slot holds one JSON document: many false and application/json accepted' });
+    }
     w.inputs.forEach((i, k) => {
       if (w.inputs.findIndex((x) => x.slot === i.slot) !== k) ctx.addIssue({ code: 'custom', path: ['inputs', k, 'slot'], message: `slot ${i.slot} is declared twice` });
     });

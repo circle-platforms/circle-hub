@@ -22,7 +22,7 @@ describe('knowledge-flow workflow pack files and projection', () => {
   it('pack.json lists exactly the pack files with matching digests', async () => {
     assert.equal(text('pack.json'), manifestText(await computeManifest()));
     const manifest = PackManifest.parse(json('pack.json'));
-    assert.deepEqual([manifest.id, manifest.version, manifest.kind], ['knowledge-flow', '1.0.0', 'workflow']);
+    assert.deepEqual([manifest.id, manifest.version, manifest.kind], ['knowledge-flow', '1.1.0', 'workflow']);
     const files = await packFiles();
     assert.ok(files.includes('workflow.json') && files.includes('requirements.json') && files.includes('checks.json') && files.includes('slots.schema.json') && files.includes('SKILL.md') && files.includes('functions/project.ts'));
     assert.ok(!files.some((f) => f.endsWith('.test.ts') || f === 'pack-files.ts' || f === 'api.ts'));
@@ -34,6 +34,9 @@ describe('knowledge-flow workflow pack files and projection', () => {
     assert.deepEqual(workflow.product, { catalogs: [] });
     assert.equal(workflow.subject, 'subject');
     assert.equal(workflow.inputs.length, 2);
+    // The Hub registers the runner's base from this slot when it accepts a run, and the run needs no model to be accepted.
+    assert.deepEqual(workflow.knowledge_flow, { slot: 'subject' });
+    assert.deepEqual(RequirementsFile.parse(json('requirements.json')).requirements, []);
 
     const requirements = RequirementsFile.parse(json('requirements.json'));
     assert.equal(requirements.schema, 'requirements@1');

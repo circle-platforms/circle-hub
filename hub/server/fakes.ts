@@ -532,6 +532,8 @@ export class FakeRuns implements RunsService {
   items: ((subject: string) => ItemProjection[]) | null = null;
   /** Evidence gaps startRunDetailed reports for the next runs (expected sources that could not be bound, function warnings). */
   gaps: Pick<StartRunDetail, 'unavailable' | 'gaps'> = { unavailable: [], gaps: [] };
+  /** What the Hub says it did on its own account when it accepted the next runs (a knowledge base it built). */
+  notices: string[] | undefined = undefined;
   #counter = 0;
 
   constructor(records: RecordsKit, workflows: FakeWorkflows, now: () => Date) {
@@ -673,7 +675,7 @@ export class FakeRuns implements RunsService {
     const run = answer.call_result === 'ok' ? answer.run?.run : undefined;
     const stored = run === undefined ? undefined : this.runs.get(run);
     if (stored === undefined) return { answer, production: null, runRecord: null, unavailable: [], gaps: [] };
-    return { answer, production: stored.production, runRecord: stored.recordDigest, unavailable: [...(this.gaps.unavailable ?? [])], gaps: [...(this.gaps.gaps ?? [])] };
+    return { answer, production: stored.production, runRecord: stored.recordDigest, unavailable: [...(this.gaps.unavailable ?? [])], gaps: [...(this.gaps.gaps ?? [])], ...(this.notices === undefined ? {} : { notices: [...this.notices] }) };
   }
 
   /** RunsEngine.getResult over the fake: the result of a submission by its digest, or the latest accepted one. */

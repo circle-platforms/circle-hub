@@ -44,6 +44,7 @@ export const REGISTERED_ACTIONS = {
   'secret-set': 'secret.set',
   'secret-unset': 'secret.unset',
   'knowledge-sync': 'knowledge.sync',
+  'knowledge-flow-set': 'knowledge.flow-set',
   'executor-disable': 'executor.disable',
   'executor-add': 'executor.add',
   'executor-update': 'executor.update',

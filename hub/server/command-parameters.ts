@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
 import { PackId, TeamId, TokenId, UserId } from '../../contracts/src/common.ts';
 import { VariableName } from '../../contracts/src/variables.ts';
+import { KnowledgeFlowDefinition, KnowledgeFlowVisibilityDecision } from '../../contracts/src/knowledge.ts';
 import { ENVIRONMENT, PERMISSION_ROLE, labelOf } from '../../contracts/generated/vocabulary.ts';
 import { UsageError } from './errors.ts';
 
@@ -70,6 +71,9 @@ const user = () => positional('user', '账户', '现有账户名或成员编号�
 const team = () => positional('team', '团队', '团队编号；成员读取时只显示所属团队的名称', true, teamSchema, true);
 const pack = () => positional('pack', '工作流', '已发布的工作流包号，不带版本；包准入仍由 registry 校验', true, packSchema, true);
 const resource = () => positional('resource', '资源', '现有业务系统资源编号', true, stringSchema, true);
+/** Who may use a knowledge base an administrator decides on, from the contract; the words are the goal page's. */
+const FLOW_VISIBILITY = KnowledgeFlowVisibilityDecision.shape.visibility.options;
+const FLOW_VISIBILITY_WORDS: Record<(typeof FLOW_VISIBILITY)[number], string> = { personal: '只给维护人自己用', public: '通用：大家按各自读产品的权限用' };
 const as = text('读取账户', '现有 --as 参数；写操作仍由原处理函数拒绝此参数', { hidden: true });
 const note = text('说明', '分配或撤回记录的说明');
 const reason = text('理由', '必填、至多 500 字符；原服务检查凭据内容，不在表单中替代扫描', { required: true, schema: { type: 'string', minLength: 1, maxLength: 500 } });
@@ -182,6 +186,11 @@ export const COMMAND_PARAMETERS = {
   'knowledge.sync': define(['knowledge', 'sync'], '同步知识来源', { file: 'hub/knowledge/cli.ts', symbol: 'parseKnowledgeSyncArgs' }, [], { product, line, 'dry-run': flag('只检查', '不保存同步产物'), recheck: flag('重新检查', '重新核对已知来源'), 'include-unreleased': flag('包含未发布构建', '同步未标为已发布的构建'), 'max-age': text('来源缓存秒数', '原解析允许 0 或至多 10 位十进制非负整数秒；0 强制重新读取', { schema: { type: 'string', pattern: '^(0|[1-9][0-9]{0,9})$' } }) }),
   'knowledge.seed': define(['knowledge', 'seed'], '建立版本线知识树', { file: 'hub/knowledge/seed.ts', symbol: 'parseKnowledgeSeedArgs' }, [], { product, line: { ...line, required: true }, build: text('构建', '可选的实际构建名', { dynamicChoices: true }), basis: text('理由', '去除首尾空白后 1–500 字，单行；原知识解析器执行此校验', { required: true }), 'dry-run': flag('只检查', '不保存产物') }),
   'knowledge.reproject': define(['knowledge', 'reproject'], '重做已有知识投影', { file: 'hub/knowledge/reproject.ts', symbol: 'parseKnowledgeReprojectArgs' }, [positional('product', '产品', '产品名或产品号', true, stringSchema, true), positional('line', '版本线', '已有版本线', true, stringSchema, true)], {}),
+  'knowledge.flows': define(['knowledge', 'flows'], '列出成员建的知识库', sources.knowledge, [], { json: flag('JSON 输出', '只含标识、标题、维护人、来源和谁能用，不含知识库里的内容'), as }),
+  'knowledge.flow-set': define(['knowledge', 'flow-set'], '决定谁能用成员建的一个知识库', sources.knowledge, [
+    positional('flow', '知识库', '成员建的知识库的标识，knowledge flows 列出', true, contract(KnowledgeFlowDefinition.shape.id)),
+    positional('visibility', '谁能用', '只给维护人自己用，或通用；成员在定义里写的 visibility 只是申请', true, { type: 'string', enum: [...FLOW_VISIBILITY] }, false, FLOW_VISIBILITY.map(value => ({ value, label: FLOW_VISIBILITY_WORDS[value] }))),
+  ], { reason: text('理由', '可选，一行，记进这次决定里', { schema: { type: 'string', minLength: 1, maxLength: 500 } }) }),
   'knowledge.retract': define(['knowledge', 'retract'], '撤回已有知识依据', sources.knowledge, [], { entry: repeated('条目记录', '条目记录摘要'), run: repeated('运行', '运行编号'), object: repeated('对象', '对象摘要'), reason }, { rules: [{ anyOf: [{ required: ['entry'] }, { required: ['run'] }, { required: ['object'] }] }] }),
 } as const;
 export type CommandParameterId = keyof typeof COMMAND_PARAMETERS;

@@ -34,6 +34,7 @@ import { recordReaderFor, sourceReaderFor } from './readers.ts';
 import { fixByRole, type CallerRole } from './fix-by-role.ts';
 import { modelReferencesText, fallbackText, pageCursorProblem, toolText, type TextContext } from './text.ts';
 import { callStatus } from './call-status.ts';
+import { supplementsOf, versionNotices } from './version-notes.ts';
 import { BUNDLED_SKILL_SUMMARIES, findBundledSkill, isBundledSkillId } from './bundled-skills.ts';
 import { observedCall, observedStep } from './observability.ts';
 import { cachedReadReply } from './read-replies.ts';
@@ -848,6 +849,7 @@ const startRun: Handler = async (deps, call, args) => {
       production: detail.production !== null && detail.production.reference === named ? detail.production.result : null,
       unavailable: detail.unavailable ?? [],
       gaps: detail.gaps ?? [],
+      ...(detail.notices === undefined ? {} : { done: detail.notices }),
     };
   } else {
     answer = (await deps.runs.startRun(call.principal, parsed.data, call.context)) as Answer;
@@ -855,6 +857,11 @@ const startRun: Handler = async (deps, call, args) => {
   const run = (answer.run as { run?: unknown } | undefined)?.run;
   if (typeof run === 'string' && RunId.safeParse(run).success) call.state.runId = run;
   if (answer.call_result === 'ok') {
+    // What the version the run locked lacks (its manual) and what the member set for it: said in the answer, never part of the run.
+    if (text.done === undefined) {
+      const notices = await versionNotices(deps, call.principal, answer.run as { product?: string; root?: string } | undefined, call.context.adminNote);
+      if (notices.length > 0) text = { ...text, notices };
+    }
     try {
       const accepted = await step('list-packs', () => acceptedBy(deps, call.principal, answer));
       if (accepted.length > 0) answer = { ...answer, accepted_by: accepted };
@@ -938,6 +945,18 @@ async function storedResult(deps: ServerDeps, call: ToolCall, answer: Answer): P
 const READ_FIX = '读引用和读子树分两次调用；翻下一页只给 reference 和 cursor';
 const CURSOR_FIX = '照抄上一页末尾给出的 cursor，和它的引用一起给；从头读就不给 cursor';
 
+/** The passages of the caller's own and the general knowledge bases that hold the words; a failure is a warning, never a silent miss. */
+async function searchBases(deps: ServerDeps, call: ToolCall, words: string, scope: 'all' | 'team' | 'personal' | 'shared'): Promise<{ matches: NonNullable<Awaited<ReturnType<NonNullable<ServerDeps['knowledge']['flows']>['search']>>>['matches']; warnings: ProtocolError[] }> {
+  const flows = deps.knowledge.flows;
+  if (flows === undefined) return { matches: [], warnings: [] };
+  try {
+    return await flows.search(call.principal, words, scope);
+  } catch (error) {
+    call.context.adminNote(`the knowledge bases were not searched: ${describeError(error)}`.slice(0, 1000));
+    return { matches: [], warnings: [{ code: 'SOURCE_UNAVAILABLE', path: '/', message: '自建知识库这次没能检索；未检索该范围', fix: '稍后从第一页重试；仍不可用时请管理员核对记录' }] };
+  }
+}
+
 const getNodes: Handler = async (deps, call, args) => {
   const parsed = GetNodesInput.safeParse(args);
   if (!parsed.success) return { answer: errorAnswer('get_nodes', schemaErrors('get_nodes', parsed.error, args)) };
@@ -1015,7 +1034,12 @@ const getNodes: Handler = async (deps, call, args) => {
     if(input.run!==undefined)return {answer:errorAnswer('get_nodes',[{code:'SPACE_SEARCH_IN_RUN',message:PROTOCOL_CODES.SPACE_SEARCH_IN_RUN.when,fix:PROTOCOL_CODES.SPACE_SEARCH_IN_RUN.fix}])};
     if(input.reference!==undefined||input.root!==undefined||input.paths!==undefined||input.depth!==undefined||input.space!==undefined)return {answer:errorAnswer('get_nodes',[violation('get_nodes','/search','搜索只接受 search、scope 与 cursor')])};
     if(!deps.knowledge.spaces)return {answer:errorAnswer('get_nodes',[unavailable()])};
-    try{return {answer:{call_result:'ok',errors:[],...await deps.knowledge.spaces.search(call.principal,input.search,input.scope??'all',input.cursor??null)},text:{searchQuery:{search:input.search,scope:input.scope??'all'}}}}
+    try{
+      const found=await deps.knowledge.spaces.search(call.principal,input.search,input.scope??'all',input.cursor??null);
+      // The knowledge bases the caller built or may use are searched beside the spaces, on the first page: their passages first.
+      const own=input.cursor===undefined||input.cursor===''?await searchBases(deps,call,input.search,input.scope??'all'):{matches:[],warnings:[]};
+      const warnings=[...(found.warnings??[]),...own.warnings].slice(0,100);
+      return {answer:{call_result:'ok',errors:[],...found,matches:[...own.matches,...found.matches],...(warnings.length?{warnings}:{})},text:{searchQuery:{search:input.search,scope:input.scope??'all'}}}}
     catch(error){if(error instanceof KnowledgeError&&error.code)return {answer:errorAnswer('get_nodes',[{code:error.code,message:knowledgeMessage(error),fix:error.fix!}])};throw error;}
   }
   // An empty cursor is no cursor (a model may fill an optional string with ''), for a reference as for a subtree.
@@ -1110,8 +1134,10 @@ const getNodes: Handler = async (deps, call, args) => {
     const build = infos.find((info) => info.build !== null)?.build;
     if (build) nodeVersion = build.name || build.line;
   }
+  // What the reader's own knowledge bases add to this version: read with his permission, on the first page that holds the top.
+  const supplements = cursor === null && page.nodes.length > 0 && (input.paths ?? ['/']).includes('/') ? await supplementsOf(deps, call.principal, root, call.context.adminNote) : [];
   return {
-    answer: { call_result: 'ok', errors: [], root, nodes: page.nodes, coverage: page.coverage, next: page.next },
+    answer: { call_result: 'ok', errors: [], root, nodes: page.nodes, coverage: page.coverage, next: page.next, ...(supplements.length > 0 ? { supplements } : {}) },
     ...(nodeVersion ? { text: { nodeContext: { version: nodeVersion } } } : {}),
   };
 };

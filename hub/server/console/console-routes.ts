@@ -16,6 +16,7 @@ import { sourceArchivePage } from './source-archive.ts';
 import { spacePage, spaceDiffPage, spaceSourcePage, shareHistoryPage, batchSharePage } from './spaces.ts';
 import { teamPage, teamsPage, teamDetailPage } from './team.ts';
 import { memberCapabilitiesPage } from './member-capabilities.ts';
+import { flowsPage } from './knowledge-flows.ts';
 import type { ConsoleSession } from './session.ts';
 import { type ConsoleOptions, bridgeRun } from './console-http.ts';
 
@@ -29,7 +30,7 @@ export const ROUTES: Record<string, Route> = {
   knowledge: (ctx, rest) => {
     if (rest.length === 0) return knowledgePage(ctx);
     if (rest.length > 1) return Promise.resolve(neutralPage(ctx));
-    const pages: Record<string, (c: PageContext) => Promise<PageResult>> = { product: productPage, root: rootPage, tree: treePage, diff: diffPage, space: spacePage, submissions: shareHistoryPage, 'space-diff': spaceDiffPage, source: spaceSourcePage, sources: sourceArchivePage, 'share-batch': batchSharePage, products: productSourcesPage };
+    const pages: Record<string, (c: PageContext) => Promise<PageResult>> = { product: productPage, root: rootPage, tree: treePage, diff: diffPage, space: spacePage, submissions: shareHistoryPage, 'space-diff': spaceDiffPage, source: spaceSourcePage, sources: sourceArchivePage, 'share-batch': batchSharePage, products: productSourcesPage, flows: flowsPage };
     return Object.hasOwn(pages, rest[0]) ? pages[rest[0]](ctx) : Promise.resolve(neutralPage(ctx));
   },
   workflows: (ctx, rest, options) => (rest.length === 0 ? packsPage(ctx) : rest.join('/') === '-/publish' ? personalPublishPage(ctx, options.staging) : rest.length === 1 ? packPage(ctx, rest[0]) : Promise.resolve(neutralPage(ctx))),

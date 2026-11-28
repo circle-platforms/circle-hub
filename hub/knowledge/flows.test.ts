@@ -141,8 +141,16 @@ test('knowledge-flow@1 enforces maintainer ownership, personal vs public ACLs, z
   assert.equal(absentHit.evidence_status, 'not_in_manual');
   assert.deepEqual(absentHit.hits, []);
 
-  // 3. Maintainer updates visibility to public -> outsider can now read/retrieve cleanly without modifying ownership.
+  // 3. A base is personal until an administrator sets it general: the maintainer's own request for public opens nothing, and
+  // only an administrator decides. Once decided, the outsider reads and retrieves without any change of ownership.
   await flows.register(w.user, { ...flowDef, visibility: 'public' });
+  assert.equal(await flows.get(w.outsider, 'user-rag-kb'), null, 'a request for general opens nothing');
+  assert.deepEqual(await flows.list(w.outsider), []);
+  for (const member of [w.user, w.outsider]) {
+    await assert.rejects(() => flows.setVisibility(member, 'user-rag-kb', 'public'), (err: unknown) => err instanceof KnowledgeFlowError && err.category === 'permission_denied');
+  }
+  const decided = await flows.setVisibility(w.admin, 'user-rag-kb', 'public', '合成：大家都要用');
+  assert.deepEqual([decided.visibility, decided.before], ['public', 'personal']);
   assert.ok(await flows.get(w.outsider, 'user-rag-kb'));
   const outsiderHit = await flows.retrieve(w.outsider, { flow_id: 'user-rag-kb', query_vector: [0, 1, 0, 0], top_k: 1 });
   assert.equal(outsiderHit.evidence_status, 'found');
@@ -167,7 +175,8 @@ test('knowledge-flow@1 enforces maintainer ownership, personal vs public ACLs, z
   assert.match(memHit.hits[0]!.text, /备份/);
 
   // 5. mcp_platform & external_kb read via ExternalReaderPort, disclosing partial_search / not_in_manual.
-  w.external.set('doc:spec:v1', { bytes: '# 研发 Spec\n\n新增命令 show system health\n', mediaType: 'text/markdown' });
+  // A connector stores what a person read readable by that person (and by administrators): the retrieval reads it as the one who asks.
+  w.external.set('doc:spec:v1', { bytes: '# 研发 Spec\n\n新增命令 show system health\n', mediaType: 'text/markdown', personal: true });
   await flows.register(w.admin, {
     schema: 'knowledge-flow@1',
     id: 'spec-stream',
@@ -178,6 +187,9 @@ test('knowledge-flow@1 enforces maintainer ownership, personal vs public ACLs, z
     index_mode: 'direct_on_demand',
     source: { kind: 'mcp_platform', platform: 'doc', locators: ['doc:spec:v1', 'doc:spec:missing'] },
   });
+  // Even an administrator's own definition is only asking for general: he decides it as he decides for the others.
+  assert.equal(await flows.get(w.user, 'spec-stream'), null);
+  await flows.setVisibility(w.admin, 'spec-stream', 'public');
   const extRes = await flows.retrieve(w.user, { flow_id: 'spec-stream', query_text: 'show system health' });
   assert.equal(extRes.evidence_status, 'partial_search');
   assert.deepEqual(extRes.searched_sources, ['doc:spec:v1', 'doc:spec:missing']);

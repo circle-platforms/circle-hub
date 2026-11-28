@@ -346,6 +346,16 @@ test('knowledge-flow claims and rag/fallback records classify under knowledge sc
     decision: 'force_continue_with_declared_sources',
     mounted_sources: [{ kind: 'local_upload', external_or_ref: `src:${srcSha}`, provenance_grade: 'declared_supplement' }],
   });
+  // An administrator's decision on who may use a base goes with the bases: a reset of the knowledge clears both.
+  const decisionClaim = record(13, 'claim', 'knowledge-flow-visibility@1', {
+    schema: 'knowledge-flow-visibility@1',
+    flow: 'user-kb',
+    maintainer: user,
+    visibility: 'public',
+    decided_by: user,
+    decided_at: '2026-11-28T00:00:00.000Z',
+  });
+  assert.equal(classifyCurrentRecord(decisionClaim), 'knowledge');
   assert.equal(classifyCurrentRecord(flowClaim), 'knowledge');
   assert.equal(classifyCurrentRecord(ingestClaim), 'knowledge');
   assert.equal(classifyCurrentRecord(fallbackClaim), 'knowledge');

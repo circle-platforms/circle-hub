@@ -4,7 +4,7 @@
     {
       "slot": "subject",
       "role": "subject",
-      "description": "knowledge-flow 操作清单 JSON：支持 knowledge-flow@1（自建/更新知识库定义）、rag-ingest-batch@1（客户端预计算向量切片）、manual-fallback-decision@1（无官方手册降级决策）或含 items（id、title）的检索/挂载任务清单",
+      "description": "一份 JSON 文档，Hub 开运行时为运行者登记它：knowledge-flow@1（建或更新自己的知识库）、rag-ingest-batch@1（客户端算好的向量切片）或 manual-fallback-decision@1（没有官方手册时选等文档发布还是强行继续）",
       "accepts": [
         "application/json"
       ],
@@ -14,7 +14,7 @@
     {
       "slot": "originals",
       "role": "expected",
-      "description": "可选绑定的知识原件或会话记忆快照原件（src:<sha256>），用于校验向量切片、纯文本流与声明补充来源的可读性与字节摘要",
+      "description": "可选：定义和切片所依据的原件（src:<sha256>），绑在这里，运行里引用原话时 Hub 按原件核对",
       "accepts": [
         "text/plain",
         "text/markdown",
@@ -29,6 +29,9 @@
     "catalogs": []
   },
   "subject": "subject",
+  "knowledge_flow": {
+    "slot": "subject"
+  },
   "projection": {
     "module": "functions/project.ts"
   }

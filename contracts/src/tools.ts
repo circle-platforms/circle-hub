@@ -296,6 +296,20 @@ const KnowledgeNode = z.strictObject({
   feeding_structure: z.string().optional().describe('The knowledge-structure@1 contract document (the feeding shapes beside seedlings, kb-feeding), returned on the root path `/` so the model reads the one shape it may feed against; not part of the root digest'),
 });
 
+/** What a version's knowledge carries for one reader besides its own tree (15-2): a knowledge base he set for that version. */
+export const KnowledgeSupplement = z.strictObject({
+  flow: z.string().min(1).max(64).describe('Identifier of the knowledge base that holds the source'),
+  title: z.string().min(1).max(200),
+  sources: z.array(z.strictObject({
+    label: z.string().max(300),
+    reference: ReferenceUri.nullable().describe('The copy the Hub holds of the source, for citing it; null when it could not be read'),
+    text: z.string().max(65536).nullable().describe('What the source says now; null when it could not be read'),
+    truncated: z.boolean().describe('The text is the start of a longer source'),
+    unread: z.string().max(500).nullable().describe('Why the source could not be read'),
+  })).max(50),
+}).describe('A source the reader set for this version in a knowledge base of his own, read now with his own permission: never part of the root, never what another reader sees, and not the released manual');
+export type KnowledgeSupplement = z.infer<typeof KnowledgeSupplement>;
+
 export const GetNodesOutput = Envelope.extend({
   observability: ObservationResult.optional().describe('Call diagnostics, outside the evidence chain. A null trace has no currently visible details.'),
   skill_file: z.strictObject({ pack: z.string(), path: z.string(), sha256: Sha256, text: z.string() }).optional()
@@ -304,6 +318,7 @@ export const GetNodesOutput = Envelope.extend({
   memory_document:MemoryDocumentView.optional(),
   warnings:z.array(ProtocolError).max(100).optional().describe('Unavailable knowledge search scopes omitted from the matches; never claim a complete search while warnings are present'),
   matches: z.array(SpaceSearchHit).optional(),
+  supplements: z.array(KnowledgeSupplement).max(20).optional().describe('Only with the top of a version\'s knowledge (root and path /): the sources the reader set for that version in his own knowledge bases, beside the nodes and outside the root'),
   call_status:z.strictObject({
     tool:z.string(),
     active_total:z.number().int().nonnegative(),
@@ -328,7 +343,7 @@ export const GetNodesOutput = Envelope.extend({
     .optional(),
 }).superRefine((o, ctx) => {
   if (o.call_result === 'error') {
-    if (o.observability!==undefined||o.skill_file!==undefined||o.memory_page!==undefined||o.memory_document!==undefined||(o.nodes ?? []).length > 0 || o.content !== undefined || (o.matches ?? []).length > 0 || o.call_status !== undefined) issue(ctx, ['nodes'], 'an error answer carries no nodes, content or call status');
+    if (o.observability!==undefined||o.skill_file!==undefined||o.memory_page!==undefined||o.memory_document!==undefined||(o.nodes ?? []).length > 0 || o.content !== undefined || (o.matches ?? []).length > 0 || (o.supplements ?? []).length > 0 || o.call_status !== undefined) issue(ctx, ['nodes'], 'an error answer carries no nodes, content or call status');
     return;
   }
   if(o.call_status!==undefined && (o.root!==undefined || o.nodes!==undefined || o.content!==undefined))issue(ctx,['call_status'],'a call status is separate from a knowledge or reference read');
