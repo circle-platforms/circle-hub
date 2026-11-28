@@ -17,7 +17,8 @@ Generic read-only `system@1` version repository pack and MCP Server (`09-3` + St
 3. **Device upgrade & failure-protection coordinator (`upgrade.ts`)**:
    - Always estimates & discloses `estimated_install_seconds` before flashing;
    - Blocks silent flashing behind `confirmed` in multi-version switching (`multi_version_switch: true`);
-   - Halts on first failing stage returning `{ failed_step, failed_device, log_excerpt, recoverable_state }` and forbids claiming rollback to previous build unless `reboot_and_probe_version` actually observed it.
+   - Halts on first failing stage returning `{ failed_step, failed_device, log_excerpt, recoverable_state }` and forbids claiming rollback to previous build unless `reboot_and_probe_version` actually observed it. Its `error_text` says where it stopped and that nothing was installed after it; whom to turn to is the caller's to add, because only the caller knows the owner of the environment.
+   - Takes `confirmed` as given: whether it rests on what the member was told is the caller's to enforce (the environment component keeps what each member was told, for which devices and which build, and passes `confirmed` only after that).
 
 ## Verification
 

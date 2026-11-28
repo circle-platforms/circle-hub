@@ -226,7 +226,8 @@ export const AUTOMATION_PLATFORM_TOOL_DEFINITIONS = [
   },
   {
     name: 'bed/upgrade',
-    description: 'Upgrade devices of a bed via version-server after disclosing estimated duration and confirming (09-3/Step 15).',
+    description:
+      "Install a build on the devices of a test environment through the version server (09-3, Step 15). The first call never installs: it answers how long the install takes and which devices it changes (confirmation_required true). A call with confirmed=true installs only after this same member was given that answer for this environment and this install; a call that brings the confirmation without it gets the answer and changes nothing. confirmed is the person's decision (circle/confirmationArguments): switching between versions on an environment that runs several (multi_version_switch) is his to decide, and the tool is not marked to be put to the person at every call. A failed install says at which step of which device it stopped, what state the devices are in and whom to turn to.",
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -240,7 +241,7 @@ export const AUTOMATION_PLATFORM_TOOL_DEFINITIONS = [
       },
     },
     annotations: { ...INTERACTIVE_DESTRUCTIVE_ANNOTATIONS },
-    _meta: { ...INTERACTIVE_META },
+    _meta: { [CONFIRMATION_ARGS_META]: ['confirmed'] },
   },
 ] as const;
 

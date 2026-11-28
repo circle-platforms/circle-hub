@@ -1,9 +1,11 @@
-// What a member decides is decided on what he was shown (story steps 11 and 14): the forced release of an environment somebody holds.
-// A confirmation counts only for what this same member was told for this environment and this action; a call that brings it without
-// that is answered with the disclosure and changes nothing. A member who may not use an environment is told whose it is and who holds
-// it, and nothing more. Everything is synthetic: names are invented and addresses are from 192.0.2.0/24.
+// What a member decides is decided on what he was shown (story steps 09, 11, 14 and 15): the forced release of an environment somebody
+// holds, and the install of a build on its devices. A confirmation counts only for what this same member was told for this environment
+// and this action; a call that brings it without that is answered with the disclosure and changes nothing. A member who may not use an
+// environment is told whose it is and who holds it, and nothing more. Everything is synthetic: names are invented and addresses are from
+// 192.0.2.0/24.
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
+import { InMemoryVersionRepository, connectVersionServerMcpClient, makeSyntheticVersionBuild, startVersionServerHttp, type UpgradeExecutorHooks } from '../version-server/api.ts';
 import { AUTOMATION_PLATFORM_TOOL_DEFINITIONS } from './mcp-server.ts';
 import { AutomationPlatformStore } from './store.ts';
 import type { AutomationBedInventory, AutomationPlatformBacking, CallerIdentity } from './types.ts';
@@ -14,6 +16,9 @@ const COLLEAGUE: CallerIdentity = { user_id: 'usr_colleague', display_name: '成
 const OUTSIDER: CallerIdentity = { user_id: 'usr_outsider', display_name: '成员丁', teams: [], is_admin: false };
 
 const OLD = 'Rel_SYN_1';
+const NEW = 'Rel_SYN_2';
+const OTHER = 'Rel_SYN_3';
+const SECONDS: Record<string, number> = { [OLD]: 60, [NEW]: 150, [OTHER]: 90 };
 
 function inventory(bed: string, duts = ['dut0', 'dut1']): AutomationBedInventory {
   return {
@@ -168,5 +173,207 @@ describe('a forced release is taken on what the member was shown', () => {
     const tool = AUTOMATION_PLATFORM_TOOL_DEFINITIONS.find((one) => one.name === 'bed/force_release')!;
     assert.equal((tool._meta as Record<string, unknown>)['circle/requiresUserInteraction'], true);
     assert.match(tool.description, /counts only for what this same member was shown/);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------- the install
+
+/** The devices behind the install hooks: what each step was asked of, and which step of which device fails. */
+function devices() {
+  const steps: string[] = [];
+  const failing = new Map<string, string>();
+  const step = async (name: string, device: string) => {
+    steps.push(name + ':' + device);
+    return failing.get(device) === name ? { ok: false, log_excerpt: '合成：设备出错' } : { ok: true };
+  };
+  const hooks: UpgradeExecutorHooks = {
+    transferToBed: ({ device }) => step('transfer_to_bed', device),
+    preFlashBackup: ({ device }) => step('pre_flash_backup', device),
+    applyImage: ({ device }) => step('apply_image', device),
+    rebootAndProbeVersion: async ({ device, targetBuild }) => {
+      steps.push('reboot_and_probe_version:' + device);
+      return failing.get(device) === 'reboot_and_probe_version' ? { ok: false, observed_build: OLD } : { ok: true, observed_build: targetBuild };
+    },
+  };
+  return { hooks, steps, failAt: (device: string, name: string) => void failing.set(device, name) };
+}
+
+async function withInstallScene(run: (kit: Awaited<ReturnType<typeof installScene>>) => Promise<void>) {
+  const kit = await installScene();
+  try {
+    await run(kit);
+  } finally {
+    await kit.close();
+  }
+}
+
+async function installScene() {
+  const repository = new InMemoryVersionRepository(
+    [OLD, NEW, OTHER].map((build, at) => makeSyntheticVersionBuild({ product: 'SYNTH', version_line: '1.0', build, version: '1.0.' + String(at + 1), estimated_install_seconds: SECONDS[build]!, payloadText: 'synthetic image of ' + build })),
+  );
+  const server = await startVersionServerHttp({ repository, token: 'synthetic-version-token' });
+  const client = await connectVersionServerMcpClient({ mcpUrl: server.mcpUrl, token: 'synthetic-version-token' });
+  const fleet = devices();
+  const base = scene();
+  const upgrade = (as: CallerIdentity, build: string, given: { confirmed?: boolean; switching?: boolean; bed?: string } = {}) =>
+    base.store.upgrade(as, {
+      bed_id: given.bed ?? 'bed-a',
+      target_build: build,
+      ...(given.confirmed === undefined ? {} : { confirmed: given.confirmed }),
+      ...(given.switching === true ? { multi_version_switch: true } : {}),
+      versionClient: client,
+      executor: fleet.hooks,
+    });
+  return { ...base, fleet, upgrade, close: async () => { await client.close(); await server.close(); } };
+}
+
+const buildsOf = (store: AutomationPlatformStore): string[] => store.getRaw('bed-a')!.inventory.devices.filter((d) => d.dispatch_target).map((d) => d.installed_build ?? '');
+
+describe('an install is taken on what the member was told', () => {
+  test('the first call says how long it takes and which devices it changes, and touches nothing; his confirmation after that installs', async () => {
+    await withInstallScene(async (kit) => {
+      const told = await kit.upgrade(OWNER, NEW);
+      assert.equal(told.ok, true);
+      assert.match(told.text, /300 秒/, 'two devices at 150 seconds');
+      assert.match(told.text, /dut0（现在是 Rel_SYN_1）、dut1（现在是 Rel_SYN_1）/);
+      assert.match(told.text, /装完这些设备上装的都是 Rel_SYN_2，别的设备不动/);
+      assert.equal(told.ok ? told.data.confirmation_required : undefined, true);
+      assert.deepEqual(kit.fleet.steps, []);
+      const done = await kit.upgrade(OWNER, NEW, { confirmed: true });
+      assert.equal(done.ok, true, done.text);
+      assert.deepEqual(buildsOf(kit.store), [NEW, NEW]);
+      assert.equal(kit.fleet.steps.length, 8);
+    });
+  });
+
+  test('a call that brings the confirmation first is answered with how long it takes and installs nothing, and says so', async () => {
+    await withInstallScene(async (kit) => {
+      const early = await kit.upgrade(OWNER, NEW, { confirmed: true });
+      assert.equal(early.ok, true, 'a request for the decision is not a failure');
+      assert.match(early.text, /^调用里写了确认，但还没有向使用者说明过要装多久、会改动哪些设备，所以没有装。/);
+      assert.match(early.text, /300 秒/);
+      assert.equal(early.ok ? early.data.confirmation_required : undefined, true);
+      assert.deepEqual(kit.fleet.steps, []);
+      assert.deepEqual(buildsOf(kit.store), [OLD, OLD]);
+      assert.equal((await kit.upgrade(OWNER, NEW, { confirmed: true })).ok, true);
+      assert.deepEqual(buildsOf(kit.store), [NEW, NEW], 'after that answer his confirmation counts');
+    });
+  });
+
+  test('what he was told is this install: another build, another set of devices or another member is not covered, and the answer says the plan changed', async () => {
+    await withInstallScene(async (kit) => {
+      assert.equal((await kit.upgrade(OWNER, NEW)).ok, true);
+      const other = await kit.upgrade(OWNER, OTHER, { confirmed: true });
+      assert.match(other.text, /^使用者确认的是之前说明过的那一次安装，现在要装的已经不一样，所以没有装。/, 'told about one build, asked to install another');
+      assert.match(other.text, /180 秒/, 'and told about the one he asks for');
+      assert.deepEqual(kit.fleet.steps, []);
+      assert.equal((await kit.upgrade(COLLEAGUE, NEW, { confirmed: true })).ok, true);
+      assert.deepEqual(kit.fleet.steps, [], 'what the owner was told is not what the colleague may install on');
+      // The member was told about NEW; the devices change before he confirms: what he was told no longer is what would happen.
+      const bed = kit.store.getRaw('bed-a')!;
+      bed.inventory.devices[0]!.installed_build = OTHER;
+      kit.store.seed(bed);
+      const changed = await kit.upgrade(COLLEAGUE, NEW, { confirmed: true });
+      assert.match(changed.text, /^使用者确认的是之前说明过的那一次安装，现在要装的已经不一样，所以没有装。/);
+      assert.deepEqual(kit.fleet.steps, []);
+      assert.equal((await kit.upgrade(COLLEAGUE, NEW, { confirmed: true })).ok, true);
+      assert.deepEqual(buildsOf(kit.store), [NEW, NEW]);
+    });
+  });
+
+  test('his confirmation is spent by the install: the next one is a new decision, and a second confirmation does not install again', async () => {
+    await withInstallScene(async (kit) => {
+      assert.equal((await kit.upgrade(OWNER, NEW)).ok, true);
+      assert.equal((await kit.upgrade(OWNER, NEW, { confirmed: true })).ok, true);
+      const after = kit.fleet.steps.length;
+      const twice = await kit.upgrade(OWNER, NEW, { confirmed: true });
+      assert.equal(kit.fleet.steps.length, after, 'nothing is installed again');
+      assert.equal(twice.ok, true);
+      // Switching back is told first, with the time of that build, and installs only after that.
+      const back = await kit.upgrade(OWNER, OLD, { switching: true, confirmed: true });
+      assert.match(back.text, /所以没有装。/);
+      assert.match(back.text, /120 秒/);
+      assert.match(back.text, /换版本由使用者自己决定：请把这些告诉他，问他是否装/);
+      assert.equal(kit.fleet.steps.length, after);
+    });
+  });
+
+  test('a second call that arrives while the install runs is not let through on the same confirmation', async () => {
+    await withInstallScene(async (kit) => {
+      assert.equal((await kit.upgrade(OWNER, NEW)).ok, true);
+      const [first, second] = await Promise.all([kit.upgrade(OWNER, NEW, { confirmed: true }), kit.upgrade(OWNER, NEW, { confirmed: true })]);
+      assert.match(first.text, /已升级到 Rel_SYN_2/);
+      assert.match(second.text, /所以没有装。/);
+      assert.equal(kit.fleet.steps.length, 8, 'the two devices were installed once');
+      assert.deepEqual(buildsOf(kit.store), [NEW, NEW]);
+    });
+  });
+
+  test('telling him is not a thing that was done: the disclosures are not in what was done; the install is, once', async () => {
+    await withInstallScene(async (kit) => {
+      await kit.upgrade(OWNER, NEW);
+      await kit.upgrade(OWNER, NEW, { confirmed: true });
+      assert.deepEqual(kit.store.auditLog.filter((entry) => entry.action === 'upgrade').map((entry) => [entry.actor_id, entry.detail.status]), [[OWNER.user_id, 'succeeded']]);
+    });
+  });
+
+  test('a member who may not use the environment, or whom somebody else\'s booking keeps out, installs nothing', async () => {
+    await withInstallScene(async (kit) => {
+      assert.equal((await kit.upgrade(OUTSIDER, NEW)).ok, false);
+      assert.equal((await kit.upgrade(OUTSIDER, NEW, { confirmed: true })).ok, false);
+      assert.equal((await kit.store.acquireAsync(HOLDER, { bed_id: 'bed-a' })).ok, true);
+      const held = await kit.upgrade(OWNER, NEW, { confirmed: true });
+      assert.equal(held.ok, false);
+      assert.equal(held.ok ? '' : held.code, 'occupied');
+      assert.deepEqual(kit.fleet.steps, []);
+    });
+  });
+
+  test('a failed install says at which step of which device it stopped, what state the devices are in and whom to turn to: the owner of the environment, or an administrator', async () => {
+    await withInstallScene(async (kit) => {
+      kit.fleet.failAt('dut1', 'apply_image');
+      await kit.upgrade(HOLDER, NEW);
+      const failed = await kit.upgrade(HOLDER, NEW, { confirmed: true });
+      assert.equal(failed.ok, false);
+      assert.equal(failed.ok ? '' : failed.code, 'temporarily_unavailable');
+      assert.match(failed.text, /设备 dut1 在 apply_image 阶段失败，已停止，没有再往后装/);
+      assert.match(failed.text, /未实测回退到原版本/, 'what is known of the state of the failed device');
+      assert.match(failed.text, /排在它前面的 1 台设备已经装上 Rel_SYN_2（登记里还没有更新）/);
+      assert.doesNotMatch(failed.text, /排在它后面/, 'there is no device after it');
+      assert.match(failed.text, /设备要由人来恢复：请找这套环境的主人 成员甲，或请 Hub 管理员处理/);
+      assert.deepEqual(buildsOf(kit.store), [OLD, OLD], 'what did not complete is not registered');
+      assert.deepEqual(kit.fleet.steps.filter((s) => s.endsWith(':dut1')), ['transfer_to_bed:dut1', 'pre_flash_backup:dut1', 'apply_image:dut1'], 'nothing after the failed step');
+    });
+  });
+
+  test('a failure on the first device names the devices after it as untouched; a failure at the version server touched no device and turns to the administrator', async () => {
+    await withInstallScene(async (kit) => {
+      kit.fleet.failAt('dut0', 'transfer_to_bed');
+      await kit.upgrade(OWNER, NEW);
+      const failed = await kit.upgrade(OWNER, NEW, { confirmed: true });
+      assert.match(failed.text, /设备 dut0 在 transfer_to_bed 阶段失败/);
+      assert.match(failed.text, /排在它后面的 1 台设备没有动/);
+      assert.doesNotMatch(failed.text, /排在它前面/);
+      assert.match(failed.text, /请找这套环境的主人 成员甲，或请 Hub 管理员处理/);
+    });
+    await withInstallScene(async (kit) => {
+      const absent = await kit.upgrade(OWNER, 'Rel_NOPE_9', { confirmed: true });
+      assert.equal(absent.ok, false);
+      assert.match(absent.text, /Rel_NOPE_9/);
+      assert.match(absent.text, /版本服务器/);
+      assert.match(absent.text, /没有设备被改动。请找 Hub 管理员核对版本服务器上的这个版本。/);
+      assert.doesNotMatch(absent.text, /主人/);
+      assert.deepEqual(kit.fleet.steps, []);
+    });
+  });
+
+  test('the tool leaves the first call unasked and marks the argument that carries his decision; it is still marked as one that changes devices', () => {
+    const tool = AUTOMATION_PLATFORM_TOOL_DEFINITIONS.find((one) => one.name === 'bed/upgrade')!;
+    const meta = tool._meta as Record<string, unknown>;
+    assert.equal(meta['circle/requiresUserInteraction'], undefined, 'not put to the person at every call');
+    assert.deepEqual(meta['circle/confirmationArguments'], ['confirmed'], 'the confirmation is his');
+    assert.equal(tool.annotations.destructiveHint, true);
+    assert.equal(tool.annotations.readOnlyHint, false);
+    assert.match(tool.description, /A call with confirmed=true installs only after this same member was given that answer/);
   });
 });

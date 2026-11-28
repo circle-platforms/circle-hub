@@ -1,5 +1,5 @@
 // Core stateful service & policy logic for the generic automation-platform MCP server.
-import { executeBedVersionUpgrade, type UpgradeExecutorHooks, type VersionServerClient, type VersionUpgradeResult } from '../version-server/api.ts';
+import { executeBedVersionUpgrade, type UpgradeExecutorHooks, type UpgradeStageName, type VersionServerClient, type VersionUpgradeResult } from '../version-server/api.ts';
 import { formatCallError } from '../../../contracts/generated/protocol.ts';
 import {
   executeResidualCleanupWithRecheck,
@@ -100,6 +100,9 @@ const memberKey = (userId: string, bedId: string): string => JSON.stringify([use
 
 /** How much of what was done a store keeps in memory when the Hub keeps all of it. */
 const AUDIT_IN_MEMORY = 1000;
+
+/** The stages of an install that only read from the version server: a failure in one of them touched no device. */
+const VERSION_SERVER_STAGES: readonly UpgradeStageName[] = ['fetch_xml', 'download_image', 'checksum_verify'];
 
 export class AutomationPlatformStore {
   readonly #beds = new Map<string, StoredBedRecord>();
@@ -1381,17 +1384,57 @@ export class AutomationPlatformStore {
       .filter((d) => d.dispatch_target)
       .map((d) => ({ device: d.name, current_build: d.installed_build ?? null, ...(d.model ? { model: d.model } : {}) }));
 
+    // Installing changes the devices, and it is done on what the member was told: how long it takes and which devices it changes. His
+    // confirmation counts only when this same member got that answer for this environment and this install; otherwise the answer to the
+    // call is the disclosure and no device is touched.
+    const changing = upgradeTargets.filter((d) => d.current_build !== input.target_build);
+    const plan = JSON.stringify([input.target_build, changing.map((d) => [d.device, d.current_build])]);
+    const toldKey = this.#toldKey(caller.user_id, input.bed_id, 'upgrade');
+    const shownBefore = this.#told.get(toldKey);
+    const goesAhead = input.confirmed === true && shownBefore === plan;
+    // What he agreed to is spent as the install starts, not when it ends: a second call that arrives while it runs is told again and
+    // is not let through on the same confirmation.
+    if (goesAhead) this.#told.delete(toldKey);
+
     const result = await executeBedVersionUpgrade({
       client: input.versionClient,
       bed_id: input.bed_id,
       target_build: input.target_build,
       devices: upgradeTargets,
       executor: input.executor,
-      confirmed: input.confirmed,
+      confirmed: goesAhead,
       multi_version_switch: input.multi_version_switch,
       require_confirmation: input.require_confirmation,
       onPreUpgradeDisclosure: input.onPreUpgradeDisclosure,
     });
+
+    if (result.awaiting_confirmation) {
+      // Telling him is not a thing that was done to the environment, so it is not in what was done.
+      this.#told.set(toldKey, plan);
+      const lead =
+        input.confirmed !== true
+          ? ''
+          : shownBefore === undefined
+            ? '调用里写了确认，但还没有向使用者说明过要装多久、会改动哪些设备，所以没有装。'
+            : '使用者确认的是之前说明过的那一次安装，现在要装的已经不一样，所以没有装。';
+      const changes =
+        changing.length === 0
+          ? ''
+          : `会改动的设备：${changing.map((d) => `${d.device}（现在是 ${d.current_build ?? '未知'}）`).join('、')}，装完这些设备上装的都是 ${input.target_build}，别的设备不动。`;
+      const next =
+        input.multi_version_switch === true || input.require_confirmation === true
+          ? '换版本由使用者自己决定：请把这些告诉他，问他是否装，他确认以后再带 confirmed=true 调用。'
+          : '请把要多久告诉使用者，然后带 confirmed=true 再调用，才开始装。';
+      return {
+        ok: true,
+        text: `${lead}${result.estimated_display}${changes}${next}`,
+        data: {
+          upgrade: result,
+          estimated_install_seconds: result.estimated_install_seconds,
+          confirmation_required: true,
+        },
+      };
+    }
 
     if (result.ok) {
       for (const dev of bed.inventory.devices) {
@@ -1408,23 +1451,26 @@ export class AutomationPlatformStore {
       failed_step: result.failed_step,
       failed_device: result.failed_device,
     })]);
-    if (result.awaiting_confirmation) {
-      return {
-        ok: true,
-        text: result.estimated_display,
-        data: {
-          upgrade: result,
-          estimated_install_seconds: result.estimated_install_seconds,
-          confirmation_required: true,
-        },
-      };
-    }
-    const baseText = result.error_text ?? `暂时不可用：环境 ${input.bed_id} 升级到 ${input.target_build} 未完成。请查看恢复状态后再试。`;
+    const baseText = result.error_text ?? `暂时不可用：环境 ${input.bed_id} 升级到 ${input.target_build} 未完成。`;
     const recoveryNote = result.recoverable_state?.summary;
+    const stateOfDevices = recoveryNote && !baseText.includes(recoveryNote) ? `（${recoveryNote}）` : '';
+    // Where it failed, what state the devices are in, and whom to turn to: a failed install waits for somebody else (the devices are
+    // physical), and the member is told who that is. A build the version server does not have is the administrator's to put right.
+    const deviceStages = result.stages.filter((s) => !VERSION_SERVER_STAGES.includes(s.step));
+    const failedOnDevice = result.failed_step !== undefined && !VERSION_SERVER_STAGES.includes(result.failed_step);
+    const installedBefore = changing.filter((d) => deviceStages.some((s) => s.device === d.device && s.step === 'reboot_and_probe_version' && s.outcome === 'done')).length;
+    const notTouched = changing.filter((d) => !deviceStages.some((s) => s.device === d.device)).length;
+    const others = [
+      installedBefore > 0 ? `排在它前面的 ${installedBefore} 台设备已经装上 ${input.target_build}（登记里还没有更新）` : '',
+      failedOnDevice && notTouched > 0 ? `排在它后面的 ${notTouched} 台设备没有动` : '',
+    ].filter((part) => part !== '');
+    const whom = failedOnDevice
+      ? `设备要由人来恢复：请找这套环境的主人 ${bed.owner.display_name}，或请 Hub 管理员处理。`
+      : '没有设备被改动。请找 Hub 管理员核对版本服务器上的这个版本。';
     return {
       ok: false,
       code: 'temporarily_unavailable',
-      text: recoveryNote && !baseText.includes(recoveryNote) ? `${baseText}（${recoveryNote}）` : baseText,
+      text: `${baseText}${stateOfDevices}${others.length > 0 ? others.join('；') + '。' : ''}${whom}`,
       data: { upgrade: result },
     };
   }
