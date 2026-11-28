@@ -84,30 +84,30 @@ const readCancellations = new WeakMap<ServerDeps, Map<string, Set<AbortControlle
 const KEEPALIVE = { headersAfterMs: 20_000, keepaliveMs: 30_000 } as const;
 
 /** Same body for missing, unknown, revoked and disabled tokens. */
-const UNAUTHENTICATED = '需要有效的 Bearer 令牌';
-const TOKEN_IN_REQUEST = 'Invalid params: 请求正文里含调用方当前的 Hub 令牌，整份请求没有处理，也没有保存；删去令牌后重发';
-const BATCH_REFUSED = 'Invalid Request: 不接受 JSON-RPC 批量请求（MCP 2025-06-18 起没有批量）；每个请求单独用一次 POST 发送';
+export const UNAUTHENTICATED = '需要有效的 Bearer 令牌';
+export const TOKEN_IN_REQUEST = 'Invalid params: 请求正文里含调用方当前的 Hub 令牌，整份请求没有处理，也没有保存；删去令牌后重发';
+export const BATCH_REFUSED = 'Invalid Request: 不接受 JSON-RPC 批量请求（MCP 2025-06-18 起没有批量）；每个请求单独用一次 POST 发送';
 const LOGGED_TOOL = /^[A-Za-z0-9_./:-]{1,100}$/;
-const LOGGED_CODE = /^[A-Za-z0-9_.:-]{1,100}$/;
+export const LOGGED_CODE = /^[A-Za-z0-9_.:-]{1,100}$/;
 const LOGGED_RUN = /^run_[0-9a-z]{26}$/;
 /** Requests of a refused batch that get a line each (the SDK's own batch cap); the rest share one line. */
 const LOGGED_BATCH = 100;
 /** RFC 8259: JSON exchanged between systems is UTF-8; anything else is refused, never silently replaced with U+FFFD. */
-const UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+export const UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
-type JsonRpcMessage = { jsonrpc?: unknown; id?: unknown; method?: unknown; params?: unknown; error?: unknown; result?: unknown };
-type JsonRpcRequest = JsonRpcMessage & { method: string; id: string | number };
+export type JsonRpcMessage = { jsonrpc?: unknown; id?: unknown; method?: unknown; params?: unknown; error?: unknown; result?: unknown };
+export type JsonRpcRequest = JsonRpcMessage & { method: string; id: string | number };
 
-const idKey = (id: unknown): string => `${typeof id}:${String(id)}`;
+export const idKey = (id: unknown): string => `${typeof id}:${String(id)}`;
 const isPlainObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
-function isRequest(message: unknown): message is JsonRpcRequest {
+export function isRequest(message: unknown): message is JsonRpcRequest {
   const m = message as JsonRpcMessage | null;
   return typeof m === 'object' && m !== null && typeof m.method === 'string' && (typeof m.id === 'string' || typeof m.id === 'number');
 }
 
 /** What one request contributes to its call-log line, from the server's own parse of the body. */
-function stateOf(message: JsonRpcRequest, started: number): CallState {
+export function stateOf(message: JsonRpcRequest, started: number): CallState {
   const params = isPlainObject(message.params) ? message.params : {};
   const isCall = message.method === 'tools/call';
   const args = isCall ? (params.arguments ?? null) : (message.params ?? null);
@@ -155,7 +155,7 @@ function clientInfoOf(value: unknown): { client?: ClientDeclaration; clientPlatf
 }
 
 /** A line for a refusal no request of the body can carry: tool `mcp`, no arguments. */
-function transportState(reason: string, started: number): CallState {
+export function transportState(reason: string, started: number): CallState {
   return { method: 'mcp', tool: 'mcp', args: null, started, runId: null, callResult: 'transport_failure', acceptance: null, errorCode: null, notes: [reason] };
 }
 
@@ -167,7 +167,7 @@ async function traceClient(options: McpOptions, principal: Principal, tokenId: s
 }
 
 /** One line per request of a refused batch (at most LOGGED_BATCH), or one line when it has none. */
-function batchStates(messages: readonly unknown[], started: number): CallState[] {
+export function batchStates(messages: readonly unknown[], started: number): CallState[] {
   const requests = messages.filter(isRequest);
   const out = requests.slice(0, LOGGED_BATCH).map((message, index) => {
     const state = stateOf(message, started);
@@ -181,7 +181,7 @@ function batchStates(messages: readonly unknown[], started: number): CallState[]
 }
 
 /** The message of the transport's JSON-RPC error, for the admin note. */
-function transportDetail(text: string): string {
+export function transportDetail(text: string): string {
   try {
     const message = (JSON.parse(text) as { error?: { message?: unknown } }).error?.message;
     return typeof message === 'string' ? `: ${clipNote(message, 300)}` : '';
@@ -193,7 +193,7 @@ function transportDetail(text: string): string {
 /** Credentials stay here: the transport and the handlers never see the token or a cookie. */
 const NOT_FORWARDED = new Set(['authorization', 'cookie', 'proxy-authorization']);
 
-function headersOf(request: IncomingMessage): Headers {
+export function headersOf(request: IncomingMessage): Headers {
   const headers = new Headers();
   for (const [name, value] of Object.entries(request.headers)) {
     if (value === undefined || NOT_FORWARDED.has(name)) continue;
@@ -206,7 +206,7 @@ function headersOf(request: IncomingMessage): Headers {
  * Writes one call-log line; a failure to write is reported to the operator and never changes the answer. A note records
  * refuses never costs the line: it is written once more without the note, and the operator's log says so.
  */
-async function logCall(options: McpOptions, principal: Principal, traceId: string, sessionId: string | null, state: CallState, tokenId: string | null = null, mcpSessionId: string | null = null, spanId?: string): Promise<void> {
+export async function logCall(options: Pick<McpOptions, 'deps' | 'log'>, principal: Principal, traceId: string, sessionId: string | null, state: CallState, tokenId: string | null = null, mcpSessionId: string | null = null, spanId?: string): Promise<void> {
   // The line is what makes a request a call: one with no span of its own here was refused before any step could name it.
   if (spanId === undefined) updateTrace({ name: 'handle-mcp' });
   const tool = LOGGED_TOOL.test(state.tool) ? state.tool : state.method === 'tools/call' ? 'tools/call' : 'mcp';
@@ -246,6 +246,17 @@ async function logCall(options: McpOptions, principal: Principal, traceId: strin
   }
 }
 
+/**
+ * The answer to a request whose credentials did not authenticate: 401 with the challenge of RFC 6750 3.1 (a request without
+ * credentials gets no error code; one with a token that does not work gets invalid_token). The hosted components answer the same.
+ */
+export function sendUnauthenticated(request: IncomingMessage, response: ServerResponse, authorization: string | undefined, resourceMetadata: McpOptions['resourceMetadata']): void {
+  const challenge = ['Bearer realm="circle-hub"'];
+  if (resourceMetadata !== undefined) challenge.push(`resource_metadata="${resourceMetadata(request)}"`);
+  if (typeof authorization === 'string') challenge.push('error="invalid_token"');
+  sendRpcError(response, 401, -32001, UNAUTHENTICATED, { 'www-authenticate': challenge.join(', '), connection: 'close' });
+}
+
 export async function handleMcp(request: IncomingMessage, response: ServerResponse, options: McpOptions, limit: number): Promise<void> {
   const started = performance.now();
   const { deps } = options;
@@ -262,11 +273,7 @@ export async function handleMcp(request: IncomingMessage, response: ServerRespon
       sendRpcError(response, 403, -32001, CONSOLE_SESSION_REFUSED, { connection: 'close' });
       return;
     }
-    // RFC 6750 3.1: a request without credentials gets no error code; one with a token that does not work gets invalid_token.
-    const challenge = ['Bearer realm="circle-hub"'];
-    if (options.resourceMetadata !== undefined) challenge.push(`resource_metadata="${options.resourceMetadata(request)}"`);
-    if (typeof authorization === 'string') challenge.push('error="invalid_token"');
-    sendRpcError(response, 401, -32001, UNAUTHENTICATED, { 'www-authenticate': challenge.join(', '), connection: 'close' });
+    sendUnauthenticated(request, response, authorization, options.resourceMetadata);
     return;
   }
   const principal = access.principal;
