@@ -1377,7 +1377,7 @@ For every request the Hub does what it does for `/mcp`, so that no component has
 
 Not done here: sessions (nothing is kept between two requests, so no `Mcp-Session-Id`), the keepalive of long calls (a component answers within its client's own timeout) and the bot's delegation tokens (only access tokens are accepted). Tool names are logged as the component names them; the six tools of `/mcp` are the only ones the Hub's own endpoint has, and a component's tool is unknown there.
 
-`GET /.well-known/knowledge-sync` lists the hosted components (`components`: `id`, `title`, `endpoint` on the origin the request came on, sorted by id) and has no such member when none is hosted.
+`GET /.well-known/knowledge-sync` lists the hosted components (`components`: `id`, `title`, `endpoint` on the origin the request came on, sorted by id) and has no such member when none is hosted. The console's connections page shows them to an administrator beside the business systems as provided by this Hub: read-only, no address and no account to enter (`hostedComponentsCard` in `console/connections.ts`).
 
 ## Members' own knowledge bases and versions without a manual (goal page step 08 kind 12, step 15 kind 4)
 
