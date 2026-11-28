@@ -23,11 +23,12 @@ import {
   type BotHost, type Computer,
 } from './support/bot.ts';
 import {
-  answerBot, blindTag as blindTagOf, botConversations, botState, deleteSession, hubAnswers, idsOf, listEverySession, listSessions, listShares, makeSession, memberKey, needCapability, needDoor,
-  openSessionHub, readSession, readShare, setApprovalMode, shareIdsOf, shareSession, startHub, stopHub, syncSession, takeBackShare, unseal, workflowsOf,
+  answerBot, blindTag as blindTagOf, botConversations, botState, conversationIdsOf, deleteSession, hubAnswers, idsOf, listEverySession, listSessions, listShares, makeSession, memberKey, needCapability,
+  needDoor, newConversation, openSessionHub, readSession, readShare, setApprovalMode, shareIdsOf, shareSession, startHub, stopHub, syncSession, takeBackShare, unseal, workflowsOf,
   type Handed,
 } from './support/bot-sessions.ts';
 import type { TestUser } from '../../hub/server/testing-real.ts';
+import { sendWithFiles } from './support/bot-work.ts';
 import { lacks, type StoryHub } from './support/story-hub.ts';
 
 const SLOW = { timeout: 120_000 } as const;
@@ -197,6 +198,38 @@ test('S18-2 新电脑第一次登录，连上 Hub 就看到机器人和以前所
   }
 });
 
+// S18-2 的另一半，机器人自己的会话不只当前这一个：他在旧电脑上用机器人开过好几个会话（每次「新会话」一个，旧的还在），新电脑连上 Hub，机器人的会话列表里都有，一个一个打开，
+// 记录完整，也只有他自己的。机器人的会话由宿主（Circle 一侧）保管，Hub 把列表和记录转给他：这里的宿主是替身，保管他的每一个会话（support/bot-sessions.ts），不调用模型。
+test('S18-2 新电脑第一次登录，连上 Hub 就看到机器人以前所有的会话（不只当前这一个）：每个会话都列得出来，一个一个打得开，记录完整，别的成员的会话不在里面', SLOW, async (t) => {
+  const { story } = await openSessionHub(t, { postgres });
+  const member = await story.member(A);
+  const other = await story.member(B);
+  await enableBot(story, { members: [member, other] });
+  const old = await issuedComputer(story, member, 'synthetic-old-macbook');
+  await needCapability(story, old.token, 'sessions');
+  const talked: Array<{ conversation: string; said: string }> = [];
+  for (const said of ['第一个会话里的话：登录模块', '第二个会话里的话：支付模块', '第三个会话里的话：升级模块']) {
+    const conversation = talked.length === 0 ? await conversationOn(story, old.token) : await newConversation(story, old.token);
+    assert.equal((await send(story, old.token, conversation, said)).status, 200);
+    talked.push({ conversation, said });
+  }
+  const theirComputer = await issuedComputer(story, other, 'synthetic-macbook');
+  const theirs = await conversationOn(story, theirComputer.token);
+  assert.equal((await send(story, theirComputer.token, theirs, '乙在他自己的会话里说的话')).status, 200);
+  // The new computer only signs in: nothing is carried over from the old one.
+  const fresh = await signedInComputer(story, member, 'synthetic-new-laptop', { scope: 'bot', consent: 'never' });
+  assert.equal((await discover(story, fresh.token)).status, 200, '新电脑连上 Hub 就看到机器人');
+  const listed = await botConversations(story, fresh.token);
+  assert.equal(listed.status, 200, listed.text);
+  assert.deepEqual([...conversationIdsOf(listed)].sort(), talked.map((one) => one.conversation).sort(), '机器人以前所有的会话，一个不少，没有别人的');
+  for (const { conversation, said } of talked) {
+    const read = await history(story, fresh.token, conversation, 0);
+    assert.equal(read.status, 200, read.text);
+    assert.deepEqual(read.body.messages.map((message: { text: string }) => message.text), [said, '合成回答：' + said], '这个会话的记录完整：他说的和机器人的回答（' + conversation + '）');
+  }
+  assert.deepEqual(conversationIdsOf(await botConversations(story, theirComputer.token)), [theirs], '乙列出来的只有他自己的会话');
+});
+
 // ------------------------------------------------------------------------------------------------------------------ S18-3
 
 // S18-3 在 Windows 10 上。
@@ -266,6 +299,29 @@ test('S18-3 Windows 10 上通过机器人编译，和 MacBook 上一样，不需
   const readOnWindows = await history(story, windows.token, conversation, 0);
   assert.equal(readOnWindows.status, 200, readOnWindows.text);
   assert.deepEqual(readOnWindows.body.messages, readOnMacbook.body.messages, '两台电脑读回的是同一个会话');
+});
+
+// S18-3 的另一半：他在 MacBook 上随请求发给机器人的文件（比如一张脑图），换到 Windows 上也读得到。文件放在 Hub 上他自己的空间里，不在哪一台电脑上：从任何一台电脑都能下载，内容一字不差，
+// 别人下载不到。机器人交付的文件，已有测试断言了（S17-7、上一条）。
+test('S18-3 在 MacBook 上随请求发给机器人的文件，换到 Windows 上也下载得到，内容一字不差；别的成员和管理员下载不到', SLOW, async (t) => {
+  const { story } = await openSessionHub(t, { postgres });
+  const member = await story.member(A);
+  const other = await story.member(B);
+  await enableBot(story, { members: [member, other] });
+  const macbook = await signedInComputer(story, member, 'synthetic-macbook', { scope: 'bot', consent: 'tick-if-asked' });
+  const windows = await signedInComputer(story, member, 'synthetic-windows-10', { scope: 'bot', consent: 'tick-if-asked' });
+  const conversation = await conversationOn(story, macbook.token);
+  const bytes = Buffer.from('synthetic mind map the member handed to the bot on the MacBook');
+  const put = await putFile(story, macbook.token, bytes);
+  assert.equal(put.status, 200, put.answer.text);
+  const asked = await sendWithFiles(story, macbook.token, conversation, '帮我编译这张脑图', [{ sha256: put.sha256, size: bytes.length, name: 'login.xmind' }]);
+  assert.equal(asked.status, 200, asked.text);
+  const got = await getFile(story, windows.token, put.sha256);
+  assert.equal(got.status, 200, 'Windows 上下载 MacBook 上随请求发给机器人的文件：' + got.said);
+  assert.deepEqual(got.bytes, bytes, '内容一字不差');
+  for (const [who, token] of [['别的成员', other.token], ['管理员', story.admin.token]] as const) {
+    assert.equal((await getFile(story, token, put.sha256)).status, 404, who + '下载不到');
+  }
 });
 
 // ------------------------------------------------------------------------------------------------------------------ S18-4
@@ -784,6 +840,43 @@ test('S18-7 192.0.2.90 停机或升级以后，没编完的编译接着编：宿
   assert.equal(handed?.owner, down.member.user.id, '转给宿主的回答是他本人的');
   assert.equal(handed?.op.interactionId, QUESTION, '回答的是停机时等着的那件事');
   assert.deepEqual(down.host.ran(down.member.user.id), [COMMAND], '机器人收到他的回答，接着做了');
+});
+
+// S18-7 的另一半：停机时机器人在等他回答的，不一定是他当前的会话：他后来可能开了新会话。恢复以后「没编完的接着编」，要接着的是等他回答的那个会话里的事。
+test('S18-7 停机时在等他回答的是以前的一个会话，不是当前这个：Hub 重新启动、宿主回来以后，他在另一台电脑上回答那个会话里的事，机器人接着做那一件，当前这个会话不受影响', SLOW, async (t) => {
+  const { story, host } = await openSessionHub(t, { postgres });
+  const member = await story.member(A);
+  await enableBot(story, { members: [member] });
+  const macbook = await signedInComputer(story, member, 'synthetic-macbook', { scope: 'bot', consent: 'tick-if-asked' });
+  const windows = await signedInComputer(story, member, 'synthetic-windows', { scope: 'bot', consent: 'tick-if-asked' });
+  for (const capability of ['mode_switch', 'queue_status', 'decide'] as const) await needCapability(story, macbook.token, capability);
+  const earlier = await conversationOn(story, macbook.token);
+  assert.equal((await setApprovalMode(story, macbook.token, earlier, 'manual')).status, 200);
+  host.mustAsk(member.user.id, { interactionId: QUESTION, command: COMMAND });
+  assert.equal((await send(story, macbook.token, earlier, '帮我编译这张脑图')).status, 200);
+  assert.equal(host.pending(member.user.id)?.interactionId, QUESTION, '起点：机器人在这个会话里停下来问他');
+  const current = await newConversation(story, macbook.token);
+  assert.notEqual(current, earlier, '起点：他后来开了新会话，当前的是新的');
+  assert.equal((await send(story, macbook.token, current, '另外问一句别的')).status, 200);
+  await host.stop();
+  await stopHub(story);
+  const back = await startHub(t, story);
+  const asked = await botState(back, windows.token, earlier);
+  assert.equal(asked.status, 200, '宿主还没回来，他在另一台电脑上问以前那个会话的状态：' + asked.text);
+  assert.ok(asked.text.includes(QUESTION), 'Hub 仍然记着以前那个会话里，机器人在等他回答哪一件事：' + asked.text);
+  await host.start();
+  assert.deepEqual(host.ran(member.user.id), [], '起点：回答之前，机器人没有做');
+  const decided = await answerBot(back, windows.token, earlier, QUESTION, 'allow_once');
+  assert.equal(decided.status, 200, '他在另一台电脑上回答：' + decided.text);
+  assert.deepEqual(host.ran(member.user.id), [COMMAND], '机器人收到他的回答，接着做了停机时等着的那一件');
+  const kept = await history(back, windows.token, current, 0);
+  assert.ok(!kept.body.messages.some((message: { text: string }) => message.text.includes(COMMAND)), '当前这个会话里没有这件事');
+  // He goes on in that earlier conversation, on the other computer: what he says there is said there.
+  const goesOn = await send(back, windows.token, earlier, '接着编下一条');
+  assert.equal(goesOn.status, 200, '他在另一台电脑上接着在以前那个会话里说话：' + goesOn.text);
+  const said = async (conversation: string): Promise<string[]> => ((await history(back, windows.token, conversation, 0)).body?.messages ?? []).map((message: { text: string }) => message.text);
+  assert.ok((await said(earlier)).includes('接着编下一条'), '话进了以前那个会话');
+  assert.ok(!(await said(current)).includes('接着编下一条'), '当前这个会话里没有这句话');
 });
 
 // ------------------------------------------------------------------------------------------------------------------ S18-8
