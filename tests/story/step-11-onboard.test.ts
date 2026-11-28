@@ -390,9 +390,11 @@ test('S11-1 规矩 4，能自动修的自己修：修复这一步把它们修好
     const { door, bed } = await ownerWithBed(platform, 'fixes-itself');
     platform.devices.inOrder.framework_mirror = false;
     platform.devices.inOrder.excel_contract = false;
-    const asked = await precheckBed(door, bed, { jumpHost: JUMP_OK });
+    // Every other item of the list was read and is in order (the serial channel, and the ten items the knowledge side checks), so the two
+    // that fix themselves are all that stands between him and the start.
+    const asked = await precheckBed(door, bed, { jumpHost: JUMP_OK, serialResetConfigured: true, probe: { extra_findings: knowledgeChecked } });
     assert.equal(readyOf(asked), false, 'setup: two items that fix themselves are not in order, so the start is refused:\n' + asked.said);
-    const repaired = await precheckBed(door, bed, { jumpHost: JUMP_OK, repair: true });
+    const repaired = await precheckBed(door, bed, { jumpHost: JUMP_OK, serialResetConfigured: true, repair: true, probe: { extra_findings: knowledgeChecked } });
     assert.equal(readyOf(repaired), true, '能自动修的修好了，开始不该再被拒绝：\n' + repaired.said);
   });
 });
@@ -431,7 +433,7 @@ test('S11-1 规矩 4，自动补不了的只有对外连接这一类，要人处
 test('S11-1 规矩 4，其余的只提醒，不拦：只剩提醒的项时开始不被拒绝，提醒仍然列在回答里', QUICK, async () => {
   await withPlatform(async (platform) => {
     const { door, bed } = await ownerWithBed(platform, 'warns-only');
-    const checked = await precheckBed(door, bed, { jumpHost: JUMP_OK, serialResetConfigured: false });
+    const checked = await precheckBed(door, bed, { jumpHost: JUMP_OK, serialResetConfigured: false, probe: { extra_findings: knowledgeChecked } });
     const warned = notInOrder(checked);
     assert.ok(warned.length > 0 && warned.every((item) => item.kind === KIND.warnsOnly), 'setup: only items that warn are not in order:\n' + checked.said);
     assert.equal(readyOf(checked), true, '只有提醒的项，不该拦开始：\n' + checked.said);
@@ -599,10 +601,10 @@ for (const failing of CHECKER_FAILS) {
   test('S11-1 规矩 9，预检器自己出错，按「环境未知」处理，不当成通过：' + failing.name + '，回答说环境未知，开始被拒绝，出错的那一项不写成正常', QUICK, async () => {
     await withPlatform(async (platform) => {
       const { door, bed } = await ownerWithBed(platform, 'unknown-' + failing.what.replace(/\W+/g, '-'));
-      const clean = await precheckBed(door, bed, { jumpHost: JUMP_OK });
+      const clean = await precheckBed(door, bed, { jumpHost: JUMP_OK, serialResetConfigured: true, probe: { extra_findings: knowledgeChecked } });
       assert.equal(readyOf(clean), true, 'setup: with nothing failing, the check lets the start go on:\n' + clean.said);
       platform.devices.fail(failing.what, leakyError());
-      const checked = await precheckBed(door, bed, { jumpHost: JUMP_OK });
+      const checked = await precheckBed(door, bed, { jumpHost: JUMP_OK, serialResetConfigured: true, probe: { extra_findings: knowledgeChecked } });
       assert.equal(readyOf(checked), false, '检查自己出错，不能当成通过：\n' + checked.said);
       assert.deepEqual(lacks(checked.text, { 环境未知: /环境未知/ }), [], '回答要说环境未知：\n' + checked.text);
       if (failing.item !== undefined) assert.notEqual(itemOf(checked, failing.item)?.level ?? '正常', '正常', '出错的那一项不能写成正常：\n' + checked.said);
@@ -642,7 +644,8 @@ test('S11-2 接入的现成环境上已经装着上机验证用的程序，版�
     const reread = await recheckBed(door, bed, { identity: NEEDED });
     assert.equal(reread.isError, false, '版本合适，重新核对不该出错：\n' + reread.said);
     assert.deepEqual(differencesOf(reread), [], '版本合适，不该列出差别：\n' + reread.said);
-    const checked = await precheckBed(door, bed, { layer: LAYER.beforeDispatch, neededIdentity: NEEDED, shownIdentity: NEEDED });
+    // What Circle read goes with the call: the build, the free addresses, the match of the executor's rules, and both identities (equal).
+    const checked = await precheckBed(door, bed, { layer: LAYER.beforeDispatch, probe: { bed_probe: ALL_READINGS } });
     assert.deepEqual(notInOrder(checked).map((item) => item.name), [], '版本合适，预检查不该有问题：\n' + checked.said);
     assert.equal(readyOf(checked), true, '版本合适，开始不该被拒绝：\n' + checked.said);
     assert.deepEqual(platform.devices.changes(), [], '版本合适，设备上什么也不该动');
@@ -974,13 +977,13 @@ const claimedInOrder = (heard: Heard): string[] => itemsOf(heard).filter((item) 
 test('S11-1 组件没有办法读设备：正式编译之前的预检查不说设备都没问题，不说开始可以继续，说环境未知', QUICK, async () => {
   await withPlatform(async (platform) => {
     const { door, bed } = await ownerWithBed(platform, 'reads-control');
-    const control = await precheckBed(door, bed, { jumpHost: JUMP_OK });
+    const control = await precheckBed(door, bed, { jumpHost: JUMP_OK, serialResetConfigured: true, probe: { extra_findings: knowledgeChecked } });
     assert.equal(readyOf(control), true, '对照：设备读得到、都在位，预检查让开始继续：\n' + control.said);
   });
   await withPlatform(
     async (platform) => {
       const { door, bed } = await ownerWithBed(platform, 'reads-nothing');
-      const checked = await precheckBed(door, bed, { jumpHost: JUMP_OK });
+      const checked = await precheckBed(door, bed, { jumpHost: JUMP_OK, serialResetConfigured: true, probe: { extra_findings: knowledgeChecked } });
       assert.notEqual(readyOf(checked), true, '组件一台设备也没有读过，回答却说开始可以继续：\n' + checked.said);
       assert.deepEqual(claimedInOrder(checked), [], '没有读过的东西被写成了正常：\n' + checked.said);
       assert.deepEqual(lacks(checked.text, { 环境未知: /环境未知/ }), [], '回答要说环境未知：\n' + checked.text);
@@ -992,13 +995,13 @@ test('S11-1 组件没有办法读设备：正式编译之前的预检查不说�
 test('S11-1 组件没有办法读设备：上机之前的预检查也不说开始可以继续，不把没读过的设备上留下的配置说成没有，说环境未知', QUICK, async () => {
   await withPlatform(async (platform) => {
     const { door, bed } = await ownerWithBed(platform, 'dispatch-control');
-    const control = await precheckBed(door, bed, { layer: LAYER.beforeDispatch });
+    const control = await precheckBed(door, bed, { layer: LAYER.beforeDispatch, probe: { bed_probe: ALL_READINGS } });
     assert.equal(readyOf(control), true, '对照：设备读得到、什么也没留下，预检查让开始继续：\n' + control.said);
   });
   await withPlatform(
     async (platform) => {
       const { door, bed } = await ownerWithBed(platform, 'dispatch-reads-nothing');
-      const checked = await precheckBed(door, bed, { layer: LAYER.beforeDispatch });
+      const checked = await precheckBed(door, bed, { layer: LAYER.beforeDispatch, probe: { bed_probe: ALL_READINGS } });
       assert.notEqual(readyOf(checked), true, '组件一台设备也没有读过，回答却说开始可以继续：\n' + checked.said);
       assert.deepEqual(claimedInOrder(checked), [], '没有读过的设备上的残留被写成了没有：\n' + checked.said);
       assert.deepEqual(lacks(checked.text, { 环境未知: /环境未知/ }), [], '回答要说环境未知：\n' + checked.text);
@@ -1010,14 +1013,14 @@ test('S11-1 组件没有办法读设备：上机之前的预检查也不说开�
 test('S11-7 组件没有办法读设备：他问设备上有没有以前留下的配置，回答不说设备是干净的，说环境未知', QUICK, async () => {
   await withPlatform(async (platform) => {
     const { door, bed } = await ownerWithBed(platform, 'asks-control');
-    const control = await precheckBed(door, bed, { layer: LAYER.beforeDispatch, clearing: 'asked' });
+    const control = await precheckBed(door, bed, { layer: LAYER.beforeDispatch, clearing: 'asked', probe: { bed_probe: ALL_READINGS } });
     assert.equal(control.isError, false, '对照：设备读得到、什么也没留下，回答说干净：\n' + control.said);
     assert.equal(readyOf(control), true, '对照：干净的环境，开始可以继续：\n' + control.said);
   });
   await withPlatform(
     async (platform) => {
       const { door, bed } = await ownerWithBed(platform, 'asks-reads-nothing');
-      const told = await precheckBed(door, bed, { layer: LAYER.beforeDispatch, clearing: 'asked' });
+      const told = await precheckBed(door, bed, { layer: LAYER.beforeDispatch, clearing: 'asked', probe: { bed_probe: ALL_READINGS } });
       assert.notEqual(readyOf(told), true, '组件没有读过设备，回答却说设备是干净的、开始可以继续：\n' + told.said);
       assert.deepEqual(lacks(told.text, { 环境未知: /环境未知/ }), [], '回答要说环境未知：\n' + told.text);
     },

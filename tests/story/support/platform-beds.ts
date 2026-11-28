@@ -550,8 +550,11 @@ export interface Desk {
   forceRelease(bed: string, reason: string, confirmed?: boolean): Promise<PlatformAnswer>;
   /** The Hub looks at the environment again before a compile: what the devices show now is set against what was registered. */
   recheck(bed: string, now: DeviceNow[]): Promise<PlatformAnswer>;
-  /** One call of the install tool. Without the go-ahead the component answers how long the install takes. */
-  upgrade(bed: string, build: string, options?: { switching?: boolean; confirmFirst?: boolean; confirmed?: boolean }): Promise<PlatformAnswer>;
+  /**
+   * One call of the install tool. Without the go-ahead the component answers how long the install takes. `plan` is the plan its first
+   * answer named, which a call that claims no confirmation of the person brings back.
+   */
+  upgrade(bed: string, build: string, options?: { switching?: boolean; confirmFirst?: boolean; confirmed?: boolean; plan?: string }): Promise<PlatformAnswer>;
   /**
    * Installs a build on the devices of the environment the way Circle does it: it asks, is told how long the install takes, and then
    * goes ahead. A refusal of the first call is the answer of the whole install.
@@ -637,6 +640,7 @@ export async function openPlatform(options: PlatformOptions = {}): Promise<Platf
         ...(given.switching === true ? { multi_version_switch: true } : {}),
         ...(given.confirmFirst === true ? { require_confirmation: true } : {}),
         ...(given.confirmed === undefined ? {} : { confirmed: given.confirmed }),
+        ...(given.plan === undefined ? {} : { plan: given.plan }),
       });
     return {
       as,
