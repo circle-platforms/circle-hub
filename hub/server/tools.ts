@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 import type { z } from 'zod';
 import { PROTOCOL_CODES, type ProtocolCode } from '../../contracts/generated/protocol.ts';
-import { SyncModeSchema, labelOf, type Acceptance, type CallResult } from '../../contracts/generated/vocabulary.ts';
+import { SyncModeSchema, labelOf, type Acceptance, type CallResult, type KnowledgeSearchScope } from '../../contracts/generated/vocabulary.ts';
 import { annotationsFor, type ToolAnnotations } from '../../contracts/src/annotations.ts';
 import { RunId, type ProtocolError } from '../../contracts/src/common.ts';
 import type { PackSummary } from '../../contracts/src/run.ts';
@@ -946,7 +946,7 @@ const READ_FIX = '读引用和读子树分两次调用；翻下一页只给 refe
 const CURSOR_FIX = '照抄上一页末尾给出的 cursor，和它的引用一起给；从头读就不给 cursor';
 
 /** The passages of the caller's own and the general knowledge bases that hold the words; a failure is a warning, never a silent miss. */
-async function searchBases(deps: ServerDeps, call: ToolCall, words: string, scope: 'all' | 'team' | 'personal' | 'shared'): Promise<{ matches: NonNullable<Awaited<ReturnType<NonNullable<ServerDeps['knowledge']['flows']>['search']>>>['matches']; warnings: ProtocolError[] }> {
+async function searchBases(deps: ServerDeps, call: ToolCall, words: string, scope: KnowledgeSearchScope): Promise<{ matches: NonNullable<Awaited<ReturnType<NonNullable<ServerDeps['knowledge']['flows']>['search']>>>['matches']; warnings: ProtocolError[] }> {
   const flows = deps.knowledge.flows;
   if (flows === undefined) return { matches: [], warnings: [] };
   try {

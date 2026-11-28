@@ -10,7 +10,7 @@
 // - Answers a search by words (search) and gives the supplements a version's knowledge carries for one reader (supplementsOf).
 // - Records manual-fallback-decision@1 (15-2) when official docs are absent and user chooses waiting or declared supplements.
 import { PROTOCOL_CODES, formatCallError, type ProtocolCode } from '../../contracts/generated/protocol.ts';
-import type { CallErrorCategory } from '../../contracts/generated/vocabulary.ts';
+import type { CallErrorCategory, KnowledgeSearchScope } from '../../contracts/generated/vocabulary.ts';
 import type { ProtocolError } from '../../contracts/src/common.ts';
 import {
   KNOWLEDGE_FLOW_SCHEMA,
@@ -811,7 +811,7 @@ export class KnowledgeFlows {
    * general ones. A base whose content is read from a connected system when it is used, a base without vectors and an original
    * that cannot be read are named in the warnings: a search never claims to have looked where it did not.
    */
-  async search(caller: Principal, words: string, scope: 'all' | 'team' | 'personal' | 'shared' = 'all', limit = FLOW_SEARCH_LIMIT): Promise<FlowSearchResult> {
+  async search(caller: Principal, words: string, scope: KnowledgeSearchScope = 'all', limit = FLOW_SEARCH_LIMIT): Promise<FlowSearchResult> {
     await this.#activeUser(caller);
     const result: FlowSearchResult = { matches: [], warnings: [] };
     if (scope === 'shared' || words.trim() === '') return result;
