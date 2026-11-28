@@ -111,10 +111,13 @@ export function createHubAutomationBacking(deps: {
   records: Pick<RecordsKit, 'store' | 'principals' | 'authorizations' | 'teams'>;
   leases: Pick<LeaseService, 'register' | 'acquire' | 'release' | 'forceRelease' | 'registrations' | 'view'>;
   dispatch?: Pick<DispatchService, 'activeLeaseJobs'>;
-  /** The runs the component may start on a member's behalf (COMPONENT_RUN_GRANT): taking, releasing and force-releasing an environment. */
-  runs: HostedRuns;
-  /** What the Hub writes for the environment: its inventory document. */
-  environments: HostedEnvironments;
+  /**
+   * The runs the component may start on a member's behalf (COMPONENT_RUN_GRANT): taking, releasing and force-releasing an environment. A
+   * component the Hub hosts is always handed it; an instance of its own, with no Hub to run anything, is not, and takes what it takes by lease rows.
+   */
+  runs?: HostedRuns;
+  /** What the Hub writes and knows for the environment: its inventory document, the verification programs, the executors that cover it. */
+  environments?: HostedEnvironments;
   now?: () => Date;
 }): AutomationPlatformBacking {
   const nowIso = () => (deps.now?.() ?? new Date()).toISOString();
@@ -156,7 +159,7 @@ export function createHubAutomationBacking(deps: {
   };
 
   /** The environments the Hub knows through the executors that cover them, read now. */
-  const knownNow = (): Promise<KnownEnvironment[]> => deps.environments.known('bed/');
+  const knownNow = (): Promise<KnownEnvironment[]> => deps.environments?.known('bed/') ?? Promise.resolve([]);
   const coveredBy = (known: readonly KnownEnvironment[], bedId: string): KnownEnvironment | null => known.find((one) => one.environment === bedId) ?? null;
   /** An environment is bound when an enabled executor covers it: what is given to him there is who may use it. */
   const isBound = (known: KnownEnvironment | null): boolean => known !== null && known.executors.some((executor) => executor.enabled);
@@ -171,6 +174,7 @@ export function createHubAutomationBacking(deps: {
         ? { ok: false, code: 'temporarily_unavailable', message: `暂时不可用：环境 ${bed.inventory.bed_id} 的清单文档在 Hub 里找不到（执行器绑定的那一份没有发布，或已被换掉）。请管理员核对后再试。` }
         : { ok: true, document: bed.known.document, need: built.need };
     }
+    if (deps.environments === undefined) return { ok: false, code: 'temporarily_unavailable', message: '暂时不可用：这里没有接到 Hub 的文档服务，做不出这套环境的清单文档。' };
     const published = await deps.environments.publishInventory({ owner: { id: bed.owner.user_id, name: bed.owner.display_name }, environment: bed.inventory.bed_id, manifest: built.manifest });
     return published.ok ? { ok: true, document: published.document, need: built.need } : { ok: false, code: 'invalid_parameters', message: published.message };
   };
@@ -181,6 +185,7 @@ export function createHubAutomationBacking(deps: {
    */
   const bindToProgram = async (bed: StoredBedRecord, owner: { id: string; name: string }, inventorySha256: string): Promise<{ bound: boolean; said: string }> => {
     const environment = bed.inventory.bed_id;
+    if (deps.environments === undefined) return { bound: false, said: `环境 ${environment} 已登记。现在还不能上机验证：这里没有接到 Hub 的执行器登记。缺的是把组件接到 Hub 上（装好的 Hub 自带），要管理员来做。` };
     const registered = await deps.environments.program({ endpoint: bed.inventory.gateway_endpoint, environment });
     if (!registered.ok) return { bound: false, said: `环境 ${environment} 已登记。${registered.said}` };
     const devices = bed.inventory.devices.map((device) => device.name);
@@ -384,6 +389,7 @@ export function createHubAutomationBacking(deps: {
       }
       // The registered environment is his; the Hub writes the document its bookings read, naming him in the record of it.
       const named = { id: owner.user_id, name: owner.display_name };
+      if (deps.environments === undefined) return { ok: true, verification: await bindToProgram(bed, named, '') };
       const published = await deps.environments.publishInventory({ owner: named, environment: bed.inventory.bed_id, manifest: document.manifest });
       if (!published.ok) return { ok: false, code: 'invalid_parameters', message: published.message };
       return { ok: true, verification: await bindToProgram(bed, named, published.sha256) };
@@ -411,6 +417,7 @@ export function createHubAutomationBacking(deps: {
       }
       const member = await principalOf(caller.user_id);
       if (member === null) return { ok: false, code: 'permission_denied', message: '无权限：你的账号现在不能预订环境' };
+      if (deps.runs === undefined) return { ok: false, code: 'temporarily_unavailable', message: '暂时不可用：这里没有接到 Hub 的运行，开不了预订运行。' };
       const inventory = await inventoryOf(bed);
       if (!inventory.ok) return inventory;
       // The booking is a run of the booking workflow with the member as its runner: its number is the booking number, and the lease rows
@@ -443,7 +450,8 @@ export function createHubAutomationBacking(deps: {
       if (releaseKeys.length === 0) return { ok: true };
       const member = await principalOf(caller.user_id);
       if (member === null) return { ok: false, code: 'permission_denied', message: '无权限：你的账号现在不能释放环境' };
-      if ((await deps.runs.getRun(member, bookingId)) === null) {
+      const booked = deps.runs === undefined ? null : await deps.runs.getRun(member, bookingId);
+      if (booked === null) {
         // A booking made before bookings were runs holds lease rows and nothing else: the rows are what there is to release.
         const res = await deps.leases.release({ keys: releaseKeys, holder: { user: caller.user_id, run: bookingId } });
         if (!res.ok && res.code !== 'LEASE_NO_ROW') {
@@ -454,7 +462,7 @@ export function createHubAutomationBacking(deps: {
       const inventory = await inventoryOf(bed);
       if (!inventory.ok) return inventory;
       // Let go through the booking's own lineage: the release run names the booking as its predecessor.
-      const started = await deps.runs.startRun(member, {
+      const started = await deps.runs!.startRun(member, {
         pack: COMPONENT_RUN_GRANT.pack,
         inputs: { inventory: { external: `doc:doc:${inventory.document}` } },
         predecessor: bookingId,
@@ -483,6 +491,7 @@ export function createHubAutomationBacking(deps: {
       }
       const member = await principalOf(caller.user_id);
       if (member === null) return { ok: false, code: 'permission_denied', message: '无权限：你的账号现在不能强制释放环境' };
+      if (deps.runs === undefined) return { ok: false, code: 'temporarily_unavailable', message: '暂时不可用：这里没有接到 Hub 的运行，开不了预订运行。' };
       const inventory = await inventoryOf(bed);
       if (!inventory.ok) return inventory;
       const started = await deps.runs.startRun(member, {

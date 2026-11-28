@@ -180,3 +180,25 @@ test('a refusal because somebody holds it says who and since when', async (t) =>
   assert.ok(!refused.ok);
   assert.match(refused.text, new RegExp('^已被占用：环境 bed-x .*' + w.member.name + ' 自 .* 起'));
 });
+
+test('an instance with no Hub to run anything books by lease rows and says plainly that on-device verification is not possible', async (t) => {
+  const records = await openTestRecords({ postgres });
+  t.after(() => records.close());
+  const db = new Database(createPool(records.database, 2));
+  t.after(() => db.end());
+  const leases = new LeaseService(db, { records: records.store });
+  const admin = (await records.principals.bootstrapAdmin('合成管理员')).user;
+  const member = await records.principals.createUser({ id: admin.id, name: admin.name, role: admin.role }, '合成成员甲', 'user');
+  const store = new AutomationPlatformStore({ backing: createHubAutomationBacking({ records, leases }) });
+  await store.init();
+  const owner: CallerIdentity = { user_id: member.id, display_name: member.name, teams: [], is_admin: false };
+  const registered = await store.registerAsync(owner, { inventory: inventory('bed-x') });
+  assert.ok(registered.ok, registered.text);
+  assert.match(registered.text, /现在还不能上机验证/);
+  assert.equal((registered.data as { on_device_verification: { bound: boolean } }).on_device_verification.bound, false);
+  const taken = await store.acquireAsync(owner, { bed_id: 'bed-x' });
+  assert.ok(taken.ok, taken.text);
+  assert.equal((await leases.view('bed/', true)).entries.length, 3);
+  assert.ok((await store.releaseAsync(owner, { bed_id: 'bed-x' })).ok);
+  assert.deepEqual((await leases.view('bed/', true)).entries, []);
+});
