@@ -1721,9 +1721,20 @@ before the combined view can assert key-space completeness. A legacy paginated v
 The view artifact's derived-coverage ancestry still pins the tree and its composition, not the individual feeding source
 artifacts. A credential finding in a feeding field may therefore require source-coverage handling before that view can be
 read, even when the individual feeding record is readable. This limit does not grant access through another capture.
-The shared `ViewEntry` contract also allows record references in impact and links views, but their current producers still
-emit only tree references and regression-scope and maintenance-sweep accept only those. Before adding feeding records to
-an impact view, narrow that shared contract or update the affected consumers together.
+An impact view lists the fed cases of a seedling side too. The view reads the feeding layer when either root of the pair is a
+seedling root, and on each side that is one the fed cases whose complete command set (`commands`, written only when
+`unparsed_steps` is 0) names a path that differs between the two roots are attached at that path, one row per source record:
+the entry and its reference are the claim record (`rec:<digest>`), `data.object` the shared content identity, and
+`attached_fields` slims the row as it does a tree entry (`autoid`, `priority`, `document`, `node` and `title` are in the row).
+A case that uses several of the paths is one entry listed at each of them. A case with steps that are not all parsed
+commands, or whose document names more than one version line, is listed at no path and a note of the view counts it as unknown,
+never as none; the case facet over the same root counts the same cases as `unknown_entries`, which is where a consumer reads
+them (the impact view does not turn truncated for them, or no sweep could start while one case is unparsed). A case seen only
+without a root is not attached: it needs a root-bound read, as for the other views. The work is one pass over the root's fed
+cases, as a case facet does, and only the cases that use a path in question become rows; the lists are bounded by
+`MAX_IMPACT_PATHS`, `MAX_IMPACT_ENTRIES` and the byte budget like the tree entries, and a reader sees the fed cases of the
+records the cut lets him read. regression-scope (1.8.13) and maintenance-sweep (1.8.14) read both reference forms; any other
+consumer of an impact view must read `rec:` references too.
 
 ### Re-projection when a seedling pointer moves (fed-case-reprojection)
 

@@ -67,7 +67,7 @@ export function projectItems(input: unknown, limits: Partial<ProjectLimits> = {}
     return refusal(
       'changed_kinds',
       `影响视图按 ${parsed.view.changedKinds.join('、')} 算变更，巡检范围只按命令定义（definition）的变化算`,
-      `视图引用写成 knowledge:impact:<产品>:<起始构建>..<目标构建>?changed=definition&attached=case&attached_fields=document,node,title&catalog=commands@1（带上 changed=definition 和目录）`,
+      `视图引用写成 knowledge:impact:<产品>:<起始构建>..<目标构建>?changed=definition&attached=case&attached_fields=autoid,document,node,title&catalog=commands@1（带上 changed=definition 和目录）`,
     );
   }
   // The view must be filtered to the command catalog (decision 11): without it the change count is by entry kind alone
@@ -76,7 +76,7 @@ export function projectItems(input: unknown, limits: Partial<ProjectLimits> = {}
     return refusal(
       'catalog',
       `影响视图没有限定到命令目录 catalog=commands@1${parsed.view.catalog === null ? '' : `，带的是 ${parsed.view.catalog}`}，只按条目种类比会混进其他生产器在同一路径上的同类条目`,
-      '视图引用写成 knowledge:impact:<产品>:<起始构建>..<目标构建>?changed=definition&attached=case&attached_fields=document,node,title&catalog=commands@1（带上 catalog=commands@1）',
+      '视图引用写成 knowledge:impact:<产品>:<起始构建>..<目标构建>?changed=definition&attached=case&attached_fields=autoid,document,node,title&catalog=commands@1（带上 catalog=commands@1）',
     );
   }
   // The behaviour view of the same pair of builds (optional): never in the sweep, only a clue paragraph.

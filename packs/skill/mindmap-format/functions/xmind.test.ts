@@ -126,7 +126,7 @@ test('08-4 parseXmindBytes supports Zen content.json multi-sheet, markers, label
             {
               id: 'case-2',
               title: '错误参数拒收',
-              labels: ['安全', '@negative', 'autoid:990000000000000078'],
+              labels: ['安全', 'negative:true', 'autoid:990000000000000078'],
               children: { attached: [{ id: 'e2', title: '返回参数无效' }] },
             },
           ],
@@ -142,7 +142,8 @@ test('08-4 parseXmindBytes supports Zen content.json multi-sheet, markers, label
   assert.equal(doc.cases.length, 2);
   assert.equal(doc.cases[0]!.autoid, '990000000000000077');
   assert.deepEqual(doc.cases[0]!.steps, [{ text: '执行 widget route add 192.0.2.10/24', expected: ['配置成功且无告警'] }]);
-  assert.equal(doc.cases[1]!.negative, true);
+  assert.equal(doc.cases[1]!.negative, true, 'a key:value label sets the field the case reader reads, as a KityMinder data field does');
+  assert.deepEqual(doc.cases[1]!.tags, ['安全'], 'the directive is not also a tag');
   assert.equal(doc.modules.some((m) => m.title.includes('模块一') && m.cases === 1 && m.automated === 1), true);
   assert.ok(doc.platform_enrichment.defects.includes('BUG-1042'));
   assert.ok(doc.platform_enrichment.defects.includes('DTS20260001'));
@@ -150,6 +151,70 @@ test('08-4 parseXmindBytes supports Zen content.json multi-sheet, markers, label
   assert.ok(doc.platform_enrichment.products.includes('widget-pro'));
   assert.ok(doc.platform_enrichment.commands.includes('widget-route add'));
   assert.deepEqual(doc.platform_enrichment.manuals_checked, []);
+});
+
+/** One mind map in the two formats: the KityMinder export of the agile platform and the XMind file (Zen content.json) of the same topics. */
+function sameMapInBothFormats(): { kityminder: Uint8Array; xmind: Uint8Array } {
+  type Km = { data: Record<string, unknown>; children: Km[] };
+  const km = (id: string, text: string, data: Record<string, unknown>, children: Km[] = []): Km => ({ data: { id, text, ...data }, children });
+  const root = km('root', '探测与删除', {}, [
+    km('module', '池', { priority: 1 }, [
+      km('case-1', '探测间隔改成三十秒后生效', { priority: 2, resource: ['Function'], autoid: '990000000000000101', auto: 'YES' }, [km('step-1', 'widget health interval pool1 30', {}, [km('expect-1', '返回码为 0', {})])]),
+      km('case-2', '删除不存在的池', { priority: 3, resource: ['negative'] }, [km('expect-2', 'widget pool delete pool9 提示池不存在', {})]),
+      km('case-3', '池名称超过 32 个字符', { priority: 2, resource: ['Function', 'negative'] }, [km('expect-3', '提示名称过长', {})]),
+    ]),
+  ]);
+  const topic = (node: Km): Record<string, unknown> => {
+    const labels = [...(Array.isArray(node.data.resource) ? (node.data.resource as string[]) : []), ...(typeof node.data.autoid === 'string' ? ['autoid:' + node.data.autoid] : []), ...(typeof node.data.auto === 'string' ? ['auto:' + node.data.auto] : [])];
+    return {
+      id: node.data.id,
+      title: node.data.text,
+      ...(typeof node.data.priority === 'number' ? { markers: [{ markerId: 'priority-' + node.data.priority }] } : {}),
+      ...(labels.length > 0 ? { labels } : {}),
+      children: { attached: node.children.map(topic) },
+    };
+  };
+  const xmind = zipSync({ 'content.json': enc(JSON.stringify([{ id: 'sheet-1', title: root.data.text, rootTopic: topic(root) }])), 'metadata.json': enc('{}') });
+  return { kityminder: enc(JSON.stringify({ root })), xmind };
+}
+
+test('a label means the same in XMind and in KityMinder: negative stays a tag, and a case that has only that tag stays a case', () => {
+  const { kityminder, xmind } = sameMapInBothFormats();
+  const fromKityminder = readMindmapDocumentBytes(kityminder);
+  const fromXmind = readMindmapDocumentBytes(xmind);
+  assert.equal(fromKityminder.source_format, 'kityminder');
+  assert.equal(fromXmind.source_format, 'xmind');
+  const facts = (doc: typeof fromXmind) =>
+    doc.cases.map((one) => ({ title: one.title, autoid: one.autoid, tags: one.tags, priority: one.priority, auto: one.auto, negative: one.negative, steps: one.steps, expected: one.expected, path: one.path }));
+  assert.equal(fromKityminder.cases.length, 3, 'the KityMinder file has three cases, one of them tagged only negative');
+  assert.deepEqual(facts(fromXmind), facts(fromKityminder), 'the same mind map reads the same cases whichever format it is in');
+  const only = fromXmind.cases.find((one) => one.title === '删除不存在的池');
+  assert.deepEqual(only?.tags, ['negative']);
+  assert.equal(only?.negative, false, 'the flag is the data field; the tag is not read as it');
+  assert.deepEqual([fromXmind.marked_only, fromXmind.candidates, fromXmind.modules.map((one) => one.cases)], [fromKityminder.marked_only, fromKityminder.candidates, fromKityminder.modules.map((one) => one.cases)]);
+  // The normalized copy that is uploaded keeps the tag, so the Hub reads the same case there.
+  const copy = JSON.parse(Buffer.from(fromXmind.normalized_bytes).toString('utf8')) as { root: { children: Array<{ children: Array<{ data: { text: string; resource?: string[] } }> }> } };
+  assert.deepEqual(copy.root.children[0]!.children.find((node) => node.data.text === '删除不存在的池')?.data.resource, ['negative']);
+  assert.equal(readMindmapDocumentBytes(fromXmind.normalized_bytes).cases.length, 3);
+});
+
+test('labels written as a bare directive word are tags, and only key:value labels set fields, in Zen and in legacy XMind', () => {
+  const read = (labels: string[]) => {
+    const zen = zipSync({ 'content.json': enc(JSON.stringify([{ id: 's', title: 'm', rootTopic: { id: 'r', title: 'm', children: { attached: [{ id: 'c', title: 'one', labels, children: { attached: [{ id: 'e', title: 'expected' }] } }] } } }])) });
+    const legacy = zipSync({ 'content.xml': enc('<xmap-content><sheet id="s"><title>m</title><topic id="r"><title>m</title><children><topics type="attached"><topic id="c"><title>one</title><labels>' + labels.map((label) => '<label>' + label + '</label>').join('') + '</labels><children><topics type="attached"><topic id="e"><title>expected</title></topic></topics></children></topic></topics></children></topic></sheet></xmap-content>') });
+    return [readMindmapDocumentBytes(zen).cases, readMindmapDocumentBytes(legacy).cases];
+  };
+  for (const cases of read(['negative', '@negative', 'auto'])) {
+    assert.equal(cases.length, 1, 'a topic with labels is a case, whatever the labels say');
+    assert.deepEqual(cases[0]!.tags, ['negative', '@negative', 'auto']);
+    assert.equal(cases[0]!.negative, false);
+    assert.equal(cases[0]!.auto, null);
+  }
+  for (const cases of read(['negative=1', 'auto:YES'])) {
+    assert.equal(cases[0]!.negative, true);
+    assert.equal(cases[0]!.auto, 'YES');
+    assert.deepEqual(cases[0]!.tags, []);
+  }
 });
 
 test('08-4 parseXmindBytes supports legacy XMind 8 content.xml via saxes', () => {

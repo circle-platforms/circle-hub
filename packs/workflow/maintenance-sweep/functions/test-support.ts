@@ -14,6 +14,10 @@ export interface CaseSpec {
   title?: string;
   priority?: number | null;
   negative?: boolean;
+  /** The automation number of the case (data.autoid). */
+  autoid?: string;
+  /** A case that came in through a run is cited by its claim record (rec:), not by a tree entry. */
+  fed?: boolean;
 }
 
 export interface ChangeSpec {
@@ -115,7 +119,10 @@ export function buildImpact(changes: readonly ChangeSpec[], options: BuildOption
     const data: { [key: string]: unknown } = { document: spec.document, node: spec.node, title };
     if (spec.priority !== undefined) data.priority = spec.priority;
     if (spec.negative === true) data.negative = true;
-    return add('case', data, title, path, root);
+    if (spec.autoid !== undefined) data.autoid = spec.autoid;
+    const entry = add('case', data, title, path, root);
+    if (spec.fed === true) (entries[entry] as { reference: string }).reference = `rec:${entry}`;
+    return entry;
   };
   const changeRows: unknown[] = [];
   const placements: unknown[] = [];

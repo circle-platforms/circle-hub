@@ -14,7 +14,7 @@
   "embeds": [
     {
       "pack": "mindmap-format",
-      "version": "1.0.28",
+      "version": "1.0.29",
       "module": "case-structure"
     },
     {
@@ -598,8 +598,8 @@
     },
     {
       "path": "functions/recompose-evidence.ts",
-      "sha256": "699ceeef900feb019c1bde9d1be6cd363c1957aa363387759852a1910b200ff4",
-      "size": 4720
+      "sha256": "08e9382c651f09aff9b110356867e384e751f5d9d828ce74f3fba6f8960afeb1",
+      "size": 4739
     },
     {
       "path": "functions/recomposition.ts",

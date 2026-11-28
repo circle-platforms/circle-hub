@@ -7,6 +7,8 @@ import { isRecord } from './text.ts';
 const SHA = /^[0-9a-f]{64}$/;
 const PATH = /^\/(?:[^/@]+(?:\/[^/@]+)*)?$/;
 const TREE = /^tree:[0-9a-f]{64}\/(?:[^/@]+(?:\/[^/@]+)*)?@[0-9a-f]{64}$/;
+/** The claim record a fed case is cited by: a case that came in through a run is no entry of any tree (contracts/src/views.ts ViewEntry). */
+const RECORD = /^rec:[0-9a-f]{64}$/;
 const CATALOG = /^[a-z][a-z0-9_.-]*@(?:0|[1-9][0-9]*)$/;
 const KINDS = new Set<string>(ENTRY_KIND);
 const CHANGES = new Set<string>(CHANGE_KIND);
@@ -140,7 +142,7 @@ export function parseView(value: unknown): ParseResult {
     if (typeof raw.kind !== 'string' || !KINDS.has(raw.kind)) return fail(`条目 ${key.slice(0, 12)} 的种类未知`);
     if (typeof raw.statement !== 'string') return fail(`条目 ${key.slice(0, 12)} 没有陈述`);
     if (!isRecord(raw.data)) return fail(`条目 ${key.slice(0, 12)} 的数据不是对象`);
-    if (typeof raw.reference !== 'string' || !TREE.test(raw.reference)) return fail(`条目 ${key.slice(0, 12)} 的引用不是树引用`);
+    if (typeof raw.reference !== 'string' || !(TREE.test(raw.reference) || RECORD.test(raw.reference))) return fail(`条目 ${key.slice(0, 12)} 的引用不是树引用，也不是喂入记录引用`);
     entries.set(key, { entry: key, kind: raw.kind, statement: raw.statement, data: raw.data, reference: raw.reference });
   }
   return {
