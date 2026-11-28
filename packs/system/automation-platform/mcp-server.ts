@@ -160,7 +160,7 @@ export const AUTOMATION_PLATFORM_TOOL_DEFINITIONS = [
   {
     name: 'bed/precheck',
     description:
-      'Run strictly read-only structured pre-compile or pre-dispatch environment precheck (env-precheck-contract@1, 11-3). An item that could not be read (no way to read the devices, or the read failed) is reported unknown and blocks readiness; it is never reported as normal or clean.',
+      'Run strictly read-only structured pre-compile or pre-dispatch environment precheck (env-precheck-contract@1, 11-3). An item is fine only on a reading: one that could not be read (no way to read the devices, the read failed, or the call carries nothing to compare it with) is reported unknown and blocks readiness; it is never reported as normal or clean. What the member\'s Circle read travels in probe: jump_host, serial_reset_configured, bed_probe (target_build, free_ip_pool, executor_rules_match, expected_rules_identity_sha256, observed_rules_identity_sha256), workbook_probe, and extra_findings (the findings of another component for the items this one does not check: the ten items of the knowledge side, each with owner_component knowledge_flow). Such an item that was not handed in is reported as not checked here, and the check is not ready.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,

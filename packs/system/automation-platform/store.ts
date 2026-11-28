@@ -1110,7 +1110,8 @@ export class AutomationPlatformStore {
     }
 
     // The devices were read again after the clearing and held nothing: the report of that state is the one of an empty scan.
-    const postReport = await runAutomationPrecheck({ ...engineInput, check_residuals: async () => [], bed_probe: undefined, residual_user_confirmed: true });
+    // The readings the call carried still stand: only the scan of what the devices hold is replaced by the one just made.
+    const postReport = await runAutomationPrecheck({ ...engineInput, check_residuals: async () => [], residual_user_confirmed: true });
     return {
       ok: true,
       text: `环境 ${input.bed_id} 已按确认清单完成清理（共 ${cleaned.cleared.length} 项）并复读确认设备干净`,
