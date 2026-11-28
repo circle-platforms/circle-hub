@@ -77,7 +77,10 @@ test('the first answer wins as the runtime role: the same answer again is harmle
   const first = await w.store.recordDecision(w.alice.id, { conversation_id: conversation, interaction_id: 'ask-1', decision: 'allow_once' });
   assert.equal(first.status, 'recorded');
   assert.equal(first.row.decision, 'allow_once');
-  assert.equal((await w.store.getConversationState(w.alice.id, conversation))?.pending_interaction, null, 'the question is answered');
+  // The answer is on record and the host has not taken it: the question still waits, with the member's answer beside it.
+  const answered = await w.store.getConversationState(w.alice.id, conversation);
+  assert.deepEqual(answered?.pending_interaction, { id: 'ask-1', kind: 'approval' }, 'the question is still waiting');
+  assert.deepEqual([answered?.pending_answer?.interaction_id, answered?.pending_answer?.decision, answered?.pending_answer?.delivered], ['ask-1', 'allow_once', false]);
 
   const again = await w.store.recordDecision(w.alice.id, { conversation_id: conversation, interaction_id: 'ask-1', decision: 'allow_once' });
   assert.equal(again.status, 'duplicate');
@@ -87,6 +90,12 @@ test('the first answer wins as the runtime role: the same answer again is harmle
   assert.equal(other.status, 'conflict');
   assert.equal(other.row.decision, 'allow_once', 'the refused answer reports what is stored');
   assert.deepEqual((await decisionsOf(w.owner, w.alice.id)).map((row) => [row.interaction_id, row.decision]), [['ask-1', 'allow_once']]);
+  assert.equal((await w.store.getConversationState(w.alice.id, conversation))?.pending_answer?.decision, 'allow_once', 'the answer shown is the first one');
+
+  // The host takes the answer: the question goes with it.
+  assert.equal(await w.store.answerTaken(w.alice.id, { conversation_id: conversation, interaction_id: 'ask-1' }), true);
+  const taken = await w.store.getConversationState(w.alice.id, conversation);
+  assert.deepEqual([taken?.pending_interaction, taken?.pending_answer], [null, null], 'the question is answered and taken');
 
   // An answer that carries words is the same answer only with the same words.
   const worded = { conversation_id: conversation, interaction_id: 'ask-2', decision: 'answer' as const };
@@ -210,4 +219,100 @@ test('the member\'s setting and the host\'s report arriving together on a conver
     const row = await w.store.getConversationState(w.alice.id, conversation);
     assert.deepEqual([row?.mode, row?.status, row?.queue_position], ['manual', 'running', 3], conversation);
   }
+});
+
+test('a question the member has answered keeps waiting, with his answer beside it, until the host has taken the answer', async (t) => {
+  const w = await world(t);
+  const { store, alice } = w;
+  const conversation = randomUUID();
+  const question = { id: 'ask-1', kind: 'approval' };
+  await store.upsertConversationState(alice.id, { conversation_id: conversation, mode: 'manual', status: 'awaiting_decision', pending_interaction: question });
+  assert.equal((await store.getConversationState(alice.id, conversation))?.pending_answer, null, 'nothing answered yet');
+
+  assert.equal((await store.recordDecision(alice.id, { conversation_id: conversation, interaction_id: 'ask-1', decision: 'allow_once' })).status, 'recorded');
+  // Whichever way the state is read or written, the question is there and his answer is beside it.
+  const states = [
+    await store.getConversationState(alice.id, conversation),
+    (await store.listConversationStates(alice.id))[0],
+    await store.setConversationMode(alice.id, conversation, 'manual'),
+    await store.recordHostState(alice.id, { conversation_id: conversation, status: 'awaiting_decision' }),
+    await store.upsertConversationState(alice.id, { conversation_id: conversation, status: 'awaiting_decision' }),
+  ];
+  for (const state of states) {
+    assert.deepEqual(state?.pending_interaction, question);
+    assert.deepEqual(
+      { ...state?.pending_answer, decided_at: typeof state?.pending_answer?.decided_at },
+      { interaction_id: 'ask-1', decision: 'allow_once', decided_at: 'string', delivered: false },
+    );
+  }
+  // The same answer sent again, and a different one that is refused, change neither the question nor the answer shown.
+  assert.equal((await store.recordDecision(alice.id, { conversation_id: conversation, interaction_id: 'ask-1', decision: 'allow_once' })).status, 'duplicate');
+  assert.equal((await store.recordDecision(alice.id, { conversation_id: conversation, interaction_id: 'ask-1', decision: 'deny' })).status, 'conflict');
+  const still = await store.getConversationState(alice.id, conversation);
+  assert.deepEqual([still?.pending_interaction, still?.pending_answer?.decision], [question, 'allow_once']);
+
+  // The host takes the answer: the question and the mark go; the answer stays on record.
+  assert.equal(await store.answerTaken(alice.id, { conversation_id: conversation, interaction_id: 'ask-1' }), true);
+  const gone = await store.getConversationState(alice.id, conversation);
+  assert.deepEqual([gone?.pending_interaction, gone?.pending_answer], [null, null]);
+  assert.equal(await store.answerTaken(alice.id, { conversation_id: conversation, interaction_id: 'ask-1' }), false, 'nothing is left to take');
+  assert.equal((await store.recordDecision(alice.id, { conversation_id: conversation, interaction_id: 'ask-1', decision: 'deny' })).status, 'conflict', 'and his first answer still counts');
+});
+
+test('the host taking an answer removes the question that answer is for and no other; a question is not dropped for an answer nobody gave, nor for another member\'s', async (t) => {
+  const w = await world(t);
+  const { store, alice, bob } = w;
+  const answer = (conversation: string, interaction: string) => store.recordDecision(alice.id, { conversation_id: conversation, interaction_id: interaction, decision: 'allow_once' });
+  const waits = async (conversation: string) => (await store.getConversationState(alice.id, conversation))?.pending_interaction ?? null;
+
+  // The host asked a newer question after the answered one: the answer was for the old one, the new one stays and is not shown as answered.
+  const moved = randomUUID();
+  await store.upsertConversationState(alice.id, { conversation_id: moved, status: 'awaiting_decision', pending_interaction: { interactionId: 'ask-old' } });
+  await answer(moved, 'ask-old');
+  await store.recordHostState(alice.id, { conversation_id: moved, pending_interaction: { interactionId: 'ask-new' } });
+  assert.equal((await store.getConversationState(alice.id, moved))?.pending_answer, null, 'his answer was to another question');
+  assert.equal(await store.answerTaken(alice.id, { conversation_id: moved, interaction_id: 'ask-old' }), false);
+  assert.deepEqual(await waits(moved), { interactionId: 'ask-new' });
+
+  // The id of a question may be written in any of the three names, and the Hub tells the same question in each.
+  for (const [name, document] of [['interaction_id', { interaction_id: 'ask-2' }], ['id', { id: 'ask-3' }]] as const) {
+    const conversation = randomUUID();
+    await store.upsertConversationState(alice.id, { conversation_id: conversation, pending_interaction: document });
+    await answer(conversation, Object.values(document)[0]!);
+    assert.equal((await store.getConversationState(alice.id, conversation))?.pending_answer?.interaction_id, Object.values(document)[0], name);
+    assert.equal(await store.answerTaken(alice.id, { conversation_id: conversation, interaction_id: Object.values(document)[0]! }), true, name);
+    assert.equal(await waits(conversation), null, name);
+  }
+
+  // A document that names no id: the Hub cannot tell which question it keeps, so it shows no answer beside it, and it goes when the host has taken an answer.
+  const unnamed = randomUUID();
+  await store.upsertConversationState(alice.id, { conversation_id: unnamed, pending_interaction: { prompt: '合成的问题' } });
+  await answer(unnamed, 'ask-9');
+  assert.equal((await store.getConversationState(alice.id, unnamed))?.pending_answer, null);
+  assert.equal(await store.answerTaken(alice.id, { conversation_id: unnamed, interaction_id: 'ask-9' }), true);
+  assert.equal(await waits(unnamed), null);
+
+  // No answer on record: nothing goes.
+  const unanswered = randomUUID();
+  await store.upsertConversationState(alice.id, { conversation_id: unanswered, pending_interaction: { id: 'ask-5' } });
+  assert.equal(await store.answerTaken(alice.id, { conversation_id: unanswered, interaction_id: 'ask-5' }), false);
+  assert.deepEqual(await waits(unanswered), { id: 'ask-5' });
+
+  // Another member's rows and answers are not his: the same ids under bob change nothing of hers, and hers nothing of his.
+  await store.upsertConversationState(bob.id, { conversation_id: unanswered, pending_interaction: { id: 'ask-5' } });
+  await store.recordDecision(bob.id, { conversation_id: unanswered, interaction_id: 'ask-5', decision: 'deny' });
+  assert.equal(await store.answerTaken(bob.id, { conversation_id: unanswered, interaction_id: 'ask-5' }), true);
+  assert.deepEqual(await waits(unanswered), { id: 'ask-5' }, 'his question is still waiting');
+  assert.equal((await store.getConversationState(bob.id, unanswered))?.pending_interaction, null);
+  assert.equal(await store.answerTaken('usr_' + '0'.repeat(26), { conversation_id: unanswered, interaction_id: 'ask-5' }), false);
+  assert.equal(await store.answerTaken(alice.id, { conversation_id: 'not-a-uuid', interaction_id: 'ask-5' }), false);
+
+  // The host says nothing waits any more: the question is gone without an answer being taken, and the answer stays on record.
+  const reported = randomUUID();
+  await store.upsertConversationState(alice.id, { conversation_id: reported, pending_interaction: { id: 'ask-6' } });
+  await answer(reported, 'ask-6');
+  await store.recordHostState(alice.id, { conversation_id: reported, pending_interaction: null });
+  const emptied = await store.getConversationState(alice.id, reported);
+  assert.deepEqual([emptied?.pending_interaction, emptied?.pending_answer], [null, null]);
+  assert.equal((await answer(reported, 'ask-6')).status, 'duplicate');
 });

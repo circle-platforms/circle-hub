@@ -4,6 +4,7 @@ import { after, before, test } from 'node:test';
 import { startPostgres, type TemporaryPostgres } from '../testing/postgres.ts';
 import { openTestRecords, type TestRecordsKit } from '../testing/records.ts';
 import { Database, createPool } from './db.ts';
+import { interactionIdOf } from './bot-store.ts';
 import { AccessError, ConflictError } from './errors.ts';
 
 let pg: TemporaryPostgres;
@@ -170,5 +171,20 @@ test('PgBotStore syncs encrypted sessions monotonically, shares sanitized snapsh
     decision: 'deny',
   });
   assert.equal(dConflict.status, 'conflict');
+  // An answer on record does not take the question away: the host has not taken the answer yet.
+  const waiting = await store.getConversationState(alice.id, convId);
+  assert.deepEqual(waiting?.pending_interaction, { id: 'int-1', kind: 'approval' });
+  assert.equal(waiting?.pending_answer?.decision, 'allow_once');
+  assert.equal(await store.answerTaken(alice.id, { conversation_id: convId, interaction_id: 'int-1' }), true);
   assert.equal((await store.getConversationState(alice.id, convId))?.pending_interaction, null);
+});
+
+test('interactionIdOf reads the id of the question from the host\'s document under the names the host uses, and from nothing else', () => {
+  assert.equal(interactionIdOf({ interactionId: 'a-1', id: 'other' }), 'a-1', 'interactionId first');
+  assert.equal(interactionIdOf({ interaction_id: 'b-2', id: 'other' }), 'b-2');
+  assert.equal(interactionIdOf({ id: 'c-3', kind: 'approval' }), 'c-3');
+  for (const document of [null, undefined, 'text', 7, ['a'], {}, { kind: 'approval' }, { id: 5 }, { id: '' }, { interactionId: 'x'.repeat(129) }, { interactionId: { nested: 'a' } }]) {
+    assert.equal(interactionIdOf(document), null, JSON.stringify(document));
+  }
+  assert.equal(interactionIdOf({ id: 'x'.repeat(128) }), 'x'.repeat(128));
 });

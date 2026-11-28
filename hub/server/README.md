@@ -940,7 +940,8 @@ pages and tools described elsewhere in this README are what exists.
 22. **A decision is the member's first answer** (`recordDecision`, README of records, decision 21): the same answer again is
     passed on to the host once more and answered `200`, a different one is `409 BOT_CONFLICT` and is not passed on. An answer
     is recorded before it is passed on; one that could not be delivered (the host is away) stays the answer, and the same one
-    sent again is delivered; it cannot be changed to another.
+    sent again is delivered; it cannot be changed to another. The question it answers keeps waiting until the host has taken the
+    answer (decision 26).
 23. **The secrets a member saved in his own Circle reach his bot with his own key, which the Hub keeps nowhere** (`personal-bot.ts`,
     `bot-sync.ts`; decision of 2026-11-28 on the goal page's step 17, "已定"). His Circle seals each named secret of its own store with a
     key it made itself and keeps the sealed copies here through `PUT`/`DELETE /api/bot/v1/member-secrets/<NAME>` (a `bot-member-secret@1`
@@ -988,6 +989,23 @@ pages and tools described elsewhere in this README are what exists.
     from the discovery document at the address its frame gave, so no field was added to the frame, and sends the credential to the components on that
     origin only (Circle, `src/remote_bot_runtime.ts`). Not changed here: `contracts/model.json` D06 R[8] still says the component endpoint takes
     access tokens only (see Deviations).
+26. **What waits for the member keeps waiting until the host has his answer** (`personal-bot.ts`, `bot-mode.ts`, `PgBotStore.answerTaken`, `answersTo`;
+    goal page 17-3: "手动模式把要同意的事留在会话里，他在任何一台电脑上点同意").
+    (1) Recording an answer (decision 22) no longer takes the question out of what the Hub keeps for the conversation: `pending_interaction`
+    stays as the host reported it, and the state the Hub answers with while the host is away (`queue_status`, `list_conversations`, a kept
+    `set_mode`), and every answer of the host about a conversation whose question it still reports as waiting, carries his answer beside it:
+    `pending_answer: { interaction_id, decision, decided_at, delivered: false }`, answered and not yet delivered. The question goes when the
+    host has taken the answer: after the host's `200` to his `decide` and to the channel's `decide`,
+    only the question the answer is for (a newer one stays), and only for an answer on record. An answer the host did not take is told to him as
+    before (`503 BOT_UPSTREAM_UNAVAILABLE` while the host is away), now with the words that it is on record and that the same answer given again
+    goes through; a reason the host gave is told as it is. The Hub does not send it again by itself. (2) What the host reports in its answer to a
+    message of the chat platform or to the channel's `decide` is kept as it is for his own calls (`keepHostReport`), so a question the host asks
+    in answer to a message of his chat account waits in what his computers read.
+    Needs from Circle's bot host: its page shows `pending_answer`.
+    Limits: the question and the answer are read through the id the host puts in its `pending_interaction` (`interactionId`, `interaction_id` or
+    `id`); a document that names none is kept and shown as the host reported it, without his answer beside it, and it goes when the host has taken
+    an answer in that conversation. A report of the host that is older than the answer it was taken after can put a taken question back until the
+    host reports again, and so can a stop of the Hub between the host's `200` and the removal of the question.
 
 ## Limits
 
@@ -1025,6 +1043,7 @@ in-memory operator tokens and loopback only:
 - `text.test.ts` & `budget.test.ts`: Chinese plain-text answers across 5–3,000 items, cursor slicing (including surrogate pairs), and `fallbackText`.
 - `http.test.ts`, `console.test.ts`, `cli.test.ts`, `units.test.ts`: `/healthz`/`release.json`, request-target/Host/Origin/DNS-rebinding guards, body budget/graceful close, CSP/CSRF/cookie security and read-only console views, operator-token/user/log/run CLI escaping, and unit parsers.
 - `run-export.test.ts`, `local-tools.test.ts`, `cli-local-tools.test.ts`: raw artifact/knowledge/local-tool export, `Cache-Control: private, max-age=31536000, immutable`, auth-gated `If-None-Match` (`304`), `Vary: accept`, and deterministic `application/gzip` tarball packing/unpacking.
+- `bot-mode.test.ts`, `bot-pending.test.ts`: the approval mode and the decisions of the member's bot (decisions 21, 22 and 26), against a stand-in bot host on the private socket that works with the mode it was told and asks before it acts when that mode is manual: a question that waits until the host has taken the answer, an answer that comes by the chat platform's channel under the same record and rule as one from Circle, and the mode a message of the chat platform carries.
 - Assembly tests are in `assemble/README.md`; `start_run` engine answers are tested in `hub/runs/engine/start-result.test.ts`.
 
 ## Deviations from the brief

@@ -8,8 +8,9 @@ import { createServer, type Server } from 'node:http';
 import { join } from 'node:path';
 import { after, before, test, type TestContext } from 'node:test';
 import type { BotApprovalMode } from '../../contracts/src/bot.ts';
+import type { BotPendingAnswer } from '../records/api.ts';
 import { startPostgres, type TemporaryPostgres } from '../testing/postgres.ts';
-import { conversationsIn, withKeptModes } from './bot-mode.ts';
+import { conversationsIn, pendingIn, withKeptAnswers, withKeptModes } from './bot-mode.ts';
 import { channelProfileName, chatPath, identityIssuer, identityProfileName, newChannel, setBotProfile } from './personal-bot.ts';
 import { createTestHub, type TestHub, type TestUser } from './testing-real.ts';
 
@@ -49,6 +50,41 @@ test('withKeptModes puts the Hub\'s mode in place of the host\'s and leaves ever
   assert.equal(withKeptModes({ conversation: B, mode: 'auto' }, kept) !== null, true);
   assert.deepEqual(withKeptModes({ conversation: B, mode: 'auto' }, kept), { conversation: B, mode: 'auto' }, 'no mode kept: as the host said');
   for (const body of [null, 'text', 4, [{ conversation: A }]]) assert.equal(withKeptModes(body, kept), body);
+});
+
+test('pendingIn names the questions an answer of the host says wait, as the conversation (lower case) and the id of the question', () => {
+  assert.deepEqual(pendingIn({ conversation: A.toUpperCase(), status: 'awaiting_decision', pending_interaction: { interactionId: 'ask-1' } }), [{ conversation_id: A, interaction_id: 'ask-1' }]);
+  assert.deepEqual(
+    pendingIn({ conversations: [{ conversation_id: A, pending_interaction: { id: 'ask-a' } }, { conversation_id: B, pending_interaction: { interaction_id: 'ask-b' } }, { conversation_id: B, pending_interaction: null }] }),
+    [{ conversation_id: A, interaction_id: 'ask-a' }, { conversation_id: B, interaction_id: 'ask-b' }],
+  );
+  // What the Hub cannot name: no conversation, no question, a question without an id it can read, a document that is not one.
+  for (const body of [null, 'text', 7, [], {}, { pending_interaction: { id: 'ask-1' } }, { conversation: A }, { conversation: A, pending_interaction: null }, { conversation: A, pending_interaction: { kind: 'approval' } }, { conversation: A, pending_interaction: 'ask-1' }, { conversation: 'not-a-uuid', pending_interaction: { id: 'ask-1' } }, { conversations: [null, 3, { conversation_id: A }, { pending_interaction: { id: 'ask-1' } }] }]) {
+    assert.deepEqual(pendingIn(body), [], JSON.stringify(body));
+  }
+});
+
+test('withKeptAnswers puts his answer beside the question it was given to, in the answer about that conversation and in a list, and nowhere else', () => {
+  const answer: BotPendingAnswer = { interaction_id: 'ask-1', decision: 'allow_once', decided_at: '2026-11-29T01:02:03.000Z', delivered: false };
+  const answers = new Map<string, BotPendingAnswer>([[A, answer]]);
+  const waiting = { conversation: A, status: 'awaiting_decision', pending_interaction: { id: 'ask-1' } };
+  assert.deepEqual(withKeptAnswers(waiting, answers), { ...waiting, pending_answer: answer });
+  assert.deepEqual(
+    withKeptAnswers({ conversations: [{ conversation_id: A, pending_interaction: { id: 'ask-1' } }, { conversation_id: B, pending_interaction: { id: 'ask-1' } }, 'x'] }, answers),
+    { conversations: [{ conversation_id: A, pending_interaction: { id: 'ask-1' }, pending_answer: answer }, { conversation_id: B, pending_interaction: { id: 'ask-1' } }, 'x'] },
+    'only the conversation he answered in',
+  );
+  // The question that waits is another one than the one he answered, or nothing waits, or the question has no id the Hub can read: no answer is shown.
+  for (const other of [{ id: 'ask-2' }, null, { kind: 'approval' }]) {
+    const body = { conversation: A, pending_interaction: other };
+    assert.deepEqual(withKeptAnswers(body, answers), body, JSON.stringify(other));
+  }
+  assert.deepEqual(withKeptAnswers({ conversation: A }, answers), { conversation: A });
+  const same = { conversation: A, pending_interaction: { id: 'ask-1' } };
+  withKeptAnswers(same, answers);
+  assert.deepEqual(same, { conversation: A, pending_interaction: { id: 'ask-1' } }, 'the host\'s answer itself is not changed');
+  assert.equal(withKeptAnswers(same, new Map()), same, 'no answers kept: as the host said');
+  for (const body of [null, 'text', 4, [{ conversation: A }]]) assert.equal(withKeptAnswers(body, answers), body);
 });
 
 interface Frame {

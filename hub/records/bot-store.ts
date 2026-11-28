@@ -16,9 +16,9 @@ import {
   type BotDecisionAction,
   type BotEnabledScope,
 } from '../../contracts/src/bot.ts';
-import type { Principal } from './api.ts';
+import type { Principal, Transaction } from './api.ts';
 import { canonicalize } from './canonical.ts';
-import { normalizeTime, type Database } from './db.ts';
+import { normalizeTime, type Database, type Row } from './db.ts';
 import { sha256Hex } from './digest.ts';
 import { AccessError, ConflictError } from './errors.ts';
 import { isAdmin } from './permissions.ts';
@@ -40,13 +40,28 @@ export interface BotMemberEnablementRow {
   updated_at: string;
 }
 
+/**
+ * The member's answer to the question a conversation waits on, which the host has not taken yet. It is in what he reads for as long as
+ * the question is, and it is gone with the question once the host has taken the answer (`answerTaken`).
+ */
+export interface BotPendingAnswer {
+  interaction_id: string;
+  decision: BotDecisionAction;
+  decided_at: string;
+  /** Always false: an answer the host took is no longer shown, the question it was for is gone. */
+  delivered: false;
+}
+
 export interface BotConversationState {
   owner: string;
   conversation_id: string;
   mode: BotApprovalMode;
   status: BotConversationStatus;
   mindmaps: string[];
+  /** The question the host reported it waits on, as it reported it. */
   pending_interaction: unknown | null;
+  /** The member's answer to that question when one is on record: answered, and not yet delivered to the host. */
+  pending_answer: BotPendingAnswer | null;
   queue_position: number | null;
   updated_at: string;
 }
@@ -77,6 +92,21 @@ export interface SessionListFilter {
   to?: string;
   mindmap_tag?: string;
   limit?: number;
+}
+
+/**
+ * The id the host gave the question a conversation waits on. The host's document has no registered shape (it is what the host reported,
+ * kept as it came); it names its id `interactionId`, `interaction_id` or `id`. A document that names none the Hub can use has no id here,
+ * and then the Hub cannot tell which question it is.
+ */
+export function interactionIdOf(pending: unknown): string | null {
+  if (pending === null || typeof pending !== 'object' || Array.isArray(pending)) return null;
+  const document = pending as Record<string, unknown>;
+  for (const key of ['interactionId', 'interaction_id', 'id']) {
+    const value = document[key];
+    if (typeof value === 'string' && value.length >= 1 && value.length <= 128) return value;
+  }
+  return null;
 }
 
 export class PgBotStore {
@@ -493,7 +523,7 @@ export class PgBotStore {
         [owner, conversationId],
       )
     ).rows[0];
-    return row ? mapConversationRow(row) : null;
+    return row ? (await this.#withAnswers(owner, [row]))[0]! : null;
   }
 
   async listConversationStates(owner: string): Promise<BotConversationState[]> {
@@ -502,7 +532,54 @@ export class PgBotStore {
       'SELECT owner, conversation_id, mode, status, mindmaps, pending_interaction, queue_position, updated_at FROM bot_conversation_states WHERE owner = $1 ORDER BY updated_at DESC LIMIT 200',
       [owner],
     );
-    return res.rows.map(mapConversationRow);
+    return this.#withAnswers(owner, res.rows);
+  }
+
+  /**
+   * The answers the member has on record to these questions (a conversation and the id of the question that waits in it), keyed by the
+   * conversation in lower case: one question waits in a conversation, so the conversation names the answer. What is asked about is a
+   * question that still waits, so an answer found here is one the host has not taken.
+   */
+  async answersTo(
+    owner: string,
+    asked: ReadonlyArray<{ conversation_id: string; interaction_id: string }>,
+    tx?: Transaction,
+  ): Promise<Map<string, BotPendingAnswer>> {
+    const wanted = asked.filter((item) => UUID_RE.test(item.conversation_id)).map((item) => ({ conversation: item.conversation_id.toLowerCase(), interaction: item.interaction_id }));
+    if (!USER_ID.test(owner) || wanted.length === 0) return new Map();
+    const res = await this.#db.query(
+      `SELECT conversation_id, interaction_id, decision, decided_at FROM bot_interaction_decisions
+        WHERE owner = $1 AND conversation_id = ANY($2::uuid[]) AND interaction_id = ANY($3::text[])`,
+      [owner, [...new Set(wanted.map((item) => item.conversation))], [...new Set(wanted.map((item) => item.interaction))]],
+      tx,
+    );
+    const pairs = new Set(wanted.map((item) => item.conversation + '|' + item.interaction));
+    const found = new Map<string, BotPendingAnswer>();
+    for (const row of res.rows) {
+      const conversation = String(row.conversation_id).toLowerCase();
+      const interaction = String(row.interaction_id);
+      if (!pairs.has(conversation + '|' + interaction)) continue;
+      found.set(conversation, {
+        interaction_id: interaction,
+        decision: BotDecisionActionSchema.parse(row.decision),
+        decided_at: normalizeTime(row.decided_at as string | Date, 'decided_at'),
+        delivered: false,
+      });
+    }
+    return found;
+  }
+
+  /** The states of rows read from bot_conversation_states, each with the member's answer to the question it waits on when one is on record. */
+  async #withAnswers(owner: string, rows: readonly Row[], tx?: Transaction): Promise<BotConversationState[]> {
+    const states = rows.map(mapConversationRow);
+    const asked: Array<{ conversation_id: string; interaction_id: string }> = [];
+    for (const state of states) {
+      const interaction = interactionIdOf(state.pending_interaction);
+      if (interaction !== null) asked.push({ conversation_id: state.conversation_id, interaction_id: interaction });
+    }
+    if (asked.length === 0) return states;
+    const answers = await this.answersTo(owner, asked, tx);
+    return states.map((state) => ({ ...state, pending_answer: answers.get(state.conversation_id.toLowerCase()) ?? null }));
   }
 
   /** The modes the Hub keeps for these conversations of one member; a conversation it keeps no row for is not in the map. Keys are lower case. */
@@ -532,7 +609,7 @@ export class PgBotStore {
         [owner, conversationId, BotApprovalModeSchema.parse(mode), this.#now().toISOString()],
       )
     ).rows[0];
-    return mapConversationRow(row);
+    return (await this.#withAnswers(owner, [row]))[0]!;
   }
 
   /**
@@ -597,7 +674,7 @@ export class PgBotStore {
           tx,
         )
       ).rows[0];
-      return mapConversationRow(row);
+      return (await this.#withAnswers(owner, [row], tx))[0]!;
     });
   }
 
@@ -606,6 +683,9 @@ export class PgBotStore {
    * runtime role has no UPDATE on bot_interaction_decisions, so there is no row lock either). The first answer is claimed by an
    * insert that cannot be duplicated, and what is stored is then read back: the same answer again is a `duplicate`, a different one a
    * `conflict` that changes nothing. Two answers arriving together are decided by which insert the database lets through.
+   *
+   * Recording an answer does not take the question away: the host has not got the answer yet, and the question goes on waiting for him
+   * (with the answer shown beside it, `pending_answer`) until the host has taken it (`answerTaken`).
    */
   async recordDecision(
     owner: string,
@@ -639,14 +719,7 @@ export class PgBotStore {
           tx,
         )
       ).rows[0];
-      if (claimed) {
-        await this.#db.query(
-          'UPDATE bot_conversation_states SET pending_interaction = NULL, updated_at = $3 WHERE owner = $1 AND conversation_id = $2',
-          [owner, input.conversation_id, at],
-          tx,
-        );
-        return { status: 'recorded', row: mapDecisionRow(claimed) };
-      }
+      if (claimed) return { status: 'recorded', row: mapDecisionRow(claimed) };
       const stored = (
         await this.#db.query(
           'SELECT owner, conversation_id, interaction_id, decision, answers, decided_at FROM bot_interaction_decisions WHERE owner = $1 AND conversation_id = $2 AND interaction_id = $3',
@@ -661,6 +734,44 @@ export class PgBotStore {
       return { status: same ? 'duplicate' : 'conflict', row: mapped };
     });
   }
+
+  /**
+   * The host has taken the member's answer to a question: the question no longer waits, and it leaves what he reads. Only the question
+   * the answer is for goes: when the question the Hub keeps for the conversation is another one (a newer question the host asked since),
+   * it stays; when the Hub cannot tell which question it keeps (the host's document names no id), it goes, as it did before the answer
+   * was kept, because the host has just had an answer to the question of this conversation. And only when the answer is on record: a
+   * question is not dropped for an answer nobody gave. True when a question was removed.
+   */
+  async answerTaken(owner: string, input: { conversation_id: string; interaction_id: string }): Promise<boolean> {
+    if (!USER_ID.test(owner) || !UUID_RE.test(input.conversation_id)) return false;
+    const at = this.#now().toISOString();
+    return this.#db.transaction(async (tx) => {
+      const waiting = (
+        await this.#db.query(
+          'SELECT pending_interaction FROM bot_conversation_states WHERE owner = $1 AND conversation_id = $2 FOR UPDATE',
+          [owner, input.conversation_id],
+          tx,
+        )
+      ).rows[0];
+      if (!waiting || waiting.pending_interaction === null || waiting.pending_interaction === undefined) return false;
+      const waitsOn = interactionIdOf(waiting.pending_interaction);
+      if (waitsOn !== null && waitsOn !== input.interaction_id) return false;
+      const answered = (
+        await this.#db.query(
+          'SELECT 1 AS found FROM bot_interaction_decisions WHERE owner = $1 AND conversation_id = $2 AND interaction_id = $3',
+          [owner, input.conversation_id, input.interaction_id],
+          tx,
+        )
+      ).rows[0];
+      if (!answered) return false;
+      await this.#db.query(
+        'UPDATE bot_conversation_states SET pending_interaction = NULL, updated_at = $3 WHERE owner = $1 AND conversation_id = $2',
+        [owner, input.conversation_id, at],
+        tx,
+      );
+      return true;
+    });
+  }
 }
 
 function mapConversationRow(row: Record<string, unknown>): BotConversationState {
@@ -671,6 +782,8 @@ function mapConversationRow(row: Record<string, unknown>): BotConversationState 
     status: BotConversationStatusSchema.parse(row.status),
     mindmaps: Array.isArray(row.mindmaps) ? row.mindmaps.map(String) : [],
     pending_interaction: row.pending_interaction ?? null,
+    // Filled in where the answers are read (#withAnswers): a row alone does not say whether the member has answered its question
+    pending_answer: null,
     queue_position: row.queue_position === null || row.queue_position === undefined ? null : Number(row.queue_position),
     updated_at: normalizeTime(row.updated_at as string | Date, 'updated_at'),
   };
