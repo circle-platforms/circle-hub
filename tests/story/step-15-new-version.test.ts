@@ -601,7 +601,8 @@ test('S15-6 一套环境要轮流跑几个版本：换版本时他确认以后�
 test('S15-6 一套环境要轮流跑几个版本：换回原来的版本时同样先说明要多久，说的是那个版本自己的时间，设备没动', PLATFORM, async () => {
   await withPlatform(async (platform) => {
     const w = await heldWithOldBuild(platform);
-    assert.equal((await w.desk.upgrade(w.bed, BUILD.next, { switching: true, confirmed: true })).isError, false, 'setup: 先换到新版本');
+    assert.equal((await w.desk.install(w.bed, BUILD.next, { switching: true })).isError, false, 'setup: 先换到新版本');
+    assert.deepEqual(Object.values(platform.fleet.builds()), [BUILD.next, BUILD.next], 'setup: 设备上已经是新版本');
     const before = platform.fleet.calls().length;
     const back = await w.desk.upgrade(w.bed, BUILD.old, { switching: true });
     assert.deepEqual(
@@ -643,6 +644,87 @@ test('S15-2 设备上要装新版本，Circle 自己装，不问他：装版本�
     const installed = await w.desk.install(w.bed, BUILD.next);
     assert.equal(installed.isError, false, '对照：Circle 用两次调用（先问要多久，再装）就把新版本装完了：\n' + installed.said);
     assert.equal(tool.asksPerson, false, '装版本的工具标明每次调用都要先问使用者（' + tool.name + '）：' + tool.description);
+  });
+});
+
+// "Circle 占用环境以后自己装，先说要多久。（自动处理）" The install Circle does by itself is not his to confirm: a client that puts the
+// confirmation argument to the person would ask him. So the first answer names the plan of this install, and the call that brings the
+// plan back installs, with no confirmation written. What he was not told about is not installed on a plan either.
+test('S15-2 设备上要装新版本，Circle 自己装，不问他：告诉他要多久以后，第二次调用不写确认，只带第一次回答给的安装计划，就装完了；带的不是这一次的计划不装', PLATFORM, async () => {
+  await withPlatform(async (platform) => {
+    const w = await heldWithOldBuild(platform);
+    const first = await w.desk.upgrade(w.bed, BUILD.next);
+    const plan = first.data.plan;
+    assert.deepEqual(
+      lacking({
+        '第一次回答写明要多久': statesDuration(first.said, installTimes(BUILD.next)),
+        '第一次回答给出这次安装的计划': typeof plan === 'string' && plan !== '',
+        '说的时候设备一台也没动': !platform.fleet.touched(),
+      }),
+      [],
+      first.said,
+    );
+    const wrong = await w.desk.upgrade(w.bed, BUILD.next, { plan: 'f'.repeat(16) });
+    assert.equal(platform.fleet.touched(), false, '带的不是这一次的安装计划，设备不该动：\n' + wrong.said);
+    const done = await w.desk.upgrade(w.bed, BUILD.next, { plan: String(plan) });
+    assert.equal(done.isError, false, done.said);
+    assert.deepEqual(Object.values(platform.fleet.builds()), [BUILD.next, BUILD.next], '没有写确认，带上安装计划就装完了：\n' + done.said);
+    assert.deepEqual(seenIn(await w.desk.list(), w.bed)?.builds, [BUILD.next], '环境上显示的是新版本');
+  });
+});
+
+test('S15-2 装之前先说要多久，带上安装计划也绕不过去：第一次调用就带着一个安装计划（还没有告诉他要多久），不装，回答先写明要多久，设备一台也没动', PLATFORM, async () => {
+  await withPlatform(async (platform) => {
+    const w = await heldWithOldBuild(platform);
+    const early = await w.desk.upgrade(w.bed, BUILD.next, { plan: 'f'.repeat(16) });
+    assert.deepEqual(
+      lacking({ '设备一台也没动': !platform.fleet.touched(), '回答写明装一次要多久': statesDuration(early.said, installTimes(BUILD.next)) }),
+      [],
+      '没有告诉他要多久，调用里就带了安装计划：\n' + early.said + '\n对设备做过的步骤：' + platform.fleet.calls().join('、'),
+    );
+  });
+});
+
+// "一套环境要轮流跑几个版本。…要换版本时，先说明装版本要多久。（要他定）" The switch is his to decide, so the plan that carries an
+// install Circle does by itself does not carry a switch; and a second build on an environment that was just put on another one is a
+// switch whether or not the call says so.
+test('S15-6 一套环境要轮流跑几个版本，换版本要他定：只带安装计划、不写确认，不装，回答请他确认，设备一台也没动', PLATFORM, async () => {
+  await withPlatform(async (platform) => {
+    const w = await heldWithOldBuild(platform);
+    const plain = await w.desk.upgrade(w.bed, BUILD.next);
+    assert.equal(typeof plain.data.plan, 'string', '对照：不是换版本的安装，第一次回答给出安装计划：\n' + plain.said);
+    const only = await w.desk.upgrade(w.bed, BUILD.next, { switching: true, plan: String(plain.data.plan) });
+    assert.deepEqual(
+      lacking({ '设备一台也没动': !platform.fleet.touched(), '回答请他确认，问他是否装': /确认|是否/.test(only.said), '回答没有给不经他确认就能装的安装计划': only.data.plan === undefined }),
+      [],
+      only.said,
+    );
+  });
+});
+
+test('S15-6 一套环境要轮流跑几个版本，换版本要他定：这次占用里已经装过一个版本，再装另一个版本，调用里不写这是换版本，也要他确认以后才装', PLATFORM, async () => {
+  await withPlatform(async (platform) => {
+    const w = await heldWithOldBuild(platform);
+    const first = await w.desk.upgrade(w.bed, BUILD.next);
+    assert.equal((await w.desk.upgrade(w.bed, BUILD.next, { plan: String(first.data.plan) })).isError, false, 'setup: 要测的版本由 Circle 自己装上了');
+    assert.deepEqual(Object.values(platform.fleet.builds()), [BUILD.next, BUILD.next], 'setup: 设备上已经是新版本');
+    const before = platform.fleet.calls().length;
+    const back = await w.desk.upgrade(w.bed, BUILD.old);
+    const tried = await w.desk.upgrade(w.bed, BUILD.old, { plan: String(first.data.plan) });
+    assert.deepEqual(
+      lacking({
+        ['写明换回 ' + BUILD.old + ' 要多久']: statesDuration(back.said, installTimes(BUILD.old)),
+        '请他确认，问他是否装': /确认|是否/.test(back.said),
+        '回答没有给不经他确认就能装的安装计划': back.data.plan === undefined,
+        '只带安装计划时设备没动': platform.fleet.calls().length === before,
+      }),
+      [],
+      back.said + '\n' + tried.said,
+    );
+    await w.desk.upgrade(w.bed, BUILD.old);
+    const done = await w.desk.upgrade(w.bed, BUILD.old, { confirmed: true });
+    assert.equal(done.isError, false, done.said);
+    assert.deepEqual(Object.values(platform.fleet.builds()), [BUILD.old, BUILD.old], '他确认以后才换回去');
   });
 });
 
