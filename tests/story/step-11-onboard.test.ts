@@ -530,7 +530,10 @@ test('S11-1 规矩 7，清理这一步出错时，出错的话里的路径和凭
     const { door, bed } = await ownerWithBed(platform, 'no-echo-clear');
     platform.devices.leftOver = { [DUT0]: ['acl temp_11'] };
     platform.devices.fail('clear', leakyError());
-    const cleared = await precheckBed(door, bed, { layer: LAYER.beforeDispatch, clearing: 'agreed' });
+    // He is shown what the devices hold first; he agrees to that list, and the clearing then fails with an error that carries a path and a credential.
+    const told = await precheckBed(door, bed, { layer: LAYER.beforeDispatch });
+    const cleared = await precheckBed(door, bed, { layer: LAYER.beforeDispatch, clearing: 'agreed', agreedTo: toBeCleared(told) });
+    assert.ok(platform.devices.log.some((entry) => entry.kind === 'change'), 'setup: 清理这一步要真的做到设备上，出错的是它。回答：\n' + cleared.said);
     assert.deepEqual(leaked(cleared.said), [], '清理出错的话出现在回答里了：\n' + cleared.said);
   });
 });
@@ -885,7 +888,10 @@ test('S11-7 他同意以后清，再读一次发现没清干净：回答不说�
     const { door, bed } = await ownerWithBed(platform, 'left-over-stuck');
     platform.devices.leftOver = structuredClone(LEFT_OVER);
     platform.devices.clearWorks = false;
-    const cleared = await precheckBed(door, bed, { layer: LAYER.beforeDispatch, clearing: 'agreed' });
+    // He is shown what the devices hold first and agrees to that list; the clearing is done and does not take.
+    const told = await precheckBed(door, bed, { layer: LAYER.beforeDispatch });
+    const cleared = await precheckBed(door, bed, { layer: LAYER.beforeDispatch, clearing: 'agreed', agreedTo: toBeCleared(told) });
+    assert.ok(platform.devices.log.some((entry) => entry.kind === 'change'), 'setup: 清理这一步要真的做到设备上。回答：\n' + cleared.said);
     assert.equal(cleared.isError, true, '没清干净，回答不该说干净：\n' + cleared.said);
     assert.notEqual(readyOf(cleared), true, '没清干净，回答不该说开始可以继续：\n' + cleared.said);
     assert.deepEqual(lacks(cleared.said, { 还剩的东西: new RegExp(escaped(leftOverLines[0]!)) }), [], '没有把还剩的写出来：\n' + cleared.said);

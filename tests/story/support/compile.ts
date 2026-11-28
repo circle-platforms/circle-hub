@@ -603,7 +603,7 @@ async function buildBed(): Promise<CompileBed> {
       visibility: { readers: [admin.user.id], admins: true, packs: [], shareable: false },
     });
     const raw = definition(endpoint.endpoint);
-    const configured = ExecutorDefinition.parse({
+    const described = {
       ...raw,
       target: BED,
       manifest_sha256: sha256Hex(bytes(MANIFEST_DOC)),
@@ -637,7 +637,12 @@ async function buildBed(): Promise<CompileBed> {
       },
       premises: { result_ownership: { version: '1', evidence: ['src:' + certification.body.sha256] } },
       proof: { ...raw.proof, package: 'case-compile', slot: 'workbook', warrant_id: 'case-compile.workbook_verified@' + CASE_COMPILE_PACK.version },
-    });
+    };
+    // The executor says which published documents fill the workflow's executor slots: a Hub that binds the documents of a compile to
+    // the booked environment asks for it before it opens or dispatches one. A Hub whose executor definition does not know the field
+    // yet is given the definition without it.
+    const withDocuments = ExecutorDefinition.safeParse({ ...described, input_documents: { contract: 'runner-contract', profile: 'runtime-profile' } });
+    const configured = withDocuments.success ? withDocuments.data : ExecutorDefinition.parse(described);
     const registered = await addSyntheticExecutor(hub.records, hub.hub.dispatch!.registry, admin.principal, configured, 'synthetic-dispatch-key');
     for (const person of [member, other]) await hub.records.authorizations.assignResource(admin.principal, registered.id, person.user.id);
 
