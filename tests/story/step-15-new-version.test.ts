@@ -33,7 +33,23 @@ import {
   type Heard,
 } from './support/knowledge.ts';
 import { lacks } from './support/story-hub.ts';
-import { SPEC, flowsOf, isSpecSource, openNoManualScene, readNewVersion, readSkillText, readSpecSource, setUpSpecSource, type NoManualScene } from './support/new-version.ts';
+import {
+  COMPILED,
+  SPEC,
+  askWhichCasesChange,
+  flowsOf,
+  isSpecSource,
+  openNoManualScene,
+  openTwoLineScene,
+  readNewVersion,
+  readSkillText,
+  readSpecSource,
+  setUpSpecSource,
+  type NoManualScene,
+  type SweepItem,
+  type Swept,
+  type TwoLineScene,
+} from './support/new-version.ts';
 
 const cleanups = cleanup();
 let postgres: TemporaryPostgres;
@@ -269,15 +285,68 @@ test('S15-3 上一版的自动化用例里，哪些因为命令变了要改，Ci
   );
 });
 
-// What is left of the first half is the list itself, with a case that was compiled with the previous version in it. It needs a scene that
-// is not there. Tried on the Hub of this commit: with the sync's case index on and the case documents in the agile directory, the sync
-// report says the cases are not checked ("版本线 10.6.1 没有树苗") and the root of the older build holds no case; a case is attached to a
-// command only after the administrator seeded the version line. And once the line is seeded, its builds all read the one root of the line,
-// so two builds of the same line show no command difference ("命令差共 0 条"); the synthetic build site has only the line 10.6.1. What the
-// test needs is a site with two lines: the old line seeded and listed in the agile directory, with a case that uses a changed command, a
-// case that uses a removed one and a case that uses neither; the new line with its command tree only. Then it asks the maintenance sweep
-// over the two builds and reads the cases it names (the title and the automation number of each, and what changed in its command).
-test.todo('S15-3 新旧版本的命令有变化：Hub 列出上一版的自动化用例里哪些用到被删、被改的命令，写明命令怎么变的，没用到的不在名单里（缺的是场景，不是入口：维护巡检和回归范围能列出挂在被删、被改命令下的用例，但用例要挂上去，得管理员先给这条版本线育苗，开了用例索引同步也一样，旧构建的根里没有用例；育苗以后同一条版本线的两个构建读到同一个根，看不出命令差；合成构建站只有 10.6.1 一条线，要有旧线育苗并带用例文档、新线只有命令树的两条线才测得出）');
+// What is left of the first half is the list itself, with the automation cases of the previous version in it. The scene is support/new-version.ts:
+// two version lines on the build site, the old one seeded and holding three automation cases (one uses the command that is gone, one the command
+// whose definition changed, one a command that did not change), the new one with its command tree only. The member asks the maintenance sweep over
+// the two builds and reads the cases it names: the title and the automation number of each, and what changed in its command. The first assertion of
+// each test is that the scene is as built (the Hub holds the three cases of the old build under their commands): a failure after that is the answer's.
+let twoLines: Promise<TwoLineScene> | null = null;
+const lines = (): Promise<TwoLineScene> => (twoLines ??= openTwoLineScene(cleanups, postgres));
+let sweepOnce: Promise<Swept> | null = null;
+const swept = async (): Promise<Swept> => {
+  const scene = await lines();
+  return (sweepOnce ??= askWhichCasesChange(scene));
+};
+const TWO_LINES = { timeout: 300_000 } as const;
+/** The item of the answer that names a case: by its title or its automation number. */
+const itemOfCase = (sweep: Swept, kase: { title: string; autoid: string }): SweepItem | undefined => sweep.items.find((item) => item.text.includes(kase.title) || item.text.includes(kase.autoid));
+const namesCase = (sweep: Swept, kase: { title: string; autoid: string }): boolean => itemOfCase(sweep, kase) !== undefined || sweep.said.includes(kase.title) || sweep.said.includes(kase.autoid);
+const answerOf = (sweep: Swept): string =>
+  '成员看到的回答：\n' +
+  sweep.asked.text +
+  '\n（回答里列出的用例 ' + sweep.items.length + ' 条；Hub 里旧版本的用例视图按命令数到 ' + Object.values(sweep.casesUnder).reduce((sum, count) => sum + count, 0) + ' 个用例，版本差的视图给旧版本的命令附着了 ' + (sweep.attachedByTheDifference ?? '未知') + ' 个）';
+
+test('S15-3 新旧版本的命令有变化：Hub 列出上一版的自动化用例里用到被删命令的那一条，写明它用的命令被删除了，说清是哪一条用例（标题和自动化编号）', TWO_LINES, async () => {
+  const sweep = await swept();
+  assert.deepEqual(sweep.sceneLacks, [], '场景没有准备好：旧版本的根里没有挂着这三个用例');
+  const item = itemOfCase(sweep, COMPILED.removed);
+  assert.deepEqual(
+    lacks(item?.text ?? sweep.said, {
+      '列出这条用例的标题': new RegExp(escaped(COMPILED.removed.title)),
+      '列出这条用例的自动化编号': new RegExp(escaped(COMPILED.removed.autoid)),
+      '写明它用的命令是被删除的': new RegExp(escaped(COMPILED.removed.command) + '[^\\n]{0,30}删除'),
+    }),
+    [],
+    '被删命令 ' + COMPILED.removed.command + ' 下有一条上一版的自动化用例，回答没有把它列出来。' + answerOf(sweep),
+  );
+});
+
+test('S15-3 新旧版本的命令有变化：Hub 列出上一版的自动化用例里用到被改命令的那一条，写明它用的命令被修改了，说清是哪一条用例（标题和自动化编号）', TWO_LINES, async () => {
+  const sweep = await swept();
+  assert.deepEqual(sweep.sceneLacks, [], '场景没有准备好：旧版本的根里没有挂着这三个用例');
+  const item = itemOfCase(sweep, COMPILED.changed);
+  assert.deepEqual(
+    lacks(item?.text ?? sweep.said, {
+      '列出这条用例的标题': new RegExp(escaped(COMPILED.changed.title)),
+      '列出这条用例的自动化编号': new RegExp(escaped(COMPILED.changed.autoid)),
+      '写明它用的命令是被修改的': new RegExp(escaped(COMPILED.changed.command) + '[^\\n]{0,30}修改'),
+    }),
+    [],
+    '被改命令 ' + COMPILED.changed.command + ' 下有一条上一版的自动化用例，回答没有把它列出来。' + answerOf(sweep),
+  );
+});
+
+test('S15-3 新旧版本的命令有变化：没用到被删、被改命令的用例不在名单里，被删命令的用例不会说成被改，被改命令的用例不会说成被删', TWO_LINES, async () => {
+  const sweep = await swept();
+  assert.deepEqual(sweep.sceneLacks, [], '场景没有准备好：旧版本的根里没有挂着这三个用例');
+  // The list must name the two cases that do use them, or an empty list would pass for the case that does not.
+  assert.ok(namesCase(sweep, COMPILED.removed) && namesCase(sweep, COMPILED.changed), '名单里没有用到被删、被改命令的那两条用例，没用到的那条不在名单里没有意义。' + answerOf(sweep));
+  assert.ok(!namesCase(sweep, COMPILED.unchanged), '用的命令没有变的用例「' + COMPILED.unchanged.title + '」（' + COMPILED.unchanged.autoid + '）不该在名单里。' + answerOf(sweep));
+  const removed = itemOfCase(sweep, COMPILED.removed)?.text ?? '';
+  const changed = itemOfCase(sweep, COMPILED.changed)?.text ?? '';
+  assert.doesNotMatch(removed, new RegExp(escaped(COMPILED.removed.command) + '[^\\n]{0,30}修改'), '被删命令的用例说成了被改');
+  assert.doesNotMatch(changed, new RegExp(escaped(COMPILED.changed.command) + '[^\\n]{0,30}删除'), '被改命令的用例说成了被删');
+});
 
 // ------------------------------------------------------------------------------------------------------------------ S15-4
 

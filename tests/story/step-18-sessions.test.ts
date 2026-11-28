@@ -23,7 +23,7 @@ import {
   type BotHost, type Computer,
 } from './support/bot.ts';
 import {
-  answerBot, blindTag as blindTagOf, botConversations, botState, deleteSession, hubAnswers, idsOf, listSessions, listShares, makeSession, memberKey, needCapability, needDoor,
+  answerBot, blindTag as blindTagOf, botConversations, botState, deleteSession, hubAnswers, idsOf, listEverySession, listSessions, listShares, makeSession, memberKey, needCapability, needDoor,
   openSessionHub, readSession, readShare, setApprovalMode, shareIdsOf, shareSession, startHub, stopHub, syncSession, takeBackShare, unseal, workflowsOf,
   type Handed,
 } from './support/bot-sessions.ts';
@@ -149,6 +149,51 @@ test('S18-2 新电脑第一次登录，连上 Hub 就看到机器人和以前所
     assert.equal(read.status, 200, read.text);
     assert.deepEqual(read.body.session, made.entry, '新电脑读到的，和同步上来的一模一样');
     assert.deepEqual(unseal(key, read.body.session.ciphertextEnvelope), made.plain, '解密以后，这个会话的每一句话都在');
+  }
+});
+
+// S18-2 的另一半，会话比一次回答装得下的还多：列表一次最多回 200 个，最新的在前，可以按时间收窄。他在旧电脑上同步过 230 个会话，新电脑第一次登录，
+// 用列表能够到的每一个，都要够得到：一个不少，每个会话的记录完整。新电脑怎么够到后面的（这里是一次回答装满了，就按已经拿到的最早时间往前再要一次）
+// 是客户端的事，页面上只说「看到以前所有的会话」。
+test('S18-2 新电脑第一次登录，连上 Hub 就看到机器人和以前所有的会话：以前的会话比一次回答装得下的还多（列表一次最多 200 个），新电脑仍然够得到每一个，一个不少，每个会话的记录完整', SLOW, async (t) => {
+  const { story } = await openBotHub(t, { postgres });
+  const member = await story.member(A);
+  await enableBot(story, { members: [member] });
+  const key = memberKey(member.user.id);
+  const macbook = await issuedComputer(story, member, 'synthetic-old-macbook');
+  const desktop = await issuedComputer(story, member, 'synthetic-old-desktop');
+  await needDoor(story, macbook.token, 'sessions');
+  const MANY = 230;
+  const earlier: Array<ReturnType<typeof makeSession>> = [];
+  for (let index = 0; index < MANY; index++) {
+    // One a minute from 2026-03-01 08:00 (UTC): no two of them share a time.
+    const at = new Date(Date.UTC(2026, 2, 1, 8, index)).toISOString();
+    const from = index % 2 === 0 ? macbook : desktop;
+    const made = makeSession(key, member, { origin: index % 5 === 0 ? 'bot' : 'local', device: from.name, mindmaps: [index % 2 === 0 ? '登录模块' : '支付模块'], at });
+    const synced = await syncSession(story, from.token, made);
+    assert.equal(synced.status, 200, '旧电脑把第 ' + (index + 1) + ' 个会话同步到 Hub：' + synced.text);
+    earlier.push(made);
+  }
+  // The new computer only signs in: nothing is carried over from the old ones.
+  const fresh = await signedInComputer(story, member, 'synthetic-new-laptop', { scope: 'bot', consent: 'never' });
+  assert.equal((await discover(story, fresh.token)).status, 200, '新电脑连上 Hub 就看到机器人');
+  const reached = await listEverySession(story, fresh.token);
+  const ids = reached.entries.map((entry) => entry.sessionId).sort();
+  t.diagnostic('同步了 ' + MANY + ' 个会话；列表第一次回答 ' + idsOf(reached.first).length + ' 个，一共问了 ' + reached.answers + ' 次，拿到 ' + ids.length + ' 个');
+  assert.deepEqual(
+    ids.filter((id) => !earlier.some((made) => made.entry.sessionId === id)),
+    [],
+    '列出了不是他的会话',
+  );
+  assert.deepEqual(
+    earlier.map((made) => made.entry.sessionId).filter((id) => !ids.includes(id)).sort(),
+    [],
+    '他同步了 ' + MANY + ' 个会话，新电脑一次回答拿到 ' + idsOf(reached.first).length + ' 个，再要了 ' + (reached.answers - 1) + ' 次，共拿到 ' + ids.length + ' 个：这些会话新电脑够不到',
+  );
+  for (const made of earlier) {
+    const got = reached.entries.find((entry) => entry.sessionId === made.entry.sessionId);
+    assert.deepEqual(got, made.entry, '新电脑拿到的，和同步上来的一模一样：' + made.entry.sessionId);
+    assert.deepEqual(unseal(key, got!.ciphertextEnvelope), made.plain, '解密以后，这个会话的每一句话都在：' + made.entry.sessionId);
   }
 });
 

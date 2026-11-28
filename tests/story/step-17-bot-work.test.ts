@@ -20,13 +20,18 @@ import {
   type BotAnswer,
 } from './support/bot.ts';
 import {
-  asHost, botCredential, decide, disableAccount, factsOf, giveResourceToAll, giveResourceToOnly, knowledgeQuestions, listConversations, observedCalls, openWorkHub,
+  asHost, botCredential, decide, disableAccount, disableMember, enableOnly, factsOf, giveResourceToAll, giveResourceToOnly, knowledgeQuestions, listConversations, observedCalls, openWorkHub,
   openWorkStory, pendingId, queueStatus, readReference, revokeComputer, setLimit, setLimitOnPage, setMode, skillTextOf, startReadOfDefect, startReadOfMindMap, stateIn,
   packsOf, toolNames, tryLimitAsMember,
 } from './support/bot-work.ts';
 import { BUG, MIND_MAP, NAME, connectAgile, connectPlm, lacks, openStory, pageText, readAgile, readPlm } from './support/story-hub.ts';
+import { holdingsOf, linesOf, openBotBeds, openBotLab, type BotLab } from './support/bot-environments.ts';
+import { needCapability } from './support/bot-sessions.ts';
+import { asksTheAdministrator, lacking, namesOwnCompile } from './support/environments.ts';
 
 const SLOW = { timeout: 120_000 } as const;
+/** What a member must be told when the bot is not switched on for him: that it is not, and that the administrator does it. */
+const NOT_ENABLED = { '说明还没有启用': /尚未.{0,6}启用|还没.{0,6}启用|没有.{0,6}启用|未启用/, '说明要管理员处理': /管理员/ };
 const A = 'synthetic-member-a';
 const B = 'synthetic-member-b';
 const C = 'synthetic-member-c';
@@ -363,6 +368,97 @@ test('S17-3 机器人宿主这时不在：他在另一台电脑上仍然读得�
   assert.ok(listed.text.includes(conversation), '他的会话列表里有这个会话：' + listed.text);
 });
 
+
+// S17-3, 审批设置在宿主不在的时候设的。设置是 Hub 为这个会话记着的状态，页面上说手动模式把要同意的事留在会话里：他设了手动，宿主回来以后手动还得算数。
+// 这里的宿主是会报告自己审批设置的那一种（support/bot-work.ts 的 reportsMode）：宿主刚起来，不知道它不在的时候他设了什么，它说的是默认的自动。
+/** A member with two computers and a conversation; the host says its approval mode in every answer. */
+async function awayScene(t: { after(fn: () => Promise<void>): void }) {
+  const { story, host } = await openWorkHub(t, { postgres, host: { reportsMode: true } });
+  const a = await story.member(A);
+  await enableBot(story, { members: [a] });
+  const first = await issuedComputer(story, a, 'synthetic-first-computer');
+  const second = await issuedComputer(story, a, 'synthetic-second-computer');
+  await needCapability(story, first.token, 'mode_switch');
+  const conversation = await conversationOn(story, first.token);
+  return { story, host, a, first, second, conversation };
+}
+
+test('S17-3 他在机器人宿主不在的时候把审批改成手动：宿主回来以后，机器人要做需要他同意的事，先问他，没有他的同意不做', SLOW, async (t) => {
+  const { story, host, a, first, second, conversation } = await awayScene(t);
+  await host.stop();
+  const set = await setMode(story, first.token, conversation, 'manual');
+  if (set.status !== 200) {
+    // The Hub did not take the setting while the host was away: then he is told so, and nothing is left half set.
+    assert.ok(set.status >= 400 && set.said !== '', '宿主不在时，Hub 没有受理这个设置，要对他说清楚：' + set.text);
+    return;
+  }
+  await host.start();
+  host.willAsk(a.user.id, ASK);
+  const sent = await send(story, second.token, conversation, '去登录设备');
+  assert.equal(sent.status, 200, sent.text);
+  assert.ok(
+    pendingId(stateIn(sent.body, conversation)) !== null,
+    '他在宿主不在的时候设了手动，Hub 回答已经设了（' + set.status + '）；宿主回来以后，机器人要做需要他同意的事，没有问他：\n' + sent.text,
+  );
+  assert.ok(!host.messagesOf(a.user.id).some((message) => /已执行/.test(message.text)), '没有他的同意，机器人没有做');
+});
+
+test('S17-3 他在机器人宿主不在的时候把审批改成手动：宿主回来以后，他在另一台电脑上读到的审批设置还是手动，不是宿主的默认', SLOW, async (t) => {
+  const { story, host, first, second, conversation } = await awayScene(t);
+  await host.stop();
+  const set = await setMode(story, first.token, conversation, 'manual');
+  if (set.status !== 200) {
+    assert.ok(set.status >= 400 && set.said !== '', '宿主不在时，Hub 没有受理这个设置，要对他说清楚：' + set.text);
+    return;
+  }
+  await host.start();
+  const read = await queueStatus(story, second.token, conversation);
+  assert.equal(read.status, 200, read.text);
+  assert.equal(stateIn(read.body, conversation)?.mode, 'manual', '他设了手动，Hub 回答已经设了；宿主回来以后，他在另一台电脑上读到的不是手动：\n' + read.text);
+});
+
+test('S17-3 宿主不在的时候，别的成员拿他的会话编号改审批：他的审批设置没有变，宿主回来以后机器人照他自己的设置做（授权）', SLOW, async (t) => {
+  const { story, host, a, first, conversation } = await awayScene(t);
+  const b = await story.member(B);
+  await host.stop();
+  const tried = await setMode(story, (await issuedComputer(story, b, 'synthetic-computer-of-b')).token, conversation, 'manual');
+  const mine = await queueStatus(story, first.token, conversation);
+  assert.notEqual(stateIn(mine.body, conversation)?.mode, 'manual', '甲的审批设置被乙改了。乙得到的回答：' + tried.status + ' ' + tried.text + '\n甲读到的：' + mine.text);
+  await host.start();
+  host.willAsk(a.user.id, ASK);
+  const sent = await send(story, first.token, conversation, '去登录设备');
+  assert.equal(pendingId(stateIn(sent.body, conversation)), null, '乙改的设置没有对甲生效，机器人照默认的自动做：' + sent.text);
+});
+
+// 管理员取消成员的机器人（circle-hub bot member-disable，或「Bot 管理」页上的表单），而机器人正在做他交代的活。页面上写的是：被启用的成员才有机器人，没有启用的
+// 成员得到的说明是还没有启用、要管理员启用（第 16 步）。取消的是机器人，不是他的账号。页面没有写取消的时候正在做的活怎么办（宿主要不要停下，已经给宿主的凭据
+// 要不要马上作废），所以这里不测那两件事，只测他再说停时得到的说明。
+/** Two members with the bot, each with a long job running on the host; the administrator is about to cancel the first one's bot. */
+async function runningScene(t: { after(fn: () => Promise<void>): void }) {
+  const { story, host } = await openWorkHub(t, { postgres });
+  const a = await story.member(A);
+  const b = await story.member(B);
+  await enableOnly(story, [a, b]);
+  host.workInBackground();
+  const credentialOfA = await botCredential(story, host, a);
+  const credentialOfB = await botCredential(story, host, b);
+  const conversations = { a: await conversationOn(story, a.token), b: await conversationOn(story, b.token) };
+  assert.equal((await send(story, a.token, conversations.a, '把这张脑图编完')).status, 200);
+  assert.equal((await send(story, b.token, conversations.b, '把那张脑图也编完')).status, 200);
+  assert.deepEqual([...host.jobs().running].sort(), [a.user.id, b.user.id].sort(), 'setup: 两个人的活都在做');
+  return { story, host, a, b, credentialOfA, credentialOfB, conversations };
+}
+
+test('S17-5 管理员取消成员甲的启用以后，甲再说停：回答说明没有给他启用、要管理员处理，不是别的错；他自己的登录照常能用', SLOW, async (t) => {
+  const s = await runningScene(t);
+  await disableMember(s.story, s.a);
+  const stopped = await stop(s.story, s.a.token, s.conversations.a);
+  if (stopped.status !== 200) {
+    assert.equal(stopped.status, 503, stopped.text);
+    assert.deepEqual(lacks(stopped.said, NOT_ENABLED), [], '取消以后甲说停，回答没有说明这些事实。甲看到的回答：\n' + stopped.said);
+  }
+  assert.equal(await mcpAccepts(s.story, s.a.token), true, '他自己的登录照常能用');
+});
 
 // ------------------------------------------------------------------------------------------------------------------ S17-4
 
@@ -968,7 +1064,87 @@ test('S17-10 他一边让机器人编，一边在自己电脑上用 Circle 做�
   assert.equal(again.isError, false, '他的 Circle 还能开始新的运行：' + again.text);
 });
 
-// S17-10 的占用测试环境：他和机器人各占一个测试环境，两边的占用互不串，一边释放或被停掉，另一边的占用不受影响。占用要先接上自动化平台和环境清单，这样的场景
-// 只有 support/environments.ts 的实验室里有，那个 Hub 上没有机器人宿主，也没有机器人的凭据：这一半还没有写。
-test.todo('S17-10 他和机器人各占一个测试环境，两边的占用互不串，一边释放或被停掉，另一边的占用不受影响（缺场景：占用测试环境的实验室里没有机器人宿主，故事 Hub 里没有可占用的测试环境）');
+// S17-10 的占用测试环境：他和机器人各占一个测试环境。Hub 一侧：他的 Circle 占的环境，和机器人用他的凭据占的环境，是同一个人名下的两份占用，各是各的；
+// 一边释放或被停掉，另一边的租约原样不动。场景是实验室的 Hub（support/environments.ts）加上机器人宿主（support/bot-work.ts），两样合在 support/bot-environments.ts：
+// 机器人的调用是宿主拿 Hub 转给它的凭据走 Hub 的 MCP 入口，租约表是管理员读到的那一张。
+let botLab: Promise<BotLab> | null = null;
+const labOfBot = (): Promise<BotLab> => (botLab ??= openBotLab());
+after(async () => {
+  await (await botLab?.catch(() => undefined))?.close();
+});
+const LAB = { timeout: 240_000 } as const;
+
+/** He holds one environment with his own Circle and another with his bot. */
+async function holdingTwo(tag: string) {
+  const b = await openBotBeds(await labOfBot(), tag);
+  const mine = await b.scene.book(b.member, b.beds.circle);
+  assert.equal(mine.isError, false, 'setup: 他的 Circle 占 ' + b.beds.circle + '：\n' + mine.said);
+  const theirs = await b.scene.book(b.bot, b.beds.bot);
+  assert.equal(theirs.isError, false, 'setup: 机器人用他的凭据占 ' + b.beds.bot + '：\n' + theirs.said);
+  return { b, mine, theirs, minesLines: await linesOf(b, b.beds.circle), theirsLines: await linesOf(b, b.beds.bot) };
+}
+
+test('S17-10 他和机器人各占一个测试环境，两边的占用互不串：他的 Circle 占一套，机器人占另一套，两边都占得到，租约表里是两条各自的占用（运行不同，设备不同，持有人都是他）', LAB, async () => {
+  const { b, mine, theirs } = await holdingTwo('s17-10-both');
+  assert.notEqual(mine.booking, theirs.booking, '两次占用是各自的运行');
+  const held = (await holdingsOf(b)).filter((row) => row.holder !== null);
+  assert.deepEqual(
+    held.map((row) => [row.bed, row.holder, row.run]).sort(),
+    [[b.beds.circle, b.member.user.name, mine.booking], [b.beds.bot, b.member.user.name, theirs.booking]].sort(),
+    '租约表里持有的：\n' + (await b.scene.holds()).map((row) => row.raw).join('\n'),
+  );
+});
+
+test('S17-10 他和机器人各占一个测试环境，一边释放，另一边的占用不受影响：他的 Circle 释放自己占的那一套，机器人占的那一套原样不动', LAB, async () => {
+  const { b, mine, theirs, theirsLines } = await holdingTwo('s17-10-circle-releases');
+  const released = await b.scene.release(b.member, mine.booking!);
+  assert.equal(released.isError, false, released.said);
+  assert.deepEqual((await holdingsOf(b)).filter((row) => row.holder !== null).map((row) => row.bed), [b.beds.bot], '他的 Circle 的那一套空出来了，机器人占的还在');
+  assert.deepEqual(await linesOf(b, b.beds.bot), theirsLines, '机器人占的那一套，租约一行都没有变（运行 ' + theirs.booking + '）');
+});
+
+test('S17-10 他和机器人各占一个测试环境，一边释放，另一边的占用不受影响：机器人释放自己占的那一套，他的 Circle 占的那一套原样不动', LAB, async () => {
+  const { b, mine, theirs, minesLines } = await holdingTwo('s17-10-bot-releases');
+  const released = await b.scene.release(b.bot, theirs.booking!);
+  assert.equal(released.isError, false, released.said);
+  assert.deepEqual((await holdingsOf(b)).filter((row) => row.holder !== null).map((row) => row.bed), [b.beds.circle], '机器人的那一套空出来了，他的 Circle 占的还在');
+  assert.deepEqual(await linesOf(b, b.beds.circle), minesLines, '他的 Circle 占的那一套，租约一行都没有变（运行 ' + mine.booking + '）');
+});
+
+test('S17-10 他和机器人各占一个测试环境，一边被停掉，另一边的占用不受影响：他在自己的电脑上停掉机器人，他的 Circle 占的那一套原样不动', LAB, async () => {
+  const { b, mine, minesLines } = await holdingTwo('s17-10-bot-stopped');
+  const stopped = await stop(b.story, b.computer.token, b.conversation);
+  assert.equal(stopped.status, 200, stopped.text);
+  assert.deepEqual(await linesOf(b, b.beds.circle), minesLines, '他的 Circle 占的那一套，租约一行都没有变（运行 ' + mine.booking + '）');
+  const again = await b.scene.useBooking(b.member, mine.booking!, 'client0');
+  assert.equal(again.isError, false, '他的 Circle 还用得了自己占的环境：\n' + again.said);
+});
+
+test('S17-6 机器人用他的权限，不多也不少：没分配给他的测试环境，机器人占不了，回答和他自己的 Circle 得到的一样；分配给他的，机器人占得到', LAB, async () => {
+  const b = await openBotBeds(await labOfBot(), 's17-6-beds');
+  const own = await b.scene.book(b.member, b.beds.spare);
+  const bots = await b.scene.book(b.bot, b.beds.spare);
+  assert.deepEqual(lacking(asksTheAdministrator(own)), [], 'setup: 他自己的 Circle 占没分配给他的环境，回答说明要找管理员分配：\n' + own.said);
+  assert.deepEqual(lacking(asksTheAdministrator(bots)), [], '机器人占没分配给他的环境，回答没有说明这些事实：\n' + bots.said);
+  assert.deepEqual([bots.codes, bots.text], [own.codes, own.text], '机器人得到的回答和他自己的 Circle 得到的一样');
+  assert.deepEqual(await b.scene.holds(), [], '没有占下任何东西');
+  const allowed = await b.scene.book(b.bot, b.beds.bot);
+  assert.equal(allowed.isError, false, '分配给他的环境，机器人占得到：\n' + allowed.said);
+});
+
+test('S17-10 机器人占的环境是他的：没分配给别的成员的环境，别的成员拿机器人占用的运行编号去释放，释放不了，占用原样不动（授权）', LAB, async () => {
+  const { b, theirs, theirsLines } = await holdingTwo('s17-10-other-releases');
+  const other = await b.scene.person('x');
+  const refused = await b.scene.release(other, theirs.booking!);
+  assert.equal(refused.isError, true, '没分配这套环境的成员释放了机器人占的环境：\n' + refused.said);
+  assert.deepEqual(await linesOf(b, b.beds.bot), theirsLines, '机器人占的那一套，租约一行都没有变');
+});
+
+test('S17-10 他和机器人各占一个测试环境，两边的占用互不串：机器人去占他的 Circle 正占着的那一套，被拒绝，写明是他自己占着的，他的 Circle 的占用原样不动', LAB, async () => {
+  const { b, mine, minesLines } = await holdingTwo('s17-10-bot-takes-his');
+  const refused = await b.scene.book(b.bot, b.beds.circle);
+  assert.equal(refused.isError, true, '机器人占到了他的 Circle 正占着的环境：\n' + refused.said);
+  assert.deepEqual(lacking(namesOwnCompile(refused, mine)), [], '回答没有说明这些事实。机器人看到的回答：\n' + refused.said);
+  assert.deepEqual(await linesOf(b, b.beds.circle), minesLines, '他的 Circle 占的那一套，租约一行都没有变');
+});
 

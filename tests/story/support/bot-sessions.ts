@@ -257,6 +257,31 @@ export const deleteSession = (story: StoryHub, token: string, id: string): Promi
 /** The ids of the sessions in a list answer. */
 export const idsOf = (listed: Told): string[] => (Array.isArray(listed.body?.sessions) ? (listed.body.sessions as SyncEntry[]).map((entry) => entry.sessionId) : []);
 
+/**
+ * Every session a computer can reach through the list, as the door gives it: one answer holds the newest sessions and at most
+ * `limit` of them (the door takes 1 to 200), and the list can be narrowed to a time. The computer asks for the most the door gives,
+ * and while an answer is full asks again for the sessions up to the oldest time it has got (the end of the time is part of it, so
+ * sessions with the same time are not lost), until an answer brings nothing new. `answers` is how many answers it took.
+ */
+export async function listEverySession(story: StoryHub, token: string, limit = 200): Promise<{ entries: SyncEntry[]; answers: number; first: Told }> {
+  const found = new Map<string, SyncEntry>();
+  let first: Told | null = null;
+  let to: string | undefined;
+  let answers = 0;
+  for (; answers < 100; ) {
+    const told = await listSessions(story, token, { limit: String(limit), ...(to === undefined ? {} : { to }) });
+    answers += 1;
+    first ??= told;
+    if (told.status !== 200) throw new Error('新电脑列会话得到 ' + told.status + '：' + told.said.slice(0, 200));
+    const entries = (Array.isArray(told.body?.sessions) ? told.body.sessions : []) as SyncEntry[];
+    const known = found.size;
+    for (const entry of entries) found.set(entry.sessionId, entry);
+    if (entries.length < limit || found.size === known) break;
+    to = entries.map((entry) => entry.updatedAt).sort()[0];
+  }
+  return { entries: [...found.values()], answers, first: first! };
+}
+
 // ---------------------------------------------------------------- sharing a session with a colleague
 
 export interface ShareInput {

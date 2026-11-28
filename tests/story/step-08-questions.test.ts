@@ -651,6 +651,42 @@ test('S08-12 谁上传谁维护：别人不能替他建库，也不能占用或�
   assert.deepEqual(after.definition, before.definition, '他已经建好的库没有被改');
 });
 
+// S08-12, the document he uploads to build his own knowledge base on, the original itself (the knowledge-flow workflow that would build the base on
+// it is not needed here). The page: he builds a base of his own, "谁上传就由谁负责维护", and a base is shared with everybody only when it is set to
+// general. What an upload is read through: the tool every original is read with (get_nodes by its reference), the console's page of an original by
+// its digest, and the command that exports an original. The scene is the one of S08-11 (a Hub with a member and another member). Tested: he reads
+// his own document; another member does not. Not tested: whether the administrator may read it. The page says "管理员也看不到" of what he asks and
+// is told (S08-11) and does not say it of the documents of his own base.
+const UPLOADED = { name: 'my-base.md', words: '合成他自己上传的知识库文档：重传间隔上限是 8192 毫秒' } as const;
+let uploadedOnce: Promise<{ q: QuestionStory; reference: string; sha256: string }> | null = null;
+/** He uploads a plain-text document for his own knowledge base: its reference, and the digest the Hub files it under. */
+const uploadedByHim = (): Promise<{ q: QuestionStory; reference: string; sha256: string }> =>
+  (uploadedOnce ??= (async () => {
+    const q = await questions();
+    const reference = await q.asker.circle.upload(Buffer.from('# 他的知识库文档\n\n' + UPLOADED.words + '。\n'), UPLOADED.name, 'text/markdown');
+    return { q, reference, sha256: reference.replace(/^src:/, '').split('/')[0]! };
+  })());
+/** The pages of the console about an original nobody has a run of: the page of the source by its digest. */
+const NO_RUN = 'run_00000000000000000000000000';
+
+test('S08-12 他搭自己的知识库，上传的文档是他自己的：他自己按引用读得到，内容一字不差', { timeout: 240_000 }, async () => {
+  const { q, reference } = await uploadedByHim();
+  const read = await readOriginal(q.asker.circle, reference);
+  assert.equal(read.isError, false, read.said);
+  assert.ok(read.said.includes(UPLOADED.words), '读到的是他上传的内容：' + read.said);
+});
+
+test('S08-12 他搭自己的知识库，上传的文档是他自己的：另一位成员按引用读不到，在控制台打不开，用他的令牌导不出原件', { timeout: 240_000 }, async () => {
+  const { q, reference, sha256 } = await uploadedByHim();
+  const told = await readOriginal(q.other.circle, reference);
+  assert.equal(told.isError, true, '另一位成员读到了他上传的文档：\n' + told.said);
+  assert.ok(!told.said.includes(UPLOADED.words), '回答里没有内容：\n' + told.said);
+  const web = await consoleViewOfRun(await q.story.console(q.other.user), NO_RUN, sha256);
+  assert.ok(!web.text.includes(UPLOADED.words), '另一位成员在控制台读到了他上传的文档');
+  const exported = await exportOriginal(q.story, sha256, { token: q.other.user.token });
+  assert.ok(exported.bytes === null || !exported.bytes.includes(UPLOADED.words), '另一位成员用 original export 导出了他上传的文档');
+});
+
 // The page also says the administrator can set a base to "only for myself" or to general, and a general base is used by everyone.
 test.todo('S08-12 管理员可以把知识库的权限设成只给自己用，或者设成通用，通用的大家共享使用（缺入口：没有管理员的命令或控制台页面，能列出成员建的知识库、把它的可见范围设成只给自己用或通用）');
 

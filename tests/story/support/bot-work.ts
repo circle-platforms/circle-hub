@@ -12,7 +12,8 @@
 //   - the frame it receives is what handleBot of hub/server/personal-bot.ts hands over: owner (the member's id), op, version,
 //     config, configVersion, route, workspace, limits.concurrencyLimit, mcpDelegation.token, memberSecrets;
 //   - the operations it understands are the ones of ChatOperationV2 in contracts/src/bot.ts: discover, list_conversations,
-//     history, send, new, stop, set_mode, decide, queue_status (their argument names are the contract's);
+//     history, send, new, stop, set_mode, decide, queue_status (their argument names are the contract's; send and new carry an
+//     optional approval mode, which the host takes when it is started with the option reportsMode);
 //   - what it answers is what handleBot reads from an answer and keeps for the conversation: conversation (a UUID), mode
 //     ("auto" or "manual"), status (the values of BotConversationStatusSchema in contracts/src/bot.ts), queue_position (a number
 //     or null) and pending_interaction (a document or null); a refusal carries the code and the status mapHostError of the same
@@ -183,8 +184,19 @@ interface Conv {
 
 const freshConversation = (): Conv => ({ id: randomUUID(), seq: 0, messages: [], requests: new Map(), mode: null, status: 'idle', pending: null, job: null, lastText: '' });
 
+/** How the stand-in host behaves where the contract leaves it open. */
+export interface WorkHostOptions {
+  /**
+   * The host keeps the approval mode the way a host that is the source of it does: it says its mode in every answer it gives about a
+   * conversation (auto until a mode is set to it, the default of the page) and takes the mode a send or a new carries (ChatOperationV2 of
+   * contracts/src/bot.ts has an optional mode on both). What the Hub keeps for a conversation is what handleBot reads out of these answers.
+   * Without the option the host says its mode only after it was set and ignores the mode of a send.
+   */
+  reportsMode?: boolean;
+}
+
 /** Starts the stand-in bot host on the socket the Hub hands the real one its work over; closed when the test ends. */
-export async function startWorkHost(story: StoryHub, t?: { after(fn: () => Promise<void>): void }): Promise<WorkHost> {
+export async function startWorkHost(story: StoryHub, t?: { after(fn: () => Promise<void>): void }, options: WorkHostOptions = {}): Promise<WorkHost> {
   const folder = join(story.hub.records.dataDir, 'bot-runtime');
   await mkdir(folder, { recursive: true, mode: 0o700 });
   await chmod(folder, 0o700);
@@ -218,7 +230,13 @@ export async function startWorkHost(story: StoryHub, t?: { after(fn: () => Promi
   };
   const positionOf = (owner: string): number | null => (waiting.includes(owner) ? waiting.indexOf(owner) + 1 : null);
   /** What the host reports about a conversation with every answer: the fields the Hub keeps for it. */
-  const view = (owner: string, where: Conv) => ({ ...(where.mode === null ? {} : { mode: where.mode }), status: where.status, queue_position: positionOf(owner), pending_interaction: where.pending });
+  const view = (owner: string, where: Conv) => ({
+    ...(where.mode === null && options.reportsMode !== true ? {} : { mode: where.mode ?? 'auto' }),
+    status: where.status,
+    queue_position: positionOf(owner),
+    pending_interaction: where.pending,
+  });
+  const carriedMode = (frame: WorkFrame): Mode | null => (options.reportsMode === true && (frame.op.mode === 'manual' || frame.op.mode === 'auto') ? frame.op.mode : null);
   const leave = (owner: string): void => {
     for (const line of [running, waiting]) {
       const at = line.indexOf(owner);
@@ -261,6 +279,7 @@ export async function startWorkHost(story: StoryHub, t?: { after(fn: () => Promi
       case 'new': {
         leave(owner);
         const fresh = freshConversation();
+        fresh.mode = carriedMode(frame);
         conversations.set(owner, fresh);
         return { body: { conversation: fresh.id, ...view(owner, fresh) } };
       }
@@ -305,6 +324,7 @@ export async function startWorkHost(story: StoryHub, t?: { after(fn: () => Promi
         if (!known(frame.op.conversation)) return missing;
         const request = String(frame.op.request);
         if (where.requests.has(request)) return { body: where.requests.get(request) };
+        where.mode = carriedMode(frame) ?? where.mode;
         const text = String(frame.op.text ?? '');
         const said = append(owner, 'user', text, 'circle', typeof frame.op.replyTo === 'string' ? frame.op.replyTo : undefined);
         where.lastText = text;
@@ -429,10 +449,10 @@ export async function startWorkHost(story: StoryHub, t?: { after(fn: () => Promi
 }
 
 /** A Hub with the stand-in host listening on its private socket; both are closed when the test ends. */
-export async function openWorkHub(t: { after(fn: () => Promise<void>): void }, options: { postgres: TemporaryPostgres; packs?: string[] }): Promise<{ story: StoryHub; host: WorkHost }> {
+export async function openWorkHub(t: { after(fn: () => Promise<void>): void }, options: { postgres: TemporaryPostgres; packs?: string[]; host?: WorkHostOptions }): Promise<{ story: StoryHub; host: WorkHost }> {
   const story = await openStoryHub({ postgres: options.postgres, packs: options.packs ?? [] });
   t.after(() => story.close());
-  const host = await startWorkHost(story, t);
+  const host = await startWorkHost(story, t, options.host);
   return { story, host };
 }
 

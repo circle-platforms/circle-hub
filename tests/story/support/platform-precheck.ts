@@ -368,13 +368,24 @@ export interface Platform {
   close(): Promise<void>;
 }
 
-export async function openPlatform(): Promise<Platform> {
+/** How a scene starts the component. */
+export interface PlatformOptions {
+  /**
+   * The component is started without any function that reads or changes a device: nothing for a check of an item, of the result
+   * channel or of what a device holds, nothing for a repair or a clearing. This is how a component is reached over MCP alone, where
+   * a JSON argument cannot carry a function: what a member's Circle read of the devices is data in the call and is all there is.
+   * `devices` then stays empty: the component never touches it.
+   */
+  withoutDeviceFunctions?: boolean;
+}
+
+export async function openPlatform(options: PlatformOptions = {}): Promise<Platform> {
   const module = await loadComponent();
   const devices = newDevices();
   // The directory of members: whose credential a Bearer token is. The platform asks it on every request.
   const directory = new Map<string, StatedCaller>();
   const server = await module.startAutomationPlatformHttp({
-    store: storeWithDevices(module.AutomationPlatformStore, devices),
+    store: options.withoutDeviceFunctions === true ? new module.AutomationPlatformStore() : storeWithDevices(module.AutomationPlatformStore, devices),
     resolveCaller: (token) => directory.get(token) ?? null,
   });
   const clients = new Map<string, Promise<ComponentClient>>();
@@ -428,8 +439,8 @@ export async function openPlatform(): Promise<Platform> {
 }
 
 /** A platform for one scene, closed when the scene is over. */
-export async function withPlatform<T>(scene: (platform: Platform) => Promise<T>): Promise<T> {
-  const platform = await openPlatform();
+export async function withPlatform<T>(scene: (platform: Platform) => Promise<T>, options: PlatformOptions = {}): Promise<T> {
+  const platform = await openPlatform(options);
   try {
     return await scene(platform);
   } finally {
