@@ -17,6 +17,8 @@ import { count, errorLine, segments, postForm } from './components.ts';
 import { field } from './presentation.ts';
 import { byId, shownVersion } from './packs.ts';
 import { componentEndpointPath } from '../component-path.ts';
+import { componentRows } from './components-page.ts';
+import { componentsPath } from './routes.ts';
 
 export type Circle = ConnectedClient;
 
@@ -281,22 +283,23 @@ async function environmentAdminForms(ctx: PageContext, executors: readonly Execu
 }
 
 /**
- * The components this Hub hosts in its own process (D06 R[8]), as the page of the business systems shows them: provided by this Hub,
- * read-only, with no address and no account to enter. Nothing here is a form: the component needs none, and what a connected
- * system is configured with is not what this is. Empty when the Hub hosts none.
+ * The components this Hub hosts in its own process (D06 R[8]), as the page of the business systems shows them: one line for each,
+ * provided by this Hub (or not started), read-only, with no address and no account to enter, and one link to the page of the components
+ * (/console/components), which says the rest. Nothing here is a form: the component needs none, and what a connected system is
+ * configured with is not what this is. Empty when the Hub hosts none and tried none.
  */
 export function hostedComponentsCard(ctx: PageContext): Html {
-  const components = [...(ctx.deps.components ?? [])].sort((a, b) => a.id.localeCompare(b.id));
-  if (components.length === 0) return html``;
+  const rows = componentRows(ctx.deps);
+  if (rows.length === 0) return html``;
   return card(
-    { title: '本 Hub 提供的组件', hint: '这些组件跑在 Hub 自己的进程里，成员用自己的 Hub 令牌调用：不用填地址，也不用填账号，这里只读。' },
+    { title: '本 Hub 提供的组件', hint: '这些组件跑在 Hub 自己的进程里，成员用自己的 Hub 令牌调用：不用填地址，也不用填账号，这里只读。', tail: link(componentsPath(), '查看全部组件') },
     table(
       ['组件', '来源', '入口', '成员怎么用'],
-      components.map((component) => [
-        component.title,
-        chip('由本 Hub 提供', 'judgment'),
-        code(componentEndpointPath(component.id)),
-        '成员的 Circle 用地址连上这个 Hub 以后，它的工具作为一个 MCP 服务器条目出现；条目缺了，重新连接 Hub。',
+      rows.map((row) => [
+        row.title ?? `第 ${row.place} 个托管组件`,
+        row.component === null ? chip('没有启动', 'fail') : chip('由本 Hub 提供', 'judgment'),
+        row.id === null ? html`<span class="t-unknown">未知</span>` : code(componentEndpointPath(row.id)),
+        row.component === null ? '没有启动，原因记在管理员日志里。' : '成员的客户端用地址连上这个 Hub 以后，它的工具作为一个 MCP 服务器条目出现；条目缺了，重新连接 Hub。',
       ]),
     ),
   );

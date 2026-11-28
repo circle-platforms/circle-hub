@@ -1,3 +1,4 @@
+import { componentsPage } from './components-page.ts';
 import { connectionsPage } from './connections.ts';
 import { healthPage } from './health.ts';
 import { jobPage } from './manage.ts';
@@ -42,6 +43,7 @@ export const ROUTES: Record<string, Route> = {
   bot: (ctx, rest, options, session) => (rest.length === 0 ? botPage(ctx, bridgeRun(options, session)) : Promise.resolve(neutralPage(ctx))),
   rebuild: (ctx, rest) => (rest.length === 0 ? Promise.resolve(needsRebuildPage(ctx, ctx.rebuildNeeded ?? null)) : Promise.resolve(neutralPage(ctx))),
   health: (ctx, rest, options) => (rest.length === 0 && ctx.admin ? healthPage(ctx, options.observation, options.log) : Promise.resolve(neutralPage(ctx))),
+  components: (ctx, rest, options) => (rest.length === 0 && ctx.admin ? componentsPage(ctx, options.log) : Promise.resolve(neutralPage(ctx))),
   team: (ctx, rest) => {
     if (rest.length === 0) return teamPage(ctx);
     if (rest.length === 1) return rest[0].startsWith('tm_') ? teamDetailPage(ctx, rest[0]) : teamPage(ctx, rest[0]);
