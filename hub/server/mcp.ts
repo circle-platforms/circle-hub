@@ -36,7 +36,7 @@ import type { ClientDeclaration } from '../../contracts/src/spaces.ts';
 import { callTool, internalError, listTools, supportsReadCancellation, type CallState, type ToolCall } from './tools.ts';
 import { beginObservedCall } from './inflight-calls.ts';
 import { retainReadReply } from './read-replies.ts';
-import { authenticateAccessOnly, CONSOLE_SESSION_REFUSED } from './access-auth.ts';
+import { authenticateAccessOnly, CONSOLE_SESSION_REFUSED, type AccessAuthResult } from './access-auth.ts';
 import { identifyRequest } from './request-entry.ts';
 import { privateDiagnosticScope, rejectedDiagnostics } from './call-diagnostics.ts';
 import { bearerToken } from './token-echo.ts';
@@ -257,16 +257,24 @@ export function sendUnauthenticated(request: IncomingMessage, response: ServerRe
   sendRpcError(response, 401, -32001, UNAUTHENTICATED, { 'www-authenticate': challenge.join(', '), connection: 'close' });
 }
 
+/**
+ * Who is calling the Hub's MCP endpoint or the endpoint of a hosted component: the access token of the Bearer header or, as the bot
+ * host's, the short-lived credential the Hub gave it for a member (bot-delegation.ts). The caller is that member with his rights and no
+ * more, and a console session's token is refused. Both endpoints take their callers from here, so that they accept exactly the same.
+ */
+export async function authenticateCaller(options: Pick<McpOptions, 'deps' | 'verifyBotDelegation'>, credential: string | null): Promise<AccessAuthResult> {
+  const access = await authenticateAccessOnly(options.deps.records.principals, credential);
+  if (access.ok || access.reason !== 'unauthenticated' || !options.verifyBotDelegation) return access;
+  const delegated = await options.verifyBotDelegation(credential);
+  return delegated ? { ok: true, ...delegated } : access;
+}
+
 export async function handleMcp(request: IncomingMessage, response: ServerResponse, options: McpOptions, limit: number): Promise<void> {
   const started = performance.now();
   const { deps } = options;
   const authorization = request.headers.authorization;
   const credential = typeof authorization === 'string' ? authorization : null;
-  let access = await step('authenticate', () => authenticateAccessOnly(deps.records.principals, credential), { type: 'guardrail' });
-  if (!access.ok && access.reason === 'unauthenticated' && options.verifyBotDelegation) {
-    const delegated = await options.verifyBotDelegation(credential);
-    if (delegated) access = { ok: true, ...delegated };
-  }
+  const access = await step('authenticate', () => authenticateCaller(options, credential), { type: 'guardrail' });
   if (!access.ok) {
     request.resume();
     if (access.reason === 'console_session') {

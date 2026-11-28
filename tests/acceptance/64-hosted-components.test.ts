@@ -10,9 +10,13 @@
 //   - no token is a 401 with the challenge, a console session's token is refused, and so is a caller named in an argument who is
 //     not the token's member;
 //   - an administrator finds the member's calls in the call log;
+//   - the credential the Hub hands the member's bot host works at the component as that member, who sees only what is shared with him,
+//     books as himself and leaves his own line in the trail, and a changed credential is a 401;
 //   - a booking made through the test-bed workflow on the same devices is held in the component's listing without a restart.
 // Synthetic names and addresses only (192.0.2.0/24); no device is read or written.
 import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -21,6 +25,7 @@ import { addSyntheticExecutor } from '../../hub/dispatch/testing/credentials.ts'
 import { definition as bookingExecutorDefinition } from '../../hub/dispatch/testing/definition.ts';
 import { createApp } from '../../hub/server/app.ts';
 import { assembleHub, type AssembledHub } from '../../hub/server/assemble/hub.ts';
+import { chatPath, setBotProfile } from '../../hub/server/personal-bot.ts';
 import { SYNTHETIC_CONSOLE_PASSWORD } from '../../hub/server/testing.ts';
 import { createTestHub, type TestHub, type TestUser } from '../../hub/server/testing-real.ts';
 import { startPostgres, type TemporaryPostgres } from '../../hub/testing/postgres.ts';
@@ -260,6 +265,56 @@ describe('scenario 64: the Hub brings up the automation environment component by
     const byTool = (await first.records.callLog.query(first.admin.principal, { tool: 'bed/acquire', limit: 50 })).items;
     assert.ok(byTool.some((line) => line.user === colleague.user.id));
     assert.deepEqual((await first.records.callLog.query(outsider.principal, { limit: 200 })).items.filter((line) => line.user === colleague.user.id), []);
+  });
+
+  test('the credential the Hub hands the member\'s bot host works at the component as that member: he sees only what is shared with him, books as himself, and his own line is in the trail', async () => {
+    // A stand-in for the bot host on the private socket, which keeps what the Hub hands it for a member and answers each frame with a success
+    const frames: Array<{ owner: string; mcpDelegation?: { token: string; url: string } }> = [];
+    const host = createServer(async (request, response) => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of request) chunks.push(chunk as Buffer);
+      frames.push(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+      response.setHeader('content-type', 'application/json');
+      response.end(JSON.stringify({ ok: true, accepted: true }));
+    });
+    await new Promise<void>((resolve) => host.listen(join(first.records.dataDir, 'bot-runtime', 'host.sock'), resolve));
+    try {
+      await setBotProfile(first.records.vault, { name: '合成机器人', protocol: 'openai', endpoint: 'https://model.example.invalid/v1', model: 'demo', key: 'synthetic-model-key' });
+      const credentialOf = async (who: TestUser): Promise<{ token: string; url: string }> => {
+        const reply = await fetch(current.url + chatPath, { method: 'POST', headers: { authorization: 'Bearer ' + who.token, 'content-type': 'application/json', 'bot-client-version': '1.18.1' }, body: JSON.stringify({ action: 'discover' }) });
+        assert.equal(reply.status, 200);
+        const given = frames.filter((frame) => frame.owner === who.user.id).at(-1)?.mcpDelegation;
+        assert.ok(given, 'the Hub handed the host a credential for him');
+        return given;
+      };
+      // The host uses it as the Circle of a member uses his token: at the endpoint the discovery document lists, as the Bearer
+      const botOf = (who: TestUser, credential: { token: string }): Promise<Door> => door(COMPONENT, { ...who, token: credential.token });
+      const colleagueBot = await credentialOf(colleague);
+      const outsiderBot = await credentialOf(outsider);
+      assert.notEqual(colleagueBot.token, colleague.token, 'it is not the member\'s own token');
+
+      // What he sees is what is shared with him, and the outsider's bot sees nothing
+      const colleagueDoor = await botOf(colleague, colleagueBot);
+      assert.deepEqual((await colleagueDoor.call('bed/list')).data.beds.map((bed: { bed_id: string }) => bed.bed_id), ['bed-env']);
+      assert.deepEqual((await (await botOf(outsider, outsiderBot)).call('bed/list')).data.beds, []);
+      assert.equal((await (await botOf(outsider, outsiderBot)).call('bed/acquire', { bed_id: 'bed-env' })).data.code, 'permission_denied');
+      // He books through the bot: the booking is his, the trail says he did it, and the owner is told who holds the environment
+      const booked = await colleagueDoor.call('bed/acquire', { bed_id: 'bed-env' });
+      assert.equal(booked.isError, false, booked.text);
+      const number = String(booked.data.booking_id);
+      assert.deepEqual((await leaseRows()).map((row) => [row.key, row.user, row.run]), [['bed/bed-env/afamx0', colleague.user.id, number], ['bed/bed-env/client0', colleague.user.id, number]]);
+      assert.equal((await bedsOf(owner)).find((bed) => bed.bed_id === 'bed-env')?.occupancy?.holder, colleague.user.name);
+      assert.equal((await colleagueDoor.call('bed/release', { bed_id: 'bed-env', booking_id: number })).isError, false);
+      assert.deepEqual((await trail('bed-env')).slice(-2).map((entry) => [entry.action, entry.actor_id]), [['acquire', colleague.user.id], ['release', colleague.user.id]]);
+      // A credential with one character changed is nobody: the component answers as it answers a made-up token
+      const changed = colleagueBot.token.slice(0, -1) + (colleagueBot.token.endsWith('0') ? '1' : '0');
+      const headers = { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: 'Bearer ' + changed };
+      const initialize = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'synthetic', version: '0' } } });
+      assert.equal((await requestHttp(current.port, COMPONENT, { method: 'POST', headers, body: initialize })).status, 401);
+      assert.equal((await requestHttp(current.port, '/mcp', { method: 'POST', headers, body: initialize })).status, 401, 'as /mcp answers it');
+    } finally {
+      await new Promise<void>((resolve) => host.close(() => resolve()));
+    }
   });
 
   test('a booking made through the test-bed workflow on the same devices is held in the component\'s listing without a restart, and its end is seen too', async () => {
