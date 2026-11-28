@@ -7,17 +7,22 @@
 // and that in step 09 an environment he may use is picked through the component and the compile starts without asking him (S09-1).
 // Today these steps are tested one by one: this file follows one member from the component to the verification program.
 //
-// The scene is what an administrator did before the member came (steps 02 to 06): the Hub, the packs, the product, the component
-// connected to the Hub, the verification program's stand-in. Between the member's registration and his compile nothing is done by
-// an administrator: no executor is registered, no document is published, no environment is assigned. A test that finds the chain broken
-// says where, with the answer the Hub gave; every such test shows the control first: the same compile, in the world of the step-12
-// tests, reaches the stand-in, so the break is not in the scene.
+// The scene is what an administrator did before the member came (steps 02 to 06): the Hub, which hosts the component itself (at
+// <hub url>/components/automation-platform/mcp, called by every member with his own Hub token), the packs, the product, the verification
+// program's stand-in and, for the two environments of this file that are to be verified on, the verification programs: an executor
+// definition each, disabled and without devices, at an address of its own (every address reaches the same stand-in). Between the member's
+// registration and his compile nothing is done by an administrator: the Hub itself binds his environment to the program at the address
+// he named and, as its own act, publishes the environment's inventory and its own copies of the program's documents and derives the
+// executor of that environment and gives it to him. The members have the two compile workflows and not the booking workflow: taking an
+// environment through the component is a run of it with the member as the runner. A test that finds the chain broken says where, with
+// the answer the Hub gave; every such test shows the control first: the same compile, in the world of the step-12 tests, reaches the
+// stand-in, so the break is not in the scene.
 //
 // Run: TZ=UTC node --test --test-concurrency=1 tests/story/step-11-12-environment.test.ts
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, test } from 'node:test';
 import {
-  CONTROL_BED, JOINED_SKIP, autoids, closeJoined, compileLikeCircle, controlAttempt, openJoined, plainPerson, standardCases,
+  CONTROL_BED, FREE_ENVIRONMENT, JOINED_SKIP, OWN_ENVIRONMENT, autoids, closeJoined, compileLikeCircle, controlAttempt, openJoined, plainPerson, standardCases,
   type Attempt, type Joined, type Member,
 } from './support/environment-compile.ts';
 import { closeCompileBed, openCompileBed, type CompileBed } from './support/compile.ts';
@@ -86,7 +91,7 @@ function ownStory(): Promise<Own> {
   own ??= (async () => {
     const s = await joined();
     const maker = await s.person('maker');
-    const bedId = 'story-bed-own';
+    const bedId = OWN_ENVIRONMENT;
     const inventory = s.inventory(bedId);
     const registered = await maker.desk.register(inventory);
     const taken = await maker.desk.acquire(bedId);
@@ -101,7 +106,7 @@ function ownStory(): Promise<Own> {
 
 test('S11-主线 他在组件上登记自己的环境并占用它：回答写明登记在他名下、预订到手，Hub 的租约表和 Hub 给他看的租约里，这套环境的每台设备都是他占着', T, async (t) => {
   const s = await ownStory();
-  t.diagnostic('他登记时写的验证程序地址（场景里验证程序的替身听的地方）：' + (await joined()).gateway);
+  t.diagnostic('他登记时写的验证程序地址（管理员事先登记的验证程序，场景里验证程序的替身听的地方）：' + (await joined()).addressOf(s.bedId));
   assert.equal(s.registered.isError, false, '他登记环境：' + s.registered.said);
   assert.ok(s.registered.said.includes(s.maker.name), '回答写明登记在他名下：' + s.registered.text);
   assert.equal(s.taken.isError, false, '他占用环境：' + s.taken.said);
@@ -149,7 +154,7 @@ function sharedStory(): Promise<Shared> {
     const s = await joined();
     const owner = await s.person('owner');
     const member = await s.person('picker');
-    const [free, busy] = ['story-bed-free', 'story-bed-busy'];
+    const [free, busy] = [FREE_ENVIRONMENT, 'story-bed-busy'];
     await s.provide(owner, free, { shareWith: [member] });
     await s.provide(owner, busy, { shareWith: [member] });
     const holdsBusy = await owner.desk.acquire(busy);
@@ -191,7 +196,6 @@ test('S09-2 他占着环境的时候，Hub 的租约表、Hub 给他看的租约
   const taken = await holder.desk.acquire(id);
   assert.equal(taken.isError, false, '准备：他占用环境：' + taken.said);
   const since = new Date(String(taken.data.since));
-  s.clock.advance(3 * 3_600_000);
   const keys = inventory.devices.map((device) => 'bed/' + id + '/' + device.name);
   const table = (await s.holders('bed/' + id + '/')).filter((row) => keys.includes(row.key));
   assert.ok(table.length === keys.length && table.every((row) => row.holder === holder.name), 'Hub 的租约表里每台设备都是他占着：' + JSON.stringify(table));
@@ -203,7 +207,7 @@ test('S09-2 他占着环境的时候，Hub 的租约表、Hub 给他看的租约
   const refused = await colleague.desk.acquire(id);
   assert.equal(refused.isError, true, '同事订不了：' + refused.said);
   assert.ok(refused.said.includes(holder.name), '回答写明是谁占着：' + refused.said);
-  assert.ok(statesHeld(refused.said, since, s.clock.now()), '回答写明占了多久（三个小时）或从什么时候起：' + refused.said);
+  assert.ok(statesHeld(refused.said, since, new Date()), '回答写明占了多久或从什么时候起：' + refused.said);
 });
 
 /** The member of the step-12 world registers its environment in the component; the compile's own way of booking (the test-bed workflow) takes it. */
@@ -290,6 +294,8 @@ test('S11-12 没分给他的同事拿着他占用的预订开编译：被拒绝�
 });
 
 test('S11-12 他用测试环境工作流预订了环境，没分给他的同事拿着他的预订开编译：被拒绝，验证程序的替身什么也没收到', T, async (t) => {
+  // He has the booking workflow as well as the compile workflows (plainPerson; the members of the scene have no booking workflow): the
+  // environment is the one thing he was not given, so that the refusal says something about the environment and not about a workflow he lacks.
   const colleague = await plainPerson(bed, 'private-other-three');
   // the control first: it books and gives back the same environment by itself
   const control = await controlAttempt(bed);

@@ -273,6 +273,16 @@ export interface Compile {
   choices?: Record<string, PlanChoice>;
 }
 
+/**
+ * The documents the runs of a compile carry (its inputs contract, profile and inventory), each as a reference: doc:doc:<name>, or
+ * doc:doc:<name>@<sha256> with its revision. The start tool of the compile pack names them in its record for the booking.
+ */
+export interface CompileDocuments {
+  contract: string;
+  profile: string;
+  inventory: string;
+}
+
 export interface StartOptions {
   member?: TestUser;
   cases: CaseSpec[];
@@ -291,6 +301,17 @@ export interface StartOptions {
   predecessor?: string;
   /** The recomposition run this mind map's recomposition continues (the mind map is a new version of an earlier one). */
   recomposePredecessor?: string;
+  /**
+   * The compile documents of the booked environment, when it is not the bed of this world: the three references the start tool of the compile
+   * names for the booking. The plan run and the verification run (and the open record the closing and stop tools read) carry these instead of
+   * runner-contract, runtime-profile and bed-topology. Default: the documents of this world.
+   */
+  documents?: CompileDocuments;
+  /**
+   * The name of the booked environment, when it is not the bed of this world: the plans of this compile (handIn) and of its verification
+   * (verify) write it as their bucket, which the runs check against the profile and the inventory of the environment. Default: BED.
+   */
+  environment?: string;
 }
 
 /** What a plan of one case looks like when it is handed in; the default is the correct plan for the case. */
@@ -421,6 +442,11 @@ export interface CompileBed {
   /** The number of the bed's executor (its booking environment) and the resource keys of the bed. */
   executor: string;
   keys: string[];
+  /**
+   * Opens one more loopback listener of the bed's gateway and returns its address; it is closed with the bed. It is the same stand-in: what
+   * reaches any of its addresses is counted in gateway, and it answers the same way. For the address of a second verification program.
+   */
+  anotherGatewayAddress(): Promise<string>;
   /** An MCP connection of a person, optionally as another client session (the same connection for the same session). */
   connect(as: TestUser, session?: string): Promise<McpClient>;
   /** Closes a connection of this bed (the person's own client leaves). */
@@ -565,6 +591,7 @@ async function buildBed(): Promise<CompileBed> {
     requireOsIsolation: true,
   });
   let endpoint: Awaited<ReturnType<typeof startEndpoint>> | undefined;
+  const moreEndpoints: Array<Awaited<ReturnType<typeof startEndpoint>>> = [];
   try {
     const hub = world.hub;
     const admin = hub.admin;
@@ -593,7 +620,8 @@ async function buildBed(): Promise<CompileBed> {
 
     // The gateway: the loopback executor the Hub dispatches to.
     const gateway = playGateway();
-    endpoint = await startEndpoint([...definition('x').allowed_tools, 'inspect_seat'], (name, args, response) => gateway.handle(name, args, response));
+    const listenAsGateway = () => startEndpoint([...definition('x').allowed_tools, 'inspect_seat'], (name, args, response) => gateway.handle(name, args, response));
+    endpoint = await listenAsGateway();
     const certification = await hub.records.artifacts.ingest({
       bytes: Buffer.from('synthetic ownership certification of the story bed'),
       mediaType: 'text/plain',
@@ -654,9 +682,16 @@ async function buildBed(): Promise<CompileBed> {
       return connected.get(key)!;
     };
     const inventory = { external: 'doc:doc:bed-topology' };
-    const inputsOf = (subject: string) => ({ subject: { reference: subject }, contract: { external: 'doc:doc:runner-contract' }, profile: { external: 'doc:doc:runtime-profile' }, inventory });
-    const planOf = (spec: CaseSpec, original: Buffer, choice: PlanChoice | undefined) => {
+    // the documents of this world, unless the compile names those of the environment it was booked on
+    const inputsOf = (subject: string, documents?: CompileDocuments) => ({
+      subject: { reference: subject },
+      contract: { external: documents?.contract ?? 'doc:doc:runner-contract' },
+      profile: { external: documents?.profile ?? 'doc:doc:runtime-profile' },
+      inventory: documents === undefined ? inventory : { external: documents.inventory },
+    });
+    const planOf = (spec: CaseSpec, original: Buffer, choice: PlanChoice | undefined, environment?: string) => {
       const data = goodData();
+      if (environment !== undefined) data.bucket = environment;
       const step = choice?.step ?? spec.step ?? GOOD_STEP;
       data.steps[0].args = [step];
       // the case undoes what it configured: the same command without its last word (the value), behind a "no"
@@ -675,7 +710,7 @@ async function buildBed(): Promise<CompileBed> {
         if (choice?.skip !== undefined) {
           return { item: item.id, handling: 'skipped', reason: choice.skip.reason ?? '资料定不了：' + choice.skip.missing, missing: choice.skip.missing, exit: { action: 'request', request_kind: 'clarification', audience: { user: compile.member.user.id }, due: new Date(Date.now() + 86_400_000).toISOString() } };
         }
-        const plan = planOf(spec, compile.original, choice);
+        const plan = planOf(spec, compile.original, choice, compile.options.environment);
         if (compile.recomposition !== undefined) attachRecompositionFields(item, compile.recomposition.resultRef, plan.data);
         return { item: item.id, handling: 'handled', context: sha256Hex('context of ' + item.id + ' ' + JSON.stringify(plan.data)), slots: { plan: [plan] } };
       }),
@@ -686,6 +721,11 @@ async function buildBed(): Promise<CompileBed> {
     const open: CompileBed = {
       world, admin, member, other, product, site, gateway, executor: registered.id, keys: configured.resources, scratch: staged,
       connect: clientOf,
+      async anotherGatewayAddress() {
+        const listener = await listenAsGateway();
+        moreEndpoints.push(listener);
+        return listener.endpoint;
+      },
       async disconnect(as, session) {
         const key = sessionKey(as, session);
         await connected.get(key)?.close().catch(() => undefined);
@@ -743,7 +783,7 @@ async function buildBed(): Promise<CompileBed> {
           product: product.names[0],
           build: site.RELEASED,
           predecessor: options.predecessor ?? options.booking,
-          inputs: { ...inputsOf(subject), ...(recomposition === undefined ? {} : { recomposition_run: { reference: recomposition.runRef }, recomposition_result: { reference: recomposition.resultRef } }) },
+          inputs: { ...inputsOf(subject, options.documents), ...(recomposition === undefined ? {} : { recomposition_run: { reference: recomposition.runRef }, recomposition_result: { reference: recomposition.resultRef } }) },
           ...(Object.keys(parameters).length === 0 ? {} : { parameters }),
         });
         const compile: Compile = { member: owner, cases: options.cases, subject, original, booking: options.booking, planRun: started.out.run?.run ?? '', items: new Map(), started: started.out, options, ...(recomposition === undefined ? {} : { recomposition }), ...(recomposing === undefined || recomposing.out.acceptance === 'accepted' ? {} : { recomposing }) };
@@ -757,7 +797,8 @@ async function buildBed(): Promise<CompileBed> {
         return answer.out;
       },
       async recompileOne(compile, autoid, choices) {
-        const one = await open.startCompile({ cases: compile.cases, booking: compile.booking, autoid });
+        const { documents, environment } = compile.options;
+        const one = await open.startCompile({ cases: compile.cases, booking: compile.booking, autoid, ...(documents === undefined ? {} : { documents }), ...(environment === undefined ? {} : { environment }) });
         assert.ok(one.planRun, '只编这一条的编译开得出来：' + JSON.stringify(one.started.errors));
         await open.handIn(one, choices ?? compile.choices ?? {});
         const verification = await open.verify(one);
@@ -791,7 +832,7 @@ async function buildBed(): Promise<CompileBed> {
           build: site.RELEASED,
           predecessor: compile.planRun,
           inputs: {
-            ...inputsOf(compile.subject),
+            ...inputsOf(compile.subject, compile.options.documents),
             workbook: { reference },
             ...(compile.recomposition === undefined ? {} : { recomposition_run: { reference: compile.recomposition.runRef }, recomposition_result: { reference: compile.recomposition.resultRef } }),
             ...(compile.items.size > 1 ? { plan_result: { run: compile.planRun } } : {}),
@@ -819,7 +860,7 @@ async function buildBed(): Promise<CompileBed> {
           ...(compile.recomposition === undefined ? {} : { recompose_run: compile.recomposition.run }),
           booking: compile.booking,
           ...(options.tookBooking === false ? {} : { booking_acquired: true }),
-          inventory: 'doc:doc:bed-topology',
+          inventory: compile.options.documents?.inventory ?? 'doc:doc:bed-topology',
         }));
         const notesFile = join(directory, 'notes.json');
         await writeFile(notesFile, JSON.stringify({ cases: notes }));
@@ -841,7 +882,7 @@ async function buildBed(): Promise<CompileBed> {
         const directory = await mkdtemp(join(staged, 'stop-'));
         // what the workflow keeps beside its state: the open record (which booking the compile took) and, once it is in a step, a checkpoint
         const openFile = join(directory, 'open-compile.json');
-        await writeFile(openFile, JSON.stringify({ schema: 'open-compile@1', ready: true, plan_run: compile.planRun, ...(compile.recomposition === undefined ? {} : { recompose_run: compile.recomposition.run }), booking: compile.booking, booking_acquired: true, inventory: 'doc:doc:bed-topology' }));
+        await writeFile(openFile, JSON.stringify({ schema: 'open-compile@1', ready: true, plan_run: compile.planRun, ...(compile.recomposition === undefined ? {} : { recompose_run: compile.recomposition.run }), booking: compile.booking, booking_acquired: true, inventory: compile.options.documents?.inventory ?? 'doc:doc:bed-topology' }));
         const state = join(directory, 'pipeline.json');
         if (options.at !== undefined) {
           const checkpoint = { schema: 'compile-checkpoint@1', node: options.at === 'merging' ? 'merge_step' : 'wait_returns', idempotency: {}, refusals: 0, verified: 0, counted_refusals: [], resubmitted_merges: {}, stopped_unsent: {}, batch_merges: {} };
@@ -888,6 +929,7 @@ async function buildBed(): Promise<CompileBed> {
       },
       async close() {
         for (const client of connected.values()) await client.close().catch(() => undefined);
+        for (const listener of moreEndpoints) await listener.close().catch(() => undefined);
         await endpoint?.close().catch(() => undefined);
         await world.close().catch(() => undefined);
         await rm(staged, { recursive: true, force: true });
