@@ -15,7 +15,7 @@
 //   S11-9   the passwords of the jump host and the devices             Circle's side, not written here
 //   S11-10  the onboarding broke off halfway                            (through the component: the progress it keeps for the environment)
 //   S11-11  the jump host has no Internet: copy the program with scp   (the text given to the model)
-//   S11-12  whose the environment is when the onboarding is done       (through the Hub's test-bed, and through the component)
+//   S11-12  whose the environment is when the onboarding is done       (the member registers it through the component, the Hub binds it)
 //   S11-13  the environment is not his, or somebody holds it           (live tests)
 //
 // The automation environment component (packs/system/automation-platform) is an MCP server of its own whose tools have names that
@@ -43,6 +43,7 @@ import {
   acquire,
   askDevice,
   declareDeviceBed,
+  declareProgramBed,
   forceRelease,
   lackingOwnerAndHolder,
   leaseRows,
@@ -53,6 +54,7 @@ import {
   register,
   release,
   search,
+  shareBed,
   startInstall,
   type DeviceWorld,
   type InstallAttempt,
@@ -1291,14 +1293,18 @@ test('S11-11 上机验证仍然经 Hub 核对以后才做：给大模型的提�
 
 // ---------------------------------------------------------------------------------------------------------------- S11-12
 // Target: when the onboarding is done the environment is his; by default only he can use it. To let a colleague use it, step 14.
-// Today: an environment that is already in the Hub's inventory he can enter under his own name (the test-bed workflow's register);
-// the inventory and the registration of the booking environment are the administrator's to make.
+// The scene is what an administrator did before the member came: the verification program of the environment, an executor disabled
+// and with no devices at the address of the gateway that stands for the devices (declareProgramBed). The member registers the
+// environment himself, through the component the Hub hosts, naming that address and the devices the gateway knows; the Hub binds it
+// (decision 202): it makes the environment's inventory document and its executor, and gives the executor to him. So the environment
+// is registered to his name, the administrator's lease list shows him as its owner, and he books it without anybody assigning him
+// anything, by his own act. Nobody else was given it, and nobody can make it theirs by writing its name.
 // Whether another member cannot see or book it before it is shared with him is step 14's case 1 (tests/story/step-14-sharing.test.ts:
 // "S14-1 ... 分享之前，他搜索看不到这套环境", "S14-1 ... 分享之前，他订不了这套环境，什么也没占下"), not repeated here.
 
 /** The owner registers an environment; an administrator, the owner and a colleague who has the workflow and was not given it look at it. */
 let ownedScene: Promise<{
-  rig: Awaited<ReturnType<typeof declareDeviceBed>>;
+  rig: Awaited<ReturnType<typeof declareProgramBed>>;
   owner: Awaited<ReturnType<typeof memberOf>>;
   registered: Told;
   rows: Awaited<ReturnType<typeof leaseRows>>;
@@ -1309,11 +1315,11 @@ let ownedScene: Promise<{
 }> | null = null;
 function owned() {
   ownedScene ??= (async () => {
-    const rig = await declareDeviceBed(dw, 'owned');
+    const rig = await declareProgramBed(dw, 'owned');
     const owner = await memberOf(dw, 'synthetic-owner');
     const colleague = await memberOf(dw, 'synthetic-colleague');
     const [a, b, admin] = [await dw.world.mcp(owner), await dw.world.mcp(colleague), await dw.world.mcp(dw.world.hub.admin)];
-    const registered = await register(a, rig.inventory, rig.bed);
+    const registered = await register(dw, owner, rig);
     const rows = await leaseRows(dw, rig);
     const adminSees = await search(admin, rig.inventory);
     const colleagueSees = await search(b, rig.inventory);
@@ -1455,10 +1461,12 @@ test('S11-12 初始化完成以后这套环境归他：别的成员在调用里�
 // name) and to say whose the environment is and who holds it. The setting itself is Circle's.
 // Today: all of it is refused (the device is not asked, nothing is sent, the hold stays), but the refusal says neither whose the
 // environment is nor who holds it.
+// The scene is the one of S11-12: the administrator registered only the verification program of the environment; the owner registered
+// the environment himself through the component and let a colleague use it (the component shares by assigning the executor the Hub made).
 
 /** An environment one member owns and another holds; a third member, who owns nothing of it and was not given it, tries everything. */
 let foreignScene: Promise<{
-  rig: Awaited<ReturnType<typeof declareDeviceBed>>;
+  rig: Awaited<ReturnType<typeof declareProgramBed>>;
   owner: Awaited<ReturnType<typeof memberOf>>;
   holder: Awaited<ReturnType<typeof memberOf>>;
   outsider: Awaited<ReturnType<typeof memberOf>>;
@@ -1473,14 +1481,15 @@ let foreignScene: Promise<{
 }> | null = null;
 function foreign() {
   foreignScene ??= (async () => {
-    const rig = await declareDeviceBed(dw, 'foreign');
+    const rig = await declareProgramBed(dw, 'foreign');
     const owner = await memberOf(dw, 'synthetic-bed-owner');
     const holder = await memberOf(dw, 'synthetic-bed-holder');
     const outsider = await memberOf(dw, 'synthetic-outsider');
-    const [a, c, b] = [await dw.world.mcp(owner), await dw.world.mcp(holder), await dw.world.mcp(outsider)];
-    const registered = await register(a, rig.inventory, rig.bed);
+    const [c, b] = [await dw.world.mcp(holder), await dw.world.mcp(outsider)];
+    const registered = await register(dw, owner, rig);
     assert.equal(registered.isError, false, 'setup: the owner registers the environment:\n' + registered.said);
-    await lendBed(dw, rig, holder);
+    const shared = await shareBed(dw, owner, rig, holder);
+    assert.equal(shared.isError, false, 'setup: the owner lets the colleague use it:\n' + shared.said);
     const held = await acquire(c, rig.inventory, rig.bed, WHOLE_BED);
     assert.equal(held.isError, false, 'setup: the colleague the environment was given to books it:\n' + held.said);
     const booking = held.run!;
@@ -1489,7 +1498,7 @@ function foreign() {
     const ask = await askDevice(b, rig.inventory, { booking, device: DUT0, line: ASKED_LINE });
     const force = await forceRelease(b, rig.inventory, rig.bed, '占着不放，我要用');
     const holdsAfterForce = (await leaseRows(dw, rig)).filter((row) => row.holder !== null).map((row) => row.holder);
-    const registration = await register(b, rig.inventory, rig.bed);
+    const registration = await register(dw, outsider, rig);
     const install = await startInstall(dw, b, rig, booking);
     const submitted = await install.submit();
     await install.settle();
@@ -1554,12 +1563,12 @@ test('S11-13 他要登记的环境已经登记在同事名下：被拒绝，回�
 });
 
 test('S11-13 环境是他自己的，但同事占着：他去读设备输出，被拒绝，回答写明现在谁占着', SLOW, async () => {
-  const rig = await declareDeviceBed(dw, 'own-held');
+  const rig = await declareProgramBed(dw, 'own-held');
   const owner = await memberOf(dw, 'synthetic-own-owner');
   const holder = await memberOf(dw, 'synthetic-own-holder');
   const [a, c] = [await dw.world.mcp(owner), await dw.world.mcp(holder)];
-  assert.equal((await register(a, rig.inventory, rig.bed)).isError, false, 'setup: he registers his environment');
-  await lendBed(dw, rig, holder);
+  assert.equal((await register(dw, owner, rig)).isError, false, 'setup: he registers his environment');
+  assert.equal((await shareBed(dw, owner, rig, holder)).isError, false, 'setup: he lets the colleague use it');
   const held = await acquire(c, rig.inventory, rig.bed, WHOLE_BED);
   assert.equal(held.isError, false, 'setup: the colleague it was given to books it:\n' + held.said);
   const read = await readDevice(a, rig.inventory, { booking: held.run!, device: DUT0, line: PEERS_LINE });

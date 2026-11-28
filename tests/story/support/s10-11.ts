@@ -9,6 +9,13 @@
 // booked environment (the bed-install workflow) is the lightest workflow of this repository that goes that whole way, so it
 // stands for a compile here: the device checks, what is sent and what the member is told are the same ones.
 //
+// Two kinds of environment stand behind a gateway here. One an administrator onboarded by hand (declareDeviceBed: its inventory
+// document and its executor, which he lends to a member with lendBed). The other a member onboarded himself (declareProgramBed): what
+// an administrator did before the member came is register the verification program of the scene, an executor disabled and with no
+// devices at the address of the gateway; the member then registers his environment through the component the Hub hosts (register,
+// with his own token), naming that address and the devices the gateway knows; the Hub binds it, makes the environment's inventory
+// document and its executor, and gives the executor to him (decision 202). Nobody assigns him anything: that is his own act.
+//
 // Everything is synthetic: the Hub is assembled in this process on a temporary PostgreSQL (hub/server/testing-real.ts through
 // support/s05-14/world.ts); the devices of an environment are a loopback gateway that counts every call it gets and answers what
 // the test tells it to; addresses are in 192.0.2.0/24; names are invented. Nothing outside the machine is reached.
@@ -22,6 +29,8 @@ import { sha256Hex } from '../../../hub/records/api.ts';
 import type { TestUser } from '../../../hub/server/testing-real.ts';
 import { productSite, twoNameProduct, type ProductPack, type ProductSite } from '../../acceptance/support/env.ts';
 import type { McpClient } from '../../acceptance/support/mcp.ts';
+import { hostedMember, openHosted } from './hosted-component.ts';
+import type { Inventory as Registration } from './platform-beds.ts';
 import { openWorld, type World } from './s05-14/world.ts';
 import { lacks } from './story-hub.ts';
 
@@ -113,11 +122,6 @@ export function forceRelease(client: McpClient, inventory: Inventory, bed: strin
   return callBed(client, inventory, { action: 'force_release', bed, reason });
 }
 
-/** A member enters an environment of the inventory under his own name. */
-export function register(client: McpClient, inventory: Inventory, bed: string): Promise<Told> {
-  return callBed(client, inventory, { action: 'register', bed });
-}
-
 /** A member reads what a device prints for a read-only command. The booking is the run that took the device. */
 export function readDevice(client: McpClient, inventory: Inventory, request: { booking: string; device: string; line: string }): Promise<Told> {
   return callBed(client, inventory, { action: 'read', booking: request.booking, device: request.device, line: request.line }, request.booking);
@@ -191,7 +195,7 @@ export interface DeviceWorld {
   /** The administrator's published install profile (what the bed-install workflow reads), by document name. */
   profile: string;
   /** Every environment declared in this Hub: their gateways are closed with it. */
-  beds: DeviceBed[];
+  beds: Array<{ close(): Promise<void> }>;
   close(): Promise<void>;
 }
 
@@ -266,20 +270,43 @@ export interface DeviceBed {
 }
 
 /**
- * Publishes the inventory of one environment, starts the gateway that stands for its devices and registers the booking
- * environment that reads the devices through it: the way an administrator onboards an environment today. The tag tells this
- * environment from the others of the same Hub.
+ * One environment a member onboards himself, and the verification program the administrator registered for it before he came. The
+ * environment has no inventory document and no executor until the member registers it (register): the Hub makes them then.
  */
-export async function declareDeviceBed(dw: DeviceWorld, tag: string): Promise<DeviceBed> {
+export interface ProgramBed {
+  bed: string;
+  /** The inventory document the Hub makes for the environment when the member registers it: the booking workflow reads it. */
+  inventory: Inventory;
+  devices: readonly DeviceSpec[];
+  /** The verification program the administrator registered: the executor of the scene, disabled, with no devices, at the gateway's address. */
+  program: string;
+  /** Where the gateway listens: the address the registration names, to say which program the member means. */
+  address: string;
+  gateway: Gateway;
+  close(): Promise<void>;
+}
+
+/** The gateway that stands for the devices of one environment, and the executor definition that reaches it. */
+interface Rigged {
+  bed: string;
+  devices: readonly DeviceSpec[];
+  /** The inventory of the environment as the booking workflow reads it. */
+  manifest: unknown;
+  /** The executor of the environment: its devices and the digest of its inventory, the way an administrator writes it by hand. */
+  configured: ExecutorDefinition;
+  gateway: Gateway;
+  close(): Promise<void>;
+}
+
+/** Starts the gateway of one environment (the tag tells it from the others of the same Hub) and writes the executor definition that reaches it. */
+async function rigDevices(dw: DeviceWorld, tag: string): Promise<Rigged> {
   const hub = dw.world.hub;
   const bed = 'story-bed-' + tag;
-  const document = 'story-inventory-' + tag;
   const devices = DEVICES;
   const manifest = {
     schema: 'test-bed-manifest@1',
     beds: [{ name: bed, devices: devices.map((device) => ({ name: device.name, type: device.type, ipv4: [device.address], ipv6: [], interfaces: [device.address] })), services: [], reserved: [] }],
   };
-  await hub.hub.docs.put(hub.admin.principal, document, bytes(manifest), { fileName: document + '.json' });
   const sha = sha256Hex(bytes(manifest));
 
   const behavior: DeviceBehavior = { seats: devices.length, version: {}, addresses: {} };
@@ -347,21 +374,112 @@ export async function declareDeviceBed(dw: DeviceWorld, tag: string): Promise<De
       result: { ...raw.result, request_id: '/request', log: '/log', closing_marker: FINISH },
       proof: { ...raw.proof, package: 'bed-install', requirement: 'install', slot: 'request', warrant_id: 'bed-install.install@' + BED_INSTALL_PACK.version },
     });
-    const registered = await addSyntheticExecutor(hub.records, hub.hub.dispatch!.registry, hub.admin.principal, configured, 'synthetic-story-key-' + tag);
-    const made: DeviceBed = {
+    return {
       bed,
-      inventory: { document },
       devices,
-      executor: registered.id,
+      manifest,
+      configured,
       gateway: { endpoint: gateway.endpoint, behavior, calls: () => [...calls], lines: () => [...lines], sent: () => sent },
       close: () => gateway.close(),
     };
-    dw.beds.push(made);
-    return made;
   } catch (error) {
     await gateway.close().catch(() => undefined);
     throw error;
   }
+}
+
+/**
+ * Publishes the inventory of one environment, starts the gateway that stands for its devices and registers the booking
+ * environment that reads the devices through it: the way an administrator onboards an environment today. The tag tells this
+ * environment from the others of the same Hub.
+ */
+export async function declareDeviceBed(dw: DeviceWorld, tag: string): Promise<DeviceBed> {
+  const hub = dw.world.hub;
+  const rig = await rigDevices(dw, tag);
+  try {
+    const document = 'story-inventory-' + tag;
+    await hub.hub.docs.put(hub.admin.principal, document, bytes(rig.manifest), { fileName: document + '.json' });
+    const registered = await addSyntheticExecutor(hub.records, hub.hub.dispatch!.registry, hub.admin.principal, rig.configured, 'synthetic-story-key-' + tag);
+    const made: DeviceBed = { bed: rig.bed, inventory: { document }, devices: rig.devices, executor: registered.id, gateway: rig.gateway, close: rig.close };
+    dw.beds.push(made);
+    return made;
+  } catch (error) {
+    await rig.close().catch(() => undefined);
+    throw error;
+  }
+}
+
+/** The name of the inventory document the Hub makes for a member's environment when he registers it (the Hub's own prefix). */
+const inventoryDocumentOf = (bed: string): string => 'member-bed-' + bed;
+
+/**
+ * What an administrator does before the member comes: starts the gateway that stands for the devices of one environment and registers the
+ * verification program for it: the executor of the scene (its credential, its documents, its probes), disabled, with no devices and no
+ * inventory digest, at the gateway's address. One program serves one environment, so each environment has a gateway and a program of its
+ * own. The administrator publishes no inventory and registers no executor for the environment itself: the member's registration does that.
+ */
+export async function declareProgramBed(dw: DeviceWorld, tag: string): Promise<ProgramBed> {
+  const hub = dw.world.hub;
+  const rig = await rigDevices(dw, tag);
+  try {
+    const program = await addSyntheticExecutor(
+      hub.records,
+      hub.hub.dispatch!.registry,
+      hub.admin.principal,
+      { ...rig.configured, enabled: false, resources: [], manifest_sha256: null, target: 'story-program-' + tag },
+      'synthetic-story-key-' + tag,
+    );
+    const made: ProgramBed = { bed: rig.bed, inventory: { document: inventoryDocumentOf(rig.bed) }, devices: rig.devices, program: program.id, address: rig.gateway.endpoint, gateway: rig.gateway, close: rig.close };
+    dw.beds.push(made);
+    return made;
+  } catch (error) {
+    await rig.close().catch(() => undefined);
+    throw error;
+  }
+}
+
+/**
+ * What a member's Circle writes down when it onboards the environment of a program rig: the address of the program the environment is to
+ * be verified by, and the devices the gateway behind it knows, in its order and with its addresses.
+ */
+function registrationOf(dw: DeviceWorld, rig: ProgramBed): Registration {
+  return {
+    schema: 'automation-bed-inventory@1',
+    bed_id: rig.bed,
+    jump_host: '192.0.2.250',
+    gateway_endpoint: rig.address,
+    devices: rig.devices.map((device) => {
+      const installs = device.type === 'load-balancer';
+      return {
+        name: device.name,
+        role: device.type,
+        ...(installs ? { model: 'dut-model-1', installed_build: dw.build } : {}),
+        management_ip: device.address.split('/')[0]!,
+        interfaces: [device.address],
+        dispatch_target: installs,
+        health: 'healthy' as const,
+      };
+    }),
+    capabilities: { labels: {}, licenses: [] },
+    reserved_ips: [],
+  };
+}
+
+const toldOf = (answer: { isError: boolean; text: string; said: string }): Told => ({ isError: answer.isError, text: answer.text, said: answer.said, notes: '', codes: [], run: null, jobs: [] });
+
+/**
+ * A member registers his environment himself, through the component the Hub hosts, with his own token: the Hub binds it to the program at
+ * the address he names, makes its inventory document and its executor, and gives him the executor. What the component answered.
+ */
+export async function register(dw: DeviceWorld, member: TestUser, rig: ProgramBed): Promise<Told> {
+  const desk = await openHosted(dw.world.hub, hostedMember(member));
+  return toldOf(await desk.register(registrationOf(dw, rig)));
+}
+
+/** The owner lets a colleague use his environment, through the component (what he does today to share it, step 14): the executor of the environment is given to him. */
+export async function shareBed(dw: DeviceWorld, owner: TestUser, rig: ProgramBed, to: TestUser): Promise<Told> {
+  const desk = await openHosted(dw.world.hub, hostedMember(owner));
+  return toldOf(await desk.share(rig.bed, 'user', to.user.id));
 }
 
 /** The environment is lent to a member: what an administrator does today to let him use it (circle-hub executor assign). */
@@ -378,7 +496,7 @@ export interface LeaseRow {
 }
 
 /** The lease table of an environment as the administrator reads it (columns: key, owner, holder, run, since, until). */
-export async function leaseRows(dw: DeviceWorld, deviceBed: DeviceBed): Promise<LeaseRow[]> {
+export async function leaseRows(dw: DeviceWorld, deviceBed: Pick<DeviceBed, 'bed'>): Promise<LeaseRow[]> {
   const listing = await dw.world.cli(dw.world.hub.admin, ['lease', 'list', '--prefix', 'bed/' + deviceBed.bed + '/']);
   if (listing.code !== 0) throw new Error('没能列出租约：' + listing.text);
   const named = (value: string | undefined): string | null => (value === undefined || value === '—' || value === '空闲' || value === '' ? null : value);
@@ -414,7 +532,7 @@ const TARGET_BUILD = 'Rel_DEMO_9_2_1_8';
 export async function startInstall(
   dw: DeviceWorld,
   client: McpClient,
-  deviceBed: DeviceBed,
+  deviceBed: Pick<DeviceBed, 'bed' | 'inventory'>,
   booking: string,
   documents: { inventory?: string; profile?: string } = {},
 ): Promise<InstallAttempt> {
