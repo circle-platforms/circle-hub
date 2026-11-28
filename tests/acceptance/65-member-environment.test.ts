@@ -56,7 +56,6 @@ describe('scenario 65: a member\'s environment is one environment for the compon
   let maker: TestUser;
   let colleague: TestUser;
   let booking = '';
-  let tokens: Map<string, string>;
 
   const hub = () => bed.world.hub;
   const door = async (who: TestUser): Promise<Door> => {
@@ -96,7 +95,6 @@ describe('scenario 65: a member\'s environment is one environment for the compon
     program = (await registry.add(hub().admin.principal, { ...control.source, enabled: false, resources: [], manifest_sha256: null, target: 'synthetic-program' })).id;
     maker = await plainPerson(bed, 'maker');
     colleague = await plainPerson(bed, 'colleague');
-    tokens = new Map();
   }, { timeout: 300_000 });
 
   after(async () => {
@@ -173,19 +171,6 @@ describe('scenario 65: a member\'s environment is one environment for the compon
     assert.equal(own.isError, false, 'the owner: ' + JSON.stringify(own.out.errors));
   });
 
-  /**
-   * The helpers of the story open the compile's runs with the compile documents of the story's own world (support/compile.ts names
-   * runner-contract, runtime-profile and bed-topology): the environment's copies are put under those names, so that the same helpers
-   * carry on with the member's own documents. The start tool is not one of those helpers: it reads the documents from the booking.
-   */
-  const adoptDocuments = async (): Promise<void> => {
-    const docs = hub().hub.docs;
-    for (const [name, copy] of [['runner-contract', 'member-contract-' + ENVIRONMENT], ['runtime-profile', 'member-profile-' + ENVIRONMENT], ['bed-topology', 'member-bed-' + ENVIRONMENT]] as const) {
-      const bytes = await hub().records.objects.get((await docs.show(copy))!.sha256);
-      await docs.put(hub().admin.principal, name, bytes!, { fileName: name + '.json' });
-    }
-  };
-
   test('taking it is a booking run of the member, who was not given the booking workflow; the lease rows are held under that run', async () => {
     assert.equal(await hub().hub.registry.canUse(maker.user.id, 'test-bed'), true, 'the story\'s members have the compile workflows; the booking below does not depend on it');
     await hub().hub.registry.unassign(hub().admin.principal, maker.user.id, 'test-bed');
@@ -214,14 +199,10 @@ describe('scenario 65: a member\'s environment is one environment for the compon
   });
 
   test('his compile reaches the program\'s stand-in: the verification runs on the executor the Hub made for his environment', async () => {
-    // The story\'s helpers open every run with the documents of the story\'s own world (support/compile.ts names runner-contract,
-    // runtime-profile and bed-topology), and an executor releases only a run that carries the documents it declares: so the administrator
-    // points the executor of the environment at those names and puts the environment\'s copies there, which is what an update of an
-    // executor and a doc put are for. Nothing else of the environment changes.
-    await adoptDocuments();
-    const registry = hub().hub.dispatch!.registry;
+    // No administrator acts between his registration and his compile: the story's helper opens the runs with the documents the start
+    // tool's record names for this booking (the environment's own copies), and the executor the Hub made declares exactly those.
     const made = (await executorsOf(ENVIRONMENT)).find((entry) => entry.source.enabled)!;
-    await registry.update(hub().admin.principal, made.id, { ...made.source, input_documents: { contract: 'runner-contract', profile: 'runtime-profile' } }, '合成：让故事的辅助函数用的文档名指到环境自己的副本');
+    assert.deepEqual(Object.values(made.source.input_documents ?? {}).sort(), ['member-contract-' + ENVIRONMENT, 'member-profile-' + ENVIRONMENT]);
     const attempt = await compileLikeCircle(bed, maker, standardCases(autoids(2)));
     assert.equal(attempt.stoppedAt, null, attempt.stoppedAt === null ? '' : '停在「' + attempt.stoppedAt.step + '」：' + attempt.stoppedAt.said + '\n派发的说明：' + JSON.stringify(attempt.verification?.submitted.dispatch ?? null));
     assert.equal(attempt.started.asked, false, 'the start tool did not ask him which booking');
@@ -311,8 +292,10 @@ describe('scenario 65: a member\'s environment is one environment for the compon
 
   test('what a document is decides, not what it is called: a copy of the inventory under another name, and the inventory of an environment no program was bound to, are not read by somebody who may not use the environment', async () => {
     const reader = await plainPerson(bed, 'reader-two');
-    // An earlier test put the environment's inventory under the story's own name for it (bed-topology): it is the environment's all the same.
-    for (const name of ['bed-topology', 'member-bed-bed-without-program']) {
+    // An administrator publishes the bytes of the environment's inventory once more under another name: it is the environment's all the same.
+    const inventoryBytes = await hub().records.objects.get((await hub().hub.docs.show('member-bed-' + ENVIRONMENT))!.sha256);
+    await hub().hub.docs.put(hub().admin.principal, 'synthetic-renamed-inventory', inventoryBytes!, { fileName: 'synthetic-renamed-inventory.json' });
+    for (const name of ['synthetic-renamed-inventory', 'member-bed-bed-without-program']) {
       const refused = await searchWith(reader, name);
       assert.equal(refused.out.errors?.[0]?.code, 'SOURCE_NOT_PERMITTED', name + ': ' + JSON.stringify(refused.out.errors ?? refused.out).slice(0, 300));
       assert.match(String(refused.out.errors?.[0]?.message), /只有能用这套环境的账户可以读/, name);
