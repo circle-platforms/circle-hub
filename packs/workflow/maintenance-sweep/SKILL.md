@@ -1,6 +1,6 @@
 ---
 name: maintenance-sweep
-description: 对照两个构建命令变更找出需维护用例时使用：不绑定产品线。
+description: 对照两个构建的命令变更，找出上一版自动化用例里要改的并改好时使用：不绑定产品线。
 ---
 
 # 维护巡检
@@ -12,9 +12,7 @@ Hub 按两个构建的影响视图直接算出较早构建里需要维护的用�
 写法是 `knowledge:<视图>:<产品>:<构建>[?参数]`，四段用冒号，参数在问号后。产品按登记的大小写照抄。下面用合成产品 ORBIT、构建 Rel_ORBIT_7_1_0_30，不要写成 orbit，也不要换成别的分隔符。
 
 - facets：`knowledge:facets:ORBIT:Rel_ORBIT_7_1_0_30?kind=case&by=commands`。必填 kind、by。
-- index：`knowledge:index:ORBIT:Rel_ORBIT_7_1_0_30?kind=case&key=commands`。必填 kind、key。
 - impact：`knowledge:impact:ORBIT:Rel_ORBIT_7_1_0_29..Rel_ORBIT_7_1_0_30?changed=definition&attached=case`。构建段写成 `<起始>..<目标>`；changed、attached、catalog 可以不写。
-- links：`knowledge:links:ORBIT:Rel_ORBIT_7_1_0_30`。没有必填参数，prefix 默认 /。
 
 三种写错：
 （1）分隔符用了 @。错 `knowledge:facets@ORBIT@Rel_ORBIT_7_1_0_30?kind=case&by=commands`。对 `knowledge:facets:ORBIT:Rel_ORBIT_7_1_0_30?kind=case&by=commands`。
@@ -23,13 +21,14 @@ Hub 按两个构建的影响视图直接算出较早构建里需要维护的用�
 
 本包照抄（分面在起始构建 Rel_ORBIT_7_1_0_29，影响是这一对）：
 `knowledge:facets:ORBIT:Rel_ORBIT_7_1_0_29?kind=case&by=commands`
-`knowledge:impact:ORBIT:Rel_ORBIT_7_1_0_29..Rel_ORBIT_7_1_0_30?changed=definition&attached=case&attached_fields=document,node,title&catalog=commands@1`
+`knowledge:impact:ORBIT:Rel_ORBIT_7_1_0_29..Rel_ORBIT_7_1_0_30?changed=definition&attached=case&attached_fields=autoid,document,node,title&catalog=commands@1`
 
-1. 开始运行时必须在 inputs.facets 绑定 `{"external":"knowledge:facets:<产品>:<起始构建>?kind=case&by=commands"}`，与 impact 的起始根相同。分面只因用例命令归属未知而截断（unknown_only=true）时照常启动，按“客户端必须读取”一步披露；其他截断拒绝启动：自动读取该视图 notes 和根引用，将原因报告当前用户供集成者定位预算或来源排除问题；同一根重复读取不会完整，不自动重试。待修复后取得完整输入再启动。开始运行：pack 写 maintenance-sweep；inputs.impact 绑定一个影响视图，例如 `{"external":"knowledge:impact:<产品>:<起始构建>..<目标构建>?changed=definition&attached=case&attached_fields=document,node,title&catalog=commands@1"}`（必须带 catalog=commands@1：限定到命令目录的成员按语法比，手册说明的改动不算）。这个工作流不绑定产品线：不要写 product、version、build（顶层和 parameters 都不要）。
-2. 结果在开始运行时就算好了。每个条目是一条需要维护的用例。完整结论在 result.reference 指向的校验结果里，用 get_nodes 按这个 rec: 引用读取。条目多时照回答末尾的说明翻页。
-3. 原样转述每条结论，不补全、不猜测。两条不通过要分开读：
-   - `maintenance-sweep.case.command_removed` 是阻断：用例所在的命令已删除。处理是“按替代命令改写这条用例，或者停用它”。
-   - `maintenance-sweep.case.command_changed` 是提示：命令还在，定义有差异。结论文字写前 3 处字段差异和"另有 M 处"（至多 200 字符），全部差异只在运行级详情里各写一份。
+1. 开始运行时必须在 inputs.facets 绑定 `{"external":"knowledge:facets:<产品>:<起始构建>?kind=case&by=commands"}`，与 impact 的起始根相同。分面只因用例命令归属未知而截断（unknown_only=true）时照常启动，按“客户端必须读取”一步披露；其他截断拒绝启动：自动读取该视图 notes 和根引用，将原因报告当前用户供集成者定位预算或来源排除问题；同一根重复读取不会完整，不自动重试。待修复后取得完整输入再启动。开始运行：pack 写 maintenance-sweep；inputs.impact 绑定一个影响视图，例如 `{"external":"knowledge:impact:<产品>:<起始构建>..<目标构建>?changed=definition&attached=case&attached_fields=autoid,document,node,title&catalog=commands@1"}`（必须带 catalog=commands@1：限定到命令目录的成员按语法比，手册说明的改动不算）。这个工作流不绑定产品线：不要写 product、version、build（顶层和 parameters 都不要）。
+2. 结果在开始运行时就算好了。每个条目是上一版（起始构建）里的一条用例，带标题和自动化编号（autoid）；有 autoid 的就是上一版编好的自动化用例。Hub 里只有它读过的用例文档里的用例。完整结论在 result.reference 指向的校验结果里，用 get_nodes 按这个 rec: 引用读取。条目多时照回答末尾的说明翻页。
+3. 原样转述每条结论，不补全、不猜测，再把要改的自动化用例改好。两条不通过要分开读：
+   - `maintenance-sweep.case.command_removed` 是阻断：用例所在的命令已删除，旧步骤在新版本上执行不了。处理是“按替代命令改写这条用例，或者停用它”，替代命令以新版本的命令树为准，停用要告诉使用者。
+   - `maintenance-sweep.case.command_changed` 是提示：命令还在，定义有差异。结论文字写前 3 处字段差异和"另有 M 处"（至多 200 字符），全部差异只在运行级详情里各写一份。这条自动化用例按旧定义编，新定义下取值或写法可能不对：对照差异改写，不是看一眼就算。
+   - 改写过的用新版本重新编译（case-compile，范围写它们的 autoid）：命令核验以新版本的命令树为准，编过才算改好。
 4. 只改了行为说明、或路径是新增的，不是维护项。已读来源里没有需要维护的用例时，范围是空的记确定的支持；较早构建有跳过的文档时记未知并照结论里的句数转述（写明缺哪几份、下一步由谁补齐），没有维护项并不能证明没有过期的用例；视图没带出点名的定义条目时该条目记未知，不当作一致。
 5. 可选参数 ignore_fields 列出比较定义时跳过的顶层字段名。同名的嵌套字段仍比较。
 6. submit_result 不是必需的。要补充看法时可以提交，看法记为模型转述的判断，不改变 Hub 算出的结论。

@@ -1,15 +1,15 @@
 {
   "schema": "pack@1",
   "id": "maintenance-sweep",
-  "version": "1.8.13",
+  "version": "1.8.14",
   "kind": "workflow",
   "title": "维护巡检",
   "description": "按两个构建的影响视图（限定命令目录：catalog=commands@1）先按路径列出整个命令差（变更种类、前一构建用例数），再列出较早构建里需要维护的用例：命令已删除的记阻断，命令定义有差异的记提示并逐字段给出两边的值。只含事实要求项，开始运行时由 Hub 直接算出结果",
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "0753d62bdfe9feb31d6a0d97c150bb686f304ff65ee1193ba8be0d5561c313d6",
-      "size": 6814
+      "sha256": "51627595bca6f50a3e32f74a0ed761117d5056be4cbacc89274ba4726fba8c5e",
+      "size": 7271
     },
     {
       "path": "checks.json",
@@ -43,8 +43,8 @@
     },
     {
       "path": "functions/project.ts",
-      "sha256": "c8c57cbc3bdc5a803a2384854c86416819dd55a695a0eb1299fbce672c7f68bf",
-      "size": 9700
+      "sha256": "2604cc9d70e11aaf3b23a291cfd1178a213b9fb4ce418c6e70b43960f301806e",
+      "size": 9714
     },
     {
       "path": "functions/subject.ts",
@@ -63,8 +63,8 @@
     },
     {
       "path": "functions/view.ts",
-      "sha256": "a9c53467525e928e33417fa9bc8b7ea4d6cd337be40b7e327b50f61118c9a4b3",
-      "size": 7493
+      "sha256": "725aaa881ab168e87cfcdc1399260c5206cc7e454d79015ea0a6f517942da40e",
+      "size": 7734
     },
     {
       "path": "requirements.json",
@@ -98,13 +98,13 @@
     },
     {
       "path": "tables/codes.json",
-      "sha256": "e3f0d82a919f17086cd329495d56c1ea98ae6ebbb2f7423f00fde504ee17840e",
-      "size": 5043
+      "sha256": "6461cfffc6a49583bb46425d74900a21e43923cabef993742655d817406dedb1",
+      "size": 5050
     },
     {
       "path": "workflow.json",
-      "sha256": "ef931ea0d54211c9daa0af8c0a75ee6490595a9a844b0345dfd9375b5aa56456",
-      "size": 2105
+      "sha256": "58bbb7bd5e9e1ffa2a2b7dcaf164a455d57a01fcc60772e5c2429dc2ff431e9c",
+      "size": 2112
     }
   ]
 }

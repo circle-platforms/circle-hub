@@ -21,7 +21,7 @@ describe('the pack files', () => {
   it('pack.json lists exactly the pack files with their digests (run pack-files.ts --write after a change)', async () => {
     assert.equal(text('pack.json'), manifestText(await computeManifest()));
     const manifest = PackManifest.parse(json('pack.json'));
-    assert.deepEqual([manifest.id, manifest.version, manifest.kind], ['maintenance-sweep', '1.8.13', 'workflow']);
+    assert.deepEqual([manifest.id, manifest.version, manifest.kind], ['maintenance-sweep', '1.8.14', 'workflow']);
     const files = await packFiles();
     assert.ok(files.includes('functions/sweep.ts') && files.includes('functions/diff.ts') && files.includes('samples/negative/command-removed.json') && files.includes('examples/sweep.json'));
     assert.ok(!files.some((f) => f.endsWith('.test.ts') || f === 'functions/test-support.ts' || f === 'README.md' || f === 'pack-files.ts'));
@@ -157,4 +157,17 @@ test('only the facets slot opts in to unknown entries, and the skill says them a
 test('skill distinguishes exact unplaced counts from skipped-source lower bounds',()=>{
  const skill=text('SKILL.md').split('6. 客户端必须')[1]!;
  assert.match(skill,/truncated=false 且 skipped=0/);assert.match(skill,/skipped>0/);assert.match(skill,/至少 N 个用例没有解析出命令/);assert.match(skill,/另有 K 份来源未读，其中的用例不知道/);assert.match(skill,/N=0 也不能/);assert.match(skill,/重新生产根/);assert.match(skill,/自动重读/);
+});
+
+test('the skill says what an item is, what to do with the case whose command was removed or changed, and why', () => {
+  const skill = text('SKILL.md');
+  assert.match(skill, /每个条目是上一版（起始构建）里的一条用例，带标题和自动化编号（autoid）；有 autoid 的就是上一版编好的自动化用例/);
+  const removed = skill.split('\n').find((line) => line.includes('command_removed')) ?? '';
+  assert.match(removed, /已删除，旧步骤在新版本上执行不了/, 'the reason: the old steps cannot run on the new version');
+  assert.match(removed, /按替代命令改写这条用例，或者停用它/);
+  const changed = skill.split('\n').find((line) => line.includes('command_changed')) ?? '';
+  assert.match(changed, /按旧定义编，新定义下取值或写法可能不对：对照差异改写，不是看一眼就算/, 'the reason, and that it is not only a hint');
+  assert.match(skill, /改写过的用新版本重新编译（case-compile，范围写它们的 autoid）/);
+  assert.ok(skill.includes('attached_fields=autoid,document,node,title'), 'the id asks for the automation number');
+  assert.doesNotMatch(skill, /attached_fields=document,node,title/);
 });

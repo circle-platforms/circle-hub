@@ -11,7 +11,7 @@ The product name in the tests (`widget`) and the build names (`Rel_W_1_0_1`, `Re
 
 | Path | Content |
 | --- | --- |
-| `workflow.json` | input `impact` (`knowledge:impact`, one, required; the id asks for the slim cataloged view: `?catalog=commands@1&attached_fields=document,node,title` — changes counted among the command catalog's members, compared by syntax); parameter `ignore_fields`; `product: { catalogs: [] }` |
+| `workflow.json` | input `impact` (`knowledge:impact`, one, required; the id asks for the slim cataloged view: `?catalog=commands@1&attached_fields=autoid,document,node,title` — changes counted among the command catalog's members, compared by syntax); parameter `ignore_fields`; `product: { catalogs: [] }` |
 | `requirements.json` | `command_exists` and `command_unchanged`; both fact, item, static, bookkeeping |
 | `checks.json` | `command_exists` is blocking and names its basis; `command_unchanged` is advisory. Both are `functions/check.ts` |
 | `functions/sweep.ts` | which cases are items |
@@ -87,6 +87,26 @@ changes nothing here.
 refutation, so the publish check runs the disclosure in the sandbox; the other samples are unchanged and stand for a
 complete view. `functions/facets.test.ts` and `production.test.ts` cover a complete view, an unknown-only view, unknown
 entries with other truncation and a truncated view with neither field; `examples/sweep.json` illustrates the disclosure.
+
+## Cases that came in through a run, and what Circle does with an item (1.8.14)
+
+The impact view now attaches the fed cases of a seedling side (`hub/knowledge/README.md`, "The shared `ViewEntry` contract"
+paragraph): a case a member's run read is cited by its claim record, `rec:<digest>`, and carries its automation number
+(`data.autoid`) when the id asks for it (`attached_fields=autoid,document,node,title`). `functions/view.ts` reads both
+reference forms and refuses any other; a case on a removed or modified path is an item whichever way it is cited, and the
+item's ground is still its entry in the bound view (`p/entries/<digest>`). Before 1.8.14 only the cases a root held were
+attached, so a sweep answered 巡检范围是空的 over a version whose cases all came in through runs; the cases the view cannot place
+(steps that are not parsed commands) stay the facet view's `unknown_entries`, said as unknown.
+
+`SKILL.md` tells Circle what an item is (a case of the earlier build; one with an `autoid` is an automation case already
+compiled) and what to do with it, with the reason: a removed command is blocking, the old steps cannot run on the new
+version, so the case is rewritten with the replacement command of the new version's command tree or deactivated (and the user is
+told); a changed definition is advisory but not a glance, because the case was written against the old definition; both are
+compiled again with the new version (`case-compile`, the scope naming the `autoid`s) and only a compile that passes the
+command check against the new command tree makes the case right. The Hub lists and verifies; the rewriting is the model's own
+work and is said to be, and no Hub entry accepts "a case was changed" as such. The text has a ceiling of 3,800 characters
+(`pack.test.ts`), so the two generic view bullets `index` and `links`, which this pack never binds, left the example list; the
+three wrong/right examples stay.
 
 ## Decisions
 
