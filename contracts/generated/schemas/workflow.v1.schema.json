@@ -362,7 +362,7 @@
       "additionalProperties": false
     },
     "knowledge_flow": {
-      "description": "a run of this workflow builds a knowledge base of the person who runs it: the one JSON document bound to this slot is a knowledge-flow@1 definition, a rag-ingest-batch@1 batch or a manual-fallback-decision@1, which the Hub registers for the runner when it accepts the run at start_run (so every requirement of the workflow is a fact); the runner is the maintainer whatever the document names, and the base is the runner's own until an administrator sets it general",
+      "description": "a run of this workflow builds a knowledge base of the person who runs it: the one JSON document bound to this slot is a knowledge base definition, a batch of slice vectors or a recorded choice about a missing manual, which the Hub registers for the runner when it accepts the run at start_run (so every requirement of the workflow is a fact); the runner is the maintainer whatever the document names, and the base is the runner's own until an administrator sets it general",
       "type": "object",
       "properties": {
         "slot": {
