@@ -590,6 +590,38 @@ test('a host that says which conversation is his current one is told the mode ke
   host.answerWith('discover', null);
 });
 
+test('a host that names no conversation in its answer to history is read as speaking of the conversation he asked about: he reads the mode he set and his undelivered answer beside the question', async (t) => {
+  const w = await openHub(t);
+  const { host, hub, alice, bob } = w;
+  const conversation = await askedInManual(w, alice, 'ask-1');
+  await host.stop();
+  assert.equal((await decide(w, alice, conversation, 'ask-1', 'allow_once')).status, 503, 'his answer did not reach the host');
+  await host.start();
+  // What Circle's host answers to history: no conversation named, the mode it has (it lost his setting), the question under `id`.
+  host.answerWith('history', { mode: 'auto', status: 'awaiting_decision', queue_position: null, pending_interaction: { id: 'ask-1', kind: 'approval' }, events: [] });
+  const read = await w.call(alice, { action: 'history', conversation, after: 0 });
+  assert.equal(read.status, 200, JSON.stringify(read.body));
+  assert.equal(read.body.mode, 'manual', 'the mode he set, not the one the host says');
+  assert.equal(read.body.pending_interaction.id, 'ask-1', 'the question waits');
+  assert.equal(read.body.pending_answer?.interaction_id, 'ask-1', 'with his answer beside it');
+  assert.equal(read.body.pending_answer?.decision, 'allow_once');
+  assert.equal(read.body.pending_answer?.delivered, false);
+  // What the host said is kept for that conversation, so another computer of his reads it while the host is away.
+  await host.stop();
+  const away = await status(w, alice, conversation);
+  assert.equal(away.status, 200, JSON.stringify(away.body));
+  assert.equal(JSON.stringify(away.body).includes('ask-1'), true, 'the question is in what the Hub keeps: ' + JSON.stringify(away.body));
+  assert.equal((await hub.records.bot!.getConversationState(alice.user.id, conversation))?.pending_answer?.decision, 'allow_once');
+  await host.start();
+  // Another member's call about his own conversation gets nothing of this one.
+  const bobs = await opened(w, bob);
+  const others = await w.call(bob, { action: 'history', conversation: bobs, after: 0 });
+  assert.equal(others.status, 200);
+  assert.equal('pending_answer' in others.body, false, 'the same host answer read for another member carries no answer of his');
+  assert.notEqual(others.body.mode, 'manual');
+  host.answerWith('history', null);
+});
+
 test('what the host says in its answer to a message of the chat platform is kept: a question it asks waits in what he reads, though the host goes away', async (t) => {
   const w = await openHub(t);
   const { host, alice } = w;

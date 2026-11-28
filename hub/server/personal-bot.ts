@@ -871,8 +871,10 @@ export async function handleBot(
       }
       // What he reads about a conversation is the mode the Hub keeps for it, not the host's default; and where the host still says a
       // question waits that he has answered, his answer is shown beside it: the host has not taken it.
-      result.body = withKeptModes(result.body, await botStore.conversationModes(principal.id, conversationsIn(result.body)));
-      result.body = withKeptAnswers(result.body, await botStore.answersTo(principal.id, pendingIn(result.body)));
+      // An answer that does not name its conversation is about the one the call named (Circle's host names none in `history`).
+      const about = 'conversation' in op.data && typeof op.data.conversation === 'string' ? op.data.conversation : null;
+      result.body = withKeptModes(result.body, await botStore.conversationModes(principal.id, conversationsIn(result.body, about)), about);
+      result.body = withKeptAnswers(result.body, await botStore.answersTo(principal.id, pendingIn(result.body, about)), about);
     }
     if (op.data.action === 'discover' && result.status === 200 && (await deps.records.vault.has(profileName))) {
       const profile = await readBotProfile(deps.records.vault);

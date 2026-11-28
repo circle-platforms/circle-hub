@@ -935,7 +935,8 @@ pages and tools described elsewhere in this README are what exists.
     (status, place in the queue, the question it waits on) is kept as before, but its mode never replaces a kept one, it only
     starts a conversation the Hub has not seen; (3) a `send` that names no mode carries the kept one in the `op` it hands the
     host, so the host is told with the next call; (4) every answer about a conversation shows the kept mode, over a host that
-    says another one (`withKeptModes`); (5) a message of the chat platform (`inbound`) carries the kept mode too (decision 26).
+    says another one (`withKeptModes`); an answer that names no conversation and says a mode is about the conversation the call
+    named (Circle's host names none in `history`), and the same holds for the answer shown beside a question (`pending_answer`); (5) a message of the chat platform (`inbound`) carries the kept mode too (decision 26).
 22. **A decision is the member's first answer** (`recordDecision`, README of records, decision 21): the same answer again is
     passed on to the host once more and answered `200`, a different one is `409 BOT_CONFLICT` and is not passed on. An answer
     is recorded before it is passed on; one that could not be delivered (the host is away) stays the answer, and the same one

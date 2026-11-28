@@ -201,6 +201,32 @@ const opened = async (hub: TestHub, who: TestUser): Promise<string> => (await ca
 const kept = async (hub: TestHub, who: TestUser, conversation: string) => hub.records.bot!.getConversationState(who.user.id, conversation);
 const send = (hub: TestHub, who: TestUser, conversation: string, extra: Record<string, unknown> = {}) => call(hub, who, { action: 'send', conversation, request: randomUUID(), text: '合成的话', ...extra });
 
+test('an answer that names no conversation is about the conversation the call was about: its mode is replaced and his answer shown, and an answer that says nothing of a conversation is left as it is', () => {
+  const answer: BotPendingAnswer = { interaction_id: 'ask-1', decision: 'allow_once', decided_at: '2026-01-01T00:00:00.000Z', delivered: false };
+  // What Circle's host answers to history: no conversation named, its own mode, the question under `id`.
+  const history = { mode: 'auto', status: 'awaiting_decision', pending_interaction: { id: 'ask-1', kind: 'approval' }, events: [] };
+  assert.deepEqual(conversationsIn(history, A.toUpperCase()), [A]);
+  assert.deepEqual(conversationsIn(history), [], 'with no conversation of the call there is none to name');
+  assert.deepEqual(withKeptModes(history, new Map([[A, 'manual']]), A), { ...history, mode: 'manual' });
+  assert.deepEqual(pendingIn(history, A), [{ conversation_id: A, interaction_id: 'ask-1' }]);
+  assert.deepEqual(withKeptAnswers(history, new Map([[A, answer]]), A), { ...history, pending_answer: answer });
+  // The conversation an answer names itself wins over the one the call was about.
+  const named = { conversation: B, mode: 'auto', pending_interaction: { id: 'ask-1' } };
+  assert.deepEqual(conversationsIn(named, A), [B]);
+  assert.deepEqual(withKeptModes(named, new Map([[A, 'manual']]), A), named);
+  assert.deepEqual(pendingIn(named, A), [{ conversation_id: B, interaction_id: 'ask-1' }]);
+  assert.deepEqual(withKeptAnswers(named, new Map([[A, answer]]), A), named);
+  // An answer that says no mode gets none, and one with no question gets no answer: nothing is put into an answer that speaks of something else.
+  const other = { stopped: true };
+  assert.deepEqual(conversationsIn(other, A), []);
+  assert.deepEqual(withKeptModes(other, new Map([[A, 'manual']]), A), other);
+  assert.deepEqual(pendingIn(other, A), []);
+  assert.deepEqual(withKeptAnswers(other, new Map([[A, answer]]), A), other);
+  // A different question than the one he answered is not shown as answered.
+  const later = { mode: 'auto', pending_interaction: { id: 'ask-2', kind: 'approval' } };
+  assert.deepEqual(withKeptAnswers(later, new Map([[A, answer]]), A), later);
+});
+
 test('a setting made while the host is away is kept, and holds when the host is back: what he reads, and what the host is told with the next send', async (t) => {
   const { hub, host, alice } = await openHub(t);
   const conversation = await opened(hub, alice);
