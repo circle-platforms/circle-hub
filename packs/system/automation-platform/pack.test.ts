@@ -562,3 +562,38 @@ describe('automation-platform 09-2 / 09-4 / 13-2+T13 matching, capacity blocking
     }
   });
 });
+
+describe('automation-platform reached over MCP alone: no function to read the devices, so what was not read is unknown (S11-1, S11-7)', () => {
+  test('bed/precheck says unknown and not ready, bed/clean says unknown and clears nothing, and a JSON value is no function to read with', async () => {
+    const store = new AutomationPlatformStore();
+    const apSrv = await startAutomationPlatformHttp({ store, tokens: DEFAULT_TOKENS });
+    const member = await connectAutomationPlatformMcpClient({ mcpUrl: apSrv.mcpUrl, token: TOKEN_A });
+    const said = (told: unknown): string => (((told as { content?: Array<{ text?: string }> }).content) ?? []).map((block) => block.text ?? '').join('\n');
+    try {
+      assert.equal((await member.call('bed/register', { inventory: sampleBed('bed-unread'), rules_identity_sha256: 'a'.repeat(64) })).isError, false);
+      const jump = { host: '192.0.2.50', user: 'runner', credential_ref: 'JH_KEY', host_key_trusted: true };
+      for (const layer of ['pre_compile_19', 'pre_dispatch_bed_6']) {
+        const told = await member.call('bed/precheck', { bed_id: 'bed-unread', probe: { layer, jump_host: jump } });
+        assert.equal(told.isError, false, layer);
+        assert.equal((told.structuredContent as { ready: boolean }).ready, false, layer);
+        assert.match(said(told), /环境未知/);
+        assert.equal(said(told).includes('预检查通过'), false);
+      }
+      const inJson = { check_residuals: true, clear_residuals: true, recheck_residuals: true, auto_fix_checks: [{ key: 'framework_mirror', check: true }], check_result_channel: true };
+      for (const args of [{}, { confirmed: true }, { confirmed: true, approved_items: ['lb0: acl temp_11'] }, { confirmed: true, probe: inJson }]) {
+        const told = await member.call('bed/clean', { bed_id: 'bed-unread', ...args });
+        assert.equal(told.isError, true, JSON.stringify(args));
+        assert.match(said(told), /环境未知/);
+        assert.equal(said(told).includes('当前干净'), false);
+        assert.equal((told.structuredContent as { ready: boolean; cleared: string[] }).ready, false);
+        assert.deepEqual((told.structuredContent as { cleared: string[] }).cleared, []);
+      }
+      const precheckInJson = await member.call('bed/precheck', { bed_id: 'bed-unread', probe: { layer: 'pre_compile_19', jump_host: jump, ...inJson } });
+      assert.equal((precheckInJson.structuredContent as { ready: boolean }).ready, false);
+      assert.match(said(precheckInJson), /环境未知/);
+    } finally {
+      await member.close();
+      await apSrv.close();
+    }
+  });
+});
