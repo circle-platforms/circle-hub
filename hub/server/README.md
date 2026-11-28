@@ -988,13 +988,13 @@ pages and tools described elsewhere in this README are what exists.
     origin only (Circle, `src/remote_bot_runtime.ts`). Not changed here: `contracts/model.json` D06 R[8] still says the component endpoint takes
     access tokens only (see Deviations).
 26. **What waits for the member keeps waiting until the host has his answer, and a message of the chat platform works with the approval he
-    set** (`personal-bot.ts`, `bot-mode.ts`, `PgBotStore.answerTaken`, `answersTo`, `modeOfCurrentConversation`;
+    set** (`personal-bot.ts`, `bot-mode.ts`, `PgBotStore.answerTaken`, `answersTo`, `conversationsOfInteraction`, `modeOfCurrentConversation`;
     goal page 17-3: "手动模式把要同意的事留在会话里，他在任何一台电脑上点同意"; step 17, "审批设置也和 Circle 保持一致"; step 19, kind 6: "机器人需要他同意（手动审批时）。在企业微信里问他").
     (1) Recording an answer (decision 22) no longer takes the question out of what the Hub keeps for the conversation: `pending_interaction`
     stays as the host reported it, and the state the Hub answers with while the host is away (`queue_status`, `list_conversations`, a kept
     `set_mode`), and every answer of the host about a conversation whose question it still reports as waiting, carries his answer beside it:
     `pending_answer: { interaction_id, decision, decided_at, delivered: false }`, answered and not yet delivered. The question goes when the
-    host has taken the answer: after the host's `200` to his `decide` and to the channel's `decide`,
+    host has taken the answer: after the host's `200` to his `decide`, to the channel's `decide` and to an `inbound` that carries the answer,
     only the question the answer is for (a newer one stays), and only for an answer on record. An answer the host did not take is told to him as
     before (`503 BOT_UPSTREAM_UNAVAILABLE` while the host is away), now with the words that it is on record and that the same answer given again
     goes through; a reason the host gave is told as it is. The Hub does not send it again by itself. (2) What the host reports in its answer to a
@@ -1004,12 +1004,20 @@ pages and tools described elsewhere in this README are what exists.
     (`400`). The message names no conversation, so the Hub goes by the one he last worked in (the conversation it last heard the host report on,
     or he last set something on), and never lets that guess weaken what he set: that conversation's mode when it is manual, or when none of his
     conversations is manual; no `mode` at all when it is auto and another of his is manual (the host then works with the mode it has); none either
-    when the Hub keeps no conversation of his. A `decide` carries no mode: the host asked, so it has the mode.
+    when the Hub keeps no conversation of his. An `inbound` that carries an answer goes on in the conversation of that question, with that
+    conversation's mode. A `decide` carries no mode: the host asked, so it has the mode. (4) An answer that comes with a message of the chat
+    platform (`interaction`) goes through the record of decision 22 as a `decide` does: the first answer counts, the same one goes through, a
+    different one is `409 BOT_CONFLICT` and is not passed on. The record is of a conversation: the one the adapter names, or else the only
+    conversation of his in which the Hub keeps a question with that id, or an answer to it; where there is none or more than one the answer is
+    refused (`404 BOT_NOT_FOUND`, "无法确定答案对应的会话，答案没有送给机器人") before anything of the message is kept, and the host is given nothing.
     Needs from Circle's bot host: it works with `op.mode` of `inbound` as it does with that of `send` and `new`, and its page shows `pending_answer`.
     Limits: the question and the answer are read through the id the host puts in its `pending_interaction` (`interactionId`, `interaction_id` or
     `id`); a document that names none is kept and shown as the host reported it, without his answer beside it, and it goes when the host has taken
     an answer in that conversation. A report of the host that is older than the answer it was taken after can put a taken question back until the
-    host reports again, and so can a stop of the Hub between the host's `200` and the removal of the question.
+    host reports again, and so can a stop of the Hub between the host's `200` and the removal of the question. A question the host raised while no call of his
+    passed through the Hub is not known to it until his computer, or a message of his chat account, has the host report on the conversation; an answer
+    to it that names no conversation is refused until then. The words "同意" or "不同意" typed as text in a message with no `interaction` are words to the host;
+    the Hub does not read them.
 
 ## Limits
 

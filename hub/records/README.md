@@ -479,7 +479,8 @@ Record kinds and schemas this package writes: `source_artifact@1`, `action@1` (v
     document), so there is no second copy that could disagree with the record. `answerTaken` removes the question once the host has
     taken the answer: only when the answer is on record, and only the question it is for (a newer question stays; a document that names no id
     goes, as it did before); the statements are SELECT … FOR UPDATE and UPDATE of `pending_interaction`, `updated_at`, which the runtime grants
-    allow (`bot-store-runtime.test.ts` runs them as that role). `answersTo` gives the answers on record to questions; and
+    allow (`bot-store-runtime.test.ts` runs them as that role). `conversationsOfInteraction` names, for one member, the conversations a question
+    waits in or an answer is on record in for an interaction id; `answersTo` gives the answers on record to questions; and
     `modeOfCurrentConversation` gives the mode to tell the host with a message that names no conversation: that of the conversation last
     worked in when it is manual or when none is manual, null when it is auto and another is manual (the guess never weakens what he set).
 

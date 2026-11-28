@@ -1313,6 +1313,23 @@ async function handleChannelInbound(
     );
   }
 
+  // An answer to a question the bot asked can come with the message. It is his answer as much as one he gives in Circle, so it goes through
+  // the same record and the same rule (the first answer counts), and a record is of a conversation: the one the adapter names, or else the
+  // only conversation of his that the Hub knows the question, or an answer to it, in. Where there is none the answer is not passed on.
+  const botStore = deps.records.bot;
+  let answeredIn: string | null = null;
+  if (op.interaction && botStore) {
+    const found = op.interaction.conversation === undefined ? await botStore.conversationsOfInteraction(member.id, op.interaction.interactionId) : [op.interaction.conversation];
+    if (found.length !== 1) {
+      return sendBotJson(
+        res,
+        404,
+        botError('BOT_NOT_FOUND', '无法确定答案对应的会话，答案没有送给机器人', '请带上会话编号重新发送，或在 Circle 的「我的机器人」里回答'),
+      );
+    }
+    answeredIn = found[0]!;
+  }
+
   // RFC 9562 v8 deterministic request UUID derived from the inbound message identity.
   const hash = createHash('sha256').update(JSON.stringify([issuer, bot, op.subject, op.platformId])).digest();
   hash[6] = (hash[6] & 15) | 0x80;
@@ -1416,10 +1433,9 @@ async function handleChannelInbound(
   for (const file of files) {
     await deliverFileToWorkspace(deps.config.dataDir, member.id, file).catch(() => null);
   }
-  const botStore = deps.records.bot;
-  if (op.interaction && op.interaction.conversation && botStore) {
+  if (op.interaction && answeredIn !== null && botStore) {
     const dec = await botStore.recordDecision(member.id, {
-      conversation_id: op.interaction.conversation,
+      conversation_id: answeredIn,
       interaction_id: op.interaction.interactionId,
       decision: op.interaction.decision,
       answers: op.interaction.answers ?? null,
@@ -1435,8 +1451,13 @@ async function handleChannelInbound(
   // The approval mode is the member's setting and the Hub keeps it: a message of the chat platform carries the mode kept for the conversation
   // it goes on in, as a send from Circle does, so a host that was away, restarted or never got the setting works with it. The adapter has
   // no say in it. The message names no conversation (the host puts it in his current one, which the Hub does not see), so the Hub goes by
-  // the one he last worked in, never to the weaker mode on a guess (PgBotStore.modeOfCurrentConversation).
-  const keptMode = botStore ? await botStore.modeOfCurrentConversation(member.id) : null;
+  // the one he last worked in, never to the weaker mode on a guess (PgBotStore.modeOfCurrentConversation); an answer to a question goes on
+  // in the conversation of that question.
+  const keptMode = botStore
+    ? answeredIn !== null
+      ? ((await botStore.getConversationState(member.id, answeredIn))?.mode ?? null)
+      : await botStore.modeOfCurrentConversation(member.id)
+    : null;
   const [workspace, botSettings, memberSecrets] = await Promise.all([
     ensureBotMemberWorkspace(deps.config.dataDir, member.id).catch(() => null),
     botStore ? botStore.getSettings().catch(() => null) : Promise.resolve(null),
@@ -1474,13 +1495,13 @@ async function handleChannelInbound(
       mapped.code,
       result.adminDetail,
     );
-    const words = op.interaction?.conversation !== undefined ? undeliveredAnswerWords(mapped) : { fact: mapped.fact, nextAction: mapped.nextAction };
+    const words = answeredIn !== null ? undeliveredAnswerWords(mapped) : { fact: mapped.fact, nextAction: mapped.nextAction };
     return sendBotJson(res, mapped.status, botError(mapped.code, words.fact, words.nextAction));
   }
   // The host has his message, and with it his answer: the question no longer waits. What the host says of the conversation is kept.
   if (botStore) {
-    if (op.interaction?.conversation !== undefined) {
-      await botStore.answerTaken(member.id, { conversation_id: op.interaction.conversation, interaction_id: op.interaction.interactionId }).catch(() => false);
+    if (op.interaction && answeredIn !== null) {
+      await botStore.answerTaken(member.id, { conversation_id: answeredIn, interaction_id: op.interaction.interactionId }).catch(() => false);
     }
     await keepHostReport(botStore, member.id, result.body, null);
   }

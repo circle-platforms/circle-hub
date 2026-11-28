@@ -317,6 +317,31 @@ test('the host taking an answer removes the question that answer is for and no o
   assert.equal((await answer(reported, 'ask-6')).status, 'duplicate');
 });
 
+test('the conversation an interaction id belongs to is found among the member\'s own conversations: where the question waits and where the answer is on record', async (t) => {
+  const w = await world(t);
+  const { store, alice, bob } = w;
+  const [waiting, answered, both, apart] = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
+  await store.upsertConversationState(alice.id, { conversation_id: waiting, pending_interaction: { id: 'ask-A' } });
+  await store.recordDecision(alice.id, { conversation_id: answered, interaction_id: 'ask-B', decision: 'deny' });
+  await store.upsertConversationState(alice.id, { conversation_id: both, pending_interaction: { interactionId: 'ask-C' } });
+  await store.recordDecision(alice.id, { conversation_id: both, interaction_id: 'ask-C', decision: 'allow_once' });
+  await store.upsertConversationState(bob.id, { conversation_id: apart, pending_interaction: { id: 'ask-A' } });
+  await store.recordDecision(bob.id, { conversation_id: apart, interaction_id: 'ask-D', decision: 'deny' });
+
+  assert.deepEqual(await store.conversationsOfInteraction(alice.id, 'ask-A'), [waiting]);
+  assert.deepEqual(await store.conversationsOfInteraction(alice.id, 'ask-B'), [answered]);
+  assert.deepEqual(await store.conversationsOfInteraction(alice.id, 'ask-C'), [both], 'once, though it waits and is answered there');
+  assert.deepEqual(await store.conversationsOfInteraction(alice.id, 'ask-D'), [], 'his question is his');
+  assert.deepEqual(await store.conversationsOfInteraction(bob.id, 'ask-A'), [apart]);
+  assert.deepEqual(await store.conversationsOfInteraction(alice.id, 'ask-unknown'), []);
+  // The same id in two conversations is two answers: the Hub says so and does not choose.
+  const second = randomUUID();
+  await store.upsertConversationState(alice.id, { conversation_id: second, pending_interaction: { id: 'ask-A' } });
+  assert.deepEqual(await store.conversationsOfInteraction(alice.id, 'ask-A'), [waiting, second].sort());
+  for (const nothing of ['', 'x'.repeat(129)]) assert.deepEqual(await store.conversationsOfInteraction(alice.id, nothing), []);
+  assert.deepEqual(await store.conversationsOfInteraction('not-a-member', 'ask-A'), []);
+});
+
 test('the mode to tell the host with a message that names no conversation is the mode of the one he last worked in, and never the weaker one on a guess', async (t) => {
   const w = await world(t);
   const { store, alice, bob } = w;

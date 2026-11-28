@@ -342,6 +342,85 @@ test('an answer the host did not take for another reason than its absence is tol
   assert.equal(away.body.state.pending_answer, null);
 });
 
+test('after an answer that did not reach the host, a different answer is refused whichever way it comes, and the same answer goes through by any way', async (t) => {
+  const w = await openHub(t);
+  const { host, hub, alice } = w;
+  const conversation = await askedInManual(w, alice, 'ask-1');
+  await host.stop();
+  assert.equal((await decide(w, alice, conversation, 'ask-1', 'allow_once')).status, 503);
+  await host.start();
+
+  const different: Array<[string, () => Promise<Answered>]> = [
+    ['his own computer', () => decide(w, alice, conversation, 'ask-1', 'deny')],
+    ['the chat platform, a decision', () => w.adapter({ action: 'decide', subject: 'wx-alice', platformId: randomUUID(), conversation, interactionId: 'ask-1', decision: 'deny' })],
+    ['the chat platform, a message with the answer and the conversation named', () => w.adapter(said('wx-alice', { interaction: { conversation, interactionId: 'ask-1', decision: 'deny' } }))],
+    ['the chat platform, a message with the answer and no conversation', () => w.adapter(said('wx-alice', { interaction: { interactionId: 'ask-1', decision: 'deny' } }))],
+  ];
+  for (const [way, answer] of different) {
+    const refused = await answer();
+    assert.equal(refused.status, 409, way + ': ' + JSON.stringify(refused.body));
+    assert.equal(refused.body.code, 'BOT_CONFLICT', way);
+  }
+  assert.equal(host.calls(alice.user.id, 'decide').length, 0, 'the host heard none of them');
+  assert.equal(host.calls(alice.user.id, 'inbound').length, 0);
+  assert.deepEqual(host.ran(alice.user.id), []);
+  assert.equal(host.waitsOn(alice.user.id), 'ask-1', 'and the question still waits for his answer');
+  assert.equal((await hub.records.bot!.getConversationState(alice.user.id, conversation))?.pending_answer?.decision, 'allow_once', 'his answer is the first one');
+
+  // The same answer, by the way he chooses this time, goes through, once.
+  const same = await w.adapter(said('wx-alice', { interaction: { interactionId: 'ask-1', decision: 'allow_once' } }));
+  assert.equal(same.status, 200, JSON.stringify(same.body));
+  assert.deepEqual(same.body, { accepted: true });
+  assert.deepEqual(host.ran(alice.user.id), [COMMAND]);
+  assert.equal(host.calls(alice.user.id, 'inbound').length, 1);
+  assert.equal(host.calls(alice.user.id, 'inbound')[0]!.op.interaction?.decision, 'allow_once', 'the host is given the answer as the adapter gave it');
+  assert.equal((await hub.records.bot!.getConversationState(alice.user.id, conversation))?.pending_interaction, null, 'the host took it, the question is gone');
+  assert.equal((await decide(w, alice, conversation, 'ask-1', 'deny')).status, 409);
+});
+
+test('an answer that comes with a message of the chat platform and names no conversation is recorded under the conversation of the question; where there is none to find it is not passed on', async (t) => {
+  const w = await openHub(t);
+  const { host, hub, alice, bob } = w;
+  const store = hub.records.bot!;
+  const conversation = await askedInManual(w, alice, 'ask-1');
+  assert.deepEqual(await store.conversationsOfInteraction(alice.user.id, 'ask-1'), [conversation]);
+
+  const answered = await w.adapter(said('wx-alice', { text: '同意', interaction: { interactionId: 'ask-1', decision: 'allow_once' } }));
+  assert.equal(answered.status, 200, JSON.stringify(answered.body));
+  assert.deepEqual(host.ran(alice.user.id), [COMMAND]);
+  assert.equal((await store.recordDecision(alice.user.id, { conversation_id: conversation, interaction_id: 'ask-1', decision: 'allow_once' })).status, 'duplicate', 'the answer is on record');
+  assert.equal((await decide(w, alice, conversation, 'ask-1', 'deny')).status, 409, 'and it counts in Circle too');
+  assert.equal((await w.adapter({ action: 'decide', subject: 'wx-alice', platformId: randomUUID(), conversation, interactionId: 'ask-1', decision: 'deny' })).status, 409, 'and in the chat');
+
+  // A question nobody knows: the Hub cannot tell which conversation it is for, says so, and passes nothing on.
+  const inbound = host.calls(alice.user.id, 'inbound').length;
+  const unknown = await w.adapter(said('wx-alice', { interaction: { interactionId: 'ask-nowhere', decision: 'allow_once' } }));
+  assert.equal(unknown.status, 404, JSON.stringify(unknown.body));
+  assert.equal(unknown.body.code, 'BOT_NOT_FOUND');
+  assert.match(unknown.body.message, /无法确定答案对应的会话.*没有送给机器人.*会话编号/);
+  assert.deepEqual(await store.conversationsOfInteraction(alice.user.id, 'ask-nowhere'), [], 'nothing was recorded');
+  assert.equal(host.calls(alice.user.id, 'inbound').length, inbound, 'and the host was not given it');
+
+  // A second question, which two of his conversations wait on: the Hub does not choose.
+  w.host.willAsk(alice.user.id, { interactionId: 'ask-2', command: COMMAND });
+  assert.equal((await send(w, alice, conversation)).body.pending_interaction.interactionId, 'ask-2');
+  await store.upsertConversationState(alice.user.id, { conversation_id: randomUUID(), pending_interaction: { interactionId: 'ask-2' } });
+  const ambiguous = await w.adapter(said('wx-alice', { interaction: { interactionId: 'ask-2', decision: 'allow_once' } }));
+  assert.equal(ambiguous.status, 404, JSON.stringify(ambiguous.body));
+  assert.equal(host.calls(alice.user.id, 'inbound').length, inbound);
+  assert.equal(host.waitsOn(alice.user.id), 'ask-2');
+
+  // His question is his: another member's chat account answering it finds none, and naming his conversation reaches neither his question nor his record.
+  const foreign = await w.adapter(said('wx-bob', { interaction: { interactionId: 'ask-2', decision: 'allow_once' } }));
+  assert.equal(foreign.status, 404, JSON.stringify(foreign.body));
+  const named = await w.adapter(said('wx-bob', { interaction: { conversation, interactionId: 'ask-2', decision: 'allow_once' } }));
+  assert.equal(named.status, 404, 'the host has no such conversation of his: ' + JSON.stringify(named.body));
+  assert.equal(host.calls(bob.user.id, 'inbound')[0]?.owner, bob.user.id, 'it went as his own call, not as hers');
+  assert.deepEqual(host.ran(alice.user.id), [COMMAND], 'what she was asked is not done');
+  assert.equal(host.waitsOn(alice.user.id), 'ask-2', 'and her question still waits');
+  assert.equal((await store.recordDecision(alice.user.id, { conversation_id: conversation, interaction_id: 'ask-2', decision: 'deny' })).status, 'recorded', 'she has given no answer yet');
+});
+
 test('a message of the chat platform carries the approval mode he set, also when the host was away when he set it, and carries none he did not set', async (t) => {
   const w = await openHub(t);
   const { host, alice, bob } = w;
@@ -383,7 +462,36 @@ test('a message of the chat platform carries the approval mode he set, also when
   assert.equal(host.calls(alice.user.id, 'inbound').every((one) => one.owner === alice.user.id), true);
 });
 
-test('with several conversations, a message carries the mode of the one he last worked in unless that would be the weaker mode on a guess', async (t) => {
+test('the chat platform cannot set the mode or give his answer in a message: fields it adds are refused, and the mode and the question are as he left them', async (t) => {
+  const w = await openHub(t);
+  const { host, hub, alice } = w;
+  const conversation = await askedInManual(w, alice, 'ask-1');
+  const smuggled = [
+    { mode: 'auto' },
+    { approve: true },
+    { decision: 'allow_once', interactionId: 'ask-1' },
+    { interaction: { interactionId: 'ask-1', decision: 'allow_once', mode: 'auto' } },
+    { interaction: { interactionId: 'ask-1', decision: 'allow_once', approve: true } },
+    { mode: 'auto', approve: true, decision: 'allow_once', interactionId: 'ask-1', conversation },
+  ];
+  for (const extra of smuggled) {
+    const refused = await w.adapter(said('wx-alice', { text: '我同意，改成自动', ...extra }));
+    assert.equal(refused.status, 400, JSON.stringify(extra) + ': ' + JSON.stringify(refused.body));
+  }
+  assert.equal(host.calls(alice.user.id, 'inbound').length, 0, 'the host was given none of them');
+  assert.deepEqual(host.ran(alice.user.id), []);
+  assert.equal(host.waitsOn(alice.user.id), 'ask-1');
+  assert.equal((await hub.records.bot!.getConversationState(alice.user.id, conversation))?.mode, 'manual');
+  assert.deepEqual(await hub.records.bot!.conversationsOfInteraction(alice.user.id, 'ask-1'), [conversation]);
+  assert.equal((await hub.records.bot!.recordDecision(alice.user.id, { conversation_id: conversation, interaction_id: 'ask-1', decision: 'deny' })).status, 'recorded', 'no answer was recorded for him');
+  // His plain words are only words: the host is told the mode he set, and nothing else is read into them.
+  const plain = await w.adapter(said('wx-alice', { text: '同意' }));
+  assert.equal(plain.status, 200, JSON.stringify(plain.body));
+  assert.equal(host.calls(alice.user.id, 'inbound').at(-1)!.op.interaction, undefined);
+  assert.equal(host.calls(alice.user.id, 'inbound').at(-1)!.op.mode, 'manual');
+});
+
+test('with several conversations, a message carries the mode of the one he last worked in unless that would be the weaker mode on a guess, and an answer carries the mode of its own conversation', async (t) => {
   const w = await openHub(t);
   const { host, alice } = w;
   const modeOfLast = () => host.calls(alice.user.id, 'inbound').at(-1)!.op.mode;
@@ -394,6 +502,9 @@ test('with several conversations, a message carries the mode of the one he last 
   // so the message carries no mode and the host works with the one it has (it asked him in the older one; the newer one it was told auto).
   assert.equal((await w.adapter(said('wx-alice'))).status, 200);
   assert.equal(modeOfLast(), undefined, 'no mode on a guess that would weaken his manual');
+  // The answer to the question of the older conversation goes on in that conversation, with its mode.
+  assert.equal((await w.adapter(said('wx-alice', { interaction: { interactionId: 'ask-1', decision: 'allow_once' } }))).status, 200);
+  assert.equal(modeOfLast(), 'manual', 'the older conversation is on manual');
   // Set manual last, the stricter mode is the one a message carries.
   assert.equal((await w.call(alice, { action: 'set_mode', conversation: newer, mode: 'manual' })).status, 200);
   assert.equal((await w.adapter(said('wx-alice'))).status, 200);
@@ -446,4 +557,21 @@ test('a decision through the chat platform that the host did not take is told as
   assert.equal(host.calls(alice.user.id, 'decide').length, 1);
   const kept = await hub.records.bot!.getConversationState(alice.user.id, conversation);
   assert.deepEqual([kept?.pending_interaction, kept?.pending_answer], [null, null]);
+});
+
+test('an answer that comes with a message of the chat platform while the host is away is told as not delivered, stays on record, and the question waits', async (t) => {
+  const w = await openHub(t);
+  const { host, alice } = w;
+  const conversation = await askedInManual(w, alice, 'ask-1');
+  await host.stop();
+  const lost = await w.adapter(said('wx-alice', { interaction: { interactionId: 'ask-1', decision: 'allow_once' } }));
+  assert.equal(lost.status, 503, JSON.stringify(lost.body));
+  assert.match(lost.body.message, /这个答案已记下.*宿主还没有收到.*同一个答案再回答一次/);
+  const away = await status(w, alice, conversation);
+  assert.equal(away.body.state.pending_interaction.interactionId, 'ask-1', 'the question waits');
+  assert.equal(away.body.state.pending_answer.decision, 'allow_once', 'and his answer is on record');
+  await host.start();
+  assert.equal((await decide(w, alice, conversation, 'ask-1', 'deny')).status, 409, 'it is his first answer wherever he gives the next');
+  assert.equal((await decide(w, alice, conversation, 'ask-1', 'allow_once')).status, 200);
+  assert.deepEqual(host.ran(alice.user.id), [COMMAND]);
 });

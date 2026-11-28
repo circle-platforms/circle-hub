@@ -559,6 +559,24 @@ export class PgBotStore {
   }
 
   /**
+   * The conversations of this member an interaction id can belong to: where a question with that id waits, and where an answer to it is on
+   * record. Once each, in order; empty when the Hub knows nothing of the id for him, and more than one when the id is in more than one.
+   */
+  async conversationsOfInteraction(owner: string, interactionId: string): Promise<string[]> {
+    if (!USER_ID.test(owner) || interactionId.length < 1 || interactionId.length > 128) return [];
+    const waiting = (
+      await this.#db.query('SELECT conversation_id, pending_interaction FROM bot_conversation_states WHERE owner = $1 AND pending_interaction IS NOT NULL', [owner])
+    ).rows;
+    const answered = (
+      await this.#db.query('SELECT conversation_id FROM bot_interaction_decisions WHERE owner = $1 AND interaction_id = $2', [owner, interactionId])
+    ).rows;
+    const found = new Set<string>();
+    for (const row of waiting) if (interactionIdOf(row.pending_interaction) === interactionId) found.add(String(row.conversation_id).toLowerCase());
+    for (const row of answered) found.add(String(row.conversation_id).toLowerCase());
+    return [...found].sort();
+  }
+
+  /**
    * The answers the member has on record to these questions (a conversation and the id of the question that waits in it), keyed by the
    * conversation in lower case: one question waits in a conversation, so the conversation names the answer. What is asked about is a
    * question that still waits, so an answer found here is one the host has not taken.
