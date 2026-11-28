@@ -110,6 +110,14 @@ export class AutomationPlatformStore {
    * call does not carry one. Another member's answer is not his, so what one reads never lets another clear.
    */
   readonly #disclosed = new Map<string, readonly string[]>();
+  /**
+   * What each member was told before he decided something that is his, by member, environment and action: the one thing a confirmation
+   * may rest on. The value says what he was told about (the booking that held the environment when he was shown who holds it, or the
+   * install that was planned when he was told how long it takes and what it changes). A call that brings the confirmation without it is
+   * answered with the disclosure and changes nothing. What one member was told never counts for another, and what he was told about one
+   * booking or one install does not count for a different one.
+   */
+  readonly #told = new Map<string, string>();
   /** What was done, in the order it was done: the latest of it when the Hub keeps the whole of it (the backing's `onAudit`). */
   readonly #audit: BedAuditEntry[] = [];
   readonly #now: () => Date;
@@ -517,7 +525,7 @@ export class AutomationPlatformStore {
       return {
         ok: false,
         code: 'permission_denied',
-        text: `无权限：当前账户未获授权使用环境 ${input.bed_id}（主人：${bed.owner.display_name}）。请联系环境主人分享或请 Hub 管理员分配使用权限。`,
+        text: `无权限：当前账户未获授权使用环境 ${input.bed_id}（${this.#whoseAndWhoHolds(bed)}）。请联系环境主人分享或请 Hub 管理员分配使用权限。`,
       };
     }
     if (bed.occupancy !== null) {
@@ -612,6 +620,19 @@ export class AutomationPlatformStore {
     return { ok: true, text: `已释放环境 ${input.bed_id} 的预订 ${released.booking_id}`, data: { bed_id: input.bed_id, released: true, booking_id: released.booking_id } };
   }
 
+  /** The key of what one member was told for one action on one environment: two members never share one. */
+  #toldKey(userId: string, bedId: string, action: 'force_release' | 'upgrade'): string {
+    return JSON.stringify([userId, bedId, action]);
+  }
+
+  /**
+   * What a member who may not use an environment needs to know to act: whose it is and who holds it now. Not since when or for how
+   * long: that is for those who may use it.
+   */
+  #whoseAndWhoHolds(bed: StoredBedRecord): string {
+    return `主人：${bed.owner.display_name}；${bed.occupancy === null ? '现在没有人占着' : `现在由 ${bed.occupancy.holder_display} 占着`}`;
+  }
+
   forceRelease(caller: CallerIdentity, input: { bed_id: string; reason: string; confirmed?: boolean; devices?: string[] }): PlatformToolResult {
     const bed = this.#beds.get(input.bed_id);
     if (!bed) {
@@ -621,7 +642,7 @@ export class AutomationPlatformStore {
       return {
         ok: false,
         code: 'permission_denied',
-        text: `无权限：当前账户未获授权使用环境 ${input.bed_id}（主人：${bed.owner.display_name}），不可强制释放。请先请主人分享或联系 Hub 管理员授权。`,
+        text: `无权限：当前账户未获授权使用环境 ${input.bed_id}（${this.#whoseAndWhoHolds(bed)}），不可强制释放。请先请主人分享或联系 Hub 管理员授权。`,
       };
     }
     if (bed.occupancy === null) {
@@ -632,14 +653,7 @@ export class AutomationPlatformStore {
       };
     }
     const occ = this.#occupancyView(bed)!;
-    if (input.confirmed !== true) {
-      return {
-        ok: false,
-        code: 'invalid_parameters',
-        text: `参数无效：环境 ${input.bed_id} 当前由 ${occ.holder} 自 ${occ.since} 起占用（已持续 ${occ.duration_seconds} 秒），尚未获得强制释放确认；请向用户展示上述信息，确认后带 confirmed=true 重新调用。`,
-        data: { bed_id: input.bed_id, confirmation_required: true, occupancy: occ },
-      };
-    }
+    // A job that still runs on the devices cannot be stopped from here: there is nothing for the member to decide, so he is not asked.
     if (bed.active_remote_jobs.length > 0) {
       return {
         ok: false,
@@ -648,6 +662,24 @@ export class AutomationPlatformStore {
         data: { bed_id: input.bed_id, active_remote_jobs: [...bed.active_remote_jobs] },
       };
     }
+    // Whether to take the environment from its holder is the member's decision, and it is taken on what he was shown: who holds it and
+    // for how long. His confirmation counts only when this same member got that answer for this booking; otherwise the answer to the call
+    // is the disclosure and nothing is released.
+    const holding = JSON.stringify([bed.occupancy.holder_id, bed.occupancy.booking_id]);
+    const toldKey = this.#toldKey(caller.user_id, input.bed_id, 'force_release');
+    const shownBefore = this.#told.get(toldKey);
+    if (input.confirmed !== true || shownBefore !== holding) {
+      this.#told.set(toldKey, holding);
+      const facts = `环境 ${input.bed_id} 当前由 ${occ.holder} 自 ${occ.since} 起占用（已持续 ${occ.duration_seconds} 秒）`;
+      const text =
+        input.confirmed !== true
+          ? formatCallError('invalid_parameters', `${facts}，尚未获得强制释放确认，没有释放`, '请向使用者展示这些，问他是否继续，他确认以后带 confirmed=true 重新调用')
+          : shownBefore === undefined
+            ? formatCallError('invalid_parameters', `调用里写了确认，但还没有向使用者说明过谁占着、占了多久：${facts}，没有释放`, '请把这些告诉使用者，问他是否继续，他确认以后带 confirmed=true 重新调用')
+            : formatCallError('invalid_parameters', `使用者确认的是之前说明过的那一次占用，现在占着的已经不是它：${facts}，没有释放`, '请把现在的情况告诉使用者，问他是否继续，他确认以后带 confirmed=true 重新调用');
+      return { ok: false, code: 'invalid_parameters', text, data: { bed_id: input.bed_id, confirmation_required: true, occupancy: occ } };
+    }
+    this.#told.delete(toldKey);
     const prev = bed.occupancy;
     bed.occupancy = null;
     this.#recordAudit('force_release', input.bed_id, caller.user_id, {
@@ -1273,6 +1305,8 @@ export class AutomationPlatformStore {
     await this.#askActiveJobs(input.bed_id);
     const prevOcc = this.#beds.get(input.bed_id)?.occupancy ?? null;
     const mark = this.#audit.length;
+    const toldKey = this.#toldKey(caller.user_id, input.bed_id, 'force_release');
+    const toldBefore = this.#told.get(toldKey);
     const out = this.forceRelease(caller, input);
     const made = this.#audit.slice(mark);
     if (!out.ok) return out;
@@ -1284,11 +1318,13 @@ export class AutomationPlatformStore {
       } catch (error) {
         bed.occupancy = prevOcc;
         this.#dropAudit(made);
+        if (toldBefore !== undefined) this.#told.set(toldKey, toldBefore);
         throw error;
       }
       if (!forced.ok) {
         bed.occupancy = prevOcc;
         this.#dropAudit(made);
+        if (toldBefore !== undefined) this.#told.set(toldKey, toldBefore);
         return { ok: false, code: forced.code ?? 'occupied', text: forced.message };
       }
     }

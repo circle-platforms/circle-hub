@@ -127,7 +127,8 @@ export const AUTOMATION_PLATFORM_TOOL_DEFINITIONS = [
   },
   {
     name: 'bed/force_release',
-    description: 'Force-release an occupied automation bed by an authorized caller after displaying holder and getting user confirmation (14-2).',
+    description:
+      'Force-release an occupied automation bed by an authorized caller after displaying holder and getting user confirmation (14-2). The confirmation counts only for what this same member was shown for this booking (who holds it, since when and for how long): a call that brings confirmed=true without that answers with it (confirmation_required true) and releases nothing.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,

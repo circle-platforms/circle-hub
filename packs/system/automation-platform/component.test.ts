@@ -243,8 +243,11 @@ describe('what a release asks of the Hub', () => {
     assert.match(forced.text, /job_synthetic_one/);
     assert.deepEqual((await hub.leases.view('bed/', true)).entries.map((row) => row.run), [booking, booking], 'still held by the booking');
     assert.deepEqual((await trail(hub.records, 'bed-a')).map((entry) => entry.action), ['register', 'share', 'acquire'], 'neither refusal is a thing that was done');
-    // The job ends: the release goes through, and what the member may do is the same for both.
+    // The job ends: he is shown who holds it (the refusal above used up nothing of what he is shown), and the release then goes through.
     hub.control.jobs = [];
+    const shown = await ask(component, hub.colleague, 'bed/force_release', { bed_id: 'bed-a', reason: '合成：同事要用' });
+    assert.equal(shown.data.confirmation_required, true);
+    assert.deepEqual((await hub.leases.view('bed/', true)).entries.map((row) => row.run), [booking, booking], 'being shown releases nothing');
     const done = await ask(component, hub.colleague, 'bed/force_release', { bed_id: 'bed-a', reason: '合成：同事要用', confirmed: true });
     assert.equal(done.isError, false, done.text);
     assert.deepEqual((await hub.leases.view('bed/', true)).entries, []);
@@ -260,6 +263,7 @@ describe('what a release asks of the Hub', () => {
     // Somebody who may not use it is told so, and is told nothing of the booking: not since when, not for how long.
     const stranger = await ask(component, hub.outsider, 'bed/force_release', { bed_id: 'bed-a', reason: '合成', confirmed: true });
     assert.equal(stranger.code, 'permission_denied');
+    assert.match(stranger.text, /主人：甲；现在由 甲 占着/, 'he is told whose it is and who holds it, and that is all he is told');
     assert.doesNotMatch(stranger.text, /已持续|起占用/);
     assert.equal(stranger.data.occupancy, undefined);
     assert.equal((await hub.leases.view('bed/', true)).entries.length, 2);
