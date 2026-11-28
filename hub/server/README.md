@@ -941,6 +941,29 @@ pages and tools described elsewhere in this README are what exists.
     passed on to the host once more and answered `200`, a different one is `409 BOT_CONFLICT` and is not passed on. An answer
     is recorded before it is passed on; one that could not be delivered (the host is away) stays the answer, and the same one
     sent again is delivered; it cannot be changed to another.
+23. **The bot host's credential is renewed while a request of the member is queued or running** (`bot-delegation.ts`,
+    `bot-renewal.ts`, the timer in `app.ts`; the goal page's 17-2: he closes his computer and the bot goes on compiling). The
+    credential stays short-lived (`botCredentialTtlMs`, 15 minutes) and reaches the host only over its private socket: with a
+    call of the member (decision 20) or from the Hub's renewal, never by presenting an old credential. A timer a third of the
+    credential's life apart (`botRenewalIntervalMs`) asks the host `{ owner: '_hub', op: { action: 'working' } }`, answered with
+    `{ members }`, the members with a request queued or running; for each of them who may still use his bot (the account is
+    active and `isBotEnabledForPrincipal`, as for his own calls) and whose own last call this process remembers within the cap
+    (`botRenewalCapMs`, 24 hours by default) it sends `{ owner: <member>, op: { action: 'renew' }, mcpDelegation: { token } }`,
+    answered with `{ renewed }`. The token alone: no address and no certificate, which the host keeps from his last call, and a
+    renewal that carries one is refused by the host. The chain ends when the host no longer names him, when he or his bot is
+    disabled, or when the cap has run out, which is measured from his own last call (`credentialFor`) and never moves with a
+    renewal. What the host names is not believed beyond ids of the form the Hub gives, once each, at most 256 a round, and a
+    token is minted only for a member whose own call is remembered. A renewal is not a call of the member: no call-log line, no
+    record, nothing he can see (his sign-ins and conversation states are untouched, as the app test checks); the Hub counts it in
+    its telemetry as a background round `renew-bot-credential`, one for each round in which the host named anybody, its status
+    the counts (renewed, ended, not taken by the host, failed), never a member or a token. The members' doors take the operations
+    of `ChatOperationV2` and no other, so `working` and `renew` are the Hub's alone. A host older than this Hub answers the
+    question with an error: the Hub says so once in its log and the credentials come with calls, as before. After a Hub restart
+    nothing is renewed until a call of his: the signing secret and the time of his last call are made and kept in memory, so the
+    host's credentials are refused and a request that runs on finds the Hub's tools answering unauthorized (a call of his brings a
+    credential that the host now gives the running request). Carrying a request across a restart would take a signing secret kept
+    over it (a vault entry read at start, which `createBotDelegationManager` already takes as `secret`) and the time of his last
+    call kept with it (a mutable store with a migration); neither is built.
 
 ## Limits
 
