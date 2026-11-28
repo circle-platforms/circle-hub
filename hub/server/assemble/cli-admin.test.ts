@@ -2257,6 +2257,32 @@ test('lease ownership commands audit reassignment and list owner, holder and run
   assert.equal((await admin.run(['lease','register','bed/sample/','--owner',next.id])).code,2);
 });
 
+test('lease list says which owners were never given the executor that covers their prefix, and stops saying it once they are', async t => {
+  const admin = await setup();
+  const { stage } = await import('../../../packs/workflow/test-bed/pack-files.ts');
+  const directory = await mkdtemp(join(tmpdir(), 'ownership-report-pack-')); t.after(() => rm(directory, { recursive: true, force: true }));
+  await stage(directory);
+  await expectOk(admin, ['pack', 'grant-publish', '根管理员']); await expectOk(admin, ['pack', 'publish', directory]);
+  await expectOk(admin, ['user', 'create', '合成登记主人']);
+  const kit = await admin.kit(); t.after(() => kit.close());
+  const root = (await kit.principals.findByName('根管理员'))!;
+  const owner = (await kit.principals.findByName('合成登记主人'))!;
+  const { ExecutorRegistry } = await import('../../dispatch/api.ts');
+  const { definition } = await import('../../dispatch/testing/definition.ts');
+  const executor = await new ExecutorRegistry(kit).add(root, { ...definition('http://127.0.0.1:1/mcp'), target: 'sample', resources: ['bed/sample/client'] });
+  await expectOk(admin, ['lease', 'register', 'bed/sample/', '--owner', owner.name, '--reason', '合成登记']);
+  const before = await expectOk(admin, ['lease', 'list']);
+  const notes = before.out.filter((line) => line.startsWith('注意：'));
+  assert.equal(notes.length, 1, before.text);
+  assert.ok(notes[0]!.includes('bed/sample/') && notes[0]!.includes(owner.name) && notes[0]!.includes(executor.id), notes[0]);
+  assert.match(notes[0]!, /executor assign/);
+  assert.match(notes[0]!, /lease unregister bed\/sample\//);
+  assert.ok(before.out.filter((line) => !line.startsWith('注意：')).every((line) => line.split('\t').length >= 3), 'the rows keep their columns');
+  await kit.authorizations.assignResource(root, executor.id, owner.id);
+  const after = await expectOk(admin, ['lease', 'list']);
+  assert.deepEqual(after.out.filter((line) => line.startsWith('注意：')), [], after.text);
+});
+
 test('administrator sharing commands cover users package audiences policy listing and withdrawals', async t => {
   const admin = await setup();
   await expectOk(admin,['pack','grant-publish','根管理员']); await expectOk(admin,['pack','publish',packs.review]);

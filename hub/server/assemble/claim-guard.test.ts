@@ -10,7 +10,7 @@ import { LeaseService } from '../../leases/api.ts';
 import { ExecutorRegistry } from '../../dispatch/api.ts';
 import { definition } from '../../dispatch/testing/definition.ts';
 import { openTestRecords } from '../../testing/records.ts';
-import { coveringExecutors, createClaimGuard, isGiven, notGivenSentence } from './claim-guard.ts';
+import { coveringExecutors, createClaimGuard, isGiven, notGivenSentence, unassignedOwners } from './claim-guard.ts';
 
 async function world(t: import('node:test').TestContext) {
   const records = await openTestRecords();
@@ -82,6 +82,11 @@ test('an executor an administrator gave to nobody is an environment still being 
   const second = await w.claim(w.stranger, 'synthetic-bed');
   assert.ok(!second.ok);
   assert.match(second.message, /已经有主人/, 'the second claimant meets the registration, not the guard');
+  // The administrator who gave it to somebody afterwards does not take the registration away; the report names it.
+  const directDb = new Database(createPool(w.records.database));
+  t.after(() => directDb.end());
+  const rows = await unassignedOwners(w.records, await w.registry.bindings(), await new LeaseService(directDb).registrations('bed/'));
+  assert.deepEqual(rows, [{ prefix: 'bed/synthetic-bed/', owner: w.member.id, executors: [w.executor.id] }]);
 });
 
 test('an assignment that was taken back leaves the executor given to nobody again', async (t) => {
@@ -115,4 +120,19 @@ test('a disabled or unknown account claims nothing', async (t) => {
   const guard = createClaimGuard({ records: w.records, executors: w.registry });
   assert.match(String(await guard({ prefix: 'bed/free/', declaredPrefix: 'bed/', owner: w.stranger.id, by: w.stranger.id })), /不能登记环境/);
   assert.match(String(await guard({ prefix: 'bed/free/', declaredPrefix: 'bed/', owner: 'usr_0123456789abcdefghjkmnpqrs', by: 'usr_0123456789abcdefghjkmnpqrs' })), /不能登记环境/);
+});
+
+test('the administrator report lists the owners who were never given the executor that covers their prefix, and no one else', async (t) => {
+  const w = await world(t);
+  // Claims made before the guard existed, or by an administrator for a member: registrations without an assignment.
+  const directDb = new Database(createPool(w.records.database));
+  t.after(() => directDb.end());
+  const direct = new LeaseService(directDb);
+  assert.ok((await direct.register({ prefix: 'bed/synthetic-bed/', declaredPrefix: 'bed/', owner: w.member.id, by: w.member.id, reason: '合成早先的登记' })).ok);
+  assert.ok((await direct.register({ prefix: 'bed/free-one/', declaredPrefix: 'bed/', owner: w.stranger.id, by: w.stranger.id, reason: '合成登记' })).ok);
+  const bindings = await w.registry.bindings();
+  const rows = await unassignedOwners(w.records, bindings, await direct.registrations('bed/'));
+  assert.deepEqual(rows, [{ prefix: 'bed/synthetic-bed/', owner: w.member.id, executors: [w.executor.id] }], 'only the owner of a covered prefix who may not use the executor');
+  await w.records.authorizations.assignResource(w.admin, w.executor.id, w.member.id);
+  assert.deepEqual(await unassignedOwners(w.records, await w.registry.bindings(), await direct.registrations('bed/')), [], 'after the assignment nothing is reported');
 });

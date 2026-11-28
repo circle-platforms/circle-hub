@@ -63,3 +63,28 @@ export function createClaimGuard(sources: ClaimGuardSources): ClaimGuard {
     return null;
   };
 }
+
+/**
+ * The registrations whose owner was never given an executor that covers them (administrator's report): with the registration he can
+ * assign that executor to others and book it, so somebody should confirm it is his. Read-only; one row for each registration and
+ * the covering executors the owner may not use.
+ */
+export async function unassignedOwners(
+  records: Pick<RecordsKit, 'principals' | 'artifacts'>,
+  bindings: readonly ExecutorBinding[],
+  registrations: ReadonlyArray<{ prefix: string; owner: string }>,
+): Promise<Array<{ prefix: string; owner: string; executors: string[] }>> {
+  const rows: Array<{ prefix: string; owner: string; executors: string[] }> = [];
+  for (const registration of registrations) {
+    const owner = await records.principals.get(registration.owner);
+    // A disabled or deleted owner is not a member who could use anything: that is the handover's to settle, not this report's.
+    if (owner === null || owner.disabled || owner.deleted_at || isAdmin(owner)) continue;
+    const declaredPrefix = registration.prefix.slice(0, registration.prefix.indexOf('/') + 1);
+    const unassigned: string[] = [];
+    for (const executor of coveringExecutors(bindings, registration.prefix, declaredPrefix)) {
+      if (!(await canUseEnvironment(records, owner, executor.id))) unassigned.push(executor.id);
+    }
+    if (unassigned.length > 0) rows.push({ prefix: registration.prefix, owner: registration.owner, executors: unassigned });
+  }
+  return rows;
+}
