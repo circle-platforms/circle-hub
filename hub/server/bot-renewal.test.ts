@@ -273,8 +273,14 @@ test('a round that renewed is counted in the Hub\'s telemetry as a background ro
     assert.equal(rows.length, 2);
     assert.equal(rows[1]!.level, 'warning');
     assert.match(rows[1]!.status_message ?? '', /2 位成员有请求：续了 0，不再续 1，宿主没收 1/);
+    // A member who may no longer use his bot is where his chain ends, and no fault
+    const ended = round({ named: [ALICE], mayUse: () => false });
+    ended.call(ALICE);
+    await ended.renewal.round();
+    assert.equal(rows.length, 3);
+    assert.deepEqual([rows[2]!.level, rows[2]!.status_message], ['default', '1 位成员有请求：续了 0，不再续 1，宿主没收 0，失败 0']);
     await round({ named: [] }).renewal.round();
-    assert.equal(rows.length, 2, 'nobody working, nothing counted');
+    assert.equal(rows.length, 3, 'nobody working, nothing counted');
   } finally {
     uninstall();
   }

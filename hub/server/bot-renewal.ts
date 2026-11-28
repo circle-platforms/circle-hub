@@ -40,7 +40,7 @@ export interface BotRenewalReport {
   ended: number;
   /** The host answered and did not take it: his request ended meanwhile, or the host keeps no address for him. */
   notTaken: number;
-  /** No answer from the host, or one that is not a refusal of the renewal itself. */
+  /** Not renewed for want of an answer: the host did not answer, answered an error, or a check of his threw. */
   failed: number;
 }
 
@@ -76,7 +76,7 @@ export function createBotRenewal(options: BotRenewalOptions): { round(): Promise
         const taken = await options.callHost({ owner: member, op: { action: 'renew' }, mcpDelegation: { token } });
         if (taken.status !== 200) {
           report.failed += 1;
-          // The host is gone or does not answer: the members after him would meet the same, each after its own wait
+          // The host is gone or stopped answering: the members after him would meet the same, each after waiting for it
           if (taken.status === 503) {
             report.failed += members.length - index - 1;
             complain('renew-unavailable', '续机器人宿主的凭据时宿主没有回答，这一轮到此为止');
@@ -111,8 +111,9 @@ export function createBotRenewal(options: BotRenewalOptions): { round(): Promise
       if (members.length === 0) return null;
       return background('renew-bot-credential', async () => {
         const report = await renewAll(members);
-        const all = report.renewed === report.named;
-        setTraceStatus(all ? 'default' : 'warning', `${report.named} 位成员有请求：续了 ${report.renewed}，不再续 ${report.ended}，宿主没收 ${report.notTaken}，失败 ${report.failed}`);
+        // That a member may no longer use his bot is how his chain ends, not a fault; what the host did not take or did not answer is
+        const trouble = report.notTaken > 0 || report.failed > 0;
+        setTraceStatus(trouble ? 'warning' : 'default', `${report.named} 位成员有请求：续了 ${report.renewed}，不再续 ${report.ended}，宿主没收 ${report.notTaken}，失败 ${report.failed}`);
         return report;
       });
     },
