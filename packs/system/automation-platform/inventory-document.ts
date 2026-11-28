@@ -22,6 +22,13 @@ export interface InventoryDocument {
 
 const isDeviceType = (role: string): role is DeviceType => (DEVICE_TYPES as readonly string[]).includes(role);
 
+/**
+ * The type a device has in the booking workflow's inventory. The registration's role is a free word; the workflow knows five types. A role
+ * that is one of them is that type; a device a build is installed on and tests run against (dispatch_target) is the workflow's device under
+ * test, a load balancer, whatever its role is called; any other role is not one the workflow can book.
+ */
+const typeOf = (device: AutomationBedInventory['devices'][number]): DeviceType | null => (isDeviceType(device.role) ? device.role : device.dispatch_target ? 'load-balancer' : null);
+
 /** The reserved addresses as the workflow writes them: a range, "first-last"; a single address is the range of itself. */
 const reservedRange = (entry: string): string => (entry.includes('-') ? entry : `${entry}-${entry}`);
 
@@ -30,10 +37,10 @@ const reservedRange = (entry: string): string => (entry.includes('-') ? entry : 
  * the last word: a document it would refuse is not made, so that no member finds out only when he books.
  */
 export function inventoryDocumentOf(inventory: AutomationBedInventory): ({ ok: true } & InventoryDocument) | { ok: false; message: string } {
-  const wrongRole = inventory.devices.filter((device) => !isDeviceType(device.role));
+  const wrongRole = inventory.devices.filter((device) => typeOf(device) === null);
   if (wrongRole.length > 0) {
     const kinds = DEVICE_TYPES.map((type) => `${type}（${DEVICE_TYPE_LABEL[type]}）`).join('、');
-    return { ok: false, message: `参数无效：设备 ${wrongRole.slice(0, 3).map((device) => `${device.name.slice(0, 40)}（角色 ${device.role.slice(0, 40)}）`).join('、')} 的角色不是测试环境清单认得的类型。角色只写这五种之一：${kinds}。请改正后重新登记环境 ${inventory.bed_id.slice(0, 40)}。` };
+    return { ok: false, message: `参数无效：设备 ${wrongRole.slice(0, 3).map((device) => `${device.name.slice(0, 40)}（角色 ${device.role.slice(0, 40)}）`).join('、')} 的角色不是测试环境清单认得的类型。角色写这五种之一：${kinds}；装构建、被测试的设备（dispatch_target）不管角色叫什么，都按 load-balancer 登记。请改正后重新登记环境 ${inventory.bed_id.slice(0, 40)}。` };
   }
   const manifest: InventoryDocument['manifest'] = {
     schema: 'test-bed-manifest@1',
@@ -41,7 +48,7 @@ export function inventoryDocumentOf(inventory: AutomationBedInventory): ({ ok: t
       name: inventory.bed_id,
       devices: inventory.devices.map((device) => ({
         name: device.name,
-        type: device.role,
+        type: typeOf(device),
         ...(device.installed_build === undefined || device.installed_build === '' ? {} : { installed: { build: device.installed_build } }),
         ipv4: device.interfaces.filter((entry) => !entry.includes(':')),
         ipv6: device.interfaces.filter((entry) => entry.includes(':')),
@@ -58,6 +65,6 @@ export function inventoryDocumentOf(inventory: AutomationBedInventory): ({ ok: t
     return { ok: false, message: `参数无效：环境 ${inventory.bed_id.slice(0, 40)} 的设备清单做不成预订用的清单：${told}${parsed.problems.length > 3 ? `；还有 ${parsed.problems.length - 3} 处` : ''}。请改正后重新登记。` };
   }
   const counts = new Map<DeviceType, number>();
-  for (const device of inventory.devices) counts.set(device.role as DeviceType, (counts.get(device.role as DeviceType) ?? 0) + 1);
+  for (const device of inventory.devices) counts.set(typeOf(device)!, (counts.get(typeOf(device)!) ?? 0) + 1);
   return { ok: true, manifest, need: DEVICE_TYPES.filter((type) => counts.has(type)).map((type) => ({ type, count: counts.get(type)! })) };
 }

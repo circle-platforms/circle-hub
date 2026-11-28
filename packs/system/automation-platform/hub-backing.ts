@@ -6,7 +6,7 @@ import type { CallErrorCategory } from '../../../contracts/generated/vocabulary.
 import { isId, newId, sha256Hex, type Page, type Principal, type RecordInput, type RecordsKit, type StoredRecord, type User } from '../../../hub/records/api.ts';
 import type { LeaseService } from '../../../hub/leases/api.ts';
 import type { DispatchService } from '../../../hub/dispatch/api.ts';
-import type { HostedEnvironments, HostedRuns, RunGrant } from '../../../hub/ports.ts';
+import type { HostedEnvironments, HostedRuns, KnownEnvironment, RunGrant } from '../../../hub/ports.ts';
 import { adaptDocuments } from './environment-documents.ts';
 import { DEVICE_NAME, ENVIRONMENT_NAME, inventoryDocumentOf } from './inventory-document.ts';
 import type { AutomationPlatformBacking, BedAuditEntry, BedLeaseState, CallerIdentity, OnboardingProgressRecord, StoredBedRecord } from './types.ts';
@@ -108,8 +108,8 @@ export function createHubTokenCallerResolver(
  * test-bed workflow) and the dispatch service's word on whether a job still runs on them.
  */
 export function createHubAutomationBacking(deps: {
-  records: Pick<RecordsKit, 'store' | 'principals'>;
-  leases: Pick<LeaseService, 'register' | 'release' | 'registrations' | 'view'>;
+  records: Pick<RecordsKit, 'store' | 'principals' | 'authorizations' | 'teams'>;
+  leases: Pick<LeaseService, 'register' | 'acquire' | 'release' | 'forceRelease' | 'registrations' | 'view'>;
   dispatch?: Pick<DispatchService, 'activeLeaseJobs'>;
   /** The runs the component may start on a member's behalf (COMPONENT_RUN_GRANT): taking, releasing and force-releasing an environment. */
   runs: HostedRuns;
@@ -155,10 +155,22 @@ export function createHubAutomationBacking(deps: {
     return user === null || user.disabled || Boolean(user.deleted_at) ? null : { id: user.id, name: user.name, role: user.role };
   };
 
+  /** The environments the Hub knows through the executors that cover them, read now. */
+  const knownNow = (): Promise<KnownEnvironment[]> => deps.environments.known('bed/');
+  const coveredBy = (known: readonly KnownEnvironment[], bedId: string): KnownEnvironment | null => known.find((one) => one.environment === bedId) ?? null;
+  /** An environment is bound when an enabled executor covers it: what is given to him there is who may use it. */
+  const isBound = (known: KnownEnvironment | null): boolean => known !== null && known.executors.some((executor) => executor.enabled);
+
   /** The inventory document of an environment, published (the same document again changes nothing), and what a booking of all of it asks for. */
   const inventoryOf = async (bed: StoredBedRecord): Promise<{ ok: true; document: string; need: Array<{ type: string; count: number }> } | { ok: false; code: CallErrorCategory; message: string }> => {
     const built = inventoryDocumentOf(bed.inventory);
     if (!built.ok) return { ok: false, code: 'invalid_parameters', message: built.message };
+    if (bed.known !== undefined) {
+      // An environment an administrator registered is booked from the document its executors bind, which is not the Hub's to write.
+      return bed.known.document === null
+        ? { ok: false, code: 'temporarily_unavailable', message: `暂时不可用：环境 ${bed.inventory.bed_id} 的清单文档在 Hub 里找不到（执行器绑定的那一份没有发布，或已被换掉）。请管理员核对后再试。` }
+        : { ok: true, document: bed.known.document, need: built.need };
+    }
     const published = await deps.environments.publishInventory({ owner: { id: bed.owner.user_id, name: bed.owner.display_name }, environment: bed.inventory.bed_id, manifest: built.manifest });
     return published.ok ? { ok: true, document: published.document, need: built.need } : { ok: false, code: 'invalid_parameters', message: published.message };
   };
@@ -180,11 +192,16 @@ export function createHubAutomationBacking(deps: {
   };
 
   /** What a run the engine refused says to the member, in the words of the category it belongs to. */
-  const refusedByRun = (bedId: string, errors: ReadonlyArray<{ code: string; message: string; fix?: string }> | undefined, what: string): { ok: false; code: CallErrorCategory; message: string } => {
+  const refusedByRun = async (bedId: string, errors: ReadonlyArray<{ code: string; message: string; fix?: string }> | undefined, what: string): Promise<{ ok: false; code: CallErrorCategory; message: string }> => {
     const first = errors?.[0];
     const said = first === undefined ? '没有说明原因' : `${first.message}${first.fix === undefined || first.fix === '' ? '' : `。${first.fix}`}`;
     switch (first?.code) {
-      case 'LEASE_UNAVAILABLE': return { ok: false, code: 'occupied', message: `已被占用：环境 ${bedId} ${what}没有成功：${said}。请重新查看谁占着，不排队。` };
+      case 'LEASE_UNAVAILABLE': {
+        // The member is told who holds it, as the component always told him.
+        const holding = (await activeBedEntries(bedId))[0];
+        const holder = holding === undefined ? null : await nameOf(holding.user, '另一位成员');
+        return { ok: false, code: 'occupied', message: `已被占用：环境 ${bedId} ${what}没有成功${holder === null ? '' : `：刚被 ${holder} 自 ${holding!.since} 起占用`}（${said}）。请重新查看谁占着，不排队。` };
+      }
       case 'SOURCE_NOT_PERMITTED': return { ok: false, code: 'permission_denied', message: `无权限：${said}` };
       case 'SOURCE_ABSENT': return { ok: false, code: 'not_found', message: `不存在：${said}` };
       case 'SUBMISSION_SCHEMA_VIOLATION': return { ok: false, code: 'invalid_parameters', message: `参数无效：${said}` };
@@ -194,15 +211,19 @@ export function createHubAutomationBacking(deps: {
 
   const leaseStates = async (beds: ReadonlyArray<{ bed_id: string; owner_id?: string }>): Promise<BedLeaseState[]> => {
     // Neither read is allowed to fail quietly: an environment whose holder was not read is not shown as free.
-    const [registrations, view] = await Promise.all([deps.leases.registrations('bed/'), deps.leases.view('bed/', true)]);
+    const [registrations, view, known] = await Promise.all([deps.leases.registrations('bed/'), deps.leases.view('bed/', true), knownNow()]);
     const names = new Map<string, string>();
     const out: BedLeaseState[] = [];
     for (const { bed_id: bedId, owner_id: knownOwner } of beds) {
       const registered = registrations.find((row) => row.prefix === `bed/${bedId}/`);
       const held = heldUnder(view.entries, bedId).sort((a, b) => a.since.localeCompare(b.since) || a.key.localeCompare(b.key));
       const first = held[0];
+      const covering = coveredBy(known, bedId);
+      const ownerId = registered?.owner ?? knownOwner;
       out.push({
         bed_id: bedId,
+        // Where an enabled executor covers it, who it is shared with is whom the executor is given to.
+        ...(isBound(covering) ? { assigned: { users: covering!.assigned.users.filter((id) => id !== ownerId), teams: [...covering!.assigned.teams], everyone: covering!.assigned.everyone } } : {}),
         owner: registered === undefined || registered.owner === knownOwner ? null : { user_id: registered.owner, display_name: await nameOf(registered.owner, registered.owner, names) },
         occupancy: first === undefined ? null : {
           holder_id: first.user ?? 'usr_unknown',
@@ -239,7 +260,80 @@ export function createHubAutomationBacking(deps: {
       return beds;
     },
 
+    async knownBeds(): Promise<StoredBedRecord[]> {
+      return (await knownNow()).map((one): StoredBedRecord => {
+        const shared = one.assigned.users.length > 0 || one.assigned.teams.length > 0 || one.assigned.everyone;
+        return {
+          inventory: {
+            schema: 'automation-bed-inventory@1',
+            bed_id: one.environment,
+            jump_host: '',
+            gateway_endpoint: '',
+            devices: one.devices.map((device) => ({
+              name: device.name,
+              role: device.type ?? 'unknown',
+              ...(device.build === null ? {} : { installed_build: device.build }),
+              management_ip: device.addresses[0]?.split('/')[0] ?? '',
+              interfaces: [...device.addresses],
+              dispatch_target: device.type === 'load-balancer',
+              health: 'unknown' as const,
+            })),
+            capabilities: { labels: {}, licenses: [] },
+            reserved_ips: [],
+          },
+          owner: one.owner === null ? { user_id: '', display_name: '管理员' } : { user_id: one.owner.id, display_name: one.owner.name },
+          visibility: shared ? 'shared' : 'owner_only',
+          shared_users: [...one.assigned.users.filter((id) => id !== one.owner?.id), ...(one.assigned.everyone ? ['*'] : [])],
+          shared_teams: [...one.assigned.teams],
+          rules_identity_sha256: null,
+          occupancy: null,
+          active_remote_jobs: [],
+          foreign_activity: [],
+          residual_items: [],
+          known: { document: one.document },
+        };
+      });
+    },
+
+    async resolveTarget({ caller, kind, text }) {
+      const words = text.trim();
+      if (words === '') return { ok: false, code: 'invalid_parameters', message: '参数无效：要分享给谁没有写。请写成员或团队的名字。' };
+      const asker = await principalOf(caller.user_id);
+      const users = kind === 'team' ? [] : (await deps.records.principals.list()).filter((user) => !user.disabled && !user.deleted_at && (user.id === words || user.name === words));
+      const teamMatch = kind === 'user' || asker === null || deps.records.teams.findForShare === undefined ? ({ status: 'not_found' } as const) : await deps.records.teams.findForShare(asker, words);
+      if (users.length > 1) return { ok: false, code: 'invalid_parameters', message: `参数无效：有 ${users.length} 位成员都叫 ${words.slice(0, 40)}，不能确定是哪一位。请写他的账号编号。` };
+      if (users.length === 1 && teamMatch.status === 'found') {
+        return { ok: false, code: 'invalid_parameters', message: `参数无效：${words.slice(0, 40)} 既是一位成员，又是一个团队。请写明是分享给成员还是分享给团队（target_kind 写 user 或 team）。` };
+      }
+      if (users.length === 1) return { ok: true, kind: 'user', id: users[0]!.id, name: users[0]!.name };
+      if (teamMatch.status === 'found') return { ok: true, kind: 'team', id: teamMatch.team.id, name: teamMatch.team.name };
+      if (teamMatch.status === 'ambiguous') return { ok: false, code: 'invalid_parameters', message: `参数无效：有 ${teamMatch.count} 个团队都叫 ${words.slice(0, 40)}，不能确定是哪一个。请写团队的编号。` };
+      // Nothing of the kind asked for: say what there is of the other kind, and never answer as if it were granted.
+      const other = kind === 'user' ? await (async () => (asker === null || deps.records.teams.findForShare === undefined ? 'not_found' : (await deps.records.teams.findForShare(asker, words)).status))() : (await deps.records.principals.list()).some((user) => !user.disabled && !user.deleted_at && (user.id === words || user.name === words)) ? 'found' : 'not_found';
+      const hint = other === 'found' ? (kind === 'user' ? '有一个团队叫这个名字；要分享给团队，请把 target_kind 写成 team。' : '有一位成员叫这个名字；要分享给成员，请把 target_kind 写成 user。') : '请核对名字，或写账号编号、团队编号。';
+      return { ok: false, code: 'not_found', message: `不存在：没有叫 ${words.slice(0, 40)} 的${kind === 'user' ? '成员' : kind === 'team' ? '团队' : '成员或团队'}，没有分享给任何人。${hint}` };
+    },
+
+    async onShare({ bed, caller, id, op }): Promise<{ ok: true; note?: string } | { ok: false; code?: CallErrorCategory; message: string }> {
+      const covering = coveredBy(await knownNow(), bed.inventory.bed_id);
+      if (!isBound(covering)) {
+        return { ok: true, note: op === 'grant' ? '这套环境还没有绑定上机验证（没有管理员登记的验证程序覆盖它），所以这次分享只在本组件里生效：被分享的人可以经组件占用它，不能经测试环境工作流预订它，也不能用它编译。' : undefined };
+      }
+      const by = await principalOf(caller.user_id);
+      if (by === null) return { ok: false, code: 'permission_denied', message: '无权限：你的账号现在不能分享环境' };
+      try {
+        for (const executor of covering!.executors.filter((one) => one.enabled)) {
+          if (op === 'grant') await deps.records.authorizations.assignResource(by, executor.id, id);
+          else await deps.records.authorizations.unassignResource(by, executor.id, id);
+        }
+      } catch (error) {
+        return { ok: false, code: 'permission_denied', message: `无权限：这套环境的分配只有登记它的主人或管理员能改：${error instanceof Error ? error.message : '没有成功'}` };
+      }
+      return { ok: true };
+    },
+
     async syncBed(bed: StoredBedRecord): Promise<void> {
+      if (bed.known !== undefined) return;
       // The state is what was registered and shared; who holds the environment and which jobs run on it are asked of the leases and
       // of dispatch when needed, so they are not written down here.
       const saved = structuredClone(bed);
@@ -303,6 +397,18 @@ export function createHubAutomationBacking(deps: {
         return { ok: false, code: 'occupied', message: `已被占用：环境 ${bed.inventory.bed_id} 已由 ${holder} 自 ${first.since} 起占用，未设排队。请等待其释放，或经使用者确认后用 bed/force_release。` };
       }
       if (!isId('usr', caller.user_id)) return { ok: true };
+      if (bed.known === undefined && !isBound(coveredBy(await knownNow(), bed.inventory.bed_id))) {
+        // No enabled executor covers it: there is no on-device verification for a compile to find the booking for, so it is taken by its
+        // lease rows under a booking number of its own, as it always was, and shared by what the component keeps.
+        const bookingId = newId('run');
+        const keys = deviceKeysOf(bed);
+        const outcome = await deps.leases.acquire({ keys: keys.length > 0 ? keys : [`bed/${bed.inventory.bed_id}`], prefix: 'bed/', holder: { user: caller.user_id, run: bookingId } });
+        if (!outcome.ok) {
+          const holder = outcome.holder === undefined ? null : await nameOf(outcome.holder.user, '另一位成员');
+          return { ok: false, code: 'occupied', message: `已被占用：环境 ${bed.inventory.bed_id} 刚被别人占用${holder === null ? '' : `（${holder} 自 ${outcome.holder!.acquired_at} 起）`}，没有预订成功。请重新查看谁占着，不排队。` };
+        }
+        return { ok: true, bookingId };
+      }
       const member = await principalOf(caller.user_id);
       if (member === null) return { ok: false, code: 'permission_denied', message: '无权限：你的账号现在不能预订环境' };
       const inventory = await inventoryOf(bed);
@@ -368,6 +474,13 @@ export function createHubAutomationBacking(deps: {
       }
       if (!isId('usr', caller.user_id)) return { ok: true };
       if (active.length === 0) return { ok: true };
+      if (bed.known === undefined && !isBound(coveredBy(await knownNow(), bed.inventory.bed_id))) {
+        const res = await deps.leases.forceRelease({ keys: active.map((entry) => entry.key), by: caller.user_id, reason });
+        if (!res.ok && res.code !== 'LEASE_NO_ROW') {
+          return { ok: false, code: 'occupied', message: `已被占用：环境 ${bed.inventory.bed_id} 的强制释放没有成功（${res.message}）。请重新查看谁占着。` };
+        }
+        return { ok: true };
+      }
       const member = await principalOf(caller.user_id);
       if (member === null) return { ok: false, code: 'permission_denied', message: '无权限：你的账号现在不能强制释放环境' };
       const inventory = await inventoryOf(bed);

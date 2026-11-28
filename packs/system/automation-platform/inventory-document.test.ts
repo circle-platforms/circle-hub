@@ -35,11 +35,16 @@ test('the inventory becomes one bed of the workflow\'s manifest that the workflo
   assert.deepEqual(inventoryDocumentOf(inventory()), built, 'the same inventory is the same document');
 });
 
-test('a role the workflow does not know is refused naming the device and the five it knows', () => {
-  const built = inventoryDocumentOf(inventory({ devices: [{ ...inventory().devices[0]!, role: 'dut' }] }));
+test('a device under test is a load balancer whatever its role is called; any other role the workflow does not know is refused naming the device and the five it knows', () => {
+  const dut = inventoryDocumentOf(inventory({ devices: [{ ...inventory().devices[0]!, role: 'dut' }, inventory().devices[2]!] }));
+  assert.ok(dut.ok);
+  assert.deepEqual(dut.need, [{ type: 'load-balancer', count: 1 }, { type: 'client', count: 1 }]);
+  assert.equal((dut.manifest.beds[0]!.devices[0] as { type: string }).type, 'load-balancer');
+  const built = inventoryDocumentOf(inventory({ devices: [{ ...inventory().devices[2]!, name: 'host0', role: 'host' }] }));
   assert.ok(!built.ok);
   assert.match(built.message, /^参数无效：/);
-  assert.match(built.message, /lb0（角色 dut）/);
+  assert.match(built.message, /host0（角色 host）/);
+  assert.match(built.message, /dispatch_target/);
   for (const type of ['load-balancer', 'router', 'client', 'server', 'console']) assert.match(built.message, new RegExp(type));
 });
 

@@ -197,4 +197,83 @@ describe('scenario 65: a member\'s environment is one environment for the compon
     assert.ok(attempt.received >= 1, 'the stand-in of the verification program received the work: ' + attempt.received);
     assert.ok(attempt.job !== null && attempt.job.ended === 'done' && (attempt.job.rows ?? []).length > 0 && (attempt.job.rows ?? []).every((row) => row.dynamic_terminal === 'pass'), JSON.stringify(attempt.job?.rows));
   });
+
+  // ---------------------------------------------------------------- sharing is the assignment of the executor
+
+  const shareCall = (who: TestUser, target: string, op: 'grant' | 'revoke', kind?: 'user' | 'team') =>
+    door(who).then((opened) => opened.call('bed/share', { bed_id: ENVIRONMENT, target_id: target, op, ...(kind === undefined ? {} : { target_kind: kind }) }));
+  const derivedExecutor = async (): Promise<string> => (await executorsOf(ENVIRONMENT)).find((entry) => entry.source.enabled && entry.source.precheck_context.bound_program !== undefined)!.id;
+
+  test('the owner shares the environment with a colleague by his name: the Hub assigns the executor to him, and he takes it through the component and starts his compile on it, though the booking workflow is not his', async () => {
+    const opened = await door(maker);
+    assert.equal((await opened.call('bed/release', { bed_id: ENVIRONMENT })).isError, false, 'the owner lets go of what his compile held');
+    await hub().hub.registry.unassign(hub().admin.principal, colleague.user.id, 'test-bed');
+    const executor = await derivedExecutor();
+    assert.deepEqual((await (await door(colleague)).call('bed/list')).data.beds, [], 'before: he sees nothing');
+    assert.equal((await (await door(colleague)).call('bed/acquire', { bed_id: ENVIRONMENT })).data.code, 'permission_denied');
+    const shared = await shareCall(maker, colleague.user.name, 'grant', 'user');
+    assert.equal(shared.isError, false, shared.text);
+    assert.equal(await hub().records.authorizations.isActive('resource_assign', colleague.user.id, executor), true, 'sharing is the assignment');
+    assert.deepEqual(((await (await door(colleague)).call('bed/list')).data.beds as Array<{ bed_id: string }>).map((one) => one.bed_id), [ENVIRONMENT]);
+    const taken = await (await door(colleague)).call('bed/acquire', { bed_id: ENVIRONMENT });
+    assert.equal(taken.isError, false, taken.text);
+    const run = await runRecord(String(taken.data.booking_id));
+    assert.equal(run.runner, colleague.user.id);
+    assert.match(run.pack, /^test-bed@/);
+    const opened2 = await bed.openByTool({ cases: standardCases(autoids(1)), booking: String(taken.data.booking_id), as: colleague });
+    assert.equal(opened2.code, 0, opened2.stdout + opened2.stderr);
+    assert.equal((await door(colleague).then((d) => d.call('bed/release', { bed_id: ENVIRONMENT }))).isError, false);
+  });
+
+  test('unsharing takes the assignment away: he is refused again, by the component and by the booking workflow', async () => {
+    const executor = await derivedExecutor();
+    const withdrawn = await shareCall(maker, colleague.user.name, 'revoke', 'user');
+    assert.equal(withdrawn.isError, false, withdrawn.text);
+    assert.equal(await hub().records.authorizations.isActive('resource_assign', colleague.user.id, executor), false);
+    assert.equal((await (await door(colleague)).call('bed/acquire', { bed_id: ENVIRONMENT })).data.code, 'permission_denied');
+    await hub().hub.registry.assign(hub().admin.principal, colleague.user.id, 'test-bed');
+    const direct = await (await bed.connect(colleague)).call('start_run', { pack: 'test-bed', inputs: { inventory: { external: 'doc:doc:member-bed-' + ENVIRONMENT } }, parameters: { action: 'acquire', bed: ENVIRONMENT, need: { devices: [{ type: 'client', count: 1 }] } } });
+    assert.equal(direct.isError, true, 'the booking workflow is his, the environment is not: ' + JSON.stringify(direct.out.errors));
+    assert.equal(direct.out.errors?.[0]?.code, 'SOURCE_NOT_PERMITTED');
+  });
+
+  test('a name that is nobody\'s is refused as not existing; a share nobody could make leaves nothing assigned', async () => {
+    const executor = await derivedExecutor();
+    const told = await shareCall(maker, '没有这个成员', 'grant');
+    assert.equal(told.isError, true);
+    assert.equal(told.data.code, 'not_found');
+    assert.match(told.text, /没有分享给任何人/);
+    assert.equal(await hub().records.authorizations.isActive('resource_assign', colleague.user.id, executor), false);
+  });
+
+  test('somebody who was never given it neither sees it, nor takes it, nor starts a compile on the owner\'s booking, and cannot make it his by registering its name', async () => {
+    const stranger = await plainPerson(bed, 'stranger');
+    const theirs = await door(stranger);
+    assert.deepEqual((await theirs.call('bed/list')).data.beds, []);
+    assert.equal((await theirs.call('bed/acquire', { bed_id: ENVIRONMENT })).data.code, 'permission_denied');
+    const registered = await theirs.call('bed/register', { inventory: inventory(ENVIRONMENT, gateway) });
+    assert.equal(registered.isError, true, registered.text);
+    assert.match(registered.text, new RegExp('(已经登记在|已归属) ' + maker.user.name), '回答写明这套环境是谁的');
+    const taken = await (await door(maker)).call('bed/acquire', { bed_id: ENVIRONMENT });
+    assert.equal(taken.isError, false, taken.text);
+    const opened = await bed.openByTool({ cases: standardCases(autoids(1)), booking: String(taken.data.booking_id), as: stranger });
+    assert.notEqual(opened.code, 0, '他用别人的预订开不了编译');
+    assert.equal((await (await door(maker)).call('bed/release', { bed_id: ENVIRONMENT })).isError, false);
+  });
+
+  test('an environment whose program no administrator registered is registered and says plainly that on-device verification is not possible yet, what is missing and who supplies it; it is its owner\'s alone for the booking workflow', async () => {
+    const mine = await door(maker);
+    const registered = await mine.call('bed/register', { inventory: { ...inventory('bed-without-program', 'http://127.0.0.1:9/mcp'), devices: inventory('bed-without-program', gateway).devices.map((device) => ({ ...device, name: device.name })) } });
+    assert.equal(registered.isError, false, registered.text);
+    assert.match(registered.text, /环境 bed-without-program 已登记。现在还不能上机验证：Hub 里没有登记地址是 http:\/\/127\.0\.0\.1:9\/mcp 的验证程序/);
+    assert.match(registered.text, /缺的是这个验证程序的登记，要管理员来做/);
+    assert.equal(registered.data.on_device_verification.bound, false);
+    assert.equal((await executorsOf('bed-without-program')).length, 0, 'nothing was made for it');
+    // The owner takes it through the component; the booking workflow lets nobody else in, though its document is named.
+    assert.equal((await mine.call('bed/acquire', { bed_id: 'bed-without-program' })).isError, false);
+    assert.equal((await mine.call('bed/release', { bed_id: 'bed-without-program' })).isError, false);
+    const direct = await (await bed.connect(colleague)).call('start_run', { pack: 'test-bed', inputs: { inventory: { external: 'doc:doc:member-bed-bed-without-program' } }, parameters: { action: 'acquire', bed: 'bed-without-program', need: { devices: [{ type: 'client', count: 1 }] } } });
+    assert.equal(direct.isError, true, JSON.stringify(direct.out.errors));
+    assert.equal(direct.out.errors?.[0]?.code, 'SOURCE_NOT_PERMITTED');
+  });
 });

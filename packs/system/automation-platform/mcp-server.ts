@@ -79,11 +79,11 @@ export const AUTOMATION_PLATFORM_TOOL_DEFINITIONS = [
   },
   {
     name: 'bed/share',
-    description: 'Grant or revoke access to an automation bed for a member user or team (14-1).',
+    description: 'Grant or revoke access to an automation bed for a member user or team (14-1). target_id is the id or the name of the account or team; a name that is nobody\'s is refused, and a name that is both a member and a team asks which (write target_kind).',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
-      required: ['bed_id', 'target_kind', 'target_id', 'op'],
+      required: ['bed_id', 'target_id', 'op'],
       properties: {
         bed_id: { type: 'string' },
         target_kind: { type: 'string', enum: ['user', 'team'] },
@@ -366,13 +366,13 @@ export function createAutomationPlatformMcpServer(deps: AutomationServerDeps, in
       }
 
       if (name === 'bed/share') {
-        const parsed = z.strictObject({ bed_id: z.string().min(1), target_kind: z.enum(['user', 'team']), target_id: z.string().min(1), op: KnowledgeGrantActionSchema }).safeParse({
+        const parsed = z.strictObject({ bed_id: z.string().min(1), target_kind: z.enum(['user', 'team']).optional(), target_id: z.string().min(1), op: KnowledgeGrantActionSchema }).safeParse({
           bed_id: args.bed_id,
           target_kind: args.target_kind,
           target_id: args.target_id,
           op: args.op,
         });
-        if (!parsed.success) return mcpReply({ ok: false, code: 'invalid_parameters', text: '参数无效：bed/share 需要 bed_id、target_kind、target_id 与 op。请检查参数后重试。' });
+        if (!parsed.success) return mcpReply({ ok: false, code: 'invalid_parameters', text: '参数无效：bed/share 需要 bed_id、target_id（成员或团队的编号或名字）与 op，target_kind 可写可不写。请检查参数后重试。' });
         return mcpReply(await deps.store.shareAsync(caller, parsed.data));
       }
 

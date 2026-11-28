@@ -280,7 +280,7 @@ export async function assembleHub(config: HubConfig, records: RecordsKit, option
   // serves nobody and hosts none.
   const hosted: readonly HostedComponent[] = options.command === true || options.components === false || leases === undefined || dispatch === null
     ? []
-    : await startComponents({ records, leases, dispatch, runs: createComponentRuns(undefined, undefined), environments: createHostedEnvironments({ records, docs, executors: executorRegistry }), now: now ?? (() => new Date()), log: line => notes.log(line) }, options.components, runs);
+    : await startComponents({ records, leases, dispatch, runs: createComponentRuns(undefined, undefined), environments: createHostedEnvironments({ records, docs, leases, executors: executorRegistry }), now: now ?? (() => new Date()), log: line => notes.log(line) }, options.components, runs);
 
   const deps: ServerDeps = {
     startupSecretIssues: () => startupSecretIssues,

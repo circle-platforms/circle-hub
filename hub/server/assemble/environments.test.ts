@@ -38,7 +38,7 @@ async function world(t: { after(fn: () => unknown): void }) {
   // The registry knows the two document slots the compile workflow declares for an executor.
   const executors = new ExecutorRegistry(kit, async () => [{ slot: 'contract', executor_document: true }, { slot: 'profile', executor_document: true }] as never);
   const other = await kit.principals.createUser(admin, '合成成员乙', 'user');
-  return { kit, docs, executors, environments: createHostedEnvironments({ records: kit, docs, executors }), admin: principal(admin), member: principal(member), other: principal(other) };
+  return { kit, docs, executors, environments: createHostedEnvironments({ records: kit, docs, leases: { registrations: async () => [] }, executors }), admin: principal(admin), member: principal(member), other: principal(other) };
 }
 
 test('the inventory document is published as an administrator\'s act that names the member, and published again it changes nothing', async (t) => {
@@ -86,7 +86,7 @@ test('a name that cannot be a document name, and a Hub with no enabled administr
   const tooLong = await w.environments.publishInventory({ owner: { id: w.member.id, name: w.member.name }, environment: 'b'.repeat(54), manifest: manifestOf('x', ['client0']) });
   assert.ok(!tooLong.ok);
   assert.match(tooLong.message, /文档名/);
-  const none = createHostedEnvironments({ records: { principals: { list: async () => [w.member] }, objects: w.kit.objects } as never, docs: w.docs, executors: w.executors });
+  const none = createHostedEnvironments({ records: { principals: { list: async () => [w.member] }, objects: w.kit.objects } as never, docs: w.docs, leases: { registrations: async () => [] }, executors: w.executors });
   const noAdmin = await none.publishInventory({ owner: { id: w.member.id, name: w.member.name }, environment: 'bed-x', manifest: manifestOf('bed-x', ['client0']) });
   assert.ok(!noAdmin.ok);
   assert.match(noAdmin.message, /管理员/);

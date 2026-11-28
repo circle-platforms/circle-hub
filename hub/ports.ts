@@ -624,6 +624,13 @@ export interface HostedEnvironments {
    * executor that verifies on the environment's devices, and gives it to the owner. All of it is the Hub's own act with the owner named.
    * `check` is what a read-only look through the program said, in words, or null when none was made.
    */
+  /**
+   * The environments the Hub knows through the executors that cover them (an executor's resources are lease keys <prefix><environment>/<device>):
+   * whoever registered them, whatever they are made of, and whom they are given to. This is one model of an environment: what a member
+   * may use through an assignment is one of these, whoever registered it, and what he shares through the component is an assignment of
+   * these executors.
+   */
+  known(prefix: string): Promise<KnownEnvironment[]>;
   bind(input: {
     owner: { id: string; name: string };
     environment: string;
@@ -636,6 +643,21 @@ export interface HostedEnvironments {
     /** The environment's own copy of each document the program reads, by slot. */
     documents: Readonly<Record<string, Uint8Array>>;
   }): Promise<{ ok: true; executor: string; check: string | null } | { ok: false; said: string }>;
+}
+
+/** An environment as the Hub knows it from the executors that cover it. */
+export interface KnownEnvironment {
+  environment: string;
+  /** The executors that cover it: its devices' lease keys are among their resources, or it is their target. */
+  executors: ReadonlyArray<{ id: string; enabled: boolean }>;
+  /** Whoever registered its lease prefix; null when nobody did. */
+  owner: { id: string; name: string } | null;
+  /** The name of the inventory document its executors bind, when a document of that digest is published; null otherwise. */
+  document: string | null;
+  /** Its devices as that document describes them, or by their lease keys when the document cannot be read. */
+  devices: ReadonlyArray<{ name: string; type: string | null; addresses: readonly string[]; build: string | null }>;
+  /** Whom its executors are given to: accounts, teams, and everybody. */
+  assigned: { users: readonly string[]; teams: readonly string[]; everyone: boolean };
 }
 
 /** The run port of a hosted component: start a run of the granted pack for a member, and read a run back. */

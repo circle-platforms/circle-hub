@@ -49,11 +49,15 @@ async function world(t: { after(fn: () => unknown): void }, runsOf?: (scripted: 
   const scripted = scriptedBooking(leases);
   const store = new AutomationPlatformStore({ backing: createHubAutomationBacking({ records, leases, runs: runsOf?.(scripted) ?? scripted.runs, environments: scripted.environments }) });
   await store.init();
-  return { records, leases, store, scripted, member, admin, caller };
+  /** An enabled executor covers the environment: it is bound, and what is taken, released and forced is the booking workflow's runs. */
+  const bound = (environment: string) =>
+    scripted.known.push({ environment, executors: [{ id: 'exe_0123456789abcdefghjkmnpqrs', enabled: true }], owner: null, document: null, devices: [], assigned: { users: [], teams: [], everyone: false } });
+  return { records, leases, store, scripted, member, admin, caller, bound };
 }
 
 test('the booking is a run of the booking workflow for the member: the document is the environment\'s, the need is all of it, and the run\'s number is the booking number', async (t) => {
   const w = await world(t);
+  w.bound('bed-x');
   const owner = w.caller(w.member);
   assert.equal((await w.store.registerAsync(owner, { inventory: inventory('bed-x') })).ok, true);
   assert.deepEqual([...w.scripted.manifests.keys()], ['member-bed-bed-x'], 'the Hub was asked to publish the inventory at registration');
@@ -74,6 +78,7 @@ test('the booking is a run of the booking workflow for the member: the document 
 
 test('letting go is a release run that names the booking as its predecessor; the leases are free after it', async (t) => {
   const w = await world(t);
+  w.bound('bed-x');
   const owner = w.caller(w.member);
   await w.store.registerAsync(owner, { inventory: inventory('bed-x') });
   const booking = String(((await w.store.acquireAsync(owner, { bed_id: 'bed-x' })).ok && w.store.getRaw('bed-x')!.occupancy!.booking_id));
@@ -85,6 +90,7 @@ test('letting go is a release run that names the booking as its predecessor; the
 
 test('forcing an environment free is a run of the workflow too, with the reason the member gave', async (t) => {
   const w = await world(t);
+  w.bound('bed-x');
   const owner = w.caller(w.member);
   await w.store.registerAsync(owner, { inventory: inventory('bed-x') });
   const administrator = w.caller(w.admin, true);
@@ -122,6 +128,7 @@ test('a run the engine refuses leaves the environment free and out of what was d
       getRun: async () => null,
     }));
     const owner = w.caller(w.member);
+    w.bound('bed-x');
     await w.store.registerAsync(owner, { inventory: inventory('bed-x') });
     const refused = await w.store.acquireAsync(owner, { bed_id: 'bed-x' });
     assert.ok(!refused.ok, code);
@@ -135,6 +142,7 @@ test('a run the engine refuses leaves the environment free and out of what was d
 
 test('a member whose account was disabled since he registered starts no run', async (t) => {
   const w = await world(t);
+  w.bound('bed-x');
   const owner = w.caller(w.member);
   await w.store.registerAsync(owner, { inventory: inventory('bed-x') });
   await w.records.principals.setDisabled({ id: w.admin.id, name: w.admin.name, role: w.admin.role }, w.member.id, true);
@@ -142,4 +150,33 @@ test('a member whose account was disabled since he registered starts no run', as
   assert.ok(!refused.ok);
   assert.equal(refused.code, 'permission_denied');
   assert.deepEqual(w.scripted.started, []);
+});
+
+test('an environment no enabled executor covers is taken and forced free by its lease rows, with no run: there is no verification for a compile to find it for', async (t) => {
+  const w = await world(t);
+  const owner = w.caller(w.member);
+  assert.ok((await w.store.registerAsync(owner, { inventory: inventory('bed-x') })).ok);
+  const taken = await w.store.acquireAsync(owner, { bed_id: 'bed-x' });
+  assert.ok(taken.ok, taken.text);
+  const booking = String((taken.data as { booking_id: string }).booking_id);
+  assert.match(booking, /^run_[0-9a-z]{26}$/);
+  assert.deepEqual((await w.leases.view('bed/', true)).entries.map((row) => [row.user, row.run]), [[w.member.id, booking], [w.member.id, booking], [w.member.id, booking]]);
+  const forced = await w.store.forceReleaseAsync(owner, { bed_id: 'bed-x', reason: '合成：释放', confirmed: true });
+  assert.ok(forced.ok, forced.text);
+  assert.deepEqual(w.scripted.started, [], 'no run was started');
+  assert.deepEqual((await w.leases.view('bed/', true)).entries, []);
+});
+
+test('a refusal because somebody holds it says who and since when', async (t) => {
+  const w = await world(t, () => ({
+    startRun: async () => ({ call_result: 'error', errors: [{ code: 'LEASE_UNAVAILABLE', message: '键 bed/bed-x/lb0 上有未到期的占用' }] }) as never,
+    getRun: async () => null,
+  }));
+  w.bound('bed-x');
+  const owner = w.caller(w.member);
+  await w.store.registerAsync(owner, { inventory: inventory('bed-x') });
+  assert.ok((await w.leases.acquire({ keys: ['bed/bed-x/lb0'], prefix: 'bed/', holder: { user: w.member.id, run: newId('run') } })).ok);
+  const refused = await w.store.acquireAsync(w.caller(w.member), { bed_id: 'bed-x' });
+  assert.ok(!refused.ok);
+  assert.match(refused.text, new RegExp('^已被占用：环境 bed-x .*' + w.member.name + ' 自 .* 起'));
 });

@@ -6,8 +6,9 @@
 // documents of a program an administrator registered, and an executor derived from that program. No credential goes to an address a
 // member names: the executor has the credential and the address of the program and nobody else's.
 import { ExecutorRegistry, deriveExecutor, isProgram, programOf, registrationMissing, sameAddress } from '../../dispatch/api.ts';
+import type { LeaseService } from '../../leases/api.ts';
 import { canonicalBytes, isAdmin, sha256Hex, type Principal, type RecordsKit } from '../../records/api.ts';
-import type { HostedEnvironments } from '../../ports.ts';
+import type { HostedEnvironments, KnownEnvironment } from '../../ports.ts';
 import { DOC_NAME, DocsError, type Docs } from '../docs.ts';
 
 /** The name of the inventory document of an environment: the Hub's own prefix, so that no administrator's document is overwritten by accident. */
@@ -17,7 +18,9 @@ export const documentCopyName = (slot: string, environment: string): string => `
 
 export interface HostedEnvironmentsDeps {
   records: Pick<RecordsKit, 'principals' | 'objects' | 'authorizations'>;
-  docs: Pick<Docs, 'put' | 'show'>;
+  docs: Pick<Docs, 'put' | 'show' | 'list'>;
+  /** Who registered each environment's lease prefix. */
+  leases: Pick<LeaseService, 'registrations'>;
   /** The executors: what the registry holds, and the one place that registers them. */
   executors: Pick<ExecutorRegistry, 'sources' | 'readSource' | 'get' | 'add' | 'update'>;
 }
@@ -63,6 +66,96 @@ export function createHostedEnvironments(deps: HostedEnvironmentsDeps): HostedEn
         if (error instanceof DocsError) return { ok: false, message: error.message };
         throw error;
       }
+    },
+
+    async known(prefix) {
+      const admin = await administrator();
+      if (admin === null) return [];
+      const sources = await deps.executors.sources(admin);
+      const named = new Map<string, typeof sources>();
+      for (const entry of sources) {
+        for (const resource of entry.source.resources) {
+          if (!resource.startsWith(prefix)) continue;
+          const environment = resource.slice(prefix.length).split('/')[0] ?? '';
+          if (environment === '') continue;
+          const list = named.get(environment) ?? [];
+          if (!list.includes(entry)) list.push(entry);
+          named.set(environment, list);
+        }
+      }
+      if (named.size === 0) return [];
+      const registrations = await deps.leases.registrations(prefix);
+      const published = await deps.docs.list();
+      const givenTo = new Map<string, { users: Set<string>; teams: Set<string>; everyone: boolean }>();
+      const assignmentsOf = async (executor: string) => {
+        const found = givenTo.get(executor);
+        if (found !== undefined) return found;
+        const seen = new Set<string>();
+        const given = { users: new Set<string>(), teams: new Set<string>(), everyone: false };
+        let cursor: string | null = null;
+        do {
+          const page = await deps.records.authorizations.history({ permission: 'resource_assign', object: executor, limit: 200, cursor });
+          for (const record of page.items) {
+            // Newest first: the first record of a subject is the decision that stands.
+            if (seen.has(record.body.subject)) continue;
+            seen.add(record.body.subject);
+            if (record.body.revoked || (record.body.expires_at !== null && Date.parse(record.body.expires_at) <= Date.now())) continue;
+            if (record.body.subject === '*') given.everyone = true;
+            else if (record.body.subject.startsWith('tm_')) given.teams.add(record.body.subject);
+            else given.users.add(record.body.subject);
+          }
+          cursor = page.next;
+        } while (cursor !== null);
+        givenTo.set(executor, given);
+        return given;
+      };
+      const out: KnownEnvironment[] = [];
+      for (const [environment, covering] of [...named].sort(([a], [b]) => a.localeCompare(b))) {
+        const registration = registrations.find((row) => row.prefix === `${prefix}${environment}/`);
+        const owner = registration === undefined ? null : await deps.records.principals.get(registration.owner);
+        const bound = covering.map((entry) => entry.source.manifest_sha256).find((sha): sha is string => typeof sha === 'string' && sha !== '');
+        const document = bound === undefined ? null : (published.find((info) => info.sha256 === bound)?.name ?? null);
+        let devices: KnownEnvironment['devices'] = [];
+        const bytes = bound === undefined || document === null ? null : await deps.records.objects.get(bound);
+        if (bytes !== null) {
+          try {
+            const bed = (JSON.parse(Buffer.from(bytes).toString('utf8')) as { beds?: Array<{ name?: unknown; devices?: unknown }> }).beds?.find((one) => one.name === environment);
+            if (Array.isArray(bed?.devices)) {
+              devices = (bed.devices as Array<{ name?: unknown; type?: unknown; ipv4?: unknown; ipv6?: unknown; installed?: { build?: unknown } | null }>).flatMap((device) =>
+                typeof device.name === 'string'
+                  ? [{
+                      name: device.name,
+                      type: typeof device.type === 'string' ? device.type : null,
+                      addresses: [...(Array.isArray(device.ipv4) ? device.ipv4 : []), ...(Array.isArray(device.ipv6) ? device.ipv6 : [])].filter((address): address is string => typeof address === 'string'),
+                      build: typeof device.installed?.build === 'string' ? device.installed.build : null,
+                    }]
+                  : []);
+            }
+          } catch {
+            devices = [];
+          }
+        }
+        if (devices.length === 0) {
+          const keys = [...new Set(covering.flatMap((entry) => entry.source.resources.filter((resource) => resource.startsWith(`${prefix}${environment}/`))))];
+          devices = keys.map((key) => ({ name: key.slice(`${prefix}${environment}/`.length), type: null, addresses: [], build: null }));
+        }
+        const assigned = { users: new Set<string>(), teams: new Set<string>(), everyone: false };
+        for (const entry of covering) {
+          const given = await assignmentsOf(entry.id);
+          for (const user of given.users) assigned.users.add(user);
+          for (const team of given.teams) assigned.teams.add(team);
+          assigned.everyone ||= given.everyone;
+        }
+        out.push({
+          environment,
+          executors: covering.map((entry) => ({ id: entry.id, enabled: entry.source.enabled })),
+          owner: owner === null || owner.deleted_at ? null : { id: owner.id, name: owner.name },
+          document,
+          devices,
+          assigned: { users: [...assigned.users].sort(), teams: [...assigned.teams].sort(), everyone: assigned.everyone },
+        });
+      }
+      return out;
     },
 
     async program({ endpoint, environment }) {

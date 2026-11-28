@@ -3,7 +3,7 @@
 // number it makes up) and the environments port keeps the manifests it is asked to publish. The real engine and the real documents are
 // the acceptance tests'; here the leases are the real ones and nothing else is.
 import type { LeaseService } from '../../../hub/leases/api.ts';
-import type { HostedEnvironments, HostedRuns } from '../../../hub/ports.ts';
+import type { HostedEnvironments, HostedRuns, KnownEnvironment } from '../../../hub/ports.ts';
 import { newId } from '../../../hub/records/api.ts';
 
 type Leases = Pick<LeaseService, 'acquire' | 'release' | 'forceRelease' | 'view'>;
@@ -25,6 +25,8 @@ export interface ScriptedBooking {
   started: Array<{ user: string; parameters: Record<string, unknown>; predecessor?: string }>;
   /** The programs an administrator registered, as the scripted Hub knows them: a test adds one to make an environment bindable. */
   programs: ScriptedProgram[];
+  /** The environments the scripted Hub knows through executors: a test adds one to make an environment bound or declared. */
+  known: KnownEnvironment[];
   /** Every environment bound, in order, with the documents it was handed. */
   bound: Array<{ environment: string; program: string; devices: readonly string[]; resources: readonly string[]; documents: Readonly<Record<string, Uint8Array>> }>;
 }
@@ -35,6 +37,7 @@ export function scriptedBooking(leases: Leases): ScriptedBooking {
   const started: ScriptedBooking['started'] = [];
   const refused = (code: string, message: string) => ({ call_result: 'error', errors: [{ code, message }] }) as never;
   const programs: ScriptedProgram[] = [];
+  const knownEnvironments: KnownEnvironment[] = [];
   const bound: ScriptedBooking['bound'] = [];
   const environments: HostedEnvironments = {
     async publishInventory({ environment, manifest }) {
@@ -47,6 +50,9 @@ export function scriptedBooking(leases: Leases): ScriptedBooking {
       return found === undefined
         ? { ok: false, said: `现在还不能上机验证：Hub 里没有登记地址是 ${endpoint} 的验证程序。缺的是这个验证程序的登记，要管理员来做。` }
         : { ok: true, program: { id: found.id, documents: found.documents } };
+    },
+    async known() {
+      return knownEnvironments;
     },
     async bind({ environment, program, devices, resources, documents }) {
       bound.push({ environment, program, devices, resources, documents });
@@ -81,5 +87,5 @@ export function scriptedBooking(leases: Leases): ScriptedBooking {
       return known.get(run) === user.id ? ({ run: { pack: 'test-bed@1.0.0', run, runner: user.id } } as never) : null;
     },
   };
-  return { runs, environments, manifests, started, programs, bound };
+  return { runs, environments, manifests, started, programs, bound, known: knownEnvironments };
 }

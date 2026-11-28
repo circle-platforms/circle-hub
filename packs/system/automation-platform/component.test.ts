@@ -326,7 +326,7 @@ describe('what the leases and the Hub cannot hold or say', () => {
       ['a slash in the name', inventory('bed/a')],
       ['a dot in the name (the booking workflow\'s inventory names an environment with letters, digits and hyphens)', inventory('bed-a.1')],
       ['a name that does not fit in the names of the documents the Hub makes', inventory('b'.repeat(41))],
-      ['a role the booking workflow does not know', { ...inventory('bed-r'), devices: [{ ...inventory('bed-r').devices[0]!, role: 'dut' }] }],
+      ['a role the booking workflow does not know on a device that is not under test', { ...inventory('bed-r'), devices: [{ ...inventory('bed-r').devices[1]!, role: 'host' }] }],
       ['an upper-case device name', inventory('bed-a', { dut: 'DUT0' })],
       ['two devices of one name', inventory('bed-a', { client: 'dut0' })],
       ['a name that makes the key too long', inventory('b'.repeat(120), { dut: 'd'.repeat(100) })],

@@ -68,7 +68,9 @@ export async function loadEnvironmentAccess(ctx: EngineContext, user: Principal,
     for (const exe of covering) {
       if (await canUseExecutor(exe.id)) return true;
     }
-    return covering.length === 0;
+    // An environment nobody registered and no executor covers is open to whoever names its document; one that has an owner and no executor
+    // is its owner's alone: sharing it is an assignment of an executor, and there is none to give.
+    return covering.length === 0 && !registrations.some((r) => r.prefix === bedPrefix);
   };
 
   const canForceReleaseBed = async (bedName: string): Promise<boolean> => {
