@@ -132,10 +132,7 @@ function parseDirectivesFromText(
     if (!trimmed) continue;
     const match = /^(autoid|auto|compile_role|compile_layout|step_ref|priority|negative)\s*[:=]\s*(.+)$/i.exec(trimmed);
     if (match && applyKv(match[1]!, match[2]!)) continue;
-    if (trimmed === '@negative' || trimmed === 'negative') {
-      if (targetData.negative === undefined) targetData.negative = true;
-      continue;
-    }
+    // Any other label is a tag, as an entry of `resource` is in a KityMinder file: the same word means the same in both formats.
     cleanTags.push(trimmed);
   }
 

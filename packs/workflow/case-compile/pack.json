@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "case-compile",
-  "version": "3.29.0",
+  "version": "3.29.1",
   "kind": "workflow",
   "dependencies": [
     {
@@ -14,7 +14,7 @@
   "embeds": [
     {
       "pack": "mindmap-format",
-      "version": "1.0.28",
+      "version": "1.0.29",
       "module": "case-structure"
     },
     {
@@ -598,8 +598,8 @@
     },
     {
       "path": "functions/recompose-evidence.ts",
-      "sha256": "699ceeef900feb019c1bde9d1be6cd363c1957aa363387759852a1910b200ff4",
-      "size": 4720
+      "sha256": "08e9382c651f09aff9b110356867e384e751f5d9d828ce74f3fba6f8960afeb1",
+      "size": 4739
     },
     {
       "path": "functions/recomposition.ts",
@@ -818,7 +818,7 @@
     },
     {
       "path": "samples/negative/typed-dispatch_policy.json",
-      "sha256": "a9c8f47a731060900634f2d5d5722c631be3ccfd783a22162f29dc36b53d0d0d",
+      "sha256": "b36260c31700173909ad974eb1f663feee730eb1fc1c23525426e8e3e395d5e7",
       "size": 196521
     },
     {
@@ -863,7 +863,7 @@
     },
     {
       "path": "samples/negative/typed-workbook_verified.json",
-      "sha256": "38b6810c8abab30399d871e7bcbea8a18e6c9abacfbd1331f9e367bd85779929",
+      "sha256": "27ff84189b2108a29db4cee57f1dd863a035b2466047bb632e9f39988a72fc85",
       "size": 196525
     },
     {
@@ -953,7 +953,7 @@
     },
     {
       "path": "samples/positive/typed-dispatch_policy.json",
-      "sha256": "10d22251dc9d37204a0ed87cf559684b453a51a9fbd0a31ebf66998b55bc6653",
+      "sha256": "b6b5ec07bf9ff30d722ac6b98af46070eef7846136eb1a0a4feda7591a9c513a",
       "size": 196475
     },
     {
@@ -998,7 +998,7 @@
     },
     {
       "path": "samples/positive/typed-workbook_verified.json",
-      "sha256": "2e6e14bfe71a656b0d83dd60d255de4804722cdfa97ddab01bb333d5924eb87f",
+      "sha256": "5f5acff9fcb698f133895fec7930593c9ad0934668023a40680551db5ad948fe",
       "size": 196479
     },
     {
@@ -1098,7 +1098,7 @@
     },
     {
       "path": "tables/workbook-format.json",
-      "sha256": "e13732da0e17a8f747daafd4cd4291399ee2fa5ee1a853d137874e72cc76ee79",
+      "sha256": "51d051f839aba25063d657000c42910ac5930ba2fc4644e05dc23e5549929f25",
       "size": 406
     },
     {
