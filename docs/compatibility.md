@@ -53,6 +53,8 @@
 
 ## 历史
 
+- 2026-11-28：机器人用成员存在自己电脑 Circle 里的密码（目标页面第 17 步已定、17-4）。成员的 Circle 把本机「/secrets」里存的全部具名密码各自加密成 `bot-member-secret@1`（`encrypted-blob@1`，AES-256-GCM，绑定密钥编号和名称）：密钥是这个 Circle 自己做的、只放在它的主目录里，不是同步会话用的密钥；用已有的 `PUT`/`DELETE /api/bot/v1/member-secrets/<名称>` 把密文副本存到 Hub、删掉他已删除的那些（这几条路由与合约不变，Hub 仍不读密文）。`POST /api/bot/v1` 新增可选请求头 `Bot-Member-Secret-Key`（43 个 base64url 字符，即 32 字节的密钥；格式不对答 `400 BOT_INVALID_REQUEST`，答复里不重复它）：Hub 只在转给宿主的这一次调用帧里带上它（新字段 `memberSecretKey`），不写进记录、队列、日志、遥测、管理员调用日志或错误文字；宿主的响应里出现它按 `502 BOT_UPSTREAM_UNAVAILABLE` 处理，宿主的失败说明里出现它时写进调用日志前先遮掉。调用帧里的 `memberSecrets`（该成员自己的密文副本）从此对成员本人的每次调用和聊天平台通道的 `inbound`、`decide` 都带上，没有时是空数组（此前没有就不带）；通道帧只带副本、不带密钥。宿主只在内存里、在该成员有排队或正在执行的请求期间保留密钥，之后即忘；没有密钥时（例如请求来自聊天平台、他的 Circle 没有在线）请求不带密码运行，设备终端的工具会说明是哪一种情形。数据库迁移、模型版本、合约、协议码和六个 MCP 工具均未改；不认识新请求头和新字段的旧宿主与旧 Circle 照常工作，只是用不上这些密码。
+
 - 2026-11-28：把 `release/2026-11-26`（提交 07361a5edf，决定 200）和按预订绑定执行器规则、运行环境配置、设备清单的改动（11-26 的第一条）合进编译工作流所在的分支，`case-compile` 升到 3.30.0（文件与 3.29.0、3.27.0 都不同；`release/2026-11-25` 起的基线和正式实例上的仍是 3.26.12）。`release/2026-11-26` 的两个改动此前已作为内容相同的提交在这个分支里，合并没有改任何文件，只让这个标记成为分支的祖先，包版本检查和已发布 schema 的兼容检查从此以它为基线（它的包和合约与 `release/2026-11-25` 相同）。没有数据库迁移，六个 MCP 工具只有 `list_task_packs` 多了可选输入 `booking` 和可选输出 `booking_documents`。行为变化：开编译工具不再有默认的规则、运行环境配置和设备清单名字，执行器没有声明 `input_documents` 的槽位时，开编译和上机派发都拒绝，要先用 `circle-hub executor update` 登记；停止和交付释放预订时，test-bed 答复“没有持有这个预订”不再当成已经释放，由 Hub 的租约视图判断：这个预订仍被持有写没有释放，读不到写是否已释放未知。
 
 - 2026-11-28：成员用知识库工作流建自己的知识库，由管理员决定谁能用（目标页面第 8 步第 12 种、第 15 步第 4 种）：`contracts/src/knowledge.ts` 新增 `knowledge-flow-visibility@1`（管理员对一个知识库“只给维护人自己用”或“通用”的决定记录，生成 `contracts/generated/schemas/knowledge-flow-visibility.v1.schema.json`）；`contracts/src/pack.ts` 的 `workflow@1` 新增可选字段 `knowledge_flow`（`{ slot }`，指明哪个 JSON 输入是 `knowledge-flow@1` 定义文档，Hub 接受这次运行时按它登记运行者自己的知识库，不调用模型）；`contracts/src/tools.ts` 的 `get_nodes` 输出新增可选字段 `supplements`（使用者为这个版本设的补充来源，只给设置者本人读到），`get_nodes` 按词检索同时检索调用者自己的知识库和已设为通用的知识库。`knowledge-flow` 工作流包由 1.0.0 升到 1.1.0（声明 `knowledge_flow`，说明重写，清单重签）；新增管理员命令 `circle-hub knowledge flows` 与 `circle-hub knowledge flow-set`，以及控制台页 `/console/knowledge/flows`（页面上的操作经命令通道运行 `knowledge flow-set`）。六个 MCP 工具的名称与输入不变，新增字段都是可选的；数据库迁移不变（仍停在 `6`，管理员的决定是追加的记录）；既有 schema、记录种类与协议码向后兼容。
@@ -96,7 +98,7 @@
 |---|---|---|---|
 | `400` | `BOT_VERSION_INVALID` | `invalid_parameters`（参数无效） | 缺失 `Bot-Client-Version` 或不是严格 SemVer 2.0.0 版本号 |
 | `400` | `BOT_VERSION_MISMATCH` | `invalid_parameters`（参数无效） | 宿主返回 `version_mismatch`（客户端主次版本与当前协议不兼容） |
-| `400` | `BOT_INVALID_REQUEST` | `invalid_parameters`（参数无效） | 非法 JSON、缺少必填字段、未暂存文件、发送空白消息或宿主返回 400 |
+| `400` | `BOT_INVALID_REQUEST` | `invalid_parameters`（参数无效） | 非法 JSON、缺少必填字段、未暂存文件、发送空白消息、请求头 `Bot-Member-Secret-Key` 不是 43 个 base64url 字符，或宿主返回 400 |
 | `401` | `BOT_UNAUTHENTICATED` | `permission_denied`（无权限） | 缺失、伪造、已撤销或已停用直连成员 Bearer / 通道 Bearer 令牌 |
 | `403` | `BOT_CLIENT_FORBIDDEN` | `permission_denied`（无权限） | 未经成员同意 `bot` 的登录令牌、控制台会话、错 Host/Origin、缺少有效通道头部或外部身份未绑定 |
 | `404` | `BOT_NOT_FOUND` | `not_found`（不存在） | `/api/bot*` 未匹配子路径、GET 附件缺失或篡改/过期、未知或他通道回执意图、宿主会话不存在 |
