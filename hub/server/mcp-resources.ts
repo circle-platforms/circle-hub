@@ -5,6 +5,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 import type { KnowledgeVersionManifest, KnowledgeVersionManifestOriginal } from '../../contracts/src/knowledge.ts';
+import { flowKindLabel } from '../knowledge/api.ts';
 import { sha256Hex, type Principal } from '../records/api.ts';
 import type { ServerDeps } from './api.ts';
 import { setCommonHeaders } from './http.ts';
@@ -73,7 +74,7 @@ export function parseResourceUri(raw: string): ParsedResourceUri | null {
     if (!rest || rest.includes('/')) return null;
     try {
       const flowId = decodeURIComponent(rest);
-      if (!/^[a-z][a-z0-9-]{1,63}$/.test(flowId)) return null;
+      if (!/^[a-z][a-z0-9_-]{1,63}$/.test(flowId)) return null;
       return { kind: 'flow', uri: raw, flowId };
     } catch {
       return null;
@@ -389,7 +390,7 @@ export async function listResources(
       uri: fUri,
       name: row.flow.id,
       title: row.flow.title,
-      description: `知识流（${row.flow.visibility}，来源 ${row.flow.source.kind}）`,
+      description: `自建知识库（${(row.visibility ?? 'personal') === 'public' ? '通用，大家都能用' : '只有维护人能用'}，来源是${flowKindLabel(row.flow.source.kind)}）`,
       mimeType: 'application/json',
     });
   }
@@ -548,6 +549,7 @@ export async function readResource(
             sha256: sha256Hex(Buffer.from(text, 'utf8')),
             cached: true,
             revision: { record: foundFlow.record },
+            visibility: foundFlow.visibility,
           },
         },
       ],

@@ -44,6 +44,13 @@ export interface TextContext {
   unavailable?: readonly { external: string; role: SourceRole }[];
   /** start_run: what the pack's expected-sources function reported, its failure included (further evidence gaps). */
   gaps?: readonly { code: string; message: string }[];
+  /**
+   * start_run: what the Hub did itself when it accepted the run (a knowledge base it built, vectors it stored, a choice it
+   * recorded). The answer then says that, and nothing of the items: they are not cases to verify.
+   */
+  done?: readonly string[];
+  /** start_run: what the member needs to know of the version the run locked, in words (a manual that is not there and his choices, the sources he set for it). */
+  notices?: readonly string[];
   searchQuery?: { search: string; scope: string };
   nodeContext?: { version?: string };
   caller?: { role: CallerRole; name?: string };
@@ -695,8 +702,9 @@ function resultConclusions(result: ValidationResult, originals: readonly ItemPro
 
 function startText(v: StartOut, context: TextContext): string {
   if (v.call_result === 'error' || v.run === undefined) return errorText(v, context);
+  if (context.done !== undefined && context.done.length > 0) return context.done.join('\n');
   const run = v.run;
-  const lines = [run.build === undefined ? '资料已读取。' : `资料已读取，本次核对采用构建 ${run.build}。`];
+  const lines = [run.build === undefined ? '资料已读取。' : `资料已读取，本次核对采用构建 ${run.build}。`, ...(context.notices ?? [])];
   if (context.production !== undefined && context.production !== null) lines.push(...resultConclusions(context.production, run.items), ...context.production.cross_item.map(claimLine));
   else lines.push(...run.items.map(item => `${caseName(item, item.label)}，${itemSummary(item)}；状态未知；原因缺资料；下一步由模型按说明核对原始用例；决定者程序`));
   for (const source of run.sources) if (source.coverage?.complete === false) lines.push('原始用例或资料尚未读全；状态未知；原因缺资料；下一步由使用者补齐资料。');
@@ -796,6 +804,23 @@ function observationText(result: NonNullable<NodesOut['observability']>): string
   return [`这次调用的步骤 ${lines.length} 个${detail.truncated ? '，超过读取上限，只列出一部分' : ''}。`, ...lines].join('\n');
 }
 
+/** The sources of the reader's own bases that belong to the version, said as what they are: his, and not the released manual. */
+function supplementLines(supplements: NonNullable<NodesOut['supplements']>): string[] {
+  const lines: string[] = [];
+  for (const supplement of supplements) {
+    if (supplement.sources.length === 0) lines.push(`补充来源「${supplement.title}」是你为这个版本设的，里面现在没有可读的内容；状态未知；原因缺资料；下一步由使用者核对这个知识库的来源。`);
+    for (const source of supplement.sources) {
+      if (source.text === null) {
+        lines.push(`补充来源「${supplement.title}」里的 ${source.label} 现在读不出：${source.unread ?? '原因没有查清'}；状态未知；原因缺资料；下一步由使用者核对这个来源。`);
+        continue;
+      }
+      lines.push(`补充来源「${supplement.title}」（${source.label}）：你自己设的，没有经过正式发布的核对，不是手册。`, source.text);
+      if (source.truncated) lines.push('这份补充来源很长，只列出了开头；完整内容按它的引用读。');
+    }
+  }
+  return lines;
+}
+
 function nodesText(v: NodesOut, context: TextContext): string {
   if (v.call_result === 'error') return errorText(v, context);
   if (v.skill_file) return v.skill_file.text;
@@ -830,7 +855,7 @@ function nodesText(v: NodesOut, context: TextContext): string {
     const missingDetail = v.coverage?.note ? `：${v.coverage.note}` : '';
     return `版本 ${context.nodeContext.version} 的手册里没有找到相关内容${missingDetail}`;
   }
-  return ['手册和命令树', ...nodes.flatMap(node => entryLines(nodeEntry(node, v.root ?? '', role))), ...(v.next ? ['还有资料未列出，请继续读取。'] : [])].join('\n');
+  return ['手册和命令树', ...nodes.flatMap(node => entryLines(nodeEntry(node, v.root ?? '', role))), ...supplementLines(v.supplements ?? []), ...(v.next ? ['还有资料未列出，请继续读取。'] : [])].join('\n');
 }
 
 function insidePair(text: string, at: number): boolean {

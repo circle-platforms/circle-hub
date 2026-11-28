@@ -1253,3 +1253,39 @@ test('a requested device read shows the device words as received under one cavea
   assert.doesNotMatch(shown, /[0-9a-f]{64}|src:|dispatch\.device_read/, 'no digest, reference or rule id in what the reader is told');
   assert.doesNotMatch(toolText('start_run', startAnswer(runOf(items(1)))), /设备输出/);
 });
+
+describe('what the Hub did and what the version lacks (08-12, 15-4)', () => {
+  test('a run the Hub accepted by building something is answered with what it built, and nothing of the items', () => {
+    const answer = startAnswer(runOf(items(3)));
+    const done = ['知识库「合成知识库」（标识 kb-one）已建好：来源是纯文本文档，维护人是你。', '现在只有你自己读得到、问得到；设成通用要由管理员决定。'];
+    const text = toolText('start_run', answer, { record: RUN_RECORD, done });
+    assert.equal(text, done.join('\n'));
+    assert.doesNotMatch(text, /状态未知|原始用例|资料已读取/);
+    // An error answer is the error's: nothing was built, so nothing is claimed.
+    const refused = StartRunOutput.parse({ call_result: 'error', errors: [{ code: 'SOURCE_UNAVAILABLE', message: '对你不可用' }], trace: TRACE });
+    assert.doesNotMatch(toolText('start_run', refused, { done }), /已建好/);
+    assert.equal(toolText('start_run', answer, { done: [] }).includes('资料已读取'), true, 'an empty list says nothing: the run is told as any other');
+  });
+
+  test('the notices of a version come straight after the line that says which build was used, before the items', () => {
+    const notices = ['构建 Rel_ACME_10_6_2_1（版本线 10.6.2）的手册还没有在文档服务器上发布。', '请选择：等文档发布后再用这个版本，或者强行继续。'];
+    const lines = linesOf(toolText('start_run', startAnswer(runOf(items(3))), { notices }));
+    const at = indexOf(lines, line => /^资料已读取/.test(line));
+    assert.deepEqual(lines.slice(at + 1, at + 3), notices);
+    assert.ok(indexOf(lines, line => /^原始用例 CASE-0 /.test(line)) > at + 2, 'the items follow');
+    assert.deepEqual(linesOf(toolText('start_run', startAnswer(runOf(items(3))), {})).slice(at + 1, at + 2).filter(line => notices.includes(line)), []);
+  });
+
+  test('the sources a reader set for a version are said as his own and not the released manual, and an unreadable one as unknown with its reason', () => {
+    const root = H('d'), path = '/manual/test';
+    const supplements = [{ flow: 'kb-spec', title: '研发 spec', sources: [{ label: 'spec.md', reference: 'src:' + H('1'), text: '合成规格：探测间隔上限改为 120 秒。', truncated: true, unread: null }, { label: 'gone.md', reference: null, text: null, truncated: false, unread: '现在读不出' }] }, { flow: 'kb-empty', title: '空来源', sources: [] }];
+    const answer = GetNodesOutput.parse({ call_result: 'ok', errors: [], root, nodes: [{ path, reference: 'tree:' + root + path, name: '合成手册', level: 'leaf', digest: H('3'), children: [], entries: [{ entry: H('5'), kind: 'definition', statement: '手册原句', reference: 'tree:' + root + path + '@' + H('5') }] }], supplements, trace: TRACE });
+    const text = toolText('get_nodes', answer);
+    assert.ok(text.indexOf('手册原句') < text.indexOf('补充来源「研发 spec」'), 'after the manual, never before it');
+    assert.match(text, /补充来源「研发 spec」（spec\.md）：你自己设的，没有经过正式发布的核对，不是手册。\n合成规格：探测间隔上限改为 120 秒。\n这份补充来源很长，只列出了开头；完整内容按它的引用读。/);
+    assert.match(text, /补充来源「研发 spec」里的 gone\.md 现在读不出：现在读不出；状态未知；原因缺资料；下一步由使用者核对这个来源。/);
+    assert.match(text, /补充来源「空来源」是你为这个版本设的，里面现在没有可读的内容；状态未知；原因缺资料；下一步由使用者核对这个知识库的来源。/);
+    assert.doesNotMatch(text, /rec:|usr_|kb-spec|src:/, 'neither a number nor a reference is said to the member; the model has them in its own block');
+    assert.doesNotMatch(toolText('get_nodes', GetNodesOutput.parse({ ...answer, supplements: undefined })), /补充来源/);
+  });
+});
