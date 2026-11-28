@@ -35,6 +35,18 @@ export const PRECHECK_ITEM_TITLES: Readonly<Record<string, string>> = {
   serial_reset_channel: '串口复位通道',
   web_terminal_env: '网页终端环境（改用本地终端，不适用）',
   result_channel: '上机结果回读通道',
+  // The ten items of the list that read the knowledge of the product (the commands, the manuals, the spec, the files): the knowledge
+  // side checks them, and this component only names them when nobody handed in what was read.
+  command_tree: '命令树',
+  projection_catalog_freshness: '命令树派生数据的时新性',
+  criterion_manual_anchors: '判据规则的手册引文',
+  spec_active: '产品规格书',
+  footprints: '已验证的命令事实库',
+  manual_cli: '产品手册正文',
+  manual_sync_state: '手册同步成功的记录',
+  manual_catalog: '手册目录索引',
+  manual_backfill_receipt: '命令事实回填的完整性',
+  markdown: '产品和测试知识文件',
   // Shared Layer 2 checks
   device_version: '设备软件版本核对',
   residual_config: '设备残留配置检查',
@@ -258,6 +270,42 @@ function unreadFinding(key: string, evidence: string, nextAction: string, device
     unknown_from_checker_error: true,
     evidence: `环境未知：${evidence}`,
     next_action: nextAction,
+  };
+}
+
+/**
+ * The items of the list before the compile that read the knowledge of the product: the command tree, the manuals, the spec and the
+ * files. They are the knowledge side's to check (this component has no way to read them), so they enter the answer as that side hands
+ * them in; an item nobody handed in is named as not checked here.
+ */
+export const KNOWLEDGE_SIDE_ITEMS = [
+  'command_tree',
+  'projection_catalog_freshness',
+  'criterion_manual_anchors',
+  'spec_active',
+  'footprints',
+  'manual_cli',
+  'manual_sync_state',
+  'manual_catalog',
+  'manual_backfill_receipt',
+  'markdown',
+] as const;
+
+/**
+ * An item of the list that another component checks and nobody handed in: it was not checked, so the environment is not known (rule 9)
+ * and the start is not let go on. The words say who checks it; the next step is the one thing that changes the answer.
+ */
+function notCheckedHere(key: string): PrecheckFinding {
+  const title = titleForPrecheckKey(key);
+  return {
+    key,
+    title_zh: title,
+    owner_component: 'knowledge_flow',
+    severity: '严重问题',
+    remediation_kind: 'human_action',
+    unknown_from_checker_error: true,
+    evidence: `环境未知：${title}由知识库一侧检查，这个组件没有读它的通道，也没有收到知识库一侧的结果，这一项没有检查过`,
+    next_action: '取得知识库一侧对这一项的检查结果，连同预检查的请求交给组件，然后重新预检查',
   };
 }
 
@@ -495,8 +543,17 @@ export async function runAutomationPrecheck(input: AutomationPrecheckInput): Pro
       }
     }
 
-    // #17 serial_reset_channel & #18 web_terminal_env (only evaluate if Layer 1 options explicitly enabled)
-    if (input.serial_reset_configured !== undefined) {
+    // #17 serial_reset_channel: what Circle read of its own configuration. A call that says nothing about it was not read, so it is
+    // unknown; read and found not set up, it only warns.
+    if (input.serial_reset_configured === undefined) {
+      findings.push(
+        unreadFinding(
+          'serial_reset_channel',
+          `${titleForPrecheckKey('serial_reset_channel')}没有读到：调用里没有说串口复位通道有没有配好`,
+          '把串口复位通道有没有配好（Circle 读到的）连同预检查的请求交给组件，然后重新预检查',
+        ),
+      );
+    } else {
       findings.push({
         key: 'serial_reset_channel',
         title_zh: titleForPrecheckKey('serial_reset_channel'),
@@ -506,16 +563,17 @@ export async function runAutomationPrecheck(input: AutomationPrecheckInput): Pro
         evidence: input.serial_reset_configured ? '串口复位通道已配置' : '未配置串口复位通道，日常编译与上机不受阻断',
         next_action: input.serial_reset_configured ? '无需处理' : '如需失败后串口硬复位，后续在自动化平台补充串口适配器',
       });
-      findings.push({
-        key: 'web_terminal_env',
-        title_zh: titleForPrecheckKey('web_terminal_env'),
-        owner_component: 'not_applicable',
-        severity: '提示',
-        remediation_kind: 'notify_only',
-        evidence: '当前工作流采用本地终端接入跳板机，网页终端环境不适用',
-        next_action: '无需配置',
-      });
     }
+    // #18 web_terminal_env is the reference system's own screen: it does not apply here, whatever the call says.
+    findings.push({
+      key: 'web_terminal_env',
+      title_zh: titleForPrecheckKey('web_terminal_env'),
+      owner_component: 'not_applicable',
+      severity: '提示',
+      remediation_kind: 'notify_only',
+      evidence: '当前工作流采用本地终端接入跳板机，网页终端环境不适用',
+      next_action: '无需配置',
+    });
 
     // #19 result_channel (serious + human_action)
     if (!input.check_result_channel) {
@@ -539,6 +597,12 @@ export async function runAutomationPrecheck(input: AutomationPrecheckInput): Pro
       );
     }
 
+    // #6..#15 the ten items that read the knowledge of the product are the knowledge side's: what it handed in stands as it said it
+    // (the answer names who checked it); one nobody handed in was not checked here, and the start is not let go on while it stands.
+    for (const key of KNOWLEDGE_SIDE_ITEMS) {
+      if (!(input.extra_findings ?? []).some((found) => found.key === key && found.owner_component === 'knowledge_flow')) findings.push(notCheckedHere(key));
+    }
+
     const resState = await collectResiduals(input, secrets, findings, 'residual_config', false);
     knownLedger = resState.knownLedger;
     foreignItems = resState.foreignItems;
@@ -558,10 +622,19 @@ export async function runAutomationPrecheck(input: AutomationPrecheckInput): Pro
         evidence: '未找到任何参与上机派发的设备条目',
         next_action: '在环境清单至少标记一台可派发的目标设备后重跑预检查',
       });
+    } else if (!probe.target_build?.trim()) {
+      // The build to test is what the devices' build is set against; the call carries none, so nothing was compared.
+      findings.push(
+        unreadFinding(
+          'bed_device_build',
+          `${titleForPrecheckKey('bed_device_build')}没有结果：调用里没有带要测的版本，设备上装的版本没有东西可比`,
+          '把要测的版本连同预检查的请求交给组件，然后重新预检查',
+        ),
+      );
     } else {
       for (const dev of targetDevices) {
         const expected = probe.target_build;
-        const ok = !expected || dev.installed_build === expected;
+        const ok = dev.installed_build === expected;
         findings.push({
           key: 'bed_device_build',
           title_zh: titleForPrecheckKey('bed_device_build'),
@@ -577,20 +650,28 @@ export async function runAutomationPrecheck(input: AutomationPrecheckInput): Pro
       }
     }
 
-    // 2. bed_free_ips: non-reserved free IP pool check
-    const freePool = probe.free_ip_pool ?? [];
-    const hasFreeIps = probe.free_ip_pool === undefined || freePool.length > 0;
-    findings.push({
-      key: 'bed_free_ips',
-      title_zh: titleForPrecheckKey('bed_free_ips'),
-      owner_component: 'automation_platform',
-      severity: hasFreeIps ? '正常' : '严重问题',
-      remediation_kind: 'human_action',
-      evidence: hasFreeIps
-        ? `测试网段空闲地址池就绪（${probe.free_ip_pool ? `${freePool.length} 个可用地址` : '已登记'}）`
-        : '测试网段空闲地址池为空，无未保留空闲测试 IP 可用',
-      next_action: hasFreeIps ? '无需处理' : '清理过期占用或扩大环境清单中的非保留空闲 IP 地址池后再试',
-    });
+    // 2. bed_free_ips: non-reserved free IP pool check (a reading Circle hands in; without it nothing was read)
+    if (probe.free_ip_pool === undefined) {
+      findings.push(
+        unreadFinding(
+          'bed_free_ips',
+          `${titleForPrecheckKey('bed_free_ips')}没有结果：调用里没有带读到的空闲地址`,
+          '把读到的测试网段空闲地址连同预检查的请求交给组件，然后重新预检查',
+        ),
+      );
+    } else {
+      const freePool = probe.free_ip_pool;
+      const hasFreeIps = freePool.length > 0;
+      findings.push({
+        key: 'bed_free_ips',
+        title_zh: titleForPrecheckKey('bed_free_ips'),
+        owner_component: 'automation_platform',
+        severity: hasFreeIps ? '正常' : '严重问题',
+        remediation_kind: 'human_action',
+        evidence: hasFreeIps ? `测试网段空闲地址池就绪（${freePool.length} 个可用地址）` : '测试网段空闲地址池为空，无未保留空闲测试 IP 可用',
+        next_action: hasFreeIps ? '无需处理' : '清理过期占用或扩大环境清单中的非保留空闲 IP 地址池后再试',
+      });
+    }
 
     // 3. bed_interface_addresses: non-empty & non-duplicate interface addresses/CIDRs across devices
     const addrToDevices = new Map<string, Set<string>>();
@@ -631,33 +712,62 @@ export async function runAutomationPrecheck(input: AutomationPrecheckInput): Pro
     knownLedger = resState.knownLedger;
     foreignItems = resState.foreignItems;
 
-    // 5. bed_executor_rules_match: runtime rules match registered bed topology
-    const rulesMatch = probe.executor_rules_match !== false;
-    findings.push({
-      key: 'bed_executor_rules_match',
-      title_zh: titleForPrecheckKey('bed_executor_rules_match'),
-      owner_component: 'automation_platform',
-      severity: rulesMatch ? '正常' : '严重问题',
-      remediation_kind: 'human_action',
-      evidence: rulesMatch ? '执行器规则声明与目标环境设备拓扑匹配' : '执行器规则声明的设备角色/数量与目标环境拓扑不匹配',
-      next_action: rulesMatch ? '无需处理' : '调用 bed/match 或调整范围至匹配设备后再行派发',
-    });
+    // 5. bed_executor_rules_match: runtime rules match registered bed topology (a reading Circle hands in)
+    if (probe.executor_rules_match === undefined) {
+      findings.push(
+        unreadFinding(
+          'bed_executor_rules_match',
+          `${titleForPrecheckKey('bed_executor_rules_match')}没有结果：调用里没有带执行器规则和设备清单是否匹配的读数`,
+          '把执行器规则和设备清单是否匹配的读数连同预检查的请求交给组件，然后重新预检查',
+        ),
+      );
+    } else {
+      const rulesMatch = probe.executor_rules_match;
+      findings.push({
+        key: 'bed_executor_rules_match',
+        title_zh: titleForPrecheckKey('bed_executor_rules_match'),
+        owner_component: 'automation_platform',
+        severity: rulesMatch ? '正常' : '严重问题',
+        remediation_kind: 'human_action',
+        evidence: rulesMatch ? '执行器规则声明与目标环境设备拓扑匹配' : '执行器规则声明的设备角色/数量与目标环境拓扑不匹配',
+        next_action: rulesMatch ? '无需处理' : '调用 bed/match 或调整范围至匹配设备后再行派发',
+      });
+    }
 
-    // 6. bed_rules_identity: T13 rules_identity SHA-256 check
-    const expectedIdentity = probe.expected_rules_identity_sha256 ?? bed?.rules_identity_sha256;
+    // 6. bed_rules_identity: T13 rules_identity SHA-256 check. The identity the gateway shows is set against the one the registration
+    // (or the call) needs; with either of the two missing there is nothing to compare, so nothing was read.
+    const expectedIdentity = [probe.expected_rules_identity_sha256, bed?.rules_identity_sha256].find((one) => typeof one === 'string' && one !== '');
     const observedIdentity = probe.observed_rules_identity_sha256;
-    const idOk = !expectedIdentity || !observedIdentity || expectedIdentity === observedIdentity;
-    findings.push({
-      key: 'bed_rules_identity',
-      title_zh: titleForPrecheckKey('bed_rules_identity'),
-      owner_component: 'automation_platform',
-      severity: idOk ? '正常' : '严重问题',
-      remediation_kind: 'human_action',
-      evidence: idOk
-        ? '网关运行器规则身份 SHA-256 一致'
-        : `网关上当前读到的规则身份为 ${observedIdentity}，环境登记需要的规则身份为 ${expectedIdentity}，两者不一致`,
-      next_action: idOk ? '无需处理' : `在网关更新运行器规则包并调用 bed/recheck 同步所需规则身份 ${expectedIdentity} 后再上机`,
-    });
+    if (typeof observedIdentity !== 'string' || observedIdentity === '') {
+      findings.push(
+        unreadFinding(
+          'bed_rules_identity',
+          `${titleForPrecheckKey('bed_rules_identity')}没有结果：调用里没有带网关报出的规则身份`,
+          '让网关报出它现在用的规则身份，连同预检查的请求交给组件，然后重新预检查',
+        ),
+      );
+    } else if (expectedIdentity === undefined) {
+      findings.push(
+        unreadFinding(
+          'bed_rules_identity',
+          `${titleForPrecheckKey('bed_rules_identity')}没有结果：环境登记里没有规则身份，调用里也没有带需要的规则身份，网关报出的规则身份没有东西可比`,
+          '把需要的规则身份连同预检查的请求交给组件，然后重新预检查',
+        ),
+      );
+    } else {
+      const idOk = expectedIdentity === observedIdentity;
+      findings.push({
+        key: 'bed_rules_identity',
+        title_zh: titleForPrecheckKey('bed_rules_identity'),
+        owner_component: 'automation_platform',
+        severity: idOk ? '正常' : '严重问题',
+        remediation_kind: 'human_action',
+        evidence: idOk
+          ? '网关运行器规则身份 SHA-256 一致'
+          : `网关上当前读到的规则身份为 ${observedIdentity}，环境登记需要的规则身份为 ${expectedIdentity}，两者不一致`,
+        next_action: idOk ? '无需处理' : `在网关更新运行器规则包并调用 bed/recheck 同步所需规则身份 ${expectedIdentity} 后再上机`,
+      });
+    }
   } else {
     // Layer 2: pre_dispatch_workbook_4
     const wb = await runProbeSafely('workbook_case_preflight', undefined, 'automation_platform', async () => {

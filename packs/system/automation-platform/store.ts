@@ -1,5 +1,5 @@
 // Core stateful service & policy logic for the generic automation-platform MCP server.
-import { executeBedVersionUpgrade, type UpgradeExecutorHooks, type VersionServerClient, type VersionUpgradeResult } from '../version-server/api.ts';
+import { executeBedVersionUpgrade, type UpgradeExecutorHooks, type UpgradeStageName, type VersionServerClient, type VersionUpgradeResult } from '../version-server/api.ts';
 import { formatCallError } from '../../../contracts/generated/protocol.ts';
 import {
   executeResidualCleanupWithRecheck,
@@ -101,6 +101,9 @@ const memberKey = (userId: string, bedId: string): string => JSON.stringify([use
 /** How much of what was done a store keeps in memory when the Hub keeps all of it. */
 const AUDIT_IN_MEMORY = 1000;
 
+/** The stages of an install that only read from the version server: a failure in one of them touched no device. */
+const VERSION_SERVER_STAGES: readonly UpgradeStageName[] = ['fetch_xml', 'download_image', 'checksum_verify'];
+
 export class AutomationPlatformStore {
   readonly #beds = new Map<string, StoredBedRecord>();
   /** The onboarding progress of each member for each environment name. */
@@ -110,6 +113,14 @@ export class AutomationPlatformStore {
    * call does not carry one. Another member's answer is not his, so what one reads never lets another clear.
    */
   readonly #disclosed = new Map<string, readonly string[]>();
+  /**
+   * What each member was told before he decided something that is his, by member, environment and action: the one thing a confirmation
+   * may rest on. The value says what he was told about (the booking that held the environment when he was shown who holds it, or the
+   * install that was planned when he was told how long it takes and what it changes). A call that brings the confirmation without it is
+   * answered with the disclosure and changes nothing. What one member was told never counts for another, and what he was told about one
+   * booking or one install does not count for a different one.
+   */
+  readonly #told = new Map<string, string>();
   /** What was done, in the order it was done: the latest of it when the Hub keeps the whole of it (the backing's `onAudit`). */
   readonly #audit: BedAuditEntry[] = [];
   readonly #now: () => Date;
@@ -517,7 +528,7 @@ export class AutomationPlatformStore {
       return {
         ok: false,
         code: 'permission_denied',
-        text: `无权限：当前账户未获授权使用环境 ${input.bed_id}（主人：${bed.owner.display_name}）。请联系环境主人分享或请 Hub 管理员分配使用权限。`,
+        text: `无权限：当前账户未获授权使用环境 ${input.bed_id}（${this.#whoseAndWhoHolds(bed)}）。请联系环境主人分享或请 Hub 管理员分配使用权限。`,
       };
     }
     if (bed.occupancy !== null) {
@@ -612,6 +623,19 @@ export class AutomationPlatformStore {
     return { ok: true, text: `已释放环境 ${input.bed_id} 的预订 ${released.booking_id}`, data: { bed_id: input.bed_id, released: true, booking_id: released.booking_id } };
   }
 
+  /** The key of what one member was told for one action on one environment: two members never share one. */
+  #toldKey(userId: string, bedId: string, action: 'force_release' | 'upgrade'): string {
+    return JSON.stringify([userId, bedId, action]);
+  }
+
+  /**
+   * What a member who may not use an environment needs to know to act: whose it is and who holds it now. Not since when or for how
+   * long: that is for those who may use it.
+   */
+  #whoseAndWhoHolds(bed: StoredBedRecord): string {
+    return `主人：${bed.owner.display_name}；${bed.occupancy === null ? '现在没有人占着' : `现在由 ${bed.occupancy.holder_display} 占着`}`;
+  }
+
   forceRelease(caller: CallerIdentity, input: { bed_id: string; reason: string; confirmed?: boolean; devices?: string[] }): PlatformToolResult {
     const bed = this.#beds.get(input.bed_id);
     if (!bed) {
@@ -621,7 +645,7 @@ export class AutomationPlatformStore {
       return {
         ok: false,
         code: 'permission_denied',
-        text: `无权限：当前账户未获授权使用环境 ${input.bed_id}（主人：${bed.owner.display_name}），不可强制释放。请先请主人分享或联系 Hub 管理员授权。`,
+        text: `无权限：当前账户未获授权使用环境 ${input.bed_id}（${this.#whoseAndWhoHolds(bed)}），不可强制释放。请先请主人分享或联系 Hub 管理员授权。`,
       };
     }
     if (bed.occupancy === null) {
@@ -632,14 +656,7 @@ export class AutomationPlatformStore {
       };
     }
     const occ = this.#occupancyView(bed)!;
-    if (input.confirmed !== true) {
-      return {
-        ok: false,
-        code: 'invalid_parameters',
-        text: `参数无效：环境 ${input.bed_id} 当前由 ${occ.holder} 自 ${occ.since} 起占用（已持续 ${occ.duration_seconds} 秒），尚未获得强制释放确认；请向用户展示上述信息，确认后带 confirmed=true 重新调用。`,
-        data: { bed_id: input.bed_id, confirmation_required: true, occupancy: occ },
-      };
-    }
+    // A job that still runs on the devices cannot be stopped from here: there is nothing for the member to decide, so he is not asked.
     if (bed.active_remote_jobs.length > 0) {
       return {
         ok: false,
@@ -648,6 +665,24 @@ export class AutomationPlatformStore {
         data: { bed_id: input.bed_id, active_remote_jobs: [...bed.active_remote_jobs] },
       };
     }
+    // Whether to take the environment from its holder is the member's decision, and it is taken on what he was shown: who holds it and
+    // for how long. His confirmation counts only when this same member got that answer for this booking; otherwise the answer to the call
+    // is the disclosure and nothing is released.
+    const holding = JSON.stringify([bed.occupancy.holder_id, bed.occupancy.booking_id]);
+    const toldKey = this.#toldKey(caller.user_id, input.bed_id, 'force_release');
+    const shownBefore = this.#told.get(toldKey);
+    if (input.confirmed !== true || shownBefore !== holding) {
+      this.#told.set(toldKey, holding);
+      const facts = `环境 ${input.bed_id} 当前由 ${occ.holder} 自 ${occ.since} 起占用（已持续 ${occ.duration_seconds} 秒）`;
+      const text =
+        input.confirmed !== true
+          ? formatCallError('invalid_parameters', `${facts}，尚未获得强制释放确认，没有释放`, '请向使用者展示这些，问他是否继续，他确认以后带 confirmed=true 重新调用')
+          : shownBefore === undefined
+            ? formatCallError('invalid_parameters', `调用里写了确认，但还没有向使用者说明过谁占着、占了多久：${facts}，没有释放`, '请把这些告诉使用者，问他是否继续，他确认以后带 confirmed=true 重新调用')
+            : formatCallError('invalid_parameters', `使用者确认的是之前说明过的那一次占用，现在占着的已经不是它：${facts}，没有释放`, '请把现在的情况告诉使用者，问他是否继续，他确认以后带 confirmed=true 重新调用');
+      return { ok: false, code: 'invalid_parameters', text, data: { bed_id: input.bed_id, confirmation_required: true, occupancy: occ } };
+    }
+    this.#told.delete(toldKey);
     const prev = bed.occupancy;
     bed.occupancy = null;
     this.#recordAudit('force_release', input.bed_id, caller.user_id, {
@@ -1075,7 +1110,8 @@ export class AutomationPlatformStore {
     }
 
     // The devices were read again after the clearing and held nothing: the report of that state is the one of an empty scan.
-    const postReport = await runAutomationPrecheck({ ...engineInput, check_residuals: async () => [], bed_probe: undefined, residual_user_confirmed: true });
+    // The readings the call carried still stand: only the scan of what the devices hold is replaced by the one just made.
+    const postReport = await runAutomationPrecheck({ ...engineInput, check_residuals: async () => [], residual_user_confirmed: true });
     return {
       ok: true,
       text: `环境 ${input.bed_id} 已按确认清单完成清理（共 ${cleaned.cleared.length} 项）并复读确认设备干净`,
@@ -1273,6 +1309,8 @@ export class AutomationPlatformStore {
     await this.#askActiveJobs(input.bed_id);
     const prevOcc = this.#beds.get(input.bed_id)?.occupancy ?? null;
     const mark = this.#audit.length;
+    const toldKey = this.#toldKey(caller.user_id, input.bed_id, 'force_release');
+    const toldBefore = this.#told.get(toldKey);
     const out = this.forceRelease(caller, input);
     const made = this.#audit.slice(mark);
     if (!out.ok) return out;
@@ -1284,11 +1322,13 @@ export class AutomationPlatformStore {
       } catch (error) {
         bed.occupancy = prevOcc;
         this.#dropAudit(made);
+        if (toldBefore !== undefined) this.#told.set(toldKey, toldBefore);
         throw error;
       }
       if (!forced.ok) {
         bed.occupancy = prevOcc;
         this.#dropAudit(made);
+        if (toldBefore !== undefined) this.#told.set(toldKey, toldBefore);
         return { ok: false, code: forced.code ?? 'occupied', text: forced.message };
       }
     }
@@ -1345,17 +1385,57 @@ export class AutomationPlatformStore {
       .filter((d) => d.dispatch_target)
       .map((d) => ({ device: d.name, current_build: d.installed_build ?? null, ...(d.model ? { model: d.model } : {}) }));
 
+    // Installing changes the devices, and it is done on what the member was told: how long it takes and which devices it changes. His
+    // confirmation counts only when this same member got that answer for this environment and this install; otherwise the answer to the
+    // call is the disclosure and no device is touched.
+    const changing = upgradeTargets.filter((d) => d.current_build !== input.target_build);
+    const plan = JSON.stringify([input.target_build, changing.map((d) => [d.device, d.current_build])]);
+    const toldKey = this.#toldKey(caller.user_id, input.bed_id, 'upgrade');
+    const shownBefore = this.#told.get(toldKey);
+    const goesAhead = input.confirmed === true && shownBefore === plan;
+    // What he agreed to is spent as the install starts, not when it ends: a second call that arrives while it runs is told again and
+    // is not let through on the same confirmation.
+    if (goesAhead) this.#told.delete(toldKey);
+
     const result = await executeBedVersionUpgrade({
       client: input.versionClient,
       bed_id: input.bed_id,
       target_build: input.target_build,
       devices: upgradeTargets,
       executor: input.executor,
-      confirmed: input.confirmed,
+      confirmed: goesAhead,
       multi_version_switch: input.multi_version_switch,
       require_confirmation: input.require_confirmation,
       onPreUpgradeDisclosure: input.onPreUpgradeDisclosure,
     });
+
+    if (result.awaiting_confirmation) {
+      // Telling him is not a thing that was done to the environment, so it is not in what was done.
+      this.#told.set(toldKey, plan);
+      const lead =
+        input.confirmed !== true
+          ? ''
+          : shownBefore === undefined
+            ? '调用里写了确认，但还没有向使用者说明过要装多久、会改动哪些设备，所以没有装。'
+            : '使用者确认的是之前说明过的那一次安装，现在要装的已经不一样，所以没有装。';
+      const changes =
+        changing.length === 0
+          ? ''
+          : `会改动的设备：${changing.map((d) => `${d.device}（现在是 ${d.current_build ?? '未知'}）`).join('、')}，装完这些设备上装的都是 ${input.target_build}，别的设备不动。`;
+      const next =
+        input.multi_version_switch === true || input.require_confirmation === true
+          ? '换版本由使用者自己决定：请把这些告诉他，问他是否装，他确认以后再带 confirmed=true 调用。'
+          : '请把要多久告诉使用者，然后带 confirmed=true 再调用，才开始装。';
+      return {
+        ok: true,
+        text: `${lead}${result.estimated_display}${changes}${next}`,
+        data: {
+          upgrade: result,
+          estimated_install_seconds: result.estimated_install_seconds,
+          confirmation_required: true,
+        },
+      };
+    }
 
     if (result.ok) {
       for (const dev of bed.inventory.devices) {
@@ -1372,23 +1452,26 @@ export class AutomationPlatformStore {
       failed_step: result.failed_step,
       failed_device: result.failed_device,
     })]);
-    if (result.awaiting_confirmation) {
-      return {
-        ok: true,
-        text: result.estimated_display,
-        data: {
-          upgrade: result,
-          estimated_install_seconds: result.estimated_install_seconds,
-          confirmation_required: true,
-        },
-      };
-    }
-    const baseText = result.error_text ?? `暂时不可用：环境 ${input.bed_id} 升级到 ${input.target_build} 未完成。请查看恢复状态后再试。`;
+    const baseText = result.error_text ?? `暂时不可用：环境 ${input.bed_id} 升级到 ${input.target_build} 未完成。`;
     const recoveryNote = result.recoverable_state?.summary;
+    const stateOfDevices = recoveryNote && !baseText.includes(recoveryNote) ? `（${recoveryNote}）` : '';
+    // Where it failed, what state the devices are in, and whom to turn to: a failed install waits for somebody else (the devices are
+    // physical), and the member is told who that is. A build the version server does not have is the administrator's to put right.
+    const deviceStages = result.stages.filter((s) => !VERSION_SERVER_STAGES.includes(s.step));
+    const failedOnDevice = result.failed_step !== undefined && !VERSION_SERVER_STAGES.includes(result.failed_step);
+    const installedBefore = changing.filter((d) => deviceStages.some((s) => s.device === d.device && s.step === 'reboot_and_probe_version' && s.outcome === 'done')).length;
+    const notTouched = changing.filter((d) => !deviceStages.some((s) => s.device === d.device)).length;
+    const others = [
+      installedBefore > 0 ? `排在它前面的 ${installedBefore} 台设备已经装上 ${input.target_build}（登记里还没有更新）` : '',
+      failedOnDevice && notTouched > 0 ? `排在它后面的 ${notTouched} 台设备没有动` : '',
+    ].filter((part) => part !== '');
+    const whom = failedOnDevice
+      ? `设备要由人来恢复：请找这套环境的主人 ${bed.owner.display_name}，或请 Hub 管理员处理。`
+      : '没有设备被改动。请找 Hub 管理员核对版本服务器上的这个版本。';
     return {
       ok: false,
       code: 'temporarily_unavailable',
-      text: recoveryNote && !baseText.includes(recoveryNote) ? `${baseText}（${recoveryNote}）` : baseText,
+      text: `${baseText}${stateOfDevices}${others.length > 0 ? others.join('；') + '。' : ''}${whom}`,
       data: { upgrade: result },
     };
   }

@@ -3,6 +3,7 @@ import { describe, test } from 'node:test';
 import {
   AUTO_FIX_REGISTRY,
   ENV_PRECHECK_SCHEMA,
+  KNOWLEDGE_SIDE_ITEMS,
   PRECHECK_CHECKLIST_VERSION,
   PRECHECK_ITEM_TITLES,
   PRECHECK_LAYERS,
@@ -17,9 +18,29 @@ import {
   type AutoFixCheckProbe,
 } from './precheck.ts';
 import { AutomationPlatformStore, type PrecheckProbeInput } from './store.ts';
-import type { AutomationBedInventory, CallerIdentity, StoredBedRecord } from './types.ts';
+import type { AutomationBedInventory, CallerIdentity, PrecheckFinding, StoredBedRecord } from './types.ts';
 
 const OWNER: CallerIdentity = { user_id: 'usr_owner', display_name: '成员甲', teams: ['tm_net'], is_admin: false };
+
+/** What the knowledge side says of its ten items of the list when it has checked them and they are in order: it hands them in with the call. */
+const KNOWLEDGE_CHECKED: PrecheckFinding[] = KNOWLEDGE_SIDE_ITEMS.map((key) => ({
+  key,
+  title_zh: PRECHECK_ITEM_TITLES[key]!,
+  owner_component: 'knowledge_flow',
+  severity: '正常',
+  remediation_kind: 'notify_only',
+  evidence: '合成：知识库一侧已检查，没有问题',
+  next_action: '无需处理',
+}));
+
+/** What Circle reads for the four items of the check before the dispatch that are set against a reading: the build, the free addresses, the match, the identity. */
+const FOUR_READINGS = {
+  target_build: 'Rel_SYN_10_8_2',
+  free_ip_pool: ['192.0.2.200', '192.0.2.201'],
+  executor_rules_match: true,
+  observed_rules_identity_sha256: 'a'.repeat(64),
+} as const;
+const FOUR_KEYS = ['bed_device_build', 'bed_executor_rules_match', 'bed_free_ips', 'bed_rules_identity'];
 
 function makeBed(overrides: Partial<AutomationBedInventory> = {}): AutomationBedInventory {
   return {
@@ -104,6 +125,7 @@ describe('automation-platform 11-3 two-layer precheck engine & 9 InfoTest rules'
       ],
       serial_reset_configured: false,
       check_result_channel: async () => ({ export_path_reachable: false, status_query_reachable: true }),
+      extra_findings: KNOWLEDGE_CHECKED,
     });
     assert.equal(nonBlockingReport.schema, ENV_PRECHECK_SCHEMA);
     assert.equal(nonBlockingReport.checklist_version, PRECHECK_CHECKLIST_VERSION);
@@ -132,6 +154,7 @@ describe('automation-platform 11-3 two-layer precheck engine & 9 InfoTest rules'
       ],
       serial_reset_configured: false,
       check_result_channel: async () => ({ export_path_reachable: false, status_query_reachable: false }),
+      extra_findings: KNOWLEDGE_CHECKED,
     });
     assert.equal(multiFailReport.ready, false);
     assert.equal(multiFailReport.auto_remediation_attempted, false);
@@ -168,6 +191,8 @@ describe('automation-platform 11-3 two-layer precheck engine & 9 InfoTest rules'
         { key: 'excel_contract' as const, check: async () => ({ ok: contractFixed, evidence: contractFixed ? '已生成契约' : '契约不匹配' }) },
       ],
       check_result_channel: async () => ({ export_path_reachable: true, status_query_reachable: true }),
+      serial_reset_configured: true,
+      extra_findings: KNOWLEDGE_CHECKED,
     };
 
     const initial = await runAutomationPrecheck(input);
@@ -385,6 +410,7 @@ describe('automation-platform 11-3 two-layer precheck engine & 9 InfoTest rules'
       approved_items: ['lb0: route static 192.0.2.128/26', 'lb0: acl temp_11'],
       probe: {
         layer: 'pre_dispatch_bed_6',
+        bed_probe: FOUR_READINGS,
         check_residuals: async () => [{ device: 'lb0', foreign_items: ['route static 192.0.2.128/26', 'acl temp_11'] }],
         clear_residuals: async (items) => {
           clearedInvoked = [...items];
@@ -463,6 +489,8 @@ const NEEDS_A_DEVICE = ['framework_mirror', 'framework_projection', 'excel_templ
 const FIX_KEYS = ['framework_mirror', 'framework_projection', 'excel_template', 'excel_contract'] as const;
 const readsInOrder = (): AutoFixCheckProbe[] => FIX_KEYS.map((key) => ({ key, check: async () => ({ ok: true, evidence: '读到：在位' }) }));
 const channelAnswers = async () => ({ export_path_reachable: true, status_query_reachable: true });
+/** What the call also carries so that every one of the nineteen items of the list was read: what Circle read of the serial channel, and what the knowledge side handed in. */
+const EVERYTHING_READ = { serial_reset_configured: true, extra_findings: KNOWLEDGE_CHECKED } as const;
 
 /** A store with one registered environment; the same bed as the tests above. */
 function storeWithBed(): { store: AutomationPlatformStore; bed: StoredBedRecord } {
@@ -477,7 +505,12 @@ describe('automation-platform: what was not read is not known (rule 9; S11-1, S1
     const report = await runAutomationPrecheck({ bed_id: 'bed-precheck-1', bed, layer: 'pre_compile_19', jump_host: JUMP_OK });
     assert.equal(report.ready, false);
     const unread = report.findings.filter((f) => f.unknown_from_checker_error === true);
-    assert.deepEqual(unread.map((f) => f.key).sort(), ['excel_contract', 'excel_template', 'framework_mirror', 'framework_projection', 'result_channel']);
+    // The five items that need a function to read the devices with; the serial reset channel (the call says nothing of it); and the ten
+    // items of the knowledge side, which nobody handed in.
+    assert.deepEqual(
+      unread.map((f) => f.key).sort(),
+      [...FIX_KEYS, 'result_channel', 'serial_reset_channel', ...KNOWLEDGE_SIDE_ITEMS].sort(),
+    );
     for (const finding of unread) {
       assert.equal(finding.severity, '严重问题');
       assert.equal(finding.remediation_kind, 'human_action', 'nothing that was not read can be repaired by itself: ' + finding.key);
@@ -490,7 +523,7 @@ describe('automation-platform: what was not read is not known (rule 9; S11-1, S1
     for (const key of [...FIX_KEYS, 'result_channel']) assert.equal(screen.includes(key), false, 'rule 8: no internal key on the screen: ' + key);
 
     // Control: the same call with a function for every item reads them, and the start is ready.
-    const control = await runAutomationPrecheck({ bed_id: 'bed-precheck-1', bed, layer: 'pre_compile_19', jump_host: JUMP_OK, auto_fix_checks: readsInOrder(), check_result_channel: channelAnswers });
+    const control = await runAutomationPrecheck({ ...EVERYTHING_READ, bed_id: 'bed-precheck-1', bed, layer: 'pre_compile_19', jump_host: JUMP_OK, auto_fix_checks: readsInOrder(), check_result_channel: channelAnswers });
     assert.equal(control.ready, true);
     assert.deepEqual(control.findings.filter((f) => f.unknown_from_checker_error), []);
   });
@@ -504,6 +537,7 @@ describe('automation-platform: what was not read is not known (rule 9; S11-1, S1
       jump_host: JUMP_OK,
       auto_fix_checks: readsInOrder().filter((spec) => spec.key === 'framework_mirror' || spec.key === 'excel_contract'),
       check_result_channel: channelAnswers,
+      ...EVERYTHING_READ,
     });
     assert.equal(report.ready, false);
     assert.deepEqual(report.findings.filter((f) => f.unknown_from_checker_error).map((f) => f.key).sort(), ['excel_template', 'framework_projection']);
@@ -512,7 +546,7 @@ describe('automation-platform: what was not read is not known (rule 9; S11-1, S1
 
   test('layer 1 without what Circle read of the jump host: the jump host item is unknown, not ready; with it, the item is read as before', async () => {
     const { bed } = storeWithBed();
-    const full = { bed_id: 'bed-precheck-1', bed, layer: 'pre_compile_19' as const, auto_fix_checks: readsInOrder(), check_result_channel: channelAnswers };
+    const full = { ...EVERYTHING_READ, bed_id: 'bed-precheck-1', bed, layer: 'pre_compile_19' as const, auto_fix_checks: readsInOrder(), check_result_channel: channelAnswers };
     const without = await runAutomationPrecheck(full);
     const missing = without.findings.find((f) => f.key === 'jumphost');
     assert.equal(missing?.unknown_from_checker_error, true);
@@ -533,7 +567,7 @@ describe('automation-platform: what was not read is not known (rule 9; S11-1, S1
     assert.deepEqual(without.residual_cleanup, { detected: false, known_ledger_items: [], foreign_items_to_clear: [], user_confirmed: false });
     assert.equal(residualReadUnknown(without), true);
 
-    const empty = await runAutomationPrecheck({ bed_id: 'bed-precheck-1', bed, layer: 'pre_dispatch_bed_6', check_residuals: async () => [] });
+    const empty = await runAutomationPrecheck({ bed_id: 'bed-precheck-1', bed, layer: 'pre_dispatch_bed_6', bed_probe: FOUR_READINGS, check_residuals: async () => [] });
     assert.equal(empty.ready, true);
     assert.equal(empty.findings.find((f) => f.key === 'bed_residual_scan')?.severity, '正常');
     assert.equal(residualReadUnknown(empty), false);
@@ -564,7 +598,7 @@ describe('automation-platform: what was not read is not known (rule 9; S11-1, S1
 
   test('layer 1 does not ask for the scan of what the devices hold (it is not one of its items), but one that is made and fails is unknown', async () => {
     const { bed } = storeWithBed();
-    const base = { bed_id: 'bed-precheck-1', bed, layer: 'pre_compile_19' as const, jump_host: JUMP_OK, auto_fix_checks: readsInOrder(), check_result_channel: channelAnswers };
+    const base = { ...EVERYTHING_READ, bed_id: 'bed-precheck-1', bed, layer: 'pre_compile_19' as const, jump_host: JUMP_OK, auto_fix_checks: readsInOrder(), check_result_channel: channelAnswers };
     const none = await runAutomationPrecheck(base);
     assert.equal(none.ready, true);
     assert.equal(residualReadUnknown(none), false);
@@ -729,12 +763,19 @@ describe('automation-platform bed/precheck and bed/clean: unknown when unread, a
   test('bed/clean says clean only when the devices were read and held nothing', async () => {
     const { store } = storeWithBed();
     const devices = devicesHolding({});
-    const told = await store.clean(OWNER, { bed_id: 'bed-precheck-1', probe: devices.probe });
+    const told = await store.clean(OWNER, { bed_id: 'bed-precheck-1', probe: { ...devices.probe, bed_probe: FOUR_READINGS } });
     assert.equal(told.ok, true);
     if (!told.ok) return;
     assert.equal(told.data.ready, true);
     assert.match(told.text, /当前干净/);
     assert.equal(devices.calls.reads, 1);
+    // The devices are clean, and the start is still not let go on while the four readings were not brought: clean is not ready.
+    const noReadings = await store.clean(OWNER, { bed_id: 'bed-precheck-1', probe: devices.probe });
+    assert.equal(noReadings.ok, true);
+    if (!noReadings.ok) return;
+    assert.match(noReadings.text, /当前干净/);
+    assert.equal(noReadings.data.ready, false);
+    assert.deepEqual((noReadings.data.findings as PrecheckFinding[]).filter((f) => f.unknown_from_checker_error).map((f) => f.key).sort(), FOUR_KEYS);
   });
 
   test('bed/clean with only "he agreed" and nothing ever shown to him clears nothing and answers with the list to show him', async () => {
@@ -842,5 +883,196 @@ describe('automation-platform bed/precheck and bed/clean: unknown when unread, a
     assert.equal(told.ok, false);
     assert.match(told.text, /环境未知/);
     assert.deepEqual(devices.held, LEFT_OVER);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------- an item is fine only on a reading
+
+describe('automation-platform: an item is fine only on a reading, and the whole list is accounted for (rule 9; S11-1)', () => {
+  test('layer 2: the four items that are set against a reading are unknown when the call carries nothing to compare, each by name with what is missing and the next step that can be carried out; the interface addresses are read from the registration', async () => {
+    const { bed } = storeWithBed();
+    const report = await runAutomationPrecheck({ bed_id: 'bed-precheck-1', bed, layer: 'pre_dispatch_bed_6', check_residuals: async () => [] });
+    assert.equal(report.ready, false);
+    const unread = report.findings.filter((f) => f.unknown_from_checker_error === true);
+    assert.deepEqual(unread.map((f) => f.key).sort(), FOUR_KEYS);
+    for (const finding of unread) {
+      assert.equal(finding.severity, '严重问题');
+      assert.equal(finding.remediation_kind, 'human_action', 'nothing that was not read can be repaired by itself: ' + finding.key);
+      assert.match(finding.evidence, /环境未知：.*没有结果：调用里没有带/, finding.key);
+      assert.match(finding.next_action, /^(把|让).*交给组件，然后重新预检查$/, 'a step that can be carried out, not a direction: ' + finding.key);
+    }
+    assert.equal(report.findings.find((f) => f.key === 'bed_interface_addresses')?.severity, '正常');
+    assert.deepEqual(report.findings.filter((f) => FOUR_KEYS.includes(f.key) && f.severity === '正常'), []);
+    const screen = formatAutomationPrecheckReport(report);
+    assert.match(screen, /环境未知/);
+    assert.equal(screen.includes('通过'), false);
+    for (const key of FOUR_KEYS) assert.equal(screen.includes(key), false, 'rule 8: no internal key on the screen: ' + key);
+
+    // Control: the same call with the four readings reads them, and the start is ready.
+    const control = await runAutomationPrecheck({ bed_id: 'bed-precheck-1', bed, layer: 'pre_dispatch_bed_6', bed_probe: FOUR_READINGS, check_residuals: async () => [] });
+    assert.equal(control.ready, true);
+    assert.deepEqual(control.findings.filter((f) => f.unknown_from_checker_error), []);
+    assert.deepEqual(control.findings.filter((f) => FOUR_KEYS.includes(f.key)).map((f) => f.severity), ['正常', '正常', '正常', '正常']);
+  });
+
+  test('layer 2: each of the four is read for itself: with one reading given, that item is read and the other three stay unknown', async () => {
+    const { bed } = storeWithBed();
+    const readings: Record<string, Record<string, unknown>> = {
+      bed_device_build: { target_build: FOUR_READINGS.target_build },
+      bed_free_ips: { free_ip_pool: FOUR_READINGS.free_ip_pool },
+      bed_executor_rules_match: { executor_rules_match: true },
+      bed_rules_identity: { observed_rules_identity_sha256: FOUR_READINGS.observed_rules_identity_sha256 },
+    };
+    for (const [given, bedProbe] of Object.entries(readings)) {
+      const report = await runAutomationPrecheck({ bed_id: 'bed-precheck-1', bed, layer: 'pre_dispatch_bed_6', bed_probe: bedProbe, check_residuals: async () => [] });
+      assert.equal(report.ready, false, given);
+      assert.deepEqual(report.findings.filter((f) => f.unknown_from_checker_error).map((f) => f.key).sort(), FOUR_KEYS.filter((key) => key !== given), given);
+      assert.ok(report.findings.filter((f) => f.key === given).every((f) => f.severity === '正常'), given + ' is read and in order');
+    }
+  });
+
+  test('layer 2: a reading that is given is set against what it is for: an empty pool, rules that do not match, another build and another identity are problems, not unknown', async () => {
+    const { bed } = storeWithBed();
+    const report = await runAutomationPrecheck({
+      bed_id: 'bed-precheck-1',
+      bed,
+      layer: 'pre_dispatch_bed_6',
+      bed_probe: { target_build: 'Rel_SYN_9_9', free_ip_pool: [], executor_rules_match: false, observed_rules_identity_sha256: 'b'.repeat(64) },
+      check_residuals: async () => [],
+    });
+    assert.deepEqual(report.findings.filter((f) => f.unknown_from_checker_error), []);
+    assert.deepEqual(report.findings.filter((f) => FOUR_KEYS.includes(f.key)).map((f) => [f.key, f.severity]).sort(), [
+      ['bed_device_build', '严重问题'],
+      ['bed_executor_rules_match', '严重问题'],
+      ['bed_free_ips', '严重问题'],
+      ['bed_rules_identity', '严重问题'],
+    ]);
+    assert.equal(report.ready, false);
+  });
+
+  test('layer 2: the identity the gateway shows has nothing to be set against when neither the registration nor the call carries the one that is needed: unknown, with what is missing', async () => {
+    const store = new AutomationPlatformStore();
+    store.register(OWNER, { inventory: makeBed() });
+    const bed = store.getRaw('bed-precheck-1')!;
+    assert.equal(bed.rules_identity_sha256, null);
+    const withoutNeeded = await runAutomationPrecheck({
+      bed_id: 'bed-precheck-1',
+      bed,
+      layer: 'pre_dispatch_bed_6',
+      bed_probe: { ...FOUR_READINGS },
+      check_residuals: async () => [],
+    });
+    const identity = withoutNeeded.findings.find((f) => f.key === 'bed_rules_identity');
+    assert.equal(identity?.unknown_from_checker_error, true);
+    assert.match(identity?.evidence ?? '', /环境登记里没有规则身份/);
+    assert.equal(withoutNeeded.ready, false);
+    const withNeeded = await runAutomationPrecheck({
+      bed_id: 'bed-precheck-1',
+      bed,
+      layer: 'pre_dispatch_bed_6',
+      bed_probe: { ...FOUR_READINGS, expected_rules_identity_sha256: 'a'.repeat(64) },
+      check_residuals: async () => [],
+    });
+    assert.equal(withNeeded.findings.find((f) => f.key === 'bed_rules_identity')?.severity, '正常');
+    assert.equal(withNeeded.ready, true);
+  });
+
+  test('layer 1: all nineteen items of the list are in the answer; the ten of the knowledge side that nobody handed in are named as not checked here, with who checks them, and the start is not ready', async () => {
+    const { bed } = storeWithBed();
+    const base = { bed_id: 'bed-precheck-1', bed, layer: 'pre_compile_19' as const, jump_host: JUMP_OK, auto_fix_checks: readsInOrder(), check_result_channel: channelAnswers, serial_reset_configured: true };
+    const report = await runAutomationPrecheck(base);
+    const listOfNineteen = [
+      'jumphost', 'framework_mirror', 'framework_projection', 'excel_template', 'excel_contract', 'command_tree', 'projection_catalog_freshness',
+      'criterion_manual_anchors', 'spec_active', 'footprints', 'manual_cli', 'manual_sync_state', 'manual_catalog', 'manual_backfill_receipt',
+      'markdown', 'device_env', 'serial_reset_channel', 'web_terminal_env', 'result_channel',
+    ];
+    assert.deepEqual(listOfNineteen.filter((key) => !report.findings.some((f) => f.key === key)), []);
+    assert.equal(report.ready, false);
+    const notChecked = report.findings.filter((f) => f.unknown_from_checker_error === true);
+    assert.deepEqual(notChecked.map((f) => f.key).sort(), [...KNOWLEDGE_SIDE_ITEMS].sort());
+    for (const finding of notChecked) {
+      assert.equal(finding.owner_component, 'knowledge_flow', 'the answer names who checks it: ' + finding.key);
+      assert.equal(finding.severity, '严重问题');
+      assert.equal(finding.remediation_kind, 'human_action', 'nothing here repairs it: ' + finding.key);
+      assert.equal(finding.title_zh, PRECHECK_ITEM_TITLES[finding.key]);
+      assert.match(finding.evidence, /环境未知：.*由知识库一侧检查.*没有收到知识库一侧的结果，这一项没有检查过/, finding.key);
+      assert.match(finding.next_action, /^取得知识库一侧对这一项的检查结果/, 'a step that can be carried out: ' + finding.key);
+    }
+    const screen = formatAutomationPrecheckReport(report);
+    assert.match(screen, /环境未知（暂不放行）/);
+    for (const key of KNOWLEDGE_SIDE_ITEMS) {
+      assert.equal(screen.includes(key), false, 'rule 8: no internal key on the screen: ' + key);
+      assert.ok(screen.includes(PRECHECK_ITEM_TITLES[key]!), 'the Chinese title is on the screen: ' + key);
+    }
+    assert.equal(screen.includes('knowledge_flow'), false);
+
+    // Control: everything read and the knowledge side's ten handed in: ready, and nothing is unknown.
+    const control = await runAutomationPrecheck({ ...base, extra_findings: KNOWLEDGE_CHECKED });
+    assert.equal(control.ready, true);
+    assert.deepEqual(control.findings.filter((f) => f.unknown_from_checker_error), []);
+    assert.deepEqual(listOfNineteen.filter((key) => !control.findings.some((f) => f.key === key)), []);
+    assert.equal(control.findings.filter((f) => f.key === 'command_tree').length, 1, 'what was handed in is not added to twice');
+  });
+
+  test('layer 1: what the knowledge side hands in stands as it said it (a problem it found blocks); an item it did not hand in stays not checked, and another owner\'s finding does not stand for it', async () => {
+    const { bed } = storeWithBed();
+    const base = { bed_id: 'bed-precheck-1', bed, layer: 'pre_compile_19' as const, jump_host: JUMP_OK, auto_fix_checks: readsInOrder(), check_result_channel: channelAnswers, serial_reset_configured: true };
+    const problem: PrecheckFinding = { ...KNOWLEDGE_CHECKED[0]!, severity: '严重问题', evidence: '合成：命令树读不到', next_action: '合成：同步这个版本的命令树' };
+    const withProblem = await runAutomationPrecheck({ ...base, extra_findings: [problem, ...KNOWLEDGE_CHECKED.slice(1)] });
+    assert.equal(withProblem.ready, false);
+    assert.deepEqual(withProblem.findings.filter((f) => f.severity === '严重问题').map((f) => f.key), ['command_tree']);
+    assert.deepEqual(withProblem.findings.filter((f) => f.unknown_from_checker_error), []);
+
+    const partial = await runAutomationPrecheck({ ...base, extra_findings: KNOWLEDGE_CHECKED.filter((f) => f.key !== 'spec_active') });
+    assert.equal(partial.ready, false);
+    assert.deepEqual(partial.findings.filter((f) => f.unknown_from_checker_error).map((f) => f.key), ['spec_active']);
+
+    // A finding of this component's own about a knowledge item, or of nobody's, is not the knowledge side's word.
+    const notTheirs = KNOWLEDGE_CHECKED.map((f) => (f.key === 'markdown' ? { ...f, owner_component: 'automation_platform' as const } : f));
+    const claimed = await runAutomationPrecheck({ ...base, extra_findings: notTheirs });
+    assert.equal(claimed.ready, false);
+    assert.deepEqual(claimed.findings.filter((f) => f.unknown_from_checker_error).map((f) => f.key), ['markdown']);
+  });
+
+  test('layer 1: the serial reset channel is unknown when the call says nothing of it, a warning that does not block when it is read as not set up, and the web terminal never applies', async () => {
+    const { bed } = storeWithBed();
+    const base = { ...EVERYTHING_READ, bed_id: 'bed-precheck-1', bed, layer: 'pre_compile_19' as const, jump_host: JUMP_OK, auto_fix_checks: readsInOrder(), check_result_channel: channelAnswers };
+    const { serial_reset_configured: _unused, ...withoutSerial } = base;
+    const unread = await runAutomationPrecheck(withoutSerial);
+    const serial = unread.findings.find((f) => f.key === 'serial_reset_channel');
+    assert.equal(serial?.unknown_from_checker_error, true);
+    assert.match(serial?.evidence ?? '', /环境未知：.*没有读到：调用里没有说串口复位通道有没有配好/);
+    assert.equal(unread.ready, false);
+    assert.equal(unread.findings.find((f) => f.key === 'web_terminal_env')?.owner_component, 'not_applicable', 'it is in the answer whatever the call says');
+
+    const notSetUp = await runAutomationPrecheck({ ...base, serial_reset_configured: false });
+    assert.equal(notSetUp.findings.find((f) => f.key === 'serial_reset_channel')?.severity, '警告');
+    assert.equal(notSetUp.ready, true, 'read and not set up, it only warns');
+    const setUp = await runAutomationPrecheck(base);
+    assert.equal(setUp.findings.find((f) => f.key === 'serial_reset_channel')?.severity, '正常');
+    assert.equal(setUp.ready, true);
+  });
+
+  test('the layers that do not list the knowledge side do not name it: layer 2 and layer 3 answers carry none of the ten', async () => {
+    const { bed } = storeWithBed();
+    for (const layer of ['pre_dispatch_bed_6', 'pre_dispatch_workbook_4'] as const) {
+      const report = await runAutomationPrecheck({ bed_id: 'bed-precheck-1', bed, layer });
+      assert.deepEqual(report.findings.filter((f) => (KNOWLEDGE_SIDE_ITEMS as readonly string[]).includes(f.key)), [], layer);
+    }
+  });
+
+  test('bed/clean keeps the readings the call carried: after a clearing the answer is ready when the devices read clean and the four readings were brought', async () => {
+    const { store } = storeWithBed();
+    const devices = devicesHolding(LEFT_OVER);
+    const cleared = await store.clean(OWNER, { bed_id: 'bed-precheck-1', confirmed: true, approved_items: ALL_LEFT, probe: { ...devices.probe, bed_probe: FOUR_READINGS } });
+    assert.equal(cleared.ok, true);
+    if (!cleared.ok) return;
+    assert.equal(cleared.data.ready, true);
+    assert.deepEqual((cleared.data.findings as PrecheckFinding[]).filter((f) => f.unknown_from_checker_error), []);
+    const again = devicesHolding(LEFT_OVER);
+    const withoutReadings = await store.clean(OWNER, { bed_id: 'bed-precheck-1', confirmed: true, approved_items: ALL_LEFT, probe: again.probe });
+    assert.equal(withoutReadings.ok, true);
+    if (!withoutReadings.ok) return;
+    assert.equal(withoutReadings.data.ready, false, 'cleared, and the four items were still not read');
   });
 });

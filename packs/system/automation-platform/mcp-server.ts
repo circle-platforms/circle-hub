@@ -127,7 +127,8 @@ export const AUTOMATION_PLATFORM_TOOL_DEFINITIONS = [
   },
   {
     name: 'bed/force_release',
-    description: 'Force-release an occupied automation bed by an authorized caller after displaying holder and getting user confirmation (14-2).',
+    description:
+      'Force-release an occupied automation bed by an authorized caller after displaying holder and getting user confirmation (14-2). The confirmation counts only for what this same member was shown for this booking (who holds it, since when and for how long): a call that brings confirmed=true without that answers with it (confirmation_required true) and releases nothing.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -159,7 +160,7 @@ export const AUTOMATION_PLATFORM_TOOL_DEFINITIONS = [
   {
     name: 'bed/precheck',
     description:
-      'Run strictly read-only structured pre-compile or pre-dispatch environment precheck (env-precheck-contract@1, 11-3). An item that could not be read (no way to read the devices, or the read failed) is reported unknown and blocks readiness; it is never reported as normal or clean.',
+      'Run strictly read-only structured pre-compile or pre-dispatch environment precheck (env-precheck-contract@1, 11-3). An item is fine only on a reading: one that could not be read (no way to read the devices, the read failed, or the call carries nothing to compare it with) is reported unknown and blocks readiness; it is never reported as normal or clean. What the member\'s Circle read travels in probe: jump_host, serial_reset_configured, bed_probe (target_build, free_ip_pool, executor_rules_match, expected_rules_identity_sha256, observed_rules_identity_sha256), workbook_probe, and extra_findings (the findings of another component for the items this one does not check: the ten items of the knowledge side, each with owner_component knowledge_flow). Such an item that was not handed in is reported as not checked here, and the check is not ready.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -225,7 +226,8 @@ export const AUTOMATION_PLATFORM_TOOL_DEFINITIONS = [
   },
   {
     name: 'bed/upgrade',
-    description: 'Upgrade devices of a bed via version-server after disclosing estimated duration and confirming (09-3/Step 15).',
+    description:
+      "Install a build on the devices of a test environment through the version server (09-3, Step 15). The first call never installs: it answers how long the install takes and which devices it changes (confirmation_required true). A call with confirmed=true installs only after this same member was given that answer for this environment and this install; a call that brings the confirmation without it gets the answer and changes nothing. confirmed is the person's decision (circle/confirmationArguments): switching between versions on an environment that runs several (multi_version_switch) is his to decide, and the tool is not marked to be put to the person at every call. A failed install says at which step of which device it stopped, what state the devices are in and whom to turn to.",
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -239,7 +241,7 @@ export const AUTOMATION_PLATFORM_TOOL_DEFINITIONS = [
       },
     },
     annotations: { ...INTERACTIVE_DESTRUCTIVE_ANNOTATIONS },
-    _meta: { ...INTERACTIVE_META },
+    _meta: { [CONFIRMATION_ARGS_META]: ['confirmed'] },
   },
 ] as const;
 

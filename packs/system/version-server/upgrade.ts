@@ -213,7 +213,7 @@ export async function executeBedVersionUpgrade(input: RunUpgradePlanInput): Prom
             failed_step: step,
             failed_device: target.device,
             log_excerpt: outcome.log_excerpt ?? mismatchMsg,
-            error_text: `暂时不可用：${mismatchMsg}。请检查设备恢复状态后处理。`,
+            error_text: `暂时不可用：${mismatchMsg}，已停止，没有再往后装。`,
             recoverable_state: unverifiedRecoverableState(step, outcome, target.current_build),
             stages,
           };
@@ -235,7 +235,7 @@ export async function executeBedVersionUpgrade(input: RunUpgradePlanInput): Prom
         failed_step: step,
         failed_device: target.device,
         ...(outcome.log_excerpt !== undefined ? { log_excerpt: outcome.log_excerpt } : {}),
-        error_text: `暂时不可用：设备 ${target.device} 在 ${step} 阶段失败。请按恢复指引排查后重试。`,
+        error_text: `暂时不可用：设备 ${target.device} 在 ${step} 阶段失败，已停止，没有再往后装。`,
         recoverable_state: unverifiedRecoverableState(step, outcome, target.current_build),
         stages,
       };

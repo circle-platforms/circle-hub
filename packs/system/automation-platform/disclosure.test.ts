@@ -1,0 +1,379 @@
+// What a member decides is decided on what he was shown (story steps 09, 11, 14 and 15): the forced release of an environment somebody
+// holds, and the install of a build on its devices. A confirmation counts only for what this same member was told for this environment
+// and this action; a call that brings it without that is answered with the disclosure and changes nothing. A member who may not use an
+// environment is told whose it is and who holds it, and nothing more. Everything is synthetic: names are invented and addresses are from
+// 192.0.2.0/24.
+import assert from 'node:assert/strict';
+import { describe, test } from 'node:test';
+import { InMemoryVersionRepository, connectVersionServerMcpClient, makeSyntheticVersionBuild, startVersionServerHttp, type UpgradeExecutorHooks } from '../version-server/api.ts';
+import { AUTOMATION_PLATFORM_TOOL_DEFINITIONS } from './mcp-server.ts';
+import { AutomationPlatformStore } from './store.ts';
+import type { AutomationBedInventory, AutomationPlatformBacking, CallerIdentity } from './types.ts';
+
+const OWNER: CallerIdentity = { user_id: 'usr_owner', display_name: '成员甲', teams: [], is_admin: false };
+const HOLDER: CallerIdentity = { user_id: 'usr_holder', display_name: '成员乙', teams: [], is_admin: false };
+const COLLEAGUE: CallerIdentity = { user_id: 'usr_colleague', display_name: '成员丙', teams: [], is_admin: false };
+const OUTSIDER: CallerIdentity = { user_id: 'usr_outsider', display_name: '成员丁', teams: [], is_admin: false };
+
+const OLD = 'Rel_SYN_1';
+const NEW = 'Rel_SYN_2';
+const OTHER = 'Rel_SYN_3';
+const SECONDS: Record<string, number> = { [OLD]: 60, [NEW]: 150, [OTHER]: 90 };
+
+function inventory(bed: string, duts = ['dut0', 'dut1']): AutomationBedInventory {
+  return {
+    schema: 'automation-bed-inventory@1',
+    bed_id: bed,
+    jump_host: '192.0.2.50',
+    gateway_endpoint: 'http://192.0.2.50:8443/mcp',
+    devices: [
+      ...duts.map((name, at) => ({ name, role: 'dut', model: 'M-1', management_ip: '192.0.2.' + String(20 + at), interfaces: ['192.0.2.' + String(20 + at) + '/26'], installed_build: OLD, dispatch_target: true, health: 'healthy' as const })),
+      { name: 'client0', role: 'client', management_ip: '192.0.2.10', interfaces: ['192.0.2.10/26'], dispatch_target: false, health: 'healthy' as const },
+    ],
+    capabilities: { labels: {}, licenses: [] },
+    reserved_ips: [],
+  };
+}
+
+/** A store with a clock the test moves, and an environment its owner shared with the holder, the colleague and nobody else. */
+function scene(options: { backing?: AutomationPlatformBacking } = {}) {
+  let now = Date.parse('2026-11-29T08:00:00.000Z');
+  const store = new AutomationPlatformStore({ now: () => new Date(now), ...(options.backing === undefined ? {} : { backing: options.backing }) });
+  assert.equal(store.register(OWNER, { inventory: inventory('bed-a') }).ok, true);
+  for (const member of [HOLDER, COLLEAGUE]) assert.equal(store.share(OWNER, { bed_id: 'bed-a', target_kind: 'user', target_id: member.user_id, op: 'grant' }).ok, true);
+  return { store, advance: (seconds: number) => void (now += seconds * 1000) };
+}
+
+const holderOf = (store: AutomationPlatformStore): string | null => store.getRaw('bed-a')?.occupancy?.holder_display ?? null;
+
+describe('a forced release is taken on what the member was shown', () => {
+  test('a call that brings the confirmation first answers with who holds it and for how long, and releases nothing; after that answer his confirmation releases it', async () => {
+    const { store, advance } = scene();
+    assert.equal((await store.acquireAsync(HOLDER, { bed_id: 'bed-a' })).ok, true);
+    advance(3 * 3600 + 20 * 60);
+    const early = await store.forceReleaseAsync(COLLEAGUE, { bed_id: 'bed-a', reason: '占着不放，同事要用', confirmed: true });
+    assert.equal(early.ok, false);
+    assert.equal(early.ok ? '' : early.code, 'invalid_parameters');
+    assert.match(early.text, /成员乙/, 'the holder is named');
+    assert.match(early.text, /2026-11-29T08:00/, 'since when');
+    assert.match(early.text, /已持续 12000 秒/, 'for how long');
+    assert.match(early.text, /还没有向使用者说明过/);
+    assert.match(early.text, /没有释放/);
+    assert.equal(early.ok ? undefined : early.data?.confirmation_required, true);
+    assert.equal(holderOf(store), '成员乙', 'nothing was released');
+    const done = await store.forceReleaseAsync(COLLEAGUE, { bed_id: 'bed-a', reason: '占着不放，同事要用', confirmed: true });
+    assert.equal(done.ok, true, done.text);
+    assert.equal(holderOf(store), null);
+  });
+
+  test('the unconfirmed call is the disclosure too, and what it shows is spent by the release: the next booking needs a new disclosure', async () => {
+    const { store } = scene();
+    assert.equal((await store.acquireAsync(HOLDER, { bed_id: 'bed-a' })).ok, true);
+    const shown = await store.forceReleaseAsync(COLLEAGUE, { bed_id: 'bed-a', reason: '同事要用' });
+    assert.equal(shown.ok, false);
+    assert.match(shown.text, /成员乙.*尚未获得强制释放确认.*没有释放/);
+    assert.equal((await store.forceReleaseAsync(COLLEAGUE, { bed_id: 'bed-a', reason: '同事要用', confirmed: true })).ok, true);
+    // The holder takes it again: another booking, which nobody has shown to the colleague.
+    assert.equal((await store.acquireAsync(HOLDER, { bed_id: 'bed-a' })).ok, true);
+    const again = await store.forceReleaseAsync(COLLEAGUE, { bed_id: 'bed-a', reason: '同事要用', confirmed: true });
+    assert.equal(again.ok, false);
+    assert.equal(holderOf(store), '成员乙');
+  });
+
+  test('what one member was shown never counts for another: the owner who saw it does not release for the colleague who did not, nor the other way round', async () => {
+    const { store } = scene();
+    assert.equal((await store.acquireAsync(HOLDER, { bed_id: 'bed-a' })).ok, true);
+    assert.equal((await store.forceReleaseAsync(OWNER, { bed_id: 'bed-a', reason: '主人要用' })).ok, false, 'the owner is shown');
+    const colleague = await store.forceReleaseAsync(COLLEAGUE, { bed_id: 'bed-a', reason: '同事要用', confirmed: true });
+    assert.equal(colleague.ok, false);
+    assert.match(colleague.text, /还没有向使用者说明过/);
+    assert.equal(holderOf(store), '成员乙');
+    assert.equal((await store.forceReleaseAsync(OWNER, { bed_id: 'bed-a', reason: '主人要用', confirmed: true })).ok, true, 'what the owner was shown is his');
+  });
+
+  test('what he was shown is the booking: when the holder let go and somebody else took it, his confirmation does not release the new booking, and the answer says it changed', async () => {
+    const { store } = scene();
+    assert.equal((await store.acquireAsync(HOLDER, { bed_id: 'bed-a' })).ok, true);
+    assert.equal((await store.forceReleaseAsync(COLLEAGUE, { bed_id: 'bed-a', reason: '同事要用' })).ok, false);
+    assert.equal((await store.releaseAsync(HOLDER, { bed_id: 'bed-a' })).ok, true);
+    assert.equal((await store.acquireAsync(OWNER, { bed_id: 'bed-a' })).ok, true);
+    const changed = await store.forceReleaseAsync(COLLEAGUE, { bed_id: 'bed-a', reason: '同事要用', confirmed: true });
+    assert.equal(changed.ok, false);
+    assert.match(changed.text, /现在占着的已经不是它/);
+    assert.match(changed.text, /成员甲/, 'the new holder is named');
+    assert.equal(holderOf(store), '成员甲');
+    assert.equal((await store.forceReleaseAsync(COLLEAGUE, { bed_id: 'bed-a', reason: '同事要用', confirmed: true })).ok, true, 'after the new answer his confirmation counts');
+  });
+
+  test('a job that still runs on the devices is told at once: there is nothing to decide, so he is not asked, and what he was shown before still stands afterwards', async () => {
+    const { store } = scene();
+    assert.equal((await store.acquireAsync(HOLDER, { bed_id: 'bed-a' })).ok, true);
+    const bed = store.getRaw('bed-a')!;
+    bed.active_remote_jobs = ['job_synthetic_one'];
+    store.seed(bed);
+    const refused = await store.forceReleaseAsync(COLLEAGUE, { bed_id: 'bed-a', reason: '同事要用' });
+    assert.equal(refused.ok, false);
+    assert.equal(refused.ok ? '' : refused.code, 'occupied');
+    assert.match(refused.text, /job_synthetic_one/);
+    assert.equal(refused.ok ? undefined : refused.data?.confirmation_required, undefined);
+    bed.active_remote_jobs = [];
+    store.seed(bed);
+    assert.equal((await store.forceReleaseAsync(COLLEAGUE, { bed_id: 'bed-a', reason: '同事要用' })).ok, false, 'shown now');
+    bed.active_remote_jobs = ['job_synthetic_two'];
+    store.seed(bed);
+    assert.equal((await store.forceReleaseAsync(COLLEAGUE, { bed_id: 'bed-a', reason: '同事要用', confirmed: true })).ok, false, 'refused for the job');
+    bed.active_remote_jobs = [];
+    store.seed(bed);
+    assert.equal((await store.forceReleaseAsync(COLLEAGUE, { bed_id: 'bed-a', reason: '同事要用', confirmed: true })).ok, true, 'the refusal for the job did not use up what he was shown');
+  });
+
+  test('when the Hub\'s own release is refused and the change is taken back, what he was shown is kept: he is not asked again', async () => {
+    let refuse = true;
+    const { store } = scene({
+      backing: {
+        onForceRelease: async () => (refuse ? { ok: false, code: 'occupied', message: '已被占用：合成：租约这一刻被别人占了' } : { ok: true }),
+      },
+    });
+    assert.equal((await store.acquireAsync(HOLDER, { bed_id: 'bed-a' })).ok, true);
+    assert.equal((await store.forceReleaseAsync(COLLEAGUE, { bed_id: 'bed-a', reason: '同事要用' })).ok, false);
+    const refused = await store.forceReleaseAsync(COLLEAGUE, { bed_id: 'bed-a', reason: '同事要用', confirmed: true });
+    assert.equal(refused.ok, false);
+    assert.match(refused.text, /租约这一刻被别人占了/);
+    assert.equal(holderOf(store), '成员乙', 'the change was taken back');
+    refuse = false;
+    assert.equal((await store.forceReleaseAsync(COLLEAGUE, { bed_id: 'bed-a', reason: '同事要用', confirmed: true })).ok, true);
+    assert.equal(holderOf(store), null);
+  });
+
+  test('a member who may not use the environment is refused whatever he confirms, and told whose it is and who holds it, not since when or for how long', async () => {
+    const { store, advance } = scene();
+    assert.equal((await store.acquireAsync(HOLDER, { bed_id: 'bed-a' })).ok, true);
+    advance(5400);
+    for (const confirmed of [false, true]) {
+      const refused = await store.forceReleaseAsync(OUTSIDER, { bed_id: 'bed-a', reason: '占着不放，我要用', confirmed });
+      assert.equal(refused.ok, false);
+      assert.equal(refused.ok ? '' : refused.code, 'permission_denied');
+      assert.match(refused.text, /主人：成员甲；现在由 成员乙 占着/);
+      assert.doesNotMatch(refused.text, /已持续|起占用|2026-11-29/);
+      assert.equal(refused.ok ? undefined : refused.data?.occupancy, undefined);
+    }
+    assert.equal(holderOf(store), '成员乙');
+    const booking = await store.acquireAsync(OUTSIDER, { bed_id: 'bed-a' });
+    assert.equal(booking.ok, false);
+    assert.equal(booking.ok ? '' : booking.code, 'permission_denied');
+    assert.match(booking.text, /主人：成员甲；现在由 成员乙 占着/);
+    assert.doesNotMatch(booking.text, /已持续|起占用|2026-11-29/);
+    // Nobody holds it: that is what he is told.
+    assert.equal((await store.releaseAsync(HOLDER, { bed_id: 'bed-a' })).ok, true);
+    const free = await store.acquireAsync(OUTSIDER, { bed_id: 'bed-a' });
+    assert.match(free.text, /主人：成员甲；现在没有人占着/);
+  });
+
+  test('the tool announces that it is put to the person at every call, and describes the rule for the model', () => {
+    const tool = AUTOMATION_PLATFORM_TOOL_DEFINITIONS.find((one) => one.name === 'bed/force_release')!;
+    assert.equal((tool._meta as Record<string, unknown>)['circle/requiresUserInteraction'], true);
+    assert.match(tool.description, /counts only for what this same member was shown/);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------- the install
+
+/** The devices behind the install hooks: what each step was asked of, and which step of which device fails. */
+function devices() {
+  const steps: string[] = [];
+  const failing = new Map<string, string>();
+  const step = async (name: string, device: string) => {
+    steps.push(name + ':' + device);
+    return failing.get(device) === name ? { ok: false, log_excerpt: '合成：设备出错' } : { ok: true };
+  };
+  const hooks: UpgradeExecutorHooks = {
+    transferToBed: ({ device }) => step('transfer_to_bed', device),
+    preFlashBackup: ({ device }) => step('pre_flash_backup', device),
+    applyImage: ({ device }) => step('apply_image', device),
+    rebootAndProbeVersion: async ({ device, targetBuild }) => {
+      steps.push('reboot_and_probe_version:' + device);
+      return failing.get(device) === 'reboot_and_probe_version' ? { ok: false, observed_build: OLD } : { ok: true, observed_build: targetBuild };
+    },
+  };
+  return { hooks, steps, failAt: (device: string, name: string) => void failing.set(device, name) };
+}
+
+async function withInstallScene(run: (kit: Awaited<ReturnType<typeof installScene>>) => Promise<void>) {
+  const kit = await installScene();
+  try {
+    await run(kit);
+  } finally {
+    await kit.close();
+  }
+}
+
+async function installScene() {
+  const repository = new InMemoryVersionRepository(
+    [OLD, NEW, OTHER].map((build, at) => makeSyntheticVersionBuild({ product: 'SYNTH', version_line: '1.0', build, version: '1.0.' + String(at + 1), estimated_install_seconds: SECONDS[build]!, payloadText: 'synthetic image of ' + build })),
+  );
+  const server = await startVersionServerHttp({ repository, token: 'synthetic-version-token' });
+  const client = await connectVersionServerMcpClient({ mcpUrl: server.mcpUrl, token: 'synthetic-version-token' });
+  const fleet = devices();
+  const base = scene();
+  const upgrade = (as: CallerIdentity, build: string, given: { confirmed?: boolean; switching?: boolean; bed?: string } = {}) =>
+    base.store.upgrade(as, {
+      bed_id: given.bed ?? 'bed-a',
+      target_build: build,
+      ...(given.confirmed === undefined ? {} : { confirmed: given.confirmed }),
+      ...(given.switching === true ? { multi_version_switch: true } : {}),
+      versionClient: client,
+      executor: fleet.hooks,
+    });
+  return { ...base, fleet, upgrade, close: async () => { await client.close(); await server.close(); } };
+}
+
+const buildsOf = (store: AutomationPlatformStore): string[] => store.getRaw('bed-a')!.inventory.devices.filter((d) => d.dispatch_target).map((d) => d.installed_build ?? '');
+
+describe('an install is taken on what the member was told', () => {
+  test('the first call says how long it takes and which devices it changes, and touches nothing; his confirmation after that installs', async () => {
+    await withInstallScene(async (kit) => {
+      const told = await kit.upgrade(OWNER, NEW);
+      assert.equal(told.ok, true);
+      assert.match(told.text, /300 秒/, 'two devices at 150 seconds');
+      assert.match(told.text, /dut0（现在是 Rel_SYN_1）、dut1（现在是 Rel_SYN_1）/);
+      assert.match(told.text, /装完这些设备上装的都是 Rel_SYN_2，别的设备不动/);
+      assert.equal(told.ok ? told.data.confirmation_required : undefined, true);
+      assert.deepEqual(kit.fleet.steps, []);
+      const done = await kit.upgrade(OWNER, NEW, { confirmed: true });
+      assert.equal(done.ok, true, done.text);
+      assert.deepEqual(buildsOf(kit.store), [NEW, NEW]);
+      assert.equal(kit.fleet.steps.length, 8);
+    });
+  });
+
+  test('a call that brings the confirmation first is answered with how long it takes and installs nothing, and says so', async () => {
+    await withInstallScene(async (kit) => {
+      const early = await kit.upgrade(OWNER, NEW, { confirmed: true });
+      assert.equal(early.ok, true, 'a request for the decision is not a failure');
+      assert.match(early.text, /^调用里写了确认，但还没有向使用者说明过要装多久、会改动哪些设备，所以没有装。/);
+      assert.match(early.text, /300 秒/);
+      assert.equal(early.ok ? early.data.confirmation_required : undefined, true);
+      assert.deepEqual(kit.fleet.steps, []);
+      assert.deepEqual(buildsOf(kit.store), [OLD, OLD]);
+      assert.equal((await kit.upgrade(OWNER, NEW, { confirmed: true })).ok, true);
+      assert.deepEqual(buildsOf(kit.store), [NEW, NEW], 'after that answer his confirmation counts');
+    });
+  });
+
+  test('what he was told is this install: another build, another set of devices or another member is not covered, and the answer says the plan changed', async () => {
+    await withInstallScene(async (kit) => {
+      assert.equal((await kit.upgrade(OWNER, NEW)).ok, true);
+      const other = await kit.upgrade(OWNER, OTHER, { confirmed: true });
+      assert.match(other.text, /^使用者确认的是之前说明过的那一次安装，现在要装的已经不一样，所以没有装。/, 'told about one build, asked to install another');
+      assert.match(other.text, /180 秒/, 'and told about the one he asks for');
+      assert.deepEqual(kit.fleet.steps, []);
+      assert.equal((await kit.upgrade(COLLEAGUE, NEW, { confirmed: true })).ok, true);
+      assert.deepEqual(kit.fleet.steps, [], 'what the owner was told is not what the colleague may install on');
+      // The member was told about NEW; the devices change before he confirms: what he was told no longer is what would happen.
+      const bed = kit.store.getRaw('bed-a')!;
+      bed.inventory.devices[0]!.installed_build = OTHER;
+      kit.store.seed(bed);
+      const changed = await kit.upgrade(COLLEAGUE, NEW, { confirmed: true });
+      assert.match(changed.text, /^使用者确认的是之前说明过的那一次安装，现在要装的已经不一样，所以没有装。/);
+      assert.deepEqual(kit.fleet.steps, []);
+      assert.equal((await kit.upgrade(COLLEAGUE, NEW, { confirmed: true })).ok, true);
+      assert.deepEqual(buildsOf(kit.store), [NEW, NEW]);
+    });
+  });
+
+  test('his confirmation is spent by the install: the next one is a new decision, and a second confirmation does not install again', async () => {
+    await withInstallScene(async (kit) => {
+      assert.equal((await kit.upgrade(OWNER, NEW)).ok, true);
+      assert.equal((await kit.upgrade(OWNER, NEW, { confirmed: true })).ok, true);
+      const after = kit.fleet.steps.length;
+      const twice = await kit.upgrade(OWNER, NEW, { confirmed: true });
+      assert.equal(kit.fleet.steps.length, after, 'nothing is installed again');
+      assert.equal(twice.ok, true);
+      // Switching back is told first, with the time of that build, and installs only after that.
+      const back = await kit.upgrade(OWNER, OLD, { switching: true, confirmed: true });
+      assert.match(back.text, /所以没有装。/);
+      assert.match(back.text, /120 秒/);
+      assert.match(back.text, /换版本由使用者自己决定：请把这些告诉他，问他是否装/);
+      assert.equal(kit.fleet.steps.length, after);
+    });
+  });
+
+  test('a second call that arrives while the install runs is not let through on the same confirmation', async () => {
+    await withInstallScene(async (kit) => {
+      assert.equal((await kit.upgrade(OWNER, NEW)).ok, true);
+      const [first, second] = await Promise.all([kit.upgrade(OWNER, NEW, { confirmed: true }), kit.upgrade(OWNER, NEW, { confirmed: true })]);
+      assert.match(first.text, /已升级到 Rel_SYN_2/);
+      assert.match(second.text, /所以没有装。/);
+      assert.equal(kit.fleet.steps.length, 8, 'the two devices were installed once');
+      assert.deepEqual(buildsOf(kit.store), [NEW, NEW]);
+    });
+  });
+
+  test('telling him is not a thing that was done: the disclosures are not in what was done; the install is, once', async () => {
+    await withInstallScene(async (kit) => {
+      await kit.upgrade(OWNER, NEW);
+      await kit.upgrade(OWNER, NEW, { confirmed: true });
+      assert.deepEqual(kit.store.auditLog.filter((entry) => entry.action === 'upgrade').map((entry) => [entry.actor_id, entry.detail.status]), [[OWNER.user_id, 'succeeded']]);
+    });
+  });
+
+  test('a member who may not use the environment, or whom somebody else\'s booking keeps out, installs nothing', async () => {
+    await withInstallScene(async (kit) => {
+      assert.equal((await kit.upgrade(OUTSIDER, NEW)).ok, false);
+      assert.equal((await kit.upgrade(OUTSIDER, NEW, { confirmed: true })).ok, false);
+      assert.equal((await kit.store.acquireAsync(HOLDER, { bed_id: 'bed-a' })).ok, true);
+      const held = await kit.upgrade(OWNER, NEW, { confirmed: true });
+      assert.equal(held.ok, false);
+      assert.equal(held.ok ? '' : held.code, 'occupied');
+      assert.deepEqual(kit.fleet.steps, []);
+    });
+  });
+
+  test('a failed install says at which step of which device it stopped, what state the devices are in and whom to turn to: the owner of the environment, or an administrator', async () => {
+    await withInstallScene(async (kit) => {
+      kit.fleet.failAt('dut1', 'apply_image');
+      await kit.upgrade(HOLDER, NEW);
+      const failed = await kit.upgrade(HOLDER, NEW, { confirmed: true });
+      assert.equal(failed.ok, false);
+      assert.equal(failed.ok ? '' : failed.code, 'temporarily_unavailable');
+      assert.match(failed.text, /设备 dut1 在 apply_image 阶段失败，已停止，没有再往后装/);
+      assert.match(failed.text, /未实测回退到原版本/, 'what is known of the state of the failed device');
+      assert.match(failed.text, /排在它前面的 1 台设备已经装上 Rel_SYN_2（登记里还没有更新）/);
+      assert.doesNotMatch(failed.text, /排在它后面/, 'there is no device after it');
+      assert.match(failed.text, /设备要由人来恢复：请找这套环境的主人 成员甲，或请 Hub 管理员处理/);
+      assert.deepEqual(buildsOf(kit.store), [OLD, OLD], 'what did not complete is not registered');
+      assert.deepEqual(kit.fleet.steps.filter((s) => s.endsWith(':dut1')), ['transfer_to_bed:dut1', 'pre_flash_backup:dut1', 'apply_image:dut1'], 'nothing after the failed step');
+    });
+  });
+
+  test('a failure on the first device names the devices after it as untouched; a failure at the version server touched no device and turns to the administrator', async () => {
+    await withInstallScene(async (kit) => {
+      kit.fleet.failAt('dut0', 'transfer_to_bed');
+      await kit.upgrade(OWNER, NEW);
+      const failed = await kit.upgrade(OWNER, NEW, { confirmed: true });
+      assert.match(failed.text, /设备 dut0 在 transfer_to_bed 阶段失败/);
+      assert.match(failed.text, /排在它后面的 1 台设备没有动/);
+      assert.doesNotMatch(failed.text, /排在它前面/);
+      assert.match(failed.text, /请找这套环境的主人 成员甲，或请 Hub 管理员处理/);
+    });
+    await withInstallScene(async (kit) => {
+      const absent = await kit.upgrade(OWNER, 'Rel_NOPE_9', { confirmed: true });
+      assert.equal(absent.ok, false);
+      assert.match(absent.text, /Rel_NOPE_9/);
+      assert.match(absent.text, /版本服务器/);
+      assert.match(absent.text, /没有设备被改动。请找 Hub 管理员核对版本服务器上的这个版本。/);
+      assert.doesNotMatch(absent.text, /主人/);
+      assert.deepEqual(kit.fleet.steps, []);
+    });
+  });
+
+  test('the tool leaves the first call unasked and marks the argument that carries his decision; it is still marked as one that changes devices', () => {
+    const tool = AUTOMATION_PLATFORM_TOOL_DEFINITIONS.find((one) => one.name === 'bed/upgrade')!;
+    const meta = tool._meta as Record<string, unknown>;
+    assert.equal(meta['circle/requiresUserInteraction'], undefined, 'not put to the person at every call');
+    assert.deepEqual(meta['circle/confirmationArguments'], ['confirmed'], 'the confirmation is his');
+    assert.equal(tool.annotations.destructiveHint, true);
+    assert.equal(tool.annotations.readOnlyHint, false);
+    assert.match(tool.description, /A call with confirmed=true installs only after this same member was given that answer/);
+  });
+});

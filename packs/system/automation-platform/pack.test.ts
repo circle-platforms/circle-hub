@@ -266,7 +266,14 @@ describe('automation-platform 13 MCP tools, annotations, sharing, force_release,
         }
         if (t.name === 'bed/force_release' || t.name === 'bed/upgrade' || t.name === 'bed/clean') {
           assert.equal(ann.destructiveHint, true, `${t.name} destructiveHint`);
+        }
+        if (t.name === 'bed/force_release' || t.name === 'bed/clean') {
           assert.equal(meta['circle/requiresUserInteraction'], true, `${t.name} _meta.circle/requiresUserInteraction`);
+        }
+        if (t.name === 'bed/upgrade') {
+          // An install of the build he asked for is not put to the person at every call; the argument that carries his decision is marked.
+          assert.equal(meta['circle/requiresUserInteraction'], undefined, `${t.name} is not put to the person at every call`);
+          assert.deepEqual(meta['circle/confirmationArguments'], ['confirmed']);
         }
         if (t.name === 'bed/register') {
           assert.deepEqual(meta['circle/confirmationArguments'], ['foreign_activity_confirmed', 'topology_diff_confirmed']);
