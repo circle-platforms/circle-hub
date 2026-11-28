@@ -466,6 +466,11 @@ Record kinds and schemas this package writes: `source_artifact@1`, `action@1` (v
     first transaction, then finds its row). `bot-store-runtime.test.ts` runs the whole store as the runtime role granted exactly
     `RUNTIME_GRANTS`; the store's other tests use the owner role, which has every privilege and hides a statement the grants do
     not allow.
+22. **The approval mode of a conversation is the member's, not the host's** (`bot_conversation_states.mode`). `setConversationMode`
+    writes only the mode, in one statement (a first write creates the row with the other fields at their defaults);
+    `recordHostState` takes what the host reports but never changes the mode of an existing row, in the SQL of its conflict
+    branch too, so a first write of either kind cannot undo the other; `conversationModes` gives back the kept modes of
+    conversations of one member. `upsertConversationState` keeps writing exactly what it is given.
 
 ## Following the append log (decision 146)
 

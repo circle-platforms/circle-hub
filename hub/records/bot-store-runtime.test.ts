@@ -164,3 +164,50 @@ test('every statement of the bot store runs under the runtime role\'s grants', a
   assert.equal((await store.listConversationStates(alice.id)).length, 1);
   assert.equal((await store.listConversationStates(bob.id)).length, 0);
 });
+
+test('the approval mode is the member\'s: a host\'s report never replaces it, a first write of either kind cannot undo the other, and a read gives back what is kept', async (t) => {
+  const w = await world(t);
+  const { store, alice, bob } = w;
+  const kept = randomUUID();
+  // The host reports a conversation the Hub has not seen: the row starts with the mode it reports, or auto.
+  assert.equal((await store.recordHostState(alice.id, { conversation_id: kept, mode: 'auto', status: 'running', queue_position: 1 })).mode, 'auto');
+  const fresh = randomUUID();
+  assert.equal((await store.recordHostState(alice.id, { conversation_id: fresh, mode: 'manual' })).mode, 'manual', 'a conversation new to the Hub starts as the host says');
+  assert.equal((await store.recordHostState(alice.id, { conversation_id: randomUUID(), status: 'queued' })).mode, 'auto', 'and as auto when it says nothing');
+
+  // He sets the mode: only the mode changes.
+  await store.upsertConversationState(alice.id, { conversation_id: kept, status: 'awaiting_decision', pending_interaction: { id: 'ask-1' }, queue_position: 2 });
+  const set = await store.setConversationMode(alice.id, kept, 'manual');
+  assert.deepEqual([set.mode, set.status, set.pending_interaction, set.queue_position], ['manual', 'awaiting_decision', { id: 'ask-1' }, 2], 'the other fields are as they were');
+
+  // The host, which was not told, reports its default: everything it says is taken except the mode.
+  const reported = await store.recordHostState(alice.id, { conversation_id: kept, mode: 'auto', status: 'running', queue_position: null, pending_interaction: null });
+  assert.deepEqual([reported.mode, reported.status, reported.pending_interaction, reported.queue_position], ['manual', 'running', null, null]);
+  assert.equal((await store.recordHostState(alice.id, { conversation_id: kept, mode: 'auto' })).mode, 'manual');
+  assert.equal((await store.upsertConversationState(alice.id, { conversation_id: kept, status: 'idle' })).mode, 'manual', 'a write that names no mode keeps it');
+
+  // What is read: the kept modes of the conversations asked for, of this member only.
+  await store.setConversationMode(bob.id, randomUUID(), 'manual');
+  const modes = await store.conversationModes(alice.id, [kept, kept.toUpperCase(), fresh, randomUUID(), 'not-a-uuid']);
+  assert.deepEqual([...modes].sort(), [[fresh, 'manual'], [kept, 'manual']].sort());
+  assert.equal((await store.conversationModes(bob.id, [kept, fresh])).size, 0, 'another member\'s conversations are not his');
+  assert.equal((await store.conversationModes(alice.id, [])).size, 0);
+  assert.equal((await store.conversationModes('not-a-member', [kept])).size, 0);
+  await assert.rejects(store.setConversationMode(alice.id, 'not-a-uuid', 'manual'), TypeError);
+  await assert.rejects(store.setConversationMode('usr_' + '0'.repeat(26), kept, 'manual'), ConflictError);
+});
+
+test('the member\'s setting and the host\'s report arriving together on a conversation neither has written yet: the mode is his whichever lands first', async (t) => {
+  const w = await world(t);
+  const conversations = Array.from({ length: 24 }, () => randomUUID());
+  await Promise.all(
+    conversations.flatMap((conversation) => [
+      w.store.setConversationMode(w.alice.id, conversation, 'manual'),
+      w.store.recordHostState(w.alice.id, { conversation_id: conversation, mode: 'auto', status: 'running', queue_position: 3 }),
+    ]),
+  );
+  for (const conversation of conversations) {
+    const row = await w.store.getConversationState(w.alice.id, conversation);
+    assert.deepEqual([row?.mode, row?.status, row?.queue_position], ['manual', 'running', 3], conversation);
+  }
+});

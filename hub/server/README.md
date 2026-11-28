@@ -923,6 +923,23 @@ pages and tools described elsewhere in this README are what exists.
     prints, and is present only when that request arrived on that listener: behind the configured proxy or over plain HTTP the
     host would not meet the Hub's certificate. The token is the only secret: `redactDelegationTokens` still masks it in logs and
     records, the address stays.
+21. **The approval mode is the member's setting, and the Hub keeps it** (`bot_conversation_states.mode`; `personal-bot.ts`,
+    `bot-mode.ts`, `PgBotStore.setConversationMode` and `recordHostState`). The host works with the mode it was told; a host
+    that was away, restarted or never received a `set_mode` says its own default (auto) in every answer. So: (1) only the member
+    changes the mode, by `set_mode` or by the `mode` a `send` or `new` carries (`ChatOperationV2`), and it is kept only once
+    the host has accepted it, or while the host is away (socket absent) for a conversation the Hub already has a row for; a
+    conversation the Hub knows nothing of cannot be told from another member's, so it answers `503 BOT_UPSTREAM_UNAVAILABLE`
+    and writes nothing, and a setting the host refuses (or any other error) is not kept either; (2) what the host reports
+    (status, place in the queue, the question it waits on) is kept as before, but its mode never replaces a kept one, it only
+    starts a conversation the Hub has not seen; (3) a `send` that names no mode carries the kept one in the `op` it hands the
+    host, so the host is told with the next call; (4) every answer about a conversation shows the kept mode, over a host that
+    says another one (`withKeptModes`). Limit: the channel's `inbound` names no conversation (the host picks the member's
+    current one, which the Hub does not track), so a mode set while the host was away reaches the host with his next `send`
+    from Circle, not with a chat-platform message.
+22. **A decision is the member's first answer** (`recordDecision`, README of records, decision 21): the same answer again is
+    passed on to the host once more and answered `200`, a different one is `409 BOT_CONFLICT` and is not passed on. An answer
+    is recorded before it is passed on; one that could not be delivered (the host is away) stays the answer, and the same one
+    sent again is delivered; it cannot be changed to another.
 
 ## Limits
 

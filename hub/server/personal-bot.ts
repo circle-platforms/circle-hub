@@ -19,6 +19,7 @@ import {
 } from './access-auth.ts';
 import type { ServerDeps } from './api.ts';
 import { redactDelegationTokens, type BotDelegationManager, type BotHostCredential } from './bot-delegation.ts';
+import { conversationsIn, withKeptModes } from './bot-mode.ts';
 import {
   commitChannelStagedFiles,
   deliverFileToWorkspace,
@@ -655,11 +656,12 @@ export async function handleBot(
         );
       }
     }
-    if (op.data.action === 'set_mode' && botStore) {
-      await botStore.upsertConversationState(principal.id, {
-        conversation_id: op.data.conversation,
-        mode: op.data.mode,
-      });
+    // The approval mode is the member's setting and the Hub keeps it: a send that names none carries the one kept for its conversation,
+    // so a host that was away, restarted or never got the setting is told with the next call.
+    let hostOp: ChatOperationV2 = op.data;
+    if (op.data.action === 'send' && op.data.mode === undefined && botStore) {
+      const kept = await botStore.getConversationState(principal.id, op.data.conversation);
+      if (kept !== null) hostOp = { ...op.data, mode: kept.mode };
     }
     const identity =
       (op.data.action === 'send' || op.data.action === 'decide') && (await deps.records.vault.has(identityProfileName))
@@ -679,7 +681,7 @@ export async function handleBot(
     const delegatedToken = credential?.token;
     const result = await callBot(deps.config.dataDir, {
       owner: principal.id,
-      op: op.data,
+      op: hostOp,
       version,
       config,
       configVersion,
@@ -695,8 +697,17 @@ export async function handleBot(
       (op.data.action === 'set_mode' || op.data.action === 'list_conversations' || op.data.action === 'queue_status')
     ) {
       if (op.data.action === 'set_mode') {
-        const state = await botStore.getConversationState(principal.id, op.data.conversation);
-        return sendBotJson(res, 200, { conversation: op.data.conversation, mode: state?.mode ?? op.data.mode, state });
+        // The host is away. The setting is the member's: for a conversation of his that the Hub knows it is kept, and the host is told
+        // with the next send. One the Hub knows nothing of cannot be told from another member's, so it is not taken.
+        if ((await botStore.getConversationState(principal.id, op.data.conversation)) === null) {
+          return sendBotJson(
+            res,
+            503,
+            botError('BOT_UPSTREAM_UNAVAILABLE', '机器人宿主暂不可用，这个会话的审批设置没有保存', '请稍后重试；若持续出现请联系管理员检查宿主进程'),
+          );
+        }
+        const state = await botStore.setConversationMode(principal.id, op.data.conversation, op.data.mode);
+        return sendBotJson(res, 200, { conversation: op.data.conversation, mode: state.mode, state });
       }
       if (op.data.action === 'list_conversations') {
         return sendBotJson(res, 200, { conversations: await botStore.listConversationStates(principal.id) });
@@ -730,6 +741,13 @@ export async function handleBot(
             ? op.data.conversation
             : null;
       if (convId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(convId)) {
+        // The mode the member put on this call, which the host has accepted, is kept as he set it, for the conversation he named (a new
+        // one is the conversation the host made); what the host reports never replaces it.
+        const asked =
+          op.data.action === 'set_mode' || op.data.action === 'send'
+            ? op.data.mode === undefined ? null : { conversation: op.data.conversation, mode: op.data.mode }
+            : op.data.action === 'new' && op.data.mode !== undefined ? { conversation: convId, mode: op.data.mode } : null;
+        if (asked !== null) await botStore.setConversationMode(principal.id, asked.conversation, asked.mode);
         const modeVal = bodyObj.mode === 'auto' || bodyObj.mode === 'manual' ? bodyObj.mode : undefined;
         const statusVal =
           typeof bodyObj.status === 'string' &&
@@ -743,7 +761,7 @@ export async function handleBot(
         const pending = 'pending_interaction' in bodyObj ? bodyObj.pending_interaction ?? null : undefined;
         if (modeVal !== undefined || statusVal !== undefined || queuePos !== undefined || pending !== undefined) {
           await botStore
-            .upsertConversationState(principal.id, {
+            .recordHostState(principal.id, {
               conversation_id: convId,
               ...(modeVal !== undefined ? { mode: modeVal } : {}),
               ...(statusVal !== undefined ? { status: statusVal } : {}),
@@ -753,6 +771,8 @@ export async function handleBot(
             .catch(() => undefined);
         }
       }
+      // What he reads about a conversation is the mode the Hub keeps for it, not the host's default.
+      result.body = withKeptModes(result.body, await botStore.conversationModes(principal.id, conversationsIn(result.body)));
     }
     if (op.data.action === 'discover' && result.status === 200 && (await deps.records.vault.has(profileName))) {
       const profile = await readBotProfile(deps.records.vault);
