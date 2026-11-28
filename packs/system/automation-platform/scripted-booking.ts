@@ -9,6 +9,13 @@ import { newId } from '../../../hub/records/api.ts';
 type Leases = Pick<LeaseService, 'acquire' | 'release' | 'forceRelease' | 'view'>;
 interface Manifest { beds: Array<{ name: string; devices: Array<{ name: string }> }> }
 
+/** A verification program the scripted Hub knows: its address, its documents by slot, and the environment it was bound to, if one. */
+export interface ScriptedProgram {
+  id: string;
+  endpoint: string;
+  documents: Record<string, Uint8Array>;
+}
+
 export interface ScriptedBooking {
   runs: HostedRuns;
   environments: HostedEnvironments;
@@ -16,6 +23,10 @@ export interface ScriptedBooking {
   manifests: Map<string, Manifest>;
   /** Every run started, in order. */
   started: Array<{ user: string; parameters: Record<string, unknown>; predecessor?: string }>;
+  /** The programs an administrator registered, as the scripted Hub knows them: a test adds one to make an environment bindable. */
+  programs: ScriptedProgram[];
+  /** Every environment bound, in order, with the documents it was handed. */
+  bound: Array<{ environment: string; program: string; devices: readonly string[]; resources: readonly string[]; documents: Readonly<Record<string, Uint8Array>> }>;
 }
 
 export function scriptedBooking(leases: Leases): ScriptedBooking {
@@ -23,11 +34,23 @@ export function scriptedBooking(leases: Leases): ScriptedBooking {
   const known = new Map<string, string>();
   const started: ScriptedBooking['started'] = [];
   const refused = (code: string, message: string) => ({ call_result: 'error', errors: [{ code, message }] }) as never;
+  const programs: ScriptedProgram[] = [];
+  const bound: ScriptedBooking['bound'] = [];
   const environments: HostedEnvironments = {
     async publishInventory({ environment, manifest }) {
       const document = `member-bed-${environment}`;
       manifests.set(document, manifest as Manifest);
       return { ok: true, document, sha256: 'a'.repeat(64) };
+    },
+    async program({ endpoint }) {
+      const found = programs.find((program) => program.endpoint === endpoint);
+      return found === undefined
+        ? { ok: false, said: `现在还不能上机验证：Hub 里没有登记地址是 ${endpoint} 的验证程序。缺的是这个验证程序的登记，要管理员来做。` }
+        : { ok: true, program: { id: found.id, documents: found.documents } };
+    },
+    async bind({ environment, program, devices, resources, documents }) {
+      bound.push({ environment, program, devices, resources, documents });
+      return { ok: true, executor: `exe_scripted_${bound.length}`, check: null };
     },
   };
   const runs: HostedRuns = {
@@ -58,5 +81,5 @@ export function scriptedBooking(leases: Leases): ScriptedBooking {
       return known.get(run) === user.id ? ({ run: { pack: 'test-bed@1.0.0', run, runner: user.id } } as never) : null;
     },
   };
-  return { runs, environments, manifests, started };
+  return { runs, environments, manifests, started, programs, bound };
 }

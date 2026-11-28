@@ -1,18 +1,25 @@
-// What the Hub does for a member's environment that only the Hub may do (D06 R[8], decision 2): it writes the named documents the
-// environment's runs read. It is the Hub's own act, recorded as an administrator's the way the dispatch service starts a job for an
-// accepted run (the first enabled administrator) with the member named in the note, so that nobody reading the record is led to
-// think the member published a document: a member cannot (`doc put` is the administrators'), and no request of a member reaches
-// this module except through a hosted component's port, with the documents it writes fixed here.
-import { canonicalBytes, isAdmin, sha256Hex, type RecordsKit } from '../../records/api.ts';
+// What the Hub does for a member's environment that only the Hub may do (D06 R[8], decisions 1 and 2): it writes the named documents and
+// the executor an environment's runs need. It is the Hub's own act, recorded as an administrator's the way the dispatch service starts a
+// job for an accepted run (the first enabled administrator) with the member named in the note, so that nobody reading the record is led
+// to think the member did it: a member cannot (`doc put` and `executor add` are the administrators'), and no request of a member reaches
+// this module except through a hosted component's port, with what it writes fixed here: the environment's inventory, its copies of the
+// documents of a program an administrator registered, and an executor derived from that program. No credential goes to an address a
+// member names: the executor has the credential and the address of the program and nobody else's.
+import { ExecutorRegistry, deriveExecutor, isProgram, programOf, registrationMissing, sameAddress } from '../../dispatch/api.ts';
+import { canonicalBytes, isAdmin, sha256Hex, type Principal, type RecordsKit } from '../../records/api.ts';
 import type { HostedEnvironments } from '../../ports.ts';
 import { DOC_NAME, DocsError, type Docs } from '../docs.ts';
 
 /** The name of the inventory document of an environment: the Hub's own prefix, so that no administrator's document is overwritten by accident. */
 export const inventoryDocumentName = (environment: string): string => `member-bed-${environment}`;
+/** The name of an environment's copy of one of its program's documents. */
+export const documentCopyName = (slot: string, environment: string): string => `member-${slot.replaceAll('_', '-').slice(0, 12)}-${environment}`;
 
 export interface HostedEnvironmentsDeps {
-  records: Pick<RecordsKit, 'principals' | 'objects'>;
+  records: Pick<RecordsKit, 'principals' | 'objects' | 'authorizations'>;
   docs: Pick<Docs, 'put' | 'show'>;
+  /** The executors: what the registry holds, and the one place that registers them. */
+  executors: Pick<ExecutorRegistry, 'sources' | 'readSource' | 'get' | 'add' | 'update'>;
 }
 
 /** Whether the bytes are the manifest this module published for the environment: one bed, named for it. */
@@ -25,13 +32,21 @@ function isInventoryOf(bytes: Uint8Array, environment: string): boolean {
   }
 }
 
+const NO_ADMIN = '现在没有在职的管理员，Hub 做不了这件事；请等管理员开通账号后再试';
+
 export function createHostedEnvironments(deps: HostedEnvironmentsDeps): HostedEnvironments {
+  /** The enabled administrator the Hub acts as, the first one the accounts list. */
+  const administrator = async (): Promise<Principal | null> => {
+    const found = (await deps.records.principals.list()).find((candidate) => isAdmin(candidate) && !candidate.disabled);
+    return found === undefined ? null : { id: found.id, name: found.name, role: found.role };
+  };
+
   return {
     async publishInventory({ owner, environment, manifest }) {
       const document = inventoryDocumentName(environment);
-      if (!DOC_NAME.test(document)) return { ok: false, message: `环境编号 ${environment.slice(0, 40)} 做不成文档名（至多 53 个字符，小写字母、数字和连字符）` };
-      const admin = (await deps.records.principals.list()).find((candidate) => isAdmin(candidate) && !candidate.disabled);
-      if (admin === undefined) return { ok: false, message: '现在没有在职的管理员，Hub 发布不了环境清单；请等管理员开通账号后再试' };
+      if (!DOC_NAME.test(document)) return { ok: false, message: `环境编号 ${environment.slice(0, 40)} 做不成文档名（小写字母、数字和连字符，至多 40 个字符）` };
+      const admin = await administrator();
+      if (admin === null) return { ok: false, message: NO_ADMIN };
       const bytes = canonicalBytes(manifest);
       const current = await deps.docs.show(document);
       if (current !== null && current.sha256 !== sha256Hex(bytes)) {
@@ -49,5 +64,68 @@ export function createHostedEnvironments(deps: HostedEnvironmentsDeps): HostedEn
         throw error;
       }
     },
+
+    async program({ endpoint, environment }) {
+      const admin = await administrator();
+      if (admin === null) return { ok: false, said: `现在还不能上机验证：${NO_ADMIN}。` };
+      const sources = await deps.executors.sources(admin);
+      const named = sources.filter((entry) => isProgram(entry.source) && sameAddress(entry.source.endpoint, endpoint));
+      if (named.length === 0) {
+        return { ok: false, said: `现在还不能上机验证：Hub 里没有登记地址是 ${endpoint} 的验证程序。缺的是这个验证程序的登记，要管理员来做（登记成停用、不带设备的执行器）。登记好以后重新登记这套环境，Hub 会把它绑上。` };
+      }
+      if (named.length > 1) return { ok: false, said: `现在还不能上机验证：Hub 里有 ${named.length} 个验证程序登记在地址 ${endpoint}，不能确定绑哪一个。缺的是管理员只留一个。` };
+      const program = named[0]!;
+      const taken = sources.find((entry) => entry.source.enabled && entry.source.resources.length > 0 && programOf(entry.source) === program.id && entry.source.target !== environment);
+      if (taken !== undefined) {
+        return { ok: false, said: '现在还不能上机验证：这个验证程序已经绑给了另一套环境，一个验证程序只绑一套环境。缺的是另一个验证程序，或让那套环境先解除绑定（管理员来做）。' };
+      }
+      const documents: Record<string, Uint8Array> = {};
+      for (const [slot, name] of Object.entries(program.source.input_documents ?? {})) {
+        const info = await deps.docs.show(name);
+        const bytes = info === null ? null : await deps.records.objects.get(info.sha256);
+        if (bytes === null) return { ok: false, said: `现在还不能上机验证：验证程序登记的文档 ${name}（${slot}）在 Hub 里读不到。缺的是管理员把它发布出来。` };
+        documents[slot] = bytes;
+      }
+      return { ok: true, program: { id: program.id, documents } };
+    },
+
+    async bind({ owner, environment, program, inventory, devices, resources, documents }) {
+      const admin = await administrator();
+      if (admin === null) return { ok: false, said: `现在还不能上机验证：${NO_ADMIN}。` };
+      const current = await deps.executors.readSource(program);
+      if (current === null || !isProgram(current.source)) return { ok: false, said: '现在还不能上机验证：这个验证程序的登记刚刚变了，不再是可绑的验证程序。请重新登记这套环境。' };
+      // What the executor of the environment would still lack to dispatch, said before anything is written.
+      const resolved = await deps.executors.get(program);
+      const lacking = resolved === null ? ['credential'] : registrationMissing({ ...resolved.definition, manifest_sha256: inventory.sha256, resources: [...resources] });
+      if (lacking.length > 0) return { ok: false, said: `现在还不能上机验证：验证程序的登记还缺 ${lacking.join('、')}，绑上也派发不了。缺的是管理员补齐这个验证程序的登记。` };
+      const note = `成员 ${owner.name} 的环境 ${environment}，由 Hub 代为绑定验证程序`;
+      const names: Record<string, string> = {};
+      for (const [slot, bytes] of Object.entries(documents)) {
+        const name = documentCopyName(slot, environment);
+        if (!DOC_NAME.test(name)) return { ok: false, said: `现在还不能上机验证：文档 ${slot} 的副本做不成文档名；请换一个更短的环境编号` };
+        try {
+          await deps.docs.put(admin, name, bytes, { fileName: `${name}.json`, note });
+        } catch (error) {
+          if (error instanceof DocsError) return { ok: false, said: `现在还不能上机验证：${error.message}` };
+          throw error;
+        }
+        names[slot] = name;
+      }
+      const derived = deriveExecutor(current.source, program, { name: environment, devices, resources, manifestSha256: inventory.sha256, documents: names });
+      if (!derived.ok) {
+        return { ok: false, said: `现在还不能上机验证：验证程序要核的设备里，环境 ${environment} 没有：${derived.missing.join('、')}。缺的是这些设备登记在环境里，或管理员核对验证程序的配置。` };
+      }
+      const existing = (await deps.executors.sources(admin)).find((entry) => entry.source.resources.length > 0 && programOf(entry.source) === program && entry.source.target === environment);
+      const executor = existing === undefined
+        ? await deps.executors.add(admin, derived.source, undefined, note)
+        : await deps.executors.update(admin, existing.id, derived.source, note);
+      // The environment is the owner's: he is given its executor as anybody he shares it with will be, by an assignment.
+      if (!(await deps.records.authorizations.isActive('resource_assign', owner.id, executor.id))) {
+        const user = await deps.records.principals.get(owner.id);
+        if (user !== null && !user.disabled) await deps.records.authorizations.assignResource({ id: user.id, name: user.name, role: user.role }, executor.id, owner.id);
+      }
+      return { ok: true, executor: executor.id, check: null };
+    },
   };
 }
+

@@ -101,15 +101,15 @@ export class ExecutorRegistry {
     }
     async admin(by: Principal) { const user = await this.records.principals.get(by.id); if (!user || user.disabled || !isAdmin(user))
         throw new Error('只有启用中的管理员能操作执行器和作业'); }
-    async add(by: Principal, input: unknown, name?: string): Promise<RegisteredExecutor> {
+    async add(by: Principal, input: unknown, name?: string, note?: string): Promise<RegisteredExecutor> {
       await this.admin(by);
       refuseBuildBaseline(input);
       const explicit = name === undefined ? undefined : ExecutorStableName.parse(name);
       const source = this.validate({ ...input as object, id: newId('exe') });
       await this.checkDocumentSlots(source);
-      return this.configure(by,source,undefined,undefined,explicit);
+      return this.configure(by,source,undefined,undefined,explicit,note);
     }
-    async update(by: Principal, id: string, input: unknown): Promise<RegisteredExecutor> {
+    async update(by: Principal, id: string, input: unknown, note?: string): Promise<RegisteredExecutor> {
         await this.admin(by);
         const current = await this.readSource(id);
         if (!current)
@@ -140,7 +140,7 @@ export class ExecutorRegistry {
                 migration = { name, value, short: true };
             }
         }
-        const result = await this.configure(by, source, migration, { digest: current.digest, source: current.source, target: previousTarget, rebind });
+        const result = await this.configure(by, source, migration, { digest: current.digest, source: current.source, target: previousTarget, rebind }, undefined, note);
         try {
             if (source.credential) {
                 await this.records.vault.remove(`executor.${id}.bearer`);
@@ -269,7 +269,7 @@ export class ExecutorRegistry {
         throw new Error('执行器源定义不是可规范化的 JSON；核对结构和取值');
     } if (scanForCredentials(bytes).findings.length)
         throw new Error('执行器定义不能含凭据原文；请使用 credential 密钥引用'); return structuredClone(parsed.data); }
-    private async configure(by: Principal, source: ExecutorSource, migration?: SecretWrite, guard?: UpdateGuard, name?:string): Promise<RegisteredExecutor> {
+    private async configure(by: Principal, source: ExecutorSource, migration?: SecretWrite, guard?: UpdateGuard, name?:string, note?: string): Promise<RegisteredExecutor> {
         const names = referencesIn(source).filter(ref => ref.kind === 'secret').map(ref => ref.name);
         for (const m of await this.records.variables.recentSecrets(names))
             if (containsSecret(source, m.value))
@@ -301,7 +301,7 @@ export class ExecutorRegistry {
             const pinned=await this.records.objects.put(canonicalBytes(resolved.definition),'application/json',tx);
             if (prepared)
                 await this.records.variables.commitSecrets(by, prepared, tx);
-            await this.records.authorizations.configureResourceInTransaction(by, 'executor.' + source.id, stored.sha256, '执行器定义配置', tx);
+            await this.records.authorizations.configureResourceInTransaction(by, 'executor.' + source.id, stored.sha256, note ?? '执行器定义配置', tx);
             if(names)await names.assignInTransaction(by,source.id!,name!,tx);
             return {stored,pinned};
         });

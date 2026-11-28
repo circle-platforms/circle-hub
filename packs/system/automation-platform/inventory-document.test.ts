@@ -29,8 +29,8 @@ test('the inventory becomes one bed of the workflow\'s manifest that the workflo
   assert.equal(built.manifest.beds[0]!.name, 'bed-x');
   assert.deepEqual(built.need, [{ type: 'load-balancer', count: 2 }, { type: 'client', count: 1 }]);
   assert.equal(parseManifest(built.manifest).ok, true);
-  const devices = built.manifest.beds[0]!.devices as Array<{ name: string; type: string; installed?: { build: string }; ipv4: string[]; ipv6: string[] }>;
-  assert.deepEqual(devices[0], { name: 'lb0', type: 'load-balancer', installed: { build: 'Rel_SYN_1' }, ipv4: ['192.0.2.10/26'], ipv6: ['2001:db8::10/64'] });
+  const devices = built.manifest.beds[0]!.devices as Array<{ name: string; type: string; installed?: { build: string }; ipv4: string[]; ipv6: string[]; interfaces: string[] }>;
+  assert.deepEqual(devices[0], { name: 'lb0', type: 'load-balancer', installed: { build: 'Rel_SYN_1' }, ipv4: ['192.0.2.10/26'], ipv6: ['2001:db8::10/64'], interfaces: ['192.0.2.10/26', '2001:db8::10/64'] });
   assert.deepEqual(built.manifest.beds[0]!.reserved, ['192.0.2.1-192.0.2.9', '192.0.2.2-192.0.2.2'], 'a single address is the range of itself');
   assert.deepEqual(inventoryDocumentOf(inventory()), built, 'the same inventory is the same document');
 });
@@ -53,8 +53,8 @@ test('what the workflow\'s own parser refuses is refused with its reason: a devi
 });
 
 test('the names are the workflow\'s: letters, digits and hyphens for an environment (short enough for the Hub\'s document name), and underscores too for a device', () => {
-  for (const good of ['bed-a', 'a', '0', 'b'.repeat(53)]) assert.ok(ENVIRONMENT_NAME.test(good), good);
-  for (const bad of ['', 'Bed-a', 'bed.a', 'bed_a', 'bed/a', 'b'.repeat(54)]) assert.ok(!ENVIRONMENT_NAME.test(bad), bad);
+  for (const good of ['bed-a', 'a', '0', 'b'.repeat(40)]) assert.ok(ENVIRONMENT_NAME.test(good), good);
+  for (const bad of ['', 'Bed-a', 'bed.a', 'bed_a', 'bed/a', 'b'.repeat(41)]) assert.ok(!ENVIRONMENT_NAME.test(bad), bad);
   for (const good of ['afamx0', 'client_0', '0abc', 'a-b']) assert.ok(DEVICE_NAME.test(good), good);
   for (const bad of ['', 'DUT0', '_a', 'a.b', 'a/b', 'a'.repeat(65)]) assert.ok(!DEVICE_NAME.test(bad), bad);
 });

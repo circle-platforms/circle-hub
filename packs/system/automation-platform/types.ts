@@ -166,7 +166,11 @@ export interface AutomationPlatformBacking {
   newBookingId?(): string;
   /** Why the backing cannot hold a lease under the booking number a caller chose, or null: the number is the lease's own and is not the caller's to pick. */
   bookingIdProblem?(bookingId: string): string | null;
-  onRegister?(input: { bed: StoredBedRecord; owner: CallerIdentity }): Promise<{ ok: true } | { ok: false; code?: CallErrorCategory; message: string }>;
+  /**
+   * Makes the environment the owner's in the Hub. `verification` says, in words, whether on-device verification is bound for it and, if not,
+   * what is missing and who can supply it: the member is told either way, and an environment that cannot be verified is still registered.
+   */
+  onRegister?(input: { bed: StoredBedRecord; owner: CallerIdentity }): Promise<{ ok: true; verification?: { bound: boolean; said: string } } | { ok: false; code?: CallErrorCategory; message: string }>;
   /**
    * Takes the environment for the caller. The number it answers with, when it has one, is the booking number: a backing that books
    * through a run answers with the run's number. Nothing in the store has changed when this is asked, and nothing changes if it refuses.

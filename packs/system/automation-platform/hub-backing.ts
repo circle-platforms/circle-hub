@@ -7,6 +7,7 @@ import { isId, newId, sha256Hex, type Page, type Principal, type RecordInput, ty
 import type { LeaseService } from '../../../hub/leases/api.ts';
 import type { DispatchService } from '../../../hub/dispatch/api.ts';
 import type { HostedEnvironments, HostedRuns, RunGrant } from '../../../hub/ports.ts';
+import { adaptDocuments } from './environment-documents.ts';
 import { DEVICE_NAME, ENVIRONMENT_NAME, inventoryDocumentOf } from './inventory-document.ts';
 import type { AutomationPlatformBacking, BedAuditEntry, BedLeaseState, CallerIdentity, OnboardingProgressRecord, StoredBedRecord } from './types.ts';
 
@@ -49,7 +50,7 @@ function nameProblem(bed: StoredBedRecord): string | null {
   }
   return wrong.length === 0
     ? null
-    : `参数无效：${wrong.join('、')}不合要求。环境编号只用小写字母、数字和连字符，至多 53 个字符；设备名以小写字母或数字开头，只用小写字母、数字、下划线和连字符，至多 64 个字符，不重复。请改名后重新登记环境 ${clip(bedId)}。`;
+    : `参数无效：${wrong.join('、')}不合要求。环境编号只用小写字母、数字和连字符，至多 40 个字符；设备名以小写字母或数字开头，只用小写字母、数字、下划线和连字符，至多 64 个字符，不重复。请改名后重新登记环境 ${clip(bedId)}。`;
 }
 
 /** The identity of an authenticated principal as the component works with it: the account, its name, its teams and whether it administers. */
@@ -162,6 +163,22 @@ export function createHubAutomationBacking(deps: {
     return published.ok ? { ok: true, document: published.document, need: built.need } : { ok: false, code: 'invalid_parameters', message: published.message };
   };
 
+  /**
+   * On-device verification for the environment: bound to the verification program an administrator registered at the address the
+   * environment names, or not, and then what is missing. The registration of the environment stands either way.
+   */
+  const bindToProgram = async (bed: StoredBedRecord, owner: { id: string; name: string }, inventorySha256: string): Promise<{ bound: boolean; said: string }> => {
+    const environment = bed.inventory.bed_id;
+    const registered = await deps.environments.program({ endpoint: bed.inventory.gateway_endpoint, environment });
+    if (!registered.ok) return { bound: false, said: `环境 ${environment} 已登记。${registered.said}` };
+    const devices = bed.inventory.devices.map((device) => device.name);
+    const adapted = adaptDocuments(registered.program.documents, { name: environment, devices });
+    if (!adapted.ok) return { bound: false, said: `环境 ${environment} 已登记。${adapted.said}` };
+    const bound = await deps.environments.bind({ owner, environment, program: registered.program.id, inventory: { sha256: inventorySha256 }, devices, resources: deviceKeysOf(bed), documents: adapted.documents });
+    if (!bound.ok) return { bound: false, said: `环境 ${environment} 已登记。${bound.said}` };
+    return { bound: true, said: `环境 ${environment} 已登记，并绑定了管理员登记的验证程序，上机验证可以做了${bound.check === null ? '' : `；${bound.check}`}。` };
+  };
+
   /** What a run the engine refused says to the member, in the words of the category it belongs to. */
   const refusedByRun = (bedId: string, errors: ReadonlyArray<{ code: string; message: string; fix?: string }> | undefined, what: string): { ok: false; code: CallErrorCategory; message: string } => {
     const first = errors?.[0];
@@ -245,7 +262,7 @@ export function createHubAutomationBacking(deps: {
 
     bookingIdProblem,
 
-    async onRegister({ bed, owner }): Promise<{ ok: true } | { ok: false; code?: CallErrorCategory; message: string }> {
+    async onRegister({ bed, owner }): Promise<{ ok: true; verification?: { bound: boolean; said: string } } | { ok: false; code?: CallErrorCategory; message: string }> {
       const problem = nameProblem(bed);
       if (problem !== null) return { ok: false, code: 'invalid_parameters', message: problem };
       // The environment must make an inventory the booking workflow reads, before anything is claimed or written.
@@ -272,8 +289,10 @@ export function createHubAutomationBacking(deps: {
         if (!res.ok) return { ok: false, message: res.message };
       }
       // The registered environment is his; the Hub writes the document its bookings read, naming him in the record of it.
-      const published = await deps.environments.publishInventory({ owner: { id: owner.user_id, name: owner.display_name }, environment: bed.inventory.bed_id, manifest: document.manifest });
-      return published.ok ? { ok: true } : { ok: false, code: 'invalid_parameters', message: published.message };
+      const named = { id: owner.user_id, name: owner.display_name };
+      const published = await deps.environments.publishInventory({ owner: named, environment: bed.inventory.bed_id, manifest: document.manifest });
+      if (!published.ok) return { ok: false, code: 'invalid_parameters', message: published.message };
+      return { ok: true, verification: await bindToProgram(bed, named, published.sha256) };
     },
 
     async onAcquire({ bed, caller }): Promise<{ ok: true; bookingId?: string } | { ok: false; code?: CallErrorCategory; message: string }> {

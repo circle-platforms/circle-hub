@@ -1187,6 +1187,11 @@ export class AutomationPlatformStore {
             ? { ok: false, code: 'permission_denied', text: `无权限：${reg.message}` }
             : { ok: false, code: reg.code, text: reg.message };
         }
+        // The registration stands either way; the member is told whether on-device verification is bound for it, and what is missing if not.
+        if (reg.verification !== undefined && out.ok) {
+          out.text += `\n${reg.verification.said}`;
+          out.data = { ...out.data, on_device_verification: { bound: reg.verification.bound, said: reg.verification.said } };
+        }
       }
       await this.#backing?.syncBed?.(saved);
     } catch (error) {

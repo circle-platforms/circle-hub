@@ -5,8 +5,11 @@
 import { DEVICE_TYPES, DEVICE_TYPE_LABEL, parseManifest, type DeviceType } from '../../workflow/test-bed/functions/manifest.ts';
 import type { AutomationBedInventory } from './types.ts';
 
-/** An environment's name as the leases hold it and the document is named: the workflow's bed name, short enough for the Hub's document name (member-bed-<name>). */
-export const ENVIRONMENT_NAME = /^[a-z0-9-]{1,53}$/;
+/**
+ * An environment's name as the leases hold it and the documents are named: the workflow's bed name, short enough for the names of the
+ * documents the Hub makes for it (member-bed-<name> for its inventory, member-<slot>-<name> for its copies of its program's documents).
+ */
+export const ENVIRONMENT_NAME = /^[a-z0-9-]{1,40}$/;
 /** A device's name as the workflow's inventory takes it. */
 export const DEVICE_NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
@@ -42,6 +45,8 @@ export function inventoryDocumentOf(inventory: AutomationBedInventory): ({ ok: t
         ...(device.installed_build === undefined || device.installed_build === '' ? {} : { installed: { build: device.installed_build } }),
         ipv4: device.interfaces.filter((entry) => !entry.includes(':')),
         ipv6: device.interfaces.filter((entry) => entry.includes(':')),
+        // The addresses again, as the programs that read a device's interfaces from the inventory name them.
+        interfaces: [...device.interfaces],
       })),
       services: [],
       reserved: inventory.reserved_ips.map(reservedRange),

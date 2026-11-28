@@ -613,6 +613,29 @@ export interface HostedEnvironments {
    * did not make for this environment.
    */
   publishInventory(input: { owner: { id: string; name: string }; environment: string; manifest: unknown }): Promise<{ ok: true; document: string; sha256: string } | { ok: false; message: string }>;
+  /**
+   * The verification program an administrator registered at the address a member's environment names, with the documents it reads. The
+   * member names an address only to say which program he means: a credential is sent to no address a member names, so an address no
+   * administrator registered is no program. `said` is what the member is told, in words: what is missing and who can supply it.
+   */
+  program(input: { endpoint: string; environment: string }): Promise<{ ok: true; program: { id: string; documents: Readonly<Record<string, Uint8Array>> } } | { ok: false; said: string }>;
+  /**
+   * Binds the environment to the program: publishes the environment's own copy of each document the program reads, registers the
+   * executor that verifies on the environment's devices, and gives it to the owner. All of it is the Hub's own act with the owner named.
+   * `check` is what a read-only look through the program said, in words, or null when none was made.
+   */
+  bind(input: {
+    owner: { id: string; name: string };
+    environment: string;
+    program: string;
+    inventory: { sha256: string };
+    /** The devices in the order of the inventory document. */
+    devices: readonly string[];
+    /** The lease keys of the devices. */
+    resources: readonly string[];
+    /** The environment's own copy of each document the program reads, by slot. */
+    documents: Readonly<Record<string, Uint8Array>>;
+  }): Promise<{ ok: true; executor: string; check: string | null } | { ok: false; said: string }>;
 }
 
 /** The run port of a hosted component: start a run of the granted pack for a member, and read a run back. */
