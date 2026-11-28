@@ -89,7 +89,7 @@ async function hub(finalVerdicts = ['pass', 'pass'], finalWorkbook = plan2.workb
   const originals = new Map([contract, profile, inventory, log, ...extraOriginals].map((bytes) => [sha256(bytes), bytes]));
   const requests: string[]=[];
   // What the Hub is asked through MCP (the release of the booking): every call is kept with the files that stood in the watched directory at that moment.
-  const mcp: { calls: Array<{ name: string; arguments: Record<string, unknown>; delivered: string[] | null }>; watch?: string; answer: McpAnswer } = { calls: [], answer: { kind: 'ok' } };
+  const mcp: { calls: Array<{ name: string; arguments: Record<string, unknown>; delivered: string[] | null }>; watch?: string; answer: McpAnswer; view?: 'held' | 'free' | 'unlisted' | 'refused' } = { calls: [], answer: { kind: 'ok' } };
   const server = createServer((request, response) => {
     const url = request.url ?? ''; requests.push(url);
     if (request.headers.authorization !== `Bearer ${TOKEN}`) { response.statusCode = 401; response.end(); return; }
@@ -100,6 +100,13 @@ async function hub(finalVerdicts = ['pass', 'pass'], finalWorkbook = plan2.workb
         const sent = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { params: { name: string; arguments: Record<string, unknown> } };
         mcp.calls.push({ name: sent.params.name, arguments: sent.params.arguments, delivered: mcp.watch !== undefined && existsSync(mcp.watch) ? readdirSync(mcp.watch).sort() : null });
         const answer = mcp.answer;
+        // What this account sees of the bed leases (the answer to list_task_packs): the booking still held, nothing held, no bed leases listed at all, or no answer.
+        if (sent.params.name === 'list_task_packs' && mcp.view !== undefined) {
+          const held = mcp.view === 'held' ? [{ key: 'bed/bed-a/dev0', since: '2026-11-27T00:00:00.000Z', until: null, run: BOOKING, jobs: [], mine: false }] : [];
+          const envelope = mcp.view === 'refused' ? { call_result: 'error', errors: [{ code: 'SOURCE_UNAVAILABLE', message: '暂时不可用' }] } : { call_result: 'ok', packs: [], context: { leases: mcp.view === 'unlisted' ? [] : [{ prefix: 'bed/', packs: ['test-bed'], registrations: [], held }], observations: [] } };
+          response.end(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: `合成：租约视图\n供模型引用\n${JSON.stringify(envelope)}` }], isError: mcp.view === 'refused' } }));
+          return;
+        }
         if (answer.kind === 'drop') { request.socket.destroy(); return; }
         if (answer.kind === 'http') { response.statusCode = answer.status; response.end(answer.body); return; }
         const text = answer.kind === 'refused' ? `合成：运行没有开出来\n供模型引用\n${JSON.stringify({ call_result: 'error', errors: answer.errors })}` : `合成：已释放\n供模型引用\n${JSON.stringify({ call_result: 'ok', run: { run: 'run_01releasedreleasedreleased' } })}`;
@@ -1202,7 +1209,7 @@ const bookingOf = async (extra: string[], openExtra: Record<string, unknown>, se
   try {
     const out = join(await mkdtemp(join(tmpdir(), 'cc-delivery-')), 'out'); h.mcp.watch = out;
     const result = await run(h, await notes(notesOf), out, undefined, undefined, ['--open', await openWith(openExtra), ...extra]);
-    for (const call of h.mcp.calls) assert.deepEqual(testBedProjection(call.arguments).lease_requests, [{ op: 'release', keys: ['bed/bed-a/dev0'] }]);
+    for (const call of h.mcp.calls.filter((one) => one.name === 'start_run')) assert.deepEqual(testBedProjection(call.arguments).lease_requests, [{ op: 'release', keys: ['bed/bed-a/dev0'] }]);
     return { h, out, ...result, answer: result.stdout ? JSON.parse(result.stdout) as Record<string, any> : {} };
   } finally { await h.close(); }
 };
@@ -1301,21 +1308,35 @@ test('a Hub that refuses the release or cannot be reached does not undo the deli
     assert.equal(done.h.mcp.calls.length, 1, `${name}: asked once, not again`);
     assert.deepEqual(done.answer.booking, { run: BOOKING, state, reason: words }, name);
     assert.equal(String(done.answer.reply).split('\n').at(-1), `测试环境的预订${state === 'unknown' ? '是否已释放未知' : '没有释放'}：${words}。请再要求释放一次，或请管理员核对。`, name);
-    assert.equal(done.answer.message, `${PLAIN_MESSAGE}。预订 ${BOOKING} ${state === 'unknown' ? '是否已释放未知（原因见 booking.reason）：按 test-bed 技能的 release 再试一次，答复没有持有这个预订就是已经释放' : '没有释放（原因见 booking.reason）：按 test-bed 技能的 release 再试一次，仍被拒绝就把原话告诉使用者'}`, name);
+    assert.equal(done.answer.message, `${PLAIN_MESSAGE}。预订 ${BOOKING} ${state === 'unknown' ? '是否已释放未知（原因见 booking.reason）：按 test-bed 技能的 release 再试一次；答复说没有持有这个预订的，不能当成已经释放，把原话告诉使用者，请预订的持有人或管理员核对' : '没有释放（原因见 booking.reason）：按 test-bed 技能的 release 再试一次，仍被拒绝就把原话告诉使用者'}`, name);
   }
   const long = await bookingOf([], { booking_acquired: true }, (h) => { h.mcp.answer = { kind: 'refused', errors: [{ code: 'x.y', message: '字'.repeat(400) }] }; });
   assert.equal(long.answer.booking.reason, '字'.repeat(300), 'at most 300 characters of the words');
   assert.equal(String(long.answer.reply).split('\n').at(-1), `测试环境的预订没有释放：${'字'.repeat(300)}。请再要求释放一次，或请管理员核对。`);
 });
 
-test('a Hub that says the booking holds nothing has nothing left to release: it is reported as released, with its words kept in the machine part only', async () => {
+test('a Hub that says the booking holds nothing, and whose lease view lists none of it, has nothing left to release: it is reported as released, with its words kept in the machine part only', async () => {
   const words = '你没有持有这个预订（run_01zzzzzzzzzzzzzzzzzzzzzzzz）：这次运行的血缘里没有未过期的租约行；下一步：booking 写你自己的预订运行的编号';
-  const done = await bookingOf([], { booking_acquired: true }, (h) => { h.mcp.answer = { kind: 'refused', errors: [{ code: 'test-bed.not_holder', message: '你没有持有这个预订（run_01zzzzzzzzzzzzzzzzzzzzzzzz）：这次运行的血缘里没有未过期的租约行', fix: 'booking 写你自己的预订运行的编号' }] }; });
+  const done = await bookingOf([], { booking_acquired: true }, (h) => { h.mcp.view = 'free'; h.mcp.answer = { kind: 'refused', errors: [{ code: 'test-bed.not_holder', message: '你没有持有这个预订（run_01zzzzzzzzzzzzzzzzzzzzzzzz）：这次运行的血缘里没有未过期的租约行', fix: 'booking 写你自己的预订运行的编号' }] }; });
   assert.equal(done.code, 0, done.stderr);
   assert.deepEqual(done.answer.booking, { run: BOOKING, state: 'released', reason: words });
   assert.equal(String(done.answer.reply).split('\n').at(-1), '测试环境的预订已释放。');
   assert.ok(!String(done.answer.reply).includes('run_0'), 'the words of the Hub are not in what the user reads');
   assert.equal(done.answer.message, PLAIN_MESSAGE);
+});
+
+test('a Hub that says "not the holder" of a booking that is still held is not reported as released, and when the lease view cannot say, the delivery says it does not know', async () => {
+  const notHolder: McpAnswer = { kind: 'refused', errors: [{ code: 'test-bed.not_holder', message: '你没有持有这个预订（run_01zzzzzzzzzzzzzzzzzzzzzzzz）：这次运行的血缘里没有未过期的租约行', fix: 'booking 写你自己的预订运行的编号；别人的预订不能续期或释放' }] };
+  const note = /；这个账户读不到这个预订的设备在 Hub 里还被不被持有$/;
+  for (const [view, state, said] of [['held', 'not_released', /^你没有持有这个预订.*；Hub 的租约视图里这个预订的设备仍被持有，没有释放$/], ['refused', 'unknown', note], ['unlisted', 'unknown', note]] as const) {
+    const done = await bookingOf([], { booking_acquired: true }, (h) => { h.mcp.view = view; h.mcp.answer = notHolder; });
+    assert.equal(done.code, 0, `${view}: the delivery stays what it was: ${done.stderr}`);
+    assert.equal(done.answer.booking.state, state, view);
+    assert.match(done.answer.booking.reason, said, view);
+    assert.notEqual(String(done.answer.reply).split('\n').at(-1), '测试环境的预订已释放。', view);
+    assert.ok(!String(done.answer.message).includes('就是已经释放'), `${view}: no advice that a "not the holder" answer means released`);
+    assert.deepEqual(done.h.mcp.calls.map((call) => call.name), ['start_run', 'list_task_packs'], view);
+  }
 });
 
 test('the two booking options exclude each other and take only yes, and --release-booking needs a booking to release; each is refused before the Hub is read', async (t) => {

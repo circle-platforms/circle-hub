@@ -1108,8 +1108,8 @@
     },
     {
       "path": "tools/assemble-delivery.ts",
-      "sha256": "5b2088db5c4bef2205a021f1f7f426921d9677b86c1c43c32f349c29146fa501",
-      "size": 66353
+      "sha256": "ed905664753eb9a57c8a87dc1eda74cff096d0b794c430a88eaa393e32a6325d",
+      "size": 66437
     },
     {
       "path": "tools/authoring-brief.ts",
@@ -1218,8 +1218,8 @@
     },
     {
       "path": "tools/open-compile.ts",
-      "sha256": "abf06c4c32dde9a8c1db042657db178ab0da5650b630bd2c2693242feee2064c",
-      "size": 51076
+      "sha256": "cdbddeb1e846a11ff9ce67f0f15aaf4bb3c6583db12907196e61d894ad2daa2b",
+      "size": 52791
     },
     {
       "path": "tools/open-merge.cli.json",

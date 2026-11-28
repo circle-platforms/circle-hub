@@ -1940,6 +1940,52 @@ test('Batch 3 12-5: pipeline.ts stop reports step/remote jobs, keeps booking whi
   assert.equal(cp.environment_released, true);
 });
 
+test('a stop that names a booking its caller does not hold never says the environment was released: the lease view tells whether it is still held, and without it the answer says it does not know', async (t) => {
+  const { createServer } = await import('node:http');
+  const { stopCompile } = await import('./pipeline.ts');
+  const PLAN_RUN = 'run_01stopplan0000000000000001', BOOKING_RUN = 'run_01stopbook0000000000000001';
+  const notHolder = { call_result: 'error', errors: [{ code: 'test-bed.not_holder', message: `你没有持有这个预订（${BOOKING_RUN}）：这次运行的血缘里没有未过期的租约行`, fix: 'booking 写你自己的预订运行的编号；别人的预订不能续期或释放' }] };
+  let view: 'held' | 'free' | 'unlisted' | 'refused' = 'held';
+  const asked: string[] = [];
+  const srv = createServer(async (req, res) => {
+    const url = req.url ?? '';
+    const chunks: Buffer[] = [];
+    for await (const c of req) chunks.push(c as Buffer);
+    if (url === `/run-export/${PLAN_RUN}/successors`) { res.end(JSON.stringify({ schema: 'run-successors@1', run: PLAN_RUN, successors: [] })); return; }
+    if (url === '/mcp') {
+      const name = (JSON.parse(Buffer.concat(chunks).toString('utf8')) as { params?: { name?: string } }).params?.name ?? '';
+      asked.push(name);
+      const reply = (isError: boolean, envelope: unknown) => res.end(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: `合成\n供模型引用\n${JSON.stringify(envelope)}` }], isError } }));
+      if (name === 'start_run') { reply(true, notHolder); return; }
+      if (name === 'list_task_packs') {
+        if (view === 'refused') { reply(true, { call_result: 'error', errors: [{ code: 'SOURCE_UNAVAILABLE', message: '暂时不可用' }] }); return; }
+        const held = view === 'held' ? [{ key: 'bed/bed-a/dev0', since: '2026-11-27T00:00:00.000Z', until: null, run: BOOKING_RUN, jobs: [], mine: false }] : [];
+        reply(false, { call_result: 'ok', packs: [], context: { leases: view === 'unlisted' ? [] : [{ prefix: 'bed/', packs: ['test-bed'], registrations: [], held }], observations: [] } });
+        return;
+      }
+    }
+    res.statusCode = 404; res.end('{}');
+  });
+  await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise<void>((resolve) => srv.close(() => resolve())));
+  const hubUrl = `http://127.0.0.1:${(srv.address() as { port: number }).port}/mcp`;
+  const dir = await mkdtemp(join(tmpdir(), 'pipeline-stop-named-'));
+  await writeFile(join(dir, 'open-compile.json'), JSON.stringify({ schema: 'open-compile@1', ready: true, plan_run: PLAN_RUN, booking: BOOKING_RUN, booking_acquired: true, inventory: 'doc:doc:bed-topology' }));
+  for (const [shown, state, released, said] of [
+    ['held', 'not_released', false, /测试环境预订 \S+ 未释放（.*仍被持有，没有释放）/],
+    ['free', 'released', true, /测试环境预订 \S+ 已自动释放/],
+    ['unlisted', 'unknown', false, /测试环境预订 \S+ 是否已释放未知（.*读不到这个预订的设备在 Hub 里还被不被持有）/],
+    ['refused', 'unknown', false, /测试环境预订 \S+ 是否已释放未知（.*读不到这个预订的设备在 Hub 里还被不被持有）/],
+  ] as const) {
+    view = shown; asked.length = 0;
+    const result = await stopCompile({ statePath: join(dir, 'pipeline.json'), hub: hubUrl, openPath: join(dir, 'open-compile.json'), token: 'tok' });
+    assert.deepEqual([result.booking?.state, result.environment_released], [state, released], shown);
+    assert.match(result.message, said, shown);
+    assert.deepEqual(asked, ['start_run', 'list_task_packs'], shown);
+    assert.equal(JSON.parse(readFileSync(join(dir, 'compile-checkpoint.json'), 'utf8')).environment_released, released, `${shown}: the checkpoint says what the answer says`);
+  }
+});
+
 test('toWriter passes --item and --index to refresh-late for on-demand single-case brief creation', async () => {
   await world(2);
   const t = tools((tool) => tool === 'submit-records.ts' ? accepted('n/r00') : undefined);

@@ -79,6 +79,18 @@ export function openedBooking(record: unknown): OpenedBooking | null {
   return null;
 }
 export type Settled = { run: string; state: 'released'; reason?: string } | { run: string; state: 'kept'; asked: boolean; reason?: string } | { run: string; state: 'not_released'; reason: string } | { run: string; state: 'unknown'; reason: string };
+/** What this account's view of the leases says about the booking: 'held' while a row of it is held by anyone, 'free' when the bed leases are listed and none is, null when the view cannot tell. */
+async function bookingHeld(call: CallTool, run: string): Promise<'held' | 'free' | null> {
+  let answer: ToolAnswer;
+  try { answer = await call('list_task_packs', {}); } catch { return null; }
+  if (answer.failed) return null;
+  const context = isRecord(answer.envelope?.context) ? answer.envelope.context : null;
+  const beds = (Array.isArray(context?.leases) ? context.leases.filter(isRecord) : []).filter((lease) => typeof lease.prefix === 'string' && lease.prefix.startsWith('bed/'));
+  if (!beds.length) return null;
+  const ended = (row: Record<string, unknown>) => typeof row.until === 'string' && Number.isFinite(Date.parse(row.until)) && Date.parse(row.until) <= Date.now();
+  return beds.some((lease) => Array.isArray(lease.held) && lease.held.some((row) => isRecord(row) && row.run === run && !ended(row))) ? 'held' : 'free';
+}
+const withNote = (words: string, note: string) => `${words.slice(0, 300 - note.length - 1)}；${note}`;
 /** One start_run of the test-bed release action as the test-bed skill gives it: the booking is the predecessor and the booking released, with the inventory the compile was opened with. */
 export async function releaseBooking(call: CallTool, run: string, inventory: string): Promise<Settled> {
   try {
@@ -86,8 +98,14 @@ export async function releaseBooking(call: CallTool, run: string, inventory: str
     if (!answer.failed) return { run, state: 'released' };
     const words = refusalWords(answer).slice(0, 300);
     const errors = Array.isArray(answer.envelope?.errors) ? answer.envelope.errors.filter(isRecord) : [];
-    // test-bed answers a release of a booking that holds nothing with not_holder: nothing is left to release.
-    return errors.some((error) => error.code === 'test-bed.not_holder') ? { run, state: 'released', reason: words } : { run, state: 'not_released', reason: words };
+    if (!errors.some((error) => error.code === 'test-bed.not_holder')) return { run, state: 'not_released', reason: words };
+    // test-bed says "not the holder" both of a booking that holds nothing any more (nothing is left to release) and of one that somebody else still
+    // holds (an administrator or another member who names it): the answer does not tell them apart, so the Hub's lease view does, or nothing is claimed.
+    const held = await bookingHeld(call, run);
+    if (held === 'free') return { run, state: 'released', reason: words };
+    return held === 'held'
+      ? { run, state: 'not_released', reason: withNote(words, 'Hub 的租约视图里这个预订的设备仍被持有，没有释放') }
+      : { run, state: 'unknown', reason: withNote(words, '这个账户读不到这个预订的设备在 Hub 里还被不被持有') };
   } catch (error) {
     // No answer to go by (no reply in time, no connection, an HTTP error, a broken body): whether the Hub released the booking is not known.
     return { run, state: 'unknown', reason: (error instanceof NotReady ? error.message.replace(CLIENT_ADVICE, '') : `释放没有做成：${error instanceof Error ? error.message : String(error)}`).slice(0, 300) };

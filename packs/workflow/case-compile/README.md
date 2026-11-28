@@ -10,7 +10,7 @@
 2. 重组与编写：`compile-recomposer` 提交重组后，`compile-writer` 优先输出 `plan-ir@1` 由 `check-plan.ts`/`pipeline.ts` 自动下沉；`pipeline.ts` 在包内调用自检、`functions/cmd-verify-plumb.ts` 和场景保真（`functions/fidelity-brief.ts`/`fidelity-plumb.ts`/`fidelity-apply.ts`，判不了交独立技能 `case-fidelity:fidelity-auditor` 盲审）并入 `ready`。
 3. 合并与上机：`pipeline.ts collect` 收拢就绪计划；`tools/open-merge.ts` 分段执行（每步经 `<out>/merge-state.json` 断点续跑并返 AIP-151 长运行信封）；`tools/download-returns.ts` 分段等回传（仅 `index.json` 有作业到过设备才算数）。
 4. 失败分析与返工：`failure-attribution:failure-attributor` 经 JSON Schema 交回结构化结论，由 `pipeline.ts note` 核对写入 `<轮目录>/notes/<序号>.json`（另有 `tools/judge-stats.ts` 汇总判断校准与设备结果对比）；`pipeline.ts rework` 新开运行并调用 `functions/carry-plans.ts` 结转通过的计划，每条最多 3 轮（`MAX_ROUNDS`/`MAX_VOLUMES` 只在 `functions/delivery.ts` 定义）。`rework-<n>/prior-plans/` 把展开的长名字写回定长占位。
-5. 交付：`tools/assemble-delivery.ts --state` 直接汇总最终说明并组交付目录（工作簿、`delivery_report.md`、`delivery.json`）与最后回复；无 hints 时释放 `booking_acquired` 的预订（`--keep-booking yes` / `--release-booking yes`），释放失败或未答复不改交付与退出码。
+5. 交付：`tools/assemble-delivery.ts --state` 直接汇总最终说明并组交付目录（工作簿、`delivery_report.md`、`delivery.json`）与最后回复；无 hints 时释放 `booking_acquired` 的预订（`--keep-booking yes` / `--release-booking yes`），释放失败或未答复不改交付与退出码。test-bed 答复“没有持有这个预订”不当成已经释放（`pipeline.ts stop` 同）：它既可能是预订已经没有持有记录，也可能是别人仍持有（管理员或别的成员拿他的预订去释放），所以由 Hub 的租约视图判断，已无持有记录才写已释放，仍被持有写没有释放，视图读不到写是否已释放未知。
 
 ### 判断方式（可选：`plumb` / `jev` / `model`）
 
