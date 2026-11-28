@@ -615,3 +615,124 @@ test('S15-6 一套环境要轮流跑几个版本：换回原来的版本时同�
     );
   });
 });
+
+
+// ------------------------------------------------------------------------------------------------------------------ S09-3, S15-2, S15-5, S15-6 once more: what he is asked, what he is told
+
+// The page names the installs Circle does by itself (the environment is free but its devices carry another build: S09-3; the new
+// version on the devices of the environment he holds: S15-2; both "自动处理") and the one that waits for his decision (one environment
+// that runs several versions in turn, and the version is switched: S15-6, "要他定"). In all three he is told how long the install takes
+// before it starts, and when it fails he is told at which step (S15-5, "要等别人": where it is stuck, whom to ask, how far it got).
+// What the tool tells a client about asking the person is part of its entry: a tool that says every call is put to the person
+// (circle/requiresUserInteraction) asks him before Circle installs by itself, and a tool whose confirmation is only an argument of
+// the call lets the model decide for him. The tests below read the tool as the component lists it, and make the calls the model makes.
+
+/** The tool Circle installs a version with, as the component lists it. */
+async function upgradeTool(platform: PlatformScene, desk: ReturnType<PlatformScene['desk']>) {
+  const tools = await desk.tools();
+  const found = tools.find((tool) => tool.name === 'bed/upgrade');
+  assert.notEqual(found, undefined, 'setup: 组件列出的工具有 bed/upgrade：' + tools.map((tool) => tool.name).join('、'));
+  assert.equal(platform.fleet.touched(), false, 'setup: 读工具的列表不动设备');
+  return found!;
+}
+
+test('S15-2 设备上要装新版本，Circle 自己装，不问他：装版本的工具没有要求 Circle 每次调用都先问使用者；装之前只告诉他要多久，Circle 接着自己装完（同第 09 步环境空着但设备上装的不是要测的版本）', PLATFORM, async () => {
+  await withPlatform(async (platform) => {
+    const w = await heldWithOldBuild(platform);
+    const tool = await upgradeTool(platform, w.desk);
+    const installed = await w.desk.install(w.bed, BUILD.next);
+    assert.equal(installed.isError, false, '对照：Circle 用两次调用（先问要多久，再装）就把新版本装完了：\n' + installed.said);
+    assert.equal(tool.asksPerson, false, '装版本的工具标明每次调用都要先问使用者（' + tool.name + '）：' + tool.description);
+  });
+});
+
+test('S15-2 装之前先说要多久，写上确认也绕不过去：第一次调用就写上确认（还没有告诉他要多久），不装，回答先写明要多久，设备一台也没动', PLATFORM, async () => {
+  await withPlatform(async (platform) => {
+    const control = await heldWithOldBuild(platform);
+    const first = await control.desk.upgrade(control.bed, BUILD.next);
+    assert.equal(statesDuration(first.said, installTimes(BUILD.next)), true, '对照：不写确认，第一次回答写明要多久：\n' + first.said);
+    assert.equal(platform.fleet.touched(), false, '对照：说的时候设备一台也没动');
+  });
+  await withPlatform(async (platform) => {
+    const w = await heldWithOldBuild(platform);
+    const told = await w.desk.upgrade(w.bed, BUILD.next, { confirmed: true });
+    assert.deepEqual(
+      lacking({ '设备一台也没动': !platform.fleet.touched(), '回答写明装一次要多久': statesDuration(told.said, installTimes(BUILD.next)) }),
+      [],
+      '没有告诉他要多久，调用里就写上了确认：\n' + told.said + '\n对设备做过的步骤：' + platform.fleet.calls().join('、'),
+    );
+  });
+});
+
+test('S15-6 一套环境要轮流跑几个版本，换版本要他定：第一次调用就写上确认（他还没有听到要多久、没有定），不装，回答先写明要多久，设备一台也没动', PLATFORM, async () => {
+  await withPlatform(async (platform) => {
+    const control = await heldWithOldBuild(platform);
+    const first = await control.desk.upgrade(control.bed, BUILD.next, { switching: true });
+    assert.equal(statesDuration(first.said, installTimes(BUILD.next)) && !platform.fleet.touched(), true, '对照：不写确认，第一次回答写明要多久，设备一台也没动：\n' + first.said);
+    assert.equal((await control.desk.upgrade(control.bed, BUILD.next, { switching: true, confirmed: true })).isError, false, '对照：他听到要多久、确认以后，装得上');
+  });
+  await withPlatform(async (platform) => {
+    const w = await heldWithOldBuild(platform);
+    const told = await w.desk.upgrade(w.bed, BUILD.next, { switching: true, confirmed: true });
+    assert.deepEqual(
+      lacking({
+        '设备一台也没动': !platform.fleet.touched(),
+        '回答写明装一次要多久': statesDuration(told.said, installTimes(BUILD.next)),
+        '环境上显示的还是原来的版本': seenIn(await w.desk.list(), w.bed)?.builds.join() === BUILD.old,
+      }),
+      [],
+      '他还没有听到要多久，调用里就写上了确认：\n' + told.said + '\n对设备做过的步骤：' + platform.fleet.calls().join('、'),
+    );
+  });
+});
+
+test('S15-6 一套环境要轮流跑几个版本，换版本要他定：确认是他自己的决定，不是模型自己在参数里写一个就算：装版本的工具要求 Circle 让使用者决定这次调用，或者让使用者决定写确认的那个参数', PLATFORM, async () => {
+  await withPlatform(async (platform) => {
+    const w = await heldWithOldBuild(platform);
+    const tool = await upgradeTool(platform, w.desk);
+    const first = await w.desk.upgrade(w.bed, BUILD.next, { switching: true });
+    assert.equal(/确认|是否/.test(first.said), true, '对照：换版本的第一次回答请他确认：\n' + first.said);
+    assert.deepEqual(
+      lacking({ '标明这次调用要先问使用者，或者标明确认的参数（confirmed）要由使用者给': tool.asksPerson || tool.confirmationArguments.includes('confirmed') }),
+      [],
+      '装版本的工具给 Circle 的标注：' + JSON.stringify({ asksPerson: tool.asksPerson, confirmationArguments: tool.confirmationArguments }),
+    );
+  });
+});
+
+test('S15-5 设备装新版本失败，要等别人：回答写明要找谁（这套环境的主人，或者管理员）', PLATFORM, async () => {
+  await withPlatform(async (platform) => {
+    const w = await heldWithOldBuild(platform);
+    platform.fleet.failAt('dut0', 'apply_image', 'synthetic write error');
+    const told = await w.desk.install(w.bed, BUILD.next);
+    assert.equal(told.isError, true, '装失败，回答是失败：\n' + told.said);
+    assert.deepEqual(
+      lacking({ ['写明失败的设备 dut0 和这一步 apply_image']: told.text.includes('dut0') && told.text.includes('apply_image') }),
+      [],
+      '对照：回答写明卡在哪里：\n' + told.text,
+    );
+    assert.equal(told.text.includes(w.a.name) || told.text.includes('管理员'), true, '回答没有写明要找谁（这套环境的主人 ' + w.a.name + '，或者管理员）：\n' + told.text);
+  });
+});
+
+test('S15-5 要装的版本在版本服务器上没有：说明装不了是因为版本服务器上没有这个版本，设备一台也没动，环境上显示的还是原来的版本', PLATFORM, async () => {
+  await withPlatform(async (platform) => {
+    const control = await heldWithOldBuild(platform);
+    assert.equal((await control.desk.install(control.bed, BUILD.next)).isError, false, '对照：版本服务器上有的版本，装得上');
+  });
+  await withPlatform(async (platform) => {
+    const w = await heldWithOldBuild(platform);
+    const told = await w.desk.install(w.bed, 'Rel_NOPE_9');
+    assert.equal(told.isError, true, '要的版本不存在，回答是失败：\n' + told.said);
+    assert.deepEqual(
+      lacking({
+        '写明是哪个版本（Rel_NOPE_9）': told.text.includes('Rel_NOPE_9'),
+        '写明是版本服务器上没有它': told.text.includes('版本服务器'),
+        '设备一台也没动': !platform.fleet.touched(),
+        '环境上显示的还是原来的版本': seenIn(await w.desk.list(), w.bed)?.builds.join() === BUILD.old,
+      }),
+      [],
+      told.said,
+    );
+  });
+});

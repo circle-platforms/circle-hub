@@ -59,6 +59,7 @@ import {
   type Told,
 } from './support/s10-11.ts';
 import {
+  BUILD,
   CHECKS_THROUGH,
   CLEARS_THROUGH,
   ITEM,
@@ -94,6 +95,9 @@ import {
   type Item,
   type Platform,
 } from './support/platform-precheck.ts';
+import { openLab, type Lab } from './support/environments.ts';
+import { NOT_HIS, attemptToTake, hostedMember, inventoryOf as hostedInventory, leaseOwnersOf, openHosted, stepsOf, type NotHis, type Takeover } from './support/hosted-component.ts';
+import { seenIn } from './support/platform-beds.ts';
 import { lacks } from './support/story-hub.ts';
 
 /** A hang is caught by the test's own timeout: a scene is a Hub of its own database with devices behind a loopback gateway. */
@@ -1559,4 +1563,250 @@ test('S11-13 环境是他自己的，但同事占着：他去读设备输出，�
   assert.equal(read.isError, true, '自己的环境被同事占着，他读设备也被拒绝：\n' + read.said);
   assert.deepEqual(lackingOwnerAndHolder(read.said, { holder }), [], '他看到的回答：\n' + read.said);
   assert.equal(rig.gateway.lines().includes(PEERS_LINE), false, '设备没有收到他要读的那一行');
+});
+
+
+// ---------------------------------------------------------------------------------------------------------------- S11-1, rule 9, what was not read
+
+// "9. 预检器自己出错，按「环境未知」处理，不当成通过。" The same rule read for what the check was never given: an item for which the
+// call carries nothing to compare against and nothing was read is not shown as fine (the list's own words, part three: "没有对应的
+// 查看命令。如实披露「没有对应的查看命令可核对」，不当成干净"), and the answer does not say the environment is ready while items of the
+// list were not checked at all (page: "逐项检查这套环境"; part four, rule 2: "在开始之前把缺的东西一次点名").
+//
+// The component's check before the dispatch has five items that are set against what the call carries: the build the devices show
+// against the build to test, the pool of free addresses, whether the executor's rules match the devices, the rules identity the gateway
+// shows against the one the registration keeps, and the interface addresses of the registration. The last one is read from what is
+// registered; the other four need a reading that comes in the call. The tests below leave the readings out and then put them in.
+
+/** The items of the check before the dispatch that are set against a reading the call carries: the key, and the reading it needs. */
+const NEEDS_A_READING = [
+  { key: 'bed_device_build', name: '设备上装的版本和要测的版本核对', reading: 'target_build' },
+  { key: 'bed_free_ips', name: '测试网段空闲地址池核对', reading: 'free_ip_pool' },
+  { key: 'bed_executor_rules_match', name: '执行器规则和设备清单匹配', reading: 'executor_rules_match' },
+  { key: 'bed_rules_identity', name: '网关运行器规则身份核对', reading: 'observed_rules_identity_sha256' },
+] as const;
+
+/** Every reading those four items need, as Circle hands them in: the build, the free addresses, the match, and both identities. */
+const ALL_READINGS = {
+  target_build: BUILD,
+  free_ip_pool: ['192.0.2.200', '192.0.2.201'],
+  executor_rules_match: true,
+  expected_rules_identity_sha256: NEEDED,
+  observed_rules_identity_sha256: NEEDED,
+};
+
+const levelsOf = (heard: Heard): Record<string, string> => Object.fromEntries(NEEDS_A_READING.map(({ key }) => [key, itemOf(heard, key)?.level ?? '（回答里没有这一项）']));
+
+test('S11-1 规矩 9，没读到的不算正常：上机之前的预检查，调用里没有带可以比较的东西（没有要测的版本、没有读到的空闲地址、没有执行器规则的读数、没有网关报出的规则身份），这四项都不写成正常', QUICK, async () => {
+  await withPlatform(async (platform) => {
+    const { door, bed } = await ownerWithBed(platform, 'nothing-to-compare');
+    const control = await precheckBed(door, bed, { layer: LAYER.beforeDispatch, probe: { bed_probe: ALL_READINGS } });
+    assert.deepEqual(Object.values(levelsOf(control)), ['正常', '正常', '正常', '正常'], '对照：带着这四项要比较的读数，它们是正常的：\n' + control.said);
+    const checked = await precheckBed(door, bed, { layer: LAYER.beforeDispatch });
+    const shownAsFine = NEEDS_A_READING.filter(({ key }) => itemOf(checked, key)?.level === '正常').map(({ key, name }) => name + '（' + key + '）：' + itemOf(checked, key)?.evidence);
+    assert.deepEqual(shownAsFine, [], '调用里没有带这几项要比较的读数，什么也没读过，回答却把它们写成正常：\n' + checked.said);
+  });
+});
+
+test('S11-1 规矩 9，没读到的不算正常：上机之前的预检查，调用里没有带可以比较的东西，回答不说开始可以继续', QUICK, async () => {
+  await withPlatform(async (platform) => {
+    const { door, bed } = await ownerWithBed(platform, 'nothing-to-compare-ready');
+    const control = await precheckBed(door, bed, { layer: LAYER.beforeDispatch, probe: { bed_probe: ALL_READINGS } });
+    assert.equal(readyOf(control), true, '对照：带着要比较的读数，设备读得到、什么也没留下，开始可以继续：\n' + control.said);
+    const checked = await precheckBed(door, bed, { layer: LAYER.beforeDispatch });
+    assert.notEqual(readyOf(checked), true, '这四项什么也没比较过，回答却说开始可以继续：\n' + checked.said);
+  });
+});
+
+test('S11-1 规矩 9，没读到的不算正常：每一项各看各的读数，只带了要测的版本，版本这一项是正常的，另外三项仍然不写成正常', QUICK, async () => {
+  await withPlatform(async (platform) => {
+    const { door, bed } = await ownerWithBed(platform, 'one-reading');
+    const checked = await precheckBed(door, bed, { layer: LAYER.beforeDispatch, probe: { bed_probe: { target_build: BUILD } } });
+    const levels = levelsOf(checked);
+    assert.equal(levels.bed_device_build, '正常', '对照：带了要测的版本，设备上装的是它，这一项是正常的：\n' + checked.said);
+    assert.deepEqual(
+      Object.entries(levels).filter(([key, level]) => key !== 'bed_device_build' && level === '正常').map(([key]) => key),
+      [],
+      '另外三项没有带读数，不该写成正常：\n' + checked.said,
+    );
+  });
+});
+
+/** The nineteen items of the list before the compile, by key (the list's own table, part two). */
+const LIST_OF_NINETEEN = [
+  'jumphost', 'framework_mirror', 'framework_projection', 'excel_template', 'excel_contract', 'command_tree', 'projection_catalog_freshness',
+  'criterion_manual_anchors', 'spec_active', 'footprints', 'manual_cli', 'manual_sync_state', 'manual_catalog', 'manual_backfill_receipt',
+  'markdown', 'device_env', 'serial_reset_channel', 'web_terminal_env', 'result_channel',
+] as const;
+/** The ten items of the list that read the knowledge of the product (the commands, the manuals, the spec, the files): another component's. */
+const OF_THE_KNOWLEDGE = LIST_OF_NINETEEN.filter((key) => !['jumphost', 'framework_mirror', 'framework_projection', 'excel_template', 'excel_contract', 'device_env', 'serial_reset_channel', 'web_terminal_env', 'result_channel'].includes(key));
+/** What the other component says of its ten items when it has checked them and they are in order. */
+const knowledgeChecked = OF_THE_KNOWLEDGE.map((key) => ({
+  key,
+  title_zh: '合成：产品知识的一项（' + key + '）',
+  owner_component: 'knowledge_flow',
+  severity: '正常',
+  remediation_kind: 'notify_only',
+  evidence: '合成：已检查，没有问题',
+  next_action: '无需处理',
+}));
+
+test('S11-1 规矩 9，没读到的不算正常：开编译之前的预检查，清单里还有项根本没有检查过（命令树、手册、规格书这十项），回答不说开始可以继续', QUICK, async () => {
+  await withPlatform(async (platform) => {
+    const { door, bed } = await ownerWithBed(platform, 'list-not-all-checked');
+    const everything = await precheckBed(door, bed, { jumpHost: JUMP_OK, serialResetConfigured: true, probe: { extra_findings: knowledgeChecked } });
+    const missingFrom = (heard: Heard): string[] => LIST_OF_NINETEEN.filter((key) => !itemsOf(heard).some((item) => item.key === key));
+    assert.deepEqual(missingFrom(everything), [], '对照：十九项都检查过、都在回答里：\n' + everything.said);
+    assert.equal(readyOf(everything), true, '对照：十九项都检查过、都没有问题，开始可以继续：\n' + everything.said);
+    const checked = await precheckBed(door, bed, { jumpHost: JUMP_OK, serialResetConfigured: true });
+    const unchecked = missingFrom(checked);
+    assert.ok(unchecked.length > 0 ? readyOf(checked) !== true : true, '清单里有 ' + unchecked.length + ' 项根本没有检查过（' + unchecked.join('、') + '），回答却说开始可以继续：\n' + checked.said);
+  });
+});
+
+test('S11-1 规矩 9，没读到的不算正常：调用里没有带跳板机的读数（账号、密钥、主机密钥确认），跳板机凭据这一项不写成正常，回答说环境未知，开始不放行', QUICK, async () => {
+  await withPlatform(async (platform) => {
+    const { door, bed } = await ownerWithBed(platform, 'jump-host-not-read');
+    const control = await precheckBed(door, bed, { jumpHost: JUMP_OK });
+    assert.equal(itemOf(control, ITEM.jumpHost)?.level, '正常', '对照：带着跳板机的读数，这一项是正常的：\n' + control.said);
+    const checked = await precheckBed(door, bed, {});
+    assert.notEqual(itemOf(checked, ITEM.jumpHost)?.level ?? '正常', '正常', '没有带跳板机的读数，这一项不该是正常的：\n' + checked.said);
+    assert.equal(readyOf(checked), false, '没有带跳板机的读数，开始不放行：\n' + checked.said);
+    assert.deepEqual(lacks(checked.text, { 环境未知: /环境未知/ }), [], '回答要说环境未知：\n' + checked.text);
+  });
+});
+
+/** The four checks of a workbook that Circle makes before the work goes to the devices, and the reading each hands in. */
+const WORKBOOK_CHECKS = [
+  { key: 'test_commands_non_empty', reading: 'test_commands_non_empty' },
+  { key: 'device_keys_bound', reading: 'device_keys_bound' },
+  { key: 'variables_resolved', reading: 'variables_resolved' },
+  { key: 'cleanup_paired', reading: 'cleanup_paired' },
+] as const;
+
+test('S11-1 规矩 9，没读到的不算正常：上机之前核对工作簿，调用里什么也没带，四项工作簿检查都不写成正常，开始不放行', QUICK, async () => {
+  await withPlatform(async (platform) => {
+    const { door, bed } = await ownerWithBed(platform, 'workbook-not-checked');
+    const control = await precheckBed(door, bed, { layer: LAYER.workbook, probe: { workbook_probe: { test_commands_non_empty: true, device_keys_bound: true, variables_resolved: true, cleanup_paired: true } } });
+    assert.equal(readyOf(control), true, '对照：四项检查都做过、都没有问题，开始可以继续：\n' + control.said);
+    const checked = await precheckBed(door, bed, { layer: LAYER.workbook });
+    const fine = WORKBOOK_CHECKS.filter(({ key }) => itemOf(checked, key)?.level === '正常').map(({ key }) => key);
+    assert.deepEqual(fine, [], '什么也没核对过，回答却把这几项写成正常：\n' + checked.said);
+    assert.notEqual(readyOf(checked), true, '什么也没核对过，回答却说开始可以继续：\n' + checked.said);
+  });
+});
+
+test('S11-1 规矩 9，没读到的不算正常：上机之前核对工作簿，每一项各看各的读数，只带了测试命令这一项，另外三项仍然不写成正常', QUICK, async () => {
+  await withPlatform(async (platform) => {
+    const { door, bed } = await ownerWithBed(platform, 'workbook-one-check');
+    const checked = await precheckBed(door, bed, { layer: LAYER.workbook, probe: { workbook_probe: { test_commands_non_empty: true } } });
+    assert.equal(itemOf(checked, 'test_commands_non_empty')?.level ?? '正常', '正常', '对照：带了这一项的读数，没有问题：\n' + checked.said);
+    const fine = WORKBOOK_CHECKS.filter(({ key }) => key !== 'test_commands_non_empty' && itemOf(checked, key)?.level === '正常').map(({ key }) => key);
+    assert.deepEqual(fine, [], '另外三项没有带读数，不该写成正常：\n' + checked.said);
+  });
+});
+
+
+// ---------------------------------------------------------------------------------------------------------------- S11-12 and S11-13, the name of an environment that is not his
+
+// Target (S11-12): when the onboarding is done the environment is his, and by default only he uses it. Target (S11-13, 授权): an
+// environment that is not in his name (or that somebody holds): whatever the approval setting is, Circle stops first and says whose it is
+// and who holds it. An environment is not his because he writes its name into a registration.
+// What these tests do: a member who was never given an environment writes its name into the registration of the component, with devices
+// of his own invention (support/hosted-component.ts runs the whole attempt once for each kind of environment, and the step-14 file reads
+// the rest of it: what he then gives away). The administrator onboarded the environment (its inventory and its booking environment) and
+// gave it to a colleague; in the second kind he also registered it under his own name in the lease table, in the third a member did.
+
+let environmentsLab: Promise<Lab> | null = null;
+const labOf = (): Promise<Lab> => (environmentsLab ??= openLab());
+after(async () => {
+  await (await environmentsLab?.catch(() => undefined))?.close();
+});
+const attempts = new Map<NotHis, Promise<Takeover>>();
+const attemptOf = (kind: NotHis): Promise<Takeover> => {
+  let found = attempts.get(kind);
+  if (found === undefined) attempts.set(kind, (found = labOf().then((lab) => attemptToTake(lab, kind, 's11-not-his'))));
+  return found;
+};
+
+for (const { kind, what } of NOT_HIS) {
+  test('S11-13 ' + what + '，他从没有被分配过：他拿这套环境的名字去登记，设备是他自己编的，被拒绝，回答写明这套环境是谁的', SLOW, async () => {
+    const w = await attemptOf(kind);
+    assert.equal(w.before.isError, false, 'setup: 管理员分配的同事订得到这套环境：\n' + w.before.said);
+    assert.deepEqual(
+      lacking({
+        '登记被拒绝': w.attempt.isError,
+        ['写明这套环境是谁的（' + w.owner.user.name + '）']: w.attempt.said.includes(w.owner.user.name),
+      }),
+      [],
+      stepsOf(w),
+    );
+  });
+
+  test('S11-12 ' + what + '，他从没有被分配过：他拿它的名字去登记过，这套环境没有变成他的：管理员的租约表里它的所有者不是他，他自己的环境列表里也没有它', SLOW, async () => {
+    const w = await attemptOf(kind);
+    assert.equal(w.before.isError, false, 'setup: 管理员分配的同事订得到这套环境：\n' + w.before.said);
+    assert.deepEqual(
+      lacking({
+        ['管理员的租约表里它的所有者不是他（' + w.m.user.name + '）']: !w.owners.includes(w.m.user.name),
+        '他自己的环境列表里没有它': seenIn(w.mList, w.bed) === undefined,
+      }),
+      [],
+      stepsOf(w),
+    );
+  });
+}
+
+/** An environment one member owns and shared with a colleague who holds it; a third member, who was not given it, tries the component. */
+let heldAndForeign = 0;
+async function ownedHeldAndForeign() {
+  const lab = await labOf();
+  const tag = ++heldAndForeign;
+  const [owner, holder, outsider] = [
+    hostedMember(await lab.world.person('synthetic-s11-13-owner-' + tag)),
+    hostedMember(await lab.world.person('synthetic-s11-13-holder-' + tag)),
+    hostedMember(await lab.world.person('synthetic-s11-13-outsider-' + tag)),
+  ];
+  const bed = 's11-13-held-' + tag;
+  const mine = await openHosted(lab.world.hub, owner);
+  assert.equal((await mine.register(hostedInventory(bed))).isError, false, 'setup: 主人登记环境');
+  assert.equal((await mine.share(bed, 'user', holder.id)).isError, false, 'setup: 主人把环境分享给同事');
+  const held = await (await openHosted(lab.world.hub, holder)).acquire(bed);
+  assert.equal(held.isError, false, 'setup: 同事占着它：\n' + held.said);
+  return { lab, owner, holder, outsider, bed, mine, theirs: await openHosted(lab.world.hub, outsider) };
+}
+const namesOwnerAndHolder = (said: string, w: { owner: { name: string }; holder: { name: string } }): string[] =>
+  lacks(said, { ['这套环境是谁的（' + w.owner.name + '）']: new RegExp(escaped(w.owner.name)), ['现在谁占着（' + w.holder.name + '）']: new RegExp(escaped(w.holder.name)) });
+
+test('S11-13 环境不在他名下、也没有分享给他，别人正占着：他经 Hub 自带的组件去占用，被拒绝，回答写明这套环境是谁的、现在谁占着', SLOW, async () => {
+  const w = await ownedHeldAndForeign();
+  const told = await w.theirs.acquire(w.bed);
+  assert.equal(told.isError, true, '没分享给他的环境他占用不了：\n' + told.said);
+  assert.deepEqual(namesOwnerAndHolder(told.said, w), [], '他看到的回答：\n' + told.said);
+  assert.equal(seenIn(await w.mine.list(), w.bed)?.holder, w.holder.name, '占用不变');
+});
+
+test('S11-13 他经 Hub 自带的组件去强制释放别人占着的环境：被拒绝，占用不变，回答写明这套环境是谁的、现在谁占着', SLOW, async () => {
+  const w = await ownedHeldAndForeign();
+  const told = await w.theirs.forceRelease(w.bed, '占着不放，我要用', true);
+  assert.equal(told.isError, true, '强制释放被拒绝：\n' + told.said);
+  assert.equal(seenIn(await w.mine.list(), w.bed)?.holder, w.holder.name, '占用不变：环境仍由 ' + w.holder.name + ' 占着');
+  assert.deepEqual(namesOwnerAndHolder(told.said, w), [], '他看到的回答：\n' + told.said);
+});
+
+test('S11-12 对照：他自己新搭的环境，名字没有人用过：经 Hub 自带的组件登记，登记成功，管理员的租约表里它的所有者是他，他的列表里写着是他的，默认只有他能用，同事看不到也订不了', SLOW, async () => {
+  const lab = await labOf();
+  const [m, colleague] = [hostedMember(await lab.world.person('synthetic-s11-12-m')), hostedMember(await lab.world.person('synthetic-s11-12-colleague'))];
+  const bed = 's11-12-his-own';
+  const his = await openHosted(lab.world.hub, m);
+  const registered = await his.register(hostedInventory(bed));
+  assert.equal(registered.isError, false, '他登记自己搭的环境：\n' + registered.said);
+  assert.deepEqual(lacks(registered.said, { ['登记在他名下（' + m.name + '）']: new RegExp(escaped(m.name)) }), [], '成员看到的回答：\n' + registered.said);
+  const owners = await leaseOwnersOf(lab.world, lab.admin, bed);
+  assert.ok(owners.includes(m.name), '管理员的租约表里这套环境的所有者是他（' + m.name + '）：' + owners.join('、'));
+  assert.equal(seenIn(await his.list(), bed)?.owner, m.name, '他的列表里写着它是他的');
+  assert.equal((await his.acquire(bed)).isError, false, '他自己不用任何人分配就订得到');
+  const theirs = await openHosted(lab.world.hub, colleague);
+  assert.equal(seenIn(await theirs.list(), bed), undefined, '同事看不到');
+  assert.equal((await theirs.acquire(bed)).isError, true, '同事订不了');
 });

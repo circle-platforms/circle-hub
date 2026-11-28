@@ -19,6 +19,8 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import type { TestUser } from '../../hub/server/testing-real.ts';
 import { DAY, HOUR, MINUTE, asksTheAdministrator, lacking, openLab, statesHoldingTime, statesMoment, viewOf, type Booked, type Lab, type Scene } from './support/environments.ts';
+import { HOSTED_ID, hostedMember, noComponent, openHosted, provideHosted, readDiscovery, type HostedMember } from './support/hosted-component.ts';
+import { loadHubDoc } from './support/hub-doc.ts';
 import {
   BUILD,
   PER_DEVICE_SECONDS,
@@ -263,11 +265,189 @@ test('S09-1 他能用的环境：写上别人的名字也看不到只有别人�
   });
 });
 
-// The tests of the component in this file start it themselves, on loopback, through the start function its pack exports. Missing now:
-// nothing starts it on an installed Hub (no part of the Hub's start-up, no circle-hub command), and the documentation skill does not
-// say where a member's Circle connects to it. The version server is in the same state, and the only catalog it can serve is one held
-// in memory.
-test.todo('S09-1 Hub 里已经有他能用的环境：他的 Circle 连上装好的 Hub，就用得到自动化环境管理组件（缺入口：组件只由测试代码启动，Hub 的启动流程和 circle-hub 的命令里都没有启动它的地方，文档技能里也没有写成员的 Circle 连到哪里）');
+// The tests of the component above start it themselves, on loopback, through the start function its pack exports. The tests below
+// reach it the way a member's Circle does once it is connected to an installed Hub: the Hub of this file is assembled the way
+// circle-hub serve assembles it, nobody starts the component, adds an address or an account for it, and the Hub names it in its
+// discovery document. A member's Circle takes the address from that document and calls it with the token he uses for the Hub
+// (support/hosted-component.ts is the one place that knows how). The version server is not hosted by the Hub yet and the only
+// catalog it can serve is one held in memory; the todo below says so.
+
+/** Members of the file's Hub are new for each test: the names of a Hub are its own. */
+let hostedSeq = 0;
+async function hostedPeople<K extends string>(...labels: K[]): Promise<Record<K, HostedMember>> {
+  const tag = ++hostedSeq;
+  const people = {} as Record<K, HostedMember>;
+  for (const label of labels) people[label] = hostedMember(await lab.world.person('synthetic-s09-1-' + label + '-' + tag));
+  return people;
+}
+const hostedBed = (label: string): string => 's09-1-' + hostedSeq + '-' + label;
+const FREE_BUILD = 'Rel_X_1';
+
+test('S09-1 Hub 里已经有他能用的环境：他的 Circle 连上装好的 Hub，Hub 的发现文档里就列着自动化环境管理组件和它的地址，在 Hub 自己的地址上、不是 Hub 自己的入口', SLOW, async () => {
+  const found = await readDiscovery(lab.world.hub);
+  assert.equal(found.status, 200, found.text);
+  const entry = found.components.find((component) => component.id === HOSTED_ID);
+  assert.ok(entry !== undefined, noComponent(found));
+  const own = new URL(found.issuer ?? lab.world.hub.url);
+  const address = new URL(entry.endpoint);
+  assert.deepEqual(
+    lacking({
+      '组件的地址在 Hub 自己的地址上，他不用另外填地址': address.origin === own.origin,
+      '组件有自己的路径，不是 Hub 自己的 MCP 入口': address.pathname !== '/mcp' && address.pathname.length > 1,
+    }),
+    [],
+    '发现文档写的组件：' + entry.endpoint + '；Hub 的地址：' + own.origin,
+  );
+});
+
+/** What the goal says the one component does: register, list, match, share, occupy, release, force-release, install a version. */
+const PAGE_TOOLS: Record<string, string> = {
+  'bed/register': '登记',
+  'bed/list': '列出',
+  'bed/match': '对照要测的版本、设备和许可',
+  'bed/share': '分享',
+  'bed/acquire': '占用',
+  'bed/release': '释放',
+  'bed/force_release': '强制释放',
+  'bed/upgrade': '装版本',
+};
+
+test('S09-1 Hub 里已经有他能用的环境：他用自己连 Hub 的令牌连上发现文档里写的地址，登记、列出、对照、分享、占用、释放、强制释放、装版本的工具都在那里', SLOW, async () => {
+  const { m } = await hostedPeople('m');
+  const desk = await openHosted(lab.world.hub, m);
+  const names = (await desk.tools()).map((tool) => tool.name);
+  assert.deepEqual(lacking(Object.fromEntries(Object.entries(PAGE_TOOLS).map(([tool, what]) => [what + '（' + tool + '）', names.includes(tool)]))), [], '组件列出的工具：' + names.join('、'));
+  // The same token is the one his Circle connects the Hub itself with: he does not log in again.
+  const hubItself = await lab.world.mcp(await lab.world.person('synthetic-s09-1-same-token-' + hostedSeq));
+  assert.equal((await hubItself.call('list_task_packs', {})).isError, false, '对照：这个 Hub 的成员也连得上 Hub 自己的入口');
+});
+
+test('S09-1 Hub 里已经有他能用的环境：他的 Circle 通过组件列出这些环境，每套环境写明各台设备的 IP、设备上装的版本、有哪些 license，不多给跳板机和网关的地址', SLOW, async () => {
+  const { a, m } = await hostedPeople('a', 'm');
+  const bed = hostedBed('listed');
+  const inventory = await provideHosted(await openHosted(lab.world.hub, a), bed, {}, [{ kind: 'user', id: m.id }]);
+  const him = await openHosted(lab.world.hub, m);
+  for (const [how, told] of [['列出他能用的环境', await him.list()], ['按要测的版本对照', await him.match({ build: FREE_BUILD })]] as const) {
+    assert.equal(told.isError, false, told.said);
+    const view = seenIn(told, bed);
+    assert.deepEqual(
+      lacking({
+        '每台设备的 IP': inventory.devices.every((device) => view?.said.includes(device.management_ip) === true),
+        ['设备上装的版本 ' + FREE_BUILD]: view?.said.includes(FREE_BUILD) === true,
+        '有哪些 license（LIC_SSL、LIC_HTTP2）': ['LIC_SSL', 'LIC_HTTP2'].every((licence) => view?.said.includes(licence) === true),
+        '不给跳板机的地址': !told.said.includes(inventory.jump_host),
+        '不给网关的地址': !told.said.includes(inventory.gateway_endpoint),
+      }),
+      [],
+      how + '：' + told.said,
+    );
+  }
+});
+
+test('S09-1 管理员把一套环境分配给他（circle-hub executor assign）：他的 Circle 通过组件列出他能用的环境，这套环境在里面，没分配给他的不在', SLOW, async () => {
+  const s = lab.scene('s09-1-given');
+  const [m, x] = [await s.person('m'), await s.person('x')];
+  const [given, other] = await s.declare('given', 'other');
+  await s.assign(m, [given]);
+  await s.assign(x, [other]);
+  const booked = await s.book(m, given);
+  assert.equal(booked.isError, false, 'setup: 分配是真的，他按工作流订得到：\n' + booked.said);
+  assert.equal((await s.release(m, booked.booking!)).isError, false, 'setup: 订完释放');
+  const listed = await (await openHosted(lab.world.hub, hostedMember(m))).list();
+  assert.equal(listed.isError, false, listed.said);
+  assert.deepEqual(
+    lacking({
+      ['列出分配给他的 ' + given]: seenIn(listed, given) !== undefined,
+      ['没分配给他的 ' + other + ' 不在里面']: seenIn(listed, other) === undefined,
+    }),
+    [],
+    '管理员分配了 ' + given + '，他通过组件列出的环境：\n' + listed.said,
+  );
+});
+
+test('S09-1 由大模型自己挑一套占用，开始编译，不问他：列出、对照、占用三个工具都没有要求 Circle 先问使用者；有几套空闲又合适的环境时，他不用选，挑一套就占用成功', SLOW, async () => {
+  const { a, m } = await hostedPeople('a', 'm');
+  const beds = { one: hostedBed('one'), two: hostedBed('two'), held: hostedBed('held'), other: hostedBed('other') };
+  const mine = await openHosted(lab.world.hub, a);
+  const shared = [{ kind: 'user' as const, id: m.id }];
+  await provideHosted(mine, beds.one, {}, shared);
+  await provideHosted(mine, beds.two, {}, shared);
+  await provideHosted(mine, beds.held, {}, shared);
+  await provideHosted(mine, beds.other, { build: 'Rel_X_2' }, shared);
+  assert.equal((await mine.acquire(beds.held)).isError, false, 'setup: 成员甲占着其中一套');
+  const him = await openHosted(lab.world.hub, m);
+  const tools = await him.tools();
+  assert.deepEqual(
+    lacking(Object.fromEntries(['bed/list', 'bed/match', 'bed/acquire'].map((name) => [name + ' 不要求先问使用者', tools.find((tool) => tool.name === name)?.asksPerson === false]))),
+    [],
+    '组件列出的工具标注：' + JSON.stringify(tools.map((tool) => [tool.name, tool.asksPerson])),
+  );
+  const told = await him.match({ build: FREE_BUILD, devices: { dut: 2 } });
+  assert.equal(told.isError, false, told.said);
+  const open = told.beds.filter((view) => view.fits === true && view.holder === null);
+  assert.deepEqual(open.map((view) => view.bed).sort(), [beds.one, beds.two].sort(), '空闲又合适的是 ' + beds.one + ' 和 ' + beds.two + '，别人占着的和版本不对的不在其中：\n' + told.said);
+  const picked = await him.acquire(open[0]!.bed, { need: { build: FREE_BUILD, devices: { dut: 2 } } });
+  assert.equal(picked.isError, false, '挑中一套就占用，不再问他：\n' + picked.said);
+  assert.notEqual(picked.booking, null, '占用得到一个预订：\n' + picked.said);
+  const holders = Object.fromEntries((await him.list()).beds.map((view) => [view.bed, view.holder]));
+  assert.deepEqual(holders, { [beds.one]: null, [beds.two]: null, [beds.held]: a.name, [beds.other]: null, [open[0]!.bed]: m.name }, '占用以后这套环境记在他名下，别的都没有变');
+});
+
+test('S09-1 他能用的环境：没分享给他的环境不在组件的回答里，在回答里的都是他能占用的，没分享给他的他占用不了', SLOW, async () => {
+  const { a, m } = await hostedPeople('a', 'm');
+  const [shared, hidden] = [hostedBed('shared'), hostedBed('private')];
+  const mine = await openHosted(lab.world.hub, a);
+  await provideHosted(mine, shared, {}, [{ kind: 'user', id: m.id }]);
+  await provideHosted(mine, hidden, {});
+  const him = await openHosted(lab.world.hub, m);
+  assert.deepEqual((await him.list()).beds.map((view) => view.bed), [shared]);
+  assert.deepEqual((await him.match({ build: FREE_BUILD })).beds.map((view) => view.bed), [shared]);
+  const tried = await him.acquire(hidden);
+  assert.equal(tried.isError, true, '没分享给他的环境他占用不了：\n' + tried.said);
+  assert.equal(seenIn(await mine.list(), hidden)?.holder, null, '这套环境没有被占');
+});
+
+test('S09-1 他能用的环境：写上别人的名字也占用不了只有别人能用的环境（经 Hub 自带的组件）', SLOW, async () => {
+  const { a, x } = await hostedPeople('a', 'x');
+  const bed = hostedBed('private');
+  const mine = await openHosted(lab.world.hub, a);
+  await provideHosted(mine, bed, {});
+  const forged = await openHosted(lab.world.hub, x, { claiming: { id: a.id, name: a.name } });
+  const told = await forged.acquire(bed);
+  assert.equal(told.isError, true, '他写上成员甲的名字，就占用了只有成员甲能用的环境：\n' + told.said);
+  assert.equal(seenIn(await mine.list(), bed)?.holder, null, '这套环境没有被占');
+  assert.equal((await mine.acquire(bed)).isError, false, '对照：成员甲自己占用它，占得到');
+});
+
+test('S09-1 他能用的环境：写上别人的名字也看不到只有别人能用的环境（经 Hub 自带的组件）', SLOW, async () => {
+  const { a, x } = await hostedPeople('a', 'x');
+  const bed = hostedBed('private');
+  await provideHosted(await openHosted(lab.world.hub, a), bed, {});
+  const forged = await openHosted(lab.world.hub, x, { claiming: { id: a.id, name: a.name } });
+  assert.notEqual(seenIn(await (await openHosted(lab.world.hub, a)).list(), bed), undefined, '对照：成员甲自己列得出这套环境');
+  for (const [how, told] of [['列出', await forged.list()], ['对照', await forged.match({ build: FREE_BUILD })]] as const) {
+    assert.ok(told.isError || told.beds.every((view) => view.bed !== bed), how + '：他写上成员甲的名字，就看到了只有成员甲能用的环境：\n' + told.said);
+  }
+});
+
+test('S09-1 Circle 先调用 Hub 的文档技能，弄清楚自动化编译的组件怎么调用、怎么添加环境：文档技能写明组件的地址（Hub 的发现文档里列着它）、怎么列出已登记的环境、怎么把新环境登记进去', SLOW, async () => {
+  const reader = await lab.world.person('synthetic-s09-1-reader-' + ++hostedSeq);
+  const doc = await loadHubDoc(await lab.world.mcp(reader));
+  const found = await readDiscovery(lab.world.hub);
+  const entry = found.components.find((component) => component.id === HOSTED_ID);
+  assert.ok(entry !== undefined, noComponent(found));
+  const path = new URL(entry.endpoint).pathname;
+  assert.deepEqual(
+    lacking({
+      ['写明组件的地址（' + path + '），或者写明去发现文档里找']: doc.all.includes(path) || doc.all.includes('/.well-known/knowledge-sync'),
+      '写明怎么列出已登记的环境（bed/list）': doc.all.includes('bed/list'),
+      '写明怎么把新环境登记进去（bed/register）': doc.all.includes('bed/register'),
+    }),
+    [],
+    '文档技能的说明和参考文档共 ' + doc.all.length + ' 个字符，Circle 读到的文档里没有这些话',
+  );
+});
+
 test.todo('S09-3 环境空着但设备上装的不是要测的版本：装好的 Hub 上有版本服务器可用（缺入口：版本服务器只有保存在内存里的版本目录，没有读真实版本目录的实现，也没有启动它的命令）');
 
 // ---------------------------------------------------------------------------------------------------------------- S09-2
