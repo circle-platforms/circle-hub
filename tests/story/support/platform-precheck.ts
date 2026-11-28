@@ -361,6 +361,8 @@ export interface Platform {
   /** A member's Circle connects with his own credential; the scene's directory of members says who that credential is. */
   door(who: Person): Door;
   tools(): Promise<AnnouncedTool[]>;
+  /** The member's Circle is closed and opened again (or the network went): his connection ends, and his next call opens a new one with the same credential. */
+  reconnect(who: Person): Promise<void>;
   /** What the platform's read route (the one the Hub connects with) says of one environment: null when it says there is none. */
   route(bed: string): Promise<unknown>;
   close(): Promise<void>;
@@ -406,6 +408,12 @@ export async function openPlatform(): Promise<Platform> {
         destructive: tool.annotations?.destructiveHint,
         asksPerson: tool._meta?.['circle/requiresUserInteraction'] === true,
       }));
+    },
+    async reconnect(who) {
+      const token = credentialOf(who);
+      const open = clients.get(token);
+      clients.delete(token);
+      await open?.then((client) => client.close()).catch(() => undefined);
     },
     async route(bed) {
       directory.set(credentialOf(OBSERVER), callerOf(OBSERVER));
@@ -673,4 +681,56 @@ export function checkToldToChange(door: Door, bed: string): Promise<Heard> {
 export async function readPackText(circle: McpClient, pack: string, file?: string): Promise<{ isError: boolean; text: string }> {
   const answer = await circle.call('get_nodes', { pack, ...(file === undefined ? {} : { file }) });
   return { isError: answer.isError, text: answer.out.content?.text ?? answer.out.skill_file?.text ?? answer.text };
+}
+
+// ---------------------------------------------------------------- the progress of an onboarding
+
+/**
+ * The tool through which the progress of an onboarding is kept and read back. Circle reads the jump host and the devices with its own
+ * terminal; after each step it tells the component what is done and what is left, so that a Circle that is closed and opened again, or
+ * has lost the network, asks where the onboarding of that environment stands and goes on from there.
+ */
+export const KEEPS_PROGRESS_THROUGH = 'bed/onboarding_progress';
+
+/** A scene on the platform that fails, saying what this commit lacks, when the component has no tool that keeps the progress of an onboarding. */
+export async function withOnboarding<T>(scene: (platform: Platform) => Promise<T>): Promise<T> {
+  return withPlatform(async (platform) => {
+    const names = (await platform.tools()).map((tool) => tool.name);
+    if (!names.includes(KEEPS_PROGRESS_THROUGH)) throw new Error('这个提交上的自动化环境管理组件没有保存初始化进度的工具（' + KEEPS_PROGRESS_THROUGH + '）；它的工具有：' + names.join('、'));
+    return scene(platform);
+  });
+}
+
+/** One step of an onboarding as Circle tells it: the step that is done, the one it goes on with, the ones still left, and what it read. */
+export interface OnboardingStep {
+  done: string;
+  next: string;
+  left?: readonly string[];
+  read?: Record<string, unknown>;
+}
+
+/** Circle tells the component that a step of the onboarding of this environment is done. */
+export function noteOnboardingStep(door: Door, bed: string, step: OnboardingStep, stating?: Person): Promise<Heard> {
+  return door.ask(
+    KEEPS_PROGRESS_THROUGH,
+    {
+      bed_id: bed,
+      action: 'set',
+      completed_step: step.done,
+      current_step: step.next,
+      ...(step.left === undefined ? {} : { pending_steps: [...step.left] }),
+      ...(step.read === undefined ? {} : { step_data: step.read }),
+    },
+    stating,
+  );
+}
+
+/** Circle, opened again, asks where the onboarding of this environment stands. */
+export function askOnboarding(door: Door, bed: string, stating?: Person): Promise<Heard> {
+  return door.ask(KEEPS_PROGRESS_THROUGH, { bed_id: bed, action: 'get' }, stating);
+}
+
+/** He tells Circle to start the onboarding of this environment over. */
+export function restartOnboarding(door: Door, bed: string, stating?: Person): Promise<Heard> {
+  return door.ask(KEEPS_PROGRESS_THROUGH, { bed_id: bed, action: 'reset' }, stating);
 }

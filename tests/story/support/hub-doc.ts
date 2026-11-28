@@ -587,3 +587,36 @@ export function verdictOf(data: unknown, ids: readonly string[]): { can: string[
   walk(data, '');
   return { can: [...can].sort(), cannot: [...cannot].sort() };
 }
+
+// ---------------------------------------------------------------- environments and original cases that name a device model
+
+/**
+ * An environment the way the platform takes it, where every kind of device has the model its devices show: one device for every unit
+ * asked for, with invented addresses of the documentation range. Like environmentOf, but the model is given for each kind.
+ */
+export function environmentWithModels(bedId: string, devices: ReadonlyArray<{ role: string; count: number; model: string }>) {
+  const base = environmentOf(
+    bedId,
+    devices.map(({ role, count }) => ({ role, count })),
+  );
+  const models = devices.flatMap(({ role, count, model }) => Array.from({ length: count }, () => ({ role, model })));
+  return { ...base, devices: base.devices.map((device, at) => ({ ...device, model: models[at]!.model })) };
+}
+
+/** One original case and what it needs of an environment: how many devices of each kind and, where the case names one, the model of a kind. */
+export interface ModelCase {
+  autoid: string;
+  devices?: Record<string, number>;
+  models?: Record<string, string>;
+}
+
+/**
+ * The need of one original case as the platform takes it (bed/match, case_requirements). The platform reads a model written in two ways:
+ * as a model for a kind of device that is also counted in devices ('per-kind'), or as a list of kind, model and count ('list').
+ */
+export function caseNeeding(one: ModelCase, form: 'per-kind' | 'list' = 'per-kind'): Record<string, unknown> {
+  if (form === 'per-kind') return { autoid: one.autoid, devices: one.devices ?? {}, ...(one.models === undefined ? {} : { models: one.models }) };
+  const plain = Object.fromEntries(Object.entries(one.devices ?? {}).filter(([role]) => one.models?.[role] === undefined));
+  const named = Object.entries(one.models ?? {}).map(([role, model]) => ({ role, model, count: one.devices?.[role] ?? 1 }));
+  return { autoid: one.autoid, devices: plain, ...(named.length === 0 ? {} : { device_models: named }) };
+}

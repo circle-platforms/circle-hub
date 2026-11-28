@@ -2,7 +2,8 @@
 // the packs of a compile (case-compile, recompose, test-bed, a synthetic product and its build site), one synthetic test
 // environment (a "bed") whose executor is a loopback gateway this file plays, and the calls a member's Circle makes to compile:
 // search, book, release, force-release, open a compile, hand in plans, upload the workbook, read what the Hub dispatched and
-// what came back, and close the compile with the pack's delivery tool.
+// what came back, start a compile with the pack's start tool, say stop with its stop command, and close the compile with the
+// pack's delivery tool.
 //
 // Everything that depends on HOW a compile is opened, handed in, dispatched or read is in this file and nowhere else: when the
 // interface of a compile changes, this is the one file to change; the tests state a situation and read an effect. Everything is
@@ -77,6 +78,15 @@ export const CLOSING = '#######   end case: ';
 const FULL_BED = { devices: [{ type: 'load-balancer', count: 2 }, { type: 'router', count: 1 }, { type: 'client', count: 1 }, { type: 'server', count: 1 }, { type: 'console', count: 1 }] };
 const bytes = (value: unknown): Buffer => Buffer.from(JSON.stringify(value));
 export const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Waits (with a deadline) until something is so; says what it waited for when it never was. */
+export async function waitUntil(done: () => boolean | Promise<boolean>, what: string, limitMs = 60_000): Promise<void> {
+  const deadline = Date.now() + limitMs;
+  while (!(await done())) {
+    if (Date.now() > deadline) throw new Error('等了 ' + Math.round(limitMs / 1000) + ' 秒还是没有：' + what);
+    await sleep(50);
+  }
+}
 
 // ---------------------------------------------------------------- the cases of a mind map
 
@@ -153,9 +163,11 @@ export interface Behaviour {
   residue: Map<number, string[]>;
   /** Every call fails at the connection. */
   down: boolean;
+  /** The device is still working on the workbook it was sent: a read of its state says "working" until this is false again. */
+  working: boolean;
 }
 
-const normalBehaviour = (): Behaviour => ({ verdict: new Map(), log: new Map(), loseReceipt: false, loginRefused: new Set(), diedAt: null, deviceDown: null, cleanable: true, residue: new Map(), down: false });
+const normalBehaviour = (): Behaviour => ({ verdict: new Map(), log: new Map(), loseReceipt: false, loginRefused: new Set(), diedAt: null, deviceDown: null, cleanable: true, residue: new Map(), down: false, working: false });
 
 export interface Gateway {
   behaviour: Behaviour;
@@ -209,7 +221,7 @@ function playGateway(): Played {
         if (b.loseReceipt) { response.destroy(); return {}; }
         return { request: sent.request, ok: true, key: sent.key, digest: sent.digest, ids: sent.ids };
       }
-      if (name === 'inspect_blob') { gateway.calls.status++; return { state: 'ended', exit: 0 }; }
+      if (name === 'inspect_blob') { gateway.calls.status++; return b.working ? { state: 'working' } : { state: 'ended', exit: 0 }; }
       if (name === 'read_blob') {
         gateway.calls.result++;
         const ids = latest?.ids ?? [];
@@ -359,6 +371,45 @@ export interface DeliverOptions {
   releaseBooking?: boolean;
 }
 
+/** One run of a local tool of the compile pack as the member's computer runs it: how it ended and what it printed. */
+export interface ToolRun {
+  code: number;
+  stdout: string;
+  stderr: string;
+}
+
+/** Where the compile's flow is when he says stop: before the workbook goes out, or while a job is on the devices. */
+export type StopPoint = 'merging' | 'waiting';
+
+/** What the compile's stop command tells, as its own JSON line has it (every part may be absent in a commit that does not tell it). */
+export interface StopAnswer {
+  message?: string;
+  stopped_at_step?: string;
+  active_remote_jobs?: Array<{ run: string; job: string; items: string[] }>;
+  active_remote_jobs_unknown?: boolean;
+  environment_released?: boolean;
+  booking?: { run: string; state: string; reason?: string } | null;
+}
+
+export interface Stopped extends ToolRun {
+  /** The command's JSON line; null when it printed none (the commit has no such command, or it was refused). */
+  said: StopAnswer | null;
+}
+
+/** What the start tool of the compile printed, and the record it wrote for the rest of the compile. */
+export interface OpenedByTool extends ToolRun {
+  record: { estimated_minutes?: number; batches?: Array<{ batch: number; total: number; count: number; cases: string[] }>; [key: string]: unknown } | null;
+}
+
+/** One question the compile could not settle by itself, as the closing tool gathers it. */
+export interface Clarification {
+  autoid: string;
+  /** What is missing, in the words of the question. */
+  missing: string;
+  /** The user who can answer it; null when the question names nobody. */
+  user: string | null;
+}
+
 export interface CompileBed {
   world: World;
   admin: TestUser;
@@ -408,6 +459,13 @@ export interface CompileBed {
    * cases that did not pass (by autoid), and reads what it wrote; it also releases the booking the compile took when the delivery is complete.
    */
   deliver(compile: Compile, runs: string[], notes?: Record<string, unknown>, options?: DeliverOptions): Promise<Delivery>;
+  /**
+   * Tells a compile to stop the way the compile workflow does (its stop command, with the open record the workflow keeps), as this
+   * person (default the member of the compile). `at` is the step the workflow is in when he says it.
+   */
+  stop(compile: Compile, options?: { at?: StopPoint; as?: TestUser }): Promise<Stopped>;
+  /** Starts a compile of these cases the way the compile workflow's first step does (its start tool), on a booking the person holds. */
+  openByTool(options: { cases: CaseSpec[]; booking: string; as?: TestUser }): Promise<OpenedByTool>;
   /** Puts the bed back as a test found it: the gateway is normal and nobody holds the bed. */
   tidy(): Promise<void>;
   close(): Promise<void>;
@@ -425,6 +483,50 @@ export function caseSection(report: string, autoid: string): string {
 export function batchPart(report: string): string {
   const at = report.indexOf('\n## ');
   return at < 0 ? report : report.slice(0, at);
+}
+
+/** The sections of a delivery report (each from its heading to the next heading) that hold all of these texts. */
+export function sectionsHolding(report: string, texts: readonly string[]): string[] {
+  return report.split(/\n(?=#{1,3} )/).filter((section) => texts.every((text) => section.includes(text)));
+}
+
+/** The last line of a printout that is a JSON object, read; null when there is none. */
+export function lastJsonLine(printed: string): Record<string, unknown> | null {
+  const line = printed.split('\n').map((one) => one.trim()).findLast((one) => one.startsWith('{'));
+  if (line === undefined) return null;
+  try {
+    const value = JSON.parse(line) as unknown;
+    return typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The questions the closing tool of a compile gathers for him when it ends, each with the case, what is missing and who answers;
+ * null when its answer gathers none (a commit whose closing tool does not).
+ */
+export function clarificationsOf(delivery: Delivery): Clarification[] | null {
+  const batch = delivery.out.clarification_batch;
+  const questions = typeof batch === 'object' && batch !== null ? (batch as { questions?: unknown }).questions : undefined;
+  if (!Array.isArray(questions)) return null;
+  return questions.map((one) => {
+    const row = one as { autoid?: unknown; missing?: unknown; audience?: { user?: unknown } };
+    return { autoid: String(row.autoid ?? ''), missing: String(row.missing ?? ''), user: typeof row.audience?.user === 'string' ? row.audience.user : null };
+  });
+}
+
+/** One run of a local tool of the compile pack: how it ended and what it printed. */
+async function runTool(argv: string[], stdin: string): Promise<ToolRun> {
+  const running = promisify(execFile)(process.execPath, argv, { encoding: 'utf8' });
+  running.child.stdin!.end(stdin);
+  try {
+    const { stdout, stderr } = await running;
+    return { code: 0, stdout, stderr };
+  } catch (error) {
+    const failed = error as { code?: number; stdout?: string; stderr?: string };
+    return { code: typeof failed.code === 'number' ? failed.code : 1, stdout: failed.stdout ?? '', stderr: failed.stderr ?? '' };
+  }
 }
 
 let opening: Promise<CompileBed> | null = null;
@@ -729,6 +831,27 @@ async function buildBed(): Promise<CompileBed> {
         const text = async (name: string) => (written.includes(name) ? readFile(join(out, name), 'utf8') : null);
         const summary = await text('delivery.json');
         return { code, out: parsed, stderr, dir: out, files: written, summary: summary === null ? null : JSON.parse(summary), report: await text('delivery_report.md') };
+      },
+      async stop(compile, options = {}) {
+        const directory = await mkdtemp(join(staged, 'stop-'));
+        // what the workflow keeps beside its state: the open record (which booking the compile took) and, once it is in a step, a checkpoint
+        const openFile = join(directory, 'open-compile.json');
+        await writeFile(openFile, JSON.stringify({ schema: 'open-compile@1', ready: true, plan_run: compile.planRun, ...(compile.recomposition === undefined ? {} : { recompose_run: compile.recomposition.run }), booking: compile.booking, booking_acquired: true, inventory: 'doc:doc:bed-topology' }));
+        const state = join(directory, 'pipeline.json');
+        if (options.at !== undefined) {
+          const checkpoint = { schema: 'compile-checkpoint@1', node: options.at === 'merging' ? 'merge_step' : 'wait_returns', idempotency: {}, refusals: 0, verified: 0, counted_refusals: [], resubmitted_merges: {}, stopped_unsent: {}, batch_merges: {} };
+          await runTool([stagedTool('pipeline.ts'), 'checkpoint', '--state', state, '--result', Buffer.from(JSON.stringify(checkpoint)).toString('base64')], '');
+        }
+        const ran = await runTool([stagedTool('pipeline.ts'), 'stop', '--state', state, '--hub', hub.mcpUrl, '--open', openFile], (options.as ?? compile.member).token + '\n');
+        return { ...ran, said: lastJsonLine(ran.stdout) as StopAnswer | null };
+      },
+      async openByTool(options) {
+        const owner = options.as ?? member;
+        const subject = await (await clientOf(owner)).upload(mindmapOf(options.cases), 'synthetic-cases.json');
+        const out = join(await mkdtemp(join(staged, 'open-')), 'open-compile.json');
+        const ran = await runTool([stagedTool('open-compile.ts'), '--hub', hub.mcpUrl, '--subject', subject, '--product', product.names[0], '--build', site.RELEASED, '--booking', options.booking, '--booking-acquired', 'yes', '--out', out, '--judge', 'model'], owner.token + '\n\n\n');
+        const written = await readFile(out, 'utf8').catch(() => null);
+        return { ...ran, record: written === null ? null : (JSON.parse(written) as OpenedByTool['record']) };
       },
       async jobs(run, as = member) {
         const reply = await requestHttp(hub.port, '/run-export/' + run + '/jobs', { headers: { authorization: 'Bearer ' + as.token } });

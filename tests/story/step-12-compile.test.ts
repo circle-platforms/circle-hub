@@ -20,8 +20,8 @@ import { after, before, beforeEach, test } from 'node:test';
 import { ATTRIBUTION_UI } from '../../contracts/generated/vocabulary.ts';
 import { requestHttp } from '../acceptance/support/console.ts';
 import {
-  COMPILE_SKIP, GOOD_STEP, OUT_OF_RANGE, UNKNOWN_COMMAND, autoids, batchPart, caseSection, closeCompileBed, openCompileBed, standardCases,
-  type Compile, type CompileBed, type Delivery, type Job, type SubmitAnswer, type Verification,
+  COMPILE_SKIP, GOOD_STEP, OUT_OF_RANGE, UNKNOWN_COMMAND, autoids, batchPart, caseSection, clarificationsOf, closeCompileBed, openCompileBed, sectionsHolding, standardCases, waitUntil,
+  type Compile, type CompileBed, type Delivery, type Job, type Stopped, type SubmitAnswer, type Verification,
 } from './support/compile.ts';
 
 const skip = COMPILE_SKIP;
@@ -147,11 +147,29 @@ test('S12-3 原始用例有歧义：他回答以后补编，只编这几条，�
   assert.equal(s.rowsAfter, s.rowsBefore, '补编以后，已经交付的几条的结果没有变');
 });
 
-// Waits for the compile-flow task. Expected: whatever the sources cannot decide is not asked about one by one while the compile runs; the
-// compile goes on with the other cases and, when it ends, the member is asked once, with every open question of the batch in that one
-// question (each with what is missing and who can answer). Today there is no door that gathers the open requests of a compile into one
-// question; they are only listed together in the delivery.
-test.todo('S12-3 原始用例有歧义：定不了的问题集中成一次提问，在编译结束时问他一次（等编译流程的任务：今天没有把几条问题合成一次提问的入口）');
+// The question is asked once, when the compile is over: the closing tool of the compile gathers every question the sources could not
+// settle into one list (each with its case, what is missing and who answers) and writes it into the report in one place.
+test('S12-3 原始用例有歧义：定不了的问题集中成一次提问，在编译结束时问他一次：一份清单里列全这几条，每条写明缺什么', T, async () => {
+  const s = await ambiguousStory();
+  const asked = clarificationsOf(s.delivery);
+  assert.ok(asked !== null, '编译结束时，答复里没有把定不了的问题集中成一次提问。答复里有：' + Object.keys(s.delivery.out).join('、'));
+  assert.deepEqual(asked.map((one) => one.autoid).sort(), [s.b1, s.b2].sort(), '定不了的两条都在这一次提问里，不多也不少：' + JSON.stringify(asked));
+  for (const id of [s.b1, s.b2]) assert.ok(asked.find((one) => one.autoid === id)?.missing.includes(undecided(id)), id + ' 写明缺什么：' + JSON.stringify(asked));
+});
+
+test('S12-3 原始用例有歧义：集中的这一次提问问的是使用者本人（回答的人是他，不是管理员，也不是别的成员）', T, async () => {
+  const s = await ambiguousStory();
+  const asked = clarificationsOf(s.delivery);
+  assert.ok(asked !== null && asked.length === 2, '先要有集中的这一次提问：' + JSON.stringify(asked));
+  assert.deepEqual(asked.map((one) => one.user), [bed.member.user.id, bed.member.user.id], '问的是他：' + JSON.stringify(asked));
+});
+
+test('S12-3 原始用例有歧义：交付报告里有一处把定不了的几条问题集中写在一起，不是只散在各条的说明里', T, async () => {
+  const s = await ambiguousStory();
+  const report = s.delivery.report ?? '';
+  const together = sectionsHolding(report, [undecided(s.b1), undecided(s.b2)]);
+  assert.equal(together.length, 1, '报告里要有且只有一处同时写着这两条的问题：\n' + report.slice(0, 1500));
+});
 
 // ================================================================ S12-4: the automated case is wrong for the Hub's check
 
@@ -500,11 +518,12 @@ test('S12-19 一条都没跑通：交付里另外指出共同的原因（两条�
 
 // ================================================================ S12-8: the device refuses what the original case demands
 
-// Waits for the compile-flow task. Expected: when the device refused a command and the original case demands exactly that, the compile
-// stops before the second round and asks the member to decide: change the condition, or report it as a device problem. Today a
-// rework whose plan equals the one the device refused is verified on the device again (three rounds, about forty minutes, were spent
-// this way on 2026-11-23); no door asks first.
-test.todo('S12-8 设备拒绝了某条命令，而原始用例偏偏要求这样做：第二轮之前停下来问使用者，改条件还是报设备的问题（等编译流程的任务：今天没有这样停下来问的入口，上一轮的计划与被拒的相同时也照样再上机）');
+// What is missing is an entry that can be driven from outside. The question is asked inside the compile workflow only: pipeline.ts
+// stops the case when the plan a writer wrote again no longer keeps the original case (a blind audit says so, a model's judgment) and
+// the device refused a command of the first round, and compile-flow then answers needs_decision with the two choices. The second
+// round is opened again by pipeline.ts rework through open-compile.ts, which this Hub refuses at its first call (see S09-7). Nothing
+// the Hub itself answers asks him: handed a second plan with the refused command, it dispatches it again.
+test.todo('S12-8 设备拒绝了某条命令，而原始用例偏偏要求这样做：第二轮之前停下来问使用者，改条件还是报设备的问题（缺入口：问使用者只发生在编译流程里，要先有模型写的第二版计划和保真审计的判断；第二轮由 pipeline.ts 经 open-compile.ts 重开运行，而 open-compile.ts 在这个 Hub 上第一次调用就被拒绝；Hub 自己不会问，把第二版提转给它就照样再派发）');
 
 // ================================================================ S12-9: a device dies while the workbook runs
 
@@ -700,14 +719,200 @@ test('S12-17 他中途停下，把测试环境还回去：停了以后不会再�
   assert.ok((verification.submitted.dispatch ?? []).every((note) => note.text.length > 0), '答复写明这次为什么没有发：' + JSON.stringify(verification.submitted.dispatch));
 });
 
-// Waits for the compile-flow task. Expected: when he says stop, the compile stops at once and the answer says at which step it stopped,
-// whether the device still has a job that has not finished, and whether the test environment was released; nothing is dispatched after
-// the stop. Today the member has no door that stops a compile (the stop key stops the conversation only; 'circle-hub run abandon'
-// is the administrator's and "does not stop remote execution"), so none of the three facts can be read.
-test.todo('S12-17 他说停就停：回答写明停在哪一步、设备上是不是还有没跑完的、测试环境有没有释放（等编译流程的任务：今天使用者没有“停下这次编译”的入口，按停止键只停当前对话，已经发到设备上的照常跑，环境还占着）');
-// Waits for the compile-flow task. Expected: a job already on the device when he stops is named in the answer as still running, with what
-// happens to its result and to the environment when it ends.
-test.todo('S12-17 他中途停下时设备上已经有一份在跑：回答写明那一份还在跑，跑完以后结果和环境怎么处理（等编译流程的任务）');
+// ---- What he is told when he says stop, and what the Hub then holds. The stop is the stop command of the compile workflow: it reads the
+// jobs of the compile's runs from the Hub with the member's own token and gives the compile's own booking back when nothing of the compile
+// is still on the devices. It is said in three situations: nothing has gone to the devices yet, a job is on the devices and the device is
+// still working on it, and the job on the devices has ended. The workflow is in the step "merging" (the workbook is about to go out) or
+// "waiting" (a job is on the devices) when he says it.
+const noStop = (stopped: Stopped): string => '这个提交里的编译工具没有给出「停下」的答复：退出码 ' + stopped.code + '，' + (stopped.stdout + stopped.stderr).slice(0, 400);
+
+/** He says stop when the plans are accepted and the workbook has not gone out: nothing is on the devices. */
+interface QuietStop {
+  compile: Compile;
+  stopped: Stopped;
+  heldAfter: Array<{ key: string }>;
+  /** What the Hub answered when the workbook was handed in after the stop. */
+  later: SubmitAnswer;
+  sends: { before: number; after: number };
+}
+let quietStory: Promise<QuietStop> | null = null;
+function quietStop(): Promise<QuietStop> {
+  quietStory ??= (async () => {
+    const [x] = autoids(1);
+    const booked = await bed.book();
+    try {
+      const compile = await bed.startCompile({ cases: standardCases([x]), booking: booked.run, autoid: x });
+      await bed.handIn(compile);
+      const stopped = await bed.stop(compile, { at: 'merging' });
+      const heldAfter = await bed.held();
+      const before = bed.gateway.calls.send;
+      const later = (await bed.verify(compile)).submitted;
+      return { compile, stopped, heldAfter, later, sends: { before, after: bed.gateway.calls.send } };
+    } finally {
+      await bed.release(booked.run).catch(() => undefined);
+    }
+  })();
+  return quietStory;
+}
+
+/** He says stop while a job is on the devices and the device is still working on it; the device then finishes by itself. */
+interface RunningStop {
+  compile: Compile;
+  verification: Verification;
+  stopped: Stopped;
+  jobAtStop: Job | undefined;
+  jobAfterStop: Job | undefined;
+  heldAfter: Array<{ key: string; holder: string; run: string }>;
+  jobAtEnd: Job;
+  sends: { atStop: number; atEnd: number };
+}
+let runningStory: Promise<RunningStop> | null = null;
+function runningStop(): Promise<RunningStop> {
+  runningStory ??= (async () => {
+    const [x] = autoids(1);
+    const booked = await bed.book();
+    try {
+      const compile = await bed.startCompile({ cases: standardCases([x]), booking: booked.run, autoid: x });
+      await bed.handIn(compile);
+      bed.gateway.behaviour.working = true;
+      const sent = bed.gateway.submissions.length;
+      const verification = await bed.verify(compile);
+      await waitUntil(() => bed.gateway.submissions.length > sent, '工作簿发到了设备上');
+      const jobAtStop = (await bed.jobs(verification.run)).at(-1);
+      const stopped = await bed.stop(compile, { at: 'waiting' });
+      const jobAfterStop = (await bed.jobs(verification.run)).at(-1);
+      const heldAfter = await bed.held();
+      const atStop = bed.gateway.submissions.length;
+      bed.gateway.behaviour.working = false;
+      const jobAtEnd = await bed.settle(verification);
+      return { compile, verification, stopped, jobAtStop, jobAfterStop, heldAfter, jobAtEnd, sends: { atStop, atEnd: bed.gateway.submissions.length } };
+    } finally {
+      bed.gateway.behaviour.working = false;
+      await bed.release(booked.run).catch(() => undefined);
+    }
+  })();
+  return runningStory;
+}
+
+/** He says stop after the job on the devices has ended. */
+interface EndedStop {
+  stopped: Stopped;
+  heldAfter: Array<{ key: string }>;
+  job: Job;
+}
+let endedStory: Promise<EndedStop> | null = null;
+function endedStop(): Promise<EndedStop> {
+  endedStory ??= (async () => {
+    const [x] = autoids(1);
+    const booked = await bed.book();
+    try {
+      const compile = await bed.startCompile({ cases: standardCases([x]), booking: booked.run, autoid: x });
+      await bed.handIn(compile);
+      const job = await bed.settle(await bed.verify(compile));
+      const stopped = await bed.stop(compile, { at: 'waiting' });
+      return { stopped, heldAfter: await bed.held(), job };
+    } finally {
+      await bed.release(booked.run).catch(() => undefined);
+    }
+  })();
+  return endedStory;
+}
+
+/** Another member and the administrator each say stop with the booking of the compile of the member. */
+interface OthersStop {
+  byOther: Stopped;
+  byAdmin: Stopped;
+  heldAfterOther: Array<{ key: string; holder: string; run: string }>;
+  heldAfterAdmin: Array<{ key: string; holder: string; run: string }>;
+}
+let othersStory: Promise<OthersStop> | null = null;
+function othersStop(): Promise<OthersStop> {
+  othersStory ??= (async () => {
+    const [x] = autoids(1);
+    const booked = await bed.book();
+    try {
+      const compile = await bed.startCompile({ cases: standardCases([x]), booking: booked.run, autoid: x });
+      await bed.handIn(compile);
+      const byOther = await bed.stop(compile, { as: bed.other });
+      const heldAfterOther = await bed.held();
+      const byAdmin = await bed.stop(compile, { as: bed.admin });
+      return { byOther, byAdmin, heldAfterOther, heldAfterAdmin: await bed.held() };
+    } finally {
+      await bed.release(booked.run).catch(() => undefined);
+    }
+  })();
+  return othersStory;
+}
+
+test('S12-17 他说停就停：设备上没有在跑的作业时，回答写明停在哪一步、设备上没有没跑完的、测试环境已经释放', T, async () => {
+  const s = await quietStop();
+  const said = s.stopped.said;
+  assert.ok(said !== null, noStop(s.stopped));
+  assert.ok((said.stopped_at_step ?? '').length > 0 && String(said.message).includes(said.stopped_at_step!), '写明停在哪一步，人读的文字里也写着：' + JSON.stringify(said));
+  assert.deepEqual(said.active_remote_jobs, [], '写明设备上没有没跑完的：' + JSON.stringify(said));
+  assert.notEqual(said.active_remote_jobs_unknown, true, '回答说得清设备上有没有在跑的，没有含糊过去：' + JSON.stringify(said));
+  assert.equal(said.environment_released, true, '写明测试环境已经释放：' + JSON.stringify(said));
+  assert.ok(String(said.message).includes('设备') && String(said.message).includes('释放'), '人读的文字里说到设备上的情况和环境有没有释放：' + said.message);
+});
+
+test('S12-17 他说停就停：停了以后，Hub 里的测试环境确实放出来了，再往设备上发也发不出去', T, async () => {
+  const s = await quietStop();
+  assert.deepEqual(s.heldAfter, [], '停下以后没有人占着测试环境：' + JSON.stringify(s.heldAfter));
+  assert.ok((s.later.dispatch ?? []).length > 0 && (s.later.dispatch ?? []).every((note) => (note as { outcome?: string }).outcome === 'not_dispatched'), '停了以后再提交工作簿，没有发到设备：' + JSON.stringify(s.later.dispatch));
+  assert.equal(s.sends.after, s.sends.before, '没有再向设备发任何东西');
+});
+
+test('S12-17 他说停就停：停在不同的步骤，回答里写的步骤也不同', T, async () => {
+  const quiet = (await quietStop()).stopped.said?.stopped_at_step;
+  const running = (await runningStop()).stopped.said?.stopped_at_step;
+  assert.ok(typeof quiet === 'string' && quiet.length > 0 && typeof running === 'string' && running.length > 0, '两次都写明停在哪一步：' + JSON.stringify([quiet, running]));
+  assert.notEqual(quiet, running, '一次停在工作簿发出去之前，一次停在等设备跑完，写的步骤不能一样：' + JSON.stringify([quiet, running]));
+});
+test('S12-17 他中途停下时设备上已经有一份在跑：回答写明那一份还在跑，是哪一次运行的哪一个作业', T, async () => {
+  const s = await runningStop();
+  assert.equal(s.jobAtStop?.ended, null, '准备：停下的时候，设备上确有一份没跑完的');
+  const said = s.stopped.said;
+  assert.ok(said !== null, noStop(s.stopped));
+  const jobs = said.active_remote_jobs ?? [];
+  assert.equal(jobs.length, 1, '写明设备上还有一份在跑：' + JSON.stringify(said));
+  assert.equal(jobs[0]?.run, s.verification.run, '写明是哪一次运行');
+  assert.equal(jobs[0]?.job, s.jobAtStop?.job, '写明是哪一个作业');
+  assert.ok(String(said.message).includes(s.verification.run), '人读的文字里也写着是哪一次运行：' + said.message);
+});
+
+test('S12-17 他中途停下时设备上已经有一份在跑：回答照实说测试环境没有释放，Hub 里预订也确实还在他名下', T, async () => {
+  const s = await runningStop();
+  const said = s.stopped.said;
+  assert.ok(said !== null, noStop(s.stopped));
+  assert.equal(said.environment_released, false, '写明测试环境没有释放：' + JSON.stringify(said));
+  assert.ok(s.heldAfter.length > 0 && s.heldAfter.every((row) => row.run === s.compile.booking && row.holder === bed.member.user.name), '预订还在他名下：' + JSON.stringify(s.heldAfter));
+});
+
+test('S12-17 他中途停下时设备上已经有一份在跑：停就停了，不等它跑完；它不被中断，跑完以后结果照常留在 Hub 里，停下以后没有再往设备上发', T, async () => {
+  const s = await runningStop();
+  assert.ok(s.stopped.said !== null, noStop(s.stopped));
+  assert.equal(s.jobAfterStop?.ended, null, '回答出来的时候，那一份还在跑，没有等它');
+  assert.equal(s.jobAtEnd.ended, 'done', '设备跑完以后，Hub 收下了结果：' + JSON.stringify([s.jobAtEnd.ended, s.jobAtEnd.outcome]));
+  assert.deepEqual((s.jobAtEnd.rows ?? []).map((row) => row.dynamic_terminal), ['pass'], '那一条的结果留在 Hub 里');
+  assert.equal(s.sends.atEnd, s.sends.atStop, '停下以后没有再向设备发任何东西');
+});
+
+// The booking is his: whoever else names it in a stop can neither give it back nor be told it was given back.
+test('S12-17 别的成员拿他的预订去停：放不掉他的测试环境，答复也不会说成已经释放', T, async () => {
+  const s = await othersStop();
+  assert.ok(s.heldAfterOther.length > 0 && s.heldAfterOther.every((row) => row.holder === bed.member.user.name), '他的预订还在他名下：' + JSON.stringify(s.heldAfterOther));
+  assert.ok(s.byOther.said !== null, noStop(s.byOther));
+  assert.notEqual(s.byOther.said.environment_released, true, '预订没有放掉，不能说已经释放：' + JSON.stringify(s.byOther.said));
+  assert.notEqual(s.byOther.said.booking?.state, 'released', '预订没有放掉，不能说已经释放：' + JSON.stringify(s.byOther.said));
+});
+
+test('S12-17 管理员拿他的预订去停：放不掉他的测试环境，答复也不会说成已经释放', T, async () => {
+  const s = await othersStop();
+  assert.ok(s.heldAfterAdmin.length > 0 && s.heldAfterAdmin.every((row) => row.holder === bed.member.user.name), '他的预订还在他名下：' + JSON.stringify(s.heldAfterAdmin));
+  assert.ok(s.byAdmin.said !== null, noStop(s.byAdmin));
+  assert.notEqual(s.byAdmin.said.environment_released, true, '预订没有放掉，不能说已经释放：' + JSON.stringify(s.byAdmin.said));
+  assert.notEqual(s.byAdmin.said.booking?.state, 'released', '预订没有放掉，不能说已经释放：' + JSON.stringify(s.byAdmin.said));
+});
 
 // ================================================================ S09-6, S09-7, S09-8: starting a compile
 
@@ -759,9 +964,32 @@ test('S09-7 脑图很大，有上百条原始用例：自动分批，不用使�
   }
 });
 
-// Waits for the compile-flow task. Expected: before the compile of a mind map of a hundred cases or more begins, the answer gives the
-// estimated time (and the batches it will be done in). Today the answer to the start of a compile carries no estimate.
-test.todo('S09-7 脑图很大，有上百条原始用例：开始前先给出预计时间（等编译流程的任务：今天开始编译的答复里没有预计时间）');
+// The estimate comes with the answer to the start of the compile, and the start of the compile is the start tool of the compile workflow:
+// it says how many cases it found, how long the whole will take and, when they do not fit one run, how many batches they are cut into.
+test('S09-7 脑图很大，有上百条原始用例：开始前先给出预计时间', { ...T, timeout: 290_000 }, async () => {
+  const booked = await bed.book();
+  try {
+    const opened = await bed.openByTool({ cases: standardCases(autoids(100)), booking: booked.run });
+    assert.equal(opened.code, 0, '开始编译这一步没有成功，预计时间也就没有给出。开始工具的原话：' + (opened.stdout + opened.stderr).slice(0, 600));
+    assert.match(opened.stdout, /预计[^\n]{0,40}?\d+\s*(分钟|小时)/, '开始前的答复里要写预计要多久：\n' + opened.stdout.slice(0, 600));
+  } finally {
+    await bed.release(booked.run);
+  }
+});
+
+test('S09-7 脑图很大，有上百条原始用例：自动分批，不用使用者指定；几批合起来正好是这上百条，每条只在一批里', { ...T, timeout: 290_000 }, async () => {
+  const ids = autoids(100);
+  const booked = await bed.book();
+  try {
+    const opened = await bed.openByTool({ cases: standardCases(ids), booking: booked.run });
+    assert.equal(opened.code, 0, '开始编译这一步没有成功，也就没有分批。开始工具的原话：' + (opened.stdout + opened.stderr).slice(0, 600));
+    const batches = opened.record?.batches ?? [];
+    assert.ok(batches.length > 1, '一次装不下的，自动分成不止一批：' + JSON.stringify(batches.map((one) => one.count)));
+    assert.deepEqual(batches.flatMap((one) => one.cases).sort(), ids.slice().sort(), '几批合起来正好是这上百条，没有重复，没有漏的');
+  } finally {
+    await bed.release(booked.run);
+  }
+});
 
 test('S09-8 编译不绑定某一个大模型：他中途换了客户端和模型，用同一个运行接着做，已有的结果都在', T, async () => {
   const [a, b] = autoids(2);
@@ -802,6 +1030,17 @@ test('S12-22 编译正常结束（全部跑通）：测试环境自动释放，�
   }
 });
 
-// Waits for the compile-flow task. Expected: a compile that was stopped gives its test environment back by itself. Today the environment
-// stays booked until a run releases it (the stopped compile does not).
-test.todo('S12-22 编译被中途停下：测试环境自动释放（等编译流程的任务：今天停下以后环境还占着，要他另外说释放才会还）');
+test('S12-22 编译被中途停下（设备上没有在跑的作业）：测试环境自动释放，不用他另外说释放，答复里说明已经释放', T, async () => {
+  const s = await endedStop();
+  assert.equal(s.job.ended, 'done', '准备：停下的时候，发到设备上的那一份已经跑完');
+  assert.ok(s.stopped.said !== null, noStop(s.stopped));
+  assert.deepEqual(s.heldAfter, [], 'Hub 里测试环境已经释放：' + JSON.stringify(s.heldAfter));
+  assert.equal(s.stopped.said.environment_released, true, '答复里说明已经释放：' + JSON.stringify(s.stopped.said));
+});
+
+test('S12-22 编译被中途停下（还没有往设备上发）：测试环境自动释放，不用他另外说释放', T, async () => {
+  const s = await quietStop();
+  assert.ok(s.stopped.said !== null, noStop(s.stopped));
+  assert.deepEqual(s.heldAfter, [], 'Hub 里测试环境已经释放：' + JSON.stringify(s.heldAfter));
+  assert.equal(s.stopped.said.environment_released, true, '答复里说明已经释放：' + JSON.stringify(s.stopped.said));
+});

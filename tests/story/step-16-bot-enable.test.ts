@@ -19,8 +19,12 @@ import { after, before, test } from 'node:test';
 import { startPostgres, type TemporaryPostgres } from '../../hub/testing/postgres.ts';
 import {
   BOT_MODEL, botManagementPage, conversationOn, discover, enableBot, formsOf, getFile, history, linkNamed, newModelKey, openBotHub, pageText,
-  putFile, saveModelOnConsole, send, signedInComputer, signedInTerminal, stop, whereItAppears,
+  putFile, saveModelOnConsole, send, signedInComputer, signedInTerminal, stop, submit, whereItAppears,
 } from './support/bot.ts';
+import {
+  disableMember, enableMember, enableOnly, inboxOf, isFolder, lieWithin, memberRow, openWorkHub, rowButton, rowSays, saveModel, scopeChoice, sendWithFiles,
+  tryEnablingAsMember,
+} from './support/bot-work.ts';
 import { lacks } from './support/story-hub.ts';
 
 const SLOW = { timeout: 120_000 } as const;
@@ -44,14 +48,14 @@ const NOT_ENABLED = { '说明还没有启用': /尚未.{0,6}启用|还没.{0,6}�
 // 目标：Circle 里说明还没有机器人，要管理员在 Hub 的「Bot 管理」页给他启用。（授权）
 // 今天（能）：「我的机器人」页显示已停用，并提示联系 Hub 管理员启用。
 
-test('S16-1 管理员还没有给他启用机器人：他给机器人发话，回答（503）说明还没有启用、要管理员启用，他的话没有交给机器人（今天已有）', SLOW, async (t) => {
+test('S16-1 管理员还没有给他启用机器人：他给机器人发话，回答（503）说明还没有启用、要管理员启用，他的话没有转给机器人（今天已有）', SLOW, async (t) => {
   const { story, host } = await openBotHub(t, { postgres });
   const member = await story.member(A);
   const answer = await send(story, member.token, randomUUID(), '你好');
   assert.equal(answer.status, 503, answer.text);
   assert.equal(answer.body?.code, 'BOT_DISABLED');
   assert.deepEqual(lacks(answer.said, NOT_ENABLED), [], `回答没有说明这些事实。成员看到的回答：\n${answer.said}`);
-  assert.equal(host.calls('send').length, 0, '没有启用的时候，他的话不交给机器人');
+  assert.equal(host.calls('send').length, 0, '没有启用的时候，他的话不转给机器人');
 });
 
 test('S16-1 管理员还没有给他启用机器人：他打开机器人（Circle 的「我的机器人」页），得到同样的说明（今天已有）', SLOW, async (t) => {
@@ -108,10 +112,135 @@ test('S16-1 还没有启用时，回答里点名「Bot 管理」页：要管理�
   assert.match(answer.said, /Bot 管理/, '回答里要点名「Bot 管理」页。成员看到的回答：\n' + answer.said);
 });
 
-// S16-1 的另一半：只给一部分成员启用。「Bot 管理」页按成员启用的入口还没定，等它定下来再写：
-//   - 管理员只给成员甲启用：甲给机器人发话，回答；乙给机器人发话，得到「还没有给你启用」，要管理员在「Bot 管理」页启用；
-//   - 管理员再给乙启用以后，乙马上能用，甲不受影响；管理员取消甲以后，甲的下一句话得到「已停用」，会话和文件仍然保存着。
-test.todo('S16-1 等「Bot 管理」页按成员启用的入口定下来：管理员只给成员甲启用，成员乙打开机器人得到「还没有给你启用」，要管理员在「Bot 管理」页启用；甲不受影响');
+// S16-1 的另一半：只给一部分成员启用。管理员在「Bot 管理」页选择给哪些成员启用（页上的表单，或者 circle-hub bot scope selected 加
+// circle-hub bot member-enable），被启用的成员才有机器人。下面用命令写一遍，用页上的表单再写一遍。
+
+test('S16-1 管理员只给成员甲启用：甲给机器人发话，得到回答，话送到了他自己的机器人', SLOW, async (t) => {
+  const { story, host } = await openBotHub(t, { postgres });
+  const a = await story.member(A);
+  await story.member(B);
+  await enableOnly(story, [a]);
+  const conversation = await conversationOn(story, a.token);
+  const said = await send(story, a.token, conversation, '你好');
+  assert.equal(said.status, 200, said.text);
+  assert.deepEqual(host.calls('send').map((frame) => frame.owner), [a.user.id], '话送到了甲自己的机器人');
+});
+
+test('S16-1 管理员只给成员甲启用：成员乙打开机器人、给机器人发话，得到的回答说明还没有给他启用、要管理员在「Bot 管理」页启用，乙的话没有送到机器人', SLOW, async (t) => {
+  const { story, host } = await openBotHub(t, { postgres });
+  const a = await story.member(A);
+  const b = await story.member(B);
+  await enableOnly(story, [a]);
+  const opened = await discover(story, b.token);
+  assert.equal(opened.status, 503, opened.text);
+  assert.deepEqual(lacks(opened.said, { ...NOT_ENABLED, '点名「Bot 管理」页': /Bot 管理/ }), [], '乙打开机器人，回答没有说明这些事实。乙看到的回答：\n' + opened.said);
+  const said = await send(story, b.token, randomUUID(), '你好');
+  assert.equal(said.status, 503, said.text);
+  assert.deepEqual(lacks(said.said, { ...NOT_ENABLED, '点名「Bot 管理」页': /Bot 管理/ }), [], '乙发话，回答没有说明这些事实。乙看到的回答：\n' + said.said);
+  assert.equal(host.calls('send').length, 0, '乙的话没有送到机器人');
+  assert.equal((await discover(story, a.token)).status, 200, '甲不受影响');
+});
+
+test('S16-1 管理员再给成员乙启用以后：乙马上能用，甲不受影响', SLOW, async (t) => {
+  const { story, host } = await openBotHub(t, { postgres });
+  const a = await story.member(A);
+  const b = await story.member(B);
+  await enableOnly(story, [a]);
+  assert.equal((await discover(story, b.token)).status, 503, '启用之前乙用不了');
+  await enableMember(story, b);
+  const conversation = await conversationOn(story, b.token);
+  const said = await send(story, b.token, conversation, '我也能用了');
+  assert.equal(said.status, 200, '启用以后乙马上能用：' + said.text);
+  assert.ok(host.calls('send').some((frame) => frame.owner === b.user.id), '乙的话送到了乙自己的机器人');
+  assert.equal((await send(story, a.token, await conversationOn(story, a.token), '我一直能用')).status, 200, '甲不受影响');
+});
+
+test('S16-1 管理员取消成员甲的启用以后：甲的下一句话被拒绝，回答说明没有给他启用、要管理员处理；乙不受影响', SLOW, async (t) => {
+  const { story, host } = await openBotHub(t, { postgres });
+  const a = await story.member(A);
+  const b = await story.member(B);
+  await enableOnly(story, [a, b]);
+  const mine = await conversationOn(story, a.token);
+  assert.equal((await send(story, a.token, mine, '取消之前')).status, 200);
+  await disableMember(story, a);
+  const refused = await send(story, a.token, mine, '取消之后');
+  assert.equal(refused.status, 503, refused.text);
+  assert.deepEqual(lacks(refused.said, NOT_ENABLED), [], '取消以后，回答没有说明这些事实。甲看到的回答：\n' + refused.said);
+  assert.equal(host.calls('send').filter((frame) => frame.op.text === '取消之后').length, 0, '取消以后甲的话没有送到机器人');
+  assert.equal((await send(story, b.token, await conversationOn(story, b.token), '我不受影响')).status, 200, '乙不受影响');
+});
+
+test('S16-1 「Bot 管理」页上每个成员一行，写明有没有给他启用：只给甲启用时，甲一行是启用了的，乙一行是没有启用的', SLOW, async (t) => {
+  const { story } = await openBotHub(t, { postgres });
+  const a = await story.member(A);
+  await story.member(B);
+  await enableOnly(story, [a]);
+  const { named, page, path } = await botManagementPage(await story.console());
+  assert.ok(named, '管理员控制台的导航里要有「Bot 管理」');
+  assert.equal(page.status, 200, path);
+  const rowA = memberRow(page.body, A);
+  const rowB = memberRow(page.body, B);
+  assert.ok(rowA !== null && rowB !== null, '页上每个成员一行：' + pageText(page.body).slice(0, 600));
+  assert.equal(rowSays(rowA), 'enabled', '甲这一行要写明启用了：' + rowA.text);
+  assert.equal(rowSays(rowB), 'not-enabled', '乙这一行要写明没有启用：' + rowB.text);
+});
+
+test('S16-1 管理员在「Bot 管理」页上用页上的表单选择给哪些成员启用：选只有启用的成员才有机器人，再给甲启用，甲能用、乙不能；再给乙启用，乙马上能用', SLOW, async (t) => {
+  const { story } = await openBotHub(t, { postgres });
+  const a = await story.member(A);
+  const b = await story.member(B);
+  await saveModel(story);
+  const web = await story.console();
+  const first = await botManagementPage(web);
+  assert.ok(first.named, '管理员控制台的导航里要有「Bot 管理」');
+  const choice = scopeChoice(first.page.body);
+  assert.ok(choice !== null, '页上要有选择谁有机器人的表单，选项里有「只有启用的成员」：' + first.path);
+  const chosen = await submit(web, choice.form, { [choice.field]: choice.selected });
+  assert.ok(chosen.status < 400, '提交选择：' + chosen.status);
+  assert.equal((await discover(story, a.token)).status, 503, '还没有给甲启用，他用不了');
+  const second = await botManagementPage(web);
+  const enableA = rowButton(memberRow(second.page.body, A) ?? { text: '', forms: [] }, a, 'enable');
+  assert.ok(enableA !== null, '甲这一行要有「启用」的按钮：' + (memberRow(second.page.body, A)?.text ?? '没有这一行'));
+  const pressed = await submit(web, enableA, {});
+  assert.ok(pressed.status < 400, '按「启用」：' + pressed.status);
+  assert.equal((await discover(story, a.token)).status, 200, '按了以后甲马上能用');
+  assert.equal((await discover(story, b.token)).status, 503, '乙还没有启用，仍然用不了');
+  const third = await botManagementPage(web);
+  const enableB = rowButton(memberRow(third.page.body, B) ?? { text: '', forms: [] }, b, 'enable');
+  assert.ok(enableB !== null, '乙这一行要有「启用」的按钮');
+  assert.ok((await submit(web, enableB, {})).status < 400);
+  assert.equal((await discover(story, b.token)).status, 200, '给乙启用以后乙马上能用');
+  assert.equal((await discover(story, a.token)).status, 200, '甲不受影响');
+});
+
+test('S16-1 成员自己启用不了：乙用自己的令牌运行 circle-hub bot member-enable、在控制台提交启用的表单，都被拒绝，机器人仍然没有给他启用（授权）', SLOW, async (t) => {
+  const { story, host } = await openBotHub(t, { postgres });
+  const a = await story.member(A);
+  const b = await story.member(B);
+  await enableOnly(story, [a]);
+  const { command, form, scope } = await tryEnablingAsMember(story, b);
+  assert.notEqual(command.code, 0, '成员运行启用的命令要被拒绝：' + command.text);
+  assert.match(command.text, /管理员/, '拒绝的话要说明这是管理员的事');
+  assert.ok([403, 404].includes(form.status), '成员提交启用的表单要被拒绝，实际 ' + form.status);
+  assert.ok([403, 404].includes(scope.status), '成员提交改范围的表单也要被拒绝，实际 ' + scope.status);
+  const refused = await send(story, b.token, randomUUID(), '你好');
+  assert.equal(refused.status, 503, '被拒绝以后乙仍然没有机器人：' + refused.text);
+  assert.equal(host.calls('send').length, 0);
+});
+
+test('S16-1 没有给乙启用：他在登录一台电脑时申请机器人的范围、勾选「允许这个客户端使用我的机器人」（页上有这个勾选框的话），也没有用，机器人仍然没有给他启用（授权）', SLOW, async (t) => {
+  const { story, host } = await openBotHub(t, { postgres });
+  const a = await story.member(A);
+  const b = await story.member(B);
+  await enableOnly(story, [a]);
+  const computer = await signedInComputer(story, b, 'synthetic-macbook', { scope: 'bot', consent: 'tick-if-asked' });
+  const opened = await discover(story, computer.token);
+  assert.equal(opened.status, 503, opened.text);
+  assert.deepEqual(lacks(opened.said, NOT_ENABLED), [], '登录时勾选了同意也没有用，回答要说明这些事实。乙看到的回答：\n' + opened.said);
+  const said = await send(story, computer.token, randomUUID(), '你好');
+  assert.equal(said.status, 503, said.text);
+  assert.equal(host.calls('send').length, 0, '乙的话没有送到机器人');
+});
 
 // ------------------------------------------------------------------------------------------------------------------ S16-2
 
@@ -194,9 +323,9 @@ test('S16-3 密钥只在 Hub 上：保存以后，管理员的页面、各条命
   const sent = await send(story, member.token, conversation, '你好');
   const read = await history(story, member.token, conversation, 0);
   // The control: what the Hub handed the host is the one place the key belongs, and the scan must find it there.
-  const control = '【对照】Hub 交给机器人宿主的调用';
+  const control = '【对照】Hub 转给机器人宿主的调用';
   const found = await whereItAppears(story, key, { members: [member], named: { '保存以后的页面': saved.page.body, '成员发话的回答': sent.text, '成员读历史的回答': read.text, [control]: JSON.stringify(host.frames) } });
-  assert.deepEqual(found, [control], '密钥的值只在交给机器人宿主的调用里，不能出现在别的地方');
+  assert.deepEqual(found, [control], '密钥的值只在转给机器人宿主的调用里，不能出现在别的地方');
   assert.ok(host.frames.some((frame) => frame.owner === '_hub' && frame.config?.key === key), '只有机器人宿主拿到密钥');
 });
 
@@ -318,7 +447,104 @@ test('S16-6 工作区按成员分开，会话也一样：甲的会话编号，�
   assert.ok(!JSON.stringify(host.messagesOf(b.user.id)).includes('只有甲知道的话'), '甲的话没有进乙的会话');
 });
 
-// S16-6 的另一半：机器人在工作区里干活。今天机器人只聊天、读他发的附件，用不了他的环境和工作流，也没有编译结果；等机器人和会话同步的设计定下来，要检查：
-//   - 他让机器人编译，编译用的文件、中间文件和编译结果都在他自己的工作区里，别的成员和管理员读不到；
-//   - 一个人的工作区用满（文件数或容量）不影响别人。
-test.todo('S16-6 等机器人和会话同步的设计定下来：机器人在他自己的工作区里干活，他的文件、会话和编译结果都在里面，别人看不到');
+// S16-6 的另一半：机器人在他自己的工作区里干活。Hub 一侧能看到的是：Hub 给机器人宿主的每次调用，带着调用的这个人自己的工作区
+// （Hub 那台机器上他自己的一块文件夹）；他发给机器人的文件放进这一块；别人在参数里点名他的文件或他的工作区，都被拒绝。机器人在里面
+// 怎么编译、编译结果怎么留，是宿主（Circle 一侧）的事，这里没有入口可检查。
+
+/** The sentence a case fails with when the Hub hands the host no workspace at all. */
+const NO_WORKSPACE = '这个提交没有给每个成员一块工作区：Hub 转给机器人宿主的调用里没有工作区';
+
+test('S16-6 每个人在 Hub 的机器上有自己的一块工作区：Hub 给机器人的每次调用，都带着调用这个人自己的那一块；甲和乙的不是同一块，也互不包含', SLOW, async (t) => {
+  const { story, host } = await openWorkHub(t, { postgres });
+  const a = await story.member(A);
+  const b = await story.member(B);
+  await enableBot(story, { members: [a, b] });
+  const mine = await conversationOn(story, a.token);
+  const theirs = await conversationOn(story, b.token);
+  assert.equal((await send(story, a.token, mine, '甲的话')).status, 200);
+  assert.equal((await send(story, b.token, theirs, '乙的话')).status, 200);
+  const spaces = (member: { user: { id: string } }): Array<string | undefined> => [...new Set(host.calls().filter((frame) => frame.owner === member.user.id).map((frame) => frame.workspace))];
+  const ofA = spaces(a);
+  const ofB = spaces(b);
+  assert.ok(ofA.every((space) => typeof space === 'string') && ofB.every((space) => typeof space === 'string'), NO_WORKSPACE);
+  assert.equal(ofA.length, 1, '甲的每次调用带的是同一块：' + ofA.join('，'));
+  assert.equal(ofB.length, 1, '乙的每次调用带的是同一块：' + ofB.join('，'));
+  const [spaceA, spaceB] = [ofA[0]!, ofB[0]!];
+  assert.notEqual(spaceA, spaceB, '甲和乙不是同一块');
+  assert.ok(!lieWithin(spaceA, spaceB) && !lieWithin(spaceB, spaceA), '甲的这一块不在乙的里面，乙的也不在甲的里面：' + spaceA + ' 和 ' + spaceB);
+  assert.ok((await isFolder(spaceA)) && (await isFolder(spaceB)), '两块都是 Hub 那台机器上真有的文件夹');
+});
+
+test('S16-6 他发给机器人的文件放进他自己的工作区，内容一字不差；乙的工作区里没有这个文件', SLOW, async (t) => {
+  const { story, host } = await openWorkHub(t, { postgres });
+  const a = await story.member(A);
+  const b = await story.member(B);
+  await enableBot(story, { members: [a, b] });
+  const mine = await conversationOn(story, a.token);
+  const theirs = await conversationOn(story, b.token);
+  const bytes = Buffer.from('synthetic file of member a: the original cases');
+  const saved = await putFile(story, a.token, bytes);
+  assert.equal(saved.status, 200, saved.answer.text);
+  const sent = await sendWithFiles(story, a.token, mine, '请读这个文件', [{ sha256: saved.sha256, size: bytes.length, name: 'cases-of-a.xlsx' }]);
+  assert.equal(sent.status, 200, sent.text);
+  assert.equal((await send(story, b.token, theirs, '乙也说一句')).status, 200);
+  const frameOfA = host.calls('send').find((frame) => frame.owner === a.user.id);
+  const frameOfB = host.calls('send').find((frame) => frame.owner === b.user.id);
+  assert.ok(typeof frameOfA?.workspace === 'string' && typeof frameOfB?.workspace === 'string', NO_WORKSPACE);
+  const inboxOfA = await inboxOf(frameOfA.workspace);
+  const arrived = inboxOfA.find((file) => file.name.includes('cases-of-a.xlsx'));
+  assert.ok(arrived !== undefined, '甲发的文件要放进他自己的工作区。他的工作区里有：' + (inboxOfA.map((file) => file.name).join('，') || '什么都没有'));
+  assert.deepEqual(arrived.bytes, bytes, '放进去的内容和他发的一字不差');
+  assert.deepEqual((await inboxOf(frameOfB.workspace)).map((file) => file.name), [], '乙的工作区里没有甲的文件');
+});
+
+test('S16-6 乙在请求里点名甲的文件、甲的编号或甲的工作区，都被拒绝：乙的话没有送到机器人，甲的文件也没有进乙的工作区（授权）', SLOW, async (t) => {
+  const { story, host } = await openWorkHub(t, { postgres });
+  const a = await story.member(A);
+  const b = await story.member(B);
+  await enableBot(story, { members: [a, b] });
+  const mine = await conversationOn(story, a.token);
+  const theirs = await conversationOn(story, b.token);
+  const bytes = Buffer.from('synthetic file of member a, which b names');
+  const saved = await putFile(story, a.token, bytes);
+  assert.equal(saved.status, 200, saved.answer.text);
+  assert.equal((await send(story, a.token, mine, '甲先说一句')).status, 200);
+  const spaceOfA = host.calls('send').find((frame) => frame.owner === a.user.id)?.workspace;
+  assert.ok(typeof spaceOfA === 'string', NO_WORKSPACE);
+  const attempts: Array<Record<string, unknown>> = [
+    { files: [{ sha256: saved.sha256, size: bytes.length, name: 'cases-of-a.xlsx' }] },
+    { owner: a.user.id },
+    { user: a.user.id },
+    { workspace: spaceOfA },
+  ];
+  for (const attempt of attempts) {
+    const refused = await send(story, b.token, theirs, '乙想用甲的东西', attempt);
+    assert.equal(refused.status, 400, JSON.stringify(Object.keys(attempt)) + ' 要被拒绝：' + refused.text);
+  }
+  assert.equal(host.calls('send').filter((frame) => frame.owner === b.user.id).length, 0, '这些话都没有送到机器人');
+  const opened = host.calls().filter((frame) => frame.owner === b.user.id).at(-1);
+  assert.ok(typeof opened?.workspace === 'string' && opened.workspace !== spaceOfA, '乙的调用带的是他自己的工作区');
+  assert.deepEqual((await inboxOf(opened.workspace)).map((file) => file.name), [], '甲的文件没有进乙的工作区');
+});
+
+test('S16-6 别人看不到他的工作区里的东西：他发给机器人的话和文件名，管理员的页面、命令输出、Hub 的日志和记录里都没有，乙的页面里也没有', SLOW, async (t) => {
+  const { story, host } = await openWorkHub(t, { postgres });
+  const a = await story.member(A);
+  const b = await story.member(B);
+  await enableBot(story, { members: [a, b] });
+  const mine = await conversationOn(story, a.token);
+  const fileName = 'synthetic-private-' + randomUUID().slice(0, 8) + '.xlsx';
+  const words = 'synthetic-private-words-' + randomUUID().slice(0, 8);
+  const bytes = Buffer.from('synthetic file of member a: ' + words);
+  const saved = await putFile(story, a.token, bytes);
+  assert.equal(saved.status, 200, saved.answer.text);
+  const sent = await sendWithFiles(story, a.token, mine, words, [{ sha256: saved.sha256, size: bytes.length, name: fileName }]);
+  assert.equal(sent.status, 200, sent.text);
+  // The control: the host is the one place that hears them, and the scan must find them there.
+  const control = '【对照】Hub 转给机器人宿主的调用';
+  for (const needle of [fileName, words]) {
+    const found = await whereItAppears(story, needle, { members: [a, b], named: { [control]: JSON.stringify(host.frames) } });
+    assert.ok(found.includes(control), '对照里要找得到 ' + needle + '：' + found.join('，'));
+    assert.deepEqual(found.filter((place) => place !== control && !place.startsWith('成员 ' + A + ' 的页面')), [], needle + ' 只在转给机器人宿主的调用里（和他自己的页面里），不能出现在别人看得到的地方');
+  }
+});
