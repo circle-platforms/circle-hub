@@ -4,7 +4,7 @@ import { request as unixRequest, type IncomingMessage, type ServerResponse } fro
 import { connect as connectUnixSocket } from 'node:net';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { BotDecisionActionSchema, ChatOperationV2 } from '../../contracts/src/bot.ts';
+import { BotDecisionActionSchema, ChatOperationV2, type MemberSecretEnvelope } from '../../contracts/src/bot.ts';
 import type { ProtocolCode } from '../../contracts/generated/protocol-codes.ts';
 import { ActionKindSchema, BotMessageRoleSchema, BotModelProtocolSchema, EffectOutcomeSchema, ProvenanceTypeSchema } from '../../contracts/generated/vocabulary.ts';
 import { MemberBotInbound, MemberNotificationIntent, MemberNotificationReceipt } from '../../contracts/src/resources.ts';
@@ -44,6 +44,13 @@ const reviewerProfileName = 'personal-bot.reviewer';
 export const identityProfileName = 'personal-bot.identity';
 export const channelProfileName = 'personal-bot.channel';
 export const chatPath = '/api/bot/v1';
+/**
+ * The header of a member's call that carries the key his own Circle sealed the secrets he saved there with (decision 23 of this
+ * package's README). The Hub passes it on to the host in the frame of that call and keeps it nowhere: it is in no record, queue
+ * row, log, telemetry line, call log note or error text. A 32-byte key written in base64url.
+ */
+export const memberSecretKeyHeader = 'bot-member-secret-key';
+const MEMBER_SECRET_KEY = /^[A-Za-z0-9_-]{43}$/;
 
 const SEMVER_2_0_0 =
   /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*)?(?:\+[0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*)?$/;
@@ -401,12 +408,13 @@ async function recordHostFailure(
   rawBody: unknown,
   mappedCode: ProtocolCode,
   adminDetail?: string,
+  extraSecrets: readonly string[] = [],
 ): Promise<void> {
   const obj = rawBody && typeof rawBody === 'object' ? (rawBody as Record<string, unknown>) : {};
   const rawMessage =
     adminDetail ??
     (typeof obj.message === 'string' ? obj.message : typeof obj.error === 'string' ? obj.error : '');
-  const sanitized = (await maskVaultSecrets(deps.records.vault, rawMessage)).slice(0, 512);
+  const sanitized = (await maskVaultSecrets(deps.records.vault, rawMessage, extraSecrets)).slice(0, 512);
   const adminNote = `personal_bot action=${action} host_status=${hostStatus} code=${mappedCode} detail=${sanitized}`;
   if (typeof deps.records.callLog?.append !== 'function') return;
   await deps.records.callLog
@@ -556,6 +564,23 @@ async function readJsonBody(
 const botDisabledBody = () =>
   botError('BOT_DISABLED', '机器人尚未启用', '请管理员在控制台「Bot 管理」页配置模型并启用当前成员后重试');
 
+/**
+ * The copies the Hub keeps of the secrets this member saved in his own Circle, sealed: what the host is handed with each frame for
+ * him, never another member's. An array, empty when he saved none, which tells the host to hold none; nothing when they cannot be
+ * read, which tells it nothing, so that a request already running does not lose its copies to a failed read.
+ */
+async function sealedCopiesOf(
+  botStore: NonNullable<ServerDeps['records']['bot']> | undefined,
+  memberId: string,
+): Promise<MemberSecretEnvelope[] | undefined> {
+  if (!botStore) return undefined;
+  try {
+    return await botStore.listSecrets(memberId);
+  } catch {
+    return undefined;
+  }
+}
+
 export async function handleBot(
   req: IncomingMessage,
   res: ServerResponse,
@@ -613,6 +638,16 @@ export async function handleBot(
     if (typeof version !== 'string' || !SEMVER_2_0_0.test(version)) {
       return sendBotJson(res, 400, botError('BOT_VERSION_INVALID'));
     }
+    // His own Circle sends the key of his saved secrets with each call; a key that is not one is refused without being shown
+    const keyHeader = req.headers[memberSecretKeyHeader];
+    if (keyHeader !== undefined && (typeof keyHeader !== 'string' || !MEMBER_SECRET_KEY.test(keyHeader))) {
+      return sendBotJson(
+        res,
+        400,
+        botError('BOT_INVALID_REQUEST', '成员已保存秘密的密钥请求头格式无效', '请将 Circle 更新到与当前 Hub 兼容的版本后重试'),
+      );
+    }
+    const memberSecretKey = keyHeader;
     const nowMs = (deps.now?.() ?? new Date()).getTime();
     let config: BotProfile | null = null;
     let configVersion = 0;
@@ -674,7 +709,7 @@ export async function handleBot(
     const [workspace, botSettings, memberSecrets] = await Promise.all([
       ensureBotMemberWorkspace(deps.config.dataDir, principal.id).catch(() => null),
       botStore ? botStore.getSettings().catch(() => null) : Promise.resolve(null),
-      botStore ? botStore.listSecrets(principal.id).catch(() => []) : Promise.resolve([]),
+      sealedCopiesOf(botStore, principal.id),
     ]);
     const concurrencyLimit = botSettings?.concurrency_limit ?? 4;
     const credential = delegation?.credentialFor(req, principal.id) ?? null;
@@ -689,7 +724,9 @@ export async function handleBot(
       ...(workspace ? { workspace } : {}),
       limits: { concurrencyLimit },
       ...(credential ? { mcpDelegation: credential } : {}),
-      ...(memberSecrets.length > 0 ? { memberSecrets } : {}),
+      // His saved secrets: the sealed copies the Hub keeps, and the key that came with this call, which nothing here keeps
+      ...(memberSecrets ? { memberSecrets } : {}),
+      ...(memberSecretKey !== undefined ? { memberSecretKey } : {}),
     });
     if (
       result.socketAbsent &&
@@ -736,6 +773,7 @@ export async function handleBot(
         result.body,
         mapped.code,
         result.adminDetail,
+        memberSecretKey !== undefined ? [memberSecretKey] : [],
       );
       return sendBotJson(res, mapped.status, botError(mapped.code, mapped.fact, mapped.nextAction));
     }
@@ -796,6 +834,7 @@ export async function handleBot(
     if (
       (config?.key && serializedReply.includes(config.key)) ||
       (delegatedToken && serializedReply.includes(delegatedToken)) ||
+      (memberSecretKey !== undefined && serializedReply.includes(memberSecretKey)) ||
       (await maskVaultSecrets(deps.records.vault, serializedReply)) !== serializedReply
     ) {
       await recordHostFailure(
@@ -1366,7 +1405,7 @@ async function handleChannelInbound(
   const [workspace, botSettings, memberSecrets] = await Promise.all([
     ensureBotMemberWorkspace(deps.config.dataDir, member.id).catch(() => null),
     botStore ? botStore.getSettings().catch(() => null) : Promise.resolve(null),
-    botStore ? botStore.listSecrets(member.id).catch(() => []) : Promise.resolve([]),
+    sealedCopiesOf(botStore, member.id),
   ]);
   const credential = credentialFor?.(member.id) ?? null;
   const result = await callBot(deps.config.dataDir, {
@@ -1384,7 +1423,9 @@ async function handleChannelInbound(
     ...(workspace ? { workspace } : {}),
     limits: { concurrencyLimit: botSettings?.concurrency_limit ?? 4 },
     ...(credential ? { mcpDelegation: credential } : {}),
-    ...(memberSecrets.length > 0 ? { memberSecrets } : {}),
+    // A message from the chat platform comes with no key of his: his bot opens his saved secrets only while a request of his own Circle
+    // is live and the host holds the key that came with it
+    ...(memberSecrets ? { memberSecrets } : {}),
   });
   if (result.status >= 400) {
     const mapped = mapHostError(result.status, result.body);
@@ -1494,7 +1535,10 @@ export async function handleBotChannel(
           );
         }
       }
-      const workspace = await ensureBotMemberWorkspace(deps.config.dataDir, member.id).catch(() => null);
+      const [workspace, memberSecrets] = await Promise.all([
+        ensureBotMemberWorkspace(deps.config.dataDir, member.id).catch(() => null),
+        sealedCopiesOf(deps.records.bot, member.id),
+      ]);
       const credential = credentialFor?.(member.id) ?? null;
       const result = await callBot(deps.config.dataDir, {
         owner: member.id,
@@ -1510,6 +1554,7 @@ export async function handleBotChannel(
         route: { source: 'channel', issuer, subject: op.subject },
         ...(workspace ? { workspace } : {}),
         ...(credential ? { mcpDelegation: credential } : {}),
+        ...(memberSecrets ? { memberSecrets } : {}),
       });
       if (result.status >= 400) {
         const mapped = mapHostError(result.status, result.body);

@@ -941,9 +941,25 @@ pages and tools described elsewhere in this README are what exists.
     passed on to the host once more and answered `200`, a different one is `409 BOT_CONFLICT` and is not passed on. An answer
     is recorded before it is passed on; one that could not be delivered (the host is away) stays the answer, and the same one
     sent again is delivered; it cannot be changed to another.
+23. **The secrets a member saved in his own Circle reach his bot with his own key, which the Hub keeps nowhere** (`personal-bot.ts`,
+    `bot-sync.ts`; decision of 2026-11-28 on the goal page's step 17, "已定"). His Circle seals each named secret of its own store with a
+    key it made itself and keeps the sealed copies here through `PUT`/`DELETE /api/bot/v1/member-secrets/<NAME>` (a `bot-member-secret@1`
+    holding an `encrypted-blob@1`; the Hub checks the shape and never reads a ciphertext). Every call he makes to `POST /api/bot/v1` carries
+    the key in the header `Bot-Member-Secret-Key` (43 base64url characters, a 32-byte key); a header that is anything else is
+    `400 BOT_INVALID_REQUEST`, and the answer does not repeat it. The frame handed to the host for a call of his has two fields for this:
+    `memberSecrets`, his own sealed copies (an array, empty when he has none; left out only when they could not be read, so that a host does not
+    take a failed read for "none"), and `memberSecretKey`, the key that came with this call when one did. The key is kept nowhere: not in a record,
+    a queue row, the log, telemetry, the call log or an error text (`recordHostFailure` masks it in a host's failure text as it masks the vault's
+    secrets, and an answer of the host that carries it is a `502`, as one that carries the model's key is). The frames of the chat channel
+    (`inbound`, `decide`) carry `memberSecrets` and never a key: the host holds a member's key only while a request of his is queued or
+    running, so a request that comes from the chat platform runs with his passwords only while a request of his own Circle is live, and without
+    them otherwise. One member's frames carry only his own copies and only the key of his own call (`hub/server/bot-member-secrets.test.ts`, which
+    also looks for the key in the database, the call log, the files and the log after calls that failed).
 
 ## Limits
 
+- A member's sealed copies travel in every frame for him and the host refuses a frame over 128 KiB (`BOT_INVALID_REQUEST`, "the body is too large"
+  to the member): several hundred secrets of ordinary length fit, and `PUT /api/bot/v1/member-secrets` bounds neither their number nor their size.
 - No per-user rate limit or concurrency cap; the process-wide body budget bounds the memory request bodies take. An
   explicitly configured internal listener needs network restrictions and, if required, a TLS proxy.
 - `handler` used without `listen()` checks Host against `config.port` (0 accepts nothing).
