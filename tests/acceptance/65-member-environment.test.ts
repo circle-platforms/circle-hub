@@ -13,7 +13,9 @@
 //     start a compile on the owner's booking; one the owner shared it with can;
 //   - an environment whose program no administrator registered is registered and says plainly that on-device verification is not
 //     possible yet, what is missing and who can supply it;
-//   - a member cannot make an administrator's environment his by registering its name, nor another member's.
+//   - a member cannot make an administrator's environment his by registering its name (its executor given to others, given to nobody, or
+//     taken back from everybody), nor another member's; the member who registered his own environment registers it again (an updated
+//     inventory) and it stays his, bound once.
 // Synthetic names and addresses only; no device is read or written.
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
@@ -28,6 +30,10 @@ const skip = COMPILE_SKIP;
 // The story's helpers write the plans of a compile for the bed of the story's world, so the member's environment is that bed's name: the
 // administrator's executor of it is first the takeover the Hub refuses, and then set aside, the way an administrator retires one.
 const ENVIRONMENT = BED;
+/** The name of an environment whose executor an administrator registered and gave to nobody. */
+const NOBODYS_ENVIRONMENT = 'bed-nobodys';
+/** A second environment of the member, with a verification program of its own. */
+const REBOUND_ENVIRONMENT = 'bed-rebind';
 const COMPONENT = '/components/automation-platform/mcp';
 
 interface Answer { isError: boolean; text: string; data: Record<string, any> }
@@ -102,13 +108,29 @@ describe('scenario 65: a member\'s environment is one environment for the compon
     await closeCompileBed();
   });
 
-  test('while the administrator\'s executor of the environment is given to others, nobody else can make it his by registering its name', async () => {
+  test('nobody can make an administrator\'s environment his by registering its name: not while its executor is given to others, not when it was given to nobody, not after every assignment was taken back', async () => {
     for (const who of [maker, colleague]) {
       const refused = await (await door(who)).call('bed/register', { inventory: inventory(ENVIRONMENT, gateway) });
       assert.equal(refused.isError, true, refused.text);
       assert.match(refused.text, /是管理员登记的，没有分配给你/);
     }
     assert.deepEqual(await hub().leases.registrations('bed/'), [], 'nothing was registered to anybody');
+    // An executor an administrator registered and gave to nobody is no more free to claim: the first member who writes its name does not get it.
+    const registry = hub().hub.dispatch!.registry;
+    const nobodys = (await registry.add(hub().admin.principal, {
+      ...(await registry.readSource(bed.executor))!.source,
+      target: NOBODYS_ENVIRONMENT,
+      resources: MANIFEST_DOC.beds[0]!.devices.map((device) => 'bed/' + NOBODYS_ENVIRONMENT + '/' + device.name),
+    })).id;
+    assert.equal((await hub().records.authorizations.history({ permission: 'resource_assign', object: nobodys, limit: 1, cursor: null })).items.length, 0, 'nobody was ever given it');
+    for (const who of [maker, colleague]) {
+      const refused = await (await door(who)).call('bed/register', { inventory: inventory(NOBODYS_ENVIRONMENT, gateway) });
+      assert.equal(refused.isError, true, who.user.name + ': ' + refused.text);
+      assert.match(refused.text, /是管理员登记的，没有分配给你/);
+      assert.match(refused.text, new RegExp('测试环境 ' + NOBODYS_ENVIRONMENT + ' '), 'the answer names the environment he wrote');
+    }
+    assert.deepEqual(await hub().leases.registrations('bed/'), [], 'nothing was registered for the executor nobody was given');
+    assert.deepEqual(await executorsOf(NOBODYS_ENVIRONMENT).then((found) => found.map((entry) => entry.id)), [nobodys], 'and no other executor was made for it');
     // The administrator retires his own executor of it, as he does when a member's environment replaces it.
     for (const who of [bed.member, bed.other]) await hub().records.authorizations.unassignResource(hub().admin.principal, bed.executor, who.user.id);
     await hub().hub.dispatch!.registry.disable(hub().admin.principal, bed.executor);
@@ -301,5 +323,43 @@ describe('scenario 65: a member\'s environment is one environment for the compon
       assert.match(String(refused.out.errors?.[0]?.message), /只有能用这套环境的账户可以读/, name);
     }
     assert.equal((await searchWith(reader, 'synthetic-open-inventory')).isError, false, 'and a document that is no environment\'s is read as before');
+  });
+
+  test('the owner registers his environment again with an updated inventory: it stays his, bound once; when the registration of the name was withdrawn he gets it back only because he may use the executor the Hub made for it', async () => {
+    const registry = hub().hub.dispatch!.registry;
+    // A second environment with a program of its own, at one more listener of the stand-in: no other executor covers its name.
+    const address = await bed.anotherGatewayAddress();
+    await registry.add(hub().admin.principal, { ...(await registry.readSource(program))!.source, endpoint: address, target: 'synthetic-program-two' });
+    const bound = async () => (await executorsOf(REBOUND_ENVIRONMENT)).filter((entry) => entry.source.precheck_context.bound_program !== undefined);
+    const first = await (await door(maker)).call('bed/register', { inventory: inventory(REBOUND_ENVIRONMENT, address) });
+    assert.equal(first.isError, false, first.text);
+    assert.equal(first.data.on_device_verification.bound, true, first.text);
+    const [before, ...others] = await bound();
+    assert.ok(before !== undefined && others.length === 0, 'one executor was made for the environment');
+    assert.equal(await hub().records.authorizations.isActive('resource_assign', maker.user.id, before.id), true, 'and given to its owner');
+    // An updated inventory of the same environment (an address of the devices' network reserved) is registered by its owner again.
+    const updated = { ...inventory(REBOUND_ENVIRONMENT, address), reserved_ips: ['192.0.2.100'] };
+    const again = await (await door(maker)).call('bed/register', { inventory: updated });
+    assert.equal(again.isError, false, again.text);
+    assert.equal(again.data.on_device_verification.bound, true, again.text);
+    const [after, ...more] = await bound();
+    assert.deepEqual(more, [], 'still one executor for the environment');
+    assert.equal(after!.id, before.id, 'the executor he was given is the one that follows the updated inventory');
+    assert.notEqual(after!.source.manifest_sha256, before.source.manifest_sha256, 'its inventory is the updated one');
+    // The administrator withdraws the registration of the name; the executor stays and covers the name. Whoever may not use it is stopped,
+    // the owner is not, because he may use it.
+    const withdrawn = await bed.world.cli(bed.admin, ['lease', 'unregister', 'bed/' + REBOUND_ENVIRONMENT + '/', '--reason', '合成：管理员撤销这个环境名的登记']);
+    assert.equal(withdrawn.code, 0, withdrawn.text);
+    assert.deepEqual(await hub().leases.registrations('bed/' + REBOUND_ENVIRONMENT + '/'), [], 'nobody owns the name now');
+    await hub().records.authorizations.unassignResource(hub().admin.principal, before.id, maker.user.id);
+    const stopped = await (await door(maker)).call('bed/register', { inventory: updated });
+    assert.equal(stopped.isError, true, stopped.text);
+    assert.match(stopped.text, /是管理员登记的，没有分配给你/, 'not given the executor that covers the name, even its former owner is stopped');
+    assert.deepEqual(await hub().leases.registrations('bed/' + REBOUND_ENVIRONMENT + '/'), [], 'and nothing was registered');
+    await hub().records.authorizations.assignResource(hub().admin.principal, before.id, maker.user.id);
+    const back = await (await door(maker)).call('bed/register', { inventory: updated });
+    assert.equal(back.isError, false, back.text);
+    assert.deepEqual((await hub().leases.registrations('bed/' + REBOUND_ENVIRONMENT + '/')).map((row) => row.owner), [maker.user.id], 'the name is his again');
+    assert.equal((await bound()).length, 1, 'and still one executor');
   });
 });

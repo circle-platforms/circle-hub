@@ -1,7 +1,7 @@
-// The claim guard (hub/server/assemble/claim-guard.ts): a member who was not given the environment of an administrator's executor
-// that the administrator gave to others cannot make it his by registering its name, and with it cannot assign the executor to
-// anybody; an administrator, a member who was given the executor (by himself, by his team or by everyone), a member who claims the
-// name of an executor nobody was given yet (the environment is still being onboarded) and a member who claims a name no executor
+// The claim guard (hub/server/assemble/claim-guard.ts): a member cannot make the environment of an administrator's executor his by
+// registering its name, and with it cannot assign the executor to anybody. A prefix an executor covers is claimed only by a member
+// who may use it (it is given to him, to a team of his or to everyone), whether or not the executor was ever given to anybody and
+// whether or not it is enabled; an administrator, a member who may use the executor and a member who claims a name no executor
 // covers are not stopped.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -10,7 +10,7 @@ import { LeaseService } from '../../leases/api.ts';
 import { ExecutorRegistry } from '../../dispatch/api.ts';
 import { definition } from '../../dispatch/testing/definition.ts';
 import { openTestRecords } from '../../testing/records.ts';
-import { coveringExecutors, createClaimGuard, isGiven, notGivenSentence, unassignedOwners, everGiven } from './claim-guard.ts';
+import { coveringExecutors, createClaimGuard, notGivenSentence, unassignedOwners } from './claim-guard.ts';
 
 async function world(t: import('node:test').TestContext) {
   const records = await openTestRecords();
@@ -76,26 +76,38 @@ test('a member who was given the executor may claim the environment: by himself,
   assert.ok((await third.claim(third.stranger, 'synthetic-bed')).ok, 'given to everyone');
 });
 
-test('an executor an administrator gave to nobody is an environment still being onboarded: its first claimant is its owner, as the page says', async (t) => {
+test('an executor an administrator registered and gave to nobody is not claimed by the first member who registers its name', async (t) => {
   const w = await world(t);
-  assert.ok((await w.claim(w.member, 'synthetic-bed')).ok, 'the member who set it up registers it to his name');
-  const second = await w.claim(w.stranger, 'synthetic-bed');
-  assert.ok(!second.ok);
-  assert.match(second.message, /已经有主人/, 'the second claimant meets the registration, not the guard');
-  // The administrator who gave it to somebody afterwards does not take the registration away; the report names it.
+  assert.equal((await w.records.authorizations.history({ permission: 'resource_assign', object: w.executor.id, limit: 1, cursor: null })).items.length, 0, 'nobody was ever given it');
+  for (const who of [w.member, w.stranger]) {
+    const refused = await w.claim(who, 'synthetic-bed');
+    assert.ok(!refused.ok && refused.code === 'LEASE_UNAVAILABLE');
+    assert.equal(refused.message, notGivenSentence('synthetic-bed'));
+    assert.ok(!refused.message.includes(w.executor.id), 'the answer names no executor');
+  }
+  assert.deepEqual(await w.leases.registrations('bed/'), [], 'nothing was registered');
+  // Without the registration he owns no prefix: the rule that lets an owner assign an executor does not reach him.
+  await assert.rejects(w.records.authorizations.assignResource(w.member, w.executor.id, w.stranger.id), /只有管理员/);
+  assert.equal(await w.records.authorizations.isActive('resource_assign', w.stranger.id, w.executor.id), false);
+  // A disabled executor covers its name just the same, whether or not anybody was given it.
+  await w.registry.disable(w.admin, w.executor.id);
+  assert.ok(!(await w.claim(w.member, 'synthetic-bed')).ok, 'a disabled executor nobody was given covers its name too');
+  assert.deepEqual(await w.leases.registrations('bed/'), [], 'still nothing registered');
+  // The administrator hands the name over himself (he is never stopped); the report names the owner who was not given the executor.
+  const handed = await w.leases.register({ prefix: 'bed/synthetic-bed/', declaredPrefix: 'bed/', owner: w.member.id, by: w.admin.id, reason: '合成：管理员把这个环境名交给成员', admin: true });
+  assert.ok(handed.ok);
   const directDb = new Database(createPool(w.records.database));
   t.after(() => directDb.end());
   const rows = await unassignedOwners(w.records, await w.registry.bindings(), await new LeaseService(directDb).registrations('bed/'));
   assert.deepEqual(rows, [{ prefix: 'bed/synthetic-bed/', owner: w.member.id, executors: [w.executor.id] }]);
 });
 
-test('taking every assignment back opens nothing: an executor that was given to somebody once is claimed only by one it is given to', async (t) => {
+test('taking every assignment back opens nothing: an executor is claimed only by one it is given to', async (t) => {
   const w = await world(t);
   await w.records.authorizations.assignResource(w.admin, w.executor.id, w.friend.id);
   assert.ok(!(await w.claim(w.member, 'synthetic-bed')).ok);
   await w.records.authorizations.unassignResource(w.admin, w.executor.id, w.friend.id);
-  assert.equal(await isGiven(w.records, w.executor.id), false, 'nobody has it now');
-  assert.equal(await everGiven(w.records, w.executor.id), true, 'and it was given once');
+  assert.equal(await w.records.authorizations.isActive('resource_assign', w.friend.id, w.executor.id), false, 'nobody has it now');
   const after = await w.claim(w.member, 'synthetic-bed');
   assert.ok(!after.ok, 'an environment an administrator withdrew is not free for the first who asks');
   assert.match(after.message, /是管理员登记的，没有分配给你/);
@@ -111,6 +123,26 @@ test('the owner who was given the executor may assign it on, which is the design
   assert.ok((await w.claim(w.member, 'synthetic-bed')).ok);
   await w.records.authorizations.assignResource(w.member, w.executor.id, w.friend.id);
   assert.equal(await w.records.authorizations.isActive('resource_assign', w.friend.id, w.executor.id), true);
+});
+
+test('the binding flow keeps working: a member registers a new name, the executor the Hub makes for it is given to him, and registering the same environment again passes', async (t) => {
+  const w = await world(t);
+  assert.ok((await w.claim(w.member, 'fresh-bed')).ok, 'no executor covers a new name: he registers it');
+  // The Hub then makes the executor of that environment (the first enabled administrator's act, hub/server/assemble/environments.ts) and
+  // gives it to the member who registered it, who owns its prefix.
+  const made = await w.registry.add(w.admin, { ...definition('http://127.0.0.1:3/mcp'), target: 'fresh-bed', resources: ['bed/fresh-bed/a', 'bed/fresh-bed/b'] });
+  await w.records.authorizations.assignResource(w.member, made.id, w.member.id);
+  const guard = createClaimGuard({ records: w.records, executors: w.registry });
+  const again = { prefix: 'bed/fresh-bed/', declaredPrefix: 'bed/' };
+  assert.equal(await guard({ ...again, owner: w.member.id, by: w.member.id }), null, 'he may use the executor, so claiming the name again passes');
+  assert.equal(await guard({ ...again, owner: w.friend.id, by: w.friend.id }), notGivenSentence('fresh-bed'), 'a colleague who was not given it is stopped');
+  const colleague = await w.claim(w.friend, 'fresh-bed');
+  assert.ok(!colleague.ok);
+  assert.equal(colleague.message, notGivenSentence('fresh-bed'));
+  assert.deepEqual((await w.leases.registrations('bed/')).map((row) => [row.prefix, row.owner]), [['bed/fresh-bed/', w.member.id]], 'the registration is still his alone');
+  // Sharing is the assignment of the executor, which the owner makes: the colleague then may use it.
+  await w.records.authorizations.assignResource(w.member, made.id, w.friend.id);
+  assert.equal(await guard({ ...again, owner: w.friend.id, by: w.friend.id }), null);
 });
 
 test('an administrator is not stopped, and a name no executor covers is claimed as before', async (t) => {
