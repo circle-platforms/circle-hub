@@ -4,7 +4,7 @@ import { request as unixRequest, type IncomingMessage, type ServerResponse } fro
 import { connect as connectUnixSocket } from 'node:net';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { BotApprovalModeSchema, BotConversationStatusSchema, BotDecisionActionSchema, ChatOperationV2, type MemberSecretEnvelope } from '../../contracts/src/bot.ts';
+import { BotApprovalModeSchema, BotConversationStatusSchema, BotDecisionActionSchema, ChatOperationV2, type BotApprovalMode, type MemberSecretEnvelope } from '../../contracts/src/bot.ts';
 import type { ProtocolCode } from '../../contracts/generated/protocol-codes.ts';
 import { ActionKindSchema, BotMessageRoleSchema, BotModelProtocolSchema, EffectOutcomeSchema, ProvenanceTypeSchema } from '../../contracts/generated/vocabulary.ts';
 import { MemberBotInbound, MemberNotificationIntent, MemberNotificationReceipt } from '../../contracts/src/resources.ts';
@@ -623,6 +623,31 @@ async function keepHostReport(botStore: BotStore, memberId: string, body: unknow
   const report = hostReportOf(answer);
   if (Object.keys(report).length === 0) return;
   await botStore.recordHostState(memberId, { conversation_id: conversation, ...report }).catch(() => undefined);
+}
+
+/**
+ * The approval mode to tell the host with a message of the chat platform, and the conversation it is kept for. Such a message names no
+ * conversation: the host puts it in the member's current one, and says which that is when it is asked (`discover` answers `current`).
+ * So the Hub asks first and tells the mode it keeps for exactly that conversation, with the conversation named (`modeConversation`), so
+ * that the host sets it there and nowhere else, whichever conversation the message ends up in. For a conversation the Hub keeps nothing
+ * of it tells no mode, and the host works with the one it has. A host that does not say its current conversation leaves the Hub the rule
+ * that never weakens his setting on a guess (PgBotStore.modeOfCurrentConversation), told with no conversation named. The question is a
+ * frame of its own to the host, with the same model connection as the message; what the host answers to it is not kept.
+ */
+async function modeForInbound(
+  dataDir: string,
+  botStore: BotStore,
+  memberId: string,
+  connection: { config: unknown; configVersion: unknown },
+): Promise<{ mode: BotApprovalMode; conversation?: string } | null> {
+  const asked = await callBot(dataDir, { owner: memberId, op: { action: 'discover' }, config: connection.config, configVersion: connection.configVersion });
+  const current = asked.status === 200 && asked.body !== null && typeof asked.body === 'object' ? (asked.body as Record<string, unknown>).current : undefined;
+  if (typeof current === 'string' && CONVERSATION_ID.test(current)) {
+    const mode = (await botStore.conversationModes(memberId, [current])).get(current.toLowerCase());
+    return mode === undefined ? null : { mode, conversation: current.toLowerCase() };
+  }
+  const guessed = await botStore.modeOfCurrentConversation(memberId);
+  return guessed === null ? null : { mode: guessed };
 }
 
 export async function handleBot(
@@ -1450,13 +1475,15 @@ async function handleChannelInbound(
   }
   // The approval mode is the member's setting and the Hub keeps it: a message of the chat platform carries the mode kept for the conversation
   // it goes on in, as a send from Circle does, so a host that was away, restarted or never got the setting works with it. The adapter has
-  // no say in it. The message names no conversation (the host puts it in his current one, which the Hub does not see), so the Hub goes by
-  // the one he last worked in, never to the weaker mode on a guess (PgBotStore.modeOfCurrentConversation); an answer to a question goes on
-  // in the conversation of that question.
-  const keptMode = botStore
+  // no say in it. An answer to a question goes on in the conversation of that question; any other message goes in the conversation the
+  // host says is his current one (modeForInbound).
+  const kept = botStore
     ? answeredIn !== null
-      ? ((await botStore.getConversationState(member.id, answeredIn))?.mode ?? null)
-      : await botStore.modeOfCurrentConversation(member.id)
+      ? await botStore.conversationModes(member.id, [answeredIn]).then((modes) => {
+          const mode = modes.get(answeredIn.toLowerCase());
+          return mode === undefined ? null : { mode, conversation: answeredIn.toLowerCase() };
+        })
+      : await modeForInbound(deps.config.dataDir, botStore, member.id, { config, configVersion })
     : null;
   const [workspace, botSettings, memberSecrets] = await Promise.all([
     ensureBotMemberWorkspace(deps.config.dataDir, member.id).catch(() => null),
@@ -1472,7 +1499,7 @@ async function handleChannelInbound(
       text: op.text,
       files: op.files,
       ...(op.interaction ? { interaction: op.interaction } : {}),
-      ...(keptMode !== null ? { mode: keptMode } : {}),
+      ...(kept !== null ? { mode: kept.mode, ...(kept.conversation !== undefined ? { modeConversation: kept.conversation } : {}) } : {}),
     },
     config,
     configVersion,

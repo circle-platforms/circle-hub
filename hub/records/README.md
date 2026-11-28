@@ -481,8 +481,10 @@ Record kinds and schemas this package writes: `source_artifact@1`, `action@1` (v
     goes, as it did before); the statements are SELECT … FOR UPDATE and UPDATE of `pending_interaction`, `updated_at`, which the runtime grants
     allow (`bot-store-runtime.test.ts` runs them as that role). `conversationsOfInteraction` names, for one member, the conversations a question
     waits in or an answer is on record in for an interaction id; `answersTo` gives the answers on record to questions; and
-    `modeOfCurrentConversation` gives the mode to tell the host with a message that names no conversation: that of the conversation last
-    worked in when it is manual or when none is manual, null when it is auto and another is manual (the guess never weakens what he set).
+    `modeOfCurrentConversation` gives the mode to tell a host that does not say which conversation is the member's current one, with a message
+    that names no conversation: that of the conversation last worked in when it is manual or when none is manual, null when it is auto and
+    another is manual (the guess never weakens what he set). A host that says its current conversation is told the mode kept for exactly that
+    one (`conversationModes`).
 
 ## Following the append log (decision 146)
 

@@ -133,8 +133,11 @@ test('the channel door gives the host the same: an inbound message and a decisio
   assert.equal((await adapter({ action: 'inbound', subject: 'wx-alice', platformId: 'wx-msg-1', text: '帮我编译这张脑图' })).status, 200);
   assert.equal((await adapter({ action: 'decide', subject: 'wx-alice', platformId: 'wx-msg-2', conversation: randomUUID(), interactionId: 'ask-1', decision: 'allow_once' })).status, 200);
   const handed = frames.filter((frame) => frame.owner === alice.user.id);
-  assert.deepEqual(handed.map((frame) => frame.op.action), ['inbound', 'decide']);
-  for (const frame of handed) {
+  // The first frame is the Hub's own question to the host, which conversation is his current one: it is asked before a message that names
+  // no conversation, and brings no credential, because nothing is done for him with it.
+  assert.deepEqual(handed.map((frame) => frame.op.action), ['discover', 'inbound', 'decide']);
+  assert.equal(handed[0]!.mcpDelegation, undefined, 'the question the Hub asks brings no credential of his');
+  for (const frame of handed.slice(1)) {
     assert.deepEqual(Object.keys(frame.mcpDelegation ?? {}).sort(), ['token', 'url'], frame.op.action);
     assert.equal(frame.mcpDelegation?.url, hub.mcpUrl, frame.op.action);
     await listPacksWith(frame.mcpDelegation!);

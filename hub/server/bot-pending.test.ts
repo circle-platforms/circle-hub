@@ -25,7 +25,7 @@ after(async () => {
 
 interface Frame {
   owner: string;
-  op: { action: string; conversation?: string; mode?: BotApprovalMode; interactionId?: string; decision?: string; interaction?: { conversation?: string; interactionId: string; decision: string }; text?: string };
+  op: { action: string; conversation?: string; mode?: BotApprovalMode; modeConversation?: string; interactionId?: string; decision?: string; interaction?: { conversation?: string; interactionId: string; decision: string }; text?: string };
 }
 
 interface Question {
@@ -47,6 +47,8 @@ interface StandIn {
   waitsOn(owner: string): string | null;
   /** The host answers this action with this body (and no other) until it is told null. */
   answerWith(action: string, body: unknown): void;
+  /** Whether the host says, when it is asked (discover), which conversation is the member's current one, as `current`. It does not until told so. */
+  saysCurrent(says: boolean): void;
   stop(): Promise<void>;
   start(): Promise<void>;
 }
@@ -65,6 +67,7 @@ async function startHost(t: TestContext, hub: TestHub): Promise<StandIn> {
   const asks = new Map<string, Question>();
   const executed = new Map<string, string[]>();
   const overrides = new Map<string, unknown>();
+  let namesCurrent = false;
 
   const fresh = (owner: string): Conversation => {
     const made: Conversation = { id: randomUUID(), owner, mode: null, question: null };
@@ -107,7 +110,7 @@ async function startHost(t: TestContext, hub: TestHub): Promise<StandIn> {
     if (overrides.has(op.action)) return { status: 200, body: overrides.get(op.action) };
     switch (op.action) {
       case 'discover':
-        return { status: 200, body: { ...view(currentOf(owner)), last: 0 } };
+        return { status: 200, body: { ...view(currentOf(owner)), last: 0, ...(namesCurrent ? { current: currentOf(owner).id } : {}) } };
       case 'new': {
         const made = fresh(owner);
         if (op.mode !== undefined) made.mode = op.mode;
@@ -128,7 +131,9 @@ async function startHost(t: TestContext, hub: TestHub): Promise<StandIn> {
       }
       case 'inbound': {
         const found = currentOf(owner);
-        if (op.mode !== undefined) found.mode = op.mode;
+        // The mode is for the conversation the Hub named with it, or, when it named none, for the one the message goes in.
+        const told = op.modeConversation === undefined ? found : ownOf(owner, op.modeConversation);
+        if (op.mode !== undefined && told !== undefined) told.mode = op.mode;
         if (op.interaction !== undefined) {
           const named = op.interaction.conversation === undefined
             ? [...conversations.values()].find((one) => one.owner === owner && one.question?.interactionId === op.interaction!.interactionId)
@@ -175,6 +180,9 @@ async function startHost(t: TestContext, hub: TestHub): Promise<StandIn> {
     answerWith(action, body) {
       if (body === null) overrides.delete(action);
       else overrides.set(action, body);
+    },
+    saysCurrent(says) {
+      namesCurrent = says;
     },
     async stop() {
       if (!listening) return;
@@ -514,6 +522,72 @@ test('with several conversations, a message carries the mode of the one he last 
   assert.equal((await w.call(alice, { action: 'set_mode', conversation: newer, mode: 'auto' })).status, 200);
   assert.equal((await w.adapter(said('wx-alice'))).status, 200);
   assert.equal(modeOfLast(), 'auto');
+});
+
+test('a host that says which conversation is his current one is told the mode kept for exactly that conversation, named with it, whichever conversation he last worked in', async (t) => {
+  const w = await openHub(t);
+  const { host, alice, bob } = w;
+  const last = () => host.calls(alice.user.id, 'inbound').at(-1)!.op;
+  const older = await opened(w, alice);
+  const newer = (await w.call(alice, { action: 'new', request: randomUUID() })).body.conversation as string;
+  assert.notEqual(newer, older);
+  // The newer conversation is the host's current one. He sets it to manual while the host is away, and goes on in the older one, on auto.
+  await host.stop();
+  assert.equal((await w.call(alice, { action: 'set_mode', conversation: newer, mode: 'manual' })).body.host_told, false);
+  await host.start();
+  assert.equal((await send(w, alice, older)).status, 200);
+  assert.equal(host.modeOf(newer), 'auto', 'the host does not know what he set for its current conversation');
+
+  // A host that does not say its current conversation: the one he last worked in is on auto and another is on manual, so no mode is told on
+  // a guess, and the host acts in its current conversation without asking him. This is what asking the host first is for.
+  host.willAsk(alice.user.id, { interactionId: 'ask-0', command: COMMAND });
+  assert.equal((await w.adapter(said('wx-alice'))).status, 200);
+  assert.equal(last().mode, undefined);
+  assert.equal(last().modeConversation, undefined);
+  assert.deepEqual(host.ran(alice.user.id), [COMMAND]);
+
+  // A host that says it: the message carries the mode he set for that conversation, and names the conversation.
+  host.saysCurrent(true);
+  host.willAsk(alice.user.id, { interactionId: 'ask-1', command: COMMAND });
+  assert.equal((await w.adapter(said('wx-alice'))).status, 200);
+  assert.equal(last().mode, 'manual', 'the mode he set for the conversation the message goes in');
+  assert.equal(last().modeConversation, newer);
+  assert.deepEqual(host.ran(alice.user.id), [COMMAND], 'so the host asked him before it acted');
+  assert.equal(host.waitsOn(alice.user.id), 'ask-1');
+  assert.equal(host.modeOf(older), 'auto', 'the conversation he did not set is as it was');
+  // The question the Hub asked the host is a frame of its own, with the model connection and nothing of his message in it.
+  const question = host.calls(alice.user.id, 'discover').at(-1)!;
+  assert.deepEqual(question.op, { action: 'discover' });
+  assert.equal(JSON.stringify(question).includes('合成的话'), false);
+
+  // He sets it back to auto with the host away: the next message tells the host so, for that conversation.
+  await host.stop();
+  assert.equal((await w.call(alice, { action: 'set_mode', conversation: newer, mode: 'auto' })).body.host_told, false);
+  await host.start();
+  assert.equal(host.modeOf(newer), 'manual', 'the host still has the old setting');
+  assert.equal((await w.adapter({ action: 'decide', subject: 'wx-alice', platformId: randomUUID(), conversation: newer, interactionId: 'ask-1', decision: 'deny' })).status, 200);
+  host.willAsk(alice.user.id, { interactionId: 'ask-2', command: COMMAND });
+  assert.equal((await w.adapter(said('wx-alice'))).status, 200);
+  assert.equal(last().mode, 'auto');
+  assert.equal(last().modeConversation, newer);
+  assert.deepEqual(host.ran(alice.user.id), [COMMAND, COMMAND], 'he set auto, the host acts without asking');
+
+  // A current conversation the Hub keeps nothing of (a member who never called): no mode is told, the host works with its own.
+  host.willAsk(bob.user.id, { interactionId: 'ask-3', command: COMMAND });
+  assert.equal((await w.adapter(said('wx-bob'))).status, 200);
+  const frame = host.calls(bob.user.id, 'inbound')[0]!;
+  assert.equal('mode' in frame.op, false);
+  assert.equal('modeConversation' in frame.op, false);
+  assert.deepEqual(host.ran(bob.user.id), [COMMAND]);
+
+  // The host says a conversation of another member is his current one (a host that is wrong): nothing of the other member's setting is told.
+  assert.equal((await w.call(bob, { action: 'set_mode', conversation: await opened(w, bob), mode: 'auto' })).status, 200);
+  host.answerWith('discover', { id: 'bot', current: newer, version: '1.18.1' });
+  assert.equal((await w.call(alice, { action: 'set_mode', conversation: newer, mode: 'manual' })).status, 200);
+  assert.equal((await w.adapter(said('wx-bob'))).status, 200);
+  const wrong = host.calls(bob.user.id, 'inbound').at(-1)!;
+  assert.equal('mode' in wrong.op, false, 'the mode of a conversation that is not his is not told with his message');
+  host.answerWith('discover', null);
 });
 
 test('what the host says in its answer to a message of the chat platform is kept: a question it asks waits in what he reads, though the host goes away', async (t) => {

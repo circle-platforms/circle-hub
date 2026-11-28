@@ -252,13 +252,18 @@ test('bot channel enforces guards, handles inbound/next/receipt records and file
     assert.equal(in1.status, 200);
     assert.equal(in2.status, 200);
     assert.deepEqual(await in1.json(), { accepted: true });
-    const op1 = hostCalls[0].op as { action: string; request: string; text: string };
-    const op2 = hostCalls[1].op as { action: string; request: string; text: string };
+    // Before each message the Hub asks the host which conversation is the member's current one (a discover frame of its own, with nothing of
+    // the message in it), so that the message carries the approval mode kept for exactly that conversation; then the message follows.
+    assert.deepEqual(hostCalls.map((call) => (call.op as { action: string }).action), ['discover', 'inbound', 'discover', 'inbound']);
+    assert.deepEqual(hostCalls[0].op, { action: 'discover' });
+    assert.equal(hostCalls[0].owner, member.principal.id);
+    const op1 = hostCalls[1].op as { action: string; request: string; text: string };
+    const op2 = hostCalls[3].op as { action: string; request: string; text: string };
     assert.equal(op1.action, 'inbound');
     assert.match(op1.request, /^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
     assert.equal(op1.request, op2.request);
-    assert.equal(hostCalls[0].owner, member.principal.id);
-    assert.equal(hostCalls[0].configVersion, 2);
+    assert.equal(hostCalls[1].owner, member.principal.id);
+    assert.equal(hostCalls[1].configVersion, 2);
 
     // H3: Inbound verified & promoted staged file into member files and appended member-bot-inbound@1 declared record
     await assert.rejects(stat(stagedPath));

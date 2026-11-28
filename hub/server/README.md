@@ -1002,11 +1002,16 @@ pages and tools described elsewhere in this README are what exists.
     message of the chat platform or to the channel's `decide` is kept as it is for his own calls (`keepHostReport`), so a question the host asks
     in answer to a message of his chat account waits in what his computers read. (3) An `inbound` carries the kept approval mode in its `op`
     (`mode`), as a `send` does, and the adapter has no say in it: the channel's input has no `mode`, and a field it does not know is refused
-    (`400`). The message names no conversation, so the Hub goes by the one he last worked in (the conversation it last heard the host report on,
-    or he last set something on), and never lets that guess weaken what he set: that conversation's mode when it is manual, or when none of his
-    conversations is manual; no `mode` at all when it is auto and another of his is manual (the host then works with the mode it has); none either
-    when the Hub keeps no conversation of his. An `inbound` that carries an answer goes on in the conversation of that question, with that
-    conversation's mode. A `decide` carries no mode: the host asked, so it has the mode. (4) An answer that comes with a message of the chat
+    (`400`). The message names no conversation: the host puts it in the member's current one and says which that is when it is asked, so the
+    Hub first sends the host a `discover` frame of its own (the member as owner, the same model connection, nothing of the message) and reads
+    `current` from the answer (`modeForInbound`). The `op` then carries the mode the Hub keeps for exactly that conversation and names it
+    (`modeConversation`): the host sets the mode there and nowhere else, whichever conversation the message ends up in. A current
+    conversation the Hub keeps nothing of gets no `mode`, and the host works with the one it has. A host that does not say its current
+    conversation leaves the Hub a guess, told with no `modeConversation`: it goes by the one he last worked in (the conversation it last heard
+    the host report on, or he last set something on), and never lets that guess weaken what he set: that conversation's mode when it is manual,
+    or when none of his conversations is manual; no `mode` at all when it is auto and another of his is manual; none either when the Hub keeps
+    no conversation of his. An `inbound` that carries an answer goes on in the conversation of that question, with that conversation's mode
+    and its name in `modeConversation`. A `decide` carries no mode: the host asked, so it has the mode. (4) An answer that comes with a message of the chat
     platform (`interaction`) goes through the record of decision 22 as a `decide` does: the first answer counts, the same one goes through, a
     different one is `409 BOT_CONFLICT` and is not passed on. The record is of a conversation: the one the adapter names, or else the only
     conversation of his in which the Hub keeps a question with that id, or an answer to it; where there is none or more than one the answer is
