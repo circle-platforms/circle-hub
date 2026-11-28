@@ -451,10 +451,9 @@ export interface PlatformAnswer {
 
 export interface Platform {
   /**
-   * One call of a member's Circle to the platform, which it knows as an ordinary MCP server entry. The platform is reached with the one
-   * token it was started with; `as` goes into the tool's caller argument, and nothing else tells the platform whose Circle this is.
-   * `via` is whose Circle sends the call (as itself by default). Today the platform knows no credential of a member, so `via` cannot be
-   * told apart; when the platform checks who calls (a credential for each member), this is where the call is made as `via`.
+   * One call of a member's Circle to the platform, which it knows as an ordinary MCP server entry. `via` is whose Circle sends the call
+   * (as itself by default): the call goes out with the credential of `via`, and that credential is what tells the platform who calls.
+   * When `as` is somebody else, his identity is also written into the tool's caller argument: a member naming another one.
    */
   call(as: PlatformIdentity, tool: string, args?: Record<string, unknown>, via?: PlatformIdentity): Promise<PlatformAnswer>;
   close(): Promise<void>;
@@ -474,7 +473,7 @@ function stringsIn(value: unknown, into: string[] = []): string[] {
  */
 interface PlatformModule {
   AutomationPlatformStore: new () => unknown;
-  startAutomationPlatformHttp(options: { store: unknown; token?: string }): Promise<{ mcpUrl: string; close(): Promise<void> }>;
+  startAutomationPlatformHttp(options: { store: unknown; resolveCaller?: (token: string) => PlatformIdentity | null }): Promise<{ mcpUrl: string; close(): Promise<void> }>;
   connectAutomationPlatformMcpClient(options: { mcpUrl: string; token?: string }): Promise<{
     listTools(): Promise<{ tools: Array<{ name: string }> }>;
     call(name: string, args?: Record<string, unknown>): Promise<unknown>;
@@ -498,24 +497,36 @@ interface RawResult {
   structuredContent?: Record<string, unknown>;
 }
 
-async function openPlatform(): Promise<{ call(tool: string, args: Record<string, unknown>): Promise<RawResult>; tools(): Promise<string[]>; close(): Promise<void> }> {
+/** The member whose Circle only looks at what the platform lists. */
+const LOOKING: PlatformIdentity = { user_id: 'usr_story_looking', display_name: 'looking', teams: [], is_admin: false };
+
+async function openPlatform(): Promise<{
+  call(via: PlatformIdentity, tool: string, args: Record<string, unknown>): Promise<RawResult>;
+  tools(): Promise<string[]>;
+  close(): Promise<void>;
+}> {
   const platform = await platformModule();
-  const token = 'synthetic-platform-token';
-  const server = await platform.startAutomationPlatformHttp({ store: new platform.AutomationPlatformStore(), token });
-  try {
-    const client = await platform.connectAutomationPlatformMcpClient({ mcpUrl: server.mcpUrl, token });
-    return {
-      call: async (tool, args) => (await client.call(tool, args)) as RawResult,
-      tools: async () => (await client.listTools()).tools.map((tool) => tool.name),
-      close: async () => {
-        await client.close().catch(() => undefined);
-        await server.close();
-      },
-    };
-  } catch (error) {
-    await server.close();
-    throw error;
-  }
+  // The scene's directory of members: the credential of each and who it stands for. The platform asks it on every request.
+  const directory = new Map<string, PlatformIdentity>();
+  const credentialOf = (who: PlatformIdentity): string => 'synthetic-member-token-' + who.user_id;
+  const server = await platform.startAutomationPlatformHttp({ store: new platform.AutomationPlatformStore(), resolveCaller: (token) => directory.get(token) ?? null });
+  type Connected = Awaited<ReturnType<PlatformModule['connectAutomationPlatformMcpClient']>>;
+  const clients = new Map<string, Promise<Connected>>();
+  const clientOf = (who: PlatformIdentity): Promise<Connected> => {
+    const token = credentialOf(who);
+    directory.set(token, who);
+    let found = clients.get(token);
+    if (found === undefined) clients.set(token, (found = platform.connectAutomationPlatformMcpClient({ mcpUrl: server.mcpUrl, token })));
+    return found;
+  };
+  return {
+    call: async (via, tool, args) => (await (await clientOf(via)).call(tool, args)) as RawResult,
+    tools: async () => (await (await clientOf(LOOKING)).listTools()).tools.map((tool) => tool.name),
+    close: async () => {
+      for (const client of clients.values()) await client.then((open) => open.close()).catch(() => undefined);
+      await server.close();
+    },
+  };
 }
 
 /** The generic automation platform on a loopback port, with an empty store: its own exported start function. */
@@ -523,8 +534,7 @@ export async function startPlatform(): Promise<Platform> {
   const open = await openPlatform();
   return {
     async call(as, tool, args = {}, via = as) {
-      void via;
-      const result = await open.call(tool, { caller: as, ...args });
+      const result = await open.call(via, tool, { ...(as === via ? {} : { caller: as }), ...args });
       const data = result.structuredContent ?? {};
       const text = (result.content ?? []).map((block) => block.text ?? '').join('\n');
       return { isError: result.isError === true, said: [text, ...stringsIn(data)].join('\n'), data };
@@ -576,4 +586,37 @@ export function verdictOf(data: unknown, ids: readonly string[]): { can: string[
   };
   walk(data, '');
   return { can: [...can].sort(), cannot: [...cannot].sort() };
+}
+
+// ---------------------------------------------------------------- environments and original cases that name a device model
+
+/**
+ * An environment the way the platform takes it, where every kind of device has the model its devices show: one device for every unit
+ * asked for, with invented addresses of the documentation range. Like environmentOf, but the model is given for each kind.
+ */
+export function environmentWithModels(bedId: string, devices: ReadonlyArray<{ role: string; count: number; model: string }>) {
+  const base = environmentOf(
+    bedId,
+    devices.map(({ role, count }) => ({ role, count })),
+  );
+  const models = devices.flatMap(({ role, count, model }) => Array.from({ length: count }, () => ({ role, model })));
+  return { ...base, devices: base.devices.map((device, at) => ({ ...device, model: models[at]!.model })) };
+}
+
+/** One original case and what it needs of an environment: how many devices of each kind and, where the case names one, the model of a kind. */
+export interface ModelCase {
+  autoid: string;
+  devices?: Record<string, number>;
+  models?: Record<string, string>;
+}
+
+/**
+ * The need of one original case as the platform takes it (bed/match, case_requirements). The platform reads a model written in two ways:
+ * as a model for a kind of device that is also counted in devices ('per-kind'), or as a list of kind, model and count ('list').
+ */
+export function caseNeeding(one: ModelCase, form: 'per-kind' | 'list' = 'per-kind'): Record<string, unknown> {
+  if (form === 'per-kind') return { autoid: one.autoid, devices: one.devices ?? {}, ...(one.models === undefined ? {} : { models: one.models }) };
+  const plain = Object.fromEntries(Object.entries(one.devices ?? {}).filter(([role]) => one.models?.[role] === undefined));
+  const named = Object.entries(one.models ?? {}).map(([role, model]) => ({ role, model, count: one.devices?.[role] ?? 1 }));
+  return { autoid: one.autoid, devices: plain, ...(named.length === 0 ? {} : { device_models: named }) };
 }

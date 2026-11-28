@@ -30,8 +30,26 @@ import {
   memberOf,
   openKnowledgeBed,
   readVersionNodes,
+  type Heard,
 } from './support/knowledge.ts';
 import { lacks } from './support/story-hub.ts';
+import {
+  COMPILED,
+  SPEC,
+  askWhichCasesChange,
+  flowsOf,
+  isSpecSource,
+  openNoManualScene,
+  openTwoLineScene,
+  readNewVersion,
+  readSkillText,
+  readSpecSource,
+  setUpSpecSource,
+  type NoManualScene,
+  type SweepItem,
+  type Swept,
+  type TwoLineScene,
+} from './support/new-version.ts';
 
 const cleanups = cleanup();
 let postgres: TemporaryPostgres;
@@ -103,7 +121,7 @@ test('S15-1 新版本的命令树问得到，而且是新版本自己的，不�
 test('S15-2 设备上要装新版本：他占用环境以后，Circle 自己装，装完设备上是新版本，他还占着这套环境', PLATFORM, async () => {
   await withPlatform(async (platform) => {
     const w = await heldWithOldBuild(platform);
-    const installed = await w.desk.upgrade(w.bed, BUILD.next);
+    const installed = await w.desk.install(w.bed, BUILD.next);
     assert.equal(installed.isError, false, installed.said);
     assert.deepEqual(Object.values(platform.fleet.builds()), [BUILD.next, BUILD.next], '装完以后被测设备上是新版本');
     const after = seenIn(await w.desk.list(), w.bed);
@@ -115,7 +133,7 @@ test('S15-2 设备上要装新版本：他占用环境以后，Circle 自己装�
 test('S15-2 设备上要装新版本：由自动化环境组件调用版本服务器升级，设备拿到的是版本服务器上新版本的内容', PLATFORM, async () => {
   await withPlatform(async (platform) => {
     const w = await heldWithOldBuild(platform);
-    assert.equal((await w.desk.upgrade(w.bed, BUILD.next)).isError, false);
+    assert.equal((await w.desk.install(w.bed, BUILD.next)).isError, false);
     const stored = platform.versions.stored(BUILD.next);
     for (const device of ['dut0', 'dut1']) {
       const got = platform.fleet.received(device);
@@ -150,7 +168,7 @@ test('S15-2 设备上要装新版本：没分享给他的成员不能往这套�
   await withPlatform(async (platform) => {
     const w = await heldWithOldBuild(platform);
     const x = platform.person('x');
-    const told = await platform.desk(x).upgrade(w.bed, BUILD.next);
+    const told = await platform.desk(x).install(w.bed, BUILD.next);
     assert.deepEqual(
       lacking({ '被拒绝': told.isError, '设备一台也没动': !platform.fleet.touched() }),
       [],
@@ -163,7 +181,7 @@ test('S15-2 设备上要装新版本：没分享给他的成员，写上占用�
   await withPlatform(async (platform) => {
     const w = await heldWithOldBuild(platform);
     const x = platform.person('x');
-    const told = await platform.desk(x, { claiming: w.m }).upgrade(w.bed, BUILD.next);
+    const told = await platform.desk(x, { claiming: w.m }).install(w.bed, BUILD.next);
     assert.deepEqual(
       lacking({ '被拒绝': told.isError, '设备一台也没动': !platform.fleet.touched() }),
       [],
@@ -178,7 +196,7 @@ test('S15-2 设备上要装新版本：这套环境被同事占着时，不往�
     const m = platform.person('m', { teams: [TEAM] });
     await platform.provide(a, 'bed-hold', {}, [{ team: TEAM }]);
     assert.equal((await platform.desk(a).acquire('bed-hold')).isError, false, 'setup: 成员甲占着这套环境');
-    const told = await platform.desk(m).upgrade('bed-hold', BUILD.next);
+    const told = await platform.desk(m).install('bed-hold', BUILD.next);
     assert.deepEqual(
       lacking({ '被拒绝': told.isError, '设备一台也没动': !platform.fleet.touched() }),
       [],
@@ -228,27 +246,191 @@ test('S15-3 新旧两个版本的命令一样：名单里没有命令（今天�
   for (const path of [COMMAND_CHANGES.removed, COMMAND_CHANGES.changed, ...COMMAND_CHANGES.unchanged]) assert.ok(!told.said.includes(path), path + ' 没有变，不该在名单里\n' + told.said);
 });
 
-// S15-3, 等上一版自动化用例的对照入口定下来. The goal: of the automation cases compiled with the previous version, Circle lists
-// the ones that must change because a command changed, and fixes them. The part that is the Hub's: it names, for every changed
-// command, the cases of the previous version that use it (the document, the node and the title of the original case, and the
-// automation case compiled from it), so that Circle knows which to rewrite; the rewriting is the model's and the Hub verifies the
-// new cases when they are submitted. Today the sweep counts the cases attached to every changed command ("删除 0 条") but a case
-// is attached only after an administrator seeded the version line and a run located its mind map in it, and the sweep knows the
-// original cases, not the automation cases compiled from them. The test will compile one case that uses the changed command with
-// the older build, run the sweep over the two builds, and check that the answer names that case and no other.
-test.todo('S15-3 上一版的自动化用例里，哪些因为命令变了要改：Hub 列出受影响的用例，Circle 改好（等上一版自动化用例的对照入口定下来）');
+// S15-3, the automation cases of the previous version. The goal: of the automation cases of the previous version, Circle lists the ones
+// that must change because a command changed, and changes them. The part that is the Hub's is the list and what the model is told to
+// do with it; the changing is the model's own work in Circle (a new compile of those cases against the new version, which step 13 tests).
+// The Hub has no entry that checks or accepts "a case that was changed" as such: a changed case is handed in as the compile of that case.
+// The tests below read what the model is told, the entry text of the maintenance sweep, as Circle reads it with get_nodes.
+
+test('S15-3 上一版的自动化用例里，哪些因为命令变了要改：维护巡检的说明要 Circle 把受影响的用例按结论转述给他，被删的和被改的命令分开说', async () => {
+  const skill = await readSkillText(member, 'maintenance-sweep');
+  assert.deepEqual(
+    lacks(skill, {
+      '要 Circle 转述每条结论': /转述/,
+      '说被删命令的用例': /已删除|被删/,
+      '说被改命令的用例': /定义有差异|被改|改了/,
+    }),
+    [],
+    'Circle 读到的维护巡检说明：\n' + skill,
+  );
+});
+
+test('S15-3 上一版的自动化用例里，哪些因为命令变了要改，Circle 改好：命令被删的用例，说明要 Circle 改写或者停用', async () => {
+  const skill = await readSkillText(member, 'maintenance-sweep');
+  assert.match(skill, /(已删除|被删)[^\n]{0,80}(改写|改成|停用)/, 'Circle 读到的维护巡检说明里，命令被删的用例没有写要改写或者停用：\n' + skill);
+});
+
+test('S15-3 上一版的自动化用例里，哪些因为命令变了要改，Circle 改好：命令被改的用例也要改，说明要 Circle 按新版本的命令定义把它们改好，不是只当提示看一眼', async () => {
+  const skill = await readSkillText(member, 'maintenance-sweep');
+  const changed = skill.split('\n').filter((line) => /command_changed|定义有差异|被改/.test(line)).join('\n');
+  assert.match(changed, /改写|改成|改好|重新编译|重编|改动/, '维护巡检说明里，命令被改的用例只是提示，没有写要 Circle 改好。Circle 读到的这一段：\n' + changed);
+});
+
+test('S15-3 上一版的自动化用例里，哪些因为命令变了要改，Circle 改好：要改的是上一版的自动化用例，说明要 Circle 找到这些用例对应的自动化用例并改好（用新版本重新编译）', async () => {
+  const skill = await readSkillText(member, 'maintenance-sweep');
+  assert.match(
+    skill,
+    /自动化用例[^。\n]{0,60}(改|重新编译|重编)|(改|重新编译|重编)[^。\n]{0,60}自动化用例/,
+    '维护巡检说明没有提到要改的是上一版的自动化用例（说明共 ' + skill.length + ' 个字符，里面没有「自动化用例」和改、重新编译连在一起的话）',
+  );
+});
+
+// What is left of the first half is the list itself, with the automation cases of the previous version in it. The scene is support/new-version.ts:
+// two version lines on the build site, the old one seeded and holding three automation cases (one uses the command that is gone, one the command
+// whose definition changed, one a command that did not change), the new one with its command tree only. The member asks the maintenance sweep over
+// the two builds and reads the cases it names: the title and the automation number of each, and what changed in its command. The first assertion of
+// each test is that the scene is as built (the Hub holds the three cases of the old build under their commands): a failure after that is the answer's.
+let twoLines: Promise<TwoLineScene> | null = null;
+const lines = (): Promise<TwoLineScene> => (twoLines ??= openTwoLineScene(cleanups, postgres));
+let sweepOnce: Promise<Swept> | null = null;
+const swept = async (): Promise<Swept> => {
+  const scene = await lines();
+  return (sweepOnce ??= askWhichCasesChange(scene));
+};
+const TWO_LINES = { timeout: 300_000 } as const;
+/** The item of the answer that names a case: by its title or its automation number. */
+const itemOfCase = (sweep: Swept, kase: { title: string; autoid: string }): SweepItem | undefined => sweep.items.find((item) => item.text.includes(kase.title) || item.text.includes(kase.autoid));
+const namesCase = (sweep: Swept, kase: { title: string; autoid: string }): boolean => itemOfCase(sweep, kase) !== undefined || sweep.said.includes(kase.title) || sweep.said.includes(kase.autoid);
+const answerOf = (sweep: Swept): string =>
+  '成员看到的回答：\n' +
+  sweep.asked.text +
+  '\n（回答里列出的用例 ' + sweep.items.length + ' 条；Hub 里旧版本的用例视图按命令数到 ' + Object.values(sweep.casesUnder).reduce((sum, count) => sum + count, 0) + ' 个用例，版本差的视图给旧版本的命令附着了 ' + (sweep.attachedByTheDifference ?? '未知') + ' 个）';
+
+test('S15-3 新旧版本的命令有变化：Hub 列出上一版的自动化用例里用到被删命令的那一条，写明它用的命令被删除了，说清是哪一条用例（标题和自动化编号）', TWO_LINES, async () => {
+  const sweep = await swept();
+  assert.deepEqual(sweep.sceneLacks, [], '场景没有准备好：旧版本的根里没有挂着这三个用例');
+  const item = itemOfCase(sweep, COMPILED.removed);
+  assert.deepEqual(
+    lacks(item?.text ?? sweep.said, {
+      '列出这条用例的标题': new RegExp(escaped(COMPILED.removed.title)),
+      '列出这条用例的自动化编号': new RegExp(escaped(COMPILED.removed.autoid)),
+      '写明它用的命令是被删除的': new RegExp(escaped(COMPILED.removed.command) + '[^\\n]{0,30}删除'),
+    }),
+    [],
+    '被删命令 ' + COMPILED.removed.command + ' 下有一条上一版的自动化用例，回答没有把它列出来。' + answerOf(sweep),
+  );
+});
+
+test('S15-3 新旧版本的命令有变化：Hub 列出上一版的自动化用例里用到被改命令的那一条，写明它用的命令被修改了，说清是哪一条用例（标题和自动化编号）', TWO_LINES, async () => {
+  const sweep = await swept();
+  assert.deepEqual(sweep.sceneLacks, [], '场景没有准备好：旧版本的根里没有挂着这三个用例');
+  const item = itemOfCase(sweep, COMPILED.changed);
+  assert.deepEqual(
+    lacks(item?.text ?? sweep.said, {
+      '列出这条用例的标题': new RegExp(escaped(COMPILED.changed.title)),
+      '列出这条用例的自动化编号': new RegExp(escaped(COMPILED.changed.autoid)),
+      '写明它用的命令是被修改的': new RegExp(escaped(COMPILED.changed.command) + '[^\\n]{0,30}修改'),
+    }),
+    [],
+    '被改命令 ' + COMPILED.changed.command + ' 下有一条上一版的自动化用例，回答没有把它列出来。' + answerOf(sweep),
+  );
+});
+
+test('S15-3 新旧版本的命令有变化：没用到被删、被改命令的用例不在名单里，被删命令的用例不会说成被改，被改命令的用例不会说成被删', TWO_LINES, async () => {
+  const sweep = await swept();
+  assert.deepEqual(sweep.sceneLacks, [], '场景没有准备好：旧版本的根里没有挂着这三个用例');
+  // The list must name the two cases that do use them, or an empty list would pass for the case that does not.
+  assert.ok(namesCase(sweep, COMPILED.removed) && namesCase(sweep, COMPILED.changed), '名单里没有用到被删、被改命令的那两条用例，没用到的那条不在名单里没有意义。' + answerOf(sweep));
+  assert.ok(!namesCase(sweep, COMPILED.unchanged), '用的命令没有变的用例「' + COMPILED.unchanged.title + '」（' + COMPILED.unchanged.autoid + '）不该在名单里。' + answerOf(sweep));
+  const removed = itemOfCase(sweep, COMPILED.removed)?.text ?? '';
+  const changed = itemOfCase(sweep, COMPILED.changed)?.text ?? '';
+  assert.doesNotMatch(removed, new RegExp(escaped(COMPILED.removed.command) + '[^\\n]{0,30}修改'), '被删命令的用例说成了被改');
+  assert.doesNotMatch(changed, new RegExp(escaped(COMPILED.changed.command) + '[^\\n]{0,30}删除'), '被改命令的用例说成了被删');
+});
 
 // ------------------------------------------------------------------------------------------------------------------ S15-4
 
-// S15-4, 等 knowledge-flow 的设计定下来. The goal: the document server does not have the manual of the new version yet. The
-// answer says there is no manual and lets him choose: wait until the documents are published, or go on by force; going on by force
-// means the development's spec documents, the SVN and the like are set up as the knowledge source in knowledge-flow, hung under
-// the knowledge tree, and then the compile starts. The test will ask for a version that has a command tree but no manual, check
-// that the answer offers exactly these two ways, take the second, give a spec folder of the document server and a path of the SVN as
-// sources, and check that the compile starts on a tree that holds what those sources say, labelled as written from the spec and
-// not from a manual. Today the compile cannot start (the answer only says the version has no material yet and the
-// administrator must sync), and without knowledge-flow there is nothing to go on by force with.
-test.todo('S15-4 文档服务器上还没有新版本的手册：说明没有手册，让他选等文档发布或强行继续，强行继续就把 spec 文档、SVN 设成 knowledge-flow 的知识库源再编译（等 knowledge-flow 的设计定下来）');
+// S15-4. The document server does not have the manual of the new version yet. The answer says there is no manual and lets him choose:
+// wait until the documents are published, or go on anyway. Going on means the development's spec document (and the SVN, and the like)
+// is set up as a source of knowledge on knowledge-flow, hung on the knowledge tree of the new version, and then the compile starts.
+// The first two tests ask the Hub for the new version of this file's scene (a command tree on the build site, no manual on the document
+// server). The rest open a Hub of their own, with the spec document on the document server and the knowledge-flow workflow for the
+// member (support/new-version.ts): he sets the document up as a source and reads what he and another member then have. The SVN is not in
+// that scene; the spec document stands for "the spec documents, the SVN and the like". The source is personal: it is his, as a knowledge
+// base built on knowledge-flow is kept by whoever builds it.
+
+/** The facts the answer needs for the version that has no manual: that it has none, and for which version. */
+const NO_MANUAL = /没有[^。\n]{0,12}手册|手册[^。\n]{0,12}(没有|找不到|不存在|未找到|还没)/;
+
+test('S15-4 文档服务器上还没有新版本的手册：他要用新版本，回答说明新版本没有手册，写明是哪个版本', async () => {
+  const told = await askVersion(member, { build: builds.newer });
+  const version = '(' + escaped(builds.newer) + '|' + escaped(bed.site.LINE) + ')';
+  assert.deepEqual(
+    lacks(told.said, {
+      '说明没有手册': NO_MANUAL,
+      '说明是哪个版本没有手册（构建名或版本线和手册在同一句）': new RegExp(version + '[^。\\n]{0,60}手册|手册[^。\\n]{0,60}' + version),
+    }),
+    [],
+    '这个版本在构建站上有命令树，文档服务器上没有手册。成员的 Circle 显示给他的回答：\n' + told.text,
+  );
+});
+
+test('S15-4 文档服务器上还没有新版本的手册：回答让他选，等文档发布，或者强行继续', async () => {
+  const told = await askVersion(member, { build: builds.newer });
+  assert.deepEqual(
+    lacks(told.said, {
+      '说明他可以等文档发布': /等(待)?[^。\n，；]{0,20}(发布|上线|出来)/,
+      '说明他可以强行继续': /强行继续|强行|不等[^。\n]{0,12}继续|仍(然|要)?继续/,
+      '让他选（等，还是继续，由他定）': /等[^。\n]{0,30}(还是|或者|或)[^。\n]{0,30}继续|继续[^。\n]{0,30}(还是|或者|或)[^。\n]{0,30}等|请(他|你)?选择|二选一/,
+    }),
+    [],
+    '成员的 Circle 显示给他的回答：\n' + told.text,
+  );
+});
+
+let flowScene: Promise<NoManualScene> | null = null;
+const noManual = (): Promise<NoManualScene> => (flowScene ??= openNoManualScene(cleanups, postgres));
+let specSetUp: Promise<Heard> | null = null;
+/** He goes on without the manual: the spec document is set up as his source of knowledge, once for the scene. */
+const goesOn = async (): Promise<{ scene: NoManualScene; set: Heard }> => {
+  const scene = await noManual();
+  return { scene, set: await (specSetUp ??= setUpSpecSource(scene, scene.he)) };
+};
+const FLOW_SCENE = { timeout: 240_000 } as const;
+
+test('S15-4 强行继续：他把研发的 spec 文档设成 knowledge-flow 的知识库源，Hub 受理，这个源出现在他自己的知识库里', FLOW_SCENE, async () => {
+  const { scene, set } = await goesOn();
+  assert.equal(set.isError, false, '他把 spec 文档设成知识库源，Hub 不受理：\n' + set.said);
+  const flows = await flowsOf(scene, scene.he);
+  assert.ok(
+    flows.some(isSpecSource),
+    '设好以后，他自己列自己的知识库，没有这个源。他列出的：' + (flows.map((flow) => flow.uri).join('、') || '一个也没有') + '。Hub 对设源的回答：\n' + set.text,
+  );
+});
+
+test('S15-4 强行继续：这个源是他自己的，别的成员的知识库里没有它，也读不到它', FLOW_SCENE, async () => {
+  const { scene, set } = await goesOn();
+  assert.ok((await flowsOf(scene, scene.he)).some(isSpecSource), '准备：他自己要先有这个源，别人读不读得到才有意义。Hub 对设源的回答：\n' + set.text);
+  const theirs = await flowsOf(scene, scene.other);
+  assert.deepEqual(theirs.filter(isSpecSource), [], '别的成员的知识库里列出了他的源');
+  const read = await readSpecSource(scene, scene.other);
+  assert.equal(read.ok, false, '别的成员读到了他的源：\n' + read.text);
+});
+
+test('S15-4 强行继续：源挂到新版本的知识树上，他再编译时读到的新版本知识里有这份 spec 文档的内容', FLOW_SCENE, async () => {
+  const { scene, set } = await goesOn();
+  const read = await readNewVersion(scene.he, scene);
+  assert.equal(read.asked.isError, false, '设好源以后，他要用新版本，Hub 不该因为没有手册拦下他：\n' + read.asked.said);
+  assert.ok(read.said.includes(SPEC.text), '新版本的知识树里没有他设的 spec 文档的内容（' + SPEC.text + '）。Hub 对设源的回答：\n' + set.text);
+});
+
+test('S15-4 强行继续：他设的源只挂在他自己用的新版本知识里，别的成员读到的新版本知识里没有这份 spec 文档的内容', FLOW_SCENE, async () => {
+  const { scene, set } = await goesOn();
+  const mine = await readNewVersion(scene.he, scene);
+  assert.ok(mine.said.includes(SPEC.text), '准备：他自己读到的新版本知识里要有 spec 文档的内容，别人读不读得到才有意义。Hub 对设源的回答：\n' + set.text);
+  const theirs = await readNewVersion(scene.other, scene);
+  assert.ok(!theirs.said.includes(SPEC.text), '别的成员读到的新版本知识里有他的 spec 文档的内容');
+});
 
 // ------------------------------------------------------------------------------------------------------------------ S15-5
 
@@ -260,7 +442,7 @@ test('S15-5 设备装新版本失败：说明失败在哪台设备、哪一步�
   await withPlatform(async (platform) => {
     const w = await heldWithOldBuild(platform);
     platform.fleet.failAt('dut0', 'apply_image', 'synthetic write error');
-    const told = await w.desk.upgrade(w.bed, BUILD.next);
+    const told = await w.desk.install(w.bed, BUILD.next);
     assert.equal(told.isError, true, '装失败，回答是失败：\n' + told.said);
     assert.deepEqual(
       lacking({ '写明失败的设备 dut0': told.text.includes('dut0'), '写明失败在写入镜像这一步（apply_image）': told.text.includes('apply_image') }),
@@ -274,7 +456,7 @@ test('S15-5 设备装新版本失败：失败在别的设备、别的一步时�
   await withPlatform(async (platform) => {
     const w = await heldWithOldBuild(platform);
     platform.fleet.failAt('dut1', 'transfer_to_bed', 'synthetic connection reset');
-    const told = await w.desk.upgrade(w.bed, BUILD.next);
+    const told = await w.desk.install(w.bed, BUILD.next);
     assert.equal(told.isError, true, told.said);
     assert.deepEqual(
       lacking({
@@ -293,7 +475,7 @@ test('S15-5 设备装新版本失败：设备保持在能恢复的状态，失�
   await withPlatform(async (platform) => {
     const w = await heldWithOldBuild(platform);
     platform.fleet.failAt('dut0', 'apply_image', 'synthetic write error');
-    assert.equal((await w.desk.upgrade(w.bed, BUILD.next)).isError, true);
+    assert.equal((await w.desk.install(w.bed, BUILD.next)).isError, true);
     const calls = platform.fleet.calls();
     assert.deepEqual(
       lacking({
@@ -310,7 +492,7 @@ test('S15-5 设备装新版本失败：回答说明设备现在是什么状态�
   await withPlatform(async (platform) => {
     const w = await heldWithOldBuild(platform);
     platform.fleet.failAt('dut0', 'apply_image', 'synthetic write error');
-    const told = await w.desk.upgrade(w.bed, BUILD.next);
+    const told = await w.desk.install(w.bed, BUILD.next);
     assert.deepEqual(
       lacking({
         '说明怎么恢复': /恢复/.test(told.said),
@@ -326,7 +508,7 @@ test('S15-5 设备装新版本失败：没装成功的版本不写进登记，�
   await withPlatform(async (platform) => {
     const w = await heldWithOldBuild(platform);
     platform.fleet.failAt('dut0', 'apply_image', 'synthetic write error');
-    assert.equal((await w.desk.upgrade(w.bed, BUILD.next)).isError, true);
+    assert.equal((await w.desk.install(w.bed, BUILD.next)).isError, true);
     const listed = seenIn(await w.desk.list(), w.bed);
     assert.deepEqual(listed?.builds, [BUILD.old], '环境上显示的还是原来的版本：\n' + listed?.said);
     assert.equal(seenIn(await w.desk.match({ build: BUILD.next }), w.bed)?.fits, false, '对新版本仍然不合适');

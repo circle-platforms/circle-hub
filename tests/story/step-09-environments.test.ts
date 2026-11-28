@@ -263,6 +263,13 @@ test('S09-1 他能用的环境：写上别人的名字也看不到只有别人�
   });
 });
 
+// The tests of the component in this file start it themselves, on loopback, through the start function its pack exports. Missing now:
+// nothing starts it on an installed Hub (no part of the Hub's start-up, no circle-hub command), and the documentation skill does not
+// say where a member's Circle connects to it. The version server is in the same state, and the only catalog it can serve is one held
+// in memory.
+test.todo('S09-1 Hub 里已经有他能用的环境：他的 Circle 连上装好的 Hub，就用得到自动化环境管理组件（缺入口：组件只由测试代码启动，Hub 的启动流程和 circle-hub 的命令里都没有启动它的地方，文档技能里也没有写成员的 Circle 连到哪里）');
+test.todo('S09-3 环境空着但设备上装的不是要测的版本：装好的 Hub 上有版本服务器可用（缺入口：版本服务器只有保存在内存里的版本目录，没有读真实版本目录的实现，也没有启动它的命令）');
+
 // ---------------------------------------------------------------------------------------------------------------- S09-2
 // Target: there are test environments but others hold all of them. The component shows who holds each and for how long (every
 // person who may use the environment sees it, not only the administrator and the owner). No queue: he waits, or force-releases
@@ -402,8 +409,8 @@ test('S09-3 环境空着但设备上装的不是要测的版本：Circle 自己�
     const before = seenIn(await w.desk.match({ build: BUILD.next }), w.bed);
     assert.equal(before?.holder, null, '环境是空着的');
     assert.equal(before?.fits, false, '设备上装的是 ' + BUILD.old + '，不是要测的 ' + BUILD.next + '，不合适：\n' + before?.said);
-    const installed = await w.desk.upgrade(w.bed, BUILD.next);
-    assert.equal(installed.isError, false, 'Circle 自己装，不用他先答应：\n' + installed.said);
+    const installed = await w.desk.install(w.bed, BUILD.next);
+    assert.equal(installed.isError, false, 'Circle 自己装，没有装上：\n' + installed.said);
     assert.deepEqual(Object.values(platform.fleet.builds()), [BUILD.next, BUILD.next], '装完以后被测设备上是要测的版本');
     const after = seenIn(await w.desk.match({ build: BUILD.next }), w.bed);
     assert.equal(after?.fits, true, '装完以后这套环境对要测的版本合适：\n' + after?.said);
@@ -415,7 +422,7 @@ test('S09-3 环境空着但设备上装的不是要测的版本：Circle 自己�
 test('S09-3 环境空着但设备上装的不是要测的版本：装上的是版本服务器上要测的那个版本，设备拿到的内容和目录里的校验值对得上', PLATFORM, async () => {
   await withPlatform(async (platform) => {
     const w = await freeBedWithOldBuild(platform);
-    assert.equal((await w.desk.upgrade(w.bed, BUILD.next)).isError, false);
+    assert.equal((await w.desk.install(w.bed, BUILD.next)).isError, false);
     const stored = platform.versions.stored(BUILD.next);
     for (const device of ['dut0', 'dut1']) {
       const got = platform.fleet.received(device);

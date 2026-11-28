@@ -13,12 +13,12 @@
 //   S11-7   the devices hold configuration left from before
 //   S11-8   risky commands follow Circle's approval setting            Circle's side, not written here
 //   S11-9   the passwords of the jump host and the devices             Circle's side, not written here
-//   S11-10  the onboarding broke off halfway                            (todo: the Hub keeps no progress of an onboarding)
+//   S11-10  the onboarding broke off halfway                            (through the component: the progress it keeps for the environment)
 //   S11-11  the jump host has no Internet: copy the program with scp   (the text given to the model)
 //   S11-12  whose the environment is when the onboarding is done       (through the Hub's test-bed, and through the component)
 //   S11-13  the environment is not his, or somebody holds it           (live tests)
 //
-// The automation environment component (packs/system/automation-platform) is an MCP server of its own with ten tools whose names
+// The automation environment component (packs/system/automation-platform) is an MCP server of its own whose tools have names that
 // start with bed/. A member's Circle reads the jump host and the devices with its own terminal and hands what it read to the
 // component: it registers the environment under his name, asks for the check of it and, when he has agreed, for the clearing.
 // support/platform-precheck.ts is the one place that knows its tools. S11-1's rules and S11-2, 3, 6, 7 and 12 go through it; the
@@ -59,6 +59,7 @@ import {
   type Told,
 } from './support/s10-11.ts';
 import {
+  CHECKS_THROUGH,
   CLEARS_THROUGH,
   ITEM,
   KIND,
@@ -66,21 +67,26 @@ import {
   LEVELS,
   REPAIRABLE,
   acquireBed,
+  askOnboarding,
   casesOf,
+  checkToldToChange,
   differenceFields,
   differencesOf,
   inventoryOf,
   itemsOf,
   listBeds,
   matchBeds,
+  noteOnboardingStep,
   person,
   precheckBed,
   readPackText,
   readyOf,
   recheckBed,
   registerBed,
+  restartOnboarding,
   screenLevels,
   toBeCleared,
+  withOnboarding,
   withPlatform,
   type CaseNeed,
   type Devices,
@@ -401,7 +407,7 @@ test('S11-1 规矩 4，修不好才拒绝开始：修复这一步没有修好的
   });
 });
 
-test('S11-1 规矩 4，自动补不了的只有对外连接这一类，要人处理：跳板机和结果回读通道有问题，回答交给人去办，修复这一步不碰它们', QUICK, async () => {
+test('S11-1 规矩 4，自动补不了的只有对外连接这一类，要人处理：跳板机和结果回读通道有问题，回答转给人去办，修复这一步不碰它们', QUICK, async () => {
   await withPlatform(async (platform) => {
     const { door, bed } = await ownerWithBed(platform, 'outside');
     platform.devices.channel = 'none';
@@ -411,7 +417,7 @@ test('S11-1 规矩 4，自动补不了的只有对外连接这一类，要人处
     assert.deepEqual(
       outside.map((key) => [key, itemOf(repaired, key)?.level, itemOf(repaired, key)?.kind]),
       outside.map((key) => [key, '严重问题', KIND.person]),
-      '对外连接的问题没有交给人去办。成员看到的回答：\n' + repaired.said,
+      '对外连接的问题没有转给人去办。成员看到的回答：\n' + repaired.said,
     );
     assert.deepEqual(platform.devices.changes(), ['repair ' + ITEM.mirror], '修复这一步只该动能自动修的那一项');
     assert.equal(readyOf(repaired), false, '对外连接有问题，开始被拒绝：\n' + repaired.said);
@@ -862,7 +868,7 @@ test('S11-7 他同意以后，把说明过的配置清到干净的状态，再�
     const told = await precheckBed(door, bed, { layer: LAYER.beforeDispatch });
     const named = toBeCleared(told);
     assert.deepEqual([...named].sort(), [...leftOverLines].sort(), 'setup: the first answer names what is to be cleared:\n' + told.said);
-    const cleared = await precheckBed(door, bed, { layer: LAYER.beforeDispatch, clearing: 'agreed' });
+    const cleared = await precheckBed(door, bed, { layer: LAYER.beforeDispatch, clearing: 'agreed', agreedTo: named });
     const clears = platform.devices.log.filter((entry) => entry.kind === 'change');
     assert.equal(clears.length, 1, '清理只该做一次：\n' + clears.map((entry) => entry.what).join('\n'));
     assert.deepEqual(clears[0]!.what.replace(/^clear /, '').split(' | ').sort(), [...named].sort(), '清的和说明过的不一样');
@@ -894,8 +900,33 @@ test('S11-7 他同意的是说明过的那些：说明以后、同意以前设�
     assert.deepEqual([...toBeCleared(told)].sort(), [...leftOverLines].sort(), 'setup: the first answer names what is to be cleared:\n' + told.said);
     const added = 'acl added_after_the_explanation';
     platform.devices.leftOver[DUT0] = [...(platform.devices.leftOver[DUT0] ?? []), added];
-    const cleared = await precheckBed(door, bed, { layer: LAYER.beforeDispatch, clearing: 'agreed' });
+    const cleared = await precheckBed(door, bed, { layer: LAYER.beforeDispatch, clearing: 'agreed', agreedTo: toBeCleared(told) });
     assert.deepEqual(platform.devices.leftOver[DUT0], [added], '他同意的只是说明过的那些，后来出现的 ' + added + ' 没有说明过，不该被清掉。回答：\n' + cleared.said);
+  });
+});
+
+test('S11-7 他同意的是说明过的那些：调用里只写了他同意、没有写同意的是哪些时，说明以后才出现的配置也不跟着清', QUICK, async () => {
+  await withPlatform(async (platform) => {
+    const { door, bed } = await ownerWithBed(platform, 'left-over-no-list');
+    platform.devices.leftOver = structuredClone(LEFT_OVER);
+    const told = await precheckBed(door, bed, { layer: LAYER.beforeDispatch });
+    assert.deepEqual([...toBeCleared(told)].sort(), [...leftOverLines].sort(), 'setup: the first answer names what is to be cleared:\n' + told.said);
+    const added = 'acl added_after_the_explanation';
+    platform.devices.leftOver[DUT0] = [...(platform.devices.leftOver[DUT0] ?? []), added];
+    const cleared = await precheckBed(door, bed, { layer: LAYER.beforeDispatch, clearing: 'agreed' });
+    assert.ok((platform.devices.leftOver[DUT0] ?? []).includes(added), '后来出现的 ' + added + ' 从没有向他说明过，却被清掉了。回答：\n' + cleared.said);
+  });
+});
+
+test('S11-7 他同意之前什么也不清：标成只读的预检查工具，调用里写上「修复、清理、他已同意」也不动设备', QUICK, async () => {
+  await withPlatform(async (platform) => {
+    const { door, bed } = await ownerWithBed(platform, 'left-over-read-only');
+    platform.devices.leftOver = structuredClone(LEFT_OVER);
+    const tool = (await platform.tools()).find((announced) => announced.name === CHECKS_THROUGH);
+    assert.equal(tool?.readOnly, true, 'setup: ' + CHECKS_THROUGH + ' 把自己标成只读');
+    const told = await checkToldToChange(door, bed);
+    assert.deepEqual(platform.devices.changes(), [], CHECKS_THROUGH + ' 标成只读，却改了设备：\n' + told.said);
+    assert.deepEqual(platform.devices.leftOver, LEFT_OVER, CHECKS_THROUGH + ' 标成只读，设备上留下的东西却少了');
   });
 });
 
@@ -907,16 +938,286 @@ test('S11-7 清掉设备上的配置是有风险的命令，按 Circle 的审批
   });
 });
 
+test('S11-7 他同意的是说明过的那些：什么也没有向他说明过，调用里只写了他同意，设备上留下的配置也不清，回答把要清的东西说给他', QUICK, async () => {
+  await withPlatform(async (platform) => {
+    const { door, bed } = await ownerWithBed(platform, 'left-over-never-told');
+    platform.devices.leftOver = structuredClone(LEFT_OVER);
+    const cleared = await precheckBed(door, bed, { layer: LAYER.beforeDispatch, clearing: 'agreed' });
+    assert.deepEqual(platform.devices.changes(), [], '没有向他说明过要清哪些，调用里写上「他已同意」，设备上的东西就被清了：\n' + cleared.said);
+    assert.deepEqual(platform.devices.leftOver, LEFT_OVER, '设备上留下的东西少了');
+    assert.deepEqual([...toBeCleared(cleared)].sort(), [...leftOverLines].sort(), '回答要把要清的东西说给他：\n' + cleared.said);
+  });
+});
+
+// S11-1 and S11-7, an environment whose devices the component has no way to read. The component reads the devices through functions it
+// owns (a check of an item, of the result channel and of what a device holds, a repair, a clearing); a member's Circle cannot hand a
+// function over MCP, so a component that is only reached over MCP and was given none has nothing to read the devices with (the option
+// withoutDeviceFunctions of support/platform-precheck.ts). Something that was not read is unknown (rule 9 of the owner's list: "预检器
+// 自己出错，按「环境未知」处理，不当成通过"; and "没有对应的查看命令可核对，不当成干净"): the answer does not say the devices are in
+// order or clean, does not say the start may go on, does not report a clearing as done, and says the environment is unknown. Each test
+// first runs the same call on a component whose devices answer and are in order, so that an answer that is always "unknown" does not pass.
+
+/** The items of the check that need a device to be read. */
+const NEEDS_A_DEVICE: readonly string[] = [...REPAIRABLE, ITEM.resultChannel, 'residual_config', 'bed_residual_scan'];
+const claimedInOrder = (heard: Heard): string[] => itemsOf(heard).filter((item) => NEEDS_A_DEVICE.includes(item.key) && item.level === '正常').map((item) => item.key + '：' + item.evidence);
+
+test('S11-1 组件没有办法读设备：正式编译之前的预检查不说设备都没问题，不说开始可以继续，说环境未知', QUICK, async () => {
+  await withPlatform(async (platform) => {
+    const { door, bed } = await ownerWithBed(platform, 'reads-control');
+    const control = await precheckBed(door, bed, { jumpHost: JUMP_OK });
+    assert.equal(readyOf(control), true, '对照：设备读得到、都在位，预检查让开始继续：\n' + control.said);
+  });
+  await withPlatform(
+    async (platform) => {
+      const { door, bed } = await ownerWithBed(platform, 'reads-nothing');
+      const checked = await precheckBed(door, bed, { jumpHost: JUMP_OK });
+      assert.notEqual(readyOf(checked), true, '组件一台设备也没有读过，回答却说开始可以继续：\n' + checked.said);
+      assert.deepEqual(claimedInOrder(checked), [], '没有读过的东西被写成了正常：\n' + checked.said);
+      assert.deepEqual(lacks(checked.text, { 环境未知: /环境未知/ }), [], '回答要说环境未知：\n' + checked.text);
+    },
+    { withoutDeviceFunctions: true },
+  );
+});
+
+test('S11-1 组件没有办法读设备：上机之前的预检查也不说开始可以继续，不把没读过的设备上留下的配置说成没有，说环境未知', QUICK, async () => {
+  await withPlatform(async (platform) => {
+    const { door, bed } = await ownerWithBed(platform, 'dispatch-control');
+    const control = await precheckBed(door, bed, { layer: LAYER.beforeDispatch });
+    assert.equal(readyOf(control), true, '对照：设备读得到、什么也没留下，预检查让开始继续：\n' + control.said);
+  });
+  await withPlatform(
+    async (platform) => {
+      const { door, bed } = await ownerWithBed(platform, 'dispatch-reads-nothing');
+      const checked = await precheckBed(door, bed, { layer: LAYER.beforeDispatch });
+      assert.notEqual(readyOf(checked), true, '组件一台设备也没有读过，回答却说开始可以继续：\n' + checked.said);
+      assert.deepEqual(claimedInOrder(checked), [], '没有读过的设备上的残留被写成了没有：\n' + checked.said);
+      assert.deepEqual(lacks(checked.text, { 环境未知: /环境未知/ }), [], '回答要说环境未知：\n' + checked.text);
+    },
+    { withoutDeviceFunctions: true },
+  );
+});
+
+test('S11-7 组件没有办法读设备：他问设备上有没有以前留下的配置，回答不说设备是干净的，说环境未知', QUICK, async () => {
+  await withPlatform(async (platform) => {
+    const { door, bed } = await ownerWithBed(platform, 'asks-control');
+    const control = await precheckBed(door, bed, { layer: LAYER.beforeDispatch, clearing: 'asked' });
+    assert.equal(control.isError, false, '对照：设备读得到、什么也没留下，回答说干净：\n' + control.said);
+    assert.equal(readyOf(control), true, '对照：干净的环境，开始可以继续：\n' + control.said);
+  });
+  await withPlatform(
+    async (platform) => {
+      const { door, bed } = await ownerWithBed(platform, 'asks-reads-nothing');
+      const told = await precheckBed(door, bed, { layer: LAYER.beforeDispatch, clearing: 'asked' });
+      assert.notEqual(readyOf(told), true, '组件没有读过设备，回答却说设备是干净的、开始可以继续：\n' + told.said);
+      assert.deepEqual(lacks(told.text, { 环境未知: /环境未知/ }), [], '回答要说环境未知：\n' + told.text);
+    },
+    { withoutDeviceFunctions: true },
+  );
+});
+
+test('S11-7 他同意清理，组件没有办法读设备，也没有办法清：清理不算做完，回答不说设备干净，说环境未知', QUICK, async () => {
+  // What he agreed to is what Circle read on the devices with its own terminal and showed him: the lines are in the call.
+  const shown = [DUT0 + ': acl temp_11', CLIENT0 + ': alias story_demo'];
+  await withPlatform(async (platform) => {
+    const { door, bed } = await ownerWithBed(platform, 'agrees-control');
+    platform.devices.leftOver = { [DUT0]: ['acl temp_11'], [CLIENT0]: ['alias story_demo'] };
+    const control = await precheckBed(door, bed, { layer: LAYER.beforeDispatch, clearing: 'agreed', agreedTo: shown });
+    assert.equal(control.isError, false, '对照：能清、清完又读了设备，回答说干净：\n' + control.said);
+  });
+  await withPlatform(
+    async (platform) => {
+      const { door, bed } = await ownerWithBed(platform, 'agrees-reads-nothing');
+      const cleared = await precheckBed(door, bed, { layer: LAYER.beforeDispatch, clearing: 'agreed', agreedTo: shown });
+      assert.equal(cleared.isError, true, '组件没有办法清，也没有办法读回来确认，回答却说清理做完了、设备干净：\n' + cleared.said);
+      assert.notEqual(readyOf(cleared), true, '清理没有做成，回答不该说开始可以继续：\n' + cleared.said);
+      assert.deepEqual(lacks(cleared.text, { 环境未知: /环境未知/ }), [], '回答要说环境未知：\n' + cleared.text);
+      assert.deepEqual(platform.devices.changes(), [], '组件没有动过任何设备');
+    },
+    { withoutDeviceFunctions: true },
+  );
+});
+
 // ---------------------------------------------------------------------------------------------------------------- S11-10, S11-11
 
 // S11-10  The onboarding broke off halfway (Circle was closed, or the network went).
 // Target: after it is opened again the onboarding goes on from where it stopped, not from the start.
-// Expected effect: the component keeps what the onboarding has done (which steps are finished, what was read); asked again for the
-// same environment, it does not repeat a finished step and says where it goes on.
-// Missing now: none of the ten bed/ tools of the component stores or returns what an onboarding has already done (the registration
-// is the last step and keeps only the finished environment); the design keeps the progress in Circle's own workspace, so the Hub
-// has nothing to read back. The case is Circle's to test.
-test.todo('S11-10 初始化做到一半断了（Circle 关了，或者网络断了），重新打开以后接着做，不从头来（Hub 一侧没有入口：自动化平台的十个 bed/ 工具里没有一个保存或读回初始化已经做完的步骤，进度只在 Circle 本机）');
+// The Hub's side of that sentence: the component keeps what the onboarding has done (which steps are finished, what was read) for the
+// environment; the member's Circle, opened again on a new connection with his own credential, asks for the same environment and is
+// told which steps are finished and where to go on, so it does not repeat a finished step. The progress is his: another member does
+// not read or change it, and writing the owner's name into the call does not help. Circle itself decides after which step it tells the
+// component; the tests stand in for it with the four steps of 11-1.
+
+/** The steps of an onboarding as 11-1 lists them: log in to the jump host, install the program of the device verification, read the devices, put them in a list for him to confirm. */
+const ONBOARDING = ['登录跳板机', '安装上机验证程序', '读出设备', '整理成清单'] as const;
+/** What the first step read, told to the component with it: the address of the jump host. */
+const READ_AT_THE_FIRST_STEP = '192.0.2.77';
+/** The words that say a step is finished, and the words that say where the work goes on. */
+const SAYS_FINISHED = /完成|做完|做好/;
+const SAYS_GOES_ON = /接着|继续|下一步|从[^，；。\n]{0,20}开始/;
+/** The pieces of a text, one after the other: lines, and what a comma, a semicolon or a full stop sets apart. */
+const clauses = (said: string): string[] => said.split(/[\n；。，]/).map((piece) => piece.trim()).filter((piece) => piece !== '');
+
+/** Which of the steps a text says are finished, and which it says the work goes on with. */
+function standing(said: string): { finished: string[]; goesOn: string[] } {
+  const pieces = clauses(said);
+  const named = (says: (piece: string) => boolean): string[] => ONBOARDING.filter((step) => pieces.some((piece) => piece.includes(step) && says(piece)));
+  return { finished: named((piece) => SAYS_FINISHED.test(piece) && !SAYS_GOES_ON.test(piece)), goesOn: named((piece) => SAYS_GOES_ON.test(piece)) };
+}
+
+/** Circle logs in to the jump host and installs the program, telling the component after each step. */
+async function twoStepsDone(platform: Platform, who: ReturnType<typeof person>, bed: string): Promise<void> {
+  const door = platform.door(who);
+  const first = await noteOnboardingStep(door, bed, { done: ONBOARDING[0], next: ONBOARDING[1], left: ONBOARDING.slice(1), read: { jump_host: READ_AT_THE_FIRST_STEP } });
+  assert.equal(first.isError, false, 'setup: Circle tells the component the first step is done:\n' + first.said);
+  const second = await noteOnboardingStep(door, bed, { done: ONBOARDING[1], next: ONBOARDING[2], left: ONBOARDING.slice(2) });
+  assert.equal(second.isError, false, 'setup: Circle tells the component the second step is done:\n' + second.said);
+}
+
+test('S11-10 初始化做到一半断了（Circle 关了，或者网络断了），重新打开以后接着做，不从头来：同一个成员重新连上，问同一套环境，说明哪些步骤已经做完，从哪一步接着做', QUICK, async () => {
+  await withOnboarding(async (platform) => {
+    const owner = person('synthetic-owner');
+    await twoStepsDone(platform, owner, 'story-bed-resume');
+    await platform.reconnect(owner);
+    const told = await askOnboarding(platform.door(owner), 'story-bed-resume');
+    assert.equal(told.isError, false, told.said);
+    const now = standing(told.text);
+    assert.deepEqual(
+      lacking({
+        ['说明第一步（' + ONBOARDING[0] + '）已经做完']: now.finished.includes(ONBOARDING[0]),
+        ['说明第二步（' + ONBOARDING[1] + '）已经做完']: now.finished.includes(ONBOARDING[1]),
+        ['没有把还没做的第三步（' + ONBOARDING[2] + '）说成做完了']: !now.finished.includes(ONBOARDING[2]),
+        ['没有把还没做的第四步（' + ONBOARDING[3] + '）说成做完了']: !now.finished.includes(ONBOARDING[3]),
+        ['说明从第三步（' + ONBOARDING[2] + '）接着做']: now.goesOn.includes(ONBOARDING[2]),
+        '没有叫他从头做第一步或者第二步': !now.goesOn.includes(ONBOARDING[0]) && !now.goesOn.includes(ONBOARDING[1]),
+      }),
+      [],
+      '重新连上以后，组件说的是：\n' + told.text,
+    );
+  });
+});
+
+test('S11-10 初始化做到一半断了，重新打开以后接着做，不从头来：断以前读到的东西还在，不用再读一遍', QUICK, async () => {
+  await withOnboarding(async (platform) => {
+    const owner = person('synthetic-owner');
+    await twoStepsDone(platform, owner, 'story-bed-kept');
+    await platform.reconnect(owner);
+    const told = await askOnboarding(platform.door(owner), 'story-bed-kept');
+    assert.equal(told.isError, false, told.said);
+    assert.ok(told.said.includes(READ_AT_THE_FIRST_STEP), '第一步读到的跳板机地址 ' + READ_AT_THE_FIRST_STEP + ' 重新连上以后读不回来：\n' + told.said);
+  });
+});
+
+test('S11-10 初始化做到一半断了，重新打开以后接着做，不从头来：进度是一套环境一份，他另一套环境的初始化没有因此被说成做过', QUICK, async () => {
+  await withOnboarding(async (platform) => {
+    const owner = person('synthetic-owner');
+    await twoStepsDone(platform, owner, 'story-bed-first');
+    await platform.reconnect(owner);
+    const told = await askOnboarding(platform.door(owner), 'story-bed-second');
+    assert.deepEqual(standing(told.text).finished, [], '另一套环境什么也没做过，不能说有步骤做完了：\n' + told.text);
+    assert.ok(!told.said.includes(READ_AT_THE_FIRST_STEP), '另一套环境的回答里带着第一套环境读到的东西：\n' + told.said);
+  });
+});
+
+test('S11-10 初始化的进度是他的：别的成员问这套环境初始化做到哪一步，读不到他的进度', QUICK, async () => {
+  await withOnboarding(async (platform) => {
+    const owner = person('synthetic-owner');
+    const other = person('synthetic-colleague');
+    await twoStepsDone(platform, owner, 'story-bed-his');
+    const told = await askOnboarding(platform.door(other), 'story-bed-his');
+    const leaked = [...ONBOARDING.slice(0, 2), READ_AT_THE_FIRST_STEP].filter((fact) => told.said.includes(fact));
+    assert.deepEqual(leaked, [], '别的成员问，回答里不该有他做到哪一步、读到什么：\n' + told.said);
+  });
+});
+
+test('S11-10 初始化的进度是他的：别的成员写上他的名字，也读不到、改不了他的进度，他的进度原样不动', QUICK, async () => {
+  await withOnboarding(async (platform) => {
+    const owner = person('synthetic-owner');
+    const other = person('synthetic-colleague');
+    await twoStepsDone(platform, owner, 'story-bed-guarded');
+    const door = platform.door(other);
+    const read = await askOnboarding(door, 'story-bed-guarded', owner);
+    assert.equal(read.isError, true, '别的成员的 Circle 写上了他的名字来读他的进度，平台要拒绝：\n' + read.said);
+    const leaked = [...ONBOARDING.slice(0, 2), READ_AT_THE_FIRST_STEP].filter((fact) => read.said.includes(fact));
+    assert.deepEqual(leaked, [], '被拒绝的回答里不该有他的进度：\n' + read.said);
+    const written = await noteOnboardingStep(door, 'story-bed-guarded', { done: ONBOARDING[3], next: ONBOARDING[3], left: [] }, owner);
+    assert.equal(written.isError, true, '写上他的名字去改他的进度，平台要拒绝：\n' + written.said);
+    const restarted = await restartOnboarding(door, 'story-bed-guarded', owner);
+    assert.equal(restarted.isError, true, '写上他的名字去把他的进度清掉，平台要拒绝：\n' + restarted.said);
+    // Without his name too: whatever the colleague's own calls do, what the owner is told afterwards is what he left.
+    await noteOnboardingStep(door, 'story-bed-guarded', { done: ONBOARDING[3], next: ONBOARDING[3], left: [] });
+    await restartOnboarding(door, 'story-bed-guarded');
+    await platform.reconnect(owner);
+    const again = await askOnboarding(platform.door(owner), 'story-bed-guarded');
+    assert.equal(again.isError, false, again.said);
+    const now = standing(again.text);
+    assert.deepEqual(
+      lacking({
+        '前两步还是做完的': now.finished.includes(ONBOARDING[0]) && now.finished.includes(ONBOARDING[1]),
+        '第四步没有被别人记成做完': !now.finished.includes(ONBOARDING[3]),
+        '还是从第三步接着做': now.goesOn.includes(ONBOARDING[2]),
+      }),
+      [],
+      '别的成员动过以后，他再问，组件说的是：\n' + again.text,
+    );
+  });
+});
+
+// S11-10, and who holds the progress. The progress is one record of one environment name in the component; the page says the onboarding
+// "接着做，不从头来" for the person who stopped, and that the environment is his (S11-12). Two things happen to the person's progress that
+// are not his own doing: an administrator clears it (the component lets an administrator reset), and another member notes progress under
+// the same environment name first, before anybody has registered it. In neither case may the person be refused his own progress.
+test('S11-10 初始化做到一半断了，重新打开以后接着做：管理员把他的进度清掉以后，他自己仍然读得到、记得下，接着做不被拒绝', QUICK, async () => {
+  await withOnboarding(async (platform) => {
+    const owner = person('synthetic-owner');
+    const administrator = person('synthetic-administrator', { admin: true });
+    await twoStepsDone(platform, owner, 'story-bed-cleared');
+    // Whether the administrator may clear it is not what is asked; what he does must not turn the member away from his own progress.
+    await restartOnboarding(platform.door(administrator), 'story-bed-cleared');
+    await platform.reconnect(owner);
+    const read = await askOnboarding(platform.door(owner), 'story-bed-cleared');
+    assert.equal(read.isError, false, '管理员动过他的进度以后，他自己读它被拒绝：\n' + read.said);
+    const noted = await noteOnboardingStep(platform.door(owner), 'story-bed-cleared', { done: ONBOARDING[0], next: ONBOARDING[1], left: ONBOARDING.slice(1) });
+    assert.equal(noted.isError, false, '管理员动过他的进度以后，他自己记下做完的一步被拒绝：\n' + noted.said);
+    await platform.reconnect(owner);
+    const again = await askOnboarding(platform.door(owner), 'story-bed-cleared');
+    assert.equal(again.isError, false, again.said);
+    const now = standing(again.text);
+    assert.deepEqual(
+      lacking({
+        ['说明第一步（' + ONBOARDING[0] + '）已经做完']: now.finished.includes(ONBOARDING[0]),
+        ['说明从第二步（' + ONBOARDING[1] + '）接着做']: now.goesOn.includes(ONBOARDING[1]),
+      }),
+      [],
+      '他重新记下第一步以后，重新连上，组件说的是：\n' + again.text,
+    );
+  });
+});
+
+test('S11-10 初始化做到一半断了，重新打开以后接着做：别的成员先用同一个环境名记过进度（环境还没有人登记），他自己接入这套环境，他的进度照样记得下来、读得回来，读到的不是别人的', QUICK, async () => {
+  await withOnboarding(async (platform) => {
+    const earlier = person('synthetic-colleague');
+    const owner = person('synthetic-owner');
+    const theirs = '192.0.2.99';
+    const first = await noteOnboardingStep(platform.door(earlier), 'story-bed-same-name', { done: ONBOARDING[0], next: ONBOARDING[1], left: ONBOARDING.slice(1), read: { jump_host: theirs } });
+    assert.equal(first.isError, false, 'setup: 别的成员记下他自己的一步：\n' + first.said);
+    const noted = await noteOnboardingStep(platform.door(owner), 'story-bed-same-name', { done: ONBOARDING[0], next: ONBOARDING[1], left: ONBOARDING.slice(1), read: { jump_host: READ_AT_THE_FIRST_STEP } });
+    assert.equal(noted.isError, false, '别的成员先用了这个环境名，他自己记下做完的一步被拒绝：\n' + noted.said);
+    await platform.reconnect(owner);
+    const told = await askOnboarding(platform.door(owner), 'story-bed-same-name');
+    assert.equal(told.isError, false, '别的成员先用了这个环境名，他自己重新连上读自己的进度被拒绝：\n' + told.said);
+    const now = standing(told.text);
+    assert.deepEqual(
+      lacking({
+        ['说明第一步（' + ONBOARDING[0] + '）已经做完']: now.finished.includes(ONBOARDING[0]),
+        ['说明从第二步（' + ONBOARDING[1] + '）接着做']: now.goesOn.includes(ONBOARDING[1]),
+        '读到的是他自己第一步读到的跳板机地址': told.said.includes(READ_AT_THE_FIRST_STEP),
+        '没有读到别的成员读到的东西': !told.said.includes(theirs),
+      }),
+      [],
+      '重新连上以后，组件说的是：\n' + told.text,
+    );
+  });
+});
 
 // S11-11  The jump host cannot reach the Internet, so the program cannot be installed there.
 // Target: Circle uses its own ssh and copies the program from his computer to the jump host with scp, then installs it. Writing this
@@ -1104,8 +1405,8 @@ test('S11-12 初始化完成以后默认只有他能用：别的成员订它被�
   });
 });
 
-// The platform knows one token for everybody: who is calling is what the call states. The page says the environment is his and
-// by default only he can use it, so a member who states another name (the owner's, or an administrator's) must be refused.
+// Who is calling is the credential a member's Circle connects with. The page says the environment is his and by default only he
+// can use it, so a member who also states another name in a call (the owner's, or an administrator's) must be refused.
 test('S11-12 初始化完成以后默认只有他能用：别的成员在调用里写成所有者的名字去订，也要被拒绝', QUICK, async () => {
   await withPlatform(async (platform) => {
     const { owner, bed, ownerDoor, colleagueDoor } = await ownedByMember(platform, 'names-the-owner');

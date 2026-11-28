@@ -5,15 +5,16 @@
 //
 // The interface as it is built today:
 //
-//   the component        one Streamable HTTP MCP server with ten bed/* tools. It has one Bearer token for everybody, so WHO calls is the
-//                        "caller" argument of every tool (user id, name, teams, administrator or not); its registry and its holds live
-//                        in the memory of that server.
+//   the component        one Streamable HTTP MCP server with the bed/* tools. WHO calls is decided by the Bearer credential the
+//                        member's Circle connects with: the server looks the credential up (here in the scene's own directory of
+//                        members, the way a Hub looks up a member's token) and gets the user id, the name, the teams and whether he is
+//                        an administrator. A "caller" argument that names anybody else is a member naming someone else.
 //   the version server   a second MCP server (and the same data as plain GET routes: the XML catalog and the downloads). The component
 //                        calls it to install a build; the hooks given to the component stand for the devices.
 //   the devices          in memory: every hook call is written down, and a hook can be told to fail at one step of one device.
 //
-// Neither server is wired into the Hub itself yet: the Hub's lease table (circle-hub lease list, the member's page of the console) and
-// this component's registry are two separate places that each know who holds an environment.
+// The scenes here start the component by itself, with its registry in the memory of that server: what the Hub's lease table knows of
+// the same environment is not part of these scenes.
 //
 // The two packs are loaded when a scene opens, from a path built at run time, and their types are declared here: a commit that does
 // not have them must still load and type-check this file, and each test that needs them then fails by itself, saying so.
@@ -25,14 +26,13 @@ import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { newClock, statesHoldingTime, type Clock } from './environments.ts';
 
-const PLATFORM_TOKEN = 'synthetic-platform-bearer-1';
 const VERSION_TOKEN = 'synthetic-version-bearer-2';
 const JUMP_HOST = '192.0.2.250';
 const GATEWAY = 'http://192.0.2.250:8443/mcp';
 
 // ---------------------------------------------------------------- what the two packs offer, as far as the story uses it
 
-/** The identity the component takes from a call: who calls, the teams he says he is in, and whether he says he is an administrator. */
+/** The identity the component works with: who calls, the teams he is in, and whether he is an administrator. */
 export interface CallerIdentity {
   user_id: string;
   display_name: string;
@@ -113,7 +113,13 @@ interface McpSessionLike extends Closing {
 /** The exports of packs/system/automation-platform/api.ts that the story uses. */
 interface PlatformPack {
   AutomationPlatformStore: new (options?: { now?: () => Date }) => object;
-  startAutomationPlatformHttp(options: { store: object; token?: string; versionClient?: Closing; upgradeExecutor?: InstallHooks }): Promise<RunningServerLike>;
+  startAutomationPlatformHttp(options: {
+    store: object;
+    /** Whose credential a Bearer token is: null when the server knows nobody by it. */
+    resolveCaller?: (token: string) => CallerIdentity | null;
+    versionClient?: Closing;
+    upgradeExecutor?: InstallHooks;
+  }): Promise<RunningServerLike>;
   connectAutomationPlatformMcpClient(options: { mcpUrl: string; token?: string }): Promise<McpSessionLike>;
 }
 
@@ -190,7 +196,7 @@ export function statesHeld(text: string, since: Date, now: Date): boolean {
 
 // ---------------------------------------------------------------- what the component is told and what it answers
 
-/** A member. The component takes who calls from the call itself: this is the identity his Circle writes into every call. */
+/** A member. The component knows who calls by the credential his Circle connects with: this is the identity that credential stands for. */
 export interface Person {
   readonly caller: CallerIdentity;
   /** The name the answers show for him. */
@@ -490,7 +496,12 @@ export interface Acquired extends PlatformAnswer {
   booking: string | null;
 }
 
-/** The calls of one member's Circle. Who he is, is what he writes into the call. */
+/** What a whole install was answered: the last answer, and the first one (the one that says how long it takes). */
+export interface Installed extends PlatformAnswer {
+  first: PlatformAnswer;
+}
+
+/** The calls of one member's Circle. Who he is, is the credential his Circle connects with. */
 export interface Desk {
   readonly as: Person;
   /** The environments he may use. */
@@ -508,8 +519,13 @@ export interface Desk {
   forceRelease(bed: string, reason: string, confirmed?: boolean): Promise<PlatformAnswer>;
   /** The Hub looks at the environment again before a compile: what the devices show now is set against what was registered. */
   recheck(bed: string, now: DeviceNow[]): Promise<PlatformAnswer>;
-  /** Installs a build on the devices of the environment through the version server. */
+  /** One call of the install tool. Without the go-ahead the component answers how long the install takes. */
   upgrade(bed: string, build: string, options?: { switching?: boolean; confirmFirst?: boolean; confirmed?: boolean }): Promise<PlatformAnswer>;
+  /**
+   * Installs a build on the devices of the environment the way Circle does it: it asks, is told how long the install takes, and then
+   * goes ahead. A refusal of the first call is the answer of the whole install.
+   */
+  install(bed: string, build: string, options?: { switching?: boolean }): Promise<Installed>;
 }
 
 export interface PlatformScene {
@@ -518,13 +534,13 @@ export interface PlatformScene {
   /** The devices of the environments, behind the install hooks. */
   readonly fleet: Fleet;
   readonly versions: VersionServerSeen;
-  /** A member. A team is a name; the component knows a team only by the names the member writes into his calls. */
+  /** A member, entered in the scene's directory of members with his teams and whether he is an administrator. A team is a name. */
   person(label: string, options?: { teams?: string[]; admin?: boolean }): Person;
   /** An inventory of an environment: the document the member's Circle makes when it onboards one (the devices are in the fleet). */
   inventory(bed: string, spec?: InventorySpec): Inventory;
   /** Setup: the owner enters the environment under his name and shares it with these; fails loudly when a call is refused. */
   provide(owner: Person, bed: string, spec?: InventorySpec, shareWith?: Array<{ user: Person } | { team: string }>): Promise<Inventory>;
-  /** A member's calls. With claiming, his Circle writes another person into the calls: the member names someone else. */
+  /** A member's calls, sent with his own credential. With claiming, his Circle also writes another person into the calls: the member names someone else. */
   desk(as: Person, options?: { claiming?: Person }): Desk;
   close(): Promise<void>;
 }
@@ -554,7 +570,15 @@ export async function openPlatform(options: PlatformOptions = {}): Promise<Platf
   const versionClient = await packs.versions.connectVersionServerMcpClient({ mcpUrl: versionServer.mcpUrl, token: VERSION_TOKEN });
   const kit = newFleet();
   const store = new packs.platform.AutomationPlatformStore({ now: () => clock.now() });
-  const server = await packs.platform.startAutomationPlatformHttp({ store, token: PLATFORM_TOKEN, versionClient, upgradeExecutor: kit.hooks });
+  // The scene's directory of members: the credential of each, and who it stands for. The component asks it on every request.
+  const directory = new Map<string, CallerIdentity>();
+  const credentialOf = (who: Person): string => 'synthetic-member-bearer-' + who.caller.user_id;
+  const server = await packs.platform.startAutomationPlatformHttp({
+    store,
+    resolveCaller: (token) => directory.get(token) ?? null,
+    versionClient,
+    upgradeExecutor: kit.hooks,
+  });
   const sessions: Closing[] = [];
   const desks = new Map<string, Desk>();
   let address = 10;
@@ -566,14 +590,23 @@ export async function openPlatform(options: PlatformOptions = {}): Promise<Platf
   };
 
   function deskOf(as: Person, claiming: Person | undefined): Desk {
-    const written = (claiming ?? as).caller;
+    // His Circle connects with his own credential. It writes a caller into a call only when he names someone else.
+    const written = claiming === undefined ? {} : { caller: claiming.caller };
     let mcp: Promise<McpSessionLike> | null = null;
     const call = async (tool: string, args: Record<string, unknown>): Promise<PlatformAnswer> => {
-      mcp ??= packs.platform.connectAutomationPlatformMcpClient({ mcpUrl: server.mcpUrl, token: PLATFORM_TOKEN });
+      mcp ??= packs.platform.connectAutomationPlatformMcpClient({ mcpUrl: server.mcpUrl, token: credentialOf(as) });
       const client = await mcp;
       if (!sessions.includes(client)) sessions.push(client);
-      return answerOf(await client.call(tool, { caller: written, ...args }));
+      return answerOf(await client.call(tool, { ...written, ...args }));
     };
+    const upgrade: Desk['upgrade'] = (bed, build, given = {}) =>
+      call('bed/upgrade', {
+        bed_id: bed,
+        target_build: build,
+        ...(given.switching === true ? { multi_version_switch: true } : {}),
+        ...(given.confirmFirst === true ? { require_confirmation: true } : {}),
+        ...(given.confirmed === undefined ? {} : { confirmed: given.confirmed }),
+      });
     return {
       as,
       list: async () => listingOf(await call('bed/list', {})),
@@ -605,14 +638,13 @@ export async function openPlatform(options: PlatformOptions = {}): Promise<Platf
             })),
           },
         }),
-      upgrade: (bed, build, given = {}) =>
-        call('bed/upgrade', {
-          bed_id: bed,
-          target_build: build,
-          ...(given.switching === true ? { multi_version_switch: true } : {}),
-          ...(given.confirmFirst === true ? { require_confirmation: true } : {}),
-          ...(given.confirmed === undefined ? {} : { confirmed: given.confirmed }),
-        }),
+      upgrade,
+      async install(bed, build, given = {}) {
+        const first = await upgrade(bed, build, given);
+        // The component waits for the go-ahead when its first answer only says how long the install takes.
+        if (first.isError || first.data.confirmation_required !== true) return { ...first, first };
+        return { ...(await upgrade(bed, build, { ...given, confirmed: true })), first };
+      },
     };
   }
 
@@ -633,7 +665,9 @@ export async function openPlatform(options: PlatformOptions = {}): Promise<Platf
     },
     person(label, given = {}) {
       const name = 'synthetic-member-' + label;
-      return { name, caller: { user_id: 'usr_synthetic_' + label, display_name: name, teams: given.teams ?? [], is_admin: given.admin === true } };
+      const who: Person = { name, caller: { user_id: 'usr_synthetic_' + label, display_name: name, teams: given.teams ?? [], is_admin: given.admin === true } };
+      directory.set(credentialOf(who), who.caller);
+      return who;
     },
     inventory(bed, spec = {}) {
       const build = spec.build ?? BUILD.old;

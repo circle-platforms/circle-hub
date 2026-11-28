@@ -57,6 +57,10 @@ import {
 } from './support/knowledge.ts';
 import { lacks, pageText } from './support/story-hub.ts';
 import {
+  FLOW_KINDS, FLOW_QUESTION, NOTED_MINDMAP, boundBesidesSubject, buildFlow, flowDefinition, flowsOf, localFolder, openFlowScene, readFlow, readLocalMindmap, scanWorkspace, startReviewWith, xmindOf,
+  type FlowKind, type FlowScene, type Minder, type MindmapReading, type Person,
+} from './support/knowledge-flow.ts';
+import {
   commandsOfBlock,
   documentedCommands,
   fencedBlocks,
@@ -464,26 +468,227 @@ test('S08-7 脑图在他本地（KityMinder 导出文件）：上传给 Hub 以�
   assert.deepEqual(labels(fromFile), labels(fromPlatform));
 });
 
-// S08-7, 等 knowledge-flow 的设计定下来 (the local mind map file). The goal: the mind map is on his own computer, or in another
-// format (an XMind file); he puts the file into Circle's workspace folder, Circle reads and analyses it, completes it from the
-// platforms connected to the Hub (the related defects, requirements and manuals) and compiles it as it does a mind map of the
-// agile platform. The test will hand the Hub the reading of an XMind file and of a local file with the defects, requirements and
-// manual sections Circle found, start the compile with it, and check that the run binds those sources next to the mind map as it
-// does for a mind map of the platform. Today the Hub takes a KityMinder JSON file only (the test above); XMind and the
-// completion from the platforms have no door.
-test.todo('S08-7 脑图在他本地或是别的格式（XMind）：放进 Circle 的 workspace 文件夹，Circle 读取分析、对接 Hub 上的平台补全，再和敏捷平台上的脑图一样编译（等 knowledge-flow 的设计定下来）');
+// S08-7, the mind map is a file on his own computer, in another format (an XMind file). He puts it in the workspace folder of his
+// Circle; Circle finds it there, reads and analyses it with the mind-map skill's local tool, completes it from the platforms connected
+// to the Hub (the defects, the requirements and the manuals that belong to it) and then compiles it as it does a mind map of the agile
+// platform. The first part is on his computer (the tool of the skill, run in a scratch folder as his Circle runs it), the rest is the
+// Hub: what Circle uploads and the run it starts. The same mind map as the platform's (review-150) is also written as an XMind file.
+const platformMinder = (): Minder => JSON.parse(fixtureText('review-150.km.json')) as Minder;
+const caseSignatures = (reading: MindmapReading | null): string[] => (reading?.cases ?? []).map((one) => [one.autoid ?? '', one.title, JSON.stringify(one.steps)].join('|')).sort();
+
+test('S08-7 脑图在他本地或是别的格式（XMind）：放进 Circle 的 workspace 文件夹，Circle 在这个文件夹里找得到它，认出是 XMind，不是脑图的文件不算', async () => {
+  const folder = await localFolder({ 'workspace/健康检查.xmind': xmindOf(NOTED_MINDMAP), 'workspace/备忘.txt': '这不是脑图' });
+  try {
+    const scanned = await scanWorkspace(folder, 'workspace');
+    assert.equal(scanned.code, 0, '在 workspace 文件夹里找脑图：' + scanned.said.slice(0, 400));
+    const found = scanned.scan?.files ?? [];
+    assert.ok(found.some((one) => one.relative_path.endsWith('健康检查.xmind') && one.format === 'xmind'), '找得到这个 XMind 文件，认出它是 XMind：' + JSON.stringify(found));
+    assert.ok(!found.some((one) => one.relative_path.includes('备忘')), '不是脑图的文件不算：' + JSON.stringify(found));
+  } finally {
+    await folder.close();
+  }
+});
+
+test('S08-7 脑图在他本地或是别的格式（XMind）：Circle 读取分析，读出的用例（编号、标题、步骤、期望）和同一张脑图用 KityMinder 导出读出的一样', async () => {
+  const minder = platformMinder();
+  const folder = await localFolder({ 'workspace/评审.xmind': xmindOf(minder), 'workspace/评审.km.json': JSON.stringify(minder) });
+  try {
+    const fromXmind = await readLocalMindmap(folder, 'workspace/评审.xmind');
+    const fromMinder = await readLocalMindmap(folder, 'workspace/评审.km.json');
+    assert.equal(fromXmind.code, 0, '读 XMind 文件：' + fromXmind.said.slice(0, 400));
+    assert.equal(fromMinder.code, 0, '读 KityMinder 文件：' + fromMinder.said.slice(0, 400));
+    const expected = caseSignatures(fromMinder.reading);
+    const read = caseSignatures(fromXmind.reading);
+    assert.ok(expected.length > 0, '准备：KityMinder 那一份读得出用例');
+    const lost = (fromMinder.reading?.cases ?? []).filter((one) => !read.includes([one.autoid ?? '', one.title, JSON.stringify(one.steps)].join('|'))).map((one) => one.title);
+    assert.deepEqual(lost, [], 'KityMinder 读得出、XMind 读不出的用例（共 ' + expected.length + ' 条，XMind 读出 ' + read.length + ' 条）');
+    assert.deepEqual(read, expected);
+  } finally {
+    await folder.close();
+  }
+});
+
+test('S08-7 脑图在他本地或是别的格式（XMind）：读取分析以后，脑图里写到的缺陷和需求被挑出来，作为要对接 Hub 上的平台补全的线索', async () => {
+  const folder = await localFolder({ 'workspace/健康检查.xmind': xmindOf(NOTED_MINDMAP) });
+  try {
+    const read = await readLocalMindmap(folder, 'workspace/健康检查.xmind');
+    assert.equal(read.code, 0, '读 XMind 文件：' + read.said.slice(0, 400));
+    const clues = read.reading?.platform_enrichment;
+    assert.ok(clues?.defects.includes('31057'), '脑图里写着「缺陷 31057」，要列为缺陷的线索：' + JSON.stringify(clues));
+    assert.ok(clues?.stories.includes('31057'), '脑图里写着「需求 31057」，要列为需求的线索：' + JSON.stringify(clues));
+  } finally {
+    await folder.close();
+  }
+});
+
+test('S08-7 脑图在他本地或是别的格式（XMind）：读完的规整副本上传给 Hub，再和敏捷平台上的脑图一样编译：开始评审，条目一样', { timeout: 240_000 }, async () => {
+  const folder = await localFolder({ 'workspace/评审.xmind': xmindOf(platformMinder()) });
+  try {
+    const read = await readLocalMindmap(folder, 'workspace/评审.xmind');
+    assert.ok(read.normalized !== null, '读完写出了要上传的副本：' + read.said.slice(0, 400));
+    const uploaded = await member.upload(read.normalized, 'review.km.json');
+    const fromPlatform = await startReviewOf(member, bed, { external: 'agile:mindmap:' + DOCUMENTS.review });
+    const fromFile = await startReviewWith(member, bed, uploaded, { stories: ['31057'], bugs: ['31057'] });
+    assert.equal(fromPlatform.isError, false, fromPlatform.text);
+    assert.equal(fromFile.isError, false, '上传 XMind 读出的副本开始评审：' + fromFile.text);
+    const labels = (answer: typeof fromFile): string[] => (answer.out.run?.items ?? []).map((item: { label: string }) => item.label).sort();
+    assert.ok(labels(fromPlatform).length > 0, '敏捷平台上的脑图有条目');
+    const missing = labels(fromPlatform).filter((label) => !labels(fromFile).includes(label));
+    assert.deepEqual(missing, [], '敏捷平台上的脑图有、XMind 这一份没有的条目（平台 ' + labels(fromPlatform).length + ' 条，XMind ' + labels(fromFile).length + ' 条）');
+    assert.deepEqual(labels(fromFile), labels(fromPlatform));
+  } finally {
+    await folder.close();
+  }
+});
+
+test('S08-7 脑图在他本地或是别的格式（XMind）：对接 Hub 上的平台，按线索补上缺陷、需求和手册，运行把它们和脑图绑在一起，和敏捷平台上的脑图一样', { timeout: 240_000 }, async () => {
+  const folder = await localFolder({ 'workspace/健康检查.xmind': xmindOf(NOTED_MINDMAP) });
+  try {
+    const read = await readLocalMindmap(folder, 'workspace/健康检查.xmind');
+    const clues = read.reading?.platform_enrichment;
+    assert.ok(read.normalized !== null && clues !== undefined, '准备：读得出副本和线索：' + read.said.slice(0, 400));
+    const uploaded = await member.upload(read.normalized, 'noted.km.json');
+    const fromFile = await startReviewWith(member, bed, uploaded, { stories: clues.stories, bugs: clues.defects });
+    const fromPlatform = await startReviewOf(member, bed, { external: 'agile:mindmap:' + DOCUMENTS.review });
+    assert.equal(fromFile.isError, false, '按线索补全后开始评审：' + fromFile.text);
+    assert.equal(fromPlatform.isError, false, fromPlatform.text);
+    const [local, platform] = [boundBesidesSubject(fromFile), boundBesidesSubject(fromPlatform)];
+    assert.deepEqual(local.sources, ['plm:bug:31057', 'plm:story:31057'], '脑图里写到的缺陷和需求绑在这次运行里：' + JSON.stringify(local.sources));
+    assert.deepEqual(local, platform, '和敏捷平台上的脑图开始评审时绑的一样：缺陷、需求，和锁定的这个版本的手册、命令树');
+  } finally {
+    await folder.close();
+  }
+});
 
 // ------------------------------------------------------------------------------------------------------------------ S08-12
 
-// S08-12, 等 knowledge-flow 的设计定下来. The goal: he builds a knowledge base of his own with knowledge-flow: he uploads or
-// picks knowledge-base components and fixes the format, the content and the form; it may be the content and structure of an MCP
-// system, a RAG knowledge base, plain text documents, one made from Circle's memory, or an external knowledge base. Once built, he
-// asks it in Circle like any other knowledge. The test will upload a component for plain text documents, build the knowledge base
-// from three synthetic documents, ask a question only they answer through the ordinary knowledge tools (get_nodes), and check that
-// the answer quotes the document, that the Hub verifies the quote, that nobody else reads it unless he sets it to shared, and that
-// the maintainer is the member who uploaded it. Today a knowledge base and a command tree are the Hub's own code, fed by the
-// administrator's sync; there is no door for a member to build one.
-test.todo('S08-12 他想搭一个自己的知识库：用 knowledge-flow 上传或选用组件、定下格式内容形式，建好以后在 Circle 里和别的知识一样问（等 knowledge-flow 的设计定下来）');
+// S08-12, he builds a knowledge base of his own with knowledge-flow. He uploads or picks the components, fixes the format, the content and
+// the form, and the base is built: from the content and structure of an MCP system, a RAG base, plain-text documents, Circle's memory, or
+// an external knowledge base. Built, he asks it in Circle like any other knowledge. A base is kept by whoever uploads it, and is his own
+// until it is set to general. The way to build is the knowledge-flow workflow (one run whose subject is the definition of the base and
+// whose originals are the documents it rests on); what the Hub then holds for him is read through the standard MCP resources
+// (circle-flow://), and the question goes through the tool every other knowledge is asked with (get_nodes, by words). The scene is
+// one Hub with that workflow, the member who builds, another member and the administrator (support/knowledge-flow.ts).
+let flowScene: Promise<FlowScene> | null = null;
+const flows = (): Promise<FlowScene> => (flowScene ??= openFlowScene(cleanups, postgres));
+let flowSerial = 0;
+const nextFlowId = (what: string): string => 'kb-' + what + '-' + ++flowSerial;
+
+/** He builds a base of this kind from the three documents; the run that was started and the id of the base. */
+async function buildBase(scene: FlowScene, kind: FlowKind, by: Person = scene.maintainer, documents: readonly string[] = scene.documents.map((one) => one.reference)) {
+  const id = nextFlowId(kind.replaceAll('_', '-'));
+  const built = await buildFlow(by, flowDefinition(kind, { id, maintainer: by.user.user.id, references: [...documents] }), documents);
+  return { id, built };
+}
+
+test('S08-12 他想搭一个自己的知识库：用 knowledge-flow 上传三份纯文本文档、定下格式内容形式，建好以后在他自己的知识库列表里，读得到他定的内容，维护的人是他', { timeout: 240_000 }, async () => {
+  const scene = await flows();
+  const { id, built } = await buildBase(scene, 'plain_text');
+  assert.equal(built.isError, false, '开始搭这个知识库：' + built.text);
+  assert.ok((await flowsOf(scene, scene.maintainer)).includes(id), '建好以后，他自己的知识库列表里有它（' + id + '）');
+  const read = await readFlow(scene, scene.maintainer, id);
+  assert.ok(read.definition !== null, '他读得到这个知识库：' + read.refused);
+  const kept = JSON.stringify(read.definition);
+  for (const document of scene.documents) assert.ok(kept.includes(document.reference), '他选的这份文档在里面：' + document.name);
+  assert.equal(read.definition.maintainer, scene.maintainer.user.user.id, '谁上传谁维护：维护的人是他');
+});
+
+for (const one of FLOW_KINDS) {
+  test('S08-12 他想搭一个自己的知识库：可以' + one.words + '，建好以后在他自己的知识库列表里，内容来源写的就是他选的这一种', { timeout: 240_000 }, async () => {
+    const scene = await flows();
+    const { id, built } = await buildBase(scene, one.kind);
+    assert.equal(built.isError, false, '开始搭这个知识库：' + built.text);
+    assert.ok((await flowsOf(scene, scene.maintainer)).includes(id), '建好以后，他自己的知识库列表里有它（' + id + '）');
+    const read = await readFlow(scene, scene.maintainer, id);
+    assert.ok(read.definition !== null, '他读得到这个知识库：' + read.refused);
+    assert.ok(JSON.stringify(read.definition).includes('"kind":"' + one.kind + '"'), '写的是他选的这一种来源：' + JSON.stringify(read.definition));
+  });
+}
+
+test('S08-12 他想搭一个自己的知识库：建好以后在 Circle 里和别的知识一样问，按词问一个只有这三份文档答得了的问题，找得到文档里的原话，Hub 核对得了这句引用', { timeout: 240_000 }, async () => {
+  const scene = await flows();
+  const { built } = await buildBase(scene, 'plain_text');
+  assert.equal(built.isError, false, '开始搭这个知识库：' + built.text);
+  const found = await searchKnowledge(scene.maintainer.circle, FLOW_QUESTION.words, 'all');
+  assert.equal(found.isError, false, found.said);
+  assert.ok((found.out.matches ?? []).length >= 1 && found.said.includes(FLOW_QUESTION.sentence), '问「' + FLOW_QUESTION.words + '」，要找得到文档里的这句原话。他看到的回答：\n' + found.said);
+  const quoted = await scene.maintainer.circle.call('resolve_reference', { run: built.out.run!.run, text: FLOW_QUESTION.sentence });
+  assert.notEqual(quoted.out.resolution, 'unresolved', 'Hub 核对这句引用，要核对得到文档里的原文：' + quoted.text);
+});
+
+test('S08-12 他搭的知识库是他自己的：另一位成员和管理员的知识库列表里没有它，读不到它的定义，按词问也问不出它的内容', { timeout: 240_000 }, async () => {
+  const scene = await flows();
+  const { id, built } = await buildBase(scene, 'plain_text');
+  assert.equal(built.isError, false, '开始搭这个知识库：' + built.text);
+  assert.ok((await flowsOf(scene, scene.maintainer)).includes(id), '先要他自己看得到它（' + id + '）');
+  for (const [who, person] of [['另一位成员', scene.other], ['管理员', scene.admin]] as const) {
+    assert.ok(!(await flowsOf(scene, person)).includes(id), who + '的知识库列表里没有它');
+    const read = await readFlow(scene, person, id);
+    assert.equal(read.definition, null, who + '读不到它的定义：' + JSON.stringify(read.definition));
+    const found = await searchKnowledge(person.circle, FLOW_QUESTION.words, 'all');
+    assert.ok(!found.said.includes(FLOW_QUESTION.sentence), who + '按词问，问不出他的文档里的话：' + found.said);
+  }
+});
+
+test('S08-12 谁上传谁维护：别人不能替他建库，也不能占用或改他已经建好的库', { timeout: 240_000 }, async () => {
+  const scene = await flows();
+  const mine = await buildBase(scene, 'plain_text');
+  assert.equal(mine.built.isError, false, '开始搭这个知识库：' + mine.built.text);
+  const before = await readFlow(scene, scene.maintainer, mine.id);
+  assert.ok(before.definition !== null, '先要他自己读得到它：' + before.refused);
+  // the other member has a document of his own and builds a base of his own: that works
+  const theirs = await scene.other.circle.upload(Buffer.from('# 别人的文档\n\n合成别人的备忘。\n'), 'other.md', 'text/markdown');
+  const own = await buildBase(scene, 'plain_text', scene.other, [theirs]);
+  assert.equal(own.built.isError, false, '别的成员搭他自己的库：' + own.built.text);
+  assert.ok((await flowsOf(scene, scene.other)).includes(own.id), '先要别的成员看得到他自己搭的库');
+  // he names the first member as the maintainer of a new base, and writes the id of the first member's base as his own
+  const named = nextFlowId('named');
+  await buildFlow(scene.other, flowDefinition('plain_text', { id: named, maintainer: scene.maintainer.user.user.id, references: [theirs] }), [theirs]);
+  await buildFlow(scene.other, flowDefinition('plain_text', { id: mine.id, maintainer: scene.other.user.user.id, references: [theirs] }), [theirs]);
+  const listed = await flowsOf(scene, scene.maintainer);
+  assert.ok(!listed.includes(named), '写他当维护者的库，没有变成他维护的库：' + JSON.stringify(listed));
+  const after = await readFlow(scene, scene.maintainer, mine.id);
+  assert.deepEqual(after.definition, before.definition, '他已经建好的库没有被改');
+});
+
+// S08-12, the document he uploads to build his own knowledge base on, the original itself (the knowledge-flow workflow that would build the base on
+// it is not needed here). The page: he builds a base of his own, "谁上传就由谁负责维护", and a base is shared with everybody only when it is set to
+// general. What an upload is read through: the tool every original is read with (get_nodes by its reference), the console's page of an original by
+// its digest, and the command that exports an original. The scene is the one of S08-11 (a Hub with a member and another member). Tested: he reads
+// his own document; another member does not. Not tested: whether the administrator may read it. The page says "管理员也看不到" of what he asks and
+// is told (S08-11) and does not say it of the documents of his own base.
+const UPLOADED = { name: 'my-base.md', words: '合成他自己上传的知识库文档：重传间隔上限是 8192 毫秒' } as const;
+let uploadedOnce: Promise<{ q: QuestionStory; reference: string; sha256: string }> | null = null;
+/** He uploads a plain-text document for his own knowledge base: its reference, and the digest the Hub files it under. */
+const uploadedByHim = (): Promise<{ q: QuestionStory; reference: string; sha256: string }> =>
+  (uploadedOnce ??= (async () => {
+    const q = await questions();
+    const reference = await q.asker.circle.upload(Buffer.from('# 他的知识库文档\n\n' + UPLOADED.words + '。\n'), UPLOADED.name, 'text/markdown');
+    return { q, reference, sha256: reference.replace(/^src:/, '').split('/')[0]! };
+  })());
+/** The pages of the console about an original nobody has a run of: the page of the source by its digest. */
+const NO_RUN = 'run_00000000000000000000000000';
+
+test('S08-12 他搭自己的知识库，上传的文档是他自己的：他自己按引用读得到，内容一字不差', { timeout: 240_000 }, async () => {
+  const { q, reference } = await uploadedByHim();
+  const read = await readOriginal(q.asker.circle, reference);
+  assert.equal(read.isError, false, read.said);
+  assert.ok(read.said.includes(UPLOADED.words), '读到的是他上传的内容：' + read.said);
+});
+
+test('S08-12 他搭自己的知识库，上传的文档是他自己的：另一位成员按引用读不到，在控制台打不开，用他的令牌导不出原件', { timeout: 240_000 }, async () => {
+  const { q, reference, sha256 } = await uploadedByHim();
+  const told = await readOriginal(q.other.circle, reference);
+  assert.equal(told.isError, true, '另一位成员读到了他上传的文档：\n' + told.said);
+  assert.ok(!told.said.includes(UPLOADED.words), '回答里没有内容：\n' + told.said);
+  const web = await consoleViewOfRun(await q.story.console(q.other.user), NO_RUN, sha256);
+  assert.ok(!web.text.includes(UPLOADED.words), '另一位成员在控制台读到了他上传的文档');
+  const exported = await exportOriginal(q.story, sha256, { token: q.other.user.token });
+  assert.ok(exported.bytes === null || !exported.bytes.includes(UPLOADED.words), '另一位成员用 original export 导出了他上传的文档');
+});
+
+// The page also says the administrator can set a base to "only for myself" or to general, and a general base is used by everyone.
+test.todo('S08-12 管理员可以把知识库的权限设成只给自己用，或者设成通用，通用的大家共享使用（缺入口：没有管理员的命令或控制台页面，能列出成员建的知识库、把它的可见范围设成只给自己用或通用）');
 
 // ------------------------------------------------------------------------------------------------------------------ S08-13
 
