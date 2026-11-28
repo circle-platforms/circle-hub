@@ -126,8 +126,12 @@ export interface WorkflowStore {
   /** Owner of a published workflow version, for named B07 repair requests. */
   ownerOf?(digest: string, space?: string): Promise<string | null>;
   publicationOf?(digest: string, space?: string): Promise<string | null>;
-  /** A version the user may use: `id` (latest published, assigned to the user) or `id@version`. Unknown, unassigned and withdrawn give the same null. */
-  forUser(user: Principal, ref: string, space?: string): Promise<LoadedWorkflow | null>;
+  /**
+   * A version the user may use: `id` (latest published, assigned to the user) or `id@version`. Unknown, unassigned and withdrawn give the
+   * same null. A call that holds a narrow authority (`CallContext.authority`) may also use the one pack that authority names, assigned
+   * or not; the version rules are the same.
+   */
+  forUser(user: Principal, ref: string, space?: string, authority?: CallAuthority): Promise<LoadedWorkflow | null>;
   /** Installed skill packages may expose local tools without declaring a workflow method. */
   skillForTools?(user: Principal, ref: string): Promise<Pick<LoadedWorkflow, 'pack' | 'manifest'> | null>;
   /**
@@ -260,10 +264,21 @@ export interface ExternalReaderPort {
 
 // ---------------------------------------------------------------- runs (provided by runs-engine, consumed by the server)
 
+/**
+ * A narrow authority a call holds on top of what the user was assigned: the one workflow pack it may start without an assignment
+ * (D06 R[8], decision 5). The assembly's restricted run port of a hosted component sets it after checking the call against the grant
+ * that component declared; a request never carries one.
+ */
+export interface CallAuthority {
+  readonly pack: string;
+}
+
 /** What the server knows about the call: the W3C trace id and the client session id it observed (Circle-Session-Id). */
 export interface CallContext {
   traceId: string;
   sessionId: string | null;
+  /** Set only by the assembly's restricted run port of a hosted component; the engine lets this call start that one pack unassigned. */
+  authority?: CallAuthority;
   /** The real reason behind a neutral answer (absent, forbidden, failed): admins see it in the call log, the caller never does. */
   adminNote?: (reason: string) => void;
 }
@@ -578,6 +593,22 @@ export interface EffectCheckReplay {
 // ---------------------------------------------------------------- hosted components (provided by a component, consumed by the server)
 
 /**
+ * What a hosted component declares it may start on a member's behalf (decision 5): one workflow pack and, for one of its parameters, the
+ * values that parameter may take. The assembly enforces it on every call; the component cannot widen it.
+ */
+export interface RunGrant {
+  readonly pack: string;
+  readonly parameter: string;
+  readonly values: readonly string[];
+}
+
+/** The run port of a hosted component: start a run of the granted pack for a member, and read a run back. */
+export interface HostedRuns {
+  startRun(user: Principal, input: z.infer<typeof StartRunInput>): Promise<Untraced<z.infer<typeof StartRunOutput>>>;
+  getRun(user: Principal, run: string): Promise<RunDetail | null>;
+}
+
+/**
  * What the Hub that hosts a component hands it (D06 R[8]): the services it keeps its state in. A component remembers nothing
  * that these hold, so what it says of who holds an environment is what the leases say when it is asked.
  */
@@ -585,6 +616,8 @@ export interface HostedComponentDeps {
   records: Pick<RecordsKit, 'store' | 'principals' | 'teams' | 'authorizations'>;
   leases: Pick<LeaseService, 'register' | 'acquire' | 'release' | 'forceRelease' | 'registrations' | 'view'>;
   dispatch: Pick<DispatchService, 'activeLeaseJobs'>;
+  /** Runs, as far as the component's grant reaches and no further: a component without a grant is handed a port that starts nothing. */
+  runs: HostedRuns;
   now(): Date;
   /** The operator's log, one line each; never arguments or secrets. */
   log(line: string): void;

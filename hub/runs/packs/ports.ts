@@ -2,7 +2,7 @@
 // WorkflowStore (what a run needs of a workflow pack) and PackCatalogPort (the console listing). Absent, unassigned,
 // withdrawn and unknown give the same null or empty answer; the account is re-read on every call.
 import type { LocalToolsSummary, PackSummary } from '../../../contracts/src/run.ts';
-import type { LoadedWorkflow, PackCatalogPort, PackHandle, PackListing, PacksPort, ProductHandle, WorkflowAbsence, WorkflowStore } from '../../ports.ts';
+import type { CallAuthority, LoadedWorkflow, PackCatalogPort, PackHandle, PackListing, PacksPort, ProductHandle, WorkflowAbsence, WorkflowStore } from '../../ports.ts';
 import {withReadScope} from '../../records/api.ts';
 import type { Principal } from '../../records/api.ts';
 import type { ActiveProduct, PackRegistry } from './registry.ts';
@@ -164,14 +164,18 @@ export function createWorkflowStore(registry: PackRegistry): WorkflowStore {
     };
   };
   return {
-    forUser(user: Principal, ref: string, space?:string): Promise<LoadedWorkflow | null> {
+    forUser(user: Principal, ref: string, space?:string, authority?: CallAuthority): Promise<LoadedWorkflow | null> {
      return withReadScope(async()=>{
       if(space&&space!=='team'){const info=await registry.personal?.resolve(user,space,ref);return info?load(info):null;}
       const account = await registry.account(user);
       const parsed = parsePackRef(ref);
-      if (account === null || parsed === null || !(await registry.canUse(account.id, parsed.id))) return null;
+      if (account === null || parsed === null) return null;
+      // A narrow authority names one workflow pack the call may use without the assignment; every other rule below is the same.
+      const assigned = await registry.canUse(account.id, parsed.id);
+      if (!assigned && authority?.pack !== parsed.id) return null;
       const info = await registry.resolve(ref);
-      return info === null || info.kind==='skill'&&!(await registry.installedSkills()).some(p=>p.info.digest===info.digest) ? null : load(info);
+      if (info === null || (!assigned && info.kind !== 'workflow')) return null;
+      return info.kind==='skill'&&!(await registry.installedSkills()).some(p=>p.info.digest===info.digest) ? null : load(info);
      });
     },
     async skillForTools(user: Principal, ref: string) {

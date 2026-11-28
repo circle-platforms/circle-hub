@@ -567,7 +567,7 @@ async function authorizedStart(
   requestDigest: string,
   variables: VariableSnapshot,
 ): Promise<StartRunDetail> {
-  const workflow = await step('load-workflow', () => ctx.deps.workflows.forUser(user, input.pack,input.pack_space));
+  const workflow = await step('load-workflow', () => ctx.deps.workflows.forUser(user, input.pack,input.pack_space,call.authority));
   if (workflow === null || workflow.pack.kind !== 'workflow') throw await packMissing(ctx, user, input.pack, workflow, input.pack_space);
   if(isPersonalSpace(workflow.pack.space)&&personalWorkflowProblems(workflow.workflow,workflow.effects).length)throw new Refusal([personalCapabilityError()]);
   const declaration=PublishableRequirementsFile.safeParse({schema:'requirements@1',requirements:workflow.requirements});
@@ -914,7 +914,7 @@ async function startFresh(
       const owners=[workflow.pack.space,...(record.skills??[]).map(skill=>skill.space)].filter((space):space is string=>typeof space==='string'&&isPersonalSpace(space));
       if(principals?.lockActive){try{user=await principals.lockActive(user,tx,owners);}catch(error){if(error instanceof AccessError)throw unavailable('/pack','the actor or a personal owner is disabled');throw error;}}
       if(owners.length&&!await ctx.deps.workflows.forUser(user,record.pack,record.pack_space))throw unavailable('/pack','the personal workflow is no longer available');
-      if(teamPacks.length>0){const current=await ctx.deps.workflows.forUser(user,input.pack,record.pack_space);if(!current||current.pack.digest!==workflow.pack.digest)throw unavailable('/pack','the workflow pack version is no longer current');if(target.product&&(await ctx.deps.packs.pack(target.product.id))?.digest!==target.product.digest)throw unavailable('/pack','the product pack version is no longer current');}
+      if(teamPacks.length>0){const current=await ctx.deps.workflows.forUser(user,input.pack,record.pack_space,call.authority);if(!current||current.pack.digest!==workflow.pack.digest)throw unavailable('/pack','the workflow pack version is no longer current');if(target.product&&(await ctx.deps.packs.pack(target.product.id))?.digest!==target.product.digest)throw unavailable('/pack','the product pack version is no longer current');}
       const saved = await putRun(store,record,startedAt,tx);
       if (privateMemberRun && privateDigests.length > 0) {
         await ctx.deps.records.artifacts.markPrivateMember?.(user.id, runId, privateDigests, startedAt, tx);

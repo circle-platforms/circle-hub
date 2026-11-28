@@ -68,6 +68,7 @@ async function launch(t: { after(fn: () => unknown): void }, options: { postgres
       records,
       leases,
       dispatch: { activeLeaseJobs: async (keys: readonly string[]) => control.jobs.filter((row) => keys.includes(row.key)) },
+      runs: { startRun: async () => { throw new Error('synthetic: this test hands the component no run engine'); }, getRun: async () => null },
       now: () => new Date(),
       log: (line) => control.logs.push(line),
     });

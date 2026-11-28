@@ -28,6 +28,7 @@ import { createSkillParserRegistry, type ParserRegistry } from '../../refs/api.t
 import { isolationFailureText, osIsolationAvailable, osIsolationFailure, type SandboxOptions } from '../../rules/api.ts';
 import { AssemblyError } from './errors.ts';
 import { closeComponents, startComponents, type HostedComponentFactory } from './components.ts';
+import { createComponentRuns } from './component-runs.ts';
 import { createClaimGuard } from './claim-guard.ts';
 import {
   runById,
@@ -278,7 +279,7 @@ export async function assembleHub(config: HubConfig, records: RecordsKit, option
   // serves nobody and hosts none.
   const hosted: readonly HostedComponent[] = options.command === true || options.components === false || leases === undefined || dispatch === null
     ? []
-    : await startComponents({ records, leases, dispatch, now: now ?? (() => new Date()), log: line => notes.log(line) }, options.components);
+    : await startComponents({ records, leases, dispatch, runs: createComponentRuns(undefined, undefined), now: now ?? (() => new Date()), log: line => notes.log(line) }, options.components, runs);
 
   const deps: ServerDeps = {
     startupSecretIssues: () => startupSecretIssues,
