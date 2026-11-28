@@ -158,7 +158,8 @@ export const AUTOMATION_PLATFORM_TOOL_DEFINITIONS = [
   },
   {
     name: 'bed/precheck',
-    description: 'Run strictly read-only structured pre-compile or pre-dispatch environment precheck (env-precheck-contract@1, 11-3).',
+    description:
+      'Run strictly read-only structured pre-compile or pre-dispatch environment precheck (env-precheck-contract@1, 11-3). An item that could not be read (no way to read the devices, or the read failed) is reported unknown and blocks readiness; it is never reported as normal or clean.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -186,7 +187,8 @@ export const AUTOMATION_PLATFORM_TOOL_DEFINITIONS = [
   },
   {
     name: 'bed/clean',
-    description: 'Clear disclosed device residual configuration after explicit user confirmation, then re-read all devices (S11-7).',
+    description:
+      'Clear device residual configuration after explicit user confirmation, then re-read all devices (S11-7). Without confirmed it only lists what the devices hold. It clears only what the user was shown: the items in approved_items, or the list this member was last given for the environment; a call that only says confirmed clears nothing and answers with the list to show. When the devices cannot be read the answer is unknown and nothing is cleared.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -195,7 +197,7 @@ export const AUTOMATION_PLATFORM_TOOL_DEFINITIONS = [
         bed_id: { type: 'string' },
         confirmed: { type: 'boolean' },
         residual_cleanup_confirmed: { type: 'boolean' },
-        approved_items: { type: 'array', items: { type: 'string' } },
+        approved_items: { type: 'array', items: { type: 'string' }, description: 'The items the user was shown and agreed to have cleared, as listed by the earlier answer.' },
         probe: { type: 'object' },
       },
     },

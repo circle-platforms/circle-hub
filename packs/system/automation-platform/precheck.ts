@@ -2,6 +2,9 @@
 // Strict compliance: read-only by default, non-fail-fast across all items/devices, 4 severities,
 // concrete AUTO_FIX_REGISTRY bindings, sanitized structured evidence, single Chinese title table,
 // and explicit user-confirmation + re-read gate for residual cleanup (S11-7).
+// Not read is not known (rule 9): an item that needs a reading function and has none, or whose reading fails, is reported
+// unknown (severity 严重问题, unknown_from_checker_error) and blocks readiness; it is never shown as normal or as clean.
+import { formatCallError } from '../../../contracts/generated/protocol.ts';
 import type { EnvironmentPrecheckReport, PrecheckFinding, StoredBedRecord } from './types.ts';
 
 export const ENV_PRECHECK_SCHEMA = 'env-precheck-contract@1' as const;
@@ -240,6 +243,34 @@ async function runProbeSafely(
   }
 }
 
+/**
+ * An item nothing was read for: its reading function is not there, or the call did not carry what was read. The environment is unknown
+ * (rule 9), so the item blocks readiness and is never normal. The words name the item and what is missing, never an exception's text.
+ */
+function unreadFinding(key: string, evidence: string, nextAction: string, device?: string): PrecheckFinding {
+  return {
+    key,
+    title_zh: titleForPrecheckKey(key),
+    owner_component: 'automation_platform',
+    ...(device ? { device } : {}),
+    severity: '严重问题',
+    remediation_kind: 'human_action',
+    unknown_from_checker_error: true,
+    evidence: `环境未知：${evidence}`,
+    next_action: nextAction,
+  };
+}
+
+/** An item that reads the devices, in a component that has no function to read them with. */
+function noDeviceReader(key: string, device?: string): PrecheckFinding {
+  return unreadFinding(
+    key,
+    `${titleForPrecheckKey(key)}没有读到，组件没有办法读这套环境的设备`,
+    '请管理员为自动化平台组件接通读取这套环境设备的通道，接通后重新预检查',
+    device,
+  );
+}
+
 function normalizeBedFindings(bed: StoredBedRecord | undefined, secrets: Readonly<Record<string, string>>): PrecheckFinding[] {
   const out: PrecheckFinding[] = [];
   if (!bed) return out;
@@ -260,11 +291,26 @@ function normalizeBedFindings(bed: StoredBedRecord | undefined, secrets: Readonl
   return out;
 }
 
+/** The items that read what the devices still hold from before. */
+export const RESIDUAL_ITEM_KEYS = ['residual_config', 'bed_residual_scan'] as const;
+
+/**
+ * True when what the devices still hold from before is not known: the scan was not read (no function to read with, or it failed) or the
+ * check itself reported an error. Nothing may then be said of the devices as clean, and nothing may be cleared on the strength of it.
+ */
+export function residualReadUnknown(report: EnvironmentPrecheckReport): boolean {
+  return report.findings.some(
+    (finding) => finding.unknown_from_checker_error === true && (finding.key === 'precheck_runner' || (RESIDUAL_ITEM_KEYS as readonly string[]).includes(finding.key)),
+  );
+}
+
 async function collectResiduals(
   input: AutomationPrecheckInput,
   secrets: Readonly<Record<string, string>>,
   findings: PrecheckFinding[],
-  checkKey: 'residual_config' | 'bed_residual_scan',
+  checkKey: (typeof RESIDUAL_ITEM_KEYS)[number],
+  /** The scan is an item of this layer: without a function to read with it is unknown, not absent. */
+  required: boolean,
 ): Promise<{ knownLedger: string[]; foreignItems: string[] }> {
   const knownLedger: string[] = [];
   const foreignItems: string[] = [];
@@ -296,8 +342,10 @@ async function collectResiduals(
       });
       return { knownLedger, foreignItems };
     }
-  } else if (input.bed?.residual_items.length) {
-    for (const item of input.bed.residual_items) {
+  } else {
+    if (required) findings.push(noDeviceReader(checkKey));
+    // What an earlier clearing left standing is remembered on the registration; it was not read now, and it never makes the scan known.
+    for (const item of input.bed?.residual_items ?? []) {
       foreignItems.push(sanitizePrecheckText(item, secrets));
     }
   }
@@ -359,8 +407,18 @@ export async function runAutomationPrecheck(input: AutomationPrecheckInput): Pro
   let foreignItems: string[] = [];
 
   if (layer === 'pre_compile_19') {
-    // #1 jumphost (local check; serious + human_action)
-    if (input.jump_host || input.bed) {
+    // #1 jumphost (local check; serious + human_action). What Circle read of the jump host (account, credential, host key) is in the
+    // call; a call without it says nothing about them, so they are unknown, not ready.
+    if (input.jump_host === undefined) {
+      findings.push(
+        unreadFinding(
+          'jumphost',
+          `${titleForPrecheckKey('jumphost')}没有读到：没有收到 Circle 读到的跳板机账号、凭据和主机密钥确认`,
+          '在 Circle 的终端里读出跳板机的账号、凭据和主机密钥确认，连同预检查的请求交给组件，然后重新预检查',
+          'jump-host',
+        ),
+      );
+    } else {
       findings.push(
         await runProbeSafely('jumphost', 'jump-host', 'automation_platform', async () => {
           const host = input.jump_host?.host ?? input.bed?.inventory.jump_host;
@@ -416,6 +474,10 @@ export async function runAutomationPrecheck(input: AutomationPrecheckInput): Pro
       );
     }
 
+    // Every item of the registry is part of the check: one without a function to read it with was not read, so it is unknown.
+    const readKeys = new Set<string>((input.auto_fix_checks ?? []).map((spec) => spec.key));
+    for (const key of Object.keys(AUTO_FIX_REGISTRY)) if (!readKeys.has(key)) findings.push(noDeviceReader(key));
+
     // #16 device_env (evaluate all devices non-fail-fast; warning + notify_only)
     if (input.bed) {
       for (const dev of input.bed.inventory.devices) {
@@ -456,7 +518,9 @@ export async function runAutomationPrecheck(input: AutomationPrecheckInput): Pro
     }
 
     // #19 result_channel (serious + human_action)
-    if (input.check_result_channel) {
+    if (!input.check_result_channel) {
+      findings.push(noDeviceReader('result_channel', 'jump-host'));
+    } else {
       findings.push(
         await runProbeSafely('result_channel', 'jump-host', 'automation_platform', async () => {
           const ch = await input.check_result_channel!();
@@ -475,7 +539,7 @@ export async function runAutomationPrecheck(input: AutomationPrecheckInput): Pro
       );
     }
 
-    const resState = await collectResiduals(input, secrets, findings, 'residual_config');
+    const resState = await collectResiduals(input, secrets, findings, 'residual_config', false);
     knownLedger = resState.knownLedger;
     foreignItems = resState.foreignItems;
   } else if (layer === 'pre_dispatch_bed_6') {
@@ -563,7 +627,7 @@ export async function runAutomationPrecheck(input: AutomationPrecheckInput): Pro
     });
 
     // 4. bed_residual_scan: non-fail-fast residual scan across devices
-    const resState = await collectResiduals(input, secrets, findings, 'bed_residual_scan');
+    const resState = await collectResiduals(input, secrets, findings, 'bed_residual_scan', true);
     knownLedger = resState.knownLedger;
     foreignItems = resState.foreignItems;
 
@@ -602,44 +666,54 @@ export async function runAutomationPrecheck(input: AutomationPrecheckInput): Pro
       const devOk = checked.device_keys_bound !== false && !(checked.unbound_device_keys?.length);
       const varOk = checked.variables_resolved !== false && !(checked.unresolved_variables?.length);
       const cleanOk = checked.cleanup_paired !== false && !(checked.unpaired_cleanup_cases?.length);
+      // A check the call says nothing about was not made: its flag and its list are both absent, and that is unknown, not passed.
+      const said = (flag: boolean | undefined, list: readonly string[] | undefined): boolean => flag !== undefined || list !== undefined;
+      const workbookItem = (key: string, known: boolean, ok: boolean, good: string, bad: string, fix: string): PrecheckFinding =>
+        known
+          ? {
+              key,
+              title_zh: titleForPrecheckKey(key),
+              owner_component: 'automation_platform',
+              severity: ok ? '正常' : '严重问题',
+              remediation_kind: 'human_action',
+              evidence: ok ? good : bad,
+              next_action: ok ? '无需处理' : fix,
+            }
+          : unreadFinding(key, `${titleForPrecheckKey(key)}没有收到结果，组件没有办法核对这份工作簿`, '由 Circle 按这份工作簿核对这一项，把结果交给组件后重新预检查');
 
       findings.push(
-        {
-          key: 'test_commands_non_empty',
-          title_zh: titleForPrecheckKey('test_commands_non_empty'),
-          owner_component: 'automation_platform',
-          severity: cmdOk ? '正常' : '严重问题',
-          remediation_kind: 'human_action',
-          evidence: cmdOk ? '工作簿每条用例均含非空测试步骤命令' : `缺少测试命令的用例：${(checked.missing_command_cases ?? []).join('、') || '未指明'}`,
-          next_action: cmdOk ? '无需处理' : '补齐对应用例测试命令并重新生成工作簿后再上机',
-        },
-        {
-          key: 'device_keys_bound',
-          title_zh: titleForPrecheckKey('device_keys_bound'),
-          owner_component: 'automation_platform',
-          severity: devOk ? '正常' : '严重问题',
-          remediation_kind: 'human_action',
-          evidence: devOk ? '工作簿引用设备键已全部绑定到目标环境设备' : `未绑定设备键：${(checked.unbound_device_keys ?? []).join('、') || '未指明'}`,
-          next_action: devOk ? '无需处理' : '按 bed_id 的实际设备名重新绑定设备键并重签工作簿',
-        },
-        {
-          key: 'variables_resolved',
-          title_zh: titleForPrecheckKey('variables_resolved'),
-          owner_component: 'automation_platform',
-          severity: varOk ? '正常' : '严重问题',
-          remediation_kind: 'human_action',
-          evidence: varOk ? '工作簿全部变量与地址引用已展开解析' : `尚有未解析变量：${(checked.unresolved_variables ?? []).join('、') || '未指明'}`,
-          next_action: varOk ? '无需处理' : '用实际网段参数展开未解析变量后再重交核对',
-        },
-        {
-          key: 'cleanup_paired',
-          title_zh: titleForPrecheckKey('cleanup_paired'),
-          owner_component: 'automation_platform',
-          severity: cleanOk ? '正常' : '严重问题',
-          remediation_kind: 'human_action',
-          evidence: cleanOk ? '工作簿已配置项与逆向清理步骤全部成对存在' : `缺少配对逆清理的用例：${(checked.unpaired_cleanup_cases ?? []).join('、') || '未指明'}`,
-          next_action: cleanOk ? '无需处理' : '为变更配置的用例补齐 cleanup:true 逆向清理步骤',
-        },
+        workbookItem(
+          'test_commands_non_empty',
+          said(checked.test_commands_non_empty, checked.missing_command_cases),
+          cmdOk,
+          '工作簿每条用例均含非空测试步骤命令',
+          `缺少测试命令的用例：${(checked.missing_command_cases ?? []).join('、') || '未指明'}`,
+          '补齐对应用例测试命令并重新生成工作簿后再上机',
+        ),
+        workbookItem(
+          'device_keys_bound',
+          said(checked.device_keys_bound, checked.unbound_device_keys),
+          devOk,
+          '工作簿引用设备键已全部绑定到目标环境设备',
+          `未绑定设备键：${(checked.unbound_device_keys ?? []).join('、') || '未指明'}`,
+          '按 bed_id 的实际设备名重新绑定设备键并重签工作簿',
+        ),
+        workbookItem(
+          'variables_resolved',
+          said(checked.variables_resolved, checked.unresolved_variables),
+          varOk,
+          '工作簿全部变量与地址引用已展开解析',
+          `尚有未解析变量：${(checked.unresolved_variables ?? []).join('、') || '未指明'}`,
+          '用实际网段参数展开未解析变量后再重交核对',
+        ),
+        workbookItem(
+          'cleanup_paired',
+          said(checked.cleanup_paired, checked.unpaired_cleanup_cases),
+          cleanOk,
+          '工作簿已配置项与逆向清理步骤全部成对存在',
+          `缺少配对逆清理的用例：${(checked.unpaired_cleanup_cases ?? []).join('、') || '未指明'}`,
+          '为变更配置的用例补齐 cleanup:true 逆向清理步骤',
+        ),
       );
       return {
         key: 'workbook_case_preflight',
@@ -732,10 +806,20 @@ export async function executeResidualCleanupWithRecheck(options: {
   recheckResiduals: () => Promise<readonly { device: string; known_ledger_items?: readonly string[]; foreign_items?: readonly string[] }[]>;
 }): Promise<{ ok: true; cleared: string[]; remaining: string[] } | { ok: false; text: string; cleared: string[]; remaining: string[]; error_unknown?: boolean }> {
   const { detected, known_ledger_items, foreign_items_to_clear, user_confirmed } = options.report.residual_cleanup;
-  const disclosedSet = new Set(options.approvedItems ?? [...known_ledger_items, ...foreign_items_to_clear]);
-  const itemsToClear = [...known_ledger_items, ...foreign_items_to_clear].filter((item) => disclosedSet.has(item));
-  if (!detected || itemsToClear.length === 0) {
+  const found = [...known_ledger_items, ...foreign_items_to_clear];
+  const disclosedSet = new Set(options.approvedItems ?? found);
+  const itemsToClear = found.filter((item) => disclosedSet.has(item));
+  if (!detected) {
     return { ok: true, cleared: [], remaining: [] };
+  }
+  if (itemsToClear.length === 0) {
+    // Something is there and none of it was approved: nothing is cleared, and a device that still holds it is not a clean one.
+    return {
+      ok: false,
+      text: formatCallError('invalid_parameters', `设备上留下的 ${found.length} 项配置都没有向用户说明过，没有清理任何一项`, '请先把清单展示给用户，取得同意后带上清单再清理'),
+      cleared: [],
+      remaining: found,
+    };
   }
   if (!user_confirmed) {
     return {

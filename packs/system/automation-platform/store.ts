@@ -1,8 +1,10 @@
 // Core stateful service & policy logic for the generic automation-platform MCP server.
 import { executeBedVersionUpgrade, type UpgradeExecutorHooks, type VersionServerClient, type VersionUpgradeResult } from '../version-server/api.ts';
+import { formatCallError } from '../../../contracts/generated/protocol.ts';
 import {
   executeResidualCleanupWithRecheck,
   formatAutomationPrecheckReport,
+  residualReadUnknown,
   runAutoFixStep,
   runAutomationPrecheck,
   sanitizePrecheckText,
@@ -21,6 +23,7 @@ import type {
   BedAuditEntry,
   CallerIdentity,
   CaseRequirementSpec,
+  EnvironmentPrecheckReport,
   MatchNeedInput,
   OnboardingProgressRecord,
   PrecheckFinding,
@@ -89,9 +92,20 @@ export interface PrecheckProbeInput {
   recheck_residuals?: () => Promise<readonly { device: string; known_ledger_items?: readonly string[]; foreign_items?: readonly string[] }[]>;
 }
 
+/** The names, once each, of the items whose result is not known. */
+const unknownTitles = (findings: readonly PrecheckFinding[]): string[] => [...new Set(findings.filter((f) => f.unknown_from_checker_error === true).map((f) => f.title_zh))];
+
+/** One member's own entry for one environment name: two members' entries never share a key, whatever name they use. */
+const memberKey = (userId: string, bedId: string): string => JSON.stringify([userId, bedId]);
+
 export class AutomationPlatformStore {
   readonly #beds = new Map<string, StoredBedRecord>();
   readonly #onboarding = new Map<string, OnboardingProgressRecord>();
+  /**
+   * What each member was last told the devices of an environment still hold, by his own reads: the list a clearing may be done on when his
+   * call does not carry one. Another member's answer is not his, so what one reads never lets another clear.
+   */
+  readonly #disclosed = new Map<string, readonly string[]>();
   readonly #audit: BedAuditEntry[] = [];
   readonly #now: () => Date;
   readonly #backing?: AutomationPlatformBacking;
@@ -767,11 +781,13 @@ export class AutomationPlatformStore {
       };
     }
 
-    const userConfirmed = Boolean(probe.residual_user_confirmed ?? probe.residual_cleanup_confirmed);
+    // The check only reads. Somebody's word that the user agreed to a clearing is not an input of it: leftovers stay leftovers until
+    // bed/clean has cleared them and read the devices again, so they are never ready on the strength of that word.
+    const layer = probe.layer ?? 'pre_compile_19';
     const engineInput: AutomationPrecheckInput = {
       bed_id: input.bed_id,
       bed,
-      layer: probe.layer ?? 'pre_compile_19',
+      layer,
       checker_error: probe.checker_error,
       extra_findings: probe.extra_findings,
       jump_host: probe.jump_host,
@@ -781,21 +797,23 @@ export class AutomationPlatformStore {
       check_residuals: probe.check_residuals,
       bed_probe: probe.bed_probe,
       workbook_probe: probe.workbook_probe,
-      residual_user_confirmed: userConfirmed,
+      residual_user_confirmed: false,
       per_case_skips: probe.per_case_skips,
       secrets: probe.secrets,
     };
 
     const report = await runAutomationPrecheck(engineInput);
-    if (probe.check_residuals || probe.bed_probe?.residual_observations || bed.residual_items.length > 0) {
-      bed.disclosed_residuals = [...report.residual_cleanup.known_ledger_items, ...report.residual_cleanup.foreign_items_to_clear];
-    }
+    // What this answer tells the member the devices hold is what he can later agree to have cleared; a scan that was not read tells him nothing.
+    const scanned = layer !== 'pre_dispatch_workbook_4' && typeof (probe.check_residuals ?? probe.bed_probe?.residual_observations) === 'function' && !residualReadUnknown(report);
+    if (scanned) this.#disclosed.set(memberKey(caller.user_id, input.bed_id), [...report.residual_cleanup.known_ledger_items, ...report.residual_cleanup.foreign_items_to_clear]);
     const formatted = formatAutomationPrecheckReport(report);
-    const summaryPrefix = report.findings.some((f) => f.unknown_from_checker_error)
-      ? `环境 ${input.bed_id} 预检查结果未知：预检执行器异常，未放行`
-      : report.ready
-        ? `环境 ${input.bed_id} 预检查通过`
-        : `环境 ${input.bed_id} 预检查发现 ${report.findings.filter((f) => f.severity !== '正常').length} 项待处理问题，暂未放行`;
+    const unknownItems = unknownTitles(report.findings);
+    const summaryPrefix =
+      unknownItems.length > 0
+        ? `环境 ${input.bed_id} 预检查结果未知：${unknownItems.join('、')}没有得到结果，未放行`
+        : report.ready
+          ? `环境 ${input.bed_id} 预检查通过`
+          : `环境 ${input.bed_id} 预检查发现 ${report.findings.filter((f) => f.severity !== '正常').length} 项待处理问题，暂未放行`;
 
     return {
       ok: true,
@@ -827,7 +845,7 @@ export class AutomationPlatformStore {
       check_residuals: probe.check_residuals,
       bed_probe: probe.bed_probe,
       workbook_probe: probe.workbook_probe,
-      residual_user_confirmed: Boolean(probe.residual_user_confirmed ?? probe.residual_cleanup_confirmed),
+      residual_user_confirmed: false,
       per_case_skips: probe.per_case_skips,
       secrets: probe.secrets,
     };
@@ -842,8 +860,9 @@ export class AutomationPlatformStore {
       const formatted = formatAutomationPrecheckReport(report);
       this.#recordAudit('repair', input.bed_id, caller.user_id, { actions: fixed.actions, ready: report.ready });
       await this.#backing?.syncBed?.(bed);
-      const summaryPrefix = report.findings.some((f) => f.unknown_from_checker_error)
-        ? `环境 ${input.bed_id} 自动修复结果未知：检查器异常，未放行`
+      const unknownItems = unknownTitles(report.findings);
+      const summaryPrefix = unknownItems.length > 0
+        ? `环境 ${input.bed_id} 自动修复结果未知：${unknownItems.join('、')}没有得到结果，未放行`
         : report.ready
           ? `环境 ${input.bed_id} 自动修复完成，检查通过`
           : `环境 ${input.bed_id} 自动修复后仍有 ${report.findings.filter((f) => f.severity === '严重问题').length} 项未通过，暂未放行`;
@@ -876,7 +895,8 @@ export class AutomationPlatformStore {
     const engineInput: AutomationPrecheckInput = {
       bed_id: input.bed_id,
       bed,
-      layer: probe.layer ?? 'pre_dispatch_bed_6',
+      // The scan of what the devices still hold is the item of this step, whatever layer the call names.
+      layer: 'pre_dispatch_bed_6',
       checker_error: probe.checker_error,
       check_residuals: probe.check_residuals,
       bed_probe: probe.bed_probe,
@@ -884,41 +904,77 @@ export class AutomationPlatformStore {
       secrets: probe.secrets,
     };
     const initialReport = await runAutomationPrecheck(engineInput);
-    const allDisclosed = [...initialReport.residual_cleanup.known_ledger_items, ...initialReport.residual_cleanup.foreign_items_to_clear];
-    if (allDisclosed.length === 0) {
+    /** The report with the claim of the call taken out: what the call says of the user's agreement is not an agreement to anything shown. */
+    const unconfirmed = (report: EnvironmentPrecheckReport): EnvironmentPrecheckReport => ({ ...report, ready: false, residual_cleanup: { ...report.residual_cleanup, user_confirmed: false } });
+
+    // Not read is not known: devices that were not read are not clean, and nothing is cleared on a list nobody could check against them.
+    if (residualReadUnknown(initialReport)) {
+      const cannotRead = typeof (probe.check_residuals ?? probe.bed_probe?.residual_observations) !== 'function';
+      const cannotClear = typeof probe.clear_residuals !== 'function' || typeof probe.recheck_residuals !== 'function';
+      const cause = `${cannotRead ? '组件没有办法读取设备上留下的配置' : '读取设备上留下的配置时出了错'}${cannotClear ? '，也没有办法清理并读回设备确认' : ''}`;
+      return {
+        ok: false,
+        code: 'temporarily_unavailable',
+        text: formatCallError(
+          'temporarily_unavailable',
+          `环境未知，${cause}，环境 ${input.bed_id} 设备上留下的配置没有读到，不能说设备干净，也没有清理任何东西`,
+          '请管理员为自动化平台组件接通读取、清理这套环境设备的通道，接通后重新预检查',
+        ),
+        data: { ...unconfirmed(initialReport), cleared: [] },
+      };
+    }
+
+    const found = [...initialReport.residual_cleanup.known_ledger_items, ...initialReport.residual_cleanup.foreign_items_to_clear];
+    const disclosure = memberKey(caller.user_id, input.bed_id);
+    if (found.length === 0) {
       return {
         ok: true,
         text: `环境 ${input.bed_id} 当前干净，没有待清理残留`,
-        data: { ...initialReport, ready: true, cleared: [], remaining: [] },
+        data: { ...initialReport, cleared: [], remaining: [] },
       };
     }
     if (!userConfirmed) {
-      bed.disclosed_residuals = [...allDisclosed];
+      this.#disclosed.set(disclosure, [...found]);
       return {
         ok: false,
         code: 'invalid_parameters',
-        text: `参数无效：尚有 ${allDisclosed.length} 项设备残留配置未经用户确认（${allDisclosed.join('；')}），禁止执行清理。请先展示清单并获 confirmed=true 后再试。`,
-        data: { ...initialReport, ready: false, confirmation_required: true, remaining: allDisclosed },
+        text: `参数无效：尚有 ${found.length} 项设备残留配置未经用户确认（${found.join('；')}），禁止执行清理。请先展示清单并获 confirmed=true 后再试。`,
+        data: { ...initialReport, ready: false, confirmation_required: true, remaining: found },
       };
     }
-    if (!probe.clear_residuals || !probe.recheck_residuals) {
+    if (typeof probe.clear_residuals !== 'function' || typeof probe.recheck_residuals !== 'function') {
       return {
         ok: false,
         code: 'temporarily_unavailable',
         text: '暂时不可用：环境未知，未配置设备残留清理或复读通道，无法清理并确认干净。',
-        data: { ...initialReport, ready: false, remaining: allDisclosed },
+        data: { ...unconfirmed(initialReport), remaining: found },
       };
     }
 
-    const approved = input.approved_items ?? probe.approved_items ?? bed.disclosed_residuals;
+    // A clearing needs a disclosure he has seen: the list in this call, or what this member was last told for this environment. A call
+    // that only says he agreed, with nothing shown to him, is not an agreement to anything: it clears nothing and says what must be shown.
+    const shownToHim = input.approved_items ?? probe.approved_items ?? this.#disclosed.get(disclosure) ?? [];
+    if (!found.some((item) => shownToHim.includes(item))) {
+      return {
+        ok: false,
+        code: 'invalid_parameters',
+        text: formatCallError(
+          'invalid_parameters',
+          `调用说用户已同意，但设备上现有的 ${found.length} 项配置（${found.join('；')}）都没有向用户说明过，没有清理任何一项`,
+          '请把这份清单展示给用户，用户同意后带上这份清单（approved_items）再清理',
+        ),
+        data: { ...unconfirmed(initialReport), confirmation_required: true, remaining: found },
+      };
+    }
+
     const cleaned = await executeResidualCleanupWithRecheck({
       report: initialReport,
-      ...(approved !== undefined ? { approvedItems: approved } : {}),
+      approvedItems: shownToHim,
       secrets: probe.secrets,
       clearFn: probe.clear_residuals,
       recheckResiduals: probe.recheck_residuals,
     });
-    delete bed.disclosed_residuals;
+    this.#disclosed.delete(disclosure);
     bed.residual_items = [...cleaned.remaining];
     this.#recordAudit('clean', input.bed_id, caller.user_id, { cleared: cleaned.cleared, remaining: cleaned.remaining, ok: cleaned.ok });
     await this.#backing?.syncBed?.(bed);
@@ -942,6 +998,7 @@ export class AutomationPlatformStore {
       };
     }
 
+    // The devices were read again after the clearing and held nothing: the report of that state is the one of an empty scan.
     const postReport = await runAutomationPrecheck({ ...engineInput, check_residuals: async () => [], bed_probe: undefined, residual_user_confirmed: true });
     return {
       ok: true,

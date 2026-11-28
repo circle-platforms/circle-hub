@@ -119,7 +119,6 @@ export interface StoredBedRecord {
   active_remote_jobs: string[];
   foreign_activity: string[];
   residual_items: string[];
-  disclosed_residuals?: string[];
 }
 
 export type BedAuditAction = Extract<LeaseOp, 'register' | 'acquire' | 'release' | 'force_release'> | 'share' | 'recheck' | 'upgrade' | 'clean' | 'repair' | 'onboarding_progress';
