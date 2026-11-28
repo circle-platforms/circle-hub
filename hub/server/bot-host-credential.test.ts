@@ -379,3 +379,20 @@ test('the Hub renews for a member whose last call came through the chat platform
   }
   assert.equal(frames.slice(before).some((frame) => frame.owner !== '_hub' && frame.op.action === 'renew' && frame.mcpDelegation?.token === 'cbd_x'), false, 'nothing a member sends reaches the host as a renewal');
 });
+
+test('unless told otherwise the Hub asks the host a third of the credential\'s life apart', async (t) => {
+  const { hub, frames } = await openHub(t, hostThatWorks(new Set()));
+  // The timers of the app are the test's from here: nothing is waited for, and the delay each was made with is what ticks it
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const app = createApp({ ...hub.deps }, { log: () => {}, codeRoot: hub.deps.config.dataDir, botCredentialTtlMs: 3000 });
+  await app.listen();
+  t.after(() => app.close());
+  const asked = () => framesOf(frames, 'working').length;
+  t.mock.timers.tick(999);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(asked(), 0, 'a third of three seconds is a second');
+  t.mock.timers.tick(1);
+  await eventually(() => asked() === 1, 'the first question after a second');
+  t.mock.timers.tick(1000);
+  await eventually(() => asked() === 2, 'the second question a second later');
+});
