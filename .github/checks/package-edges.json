@@ -134,6 +134,11 @@
       "file": "hub/knowledge/directory-sources.ts",
       "import": "packs/skill/adoc-format/api.ts",
       "reason": "C02 R[3] permits generic skill public API with package/version/module identity recorded"
+    },
+    {
+      "file": "hub/server/assemble/components.ts",
+      "import": "packs/system/automation-platform/api.ts",
+      "reason": "D06 R[8]: the assembly of an installed Hub imports the generic components it hosts in its own process, in this one file; the server package hosts what it is handed and names none"
     }
   ]
 }

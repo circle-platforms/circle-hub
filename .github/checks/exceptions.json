@@ -274,6 +274,13 @@
   },
   {
     "check": "core-names-no-pack",
+    "path": "hub/server/assemble/components.ts",
+    "what": "import packs/system/automation-platform/api.ts",
+    "reason": "Permitted by D06 R[8]: the assembly of an installed Hub names the generic components it brings up in its own process, in this one file; hub/server hosts what the assembly hands over and names none",
+    "removeWhen": "never (unless the components an installed Hub hosts are found by a registry that is not an import)"
+  },
+  {
+    "check": "core-names-no-pack",
     "path": "hub/server/bundled-skills.ts",
     "what": "packs/skill/hub-doc",
     "reason": "Permitted by T01 (model 94, agy-1127-goal.md L229/L321): the server reads the files of its bundled documentation skill from its own release and verifies them against the pack manifest",

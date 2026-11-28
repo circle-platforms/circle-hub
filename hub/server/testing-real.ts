@@ -40,7 +40,7 @@ import type { HubApp, ServerDeps } from './api.ts';
 import { createApp } from './app.ts';
 import { removeTree } from './assemble/files.ts';
 import type { LeaseService } from '../leases/service.ts';
-import { assembleHub, type AssembledHub } from './assemble/hub.ts';
+import { assembleHub, type AssembledHub, type AssemblyOptions } from './assemble/hub.ts';
 import type { ClientOptions, TestMcpClient, TestUser, ToolCallResult } from './testing.ts';
 import { SYNTHETIC_CONSOLE_PASSWORD, registerTestConsoleAccount } from './testing.ts';
 
@@ -85,6 +85,8 @@ export interface TestHubOptions {
   webdav?: Record<string, string>;
   /** Pack functions under sandbox-exec; default where it is available (synthetic tests may run without it). */
   requireOsIsolation?: boolean;
+  /** The components the Hub hosts (AssemblyOptions.components): by default the ones an installed Hub brings up; `false` for none. */
+  components?: AssemblyOptions['components'];
 }
 
 export interface TestStubs {
@@ -251,6 +253,7 @@ export async function createTestHub(options: TestHubOptions = {}): Promise<TestH
       ...(options.now === undefined ? {} : { now: options.now }),
       log: (line) => logs.push(line),
       resourceCacheMs: 0,
+      ...(options.components === undefined ? {} : { components: options.components }),
       // Outside the records' data directory, which records remove without unlocking read-only trees.
       extractDir: join(scratch, 'extracted'),
     });
