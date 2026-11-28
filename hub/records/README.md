@@ -457,6 +457,16 @@ Record kinds and schemas this package writes: `source_artifact@1`, `action@1` (v
       and checks the final complete byte sequence. **Follow-up:** admitting an answer as separately checked parts is
       not implemented; this would need an explicit format/policy decision rather than bypassing the scanner cap.
 
+21. **A bot decision is written once, and recorded without a row lock** (`bot-store.ts`, `recordDecision`;
+    `bot_interaction_decisions` of migration 6). The runtime role has `SELECT, INSERT, DELETE` on the table: no UPDATE, so no
+    `SELECT … FOR UPDATE` either (PostgreSQL asks for UPDATE on at least one column to lock a row), and the grants stay as they
+    are. The first answer to an interaction is claimed by `INSERT … ON CONFLICT DO NOTHING RETURNING` and what is stored is read
+    back: the same answer again is a `duplicate`, a different one a `conflict`, and a row once written is never changed. Two
+    answers arriving together are decided by the insert the database lets through (read committed: the second waits for the
+    first transaction, then finds its row). `bot-store-runtime.test.ts` runs the whole store as the runtime role granted exactly
+    `RUNTIME_GRANTS`; the store's other tests use the owner role, which has every privilege and hides a statement the grants do
+    not allow.
+
 ## Following the append log (decision 146)
 
 A background reader that wants what changed uses `readAppended` with an `AppendCursor` (`append-cursor.ts`), not a position of

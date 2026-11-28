@@ -556,6 +556,12 @@ export class PgBotStore {
     });
   }
 
+  /**
+   * A decision is written once: the first answer to an interaction is the answer, and nothing rewrites or removes it afterwards (the
+   * runtime role has no UPDATE on bot_interaction_decisions, so there is no row lock either). The first answer is claimed by an
+   * insert that cannot be duplicated, and what is stored is then read back: the same answer again is a `duplicate`, a different one a
+   * `conflict` that changes nothing. Two answers arriving together are decided by which insert the database lets through.
+   */
   async recordDecision(
     owner: string,
     input: {
@@ -571,24 +577,11 @@ export class PgBotStore {
     const answers = input.answers ?? null;
     const at = this.#now().toISOString();
     return this.#db.transaction(async (tx) => {
-      const existing = (
-        await this.#db.query(
-          'SELECT owner, conversation_id, interaction_id, decision, answers, decided_at FROM bot_interaction_decisions WHERE owner = $1 AND conversation_id = $2 AND interaction_id = $3 FOR UPDATE',
-          [owner, input.conversation_id, input.interaction_id],
-          tx,
-        )
-      ).rows[0];
-      if (existing) {
-        const mapped = mapDecisionRow(existing);
-        const same =
-          mapped.decision === decision &&
-          canonicalize(mapped.answers ?? null) === canonicalize(answers ?? null);
-        return { status: same ? 'duplicate' : 'conflict', row: mapped };
-      }
-      const inserted = (
+      const claimed = (
         await this.#db.query(
           `INSERT INTO bot_interaction_decisions (owner, conversation_id, interaction_id, decision, answers, decided_at)
            VALUES ($1, $2, $3, $4, $5::jsonb, $6)
+           ON CONFLICT (owner, conversation_id, interaction_id) DO NOTHING
            RETURNING owner, conversation_id, interaction_id, decision, answers, decided_at`,
           [
             owner,
@@ -601,12 +594,26 @@ export class PgBotStore {
           tx,
         )
       ).rows[0];
-      await this.#db.query(
-        'UPDATE bot_conversation_states SET pending_interaction = NULL, updated_at = $3 WHERE owner = $1 AND conversation_id = $2',
-        [owner, input.conversation_id, at],
-        tx,
-      );
-      return { status: 'recorded', row: mapDecisionRow(inserted) };
+      if (claimed) {
+        await this.#db.query(
+          'UPDATE bot_conversation_states SET pending_interaction = NULL, updated_at = $3 WHERE owner = $1 AND conversation_id = $2',
+          [owner, input.conversation_id, at],
+          tx,
+        );
+        return { status: 'recorded', row: mapDecisionRow(claimed) };
+      }
+      const stored = (
+        await this.#db.query(
+          'SELECT owner, conversation_id, interaction_id, decision, answers, decided_at FROM bot_interaction_decisions WHERE owner = $1 AND conversation_id = $2 AND interaction_id = $3',
+          [owner, input.conversation_id, input.interaction_id],
+          tx,
+        )
+      ).rows[0];
+      // The insert found the answer of someone who got there first; it can only be gone again when the member was deleted meanwhile.
+      if (!stored) throw new ConflictError('这个决定记录刚被删除，请重新提交');
+      const mapped = mapDecisionRow(stored);
+      const same = mapped.decision === decision && canonicalize(mapped.answers ?? null) === canonicalize(answers ?? null);
+      return { status: same ? 'duplicate' : 'conflict', row: mapped };
     });
   }
 }
