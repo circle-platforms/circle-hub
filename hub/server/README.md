@@ -982,7 +982,9 @@ pages and tools described elsewhere in this README are what exists.
 ## Limits
 
 - A member's sealed copies travel in every frame for him and the host refuses a frame over 128 KiB (`BOT_INVALID_REQUEST`, "the body is too large"
-  to the member): several hundred secrets of ordinary length fit, and `PUT /api/bot/v1/member-secrets` bounds neither their number nor their size.
+  to the member). So `PUT /api/bot/v1/member-secrets` bounds them: at most 256 copies for one member and 96 KiB together (`413 BOT_INVALID_REQUEST`
+  for the copy that would go over; a copy of a name he already has replaces it), and it keeps a copy only for a member the bot is enabled for
+  (`503 BOT_DISABLED`; listing and removing still work). His Circle is not told which bound refused a copy beyond the answer's sentence.
 - No per-user rate limit or concurrency cap; the process-wide body budget bounds the memory request bodies take. An
   explicitly configured internal listener needs network restrictions and, if required, a TLS proxy.
 - `handler` used without `listen()` checks Host against `config.port` (0 accepts nothing).

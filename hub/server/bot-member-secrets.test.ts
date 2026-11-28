@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { after, before, test, type TestContext } from 'node:test';
 import pg from 'pg';
 import { startPostgres, type TemporaryPostgres } from '../testing/postgres.ts';
-import { botMemberSecretsPath } from './bot-sync.ts';
+import { botMemberSecretsPath, MAX_MEMBER_SECRETS, MAX_MEMBER_SECRETS_BYTES } from './bot-sync.ts';
 import { channelProfileName, chatPath, identityIssuer, identityProfileName, memberSecretKeyHeader, newChannel, setBotProfile } from './personal-bot.ts';
 import { createTestServer, type TestServer, type TestUser } from './testing.ts';
 
@@ -136,6 +136,41 @@ test('a copy he removed is no longer handed over, and no member can remove anoth
   assert.deepEqual(lastFor(frames, alice).memberSecrets, []);
   assert.equal((await memberCall(hub, bob, { action: 'discover' })).status, 200);
   assert.deepEqual(lastFor(frames, bob).memberSecrets?.map((one) => one.name), ['DEVICE_PASS'], 'his copy of the same name is his own');
+});
+
+test('a member keeps a bounded number and size of sealed copies, and a copy of a name he already has can still be replaced at the bound', async (t) => {
+  const { hub, alice, bob } = await openHub(t);
+  // Too large together: the copies travel in every frame for him, which the host refuses beyond its own limit
+  const large = 'x'.repeat(Math.ceil(MAX_MEMBER_SECRETS_BYTES / 2));
+  assert.equal((await keep(hub, alice, copy('LARGE_ONE', 'kid-alice', large))).status, 200);
+  const over = await keep(hub, alice, copy('LARGE_TWO', 'kid-alice', large));
+  assert.equal(over.status, 413);
+  assert.match(await over.text(), /超过上限/);
+  assert.deepEqual((await hub.records.bot!.listSecrets(alice.user.id)).map((one) => one.name), ['LARGE_ONE'], 'the copy that went over the bound was not kept');
+  // The same name is replaced, not added: a smaller copy of it fits, and then the other fits too
+  assert.equal((await keep(hub, alice, copy('LARGE_ONE', 'kid-alice', 'small'))).status, 200);
+  assert.equal((await keep(hub, alice, copy('LARGE_TWO', 'kid-alice', 'small'))).status, 200);
+  // Too many: one more name than the bound is refused, and replacing one he has is not
+  for (let index = 0; index < MAX_MEMBER_SECRETS; index++) assert.equal((await keep(hub, bob, copy('S' + index, 'kid-bob', 'v'))).status, 200, 'copy ' + index);
+  assert.equal((await keep(hub, bob, copy('ONE_MORE', 'kid-bob', 'v'))).status, 413);
+  assert.equal((await keep(hub, bob, copy('S0', 'kid-bob', 'again'))).status, 200);
+  assert.equal((await hub.records.bot!.listSecrets(bob.user.id)).length, MAX_MEMBER_SECRETS);
+  // One member's copies do not count against another's
+  assert.equal((await keep(hub, alice, copy('THIRD', 'kid-alice', 'v'))).status, 200);
+});
+
+test('a member for whom the bot is not enabled keeps no copy here, and can still list and remove what he kept', async (t) => {
+  const { hub, alice } = await openHub(t);
+  assert.equal((await keep(hub, alice, copy('DEVICE_PASS', 'kid-alice', 'alice-device'))).status, 200);
+  await hub.records.bot!.setScope(hub.admin.principal, 'selected');
+  const refused = await keep(hub, alice, copy('JUMP_PASS', 'kid-alice', 'alice-jump'));
+  assert.equal(refused.status, 503);
+  assert.equal(((await refused.json()) as { code?: string }).code, 'BOT_DISABLED');
+  const headers = { authorization: 'Bearer ' + alice.token };
+  const listed = (await (await fetch(hub.url + botMemberSecretsPath, { headers })).json()) as { secrets: { name: string }[] };
+  assert.deepEqual(listed.secrets.map((one) => one.name), ['DEVICE_PASS']);
+  assert.equal((await fetch(hub.url + botMemberSecretsPath + '/DEVICE_PASS', { method: 'DELETE', headers })).status, 200);
+  assert.deepEqual(await hub.records.bot!.listSecrets(alice.user.id), []);
 });
 
 test('a key that is not one is refused before anything is passed on, and the answer does not show it', async (t) => {

@@ -13,7 +13,7 @@ import { IsoTime, UserId } from '../../contracts/src/common.ts';
 import { ConflictError, type Principal } from '../records/api.ts';
 import type { ServerDeps } from './api.ts';
 import { authenticateAccessOnly, botError, CONSOLE_SESSION_REFUSED, sendBotJson } from './access-auth.ts';
-import { maskVaultSecrets } from './personal-bot.ts';
+import { isBotEnabledForPrincipal, maskVaultSecrets } from './personal-bot.ts';
 import { mediaTypeOf, readBody, type BodyBudget } from './http.ts';
 
 export const botSessionsPath = '/api/bot/v1/sessions';
@@ -21,6 +21,14 @@ export const botSessionSharesPath = '/api/bot/v1/sessions/shares';
 export const botMemberSecretsPath = '/api/bot/v1/member-secrets';
 
 const MAX_SYNC_BODY_BYTES = 2 * 1024 * 1024;
+
+/**
+ * How many sealed copies of his saved secrets one member may keep here, and how large they may be together. They travel in every
+ * frame the Hub hands the bot host for him, and the host refuses a frame over 128 KiB: a member whose copies outgrew that would
+ * have a bot that answers nothing.
+ */
+export const MAX_MEMBER_SECRETS = 256;
+export const MAX_MEMBER_SECRETS_BYTES = 96 * 1024;
 
 const CreateShareInput = z.strictObject({
   shareId: z.string().min(1).max(128).optional(),
@@ -262,6 +270,11 @@ export async function handleBotMemberSecrets(
     return sendBotJson(res, 200, { deleted: true, name });
   }
   if (req.method === 'PUT') {
+    // The copies are for his bot: a member for whom the bot is not enabled keeps none here (he can still list and remove what he kept)
+    if (!(await isBotEnabledForPrincipal(deps, principal.id))) {
+      req.resume();
+      return sendBotJson(res, 503, botError('BOT_DISABLED', '机器人尚未启用', '请管理员在控制台「Bot 管理」页配置模型并启用当前成员后重试'));
+    }
     const hold = budget.hold();
     try {
       const input = await readSyncJson(req, res, hold);
@@ -271,6 +284,20 @@ export async function handleBotMemberSecrets(
       const parsed = MemberSecretEnvelope.safeParse(merged);
       if (!parsed.success || (name && parsed.data.name !== name)) {
         return sendBotJson(res, 400, botError('BOT_INVALID_REQUEST', '成员秘密密文信封格式无效', '秘密名称须为大写标识符并携带 encrypted-blob@1 密文信封'));
+      }
+      // What he keeps after this one, the copy of the same name replaced: bounded in number and in size
+      const others = (await botStore.listSecrets(principal.id)).filter((one) => one.name !== parsed.data.name);
+      const bytes = [...others, parsed.data].reduce((sum, one) => sum + Buffer.byteLength(JSON.stringify(one)), 0);
+      if (others.length >= MAX_MEMBER_SECRETS || bytes > MAX_MEMBER_SECRETS_BYTES) {
+        return sendBotJson(
+          res,
+          413,
+          botError(
+            'BOT_INVALID_REQUEST',
+            `成员秘密的密文副本超过上限（最多 ${MAX_MEMBER_SECRETS} 份，合计 ${MAX_MEMBER_SECRETS_BYTES / 1024} KiB）`,
+            '请删除不再使用的密文副本，或缩短过长的秘密后重试',
+          ),
+        );
       }
       const saved = await botStore.putSecret(principal.id, parsed.data);
       return sendBotJson(res, 200, saved);
