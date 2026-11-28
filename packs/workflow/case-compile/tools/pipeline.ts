@@ -17,7 +17,7 @@ import { isPlanIr, resolvePlanWithRunDir } from '../functions/plan-ir.ts';
 import { extractPriorDeviceRejections, findRepeatedDeviceRejection, type PriorDeviceRejection } from '../functions/rework-history.ts';
 import { writeTaskBrief } from './task-brief.ts';
 import { runCheckPlan } from './check-plan.ts';
-import { hubTools, NotReady, openCompileToFile, openedBooking, releaseBooking, type Settled } from './open-compile.ts';
+import { DEFAULT_DOCS, hubTools, NotReady, openCompileToFile, openedBooking, releaseBooking, type Settled } from './open-compile.ts';
 import { downloadRunToDir } from './download-run.ts';
 import { JEV_LOG_FAILED, JEV_STATE_BUDGET_EST_TOKENS } from '../functions/plumb-cli.ts';
 import { collapseJsonText } from '../functions/length-literals.ts';
@@ -1246,13 +1246,10 @@ export async function stopCompile(
     } else if (input.keepBooking) {
       bookingOutcome = { run: bookingInfo.run, state: 'kept', asked: true };
     } else if (bookingInfo.acquired || input.releaseBooking) {
-      const { inventory } = bookingInfo;
-      if (typeof inventory !== 'string' || !inventory) {
-        bookingOutcome = { run: bookingInfo.run, state: 'not_released', reason: '开编译记录没有绑定的设备清单，没有释放；使用带本次预订清单的开编译记录再释放' };
-      } else {
-        const doRelease = deps.release ?? ((run: string, inventory: string) => releaseBooking(hubTools(origin, input.token, 60_000), run, inventory));
-        bookingOutcome = await doRelease(bookingInfo.run, inventory);
-      }
+      // A record written before the open tool named the inventory has none; its booking was made with the default one.
+      const inventory = typeof bookingInfo.inventory === 'string' && bookingInfo.inventory ? bookingInfo.inventory : DEFAULT_DOCS.inventory;
+      const doRelease = deps.release ?? ((run: string, inventory: string) => releaseBooking(hubTools(origin, input.token, 60_000), run, inventory));
+      bookingOutcome = await doRelease(bookingInfo.run, inventory);
       environmentReleased = bookingOutcome.state === 'released';
     } else {
       bookingOutcome = { run: bookingInfo.run, state: 'kept', asked: false };

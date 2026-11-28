@@ -1215,7 +1215,7 @@ test('a retained booking needs no inventory; releasing the same booking requires
     assert.deepEqual(kept.h.mcp.calls,[]);
   }
   const missing = await bookingOf(['--release-booking','yes'], {inventory:undefined});
-  assert.equal(missing.code,1);
+  assert.equal(missing.code,65);
   assert.match(missing.stderr,/没有绑定的设备清单/);
   assert.deepEqual(missing.h.mcp.calls,[]);
   await assert.rejects(readdir(missing.out),{code:'ENOENT'});

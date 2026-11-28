@@ -59,13 +59,13 @@ test('a read that cannot be made is said in one line with exit 0, and nothing is
 
 test('a booking that is no run number, a line with a control character, or a read without the booking\'s inventory is refused before any call', async () => {
   const seen: Array<{ name: string; args: Record<string, unknown> }> = [];
-  for (const argv of [
-    ['--hub', 'https://hub.example.invalid/mcp', '--booking', 'nope', '--device', 'dev0', '--line', 'show widget name', '--inventory', 'doc:doc:bed-topology', '--out', 'x.txt'],
-    ['--hub', 'https://hub.example.invalid/mcp', '--booking', BOOKING, '--device', 'dev0', '--line', 'show widget\tname', '--inventory', 'doc:doc:bed-topology', '--out', 'x.txt'],
-    ['--hub', 'https://hub.example.invalid/mcp', '--booking', BOOKING, '--device', 'dev0', '--line', 'show widget name', '--out', 'x.txt'],
-  ]) {
-    const got = await capture(() => main(argv, async () => 'synthetic-token-1234', answering({ failed: false, text: '合成', envelope: observation('x') }, seen)));
-    assert.equal(got.code, 65); assert.match(got.errors, /^参数无效：/);
+  for (const [argv, code] of [
+    [['--hub', 'https://hub.example.invalid/mcp', '--booking', 'nope', '--device', 'dev0', '--line', 'show widget name', '--inventory', 'doc:doc:bed-topology', '--out', 'x.txt'], 65],
+    [['--hub', 'https://hub.example.invalid/mcp', '--booking', BOOKING, '--device', 'dev0', '--line', 'show widget\tname', '--inventory', 'doc:doc:bed-topology', '--out', 'x.txt'], 65],
+    [['--hub', 'https://hub.example.invalid/mcp', '--booking', BOOKING, '--device', 'dev0', '--line', 'show widget name', '--out', 'x.txt'], 64],
+  ] as const) {
+    const got = await capture(() => main([...argv], async () => 'synthetic-token-1234', answering({ failed: false, text: '合成', envelope: observation('x') }, seen)));
+    assert.equal(got.code, code, argv.join(' ')); assert.match(got.errors, /^参数无效：/);
   }
   assert.deepEqual(seen, []);
 });
