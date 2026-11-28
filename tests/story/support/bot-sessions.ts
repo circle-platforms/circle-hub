@@ -741,3 +741,20 @@ export async function receiptRecords(story: StoryHub): Promise<Array<{ receipt: 
       return { receipt: body.receipt, outcome: body.outcome, member: body.member };
     });
 }
+
+// ---------------------------------------------------------------- his conversations with the bot, more than the one he is in
+
+// Shapes (the Hub's side of the host's socket): the "new" operation of ChatOperationV2 in contracts/src/bot.ts, which the host answers with the id of the conversation it made; and the answer to
+// "list_conversations", whose entries name their conversation with conversation_id (conversationsIn of hub/server/bot-mode.ts reads it). The stand-in host of this file keeps every conversation of a member.
+
+/** He opens a new conversation with the bot (the old ones stay); the id of the new one. */
+export async function newConversation(story: StoryHub, token: string): Promise<string> {
+  const opened = await botCall(story, token, { action: 'new', request: randomUUID() });
+  assert.equal(opened.status, 200, '他开一个新会话：' + opened.text);
+  assert.equal(typeof opened.body?.conversation, 'string', opened.text);
+  return opened.body.conversation as string;
+}
+
+/** The ids of the conversations in the answer to his asking for the list of them. */
+export const conversationIdsOf = (answer: BotAnswer): string[] =>
+  Array.isArray(answer.body?.conversations) ? (answer.body.conversations as Array<{ conversation_id?: unknown }>).map((entry) => String(entry.conversation_id)) : [];

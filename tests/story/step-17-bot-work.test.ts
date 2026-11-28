@@ -14,9 +14,11 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { after, before, test } from 'node:test';
+import type { TestUser } from '../../hub/server/testing-real.ts';
 import { startPostgres, type TemporaryPostgres } from '../../hub/testing/postgres.ts';
 import {
-  botCall, conversationOn, discover, enableBot, getFile, history, issuedComputer, mcpAccepts, newModelKey, openBotHub, send, signedInComputer, stop, whereItAppears,
+  botCall, boundMember, channelCall, channelMessage, conversationOn, discover, enableBot, getFile, history, issuedComputer, mcpAccepts, newModelKey, openBotHub, openChannel, openWecomHub, send,
+  signedInComputer, stop, whereItAppears,
   type BotAnswer,
 } from './support/bot.ts';
 import {
@@ -26,7 +28,11 @@ import {
 } from './support/bot-work.ts';
 import { BUG, MIND_MAP, NAME, connectAgile, connectPlm, lacks, openStory, pageText, readAgile, readPlm } from './support/story-hub.ts';
 import { holdingsOf, linesOf, openBotBeds, openBotLab, type BotLab } from './support/bot-environments.ts';
-import { needCapability } from './support/bot-sessions.ts';
+import { memberKey, needCapability } from './support/bot-sessions.ts';
+import {
+  actingWith, afterRounds, callWithKey, framesFor, givenWithCall, heldFor, hostRenews, keyHeaderOf, listSecrets, needRenewal, needSecretDoor, nextRenewal, openedIn, openRenewingApp, placesOfTheAdministrator,
+  removeSecret, renewalsFor, saveSecret, saveSecretWith, savedSecret, secretNamesIn, takenAt, until, type SecretFrame,
+} from './support/bot-credentials.ts';
 import { asksTheAdministrator, lacking, namesOwnCompile } from './support/environments.ts';
 
 const SLOW = { timeout: 120_000 } as const;
@@ -133,6 +139,147 @@ test('S17-1 机器人做的事和他本人做的一样记在他名下，第 08 �
 });
 
 
+// ------------------------------------------------------------------------------------------------------------------ S17-1, 已定：他存在自己电脑 Circle 里的密码
+
+// 已定：他存在自己电脑 Circle 里的密码（跳板机、设备的），机器人也可以用。任务 17-4：密码加密后同步到他的工作区，大模型仍然只看到名字，管理员看不到。
+// 页面上这一条没有情况的序号：这里算在「机器人能做和他电脑上的 Circle 一样的事」（S17-1）里，他的 Circle 能用的密码，机器人也能用。
+// Hub 一侧：他的 Circle 把加密以后的密码放在 Hub 上（Hub 读不了密文，不收密钥，也不收密码的值）；他的 Circle 每次调用机器人，在请求头里带着密钥；Hub 把他自己的密文
+// 和这次调用带来的密钥一起转给宿主，宿主打开，得到的就是他存的密码；密钥 Hub 哪里也不留。机器人用这些密码登录设备，是宿主（Circle 一侧）的事，这里的宿主是替身，
+// 它只做一件事：用转给它的密钥打开转给它的密文。要检查的是：宿主拿到的是他自己的，打开得到的就是他存的；别的成员的不会转给他的宿主；管理员读得到的地方没有密钥，
+// 也没有密码的值；他删掉一份，宿主就没有这一份了。
+
+/** The passwords the story's members saved in their own Circle: the value of each is only in the host's hands once it opens it. */
+const PASSWORDS = {
+  jump: 'synthetic-jump-host-password-7hq2',
+  device: 'synthetic-device-password-4zk9',
+  other: 'synthetic-device-password-of-member-b-3rt8',
+} as const;
+
+/** Two members with the bot, each with a computer; he saved two passwords in his Circle, the other member one (of a name he also has). */
+async function savedPasswords(t: { after(fn: () => Promise<void>): void }) {
+  const { story, host } = await openBotHub(t, { postgres });
+  const a = await story.member(A);
+  const b = await story.member(B);
+  await enableBot(story, { members: [a, b] });
+  const keyOf = { a: memberKey('his-circle-' + a.user.id), b: memberKey('his-circle-' + b.user.id) };
+  const computers = { a: await issuedComputer(story, a, 'synthetic-macbook'), b: await issuedComputer(story, b, 'synthetic-macbook') };
+  await needSecretDoor(story, computers.a.token);
+  for (const [name, value] of [['JUMP_HOST_PASSWORD', PASSWORDS.jump], ['DEVICE_PASSWORD', PASSWORDS.device]] as const) {
+    const saved = await saveSecret(story, computers.a.token, savedSecret(keyOf.a, a, name, value));
+    assert.equal(saved.status, 200, '他的 Circle 把加密的 ' + name + ' 放到 Hub：' + saved.text);
+  }
+  const savedByB = await saveSecret(story, computers.b.token, savedSecret(keyOf.b, b, 'DEVICE_PASSWORD', PASSWORDS.other));
+  assert.equal(savedByB.status, 200, '乙的 Circle 把加密的 DEVICE_PASSWORD 放到 Hub：' + savedByB.text);
+  return { story, host, a, b, keyOf, computers };
+}
+
+test('S17-已定 他存在自己电脑 Circle 里的密码，机器人也可以用：Hub 把他自己存的（加密的）密码和这次调用带来的密钥转给他的机器人宿主，宿主打开得到的就是他存的密码；别的成员存的不会转给他的宿主', SLOW, async (t) => {
+  const { story, host, a, b, keyOf, computers } = await savedPasswords(t);
+  assert.equal((await callWithKey(story, computers.a.token, { action: 'discover' }, keyHeaderOf(keyOf.a))).status, 200);
+  const forHim = openedIn(framesFor(host, a.user.id, 'discover').at(-1)!);
+  assert.deepEqual(forHim.names, ['DEVICE_PASSWORD', 'JUMP_HOST_PASSWORD'], '宿主拿到的是他存的两份，名字在');
+  assert.deepEqual(forHim.values, { JUMP_HOST_PASSWORD: PASSWORDS.jump, DEVICE_PASSWORD: PASSWORDS.device }, '宿主用这次调用带来的密钥打开，得到的就是他存的密码');
+  // Another member's calls bring his own copies and his own key: what the host opens for him is his own.
+  assert.equal((await callWithKey(story, computers.b.token, { action: 'discover' }, keyHeaderOf(keyOf.b))).status, 200);
+  const forOther = framesFor(host, b.user.id, 'discover').at(-1)!;
+  assert.deepEqual(openedIn(forOther).values, { DEVICE_PASSWORD: PASSWORDS.other }, '乙的机器人宿主拿到的是乙自己存的');
+  const handedToHim = JSON.stringify(framesFor(host, a.user.id));
+  const handedToOther = JSON.stringify(framesFor(host, b.user.id));
+  for (const [what, text] of [['乙存的密码的密文', forOther.memberSecrets![0]!.envelope.ciphertext], ['乙的密钥', keyHeaderOf(keyOf.b)], ['乙存的密码', PASSWORDS.other]] as const) {
+    assert.ok(!handedToHim.includes(text), '转给他的宿主的调用里没有' + what);
+  }
+  for (const [what, text] of [['他存的密码的密文', framesFor(host, a.user.id, 'discover').at(-1)!.memberSecrets![0]!.envelope.ciphertext], ['他的密钥', keyHeaderOf(keyOf.a)], ['他存的密码', PASSWORDS.jump]] as const) {
+    assert.ok(!handedToOther.includes(text), '转给乙的宿主的调用里没有' + what);
+  }
+  // The key goes with the call that brought it and with no other: the next call of his that brings none hands the host none, and his copies stay shut.
+  assert.equal((await callWithKey(story, computers.a.token, { action: 'discover' })).status, 200);
+  const without = openedIn(framesFor(host, a.user.id, 'discover').at(-1)!);
+  assert.deepEqual([without.keyGiven, without.values], [false, {}], '这次调用没有带密钥，宿主没有密钥，打不开');
+});
+
+test('S17-已定 他存的密码，经企业微信来的话没有密钥可给：Hub 不留他前一次调用带来的密钥，所以他在企业微信里说的话转给宿主的时候，带着他加密的密码，没有密钥，宿主打不开', SLOW, async (t) => {
+  const { story, host, adapter } = await openWecomHub(t, { postgres });
+  await openChannel(story, adapter);
+  const { member } = await boundMember(story, adapter, A, 'wecom-user-a');
+  await enableBot(story, { members: [member] });
+  const key = memberKey('his-circle-' + member.user.id);
+  const circle = await issuedComputer(story, member, 'synthetic-macbook');
+  await needSecretDoor(story, circle.token);
+  assert.equal((await saveSecret(story, circle.token, savedSecret(key, member, 'JUMP_HOST_PASSWORD', PASSWORDS.jump))).status, 200);
+  // The control: a call of his own Circle brings the key a moment before, and the host opens his password with it.
+  assert.equal((await callWithKey(story, circle.token, { action: 'discover' }, keyHeaderOf(key))).status, 200);
+  assert.deepEqual(openedIn(framesFor(host, member.user.id, 'discover').at(-1)!).values, { JUMP_HOST_PASSWORD: PASSWORDS.jump }, '对照：他的 Circle 带着密钥来，宿主打得开');
+  const said = await channelCall(story, adapter, channelMessage('wecom-user-a', '帮我登录跳板机'));
+  assert.equal(said.status, 200, said.said);
+  const viaChat = framesFor(host, member.user.id, 'inbound').at(-1)!;
+  assert.deepEqual(openedIn(viaChat).names, ['JUMP_HOST_PASSWORD'], '宿主拿到他加密的密码，名字在');
+  assert.equal(viaChat.memberSecretKey, undefined, '企业微信里的话没有他的 Circle 的调用，Hub 手里没有他的密钥，没有可给的');
+  assert.deepEqual(openedIn(viaChat).values, {}, '宿主没有密钥，打不开');
+});
+
+test('S17-已定 他存的密码，管理员看不到：密钥和密码的值，管理员的页面、命令输出、导出的调用日志、Hub 的日志和记录里都没有，就算宿主出错的时候把收到的密钥写进了它的错误里', SLOW, async (t) => {
+  const { story, host, a, keyOf, computers } = await savedPasswords(t);
+  const key = keyHeaderOf(keyOf.a);
+  const conversation = await conversationOn(story, computers.a.token);
+  // The host fails and says back what it was given: the failure is written to the call log, which is where a key could reach the administrator.
+  host.answerWith('send', (frame) => ({ status: 500, body: { code: 'host_internal_error', message: '宿主出错了，收到的密钥是 ' + String((frame as SecretFrame).memberSecretKey) } }));
+  const failed = await callWithKey(story, computers.a.token, { action: 'send', conversation, request: randomUUID(), text: '帮我登录跳板机' }, key);
+  assert.ok(failed.status >= 400, '宿主出错，他得到的是失败：' + failed.status + ' ' + failed.text);
+  const handed = framesFor(host, a.user.id, 'send').at(-1)!;
+  assert.equal(handed.memberSecretKey, key, '起点：宿主收到了这次调用带来的密钥');
+  const opened = openedIn(handed);
+  assert.deepEqual(opened.values, { JUMP_HOST_PASSWORD: PASSWORDS.jump, DEVICE_PASSWORD: PASSWORDS.device }, '起点：宿主打得开他的密码');
+  const places = await placesOfTheAdministrator(story, a);
+  const log = places['管理员导出的调用日志（circle-hub logs export）']!;
+  assert.ok(log.includes('personal_bot'), '起点：这次失败写进了调用日志，导出的日志里有它：' + log.slice(0, 300));
+  const named = {
+    ...places,
+    '【对照】转给宿主的调用（密钥在里面，密码的值不在）': JSON.stringify(host.frames),
+    '【对照】宿主打开他的密码得到的': JSON.stringify(opened.values),
+  };
+  assert.deepEqual(await whereItAppears(story, key, { members: [a], named }), ['【对照】转给宿主的调用（密钥在里面，密码的值不在）'], '密钥只在转给宿主的调用里');
+  for (const [what, value] of [['跳板机密码', PASSWORDS.jump], ['设备密码', PASSWORDS.device]] as const) {
+    assert.deepEqual(await whereItAppears(story, value, { members: [a], named }), ['【对照】宿主打开他的密码得到的'], what + '的值只在宿主打开以后得到的里面，Hub 经手的哪里都没有');
+  }
+});
+
+test('S17-1 他删掉一份存的密码，机器人就用不到这一份了：宿主之后拿到的里面没有它，他别的密码还在；别的成员和管理员删不了他的，乙删自己同名的那份，他的不受影响', SLOW, async (t) => {
+  const { story, host, a, keyOf, computers } = await savedPasswords(t);
+  const open = async (): Promise<Record<string, unknown>> => {
+    assert.equal((await callWithKey(story, computers.a.token, { action: 'discover' }, keyHeaderOf(keyOf.a))).status, 200);
+    return openedIn(framesFor(host, a.user.id, 'discover').at(-1)!).values;
+  };
+  assert.deepEqual(await open(), { JUMP_HOST_PASSWORD: PASSWORDS.jump, DEVICE_PASSWORD: PASSWORDS.device }, '起点：宿主打得开他存的两份');
+  for (const [who, token] of [['乙', computers.b.token], ['管理员', story.admin.token]] as const) {
+    assert.equal((await removeSecret(story, token, 'JUMP_HOST_PASSWORD')).status, 404, who + '删不了他存的 JUMP_HOST_PASSWORD（' + who + '那里没有这一份）');
+  }
+  assert.equal((await removeSecret(story, computers.b.token, 'DEVICE_PASSWORD')).status, 200, '乙删的是他自己存的那份 DEVICE_PASSWORD');
+  assert.deepEqual(await open(), { JUMP_HOST_PASSWORD: PASSWORDS.jump, DEVICE_PASSWORD: PASSWORDS.device }, '别人删不动他的两份，乙删自己的同名那份也不影响他的');
+  const removed = await removeSecret(story, computers.a.token, 'DEVICE_PASSWORD');
+  assert.equal(removed.status, 200, '他删掉自己的 DEVICE_PASSWORD：' + removed.text);
+  assert.deepEqual(await open(), { JUMP_HOST_PASSWORD: PASSWORDS.jump }, '他删掉以后，宿主拿到的里面没有这一份，另一份还在');
+  assert.deepEqual(secretNamesIn(await listSecrets(story, computers.a.token)), ['JUMP_HOST_PASSWORD'], '他自己列出来的也一样');
+});
+
+test('S17-已定 他存的密码只有他自己读得到、改得到：别的成员和管理员列出来的里面没有他的，别人用同一个名字存一份，是他自己的一份，盖不掉他的', SLOW, async (t) => {
+  const { story, host, a, b, keyOf, computers } = await savedPasswords(t);
+  const mine = await listSecrets(story, computers.a.token);
+  assert.deepEqual(secretNamesIn(mine), ['DEVICE_PASSWORD', 'JUMP_HOST_PASSWORD'], '起点：他自己列得出来');
+  const theirs = await listSecrets(story, computers.b.token);
+  assert.deepEqual(secretNamesIn(theirs), ['DEVICE_PASSWORD'], '乙列出来的只有乙自己的');
+  assert.ok(!theirs.text.includes(mine.body.secrets[0].envelope.ciphertext), '乙列出来的里面没有他的密文');
+  assert.deepEqual(secretNamesIn(await listSecrets(story, story.admin.token)), [], '管理员列出来的里面没有他的');
+  // He cannot write one in another member's name: a request that names someone else as the owner is refused, and nothing is written for him.
+  const naming = await saveSecretWith(story, computers.b.token, savedSecret(keyOf.b, b, 'JUMP_HOST_PASSWORD', 'synthetic-member-b-in-his-name-2cd7'), { owner: a.user.id });
+  assert.ok(naming.status >= 400 && naming.status < 500, '乙在请求里写上他的名字，被拒绝：' + naming.status + ' ' + naming.text);
+  assert.deepEqual(secretNamesIn(await listSecrets(story, computers.b.token)), ['DEVICE_PASSWORD'], '乙名下没有多出这一份');
+  // The same name, written by someone else, is that someone's own copy.
+  assert.equal((await saveSecret(story, computers.b.token, savedSecret(keyOf.b, b, 'JUMP_HOST_PASSWORD', 'synthetic-member-b-wrote-this-9xw4'))).status, 200);
+  assert.equal((await saveSecret(story, story.admin.token, savedSecret(keyOf.b, story.admin, 'DEVICE_PASSWORD', 'synthetic-admin-wrote-this-5vn6'))).status, 200);
+  assert.equal((await callWithKey(story, computers.a.token, { action: 'discover' }, keyHeaderOf(keyOf.a))).status, 200);
+  assert.deepEqual(openedIn(framesFor(host, a.user.id, 'discover').at(-1)!).values, { JUMP_HOST_PASSWORD: PASSWORDS.jump, DEVICE_PASSWORD: PASSWORDS.device }, '他的密码一个字没变，宿主打开还是他存的');
+});
+
 // ------------------------------------------------------------------------------------------------------------------ S17-2
 
 // S17-2 他关掉电脑，或者断了网。
@@ -204,6 +351,126 @@ test('S17-2 他丢了电脑，在 Hub 上断开它（令牌作废）：机器人
   assert.equal((await send(story, desktop.token, await conversationOn(story, desktop.token), '我回来了')).status, 200, '他在另一台电脑上照常和机器人说话');
 });
 
+
+// S17-2 的另一半：机器人在他不在的时候继续做，做的时间比第一份凭据的有效期还长。Hub 一侧：机器人宿主代他调用 Hub 用的凭据有效期很短，Hub 只在他自己调用的时候给宿主一份；
+// 他的电脑都关着的时候没有他的调用，Hub 在他交代的活还排着队或在做的时候，自己给宿主新的凭据，一直给到活做完。要检查的是：第一份过期以后，宿主手里的凭据仍然以他本人的
+// 身份走 Hub 的 MCP 入口，开始的运行记在他名下，别人名下没有，也读不到别人的；活做完，Hub 就不再给，宿主手里的最后一份到期就不能用了（机器人用的权限不比他多）。
+// Hub 的时钟、凭据的有效期和 Hub 问宿主谁有活的间隔，都是这个场景自己定的（support/bot-credentials.ts）：不等分钟，只把时钟往前拨。宿主这时是替身，它说谁有活在做，
+// 收到新的凭据就收下，用它走 Hub 的 MCP 入口。
+
+/** Two members who may both read the synthetic PLM, the bot enabled for both. The Hub's credential is short-lived, its clock is the test's, and his calls to the bot go to that second address. */
+async function awayFromComputers(t: { after(fn: () => Promise<void>): void }) {
+  needRenewal();
+  const { story, systems, host } = await openWorkStory(t, { postgres });
+  await connectPlm(story, systems);
+  const a = await story.member(A, ['source-read']);
+  const b = await story.member(B, ['source-read']);
+  await enableOnly(story, [a, b]);
+  const hub = await openRenewingApp(t, story);
+  hostRenews(host);
+  host.workInBackground();
+  return { story, systems, host, a, b, ...hub };
+}
+
+/** He gives the bot a long job with his own call (the only call of his the Hub sees); from then on none of his computers calls the Hub. */
+async function givesALongJob(s: Awaited<ReturnType<typeof awayFromComputers>>, who: TestUser): Promise<void> {
+  const conversation = await conversationOn(s.renewing, who.token);
+  const sent = await send(s.renewing, who.token, conversation, '把这张脑图编完');
+  assert.equal(sent.status, 200, sent.text);
+}
+
+test('S17-2 他关掉电脑、断了网，机器人接着做，做的时间比第一份凭据的有效期还长：宿主手里新的凭据照样以他本人的身份用 Hub，开始的运行记在他名下，乙看不到也读不到', SLOW, async (t) => {
+  const s = await awayFromComputers(t);
+  await givesALongJob(s, s.a);
+  assert.deepEqual(s.host.jobs().running, [s.a.user.id], '起点：机器人在做他交代的活');
+  const first = givenWithCall(s.host, s.a.user.id, 'send');
+  assert.equal(await takenAt(first), true, '起点：他的话带来的这份凭据，宿主用得了');
+  // From here on none of his computers calls the Hub; the Hub's clock goes past the life of the first credential.
+  s.advance(s.lifeMs + 1);
+  const held = await nextRenewal(s.host, s.a.user.id);
+  assert.equal(await takenAt(first), false, '起点：过了一份凭据的有效期，第一份不能用了：Hub 不另给的话，机器人就替他做不了事');
+  assert.notEqual(held.token, first.token, '宿主手里的是 Hub 后来给的新凭据');
+  assert.equal(await takenAt(held), true, 'Hub 后来给的新凭据，宿主用得了');
+  const bot = await actingWith(held);
+  const started = await startReadOfDefect(bot);
+  assert.equal(started.isError, false, '机器人用新凭据替他开始运行：' + started.text);
+  const run = started.out.run?.run;
+  const reference = started.out.run?.sources[0]?.reference;
+  assert.ok(run !== undefined && reference !== undefined, '运行有编号，读到了一份资料');
+  assert.ok((await observedCalls(s.story, s.a, { run })).some((call) => call.tool === 'start_run' && call.user === s.a.user.id), '调用记录里这次运行记在他名下');
+  assert.deepEqual(await observedCalls(s.story, s.b, { run }), [], '乙读不到这次运行的调用记录');
+  assert.equal((await (await s.story.console(s.a)).task(run)).status, 200, '他的任务页上有这次运行');
+  assert.equal((await (await s.story.console(s.b)).task(run)).status, 404, '乙的任务页上没有它');
+  assert.equal((await readReference(await s.story.mcp(s.a), reference)).isError, false, '机器人读到的内容，他自己读得到');
+  for (const [who, user] of [['乙', s.b], ['管理员', s.story.admin]] as const) {
+    assert.equal((await readReference(await s.story.mcp(user), reference)).isError, true, who + '读不到机器人替他读到的内容');
+  }
+});
+
+test('S17-2 两个人的机器人都在做：过了第一份凭据的有效期，宿主手里每个人的新凭据还是只属于他自己，甲的读不到乙上传的东西，乙的也读不到甲的', SLOW, async (t) => {
+  const s = await awayFromComputers(t);
+  await givesALongJob(s, s.a);
+  await givesALongJob(s, s.b);
+  assert.deepEqual([...s.host.jobs().running].sort(), [s.a.user.id, s.b.user.id].sort(), '起点：两个人的活都在做');
+  s.advance(s.lifeMs + 1);
+  const heldA = await nextRenewal(s.host, s.a.user.id);
+  const heldB = await nextRenewal(s.host, s.b.user.id);
+  assert.notEqual(heldA.token, heldB.token, '两个人的凭据不是同一份');
+  const bots = { a: await actingWith(heldA), b: await actingWith(heldB) };
+  const uploaded = {
+    a: await bots.a.upload(Buffer.from('# 甲的备忘\n\n合成的甲的话。\n'), 'a.md', 'text/markdown'),
+    b: await bots.b.upload(Buffer.from('# 乙的备忘\n\n合成的乙的话。\n'), 'b.md', 'text/markdown'),
+  };
+  assert.equal((await readReference(bots.a, uploaded.a)).isError, false, '起点：甲的凭据读得到甲自己上传的');
+  assert.equal((await readReference(bots.b, uploaded.b)).isError, false, '起点：乙的凭据读得到乙自己上传的');
+  assert.equal((await readReference(bots.a, uploaded.b)).isError, true, '甲的凭据读不到乙上传的');
+  assert.equal((await readReference(bots.b, uploaded.a)).isError, true, '乙的凭据读不到甲上传的');
+  assert.equal((await readReference(await s.story.mcp(s.a), uploaded.a)).isError, false, '甲的凭据上传的，是甲自己的：甲自己的 Circle 读得到');
+  assert.equal((await readReference(await s.story.mcp(s.b), uploaded.a)).isError, true, '乙自己的 Circle 读不到甲的凭据上传的');
+  // Nor can either look into the other's calls: the Hub's call record shows each of them his own.
+  const callsOf = async (client: typeof bots.a, user: string) => {
+    const seen = (await client.call('get_nodes', { observability: { calls: { user } } })).out.observability;
+    return seen !== undefined && 'calls' in seen ? seen.calls : [];
+  };
+  await until(async () => (await callsOf(bots.a, s.a.user.id)).length > 0, '甲的凭据读得到甲自己的调用记录');
+  assert.deepEqual(await callsOf(bots.a, s.b.user.id), [], '甲的凭据看不到乙的调用记录');
+  assert.deepEqual(await callsOf(bots.b, s.a.user.id), [], '乙的凭据看不到甲的调用记录');
+});
+
+test('S17-2 他交代的活做完了：Hub 不再给机器人新的凭据，宿主手里最后一份到期以后不能用了，机器人替他做不了别的事', SLOW, async (t) => {
+  const s = await awayFromComputers(t);
+  await givesALongJob(s, s.a);
+  await nextRenewal(s.host, s.a.user.id);
+  s.host.finishJob(s.a.user.id);
+  await afterRounds(s.host, 2);
+  const given = renewalsFor(s.host, s.a.user.id);
+  await afterRounds(s.host, 3);
+  assert.equal(renewalsFor(s.host, s.a.user.id), given, '活做完以后，Hub 没有再给宿主他的凭据');
+  const last = heldFor(s.host, s.a.user.id)!;
+  assert.equal(await takenAt(last), true, '起点：最后一份还在有效期里，宿主用得了');
+  s.advance(s.lifeMs + 1);
+  assert.equal(await takenAt(last), false, '过了有效期，最后一份不能用了');
+});
+
+test('S17-6 管理员取消了成员甲的机器人：Hub 不再给他的机器人宿主新的凭据，宿主手里已有的那份到期以后不能用；乙的机器人照常得到，甲自己的登录照常能用（授权）', SLOW, async (t) => {
+  const s = await awayFromComputers(t);
+  await givesALongJob(s, s.a);
+  await givesALongJob(s, s.b);
+  await nextRenewal(s.host, s.a.user.id);
+  await nextRenewal(s.host, s.b.user.id);
+  await disableMember(s.story, s.a);
+  await afterRounds(s.host, 2);
+  const givenA = renewalsFor(s.host, s.a.user.id);
+  const givenB = renewalsFor(s.host, s.b.user.id);
+  await afterRounds(s.host, 3);
+  assert.equal(renewalsFor(s.host, s.a.user.id), givenA, '取消以后，Hub 没有再给宿主甲的凭据');
+  assert.ok(renewalsFor(s.host, s.b.user.id) > givenB, '对照：乙的机器人照常得到');
+  s.advance(s.lifeMs + 1);
+  const heldB = await nextRenewal(s.host, s.b.user.id);
+  assert.equal(await takenAt(heldFor(s.host, s.a.user.id)!), false, '甲手里最后一份到了期，不能用了');
+  assert.equal(await takenAt(heldB), true, '对照：乙的新凭据用得了');
+  assert.equal(await mcpAccepts(s.story, s.a.token), true, '甲自己的登录照常能用：取消的是机器人，不是他的账号');
+});
 
 // ------------------------------------------------------------------------------------------------------------------ S17-3
 
@@ -368,6 +635,43 @@ test('S17-3 机器人宿主这时不在：他在另一台电脑上仍然读得�
   assert.ok(listed.text.includes(conversation), '他的会话列表里有这个会话：' + listed.text);
 });
 
+
+// S17-3 的另一半：他点了同意，这个答案却没有送到机器人（宿主这时不在）。页面上写的是：要同意的事留在会话里，他在任何一台电脑上点同意，机器人才做。答案没有到机器人，
+// 机器人就还没有同意可做，这件事还在等他；他得到的要是没做成，不是做成了。页面没有写他能不能改答案，也没有写同一个答案送两次怎么办，这里不测这两件事。
+
+test('S17-3 他点了同意，但这个答案没有送到机器人（宿主这时不在）：他得到的不是成功，机器人没有做；宿主回来以后，他在另一台电脑上读得到这件要同意的事，再点同意，机器人才做，只做一次', SLOW, async (t) => {
+  const scene = await approvalScene(t);
+  const { story, host, a, first, second, conversation } = scene;
+  for (const capability of ['mode_switch', 'decide', 'queue_status'] as const) await needCapability(story, first.token, capability);
+  const { interaction } = await leftForApproval(scene);
+  await host.stop();
+  const lost = await decide(story, first.token, conversation, interaction, 'allow_once');
+  assert.ok(lost.status >= 400, '宿主不在，他的答案没有送到机器人，他得到的不能是成功：' + lost.status + ' ' + lost.text);
+  assert.ok(!host.messagesOf(a.user.id).some((message) => /已执行/.test(message.text)), '答案没有送到，机器人没有做');
+  await host.start();
+  const read = await queueStatus(story, second.token, conversation);
+  assert.equal(read.status, 200, read.text);
+  assert.equal(pendingId(stateIn(read.body, conversation)), interaction, '宿主回来以后，他在另一台电脑上读到的，还是这件在等他的事：' + read.text);
+  const again = await decide(story, second.token, conversation, interaction, 'allow_once');
+  assert.equal(again.status, 200, '他在另一台电脑上再点同意：' + again.text);
+  assert.equal(host.calls('decide').length, 1, '宿主只收到一次他的答案');
+  assert.equal(host.messagesOf(a.user.id).filter((message) => /已执行/.test(message.text)).length, 1, '机器人只做了一次');
+});
+
+test('S17-3 他点了同意，但这个答案没有送到机器人（宿主这时不在）：这件要同意的事还在等他，他在另一台电脑上仍然读得到，因为机器人还没有收到他的答案', SLOW, async (t) => {
+  const scene = await approvalScene(t);
+  const { story, host, first, second, conversation } = scene;
+  for (const capability of ['mode_switch', 'decide', 'queue_status'] as const) await needCapability(story, first.token, capability);
+  const { interaction } = await leftForApproval(scene);
+  const before = await queueStatus(story, second.token, conversation);
+  assert.equal(pendingId(stateIn(before.body, conversation)), interaction, '起点：答案送出以前，他在另一台电脑上读得到这件事：' + before.text);
+  await host.stop();
+  const lost = await decide(story, first.token, conversation, interaction, 'allow_once');
+  assert.ok(lost.status >= 400, '起点：宿主不在，他的答案没有送到：' + lost.status + ' ' + lost.text);
+  const away = await queueStatus(story, second.token, conversation);
+  assert.equal(away.status, 200, away.text);
+  assert.equal(pendingId(stateIn(away.body, conversation)), interaction, '机器人没有收到他的答案，这件事还在等他；他在另一台电脑上读到的状态里没有它：' + away.text);
+});
 
 // S17-3, 审批设置在宿主不在的时候设的。设置是 Hub 为这个会话记着的状态，页面上说手动模式把要同意的事留在会话里：他设了手动，宿主回来以后手动还得算数。
 // 这里的宿主是会报告自己审批设置的那一种（support/bot-work.ts 的 reportsMode）：宿主刚起来，不知道它不在的时候他设了什么，它说的是默认的自动。
@@ -714,6 +1018,8 @@ test('S17-7 他在一台新登录的电脑上（没有勾选任何同意）也�
 });
 
 // S17-7 的限额：保留 30 天，每人最多 256 份或 512 MiB，已有测试断言了（hub/server/bot-files.test.ts：'bot-files exports quota/retention constants, prunes/rejects expired files, ...'），这里不重写。
+
+test.todo('S17-7 他在另一台电脑上看得到某一次请求做出来的文件有哪些，再下载（缺入口：Hub 的合约里没有按会话或按请求列出文件的操作，只有按摘要下载的 GET /api/bot/v1/files/<摘要>；摘要要靠会话里的话告诉他，而宿主写进会话的话里怎么写文件，Hub 的合约没有定）');
 
 // ------------------------------------------------------------------------------------------------------------------ S17-8
 

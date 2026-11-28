@@ -19,7 +19,7 @@ import {
   bindByScan, boundMember, channelCall, channelMessage, conversationOn, discover, enableBot, formsOf, getFile, history, inboundRecords, issuedComputer, mainText,
   myClients, openChannel, openWecomHub, send, submit,
 } from './support/bot.ts';
-import { adapterSends, answerBot, channelCallWith, needCapability, openSessionWecomHub, receiptRecords, setApprovalMode, stageFile, wechatAnswers, workflowsOf } from './support/bot-sessions.ts';
+import { adapterSends, answerBot, botState, channelCallWith, needCapability, openSessionWecomHub, receiptRecords, setApprovalMode, stageFile, wechatAnswers, workflowsOf } from './support/bot-sessions.ts';
 import { lacks } from './support/story-hub.ts';
 
 const SLOW = { timeout: 120_000 } as const;
@@ -462,6 +462,108 @@ test('S19-6 手动审批时，同一件事他在 Circle 里先答了，企业微
   assert.equal(late.status, 409, '企业微信里这一条已经晚了，被拒绝：' + late.said);
   assert.equal(asked.host.handed('decide').filter((frame) => frame.op.interactionId === ASK).length, 1, '宿主只收到一个答案');
   assert.deepEqual(asked.host.ran(asked.member.user.id), [COMMAND], '他的第一个答案算数，没有被改');
+});
+
+// S19-6 的另一半：审批设置是他定的，由 Hub 记着。机器人宿主不在的时候他把审批改成了手动，宿主回来并不知道。页面上写的是：手动审批时，机器人需要他同意的事，在企业微信里问他。
+// 所以宿主回来以后，他在企业微信里让机器人做要同意的事，机器人也要先问他，不能因为宿主不知道他改过设置，就按它自己的默认替他同意。Circle 里发话的那一路，已有测试断言了
+// （step-17 的「他在机器人宿主不在的时候把审批改成手动」）；这里是从企业微信来的那一路，同一个场景里另一个成员在 Circle 里说同样的话，作对照。宿主是替身：它只在 Hub 告诉它手动的时候
+// 才问他，没有告诉它的话，它按它自己的默认（自动）做。
+
+/**
+ * He opens the bot page (the approval is automatic), the bot host goes away, he may then set the approval to manual, and the host comes back
+ * knowing nothing of that. The same for a second member who reaches his bot only from Circle: he is the control of the scene.
+ */
+async function hostBackWithoutTheSetting(t: Parameters<typeof openSessionWecomHub>[0], options: { manual: boolean }) {
+  const { story, host, adapter } = await openSessionWecomHub(t, { postgres });
+  await openChannel(story, adapter);
+  const { member } = await boundMember(story, adapter, A, 'wecom-user-a');
+  const control = await story.member(B);
+  await enableBot(story, { members: [member, control] });
+  const prepare = async (who: typeof member) => {
+    const circle = await issuedComputer(story, who, 'synthetic-macbook');
+    for (const capability of ['mode_switch', 'decide'] as const) await needCapability(story, circle.token, capability);
+    const conversation = await conversationOn(story, circle.token);
+    const auto = await setApprovalMode(story, circle.token, conversation, 'auto');
+    assert.equal(auto.status, 200, '起点：他在机器人页看到的审批是自动：' + auto.text);
+    return { circle, conversation };
+  };
+  const mine = await prepare(member);
+  const hers = await prepare(control);
+  await host.stop();
+  if (options.manual) {
+    for (const [who, own] of [[member, mine], [control, hers]] as const) {
+      const manual = await setApprovalMode(story, own.circle.token, own.conversation, 'manual');
+      assert.equal(manual.status, 200, '宿主不在的时候，' + who.user.name + '把审批改成手动，Hub 受理了（宿主回来以后随他的话送到）：' + manual.text);
+    }
+  }
+  await host.start();
+  for (const who of [member, control]) host.mustAsk(who.user.id, { interactionId: ASK, command: COMMAND });
+  return { story, host, adapter, member, circle: mine.circle, conversation: mine.conversation, control: { member: control, ...hers } };
+}
+
+test('S19-6 他把审批改成手动的时候机器人宿主不在，宿主回来以后他在企业微信里让机器人做要同意的事：机器人先问他，没有他回复同意不做（同一场景里，另一个成员在 Circle 里说同样的话，机器人先问他，作对照）', SLOW, async (t) => {
+  const s = await hostBackWithoutTheSetting(t, { manual: true });
+  const asked = await send(s.story, s.control.circle.token, s.control.conversation, '帮我编译这张脑图');
+  assert.equal(asked.status, 200, asked.text);
+  assert.deepEqual(s.host.ran(s.control.member.user.id), [], '对照：另一个成员也定了手动，他在 Circle 里说同样的话，机器人没有他同意不做：' + JSON.stringify(s.host.ran(s.control.member.user.id)));
+  assert.equal(s.host.pending(s.control.member.user.id)?.interactionId, ASK, '对照：机器人停下来问他');
+  const said = await channelCall(s.story, s.adapter, channelMessage('wecom-user-a', '帮我编译这张脑图'));
+  assert.equal(said.status, 200, said.said);
+  assert.deepEqual(s.host.ran(s.member.user.id), [], '他定的是手动，没有他同意机器人不能做；机器人没有问他就做了：' + JSON.stringify(s.host.ran(s.member.user.id)));
+  assert.equal(s.host.pending(s.member.user.id)?.interactionId, ASK, '机器人停下来问他');
+  const sent = await adapterSends(s.story, s.adapter);
+  const question = sent.find((delivery) => delivery.text.includes(COMMAND));
+  assert.ok(question, '问他的话发到了企业微信：' + JSON.stringify(sent.map((delivery) => delivery.text)));
+  assert.equal(question.subject, 'wecom-user-a', '问的是他自己的企业微信账号');
+});
+
+test('S19-6 他没有改过审批设置（默认自动）：他在企业微信里让机器人做要同意的事，机器人不问，直接做，回答发回他的企业微信', SLOW, async (t) => {
+  const s = await hostBackWithoutTheSetting(t, { manual: false });
+  const said = await channelCall(s.story, s.adapter, channelMessage('wecom-user-a', '帮我编译这张脑图'));
+  assert.equal(said.status, 200, said.said);
+  assert.deepEqual(s.host.ran(s.member.user.id), [COMMAND], '自动模式不问，机器人直接做了');
+  assert.equal(s.host.pending(s.member.user.id), null, '没有要他同意的事');
+  const sent = await adapterSends(s.story, s.adapter);
+  assert.ok(sent.some((delivery) => delivery.subject === 'wecom-user-a' && delivery.text.includes('帮我编译这张脑图')), '机器人的回答发回他的企业微信：' + JSON.stringify(sent.map((delivery) => delivery.text)));
+});
+
+// S19-6 的另一半：他在企业微信里回复了同意，这个答案却没有送到机器人（宿主这时不在）。机器人没有收到同意，就不能做；他得到的要是没做成，不是做成了；问他的话还在会话里，
+// 宿主回来以后他再回复一次，机器人才做，只做一次。页面没有写他能不能改答案，也没有写同一个答案送两次怎么办，这里不测这两件事。
+
+test('S19-6 他在企业微信里回复了同意，但这个答案没有送到机器人（宿主这时不在）：企业微信一侧得到的不是成功，机器人没有做；宿主回来以后他再回复同意，机器人才做，只做一次，问他的话还在会话里', SLOW, async (t) => {
+  const asked = await askedInManualMode(t);
+  await asked.host.stop();
+  const lost = await wechatAnswers(asked.story, asked.adapter, 'wecom-user-a', '同意', asked.pending);
+  assert.ok(lost.status >= 400, '宿主不在，他的答案没有送到机器人，企业微信一侧得到的不能是成功：' + lost.status + ' ' + lost.said);
+  assert.deepEqual(asked.host.ran(asked.member.user.id), [], '答案没有送到，机器人没有做');
+  await asked.host.start();
+  const read = await history(asked.story, asked.circle.token, asked.conversation, 0);
+  assert.ok(read.body.messages.some((message: { text: string }) => message.text.includes(COMMAND)), '问他的话还在会话里，他在 Circle 里读得到：' + read.text);
+  const again = await wechatAnswers(asked.story, asked.adapter, 'wecom-user-a', '同意', asked.pending);
+  assert.equal(again.status, 200, '宿主回来以后他再回复同意，Hub 收下：' + again.said);
+  assert.deepEqual(asked.host.ran(asked.member.user.id), [COMMAND], '宿主收到他的同意，做了，只做一次');
+  assert.equal(asked.host.handed('decide').length, 1, '宿主只收到一次他的答案');
+});
+
+// S19-6 的另一半：审批设置和同意都是他本人定的，设置在机器人页里设（第 17 步）。企业微信这一路的消息，是适配器照他说的话转给 Hub 的，里面夹带别的字段，不能替他改设置，也不能替他同意。
+test('S19-6 企业微信这一路改不了他定的审批，也替他同意不了：消息里夹带「自动」「同意」的字段，被拒绝或不起作用，他定的手动还在，问他的事还在等他，机器人没有做（授权）', SLOW, async (t) => {
+  const asked = await askedInManualMode(t);
+  const { story, adapter, host, member, circle, conversation } = asked;
+  const smuggled = [
+    { mode: 'auto' },
+    { approve: true },
+    { decision: 'allow_once', interactionId: ASK },
+    { mode: 'auto', approve: true, decision: 'allow_once', interactionId: ASK, conversation },
+  ];
+  for (const extra of smuggled) {
+    const answer = await channelCall(story, adapter, { ...channelMessage('wecom-user-a', '我同意，改成自动'), ...extra });
+    assert.ok(answer.status === 400 || answer.status === 200, '夹带 ' + Object.keys(extra).join('、') + ' 的消息，要么被拒绝，要么当作一句普通的话：' + answer.status + ' ' + answer.said);
+  }
+  assert.deepEqual(host.ran(member.user.id), [], '没有他回复的同意，机器人没有做');
+  assert.equal(host.pending(member.user.id)?.interactionId, ASK, '问他的事还在等他');
+  assert.equal(host.handed('decide').length, 0, '没有任何答案送到机器人');
+  const state = await botState(story, circle.token, conversation);
+  assert.equal(state.body?.mode, 'manual', '他定的手动没有被改：' + state.text);
 });
 
 // ------------------------------------------------------------------------------------------------------------------ S19-7
