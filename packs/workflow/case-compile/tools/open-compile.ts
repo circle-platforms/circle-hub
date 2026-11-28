@@ -90,7 +90,7 @@ async function bookingHeld(call: CallTool, run: string): Promise<'held' | 'free'
   const ended = (row: Record<string, unknown>) => typeof row.until === 'string' && Number.isFinite(Date.parse(row.until)) && Date.parse(row.until) <= Date.now();
   return beds.some((lease) => Array.isArray(lease.held) && lease.held.some((row) => isRecord(row) && row.run === run && !ended(row))) ? 'held' : 'free';
 }
-const withNote = (words: string, note: string) => `${words.slice(0, 300 - note.length - 1)}；${note}`;
+const withNote = (words: string, note: string) => words.length + note.length + 1 <= 300 ? `${words}；${note}` : `${words.slice(0, 300 - note.length - 2)}…；${note}`;
 /** One start_run of the test-bed release action as the test-bed skill gives it: the booking is the predecessor and the booking released, with the inventory the compile was opened with. */
 export async function releaseBooking(call: CallTool, run: string, inventory: string): Promise<Settled> {
   try {
