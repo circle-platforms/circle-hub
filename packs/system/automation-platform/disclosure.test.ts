@@ -169,10 +169,20 @@ describe('a forced release is taken on what the member was shown', () => {
     assert.match(free.text, /主人：成员甲；现在没有人占着/);
   });
 
-  test('the tool announces that it is put to the person at every call, and describes the rule for the model', () => {
+  test('the tool leaves the call that only shows unasked and marks the argument that carries his decision; it is still marked as one that takes something away', () => {
     const tool = AUTOMATION_PLATFORM_TOOL_DEFINITIONS.find((one) => one.name === 'bed/force_release')!;
-    assert.equal((tool._meta as Record<string, unknown>)['circle/requiresUserInteraction'], true);
+    const meta = tool._meta as Record<string, unknown>;
+    // The first call only reads who holds the environment: a client that asked the person at every call asked him twice for one decision.
+    assert.equal(meta['circle/requiresUserInteraction'], undefined, 'not put to the person at every call');
+    assert.deepEqual(meta['circle/confirmationArguments'], ['confirmed'], 'the confirmation is his');
+    assert.equal(tool.annotations.destructiveHint, true);
+    assert.equal(tool.annotations.readOnlyHint, false);
     assert.match(tool.description, /counts only for what this same member was shown/);
+    const clean = AUTOMATION_PLATFORM_TOOL_DEFINITIONS.find((one) => one.name === 'bed/clean')!;
+    const cleanMeta = clean._meta as Record<string, unknown>;
+    assert.equal(cleanMeta['circle/requiresUserInteraction'], undefined);
+    assert.deepEqual(cleanMeta['circle/confirmationArguments'], ['confirmed', 'residual_cleanup_confirmed']);
+    assert.equal(clean.annotations.destructiveHint, true);
   });
 });
 

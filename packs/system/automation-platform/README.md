@@ -16,7 +16,7 @@ Generic 5th platform (`system@1` system pack + Streamable HTTP MCP Server) for m
 2. **MCP Server (`mcp-server.ts` + `store.ts`) — 13 Standard `bed/*` Tools** (caller resolved exclusively from HTTP Bearer token):
    - Read-only (`readOnlyHint: true`, `destructiveHint: false`): `bed/list`, `bed/match`, `bed/recheck`, `bed/precheck`.
    - Lifecycle (`readOnlyHint: false`, `destructiveHint: false`): `bed/register` (`_meta['circle/confirmationArguments']`: `['foreign_activity_confirmed', 'topology_diff_confirmed']`), `bed/share`, `bed/acquire` (`_meta['circle/confirmationArguments']`: `['allow_partial_cases']`), `bed/release`, `bed/repair`, `bed/onboarding_progress`.
-   - Destructive (`destructiveHint: true`), every call put to the person (`_meta['circle/requiresUserInteraction']: true`): `bed/force_release`, `bed/clean`.
+   - Destructive (`destructiveHint: true`), `bed/force_release` and `bed/clean`: not put to the person at every call (the call that only shows who holds the environment, or lists what the devices hold, reads and changes nothing); the arguments that carry his decision are marked (`_meta['circle/confirmationArguments']`: `['confirmed']`, and `['confirmed', 'residual_cleanup_confirmed']` for `bed/clean`). No tool of the component carries `circle/requiresUserInteraction`.
    - Destructive, `bed/upgrade` (wired cleanly with `packs/system/version-server`): not put to the person at every call; the argument that carries his decision is marked (`_meta['circle/confirmationArguments']: ['confirmed']`).
 
 ## What it keeps, and where (hosted by the Hub)

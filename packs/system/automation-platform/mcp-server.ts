@@ -32,10 +32,6 @@ const INTERACTIVE_DESTRUCTIVE_ANNOTATIONS = {
   openWorldHint: true,
 } as const;
 
-const INTERACTIVE_META = {
-  'circle/requiresUserInteraction': true,
-} as const;
-
 const CONFIRMATION_ARGS_META = 'circle/confirmationArguments';
 
 export const AUTOMATION_PLATFORM_TOOL_DEFINITIONS = [
@@ -128,7 +124,7 @@ export const AUTOMATION_PLATFORM_TOOL_DEFINITIONS = [
   {
     name: 'bed/force_release',
     description:
-      'Force-release an occupied automation bed by an authorized caller after displaying holder and getting user confirmation (14-2). The confirmation counts only for what this same member was shown for this booking (who holds it, since when and for how long): a call that brings confirmed=true without that answers with it (confirmation_required true) and releases nothing.',
+      'Force-release an occupied automation bed by an authorized caller after displaying holder and getting user confirmation (14-2). The confirmation counts only for what this same member was shown for this booking (who holds it, since when and for how long): a call that brings confirmed=true without that answers with it (confirmation_required true) and releases nothing. The call that only shows is not put to the person; confirmed is the person\'s decision (circle/confirmationArguments).',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -141,7 +137,7 @@ export const AUTOMATION_PLATFORM_TOOL_DEFINITIONS = [
       },
     },
     annotations: { ...INTERACTIVE_DESTRUCTIVE_ANNOTATIONS },
-    _meta: { ...INTERACTIVE_META },
+    _meta: { [CONFIRMATION_ARGS_META]: ['confirmed'] },
   },
   {
     name: 'bed/recheck',
@@ -189,7 +185,7 @@ export const AUTOMATION_PLATFORM_TOOL_DEFINITIONS = [
   {
     name: 'bed/clean',
     description:
-      'Clear device residual configuration after explicit user confirmation, then re-read all devices (S11-7). Without confirmed it only lists what the devices hold. It clears only what the user was shown: the items in approved_items, or the list this member was last given for the environment; a call that only says confirmed clears nothing and answers with the list to show. When the devices cannot be read the answer is unknown and nothing is cleared.',
+      'Clear device residual configuration after explicit user confirmation, then re-read all devices (S11-7). Without confirmed it only lists what the devices hold. It clears only what the user was shown: the items in approved_items, or the list this member was last given for the environment; a call that only says confirmed clears nothing and answers with the list to show. When the devices cannot be read the answer is unknown and nothing is cleared. The call that only lists is not put to the person; confirmed and residual_cleanup_confirmed are the person\'s decision (circle/confirmationArguments).',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -203,7 +199,7 @@ export const AUTOMATION_PLATFORM_TOOL_DEFINITIONS = [
       },
     },
     annotations: { ...INTERACTIVE_DESTRUCTIVE_ANNOTATIONS },
-    _meta: { ...INTERACTIVE_META },
+    _meta: { [CONFIRMATION_ARGS_META]: ['confirmed', 'residual_cleanup_confirmed'] },
   },
   {
     name: 'bed/onboarding_progress',

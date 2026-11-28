@@ -537,7 +537,8 @@ export async function runAutomationPrecheck(input: AutomationPrecheckInput): Pro
           device: dev.name,
           severity: hasIp ? '正常' : '警告',
           remediation_kind: 'notify_only',
-          evidence: hasIp ? `设备 ${dev.name} 管理地址（${dev.management_ip}）已登记` : `设备 ${dev.name} 缺少管理地址`,
+          // What is looked at here is the registration: the address is in it or not. The login is the member's own (his Circle keeps it) and is not checked here.
+          evidence: hasIp ? `设备 ${dev.name} 的管理地址（${dev.management_ip}）已登记；登录凭据存在使用者自己的 Circle 里，这里没有核对` : `设备 ${dev.name} 缺少管理地址`,
           next_action: hasIp ? '无需处理' : `为设备 ${dev.name} 补充管理地址与登录凭据后再调试命令帮助`,
         });
       }
@@ -643,8 +644,8 @@ export async function runAutomationPrecheck(input: AutomationPrecheckInput): Pro
           severity: ok ? '正常' : '严重问题',
           remediation_kind: 'human_action',
           evidence: ok
-            ? `设备 ${dev.name} 在装构建（${dev.installed_build ?? '未标'}）与目标一致`
-            : `设备 ${dev.name} 当前在装 ${dev.installed_build ?? '未知'}，目标要求 ${expected}`,
+            ? `设备 ${dev.name} 登记的版本（${dev.installed_build ?? '未标'}）与要测的版本一致；比的是登记里的值（上次登记或重新核对时写下的），这次预检查没有读设备`
+            : `设备 ${dev.name} 登记的版本是 ${dev.installed_build ?? '未知'}，要测的是 ${expected}；比的是登记里的值，这次预检查没有读设备`,
           next_action: ok ? '无需处理' : `调用 bed/upgrade 将设备 ${dev.name} 升级到 ${expected} 后再上机`,
         });
       }
