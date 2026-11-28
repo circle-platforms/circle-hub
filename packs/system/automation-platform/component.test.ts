@@ -11,6 +11,7 @@ import { Database, createPool, newId, type Principal } from '../../../hub/record
 import { startPostgres, type TemporaryPostgres } from '../../../hub/testing/postgres.ts';
 import { openTestRecords, type TestRecordsKit } from '../../../hub/testing/records.ts';
 import { COMPONENT_ID, COMPONENT_TITLE, createAutomationPlatformComponent } from './component.ts';
+import { scriptedBooking } from './scripted-booking.ts';
 import { AUTOMATION_PLATFORM_TOOL_DEFINITIONS } from './mcp-server.ts';
 import type { AutomationBedInventory, BedAuditEntry } from './types.ts';
 
@@ -29,7 +30,7 @@ function inventory(bedId: string, names: { dut?: string; client?: string } = {})
     jump_host: '192.0.2.50',
     gateway_endpoint: 'http://192.0.2.50:8443/mcp',
     devices: [
-      { name: names.dut ?? 'dut0', role: 'dut', model: 'M-1', management_ip: '192.0.2.20', interfaces: ['192.0.2.20/26'], installed_build: 'Rel_SYN_1', dispatch_target: true, health: 'healthy' },
+      { name: names.dut ?? 'dut0', role: 'load-balancer', model: 'M-1', management_ip: '192.0.2.20', interfaces: ['192.0.2.20/26'], installed_build: 'Rel_SYN_1', dispatch_target: true, health: 'healthy' },
       { name: names.client ?? 'client0', role: 'client', management_ip: '192.0.2.10', interfaces: ['192.0.2.10/26'], dispatch_target: false, health: 'healthy' },
     ],
     capabilities: { labels: {}, licenses: ['LIC_SYN'] },
@@ -63,15 +64,18 @@ async function launch(t: { after(fn: () => unknown): void }, options: { postgres
     return { id: user.id, name: user.name, role: user.role };
   };
   const [owner, colleague, outsider] = [await member('甲'), await member('乙'), await member('丙')];
+  const booking = scriptedBooking(realLeases);
   const start = (): Promise<HostedComponent> =>
     createAutomationPlatformComponent({
       records,
       leases,
       dispatch: { activeLeaseJobs: async (keys: readonly string[]) => control.jobs.filter((row) => keys.includes(row.key)) },
+      runs: booking.runs,
+      environments: booking.environments,
       now: () => new Date(),
       log: (line) => control.logs.push(line),
     });
-  return { records, leases: realLeases, control, admin, owner, colleague, outsider, start, member };
+  return { records, leases: realLeases, control, admin, owner, colleague, outsider, start, member, booking };
 }
 
 /** One call of one member, as the host makes it: a server for him alone, closed afterwards. */
@@ -324,6 +328,9 @@ describe('what the leases and the Hub cannot hold or say', () => {
     for (const [label, inv] of [
       ['an upper-case environment name', inventory('Bed-A')],
       ['a slash in the name', inventory('bed/a')],
+      ['a dot in the name (the booking workflow\'s inventory names an environment with letters, digits and hyphens)', inventory('bed-a.1')],
+      ['a name that does not fit in the names of the documents the Hub makes', inventory('b'.repeat(41))],
+      ['a role the booking workflow does not know on a device that is not under test', { ...inventory('bed-r'), devices: [{ ...inventory('bed-r').devices[1]!, role: 'host' }] }],
       ['an upper-case device name', inventory('bed-a', { dut: 'DUT0' })],
       ['two devices of one name', inventory('bed-a', { client: 'dut0' })],
       ['a name that makes the key too long', inventory('b'.repeat(120), { dut: 'd'.repeat(100) })],
@@ -334,8 +341,8 @@ describe('what the leases and the Hub cannot hold or say', () => {
     }
     assert.equal(((await ask(component, hub.owner, 'bed/list')).data.beds as unknown[]).length, 0, 'none of them is registered');
     assert.deepEqual(await hub.leases.registrations('bed/'), [], 'and none of them took a lease prefix');
-    assert.equal((await ask(component, hub.owner, 'bed/register', { inventory: inventory('bed-a.1', { dut: 'dut_0', client: 'client-0' }) })).isError, false);
-    assert.equal((await ask(component, hub.owner, 'bed/acquire', { bed_id: 'bed-a.1' })).isError, false);
+    assert.equal((await ask(component, hub.owner, 'bed/register', { inventory: inventory('bed-a-1', { dut: 'dut_0', client: 'client-0' }) })).isError, false);
+    assert.equal((await ask(component, hub.owner, 'bed/acquire', { bed_id: 'bed-a-1' })).isError, false);
   });
 
   test('when the leases cannot be read the answer is unknown, and never an environment shown as free from a copy made earlier', async (t) => {

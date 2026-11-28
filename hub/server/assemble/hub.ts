@@ -20,7 +20,7 @@ import {
   type FetchLike,
 } from '../../connectors/api.ts';
 import { createKnowledge, createKnowledgeReader, routeKnowledgeViews, type Knowledge } from '../../knowledge/api.ts';
-import type { ExternalReaderPort, HostedComponent, HostedComponentAttempt, PackCatalogPort, PacksPort, ResourceCatalogPort, WorkflowStore } from '../../ports.ts';
+import type { ExternalReaderPort, HostedComponent, HostedComponentAttempt, HostedComponentDeps, PackCatalogPort, PacksPort, ResourceCatalogPort, WorkflowStore } from '../../ports.ts';
 import { canUseEnvironment, memberCapabilities, type Principal, type RecordsKit } from '../../records/api.ts';
 import { LeaseService } from '../../leases/api.ts';
 import { createPool, Database } from '../../records/api.ts';
@@ -28,6 +28,9 @@ import { createSkillParserRegistry, type ParserRegistry } from '../../refs/api.t
 import { isolationFailureText, osIsolationAvailable, osIsolationFailure, type SandboxOptions } from '../../rules/api.ts';
 import { AssemblyError } from './errors.ts';
 import { closeComponents, startComponents, type InstalledComponent } from './components.ts';
+import { createComponentRuns } from './component-runs.ts';
+import { createHostedEnvironments } from './environments.ts';
+import { createClaimGuard } from './claim-guard.ts';
 import {
   runById,
   canViewRun,
@@ -122,6 +125,8 @@ export interface AssembledHub {
   dispatch: DispatchService | null;
   /** The components this assembly started and hosts (ServerDeps.components); the assembly closes them. */
   components: readonly HostedComponent[];
+  /** What a hosted component is handed, for a command that starts one only to ask what it says of itself; null without leases or dispatch. */
+  componentDeps: HostedComponentDeps | null;
   notes: CallNotes;
   /** What the operator should know about this assembly, in Chinese (no sandbox-exec, ...). */
   notices: string[];
@@ -229,7 +234,7 @@ export async function assembleHub(config: HubConfig, records: RecordsKit, option
   // and the test hub alike give lease-declaring workflows a service (C3); a CLI command's assembly may pass null to
   // keep a read-only command from opening a pool it does not need.
   const leaseDatabase = options.leases === undefined ? new Database(createPool(config.database, 2)) : null;
-  const leases = options.leases === null ? undefined : options.leases ?? new LeaseService(leaseDatabase!, { records: records.store, ...(now === undefined ? {} : { now: async () => now() }) });
+  const leases = options.leases === null ? undefined : options.leases ?? new LeaseService(leaseDatabase!, { records: records.store, claimGuard: createClaimGuard({ records, executors: executorRegistry }), ...(now === undefined ? {} : { now: async () => now() }) });
   if (leases) attachLeaseHandover(records, leases);
   const environments = leases ? new MemberEnvironments(records, new ExecutorRegistry(records), leases, (actor, id) => canUseEnvironment(records, actor, id)) : null;
   let dispatch: DispatchService | null = null;
@@ -276,9 +281,14 @@ export async function assembleHub(config: HubConfig, records: RecordsKit, option
   // 8. The components the Hub hosts in its own process (D06 R[8]), over the services they keep their state in. A command assembly
   // serves nobody and hosts none.
   const componentAttempts: HostedComponentAttempt[] = [];
-  const hosted: readonly HostedComponent[] = options.command === true || options.components === false || leases === undefined || dispatch === null
+  // What a component is handed: the services it keeps its state in, and the Hub's own acts for a member's environment. The run port here
+  // starts nothing; a component that declared a grant gets its own over the engine when it is started.
+  const componentDeps: HostedComponentDeps | null = leases === undefined || dispatch === null
+    ? null
+    : { records, leases, dispatch, runs: createComponentRuns(undefined, undefined), environments: createHostedEnvironments({ records, docs, leases, executors: executorRegistry }), now: now ?? (() => new Date()), log: line => notes.log(line) };
+  const hosted: readonly HostedComponent[] = options.command === true || options.components === false || componentDeps === null
     ? []
-    : await startComponents({ records, leases, dispatch, now: now ?? (() => new Date()), log: line => notes.log(line) }, options.components, componentAttempts);
+    : await startComponents(componentDeps, options.components, { attempts: componentAttempts, engine: runs });
 
   const deps: ServerDeps = {
     startupSecretIssues: () => startupSecretIssues,
@@ -347,7 +357,7 @@ export async function assembleHub(config: HubConfig, records: RecordsKit, option
     ...(hosted.length > 0 ? { components: hosted } : {}),
     ...(componentAttempts.length > 0 ? { componentAttempts } : {}),
   };
-  return { deps, config, records, parsers, registry, executorRegistry, packs, workflows, catalog, connectors, external, runsExternal, resources, docs, knowledge, runs, leases: leases as LeaseService, dispatch, components: hosted, notes, notices };
+  return { deps, config, records, parsers, registry, executorRegistry, packs, workflows, catalog, connectors, external, runsExternal, resources, docs, knowledge, runs, leases: leases as LeaseService, dispatch, components: hosted, componentDeps, notes, notices };
 }
 
 /**

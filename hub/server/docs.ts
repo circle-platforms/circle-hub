@@ -68,7 +68,7 @@ export interface DocPutResult extends DocInfo {
 }
 
 export interface Docs {
-  put(admin: Principal, name: string, bytes: Uint8Array, options?: { fileName?: string; mediaType?: string }): Promise<DocPutResult>;
+  put(admin: Principal, name: string, bytes: Uint8Array, options?: { fileName?: string; mediaType?: string; note?: string }): Promise<DocPutResult>;
   list(): Promise<DocInfo[]>;
   show(name: string): Promise<DocInfo | null>;
   reader: ExternalReaderPort;
@@ -115,7 +115,7 @@ export function createDocs(deps: DocsDeps): Docs {
   const { records } = deps;
   const now = deps.now ?? (() => new Date());
 
-  async function put(admin: Principal, name: string, bytes: Uint8Array, options: { fileName?: string; mediaType?: string } = {}): Promise<DocPutResult> {
+  async function put(admin: Principal, name: string, bytes: Uint8Array, options: { fileName?: string; mediaType?: string; note?: string } = {}): Promise<DocPutResult> {
     if (!isAdmin(admin)) throw new DocsError(`没有叫 ${name.slice(0, 80)} 的命名文档`);
     if (!DOC_NAME.test(name)) throw new DocsError(`命名文档的名字要写成小写字母开头的字母、数字或连字符，1 到 64 个字符：${name.slice(0, 80)}`);
     if (!(bytes instanceof Uint8Array)) throw new TypeError('bytes must be a Uint8Array');
@@ -138,7 +138,7 @@ export function createDocs(deps: DocsDeps): Docs {
     });
     for (let attempt = 0; ; attempt++) {
       const before = attempt === 0 ? current : await records.pointers.get(pointer);
-      const moved = await records.pointers.move({ name: pointer, expected: before?.target ?? null, next: sha256, by: admin, component: COMPONENT });
+      const moved = await records.pointers.move({ name: pointer, expected: before?.target ?? null, next: sha256, by: admin, component: COMPONENT, ...(options.note === undefined ? {} : { note: options.note.slice(0, 500) }) });
       if (moved.moved) {
         return { name, sha256, size: bytes.byteLength, version: moved.pointer.version, created: true, findings: stored.body.scan.findings.length, ...(before ? { previous: before.target } : {}) };
       }

@@ -1,5 +1,6 @@
 // Public dispatch boundary: declarative executor resources and generic job lifecycle only.
 export { ExecutorDefinition, at, bind, type CallRole, registrationMissing } from './definition.ts';
+export { BOUND_PROGRAM, deriveExecutor, isProgram, programOf, sameAddress, type Derived, type EnvironmentShape } from './environment-binding.ts';
 export { ExecutorRegistry, type ExecutorBinding, type RegisteredExecutor, type BookingDocumentLookup } from './executors.ts';
 export { type Exchange, type SaveResponse, type ResponseMetadata } from './transport.ts';
 export { DispatchService, type DispatchOptions, type JobStatus } from './service.ts';

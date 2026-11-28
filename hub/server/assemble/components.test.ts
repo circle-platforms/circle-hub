@@ -10,6 +10,7 @@ import { createTestHub } from '../testing-real.ts';
 import { openAssemblyRuntimeRecords } from './testing-runtime-records.ts';
 import { assembleHub } from './hub.ts';
 import { INSTALLED_COMPONENTS, closeComponents, declaredComponents, startComponents, type HostedComponentFactory } from './components.ts';
+import { createComponentRuns } from './component-runs.ts';
 
 const options = { repositoryPacks: false, stubs: false, mindmapSkill: false, workbookSkill: false, xmlSkill: false, htmlSkill: false };
 let postgres: TemporaryPostgres;
@@ -59,6 +60,29 @@ describe('startComponents and closeComponents', () => {
     assert.deepEqual(await startComponents(deps, []), []);
   });
 
+  test('a component that declared a grant is handed a run port of its own over the engine; one without a grant keeps what the caller gave', async () => {
+    const calls: Array<{ pack: string; authority: unknown }> = [];
+    const engine = {
+      async startRun(_user: unknown, input: { pack: string }, context: { authority?: unknown }) {
+        calls.push({ pack: input.pack, authority: context.authority });
+        return { call_result: 'ok', errors: [] } as never;
+      },
+      async getRun() { return null; },
+    };
+    const given = { ...deps, runs: createComponentRuns(undefined, undefined) } as HostedComponentDeps;
+    const [granted, plain] = [spy('granted-one'), spy('plain-one')];
+    const factory: HostedComponentFactory = Object.assign(granted.factory, { grant: { pack: 'some-flow', parameter: 'action', values: ['acquire'] } });
+    await startComponents(given, [factory, plain.factory], { engine });
+    const member = { id: 'usr_0123456789abcdefghjkmnpqrs', name: '合成', role: 'user' } as const;
+    await granted.started[0]!.runs.startRun(member, { pack: 'some-flow', parameters: { action: 'acquire' } } as never);
+    assert.deepEqual(calls, [{ pack: 'some-flow', authority: { pack: 'some-flow' } }]);
+    await assert.rejects(granted.started[0]!.runs.startRun(member, { pack: 'other-flow', parameters: { action: 'acquire' } } as never), /没有这项权限/);
+    assert.equal(plain.started[0], given, 'what the caller gave, untouched');
+    await assert.rejects(plain.started[0]!.runs.startRun(member, { pack: 'some-flow', parameters: { action: 'acquire' } } as never), /没有这项权限/);
+    assert.equal(calls.length, 1);
+    assert.equal(granted.started[0]!.records, deps.records, 'the other services are the ones it was given');
+  });
+
   test('a component that cannot start is left out and the operator is told its place in the list, not its name; the others start', async () => {
     const lines: string[] = [];
     const good = spy('good-one');
@@ -85,6 +109,11 @@ describe('startComponents and closeComponents', () => {
 
   test('the installed set is the one component an installed Hub brings up', () => {
     assert.equal(INSTALLED_COMPONENTS.length, 1);
+  });
+
+  test('the installed component starts runs under one grant: booking, releasing and force-releasing with the booking workflow', () => {
+    const first = INSTALLED_COMPONENTS[0]!;
+    assert.deepEqual((typeof first === 'function' ? first : first.start).grant, { pack: 'test-bed', parameter: 'action', values: ['acquire', 'release', 'force_release'] });
   });
 });
 
@@ -167,7 +196,7 @@ describe('what the assembly tried and how it went, for the console\'s page of co
     const attempts: HostedComponentAttempt[] = [];
     const declaredFailure = { id: 'declared-one', title: '合成声明过的组件', start: () => { throw new TypeError('synthetic failure secret-detail'); } };
     const declaredGood = { id: 'declared-good', title: '这个标题以组件自己的为准', start: good.factory };
-    const started = await startComponents({ ...deps, log: (line) => lines.push(line) }, [declaredFailure, declaredGood, async () => { throw new RangeError('synthetic'); }, good.factory], attempts);
+    const started = await startComponents({ ...deps, log: (line) => lines.push(line) }, [declaredFailure, declaredGood, async () => { throw new RangeError('synthetic'); }, good.factory], { attempts });
     assert.deepEqual(started.map((component) => component.id), ['good-one', 'good-one']);
     assert.deepEqual(attempts, [
       { place: 1, id: 'declared-one', title: '合成声明过的组件', started: false, log: lines[0] },

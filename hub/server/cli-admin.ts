@@ -13,6 +13,7 @@ import { ADMIN_COMMANDS } from './command-registry.ts';
 import { RECORD_KINDS, type RecordKind } from '../../contracts/generated/protocol.ts';
 import { BotSecretChangeAudit } from '../../contracts/src/resources.ts';
 import { ExecutorRegistry } from '../dispatch/api.ts';
+import { unassignedOwners } from './assemble/claim-guard.ts';
 import { readUploadedSource, staleManifestLine } from './cli-job.ts';
 import { DOC_MEDIA_TYPES, DOC_SUFFIXES, docMediaType, docSuffixOf } from './docs.ts';
 import { lstat, readFile, writeFile } from 'node:fs/promises';
@@ -280,6 +281,11 @@ export async function leaseCommand(session: Session, args: readonly string[]): P
       session.out([row.key,name(owner?.owner),name(row.user),row.run,row.since,row.until??'无到期时刻'].join('\t'));
     }
     for(const reg of registrations)if(!view.entries.some(row=>row.key.startsWith(reg.prefix)))session.out([reg.prefix,name(reg.owner),'空闲','—','—','—'].join('\t'));
+    // A registration is not an assignment: with it the owner can assign the covering executor to others and book it. Say which owners
+    // were never given the executor that covers their prefix, so that somebody confirms it is theirs (read-only).
+    const kit=await session.records();
+    for(const row of await unassignedOwners(kit,await new ExecutorRegistry(kit).bindings(),registrations))
+      session.out(`注意：前缀 ${row.prefix} 登记给 ${name(row.owner)}，覆盖它的执行器 ${row.executors.join('、')} 没有分配给他；凭这个登记他能把执行器分配给别人、预订并强制释放。确是他的环境：circle-hub executor assign；不是：circle-hub lease unregister ${row.prefix} --reason <理由>`);
     return 0;
   }
   if(isLeaseOp(sub)&&(sub==='register'||sub==='unregister')){

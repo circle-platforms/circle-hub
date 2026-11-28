@@ -94,7 +94,7 @@ export interface ComponentCommandSession {
   err(line: string): void;
   config(): HubConfig;
   viewer(as: string | undefined): Promise<Principal>;
-  hub(): Promise<Pick<AssembledHub, 'records' | 'leases' | 'dispatch'>>;
+  hub(): Promise<Pick<AssembledHub, 'componentDeps'>>;
 }
 
 /** The components the assembly brings up, as the command lists them for `viewer`: each with what the running Hub says and what it says of itself. */
@@ -106,8 +106,9 @@ export async function listComponents(session: ComponentCommandSession, viewer: P
   if (entries.length > 0) {
     // The component is started here only to be asked what it says of itself, over the records and leases of the Hub; it serves nobody.
     const hub = await session.hub();
-    if (hub.dispatch !== null) started = await startComponents({ records: hub.records, leases: hub.leases, dispatch: hub.dispatch, now: () => new Date(), log: (line) => session.err(`这个命令读组件自己报告的数字时：${line}`) }, entries, attempts);
-    // Without the dispatch service nothing can be started here, and the entries are listed as they were declared.
+    // No run engine is given, so the component can start no run from here; what it writes through the Hub is what a call of a member asks, and none is made.
+    if (hub.componentDeps !== null) started = await startComponents({ ...hub.componentDeps, now: () => new Date(), log: (line) => session.err(`这个命令读组件自己报告的数字时：${line}`) }, entries, { attempts });
+    // Without the leases or the dispatch service nothing can be started here, and the entries are listed as they were declared.
     else attempts.push(...declaredComponents(entries).map((declared) => ({ ...declared, started: false, log: null })));
   }
   const components: ListedComponent[] = [];

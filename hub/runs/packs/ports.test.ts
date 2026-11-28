@@ -103,6 +103,28 @@ test('forUser: an assigned user gets the loaded workflow; unknown, unassigned, w
   assert.equal(await store.forUser(bed.bob, 'demo-review'), null, 'a disabled account gets nothing');
 });
 
+test('forUser with a narrow authority: the one workflow pack it names is used unassigned; every other rule still applies', async (t) => {
+  const bed = await testbed(t);
+  const { version } = await bed.publish(bed.alice, workflowPack());
+  await bed.publish(bed.alice, systemPack());
+  const store = createWorkflowStore(bed.registry);
+  const authority = { pack: 'demo-review' };
+  // carol was assigned nothing: without the authority she gets nothing, with it she gets the pack, by name and by version.
+  assert.equal(await store.forUser(bed.carol, 'demo-review'), null);
+  assert.equal((await store.forUser(bed.carol, 'demo-review', undefined, authority))?.pack.digest, version.digest);
+  assert.equal((await store.forUser(bed.carol, 'demo-review@1.0.0', undefined, authority))?.pack.digest, version.digest);
+  // The authority of another pack is none for this one, and it reaches no pack of another kind.
+  assert.equal(await store.forUser(bed.carol, 'demo-review', undefined, { pack: 'other-pack' }), null);
+  assert.equal(await store.forUser(bed.carol, 'tracker-system', undefined, { pack: 'tracker-system' }), null);
+  assert.equal(await store.forUser(bed.carol, 'demo-review@9.9.9', undefined, authority), null, 'a version that does not exist');
+  // A disabled or unknown account has no authority either, and a withdrawn pack is not used.
+  assert.equal(await store.forUser(ghost, 'demo-review', undefined, authority), null);
+  await bed.kit.authorizations.revoke(bed.admin, { permission: 'publish', subject: bed.alice.id, object: 'demo-review@1.0.0', note: '历史退役兼容性验证' });
+  assert.equal(await store.forUser(bed.carol, 'demo-review', undefined, authority), null, 'withdrawn');
+  await bed.kit.principals.setDisabled(bed.admin, bed.carol.id, true);
+  assert.equal(await store.forUser(bed.carol, 'demo-review', undefined, authority), null, 'a disabled account');
+});
+
 test('byDigest answers for workflow versions ever published and nothing else', async (t) => {
   const bed = await testbed(t);
   const store = createWorkflowStore(bed.registry);

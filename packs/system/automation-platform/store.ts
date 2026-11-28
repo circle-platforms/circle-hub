@@ -157,6 +157,15 @@ export class AutomationPlatformStore {
     const backing = this.#backing;
     if (backing === undefined) return;
     if (!this.#loaded) await this.init();
+    // The environments the Hub knows through executors that were not registered here: what is known now, and none that is not known any more.
+    if (backing.knownBeds !== undefined) {
+      const known = await backing.knownBeds();
+      for (const [id, bed] of this.#beds) if (bed.known !== undefined && !known.some((one) => one.inventory.bed_id === id)) this.#beds.delete(id);
+      for (const one of known) {
+        const mine = this.#beds.get(one.inventory.bed_id);
+        if (mine === undefined || mine.known !== undefined) this.#beds.set(one.inventory.bed_id, one);
+      }
+    }
     if (backing.leaseStates === undefined || this.#beds.size === 0) return;
     const states = await backing.leaseStates([...this.#beds.values()].map((bed) => ({ bed_id: bed.inventory.bed_id, owner_id: bed.owner.user_id })));
     for (const state of states) {
@@ -165,6 +174,12 @@ export class AutomationPlatformStore {
       bed.occupancy = state.occupancy === null ? null : { ...state.occupancy };
       if (backing.activeJobs !== undefined) bed.active_remote_jobs = [];
       if (state.owner !== null) bed.owner = { ...state.owner };
+      // Where an executor covers it, whom it is given to is who it is shared with; the owner uses it as its owner.
+      if (state.assigned !== undefined && bed.known === undefined) {
+        bed.shared_users = [...state.assigned.users, ...(state.assigned.everyone ? ['*'] : [])];
+        bed.shared_teams = [...state.assigned.teams];
+        bed.visibility = bed.shared_users.length > 0 || bed.shared_teams.length > 0 ? 'shared' : 'owner_only';
+      }
     }
   }
 
@@ -224,7 +239,7 @@ export class AutomationPlatformStore {
   isAuthorized(bed: StoredBedRecord, caller: CallerIdentity): boolean {
     if (caller.is_admin) return true;
     if (bed.owner.user_id === caller.user_id) return true;
-    if (bed.shared_users.includes(caller.user_id)) return true;
+    if (bed.shared_users.includes(caller.user_id) || bed.shared_users.includes('*')) return true;
     return bed.shared_teams.some((team) => caller.teams.includes(team));
   }
 
@@ -421,7 +436,8 @@ export class AutomationPlatformStore {
     },
   ): PlatformToolResult {
     const existing = this.#beds.get(input.inventory.bed_id);
-    if (existing !== undefined && existing.owner.user_id !== caller.user_id) {
+    // What the Hub knows through executors is nobody's registration here: whose it is, is for the lease registration and the claim to say.
+    if (existing !== undefined && existing.known === undefined && existing.owner.user_id !== caller.user_id) {
       // S11-13 rule: stop regardless of approval mode when owned or occupied by someone else.
       const occ = existing.occupancy ? `（正由 ${existing.occupancy.holder_display} 自 ${existing.occupancy.since} 起占用）` : '';
       return {
@@ -465,9 +481,9 @@ export class AutomationPlatformStore {
     const record: StoredBedRecord = {
       inventory: structuredClone(input.inventory),
       owner: { user_id: caller.user_id, display_name: caller.display_name },
-      visibility: existing?.visibility ?? 'owner_only',
-      shared_users: existing?.shared_users ?? [],
-      shared_teams: existing?.shared_teams ?? [],
+      visibility: existing?.known === undefined ? (existing?.visibility ?? 'owner_only') : 'owner_only',
+      shared_users: existing?.known === undefined ? (existing?.shared_users ?? []) : [],
+      shared_teams: existing?.known === undefined ? (existing?.shared_teams ?? []) : [],
       rules_identity_sha256: input.rules_identity_sha256 ?? existing?.rules_identity_sha256 ?? null,
       occupancy: existing?.occupancy ?? null,
       active_remote_jobs: existing?.active_remote_jobs ?? [],
@@ -1224,6 +1240,11 @@ export class AutomationPlatformStore {
             ? { ok: false, code: 'permission_denied', text: `无权限：${reg.message}` }
             : { ok: false, code: reg.code, text: reg.message };
         }
+        // The registration stands either way; the member is told whether on-device verification is bound for it, and what is missing if not.
+        if (reg.verification !== undefined && out.ok) {
+          out.text += `\n${reg.verification.said}`;
+          out.data = { ...out.data, on_device_verification: { bound: reg.verification.bound, said: reg.verification.said } };
+        }
       }
       await this.#backing?.syncBed?.(saved);
     } catch (error) {
@@ -1236,10 +1257,26 @@ export class AutomationPlatformStore {
 
   async shareAsync(
     caller: CallerIdentity,
-    input: Parameters<AutomationPlatformStore['share']>[1],
+    input: { bed_id: string; target_kind?: 'user' | 'team'; target_id: string; op: KnowledgeGrantAction },
   ): Promise<PlatformToolResult> {
+    const bed = this.#beds.get(input.bed_id);
+    if (!bed) return { ok: false, code: 'not_found', text: `不存在：自动化平台未找到环境 ${input.bed_id}。请核对环境编号后重试。` };
+    // Who may change the shares is settled before anybody's account is looked up.
+    if (bed.owner.user_id !== caller.user_id && !caller.is_admin) return this.share(caller, { bed_id: input.bed_id, target_kind: input.target_kind ?? 'user', target_id: input.target_id, op: input.op });
+    let target: { kind: 'user' | 'team'; id: string; name: string } = { kind: input.target_kind ?? 'user', id: input.target_id, name: input.target_id };
+    if (this.#backing?.resolveTarget !== undefined) {
+      const found = await this.#backing.resolveTarget({ caller, ...(input.target_kind === undefined ? {} : { kind: input.target_kind }), text: input.target_id });
+      if (!found.ok) return { ok: false, code: found.code, text: found.message };
+      target = found;
+    }
+    let note: string | undefined;
+    if (this.#backing?.onShare !== undefined) {
+      const carried = await this.#backing.onShare({ bed, caller, kind: target.kind, id: target.id, op: input.op });
+      if (!carried.ok) return { ok: false, code: carried.code ?? 'permission_denied', text: carried.message };
+      note = carried.note;
+    }
     const mark = this.#audit.length;
-    const out = this.share(caller, input);
+    const out = this.share(caller, { bed_id: input.bed_id, target_kind: target.kind, target_id: target.id, op: input.op });
     const made = this.#audit.slice(mark);
     if (!out.ok) return out;
     try {
@@ -1249,7 +1286,11 @@ export class AutomationPlatformStore {
       throw error;
     }
     await this.#keepAudit(made);
-    return out;
+    return {
+      ...out,
+      text: `${input.op === 'grant' ? '已授权' : '已撤回'} ${target.kind === 'team' ? '团队' : '成员'} ${target.name} 使用环境 ${input.bed_id}${note === undefined ? '' : `\n${note}`}`,
+      data: { ...out.data, target: { kind: target.kind, id: target.id, name: target.name } },
+    };
   }
 
   async acquireAsync(
@@ -1280,6 +1321,14 @@ export class AutomationPlatformStore {
         bed.occupancy = prevOcc;
         this.#dropAudit(made);
         return { ok: false, code: leased.code ?? 'occupied', text: leased.message };
+      }
+      // A backing that books through a run answers with the run's number: that is the booking number, wherever the store wrote its own.
+      if (leased.bookingId !== undefined && leased.bookingId !== bookingId) {
+        bed.occupancy!.booking_id = leased.bookingId;
+        for (const entry of made) if (entry.detail.booking_id === bookingId) entry.detail = { ...entry.detail, booking_id: leased.bookingId };
+        await this.#saveHolder(bed);
+        await this.#keepAudit(made);
+        return { ...out, text: out.text.replaceAll(bookingId, leased.bookingId), data: { ...out.data, booking_id: leased.bookingId } };
       }
     }
     await this.#saveHolder(bed);

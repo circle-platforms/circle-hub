@@ -57,11 +57,28 @@ export interface HolderSnapshot {
 export type RegistrationOutcome = { ok: true; prefix: string; owner: string } |
   { ok: false; code: 'LEASE_UNAVAILABLE'; message: string };
 
+/** What a non-administrator claims for himself: the prefix, the declared prefix it lies under, and the account that claims it. */
+export interface Claim {
+  prefix: string;
+  declaredPrefix: string;
+  owner: string;
+  by: string;
+}
+
+/**
+ * What the lease service cannot know and its caller can: whether a prefix is already somebody's by another way than a
+ * registration (the assembly knows the executors). It answers the sentence the claimant is told when the claim must not stand,
+ * or null when nothing known to the Hub stands in its way. It is asked for claims by non-administrators only.
+ */
+export type ClaimGuard = (claim: Claim) => Promise<string | null>;
+
 export interface ServiceOptions {
   /** The clock the service reads (never Date.now of the process); default: the database clock. */
   now?: () => Promise<Date>;
   /** The configured records store, sharing the lease transaction; defaults to the standard record limit. */
   records?: RecordStore;
+  /** Asked before a non-administrator's registration; without one, only the registrations themselves stand in his way. */
+  claimGuard?: ClaimGuard;
 }
 
 const KEY = /^[a-z0-9][a-z0-9:._/-]{0,199}$/;
@@ -92,9 +109,11 @@ export class LeaseService {
   readonly #db: Database;
   readonly #now: (tx?: PgTransaction) => Promise<Date>;
   readonly #records: RecordStore;
+  readonly #claimGuard: ClaimGuard | undefined;
 
   constructor(db: Database, options: ServiceOptions = {}) {
     this.#db = db;
+    this.#claimGuard = options.claimGuard;
     this.#records = options.records ?? createRecordStore(db, { maxRecordBytes: DEFAULT_LIMITS.maxRecordBytes, now: () => new Date() });
     this.#now = options.now ?? (async (tx?: PgTransaction) => (await db.query<{ now: Date }>('SELECT clock_timestamp()::timestamptz AS now',[],tx)).rows[0]!.now);
   }
@@ -164,6 +183,17 @@ export class LeaseService {
     }
     if (!isId('usr', input.owner) || !input.reason.trim() || (!input.admin && input.owner !== input.by)) {
       return { ok: false, code: 'LEASE_UNAVAILABLE', message: '登记须写有效用户和理由，普通用户只能登记给自己' };
+    }
+    // A claim by a non-administrator is asked of the guard first, outside the transaction: what it reads is not in the lease
+    // tables. A guard that cannot answer refuses (unknown is not "free"): nobody takes a name on the strength of a failed look.
+    if (!input.admin && this.#claimGuard !== undefined) {
+      let refusal: string | null;
+      try {
+        refusal = await this.#claimGuard({ prefix, declaredPrefix: input.declaredPrefix, owner: input.owner, by: input.by });
+      } catch {
+        return { ok: false, code: 'LEASE_UNAVAILABLE', message: '现在核对不了这个前缀有没有别人的登记，没有登记；稍后再试' };
+      }
+      if (refusal !== null) return { ok: false, code: 'LEASE_UNAVAILABLE', message: refusal };
     }
     return this.#db.transaction(async tx => {
       await this.#ownershipLock(tx);

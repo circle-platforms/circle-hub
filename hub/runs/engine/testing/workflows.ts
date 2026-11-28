@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { ChecksFile, LedgerFile, KnowledgeFile, PackManifest, RequirementsFile, SlotsFile, WorkflowFile } from '../../../../contracts/src/pack.ts';
 import type { PackSummary } from '../../../../contracts/src/run.ts';
 import { digestOf, type Principal } from '../../../records/api.ts';
-import type { LoadedWorkflow, WorkflowAbsence, WorkflowStore } from '../../../ports.ts';
+import type { CallAuthority, LoadedWorkflow, WorkflowAbsence, WorkflowStore } from '../../../ports.ts';
 import { requirementSummary } from '../start.ts';
 import { localToolsOf } from '../../packs/ports.ts';
 
@@ -63,12 +63,12 @@ export class FakeWorkflowStore implements WorkflowStore {
     this.#withdrawn.add(pack);
   }
 
-  async forUser(user: Principal, ref: string): Promise<LoadedWorkflow | null> {
+  async forUser(user: Principal, ref: string, _space?: string, authority?: CallAuthority): Promise<LoadedWorkflow | null> {
     const at = ref.indexOf('@');
     const id = at < 0 ? ref : ref.slice(0, at);
     const version = at < 0 ? null : ref.slice(at + 1);
     if (this.#withdrawn.has(id)) return null;
-    if (user.role !== 'admin' && !this.#assigned.get(user.id)?.has(id)) return null;
+    if (user.role !== 'admin' && !this.#assigned.get(user.id)?.has(id) && authority?.pack !== id) return null;
     const versions = this.#versions.get(id) ?? [];
     const selected=(version === null ? versions[versions.length - 1] : versions.findLast((v) => v.pack.version === version)) ?? null;
     if(selected?.pack.space&&selected.pack.space!=='team')await this.freezePersonal?.(selected);

@@ -20,7 +20,7 @@ const HELD_LABEL = '现在被占用的环境';
  * `bed/repair`) answers unknown and names what is missing, until the Hub has a channel to the devices.
  */
 export async function createAutomationPlatformComponent(deps: HostedComponentDeps): Promise<HostedComponent> {
-  const backing = createHubAutomationBacking({ records: deps.records, leases: deps.leases, dispatch: deps.dispatch, now: deps.now });
+  const backing = createHubAutomationBacking({ records: deps.records, leases: deps.leases, dispatch: deps.dispatch, runs: deps.runs, environments: deps.environments, now: deps.now });
   const store = new AutomationPlatformStore({ now: deps.now, backing, log: deps.log });
   // A Hub whose records cannot be read at this moment still starts: the store loads its environments again when a tool is asked for
   // and answers unknown until it can.

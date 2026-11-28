@@ -126,8 +126,12 @@ export interface WorkflowStore {
   /** Owner of a published workflow version, for named B07 repair requests. */
   ownerOf?(digest: string, space?: string): Promise<string | null>;
   publicationOf?(digest: string, space?: string): Promise<string | null>;
-  /** A version the user may use: `id` (latest published, assigned to the user) or `id@version`. Unknown, unassigned and withdrawn give the same null. */
-  forUser(user: Principal, ref: string, space?: string): Promise<LoadedWorkflow | null>;
+  /**
+   * A version the user may use: `id` (latest published, assigned to the user) or `id@version`. Unknown, unassigned and withdrawn give the
+   * same null. A call that holds a narrow authority (`CallContext.authority`) may also use the one pack that authority names, assigned
+   * or not; the version rules are the same.
+   */
+  forUser(user: Principal, ref: string, space?: string, authority?: CallAuthority): Promise<LoadedWorkflow | null>;
   /** Installed skill packages may expose local tools without declaring a workflow method. */
   skillForTools?(user: Principal, ref: string): Promise<Pick<LoadedWorkflow, 'pack' | 'manifest'> | null>;
   /**
@@ -260,10 +264,21 @@ export interface ExternalReaderPort {
 
 // ---------------------------------------------------------------- runs (provided by runs-engine, consumed by the server)
 
+/**
+ * A narrow authority a call holds on top of what the user was assigned: the one workflow pack it may start without an assignment
+ * (D06 R[8], decision 5). The assembly's restricted run port of a hosted component sets it after checking the call against the grant
+ * that component declared; a request never carries one.
+ */
+export interface CallAuthority {
+  readonly pack: string;
+}
+
 /** What the server knows about the call: the W3C trace id and the client session id it observed (Circle-Session-Id). */
 export interface CallContext {
   traceId: string;
   sessionId: string | null;
+  /** Set only by the assembly's restricted run port of a hosted component; the engine lets this call start that one pack unassigned. */
+  authority?: CallAuthority;
   /** The real reason behind a neutral answer (absent, forbidden, failed): admins see it in the call log, the caller never does. */
   adminNote?: (reason: string) => void;
 }
@@ -578,6 +593,80 @@ export interface EffectCheckReplay {
 // ---------------------------------------------------------------- hosted components (provided by a component, consumed by the server)
 
 /**
+ * What a hosted component declares it may start on a member's behalf (decision 5): one workflow pack and, for one of its parameters, the
+ * values that parameter may take. The assembly enforces it on every call; the component cannot widen it.
+ */
+export interface RunGrant {
+  readonly pack: string;
+  readonly parameter: string;
+  readonly values: readonly string[];
+}
+
+/**
+ * What only the Hub may do for a member's environment, done as the Hub's own act with the member named (decision 2): it writes the
+ * named documents an environment's runs read. A component asks; it writes none of them itself and no member's request writes one.
+ */
+export interface HostedEnvironments {
+  /**
+   * Publishes the named inventory document of one member's environment (the document the booking workflow reads) and answers its
+   * name and digest; the same manifest again changes nothing. Refused, with the reason, when the name is taken by a document the Hub
+   * did not make for this environment.
+   */
+  publishInventory(input: { owner: { id: string; name: string }; environment: string; manifest: unknown }): Promise<{ ok: true; document: string; sha256: string } | { ok: false; message: string }>;
+  /**
+   * The verification program an administrator registered at the address a member's environment names, with the documents it reads. The
+   * member names an address only to say which program he means: a credential is sent to no address a member names, so an address no
+   * administrator registered is no program. `said` is what the member is told, in words: what is missing and who can supply it.
+   */
+  program(input: { endpoint: string; environment: string }): Promise<{ ok: true; program: { id: string; documents: Readonly<Record<string, Uint8Array>> } } | { ok: false; said: string }>;
+  /**
+   * Binds the environment to the program: publishes the environment's own copy of each document the program reads, registers the
+   * executor that verifies on the environment's devices, and gives it to the owner. All of it is the Hub's own act with the owner named.
+   * `check` is what a read-only look through the program said, in words, or null when none was made.
+   */
+  /**
+   * The environments the Hub knows through the executors that cover them (an executor's resources are lease keys <prefix><environment>/<device>):
+   * whoever registered them, whatever they are made of, and whom they are given to. This is one model of an environment: what a member
+   * may use through an assignment is one of these, whoever registered it, and what he shares through the component is an assignment of
+   * these executors.
+   */
+  known(prefix: string): Promise<KnownEnvironment[]>;
+  bind(input: {
+    owner: { id: string; name: string };
+    environment: string;
+    program: string;
+    inventory: { sha256: string };
+    /** The devices in the order of the inventory document. */
+    devices: readonly string[];
+    /** The lease keys of the devices. */
+    resources: readonly string[];
+    /** The environment's own copy of each document the program reads, by slot. */
+    documents: Readonly<Record<string, Uint8Array>>;
+  }): Promise<{ ok: true; executor: string; check: string | null } | { ok: false; said: string }>;
+}
+
+/** An environment as the Hub knows it from the executors that cover it. */
+export interface KnownEnvironment {
+  environment: string;
+  /** The executors that cover it: its devices' lease keys are among their resources, or it is their target. */
+  executors: ReadonlyArray<{ id: string; enabled: boolean }>;
+  /** Whoever registered its lease prefix; null when nobody did. */
+  owner: { id: string; name: string } | null;
+  /** The name of the inventory document its executors bind, when a document of that digest is published; null otherwise. */
+  document: string | null;
+  /** Its devices as that document describes them, or by their lease keys when the document cannot be read. */
+  devices: ReadonlyArray<{ name: string; type: string | null; addresses: readonly string[]; build: string | null }>;
+  /** Whom its executors are given to: accounts, teams, and everybody. */
+  assigned: { users: readonly string[]; teams: readonly string[]; everyone: boolean };
+}
+
+/** The run port of a hosted component: start a run of the granted pack for a member, and read a run back. */
+export interface HostedRuns {
+  startRun(user: Principal, input: z.infer<typeof StartRunInput>): Promise<Untraced<z.infer<typeof StartRunOutput>>>;
+  getRun(user: Principal, run: string): Promise<RunDetail | null>;
+}
+
+/**
  * What the Hub that hosts a component hands it (D06 R[8]): the services it keeps its state in. A component remembers nothing
  * that these hold, so what it says of who holds an environment is what the leases say when it is asked.
  */
@@ -585,6 +674,10 @@ export interface HostedComponentDeps {
   records: Pick<RecordsKit, 'store' | 'principals' | 'teams' | 'authorizations'>;
   leases: Pick<LeaseService, 'register' | 'acquire' | 'release' | 'forceRelease' | 'registrations' | 'view'>;
   dispatch: Pick<DispatchService, 'activeLeaseJobs'>;
+  /** Runs, as far as the component's grant reaches and no further: a component without a grant is handed a port that starts nothing. */
+  runs: HostedRuns;
+  /** The documents the Hub writes for a member's environment. */
+  environments: HostedEnvironments;
   now(): Date;
   /** The operator's log, one line each; never arguments or secrets. */
   log(line: string): void;
