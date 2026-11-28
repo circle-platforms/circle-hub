@@ -108,6 +108,7 @@ interface RunningServerLike extends Closing {
 }
 interface McpSessionLike extends Closing {
   call(name: string, args?: Record<string, unknown>): Promise<unknown>;
+  listTools(): Promise<unknown>;
 }
 
 /** The exports of packs/system/automation-platform/api.ts that the story uses. */
@@ -220,7 +221,7 @@ interface RawResult {
   structuredContent?: Record<string, unknown>;
 }
 
-function answerOf(raw: unknown): PlatformAnswer {
+export function answerOf(raw: unknown): PlatformAnswer {
   const result = raw as RawResult;
   const text = (result.content ?? []).filter((block) => block.type === 'text').map((block) => block.text ?? '').join('\n');
   const data = result.structuredContent ?? {};
@@ -228,6 +229,34 @@ function answerOf(raw: unknown): PlatformAnswer {
 }
 
 const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []);
+
+/**
+ * A tool as the component lists it to a client: what it is for, and the marks that tell Circle whether to put a call of it to the person
+ * (the call as a whole, or the arguments that carry his decision).
+ */
+export interface ToolSeen {
+  name: string;
+  description: string;
+  readOnly: boolean | undefined;
+  destructive: boolean | undefined;
+  /** Circle puts every call of the tool to the person. */
+  asksPerson: boolean;
+  /** The arguments whose value is the person's decision: Circle fills them only after he has decided. */
+  confirmationArguments: string[];
+}
+
+/** A tool of an MCP tools/list answer, read for the marks that tell a client about asking the person. */
+export function toolSeen(raw: { name: string; description?: string; annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean }; _meta?: Record<string, unknown> }): ToolSeen {
+  const marked = raw._meta?.['circle/confirmationArguments'];
+  return {
+    name: raw.name,
+    description: raw.description ?? '',
+    readOnly: raw.annotations?.readOnlyHint,
+    destructive: raw.annotations?.destructiveHint,
+    asksPerson: raw._meta?.['circle/requiresUserInteraction'] === true,
+    confirmationArguments: Array.isArray(marked) ? marked.filter((name): name is string => typeof name === 'string') : [],
+  };
+}
 
 /** What an answer says of one environment. */
 export interface BedSeen {
@@ -290,7 +319,7 @@ const gapOf = (item: Record<string, unknown>): Gap => ({
   compilable: strings(item.compileable_autoids),
 });
 
-function listingOf(answer: PlatformAnswer): Listing {
+export function listingOf(answer: PlatformAnswer): Listing {
   const items = Array.isArray(answer.data.beds) ? (answer.data.beds as Array<Record<string, unknown>>) : [];
   const gaps = Array.isArray(answer.data.capability_gaps) ? (answer.data.capability_gaps as Array<Record<string, unknown>>) : [];
   return { ...answer, beds: items.map(bedOf), gaps: Object.fromEntries(gaps.map((item) => [String(item.bed_id), gapOf(item)])) };
@@ -504,6 +533,8 @@ export interface Installed extends PlatformAnswer {
 /** The calls of one member's Circle. Who he is, is the credential his Circle connects with. */
 export interface Desk {
   readonly as: Person;
+  /** The tools the component lists to his client. */
+  tools(): Promise<ToolSeen[]>;
   /** The environments he may use. */
   list(): Promise<Listing>;
   /** The environments he may use, set against what he needs. */
@@ -609,6 +640,13 @@ export async function openPlatform(options: PlatformOptions = {}): Promise<Platf
       });
     return {
       as,
+      async tools() {
+        mcp ??= packs.platform.connectAutomationPlatformMcpClient({ mcpUrl: server.mcpUrl, token: credentialOf(as) });
+        const client = await mcp;
+        if (!sessions.includes(client)) sessions.push(client);
+        const listed = (await client.listTools()) as { tools?: Array<Parameters<typeof toolSeen>[0]> };
+        return (listed.tools ?? []).map((tool) => toolSeen(tool));
+      },
       list: async () => listingOf(await call('bed/list', {})),
       match: async (need) => listingOf(await call('bed/match', need === undefined ? {} : { need: { ...needOf(need), ...(need.cases === undefined ? {} : { case_requirements: casesOf(need.cases) }) } })),
       register: (inventory) => call('bed/register', { inventory }),
