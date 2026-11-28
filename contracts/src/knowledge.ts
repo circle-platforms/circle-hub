@@ -488,6 +488,23 @@ export const KnowledgeFlowDefinition = z.strictObject({
 });
 export type KnowledgeFlowDefinition = z.infer<typeof KnowledgeFlowDefinition>;
 
+/**
+ * An administrator's decision on who may use a knowledge flow (08-2: a base is its maintainer's own until an administrator sets
+ * it general). The `visibility` a definition carries is only what its maintainer asks for; the base is general exactly when
+ * the newest decision of the flow says public and was made for the flow's current maintainer.
+ */
+export const KNOWLEDGE_FLOW_VISIBILITY_SCHEMA = 'knowledge-flow-visibility@1' as const;
+export const KnowledgeFlowVisibilityDecision = z.strictObject({
+  schema: z.literal(KNOWLEDGE_FLOW_VISIBILITY_SCHEMA),
+  flow: SafeSlug,
+  maintainer: z.string().min(1).max(128).describe('The maintainer of the flow when the decision was made; the decision does not carry over to another maintainer'),
+  visibility: z.enum(['personal', 'public']),
+  decided_by: UserId,
+  decided_at: IsoTime,
+  reason: z.string().min(1).max(500).optional(),
+});
+export type KnowledgeFlowVisibilityDecision = z.infer<typeof KnowledgeFlowVisibilityDecision>;
+
 export const KnowledgeVersionManifestOriginal = z.strictObject({
   role: z.enum(['command_tree', 'cli_manual', 'app_manual', 'spec', 'glossary', 'other']),
   uri: z.string().min(1).max(1024),
@@ -608,6 +625,7 @@ export const schemas: Record<string, z.ZodType> = {
   'knowledge-observation@1': KnowledgeObservationBody,
   [KNOWLEDGE_CONTRIBUTION_SCHEMA]: KnowledgeContributionBody,
   [KNOWLEDGE_FLOW_SCHEMA]: KnowledgeFlowDefinition,
+  [KNOWLEDGE_FLOW_VISIBILITY_SCHEMA]: KnowledgeFlowVisibilityDecision,
   'knowledge-version-manifest@1': KnowledgeVersionManifest,
   'rag-ingest-batch@1': RagIngestBatch,
   'rag-retrieve-result@1': RagRetrieveResult,

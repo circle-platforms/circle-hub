@@ -361,6 +361,20 @@
       ],
       "additionalProperties": false
     },
+    "knowledge_flow": {
+      "description": "a run of this workflow builds a knowledge base of the person who runs it: the one JSON document bound to this slot is a knowledge-flow@1 definition, a rag-ingest-batch@1 batch or a manual-fallback-decision@1, which the Hub registers for the runner when it accepts the run at start_run (so every requirement of the workflow is a fact); the runner is the maintainer whatever the document names, and the base is the runner's own until an administrator sets it general",
+      "type": "object",
+      "properties": {
+        "slot": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$"
+        }
+      },
+      "required": [
+        "slot"
+      ],
+      "additionalProperties": false
+    },
     "outputs": {
       "description": "task-specific outputs stay in ordinary run submissions",
       "type": "object",
