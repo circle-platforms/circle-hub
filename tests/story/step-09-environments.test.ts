@@ -263,6 +263,13 @@ test('S09-1 他能用的环境：写上别人的名字也看不到只有别人�
   });
 });
 
+// The tests of the component in this file start it themselves, on loopback, through the start function its pack exports. Missing now:
+// nothing starts it on an installed Hub (no part of the Hub's start-up, no circle-hub command), and the documentation skill does not
+// say where a member's Circle connects to it. The version server is in the same state, and the only catalog it can serve is one held
+// in memory.
+test.todo('S09-1 Hub 里已经有他能用的环境：他的 Circle 连上装好的 Hub，就用得到自动化环境管理组件（缺入口：组件只由测试代码启动，Hub 的启动流程和 circle-hub 的命令里都没有启动它的地方，文档技能里也没有写成员的 Circle 连到哪里）');
+test.todo('S09-3 环境空着但设备上装的不是要测的版本：装好的 Hub 上有版本服务器可用（缺入口：版本服务器只有保存在内存里的版本目录，没有读真实版本目录的实现，也没有启动它的命令）');
+
 // ---------------------------------------------------------------------------------------------------------------- S09-2
 // Target: there are test environments but others hold all of them. The component shows who holds each and for how long (every
 // person who may use the environment sees it, not only the administrator and the owner). No queue: he waits, or force-releases
