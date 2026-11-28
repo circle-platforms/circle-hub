@@ -243,7 +243,7 @@ test('S17-已定 他存的密码，管理员看不到：密钥和密码的值，
   }
 });
 
-test('S17-1 他删掉一份存的密码，机器人就用不到这一份了：宿主之后拿到的里面没有它，他别的密码还在；别的成员和管理员删不了他的，乙删自己同名的那份，他的不受影响', SLOW, async (t) => {
+test('S17-已定 他删掉一份存的密码，机器人就用不到这一份了：宿主之后拿到的里面没有它，他别的密码还在；别的成员和管理员删不了他的，乙删自己同名的那份，他的不受影响', SLOW, async (t) => {
   const { story, host, a, keyOf, computers } = await savedPasswords(t);
   const open = async (): Promise<Record<string, unknown>> => {
     assert.equal((await callWithKey(story, computers.a.token, { action: 'discover' }, keyHeaderOf(keyOf.a))).status, 200);
