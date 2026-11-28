@@ -10,7 +10,7 @@ import { LeaseService } from '../../leases/api.ts';
 import { ExecutorRegistry } from '../../dispatch/api.ts';
 import { definition } from '../../dispatch/testing/definition.ts';
 import { openTestRecords } from '../../testing/records.ts';
-import { coveringExecutors, createClaimGuard, isGiven, notGivenSentence, unassignedOwners } from './claim-guard.ts';
+import { coveringExecutors, createClaimGuard, isGiven, notGivenSentence, unassignedOwners, everGiven } from './claim-guard.ts';
 
 async function world(t: import('node:test').TestContext) {
   const records = await openTestRecords();
@@ -89,12 +89,19 @@ test('an executor an administrator gave to nobody is an environment still being 
   assert.deepEqual(rows, [{ prefix: 'bed/synthetic-bed/', owner: w.member.id, executors: [w.executor.id] }]);
 });
 
-test('an assignment that was taken back leaves the executor given to nobody again', async (t) => {
+test('taking every assignment back opens nothing: an executor that was given to somebody once is claimed only by one it is given to', async (t) => {
   const w = await world(t);
   await w.records.authorizations.assignResource(w.admin, w.executor.id, w.friend.id);
   assert.ok(!(await w.claim(w.member, 'synthetic-bed')).ok);
   await w.records.authorizations.unassignResource(w.admin, w.executor.id, w.friend.id);
-  assert.equal(await isGiven(w.records, w.executor.id), false);
+  assert.equal(await isGiven(w.records, w.executor.id), false, 'nobody has it now');
+  assert.equal(await everGiven(w.records, w.executor.id), true, 'and it was given once');
+  const after = await w.claim(w.member, 'synthetic-bed');
+  assert.ok(!after.ok, 'an environment an administrator withdrew is not free for the first who asks');
+  assert.match(after.message, /是管理员登记的，没有分配给你/);
+  assert.ok(!(await w.claim(w.friend, 'synthetic-bed')).ok, 'nor for the one it was taken from');
+  // The administrator gives it to him: then he may claim it.
+  await w.records.authorizations.assignResource(w.admin, w.executor.id, w.member.id);
   assert.ok((await w.claim(w.member, 'synthetic-bed')).ok);
 });
 

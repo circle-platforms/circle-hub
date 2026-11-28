@@ -2,9 +2,12 @@
 // prefix, and the owner of every resource prefix of an executor may assign that executor to anybody and books, force-releases and
 // sees the holders of its environment without an assignment (hub/records/authorizations.ts, hub/runs/engine/environments.ts,
 // hub/dispatch/member-environments.ts). So a prefix that an executor covers is not free for anybody to claim once an administrator
-// has given that executor to someone: a non-administrator may then claim it only when it was given to him as well. An executor given
-// to nobody is an environment still being onboarded, and its first claimant is its owner (the page's step 11: the member who set the
-// environment up registers it to his name; an administrator corrects a wrong claim with `lease register --owner`). A name no
+// has given that executor to someone: a non-administrator may then claim it only when it is given to him. That holds from the first
+// assignment on, whether or not it still stands: an executor whose assignments were all taken back (an environment an administrator
+// withdrew or retired) is not free for anybody to claim, because taking access away must open nothing; the administrator hands such a
+// name over himself (`lease register --owner`, or an assignment). An executor that was never given to anybody is an environment still
+// being onboarded, and its first claimant is its owner (the page's step 11: the member who set the environment up registers it to his
+// name; an administrator corrects a wrong claim with `lease register --owner`, and `lease list` reports such owners). A name no
 // executor covers is claimed as before, by whoever registers it first.
 import type { ExecutorBinding } from '../../dispatch/api.ts';
 import type { ClaimGuard } from '../../leases/api.ts';
@@ -40,6 +43,11 @@ export async function isGiven(records: Pick<RecordsKit, 'authorizations'>, execu
   return false;
 }
 
+/** Whether an administrator ever gave the executor to somebody (a member, a team or everyone), whether or not it was taken back since. */
+export async function everGiven(records: Pick<RecordsKit, 'authorizations'>, executor: string): Promise<boolean> {
+  return (await records.authorizations.history({ permission: 'resource_assign', object: executor, limit: 1, cursor: null })).items.length > 0;
+}
+
 export interface ClaimGuardSources {
   records: Sources;
   executors: { bindings(): Promise<ExecutorBinding[]> };
@@ -57,7 +65,7 @@ export function createClaimGuard(sources: ClaimGuardSources): ClaimGuard {
     if (isAdmin(user)) return null;
     for (const executor of coveringExecutors(await sources.executors.bindings(), prefix, declaredPrefix)) {
       if (await canUseEnvironment(sources.records, user, executor.id)) continue;
-      if (!(await isGiven(sources.records, executor.id))) continue;
+      if (!(await everGiven(sources.records, executor.id))) continue;
       return notGivenSentence(environmentName(prefix, declaredPrefix));
     }
     return null;

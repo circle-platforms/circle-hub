@@ -114,6 +114,16 @@ describe('scenario 65: a member\'s environment is one environment for the compon
     // The administrator retires his own executor of it, as he does when a member's environment replaces it.
     for (const who of [bed.member, bed.other]) await hub().records.authorizations.unassignResource(hub().admin.principal, bed.executor, who.user.id);
     await hub().hub.dispatch!.registry.disable(hub().admin.principal, bed.executor);
+    // Taking it back from everybody opens nothing: the name is still the administrator's, and nobody makes it his by registering it.
+    for (const who of [maker, colleague, bed.member]) {
+      const refused = await (await door(who)).call('bed/register', { inventory: inventory(ENVIRONMENT, gateway) });
+      assert.equal(refused.isError, true, who.user.name + ': ' + refused.text);
+      assert.match(refused.text, /是管理员登记的，没有分配给你/);
+    }
+    assert.deepEqual(await hub().leases.registrations('bed/'), [], 'still registered to nobody');
+    // The administrator hands the name over to the member whose environment replaces it: his own act, by his own command.
+    const handed = await bed.world.cli(bed.admin, ['lease', 'register', 'bed/' + ENVIRONMENT + '/', '--owner', maker.user.name, '--reason', '合成：管理员把这个环境名交给成员']);
+    assert.equal(handed.code, 0, handed.text);
   });
 
   test('the member registers an environment at the program\'s address: the Hub binds it, in words, with the documents and the executor it made as an administrator naming him', async () => {
