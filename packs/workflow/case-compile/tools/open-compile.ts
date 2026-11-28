@@ -66,14 +66,14 @@ export function refusalWords(answer: ToolAnswer): string {
 }
 // What the client adds to its own words when the Hub does not answer: it tells to run the opening tool again, which is not what a release needs.
 export const CLIENT_ADVICE = /；(?:读运行列表确认有没有开出运行，再重跑本工具|核对 --hub 和网络后重跑本工具)$/u;
-export interface OpenedBooking { run: string; acquired: boolean; inventory: string }
+export interface OpenedBooking { run: string; acquired: boolean; inventory: unknown }
 /** The booking the open record names and whether this compile took it itself; a record that names no booking says nothing about one. */
 export function openedBooking(record: unknown): OpenedBooking | null {
   if (!isRecord(record)) return null;
   const acquired = record.booking_acquired;
   if (acquired !== undefined && acquired !== true) failCall('invalid_parameters', `--open 里的 booking_acquired 是 ${JSON.stringify(acquired).slice(0, 40)}，只能是 true（没有这一项就是这次编译没有自己预订测试环境）`, '--open 写 open-compile.ts 写的文件，不手改');
   if (typeof record.booking === 'string' && RUN_ID.test(record.booking)) {
-    return { run: record.booking, acquired: acquired === true, inventory: typeof record.inventory === 'string' && record.inventory ? record.inventory : DEFAULT_DOCS.inventory };
+    return { run: record.booking, acquired: acquired === true, inventory: record.inventory };
   }
   if (acquired === true) failCall('invalid_parameters', '--open 说这次编译自己预订了测试环境，却没有写预订的运行编号（booking）', '--open 写 open-compile.ts 写的文件，不手改');
   return null;

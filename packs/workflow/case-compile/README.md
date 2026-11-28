@@ -6,7 +6,7 @@
 
 整份编译由工作流 `workflows/compile-flow.js` 跑完；主代理只取得预订、启动它、回答它的问题（仅限 `needs_decision`）、报告它的结果（`SKILL.md`）。每条用例的编写关口由 `tools/pipeline.ts` 推进，子代理由工作流编写循环派发（并发至多 6 个）：
 
-1. 开运行：`tools/open-compile.ts` 从当前账户有效预订、设备版本观察与工作流绑定自动推导参数（支持显式覆盖、`--autoid` 单条、`--scope` 范围与 `--booking-acquired yes`，多有效预订/多产品返回 `open-compile-decision@1`），核对技能分配/版本、Plumb/Jev 配置与脑图后开用例重组与脚本编写运行写入 `open-compile.json`。
+1. 开运行：`tools/open-compile.ts` 从当前账户有效预订、设备版本观察与工作流绑定自动推导参数（支持显式覆盖、`--autoid` 单条、`--scope` 范围与 `--booking-acquired yes`，多有效预订/多产品返回 `open-compile-decision@1`），核对技能分配/版本、Plumb/Jev 配置与脑图后开用例重组与脚本编写运行写入 `open-compile.json`。执行器规则、运行环境配置和设备清单由预订决定：工具核对本次预订所覆盖执行器登记的规则和运行环境配置，以及预订绑定的清单；省略 `--contract`、`--inventory`、`--profile` 即自动选择，显式给出的名字或修订必须与本次选择一致，选定的三份文档以 `doc:doc:名字@摘要` 写入 `open-compile.json`。返工、重新开启和交付卷沿用首次开编译记录里的规则、配置和清单修订，缺少完整修订时返工会报出对应槽位；脚本合并同样沿用编写运行冻结的修订；同名文档后来发布的新修订由新编译使用。
 2. 重组与编写：`compile-recomposer` 提交重组后，`compile-writer` 优先输出 `plan-ir@1` 由 `check-plan.ts`/`pipeline.ts` 自动下沉；`pipeline.ts` 在包内调用自检、`functions/cmd-verify-plumb.ts` 和场景保真（`functions/fidelity-brief.ts`/`fidelity-plumb.ts`/`fidelity-apply.ts`，判不了交独立技能 `case-fidelity:fidelity-auditor` 盲审）并入 `ready`。
 3. 合并与上机：`pipeline.ts collect` 收拢就绪计划；`tools/open-merge.ts` 分段执行（每步经 `<out>/merge-state.json` 断点续跑并返 AIP-151 长运行信封）；`tools/download-returns.ts` 分段等回传（仅 `index.json` 有作业到过设备才算数）。
 4. 失败分析与返工：`failure-attribution:failure-attributor` 经 JSON Schema 交回结构化结论，由 `pipeline.ts note` 核对写入 `<轮目录>/notes/<序号>.json`（另有 `tools/judge-stats.ts` 汇总判断校准与设备结果对比）；`pipeline.ts rework` 新开运行并调用 `functions/carry-plans.ts` 结转通过的计划，每条最多 3 轮（`MAX_ROUNDS`/`MAX_VOLUMES` 只在 `functions/delivery.ts` 定义）。`rework-<n>/prior-plans/` 把展开的长名字写回定长占位。

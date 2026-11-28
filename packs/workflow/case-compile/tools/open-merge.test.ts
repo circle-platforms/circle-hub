@@ -123,6 +123,12 @@ test('segmented merge executes one bounded step per call using AIP-151 LRO and m
   assert.deepEqual(s4.json.response, { schema: 'open-merge@1', plan_run: PLAN, merge_run: MERGE, workbook: 'src:' + DIGEST, xlsx: join('merge', 'case.xlsx'), items: 2 });
   assert.deepEqual(d.calls.map((c) => `${c.fn}:${c.run ?? ''}`), [`submitPlans:${PLAN}`, `fetchRun:${PLAN}`, 'generateWorkbook:', `submitPlans:${MERGE}`]);
   assert.deepEqual(h.calls[1]!.args.parameters, { exclude: ['990000000000000009'], plan_run: PLAN });
+  const start = h.calls[1]!.args as { inputs: Record<string, unknown> } & Record<string, unknown>;
+  assert.deepEqual([start.pack, start.product, start.build, start.predecessor, start.version], ['case-compile', 'widget', 'Fixture_Build_A', PLAN, undefined], 'product and build beside the pack, no version line of its own');
+  assert.deepEqual(start.inputs, {
+    subject: { external: 'agile:mindmap:900001' }, contract: { external: 'doc:doc:runner-contract@' + '2'.repeat(64) }, inventory: { external: 'doc:doc:bed-topology@' + '3'.repeat(64) }, profile: { external: 'doc:doc:runtime-profile@' + '4'.repeat(64) },
+    recomposition_run: { reference: 'rec:' + 'a'.repeat(64) }, recomposition_result: { run: RECOMPOSE }, plan_result: { run: PLAN }, workbook: { reference: 'src:' + DIGEST },
+  }, 'the documents are the revisions the plan run froze, not the names alone; only the mind map loses its revision');
 
   const idempotent = await step(dir, h.connect, d.deps);
   assert.deepEqual([idempotent.code, idempotent.json.done, idempotent.json.metadata.resumed, d.calls.length], [0, true, true, 4]);

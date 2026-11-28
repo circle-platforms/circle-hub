@@ -221,3 +221,10 @@ test('PackManifest accepts strict minimum engines.circle versions and rejects ra
   }
   assert.equal(PackManifest.safeParse({ ...manifest, engines: { circle: '1.18.1', node: '24.0.0' } }).success, false);
 });
+
+test('an executor document declaration belongs to a single named document slot', () => {
+  const slot = {slot:'rules', role:'expected', description:'Synthetic rules', accepts:['doc:doc'], required:true, many:false, executor_document:true};
+  assert.ok(WorkflowInput.safeParse(slot).success);
+  assert.ok(!WorkflowInput.safeParse({...slot, many:true}).success);
+  assert.ok(!WorkflowInput.safeParse({...slot, accepts:['application/json']}).success);
+});

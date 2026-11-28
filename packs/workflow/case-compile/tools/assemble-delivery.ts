@@ -16,7 +16,7 @@ import { fetchBytesRetrying, getRetrying, downloadRetryControl, KNOWLEDGE_MAX_BY
 import { fetchRunInputs, type RunInputs } from '../functions/fetch-run.ts';
 import { passReviewInputs, satisfiedRecipes } from '../functions/generate-workbook.ts';
 import { parsedPlanFile } from './submit-plans.ts';
-import { DEFAULT_DOCS, hubTools, NotReady, openedBooking, refusalWords, releaseBooking, type CallTool, type Settled } from './open-compile.ts';
+import { hubTools, NotReady, openedBooking, refusalWords, releaseBooking, type CallTool, type Settled } from './open-compile.ts';
 
 const OPTIONS = { hub: true, runs: true, notes: false, state: false, returns: false, out: true, open: true, recompose: false, name: false, 'keep-booking': false, 'release-booking': false } as const;
 const BOOKING_OPTIONS = '；预订另有可选的 --keep-booking yes（保留）和 --release-booking yes（释放），不能一起写';

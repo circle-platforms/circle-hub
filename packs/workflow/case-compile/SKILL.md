@@ -25,6 +25,8 @@ workflow({"name":"case-compile:compile-flow","args":{"skill":"<技能目录>","s
 
 启动只需 `subject`（或 `src:`）；`booking`、`build`、`product`/`version` 和 `inventory`/`contract`/`profile` 由开运行工具从当前账户有效预订、设备版本观察与工作流绑定自动推导，`model` 可选（默认沿用 Circle 当前会话模型），仅多个有效 `booking` 或多产品无法区分时停下 `needs_decision` 问使用者。`booking_acquired:true` 仅在这次编译自己预订时传，返工期间预订照旧保留，交付完整后自动释放。其余可选参数：`autoid`/`scope`/`exclude`、`recompose_run`+`recompose_record`（沿用已有重组）、`keep_booking:true`、`release_booking:true`、`model`，或 `needs_decision` 回填的 `booking`/`product`/`build`/`version`/`contract`/`inventory`/`profile`。别的时候要释放预订，使用者要求了才发 `{"pack":"test-bed","inputs":{"inventory":{"external":"doc:doc:bed-topology"}},"predecessor":"<预订号>","parameters":{"action":"release","booking":"<同一预订号>"}}`。它在后台运行，期间不查、不等，结束通知里的 `Result` 就是下面三种之一。
 
+执行器规则、运行环境配置和设备清单由预订决定：通常省略 `contract`、`inventory` 和 `profile`；给出时，开运行工具会逐项核对测试环境声明的名字和本次绑定的修订。返工、重新开启和交付卷使用首次开编译时冻结的名字和摘要；同名规则或配置重新发布后，按原修订继续。收到文档不符或登记不全的答复时，按答复中的文档名或管理员操作处理，原样告诉使用者，不换参数重试。
+
 判断方式默认是 Plumb。使用者明确说这次用 Jev，才给 `"judge":"jev"`；明确说这次不经 Plumb，才给 `"judge":"model"`。Jev 是 TypeSafe 的线上判断服务，原始用例的步骤、写出的命令和手册片段会发给它；它的回答是模型的判断，未经确认，一律只作参考：命令核验每一步标需人工复核，命令树核对不通过的照样挡住，场景保真逐条交独立盲审。model 的命令核验只做命令树的程序核对，场景保真由独立盲审判断。标准输入的三行密钥由客户端展开，主代理不碰。Plumb 没就绪时不自行改用 jev 或 model，由使用者决定。
 
 ## 3. 它返回什么

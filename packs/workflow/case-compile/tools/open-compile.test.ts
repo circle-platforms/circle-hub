@@ -159,10 +159,12 @@ test('each booking supplies its own documents, and wrong documents, absent decla
   for (const slot of ['contract', 'inventory', 'profile'] as const) {
     const h = hub({ list_task_packs: packs() }), result = await run(argv(at('bad'), ['--' + slot, OTHER_BED_DOCS[slot]]), h.connect, root);
     assert.equal(result.code, 65); assert.match(result.out, /^参数无效：/); assert.ok(result.out.includes(BED_DOCS[slot]));
+    assert.deepEqual(h.calls.map((c) => c.name), ['list_task_packs'], 'a named document that is not the booked one is refused before either start');
   }
   for (const [slot, value] of [['contract', OTHER_BED_DOCS.contract], ['profile', 'doc:doc:runtime-profile@short'], ['inventory', 'doc:doc:bed-topology@' + '9'.repeat(64)]] as const) {
     const h = hub({ list_task_packs: packs() }), result = await run(argv(at('bad2'), ['--recompose-run', RECOMPOSE, '--recompose-record', 'rec:' + 'c'.repeat(64), '--' + slot, value]), h.connect, root);
     assert.equal(result.code, 65); assert.match(result.out, /^参数无效：/); assert.ok(result.out.includes(BED_DOCS[slot]));
+    assert.deepEqual(h.calls.map((c) => c.name), ['list_task_packs'], 'a reuse of the recomposition does not make a different document acceptable');
   }
   for (const rows of [[], [{ inputs: {}, manifest: BED_DOCS.inventory }], [bookingRow(), bookingRow(OTHER_BED_DOCS)]]) {
     const h = hub({ list_task_packs: packs(undefined, undefined, rows) }), result = await run(argv(at('bad3')), h.connect, root);

@@ -1246,8 +1246,13 @@ export async function stopCompile(
     } else if (input.keepBooking) {
       bookingOutcome = { run: bookingInfo.run, state: 'kept', asked: true };
     } else if (bookingInfo.acquired || input.releaseBooking) {
-      const doRelease = deps.release ?? ((run: string, inventory: string) => releaseBooking(hubTools(origin, input.token, 60_000), run, inventory));
-      bookingOutcome = await doRelease(bookingInfo.run, bookingInfo.inventory);
+      const { inventory } = bookingInfo;
+      if (typeof inventory !== 'string' || !inventory) {
+        bookingOutcome = { run: bookingInfo.run, state: 'not_released', reason: '开编译记录没有绑定的设备清单，没有释放；使用带本次预订清单的开编译记录再释放' };
+      } else {
+        const doRelease = deps.release ?? ((run: string, inventory: string) => releaseBooking(hubTools(origin, input.token, 60_000), run, inventory));
+        bookingOutcome = await doRelease(bookingInfo.run, inventory);
+      }
       environmentReleased = bookingOutcome.state === 'released';
     } else {
       bookingOutcome = { run: bookingInfo.run, state: 'kept', asked: false };
