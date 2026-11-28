@@ -536,6 +536,29 @@ export class PgBotStore {
   }
 
   /**
+   * The approval mode to tell the host with a message that names no conversation, such as one that comes through the chat platform. The host
+   * puts it in the member's current conversation and the Hub does not see which that is, so it goes by the one he last worked in (the one
+   * the host last reported on, or he last set something on) and lets that guess never weaken what he set: the mode of that conversation
+   * when it is manual, or when none of his conversations is on manual; and nothing (null) when it is auto but another of his is on manual,
+   * because then the Hub cannot tell which of them the host will use, and the host works with the mode it has. Null too when the Hub keeps
+   * no conversation of his.
+   */
+  async modeOfCurrentConversation(owner: string): Promise<BotApprovalMode | null> {
+    if (!USER_ID.test(owner)) return null;
+    const row = (
+      await this.#db.query<{ latest: string | null; any_manual: boolean }>(
+        `SELECT
+           (SELECT mode FROM bot_conversation_states WHERE owner = $1 ORDER BY updated_at DESC, conversation_id DESC LIMIT 1) AS latest,
+           EXISTS (SELECT 1 FROM bot_conversation_states WHERE owner = $1 AND mode = 'manual') AS any_manual`,
+        [owner],
+      )
+    ).rows[0];
+    if (!row || row.latest === null || row.latest === undefined) return null;
+    const latest = BotApprovalModeSchema.parse(row.latest);
+    return latest === 'manual' || row.any_manual !== true ? latest : null;
+  }
+
+  /**
    * The answers the member has on record to these questions (a conversation and the id of the question that waits in it), keyed by the
    * conversation in lower case: one question waits in a conversation, so the conversation names the answer. What is asked about is a
    * question that still waits, so an answer found here is one the host has not taken.

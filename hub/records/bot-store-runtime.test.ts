@@ -316,3 +316,38 @@ test('the host taking an answer removes the question that answer is for and no o
   assert.deepEqual([emptied?.pending_interaction, emptied?.pending_answer], [null, null]);
   assert.equal((await answer(reported, 'ask-6')).status, 'duplicate');
 });
+
+test('the mode to tell the host with a message that names no conversation is the mode of the one he last worked in, and never the weaker one on a guess', async (t) => {
+  const w = await world(t);
+  const { store, alice, bob } = w;
+  const [first, second, third] = [randomUUID(), randomUUID(), randomUUID()];
+  assert.equal(await store.modeOfCurrentConversation(alice.id), null, 'none kept yet: nothing to tell');
+
+  // One conversation, or all on one mode: that mode, whichever it is.
+  await store.recordHostState(alice.id, { conversation_id: first, mode: 'auto', status: 'running' });
+  assert.equal(await store.modeOfCurrentConversation(alice.id), 'auto');
+  await store.recordHostState(alice.id, { conversation_id: second, mode: 'auto', status: 'idle' });
+  assert.equal(await store.modeOfCurrentConversation(alice.id), 'auto');
+  await store.setConversationMode(alice.id, second, 'manual');
+  assert.equal(await store.modeOfCurrentConversation(alice.id), 'manual', 'he set manual last, and it is the weaker mode that a guess may not choose');
+
+  // The conversations differ and the one he worked in last is on auto: the Hub cannot tell which of them the host will use, so it tells nothing.
+  await store.recordHostState(alice.id, { conversation_id: first, status: 'queued' });
+  assert.equal(await store.modeOfCurrentConversation(alice.id), null, 'the latest is auto and another is on manual');
+  await store.setConversationMode(alice.id, first, 'manual');
+  assert.equal(await store.modeOfCurrentConversation(alice.id), 'manual');
+  await store.setConversationMode(alice.id, second, 'auto');
+  assert.equal(await store.modeOfCurrentConversation(alice.id), null, 'now the latest is auto and the first is on manual');
+  await store.setConversationMode(alice.id, first, 'auto');
+  assert.equal(await store.modeOfCurrentConversation(alice.id), 'auto', 'all on auto: auto');
+
+  // The latest is on manual whichever other conversation is on auto.
+  await store.recordHostState(alice.id, { conversation_id: third, mode: 'manual', status: 'idle' });
+  assert.equal(await store.modeOfCurrentConversation(alice.id), 'manual');
+
+  // Another member's conversations are not his, and a member who is not there has none.
+  await store.setConversationMode(bob.id, randomUUID(), 'auto');
+  assert.equal(await store.modeOfCurrentConversation(bob.id), 'auto');
+  assert.equal(await store.modeOfCurrentConversation(alice.id), 'manual');
+  assert.equal(await store.modeOfCurrentConversation('not-a-member'), null);
+});

@@ -1432,6 +1432,11 @@ async function handleChannelInbound(
       );
     }
   }
+  // The approval mode is the member's setting and the Hub keeps it: a message of the chat platform carries the mode kept for the conversation
+  // it goes on in, as a send from Circle does, so a host that was away, restarted or never got the setting works with it. The adapter has
+  // no say in it. The message names no conversation (the host puts it in his current one, which the Hub does not see), so the Hub goes by
+  // the one he last worked in, never to the weaker mode on a guess (PgBotStore.modeOfCurrentConversation).
+  const keptMode = botStore ? await botStore.modeOfCurrentConversation(member.id) : null;
   const [workspace, botSettings, memberSecrets] = await Promise.all([
     ensureBotMemberWorkspace(deps.config.dataDir, member.id).catch(() => null),
     botStore ? botStore.getSettings().catch(() => null) : Promise.resolve(null),
@@ -1446,6 +1451,7 @@ async function handleChannelInbound(
       text: op.text,
       files: op.files,
       ...(op.interaction ? { interaction: op.interaction } : {}),
+      ...(keptMode !== null ? { mode: keptMode } : {}),
     },
     config,
     configVersion,

@@ -342,6 +342,69 @@ test('an answer the host did not take for another reason than its absence is tol
   assert.equal(away.body.state.pending_answer, null);
 });
 
+test('a message of the chat platform carries the approval mode he set, also when the host was away when he set it, and carries none he did not set', async (t) => {
+  const w = await openHub(t);
+  const { host, alice, bob } = w;
+  const conversation = await opened(w, alice);
+  assert.equal((await w.call(alice, { action: 'set_mode', conversation, mode: 'auto' })).status, 200);
+  await host.stop();
+  const set = await w.call(alice, { action: 'set_mode', conversation, mode: 'manual' });
+  assert.equal(set.status, 200, JSON.stringify(set.body));
+  assert.equal(set.body.host_told, false);
+  await host.start();
+  assert.equal(host.modeOf(conversation), 'auto', 'the host does not know what he set');
+
+  host.willAsk(alice.user.id, { interactionId: 'ask-1', command: COMMAND });
+  const first = await w.adapter(said('wx-alice', { text: '去登录设备' }));
+  assert.deepEqual(first, { status: 200, body: { accepted: true } });
+  assert.equal(host.calls(alice.user.id, 'inbound').at(-1)!.op.mode, 'manual', 'the message carries what he set');
+  assert.deepEqual(host.ran(alice.user.id), [], 'so the host asked him before it acted');
+  assert.equal(host.waitsOn(alice.user.id), 'ask-1');
+  assert.equal(host.modeOf(conversation), 'manual');
+
+  // He can set it the other way as well, with the host away again.
+  await host.stop();
+  assert.equal((await w.call(alice, { action: 'set_mode', conversation, mode: 'auto' })).body.host_told, false);
+  await host.start();
+  assert.equal(host.modeOf(conversation), 'manual', 'the host still has the old setting');
+  await w.adapter({ action: 'decide', subject: 'wx-alice', platformId: randomUUID(), conversation, interactionId: 'ask-1', decision: 'deny' });
+  host.willAsk(alice.user.id, { interactionId: 'ask-2', command: COMMAND });
+  await w.adapter(said('wx-alice', { text: '再去登录设备' }));
+  assert.equal(host.calls(alice.user.id, 'inbound').at(-1)!.op.mode, 'auto');
+  assert.deepEqual(host.ran(alice.user.id), [COMMAND], 'he set auto, the host acts without asking');
+
+  // A member who set nothing: the message carries no mode and the host works with its own default.
+  host.willAsk(bob.user.id, { interactionId: 'ask-3', command: COMMAND });
+  assert.equal((await w.adapter(said('wx-bob'))).status, 200);
+  const frame = host.calls(bob.user.id, 'inbound')[0]!;
+  assert.equal('mode' in frame.op, false, 'nothing of his setting is invented for it');
+  assert.deepEqual(host.ran(bob.user.id), [COMMAND]);
+  // and what one member set does not reach the other
+  assert.equal(host.calls(alice.user.id, 'inbound').every((one) => one.owner === alice.user.id), true);
+});
+
+test('with several conversations, a message carries the mode of the one he last worked in unless that would be the weaker mode on a guess', async (t) => {
+  const w = await openHub(t);
+  const { host, alice } = w;
+  const modeOfLast = () => host.calls(alice.user.id, 'inbound').at(-1)!.op.mode;
+  const older = await askedInManual(w, alice, 'ask-1');
+  const newer = (await w.call(alice, { action: 'new', request: randomUUID(), mode: 'auto' })).body.conversation as string;
+  assert.notEqual(newer, older);
+  // He last worked in the newer conversation, which is on auto, and the older one is on manual: the Hub cannot tell which the host will use,
+  // so the message carries no mode and the host works with the one it has (it asked him in the older one; the newer one it was told auto).
+  assert.equal((await w.adapter(said('wx-alice'))).status, 200);
+  assert.equal(modeOfLast(), undefined, 'no mode on a guess that would weaken his manual');
+  // Set manual last, the stricter mode is the one a message carries.
+  assert.equal((await w.call(alice, { action: 'set_mode', conversation: newer, mode: 'manual' })).status, 200);
+  assert.equal((await w.adapter(said('wx-alice'))).status, 200);
+  assert.equal(modeOfLast(), 'manual');
+  // Both on auto: auto.
+  assert.equal((await w.call(alice, { action: 'set_mode', conversation: older, mode: 'auto' })).status, 200);
+  assert.equal((await w.call(alice, { action: 'set_mode', conversation: newer, mode: 'auto' })).status, 200);
+  assert.equal((await w.adapter(said('wx-alice'))).status, 200);
+  assert.equal(modeOfLast(), 'auto');
+});
+
 test('what the host says in its answer to a message of the chat platform is kept: a question it asks waits in what he reads, though the host goes away', async (t) => {
   const w = await openHub(t);
   const { host, alice } = w;

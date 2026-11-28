@@ -934,9 +934,7 @@ pages and tools described elsewhere in this README are what exists.
     (status, place in the queue, the question it waits on) is kept as before, but its mode never replaces a kept one, it only
     starts a conversation the Hub has not seen; (3) a `send` that names no mode carries the kept one in the `op` it hands the
     host, so the host is told with the next call; (4) every answer about a conversation shows the kept mode, over a host that
-    says another one (`withKeptModes`). Limit: the channel's `inbound` names no conversation (the host picks the member's
-    current one, which the Hub does not track), so a mode set while the host was away reaches the host with his next `send`
-    from Circle, not with a chat-platform message.
+    says another one (`withKeptModes`); (5) a message of the chat platform (`inbound`) carries the kept mode too (decision 26).
 22. **A decision is the member's first answer** (`recordDecision`, README of records, decision 21): the same answer again is
     passed on to the host once more and answered `200`, a different one is `409 BOT_CONFLICT` and is not passed on. An answer
     is recorded before it is passed on; one that could not be delivered (the host is away) stays the answer, and the same one
@@ -989,8 +987,9 @@ pages and tools described elsewhere in this README are what exists.
     from the discovery document at the address its frame gave, so no field was added to the frame, and sends the credential to the components on that
     origin only (Circle, `src/remote_bot_runtime.ts`). Not changed here: `contracts/model.json` D06 R[8] still says the component endpoint takes
     access tokens only (see Deviations).
-26. **What waits for the member keeps waiting until the host has his answer** (`personal-bot.ts`, `bot-mode.ts`, `PgBotStore.answerTaken`, `answersTo`;
-    goal page 17-3: "手动模式把要同意的事留在会话里，他在任何一台电脑上点同意").
+26. **What waits for the member keeps waiting until the host has his answer, and a message of the chat platform works with the approval he
+    set** (`personal-bot.ts`, `bot-mode.ts`, `PgBotStore.answerTaken`, `answersTo`, `modeOfCurrentConversation`;
+    goal page 17-3: "手动模式把要同意的事留在会话里，他在任何一台电脑上点同意"; step 17, "审批设置也和 Circle 保持一致"; step 19, kind 6: "机器人需要他同意（手动审批时）。在企业微信里问他").
     (1) Recording an answer (decision 22) no longer takes the question out of what the Hub keeps for the conversation: `pending_interaction`
     stays as the host reported it, and the state the Hub answers with while the host is away (`queue_status`, `list_conversations`, a kept
     `set_mode`), and every answer of the host about a conversation whose question it still reports as waiting, carries his answer beside it:
@@ -1000,8 +999,13 @@ pages and tools described elsewhere in this README are what exists.
     before (`503 BOT_UPSTREAM_UNAVAILABLE` while the host is away), now with the words that it is on record and that the same answer given again
     goes through; a reason the host gave is told as it is. The Hub does not send it again by itself. (2) What the host reports in its answer to a
     message of the chat platform or to the channel's `decide` is kept as it is for his own calls (`keepHostReport`), so a question the host asks
-    in answer to a message of his chat account waits in what his computers read.
-    Needs from Circle's bot host: its page shows `pending_answer`.
+    in answer to a message of his chat account waits in what his computers read. (3) An `inbound` carries the kept approval mode in its `op`
+    (`mode`), as a `send` does, and the adapter has no say in it: the channel's input has no `mode`, and a field it does not know is refused
+    (`400`). The message names no conversation, so the Hub goes by the one he last worked in (the conversation it last heard the host report on,
+    or he last set something on), and never lets that guess weaken what he set: that conversation's mode when it is manual, or when none of his
+    conversations is manual; no `mode` at all when it is auto and another of his is manual (the host then works with the mode it has); none either
+    when the Hub keeps no conversation of his. A `decide` carries no mode: the host asked, so it has the mode.
+    Needs from Circle's bot host: it works with `op.mode` of `inbound` as it does with that of `send` and `new`, and its page shows `pending_answer`.
     Limits: the question and the answer are read through the id the host puts in its `pending_interaction` (`interactionId`, `interaction_id` or
     `id`); a document that names none is kept and shown as the host reported it, without his answer beside it, and it goes when the host has taken
     an answer in that conversation. A report of the host that is older than the answer it was taken after can put a taken question back until the
