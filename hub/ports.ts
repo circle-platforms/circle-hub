@@ -593,7 +593,8 @@ export interface HostedComponentDeps {
 /**
  * A generic component the Hub hosts in its own process as a standard MCP server at /components/<id>/mcp (D06 R[8]). The server
  * package hosts it without naming it: the assembly hands the components over. The Hub authenticates every request (the caller's
- * own access token, as on /mcp), writes its call-log line as a call of that member and bounds its body; the component answers.
+ * own access token or the credential the Hub gave the bot host for a member, as on /mcp), writes its call-log line as a call of that
+ * member and bounds its body; the component answers.
  */
 export interface HostedComponent {
   /** The component's own name: lowercase letters, digits and hyphens, at most 64 characters. */

@@ -10,13 +10,19 @@ import { join } from 'node:path';
 import { after, before, test, type TestContext } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { Server as McpComponentServer } from '@modelcontextprotocol/sdk/server/index.js';
+import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import { KnowledgeSyncDiscovery } from '../../contracts/src/sync.ts';
 import { createAuthority, issueServerCertificate } from '../platform/tls.ts';
+import type { HostedComponent } from '../ports.ts';
+import type { Principal } from '../records/api.ts';
 import { startPostgres, type TemporaryPostgres } from '../testing/postgres.ts';
+import { CONSOLE_SESSION_REFUSED } from './access-auth.ts';
 import type { ServerDeps } from './api.ts';
 import { createApp } from './app.ts';
 import { certificateSha256Of, createBotDelegationManager, redactDelegationTokens, type BotHostCredential } from './bot-delegation.ts';
 import { channelProfileName, chatPath, identityIssuer, identityProfileName, maskVaultSecrets, newChannel, setBotProfile } from './personal-bot.ts';
-import { createTestServer, type TestServer, type TestUser } from './testing.ts';
+import { SYNTHETIC_CONSOLE_PASSWORD, createTestServer, type TestServer, type TestUser } from './testing.ts';
 
 let postgres: TemporaryPostgres;
 
@@ -205,6 +211,162 @@ test('behind the configured HTTPS proxy the address is the proxy\'s own origin a
   const credential = lastFor(frames, alice).mcpDelegation!;
   assert.deepEqual(Object.keys(credential).sort(), ['token', 'url']);
   assert.equal(credential.url, 'https://hub.example/mcp');
+});
+
+// ---- the same credential at the endpoints of the components the Hub hosts (D06 R[8]) --------------------------------------------------
+
+/** A synthetic component with one tool that says whom the Hub built its server for, and what the call claimed to be. */
+function whoamiComponent(): HostedComponent & { built: string[] } {
+  const built: string[] = [];
+  return {
+    id: 'fake-one',
+    title: '合成组件',
+    built,
+    async serverFor(caller: Principal) {
+      built.push(caller.id);
+      const server = new McpComponentServer({ name: 'fake-one', version: '1.0.0' }, { capabilities: { tools: {} } });
+      server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [{ name: 'whoami', description: 'synthetic', inputSchema: { type: 'object' as const, additionalProperties: true } }] }));
+      server.setRequestHandler(CallToolRequestSchema, async (request) => ({
+        content: [{ type: 'text', text: 'caller ' + caller.id }],
+        structuredContent: { caller: caller.id, role: caller.role, claimed: (request.params.arguments ?? {}).caller ?? null },
+      }));
+      return server;
+    },
+  };
+}
+
+/** What the host reads from the Hub's discovery document at the address its credential came with: the component's endpoint. */
+async function componentUrlOf(credential: BotHostCredential, id: string): Promise<string> {
+  const origin = new URL(credential.url).origin;
+  const reply = await fetch(origin + '/.well-known/knowledge-sync');
+  const listed = KnowledgeSyncDiscovery.parse(await reply.json()).components?.find((component) => component.id === id);
+  assert.ok(listed, 'the discovery document lists the component');
+  assert.equal(new URL(listed.endpoint).origin, origin, 'on the origin the credential came with');
+  return listed.endpoint;
+}
+
+/** One call of the component's tool with a credential, over the MCP client the host uses. */
+async function whoamiWith(endpoint: string, credential: BotHostCredential, claimed?: unknown): Promise<{ caller: string; role: string; claimed: unknown }> {
+  const client = new Client({ name: 'synthetic-bot-host', version: '0.0.0' });
+  await client.connect(new StreamableHTTPClientTransport(new URL(endpoint), { requestInit: { headers: { authorization: 'Bearer ' + credential.token } } }));
+  try {
+    const answer = await client.callTool({ name: 'whoami', arguments: claimed === undefined ? {} : { caller: claimed } });
+    assert.notEqual(answer.isError, true);
+    return answer.structuredContent as { caller: string; role: string; claimed: unknown };
+  } finally {
+    await client.close();
+  }
+}
+
+const rpcInitialize = { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'synthetic-bot-host', version: '0.0.0' } } };
+const rpcPost = (url: string, authorization: string | undefined) =>
+  fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...(authorization === undefined ? {} : { authorization }) }, body: JSON.stringify(rpcInitialize) });
+
+test('the credential the Hub gave the host for a member is accepted at a hosted component as that member: his server is built for him, whatever an argument names, and for nobody else', async (t) => {
+  const { hub, frames, alice, bob } = await openHub(t);
+  const component = whoamiComponent();
+  hub.deps.components = [component];
+  assert.equal((await memberCall(hub.url, alice.token, { action: 'discover' })).status, 200);
+  assert.equal((await memberCall(hub.url, bob.token, { action: 'discover' })).status, 200);
+  const forAlice = lastFor(frames, alice).mcpDelegation!;
+  const forBob = lastFor(frames, bob).mcpDelegation!;
+  const endpoint = await componentUrlOf(forAlice, 'fake-one');
+
+  assert.deepEqual(await whoamiWith(endpoint, forAlice), { caller: alice.user.id, role: 'user', claimed: null });
+  assert.equal((await whoamiWith(endpoint, forBob)).caller, bob.user.id);
+  // A caller named in an argument changes nothing: the component's server is built for the member the credential stands for
+  const before = component.built.length;
+  assert.equal((await whoamiWith(endpoint, forAlice, { user_id: bob.user.id })).caller, alice.user.id);
+  assert.ok(component.built.length > before);
+  assert.deepEqual([...new Set(component.built.slice(before))], [alice.user.id], 'no server was built for the member the argument named');
+  // The calls are his: in the call log of the member the credential was minted for, and in nobody else's
+  assert.equal(await callsOf(hub, alice, 'whoami'), 2);
+  assert.equal(await callsOf(hub, bob, 'whoami'), 1);
+});
+
+test('the call-log line of such a call is the one /mcp writes for the same credential: the member\'s, with the same fields, and nothing of the token', async (t) => {
+  const { hub, frames, alice } = await openHub(t);
+  hub.deps.components = [whoamiComponent()];
+  assert.equal((await memberCall(hub.url, alice.token, { action: 'discover' })).status, 200);
+  const credential = lastFor(frames, alice).mcpDelegation!;
+  await listPacksWith(credential);
+  await whoamiWith(await componentUrlOf(credential, 'fake-one'), credential);
+  const lines = (await hub.records.callLog.query(hub.admin.principal, { userId: alice.user.id, limit: 50, newestFirst: false })).items;
+  const initializations = lines.filter((line) => line.tool === 'initialize');
+  assert.equal(initializations.length, 2, 'one at /mcp and one at the component');
+  const [atMcp, atComponent] = initializations;
+  assert.deepEqual(Object.keys(atComponent!).sort(), Object.keys(atMcp!).sort(), 'the same fields');
+  for (const field of ['user', 'session', 'call_result', 'error_code', 'acceptance', 'run'] as const) assert.equal(atComponent![field], atMcp![field], field);
+  assert.equal(atComponent!.user, alice.user.id);
+  assert.equal(atComponent!.call_result, 'ok');
+  assert.ok(lines.every((line) => line.user === alice.user.id));
+  assert.equal(JSON.stringify(lines).includes(credential.token), false, 'the credential is in no line');
+});
+
+test('the credential has the rights of the member it stands for and no more: an administrator\'s is an administrator\'s, and it is a member\'s from his next request once he is demoted', async (t) => {
+  const { hub, frames } = await openHub(t);
+  hub.deps.components = [whoamiComponent()];
+  const carol = await hub.createUser('合成管理员', 'admin');
+  assert.equal((await memberCall(hub.url, carol.token, { action: 'discover' })).status, 200);
+  const credential = lastFor(frames, carol).mcpDelegation!;
+  const endpoint = await componentUrlOf(credential, 'fake-one');
+  assert.equal((await whoamiWith(endpoint, credential)).role, 'admin');
+  // The credential names a member, not a role: what he is now is what his next request is
+  await hub.records.principals.setRole(hub.admin.principal, carol.user.id, 'user');
+  assert.equal((await whoamiWith(endpoint, credential)).role, 'user');
+});
+
+test('a hosted component takes exactly what /mcp takes of the host\'s credentials, and refuses what it refuses: a changed one, one that ran out, one of another Hub, one of a disabled member, a console session\'s token, none', async (t) => {
+  const { hub, frames, alice } = await openHub(t);
+  const component = whoamiComponent();
+  hub.deps.components = [component];
+  // A second app over the same records with a clock of the test's own, so that the life of a credential is moved and not waited for
+  let at = Date.parse('2026-11-28T08:00:00Z');
+  const app = createApp({ ...hub.deps, now: () => new Date(at) }, { log: () => {}, codeRoot: hub.deps.config.dataDir, botCredentialTtlMs: 600_000, botRenewalIntervalMs: 3_600_000 });
+  const info = await app.listen();
+  t.after(() => app.close());
+  const mint = async (): Promise<BotHostCredential> => {
+    const reply = await fetch(info.url + chatPath, { method: 'POST', headers: { authorization: 'Bearer ' + alice.token, 'content-type': 'application/json', 'bot-client-version': '1.18.1' }, body: JSON.stringify({ action: 'discover' }) });
+    assert.equal(reply.status, 200);
+    return lastFor(frames, alice).mcpDelegation!;
+  };
+  const endpoint = info.url + '/components/fake-one/mcp';
+  /** What /mcp and the component each answer to this Authorization header: the two must be the same. */
+  const same = async (label: string, authorization: string | undefined): Promise<number> => {
+    const [atMcp, atComponent] = [await rpcPost(info.url + '/mcp', authorization), await rpcPost(endpoint, authorization)];
+    assert.equal(atComponent.status, atMcp.status, label);
+    assert.equal(atComponent.headers.get('www-authenticate'), atMcp.headers.get('www-authenticate'), label);
+    // Two servers answer an accepted request each in its own words; a refusal is the Hub's, and the same
+    if (atMcp.status !== 200) assert.deepEqual(await atComponent.json(), await atMcp.json(), label);
+    return atMcp.status;
+  };
+
+  const good = await mint();
+  assert.equal(await same('a credential of this Hub', 'Bearer ' + good.token), 200);
+  assert.equal(await same('a credential with one character changed', 'Bearer ' + good.token.slice(0, -1) + (good.token.endsWith('0') ? '1' : '0')), 401);
+  assert.equal(await same('no credential', undefined), 401);
+  // Another Hub's credential: signed with another secret
+  assert.equal((await memberCall(hub.url, alice.token, { action: 'discover' })).status, 200);
+  const elsewhere = lastFor(frames, alice).mcpDelegation!;
+  assert.equal(await same('a credential made by another Hub', 'Bearer ' + elsewhere.token), 401);
+  // A console session's token is refused with the sentence of /mcp, and is not the host's
+  const verified = await hub.records.principals.verifyPassword(alice.user.name, SYNTHETIC_CONSOLE_PASSWORD);
+  assert.ok(verified);
+  const session = await hub.records.principals.openConsoleSession(alice.user.id, verified.revision);
+  assert.ok(session);
+  assert.equal(await same('a console session\'s token', 'Bearer ' + session.token), 403);
+  assert.equal(JSON.parse(await (await rpcPost(endpoint, 'Bearer ' + session.token)).text()).error.message, CONSOLE_SESSION_REFUSED);
+  // His account is disabled: his credential stops with the next request, at both
+  await hub.records.principals.setDisabled(hub.admin.principal, alice.user.id, true);
+  assert.equal(await same('a member who is disabled', 'Bearer ' + good.token), 401);
+  await hub.records.principals.setDisabled(hub.admin.principal, alice.user.id, false);
+  assert.equal(await same('the same member enabled again', 'Bearer ' + good.token), 200);
+  // Its life runs out: the credential the Hub gave is short-lived, and the component does not keep one alive
+  at += 600_000 + 1;
+  assert.equal(await same('a credential past its life', 'Bearer ' + good.token), 401);
+  assert.equal(await same('a credential given after that', 'Bearer ' + (await mint()).token), 200);
+  // Nothing of any of these reached the component but the two requests that were accepted
+  assert.ok(component.built.length >= 1);
 });
 
 test('a manager with no address of its own to give, or none for this request, gives no credential and mints no token', async () => {

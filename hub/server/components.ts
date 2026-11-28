@@ -4,9 +4,9 @@
 //
 // What the Hub itself does for every request, so that no component has to and none can leave it out:
 //   - the Host and Origin checks, the draining while the app stops, the body budget and the traces: app.ts, before this module;
-//   - the caller: the access token of the Bearer header, checked the way /mcp checks it (a console session's token is refused, a token
-//     that does not work gets the one 401 challenge). The component is handed the Principal the token stands for, and nothing an
-//     argument says about who is calling is read here;
+//   - the caller: what the Bearer header is, made by authenticateCaller as /mcp makes it: an access token, or the credential the Hub gave
+//     the bot host for a member (a console session's token is refused, one that does not work gets the one 401 challenge). The component
+//     is handed the Principal the token or the credential stands for, and nothing an argument says about who is calling is read here;
 //   - the body: bounded by the request cap and the Hub's body budget, UTF-8, one JSON-RPC message, never a batch, never the caller's
 //     own token inside it;
 //   - the call log: one line for every request of an authenticated caller, as a call of that member, written after the answer is
@@ -24,11 +24,11 @@ import type { HostedComponent } from '../ports.ts';
 import type { Principal } from '../records/api.ts';
 import { currentTrace, setTraceStatus, step, updateTrace } from '../telemetry/api.ts';
 import type { ServerDeps } from './api.ts';
-import { authenticateAccessOnly, CONSOLE_SESSION_REFUSED } from './access-auth.ts';
+import { CONSOLE_SESSION_REFUSED } from './access-auth.ts';
 import { componentEndpointPath } from './component-path.ts';
 import { mediaTypeOf, readBody, sendRpcError, setCommonHeaders } from './http.ts';
 import {
-  BATCH_REFUSED, LOGGED_CODE, TOKEN_IN_REQUEST, UTF8, batchStates, headersOf, idKey, isRequest, logCall, sendUnauthenticated, stateOf,
+  BATCH_REFUSED, LOGGED_CODE, TOKEN_IN_REQUEST, UTF8, authenticateCaller, batchStates, headersOf, idKey, isRequest, logCall, sendUnauthenticated, stateOf,
   transportDetail, transportState, type McpOptions,
 } from './mcp.ts';
 import { clipNote, describeInternalError } from './notes.ts';
@@ -105,7 +105,7 @@ export async function handleComponent(request: IncomingMessage, response: Server
     return;
   }
   const authorization = request.headers.authorization;
-  const access = await step('authenticate', () => authenticateAccessOnly(deps.records.principals, typeof authorization === 'string' ? authorization : null), { type: 'guardrail' });
+  const access = await step('authenticate', () => authenticateCaller(options, typeof authorization === 'string' ? authorization : null), { type: 'guardrail' });
   if (!access.ok) {
     request.resume();
     if (access.reason === 'console_session') sendRpcError(response, 403, -32001, CONSOLE_SESSION_REFUSED, { connection: 'close' });
