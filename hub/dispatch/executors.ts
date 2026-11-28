@@ -1,3 +1,4 @@
+import { programOf } from './environment-binding.ts';
 import { isAdmin, RecordsError } from '../records/api.ts';
 import type { WorkflowInput } from '../../contracts/src/pack.ts';
 import { packWarrant } from './warrant-version.ts';
@@ -19,6 +20,12 @@ export interface ExecutorBinding {
     target: string;
     enabled: boolean;
     resources: string[];
+    /** The named documents it declares for the workflow's executor slots (input_documents), by name. */
+    documents: string[];
+    /** The digest of its inventory document; null when it names none. */
+    manifest: string | null;
+    /** The verification program it was made from for one environment (environment-binding.ts); null for an executor an administrator wrote. */
+    program: string | null;
 }
 export type BookingDocumentLookup = BookingDocuments[] | ProtocolError;
 
@@ -174,9 +181,17 @@ export class ExecutorRegistry {
     async get(id: string, snapshot?: VariableSnapshot): Promise<RegisteredExecutor | null> { const current = await this.readSource(id); if (!current)
         return null; const resolved = await resolveExecutor(this.records, current.source, snapshot); return { ...current, ...resolved, resolved_digest: sha256Hex(canonicalBytes(resolved.definition)) }; }
     async sources(by: Principal) {await this.admin(by);return this.internalSources();}
-    /** Minimal non-secret target and lease-resource bindings of configured executors. */
+    /** Minimal non-secret bindings of configured executors: target, lease resources, the documents each names and the program it was made from. */
     async bindings(): Promise<ExecutorBinding[]> {
-        return (await this.internalSources()).map((entry) => ({ id: entry.id, target: entry.source.target, enabled: entry.source.enabled, resources: entry.source.resources }));
+        return (await this.internalSources()).map((entry) => ({
+            id: entry.id,
+            target: entry.source.target,
+            enabled: entry.source.enabled,
+            resources: entry.source.resources,
+            documents: Object.values(entry.source.input_documents ?? {}),
+            manifest: typeof entry.source.manifest_sha256 === 'string' && entry.source.manifest_sha256 !== '' ? entry.source.manifest_sha256 : null,
+            program: programOf(entry.source),
+        }));
     }
     /** Every enabled executor that declares version probes and an inventory, read without borrowing a caller's privileges: for the Hub's own device observations (decision 112). */
     async probed(): Promise<RegisteredExecutor[]> { const sources = await this.internalSources(); const entries = await Promise.all(sources.map(e => this.get(e.id))); return entries.filter((e): e is RegisteredExecutor => e !== null && e.definition.enabled && e.definition.probes !== undefined && typeof e.definition.manifest_sha256 === 'string'); }

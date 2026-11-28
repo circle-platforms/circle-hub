@@ -141,6 +141,28 @@ describe('scenario 65: a member\'s environment is one environment for the compon
     assert.ok((await hub().hub.docs.show('member-bed-' + ENVIRONMENT)) !== null, 'its inventory');
   });
 
+  /** A member starts a search of the booking workflow with one named document as its inventory input: the way a run reads a named document. */
+  const searchWith = async (who: TestUser, name: string) =>
+    (await bed.connect(who)).call('start_run', { pack: 'test-bed', inputs: { inventory: { external: 'doc:doc:' + name } }, parameters: { action: 'search', need: { devices: [{ type: 'client', count: 1 }] } } });
+
+  test('the documents of the environment are read by those who may use it: somebody else who has a workflow with a named-document input cannot read its inventory or its copies by naming them as an input of his own run', async () => {
+    const reader = await plainPerson(bed, 'reader');
+    // The control: a named document an administrator published that is no environment's is read as before, by the same call of the same member.
+    await hub().hub.docs.put(hub().admin.principal, 'synthetic-open-inventory', Buffer.from(JSON.stringify({ ...MANIFEST_DOC, beds: MANIFEST_DOC.beds.map((one) => ({ ...one, name: 'synthetic-open-bed' })) })), { fileName: 'synthetic-open-inventory.json' });
+    const control = await searchWith(reader, 'synthetic-open-inventory');
+    assert.equal(control.isError, false, 'the control: a named document of an administrator is read as before: ' + JSON.stringify(control.out.errors));
+    for (const name of ['member-bed-' + ENVIRONMENT, 'member-contract-' + ENVIRONMENT, 'member-profile-' + ENVIRONMENT]) {
+      const refused = await searchWith(reader, name);
+      assert.equal(refused.isError, true, name + ': ' + JSON.stringify(refused.out).slice(0, 300));
+      assert.equal(refused.out.errors?.[0]?.code, 'SOURCE_NOT_PERMITTED', name + ': ' + JSON.stringify(refused.out.errors));
+      assert.match(String(refused.out.errors?.[0]?.message), /只有能用这套环境的账户可以读/, name);
+      assert.equal(JSON.stringify(refused.out).includes(maker.user.name), false, name + ': the owner is not named to him');
+    }
+    // The owner reads his own inventory through the same workflow (he has it here; the next test takes it away).
+    const own = await searchWith(maker, 'member-bed-' + ENVIRONMENT);
+    assert.equal(own.isError, false, 'the owner: ' + JSON.stringify(own.out.errors));
+  });
+
   /**
    * The helpers of the story open the compile's runs with the compile documents of the story's own world (support/compile.ts names
    * runner-contract, runtime-profile and bed-topology): the environment's copies are put under those names, so that the same helpers
@@ -275,5 +297,16 @@ describe('scenario 65: a member\'s environment is one environment for the compon
     const direct = await (await bed.connect(colleague)).call('start_run', { pack: 'test-bed', inputs: { inventory: { external: 'doc:doc:member-bed-bed-without-program' } }, parameters: { action: 'acquire', bed: 'bed-without-program', need: { devices: [{ type: 'client', count: 1 }] } } });
     assert.equal(direct.isError, true, JSON.stringify(direct.out.errors));
     assert.equal(direct.out.errors?.[0]?.code, 'SOURCE_NOT_PERMITTED');
+  });
+
+  test('what a document is decides, not what it is called: a copy of the inventory under another name, and the inventory of an environment no program was bound to, are not read by somebody who may not use the environment', async () => {
+    const reader = await plainPerson(bed, 'reader-two');
+    // An earlier test put the environment's inventory under the story's own name for it (bed-topology): it is the environment's all the same.
+    for (const name of ['bed-topology', 'member-bed-bed-without-program']) {
+      const refused = await searchWith(reader, name);
+      assert.equal(refused.out.errors?.[0]?.code, 'SOURCE_NOT_PERMITTED', name + ': ' + JSON.stringify(refused.out.errors ?? refused.out).slice(0, 300));
+      assert.match(String(refused.out.errors?.[0]?.message), /只有能用这套环境的账户可以读/, name);
+    }
+    assert.equal((await searchWith(reader, 'synthetic-open-inventory')).isError, false, 'and a document that is no environment\'s is read as before');
   });
 });

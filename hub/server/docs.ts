@@ -78,6 +78,12 @@ export interface DocsDeps {
   records: RecordsKit;
   workflows: WorkflowStore;
   now?: () => Date;
+  /**
+   * Why this account may not read this named document though a run of his could: a document that belongs to somebody's environment is
+   * read only by those who may use it (assemble/environment-documents.ts). Null when nothing restricts it; absent, nothing does.
+   * Administrators are not asked.
+   */
+  restriction?: (name: string, reader: Principal) => Promise<string | null>;
 }
 
 const MEDIA_BY_SUFFIX: ReadonlyArray<[string, string]> = [
@@ -221,12 +227,14 @@ export function createDocs(deps: DocsDeps): Docs {
         ...(includeOptions ? { options: options.slice(0, 20), options_coverage: { examined: Math.min(total, 20), ...(complete ? { total } : {}), complete: complete && total <= 20, ...(!complete || total > 20 ? { note: '仅列出本次已经核验可读的部分名称' } : {}) } } : {}),
       } };
     };
-    const forbidden = (why: string): ExternalRead => ({ ok: false, id: bare, reason: `${why}；${neutral}`, inputError: { code: 'SOURCE_NOT_PERMITTED', message: `命名文档 ${parsed.name} 存在，你没有读取权限：${why}`, fix: '经你自己的、工作流声明了命名文档输入的运行读取它；没有这样的工作流时请管理员分配' } });
+    const forbidden = (why: string, fix = '经你自己的、工作流声明了命名文档输入的运行读取它；没有这样的工作流时请管理员分配'): ExternalRead => ({ ok: false, id: bare, reason: `${why}；${neutral}`, inputError: { code: 'SOURCE_NOT_PERMITTED', message: `命名文档 ${parsed.name} 存在，你没有读取权限：${why}`, fix } });
     const lost = (message: string): ExternalRead => ({ ok: false, id: bare, reason: message, inputError: { code: 'SOURCE_INTEGRITY_UNPROVEN', message, fix: '请管理员从备份恢复这份命名文档后重读' } });
     const pointer = await records.pointers.get(docPointerName(parsed.name));
     if (pointer === null) return absent(`Hub 里没有命名文档 ${parsed.name}${await readable(parsed.name)}`);
     const why = await denial();
     if (why !== null) return forbidden(why);
+    const restricted = isAdmin(principal) || deps.restriction === undefined ? null : await deps.restriction(parsed.name, principal);
+    if (restricted !== null) return forbidden(restricted, '请这套环境的主人把环境分享给你，或请管理员把它分配给你');
     const target = parsed.sha256 ?? pointer.target;
     if (parsed.sha256 !== null && target !== pointer.target && !(await documentRevisions(records.pointers, parsed.name)).has(target)) {
       return absent(`命名文档 ${parsed.name} 没有过这份摘要的内容`, '要读当前版本就不写 @ 和后面的部分；要读某一版，@ 后面写这份命名文档做过的那一版的 64 位摘要');

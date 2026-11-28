@@ -31,6 +31,7 @@ import { closeComponents, startComponents, type InstalledComponent } from './com
 import { createComponentRuns } from './component-runs.ts';
 import { createHostedEnvironments } from './environments.ts';
 import { createClaimGuard } from './claim-guard.ts';
+import { createEnvironmentDocumentRule, type EnvironmentDocumentRule } from './environment-documents.ts';
 import {
   runById,
   canViewRun,
@@ -223,7 +224,9 @@ export async function assembleHub(config: HubConfig, records: RecordsKit, option
   });
 
   // 6. The named documents (C4): doc put/list/show and the reader of the `doc:doc:` external ids.
-  const docs = createDocs({ records, workflows, ...(now === undefined ? {} : { now }) });
+  // The documents of a member's environment are read by those who may use it; the rule needs the leases, which are made below.
+  let environmentDocuments: EnvironmentDocumentRule | null = null;
+  const docs = createDocs({ records, workflows, restriction: async (name, reader) => (environmentDocuments === null ? null : environmentDocuments(name, reader)), ...(now === undefined ? {} : { now }) });
 
   // 7. The run engine: inputs and expected sources of the knowledge views (`knowledge:impact|facets|index:...`) are read
   // from the knowledge service, the named documents (`doc:doc:...`) from the documents service, every other id through
@@ -235,6 +238,13 @@ export async function assembleHub(config: HubConfig, records: RecordsKit, option
   // keep a read-only command from opening a pool it does not need.
   const leaseDatabase = options.leases === undefined ? new Database(createPool(config.database, 2)) : null;
   const leases = options.leases === null ? undefined : options.leases ?? new LeaseService(leaseDatabase!, { records: records.store, claimGuard: createClaimGuard({ records, executors: executorRegistry }), ...(now === undefined ? {} : { now: async () => now() }) });
+  environmentDocuments = createEnvironmentDocumentRule({
+    executors: executorRegistry,
+    current: (name) => docs.show(name),
+    bytes: (sha256) => records.objects.get(sha256),
+    registrations: async () => (leases === undefined ? [] : leases.registrations('')),
+    mayUse: (reader, executor) => canUseEnvironment(records, reader, executor),
+  });
   if (leases) attachLeaseHandover(records, leases);
   const environments = leases ? new MemberEnvironments(records, new ExecutorRegistry(records), leases, (actor, id) => canUseEnvironment(records, actor, id)) : null;
   let dispatch: DispatchService | null = null;

@@ -26,7 +26,7 @@ export interface HostedEnvironmentsDeps {
 }
 
 /** Whether the bytes are the manifest this module published for the environment: one bed, named for it. */
-function isInventoryOf(bytes: Uint8Array, environment: string): boolean {
+export function isInventoryOf(bytes: Uint8Array, environment: string): boolean {
   try {
     const value = JSON.parse(Buffer.from(bytes).toString('utf8')) as { beds?: Array<{ name?: unknown }> };
     return Array.isArray(value.beds) && value.beds.length === 1 && value.beds[0]?.name === environment;
