@@ -929,7 +929,8 @@ pages and tools described elsewhere in this README are what exists.
     changes the mode, by `set_mode` or by the `mode` a `send` or `new` carries (`ChatOperationV2`), and it is kept only once
     the host has accepted it, or while the host is away (socket absent) for a conversation the Hub already has a row for; a
     conversation the Hub knows nothing of cannot be told from another member's, so it answers `503 BOT_UPSTREAM_UNAVAILABLE`
-    and writes nothing, and a setting the host refuses (or any other error) is not kept either; (2) what the host reports
+    and writes nothing, and a setting the host refuses (or any other error) is not kept either; a setting kept while the host
+    is away is answered `200` with `host_told: false` and a note, so that kept is not read as done; (2) what the host reports
     (status, place in the queue, the question it waits on) is kept as before, but its mode never replaces a kept one, it only
     starts a conversation the Hub has not seen; (3) a `send` that names no mode carries the kept one in the `op` it hands the
     host, so the host is told with the next call; (4) every answer about a conversation shows the kept mode, over a host that

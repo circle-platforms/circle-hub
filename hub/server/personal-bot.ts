@@ -707,7 +707,14 @@ export async function handleBot(
           );
         }
         const state = await botStore.setConversationMode(principal.id, op.data.conversation, op.data.mode);
-        return sendBotJson(res, 200, { conversation: op.data.conversation, mode: state.mode, state });
+        // Kept is not told: the answer says that the host has not heard of it, so it is not read as the bot already working so.
+        return sendBotJson(res, 200, {
+          conversation: op.data.conversation,
+          mode: state.mode,
+          state,
+          host_told: false,
+          note: '机器人宿主暂不可用：这个审批设置已由 Hub 记下，宿主回来后随你的下一条消息送到。',
+        });
       }
       if (op.data.action === 'list_conversations') {
         return sendBotJson(res, 200, { conversations: await botStore.listConversationStates(principal.id) });

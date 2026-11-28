@@ -174,6 +174,8 @@ test('a setting made while the host is away is kept, and holds when the host is 
   const set = await call(hub, alice, { action: 'set_mode', conversation, mode: 'manual' });
   assert.equal(set.status, 200, JSON.stringify(set.body));
   assert.equal(set.body.mode, 'manual');
+  assert.equal(set.body.host_told, false, 'the answer says the host has not been told, so kept is not read as done');
+  assert.match(set.body.note, /宿主暂不可用.*已由 Hub 记下.*宿主回来后/);
   assert.equal(host.calls(alice.user.id, 'set_mode').length, 0, 'the host did not hear of it');
   assert.equal((await kept(hub, alice, conversation))?.mode, 'manual');
   assert.equal((await call(hub, alice, { action: 'queue_status', conversation })).body.state.mode, 'manual', 'he reads it while the host is away');
@@ -194,6 +196,10 @@ test('a setting made while the host is away is kept, and holds when the host is 
   assert.equal(host.calls(alice.user.id, 'send').at(-1)?.op.mode, 'manual', 'the next send tells the host');
   assert.equal(host.modeOf(conversation), 'manual');
   assert.equal(sent.body.mode, 'manual');
+  const present = await call(hub, alice, { action: 'set_mode', conversation, mode: 'auto' });
+  assert.equal(present.status, 200, JSON.stringify(present.body));
+  assert.equal(present.body.host_told, undefined, 'with the host there it is told, and nothing says otherwise');
+  assert.equal(host.modeOf(conversation), 'auto');
 });
 
 test('a setting for a conversation the Hub knows nothing of is not taken while the host is away, and nothing is written for it', async (t) => {
