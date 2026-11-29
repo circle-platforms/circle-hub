@@ -40,7 +40,8 @@ export function inventoryDocumentOf(inventory: AutomationBedInventory): ({ ok: t
   const wrongRole = inventory.devices.filter((device) => typeOf(device) === null);
   if (wrongRole.length > 0) {
     const kinds = DEVICE_TYPES.map((type) => `${type}（${DEVICE_TYPE_LABEL[type]}）`).join('、');
-    return { ok: false, message: `参数无效：设备 ${wrongRole.slice(0, 3).map((device) => `${device.name.slice(0, 40)}（角色 ${device.role.slice(0, 40)}）`).join('、')} 的角色不是测试环境清单认得的类型。角色写这五种之一：${kinds}；装构建、被测试的设备（dispatch_target）不管角色叫什么，都按 load-balancer 登记。请改正后重新登记环境 ${inventory.bed_id.slice(0, 40)}。` };
+    const more = wrongRole.length > 3 ? ` 等 ${wrongRole.length} 台设备` : '';
+    return { ok: false, message: `参数无效：设备 ${wrongRole.slice(0, 3).map((device) => `${device.name.slice(0, 40)}（角色 ${device.role.slice(0, 40)}）`).join('、')}${more} 的角色不是测试环境清单认得的类型。角色写这五种之一：${kinds}；装构建、被测试的设备（dispatch_target）不管角色叫什么，都按 load-balancer 登记。请改正后重新登记环境 ${inventory.bed_id.slice(0, 40)}。` };
   }
   const manifest: InventoryDocument['manifest'] = {
     schema: 'test-bed-manifest@1',

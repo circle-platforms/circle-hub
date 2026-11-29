@@ -46,6 +46,12 @@ test('a device under test is a load balancer whatever its role is called; any ot
   assert.match(built.message, /host0（角色 host）/);
   assert.match(built.message, /dispatch_target/);
   for (const type of ['load-balancer', 'router', 'client', 'server', 'console']) assert.match(built.message, new RegExp(type));
+  assert.doesNotMatch(built.message, /等 \d+ 台设备/, 'one device is named and no more are meant');
+  // More devices than the message names: it says how many there are, so nobody reads the three it names as all of them.
+  const many = inventoryDocumentOf(inventory({ devices: ['a', 'b', 'c', 'd', 'e'].map((name) => ({ ...inventory().devices[2]!, name: `host-${name}`, role: 'unknown' })) }));
+  assert.ok(!many.ok);
+  assert.match(many.message, /设备 host-a（角色 unknown）、host-b（角色 unknown）、host-c（角色 unknown） 等 5 台设备 的角色/);
+  assert.doesNotMatch(many.message, /host-d/);
 });
 
 test('what the workflow\'s own parser refuses is refused with its reason: a device without an interface address, an address on two devices', () => {

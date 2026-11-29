@@ -93,6 +93,30 @@ test('a name that cannot be a document name, and a Hub with no enabled administr
   assert.equal(await w.docs.show('member-bed-bed-x'), null);
 });
 
+// ---------------------------------------------------------------- the environments the Hub knows through their executors
+
+test('an environment is known with the devices and types of the inventory its executor names, also when the executor names it through an ordinary variable', async (t) => {
+  const w = await world(t);
+  const typed = { schema: 'test-bed-manifest@1', beds: [{ name: 'env-v', devices: [{ name: 'lb0', type: 'load-balancer', ipv4: ['192.0.2.10/26'], ipv6: [] }, { name: 'client0', type: 'client', ipv4: ['192.0.2.11/26'], ipv6: [] }], services: [], reserved: [] }] };
+  const inventory = await w.docs.put(w.admin, 'synthetic-bed-inventory', canonicalBytes(typed), { fileName: 'synthetic-bed-inventory.json' });
+  const resources = ['bed/env-v/lb0', 'bed/env-v/client0'];
+  const types = async () => (await w.environments.known('bed/')).map((one) => [one.environment, one.document, one.devices.map((device) => `${device.name}:${device.type}`)]);
+
+  // The digest written in the definition.
+  const literal = await addSyntheticExecutor(w.kit, w.executors, w.admin, { ...definition(ENDPOINT), target: 'bed-v', resources, manifest_sha256: inventory.sha256 }, 'synthetic-key');
+  assert.deepEqual(await types(), [['env-v', 'synthetic-bed-inventory', ['lb0:load-balancer', 'client0:client']]]);
+
+  // The same digest held by an ordinary variable: the registered source has the reference, and the devices are the same.
+  await w.kit.variables.setVariable(w.admin, 'SYNTHETIC_BED_INVENTORY', inventory.sha256, '合成：清单摘要');
+  await w.executors.update(w.admin, literal.id, { ...definition(ENDPOINT), target: 'bed-v', resources, manifest_sha256: '${var:SYNTHETIC_BED_INVENTORY}' });
+  assert.equal((await w.executors.readSource(literal.id))!.source.manifest_sha256, '${var:SYNTHETIC_BED_INVENTORY}', 'the source keeps the reference');
+  assert.deepEqual(await types(), [['env-v', 'synthetic-bed-inventory', ['lb0:load-balancer', 'client0:client']]]);
+
+  // The variable now holds a digest no published document has: the environment is still known, by the names of its devices only.
+  await w.kit.variables.setVariable(w.admin, 'SYNTHETIC_BED_INVENTORY', 'e'.repeat(64), '合成：换成没有发布的摘要');
+  assert.deepEqual(await types(), [['env-v', null, ['lb0:null', 'client0:null']]]);
+});
+
 // ---------------------------------------------------------------- binding an environment to a verification program
 
 const ENDPOINT = 'http://127.0.0.1:1/mcp';

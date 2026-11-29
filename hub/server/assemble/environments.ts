@@ -11,6 +11,9 @@ import { canonicalBytes, isAdmin, sha256Hex, type Principal, type RecordsKit } f
 import type { HostedEnvironments, KnownEnvironment } from '../../ports.ts';
 import { DOC_NAME, DocsError, type Docs } from '../docs.ts';
 
+/** A content digest as an executor's definition writes it. */
+const DIGEST = /^[0-9a-f]{64}$/;
+
 /** The name of the inventory document of an environment: the Hub's own prefix, so that no administrator's document is overwritten by accident. */
 export const inventoryDocumentName = (environment: string): string => `member-bed-${environment}`;
 /** The name of an environment's copy of one of its program's documents. */
@@ -113,7 +116,17 @@ export function createHostedEnvironments(deps: HostedEnvironmentsDeps): HostedEn
       for (const [environment, covering] of [...named].sort(([a], [b]) => a.localeCompare(b))) {
         const registration = registrations.find((row) => row.prefix === `${prefix}${environment}/`);
         const owner = registration === undefined ? null : await deps.records.principals.get(registration.owner);
-        const bound = covering.map((entry) => entry.source.manifest_sha256).find((sha): sha is string => typeof sha === 'string' && sha !== '');
+        // The inventory an executor names is a digest, or an ordinary variable that holds one (`${var:…}`): the registered source has
+        // the reference, the resolved definition the digest. A reference that does not resolve leaves the environment without a
+        // document, as an executor that names none does.
+        const digests = await Promise.all(covering.map(async (entry): Promise<string | null> => {
+          const written = entry.source.manifest_sha256;
+          if (typeof written !== 'string' || written === '') return null;
+          if (DIGEST.test(written)) return written;
+          const resolved = (await deps.executors.get(entry.id).catch(() => null))?.definition.manifest_sha256;
+          return typeof resolved === 'string' && DIGEST.test(resolved) ? resolved : null;
+        }));
+        const bound = digests.find((sha): sha is string => sha !== null);
         const document = bound === undefined ? null : (published.find((info) => info.sha256 === bound)?.name ?? null);
         let devices: KnownEnvironment['devices'] = [];
         const bytes = bound === undefined || document === null ? null : await deps.records.objects.get(bound);
