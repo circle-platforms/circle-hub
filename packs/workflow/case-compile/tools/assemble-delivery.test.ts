@@ -1693,3 +1693,17 @@ test('junitXmlReport covers all five TTCN-3 verdicts, six IEEE 1044 anomaly code
   const vs = assemblyVerdictSummary(cases, { notes: { cases: { c2: { judged: 'x', remedy: 'y' } } } });
   assert.deepEqual(vs, { verdict: 'error', counts: { none: 1, pass: 1, inconc: 1, fail: 1, error: 1 }, confirmed: 1, unconfirmed_judgments: 4 });
 });
+
+test('the verdict of a delivery follows the order of the model: a verdict takes the place of none, so cases that all passed give pass', () => {
+  const passed = { autoid: 'p1', status: 'accepted' as const, history: [] };
+  const unrun = { autoid: 'u1', status: 'unrun' as const, history: [] };
+  const failed = { autoid: 'f1', status: 'failed' as const, history: [] };
+  const notes = { notes: { cases: {} } };
+  assert.deepEqual(assemblyVerdictSummary([passed], notes), { verdict: 'pass', counts: { none: 0, pass: 1, inconc: 0, fail: 0, error: 0 }, confirmed: 1, unconfirmed_judgments: 0 });
+  assert.deepEqual(assemblyVerdictSummary([passed, { ...passed, autoid: 'p2' }], { notes: { cases: {} }, checkpoints: { p2: [{ expectation: 'e', literal: 'l', rationale: 'r' }] } } as never), { verdict: 'pass', counts: { none: 0, pass: 2, inconc: 0, fail: 0, error: 0 }, confirmed: 1, unconfirmed_judgments: 1 }, 'a case with a checkpoint the model chose is counted as not confirmed, and the verdict is still pass');
+  assert.equal(assemblyVerdictSummary([passed, unrun], notes).verdict, 'pass', 'a case with no verdict does not take the place of one that passed; the counts show it');
+  assert.deepEqual(assemblyVerdictSummary([passed, unrun], notes).counts, { none: 1, pass: 1, inconc: 0, fail: 0, error: 0 });
+  assert.equal(assemblyVerdictSummary([unrun], notes).verdict, 'none');
+  assert.equal(assemblyVerdictSummary([], notes).verdict, 'none');
+  assert.equal(assemblyVerdictSummary([passed, failed, unrun], notes).verdict, 'fail');
+});

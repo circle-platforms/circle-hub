@@ -636,7 +636,9 @@ export interface CaseAnomalyClassification {
   anomaly_code: Ieee1044AnomalyCode;
 }
 
-const VERDICT_RANK: Record<Verdict, number> = { pass: 0, none: 1, inconc: 2, fail: 3, error: 4 };
+// The order in which a verdict takes the place of another (V01; TTCN-3): none < pass < inconc < fail < error. A delivery in
+// which every case passed is pass; none is the verdict of a delivery in which no case has one.
+const VERDICT_RANK: Record<Verdict, number> = { none: 0, pass: 1, inconc: 2, fail: 3, error: 4 };
 function normalizeVerdict(raw: string | undefined): Verdict {
   return isVerdict(raw) ? raw : 'inconc';
 }
