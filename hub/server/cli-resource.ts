@@ -5,6 +5,7 @@ import { ENVIRONMENT, isEnvironment, labelOf, type Environment } from '../../con
 import { type AddResourceInput, type LoginStatus, type UpdateResourceInput } from '../connectors/api.ts';
 import { WHOLE_HUB, parseStrictJson } from '../records/api.ts';
 import { messageOf } from './assemble/errors.ts';
+import { updateResourceChecked } from './resource-update.ts';
 import { vaultKeyProblem } from './assemble/vault.ts';
 import { CliError, UsageError } from './errors.ts';
 import { parse, decided } from './cli-arguments.ts';
@@ -228,44 +229,7 @@ export async function resourceCommand(session: Session, args: readonly string[])
       const admin = await session.admin();
       const hub = await session.hub();
       const id = await resolveResourceId(hub, admin, positionals[0]);
-      const previous = await hub.connectors.admin.describe(admin, id);
-      const clearedRoles: string[] = [];
-      if (changes.origins !== undefined && values['allow-plaintext'] === undefined && !values['clear-plaintext'] && previous) {
-        const prevOrigins = previous.origins ?? {};
-        const prevPlaintext = new Set(previous.allow_plaintext ?? []);
-        const kept = new Set<string>();
-        for (const [role, oldUrl] of Object.entries(prevOrigins)) {
-          try {
-            const oldOrigin = new URL(oldUrl).origin;
-            if (prevPlaintext.has(oldOrigin)) {
-              if (changes.origins[role] === oldUrl) {
-                kept.add(oldOrigin);
-              } else {
-                clearedRoles.push(role);
-              }
-            }
-          } catch {}
-        }
-        changes.allow_plaintext = [...kept];
-      }
-      const notInVault=(previous?.credentials??[]).filter(c=>!c.entry.startsWith('${secret:')&&!c.set&&changes.credentials?.[c.name]);
-      if (previous && (changes.system_pack !== undefined || changes.environment !== undefined || changes.origins !== undefined || changes.allow_plaintext !== undefined || changes.credentials !== undefined)) {
-        const credentialNames: Record<string, string> = {};
-        for (const item of previous.credentials ?? []) {
-          const match = /^\$\{secret:([^}]+)\}$/.exec(item.entry);
-          if (match) credentialNames[item.name] = match[1];
-        }
-        if (changes.credentials) Object.assign(credentialNames, changes.credentials);
-        const verified = await decided(() => hub.connectors.admin.verifyConnection(admin, {
-          system_pack: changes.system_pack ?? previous.system_pack,
-          environment: (changes.environment ?? previous.environment) as Environment,
-          origins: changes.origins ?? previous.origins ?? {},
-          ...(changes.allow_plaintext !== undefined ? { allow_plaintext: changes.allow_plaintext } : previous.allow_plaintext !== undefined ? { allow_plaintext: previous.allow_plaintext } : {}),
-          ...(Object.keys(credentialNames).length > 0 ? { credential_names: credentialNames } : {}),
-        }));
-        if (!verified.ok) throw new CliError(verified.reason ?? '更新后的业务系统连接验证失败，未保存修改', verified.hint);
-      }
-      const record = await decided(() => hub.connectors.admin.updateResource(admin, id, changes));
+      const { record, clearedRoles, notInVault } = await updateResourceChecked(hub.connectors.admin, admin, id, changes);
       for(const item of notInVault)session.out(`原值不在密钥库里：接着用 circle-hub secret set --name ${changes.credentials![item.name]} 设置`);
       session.out(`已更新资源 ${record.name}（业务系统接入 ${record.system_pack}，环境 ${labelOf('environment', record.environment)}）`);
       if (values['clear-plaintext']) session.out('已清空所有明文放行');

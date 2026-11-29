@@ -20,6 +20,7 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { DEFAULT_LIMITS, type HubConfig } from '../../config/index.ts';
+import { ResourceRegistry } from '../../connectors/resources.ts';
 import { agileFixture, passwordDigest, startAgileStub, startBuildSiteStub, startStub, type AgileStub, type StubServer } from '../../connectors/testing/api.ts';
 import { DEFAULT_KEY_ACCOUNT, DEFAULT_KEY_SERVICE, fileKeyProvider, fileKeyStore, keyDirectory, runPlatformCommand, createContext, postgresFor, runCommand, OPERATOR_TOKEN_ITEM, VAULT_KEY_ITEM, type KeyProvider, type CommandRunner } from '../../platform/api.ts';
 import { DEFAULT_ADMIN_NAME, openRecords, type SourceArtifactBody, type RecordKind, type RecordsKit, type User } from '../../records/index.ts';
@@ -36,7 +37,7 @@ import { LeaseService } from '../../leases/service.ts';
 import { ExecutorRegistry } from '../../dispatch/api.ts';
 import { definition as executorDefinition } from '../../dispatch/testing/definition.ts';
 import { createPool, Database } from '../../records/db.ts';
-import { AGILE_PACK, PRODUCT_PACK, REVIEW_PACK, SITE_PACK, reviewPack, syncSiteFiles, writeTestPacks } from './test-packs.ts';
+import { AGILE_PACK, PRODUCT_PACK, REVIEW_PACK, SITE_PACK, agilePack, reviewPack, syncSiteFiles, writeTestPacks } from './test-packs.ts';
 
 
 const DOCUMENT = 'd7f3k9';
@@ -1088,6 +1089,113 @@ describe('pack', () => {
     assert.ok(!(await expectOk(admin, ['pack', 'publish', flow])).text.includes('依赖的通用技能'));
   });
 
+  test('publishing a new version of a system pack moves the resources made from the old one to it, so reads through them go on without another command; a workflow, a skill and the same version again touch none (decision 204)', async () => {
+    const admin = await setup();
+    await expectOk(admin, ['pack', 'grant-publish', '根管理员']);
+    await expectOk(admin, ['pack', 'publish', packs.agile]);
+    await addImportResource(admin);
+    const next = (await writePack(join(packRoot, 'agile-next'), await agilePack('1.1.0'))).dir;
+    const logins = agile.logins;
+    // No other kind of pack has resources: its publication says nothing of them and sends nothing to the business system.
+    for (const other of [packs.review, packs.xml]) assert.doesNotMatch((await expectOk(admin, ['pack', 'publish', other])).text, /^资源 .*业务系统接入/m, other);
+    assert.equal(agile.logins, logins);
+    const published = await expectOk(admin, ['pack', 'publish', next]);
+    assert.match(published.text, /已发布 demo-agile@1\.1\.0/);
+    assert.ok(published.out.includes('资源 合成导入（环境 测试）：业务系统接入由 demo-agile@1.0.0 换成 demo-agile@1.1.0（换之前做了连接验证：登录 1 次）'), published.text);
+    assert.equal(agile.logins, logins + 1, 'the connection check logged in once, as resource update does, and nothing repeated it');
+    const listed = (await expectOk(admin, ['resource', 'list'])).out[0].split('\t');
+    assert.deepEqual(listed.slice(0, 4), ['合成导入', 'demo-agile@1.1.0', '测试', '启用']);
+    // Without any further command a read through the resource works on the new version.
+    await withKit(admin, async (kit) => {
+      const hub = await assembleHub(loadServerConfig(admin.deployment.env), kit, { requireOsIsolation, resourceCacheMs: 0, log: (line) => admin.deployment.printed.push(line) });
+      const by = (await kit.principals.findByName('根管理员'))!;
+      const read = await hub.external.read(`agile:mindmap:${DOCUMENT}`, { principal: { id: by.id, name: by.name, role: by.role }, purpose: '测试' });
+      assert.equal(read.ok, true, read.ok ? '' : read.reason);
+    });
+    const afterRead = agile.logins;
+    const again = await expectOk(admin, ['pack', 'publish', next]);
+    assert.match(again.text, /demo-agile@1\.1\.0 已经以同样的内容发布过/);
+    assert.doesNotMatch(again.text, /^资源 .*业务系统接入/m, 'the resource already names the version: nothing is said');
+    assert.equal(agile.logins, afterRead, 'and nothing is sent');
+  });
+
+  test('a resource the publication cannot move stays on its version: one login that is not repeated, the reason, that reads fail until it is moved, and the command that works once the cause is corrected; a disabled resource is named (decision 204)', async () => {
+    const rotated = 'Rotated#Pass77';
+    secrets.add(rotated);
+    secrets.add(passwordDigest(rotated));
+    const admin = await setup();
+    await expectOk(admin, ['pack', 'grant-publish', '根管理员']);
+    await expectOk(admin, ['pack', 'publish', packs.agile]);
+    const id = await addImportResource(admin, 'test', '合成甲');
+    const idle = await addImportResource(admin, 'shared', '合成乙');
+    await expectOk(admin, ['resource', 'disable', idle]);
+    const next = (await writePack(join(packRoot, 'agile-next-left'), await agilePack('1.1.0'))).dir;
+    try {
+      // The business system no longer accepts the stored password.
+      agile.setPassword(rotated);
+      const logins = agile.logins;
+      const published = await expectOk(admin, ['pack', 'publish', next]);
+      assert.match(published.text, /已发布 demo-agile@1\.1\.0/, 'the publication stands');
+      const command = "circle-hub resource update '合成甲' --system-pack demo-agile@1.1.0";
+      assert.ok(published.out.includes(`资源 合成甲（环境 测试）：业务系统接入仍是 demo-agile@1.0.0，没有换成 demo-agile@1.1.0：连接失败：登录失败（信封码 1005）（处理：请核对用户名、密码与登录地址（可用公用或个人账号）；同一组失败凭据不会自动重试）；系统包 demo-agile@1.0.0 不可用（未发布、已撤回或已退役），在换成 demo-agile@1.1.0 以前，经这个资源的读取都会失败。改正后执行 ${command}`), published.text);
+      assert.ok(published.out.includes('资源 合成乙（环境 共享）已停用：业务系统接入仍是 demo-agile@1.0.0，没有换成 demo-agile@1.1.0；停用的资源不换。系统包 demo-agile@1.0.0 不可用（未发布、已撤回或已退役），所以它启用不了，resource update 又只改启用中的资源：要继续用它，用 circle-hub resource add demo-agile 重新接入，原来的地址和凭据项见 circle-hub resource list、circle-hub resource show'), published.text);
+      assert.equal(agile.logins, logins + 1, 'one login for the one enabled resource, none for the disabled one, and no second try of the failed one');
+      // What the line says is what the administrator sees: the resource is on the replaced version, and the disabled one cannot be enabled.
+      const stays = (await expectOk(admin, ['resource', 'list'])).out.find((line) => line.startsWith('合成甲\t'))!;
+      assert.ok(stays.startsWith('合成甲\tdemo-agile@1.0.0\t测试\t启用\t'), stays);
+      assert.ok(stays.endsWith('登录状态读不出：系统包 demo-agile@1.0.0 不可用（未发布、已撤回或已退役）'), stays);
+      const enable = await admin.run(['resource', 'enable', idle]);
+      assert.equal(enable.code, 1);
+      assert.match(enable.text, /系统包 demo-agile@1\.0\.0 不可用（未发布、已撤回或已退役）/);
+      // The command of the line does not send the failed login again; with a corrected password it moves the resource.
+      const argv = ['resource', 'update', '合成甲', '--system-pack', 'demo-agile@1.1.0'];
+      const refused = await admin.run(argv);
+      assert.equal(refused.code, 1, refused.text);
+      assert.match(refused.text, /同样的凭据此前登录失败，未再次发送；更正凭据后再试/);
+      assert.equal(agile.logins, logins + 1, 'the same failed values are not sent again, by the publication or by its command');
+      admin.stdin.push(rotated);
+      await expectOk(admin, await setArgs(admin, id, 'password'));
+      const done = await expectOk(admin, argv);
+      assert.match(done.text, /已更新资源 合成甲（业务系统接入 demo-agile@1\.1\.0，环境 测试）/);
+      assert.equal(agile.logins, logins + 2, 'the corrected values were sent once');
+      await withKit(admin, async (kit) => {
+        const hub = await assembleHub(loadServerConfig(admin.deployment.env), kit, { requireOsIsolation, resourceCacheMs: 0, log: (line) => admin.deployment.printed.push(line) });
+        const by = (await kit.principals.findByName('根管理员'))!;
+        const read = await hub.external.read(`agile:mindmap:${DOCUMENT}`, { principal: { id: by.id, name: by.name, role: by.role }, purpose: '测试' });
+        assert.equal(read.ok, true, read.ok ? '' : read.reason);
+      });
+    } finally {
+      agile.setPassword(PASSWORD);
+    }
+  });
+
+  test('a lower version published after a higher one leaves the resources on the higher one, which no longer works, and the line says so and names the command that lowers them (decision 204)', async () => {
+    const admin = await setup();
+    await expectOk(admin, ['pack', 'grant-publish', '根管理员']);
+    await expectOk(admin, ['pack', 'publish', packs.agile]);
+    await addImportResource(admin, 'test', '合成丙');
+    const higher = (await writePack(join(packRoot, 'agile-higher'), await agilePack('1.2.0'))).dir;
+    const lower = (await writePack(join(packRoot, 'agile-lower'), await agilePack('1.1.0'))).dir;
+    assert.ok((await expectOk(admin, ['pack', 'publish', higher])).out.includes('资源 合成丙（环境 测试）：业务系统接入由 demo-agile@1.0.0 换成 demo-agile@1.2.0（换之前做了连接验证：登录 1 次）'));
+    const logins = agile.logins;
+    const published = await expectOk(admin, ['pack', 'publish', lower]);
+    const command = "circle-hub resource update '合成丙' --system-pack demo-agile@1.1.0";
+    assert.ok(published.out.includes(`资源 合成丙（环境 测试）：业务系统接入是更高的版本 demo-agile@1.2.0，没有换成 demo-agile@1.1.0；系统包 demo-agile@1.2.0 不可用（未发布、已撤回或已退役），在换成 demo-agile@1.1.0 以前，经这个资源的读取都会失败。要换成 demo-agile@1.1.0，执行 ${command}`), published.text);
+    assert.equal(agile.logins, logins, 'nothing is sent: a version is never lowered by a publication');
+    assert.match((await expectOk(admin, ['resource', 'update', '合成丙', '--system-pack', 'demo-agile@1.1.0'])).text, /已更新资源 合成丙（业务系统接入 demo-agile@1\.1\.0，环境 测试）/);
+  });
+
+  test('a publication of a system pack stands when the resources cannot be read: one line says what was not checked', async (t) => {
+    const admin = await setup();
+    await expectOk(admin, ['pack', 'grant-publish', '根管理员']);
+    t.mock.method(ResourceRegistry.prototype, 'list', async () => { throw new Error('synthetic resource registry failure'); });
+    const published = await expectOk(admin, ['pack', 'publish', packs.agile]);
+    assert.match(published.text, /已发布 demo-agile@1\.0\.0/);
+    assert.match(published.text, /注意：没有读到资源的登记或业务系统接入现行的版本，没有核对资源用的是不是现行版本；用 circle-hub resource list 核对/);
+    assert.doesNotMatch(published.text, /synthetic resource registry failure/);
+    await withKit(admin, async (kit) => assert.equal((await kit.store.list({ kind: 'pack_version' })).items.length, 1));
+  });
+
   test('a publication stands when the executors cannot be read: one line says what was not checked', async (t) => {
     const admin = await setup();
     await expectOk(admin, ['pack', 'grant-publish', '根管理员']);
@@ -1842,13 +1950,13 @@ function resourceIdFromAdded(added: RunResult): string {
   assert.ok(id, added.text);
   return id;
 }
-async function addImportResource(admin: Admin,environment:Environment='test'): Promise<string> {
+async function addImportResource(admin: Admin,environment:Environment='test',name='合成导入'): Promise<string> {
   const credArgs = syntheticCredentialArgs('username','password');
   const userName = credArgs[1].split('=')[1], passName = credArgs[3].split('=')[1];
   admin.stdin.push('reader', PASSWORD);
   await expectOk(admin, ['secret', 'set', '--name', userName, '--short', userName, '--reason', 'DEMO_PREPARE']);
   await expectOk(admin, ['secret', 'set', '--name', passName, '--digest', `${passName}=sha512_base64`, '--reason', 'DEMO_PREPARE']);
-  const added = await expectOk(admin, ['resource', 'add', AGILE_PACK, '--name', '合成导入', '--environment', environment, '--origin', `agile-oauth=${agile.origin}`, '--origin', `agile-api=${agile.origin}`, '--allow-plaintext', 'agile-oauth', '--allow-plaintext', 'agile-api', ...credArgs]);
+  const added = await expectOk(admin, ['resource', 'add', AGILE_PACK, '--name', name, '--environment', environment, '--origin', `agile-oauth=${agile.origin}`, '--origin', `agile-api=${agile.origin}`, '--allow-plaintext', 'agile-oauth', '--allow-plaintext', 'agile-api', ...credArgs]);
   assert.doesNotMatch(added.out.join('\n'), /res_/);
   const id = resourceIdFromAdded(added);
   await expectOk(admin,['resource','assign',id,'--all']);

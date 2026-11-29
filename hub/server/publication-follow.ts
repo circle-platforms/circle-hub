@@ -1,16 +1,24 @@
 // What a publication takes along by itself (goal page step 05, situation 5: a new version replaces the old one; decision
 // 204). Until now a new version of an installed generic skill stayed unused until an administrator ran `pack install`,
-// and a new version of a workflow was released on no test environment until an administrator rewrote each executor's
-// definition: two commands to remember after every publication. The publication does both itself and says in words what
-// it did, or exactly what keeps it from doing it; it writes no value that only an administrator has.
+// a new version of a workflow was released on no test environment until an administrator rewrote each executor's
+// definition, and a new version of a system pack left every resource made from the old one reading through a version that
+// no longer exists until an administrator ran `resource update` for each: commands to remember after every publication.
+// The publication does them itself and says in words what it did, or exactly what keeps it from doing it; it writes no
+// value that only an administrator has.
+import { isEnvironment, labelOf } from '../../contracts/generated/vocabulary.ts';
+import type { ResourceAdmin } from '../connectors/api.ts';
 import { packWarrant, versionOrder, type ExecutorRegistry } from '../dispatch/api.ts';
 import type { Principal } from '../records/api.ts';
-import type { OpenedPack, PackRegistry } from '../runs/api.ts';
+import { parsePackRef, type OpenedPack, type PackRegistry } from '../runs/api.ts';
+import { shellWord } from './console/commands.ts';
+import { updateResourceChecked } from './resource-update.ts';
 
 const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
 const reasonOf = (error: unknown): string => {
   const message = (error instanceof Error ? error.message : String(error)).trim().replace(/[。.]+$/u, '');
-  const fix = isRecord(error) && typeof error.fix === 'string' && error.fix.trim() !== '' ? `（处理：${error.fix.trim().replace(/[。.]+$/u, '')}）` : '';
+  // The fix a typed error carries (`fix`), or the hint of a refusal the command line shows (`hint`).
+  const advice = isRecord(error) ? [error.fix, error.hint].find((text): text is string => typeof text === 'string' && text.trim() !== '') : undefined;
+  const fix = advice === undefined ? '' : `（处理：${advice.trim().replace(/[。.]+$/u, '')}）`;
   return `${message}${fix}`;
 };
 
@@ -126,6 +134,58 @@ export async function followWorkflow(executors: Pick<ExecutorRegistry, 'sources'
       lines.push(`${head}：指定的核验函数由 ${follow.from} 改为 ${follow.to}`);
     } catch (error) {
       lines.push(`${head}：指定的核验函数仍是 ${follow.from}，没有改成 ${follow.to}：${reasonOf(error)}；${blocked}。改正后执行 circle-hub executor update ${entry.id} <定义文件>`);
+    }
+  }
+  return lines;
+}
+
+/**
+ * The resources of a system pack follow the version just published. A resource names the exact version it was made from and
+ * a new version replaces the old one, so every read through a resource left on the old version fails ("系统包 … 不可用")
+ * until an administrator ran `resource update` for it. Each enabled resource that names an older version of the pack is
+ * moved by the call `circle-hub resource update <资源> --system-pack <pack>@<version>` makes (updateResourceChecked): the
+ * connection check with the addresses and secrets the resource already has, which logs in at most once and never sends a
+ * failed login again, and then the update. A resource whose check or update refuses stays as it is and its line says why;
+ * a disabled one, which `resource update` does not change, is named. A resource that names the version just published or
+ * a higher one that still works is left without a word; one that names a higher version that no longer works (a lower
+ * version was published again) is said, and never lowered by itself.
+ */
+export async function followSystem(resources: Pick<ResourceAdmin, 'listResources' | 'describe' | 'verifyConnection' | 'updateResource'>, by: Principal, version: { id: string; version: string; kind: string }): Promise<string[]> {
+  if (version.kind !== 'system') return [];
+  const to = `${version.id}@${version.version}`, lines: string[] = [];
+  const rows = await resources.listResources(by);
+  // A command names a resource by its name when one resource has it, by its number when several do.
+  const sharing = new Map<string, number>();
+  for (const row of rows) sharing.set(row.name, (sharing.get(row.name) ?? 0) + 1);
+  for (const row of rows) {
+    const named = parsePackRef(row.system_pack);
+    if (named === null || named.id !== version.id || named.version === null) continue;
+    const order = versionOrder(named.version, version.version);
+    // The version just published, or a higher one that works: nothing to do and nothing to say.
+    if (order === 0 || (order > 0 && row.binding_error === undefined)) continue;
+    const from = row.system_pack;
+    const head = `资源 ${row.name}（环境 ${isEnvironment(row.environment) ? labelOf('environment', row.environment) : row.environment}）`;
+    const update = `circle-hub resource update ${shellWord(sharing.get(row.name) === 1 ? row.name : row.id)} --system-pack ${to}`;
+    // What the resource listing says of a version that is gone: reads through the resource fail with this reason.
+    const unavailable = row.binding_error === undefined ? null : `${row.binding_error.message}，在换成 ${to} 以前，经这个资源的读取都会失败`;
+    if (!row.enabled) {
+      // A resource whose version is gone cannot be enabled, and resource update changes only an enabled one: it is named with the way that is left.
+      const left = `${head}已停用：业务系统接入仍是 ${from}，没有换成 ${to}；停用的资源不换。`;
+      lines.push(row.binding_error === undefined
+        ? `${left}启用它以后执行 ${update}`
+        : `${left}${row.binding_error.message}，所以它启用不了，resource update 又只改启用中的资源：要继续用它，用 circle-hub resource add ${version.id} 重新接入，原来的地址和凭据项见 circle-hub resource list、circle-hub resource show`);
+      continue;
+    }
+    if (order > 0) {
+      lines.push(`${head}：业务系统接入是更高的版本 ${from}，没有换成 ${to}；${unavailable}。要换成 ${to}，执行 ${update}`);
+      continue;
+    }
+    try {
+      const done = await updateResourceChecked(resources, by, row.id, { system_pack: to });
+      const report = done.verified?.report ?? null;
+      lines.push(`${head}：业务系统接入由 ${from} 换成 ${done.record.system_pack}${report === null ? '' : `（换之前做了连接验证：${report.auth.sent ? '登录 1 次' : '没有登录'}）`}`);
+    } catch (error) {
+      lines.push(`${head}：业务系统接入仍是 ${from}，没有换成 ${to}：${reasonOf(error)}${unavailable === null ? '' : `；${unavailable}`}。改正后执行 ${update}`);
     }
   }
   return lines;
