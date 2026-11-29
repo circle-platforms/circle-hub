@@ -330,6 +330,17 @@ test('zero-manual-arg resolution derives booking, build, product and documents d
   assert.equal(srcPlan.version, '10.6');
   assert.equal((await read('src-ok.json')).ready, true);
 
+  // An uploaded mind map file has members of its own in its JSON (the top-level `version` is the version of the file format). They
+  // say nothing of the product line or the version line of the compile: only what the Hub says of the source does.
+  const hFile = hub({
+    list_task_packs: twoPacks(), 'start_run:recompose': said({ call_result: 'ok', record: 'rec:' + 'a'.repeat(64), run: { run: RECOMPOSE, product: 'widget-line' } }), 'start_run:case-compile': PLANNED,
+    get_nodes: said({ reference: srcSub, content: { reference: srcSub, readable: true, text: JSON.stringify({ root: { data: { text: '合成脑图', product: 'alpha' }, children: [] }, template: 'default', theme: 'fresh-blue', version: '1.4.43', product: 'alpha' }) } }),
+  });
+  const fileOk = await run(subArgv(srcSub, at('file-ok.json')), hFile.connect, root);
+  assert.equal(fileOk.code, 0, fileOk.out);
+  assert.deepEqual(hFile.calls.filter((c) => c.name === 'start_run').map((c) => [c.args.pack, 'version' in c.args, c.args.product]), [['recompose', false, undefined], ['case-compile', false, 'widget-line']], 'neither the version of the file format nor a member named product is taken from the document');
+  assert.equal('version' in (await read('file-ok.json')), false);
+
   const srcDeny = await run(subArgv(srcSub, at('src-deny.json')), hub({
     list_task_packs: twoPacks(),
     get_nodes: said({ reference: srcSub, content: { reference: srcSub, readable: true, product: 'gamma' } }),

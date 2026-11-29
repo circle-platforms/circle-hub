@@ -255,8 +255,10 @@ async function readSubjectBinding(call: CallTool, subject: string, packs: Array<
     const c = isRecord(got.envelope?.content) ? got.envelope.content : null, st = isRecord(c?.structure) ? c.structure : null;
     const doc = typeof c?.text === 'string' && c.text.trim().startsWith('{') ? (() => { try { const v = JSON.parse(c.text); return isRecord(v) ? v : null; } catch { return null; } })() : null;
     const rd = isRecord(doc?.root) && isRecord(doc.root.data) ? doc.root.data : null;
-    boundProduct ??= firstStr(c?.product, st?.product, doc?.product, rd?.product);
-    version ??= firstStr(c?.version, st?.version, doc?.version);
+    // The product line and the version line of a source are what the Hub says of it (the binding it keeps for the source). Members
+    // of the document's own JSON are not: a mind map file's top-level `version` is the version of its file format.
+    boundProduct ??= firstStr(c?.product, st?.product);
+    version ??= firstStr(c?.version, st?.version);
     const meta = isRecord(st?.meta) ? st.meta : isRecord(c?.meta) ? c.meta : null, root = isRecord(meta?.root) ? meta.root : null;
     labels.push(...[root?.title, root?.id, meta?.title, st?.title, rd?.text].map(str).filter((x): x is string => x !== undefined));
   };
