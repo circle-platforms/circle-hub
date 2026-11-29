@@ -347,6 +347,23 @@ test('PackCatalogPort: a user lists assigned packs and an admin sees the single 
   assert.deepEqual(row('widget', '1.0.0')?.assigned_to, []);
 });
 
+test('summaries: an installed generic skill that ships tools/ lists them as a workflow does, so that a client installs the skill by itself; one without tools/ lists none', async (t) => {
+  const bed = await testbed(t);
+  const tool = 'export const audit = 1;\n', agent = '---\nname: demo-auditor\n---\n合成子代理\n';
+  const skill = (id: string, files: Record<string, unknown>) => ({ id, version: '1.0.0', kind: 'skill' as const, title: '合成通用做法', description: '合成技能', files: { 'SKILL.md': '# 合成技能\n', 'skill.json': { schema: 'skill@1', parsers: [] }, ...files } });
+  const withTools = await bed.publish(bed.alice, skill('demo-audit', { 'tools/audit.ts': tool, 'agents/demo-auditor.md': agent }));
+  await bed.publish(bed.alice, skill('demo-plain', {}));
+  await bed.publish(bed.alice, skill('demo-not-installed', { 'tools/audit.ts': tool }));
+  await bed.registry.install(bed.admin, 'demo-audit@1.0.0');
+  await bed.registry.install(bed.admin, 'demo-plain@1.0.0');
+  const summaries = await createWorkflowStore(bed.registry).summaries(bed.bob);
+  const audit = summaries.find((s) => s.id === 'demo-audit'), plain = summaries.find((s) => s.id === 'demo-plain');
+  assert.ok(PackSummary.safeParse(audit).success, JSON.stringify(PackSummary.safeParse(audit).error?.issues));
+  assert.deepEqual(audit?.local_tools, { count: 1, files: [{ path: 'tools/audit.ts', sha256: sha256Hex(tool), size: Buffer.byteLength(tool) }], install: `circle-hub local-tools install demo-audit@1.0.0 --digest ${withTools.version.digest} --into <目录>` });
+  assert.ok(plain !== undefined && plain.local_tools === undefined, 'a skill without tools/ has nothing for a client to install');
+  assert.equal(summaries.some((s) => s.id === 'demo-not-installed'), false, 'a skill nobody installed is not offered at all');
+});
+
 test('summaries forward optional manifest engines on workflows and installed skills', async (t) => {
   const bed = await testbed(t);
   await bed.publish(bed.alice, { ...workflowPack({ id: 'engine-flow' }), engines: { circle: '1.18.1' } });
