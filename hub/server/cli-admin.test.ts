@@ -246,8 +246,10 @@ test('D1 + H1 + S8 + S12 CLI & Console: bot-secret-change@1 audits, reviewer rem
   const failingAuditHost = createServer(async (req, res) => {
     const chunks: Buffer[] = [];
     for await (const c of req) chunks.push(c);
-    failingAuditHostFrames.push(JSON.parse(Buffer.concat(chunks).toString('utf8')));
-    res.end(JSON.stringify({ ok: true }));
+    const frame = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { op?: { action?: string } };
+    failingAuditHostFrames.push(frame);
+    // `bot disable` first asks the host who has a request queued or running (a bot is not cancelled while it works: bot-running.ts); nobody does here.
+    res.end(JSON.stringify(frame.op?.action === 'working' ? { members: [] } : { ok: true }));
   });
   await new Promise<void>((resolve) => failingAuditHost.listen(join(botRuntimeDir, 'host.sock'), resolve));
   const failingStore = new Proxy(hub.records.store, {
@@ -514,6 +516,7 @@ test('D1 + H1 + S8 + S12 CLI & Console: bot-secret-change@1 audits, reviewer rem
     assert.equal(disableRes.code, 0, disableRes.stderr.join('\n'));
     assert.ok(disableRes.stdout.join('\n').includes('机器人模型已停用，已通知宿主'));
     assert.equal(disableRes.stderr.length, 0);
+    // The model connection was already removed (the audit-failure case above), so no member has a bot to lose and the host is not asked who works.
     assert.equal(disableRequests.length, 1);
     assert.deepEqual(disableRequests[0], { owner: '_hub', op: { action: 'disable' }, configVersion: 6 });
   } finally {
@@ -549,11 +552,13 @@ test('D1 + H1 + S8 + S12 CLI & Console: bot-secret-change@1 audits, reviewer rem
     assert.match(set500.stderr.join('\n'), /^通知机器人宿主配置变更失败（版本 7）：/);
     assert.ok(!set500.stderr.join('\n').includes(modelKey));
 
+    // Since the owner's decision of 2026-11-29 the Hub asks the host who works before it takes the model connection away (bot-running.ts). A host that
+    // answers an error leaves it not knowing, so nothing is removed: the command is refused, names what is missing, and repeats nothing the host said.
     const disable500 = await bridge.run(['bot', 'disable'], { token: hub.admin.token });
-    assert.equal(disable500.code, 0);
-    assert.match(disable500.stdout.join('\n'), /机器人模型已停用（通知宿主失败：.*\[REDACTED\].*）/);
-    assert.ok(!disable500.stdout.join('\n').includes(modelKey));
-    assert.ok(!disable500.stdout.join('\n').includes('宿主当前未连接'));
+    assert.equal(disable500.code, 1);
+    assert.match(disable500.stderr.join('\n'), /^错误：暂时不可用：机器人宿主没有回答 Hub 的提问：现在谁有任务在排队或运行（它回答了错误，状态 500）/);
+    assert.ok(!JSON.stringify(disable500).includes(modelKey) && !JSON.stringify(disable500).includes('host 500'));
+    assert.ok(await hub.records.vault.has('personal-bot.model'), 'the model connection is still there');
 
     await chmod(botRuntimeDir, 0o755);
     const setBadDir = await bridge.run(['bot', 'set'], {
@@ -572,10 +577,11 @@ test('D1 + H1 + S8 + S12 CLI & Console: bot-secret-change@1 audits, reviewer rem
     assert.match(setBadDir.stdout.join('\n'), /机器人模型配置已保存（通知宿主失败：bot-runtime 异常：权限为 0755（须为 0700））/);
     assert.ok(!setBadDir.stdout.join('\n').includes('宿主当前未连接'));
 
+    // The Hub does not talk to a runtime folder it does not trust, so it cannot ask who works: refused, until the folder is right.
     const disableBadDir = await bridge.run(['bot', 'disable'], { token: hub.admin.token });
-    assert.equal(disableBadDir.code, 0);
-    assert.match(disableBadDir.stdout.join('\n'), /机器人模型已停用（通知宿主失败：bot-runtime 异常：权限为 0755（须为 0700））/);
-    assert.ok(!disableBadDir.stdout.join('\n').includes('宿主当前未连接'));
+    assert.equal(disableBadDir.code, 1);
+    assert.match(disableBadDir.stderr.join('\n'), /^错误：暂时不可用：机器人宿主没有回答 Hub 的提问：现在谁有任务在排队或运行（没有连上它，或它没有按时回答）/);
+    assert.ok(await hub.records.vault.has('personal-bot.model'), 'the model connection is still there');
     await chmod(botRuntimeDir, 0o700);
   } finally {
     await new Promise<void>((resolve) => err500Host.close(() => resolve()));

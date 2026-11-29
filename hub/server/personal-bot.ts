@@ -460,7 +460,7 @@ export async function callBot(
   directory: string,
   frame: unknown,
   service: 'host' | 'channel' = 'host',
-): Promise<{ status: number; body: unknown; adminDetail?: string; socketAbsent?: boolean }> {
+): Promise<{ status: number; body: unknown; adminDetail?: string; socketAbsent?: boolean; connectionRefused?: boolean }> {
   const dirCheck = await inspectBotRuntimeDir(directory);
   if (!dirCheck.ok) {
     return {
@@ -472,12 +472,14 @@ export async function callBot(
   }
   const bytes = Buffer.from(JSON.stringify(frame));
   return new Promise((resolve) => {
-    const unavailable = (detail?: string, socketAbsent = false) =>
+    // socketAbsent: the folder or the socket is not there. connectionRefused (only when it is so): the socket is there and nobody listens on it, as after a host that died.
+    const unavailable = (detail?: string, socketAbsent = false, connectionRefused = false) =>
       resolve({
         status: 503,
         body: botError('BOT_UPSTREAM_UNAVAILABLE', '机器人宿主暂不可用', '请管理员检查宿主进程后稍后重试'),
         ...(detail ? { adminDetail: detail } : {}),
         socketAbsent,
+        ...(connectionRefused ? { connectionRefused } : {}),
       });
     const req = unixRequest(
       {
@@ -513,6 +515,7 @@ export async function callBot(
       unavailable(
         error instanceof Error ? error.message : String(error),
         (error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT',
+        (error as NodeJS.ErrnoException | undefined)?.code === 'ECONNREFUSED',
       ),
     );
     req.end(bytes);
