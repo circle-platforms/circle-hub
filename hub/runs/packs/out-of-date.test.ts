@@ -5,6 +5,7 @@ import { IntegrityError } from '../../records/api.ts';
 import { startPostgres, type TemporaryPostgres } from '../../testing/postgres.ts';
 import { editJson, workflowPack } from './testing/builder.ts';
 import { openPackTestbed } from './testing/setup.ts';
+import { createWorkflowStore } from './ports.ts';
 
 // A pack version published before model 97 holds the retired words in its declarations, its samples and its tables, and its
 // functions answer in them. Nothing of a pack is converted; a version that cannot be read is named, with what to do.
@@ -30,7 +31,8 @@ test('a published version whose requirements still name the retired refutation i
       return typeof value === 'function' ? value.bind(target) : value;
     },
   });
-  const second = bed.second({ records: { ...bed.kit, objects } as typeof bed.kit, extractDir: join(bed.root, 'extracted-older') });
+  const logged: string[] = [];
+  const second = bed.second({ records: { ...bed.kit, objects } as typeof bed.kit, extractDir: join(bed.root, 'extracted-older'), onError: (_error, context) => { logged.push(context); } });
   await assert.rejects(() => second.declarations(published.version.digest), (error: unknown) => {
     assert.ok(error instanceof IntegrityError);
     assert.equal(error.detail.pack_out_of_date, true);
@@ -39,6 +41,10 @@ test('a published version whose requirements still name the retired refutation i
     assert.match(error.fix ?? '', /管理员载入这个任务包的新版本/);
     return true;
   });
+  assert.deepEqual(logged, ['packs.out_of_date'], 'the admin log is told');
+  await bed.registry.assign(bed.admin, bed.bob.id, 'demo-review');
+  assert.deepEqual(await createWorkflowStore(second).summaries(bed.bob), [], 'the listing goes on without the pack that no longer parses');
+  assert.equal((await createWorkflowStore(bed.registry).summaries(bed.bob)).map(row => row.id).join(), 'demo-review', 'the version as it was published is listed');
   const untouched = await bed.registry.declarations(published.version.digest);
   assert.equal(untouched?.kind, 'workflow', 'the version as it was published still opens');
 });

@@ -8,6 +8,7 @@ import { openHarness, sandboxSkip, type Harness } from './testing/harness.ts';
 import { standardDocument, toyMap } from './testing/mindmap.ts';
 import { retiredVocabularyOf } from './old-pack.ts';
 import { reviewPack, writePack } from './testing/packs.ts';
+import { FROZEN_KNOWLEDGE_CONTRIBUTION } from '../../knowledge/testing/frozen/knowledge-contribution.ts';
 
 // What a member gets from a pack version published before model 97 under the engine of model 97: a refusal that names the
 // version and the next step, not a run whose every check is an error.
@@ -37,6 +38,21 @@ test('a pack version whose samples expect the retired verdict words is found by 
     assert.equal(reads, 0, 'the answer for a digest is kept');
   } finally { await remove(); }
   assert.equal(retiredVocabularyOf(h.review), null, 'a pack of the current words is not one');
+});
+
+test('a pack that has only core interpreters works as it did, whatever its samples say: a frozen one still loads and is not one of the older packs', async () => {
+  const frozen = await h.workflows.add(FROZEN_KNOWLEDGE_CONTRIBUTION.directory);
+  assert.ok(frozen.checks.every(check => check.function === undefined), 'its checks are core interpreters');
+  assert.ok(frozen.manifest.files.some(file => file.path.startsWith('samples/')), 'its samples are there');
+  assert.equal(retiredVocabularyOf(frozen), null);
+});
+
+test('a range table that a check reads and that gives the retired verdict for an empty set makes the version one of the older packs', () => {
+  const table = { checks: [{ threshold: { empty: 'refute' } }] };
+  const held = { ...h.review, checks: [{ id: 'range', interpreter: 'range@1', table: 'tables/older-range.json', applies: 'item', judges: 'subject' }] as never, manifest: { ...h.review.manifest, files: [...h.review.manifest.files, { path: 'tables/older-range.json', sha256: 'c'.repeat(64), size: 1 }] }, readJson: (path: string) => (path === 'tables/older-range.json' ? table : h.review.readJson(path)) };
+  assert.equal(retiredVocabularyOf(held), 'tables/older-range.json 的 /checks/0/threshold/empty 写着 refute');
+  const unread = { ...held, checks: [] as never, pack: { ...h.review.pack, digest: 'd'.repeat(64) } };
+  assert.equal(retiredVocabularyOf(unread), null, 'a table no check reads is not read');
 });
 
 test('starting a run on such a pack version is refused by name, with the next step, and opens no run', async () => {

@@ -6,21 +6,27 @@ import { IntegrityError } from '../../records/api.ts';
 import { Refusal, protocolError } from './errors.ts';
 import { retiredVocabularyInPackFile } from '../../../contracts/src/stored-vocabulary.ts';
 
-type Held = Pick<LoadedWorkflow, 'pack' | 'manifest' | 'readJson'>;
+type Held = Pick<LoadedWorkflow, 'pack' | 'manifest' | 'readJson' | 'checks'>;
 const decided = new Map<string, string | null>();
 
 /**
- * Where a published pack version still holds a word model 97 retired (the expected verdict of a sample, an expected refutation of
- * a requirement, the verdict an empty range gives), or null. Read from the parsed files by position, once for a digest.
+ * Where a published pack version still holds a word model 97 retired, in a place that makes it unusable now, or null. Read from
+ * the parsed files by position, once for a digest. A pack whose checks are all core interpreters works as it did (the words in its
+ * samples are used only when a version is published: a frozen pack of this kind still replays); a pack with a check function
+ * answers in the words it was written in, which its samples show (the expected verdict of a sample); a range table that a check
+ * reads and that gives the retired verdict for an empty set is read by the core interpreter at every run. The declarations
+ * (requirements) of a version that holds a retired word do not parse, and the registry says so when it opens the version.
  */
 export function retiredVocabularyOf(workflow: Held): string | null {
   // A digest names its files, so the digest decides; the count of files keeps a test that swaps a manifest from being answered by a stale entry.
   const key = `${workflow.pack.digest}/${workflow.manifest.files.length}`;
   const cached = decided.get(key);
   if (cached !== undefined) return cached;
+  const functions = workflow.checks.some((check) => check.function !== undefined);
+  const tables = new Set(workflow.checks.flatMap((check) => (check.interpreter !== undefined && check.table !== undefined ? [check.table] : [])));
   let found: string | null = null;
   for (const file of workflow.manifest.files) {
-    if (!file.path.endsWith('.json') || !(file.path === 'requirements.json' || file.path.startsWith('samples/') || file.path.startsWith('tables/'))) continue;
+    if (!file.path.endsWith('.json') || !((functions && file.path.startsWith('samples/')) || tables.has(file.path))) continue;
     let value: unknown;
     try { value = workflow.readJson(file.path); } catch { continue; }
     found = retiredVocabularyInPackFile(file.path, value);

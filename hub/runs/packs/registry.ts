@@ -717,7 +717,9 @@ class Registry implements PackRegistry {
       if (at !== null && bytes !== undefined) { try { where = retiredVocabularyInPackFile(at, JSON.parse(new TextDecoder().decode(bytes))); } catch { where = null; } }
       if (where === null) throw error;
       const text = outOfDateText(`${record.body.pack}@${record.body.version}`, where, null);
-      throw new IntegrityError(text.message, { fix: text.fix, detail: { pack_out_of_date: true, pack: record.body.pack, version: record.body.version, digest, path: at } });
+      const refusal = new IntegrityError(text.message, { fix: text.fix, detail: { pack_out_of_date: true, pack: record.body.pack, version: record.body.version, digest, path: at } });
+      try { this.#options.onError?.(refusal, 'packs.out_of_date'); } catch { /* the log must not change the answer */ }
+      throw refusal;
     }
     this.#declarationCache.set(digest, declarations);
     return declarations;
