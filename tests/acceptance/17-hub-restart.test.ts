@@ -49,7 +49,7 @@ describe('scenario 17: hub process restart preserves runs and results', () => {
     assert.equal(answer.out.acceptance, 'accepted');
 
     const result = resultOf(answer);
-    assert.equal(result.partitions.delivered.length, run1.items.length);
+    assert.equal(result.partitions.accepted.length, run1.items.length);
 
     // Stored validation result
     const stored = await bed.hub.records.store.find({ key: 'runs.result.run', value: run1.run });

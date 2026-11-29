@@ -26,8 +26,8 @@ function conditions(document:string):string[]{
  }
  function sections(node:Node){
   if('childNodes'in node){
-   // The partition list's section, titled by the interface term of the partition axis (display rule 20).
-   if(node.nodeName==='section'&&node.childNodes.some(child=>child.nodeName==='h2'&&text(child)===axisUiLabel('partition'))){fields(node);return;}
+   // The delivery disposition list's section, titled by the interface term of the delivery_disposition axis (display rule 20).
+   if(node.nodeName==='section'&&node.childNodes.some(child=>child.nodeName==='h2'&&text(child)===axisUiLabel('delivery_disposition'))){fields(node);return;}
    node.childNodes.forEach(sections);
   }
  }

@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
 import type { RunSummary } from '../../contracts/src/run.ts';
-import { PARTITION } from '../../contracts/generated/vocabulary.ts';
+import { DELIVERY_DISPOSITION } from '../../contracts/generated/vocabulary.ts';
 import { startPostgres, type TemporaryPostgres } from '../../hub/testing/postgres.ts';
 import { DOCUMENTS } from '../fixtures/agile/index.ts';
 import { openConsole, type ConsoleClient } from './support/console.ts';
@@ -41,8 +41,8 @@ describe('scenario 5: cross-item fact and judgment resting on it', () => {
 
   test('cross-item fact and dependent judgment are listed separately, not counted in partitions', async () => {
     const crossClaims = [
-      { nature: 'fact', statement: '跨条目事实：多个用例共享前置条件配置', grounds: [run.items[0].location] },
-      { nature: 'judgment', statement: '跨条目判断：前置条件缺少容灾分支覆盖', grounds: [], premises: ['/cross_item/0'] },
+      { epistemic: 'verified', statement: '跨条目事实：多个用例共享前置条件配置', grounds: [run.items[0].location] },
+      { epistemic: 'model_judgment', statement: '跨条目判断：前置条件缺少容灾分支覆盖', grounds: [], premises: ['/cross_item/0'] },
       level('P3'),
     ];
 
@@ -58,9 +58,9 @@ describe('scenario 5: cross-item fact and judgment resting on it', () => {
     assert.equal(result.cross_item.length, 3 + 2);
     const [levelConsistencyFact, reviewScopeFact, factClaim, judgmentClaim, levelClaim] = result.cross_item;
     // A4 #13 adds two mechanical facts before the original cross-item claims.
-    assert.deepEqual([levelConsistencyFact, reviewScopeFact].map((c) => [c.requirement, c.statement.code, c.statement.rank, c.qualifier.nature]), [
-      ['level', undefined, undefined, 'fact'],
-      ['level', undefined, undefined, 'fact'],
+    assert.deepEqual([levelConsistencyFact, reviewScopeFact].map((c) => [c.requirement, c.statement.code, c.statement.rank, c.qualifier.epistemic]), [
+      ['level', undefined, undefined, 'verified'],
+      ['level', undefined, undefined, 'verified'],
     ]);
     assert.equal(factClaim.statement.text, '跨条目事实：多个用例共享前置条件配置');
     assert.equal(judgmentClaim.statement.text, '跨条目判断：前置条件缺少容灾分支覆盖');
@@ -77,14 +77,14 @@ describe('scenario 5: cross-item fact and judgment resting on it', () => {
     // 2. Not counted in partitions: partitions contain only items
     const partitionItemsCount = Object.values(result.partitions).reduce((sum, list) => sum + list.length, 0);
     assert.equal(partitionItemsCount, run.items.length, 'partitions hold exactly the items, never cross-item claims');
-    assert.equal(result.partitions.delivered.length, run.items.length);
-    for (const p of PARTITION) {
-      if (p !== 'delivered') assert.equal(result.partitions[p].length, 0);
+    assert.equal(result.partitions.accepted.length, run.items.length);
+    for (const p of DELIVERY_DISPOSITION) {
+      if (p !== 'accepted') assert.equal(result.partitions[p].length, 0);
     }
 
     // Partition union strictly equals run items, and partitions are mutually disjoint
     const seenPartitionItems = new Set<string>();
-    for (const p of PARTITION) {
+    for (const p of DELIVERY_DISPOSITION) {
       for (const it of result.partitions[p]) {
         assert.ok(!seenPartitionItems.has(it.item), `item ${it.item} must not appear in multiple partitions`);
         seenPartitionItems.add(it.item);
@@ -98,10 +98,10 @@ describe('scenario 5: cross-item fact and judgment resting on it', () => {
 
     // Counts equal partition items counts
     const counts = answer.out.counts!;
-    assert.equal(counts.delivered, run.items.length);
+    assert.equal(counts.accepted, run.items.length);
     assert.equal(counts.rejected, 0);
     assert.equal(counts.quarantined, 0);
-    assert.equal(counts.incomplete, 0);
+    assert.equal(counts.pending, 0);
 
     // 3. Stored records: validation@1 contains cross_item
     const stored = await bed.hub.records.store.find({ key: 'runs.result.run', value: run.run });

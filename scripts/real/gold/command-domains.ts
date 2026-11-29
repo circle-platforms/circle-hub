@@ -1,11 +1,11 @@
 // Independent value-domain oracle. Only the original XML reader and command tokenizer are shared with other gold scripts.
 import { isIP } from 'node:net';
-import { VERDICT, REASON, REQUIREMENT_STATUS, type Verdict, type RequirementStatus } from '../../../contracts/generated/vocabulary.ts';
+import { REQUIREMENT_STATUS, type RequirementStatus, type Verdict, type Reason } from '../../../contracts/generated/vocabulary.ts';
 import { parseCommandTree, type CommandCatalogDeclaration } from './compile-check.ts';
 import { XmlReader, type XmlNode } from './command-diff.ts';
 import { buildCatalog, commandTokens, matchCatalogCommands, normalizeHead, type SplitCommand } from './regression-doc.ts';
-const [SUPPORT, REFUTE, UNKNOWN] = VERDICT;
-const NO_CHECK = REASON[0];
+const SUPPORT: Verdict = 'pass', REFUTE: Verdict = 'fail', UNKNOWN: Verdict = 'inconc';
+const NO_CHECK: Reason = 'no_check';
 /** Decode original command-tree bytes according to their XML declaration, without changing the stored bytes or digest. */
 export function decodeCommandXml(bytes: Uint8Array): string {
   const header = Buffer.from(bytes).subarray(0, 200).toString('ascii');
@@ -158,8 +158,8 @@ export function requirementStatus(resultValue: unknown, item: string, key: strin
 }
 export function compareStatus(verdict: Verdict, status: RequirementStatus | null): 'equal' | 'different' | 'unknown' {
   if (verdict === UNKNOWN) return 'unknown';
-  if(status===null||status===REQUIREMENT_STATUS[2])return 'different';
-  return (verdict === SUPPORT) === (status === REQUIREMENT_STATUS[0]) ? 'equal' : 'different';
+  if (status === null || status === 'pending') return 'different';
+  return (verdict === SUPPORT) === (status === 'satisfied') ? 'equal' : 'different';
 }
 export function parsedDraftCommands(draft: LocatedDraft, xml: string): { commands: SplitCommand[]; unrecognized: string[]; located: { step: number; line: number; command: SplitCommand | null }[] } {
   const catalog = buildCatalog(xml);
@@ -234,7 +234,7 @@ export function domainReport(submission: unknown, hub: unknown, xml: string,decl
     const hasUnknown = own.some(d => d.verdict === UNKNOWN || d.outcomes.some(o => o.verdict === UNKNOWN));
     const status = requirementStatus(hub, item, 'commands'), comparison = compareStatus(verdict, status);
     const start = differences.length;
-    if(comparison==='different'&&(status===null||status===REQUIREMENT_STATUS[2]))for(const d of own)differences.push({draft:d.draft,category:'hub_output_missing'});
+    if(comparison==='different'&&(status===null||status==='pending'))for(const d of own)differences.push({draft:d.draft,category:'hub_output_missing'});
     else if (comparison === 'different') {
       if (compareStatus(aggregate(own.map(d => d.stepRule)), status) === 'equal') {
         for (const d of own.filter(d => d.stepRule !== d.verdict)) for (const step of d.steps.filter(s => s.catalog === SUPPORT)) differences.push({ draft: d.draft, step: step.step, category: 'negative_step_rule' });

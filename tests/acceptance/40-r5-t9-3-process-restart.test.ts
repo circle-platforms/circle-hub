@@ -77,8 +77,8 @@ test('restarting the hub process continues a pending device report and keeps the
     assert.equal(continued.report_pending, undefined);
     const source = await c.kit.artifacts.source(c.admin, continued.result!.slice(4));
     assert.ok(source?.bytes);
-    const report = JSON.parse(Buffer.from(source.bytes).toString()) as { rows: Array<{ dynamic_terminal: string }> };
-    assert.equal(report.rows[0]?.dynamic_terminal, 'pass');
+    const report = JSON.parse(Buffer.from(source.bytes).toString()) as { rows: Array<{ verdict: string }> };
+    assert.equal(report.rows[0]?.verdict, 'pass');
   } finally {
     await app.close();
   }

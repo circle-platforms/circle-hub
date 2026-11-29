@@ -58,14 +58,14 @@ describe('scenario 4: negative case with out-of-range parameter', () => {
 
     const result = resultOf(answer);
     const itemRes = itemResult(result, negativeItem.id);
-    assert.equal(itemRes.partition, 'delivered');
+    assert.equal(itemRes.partition, 'accepted');
 
     const catalogReq = requirementOf(result, negativeItem.id, 'catalog');
     assert.equal(catalogReq.status, 'satisfied', 'negative case expecting this violation is satisfied');
 
     const staticLayer = catalogReq.layers.find((l) => l.layer === 'static');
     assert.ok(staticLayer);
-    assert.equal(staticLayer.terminal, 'violation');
+    assert.equal(staticLayer.verdict, 'fail');
     assert.equal(staticLayer.code, 'core.catalog.param_out_of_range');
     assert.equal(staticLayer.tier, 'advisory', 'refutation is shown at advisory tier');
 

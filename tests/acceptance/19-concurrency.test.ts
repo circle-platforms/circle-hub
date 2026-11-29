@@ -59,7 +59,7 @@ describe('scenario 19: concurrency with parallel submissions', () => {
 
       const result = resultOf(ans);
       assert.equal(result.run, runs[i].run);
-      assert.equal(result.partitions.delivered.length, runs[i].items.length);
+      assert.equal(result.partitions.accepted.length, runs[i].items.length);
 
       // Record stored in database for each run
       const stored = await bed.hub.records.store.find({ key: 'runs.result.run', value: runs[i].run });
@@ -98,8 +98,8 @@ describe('scenario 19: concurrency with parallel submissions', () => {
     // Both return identical result structures
     assert.equal(result1.run, run.run);
     assert.equal(result2.run, run.run);
-    assert.equal(result1.partitions.delivered.length, run.items.length);
-    assert.equal(result2.partitions.delivered.length, run.items.length);
+    assert.equal(result1.partitions.accepted.length, run.items.length);
+    assert.equal(result2.partitions.accepted.length, run.items.length);
 
     // Each unresolved validation is current; only the original and repair charge are deduplicated.
     const stored = await bed.hub.records.store.find({ key: 'runs.result.run', value: run.run });

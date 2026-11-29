@@ -1,8 +1,8 @@
-import {StaticTerminalSchema, type StaticTerminal, type Attribution, type CheckTier, type Verdict, type Nature, type SourceRole} from '../../../contracts/generated/vocabulary.ts';
+import {VerdictSchema, type Attribution, type CheckTier, type Verdict, type Epistemic, type SourceRole} from '../../../contracts/generated/vocabulary.ts';
 import { PublicRefusal } from './inject.ts';
 // Scores the review of a copy with injected defects against the gold written down at injection time (brief section
-// 6b, review; task gold-review step 3). The Hub's own marks (a refuted fact claim of the literal and catalog
-// requirements on an attributed static layer) and the model's findings (judgment claims of the findings requirement)
+// 6b, review; task gold-review step 3). The Hub's own marks (a failing verified claim of the literal and catalog
+// requirements on an attributed static layer) and the model's findings (model_judgment claims of the findings requirement)
 // are scored apart: the first must see every defect it is able to see and is compared per (case, code) with the
 // independent literal answer on the untouched cases, the second is measured for recall on the injected defects and
 // for noise on the untouched cases. A verify result, when given, confirms or refutes the draft's findings and adds
@@ -18,24 +18,24 @@ export interface ItemLike {
   item: string;
   requirements: Array<{
     requirement: string;
-    layers: Array<{ terminal: StaticTerminal; code?: string; tier?: CheckTier; attribution?: Attribution }>;
-    claims: Array<{ statement: { code?: string; verdict?: Verdict; data?: { probe?: string } }; qualifier?: { nature?: Nature; source_role?: SourceRole } }>;
+    layers: Array<{ verdict: Verdict; code?: string; tier?: CheckTier; attribution?: Attribution; anomaly_code?: string }>;
+    claims: Array<{ statement: { code?: string; verdict?: Verdict; data?: { probe?: string } }; qualifier?: { epistemic?: Epistemic; source_role?: SourceRole } }>;
   }>;
 }
 
 /** What one case looks like to the scorer after a review. */
 export interface Seen {
-  /** The item is in the delivered partition: findings count only there. */
+  /** The item is in the accepted partition: findings count only there. */
   reviewed: boolean;
-  /** Codes of the Hub's marks: refuted fact claims of literal/catalog on an attributed static layer. */
+  /** Codes of the Hub's marks: failing verified claims of literal/catalog on an attributed static layer. */
   marks: string[];
-  /** Codes of the model's findings: judgment claims of the findings requirement. */
+  /** Codes of the model's findings: model_judgment claims of the findings requirement. */
   findings: string[];
-  /** Refuted fact claims that are NOT the Hub's marks (e.g. an expected refutation): shown, never counted. */
+  /** Failing verified claims that are NOT the Hub's marks (e.g. an expected refutation): shown, never counted. */
   unattributedRefutes: string[];
-  /** The literal static layer of this item is neither pass nor violation (e.g. declared skipped): counted apart. */
+  /** The literal static layer of this item is neither pass nor fail (e.g. declared skipped): counted apart. */
   literalUnscored: boolean;
-  /** Fact refutations judging a model statement, not the document: disclosed separately and never scored as marks. */
+  /** Verified refutations judging a model statement, not the document: disclosed separately and never scored as marks. */
   modelStatementRefutes: string[];
 }
 
@@ -98,12 +98,12 @@ export interface Score {
   verifyExtras: string[];
 }
 
-const ScoredLiteralTerminal = StaticTerminalSchema.extract(['pass','violation']);
+const ScoredLiteralVerdict = VerdictSchema.extract(['pass', 'fail']);
 const nodeOf = (item: string): string => item.slice(item.lastIndexOf(':') + 1);
 const isStructure = (code: string): boolean => code.startsWith('core.structure.');
 
 const refuteCodeOf = (claim: ItemLike['requirements'][number]['claims'][number]): string | null =>
-  claim.statement.verdict === 'refute' && typeof claim.statement.code === 'string' ? claim.statement.code : null;
+  claim.statement.verdict === 'fail' && typeof claim.statement.code === 'string' ? claim.statement.code : null;
 
 function seenOn(result: ResultLike): Map<string, Seen> {
   const out = new Map<string, Seen>();
@@ -116,7 +116,7 @@ function seenOn(result: ResultLike): Map<string, Seen> {
       for (const r of item.requirements) {
         if (r.requirement !== 'literal' && r.requirement !== 'catalog') continue;
         const staticLayer = r.layers[0];
-        if (r.requirement === 'literal' && staticLayer !== undefined && !ScoredLiteralTerminal.safeParse(staticLayer.terminal).success) {
+        if (r.requirement === 'literal' && staticLayer !== undefined && !ScoredLiteralVerdict.safeParse(staticLayer.verdict).success) {
           literalUnscored = true;
         }
         // Only an attributed static layer is the Hub's own mark: an expected refutation on a negative case carries
@@ -124,7 +124,7 @@ function seenOn(result: ResultLike): Map<string, Seen> {
         const attributed = staticLayer !== undefined && staticLayer.attribution !== undefined && staticLayer.attribution !== 'unattributed';
         for (const claim of r.claims) {
           const code = refuteCodeOf(claim);
-          if (code === null || claim.qualifier?.nature !== 'fact') continue;
+          if (code === null || claim.qualifier?.epistemic !== 'verified') continue;
           if (claim.qualifier.source_role === 'artifact_under_verification') {
             modelStatementRefutes.push(code);
             continue;
@@ -136,8 +136,8 @@ function seenOn(result: ResultLike): Map<string, Seen> {
       }
       const findings = item.requirements
         .filter((r) => r.requirement === 'findings')
-        .flatMap((r) => r.claims.flatMap((c) => (c.qualifier?.nature === 'judgment' && typeof c.statement.code === 'string' ? [c.statement.code] : [])));
-      out.set(nodeOf(item.item), { reviewed: partition === 'delivered', marks, findings, unattributedRefutes: unattributed, modelStatementRefutes, literalUnscored });
+        .flatMap((r) => r.claims.flatMap((c) => (c.qualifier?.epistemic === 'model_judgment' && typeof c.statement.code === 'string' ? [c.statement.code] : [])));
+      out.set(nodeOf(item.item), { reviewed: partition === 'accepted', marks, findings, unattributedRefutes: unattributed, modelStatementRefutes, literalUnscored });
     }
   }
   return out;

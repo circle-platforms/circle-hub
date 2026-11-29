@@ -28,7 +28,7 @@
     },
     {
       "name": "recompose-pass.json",
-      "sha256": "17d54ce39c7642a90888e5301e998b504f84012a48ef534a04358bf9337aeafa"
+      "sha256": "3a84c03736ad08b63e5988e1bd76fa4cf560b57b266371c76464e8d8d870ff05"
     },
     {
       "name": "author-underdetermined.km.json",
@@ -36,7 +36,7 @@
     },
     {
       "name": "recompose-underdetermined.json",
-      "sha256": "7519405758b59c6c00e130bb60b47ffed240e4e4ed977fbb34a3d5c64235c029"
+      "sha256": "c55f65ad48e8263e2ee97ed5549a10f00c41658bb30d03ef8b340f9211bdea79"
     },
     {
       "name": "author-conflict.km.json",
@@ -44,7 +44,7 @@
     },
     {
       "name": "recompose-conflict.json",
-      "sha256": "15e8ea02e0f3878e3617c114ee5b0b8532e58196613ef1a7cd7f9789a0851755"
+      "sha256": "02e8a7797eed2adbe79e4422c0d4de75808867e7876d80f64c6f0c5fc5af28e9"
     },
     {
       "name": "author-missing-prerequisite.km.json",
@@ -52,7 +52,7 @@
     },
     {
       "name": "recompose-missing-prerequisite.json",
-      "sha256": "1f75afc9e2629d00df0adc81f9779af6c03f26c76b19ad2b8086a671b9806cb1"
+      "sha256": "3a43be6bd9ce3c8a7ef012d8c91fccdd1e157818b9145f4c0e71327b739d80eb"
     },
     {
       "name": "bed-b.json",

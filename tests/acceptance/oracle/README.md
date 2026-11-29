@@ -2,11 +2,11 @@
 
 A reference implementation of the boundary-validation rules, written from the model elements V01, V03, V04, V05, V06, W02, W07, W08 and T03 and from the shapes in `contracts/src`. It does not follow `hub/runs/engine` or `hub/rules`. `oracle.ts` is the reference. `oracle.test.ts` pins it to the model text. `differential.test.ts` runs the same scenarios through the engine.
 
-`expected(run, submission, outcomes)` returns the acceptance, the repair rounds, every item's partition and per-requirement layer terminals (with status, unsatisfied reason and attribution), the static and dynamic cell of each item, the partition counts, the unknown-item count and the errors summary.
+`expected(run, submission, outcomes)` returns the acceptance, the repair rounds, every item's delivery disposition and per-requirement TTCN-3 layer verdicts (with `confirmed`, status, unsatisfied reason, attribution, IEEE 1044 `anomaly_code`, and `verdict_summary`), the static and dynamic cell of each item, the disposition counts, the unknown-item count, overall `verdict_summary` and the errors summary.
 
 ## Reference scope and explicit choices
 
-1. **One terminal from several outcomes.** A layer holds one terminal (the validation contract). A refutation is named ahead of an unknown, and an unknown ahead of a support, which is the worst-first order V03 R[3] gives the cell (不通过, then 未核对, then 通过). The cell still counts every non-pass terminal of the item, so an unknown on another requirement is not hidden behind a pass or a violation.
+1. **One verdict from several outcomes.** A layer holds one TTCN-3 verdict (the validation contract). Under TTCN-3 precedence (`error > fail > inconc > pass > none`), an errored outcome is named ahead of a failure, and a failure ahead of an inconclusive outcome. The cell still computes strongest verdict under `VERDICT_STRENGTH` (`error > fail > inconc > none > pass`) and counts every non-pass verdict of the item, so an unknown or none on another requirement is not hidden behind a pass or a fail.
 
 2. **Which refutation is named.** The first one that misses the expectation, in check order and then outcome order. T03 R[4] routes that code through its error-table row. An exact code wins over `*`.
 

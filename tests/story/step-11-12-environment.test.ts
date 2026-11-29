@@ -69,7 +69,7 @@ test('S12-主线 对照：同一个成员、同样的用例，在管理员登记
   assert.equal(control.stoppedAt, null, '对照走不通，场景有问题：' + stopped(control));
   assert.ok(control.started.code === 0 && control.started.record?.booking !== undefined, '开始工具接受了他的预订：' + control.started.said);
   assert.ok(control.received >= 1, '验证程序的替身收到了这次的作业：' + control.received);
-  assert.ok(control.job !== null && control.job.ended === 'done' && (control.job.rows ?? []).every((row) => row.dynamic_terminal === 'pass'), '作业结束，每条用例通过：' + JSON.stringify(control.job?.rows));
+  assert.ok(control.job !== null && control.job.ended === 'done' && (control.job.rows ?? []).every((row) => row.verdict === 'pass'), '作业结束，每条用例通过：' + JSON.stringify(control.job?.rows));
 });
 
 // ================================================================ the member's own environment: S11-主线 and S12-主线
@@ -132,7 +132,7 @@ test('S12-主线 编译的上机验证在他占用的这套环境上做：验证
   const held = s.attempt;
   await expect(held.stoppedAt === null, async () => '编译走不到上机验证。' + stopped(held) + '\n' + (await controlWords()));
   assert.ok(held.received >= 1, '他登记的这套环境名下的验证程序收到了这份作业：' + held.received);
-  assert.ok(held.job !== null && held.job.ended === 'done' && (held.job.rows ?? []).length > 0 && (held.job.rows ?? []).every((row) => row.dynamic_terminal === 'pass'), '作业结束，每条用例通过：' + JSON.stringify(held.job?.rows));
+  assert.ok(held.job !== null && held.job.ended === 'done' && (held.job.rows ?? []).length > 0 && (held.job.rows ?? []).every((row) => row.verdict === 'pass'), '作业结束，每条用例通过：' + JSON.stringify(held.job?.rows));
 });
 
 // ================================================================ S09-1: an environment the component lists as his to use

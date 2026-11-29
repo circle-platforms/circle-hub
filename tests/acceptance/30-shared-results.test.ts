@@ -36,8 +36,8 @@ before(async()=>{
     'slots.schema.json':{json:{schema:'slots@1',item:{},run:{}}},'SKILL.md':'# 合成视图事实\n由 Hub 核对冻结视图，不调用模型。\n',
     'functions/project.ts':"export default input => ({items:[{id:'summary',label:'视图类型',location:{parser:'json@1',selector:'p/totals'},fields:{schema:input.inputs[0].model.schema}}],warnings:[]});",
     'tables/shape.json':{json:{schema:'structure@1',origin:'合成视图要求',nodes:'$',item:'/item',location:'/location',rules:[{fields:[{path:'/fields/schema',required:true,type:'string'}]}]}},
-    'samples/positive/shape.json':{json:{id:'shape_positive',check:'shape',source:'author',note:'合成正例',subject:{item:'summary',location:source,fields:{schema:'facet-view@1'}},expect:[{verdict:'support'}]}},
-    'samples/negative/shape.json':{json:{id:'shape_negative',check:'shape',source:'author',note:'合成反例',subject:{item:'summary',location:source,fields:{}},expect:[{verdict:'refute',code:'core.structure.required_empty'}]}},
+    'samples/positive/shape.json':{json:{id:'shape_positive',check:'shape',source:'author',note:'合成正例',subject:{item:'summary',location:source,fields:{schema:'facet-view@1'}},expect:[{verdict:'pass'}]}},
+    'samples/negative/shape.json':{json:{id:'shape_negative',check:'shape',source:'author',note:'合成反例',subject:{item:'summary',location:source,fields:{}},expect:[{verdict:'fail',code:'core.structure.required_empty'}]}},
   }});
   bed=await openBed({postgres,packs:[folder],syncOneName:false});
   const author=await bed.user('合成生产者',[pack]);const reader=await bed.user('合成分享读者',[pack]);readerId=reader.principal.id;

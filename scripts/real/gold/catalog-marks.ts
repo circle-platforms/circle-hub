@@ -1,4 +1,4 @@
-import { isAttribution, type Attribution, type Verdict, type Nature, type SourceRole, type Layer, type StaticTerminal, type Acceptance, type ItemHandling } from '../../../contracts/generated/vocabulary.ts';
+import { isAttribution, type Attribution, type Verdict, type Epistemic, type SourceRole, type Layer, type Acceptance, type ItemHandling } from '../../../contracts/generated/vocabulary.ts';
 // Independent cited-command oracle. No Hub or pack implementation is imported.
 // node scripts/real/gold/catalog-marks.ts --tree <locked command XML> --source <mindmap original>
 //   --run <run-show.json> [--submission <original submission bytes>] [--gold <injection gold.json>]
@@ -15,7 +15,7 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { caseGold, caseNodesOf, parseMindMap } from './cases.ts';
 import type { CoreViolationCode } from '../../../contracts/generated/protocol.ts';
 
-export const CATALOG_VALUES: {refute:Verdict;fact:Nature;subject:SourceRole;static:Layer;violation:StaticTerminal;accepted:Acceptance;skipped:ItemHandling;unattributed:Attribution} = {refute:'refute',fact:'fact',subject:'subject',static:'static',violation:'violation',accepted:'accepted',skipped:'skipped',unattributed:'unattributed'};
+export const CATALOG_VALUES: {fail:Verdict;verified:Epistemic;subject:SourceRole;static:Layer;accepted:Acceptance;skipped:ItemHandling;unattributed:Attribution} = {fail:'fail',verified:'verified',subject:'subject',static:'static',accepted:'accepted',skipped:'skipped',unattributed:'unattributed'};
 
 export interface Position { input: string; pointer: string; line?: number; column?: number }
 export interface EvidenceRequest extends Position { fact: string; next_action: string; item?: string; command?: string; related?: Position[]; follow_up?: { program: string; args: string[] } }
@@ -395,7 +395,7 @@ export function compareCatalogMarks(input: { treeXml: string; source: unknown; s
       array(requirement.claims).forEach((claim, k) => {
         if (!object(claim) || !object(claim.statement) || !object(claim.qualifier)) return;
         const statement = claim.statement, qualifier = claim.qualifier;
-        if (statement.verdict !== CATALOG_VALUES.refute || typeof statement.code !== 'string' || !statement.code.startsWith('core.catalog.') || qualifier.nature !== CATALOG_VALUES.fact || qualifier.source_role !== CATALOG_VALUES.subject) { report.summary.ignored_hub_claims++; return; }
+        if (statement.verdict !== CATALOG_VALUES.fail || typeof statement.code !== 'string' || !statement.code.startsWith('core.catalog.') || qualifier.epistemic !== CATALOG_VALUES.verified || qualifier.source_role !== CATALOG_VALUES.subject) { report.summary.ignored_hub_claims++; return; }
         const at = { input: 'run', pointer: `/latest/result/partitions/${partition}/${i}/requirements/${j}/claims/${k}` };
         if (typeof claim.pointer !== 'string') { report.observed.push({item:value.item as string,node:target.id,command:object(statement.data) && typeof statement.data.command === 'string' ? statement.data.command : '',code:statement.code,pointer:'<missing>',output_error:'输出缺字段：pointer'}); return; }
         if (!/^\/phrases\/[0-9]+$/.test(claim.pointer)) { report.summary.ignored_hub_claims++; return; }

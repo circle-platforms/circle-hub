@@ -73,12 +73,12 @@ describe('scenario 27: checks read bound sources by declaration', () => {
 
   const FUNCTION_READS = `export default function (input: { subject?: { refuse?: boolean }; sources: Record<string, string>; unread_sources?: Array<{ reference: string; reason: string }> }) {
   if (input.subject?.refuse === true) {
-    return [{ verdict: 'refute', code: 'toy-check-reads.sample_refute', statement: '样例反驳', grounds: [], tier: 'advisory' }];
+    return [{ verdict: 'fail', code: 'toy-check-reads.sample_refute', statement: '样例反驳', grounds: [], tier: 'advisory' }];
   }
   const keys = Object.keys(input.sources ?? {});
   const unread = input.unread_sources ?? [];
   return [{
-    verdict: 'support',
+    verdict: 'pass',
     statement: \`已读来源 \${keys.length} 份，未读 \${unread.length} 份\`,
     grounds: [],
     tier: 'advisory',
@@ -89,12 +89,12 @@ describe('scenario 27: checks read bound sources by declaration', () => {
 
   const FUNCTION_PLAIN = `export default function (input: { subject?: { refuse?: boolean }; sources: Record<string, string>; unread_sources?: Array<{ reference: string; reason: string }> }) {
   if (input.subject?.refuse === true) {
-    return [{ verdict: 'refute', code: 'toy-check-reads.sample_refute', statement: '样例反驳', grounds: [], tier: 'advisory' }];
+    return [{ verdict: 'fail', code: 'toy-check-reads.sample_refute', statement: '样例反驳', grounds: [], tier: 'advisory' }];
   }
   const keys = Object.keys(input.sources ?? {});
   const unread = input.unread_sources ?? [];
   return [{
-    verdict: 'support',
+    verdict: 'pass',
     statement: \`普通检查看到来源 \${keys.length} 份\`,
     grounds: [],
     tier: 'advisory',
@@ -132,7 +132,7 @@ describe('scenario 27: checks read bound sources by declaration', () => {
       note: '正例',
       subject: { items: [], context: {} },
       sources: { 'src:0000000000000000000000000000000000000000000000000000000000000001': '{"k":1}' },
-      expect: [{ verdict: 'support', tier: 'advisory' }],
+      expect: [{ verdict: 'pass', tier: 'advisory' }],
     });
     await writeSample('negative', 'reads_neg', {
       id: 'reads_neg',
@@ -140,7 +140,7 @@ describe('scenario 27: checks read bound sources by declaration', () => {
       check: 'check_reads',
       note: '反例',
       subject: { refuse: true },
-      expect: [{ verdict: 'refute', code: 'toy-check-reads.sample_refute', tier: 'advisory' }],
+      expect: [{ verdict: 'fail', code: 'toy-check-reads.sample_refute', tier: 'advisory' }],
     });
     await writeSample('positive', 'plain_pos', {
       id: 'plain_pos',
@@ -148,7 +148,7 @@ describe('scenario 27: checks read bound sources by declaration', () => {
       check: 'check_plain',
       note: '正例',
       subject: { items: [], context: {} },
-      expect: [{ verdict: 'support', tier: 'advisory' }],
+      expect: [{ verdict: 'pass', tier: 'advisory' }],
     });
     await writeSample('negative', 'plain_neg', {
       id: 'plain_neg',
@@ -156,7 +156,7 @@ describe('scenario 27: checks read bound sources by declaration', () => {
       check: 'check_plain',
       note: '反例',
       subject: { refuse: true },
-      expect: [{ verdict: 'refute', code: 'toy-check-reads.sample_refute', tier: 'advisory' }],
+      expect: [{ verdict: 'fail', code: 'toy-check-reads.sample_refute', tier: 'advisory' }],
     });
 
     const paths: string[] = [];

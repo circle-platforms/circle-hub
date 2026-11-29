@@ -48,7 +48,7 @@ function uploadText(sha: string): string {
   return resultText('upload_file', UploadFileOutput.parse({ call_result: 'ok', trace: '1'.repeat(32), errors: [], acceptance: 'accepted', reference: `src:${sha}`, sha256: sha, size: 0 }));
 }
 function startText(items: Array<{ id: string; label: string; summary: string; location: string; fields: Record<string, unknown> }>, run: number, record: string, token = '1'.repeat(32)): string {
-  const value = StartRunOutput.parse({ call_result: 'ok', trace: token, errors: [], record, run: { run: `run_${run.toString(36).padStart(26, '0')}`, pack: 'template-gap@1.0.0', pack_digest: sha256Of('synthetic-pack'), target_basis: [], sources: [], requirements: [], items, instructions: '合成规程', instructions_digest: sha256Of('synthetic-instructions'), started_at: '2026-01-01T00:00:00.000Z' }, result: { reference: `rec:${sha256Of(`synthetic-result-${run}`)}`, counts: { delivered: items.length, rejected: 0, quarantined: 0, incomplete: 0, unknown: 0 } } });
+  const value = StartRunOutput.parse({ call_result: 'ok', trace: token, errors: [], record, run: { run: `run_${run.toString(36).padStart(26, '0')}`, pack: 'template-gap@1.0.0', pack_digest: sha256Of('synthetic-pack'), target_basis: [], sources: [], requirements: [], items, instructions: '合成规程', instructions_digest: sha256Of('synthetic-instructions'), started_at: '2026-01-01T00:00:00.000Z' }, result: { reference: `rec:${sha256Of(`synthetic-result-${run}`)}`, counts: { accepted: items.length, rejected: 0, quarantined: 0, pending: 0, unknown: 0 } } });
   return resultText('start_run', value, { paging: true, record });
 }
 function drive(scenario: ReturnType<typeof build>, answerText?: (file: string) => string, options: FakeOptions = {}) {

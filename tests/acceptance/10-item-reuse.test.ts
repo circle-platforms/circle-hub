@@ -64,7 +64,7 @@ describe('scenario 10: item reuse and carry-over', () => {
     assert.equal(answer1.out.acceptance, 'accepted');
 
     const res1 = resultOf(answer1);
-    assert.equal(res1.partitions.delivered.length, 2);
+    assert.equal(res1.partitions.accepted.length, 2);
   });
 
   test('run 2 on revised document: unchanged item gets reuse offer, changed item must be re-judged', async () => {
@@ -106,13 +106,13 @@ describe('scenario 10: item reuse and carry-over', () => {
     assert.equal(answer2.out.acceptance, 'accepted');
 
     const res2 = resultOf(answer2);
-    assert.equal(res2.partitions.delivered.length, 2);
+    assert.equal(res2.partitions.accepted.length, 2);
 
-    // c1's delivered item carried over predecessor's judgment
+    // c1's accepted item carried over predecessor's judgment
     const c1Res = itemResult(res2, c1.id);
-    assert.equal(c1Res.partition, 'delivered');
+    assert.equal(c1Res.partition, 'accepted');
     const c2Res = itemResult(res2, c2.id);
-    assert.equal(c2Res.partition, 'delivered');
+    assert.equal(c2Res.partition, 'accepted');
 
     // Real effects: stored validation result record in database
     const stored = await bed.hub.records.store.find({ key: 'runs.result.run', value: r2.run });

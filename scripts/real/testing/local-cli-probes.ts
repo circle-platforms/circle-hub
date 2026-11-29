@@ -55,7 +55,7 @@ async function fixtureInvocations(
     locks: { pack: `case-compile@${JSON.parse(readFileSync(join(stagedCaseDir, 'pack.json'), 'utf8')).version}`, pack_digest: wbRun.pack_digest, root: wbRun.root },
     coverage: { complete: true, examined: 1, total: 1 },
     partitions: {
-      delivered: [
+      accepted: [
         {
           item: 'fixture-case',
           requirements: REQUIREMENTS.requirements.map((v) => ({
@@ -63,12 +63,12 @@ async function fixtureInvocations(
             status: v.key === 'workbook_verified' ? 'unresolved' : 'satisfied',
             claims:
               v.key === 'commands_known'
-                ? [{ statement: { verdict: 'support', data: { command_catalog: recipe.fields.command_catalog } } }]
+                ? [{ statement: { verdict: 'pass', data: { command_catalog: recipe.fields.command_catalog } } }]
                 : v.key === 'contract_methods'
                   ? [
                       {
                         statement: {
-                          verdict: 'support',
+                          verdict: 'pass',
                           data: { runtime_version: recipe.contract.runtimeVersion, contract_sha256: recipe.contract.pinned.identity },
                         },
                       },

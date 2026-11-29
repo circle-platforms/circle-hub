@@ -54,9 +54,9 @@ test('failure to establish release prevents the next case', async () => {
 });
 test('per case reports always carry the local operation qualifier and preserve observation blocks', () => {
   const observations = [{ description: '合成外部动作', observation: '本次日志里没有这一项的标记', reference: `src:${hash}` }];
-  const qualifier = { nature: 'unknown', provenance: 'projected', marks: ['target_reported', 'report_for_dispatch', 'local_ops_not_excluded'] };
+  const qualifier = { epistemic: 'model_judgment', provenance: 'projected', marks: ['target_reported', 'report_for_dispatch', 'local_ops_not_excluded'] };
   const limits = ['目标对本次派发的报告', '未排除本地操作'];
-  const lines = reportLines({ rows: [{ dynamic_terminal: 'no_verdict', reported_terminal: 'pass', qualifier, limits, missing_fact: '合成完整性缺口', reason: 'integrity_unproven', next_action: '合成管理员补取原件', accepted_as_fact: false }], side_effects: observations });
+  const lines = reportLines({ rows: [{ verdict: 'inconc', reported_verdict: 'pass', qualifier, limits, missing_fact: '合成完整性缺口', reason: 'integrity_unproven', next_action: '合成管理员补取原件', accepted_as_fact: false }], side_effects: observations });
   assert.deepEqual(JSON.parse(lines[0]).qualifier, qualifier); assert.deepEqual(JSON.parse(lines[0]).limits, limits); assert.deepEqual(JSON.parse(lines[1]).side_effects, observations);
 });
 const expectedDocuments = {input_documents:{contract:'synthetic-rules',profile:'synthetic-settings'}, manifest_sha256:hash};
@@ -64,7 +64,7 @@ function verified() {
   return { run: { run, predecessor: run, pack: 'case-compile@2.1.0', items: [{ fields: { autoid: 'synthetic-case' } }], sources: [
     ...[['contract', 'synthetic-rules'], ['profile', 'synthetic-settings'], ['inventory', 'synthetic-inventory']].map(([slot, name]) => ({ slot, external: `doc:doc:${name}@${hash}`, reference: `src:${hash}` })),
     { slot: 'workbook', role: 'artifact_under_verification', reference: `src:${hash}` },
-  ] }, latest: { result: { acceptance: 'accepted', errors: [], partitions: { delivered: [{ requirements: [{ status: 'satisfied' }] }], incomplete: [] } } } };
+  ] }, latest: { result: { acceptance: 'accepted', errors: [], partitions: { accepted: [{ requirements: [{ status: 'satisfied' }] }], pending: [] } } } };
 }
 test('administrative preflight checks exact autoid and executor-declared document bindings and completed verification', () => {
   assert.equal(verification(verified(), 'synthetic-case', expectedDocuments).sha256, hash);
@@ -76,7 +76,7 @@ test('administrative preflight checks exact autoid and executor-declared documen
   assert.throws(()=>verification(verified(),'synthetic-case',missingName));
   const wrongManifest = {...expectedDocuments,manifest_sha256:'b'.repeat(64)};
   assert.throws(()=>verification(verified(),'synthetic-case',wrongManifest));
-  const incomplete = verified(); incomplete.latest.result.partitions.delivered[0].requirements[0].status = 'pending'; assert.throws(() => verification(incomplete, 'synthetic-case', expectedDocuments));
+  const incomplete = verified(); incomplete.latest.result.partitions.accepted[0].requirements[0].status = 'pending'; assert.throws(() => verification(incomplete, 'synthetic-case', expectedDocuments));
 });
 test('real entry point contains no MCP calls generation booking or duration policy', () => {
   const source = readFileSync(new URL('./device-run.ts', import.meta.url), 'utf8');
@@ -113,7 +113,7 @@ test('stage zero hashes parsed defaults and refuses HTTP CA omission digest drif
 });
 
 test('result reporting preserves source qualifications gaps and recovery without replacing them', () => {
-  const row = { reported_terminal: 'pass', dynamic_terminal: 'no_verdict', missing_fact: '缺少同租约连续性', missing_facts: ['continuity'], reason: 'integrity_unproven', next_action: '请管理员核对原租约观察；不得重交', qualifier: { nature: 'unknown', provenance: 'projected', marks: ['target_reported', 'report_for_dispatch', 'local_ops_not_excluded'] }, accepted_as_fact: false, limits: ['目标对本次派发的报告', '未排除本地操作'] };
+  const row = { reported_verdict: 'pass', verdict: 'inconc', missing_fact: '缺少同租约连续性', missing_facts: ['continuity'], reason: 'integrity_unproven', next_action: '请管理员核对原租约观察；不得重交', qualifier: { epistemic: 'model_judgment', provenance: 'projected', marks: ['target_reported', 'report_for_dispatch', 'local_ops_not_excluded'] }, accepted_as_fact: false, limits: ['目标对本次派发的报告', '未排除本地操作'] };
   assert.deepEqual(JSON.parse(reportLines({ rows: [row] })[0]), { case_index: 1, ...row });
   for (const optional of ['reason', 'next_action', 'qualifier', 'accepted_as_fact']) { const without: Record<string, unknown> = { ...row }; delete without[optional]; assert.deepEqual(JSON.parse(reportLines({ rows: [without] })[0]), { case_index: 1, ...without }); }
   assert.throws(() => reportLines({ rows: [{ ...row, limits: ['目标对本次派发的报告'] }] }), /limits/);
@@ -125,16 +125,16 @@ test('result reporting preserves source qualifications gaps and recovery without
 
 test('batch qualifications are derived from each result source rather than a fixed script label', async () => {
   const { batchQualifications } = await import('./device-run.ts');
-  const row = { reported_terminal: 'pass', dynamic_terminal: 'pass', qualifier: { nature: 'judgment', provenance: 'projected', marks: ['target_reported', 'report_for_dispatch'] }, accepted_as_fact: false, limits: ['合成结果限定'] };
+  const row = { reported_verdict: 'pass', verdict: 'pass', qualifier: { epistemic: 'model_judgment', provenance: 'projected', marks: ['target_reported', 'report_for_dispatch'] }, accepted_as_fact: false, limits: ['合成结果限定'] };
   assert.deepEqual(batchQualifications([{ rows: [row], qualifier_marks: ['target_reported'], limits: ['合成批次限定'] }]), [{ case_index: 1, rows: [{ case_index: 1, qualifier: row.qualifier, accepted_as_fact: false, limits: row.limits }], qualifier_marks: ['target_reported'], limits: ['合成批次限定'] }]);
 });
 
 test('producer no verdict rows remain printable and aggregate without optional metadata', async () => {
   const { batchQualifications } = await import('./device-run.ts');
-  for (const reported_terminal of ['pass', null]) {
-    const missing_fact = reported_terminal === null ? '结果通道不完整或条目没有可解释的报告；请管理员只读补取原作业结果' : '结果按派发身份归属尚未认证；该值只转述目标报告';
-    const row = { item: 'synthetic-case', reported_terminal, dynamic_terminal: 'no_verdict', missing_fact, limits: ['目标对本次派发的报告', '未排除本地操作'] };
-    assert.deepEqual(JSON.parse(reportLines({ rows: [row] })[0]), { case_index: 1, reported_terminal, dynamic_terminal: row.dynamic_terminal, missing_fact, limits: row.limits });
+  for (const reported_verdict of ['pass', null]) {
+    const missing_fact = reported_verdict === null ? '结果通道不完整或条目没有可解释的报告；请管理员只读补取原作业结果' : '结果按派发身份归属尚未认证；该值只转述目标报告';
+    const row = { item: 'synthetic-case', reported_verdict, verdict: 'inconc', missing_fact, limits: ['目标对本次派发的报告', '未排除本地操作'] };
+    assert.deepEqual(JSON.parse(reportLines({ rows: [row] })[0]), { case_index: 1, reported_verdict, verdict: row.verdict, missing_fact, limits: row.limits });
     assert.deepEqual(batchQualifications([{ rows: [row], limits: row.limits }]), [{ case_index: 1, rows: [{ case_index: 1, missing_fact, limits: row.limits }], limits: row.limits }]);
     const fields: Record<string, unknown> = JSON.parse(reportLines({ rows: [row] })[0]);
     for (const optional of ['reason', 'next_action', 'qualifier', 'accepted_as_fact']) assert.ok(!Object.hasOwn(fields, optional));

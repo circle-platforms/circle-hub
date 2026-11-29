@@ -107,12 +107,12 @@ test('S12-3 原始用例有歧义，手册、命令树和设备输出都定不�
   assert.equal(s.planAnswer.acceptance, 'accepted', '编译没有停下，提交被受理：\n' + said(s.planAnswer));
   for (const id of [s.a, s.c]) {
     const row = placed(s.planAnswer, s.first.items.get(id)!);
-    assert.equal(row?.partition, 'delivered', id + ' 照常编：' + JSON.stringify(row));
+    assert.equal(row?.partition, 'accepted', id + ' 照常编：' + JSON.stringify(row));
     assert.equal(row?.requirements.find((one) => one.requirement === 'plan')?.status, 'satisfied');
   }
   for (const id of [s.b1, s.b2]) {
     const skipped = placed(s.planAnswer, s.first.items.get(id)!);
-    assert.equal(skipped?.partition, 'incomplete', '定不了的那条没有编成，列为未完成：' + JSON.stringify(skipped?.partition));
+    assert.equal(skipped?.partition, 'pending', '定不了的那条没有编成，列为未完成：' + JSON.stringify(skipped?.partition));
     assert.ok(skipped?.skip_reason?.includes(undecided(id)), '写明缺什么：' + JSON.stringify(skipped?.skip_reason));
     const exits = skipped!.requirements.flatMap((one) => one.layers).map((layer) => layer.exit as { action?: string; audience?: { user?: string } } | undefined).filter((exit) => exit !== undefined);
     assert.ok(exits.length > 0 && exits.every((exit) => exit?.action === 'request' && exit.audience?.user === bed.member.user.id), '问谁：每一项都向使用者发一个请求：' + JSON.stringify(exits));
@@ -131,13 +131,13 @@ test('S12-3 原始用例有歧义：向使用者发的请求是澄清（问他�
 test('S12-3 原始用例有歧义：定不了的几条不拖住别的，其余的照常上机，结果在 Hub 里', T, async () => {
   const s = await ambiguousStory();
   assert.deepEqual(s.job.items.slice().sort(), [s.a, s.c].sort(), '上机的是定得了的两条：' + JSON.stringify(s.job.items));
-  assert.deepEqual((s.job.rows ?? []).map((row) => row.dynamic_terminal), ['pass', 'pass']);
+  assert.deepEqual((s.job.rows ?? []).map((row) => row.verdict), ['pass', 'pass']);
 });
 
 test('S12-3 原始用例有歧义：编译结束时，交付里把定不了的几条一起列出来（各自缺什么），其余的照常交付', T, async () => {
   const s = await ambiguousStory();
   assert.equal(s.delivery.code, 0, '交付没有被拒绝：' + s.delivery.stderr + JSON.stringify(s.delivery.out.hints));
-  assert.deepEqual(s.delivery.summary?.totals, { cases: 4, delivered: 2, failed: 0, unsettled: 0, unrun: 2 }, JSON.stringify(s.delivery.summary?.totals));
+  assert.deepEqual(s.delivery.summary?.totals, { cases: 4, accepted: 2, failed: 0, unsettled: 0, unrun: 2 }, JSON.stringify(s.delivery.summary?.totals));
   for (const id of [s.b1, s.b2]) assert.ok(caseSection(s.delivery.report ?? '', id).includes(undecided(id)), '这一条写明缺什么：\n' + (s.delivery.report ?? '').slice(0, 1200));
 });
 
@@ -204,7 +204,7 @@ test('S12-4 自动化用例里有一条命令不在命令树里：Hub 的核对�
   const { a, compile, answers } = await wrongPlans();
   const row = placed(answers[0], compile.items.get(a)!)!;
   const layers = layersOf(row, 'commands_known');
-  assert.ok(layers.some((layer) => layer.terminal === 'violation'), '命令核对是错误（不通过）：' + JSON.stringify(layers));
+  assert.ok(layers.some((layer) => layer.verdict === 'fail'), '命令核对是错误（不通过）：' + JSON.stringify(layers));
   assert.ok(row.requirements.find((one) => one.requirement === 'commands_known')?.status === 'unsatisfied');
   const error = answers[0].errors.find((one) => one.item === compile.items.get(a) && one.requirement === 'contract_methods');
   assert.ok(error, '错误指到这一条的这项核对：' + said(answers[0]).slice(0, 600));
@@ -217,7 +217,7 @@ test('S12-4 自动化用例里有一个参数超出范围：同样是错误，�
   const { b, compile, answers } = await wrongPlans();
   const row = placed(answers[0], compile.items.get(b)!)!;
   const layers = layersOf(row, 'commands_known');
-  assert.ok(layers.some((layer) => layer.terminal === 'violation'), '超出范围的参数也是错误：' + JSON.stringify(layers));
+  assert.ok(layers.some((layer) => layer.verdict === 'fail'), '超出范围的参数也是错误：' + JSON.stringify(layers));
   const error = answers[0].errors.find((one) => one.item === compile.items.get(b) && one.requirement === 'contract_methods');
   assert.ok(error, '错误指到这一条：' + said(answers[0]).slice(0, 600));
   assert.match(error.message, /第 1 步第 1 个参数/);
@@ -238,11 +238,11 @@ test('S12-4 有轮数上限：一直改不对，到了上限这一条被标成�
   assert.equal(last.result?.rounds.used, last.result?.rounds.max, '改的次数用到了上限：' + JSON.stringify(last.result?.rounds));
   assert.ok((last.result?.rounds.max ?? 0) > 0);
   const stuck = placed(last, compile.items.get(a)!)!;
-  assert.equal(stuck.partition, 'incomplete', '没编成：' + JSON.stringify(stuck.partition));
+  assert.equal(stuck.partition, 'pending', '没编成：' + JSON.stringify(stuck.partition));
   assert.equal(stuck.reason, 'repair_exhausted', '原因是修复轮数用完');
   assert.ok(layersOf(stuck, 'contract_methods').some((layer) => typeof layer.missing === 'string' && layer.missing.length > 0 && (layer.exit as { action?: string } | undefined)?.action === 'request'), '带原因和下一步：' + JSON.stringify(layersOf(stuck, 'contract_methods')));
   const other = placed(last, compile.items.get(b)!)!;
-  assert.equal(other.partition, 'delivered', '其余的照常进行');
+  assert.equal(other.partition, 'accepted', '其余的照常进行');
   assert.equal(other.requirements.find((one) => one.requirement === 'commands_known')?.status, 'satisfied');
   assert.equal(last.errors.find((one) => one.item === compile.items.get(a))?.rounds_left, 0, '提示里剩下的次数是 0');
 });
@@ -339,7 +339,7 @@ const failedCase = (m: Mixed, id: string) => (m.delivery.summary?.cases ?? []).f
 test('S12-5 上机没跑通，原因是自动化用例写错了：设备输出留在 Hub 里，交付里这一条写明未通过、设备输出原话、原因和下一步', T, async () => {
   const m = await mixed();
   const row = (m.job.rows ?? []).find((one) => one.item === m.wrong)!;
-  assert.equal(row.dynamic_terminal, 'fail', '设备报这一条没通过');
+  assert.equal(row.verdict, 'fail', '设备报这一条没通过');
   assert.ok(m.deviceOutput.get(m.wrong)?.includes(DEVICE_LOG.wrong), 'Hub 里留着这一条的设备输出原话：' + m.deviceOutput.get(m.wrong));
   assert.equal(failedCase(m, m.wrong)?.status, 'failed', '交付里这一条是上机未通过');
   const part = caseSection(m.delivery.report ?? '', m.wrong);
@@ -384,10 +384,10 @@ test('S12-5 原因的六个说法：词表里原因的显示文字，就是所�
 test('S12-18 只有一部分跑通：跑通的照常交付，没跑通的逐条写原因和下一步（谁做什么）', T, async () => {
   const m = await mixed();
   assert.equal(m.delivery.code, 0, m.delivery.stderr + JSON.stringify(m.delivery.out.hints));
-  assert.deepEqual(m.delivery.summary?.totals, { cases: 4, delivered: 1, failed: 3, unsettled: 0, unrun: 0 });
+  assert.deepEqual(m.delivery.summary?.totals, { cases: 4, accepted: 1, failed: 3, unsettled: 0, unrun: 0 });
   assert.ok(m.delivery.files.includes('case.xlsx'), '跑通的这一条交付了自动化用例 Excel：' + m.delivery.files.join('、'));
-  assert.equal(failedCase(m, m.pass)?.status, 'delivered');
-  assert.deepEqual((m.volumeJob.rows ?? []).map((row) => [row.item, row.dynamic_terminal]), [[m.pass, 'pass']], '交付的那一卷整卷上机，逐条通过');
+  assert.equal(failedCase(m, m.pass)?.status, 'accepted');
+  assert.deepEqual((m.volumeJob.rows ?? []).map((row) => [row.item, row.verdict]), [[m.pass, 'pass']], '交付的那一卷整卷上机，逐条通过');
   for (const id of [m.wrong, m.original, m.device]) {
     const part = caseSection(m.delivery.report ?? '', id);
     assert.ok(part.includes('原因') && part.includes('下一步'), id + ' 写明原因和下一步：\n' + part);
@@ -458,7 +458,7 @@ test('S12-5 有轮数上限：同一条改了三份不同内容仍没跑通，�
       const compile = await bed.startCompile({ cases, booking: booked.run, autoid: x });
       await bed.handIn(compile, { [x]: { step } });
       const verification = await bed.verify(compile);
-      assert.equal((await bed.settle(verification)).rows?.[0]?.dynamic_terminal, 'fail');
+      assert.equal((await bed.settle(verification)).rows?.[0]?.verdict, 'fail');
       compiles.push(compile);
       runs.push(verification.run);
     }
@@ -500,7 +500,7 @@ function noneePassed() {
 test('S12-19 一条都没跑通：逐条写原因和下一步，最后说明测试环境有没有释放', T, async () => {
   const { cases, delivery, heldAfter } = await noneePassed();
   assert.equal(delivery.code, 0, delivery.stderr + JSON.stringify(delivery.out.hints));
-  assert.deepEqual(delivery.summary?.totals, { cases: 2, delivered: 0, failed: 2, unsettled: 0, unrun: 0 });
+  assert.deepEqual(delivery.summary?.totals, { cases: 2, accepted: 0, failed: 2, unsettled: 0, unrun: 0 });
   assert.ok(!delivery.files.includes('case.xlsx'), '没有可交付的自动化用例 Excel');
   for (const one of cases) {
     const part = caseSection(delivery.report ?? '', one.autoid!);
@@ -570,7 +570,7 @@ test('S12-9 中途设备死机：已经跑完的那一条，结果保留（通�
   const s = await diedStory();
   const row = (s.job.rows ?? []).find((one) => one.item === s.ids[0])!;
   assert.ok(row?.evidence?.log !== undefined, '这一条的设备输出留着');
-  assert.equal(row.dynamic_terminal, 'pass', '跑完的这一条的结果保留，不因为后面的设备死机而丢：' + JSON.stringify(row));
+  assert.equal(row.verdict, 'pass', '跑完的这一条的结果保留，不因为后面的设备死机而丢：' + JSON.stringify(row));
 });
 
 test('S12-9 中途设备死机：没跑的两条不丢，各有一条记录，写明没有跑到', T, async () => {
@@ -578,7 +578,7 @@ test('S12-9 中途设备死机：没跑的两条不丢，各有一条记录，�
   assert.deepEqual((s.job.rows ?? []).map((one) => one.item), s.ids, '三条都有记录');
   for (const id of s.ids.slice(1)) {
     const row = (s.job.rows ?? []).find((one) => one.item === id)!;
-    assert.notEqual(row.dynamic_terminal, 'pass');
+    assert.notEqual(row.verdict, 'pass');
     assert.ok(typeof row.missing_fact === 'string' && row.missing_fact.length > 0 && typeof row.next_action === 'string', id + ' 写明缺什么、下一步：' + JSON.stringify(row));
   }
 });
@@ -897,7 +897,7 @@ test('S12-17 他中途停下时设备上已经有一份在跑：停就停了，�
   assert.ok(s.stopped.said !== null, noStop(s.stopped));
   assert.equal(s.jobAfterStop?.ended, null, '回答出来的时候，那一份还在跑，没有等它');
   assert.equal(s.jobAtEnd.ended, 'done', '设备跑完以后，Hub 收下了结果：' + JSON.stringify([s.jobAtEnd.ended, s.jobAtEnd.outcome]));
-  assert.deepEqual((s.jobAtEnd.rows ?? []).map((row) => row.dynamic_terminal), ['pass'], '那一条的结果留在 Hub 里');
+  assert.deepEqual((s.jobAtEnd.rows ?? []).map((row) => row.verdict), ['pass'], '那一条的结果留在 Hub 里');
   assert.equal(s.sends.atEnd, s.sends.atStop, '停下以后没有再向设备发任何东西');
 });
 
@@ -1006,7 +1006,7 @@ test('S09-8 编译不绑定某一个大模型：他中途换了客户端和模�
     const second = await bed.handIn(compile, { [b]: { step: 'widget health interval pool-a 59' } }, { session: 'story-client-two', model: 'scripted-model-two', identity: { model_id: 'story-model-two', model_family_id: 'story-family-two' } });
     assert.equal(second.acceptance, 'accepted', said(second).slice(0, 300));
     assert.equal(second.result?.run, compile.planRun, '还是同一个运行');
-    for (const id of [a, b]) assert.equal(placed(second, compile.items.get(id)!)?.partition, 'delivered', id + ' 的结果都在');
+    for (const id of [a, b]) assert.equal(placed(second, compile.items.get(id)!)?.partition, 'accepted', id + ' 的结果都在');
     assert.ok(first.record !== undefined && (await bed.read(first.record)) !== null, '换模型之前的结果还读得到');
   } finally {
     await bed.release(booked.run);
@@ -1026,7 +1026,7 @@ test('S12-22 编译正常结束（全部跑通）：测试环境自动释放，�
     assert.ok((await bed.held()).length > 0, '交付之前，环境还是他占着');
     const delivery = await bed.deliver(compile, [verification.run], {});
     assert.equal(delivery.code, 0, delivery.stderr + JSON.stringify(delivery.out.hints));
-    assert.deepEqual(delivery.summary?.totals, { cases: 2, delivered: 2, failed: 0, unsettled: 0, unrun: 0 });
+    assert.deepEqual(delivery.summary?.totals, { cases: 2, accepted: 2, failed: 0, unsettled: 0, unrun: 0 });
     assert.deepEqual(await bed.held(), [], '交付完成，环境已经释放');
     assert.equal((delivery.out.booking as { state?: string } | undefined)?.state, 'released');
   } finally {

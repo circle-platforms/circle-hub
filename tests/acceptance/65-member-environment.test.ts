@@ -230,7 +230,7 @@ describe('scenario 65: a member\'s environment is one environment for the compon
     assert.equal(attempt.started.asked, false, 'the start tool did not ask him which booking');
     assert.equal(attempt.booking, booking, 'the compile is on the booking he took through the component');
     assert.ok(attempt.received >= 1, 'the stand-in of the verification program received the work: ' + attempt.received);
-    assert.ok(attempt.job !== null && attempt.job.ended === 'done' && (attempt.job.rows ?? []).length > 0 && (attempt.job.rows ?? []).every((row) => row.dynamic_terminal === 'pass'), JSON.stringify(attempt.job?.rows));
+    assert.ok(attempt.job !== null && attempt.job.ended === 'done' && (attempt.job.rows ?? []).length > 0 && (attempt.job.rows ?? []).every((row) => row.verdict === 'pass'), JSON.stringify(attempt.job?.rows));
   });
 
   // ---------------------------------------------------------------- sharing is the assignment of the executor

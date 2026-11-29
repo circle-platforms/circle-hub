@@ -19,46 +19,84 @@ export function buildFixtures() {
     for (const [index, { name, record: r }] of templates.entries()) {
         const old = json(name === 'underdetermined' ? '../mindmaps/tiny.km.json' : '../mindmaps/review-150.km.json');
         let selected: any = null;
-        const visit = (n: any) => { if (!selected && n.data?.text === r.contract.intent.text && n.children?.some((c: any) => c.data?.text === r.contract.expectation.text))
+        const visit = (n: any) => { if (!selected && n.data?.text === r.test_objective.text && n.children?.some((c: any) => c.data?.text === r.expected_results.statement.text))
             selected = structuredClone(n); for (const c of n.children ?? [])
             visit(c); };
         visit(old.root);
         if (!selected)
             throw new Error('synthetic author span absent: ' + name);
-        selected.data = { ...selected.data, id: 'case-' + (index + 1), autoid: r.case.id, auto: 'YES', compile_layout: 'case_body_expectations' };
-        selected.children = [selected.children.find((c: any) => c.data.text === r.contract.expectation.text)];
+        selected.data = { ...selected.data, id: 'case-' + (index + 1), autoid: r.test_case_identifier.id, auto: 'YES', compile_layout: 'case_body_expectations' };
+        selected.children = [selected.children.find((c: any) => c.data.text === r.expected_results.statement.text)];
         selected.children[0].data.id = 'expected-' + (index + 1);
         const document = { root: { data: { id: 'synthetic-root', text: 'ORBIT / COMET synthetic recomposition' }, children: [selected] }, template: 'right', theme: 'classic', version: '1.4.43' }, sourceRef = put('author-' + name + '.km.json', document), actionRef = sourceRef + '/kityminder@1/n/' + selected.data.id, expectRef = sourceRef + '/kityminder@1/n/' + selected.children[0].data.id;
-        r.case = { id: r.case.id, source_ref: sourceRef, source_path: 'tests/fixtures/recompose/author-' + name + '.km.json', node: 'n/' + selected.data.id };
-        r.contract.intent.quote_ref = actionRef;
-        r.contract.expectation.quote_ref = expectRef;
-        r.contract.method.sources = r.contract.method.kind === 'missing' ? [] : [expectRef];
-        r.atoms = [{ id: 'a1', kind: 'action', text: r.contract.intent.text, quote_ref: actionRef, span: [0, r.contract.intent.text.length] }, { id: 'a2', kind: 'expectation', text: r.contract.expectation.text, quote_ref: expectRef, span: [0, r.contract.expectation.text.length] }];
-        r.ledgers.original = r.atoms.map((a: any) => ({ atom: a.id, text: a.text, quote_ref: a.quote_ref, span: a.span }));
-        for (const slot of r.expectation_slots) {
-            slot.atom = 'a2';
-            slot.evidence = slot.knowledge_location === 'genuinely_missing' ? [] : [expectRef];
+        r.test_case_identifier = { id: r.test_case_identifier.id, node: 'n/' + selected.data.id, source_ref: sourceRef, source_path: 'tests/fixtures/recompose/author-' + name + '.km.json' };
+        r.test_objective.quote_ref = actionRef;
+        r.expected_results.statement.quote_ref = expectRef;
+        r.expected_results.method.sources = r.expected_results.method.kind === 'missing' ? [] : [expectRef];
+        r.traceability.source_atoms = [
+            { id: 'a1', kind: 'action', text: r.test_objective.text, quote_ref: actionRef, span: [0, r.test_objective.text.length] },
+            { id: 'a2', kind: 'expectation', text: r.expected_results.statement.text, quote_ref: expectRef, span: [0, r.expected_results.statement.text.length] }
+        ];
+        for (const slot of r.expected_results.slots) {
+            slot.atom_id = 'a2';
+            slot.evidence_refs = slot.knowledge_location === 'genuinely_missing' ? [] : [expectRef];
         }
-        for (const c of r.sources.candidates ?? [])
+        for (const c of r.traceability.candidates ?? [])
             c.ref = candidateRef;
-        r.sources.governing = [{ kind: 'spec', ref: govRef, version: '1.0', authority: 'product-declared' }, ...(name === 'conflict' ? [{ kind: 'spec', ref: conflictRef, version: '1.1', authority: 'product-declared' }] : [])];
-        for (const atom of r.atoms)
-            if (!r.sources.states.some((s: any) => s.atom === atom.id))
-                r.sources.states.unshift({ atom: atom.id, state: 'settled', adjudicated_by: null, reason: '原始动作存在，等待实际独立裁定凭证', exit: null });
-        for (const state of r.sources.states) {
-            if (state.state === 'settled') {
-                state.adjudicated_by = null;
-                state.exit = { action: '交编写阶段消费已受理重组记录', object: state.atom, owner: '编写模型', due: '编写提交之前' };
+        r.traceability.governing_sources = name === 'underdetermined'
+            ? []
+            : [{ kind: 'spec', ref: govRef, version: '1.0', authority: 'product-declared' }, ...(name === 'conflict' ? [{ kind: 'spec', ref: conflictRef, version: '1.1', authority: 'product-declared' }] : [])];
+        r.traceability.requirement_refs = r.traceability.governing_sources.map((g: any) => g.ref);
+        for (const atom of r.traceability.source_atoms)
+            if (!r.preconditions.some((p: any) => p.atom_id === atom.id))
+                r.preconditions.unshift({ id: 'pre-' + atom.id, atom_id: atom.id, summary: '原始动作存在，等待实际独立裁定凭证', status: 'declared', source_refs: [atom.quote_ref], adjudication_state: 'settled', adjudicated_by: null, exit: null });
+        for (const pre of r.preconditions) {
+            const atom = r.traceability.source_atoms.find((a: any) => a.id === pre.atom_id);
+            if (pre.adjudication_state === 'settled') {
+                pre.status = 'declared';
+                pre.adjudicated_by = null;
+                pre.source_refs = atom ? [atom.quote_ref] : [];
+                pre.exit = { action: '交编写阶段消费已受理重组记录', object: pre.atom_id, owner: '编写模型', due: '编写提交之前' };
             }
-            if (state.state === 'conflict') {
-                state.conflicts = [govRef, conflictRef];
-                state.conflict_field = 'orbit.mode';
-                state.exit.owner = policy.adjudication_owner;
+            if (pre.adjudication_state === 'conflict') {
+                pre.status = 'unmet';
+                pre.source_refs = [govRef, conflictRef];
+                pre.conflicts = [govRef, conflictRef];
+                pre.conflict_field = 'orbit.mode';
+                pre.exit.owner = policy.adjudication_owner;
             }
-            if (state.state === 'missing_prerequisite')
-                state.prerequisites = [actionRef];
+            if (pre.adjudication_state === 'missing_prerequisite') {
+                pre.status = 'missing';
+                pre.source_refs = [actionRef];
+            }
+            if (pre.adjudication_state === 'underdetermined') {
+                pre.status = 'missing';
+                pre.source_refs = [];
+            }
         }
-        r.ledgers.adapted = r.ledgers.adapted.map((a: any) => ({ ...a, action: 'parameter_change', text: r.contract.intent.text, commands: [r.contract.intent.text], equivalence_refs: [paramRef], source_of_value: actionRef, authority: paramRef }));
+        r.test_inputs.actions = r.test_inputs.actions.map((a: any) => ({
+            ...a,
+            text: r.test_objective.text,
+            quote_ref: actionRef,
+            span: [0, r.test_objective.text.length],
+            ...(a.adaptation ? {
+                adaptation: {
+                    ...a.adaptation,
+                    action: 'parameter_change',
+                    adapted_text: r.test_objective.text,
+                    commands: [r.test_objective.text],
+                    command_refs: [paramRef],
+                    equivalence_refs: [paramRef],
+                    source_of_value: actionRef,
+                    authority: paramRef
+                }
+            } : {}),
+            parameter_bindings: []
+        }));
+        r.postconditions = (r.postconditions ?? []).map((post: any) => ({
+            ...post,
+            source_refs: post.policy_expectation === 'restore_to_initial' ? [paramRef] : []
+        }));
         put('recompose-' + name + '.json', r);
     }
     put('bed-b.json', json('templates/bed-b.json'));

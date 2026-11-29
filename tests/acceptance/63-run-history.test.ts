@@ -47,7 +47,7 @@ describe('scenario 63: a run lists the earlier target verifications of the subje
     await journal.append(binding, 'reservation', 'validate', 'completed', { binding });
     if (end === 'running') return id;
     if (end === 'not_sent') { await journal.append(binding, 'complete', 'validate', 'completed', { done: true, outcome: 'not_dispatched', submit_invoked: false, public_reason: '合成：没有发出' }); return id; }
-    const rows = items.map((item) => ({ item, dynamic_terminal: end.effective.verdict, accepted_as_fact: false, qualifier: { nature: 'judgment', marks: ['target_reported', 'report_for_dispatch', 'local_ops_not_excluded'] }, missing_facts: [] }));
+    const rows = items.map((item) => ({ item, verdict: end.effective.verdict, accepted_as_fact: false, qualifier: { epistemic: 'model_judgment', marks: ['target_reported', 'report_for_dispatch', 'local_ops_not_excluded'] }, missing_facts: [] }));
     const projection = await bed.hub.records.artifacts.ingest({ bytes: canonicalBytes({ job: id, sha256: workbook, rows }), mediaType: 'application/json', origin: { generated: { generator: 'dispatch@1', inputs: [] } }, author: { user: null }, provenanceType: 'projected', visibility: { readers: [runner.principal.id], admins: true, packs: [], shareable: false } });
     await journal.append(binding, 'result', 'read_back', 'completed', { reference: `src:${projection.body.sha256}` });
     await journal.append(binding, 'complete', 'read_back', 'completed', { done: true, outcome: 'effective', ended_at: end.effective.at });
@@ -79,8 +79,8 @@ describe('scenario 63: a run lists the earlier target verifications of the subje
     assert.deepEqual(listed, {
       schema: 'run-history@1', run: now.run, subjects: [SUBJECT], limit: 8, complete: true,
       runs: [
-        { run: second.run, started_at: second.started_at, build: second.build ?? null, jobs: [{ job: secondJob, plan_run: plan2.run, ended_at: '2026-11-19T03:00:00.000Z', outcome: 'effective', rows: items(second).map((item) => ({ item, dynamic_terminal: 'pass' })) }] },
-        { run: first.run, started_at: first.started_at, build: first.build ?? null, jobs: [{ job: firstJob, plan_run: plan1.run, ended_at: '2026-11-18T03:00:00.000Z', outcome: 'effective', rows: items(first).map((item) => ({ item, dynamic_terminal: 'fail' })) }] },
+        { run: second.run, started_at: second.started_at, build: second.build ?? null, jobs: [{ job: secondJob, plan_run: plan2.run, ended_at: '2026-11-19T03:00:00.000Z', outcome: 'effective', rows: items(second).map((item) => ({ item, verdict: 'pass' })) }] },
+        { run: first.run, started_at: first.started_at, build: first.build ?? null, jobs: [{ job: firstJob, plan_run: plan1.run, ended_at: '2026-11-18T03:00:00.000Z', outcome: 'effective', rows: items(first).map((item) => ({ item, verdict: 'fail' })) }] },
       ],
     }, 'the two runs of this subject whose job took effect, newest first; the job never sent, the one still running, the other subject and the other writer stay out');
 
@@ -90,8 +90,8 @@ describe('scenario 63: a run lists the earlier target verifications of the subje
 
     const jobs = await fetch(`${bed.hub.url}/run-export/${second.run}/jobs`, { headers: { authorization: `Bearer ${writer.token}` } });
     assert.equal(jobs.status, 200, await jobs.clone().text());
-    const exported = await jobs.json() as { jobs: Array<{ job: string; outcome: string; rows: Array<{ item: string; dynamic_terminal: string }> }> };
-    assert.deepEqual(exported.jobs.map((row) => [row.job, row.outcome, row.rows.map((r) => [r.item, r.dynamic_terminal])]), [[secondJob, 'effective', items(second).map((item) => [item, 'pass'])]]);
+    const exported = await jobs.json() as { jobs: Array<{ job: string; outcome: string; rows: Array<{ item: string; verdict: string }> }> };
+    assert.deepEqual(exported.jobs.map((row) => [row.job, row.outcome, row.rows.map((r) => [r.item, r.verdict])]), [[secondJob, 'effective', items(second).map((item) => [item, 'pass'])]]);
 
     const others = RunHistoryExport.parse(await (await history((await review(otherClient, SUBJECT)).run, other.token)).json());
     assert.deepEqual(others.runs.map((run) => run.run), [theirs.run]);

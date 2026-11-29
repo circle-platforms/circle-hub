@@ -69,7 +69,7 @@ describe('scenario 61: a writer reads what a booked device prints for a read-onl
   });
 
   const inputs = { inventory: { external: 'doc:doc:bed-topology' } };
-  type ReadRun = { run: string; device_reads: Array<{ statement: { text: string; verdict?: string; data?: Record<string, unknown> }; qualifier: { nature: string; marks: string[]; provenance: string }; grounds: string[]; warrant: { id: string } }>; sources: Array<{ reference: string }> };
+  type ReadRun = { run: string; device_reads: Array<{ statement: { text: string; verdict?: string; data?: Record<string, unknown> }; qualifier: { epistemic: string; marks: string[]; provenance: string }; grounds: string[]; warrant: { id: string } }>; sources: Array<{ reference: string }> };
   let booking: string;
 
   test('an executor that did not opt in reads nothing: the answer is an unknown with the next step, and the device is left alone', async () => {
@@ -81,7 +81,7 @@ describe('scenario 61: a writer reads what a booked device prints for a read-onl
     assert.equal(asked.isError, false, asked.text.slice(0, 1200));
     const run = (asked.out as { run: ReadRun }).run;
     assert.equal(run.device_reads.length, 1);
-    assert.deepEqual([run.device_reads[0]!.qualifier.nature, run.device_reads[0]!.statement.verdict], ['unknown', 'unknown']);
+    assert.deepEqual([run.device_reads[0]!.qualifier.epistemic, run.device_reads[0]!.statement.verdict], ['verified', 'inconc']);
     assert.match(run.device_reads[0]!.statement.text, /这台执行器没有声明可以按请求读设备。下一步：管理员用 executor update .*probes\.read/);
     assert.match(asked.text, /这台执行器没有声明可以按请求读设备/);
     assert.deepEqual(called, [], 'not one request reached the gateway');
@@ -104,7 +104,7 @@ describe('scenario 61: a writer reads what a booked device prints for a read-onl
     assert.equal(run.device_reads.length, 1, 'one observation per request');
     const [claim] = run.device_reads;
     assert.deepEqual([claim!.statement.data?.line, claim!.statement.data?.device, claim!.statement.data?.output], ['inspect peers', '/beds/0/devices/0', KNOWN['inspect peers']]);
-    assert.deepEqual([claim!.qualifier.nature, claim!.qualifier.provenance, claim!.warrant.id], ['fact', 'observed', 'dispatch.device_read@1']);
+    assert.deepEqual([claim!.qualifier.epistemic, claim!.qualifier.provenance, claim!.warrant.id], ['verified', 'observed', 'dispatch.device_read@1']);
     assert.ok(claim!.qualifier.marks.includes('target_reported') && claim!.qualifier.marks.includes('local_ops_not_excluded'));
     assert.ok(claim!.grounds.length === 2 && run.sources.every((source) => !claim!.grounds.includes(source.reference)), 'the stored answer and text are grounds of the claim; neither is a source bound to the run');
     const stored = (await bed.hub.records.store.find({ key: INDEX.runId, value: run.run, kind: 'run', limit: 1 })).items[0]!.body as { device_reads?: unknown[]; leases?: unknown[] };
@@ -119,7 +119,7 @@ describe('scenario 61: a writer reads what a booked device prints for a read-onl
     const shaped = await client.call('start_run', { pack: 'test-bed', inputs, predecessor: booking, parameters: { action: 'read', booking, device: 'afamx0', line: 'inspect peers; frobnicate' } });
     assert.equal(shaped.isError, false, shaped.text.slice(0, 1200));
     const [unknown] = (shaped.out as { run: ReadRun }).run.device_reads;
-    assert.equal(unknown!.qualifier.nature, 'unknown');
+    assert.deepEqual([unknown!.qualifier.epistemic, unknown!.statement.verdict], ['verified', 'inconc']);
     assert.match(unknown!.statement.text, /没有读设备：bed-a\/afamx0：这一行不符合执行器声明的只读命令形状/);
     const levelled = await client.call('start_run', { pack: 'test-bed', inputs, predecessor: booking, parameters: { action: 'read', booking, device: 'afamx0', line: 'inspect peers', mode: 'level-a' } });
     assert.equal(levelled.isError, true, 'a read has no level');

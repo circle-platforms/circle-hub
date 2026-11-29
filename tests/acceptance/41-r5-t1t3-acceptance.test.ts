@@ -91,11 +91,11 @@ describe('T1-2 测试脑图评审全链合成版', () => {
     assert.equal(locRes.isError, false, locRes.text);
     assert.equal(locRes.out.call_result, 'ok');
     const prodResult = locRes.out.result!;
-    assert.ok(prodResult.counts.delivered > 0);
+    assert.ok(prodResult.counts.accepted > 0);
 
     const nodeRes = await client.call('get_nodes', { reference: prodResult.reference });
     const full = JSON.parse(nodeRes.out.content!.text!);
-    const locItem = full.partitions.delivered[0];
+    const locItem = full.partitions.accepted[0];
     const locClaim = locItem.requirements.find((r: any) => r.requirement === 'location').claims[0];
     assert.equal(locClaim.statement.data.line, '7.1');
     assert.ok(locClaim.statement.data.train);
@@ -167,7 +167,7 @@ describe('T1-2 测试脑图评审全链合成版', () => {
         };
       }),
       cross_item: [
-        { nature: 'judgment', statement: '结论 PARTIAL', grounds: [], code: 'PARTIAL', rank: 'P4' },
+        { epistemic: 'model_judgment', statement: '结论 PARTIAL', grounds: [], code: 'PARTIAL', rank: 'P4' },
       ],
     };
 
@@ -237,7 +237,7 @@ describe('T1-2 测试脑图评审全链合成版', () => {
         };
       }),
       cross_item: [
-        { nature: 'judgment', statement: '结论 PARTIAL', grounds: [], code: 'PARTIAL', rank: 'P4' },
+        { epistemic: 'model_judgment', statement: '结论 PARTIAL', grounds: [], code: 'PARTIAL', rank: 'P4' },
       ],
     };
 
@@ -271,7 +271,7 @@ describe('T1-2 测试脑图评审全链合成版', () => {
       model: REPORTER,
       items: reportRun.items.map((it) => ({ item: it.id, handling: 'handled', slots: {} })),
       cross_item: [
-        { nature: 'judgment', statement: '终稿报告结论：部分正确，等级 P4', grounds: [], code: 'PARTIAL', rank: 'P4' },
+        { epistemic: 'model_judgment', statement: '终稿报告结论：部分正确，等级 P4', grounds: [], code: 'PARTIAL', rank: 'P4' },
       ],
     });
     assert.equal(reportSubmit.isError, false, reportSubmit.text);
@@ -340,13 +340,13 @@ describe('T1-2 测试脑图评审全链合成版', () => {
           },
         })),
         cross_item: [
-          { nature: 'judgment', statement: '结论 PASS', grounds: [], code: 'PASS', rank: 'P3' },
+          { epistemic: 'model_judgment', statement: '结论 PASS', grounds: [], code: 'PASS', rank: 'P3' },
         ],
       };
 
       const res = await verifierClient.call('submit_result', payload);
       assert.equal(res.isError, false);
-      const refutes = res.out.result?.cross_item.filter((c) => c.statement.verdict === 'refute') ?? [];
+      const refutes = res.out.result?.cross_item.filter((c) => c.statement.verdict === 'fail') ?? [];
       assert.ok(
         refutes.some((c) => c.statement.code === 'case-review-verify.pass_with_refuted'),
         `expected pass_with_refuted claim, got: ${JSON.stringify(refutes)}`,
@@ -369,12 +369,12 @@ describe('T1-2 测试脑图评审全链合成版', () => {
         model: REPORTER,
         items: reportRun.items.map((it) => ({ item: it.id, handling: 'handled', slots: {} })),
         cross_item: [
-          { nature: 'judgment', statement: '结论 1', grounds: [], code: 'PARTIAL', rank: 'P4' },
-          { nature: 'judgment', statement: '多余的结论 2', grounds: [], code: 'PASS', rank: 'P4' },
+          { epistemic: 'model_judgment', statement: '结论 1', grounds: [], code: 'PARTIAL', rank: 'P4' },
+          { epistemic: 'model_judgment', statement: '多余的结论 2', grounds: [], code: 'PASS', rank: 'P4' },
         ],
       });
       assert.equal(submitRes.isError, false);
-      const refutes = submitRes.out.result?.cross_item.filter((c) => c.statement.verdict === 'refute') ?? [];
+      const refutes = submitRes.out.result?.cross_item.filter((c) => c.statement.verdict === 'fail') ?? [];
       assert.ok(
         refutes.some((c) => c.statement.code === 'case-review-report.multiple_verdicts'),
         `expected multiple_verdicts refutation, got: ${JSON.stringify(refutes)}`,

@@ -13,11 +13,11 @@ const result = (): { [key: string]: Json } => ({
   ],
   rounds: { used: 0, max: 2 },
   partitions: {
-    delivered: [],
-    incomplete: [
+    accepted: [],
+    pending: [
       {
         item: 'i2',
-        requirements: [{ requirement: 'r2', status: 'unsatisfied', layers: [{ layer: 'static', terminal: 'unchecked', exit: { due: '2026-11-17T03:43:15.911Z', who: 'admin' } }] }],
+        requirements: [{ requirement: 'r2', status: 'unsatisfied', layers: [{ layer: 'static', verdict: 'none', exit: { due: '2026-11-17T03:43:15.911Z', who: 'admin' } }] }],
       },
     ],
     quarantined: [],
@@ -41,7 +41,7 @@ describe('normalization', () => {
     const replayed = mutate((r) => {
       r.trace = '0123456789abcdef0123456789abcdef';
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      (((r.partitions as any).incomplete[0].requirements[0].layers[0] as any).exit as any).due = '2026-11-16T10:00:00.000Z';
+      (((r.partitions as any).pending[0].requirements[0].layers[0] as any).exit as any).due = '2026-11-16T10:00:00.000Z';
     });
     const comparison = compareResults(result(), replayed);
     assert.equal(comparison.same, true);
@@ -109,25 +109,25 @@ describe('fields', () => {
   test('an item that moved between partitions is a removal from one and an addition to the other', () => {
     const replayed = mutate((r) => {
       const partitions = r.partitions as { [key: string]: Json[] };
-      partitions.delivered = partitions.rejected;
+      partitions.accepted = partitions.rejected;
       partitions.rejected = [];
     });
     const comparison = compareResults(result(), replayed);
     assert.deepEqual(comparison.diffs.map((d) => [d.field, d.kind, d.path, d.label]), [
-      ['partitions', 'added', '/partitions/delivered/0', 'item=i1'],
+      ['partitions', 'added', '/partitions/accepted/0', 'item=i1'],
       ['partitions', 'removed', '/partitions/rejected/0', 'item=i1'],
     ]);
   });
 
-  test('a layer terminal deep in a partition is named by item, requirement and layer', () => {
+  test('a layer verdict deep in a partition is named by item, requirement and layer', () => {
     const replayed = mutate((r) => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      ((r.partitions as any).incomplete[0].requirements[0].layers[0] as any).terminal = 'violation';
+      ((r.partitions as any).pending[0].requirements[0].layers[0] as any).verdict = 'fail';
     });
     const comparison = compareResults(result(), replayed);
     assert.equal(comparison.diffs.length, 1);
     assert.equal(comparison.diffs[0].field, 'partitions');
-    assert.equal(comparison.diffs[0].path, '/partitions/incomplete/0/requirements/0/layers/0/terminal');
+    assert.equal(comparison.diffs[0].path, '/partitions/pending/0/requirements/0/layers/0/verdict');
     assert.equal(comparison.diffs[0].label, 'item=i2 requirement=r2 layer=static');
   });
 

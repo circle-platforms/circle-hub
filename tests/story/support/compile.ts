@@ -346,12 +346,12 @@ export interface Verification {
 /** One job of a run as the member reads it (the run-export door of Circle's local tools). */
 export interface JobRow {
   item: string;
-  dynamic_terminal: string;
+  verdict: string;
   missing_fact?: string;
   missing_facts?: string[];
   next_action?: string;
   evidence?: { log?: string; sessions?: Record<string, string> };
-  report_check?: { mapped_terminal?: string; [key: string]: unknown };
+  report_check?: { mapped_verdict?: string; [key: string]: unknown };
   [key: string]: unknown;
 }
 export interface Job {
@@ -771,7 +771,7 @@ async function buildBed(): Promise<CompileBed> {
               items: recomposing.out.run!.items.map((item) => {
                 const atoms = Array.isArray((item.fields as Record<string, unknown>).atoms) ? ((item.fields as Record<string, unknown>).atoms as Array<{ reference?: string }>) : [];
                 const data = recordFor(item as never, { method: { kind: 'declared', text: '配置健康检查命令后核对预期输出', sources: [atoms[0]?.reference ?? item.location], basis: '作者步骤已给出可执行命令和预期输出' } }, 'synthetic-scripted-model');
-                return { item: item.id, handling: 'handled', context: sha256Hex('recomposition context of ' + item.id + ' ' + JSON.stringify(data.atoms)), slots: { record: [{ text: '合成重组判断', quotes: (data.atoms as Array<{ quote_ref: string; text: string }>).map((one) => ({ reference: one.quote_ref, text: one.text })), data }] } };
+                return { item: item.id, handling: 'handled', context: sha256Hex('recomposition context of ' + item.id + ' ' + JSON.stringify(data.traceability?.source_atoms)), slots: { record: [{ text: '合成重组判断', quotes: ((data.traceability?.source_atoms ?? []) as Array<{ quote_ref: string; text: string }>).map((one) => ({ reference: one.quote_ref, text: one.text })), data }] } };
               }),
             });
             if (recomposed.out.acceptance === 'accepted') recomposition = { run: recomposing.out.run!.run, runRef: recomposing.out.record!, resultRef: recomposed.out.record!, started: recomposing.out };

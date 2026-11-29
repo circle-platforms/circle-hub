@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync, existsSync, mkdirSync, readdirSync, chmodSync, lstatSync, renameSync, writeFileSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { REQUIREMENT_STATUS, VERDICT,REASON,labelOf } from '../../../contracts/generated/vocabulary.ts';
+import { REQUIREMENT_STATUS, REASON, labelOf } from '../../../contracts/generated/vocabulary.ts';
 import {commandCatalogDeclaration} from '../gold/compile-check.ts';
 import { regressionDocGold } from '../gold/regression-doc.ts';
 import { object, locatedDrafts, decodeCommandXml, commandDomains } from '../gold/command-domains.ts';
@@ -45,7 +45,7 @@ function lockEvidence(path:string):void {
 function gates(c:Comparison) {
   const p=c.parameters,q=c.quoteOracle;
   return {commands:!!p&&p.domains.items.length>0&&p.domains.items.every(i=>i.comparison==='equal'&&!i.hasUnknown),
-    quotes:q.shapes.length===0&&q.details.length>0&&q.counts.refute===0&&q.counts.unknown===0&&q.items.every(i=>i.comparison==='equal'),
+    quotes:q.shapes.length===0&&q.details.length>0&&q.counts.fail===0&&q.counts.inconc===0&&q.items.every(i=>i.comparison==='equal'),
     origins:q.details.length>0&&q.details.every(d=>d.category==='fix'||d.category==='manual')};
 }
 export async function runBatch(config:Pairings,options:BatchOptions,deps:BatchDeps):Promise<{code:number;text:string;totals:Record<string,number>}> {
@@ -71,7 +71,7 @@ export async function runBatch(config:Pairings,options:BatchOptions,deps:BatchDe
   if(readdirSync(out).length!==0)throw new Error('output is not empty');chmodSync(out,0o700);
   const preflightDir=join(out,'pair-1');mkdirSync(preflightDir,{mode:0o700});
   try{await deps.assertAdmin(preflightDir);}catch{lockEvidence(preflightDir);return {code:2,text:'配对 1：输入不通过；字段 token；admin_preflight',totals:{pairs:config.pairings.length,completed:0,failed:1,defects:0}};}
-  const lines:string[]=[],totals:Record<string,number>={pairs:config.pairings.length,completed:0,known_step_rule_items:0,known_simplified_match_items:0,command_gate_pass:0,quote_gate_pass:0,origin_gate_pass:0,duplicate_gate_pass:0,design_gaps:0,defects:0,failed:0,recovery_actions:0,drafts:0,commands:0,domain_support:0,domain_refute:0,domain_unknown:0,quote_support:0,quote_refute:0,quote_unknown:0,paraphrased:0,head_draft:0,head_doc:0,head_shared:0,pair_draft:0,pair_doc:0,pair_shared:0,parameter_same:0,parameter_different:0,parameter_absent:0,expected_verbatim:0,necessary_only:0,expected_branch_affected:0};
+  const lines:string[]=[],totals:Record<string,number>={pairs:config.pairings.length,completed:0,known_step_rule_items:0,known_simplified_match_items:0,command_gate_pass:0,quote_gate_pass:0,origin_gate_pass:0,duplicate_gate_pass:0,design_gaps:0,defects:0,failed:0,recovery_actions:0,drafts:0,commands:0,domain_pass:0,domain_fail:0,domain_inconc:0,quote_pass:0,quote_fail:0,quote_inconc:0,paraphrased:0,head_draft:0,head_doc:0,head_shared:0,pair_draft:0,pair_doc:0,pair_shared:0,parameter_same:0,parameter_different:0,parameter_absent:0,expected_verbatim:0,necessary_only:0,expected_branch_affected:0};
   for(const [position,pair] of config.pairings.entries()) {
     const ordinal=position+1,dir=join(out,`pair-${ordinal}`);mkdirSync(dir,{recursive:true,mode:0o700});
     const pairLine=lines.length;
@@ -186,7 +186,7 @@ export async function runBatch(config:Pairings,options:BatchOptions,deps:BatchDe
       totals.drafts+=locatedDrafts(submission).length;
       const params=comparison.parameters!;
       totals.commands+=Object.values(params.domains.counts).reduce((n,v)=>n+v,0);
-      for(const verdict of VERDICT.slice(0,3)){totals[`domain_${verdict}`]+=params.domains.counts[verdict];totals[`quote_${verdict}`]+=comparison.quoteOracle.counts[verdict];}
+      for(const verdict of ['pass','fail','inconc'] as const){totals[`domain_${verdict}`]+=params.domains.counts[verdict];totals[`quote_${verdict}`]+=comparison.quoteOracle.counts[verdict];}
       totals.paraphrased+=comparison.quoteOracle.paraphrased;totals.expected_verbatim+=comparison.quoteOracle.expectedVerbatim;totals.necessary_only+=comparison.quoteOracle.necessaryOnly;
       totals.parameter_same+=params.same;totals.parameter_different+=params.different;totals.parameter_absent+=params.absent;
       for(const [target,counts] of Object.entries(comparison.quoteOracle.targets))for(const [verdict,count] of Object.entries(counts)){const key=`quote_${target}_${verdict}`;totals[key]=(totals[key]??0)+count;}
@@ -214,9 +214,9 @@ export async function runBatch(config:Pairings,options:BatchOptions,deps:BatchDe
   const ratio=(a:number,b:number)=>b?`${(100*a/b).toFixed(1)}%`:'集合为空';
   lines.push(`汇总：配对 ${totals.pairs}；已处理 ${totals.completed}；待补证 ${totals.design_gaps}；确定缺陷 ${totals.defects}；不通过 ${totals.failed}；草稿 ${totals.drafts}；命令 ${totals.commands}；自动补证动作 ${totals.recovery_actions}`);
   lines.push(`命令名双向重叠 ${ratio(totals.head_shared,totals.head_draft)}/${ratio(totals.head_shared,totals.head_doc)}；命令参数组合双向重叠 ${ratio(totals.pair_shared,totals.pair_draft)}/${ratio(totals.pair_shared,totals.pair_doc)}（只报告）`);
-  lines.push(`取值域：支持 ${totals.domain_support}；反驳 ${totals.domain_refute}；暂态待补证 ${totals.domain_unknown}；引文：支持 ${totals.quote_support}；反驳 ${totals.quote_refute}；暂态待补证 ${totals.quote_unknown}；改写 ${totals.paraphrased}`);
+  lines.push(`取值域：支持 ${totals.domain_pass}；反驳 ${totals.domain_fail}；暂态待补证 ${totals.domain_inconc}；引文：支持 ${totals.quote_pass}；反驳 ${totals.quote_fail}；暂态待补证 ${totals.quote_inconc}；改写 ${totals.paraphrased}`);
   lines.push(`参数组合累计：相同 ${totals.parameter_same}；同命令名异参 ${totals.parameter_different}；文档无命令名 ${totals.parameter_absent}；期望文字逐字 ${totals.expected_verbatim}；仅必要条件 ${totals.necessary_only}`);
-  for(const target of ['fix','defect_other','manual','other','unknown_defect_field','unknown_target'])lines.push(`引文来源累计 ${target}：支持 ${totals[`quote_${target}_support`]??0}；反驳 ${totals[`quote_${target}_refute`]??0}；暂态待补证 ${totals[`quote_${target}_unknown`]??0}`);
+  for(const target of ['fix','defect_other','manual','other','unknown_defect_field','unknown_target'])lines.push(`引文来源累计 ${target}：支持 ${totals[`quote_${target}_pass`]??0}；反驳 ${totals[`quote_${target}_fail`]??0}；暂态待补证 ${totals[`quote_${target}_inconc`]??0}`);
   lines.push(`命令与参数：${totals.command_gate_pass===totals.pairs?'通过':'不通过'}；通过配对 ${totals.command_gate_pass}/${totals.pairs}；逐步判差异条目 ${totals.known_step_rule_items}；简化匹配差异条目 ${totals.known_simplified_match_items}（默认非零退出）`);
   lines.push(`引文：${totals.quote_gate_pass===totals.pairs?'通过':'不通过'}；通过配对 ${totals.quote_gate_pass}/${totals.pairs}`);
   lines.push(`引文来源：${totals.origin_gate_pass===totals.pairs?'通过':'不通过'}；通过配对 ${totals.origin_gate_pass}/${totals.pairs}`);

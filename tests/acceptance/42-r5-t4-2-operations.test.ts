@@ -133,7 +133,7 @@ describe('scenario 42: T4-2 and T6 operation evidence through the capture hook a
     const entries = await world.bed.hub.hub.knowledge.feeding?.entries(reader.principal, world.productId);
     const stored = entries?.find(row => row.body.schema === 'fed-pitfall@1' && row.body.object === feeding.object);
     assert.equal(stored?.validity, 'valid');
-    assert.equal(stored?.claim.qualifier.nature, 'unknown');
+    assert.equal(stored?.claim.qualifier.epistemic, 'model_judgment');
     assert.equal(stored?.claim.qualifier.provenance, 'client_captured');
     // Scenario 37 covers a changed quote; operation-records.test.ts covers a model-supplied version.
   });

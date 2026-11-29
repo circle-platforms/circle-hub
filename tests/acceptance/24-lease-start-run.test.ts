@@ -43,7 +43,7 @@ export default function project(_input: unknown): unknown {
     ],
   };
 
-  const CHECK_FUNCTION = "export default function check(input: unknown): unknown {\n  const subject = (input as { subject?: { context?: { refused?: boolean } } }).subject;\n  return subject?.context?.refused === true\n    ? [{ verdict: 'refute', code: 'PLACEHOLDER_CODE', statement: '占位探针反驳（合成）', grounds: [], tier: 'advisory' }]\n    : [{ verdict: 'support', statement: '占位探针（合成）', grounds: [], tier: 'advisory' }];\n}\n";
+  const CHECK_FUNCTION = "export default function check(input: unknown): unknown {\n  const subject = (input as { subject?: { context?: { refused?: boolean } } }).subject;\n  return subject?.context?.refused === true\n    ? [{ verdict: 'fail', code: 'PLACEHOLDER_CODE', statement: '占位探针反驳（合成）', grounds: [], tier: 'advisory' }]\n    : [{ verdict: 'pass', statement: '占位探针（合成）', grounds: [], tier: 'advisory' }];\n}\n";
 
   before(async () => {
     postgres = await startPostgres();
@@ -67,10 +67,10 @@ export default function project(_input: unknown): unknown {
       writeFile(join(dir, 'samples', 'positive', `${id}.json`), `${JSON.stringify({ id, source: 'author', check: 'probe', note, subject: { items: [], context: {} }, expect }, null, 2)}\n`);
     await mkdir(join(dir, 'samples', 'positive'), { recursive: true });
     await mkdir(join(dir, 'samples', 'negative'), { recursive: true });
-    await sample('probe_positive', '合成正例：占位探针给一个支持', [{ verdict: 'support', tier: 'advisory' }]);
+    await sample('probe_positive', '合成正例：占位探针给一个支持', [{ verdict: 'pass', tier: 'advisory' }]);
     await writeFile(
       join(dir, 'samples', 'negative', 'probe_negative.json'),
-      `${JSON.stringify({ id: 'probe_negative', source: 'author', check: 'probe', note: '合成反例：本检查不会反驳，样例给出一个期待中的反驳以证明准入真的运行了检查', subject: { items: [], context: { refused: true } }, expect: [{ verdict: 'refute', tier: 'advisory' }] }, null, 2)}\n`,
+      `${JSON.stringify({ id: 'probe_negative', source: 'author', check: 'probe', note: '合成反例：本检查不会反驳，样例给出一个期待中的反驳以证明准入真的运行了检查', subject: { items: [], context: { refused: true } }, expect: [{ verdict: 'fail', tier: 'advisory' }] }, null, 2)}\n`,
     );
     // The manifest lists every file (including the samples) sorted by path.
     const { createHash } = await import('node:crypto');
@@ -114,8 +114,8 @@ export default function project(_input: unknown): unknown {
       );
       await mkdir(join(dir2, 'samples', 'positive'), { recursive: true });
       await mkdir(join(dir2, 'samples', 'negative'), { recursive: true });
-      await writeFile(join(dir2, 'samples', 'positive', 'probe_positive.json'), `${JSON.stringify({ id: 'probe_positive', source: 'author', check: 'probe', note: '合成正例', subject: { items: [], context: {} }, expect: [{ verdict: 'support', tier: 'advisory' }] }, null, 2)}\n`);
-      await writeFile(join(dir2, 'samples', 'negative', 'probe_negative.json'), `${JSON.stringify({ id: 'probe_negative', source: 'author', check: 'probe', note: '合成反例', subject: { items: [], context: { refused: true } }, expect: [{ verdict: 'refute', tier: 'advisory' }] }, null, 2)}\n`);
+      await writeFile(join(dir2, 'samples', 'positive', 'probe_positive.json'), `${JSON.stringify({ id: 'probe_positive', source: 'author', check: 'probe', note: '合成正例', subject: { items: [], context: {} }, expect: [{ verdict: 'pass', tier: 'advisory' }] }, null, 2)}\n`);
+      await writeFile(join(dir2, 'samples', 'negative', 'probe_negative.json'), `${JSON.stringify({ id: 'probe_negative', source: 'author', check: 'probe', note: '合成反例', subject: { items: [], context: { refused: true } }, expect: [{ verdict: 'fail', tier: 'advisory' }] }, null, 2)}\n`);
       const paths: string[] = [];
       const walk2 = async (base: string): Promise<void> => {
         for (const entry of await readdir(join(dir2, base), { withFileTypes: true })) {

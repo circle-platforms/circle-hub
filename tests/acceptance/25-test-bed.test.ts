@@ -62,7 +62,7 @@ const DUPLICATE = {
 
 interface Claim {
   statement: { text: string; data?: unknown; verdict?: string };
-  qualifier?: { nature?: string };
+  qualifier?: { epistemic?: string };
   warrant?: Record<string, unknown>;
 }
 
@@ -365,8 +365,8 @@ describe('scenario 25: test-bed search, facts and acquire through the real Hub',
     const d=ExecutorDefinition.parse({...raw,credential:'${secret:DEMO_OWNERSHIP_AUTH}',probes,refused_tools:['synthetic_admin_reset'],allowed_tools:[...raw.allowed_tools,'inspect_seat'],target:'owned',resources:[key],manifest_sha256:sha});
     assert.deepEqual(registrationMissing(d),[]);
     const verification=newId('run');const plan=newId('run');const digest=sha256Hex('synthetic ownership workflow');
-    const fact={requirement:'workbook_verified',statement:{verdict:'support',text:'合成核验事实',data:{plan_run:plan,sha256:payload.body.sha256,autoids:['synthetic-case'],bed:{id:'owned',manifest_sha256:sha},build:'synthetic-10.6',generator:'synthetic-workflow@1.0.0'}},qualifier:{nature:'fact'},warrant:{producer:'function',id:'synthetic.verify@1'},validity:{status:'valid'}};
-    const detail={run:{...(booked.body as object),run:verification,pack:'synthetic-workflow@1.0.0',pack_digest:digest,runner:b.user.id,predecessor:plan,items:[{id:'synthetic-item'}],sources:[{reference:`src:${payload.body.sha256}`,slot:'synthetic-artifact',role:'artifact_under_verification'},{reference:`src:${sha}`,role:'expected'}]},submissions:[],latest:{record:sha256Hex('synthetic validation'),result:{run:verification,acceptance:'accepted',errors:[],partitions:{delivered:[{item:'synthetic-item',requirements:[{requirement:'workbook_verified',status:'satisfied',claims:[fact]}]}],rejected:[],incomplete:[],quarantined:[]},cross_item:[]}}} as unknown as import('../../hub/ports.ts').RunDetail;
+    const fact={requirement:'workbook_verified',statement:{verdict:'pass',text:'合成核验事实',data:{plan_run:plan,sha256:payload.body.sha256,autoids:['synthetic-case'],bed:{id:'owned',manifest_sha256:sha},build:'synthetic-10.6',generator:'synthetic-workflow@1.0.0'}},qualifier:{epistemic:'verified'},warrant:{producer:'function',id:'synthetic.verify@1'},validity:{status:'valid'}};
+    const detail={run:{...(booked.body as object),run:verification,pack:'synthetic-workflow@1.0.0',pack_digest:digest,runner:b.user.id,predecessor:plan,items:[{id:'synthetic-item'}],sources:[{reference:`src:${payload.body.sha256}`,slot:'synthetic-artifact',role:'artifact_under_verification'},{reference:`src:${sha}`,role:'expected'}]},submissions:[],latest:{record:sha256Hex('synthetic validation'),result:{run:verification,acceptance:'accepted',errors:[],partitions:{accepted:[{item:'synthetic-item',requirements:[{requirement:'workbook_verified',status:'satisfied',claims:[fact]}]}],rejected:[],pending:[],quarantined:[]},cross_item:[]}}} as unknown as import('../../hub/ports.ts').RunDetail;
     const runs={getRun:async(by:import('../../hub/records/api.ts').Principal,id:string)=>id===verification?detail:id===plan?{...detail,run:{...detail.run,run:plan,predecessor:booking}}:bed.hub.hub.runs.getRun(by,id)};
     const allowed=effectsDocument({target:'owned',manifest_sha256:sha,build:'synthetic-10.6',sha256:payload.body.sha256,items:['synthetic-case'],generator:'synthetic-workflow@1.0.0'});
     const workflows={byDigest:async()=>({pack:{id:'synthetic-workflow',version:'1.0.0',digest},requirements:[{key:'workbook_verified',required:true,target:'item',accepted_producer:'fact'}],readJson:async()=>allowed}) as unknown as import('../../hub/ports.ts').LoadedWorkflow};
