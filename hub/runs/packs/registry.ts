@@ -40,6 +40,8 @@ import { manifestDigest, readPackDirectory } from './directory.ts';
 import { Extractor, type Extraction, type StagedTree, type TamperEvent } from './extract.ts';
 import type { ImportPolicy } from './imports.ts';
 import { packJsonReader, parseDeclarations } from './load.ts';
+import { outOfDateText } from '../engine/old-pack.ts';
+import { retiredVocabularyInPackFile } from '../../../contracts/src/stored-vocabulary.ts';
 import { problem } from './problems.ts';
 import { needsSandbox, refusalsOf, runPublishCheck } from './samples.ts';
 import { removeTree } from './tree.ts';
@@ -706,7 +708,17 @@ class Registry implements PackRegistry {
       if (bytes === null) throw new IntegrityError(`包文件 ${entry.path} 的原件缺失；请从备份恢复`, { detail: { digest, path: entry.path } });
       files.set(entry.path, bytes);
     }
-    const declarations = parseDeclarations(record.body.kind, files);
+    let declarations: PackDeclarations;
+    try { declarations = parseDeclarations(record.body.kind, files); } catch (error) {
+      // A version published before model 97 whose declarations hold a retired word: say which version, and what to do.
+      const at = error instanceof IntegrityError && typeof error.detail.path === 'string' ? error.detail.path : null;
+      const bytes = at === null ? undefined : files.get(at);
+      let where: string | null = null;
+      if (at !== null && bytes !== undefined) { try { where = retiredVocabularyInPackFile(at, JSON.parse(new TextDecoder().decode(bytes))); } catch { where = null; } }
+      if (where === null) throw error;
+      const text = outOfDateText(`${record.body.pack}@${record.body.version}`, where, null);
+      throw new IntegrityError(text.message, { fix: text.fix, detail: { pack_out_of_date: true, pack: record.body.pack, version: record.body.version, digest, path: at } });
+    }
     this.#declarationCache.set(digest, declarations);
     return declarations;
   }

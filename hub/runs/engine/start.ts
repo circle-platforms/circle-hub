@@ -34,6 +34,7 @@ import type { CallContext, LoadedWorkflow, Untraced } from '../../ports.ts';
 import { parseReference, prefetchReferences, recReference, resolveReference } from '../../refs/api.ts';
 import type { EngineContext } from './deps.ts';
 import { Refusal, describe, missing, protocolError, unavailable } from './errors.ts';
+import { outOfDateRefusal, outOfDateText, retiredVocabularyOf } from './old-pack.ts';
 import { step } from '../../telemetry/api.ts';
 import { HubReadFailure } from './retry-read.ts';
 import { productionEvaluationInput, evaluate, type Evaluation } from './evaluate.ts';
@@ -568,8 +569,10 @@ async function authorizedStart(
   requestDigest: string,
   variables: VariableSnapshot,
 ): Promise<StartRunDetail> {
-  const workflow = await step('load-workflow', () => ctx.deps.workflows.forUser(user, input.pack,input.pack_space,call.authority));
+  const workflow = await step('load-workflow', () => ctx.deps.workflows.forUser(user, input.pack,input.pack_space,call.authority).catch((error: unknown) => { throw outOfDateRefusal(error) ?? error; }));
   if (workflow === null || workflow.pack.kind !== 'workflow') throw await packMissing(ctx, user, input.pack, workflow, input.pack_space);
+  const retired = retiredVocabularyOf(workflow);
+  if (retired !== null) { const text = outOfDateText(`${workflow.pack.id}@${workflow.pack.version}`, retired, null); throw new Refusal([protocolError('SUBMISSION_SCHEMA_VIOLATION', text.message, { path: '/pack', fix: text.fix })]); }
   if(isPersonalSpace(workflow.pack.space)&&personalWorkflowProblems(workflow.workflow,workflow.effects).length)throw new Refusal([personalCapabilityError()]);
   const declaration=PublishableRequirementsFile.safeParse({schema:'requirements@1',requirements:workflow.requirements});
   if(!declaration.success){

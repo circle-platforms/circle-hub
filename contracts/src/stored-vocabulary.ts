@@ -627,7 +627,7 @@ function claimTokens(tokens: readonly string[], from: number, out: string[]): st
 }
 
 /**
- * A JSON Pointer into a stored record, as the older Hub wrote it (\`rec:<digest>#/partitions/delivered/2\`), as a pointer into
+ * A JSON Pointer into a stored record, as the older Hub wrote it (`rec:<digest>#/partitions/delivered/2`), as a pointer into
  * the body that is read now. Tokens already in the current vocabulary come back as they are. Null when the place no longer
  * exists as one place: two old terminals that one verdict now counts together cannot be told apart in a distribution.
  */
@@ -669,4 +669,42 @@ export function translateRecordPointer(kind: string, schema: string, tokens: rea
     if (tokens[1] === 'rows' && tokens[3] === 'dynamic_terminal') return ['detail', 'rows', tokens[2], 'verdict', ...tokens.slice(4)];
   }
   return copy;
+}
+
+// ---------------------------------------------------------------- what is not converted: pack content published before model 97
+
+/** The verdict words the check outcomes of a pack used before model 97. */
+export const RETIRED_VERDICTS = ['support', 'refute', 'unknown', 'abstain'] as const;
+const RETIRED_VERDICT_SET: ReadonlySet<string> = new Set(RETIRED_VERDICTS);
+
+/**
+ * Whether a JSON file of a published pack still holds a word model 97 retired, in the position the pack shapes give it: the
+ * expected verdict of a sample, the outcome an expected refutation of a requirement names, the verdict an empty range gives. A pack
+ * is code and declarations, not a record: nothing of it is converted, since what its functions return cannot be; a version published
+ * before this change is refused where it is used (named, with the next step). Returns the position and the word, or null.
+ */
+export function retiredVocabularyInPackFile(path: string, value: unknown): string | null {
+  if (!isObj(value)) return null;
+  if (path === 'requirements.json' && Array.isArray(value.requirements)) {
+    for (const [index, row] of value.requirements.entries()) {
+      const overrides = isObj(row) && isObj(row.expected) && Array.isArray(row.expected.overrides) ? row.expected.overrides : [];
+      for (const [at, override] of overrides.entries()) if (isObj(override) && override.outcome === 'refute') return `${path} 的 /requirements/${index}/expected/overrides/${at}/outcome 写着 refute`;
+    }
+  }
+  if (path.startsWith('samples/') && Array.isArray(value.expect)) {
+    for (const [at, row] of value.expect.entries()) if (isObj(row) && typeof row.verdict === 'string' && RETIRED_VERDICT_SET.has(row.verdict)) return `${path} 的 /expect/${at}/verdict 写着 ${row.verdict}`;
+  }
+  if (path.startsWith('tables/') && Array.isArray(value.checks)) {
+    for (const [at, row] of value.checks.entries()) {
+      const empty = isObj(row) && isObj(row.threshold) ? row.threshold.empty : undefined;
+      if (empty === 'refute' || empty === 'support') return `${path} 的 /checks/${at}/threshold/empty 写着 ${empty}`;
+    }
+  }
+  return null;
+}
+
+/** The retired verdict words a pack function returned, read from the structure of what it returned (an array of objects with a verdict). */
+export function retiredVerdictsReturned(output: unknown): string[] {
+  if (!Array.isArray(output)) return [];
+  return [...new Set(output.flatMap((row) => (isObj(row) && typeof row.verdict === 'string' && RETIRED_VERDICT_SET.has(row.verdict) ? [row.verdict] : [])))];
 }

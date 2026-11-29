@@ -13,6 +13,9 @@ import {
   VERDICT_BY_OLD_MAPPED_TERMINAL,
   VERDICT_BY_OLD_ROUND_TERMINAL,
   VERDICT_BY_OLD_VERDICT,
+  RETIRED_VERDICTS,
+  retiredVerdictsReturned,
+  retiredVocabularyInPackFile,
   translateRecordPointer,
   upcastExecutorDefinition,
   upcastProjection,
@@ -376,4 +379,35 @@ test('the converted fixtures read with the strict shapes of the current Hub', ()
   assert.ok(Claim.safeParse(convert('claim', 'claim@1', clone(old.claim)).body).success);
   assert.ok(RunRecord.safeParse(convert('run', 'run@1', clone(old.hubRun)).body).success);
   assert.ok(Submission.safeParse(convert('submission', 'submission@1', clone(old.submission)).body).success);
+});
+
+// ---------------------------------------------------------------- what is not converted: a pack published before model 97
+
+test('the retired words in a pack file are found by the position the pack shapes give them', () => {
+  assert.deepEqual([...RETIRED_VERDICTS], ['support', 'refute', 'unknown', 'abstain']);
+  assert.equal(retiredVocabularyInPackFile('samples/positive/a.json', { expect: [{ verdict: 'pass' }, { verdict: 'unknown', reason: 'missing_input' }] }), 'samples/positive/a.json 的 /expect/1/verdict 写着 unknown');
+  assert.equal(retiredVocabularyInPackFile('samples/negative/a.json', { expect: [{ verdict: 'fail', code: 'x.y' }] }), null);
+  assert.equal(retiredVocabularyInPackFile('requirements.json', { requirements: [{ key: 'a' }, { key: 'b', expected: { overrides: [{ when: {}, outcome: 'refute', codes: ['x'] }] } }] }), 'requirements.json 的 /requirements/1/expected/overrides/0/outcome 写着 refute');
+  assert.equal(retiredVocabularyInPackFile('requirements.json', { requirements: [{ key: 'b', expected: { overrides: [{ when: {}, outcome: 'fail', codes: ['x'] }] } }] }), null);
+  assert.equal(retiredVocabularyInPackFile('tables/ranges.json', { checks: [{ threshold: { empty: 'support' } }] }), 'tables/ranges.json 的 /checks/0/threshold/empty 写着 support');
+  assert.equal(retiredVocabularyInPackFile('tables/ranges.json', { checks: [{ threshold: { empty: 'pass' } }] }), null);
+  // by position, not by key name: a verdict of another axis, a file of another place
+  assert.equal(retiredVocabularyInPackFile('samples/fidelity.json', { steps: [{ verdict: 'preserved' }, { verdict: 'changed' }] }), null);
+  assert.equal(retiredVocabularyInPackFile('policies/x.json', { expect: [{ verdict: 'support' }] }), null);
+  assert.deepEqual(retiredVerdictsReturned([{ verdict: 'refute' }, { verdict: 'refute' }, { verdict: 'pass' }, { verdict: 'unknown' }, 'x']), ['refute', 'unknown']);
+  assert.deepEqual(retiredVerdictsReturned([{ verdict: 'pass' }]), []);
+  assert.deepEqual(retiredVerdictsReturned({ verdict: 'support' }), []);
+});
+
+test('the wire takes the current words only: the shapes refuse what the older Hub wrote', () => {
+  assert.equal(Claim.safeParse(oldClaim({ verdict: 'support', nature: 'fact' })).success, false);
+  assert.equal(Claim.safeParse(oldClaim({ nature: 'fact' })).success, false);
+  const submission = { run: 'run_01jacd5z8q3w7v9h2k4m6n8p0r', model: 'm@1', items: [], cross_item: [{ nature: 'fact', statement: 's', grounds: ['src:' + SHA + '/mindmap@1/n1'] }] };
+  assert.equal(Submission.safeParse(submission).success, false);
+  assert.equal(Submission.safeParse({ ...submission, cross_item: [{ epistemic: 'verified', statement: 's', grounds: ['src:' + SHA + '/mindmap@1/n1'] }] }).success, true);
+  const withChecks = (verdict: string) => ({ ...submission, cross_item: [], checks: [{ requirement: 'r', interpreter: 'values', table: { kind: 'values' }, samples: [{ item: 'i1', expect: [{ verdict }] }] }] });
+  assert.equal(Submission.safeParse(withChecks('support')).success, false);
+  const old = JSON.parse(readFileSync(new URL('../../tests/fixtures/legacy-vocabulary/contract-fixtures.old.json', import.meta.url), 'utf8')).values;
+  assert.equal(RunRecord.safeParse(old.hubRun).success, false, 'a run of the older words is read through the conversion, never taken from the wire');
+  assert.equal(StoredValidationResult.safeParse(old.accepted).success, false);
 });

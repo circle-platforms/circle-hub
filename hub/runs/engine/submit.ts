@@ -36,6 +36,7 @@ import type { CallContext, LoadedWorkflow, Untraced } from '../../ports.ts';
 import { parseReference, recReference } from '../../refs/api.ts';
 import type { EngineContext } from './deps.ts';
 import { describe, missingError, protocolError, unavailableError } from './errors.ts';
+import { outOfDateRefusal, outOfDateText, retiredVocabularyOf } from './old-pack.ts';
 import { evaluate, type RuntimeAdmission } from './evaluate.ts';
 import { buildScope, createResolver, recordBytes, resolveSubmission } from './exact.ts';
 import type { AuthorOrigin, ProducerOrigin } from './independence.ts';
@@ -211,7 +212,7 @@ async function submitLocked(ctx: EngineContext, user: Principal, args: Record<st
   const owner = keyOwner(run);
   const successors = (await successorsOf(store, run.run)).filter((s) => packIdOf(s.body.pack) === packIdOf(run.pack) && keyOwner(s.body) === owner);
   const eligible=!refresh&&parserError===null&&management===null&&successors.length===0;
-  const frozenWorkflow=eligible&&sessionNow===null?await ctx.deps.workflows.byDigest(run.pack_digest,run.pack_space):undefined;
+  const frozenWorkflow=eligible&&sessionNow===null?await ctx.deps.workflows.byDigest(run.pack_digest,run.pack_space).catch((error:unknown)=>{if(outOfDateRefusal(error)!==null)return undefined;throw error;}):undefined;
   const useCached=eligible&&(sessionNow!==null||frozenWorkflow!==undefined&&frozenWorkflow!==null&&frozenWorkflow.requirements.every(t=>t.independent_of===undefined));
   const late = await resolveLateInputs(ctx, run);
   const repeat = !useCached ? null : await resultForObserver(ctx, run.run, received.digest, sessionNow, modelNow, late);
@@ -265,11 +266,23 @@ async function submitLocked(ctx: EngineContext, user: Principal, args: Record<st
     await action({acceptance:'not_accepted',codes:['RUN_ABANDONED'],repair:[],result:saved.digest,extra:{refusal:'RUN_ABANDONED'}});
     return answerOf(saved.body);
   }
-  const workflow = frozenWorkflow===undefined?await ctx.deps.workflows.byDigest(run.pack_digest,run.pack_space):frozenWorkflow;
+  let workflow: Awaited<ReturnType<typeof ctx.deps.workflows.byDigest>>;
+  try { workflow = frozenWorkflow===undefined?await ctx.deps.workflows.byDigest(run.pack_digest,run.pack_space):frozenWorkflow; } catch (error) {
+    const refusal = outOfDateRefusal(error);
+    if (refusal === null) throw error;
+    await action({ acceptance: 'not_accepted', codes: ['SUBMISSION_SCHEMA_VIOLATION'], repair: [], result: null, extra: { refusal: 'pack_out_of_date' } });
+    return { call_result: 'error', acceptance: 'not_accepted', errors: refusal.errors.map((row) => ({ ...row, path: '/run' })) };
+  }
   if (workflow === null) {
     ctx.log({ traceId: call.traceId, run: run.run, what: 'submit_result', detail: `pack version ${run.pack} (${run.pack_digest}) is no longer loadable` });
     await action({ acceptance: 'not_accepted', codes: ['SOURCE_READ_FAILED'], repair: [], result: null });
     return { call_result: 'error', acceptance: 'not_accepted', errors: [protocolError('SOURCE_READ_FAILED', `运行 ${run.run} 锁定的任务包版本 ${run.pack} 读不出来`, { path: '/run', fix: '请管理员从备份恢复这个任务包版本后原样重交' })] };
+  }
+  const retired = retiredVocabularyOf(workflow);
+  if (retired !== null) {
+    const text = outOfDateText(run.pack, retired, run.run);
+    await action({ acceptance: 'not_accepted', codes: ['SUBMISSION_SCHEMA_VIOLATION'], repair: [], result: null, extra: { refusal: 'pack_out_of_date' } });
+    return { call_result: 'error', acceptance: 'not_accepted', errors: [protocolError('SUBMISSION_SCHEMA_VIOLATION', text.message, { path: '/run', fix: text.fix })] };
   }
   // A job of the run that has not ended verifies the run's latest accepted result again before its submit. While it runs,
   // the same submission reads progress from the stored result, and a different one is kept as received but not validated,

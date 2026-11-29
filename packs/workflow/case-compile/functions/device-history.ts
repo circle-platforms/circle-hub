@@ -134,3 +134,9 @@ export function priorDeviceHistory(file: DeviceHistoryFile | null, autoid: strin
   const ordered = passed > 0 ? [entries[passed], ...entries.slice(0, passed), ...entries.slice(passed + 1)] : entries;
   return { ...empty('available'), entries: ordered.slice(0, HISTORY_MAX_ENTRIES).map(({ order: _order, ...entry }, at) => { if (at > 0) delete entry.passed_commands; return entry; }) };
 }
+
+/** Whether a history file was written by the previous version of the tool: its rows still carry the verdict under the word model 97 replaced (dynamic_terminal). */
+export function olderHistoryFile(value: unknown): boolean {
+  if (!isRecord(value) || !isRecord(value.answer) || !Array.isArray(value.answer.runs)) return false;
+  return value.answer.runs.some((run) => isRecord(run) && Array.isArray(run.jobs) && run.jobs.some((job) => isRecord(job) && Array.isArray(job.rows) && job.rows.some((row) => isRecord(row) && Object.hasOwn(row, 'dynamic_terminal'))));
+}

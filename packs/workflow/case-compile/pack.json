@@ -284,8 +284,8 @@
     },
     {
       "path": "functions/device-history.ts",
-      "sha256": "a3d6c5d4b20ed13e46fee25b3c206456d2d9e41935295af571170ebfc3864be5",
-      "size": 9368
+      "sha256": "ccd61a48df650cf4f802ba60dff68e8ec00d9ad27d892c7fd50f3675e421e1a7",
+      "size": 9933
     },
     {
       "path": "functions/device-read-lines.ts",
@@ -633,14 +633,19 @@
       "size": 7159
     },
     {
+      "path": "functions/returns-format.ts",
+      "sha256": "6bd51ec73f2f21fc52d5515384f2f0496eb40711d8548778494f8e92bf5c1cbb",
+      "size": 2542
+    },
+    {
       "path": "functions/rework-history.ts",
       "sha256": "0f164ef62eee6462b04b57e3654eb5000e8314ac80c9f999c3500b9fc82ba9d9",
       "size": 100652
     },
     {
       "path": "functions/round-position.ts",
-      "sha256": "6dc98e3e99848ac75fe5671a227afd1e8197d71bbb6f049d18469fafbd8e057c",
-      "size": 19257
+      "sha256": "7b2691d46e41e127c32c1f5a980cbf1a618fe0886364e3eb2d7ab37de8e433aa",
+      "size": 19499
     },
     {
       "path": "functions/runtime-contract.ts",
@@ -664,8 +669,8 @@
     },
     {
       "path": "functions/seal-recompose.ts",
-      "sha256": "47b912ffc0535491077d6beae01ccdb9fbecb79b325032df14670dbaea5805f4",
-      "size": 3381
+      "sha256": "9b147618fb5b28fc5d4b456517220f8bece54bae69756b98ae412046cee80c46",
+      "size": 3905
     },
     {
       "path": "functions/sibling-reference.ts",
@@ -1114,13 +1119,13 @@
     },
     {
       "path": "tools/assemble-delivery.ts",
-      "sha256": "ae320ca5313e5eaae3bef89502baeffd1075b96f2c95e111d19d3f449f89fbd5",
-      "size": 69632
+      "sha256": "a8620c34fd21e2fbc2f1edadf74d48865947dbb7cd538a5d77cbfd8f3288092a",
+      "size": 69858
     },
     {
       "path": "tools/authoring-brief.ts",
-      "sha256": "37f2553852145f72744328c661e5e8055ffb689b2c445d7ddf02ea369efd7c59",
-      "size": 26518
+      "sha256": "60c312be0c7f4a9d36e1c913cb3329a92446b2e7abeeacf39d952a242dc79652",
+      "size": 26906
     },
     {
       "path": "tools/case-writers/extension.json",
@@ -1174,8 +1179,8 @@
     },
     {
       "path": "tools/download-returns.ts",
-      "sha256": "6c68e97f8cbd0415e1187b92c4eb19c63e9f0d2b03711782df4fdc5a6be0f70f",
-      "size": 23605
+      "sha256": "c66a18b24395fca7fd83253b4657c8d72c7c48e6234aaf708c050a1607aa6528",
+      "size": 23702
     },
     {
       "path": "tools/download-run.cli.json",
@@ -1254,8 +1259,8 @@
     },
     {
       "path": "tools/rework-inputs.ts",
-      "sha256": "11516242b3e2ac17035a4f4be29b404e5a598bac0f3aed03fe48975fc91f92e5",
-      "size": 18999
+      "sha256": "837ca3415af48d060b0687680325fa446678144754360aefca97b323ad1b82ad",
+      "size": 19128
     },
     {
       "path": "tools/submit-plans.cli.json",

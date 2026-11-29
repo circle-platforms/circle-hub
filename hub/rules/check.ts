@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { PROTOCOL_CODES } from '../../contracts/generated/protocol.ts';
 import { labelOf, ReasonSchema } from '../../contracts/generated/vocabulary.ts';
 import type { CheckTier, Reason, SourceRole } from '../../contracts/generated/vocabulary.ts';
+import { retiredVerdictsReturned } from '../../contracts/src/stored-vocabulary.ts';
 import { CheckOutcome as CheckOutcomeShape, type CatalogEntry, type CheckOutcome } from '../../contracts/src/tables.ts';
 import type { CatalogView } from './catalog/view.ts';
 import { getInterpreter } from './interpreters/registry.ts';
@@ -220,7 +221,12 @@ export async function runCheck(declaration: CheckDeclaration, bindings: CheckBin
   try {
     const result = await (bindings.functionRunner ?? callPackFunction)({ packDir: bindings.packDir, module: fn.module, export: fn.export }, input, declaration.limits, bindings.sandbox);
     const parsed = Outcomes.safeParse(result.output);
-    if (!parsed.success) return [unresolved(base, 'check_error', `包内函数 ${name} 的输出不是 check-outcome@1 数组`, { data: { issues: parsed.error.issues.slice(0, 5).map((i) => i.message) } })];
+    if (!parsed.success) {
+      // A pack published before model 97 answers in the retired words (support, refute, unknown): say so, and what to do.
+      const retired = retiredVerdictsReturned(result.output);
+      if (retired.length > 0) return [unresolved(base, 'check_error', `包内函数 ${name} 的输出用了升级前的判定词（${retired.join('、')}）：任务包 ${pack} 是升级前发布的版本，这版 Hub 只认 pass、fail、inconc、error、none；请管理员载入这个任务包的新版本，再用 start_run 在新版本上重新开始`, { data: { retired_vocabulary: retired } })];
+      return [unresolved(base, 'check_error', `包内函数 ${name} 的输出不是 check-outcome@1 数组`, { data: { issues: parsed.error.issues.slice(0, 5).map((i) => i.message) } })];
+    }
     const problem = outcomeProblems(parsed.data, pack, bindings.lateBound === true ? LATE_REASONS : CHECK_REASONS);
     if (problem) return [unresolved(base, 'check_error', `包内函数 ${name} 的输出无效：${problem}`)];
     if (parsed.data.length === 0) return [unresolved(base, 'check_error', `包内函数 ${name} 没有给出结果`)];

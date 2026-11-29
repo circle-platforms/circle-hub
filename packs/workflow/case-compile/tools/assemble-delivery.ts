@@ -6,6 +6,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SYSEXITS, clientErrorExitCode, failExit } from '../functions/sysexits.ts';
 import { isRecord, failCall, CallFailure, localMinute } from '../functions/text.ts';
+import { checkReturnsFormat } from '../functions/returns-format.ts';
 import { generateWorkbookSet, GENERATOR } from '../functions/generate.ts';
 import { volumeOrder, type MovedCase } from '../functions/channels.ts';
 import { assemblyVerdictSummary, caseAnomalyClassification, caseDisposition, caseVerdict, deviceOutputs, JUDGE_LINES, junitXmlReport, repeatsLine, openedJudge, openRecordBelongs, closingHints, modelCheckpointsOf, neverReachedBed, parseSuccessors, ranRows, reportableProse, unsentOf, type Unsent, assemble, auditKey, auditPasses, closeFailed, closeUnrun, caseConclusion, caseBasisOf, REPORT_FILES, CLOSING, resultLine, deliveryReport, evidenceProblems, failureLine, lockedStatements, parseRunJobs, readNotes, reworked, settledDispatch, STATUS, terminalLabel, trailingUnreached, unexecutedAfter, unsuccessfulReport, type CaseNote, type CaseOutcome, type ClarificationBatch, type ClarificationQuestion, type ModelCheckpoint, type ConflictGround, type Dispatch, type JobRow, type MissingFact, type Original, type OutOfScopeCase, type Repeats, type ReportInput, type RowAudit, type ScopeSummary } from '../functions/delivery.ts';
@@ -70,7 +71,9 @@ export async function finalNotes(input: { state: string; returns?: string; add?:
   const state = raw as unknown as StateView;
   const record = typeof state.open === 'string' ? await readJsonOrNull(state.open) : null;
   const left = isRecord(record) && Array.isArray(record.exclude) ? record.exclude.filter((value): value is string => typeof value === 'string') : [];
-  const rows = input.returns === undefined ? null : ranRows(await readJsonOrNull(join(input.returns, 'index.json')));
+  const index = input.returns === undefined ? null : await readJsonOrNull(join(input.returns, 'index.json'));
+  if (input.returns !== undefined) checkReturnsFormat(index, join(input.returns, 'index.json'));
+  const rows = input.returns === undefined ? null : ranRows(index);
   const byCase = new Map((rows ?? []).map((row) => [String(row.item), row]));
   const members = state.cases.filter((c) => c.stage === 'ready');
   const whole = rows !== null && members.length > 0 && members.every((c) => byCase.get(c.autoid)?.verdict === 'pass');

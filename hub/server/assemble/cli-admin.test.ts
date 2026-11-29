@@ -1942,7 +1942,7 @@ test('R34 records verify --shape reads the records of the changed kinds through 
   assert.match(clean.text,/^submission：读取 1；换算 1；已是现行 0；拒绝 0$/m);
   assert.match(clean.text,/^result_summary：读取 1；换算 1；已是现行 0；拒绝 0$/m,'a summary of the older shape is read by working the result out again');
   assert.match(clean.text,/形状核对通过/);assert.doesNotMatch(clean.text,new RegExp(SECRET));
-  const before=(await owner.query('SELECT count(*)::int AS n FROM records')).rows[0].n;
+  const before=(await owner.query<{n:number}>('SELECT count(*)::int AS n FROM records')).rows[0].n;
   const mixed=await insert('claim','claim@1',{...oldClaim,qualifier:{nature:'fact',epistemic:'verified',provenance:'projected',marks:[]}});
   const undecided=JSON.parse(JSON.stringify(fixtures.accepted));delete undecided.partitions.delivered[1].requirements[1].layers[0].reason;undecided.run='run_01jacd5z8q3w7v9h2k4m6n8p0q';
   const undecidedDigest=await insert('validation_result','validation@1',undecided);
@@ -1958,7 +1958,7 @@ test('R34 records verify --shape reads the records of the changed kinds through 
   assert.equal(onlyClaims.code,1);assert.doesNotMatch(onlyClaims.text,/^validation_result：/m);
   const bad=await admin.run(['records','verify','--shape','--kind','tree_node']);
   assert.notEqual(bad.code,0);assert.match(bad.text,/--shape 只核对这些记录类型/);
-  assert.equal((await owner.query('SELECT count(*)::int AS n FROM records')).rows[0].n,before+2,'the check wrote no record');
+  assert.equal((await owner.query<{n:number}>('SELECT count(*)::int AS n FROM records')).rows[0].n,before+2,'the check wrote no record');
   const plainVerify=await admin.run(['records','verify','--kind','claim']);assert.equal(plainVerify.code,1,'the digest check reads through the same store: the refused record is named there too');
 });
 

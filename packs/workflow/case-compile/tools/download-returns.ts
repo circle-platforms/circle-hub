@@ -47,7 +47,8 @@ export const WAIT_MAX_SECONDS = 86_400, POLL_MS = 20_000, UNDISPATCHED_MS = 300_
  * differ (version 2 lists the commands a device refused whatever the pack version of the run), and is downloaded again. Raise it whenever
  * the rows an index holds change in what they say.
  */
-export const RETURNS_FORMAT = 2;
+export { RETURNS_FORMAT } from '../functions/returns-format.ts';
+import { RETURNS_FORMAT } from '../functions/returns-format.ts';
 export interface Timing { now: () => number; pause: (ms: number) => Promise<void> }
 const REAL_TIME: Timing = { now: () => Date.now(), pause: (ms) => new Promise((done) => setTimeout(done, ms)) };
 

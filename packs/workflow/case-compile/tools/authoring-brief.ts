@@ -17,7 +17,7 @@ import { PRIOR_DEVICE_HISTORY_UNAVAILABLE_REASON, RECORDS_DIRECTORY,
   type PlumbBriefCandidateStep,
 } from '../functions/authoring-brief.ts';
 import { bedFacts, triggerTypesOf, type BedFacts } from '../functions/bed.ts';
-import { HISTORY_FILE, parseDeviceHistory, priorDeviceHistory, sessionCommandCount, stepCommands, unavailableHistory, type DeviceHistoryFile, type LocalCaseReturn, type PriorDeviceHistory } from '../functions/device-history.ts';
+import { HISTORY_FILE, olderHistoryFile, parseDeviceHistory, priorDeviceHistory, sessionCommandCount, stepCommands, unavailableHistory, type DeviceHistoryFile, type LocalCaseReturn, type PriorDeviceHistory } from '../functions/device-history.ts';
 import { parseManifest } from '../functions/manifest.ts';
 import { parseProfile } from '../functions/profile.ts';
 import { buildCaseIdSet, type PriorAttributionItem, type PriorRoundRecord } from '../functions/rework-history.ts';
@@ -156,8 +156,9 @@ async function localCaseReturns(root: string, dir: string, autoid: string): Prom
 export async function loadPriorDeviceHistory(directory: string, autoid: string, cwd: string = process.cwd()): Promise<PriorDeviceHistory> {
   let raw: string;
   try { raw = await readFile(join(directory, HISTORY_FILE), 'utf8'); } catch { return unavailableHistory(PRIOR_DEVICE_HISTORY_UNAVAILABLE_REASON); }
-  let file: DeviceHistoryFile | null = null;
-  try { file = parseDeviceHistory(JSON.parse(raw)); } catch { file = null; }
+  let file: DeviceHistoryFile | null = null, older = false;
+  try { const value: unknown = JSON.parse(raw); older = olderHistoryFile(value); file = parseDeviceHistory(value); } catch { file = null; }
+  if (file === null && older) return unavailableHistory(`运行目录里的 ${HISTORY_FILE} 是升级前的包写的（里面的判定词是旧的），这版不读它，也不替它换算；用 download-run 重新取历次上机的返还（加 --replace 覆盖这份），再接着做。`);
   if (file === null) return unavailableHistory(`运行目录里的 ${HISTORY_FILE} 读不出来（不是 device-history@1）。`);
   if (!autoid) return unavailableHistory('这一条用例没有 autoid，对不上此前上机的报告行。');
   const root = realpathSync(cwd);

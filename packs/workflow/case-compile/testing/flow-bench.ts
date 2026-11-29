@@ -1,4 +1,5 @@
 // A synthetic world for workflows/compile-flow.js using the real pipeline.ts and delivery tools in a scratch directory.
+import { RETURNS_FORMAT } from '../functions/returns-format.ts';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -189,7 +190,7 @@ export async function makeWorld(options: Options = {}) {
         const missingRaw = options.unsent?.(tally('device run asked for'));
         if (missingRaw !== undefined) {
           const mf = typeof missingRaw === 'string' ? { fact: missingRaw, next_action: '合成：补齐后重交' } : { fact: missingRaw.fact, next_action: missingRaw.next_action ?? '合成：补齐后重交' };
-          await writeJson(join(out, 'index.json'), { schema: 'device-returns@1', format: 2, run, jobs: [{ outcome: 'not_dispatched', missing_facts: [mf], job: 'bbbb', plan_run: merge.plan, ended: 'done', rows: [] }] });
+          await writeJson(join(out, 'index.json'), { schema: 'device-returns@1', format: RETURNS_FORMAT, run, jobs: [{ outcome: 'not_dispatched', missing_facts: [mf], job: 'bbbb', plan_run: merge.plan, ended: 'done', rows: [] }] });
           const resp = { outcomes: { not_dispatched: 1 }, missing_facts: [mf], message: '有 1 个上机验证作业没有发到设备，不算一轮上机，也不返工', run, out, jobs: 1, ended: ['done'], verdicts: {} };
           return { code: 0, output: lroOut(op, true, { schema: 'device-returns-operation@1', run, out, jobs: 1, ended: ['done'], outcomes: resp.outcomes }, 'response', resp) };
         }
@@ -200,7 +201,7 @@ export async function makeWorld(options: Options = {}) {
           await writeFile(join(out, row.sessions.dut0), 'dut0# widget init\n' + LOG_LINE + '\n');
         }
         const aborted = options.abortedRun ? { by: { item: merge.cases[0], step: 1 }, reason: '运行器断开', next_action: '核对设备残留后重试' } : undefined;
-        await writeJson(join(out, 'index.json'), { schema: 'device-returns@1', format: 2, run, jobs: [{ outcome: 'effective', missing_facts: [], job: folder + 'bbbb', plan_run: merge.plan, ended: 'done', ...(aborted ? { aborted } : {}), rows }] });
+        await writeJson(join(out, 'index.json'), { schema: 'device-returns@1', format: RETURNS_FORMAT, run, jobs: [{ outcome: 'effective', missing_facts: [], job: folder + 'bbbb', plan_run: merge.plan, ended: 'done', ...(aborted ? { aborted } : {}), rows }] });
         const verdicts: Record<string, number> = {}; for (const row of rows) verdicts[row.verdict] = (verdicts[row.verdict] ?? 0) + 1;
         const resp = { outcomes: { effective: 1 }, missing_facts: [], run, out, jobs: 1, ended: ['done'], verdicts, files: rows.length * 2 + 2, withheld: [], syntax_rejected: 0, execution_refused: 0 };
         return { code: 0, output: lroOut(op, true, { schema: 'device-returns-operation@1', run, out, jobs: 1, ended: ['done'], outcomes: resp.outcomes }, 'response', resp) };
