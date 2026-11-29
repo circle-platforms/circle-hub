@@ -99,3 +99,35 @@ test('the vectors of a base are written by runs of its maintainer only, and a re
   assert.equal(again.notices, undefined, 'the repeat of a start is answered from the run; nothing is built again');
   assert.equal((await w.knowledge.flows!.list(w.user)).filter((row) => row.flow.id === 'kb-once').length, 1);
 });
+
+// An upload is an administrator's to read as a run's input; the documents a member's own base rests on are not (the owner's decision
+// of 2026-11-29: an administrator reads the documents of a member's own knowledge base only when the member shared them).
+test('the uploads a base names are its maintainer\'s alone from the run that registers it, bound to the run or not; another copy of the bytes and an unrelated upload stay as they were', async (t) => {
+  const { w, definition, start } = await setup(t);
+  const plain = async (who: User, text: string) => {
+    const record = await w.kit.artifacts.ingest({ bytes: new TextEncoder().encode(text), mediaType: 'text/plain', origin: { upload: { session: call.sessionId, message: null } }, author: { user: who.id }, provenanceType: 'declared', visibility: { readers: [who.id], admins: true, packs: [], shareable: true } });
+    return { record, reference: `src:${record.body.sha256}` };
+  };
+  const named = await plain(w.user, '# 限额\n\n合成命名文档：上限是 4096。\n');
+  const bound = await plain(w.user, '# 绑定\n\n合成绑定文档：间隔是 5 秒。\n');
+  const loose = await plain(w.user, '# 另一份\n\n合成未登记文档。\n');
+  const copyOfOther = await plain(w.outsider, '# 限额\n\n合成命名文档：上限是 4096。\n');
+  assert.equal(copyOfOther.record.body.sha256, named.record.body.sha256, 'another member uploaded the same bytes');
+  for (const upload of [named, bound, loose, copyOfOther]) assert.equal(await w.kit.artifacts.canRead(w.admin, upload.record), true, 'before any base, an administrator reads an upload');
+
+  const built = await start(w.user, definition(w.user, 'kb-named', [named.reference, bound.reference]), [bound.reference]);
+  assert.equal(built.answer.call_result, 'ok', JSON.stringify(built.answer.errors));
+
+  for (const upload of [named, bound]) {
+    assert.equal(await w.kit.artifacts.isPrivateMemberArtifact?.(upload.record.digest), true, 'the base rests on it');
+    assert.equal(await w.kit.artifacts.canRead(w.admin, upload.record), false, 'an administrator reads none of it');
+    assert.equal(await w.kit.artifacts.source(w.admin, upload.record.body.sha256, { record: upload.record.digest }), null);
+    assert.equal(await w.kit.artifacts.canRead(w.user, upload.record), true, 'its maintainer reads it as before');
+    assert.ok(await w.kit.artifacts.source(w.user, upload.record.body.sha256, { record: upload.record.digest }));
+  }
+  assert.equal(await w.kit.artifacts.isPrivateMemberArtifact?.(loose.record.digest), false, 'an upload no base names is not a base document');
+  assert.equal(await w.kit.artifacts.canRead(w.admin, loose.record), true);
+  assert.equal(await w.kit.artifacts.isPrivateMemberArtifact?.(copyOfOther.record.digest), false, 'another member\'s upload of the same bytes is not this base\'s');
+  assert.equal(await w.kit.artifacts.canRead(w.admin, copyOfOther.record), true);
+  assert.equal(await w.kit.artifacts.canRead(w.outsider, named.record), false, 'another member never read it');
+});

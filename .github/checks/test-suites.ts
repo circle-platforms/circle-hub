@@ -117,6 +117,7 @@ export const NOT_RUN: readonly NotRunEntry[] = [
     'tests/story/step-05-packs.test.ts',
     'tests/story/step-06-connect.test.ts',
     'tests/story/step-07-plugin-login.test.ts',
+    'tests/story/step-08-own-knowledge.test.ts',
     'tests/story/step-08-permissions.test.ts',
     'tests/story/step-08-questions.test.ts',
     'tests/story/step-09-environments.test.ts',

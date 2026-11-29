@@ -40,6 +40,7 @@ import { productionEvaluationInput, evaluate, type Evaluation } from './evaluate
 import { factClaim, sourceCoverage, rootDigest, strongestRole } from './claims.ts';
 import { buildScope, createResolver } from './exact.ts';
 import { bindInputs } from './inputs.ts';
+import { ownUploadsNamedBy } from './flow-documents.ts';
 import { enrichOwnershipProjectionRefusal, filterManifestInputsForLeases, leaseOwnershipHint, loadEnvironmentAccess, prefixesForKeysAndBed } from './environments.ts';
 import { foreignArtifacts, packIdOf } from './lineage.ts';
 import { bindExpected, projectItems } from './projection.ts';
@@ -905,7 +906,9 @@ async function startFresh(
     ? await registerKnowledgeFlow(ctx, user, workflow.workflow.knowledge_flow!.slot, bound)
     : null;
   let stored: StoredRecord<RunRecord>;
-  const privateDigests = privateMemberRun ? bound.flatMap((b) => (b.binding.artifact ? [b.binding.artifact] : [])) : [];
+  // What the runner's own base rests on stays his: the documents it names are private to him as the inputs of this run are.
+  const named = privateMemberRun && registered?.kind === 'definition' ? await ownUploadsNamedBy(ctx.deps.records.artifacts, user, registered.flow) : [];
+  const privateDigests = privateMemberRun ? [...new Set([...bound.flatMap((b) => (b.binding.artifact ? [b.binding.artifact] : [])), ...named])] : [];
   try {
     const principals=ctx.deps.records.principals;
     const teamPacks=!isPersonalSpace(workflow.pack.space)?[...new Set([workflow.pack.id,...(record.skills??[]).filter(skill=>!isPersonalSpace(skill.space)).map(skill=>skill.pack),...(target.product?[target.product.id]:[])])].sort():[];
