@@ -22,7 +22,7 @@ import { CliError, UsageError } from './errors.ts';
 import { parse, decided } from './cli-arguments.ts';
 import type { Session } from './cli-session.ts';
 import { staleExecutorLines } from './cli-job.ts';
-import { followSkill, followWorkflow } from './publication-follow.ts';
+import { followDependencies, followSkill, followWorkflow } from './publication-follow.ts';
 export const PACK_USAGE =
   'pack install <通用技能@版本> | uninstall <通用技能> | publish <目录> [--stage] [--dry-run] [--answer-request <请求摘要> ...] | grant-publish <用户> | revoke-publish <用户> | transfer <包> <用户> [--reason=<理由>] | assign <用户> <工作流> | assign <工作流> --team=<团队名或ID> | unassign <用户> <工作流> | unassign <工作流> --team=<团队名或ID> | activate <产品知识来源> | deactivate <产品知识来源> | list | shapes <工作流>';
 function problemLine(problem: PackProblem): string {
@@ -266,7 +266,7 @@ export async function packCommand(session: Session, args: readonly string[]): Pr
           try {
             const inUse = (await hub.registry.latestVersion(version.id))?.version ?? null;
             const opened = inUse === version.version ? await hub.registry.open(version.digest) : null;
-            if (opened !== null) for (const line of await followWorkflow(hub.executorRegistry, opened, admin)) session.out(line);
+            if (opened !== null) for (const line of [...(await followDependencies(hub.registry, opened, admin)), ...(await followWorkflow(hub.executorRegistry, opened, admin))]) session.out(line);
             else for (const line of await staleExecutorLines(hub.records, admin, version.id, inUse)) session.out(line);
           } catch {
             session.err('注意：没有读到执行器登记或工作流现行的版本，没有核对执行器指定的核验函数是不是现行版本的；用 circle-hub executor list 核对');

@@ -38,6 +38,7 @@ import type { TestRecordsKit } from '../testing/records.ts';
 import { openAssemblyRuntimeRecords } from './assemble/testing-runtime-records.ts';
 import type { HubApp, ServerDeps } from './api.ts';
 import { createApp } from './app.ts';
+import { followDependencies } from './publication-follow.ts';
 import { removeTree } from './assemble/files.ts';
 import type { LeaseService } from '../leases/service.ts';
 import { assembleHub, type AssembledHub, type AssemblyOptions } from './assemble/hub.ts';
@@ -274,6 +275,11 @@ export async function createTestHub(options: TestHubOptions = {}): Promise<TestH
       }
       if (outcome.version.kind === 'product' && publish.activate !== false && !(await hub.registry.isActive(outcome.version.id))) {
         await hub.registry.activate(admin.principal, outcome.version.id);
+      }
+      // As `circle-hub pack publish` does (decision 204): the generic skills a workflow depends on are installed with it.
+      if (outcome.version.kind === 'workflow') {
+        const opened = await hub.registry.open(outcome.version.digest);
+        if (opened !== null) await followDependencies(hub.registry, opened, admin.principal);
       }
       return outcome.version;
     };

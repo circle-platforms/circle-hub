@@ -1072,6 +1072,22 @@ describe('pack', () => {
     assert.equal(await installedDigest(), now);
   });
 
+  test('publishing a workflow installs the generic skills it depends on that were published and never installed (decision 204)', async () => {
+    const admin = await setup();
+    await expectOk(admin, ['pack', 'grant-publish', '根管理员']);
+    const version = await repositorySkillVersion('xml-format');
+    await expectOk(admin, ['pack', 'publish', packs.xml]);
+    const installedDigest = () => withKit(admin, async (kit) => { const row = await kit.authorizations.latest('assign', '*', 'xml-format'); return row === null || row.body.revoked ? null : row.body.bound ?? null; });
+    assert.equal(await installedDigest(), null, 'published only');
+    const flow = (await writePack(join(packRoot, 'depends-on-xml'), { ...reviewPack('3.0.0'), dependencies: [{ pack: 'xml-format' }] })).dir;
+    const published = await expectOk(admin, ['pack', 'publish', flow]);
+    assert.match(published.text, /已发布 demo-check@3\.0\.0/);
+    assert.ok(published.out.includes(`demo-check 3.0.0 依赖的通用技能 xml-format 没有安装，已安装 xml-format@${version}`), published.text);
+    assert.notEqual(await installedDigest(), null);
+    // Published again there is nothing left to install, and nothing is said about it.
+    assert.ok(!(await expectOk(admin, ['pack', 'publish', flow])).text.includes('依赖的通用技能'));
+  });
+
   test('a publication stands when the executors cannot be read: one line says what was not checked', async (t) => {
     const admin = await setup();
     await expectOk(admin, ['pack', 'grant-publish', '根管理员']);

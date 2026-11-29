@@ -34,11 +34,34 @@ export function warrantFollow(proof: unknown, inputDocuments: unknown, pack: str
   return slots.length > 0 ? { kind: 'left', named: from, why: 'documents_missing', slots } : { kind: 'follow', from, to: `${named.pack}.${named.check}@${version}` };
 }
 
-/** The installation of a generic skill moves to the version just published; a skill nobody installed is only pointed out. */
-export async function followSkill(registry: Pick<PackRegistry, 'installedSkills' | 'install'>, by: Principal, version: { id: string; version: string; digest: string }): Promise<string[]> {
+/** The workflows in use that name this skill among their dependencies, as `id@version`. */
+async function dependents(registry: Pick<PackRegistry, 'listPacks' | 'latestVersion'>, skill: string): Promise<string[]> {
+  const found: string[] = [];
+  for (const pack of await registry.listPacks()) {
+    if (pack.kind === 'skill') continue;
+    const inUse = await registry.latestVersion(pack.id);
+    if (inUse !== null && (inUse.manifest.dependencies ?? []).some((dep) => dep.pack === skill && dep.space === undefined)) found.push(`${inUse.id}@${inUse.version}`);
+  }
+  return found;
+}
+
+/**
+ * The installation of a generic skill moves to the version just published. A skill nobody installed is installed when a
+ * workflow in use depends on it (its members cannot run that workflow otherwise); else it is only pointed out.
+ */
+export async function followSkill(registry: Pick<PackRegistry, 'installedSkills' | 'install' | 'listPacks' | 'latestVersion'>, by: Principal, version: { id: string; version: string; digest: string }): Promise<string[]> {
   const ref = `${version.id}@${version.version}`;
   const installed = (await registry.installedSkills()).find((pack) => pack.info.id === version.id);
-  if (installed === undefined) return [`通用技能 ${version.id} 没有安装：成员的客户端装不到它；只被工作流内嵌的技能不用安装，要让成员装到就执行 circle-hub pack install ${ref}`];
+  if (installed === undefined) {
+    const needed = await dependents(registry, version.id);
+    if (needed.length === 0) return [`通用技能 ${version.id} 没有安装：成员的客户端装不到它。发布依赖它的工作流时它会随之安装；单独给成员用就执行 circle-hub pack install ${ref}`];
+    try {
+      await registry.install(by, ref, `发布 ${ref} 时安装：工作流 ${needed.join('、')} 依赖它`);
+      return [`通用技能 ${version.id} 没有安装，工作流 ${needed.join('、')} 依赖它，已安装 ${ref}`];
+    } catch (error) {
+      return [`通用技能 ${version.id} 没有安装，工作流 ${needed.join('、')} 依赖它，这次也没有装上：${reasonOf(error)}。改正后执行 circle-hub pack install ${ref}`];
+    }
+  }
   if (installed.info.digest === version.digest) return [];
   if (versionOrder(installed.info.version, version.version) > 0) return [`通用技能 ${version.id} 已安装的是更高的版本 ${installed.info.version}，没有换成 ${version.version}`];
   try {
@@ -47,6 +70,33 @@ export async function followSkill(registry: Pick<PackRegistry, 'installedSkills'
   } catch (error) {
     return [`通用技能 ${version.id} 已安装的仍是 ${installed.info.version}，没有换成 ${version.version}：${reasonOf(error)}。改正后执行 circle-hub pack install ${ref}`];
   }
+}
+
+/**
+ * The generic skills a workflow depends on are installed with its publication: one that is published and was never
+ * installed is installed at its version in use, so that members' clients get what the workflow dispatches (its subagents
+ * and tools). A dependency that is not published is named: a run of the workflow cannot start without it.
+ */
+export async function followDependencies(registry: Pick<PackRegistry, 'installedSkills' | 'install' | 'latestVersion' | 'getVersion'>, opened: OpenedPack, by: Principal): Promise<string[]> {
+  const who = `${opened.info.id} ${opened.info.version}`, lines: string[] = [];
+  const installed = new Set((await registry.installedSkills()).map((pack) => pack.info.id));
+  for (const dep of opened.info.manifest.dependencies ?? []) {
+    if (dep.space !== undefined || installed.has(dep.pack)) continue;
+    const wanted = dep.version === undefined ? await registry.latestVersion(dep.pack) : await registry.getVersion(dep.pack, dep.version);
+    if (wanted === null || wanted.kind !== 'skill') {
+      lines.push(`${who} 依赖的通用技能 ${dep.pack}${dep.version === undefined ? '' : `@${dep.version}`} 在这个 Hub 上没有发布，用这个工作流的运行开始不了。请先发布它，再把这个版本重新发布一次`);
+      continue;
+    }
+    const ref = `${wanted.id}@${wanted.version}`;
+    try {
+      await registry.install(by, ref, `发布 ${opened.info.id}@${opened.info.version} 时安装它依赖的通用技能`);
+      installed.add(dep.pack);
+      lines.push(`${who} 依赖的通用技能 ${dep.pack} 没有安装，已安装 ${ref}`);
+    } catch (error) {
+      lines.push(`${who} 依赖的通用技能 ${dep.pack} 没有安装，这次也没有装上：${reasonOf(error)}。改正后执行 circle-hub pack install ${ref}`);
+    }
+  }
+  return lines;
 }
 
 /** The enabled executors of a workflow follow the version just published, each one that can; the others are told why not. */

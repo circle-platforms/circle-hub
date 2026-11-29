@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "hub-doc",
-  "version": "1.2.3",
+  "version": "1.2.4",
   "kind": "skill",
   "title": "Hub 通用文档",
   "description": "Hub 成员与权限配置、业务系统接入与测试、自动化测试平台使用及环境搭建通用参考指南",
@@ -13,8 +13,8 @@
     },
     {
       "path": "references/authoring-packs.md",
-      "sha256": "6c0fb4fad97569e43b8240f4a88ceb8bc7e3fab0843e7e7a2f5163d6fcba82d4",
-      "size": 14648
+      "sha256": "0b39211523f8fb620ca3b7b9343a95628d715a3d7f3e65fad8ef70556264aac0",
+      "size": 14873
     },
     {
       "path": "references/authoring-system-adapters.md",
