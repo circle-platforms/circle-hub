@@ -453,7 +453,9 @@ export async function startSessionHost(story: StoryHub, t?: Closing): Promise<Se
     const action = frame.op.action;
     const wanted = overrides.get(action);
     if (wanted !== undefined) return typeof wanted === 'function' ? wanted(frame) : wanted;
-    if (frame.owner === '_hub') return { body: { ok: true } };
+    // The Hub's own questions. "working" is the one it asks before it takes a bot away from a member (hub/server/bot-running.ts) and on
+    // its renewal timer (hub/server/bot-renewal.ts): this host answers it the way the real one does and works for nobody.
+    if (frame.owner === '_hub') return { body: action === 'working' ? { members: [] } : { ok: true } };
     if (frame.owner === 'channel') {
       if (action === 'claim') {
         const next = outbox.shift();

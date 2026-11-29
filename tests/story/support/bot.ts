@@ -170,7 +170,10 @@ export async function startBotHost(story: StoryHub, t?: { after(fn: () => Promis
     const action = frame.op.action;
     const wanted = overrides.get(action);
     if (wanted !== undefined) return typeof wanted === 'function' ? wanted(frame) : wanted;
-    if (frame.owner === '_hub') return { body: { ok: true } };
+    // The Hub's own questions. "working" is the one it asks before it takes a bot away from a member (hub/server/bot-running.ts) and on
+    // its renewal timer (hub/server/bot-renewal.ts): this host answers it the way the real one does, with the members who have a request
+    // queued or running, and it works for nobody (every send is answered at once).
+    if (frame.owner === '_hub') return { body: action === 'working' ? { members: [] } : { ok: true } };
     if (frame.owner === 'channel') return action === 'claim' ? { body: { delivery: null } } : { body: { ok: true } };
     // Without a model connection the host has nothing to answer with.
     if (frame.config === null || frame.config === undefined) return { status: 503, body: { code: 'bot_not_enabled', message: 'the host has no model connection' } };

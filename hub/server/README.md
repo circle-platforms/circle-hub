@@ -1025,6 +1025,33 @@ pages and tools described elsewhere in this README are what exists.
     passed through the Hub is not known to it until his computer, or a message of his chat account, has the host report on the conversation; an answer
     to it that names no conversation is refused until then. The words "同意" or "不同意" typed as text in a message with no `interaction` are words to the host;
     the Hub does not read them.
+27. **A member's bot is not cancelled while it runs a task** (`bot-running.ts`, `cli-admin.ts`; the owner's decision of 2026-11-29, 「成员的机器人在跑的时候不允许取消」).
+    The three commands that take a bot away from members ask the host before they write anything: `bot member-disable <member>`, `bot scope selected`
+    (every member who is not enabled one by one loses the bot) and `bot disable` (the model connection, so every member loses it). The console's forms run
+    these commands (decision 122), so the command line and the console refuse alike and the answer is the same. Not refused: `member-enable` and
+    `scope all`, `bot set` (the connection is replaced, the bot stays, and a leaked key must stay replaceable while members work), `bot limit`, the channel and
+    identity commands, his own `stop` (a call of his at the member door, which a cancelled member could no longer make), and what happens to his account
+    (`user disable` and `user delete` cut his credentials at once, as before). `reset` is the platform's and runs with the Hub stopped; it is not asked.
+    (1) **How the Hub knows.** Only the host does. The Hub asks it the question of its renewal (decision 24, `WORKING_QUESTION`: `{ owner: '_hub', op: { action:
+    'working' } }`, answered with `{ members }`, the members who have a request queued or running) and believes the ids of the form it gives, with no cap on their
+    number. What the Hub keeps of a conversation (`bot_conversation_states`: the status of the host's latest report, and when it came) can be old, so it never
+    decides whether a task runs; it only dates one. A request that is queued and one that waits for his decision count as running.
+    (2) **A bot at work.** The action is refused before anything is written, and the host is told nothing but the question: `ConflictError` with `BOT_CONFLICT`,
+    printed in the CLI's two lines (the category word and a sentence of fact after 错误：, the next step after 处理：; together the call error of
+    `call-error-category.ts`): 「已被占用：成员 X 的机器人正在运行任务，Hub 最近一次记下它在运行是 <time>，这次操作会取消它。」「请等任务结束后再试；成员自己可以停止他的任务，停止后就可以取消。」
+    A member the action would not take the bot from is not named (one enabled one by one under the narrower scope, one already switched off, an account stopped or
+    deleted); several who work are named in one answer, in the order of their ids.
+    (3) **Since when.** The host reports no time at which a request began and the Hub keeps none: `updated_at` of a conversation is rewritten by every report. So the
+    time is the latest time the Hub recorded one of his conversations as at work, said as that, and the answer says when it recorded none (「没有记下它是什么时候开始运行的」).
+    An exact start needs the host to say it (in the answer to `working`) or a column the Hub writes when the status changes (a migration); neither is built.
+    (4) **When the Hub cannot tell.** A host that is there and gives no usable answer (an error, no list of members, no answer in 20 seconds, a runtime folder
+    the Hub does not trust) leaves it not knowing: `RecordsError` with `BOT_UPSTREAM_UNAVAILABLE`, nothing is taken away, and the answer names the missing fact and
+    the next step (「暂时不可用：机器人宿主没有回答 Hub 的提问：…」「请管理员检查机器人宿主…」). A host older than decision 24 answers the question with an error, so with such a
+    host no bot can be cancelled until it is updated.
+    (5) **No host.** With no runtime folder or socket (`socketAbsent` of `callBot`), or a socket nobody listens on (`connectionRefused`, as after a host that died), nothing
+    can run a task, as `bot-renewal.ts` already reads it, and the commands go on as before: otherwise an administrator could not withdraw a bot from a host that is
+    down. Limits: the check and the write are two steps, and a member can send his message between them (the task then runs on with the bot cancelled, as it
+    did before); the command and the member door share no lock.
 
 ## Limits
 
@@ -1063,6 +1090,7 @@ in-memory operator tokens and loopback only:
 - `http.test.ts`, `console.test.ts`, `cli.test.ts`, `units.test.ts`: `/healthz`/`release.json`, request-target/Host/Origin/DNS-rebinding guards, body budget/graceful close, CSP/CSRF/cookie security and read-only console views, operator-token/user/log/run CLI escaping, and unit parsers.
 - `run-export.test.ts`, `local-tools.test.ts`, `cli-local-tools.test.ts`: raw artifact/knowledge/local-tool export, `Cache-Control: private, max-age=31536000, immutable`, auth-gated `If-None-Match` (`304`), `Vary: accept`, and deterministic `application/gzip` tarball packing/unpacking.
 - `bot-mode.test.ts`, `bot-pending.test.ts`: the approval mode and the decisions of the member's bot (decisions 21, 22 and 26), against a stand-in bot host on the private socket that works with the mode it was told and asks before it acts when that mode is manual: a question that waits until the host has taken the answer, an answer that comes by the chat platform's channel under the same record and rule as one from Circle, and the mode a message of the chat platform carries.
+- `bot-running.test.ts`, `bot-cancel-running.test.ts` and step 17 of `tests/story`: a member's bot is not cancelled while it runs a task (decision 27): the question to the host and how its answer is read, the words of the refusals, and the three commands against a host on a real socket that answers, is silent, is absent or died, with the console's form beside the command.
 - Assembly tests are in `assemble/README.md`; `start_run` engine answers are tested in `hub/runs/engine/start-result.test.ts`.
 
 ## Deviations from the brief

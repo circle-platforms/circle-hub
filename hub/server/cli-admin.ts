@@ -30,6 +30,7 @@ import { readSecret as readSecretFromStdin } from './assemble/secret-input.ts';
 import { terminalSafe } from './assemble/terminal.ts';
 import { CliError, UsageError } from './errors.ts';
 import { parse, decided } from './cli-arguments.ts';
+import { refuseWhileRunning, type CancelScene } from './bot-running.ts';
 import { Session, REISSUE_LABEL, REISSUE, REMOVE_ITEM, type AdminCommandOptions, type OperatorAct } from './cli-session.ts';
 import { packIdOf } from './cli-pack.ts';
 import {
@@ -40,6 +41,7 @@ import {
   disableBot,
   identityProfile,
   identityProfileName,
+  isBotEnabled,
   maskVaultSecrets,
   newChannel,
   readBotConfigState,
@@ -566,6 +568,16 @@ async function readSecretJson(
   }
 }
 
+/** What bot-running.ts reads of this Hub: its stores, and the host on its private socket. */
+function cancelScene(session: Session, kit: RecordsKit, bot: NonNullable<RecordsKit['bot']>): CancelScene {
+  return {
+    modelConfigured: () => isBotEnabled(kit.vault),
+    bot,
+    principals: kit.principals,
+    callHost: (frame) => callBot(session.config().dataDir, frame),
+  };
+}
+
 export async function botCommand(session: Session, args: readonly string[]): Promise<number> {
   const [sub, ...rest] = args;
   if (!sub || !BOT_COMMANDS.includes(sub as (typeof BOT_COMMANDS)[number])) {
@@ -591,6 +603,8 @@ export async function botCommand(session: Session, args: readonly string[]): Pro
     const admin = await session.admin();
     const kit = await session.records();
     if (!kit.bot) throw new CliError('Bot 管理存储未初始化');
+    // The narrower scope takes the bot from every member who is not enabled one by one: not while one of them works (bot-running.ts).
+    if (rest[0] === 'selected') await refuseWhileRunning(cancelScene(session, kit, kit.bot), { what: 'scope-selected' });
     await decided(() => kit.bot!.setScope(admin, rest[0] as 'all' | 'selected'));
     session.out(rest[0] === 'all' ? '已将 Bot 使用范围设为：全部成员可用' : '已将 Bot 使用范围设为：仅已启用成员可用');
     return 0;
@@ -617,6 +631,8 @@ export async function botCommand(session: Session, args: readonly string[]): Pro
     const target = /^usr_[0-9a-z]{26}$/.test(rest[0]) ? await kit.principals.get(rest[0]) : await kit.principals.findByName(rest[0]);
     if (!target || target.deleted_at) throw new CliError(`没有用户 ${rest[0]}`);
     const enabled = sub === 'member-enable';
+    // His bot is not cancelled while it runs a task (bot-running.ts); enabling is never refused.
+    if (!enabled) await refuseWhileRunning(cancelScene(session, kit, kit.bot), { what: 'member', member: { id: target.id, name: target.name } });
     await decided(() => kit.bot!.setMemberEnabled(admin, target.id, enabled));
     session.out(enabled ? `已启用成员 ${target.name}（${target.id}）的 Bot 使用权限` : `已停用成员 ${target.name}（${target.id}）的 Bot 使用权限`);
     return 0;
@@ -625,7 +641,8 @@ export async function botCommand(session: Session, args: readonly string[]): Pro
     throw new UsageError(`bot ${BOT_COMMANDS.join(' | ')}`);
   }
   const admin = await session.admin();
-  const { vault, store } = await session.records();
+  const kit = await session.records();
+  const { vault, store } = kit;
   const readSecret = session.options.readSecret ?? readSecretFromStdin;
   if (sub === 'identity-set' || sub === 'channel-set') {
     const identity = sub === 'identity-set';
@@ -673,6 +690,8 @@ export async function botCommand(session: Session, args: readonly string[]): Pro
     return 0;
   }
   if (sub === 'disable') {
+    // Without the model connection no member has a bot: not while one of them works (bot-running.ts).
+    if (kit.bot) await refuseWhileRunning(cancelScene(session, kit, kit.bot), { what: 'model' });
     const prior = await readBotProfile(vault).catch(() => null);
     await disableBot(vault);
     const hostSync = await refreshHost(

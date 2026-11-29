@@ -13,6 +13,9 @@ import { describeError } from './notes.ts';
 /** What the Hub names itself in a frame that is its own and not a member's (the same owner as the configuration frames). */
 const HUB_OWNER = '_hub';
 
+/** What the Hub asks the host to learn which members have a request queued or running: its renewal asks it on a timer, and the commands that take a bot away from a member ask it first (bot-running.ts). */
+export const WORKING_QUESTION = Object.freeze({ owner: HUB_OWNER, op: Object.freeze({ action: 'working' }) });
+
 /** The most members one round renews for: a host that names more is not believed beyond this. */
 export const MAX_RENEWED_PER_ROUND = 256;
 
@@ -100,7 +103,7 @@ export function createBotRenewal(options: BotRenewalOptions): { round(): Promise
      * no round is counted then, since nothing was renewed or refused.
      */
     async round() {
-      const asked = await options.callHost({ owner: HUB_OWNER, op: { action: 'working' } });
+      const asked = await options.callHost(WORKING_QUESTION);
       if (asked.status !== 200) {
         // No host on this machine is no fault: nobody's request runs then. A host that answers badly is said once.
         if (asked.socketAbsent !== true) complain(`working:${asked.status}`, `续机器人宿主的凭据：宿主没有说谁有请求在排队或运行（状态 ${asked.status}）`);
