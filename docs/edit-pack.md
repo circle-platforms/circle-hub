@@ -84,13 +84,13 @@ export CIRCLE_HUB_DATA_DIR=<数据根>
 ./bin/circle-hub pack publish packs/workflow/test-bed --stage
 ```
 
-### 6. 按包类型让新版生效，并按需退役旧版
+### 6. 按包类型让新版生效
 
 这一步各包类型不同，不要漏做：
 
 | 改的是哪类包 | 发布后必须怎么做 |
 |---|---|
-| **工作流（`workflow`）** | 团队/个人分配绑定的是包 ID（例如 `test-bed`），新版本发布后已分配的用户自动可见新版，无需重复执行 `pack assign`。要让客户端停止使用旧版，再执行退役命令：<br>`./bin/circle-hub pack retire test-bed@1.3.2`<br>（已有的旧运行仍可照常读取和完成） |
+| **工作流（`workflow`）** | 团队/个人分配绑定的是包 ID（例如 `test-bed`），新版本发布后已分配的用户自动可见新版，无需重复执行 `pack assign`。发布新版本就换版，不用另做什么：一个包同一时间只有最后发布的版本供新运行使用，旧版本不再能按名字取到，也没有退役命令（已有的旧运行仍可照常读取和完成）。 |
 | **通用技能（`skill`）** | 这个技能已经安装时，发布更高的版本就把安装换到新版本，输出里有一行“已安装的版本由 … 换成 …”（决定 204）；换不了时输出写明原因，改正后执行 `./bin/circle-hub pack install <技能ID>@<新版本>`。从没安装过的技能要先安装一次。<br>若这个技能被宿主工作流通过 `embeds` 内嵌，继续看下文**第三节**。 |
 | **产品知识来源（`product`）** | 若该产品尚未启用，执行 `./bin/circle-hub pack activate <产品ID>`；若知识树规则或来源变动，按需跑 `./bin/circle-hub knowledge sync --product <产品ID>`。 |
 | **业务系统接入（`system`）** | 系统包发布新版后，需要把已建资源改绑到新版本：<br>`./bin/circle-hub resource update <资源ID或名字> --system-pack <系统包ID>` |
@@ -103,7 +103,7 @@ export CIRCLE_HUB_DATA_DIR=<数据根>
 ./bin/circle-hub pack list
 ```
 
-确认新版状态为 `已发布`、旧版已标记 `已退役`（若有）。在已接入该工作流的客户端上调用 `list_task_packs`（可传 `{"pack_id":"test-bed"}`），确认返回的已是新版本号（如 `test-bed@1.3.3`）。
+确认新版状态为 `已发布`，旧版本不再列出。在已接入该工作流的客户端上调用 `list_task_packs`（可传 `{"pack_id":"test-bed"}`），确认返回的已是新版本号（如 `test-bed@1.3.3`）。
 
 ---
 
@@ -149,7 +149,7 @@ export CIRCLE_HUB_DATA_DIR=<数据根>
    node packs/workflow/case-compile/recompose/api.ts check
    ```
 
-   之后别忘了把新版技能（`pack publish` + `pack install <技能>@<新版本>`）和宿主工作流（`pack publish` + 按需 `pack retire` 旧版）都发布到 Hub。
+   之后别忘了把新版技能和宿主工作流都发布到 Hub（`pack publish`）：技能已经安装的，发布时安装随之换到新版本，宿主工作流依赖而没安装过的技能也随它的发布装上；把它们放在一个目录里用 `pack publish <目录>` 一次发布时，Hub 按依赖顺序发布，内嵌的技能先于宿主工作流。新版本发布就换版，没有旧版要退役。
 
 ---
 

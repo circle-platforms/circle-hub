@@ -38,6 +38,7 @@ Circle Hub 用**重置和重建**处理不兼容版本更新、配置混乱或�
 
 - **引用保护**：如果未选中的保留范围中仍有记录正式引用了即将被清掉的对象（例如保留的配置中仍指向待清理的包），预检会直接阻止此次重置（`blocked`），而**不会**悄悄扩大清理范围。
 - **密钥与根凭据独立留存**：无论选择单个范围还是 `all`（全部初始化），数据目录下的 `keys/`（主密钥与操作员令牌）与 `vault/`（按大写密钥名存放的加密密钥密文与元数据）都**不会被删除**。
+- **库外知识缓存也独立留存**：数据目录下的 `objects/`（内容寻址的原件字节）和 `knowledge-cache/manifests/`（每个产品版本一份 `knowledge-version-manifest@1`）不随任何范围的重置删除；重置前后逐个核对这两处和 `keys/`、`vault/` 里每个文件的字节，有一处不同就不报告重建完成。标准 `circle-hub backup` / `restore` 不含 `knowledge-cache/manifests/`（见下一条）。
 - **`bot-runtime` 的清理与备份恢复边界**：当使用 `config` 或 `all`（且未带 `--keep-config`）清空成员账户时，重置完成并确认服务拉起后会自动清理 `<数据目录>/bot-runtime/files`（机器人私聊附件）与 `<数据目录>/bot-runtime/channel-staging`（通道入站暂存），失败回滚时自动恢复，避免清空账户后残留孤立私聊文件；而选择 `history`、`knowledge`、`packs` 或 `--keep-config` 保留账户时则保留上述文件（命令行输出会明确写明已清理或保留）。另外，标准 `circle-hub backup` / `restore` 不覆盖 `<数据目录>/bot-runtime`（仅覆盖数据库、`objects/`、`vault/`、`config/`），恢复前如须保留机器人私聊附件请另行归档 `bot-runtime/files`。
 - **CLI 与控制台接口现状**：
   - 控制台已有两个入口：受限状态下访问 `/console/rebuild`（「需要重建」页面），正常运维状态下访问 `/console/settings?tab=hub#reset-rebuild`（Hub 设置页中的重置与重建区域）；两处确认词均为 **`重建`**。
@@ -179,7 +180,7 @@ Circle Hub 用**重置和重建**处理不兼容版本更新、配置混乱或�
 
 - **F8. 知识库构建身份（Product Build）与同步结果**
   - **缺失后果**：`export`/`apply` 只携带 `knowledgeSources`（启用的产品包 ID）与可选 `knowledgeSync` 目标配置，**不携带**已同步/导出的知识树快照与构建身份记录。缺席时依赖指定产品构建的工作流会提示缺少构建身份记录或解析构建未知。
-  - **恢复方法**：根据来源类型运行 `circle-hub knowledge sync --product <产品> --line <版本线>`，或通过离线基准来源运行 `circle-hub knowledge seed --product <产品> --line <版本线> --build <构建> --basis <一句理由>`，直至目标产品线版本树就绪。
+  - **恢复方法**：先看数据目录里的 `objects/` 和 `knowledge-cache/manifests/` 还在不在（重置不动它们；换了机器、只靠 `backup` 恢复时清单不在）：还在时，`circle-hub apply` 对它启用的产品包，在还没有知识根的版本上不联网用它们重建知识；缓存里没有的版本，再根据来源类型运行 `circle-hub knowledge sync --product <产品> --line <版本线>`，或通过离线基准来源运行 `circle-hub knowledge seed --product <产品> --line <版本线> --build <构建> --basis <一句理由>`，直至目标产品线版本树就绪。
 - **F9. 包发布、启用、分配与核验函数身份（`proof.warrant_id`）**
   - **缺失后果**：若依赖技能或任务包未完整发布/安装/启用/分配，运行或知识读取会报包不可用；若包升级后与执行器声明不一致，放行检查会在「核验函数身份等于执行器指定身份」条目上拒绝派发。
   - **恢复方法**：确认 `apply` 已发布全部包（若遇到未发布包缺 `directory` 的跨库限制，手工补跑 `circle-hub pack install <通用技能@版本>`、`circle-hub pack publish <包目录>`、`pack activate <产品知识来源>` 与 `pack assign`），再核对执行器 `proof.warrant_id`，必要时通过 `circle-hub executor update <执行器> <定义文件>` 对齐最新版本身份。

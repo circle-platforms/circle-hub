@@ -100,7 +100,8 @@ administrator commands of `cli-admin.ts`.
 | --- | --- |
 | `api.ts` | `ServerDeps` (with `runsDetail`), `HubApp`, `AppOptions`, `AssembleFunction`, `CommandAssembleFunction`, `CommandIo`, `AssemblyModule`, `CliCommand`/`registerCommand`, `ServerCallContext`, `TextContext`; re-exports `createApp`, `main`, `serve` |
 | `app.ts` | `createApp(deps, options)` → `{ handler, listen(), close(), release }`: the request target parsed once, routes, Host and Origin checks, `/healthz`, the body budget, graceful close |
-| `mcp.ts` | `POST /mcp`: bearer token per request, bounded body, one JSON-RPC request per POST, one SDK `Server` + stateless JSON transport per request, call-log lines |
+| `mcp.ts` | `POST /mcp`: bearer token per request, bounded body, one JSON-RPC request per POST, one SDK `Server` + stateless JSON transport per request, call-log lines; the handlers of `resources/*` and `GET /mcp?stream=resources` hand over to `mcp-resources.ts` |
+| `mcp-resources.ts` | the MCP resources: the three address forms, `resources/list`, `templates/list`, `read`, `subscribe`, `unsubscribe`, the in-memory subscription broker and the `text/event-stream` of `GET /mcp?stream=resources` |
 | `tools.ts` | the six tools: input parsing, server-owned semantics, delegation, output validation, isError, annotations per caller, the text context of each answer |
 | `text.ts`, `budget.ts`, `claims.ts` | the Chinese content text, whole (decisions 157 and 158), page cursors, the fallback text of an answer whose text cannot be laid out, claims in `DISPLAY_ORDER`, terminal symbols and kinds, item cells |
 | `readers.ts` | the refs `SourceReader` on `Artifacts.source` and the `RecordReader` with R02 visibility |
@@ -205,23 +206,22 @@ RFC 8414, 7591, 8707, 9728, 7009, 9207), in `oauth.ts`, with no new dependency.
   (then 503 `temporarily_unavailable`); a client that obtained no token and used no invitation within a day is removed at
   a later registration. The self-chosen `client_name` loses control and format characters, keeps 100 characters, and
   labels the client's token.
-- **Metadata (`/.well-known/oauth-protected-resource*` and `/.well-known/oauth-authorization-server`)**: both documents advertise `scopes_supported: [...TOKEN_SCOPE]` (`["bot"]`) only when a bot model is configured and enabled in the vault (`isBotEnabled`, matching `readBotProfile` on `POST /api/bot/v1`, treating vault read errors as disabled); when disabled, `scopes_supported` is omitted from both metadata responses per RFC 8414 3.2 and RFC 9728 3.2.
+- **Metadata (`/.well-known/oauth-protected-resource*` and `/.well-known/oauth-authorization-server`)**: neither document advertises `scopes_supported`. The Hub grants no OAuth scope (model 95 removed the `bot` scope gate, which advertised `["bot"]` only while a bot model was enabled), so there is nothing to advertise (RFC 8414 3.2, RFC 9728 3.2).
 - **Authorization** (`GET /oauth/authorize`): every refusal (an unknown client, a redirect URI that is not registered, a
   response type other than `code`, no PKCE S256, a resource that is not this Hub's `/mcp`) is an error page and never a
   redirect: a client registers its redirect URIs itself, so redirecting before anybody looked at the request would make the
-  Hub an open redirector (RFC 9700 4.11). Space-separated `scope` values keep only registered `token_scope` entries (`bot`); any other scope is ignored. An accepted request is kept in memory for `AUTHORIZATION_REQUEST_TTL_MS`
+  Hub an open redirector (RFC 9700 4.11). A space-separated `scope` is read only for the registered `token_scope` entries (`bot`), so that the token answer can say nothing was granted (see Token); any other value is ignored. An accepted request is kept in memory for `AUTHORIZATION_REQUEST_TTL_MS`
   (10 minutes; at most ten open per client and a hundred per sender, the oldest of that client or sender ending first, and
   5000 in all, beyond which new ones are refused rather than evicting others) and the browser goes to the console's authorization page `/console/authorize/<request>`
   (under `/console`, so the console session cookie is sent) with a cookie scoped to that page (`circle_hub_authorize`,
   SameSite=Lax, 10 minutes): the request belongs to that browser, and to every other one it does not exist, so nobody can
-  finish, or watch, a request another browser identified itself on. When the request asked for `bot` and `isBotEnabled` is true, the confirmation page
-  also renders an unchecked checkbox (`scope_bot`) letting the member grant `/api/bot/v1` and `/api/bot/v1/files/<sha256>` access; omitting `bot` or keeping the bot disabled leaves the page unchanged, and approving without checking (or approving while the bot is disabled at decision time) still connects `/mcp`.
+  finish, or watch, a request another browser identified itself on. The confirmation page names the client and the account and asks to allow or refuse; it has no `bot` choice (model 95), and an approval records no scope whatever the request asked for.
 - **Token** (`POST /oauth/token`, form encoding, each parameter once): the code is used once, within
   `AUTHORIZATION_CODE_TTL_MS` (2 minutes), by the client it was issued to, with the same resource, the PKCE verifier of
   its challenge, and the same redirect URI when the authorization request named one (RFC 6749 4.1.3); an account that
   went away meanwhile is `invalid_grant`, never a 500; a code presented again, by any client, is refused and the token it gave is revoked
   (RFC 6749 4.1.2), also when the first exchange is still under way (it then revokes what it issues) and whatever the
-  account's state. Client-supplied `scope` on `/oauth/token` is ignored; `bot` is recorded at approval only if `isBotEnabled` is true when the member submits approval, and only the recorded scope is stored on the issued token and returned in the response (`"scope": "bot"` when consented while enabled, `"scope": ""` per RFC 6749 5.1 when `bot` was requested while disabled or left unchecked, or omitted when `bot` was not requested). Already-issued `bot` tokens remain untouched across bot disable/re-enable (returning `503 BOT_DISABLED` on bot endpoints while disabled). While `isBotEnabled` is false, personal bot endpoints (`POST /api/bot/v1` across every operation including the post-body `canAccessBot(renewed)` re-check, and `GET`/`PUT /api/bot/v1/files/<sha256>`) return `503 BOT_DISABLED` (using each endpoint's existing fact and nextAction, with no `insufficient_scope` header) to OAuth access tokens carrying `client_id` without `bot`, transitioning to `403 BOT_CLIENT_FORBIDDEN` with `WWW-Authenticate: Bearer error="insufficient_scope", scope="bot"` once enabled; direct tokens, `bot`-scoped tokens, console sessions, and unauthenticated requests keep their existing behavior.
+  account's state. Client-supplied `scope` on `/oauth/token` is ignored and the issued token records none (`tokens.scope` stays `{}`; the column, the `token_scope` axis and the optional `scope` of `token-issuance@1` remain only so that tokens issued before model 95 read as before). The answer omits `scope` when the authorization request named no registered scope, and carries `"scope": ""` (RFC 6749 5.1: what was granted differs from what was asked) when it named `bot`. The personal bot endpoints under `/api/bot/v1` (`POST /api/bot/v1` and `GET`/`PUT /api/bot/v1/files/<sha256>` among them) take any Hub access token, direct or issued by this flow, with no scope check (`canAccessBot` is always true): a member whose bot an administrator has not enabled gets `503 BOT_DISABLED` from them, a console session credential is refused with `403 BOT_CLIENT_FORBIDDEN`, an unauthenticated request gets `401`, and no answer carries `insufficient_scope`. A token issued earlier with the `bot` scope keeps working as before.
   The answer is an ordinary Hub token (`Bearer`, no `expires_in`, no refresh token) issued by the account to itself,
   labelled with the client's name and bound to the client (`tokens.client_id`). Hub tokens are checked against the records
   on every request, so revocation is immediate: disconnecting a Circle is revoking its token (`circle-hub token revoke`).
@@ -230,7 +230,7 @@ RFC 8414, 7591, 8707, 9728, 7009, 9207), in `oauth.ts`, with no new dependency.
 - **Device code** (RFC 8628; owner, 2026-11-09: a client signs in without opening a browser itself or taking a redirect,
   as GitHub's device login does). `POST /oauth/device_authorization` (form encoding) takes a registered `client_id`,
   optionally the `resource`, which must be this Hub's `/mcp` (`invalid_target` otherwise), and optionally space-separated `scope`
-  (recognizing `bot` and ignoring any other value; confirmation display and grant issuance are gated on `isBotEnabled` at the time of page render and approval). It answers
+  (read as in the authorization request: `bot` is recognized, any other value is ignored, and no scope is granted). It answers
   a 43-character `device_code`, a `user_code` of eight letters of twenty consonants shown as `XXXX-XXXX` (about 34 bits),
   `verification_uri` `<origin>/console/device`, `verification_uri_complete` with `?user_code=`, `expires_in` 600 and
   `interval` 5. Device requests live in memory for `DEVICE_REQUEST_TTL_MS` (10 minutes) with the same bounds as
@@ -264,14 +264,14 @@ Official SDK 1.32.2, streamable HTTP in stateless JSON mode: one low-level `Serv
 UTF-8 (anything else is 400 / -32700, never decoded with replacement characters: RFC 8259), parsed, and handed to the
 transport as `parsedBody`. **One JSON-RPC message per POST:** a JSON array (a batch) is 400 / -32600 before anything runs.
 MCP 2025-06-18 removed batching, and in a batch two requests sharing an id, or a `notifications/cancelled` of a sibling,
-would run calls that the call log and the HTTP answer never see. GET is 405 (no SSE stream), DELETE and other methods
+would run calls that the call log and the HTTP answer never see. A GET is 405 (no SSE stream) except `GET /mcp?stream=resources`, the one stream, which carries resource notifications (see Resources below); DELETE and other methods
 405, a non-JSON media type 415, a body that is not JSON 400. The `Authorization: Bearer <token>` header is authenticated
 on every request (`Principals.authenticate`): missing, unknown, revoked, disabled or another scheme give the same 401 body
 with `WWW-Authenticate: Bearer realm="circle-hub"`, so revoking a token or disabling an account takes effect at the next
 request. The token and cookies are not forwarded to the transport.
 
-`initialize` answers `serverInfo.name = circle-hub`, `instructions = SERVER_INSTRUCTIONS` and the tools capability
-(`listChanged: false`). `tools/list` gives the six tools with title, description, `inputSchema` and `outputSchema`
+`initialize` answers `serverInfo.name = circle-hub`, `instructions = SERVER_INSTRUCTIONS` and two capabilities,
+tools (`listChanged: false`) and resources (`subscribe: true`, `listChanged: true`; see Resources below). `tools/list` gives the six tools with title, description, `inputSchema` and `outputSchema`
 exactly as published in `contracts/generated/tools.json`, and annotations from `annotationsFor`: `start_run` is
 open-world for a caller when start_run reads an external system for them (D06 F[2], D03 R[6]): an assigned pack has an
 input slot accepting `system:type` (no slash) of an external system, or its workflow binds expected sources at start_run
@@ -279,6 +279,8 @@ input slot accepting `system:type` (no slash) of an external system, or its work
 Hub's own knowledge views (`knowledge:impact|facets|index`, system `knowledge`) are bound like external objects but read
 inside the Hub, so a pack whose inputs take only them stays closed-world (`readsOutside` of `tools.ts`). For such a caller
 the annotations equal `tools.json`.
+
+**Resources** (`mcp-resources.ts`; its access rules mirror B08 and D05 R[3]): `initialize` declares `resources: { subscribe: true, listChanged: true }` beside `tools: { listChanged: false }`. `resources/list` (200 to a page, `cursor` carries the offset) lists, for the products the caller may read, the `circle-cache://<product>/<version_key>` manifest of each cached version and the `circle-knowledge://<system>/<locator>` address of each original in it, and the knowledge bases the caller may use as `circle-flow://<flow_id>`; `resources/templates/list` gives the three templates. `resources/read` answers the manifest (`knowledge-version-manifest@1`, JSON), an original (the cached bytes, checked against size and SHA-256 first, else a read through the connectors with the caller's own rights; `_meta.cached` tells which) or a base's definition, as `text` for a text media type and as a base64 `blob` otherwise. An address that does not exist and one the caller may not read get the same `InvalidParams` answer naming `SOURCE_UNAVAILABLE`, and `resources/subscribe` makes the same checks. The notifications `notifications/resources/updated` (with `uri`) and `notifications/resources/list_changed` go to `GET /mcp?stream=resources` (`text/event-stream`, the same Bearer authentication, Host and Origin checks, a `: ready` comment first) or, while no stream is open, wait in a queue of at most 500 messages per subscriber until one opens. Subscriptions and queues are in memory and end with the process or with a `DELETE /mcp` of their `Mcp-Session-Id`.
 
 Every tool call:
 
@@ -884,8 +886,9 @@ pages and tools described elsewhere in this README are what exists.
    from `toolText` (or `fallbackText`), followed by the `modelReferencesText` JSON block (`供模型引用\n...` with
    `original_cases` and `source_context` when present), matching the MCP specification's backwards-compatibility SHOULD
    for clients that ignore `structuredContent`. Open question for the owner below.
-5. One SDK `Server` per request and one JSON-RPC message per POST: stateless mode, no session state, no batches, no
-   server-initiated notifications (`listChanged: false`); a client re-lists tools to see assignment changes.
+5. One SDK `Server` per request and one JSON-RPC message per POST: stateless mode, no batches, no server-initiated
+   notifications about tools (`listChanged: false`; a client re-lists tools to see assignment changes). The one state the
+   endpoint keeps is the in-memory subscription to resources (see Resources above); a restart ends it.
 6. Console sessions live in memory: a restart signs everyone out. The token is kept server-side, the cookie is a random id.
 7. The run of a call-log line is taken only when it is a well-formed run id (the `run` argument, or the `start_run`
    answer).

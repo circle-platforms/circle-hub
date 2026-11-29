@@ -44,7 +44,7 @@ nav_order: 3
      - 成员控制台**初始密码**（仅显示一次；无过期倒计时，但首次登录 `/console/login` 必须到 `/console/password` 改密，改密后当前会话失效须用新密码重登）；
      - 24 小时有效的**一次性邀请码**（仅显示一次，用过一次即作废）；
      - 一段 `mcpServers` 示例片段。
-     - 给 Circle 成员发送 `mcpServers` 配置片段。保留 `placeholders`，让技能工具能使用 `%HUB_URL%` 和 `%HUB_TOKEN%`。成员在 MCP 连接授权页输入邀请码；当客户端请求 `bot` 范围时，确认页还会提供默认未勾选的 **「允许这个客户端使用我的机器人」** 勾选项，只有成员主动勾选后该客户端的 OAuth 登录令牌才可读写本人与机器人的私聊及附件（未勾选时仍可正常使用 `/mcp` 与 `/local-tools/*`）。
+     - 给 Circle 成员发送 `mcpServers` 配置片段。保留 `placeholders`，让技能工具能使用 `%HUB_URL%` 和 `%HUB_TOKEN%`。成员在 MCP 连接授权页输入邀请码；确认页上只有「允许连接」和「拒绝」，没有机器人的选项：成员能否使用「我的机器人」由管理员决定（「Bot 管理」页，或 `circle-hub bot member-enable <用户>`），不看这个客户端怎么登录。已启用的成员，他的 OAuth 登录令牌和直连令牌一样可读写本人与机器人的私聊及附件；没有启用的，机器人接口答 `503`（`BOT_DISABLED`），`/mcp` 与 `/local-tools/*` 不受影响。
    - **访问令牌**：仅在客户端不支持标准 MCP 连接确认时选用（填「令牌标签」方便区分多台设备），提交后同样仅显示一次完整令牌。
 4. 把初始密码、MCP 地址、一次性邀请码及上述连接提示发给成员本人（实测建议先写入权限设为 `0600` 的临时交接文件，成员登录改密后再删除，切勿写进仓库、群公共日志或命令行参数历史）；同时按客户端类型附带实测避坑提示：
    - **Circle 桌面版**：在 MCP 服务器页面添加连接，按提示打开授权页。
@@ -93,14 +93,14 @@ nav_order: 3
 > - 欲从控制台核对某成员最终实际拿到的工作流、连接与环境预览，点击 `/console/team/<成员>` 的 **按这个成员的视角看**（`/console/me?user=<id>`）；
 > - 在运行 Hub 的主机上使用管理员操作令牌时，只读 CLI 命令（如 `resource list --as <成员>`）会被拒绝（有令牌时只按令牌所属账户读取）；`team list` 只显示名字，查看绑定明细用 `team show <团队名>`；命令里要写团队的地方都可以写名字，有重名的团队时到控制台操作。
 
-> **给新成员一次配齐一项工作**：一项工作往往要用到几个工作流（脑图编译至少要 `test-bed`、`recompose`、`case-compile`，再加上部署里与它们配套的复核和裁定工作流），少分一个，成员要做到那一步才被告知缺它。把这些工作流都分配给同一个团队，新成员加入这个团队就全有了，不必逐个分给个人；撤回某个人的个人分配不影响他经团队得到的工作流。工作流依赖的通用技能（例如 `case-compile` 默认判断方式要用的 `plumb`）第一次发布后还要 `pack install` 精确版本，否则成员在客户端装不上；以后发布更高的版本，安装随之换到新版本。成员一侧还需要的 Plumb 地址、模型名和密钥，或者 Jev 密钥，由管理员发放，见[成员手册](member-guide.md)的「开始之前」。`case-compile` 3.26.9 内嵌 `jev-judge@1.0.0` 的客户端模块，所以发布 `case-compile` 之前要先在这个 Hub 上发布 `jev-judge@1.0.0`，否则发布被拒（`embeds.skill_missing`）；成员不用安装 `jev-judge`，选 Jev 时只要有客户端密钥 `JEV_API_KEY`，`jev-judge` 技能的命令行工具即使装了，客户端的守卫也不放行。选 Jev 的编译会把原始用例的步骤、写出的命令和手册片段发到 TypeSafe（所有者 2026-11-23 定，只限编译的命令核验和场景保真审计）；Jev 密钥是成员自己的客户端密钥，Hub 不保存也不使用它。
+> **给新成员一次配齐一项工作**：一项工作往往要用到几个工作流（脑图编译至少要 `test-bed`、`recompose`、`case-compile`，再加上部署里与它们配套的复核和裁定工作流），少分一个，成员要做到那一步才被告知缺它。把这些工作流都分配给同一个团队，新成员加入这个团队就全有了，不必逐个分给个人；撤回某个人的个人分配不影响他经团队得到的工作流。工作流依赖的通用技能（`pack.json` 的 `dependencies`；`case-compile` 的是 `mindmap-format`、`workbook-format`、`case-fidelity`、`failure-attribution`）随工作流的发布装上：发布工作流的现行版本时，Hub 把依赖里已发布而从没安装过的通用技能装上，输出里逐个写明；装不上的写明原因和要执行的 `pack install`，还没发布的点名，先发布它再把这个版本重新发布一次；以后发布更高的版本，已安装的技能随之换到新版本（决定 204）。不是任何工作流的依赖、只给成员单独用的技能（例如判断方式选 Plumb 时本机要有的 `plumb`），第一次发布后仍要 `pack install` 精确版本，否则成员在客户端装不上。成员一侧还需要的 Plumb 地址、模型名和密钥，或者 Jev 密钥，由管理员发放，见[成员手册](member-guide.md)的「开始之前」。`case-compile` 还内嵌几个通用技能的客户端模块（`pack.json` 的 `embeds` 逐个写明技能、版本和模块：`mindmap-format`、`run-tools`、`runner-workbook`、`command-tools`、`judge-tools`、`case-fidelity`、`failure-attribution`），这些版本要先在这个 Hub 上发布，并且各自是在用的版本（即最后发布的那个），否则发布 `case-compile` 被拒（`embeds.skill_missing`，写明缺哪一个）；把它们放在一个目录里用 `pack publish <目录>` 一次发布时，Hub 按依赖顺序发布，不用自己排顺序。成员不用安装 `jev-judge`，选 Jev 时只要有客户端密钥 `JEV_API_KEY`：Jev 的客户端是 `judge-tools` 的模块，随 `case-compile` 内嵌；`jev-judge` 技能的命令行工具即使装了，客户端的守卫也不放行。选 Jev 的编译会把原始用例的步骤、写出的命令和手册片段发到 TypeSafe（所有者 2026-11-23 定，只限编译的命令核验和场景保真审计）；Jev 密钥是成员自己的客户端密钥，Hub 不保存也不使用它。
 
 随后按团队需求分别分配能力（成员具体怎么使用见[成员手册](member-guide.md)）：
 
 | 能力类别 | 分配/启用做法（控制台 + CLI） | 当前限制与说明 |
 |---|---|---|
 | **工作流（`workflow`）** | 控制台 `/console/teams/<团队ID>` 支持 **`批量分配工作流`**，工作流详情页 `/console/workflows/<工作流ID>` 与发布结果页支持「分配给团队」；或 CLI：<br>`./bin/circle-hub pack assign <工作流ID> --team=<团队名>`<br>（也可直接分给个人：`pack assign <用户名> <工作流ID>`） | 例如 `test-bed`、`case-compile`、`case-compile-criterion-review` 等；不传 `@版本号`，成员自动看到在架版本；控制台工作流详情页「使用范围」现已直接显示 `团队 <名>` |
-| **通用技能（`skill`）** | 发布结果页可点 **立即安装**，或进入 `/console/skills/<技能ID>` 在「安装这个版本」卡片点 **安装** /「卸载通用技能」卡片点 **卸载**（或 **退役这个版本**）；也可主机 CLI：<br>`./bin/circle-hub pack install <技能ID>@<版本>` | 第一次要 `install` 精确版本才生效；已经安装的技能，发布更高的版本时安装随之换到新版本（决定 204）。**当前仍不支持按团队分配，一经安装对全站所有成员可见**（如格式化等通用技能无团队隔离） |
+| **通用技能（`skill`）** | 发布结果页可点 **立即安装**，或进入 `/console/skills/<技能ID>` 在「安装这个版本」卡片点 **安装** /「卸载通用技能」卡片点 **卸载**；也可主机 CLI：<br>`./bin/circle-hub pack install <技能ID>@<版本>` | 第一次要 `install` 精确版本才生效；已经安装的技能，发布更高的版本时安装随之换到新版本（决定 204）。**当前仍不支持按团队分配，一经安装对全站所有成员可见**（如格式化等通用技能无团队隔离） |
 | **业务系统连接（`system`）** | 控制台 `/console/operations/system` 接入时选「使用对象：某个团队 / 全体 / 先不分配」，或在 `/console/teams/<团队ID>` 分配/撤回团队连接；或 CLI 先 `./bin/circle-hub secret set --name …` 再执行：<br>`./bin/circle-hub resource add … --team=<团队名>`<br>`./bin/circle-hub resource assign <资源ID> (--team=<团队名> \| --all)` | 保存前都会当场做一次只读可达性与至多一次登录检查（允许公用或个人账号，登录失败绝不重试；连不上、密码错、未放行明文 HTTP 直接报错并拒绝保存）。新建连接默认先不分配；**防坑提醒**：若连接已分给**全体**（`--all`），再追加分配给某团队**不会产生隔离效果**（未加入该团队的成员照样可见可用），且控制台当前**尚无「撤回全体（`--all`）」表单**，团队页仅能撤回单个团队授权，撤回 `--all` 仍须在主机执行 `./bin/circle-hub resource unassign <资源ID> --all` |
 | **产品知识库（`product`）** | 发布结果页可点 **启用** 并跳转 `/console/operations/knowledge` 导入，或从 `/console/knowledge/products` 点开对应产品（`/console/workflows/<产品ID>`）点 **启用产品知识来源 / 停用产品知识来源**；也可主机 CLI：<br>`./bin/circle-hub pack activate <产品ID>`<br>`./bin/circle-hub knowledge sync --product <产品ID>` | 产品包 `activate` 对**整个 Hub 生效**（不支持按团队隔离）；必须先启用后才会出现在知识导入页面的产品下拉里 |
 | **自动化测试环境（`executor` / `bed`）** | 控制台 `/console/connections?tab=environments` 已提供上传 `bed-topology`（`doc-put`）、上传新增执行器（`executor-add`）及按目标分组分配（`executor-assign`）表单；普通变量 `var set`、修改/停用执行器、租约前缀 `lease register` 与干净基线 `bed baseline record` 见下节主机 CLI 步骤 | **测试环境的分配只决定成员的「我能做的事」和能力投影列出哪些测试环境，不按环境分配限制或授予预订权**：谁能预订和上机按工作流的分配和预订规则判断——**已获分配 `test-bed` 工作流的成员均可按既有租约归属与基线/就绪核对规则预订任何可用测试环境**（不能靠环境分配控制权限） |
@@ -141,18 +141,17 @@ nav_order: 3
 
 在网页控制台 `/console/operations/pack` 点击发布后，**结果页现已直接提供对应的后续动作表单/入口**（也可以稍后到包详情页或主机 CLI 执行）：
 
-- **通用技能（`skill`）→ 必须安装精确版本**：发布结果页直接提供 **立即安装** 按钮，或在 `/console/skills/<技能ID>` 的「安装这个版本」卡片点击 **安装**（需要下线时同页在「卸载通用技能」卡片点击 **卸载**，或点 **退役这个版本**）；主机 CLI 等价命令：
+- **通用技能（`skill`）→ 必须安装精确版本**：发布结果页直接提供 **立即安装** 按钮，或在 `/console/skills/<技能ID>` 的「安装这个版本」卡片点击 **安装**（需要下线时同页在「卸载通用技能」卡片点击 **卸载**）；主机 CLI 等价命令：
   ```bash
   ./bin/circle-hub pack install <技能ID>@<版本>
   ```
-- **工作流（`workflow`）→ 首次须分配给团队；升版按需退役旧版并核对执行器 `proof.warrant_id`**：发布结果页直接提供 **分配给团队** 下拉表单，也可到 `/console/workflows/<工作流ID>` 分配或点 **退役这个版本**，或在 `/console/teams/<团队ID>` 批量勾选多个工作流；主机 CLI 等价命令：
+- **工作流（`workflow`）→ 首次须分配给团队；升版就是发布新版本，并核对执行器 `proof.warrant_id`**：发布结果页直接提供 **分配给团队** 下拉表单，也可到 `/console/workflows/<工作流ID>` 分配，或在 `/console/teams/<团队ID>` 批量勾选多个工作流；主机 CLI 等价命令：
   ```bash
   # 首次上线分给团队（之后升新小版不用重复 assign，已获权团队自动可见新版）
   ./bin/circle-hub pack assign <工作流ID> --team=<团队名>
-
-  # 升版后不再让新运行使用旧版时退役旧版（已有运行照常可看/可结束）
-  ./bin/circle-hub pack retire <工作流ID>@<旧版本>
   ```
+
+  升版不用另做什么：发布新版本就换版，同一时间只有最后发布的版本供新运行使用，旧版本不再能按名字取到，已有的运行照常可看、可结束；没有退役命令，团队包的控制台页上也没有退役按钮。团队包的所有者是最后发布它的人：有发布权的启用管理员可以在任何团队包上发布新版本并成为所有者，其他有发布权的成员只能更新自己的包；要把包交给另一位启用的成员，执行 `./bin/circle-hub pack transfer <工作流ID> <用户> [--reason=<理由>]`。
   > **升版必查（核验函数身份与执行器同步）**：若新版工作流更改了版本号（如 `case-compile` 从 `3.19.1` 升到 `3.20.1`），Hub 产出的核验事实主张携带 `warrant.id = "<包ID>.<检查ID>@<版本号>"`（例如 `case-compile.workbook_verified@3.20.1`），自动上机放行阶段会严格比对「核验函数身份等于执行器指定身份」（`hub/dispatch/proof.ts`）。若执行器定义里的 `proof.warrant_id` 仍钉在旧版本上，成员脚本合并后会被放行门禁直接拦下；请同步到主机用 `./bin/circle-hub executor update <exe_…> <新定义.json>` 更新对应执行器（如约束了生成器也一并更新 `effects` 条件）。`pack publish` 发布工作流后会逐个列出仍指定别的版本的启用执行器（写明是哪个测试环境）和该改成的身份，`executor list` 也会列出；因此被拒的上机验证，管理员读到的答复写明执行器指定的版本、这次核验所用的版本和要执行的命令，成员读到的写哪一侧落后、该找谁。
 - **产品知识库（`product`）→ 先启用再导入知识**：发布结果页提供 **启用** 按钮与 **去导入公共知识** 链接（`/console/operations/knowledge`），从 `/console/knowledge/products` 进入产品详情页（`/console/workflows/<产品ID>`）也提供 **启用产品知识来源 / 停用产品知识来源** 按钮。
 - **业务系统适配器（`system`）→ 接入实例**：发布结果页提供 **立即接入** 按钮，直接带 `system_pack` 参数跳转到 `/console/operations/system`。
@@ -273,7 +272,7 @@ curl -sS http://127.0.0.1:7420/healthz
 ./bin/circle-hub executor list
 ```
 
-- 确认 `/healthz` 返回的 `release` 与目标提交/版本一致；若改动了工作流或通用技能版本，执行 `pack publish --stage`（按需 `pack retire`）。发布把后面两步带上（决定 204）：已安装的通用技能换到新版本；工作流的新版本发布后，启用中的执行器指定的核验函数（`proof.warrant_id`，例如 `case-compile.workbook_verified@<新版本>`）随之改到新版本，输出里逐台写明“指定的核验函数由 … 改为 …”。**输出里写“登记没有改”的执行器要管理员处理**：新版本没有它指定的检查，或者新版本要求登记的输入槽文档名（`/input_documents`）它没有登记；按那一行写的补齐后执行 `./bin/circle-hub executor update <exe_…> <新定义.json>`，再把这个版本重新发布一次。`executor list` 随时列出仍指着旧版本的执行器。
+- 确认 `/healthz` 返回的 `release` 与目标提交/版本一致；若改动了工作流或通用技能版本，执行 `pack publish --stage`。发布把后面两步带上（决定 204）：已安装的通用技能换到新版本；工作流的新版本发布后，启用中的执行器指定的核验函数（`proof.warrant_id`，例如 `case-compile.workbook_verified@<新版本>`）随之改到新版本，输出里逐台写明“指定的核验函数由 … 改为 …”。**输出里写“登记没有改”的执行器要管理员处理**：新版本没有它指定的检查，或者新版本要求登记的输入槽文档名（`/input_documents`）它没有登记；按那一行写的补齐后执行 `./bin/circle-hub executor update <exe_…> <新定义.json>`，再把这个版本重新发布一次。`executor list` 随时列出仍指着旧版本的执行器。
 - **服务停机与重启期间影响预期**：在服务进入关闭阶段到重新拉起期间，Hub 会在关闭预算内等待已受理请求与正在传输的运行资料响应发完，未入场的新请求会收到 `HTTP 503` 与 `Retry-After`；进程真正切换的 `ECONNREFUSED` 短暂窗口内，`case-compile 3.19.2+` / `recompose 1.2.4+` 本地工具对读类调用与明确未执行的 `503` 会自动退避最多 `60` 秒，更早版本仍会报错须等服务恢复后重跑。服务拉起后首轮读取会短暂变慢，随后恢复正常；**成员已持有的访问令牌全部有效、已连接的 Circle 会话无需重新登录或重新连接（仅内存中的控制台网页登录会话会被清空，网页端需重新登录）**。
 
 ### 2. 同结构降级 / 回退边界
@@ -299,7 +298,7 @@ curl -sS http://127.0.0.1:7420/healthz
 ## 四、机器人（`bot-runtime`）配置、备份、清理与配额边界
 
 - **管理命令与配置槽位（`circle-hub bot`）**：提供十个子命令——`set`、`disable`、`test`、`identity-set`、`identity-remove`、`identity-unbind <用户> [--issuer]`、`channel-set`、`channel-remove`、`channel-start`、`channel-stop`。执行 `bot set` 或 `bot disable` 保存或停用机器人模型配置时，Hub 会自动清除历史遗留的 `personal-bot.reviewer` 槽位。
-- **OAuth 登录令牌使用机器人的成员同意与标识**：只有当本部署已配置并启用机器人模型（与 `POST /api/bot/v1` 使用同一 `readBotProfile` 判断；密钥库不可读或配置损坏时按未启用处理）且客户端申请 `bot` 范围、成员在授权确认页主动勾选「允许这个客户端使用我的机器人」并在点允许时机器人仍处于启用状态，签出的登录令牌才可读写本人与机器人的私聊和附件（`/api/bot/v1` 与 `/api/bot/v1/files/<sha256>`）。没有启用机器人模型的部署不在两份 OAuth 元数据中公布 `bot`（省略 `scopes_supported`），确认页也不显示该同意框，请求里的 `bot` 与不认识的值一样被忽略；成员直连持有的个人访问令牌仍可直接访问；尚未启用机器人时，未带 `bot` 范围的 OAuth 客户端令牌在两个机器人接口上均返回 `503`（`BOT_DISABLED`，不带 `insufficient_scope` 响应头，也不影响 `/mcp` 与 `/local-tools/*`），机器人启用后同一未带 `bot` 范围的 OAuth 客户端令牌变为被拒为 `403`（`BOT_CLIENT_FORBIDDEN`，并带 `WWW-Authenticate: Bearer error="insufficient_scope", scope="bot"`），成员可按客户端的重新登录提示看到同意框。已经带 `bot` 的令牌在停用机器人后保持不变（停用期间机器人接口照常返回 `503 BOT_DISABLED`），重新启用后继续可用。控制台 `/console/team?tab=clients` 与 `/console/connections` 会把带该范围的令牌标为「允许使用机器人」，管理员仍按既有撤销按钮一键收回并同步终止其全部入口。
+- **机器人接口不看 OAuth 范围，只看管理员有没有对这个成员启用机器人**（模型第 95 版取消了原来的 `scope=bot` 同意框）：授权确认页没有机器人的选项，客户端申请的 `bot` 范围被忽略（令牌响应里写 `"scope": ""`），两份 OAuth 元数据也不再公布 `scopes_supported`。`POST /api/bot/v1` 与 `GET`/`PUT /api/bot/v1/files/<sha256>` 接受成员本人的任何访问令牌，直连的和 OAuth 登录签出的一样；这个成员没有被启用时（本部署没有配置并启用机器人模型，或 Bot 使用范围是「仅已启用成员可用」而没有启用他：`circle-hub bot member-enable <用户>`，或在「Bot 管理」页启用）答 `503`（`BOT_DISABLED`），不影响 `/mcp` 与 `/local-tools/*`；控制台登录凭证仍被拒为 `403`（`BOT_CLIENT_FORBIDDEN`）。旧版本签出、带 `bot` 范围的令牌照旧可用，控制台 `/console/team?tab=clients` 与 `/console/connections` 仍把它们标为「允许使用机器人」，管理员按既有撤销按钮一键收回并同步终止其全部入口。
 - **管理员扫码登录的开关**：绑定了外部身份的管理员账号默认不能用扫码登录控制台，扫码后得到 `403` 和「无权限：这个部署没有开启管理员账号的扫码登录。请使用账号和密码登录。」；普通成员不受影响，管理员仍然可以绑定本人的外部身份，用于私聊通道。要允许，在「设置 › 机器人 › 扫码登录应用」勾选「允许管理员账号用扫码登录控制台」后保存（保存时要重新填登录应用密钥），或在 `circle-hub bot identity-set` 的 JSON 里写 `"adminLogin": true`；不写和写 `false` 都是不允许（决定 194）。关掉开关不会结束已经用扫码打开的管理员会话，它们照常在 12 小时内过期；要立刻结束，重置该管理员的密码。
 - **运行目录自动建权（`0700`）**：`<数据目录>/bot-runtime` 会在服务启动或首次使用时以权限 `0700` 自动创建；发送密钥或文件传输前会通过 `lstat` 核对路径非符号链接、为目录、权限 `0700` 且属主为当前服务账户（不符时以 `503 BOT_UPSTREAM_UNAVAILABLE` 拒绝）。
 - **标准备份与恢复边界（`backup` / `restore`）**：`circle-hub backup` 与 `circle-hub restore` 仅覆盖数据库、`objects/`、`vault/` 与 `config/`，**不包含** `<数据目录>/bot-runtime`（含机器人私聊附件 `bot-runtime/files/<sha256(userId)>`、通道入站暂存 `bot-runtime/channel-staging` 与运行套接字）。执行 `backup` / `restore` 时终端会明确打印该提示。后果如下：`vault/` 会备份并恢复模型、登录应用和私聊通道的加密配置，但已上传的机器人私聊附件不会随备份恢复，如需跨机迁移或长期留存请另行归档 `<数据目录>/bot-runtime/files`，否则恢复后需重新上传；此外，恢复备份后 Hub 服务启动（`listen`）时会自动向正在运行的 `circle remote-bot` 宿主发送恢复后的机器人配置通知，使宿主改用恢复出来的配置并覆盖其内存中可能更高的 `configVersion`。

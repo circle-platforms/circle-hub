@@ -26,6 +26,9 @@ test('the authorization page names the client by its registered name, or 客户�
  assert.ok(!unnamed.includes(UNNAMED_CLIENT),'the Hub placeholder is shown as 客户端');
  const confirm=confirmPage({...base,client:{id:'synthetic-client',name:UNNAMED_CLIENT}},{id:'synthetic-account',name:'合成成员',role:'成员'},'session','synthetic-csrf',null).text;
  assert.match(confirm,/允许 <b>客户端<\/b> 连接本 Hub/);
+ // A member disconnects his own clients on the settings page himself; only an administrator's disconnect of a client is a generated command.
+ assert.match(confirm,/成员在设置页查看并断开本人的客户端/);
+ assert.doesNotMatch(confirm,/断开由管理员生成命令执行/);
  // The registration id is a technical detail, never on the page itself.
  assert.ok(!visible(confirm.replace(/<details[\s\S]*?<\/details>/g,'')).includes('synthetic-client'));
  assert.match(confirm,/<details class="ch-section" data-technical>[\s\S]*synthetic-client/);

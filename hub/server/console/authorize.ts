@@ -109,7 +109,7 @@ ${submitButton('允许连接', { name: 'decision', value: 'approve' })}`,
   const other = via === 'session'
     ? html`<details><summary>以其他账号连接</summary><div>${invitationForm(request, null, false)}</div></details>`
     : '';
-  return page(allowChrome(request, '管理员在团队页管理连接；成员在设置页查看本人的客户端。断开由管理员生成命令执行。'), html`${stepper(STEPS, 1)}
+  return page(allowChrome(request, '管理员在团队页管理连接，断开时由管理员生成命令执行；成员在设置页查看并断开本人的客户端。'), html`${stepper(STEPS, 1)}
 ${error === null ? '' : errorLine(error)}
 <p>以 <b data-evidence>${account.name}</b>（${account.role}）的身份允许 ${clientName(request)} 连接本 Hub。</p>
 <section class="ch-section">${facts(request)}</section>
