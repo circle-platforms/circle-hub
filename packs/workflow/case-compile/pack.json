@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "case-compile",
-  "version": "3.30.2",
+  "version": "3.30.3",
   "kind": "workflow",
   "dependencies": [
     {
@@ -824,7 +824,7 @@
     },
     {
       "path": "samples/negative/typed-dispatch_policy.json",
-      "sha256": "c0e8eaf55b0cce38746571031f81f1b03035631062635053b339105d6b4b4dd5",
+      "sha256": "e32fec13025418e7f818fadc218d2ed7de9e682e577253b4c2fd0ef24319b1d8",
       "size": 196521
     },
     {
@@ -869,7 +869,7 @@
     },
     {
       "path": "samples/negative/typed-workbook_verified.json",
-      "sha256": "c5f1d8a184931a03920d31c155bf47ebe451ad10bdccb0dd273aedcb976b6f92",
+      "sha256": "515e2046aa872a176920568e10022f9ef3bd2da3b8d8cfe752afcb64a1835de8",
       "size": 196525
     },
     {
@@ -959,7 +959,7 @@
     },
     {
       "path": "samples/positive/typed-dispatch_policy.json",
-      "sha256": "0752b8bcf419d350fd167db665bc547443595e44624441d6f88a0d8d3ff2b081",
+      "sha256": "df43eb71639213ef1e798f92072ead6b8b94c8bcd24a620a72fe015a8400d538",
       "size": 196475
     },
     {
@@ -1004,7 +1004,7 @@
     },
     {
       "path": "samples/positive/typed-workbook_verified.json",
-      "sha256": "0e48bd76afb249a4dd5a8cb6063db053602545fab534919b883346b2606ed73c",
+      "sha256": "9ef96333fa7b69a062d34720d9b0356e2ad9760c1f0c876c5e05533669ddd93b",
       "size": 196479
     },
     {
@@ -1104,7 +1104,7 @@
     },
     {
       "path": "tables/workbook-format.json",
-      "sha256": "335599cdf787890f327dbf8473228b1a974ca76a859262c991d1254e3debd582",
+      "sha256": "f0005067112199c09aed1523378da564626f587f6c9b42a804da581076506566",
       "size": 406
     },
     {
@@ -1224,8 +1224,8 @@
     },
     {
       "path": "tools/open-compile.ts",
-      "sha256": "e3001a8f76884bbefa2a93575a82e394817995555b30bc9396e049b4b6b05dc0",
-      "size": 52857
+      "sha256": "9dc3b7521192660a570e6f788e9fd508e17c042042e820b2403c02b516041eff",
+      "size": 54565
     },
     {
       "path": "tools/open-merge.cli.json",

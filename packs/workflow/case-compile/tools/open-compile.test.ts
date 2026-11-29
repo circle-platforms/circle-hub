@@ -20,7 +20,7 @@ function hub(answers: Partial<Record<string, ToolAnswer>>, autoids = SCOPED_REOP
     const key = name === 'start_run' ? `start_run:${String(args.pack)}` : name;
     const answer = answers[key];
     if (!answer) throw new Error(`unexpected call ${key}`);
-    if (name === 'start_run' && args.pack !== 'source-read' && !answer.failed) return said({ ...answer.envelope, run: { run: (answer.envelope!.run as { run: string }).run, items: project(args) } });
+    if (name === 'start_run' && args.pack !== 'source-read' && !answer.failed) return said({ ...answer.envelope, run: { ...(answer.envelope!.run as { run: string }), items: project(args) } });
     return answer;
   };
   return { calls, connect: () => call };
@@ -285,10 +285,30 @@ test('zero-manual-arg resolution derives booking, build, product and documents d
   assert.equal(splitBuild.code, 65); assert.match(splitBuild.out, /^参数无效：.*bed-a\/dut0=B1.*bed-a\/dut1=B2/);
 
   const twoProds = said({ call_result: 'ok', booking_documents: [bookingRow()], context: leaseCtx([heldRow(BOOKING, 'bed/bed-a/dut0')], [{ label: 'bed-a/dut0', build: 'B1', base: null, observed_at: 't', packs: [] }]), packs: [{ pack: 'case-compile@3.22.0', id: 'case-compile', version: '3.22.0', products: ['alpha', 'beta'] }, { pack: 'recompose@1.3.0', id: 'recompose', version: '1.3.0', products: ['alpha', 'beta'] }] });
-  const mp = await run(autoArgv(at('mp.json')), hub({ list_task_packs: twoProds }).connect, root);
+  // Two names and nothing in the source to choose by: the Hub is asked first, with the build and without a product. When it answers
+  // that the line is not settled, the user chooses, and nothing else has been opened.
+  const UNSETTLED = said({ call_result: 'error', errors: [{ code: 'REFERENCE_UNRESOLVED', path: '/product', message: '有 2 条产品线都能用，请用 product 参数指定一条', options: ['alpha', 'beta'], fix: '用 product 参数写明产品名称' }] }, true);
+  const hAsk = hub({ list_task_packs: twoProds, 'start_run:recompose': UNSETTLED });
+  const mp = await run(autoArgv(at('mp.json')), hAsk.connect, root);
   assert.equal(mp.code, 65);
   const mpDec = JSON.parse(mp.out.trimEnd().split('\n').at(-1)!);
   assert.deepEqual([mpDec.decision, mpDec.options.map((o: any) => o.product)], ['product', ['alpha', 'beta']]);
+  assert.match(mpDec.question, /脑图来源和这次的构建都确定不了是哪一条/);
+  const asked = hAsk.calls.filter((c) => c.name === 'start_run');
+  assert.deepEqual(asked.map((c) => [c.args.pack, 'product' in c.args, c.args.build]), [['recompose', false, 'B1']], 'one question to the Hub, with the build and no product');
+  // The Hub settles the line (one line stands behind the names, or only one of the lines has this build): the run it opens names
+  // the line, the second run and the record use it, and the user is not asked.
+  const hSettled = hub({ list_task_packs: twoProds, 'start_run:recompose': said({ call_result: 'ok', record: 'rec:' + 'a'.repeat(64), run: { run: RECOMPOSE, product: 'alpha-line' } }), 'start_run:case-compile': PLANNED });
+  const settled = await run(autoArgv(at('settled.json')), hSettled.connect, root);
+  assert.equal(settled.code, 0, settled.out);
+  assert.deepEqual(hSettled.calls.filter((c) => c.name === 'start_run').map((c) => [c.args.pack, c.args.product, c.args.build]), [['recompose', undefined, 'B1'], ['case-compile', 'alpha-line', 'B1']]);
+  assert.equal((await read('settled.json')).product, 'alpha-line');
+  // Any other refusal of that first run is not a question about the line: it is said as it is.
+  const hRefused = hub({ list_task_packs: twoProds, 'start_run:recompose': said({ call_result: 'error', errors: [{ code: 'REFERENCE_UNRESOLVED', path: '/build', message: '产品线 alpha-line 里没有名字或别名是“B1”的构建' }] }, true) });
+  const refused = await run(autoArgv(at('refused.json')), hRefused.connect, root);
+  assert.equal(refused.code, 65, refused.out);
+  assert.match(refused.out, /用例重组运行开不起来/);
+  assert.doesNotMatch(refused.out, /open-compile-decision@1/);
   const noProd = said({ call_result: 'ok', booking_documents: [bookingRow()], context: leaseCtx([heldRow(BOOKING, 'bed/bed-a/dut0')], [{ label: 'bed-a/dut0', build: 'B1', base: null, observed_at: 't', packs: [] }]), packs: [{ pack: 'case-compile@3.22.0', id: 'case-compile', version: '3.22.0', products: [] }, { pack: 'recompose@1.3.0', id: 'recompose', version: '1.3.0', products: [] }] });
   const np = await run(autoArgv(at('np.json')), hub({ list_task_packs: noProd }).connect, root);
   assert.equal(np.code, 77); assert.match(np.out, /^无权限：当前账户名下没有绑定可用产品线/);

@@ -268,7 +268,7 @@ async function readSubjectBinding(call: CallTool, subject: string, packs: Array<
   }
   return { boundProduct, version, labels };
 }
-async function resolveProductAndVersion(call: CallTool, packs: Array<Record<string, unknown>>, options: OpenOptions, reuseRun: Record<string, unknown> | null) {
+async function resolveProductAndVersion(call: CallTool, packs: Array<Record<string, unknown>>, options: OpenOptions, reuseRun: Record<string, unknown> | null): Promise<{ product?: string; version?: string; undecided?: string[] }> {
   const reuseVer = str(reuseRun?.version);
   if (options.product !== undefined) return { product: options.product, version: options.version ?? reuseVer };
   if (str(reuseRun?.product)) return { product: str(reuseRun!.product)!, version: options.version ?? reuseVer };
@@ -285,10 +285,17 @@ async function resolveProductAndVersion(call: CallTool, packs: Array<Record<stri
   if (!candidates.length) throw new BookingRefusal('permission_denied', '当前账户名下没有绑定可用产品线，无法确定这次编译的产品', '请管理员为工作流或账户分配产品线，或在启动时明确指定产品后重试');
   const matched = candidates.filter((id) => hint.labels.some((label) => (aliases.get(id) ?? [id]).some((a) => new RegExp('^' + a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?=$|[^A-Za-z0-9_-])', 'i').test(label))));
   if (matched.length === 1) return { product: matched[0]!, version };
-  if (candidates.length > 1) throw new OpenDecision('product', '当前账户在工作流下可用多个产品线，无法从脑图来源单独确定，请选择这次编译属于哪一个产品', candidates.map((p) => ({ product: p, label: p })), '把使用者选的产品写成 product，其余参数不变，再启动 compile-flow');
+  // Several names and nothing in the source to choose by: the Hub is asked before the user. The names may all be one line's, and a
+  // build belongs to the lines that have it, so start_run settles the line whenever one line is left (openCompile); only when it
+  // answers that the line is not settled does the user choose.
+  if (candidates.length > 1) return { version, undecided: candidates };
   return { product: candidates[0]!, version };
 }
-export async function resolveCompileContext(call: CallTool, options: OpenOptions, skillsRoot: string, plumb?: PlumbJudge, jev?: { key: string }, readRun: ReadRun = async () => null): Promise<{ booking: string; product: string; build: string; version?: string; documents: CompileDocuments }> {
+/** The question for the user when neither the source nor the Hub settles the product line of a compile. */
+const productDecision = (candidates: readonly string[]): OpenDecision => new OpenDecision('product', '当前账户在工作流下可用多个产品线，脑图来源和这次的构建都确定不了是哪一条，请选择这次编译属于哪一个产品', candidates.map((p) => ({ product: p, label: p })), '把使用者选的产品写成 product，其余参数不变，再启动 compile-flow');
+/** The Hub's answer that the product line of a run is not settled: start_run's refusal at /product. */
+const lineUnsettled = (answer: ToolAnswer): boolean => Boolean(answer.failed) && Array.isArray(answer.envelope?.errors) && answer.envelope.errors.some((error) => isRecord(error) && error.path === '/product');
+export async function resolveCompileContext(call: CallTool, options: OpenOptions, skillsRoot: string, plumb?: PlumbJudge, jev?: { key: string }, readRun: ReadRun = async () => null): Promise<{ booking: string; product?: string; build: string; version?: string; documents: CompileDocuments; undecided?: string[] }> {
   let booking = options.booking;
   if (booking === undefined) {
     const overview = await call('list_task_packs', {});
@@ -305,29 +312,37 @@ export async function resolveCompileContext(call: CallTool, options: OpenOptions
   if (options.autoid !== undefined && (options.scope !== undefined || options.exclude?.length)) throw new NotReady('--autoid 只编译单条用例，不能和 --scope 或 --exclude 一起用', SYSEXITS.EX_USAGE);
   const needsRun = options.build === undefined || (options.inventory === undefined && Array.isArray(listedAnswer.envelope?.booking_documents) && !(isRecord(listedAnswer.envelope.booking_documents[0]) && typeof listedAnswer.envelope.booking_documents[0].manifest === 'string'));
   const bookingRun = needsRun ? await readRun(booking) : null, documents = bookingDocuments(listedAnswer.envelope?.booking_documents, options, bookingRun), build = options.build ?? resolveBookedBuild(booking, listedAnswer.envelope, bookingRun);
-  const reuseRun = options.reuse !== undefined && options.product === undefined ? await readRun(options.reuse.run) : null, { product, version } = await resolveProductAndVersion(call, packs, options, reuseRun);
-  return { booking, product, build, ...(version ? { version } : {}), documents };
+  const reuseRun = options.reuse !== undefined && options.product === undefined ? await readRun(options.reuse.run) : null, { product, version, undecided } = await resolveProductAndVersion(call, packs, options, reuseRun);
+  return { booking, ...(product !== undefined ? { product } : {}), build, ...(version ? { version } : {}), documents, ...(undecided ? { undecided } : {}) };
 }
 export async function openCompile(call: CallTool, options: OpenOptions, skillsRoot: string, plumb?: PlumbJudge, jev?: { key: string }, readRun?: ReadRun): Promise<Opened> {
-  const { booking, product, build, version, documents } = await resolveCompileContext(call, options, skillsRoot, plumb, jev, readRun);
-  const top = compact({ product, build, version });
+  const context = await resolveCompileContext(call, options, skillsRoot, plumb, jev, readRun);
+  const { booking, build, version, documents, undecided } = context;
+  // Not known yet when the tool could not tell the line: the first run the Hub opens names it, and the later calls use that.
+  let product = context.product;
+  const top = () => compact({ product, build, version });
   const recomposeParameters = options.autoid !== undefined ? { scope: { words: `单条原始用例 ${options.autoid}`, cases: [options.autoid] } } : (options.scope ? { scope: options.scope } : {});
   const parameters = compact({ autoid: options.autoid, scope: options.scope });
   let recomposeRun: Record<string, unknown>, recomposeRecord: string;
   if (options.reuse) { recomposeRun = { run: options.reuse.run }; recomposeRecord = options.reuse.record; }
   else {
-    const recompose = await call('start_run', { pack: 'recompose', ...top, inputs: { subject: subjectInput(options.subject) }, ...(Object.keys(recomposeParameters).length ? { parameters: recomposeParameters } : {}) });
+    const recompose = await call('start_run', { pack: 'recompose', ...top(), inputs: { subject: subjectInput(options.subject) }, ...(Object.keys(recomposeParameters).length ? { parameters: recomposeParameters } : {}) });
+    if (product === undefined && lineUnsettled(recompose)) throw productDecision(undecided ?? []);
     const opened = runOf(recompose);
     if (recompose.failed || !opened || typeof recompose.envelope?.record !== 'string') throw new NotReady(`用例重组运行开不起来：${refusalWords(recompose)}`, SYSEXITS.EX_DATAERR);
     recomposeRun = opened; recomposeRecord = recompose.envelope.record;
+    product ??= str(opened.product);
   }
   const plan = await call('start_run', {
-    pack: 'case-compile', ...top, predecessor: booking,
+    pack: 'case-compile', ...top(), predecessor: booking,
     inputs: { subject: subjectInput(options.subject), contract: { external: documents.contract }, inventory: { external: documents.inventory }, profile: { external: documents.profile }, recomposition_run: { reference: recomposeRecord }, recomposition_result: { run: recomposeRun.run } },
     parameters: { ...parameters, ...(options.exclude?.length ? { exclude: options.exclude } : {}) },
   });
+  if (product === undefined && lineUnsettled(plan)) throw productDecision(undecided ?? []);
   const planRun = runOf(plan);
   if (plan.failed || !planRun) throw new NotReady(`${refusalWords(plan)}${options.reuse ? '' : `。已开的用例重组运行 ${String(recomposeRun.run)} 没有用到，不影响下一次`}`, SYSEXITS.EX_DATAERR);
+  product ??= str(planRun.product);
+  if (product === undefined) throw new NotReady('Hub 开出的运行没有写明产品线，这次编译不能继续；请带上 --product 写明产品后重试', SYSEXITS.EX_DATAERR);
   const planItems = Array.isArray(planRun.items) ? planRun.items : [];
   const itemCount = planItems.length || (typeof planRun.item_count === 'number' ? planRun.item_count : 0);
   const planGroup = Array.isArray(planRun.groups) && isRecord(planRun.groups[0]) ? planRun.groups[0] : null;
