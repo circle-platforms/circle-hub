@@ -7,7 +7,7 @@ import {MemberExternalIdentityAudit} from '../../../contracts/src/resources.ts';
 import {commands} from './commands.ts';
 import {memberSpaceMetadata} from './member-space-metadata.ts';
 import {tokensForMembers,assignmentsForMembers} from './member-reads.ts';
-import {connectedClients,clientLabel,type ConnectedClient} from './circles.ts';
+import {connectedClients,clientLabel,ownDisconnect,type ConnectedClient} from './circles.ts';
 import {CLIENT_COLUMNS,clientRow,clientInspector,noClients,heldOccupancyForEnvironment,unassignOccupancyFields} from './connections.ts';
 import type { ExecutorView } from '../api.ts';
 import {code,definitions,html,href,link,liveModule,page,pageLayout,table,type Html} from './html.ts';
@@ -134,7 +134,7 @@ export async function teamPage(ctx:PageContext,member?:string):Promise<PageResul
  if(selectedDevice){
   const revoke=commands.tokenRevoke(selectedDevice.token,selectedDevice.owner);
   if(ctx.admin)dialogs.push(revoke);
-  inspector=html`<div data-inspector-content>${clientInspector(selectedDevice)}<footer class="ch-inspector-actions">${ctx.admin?commandLink(revoke,'断开…','ch-btn ch-btn--danger'):html`<span class="ch-meta">由管理员断开</span>`}</footer></div>`;
+  inspector=html`<div data-inspector-content>${clientInspector(selectedDevice)}<footer class="ch-inspector-actions">${ctx.admin?commandLink(revoke,'断开…','ch-btn ch-btn--danger'):ownDisconnect(selectedDevice)}</footer></div>`;
  }else if(selectedUser?.deleted_at){
   inspector=html`<div data-inspector-content><div class="ch-actions"><span class="ch-tag">成员</span>${chip(uiLabelOf('account_status','deleted'),'plain')}</div><h2 class="ch-panel-title">${uiLabelOf('account_display_name','deleted_member')}</h2>${definitions([['成员编号',selectedUser.id],['删除时间',when(selectedUser.deleted_at)]])}${ctx.admin?await memberDeletionProgress(ctx,selectedUser.id):''}${await externalIdentityAuditCard(ctx,selectedUser.id)}</div>`;
  }else if(selectedUser){

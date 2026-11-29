@@ -646,7 +646,7 @@ test(
   },
 );
 
-test('personal-bot rejects unconsented OAuth tokens with insufficient_scope, allows re-consented same-client tokens and revokes cleanly', async () => {
+test('personal-bot takes an OAuth token whether or not the client asked for the bot scope or the box was sent (no scope is recorded), refuses a console session with BOT_CLIENT_FORBIDDEN and revokes cleanly', async () => {
   const hub = await createTestServer();
   const host = createServer(async (req, res) => {
     for await (const _ of req) {

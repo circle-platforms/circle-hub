@@ -731,7 +731,7 @@ describe('the device authorization grant (RFC 8628)', () => {
     assert.deepEqual(JSON.parse(plain.body).grant_types, ['authorization_code']);
   });
 
-  test('device authorization shows unchecked bot consent only when requested and issues consented scope on approval', async () => {
+  test('device authorization never shows a bot consent box, ignores a forged scope_bot and issues tokens that record no scope (the answer says scope is empty when bot was asked for)', async () => {
     newWindow();
     const user = await member();
     const session = await signIn(user.token);

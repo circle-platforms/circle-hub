@@ -7,6 +7,7 @@ import {createTestHub} from './testing-real.ts';
 import {openConsole} from '../../tests/acceptance/support/console.ts';
 import {wordingProblems} from './console/testing-wording.ts';
 import {identityPage,confirmPage} from './console/authorize.ts';
+import {disconnectRef} from './console/circles.ts';
 import {shareFeedback,actionNotice} from './console/feedback.ts';
 import {UNNAMED_CLIENT,type AuthorizationRequest} from './oauth.ts';
 import {uiLabelOf} from '../../contracts/generated/vocabulary.ts';
@@ -61,6 +62,19 @@ test('connections, team and settings list each client by the name and version it
  assert.match(selected.body,/data-technical>[\s\S]*名称来源[\s\S]*MCP initialize clientInfo/,'where the name came from stays in the technical details');
  const mine=await member.get('/console/settings');assert.equal(mine.status,200);
  assert.match(mine.body,/我的客户端/);assert.match(mine.body,/hub-test-real 0\.0\.0/);assert.deepEqual(wordingProblems(mine.body),[]);
+ // Beside his own client a member is told where to disconnect it, not that an administrator does: the link opens that client's form on the settings page. An administrator still has the generated command.
+ const ref=disconnectRef(token);
+ for(const path of ['/console/team','/console/connections']){
+  const own=await member.get(path+'?circle='+token);assert.equal(own.status,200,path);
+  assert.ok(!own.body.includes('由管理员断开'),path);
+  assert.match(own.body,new RegExp('<a href="/console/settings\\?disconnect='+ref+'">在设置页断开</a>'),path);
+  assert.deepEqual(wordingProblems(own.body),[],path);
+  const admins=(await admin.get(path+'?circle='+token)).body;
+  assert.ok(admins.includes('断开…')&&!admins.includes('在设置页断开'),path+': an administrator gets the command, not the link of the member');
+ }
+ const form=await member.get('/console/settings?disconnect='+ref);assert.equal(form.status,200);
+ assert.equal([...form.body.matchAll(/action="\/console\/settings\/disconnect"/g)].length,1,'the link opens the form of that client alone');
+ assert.match(form.body,new RegExp('name="token" value="'+ref+'"'));
 });
 
 test('an entry lists its versions as who · client · when · what changed, and a superseded entry links to its replacement',async t=>{

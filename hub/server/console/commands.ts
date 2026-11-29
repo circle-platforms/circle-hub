@@ -59,8 +59,6 @@ export const commands = {
     cmd('pack-assign', pack, `调整 ${pack} 的使用范围`, '把成员加入使用范围用 assign，移出用 unassign；成员以编号或名称指定。', `${command('pack', 'assign', '成员编号', pack)}\n${command('pack', 'unassign', '成员编号', pack)}`),
   packMaintainer: (pack: string): CommandDialog =>
     cmd('pack-maintainer', pack, '调整维护人', `维护人可发布新版本；任意启用管理员也可更新 ${pack} 并成为当前所有者，或显式转移所有者。`, `${command('pack', 'grant-publish', '成员编号')}\n${command('pack', 'revoke-publish', '成员编号')}\n${command('pack', 'transfer', pack, '成员编号')}`),
-  packRetire: (ref: string): CommandDialog =>
-    cmd('pack-retire', ref, `退役版本 ${ref}`, '退役后该版本不再可用于新任务；已有任务照旧可读、可完成。', command('pack', 'retire', ref)),
   packActivate: (pack: string, active: boolean): CommandDialog =>
     cmd(active ? 'pack-deactivate' : 'pack-activate', pack, `${active ? '停用' : '启用'}产品知识来源 ${pack}`, active ? '停用后该产品线的知识不再对全 Hub 生效。' : '启用后该产品线的知识对全 Hub 生效。', command('pack', active ? 'deactivate' : 'activate', pack)),
   executorDisable: (executor: { id: string; target: string }): CommandDialog =>

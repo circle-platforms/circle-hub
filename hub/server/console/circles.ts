@@ -1,8 +1,8 @@
 import { uiLabelOf } from '../../../contracts/generated/vocabulary.ts';
-import type { CallLog, Principals, TokenInfo } from '../../records/api.ts';
+import { sha256Hex, type CallLog, type Principals, type TokenInfo } from '../../records/api.ts';
 import { UNNAMED_CLIENT } from '../oauth.ts';
 import { UNREPORTED_CLIENT } from './client-provenance.ts';
-import { html, type Html } from './html.ts';
+import { html, link, type Html } from './html.ts';
 import { evidence } from './presentation.ts';
 
 /** The name an OAuth client registered, or null when it registered none (the Hub then records UNNAMED_CLIENT). */
@@ -60,6 +60,14 @@ export function connectionText(client: ConnectedClient): Html {
 /** The reported name with its version, marked as recorded evidence. */
 export function clientLabel(client: ConnectedClient): Html {
   return evidence(client.version ? client.name + ' ' + client.version : client.name);
+}
+
+/** The reference of one client's own disconnect form on the settings page: a digest of the token id, so the address names no token. */
+export const disconnectRef = (tokenId: string): string => sha256Hex(`disconnect:${tokenId}`).slice(0, 24);
+
+/** What a member is offered beside one of his own clients: its disconnect form on the settings page. An administrator gets the generated command instead. */
+export function ownDisconnect(client: ConnectedClient): Html {
+  return link('/console/settings', '在设置页断开', { disconnect: disconnectRef(client.token.id) });
 }
 
 /** Where the shown name came from, for the technical details only. */

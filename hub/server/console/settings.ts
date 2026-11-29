@@ -5,11 +5,11 @@ import { join } from 'node:path';
 import { BOT_MODEL_PROTOCOL, BOT_SECRET_SLOT, labelOf, uiLabelOf } from '../../../contracts/generated/vocabulary.ts';
 import { BotSecretChangeAudit } from '../../../contracts/src/resources.ts';
 import { MANIFEST_FILE, layoutAt, listBackups } from '../../platform/api.ts';
-import { maskPlaceholder, sha256Hex } from '../../records/api.ts';
+import { maskPlaceholder } from '../../records/api.ts';
 import type { CommandRun } from '../command-bridge.ts';
 import { inspectBotRuntimeDir, probeBotSocket, readBotProfile, readChannel, readIdentity, type BotProfile } from '../personal-bot.ts';
 import { commands } from './commands.ts';
-import { connectedClients, clientLabel } from './circles.ts';
+import { connectedClients, clientLabel, disconnectRef } from './circles.ts';
 import { CLIENT_COLUMNS, clientRow } from './connections.ts';
 import { code, href, html, link, liveModule, page, pageLayout, pre, table, type Html } from './html.ts';
 import { circleEntry, originOf, neutralPage, type PageContext, type PageResult } from './context.ts';
@@ -464,12 +464,11 @@ async function memberSettings(ctx: PageContext): Promise<PageResult> {
   const hub = ctx.url.searchParams.get('tab') === 'hub';
   const tokens = await ctx.deps.records.principals.tokens(ctx.principal.id);
   const clients = hub ? [] : await connectedClients(ctx.deps.records, tokens.filter(token => token.revoked_at === null).map(token => ({ token, owner: ctx.principal.name })));
-  const refOf = (id: string) => sha256Hex(`disconnect:${id}`).slice(0, 24);
   const selectedRef = (ctx.url.searchParams.get('disconnect') ?? '').trim();
-  const selectedClient = selectedRef ? clients.find(client => refOf(client.token.id) === selectedRef) : undefined;
+  const selectedClient = selectedRef ? clients.find(client => disconnectRef(client.token.id) === selectedRef) : undefined;
   const rows = clients.map(client => [
     ...clientRow(client, clientLabel(client)),
-    html`<a href="/console/settings?disconnect=${refOf(client.token.id)}">断开</a>`,
+    html`<a href="/console/settings?disconnect=${disconnectRef(client.token.id)}">断开</a>`,
   ]);
   const formsFor = selectedClient ? [selectedClient] : clients;
   const disconnectControls = formsFor.length > 0
@@ -477,7 +476,7 @@ async function memberSettings(ctx: PageContext): Promise<PageResult> {
         { title: '断开已连接的客户端' },
         html`<div class="ch-stack">${formsFor.map(client => {
           const label = clientLabel(client);
-          return html`<form method="post" action="/console/settings/disconnect" class="ch-inline"><input type="hidden" name="csrf" value="${ctx.csrf ?? ''}"><input type="hidden" name="token" value="${refOf(client.token.id)}"><button class="ch-btn ch-btn--sm" type="submit">断开 ${label}</button></form>`;
+          return html`<form method="post" action="/console/settings/disconnect" class="ch-inline"><input type="hidden" name="csrf" value="${ctx.csrf ?? ''}"><input type="hidden" name="token" value="${disconnectRef(client.token.id)}"><button class="ch-btn ch-btn--sm" type="submit">断开 ${label}</button></form>`;
         })}</div>`,
       )
     : '';

@@ -5,6 +5,7 @@ import { KnowledgeError } from '../../knowledge/api.ts';
 import { LimitError, RecordsError, IntegrityError, sha256Hex, withRequestPermissions, withReadScope, type Principal } from '../../records/api.ts';
 import { mediaTypeOf, readBody, sendJson, setCommonHeaders } from '../http.ts';
 import { mediaTypeFor } from '../upload.ts';
+import { disconnectRef } from './circles.ts';
 import { action } from './console-actions.ts';
 import { ROUTES } from './console-routes.ts';
 import { actionNotice } from './feedback.ts';
@@ -45,7 +46,7 @@ export async function handleAuthenticatedConsole(
       const tokenId = (parsed.get('token') ?? '').trim();
       const ownTokens = await options.deps.records.principals.tokens(principal.id);
       const targetToken = tokenId.length > 0
-        ? ownTokens.find((row) => row.revoked_at === null && (row.id === tokenId || sha256Hex(`disconnect:${row.id}`).slice(0, 24) === tokenId))
+        ? ownTokens.find((row) => row.revoked_at === null && (row.id === tokenId || disconnectRef(row.id) === tokenId))
         : undefined;
       const revoked = targetToken ? await options.deps.records.principals.revokeToken(principal, targetToken.id) : false;
       if (!revoked) {

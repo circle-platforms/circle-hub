@@ -3,6 +3,8 @@
 // sibling would run calls the call log never sees). The bearer token is checked on every request (a revoked token or a
 // disabled account stops at once); the body is bounded per request and over all requests. Every request of an authenticated
 // caller gets one call-log line (B08), refusals at the transport included, after its answer is ready and before it is sent.
+// One GET is served besides: GET /mcp?stream=resources, the event stream of the resource notifications (mcp-resources.ts); every other
+// GET, DELETE and the rest are 405.
 import { createHash, randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { performance } from 'node:perf_hooks';
@@ -310,16 +312,17 @@ export async function handleMcp(request: IncomingMessage, response: ServerRespon
       return handleResourceStream(request, response, getResourceBroker(deps), principal, session);
     }
     request.resume();
-    const message = '只接受 POST：这个服务器是无状态的 JSON 模式，没有 SSE 流';
+    const message = '只接受 POST：这个服务器是无状态的 JSON 模式；唯一的 SSE 流是资源更新通知的 GET /mcp?stream=resources';
     // The specification lets a client end its session with DELETE, even where the answer is 405: it is done with it.
     if (request.method === 'DELETE') {
       options.sessions?.closed(session);
       getResourceBroker(deps).closeSession(principal.id, session);
     }
-    // A GET is the streamable HTTP client's probe for the optional server stream; the specification prescribes 405 for a
-    // server without one, so it is the expected answer to every session, not a failed call, and gets no line.
+    // A plain GET is the streamable HTTP client's probe for the optional server stream; the specification prescribes 405 for a
+    // server without one at this address (the Hub's one stream, GET /mcp?stream=resources, is handled above), so it is the
+    // expected answer to every session, not a failed call, and gets no line.
     if (request.method === 'GET') return sendRpcError(response, 405, -32000, message, { allow: 'POST' });
-    return refuse(405, -32000, message, `HTTP method ${clipNote(request.method, 20)} is not served (stateless JSON mode, no SSE stream)`, { allow: 'POST' });
+    return refuse(405, -32000, message, `HTTP method ${clipNote(request.method, 20)} is not served (stateless JSON mode; the only stream is GET /mcp?stream=resources)`, { allow: 'POST' });
   }
   if (mediaTypeOf(request) !== 'application/json') {
     request.resume();

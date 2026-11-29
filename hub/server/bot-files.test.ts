@@ -1002,7 +1002,7 @@ test(
   },
 );
 
-test('bot-files rejects unconsented OAuth tokens with insufficient_scope, allows consented OAuth tokens and revokes cleanly', async () => {
+test('bot-files takes an OAuth token with or without the bot scope, answers BOT_DISABLED while the member\'s bot is disabled and revokes cleanly', async () => {
   const hub = await createTestServer();
   try {
     await setBotProfile(hub.records.vault, sampleProfile);
