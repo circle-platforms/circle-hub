@@ -321,7 +321,7 @@ describe('tool shapes: zod and the published schema agree', () => {
   });
   test('the C7 baseline includes the booking query alongside the authorized tool shapes and dispatch presentation', () => {
     const hash = (value: string | Buffer): string => createHash('sha256').update(value).digest('hex');
-    assert.equal(hash(JSON.stringify(published.map(({ name, inputSchema }) => ({ name, inputSchema })))), '9b70bbc2869cc43512a914fcb3d920110ce985a9ab281fce7d0f3a7d9c4748d1');
+    assert.equal(hash(JSON.stringify(published.map(({ name, inputSchema }) => ({ name, inputSchema })))), 'f2072adbbc389ebf77712e9225506f36511d7aff522e8b7af3b5bf20196b005c');
     assert.deepEqual(TOOLS.map(({ name, input }) => ({ name, inputSchema: z.toJSONSchema(input, { target: 'draft-2020-12', io: 'input', unrepresentable: 'throw' }) })), published.map(({ name, inputSchema }) => ({ name, inputSchema })));
     assert.equal(hash(JSON.stringify(TOOLS.map(({ name, title, description }) => ({ name, title, description })))), '1cb501e66426544276347082f42c4003cadd4264c5ce3fe291cf7b2fd127b83b');
     assert.equal(hash(SERVER_INSTRUCTIONS), 'b0dc6b5e661def1aa72393bbc9f4e4fb3506c4d3258b35ec3de8bd08d9c4296b');
