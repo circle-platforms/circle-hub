@@ -195,6 +195,8 @@ export async function resolveTarget(ctx: EngineContext, user: Principal, workflo
 
   // ---- product line
   let product: ProductHandle | null = null;
+  /** Set when the build the caller named chose the line among this many lines that qualify. */
+  let settledByBuild: number | null = null;
   let declaredProduct = false;
   if (input.product !== undefined) {
     const named = await packs.productByName(input.product);
@@ -210,8 +212,15 @@ export async function resolveTarget(ctx: EngineContext, user: Principal, workflo
   } else if (binding.id !== undefined || binding.catalogs.length > 0) {
     const candidates = await eligible();
     if (candidates.length === 0) throw unresolved('/product', '没有能提供这个任务包所需目录的产品线', [], '请管理员安装对应的产品包');
-    if (candidates.length > 1) throw unresolved('/product', `有 ${candidates.length} 条产品线都能用，请用 product 参数指定一条`, namesOf(candidates), '用 product 参数写明产品名称');
-    product = candidates[0];
+    if (candidates.length > 1) {
+      // A build the caller names is a build of the lines that have one of that name (the lookup of the build step below: the whole
+      // name or an alias, never a part of it). With exactly one such line among those that qualify, the build settles the line:
+      // no other line could run it, so asking for the line would ask for nothing. None or several: the caller names the line.
+      const owners = input.build === undefined ? [] : (await Promise.all(candidates.map(async (candidate) => ((await knowledge.resolveBuild(candidate.product.id, input.build!)) !== null ? candidate : null)))).filter((candidate): candidate is ProductHandle => candidate !== null);
+      if (owners.length !== 1) throw unresolved('/product', `有 ${candidates.length} 条产品线都能用，请用 product 参数指定一条`, namesOf(candidates), '用 product 参数写明产品名称');
+      product = owners[0];
+      settledByBuild = candidates.length;
+    } else product = candidates[0];
   }
   if (product === null) {
     if (input.version !== undefined || input.build !== undefined) {
@@ -223,8 +232,8 @@ export async function resolveTarget(ctx: EngineContext, user: Principal, workflo
   const basis: Claim[] = [
     basisClaim({
       field: 'product',
-      text: `产品线 ${pid}（${product.product.names.join('、')}）`,
-      data: { value: pid, names: product.product.names, ...(input.product !== undefined ? { requested: input.product } : {}) },
+      text: `产品线 ${pid}（${product.product.names.join('、')}）${settledByBuild === null ? '' : `：能用的 ${settledByBuild} 条产品线里，只有它有运行者指定的构建 ${input.build}`}`,
+      data: { value: pid, names: product.product.names, ...(input.product !== undefined ? { requested: input.product } : {}), ...(settledByBuild === null ? {} : { by_build: input.build, lines_examined: settledByBuild }) },
       provenance: declaredProduct ? 'declared' : 'projected',
       warrant: declaredProduct ? human : { producer: 'function', id: BINDING_RULE },
       grounds: [],
