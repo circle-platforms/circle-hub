@@ -224,7 +224,7 @@ else
   if [ "${DRY_RUN}" = 1 ]; then
     say "将下载：${BASE}/${NAME} 和 ${BASE}/SHA256SUMS"
   else
-    curl -fL --progress-bar -o "${WORK}/${NAME}" "${BASE}/${NAME}" || fail "下载失败：${BASE}/${NAME}（这个版本可能没有一键安装包：一键安装从 0.3.0 起，用 --version 指定）"
+    curl -fL --progress-bar -o "${WORK}/${NAME}" "${BASE}/${NAME}" || fail "下载失败：${BASE}/${NAME}（这个版本可能没有一键安装包：一键安装从 0.4.0 起，用 --version 指定）"
     curl -fsSL -o "${WORK}/SHA256SUMS" "${BASE}/SHA256SUMS" || fail "下载失败：${BASE}/SHA256SUMS"
   fi
 fi
