@@ -526,6 +526,32 @@ test('a step the judging service refuses with nothing but itself is named to the
   }
 });
 
+test('a plan-ir@1 file is lowered with the documents its run froze by reference, as check-plan lowers it, before the tree check', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'cc-cmd-verify-ir-'));
+  try {
+    // The run names its contract, inventory and profile as name@digest and the download keeps their bytes under sources/, as a real run export does.
+    const cg = caseGroup({}, { leases: { now: '2026-10-23T02:00:00.000Z', entries: [] } });
+    const item = { id: 'doc:c', label: '合成', location: QUOTE.reference, fields: { autoid: '990000000000000032', title: '健康检查间隔配置', expected_nodes: [{ reference: QUOTE.reference, text: QUOTE.text }] } };
+    const run = frozenRun({ groups: [cg.group], sources: cg.sources, items: [item], root: (COMMAND_CATALOG as { root: string }).root, command_policy: (COMMAND_CATALOG as { policy: unknown }).policy, extra: { product: 'widget', version: '1.0', build: 'b1' } });
+    for (const slot of ['contract', 'manifest', 'profile'] as const) assert.match(String((cg.group as Record<string, unknown>)[slot]), /^[^@\s]+@[0-9a-f]{64}$/);
+    await writeDownload(dir, run, COMMAND_CATALOG as FlatCatalog, cg.objects);
+    const ir = {
+      schema: 'plan-ir@1', item: 'doc:c', handling: 'handled', text: 'IR 合成计划',
+      steps: [{ object: 'widget-seat', method: 'configure', args: ['widget health interval 60'], keywords: {}, description: '设置健康检查间隔为 60', author_step_refs: ['A1'] }],
+      expects: [{ after: 1, locator: { reference: QUOTE.reference, span: [0, QUOTE.text.length] } }],
+    };
+    const file = join(dir, 'ir.json');
+    await writeFile(file, JSON.stringify(ir));
+    const res = await runCmdVerifyPlumb(['--file', file, '--run', dir, '--tree-only'], {});
+    assert.doesNotMatch(res.stderr + res.stdout, /缺少唯一的 case-compile 组/);
+    assert.equal(res.code, 0, res.stderr + res.stdout);
+    const report = JSON.parse(res.stdout);
+    assert.deepEqual([report.judge, report.blocked_count, report.steps_checked], ['tree-only', 0, 1]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('--tree-only asks Plumb nothing and needs no address or key: the tree refuses, accepts, or leaves a step unknown and says so', async () => {
   const w = await frozenWorkspace([VALID[0], REFUSED, UNPARSEABLE]);
   try {

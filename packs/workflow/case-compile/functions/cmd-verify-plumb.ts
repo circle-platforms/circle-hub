@@ -8,6 +8,7 @@ import {
   truncateCmdVerifyState,
 } from './cmd-recall.ts';
 import { commandTreeAnswer, commandTreeCheck, jevUnansweredStep, judgeStep, treeOnlyStep, type PlumbCall, type TreeAnswer } from './command-tree-verdict.ts';
+import { readLateFile, type RunLate } from './late.ts';
 import { expandValue } from './length-literals.ts';
 import { parseManifest } from './manifest.ts';
 import { isPlanIr, lowerPlanIrRecord } from './plan-ir.ts';
@@ -216,6 +217,7 @@ function extractUnitsForPlan(params: {
   productLine: string;
   frozenRun: Record<string, unknown> | null;
   runObjects?: Record<string, unknown>;
+  late?: RunLate | null;
   commandTree: LockedTree | undefined;
   treeProblem?: string;
   judge?: JudgeName;
@@ -227,6 +229,9 @@ function extractUnitsForPlan(params: {
       run: params.frozenRun,
       ...(params.itemRecord ? { item: params.itemRecord } : {}),
       ...(params.commandTree !== undefined ? { catalog: params.commandTree } : {}),
+      // What check-plan.ts lowers with: the documents the run froze by reference and the record that arrived after the run was opened.
+      ...(params.late !== undefined ? { late: params.late } : {}),
+      ...(params.runObjects !== undefined ? { objects: params.runObjects } : {}),
     });
     if (!lowered.ok) throw plumbFailure('参数无效', `${params.file}：${lowered.problems.map((p) => p.message).join('；')}`, '请修正计划 IR 后重试');
     expanded = lowered.value;
@@ -263,7 +268,7 @@ function extractUnitsForPlan(params: {
   const fields = params.itemRecord && isRecord(params.itemRecord.fields) ? params.itemRecord.fields : {};
   const caseTitle = typeof fields.title === 'string' ? fields.title : '';
   const itemId = String(params.planObj.item ?? '');
-  const treeCheck = commandTreeCheck({ run: params.frozenRun, item: itemId, slots: expanded.slots, ...(params.runObjects !== undefined ? { objects: params.runObjects } : {}), ...(params.commandTree !== undefined ? { catalog: params.commandTree } : {}), ...(params.treeProblem !== undefined ? { catalogProblem: params.treeProblem } : {}) });
+  const treeCheck = commandTreeCheck({ run: params.frozenRun, item: itemId, slots: expanded.slots, ...(params.runObjects !== undefined ? { objects: params.runObjects } : {}), ...(params.late !== undefined ? { late: params.late } : {}), ...(params.commandTree !== undefined ? { catalog: params.commandTree } : {}), ...(params.treeProblem !== undefined ? { catalogProblem: params.treeProblem } : {}) });
   const executedSoFar: string[] = [];
   const units: ExtractedCommandUnit[] = [];
   const overBudgetList: string[] = [];
@@ -404,6 +409,7 @@ export async function runCmdVerifyPlumb(
     let rawPolicyObj: unknown = null;
     let frozenRun: Record<string, unknown> | null = null;
     let runObjects: Record<string, unknown> | undefined;
+    let runLate: RunLate | null | undefined;
     let commandTree: LockedTree | undefined;
     let treeProblem: string | undefined;
     if (runDir) {
@@ -421,6 +427,7 @@ export async function runCmdVerifyPlumb(
           runObjects = await loadRunObjects(runDir, frozenRun);
         } catch {
         }
+        runLate = readLateFile(runDir, typeof frozenRun.run === 'string' ? frozenRun.run : undefined);
         try {
           commandTree = await downloadedTree(runDir, frozenRun);
         } catch (error) {
@@ -473,6 +480,7 @@ export async function runCmdVerifyPlumb(
           productLine,
           frozenRun,
           ...(runObjects !== undefined ? { runObjects } : {}),
+          ...(runLate !== undefined ? { late: runLate } : {}),
           commandTree,
           judge,
           ...(treeProblem !== undefined ? { treeProblem } : {}),

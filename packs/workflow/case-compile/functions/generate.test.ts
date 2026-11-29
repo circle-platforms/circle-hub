@@ -48,7 +48,7 @@ import { TEMPLATE_LAST_ROW, templateDocument } from '../testing/template.ts';
 const hash = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
 test('same recipe gives identical XLSX bytes; a slot change changes the artifact digest', () => {
   const recipe = generationFixture(); const first = generateWorkbook(recipe); assert.deepEqual(first, generateWorkbook(recipe));
-  assert.equal(hash(first), 'fb64e97ab115c6df8d4317bf2a1f7b41fe02f0266b9139d0f35e219f338c989e', 'runner-workbook extraction must remain bit-identical to golden XLSX');
+  assert.equal(hash(first), '72e87fefa4c8f1f8c98efb73ce178625a8c374c28c56ea538089536da577fd55', 'runner-workbook extraction must remain bit-identical to golden XLSX');
   const next = generationFixture(); next.slots.steps[0].args[0] = 'widget health interval 61';next.fields.command_catalog=planCommands(next.contract,next.profile,next.slots,COMMAND_CATALOG).catalog; assert.notEqual(hash(first), hash(generateWorkbook(next)));
 });
 test('STORE ZIP headers, CRC, offsets, timestamps, members and central directory are exact', () => {

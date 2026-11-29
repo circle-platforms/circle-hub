@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "case-compile",
-  "version": "3.30.0",
+  "version": "3.30.1",
   "kind": "workflow",
   "dependencies": [
     {
@@ -248,8 +248,8 @@
     },
     {
       "path": "functions/cmd-verify-plumb.ts",
-      "sha256": "1903e5cd1a7660e9147fba8863f24925c1637c24131d09b45c7db5a3242ab9e0",
-      "size": 37982
+      "sha256": "46c3dddd89cd62a6d20d2799fd627972bcea8c74367a06795a075d0214670c29",
+      "size": 38620
     },
     {
       "path": "functions/command-domain-precheck.ts",
@@ -263,8 +263,8 @@
     },
     {
       "path": "functions/command-tree-verdict.ts",
-      "sha256": "267a583e46b76c99434e1d443daceeb46b9aae1e0b23e7445ae9a7895ecab9a5",
-      "size": 6853
+      "sha256": "09b9f86f91c3dc42e2add9cd17c7726895726e1c6d0ff217f329126751805d9f",
+      "size": 6961
     },
     {
       "path": "functions/contract-lookup.ts",
@@ -818,7 +818,7 @@
     },
     {
       "path": "samples/negative/typed-dispatch_policy.json",
-      "sha256": "876cf72aac2379f3e034b01faf84083d0654396091f99cff65a505a47369d6d9",
+      "sha256": "d2a2085595d11d2ea5ec38cbc36f988c695b9646549a30c787bc2d42f83f359a",
       "size": 196521
     },
     {
@@ -863,7 +863,7 @@
     },
     {
       "path": "samples/negative/typed-workbook_verified.json",
-      "sha256": "83c04fe1de23b88025f2c563329a6e55af4b8b04285251231f98fcba0fdae4e4",
+      "sha256": "bad9f25a692de728767929aa47633bd9afb320f5b7e2abfe5d000d00622149a9",
       "size": 196525
     },
     {
@@ -953,7 +953,7 @@
     },
     {
       "path": "samples/positive/typed-dispatch_policy.json",
-      "sha256": "ffd6c154f4e8609c33996ee6670efe67bbbc86aa370bbf2843a2c662e8b77e0b",
+      "sha256": "89d6956e94eab73a8f63c6c5697da49c2d3508e82c44a1c5941edaef56be5351",
       "size": 196475
     },
     {
@@ -998,7 +998,7 @@
     },
     {
       "path": "samples/positive/typed-workbook_verified.json",
-      "sha256": "0cd5e3bb37ee3600269a818c7346cc205fbd2e707019a3c44b7b4b08286c73ea",
+      "sha256": "e6490fd9884d95baf1eb0d3d3a3c079bf073fe7f64279f73e9fc0c26bd073391",
       "size": 196479
     },
     {
@@ -1098,7 +1098,7 @@
     },
     {
       "path": "tables/workbook-format.json",
-      "sha256": "86d9f6ecdaffc2e9819f156c65f571a628245156c54a4a03048f539891248e30",
+      "sha256": "932605cf1688401c0f08e824a2326b1a937adcb96c214b65734f3eec1d262398",
       "size": 406
     },
     {

@@ -14,7 +14,7 @@ export const PACK_DIR = fileURLToPath(new URL('./', import.meta.url));
 export const IDENTITY = {
   schema: 'pack@1',
   id: 'case-compile',
-  version: '3.30.0',
+  version: '3.30.1',
   kind: 'workflow',
   dependencies: [{pack:'mindmap-format'},{pack:'workbook-format'}],
   embeds: [{pack:'mindmap-format',version:'1.0.29',module:'case-structure'},{pack:'run-tools',version:'1.0.4',module:'hub-client'},{pack:'run-tools',version:'1.0.4',module:'http-resilience'},{pack:'runner-workbook',version:'1.0.3',module:'workbook-writer'},{pack:'command-tools',version:'1.1.5',module:'command-check'},{pack:'command-tools',version:'1.1.5',module:'plan-lowering'},{pack:'judge-tools',version:'1.0.0',module:'judgment'},{pack:'case-fidelity',version:'1.0.0',module:'fidelity-audit'},{pack:'failure-attribution',version:'1.0.0',module:'attribution'}],

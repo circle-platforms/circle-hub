@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {assertion,call,fixture,plan as blockPlan,quote as blockQuote} from '../testing/blocks.ts';
 import {caseGroup,frozenRun} from '../testing/frozen-run.ts';
+import {digestOf as recordSha256} from '../testing/late-binding.ts';
 import {lockedTreeOf,type FlatCatalog} from '../testing/locked-tree.ts';
 import {commandTreeAnswer,commandTreeCheck,judgeStep,treeOnlyStep,type CommandTreeCheck,type TreeAnswer} from './command-tree-verdict.ts';
+import type {RunLate} from './late.ts';
 import {planBoundary} from './plan-boundary.ts';
 import {COMMAND_CATALOG,CONTRACT_DOC,LEGACY_CONTRACT_DOC,LEGACY_PROFILE_DOC,PROFILE_DOC,QUOTE,goodData} from './test-support.ts';
 
@@ -46,6 +48,27 @@ test('planBoundary runs and lists only the checks it is asked for, and all of th
  const every=planBoundary(input).coverage.map(row=>row.check);
  assert.ok(every.length>3&&every.includes('commands_catalog')&&every.includes('contract_shape'),every.join());
  assert.deepEqual(planBoundary({...input,checks:[]}).coverage,[],'naming no check runs none');
+});
+
+test('a case whose recomposition is bound after the run opened is checked with the late answer its run directory holds: without it the tree check waits at every step, with it the tree decides',()=>{
+ const RECOMPOSE='run_01bbbbbbbbbbbbbbbbbbbbbbbb',AUTOID='990000000000000033';
+ const cg=caseGroup({},{leases:LEASES});
+ const item={id:'doc:case-1',label:'合成用例',location:QUOTE.reference,fields:{autoid:AUTOID,recomposition_late:{slot:'recomposition_result',run:RECOMPOSE,source:'src:'+'a'.repeat(64),node:'n/c-1'}}};
+ const run=frozenRun({groups:[{...cg.group,recomposition_requested:true}],sources:cg.sources,items:[item],root:(COMMAND_CATALOG as {root:string}).root,command_policy:(COMMAND_CATALOG as {policy:unknown}).policy});
+ const record={case:{id:AUTOID,node:'n/c-1',source_ref:'src:'+'a'.repeat(64)},atoms:[{id:'a1',kind:'expectation',quote_ref:QUOTE.reference,text:QUOTE.text}],expectation_slots:[{slot:'e1',atom:'a1'}]};
+ const receipt='rec:'+'d'.repeat(64),sha=recordSha256(record);
+ const data={...goodData(),recomposition:{receipt,record_sha256:sha,case_id:AUTOID,slots:[{slot:'e1',assertions:['1']}],rebindings:[]}};
+ const input={run,item:'doc:case-1',slots:flatSlots(data as never),catalog:flatTree,objects:cg.objects};
+ const waiting=commandTreeCheck(input);
+ assert.equal(waiting.ran,true,waiting.why);
+ assert.deepEqual(waiting.problems.map(row=>row.code),['awaiting_step'],JSON.stringify(waiting.problems));
+ assert.match(waiting.problems[0]!.message,/late\.json/);
+ assert.equal(commandTreeAnswer(waiting,'/steps/0').status,'undetermined');
+ const late:RunLate={schema:'run-late@1',run:String(run.run),resolved_at:'2026-11-17T00:00:00.000Z',late:{inputs:[{slot:'recomposition_result',run:RECOMPOSE,reference:receipt}],refresh:'e'.repeat(64)},items:[{id:'doc:case-1',late:{recomposition:{record,receipt,late:true,record_sha256:sha}}}]};
+ const bound=commandTreeCheck({...input,late});
+ assert.equal(bound.ran,true,bound.why);
+ assert.deepEqual(bound.problems,[],JSON.stringify(bound.problems));
+ for(const scope of ['/steps/0','/steps/1','/steps/2'])assert.deepEqual(commandTreeAnswer(bound,scope),{status:'accepted'},scope);
 });
 
 test('a step is judged by its own pointer: a refusal of step 10 is not a refusal of step 1, and a block is judged by its whole block',()=>{
