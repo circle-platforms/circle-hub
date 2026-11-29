@@ -529,7 +529,11 @@ function actionBody(pass: Pass, value: unknown): unknown {
       if (hasOld && hasCurrent) throw mixed('/detail/reported_state/dynamic_terminal', '/detail/reported_state/verdict');
       if (hasCurrent) pass.current('/detail/reported_state/verdict');
       else if (hasOld) {
-        const verdict = mappedTerminal(state.dynamic_terminal, '/detail/reported_state/dynamic_terminal');
+        // The journal keeps what the executor's status map said when the target reported: evidence, which no code reads back. An
+        // `incomplete` there has no single current word and is left as it was written; stopping the read of a whole job for it
+        // would help nobody.
+        let verdict: Verdict | undefined;
+        try { verdict = mappedTerminal(state.dynamic_terminal, '/detail/reported_state/dynamic_terminal'); } catch (error) { if (!(error instanceof StoredVocabularyError) || error.problem !== 'undecidable') throw error; }
         if (verdict !== undefined) {
           pass.old('/detail/reported_state/dynamic_terminal');
           next = { ...next, reported_state: rebuild(state, (key, entry) => (key === 'dynamic_terminal' ? [['verdict', verdict]] : [[key, entry]])) };
