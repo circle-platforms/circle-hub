@@ -351,7 +351,7 @@ export const RangeCheck = z
     z.strictObject({
       values: JsonPath,
       threshold: z
-        .strictObject({ measure: MeasureSchema.describe('Aggregate of the selected values'), ...Bounds, empty:VerdictSchema.extract(['refute','support']).optional().meta({default:'refute'}).describe('Only min/max on an empty set: support or refute, omission means refute; count and sum keep their defined numeric zero') })
+        .strictObject({ measure: MeasureSchema.describe('Aggregate of the selected values'), ...Bounds, empty: VerdictSchema.extract(['fail', 'pass']).optional().meta({ default: 'fail' }).describe('Only min/max on an empty set: pass or fail, omission means fail; count and sum keep their defined numeric zero') })
         .superRefine((value,ctx)=>{if(value.empty!==undefined&&value.measure!=='min'&&value.measure!=='max')ctx.addIssue({code:'custom',path:['empty'],message:'empty is declared only for min and max'});})
         .describe('The aggregate of all selected values must lie in the bounds'),
     }),
@@ -428,22 +428,22 @@ export type QuoteTable = z.infer<typeof QuoteTable>;
 
 export const CheckOutcome = z
   .strictObject({
-    missing:MissingFact.optional().describe('Required for unknown; the Hub must not guess it from statement or data.missing'),
+    missing:MissingFact.optional().describe('Required for inconc or error; the Hub must not guess it from statement or data.missing'),
     exit:UnknownExit.optional().describe('An optional fully bound exit intent; the Hub resolves a missing exit from the cause before writing a layer result'),
-    // Checks support, refute or stay unknown; only judges may abstain (V01).
-    verdict: VerdictSchema.exclude(['abstain']),
-    code: z.string().min(1).optional().describe('Violation code when refuted: core.*, a protocol code, or a pack code under the pack name'),
+    // Checks emit TTCN-3 closed verdicts: none, pass, inconc, fail, error (V01).
+    verdict: VerdictSchema,
+    code: z.string().min(1).optional().describe('Violation code when failed: core.*, a protocol code, or a pack code under the pack name'),
     statement: z.string().min(1).describe('What the check found, in Chinese'),
     grounds: z.array(ReferenceUri).describe('References the outcome rests on'),
     tier: CheckTierSchema,
-    reason: ReasonSchema.optional().describe('Why the verdict is unknown'),
+    reason: ReasonSchema.optional().describe('Why the verdict is inconc, error, or none'),
     item: z.string().optional().describe('Item the outcome is about, when the subject holds several'),
     pointer: JsonPointer.optional().describe('Location inside the subject'),
     data: z.record(z.string(), z.unknown()).optional().describe('Machine-readable parts of the statement'),
     judgment_sources:z.array(JsonPointer).max(128).optional().describe('Explicit pointers relative to this item slots into submitted model judgment objects with text; Hub binds model identity and records judgment premises, never treats their semantics as facts'),
   })
-  .superRefine((outcome,ctx)=>{if(outcome.verdict==='unknown'){if(outcome.missing===undefined)ctx.addIssue({code:'custom',path:['missing'],message:'an unknown check outcome names its missing fact'});if(outcome.reason===undefined)ctx.addIssue({code:'custom',path:['reason'],message:'an unknown check outcome names its reason'});}})
-  .meta({ ...recoveryCondition('verdict',['unknown'],['missing','reason']), title: 'check-outcome@1', description: 'One outcome of a core interpreter or a pack check function (V01)' });
+  .superRefine((outcome,ctx)=>{if(outcome.verdict==='inconc'||outcome.verdict==='error'){if(outcome.missing===undefined)ctx.addIssue({code:'custom',path:['missing'],message:'an inconc or error check outcome names its missing fact'});if(outcome.reason===undefined)ctx.addIssue({code:'custom',path:['reason'],message:'an inconc or error check outcome names its reason'});}})
+  .meta({ ...recoveryCondition('verdict',['inconc','error'],['missing','reason']), title: 'check-outcome@1', description: 'One outcome of a core interpreter or a pack check function (V01)' });
 export type CheckOutcome = z.infer<typeof CheckOutcome>;
 
 /** Every table kind by its interpreter id. */

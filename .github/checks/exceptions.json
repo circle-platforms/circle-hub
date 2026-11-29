@@ -1020,5 +1020,573 @@
     "what": "symbol:StoredValidationResult",
     "reason": "Legacy/compatibility path (StoredValidationResult on line(s) 14,541); remove in C3",
     "removeWhen": "C3"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/check-outcome.v1.schema.json",
+    "what": "value-narrowed: verdict",
+    "baseSha256": "07be1f70e6c7d83c6c164db2b91b7b9476e7d3c9c41f015427d53c79dfd84ecf",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/check-outcome.v1.schema.json",
+    "what": "value-narrowed: <root>",
+    "baseSha256": "07be1f70e6c7d83c6c164db2b91b7b9476e7d3c9c41f015427d53c79dfd84ecf",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/claim.v1.schema.json",
+    "what": "value-narrowed: statement.verdict",
+    "baseSha256": "673b0d24608cc9760385da423114db852cde3193b85d42c7769ba94de92edc40",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/claim.v1.schema.json",
+    "what": "property-deleted: qualifier.nature",
+    "baseSha256": "673b0d24608cc9760385da423114db852cde3193b85d42c7769ba94de92edc40",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/claim.v1.schema.json",
+    "what": "required-added: qualifier.epistemic",
+    "baseSha256": "673b0d24608cc9760385da423114db852cde3193b85d42c7769ba94de92edc40",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/deployment.v2.schema.json",
+    "what": "property-deleted: executors[].definition.status.map.*.dynamic_terminal",
+    "baseSha256": "cf6707d54c089e1d8bfdf0877d7a3936c56057296954b70ee6693f2c20839b58",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/deployment.v2.schema.json",
+    "what": "value-narrowed: executors[].definition.result.map.*",
+    "baseSha256": "cf6707d54c089e1d8bfdf0877d7a3936c56057296954b70ee6693f2c20839b58",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/executor.v1.schema.json",
+    "what": "property-deleted: status.map.*.dynamic_terminal",
+    "baseSha256": "9fd57e3b05e38473770cc15e864a9765378f7d75e79136641f326f14dd2798c6",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/executor.v1.schema.json",
+    "what": "value-narrowed: result.map.*",
+    "baseSha256": "9fd57e3b05e38473770cc15e864a9765378f7d75e79136641f326f14dd2798c6",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/pack-sample.v1.schema.json",
+    "what": "value-narrowed: expect[].verdict",
+    "baseSha256": "a2e0249698ebd12380cff5533224d080e7335ef088c69569049868d904c328e4",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/range.v1.schema.json",
+    "what": "value-narrowed: checks[].threshold.empty",
+    "baseSha256": "c7b639b52c2f8f5c09b15cbe9be01a8919f8713710f032418ba1bab586347cba",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/requirements.v1.schema.json",
+    "what": "value-narrowed: requirements[].expected.overrides[].outcome",
+    "baseSha256": "98f9b54dab4f529586c62869168b5cfedeb3ed25cf17f7aeb88caaa2435cc5b6",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/result-summary.v1.schema.json",
+    "what": "property-deleted: statistics.result",
+    "baseSha256": "9391faf545d129fddf7a26a9035eae327b25311e74b19e2b890f28fc83d3cc1e",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/result-summary.v1.schema.json",
+    "what": "property-deleted: statistics.checks[].terminal",
+    "baseSha256": "9391faf545d129fddf7a26a9035eae327b25311e74b19e2b890f28fc83d3cc1e",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/result-summary.v1.schema.json",
+    "what": "required-added: statistics.checks[].verdict",
+    "baseSha256": "9391faf545d129fddf7a26a9035eae327b25311e74b19e2b890f28fc83d3cc1e",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/result-summary.v1.schema.json",
+    "what": "required-added: statistics.phase",
+    "baseSha256": "9391faf545d129fddf7a26a9035eae327b25311e74b19e2b890f28fc83d3cc1e",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/result-summary.v1.schema.json",
+    "what": "required-added: statistics.summary",
+    "baseSha256": "9391faf545d129fddf7a26a9035eae327b25311e74b19e2b890f28fc83d3cc1e",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/run-summary.v1.schema.json",
+    "what": "value-narrowed: target_basis[].statement.verdict",
+    "baseSha256": "4b3b2fe8956ae0e294107d04453f87c850f794d2ae3f60534ab6fadad2705a2d",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/run-summary.v1.schema.json",
+    "what": "property-deleted: target_basis[].qualifier.nature",
+    "baseSha256": "4b3b2fe8956ae0e294107d04453f87c850f794d2ae3f60534ab6fadad2705a2d",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/run-summary.v1.schema.json",
+    "what": "required-added: target_basis[].qualifier.epistemic",
+    "baseSha256": "4b3b2fe8956ae0e294107d04453f87c850f794d2ae3f60534ab6fadad2705a2d",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/run-summary.v1.schema.json",
+    "what": "value-narrowed: device_observations[].statement.verdict",
+    "baseSha256": "4b3b2fe8956ae0e294107d04453f87c850f794d2ae3f60534ab6fadad2705a2d",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/run-summary.v1.schema.json",
+    "what": "property-deleted: device_observations[].qualifier.nature",
+    "baseSha256": "4b3b2fe8956ae0e294107d04453f87c850f794d2ae3f60534ab6fadad2705a2d",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/run-summary.v1.schema.json",
+    "what": "required-added: device_observations[].qualifier.epistemic",
+    "baseSha256": "4b3b2fe8956ae0e294107d04453f87c850f794d2ae3f60534ab6fadad2705a2d",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/run-summary.v1.schema.json",
+    "what": "value-narrowed: device_help[].statement.verdict",
+    "baseSha256": "4b3b2fe8956ae0e294107d04453f87c850f794d2ae3f60534ab6fadad2705a2d",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/run-summary.v1.schema.json",
+    "what": "property-deleted: device_help[].qualifier.nature",
+    "baseSha256": "4b3b2fe8956ae0e294107d04453f87c850f794d2ae3f60534ab6fadad2705a2d",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/run-summary.v1.schema.json",
+    "what": "required-added: device_help[].qualifier.epistemic",
+    "baseSha256": "4b3b2fe8956ae0e294107d04453f87c850f794d2ae3f60534ab6fadad2705a2d",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/run-summary.v1.schema.json",
+    "what": "value-narrowed: device_reads[].statement.verdict",
+    "baseSha256": "4b3b2fe8956ae0e294107d04453f87c850f794d2ae3f60534ab6fadad2705a2d",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/run-summary.v1.schema.json",
+    "what": "property-deleted: device_reads[].qualifier.nature",
+    "baseSha256": "4b3b2fe8956ae0e294107d04453f87c850f794d2ae3f60534ab6fadad2705a2d",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/run-summary.v1.schema.json",
+    "what": "required-added: device_reads[].qualifier.epistemic",
+    "baseSha256": "4b3b2fe8956ae0e294107d04453f87c850f794d2ae3f60534ab6fadad2705a2d",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/run.v1.schema.json",
+    "what": "value-narrowed: target_basis[].statement.verdict",
+    "baseSha256": "36f66ddfb105b7b8dbbf3f3fb5c21d64822695236bacfe0186158d237e8a965b",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/run.v1.schema.json",
+    "what": "property-deleted: target_basis[].qualifier.nature",
+    "baseSha256": "36f66ddfb105b7b8dbbf3f3fb5c21d64822695236bacfe0186158d237e8a965b",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/run.v1.schema.json",
+    "what": "required-added: target_basis[].qualifier.epistemic",
+    "baseSha256": "36f66ddfb105b7b8dbbf3f3fb5c21d64822695236bacfe0186158d237e8a965b",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/run.v1.schema.json",
+    "what": "value-narrowed: device_observations[].statement.verdict",
+    "baseSha256": "36f66ddfb105b7b8dbbf3f3fb5c21d64822695236bacfe0186158d237e8a965b",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/run.v1.schema.json",
+    "what": "property-deleted: device_observations[].qualifier.nature",
+    "baseSha256": "36f66ddfb105b7b8dbbf3f3fb5c21d64822695236bacfe0186158d237e8a965b",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/run.v1.schema.json",
+    "what": "required-added: device_observations[].qualifier.epistemic",
+    "baseSha256": "36f66ddfb105b7b8dbbf3f3fb5c21d64822695236bacfe0186158d237e8a965b",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/run.v1.schema.json",
+    "what": "value-narrowed: device_help[].statement.verdict",
+    "baseSha256": "36f66ddfb105b7b8dbbf3f3fb5c21d64822695236bacfe0186158d237e8a965b",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/run.v1.schema.json",
+    "what": "property-deleted: device_help[].qualifier.nature",
+    "baseSha256": "36f66ddfb105b7b8dbbf3f3fb5c21d64822695236bacfe0186158d237e8a965b",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/run.v1.schema.json",
+    "what": "required-added: device_help[].qualifier.epistemic",
+    "baseSha256": "36f66ddfb105b7b8dbbf3f3fb5c21d64822695236bacfe0186158d237e8a965b",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/run.v1.schema.json",
+    "what": "value-narrowed: device_reads[].statement.verdict",
+    "baseSha256": "36f66ddfb105b7b8dbbf3f3fb5c21d64822695236bacfe0186158d237e8a965b",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/run.v1.schema.json",
+    "what": "property-deleted: device_reads[].qualifier.nature",
+    "baseSha256": "36f66ddfb105b7b8dbbf3f3fb5c21d64822695236bacfe0186158d237e8a965b",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/run.v1.schema.json",
+    "what": "required-added: device_reads[].qualifier.epistemic",
+    "baseSha256": "36f66ddfb105b7b8dbbf3f3fb5c21d64822695236bacfe0186158d237e8a965b",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/submission.v1.schema.json",
+    "what": "property-deleted: cross_item[].nature",
+    "baseSha256": "7879ca47b5833928c10808666e414d0ffb61ded3ea9034b3af4eb87c7a679d1e",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/submission.v1.schema.json",
+    "what": "required-added: cross_item[].epistemic",
+    "baseSha256": "7879ca47b5833928c10808666e414d0ffb61ded3ea9034b3af4eb87c7a679d1e",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/submission.v1.schema.json",
+    "what": "value-narrowed: checks[].samples[].expect[].verdict",
+    "baseSha256": "7879ca47b5833928c10808666e414d0ffb61ded3ea9034b3af4eb87c7a679d1e",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/validation.v1.schema.json",
+    "what": "property-deleted: partitions.delivered",
+    "baseSha256": "9b65ede15627070377a6bcd6205bf2e8c2952c9a22c20d67373b4f05dc541e59",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/validation.v1.schema.json",
+    "what": "property-deleted: partitions.rejected[].requirements[].layers[].terminal",
+    "baseSha256": "9b65ede15627070377a6bcd6205bf2e8c2952c9a22c20d67373b4f05dc541e59",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/validation.v1.schema.json",
+    "what": "required-added: partitions.rejected[].requirements[].layers[].verdict",
+    "baseSha256": "9b65ede15627070377a6bcd6205bf2e8c2952c9a22c20d67373b4f05dc541e59",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/validation.v1.schema.json",
+    "what": "value-narrowed: partitions.rejected[].requirements[].layers[]",
+    "baseSha256": "9b65ede15627070377a6bcd6205bf2e8c2952c9a22c20d67373b4f05dc541e59",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/validation.v1.schema.json",
+    "what": "property-deleted: partitions.rejected[].requirements[].layers[].rounds[].terminal",
+    "baseSha256": "9b65ede15627070377a6bcd6205bf2e8c2952c9a22c20d67373b4f05dc541e59",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/validation.v1.schema.json",
+    "what": "required-added: partitions.rejected[].requirements[].layers[].rounds[].verdict",
+    "baseSha256": "9b65ede15627070377a6bcd6205bf2e8c2952c9a22c20d67373b4f05dc541e59",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/validation.v1.schema.json",
+    "what": "property-deleted: partitions.rejected[].requirements[].layers[].distribution.by_terminal",
+    "baseSha256": "9b65ede15627070377a6bcd6205bf2e8c2952c9a22c20d67373b4f05dc541e59",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/validation.v1.schema.json",
+    "what": "required-added: partitions.rejected[].requirements[].layers[].distribution.by_verdict",
+    "baseSha256": "9b65ede15627070377a6bcd6205bf2e8c2952c9a22c20d67373b4f05dc541e59",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/validation.v1.schema.json",
+    "what": "value-narrowed: partitions.rejected[].requirements[].claims[].statement.verdict",
+    "baseSha256": "9b65ede15627070377a6bcd6205bf2e8c2952c9a22c20d67373b4f05dc541e59",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/validation.v1.schema.json",
+    "what": "property-deleted: partitions.rejected[].requirements[].claims[].qualifier.nature",
+    "baseSha256": "9b65ede15627070377a6bcd6205bf2e8c2952c9a22c20d67373b4f05dc541e59",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/validation.v1.schema.json",
+    "what": "required-added: partitions.rejected[].requirements[].claims[].qualifier.epistemic",
+    "baseSha256": "9b65ede15627070377a6bcd6205bf2e8c2952c9a22c20d67373b4f05dc541e59",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/validation.v1.schema.json",
+    "what": "property-deleted: partitions.quarantined[].requirements[].layers[].terminal",
+    "baseSha256": "9b65ede15627070377a6bcd6205bf2e8c2952c9a22c20d67373b4f05dc541e59",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/validation.v1.schema.json",
+    "what": "required-added: partitions.quarantined[].requirements[].layers[].verdict",
+    "baseSha256": "9b65ede15627070377a6bcd6205bf2e8c2952c9a22c20d67373b4f05dc541e59",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/validation.v1.schema.json",
+    "what": "value-narrowed: partitions.quarantined[].requirements[].layers[]",
+    "baseSha256": "9b65ede15627070377a6bcd6205bf2e8c2952c9a22c20d67373b4f05dc541e59",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/validation.v1.schema.json",
+    "what": "property-deleted: partitions.quarantined[].requirements[].layers[].rounds[].terminal",
+    "baseSha256": "9b65ede15627070377a6bcd6205bf2e8c2952c9a22c20d67373b4f05dc541e59",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/validation.v1.schema.json",
+    "what": "required-added: partitions.quarantined[].requirements[].layers[].rounds[].verdict",
+    "baseSha256": "9b65ede15627070377a6bcd6205bf2e8c2952c9a22c20d67373b4f05dc541e59",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/validation.v1.schema.json",
+    "what": "property-deleted: partitions.quarantined[].requirements[].layers[].distribution.by_terminal",
+    "baseSha256": "9b65ede15627070377a6bcd6205bf2e8c2952c9a22c20d67373b4f05dc541e59",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/validation.v1.schema.json",
+    "what": "required-added: partitions.quarantined[].requirements[].layers[].distribution.by_verdict",
+    "baseSha256": "9b65ede15627070377a6bcd6205bf2e8c2952c9a22c20d67373b4f05dc541e59",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/validation.v1.schema.json",
+    "what": "value-narrowed: partitions.quarantined[].requirements[].claims[].statement.verdict",
+    "baseSha256": "9b65ede15627070377a6bcd6205bf2e8c2952c9a22c20d67373b4f05dc541e59",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/validation.v1.schema.json",
+    "what": "property-deleted: partitions.quarantined[].requirements[].claims[].qualifier.nature",
+    "baseSha256": "9b65ede15627070377a6bcd6205bf2e8c2952c9a22c20d67373b4f05dc541e59",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/validation.v1.schema.json",
+    "what": "required-added: partitions.quarantined[].requirements[].claims[].qualifier.epistemic",
+    "baseSha256": "9b65ede15627070377a6bcd6205bf2e8c2952c9a22c20d67373b4f05dc541e59",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/validation.v1.schema.json",
+    "what": "property-deleted: partitions.incomplete",
+    "baseSha256": "9b65ede15627070377a6bcd6205bf2e8c2952c9a22c20d67373b4f05dc541e59",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/validation.v1.schema.json",
+    "what": "required-added: partitions.accepted",
+    "baseSha256": "9b65ede15627070377a6bcd6205bf2e8c2952c9a22c20d67373b4f05dc541e59",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/validation.v1.schema.json",
+    "what": "required-added: partitions.pending",
+    "baseSha256": "9b65ede15627070377a6bcd6205bf2e8c2952c9a22c20d67373b4f05dc541e59",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/validation.v1.schema.json",
+    "what": "value-narrowed: cross_item[].statement.verdict",
+    "baseSha256": "9b65ede15627070377a6bcd6205bf2e8c2952c9a22c20d67373b4f05dc541e59",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/validation.v1.schema.json",
+    "what": "property-deleted: cross_item[].qualifier.nature",
+    "baseSha256": "9b65ede15627070377a6bcd6205bf2e8c2952c9a22c20d67373b4f05dc541e59",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
+  },
+  {
+    "check": "contract-schema-freeze",
+    "path": "contracts/generated/schemas/validation.v1.schema.json",
+    "what": "required-added: cross_item[].qualifier.epistemic",
+    "baseSha256": "9b65ede15627070377a6bcd6205bf2e8c2952c9a22c20d67373b4f05dc541e59",
+    "reason": "Owner brief 2026-11-26 (T21): replace legacy verdict/terminal/nature/partition/task_result enums with TTCN-3 closed verdict set, orthogonal epistemic/delivery_disposition/run_phase axes, and IEEE 1044-2009 codes without compatibility aliases.",
+    "removeWhen": "first release/* tag after T21"
   }
 ]

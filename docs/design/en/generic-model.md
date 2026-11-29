@@ -65,19 +65,18 @@ Every vocabulary axis is a closed set (list them all with `node tools/show-eleme
 
 | Axis | Codes |
 |---|---|
-| `nature` | `fact`, `judgment`, `unknown` |
+| `epistemic` | `verified`, `model_judgment` |
+| `verdict` | `none`, `pass`, `inconc`, `fail`, `error` |
 | `basis_rank` | `rule_over_observation` > `rule_over_claims` > `judgment` > `relay` |
 | `provenance_type` | `observed`, `projected`, `declared`, `candidate`, `client_captured` |
-| `static_terminal` | `pass`, `violation`, `judgment`, `unchecked`, `incomplete` |
-| `dynamic_terminal` | `pass`, `fail`, `no_verdict`, `not_run`, `incomplete` |
 | `requirement_status` | `satisfied`, `unsatisfied`, `pending` |
-| `partition` | `delivered`, `rejected`, `quarantined`, `incomplete` |
+| `delivery_disposition` | `accepted`, `rejected`, `quarantined`, `pending` |
 | `acceptance` | `accepted`, `not_accepted` |
-| `task_result` | `passed`, `delivered_pending`, `delivered_unsatisfied`, `rejected`, `incomplete`, `held`, `awaiting`, `abandoned` |
+| `run_phase` | `awaiting`, `held`, `completed`, `abandoned` |
 | `environment_state` | `available`, `in_use`, `frozen`, `deactivated`, `unknown` |
 | `action_kind` | `read`, `trial`, `parse`, `generate`, `read_back`, `validate`, `dispatch`, `classify`, `move_root`, `lease` |
 
-Values and axes may also carry an interface term (`ui`). The console takes words only through `uiLabelOf(axis, code)` and shows the interface term where there is one (for example `quarantined` as “派发结果未确认”, `unchecked` as “未检查”); the text models read keeps the labels. A task's result is derived from the partitions and the requirement statuses, and unknown is never shown as passed (display rule 20).
+Values and axes may also carry an interface term (`ui`). The console takes words only through `uiLabelOf(axis, code)` and shows the interface term where there is one (for example `quarantined` as “派发结果未确认”, `inconc` as “无结论”, `none` as “未运行”); the text models read keeps the labels. A task's outcome separates `run_phase`, `delivery_disposition` and the TTCN-3 `VerdictSummary`, and unknown or unconfirmed judgments are never shown as confirmed passed (display rule 20).
 
 Every item lands in exactly one partition: the partitions are pairwise disjoint and their union is the item set; claims across items are listed separately and not counted in the partitions (V05). A requirement has a terminal state only on the layers it declares; other layers read "not applicable" (V03).
 

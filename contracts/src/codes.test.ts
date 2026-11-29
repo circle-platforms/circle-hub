@@ -2,7 +2,20 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { CORE_VIOLATION_CODES, MODEL_VERSION, PROTOCOL_CODES, RECORD_KINDS } from '../generated/protocol.ts';
+import {
+  ATTRIBUTION_TO_IEEE1044,
+  CORE_VIOLATION_CODES,
+  IEEE1044_ANOMALY_CODES,
+  IEEE1044_DETAILS,
+  IEEE1044_DETAIL_TO_ATTRIBUTION,
+  IEEE1044_TO_ATTRIBUTION,
+  MODEL_VERSION,
+  PROTOCOL_CODES,
+  RECORD_KINDS,
+  anomalyCodeForAttribution,
+  attributionForAnomalyCode,
+} from '../generated/protocol.ts';
+import { ATTRIBUTION, uiLabelOf } from '../generated/vocabulary.ts';
 
 const model = JSON.parse(readFileSync(new URL('../model.json', import.meta.url), 'utf8')) as {
   version: number;
@@ -58,4 +71,27 @@ test('record kinds and the model version are generated from the model', () => {
   assert.deepEqual([...RECORD_KINDS], model.formatProposals.recordKinds);
   assert.ok(unique(model.formatProposals.recordKinds));
   assert.equal(MODEL_VERSION, model.version);
+});
+
+test('IEEE 1044-2009 internal anomaly codes form a bijection with attribution while keeping the 6 user Chinese reasons intact', () => {
+  assert.deepEqual([...ATTRIBUTION], ['data_gap', 'author_input', 'producer_error', 'transient', 'target_side', 'unattributed']);
+  assert.deepEqual(ATTRIBUTION.map((code) => uiLabelOf('attribution', code)), [
+    '缺资料',
+    '原始用例的问题',
+    '编写模型的问题',
+    '临时故障',
+    '设备的问题',
+    '还没查清',
+  ]);
+  assert.equal(IEEE1044_ANOMALY_CODES.length, ATTRIBUTION.length);
+  for (const attr of ATTRIBUTION) {
+    const code = anomalyCodeForAttribution(attr);
+    assert.equal(attributionForAnomalyCode(code), attr);
+    assert.equal(ATTRIBUTION_TO_IEEE1044[attr].anomalyCode, code);
+    assert.equal(IEEE1044_TO_ATTRIBUTION[code], attr);
+  }
+  assert.equal(IEEE1044_DETAILS.length, 13);
+  for (const detail of IEEE1044_DETAILS) {
+    assert.ok(ATTRIBUTION.includes(IEEE1044_DETAIL_TO_ATTRIBUTION[detail]), detail);
+  }
 });

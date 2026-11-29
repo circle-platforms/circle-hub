@@ -1,5 +1,5 @@
 {
-  "version": 96,
+  "version": 97,
   "elements": [
     {
       "id": "B01",
@@ -11,7 +11,7 @@
         "陈述 statement：含判定值或判断内容",
         "根据 grounds：按摘要引用的源文件片段、观察，或更早的结果（形式见 B03）",
         "规则 warrant：生产者种类与版本，即规则@版本 / 模型@确切配置（客户端声明）/ 人（Hub 账号）/ 目标@版本",
-        "限定 qualifier：性质（事实/判断/未知）、依据等级（A02）、时间边界、范围与覆盖、控制区间（A05）、限定标记（词表 qualifier_mark）；判定另带判别力（V01）",
+        "限定 qualifier：认知性质 epistemic（verified / model_judgment，界面对应 已确认 / 未确认；未知由 verdict = inconc / error / none 表示，不再充当认知性质）、依据等级（A02）、时间边界、范围与覆盖、控制区间（A05）、限定标记（词表 qualifier_mark）；判定另带判别力（V01）",
         "有效条件 validity：绑定的摘要、有效期、依赖的前提（目标前提、执行上下文、测试床基线、构建、前序条目）；状态取词表 validity_status"
       ],
       "rules": [
@@ -22,7 +22,8 @@
         "以 Hub 记录引用作根据时，只能指向结果（主张、分区清单、校验结果、假设集、判据变更声明）和 Hub 自己的动作、效果记录；许可与调用日志只出现在有效条件或审计链接里",
         "知识条目不能单独作根据：作根据时写知识树地址（根摘要 + 路径），解析时由版本组成记录带出担保它的源文件片段",
         "有效条件状态只有在每一条适用的反驳条件都算过、一条都不成立时才记“有效”；没有成立的、但有算不了的，记“未评估”，列出没算的条件、原因和下一步（如读者没有可比的锁定根：下一步是锁定一个根再读）；Hub 还没有这项数据来源的，写明这是确定的数据缺口，缺的是哪项数据",
-        "限定标记 legacy_keyword_rules（旧规则（关键词））只通过新的关联主张/annotation 或展示派生追加，指向旧记录与受影响字段；possible_credentials（可能含凭据）只表示启发式安全防护信号，不是凭据事实。这两个新标记归 B01/B02，不改既有 qualifier_mark 的代码和标签。凡以命中过凭据扫描的来源字节为根据的主张和结果带 possible_credentials，随根据传递，不因转述、引用或归并消失（与 V03 R[9] 传递中不升级同向）；它不改变性质、依据等级和要求项的满足状态，也不进条目摘要（K02 R[4]）。"
+        "限定标记 legacy_keyword_rules（旧规则（关键词））只通过新的关联主张/annotation 或展示派生追加，指向旧记录与受影响字段；possible_credentials（可能含凭据）只表示启发式安全防护信号，不是凭据事实。这两个新标记归 B01/B02，不改既有 qualifier_mark 的代码和标签。凡以命中过凭据扫描的来源字节为根据的主张和结果带 possible_credentials，随根据传递，不因转述、引用或归并消失（与 V03 R[9] 传递中不升级同向）；它不改变性质、依据等级和要求项的满足状态，也不进条目摘要（K02 R[4]）。",
+        "认知性质 epistemic 与判定 verdict 正交：规则或经核验的观察记 verified（界面“已确认”），模型结论或未经认证目标自报记 model_judgment（界面“未确认”），判断正误用“正确 / 错误”（judgment_polarity）；未知不作为认知性质取值，改由 verdict = inconc / error / none 与 confirmation_status = unknown 表示。"
       ],
       "tracedTo": [
         "E1-06",
@@ -66,6 +67,9 @@
       ],
       "changes42": [
         "R[7] 加：凡以命中过凭据扫描的来源字节为根据的主张和结果带 possible_credentials，随根据传递，不改变性质、依据等级和要求项的满足状态，也不进条目摘要（来源：决定 151，所有者 2026-11-06）"
+      ],
+      "changes97": [
+        "按 T21 将性质 nature 改为正交认知性质 epistemic（verified / model_judgment），新增 confirmation_status（已确认 / 未确认 / 未知）与 judgment_polarity（正确 / 错误），不保留旧取值兼容（来源：briefs/agy-1126-brief.md T21；scratch/design-t5-t21-standards.md §2.1）。"
       ]
     },
     {
@@ -902,15 +906,15 @@
       "group": "判定与终态",
       "name": "判定",
       "english": "verdict",
-      "definition": "规则@版本作用在源文件摘要和观察边界上得出的、可重放的结论。全平台一套取值：支持 / 反驳（违规码）/ 未知（原因）；判断者另可弃权。",
+      "definition": "规则@版本作用在源文件摘要和观察边界上得出的、可重放的结论。全平台统一采用 TTCN-3（ETSI ES 201 873-1）五元闭集判定词表：none（未触发）/ pass（通过）/ inconc（未知）/ fail（不通过）/ error（出错），覆盖偏序为 none < pass < inconc < fail < error。",
       "rules": [
         "每条规则声明范围，范围外输出不算判定",
-        "没装检查不产生判定：只接受事实的要求项声明了静态层却没有检查的，发布校验拒绝；更早发布的包里留下的，条目照记“未核对（未装检查）”，出口见 V03 R[11]",
-        "检查出错、超时、缺输入、完整性未证明、检查自身的工作上限用完都记未知（原因），并写明缺什么和出口（A06）；包函数返回的未知没写缺什么的不收，按检查出错记；装了检查却对条目没有结果的，也记检查出错",
+        "没装检查或未纳入运行范围时记 none（未触发 / 未运行）：只接受事实的要求项声明了静态层却没有检查的，发布校验拒绝；更早发布的包里留下的，对应层记 inconc（原因 no_check），出口见 V03 R[11]",
+        "检查出错、输出读取失败或检查预算用完记 error（reason + missing + exit）；缺输入、超时或完整性未证明记 inconc（reason + missing + exit）；包函数返回的 inconc/error 没写缺什么的不收，按 error（check_error）记；装了检查却对条目没有结果的，也记 error（check_error）",
         "不由任务包自定义取值",
         "写成“规则@版本 + 源@摘要”",
-        "与其他词表的对应：pass=支持，fail=反驳，inconc 与 error=未知（检查出错），none=没有检查，不是判定",
-        "到层终态的映射：支持 → 通过；反驳 → 不通过；未知（检查出错、超时、缺输入、完整性未证明，以及检查自身的工作上限用完，记“预算用完”）→ 未核对（原因）；没有检查 → 未核对（未装检查）；效果的预算用完另按 P11 R[3] 记未完成；各原因的出口见 V03 R[10]",
+        "与其他词表的对应：统一以 TTCN-3 五值 closed set（none / pass / inconc / fail / error）取代原 verdict（support/refute/unknown/abstain）、static_terminal 与 dynamic_terminal；所有检查、层终态与组件合成均按偏序 none < pass < inconc < fail < error 单调覆盖（最弱胜出），不得降格，亦不保留旧值别名",
+        "合成判定伴随非遮蔽 VerdictSummary（verdict, counts, confirmed, unconfirmed_judgments）：confirmed 为 true 仅当 verdict 为 pass 或 fail 且 counts.inconc === 0 && counts.none === 0 && counts.error === 0 && unconfirmed_judgments === 0；任何 fail 伴 inconc 时主判定为 fail 且 confirmed = false，绝不遮盖未知项",
         "运行内检查准入后的结论写成“运行内检查@摘要”，只对本次运行成立，判别力引用准入时的对照样例",
         "当前实现边界（2026-11-13）：本元素的判定与终态处理当前保留在 Hub，按决定 172 迁到客户端技能。Hub 记录结果、证据和设备返回，不承担目标设计中的分区与终态计算；当前规则仍用于今日工作流，迁出尚未完成。（来源：决定 172；Boss 2026-11-13 按所有者授权批准 C9，见 codex-brief/Boss三问答复）"
       ],
@@ -949,6 +953,9 @@
       ],
       "changes67": [
         "纠正本轮批准来源为 Boss 按所有者授权转答，不表示所有者本人逐项批准；来源：Boss 2026-11-13 按所有者授权批准 C9，见 codex-brief/Boss三问答复。"
+      ],
+      "changes97": [
+        "按 T21 将判定词表统一收敛为 TTCN-3 五元闭集（none / pass / inconc / fail / error）及偏序覆盖规则，取消旧 support/refute/unknown/abstain 取值（来源：briefs/agy-1126-brief.md T21；scratch/design-t5-t21-standards.md §2.1）。"
       ]
     },
     {
@@ -1005,16 +1012,16 @@
       "definition": "每个（条目, 要求项, 判定层）的明确终点。判定层两个：静态（不在目标上执行）与动态（在目标上观察）。要求项只在它声明的层上有终态。",
       "rules": [
         "要求项在模板里声明落在哪些层（W02），与有没有装检查无关；没声明的层不产生终态，界面显示“本层不适用”，不计入任何汇总",
-        "已声明的层要有判定它的东西：只接受事实的要求项声明了静态层却没装检查的，发布校验拒绝（V01 R[1]）；声明了动态层的，写明由哪项观察（P07）来填。更早发布的包里留下的，静态照记“未核对（未装检查）”，动态照记“未运行（未装检查）”，出口见 R[11]",
+        "已声明的层要有判定它的东西：只接受事实的要求项声明了静态层却没装检查的，发布校验拒绝（V01 R[1]）；声明了动态层的，写明由哪项观察（P07）来填。更早发布的包里留下的，静态/动态层照记 inconc（no_check），出口见 R[11]",
         "要求满足状态由层终态与检查合同的期望结局推出（例如对照运行期望“失败”，得到失败即满足）；原始层终态照记",
-        "两层分记，不合成一个值；条目上的“静态一格、动态一格”按合取投影（按已定投影次序）：静态层有不通过即不通过，否则有未完成即未完成，否则有未核对即未核对，否则有判断即判断，全部通过才为通过；动态层依次为失败、未完成、无判定或未运行、通过。格内另列其余非通过取值的计数，未知不得被通过或不通过遮住",
-        "映射到理论的四种终点：通过、不通过、失败 = 事实（动态层的通过、失败在 R[5] 所说本地入口没排除时为判断）；判断 = 判断；未核对、无判定、未运行 = 未知（原因），只是过渡，带缺什么和出口（R[10]）；未完成 = 未完成",
+        "两层分记，各自按 TTCN-3 偏序 none < pass < inconc < fail < error 归并并生成 VerdictSummary（verdict, counts, confirmed, unconfirmed_judgments）；条目与报告必须携带五值分布计数，未知（inconc/none/error）与未确认判断不得被 pass 或 fail 遮住（V03 R[3] 非遮蔽不变量）",
+        "认知与终止状态映射：pass / fail 且已认证完整性且无模型前提 → epistemic = verified（界面“已确认”）；pass / fail 但基于模型判断或未排除本地操作 → epistemic = model_judgment 且 confirmed = false（界面“未确认”）；inconc / none / error → 过渡态或故障态（界面“未知”），带 reason、missing 与出口（R[10]）",
         "动态层的通过、失败只在观察过了完整性规则（P07）时为事实；过了完整性规则、但“目标对所有入口执行同一租约或围栏”未认证（D02 R[5]）时，通过、失败照记，性质为判断，带限定标记“目标自报”“未排除本地操作”，不满足只接受事实的要求项；证明不了完整性时，动态层记无判定（完整性未证明），写明缺哪一条和出口（R[15]）；目标的报告另存为一条带限定标记“目标自报”“目标对本次派发的报告”的观察主张，不满足只接受事实的要求项，不作跨运行、跨设备复用的根据",
         "判定以未确认的判断为前提时，终态照记，加限定标记“以判断为前提”并引用该判断",
-        "“已生成、未验证” = 静态通过 + 动态未运行，与“中途停下”（未完成）分列",
+        "“已生成、未验证” = 静态 pass + 动态 none（或 inconc: awaiting_step），与因检查出错/中断中止产生的 error 分列",
         "效果类要求项的终点用 B06 的结局；满足条件由资源声明的核对证据（D03）定：可回读的写和作业以“已回读一致”为满足（作业回读的是终态与结果）；读不回来的通知以“已生效”为满足；重发过的通知另带“可能重复”",
         "传递中不升级",
-        "未核对、无判定、未运行、未完成都只是过渡的层终态，要求满足状态的“未决”随之：每个都写明缺什么和出口（A06），一层上有几个原因的，每个原因和它缺的事实都保留；出口做完、取得所缺的事实后由 Hub 重评，新结果只追加；交付前边界拒绝没有出口的（P11 R[4]）。按原因的出口见 R[11]–R[15]；效果的结局没观察到的，出口是核对（A06 R[0]）",
+        "none（预期运行却未得结果时）、inconc 与 error 均不得直接当作已确认事实；需要补采或等待出口时带齐 reason、missing 与 exit（A06），一层上有几个原因的，每个原因和它缺的事实都保留；出口做完、取得所缺的事实后由 Hub 重评，新结果只追加；交付前边界拒绝没有出口的（P11 R[4]）",
         "未装检查、检查出错、超时，以及检查自身的工作上限用完（预算用完）：沙箱一时不可用或超时的，Hub 先有限次重试；输出超限或超时的，把条目拆开分批重调；仍不成而原因是瞬态的，由 Hub 自动重评；单个条目仍失败，或缺陷在包里（没装检查、包函数或解释器出错、声明有误、装了检查却对条目没有结果）的，给包作者发修复请求，超限、超时的可在沙箱上限内调高这个检查的上限；声明有误的包，start_run 就拒绝并发这个请求；包作者以发布修好的版本作答，运行者再以原运行为前驱重跑",
         "缺输入：缺在待判定产物上的必需位置记反驳（C04 R[4]），不记未知；缺运行输入的，给运行者发澄清请求（B07）；绑定的来源读不到的，按片段读取状态：暂时读不到的由 Hub 重读，普通来源只保留、不可读的（此前按凭据扫描扣留的旧记录，B02 R[4]），给管理员发请求：按原对象重新读取，得到可读的新记录后 Hub 重评，不再等管理员接受；字节和摘要对不上的按完整性未证明（R[15]）；B02 R[6] 的实际凭据回显原件不以管理员接受或分享作为出口，也不向检查提供原件摘要或引用；需要继续核对时给运行者发澄清请求，改绑标明脱敏的来源，或消除源头回显后重新采集，以新修订重跑。",
         "模型声明跳过、提交未覆盖、出件失败：经 errors 给提交的会话发修复请求并计一轮（W07 R[2]、R[3]），出件失败的写明哪份产物读不回、哪份重算对不上，动态层记未运行（出件失败）；到提交期限仍没有已受理提交的，按 W06 R[4]。轮数用完就是修复轮数用完：给运行者发修复请求（W02 R[5]）",
@@ -1044,8 +1051,8 @@
         "E1-82"
       ],
       "fields": [
-        "静态：通过 / 不通过（违规码）/ 判断 / 未核对 / 未完成",
-        "动态：通过 / 失败 / 无判定 / 未运行 / 未完成",
+        "层判定（静态 / 动态）：统一取 verdict 轴的 TTCN-3 五元闭集 none / pass / inconc / fail / error，并配 layer（static / dynamic）与确认标志 confirmed",
+        "非遮蔽汇总 VerdictSummary：verdict（偏序最大）、counts（五值计数）、confirmed、unconfirmed_judgments",
         "要求满足状态（条目, 要求项）：满足 / 未满足（原因：无生产者、已放弃、终态不符合期望、独立性未知）/ 未决"
       ],
       "changes": [
@@ -1090,6 +1097,9 @@
       ],
       "changes67": [
         "纠正本轮批准来源为 Boss 按所有者授权转答，不表示所有者本人逐项批准；来源：Boss 2026-11-13 按所有者授权批准 C9，见 codex-brief/Boss三问答复。"
+      ],
+      "changes97": [
+        "按 T21 废除 static_terminal 与 dynamic_terminal 两套枚举，两层统一采用 verdict（none/pass/inconc/fail/error）+ layer + 非遮蔽 VerdictSummary，取消旧终态字面兼容（来源：briefs/agy-1126-brief.md T21；scratch/design-t5-t21-standards.md §2.1）。"
       ]
     },
     {
@@ -1110,17 +1120,18 @@
         "W:.6936"
       ],
       "fields": [
-        "数据缺口",
-        "作者输入",
-        "生产者错误",
-        "瞬态",
-        "目标侧：目标显式拒绝或他方改动，必须引用一条目标观察",
-        "待归因：没有规则能判，转入假设集（V08）"
+        "数据缺口（data_gap，使用者“缺资料”）→ IEEE1044.SPEC.INCOMPLETE_INFO",
+        "作者输入（author_input，使用者“原始用例的问题”）→ IEEE1044.SPEC.DEFECT_CONFLICT",
+        "生产者错误（producer_error，使用者“编写模型的问题”）→ IEEE1044.PRODUCER.LOGIC_OR_SYNTAX",
+        "瞬态（transient，使用者“临时故障”）→ IEEE1044.INFRA.TRANSIENT_FAULT",
+        "目标侧（target_side，使用者“设备的问题”）：目标显式拒绝或他方改动，必须引用一条目标观察 → IEEE1044.SUT.BEHAVIOR_ANOMALY",
+        "待归因（unattributed，使用者“还没查清”）：没有规则能判，转入假设集（V08）→ IEEE1044.INVESTIGATION.OPEN"
       ],
       "rules": [
         "被测对象缺陷、环境、执行上下文（前序残留、顺序依赖）只作假设集里的假设，不进原因归类",
-        "原因归类只挂在不符合检查合同期望结局的非通过终态上（不通过、失败、未核对、无判定、未运行、未完成）；终态为判断，或符合期望结局（例如反向用例期望报错）时，不挂原因归类",
-        "当前实现边界（2026-11-13）：本元素的判定与终态处理当前保留在 Hub，按决定 172 迁到客户端技能。Hub 记录结果、证据和设备返回，不承担目标设计中的分区与终态计算；当前规则仍用于今日工作流，迁出尚未完成。（来源：决定 172；Boss 2026-11-13 按所有者授权批准 C9，见 codex-brief/Boss三问答复）"
+        "原因归类只挂在不符合检查合同期望结局的 fail / inconc / error 层结论上；符合期望结局（例如反向用例期望报错并命中）、none 未触发，或仅由未经规则判定的模型判断（model_judgment 且未失败）时不挂原因归类",
+        "当前实现边界（2026-11-13）：本元素的判定与终态处理当前保留在 Hub，按决定 172 迁到客户端技能。Hub 记录结果、证据和设备返回，不承担目标设计中的分区与终态计算；当前规则仍用于今日工作流，迁出尚未完成。（来源：决定 172；Boss 2026-11-13 按所有者授权批准 C9，见 codex-brief/Boss三问答复）",
+        "内部记录与缺陷导出附带与 attribution 六分法严格一一对应的 IEEE Std 1044-2009 异常分类码（anomaly_code：`IEEE1044.*` 及可选二级细粒度 `ieee1044_detail`），面向使用者的 6 个中文原因保持“缺资料 / 原始用例的问题 / 编写模型的问题 / 临时故障 / 设备的问题 / 还没查清”不变。"
       ],
       "changes": [
         "加“目标侧”“待归因”；判断不再冒充原因归类（缺口 3）"
@@ -1139,19 +1150,22 @@
       ],
       "changes67": [
         "纠正本轮批准来源为 Boss 按所有者授权转答，不表示所有者本人逐项批准；来源：Boss 2026-11-13 按所有者授权批准 C9，见 codex-brief/Boss三问答复。"
+      ],
+      "changes97": [
+        "按 T21 新增 IEEE 1044-2009 内部子码映射（anomaly_code 与 ieee1044_detail）并补齐 producer_error / target_side 的使用者界面用语，保持 6 个使用者中文原因不变（来源：briefs/agy-1126-brief.md T21；scratch/design-t5-t21-standards.md §2.3）。"
       ]
     },
     {
       "id": "V05",
       "group": "判定与终态",
-      "name": "分区清单",
-      "english": "partitioned manifest",
-      "definition": "一次运行或一次调用的交付物：每个条目恰好落在四个分区之一，另列跨条目主张。分区回答“交付了什么”，层终态回答“判定是什么”，两者分开（工作流页“分区一层，判定一层”）。",
+      "name": "交付处置清单",
+      "english": "delivery disposition manifest",
+      "definition": "一次运行或一次调用的交付物：每个条目按流程调度姿态恰好落在交付处置（delivery_disposition：accepted / rejected / quarantined / pending）四个分区之一，另列跨条目主张；流程阶段（run_phase）表达等待、暂挂、完成或放弃；判定结论由条目和要求项的 TTCN-3 verdict 与非遮蔽 VerdictSummary 独立表达，两者正交（工作流页“调度分区一层，TTCN-3 判定一层”）。",
       "rules": [
         "两两不交，并集等于条目集；零交付合法",
-        "对被判对象的判定（支持或反驳，静态或动态）是交付内容，条目入已交付",
-        "已拒收只收两种：待判定产物违反验收合同、被阻断检查拒收；运行者以“标记失败”处置的效果未知条目（码“效果未知，已处置”）",
-        "归入次序：① 效果未知且未处置，或处置为暂缓且未到期，或处置为核对而结论未回，或补偿、补齐的新效果尚无结局 → 已隔离；② 处置为标记失败 → 已拒收（码“效果未知，已处置”）；③ 处置为放弃 → 已交付，相关要求项记“未满足（已放弃）”；④ 某个必需要求项在它声明的某层记未完成、在等异步阶段，或该条目某一步的最新效果为未发出、已证明未执行 → 未完成（提交未覆盖的条目照 W07 R[3] 按各要求项的终态归入）；⑤ 待判定产物违反验收合同或被阻断检查拒收 → 已拒收；⑥ 其余 → 已交付",
+        "对被判对象的判定（pass 或 fail）均属于已交付判断内容，条目入 accepted 分区，不再将业务判定与调度分区混同",
+        "rejected 只收两种：待判定产物违反验收合同、被阻断检查拒收；运行者以“标记失败”处置的效果未知条目（码“效果未知，已处置”）",
+        "归入次序：① 效果未知且未处置，或处置为暂缓且未到期，或处置为核对而结论未回，或补偿、补齐的新效果尚无结局 → quarantined；② 处置为标记失败 → rejected（码“效果未知，已处置”）；③ 处置为放弃 → accepted，相关要求项记“未满足（已放弃）”；④ 某个必需要求项在它声明的某层记 inconc/error 处于过渡等待、在等异步阶段，或该条目某一步的最新效果为未发出、已证明未执行 → pending（提交未覆盖的条目照 W07 R[3] 按各要求项的判定归入）；⑤ 待判定产物违反验收合同或被阻断检查拒收 → rejected；⑥ 其余 → accepted",
         "跨条目主张（如“全表覆盖不足”）单独列出，任一条目变化即重判，不计入条目分区",
         "整份未受理的提交不产生分区清单，各条目保持原分区",
         "绑定为运行输入的分区清单对其条目集完备，可作计数与编号的封闭集（C07）",
@@ -1177,11 +1191,11 @@
         "W:.14075"
       ],
       "fields": [
-        "已交付：带各要求项的层终态与满足状态",
-        "已拒收：码与定位",
-        "已隔离：原因、缺什么和出口（A06）",
-        "未完成：原因、缺什么和出口（A06）",
-        "跨条目主张：有效条件绑定全部条目的摘要"
+        "accepted（界面“已交付”）：带各要求项的层 verdict、VerdictSummary 与满足状态",
+        "rejected（已拒收）：码与定位",
+        "quarantined（派发结果未确认）：原因、缺什么和出口（A06）",
+        "pending（未完成）：原因、缺什么和出口（A06）",
+        "跨条目主张：有效条件绑定全部条目的摘要，含 epistemic 与 verdict"
       ],
       "changes": [
         "分区与判定分开，对被判对象的反驳入已交付（缺口 1、MP3）",
@@ -1210,6 +1224,9 @@
       ],
       "changes67": [
         "纠正本轮批准来源为 Boss 按所有者授权转答，不表示所有者本人逐项批准；来源：Boss 2026-11-13 按所有者授权批准 C9，见 codex-brief/Boss三问答复。"
+      ],
+      "changes97": [
+        "按 T21 将原 partition 与 task_result 拆分为正交流程调度词表 delivery_disposition（accepted/rejected/quarantined/pending）与 run_phase（awaiting/held/completed/abandoned），判定语义统一交由 verdict 与 VerdictSummary 表达（来源：briefs/agy-1126-brief.md T21；scratch/design-t5-t21-standards.md §2.1）。"
       ]
     },
     {
@@ -4210,9 +4227,10 @@
       ]
     },
     {
-      "rule": "控制台用界面用语：词表的取值或轴带界面用语（ui）时，控制台只显示界面用语，其余显示模型标签；返回给模型的文字仍用模型标签。一个任务的结果（task_result）由分区与要求项满足状态推出：有条目已隔离为派发结果未确认；否则有条目未完成为未完成；否则有条目已拒收为已拒收；全部已交付时，要求项全部满足且没有未知终态为已通过，有未决要求项或未知终态的为已交付（含未决项），其余为已交付（含未满足项）；整份未受理的提交不产生结果；还没有校验结果为等待提交中，管理放弃为已放弃。未知不显示为通过。",
+      "rule": "控制台用界面用语：词表的取值或轴带界面用语（ui）时，控制台只显示界面用语，其余显示模型标签；返回给模型的文字仍用模型标签。任务的执行进度（run_phase：awaiting/held/completed/abandoned）、交付处置（delivery_disposition：accepted/rejected/quarantined/pending）与校验结果（TTCN-3 verdict + 非遮蔽 VerdictSummary：pass/fail/inconc/error/none 与 confirmed）分栏派生：有条目 quarantined 时交付处置为派发结果未确认，否则有 pending 时为未完成，否则有 rejected 时为已拒收，全入 accepted 时按 VerdictSummary 与确认状态显示“通过 / 未通过 / 无结论 / 没有上机”及“已确认 / 未确认 / 未知”，未知与未确认判断绝不显示为已确认通过。",
       "tracedTo": [
-        "决定（所有者，10-31，简化提案决策第 3 项）"
+        "决定（所有者，10-31，简化提案决策第 3 项）",
+        "T21"
       ]
     },
     {
@@ -4588,7 +4606,7 @@
       {
         "scheme": "rec",
         "form": "rec:<记录摘要>[#<JSON Pointer>]",
-        "example": "rec:c3d9…#/partitions/delivered/2"
+        "example": "rec:c3d9…#/partitions/accepted/2"
       }
     ],
     "referenceObject": [
@@ -4611,8 +4629,8 @@
       },
       {
         "field": "partitions",
-        "meaning": "分区清单",
-        "values": "delivered、rejected、quarantined、incomplete 四个数组"
+        "meaning": "交付处置清单",
+        "values": "accepted、rejected、quarantined、pending 四个数组"
       },
       {
         "field": "cross_item",
@@ -5347,7 +5365,7 @@
     "displayOrder": [
       "位置",
       "陈述",
-      "性质与依据等级",
+      "认知性质与依据等级",
       "限定",
       "根据",
       "生产者",
@@ -9227,6 +9245,112 @@
         "Every object read in a run is mandatory usage; freeze append offset with root",
         "Retract by an administrator, never rewrite or delete historical bytes"
       ]
+    },
+    "anomalyClassification": {
+      "categories": [
+        {
+          "attribution": "data_gap",
+          "anomalyCode": "IEEE1044.SPEC.INCOMPLETE_INFO",
+          "origin": "Specification / Environment Doc",
+          "type": "Missing Specification / Data",
+          "mode": "Missing",
+          "disposition": "Hold / Need Info"
+        },
+        {
+          "attribution": "author_input",
+          "anomalyCode": "IEEE1044.SPEC.DEFECT_CONFLICT",
+          "origin": "Test Case / Requirement",
+          "type": "Ambiguous / Contradictory Spec",
+          "mode": "Wrong / Contradictory",
+          "disposition": "Author Ruling Required"
+        },
+        {
+          "attribution": "producer_error",
+          "anomalyCode": "IEEE1044.PRODUCER.LOGIC_OR_SYNTAX",
+          "origin": "Test Script / Producer Model",
+          "type": "Logic / Syntax / Assertion Error",
+          "mode": "Wrong / Extra / Missing Step",
+          "disposition": "Rework / Fix Producer"
+        },
+        {
+          "attribution": "transient",
+          "anomalyCode": "IEEE1044.INFRA.TRANSIENT_FAULT",
+          "origin": "Runtime / Network / Harness",
+          "type": "Operational / Timeout / Rate Limit",
+          "mode": "Interrupted / Unavailable",
+          "disposition": "Retry / Re-dispatch"
+        },
+        {
+          "attribution": "target_side",
+          "anomalyCode": "IEEE1044.SUT.BEHAVIOR_ANOMALY",
+          "origin": "System Under Test (SUT)",
+          "type": "Functional / Interface Defect",
+          "mode": "Wrong Result / Unexpected Failure",
+          "disposition": "Report Defect Candidate"
+        },
+        {
+          "attribution": "unattributed",
+          "anomalyCode": "IEEE1044.INVESTIGATION.OPEN",
+          "origin": "Unknown",
+          "type": "Undetermined",
+          "mode": "Unknown",
+          "disposition": "Need Investigation"
+        }
+      ],
+      "details": [
+        {
+          "code": "SPEC_MISSING_DOC",
+          "attribution": "data_gap"
+        },
+        {
+          "code": "SPEC_MISSING_ADDRESS",
+          "attribution": "data_gap"
+        },
+        {
+          "code": "SPEC_AUTHOR_CONTRADICTION",
+          "attribution": "author_input"
+        },
+        {
+          "code": "PRODUCER_SYNTAX_REJECTED",
+          "attribution": "producer_error"
+        },
+        {
+          "code": "PRODUCER_ASSERTION_MISMATCH",
+          "attribution": "producer_error"
+        },
+        {
+          "code": "PRODUCER_CLEANUP_OMITTED",
+          "attribution": "producer_error"
+        },
+        {
+          "code": "INFRA_TIMEOUT",
+          "attribution": "transient"
+        },
+        {
+          "code": "INFRA_RUNNER_LOST",
+          "attribution": "transient"
+        },
+        {
+          "code": "INFRA_RATE_LIMITED",
+          "attribution": "transient"
+        },
+        {
+          "code": "SUT_UNEXPECTED_ERROR",
+          "attribution": "target_side"
+        },
+        {
+          "code": "SUT_VALUE_MISMATCH",
+          "attribution": "target_side"
+        },
+        {
+          "code": "OPEN_TRUNCATED_EVIDENCE",
+          "attribution": "unattributed"
+        },
+        {
+          "code": "OPEN_MULTIPLE_HYPOTHESES",
+          "attribution": "unattributed"
+        }
+      ]
     }
   },
   "objectStandard": {
@@ -9342,21 +9466,54 @@
       ]
     },
     {
-      "axis": "nature",
-      "label": "性质",
+      "axis": "epistemic",
+      "label": "认知性质",
+      "ui": "确认状态",
       "owner": "B01",
       "values": [
         {
-          "code": "fact",
-          "label": "事实"
+          "code": "verified",
+          "label": "已验证",
+          "ui": "已确认"
         },
         {
-          "code": "judgment",
-          "label": "判断"
+          "code": "model_judgment",
+          "label": "模型判断",
+          "ui": "未确认"
+        }
+      ]
+    },
+    {
+      "axis": "confirmation_status",
+      "label": "确认状态",
+      "owner": "B01",
+      "values": [
+        {
+          "code": "confirmed",
+          "label": "已确认"
+        },
+        {
+          "code": "unconfirmed",
+          "label": "未确认"
         },
         {
           "code": "unknown",
           "label": "未知"
+        }
+      ]
+    },
+    {
+      "axis": "judgment_polarity",
+      "label": "判断正误",
+      "owner": "B01",
+      "values": [
+        {
+          "code": "correct",
+          "label": "正确"
+        },
+        {
+          "code": "incorrect",
+          "label": "错误"
         }
       ]
     },
@@ -9534,22 +9691,28 @@
       "owner": "V01",
       "values": [
         {
-          "code": "support",
-          "label": "支持",
-          "ui": "成立"
+          "code": "none",
+          "label": "未触发",
+          "ui": "未运行"
         },
         {
-          "code": "refute",
-          "label": "反驳",
-          "ui": "不成立"
+          "code": "pass",
+          "label": "通过"
         },
         {
-          "code": "unknown",
-          "label": "未知"
+          "code": "inconc",
+          "label": "未知",
+          "ui": "无结论"
         },
         {
-          "code": "abstain",
-          "label": "弃权"
+          "code": "fail",
+          "label": "不通过",
+          "ui": "未通过"
+        },
+        {
+          "code": "error",
+          "label": "出错",
+          "ui": "检查出错"
         }
       ]
     },
@@ -9583,69 +9746,6 @@
           "code": "dynamic",
           "label": "动态",
           "ui": "沙箱复验"
-        }
-      ]
-    },
-    {
-      "axis": "static_terminal",
-      "label": "静态层终态",
-      "ui": "引用校验结果",
-      "owner": "V03",
-      "values": [
-        {
-          "code": "pass",
-          "label": "通过"
-        },
-        {
-          "code": "violation",
-          "label": "不通过",
-          "ui": "未通过"
-        },
-        {
-          "code": "judgment",
-          "label": "判断",
-          "ui": "等待判定中"
-        },
-        {
-          "code": "unchecked",
-          "label": "未核对",
-          "ui": "未检查"
-        },
-        {
-          "code": "incomplete",
-          "label": "未完成",
-          "ui": "检查未完成"
-        }
-      ]
-    },
-    {
-      "axis": "dynamic_terminal",
-      "label": "动态层终态",
-      "ui": "沙箱复验结果",
-      "owner": "V03",
-      "values": [
-        {
-          "code": "pass",
-          "label": "通过"
-        },
-        {
-          "code": "fail",
-          "label": "失败",
-          "ui": "未通过"
-        },
-        {
-          "code": "no_verdict",
-          "label": "无判定",
-          "ui": "无结论"
-        },
-        {
-          "code": "not_run",
-          "label": "未运行"
-        },
-        {
-          "code": "incomplete",
-          "label": "未完成",
-          "ui": "检查未完成"
         }
       ]
     },
@@ -9732,14 +9832,15 @@
       ]
     },
     {
-      "axis": "partition",
-      "label": "分区",
+      "axis": "delivery_disposition",
+      "label": "交付处置",
       "ui": "结果分类",
       "owner": "V05",
       "values": [
         {
-          "code": "delivered",
-          "label": "已交付"
+          "code": "accepted",
+          "label": "已采纳",
+          "ui": "已交付"
         },
         {
           "code": "rejected",
@@ -9751,43 +9852,28 @@
           "ui": "派发结果未确认"
         },
         {
-          "code": "incomplete",
-          "label": "未完成"
+          "code": "pending",
+          "label": "待完成",
+          "ui": "未完成"
         }
       ]
     },
     {
-      "axis": "task_result",
-      "label": "任务结果",
+      "axis": "run_phase",
+      "label": "运行阶段",
       "owner": "V05",
       "values": [
         {
-          "code": "passed",
-          "label": "已通过"
-        },
-        {
-          "code": "delivered_pending",
-          "label": "已交付（含未决项）"
-        },
-        {
-          "code": "delivered_unsatisfied",
-          "label": "已交付（含未满足项）"
-        },
-        {
-          "code": "rejected",
-          "label": "已拒收"
-        },
-        {
-          "code": "incomplete",
-          "label": "未完成"
+          "code": "awaiting",
+          "label": "等待提交中"
         },
         {
           "code": "held",
           "label": "派发结果未确认"
         },
         {
-          "code": "awaiting",
-          "label": "等待提交中"
+          "code": "completed",
+          "label": "已完成"
         },
         {
           "code": "abandoned",

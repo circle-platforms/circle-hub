@@ -3,7 +3,7 @@ import { z } from 'zod';
 import {ModelIdentitySchema} from '../generated/shared-interfaces.ts';
 import {MissingFact,UnknownExit} from './validation.ts';
 import { TaskOutputValue } from './contributions.ts';
-import type { ItemHandling, Nature } from '../generated/vocabulary.ts';
+import type { Epistemic, ItemHandling } from '../generated/vocabulary.ts';
 import { SampleExpectation } from './pack.ts';
 import { ItemId, RunId, Versioned } from './common.ts';
 import { Ground, referenceUriOf } from './reference.ts';
@@ -43,18 +43,18 @@ const crossItemFields = {
 /** `/cross_item/<n>`, n without leading zeros; the Submission refinement requires n to be below the entry's own index. */
 const Premise = z.string().regex(/^\/cross_item\/(?:0|[1-9][0-9]*)$/, 'JSON Pointer to an earlier cross_item entry, for example /cross_item/0');
 
-/** A cross-item fact rests on references only. */
+/** A cross-item fact rests on verified references only. */
 export const CrossItemFact = z.strictObject({
-  nature: z.literal('fact' satisfies Nature),
+  epistemic: z.literal('verified' satisfies Epistemic),
   statement: crossItemFields.statement,
-  grounds: z.array(Ground).min(1).describe('a fact needs at least one reference; a knowledge entry is cited by its tree address'),
+  grounds: z.array(Ground).min(1).describe('a verified fact needs at least one reference; a knowledge entry is cited by its tree address'),
   code: crossItemFields.code,
   rank: crossItemFields.rank,
 });
 
-/** A cross-item judgment may also rest on earlier cross-item claims of the same submission. */
+/** A cross-item model judgment may also rest on earlier cross-item claims of the same submission. */
 export const CrossItemJudgment = z.strictObject({
-  nature: z.literal('judgment' satisfies Nature),
+  epistemic: z.literal('model_judgment' satisfies Epistemic),
   statement: crossItemFields.statement,
   grounds: z.array(Ground),
   premises: z.array(Premise).optional().describe('earlier cross_item entries of this submission that this judgment rests on, for example /cross_item/0'),
@@ -63,7 +63,7 @@ export const CrossItemJudgment = z.strictObject({
 });
 
 /** A claim over several items. */
-export const CrossItemSubmission = z.discriminatedUnion('nature', [CrossItemFact, CrossItemJudgment]);
+export const CrossItemSubmission = z.discriminatedUnion('epistemic', [CrossItemFact, CrossItemJudgment]);
 export type CrossItemSubmission = z.infer<typeof CrossItemSubmission>;
 
 /** W04: inline data interpreted by the Hub, never executable code or a client-built subject. */
@@ -104,7 +104,7 @@ export const Submission = z
       criteria.add(key);
     });
     (s.cross_item ?? []).forEach((entry, i) => {
-      if (entry.nature !== 'judgment') return;
+      if (entry.epistemic !== 'model_judgment') return;
       (entry.premises ?? []).forEach((premise, j) => {
         if (Number(premise.slice('/cross_item/'.length)) >= i) {
           ctx.addIssue({ code: 'custom', path: ['cross_item', i, 'premises', j], message: `a premise points to an earlier entry, below /cross_item/${i}` });

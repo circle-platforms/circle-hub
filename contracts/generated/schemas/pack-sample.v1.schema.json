@@ -79,10 +79,11 @@
           "verdict": {
             "type": "string",
             "enum": [
-              "support",
-              "refute",
-              "unknown",
-              "abstain"
+              "none",
+              "pass",
+              "inconc",
+              "fail",
+              "error"
             ]
           },
           "code": {

@@ -13,6 +13,17 @@ export {
   type CoreViolationCode,
   CORE_VIOLATION_CODE_INTERPRETERS,
   isCoreViolationCode,
+  IEEE1044_ANOMALY_CODES,
+  type Ieee1044AnomalyCode,
+  isIeee1044AnomalyCode,
+  ATTRIBUTION_TO_IEEE1044,
+  IEEE1044_TO_ATTRIBUTION,
+  anomalyCodeForAttribution,
+  attributionForAnomalyCode,
+  IEEE1044_DETAILS,
+  type Ieee1044Detail,
+  isIeee1044Detail,
+  IEEE1044_DETAIL_TO_ATTRIBUTION,
   RECORD_KINDS,
   type RecordKind,
   PACK_FILE_PATHS,
@@ -148,4 +159,4 @@ export const REFERENCE_FORMS = {
   rec: 'rec:<记录摘要>[#<JSON Pointer>]'
 } as const;
 
-export const DISPLAY_ORDER = ['位置', '陈述', '性质与依据等级', '限定', '根据', '生产者', '解析状态', '有效条件'] as const;
+export const DISPLAY_ORDER = ['位置', '陈述', '认知性质与依据等级', '限定', '根据', '生产者', '解析状态', '有效条件'] as const;

@@ -159,7 +159,7 @@ export const ErrorHandlingRow = z
 export type ErrorHandlingRow = z.infer<typeof ErrorHandlingRow>;
 
 /**
- * What a check is expected to say: support, unless an item field says otherwise. A negative case expects the refutation the
+ * What a check is expected to say: pass, unless an item field says otherwise. A negative case expects the failure the
  * check gives (for example a parameter out of range); an outcome that matches is satisfied (V03), one that does not is not.
  */
 export const ExpectedOutcome = z.strictObject({
@@ -167,8 +167,8 @@ export const ExpectedOutcome = z.strictObject({
     .array(
       z.strictObject({
         when: z.strictObject({ pointer: JsonPointer.describe('into the item fields'), equals: z.union([z.string(), z.number(), z.boolean()]) }),
-        outcome: VerdictSchema.extract(['refute']),
-        codes: z.array(z.string().min(1)).min(1).describe('the refutation codes that meet the expectation'),
+        outcome: VerdictSchema.extract(['fail']),
+        codes: z.array(z.string().min(1)).min(1).describe('the failure codes that meet the expectation'),
       }),
     )
     .min(1),
