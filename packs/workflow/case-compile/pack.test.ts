@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import ts from 'typescript';
 import {createHash} from 'node:crypto';
 import { PackManifest, WorkflowFile, RequirementsFile, SlotsFile } from '../../../contracts/src/pack.ts';
-import { computeManifest, packFiles, PACK_DIR } from './pack-files.ts';
+import { computeManifest, GENERATOR_OF_VERSION, packFiles, PACK_DIR, withGenerator } from './pack-files.ts';
+import { derivedFiles } from './testing/refresh-workbook-samples.ts';
 import { parseRuntimeContract } from './functions/runtime-contract.ts';
 import { parseProfile } from './functions/profile.ts';
 import { parseManifest } from './functions/manifest.ts';
@@ -15,10 +17,25 @@ import { foreignCommands, shownCommands } from './testing/shown-commands.ts';
 import { ATTRIBUTION, PRODUCER_KIND, labelOf } from './functions/generated/vocabulary.ts';
 const read = (path: string) => readFileSync(join(PACK_DIR, path), 'utf8');
 const json = (path: string): any => JSON.parse(read(path));
+test('a version change is one edit and one command: the table, the workbook samples and the golden digest follow the declared version, and --check finds one that does not', () => {
+  const table = read('tables/workbook-format.json');
+  assert.equal(withGenerator(table), table, 'the table names the generator of the declared version');
+  assert.equal(JSON.parse(table).generator, GENERATOR_OF_VERSION);
+  const other = withGenerator(table, 'case-compile@999.0.0');
+  assert.ok(other !== null && other !== table, 'another version is another table text');
+  assert.deepEqual({ ...JSON.parse(other), generator: GENERATOR_OF_VERSION }, JSON.parse(table), 'and nothing but the generator differs');
+  assert.equal(withGenerator('{\n  "schema": "x"\n}\n'), null, 'a table without a generator line is not rewritten blindly');
+  const derived = derivedFiles();
+  assert.deepEqual(derived.map(([location]) => location.pathname.slice(location.pathname.indexOf('/case-compile/') + 14)).sort(), ['samples/negative/typed-dispatch_policy.json', 'samples/negative/typed-workbook_verified.json', 'samples/positive/typed-dispatch_policy.json', 'samples/positive/typed-workbook_verified.json', 'testing/golden-workbook.json']);
+  for (const [location, text] of derived) assert.equal(readFileSync(location, 'utf8'), text, `${location.pathname} is written for ${GENERATOR_OF_VERSION}`);
+  const checked = spawnSync(process.execPath, [join(PACK_DIR, 'pack-files.ts'), '--check'], { encoding: 'utf8' });
+  assert.equal(checked.status, 0, checked.stderr + checked.stdout);
+});
+
 test('version 2.0 manifest lists exactly the published files and excludes development fixtures', async () => {
   const manifest = await computeManifest();
   assert.equal(PackManifest.safeParse(manifest).success, true);
-  assert.equal(manifest.version, '3.30.1');
+  assert.match(manifest.version, /^\d+\.\d+\.\d+$/);
   assert.equal(json('tables/workbook-format.json').generator, `case-compile@${manifest.version}`);
   assert.deepEqual(json('pack.json'), manifest);
   const files = await packFiles();

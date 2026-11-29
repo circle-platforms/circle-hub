@@ -8,7 +8,7 @@ import { createPackRegistry, temporaryDirectory } from '../../../hub/runs/api.ts
 import { startPostgres, type TemporaryPostgres } from '../../../hub/testing/postgres.ts';
 import { openTestRecords, type TestRecordsKit } from '../../../hub/testing/records.ts';
 import { installMindmapFixture, publishEmbeddedSkills } from '../../../hub/testing/skills.ts';
-import { stage } from './pack-files.ts';
+import { IDENTITY, stage } from './pack-files.ts';
 import { publishCaseFidelitySkill, publishFailureAttributionSkill, publishJevSkill, publishJudgeToolsSkill, publishPlumbSkill } from './testing/hub.ts';
 
 const skip = (await osIsolationAvailable()) ? false : 'no OS network isolation on this machine (sandbox-exec)';
@@ -63,7 +63,7 @@ describe('publishing the case-compile pack', { skip }, () => {
         ['dispatch_policy',1,1],
       ],
     );
-    assert.deepEqual([outcome.version.id, outcome.version.version, outcome.version.kind], ['case-compile', '3.30.1', 'workflow']);
+    assert.deepEqual([outcome.version.id, outcome.version.version, outcome.version.kind], ['case-compile', IDENTITY.version, 'workflow']);
     const again = await registry.publish(owner, await stage(join(temp.path, 'staged-again')));
     assert.equal(again.ok && again.created, false, '同样内容再发布不新建版本');
   });
