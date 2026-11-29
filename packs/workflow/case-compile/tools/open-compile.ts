@@ -78,6 +78,26 @@ export function openedBooking(record: unknown): OpenedBooking | null {
   if (acquired === true) failCall('invalid_parameters', '--open 说这次编译自己预订了测试环境，却没有写预订的运行编号（booking）', '--open 写 open-compile.ts 写的文件，不手改');
   return null;
 }
+/** What a launch of the flow was given to settle when it ends: the booking it names, and whether it took that booking itself. */
+export interface GivenBooking { run: string; acquired: boolean }
+/** The booking the options of a closing tool name (--booking, and with it --booking-acquired yes), or what is wrong with them. */
+export function givenBookingOf(values: { booking?: string; 'booking-acquired'?: string }): { given: GivenBooking | null } | { problem: string; fix: string } {
+  const acquired = values['booking-acquired'];
+  if (acquired !== undefined && acquired !== 'yes') return { problem: '--booking-acquired 只能写 yes', fix: '这次启动自己预订了 --booking 的测试环境才写 --booking-acquired yes，不是就不写这个选项' };
+  if (values.booking === undefined) return acquired === undefined ? { given: null } : { problem: '--booking-acquired 要和 --booking 一起写：它说的是 --booking 那份预订', fix: '写上 --booking，或不写 --booking-acquired' };
+  if (!RUN_ID.test(values.booking)) return { problem: '--booking 不是运行编号', fix: '--booking 写这次启动给的 test-bed 预订运行的编号（run_ 开头）' };
+  return { given: { run: values.booking, acquired: acquired === 'yes' } };
+}
+/**
+ * The booking a launch settles when it ends. The open record names the booking the compile was opened under, which is the earlier launch's when a later launch
+ * is given another one, and that one was settled when the earlier launch ended. A launch settles the booking it was given: when that is the record's, the record
+ * says whether the compile took it itself; when it is another, the launch says so, and the inventory of the release is the default one, as in the release
+ * request the test-bed skill gives. A launch given no booking settles the record's.
+ */
+export function settledBooking(recorded: OpenedBooking | null, given: GivenBooking | null): OpenedBooking | null {
+  if (given === null || given.run === recorded?.run) return recorded;
+  return { run: given.run, acquired: given.acquired, inventory: DEFAULT_DOCS.inventory };
+}
 export type Settled = { run: string; state: 'released'; reason?: string } | { run: string; state: 'kept'; asked: boolean; reason?: string } | { run: string; state: 'not_released'; reason: string } | { run: string; state: 'unknown'; reason: string };
 /** What this account's view of the leases says about the booking: 'held' while a row of it is held by anyone, 'free' when the bed leases are listed and none is, null when the view cannot tell. */
 async function bookingHeld(call: CallTool, run: string): Promise<'held' | 'free' | null> {

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { testBedProjection } from '../testing/test-bed-projection.ts';
 import { createServer } from 'node:http';
 import { existsSync, readdirSync } from 'node:fs';
-import { mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, basename } from 'node:path';
 import { test, after } from 'node:test';
@@ -14,7 +14,7 @@ import { signTypedRuntime } from '../testing/typed-fixtures.ts';
 import { planRunFixture } from '../testing/plan-run.ts';
 import { satisfiedRecipes } from '../functions/generate-workbook.ts';
 import { lineageKeyOf, main, planDigest, finalNotes } from './assemble-delivery.ts';
-import { assemble, readNotes, timeline } from '../functions/delivery.ts';
+import { assemble, readNotes, repeatsLine, timeline } from '../functions/delivery.ts';
 
 const TOKEN = 'synthetic-token-1234';
 const BOOKING = 'run_01zzzzzzzzzzzzzzzzzzzzzzzz', RECOMPOSED = `rec:${'7'.repeat(64)}`;
@@ -1356,6 +1356,141 @@ test('the two booking options exclude each other and take only yes, and --releas
   await refuse('no booking', ['--release-booking', 'yes'], /^参数无效：--release-booking 没有预订可释放：--open 的开运行记录里没有预订的运行编号（booking）/, PLAIN_OPEN, 65);
   await refuse('mangled', [], /^参数无效：--open 里的 booking_acquired 是 "yes"，只能是 true（没有这一项就是这次编译没有自己预订测试环境）/, await openWith({ booking_acquired: 'yes' }), 65);
   await refuse('taken without a booking', [], /^参数无效：--open 说这次编译自己预订了测试环境，却没有写预订的运行编号（booking）/, await openWith({ booking_acquired: true, booking: undefined }), 65);
+});
+
+// A compile carried on by a later launch: the record names the booking of the launch that opened it, and a launch given another booking settles that one,
+// by the same rules the first launch followed (whoever booked releases, keep and release as asked), and never the record's.
+const OTHER_BOOKING = 'run_01yyyyyyyyyyyyyyyyyyyyyyyy';
+const releaseOf = (booking: string) => ({ ...RELEASE_CALL, arguments: { ...RELEASE_CALL.arguments, predecessor: booking, parameters: { action: 'release', booking } } });
+const givenBooking = (...extra: string[]) => ['--booking', OTHER_BOOKING, ...extra];
+
+test('a launch given another booking than the record names settles that one: one release call for it, none for the record\'s, and the reply says so as it says any release', async () => {
+  const released = await bookingOf(givenBooking('--booking-acquired', 'yes'), { booking_acquired: true, inventory: 'doc:doc:other-topology' });
+  assert.equal(released.code, 0, released.stderr);
+  assert.deepEqual(released.h.mcp.calls, [{ ...releaseOf(OTHER_BOOKING), delivered: ALL_FILES }], 'one call, for the booking this launch was given, after the files were written; the record\'s inventory belongs to the record\'s booking');
+  assert.deepEqual(released.answer.booking, { run: OTHER_BOOKING, state: 'released' });
+  assert.equal(String(released.answer.reply).split('\n').at(-1), '测试环境的预订已释放。');
+  assert.equal(released.answer.message, PLAIN_MESSAGE);
+  assert.ok(![BOOKING, OTHER_BOOKING].some((run) => String(released.answer.reply).includes(run)), 'no run number in what the user reads');
+
+  // The record's flag is the earlier launch's: it does not make the booking of this launch the compile's own.
+  const kept = await bookingOf(givenBooking(), { booking_acquired: true });
+  assert.equal(kept.code, 0, kept.stderr);
+  assert.deepEqual([kept.h.mcp.calls, kept.answer.booking], [[], { run: OTHER_BOOKING, state: 'kept' }]);
+  assert.equal(String(kept.answer.reply).split('\n').at(-1), '测试环境的预订仍保留（不是这次编译预订的）。不再使用时请要求释放。');
+  assert.equal(kept.answer.message, `${PLAIN_MESSAGE}。预订 ${OTHER_BOOKING} 不是这次编译预订的，没有释放；使用者要求时在重跑时加 --release-booking yes，或按 test-bed 技能的 release 释放`);
+
+  const asked = await bookingOf(givenBooking('--booking-acquired', 'yes', '--keep-booking', 'yes'), { booking_acquired: true });
+  assert.deepEqual([asked.h.mcp.calls, asked.answer.booking, String(asked.answer.reply).split('\n').at(-1)], [[], { run: OTHER_BOOKING, state: 'kept' }, '测试环境的预订按要求保留。']);
+  const forced = await bookingOf(givenBooking('--release-booking', 'yes'), {});
+  assert.deepEqual([forced.h.mcp.calls, forced.answer.booking], [[{ ...releaseOf(OTHER_BOOKING), delivered: ALL_FILES }], { run: OTHER_BOOKING, state: 'released' }]);
+
+  // A record that names no booking at all leaves the booking of this launch to settle, and a release asked for has one to release.
+  const bare = await bookingOf(givenBooking('--booking-acquired', 'yes'), { booking: undefined });
+  assert.deepEqual([bare.code, bare.h.mcp.calls, bare.answer.booking], [0, [{ ...releaseOf(OTHER_BOOKING), delivered: ALL_FILES }], { run: OTHER_BOOKING, state: 'released' }]);
+  assert.equal((await bookingOf(givenBooking('--release-booking', 'yes'), { booking: undefined })).code, 0);
+});
+
+test('a launch given the record\'s own booking leaves the record to say whether the compile took it: the launch\'s word changes nothing', async () => {
+  const taken = await bookingOf(['--booking', BOOKING], { booking_acquired: true });
+  assert.deepEqual([taken.h.mcp.calls, taken.answer.booking], [[{ ...RELEASE_CALL, delivered: ALL_FILES }], { run: BOOKING, state: 'released' }]);
+  const notTaken = await bookingOf(['--booking', BOOKING, '--booking-acquired', 'yes'], {});
+  assert.deepEqual([notTaken.h.mcp.calls, notTaken.answer.booking], [[], { run: BOOKING, state: 'kept' }]);
+});
+
+test('a refused release of the booking a launch was given is said with the Hub\'s reason and the run of that booking, and a delivery that still has hints settles none', async () => {
+  const words = '合成：Hub 拒绝释放';
+  const refused = await bookingOf(givenBooking('--booking-acquired', 'yes'), { booking_acquired: true }, (h) => { h.mcp.answer = { kind: 'refused', errors: [{ code: 'LEASE_UNAVAILABLE', message: words }] }; });
+  assert.equal(refused.code, 0, `the delivery stays what it was: ${refused.stderr}`);
+  assert.deepEqual(refused.answer.booking, { run: OTHER_BOOKING, state: 'not_released', reason: words });
+  assert.equal(String(refused.answer.reply).split('\n').at(-1), `测试环境的预订没有释放：${words}。请再要求释放一次，或请管理员核对。`);
+  assert.match(refused.answer.message, new RegExp(`^${PLAIN_MESSAGE}。预订 ${OTHER_BOOKING} 没有释放（原因见 booking.reason）`));
+  assert.equal(refused.h.mcp.calls.length, 1, 'asked once, and only for the booking of this launch');
+
+  const unverified = { ...NOTES, [CASES[1]]: { ...NOTES[CASES[1]], evidence: '这句话设备没有输出过' } };
+  const hinted = await bookingOf(givenBooking('--booking-acquired', 'yes'), { booking_acquired: true }, undefined, unverified);
+  assert.equal(hinted.code, 65, hinted.stderr);
+  assert.deepEqual([hinted.h.mcp.calls, hinted.answer.booking], [[], undefined]);
+  assert.ok(!/预订/.test(`${hinted.answer.reply}${hinted.answer.message}`));
+});
+
+test('the options that name the booking of a launch are refused before the Hub is read when they say it incoherently', async (t) => {
+  const h = await hub(); t.after(h.close); const dir = await mkdtemp(join(tmpdir(), 'cc-delivery-')); const path = await notes(NOTES), open = await openWith({ booking_acquired: true });
+  const refuse = async (name: string, extra: string[], said: RegExp) => {
+    const out = join(dir, name), asked = h.requests.length;
+    const res = await outputOf(() => main(['--hub', h.url, '--runs', `${WHOLE},${FINAL}`, '--recompose', RECOMPOSE, '--notes', path, '--out', out, '--open', open, ...extra], async () => TOKEN));
+    assert.equal(res.code, 64, name); assert.match(res.stderr, said, name);
+    await assert.rejects(readdir(out), name);
+    assert.equal(h.requests.length, asked, `${name}: the Hub was not read`); assert.deepEqual(h.mcp.calls, [], name);
+  };
+  await refuse('acquired alone', ['--booking-acquired', 'yes'], /^参数无效：--booking-acquired 要和 --booking 一起写：它说的是 --booking 那份预订。写上 --booking，或不写 --booking-acquired/);
+  await refuse('bad acquired', givenBooking('--booking-acquired', 'true'), /^参数无效：--booking-acquired 只能写 yes。这次启动自己预订了 --booking 的测试环境才写 --booking-acquired yes，不是就不写这个选项/);
+  await refuse('no run number', ['--booking', 'nope'], /^参数无效：--booking 不是运行编号。--booking 写这次启动给的 test-bed 预订运行的编号（run_ 开头）/);
+  await refuse('twice', [...givenBooking(), ...givenBooking()], /^参数无效：参数写法：/);
+  await refuse('no value', ['--booking'], /^参数无效：参数写法：.*--booking 写这次启动给的预订/);
+});
+
+// A delivery written into the work folder of an earlier one: the device result it holds is that one's, and the reply says so.
+const REPEAT = (name: string, earlier = 'delivery-1') => `这次没有再上机验证：${name} 沿用 ${earlier} 的上机验证结果，最近一次上机验证开始于 2026-11-08 09:04。`;
+const deliverInto = (h: { url: string }, folder: string, n: number, notesPath: string, open = PLAIN_OPEN, runs = `${WHOLE},${FINAL}`) => outputOf(() => main(['--hub', h.url, '--runs', runs, '--recompose', RECOMPOSE, '--notes', notesPath, '--out', join(folder, `delivery-${n}`), '--open', open], async () => TOKEN, () => new Date('2026-11-08T08:00:00Z'), { sourceCacheDirectory: false }));
+
+test('a delivery that holds the device runs of an earlier finished delivery says so: in the reply, at the head of the report and in the summary, naming the earliest and when the last device run began', async (t) => {
+  const h = await hub(); t.after(h.close);
+  const folder = await mkdtemp(join(tmpdir(), 'cc-delivery-')), open = await openWith({ booking_acquired: true }), path = await notes(NOTES);
+  const first = await deliverInto(h, folder, 1, path, open);
+  assert.equal(first.code, 0, first.stderr);
+  assert.ok(!String(JSON.parse(first.stdout).reply).includes('没有再上机验证'), 'the first delivery of a device result says nothing of the kind');
+  assert.equal(JSON.parse(await readFile(join(folder, 'delivery-1', 'delivery.json'), 'utf8')).repeats, undefined);
+  assert.ok(!(await readFile(join(folder, 'delivery-1', 'delivery_report.md'), 'utf8')).includes('没有再上机验证'));
+
+  const second = await deliverInto(h, folder, 2, path, open);
+  assert.equal(second.code, 0, second.stderr);
+  const lines = String(JSON.parse(second.stdout).reply).split('\n');
+  assert.deepEqual(lines.slice(0, 3), [lines[0], '判断方式：Plumb', REPEAT('delivery-2')], 'the sentence follows the result and the way of judging, before the paths');
+  assert.ok(lines.at(-2)!.startsWith('交付报告：'), 'the report line, then the booking sentence last, as before');
+  assert.equal(lines.at(-1), '测试环境的预订已释放。');
+  assert.equal(lines.filter((line) => line.includes('没有再上机验证')).length, 1, 'one sentence');
+  const report = await readFile(join(folder, 'delivery-2', 'delivery_report.md'), 'utf8');
+  assert.ok(report.startsWith('# 交付报告 — delivery-2\n'), report.slice(0, 40));
+  assert.ok(report.split('\n## ')[0]!.split('\n').includes(REPEAT('delivery-2')), 'the head of the report says it too');
+  assert.deepEqual(JSON.parse(await readFile(join(folder, 'delivery-2', 'delivery.json'), 'utf8')).repeats, { delivery: 'delivery-1', device_run_started_at: '2026-11-08T00:04:00.000Z' });
+  assert.deepEqual(JSON.parse(second.stdout).booking, { run: BOOKING, state: 'released' }, 'the booking is settled as it was');
+
+  const third = await deliverInto(h, folder, 3, path, open);
+  assert.equal(third.code, 0, third.stderr);
+  assert.ok(String(JSON.parse(third.stdout).reply).split('\n').includes(REPEAT('delivery-3')), 'a third delivery names the earliest one that delivered the device result, not the second');
+});
+
+test('a delivery is not said to repeat one that was not finished, one with other device runs, or one that cannot be read', async (t) => {
+  const full = await hub(), only = await hub(undefined, undefined, {}, {}, [WHOLE]); t.after(full.close); t.after(only.close);
+  const path = await notes(NOTES), unverified = await notes({ ...NOTES, [CASES[1]]: { ...NOTES[CASES[1]], evidence: '这句话设备没有输出过' } });
+  const said = async (folder: string, n: number, h = full) => { const done = await deliverInto(h, folder, n, path); assert.equal(done.code, 0, done.stderr); return String(JSON.parse(done.stdout).reply).includes('没有再上机验证'); };
+
+  const hinted = await mkdtemp(join(tmpdir(), 'cc-delivery-'));
+  assert.equal((await deliverInto(full, hinted, 1, unverified)).code, 65, 'a delivery that still had hints: its files stand, it is not a delivery handed over');
+  assert.equal(JSON.parse(await readFile(join(hinted, 'delivery-1', 'delivery.json'), 'utf8')).incomplete, true);
+  assert.equal(await said(hinted, 2), false);
+
+  const smaller = await mkdtemp(join(tmpdir(), 'cc-delivery-'));
+  assert.equal((await deliverInto(only, smaller, 1, path, PLAIN_OPEN, WHOLE)).code, 0);
+  assert.equal(await said(smaller, 2), false, 'a device run the earlier delivery did not hold was made since');
+
+  const strange = await mkdtemp(join(tmpdir(), 'cc-delivery-'));
+  await mkdir(join(strange, 'delivery-1'), { recursive: true }); await writeFile(join(strange, 'delivery-1', 'delivery.json'), '不是 JSON');
+  await mkdir(join(strange, 'delivery-2'), { recursive: true }); await writeFile(join(strange, 'delivery-2', 'delivery.json'), JSON.stringify({ schema: 'something-else@1', dispatches: [], incomplete: false }));
+  await mkdir(join(strange, 'delivery-3'), { recursive: true });
+  await mkdir(join(strange, 'delivery-x'), { recursive: true }); await writeFile(join(strange, 'delivery-x', 'delivery.json'), '{}');
+  assert.equal(await said(strange, 4), false);
+  const numbered = await mkdtemp(join(tmpdir(), 'cc-delivery-'));
+  assert.equal(await said(numbered, 2), false);
+  assert.equal(await said(numbered, 1), false, 'a delivery numbered before another one does not repeat the later one');
+  const own = JSON.parse(await readFile(join(strange, 'delivery-4', 'delivery.json'), 'utf8'));
+  assert.deepEqual([own.schema, own.repeats], ['case-delivery@1', undefined]);
+});
+
+test('the sentence of a delivery that repeats an earlier one says what it does not know: the time of the device run the Hub did not give', () => {
+  assert.equal(repeatsLine('delivery-2', { delivery: 'delivery-1', startedAt: '2026-11-08T00:04:00.000Z' }), REPEAT('delivery-2'));
+  assert.equal(repeatsLine('delivery-2', { delivery: 'delivery-1', startedAt: null }), '这次没有再上机验证：delivery-2 沿用 delivery-1 的上机验证结果，Hub 没有记下那次上机验证的开始时间。');
 });
 
 test('a tab inside a quote of the device output goes through the delivery as it is: the verbatim check, the report, the log tail and delivery.json; the same quote with spaces is refused', async (t) => {

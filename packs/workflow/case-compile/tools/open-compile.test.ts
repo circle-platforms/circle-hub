@@ -6,7 +6,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { envelopeOf, hubRunReader, main, NotReady, plumbProblem, plumbStatusVia, type CallTool, type PlumbStatus, type ReadRun, type ToolAnswer } from './open-compile.ts';
+import { envelopeOf, givenBookingOf, hubRunReader, main, NotReady, plumbProblem, plumbStatusVia, settledBooking, type CallTool, type PlumbStatus, type ReadRun, type ToolAnswer } from './open-compile.ts';
 import { BED_DOCS, OTHER_BED_DOCS, bookingRow, compileMindmap, compileProjection } from '../testing/tool-projection.ts';
 import { makeSkills } from '../testing/tool-skills.ts';
 import { SCOPED_REOPEN } from '../testing/scoped-reopen.ts';
@@ -400,4 +400,18 @@ test('preflightAutomationEnvironment: enforces 09-1 guidance, 09-2 auto-selectio
   assert.equal(precheckFail.ready, false); assert.equal(precheckFail.reason, 'precheck_failed'); assert.match(precheckFail.message, /上机结果回读通道/); assert.equal(precheckFail.message.includes('result_channel'), false);
   const ready = await preflightAutomationEnvironment({ match: async () => ({ schema: 'automation-bed-match-output@1', available_count: 1, beds: [{ bed_id: 'bed-free', ips: ['192.0.2.20'], installed_builds: ['b1'], licenses: ['LIC_HTTP2'], eligible: true, occupancy: null }], capability_gaps: [] }), recheck: async (bedId) => ({ bed_id: bedId, rules_changed: false, rules_identity_sha256: 'a'.repeat(64), diffs: [] }), precheck: async (bedId, layer) => ({ schema: 'env-precheck-contract@1', bed_id: bedId, layer, ready: true, findings: [] }) }, { expectedRulesIdentitySha256: 'a'.repeat(64) });
   assert.equal(ready.ready, true); assert.equal(ready.selected_bed_id, 'bed-free'); assert.equal(ready.selection_mode, 'model_auto_select');
+});
+
+test('a launch settles the booking it was given when the open record names another, and the record\'s when it was given none or the record\'s own; the options that give it are read whole or refused', () => {
+  const recorded = { run: BOOKING, acquired: true, inventory: 'doc:doc:other-topology' };
+  assert.deepEqual(settledBooking(recorded, null), recorded);
+  assert.deepEqual(settledBooking(recorded, { run: BOOKING, acquired: false }), recorded, 'the record\'s own booking: the record says whether the compile took it, whatever the launch says');
+  // Another booking is the launch's own: it says whether it took the booking itself, and the release names the default inventory, not the record\'s.
+  assert.deepEqual(settledBooking(recorded, { run: BOOKING_B, acquired: true }), { run: BOOKING_B, acquired: true, inventory: 'doc:doc:bed-topology' });
+  assert.deepEqual(settledBooking(recorded, { run: BOOKING_B, acquired: false }), { run: BOOKING_B, acquired: false, inventory: 'doc:doc:bed-topology' });
+  assert.deepEqual([settledBooking(null, null), settledBooking(null, { run: BOOKING_B, acquired: true })], [null, { run: BOOKING_B, acquired: true, inventory: 'doc:doc:bed-topology' }]);
+  assert.deepEqual(givenBookingOf({}), { given: null });
+  assert.deepEqual(givenBookingOf({ booking: BOOKING_B }), { given: { run: BOOKING_B, acquired: false } });
+  assert.deepEqual(givenBookingOf({ booking: BOOKING_B, 'booking-acquired': 'yes' }), { given: { run: BOOKING_B, acquired: true } });
+  for (const values of [{ 'booking-acquired': 'yes' }, { booking: BOOKING_B, 'booking-acquired': 'true' }, { 'booking-acquired': 'no' }, { booking: 'nope' }, { booking: 'RUN_01X' }]) assert.ok('problem' in givenBookingOf(values), JSON.stringify(values));
 });

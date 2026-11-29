@@ -55,4 +55,4 @@ EOF
 
 `--open` 必填，工具从中读取判断方式（缺省为 Plumb）与范围并严格核对各轮一致；工作流传入 `--state` 直接汇总最终说明，自动发现同重组下的全部运行（未派发运行单列、不计轮次）。仅对应卷存在时写出 `case.xlsx`、`unsuccessful_cases.xlsx`、`delivery_report.md`、`unsuccessful_cases.md`、`delivery.json`；模型检查点在报告单列“需要复核的检查点”，回复仅报条数。
 
-退出码 0 且 `hints` 为空时直接采用 `reply`，并按 `open-compile.json` 的 `booking_acquired` 释放本次取得的预订（保留传 `--keep-booking yes`，释放沿用传 `--release-booking yes`；释放结果入 `booking` 与末行，有 hints 不释放）。`author_conflict` 会读取 `scope.md` 中具名使用者决定写“等作者裁定原始用例”并留机器 `user_rulings`。
+退出码 0 且 `hints` 为空时直接采用 `reply`，并按 `open-compile.json` 的 `booking_acquired` 释放本次取得的预订（保留传 `--keep-booking yes`，释放沿用传 `--release-booking yes`；释放结果入 `booking` 与末行，有 hints 不释放）。这次启动给的预订不是 `open-compile.json` 里的那份时，工作流多传 `--booking`（这次自己预订的再传 `--booking-acquired yes`），保留或释放的就是这份，开运行记录里的不碰。交付带的上机验证与同目录里较早一份完整交付的相同时，`reply` 和 `delivery_report.md` 开头有「这次没有再上机验证」一句（沿用哪一份、最近一次上机验证何时开始），`delivery.json` 记 `repeats`。`author_conflict` 会读取 `scope.md` 中具名使用者决定写“等作者裁定原始用例”并留机器 `user_rulings`。

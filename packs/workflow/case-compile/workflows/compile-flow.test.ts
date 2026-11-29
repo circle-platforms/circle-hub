@@ -392,3 +392,91 @@ test('Batch 3 09-6, 12-2 & 12-5: multi-batch compile, clarification_batch forwar
   assert.equal(stoppedIdle.environment_released, true);
   assert.equal(releasedBooking, BOOKING);
 });
+
+// A work folder keeps one compile: a launch in it carries on from its state. The open record names the booking of the launch that opened the compile, which
+// is not the one a later launch is given when the user asks for the case again and the model books the environment anew.
+const OTHER_BOOKING = 'run_01otherbookingother000';
+
+test('a launch given another booking than the finished compile was opened under tells the delivery which booking it settles and sends nothing to the devices again; the same booking runs the command it ran before', async () => {
+  const world = await makeWorld({});
+  assert.equal((await world.run(startArgs())).status, 'done');
+  const deliveries = (from: number) => world.commands.slice(from).filter((c) => toolOf(c) === 'assemble-delivery.ts');
+  const touched = (from: number) => shape(world.commands.slice(from)).filter((c) => c !== 'pipeline.ts checkpoint');
+  const first = deliveries(0)[0]!;
+  assert.equal(word(first, '--out'), 'delivery-1');
+  assert.ok(!first.includes('--booking'), 'the launch that opened the compile leaves the booking to the open record, as it always did');
+
+  // The same booking again on the state the first launch finished: the same delivery command into the next directory, and nothing for the devices.
+  let mark = world.commands.length;
+  assert.equal((await world.run(startArgs())).status, 'done');
+  assert.deepEqual(touched(mark), ['pipeline.ts position', 'assemble-delivery.ts']);
+  assert.equal(deliveries(mark)[0], first.replace("'delivery-1'", "'delivery-2'"));
+
+  // Another booking, taken for this launch: nothing goes to the devices, and the delivery is told which booking is this launch's and that it took it itself.
+  mark = world.commands.length;
+  const again = await world.run(startArgs({ booking: OTHER_BOOKING }));
+  assert.equal(again.status, 'done');
+  assert.deepEqual(touched(mark), ['pipeline.ts position', 'assemble-delivery.ts']);
+  assertMatchesWorkflowCommands(world.commands);
+  assert.equal(deliveries(mark)[0], first.replace("'delivery-1'", "'delivery-3'").replace(" <<'EOF'", " --booking '" + OTHER_BOOKING + "' --booking-acquired yes <<'EOF'"));
+  assert.ok(world.logs.some((line) => line.includes('不是开运行记录里的那份')), 'the flow says in its log that it settles the booking this launch was given');
+
+  // A booking the user already had is not said to be taken by the compile; keeping and releasing are passed on as they always were, beside the booking.
+  for (const [given, expected] of [
+    [{ booking_acquired: false }, ["--booking '" + OTHER_BOOKING + "'"]],
+    [{ keep_booking: true }, ["--booking '" + OTHER_BOOKING + "' --booking-acquired yes", '--keep-booking yes']],
+    [{ booking_acquired: false, release_booking: true }, ["--booking '" + OTHER_BOOKING + "'", '--release-booking yes']],
+  ] as const) {
+    mark = world.commands.length;
+    assert.equal((await world.run(startArgs({ booking: OTHER_BOOKING, ...given }))).status, 'done');
+    const command = deliveries(mark)[0]!;
+    assertMatchesWorkflowCommands([command]);
+    assert.equal(command.includes('--booking-acquired'), expected[0]!.includes('--booking-acquired'), JSON.stringify(given));
+    for (const words of expected) assert.ok(command.includes(' ' + words), JSON.stringify(given) + ': ' + command);
+  }
+});
+
+test('a stop tells the stop tool the booking its launch was given, and a stop given none leaves the booking to the open record', async () => {
+  const seen: string[][] = [];
+  const stopped = { code: 0, output: JSON.stringify({ message: '已按要求停下', stopped_at_step: '开运行前', active_remote_jobs: [], environment_released: true, booking: { run: OTHER_BOOKING, state: 'released' } }) };
+  const world = await makeWorld({ intercept: (tool, argv) => (tool === 'pipeline.ts' && argv[0] === 'stop' ? (seen.push(argv), stopped) : undefined) });
+  assert.equal((await world.run(startArgs({ stop: true, booking: OTHER_BOOKING }))).status, 'stopped');
+  assertMatchesWorkflowCommands(world.commands);
+  assert.deepEqual([seen[0]!.at(seen[0]!.indexOf('--booking') + 1), seen[0]!.includes('--booking-acquired')], [OTHER_BOOKING, true]);
+  assert.equal((await world.run(startArgs({ stop: true, booking: OTHER_BOOKING, booking_acquired: false, keep_booking: true }))).status, 'stopped');
+  assert.deepEqual([seen[1]!.includes('--booking'), seen[1]!.includes('--booking-acquired'), seen[1]!.includes('--keep-booking')], [true, false, true]);
+  const { booking: _given, booking_acquired: _acquired, ...none } = startArgs({ stop: true });
+  assert.equal((await world.run(none)).status, 'stopped');
+  assert.deepEqual([seen[2]!.includes('--booking'), seen[2]!.includes('--booking-acquired')], [false, false]);
+});
+
+test('a stop given another booking than the compile was opened under releases the booking it was given, and a stop given the record\'s own booking releases that one, as before', async (t) => {
+  const { createServer } = await import('node:http');
+  const released: string[] = [];
+  const srv = createServer(async (req, res) => {
+    const url = req.url ?? '';
+    const chunks: Buffer[] = [];
+    for await (const c of req) chunks.push(c as Buffer);
+    if (url.startsWith('/run-export/') && url.endsWith('/successors')) { res.end(JSON.stringify({ schema: 'run-successors@1', run: url.split('/')[2]!, successors: [] })); return; }
+    if (url === '/mcp') {
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { params?: { name?: string; arguments?: Record<string, unknown> } };
+      if (body.params?.name === 'start_run' && body.params.arguments?.pack === 'test-bed') {
+        released.push(String((body.params.arguments.parameters as Record<string, unknown>)?.booking ?? ''));
+        res.end(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: '已释放\n供模型引用\n{"call_result":"ok","acceptance":"accepted"}' }], isError: false } }));
+        return;
+      }
+    }
+    res.statusCode = 404; res.end('{}');
+  });
+  await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise<void>((resolve) => srv.close(() => resolve())));
+  const world = await makeWorld({ hubUrl: `http://127.0.0.1:${(srv.address() as { port: number }).port}/mcp` });
+  writeFileSync(join(world.dir, 'open-compile.json'), JSON.stringify({ schema: 'open-compile@1', ready: true, recompose_run: RECOMPOSE_RUN, plan_run: 'run_01plan00000000000000000000', booking: BOOKING, booking_acquired: true, inventory: 'doc:doc:bed-topology' }));
+
+  const another = await world.run(startArgs({ stop: true, booking: OTHER_BOOKING }));
+  assertMatchesWorkflowCommands(world.commands);
+  assert.deepEqual([another.status, another.environment_released, (another.booking as { run: string }).run, released], ['stopped', true, OTHER_BOOKING, [OTHER_BOOKING]]);
+  released.length = 0;
+  const same = await world.run(startArgs({ stop: true }));
+  assert.deepEqual([same.environment_released, (same.booking as { run: string }).run, released], [true, BOOKING, [BOOKING]]);
+});

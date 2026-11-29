@@ -2,24 +2,24 @@ import {extractScopeUserRulings} from '../functions/scope.ts';
 import { formatClientCallError, parseHubOrigin } from '../functions/client-cli.ts';
 import { realpathSync } from 'node:fs';
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { basename, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SYSEXITS, clientErrorExitCode, failExit } from '../functions/sysexits.ts';
 import { isRecord, failCall, CallFailure, localMinute } from '../functions/text.ts';
 import { generateWorkbookSet, GENERATOR } from '../functions/generate.ts';
 import { volumeOrder, type MovedCase } from '../functions/channels.ts';
-import { deviceOutputs, JUDGE_LINES, openedJudge, openRecordBelongs, closingHints, modelCheckpointsOf, neverReachedBed, parseSuccessors, ranRows, reportableProse, unsentOf, type Unsent, assemble, auditKey, auditPasses, closeFailed, closeUnrun, caseConclusion, caseBasisOf, REPORT_FILES, CLOSING, resultLine, deliveryReport, evidenceProblems, failureLine, lockedStatements, parseRunJobs, readNotes, reworked, settledDispatch, STATUS, terminalLabel, trailingUnreached, unexecutedAfter, unsuccessfulReport, type CaseNote, type CaseOutcome, type ClarificationBatch, type ClarificationQuestion, type ModelCheckpoint, type ConflictGround, type Dispatch, type JobRow, type MissingFact, type Original, type OutOfScopeCase, type ReportInput, type RowAudit, type ScopeSummary } from '../functions/delivery.ts';
-import { latestReturns, NOTES_DIRECTORY, roundDirectories, type CaseView, type StateView } from '../functions/round-position.ts';
+import { deviceOutputs, JUDGE_LINES, repeatsLine, openedJudge, openRecordBelongs, closingHints, modelCheckpointsOf, neverReachedBed, parseSuccessors, ranRows, reportableProse, unsentOf, type Unsent, assemble, auditKey, auditPasses, closeFailed, closeUnrun, caseConclusion, caseBasisOf, REPORT_FILES, CLOSING, resultLine, deliveryReport, evidenceProblems, failureLine, lockedStatements, parseRunJobs, readNotes, reworked, settledDispatch, STATUS, terminalLabel, trailingUnreached, unexecutedAfter, unsuccessfulReport, type CaseNote, type CaseOutcome, type ClarificationBatch, type ClarificationQuestion, type ModelCheckpoint, type ConflictGround, type Dispatch, type JobRow, type MissingFact, type Original, type OutOfScopeCase, type Repeats, type ReportInput, type RowAudit, type ScopeSummary } from '../functions/delivery.ts';
+import { DELIVERY_PREFIX, latestReturns, NOTES_DIRECTORY, roundDirectories, type CaseView, type StateView } from '../functions/round-position.ts';
 import { canonicalJson } from '../functions/canonical-json.ts';
 import { HubReplyError, RUN_ID, sha256 } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 import { fetchBytesRetrying, getRetrying, downloadRetryControl, KNOWLEDGE_MAX_BYTES, KNOWLEDGE_TIMEOUT_MS, readSubmittedFileBytes, readTokenFromStdin, requireBearerToken, type RetryControl } from '../functions/hub-retry.ts';
 import { fetchRunInputs, type RunInputs } from '../functions/fetch-run.ts';
 import { passReviewInputs, satisfiedRecipes } from '../functions/generate-workbook.ts';
 import { parsedPlanFile } from './submit-plans.ts';
-import { hubTools, NotReady, openedBooking, refusalWords, releaseBooking, type CallTool, type Settled } from './open-compile.ts';
+import { givenBookingOf, hubTools, NotReady, openedBooking, refusalWords, releaseBooking, settledBooking, type CallTool, type GivenBooking, type Settled } from './open-compile.ts';
 
-const OPTIONS = { hub: true, runs: true, notes: false, state: false, returns: false, out: true, open: true, recompose: false, name: false, 'keep-booking': false, 'release-booking': false } as const;
-const BOOKING_OPTIONS = '；预订另有可选的 --keep-booking yes（保留）和 --release-booking yes（释放），不能一起写';
+const OPTIONS = { hub: true, runs: true, notes: false, state: false, returns: false, out: true, open: true, recompose: false, name: false, 'keep-booking': false, 'release-booking': false, booking: false, 'booking-acquired': false } as const;
+const BOOKING_OPTIONS = '；预订另有可选的 --keep-booking yes（保留）和 --release-booking yes（释放），不能一起写；--booking 写这次启动给的预订，--booking-acquired yes 说它是这次编译自己预订的：它不是 --open 的开运行记录里的那份时，保留或释放的就是它';
 function options(argv: string[]): Record<string, string> {
   const values: Record<string, string> = {};
   for (let i = 0; i < argv.length; i += 2) {
@@ -34,7 +34,14 @@ function options(argv: string[]): Record<string, string> {
   }
   if (values['keep-booking'] !== undefined && values['release-booking'] !== undefined) failExit('invalid_parameters', '--keep-booking 和 --release-booking 不能一起写：一个要保留预订，一个要释放它', '只写其中一个后重试', { exitCode: SYSEXITS.EX_USAGE });
   for (const key of ['keep-booking', 'release-booking']) if (values[key] !== undefined && values[key] !== 'yes') failExit('invalid_parameters', `--${key} 只能写 yes`, `要${key === 'keep-booking' ? '保留' : '释放'}预订就写 --${key} yes，不要就不写这个选项`, { exitCode: SYSEXITS.EX_USAGE });
+  givenBooking(values);
   return values;
+}
+/** The booking this launch was given, as the options name it: refused before anything is read when they do not say one coherently. */
+function givenBooking(values: Record<string, string>): GivenBooking | null {
+  const read = givenBookingOf(values);
+  if ('problem' in read) failExit('invalid_parameters', read.problem, read.fix, { exitCode: SYSEXITS.EX_USAGE });
+  return read.given;
 }
 
 const CAUSE_CHARS = 200, REASON_CHARS = 600, EVIDENCE_CHARS = 300;
@@ -161,6 +168,7 @@ export function replyText(out: string, files: string[], cases: CaseOutcome[], in
   return [
     resultLine(input),
     ...(input.judge ? [JUDGE_LINES[input.judge]] : []),
+    ...(input.repeats ? [repeatsLine(input.name, input.repeats)] : []),
     files.includes('case.xlsx') ? `自动化用例 Excel：${at('case.xlsx')}` : '没有生成成功的用例，没有自动化用例 Excel。',
     ...(others.length ? ['', `失败的 ${others.length} 条：`, ...others.map((outcome) => `- ${caseConclusion(input, outcome, 'cause')}`), ''] : []),
     ...(drafted.length ? [`生成成功的用例里有 ${drafted.length} 条含模型拟定的检查点（共 ${drafted.reduce((sum, count) => sum + count, 0)} 处），建议复核，逐项见交付报告。`] : []),
@@ -246,6 +254,27 @@ async function citedStatements(origin: string, bearer: string, cited: ReadonlySe
   return { statements, unavailable };
 }
 
+const DELIVERY_NAME = new RegExp(`^${DELIVERY_PREFIX}([0-9]+)$`);
+const jobKey = (run: unknown, job: unknown): string => `${String(run)}\u0000${String(job)}`;
+/**
+ * The earliest finished delivery beside this one that holds every device run this one holds: then this delivery did not run on the devices again, it repeats the
+ * device result that one delivered. A delivery that still had hints was not a result handed over, and one that cannot be read says nothing.
+ */
+async function repeatedDelivery(out: string, dispatches: readonly Dispatch[], started: ReadonlyMap<string, string>): Promise<Repeats | null> {
+  if (!dispatches.length) return null;
+  const here = resolve(out), folder = dirname(here), own = DELIVERY_NAME.exec(basename(here))?.[1];
+  const earlier = (await readdir(folder).catch(() => [] as string[])).flatMap((name) => { const n = DELIVERY_NAME.exec(name)?.[1]; return n !== undefined && join(folder, name) !== here && (own === undefined || Number(n) < Number(own)) ? [{ name, n: Number(n) }] : []; }).sort((a, b) => a.n - b.n);
+  for (const { name } of earlier) {
+    const summary = await readJsonOrNull(join(folder, name, REPORT_FILES.summary));
+    if (!isRecord(summary) || summary.schema !== 'case-delivery@1' || summary.incomplete !== false || !Array.isArray(summary.dispatches)) continue;
+    const held = new Set(summary.dispatches.flatMap((d) => (isRecord(d) ? [jobKey(d.run, d.job)] : [])));
+    if (!dispatches.every((d) => held.has(jobKey(d.run, d.job)))) continue;
+    const times = dispatches.map((d) => Date.parse(started.get(d.run) ?? '')).filter(Number.isFinite);
+    return { delivery: name, startedAt: times.length ? new Date(Math.max(...times)).toISOString() : null };
+  }
+  return null;
+}
+
 const RELEASE_TIMEOUT_MS = 60_000;
 function bookingSettlement(booking: NonNullable<ReturnType<typeof openedBooking>>, args: Record<string, string>, call: CallTool): () => Promise<Settled> {
   const keep = args['keep-booking'] !== undefined;
@@ -279,7 +308,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     // The record that opened this compile says who judged its commands and scenarios (no field means Plumb); the report says it in a line the program writes.
     const openRecord = parsedPlanFile(`开运行记录 ${basename(args.open)}`, await readSubmittedFileBytes(args.open, 'open'));
     const judge = openedJudge(openRecord);
-    const booking = openedBooking(openRecord);
+    const booking = settledBooking(openedBooking(openRecord), givenBooking(args));
     if (args['release-booking'] !== undefined && booking === null) failCall('invalid_parameters', '--release-booking 没有预订可释放：--open 的开运行记录里没有预订的运行编号（booking）', '--open 写这一轮用的 open-compile.json（pipeline.json 的 open），不手改');
     await emptyOrAbsent(args.out);
     const origin = parseHubOrigin(args.hub);
@@ -698,7 +727,8 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     const clarificationBatch: ClarificationBatch | undefined = clarificationQuestions.length
       ? { schema: 'clarification-batch@1', count: clarificationQuestions.length, questions: clarificationQuestions }
       : undefined;
-    const input: ReportInput = { judge, ...(Object.keys(userRulings).length?{userRulings}:{}),...(Object.keys(checkpoints).length?{checkpoints}:{}),...(clarificationBatch ? { clarificationBatch } : {}),unsent, name: args.name ?? basename(resolve(args.out)), generatedAt: localMinute(now()), build: typeof lastPlan.build === 'string' ? lastPlan.build : null, assembly, notes, originals, excluded, files: { pass: passFile, unsuccessful: unsuccessfulFile }, logs, passAudit: { markers: markerCount, read, downgraded: hits.size, wordless }, placedLast: { pass: passLast, unsuccessful: unsuccessfulLast }, ...(scopeSummary ? { scope: scopeSummary } : {}) };
+    const repeats = await repeatedDelivery(args.out, dispatches, started);
+    const input: ReportInput = { judge, ...(repeats ? { repeats } : {}), ...(Object.keys(userRulings).length?{userRulings}:{}),...(Object.keys(checkpoints).length?{checkpoints}:{}),...(clarificationBatch ? { clarificationBatch } : {}),unsent, name: args.name ?? basename(resolve(args.out)), generatedAt: localMinute(now()), build: typeof lastPlan.build === 'string' ? lastPlan.build : null, assembly, notes, originals, excluded, files: { pass: passFile, unsuccessful: unsuccessfulFile }, logs, passAudit: { markers: markerCount, read, downgraded: hits.size, wordless }, placedLast: { pass: passLast, unsuccessful: unsuccessfulLast }, ...(scopeSummary ? { scope: scopeSummary } : {}) };
     input.artifacts = [...outputs.map(output => output.name), ...Object.values(REPORT_FILES)];
     outputs.push({ name: REPORT_FILES.report, bytes: Buffer.from(deliveryReport(input)) }, { name: REPORT_FILES.unsuccessful, bytes: Buffer.from(unsuccessfulReport(input)) });
     const deliveredItems = assembly.passRuns && assembly.passRuns.length > 1 ? inScope.filter((id) => assembly.cases.some((c) => c.autoid === id && c.status === 'delivered')) : (assembly.pass?.items ?? []);
@@ -712,6 +742,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       } : {}),
       dispatches: dispatches.map((d) => ({ run: d.run, job: d.job, plan_run: d.plan_run, sha256: d.sha256, items: d.items })),
       added_runs: added,
+      ...(repeats ? { repeats: { delivery: repeats.delivery, device_run_started_at: repeats.startedAt } } : {}),
       unsent_runs: unsent,
       pass_audit: { markers: markerCount, read, downgraded: [...hits.entries()].map(([key, hit]) => { const [run, item] = key.split('\u0000'); return { run, item, where: hit.where, line: hit.line }; }), wordless },
       pass_volume: assembly.pass ? { file: 'case.xlsx', sha256: passFile!.sha256, run: assembly.pass.run, ...(assembly.passRuns && assembly.passRuns.length > 1 ? { runs: assembly.passRuns.map((d) => d.run) } : {}), job: assembly.pass.job, plan_run: assembly.pass.plan_run, items: deliveredItems, ...(passLast.length ? { moved_tail: passLast } : {}) } : null,

@@ -17,7 +17,7 @@ import { isPlanIr, resolvePlanWithRunDir } from '../functions/plan-ir.ts';
 import { extractPriorDeviceRejections, findRepeatedDeviceRejection, type PriorDeviceRejection } from '../functions/rework-history.ts';
 import { writeTaskBrief } from './task-brief.ts';
 import { runCheckPlan } from './check-plan.ts';
-import { DEFAULT_DOCS, hubTools, NotReady, openCompileToFile, openedBooking, releaseBooking, type Settled } from './open-compile.ts';
+import { DEFAULT_DOCS, givenBookingOf, hubTools, NotReady, openCompileToFile, openedBooking, releaseBooking, settledBooking, type GivenBooking, type Settled } from './open-compile.ts';
 import { downloadRunToDir } from './download-run.ts';
 import { JEV_LOG_FAILED, JEV_STATE_BUDGET_EST_TOKENS } from '../functions/plumb-cli.ts';
 import { collapseJsonText } from '../functions/length-literals.ts';
@@ -1166,7 +1166,7 @@ export interface StopCompileResult {
 }
 
 export async function stopCompile(
-  input: { statePath: string; hub: string; openPath?: string; runs?: string[]; keepBooking?: boolean; releaseBooking?: boolean; token: string },
+  input: { statePath: string; hub: string; openPath?: string; runs?: string[]; keepBooking?: boolean; releaseBooking?: boolean; booking?: GivenBooking; token: string },
   deps: { retry?: RetryControl; release?: (run: string, inventory: string) => Promise<Settled> } = {},
 ): Promise<StopCompileResult> {
   const origin = parseHubOrigin(input.hub);
@@ -1232,7 +1232,8 @@ export async function stopCompile(
     }
   }
 
-  const bookingInfo = openedBooking(openRecord);
+  // The booking this stop was given is the one it settles when the open record names another: that is the booking of the launch that opened the compile.
+  const bookingInfo = settledBooking(openedBooking(openRecord), input.booking ?? null);
   let bookingOutcome: Settled | null = null;
   let environmentReleased = false;
   if (bookingInfo) {
@@ -1406,13 +1407,15 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
       return SYSEXITS.EX_OK;
     }
     if (command === 'stop') {
-      const a = parseCliOptions(rest, { state: true, hub: true, open: false, runs: false, 'keep-booking': false, 'release-booking': false }, 'pipeline.ts stop --state <文件> --hub <MCP地址> [--open <open-compile 文件>] [--runs <运行,...>] [--keep-booking yes|--release-booking yes]') as Record<string, string>;
+      const a = parseCliOptions(rest, { state: true, hub: true, open: false, runs: false, 'keep-booking': false, 'release-booking': false, booking: false, 'booking-acquired': false }, 'pipeline.ts stop --state <文件> --hub <MCP地址> [--open <open-compile 文件>] [--runs <运行,...>] [--keep-booking yes|--release-booking yes] [--booking <test-bed 预订号> [--booking-acquired yes]]') as Record<string, string>;
       if (a['keep-booking'] !== undefined && a['release-booking'] !== undefined) throw new ExitFailure('invalid_parameters', '--keep-booking 和 --release-booking 不能一起写', '只写其中一个或都不写后重试', { exitCode: SYSEXITS.EX_USAGE });
       if (a['keep-booking'] !== undefined && a['keep-booking'] !== 'yes') throw new ExitFailure('invalid_parameters', '--keep-booking 只能写 yes', '写 --keep-booking yes 或省略该选项后重试', { exitCode: SYSEXITS.EX_USAGE });
       if (a['release-booking'] !== undefined && a['release-booking'] !== 'yes') throw new ExitFailure('invalid_parameters', '--release-booking 只能写 yes', '写 --release-booking yes 或省略该选项后重试', { exitCode: SYSEXITS.EX_USAGE });
+      const booking = givenBookingOf(a);
+      if ('problem' in booking) throw new ExitFailure('invalid_parameters', booking.problem, booking.fix, { exitCode: SYSEXITS.EX_USAGE });
       const [token] = await readStdin();
       if (!token) throw new ExitFailure('permission_denied', '标准输入第一行必须传 %HUB_TOKEN%', '从标准输入传入展开后的 %HUB_TOKEN% 后重试', { exitCode: SYSEXITS.EX_CONFIG });
-      const out = await stopCompile({ statePath: a.state!, hub: a.hub!, openPath: a.open, runs: splitCsv(a.runs), keepBooking: a['keep-booking'] === 'yes', releaseBooking: a['release-booking'] === 'yes', token });
+      const out = await stopCompile({ statePath: a.state!, hub: a.hub!, openPath: a.open, runs: splitCsv(a.runs), keepBooking: a['keep-booking'] === 'yes', releaseBooking: a['release-booking'] === 'yes', ...(booking.given ? { booking: booking.given } : {}), token });
       process.stdout.write(JSON.stringify(out) + '\n');
       return SYSEXITS.EX_OK;
     }

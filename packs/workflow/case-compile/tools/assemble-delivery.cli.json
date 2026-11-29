@@ -93,6 +93,22 @@
       "multiple": false,
       "placeholder": "yes",
       "type": "text"
+    },
+    {
+      "name": "booking",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<test-bed 预订号>",
+      "type": "run"
+    },
+    {
+      "name": "booking-acquired",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "yes",
+      "type": "text"
     }
   ],
   "forms": [

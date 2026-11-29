@@ -30,3 +30,25 @@ test('the guard lets --booking-acquired, --keep-booking and --release-booking th
     }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('the guard lets --booking and --booking-acquired through for the delivery and the stop, each with its one value, and refuses them without it, joined with =, or with something that is no booking', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'booking-cli-'));
+  try {
+    const home = join(dir, 'home'); const { workdir } = writeHome({ home, profile: 'ops', hubUrl: 'http://127.0.0.1:7420/mcp' }, endpoint, 'synthetic');
+    const tools = join(home, 'skills', 'case-compile', 'tools'); mkdirSync(tools, { recursive: true }); writeFileSync(join(tools, '..', 'SKILL.md'), '# Synthetic\n');
+    for (const name of ['assemble-delivery', 'pipeline']) {
+      writeFileSync(join(tools, `${name}.ts`), 'export const syntheticEntry = true;');
+      writeFileSync(join(tools, `${name}.cli.json`), readFileSync(new URL(`./${name}.cli.json`, import.meta.url)));
+    }
+    const env = environment(home, workdir, 'ops-allow.declaration.json');
+    const call = async (command: string) => decisionOf(await decideRaw(env, JSON.stringify({ hook_event_name: 'PreToolUse', cwd: workdir, tool_name: 'execute', tool_input: { command } })));
+    const deliver = (extra: string) => `node '${join(tools, 'assemble-delivery.ts')}' --hub %HUB_URL% --runs 'run_01cccccccccccccccccccccccc' --recompose 'run_01bbbbbbbbbbbbbbbbbbbbbbbb' --state 'pipeline.json' --open 'open-compile.json' --out 'delivery-2'${extra} <<'EOF'\n%HUB_TOKEN%\nEOF`;
+    const stop = (extra: string) => `node '${join(tools, 'pipeline.ts')}' stop --state 'pipeline.json' --hub %HUB_URL% --open 'open-compile.json'${extra} <<'EOF'\n%HUB_TOKEN%\nEOF`;
+    const booking = " --booking 'run_01aaaaaaaaaaaaaaaaaaaaaaaa'";
+    for (const command of [deliver(booking), deliver(`${booking} --booking-acquired yes`), deliver(`${booking} --booking-acquired yes --keep-booking yes`), stop(booking), stop(`${booking} --booking-acquired yes`), stop(`${booking} --booking-acquired yes --release-booking yes`)]) assert.deepEqual(await call(command), {}, command);
+    for (const command of [deliver(`${booking} --booking-acquired`), deliver(' --booking'), deliver(" --booking='run_01aaaaaaaaaaaaaaaaaaaaaaaa'"), deliver(" --booking 'not a run'"), stop(`${booking} --booking-acquired`), stop(' --booking'), stop(" --booking='run_01aaaaaaaaaaaaaaaaaaaaaaaa'"), stop(" --booking 'not a run'")]) {
+      const refused = await call(command);
+      assert.equal(refused.decision, 'deny', command); assert.equal(refused.refusal?.category, 'invalid_parameters', command);
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

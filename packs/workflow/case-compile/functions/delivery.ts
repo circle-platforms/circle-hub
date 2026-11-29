@@ -371,6 +371,13 @@ export function openRecordBelongs(record: unknown, planRuns: Iterable<string>, r
   const own = new Set(planRuns);
   return (typeof record.plan_run === 'string' && own.has(record.plan_run)) || (recompose !== undefined && record.recompose_run === recompose);
 }
+/** A delivery that did not run on the devices again: the earlier delivery whose device result it repeats, and when the last of those device runs began (null when the Hub did not say). */
+export interface Repeats { delivery: string; startedAt: string | null }
+/** The one sentence that says so, in the reply and at the head of the report: nobody should read the later delivery as a second verification. */
+export function repeatsLine(name: string, repeats: Repeats): string {
+  const when = repeats.startedAt === null ? 'Hub 没有记下那次上机验证的开始时间' : `最近一次上机验证开始于 ${localMinute(new Date(repeats.startedAt))}`;
+  return `这次没有再上机验证：${name} 沿用 ${repeats.delivery} 的上机验证结果，${when}。`;
+}
 export interface ReportInput {
   name: string; generatedAt: string; build: string | null;
   judge?: JudgeMode;
@@ -385,6 +392,7 @@ export interface ReportInput {
   unsent?: Unsent[];
   checkpoints?: Record<string, ModelCheckpoint[]>;
   clarificationBatch?: ClarificationBatch;
+  repeats?: Repeats;
 }
 const title = (input: ReportInput, autoid: string) => input.originals[autoid]?.title || '标题未知';
 export function closingCounts(cases: CaseOutcome[]): string {
@@ -474,6 +482,7 @@ function head(input: ReportInput): string[] {
     resultLine(input),
     ...(input.scope ? [`本次范围：${input.scope.words}`] : []),
     ...(input.judge ? [JUDGE_LINES[input.judge]] : []),
+    ...(input.repeats ? [repeatsLine(input.name, input.repeats)] : []),
     pass && input.files.pass ? `自动化用例 Excel case.xlsx：${passCount} 条原始用例，已整卷上机验证，全部通过。` : '没有整卷上机验证通过的自动化用例 Excel。',
     unsuccessful && input.files.unsuccessful ? `自动化用例 Excel unsuccessful_cases.xlsx：${unsuccessful.items.length} 条未通过或无结论的原始用例，各用最后一次写好的自动化用例；这些写法是否上过机见逐条记录，没有整卷上机验证。` : '没有其他自动化用例 Excel。',
   ];
