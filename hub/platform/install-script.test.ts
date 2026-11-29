@@ -264,7 +264,13 @@ async function listenPort(t: TestContext, wildcard = false): Promise<number> {
   return address.port;
 }
 
-test('fresh installation probes occupied HTTP and HTTPS ports before downloading bundles or installing dependencies', async (t) => {
+// The probe reads this machine's own sockets with this system's own tools (lsof and the BSD nc on macOS, /proc/net on Linux),
+// so the script is told the system it really runs on: a Darwin run on a Linux machine has neither tool and finds every port
+// free. On a Linux machine that has a Hub installed the installer would upgrade it and ask for sudo, so the probe is not run.
+const HOST_SYSTEM: [string, string] = process.platform === 'darwin' ? ['Darwin', 'arm64'] : ['Linux', 'x86_64'];
+const hubInstalledHere = process.platform === 'linux' && spawnSync('id', ['circle-hub']).status === 0;
+
+test('fresh installation probes occupied HTTP and HTTPS ports before downloading bundles or installing dependencies', { skip: hubInstalledHere && 'this machine has a circle-hub account: the installer would upgrade that Hub' }, async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'circle-hub-install-ports-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const busyHttp = await listenPort(t);
@@ -274,17 +280,17 @@ test('fresh installation probes occupied HTTP and HTTPS ports before downloading
   assert.notEqual(busyHttps, idlePort);
 
   const missingBundle = join(dir, 'nonexistent-bundle.tar.gz');
-  const httpBlocked = install(['--port', String(busyHttp), '--https-port', String(idlePort), '--bundle', missingBundle], 'Darwin', 'arm64', { CIRCLE_HUB_DATA_DIR: dir });
+  const httpBlocked = install(['--port', String(busyHttp), '--https-port', String(idlePort), '--bundle', missingBundle], ...HOST_SYSTEM, { CIRCLE_HUB_DATA_DIR: dir });
   assert.equal(httpBlocked.code, 1);
   assert.match(httpBlocked.err, new RegExp(`127\\.0\\.0\\.1:${busyHttp}.*--port.*--https-port.*CIRCLE_HUB_DATA_DIR`), 'fails at preflight before checking --bundle');
   assert.doesNotMatch(httpBlocked.err, /没有这个发布包/);
 
-  const httpsLoopbackBlocked = install(['--port', String(idlePort), '--https-port', String(busyHttps), '--bundle', missingBundle], 'Darwin', 'arm64', { CIRCLE_HUB_DATA_DIR: dir });
+  const httpsLoopbackBlocked = install(['--port', String(idlePort), '--https-port', String(busyHttps), '--bundle', missingBundle], ...HOST_SYSTEM, { CIRCLE_HUB_DATA_DIR: dir });
   assert.equal(httpsLoopbackBlocked.code, 1);
   assert.match(httpsLoopbackBlocked.err, new RegExp(`127\\.0\\.0\\.1:${busyHttps}`));
   assert.doesNotMatch(httpsLoopbackBlocked.err, /没有这个发布包/);
 
-  const bothBlocked = install(['--port', String(busyHttp), '--https-port', String(busyHttps), '--https-host', '192.0.2.20', '--bundle', missingBundle], 'Darwin', 'arm64', { CIRCLE_HUB_DATA_DIR: dir });
+  const bothBlocked = install(['--port', String(busyHttp), '--https-port', String(busyHttps), '--https-host', '192.0.2.20', '--bundle', missingBundle], ...HOST_SYSTEM, { CIRCLE_HUB_DATA_DIR: dir });
   assert.equal(bothBlocked.code, 1);
   assert.match(bothBlocked.err, new RegExp(`127\\.0\\.0\\.1:${busyHttp}`), 'HTTP port reported');
   assert.match(bothBlocked.err, new RegExp(`192\\.0\\.2\\.20:${busyHttps}`), 'HTTPS port reported');
