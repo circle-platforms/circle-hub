@@ -80,7 +80,7 @@ export interface JudgmentClaimInput {
   premises?: string[];
 }
 
-/** A model's statement: nature judgment, provenance declared, the model as producer, semantics unasserted (V02 R[1]). */
+/** A model's statement: epistemic model_judgment, provenance declared, the model as producer, semantics unasserted (V02 R[1]). */
 export function judgmentClaim(input: JudgmentClaimInput): Claim {
   const marks = unique<QualifierMark>(['semantics_unasserted', ...input.marks,...(input.coverage?.complete===false?['partial' as const]:[])]);
   const claim: Claim = {
