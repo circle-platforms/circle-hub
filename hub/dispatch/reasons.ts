@@ -1,5 +1,5 @@
 import { VerdictSchema } from '../../contracts/generated/vocabulary.ts';
-import { sha256Hex, type RecordsKit } from '../records/api.ts';
+import { currentProjection, sha256Hex, type RecordsKit } from '../records/api.ts';
 import type { JobStatus } from './service.ts';
 import type { RunJob } from './read-runs.ts';
 import { hasSupersededManifest, releaseNextStep, UPDATE_MANIFEST, warrantVersions } from './refusal-text.ts';
@@ -28,7 +28,7 @@ export async function reportMissingFacts(records: Pick<RecordsKit, 'objects'>, j
   try {
     const bytes = await records.objects.get(reference.slice(4));
     if (!bytes || sha256Hex(bytes) !== reference.slice(4)) return { missing_facts: [] };
-    const report = object(JSON.parse(Buffer.from(bytes).toString('utf8')));
+    const report = object(currentProjection(JSON.parse(Buffer.from(bytes).toString('utf8')), reference.slice(4)));
     if (!report || report.job !== job.job || report.sha256 !== job.sha256 || !Array.isArray(report.rows)) return { missing_facts: [] };
     const rows = report.rows.map(object);
     if (rows.length !== job.items.length || new Set(rows.map(row => row?.item)).size !== job.items.length || rows.some(row => !row || !job.items.includes(String(row.item)) || typeof row.verdict !== 'string')) return { missing_facts: [] };

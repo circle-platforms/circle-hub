@@ -4,6 +4,7 @@ import type { CheckTier, Reason, Verdict } from '../../contracts/generated/vocab
 import { labelOf } from '../../contracts/generated/vocabulary.ts';
 import { ReferenceUri } from '../../contracts/src/reference.ts';
 import type { CheckOutcome } from '../../contracts/src/tables.ts';
+import { REASON_VERDICT } from '../../contracts/src/validation.ts';
 import { getAt } from './json.ts';
 
 /** What every outcome of one check on one subject shares. */
@@ -56,20 +57,8 @@ function shape(base: OutcomeBase, outcome: Omit<CheckOutcome, 'tier' | 'grounds'
   return out;
 }
 
-/** V01 R[2], V03 R[1]: execution faults and exhausted budgets map to error; input, timeout, integrity and wait causes map to inconc. */
-export const REASON_VERDICT = {
-  no_check: 'inconc',
-  check_error: 'error',
-  timeout: 'inconc',
-  missing_input: 'inconc',
-  integrity_unproven: 'inconc',
-  budget_exhausted: 'error',
-  declared_skip: 'inconc',
-  not_covered: 'inconc',
-  awaiting_step: 'inconc',
-  output_failed: 'error',
-  repair_exhausted: 'inconc',
-} as const satisfies Record<Reason, Extract<Verdict, 'inconc' | 'error'>>;
+/** V01 R[2], V03 R[1]: one table with the engine's layer rules and the conversion of older records (contracts/src/validation.ts). */
+export { REASON_VERDICT };
 
 export function pass(base: OutcomeBase, statement: string, extra: Extra = {}): CheckOutcome {
   return shape(base, { verdict: 'pass', statement }, extra);

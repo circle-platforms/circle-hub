@@ -1,4 +1,4 @@
-import { isAdmin } from '../records/api.ts';
+import { currentExecutorDefinition, currentProjection, isAdmin } from '../records/api.ts';
 import type { Heartbeat, LeaseClock, RemoteLease } from './session-types.ts';
 import * as bedOperations from './bed-lifecycle.ts';
 import * as deviceOperations from './devices.ts';
@@ -801,6 +801,7 @@ export class DispatchService {
     const bytes=await this.options.records.objects.get(reference.slice(4));
     if(!bytes||sha256Hex(bytes)!==reference.slice(4))return skip('result.original_bytes');
     let report:Record<string,unknown>;try{const value=JSON.parse(new TextDecoder().decode(bytes));if(!object(value))return skip('result.json_object');report=value;}catch{return skip('result.json_object');}
+    report=currentProjection(report,reference.slice(4)) as Record<string,unknown>;
     if(report.job!==binding.job)return skip('result.job');
     if(report.sha256!==binding.input.sha256)return skip('result.sha256');
     if(!Array.isArray(report.rows))return skip('result.rows');
@@ -1139,7 +1140,7 @@ export class DispatchService {
   private async pinned(binding: JobBinding): Promise<ExecutorDefinition> {
     const bytes = await this.options.records.objects.get(binding.executor_digest);
     if (!bytes) throw new Error('冻结的执行器定义缺失');
-    const { ExecutorDefinition: schema } = await import('./definition.ts'); return schema.parse(JSON.parse(new TextDecoder().decode(bytes)));
+    const { ExecutorDefinition: schema } = await import('./definition.ts'); return schema.parse(currentExecutorDefinition(JSON.parse(new TextDecoder().decode(bytes)), binding.executor_digest));
   }
   private async readingDefinition(binding:JobBinding):Promise<ExecutorDefinition> {
     const pinned=await this.pinned(binding);

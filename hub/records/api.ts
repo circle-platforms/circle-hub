@@ -46,6 +46,7 @@ export { maskPlaceholder, isMaskableMediaType, compileMasking, MASKING_DICTIONAR
 export type { NamedVersion, VariableSnapshot, SecretWrite, SecretMaterial, PreparedSecrets } from './variables.ts';
 export { recordIntegrityNotes, noteRecordIntegrity, type RecordIntegrityNote } from './integrity-notes.ts';
 export { createRecordStore, verifiedBodyDigest, type StoreOptions } from './store.ts';
+export { currentExecutorDefinition, currentProjection, vocabularyRefusal } from './stored-shapes.ts';
 export { parseStrictJson } from './strict-json.ts';
 export { decodeCursor } from './db.ts';
 export { canonicalize, canonicalBytes, canonicalByteLength, createCanonicalEncoder, CanonicalizationError } from './canonical.ts';
@@ -268,7 +269,16 @@ export interface StoredRecord<B = unknown> {
   digest: string;
   provenance: ProvenanceType;
   created_at: string;
+  /**
+   * The body in the current vocabulary. A record written before model 97 is converted when it is read (decision 206, one
+   * module: contracts/src/stored-vocabulary.ts); its stored bytes and digest stay as they were written.
+   */
   body: B;
+  /**
+   * The body exactly as stored, present only when `body` is the conversion of an older one. What a digest was computed over
+   * (the references of `rec:`) is this, never `body`.
+   */
+  stored_body?: unknown;
 }
 
 export interface PutResult<B = unknown> extends StoredRecord<B> {

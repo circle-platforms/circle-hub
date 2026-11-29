@@ -15,6 +15,7 @@ import type {
 } from '../../../contracts/generated/vocabulary.ts';
 import type { ErrorHandlingRow, RequirementTemplate } from '../../../contracts/src/pack.ts';
 import {
+  REASON_VERDICT,
   UnknownExit,
   ieee1044ForAttribution,
   isUnknownVerdict,
@@ -38,24 +39,6 @@ export interface JudgedOutcome {
 export function isSandboxFailure(outcome: CheckOutcome): boolean {
   return (outcome.verdict === 'inconc' || outcome.verdict === 'error') && typeof outcome.data?.sandbox === 'string';
 }
-
-/**
- * V01 R[2]: execution errors and exhausted budgets map to `error`; missing inputs, timeouts, unbuilt checks and
- * transitional waiting causes map to `inconc`.
- */
-const REASON_VERDICT = {
-  no_check: 'inconc',
-  check_error: 'error',
-  timeout: 'inconc',
-  missing_input: 'inconc',
-  integrity_unproven: 'inconc',
-  budget_exhausted: 'error',
-  declared_skip: 'inconc',
-  not_covered: 'inconc',
-  awaiting_step: 'inconc',
-  output_failed: 'error',
-  repair_exhausted: 'inconc',
-} as const satisfies Record<Reason, Extract<Verdict, 'inconc' | 'error'>>;
 
 /** V05 R[3]: transitional/waiting reasons that place a required item into `pending`. */
 export const PENDING_REASONS = {

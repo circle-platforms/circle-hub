@@ -5,7 +5,7 @@ import { EpistemicSchema, QualifierMarkSchema, ReasonSchema, VERDICT, VerdictSch
 import { Claim } from '../../../contracts/src/claim.ts';
 import type { RunRecord } from '../../../contracts/src/run.ts';
 import { ieee1044ForAttribution, type LayerResult, type ValidationResult } from '../../../contracts/src/validation.ts';
-import type { Principal } from '../../records/api.ts';
+import { currentProjection, type Principal } from '../../records/api.ts';
 import { earlyStopSentence, statusDiagnostics, type RunJob, type RunReservations } from '../../dispatch/api.ts';
 import { parseReference } from '../../refs/api.ts';
 import type { EngineContext } from './deps.ts';
@@ -27,6 +27,7 @@ async function readProjection(ctx:EngineContext,reader:Principal,job:RunJob):Pro
   const source=await ctx.deps.records.artifacts.source(reader,ref.sha256,{consumer:'function'});
   if(!(source?.bytes&&'generated'in source.artifact.body.origin&&source.artifact.body.origin.generated.generator==='dispatch@1'&&source.artifact.body.author.user===null&&source.artifact.body.provenance_type==='projected'))return null;
   let json:unknown;try{json=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(source.bytes));}catch{json=null;}
+  if(json!==null)json=currentProjection(json,ref.sha256);
   const parsed=Projection.safeParse(json);
   return parsed.success&&parsed.data.job===job.job&&parsed.data.sha256===job.sha256&&parsed.data.rows.length===job.items.length&&new Set(parsed.data.rows.map(r=>r.item)).size===job.items.length&&parsed.data.rows.every(r=>job.items.includes(r.item))?parsed.data:null;
 }

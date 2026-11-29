@@ -8,7 +8,7 @@ import { dirname, join, resolve, basename } from 'node:path';
 import { ExecutorNames, ExecutorRegistry, ExecutorSource, registrationMissing, observationHashes, staleWarrant, type DispatchService, type JobStatus } from '../dispatch/api.ts';
 import type { BuildKnowledge } from '../dispatch/api.ts';
 import {VariableInputError,referencesIn} from '../../contracts/src/variables.ts';
-import { isAdmin, isSha256, sha256Hex, VariableError, type Principal, type RecordsKit } from '../records/api.ts';
+import { currentExecutorDefinition, isAdmin, isSha256, sha256Hex, VariableError, type Principal, type RecordsKit } from '../records/api.ts';
 import type { LeaseService } from '../leases/api.ts';
 import { labelOf } from '../../contracts/generated/vocabulary.ts';
 import { ResourceAssignmentSubject, UserId } from '../../contracts/src/common.ts';
@@ -227,7 +227,7 @@ async function exportPrecheck(s: JobCommandSession, dispatch: DispatchService, j
   const definitionBytes = await (await s.records()).objects.get(binding.executor_digest);
   if (!definitionBytes) throw new Error('冻结的执行器定义不可读取');
   const { ExecutorDefinition } = await import('../dispatch/api.ts');
-  const definition = ExecutorDefinition.parse(JSON.parse(new TextDecoder().decode(definitionBytes)));
+  const definition = ExecutorDefinition.parse(currentExecutorDefinition(JSON.parse(new TextDecoder().decode(definitionBytes)), binding.executor_digest));
   const refs = [...new Set(events.filter(e => /^(?:precheck(?:\.[0-9]+)?|query|submit|probe\.[0-9]+\.[^.]+)\.response$/.test(String(e.body.detail.phase))).flatMap(e => e.body.inputs).filter(r => /^src:[a-f0-9]{64}$/.test(r)))];
   const by = await s.admin(); const records = await s.records(); let count = 0; const hashes: Array<Record<string, unknown>> = [];
   for (const reference of refs) {

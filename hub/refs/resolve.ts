@@ -6,6 +6,7 @@ import { PROTOCOL_CODES, type ProtocolCode, type RecordKind } from '../../contra
 import { labelOf, type PermissionRole, type ProducerKind, type ReadTier, type Reason, type ReferenceScheme } from '../../contracts/generated/vocabulary.ts';
 import type { RecordEnvelope } from '../../contracts/src/records.ts';
 import { canonicalJson, recordDigest, sha256Hex } from './canonical-json.ts';
+import { translateRecordPointer } from '../../contracts/src/stored-vocabulary.ts';
 import { ParseError, mediaTypeEssence, parserKey, parserCacheKey,parseDocument, type Fragment, type JsonObject, type JsonValue, type ParsedDocument, type ParserRegistry } from './parser.ts';
 import { quoteMatches } from './quote.ts';
 import { ReferenceSyntaxError, formatReference, parseReference, pointerTokens, type Reference } from './reference.ts';
@@ -66,7 +67,12 @@ export interface TreeReader {
   entryExists?(entry: string): Promise<boolean> | boolean;
 }
 
-export type RecordRead = Pick<RecordEnvelope, 'kind' | 'schema' | 'provenance' | 'created_at' | 'body'>;
+/**
+ * A stored record as the digest of a reference was computed over it (`body`, exactly as stored). `current` is the same body in
+ * the current vocabulary, present only when the stored one is older (decision 206): the digest is checked against `body`, the
+ * pointer of the reference is followed in `current`, after translating the words an older pointer names.
+ */
+export type RecordRead = Pick<RecordEnvelope, 'kind' | 'schema' | 'provenance' | 'created_at' | 'body'> & { current?: unknown };
 
 /** Permission-aware access to stored records by digest (implemented by hub/records); null means unavailable. */
 export interface RecordReader {
@@ -483,7 +489,7 @@ export async function resolveReference(input: string | Reference, ctx: ResolveCo
         diagnose(`stored record hashes to ${digest}, not to the referenced digest`);
         return unavailable(canonical, ctx, 'integrity_unproven');
       }
-      let value: unknown = record.body;
+      let value: unknown = record.current ?? record.body;
       let validity: unknown = validityOf(value);
       // B01 R[3] (re-read before relying): an expires_at in the record's own validity is checked at read time — a
       // past expiry surfaces as expired instead of the stale status stored with the claim. The context's injected
@@ -496,7 +502,10 @@ export async function resolveReference(input: string | Reference, ctx: ResolveCo
         }
       }
       if (ref.pointer !== undefined) {
-        for (const token of pointerTokens(ref.pointer)) {
+        // A pointer an older Hub wrote names the places of the older body; the converted body has them under the current names.
+        const tokens = record.current === undefined ? pointerTokens(ref.pointer) : translateRecordPointer(record.kind, record.schema, pointerTokens(ref.pointer));
+        if (tokens === null) return unresolved(canonical, '记录里没有这个 JSON Pointer 指向的值');
+        for (const token of tokens) {
           const next = step(value, token);
           if (next === undefined) return unresolved(canonical, '记录里没有这个 JSON Pointer 指向的值');
           value = next;

@@ -1,5 +1,5 @@
 import { programOf } from './environment-binding.ts';
-import { isAdmin, RecordsError } from '../records/api.ts';
+import { currentExecutorDefinition, isAdmin, RecordsError } from '../records/api.ts';
 import type { WorkflowInput } from '../../contracts/src/pack.ts';
 import { packWarrant } from './warrant-version.ts';
 import { docPointerName, parseDocId } from '../refs/api.ts';
@@ -173,7 +173,7 @@ export class ExecutorRegistry {
         const bytes = await this.records.objects.get(auth.body.bound);
         if (!bytes)
             throw new Error('执行器源定义字节缺失');
-        const source = this.validate(JSON.parse(Buffer.from(bytes).toString()));
+        const source = this.validate(currentExecutorDefinition(JSON.parse(Buffer.from(bytes).toString()), auth.body.bound));
         if (source.id !== id)
             throw new Error('执行器源定义身份不符');
         return { id, digest: auth.body.bound, source };

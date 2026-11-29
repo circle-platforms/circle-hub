@@ -11,7 +11,7 @@ import { RunId } from '../../contracts/src/common.ts';
 import { labelOf, isDigestRule, type DigestRule, type VariableKind, type PermissionKind } from '../../contracts/generated/vocabulary.ts';
 import type { PacksPort } from '../ports.ts';
 import { ExecutorDefinition, ExecutorSource } from '../dispatch/api.ts';
-import { canonicalize, validateChangeReason, secretForms, isSha256, parseStrictJson, scanForCredentials, VariableError, VaultError, VaultReadinessError, type VaultSecretMetadata, type RecordsKit, type Principal, type Transaction, type NamedVersion, type AuthorizationRecord, type SecretWrite, WHOLE_HUB } from '../records/api.ts';
+import { canonicalize, currentExecutorDefinition, validateChangeReason, secretForms, isSha256, parseStrictJson, scanForCredentials, VariableError, VaultError, VaultReadinessError, type VaultSecretMetadata, type RecordsKit, type Principal, type Transaction, type NamedVersion, type AuthorizationRecord, type SecretWrite, WHOLE_HUB } from '../records/api.ts';
 import { requireVaultKey } from './assemble/vault.ts';
 import { AssemblyError } from './assemble/errors.ts';
 import { readNamedEnvironment } from './assemble/env-file.ts';
@@ -347,8 +347,9 @@ export async function variableCommand(s: VariableCommandSession, args: readonly 
               if(problems.length)throw new CliError(`包 ${user.pack}@${user.version}：${problems.join('；')}`);
             }
             for (const definition of affected) {
-                if(definition.kind==='executor'&&!ExecutorSource.safeParse(definition.body).success)throw new CliError(`部署定义 ${definition.id} 的引用位置或调用绑定不合规则；期望值只能是字面值或整值变量，请先 executor update 修正后重做 var set`);
-                const resolved = substitute(definition.body, (kind, n) => kind === 'secret' ? '${secret:' + n + '}' : values.get(n));
+                const stored=definition.kind==='executor'?currentExecutorDefinition(definition.body,definition.id):definition.body;
+                if(definition.kind==='executor'&&!ExecutorSource.safeParse(stored).success)throw new CliError(`部署定义 ${definition.id} 的引用位置或调用绑定不合规则；期望值只能是字面值或整值变量，请先 executor update 修正后重做 var set`);
+                const resolved = substitute(stored, (kind, n) => kind === 'secret' ? '${secret:' + n + '}' : values.get(n));
                 const checked = definition.kind === 'resource' ? ResourceRecord.safeParse(resolved) : ExecutorDefinition.safeParse(resolved);
                 if (!checked.success)
                     throw new CliError(`变量新值不合部署定义 ${definition.id} ${definition.references.filter(ref => ref.kind === 'var' && ref.name === name).map(ref => ref.at).join('、')} 的模式或大小上限；请按该定义期望改正后重跑`);

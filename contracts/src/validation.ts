@@ -17,6 +17,7 @@ import {
   type DeliveryDisposition,
   type Epistemic,
   type Layer,
+  type Reason,
   type Verdict,
 } from '../generated/vocabulary.ts';
 import {
@@ -133,6 +134,25 @@ export function summarizeVerdicts(entries: ReadonlyArray<{ verdict: Verdict; epi
     unconfirmed_judgments === 0;
   return { verdict, counts, confirmed, unconfirmed_judgments };
 }
+
+/**
+ * V01 R[2], V03 R[1]: execution faults and exhausted budgets map to `error`; input, timeout, integrity and wait causes map to
+ * `inconc`. One table for the engine and for the read-time conversion of older records (stored-vocabulary.ts), so that the two
+ * cannot decide the same reason differently.
+ */
+export const REASON_VERDICT = {
+  no_check: 'inconc',
+  check_error: 'error',
+  timeout: 'inconc',
+  missing_input: 'inconc',
+  integrity_unproven: 'inconc',
+  budget_exhausted: 'error',
+  declared_skip: 'inconc',
+  not_covered: 'inconc',
+  awaiting_step: 'inconc',
+  output_failed: 'error',
+  repair_exhausted: 'inconc',
+} as const satisfies Record<Reason, Extract<Verdict, 'inconc' | 'error'>>;
 
 type Presence = 'required' | 'optional' | 'forbidden';
 interface VerdictRule {
