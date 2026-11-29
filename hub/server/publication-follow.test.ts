@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import type { ExecutorRegistry } from '../dispatch/api.ts';
 import type { Principal } from '../records/api.ts';
 import type { OpenedPack, PackRegistry } from '../runs/api.ts';
-import { followDependencies, followSkill, followWorkflow, warrantFollow } from './publication-follow.ts';
+import { ConnectorError, type ResourceAdmin } from '../connectors/api.ts';
+import { followDependencies, followSkill, followSystem, followWorkflow, warrantFollow } from './publication-follow.ts';
 
 const BY = { id: 'usr_01aaaaaaaaaaaaaaaaaaaaaaaa' } as unknown as Principal;
 const CHECKS = new Set(['sheet_verified', 'dispatch_policy']);
@@ -126,4 +127,118 @@ test('a version that binds documents to the executor takes along only the execut
   assert.equal(lines[0], '执行器 exe_with：指定的核验函数由 demo-check.sheet_verified@0.9.0 改为 demo-check.sheet_verified@1.0.0', 'without a resolved target the line names the executor alone');
   assert.equal(lines[1], '执行器 exe_without：指定的核验函数是 demo-check.sheet_verified@0.9.0，demo-check 1.0.0 要求执行器登记输入槽 contract、profile 用的命名文档，这台执行器的登记里没有，登记没有改；1.0.0 核验的结果在这个执行器上不放行上机验证。更新：在定义的 /input_documents 里写上这些输入槽的文档名，再执行 circle-hub executor update exe_without <定义文件>，之后重新发布这个版本，核验函数随之更新');
   assert.deepEqual(await followWorkflow(executors, { info: { id: 'demo-format', version: '1.0.0' }, declarations: { kind: 'skill' } } as unknown as OpenedPack, BY), [], 'another kind of pack has no executors to take along');
+});
+
+// ---------------------------------------------------------------- the resources of a system pack
+
+const SYSTEM = { id: 'demo-system', version: '1.1.0', kind: 'system' };
+const FIRST = 'res_01aaaaaaaaaaaaaaaaaaaaaaaa', SECOND = 'res_01bbbbbbbbbbbbbbbbbbbbbbbb', THIRD = 'res_01cccccccccccccccccccccccc';
+type Row = { id: string; name: string; system_pack: string; environment: string; enabled: boolean; binding_error?: { code: string; message: string; fix: string } };
+/** What the resource listing says of a resource whose system pack version was replaced by a newer one. */
+const gone = (ref: string) => ({ code: 'PACK_UNAVAILABLE', message: `系统包 ${ref} 不可用（未发布、已撤回或已退役）`, fix: '缺少绑定原包的核验结果；请管理员恢复原包或重新配置该资源' });
+const row = (id: string, name: string, system_pack: string, extra: Partial<Row> = {}): Row => ({ id, name, system_pack, environment: 'test', enabled: true, ...extra });
+const checked = (login: boolean) => ({ ok: true, reason: null, hint: null, code: null, stopped: false, report: { auth: { kind: 'login_token', sent: login, ok: login } } });
+/** The connectors' administration as far as the follow reads it, with every call it receives, in order. */
+function resourceAdmin(rows: Row[], options: { verify?: (input: unknown) => unknown; update?: (id: string, changes: Record<string, unknown>) => unknown } = {}) {
+  const calls: Array<[string, ...unknown[]]> = [];
+  const admin = {
+    listResources: async () => { calls.push(['list']); return rows; },
+    describe: async (_by: Principal, id: string) => {
+      calls.push(['describe', id]);
+      const found = rows.find((candidate) => candidate.id === id);
+      return found === undefined ? null : { ...found, origins: { api: 'https://192.0.2.1', login: 'https://192.0.2.2' }, allow_plaintext: ['http://192.0.2.3'], credentials: [{ name: 'user', entry: '${secret:DEMO_USER}', digest: 'plain', set: true }, { name: 'password', entry: '${secret:DEMO_PASSWORD}', digest: 'sha512_base64', set: true }] };
+    },
+    verifyConnection: async (_by: Principal, input: unknown) => { calls.push(['verify', input]); return options.verify === undefined ? checked(true) : options.verify(input); },
+    updateResource: async (_by: Principal, id: string, changes: Record<string, unknown>) => {
+      calls.push(['update', id, changes]);
+      return options.update === undefined ? { ...rows.find((candidate) => candidate.id === id)!, system_pack: changes.system_pack } : options.update(id, changes);
+    },
+  } as unknown as Pick<ResourceAdmin, 'listResources' | 'describe' | 'verifyConnection' | 'updateResource'>;
+  return { admin, calls };
+}
+const HINT = '请核对用户名、密码与登录地址（可用公用或个人账号）；同一组失败凭据不会自动重试。';
+
+test('the enabled resources made from an older version of a system pack move to the version just published, each by the check and the update of resource update', async () => {
+  const f = resourceAdmin([
+    row(FIRST, '合成甲', 'demo-system@1.0.0', { binding_error: gone('demo-system@1.0.0') }),
+    row(SECOND, '合成乙', 'demo-system@1.0.5', { environment: 'shared', binding_error: gone('demo-system@1.0.5') }),
+  ]);
+  assert.deepEqual(await followSystem(f.admin, BY, SYSTEM), [
+    '资源 合成甲（环境 测试）：业务系统接入由 demo-system@1.0.0 换成 demo-system@1.1.0（换之前做了连接验证：登录 1 次）',
+    '资源 合成乙（环境 共享）：业务系统接入由 demo-system@1.0.5 换成 demo-system@1.1.0（换之前做了连接验证：登录 1 次）',
+  ]);
+  const verify = (): unknown => ({ system_pack: 'demo-system@1.1.0', environment: 'test', origins: { api: 'https://192.0.2.1', login: 'https://192.0.2.2' }, allow_plaintext: ['http://192.0.2.3'], credential_names: { user: 'DEMO_USER', password: 'DEMO_PASSWORD' } });
+  assert.deepEqual(f.calls, [
+    ['list'],
+    ['describe', FIRST], ['verify', verify()], ['update', FIRST, { system_pack: 'demo-system@1.1.0' }],
+    ['describe', SECOND], ['verify', { ...(verify() as object), environment: 'shared' }], ['update', SECOND, { system_pack: 'demo-system@1.1.0' }],
+  ], 'one connection check per resource with the addresses and the secrets it already has, then the update of the system pack alone');
+  // The business system has no login to answer: the line says so instead of a login.
+  const open = resourceAdmin([row(FIRST, '合成甲', 'demo-system@1.0.0')], { verify: () => checked(false) });
+  assert.deepEqual(await followSystem(open.admin, BY, SYSTEM), ['资源 合成甲（环境 测试）：业务系统接入由 demo-system@1.0.0 换成 demo-system@1.1.0（换之前做了连接验证：没有登录）']);
+});
+
+test('a resource whose connection check fails stays on its version: one check, no update, the reason, that reads through it fail, and the command to run after the correction', async () => {
+  const refusing = resourceAdmin([row(FIRST, '合成甲', 'demo-system@1.0.0', { binding_error: gone('demo-system@1.0.0') })], {
+    verify: () => ({ ok: false, reason: '连接失败：登录失败（信封码 1005）。', hint: HINT, code: 'LOGIN_FAILED', stopped: true, report: null }),
+  });
+  assert.deepEqual(await followSystem(refusing.admin, BY, SYSTEM), [
+    '资源 合成甲（环境 测试）：业务系统接入仍是 demo-system@1.0.0，没有换成 demo-system@1.1.0：连接失败：登录失败（信封码 1005）（处理：请核对用户名、密码与登录地址（可用公用或个人账号）；同一组失败凭据不会自动重试）；系统包 demo-system@1.0.0 不可用（未发布、已撤回或已退役），在换成 demo-system@1.1.0 以前，经这个资源的读取都会失败。改正后执行 circle-hub resource update \'合成甲\' --system-pack demo-system@1.1.0',
+  ]);
+  assert.deepEqual(refusing.calls.map((call) => call[0]), ['list', 'describe', 'verify'], 'a failed login is not sent again and nothing is saved');
+  // The update itself can refuse (the new version needs what the resource does not have); a name two resources share is not a command, so the number takes its place.
+  const unfit = resourceAdmin([
+    row(FIRST, 'demo-ascii', 'demo-system@1.0.0', { binding_error: gone('demo-system@1.0.0') }),
+    row(SECOND, '合成同名', 'demo-system@1.0.0'),
+    row(THIRD, '合成同名', 'demo-system@1.1.0', { environment: 'shared' }),
+  ], { update: () => { throw new ConnectorError('RESOURCE_INVALID', '凭据项 token 缺少密钥名字：用 --credential <凭据项>=<密钥名>'); } });
+  assert.deepEqual(await followSystem(unfit.admin, BY, SYSTEM), [
+    '资源 demo-ascii（环境 测试）：业务系统接入仍是 demo-system@1.0.0，没有换成 demo-system@1.1.0：凭据项 token 缺少密钥名字：用 --credential <凭据项>=<密钥名>；系统包 demo-system@1.0.0 不可用（未发布、已撤回或已退役），在换成 demo-system@1.1.0 以前，经这个资源的读取都会失败。改正后执行 circle-hub resource update demo-ascii --system-pack demo-system@1.1.0',
+    `资源 合成同名（环境 测试）：业务系统接入仍是 demo-system@1.0.0，没有换成 demo-system@1.1.0：凭据项 token 缺少密钥名字：用 --credential <凭据项>=<密钥名>。改正后执行 circle-hub resource update ${SECOND} --system-pack demo-system@1.1.0`,
+  ]);
+  assert.deepEqual(unfit.calls.map((call) => call[0]), ['list', 'describe', 'verify', 'update', 'describe', 'verify', 'update'], 'each resource is tried once; one that cannot move does not stop the next');
+});
+
+test('a disabled resource is left alone and named, without a connection check; when its version is gone it can neither be enabled nor updated, and the line says so', async () => {
+  const f = resourceAdmin([
+    row(FIRST, '合成甲', 'demo-system@1.0.0', { enabled: false, binding_error: gone('demo-system@1.0.0') }),
+    row(SECOND, '合成乙', 'demo-system@1.0.5', { enabled: false, environment: 'production' }),
+    row(THIRD, '合成丙', 'demo-system@1.2.0', { enabled: false, binding_error: gone('demo-system@1.2.0') }),
+    row('res_01dddddddddddddddddddddddd', '合成丁', 'demo-system@1.3.0', { enabled: false }),
+  ]);
+  assert.deepEqual(await followSystem(f.admin, BY, SYSTEM), [
+    '资源 合成甲（环境 测试）已停用：业务系统接入仍是 demo-system@1.0.0，没有换成 demo-system@1.1.0；停用的资源不换。系统包 demo-system@1.0.0 不可用（未发布、已撤回或已退役），所以它启用不了，resource update 又只改启用中的资源：要继续用它，用 circle-hub resource add demo-system 重新接入，原来的地址和凭据项见 circle-hub resource list、circle-hub resource show',
+    '资源 合成乙（环境 生产）已停用：业务系统接入仍是 demo-system@1.0.5，没有换成 demo-system@1.1.0；停用的资源不换。启用它以后执行 circle-hub resource update \'合成乙\' --system-pack demo-system@1.1.0',
+    '资源 合成丙（环境 测试）已停用：业务系统接入仍是 demo-system@1.2.0，没有换成 demo-system@1.1.0；停用的资源不换。系统包 demo-system@1.2.0 不可用（未发布、已撤回或已退役），所以它启用不了，resource update 又只改启用中的资源：要继续用它，用 circle-hub resource add demo-system 重新接入，原来的地址和凭据项见 circle-hub resource list、circle-hub resource show',
+  ]);
+  assert.deepEqual(f.calls, [['list']], 'no resource was read, checked or changed');
+});
+
+test('a resource that names the version just published, a higher one that still works, another pack or no version is left without a word', async () => {
+  const f = resourceAdmin([
+    row(FIRST, '合成甲', 'demo-system@1.1.0'),
+    row(SECOND, '合成乙', 'demo-system@1.2.0'),
+    row(THIRD, '合成丙', 'other-system@1.0.0', { binding_error: gone('other-system@1.0.0') }),
+    row('res_01dddddddddddddddddddddddd', '合成丁', 'demo-system'),
+    row('res_01eeeeeeeeeeeeeeeeeeeeeeee', '合成戊', 'demo-system@1.1'),
+  ]);
+  assert.deepEqual(await followSystem(f.admin, BY, SYSTEM), []);
+  assert.deepEqual(f.calls, [['list']]);
+  assert.deepEqual(await followSystem(resourceAdmin([]).admin, BY, SYSTEM), [], 'no resource');
+  // A resource that names a higher version no longer works once a lower one is the version in use (a version published again after a higher one): that is said, and nothing is lowered by itself.
+  const rolledBack = resourceAdmin([row(FIRST, '合成甲', 'demo-system@1.2.0', { binding_error: gone('demo-system@1.2.0') })]);
+  assert.deepEqual(await followSystem(rolledBack.admin, BY, SYSTEM), [
+    '资源 合成甲（环境 测试）：业务系统接入是更高的版本 demo-system@1.2.0，没有换成 demo-system@1.1.0；系统包 demo-system@1.2.0 不可用（未发布、已撤回或已退役），在换成 demo-system@1.1.0 以前，经这个资源的读取都会失败。要换成 demo-system@1.1.0，执行 circle-hub resource update \'合成甲\' --system-pack demo-system@1.1.0',
+  ]);
+  assert.deepEqual(rolledBack.calls, [['list']]);
+  // What cannot be read is the caller's to say: the publication stands and one line names what was not checked (cli-pack).
+  await assert.rejects(followSystem({ listResources: async () => { throw new Error('synthetic listing failure'); } } as unknown as Pick<ResourceAdmin, 'listResources' | 'describe' | 'verifyConnection' | 'updateResource'>, BY, SYSTEM), /synthetic listing failure/);
+});
+
+test('the publication of a workflow, a skill or a product pack touches no resource', async () => {
+  for (const kind of ['workflow', 'skill', 'product']) {
+    const f = resourceAdmin([row(FIRST, '合成甲', 'demo-system@1.0.0', { binding_error: gone('demo-system@1.0.0') })]);
+    assert.deepEqual(await followSystem(f.admin, BY, { id: 'demo-system', version: '1.1.0', kind }), [], kind);
+    assert.deepEqual(f.calls, [], `${kind}: resources are not even listed`);
+  }
 });
