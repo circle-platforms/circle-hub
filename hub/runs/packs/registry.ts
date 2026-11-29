@@ -57,7 +57,7 @@ import type {
   PublishReport,
 } from './types.ts';
 import { validatePack, versionProblems } from './validate.ts';
-import { allPages, findActiveCompile } from './active-compiles.ts';
+import { allPages, findActiveCompile, type HeldLeases } from './active-compiles.ts';
 import { compareVersions, packVersionKey, parsePackRef } from './versions.ts';
 
 export const PACK_VERSION_SCHEMA = 'pack_version@1';
@@ -84,6 +84,8 @@ export interface PackRegistryOptions {
   onError?: (error: unknown, context: string) => void;
   /** An extracted tree that did not match its digests (it was moved aside and rebuilt), for the admin log. */
   onTamper?: (event: TamperEvent) => void;
+  /** Whether a booking a compile was started under still stands; without it a booked compile counts as going on until its deadline. */
+  heldLeases?: HeldLeases;
 }
 
 /** A published version opened for use: its handle on the verified extracted directory, its declarations, readJson. */
@@ -828,13 +830,15 @@ class Registry implements PackRegistry {
           const currentPub = await authorizations.currentPublication(manifest.id, tx);
           const activeDigest = currentPub?.body.bound ?? oldDigest;
           if (currentPub !== null || oldDigest !== null) {
-            const active = await findActiveCompile(this.#records, manifest.id, manifest.kind, activeDigest, this.#now(), tx);
+            const active = await findActiveCompile(this.#records, manifest.id, manifest.kind, activeDigest, this.#now(), tx, this.#options.heldLeases);
             if (active !== null) {
               return refuse([problem(
                 'publish.compiling',
                 'pack.json',
                 `${active.runnerName} 正在用包 ${manifest.id} 编译（运行 ${active.run}，开始于 ${active.startedAt}），暂时不能覆盖发布`,
-                `等 ${active.runnerName} 的编译运行 ${active.run} 结束后再重新发布`,
+                active.booked
+                  ? `等 ${active.runnerName} 的编译运行 ${active.run} 结束后再重新发布；它占用的测试环境释放以后（本人释放，或有权使用这套环境的人强制释放），这次编译就算结束`
+                  : `等 ${active.runnerName} 的编译运行 ${active.run} 结束后再重新发布${active.due === null ? '' : `；它最晚在 ${active.due} 到期`}`,
                 { field: '/id' },
               )], report);
             }

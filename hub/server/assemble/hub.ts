@@ -30,6 +30,7 @@ import { AssemblyError } from './errors.ts';
 import { closeComponents, startComponents, type InstalledComponent } from './components.ts';
 import { createComponentRuns } from './component-runs.ts';
 import { createHostedEnvironments } from './environments.ts';
+import { leaseRowsHeld } from './lease-rows.ts';
 import { createClaimGuard } from './claim-guard.ts';
 import { createEnvironmentDocumentRule, type EnvironmentDocumentRule } from './environment-documents.ts';
 import {
@@ -170,8 +171,11 @@ export async function assembleHub(config: HubConfig, records: RecordsKit, option
   }
 
   // 2. Package lifecycle and the installed, sandboxed format capabilities.
+  // The lease service is built further down; the registry asks it, at a publication, whether a compile's booking still stands.
+  let leasesForRegistry: LeaseService | undefined;
   const registry = createPackRegistry({
     variableNameAvailable: (name,tx)=>productVariableNameAvailable(records,name,tx),
+    heldLeases: async (rows) => (leasesForRegistry === undefined ? true : leaseRowsHeld(await leasesForRegistry.holders(rows.map((row) => row.key)), rows, now?.() ?? new Date())),
     records,
     extractDir: options.extractDir ?? join(config.dataDir, 'packs'),
     ...(now === undefined ? {} : { now }),
@@ -238,6 +242,7 @@ export async function assembleHub(config: HubConfig, records: RecordsKit, option
   // keep a read-only command from opening a pool it does not need.
   const leaseDatabase = options.leases === undefined ? new Database(createPool(config.database, 2)) : null;
   const leases = options.leases === null ? undefined : options.leases ?? new LeaseService(leaseDatabase!, { records: records.store, claimGuard: createClaimGuard({ records, executors: executorRegistry }), ...(now === undefined ? {} : { now: async () => now() }) });
+  leasesForRegistry = leases;
   environmentDocuments = createEnvironmentDocumentRule({
     executors: executorRegistry,
     current: (name) => docs.show(name),

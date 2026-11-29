@@ -426,6 +426,43 @@ test('an owning pack can publish after deployment starts using its variable whil
  assert.equal(changed.ok,false);if(!changed.ok)assert.equal(changed.problems[0].rule,'variables.schema_changed');
 });
 
+test('a compile started under a booking keeps its pack from being overwritten only while that booking stands (decision 204)', async (t) => {
+  let held = true;
+  const asked: Array<Array<{ key: string; run: string }>> = [];
+  const bed = await openPackTestbed({ postgres, registry: { heldLeases: async (rows) => { asked.push(rows.map((row) => ({ ...row }))); return held; } } });
+  t.after(() => bed.close());
+  const first = await bed.publish(bed.alice, workflowPack());
+  const runId = newId('run'), booking = newId('run'), another = newId('run');
+  const row = (key: string, run: string, mine: boolean, who: { id: string; name: string }) => ({ key, run, mine, holder: { name: who.name, user: who.id }, jobs: [], since: '2026-11-27T00:59:00.000Z', until: null });
+  await bed.kit.store.put({
+    kind: 'run',
+    schema: 'run@1',
+    provenance: 'observed',
+    body: {
+      schema: 'run@1', run: runId, pack: 'demo-review@1.0.0', pack_digest: first.version.digest, product: 'widget', target_basis: [], sources: [], requirements: [], items: [],
+      instructions: '# synthetic', instructions_digest: 'e'.repeat(64), runner: bed.bob.id, host: 'local_circle', trigger: 'manual', parameters: {},
+      started_at: '2026-11-27T01:00:00.000Z', submission_due: '2099-01-01T00:00:00.000Z', predecessor: booking,
+      // The rows frozen at the start: the environment this compile booked, and a neighbour's device that is not its own.
+      lease_context: [row('bed/demo/a', booking, true, bed.bob), row('bed/demo/b', another, false, bed.carol)],
+    },
+    index: [{ key: 'runs.id', value: runId }, { key: 'runs.pack', value: 'demo-review' }],
+  });
+  const next = (await bed.write(workflowPack({ version: '1.0.1' }))).dir;
+  // While the booking stands the compile goes on: the refusal names the compiler and says what ends the compile.
+  const blocked = await bed.registry.publish(bed.alice, next);
+  assert.equal(blocked.ok, false);
+  if (!blocked.ok) {
+    assert.equal(blocked.problems[0].rule, 'publish.compiling');
+    assert.ok(blocked.problems[0].message.includes(bed.bob.name) && blocked.problems[0].message.includes(runId));
+    assert.equal(blocked.problems[0].fix, `等 ${bed.bob.name} 的编译运行 ${runId} 结束后再重新发布；它占用的测试环境释放以后（本人释放，或有权使用这套环境的人强制释放），这次编译就算结束`);
+  }
+  assert.deepEqual(asked.at(-1), [{ key: 'bed/demo/a', run: booking }], 'the question is about the rows of the compile\'s own lineage only');
+  // The environment is released: the compile cannot reach it again, so it is over long before its deadline and the fixed pack goes in.
+  held = false;
+  const published = await bed.registry.publish(bed.alice, next);
+  assert.equal(published.ok && published.created, true, JSON.stringify(!published.ok && published.problems));
+});
+
 test('overwriting an active pack is refused while a team compile run or dispatch job is unfinished, and succeeds once finished (05-2)', async (t) => {
   const bed = await testbed(t);
   const first = await bed.publish(bed.alice, workflowPack());

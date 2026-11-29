@@ -10,6 +10,18 @@ export interface ActiveCompile {
   runnerId: string | null;
   runnerName: string;
   startedAt: string;
+  /** The run was started under leases of its own lineage (a booked test environment), and one of them is still held. */
+  booked: boolean;
+  /** The run's submission deadline. */
+  due: string | null;
+}
+
+/** True while one of these lease rows is still held by the run that held it when the compile was started. */
+export type HeldLeases = (rows: ReadonlyArray<{ key: string; run: string }>) => Promise<boolean>;
+
+/** The lease rows a run was started under that its own lineage held (a booked test environment); empty for a run without one. */
+export function ownLeaseRows(run: RunRecord): Array<{ key: string; run: string }> {
+  return (run.lease_context ?? []).flatMap((row) => (row.mine === true && typeof row.run === 'string' ? [{ key: row.key, run: row.run }] : []));
 }
 
 export async function allPages<T>(fetch: (cursor: string | null) => Promise<Page<T>>): Promise<T[]> {
@@ -40,6 +52,7 @@ async function runIsActive(
   dispatchActive: ReadonlyMap<string, string[]>,
   now: Date,
   tx: Transaction,
+  heldLeases?: HeldLeases,
 ): Promise<boolean> {
   if (dispatchActive.has(run.body.run)) return true;
   const results = await allPages((cursor) =>
@@ -52,6 +65,11 @@ async function runIsActive(
   if (actions.some((action) => action.body.component === 'runs@1' && action.body.detail.run_disposition === 'abandon')) return false;
   const successors = await store.find<RunRecord>({ kind: 'run', key: 'runs.predecessor', value: run.body.run, limit: 1 }, tx);
   if (successors.items.length > 0) return false;
+  // A run started under a booking goes on only while that booking stands. Once every lease row of its own lineage is
+  // released it cannot reach its test environment again, so it is over, whatever its deadline says: a compile that
+  // stopped (and released its environment) must not keep the fixed pack from being published (decision 204).
+  const own = ownLeaseRows(run.body);
+  if (own.length > 0 && heldLeases !== undefined && !(await heldLeases(own))) return false;
   // Historical RunRecord fixtures without submission_due cannot represent active live compiles without an open dispatch job.
   if (run.body.submission_due === undefined || Date.parse(run.body.submission_due) <= now.getTime()) return false;
   return true;
@@ -64,6 +82,7 @@ export async function findActiveCompile(
   currentDigest: string | null,
   now: Date,
   tx: Transaction,
+  heldLeases?: HeldLeases,
 ): Promise<ActiveCompile | null> {
   const dispatchActive = await activeDispatchRuns(records.store, tx);
   const seen = new Map<string, StoredRecord<RunRecord>>();
@@ -80,7 +99,7 @@ export async function findActiveCompile(
     }
   }
   for (const candidate of seen.values()) {
-    if (!(await runIsActive(records.store, candidate, dispatchActive, now, tx))) continue;
+    if (!(await runIsActive(records.store, candidate, dispatchActive, now, tx, heldLeases))) continue;
     const runnerId = candidate.body.runner ?? candidate.body.configurer ?? null;
     const account = runnerId ? await records.principals.get(runnerId) : null;
     return {
@@ -88,6 +107,8 @@ export async function findActiveCompile(
       runnerId,
       runnerName: account?.name ?? runnerId ?? 'Hub 自动运行',
       startedAt: candidate.body.started_at,
+      booked: ownLeaseRows(candidate.body).length > 0,
+      due: candidate.body.submission_due ?? null,
     };
   }
   return null;
