@@ -184,7 +184,7 @@ test('the partitions become delivery dispositions: delivered is accepted and inc
   const old = resultWith([{ layer: 'static', terminal: 'pass' }]);
   old.partitions.incomplete = [{ item: 'i2', label: 'l', location: 'src:' + SHA + '/mindmap@1/n2', reason: 'declared_skip', requirements: [] } as never];
   const next = convert('validation_result', 'validation@1', old).body as { partitions: Record<string, unknown[]> };
-  assert.deepEqual(Object.keys(next.partitions), ['accepted', 'rejected', 'quarantined', 'pending']);
+  assert.deepEqual(Object.keys(next.partitions), ['accepted', 'pending', 'quarantined', 'rejected'], 'the members stand in canonical order, as in a record written now');
   assert.equal(next.partitions.accepted.length, 1);
   assert.equal(next.partitions.pending.length, 1);
   const empty = convert('validation_result', 'validation@1', { ...resultWith([]), acceptance: 'not_accepted', partitions: { delivered: [], rejected: [], quarantined: [], incomplete: [] } });
@@ -277,6 +277,19 @@ test('the claims a run record keeps beside its submission are converted', () => 
   assert.equal((next.target_basis[0].qualifier as unknown as { epistemic: string }).epistemic, 'verified');
   assert.equal(next.device_observations[0].statement.verdict, 'inconc');
   assert.deepEqual(next.device_help, []);
+});
+
+test('the determined notes among the groups of a run are converted by the position the engine took them in; the pack\'s other groups are not touched', () => {
+  const fidelity = { kind: 'fidelity', steps: [{ n: 'a1', verdict: 'preserved' }, { n: 'a2', verdict: 'changed' }] };
+  const other = { kind: 'plan', nature: 'fact', verdict: 'unrealized', message: 'm' };
+  const note = { nature: 'fact', verdict: 'support', message: 'm', grounds: ['src:' + SHA + '/mindmap@1/n1'], data: { k: 1 } };
+  const run = { run: 'run_01jacd5z8q3w7v9h2k4m6n8p0r', groups: [fidelity, other, note, { kind: 'x' }] };
+  const next = convert('run', 'run@1', run);
+  assert.equal(next.converted, true);
+  assert.deepEqual((next.body as typeof run).groups, [fidelity, other, { epistemic: 'verified', verdict: 'pass', message: 'm', grounds: ['src:' + SHA + '/mindmap@1/n1'], data: { k: 1 } }, { kind: 'x' }]);
+  const onlyOthers = { run: run.run, groups: [fidelity, other] };
+  assert.equal(convert('run', 'run@1', onlyOthers).body, onlyOthers, 'a run whose groups hold no note is the same object');
+  assert.equal(convert('run', 'run@1', onlyOthers).converted, false);
 });
 
 test('the dispatch journal: a round note, the result event, the terminal event and the admission of a check are converted by their phase', () => {

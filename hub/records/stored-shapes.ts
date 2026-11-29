@@ -21,7 +21,7 @@ export function vocabularyRefusal(what: string, detail: Record<string, unknown>,
       code: 'SOURCE_INTEGRITY_UNPROVEN',
       fix: error.problem === 'mixed'
         ? '请管理员核对这份内容是否被改动过，从备份恢复它后重读；可用 circle-hub records verify --shape 列出全部这类记录'
-        : '请管理员把这份内容的摘要交给维护者：旧用词需要的原因或来源没有写下来，换算规则要先补上；执行器定义可以用 executor update 按现行用词重新登记',
+        : '请管理员把这份内容的摘要交给维护者：旧用词需要的原因或来源没有写下来，换算规则要先补上；可用 circle-hub records verify --shape 列出全部这类记录；执行器定义可以用 executor update 按现行用词重新登记',
       detail: { ...detail, problem: error.problem, at: error.at },
       cause: error,
     },

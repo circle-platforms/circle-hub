@@ -107,11 +107,15 @@ function anomalyCodeOf(attribution: unknown): string | null {
   return typeof attribution === 'string' && Object.hasOwn(ATTRIBUTION_TO_IEEE1044, attribution) ? ATTRIBUTION_TO_IEEE1044[attribution as Attribution].anomalyCode : null;
 }
 
-/** The same object with some entries replaced, renamed or dropped, in their order. */
+/**
+ * The same object with some entries replaced, renamed, added or dropped. Its members stand in the order of the canonical form
+ * (RFC 8785: by UTF-16 code unit), the order a record written now has when it is read, so that whatever walks the members of a
+ * converted body meets them in the order it meets those of a body written in the current vocabulary.
+ */
 function rebuild(source: Obj, change: (key: string, value: unknown) => ReadonlyArray<readonly [string, unknown]>): Obj {
   const out: Array<[string, unknown]> = [];
   for (const [key, value] of Object.entries(source)) for (const entry of change(key, value)) out.push([entry[0], entry[1]]);
-  return Object.fromEntries(out);
+  return Object.fromEntries(out.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)));
 }
 
 function mapped<T>(items: readonly T[], convert: (item: T, at: string) => T, at: string): T[] | readonly T[] {
@@ -184,7 +188,7 @@ function countsByVerdict(value: Obj, at: string): Record<Verdict, number> {
     if (!Object.hasOwn(VERDICT_BY_OLD_ROUND_TERMINAL, key) || typeof count !== 'number') throw undecidable(`${at}/${key}`, 'a count of rounds under a word that is not a dynamic terminal');
     counts[VERDICT_BY_OLD_ROUND_TERMINAL[key as keyof typeof VERDICT_BY_OLD_ROUND_TERMINAL]] += count;
   }
-  return counts;
+  return Object.fromEntries(Object.entries(counts).sort((a, b) => (a[0] < b[0] ? -1 : 1))) as Record<Verdict, number>;
 }
 
 /** The distribution a dispatched claim keeps in its data: old when a word only the old terminals have is a key of it. */
@@ -380,10 +384,23 @@ function validationResult(pass: Pass, value: unknown): unknown {
 
 const RUN_CLAIM_ARRAYS = ['target_basis', 'device_observations', 'device_help', 'device_reads'] as const;
 
-/** A run record (run@1): the claims it keeps beside the submission. */
+/**
+ * A determined note of the pack's own (a group the projection returned that states a fact with its grounds, which a production
+ * run promotes into a claim at its start). The groups of a run are the pack's data and are not touched, except these: the engine
+ * took a group for a note when its nature was fact and its verdict support, and that is the position that is converted. A group
+ * with a `verdict` of another axis ("preserved") or another `nature` is not one.
+ */
+function determinedNote(pass: Pass, value: unknown, at: string): unknown {
+  if (!isObj(value) || value.nature !== 'fact' || value.verdict !== 'support') return value;
+  pass.old(`${at}/nature`);
+  return rebuild(value, (key, entry) => (key === 'nature' ? [['epistemic', 'verified']] : key === 'verdict' ? [['verdict', 'pass']] : [[key, entry]]));
+}
+
+/** A run record (run@1): the claims it keeps beside the submission, and the determined notes among its groups. */
 function runRecord(pass: Pass, value: unknown): unknown {
   if (!isObj(value)) return value;
   let next: Obj = value;
+  if (Array.isArray(value.groups)) { const groups = mapped(value.groups, (group, at) => determinedNote(pass, group, at), '/groups'); if (groups !== value.groups) next = { ...next, groups }; }
   for (const key of RUN_CLAIM_ARRAYS) {
     const held = value[key];
     if (!Array.isArray(held)) continue;

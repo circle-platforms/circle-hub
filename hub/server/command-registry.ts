@@ -41,7 +41,7 @@ const administrative: { name: string; summary: string; handler: AdminHandler; br
   { name: 'export', summary: EXPORT_USAGE, handler: (session, args) => import('./cli-apply.ts').then(module => module.exportCommand(session, args)) },
 {name:'share',summary:SHARE_USAGE.slice('share '.length),handler: (session,args) => import('./cli-admin.ts').then(module => module.sharingCommand(session,args))},
   {name:'unshare',summary:UNSHARE_USAGE.slice('unshare '.length),handler:(session,args)=>import('./cli-admin.ts').then(module=>module.sharingCommand(session,args,true))},
-  {name:'records',summary:'verify [--kind <记录类型>] [--vault]（核存储摘要，可选核验密钥库解密，不输出正文）',handler: (session,args) => import('./cli-admin.ts').then(module => module.recordsCommand(session,args))},
+  {name:'records',summary:'verify [--kind <记录类型>] [--vault] [--shape]（核存储摘要；--vault 核验密钥库解密；--shape 核对升级后各类记录读成现行形状，旧记录读时换算，只读；都不输出正文）',handler: (session,args) => import('./cli-admin.ts').then(module => module.recordsCommand(session,args))},
   { name: 'executor', summary: EXECUTOR_USAGE, bridge: true, handler: executorCommand },
   { name: 'job', summary: JOB_USAGE, handler: jobCommand },
   { name: 'bed', summary: BED_USAGE, bridge: true, handler: bedCommand },
