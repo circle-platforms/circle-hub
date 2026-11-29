@@ -46,7 +46,11 @@ test('the real sources give finite numbers', async () => {
   const delay = startDelayHistogram();
   const gc = observeGcPauses();
   try {
-    await new Promise((resolve) => setTimeout(resolve, DELAY_RESOLUTION_MS * 3));
+    // The histogram holds a sample once its timer has fired. A fixed wait of a few periods is not kept on a crowded machine
+    // (the reading is then null, as for an idle histogram), so wait for the first sample itself.
+    const deadline = Date.now() + 30_000;
+    do await new Promise((resolve) => setTimeout(resolve, DELAY_RESOLUTION_MS * 3));
+    while (delay.count === 0 && Date.now() < deadline);
     const loop = await eventLoopReading(delay).read();
     assert.ok(Number.isFinite(loop.event_loop_utilization));
     assert.ok(Number.isFinite(loop.event_loop_delay_max_ms));
