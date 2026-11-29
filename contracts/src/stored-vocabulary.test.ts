@@ -416,7 +416,7 @@ test('the wire takes the current words only: the shapes refuse what the older Hu
 
 test('the expected verdicts of every pack sample of the older Hub convert to those of the current one', () => {
   const { pairs } = JSON.parse(readFileSync(new URL('../../tests/fixtures/legacy-vocabulary/sample-expects.json', import.meta.url), 'utf8')) as { pairs: Array<{ path: string; old: unknown[]; current: unknown[] }> };
-  assert.ok(pairs.length >= 200, 'the samples of every pack, as they were before model 97 and as they are');
+  assert.ok(pairs.length >= 245, 'the samples of every pack, as they were before model 97 (8c7811f104, and the deployed fix branch for four more) and as they are');
   for (const pair of pairs) {
     const converted = convert('submission', 'submission@1', { checks: [{ samples: [{ expect: clone(pair.old) }] }] }).body as { checks: Array<{ samples: Array<{ expect: unknown[] }> }> };
     assert.deepEqual(converted.checks[0].samples[0].expect, pair.current, pair.path);

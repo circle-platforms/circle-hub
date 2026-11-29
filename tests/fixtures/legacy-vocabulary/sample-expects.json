@@ -1,5 +1,5 @@
 {
- "source": "the expect arrays of every pack sample at 8c7811f104 (before model 97) and at the commit that added read-time conversion, by path",
+ "source": "the expect arrays of every pack sample at 8c7811f104 (before model 97) against the current ones, by path, and those of the four samples that exist only in the deployed fix branch (0a35c56eea) and not at 8c7811f104",
  "pairs": [
   {
    "path": "packs/workflow/bed-install/samples/negative/dispatch-policy-image-mismatch.json",
@@ -4651,6 +4651,78 @@
      "verdict": "pass",
      "item": "71002",
      "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/samples/negative/typed-dispatch_policy.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-compile.workbook_invalid",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-compile.workbook_invalid",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/samples/negative/typed-workbook_verified.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-compile.workbook_invalid",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-compile.workbook_invalid",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/samples/positive/typed-dispatch_policy.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/samples/positive/typed-workbook_verified.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
     }
    ]
   }
