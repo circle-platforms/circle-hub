@@ -150,3 +150,27 @@ test('overlapping and nested resource declarations list no unassigned provider',
   assert.deepEqual(await w.environments.list(w.alice),[]);
   assert.deepEqual(await w.environments.list(w.bob),[]);
 });
+
+test('two registrations of one environment are listed once: usable while either is enabled, with the occupancy of both', {timeout:60000}, async t=>{
+  const w = await world(t);
+  const twin = await w.registry.add(w.admin,{...definition('http://127.0.0.1:2/mcp'),target:w.first.source.target,resources:['synthetic/zone/twin']});
+  await w.records.authorizations.assignResource(w.admin,w.first.id,w.alice.id);
+  await w.records.authorizations.assignResource(w.admin,twin.id,w.alice.id);
+  assert.equal((await w.leases.acquire({keys:['synthetic/zone/allowed'],prefix:'synthetic/',holder:{user:w.alice.id,run:'run_0'+'a'.repeat(25)},ttlSeconds:300,maxTtlSeconds:600})).ok,true);
+  assert.equal((await w.leases.acquire({keys:['synthetic/zone/twin'],prefix:'synthetic/',holder:{user:w.bob.id,run:'run_0'+'b'.repeat(25)},ttlSeconds:300,maxTtlSeconds:600})).ok,true);
+  const both = await w.environments.list(w.alice);
+  assert.deepEqual(both.map(row=>row.name),[w.first.source.target],'one name, one row');
+  assert.deepEqual(both[0].occupancy?.map(o=>[o.name,o.mine]).sort(),[['合成乙',false],['合成甲',true]],'the holders on either registration');
+  assert.deepEqual([both[0].enabled,both[0].can_use],[true,true]);
+  await w.registry.disable(w.admin,w.first.id);
+  const one = (await w.environments.list(w.alice))[0];
+  assert.deepEqual([one.enabled,one.can_use,one.missing.some(text=>text.includes('停用'))],[true,true,false],'the other registration still serves the environment');
+  await w.registry.disable(w.admin,twin.id);
+  const none = await w.environments.list(w.alice);
+  assert.equal(none.length,1);
+  assert.deepEqual([none[0].enabled,none[0].can_use,none[0].missing.filter(text=>text.includes('停用')).length],[false,false,1],'disabled only when every registration is');
+  await w.records.authorizations.unassignResource(w.admin,w.first.id,w.alice.id);
+  assert.deepEqual((await w.environments.list(w.alice)).map(row=>row.name),[w.first.source.target],'still assigned through the other registration');
+  await w.records.authorizations.unassignResource(w.admin,twin.id,w.alice.id);
+  assert.deepEqual(await w.environments.list(w.alice),[]);
+});

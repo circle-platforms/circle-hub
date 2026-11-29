@@ -279,8 +279,8 @@
     },
     {
       "path": "functions/delivery.ts",
-      "sha256": "f7a02ee7a3e815511cc123d6e30dcdac4f80f148f5eded45e1741922bacba89e",
-      "size": 60719
+      "sha256": "3852293d4c0049cf488834cb5c4730f45a12ea5594753723a661c913e1785615",
+      "size": 60727
     },
     {
       "path": "functions/device-history.ts",
@@ -1114,8 +1114,8 @@
     },
     {
       "path": "tools/assemble-delivery.ts",
-      "sha256": "2466da00bc4a3de96c273337bc942f8113aff527f9512b9405e9c6c141f25090",
-      "size": 69243
+      "sha256": "411f115b818be5ec7814cb02ea3c12c4c010da955982faeb76f4b5a5e9944d36",
+      "size": 69250
     },
     {
       "path": "tools/authoring-brief.ts",

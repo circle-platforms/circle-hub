@@ -164,7 +164,7 @@ test('the pass volume is the dispatched final workbook, the unsuccessful volume 
   assert.equal(summary.unsuccessful_volume.dispatched, false);
   const report = await readFile(join(out, 'delivery_report.md'), 'utf8');
   assert.match(report, /^# 交付报告 — 合成批\n> 生成 2026-11-08 /);
-  assert.match(report, /自动化用例 Excel case\.xlsx：2 条原始用例，已整卷上机验证，全部通过。/);
+  assert.match(report, /自动化用例 Excel case\.xlsx：2 条原始用例，这份 Excel 已上机验证，全部通过。/);
   assert.match(report, /第 1 次上机验证：未通过。/);
   assert.match(report, /原始用例 990000000000000102 合成用例 102：上机 1 次，原始用例的期望与设备输出不一致（模型的判断，未经确认）。原因：期望“合成期望”，设备实际输出“第 3 步断言没有命中”。下一步：由使用者核对/);
   assert.match(report, /未做上机验证，这条原始用例未完成脚本编写。/);
@@ -231,7 +231,7 @@ test('cases that last failed in different dispatches go into the unsuccessful vo
   const recipe = (inputs: ReturnType<typeof planRun>, plan: string, autoid: string) => satisfiedRecipes({ run: inputs.record, result: inputs.result, submission: inputs.submission, contract, profile, inventory }).find((r) => r.fields.autoid === autoid && r.plan_run === plan)!;
   assert.deepEqual(await readFile(join(out, 'unsuccessful_cases.xlsx')), Buffer.from(generateWorkbookSet([recipe(plan1, PLAN1, CASES[1]), recipe(plan3, PLAN3, CASES[2])], { merged: true })));
   assert.deepEqual(await readFile(join(out, 'case.xlsx')), Buffer.from(plan4.workbook));
-  assert.match(await readFile(join(out, 'delivery_report.md'), 'utf8'), /各用最后一次写好的自动化用例；这些写法是否上过机见逐条记录，没有整卷上机验证。/);
+  assert.match(await readFile(join(out, 'delivery_report.md'), 'utf8'), /各用最后一次写好的自动化用例；这些写法是否上过机见逐条记录，这份 Excel 没有上机验证。/);
 });
 
 test('a merged workbook names every plan run and refuses cases of another contract; the default stays one plan run', () => {
@@ -282,7 +282,7 @@ test('the verification runs the model left out are found in the Hub lineage, and
   assert.deepEqual(replyLines.slice(0, 5), ['原始脑图共 4 条用例：生成成功 2 条，失败 2 条。', '判断方式：Plumb', `自动化用例 Excel：${join(out,'case.xlsx')}`, '', '失败的 2 条：']);
   assert.equal(replyLines[5], '- 原始用例 990000000000000102 合成用例 102：上机 1 次，原始用例的期望与设备输出不一致（模型的判断，未经确认）。原因：期望“合成期望”，设备实际输出“第 3 步断言没有命中”。');
   assert.match(replyLines[6], /^- 原始用例 990000000000000104 合成意图 4：缺少脚本编写所需的资料，没有上机。原因：缺资料，缺少：.+。模型的分析：合成判断：缺事实。$/);
-  assert.deepEqual(replyLines.slice(7), ['', `失败用例的详细说明：${join(out,'unsuccessful_cases.md')}`, `失败用例的 Excel（没有整卷上机验证）：${join(out,'unsuccessful_cases.xlsx')}`, `交付报告：${join(out,'delivery_report.md')}`]);
+  assert.deepEqual(replyLines.slice(7), ['', `失败用例的详细说明：${join(out,'unsuccessful_cases.md')}`, `失败用例的 Excel（这份 Excel 没有上机验证）：${join(out,'unsuccessful_cases.xlsx')}`, `交付报告：${join(out,'delivery_report.md')}`]);
   assert.doesNotMatch(printed.reply, /合成用例 101|合成用例 103|状态未|判断正确|判断错误|决定者|目标自报|设备自报|不升级观察性质|Hub|运行器|下一步/);
   assert.deepEqual([printed.hints, printed.message], [[], '交付目录已组好'], 'the answer names the next step: the reply is the closing answer');
   assert.match(await readFile(join(out, 'delivery_report.md'), 'utf8'), /原因：缺资料.*下一步：由使用者处理具名请求，期限 2026-11-09 09:00/);

@@ -67,6 +67,8 @@ export function leaseRecord(frozen: FrozenLeases | undefined): Record<string, Le
 }
 
 /** Parameters of a run call: action (default search), need, bed, addresses and booking, every problem named with its fix. */
+const ADDRESSES_SHAPE = 'addresses 写 { "segment": <网段>, "count": <个数> }；网段照 facts 动作给这套自动化测试环境列出的 segments 里的一个原样写';
+
 export function readParameters(params: Record<string, unknown>): Normalized | PlanFailure {
   const needRaw = isRecord(params.need) ? params.need : {};
   if (params.action === 'extend' || Object.hasOwn(params,'hours') || Object.hasOwn(needRaw,'hours')) return {code:'test-bed.duration_removed',message:'不再接受 hours 或 extend',fix:'自动化测试环境预订不限时长，用完由运行释放'};
@@ -92,14 +94,17 @@ export function readParameters(params: Record<string, unknown>): Normalized | Pl
   const bed = typeof params.bed === 'string' && params.bed !== '' ? params.bed : null;
   let addresses: Normalized['addresses'] = null;
   if (params.addresses !== undefined && params.addresses !== null) {
-    if (!isRecord(params.addresses) || typeof params.addresses.segment !== 'string' || parseSubnet(params.addresses.segment) === null) {
-      return { code: 'test-bed.bad_addresses', message: 'addresses.segment 要写一个网段（如 192.0.2.0/26）', fix: 'addresses 写 { "segment": "192.0.2.0/26", "count": 2 }' };
+    // Say what was given and where the value comes from, never a sample that reads as the answer (decision 114): a model once booked with the sample.
+    if (!isRecord(params.addresses)) return { code: 'test-bed.bad_addresses', message: `addresses 是 ${JSON.stringify(params.addresses).slice(0, 80)}，不是 { segment, count } 对象`, fix: ADDRESSES_SHAPE, pointer: '/parameters/addresses' };
+    const segment = params.addresses.segment;
+    if (typeof segment !== 'string' || parseSubnet(segment) === null) {
+      return { code: 'test-bed.bad_addresses', message: `addresses.segment ${segment === undefined ? '没有写' : `是 ${JSON.stringify(segment).slice(0, 80)}`}，不是网段的写法（网络地址/前缀长度）`, fix: ADDRESSES_SHAPE, pointer: '/parameters/addresses/segment' };
     }
     const count = params.addresses.count;
     if (typeof count !== 'number' || !Number.isInteger(count) || count < 1 || count > 64) {
       return { code: 'test-bed.bad_addresses', message: `addresses.count ${JSON.stringify(count)} 不是 1 到 64 的整数`, fix: 'count 写 1 到 64' };
     }
-    addresses = { segment: params.addresses.segment, count };
+    addresses = { segment, count };
   }
   const booking = typeof params.booking === 'string' && params.booking !== '' ? params.booking : null;
   if ((action === 'release' || action === 'help' || action === 'read') && booking === null) {

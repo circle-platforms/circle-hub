@@ -33,7 +33,7 @@ test('a case that did not succeed has one line: what happened and why, the model
     '- 原始用例 b 合成乙：上机 3 次、写过 3 版自动化用例，都没有通过。原因（模型的分析）：设备拒绝了作者写的名字。',
     '',
     `失败用例的详细说明：${join('/out', 'unsuccessful_cases.md')}`,
-    `失败用例的 Excel（没有整卷上机验证）：${join('/out', 'unsuccessful_cases.xlsx')}`,
+    `失败用例的 Excel（这份 Excel 没有上机验证）：${join('/out', 'unsuccessful_cases.xlsx')}`,
     `交付报告：${join('/out', 'delivery_report.md')}`,
   ]);
   const long = '合成说明'.repeat(60);

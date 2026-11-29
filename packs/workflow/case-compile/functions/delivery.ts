@@ -483,8 +483,8 @@ function head(input: ReportInput): string[] {
     ...(input.scope ? [`本次范围：${input.scope.words}`] : []),
     ...(input.judge ? [JUDGE_LINES[input.judge]] : []),
     ...(input.repeats ? [repeatsLine(input.name, input.repeats)] : []),
-    pass && input.files.pass ? `自动化用例 Excel case.xlsx：${passCount} 条原始用例，已整卷上机验证，全部通过。` : '没有整卷上机验证通过的自动化用例 Excel。',
-    unsuccessful && input.files.unsuccessful ? `自动化用例 Excel unsuccessful_cases.xlsx：${unsuccessful.items.length} 条未通过或无结论的原始用例，各用最后一次写好的自动化用例；这些写法是否上过机见逐条记录，没有整卷上机验证。` : '没有其他自动化用例 Excel。',
+    pass && input.files.pass ? `自动化用例 Excel case.xlsx：${passCount} 条原始用例，这份 Excel 已上机验证，全部通过。` : '没有上机验证通过的自动化用例 Excel。',
+    unsuccessful && input.files.unsuccessful ? `自动化用例 Excel unsuccessful_cases.xlsx：${unsuccessful.items.length} 条未通过或无结论的原始用例，各用最后一次写好的自动化用例；这些写法是否上过机见逐条记录，这份 Excel 没有上机验证。` : '没有其他自动化用例 Excel。',
   ];
   if (input.build) lines.push(`构建 ${input.build}。`);
   if (input.assembly.totals.delivered === 0 && input.assembly.totals.failed > 0) {

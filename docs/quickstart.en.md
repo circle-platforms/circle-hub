@@ -54,7 +54,7 @@ Full file (must match `docs/examples/quickstart-deployment.json` byte-for-byte):
   "schema": "deployment@2",
   "packs": [
     {
-      "ref": "test-bed@1.4.3",
+      "ref": "test-bed@1.4.4",
       "directory": "../../packs/workflow/test-bed"
     }
   ],

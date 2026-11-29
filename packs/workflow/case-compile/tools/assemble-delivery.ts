@@ -173,7 +173,7 @@ export function replyText(out: string, files: string[], cases: CaseOutcome[], in
     ...(others.length ? ['', `失败的 ${others.length} 条：`, ...others.map((outcome) => `- ${caseConclusion(input, outcome, 'cause')}`), ''] : []),
     ...(drafted.length ? [`生成成功的用例里有 ${drafted.length} 条含模型拟定的检查点（共 ${drafted.reduce((sum, count) => sum + count, 0)} 处），建议复核，逐项见交付报告。`] : []),
     ...(others.length && files.includes(REPORT_FILES.unsuccessful) ? [`失败用例的详细说明：${at(REPORT_FILES.unsuccessful)}`] : []),
-    ...(files.includes('unsuccessful_cases.xlsx') ? [`失败用例的 Excel（没有整卷上机验证）：${at('unsuccessful_cases.xlsx')}`] : []),
+    ...(files.includes('unsuccessful_cases.xlsx') ? [`失败用例的 Excel（这份 Excel 没有上机验证）：${at('unsuccessful_cases.xlsx')}`] : []),
     `交付报告：${at(REPORT_FILES.report)}`,
   ].join('\n');
 }
