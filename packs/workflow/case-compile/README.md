@@ -55,3 +55,7 @@
 
 - `functions/manifest.ts` 暂留 `test-bed` 清单精简副本，待包间共享模块后合并；`functions/quote.ts`（配 `quote-width.ts` Unicode 17.0.0 表）在沙箱执行 `quote@1` 并用 `hub/rules/quote-vectors.json` 对拍；`tables/runtime-contract-format.json` 与运行器同步。
 - `pack.json` 由 `node packs/workflow/case-compile/pack-files.ts --write` 维护（`--check` 校验、`--stage` 暂存）；测试只用合成数据，沙箱无系统网络隔离时跳过、跳过不算通过：`node --test "packs/workflow/case-compile/**/*.test.ts"`、`npx tsc --noEmit -p .`。
+
+## Files of the previous version in a work folder (model 97)
+
+A compile that was going on when the Hub and the packs were upgraded finds files the previous version wrote. They are neither read as current nor converted: `device-returns@1` is now format 3 (`functions/returns-format.ts`; `download-run.ts` downloads a folder of another format again, and `round-position.ts`, `rework-inputs.ts` and `assemble-delivery.ts` refuse one, by file, with the next step: download the returns again, the Hub gives their rows in the current words); a `history.json` whose rows still carry `dynamic_terminal` is named as the previous version's by `authoring-brief.ts`; a `recompose-record@1` in the parts `seal-recompose.ts` is given is refused as such (the compile is redone on the new version: `start_run` with the run as predecessor).

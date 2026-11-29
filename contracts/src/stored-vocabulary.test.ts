@@ -411,3 +411,31 @@ test('the wire takes the current words only: the shapes refuse what the older Hu
   assert.equal(RunRecord.safeParse(old.hubRun).success, false, 'a run of the older words is read through the conversion, never taken from the wire');
   assert.equal(StoredValidationResult.safeParse(old.accepted).success, false);
 });
+
+test('the expected verdicts of every pack sample of the older Hub convert to those of the current one', () => {
+  const { pairs } = JSON.parse(readFileSync(new URL('../../tests/fixtures/legacy-vocabulary/sample-expects.json', import.meta.url), 'utf8')) as { pairs: Array<{ path: string; old: unknown[]; current: unknown[] }> };
+  assert.ok(pairs.length >= 200, 'the samples of every pack, as they were before model 97 and as they are');
+  for (const pair of pairs) {
+    const converted = convert('submission', 'submission@1', { checks: [{ samples: [{ expect: clone(pair.old) }] }] }).body as { checks: Array<{ samples: Array<{ expect: unknown[] }> }> };
+    assert.deepEqual(converted.checks[0].samples[0].expect, pair.current, pair.path);
+  }
+});
+
+test('every layer the older engine could write reads as a layer the current shape accepts', () => {
+  const attributions = Object.keys(ATTRIBUTION_TO_IEEE1044);
+  const reasons = [...REASON] as string[];
+  const cases: Array<Record<string, unknown>> = [];
+  const withReason = (layer: string, terminal: string, attribution?: string) => reasons.map((reason) => ({ layer, terminal, reason, missing: 'm', exit, ...(attribution === undefined ? {} : { attribution }) }));
+  cases.push({ layer: 'static', terminal: 'pass' }, { layer: 'static', terminal: 'judgment' }, { layer: 'dynamic', terminal: 'pass' });
+  for (const attribution of [undefined, ...attributions]) {
+    const extra = attribution === undefined ? {} : { attribution };
+    cases.push({ layer: 'static', terminal: 'violation', code: 'core.catalog.param_out_of_range', ...extra }, { layer: 'static', terminal: 'violation', code: 'x.y', tier: 'blocking', reason: 'repair_exhausted', ...extra }, { layer: 'dynamic', terminal: 'fail', ...extra }, { layer: 'dynamic', terminal: 'fail', code: 'x.y', ...extra });
+    cases.push(...withReason('static', 'unchecked', attribution), ...withReason('static', 'incomplete', attribution), ...withReason('dynamic', 'no_verdict', attribution), ...withReason('dynamic', 'not_run', attribution), ...withReason('dynamic', 'incomplete', attribution));
+  }
+  assert.ok(cases.length > 300, String(cases.length));
+  for (const layer of cases) {
+    const converted = convert('validation_result', 'validation@1', resultWith([layer]));
+    const parsed = StoredValidationResult.safeParse(converted.body);
+    assert.ok(parsed.success, JSON.stringify(layer) + ' -> ' + JSON.stringify(parsed.error?.issues[0]));
+  }
+});

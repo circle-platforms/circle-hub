@@ -1022,6 +1022,13 @@
     "removeWhen": "C3"
   },
   {
+    "check": "no-compat-paths",
+    "path": "hub/server/records-shape.ts",
+    "what": "symbol:StoredValidationResult",
+    "reason": "Legacy/compatibility path (StoredValidationResult on line(s) 9,121); remove in C3",
+    "removeWhen": "C3"
+  },
+  {
     "check": "contract-schema-freeze",
     "path": "contracts/generated/schemas/check-outcome.v1.schema.json",
     "what": "value-narrowed: verdict",

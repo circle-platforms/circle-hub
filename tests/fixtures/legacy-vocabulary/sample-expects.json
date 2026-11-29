@@ -1,0 +1,4658 @@
+{
+ "source": "the expect arrays of every pack sample at 8c7811f104 (before model 97) and at the commit that added read-time conversion, by path",
+ "pairs": [
+  {
+   "path": "packs/workflow/bed-install/samples/negative/dispatch-policy-image-mismatch.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "bed-install.request_invalid",
+     "item": "syn-upgrade-0"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "bed-install.request_invalid",
+     "item": "syn-upgrade-0"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/bed-install/samples/negative/install-booking-missing.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "bed-install.booking_missing",
+     "item": "syn-upgrade-0"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "bed-install.booking_missing",
+     "item": "syn-upgrade-0"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/bed-install/samples/negative/install-build-unlocked.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "bed-install.build_unlocked",
+     "item": "syn-upgrade-0"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "bed-install.build_unlocked",
+     "item": "syn-upgrade-0"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/bed-install/samples/negative/install-claim-mismatch.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "bed-install.claim_mismatch",
+     "item": "syn-upgrade-0"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "bed-install.claim_mismatch",
+     "item": "syn-upgrade-0"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/bed-install/samples/negative/install-image-extension.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "bed-install.request_invalid",
+     "item": "syn-upgrade-0"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "bed-install.request_invalid",
+     "item": "syn-upgrade-0"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/bed-install/samples/negative/install-image-mismatch.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "bed-install.request_invalid",
+     "item": "syn-upgrade-0"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "bed-install.request_invalid",
+     "item": "syn-upgrade-0"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/bed-install/samples/negative/install-request-shape.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "bed-install.request_invalid",
+     "item": "syn-upgrade-0"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "bed-install.request_invalid",
+     "item": "syn-upgrade-0"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/bed-install/samples/positive/dispatch-policy-support.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "syn-upgrade-0"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "syn-upgrade-0"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/bed-install/samples/positive/install-support.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "syn-upgrade-0"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "syn-upgrade-0"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/adjudicate/samples/negative/form.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "tier": "blocking",
+     "code": "recompose-adjudication.form"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "tier": "blocking",
+     "code": "recompose-adjudication.form"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/adjudicate/samples/negative/quotes.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "tier": "blocking",
+     "code": "QUOTE_MISMATCH"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "tier": "blocking",
+     "code": "QUOTE_MISMATCH"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/adjudicate/samples/positive/form.json",
+   "old": [
+    {
+     "verdict": "support",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/adjudicate/samples/positive/quotes.json",
+   "old": [
+    {
+     "verdict": "support",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/authority/samples/negative/authority.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "tier": "blocking",
+     "code": "recompose-authority.identity_invalid"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "tier": "blocking",
+     "code": "recompose-authority.identity_invalid"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/authority/samples/positive/authority.json",
+   "old": [
+    {
+     "verdict": "support",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/recompose/samples/negative/full_set.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "tier": "blocking",
+     "code": "recompose.atom_dropped"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "tier": "blocking",
+     "code": "recompose.atom_dropped"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/recompose/samples/negative/quotes.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "tier": "blocking",
+     "code": "QUOTE_MISMATCH"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "tier": "blocking",
+     "code": "QUOTE_MISMATCH"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/recompose/samples/negative/record.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "tier": "blocking",
+     "code": "recompose.quote_not_verbatim"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "tier": "blocking",
+     "code": "recompose.quote_not_verbatim"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/recompose/samples/positive/full_set.json",
+   "old": [
+    {
+     "verdict": "support",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/recompose/samples/positive/quotes.json",
+   "old": [
+    {
+     "verdict": "support",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/recompose/samples/positive/record.json",
+   "old": [
+    {
+     "verdict": "support",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/review/samples/negative/form.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-compile-criterion-review.form",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-compile-criterion-review.form",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/review/samples/positive/form.json",
+   "old": [
+    {
+     "verdict": "support",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/samples/negative/quote.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "QUOTE_MISMATCH",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "QUOTE_MISMATCH",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/samples/negative/typed-access-level.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-compile.method_forbidden",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-compile.method_forbidden",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/samples/negative/typed-address-member.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-compile.address_off_bed",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-compile.address_off_bed",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/samples/negative/typed-author_step_coverage.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-compile.author_step_unreferenced",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-compile.author_step_unreferenced",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/samples/negative/typed-bed_addresses.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-compile.bed_unknown",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-compile.bed_unknown",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/samples/negative/typed-block-CAPTURE.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-compile.slots_invalid",
+     "item": "synthetic-case",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-compile.slots_invalid",
+     "item": "synthetic-case",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/samples/negative/typed-block-CAPTURE_COMPARE.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-compile.slots_invalid",
+     "item": "synthetic-case",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-compile.slots_invalid",
+     "item": "synthetic-case",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/samples/negative/typed-block-CONFIG.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-compile.slots_invalid",
+     "item": "synthetic-case",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-compile.slots_invalid",
+     "item": "synthetic-case",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/samples/negative/typed-block-EXPECT_FROM.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-compile.slots_invalid",
+     "item": "synthetic-case",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-compile.slots_invalid",
+     "item": "synthetic-case",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/samples/negative/typed-block-OBSERVE_ASSERT.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-compile.slots_invalid",
+     "item": "synthetic-case",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-compile.slots_invalid",
+     "item": "synthetic-case",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/samples/negative/typed-block-OBSERVE_ONLY.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-compile.slots_invalid",
+     "item": "synthetic-case",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-compile.slots_invalid",
+     "item": "synthetic-case",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/samples/negative/typed-block-RESTORE_FROM.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-compile.slots_invalid",
+     "item": "synthetic-case",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-compile.slots_invalid",
+     "item": "synthetic-case",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/samples/negative/typed-block-SELECT_CELL.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-compile.slots_invalid",
+     "item": "synthetic-case",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-compile.slots_invalid",
+     "item": "synthetic-case",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/samples/negative/typed-block-SLEEP.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-compile.slots_invalid",
+     "item": "synthetic-case",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-compile.slots_invalid",
+     "item": "synthetic-case",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/samples/negative/typed-block-STEP.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-compile.slots_invalid",
+     "item": "synthetic-case",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-compile.slots_invalid",
+     "item": "synthetic-case",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/samples/negative/typed-commands_catalog.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-compile.method_forbidden",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-compile.method_forbidden",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/samples/negative/typed-contract_shape.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-compile.method_forbidden",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-compile.method_forbidden",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/samples/negative/typed-effect-budget.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-compile.method_forbidden",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-compile.method_forbidden",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/samples/negative/typed-expected_sources.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-compile.expect_not_in_quote",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-compile.expect_not_in_quote",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/samples/negative/typed-model-expected.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-compile.expect_not_in_quote",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-compile.expect_not_in_quote",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/samples/negative/typed-scenario_fidelity.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-compile.scenario_changed",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-compile.scenario_changed",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/samples/negative/typed-scope-authorized.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-compile.method_forbidden",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-compile.method_forbidden",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/samples/negative/typed-scope-bed-capacity.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-compile.bed_unknown",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-compile.bed_unknown",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/samples/negative/typed-scope-deleted-occurrence.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-compile.method_forbidden",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-compile.method_forbidden",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/samples/negative/typed-scope-missing-cleanup.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-compile.method_forbidden",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-compile.method_forbidden",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/samples/positive/quote.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/samples/positive/typed-access-level.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/samples/positive/typed-address-member.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/samples/positive/typed-author_step_coverage.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/samples/positive/typed-bed_addresses.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/samples/positive/typed-block-CAPTURE.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "synthetic-case",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "synthetic-case",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/samples/positive/typed-block-CAPTURE_COMPARE.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "synthetic-case",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "synthetic-case",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/samples/positive/typed-block-CONFIG.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "synthetic-case",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "synthetic-case",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/samples/positive/typed-block-EXPECT_FROM.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "synthetic-case",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "synthetic-case",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/samples/positive/typed-block-OBSERVE_ASSERT.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "synthetic-case",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "synthetic-case",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/samples/positive/typed-block-OBSERVE_ONLY.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "synthetic-case",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "synthetic-case",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/samples/positive/typed-block-RESTORE_FROM.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "synthetic-case",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "synthetic-case",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/samples/positive/typed-block-SELECT_CELL.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "synthetic-case",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "synthetic-case",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/samples/positive/typed-block-SLEEP.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "synthetic-case",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "synthetic-case",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/samples/positive/typed-block-STEP.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "synthetic-case",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "synthetic-case",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/samples/positive/typed-commands_catalog.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/samples/positive/typed-contract_shape.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/samples/positive/typed-effect-budget.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/samples/positive/typed-expected_sources.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/samples/positive/typed-model-expected.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/samples/positive/typed-scenario_fidelity.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/samples/positive/typed-scope-authorized.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/samples/positive/typed-scope-bed-capacity.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/samples/positive/typed-scope-deleted-occurrence.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-compile/samples/positive/typed-scope-missing-cleanup.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "doc-1:c-1",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-location/samples/negative/build-name-folder.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "item": "24402",
+     "tier": "advisory",
+     "code": "case-location.version_conflict"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "item": "24402",
+     "tier": "advisory",
+     "code": "case-location.version_conflict"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-location/samples/negative/candidates-other-line-and-unknown.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "24023",
+     "tier": "advisory"
+    },
+    {
+     "verdict": "refute",
+     "code": "case-location.build_other_line",
+     "item": "24023",
+     "tier": "advisory"
+    },
+    {
+     "verdict": "support",
+     "item": "24024",
+     "tier": "advisory"
+    },
+    {
+     "verdict": "refute",
+     "code": "case-location.build_not_listed",
+     "item": "24024",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "24023",
+     "tier": "advisory"
+    },
+    {
+     "verdict": "fail",
+     "code": "case-location.build_other_line",
+     "item": "24023",
+     "tier": "advisory"
+    },
+    {
+     "verdict": "pass",
+     "item": "24024",
+     "tier": "advisory"
+    },
+    {
+     "verdict": "fail",
+     "code": "case-location.build_not_listed",
+     "item": "24024",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-location/samples/negative/declared-line-conflict.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-location.declaration_conflict",
+     "item": "24001",
+     "tier": "advisory"
+    },
+    {
+     "verdict": "unknown",
+     "reason": "missing_input",
+     "item": "24004"
+    },
+    {
+     "verdict": "unknown",
+     "reason": "missing_input",
+     "item": "24005"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-location.declaration_conflict",
+     "item": "24001",
+     "tier": "advisory"
+    },
+    {
+     "verdict": "inconc",
+     "reason": "missing_input",
+     "item": "24004"
+    },
+    {
+     "verdict": "inconc",
+     "reason": "missing_input",
+     "item": "24005"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-location/samples/negative/declared-product-conflict.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-location.declaration_conflict",
+     "item": "24001",
+     "tier": "advisory"
+    },
+    {
+     "verdict": "unknown",
+     "reason": "missing_input",
+     "item": "24002",
+     "tier": "advisory"
+    },
+    {
+     "verdict": "unknown",
+     "reason": "missing_input",
+     "item": "24006",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-location.declaration_conflict",
+     "item": "24001",
+     "tier": "advisory"
+    },
+    {
+     "verdict": "inconc",
+     "reason": "missing_input",
+     "item": "24002",
+     "tier": "advisory"
+    },
+    {
+     "verdict": "inconc",
+     "reason": "missing_input",
+     "item": "24006",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-location/samples/negative/trees-that-are-no-facts.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-location.declaration_conflict",
+     "item": "24101",
+     "tier": "advisory"
+    },
+    {
+     "verdict": "refute",
+     "code": "case-location.version_conflict",
+     "item": "24102",
+     "tier": "advisory"
+    },
+    {
+     "verdict": "refute",
+     "code": "case-location.version_conflict",
+     "item": "24103",
+     "tier": "advisory"
+    },
+    {
+     "verdict": "unknown",
+     "reason": "missing_input",
+     "item": "24104",
+     "tier": "advisory"
+    },
+    {
+     "verdict": "unknown",
+     "reason": "missing_input",
+     "item": "24105",
+     "tier": "advisory"
+    },
+    {
+     "verdict": "unknown",
+     "reason": "missing_input",
+     "item": "24106",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-location.declaration_conflict",
+     "item": "24101",
+     "tier": "advisory"
+    },
+    {
+     "verdict": "fail",
+     "code": "case-location.version_conflict",
+     "item": "24102",
+     "tier": "advisory"
+    },
+    {
+     "verdict": "fail",
+     "code": "case-location.version_conflict",
+     "item": "24103",
+     "tier": "advisory"
+    },
+    {
+     "verdict": "inconc",
+     "reason": "missing_input",
+     "item": "24104",
+     "tier": "advisory"
+    },
+    {
+     "verdict": "inconc",
+     "reason": "missing_input",
+     "item": "24105",
+     "tier": "advisory"
+    },
+    {
+     "verdict": "inconc",
+     "reason": "missing_input",
+     "item": "24106",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-location/samples/positive/candidates-known.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "24021",
+     "tier": "advisory"
+    },
+    {
+     "verdict": "support",
+     "item": "24022",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "24021",
+     "tier": "advisory"
+    },
+    {
+     "verdict": "pass",
+     "item": "24022",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-location/samples/positive/candidates-names-in-prose.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "24023",
+     "tier": "advisory"
+    },
+    {
+     "verdict": "support",
+     "item": "24024",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "24023",
+     "tier": "advisory"
+    },
+    {
+     "verdict": "pass",
+     "item": "24024",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-location/samples/positive/case-item.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "24003:24003n2",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "24003:24003n2",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-location/samples/positive/located-by-the-tree.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "24001",
+     "tier": "advisory"
+    },
+    {
+     "verdict": "support",
+     "item": "24002",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "24001",
+     "tier": "advisory"
+    },
+    {
+     "verdict": "pass",
+     "item": "24002",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review-report/samples/negative/overall_not_worst.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-review-report.verdict_mismatch",
+     "tier": "blocking"
+    },
+    {
+     "verdict": "refute",
+     "code": "case-review-report.level_mismatch",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-review-report.verdict_mismatch",
+     "tier": "blocking"
+    },
+    {
+     "verdict": "fail",
+     "code": "case-review-report.level_mismatch",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review-report/samples/negative/report_gap_level_mismatch.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-review-report.gap_level_mismatch",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-review-report.gap_level_mismatch",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review-report/samples/negative/report_multiple_verdicts.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-review-report.multiple_verdicts",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-review-report.multiple_verdicts",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review-report/samples/negative/report_wrong_level.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-review-report.level_mismatch",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-review-report.level_mismatch",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review-report/samples/negative/report_wrong_verdict.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-review-report.verdict_mismatch",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-review-report.verdict_mismatch",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review-report/samples/positive/overall_worst.json",
+   "old": [
+    {
+     "verdict": "support",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review-report/samples/positive/report_agrees.json",
+   "old": [
+    {
+     "verdict": "support",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review-verify/samples/negative/claims_contradicted.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "core.catalog.membership_contradicted",
+     "item": "sample:c1",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "core.catalog.membership_contradicted",
+     "item": "sample:c1",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review-verify/samples/negative/dispositions_broken.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-review-verify.finding_unknown",
+     "item": "sample:c1",
+     "tier": "blocking"
+    },
+    {
+     "verdict": "refute",
+     "code": "case-review-verify.quote_missing",
+     "item": "sample:c1"
+    },
+    {
+     "verdict": "refute",
+     "code": "case-review-verify.probe_missing",
+     "item": "sample:c1"
+    },
+    {
+     "verdict": "refute",
+     "code": "case-review-verify.disposition_missing",
+     "item": "sample:c1"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-review-verify.finding_unknown",
+     "item": "sample:c1",
+     "tier": "blocking"
+    },
+    {
+     "verdict": "fail",
+     "code": "case-review-verify.quote_missing",
+     "item": "sample:c1"
+    },
+    {
+     "verdict": "fail",
+     "code": "case-review-verify.probe_missing",
+     "item": "sample:c1"
+    },
+    {
+     "verdict": "fail",
+     "code": "case-review-verify.disposition_missing",
+     "item": "sample:c1"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review-verify/samples/negative/dispositions_twice.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-review-verify.location_missing",
+     "item": "sample:c2"
+    },
+    {
+     "verdict": "refute",
+     "code": "case-review-verify.disposition_duplicate",
+     "item": "sample:c2"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-review-verify.location_missing",
+     "item": "sample:c2"
+    },
+    {
+     "verdict": "fail",
+     "code": "case-review-verify.disposition_duplicate",
+     "item": "sample:c2"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review-verify/samples/negative/scope_conflict.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-review-verify.scope_conflict",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-review-verify.scope_conflict",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review-verify/samples/negative/suggestion_empty_part.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-review-verify.suggestion_incomplete",
+     "item": "sample:c1",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-review-verify.suggestion_incomplete",
+     "item": "sample:c1",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review-verify/samples/negative/suggestion_expected_only.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-review-verify.suggestion_target_missing",
+     "item": "sample:c1",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-review-verify.suggestion_target_missing",
+     "item": "sample:c1",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review-verify/samples/negative/suggestion_no_expected.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-review-verify.suggestion_incomplete",
+     "item": "sample:c1",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-review-verify.suggestion_incomplete",
+     "item": "sample:c1",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review-verify/samples/negative/suggestion_no_target.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-review-verify.suggestion_target_missing",
+     "item": "sample:c1",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-review-verify.suggestion_target_missing",
+     "item": "sample:c1",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review-verify/samples/negative/verdict_fail_without_refutation.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-review-verify.fail_without_major_refutation",
+     "item": "sample:c1"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-review-verify.fail_without_major_refutation",
+     "item": "sample:c1"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review-verify/samples/negative/verdict_level_severity_mismatch.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-review-verify.level_severity_mismatch",
+     "item": "sample:c1",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-review-verify.level_severity_mismatch",
+     "item": "sample:c1",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review-verify/samples/negative/verdict_partial_without_change.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-review-verify.partial_without_change",
+     "item": "sample:c1"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-review-verify.partial_without_change",
+     "item": "sample:c1"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review-verify/samples/negative/verdict_pass_copied_quote.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-review-verify.pass_without_evidence",
+     "item": "sample:c1"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-review-verify.pass_without_evidence",
+     "item": "sample:c1"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review-verify/samples/negative/verdict_pass_inconsistent.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-review-verify.pass_with_refuted",
+     "item": "sample:c1",
+     "tier": "blocking"
+    },
+    {
+     "verdict": "refute",
+     "code": "case-review-verify.pass_with_new_finding",
+     "item": "sample:c1"
+    },
+    {
+     "verdict": "refute",
+     "code": "case-review-verify.pass_level_changed",
+     "item": "sample:c1"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-review-verify.pass_with_refuted",
+     "item": "sample:c1",
+     "tier": "blocking"
+    },
+    {
+     "verdict": "fail",
+     "code": "case-review-verify.pass_with_new_finding",
+     "item": "sample:c1"
+    },
+    {
+     "verdict": "fail",
+     "code": "case-review-verify.pass_level_changed",
+     "item": "sample:c1"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review-verify/samples/negative/verdict_pass_location_only.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-review-verify.pass_without_evidence",
+     "item": "sample:c1"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-review-verify.pass_without_evidence",
+     "item": "sample:c1"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review-verify/samples/negative/verdict_pass_partial.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-review-verify.pass_with_partial",
+     "item": "sample:c1",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-review-verify.pass_with_partial",
+     "item": "sample:c1",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review-verify/samples/negative/verdict_pass_unverified.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-review-verify.pass_with_unverified",
+     "item": "sample:c1"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-review-verify.pass_with_unverified",
+     "item": "sample:c1"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review-verify/samples/negative/verdict_pass_without_evidence.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-review-verify.pass_without_evidence",
+     "item": "sample:c2"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-review-verify.pass_without_evidence",
+     "item": "sample:c2"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review-verify/samples/negative/verdict_severity_missing.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-review-verify.severity_missing",
+     "item": "sample:c1",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-review-verify.severity_missing",
+     "item": "sample:c1",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review-verify/samples/positive/claims_agree.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "sample:c1"
+    },
+    {
+     "verdict": "support",
+     "item": "sample:c1"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "sample:c1"
+    },
+    {
+     "verdict": "pass",
+     "item": "sample:c1"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review-verify/samples/positive/dispositions_complete.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "sample:c1",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "sample:c1",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review-verify/samples/positive/dispositions_nothing.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "sample:c2"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "sample:c2"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review-verify/samples/positive/scope_frozen.json",
+   "old": [
+    {
+     "verdict": "support",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review-verify/samples/positive/suggestion_case.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "sample:c1",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "sample:c1",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review-verify/samples/positive/suggestion_none.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "sample:c1",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "sample:c1",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review-verify/samples/positive/suggestion_subitem.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "sample:c1",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "sample:c1",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review-verify/samples/positive/verdict_fail.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "sample:c2"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "sample:c2"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review-verify/samples/positive/verdict_partial.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "sample:c1"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "sample:c1"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review-verify/samples/positive/verdict_partial_refuted_minor.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "sample:c1"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "sample:c1"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review-verify/samples/positive/verdict_pass.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "sample:c1",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "sample:c1",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review/samples/negative/cited_negative_case.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "core.catalog.param_out_of_range",
+     "item": "sample:n1",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "core.catalog.param_out_of_range",
+     "item": "sample:n1",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review/samples/negative/cited_out_of_range.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "core.catalog.param_out_of_range",
+     "item": "sample:c1",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "core.catalog.param_out_of_range",
+     "item": "sample:c1",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review/samples/negative/claims_contradicted.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "core.catalog.membership_contradicted",
+     "item": "sample:c1",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "core.catalog.membership_contradicted",
+     "item": "sample:c1",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review/samples/negative/expected_quality_changed.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-review.quote_missing",
+     "item": "sample:c1",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-review.quote_missing",
+     "item": "sample:c1",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review/samples/negative/level_minor_band_mismatch.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-review.level_severity_mismatch",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-review.level_severity_mismatch",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review/samples/negative/level_missing.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-review.level_missing",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-review.level_missing",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review/samples/negative/negative_command_missing.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-review.negative_command_missing",
+     "item": "sample:n1",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-review.negative_command_missing",
+     "item": "sample:n1",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review/samples/negative/node_ids_shared.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "core.structure.duplicate_key",
+     "item": "sample:c1",
+     "tier": "advisory"
+    },
+    {
+     "verdict": "refute",
+     "code": "core.structure.duplicate_key",
+     "item": "sample:c2",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "core.structure.duplicate_key",
+     "item": "sample:c1",
+     "tier": "advisory"
+    },
+    {
+     "verdict": "fail",
+     "code": "core.structure.duplicate_key",
+     "item": "sample:c2",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review/samples/negative/quotes_changed.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "QUOTE_MISMATCH",
+     "item": "sample:c1"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "QUOTE_MISMATCH",
+     "item": "sample:c1"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review/samples/negative/quotes_whitespace_changed.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "QUOTE_MISMATCH",
+     "item": "sample:c1",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "QUOTE_MISMATCH",
+     "item": "sample:c1",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review/samples/negative/scan_out_of_range.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "core.catalog.param_out_of_range",
+     "item": "sample:c1",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "core.catalog.param_out_of_range",
+     "item": "sample:c1",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review/samples/negative/scope_conflict.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-review.scope_conflict",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-review.scope_conflict",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review/samples/negative/severity_missing.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-review.severity_missing",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-review.severity_missing",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review/samples/negative/sources_cited_line_variant.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-review.command_not_in_case",
+     "item": "sample:c1",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-review.command_not_in_case",
+     "item": "sample:c1",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review/samples/negative/sources_command_not_in_case.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-review.command_not_in_case",
+     "item": "sample:c1",
+     "tier": "blocking"
+    },
+    {
+     "verdict": "refute",
+     "code": "case-review.command_not_in_case",
+     "item": "sample:c1",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-review.command_not_in_case",
+     "item": "sample:c1",
+     "tier": "blocking"
+    },
+    {
+     "verdict": "fail",
+     "code": "case-review.command_not_in_case",
+     "item": "sample:c1",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review/samples/negative/sources_hint_only.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-review.hint_only",
+     "item": "sample:c1",
+     "tier": "blocking"
+    },
+    {
+     "verdict": "refute",
+     "code": "case-review.location_missing",
+     "item": "sample:c1",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-review.hint_only",
+     "item": "sample:c1",
+     "tier": "blocking"
+    },
+    {
+     "verdict": "fail",
+     "code": "case-review.location_missing",
+     "item": "sample:c1",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review/samples/negative/sources_quote_missing.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-review.quote_missing",
+     "item": "sample:c1",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-review.quote_missing",
+     "item": "sample:c1",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review/samples/negative/structure_defects.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "core.structure.duplicate_key",
+     "item": "sample:c1",
+     "tier": "blocking"
+    },
+    {
+     "verdict": "refute",
+     "code": "core.structure.required_empty",
+     "item": "sample:c2",
+     "tier": "blocking"
+    },
+    {
+     "verdict": "refute",
+     "code": "core.structure.duplicate_key",
+     "item": "sample:c3",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "core.structure.duplicate_key",
+     "item": "sample:c1",
+     "tier": "blocking"
+    },
+    {
+     "verdict": "fail",
+     "code": "core.structure.required_empty",
+     "item": "sample:c2",
+     "tier": "blocking"
+    },
+    {
+     "verdict": "fail",
+     "code": "core.structure.duplicate_key",
+     "item": "sample:c3",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review/samples/negative/structure_priority.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "core.structure.type_mismatch",
+     "item": "sample:c1"
+    },
+    {
+     "verdict": "refute",
+     "code": "core.structure.type_mismatch",
+     "item": "sample:c2"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "core.structure.type_mismatch",
+     "item": "sample:c1"
+    },
+    {
+     "verdict": "fail",
+     "code": "core.structure.type_mismatch",
+     "item": "sample:c2"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review/samples/negative/tags_variant.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "case-review.tag_variant",
+     "item": "sample:c1",
+     "tier": "advisory"
+    },
+    {
+     "verdict": "refute",
+     "code": "case-review.tag_variant",
+     "item": "sample:c2",
+     "tier": "advisory"
+    },
+    {
+     "verdict": "refute",
+     "code": "case-review.tag_variant",
+     "item": "sample:c3",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "case-review.tag_variant",
+     "item": "sample:c1",
+     "tier": "advisory"
+    },
+    {
+     "verdict": "fail",
+     "code": "case-review.tag_variant",
+     "item": "sample:c2",
+     "tier": "advisory"
+    },
+    {
+     "verdict": "fail",
+     "code": "case-review.tag_variant",
+     "item": "sample:c3",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review/samples/positive/cited_none.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "sample:c1"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "sample:c1"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review/samples/positive/cited_not_in_case.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "sample:c1"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "sample:c1"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review/samples/positive/cited_valid.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "sample:c1"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "sample:c1"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review/samples/positive/claims_agree.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "sample:c1"
+    },
+    {
+     "verdict": "support",
+     "item": "sample:c1"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "sample:c1"
+    },
+    {
+     "verdict": "pass",
+     "item": "sample:c1"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review/samples/positive/expected_quality_exact.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "sample:c1",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "sample:c1",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review/samples/positive/level_major_band.json",
+   "old": [
+    {
+     "verdict": "support",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review/samples/positive/negative_command_present.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "sample:n1",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "sample:n1",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review/samples/positive/node_ids_unique.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "sample:c1",
+     "tier": "advisory"
+    },
+    {
+     "verdict": "support",
+     "item": "sample:c2",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "sample:c1",
+     "tier": "advisory"
+    },
+    {
+     "verdict": "pass",
+     "item": "sample:c2",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review/samples/positive/quotes_verbatim.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "sample:c1"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "sample:c1"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review/samples/positive/scan_valid.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "sample:c1",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "sample:c1",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review/samples/positive/scope_frozen.json",
+   "old": [
+    {
+     "verdict": "support",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review/samples/positive/sources_cited_line.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "sample:c1",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "sample:c1",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review/samples/positive/sources_product.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "sample:c1",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "sample:c1",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review/samples/positive/structure_clean.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "sample:c1"
+    },
+    {
+     "verdict": "support",
+     "item": "sample:c2"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "sample:c1"
+    },
+    {
+     "verdict": "pass",
+     "item": "sample:c2"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/case-review/samples/positive/tags_consistent.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "sample:c1",
+     "tier": "advisory"
+    },
+    {
+     "verdict": "support",
+     "item": "sample:c2",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "sample:c1",
+     "tier": "advisory"
+    },
+    {
+     "verdict": "pass",
+     "item": "sample:c2",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/criterion-review/samples/negative/missing.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "criterion-review.form",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "criterion-review.form",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/criterion-review/samples/negative/source.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "criterion-review.form",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "criterion-review.form",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/criterion-review/samples/positive/accept.json",
+   "old": [
+    {
+     "verdict": "support",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/criterion-review/samples/positive/reject.json",
+   "old": [
+    {
+     "verdict": "support",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/defect-to-case/samples/negative/commands_out_of_range.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "core.catalog.param_out_of_range",
+     "item": "74001",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "core.catalog.param_out_of_range",
+     "item": "74001",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/defect-to-case/samples/negative/duplicate_found.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "defect-to-case.duplicate_case",
+     "item": "74001",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "defect-to-case.duplicate_case",
+     "item": "74001",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/defect-to-case/samples/negative/duplicate_unknown_entries.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "defect-to-case.duplicate_case",
+     "item": "74001",
+     "tier": "advisory"
+    },
+    {
+     "verdict": "unknown",
+     "reason": "integrity_unproven",
+     "item": "74001",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "defect-to-case.duplicate_case",
+     "item": "74001",
+     "tier": "advisory"
+    },
+    {
+     "verdict": "inconc",
+     "reason": "integrity_unproven",
+     "item": "74001",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/defect-to-case/samples/negative/fixed_status_known.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "defect-to-case.not_fixed",
+     "item": "74001",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "defect-to-case.not_fixed",
+     "item": "74001",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/defect-to-case/samples/negative/negative_accepted.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "defect-to-case.shape_invalid",
+     "item": "74001",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "defect-to-case.shape_invalid",
+     "item": "74001",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/defect-to-case/samples/negative/quotes_mismatch.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "QUOTE_MISMATCH",
+     "item": "74001",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "QUOTE_MISMATCH",
+     "item": "74001",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/defect-to-case/samples/negative/reading_unsupported_entity.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "defect-to-case.expect_not_in_quote",
+     "item": "74001",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "defect-to-case.expect_not_in_quote",
+     "item": "74001",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/defect-to-case/samples/negative/refutation_contradicted.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "core.catalog.membership_contradicted",
+     "item": "74001"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "core.catalog.membership_contradicted",
+     "item": "74001"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/defect-to-case/samples/negative/shape_invalid.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "defect-to-case.shape_invalid",
+     "item": "74001",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "defect-to-case.shape_invalid",
+     "item": "74001",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/defect-to-case/samples/negative/sources_forbidden.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "defect-to-case.quote_source_forbidden",
+     "item": "74001",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "defect-to-case.quote_source_forbidden",
+     "item": "74001",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/defect-to-case/samples/positive/commands_valid.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "74001"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "74001"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/defect-to-case/samples/positive/duplicate_none.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "74001"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "74001"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/defect-to-case/samples/positive/fixed_status_declared.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "74001",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "74001",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/defect-to-case/samples/positive/quotes_verbatim.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "74001"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "74001"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/defect-to-case/samples/positive/reading_grounded.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "74001"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "74001"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/defect-to-case/samples/positive/refutation_expected.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "74001"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "74001"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/defect-to-case/samples/positive/refutation_valid.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "74001"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "74001"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/defect-to-case/samples/positive/shape_clean.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "74001"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "74001"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/defect-to-case/samples/positive/sources_allowed.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "74001",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "74001",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/knowledge-contribution/samples/negative/quotes_bad.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "QUOTE_MISMATCH"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "QUOTE_MISMATCH"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/knowledge-contribution/samples/negative/relation_bad.json",
+   "old": [
+    {
+     "verdict": "support"
+    },
+    {
+     "verdict": "refute",
+     "code": "QUOTE_MISMATCH"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass"
+    },
+    {
+     "verdict": "fail",
+     "code": "QUOTE_MISMATCH"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/knowledge-contribution/samples/negative/shape_bad.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "core.structure.required_empty"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "core.structure.required_empty"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/knowledge-contribution/samples/positive/quotes_good.json",
+   "old": [
+    {
+     "verdict": "support"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/knowledge-contribution/samples/positive/relation_good.json",
+   "old": [
+    {
+     "verdict": "support"
+    },
+    {
+     "verdict": "support"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass"
+    },
+    {
+     "verdict": "pass"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/knowledge-contribution/samples/positive/shape_good.json",
+   "old": [
+    {
+     "verdict": "support"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/maintenance-sweep/samples/negative/command-changed.json",
+   "old": [
+    {
+     "verdict": "support",
+     "tier": "advisory"
+    },
+    {
+     "verdict": "refute",
+     "code": "maintenance-sweep.case.command_changed",
+     "item": "doc-1:n1",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "tier": "advisory"
+    },
+    {
+     "verdict": "fail",
+     "code": "maintenance-sweep.case.command_changed",
+     "item": "doc-1:n1",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/maintenance-sweep/samples/negative/command-removed.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "maintenance-sweep.case.command_removed",
+     "item": "doc-1:n1",
+     "tier": "blocking"
+    },
+    {
+     "verdict": "unknown",
+     "reason": "missing_input",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "maintenance-sweep.case.command_removed",
+     "item": "doc-1:n1",
+     "tier": "blocking"
+    },
+    {
+     "verdict": "inconc",
+     "reason": "missing_input",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/maintenance-sweep/samples/positive/command-still-there.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "doc-1:n1",
+     "tier": "blocking"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "doc-1:n1",
+     "tier": "blocking"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/maintenance-sweep/samples/positive/definition-unchanged.json",
+   "old": [
+    {
+     "verdict": "support",
+     "tier": "advisory"
+    },
+    {
+     "verdict": "support",
+     "item": "doc-1:n1",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "tier": "advisory"
+    },
+    {
+     "verdict": "pass",
+     "item": "doc-1:n1",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/quality-board/samples/negative/counts-inconsistent.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "quality-board.counts_inconsistent",
+     "item": "10.6.1/HA",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "quality-board.counts_inconsistent",
+     "item": "10.6.1/HA",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/quality-board/samples/negative/thresholds-exceeded.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "quality-board.missing_expected",
+     "item": "10.6.1/WebUI",
+     "tier": "advisory"
+    },
+    {
+     "verdict": "refute",
+     "code": "quality-board.vague_expected",
+     "item": "10.6.1/WebUI",
+     "tier": "advisory"
+    },
+    {
+     "verdict": "refute",
+     "code": "quality-board.negative_share",
+     "item": "10.6.1/WebUI",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "quality-board.missing_expected",
+     "item": "10.6.1/WebUI",
+     "tier": "advisory"
+    },
+    {
+     "verdict": "fail",
+     "code": "quality-board.vague_expected",
+     "item": "10.6.1/WebUI",
+     "tier": "advisory"
+    },
+    {
+     "verdict": "fail",
+     "code": "quality-board.negative_share",
+     "item": "10.6.1/WebUI",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/quality-board/samples/negative/total-undercount.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "quality-board.total_undercount",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "quality-board.total_undercount",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/quality-board/samples/positive/board-with-metrics.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "10.6.1/SSL",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "10.6.1/SSL",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/quality-board/samples/positive/totals-consistent.json",
+   "old": [
+    {
+     "verdict": "support",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/quality-board/samples/positive/within-thresholds.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "10.6.1/SSL",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "10.6.1/SSL",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/regression-scope/samples/negative/not-in-scope.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "regression-scope.not_in_scope",
+     "item": "doc-1:n1",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "regression-scope.not_in_scope",
+     "item": "doc-1:n1",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/regression-scope/samples/negative/uncovered-overlap.json",
+   "old": [
+    {
+     "verdict": "support",
+     "tier": "advisory"
+    },
+    {
+     "verdict": "refute",
+     "code": "regression-scope.not_uncovered",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "tier": "advisory"
+    },
+    {
+     "verdict": "fail",
+     "code": "regression-scope.not_uncovered",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/regression-scope/samples/positive/covered-paths.json",
+   "old": [
+    {
+     "verdict": "support",
+     "tier": "advisory"
+    },
+    {
+     "verdict": "support",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "tier": "advisory"
+    },
+    {
+     "verdict": "pass",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/regression-scope/samples/positive/in-scope.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "doc-1:n1",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "doc-1:n1",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/story-traceability/samples/negative/counts.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "story-traceability.count_mismatch",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "story-traceability.count_mismatch",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/story-traceability/samples/negative/traced.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "story-traceability.join_mismatch",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "story-traceability.join_mismatch",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/story-traceability/samples/positive/counts.json",
+   "old": [
+    {
+     "verdict": "support",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/story-traceability/samples/positive/traced.json",
+   "old": [
+    {
+     "verdict": "support",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/template-gap/samples/negative/command_absent.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "template-gap.not_indexed",
+     "item": "900001",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "template-gap.not_indexed",
+     "item": "900001",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/template-gap/samples/negative/command_none.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "template-gap.no_commands",
+     "item": "900001",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "template-gap.no_commands",
+     "item": "900001",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/template-gap/samples/negative/command_rule_mismatch.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "template-gap.case_rule_mismatch",
+     "item": "900001",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "template-gap.case_rule_mismatch",
+     "item": "900001",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/template-gap/samples/negative/command_shortfall.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "template-gap.command_shortfall",
+     "item": "900001",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "template-gap.command_shortfall",
+     "item": "900001",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/template-gap/samples/negative/command_upload.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "template-gap.not_indexed",
+     "item": "900001",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "template-gap.not_indexed",
+     "item": "900001",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/template-gap/samples/negative/coverage-blank-reason.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "template-gap.category_invalid",
+     "item": "880001",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "template-gap.category_invalid",
+     "item": "880001",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/template-gap/samples/negative/coverage-nothing-covered.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "template-gap.category_shortfall",
+     "item": "880001",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "template-gap.category_shortfall",
+     "item": "880001",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/template-gap/samples/negative/coverage-one-missing.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "template-gap.category_shortfall",
+     "item": "880001",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "template-gap.category_shortfall",
+     "item": "880001",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/template-gap/samples/negative/coverage-other-category-missing.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "template-gap.category_shortfall",
+     "item": "880001",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "template-gap.category_shortfall",
+     "item": "880001",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/template-gap/samples/negative/tag-declaration.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "template-gap.undeclared_tag",
+     "item": "synthetic-document",
+     "tier": "advisory"
+    },
+    {
+     "verdict": "unknown",
+     "reason": "missing_input",
+     "item": "synthetic-document",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "template-gap.undeclared_tag",
+     "item": "synthetic-document",
+     "tier": "advisory"
+    },
+    {
+     "verdict": "inconc",
+     "reason": "missing_input",
+     "item": "synthetic-document",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/template-gap/samples/positive/command_all.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "900001",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "900001",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/template-gap/samples/positive/command_skip.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "900001",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "900001",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/template-gap/samples/positive/coverage-all-covered.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "880001",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "880001",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/template-gap/samples/positive/coverage-skipped-with-reason.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "880001",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "880001",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/template-gap/samples/positive/tag-declaration.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "synthetic-document",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "synthetic-document",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/test-bed/samples/negative/acquire-mismatch.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "test-bed.acquire_mismatch",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "test-bed.acquire_mismatch",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/test-bed/samples/negative/facts-mismatch.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "test-bed.facts_mismatch",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "test-bed.facts_mismatch",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/test-bed/samples/negative/force_release-negative.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "test-bed.force_release_mismatch",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "test-bed.force_release_mismatch",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/test-bed/samples/negative/help-mismatch.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "test-bed.help_mismatch",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "test-bed.help_mismatch",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/test-bed/samples/negative/read-mismatch.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "test-bed.read_mismatch",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "test-bed.read_mismatch",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/test-bed/samples/negative/register-negative.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "test-bed.register_mismatch",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "test-bed.register_mismatch",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/test-bed/samples/negative/release-mismatch.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "test-bed.release_mismatch",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "test-bed.release_mismatch",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/test-bed/samples/negative/search-build-mismatch.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "test-bed.search_mismatch",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "test-bed.search_mismatch",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/test-bed/samples/negative/search-mismatch.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "test-bed.search_mismatch",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "test-bed.search_mismatch",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/test-bed/samples/negative/unregister-negative.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "test-bed.unregister_mismatch",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "test-bed.unregister_mismatch",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/test-bed/samples/positive/acquire-support.json",
+   "old": [
+    {
+     "verdict": "support",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/test-bed/samples/positive/facts-support.json",
+   "old": [
+    {
+     "verdict": "support",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/test-bed/samples/positive/force_release-positive.json",
+   "old": [
+    {
+     "verdict": "support",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/test-bed/samples/positive/help-support.json",
+   "old": [
+    {
+     "verdict": "support",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/test-bed/samples/positive/read-support.json",
+   "old": [
+    {
+     "verdict": "support",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/test-bed/samples/positive/register-positive.json",
+   "old": [
+    {
+     "verdict": "support",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/test-bed/samples/positive/release-support.json",
+   "old": [
+    {
+     "verdict": "support",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/test-bed/samples/positive/search-build-support.json",
+   "old": [
+    {
+     "verdict": "support",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/test-bed/samples/positive/search-support.json",
+   "old": [
+    {
+     "verdict": "support",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/test-bed/samples/positive/unregister-positive.json",
+   "old": [
+    {
+     "verdict": "support",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/traceability/samples/negative/count-mismatch.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "traceability.count_mismatch",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "traceability.count_mismatch",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/traceability/samples/negative/join-mismatch.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "traceability.join_mismatch",
+     "item": "71021",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "traceability.join_mismatch",
+     "item": "71021",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/traceability/samples/negative/status-conflict.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "traceability.status_conflict",
+     "item": "71011",
+     "tier": "advisory"
+    },
+    {
+     "verdict": "unknown",
+     "reason": "missing_input",
+     "item": "71012",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "traceability.status_conflict",
+     "item": "71011",
+     "tier": "advisory"
+    },
+    {
+     "verdict": "inconc",
+     "reason": "missing_input",
+     "item": "71012",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/traceability/samples/negative/system-collision.json",
+   "old": [
+    {
+     "verdict": "refute",
+     "code": "traceability.id_collision",
+     "item": "bugzilla:71061",
+     "tier": "advisory"
+    },
+    {
+     "verdict": "refute",
+     "code": "traceability.id_collision",
+     "item": "plm:71061",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "fail",
+     "code": "traceability.id_collision",
+     "item": "bugzilla:71061",
+     "tier": "advisory"
+    },
+    {
+     "verdict": "fail",
+     "code": "traceability.id_collision",
+     "item": "plm:71061",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/traceability/samples/positive/counts-consistent.json",
+   "old": [
+    {
+     "verdict": "support",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "tier": "advisory"
+    }
+   ]
+  },
+  {
+   "path": "packs/workflow/traceability/samples/positive/traced-with-cases.json",
+   "old": [
+    {
+     "verdict": "support",
+     "item": "71001",
+     "tier": "advisory"
+    },
+    {
+     "verdict": "support",
+     "item": "71002",
+     "tier": "advisory"
+    }
+   ],
+   "current": [
+    {
+     "verdict": "pass",
+     "item": "71001",
+     "tier": "advisory"
+    },
+    {
+     "verdict": "pass",
+     "item": "71002",
+     "tier": "advisory"
+    }
+   ]
+  }
+ ]
+}

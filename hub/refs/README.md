@@ -555,3 +555,7 @@ to count every occurrence, including overlaps, while retaining only a bounded pa
 uses 32). UTF-8 offsets and line numbers refer to the supplied decoded fragment, not implicitly to raw file bytes. No
 whitespace folding, normalization, parser syntax or `verifyQuote` behavior changes. Knowledge owns source authorization,
 integrity resolution and post-parser rechecks; this helper's matches alone establish no reading or evidence permission.
+
+## References into records of the older vocabulary (decision 206)
+
+`RecordRead.body` is the record as stored: the digest of a `rec:` reference is recomputed over it. When the stored body is older, the reader also gives `current`, the same body in the current vocabulary, and the pointer of the reference is followed in `current` after `translateRecordPointer` (`contracts/src/stored-vocabulary.ts`) has given the places an older pointer named their current names (`#/partitions/delivered/2` is `#/partitions/accepted/2`, `.../terminal` is `.../verdict`, `.../qualifier/nature` is `.../qualifier/epistemic`); a pointer already in the current words is the same. A place the conversion merged (the count of `no_verdict` rounds, now counted with `incomplete` under `inconc`) is not found, not guessed. The text a `rec:` reference gives is that of the converted value.
