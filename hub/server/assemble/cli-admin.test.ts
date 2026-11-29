@@ -15,7 +15,7 @@ import { repositorySkillVersion } from '../../testing/skills.ts';
 // temporary directory. Every line printed, the assemblies' log lines included, is scanned for secrets.
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
-import { chmod, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { chmod, cp, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
@@ -1020,7 +1020,7 @@ describe('pack publish --dry-run', () => {
 });
 
 describe('pack', () => {
-  test('publishing a workflow version names the enabled executors that name another version of its verification function', async () => {
+  test('publishing a workflow version takes its enabled executors along: one that names an older version of a check the version still has follows it, one that cannot is told why (decision 204)', async () => {
     const admin = await setup();
     await expectOk(admin, ['pack', 'grant-publish', '根管理员']);
     const base = executorDefinition('http://127.0.0.1:9/mcp');
@@ -1028,15 +1028,48 @@ describe('pack', () => {
       const by = (await kit.principals.findByName('根管理员'))!;
       const registry = new ExecutorRegistry(kit);
       const add = async (warrant: string, enabled = true) => (await registry.add(by, { ...base, enabled, credential: '${secret:DEMO_EXECUTOR_KEY}', proof: { ...base.proof, package: 'demo-check', warrant_id: warrant } })).id;
-      return { behind: await add('demo-check.sheet_verified@0.9.0'), current: await add('demo-check.sheet_verified@1.0.0'), off: await add('demo-check.sheet_verified@0.9.0', false) };
+      return { behind: await add('demo-check.titles@0.9.0'), current: await add('demo-check.titles@1.0.0'), off: await add('demo-check.titles@0.9.0', false), gone: await add('demo-check.no_such_check@0.9.0') };
     });
+    const sources = () => withKit(admin, async (kit) => new Map((await new ExecutorRegistry(kit).sources((await kit.principals.findByName('根管理员'))!)).map((entry) => [entry.id, entry.source as unknown as Record<string, any>])));
+    const before = await sources();
     const published = await expectOk(admin, ['pack', 'publish', packs.review]);
     assert.match(published.text, /已发布 demo-check@1\.0\.0/);
-    assert.ok(published.out.includes(`测试环境 synthetic-bed 的执行器 ${ids.behind}：指定的核验函数是 demo-check.sheet_verified@0.9.0，工作流 demo-check 现行的版本是 1.0.0；1.0.0 核验的结果在这个执行器上不放行上机验证。更新：对这个执行器执行 circle-hub executor update，把定义里的 /proof/warrant_id 改成 demo-check.sheet_verified@1.0.0（新版本改了检查名时以新版本的为准），并核对定义里随版本变化的其余部分`), published.text);
+    assert.ok(published.out.includes(`测试环境 synthetic-bed 的执行器 ${ids.behind}：指定的核验函数由 demo-check.titles@0.9.0 改为 demo-check.titles@1.0.0`), published.text);
+    assert.ok(published.out.includes(`测试环境 synthetic-bed 的执行器 ${ids.gone}：指定的核验函数是 demo-check.no_such_check@0.9.0，demo-check 1.0.0 里没有检查 no_such_check，登记没有改；1.0.0 核验的结果在这个执行器上不放行上机验证。更新：按 1.0.0 的检查名改定义里的 /proof/warrant_id，再执行 circle-hub executor update ${ids.gone} <定义文件>`), published.text);
     assert.ok(!published.text.includes(ids.current) && !published.text.includes(ids.off), 'an executor that names this version, and a disabled one, are not mentioned');
-    // The same publication again changes nothing and still says which executor is behind; another workflow's publication says nothing of it.
-    assert.ok((await expectOk(admin, ['pack', 'publish', packs.review])).text.includes(ids.behind));
+    // The definition that followed differs in the one field; the others are what they were.
+    const after = await sources();
+    assert.deepEqual(after.get(ids.behind), { ...before.get(ids.behind), proof: { ...before.get(ids.behind)!.proof, warrant_id: 'demo-check.titles@1.0.0' } });
+    for (const id of [ids.current, ids.off, ids.gone]) assert.deepEqual(after.get(id), before.get(id), id);
+    // The same publication again has nothing left to take along and still says which executor stays behind; another workflow's publication says nothing of them.
+    const again = await expectOk(admin, ['pack', 'publish', packs.review]);
+    assert.ok(!again.text.includes(ids.behind) && again.text.includes(ids.gone), again.text);
     assert.ok(!(await expectOk(admin, ['pack', 'publish', packs.agile])).text.includes('指定的核验函数'));
+  });
+
+  test('publishing a new version of an installed generic skill moves the installation to it; a skill nobody installed is only pointed out (decision 204)', async () => {
+    const admin = await setup();
+    await expectOk(admin, ['pack', 'grant-publish', '根管理员']);
+    const version = await repositorySkillVersion('xml-format'), [major, minor, patch] = version.split('.').map(Number), next = `${major}.${minor}.${patch! + 1}`;
+    const first = await expectOk(admin, ['pack', 'publish', packs.xml]);
+    assert.ok(first.out.some((line) => line.startsWith('通用技能 xml-format 没有安装：') && line.endsWith(`circle-hub pack install xml-format@${version}`)), first.text);
+    await expectOk(admin, ['pack', 'install', `xml-format@${version}`]);
+    // The next version: the same files under a higher version number.
+    const bumped = join(packRoot, 'xml-format-next');
+    await cp(packs.xml, bumped, { recursive: true });
+    await writeFile(join(bumped, 'pack.json'), JSON.stringify({ ...JSON.parse(await readFile(join(bumped, 'pack.json'), 'utf8')), version: next }, null, 2) + '\n');
+    const installedDigest = () => withKit(admin, async (kit) => (await kit.authorizations.latest('assign', '*', 'xml-format'))?.body.bound ?? null);
+    const old = await installedDigest();
+    const second = await expectOk(admin, ['pack', 'publish', bumped]);
+    assert.match(second.text, new RegExp(`已发布 xml-format@${next.replaceAll('.', '\\.')}`));
+    assert.ok(second.out.includes(`通用技能 xml-format 已安装的版本由 ${version} 换成 ${next}`), second.text);
+    const now = await installedDigest();
+    assert.ok(now !== null && now !== old, 'the installation is bound to the new version');
+    assert.match(second.text, new RegExp(`摘要 ${now}`));
+    // Published again, the version is already the installed one: nothing is said and nothing is written.
+    const third = await expectOk(admin, ['pack', 'publish', bumped]);
+    assert.ok(!third.text.includes('已安装'), third.text);
+    assert.equal(await installedDigest(), now);
   });
 
   test('a publication stands when the executors cannot be read: one line says what was not checked', async (t) => {

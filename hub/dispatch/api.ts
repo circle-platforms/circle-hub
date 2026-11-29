@@ -40,4 +40,4 @@ export { readEnvironmentReadiness, createEnvironmentReadiness, type EnvironmentR
 
 export { ExecutorNames } from './executor-names.ts';
 
-export { staleWarrant } from './warrant-version.ts';
+export { packWarrant, staleWarrant, versionOrder } from './warrant-version.ts';

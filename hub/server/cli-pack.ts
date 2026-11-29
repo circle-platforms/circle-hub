@@ -22,6 +22,7 @@ import { CliError, UsageError } from './errors.ts';
 import { parse, decided } from './cli-arguments.ts';
 import type { Session } from './cli-session.ts';
 import { staleExecutorLines } from './cli-job.ts';
+import { followSkill, followWorkflow } from './publication-follow.ts';
 export const PACK_USAGE =
   'pack install <通用技能@版本> | uninstall <通用技能> | publish <目录> [--stage] [--dry-run] [--answer-request <请求摘要> ...] | grant-publish <用户> | revoke-publish <用户> | transfer <包> <用户> [--reason=<理由>] | assign <用户> <工作流> | assign <工作流> --team=<团队名或ID> | unassign <用户> <工作流> | unassign <工作流> --team=<团队名或ID> | activate <产品知识来源> | deactivate <产品知识来源> | list | shapes <工作流>';
 function problemLine(problem: PackProblem): string {
@@ -251,10 +252,22 @@ export async function packCommand(session: Session, args: readonly string[]): Pr
         for (const warning of outcome.report.warnings) session.err(`注意：${problemLine(warning).slice(2)}`);
         if (version.kind === 'product' && !(await hub.registry.isActive(version.id))) session.out(`产品知识来源启用后才生效：circle-hub pack activate ${version.id}`);
         if (version.kind === 'workflow') session.out(`工作流对启用的管理员默认可用；普通成员分配后可用：circle-hub pack assign <用户> ${version.id}`);
-        if (version.kind === 'workflow') {
-          // The publication stands whatever this read does: an executor that still names another version is only pointed out.
+        if (version.kind === 'skill') {
+          // What the publication takes along (decision 204): the installed version of this skill moves to the one just published.
           try {
-            for (const line of await staleExecutorLines(hub.records, admin, version.id, (await hub.registry.latestVersion(version.id))?.version ?? null)) session.out(line);
+            for (const line of await followSkill(hub.registry, admin, version)) session.out(line);
+          } catch {
+            session.err(`注意：没有读到通用技能的安装状态，已安装的版本没有随这次发布更换；用 circle-hub pack install ${ref} 安装`);
+          }
+        }
+        if (version.kind === 'workflow') {
+          // The publication stands whatever happens here. When this version is the one in use, the executors of the workflow
+          // follow it (decision 204); an executor that cannot is told why. Another version only has the stale ones pointed out.
+          try {
+            const inUse = (await hub.registry.latestVersion(version.id))?.version ?? null;
+            const opened = inUse === version.version ? await hub.registry.open(version.digest) : null;
+            if (opened !== null) for (const line of await followWorkflow(hub.executorRegistry, opened, admin)) session.out(line);
+            else for (const line of await staleExecutorLines(hub.records, admin, version.id, inUse)) session.out(line);
           } catch {
             session.err('注意：没有读到执行器登记或工作流现行的版本，没有核对执行器指定的核验函数是不是现行版本的；用 circle-hub executor list 核对');
           }

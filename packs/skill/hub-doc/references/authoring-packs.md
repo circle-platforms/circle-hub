@@ -125,7 +125,7 @@ circle-hub pack publish <组合包根目录> --stage
 
 - Hub 服务端通过 `discoverPackBundle` / `planPackBundle` 递归扫描最多 8 层（上限 128 个包），校验证明 `dependencies`、`embeds` 与 `from_runs` 依赖闭包完整；
 - 若出现**重复版本**、**循环依赖**或**缺失未发布的依赖包**，整批发布在预检阶段直接拒收；
-- 验证通过后按被依赖包优先的拓扑顺序先行逐个完成预检（任一不通过则全部回滚不写入），全部无误后再依次落盘发布。若包含被直接引用的通用技能包，发布后按需运行 `circle-hub pack install <通用技能>@<版本>`。
+- 验证通过后按被依赖包优先的拓扑顺序先行逐个完成预检（任一不通过则全部回滚不写入），全部无误后再依次落盘发布。若包含被直接引用的通用技能包，第一次发布后按需运行 `circle-hub pack install <通用技能>@<版本>`；已经安装的通用技能，发布更高的版本时安装随之换到新版本。
 
 ### 2. 单版本不可变与已下线版本隔离（`05-2`）
 
@@ -170,7 +170,7 @@ circle-hub pack publish <组合包根目录> --stage
    ```sh
    circle-hub pack publish <包或组合包目录> --stage
    # 按包类型完成后续启用/分配：
-   circle-hub pack install <通用技能>@<版本>              # 通用技能（需要安装供工作流/成员选用时）
+   circle-hub pack install <通用技能>@<版本>              # 通用技能（第一次安装；以后发布更高的版本，安装随之更换）
    circle-hub pack activate <产品包ID>                    # 产品包（对 Hub 启用）
    circle-hub pack assign <工作流ID> --team=<团队名或ID>  # 工作流分配给团队
    circle-hub pack assign <用户名> <工作流ID>             # 工作流分配给个人

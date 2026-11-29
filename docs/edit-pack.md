@@ -89,7 +89,7 @@ export CIRCLE_HUB_DATA_DIR=<数据根>
 | 改的是哪类包 | 发布后必须怎么做 |
 |---|---|
 | **工作流（`workflow`）** | 团队/个人分配绑定的是包 ID（例如 `test-bed`），新版本发布后已分配的用户自动可见新版，无需重复执行 `pack assign`。要让客户端停止使用旧版，再执行退役命令：<br>`./bin/circle-hub pack retire test-bed@1.3.2`<br>（已有的旧运行仍可照常读取和完成） |
-| **通用技能（`skill`）** | 仅发布不会自动切版本，必须显式安装新精确版本：<br>`./bin/circle-hub pack install <技能ID>@<新版本>`<br>若这个技能被宿主工作流通过 `embeds` 内嵌，继续看下文**第三节**。 |
+| **通用技能（`skill`）** | 这个技能已经安装时，发布更高的版本就把安装换到新版本，输出里有一行“已安装的版本由 … 换成 …”（决定 204）；换不了时输出写明原因，改正后执行 `./bin/circle-hub pack install <技能ID>@<新版本>`。从没安装过的技能要先安装一次。<br>若这个技能被宿主工作流通过 `embeds` 内嵌，继续看下文**第三节**。 |
 | **产品知识来源（`product`）** | 若该产品尚未启用，执行 `./bin/circle-hub pack activate <产品ID>`；若知识树规则或来源变动，按需跑 `./bin/circle-hub knowledge sync --product <产品ID>`。 |
 | **业务系统接入（`system`）** | 系统包发布新版后，需要把已建资源改绑到新版本：<br>`./bin/circle-hub resource update <资源ID或名字> --system-pack <系统包ID>` |
 
