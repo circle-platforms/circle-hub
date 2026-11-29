@@ -165,7 +165,9 @@ export async function executorCommand(s: JobCommandSession, args: readonly strin
     const subject = ResourceAssignmentSubject.parse(recipient.id);
     if (sub === 'assign') await decided(() => hub.records.authorizations.assignResource(by, current.id, subject));
     else await decided(() => hub.records.authorizations.unassignResource(by, current.id, subject));
-    s.out(sub === 'assign' ? `测试环境 ${current.source.target} 已分配给 ${recipient.name}` : `已撤回测试环境 ${current.source.target} 给 ${recipient.name} 的分配`);
+    // The registration may write the environment's name through an ordinary variable: the answer names the environment, not the reference.
+    const environment = (await registry.get(current.id).then((found) => found?.definition.target, () => undefined)) ?? current.source.target;
+    s.out(sub === 'assign' ? `测试环境 ${environment} 已分配给 ${recipient.name}` : `已撤回测试环境 ${environment} 给 ${recipient.name} 的分配`);
     return 0;
   }
   if (sub === 'list' && !parsed.positionals.length) {
