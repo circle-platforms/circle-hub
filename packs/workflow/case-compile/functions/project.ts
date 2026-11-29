@@ -250,7 +250,7 @@ export function projectItems(input: unknown): unknown {
         pipeline: 'recomposed',
         pipeline_note: lateResult
           ? '本条重组记录由 Hub 每次核对时取；下载后读运行目录 records/ 下与本条同序号的文件，late.json 是全部条目的合集'
-          : '读本条 recomposition：record.contract 是契约，record.ledgers.adapted 和 concretizations 是改写，record.sources.states 与 record.unknowns 是要编写阶段补的缺口',
+          : '读本条 recomposition：record.expected_results 与 test_objective 是目标期望与验证方法，record.test_inputs.actions 含改写与 parameter_bindings，record.preconditions 与 record.open_issues 是要编写阶段补的缺口',
       } : {}),
       recomposition:proofOf(found.selector)??undefined,
       recomposition_problem:recompositionRequested&&!lateResult&&!proofOf(found.selector)?recompositionProblem(recompositionRun,recompositionResult,context,'src:'+sha256,found.selector??''):undefined,
@@ -275,19 +275,19 @@ export function projectItems(input: unknown): unknown {
   const planResult = slotOf(inputs, 'plan_result');
   if (workbook && (planResult || items.length > 1)) {
     const accepted = planResult && isRecord(planResult.meta) && planResult.meta.kind === 'validation_result' && typeof planResult.meta.record === 'string' && planResult.external === null && isRecord(planResult.model) && planResult.model.kind === 'validation_result' && isRecord(planResult.model.body) ? planResult.model.body : null;
-    if (!accepted || accepted.schema !== 'validation@1' || accepted.acceptance !== 'accepted' || accepted.run !== parameters.plan_run || !isRecord(accepted.locks) || accepted.locks.pack !== WORKBOOK_FORMAT.generator || !isRecord(accepted.partitions) || !Array.isArray(accepted.partitions.delivered)) return refusal('workbook_context', '整份文档的工作簿要按计划运行受理的全部计划核验，缺可用的 inputs.plan_result', '在 inputs.plan_result 填 {"run":"<计划运行号>"}（与顶层 predecessor、parameters.plan_run 同一运行号，Hub 会换成它最近一次受理的结果），并以同版包的该计划运行为 predecessor 重开核验运行', [], '/inputs/plan_result');
+    if (!accepted || accepted.schema !== 'validation@1' || accepted.acceptance !== 'accepted' || accepted.run !== parameters.plan_run || !isRecord(accepted.locks) || accepted.locks.pack !== WORKBOOK_FORMAT.generator || !isRecord(accepted.partitions) || !Array.isArray(accepted.partitions.accepted)) return refusal('workbook_context', '整份文档的工作簿要按计划运行受理的全部计划核验，缺可用的 inputs.plan_result', '在 inputs.plan_result 填 {"run":"<计划运行号>"}（与顶层 predecessor、parameters.plan_run 同一运行号，Hub 会换成它最近一次受理的结果），并以同版包的该计划运行为 predecessor 重开核验运行', [], '/inputs/plan_result');
     planSet = [];
     for (const item of items) {
-      const delivered = (accepted.partitions.delivered as unknown[]).filter((row) => isRecord(row) && row.item === item.id);
+      const delivered = (accepted.partitions.accepted as unknown[]).filter((row) => isRecord(row) && row.item === item.id);
       const requirement = (key: string) => { const row = delivered.length === 1 && isRecord(delivered[0]) && Array.isArray(delivered[0].requirements) ? (delivered[0].requirements as unknown[]).find((value) => isRecord(value) && value.requirement === key) : undefined; return isRecord(row) && row.status === 'satisfied' && Array.isArray(row.claims) ? row.claims.filter((claim: unknown) => isRecord(claim) && isRecord(claim.statement)) : []; };
       const plans = requirement('plan').filter((claim: any) => isRecord(claim.statement.data) && claim.statement.verdict === undefined);
-      const catalogs = requirement('commands_known').filter((claim: any) => claim.statement.verdict === 'support' && isRecord(claim.statement.data) && Object.hasOwn(claim.statement.data, 'command_catalog'));
+      const catalogs = requirement('commands_known').filter((claim: any) => claim.statement.verdict === 'pass' && isRecord(claim.statement.data) && Object.hasOwn(claim.statement.data, 'command_catalog'));
       if (plans.length !== 1 || catalogs.length !== 1) return refusal('workbook_context', `计划运行没有受理用例 ${item.fields.autoid} 的唯一计划和命令目录回执`, '先在计划运行里让每个用例的计划要求项都满足并被受理，再在 inputs.plan_result 填 {"run":"<该运行号>"}', [], '/inputs/plan_result');
       const data = (catalogs[0] as any).statement.data;
       planSet.push({ item: item.id, fields: { autoid: item.fields.autoid, title: item.fields.title, path: item.fields.path, priority: item.fields.priority, steps: item.fields.steps.map((step: { text: string }) => ({ text: step.text })), source_atoms: item.fields.source_atoms, expected_nodes: item.fields.expected_nodes }, plan: (plans[0] as any).statement.data, command_catalog: data.command_catalog ?? null, ...(item.fields.command_identities !== undefined ? { command_identities: item.fields.command_identities } : {}) });
     }
-    if (frozenScope && (accepted.partitions.delivered as unknown[]).length !== (requestedBatch === null ? items.length : fullSelectedCount)) {
-      return refusal('workbook_context', `本次脚本合并运行选出 ${items.length} 条用例，所核对的脚本编写运行受理了 ${(accepted.partitions.delivered as unknown[]).length} 条，两次运行的 parameters.scope 或 parameters.exclude 不一致`, '脚本合并运行与脚本编写运行必须传入相同的 parameters.scope 和 parameters.exclude；若需更换范围，请重新用 start_run 开启新的脚本编写运行', [], excluded.size ? '/parameters' : '/parameters/scope');
+    if (frozenScope && (accepted.partitions.accepted as unknown[]).length !== (requestedBatch === null ? items.length : fullSelectedCount)) {
+      return refusal('workbook_context', `本次脚本合并运行选出 ${items.length} 条用例，所核对的脚本编写运行受理了 ${(accepted.partitions.accepted as unknown[]).length} 条，两次运行的 parameters.scope 或 parameters.exclude 不一致`, '脚本合并运行与脚本编写运行必须传入相同的 parameters.scope 和 parameters.exclude；若需更换范围，请重新用 start_run 开启新的脚本编写运行', [], excluded.size ? '/parameters' : '/parameters/scope');
     }
   }
   const batchSize = DISPATCH.max_items;

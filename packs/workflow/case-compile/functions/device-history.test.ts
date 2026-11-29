@@ -9,7 +9,7 @@ const RUN = 'run_01aaaaaaaaaaaaaaaaaaaaaaaa', CASE = '990000000000000301', OTHER
 const runId = (n: number) => `run_01${String(n).padStart(24, '0')}`;
 const job = (n: number) => n.toString(16).padStart(2, '0').repeat(32);
 const listed = (n: number, rows: Record<string, string> | null, build: string | null = 'synthetic-build-7'): HistoryRun =>
-  ({ run: runId(n), started_at: `2026-11-1${n}T00:00:00.000Z`, build, jobs: [{ job: job(n), plan_run: runId(n + 40), ended_at: `2026-11-1${n}T01:00:00.000Z`, outcome: 'effective', rows: rows === null ? null : Object.entries(rows).map(([item, dynamic_terminal]) => ({ item, dynamic_terminal })) }] });
+  ({ run: runId(n), started_at: `2026-11-1${n}T00:00:00.000Z`, build, jobs: [{ job: job(n), plan_run: runId(n + 40), ended_at: `2026-11-1${n}T01:00:00.000Z`, outcome: 'effective', rows: rows === null ? null : Object.entries(rows).map(([item, verdict]) => ({ item, verdict })) }] });
 const fetched = (runs: HistoryRun[], returns: DeviceHistoryFile['returns'] = runs.map((run) => ({ run: run.run, dir: `history/${run.run}` }))): DeviceHistoryFile =>
   ({ schema: DEVICE_HISTORY_SCHEMA, run: RUN, fetched_at: '2026-11-20T00:00:00.000Z', status: 'fetched', answer: { schema: 'run-history@1', run: RUN, subjects: ['toy:mindmap:docq7'], limit: 6, complete: true, runs }, returns, elapsed_ms: 1200 });
 const local = (n: number, verdict: string, extra: Partial<LocalCaseReturn> = {}): LocalCaseReturn => {
@@ -56,24 +56,24 @@ test('an entry states recorded facts; the newest passing one comes first, then n
   const file = fetched([listed(5, { [CASE]: 'fail', [OTHER]: 'pass' }), listed(4, { [CASE]: 'pass' }), listed(3, { [CASE]: 'pass' }), listed(2, { [OTHER]: 'pass' }), listed(1, { [CASE]: 'fail' }, null)]);
   const held: Record<string, LocalCaseReturn[]> = {
     [runId(5)]: [local(5, 'fail', { execution_refused: [{ command: 'widget health interval pool-a 600', reply: ['Value out of range', 'Failed to run the synthetic command'] }], syntax_rejected: [{ command: 'widget sync to peer-b', token: 'sync' }] })],
-    [runId(4)]: [local(4, 'pass')], [runId(3)]: [local(3, 'pass')], [runId(1)]: [local(1, 'not_run', { log: null, sessions: [], device_commands: null })],
+    [runId(4)]: [local(4, 'pass')], [runId(3)]: [local(3, 'pass')], [runId(1)]: [local(1, 'none', { log: null, sessions: [], device_commands: null })],
   };
   const history = priorDeviceHistory(file, CASE, (run) => ({ rows: held[run] ?? [] }), '合成');
   assert.equal(history.status, 'available');
-  assert.deepEqual(history.entries.map((entry) => [entry.verification_run, entry.verdict]), [[runId(4), 'pass'], [runId(5), 'fail'], [runId(3), 'pass'], [runId(1), 'not_run']], 'the run without a row of the case is no entry');
+  assert.deepEqual(history.entries.map((entry) => [entry.verification_run, entry.verdict]), [[runId(4), 'pass'], [runId(5), 'fail'], [runId(3), 'pass'], [runId(1), 'none']], 'the run without a row of the case is no entry');
   assert.deepEqual(history.entries[1], {
     verification_run: runId(5), plan_run: runId(45), build: 'synthetic-build-7', ended_at: '2026-11-15T01:00:00.000Z', verdict: 'fail',
     log: `history/${runId(5)}/${job(5).slice(0, 12)}/cases/${CASE}/log.txt`, sessions: ['dev-a.txt', 'dev-b.txt'].map((name) => `history/${runId(5)}/${job(5).slice(0, 12)}/cases/${CASE}/${name}`), device_commands: 17,
     execution_refused: { total: 1, shown: [{ command: 'widget health interval pool-a 600', reply: 'Value out of range / Failed to run the synthetic command' }] },
     syntax_rejected: { total: 1, shown: [{ command: 'widget sync to peer-b', token: 'sync' }] },
   });
-  assert.deepEqual([history.entries[3].build, history.entries[3].verdict, history.entries[3].log, history.entries[3].device_commands], [null, 'not_run', null, null], 'the returns\' own reading of the row: the runner never reached the case');
+  assert.deepEqual([history.entries[3].build, history.entries[3].verdict, history.entries[3].log, history.entries[3].device_commands], [null, 'none', null, null], 'the returns\' own reading of the row: the runner never reached the case');
   const lines = renderPriorDeviceHistoryLines(history), text = lines.join('\n');
   assert.ok(text.includes(`- 同用例历史上机记录（available，共 4 条，按 autoid 对）：${PRIOR_DEVICE_HISTORY_DISCLAIMER.slice(0, 20)}`));
   assert.ok(text.replace(/\n\s*/g, '').includes(PRIOR_DEVICE_HISTORY_DISCLAIMER));
   const joined = text.replace(/\n {2,}/g, '');
   assert.ok(joined.includes(`· [上机 ${runId(5)} | 计划 ${runId(45)} | 构建 synthetic-build-7 | 结束 2026-11-15T01:00:00.000Z | 结论 fail（未通过）] 运行日志 history/${runId(5)}/${job(5).slice(0, 12)}/cases/${CASE}/log.txt；设备会话 2 份，在 history/${runId(5)}/${job(5).slice(0, 12)}/cases/${CASE}/：dev-a.txt、dev-b.txt；会话里发给设备的命令 17 条（命令原文在日志和会话里）；设备拒绝执行 1 条：“widget health interval pool-a 600” 设备答 “Value out of range / Failed to run the synthetic command”；设备没有解析 1 条：“widget sync to peer-b”（停在 sync）`), joined);
-  assert.ok(joined.includes(`· [上机 ${runId(1)} | 计划 ${runId(41)} | 构建未记录 | 结束 2026-11-11T01:00:00.000Z | 结论 not_run（未运行）] 这次上机的设备输出没有下载到本地`), joined);
+  assert.ok(joined.includes(`· [上机 ${runId(1)} | 计划 ${runId(41)} | 构建未记录 | 结束 2026-11-11T01:00:00.000Z | 结论 none（未运行）] 这次上机的设备输出没有下载到本地`), joined);
   for (const word of WORDS) assert.ok(!text.includes(word), `the lines disclose and give no instruction: ${word}`);
 
   const many = fetched(Array.from({ length: 8 }, (_, k) => listed(8 - k, { [CASE]: k === 7 ? 'pass' : 'fail' })));
@@ -134,9 +134,9 @@ test('the newest run that passed shows what each of its steps sent, in the brief
   const run = (n: string) => 'run_01' + n.repeat(24), job = (n: string) => n.repeat(64), CASE7 = '990000000000000777';
   const file = parseDeviceHistory({ schema: DEVICE_HISTORY_SCHEMA, run: run('z'), fetched_at: '2026-11-20T00:00:00.000Z', status: 'fetched', elapsed_ms: 1,
     answer: { schema: 'run-history@1', run: run('z'), subjects: ['toy:mindmap:docq7'], limit: 6, complete: true, runs: [
-      { run: run('a'), started_at: null, build: 'synthetic-build-7', jobs: [{ job: job('a'), plan_run: null, ended_at: '2026-11-19T03:00:00.000Z', outcome: 'effective', rows: [{ item: CASE7, dynamic_terminal: 'fail' }] }] },
-      { run: run('b'), started_at: null, build: 'synthetic-build-7', jobs: [{ job: job('b'), plan_run: null, ended_at: '2026-11-19T02:00:00.000Z', outcome: 'effective', rows: [{ item: CASE7, dynamic_terminal: 'pass' }] }] },
-      { run: run('c'), started_at: null, build: 'synthetic-build-7', jobs: [{ job: job('c'), plan_run: null, ended_at: '2026-11-19T01:00:00.000Z', outcome: 'effective', rows: [{ item: CASE7, dynamic_terminal: 'pass' }] }] },
+      { run: run('a'), started_at: null, build: 'synthetic-build-7', jobs: [{ job: job('a'), plan_run: null, ended_at: '2026-11-19T03:00:00.000Z', outcome: 'effective', rows: [{ item: CASE7, verdict: 'fail' }] }] },
+      { run: run('b'), started_at: null, build: 'synthetic-build-7', jobs: [{ job: job('b'), plan_run: null, ended_at: '2026-11-19T02:00:00.000Z', outcome: 'effective', rows: [{ item: CASE7, verdict: 'pass' }] }] },
+      { run: run('c'), started_at: null, build: 'synthetic-build-7', jobs: [{ job: job('c'), plan_run: null, ended_at: '2026-11-19T01:00:00.000Z', outcome: 'effective', rows: [{ item: CASE7, verdict: 'pass' }] }] },
     ] },
     returns: [{ run: run('a'), dir: 'history/a' }, { run: run('b'), dir: 'history/b' }, { run: run('c'), dir: 'history/c' }] })!;
   const sent = (first: string) => [{ step: 2, by: '192.0.2.70', mode: 'config', command: first }, { step: 3, by: '192.0.2.70', mode: 'enable', command: 'show widget name "' + 'n'.repeat(120) + '"' }, { step: 5, by: 'hostb', mode: null, command: 'probe @192.0.2.70 name' }];

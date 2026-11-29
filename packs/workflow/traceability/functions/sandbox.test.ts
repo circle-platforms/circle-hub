@@ -51,8 +51,8 @@ describe('pack functions in the Hub sandbox', { skip: available ? false : 'no OS
     assert.deepEqual(
       traced.map((o) => [o.item, o.verdict, o.reason ?? null]),
       [
-        ['73001', 'support', null],
-        ['73002', 'unknown', 'missing_input'],
+        ['73001', 'pass', null],
+        ['73002', 'inconc', 'missing_input'],
       ],
     );
     const counted = await runCheck(
@@ -62,7 +62,7 @@ describe('pack functions in the Hub sandbox', { skip: available ? false : 'no OS
     assert.deepEqual(counted, counts({ subject: built }));
     assert.deepEqual(
       counted.map((o) => [o.verdict, o.item ?? null]),
-      [['support', null]],
+      [['pass', null]],
     );
   });
 });

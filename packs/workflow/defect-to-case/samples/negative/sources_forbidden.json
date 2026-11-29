@@ -19,7 +19,7 @@
   },
   "expect": [
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "defect-to-case.quote_source_forbidden",
       "item": "74001",
       "tier": "blocking"

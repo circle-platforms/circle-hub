@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
 import { StartRunOutput, SubmitResultOutput } from '../../../contracts/src/tools.ts';
-import { LayerResult, ValidationResult, partitionCountsOf, type ItemResult } from '../../../contracts/src/validation.ts';
+import { LayerResult, ValidationResult, deliveryCountsOf, type ItemResult } from '../../../contracts/src/validation.ts';
 import { osIsolationAvailable } from '../../../hub/rules/api.ts';
 import { startPostgres, type TemporaryPostgres } from '../../../hub/testing/postgres.ts';
 import { caseEntry, defectEntry, indexViewOf } from './functions/test-support.ts';
@@ -109,23 +109,23 @@ describe('a production run of traceability', { skip }, () => {
     assert.ok(ValidationResult.safeParse(result).success);
     assert.equal(result.acceptance,'accepted');assert.equal(result.errors.length,1);
     assert.ok(result.errors.every(error=>error.code==='missing_input'&&error.item==='71003'&&error.requirement==='traced'&&error.path!==undefined&&error.rounds_left===0&&error.fix?.includes('请求 rec:')));
-    assert.deepEqual(production.counts, { delivered: 4, rejected: 0, quarantined: 0, incomplete: 0, unknown: 1 });
-    assert.deepEqual(production.counts, partitionCountsOf(result.partitions));
+    assert.deepEqual(production.counts, { accepted: 4, rejected: 0, quarantined: 0, pending: 0, unknown: 1 });
+    assert.deepEqual(production.counts, deliveryCountsOf(result.partitions));
 
     const EXPECTED: Record<string, { layers: unknown[]; status: string; verdict: string; cases: string[] }> = {
-      '71001': { layers: [{ layer: 'static', terminal: 'pass' }], status: 'satisfied', verdict: 'support', cases: ['C-101', 'C-102'] },
-      '71002': { layers: [{ layer: 'static', terminal: 'pass' }], status: 'satisfied', verdict: 'support', cases: ['C-103'] },
-      '71003': { layers: [{ layer: 'static', terminal: 'unchecked', reason: 'missing_input', attribution: 'data_gap' }], status: 'pending', verdict: 'unknown', cases: [] },
+      '71001': { layers: [{ layer: 'static', verdict: 'pass' }], status: 'satisfied', verdict: 'pass', cases: ['C-101', 'C-102'] },
+      '71002': { layers: [{ layer: 'static', verdict: 'pass' }], status: 'satisfied', verdict: 'pass', cases: ['C-103'] },
+      '71003': { layers: [{ layer: 'static', verdict: 'inconc', reason: 'missing_input', attribution: 'data_gap', anomaly_code: 'IEEE1044.SPEC.INCOMPLETE_INFO' }], status: 'pending', verdict: 'inconc', cases: [] },
       '71004': {
-        layers: [{ layer: 'static', terminal: 'violation', code: 'traceability.status_conflict', tier: 'advisory', attribution: 'author_input' }],
+        layers: [{ layer: 'static', verdict: 'fail', code: 'traceability.status_conflict', tier: 'advisory', attribution: 'author_input', anomaly_code: 'IEEE1044.SPEC.DEFECT_CONFLICT' }],
         status: 'unsatisfied',
-        verdict: 'refute',
+        verdict: 'fail',
         cases: ['C-104'],
       },
     };
     for (const [id, expected] of Object.entries(EXPECTED)) {
       const { partition, item } = located(result, id);
-      assert.equal(partition, 'delivered', id);
+      assert.equal(partition, 'accepted', id);
       assert.deepEqual(item.requirements.map((r) => r.requirement), ['traced'], id);
       const [requirement] = item.requirements;
       assert.deepEqual(terminalFields(requirement.layers), expected.layers, id);
@@ -133,8 +133,8 @@ describe('a production run of traceability', { skip }, () => {
       assert.equal(requirement.claims.length, 1, id);
       const [claim] = requirement.claims;
       assert.equal(claim.statement.verdict, expected.verdict, id);
-      assert.deepEqual(claim.warrant, { producer: 'function', id: 'traceability.traced@1.0.14', independence: 'judge_not_author' }, id);
-      assert.equal(claim.qualifier.nature, expected.verdict === 'unknown' ? 'unknown' : 'fact', id);
+      assert.deepEqual(claim.warrant, { producer: 'function', id: 'traceability.traced@1.0.15', independence: 'judge_not_author' }, id);
+      assert.equal(claim.qualifier.epistemic, 'verified', id);
       const data = claim.statement.data as unknown as MatrixRow & { case_count: number; status: string | null };
       assert.deepEqual(
         data.cases.map((c) => c.case),
@@ -152,8 +152,8 @@ describe('a production run of traceability', { skip }, () => {
 
     const counts = result.cross_item.find((c) => c.requirement === 'counts');
     assert.ok(counts, 'the counts claim');
-    assert.equal(counts.statement.verdict, 'support');
-    assert.equal(counts.qualifier.nature, 'fact');
+    assert.equal(counts.statement.verdict, 'pass');
+    assert.equal(counts.qualifier.epistemic, 'verified');
     const data = counts.statement.data as { defects: number; traced: number; untraced: number; conflicts: number; build: string };
     assert.deepEqual([data.defects, data.traced, data.untraced, data.conflicts, data.build], [4, 3, 1, 1, BUILD.name]);
     assert.match(counts.statement.text, /缺陷 4 个：已追溯 3 个，未追溯 1 个/);
@@ -177,11 +177,11 @@ describe('a production run of traceability', { skip }, () => {
     const result = detail.production!.result;
     const conflict = located(result, '71004').item.requirements[0];
     // With the fixed entry filtered out, 71004 is a plain known defect: no conflict.
-    assert.deepEqual(conflict.layers, [{ layer: 'static', terminal: 'pass' }]);
+    assert.deepEqual(conflict.layers, [{ layer: 'static', verdict: 'pass' }]);
     const counts = result.cross_item.find((c) => c.requirement === 'counts')!;
     const data = counts.statement.data as { defects: number; traced: number; untraced: number; conflicts: number };
     assert.deepEqual([data.defects, data.traced, data.untraced, data.conflicts], [2, 2, 0, 0]);
-    assert.deepEqual(detail.production!.counts, { delivered: 2, rejected: 0, quarantined: 0, incomplete: 0, unknown: 0 });
+    assert.deepEqual(detail.production!.counts, { accepted: 2, rejected: 0, quarantined: 0, pending: 0, unknown: 0 });
   });
 
   it('keeps the pack from users it is not assigned to, and takes model commentary only as judgments', async () => {
@@ -192,11 +192,11 @@ describe('a production run of traceability', { skip }, () => {
     );
     const detail = await hub.service.startRunDetailed(hub.alice, { pack: 'traceability', inputs: { defects: { external: DEFECTS_ID }, cases: { external: CASES_ID } } }, call());
     const run = detail.answer.run!;
-    const answer = await hub.service.submitResult(hub.alice, { run: run.run, model: 'scripted-model@test', items: [], cross_item: [{ nature: 'judgment', statement: '矩阵与预期一致', grounds: [run.items[0].location] }] }, call());
+    const answer = await hub.service.submitResult(hub.alice, { run: run.run, model: 'scripted-model@test', items: [], cross_item: [{ epistemic: 'model_judgment', statement: '矩阵与预期一致', grounds: [run.items[0].location] }] }, call());
     assert.ok(SubmitResultOutput.safeParse({ ...answer, trace: '4bf92f3577b34da6a3ce929d0e0e4736' }).success);
     assert.equal(answer.acceptance, 'accepted', JSON.stringify(answer.errors));
     const comment = answer.result!.cross_item.find((c) => c.warrant.producer === 'model')!;
-    assert.deepEqual([comment.qualifier.nature, comment.statement.text], ['judgment', '矩阵与预期一致']);
+    assert.deepEqual([comment.qualifier.epistemic, comment.statement.text], ['model_judgment', '矩阵与预期一致']);
     assert.deepEqual(answer.counts, detail.production!.counts);
   });
 

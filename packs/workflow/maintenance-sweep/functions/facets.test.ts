@@ -38,7 +38,7 @@ test('a clean projection has no fabricated check error for its empty item set', 
   const view = buildImpact([]);
   const result = projectItems({ inputs: [{ slot: 'impact', sha256: SOURCE, model: view }, facetInput(view)] }) as { items: unknown[]; groups: unknown[] };
   const claims = checkOutcomes('command_unchanged', { items: result.items, note: result.groups[0] });
-  assert.ok(claims.length > 0); assert.ok(claims.every((c) => c.verdict === 'support'));
+  assert.ok(claims.length > 0); assert.ok(claims.every((c) => c.verdict === 'pass'));
 });
 
 test('hint disclosure changes no check claims at zero or a positive count', () => {
@@ -50,7 +50,7 @@ test('index-coverage unknown is identical with and without the facets hint metad
   const out = project(3); const withHint = out.groups[0];
   const { unplaced: _count, unplaced_build: _build, ...withoutHint } = withHint;
   for (const check of ['command_exists', 'command_unchanged']) assert.deepEqual(checkOutcomes(check, { items: out.items, note: withHint }), checkOutcomes(check, { items: out.items, note: withoutHint }));
-  const unknown = checkOutcomes('command_exists', { items: out.items, note: withHint }).find((v) => v.verdict === 'unknown');
+  const unknown = checkOutcomes('command_exists', { items: out.items, note: withHint }).find((v) => v.verdict === 'inconc');
   assert.equal(unknown, undefined, JSON.stringify(unknown));
 });
 
@@ -110,7 +110,7 @@ test('command_exists says the unknown cases with the next step, next to the item
   const exists = outcomesOf(out, 'command_exists');
   const said = exists.filter((outcome) => outcome.data?.unknown_entries === 3);
   assert.equal(said.length, 1, JSON.stringify(exists));
-  assert.deepEqual([said[0].verdict, said[0].reason, said[0].tier, said[0].item], ['unknown', 'missing_input', 'blocking', undefined]);
+  assert.deepEqual([said[0].verdict, said[0].reason, said[0].tier, said[0].item], ['inconc', 'missing_input', 'blocking', undefined]);
   assert.match(said[0].statement, /^较早构建有 3 个用例的命令归属未知/);
   assert.match(said[0].statement, /不是 0 个，也不算未归位/);
   assert.match(said[0].statement, /下一步照分面视图的说明补齐它们的命令归属，再重新开始运行/);
@@ -118,18 +118,18 @@ test('command_exists says the unknown cases with the next step, next to the item
   assert.match(said[0].missing ?? '', /^尚未取得本检查所需的事实：/);
   assert.deepEqual(exists.filter((outcome) => outcome !== said[0]), outcomesOf(complete, 'command_exists'), 'the item verdicts are those of a complete view');
   assert.deepEqual(outcomesOf(out, 'command_unchanged'), outcomesOf(complete, 'command_unchanged'));
-  assert.ok(exists.every((outcome) => outcome.verdict !== 'refute' || outcome.code === 'maintenance-sweep.case.command_removed'), 'unknown is never a failure');
+  assert.ok(exists.every((outcome) => outcome.verdict !== 'fail' || outcome.code === 'maintenance-sweep.case.command_removed'), 'inconc is never a failure');
 });
 
 test('an empty sweep on a removed or modified path is unknown in both checks and in the clean warning', () => {
   const dropped = buildImpact([{ path: '/commands/drop', change: 'removed', before: [{ name: 'drop' }] }]);
-  for (const check of ['command_exists', 'command_unchanged']) assert.ok(outcomesOf(projectView(dropped, facetInput(dropped)), check).some((outcome) => outcome.verdict === 'support' && outcome.statement.includes('巡检范围是空的')), check);
+  for (const check of ['command_exists', 'command_unchanged']) assert.ok(outcomesOf(projectView(dropped, facetInput(dropped)), check).some((outcome) => outcome.verdict === 'pass' && outcome.statement.includes('巡检范围是空的')), check);
   const out = projectView(dropped, facetInput(dropped, 0, { unknown: 2 }));
   assert.deepEqual(out.items, []);
   const exists = outcomesOf(out, 'command_exists');
-  assert.deepEqual(exists.map((outcome) => [outcome.verdict, outcome.reason, outcome.tier]), [['unknown', 'missing_input', 'blocking']]);
+  assert.deepEqual(exists.map((outcome) => [outcome.verdict, outcome.reason, outcome.tier]), [['inconc', 'missing_input', 'blocking']]);
   const unchanged = outcomesOf(out, 'command_unchanged');
-  assert.deepEqual(unchanged.map((outcome) => outcome.verdict), ['support', 'unknown']);
+  assert.deepEqual(unchanged.map((outcome) => outcome.verdict), ['pass', 'inconc']);
   assert.ok(unchanged[0].statement.startsWith('命令差共 1 条'));
   assert.match(unchanged[1].statement, /^已读来源里命令归属已知的用例没有需要维护的，但不能据此说巡检范围是空的：较早构建有 2 个用例的命令归属未知/);
   assert.ok(![...exists, ...unchanged].some((outcome) => outcome.statement.includes('巡检范围是空的。')), 'no claim calls the sweep empty');
@@ -160,7 +160,7 @@ test('skipped documents and unknown cases are two unknowns, each with its own mi
   assert.match(String(out.groups[0].message), /至少 1 个用例没有解析出命令/);
   assert.match(String(out.groups[0].message), /另有 3 份来源未读/);
   assert.match(String(out.groups[0].message), /另有 2 个用例的命令归属未知/);
-  const unknown = outcomesOf(out, 'command_exists').filter((outcome) => outcome.verdict === 'unknown');
+  const unknown = outcomesOf(out, 'command_exists').filter((outcome) => outcome.verdict === 'inconc');
   assert.equal(unknown.length, 2);
   assert.match(unknown[0].statement, /较早构建的索引缺少 3 份列出的文档/);
   assert.match(unknown[1].statement, /较早构建有 2 个用例的命令归属未知/);

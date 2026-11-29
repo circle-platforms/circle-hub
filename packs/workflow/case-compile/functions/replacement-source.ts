@@ -34,11 +34,12 @@ function excerpt(text: string, index: number, length: number): string {
 export function recordPlaces(record: unknown, catalog: unknown, source: string, bed: string): RecordPlace[] {
   const key = addressKey(source);
   if (key === null || !isRecord(record)) return [];
-  const ledgers = isRecord(record.ledgers) ? record.ledgers : {};
+  const actions = isRecord(record.test_inputs) && Array.isArray(record.test_inputs.actions) ? record.test_inputs.actions : [];
   const places: RecordPlace[] = [];
   let grammar: ReturnType<typeof compileGrammar> | undefined;
-  for (const [i, row] of (Array.isArray(ledgers.adapted) ? ledgers.adapted : []).entries()) {
-    if (!isRecord(row) || !Array.isArray(row.commands)) continue;
+  for (const [i, action] of actions.entries()) {
+    const row = isRecord(action) && isRecord(action.adaptation) ? action.adaptation : null;
+    if (!row || !Array.isArray(row.commands)) continue;
     for (const [j, line] of row.commands.entries()) {
       if (typeof line !== 'string') continue;
       grammar ??= compileGrammar(commandDefinitions(catalog));
@@ -46,17 +47,21 @@ export function recordPlaces(record: unknown, catalog: unknown, source: string, 
       const hit = identity?.parameters.find((p) => p.parsed.kind === 'address' && (p.parsed.value.kind === 'ipv4' || p.parsed.value.kind === 'ipv6') && addressKey(String(p.parsed.value.value)) === key);
       if (!hit) continue;
       const fixed = addressKey(bed) === null ? line : line.replace(token(hit.raw), bed);
-      places.push({ how: 'command', at: `/ledgers/adapted/${i}/commands/${j}`, ...(typeof row.atom === 'string' ? { atom: row.atom } : {}), text: line, ...(fixed !== line ? { fixed } : {}) });
+      const atom = typeof action.atom_id === 'string' ? action.atom_id : undefined;
+      places.push({ how: 'command', at: `/test_inputs/actions/${i}/adaptation/commands/${j}`, ...(atom ? { atom } : {}), text: line, ...(fixed !== line ? { fixed } : {}) });
     }
   }
   const sentences: Array<{ at: string; label: string; text: string }> = [];
-  for (const [k, row] of (Array.isArray(record.unknowns) ? record.unknowns : []).entries())
-    if (isRecord(row)) for (const field of ['missing', 'next_action']) if (typeof row[field] === 'string') sentences.push({ at: `/unknowns/${k}/${field}`, label: `unknowns 第 ${k + 1} 条`, text: row[field] });
-  for (const [k, row] of (Array.isArray(ledgers.concretizations) ? ledgers.concretizations : []).entries())
-    if (isRecord(row) && typeof row.value === 'string') sentences.push({ at: `/ledgers/concretizations/${k}/value`, label: `具体化第 ${k + 1} 条${typeof row.slot === 'string' ? `（${row.slot}）` : ''}`, text: row.value });
-  const states = isRecord(record.sources) && Array.isArray(record.sources.states) ? record.sources.states : [];
+  for (const [k, row] of (Array.isArray(record.open_issues) ? record.open_issues : []).entries())
+    if (isRecord(row)) for (const field of ['missing', 'next_action']) if (typeof row[field] === 'string') sentences.push({ at: `/open_issues/${k}/${field}`, label: `open_issues 第 ${k + 1} 条`, text: row[field] });
+  for (const [i, action] of actions.entries()) {
+    if (!isRecord(action) || !Array.isArray(action.parameter_bindings)) continue;
+    for (const [k, row] of action.parameter_bindings.entries())
+      if (isRecord(row) && typeof row.value === 'string') sentences.push({ at: `/test_inputs/actions/${i}/parameter_bindings/${k}/value`, label: `参数绑定第 ${k + 1} 条${typeof row.slot === 'string' ? `（${row.slot}）` : ''}`, text: row.value });
+  }
+  const states = Array.isArray(record.preconditions) ? record.preconditions : [];
   for (const [k, row] of states.entries())
-    if (isRecord(row) && Array.isArray(row.prerequisites)) for (const [m, text] of row.prerequisites.entries()) if (typeof text === 'string') sentences.push({ at: `/sources/states/${k}/prerequisites/${m}`, label: `${typeof row.atom === 'string' ? row.atom : `第 ${k + 1} 条`} 的前置`, text });
+    if (isRecord(row) && Array.isArray(row.source_refs)) for (const [m, text] of row.source_refs.entries()) if (typeof text === 'string') sentences.push({ at: `/preconditions/${k}/source_refs/${m}`, label: `${typeof row.atom_id === 'string' ? row.atom_id : `第 ${k + 1} 条`} 的前置`, text });
   const written = token(source.trim());
   for (const sentence of sentences) {
     written.lastIndex = 0;

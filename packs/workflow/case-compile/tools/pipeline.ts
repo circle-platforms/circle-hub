@@ -184,7 +184,7 @@ export function recordStatus(envelope: Record<string, unknown> | null, item: str
       const requirement = (Array.isArray(row.requirements) ? row.requirements.filter(isRecord) : []).find((r) => r.requirement === 'record');
       if (requirement?.status === 'satisfied') return { satisfied: true, seen: 'record 要求项已满足' };
       const claims = Array.isArray(requirement?.claims) ? requirement.claims.filter(isRecord) : [];
-      const said = claims.flatMap((c) => isRecord(c.statement) && typeof c.statement.text === 'string' && c.statement.verdict !== 'support' ? [c.statement.text] : []).slice(0, 8);
+      const said = claims.flatMap((c) => isRecord(c.statement) && typeof c.statement.text === 'string' && c.statement.verdict !== 'pass' ? [c.statement.text] : []).slice(0, 8);
       return { satisfied: false, seen: `这一条在分区 ${partition}，record 要求项为 ${String(requirement?.status ?? '没有结论')}${said.length ? `：${said.join('；')}` : ''}` };
     }
   }
@@ -426,7 +426,7 @@ export function onlyUnknown(run: ToolRun): boolean {
     try {
       const value = JSON.parse(text.slice(start, text.lastIndexOf('}') + 1));
       const problems = isRecord(value) && Array.isArray(value.problems) ? value.problems.filter(isRecord) : [];
-      return problems.length > 0 && problems.every((p) => p.verdict === 'unknown');
+      return problems.length > 0 && problems.every((p) => p.verdict === 'inconc');
     } catch { return false; }
   }
   return false;

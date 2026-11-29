@@ -35,7 +35,7 @@
   },
   "expect": [
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "item": "24402",
       "tier": "advisory",
       "code": "case-location.version_conflict"

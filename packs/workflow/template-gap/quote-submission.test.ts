@@ -28,7 +28,7 @@ test('a raw escaped quote is accepted as a model category through the actual Slo
   const item = Object.values(result.partitions).flat().find(row => row.item === document); assert.ok(item);
   const coverage = item.requirements.find(row => row.requirement === 'coverage'); assert.ok(coverage);
   const judgment = coverage.claims.find(row => row.warrant.producer === 'model'); assert.ok(judgment);
-  assert.equal(judgment.qualifier.nature, 'judgment');
+  assert.equal(judgment.qualifier.epistemic, 'model_judgment');
   const resultClaim = coverage.claims.find(row => row.warrant.producer === 'function'); assert.ok(resultClaim);
   assert.equal(resultClaim.statement.data?.classification_status, 'classified');
   assert.ok((resultClaim.statement.data?.covered as string[]).includes('functional'));

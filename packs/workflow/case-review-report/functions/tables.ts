@@ -1,5 +1,5 @@
 // A deterministic view of source text and already accepted claims. It creates no review judgment.
-import type {Partition,Nature,ProducerKind,SourceRole,Attribution} from '../../../../contracts/generated/vocabulary.ts';
+import type {DeliveryDisposition,Epistemic,ProducerKind,SourceRole,Attribution} from '../../../../contracts/generated/vocabulary.ts';
 import labels from '../tables/labels.json' with {type:'json'};
 import {failure,isRecord} from './common.ts';
 
@@ -15,8 +15,8 @@ export interface ReviewCounts {characters:{total:number;subitems:Array<{selector
 type Kind='finding'|'suggestion'|'refuted'|'hub';
 interface Note {kind:Kind;node:number;owner:number;order:number;record:string;text:string;rank:string|null;code:string|null;disposition:string|null;probe:string|null;unlocated?:boolean}
 interface Place {row:number|null;group:number|null}
-const DELIVERED='delivered' satisfies Partition;
-const JUDGMENT='judgment' satisfies Nature,FACT='fact' satisfies Nature;
+const ACCEPTED='accepted' satisfies DeliveryDisposition;
+const JUDGMENT='model_judgment' satisfies Epistemic,FACT='verified' satisfies Epistemic;
 const SOURCE_ERROR='author_input' satisfies Attribution;
 const MODEL='model' satisfies ProducerKind,FUNCTION='function' satisfies ProducerKind,SUBJECT='subject' satisfies SourceRole;
 const records=(value:unknown):Record<string,any>[]=>Array.isArray(value)?value.filter(isRecord):[];
@@ -74,7 +74,7 @@ export function reviewTables(input:TableInput):TableResult {
     return bySelector.get(selector)??null;
   };
   const selected=new Map<number,{entry:Record<string,any>;block:TableBlock}>();
-  for(const block of input.blocks)for(const entry of records(block.result.partitions?.[DELIVERED])){
+  for(const block of input.blocks)for(const entry of records(block.result.partitions?.[ACCEPTED])){
     const index=nodeOf(entry.location);
     if(index===null)return failure('target_mismatch','已交付条目 '+text(entry.item).slice(0,60)+' 的位置在 target 中不可解析','按同一份 target 重新复核该条目，使用新回执开始终稿');
     if(selected.has(index)){const previous=selected.get(index)!;return failure('overlap','第 '+(input.blocks.indexOf(previous.block)+1)+' 块条目 '+text(previous.entry.item).slice(0,60)+' 与第 '+(input.blocks.indexOf(block)+1)+' 块条目 '+text(entry.item).slice(0,60)+' 交付同一目标节点','重新分块，确保同一节点仅由一块交付；独立复核完成后使用新回执开始终稿');}
@@ -114,23 +114,23 @@ export function reviewTables(input:TableInput):TableResult {
   const add=(note:Note,where:Place)=>notes.push({...note,...where});
   for(const block of input.blocks){
     let order=0;
-    for(const entry of records(block.result.partitions?.[DELIVERED])){
+    for(const entry of records(block.result.partitions?.[ACCEPTED])){
       const owner=nodeOf(entry.location)!;
       for(const requirement of records(entry.requirements))for(const claim of records(requirement.claims)){
         const statement=isRecord(claim.statement)?claim.statement:{},code=typeof statement.code==='string'?statement.code:null;
         const data=isRecord(statement.data)?statement.data:{};
         const attributed=records(requirement.layers).some(layer=>layer.layer==='static'&&layer.attribution===SOURCE_ERROR);
         const common={node:sourceLocation(claim,owner),owner,order:order++,record:block.record,text:text(statement.text),rank:typeof statement.rank==='string'?statement.rank:null,code,disposition:null,probe:null};
-        if(requirement.requirement==='verification'&&claim.qualifier?.nature===JUDGMENT&&claim.warrant?.producer===MODEL&&labels.dispositions.some(row=>row.code===code)){
+        if(requirement.requirement==='verification'&&claim.qualifier?.epistemic===JUDGMENT&&claim.warrant?.producer===MODEL&&labels.dispositions.some(row=>row.code===code)){
           add({...common,kind:code===labels.dispositions.find(row=>row.display==='推翻')?.code?'refuted':'finding',disposition:code,probe:typeof data.probe==='string'?data.probe:null},place(common.node));
         }
-        if(claim.qualifier?.nature===FACT&&claim.warrant?.producer===FUNCTION){
-          if(claim.qualifier?.source_role===SUBJECT&&attributed&&statement.verdict==='refute'&&data.expected!==true&&code!==null)add({...common,kind:'hub'},place(common.node));
+        if(claim.qualifier?.epistemic===FACT&&claim.warrant?.producer===FUNCTION){
+          if(claim.qualifier?.source_role===SUBJECT&&attributed&&statement.verdict==='fail'&&data.expected!==true&&code!==null)add({...common,kind:'hub'},place(common.node));
           // The verifier's source-facts check carries original claims and their original record references as data.
-          if(statement.verdict==='support')for(const original of records(data.source_facts)){
+          if(statement.verdict==='pass')for(const original of records(data.source_facts)){
             const fact=isRecord(original.claim)?original.claim:{},factStatement=isRecord(fact.statement)?fact.statement:{};
             const qualifier=isRecord(fact.qualifier)?fact.qualifier:{},warrant=isRecord(fact.warrant)?fact.warrant:{};
-            if(!isRecord(original.layer)||original.layer.attribution!==SOURCE_ERROR||qualifier.nature!==FACT||qualifier.source_role!==SUBJECT||warrant.producer!==FUNCTION||factStatement.verdict!=='refute'||isRecord(factStatement.data)&&factStatement.data.expected===true||typeof factStatement.code!=='string')continue;
+            if(!isRecord(original.layer)||original.layer.attribution!==SOURCE_ERROR||qualifier.epistemic!==FACT||qualifier.source_role!==SUBJECT||warrant.producer!==FUNCTION||factStatement.verdict!=='fail'||isRecord(factStatement.data)&&factStatement.data.expected===true||typeof factStatement.code!=='string')continue;
             const at=sourceLocation(fact,nodeOf(original.location)??owner);
             add({...common,node:at,kind:'hub',code:factStatement.code,text:text(factStatement.text),record:text(original.reference),order:order++},place(at));
           }
@@ -139,7 +139,7 @@ export function reviewTables(input:TableInput):TableResult {
     }
     for(const claim of records(block.result.cross_item)){
       const statement=isRecord(claim.statement)?claim.statement:{};
-      if(claim.qualifier?.nature!==JUDGMENT||claim.warrant?.producer!==MODEL||statement.code!=='suggestion')continue;
+      if(claim.qualifier?.epistemic!==JUDGMENT||claim.warrant?.producer!==MODEL||statement.code!=='suggestion')continue;
       const indexes=[...new Set((Array.isArray(claim.grounds)?claim.grounds:[]).map(nodeOf).filter((at):at is number=>at!==null))].sort((a,b)=>a-b);
       const destinations=indexes.map(place);
       const row=destinations.length&&destinations.every(p=>p.row!==null&&p.row===destinations[0].row)?destinations[0].row:null;
@@ -169,7 +169,7 @@ export function reviewTables(input:TableInput):TableResult {
   };
   const subitems=[...groups].sort(([a],[b])=>a-b).map(([group,rows])=>({selector:model.nodes[group].selector,name:nameOf(group),counts:count(rows,notes.filter(note=>note.group===group))}));
   const cross=notes.filter(note=>note.group===null),counts={total:count(ordered,notes),subitems,cross:count([],cross)};
-  const models=[...new Set(input.blocks.flatMap(block=>records(block.result.cross_item).filter(claim=>claim.qualifier?.nature===JUDGMENT&&claim.warrant?.producer===MODEL&&labels.finalCodes.some(code=>code.code===claim.statement?.code)).map(claim=>text(claim.warrant.id))))].sort(byText);
+  const models=[...new Set(input.blocks.flatMap(block=>records(block.result.cross_item).filter(claim=>claim.qualifier?.epistemic===JUDGMENT&&claim.warrant?.producer===MODEL&&labels.finalCodes.some(code=>code.code===claim.statement?.code)).map(claim=>text(claim.warrant.id))))].sort(byText);
   const lines=[
     '## 用例评审结果：'+escapeTableText(model.nodes[0].text),
     '- 整体结论 '+escapeTableText(input.overall.verdict)+'，等级 '+escapeTableText(input.overall.level??'未声明')+'（Hub 按 '+input.blocks.length+' 块复核结论取最差算出）',

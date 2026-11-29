@@ -14,7 +14,7 @@
           "record": [
             {
               "data": {
-                "case": {
+                "test_case_identifier": {
                   "source_ref": "src:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                   "node": "n/c"
                 }
@@ -27,7 +27,7 @@
   },
   "expect": [
     {
-      "verdict": "support",
+      "verdict": "pass",
       "tier": "blocking"
     }
   ]

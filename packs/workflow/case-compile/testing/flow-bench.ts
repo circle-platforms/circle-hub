@@ -79,7 +79,7 @@ export async function makeWorld(options: Options = {}) {
     await writeJson(join(out, 'run.json'), { run, sources: Object.entries(DOCS).map(([slot, external]) => ({ slot, external, reference: 'src:' + external.split('@')[1] })) });
   };
 
-  const recordsAnswer = ok('合成答复\n供模型引用\n' + JSON.stringify({ call_result: 'ok', acceptance: 'accepted', result: { partitions: { delivered: Array.from({ length: count }, (_, n) => ({ item: 'n/r' + two(n), requirements: [{ requirement: 'record', status: 'satisfied', claims: [] }] })) } } }));
+  const recordsAnswer = ok('合成答复\n供模型引用\n' + JSON.stringify({ call_result: 'ok', acceptance: 'accepted', result: { partitions: { accepted: Array.from({ length: count }, (_, n) => ({ item: 'n/r' + two(n), requirements: [{ requirement: 'record', status: 'satisfied', claims: [] }] })) } } }));
   const inner: RunTool = async (skill, tool, args) => {
     const word = (name: string) => at(args, name)!;
     pipelineCalls.push(skill + '/' + tool + ' ' + args.join(' '));
@@ -225,7 +225,7 @@ export async function makeWorld(options: Options = {}) {
         const made = options.assemble?.({ words: argv, notes }), out = at(argv, '--out')!;
         if (made === undefined || made.code === 0) await mkdir(out, { recursive: true });
         if (made) return { code: made.code, output: made.out };
-        return { code: 0, output: JSON.stringify({ out, totals: { cases: count, delivered: count, failed: 0, unsettled: 0, unrun: 0 }, files: { 'case.xlsx': 'd'.repeat(64), 'delivery_report.md': 'e'.repeat(64) }, runs: argv[argv.indexOf('--runs') + 1]!.split(','), added_runs: [], hints: [], booking: { run: BOOKING, state: 'released' }, reply: '原始脑图共 ' + count + ' 条用例：生成成功 ' + count + ' 条，失败 0 条。\n自动化用例 Excel：' + out + '/case.xlsx\n交付报告：' + out + '/delivery_report.md\n测试环境的预订已释放。', message: '交付目录已组好：最后回复原样用 reply，不另加表格或逐条重述', cases: Array.from({ length: count }, (_, n) => ({ autoid: autoidOf(n), status: 'delivered', label: '交付' })) }) };
+        return { code: 0, output: JSON.stringify({ out, totals: { cases: count, accepted: count, failed: 0, unsettled: 0, unrun: 0 }, files: { 'case.xlsx': 'd'.repeat(64), 'delivery_report.md': 'e'.repeat(64) }, runs: argv[argv.indexOf('--runs') + 1]!.split(','), added_runs: [], hints: [], booking: { run: BOOKING, state: 'released' }, reply: '原始脑图共 ' + count + ' 条用例：生成成功 ' + count + ' 条，失败 0 条。\n自动化用例 Excel：' + out + '/case.xlsx\n交付报告：' + out + '/delivery_report.md\n测试环境的预订已释放。', message: '交付目录已组好：最后回复原样用 reply，不另加表格或逐条重述', cases: Array.from({ length: count }, (_, n) => ({ autoid: autoidOf(n), status: 'accepted', label: '交付' })) }) };
       }
       throw new Error('the world has no tool ' + tool);
     } finally { inCommand = false; }

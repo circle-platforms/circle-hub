@@ -31,7 +31,7 @@ interface DetailRow {
 
 interface Outcome {
   missing?: string;
-  verdict: Extract<Verdict, 'support' | 'refute' | 'unknown'>;
+  verdict: Extract<Verdict, 'pass' | 'fail' | 'inconc'>;
   code?: string;
   statement: string;
   grounds: string[];
@@ -74,7 +74,7 @@ function unknownOf(note: { [key: string]: unknown } | null): { count: number; no
 
 /** An unknown outcome about the unknown cases: what is missing is their command attribution, said with the next step. */
 function unknownOutcome(statement: string, count: number): Outcome {
-  return { verdict: 'unknown', missing: '尚未取得本检查所需的事实：' + statement, reason: 'missing_input', statement, grounds: [], tier: TIER, data: { unknown_entries: count } };
+  return { verdict: 'inconc', missing: '尚未取得本检查所需的事实：' + statement, reason: 'missing_input', statement, grounds: [], tier: TIER, data: { unknown_entries: count } };
 }
 
 function reasonsOf(item: Item, details: DetailRow[]): ParsedReason[] | null {
@@ -136,14 +136,14 @@ function inScope(subject: unknown): Outcome[] {
     const reasons = reasonsOf(item, details);
     const title = typeof item.label === 'string' && item.label !== '' ? item.label : item.id;
     if (reasons === null || reasons.length === 0) {
-      out.push({ verdict: 'unknown', missing: '尚未取得本检查所需的事实：' + (`用例 ${item.id} 没有可读的范围原因`), reason: 'check_error', statement: `用例 ${item.id} 没有可读的范围原因`, grounds: [], tier: TIER, item: item.id });
+      out.push({ verdict: 'inconc', missing: '尚未取得本检查所需的事实：' + (`用例 ${item.id} 没有可读的范围原因`), reason: 'check_error', statement: `用例 ${item.id} 没有可读的范围原因`, grounds: [], tier: TIER, item: item.id });
       continue;
     }
     const grounds = groundsOf(item);
     const bad = reasons.filter((reason) => reason.change === 'removed' || (reason.change !== 'added' && reason.change !== 'modified') || (!includeAdded && reason.change === 'added'));
     if (bad.length > 0) {
       out.push({
-        verdict: 'refute',
+        verdict: 'fail',
         code: `${PACK}.not_in_scope`,
         statement: `用例 ${item.id} 的原因里有不是后一构建新增或修改的路径（${bad.map((reason) => details[reason.detail].path).join('、')}），不能算进回归范围`,
         grounds,
@@ -155,7 +155,7 @@ function inScope(subject: unknown): Outcome[] {
     }
     const names = reasons.map((reason) => `${details[reason.detail].path} ${reason.change === 'added' ? CHANGE_LABEL.added : CHANGE_LABEL.modified}`).join('、');
     out.push({
-      verdict: 'support',
+      verdict: 'pass',
       statement: `用例 ${item.id}（${title}）在回归范围内，涉及 ${names}`,
       grounds,
       tier: TIER,
@@ -165,10 +165,10 @@ function inScope(subject: unknown): Outcome[] {
   }
   if (out.length === 0) {
     const unknown = unknownOf(note);
-    if (note === null) out.push({ verdict: 'unknown', missing: '尚未取得本检查所需的事实：' + ('回归范围的检查里没有用例'), reason: 'check_error', statement: '回归范围的检查里没有用例', grounds: [], tier: TIER });
+    if (note === null) out.push({ verdict: 'inconc', missing: '尚未取得本检查所需的事实：' + ('回归范围的检查里没有用例'), reason: 'check_error', statement: '回归范围的检查里没有用例', grounds: [], tier: TIER });
     // An empty scope is not a fact while cases of unknown command attribution could sit on a considered path.
     else if (unknown !== null && (pathNotes(note.considered) ?? []).length > 0) out.push(unknownOutcome(`投影给出的回归范围里没有用例，但不能据此说回归范围是空的：后一构建有 ${unknownSentence(unknown.count, unknown.notes, true)}`, unknown.count));
-    else out.push({ verdict: 'support', statement: '投影给出的回归范围里没有用例：两个构建之间没有纳入范围的用例，回归范围是空的。', grounds: [], tier: TIER });
+    else out.push({ verdict: 'pass', statement: '投影给出的回归范围里没有用例：两个构建之间没有纳入范围的用例，回归范围是空的。', grounds: [], tier: TIER });
   }
   return out;
 }
@@ -199,7 +199,7 @@ function diffSummaries(subject: unknown): Outcome[] {
   const grounds = view === null ? [] : [view];
   const total = details.length;
   if (total === 0) {
-    return [{ verdict: 'support', statement: '命令差共 0 条：两个构建的命令定义没有差异。', grounds, tier: TIER, data: { changed_paths: 0, listed: 0 } }];
+    return [{ verdict: 'pass', statement: '命令差共 0 条：两个构建的命令定义没有差异。', grounds, tier: TIER, data: { changed_paths: 0, listed: 0 } }];
   }
   // A truncated view: the head says the whole count and that only the listed part follows; completeness stays unknown.
   const cut = note?.truncated === true && typeof note?.changed_paths === 'number' && note.changed_paths > total ? note.changed_paths : null;
@@ -232,7 +232,7 @@ function diffSummaries(subject: unknown): Outcome[] {
   parts.push(current);
   const m = parts.length;
   return parts.map((partRows, i) => ({
-    verdict: 'support' as const,
+    verdict: 'pass' as const,
     statement: [headOf(i + 1, m), ...partRows].join('\n'),
     grounds,
     tier: TIER,
@@ -250,7 +250,7 @@ function uncovered(subject: unknown): Outcome[] {
   if (overlap.length > 0) {
     return [
       {
-        verdict: 'refute',
+        verdict: 'fail',
         code: `${PACK}.not_uncovered`,
         statement: `路径 ${overlap.map((row) => row.path).join('、')} 既被记为没有用例，又有范围内的用例，两边矛盾`,
         grounds: [],
@@ -264,7 +264,7 @@ function uncovered(subject: unknown): Outcome[] {
   const unknown = unknownOf(note);
   const empty = (pathNotes(note?.considered)?.length ?? 0) === 0 && (explicit === null || explicit.length === 0);
   const out: Outcome[] = derived.map((row) => ({
-    verdict: 'unknown' as const, missing: '尚未取得本检查所需的事实：' + (uncoveredStatement(row.path, row.change, skippedTo, unknown?.count)),
+    verdict: 'inconc' as const, missing: '尚未取得本检查所需的事实：' + (uncoveredStatement(row.path, row.change, skippedTo, unknown?.count)),
     reason: 'missing_input' as const,
     statement: uncoveredStatement(row.path, row.change, skippedTo, unknown?.count),
     grounds: [],
@@ -272,7 +272,7 @@ function uncovered(subject: unknown): Outcome[] {
   }));
   if (derived.length === 0 && skippedTo > 0) {
     out.push({
-      verdict: 'unknown', missing: '尚未取得本检查所需的事实：' + (`后一构建的索引缺少 ${skippedTo} 份列出的文档，列出的变更路径虽然都有用例，也不能据此说没有遗漏。`),
+      verdict: 'inconc', missing: '尚未取得本检查所需的事实：' + (`后一构建的索引缺少 ${skippedTo} 份列出的文档，列出的变更路径虽然都有用例，也不能据此说没有遗漏。`),
       reason: 'missing_input',
       statement: `后一构建的索引缺少 ${skippedTo} 份列出的文档，列出的变更路径虽然都有用例，也不能据此说没有遗漏。`,
       grounds: [],
@@ -281,18 +281,18 @@ function uncovered(subject: unknown): Outcome[] {
   }
   if (truncated) {
     out.push({
-      verdict: 'unknown', missing: '尚未取得本检查所需的事实：' + (`影响视图被截断，列出的路径不是全部（变更路径共 ${changedPaths} 条），完整性无法证明。`),
+      verdict: 'inconc', missing: '尚未取得本检查所需的事实：' + (`影响视图被截断，列出的路径不是全部（变更路径共 ${changedPaths} 条），完整性无法证明。`),
       reason: 'integrity_unproven',
       statement: `影响视图被截断，列出的路径不是全部（变更路径共 ${changedPaths} 条），完整性无法证明。`,
       grounds: [],
       tier: TIER,
     });
   }
-  // With a considered path, cases of unknown command attribution leave the scope's completeness unknown.
+  // With a considered path, cases of unknown command attribution leave the scope's completeness inconc.
   if (unknown !== null && !empty) out.push(unknownOutcome(`后一构建有 ${unknownSentence(unknown.count, unknown.notes, true)}`, unknown.count));
   if (out.length === 0) {
     out.push({
-      verdict: 'support',
+      verdict: 'pass',
       statement: empty ? '两个构建之间没有纳入范围的变更路径，回归范围是空的。' : '列出的变更路径在后一构建里都有用例。',
       grounds: [],
       tier: TIER,
@@ -304,7 +304,7 @@ function uncovered(subject: unknown): Outcome[] {
 export function checkOutcomes(check: string | null, subject: unknown): Outcome[] {
   if (check === 'uncovered_changes') return [...diffSummaries(subject), ...uncovered(subject)];
   if (check === 'in_scope') return inScope(subject);
-  return [{ verdict: 'unknown', missing: '尚未取得本检查所需的事实：' + ('这个函数没有对应的检查'), reason: 'check_error', statement: '这个函数没有对应的检查', grounds: [], tier: TIER }];
+  return [{ verdict: 'inconc', missing: '尚未取得本检查所需的事实：' + ('这个函数没有对应的检查'), reason: 'check_error', statement: '这个函数没有对应的检查', grounds: [], tier: TIER }];
 }
 
 export default function check(input: unknown): unknown {
@@ -314,6 +314,6 @@ export default function check(input: unknown): unknown {
       const id = typeof raw.check === 'string' ? raw.check : null;
       return checkOutcomes(id, raw.subject);
     },
-    (message): Outcome[] => [{ verdict: 'unknown', missing: '尚未取得本检查所需的事实：' + (`回归范围的检查出错（任务包缺陷）：${message}`), reason: 'check_error', statement: `回归范围的检查出错（任务包缺陷）：${message}`, grounds: [], tier: TIER }],
+    (message): Outcome[] => [{ verdict: 'inconc', missing: '尚未取得本检查所需的事实：' + (`回归范围的检查出错（任务包缺陷）：${message}`), reason: 'check_error', statement: `回归范围的检查出错（任务包缺陷）：${message}`, grounds: [], tier: TIER }],
   );
 }

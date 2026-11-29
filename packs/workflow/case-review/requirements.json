@@ -42,7 +42,7 @@
               "pointer": "/negative",
               "equals": true
             },
-            "outcome": "refute",
+            "outcome": "fail",
             "codes": [
               "core.catalog.param_out_of_range",
               "core.catalog.param_type_mismatch",

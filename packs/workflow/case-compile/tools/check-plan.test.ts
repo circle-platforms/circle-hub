@@ -220,13 +220,16 @@ test('verdict mode checks .verdict.json standalone and against --brief for fidel
   try {
     const plan = flatPlan('doc:v');
     const record = {
+      schema: 'recompose-record@2',
       record: `rec:${'c'.repeat(64)}`,
-      item: 'doc:v',
-      atoms: [
-        { id: '1', kind: 'action', text: '配置健康检查' },
-        { id: '2', kind: 'action', text: '清理配置' },
-      ],
-      ledgers: { original: [], adapted: [] },
+      test_case_identifier: { id: 'doc:v' },
+      traceability: {
+        source_atoms: [
+          { id: '1', kind: 'action', text: '配置健康检查' },
+          { id: '2', kind: 'action', text: '清理配置' },
+        ],
+      },
+      preconditions: [], test_inputs: { actions: [] }, open_issues: [],
       method: 'direct',
     };
     const brief = fidelityBrief('doc:v', record, plan.slots.plan[0]!.data);

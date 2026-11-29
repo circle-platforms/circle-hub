@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "traceability",
-  "version": "1.0.14",
+  "version": "1.0.15",
   "kind": "workflow",
   "title": "追溯矩阵",
   "description": "构建的缺陷到用例的追溯矩阵：release notes 列出的缺陷条目和瘦身（fields=document,node,title）的用例索引，每个缺陷有没有已索引的用例携带它的编号；没有已索引用例的记未知（用例索引按构造不完整，不等于没有），从不记为不通过；不绑定产品线（输入的外部标识写明产品和构建）；只含事实要求项，开始运行时由 Hub 直接算出结果",
@@ -18,13 +18,13 @@
     },
     {
       "path": "functions/check.ts",
-      "sha256": "e45ec6f922f84f7f8517c95f88c27c7b5670d6f6d6ccc64b857bb7681eb25e0d",
-      "size": 13835
+      "sha256": "92daa1fa41ddcfd85baa04d16eaa7803fc6886cc87428f06795bb5ac5b9b6424",
+      "size": 13818
     },
     {
       "path": "functions/counts.ts",
-      "sha256": "6ae6dcc05a8ec24e4982442b83bda4a5965a99b3b4947b0f8b32bf5a39d73d60",
-      "size": 7211
+      "sha256": "243ba7f4481829e6e99399908734f9db89f5e3a5ed227ced7375f3aa663f68db",
+      "size": 7204
     },
     {
       "path": "functions/expected.ts",
@@ -88,33 +88,33 @@
     },
     {
       "path": "samples/negative/count-mismatch.json",
-      "sha256": "868186cb627ffdac47cfc22106812848a130ca4ee4113b8852a483a2d1acbe8b",
-      "size": 2929
+      "sha256": "57ee7357c95112debb5e7d956b1a0587c7ab946756231ba73ed72925bddae621",
+      "size": 2927
     },
     {
       "path": "samples/negative/join-mismatch.json",
-      "sha256": "2e93a9b40c6087a784cb9ff0089cb44f411009267e1804784e65ef96de1e0076",
-      "size": 3022
+      "sha256": "5fa9b3fe99849b9aec6c0ed0c872cad78794f789d9666ba675baad61244a5677",
+      "size": 3020
     },
     {
       "path": "samples/negative/status-conflict.json",
-      "sha256": "9979067d4a3647735fceb1ffd0c31bf24e019b5a032f53681eb4adff61b2f9e3",
-      "size": 4281
+      "sha256": "dbbd852d38d1ca921cd36de8ba9cb36e8603b7632c644f2d8c34a8ecc1d3d6d7",
+      "size": 4278
     },
     {
       "path": "samples/negative/system-collision.json",
-      "sha256": "c99998a03cb3fb7968bf8ebd080743fe20bfc15609288438e58821e9f32cb2cf",
-      "size": 5539
+      "sha256": "8c2e0a720e33b302af322ab24f8265c34844090166c49da91fe600848971c172",
+      "size": 5535
     },
     {
       "path": "samples/positive/counts-consistent.json",
-      "sha256": "e082d0a4c5651f2d7de5b499e03855655335fee3cb41fe6c2e7793f3aa0222ad",
-      "size": 3788
+      "sha256": "b45de7f196cd75e1013fe829d091ae1488196babccd584496f3da0a8ea65f8b2",
+      "size": 3785
     },
     {
       "path": "samples/positive/traced-with-cases.json",
-      "sha256": "89f22dc7e16aa039d4b894a566f1178cc8fa9ed9d4ba3fdfe48210e475611861",
-      "size": 4860
+      "sha256": "e959eab83d69d206cd4a7f16e55c454d6ccbd1d9d754469b0b047c8cfa722b20",
+      "size": 4854
     },
     {
       "path": "slots.schema.json",

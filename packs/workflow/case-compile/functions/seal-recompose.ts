@@ -20,7 +20,7 @@ export function assembleRecompose(runExport: unknown, parts: unknown[], model: s
             if (claims.length !== 1 || !object(claims[0]?.data))
                 throw new CallFailure("invalid_parameters", '每条原始用例必须只对应一条重组后的用例', "为该原始用例只保留一条 slots.record，且 record.data 必须是对象");
             const item = items.get(row.item), record = claims[0].data;
-            if (record.schema !== 'recompose-record@1' || record.case?.source_ref !== item.fields?.source_ref || record.case?.node !== item.fields?.node || record.case?.id !== item.fields?.case_id)
+            if (record.schema !== 'recompose-record@2' || record.test_case_identifier?.source_ref !== item.fields?.source_ref || record.test_case_identifier?.node !== item.fields?.node || record.test_case_identifier?.id !== item.fields?.case_id)
                 throw new CallFailure("invalid_parameters", '重组后的用例与原始用例不对应', "按当前运行中该用例的 source_ref、node 和 case_id 恢复原始重组记录");
             if (record.predecessor !== undefined && record.predecessor !== run.predecessor)
                 throw new CallFailure("invalid_parameters", '重组后的用例与上一次用例重组不对应', "使用当前运行 predecessor 对应的重组记录，勿混入其他前驱的结果");

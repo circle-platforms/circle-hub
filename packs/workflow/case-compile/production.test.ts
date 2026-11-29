@@ -68,12 +68,12 @@ describe('case-compile 2.0 against the real engine', { skip }, () => {
     const answer = await hub.service.submitResult(hub.alice, submission(run.run), call());
     assert.ok(SubmitResultOutput.safeParse({ ...answer, trace: 'a'.repeat(32) }).success, JSON.stringify(answer));
     assert.equal(answer.acceptance, 'accepted', JSON.stringify(answer.errors)); const result = ValidationResult.parse(answer.result);
-    const requirements = result.partitions.delivered[0].requirements;
+    const requirements = result.partitions.accepted[0].requirements;
     assert.ok(requirements.filter((v) => v.requirement !== 'workbook_verified').every((v) => v.status === 'satisfied'), JSON.stringify(requirements));
-    const pending = requirements.find((v) => v.requirement === 'workbook_verified')!; assert.notEqual(pending.status, 'satisfied'); assert.ok(pending.claims.some((v) => v.statement.verdict === 'unknown' && v.statement.reason === 'missing_input'));
+    const pending = requirements.find((v) => v.requirement === 'workbook_verified')!; assert.notEqual(pending.status, 'satisfied'); assert.ok(pending.claims.some((v) => v.statement.verdict === 'inconc' && v.statement.reason === 'missing_input'));
     const claims = requirements.flatMap((v) => v.claims);
     const own = requirements.filter((v) => v.requirement !== 'workbook_verified').flatMap((v) => v.claims).filter((v) => v.warrant.id.startsWith('case-compile.'));
-    assert.ok(own.length); for (const claim of own) { assert.equal(claim.statement.verdict, 'support'); assert.match(claim.statement.text, /按合成合约核对/); assert.match(claim.statement.text, /不证明在真实设备上跑得通/); }
+    assert.ok(own.length); for (const claim of own) { assert.equal(claim.statement.verdict, 'pass'); assert.match(claim.statement.text, /按合成合约核对/); assert.match(claim.statement.text, /不证明在真实设备上跑得通/); }
     const receipt = own.find((v) => v.statement.data?.contract_sha256 === CONTRACT_DOC.original.contract_sha256)!;
     assert.equal(receipt.statement.data?.runtime_version, CONTRACT_DOC.runtime.minimum_version);
     assert.ok(!JSON.stringify(result).includes('exec-plan@1')); assert.ok(!JSON.stringify(result).includes('"plan_json"'));
@@ -168,7 +168,7 @@ describe('case-compile 2.0 against the real engine', { skip }, () => {
     sent.items[0].slots.plan[0].data.steps[0].args=['widget unknown 60'];
     const rejected=await hub.service.submitResult(hub.alice,sent,call());
     const unknown=Object.values(rejected.result!.partitions).flat().flatMap(item=>item.requirements).find(row=>row.requirement==='commands_known')!;
-    assert.notEqual(unknown.status,'satisfied');assert.ok(unknown.claims.some(claim=>claim.statement.verdict==='refute'),JSON.stringify(unknown));
+    assert.notEqual(unknown.status,'satisfied');assert.ok(unknown.claims.some(claim=>claim.statement.verdict==='fail'),JSON.stringify(unknown));
   });
   it('repairs a rejected value within two rounds without changing the frozen original contract', async () => {
     const detail = await hub.service.startRunDetailed(hub.alice, start(), call()); const run = detail.answer.run!;
@@ -190,7 +190,7 @@ describe('case-compile 2.0 against the real engine', { skip }, () => {
     const detail = await hub.service.startRunDetailed(hub.alice, start(), call()); const run = detail.answer.run!;
     let last;
     for (const value of ['=fixture-one', '=fixture-two', '=fixture-three']) last = await hub.service.submitResult(hub.alice, submission(run.run, (v) => { v.steps[0].args = [value]; }), call());
-    const result = ValidationResult.parse(last!.result); assert.equal(result.rounds.used, 2); assert.equal(result.rounds.max, 2); assert.ok(result.partitions.incomplete.some((v) => v.item === 'doc-1:c-1'));
+    const result = ValidationResult.parse(last!.result); assert.equal(result.rounds.used, 2); assert.equal(result.rounds.max, 2); assert.ok(result.partitions.pending.some((v) => v.item === 'doc-1:c-1'));
   });
   it('refuses missing or duplicate automation ids before accepting a run', async () => {
     const missing = start(); missing.parameters.autoid = '990000000000000032'; const miss = await hub.service.startRunDetailed(hub.alice, missing, call()); assert.equal(miss.answer.call_result, 'error'); assert.equal(miss.answer.run, undefined);
@@ -226,7 +226,7 @@ describe('case-compile 2.0 against the real engine', { skip }, () => {
     const second = await hub.service.startRunDetailed(hub.alice, { ...args, predecessor: planRun.run, parameters: { ...args.parameters, plan_run: planRun.run }, inputs: { ...args.inputs, workbook: { reference: `src:${createHash('sha256').update(bytes).digest('hex')}` } } }, call());
     assert.equal(second.answer.call_result, 'ok', JSON.stringify(second.answer.errors));
     const verified = await hub.service.submitResult(hub.alice, submission(second.answer.run!.run), call()); assert.equal(verified.acceptance, 'accepted', JSON.stringify(verified.errors));
-    const result = ValidationResult.parse(verified.result); const requirements = result.partitions.delivered[0].requirements; assert.ok(requirements.every((v) => v.status === 'satisfied'), JSON.stringify(requirements));
+    const result = ValidationResult.parse(verified.result); const requirements = result.partitions.accepted[0].requirements; assert.ok(requirements.every((v) => v.status === 'satisfied'), JSON.stringify(requirements));
     const receipt = requirements.find((v) => v.requirement === 'workbook_verified')!.claims.find((v) => v.statement.data?.sha256)!;
     assert.deepEqual(receipt.statement.data, { sha256: createHash('sha256').update(bytes).digest('hex'), autoids: [AUTOID], bed: { id: 'bed-a', manifest_sha256: sha(JSON.stringify(MANIFEST_DOC)) }, build: 'Fixture_Build_A', generator: GENERATOR, plan_run: planRun.run });
   });
@@ -242,14 +242,14 @@ describe('case-compile 2.0 against the real engine', { skip }, () => {
     const expected=Object.values(answer.result!.partitions).flat().flatMap(item=>item.requirements).find(row=>row.requirement==='expected_grounded')!;
     assert.equal(expected.status,'satisfied');const model=expected.claims.find(claim=>claim.warrant.producer==='model')!;
     assert.ok(model);assert.equal(model.warrant.id,'synthetic-model');assert.equal(model.statement.data?.basis,'model_judgment');assert.ok(model.statement.data?.rationale);assert.deepEqual(model.statement.data?.quote,submitted.items[0].slots.plan[0].data.expects[0].quote);assert.ok(model.qualifier.marks.includes('conditional_on_judgment'));assert.ok(model.validity.premises.some(pointer=>pointer.endsWith('/data/expects/0')));
-    const {statusText}=await import('../../../hub/server/claims.ts');assert.equal(statusText(expected),'满足（判断）');
+    const {statusText}=await import('../../../hub/server/claims.ts');assert.equal(statusText(expected),'满足（模型判断）');
     const recipe=satisfiedRecipe({run:first.answer,result:answer,submission:submitted,contract:Buffer.from(JSON.stringify(CONTRACT_DOC)),profile:Buffer.from(JSON.stringify(PROFILE_DOC)),inventory:Buffer.from(JSON.stringify(MANIFEST_DOC))});const workbook=generateWorkbook(recipe);
     assert.ok(Buffer.from(workbook).includes(Buffer.from(observable)));assert.ok(!Buffer.from(workbook).includes(Buffer.from(description)));
     await hub.kit.artifacts.ingest({bytes:workbook,mediaType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',origin:{read:{object:'fixture:workbook:model-grounded'}},author:{user:null},provenanceType:'observed',visibility:{readers:[hub.alice.id],admins:true,packs:[],shareable:false}});
     const second=await hub.service.startRunDetailed(hub.alice,{...args,predecessor:plan.run,parameters:{...args.parameters,plan_run:plan.run},inputs:{...args.inputs,workbook:{reference:'src:'+createHash('sha256').update(workbook).digest('hex')}}},call());assert.equal(second.answer.call_result,'ok',JSON.stringify(second.answer.errors));
     const verified=await hub.service.submitResult(hub.alice,send(second.answer.run!),call());assert.equal(verified.acceptance,'accepted',JSON.stringify(verified.errors));
     const requirements=Object.values(verified.result!.partitions).flat().flatMap(item=>item.requirements);assert.ok(requirements.every(row=>row.status==='satisfied'),JSON.stringify(requirements));
-    const proof=requirements.find(row=>row.requirement==='workbook_verified')!;assert.ok(proof.claims.some(claim=>claim.warrant.producer==='function'&&claim.statement.verdict==='support'));assert.ok(requirements.find(row=>row.requirement==='expected_grounded')!.claims.some(claim=>claim.warrant.producer==='model'&&claim.qualifier.marks.includes('conditional_on_judgment')));
+    const proof=requirements.find(row=>row.requirement==='workbook_verified')!;assert.ok(proof.claims.some(claim=>claim.warrant.producer==='function'&&claim.statement.verdict==='pass'));assert.ok(requirements.find(row=>row.requirement==='expected_grounded')!.claims.some(claim=>claim.warrant.producer==='model'&&claim.qualifier.marks.includes('conditional_on_judgment')));
   });
   it('points workbook start_run refusals at /parameters/plan_run rather than /inputs/subject', async () => {
     const args = start(); delete (args.inputs as Partial<typeof args.inputs>).case_index;
@@ -315,7 +315,7 @@ describe('case-compile 2.0 against the real engine', { skip }, () => {
       const rework2Sent = submission(planRun.run);
       const rework2 = await hub.service.submitResult(hub.alice, rework2Sent, call());
       assert.equal(rework2.acceptance, 'accepted', JSON.stringify(rework2.errors));
-      const reqs2 = ValidationResult.parse(rework2.result).partitions.delivered[0].requirements;
+      const reqs2 = ValidationResult.parse(rework2.result).partitions.accepted[0].requirements;
       assert.ok(reqs2.filter((r) => r.requirement !== 'workbook_verified').every((r) => r.status === 'satisfied'));
       await downloadRunRetrying(origin, tok.token, planRun.run, join(tmp, 'd3'), { sourceCacheDirectory: cacheDir });
       assert.equal(knowledgeGets, 1);
@@ -328,7 +328,7 @@ describe('case-compile 2.0 against the real engine', { skip }, () => {
       assert.equal(merge.answer.call_result, 'ok', JSON.stringify(merge.answer.errors));
       const merged = await hub.service.submitResult(hub.alice, submission(merge.answer.run!.run), call());
       assert.equal(merged.acceptance, 'accepted', JSON.stringify(merged.errors));
-      assert.ok(ValidationResult.parse(merged.result).partitions.delivered[0].requirements.every((r) => r.status === 'satisfied'));
+      assert.ok(ValidationResult.parse(merged.result).partitions.accepted[0].requirements.every((r) => r.status === 'satisfied'));
       await downloadRunRetrying(origin, tok.token, merge.answer.run!.run, join(tmp, 'd4'), { sourceCacheDirectory: cacheDir });
       assert.equal(knowledgeGets, 1, '4 downloads across initial + 2 reworks + merge fetch /knowledge only once');
       assert.ok(sourceGets <= 5, `sources deduplicated across 4 runs: sourceGets=${sourceGets}`);
@@ -343,8 +343,8 @@ it('closure 02 prerequisite pointers survive both requirements and repaired subm
  const started=await hub.service.startRunDetailed(hub.alice,start(),call());assert.ok(started.answer.run);const id=started.answer.run.run;
  const blocked=await hub.service.submitResult(hub.alice,submission(id,data=>{data.steps[0].args=['widget health interval "60'];}),call());
  const requirements=Object.values(blocked.result!.partitions).flat().flatMap(item=>item.requirements);
- for(const key of ['commands_known','workbook_verified'])assert.ok(requirements.find(r=>r.requirement===key)!.claims.some(c=>c.statement.verdict==='unknown'||c.statement.verdict==='refute'));
+ for(const key of ['commands_known','workbook_verified'])assert.ok(requirements.find(r=>r.requirement===key)!.claims.some(c=>c.statement.verdict==='inconc'||c.statement.verdict==='fail'));
  const typed=requirements.find(r=>r.requirement==='contract_methods')!.claims;assert.ok(typed.some(c=>Array.isArray(c.statement.data?.problems)&&(c.statement.data.problems as Array<{pointer:string}>).some(p=>p.pointer==='/steps/0/args/0')));
  const fixed=await hub.service.submitResult(hub.alice,submission(id),call());const claims=Object.values(fixed.result!.partitions).flat().flatMap(item=>item.requirements).flatMap(r=>r.claims);
- assert.ok(claims.some(c=>c.warrant.id.startsWith('case-compile.commands_catalog@')&&c.statement.verdict==='support'));assert.ok(claims.some(c=>c.warrant.id==='quote@1'&&c.statement.verdict==='support'));
+ assert.ok(claims.some(c=>c.warrant.id.startsWith('case-compile.commands_catalog@')&&c.statement.verdict==='pass'));assert.ok(claims.some(c=>c.warrant.id==='quote@1'&&c.statement.verdict==='pass'));
 });

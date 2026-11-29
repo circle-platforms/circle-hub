@@ -71,18 +71,18 @@ export function thresholdOutcomes(subject: unknown): CheckOutcome[] {
       const fields = fieldsOf(value.fields);
       if (fields === null || ignored.length > 0) {
         const why = fields === null ? `条目 ${id} 的字段不是质量看板的形状（任务包缺陷）` : `阈值参数 ${ignored.join('、')} 的取值无效（应是 0 到 1 的数）`;
-        out.push({ verdict: 'unknown', missing: '尚未取得本检查所需的事实：' + (why), reason: 'check_error', statement: why, grounds: [], tier: TIER, item: id, pointer });
+        out.push({ verdict: 'inconc', missing: '尚未取得本检查所需的事实：' + (why), reason: 'check_error', statement: why, grounds: [], tier: TIER, item: id, pointer });
         continue;
       }
       const unresolvedNegative=fields.ratios.negative.den===0;
-      if(unresolvedNegative)out.push({verdict:'unknown',reason:'missing_input',tier:TIER,item:id,pointer,grounds,missing:'缺少有效作者测试类型声明构成的负向比例分母',statement:'缺少有效测试类型声明，负向比例未核对；下一步作者按发布闭集补 resource，重产知识根后重新运行看板'});
+      if(unresolvedNegative)out.push({verdict:'inconc',reason:'missing_input',tier:TIER,item:id,pointer,grounds,missing:'缺少有效作者测试类型声明构成的负向比例分母',statement:'缺少有效测试类型声明，负向比例未核对；下一步作者按发布闭集补 resource，重产知识根后重新运行看板'});
       const violations = violationsOf(fields, thresholds);
       const noJudgment=fields.ratios.vague.den===0;
-      if(noJudgment)out.push({verdict:'unknown',reason:'missing_input',missing:'分组 '+id+' 的已受理期望质量判断；下一步由运行者补交当前原件的 case-review 期望判断并绑定其 rec: 结果和同根 cases 索引，重新开始看板',statement:'含糊期望阈值未核对：已判断数为 0，没有可用分母；下一步补交评审并重跑',grounds:[...grounds,...(fields.quality?.sources??[])],tier:TIER,item:id,pointer,data:{quality:fields.quality}});
+      if(noJudgment)out.push({verdict:'inconc',reason:'missing_input',missing:'分组 '+id+' 的已受理期望质量判断；下一步由运行者补交当前原件的 case-review 期望判断并绑定其 rec: 结果和同根 cases 索引，重新开始看板',statement:'含糊期望阈值未核对：已判断数为 0，没有可用分母；下一步补交评审并重跑',grounds:[...grounds,...(fields.quality?.sources??[])],tier:TIER,item:id,pointer,data:{quality:fields.quality}});
       if (violations.length === 0) {
         if(noJudgment||unresolvedNegative)continue;
         out.push({
-          verdict: 'support',
+          verdict: 'pass',
           statement: `阈值内：无期望结果 ${percentOf(fields.counts.missing, fields.counts.cases)} ≤ 上限 ${(thresholds.max_missing_ratio * 100).toFixed(1)}%；含糊期望 ${percentOf(fields.counts.vague, fields.ratios.vague.den)}（已判断分母 ${fields.ratios.vague.den} 个） ≤ 上限 ${(thresholds.max_vague_ratio * 100).toFixed(1)}%；负面用例 ${percentOf(fields.counts.negative, fields.counts.negative_denominator!)} ≥ 下限 ${(thresholds.min_negative_ratio * 100).toFixed(1)}%`,
           grounds,
           tier: TIER,
@@ -98,7 +98,7 @@ export function thresholdOutcomes(subject: unknown): CheckOutcome[] {
         const share = percentOf(ratio.num, ratio.den);
         const bound = `${(threshold * 100).toFixed(1)}%`;
         out.push({
-          verdict: 'refute',
+          verdict: 'fail',
           code: VIOLATION_CODE[violation.metric],
           statement: violation.over
             ? `${METRIC_STATEMENT[violation.metric]}占 ${share}，超过上限 ${bound}（${ratio.num}/${ratio.den}）`
@@ -111,10 +111,10 @@ export function thresholdOutcomes(subject: unknown): CheckOutcome[] {
         });
       }
     } catch (error) {
-      out.push({ verdict: 'unknown', missing: '尚未取得本检查所需的事实：' + (`阈值检查出错（任务包缺陷）：${internalError(error)}`), reason: 'check_error', statement: `阈值检查出错（任务包缺陷）：${internalError(error)}`, grounds: [], tier: TIER, item: id });
+      out.push({ verdict: 'inconc', missing: '尚未取得本检查所需的事实：' + (`阈值检查出错（任务包缺陷）：${internalError(error)}`), reason: 'check_error', statement: `阈值检查出错（任务包缺陷）：${internalError(error)}`, grounds: [], tier: TIER, item: id });
     }
   }
-  if (out.length === 0) out.push({ verdict: 'unknown', missing: '尚未取得本检查所需的事实：' + ('阈值检查的被判对象里没有条目（子对象构建函数没有给出 items）'), reason: 'check_error', statement: '阈值检查的被判对象里没有条目（子对象构建函数没有给出 items）', grounds: [], tier: TIER });
+  if (out.length === 0) out.push({ verdict: 'inconc', missing: '尚未取得本检查所需的事实：' + ('阈值检查的被判对象里没有条目（子对象构建函数没有给出 items）'), reason: 'check_error', statement: '阈值检查的被判对象里没有条目（子对象构建函数没有给出 items）', grounds: [], tier: TIER });
   return out;
 }
 
@@ -122,6 +122,6 @@ export function thresholdOutcomes(subject: unknown): CheckOutcome[] {
 export default function thresholdsCheck(input: unknown): unknown {
   return guarded<unknown>(
     () => thresholdOutcomes(isRecord(input) ? input.subject : undefined),
-    (message) => [{ verdict: 'unknown', missing: '尚未取得本检查所需的事实：' + (`阈值检查出错（任务包缺陷）：${message}`), reason: 'check_error', statement: `阈值检查出错（任务包缺陷）：${message}`, grounds: [], tier: TIER }],
+    (message) => [{ verdict: 'inconc', missing: '尚未取得本检查所需的事实：' + (`阈值检查出错（任务包缺陷）：${message}`), reason: 'check_error', statement: `阈值检查出错（任务包缺陷）：${message}`, grounds: [], tier: TIER }],
   );
 }

@@ -26,15 +26,15 @@ test('register references are defined before use and an assertion cannot target 
  const missing=positiveBlocks().CAPTURE_COMPARE;missing.blocks[2].right='absent';assert.equal(readSlots(missing).ok,false);
 });
 test('last configuration, explicit causal links and W07 declarations are independently checked',()=>{
- const late=positiveBlocks().CONFIG;late.blocks=[late.blocks[1],late.blocks[0],late.blocks[2]];const answer=checkContractShape(f.subject(late));assert.ok(answer.some(outcome=>outcome.verdict==='refute'));
- const missing=positiveBlocks().OBSERVE_ASSERT;delete missing.block_context;assert.ok(checkContractShape(f.subject(missing)).some(outcome=>outcome.verdict==='unknown'&&outcome.missing?.includes('前置')));
- const cause=positiveBlocks().CONFIG;cause.block_context!.causal_links=[];assert.ok(checkContractShape(f.subject(cause)).some(outcome=>outcome.verdict==='unknown'));
+ const late=positiveBlocks().CONFIG;late.blocks=[late.blocks[1],late.blocks[0],late.blocks[2]];const answer=checkContractShape(f.subject(late));assert.ok(answer.some(outcome=>outcome.verdict==='fail'));
+ const missing=positiveBlocks().OBSERVE_ASSERT;delete missing.block_context;assert.ok(checkContractShape(f.subject(missing)).some(outcome=>outcome.verdict==='inconc'&&outcome.missing?.includes('前置')));
+ const cause=positiveBlocks().CONFIG;cause.block_context!.causal_links=[];assert.ok(checkContractShape(f.subject(cause)).some(outcome=>outcome.verdict==='inconc'));
 });
 test('found_times uses an explicit runner capability and the I count role',()=>{
  const data=plan([{kind:'OBSERVE_ASSERT',id:'observe',call:call(),assertions:[assertion('count','observe','found_times')]}]);const parsed=readSlots(data);assert.ok(parsed.ok);if(!parsed.ok)return;
  assert.deepEqual(typedAuthorityGaps(f.contract,f.profile,parsed.slots,undefined,f.catalog,[],f.manifest_sha256),[]);
  const document=structuredClone(f.contractDoc) as any;document.runtime.found_times_supported=false;const changed=signTypedRuntime(document);const subject=f.subject(data,{contract:changed,profile:{...f.profileDoc,runtime:{...f.profileDoc.runtime}}});
- assert.ok(checkContractShape(subject).some(outcome=>outcome.verdict==='unknown'&&outcome.missing?.includes('found_times_supported')));
+ assert.ok(checkContractShape(subject).some(outcome=>outcome.verdict==='inconc'&&outcome.missing?.includes('found_times_supported')));
  const invalid=structuredClone(data);invalid.blocks[0].assertions[0].count=0;assert.equal(readSlots(invalid).ok,false);
 });
 test('captured regex metacharacters stay raw and use literal comparison; differs needs its own method',()=>{
@@ -42,29 +42,29 @@ test('captured regex metacharacters stay raw and use literal comparison; differs
  const data=positiveBlocks().CAPTURE_COMPARE,parsed=readSlots(data);assert.ok(parsed.ok);if(!parsed.ok)return;
  assert.equal(parsed.slots.expects.length,2);assert.ok(parsed.slots.expects.every(expect=>expect.operator==='abs_found'&&expect.register&&expect.actual_register));
  const differs=structuredClone(data);differs.blocks[2].relation='differs';differs.obligations![0].assertions=['comparison'];assert.ok(readSlots(differs).ok);
- const doc=structuredClone(f.contractDoc) as any;delete doc.runtime.block_model.differs;const contract=signTypedRuntime(doc);const subject=f.subject(differs,{contract,profile:{...f.profileDoc,runtime:{...f.profileDoc.runtime}}});assert.ok(checkContractShape(subject).some(outcome=>outcome.verdict==='unknown'&&outcome.missing?.includes('全值字面不等')));
+ const doc=structuredClone(f.contractDoc) as any;delete doc.runtime.block_model.differs;const contract=signTypedRuntime(doc);const subject=f.subject(differs,{contract,profile:{...f.profileDoc,runtime:{...f.profileDoc.runtime}}});assert.ok(checkContractShape(subject).some(outcome=>outcome.verdict==='inconc'&&outcome.missing?.includes('全值字面不等')));
 });
 test('author expectation coverage never substitutes one quoted node for another',()=>{
  const data=positiveBlocks().OBSERVE_ASSERT;
- assert.ok(checkExpectedSources(f.subject(data)).every(outcome=>outcome.verdict==='support'));
- assert.ok(checkExpectedSources(f.subject(data,{expected_nodes:[...f.fields.expected_nodes,{reference:EXPECTED_REF+'other',text:'another'}]})).some(outcome=>outcome.verdict==='refute'));
- const unmet=structuredClone(data);unmet.obligations![0]={expectation:EXPECTED_REF,status:'unmet',assertions:[],missing:'合成缺事实',next_action:'合成维护者补证'};assert.ok(checkExpectedSources(f.subject(unmet)).some(outcome=>outcome.verdict==='unknown'&&outcome.missing?.includes('合成维护者')));
- const description=f.subject(data,{expected_nodes:[{reference:EXPECTED_REF,text:EXPECTED}]});assert.ok(checkExpectedSources(description).some(outcome=>outcome.verdict==='unknown'&&outcome.missing?.includes('类型化判据')));
+ assert.ok(checkExpectedSources(f.subject(data)).every(outcome=>outcome.verdict==='pass'));
+ assert.ok(checkExpectedSources(f.subject(data,{expected_nodes:[...f.fields.expected_nodes,{reference:EXPECTED_REF+'other',text:'another'}]})).some(outcome=>outcome.verdict==='fail'));
+ const unmet=structuredClone(data);unmet.obligations![0]={expectation:EXPECTED_REF,status:'unmet',assertions:[],missing:'合成缺事实',next_action:'合成维护者补证'};assert.ok(checkExpectedSources(f.subject(unmet)).some(outcome=>outcome.verdict==='inconc'&&outcome.missing?.includes('合成维护者')));
+ const description=f.subject(data,{expected_nodes:[{reference:EXPECTED_REF,text:EXPECTED}]});assert.ok(checkExpectedSources(description).some(outcome=>outcome.verdict==='inconc'&&outcome.missing?.includes('类型化判据')));
  const negativeQuote={reference:EXPECTED_REF,text:'删除后无残留'},negative=plan([{kind:'OBSERVE_ASSERT',id:'observe',call:call(),assertions:[{...assertion('absent','observe','not_found'),literal:'synthetic-record',quote:negativeQuote}]}]);
- assert.deepEqual(checkExpectedSources(f.subject(negative,{expected_nodes:[negativeQuote]})).map(outcome=>outcome.verdict),['support']);
- assert.ok(checkExpectedSources(f.subject(negative,{expected_nodes:[{...negativeQuote,declaration:{op:'abs_found',literal:'synthetic-record'}}]})).some(outcome=>outcome.verdict==='refute'));
+ assert.deepEqual(checkExpectedSources(f.subject(negative,{expected_nodes:[negativeQuote]})).map(outcome=>outcome.verdict),['pass']);
+ assert.ok(checkExpectedSources(f.subject(negative,{expected_nodes:[{...negativeQuote,declaration:{op:'abs_found',literal:'synthetic-record'}}]})).some(outcome=>outcome.verdict==='fail'));
  const captured=plan([{kind:'CONFIG',id:'create',call:call('demo set 5')},{kind:'CAPTURE',id:'before',call:call(),register:'removed_record'},{kind:'CONFIG',id:'remove',call:call('no demo set')},{kind:'EXPECT_FROM',id:'observe',call:call(),expected_from:'removed_record',op:'not_found',output:'observe',quote:negativeQuote,expectation:EXPECTED_REF}]);
  captured.block_context!.causal_links=[{from:'create',to:'before',quote:negativeQuote},{from:'remove',to:'observe',quote:negativeQuote}];
  const document=structuredClone(f.contractDoc) as any;document.runtime.block_model.operators.push({op:'not_found',expected:'register',object:'check',method:'not_found',matching:'literal'});
  const contract=signTypedRuntime(document),subject=f.subject(captured,{expected_nodes:[negativeQuote],contract,profile:{...f.profileDoc,runtime:{...f.profileDoc.runtime }}});
- assert.deepEqual(checkExpectedSources(subject).map(outcome=>outcome.verdict),['support']);
+ assert.deepEqual(checkExpectedSources(subject).map(outcome=>outcome.verdict),['pass']);
 });
 test('restore requires a pre-change capture, exact target and guarded executor capability',()=>{
  const early=positiveBlocks().RESTORE_FROM;[early.blocks[0],early.blocks[1]]=[early.blocks[1],early.blocks[0]];assert.equal(readSlots(early).ok,false);
- const wrong=positiveBlocks().RESTORE_FROM;wrong.blocks[3].call.method='command';assert.ok(checkContractShape(f.subject(wrong)).some(outcome=>outcome.verdict==='refute'||outcome.verdict==='unknown'));
- const document=structuredClone(f.contractDoc) as any;document.runtime.block_model.restore_methods=[];const contract=signTypedRuntime(document),subject=f.subject(positiveBlocks().RESTORE_FROM,{contract,profile:{...f.profileDoc,runtime:{...f.profileDoc.runtime}}});assert.ok(checkContractShape(subject).some(outcome=>outcome.verdict==='unknown'&&outcome.missing?.includes('守卫')));
+ const wrong=positiveBlocks().RESTORE_FROM;wrong.blocks[3].call.method='command';assert.ok(checkContractShape(f.subject(wrong)).some(outcome=>outcome.verdict==='fail'||outcome.verdict==='inconc'));
+ const document=structuredClone(f.contractDoc) as any;document.runtime.block_model.restore_methods=[];const contract=signTypedRuntime(document),subject=f.subject(positiveBlocks().RESTORE_FROM,{contract,profile:{...f.profileDoc,runtime:{...f.profileDoc.runtime}}});assert.ok(checkContractShape(subject).some(outcome=>outcome.verdict==='inconc'&&outcome.missing?.includes('守卫')));
 });
-for(const kind of ['OBSERVE_DIST','OBSERVE_MEMBER','OBSERVE_EXIT'])test(kind+' is declared but remains unknown with a named capability exit',()=>{const data=plan([{kind,id:'deferred',payload:{}}]);const result=checkContractShape(f.subject(data));assert.ok(result.some(outcome=>outcome.verdict==='unknown'&&outcome.missing?.includes('下一步')));const absent=structuredClone(data);delete absent.blocks[0].payload;assert.equal(readSlots(absent).ok,false);const mixed=structuredClone(data);mixed.expects=[{text:'x',quote:quote(),after:1}];assert.equal(readSlots(mixed).ok,false);});
+for(const kind of ['OBSERVE_DIST','OBSERVE_MEMBER','OBSERVE_EXIT'])test(kind+' is declared but remains unknown with a named capability exit',()=>{const data=plan([{kind,id:'deferred',payload:{}}]);const result=checkContractShape(f.subject(data));assert.ok(result.some(outcome=>outcome.verdict==='inconc'&&outcome.missing?.includes('下一步')));const absent=structuredClone(data);delete absent.blocks[0].payload;assert.equal(readSlots(absent).ok,false);const mixed=structuredClone(data);mixed.expects=[{text:'x',quote:quote(),after:1}];assert.equal(readSlots(mixed).ok,false);});
 
 test('a checkpoint literal matches the device line whatever the number of blanks between its words, and nothing else changes', () => {
   const pattern = new RegExp(escapedLiteral('Widget Name: w1 (a+b)'));

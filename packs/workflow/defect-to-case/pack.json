@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "defect-to-case",
-  "version": "1.6.27",
+  "version": "1.6.28",
   "kind": "workflow",
   "title": "缺陷转用例",
   "description": "从缺陷（现象、修复说明）起草回归测试用例，Hub 核对命令和参数合法性、期望结果引文依据、用例结构及重复用例",
@@ -38,8 +38,8 @@
     },
     {
       "path": "functions/checks.ts",
-      "sha256": "0dd3f00c5f927e43edd7215662da1c065a900cc59b6055282468915714f80f9a",
-      "size": 24551
+      "sha256": "c09f654e57f9b028f1ed8791fbbd07bb5fbaf4a44df058781e2ec687e8363578",
+      "size": 24484
     },
     {
       "path": "functions/command-head.ts",
@@ -58,8 +58,8 @@
     },
     {
       "path": "functions/fixed-status.ts",
-      "sha256": "5b5b1f3b83c43415ea040b4485ebc35bf1317177cba6636a70e9288a7b2623b2",
-      "size": 2189
+      "sha256": "cdb520e508e3f81938730e6ca894d1f9aeb7686d2dbc0f23b9ad780683e57910",
+      "size": 2183
     },
     {
       "path": "functions/generated/vocabulary.ts",
@@ -93,98 +93,98 @@
     },
     {
       "path": "samples/negative/commands_out_of_range.json",
-      "sha256": "7d0c0a1cd1dc737e4c228941f9fdcb03968873a380da7dde6658f2da8e7e2d0d",
-      "size": 3175
+      "sha256": "acea62e7b901e639f7e47912ac45e5eea91514e1a12bcddea57530b297d70af6",
+      "size": 3173
     },
     {
       "path": "samples/negative/duplicate_found.json",
-      "sha256": "36f1ba6e41df8ca5a12036605d04290ebbc3a1d1ff44d0394af9f60bf1f03e3c",
-      "size": 6963
+      "sha256": "0e9d5b2dc358534e792e9b4e93813246d21ec25d8617f89fd325258e2cdd1d62",
+      "size": 6961
     },
     {
       "path": "samples/negative/duplicate_unknown_entries.json",
-      "sha256": "5924cc30f9e8c07fc6916f16f5b34a178d2d4e2f5cdfd52613ee14fcb1f802c7",
-      "size": 8956
+      "sha256": "6048eb465370d9c8ee48009bd3e186ee716fec656a572b442d2ca5c197bfdb4e",
+      "size": 8953
     },
     {
       "path": "samples/negative/fixed_status_known.json",
-      "sha256": "1179328c5f6fdc6d60d6a80892c779bfeb4134b7e1d04a615892ca9683cf180f",
-      "size": 434
+      "sha256": "aa1665f6143f1015df464539498053788c4cd86e7699aa5f4998afc89ea7721d",
+      "size": 432
     },
     {
       "path": "samples/negative/negative_accepted.json",
-      "sha256": "22ce8dd015618915ba56fd3c360a1677cc3b9879d3e943bbc4246231226460b6",
-      "size": 5454
+      "sha256": "612a5aa34aaa74aca405df2dfc0eaa808295cc1d8c7a2965f86a16c0effa7291",
+      "size": 5452
     },
     {
       "path": "samples/negative/quotes_mismatch.json",
-      "sha256": "b6bb1878efc996f0ca0870654e95606c6fae351cb7ae31065f68de882be99ffa",
-      "size": 829
+      "sha256": "4f0bf2135d55dd74f8fa7ba65835c5414f6de8a8e16c17536556f9f78bbb4a5b",
+      "size": 827
     },
     {
       "path": "samples/negative/reading_unsupported_entity.json",
-      "sha256": "35611ecf4e25e94498e06168a20eed0b8122add3583a533e9b8591714894185a",
-      "size": 3103
+      "sha256": "8b8c45cfbfe876f7ac32042a15237dcf3b24107001ca2274792670309ec2013f",
+      "size": 3101
     },
     {
       "path": "samples/negative/refutation_contradicted.json",
-      "sha256": "6b5d0cd559eba4375a9a0dee2d78858a28cab0ab8a22362f7339a91e5bfc61d6",
-      "size": 3127
+      "sha256": "87fc9742507485b012f54ccf62955c4bc108382a6cd5e254460605f15bd0bef7",
+      "size": 3125
     },
     {
       "path": "samples/negative/shape_invalid.json",
-      "sha256": "64ae9ffd62c532500983c140e2fecfc95f323fd5c596c121cfe7c06eae35443c",
-      "size": 2737
+      "sha256": "4203884e9cef987cdfda0cb8fdee4f8edafe1d2c372786eee94eef31b5d1a570",
+      "size": 2735
     },
     {
       "path": "samples/negative/sources_forbidden.json",
-      "sha256": "e6374a7832103887d63cc1bbb44c5ac261136088cae2582d48d49298eb728b1e",
-      "size": 752
+      "sha256": "f8d7ebf7ce17c5cea54eafce5b7ef87cc0161e49eeda12182912bdea7988aa5a",
+      "size": 750
     },
     {
       "path": "samples/positive/commands_valid.json",
-      "sha256": "a9f1fdb60b1f34297108de88c8429d8aa5d33581ae369c9892fcadb47b4ae853",
-      "size": 3168
+      "sha256": "2849e3763b23ce1a9b5541675bc34c1b3d9c157fa2f733d8fdc0839a3cfdd219",
+      "size": 3165
     },
     {
       "path": "samples/positive/duplicate_none.json",
-      "sha256": "3e45957f3acb22b23fa78b025e185f00ee352acbd807823fa97a045b503af813",
-      "size": 6813
+      "sha256": "9e34d0b047d16228386eb5f6d7bc7568961410916a50f9d0441932d7d98c98b9",
+      "size": 6810
     },
     {
       "path": "samples/positive/fixed_status_declared.json",
-      "sha256": "22ee0a6c25df63d03cb14e23fafe65358bf41c3d146e46ee6b827c30627a7771",
-      "size": 399
+      "sha256": "92c806900e06bdff943e287a7c148ede3d7ce9358ed1021c66fdc9f19092f115",
+      "size": 396
     },
     {
       "path": "samples/positive/quotes_verbatim.json",
-      "sha256": "83bf9f7d901cd05b385ef6115634a190d786c1f169851a341d4b12084699a8db",
-      "size": 829
+      "sha256": "604d13e7dc2eb37ecb67719758bea40989cc1be541ca7a02d9243843b1a45dc8",
+      "size": 826
     },
     {
       "path": "samples/positive/reading_grounded.json",
-      "sha256": "f4ab3201cec0bb542cb10712ecd866705e44c4e3bd1373f7ee4744b8c498475e",
-      "size": 3115
+      "sha256": "c3d7c7df51ba260949f2ea4239d8fa356b6d3784ff017715ad0b7d5ced5790b0",
+      "size": 3112
     },
     {
       "path": "samples/positive/refutation_expected.json",
-      "sha256": "e7974821d10b5b605b66579127ade03da89bdd34d4dbfe071c5a6ac014a73ce8",
-      "size": 3089
+      "sha256": "6081977fc48f4508f6b13d0504cb73ce45f5a2acd559bc32e50136509c3942c5",
+      "size": 3086
     },
     {
       "path": "samples/positive/refutation_valid.json",
-      "sha256": "aaa11b01bbdfb0471e279a6334e71e4df57dfcbda744e36a916a4714adf67301",
-      "size": 4089
+      "sha256": "70bb54dbd4c8458207589dcc2555819133fb2ee5f1384d5968633f35c5243083",
+      "size": 4086
     },
     {
       "path": "samples/positive/shape_clean.json",
-      "sha256": "2df9b0f13565ec9157155f5ca4c0c9869fa58efc7190d97b89ee990a70585e74",
-      "size": 2412
+      "sha256": "11a31222f8c44ed24dee1ebce1d86d437b7d4611458ab8673ebcbe6d328e3223",
+      "size": 2409
     },
     {
       "path": "samples/positive/sources_allowed.json",
-      "sha256": "d90e0cc68624de1afd7ea61a10c59f14c7f336b0098f3d9f3563bf298f6c9d1f",
-      "size": 706
+      "sha256": "871d3309a42687b13647aea59a65066b7574e6e3936d7467596fed497384ea80",
+      "size": 703
     },
     {
       "path": "slots.schema.json",

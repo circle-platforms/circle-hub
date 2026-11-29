@@ -11,7 +11,7 @@ const TIER = 'advisory' as const;
 
 interface CheckOutcome {
   missing?: string;
-  verdict: Extract<Verdict, 'support' | 'refute' | 'unknown'>;
+  verdict: Extract<Verdict, 'pass' | 'fail' | 'inconc'>;
   reason?: string;
   code?: string;
   statement: string;
@@ -48,11 +48,11 @@ function differing(expected: Record<string, unknown>, actual: Record<string, unk
 }
 
 function refute(item: string, at: number, code: string, statement: string, location: unknown, data: Record<string, unknown>): CheckOutcome {
-  return { verdict: 'refute', code, statement, grounds: typeof location === 'string' ? [location] : [], tier: TIER, item, pointer: `/items/${at}/fields`, data };
+  return { verdict: 'fail', code, statement, grounds: typeof location === 'string' ? [location] : [], tier: TIER, item, pointer: `/items/${at}/fields`, data };
 }
 
 function support(item: string, at: number, statement: string, location: unknown, data: Record<string, unknown>): CheckOutcome {
-  return { verdict: 'support', statement, grounds: typeof location === 'string' ? [location] : [], tier: TIER, item, pointer: `/items/${at}/fields`, data };
+  return { verdict: 'pass', statement, grounds: typeof location === 'string' ? [location] : [], tier: TIER, item, pointer: `/items/${at}/fields`, data };
 }
 
 /** The frozen run context: the groups' first record carries the manifest, the parameters and the lease view. */
@@ -73,9 +73,9 @@ export function bedOutcomes(subject: unknown): CheckOutcome[] {
   const raw = isRecord(subject) ? subject : {};
   const items = Array.isArray(raw.items) ? (raw.items as SubjectItem[]) : [];
   const frozen = frozenOf(subject);
-  if (frozen === null) return [transitional({ verdict: 'unknown', missing: '尚未取得本检查所需的事实：' + ('运行的 groups 里没有冻结的清单或参数（任务包缺陷）'), reason: 'check_error', statement: '运行的 groups 里没有冻结的清单或参数（任务包缺陷）', grounds: [], tier: TIER })];
+  if (frozen === null) return [transitional({ verdict: 'inconc', missing: '尚未取得本检查所需的事实：' + ('运行的 groups 里没有冻结的清单或参数（任务包缺陷）'), reason: 'check_error', statement: '运行的 groups 里没有冻结的清单或参数（任务包缺陷）', grounds: [], tier: TIER })];
   const manifest = manifestBeds(frozen.manifest);
-  if (!manifest.ok) return [transitional({ verdict: 'unknown', missing: '尚未取得本检查所需的事实：' + ('冻结的清单不再能解析（任务包缺陷）'), reason: 'check_error', statement: '冻结的清单不再能解析（任务包缺陷）', grounds: [], tier: TIER })];
+  if (!manifest.ok) return [transitional({ verdict: 'inconc', missing: '尚未取得本检查所需的事实：' + ('冻结的清单不再能解析（任务包缺陷）'), reason: 'check_error', statement: '冻结的清单不再能解析（任务包缺陷）', grounds: [], tier: TIER })];
   const visibleBeds = frozen.authorizedPrefixes !== null
     ? manifest.beds.filter((bed) => frozen.authorizedPrefixes!.includes(`bed/${bed.name}/`))
     : manifest.beds;
@@ -188,18 +188,18 @@ export function bedOutcomes(subject: unknown): CheckOutcome[] {
         out.push(support(id, at, plan.conclusion, item.location, { booking: plan.booking, keys: plan.keys, conclusion: plan.conclusion }));
         continue;
       }
-      out.push(transitional({ verdict: 'unknown', missing: '尚未取得本检查所需的事实：' + (`条目 ${id} 的动作 ${JSON.stringify(action)} 不认识（任务包缺陷）`), reason: 'check_error', statement: `条目 ${id} 的动作 ${JSON.stringify(action)} 不认识（任务包缺陷）`, grounds: typeof item.location === 'string' ? [item.location] : [], tier: TIER, item: id, pointer: `/items/${at}/fields` }));
+      out.push(transitional({ verdict: 'inconc', missing: '尚未取得本检查所需的事实：' + (`条目 ${id} 的动作 ${JSON.stringify(action)} 不认识（任务包缺陷）`), reason: 'check_error', statement: `条目 ${id} 的动作 ${JSON.stringify(action)} 不认识（任务包缺陷）`, grounds: typeof item.location === 'string' ? [item.location] : [], tier: TIER, item: id, pointer: `/items/${at}/fields` }));
     } catch (error) {
-      out.push(transitional({ verdict: 'unknown', missing: '尚未取得本检查所需的事实：' + (`自动化测试环境结论复核出错（任务包缺陷）：${error instanceof Error ? error.message : String(error)}`), reason: 'check_error', statement: `自动化测试环境结论复核出错（任务包缺陷）：${error instanceof Error ? error.message : String(error)}`, grounds: [], tier: TIER, item: id }));
+      out.push(transitional({ verdict: 'inconc', missing: '尚未取得本检查所需的事实：' + (`自动化测试环境结论复核出错（任务包缺陷）：${error instanceof Error ? error.message : String(error)}`), reason: 'check_error', statement: `自动化测试环境结论复核出错（任务包缺陷）：${error instanceof Error ? error.message : String(error)}`, grounds: [], tier: TIER, item: id }));
     }
   }
   if (frozen.action === 'search') {
     const gap = unmatchedBuild(visibleBeds, frozen.need, leases, frozen.leases.now, installs);
     // The search-level unknown rests on the inventory beds it compared (their locations), and its exit is a plan said apart.
     const beds = items.flatMap((item) => (typeof item.location === 'string' ? [item.location] : []));
-    if (gap) out.push({ verdict: 'unknown', reason: 'missing_input', missing: gap.missing, statement: `${gap.missing}。下一步：${gap.fix}`, grounds: beds, tier: TIER, data: { missing_fact: gap.missing, next_action: gap.fix } });
+    if (gap) out.push({ verdict: 'inconc', reason: 'missing_input', missing: gap.missing, statement: `${gap.missing}。下一步：${gap.fix}`, grounds: beds, tier: TIER, data: { missing_fact: gap.missing, next_action: gap.fix } });
   }
-  if (out.length === 0) out.push(transitional({ verdict: 'unknown', missing: '尚未取得本检查所需的事实：' + ('自动化测试环境结论复核的被判对象里没有条目（子对象构建函数没有给出 items）'), reason: 'check_error', statement: '自动化测试环境结论复核的被判对象里没有条目（子对象构建函数没有给出 items）', grounds: [], tier: TIER }));
+  if (out.length === 0) out.push(transitional({ verdict: 'inconc', missing: '尚未取得本检查所需的事实：' + ('自动化测试环境结论复核的被判对象里没有条目（子对象构建函数没有给出 items）'), reason: 'check_error', statement: '自动化测试环境结论复核的被判对象里没有条目（子对象构建函数没有给出 items）', grounds: [], tier: TIER }));
   return out;
 }
 
@@ -208,7 +208,7 @@ export default function bedCheck(input: unknown): unknown {
   try {
     return bedOutcomes(isRecord(input) ? input.subject : undefined);
   } catch (error) {
-    return [transitional({ verdict: 'unknown', missing: '尚未取得本检查所需的事实：' + (`自动化测试环境结论复核出错（任务包缺陷）：${error instanceof Error ? error.message : String(error)}`), reason: 'check_error', statement: `自动化测试环境结论复核出错（任务包缺陷）：${error instanceof Error ? error.message : String(error)}`, grounds: [], tier: TIER })];
+    return [transitional({ verdict: 'inconc', missing: '尚未取得本检查所需的事实：' + (`自动化测试环境结论复核出错（任务包缺陷）：${error instanceof Error ? error.message : String(error)}`), reason: 'check_error', statement: `自动化测试环境结论复核出错（任务包缺陷）：${error instanceof Error ? error.message : String(error)}`, grounds: [], tier: TIER })];
   }
 }
 

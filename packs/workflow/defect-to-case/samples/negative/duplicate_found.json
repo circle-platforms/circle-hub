@@ -198,7 +198,7 @@
   },
   "expect": [
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "defect-to-case.duplicate_case",
       "item": "74001",
       "tier": "advisory"

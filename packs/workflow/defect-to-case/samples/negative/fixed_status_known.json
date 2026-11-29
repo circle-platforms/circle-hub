@@ -14,7 +14,7 @@
   },
   "expect": [
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "defect-to-case.not_fixed",
       "item": "74001",
       "tier": "advisory"

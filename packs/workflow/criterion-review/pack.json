@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "criterion-review",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "kind": "workflow",
   "title": "判据变更声明复核",
   "description": "非作者账号复核声明；不修改原件、不代替人判断",
@@ -18,8 +18,8 @@
     },
     {
       "path": "functions/check.ts",
-      "sha256": "a6f1ebfce8a8e739333137b3ea1a42c527ed9feb25d6e7147ebd02eca4b3b1e1",
-      "size": 2245
+      "sha256": "7f6755b48536578515e2ef06371f5c76818e8a22011527f6cb1cf4d5e1e5c22c",
+      "size": 2239
     },
     {
       "path": "functions/project.ts",
@@ -33,23 +33,23 @@
     },
     {
       "path": "samples/negative/missing.json",
-      "sha256": "573207b554da54cc8ca35a7c656a5019dd7dc06bfca5b9016d34dedca1a29a8a",
-      "size": 744
+      "sha256": "a17824f81b6c9ffdbfffbf1d4ea6a164850946799d69e7b42c076af9b2c2df5e",
+      "size": 742
     },
     {
       "path": "samples/negative/source.json",
-      "sha256": "3550b0814609a3521a216e8c29a479add563d31a0378eb5f10f4efca923fc79c",
-      "size": 1348
+      "sha256": "1bd704156fc470ae98a7014fd954a92297f10f597cecc3face8ca4782dbc2a3e",
+      "size": 1346
     },
     {
       "path": "samples/positive/accept.json",
-      "sha256": "d50c0e996217cdf526f34ab45039a62aa9e94cfe9e8889be4f81f46fd0e80d1e",
-      "size": 1436
+      "sha256": "fce818bf19ebf2429138bb04710885f8fe4427cef6c939b2f8dd1e1ac67d87f0",
+      "size": 1433
     },
     {
       "path": "samples/positive/reject.json",
-      "sha256": "07af19c2da340c479650286763e1029e272ba0eafe5a0e832cae4aba9d28b70b",
-      "size": 1436
+      "sha256": "9ad18641bd7423c36bf5ffdbaffc33700d0abd81e4876fe0de76f21c737f24d2",
+      "size": 1433
     },
     {
       "path": "slots.schema.json",

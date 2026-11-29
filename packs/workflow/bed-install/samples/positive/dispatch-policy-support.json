@@ -63,7 +63,7 @@
   },
   "expect": [
     {
-      "verdict": "support",
+      "verdict": "pass",
       "item": "syn-upgrade-0"
     }
   ]

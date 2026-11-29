@@ -24,6 +24,6 @@ test('position counts match report summaries while the board counts commandless 
  const projected=(await callPackFunction({packDir,module:'functions/project.ts'},{inputs:[bound('facets',counts),bound('placement',commands)],context:{product:w.product.id}}, {},{requireOsIsolation:false})).output as any;
  assert.ok(projected.items?.length,JSON.stringify(projected));assert.equal(projected.groups[0].placement.unplaced,4);
  const outcome=(await callPackFunction({packDir,module:'functions/totals.ts',export:'totalsOutcome'},{items:projected.items,context:{groups:projected.groups}}, {},{requireOsIsolation:false})).output as any;
- assert.equal(outcome.verdict,'support');assert.ok(outcome.statement.includes(labelOf('knowledge_count','commandless_cases')));
+ assert.equal(outcome.verdict,'pass');assert.ok(outcome.statement.includes(labelOf('knowledge_count','commandless_cases')));
  assert.ok(!outcome.statement.includes(labelOf('knowledge_count','tree_unplaced_entries')));
 });

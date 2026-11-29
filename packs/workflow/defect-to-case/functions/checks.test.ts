@@ -49,7 +49,7 @@ describe('pack checks', () => {
       });
       const outcomes = checkDraftShape(input);
       assert.equal(outcomes.length, 1);
-      assert.equal(outcomes[0].verdict, 'support');
+      assert.equal(outcomes[0].verdict, 'pass');
     });
 
     it('refutes a draft with empty title or title > 200 characters', () => {
@@ -60,7 +60,7 @@ describe('pack checks', () => {
         slots: { cases: [{ text: emptyTitle.title, data: emptyTitle }] },
       });
       const outcomes1 = checkDraftShape(input1);
-      assert.equal(outcomes1[0].verdict, 'refute');
+      assert.equal(outcomes1[0].verdict, 'fail');
       assert.equal(outcomes1[0].code, CODES.SHAPE_INVALID);
 
       const input2 = makeCheckInput({
@@ -68,7 +68,7 @@ describe('pack checks', () => {
         slots: { cases: [{ text: longTitle.title, data: longTitle }] },
       });
       const outcomes2 = checkDraftShape(input2);
-      assert.equal(outcomes2[0].verdict, 'refute');
+      assert.equal(outcomes2[0].verdict, 'fail');
       assert.equal(outcomes2[0].code, CODES.SHAPE_INVALID);
     });
 
@@ -76,39 +76,39 @@ describe('pack checks', () => {
       const noSteps = { ...makeGoodDraft(), steps: [] };
       const emptyCmd = { ...makeGoodDraft(), steps: [{ command: '   ' }] };
       const outcomes1 = checkDraftShape(makeCheckInput({ item: '74001', slots: { cases: [{ text: 'a', data: noSteps }] } }));
-      assert.equal(outcomes1[0].verdict, 'refute');
+      assert.equal(outcomes1[0].verdict, 'fail');
       assert.equal(outcomes1[0].code, CODES.SHAPE_INVALID);
 
       const outcomes2 = checkDraftShape(makeCheckInput({ item: '74001', slots: { cases: [{ text: 'b', data: emptyCmd }] } }));
-      assert.equal(outcomes2[0].verdict, 'refute');
+      assert.equal(outcomes2[0].verdict, 'fail');
       assert.equal(outcomes2[0].code, CODES.SHAPE_INVALID);
     });
 
     it('refutes a draft with no expected result', () => {
       const noExpected = { ...makeGoodDraft(), expected: [] };
       const outcomes = checkDraftShape(makeCheckInput({ item: '74001', slots: { cases: [{ text: 'c', data: noExpected }] } }));
-      assert.equal(outcomes[0].verdict, 'refute');
+      assert.equal(outcomes[0].verdict, 'fail');
       assert.equal(outcomes[0].code, CODES.SHAPE_INVALID);
     });
 
     it('refutes priority out of range (not in 1..3)', () => {
       const badPriority = { ...makeGoodDraft(), priority: 5 };
       const outcomes = checkDraftShape(makeCheckInput({ item: '74001', slots: { cases: [{ text: 'd', data: badPriority }] } }));
-      assert.equal(outcomes[0].verdict, 'refute');
+      assert.equal(outcomes[0].verdict, 'fail');
       assert.equal(outcomes[0].code, CODES.SHAPE_INVALID);
     });
 
     it('refutes tags outside team template categories', () => {
       const badTag = { ...makeGoodDraft(), resource: ['UnknownTagCategory'] };
       const outcomes = checkDraftShape(makeCheckInput({ item: '74001', slots: { cases: [{ text: 'e', data: badTag }] } }));
-      assert.equal(outcomes[0].verdict, 'refute');
+      assert.equal(outcomes[0].verdict, 'fail');
       assert.equal(outcomes[0].code, CODES.SHAPE_INVALID);
     });
 
     it('refutes negative draft with negative false', () => {
       const negWithFalse = { ...makeGoodDraft(), resource: ['negative'], negative: false };
       const outcomes = checkDraftShape(makeCheckInput({ item: '74001', slots: { cases: [{ text: 'f', data: negWithFalse }] } }));
-      assert.equal(outcomes[0].verdict, 'refute');
+      assert.equal(outcomes[0].verdict, 'fail');
       assert.equal(outcomes[0].code, CODES.SHAPE_INVALID);
     });
 
@@ -126,7 +126,7 @@ describe('pack checks', () => {
           },
         }),
       );
-      assert.equal(outcomes[0].verdict, 'refute');
+      assert.equal(outcomes[0].verdict, 'fail');
       assert.equal(outcomes[0].code, CODES.DUPLICATE_DRAFT);
     });
   });
@@ -140,7 +140,7 @@ describe('pack checks', () => {
       });
       const outcomes = checkCommandsRefutation(input);
       assert.equal(outcomes.length, 1);
-      assert.equal(outcomes[0].verdict, 'support');
+      assert.equal(outcomes[0].verdict, 'pass');
     });
 
     it('refutes a negative draft with expects_refutation true when catalog accepts the command', () => {
@@ -151,7 +151,7 @@ describe('pack checks', () => {
       });
       const outcomes = checkCommandsRefutation(input);
       assert.equal(outcomes.length, 1);
-      assert.equal(outcomes[0].verdict, 'refute');
+      assert.equal(outcomes[0].verdict, 'fail');
       assert.equal(outcomes[0].code, 'core.catalog.membership_contradicted');
     });
 
@@ -167,7 +167,7 @@ describe('pack checks', () => {
       });
       const outcomes = checkCommandsRefutation(input);
       assert.equal(outcomes.length, 1);
-      assert.equal(outcomes[0].verdict, 'refute');
+      assert.equal(outcomes[0].verdict, 'fail');
       assert.equal(outcomes[0].code, 'core.catalog.membership_contradicted');
     });
   });
@@ -180,7 +180,7 @@ describe('pack checks', () => {
         slots: { cases: [{ text: good.title, data: good }] },
       });
       const outcomes = checkGroundedReading(input);
-      assert.equal(outcomes[0].verdict, 'support');
+      assert.equal(outcomes[0].verdict, 'pass');
     });
 
     it('refutes an expected result with no quotation, quote at case level, or quote missing reference', () => {
@@ -194,7 +194,7 @@ describe('pack checks', () => {
         slots: { cases: [{ text: noQuote.title, data: noQuote }] },
       });
       const outcomes1 = checkGroundedReading(input1);
-      assert.equal(outcomes1[0].verdict, 'refute');
+      assert.equal(outcomes1[0].verdict, 'fail');
       assert.equal(outcomes1[0].code, CODES.QUOTE_MISSING);
       assert.ok(outcomes1[0].statement.includes('/slots/cases/0/data/expected/0/quote'));
       assert.ok(outcomes1[0].statement.includes('{"text":'));
@@ -220,7 +220,7 @@ describe('pack checks', () => {
         },
       });
       const outcomes2 = checkGroundedReading(input2);
-      assert.equal(outcomes2[0].verdict, 'refute');
+      assert.equal(outcomes2[0].verdict, 'fail');
       assert.equal(outcomes2[0].code, CODES.QUOTE_MISSING);
       assert.ok(outcomes2[0].statement.includes('/slots/cases/0/data/expected/0/quote'));
       assert.ok(outcomes2[0].statement.includes('{"text":'));
@@ -242,7 +242,7 @@ describe('pack checks', () => {
         slots: { cases: [{ text: missingRef.title, data: missingRef }] },
       });
       const outcomes3 = checkGroundedReading(input3);
-      assert.equal(outcomes3[0].verdict, 'refute');
+      assert.equal(outcomes3[0].verdict, 'fail');
       assert.equal(outcomes3[0].code, CODES.QUOTE_MISSING);
       assert.ok(outcomes3[0].statement.includes('/slots/cases/0/data/expected/0/quote'));
       assert.ok(outcomes3[0].statement.includes('{"text":'));
@@ -268,7 +268,7 @@ describe('pack checks', () => {
         slots: { cases: [{ text: extraEntity.title, data: extraEntity }] },
       });
       const outcomes = checkGroundedReading(input);
-      assert.equal(outcomes[0].verdict, 'refute');
+      assert.equal(outcomes[0].verdict, 'fail');
       assert.equal(outcomes[0].code, CODES.EXPECT_NOT_IN_QUOTE);
     });
   });
@@ -283,7 +283,7 @@ describe('pack checks', () => {
       });
       const outcomes = checkDuplicate(input);
       assert.equal(outcomes.length, 1);
-      assert.equal(outcomes[0].verdict, 'support');
+      assert.equal(outcomes[0].verdict, 'pass');
     });
 
     it('refutes a draft that duplicates an indexed case with an advisory violation', () => {
@@ -295,7 +295,7 @@ describe('pack checks', () => {
       });
       const outcomes = checkDuplicate(input);
       assert.equal(outcomes.length, 1);
-      assert.equal(outcomes[0].verdict, 'refute');
+      assert.equal(outcomes[0].verdict, 'fail');
       assert.equal(outcomes[0].code, CODES.DUPLICATE_CASE);
       assert.equal(outcomes[0].tier, 'advisory');
       assert.ok(outcomes[0].statement.includes('doc_101'));
@@ -328,7 +328,7 @@ describe('pack checks', () => {
       };
       const outcomes = checkDuplicate(makeCheckInput({ item: '74001', drafts: [makeGoodDraft()], indexed_cases: index }));
       assert.equal(outcomes.length, 1);
-      assert.deepEqual([outcomes[0].verdict, outcomes[0].code], ['refute', CODES.DUPLICATE_CASE]);
+      assert.deepEqual([outcomes[0].verdict, outcomes[0].code], ['fail', CODES.DUPLICATE_CASE]);
       assert.ok(outcomes[0].statement.includes('doc_102'));
       assert.deepEqual(outcomes[0].grounds, [entry.reference]);
     });
@@ -337,7 +337,7 @@ describe('pack checks', () => {
       const bad = { ...makeGoodDraft(), steps: [{ command: 'warp the core gently' }] };
       const outcomes = checkDuplicate(makeCheckInput({ item: '74001', drafts: [bad], indexed_cases: SYNTHETIC_INDEX_VIEW }));
       assert.equal(outcomes.length, 1);
-      assert.equal(outcomes[0].verdict, 'unknown');
+      assert.equal(outcomes[0].verdict, 'inconc');
       assert.equal(outcomes[0].reason, 'missing_input');
       assert.match(outcomes[0].missing ?? '', /完整/);
       assert.match(outcomes[0].missing ?? '', /下一步/);
@@ -347,7 +347,7 @@ describe('pack checks', () => {
       const lonely = { ...makeGoodDraft(), title: '完全不同的用例', steps: [nativeStep('service http port 8080')] };
       const outcomes = checkDuplicate(makeCheckInput({ item: '74001', drafts: [lonely], indexed_cases: SYNTHETIC_INDEX_VIEW_COMPLETE }));
       assert.equal(outcomes.length, 1);
-      assert.equal(outcomes[0].verdict, 'support');
+      assert.equal(outcomes[0].verdict, 'pass');
     });
 
     it('gives an unknown outcome when no duplicate found but index has skipped sources', () => {
@@ -359,7 +359,7 @@ describe('pack checks', () => {
       });
       const outcomes = checkDuplicate(input);
       assert.equal(outcomes.length, 1);
-      assert.equal(outcomes[0].verdict, 'unknown');
+      assert.equal(outcomes[0].verdict, 'inconc');
       assert.equal(outcomes[0].reason, 'integrity_unproven');
       assert.ok(outcomes[0].statement.includes('3'));
     });

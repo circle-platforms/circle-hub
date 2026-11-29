@@ -55,11 +55,11 @@ describe('pack functions in the Hub sandbox', { skip: available ? false : 'no OS
     assert.deepEqual(
       outcomes.map((o) => [o.item, o.verdict, o.reason ?? null]),
       [
-        ['24301', 'support', null],
-        ['24302', 'unknown', 'missing_input'],
+        ['24301', 'pass', null],
+        ['24302', 'inconc', 'missing_input'],
       ],
     );
-    // The candidates check through runCheck too: without builds in the context every located line is an unknown, never a pass.
+    // The candidates check through runCheck too: without builds in the context every located line is an inconc, never a pass.
     const candidatesOut = await runCheck(
       { id: 'candidates', function: { module: 'functions/candidates.ts' }, tier: 'advisory' },
       { subject: built, context: { run: 'run_0000000000000000000000000a', requirement: 'build_candidates', pack: 'case-location' }, packDir, sourceTexts: {} },
@@ -68,8 +68,8 @@ describe('pack functions in the Hub sandbox', { skip: available ? false : 'no OS
     assert.deepEqual(
       candidatesOut.map((o) => [o.item, o.verdict, o.reason ?? null]),
       [
-        ['24301', 'unknown', 'missing_input'],
-        ['24302', 'unknown', 'missing_input'],
+        ['24301', 'inconc', 'missing_input'],
+        ['24302', 'inconc', 'missing_input'],
       ],
     );
   });

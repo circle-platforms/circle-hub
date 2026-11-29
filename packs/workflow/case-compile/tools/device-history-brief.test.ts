@@ -32,10 +32,12 @@ const item = (autoid: string) => ({
     autoid, title: '合成用例开启部件',
     expected_nodes: [{ reference: `src:${digest(8)}/kityminder@1/n/e-1`, text: '部件开启' }],
     recomposition: { receipt: `rec:${digest(7)}`, record: {
-      case: { id: 'case-0001', title: '合成用例开启部件' },
-      expectation_slots: [{ slot: 'e1', atom: 'a2', reference: `src:${digest(8)}/kityminder@1/n/e-1`, text: '部件开启' }],
-      atoms: [{ id: 'a1', kind: 'action', text: 'widget on', reference: `src:${digest(8)}/kityminder@1/n/s-1` }, { id: 'a2', kind: 'expectation', text: '部件开启', reference: `src:${digest(8)}/kityminder@1/n/e-1` }],
-      sources: { candidates: [], governing: [], states: [] }, ledgers: { adapted: [] },
+      schema: 'recompose-record@2',
+      test_case_identifier: { id: 'case-0001', node: 'c-1', source_ref: `src:${digest(8)}/kityminder@1/n/c-1` },
+      expected_results: { statement: { text: '部件开启', quote_ref: `src:${digest(8)}/kityminder@1/n/e-1`, verbatim: true }, method: null, slots: [{ slot_id: 'e1', atom_id: 'a2' }] },
+      traceability: { source_atoms: [{ id: 'a1', kind: 'action', text: 'widget on', quote_ref: `src:${digest(8)}/kityminder@1/n/s-1` }, { id: 'a2', kind: 'expectation', text: '部件开启', quote_ref: `src:${digest(8)}/kityminder@1/n/e-1` }] },
+      preconditions: [], test_inputs: { actions: [{ atom_id: 'a1', text: 'widget on', quote_ref: `src:${digest(8)}/kityminder@1/n/s-1`, parameter_bindings: [] }] },
+      postconditions: [], status: 'pass', open_issues: [],
     } },
   },
 });
@@ -58,7 +60,7 @@ async function returns(work: string, run: string, planRun: string, row: { verdic
     { item: CASE, verdict: row.verdict, log: join(folder, 'log.txt'), sessions: Object.fromEntries(Object.keys(row.sessions).map((name) => [name, join(folder, name)])), syntax_rejected: row.syntax_rejected ?? [], execution_refused: row.execution_refused ?? [] },
   ] }] }));
 }
-const listed = (run: string, planRun: string, day: number, rows: Record<string, string>) => ({ run, started_at: `2026-11-${day}T00:00:00.000Z`, build: 'synthetic-build-7', jobs: [{ job: jobOf(run), plan_run: planRun, ended_at: `2026-11-${day}T01:30:00.000Z`, outcome: 'effective', rows: Object.entries(rows).map(([autoid, dynamic_terminal]) => ({ item: autoid, dynamic_terminal })) }] });
+const listed = (run: string, planRun: string, day: number, rows: Record<string, string>) => ({ run, started_at: `2026-11-${day}T00:00:00.000Z`, build: 'synthetic-build-7', jobs: [{ job: jobOf(run), plan_run: planRun, ended_at: `2026-11-${day}T01:30:00.000Z`, outcome: 'effective', rows: Object.entries(rows).map(([autoid, verdict]) => ({ item: autoid, verdict })) }] });
 const history = (runs: unknown[], kept: Array<{ run: string; dir: string | null; reason?: string }>) => ({ schema: DEVICE_HISTORY_SCHEMA, run: RUN, fetched_at: '2026-11-20T00:00:00.000Z', status: 'fetched', answer: { schema: 'run-history@1', run: RUN, subjects: ['toy:mindmap:docq7'], limit: 6, complete: true, runs }, returns: kept, elapsed_ms: 1500 });
 const historyLines = (text: string): string[] => { const lines = text.split('\n'), at = lines.findIndex((line) => line.startsWith('- 同用例历史上机记录')); const out = [lines[at]!]; for (let k = at + 1; k < lines.length && /^ {2}/.test(lines[k]!); k++) out.push(lines[k]!); return out; };
 

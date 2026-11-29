@@ -21,10 +21,10 @@ test('each ownership action projects and recomputes, then rejects a tampered con
     if(action==='register')assert.equal(out.lease_requests[0].prefix,'bed/sample/');
     if(action==='force_release')assert.equal(out.lease_requests[0].reason,'  合成用户原话  ');
     const frozen=subject(out);
-    assert.equal(bedOutcomes(frozen)[0]!.verdict,'support');
+    assert.equal(bedOutcomes(frozen)[0]!.verdict,'pass');
     frozen.items[0].fields.conclusion='改过的结论';
     const mismatch=bedOutcomes(frozen)[0]!;
-    assert.equal(mismatch.verdict,'refute');assert.equal(mismatch.code,`test-bed.${action}_mismatch`);
+    assert.equal(mismatch.verdict,'fail');assert.equal(mismatch.code,`test-bed.${action}_mismatch`);
   }
 });
 
@@ -41,7 +41,7 @@ test('14-2: authorized non-owner member projects and recomputes force_release wh
   const out=run({action:'force_release',bed:'sample',reason:'  同事要用  '},view(false),{force_release_prefixes:['bed/sample/']}) as any;
   assert.ok(!out.error,JSON.stringify(out));
   assert.equal(out.lease_requests[0].op,'force_release');
-  assert.equal(bedOutcomes(subject(out))[0]!.verdict,'support');
+  assert.equal(bedOutcomes(subject(out))[0]!.verdict,'pass');
   const blocked=run({action:'unregister',bed:'sample',reason:'  非主人不能注销  '},view(false),{force_release_prefixes:['bed/sample/']}) as any;
   assert.equal(blocked.error.code,'test-bed.not_owner');
 });
@@ -54,7 +54,7 @@ test('default search and facts disclose every occupied device without inventing 
     assert.ok(text.includes('run_synthetic')&&text.includes(now)&&text.includes('synthetic-job'));
     assert.equal(text.includes('合成持有人'),owner);
     assert.ok(!text.includes('ttl_seconds'));
-    assert.equal(bedOutcomes(subject(out))[0]!.verdict,'support');
+    assert.equal(bedOutcomes(subject(out))[0]!.verdict,'pass');
   }
 });
 
@@ -68,7 +68,7 @@ test('acquire has no duration and never allocates an address held without expiry
 
 test('missing frozen input remains transitional with a missing fact and a bounded action',()=>{
   const outcome=bedOutcomes({})[0]!;
-  assert.equal(outcome.verdict,'unknown');
+  assert.equal(outcome.verdict,'inconc');
   CheckOutcome.parse(outcome);
   assert.match(outcome.missing!, /冻结.*清单/);
   assert.ok(outcome.data?.missing_fact);

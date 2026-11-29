@@ -7,7 +7,7 @@ import { hostInput, hostProgramInput } from '../testing/typed-fixtures.ts';
 const programs = [{ program: 'probe', address_prefix: '@' }];
 const compiled = [{ program: 'probe', addressPrefix: '@' }];
 const verdicts = (outcomes: Array<{ verdict: string; code?: string }>) => outcomes.map((row) => row.verdict);
-const refused = (outcomes: Array<{ verdict: string; code?: string }>) => outcomes.filter((row) => row.verdict === 'refute');
+const refused = (outcomes: Array<{ verdict: string; code?: string }>) => outcomes.filter((row) => row.verdict === 'fail');
 const name = `${'a'.repeat(63)}.${'b'.repeat(63)}.${'c'.repeat(63)}.${'d'.repeat(61)}`;
 
 test('a declared program runs with its own static arguments, a long name and options included', () => {

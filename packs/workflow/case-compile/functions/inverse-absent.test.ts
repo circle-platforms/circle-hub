@@ -15,7 +15,7 @@ test('an inverse path the locked tree lacks is unknown and names the product aut
  const rows=checkCommandsKnown(withoutInverse(['demo pool add one 10']).input);
  const row=rows.find(value=>value.statement.includes('不在锁定树里'));
  assert.ok(row,JSON.stringify(rows));
- assert.equal(row.verdict,'unknown');
+ assert.equal(row.verdict,'inconc');
  assert.match(row.statement,/\/commands\/no\/demo\/pool\/add/);
  assert.match(row.statement,/产品包作者/);
  assert.match(row.statement,/不猜逆操作，也不改用范围更大的清除；先换一种在锁定树里有逐对象逆操作的等价写法，没有这样的写法才照实报告这个缺口/);
@@ -24,13 +24,13 @@ test('an inverse path the locked tree lacks is unknown and names the product aut
 
 test('a cleanup left out of a plan is still the plan\'s to write when the tree has the inverse',()=>{
  const rows=checkCommandsKnown(fixture(['demo pool add one 10']).input);
- assert.ok(rows.some(value=>value.verdict==='refute'&&value.statement.includes('缺同设备、逆序的清理操作')),JSON.stringify(rows));
+ assert.ok(rows.some(value=>value.verdict==='fail'&&value.statement.includes('缺同设备、逆序的清理操作')),JSON.stringify(rows));
  assert.ok(!rows.some(value=>value.statement.includes('不在锁定树里')),JSON.stringify(rows));
 });
 
 test('the declared inverse is accepted as before',()=>{
  const rows=checkCommandsKnown(fixture(['demo pool add one 10',cleanup('no demo pool add one')]).input);
- assert.ok(rows.every(value=>value.verdict==='support'),JSON.stringify(rows));
+ assert.ok(rows.every(value=>value.verdict==='pass'),JSON.stringify(rows));
 });
 
 test('the rule\'s line is the most specific rule\'s words and the rest of the command as written',()=>{

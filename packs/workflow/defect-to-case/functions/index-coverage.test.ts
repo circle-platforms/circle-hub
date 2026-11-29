@@ -33,5 +33,5 @@ test('real complete index omits empty requested keys without losing decidability
   draft.steps=[{command:'system reboot',identity:{tree_root:'b'.repeat(64),path:'/commands/system/reboot',signature,parameters:[]}}];
   const catalog=[{words:['system','reboot'],reference:'tree:'+'a'.repeat(64)+'/commands/system/reboot',signatures:[{id:'reboot',reference:signature,params:[]}]}];
   const result = checkDuplicate({subject:{indexed_cases:compact,drafts:[draft]},catalog});
-  assert.equal(result[0].verdict, 'support');
+  assert.equal(result[0].verdict, 'pass');
 });

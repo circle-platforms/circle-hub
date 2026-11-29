@@ -25,22 +25,22 @@ const verdicts=(data:PlanSlots,extra:Record<string,unknown>={})=>check(data,extr
 
 function review(declaration:Record<string,unknown>,change:(claim:any,run:any)=>void=()=>{}){
  const run={run:'run_00000000000000000000000002',predecessor:'run_00000000000000000000000001',runner:'synthetic-reviewer',pack:TABLE.review_pack.id+'@'+TABLE.review_pack.version,pack_digest:'b'.repeat(64),items:[{id:'criterion',fields:{criterion:declaration,author_run:'run_00000000000000000000000001'}}]};
- const claim={statement:{code:'accept'},warrant:{producer:'model',id:'synthetic-model',independence:'human_non_author'},qualifier:{nature:'judgment'},validity:{status:'valid'}};
- const result={schema:'validation@1',run:run.run,acceptance:'accepted',locks:{pack:run.pack,pack_digest:run.pack_digest},partitions:{delivered:[{item:'criterion',requirements:[{requirement:'review',status:'satisfied',claims:[claim]}]}]}};
+ const claim={statement:{code:'accept'},warrant:{producer:'model',id:'synthetic-model',independence:'human_non_author'},qualifier:{epistemic:'model_judgment'},validity:{status:'valid'}};
+ const result={schema:'validation@1',run:run.run,acceptance:'accepted',locks:{pack:run.pack,pack_digest:run.pack_digest},partitions:{accepted:[{item:'criterion',requirements:[{requirement:'review',status:'satisfied',claims:[claim]}]}]}};
  change(claim,run);
  return {run:{external:null,meta:{kind:'run',record:'c'.repeat(64)},model:{kind:'run',body:run}},result:{external:null,meta:{kind:'validation_result',record:'d'.repeat(64)},model:{kind:'validation_result',body:result}}};
 }
 
 test('control: the same descriptive expectation with an accepted independent review is grounded as before',()=>{
  const out=check(blockPlan(),{criteria_review:review(criterion())});
- assert.deepEqual(out.map(row=>row.verdict),['support'],JSON.stringify(out));
+ assert.deepEqual(out.map(row=>row.verdict),['pass'],JSON.stringify(out));
  const data=out[0].data as {typed_criteria:Array<Record<string,unknown>>;model_criteria?:unknown};
  assert.equal(data.typed_criteria.length,1);assert.equal(data.typed_criteria[0].reviewer,'synthetic-reviewer');assert.equal(data.model_criteria,undefined);
 });
 
 for(const [name,evidence] of [['nothing is bound',undefined],['the Hub froze an empty pair',{result:null,run:null}]] as const)test('a typed criterion the model wrote itself is accepted without a review when '+name,()=>{
  const out=check(blockPlan(),evidence===undefined?{}:{criteria_review:evidence});
- assert.deepEqual(out.map(row=>row.verdict),['support'],JSON.stringify(out));
+ assert.deepEqual(out.map(row=>row.verdict),['pass'],JSON.stringify(out));
  const row=out[0],data=row.data as {typed_criteria:unknown[];model_criteria:Array<Record<string,unknown>>};
  assert.deepEqual(data.typed_criteria,[]);assert.equal(data.model_criteria.length,1);
  const judged=data.model_criteria[0];
@@ -61,48 +61,48 @@ test('the checkpoint stays a parsed literal: the assertion and its criterion mus
   ['another expectation',(data:PlanSlots)=>{data.criteria![0].expectation=EXPECTED_REF+'/other';}],
  ] as Array<[string,(data:PlanSlots)=>void]>){
   const data=blockPlan();mutate(data);
-  const out=check(data);assert.ok(out.length>0&&out.every(row=>row.verdict!=='support'),name+': '+JSON.stringify(out));
-  assert.ok(out.some(row=>row.verdict==='refute'),name+': '+JSON.stringify(out));
+  const out=check(data);assert.ok(out.length>0&&out.every(row=>row.verdict!=='pass'),name+': '+JSON.stringify(out));
+  assert.ok(out.some(row=>row.verdict==='fail'),name+': '+JSON.stringify(out));
  }
 });
 
 for(const literal of ['SYNTH-SIG\nSYNTH-KEY','=SYNTH-SIG','SYNTH-SIG {0}','SYNTH-SIG {}',' SYNTH-SIG ','SYNTH-SIG\t'])test('a model-written checkpoint that is not a single-line value is refused in block and flat plans alike: '+JSON.stringify(literal),()=>{
  const block=check(blockPlan(literal)),flat=check(flatPlan(literal));
- assert.ok(block.some(row=>row.verdict==='refute')&&block.every(row=>row.verdict!=='support'),JSON.stringify(block));
- assert.ok(flat.some(row=>row.verdict==='refute')&&flat.every(row=>row.verdict!=='support'),JSON.stringify(flat));
+ assert.ok(block.some(row=>row.verdict==='fail')&&block.every(row=>row.verdict!=='pass'),JSON.stringify(block));
+ assert.ok(flat.some(row=>row.verdict==='fail')&&flat.every(row=>row.verdict!=='pass'),JSON.stringify(flat));
 });
 
 test('the quote still binds the author\'s own expectation word for word',()=>{
  for(const [name,value] of [['a sentence the author did not write','另一句期望'],['the title instead of the expectation','合成 ORBIT/COMET 用例']] as const){
   const data=blockPlan();data.blocks[0].assertions[0].quote={reference:EXPECTED_REF,text:value};data.criteria![0].quote={reference:EXPECTED_REF,text:value};
-  const out=check(data);assert.ok(out.some(row=>row.verdict==='refute'&&row.code==='case-compile.expect_not_in_quote'),name+': '+JSON.stringify(out));assert.ok(out.every(row=>row.verdict!=='support'),name);
+  const out=check(data);assert.ok(out.some(row=>row.verdict==='fail'&&row.code==='case-compile.expect_not_in_quote'),name+': '+JSON.stringify(out));assert.ok(out.every(row=>row.verdict!=='pass'),name);
  }
- const elsewhere=blockPlan();assert.ok(check(elsewhere,{expected_nodes:[{reference:EXPECTED_REF+'/other',text:SENTENCE}]}).every(row=>row.verdict!=='support'));
+ const elsewhere=blockPlan();assert.ok(check(elsewhere,{expected_nodes:[{reference:EXPECTED_REF+'/other',text:SENTENCE}]}).every(row=>row.verdict!=='pass'));
 });
 
 test('an expectation without a typed criterion is not given one: it stays unknown and the next step names no review',()=>{
  const data=plan([{kind:'OBSERVE_ASSERT',id:'observe',call:call(),assertions:[{...assertion('a_sig','observe','abs_found'),literal:LITERAL,quote:quote(),expectation:EXPECTED_REF}]}]);
- const out=check(data);assert.deepEqual(out.map(row=>row.verdict),['unknown'],JSON.stringify(out));
+ const out=check(data);assert.deepEqual(out.map(row=>row.verdict),['inconc'],JSON.stringify(out));
  const missing=out[0].missing!;assert.ok(missing.includes('类型化判据'),missing);assert.ok(!missing.includes('复核'),missing);
  for(const word of ['criteria','未确认','上机验证'])assert.ok(missing.includes(word),word+' / '+missing);
 });
 
 test('a review that is bound is still verified as before: a refusal is not bypassed by falling back to the model\'s judgment',()=>{
  const rejected=check(blockPlan(),{criteria_review:review(criterion(),claim=>{claim.statement.code='reject';})});
- assert.deepEqual(rejected.map(row=>row.verdict),['unknown'],JSON.stringify(rejected));
+ assert.deepEqual(rejected.map(row=>row.verdict),['inconc'],JSON.stringify(rejected));
  const own=check(blockPlan(),{criteria_review:review(criterion(),claim=>{claim.warrant.independence='not_independent';})});
- assert.deepEqual(own.map(row=>row.verdict),['unknown'],JSON.stringify(own));
+ assert.deepEqual(own.map(row=>row.verdict),['inconc'],JSON.stringify(own));
  const half=check(blockPlan(),{criteria_review:{result:review(criterion()).result,run:null}});
- assert.deepEqual(half.map(row=>row.verdict),['unknown'],JSON.stringify(half));
+ assert.deepEqual(half.map(row=>row.verdict),['inconc'],JSON.stringify(half));
  const other=check(blockPlan(),{criteria_review:{result:null,run:review(criterion()).run}});
- assert.deepEqual(other.map(row=>row.verdict),['unknown'],JSON.stringify(other));
- for(const odd of ['x',[],0,true])assert.deepEqual(check(blockPlan(),{criteria_review:odd}).map(row=>row.verdict),['unknown'],JSON.stringify(odd));
+ assert.deepEqual(other.map(row=>row.verdict),['inconc'],JSON.stringify(other));
+ for(const odd of ['x',[],0,true])assert.deepEqual(check(blockPlan(),{criteria_review:odd}).map(row=>row.verdict),['inconc'],JSON.stringify(odd));
  for(const row of [...rejected,...half])assert.ok(row.missing!.includes('criteria_review')&&row.missing!.includes('模型判断'),row.missing);
 });
 
 test('flat and block plans agree on the same descriptive expectation',()=>{
  const block=check(blockPlan()),flat=check(flatPlan());
- assert.deepEqual(block.map(row=>row.verdict),['support'],JSON.stringify(block));assert.deepEqual(flat.map(row=>row.verdict),['support'],JSON.stringify(flat));
+ assert.deepEqual(block.map(row=>row.verdict),['pass'],JSON.stringify(block));assert.deepEqual(flat.map(row=>row.verdict),['pass'],JSON.stringify(flat));
  for(const row of [block[0],flat[0]]){
   for(const word of [labelOf('expectation_basis','model_judgment'),labelOf('qualifier_mark','conditional_on_judgment')])assert.ok(row.statement.includes(word),word+' / '+row.statement);
   assert.ok(row.judgment_sources!.length>0);assert.equal(row.tier,'blocking');
@@ -131,6 +131,6 @@ test('a model-written checkpoint states its reason: a blank rationale is refused
   if(blank==='')assert.equal(read.ok,false);
   else{assert.equal(read.ok,false,JSON.stringify(blank));if(!read.ok)assert.ok(read.problems.some(problem=>problem.pointer==='/criteria/0/rationale'),JSON.stringify(read.problems));}
   assert.equal(readSlots(flatPlan(LITERAL,{rationale:blank})).ok,false,JSON.stringify(blank));
-  const out=check(block);assert.ok(out.every(row=>row.verdict!=='support'),JSON.stringify(blank));
+  const out=check(block);assert.ok(out.every(row=>row.verdict!=='pass'),JSON.stringify(blank));
  }
 });

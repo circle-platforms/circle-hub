@@ -24,7 +24,7 @@ test('one item per requested id including unread; exact story join excludes same
   const s = projected();
   assert.deepEqual(s.items.map((i: any) => [i.id, i.fields.cases.map((c: any) => c.case)]), [['21', ['c1', 'c2']], ['22', ['c2']], ['23', []]]);
   const outcomes = check({ subject: s }) as any[];
-  assert.deepEqual(outcomes.map(o => o.verdict), ['support', 'support', 'support']);
+  assert.deepEqual(outcomes.map(o => o.verdict), ['pass', 'pass', 'pass']);
   assert.equal(outcomes[2].data.plm_returned, false);
   assert.match(outcomes[2].statement, /完整需求号键列表覆盖的索引视图/);
   assert.equal(outcomes[2].data.coverage.complete, true);
@@ -79,9 +79,9 @@ test('empty raw story arrays contradict a key mapping while omitted raw fields p
   const i = input(); const view = i.inputs[1].model as any;
   for (const entry of Object.values(view.entries) as any[]) delete entry.data.stories;
   const s = projected(i);
-  assert.equal((check({ subject: s }) as any[])[0].verdict, 'support');
+  assert.equal((check({ subject: s }) as any[])[0].verdict, 'pass');
   s.items[0].fields.cases[0].stories = [];
-  assert.equal((check({ subject: s }) as any[])[0].verdict, 'refute');
+  assert.equal((check({ subject: s }) as any[])[0].verdict, 'fail');
 });
 
 test('partial views refuse projection and name the missing facts and recovery action', () => {
@@ -194,7 +194,7 @@ test('every projection refusal conforms to projection-output and retains its own
 for (const patch of [{ cut_keys: ['00021'], truncated: true }, { only: ['00021'], truncated: true }, { total_keys: 99, truncated: true }]) test(`listed matches remain determinate despite ${JSON.stringify(patch)}`, () => {
   const i = input(['21']); Object.assign(i.inputs[1].model as object, patch, { key_space_complete: false });
   const s = projected(i); const [outcome] = check({ subject: s }) as any[];
-  assert.equal(outcome.verdict, 'support'); assert.match(outcome.statement, /至少 2 个已索引条目/);
+  assert.equal(outcome.verdict, 'pass'); assert.match(outcome.statement, /至少 2 个已索引条目/);
   assert.equal(outcome.data.coverage.complete, false);
 });
 test('only the undetermined ids refuse and the fix acknowledges normalized-only matching needs', () => {
@@ -207,7 +207,7 @@ test('only the undetermined ids refuse and the fix acknowledges normalized-only 
 test('listed digest links without bodies are positive index facts, not an absence claim', () => {
   const i = input(['21']); const view = i.inputs[1].model as any; view.entries = {};
   const s = projected(i); const [outcome] = check({ subject: s }) as any[];
-  assert.equal(outcome.verdict, 'support'); assert.equal(outcome.data.indexed_match_count, 2);
+  assert.equal(outcome.verdict, 'pass'); assert.equal(outcome.data.indexed_match_count, 2);
   assert.match(outcome.statement, /至少 2 个已索引条目/);
   assert.doesNotMatch(outcome.statement, /没有条目携带/);
 });
@@ -217,7 +217,7 @@ test('non-scalar PLM fields are determinate observations counted apart from expl
   i.inputs[0].model = { stories: [{ id: '21', status: { raw: 'synthetic' }, stage: ['synthetic'] }, { id: '22', status: null, stage: null }], unread: [] };
   const s = projected(i); const outcomes = check({ subject: s }) as any[];
   assert.deepEqual(outcomes[0].data.fields_nonscalar, ['status', 'stage']);
-  assert.equal(outcomes[0].verdict, 'support'); assert.match(outcomes[0].statement, /不是单个值/);
+  assert.equal(outcomes[0].verdict, 'pass'); assert.match(outcomes[0].statement, /不是单个值/);
   const [total] = counts({ subject: s }) as any[];
   assert.deepEqual([total.data.status_nonscalar, total.data.stage_nonscalar, total.data.status_absent], [1, 1, 0]);
   assert.deepEqual(total.data.statuses, [{ status: null, count: 1 }]);

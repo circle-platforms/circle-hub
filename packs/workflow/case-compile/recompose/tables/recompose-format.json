@@ -1,7 +1,7 @@
 {
   "schema": "recompose-format@1",
-  "record": "recompose-record@1",
-  "sources": "recompose-sources@1",
+  "record": "recompose-record@2",
+  "sources": "recompose-sources@2",
   "product": "recompose-product@1",
   "method_kinds": [
     "declared",
@@ -13,6 +13,11 @@
     "recomposable_from_elsewhere",
     "genuinely_missing"
   ],
+  "precondition_statuses": [
+    "declared",
+    "missing",
+    "unmet"
+  ],
   "states": [
     "settled",
     "underdetermined",
@@ -20,14 +25,26 @@
     "missing_prerequisite"
   ],
   "statuses": [
-    "complete",
-    "partial",
-    "refused"
+    "inconc",
+    "pass",
+    "fail"
   ],
   "actions": [
     "parameter_change",
     "equivalent_form",
     "structural_completion"
+  ],
+  "binding_kinds": [
+    "seat_address",
+    "catalog_value",
+    "author_value",
+    "governing_value"
+  ],
+  "postcondition_expectations": [
+    "restore_to_initial",
+    "runner_cleanup",
+    "keep",
+    "unknown"
   ],
   "value_origins": [
     "author",

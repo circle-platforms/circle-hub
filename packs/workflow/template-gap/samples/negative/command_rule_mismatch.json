@@ -400,7 +400,7 @@
   },
   "expect": [
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "template-gap.case_rule_mismatch",
       "item": "900001",
       "tier": "advisory"

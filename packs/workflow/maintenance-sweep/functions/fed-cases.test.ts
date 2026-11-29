@@ -68,10 +68,10 @@ describe('cases cited by their claim record', () => {
     const { items, groups } = run(view);
     const subject = { items: items.map((item) => ({ id: item.id, location: item.location, fields: item.fields })), note: groups[0] };
     const exists = checkOutcomes('command_exists', subject);
-    const refuted = exists.filter((outcome) => outcome.verdict === 'refute');
+    const refuted = exists.filter((outcome) => outcome.verdict === 'fail');
     assert.deepEqual(refuted.map((outcome) => [outcome.item, outcome.tier]), [['910001:c2', 'blocking']]);
     const unchanged = checkOutcomes('command_unchanged', subject);
-    assert.deepEqual(unchanged.filter((outcome) => outcome.verdict === 'refute').map((outcome) => [outcome.item, outcome.tier]), [['910001:c1', 'advisory']]);
+    assert.deepEqual(unchanged.filter((outcome) => outcome.verdict === 'fail').map((outcome) => [outcome.item, outcome.tier]), [['910001:c1', 'advisory']]);
     const summary = unchanged[0]!;
     assert.match(summary.statement, /\/commands\/relay\/endpoint\/add 删除 1 条/);
     assert.match(summary.statement, /\/commands\/widget\/health\/interval 修改 1 条/);

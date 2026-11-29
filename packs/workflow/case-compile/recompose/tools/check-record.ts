@@ -15,7 +15,7 @@ const USAGE = 'node <技能目录>/tools/check-record.ts --file <重组记录JSO
 const HELP_TEXT = [
   `用法：${USAGE}`,
   '',
-  '用途：在 submit-records.ts 前离线检查重组记录：合法 UTF-8 JSON、符合单一精简格式（拒绝完整 recompose-record@1 结构、缺 item/method 或同 item 重复）。',
+  '用途：在 submit-records.ts 前离线检查重组记录：合法 UTF-8 JSON、符合单一精简格式（拒绝完整 recompose-record@2 结构、缺 item/method 或同 item 重复）。',
   '必带 --run <运行目录>（下载的运行目录，含 run.json 和 knowledge/nodes.jsonl）：再核对原始条目覆盖完整性，并用同一份冻结的运行和锁定命令树、同一批检查函数（本包 checks.json 里的 record、full_set）按 Hub 的方式核对每条记录，Hub 会拒绝的问题这里同样报出，措辞相同。',
   '不带 --run 只核对形状，结果里 hub_checks.ran 为 false：Hub 的检查没有跑，不能当作 Hub 会接受。',
 ].join('\n');
@@ -25,7 +25,7 @@ export interface RecordProblem {
   file?: string;
   item?: string;
   check?: string;
-  verdict?: Extract<Verdict, 'refute' | 'unknown'>;
+  verdict?: Extract<Verdict, 'fail' | 'inconc'>;
   pointer?: string;
   message: string;
   data?: Record<string, unknown>;
@@ -196,7 +196,7 @@ export async function checkRecordTarget(options: { file: string; run?: string })
     }
     const result = await runLocalChecks({ run: frozen.run, nodes: frozen.nodes, items: files.flatMap((file) => (file.submitted ? [file.submitted] : [])), complete });
     for (const checked of result.outcomes) {
-      if (checked.outcome.verdict === 'support') continue;
+      if (checked.outcome.verdict === 'pass') continue;
       const owner = checked.item === null ? undefined : files.find((file) => file.entry.item === checked.item && file.submitted !== undefined);
       if (owner !== undefined) {
         owner.entry.problems.push(problemOf(owner.entry.file, checked));

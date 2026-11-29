@@ -1581,7 +1581,7 @@
       "src:aebb0808aa5c2f597202f43c9833b0711605d12311c88afddb34ac6c9255d783/kityminder@1/n/r0example001"
     ],
     "item": "upload-aebb0808aa5c",
-    "verdict": "refute",
+    "verdict": "fail",
     "code": "template-gap.category_shortfall",
     "statement": "按原件声明或本次引文核验成立的模型分类，在完整用例范围内未覆盖且未声明跳过：stress",
     "data": {
@@ -1977,7 +1977,7 @@
         "src:aebb0808aa5c2f597202f43c9833b0711605d12311c88afddb34ac6c9255d783/kityminder@1/n/r0example001",
         "tree:3afa6e91b84986fb0426d74976ec501a88898375b10c43aacd25d28e2cca182c/"
       ],
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "template-gap.not_indexed",
       "statement": "上传文件 upload-aebb0808aa5c 不在用例索引里；根 3afa6e91b84986fb0426d74976ec501a88898375b10c43aacd25d28e2cca182c，构建 Rel_MEADOW_10_6_8_1。下一步：用敏捷平台的文档编号重跑",
       "data": {

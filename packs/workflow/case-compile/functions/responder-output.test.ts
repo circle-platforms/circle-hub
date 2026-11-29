@@ -32,7 +32,7 @@ test('a responder whose output is a saved name or an invented name is refused wi
  const before=JSON.stringify(data),gaps=gapsOf(data,f),first=gaps.find(gap=>gap.pointer==='/block_context/responders/0/output') as any,second=gaps.find(gap=>gap.pointer==='/block_context/responders/1/output') as any;
  assert.ok(first&&second,JSON.stringify(gaps));
  for(const gap of [first,second]){
-  assert.equal(gap.verdict,'refute');assert.deepEqual(gap.allowed_output_ids,OBSERVATIONS);
+  assert.equal(gap.verdict,'fail');assert.deepEqual(gap.allowed_output_ids,OBSERVATIONS);
   assert.ok(gap.message.includes('b_show')&&gap.message.includes('b_probe'),gap.message);assert.match(gap.message,/观察块/);
  }
  assert.equal(first.requested_output,'probe_out');assert.ok(first.message.includes('"probe_out"'));assert.equal(first.expected_output,undefined);assert.ok(!first.message.includes('应填块 id'),first.message);
@@ -43,8 +43,8 @@ test('a responder whose output is a saved name or an invented name is refused wi
 test('the refusal reads through the human location and the whole answer, and names the missing responder of the host observation',()=>{
  const {f,data}=scenario([row('probe_out','b_probe'),row('show_raw','b_show')]),gaps=gapsOf(data,f);
  assert.equal(humanGapLocation('blocks','/block_context/responders/1/output'),'应答者声明第 2 条（/block_context/responders/1/output）');
- const text=authorityRecovery(gaps.filter(gap=>gap.verdict==='refute'));assert.ok(text.includes('应答者声明第 2 条'),text);assert.ok(text.includes('应填块 id b_show'),text);
- const missing=gaps.find(gap=>gap.verdict==='unknown'&&gap.pointer==='/blocks/2/call')!;assert.ok(missing,JSON.stringify(gaps));
+ const text=authorityRecovery(gaps.filter(gap=>gap.verdict==='fail'));assert.ok(text.includes('应答者声明第 2 条'),text);assert.ok(text.includes('应填块 id b_show'),text);
+ const missing=gaps.find(gap=>gap.verdict==='inconc'&&gap.pointer==='/blocks/2/call')!;assert.ok(missing,JSON.stringify(gaps));
  assert.ok(missing.message.includes('b_probe'),missing.message);assert.ok(missing.message.includes('probe_out')&&missing.message.includes('show_raw'),'the rows that exist are shown: '+missing.message);
 });
 
@@ -64,7 +64,7 @@ test('an output that is the id of a block which produces no device text, or the 
 test('correct rows leave no responder finding and the plan passes every check',()=>{
  const {f,data}=scenario([row('b_probe')]);
  assert.deepEqual(gapsOf(data,f).filter(gap=>gap.pointer.includes('responders')||gap.message.includes('应答者')),[]);
- assert.ok(checkContractShape(f.subject(data)).every(outcome=>outcome.verdict==='support'));
+ assert.ok(checkContractShape(f.subject(data)).every(outcome=>outcome.verdict==='pass'));
 });
 
 test('a plan with a single capture offers it by id, and a plan with no observation block says so instead of listing an empty set as a fact',()=>{

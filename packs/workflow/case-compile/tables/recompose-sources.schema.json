@@ -2,7 +2,7 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
-    "governing": {
+    "governing_sources": {
       "type": "array",
       "items": {
         "type": "object",
@@ -72,17 +72,49 @@
       "minItems": 0,
       "maxItems": 2048
     },
-    "states": {
+    "preconditions": {
       "type": "array",
       "items": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "atom": {
+          "id": {
             "type": "string",
             "minLength": 1
           },
-          "state": {
+          "atom_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "summary": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "declared",
+              "missing",
+              "unmet"
+            ]
+          },
+          "source_refs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 0,
+            "maxItems": 2048
+          },
+          "missing_fact": {
+            "type": "string",
+            "minLength": 1
+          },
+          "next_action": {
+            "type": "string",
+            "minLength": 1
+          },
+          "adjudication_state": {
             "type": "string",
             "enum": [
               "settled",
@@ -101,10 +133,6 @@
                 "type": "null"
               }
             ]
-          },
-          "reason": {
-            "type": "string",
-            "minLength": 1
           },
           "exit": {
             "anyOf": [
@@ -141,26 +169,16 @@
             "minItems": 0,
             "maxItems": 2048
           },
-          "prerequisites": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "minLength": 1
-            },
-            "minItems": 0,
-            "maxItems": 2048
-          },
           "conflict_field": {
             "type": "string",
             "minLength": 1
           }
         },
         "required": [
-          "atom",
-          "state",
-          "adjudicated_by",
-          "reason",
-          "exit"
+          "id",
+          "summary",
+          "status",
+          "source_refs"
         ]
       },
       "minItems": 0,
@@ -168,9 +186,9 @@
     }
   },
   "required": [
-    "governing",
+    "governing_sources",
     "candidates",
-    "states"
+    "preconditions"
   ],
-  "title": "recompose-sources@1"
+  "title": "recompose-sources@2"
 }

@@ -64,7 +64,7 @@
   },
   "expect": [
     {
-      "verdict": "support",
+      "verdict": "pass",
       "item": "sample:n1",
       "tier": "advisory"
     }

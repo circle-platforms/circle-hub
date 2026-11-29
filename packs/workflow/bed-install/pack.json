@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "bed-install",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "kind": "workflow",
   "title": "自动化测试环境装构建",
   "description": "复现缺陷要在发现它的构建上跑：自动化测试环境装的不是这个构建时，先用本包照测试框架的升级用例给整台预订的环境装上（设备会重启），不用问用户。装构建请求写要装的构建和它在构建站上的镜像文件名（source-read 从入口页 buildsite:listing:index 读起，经版本线导航页到列有它的列表页，取它的镜像链接文件名）；Hub 核对镜像名按升级用例的读法正是这个构建、前驱运行持有整台环境、运行锁定设备现在装的构建，受理后由 Hub 派发，每台负载均衡设备一个升级用例（用例号和认的镜像扩展名来自管理员发布的装构建档案 doc:doc:bed-install-profile），已是目标构建的设备跳过",
@@ -38,13 +38,13 @@
     },
     {
       "path": "functions/dispatch-policy.ts",
-      "sha256": "65c199ee50a219b694b176ac5c52ea42843f5f0665d314feb3dd1ddc35bcdad6",
-      "size": 1686
+      "sha256": "98c37e2c2fab2e4f3c313c4c7713c9199e4d52b73ba5e83c683abe28a5d6fd83",
+      "size": 1682
     },
     {
       "path": "functions/install.ts",
-      "sha256": "b346fc7dc6a97667fd42898b9749532d11c14023eaf09ad4355ea83f1d307aa4",
-      "size": 7583
+      "sha256": "c9fb54f91e83f10cfd9838e0500c2779bcee6cceccf0d7e19bde2e26c3cc0646",
+      "size": 7550
     },
     {
       "path": "functions/project.ts",
@@ -68,48 +68,48 @@
     },
     {
       "path": "samples/negative/dispatch-policy-image-mismatch.json",
-      "sha256": "b7ba7f1041a7606ae6bfb57f2b88c167d8c4bdcfb0634e1ff3c8279faef7796a",
-      "size": 1849
+      "sha256": "d50f7fd7ed57812f198a10b77f68d47c9599f06b9e33924a6e5e105b3d209cba",
+      "size": 1847
     },
     {
       "path": "samples/negative/install-booking-missing.json",
-      "sha256": "dcf476cad20051211571239d319c6023db95636f7cac402d4e02fe9e3038bd1a",
-      "size": 1748
+      "sha256": "e8ae23e74b2968d28fdd97e15a46bddb182c41379a6ad568febef53e711f0426",
+      "size": 1746
     },
     {
       "path": "samples/negative/install-build-unlocked.json",
-      "sha256": "cabf065739f0f4ee882ae79b756f9a999988d558c41a6303e28dc6385ccc7845",
-      "size": 1788
+      "sha256": "e21d741d26d9356ff1d277b408a8385b107cfa412f560321229aa53256029ea5",
+      "size": 1786
     },
     {
       "path": "samples/negative/install-claim-mismatch.json",
-      "sha256": "e55704066cc57b84b552e9fb1b6a12c0ef7fc0d842a437a6adf79003869a2f38",
-      "size": 1831
+      "sha256": "d44642ccb157478da7a7f65fa3b40cfb91339ede95e04b1b4bcfba79d236395d",
+      "size": 1829
     },
     {
       "path": "samples/negative/install-image-extension.json",
-      "sha256": "52770f647d47d760833aaefacc1a891d864c1f63002e1709e43a138424d30278",
-      "size": 1837
+      "sha256": "36d804e527b7b257f69211e1dfbec91dfa6e890023e35d342b6948e18cae8c7f",
+      "size": 1835
     },
     {
       "path": "samples/negative/install-image-mismatch.json",
-      "sha256": "399403a83683b90eec15e6633bfc8a03dcdc56de7eb9b4a8d70345e3ce63196a",
-      "size": 1833
+      "sha256": "439c9f8278c01aec2e1089a89c30642131b75e4a0b202d1756597d881bdd57ab",
+      "size": 1831
     },
     {
       "path": "samples/negative/install-request-shape.json",
-      "sha256": "6e993332c0e2edad6bd6ac5fa9b5110285047f89915b23e019ae1d2c12b51436",
-      "size": 1853
+      "sha256": "5ebe6aba929e1ee591ae6427f2124bbed1e176359d57413a9a69271bd565280d",
+      "size": 1851
     },
     {
       "path": "samples/positive/dispatch-policy-support.json",
-      "sha256": "79b364d525e0794d7d7d4ada3c0d5135c8c78a3059f90519e74d828ad3152808",
-      "size": 1828
+      "sha256": "bf47a6df1290c2819117e5a71ab7fb577ed2923657a5fb3f607f12d03e29b179",
+      "size": 1825
     },
     {
       "path": "samples/positive/install-support.json",
-      "sha256": "818955480c2fedc40835cca8e4dc310a9a4d7aef605ce186fd7de3d50f985ecd",
-      "size": 1812
+      "sha256": "1e4b2636742eaca0823877277af39d8fec02a174aafd2f2e8cbd526ee412a10b",
+      "size": 1809
     },
     {
       "path": "slots.schema.json",

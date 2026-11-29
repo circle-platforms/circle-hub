@@ -42,7 +42,7 @@ test('a device command line is sent only with a method the contract declares for
 
 test('a flat plan that sends a device command line with an undeclared method is refused before dispatch, the declared method is not', () => {
   const { contract, profile, catalog } = withSecondMethod();
-  const refused = planCommands(contract, profile, flat('privileged'), catalog).problems.filter((problem) => problem.verdict === 'refute');
+  const refused = planCommands(contract, profile, flat('privileged'), catalog).problems.filter((problem) => problem.verdict === 'fail');
   assert.equal(refused.length, 1, JSON.stringify(refused));
   assert.equal(refused[0].pointer, '/steps/0/args/0');
   assert.match(refused[0].message, /方法 privileged 不在其中；设备上的配置和观察都经这些方法下发。这台设备上可以用：command$/);

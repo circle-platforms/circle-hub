@@ -70,7 +70,7 @@
   },
   "expect": [
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "defect-to-case.expect_not_in_quote",
       "item": "74001",
       "tier": "blocking"

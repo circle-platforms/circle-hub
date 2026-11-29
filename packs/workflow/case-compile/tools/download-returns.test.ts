@@ -22,7 +22,7 @@ const session = text('seat# configure widget\nFailed to run the synthetic comman
 const ref = (bytes: Uint8Array) => `src:${sha256(bytes)}`;
 function jobs(sessionBytes: Uint8Array = session) {
   return { schema: 'run-jobs@1', run: RUN, jobs: [{ job: 'c'.repeat(64), verification_run: RUN, plan_run: PLAN, items: ['990000000000000301', '990000000000000302'], sha256: 'd'.repeat(64), ended: 'done', outcome: 'effective', frozen: false, result: `src:${'9'.repeat(64)}`, device_return: ref(deviceReturn),
-    rows: [{ item: '990000000000000301', dynamic_terminal: 'fail', evidence: { log: ref(log), sessions: { 'dev-a.txt': ref(sessionBytes), '../escape.txt': ref(held) } } }, { item: '990000000000000302', dynamic_terminal: 'pass' }] }] };
+    rows: [{ item: '990000000000000301', verdict: 'fail', evidence: { log: ref(log), sessions: { 'dev-a.txt': ref(sessionBytes), '../escape.txt': ref(held) } } }, { item: '990000000000000302', verdict: 'pass' }] }] };
 }
 async function hub(answer: unknown, served: Uint8Array[], forbidden: Uint8Array[] = [], plan?: { record: unknown; result: unknown; submission: unknown }) {
   const bytes = new Map(served.map((b) => [sha256(b), b])), denied = new Set(forbidden.map((b) => sha256(b)));
@@ -96,21 +96,21 @@ test('a pass whose run log carries a declared execution-failure line its asserti
   const read = text('seat# configure widget\n健康检查间隔设置成功 Failed to run the synthetic command\nseat#\n');
   const answer = jobs(); answer.jobs[0].items = items;
   answer.jobs[0].rows = [
-    { item: items[0], dynamic_terminal: 'pass', evidence: { log: ref(clean) } }, { item: items[1], dynamic_terminal: 'pass', evidence: { log: ref(unread) } },
-    { item: items[2], dynamic_terminal: 'pass', evidence: { log: ref(read) } }, { item: items[3], dynamic_terminal: 'pass' },
+    { item: items[0], verdict: 'pass', evidence: { log: ref(clean) } }, { item: items[1], verdict: 'pass', evidence: { log: ref(unread) } },
+    { item: items[2], verdict: 'pass', evidence: { log: ref(read) } }, { item: items[3], verdict: 'pass' },
   ] as typeof answer.jobs[0]['rows'];
   const h = await hub(answer, [deviceReturn, clean, unread, read, contract, profile, inventory], [], plan); t.after(h.close);
   const out = join(await mkdtemp(join(tmpdir(), 'cc-returns-')), 'returns');
   const done = await run(h.url, out);
   assert.equal(done.code, 0, done.stderr);
   const index = JSON.parse(await readFile(join(out, 'index.json'), 'utf8'));
-  assert.deepEqual(index.jobs[0].rows.map((r: { verdict: string }) => r.verdict), ['pass', 'no_verdict', 'pass', 'pass'], 'the line inside an assertion text of the case is read by it; a pass without a saved log is not reviewed');
+  assert.deepEqual(index.jobs[0].rows.map((r: { verdict: string }) => r.verdict), ['pass', 'inconc', 'pass', 'pass'], 'the line inside an assertion text of the case is read by it; a pass without a saved log is not reviewed');
   assert.deepEqual([index.jobs[0].rows[1].runner_verdict, index.jobs[0].rows[1].pass_review], ['pass', { where: '运行日志', line: 'Failed to run the synthetic command' }]);
   assert.equal('pass_review' in index.jobs[0].rows[0], false);
   const reviewed = { markers: 1, read: 3, downgraded: 1, wordless: 1, unread: [] };
   assert.deepEqual(index.pass_review, reviewed);
   const summary = JSON.parse(done.stdout).response;
-  assert.deepEqual([summary.verdicts, summary.pass_review], [{ pass: 3, no_verdict: 1 }, reviewed]);
+  assert.deepEqual([summary.verdicts, summary.pass_review], [{ pass: 3, inconc: 1 }, reviewed]);
   assert.deepEqual(await readFile(join(out, 'c'.repeat(12), 'cases', items[1], 'log.txt')), unread, 'the log itself is written word for word');
 
   const blind = await hub(answer, [deviceReturn, clean, unread, read]); t.after(blind.close);
@@ -355,7 +355,7 @@ test('run31 not-dispatched downloads expose the outcome, reason and next action 
 
 test('the answer names the outcome: all passed, failed rows, incomplete reports, nothing while a job runs', async (t) => {
   const passed = jobs();
-  passed.jobs[0].rows = [{ item: '990000000000000301', dynamic_terminal: 'pass' }, { item: '990000000000000302', dynamic_terminal: 'pass' }] as typeof passed.jobs[0]['rows'];
+  passed.jobs[0].rows = [{ item: '990000000000000301', verdict: 'pass' }, { item: '990000000000000302', verdict: 'pass' }] as typeof passed.jobs[0]['rows'];
   const h = await hub(passed, [deviceReturn]); t.after(h.close);
   const done = await run(h.url, join(await mkdtemp(join(tmpdir(), 'cc-returns-')), 'returns'));
   assert.equal(done.code, 0, done.stderr);
@@ -373,14 +373,14 @@ test('the answer names the outcome: all passed, failed rows, incomplete reports,
   if (early.code === 0) assert.equal('message' in JSON.parse(early.stdout).response, false, 'a job still running is no round to conclude');
 
   const incomplete = jobs();
-  incomplete.jobs[0].rows = [{ item: '990000000000000301', dynamic_terminal: 'no_verdict', report_check: { resolved: false } }, { item: '990000000000000302', dynamic_terminal: 'pass' }] as typeof incomplete.jobs[0]['rows'];
+  incomplete.jobs[0].rows = [{ item: '990000000000000301', verdict: 'inconc', report_check: { resolved: false } }, { item: '990000000000000302', verdict: 'pass' }] as typeof incomplete.jobs[0]['rows'];
   const partial = await hub(incomplete, [deviceReturn]); t.after(partial.close);
   const open = await run(partial.url, join(await mkdtemp(join(tmpdir(), 'cc-returns-')), 'returns'));
   assert.equal(open.code, 0, open.stderr);
   assert.equal(JSON.parse(open.stdout).response.message, '这一轮上机 2 条里 1 条的报告不完整、还没有结论，其余 1 条通过');
 
   const resent = jobs();
-  resent.jobs[0].rows = [{ item: '990000000000000301', dynamic_terminal: 'pass' }, { item: '990000000000000302', dynamic_terminal: 'pass' }] as typeof resent.jobs[0]['rows'];
+  resent.jobs[0].rows = [{ item: '990000000000000301', verdict: 'pass' }, { item: '990000000000000302', verdict: 'pass' }] as typeof resent.jobs[0]['rows'];
   resent.jobs.unshift({ ...resent.jobs[0], job: 'e'.repeat(64), outcome: 'not_dispatched', rows: null, device_return: null, missing_facts: [{ fact: '合成：预订没有覆盖整个测试环境', next_action: '补齐预订后原样重交原提交' }] } as unknown as typeof resent.jobs[0]);
   const later = await hub(resent, [deviceReturn]); t.after(later.close);
   const ran = await run(later.url, join(await mkdtemp(join(tmpdir(), 'cc-returns-')), 'returns'));
@@ -403,7 +403,7 @@ const NOT_COMPLETE = { condition: 'result.complete', pointer: '/complete', decla
 const ITEMS3 = ['990000000000000301', '990000000000000302', '990000000000000303'];
 function stoppedJob(rows: Array<Record<string, unknown>>) {
   const answer = jobs(); answer.jobs[0].items = ITEMS3;
-  answer.jobs[0].rows = ITEMS3.map((item, k) => ({ item, dynamic_terminal: 'no_verdict', report_check: NOT_COMPLETE, ...rows[k] })) as typeof answer.jobs[0]['rows'];
+  answer.jobs[0].rows = ITEMS3.map((item, k) => ({ item, verdict: 'inconc', report_check: NOT_COMPLETE, ...rows[k] })) as typeof answer.jobs[0]['rows'];
   return answer;
 }
 async function planOfThree(): Promise<{ plan: ReturnType<typeof planRunFixture>; served: Uint8Array[] }> {
@@ -420,7 +420,7 @@ test('the cases after the one whose exception ended the run are listed as not ex
   const done = await run(h.url, out);
   assert.equal(done.code, 0, done.stderr);
   const rows = (await read(out)).jobs[0].rows;
-  assert.deepEqual(rows.map((r: { verdict: string }) => r.verdict), ['no_verdict', 'not_run', 'not_run'], 'the first case keeps the verdict the Hub gave it');
+  assert.deepEqual(rows.map((r: { verdict: string }) => r.verdict), ['inconc', 'none', 'none'], 'the first case keeps the verdict the Hub gave it');
   assert.equal('not_executed' in rows[0], false, 'it ran; its own words are in its log');
   assert.deepEqual(rows[0].report_check, NOT_COMPLETE);
   const reason = '同一份自动化用例 Excel 中排在前面的原始用例 990000000000000301 合成用例 301 在第 9 步出现异常，运行器中止了整本，本条没有在设备上执行';
@@ -430,7 +430,7 @@ test('the cases after the one whose exception ended the run are listed as not ex
     assert.deepEqual(rows[k].report_check, NOT_COMPLETE, 'what the Hub recorded stays disclosed');
   }
   const summary = JSON.parse(done.stdout).response;
-  assert.deepEqual([summary.verdicts, summary.not_executed], [{ no_verdict: 1, not_run: 2 }, 2]);
+  assert.deepEqual([summary.verdicts, summary.not_executed], [{ inconc: 1, none: 2 }, 2]);
   assert.deepEqual((await read(out)).jobs[0].aborted, {
     by: { item: ITEMS3[0], step: 9 },
     reason: '同一份自动化用例 Excel 中的原始用例 990000000000000301 合成用例 301 在第 9 步出现异常，运行器中止了整本：其后 2 条没有在设备上执行，整份报告因此不完整',
@@ -455,11 +455,11 @@ test('a run that reached every case, or whose last reached case shows no excepti
     const done = await run(h.url, out);
     assert.equal(done.code, 0, `${name}: ${done.stderr}`);
     const index = await read(out);
-    assert.deepEqual(index.jobs[0].rows.map((r: { verdict: string }) => r.verdict), ['no_verdict', 'no_verdict', 'no_verdict'], name);
+    assert.deepEqual(index.jobs[0].rows.map((r: { verdict: string }) => r.verdict), ['inconc', 'inconc', 'inconc'], name);
     assert.equal(index.jobs[0].rows.some((r: Record<string, unknown>) => 'not_executed' in r), false, name);
     assert.equal('aborted' in index.jobs[0], false, name);
     const summary = JSON.parse(done.stdout).response;
-    assert.deepEqual([summary.verdicts, 'not_executed' in summary, 'aborted' in summary], [{ no_verdict: 3 }, false, false], name);
+    assert.deepEqual([summary.verdicts, 'not_executed' in summary, 'aborted' in summary], [{ inconc: 3 }, false, false], name);
   }
 });
 
@@ -469,7 +469,7 @@ test('without the plan run the cases not reached are still listed, with the titl
   const done = await run(h.url, out);
   assert.equal(done.code, 0, done.stderr);
   const rows = (await read(out)).jobs[0].rows;
-  assert.equal(rows[1].verdict, 'not_run');
+  assert.equal(rows[1].verdict, 'none');
   assert.match(rows[1].not_executed.reason, /^同一份自动化用例 Excel 中排在前面的原始用例 990000000000000301 标题未知 在第 9 步出现异常，/);
   assert.match((await read(out)).jobs[0].aborted.reason, /^同一份自动化用例 Excel 中的原始用例 990000000000000301 标题未知 在第 9 步出现异常，运行器中止了整本：其后 2 条没有在设备上执行，/);
 });
@@ -485,9 +485,9 @@ function deviceRefusedAnother() {
   const carrying = text('seat# configure widget\nFailed to run the synthetic command\nseat#\n');
   const answer = jobs(refused); answer.jobs[0].items = items;
   answer.jobs[0].rows = [
-    { item: items[0], dynamic_terminal: 'fail', evidence: { log: ref(log), sessions: { 'dev-a.txt': ref(refused) } } },
-    { item: items[1], dynamic_terminal: 'pass', evidence: { log: ref(carrying) } },
-    { item: items[2], dynamic_terminal: 'pass' },
+    { item: items[0], verdict: 'fail', evidence: { log: ref(log), sessions: { 'dev-a.txt': ref(refused) } } },
+    { item: items[1], verdict: 'pass', evidence: { log: ref(carrying) } },
+    { item: items[2], verdict: 'pass' },
   ] as typeof answer.jobs[0]['rows'];
   const make = (generator?: string) => {
     const plan = planRunFixture({ run: PLAN, autoids: items, exclude: [], contract, profile, inventory, predecessor: 'run_01zzzzzzzzzzzzzzzzzzzzzzzz', recomposed: `rec:${'7'.repeat(64)}` });
@@ -509,7 +509,7 @@ test('a plan run written by another version of the pack still has the commands i
   };
 
   const same = await download(make());
-  assert.deepEqual(same.index.jobs[0].rows.map((r: { verdict: string }) => r.verdict), ['fail', 'no_verdict', 'pass'], 'with this version the pass whose log carries the declared line is read and dropped');
+  assert.deepEqual(same.index.jobs[0].rows.map((r: { verdict: string }) => r.verdict), ['fail', 'inconc', 'pass'], 'with this version the pass whose log carries the declared line is read and dropped');
   assert.deepEqual(same.index.pass_review, { markers: 1, read: 1, downgraded: 1, wordless: 1, unread: [] });
 
   const other = await download(make(PREVIOUS_VERSION));
@@ -541,7 +541,7 @@ test('the history of a case names the commands the device refused in an earlier 
   assert.equal(done.code, 0, done.stderr);
   const current = `run_01${'c'.repeat(24)}`;
   await mkdir(join(work, 'plan-run'), { recursive: true });
-  const listed = { run: RUN, started_at: '2026-11-19T00:00:00.000Z', build: 'synthetic-build-7', jobs: [{ job: 'c'.repeat(64), plan_run: PLAN, ended_at: '2026-11-19T01:30:00.000Z', outcome: 'effective', rows: [{ item: items[0], dynamic_terminal: 'fail' }] }] };
+  const listed = { run: RUN, started_at: '2026-11-19T00:00:00.000Z', build: 'synthetic-build-7', jobs: [{ job: 'c'.repeat(64), plan_run: PLAN, ended_at: '2026-11-19T01:30:00.000Z', outcome: 'effective', rows: [{ item: items[0], verdict: 'fail' }] }] };
   await writeFile(join(work, 'plan-run', 'history.json'), JSON.stringify({
     schema: DEVICE_HISTORY_SCHEMA, run: current, fetched_at: '2026-11-20T00:00:00.000Z', status: 'fetched',
     answer: { schema: 'run-history@1', run: current, subjects: ['toy:mindmap:docq7'], limit: 6, complete: true, runs: [listed] },

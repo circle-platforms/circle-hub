@@ -7,14 +7,22 @@ import {
 } from './index.ts';
 
 const RECORD = {
-  schema: 'recompose-record@1',
-  contract: { intent: { text: '验证接口地址与对端互通配置' } },
-  atoms: [
-    { id: 'a1', kind: 'action', text: '进入接口 eth0 视图' },
-    { id: 'a2', kind: 'action', text: '配置接口地址 192.0.2.30/24 并启用' },
-    { id: 'e1', kind: 'expectation', text: '接口 eth0 显示 192.0.2.30 UP' },
-  ],
-  ledgers: { original: [], adapted: [], rebindings: [] },
+  schema: 'recompose-record@2',
+  test_objective: { text: '验证接口地址与对端互通配置' },
+  traceability: {
+    source_atoms: [
+      { id: 'a1', kind: 'action', text: '进入接口 eth0 视图' },
+      { id: 'a2', kind: 'action', text: '配置接口地址 192.0.2.30/24 并启用' },
+      { id: 'e1', kind: 'expectation', text: '接口 eth0 显示 192.0.2.30 UP' },
+    ],
+  },
+  test_inputs: {
+    actions: [
+      { atom_id: 'a1', text: '进入接口 eth0 视图', quote_ref: 'q:1', parameter_bindings: [] },
+      { atom_id: 'a2', text: '配置接口地址 192.0.2.30/24 并启用', quote_ref: 'q:2', parameter_bindings: [] },
+    ],
+  },
+  preconditions: [],
 };
 const LONG_NAME = ['a'.repeat(63), 'b'.repeat(63), 'c'.repeat(63), 'd'.repeat(61)].join('.');
 const JEV_BUDGET = 32_768;
@@ -62,17 +70,17 @@ test('fidelityBrief populates exemptions, guards unknown refs/shapes/stale diges
 test('renderFidelityStepState truncates oldest steps first, folds repeated >=32-char literals, and keeps Jev budget high', () => {
   assert.deepEqual(literalLengths([{ a: `cmd "${LONG_NAME}"` }]), [{ literal: LONG_NAME, length: 253, labels: [63, 63, 63, 61] }]);
   const atoms = Array.from({ length: 35 }, (_, i) => ({ id: String(i + 1), kind: 'action', text: `第 ${i + 1} 步参数 ${'alpha '.repeat(55)}` }));
-  const big = fidelityBrief('doc:big', { atoms, contract: { intent: { text: '长流程' } } }, { steps: [{ object: 'dut1', method: 'cmd_show', args: ['show run'], keywords: {} }] })!;
+  const big = fidelityBrief('doc:big', { traceability: { source_atoms: atoms }, test_objective: { text: '长流程' } }, { steps: [{ object: 'dut1', method: 'cmd_show', args: ['show run'], keywords: {} }] })!;
   const res = renderFidelityStepState(big, 34, partitionFidelityBlocks(big));
   assert.ok(res.truncated && !res.overBudget && res.estTokensAfter <= FIDELITY_MAX_EST_TOKENS);
 
   const manyAtoms = Array.from({ length: 420 }, (_, i) => ({ id: String(i + 1), kind: 'action', text: `第 ${i + 1} 步参数 ${'alpha '.repeat(55)}` }));
-  const longFlow = fidelityBrief('doc:flow', { atoms: manyAtoms }, { steps: [{ object: 'dut1', method: 'cmd_show', args: ['show run'], keywords: {} }] })!;
+  const longFlow = fidelityBrief('doc:flow', { traceability: { source_atoms: manyAtoms } }, { steps: [{ object: 'dut1', method: 'cmd_show', args: ['show run'], keywords: {} }] })!;
   assert.equal(renderFidelityStepState(longFlow, 99, partitionFidelityBlocks(longFlow), JEV_BUDGET).truncated, false);
   assert.equal(renderFidelityStepState(longFlow, 419, partitionFidelityBlocks(longFlow), JEV_BUDGET).truncated, true);
 
   const repSteps = Array.from({ length: 60 }, (_, i) => ({ object: 'dut1', method: 'cmd_config', args: [i % 4 === 0 ? `host "${LONG_NAME}" 60` : `feature ${i} option ${i * 7} profile ${i * 13}`], keywords: {}, author_step_refs: [String((i % 2) + 1)] }));
-  const rep = fidelityBrief('doc:rep', { atoms: [{ id: '1', kind: 'action', text: '配域名' }, { id: '2', kind: 'action', text: '启功能' }] }, { steps: repSteps })!;
+  const rep = fidelityBrief('doc:rep', { traceability: { source_atoms: [{ id: '1', kind: 'action', text: '配域名' }, { id: '2', kind: 'action', text: '启功能' }] } }, { steps: repSteps })!;
   const folded = renderFidelityStepState(rep, 1, partitionFidelityBlocks(rep));
   assert.ok(!folded.overBudget && folded.substitutions.length === 1 && folded.state.includes('[长字面量对照]') && folded.state.split(LONG_NAME).length - 1 === 1);
 
@@ -83,4 +91,12 @@ test('renderFidelityStepState truncates oldest steps first, folds repeated >=32-
   const sh = shortenRepeatedLiterals([`a "${LONG_NAME}"`, `b ${LONG_NAME}`, 'c short']);
   assert.equal(sh.substitutions[0]?.occurrences, 2);
   assert.match(sh.legend, /«L1» = /);
+
+  const recWithPre = {
+    ...RECORD,
+    preconditions: [{ id: 'p1', atom_id: 'a2', summary: '手册要求开启 peer', status: 'missing', source_refs: ['tree:1111/manual#peer'], missing_fact: 'missing' }],
+  };
+  const preBrief = fidelityBrief('doc:pre', recWithPre, { steps: [{ object: 'dut0', method: 'cmd_config', args: ['widget peer'], keywords: {} }] })!;
+  assert.equal(preBrief.mechanical.exemptions[0]?.origin, 'record.preconditions');
+  assert.deepEqual(preBrief.mechanical.exemptions[0]?.prerequisites, ['tree:1111/manual#peer']);
 });

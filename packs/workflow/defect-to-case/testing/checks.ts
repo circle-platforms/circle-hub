@@ -7,7 +7,7 @@ import TABLE from '../tables/refutation-commands.json' with {type:'json'};
 import type {PackCheckInput} from '../../../../hub/rules/api.ts';
 import type {CheckOutcome} from '../../../../contracts/src/tables.ts';
 export function checkCommandsRefutation(input:PackCheckInput):CheckOutcome[]{
- const guarded=declarations(input);if(guarded.some(row=>row.verdict!=='support'))return guarded;
+ const guarded=declarations(input);if(guarded.some(row=>row.verdict!=='pass'))return guarded;
  const raw=input.subject as Record<string,unknown>;
  return catalogInterpreter.run({...input,table:TABLE,subject:refutationSubject(raw),catalog:createCatalogView(input.catalog??[],{complete:true,caseSensitive:true})} as never) as CheckOutcome[];
 }

@@ -187,19 +187,19 @@
   },
   "expect": [
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "core.structure.duplicate_key",
       "item": "sample:c1",
       "tier": "blocking"
     },
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "core.structure.required_empty",
       "item": "sample:c2",
       "tier": "blocking"
     },
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "core.structure.duplicate_key",
       "item": "sample:c3",
       "tier": "blocking"

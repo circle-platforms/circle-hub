@@ -4,6 +4,6 @@ export default function (input: any) { const bound = input.inputs?.find((i: any)
     const r = row.slots?.record?.[0]?.data;
     if (!r)
         continue;
-    for (const [a, atom] of (r.atoms ?? []).entries())
-        items.push({ id: r.case.id + ':' + atom.id, label: atom.id, location: { slot: 'declaration', parser: 'json@1', selector: `p/body/items/${i}/slots/record/0/data/atoms/${a}` }, fields: { scope: { product: source.body.product, root: source.body.root, product_pack_digest: source.body.product_pack_digest }, atom: atom.id, subject: reviewSubject(r, atom.id), author_run: submission.body.run, quote: { reference: atom.quote_ref, text: atom.text } } });
+    for (const [a, atom] of (r.traceability?.source_atoms ?? []).entries())
+        items.push({ id: r.test_case_identifier.id + ':' + atom.id, label: atom.id, location: { slot: 'declaration', parser: 'json@1', selector: `p/body/items/${i}/slots/record/0/data/traceability/source_atoms/${a}` }, fields: { scope: { product: source.body.product, root: source.body.root, product_pack_digest: source.body.product_pack_digest }, atom: atom.id, subject: reviewSubject(r, atom.id), author_run: submission.body.run, quote: { reference: atom.quote_ref, text: atom.text } } });
 } return { items, warnings: [] }; }

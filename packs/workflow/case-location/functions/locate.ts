@@ -437,17 +437,17 @@ function judgmentOf(answer: LocateAnswer, doubts: readonly Doubt[], fromTree: bo
     const step = declaredLine === null
       ? '下一步由整理敏捷平台目录的人把文档放到一条版本线下，或开始运行时用参数 line 声明（标为声明）。'
       : '下一步由整理敏捷平台目录的人把文档放到一条版本线下；版本线已经声明，整理目录后才能核对。';
-    return { verdict: 'refute', code: 'case-location.version_conflict', statement: `目录版本层自相矛盾：${why?.text ?? answer.version_values.map(v => v.version).join('、')}。${declaration}${declaration ? '；' : ''}${productText === '' ? '' : `${productText}；`}${step}已知${basis}：${described(answer)}`, brief: [why?.brief ?? '版本层自相矛盾', productBrief].filter((part) => part !== '').join('，') };
+    return { verdict: 'fail', code: 'case-location.version_conflict', statement: `目录版本层自相矛盾：${why?.text ?? answer.version_values.map(v => v.version).join('、')}。${declaration}${declaration ? '；' : ''}${productText === '' ? '' : `${productText}；`}${step}已知${basis}：${described(answer)}`, brief: [why?.brief ?? '版本层自相矛盾', productBrief].filter((part) => part !== '').join('，') };
   }
   if (answer.conflicts.length > 0) {
     const parts = answer.conflicts.map((c) => (c.field === 'line' ? `版本线 ${c.declared} 与目录给出的版本 ${c.tree} 矛盾` : `产品${quoted(c.declared)}与目录树的根${quoted(c.tree)}矛盾`));
     const brief = answer.conflicts.map((c) => (c.field === 'line' ? `声明的版本线 ${c.declared} 与目录的 ${c.tree} 矛盾` : `声明的产品${quoted(c.declared)}与根${quoted(c.tree)}矛盾`));
     const itself = doubts.length > 0 ? `；目录树本身：${doubts.map((d) => d.text).join('；')}` : '';
-    return { verdict: 'refute', code: CONFLICT_CODE, statement: `调用方声明的${parts.join('，')}；结论按目录树给出${basis}：${described(answer)}${itself}`, brief: [...brief, ...doubts.map((d) => d.brief)].join('，') };
+    return { verdict: 'fail', code: CONFLICT_CODE, statement: `调用方声明的${parts.join('，')}；结论按目录树给出${basis}：${described(answer)}${itself}`, brief: [...brief, ...doubts.map((d) => d.brief)].join('，') };
   }
-  if (doubts.length === 0) return { verdict: 'support', statement: `按目录树定位${basis}：${described(answer)}`, brief: '' };
+  if (doubts.length === 0) return { verdict: 'pass', statement: `按目录树定位${basis}：${described(answer)}`, brief: '' };
   return {
-    verdict: 'unknown', missing: '尚未取得本检查所需的事实：' + (`定位不确定：${doubts.map((d) => d.text).join('；')}。${[...new Set(doubts.flatMap((doubt) => doubt.next === undefined ? [] : [doubt.next]))].join('')}已知${basis}：${described(answer)}`),
+    verdict: 'inconc', missing: '尚未取得本检查所需的事实：' + (`定位不确定：${doubts.map((d) => d.text).join('；')}。${[...new Set(doubts.flatMap((doubt) => doubt.next === undefined ? [] : [doubt.next]))].join('')}已知${basis}：${described(answer)}`),
     reason: 'missing_input',
     statement: `定位不确定：${doubts.map((d) => d.text).join('；')}。${[...new Set(doubts.flatMap((doubt) => doubt.next === undefined ? [] : [doubt.next]))].join('')}已知${basis}：${described(answer)}`,
     brief: doubts.map((d) => d.brief).join('，'),
@@ -506,7 +506,7 @@ export function described(answer: LocateAnswer): string {
 
 /** The one-line summary of an item that the model reads next to its id and label: the answer, and why it is not a fact. */
 export function summaryOf(answer: LocateAnswer, judgment: Judgment): string {
-  const lead = judgment.verdict === 'support' ? '' : `${judgment.verdict === 'refute' ? (judgment.code === 'case-location.version_conflict' ? '目录版本层自相矛盾' : '与声明矛盾') : '不确定'}（${judgment.brief}）：`;
+  const lead = judgment.verdict === 'pass' ? '' : `${judgment.verdict === 'fail' ? (judgment.code === 'case-location.version_conflict' ? '目录版本层自相矛盾' : '与声明矛盾') : '不确定'}（${judgment.brief}）：`;
   return shown(`${lead}${described(answer)}`, 240);
 }
 
@@ -568,7 +568,7 @@ export default function locateFunction(input: unknown): unknown {
     () => locateItem((isRecord(input) ? input : {}) as LocateInput),
     (message) => ({
       answer: emptyAnswer(isRecord(input) && typeof input.case_id === 'string' ? input.case_id : '', message),
-      judgment: { verdict: 'unknown', missing: '尚未取得本检查所需的事实：' + (`定位出错（任务包缺陷）：${message}`), reason: 'check_error', statement: `定位出错（任务包缺陷）：${message}`, brief: '定位出错' },
+      judgment: { verdict: 'inconc', missing: '尚未取得本检查所需的事实：' + (`定位出错（任务包缺陷）：${message}`), reason: 'check_error', statement: `定位出错（任务包缺陷）：${message}`, brief: '定位出错' },
     }),
   );
 }

@@ -5,7 +5,7 @@ import { hostReaches, interfacesOf } from './bed.ts';
 import { bedsOf, CONTRACT_DOC, goodData, QUOTE, subjectOf } from './test-support.ts';
 import { signTypedRuntime } from '../testing/typed-fixtures.ts';
 
-const codes = (outcomes: Array<{ verdict: string; code?: string }>) => outcomes.filter((row) => row.verdict === 'refute').map((row) => row.code);
+const codes = (outcomes: Array<{ verdict: string; code?: string }>) => outcomes.filter((row) => row.verdict === 'fail').map((row) => row.code);
 function queryPlan(target: string, asserted: boolean) {
   const contract = structuredClone(CONTRACT_DOC) as Record<string, any>;
   contract.effects.effect_1.allowed_programs = [{ program: 'probe', address_prefix: '@' }];
@@ -29,7 +29,7 @@ test('an asserted query sent from a host off the target segment is refused, nami
   assert.deepEqual(codes(checkAddresses(queryPlan('192.0.2.74', true))), []);
   const off = checkAddresses(queryPlan('192.0.2.10', true));
   assert.deepEqual(codes(off), ['case-compile.driver_no_path']);
-  const row = off.find((o) => o.verdict === 'refute') as { statement: string; grounds?: unknown };
+  const row = off.find((o) => o.verdict === 'fail') as { statement: string; grounds?: unknown };
   assert.match(row.statement, /widget-host\.shell 在清单设备 client0 上执行，它的接口（192\.0\.2\.80\/26）都不在 192\.0\.2\.10 所在网段/);
   assert.match(row.statement, /清单里没有这样的主机/);
   assert.deepEqual(codes(checkAddresses(queryPlan('192.0.2.10', false))), []);
@@ -39,7 +39,7 @@ test('an assertion whose text is part of the command it reads is refused; one ta
   const echoed = goodData();
   echoed.expects = [{ text: 'interval 60', quote: { ...QUOTE, text: '健康检查 widget health interval 60 设置成功' }, after: 1 }];
   assert.deepEqual(codes(checkExpectedSources(subjectOf(echoed))), ['case-compile.assertion_in_command']);
-  const statement = (checkExpectedSources(subjectOf(echoed)).find((o) => o.verdict === 'refute') as { statement: string }).statement;
+  const statement = (checkExpectedSources(subjectOf(echoed)).find((o) => o.verdict === 'fail') as { statement: string }).statement;
   assert.match(statement, /断言文字“interval 60”就在它读取的第 1 步命令里/);
   assert.deepEqual(codes(checkExpectedSources(subjectOf(goodData()))), []);
 });

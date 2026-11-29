@@ -18,7 +18,7 @@ test('quote subject uses original unmodified source text', () => {
   const out = quoteSubject({catalog:COMMAND_CATALOG.entries,catalog_complete:true, slots: { plan: [{ data: goodData() }] }, item: {id:'doc-1:c-1',fields:{command_identities:COMMAND_IDENTITIES}}, context: {command_policy:COMMAND_CATALOG.policy,root:COMMAND_CATALOG.root, groups: [baseGroup.group] }, objects: baseGroup.objects }) as { quotes: unknown[] };
   assert.deepEqual(out.quotes, [QUOTE]);
 });
-test('grounded final expectation follows the command it judges', () => assert.equal(checkExpectedSources(subjectOf(goodData()))[0].verdict, 'support'));
+test('grounded final expectation follows the command it judges', () => assert.equal(checkExpectedSources(subjectOf(goodData()))[0].verdict, 'pass'));
 for (const [name, mutate, code] of [
   ['no expectation', (v: any) => { v.expects = []; }, 'expect_without_source'],
   ['unquoted', (v: any) => { v.expects[0].quote.reference = ''; }, 'expect_without_source'],
@@ -37,7 +37,7 @@ test('repeated verification is deterministic and emits no plan artifact', () => 
 test('retired host keyword matching cannot substitute for effect authority',()=>{for(const value of ['sudo re\"bo\"ot','reboot','echo ready'])assert.throws(()=>deniedCommand(value,['reboot']));});
 test('an expectation can explicitly judge a host shell command', () => {
   const data = goodData(); data.expects[0].after = 2;
-  assert.equal(checkExpectedSources(subjectOf(data))[0].verdict, 'support');
+  assert.equal(checkExpectedSources(subjectOf(data))[0].verdict, 'pass');
 });
 
 test('expectation quotation follows contextual East Asian whitespace without joining Latin values',()=>{
@@ -50,7 +50,7 @@ test('expectation quotation follows contextual East Asian whitespace without joi
   ['a+b','a +b',false],
   ['a\u0085b','a b',false],
   ['a\ufeffb','a b',false],
- ] as const){const data=goodData();data.expects[0].quote.text=fragment;data.expects[0].text=text;const results=checkExpectedSources(subjectOf(data));assert.equal(results.every(v=>v.verdict==='support'),match,JSON.stringify({fragment,text,results}));if(!match)assert.ok(results.some(v=>v.code==='case-compile.expect_not_in_quote'&&v.pointer==='/data/expects/0/text'));}
+ ] as const){const data=goodData();data.expects[0].quote.text=fragment;data.expects[0].text=text;const results=checkExpectedSources(subjectOf(data));assert.equal(results.every(v=>v.verdict==='pass'),match,JSON.stringify({fragment,text,results}));if(!match)assert.ok(results.some(v=>v.code==='case-compile.expect_not_in_quote'&&v.pointer==='/data/expects/0/text'));}
  const replaced=goodData();replaced.replacements=[{case:'192.0.2.200',bed:'192.0.2.90'}];replaced.expects[0].quote.text='服务器\n192.0.2.200 成功';replaced.expects[0].text='服务器192.0.2.90成功';assert.equal(checkExpectedSources(subjectOf(replaced))[0].code,'case-compile.expect_not_in_quote');
 });
 
@@ -63,12 +63,12 @@ test('checkCommandsKnown also separates downstream command refutes from block ob
  mixed.blocks.pop();
  const outcomes = checkCommandsKnown(base.subject(mixed, { contract, profile }));
  assert.equal(outcomes.length, 2, JSON.stringify(outcomes));
- const refused = outcomes.find((o) => o.verdict === 'refute');
- const unknown = outcomes.find((o) => o.verdict === 'unknown');
+ const refused = outcomes.find((o) => o.verdict === 'fail');
+ const unknown = outcomes.find((o) => o.verdict === 'inconc');
  assert.ok(refused && refused.code === 'case-compile.method_forbidden', JSON.stringify(outcomes));
  assert.ok(unknown && unknown.reason === 'missing_input', JSON.stringify(outcomes));
- assert.ok(((refused as any).data.problems as Array<{ verdict: string }>).every((p) => p.verdict === 'refute'));
- assert.ok(((unknown as any).data.problems as Array<{ verdict: string }>).every((p) => p.verdict !== 'refute'));
+ assert.ok(((refused as any).data.problems as Array<{ verdict: string }>).every((p) => p.verdict === 'fail'));
+ assert.ok(((unknown as any).data.problems as Array<{ verdict: string }>).every((p) => p.verdict !== 'fail'));
 });
 
 test('precondition_source on flat steps passes readSlots and flows into quoteSubject for Hub verbatim check, while invalid shapes refute', () => {

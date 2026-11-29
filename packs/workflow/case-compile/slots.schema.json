@@ -1157,7 +1157,7 @@
                 "precondition_source": {
                   "type": "object",
                   "additionalProperties": false,
-                  "description": "前置步骤来源（可选）：若本步是为使作者命令或触发动作生效而从手册或示例补齐的前提步骤（含对应 cleanup:true 逆清理）且未在重组 sources.states 列出，填锁定 knowledge/ 手册条文或示例的引用及逐字原文，供 Hub 核对引文并列入保真豁免",
+                  "description": "前置步骤来源（可选）：若本步是为使作者命令或触发动作生效而从手册或示例补齐的前提步骤（含对应 cleanup:true 逆清理）且未在重组 preconditions 列出，填锁定 knowledge/ 手册条文或示例的引用及逐字原文，供 Hub 核对引文并列入保真豁免",
                   "properties": {
                     "reference": {
                       "type": "string",

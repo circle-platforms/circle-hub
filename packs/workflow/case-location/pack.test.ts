@@ -91,8 +91,8 @@ describe('the pack files', () => {
     assert.ok(samples.some((s) => s.path.startsWith('samples/positive/')) && samples.some((s) => s.path.startsWith('samples/negative/')));
     for (const { path, sample } of samples) {
       assert.ok(['locate', 'candidates'].includes(sample.check), path);
-      if (path.startsWith('samples/positive/')) assert.ok(sample.expect.every((e) => e.verdict === 'support'), path);
-      else assert.ok(sample.expect.some((e) => e.verdict === 'refute'), path);
+      if (path.startsWith('samples/positive/')) assert.ok(sample.expect.every((e) => e.verdict === 'pass'), path);
+      else assert.ok(sample.expect.some((e) => e.verdict === 'fail'), path);
     }
     for (const check of ['locate', 'candidates']) {
       const own = samples.filter((s) => s.sample.check === check);
@@ -122,7 +122,7 @@ describe('the pack files', () => {
   it('answers the hand-written synthetic examples (test fixtures, not pack files) as they state', () => {
     const examples = json('testing/examples.json') as { examples: Array<{ id: string; input: LocateInput; verdict: string; summary: string; answer: Record<string, unknown> }> };
     assert.ok(examples.examples.length >= 4);
-    assert.deepEqual([...new Set(examples.examples.map((e) => e.verdict))].sort(), ['refute', 'support', 'unknown']);
+    assert.deepEqual([...new Set(examples.examples.map((e) => e.verdict))].sort(), ['fail', 'inconc', 'pass']);
     for (const e of examples.examples) {
       const { answer, judgment } = locateItem(e.input);
       // Every field the example states, written by hand from the rules; the notes are explanations and not stated.

@@ -42,7 +42,7 @@ describe('candidatesOutcomes', () => {
   it('the located line gives its builds of both name families, an alias with its base, by built time descending', () => {
     const outcomes = candidatesOutcomes(subjectOf([item('24001', '需求20931 证书链校验')]));
     const [candidates] = outcomes;
-    assert.deepEqual([candidates.verdict, candidates.tier, candidates.item], ['support', 'advisory', '24001']);
+    assert.deepEqual([candidates.verdict, candidates.tier, candidates.item], ['pass', 'advisory', '24001']);
     const data = candidates.data as { line: string; candidates: Array<{ name: string; family: string; base: string; alias: boolean; platform: string | null; released: boolean }> };
     assert.equal(data.line, '10.6.1');
     assert.deepEqual(
@@ -90,9 +90,9 @@ describe('candidatesOutcomes', () => {
     assert.match(candidates.statement, /Rel_FAMX_10_6_1_no-time（FAMX）制作时间未知，已发布 2026-07-01/);
   });
 
-  it('a written name equal to a candidate or to the base of an alias is known (support)', () => {
+  it('a written name equal to a candidate or to the base of an alias is known (pass)', () => {
     const outcomes = candidatesOutcomes(subjectOf([item('24002', 'Rel_FAMY_10_6_1_57 回归 证书'), item('24003', 'Rel_FAMX_10_6_1_60 升级')]));
-    const supports = byVerdict(outcomes, 'support').filter((o) => (o.data as { kind?: string }).kind === 'written_build');
+    const supports = byVerdict(outcomes, 'pass').filter((o) => (o.data as { kind?: string }).kind === 'written_build');
     assert.equal(supports.length, 2);
     assert.match(supports[0].statement, /Rel_FAMY_10_6_1_57/);
     assert.match(supports[1].statement, /Rel_FAMX_10_6_1_60/);
@@ -100,14 +100,14 @@ describe('candidatesOutcomes', () => {
 
   it('a written name of another line is an advisory violation naming that line', () => {
     const outcomes = candidatesOutcomes(subjectOf([item('24004', 'Rel_FAMX_10_7_4_101 回归')]));
-    const violation = byVerdict(outcomes, 'refute')[0];
+    const violation = byVerdict(outcomes, 'fail')[0];
     assert.deepEqual([violation.code, violation.tier, violation.item], ['case-location.build_other_line', 'advisory', '24004']);
     assert.match(violation.statement, /10\.7\.4/);
     const data = violation.data as { name: string; line: string };
     assert.deepEqual([data.name, data.line], ['Rel_FAMX_10_7_4_101', '10.7.4']);
   });
 
-  it('a written name the build site does not list is a deterministic advisory refutation, never an unknown', () => {
+  it('a written name the build site does not list is a deterministic advisory refutation, never an inconc', () => {
     const outcomes = candidatesOutcomes(subjectOf([item('24005', 'Rel_FAMX_10_9_9_9 回归')]));
     const refute = outcomes.find((o) => o.code === 'case-location.build_not_listed');
     assert.ok(refute, JSON.stringify(outcomes));
@@ -118,16 +118,16 @@ describe('candidatesOutcomes', () => {
     assert.equal(refute.missing, undefined);
   });
 
-  it('no located line, or a line without any known build, is an unknown with the reason — never a pass', () => {
+  it('no located line, or a line without any known build, is an inconc with the reason — never a pass', () => {
     // No version level in the folders: the located line is null.
     const noLine = candidatesOutcomes(subjectOf([item('24006', '基本功能', ['通用用例', '基础功能'], 'FAMX')]));
-    assert.equal(byVerdict(noLine, 'support').length, 0, 'never a pass');
-    const [unknownLine] = byVerdict(noLine, 'unknown');
+    assert.equal(byVerdict(noLine, 'pass').length, 0, 'never a pass');
+    const [unknownLine] = byVerdict(noLine, 'inconc');
     assert.equal(unknownLine.reason, 'missing_input');
     assert.match(unknownLine.statement, /版本线/);
     // A located line the knowledge base has no builds of.
     const noBuilds = candidatesOutcomes(subjectOf([item('24007', 'x', ['030：FAMX/FAMY测试项目', '060：10.6.0', '004：10.6.0-R1-2026/1', 'SSL'])]));
-    const [empty] = byVerdict(noBuilds, 'unknown');
+    const [empty] = byVerdict(noBuilds, 'inconc');
     assert.match(empty.statement, /10\.6\.0/);
     assert.match(empty.statement, /没有已知构建|没有.*构建/);
   });
@@ -138,15 +138,15 @@ describe('candidatesOutcomes', () => {
     assert.deepEqual(two, one);
   });
 
-  it('an item with malformed fields is unknown, never silently passed, and an empty subject gives one unknown (check error)', () => {
+  it('an item with malformed fields is inconc, never silently passed, and an empty subject gives one inconc (check error)', () => {
     const broken = item('24009', 'x');
     (broken.fields as unknown as Record<string, unknown>).ancestors = 7;
     const outcomes = candidatesOutcomes(subjectOf([broken]));
-    assert.equal(outcomes[0].verdict, 'unknown');
+    assert.equal(outcomes[0].verdict, 'inconc');
     assert.equal(outcomes[0].item, '24009');
     const none = candidatesOutcomes(subjectOf([]));
     assert.equal(none.length, 1);
-    assert.deepEqual([none[0].verdict, none[0].reason], ['unknown', 'check_error']);
+    assert.deepEqual([none[0].verdict, none[0].reason], ['inconc', 'check_error']);
   });
 
   it('2,000 builds of the context are classified without noticeable cost', { timeout: 60_000 }, (t) => {
@@ -159,7 +159,7 @@ describe('candidatesOutcomes', () => {
     };
     const outcomes = candidatesOutcomes(subjectWith(2000));
     const [candidates] = outcomes;
-    assert.equal(candidates.verdict, 'support');
+    assert.equal(candidates.verdict, 'pass');
     assert.equal((candidates.data as { candidates: unknown[] }).candidates.length, 51);
     t.diagnostic(describeGrowth('context builds', assertLinearGrowth('context builds', subjectWith, candidatesOutcomes, { small: 8000 })));
   });
@@ -223,7 +223,7 @@ it('a written build of a third line is that other line when the version level co
   const builds = [...BUILDS, build('Rel_FAMX_10_8_1_9', 'FAMX', '10.8.1', { built_at: '2026-08-01T00:00:00.000Z', released_at: '2026-08-02T00:00:00.000Z' })];
   const outcomes = candidatesOutcomes(subjectOf([item('synthetic-third', 'Rel_FAMX_10_8_1_9 合成文档', ['060：10.6.1', '061：10.7.4'])], builds));
   const written = outcomes.find(outcome => outcome.data?.kind === 'written_build');
-  assert.equal(written?.verdict, 'refute');
+  assert.equal(written?.verdict, 'fail');
   assert.equal(written?.code, 'case-location.build_other_line');
   assert.match(written?.statement ?? '', /10\.8\.1/);
   assert.match(written?.statement ?? '', /10\.6\.1/);
@@ -237,13 +237,13 @@ it('conflicting lines that keep a trailing zero still list each line\'s builds',
   const candidates = outcomes.filter((outcome) => outcome.data?.kind === 'candidates');
   assert.deepEqual(candidates.map((outcome) => outcome.data?.line), ['10.7.0', '10.8.0']);
   for (const outcome of candidates) {
-    assert.equal(outcome.verdict, 'support');
+    assert.equal(outcome.verdict, 'pass');
     assert.ok((outcome.data?.candidates as unknown[]).length > 0);
     assert.equal(outcome.statement.includes('没有已知构建'), false);
     assert.match(outcome.statement, /^目录.*自相矛盾/);
   }
   const written = outcomes.find((outcome) => outcome.data?.kind === 'written_build');
-  assert.equal(written?.verdict, 'refute');
+  assert.equal(written?.verdict, 'fail');
   assert.equal(written?.code, 'case-location.build_other_line');
 });
 
@@ -251,18 +251,18 @@ it('a version-only label uses that version as the candidate line', () => {
   const builds = [build('Rel_FAMY_10_9_1_37', 'FAMY', '10.9.1', { built_at: '2026-09-01T00:00:00.000Z', released_at: '2026-09-02T00:00:00.000Z' })];
   const outcomes = candidatesOutcomes(subjectOf([item('synthetic-label', '合成文档', ['10.9.1'])], builds));
   const candidates = outcomes.find(outcome => outcome.data?.kind === 'candidates');
-  assert.equal(candidates?.verdict, 'support');
+  assert.equal(candidates?.verdict, 'pass');
   assert.equal(candidates?.data?.line, '10.9.1');
   assert.equal((candidates?.statement ?? '').includes('没有版本层'), false);
 });
 
 describe('a written build name the build site does not list', () => {
-  it('is a deterministic advisory refutation, never an unknown', () => {
+  it('is a deterministic advisory refutation, never an inconc', () => {
     const subject = subjectOf([item('2499', 'Rel_FAMX_10_9_9_2 回归')]);
     const outcomes = candidatesOutcomes(subject);
     const outcome = outcomes.find((o) => o.code === 'case-location.build_not_listed');
     assert.ok(outcome, JSON.stringify(outcomes));
-    assert.equal(outcome.verdict, 'refute');
+    assert.equal(outcome.verdict, 'fail');
     assert.equal(outcome.tier, 'advisory');
     assert.match(outcome.statement, /构建站没有列出写出的构建名 Rel_FAMX_10_9_9_2/);
     assert.match(outcome.statement, /不认识不等于写错/);

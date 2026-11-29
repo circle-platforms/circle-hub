@@ -28,7 +28,7 @@ const tempDirs: string[] = [];
 after(async () => { for (const dir of tempDirs) await rm(dir, { recursive: true, force: true }); });
 
 describe('T8.3 calibration metrics and Cohen kappa', () => {
-  it('computes precision, recall, F1, confusion matrix, Cohen kappa, and excludes truncated/not_run from denominator', () => {
+  it('computes precision, recall, F1, confusion matrix, Cohen kappa, and excludes truncated/none/inconc/error from denominator', () => {
     const records: JudgeCalibrationRecord[] = [
       ...Array.from({ length: 4 }, (_, i) => ({ provider: 'plumb' as const, question_type: 'noul' as const, task: 'single_cmd_judge', case_id: `tp-${i}`, predicted_flag: true, actual_outcome: 'fail' as const })),
       ...Array.from({ length: 3 }, (_, i) => ({ provider: 'plumb' as const, question_type: 'noul' as const, task: 'single_cmd_judge', case_id: `tn-${i}`, predicted_flag: false, actual_outcome: 'pass' as const })),
@@ -36,12 +36,14 @@ describe('T8.3 calibration metrics and Cohen kappa', () => {
       { provider: 'plumb', question_type: 'choice', task: 'cmd_select', case_id: 'fn-0', predicted_flag: false, actual_outcome: true },
       { provider: 'plumb', question_type: 'score', task: 'sequence', case_id: 'fn-1', gate_action: 'pass', actual_outcome: 'fail' },
       { provider: 'plumb', question_type: 'noul', task: 'single_cmd_judge', case_id: 'excl-1', predicted_flag: true, actual_outcome: 'truncated' },
-      { provider: 'plumb', question_type: 'choice', task: 'cmd_select', case_id: 'excl-2', predicted_flag: false, actual_outcome: 'not_run' },
+      { provider: 'plumb', question_type: 'choice', task: 'cmd_select', case_id: 'excl-2', predicted_flag: false, actual_outcome: 'inconc' },
+      { provider: 'plumb', question_type: 'score', task: 'sequence', case_id: 'excl-3', predicted_flag: false, actual_outcome: 'none' },
+      { provider: 'plumb', question_type: 'score', task: 'sequence', case_id: 'excl-4', predicted_flag: true, actual_outcome: 'error' },
     ];
     const report = computeCalibrationStats(records);
-    assert.equal(report.overall.total, 12);
+    assert.equal(report.overall.total, 14);
     assert.equal(report.overall.observed, 10);
-    assert.equal(report.overall.excluded_unobserved, 2);
+    assert.equal(report.overall.excluded_unobserved, 4);
     assert.deepEqual({ tp: report.overall.tp, fn: report.overall.fn, fp: report.overall.fp, tn: report.overall.tn }, { tp: 4, fn: 2, fp: 1, tn: 3 });
     assert.equal(report.overall.accuracy, 0.7);
     assert.equal(report.overall.precision, 0.8);

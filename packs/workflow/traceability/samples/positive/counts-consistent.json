@@ -2,12 +2,12 @@
   "id": "counts_consistent",
   "source": "author",
   "check": "counts",
-  "note": "合成样例：两个视图声明的总数与列出的内容一致，计数记支持（缺陷 2 个，已追溯 1 个，未追溯 1 个）",
+  "note": "合成样例：两个视图声明的总数与列出的内容一致，计数记通过（缺陷 2 个，已追溯 1 个，未追溯 1 个）",
   "subject": {
     "items": [
       {
         "id": "71031",
-        "location": "src:381cdfdfc6ff4dbbb732676381675b08e2cf2206ed8152babbe52d90860ab4b0/json@1/p/entries/29ac43eda96ac93e6c988cf74cf212254e0d9dee5f0d1c8538dc6291078ce1dd",
+        "location": "src:f9ed250639f22d514e20764fca61876b68aba9dc6809127cf5cd730f7fc877de/json@1/p/entries/29ac43eda96ac93e6c988cf74cf212254e0d9dee5f0d1c8538dc6291078ce1dd",
         "fields": {
           "bug": "71031",
           "declaration_status": "declared",
@@ -21,7 +21,7 @@
           "conflict": false,
           "statement": "缺陷 71031 的合成摘要",
           "references": [
-            "tree:67e914f22d224053b4e7f968c09058ac4cd4bf88e25abce867dbcb03e15f4591/release-notes/29ac43eda96a@29ac43eda96ac93e6c988cf74cf212254e0d9dee5f0d1c8538dc6291078ce1dd"
+            "tree:4f5129fe55f5fcf3d27af34d5233b940bc4f8a20db92862bbd733f95ec9e6794/release-notes/29ac43eda96a@29ac43eda96ac93e6c988cf74cf212254e0d9dee5f0d1c8538dc6291078ce1dd"
           ],
           "digests": [
             "29ac43eda96ac93e6c988cf74cf212254e0d9dee5f0d1c8538dc6291078ce1dd"
@@ -31,7 +31,7 @@
               "case": "C-131",
               "title": "追溯到的用例",
               "document": "24001",
-              "reference": "tree:67e914f22d224053b4e7f968c09058ac4cd4bf88e25abce867dbcb03e15f4591/cases/fed418ff3e27@fed418ff3e276839213f89fce201ee17fd8229dfc1b36c2a9df9dd8ae9fefc6d",
+              "reference": "tree:4f5129fe55f5fcf3d27af34d5233b940bc4f8a20db92862bbd733f95ec9e6794/cases/fed418ff3e27@fed418ff3e276839213f89fce201ee17fd8229dfc1b36c2a9df9dd8ae9fefc6d",
               "defects": [],
               "entry": "fed418ff3e276839213f89fce201ee17fd8229dfc1b36c2a9df9dd8ae9fefc6d"
             }
@@ -41,7 +41,7 @@
       },
       {
         "id": "71032",
-        "location": "src:381cdfdfc6ff4dbbb732676381675b08e2cf2206ed8152babbe52d90860ab4b0/json@1/p/entries/1e0a07c8c7a364f354e6a350b1908def32cd19be1ca86cf279fc337e7e740ce3",
+        "location": "src:f9ed250639f22d514e20764fca61876b68aba9dc6809127cf5cd730f7fc877de/json@1/p/entries/1e0a07c8c7a364f354e6a350b1908def32cd19be1ca86cf279fc337e7e740ce3",
         "fields": {
           "bug": "71032",
           "declaration_status": "declared",
@@ -55,7 +55,7 @@
           "conflict": false,
           "statement": "缺陷 71032 的合成摘要",
           "references": [
-            "tree:67e914f22d224053b4e7f968c09058ac4cd4bf88e25abce867dbcb03e15f4591/release-notes/1e0a07c8c7a3@1e0a07c8c7a364f354e6a350b1908def32cd19be1ca86cf279fc337e7e740ce3"
+            "tree:4f5129fe55f5fcf3d27af34d5233b940bc4f8a20db92862bbd733f95ec9e6794/release-notes/1e0a07c8c7a3@1e0a07c8c7a364f354e6a350b1908def32cd19be1ca86cf279fc337e7e740ce3"
           ],
           "digests": [
             "1e0a07c8c7a364f354e6a350b1908def32cd19be1ca86cf279fc337e7e740ce3"
@@ -76,14 +76,14 @@
         {
           "product": "famx",
           "build": "Rel_FAMX_10_6_1_57",
-          "root": "67e914f22d224053b4e7f968c09058ac4cd4bf88e25abce867dbcb03e15f4591",
+          "root": "4f5129fe55f5fcf3d27af34d5233b940bc4f8a20db92862bbd733f95ec9e6794",
           "statuses": [
             "fixed",
             "known"
           ],
           "views": {
             "defects": {
-              "source": "src:381cdfdfc6ff4dbbb732676381675b08e2cf2206ed8152babbe52d90860ab4b0",
+              "source": "src:f9ed250639f22d514e20764fca61876b68aba9dc6809127cf5cd730f7fc877de",
               "skipped": 0,
               "truncated": false,
               "total_keys": 2,
@@ -93,7 +93,7 @@
               "missing": 0
             },
             "cases": {
-              "source": "src:cf77f5c08be115e4f5c25b601e6713731d83a9f17d87a1e36f05d26121c270fa",
+              "source": "src:2e494f9404304aeb160bb532f728941b10a6b92fd2b05a5e76ecef205a96e23a",
               "skipped": 0,
               "truncated": false,
               "total_keys": 1,
@@ -109,7 +109,7 @@
   },
   "expect": [
     {
-      "verdict": "support",
+      "verdict": "pass",
       "tier": "advisory"
     }
   ]

@@ -3,20 +3,25 @@ import {test} from 'node:test';
 import {authorStepCoverage,fidelityBrief,uncoveredAuthorStepText,unknownAuthorStepRefs} from './fidelity.ts';
 
 const RECORD={
- schema:'recompose-record@1',
- contract:{intent:{text:'253 域名 widget 同步'}},
- atoms:[
-  {id:'a1',kind:'intent',text:'253 域名 widget 同步'},
-  {id:'a2',kind:'action',text:'HA 已配置'},
-  {id:'a3',kind:'action',text:'主设备配置 253 域名'},
-  {id:'a4',kind:'action',text:'widget sync to'},
-  {id:'a5',kind:'action',text:'对端 show 查看'},
-  {id:'a6',kind:'expectation',text:'对端同步完整'},
- ],
- ledgers:{
-  original:[],
-  adapted:[{atom:'a4',text:'在主设备上执行 widget sync to peer2，把运行配置同步到对端',commands:['widget challenge "x"','widget peer peer2 192.0.2.2','widget sync to peer2','widget sync to peer3'],equivalence_reason:'补上必填的 peer name'}],
-  concretizations:[],rebindings:[],
+ schema:'recompose-record@2',
+ test_objective:{text:'253 域名 widget 同步'},
+ traceability:{
+  source_atoms:[
+   {id:'a1',kind:'intent',text:'253 域名 widget 同步'},
+   {id:'a2',kind:'action',text:'HA 已配置'},
+   {id:'a3',kind:'action',text:'主设备配置 253 域名'},
+   {id:'a4',kind:'action',text:'widget sync to'},
+   {id:'a5',kind:'action',text:'对端 show 查看'},
+   {id:'a6',kind:'expectation',text:'对端同步完整'},
+  ],
+ },
+ test_inputs:{
+  actions:[
+   {atom_id:'a2',text:'HA 已配置'},
+   {atom_id:'a3',text:'主设备配置 253 域名'},
+   {atom_id:'a4',text:'widget sync to',adaptation:{action:'structural_completion',adapted_text:'在主设备上执行 widget sync to peer2，把运行配置同步到对端',commands:['widget challenge "x"','widget peer peer2 192.0.2.2','widget sync to peer2','widget sync to peer3'],equivalence_reason:'补上必填的 peer name'}},
+   {atom_id:'a5',text:'对端 show 查看'},
+  ],
  },
 };
 const step=(line:string,refs?:string[])=>({object:'DUT_0',method:'cmd_config',args:[line],keywords:{},...(refs!==undefined?{author_step_refs:refs}:{})});
@@ -62,7 +67,7 @@ test('a plan that names nothing says so, and the text carries the author\'s word
  has(text,
   '作者步骤 a2（"HA 已配置"）没有任何计划步骤声明实现它','没有一步的 author_step_refs 写了 "a2"',
   '位置：/slots/plan/0/data/steps/<序号>/author_step_refs','看到：计划共 2 步，没有一步写了 author_step_refs',
-  '允许：a2、a3、a4、a5','items/<序号>.json（里面的 id 是 doc:1）的 /fields/recomposition/record/atoms 里 kind 为 action 的 id',
+  '允许：a2、a3、a4、a5','items/<序号>.json（里面的 id 是 doc:1）的 /fields/recomposition/record/traceability/source_atoms 里 kind 为 action 的 id',
   '下一步：在实现它的步骤的 author_step_refs 里加上 "a2"','补上实现它的步骤并在那一步写上 "a2"','不要删这条作者步骤','在最终回复里向主代理报告缺什么、为什么实现不了');
  assert.ok(!text.includes('重组记录把这一步改写成'),'an action the record did not adapt has no adaptation clause: '+text);
 });
@@ -85,6 +90,6 @@ test('many carriers are listed up to the limit and counted, never dropped silent
 });
 
 test('a record without authored actions has no brief and so nothing to cover',()=>{
- const none={...RECORD,atoms:RECORD.atoms.filter(row=>row.kind!=='action')};
+ const none={...RECORD,traceability:{source_atoms:RECORD.traceability.source_atoms.filter(row=>row.kind!=='action')},test_inputs:{actions:[]}};
  assert.equal(fidelityBrief('doc:1',none,flat([undefined])),null);
 });

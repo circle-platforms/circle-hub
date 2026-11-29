@@ -9,7 +9,8 @@ import { schema } from './schema.ts';
 import CODES from '../tables/recompose-codes.json' with { type: 'json' };
 const text = (v: any) => typeof v === 'string' && v.length > 0;
 const exitOk = (v: any) => object(v) && ['action', 'object', 'owner', 'due'].every(k => text(v[k]));
-const unknownOk = (v: any) => object(v) && ['missing', 'next_action', 'audience', 'due'].every(k => text(v[k]));
+const issueOk = (v: any) => object(v) && ['missing', 'next_action', 'audience', 'due'].every(k => text(v[k]));
+const isRfc3849 = (v: unknown): boolean => typeof v === 'string' && /(?:^|[\s"'\[])2001:0{0,3}db8(?::|\/|\]|\s|$)/i.test(v.trim());
 type CommandToken = { value: string; quoted: boolean; raw: string };
 type AdaptedCommandDiagnosis =
     | { kind: 'ok' }
@@ -253,65 +254,71 @@ function diagnoseAdaptedCommand(grammar: CommandGrammar, entriesCount: number, c
 export function recomposeOut(verdict: string, statement: string, extra: any = {}) { return { verdict, statement, grounds: [], tier: 'blocking', ...extra }; }
 export function checkRecomposition(input: any): any[] {
     const s = input.subject ?? {}, fields = s.fields ?? {}, record = s.data, ctx = s.context ?? {}, atoms: AuthorAtom[] = fields.atoms ?? [], out: any[] = [];
-    const unknown = (missing: string, owner = '重组模型与产品包作者', at = '/record', next?: string) => { const full = missing + '；等待' + owner + '在重新提交之前补事实并重产' + (next ? '。下一步' + next : ''); out.push(recomposeOut('unknown', full, { reason: 'missing_input', missing: full, pointer: at, data: { missing_fact: missing, next_action: next ?? '补事实并重产', owner, due: '重新提交之前' } })); };
+    const inconc = (missing: string, owner = '重组模型与产品包作者', at = '/record', next?: string) => { const full = missing + '；等待' + owner + '在重新提交之前补事实并重产' + (next ? '。下一步' + next : ''); out.push(recomposeOut('inconc', full, { reason: 'missing_input', missing: full, pointer: at, data: { missing_fact: missing, next_action: next ?? '补事实并重产', owner, due: '重新提交之前' } })); };
     const bad = (key: string, why: string, at: any = '/record', data: any = {}) => { if (typeof at !== 'string') {
         data = { ...at, ...data };
         at = '/record';
-    } const row = CODES.violations.find(r => r.code === 'recompose.' + key); out.push(recomposeOut('refute', why + '；' + (row?.fix ?? '重组者按声明形状修正后重交'), { ...(row ? { code: row.code } : {}), pointer: at, ...(data.conditional_on_judgment ? { judgment_sources: ['/record/0'] } : {}), data: { ...data, missing_fact: why, next_action: row?.fix ?? '重组者修正后重交', owner: data.owner ?? '重组者/产品包作者', due: '重新提交之前' } })); };
+    } const row = CODES.violations.find(r => r.code === 'recompose.' + key); out.push(recomposeOut('fail', why + '；' + (row?.fix ?? '重组者按声明形状修正后重交'), { ...(row ? { code: row.code } : {}), pointer: at, ...(data.conditional_on_judgment ? { judgment_sources: ['/record/0'] } : {}), data: { ...data, missing_fact: why, next_action: row?.fix ?? '重组者修正后重交', owner: data.owner ?? '重组者/产品包作者', due: '重新提交之前' } })); };
     if (!object(record)) {
-        unknown('缺独立 recompose-record@1 产物', '重组模型');
+        inconc('缺独立 recompose-record@2 产物', '重组模型');
         return out;
     }
-    const physical = (v: any): boolean => Array.isArray(v) ? v.some(physical) : object(v) ? Object.entries(v).some(([k, x]) => T.bed_fields.includes(k) || physical(x)) : false;
-    if (physical(record) || record.ledgers?.rebindings?.length)
-        bad('bound_to_bed', '重组账本出现物理目标字段或用例参数替换项');
-    for (const c of Array.isArray(record.sources?.candidates) ? record.sources.candidates : [])
+    const physical = (v: any, inBinding = false): boolean => Array.isArray(v) ? v.some(x => physical(x, inBinding)) : object(v) ? Object.entries(v).some(([k, x]) => {
+        if (k === 'parameter_bindings') return Array.isArray(x) && x.some(row => physical(row, true));
+        if (inBinding && k === 'seat' && v.kind === 'seat_address') return false;
+        return T.bed_fields.includes(k) || physical(x, false);
+    }) : false;
+    if (physical(record))
+        bad('bound_to_bed', '重组产物出现物理目标字段或具体床事实');
+    const trace = record.traceability ?? {}, gov = Array.isArray(trace.governing_sources) ? trace.governing_sources : [], candidates = Array.isArray(trace.candidates) ? trace.candidates : [];
+    for (const c of candidates)
         if (c.signing_authority !== false)
             bad('candidate_signed', '候选没有签发权，必须显式 false');
     if (!schema(SHAPE).safeParse(record).success) {
         bad('', '重组产物不符合声明的完整形状');
         return out;
     }
-    for (const u of record.unknowns ?? [])
-        if (!unknownOk(u))
-            bad('missing_without_exit', '未知条目缺 missing/next_action/audience/due');
-    if (record.schema !== T.record || record.case?.source_ref !== fields.source_ref || record.case?.node !== fields.node || record.case?.id !== fields.case_id)
+    for (const u of record.open_issues ?? [])
+        if (!issueOk(u))
+            bad('missing_without_exit', '未决项缺 missing/next_action/audience/due');
+    const caseId = record.test_case_identifier;
+    if (record.schema !== T.record || caseId?.source_ref !== fields.source_ref || caseId?.node !== fields.node || caseId?.id !== fields.case_id)
         bad('quote_not_verbatim', '产物没有绑定实际作者用例身份');
     if (fields.missing?.length)
-        unknown(fields.missing.join('；'), '作者');
+        inconc(fields.missing.join('；'), '作者');
     if (!atoms.length)
-        unknown('缺由结构投影计算的用例原句全集', '作者');
-    const ids = atoms.map(a => a.id), declared = Array.isArray(record.atoms) ? record.atoms : [];
+        inconc('缺由结构投影计算的用例原句全集', '作者');
+    const ids = atoms.map(a => a.id), declared: any[] = Array.isArray(trace.source_atoms) ? trace.source_atoms : [];
     const key = (values: any) => Array.isArray(values) ? [...values].sort() : [];
     if (canonicalJson(key(declared.map((a: any) => a.id))) !== canonicalJson(key(ids)))
         bad('atom_dropped', '用例原句全集不等于结构投影', {}, { expected: ids });
-    if (record.ledgers?.original?.length !== atoms.length || record.ledgers.original.some((o: any) => !ids.includes(o.atom)))
-        bad('quote_not_verbatim', '原文账含重复的用例原句，或含全集之外的用例原句');
     for (const atom of atoms) {
-        const row = declared.find((a: any) => a.id === atom.id), original = record.ledgers?.original?.filter((a: any) => a.atom === atom.id) ?? [];
-        if (!row || row.text !== atom.text || row.quote_ref !== atom.reference || canonicalJson(row.span) !== canonicalJson([atom.start, atom.end]) || original.length !== 1 || original[0].text !== atom.text || original[0].quote_ref !== atom.reference)
-            bad('quote_not_verbatim', '原文账必须逐字等于投影的用例原句及位置');
+        const row = declared.find((a: any) => a.id === atom.id);
+        if (!row || row.text !== atom.text || row.quote_ref !== atom.reference || canonicalJson(row.span) !== canonicalJson([atom.start, atom.end]))
+            bad('quote_not_verbatim', '溯源原句表必须逐字等于投影的用例原句及位置');
     }
-    for (const [name, kind] of [['intent', 'action'], ['expectation', 'expectation']]) {
-        const v = record.contract?.[name];
-        if (!object(v) || v.verbatim !== true || !atoms.some(a => (a.kind === kind || name === 'intent' && a.kind === 'intent') && a.text === v.text && a.reference === v.quote_ref))
-            bad('quote_not_verbatim', name + ' 不等于原件中声明位置的用例原句');
-    }
-    const method = record.contract?.method;
+    const obj = record.test_objective, expStmt = record.expected_results?.statement;
+    if (!object(obj) || obj.verbatim !== true || !atoms.some(a => (a.kind === 'action' || a.kind === 'intent') && a.text === obj.text && a.reference === obj.quote_ref))
+        bad('quote_not_verbatim', 'test_objective 不等于原件中声明位置的用例原句');
+    if (!object(expStmt) || expStmt.verbatim !== true || !atoms.some(a => a.kind === 'expectation' && a.text === expStmt.text && a.reference === expStmt.quote_ref))
+        bad('quote_not_verbatim', 'expected_results.statement 不等于原件中声明位置的用例原句');
+    const method = record.expected_results?.method;
     if (!object(method) || !T.method_kinds.includes(method.kind))
         bad('', '验证方法种类不在三值声明中');
     else if (method.kind === 'missing') {
-        if (!record.unknowns?.some(unknownOk))
+        if (!record.open_issues?.some(issueOk))
             bad('missing_without_exit', '方法真实欠缺而没有具名出口');
     }
     else if (!text(method.text) || !Array.isArray(method.sources) || !method.sources.length || !text(method.basis))
-        unknown('缺方法来源和具名声明位置', '重组模型');
-    if (!object(record.ledgers) || !['original', 'adapted', 'concretizations', 'rebindings'].every(k => Array.isArray(record.ledgers[k])))
-        bad('atom_dropped', '必须分开保留原文、改写、具体取值、重新绑定四类记录');
-    const coverage = record.coverage ?? {}, mapped = object(coverage.mapped) ? coverage.mapped : {}, unmapped = Array.isArray(coverage.unmapped) ? coverage.unmapped : [], slots = Array.isArray(record.expectation_slots) ? record.expectation_slots : [];
+        inconc('缺方法来源和具名声明位置', '重组模型');
+    const actions: any[] = Array.isArray(record.test_inputs?.actions) ? record.test_inputs.actions : [];
+    const actionAtoms = atoms.filter(a => a.kind === 'action');
+    if (actions.length !== actionAtoms.length || actions.some(a => !actionAtoms.some(src => src.id === a.atom_id && src.text === a.text && src.reference === a.quote_ref)))
+        bad('quote_not_verbatim', 'test_inputs.actions 必须逐条对应作者动作原句，不能增删或改写原句');
+    const coverage = trace.coverage ?? {}, mapped = object(coverage.mapped) ? coverage.mapped : {}, unmapped = Array.isArray(coverage.unmapped) ? coverage.unmapped : [], slots: any[] = Array.isArray(record.expected_results?.slots) ? record.expected_results.slots : [];
     if (canonicalJson(key(coverage.author_atoms)) !== canonicalJson(key(ids)) || canonicalJson(key([...Object.keys(mapped), ...unmapped])) !== canonicalJson(key(ids)) || new Set([...Object.keys(mapped), ...unmapped]).size !== ids.length)
         bad('atom_dropped', '覆盖分母和分子必须逐项对应实际的用例原句，不能自报覆盖率');
-    const slotIds = slots.map((v: any) => v.slot);
+    const slotIds = slots.map((v: any) => v.slot_id);
     if (new Set(slotIds).size !== slotIds.length)
         bad('atom_dropped', '期望的判断依据有重复的编号');
     for (const [id, targets] of Object.entries(mapped))
@@ -321,18 +328,18 @@ export function checkRecomposition(input: any): any[] {
         if (atoms.find(a => a.id === id)?.kind === 'expectation')
             bad('atom_dropped', '作者期望 ' + id + ' 没有对应的判断依据');
     for (const atom of atoms.filter(a => a.kind === 'expectation'))
-        if (!slots.some((v: any) => v.atom === atom.id))
+        if (!slots.some((v: any) => v.atom_id === atom.id))
             bad('atom_dropped', '作者期望 ' + atom.id + ' 没有对应的判断依据');
     for (const slot of slots) {
         if (!T.knowledge_locations.includes(slot.knowledge_location))
             bad('', '期望知识位置不在三值闭集');
-        if (slot.knowledge_location === 'recomposable_from_elsewhere' && !slot.evidence?.length)
-            bad('missing_without_exit', '期望的判断依据 ' + slot.slot + ' 说可以从别处找到，却没有写来源');
-        if (slot.knowledge_location === 'genuinely_missing' && !slot.proposal && !record.unknowns?.some(unknownOk))
+        if (slot.knowledge_location === 'recomposable_from_elsewhere' && !slot.evidence_refs?.length)
+            bad('missing_without_exit', '期望的判断依据 ' + slot.slot_id + ' 说可以从别处找到，却没有写来源');
+        if (slot.knowledge_location === 'genuinely_missing' && !slot.proposal && !record.open_issues?.some(issueOk))
             bad('missing_without_exit', '真实欠缺没有提议或出口');
     }
     if (ctx.predecessor === undefined)
-        unknown('缺 Hub 实际前驱上下文，不能补造历史前驱', '平台维护者');
+        inconc('缺 Hub 实际前驱上下文，不能补造历史前驱', '平台维护者');
     else if (ctx.predecessor !== null) {
         const prior = acceptedPair(s.previous_run, s.previous_result, T.packs.stage);
         if (record.predecessor !== ctx.predecessor || !prior || prior.run.run !== ctx.predecessor || !prior.run.items?.some((i: any) => i.fields?.case_id === fields.case_id && i.fields?.source_ref === fields.source_ref))
@@ -341,172 +348,226 @@ export function checkRecomposition(input: any): any[] {
     else if (record.predecessor !== undefined)
         bad('atom_dropped', '新系列没有实际前驱，不能自填旧记录');
     const authority = authorityOf(s.authority_run, s.authority_result, ctx);
-    if (!authority && (record.sources?.governing ?? []).length)
+    if (!authority && gov.length)
         bad('candidate_signed', '没有绑定来源凭证，不能声称有签发权的规范来源；放进 candidates');
-    const gov = record.sources?.governing ?? [], candidates = record.sources?.candidates ?? [];
     if (authority)
         for (const g of gov)
             if (!authority.governing.some((d: any) => d.ref === g.ref && d.version === g.version && d.kind === g.kind))
                 bad('candidate_signed', '签发来源不在产品包本版本声明中');
     const govRefs = gov.map((g: any) => g.ref), candidateRefs = candidates.map((c: any) => c.ref);
-    for (const used of [...method?.sources ?? [], ...slots.flatMap((v: any) => v.evidence ?? [])])
+    for (const used of [...method?.sources ?? [], ...slots.flatMap((v: any) => v.evidence_refs ?? [])])
         if (!govRefs.includes(used) && !atoms.some(a => a.reference === used) && !(authority?.declarations.some((d: any) => d.role === 'verification_method' && d.ref === used))) {
             if (candidateRefs.includes(used) || authority)
                 bad('candidate_signed', '候选或未声明来源被当作方法/期望的签发依据');
         }
     const usedAt: Array<{ ref: string; at: string; place: string }> = [];
     const lean = (refs: any, at: string, place: string) => (Array.isArray(refs) ? refs : []).forEach((ref: any, i: number) => usedAt.push({ ref, at: `${at}/${i}`, place: `${place} 第 ${i + 1} 项` }));
-    lean(method?.sources, '/record/contract/method/sources', 'method.sources');
-    slots.forEach((v: any, i: number) => lean(v.evidence, `/record/expectation_slots/${i}/evidence`, `slots（atom=${v.atom}）的 evidence`));
-    govRefs.forEach((ref: any, i: number) => usedAt.push({ ref, at: `/record/sources/governing/${i}/ref`, place: `sources.governing 第 ${i + 1} 项的 ref` }));
-    candidateRefs.forEach((ref: any, i: number) => usedAt.push({ ref, at: `/record/sources/candidates/${i}/ref`, place: `candidates 第 ${i + 1} 项的 ref` }));
-    record.ledgers.adapted.forEach((a: any, i: number) => lean(a.equivalence_refs, `/record/ledgers/adapted/${i}/equivalence_refs`, `adapted（atom=${a.atom}）的 equivalence_refs`));
-    record.ledgers.concretizations.forEach((c: any, i: number) => { for (const key of ['value_ref', 'authority']) if (c[key]) usedAt.push({ ref: c[key], at: `/record/ledgers/concretizations/${i}/${key}`, place: `concretizations（slot=${c.slot}）的 ${key}` }); });
+    lean(method?.sources, '/record/expected_results/method/sources', 'method.sources');
+    slots.forEach((v: any, i: number) => lean(v.evidence_refs, `/record/expected_results/slots/${i}/evidence_refs`, `slots（atom=${v.atom_id}）的 evidence_refs`));
+    govRefs.forEach((ref: any, i: number) => usedAt.push({ ref, at: `/record/traceability/governing_sources/${i}/ref`, place: `traceability.governing_sources 第 ${i + 1} 项的 ref` }));
+    candidateRefs.forEach((ref: any, i: number) => usedAt.push({ ref, at: `/record/traceability/candidates/${i}/ref`, place: `candidates 第 ${i + 1} 项的 ref` }));
+    actions.forEach((a: any, i: number) => {
+        if (a.adaptation) lean(a.adaptation.equivalence_refs, `/record/test_inputs/actions/${i}/adaptation/equivalence_refs`, `adapted（atom=${a.atom_id}）的 equivalence_refs`);
+        (a.parameter_bindings ?? []).forEach((pb: any, j: number) => {
+            for (const f of ['value_ref', 'authority'] as const) if (pb[f]) usedAt.push({ ref: pb[f], at: `/record/test_inputs/actions/${i}/parameter_bindings/${j}/${f}`, place: `parameter_bindings（slot=${pb.slot}）的 ${f}` });
+        });
+    });
     for (const ref of new Set(usedAt.map(u => u.ref)))
         if (!atoms.some(a => a.reference === ref) && !(typeof ctx.root === 'string' && ref.startsWith('tree:' + ctx.root + '/')) && !(s.evidence ?? []).some((e: any) => e.reference === ref && e.resolved === true && typeof e.text === 'string')) {
             const places = usedAt.filter(u => u.ref === ref);
             const full = `${places.map(u => u.place).join('、')} 的值「${ref}」不是本轮可读的引用；这里只能写本用例原句的引用（原始用例条目 fields.atoms[].reference，形如 src:<摘要>/…）或锁定知识树 tree:${typeof ctx.root === 'string' ? ctx.root : '<锁定根>'}/… 下的引用，原句文字不是引用；把它改成其中一种后重新提交`;
-            out.push(recomposeOut('unknown', full, { reason: 'missing_input', missing: full, pointer: places[0].at, data: { missing_fact: full, next_action: '把这里的值改成原句的引用或锁定知识树的引用后重新提交', owner: '重组模型', due: '重新提交之前', value: ref, places: places.map(u => u.at) } }));
+            out.push(recomposeOut('inconc', full, { reason: 'missing_input', missing: full, pointer: places[0].at, data: { missing_fact: full, next_action: '把这里的值改成原句的引用或锁定知识树的引用后重新提交', owner: '重组模型', due: '重新提交之前', value: ref, places: places.map(u => u.at) } }));
         }
-    const states = record.sources?.states ?? [];
-    if (states.length !== ids.length || states.some((v: any) => !ids.includes(v.atom)))
-        bad('atom_dropped', '来源状态必须与用例原句全集一一对应');
+    const preconditions: any[] = Array.isArray(record.preconditions) ? record.preconditions : [];
+    const atomRows = preconditions.filter((p: any) => typeof p.atom_id === 'string');
+    if (atomRows.length !== ids.length || preconditions.some((p: any) => p.atom_id !== undefined && !ids.includes(p.atom_id)))
+        bad('atom_dropped', '前置与裁定状态必须与用例原句全集一一对应');
     const reviews: any[] = [], sourceRun = ctx.predecessor ?? ctx.run ?? null;
     for (const atom of atoms) {
-        const rows = states.filter((v: any) => v.atom === atom.id);
-        if (rows.length !== 1 || !T.states.includes(rows[0]?.state)) {
-            bad('atom_dropped', '每条用例原句必须有唯一来源状态');
+        const rows = atomRows.filter((v: any) => v.atom_id === atom.id);
+        if (rows.length !== 1) {
+            bad('atom_dropped', '每条用例原句必须有唯一前置/来源状态');
             continue;
         }
-        const state = rows[0], review = reviewedAtom(record, atom.id, s.review_run, s.review_result, sourceRun, ctx);
-        if (state.state === 'conflict' && (state.prerequisites?.length || review?.state === 'missing_prerequisite'))
+        const row = rows[0];
+        const adjState: string = row.adjudication_state ?? (row.status === 'declared' ? 'settled' : row.status === 'missing' ? 'missing_prerequisite' : 'conflict');
+        if (!T.states.includes(adjState)) {
+            bad('atom_dropped', '每条用例原句必须有有效状态');
+            continue;
+        }
+        const review = reviewedAtom(record, atom.id, s.review_run, s.review_result, sourceRun, ctx);
+        if (adjState === 'conflict' && (row.source_refs?.length || review?.state === 'missing_prerequisite'))
             bad('prerequisite_as_conflict', '缺前置不能记成冲突');
-        if (!exitOk(state.exit))
-            bad('missing_without_exit', '来源状态缺完整 action/object/owner/due 出口');
-        if (state.state === 'settled') {
-            if (state.adjudicated_by !== undefined && state.adjudicated_by !== null) {
-                if (!review || review.state !== 'settled' || state.adjudicated_by !== review.reference)
-                    unknown('用例原句 ' + atom.id + ' 引用的独立裁定不适用于本提案', '独立裁定模型');
+        if (!exitOk(row.exit))
+            bad('missing_without_exit', '前置/来源状态缺完整 action/object/owner/due 出口');
+        if (adjState === 'settled') {
+            if (row.adjudicated_by !== undefined && row.adjudicated_by !== null) {
+                if (!review || review.state !== 'settled' || row.adjudicated_by !== review.reference)
+                    inconc('用例原句 ' + atom.id + ' 引用的独立裁定不适用于本提案', '独立裁定模型');
                 else
                     reviews.push(review);
             }
         }
-        else if (state.state === 'conflict') {
-            const refs = state.conflicts ?? [];
+        else if (adjState === 'conflict') {
+            const refs = row.conflicts ?? [];
             if (new Set(refs).size < 2 || refs.some((ref: string) => !govRefs.includes(ref)))
                 bad('candidate_signed', '冲突双方必须都有本版本签发权，不能用候选制造冲突');
             else if (authority) {
-                const declarations = refs.map((ref: string) => authority.governing.find((g: any) => g.ref === ref)?.constraints?.find((d: any) => d.field === state.conflict_field));
+                const declarations = refs.map((ref: string) => authority.governing.find((g: any) => g.ref === ref)?.constraints?.find((d: any) => d.field === row.conflict_field));
                 if (!review || review.state !== 'conflict' || declarations.some((d: any) => !d))
-                    unknown('缺冲突适用性独立裁定或具名闭集声明', '独立裁定模型与产品包作者');
+                    inconc('缺冲突适用性独立裁定或具名闭集声明', '独立裁定模型与产品包作者');
                 else if (canonicalJson(declarations[0]) === canonicalJson(declarations[1]))
                     bad('', '声称冲突的两个闭集声明完全相等，不能制造冲突');
                 else
-                    bad('', '两份规范来源的适用性冲突，不能由本模型择一', '/record', { status: 'refused', exit: state.exit, conditional_on_judgment: true, adjudication: review.reference, reviewer: review.reviewer, model: review.model });
+                    bad('', '两份规范来源的适用性冲突，不能由本模型择一', '/record', { status: 'fail', exit: row.exit, conditional_on_judgment: true, adjudication: review.reference, reviewer: review.reviewer, model: review.model });
             }
             else
-                unknown('冲突来源的实际签发权尚未核对', '产品包作者');
+                inconc('冲突来源的实际签发权尚未核对', '产品包作者');
         }
     }
     const fromBed = (ref: any) => typeof ref === 'string' && (s.bed_sources ?? []).some((base: string) => ref === base || ref.startsWith(base + '/'));
-    for (const row of [...record.ledgers.adapted, ...record.ledgers.concretizations])
-        if ([row.source_of_value, row.authority, row.value_ref].some(fromBed))
-            bad('bound_to_bed', '重组取值引用了本轮已解析的物理自动化测试环境来源');
+    for (const a of actions) {
+        const ad = a.adaptation;
+        if (ad && [ad.source_of_value, ad.authority].some(fromBed))
+            bad('bound_to_bed', '重组改写引用了本轮已解析的物理自动化测试环境来源');
+        for (const pb of a.parameter_bindings ?? []) {
+            if ([pb.source_of_value, pb.authority, pb.value_ref].some(fromBed))
+                bad('bound_to_bed', '重组参数绑定引用了本轮已解析的物理自动化测试环境来源');
+            if (pb.kind !== 'seat_address' && pb.value !== undefined && isRfc3849(String(pb.value)))
+                bad('bound_to_bed', '重组参数绑定禁止注入 RFC 3849 占位地址，请使用 kind="seat_address" 声明座位与地址族');
+        }
+    }
     const raw = s.catalog ?? {}, entries = Array.isArray(raw.entries) ? raw.entries : [], definitions: CommandDefinition[] = entries.filter((e: any) => Array.isArray(e.words) && Array.isArray(e.signatures)).map((e: any) => ({ path: '/commands/' + e.words.map(encodeURIComponent).join('/'), words: e.words, signatures: e.signatures })), grammar = compileGrammar(definitions), identity = (line: string) => commandIdentity(grammar, line);
     for (const atom of atoms) {
         const state = parseCommandState(grammar, atom.content);
         if (state.status === 'parameters_unchecked')
-            unknown(state.missing ?? '作者命令的类型未核对', '命令树维护者');
+            inconc(state.missing ?? '作者命令的类型未核对', '命令树维护者');
     }
     if (raw.complete === false || raw.missing)
-        unknown(raw.missing ?? '锁定目录范围未完整', '产品包作者');
+        inconc(raw.missing ?? '锁定目录范围未完整', '产品包作者');
     const sourceCommands = atoms.filter(a => a.kind !== 'intent').flatMap(a => { const id = identity(a.content); return id ? [{ atom: a.id, identity: id }] : []; });
-    const actualCommands: any[] = sourceCommands.filter(c => !record.ledgers.adapted.some((a: any) => a.atom === c.atom));
-    const adaptedRows = Array.isArray(record.ledgers?.adapted) ? record.ledgers.adapted : [];
+    const adaptedActions = actions.filter(a => a.adaptation !== undefined);
+    const actualCommands: any[] = sourceCommands.filter(c => !adaptedActions.some(a => a.atom_id === c.atom));
     const catalogComplete = raw.complete !== false;
-    for (let adaptedIdx = 0; adaptedIdx < adaptedRows.length; adaptedIdx++) {
-        const adapted = adaptedRows[adaptedIdx];
-        const atom = atoms.find(a => a.id === adapted.atom);
-        if (!atom) {
-            bad('atom_dropped', '改写项没有一一对应用例原句');
-            continue;
-        }
-        if (!T.actions.includes(adapted.action))
-            bad('', '改写动作不在声明闭集中');
-        if (!text(adapted.source_of_value))
-            unknown('改写 ' + adapted.atom + ' 缺 source_of_value', '重组模型');
-        else if (authority) {
-            if (!govRefs.includes(adapted.authority) && !authority.declarations.some((d: any) => d.ref === adapted.authority))
-                unknown('改写 ' + adapted.atom + ' 缺产品授予的 authority', '产品包作者');
-            if (!atoms.some(a => a.reference === adapted.source_of_value) && !govRefs.includes(adapted.source_of_value) && !authority.declarations.some((d: any) => d.ref === adapted.source_of_value))
-                unknown('改写 ' + adapted.atom + ' 缺合法 source_of_value', '产品包作者');
-        }
-        if (authority && !adapted.equivalence_refs?.length || authority && !adapted.equivalence_refs.every((ref: string) => authority.declarations.some((d: any) => d.ref === ref)))
-            unknown('改写 ' + adapted.atom + ' 缺产品声明位置的等价依据', '产品包作者');
-        let critical = adapted.changes?.some((c: any) => T.critical_roles.includes(c.role)) === true;
-        const before = sourceCommands.find(c => c.atom === adapted.atom)?.identity;
-        const adaptedCommands = Array.isArray(adapted.commands) ? adapted.commands : [];
-        for (let cmdIdx = 0; cmdIdx < adaptedCommands.length; cmdIdx++) {
-            const line = adaptedCommands[cmdIdx];
-            const cmdPointer = `/record/ledgers/adapted/${adaptedIdx}/commands/${cmdIdx}`;
-            if (typeof line !== 'string') {
-                bad('command_syntax', `改写 ${adapted.atom} 的第 ${cmdIdx + 1} 条命令项不是字符串`, cmdPointer, { owner: '重组模型', determination: 'error', atom: adapted.atom, adapted_index: adaptedIdx, command_index: cmdIdx, command: line, reason_kind: 'lexical_error', matched_path: null });
-                continue;
+    for (let actionIdx = 0; actionIdx < actions.length; actionIdx++) {
+        const action = actions[actionIdx];
+        const ad = action.adaptation;
+        if (ad) {
+            if (!T.actions.includes(ad.action))
+                bad('', '改写动作不在声明闭集中');
+            if (!text(ad.source_of_value))
+                inconc('改写 ' + action.atom_id + ' 缺 source_of_value', '重组模型');
+            else if (authority) {
+                if (!govRefs.includes(ad.authority) && !authority.declarations.some((d: any) => d.ref === ad.authority))
+                    inconc('改写 ' + action.atom_id + ' 缺产品授予的 authority', '产品包作者');
+                if (!atoms.some(a => a.reference === ad.source_of_value) && !govRefs.includes(ad.source_of_value) && !authority.declarations.some((d: any) => d.ref === ad.source_of_value))
+                    inconc('改写 ' + action.atom_id + ' 缺合法 source_of_value', '产品包作者');
             }
-            const diagnosis = diagnoseAdaptedCommand(grammar, definitions.length, catalogComplete, adapted.atom, cmdIdx, line);
-            if (diagnosis.kind === 'syntax') {
-                bad('command_syntax', diagnosis.why, cmdPointer, {
-                    owner: '重组模型',
-                    determination: 'error',
-                    atom: adapted.atom,
-                    adapted_index: adaptedIdx,
-                    command_index: cmdIdx,
-                    command: line,
-                    reason_kind: diagnosis.reasonKind,
-                    matched_path: diagnosis.matchedPath,
-                    ...(diagnosis.placeholder !== undefined ? { placeholder: diagnosis.placeholder } : {}),
-                    ...(diagnosis.failedTokenIndex !== undefined ? { failed_token_index: diagnosis.failedTokenIndex } : {}),
-                    ...(diagnosis.failedToken !== undefined ? { failed_token: diagnosis.failedToken } : {}),
-                    ...(diagnosis.expectedTypes?.length ? { expected_types: diagnosis.expectedTypes } : {}),
-                });
-                continue;
-            }
-            if (diagnosis.kind === 'unknown') {
-                unknown(diagnosis.missing, diagnosis.owner, cmdPointer, RECORD_FIX);
-                continue;
-            }
-            const id = identity(line);
-            if (!id) {
-                unknown('改写后的命令没有锁定目录的完整语法身份', '产品包作者', cmdPointer, RECORD_FIX);
-                continue;
-            }
-            actualCommands.push({ atom: adapted.atom, identity: id });
-            if (before && authority) {
-                for (const p of id.parameters) {
-                    const old = before.parameters.find((v: any) => v.position === p.position);
-                    if (old && canonicalJson(old.parsed) !== canonicalJson(p.parsed) && authority.parameters.some((d: any) => d.path === id.path && d.position === p.position && d.load_bearing === true))
-                        critical = true;
-                    if (old && canonicalJson(old.parsed) !== canonicalJson(p.parsed) && !record.ledgers.concretizations.some((c: any) => c.atom === adapted.atom && canonicalJson(c.value) === canonicalJson((p.parsed as any).value)))
-                        unknown('改写 ' + adapted.atom + ' 的新参数值缺具体化账与来源', '重组模型与产品包作者');
+            if (authority && !ad.equivalence_refs?.length || authority && !ad.equivalence_refs.every((ref: string) => authority.declarations.some((d: any) => d.ref === ref)))
+                inconc('改写 ' + action.atom_id + ' 缺产品声明位置的等价依据', '产品包作者');
+            let critical = ad.changes?.some((c: any) => T.critical_roles.includes(c.role)) === true;
+            const before = sourceCommands.find(c => c.atom === action.atom_id)?.identity;
+            const adaptedCommands = Array.isArray(ad.commands) ? ad.commands : [];
+            const bindings = Array.isArray(action.parameter_bindings) ? action.parameter_bindings : [];
+            for (let cmdIdx = 0; cmdIdx < adaptedCommands.length; cmdIdx++) {
+                const line = adaptedCommands[cmdIdx];
+                const cmdPointer = `/record/test_inputs/actions/${actionIdx}/adaptation/commands/${cmdIdx}`;
+                if (typeof line !== 'string') {
+                    bad('command_syntax', `改写 ${action.atom_id} 的第 ${cmdIdx + 1} 条命令项不是字符串`, cmdPointer, { owner: '重组模型', determination: 'error', atom: action.atom_id, adapted_index: actionIdx, command_index: cmdIdx, command: line, reason_kind: 'lexical_error', matched_path: null });
+                    continue;
+                }
+                if (isRfc3849(line)) {
+                    bad('bound_to_bed', `改写 ${action.atom_id} 的第 ${cmdIdx + 1} 条命令禁止填写 RFC 3849 占位地址 ${line}`, cmdPointer);
+                    continue;
+                }
+                const diagnosis = diagnoseAdaptedCommand(grammar, definitions.length, catalogComplete, action.atom_id, cmdIdx, line);
+                if (diagnosis.kind === 'syntax') {
+                    bad('command_syntax', diagnosis.why, cmdPointer, {
+                        owner: '重组模型',
+                        determination: 'error',
+                        atom: action.atom_id,
+                        adapted_index: actionIdx,
+                        command_index: cmdIdx,
+                        command: line,
+                        reason_kind: diagnosis.reasonKind,
+                        matched_path: diagnosis.matchedPath,
+                        ...(diagnosis.placeholder !== undefined ? { placeholder: diagnosis.placeholder } : {}),
+                        ...(diagnosis.failedTokenIndex !== undefined ? { failed_token_index: diagnosis.failedTokenIndex } : {}),
+                        ...(diagnosis.failedToken !== undefined ? { failed_token: diagnosis.failedToken } : {}),
+                        ...(diagnosis.expectedTypes?.length ? { expected_types: diagnosis.expectedTypes } : {}),
+                    });
+                    continue;
+                }
+                if (diagnosis.kind === 'unknown') {
+                    inconc(diagnosis.missing, diagnosis.owner, cmdPointer, RECORD_FIX);
+                    continue;
+                }
+                const id = identity(line);
+                if (!id) {
+                    inconc('改写后的命令没有锁定目录的完整语法身份', '产品包作者', cmdPointer, RECORD_FIX);
+                    continue;
+                }
+                actualCommands.push({ atom: action.atom_id, identity: id });
+                if (before && authority) {
+                    for (const p of id.parameters) {
+                        const old = before.parameters.find((v: any) => v.position === p.position);
+                        if (old && canonicalJson(old.parsed) !== canonicalJson(p.parsed) && authority.parameters.some((d: any) => d.path === id.path && d.position === p.position && d.load_bearing === true))
+                            critical = true;
+                        if (old && canonicalJson(old.parsed) !== canonicalJson(p.parsed) && !bindings.some((c: any) => c.kind !== 'seat_address' && canonicalJson(c.value) === canonicalJson((p.parsed as any).value)))
+                            inconc('改写 ' + action.atom_id + ' 的新参数值缺参数绑定账与来源', '重组模型与产品包作者');
+                    }
                 }
             }
+            const review = reviews.find(r => r.atom === action.atom_id);
+            if (review?.load_bearing === true)
+                critical = true;
+            if (critical && ad.load_bearing !== true)
+                bad('unmarked_load_bearing', '产品声明或独立裁定认定承载语义，但改写未标注');
+            if (ad.load_bearing === true && (!Array.isArray(ad.conditions) || !ad.conditions.length || ad.conditions.some((v: any) => !text(v))))
+                bad('unmarked_load_bearing', '承载语义的改写缺等价条件');
+            if (review?.bed_independent === false)
+                bad('bound_to_bed', '独立裁定认定本改写依赖具体床', '/record', { conditional_on_judgment: true, adjudication: review.reference, reviewer: review.reviewer, model: review.model });
         }
-        const review = reviews.find(r => r.atom === adapted.atom);
-        if (review?.load_bearing === true)
-            critical = true;
-        if (critical && adapted.load_bearing !== true)
-            bad('unmarked_load_bearing', '产品声明或独立裁定认定承载语义，但改写未标注');
-        if (adapted.load_bearing === true && (!Array.isArray(adapted.conditions) || !adapted.conditions.length || adapted.conditions.some((v: any) => !text(v))))
-            bad('unmarked_load_bearing', '承载语义的改写缺等价条件');
-        if (review?.bed_independent === false)
-            bad('bound_to_bed', '独立裁定认定本改写依赖具体床', '/record', { conditional_on_judgment: true, adjudication: review.reference, reviewer: review.reviewer, model: review.model });
+        for (const pb of action.parameter_bindings ?? []) {
+            if (pb.kind === 'seat_address') {
+                if (!text(pb.seat) || (pb.address_family !== 'ipv4' && pb.address_family !== 'ipv6'))
+                    bad('bound_to_bed', '座位地址绑定 ' + pb.slot + ' 必须声明 seat 与 address_family');
+                if (pb.value !== undefined)
+                    bad('bound_to_bed', '座位地址绑定 ' + pb.slot + ' 不得提前填具体 IP');
+                continue;
+            }
+            if (!text(pb.source_of_value)) {
+                inconc('参数绑定 ' + pb.slot + ' 缺 source_of_value', '重组模型');
+                continue;
+            }
+            if (!authority) continue;
+            const declaration = authority.values.find((d: any) => d.slot === pb.slot && d.ref === pb.authority);
+            if (!declaration) {
+                inconc('参数绑定 ' + pb.slot + ' 超出产品取值用途声明', '产品包作者');
+                continue;
+            }
+            if (!T.value_origins.includes(pb.source_kind) || !atoms.some(a => a.reference === pb.source_of_value) && !govRefs.includes(pb.source_of_value) && !authority.declarations.some((d: any) => d.ref === pb.source_of_value) && !authority.values.some((d: any) => d.ref === pb.source_of_value)) {
+                inconc('参数绑定 ' + pb.slot + ' 缺合法取值来源', '产品包作者');
+                continue;
+            }
+            const valueEvidence = (s.evidence ?? []).find((e: any) => e.reference === pb.value_ref && e.resolved === true), author = sourceCommands.find(c => atoms.some(a => a.id === c.atom && a.reference === pb.source_of_value));
+            const fromAuthor = author && pb.value_ref === pb.source_of_value && declaration.path === author.identity.path && author.identity.parameters.some((p: any) => p.position === declaration.position && canonicalJson((p.parsed as any).value) === canonicalJson(pb.value));
+            const literal = valueEvidence && valueEvidence.text === String(pb.value) && (pb.value_ref === pb.source_of_value || pb.value_ref?.startsWith(pb.source_of_value + '/'));
+            if (!fromAuthor && !literal) {
+                inconc('参数绑定 ' + pb.slot + ' 缺与实际来源相等的值或原生参数绑定', '产品包作者');
+                continue;
+            }
+            if (!Array.isArray(declaration.values)) {
+                inconc('参数绑定 ' + pb.slot + ' 缺可核的取值闭集或原生参数绑定', '产品包作者');
+                continue;
+            }
+            if (!declaration.values.some((v: any) => canonicalJson(v) === canonicalJson(pb.value)))
+                inconc('参数绑定 ' + pb.slot + ' 的值不在声明闭集中', '产品包作者');
+        }
     }
     if (!raw.root)
-        unknown('缺锁定命令目录', '产品包作者');
-    const counts = new Map<string, {
-        count: number;
-        planned: number;
-    }>();
+        inconc('缺锁定命令目录', '产品包作者');
+    const counts = new Map<string, { count: number; planned: number }>();
     for (const { identity: id } of sourceCommands) {
         const k = canonicalJson([id.tree_root, id.path, id.signature]), row = counts.get(k) ?? { count: 0, planned: 0 };
         row.count++;
@@ -514,50 +575,17 @@ export function checkRecomposition(input: any): any[] {
     }
     for (const { identity: id } of actualCommands) {
         const row = counts.get(canonicalJson([id.tree_root, id.path, id.signature]));
-        if (row)
-            row.planned++;
+        if (row) row.planned++;
     }
     for (const [id, row] of counts)
         if (row.planned < row.count)
             bad('atom_dropped', '可以改参数，不可以删命令', {}, { identity: id, required_count: row.count, planned_count: row.planned, missing_count: row.count - row.planned });
-    for (const row of record.ledgers?.concretizations ?? []) {
-        if (!text(row.source_of_value)) {
-            unknown('具体化 ' + row.slot + ' 缺 source_of_value', '重组模型');
-            continue;
-        }
-        if (!authority) {
-            continue;
-        }
-        const declaration = authority.values.find((d: any) => d.slot === row.slot && d.ref === row.authority);
-        if (!declaration) {
-            unknown('具体化 ' + row.slot + ' 超出产品取值用途声明', '产品包作者');
-            continue;
-        }
-        if (!T.value_origins.includes(row.source_kind) || !atoms.some(a => a.reference === row.source_of_value) && !govRefs.includes(row.source_of_value) && !authority.declarations.some((d: any) => d.ref === row.source_of_value) && !authority.values.some((d: any) => d.ref === row.source_of_value)) {
-            unknown('具体化 ' + row.slot + ' 缺合法取值来源', '产品包作者');
-            continue;
-        }
-        const valueEvidence = (s.evidence ?? []).find((e: any) => e.reference === row.value_ref && e.resolved === true), author = sourceCommands.find(c => atoms.some(a => a.id === c.atom && a.reference === row.source_of_value));
-        const fromAuthor = author && row.value_ref === row.source_of_value && declaration.path === author.identity.path && author.identity.parameters.some((p: any) => p.position === declaration.position && canonicalJson((p.parsed as any).value) === canonicalJson(row.value));
-        const literal = valueEvidence && valueEvidence.text === String(row.value) && (row.value_ref === row.source_of_value || row.value_ref.startsWith(row.source_of_value + '/'));
-        if (!fromAuthor && !literal) {
-            unknown('具体化 ' + row.slot + ' 缺与实际来源相等的值或原生参数绑定', '产品包作者');
-            continue;
-        }
-        if (!Array.isArray(declaration.values)) {
-            unknown('具体化 ' + row.slot + ' 缺可核的取值闭集或原生参数绑定', '产品包作者');
-            continue;
-        }
-        if (!declaration.values.some((v: any) => canonicalJson(v) === canonicalJson(row.value)))
-            unknown('具体化 ' + row.slot + ' 的值不在声明闭集中', '产品包作者');
-    }
     if (out.length) {
-        const status = out.some(o => o.verdict === 'refute') ? 'refused' : 'partial';
-        for (const o of out)
-            o.data = { ...o.data, status };
+        const status = out.some(o => o.verdict === 'fail') ? 'fail' : 'inconc';
+        for (const o of out) o.data = { ...o.data, status };
         return out;
     }
-    if (record.status !== 'complete')
-        return [recomposeOut('refute', '实际覆盖、来源与原文、改写、具体取值、重新绑定四类记录均完整，状态应为 complete；重组者重新提交前修正状态', { data: { status: 'complete' } })];
-    return [recomposeOut('support', '重组结构和原文全集已核对；原文、改写、具体取值、重新绑定四类记录已核对；来源状态与缺口是模型判断，交给脚本编写', { data: { schema: T.record, status: 'complete', coverage: { total: ids.length, mapped: ids.length, unmapped: [] }, reviews }, judgment_sources: ['/record/0'] })];
+    if (record.status !== 'pass')
+        return [recomposeOut('fail', '实际覆盖、来源与原文、输入改写、期望与后置条件均完整，状态应为 pass；重组者重新提交前修正状态', { code: 'recompose.atom_dropped', data: { status: 'pass' } })];
+    return [recomposeOut('pass', '重组结构、原文溯源、输入动作、期望判断与后置条件已核对；前置状态与缺口是模型判断，交给脚本编写', { data: { schema: T.record, status: 'pass', coverage: { total: ids.length, mapped: ids.length, unmapped: [] }, reviews }, judgment_sources: ['/record/0'] })];
 }

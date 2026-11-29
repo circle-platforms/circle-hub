@@ -230,15 +230,15 @@ describe('command entries from the command tree', () => {
     assert.deepEqual(
       outcomes.map((outcome) => [outcome.verdict, outcome.code ?? null]),
       [
-        ['support', null],
-        ['support', null],
-        ['refute', 'core.catalog.param_out_of_range'],
-        ['support', null],
-        ['support', null],
-        ['refute', 'core.catalog.param_type_mismatch'],
+        ['pass', null],
+        ['pass', null],
+        ['fail', 'core.catalog.param_out_of_range'],
+        ['pass', null],
+        ['pass', null],
+        ['fail', 'core.catalog.param_type_mismatch'],
         // {rr|lc|hash} is an enumeration under the strict grammar, so a value outside it is a type mismatch,
         // not an unknown (string-typed) parameter.
-        ['refute', 'core.catalog.param_type_mismatch'],
+        ['fail', 'core.catalog.param_type_mismatch'],
       ],
     );
   });
@@ -306,7 +306,7 @@ describe('address arguments that take other forms', () => {
       context: {},
     });
     // The help text no longer alters the type: a host name refutes, the dotted address supports.
-    assert.deepEqual(outcomes.map((outcome) => outcome.verdict), ['refute', 'support']);
+    assert.deepEqual(outcomes.map((outcome) => outcome.verdict), ['fail', 'pass']);
   });
 });
 

@@ -8,15 +8,15 @@ process.env.TZ = 'Asia/Tokyo';
 after(() => { if (before === undefined) delete process.env.TZ; else process.env.TZ = before; });
 const inputOf = (outcome: CaseOutcome): ReportInput => ({
   name: 'synthetic', generatedAt: '2026-11-16 09:00', build: null,
-  assembly: { cases: [outcome], pass: null, unsuccessful: null, totals: { cases: 1, delivered: 0, failed: 0, unsettled: 0, unrun: 1 } },
+  assembly: { cases: [outcome], pass: null, unsuccessful: null, totals: { cases: 1, accepted: 0, failed: 0, unsettled: 0, unrun: 1 } },
   notes: { cases: { a: { judged: '合成说明', remedy: '由使用者补齐资料' } } },
   originals: { a: { title: '合成标题', lines: [] } }, excluded: [], files: { pass: null, unsuccessful: null }, logs: {},
 });
 test('run31 keeps the mapped device judgment apart from the Hub no-verdict', () => {
-  const dispatch = { run: 'synthetic', job: 'j', plan_run: 'p', sha256: 'a'.repeat(64), items: ['a'], rows: [{ item: 'a', dynamic_terminal: 'no_verdict', report_check: { mapped_terminal: 'fail' }, missing_facts: ['closed'], missing_fact: '动态完整性前提 closed 未满足', next_action: '请管理员补齐前提 closed' }] } as Dispatch;
+  const dispatch = { run: 'synthetic', job: 'j', plan_run: 'p', sha256: 'a'.repeat(64), items: ['a'], rows: [{ item: 'a', verdict: 'inconc', report_check: { mapped_verdict: 'fail' }, missing_facts: ['closed'], missing_fact: '动态完整性前提 closed 未满足', next_action: '请管理员补齐前提 closed' }] } as Dispatch;
   const result = assemble(['a'], [dispatch]).cases[0];
-  assert.equal(result.history[0].report_check?.mapped_terminal, 'fail');
-  assert.equal(result.history[0].terminal, 'no_verdict');
+  assert.equal(result.history[0].report_check?.mapped_verdict, 'fail');
+  assert.equal(result.history[0].verdict, 'inconc');
   const text = caseConclusion(inputOf(result), result);
   assert.match(text, /上机 1 次，最后一次运行器报未通过，这次结果没有被采用，尚不能交付。/);
   assert.doesNotMatch(text, /没有得出结论|\bclosed\b|已确认/);
@@ -55,7 +55,7 @@ test('run31 does not print internal references from model prose as a user explan
   assert.doesNotMatch(deliveryReport(input), /run_[a-z0-9]{26}|src:[a-f0-9]{64}/);
 });
 test('run31 identifies which actual device attempt a log belongs to without exposing its job identity', () => {
-  const outcome: CaseOutcome = { autoid: 'a', status: 'failed', history: [{ ordinal: 2, run: 'r', job: 'c'.repeat(64), terminal: 'fail' }] };
+  const outcome: CaseOutcome = { autoid: 'a', status: 'failed', history: [{ ordinal: 2, run: 'r', job: 'c'.repeat(64), verdict: 'fail' }] };
   const input = inputOf(outcome); input.logs.a = { reference: 'src:' + 'd'.repeat(64), job: 'c'.repeat(64), text: '合成设备原话' };
   const text = unsuccessfulReport(input);
   assert.match(text, /第 2 次上机验证的设备输出/);
@@ -70,7 +70,7 @@ test('run31 an undeclared request kind retains its raw value without becoming a 
 });
 
 test('run31 a writing that appears earlier in the actual history is not described as unissued', () => {
-  const outcome: CaseOutcome={autoid:'a',status:'failed',history:[{ordinal:1,run:'r1',job:'j1',terminal:'fail'},{ordinal:2,run:'r2',job:'j2',terminal:'fail'}]};
+  const outcome: CaseOutcome={autoid:'a',status:'failed',history:[{ordinal:1,run:'r1',job:'j1',verdict:'fail'},{ordinal:2,run:'r2',job:'j2',verdict:'fail'}]};
   const input=inputOf(outcome);input.assembly.unsuccessful={items:['a'],sources:{a:{plan_run:'p1',run:'r1'}}};input.files.unsuccessful={sha256:'a'.repeat(64)};
   const text=deliveryReport(input);
   assert.match(text,/本卷这条写法已在第 1 次上机验证中执行/);

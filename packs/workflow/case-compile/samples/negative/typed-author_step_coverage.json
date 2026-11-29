@@ -122,40 +122,62 @@
     "now": "2026-10-23T02:00:00.000Z",
     "recomposition": {
       "record": {
-        "schema": "recompose-record@1",
-        "contract": {
-          "intent": {
-            "text": "合成意图：配置组件健康检查间隔"
-          }
+        "schema": "recompose-record@2",
+        "test_case_identifier": {
+          "id": "doc-1:c-1",
+          "node": "c-1",
+          "source_ref": "src:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/kityminder@1/s/c-1-e1"
         },
-        "atoms": [
-          {
-            "id": "a1",
-            "kind": "intent",
-            "text": "合成意图：配置组件健康检查间隔"
-          },
-          {
-            "id": "a2",
-            "kind": "action",
-            "text": "配置组件健康检查间隔 60"
-          },
-          {
-            "id": "a3",
-            "kind": "expectation",
-            "text": "健康检查间隔设置成功"
-          }
-        ],
-        "ledgers": {
-          "original": [
+        "test_objective": {
+          "text": "合成意图：配置组件健康检查间隔",
+          "quote_ref": "src:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/kityminder@1/s/c-1-e1",
+          "verbatim": true
+        },
+        "traceability": {
+          "source_atoms": [
             {
-              "atom": "a2",
-              "text": "配置组件健康检查间隔 60"
+              "id": "a1",
+              "kind": "intent",
+              "text": "合成意图：配置组件健康检查间隔",
+              "quote_ref": "src:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/kityminder@1/s/c-1-e1"
+            },
+            {
+              "id": "a2",
+              "kind": "action",
+              "text": "配置组件健康检查间隔 60",
+              "quote_ref": "src:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/kityminder@1/s/c-1-e1"
+            },
+            {
+              "id": "a3",
+              "kind": "expectation",
+              "text": "健康检查间隔设置成功",
+              "quote_ref": "src:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/kityminder@1/s/c-1-e1"
             }
-          ],
-          "adapted": [],
-          "concretizations": [],
-          "rebindings": []
-        }
+          ]
+        },
+        "preconditions": [],
+        "test_inputs": {
+          "actions": [
+            {
+              "atom_id": "a2",
+              "text": "配置组件健康检查间隔 60",
+              "quote_ref": "src:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/kityminder@1/s/c-1-e1",
+              "parameter_bindings": []
+            }
+          ]
+        },
+        "expected_results": {
+          "statement": {
+            "text": "健康检查间隔设置成功",
+            "quote_ref": "src:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/kityminder@1/s/c-1-e1",
+            "verbatim": true
+          },
+          "method": null,
+          "slots": []
+        },
+        "postconditions": [],
+        "status": "pass",
+        "open_issues": []
       }
     }
   },
@@ -166,7 +188,7 @@
   },
   "expect": [
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "case-compile.author_step_unreferenced",
       "item": "doc-1:c-1",
       "tier": "blocking"

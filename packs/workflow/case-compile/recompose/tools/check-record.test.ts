@@ -98,7 +98,7 @@ test('check-record rejects bad UTF-8, broken JSON, full schema misuse, missing i
       fullSchema,
       JSON.stringify({
         item: 'n/case1',
-        schema: 'recompose-record@1',
+        schema: 'recompose-record@2',
         handling: 'handled',
         method: { kind: 'declared' },
       }),
@@ -106,7 +106,7 @@ test('check-record rejects bad UTF-8, broken JSON, full schema misuse, missing i
     );
     const rFull = await runCli(['--file', fullSchema]);
     assert.equal(rFull.code, 1);
-    assert.match(rFull.out, /不得使用完整的 recompose-record@1 结构/);
+    assert.match(rFull.out, /不得使用完整的 recompose-record@2 结构/);
 
     const noItem = join(root, 'no-item.json');
     await writeFile(noItem, JSON.stringify({ method: { kind: 'declared' } }), 'utf8');
@@ -174,7 +174,7 @@ test('a method source written as the original sentence is refused locally, once 
       assert.equal(problem.file, '01.json');
       assert.equal(problem.item, first.id);
       assert.equal(problem.check, 'record');
-      assert.equal(problem.verdict, 'unknown');
+      assert.equal(problem.verdict, 'inconc');
       assert.equal(problem.code, 'missing_input');
       assert.ok(problem.message.includes(value), problem.message);
     }
@@ -197,7 +197,7 @@ test('a record that cites the original sentences by their references, and the lo
 test('a field outside the closed set the pack declares is refused before the Hub refuses the whole record, at its place and with what is allowed', async () => {
   await withFrozenRun(async ({ runDir, recDir, frozen }) => {
     const [first, second] = frozen.items;
-    await writeFile(join(recDir, '01.json'), JSON.stringify(lite(first, {}, { slots: [{ atom: 'a2', knowledge_location: 'has_knowledge', evidence: [], proposal: null }] })), 'utf8');
+    await writeFile(join(recDir, '01.json'), JSON.stringify(lite(first, {}, { slots: [{ atom_id: 'a2', knowledge_location: 'has_knowledge', evidence_refs: [], proposal: null }] })), 'utf8');
     await writeFile(join(recDir, '02.json'), JSON.stringify(lite(second, { sources: ['不是引用的原句文字'] })), 'utf8');
     const result = await runCli(['--file', recDir, '--run', runDir]);
     assert.equal(result.code, 1, result.out);
@@ -206,8 +206,8 @@ test('a field outside the closed set the pack declares is refused before the Hub
     assert.equal(refused.length, 1, JSON.stringify(report.problems));
     assert.equal(refused[0].code, 'SUBMISSION_SCHEMA_VIOLATION');
     assert.equal(refused[0].item, first.id);
-    assert.equal(refused[0].pointer, '/slots/record/0/data/expectation_slots/0/knowledge_location');
-    assert.ok(refused[0].message.includes('slots（记录里的 /expectation_slots/0/knowledge_location）：写的是 "has_knowledge"'), refused[0].message);
+    assert.equal(refused[0].pointer, '/slots/record/0/data/expected_results/slots/0/knowledge_location');
+    assert.ok(refused[0].message.includes('slots（记录里的 /expected_results/slots/0/knowledge_location）：写的是 "has_knowledge"'), refused[0].message);
     assert.ok(refused[0].message.includes('"has_verification_knowledge" | "recomposable_from_elsewhere" | "genuinely_missing"'), refused[0].message);
     assert.ok(report.problems.some((problem: Row) => problem.check === 'record' && problem.item === second.id));
     assert.deepEqual(report.hub_checks.not_run.map((row: Row) => row.check), ['quotes', 'full_set']);

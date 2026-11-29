@@ -24,14 +24,14 @@ test('a plan whose late recomposition is not accepted yet waits, and says what, 
     const outcomes = checkContractShape(input);
     assert.equal(outcomes.length, 1, state);
     const [outcome] = outcomes;
-    assert.equal(outcome.verdict, 'unknown', state);
+    assert.equal(outcome.verdict, 'inconc', state);
     assert.equal(outcome.reason, 'awaiting_step', state);
     assert.equal(outcome.missing, outcome.statement);
     const text = outcome.statement;
     assert.ok(text.startsWith(`用例 ${AUTOID} 的重组记录还没有被 Hub 受理，这一条的计划先不核对；`), text);
     assert.ok(text.includes(`位置：inputs.recomposition_result → 重组运行 ${RECOMPOSE_RUN} 的条目 recompose-item-2（要求项 record）`), text);
     assert.match(text, expected);
-    assert.ok(text.includes('允许：record 要求项已满足、记录 status 为 complete'), text);
+    assert.ok(text.includes('允许：record 要求项已满足、记录 status 为 pass'), text);
     assert.ok(text.includes(`下一步：等这一条在重组运行 ${RECOMPOSE_RUN} 单条提交并被受理后，原样重交本计划，不用开新的计划运行；`) && text.includes('open-compile'), text);
     assert.deepEqual((outcome.data as any).waiting_for.step, 'recomposition_accepted');
   }
@@ -41,7 +41,7 @@ test('the checks that read the record wait too, instead of saying the case has n
   const input = waitingSubject({ recomposition_problem: '合成问题', recomposition_waiting: waiting('no_result') });
   for (const check of [checkAuthorStepCoverage, checkScenarioFidelity]) {
     const outcomes = check(input);
-    assert.deepEqual(outcomes.map((o) => [o.verdict, o.reason]), [['unknown', 'awaiting_step']], check.name);
+    assert.deepEqual(outcomes.map((o) => [o.verdict, o.reason]), [['inconc', 'awaiting_step']], check.name);
   }
 });
 
@@ -54,12 +54,12 @@ test('a late item without any overlay (the local check without late.json) waits 
 
 test('a late record that is not waiting but wrong keeps the refusal it always had', () => {
   const outcomes = checkContractShape(waitingSubject({ recomposition_problem: '重组运行的产品与本运行不同' }));
-  assert.deepEqual(outcomes.map((o) => [o.verdict, o.reason]), [['unknown', 'missing_input']]);
+  assert.deepEqual(outcomes.map((o) => [o.verdict, o.reason]), [['inconc', 'missing_input']]);
   assert.match(outcomes[0].statement, /重组记录不可受理：重组运行的产品与本运行不同/);
 });
 
 test('the plan subject lays the item\'s late overlay over its frozen fields', () => {
-  const proof = { record: { case: { id: AUTOID } }, receipt: 'rec:' + 'e'.repeat(64), late: true, record_sha256: 'f'.repeat(64) };
+  const proof = { record: { schema: 'recompose-record@2', test_case_identifier: { id: AUTOID } }, receipt: 'rec:' + 'e'.repeat(64), late: true, record_sha256: 'f'.repeat(64) };
   const raw = (late?: Record<string, unknown>) => ({ item: { id: 'synthetic-map:case-1', label: '合成', location: QUOTE.reference, fields: { autoid: AUTOID, recomposition_late: { slot: 'recomposition_result', run: RECOMPOSE_RUN } }, ...(late ? { late } : {}) }, context: { groups: [{ kind: 'case-compile', recomposition_requested: true }] }, slots: { plan: [{ data: goodData() }] } });
   const accepted = planSubject(raw({ recomposition: proof }));
   assert.deepEqual(accepted.recomposition, proof);
@@ -72,7 +72,7 @@ test('the plan subject lays the item\'s late overlay over its frozen fields', ()
 });
 
 test('an accepted late record is judged as the frozen one: by its digest, whatever receipt the plan copied earlier', () => {
-  const record = { case: { id: AUTOID, node: 'n/c-1', source_ref: 'src:' + 'a'.repeat(64) }, atoms: [{ id: 'a1', kind: 'expectation', quote_ref: QUOTE.reference, text: QUOTE.text }], expectation_slots: [{ slot: 'e1', atom: 'a1' }] };
+  const record = { schema: 'recompose-record@2', test_case_identifier: { id: AUTOID, node: 'n/c-1', source_ref: 'src:' + 'a'.repeat(64) }, traceability: { source_atoms: [{ id: 'a1', kind: 'expectation', quote_ref: QUOTE.reference, text: QUOTE.text }] }, expected_results: { statement: { text: QUOTE.text, quote_ref: QUOTE.reference, verbatim: true }, method: null, slots: [{ slot_id: 'e1', atom_id: 'a1' }] }, preconditions: [], test_inputs: { actions: [] }, open_issues: [] };
   const declaration = { receipt: 'rec:' + '1'.repeat(64), record_sha256: recordSha256(record), case_id: AUTOID, slots: [{ slot: 'e1', assertions: ['1'] }], rebindings: [] };
   const data = { ...goodData(), recomposition: declaration };
   const base = subjectOf(data);

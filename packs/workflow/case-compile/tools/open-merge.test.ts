@@ -17,8 +17,8 @@ import { MERGE_STATE_SCHEMA, SUBMIT_SECONDS, main, openMerge, unsatisfied, type 
 const PLAN = 'run_01planplanplanplanplan00', RECOMPOSE = 'run_01recomposerecompose00', MERGE = 'run_01mergemergemergemerge0';
 const WORKBOOK = Buffer.from(generateWorkbook(generationFixture())), DIGEST = createHash('sha256').update(WORKBOOK).digest('hex');
 const said = (envelope: Record<string, unknown>, failed = false): ToolAnswer => ({ failed, text: `合成答复\n供模型引用\n${JSON.stringify(envelope)}`, envelope });
-const requirement = (name: string, status = 'satisfied', text = '') => ({ requirement: name, status, claims: text ? [{ statement: { text, verdict: 'refute' } }] : [] });
-const answerOf = (rows: Array<{ item: string; requirements: unknown[] }>) => `合成答复\n供模型引用\n${JSON.stringify({ call_result: 'ok', acceptance: 'accepted', result: { partitions: { delivered: rows } } })}`;
+const requirement = (name: string, status = 'satisfied', text = '') => ({ requirement: name, status, claims: text ? [{ statement: { text, verdict: 'fail' } }] : [] });
+const answerOf = (rows: Array<{ item: string; requirements: unknown[] }>) => `合成答复\n供模型引用\n${JSON.stringify({ call_result: 'ok', acceptance: 'accepted', result: { partitions: { accepted: rows } } })}`;
 const ROWS = (workbook: string, other = 'satisfied', words = '') => ['doc:1', 'doc:2'].map((item) => ({ item, requirements: [requirement('commands_known', item === 'doc:2' ? other : 'satisfied', item === 'doc:2' ? words : ''), requirement('workbook_verified', workbook, workbook === 'satisfied' ? '' : '缺少自动化用例 Excel')] }));
 
 async function world(openExtra: Record<string, unknown> = {}) {
@@ -65,14 +65,14 @@ function hub(answers: Partial<Record<string, ToolAnswer>>, planItems = ['900001:
   const calls: Array<{ name: string; args: Record<string, unknown> }> = [];
   const delivered = planItems.map((item) => ({ item, requirements: [
     { requirement: 'plan', status: 'satisfied', claims: [{ statement: { data: generationFixture().slots } }] },
-    { requirement: 'commands_known', status: 'satisfied', claims: [{ statement: { verdict: 'support', data: { command_catalog: generationFixture().fields.command_catalog } } }] },
+    { requirement: 'commands_known', status: 'satisfied', claims: [{ statement: { verdict: 'pass', data: { command_catalog: generationFixture().fields.command_catalog } } }] },
   ] }));
   const project = compileProjection(ids, {
     ['src:' + '2'.repeat(64)]: { model: CONTRACT_DOC },
     ['src:' + '3'.repeat(64)]: { model: MANIFEST_DOC },
     ['src:' + '4'.repeat(64)]: { model: PROFILE_DOC },
     [`src:${DIGEST}`]: { sha256: DIGEST, parser: 'xlsx@1', model: coreModel(WORKBOOK) },
-    [PLAN]: boundRecord('plan_result', 'validation_result', { schema: 'validation@1', acceptance: 'accepted', run: PLAN, locks: { pack: GENERATOR }, partitions: { delivered } }, 'd'.repeat(64)),
+    [PLAN]: boundRecord('plan_result', 'validation_result', { schema: 'validation@1', acceptance: 'accepted', run: PLAN, locks: { pack: GENERATOR }, partitions: { accepted: delivered } }, 'd'.repeat(64)),
   });
   const call: CallTool = async (name, args) => {
     calls.push({ name, args });
@@ -205,7 +205,7 @@ test('refuses missing plans, failed plan check, occupied directory, and merge re
 });
 
 test('what is not satisfied is read from every partition of the answer; the workbook requirement can be left out', () => {
-  const envelope = { acceptance: 'accepted', result: { partitions: { delivered: ROWS('pending'), incomplete: [{ item: 'doc:3', requirements: [requirement('scenario_kept', 'unsatisfied', '审计判场景被改')] }] } } };
+  const envelope = { acceptance: 'accepted', result: { partitions: { accepted: ROWS('pending'), pending: [{ item: 'doc:3', requirements: [requirement('scenario_kept', 'unsatisfied', '审计判场景被改')] }] } } };
   assert.deepEqual(unsatisfied(envelope, ['workbook_verified']), { items: 3, rows: [{ item: 'doc:3', requirement: 'scenario_kept', words: '审计判场景被改' }] });
   assert.equal(unsatisfied(envelope).rows.length, 3);
 });

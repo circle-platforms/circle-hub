@@ -47,11 +47,11 @@ test('two unsupplied optional parameters are authorized without types and a plan
   assert.equal(Object.hasOwn(authority.parameters, 'note'), false);
   assert.ok(authority.parameters.line);
   const open = checkContractShape(subjectOf(goodData(), { contractDoc, profileDoc }));
-  assert.equal(open[0]?.verdict, 'support', JSON.stringify(open));
+  assert.equal(open[0]?.verdict, 'pass', JSON.stringify(open));
   const written = goodData();
   written.steps[0].keywords = { label: 'synthetic-label', note: 'synthetic-note' };
   const refused = checkContractShape(subjectOf(written, { contractDoc, profileDoc }));
-  assert.equal(refused[0]?.verdict, 'refute', JSON.stringify(refused));
+  assert.equal(refused[0]?.verdict, 'fail', JSON.stringify(refused));
   assert.match(refused[0]?.statement ?? '', /永不传入/);
   assert.match(refused[0]?.statement ?? '', /label/);
   assert.match(refused[0]?.statement ?? '', /note/);
@@ -81,6 +81,6 @@ test('a typed authority that still names the unsupplied parameters is accepted',
   const written = goodData();
   written.steps[0].keywords = { label: 'synthetic-label', note: 'synthetic-note' };
   const refused = checkContractShape(subjectOf(written, { contractDoc, profileDoc }));
-  assert.equal(refused[0]?.verdict, 'refute', JSON.stringify(refused));
+  assert.equal(refused[0]?.verdict, 'fail', JSON.stringify(refused));
   assert.match(refused[0]?.statement ?? '', /永不传入/);
 });

@@ -2,7 +2,7 @@ import { labelOf } from './functions/generated/vocabulary.ts';
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
 import { StartRunOutput, SubmitResultOutput } from '../../../contracts/src/tools.ts';
-import { ValidationResult, partitionCountsOf, type ItemResult } from '../../../contracts/src/validation.ts';
+import { ValidationResult, deliveryCountsOf, type ItemResult } from '../../../contracts/src/validation.ts';
 import { osIsolationAvailable } from '../../../hub/rules/api.ts';
 import { startPostgres, type TemporaryPostgres } from '../../../hub/testing/postgres.ts';
 import { facetRow, facetViewOf, placementFor } from './functions/test-support.ts';
@@ -88,8 +88,8 @@ describe('a production run of quality-board', { skip }, () => {
       ['missing_input', 'thresholds', '10.6.1/unplaced'],
     ]);
     // 开跑时请求还没落成未完成，两条未知里有一条仍待补。
-    assert.deepEqual(production.counts, { delivered: 3, rejected: 0, quarantined: 0, incomplete: 0, unknown: 2, pending_unknown: 1 });
-    assert.deepEqual(production.counts, partitionCountsOf(result.partitions));
+    assert.deepEqual(production.counts, { accepted: 3, rejected: 0, quarantined: 0, pending: 0, unknown: 2, pending_unknown: 1 });
+    assert.deepEqual(production.counts, deliveryCountsOf(result.partitions));
 
     const ssl = located(result, '10.6.1/SSL');
     assert.deepEqual(
@@ -100,15 +100,15 @@ describe('a production run of quality-board', { skip }, () => {
       ],
     );
     const board = ssl.requirements[0];
-    assert.deepEqual(board.layers, [{ layer: 'static', terminal: 'pass' }]);
+    assert.deepEqual(board.layers, [{ layer: 'static', verdict: 'pass' }]);
     const metrics = board.claims[0].statement.data as { counts: { cases: number; missing: number; vague: number; negative: number }; ratios: { missing: { num: number; den: number } }; display: { missing: number; negative: number } };
     assert.deepEqual(metrics.counts, { cases: 20, missing: 1, vague: 0, negative: 1, negative_denominator: 20, type_unclassified: 0 });
     assert.deepEqual(metrics.ratios.missing, { num: 1, den: 20 });
     assert.deepEqual([metrics.display.missing, metrics.display.negative], [0.05, 0.05]);
-    assert.equal(board.claims[0].statement.verdict, 'support');
-    assert.deepEqual(board.claims[0].warrant, { producer: 'function', id: 'quality-board.board@2.0.13', independence: 'judge_not_author' });
-    // 没有绑定评审时含糊分母是 0，阈值检查是 unknown，不是支持。
-    assert.deepEqual(ssl.requirements[1].claims.map((c) => c.statement.verdict), ['unknown']);
+    assert.equal(board.claims[0].statement.verdict, 'pass');
+    assert.deepEqual(board.claims[0].warrant, { producer: 'function', id: 'quality-board.board@2.0.14', independence: 'judge_not_author' });
+    // 没有绑定评审时含糊分母是 0，阈值检查是 inconc，不是通过。
+    assert.deepEqual(ssl.requirements[1].claims.map((c) => c.statement.verdict), ['inconc']);
 
     const webui = located(result, '10.6.1/WebUI');
     assert.deepEqual(webui.requirements.map((r) => [r.requirement, r.status]), [
@@ -117,10 +117,11 @@ describe('a production run of quality-board', { skip }, () => {
     ]);
     // One static layer per requirement; the first violation leads. All three refutations are claims of the requirement.
     const webuiLayer = webui.requirements[1].layers[0];
-    assert.equal(webuiLayer.terminal, 'violation');
+    assert.equal(webuiLayer.verdict, 'fail');
     assert.equal(webuiLayer.code, 'quality-board.missing_expected');
     assert.equal(webuiLayer.tier, 'advisory');
     assert.equal(webuiLayer.attribution, 'producer_error');
+    assert.equal(webuiLayer.anomaly_code, 'IEEE1044.PRODUCER.LOGIC_OR_SYNTAX');
     assert.equal(webuiLayer.gaps?.[0]?.reason, 'missing_input');
     assert.equal(webuiLayer.gaps?.[0]?.exit?.action, 'request');
     assert.deepEqual(
@@ -131,8 +132,8 @@ describe('a production run of quality-board', { skip }, () => {
 
     const totals = result.cross_item.find((c) => c.requirement === 'totals');
     assert.ok(totals, 'the totals claim');
-    assert.equal(totals.statement.verdict, 'support');
-    assert.equal(totals.qualifier.nature, 'fact');
+    assert.equal(totals.statement.verdict, 'pass');
+    assert.equal(totals.qualifier.epistemic, 'verified');
     const data = totals.statement.data as { cases: number; missing: number; vague: number; negative: number; view: { total: number; listed_rows: number } };
     assert.deepEqual([data.cases, data.missing, data.vague, data.negative], [32, 5, 0, 3]);
     assert.deepEqual([data.view.total, data.view.listed_rows], [32, 8]);
@@ -172,10 +173,10 @@ describe('a production run of quality-board', { skip }, () => {
     const webui = located(result, '10.6.1/WebUI');
     assert.deepEqual(
       webui.requirements[1].claims.map((c) => c.statement.verdict),
-      ['unknown'],
+      ['inconc'],
     );
-    // 参数放宽也不制造已判断分母，阈值主张仍是 unknown。
-    assert.deepEqual(detail.production!.counts, { delivered: 3, rejected: 0, quarantined: 0, incomplete: 0, unknown: 3 });
+    // 参数放宽也不制造已判断分母，阈值主张仍是 inconc。
+    assert.deepEqual(detail.production!.counts, { accepted: 3, rejected: 0, quarantined: 0, pending: 0, unknown: 3 });
   });
 
   it('keeps the pack from users it is not assigned to, and takes model commentary only as judgments', async () => {
@@ -186,13 +187,13 @@ describe('a production run of quality-board', { skip }, () => {
     );
     const detail = await hub.service.startRunDetailed(hub.alice, { pack: 'quality-board', inputs: { facets: { external: FACETS_ID }, placement: { external: PLACEMENT_ID } } }, call());
     const run = detail.answer.run!;
-    const answer = await hub.service.submitResult(hub.alice, { run: run.run, model: 'scripted-model@test', items: [], cross_item: [{ nature: 'judgment', statement: '看板与预期一致', grounds: [run.items[0].location] }] }, call());
+    const answer = await hub.service.submitResult(hub.alice, { run: run.run, model: 'scripted-model@test', items: [], cross_item: [{ epistemic: 'model_judgment', statement: '看板与预期一致', grounds: [run.items[0].location] }] }, call());
     assert.ok(SubmitResultOutput.safeParse({ ...answer, trace: '4bf92f3577b34da6a3ce929d0e0e4736' }).success);
     assert.equal(answer.acceptance, 'accepted', JSON.stringify(answer.errors));
     const comment = answer.result!.cross_item.find((c) => c.warrant.producer === 'model')!;
-    assert.deepEqual([comment.qualifier.nature, comment.statement.text], ['judgment', '看板与预期一致']);
-    // 提交后三条阈值的具名请求已经开出，条目从待补未知改记为未完成。
-    assert.deepEqual(detail.production!.counts, { delivered: 3, rejected: 0, quarantined: 0, incomplete: 0, unknown: 2, pending_unknown: 1 });
-    assert.deepEqual(answer.counts, { delivered: 0, rejected: 0, quarantined: 0, incomplete: 3, unknown: 0 });
+    assert.deepEqual([comment.qualifier.epistemic, comment.statement.text], ['model_judgment', '看板与预期一致']);
+    // 提交后三条阈值的具名请求已经开出，条目从待补未知改记为待补/未完成。
+    assert.deepEqual(detail.production!.counts, { accepted: 3, rejected: 0, quarantined: 0, pending: 0, unknown: 2, pending_unknown: 1 });
+    assert.deepEqual(answer.counts, { accepted: 0, rejected: 0, quarantined: 0, pending: 3, unknown: 3 });
   });
 });

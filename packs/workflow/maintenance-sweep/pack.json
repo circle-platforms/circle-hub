@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "maintenance-sweep",
-  "version": "1.8.14",
+  "version": "1.8.15",
   "kind": "workflow",
   "title": "维护巡检",
   "description": "按两个构建的影响视图（限定命令目录：catalog=commands@1）先按路径列出整个命令差（变更种类、前一构建用例数），再列出较早构建里需要维护的用例：命令已删除的记阻断，命令定义有差异的记提示并逐字段给出两边的值。只含事实要求项，开始运行时由 Hub 直接算出结果",
@@ -18,13 +18,13 @@
     },
     {
       "path": "examples/sweep.json",
-      "sha256": "01145c64a52b8db2b2cbdd99f74e24715d9d2fd40efda749ddebd211e828930c",
-      "size": 1116
+      "sha256": "60c61c07d0e0a5bc08b4ac1aa384636a593cdd4d98772ea1adc5d159a8e82917",
+      "size": 1115
     },
     {
       "path": "functions/check.ts",
-      "sha256": "232e99198f4936aac3337bc9282a0d006d2f4071b52a852f8aec9f0efd6d8c1a",
-      "size": 23672
+      "sha256": "ff23c05daa1b987c71ef22174201396403f75379fcde4b37c82fb9210f208cd4",
+      "size": 23629
     },
     {
       "path": "functions/diff.ts",
@@ -73,23 +73,23 @@
     },
     {
       "path": "samples/negative/command-changed.json",
-      "sha256": "36ae141cc3e6fa7461f5805b4396204421d0b0784a5350f351df571c1c30a86a",
-      "size": 1431
+      "sha256": "f95e352de448a3ca125a04c13fddfe1eca5a436a796d7ac79eee5c5f6f8a95c7",
+      "size": 1426
     },
     {
       "path": "samples/negative/command-removed.json",
-      "sha256": "5b8f4502b2f8c50118a3b07cd96d6c2e7fb536e526fde6ec5b2721a69b8da2a4",
-      "size": 1502
+      "sha256": "d3738beba7ccaf7df4dd5a2ff04b670d91355a68dbea571670a2099b9ef95b30",
+      "size": 1499
     },
     {
       "path": "samples/positive/command-still-there.json",
-      "sha256": "0cb83819fa8196da0d13d7adf855e277b7048007717e89292b7addfc01082dd1",
-      "size": 842
+      "sha256": "946937354190c7c262c3fae4471b0c5d24fc005c5ebff3481b0a17a7ca8bb179",
+      "size": 839
     },
     {
       "path": "samples/positive/definition-unchanged.json",
-      "sha256": "76246988faee701e4b6284bf77fe12bbf59f711ceca95a40053d6c5af47392a2",
-      "size": 1236
+      "sha256": "63c1a2d9bc5cee1d7ab149cd3ed6e96238aec05b9b1c7c2ff851b018a300df88",
+      "size": 1230
     },
     {
       "path": "slots.schema.json",

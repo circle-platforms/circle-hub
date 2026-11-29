@@ -22,7 +22,7 @@
   },
   "expect": [
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "criterion-review.form",
       "tier": "blocking"
     }

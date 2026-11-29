@@ -58,7 +58,7 @@
   },
   "expect": [
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "QUOTE_MISMATCH",
       "item": "sample:c1"
     }

@@ -91,7 +91,7 @@
   },
   "expect": [
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "case-review.level_severity_mismatch",
       "tier": "blocking"
     }

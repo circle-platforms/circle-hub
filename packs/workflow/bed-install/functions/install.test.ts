@@ -122,7 +122,7 @@ describe('the projection', () => {
 describe('the install check', () => {
   it('supports a request whose image names its build, with the whole bed booked by the predecessor and a locked build', () => {
     const [outcome] = install({ subject: subjectFor('syn-upgrade-1'), table: TABLE });
-    assert.equal(outcome.verdict, 'support', outcome.statement);
+    assert.equal(outcome.verdict, 'pass', outcome.statement);
     assert.deepEqual(outcome.data, {
       sha256: REQUEST, autoids: ['syn-upgrade-0', 'syn-upgrade-1'], bed: { id: 'bed-a', manifest_sha256: MANIFEST }, build: 'Rel_FAMX_9_2_1_6',
       generator: 'bed-install.request@1', plan_run: 'run_booking', install: { build: request.build, image: request.image, version: 'Rel.FAMX.9.2.1.8', targets: ['lb0', 'lb1'] },
@@ -131,13 +131,13 @@ describe('the install check', () => {
 
   it('refutes an image that installs another build, naming what the upgrade case would install', () => {
     const [outcome] = install({ subject: subjectFor('syn-upgrade-0', { request: { ...request, image: 'FAMXOS-Rel_FAMX_9_2_1_9.img' } }), table: TABLE });
-    assert.deepEqual([outcome.verdict, outcome.code], ['refute', 'bed-install.request_invalid']);
+    assert.deepEqual([outcome.verdict, outcome.code], ['fail', 'bed-install.request_invalid']);
     assert.match(outcome.statement, /装的是 Rel\.FAMX\.9\.2\.1\.9/);
   });
 
   it('refutes an image whose extension the frozen profile does not list, naming the ones it does', () => {
     const [outcome] = install({ subject: subjectFor('syn-upgrade-0', { request: { ...request, image: 'FAMXOS-Rel_FAMX_9_2_1_8.iso' } }), table: TABLE });
-    assert.deepEqual([outcome.verdict, outcome.code], ['refute', 'bed-install.request_invalid']);
+    assert.deepEqual([outcome.verdict, outcome.code], ['fail', 'bed-install.request_invalid']);
     assert.match(outcome.statement, /以装构建档案写的 \.img 结尾/);
     assert.ok(outcome.grounds.includes(`src:${PROFILE_SHA}`), JSON.stringify(outcome.grounds));
   });
@@ -146,7 +146,7 @@ describe('the install check', () => {
     const subject = subjectFor('syn-upgrade-0');
     const { profile_sha256: _sha, upgrade_cases: _cases, image_extensions: _extensions, ...older } = subject.group!;
     const [outcome] = install({ subject: { ...subject, group: older }, table: TABLE });
-    assert.deepEqual([outcome.verdict, outcome.reason], ['unknown', 'missing_input']);
+    assert.deepEqual([outcome.verdict, outcome.reason], ['inconc', 'missing_input']);
     assert.match(outcome.missing ?? '', /用本包重新开运行/);
   });
 
@@ -160,7 +160,7 @@ describe('the install check', () => {
 
   it('takes an attempt so a retry is a new request, and refuses one that is not a whole number from 1 to 1000', () => {
     const [retry] = install({ subject: subjectFor('syn-upgrade-0', { request: { ...request, attempt: 2 } }), table: TABLE });
-    assert.equal(retry.verdict, 'support', retry.statement);
+    assert.equal(retry.verdict, 'pass', retry.statement);
     assert.match(retry.statement, /上第 2 次装/);
     assert.equal((retry.data?.install as { attempt?: number }).attempt, 2);
     for (const attempt of [0, 1.5, '2', 1001]) {
@@ -171,7 +171,7 @@ describe('the install check', () => {
 
   it('the dispatch policy adds the six dispatch parameters from the checked fact and passes refutations on', () => {
     const [outcome] = dispatchPolicy({ subject: subjectFor('syn-upgrade-0'), table: TABLE });
-    assert.equal(outcome.verdict, 'support');
+    assert.equal(outcome.verdict, 'pass');
     assert.deepEqual(outcome.data?.parameters, { target: 'bed-a', manifest_sha256: MANIFEST, build: 'Rel_FAMX_9_2_1_6', sha256: REQUEST, items: ['syn-upgrade-0', 'syn-upgrade-1'], generator: 'bed-install.request@1' });
     assert.equal(dispatchPolicy({ subject: subjectFor('syn-upgrade-0', { claimed: 'Rel_FAMX_9_2_1_7' }), table: TABLE })[0].code, 'bed-install.claim_mismatch');
   });

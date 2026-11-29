@@ -16,8 +16,8 @@ import type { Outcome } from './text.ts';
 const frozen = JSON.parse(readFileSync(new URL('../testing/legacy-untyped-workbook.json', import.meta.url), 'utf8')) as { base64: string; sha256: string };
 const legacyBytes = Buffer.from(frozen.base64, 'base64');
 const missingAuthority = (outcomes: Outcome[]) => {
-  assert.ok(outcomes.some(outcome => outcome.verdict === 'unknown' && outcome.reason === 'missing_input' && typeof outcome.missing === 'string' && outcome.missing.length > 0), JSON.stringify(outcomes));
-  assert.ok(outcomes.every(outcome => outcome.verdict !== 'support'), 'absence of typed facts cannot support a release');
+  assert.ok(outcomes.some(outcome => outcome.verdict === 'inconc' && outcome.reason === 'missing_input' && typeof outcome.missing === 'string' && outcome.missing.length > 0), JSON.stringify(outcomes));
+  assert.ok(outcomes.every(outcome => outcome.verdict !== 'pass'), 'absence of typed facts cannot support a release');
 };
 for (const [name, check] of [['contract_methods', checkContractShape], ['bed_addresses', checkAddresses], ['expected_grounded', checkExpectedSources]] as const) {
   test(`signature-only legacy authority leaves ${name} unchecked with a missing-input recovery`, () => missingAuthority(check(subjectOf(goodData(),{contractDoc:LEGACY_CONTRACT_DOC,profileDoc:LEGACY_PROFILE_DOC}))));

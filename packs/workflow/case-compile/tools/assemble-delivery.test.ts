@@ -14,7 +14,8 @@ import { signTypedRuntime } from '../testing/typed-fixtures.ts';
 import { planRunFixture } from '../testing/plan-run.ts';
 import { satisfiedRecipes } from '../functions/generate-workbook.ts';
 import { lineageKeyOf, main, planDigest, finalNotes } from './assemble-delivery.ts';
-import { assemble, readNotes, repeatsLine, timeline } from '../functions/delivery.ts';
+import { assemble, assemblyVerdictSummary, caseAnomalyClassification, junitXmlReport, readNotes, repeatsLine, timeline } from '../functions/delivery.ts';
+import { ATTRIBUTION, labelOf } from '../functions/generated/vocabulary.ts';
 
 const TOKEN = 'synthetic-token-1234';
 const BOOKING = 'run_01zzzzzzzzzzzzzzzzzzzzzzzz', RECOMPOSED = `rec:${'7'.repeat(64)}`;
@@ -36,11 +37,11 @@ type Gap = 'recorded' | 'exhausted' | 'skipped' | 'skipped-spent' | 'shadowed' |
 function gapRun(kind: 'recorded' | 'exhausted' | 'skipped' | 'skipped-spent' | 'workbook' | 'unsubmitted', run = GAP) {
   const p = planRun(run, [CASES[3]], []);
   const exit = (request_kind: string) => ({ action: 'request', audience: { user: 'usr_synthetic' }, due: '2026-11-09T00:00:00.000Z', request_kind });
-  const pending = (missing: string) => ({ status: 'pending', claims: [], layers: [{ layer: 'static', terminal: 'unchecked', reason: 'missing_input', attribution: 'data_gap', exit: exit('clarification'), missing }] });
-  const spent = { status: 'pending', claims: [], layers: [{ layer: 'static', terminal: 'incomplete', reason: 'repair_exhausted', attribution: 'producer_error', exit: exit('repair'), missing: SPENT_WORDS }] };
-  const declared = { status: 'pending', claims: [], layers: [{ layer: 'static', terminal: 'incomplete', reason: 'declared_skip', attribution: 'unattributed', exit: exit('repair'), missing: '合成：缺少被跳过条目的提交产物（模型声明跳过）' }] };
+  const pending = (missing: string) => ({ status: 'pending', claims: [], layers: [{ layer: 'static', verdict: 'none', reason: 'missing_input', attribution: 'data_gap', exit: exit('clarification'), missing }] });
+  const spent = { status: 'pending', claims: [], layers: [{ layer: 'static', verdict: 'inconc', reason: 'repair_exhausted', attribution: 'producer_error', exit: exit('repair'), missing: SPENT_WORDS }] };
+  const declared = { status: 'pending', claims: [], layers: [{ layer: 'static', verdict: 'inconc', reason: 'declared_skip', attribution: 'unattributed', exit: exit('repair'), missing: '合成：缺少被跳过条目的提交产物（模型声明跳过）' }] };
   const skip = kind === 'skipped' || kind === 'skipped-spent';
-  const entry = p.result.partitions.delivered[0] as Record<string, unknown>;
+  const entry = p.result.partitions.accepted[0] as Record<string, unknown>;
   for (const r of entry.requirements as Array<Record<string, unknown>>) {
     if (skip) Object.assign(r, r.requirement === 'plan' ? spent : declared);
     else if (r.requirement === 'workbook_verified') Object.assign(r, kind === 'exhausted' ? spent : pending('合成：缺少客户端生成的工作簿'));
@@ -52,7 +53,7 @@ function gapRun(kind: 'recorded' | 'exhausted' | 'skipped' | 'skipped-spent' | '
   return { plan: p, submitted: kind !== 'unsubmitted' };
 }
 const recomposed = { run: RECOMPOSE, items: CASES.map((autoid, k) => ({ id: `n/${k}`, fields: { case_id: autoid, atoms: [{ id: 'a1', kind: 'intent', content: `合成意图 ${k + 1}`, after: [] }, { id: 'a2', kind: 'action', content: '合成动作', after: [] }, { id: 'a3', kind: 'expectation', content: '合成期望', after: ['a2'] }] } })) };
-const job = (id: string, run: string, plan: string, items: string[], workbook: Uint8Array, verdicts: string[]) => ({ job: id.repeat(64), verification_run: run, plan_run: plan, items, sha256: sha256(workbook), ended: 'done', outcome: 'effective', frozen: false, result: `src:${'9'.repeat(64)}`, device_return: `src:${'8'.repeat(64)}`, rows: items.map((item, k) => ({ item, dynamic_terminal: verdicts[k], ...(verdicts[k] === 'fail' ? { evidence: { log: `src:${sha256(log)}` } } : {}) })) });
+const job = (id: string, run: string, plan: string, items: string[], workbook: Uint8Array, verdicts: string[]) => ({ job: id.repeat(64), verification_run: run, plan_run: plan, items, sha256: sha256(workbook), ended: 'done', outcome: 'effective', frozen: false, result: `src:${'9'.repeat(64)}`, device_return: `src:${'8'.repeat(64)}`, rows: items.map((item, k) => ({ item, verdict: verdicts[k], ...(verdicts[k] === 'fail' ? { evidence: { log: `src:${sha256(log)}` } } : {}) })) });
 
 type McpAnswer = { kind: 'ok' } | { kind: 'refused'; errors: Array<Record<string, unknown>> } | { kind: 'http'; status: number; body: string } | { kind: 'drop' };
 async function hub(finalVerdicts = ['pass', 'pass'], finalWorkbook = plan2.workbook, extraJobs: Record<string, unknown[]> = {}, extraPlans: Record<string, ReturnType<typeof planRun>> = {}, order?: string[], chain = false, extraOriginals: Uint8Array[] = [], gap: Gap = 'recorded', knowledge: 'served' | 'absent' | 'tampered' | 'other-root' = 'served', recomposeRecord: Record<string, unknown> = recomposed, sourceBehavior?: {sha:string; mode:'absent'|'tampered'}) {
@@ -152,14 +153,14 @@ test('the pass volume is the dispatched final workbook, the unsuccessful volume 
   const h = await hub(); t.after(h.close); const out = join(await mkdtemp(join(tmpdir(), 'cc-delivery-')), 'out');
   const { code, stdout, stderr } = await run(h, await notes(NOTES), out);
   assert.equal(code, 0, stderr);
-  assert.deepEqual(JSON.parse(stdout).totals, { cases: 4, delivered: 2, failed: 1, unsettled: 0, unrun: 1 });
-  assert.deepEqual(JSON.parse(stdout).cases.map((c: { autoid: string; status: string; label: string }) => [c.autoid, c.status, c.label]), CASES.map((autoid, n) => [autoid, ['delivered', 'failed', 'delivered', 'unrun'][n], ['交付', '上机未通过', '交付', '没有上机'][n]]), 'the answer says what became of each case, in the order of the cases');
-  assert.deepEqual((await readdir(out)).sort(), ['case.xlsx', 'delivery.json', 'delivery_report.md', 'unsuccessful_cases.md', 'unsuccessful_cases.xlsx']);
+  assert.deepEqual(JSON.parse(stdout).totals, { cases: 4, accepted: 2, failed: 1, unsettled: 0, unrun: 1 });
+  assert.deepEqual(JSON.parse(stdout).cases.map((c: { autoid: string; status: string; label: string }) => [c.autoid, c.status, c.label]), CASES.map((autoid, n) => [autoid, ['accepted', 'failed', 'accepted', 'unrun'][n], ['交付', '上机未通过', '交付', '没有上机'][n]]), 'the answer says what became of each case, in the order of the cases');
+  assert.deepEqual((await readdir(out)).sort(), ALL_FILES);
   assert.deepEqual(await readFile(join(out, 'case.xlsx')), Buffer.from(plan2.workbook), 'byte for byte the workbook the final verification dispatched');
   const plan1Inputs = { run: plan1.record, result: plan1.result, submission: plan1.submission, contract, profile, inventory };
   assert.deepEqual(await readFile(join(out, 'unsuccessful_cases.xlsx')), Buffer.from(generateWorkbookSet(satisfiedRecipes(plan1Inputs).filter((r) => r.fields.autoid === CASES[1]))));
   const summary = JSON.parse(await readFile(join(out, 'delivery.json'), 'utf8'));
-  assert.deepEqual(summary.cases.map((c: { status: string }) => c.status), ['delivered', 'failed', 'delivered', 'unrun']);
+  assert.deepEqual(summary.cases.map((c: { status: string }) => c.status), ['accepted', 'failed', 'accepted', 'unrun']);
   assert.deepEqual(summary.cases[1].dispatches.map((d: { label: string }) => d.label), ['未通过']);
   assert.equal(summary.unsuccessful_volume.dispatched, false);
   const report = await readFile(join(out, 'delivery_report.md'), 'utf8');
@@ -185,7 +186,7 @@ test('mixed verdicts and absent case notes remain local while workbook identity 
   const mixedSummary = JSON.parse(await readFile(join(mixedOut, 'delivery.json'), 'utf8'));
   assert.equal(mixedSummary.pass_volume, null);
   assert.ok(mixedSummary.cases[0].pending.length);
-  assert.equal(mixedSummary.cases[0].dispatches.at(-1).terminal, 'pass');
+  assert.equal(mixedSummary.cases[0].dispatches.at(-1).verdict, 'pass');
   const only = await hub(undefined, undefined, {}, {}, [WHOLE]); t.after(only.close);
   const onlyOut = join(dir, 'only'); assert.equal((await run(only, await notes(NOTES), onlyOut, WHOLE)).code, 0);
   const both = await hub(); t.after(both.close);
@@ -200,15 +201,15 @@ test('mixed verdicts and absent case notes remain local while workbook identity 
 });
 
 test('a recent pass outside a verified volume leaves case-local pending eligibility and an all-fail dispatch has no pass volume', () => {
-  const d = (run: string, items: string[], verdicts: string[]) => ({ run, job: 'j-' + run, plan_run: PLAN1, sha256: 'c'.repeat(64), items, rows: items.map((item, k) => ({ item, dynamic_terminal: verdicts[k] })) });
+  const d = (run: string, items: string[], verdicts: string[]) => ({ run, job: 'j-' + run, plan_run: PLAN1, sha256: 'c'.repeat(64), items, rows: items.map((item, k) => ({ item, verdict: verdicts[k] })) });
   const partial = assemble(CASES.slice(0, 3), [d(WHOLE, CASES.slice(0, 3), ['pass', 'fail', 'pass']), d(FINAL, [CASES[0]], ['pass'])]);
-  assert.deepEqual(partial.pass?.items, [CASES[0]]); assert.ok(partial.cases[2].pending?.length); assert.equal(partial.cases[2].history.at(-1)?.terminal, 'pass');
+  assert.deepEqual(partial.pass?.items, [CASES[0]]); assert.ok(partial.cases[2].pending?.length); assert.equal(partial.cases[2].history.at(-1)?.verdict, 'pass');
   const together = assemble(CASES.slice(0, 3), [d(WHOLE, CASES.slice(0, 3), ['pass', 'fail', 'pass']), d(FINAL, [CASES[0], CASES[2]], ['pass', 'pass'])]);
-  assert.deepEqual(together.totals, { cases: 3, delivered: 2, failed: 1, unsettled: 0, unrun: 0 });
+  assert.deepEqual(together.totals, { cases: 3, accepted: 2, failed: 1, unsettled: 0, unrun: 0 });
   assert.match(timeline(together.cases[1], false), /^第 1 次上机验证：未通过。$/);
   const unverified = assemble(CASES.slice(0, 3), [d(WHOLE, CASES.slice(0, 3), ['pass', 'fail', 'pass'])]); assert.equal(unverified.pass, null); assert.equal(unverified.cases.filter(c => c.pending?.length).length, 2);
-  const none = assemble(CASES.slice(0, 2), [d(WHOLE, CASES.slice(0, 2), ['fail', 'no_verdict'])]);
-  assert.equal(none.pass, null); assert.deepEqual(none.totals, { cases: 2, delivered: 0, failed: 1, unsettled: 1, unrun: 0 });
+  const none = assemble(CASES.slice(0, 2), [d(WHOLE, CASES.slice(0, 2), ['fail', 'inconc'])]);
+  assert.equal(none.pass, null); assert.deepEqual(none.totals, { cases: 2, accepted: 0, failed: 1, unsettled: 1, unrun: 0 });
   assert.deepEqual(none.unsuccessful?.items, CASES.slice(0, 2));
 });
 
@@ -226,7 +227,7 @@ test('cases that last failed in different dispatches go into the unsuccessful vo
   const result = await run(h, notesPath, out, `${WHOLE},${REWORK},${FINAL2}`);
   assert.equal(result.code, 0, result.stderr);
   const summary = JSON.parse(await readFile(join(out, 'delivery.json'), 'utf8'));
-  assert.deepEqual(summary.totals, { cases: 4, delivered: 1, failed: 2, unsettled: 0, unrun: 1 });
+  assert.deepEqual(summary.totals, { cases: 4, accepted: 1, failed: 2, unsettled: 0, unrun: 1 });
   assert.deepEqual(summary.unsuccessful_volume.items, [{ autoid: CASES[1], plan_run: PLAN1, run: WHOLE }, { autoid: CASES[2], plan_run: PLAN3, run: REWORK }]);
   const recipe = (inputs: ReturnType<typeof planRun>, plan: string, autoid: string) => satisfiedRecipes({ run: inputs.record, result: inputs.result, submission: inputs.submission, contract, profile, inventory }).find((r) => r.fields.autoid === autoid && r.plan_run === plan)!;
   assert.deepEqual(await readFile(join(out, 'unsuccessful_cases.xlsx')), Buffer.from(generateWorkbookSet([recipe(plan1, PLAN1, CASES[1]), recipe(plan3, PLAN3, CASES[2])], { merged: true })));
@@ -257,15 +258,15 @@ test('later verification updates whole-volume eligibility and preserves other re
 
   const PLAN6 = 'run_01nnnnnnnnnnnnnnnnnnnnnnnn';
   const plan6 = planRun(PLAN6, [CASES[0], CASES[1]], [CASES[2], CASES[3]]);
-  const dispatches = [WHOLE, FINAL].map((r, k) => ({ run: r, job: String(k).repeat(64), plan_run: [PLAN1, PLAN2][k], sha256: '0'.repeat(64), items: k ? [CASES[0], CASES[2]] : CASES.slice(0, 3), rows: (k ? [CASES[0], CASES[2]] : CASES.slice(0, 3)).map((item, i) => ({ item, dynamic_terminal: k || i !== 1 ? 'pass' : 'fail' })) }));
-  const rerun = { run: 'run_01pppppppppppppppppppppppp', job: '7'.repeat(64), plan_run: PLAN6, sha256: sha256(plan6.workbook), items: [CASES[0], CASES[1]], rows: [{ item: CASES[0], dynamic_terminal: 'fail' }, { item: CASES[1], dynamic_terminal: 'fail' }] };
+  const dispatches = [WHOLE, FINAL].map((r, k) => ({ run: r, job: String(k).repeat(64), plan_run: [PLAN1, PLAN2][k], sha256: '0'.repeat(64), items: k ? [CASES[0], CASES[2]] : CASES.slice(0, 3), rows: (k ? [CASES[0], CASES[2]] : CASES.slice(0, 3)).map((item, i) => ({ item, verdict: k || i !== 1 ? 'pass' : 'fail' })) }));
+  const rerun = { run: 'run_01pppppppppppppppppppppppp', job: '7'.repeat(64), plan_run: PLAN6, sha256: sha256(plan6.workbook), items: [CASES[0], CASES[1]], rows: [{ item: CASES[0], verdict: 'fail' }, { item: CASES[1], verdict: 'fail' }] };
   const failedAgain = assemble(CASES, [...dispatches, rerun]); assert.equal(failedAgain.pass, null); assert.equal(failedAgain.cases[0].status, 'failed'); assert.ok(failedAgain.cases[2].pending?.length);
-  const retry = { ...rerun, run: 'run_01qqqqqqqqqqqqqqqqqqqqqqqq', items: [CASES[0], CASES[2], CASES[1]], rows: [{ item: CASES[0], dynamic_terminal: 'pass' }, { item: CASES[2], dynamic_terminal: 'pass' }, { item: CASES[1], dynamic_terminal: 'fail' }] };
+  const retry = { ...rerun, run: 'run_01qqqqqqqqqqqqqqqqqqqqqqqq', items: [CASES[0], CASES[2], CASES[1]], rows: [{ item: CASES[0], verdict: 'pass' }, { item: CASES[2], verdict: 'pass' }, { item: CASES[1], verdict: 'fail' }] };
   const settled = assemble(CASES, [...dispatches, retry]);
   assert.equal(settled.pass?.run, FINAL);
   assert.deepEqual(settled.unsuccessful?.items, [CASES[1]]);
   assert.equal(settled.unsuccessful?.sources[CASES[1]].run, retry.run);
-  const extra = { ...retry, run: 'run_01rrrrrrrrrrrrrrrrrrrrrrrr', items: [CASES[1]], rows: [{ item: CASES[1], dynamic_terminal: 'pass' }] };
+  const extra = { ...retry, run: 'run_01rrrrrrrrrrrrrrrrrrrrrrrr', items: [CASES[1]], rows: [{ item: CASES[1], verdict: 'pass' }] };
   const last = assemble(CASES, [...dispatches, retry, extra]); assert.equal(last.pass?.run, extra.run); assert.deepEqual(last.cases.filter(c => c.pending?.length).map(c => c.autoid), [CASES[0], CASES[2]]);
 });
 
@@ -313,7 +314,7 @@ test("a case not delivered that went to the bed is explained with the device's o
   const missingSummary = JSON.parse(await readFile(join(dir,'a','delivery.json'),'utf8'));
   assert.ok(missingSummary.cases[1].pending.some((fact:string) => fact.includes('说明缺少设备输出')));
   assert.equal(missingSummary.cases[1].closing,undefined);
-  assert.equal(missingSummary.cases[0].status,'delivered');
+  assert.equal(missingSummary.cases[0].status,'accepted');
   const invented = await run(h, await notes({ ...NOTES, [CASES[1]]: { judged: '合成判断', remedy: '合成修法', evidence: '设备说一切正常' } }), join(dir, 'b'));
   assert.equal(invented.code, 65, invented.stderr);
   const inventedSummary = JSON.parse(await readFile(join(dir,'b','delivery.json'),'utf8'));
@@ -347,7 +348,7 @@ test('recorded distinct failed versions have bounded conclusions and invalid def
   const earlySummary=JSON.parse(await readFile(join(dir,'a','delivery.json'),'utf8'));
   assert.equal(earlySummary.cases[1].closing,undefined);
   assert.ok(earlySummary.cases[1].pending.some((fact:string)=>fact.includes('已记录 1 份不同内容')));
-  assert.equal(earlySummary.cases[1].dispatches[0].dynamic_terminal,'fail');
+  assert.equal(earlySummary.cases[1].dispatches[0].verdict,'fail');
   const unquoted = await run(once, await notes({ ...NOTES, [CASES[1]]: { ...NOTES[CASES[1]], defect_candidate: { ...CANDIDATE, expected: '作者没写过的期望', actual: '设备说一切正常' } } }), join(dir, 'b'));
   assert.equal(unquoted.code, 65,unquoted.stderr);
   assert.equal(JSON.parse(unquoted.stdout).hints[0].autoid, CASES[1]);
@@ -390,7 +391,7 @@ test('a pass whose device words carry an execution-failure line its assertions d
   const plan7 = planRun(PLAN7, CASES.slice(0, 3), [CASES[3]], undefined, marked), plan8 = planRun(PLAN8, [CASES[0], CASES[2]], [CASES[1], CASES[3]], undefined, marked);
   const clean = Buffer.from('seat# configure widget\nseat#\n'), refused = Buffer.from('seat# configure widget\nFailed to run the synthetic command\nseat#\n');
   const read = Buffer.from('seat# configure widget\n健康检查间隔设置成功 Failed to run the synthetic command\nseat#\n');
-  const rows = (items: string[], verdicts: string[], logs: Uint8Array[]) => items.map((item, k) => ({ item, dynamic_terminal: verdicts[k], evidence: { log: `src:${sha256(verdicts[k] === 'pass' ? logs[k] : log)}` } }));
+  const rows = (items: string[], verdicts: string[], logs: Uint8Array[]) => items.map((item, k) => ({ item, verdict: verdicts[k], evidence: { log: `src:${sha256(verdicts[k] === 'pass' ? logs[k] : log)}` } }));
   const jobOf = (id: string, run: string, plan: string, items: string[], workbook: Uint8Array, r: unknown[]) => ({ ...job(id, run, plan, items, workbook, items.map(() => 'pass')), rows: r });
   const dir = await mkdtemp(join(tmpdir(), 'cc-delivery-'));
   const notesPath = await notes({ [CASES[1]]: NOTES[CASES[1]], [CASES[3]]: NOTES[CASES[3]] });
@@ -401,7 +402,7 @@ test('a pass whose device words carry an execution-failure line its assertions d
   const refusedRun = await run(refusedFinal, notesPath, join(dir, 'a'), `${WHOLE2},${FINAL3}`);
   assert.equal(refusedRun.code, 65, refusedRun.stderr);
   assert.ok(JSON.parse(refusedRun.stdout).hints.some((hint:{autoid:string})=>hint.autoid===CASES[2]));
-  const pendingSummary = JSON.parse(await readFile(join(dir, 'a', 'delivery.json'), 'utf8')); assert.equal(pendingSummary.pass_volume, null); assert.equal(pendingSummary.cases[2].dispatches.at(-1).terminal, 'no_verdict'); assert.ok(pendingSummary.cases[2].pending.length);
+  const pendingSummary = JSON.parse(await readFile(join(dir, 'a', 'delivery.json'), 'utf8')); assert.equal(pendingSummary.pass_volume, null); assert.equal(pendingSummary.cases[2].dispatches.at(-1).verdict, 'inconc'); assert.ok(pendingSummary.cases[2].pending.length);
   assert.match(await readFile(join(dir, 'a', 'delivery_report.md'), 'utf8'), /Failed to run the synthetic command/);
   const earlier = await hub(undefined, undefined, {
     [WHOLE2]: [jobOf('m', WHOLE2, PLAN7, CASES.slice(0, 3), plan7.workbook, rows(CASES.slice(0, 3), ['pass', 'fail', 'pass'], [clean, clean, refused]))],
@@ -411,9 +412,9 @@ test('a pass whose device words carry an execution-failure line its assertions d
   const passed = await run(earlier, notesPath, out, `${WHOLE2},${FINAL3}`);
   assert.equal(passed.code, 0, passed.stderr);
   const summary = JSON.parse(await readFile(join(out, 'delivery.json'), 'utf8'));
-  assert.deepEqual(summary.cases.map((c: { status: string }) => c.status), ['delivered', 'failed', 'delivered', 'unrun']);
+  assert.deepEqual(summary.cases.map((c: { status: string }) => c.status), ['accepted', 'failed', 'accepted', 'unrun']);
   assert.deepEqual(summary.pass_audit, { markers: 1, read: 4, downgraded: [{ run: WHOLE2, item: CASES[2], where: '运行日志', line: 'Failed to run the synthetic command' }], wordless: 0 });
-  assert.deepEqual(summary.cases[2].dispatches.map((d: { terminal: string }) => d.terminal), ['no_verdict', 'pass']);
+  assert.deepEqual(summary.cases[2].dispatches.map((d: { verdict: string }) => d.verdict), ['inconc', 'pass']);
   assert.match(await readFile(join(out, 'delivery_report.md'), 'utf8'), /核对设备输出后，1 条原始用例的设备输出有执行失败原话、自动化用例没有检查到，无结论/);
 });
 
@@ -425,7 +426,7 @@ test('an audited device pass remains unknown after three recorded distinct versi
   const whole = CASES.slice(0, 3), rest = [CASES[0], CASES[1]];
   const p1 = planRun(P1, whole, [CASES[3]], undefined, marked), p2 = planRun(P2, whole, [CASES[3]], '2', marked), p3 = planRun(P3, whole, [CASES[3]], '3', marked), p4 = planRun(P4, rest, [CASES[2], CASES[3]], '3', marked);
   const clean = Buffer.from('seat# configure widget\nseat#\n'), refused = Buffer.from('seat# configure widget\nFailed to run the synthetic command\nseat#\n');
-  const rows = (items: string[], verdicts: string[], logs: Uint8Array[]) => items.map((item, k) => ({ item, dynamic_terminal: verdicts[k], evidence: { log: `src:${sha256(verdicts[k] === 'pass' ? logs[k] : log)}` } }));
+  const rows = (items: string[], verdicts: string[], logs: Uint8Array[]) => items.map((item, k) => ({ item, verdict: verdicts[k], evidence: { log: `src:${sha256(verdicts[k] === 'pass' ? logs[k] : log)}` } }));
   const jobOf = (id: string, run: string, plan: string, items: string[], workbook: Uint8Array, r: unknown[]) => ({ ...job(id, run, plan, items, workbook, items.map(() => 'pass')), rows: r });
   const all = ['pass', 'pass', 'pass'], dropped = [clean, clean, refused];
   const last = [jobOf('s', LAST, P4, rest, p4.workbook, rows(rest, ['pass', 'pass'], [clean, clean]))];
@@ -438,7 +439,7 @@ test('an audited device pass remains unknown after three recorded distinct versi
   const earlySummary=JSON.parse(await readFile(join(dir,'a','delivery.json'),'utf8'));
   assert.equal(earlySummary.cases[2].closing,undefined);
   assert.ok(earlySummary.cases[2].pending.some((fact:string)=>fact.includes('已核验 1 份不同自动化用例')));
-  assert.equal(earlySummary.cases[2].dispatches[0].dynamic_terminal,'pass');
+  assert.equal(earlySummary.cases[2].dispatches[0].reported_verdict,'pass');
   assert.match(JSON.parse(early.stdout).reply,/上机 1 次，最后一次运行器报通过，这次结果没有被采用，尚不能交付。/);
 
   const failedFirst = rows(whole, ['pass', 'pass', 'fail'], dropped);
@@ -447,8 +448,8 @@ test('an audited device pass remains unknown after three recorded distinct versi
   const closed = await run(three, await notes(note), out, LAST);
   assert.equal(closed.code, 0, closed.stderr);
   const summary = JSON.parse(await readFile(join(out, 'delivery.json'), 'utf8'));
-  assert.deepEqual(summary.cases.map((c: { status: string }) => c.status), ['delivered', 'delivered', 'unsettled', 'unrun']);
-  assert.deepEqual({ closing: summary.cases[2].closing, rounds: summary.cases[2].rounds, terminals: summary.cases[2].dispatches.map((d: { terminal: string }) => d.terminal) }, { closing: 'authoring_failure', rounds: 3, terminals: ['fail', 'no_verdict', 'no_verdict'] });
+  assert.deepEqual(summary.cases.map((c: { status: string }) => c.status), ['accepted', 'accepted', 'unsettled', 'unrun']);
+  assert.deepEqual({ closing: summary.cases[2].closing, rounds: summary.cases[2].rounds, verdicts: summary.cases[2].dispatches.map((d: { verdict: string }) => d.verdict) }, { closing: 'authoring_failure', rounds: 3, verdicts: ['fail', 'inconc', 'inconc'] });
   assert.match(JSON.parse(closed.stdout).reply, /合成用例 103：上机 3 次、写过 3 版自动化用例，没有得到可采用的通过结论。原因（模型的分析）：合成判断：删除后的重复删除报执行失败。/);
   const report = await readFile(join(out, 'delivery_report.md'), 'utf8');
   assert.match(report, /原始用例 990000000000000103 合成用例 103：上机 3 次、写过 3 版自动化用例，没有得到可采用的通过结论。/);
@@ -526,7 +527,7 @@ test("an author's step against the manual closes a failed case at its first roun
   }), out);
   assert.equal(written.code, 0, written.stderr);
   const summary = JSON.parse(await readFile(join(out, 'delivery.json'), 'utf8'));
-  assert.deepEqual(summary.cases.map((c: { status: string; closing?: string }) => [c.status, c.closing ?? null]), [['delivered', null], ['failed', 'author_conflict'], ['delivered', null], ['unrun', 'author_conflict']]);
+  assert.deepEqual(summary.cases.map((c: { status: string; closing?: string }) => [c.status, c.closing ?? null]), [['accepted', null], ['failed', 'author_conflict'], ['accepted', null], ['unrun', 'author_conflict']]);
   assert.deepEqual([summary.cases[1].closing_label, summary.cases[1].rounds, summary.cases[1].conflict], ['作者步骤与手册冲突（待作者或用户裁定）', 1, CONFLICT]);
   assert.deepEqual([summary.cases[3].rounds ?? null, summary.cases[3].conflict], [null, { ...CONFLICT, author: '合成动作' }]);
   assert.deepEqual(summary.closings, { authoring_failure: 0, device_defect: 0, missing_fact: 0, author_conflict: 2 });
@@ -597,7 +598,7 @@ test('assemble-delivery retries 503 Retry-After and ECONNREFUSED on reads and st
   });
   assert.equal(recovered.code, 0, recovered.stderr);
   assert.deepEqual(pauses1, [5_000, 2_000]);
-  assert.deepEqual(JSON.parse(recovered.stdout).totals, { cases: 4, delivered: 2, failed: 1, unsettled: 0, unrun: 1 });
+  assert.deepEqual(JSON.parse(recovered.stdout).totals, { cases: 4, accepted: 2, failed: 1, unsettled: 0, unrun: 1 });
 
   let now2 = 0;
   const pauses2: number[] = [];
@@ -686,7 +687,7 @@ test('assemble-delivery uses matching frozen Hub parameters.scope and discloses 
   const done = await run(h, await notes({ [CASES[1]]: NOTES[CASES[1]] }), out, `${WHOLE},${FINAL}`);
   assert.equal(done.code, 0, done.stderr);
   const payload = JSON.parse(done.stdout);
-  assert.deepEqual(payload.totals, { cases: 2, delivered: 1, failed: 1, unsettled: 0, unrun: 0 });
+  assert.deepEqual(payload.totals, { cases: 2, accepted: 1, failed: 1, unsettled: 0, unrun: 0 });
   assert.equal(payload.in_scope_total, 2);
   assert.equal(payload.out_of_scope_total, 2);
   assert.match(payload.reply, /^原始脑图共 4 条用例，本次范围 2 条：生成成功 1 条，失败 1 条；其余 2 条不在本次范围内。\n/);
@@ -723,7 +724,7 @@ test('assemble-delivery takes a later plan run of the same frozen scope that lea
   const done = await run(h, await notes({ [CASES[1]]: NOTES[CASES[1]] }), out, `${WHOLE},${FINAL}`);
   assert.equal(done.code, 0, done.stderr);
   const payload = JSON.parse(done.stdout);
-  assert.deepEqual(payload.totals, { cases: 2, delivered: 1, failed: 1, unsettled: 0, unrun: 0 });
+  assert.deepEqual(payload.totals, { cases: 2, accepted: 1, failed: 1, unsettled: 0, unrun: 0 });
   assert.deepEqual([payload.in_scope_total, payload.out_of_scope_total], [2, 2]);
   assert.match(payload.reply, /^原始脑图共 4 条用例，本次范围 2 条：生成成功 1 条，失败 1 条；其余 2 条不在本次范围内。\n/);
   const summary = JSON.parse(await readFile(join(out, 'delivery.json'), 'utf8'));
@@ -868,7 +869,7 @@ test('a missing pass-review original leaves local unknown eligibility while a mi
   const plan=planRun(PLAN1,CASES.slice(0,3),[CASES[3]],undefined,marked);
   const output=Buffer.from('synthetic unique device-output original');
   const sourceSha=sha256(output);
-  const checkedJob={...job('a',WHOLE,PLAN1,CASES.slice(0,3),plan.workbook,['pass','pass','pass']),rows:CASES.slice(0,3).map(item=>({item,dynamic_terminal:'pass',qualifier:{nature:'judgment',marks:['target_reported']},accepted_as_fact:false,evidence:{log:`src:${sourceSha}`}}))};
+  const checkedJob={...job('a',WHOLE,PLAN1,CASES.slice(0,3),plan.workbook,['pass','pass','pass']),rows:CASES.slice(0,3).map(item=>({item,verdict:'pass',qualifier:{epistemic:'model_judgment',marks:['target_reported']},accepted_as_fact:false,evidence:{log:`src:${sourceSha}`}}))};
   const dir=await mkdtemp(join(tmpdir(),'cc-missing-original-'));
   for(const mode of ['absent','tampered'] as const){
     const h=await hub(undefined,undefined,{[WHOLE]:[checkedJob]},{[PLAN1]:plan},[WHOLE],false,[marked,output],'recorded','served',recomposed,{sha:sourceSha,mode});t.after(h.close);
@@ -879,7 +880,7 @@ test('a missing pass-review original leaves local unknown eligibility while a mi
       assert.equal(result.code,0,result.stderr);
       const summary=JSON.parse(await readFile(join(out,'delivery.json'),'utf8'));
       assert.equal(summary.pass_volume,null);
-      assert.ok(summary.cases.slice(0,3).every((c:{status:string;pending:string[];dispatches:Array<{dynamic_terminal:string;accepted_as_fact:boolean}>})=>c.status==='unsettled'&&c.pending.length&&c.dispatches[0].dynamic_terminal==='pass'&&c.dispatches[0].accepted_as_fact===false));
+      assert.ok(summary.cases.slice(0,3).every((c:{status:string;pending:string[];dispatches:Array<{verdict:string;reported_verdict:string;accepted_as_fact:boolean}>})=>c.status==='unsettled'&&c.pending.length&&c.dispatches[0].verdict==='inconc'&&c.dispatches[0].reported_verdict==='pass'&&c.dispatches[0].accepted_as_fact===false));
       assert.deepEqual(summary.artifacts.slice().sort(),(await readdir(out)).sort());
       const report=await readFile(join(out,'delivery_report.md'),'utf8');assert.doesNotMatch(report.split('交付物：')[1],/(^|、)case\.xlsx/);
     }
@@ -989,10 +990,10 @@ test('run31 unrecognized unrun cases return a named repair form and a nonzero st
 
 test('run31 an observed case excludes stale workbook gaps but preserves the device mapped failure and Hub no-verdict', async t => {
   const modified = structuredClone(plan2);
-  const row = (modified.result.partitions.delivered as Array<{item:string;requirements:Array<Record<string,unknown>>}>)[1];
-  Object.assign(row.requirements.find(r => r.requirement === 'workbook_verified')!, { status: 'pending', layers: [{ layer: 'static', terminal: 'unchecked', reason: 'missing_input', attribution: 'data_gap', missing: '合成早期工作簿尚未生成', exit: { action: 'request', request_kind: 'clarification', audience: { user: 'usr_synthetic' }, due: '2026-11-09T00:00:00.000Z' } }] });
-  const second = job('b', FINAL, PLAN2, [CASES[0], CASES[2]], plan2.workbook, ['pass', 'no_verdict']);
-  Object.assign(second.rows[1], { report_check: { mapped_terminal: 'fail' }, missing_facts: ['closed'], missing_fact: '动态完整性前提 closed 未满足', next_action: '请管理员补齐前提 closed', evidence: { log: `src:${sha256(log)}` } });
+  const row = (modified.result.partitions.accepted as Array<{item:string;requirements:Array<Record<string,unknown>>}>)[1];
+  Object.assign(row.requirements.find(r => r.requirement === 'workbook_verified')!, { status: 'pending', layers: [{ layer: 'static', verdict: 'inconc', reason: 'missing_input', attribution: 'data_gap', missing: '合成早期工作簿尚未生成', exit: { action: 'request', request_kind: 'clarification', audience: { user: 'usr_synthetic' }, due: '2026-11-09T00:00:00.000Z' } }] });
+  const second = job('b', FINAL, PLAN2, [CASES[0], CASES[2]], plan2.workbook, ['pass', 'inconc']);
+  Object.assign(second.rows[1], { report_check: { mapped_verdict: 'fail' }, missing_facts: ['closed'], missing_fact: '动态完整性前提 closed 未满足', next_action: '请管理员补齐前提 closed', evidence: { log: `src:${sha256(log)}` } });
   const h = await hub(undefined, undefined, { [FINAL]: [second] }, { [PLAN2]: modified }); t.after(h.close);
   const out = join(await mkdtemp(join(tmpdir(), 'cc-run31-')), 'delivery');
   const result = await run(h, await notes({ ...NOTES, [CASES[2]]: { judged: '合成设备自报错误，Hub 尚未采用', remedy: '由测试环境管理员核对前提', evidence: '第 3 步断言没有命中' } }), out, FINAL);
@@ -1003,8 +1004,8 @@ test('run31 an observed case excludes stale workbook gaps but preserves the devi
   assert.match(section, /第 2 次上机验证：运行器报未通过，这次结果没有被采用。/);
   const summary = JSON.parse(await readFile(join(out, 'delivery.json'), 'utf8'));
   const observed = summary.cases.find((c:{autoid:string})=>c.autoid===CASES[2]).dispatches.at(-1);
-  assert.equal(observed.terminal, 'no_verdict');
-  assert.equal(observed.report_check.mapped_terminal, 'fail');
+  assert.equal(observed.verdict, 'inconc');
+  assert.equal(observed.report_check.mapped_verdict, 'fail');
   assert.equal(observed.missing_fact, '动态完整性前提 closed 未满足');
 });
 
@@ -1066,10 +1067,10 @@ test('CLI reads case-bound card decisions without changing frozen scope and leav
 
 test('a delivered case whose plan stands on a checkpoint the model wrote itself says so in the reply, the report and the machine summary', async (t) => {
   const marked = { ...plan2, result: structuredClone(plan2.result) as typeof plan2.result };
-  const entry = (marked.result.partitions.delivered as Array<{ item: string; requirements: Array<{ requirement: string; claims: unknown[] }> }>).find((row) => row.item === `case-${CASES[0]}`)!;
+  const entry = (marked.result.partitions.accepted as Array<{ item: string; requirements: Array<{ requirement: string; claims: unknown[] }> }>).find((row) => row.item === `case-${CASES[0]}`)!;
   const grounded = entry.requirements.find((row) => row.requirement === 'expected_grounded')!;
   const checkpoint = { criterion: 'c_sig', expectation: 'rec-expectation', assertion: 'a_sig', basis: 'model_judgment', kind: 'literal', operator: 'abs_found', literal: 'SYNTH-SIG', quote: { reference: `src:${'a'.repeat(64)}/kityminder@1/n/expected`, text: '合成应答带有签名记录' }, rationale: '合成理由：选应答里的签名记录名', reviewed: false, status: '未确认', decided_by: '模型', conditional_on_judgment: true };
-  grounded.claims = [{ statement: { verdict: 'support', data: { typed_criteria: [], model_criteria: [checkpoint] } } }];
+  grounded.claims = [{ statement: { verdict: 'pass', data: { typed_criteria: [], model_criteria: [checkpoint] } } }];
   const h = await hub(undefined, undefined, {}, { [PLAN2]: marked }); t.after(h.close);
   const out = join(await mkdtemp(join(tmpdir(), 'cc-delivery-')), 'out');
   const { code, stdout, stderr } = await run(h, await notes(NOTES), out);
@@ -1100,7 +1101,7 @@ const STOPPED = Buffer.from([
 ].join('\n') + '\n');
 const NOT_COMPLETE = { condition: 'result.complete', pointer: '/complete', declared_pointer: '/complete', resolved: false, present: true, actual_sha256: 'e'.repeat(64), result_definition_sha256: 'f'.repeat(64), missing_fact: '结果完整字段 /complete 尚不为 true，缺完整报告', next_action: '按该指针对照已保存原件：原件未齐时稍后 job resume；不重交' };
 const stoppedWhole = () => {
-  const stopped = job('a', WHOLE, PLAN1, CASES.slice(0, 3), plan1.workbook, ['no_verdict', 'no_verdict', 'no_verdict']);
+  const stopped = job('a', WHOLE, PLAN1, CASES.slice(0, 3), plan1.workbook, ['inconc', 'inconc', 'inconc']);
   stopped.rows.forEach((row, k) => Object.assign(row, { report_check: NOT_COMPLETE, missing_facts: ['complete', 'closed', 'report'], missing_fact: NOT_COMPLETE.missing_fact, next_action: NOT_COMPLETE.next_action, ...(k === 0 ? { evidence: { log: `src:${sha256(STOPPED)}` } } : {}) }));
   return stopped;
 };
@@ -1113,9 +1114,9 @@ test('the cases a stopped run did not reach are reported as not executed with th
   const { code, stdout, stderr } = await run(h, await notes({ ...note, [CASES[1]]: { judged: '合成说明', remedy: '合成下一步' } }), out, WHOLE);
   assert.equal(code, 0, stderr);
   const summary = JSON.parse(await readFile(join(out, 'delivery.json'), 'utf8'));
-  assert.deepEqual(summary.totals, { cases: 4, delivered: 0, failed: 0, unsettled: 1, unrun: 3 });
+  assert.deepEqual(summary.totals, { cases: 4, accepted: 0, failed: 0, unsettled: 1, unrun: 3 });
   const [first, second, third] = summary.cases;
-  assert.deepEqual([first.status, first.dispatches.map((d: { terminal: string }) => d.terminal), first.not_executed], ['unsettled', ['no_verdict'], undefined], 'the case that stopped the run keeps the verdict the Hub gave it');
+  assert.deepEqual([first.status, first.dispatches.map((d: { verdict: string }) => d.verdict), first.not_executed], ['unsettled', ['inconc'], undefined], 'the case that stopped the run keeps the verdict the Hub gave it');
   for (const c of [second, third]) {
     assert.deepEqual([c.status, c.dispatches], ['unrun', []], 'no device attempt');
     assert.deepEqual(c.not_executed, [{ ordinal: 1, run: WHOLE, job: 'a'.repeat(64), plan_run: PLAN1, by: { item: CASES[0], step: 9 }, reason: WHY, next_action: NEXT }]);
@@ -1202,7 +1203,7 @@ test('--open says who judged: the report and the reply carry the line of the jud
 // What the open record says about the booking, and what the delivery then does with it (decision 195).
 const openWith = async (extra: Record<string, unknown>) => { const dir = await mkdtemp(join(tmpdir(), 'cc-open-')); const path = join(dir, 'open-compile.json'); await writeFile(path, JSON.stringify({ schema: 'open-compile@1', ready: true, subject: 'agile:mindmap:900001', product: 'widget', build: 'Fixture_Build_A', booking: BOOKING, inventory: 'doc:doc:bed-topology', recompose_run: RECOMPOSE, plan_run: PLAN1, ...extra })); return path; };
 const RELEASE_CALL = { name: 'start_run', arguments: { pack: 'test-bed', inputs: { inventory: { external: 'doc:doc:bed-topology' } }, predecessor: BOOKING, parameters: { action: 'release', booking: BOOKING } } };
-const ALL_FILES = ['case.xlsx', 'delivery.json', 'delivery_report.md', 'unsuccessful_cases.md', 'unsuccessful_cases.xlsx'];
+const ALL_FILES = ['case.xlsx', 'delivery.json', 'delivery_report.md', 'junit.xml', 'unsuccessful_cases.md', 'unsuccessful_cases.xlsx'];
 const PLAIN_MESSAGE = '交付目录已组好';
 const bookingOf = async (extra: string[], openExtra: Record<string, unknown>, setup?: (h: Awaited<ReturnType<typeof hub>>) => void, notesOf: Record<string, unknown> = NOTES) => {
   const h = await hub(); setup?.(h);
@@ -1496,7 +1497,7 @@ test('the sentence of a delivery that repeats an earlier one says what it does n
 test('a tab inside a quote of the device output goes through the delivery as it is: the verbatim check, the report, the log tail and delivery.json; the same quote with spaces is refused', async (t) => {
   const TAB_LOG = Buffer.from('合成日志：\t第 3 步断言\t没有命中\n');
   const verdicts = ['pass', 'fail', 'pass'];
-  const jobs = { [WHOLE]: [{ ...job('a', WHOLE, PLAN1, CASES.slice(0, 3), plan1.workbook, verdicts), rows: CASES.slice(0, 3).map((item, k) => ({ item, dynamic_terminal: verdicts[k], ...(verdicts[k] === 'fail' ? { evidence: { log: `src:${sha256(TAB_LOG)}` } } : {}) })) }] };
+  const jobs = { [WHOLE]: [{ ...job('a', WHOLE, PLAN1, CASES.slice(0, 3), plan1.workbook, verdicts), rows: CASES.slice(0, 3).map((item, k) => ({ item, verdict: verdicts[k], ...(verdicts[k] === 'fail' ? { evidence: { log: `src:${sha256(TAB_LOG)}` } } : {}) })) }] };
   const h = await hub(undefined, undefined, jobs, {}, undefined, false, [TAB_LOG]); t.after(h.close);
   const quoted = '第 3 步断言\t没有命中';
   const withTab = { ...NOTES, [CASES[1]]: { ...NOTES[CASES[1]], evidence: quoted, defect_candidate: { ...CANDIDATE, actual: quoted } } };
@@ -1540,7 +1541,7 @@ test('finalNotes omits delivered volume cases, picks latest analysis, falls back
     await writeFile(join('notes', '02.json'), JSON.stringify({ round: 1, cases: { [CASES[2]]: { ...rNote, round: 1, judged: '无结论：第一轮' } } }));
     await writeFile(join('rework-2', 'notes', '02.json'), JSON.stringify({ round: 2, cases: { [CASES[2]]: { ...rNote, round: 2, judged: '无结论：第二轮' } } }));
     const made = await finalNotes({ state: 'pipeline.json', returns: join('rework-2', 'returns-1') });
-    assert.deepEqual(made.delivered, [CASES[0]]);
+    assert.deepEqual(made.accepted, [CASES[0]]);
     assert.equal(made.notes.cases[CASES[2]]!.judged, '无结论：第二轮');
     assert.equal(made.notes.cases[CASES[3]]!.judged, '无结论：使用者要求这次先不编译这条原始用例，没有上机验证。');
     assert.ok(made.notes.cases[CASES[1]]!.judged.includes('（对应记录见机器资料）') && !made.notes.cases[CASES[1]]!.cause!.includes('\n'));
@@ -1554,9 +1555,9 @@ test('finalNotes omits delivered volume cases, picks latest analysis, falls back
 
 test('Batch 3 12-2 & 12-6: clarification declared_skip batching, common target attribution on 0-pass, and mended supplement merge deliver cleanly', async (t) => {
   // 1) 12-2 (S12-3): declared_skip with request_kind === 'clarification' resolves missingFactOf & emits clarification_batch.
-  const clarReq = { status: 'pending', claims: [], layers: [{ layer: 'static', terminal: 'incomplete', reason: 'declared_skip', attribution: 'data_gap', exit: { action: 'request', audience: { user: 'usr_synthetic' }, due: '2026-11-09T00:00:00.000Z', request_kind: 'clarification' }, missing: '原始用例有歧义：期望阈值未写明' }] };
+  const clarReq = { status: 'pending', claims: [], layers: [{ layer: 'static', verdict: 'inconc', reason: 'declared_skip', attribution: 'data_gap', exit: { action: 'request', audience: { user: 'usr_synthetic' }, due: '2026-11-09T00:00:00.000Z', request_kind: 'clarification' }, missing: '原始用例有歧义：期望阈值未写明' }] };
   const gClar = gapRun('recorded');
-  const gEntry = gClar.plan.result.partitions.delivered[0] as Record<string, unknown>;
+  const gEntry = gClar.plan.result.partitions.accepted[0] as Record<string, unknown>;
   for (const r of gEntry.requirements as Array<Record<string, unknown>>) Object.assign(r, { ...clarReq });
   Object.assign(gEntry, { reason: 'declared_skip', skip_reason: '原始用例有歧义：期望阈值未写明' });
   const { missingFactOf } = await import('./assemble-delivery.ts');
@@ -1574,7 +1575,7 @@ test('Batch 3 12-2 & 12-6: clarification declared_skip batching, common target a
     let body = Buffer.from(await upstream.arrayBuffer());
     if (req.url === `/run-export/${GAP}`) {
       const obj = JSON.parse(body.toString('utf8'));
-      const ent = obj.result.partitions.delivered[0];
+      const ent = obj.result.partitions.accepted[0];
       for (const reqRow of ent.requirements) Object.assign(reqRow, clarReq);
       ent.skip_reason = '原始用例有歧义：期望阈值未写明';
       body = Buffer.from(JSON.stringify(obj));
@@ -1616,8 +1617,79 @@ test('Batch 3 12-2 & 12-6: clarification declared_skip batching, common target a
   const suppRes = await run(hSupp, await notes({}), suppOut, `${WHOLE},${FINAL},${SUPP_VER}`);
   assert.equal(suppRes.code, 0, suppRes.stderr);
   const suppJson = JSON.parse(suppRes.stdout);
-  assert.deepEqual(suppJson.totals, { cases: 3, delivered: 3, failed: 0, unsettled: 0, unrun: 0 });
+  assert.deepEqual(suppJson.totals, { cases: 3, accepted: 3, failed: 0, unsettled: 0, unrun: 0 });
   const suppSummary = JSON.parse(await readFile(join(suppOut, 'delivery.json'), 'utf8'));
   assert.deepEqual(suppSummary.pass_volume.runs, [FINAL, SUPP_VER]);
   assert.deepEqual(suppSummary.pass_volume.items, CASES.slice(0, 3));
+});
+
+test('assemble-delivery emits junit.xml with 1:1 count parity to delivery.json and redacts secrets / control chars / CDATA breakouts', async (t) => {
+  const h = await hub(); t.after(h.close);
+  const dir = await mkdtemp(join(tmpdir(), 'cc-junit-delivery-'));
+  const out = join(dir, 'out');
+  const res = await run(h, await notes(NOTES), out);
+  assert.equal(res.code, 0, res.stderr);
+  const summary = JSON.parse(await readFile(join(out, 'delivery.json'), 'utf8'));
+  const junit = await readFile(join(out, 'junit.xml'), 'utf8');
+  assert.ok(summary.artifacts.includes('junit.xml'));
+  assert.match(await readFile(join(out, 'delivery_report.md'), 'utf8'), /junit\.xml/);
+  assert.deepEqual(summary.verdict_summary, { verdict: 'fail', counts: { none: 1, pass: 2, inconc: 0, fail: 1, error: 0 }, confirmed: 2, unconfirmed_judgments: 2 });
+  assert.deepEqual(summary.cases.map((c: { verdict: string; disposition: string }) => [c.verdict, c.disposition]), [['pass', 'accepted'], ['fail', 'rejected'], ['pass', 'accepted'], ['none', 'quarantined']]);
+  assert.match(junit, /tests="4" failures="1" errors="0" skipped="1"/);
+  assert.match(junit, /<property name="ttcn3_pass" value="2"\/>/);
+  assert.match(junit, /<property name="ttcn3_fail" value="1"\/>/);
+  assert.match(junit, /<property name="ttcn3_inconc" value="0"\/>/);
+  assert.match(junit, /<property name="ttcn3_error" value="0"\/>/);
+  assert.match(junit, /<property name="ttcn3_none" value="1"\/>/);
+  assert.match(junit, /<property name="confirmed_count" value="2"\/>/);
+  assert.match(junit, /<property name="unconfirmed_count" value="2"\/>/);
+  assert.match(junit, /<failure type="IEEE1044\.[^"]+"/);
+  assert.match(junit, /<skipped type="none" message="\[none\] /);
+  assert.equal(junit.includes(TOKEN), false, 'bearer token is never leaked into junit.xml');
+});
+
+test('junitXmlReport covers all five TTCN-3 verdicts, six IEEE 1044 anomaly codes, CDATA splitting, control-char stripping, and secret redaction', () => {
+  const cases = [
+    { autoid: 'c1', status: 'accepted' as const, history: [{ ordinal: 1, run: WHOLE, job: 'a', verdict: 'pass' }] },
+    { autoid: 'c2', status: 'failed' as const, history: [{ ordinal: 1, run: WHOLE, job: 'b', verdict: 'fail' }], closing: 'device_defect' as const },
+    { autoid: 'c3', status: 'unsettled' as const, history: [{ ordinal: 1, run: WHOLE, job: 'c', verdict: 'inconc' }], pending: ['未复核'] },
+    { autoid: 'c4', status: 'unsettled' as const, history: [{ ordinal: 1, run: WHOLE, job: 'd', verdict: 'error' }], closing: 'authoring_failure' as const },
+    { autoid: 'c5', status: 'unrun' as const, history: [] },
+  ];
+  const xml = junitXmlReport({
+    name: '合成&测试"Suite',
+    generatedAt: '2026-11-27 10:00',
+    build: 'Fixture_Build_A',
+    assembly: { cases, pass: null, unsuccessful: null, totals: { cases: 5, accepted: 1, failed: 1, unsettled: 2, unrun: 1 } },
+    notes: {
+      cases: {
+        c2: { judged: '设备问题', remedy: '上报', attribution: 'target_side' },
+        c4: { judged: '检查异常', remedy: '重评', attribution: 'transient' },
+      },
+    },
+    originals: Object.fromEntries(cases.map((c) => [c.autoid, { title: `标题 ${c.autoid}`, lines: [] }])),
+    excluded: [],
+    files: { pass: null, unsuccessful: null },
+    logs: {
+      c2: { reference: `src:${'1'.repeat(64)}`, job: 'b', text: 'bad\u0000\u0007log ]]> token=SECRET_VALUE_999 Authorization: Bearer secret-abc-123' },
+    },
+    secrets: ['SECRET_VALUE_999'],
+  });
+  assert.match(xml, /tests="5" failures="1" errors="1" skipped="2"/);
+  assert.match(xml, /<error type="IEEE1044\.INFRA\.TRANSIENT_FAULT"/);
+  assert.match(xml, /<skipped type="inconc"/);
+  assert.match(xml, /<skipped type="none"/);
+  assert.ok(!xml.includes('\u0000') && !xml.includes('\u0007'));
+  assert.ok(!xml.includes('SECRET_VALUE_999') && !xml.includes('secret-abc-123'));
+  assert.ok(xml.includes(']]]]><![CDATA[>'), 'CDATA closing sequence is split cleanly');
+  const seen = new Set<string>();
+  for (const attr of ATTRIBUTION) {
+    const out = caseAnomalyClassification({ autoid: 'cx', status: 'failed', history: [], basis: { plan_run: PLAN1, attributions: [attr], gaps: [] } }, { cases: {} });
+    assert.equal(out.length, 1);
+    assert.equal(out[0].label, labelOf('attribution', attr));
+    seen.add(out[0].anomaly_code);
+  }
+  assert.equal(seen.size, ATTRIBUTION.length);
+  const vs = assemblyVerdictSummary(cases, { notes: { cases: { c2: { judged: 'x', remedy: 'y' } } } });
+  assert.deepEqual(vs, { verdict: 'error', counts: { none: 1, pass: 1, inconc: 1, fail: 1, error: 1 }, confirmed: 1, unconfirmed_judgments: 4 });
 });

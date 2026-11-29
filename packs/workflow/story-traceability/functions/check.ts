@@ -29,7 +29,7 @@ export function detailOf(row: Row, sources: unknown, unread: unknown = []): Row 
   return { ...row, references: refs, plm_returned: true, plm_responded: true, status: scalar(r.status), stage: scalar(r.stage), fields_absent: absent(r), fields_nonscalar: nonscalar(r), title: typeof r.title === 'string' ? r.title : null };
 }
 
-export const checkError = (): CheckOutcome[] => [{ verdict: 'unknown', missing: '尚未取得本检查所需的事实：' + ('需求追溯检查缺少有效事实；下一步：把运行编号交给任务包维护人修复后重跑'), reason: 'check_error', tier: 'advisory', grounds: [], statement: '需求追溯检查缺少有效事实；下一步：把运行编号交给任务包维护人修复后重跑' }];
+export const checkError = (): CheckOutcome[] => [{ verdict: 'inconc', missing: '尚未取得本检查所需的事实：' + ('需求追溯检查缺少有效事实；下一步：把运行编号交给任务包维护人修复后重跑'), reason: 'check_error', tier: 'advisory', grounds: [], statement: '需求追溯检查缺少有效事实；下一步：把运行编号交给任务包维护人修复后重跑' }];
 export default function check(input: unknown): CheckOutcome[] {
   try {
     if (!isRecord(input)) return checkError();
@@ -47,7 +47,7 @@ export default function check(input: unknown): CheckOutcome[] {
       const view = isRecord(facts.view) ? facts.view : {};
       Object.assign(data, { coverage: { root: facts.root, source: view.source, complete: row.coverage_complete ?? true, entries: view.listed_entries, keys: view.listed_keys, cut_keys: view.cut_keys ?? [], ...(typeof view.key_space_complete==='boolean'?{key_space_complete:view.key_space_complete}:{}), ...(typeof view.only_complete==='boolean'?{only_complete:view.only_complete}:{}), ...(typeof view.scope_complete==='boolean'?{scope_complete:view.scope_complete}:{}) } });
       const base = { item: item.id, pointer: `/items/${at}/fields`, tier: 'advisory' as const, grounds: [String(view.source), ...row.references, ...row.cases.map(c => c.reference)], data };
-      if (offending.length) return { ...base, verdict: 'refute', code: 'story-traceability.join_mismatch', statement: '列出的用例原始需求编号不含被判需求；请任务包维护人修复索引连接后重跑' };
+      if (offending.length) return { ...base, verdict: 'fail', code: 'story-traceability.join_mismatch', statement: '列出的用例原始需求编号不含被判需求；请任务包维护人修复索引连接后重跑' };
       const partial = row.case_count_lower_bound ? '缺少完整索引数量或遗漏事实；下一步：核对视图范围和遗漏来源后重读；' : '';
       const status = rawText(row, 'status'); const stage = rawText(row, 'stage');
       const selected = row.selected_build;
@@ -56,7 +56,7 @@ export default function check(input: unknown): CheckOutcome[] {
       let statement = `${partial}${selection}${detailNotice}需求 ${row.id}（状态：${status}；阶段：${stage}）：${row.case_count_lower_bound ? `至少 ${row.indexed_match_count ?? row.cases.length} 个已索引条目` : `${row.cases.length} 个已索引用例`}${row.cases.length ? `追溯：${row.cases.slice(0, 5).map(c => `${c.document ?? ''}:${c.case} ${shown(c.title, 30)}`).join('；')}${row.cases.length > 5 ? `；另有 ${row.cases.length - 5} 个` : ''}` : ''}；${scopeText(row.scope)}`;
       if (!(row.indexed_match_count ?? row.cases.length)) statement += `；在构建 ${row.build}、知识根 ${facts.root} 的完整需求号键列表覆盖的索引视图（已读 ${view.listed_entries} 个用例条目）里，没有条目携带需求号 ${row.id}；不推断未索引用例`;
 
-      return { ...base, verdict: 'support', statement: clip(statement, 500) };
+      return { ...base, verdict: 'pass', statement: clip(statement, 500) };
     });
   } catch { return checkError(); }
 }

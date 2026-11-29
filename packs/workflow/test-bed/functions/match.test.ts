@@ -124,7 +124,7 @@ describe('matchNeed with a build requirement', () => {
     assert.equal(matches.find((row) => row.bed === 'bed-b')!.buildOk, 'unknown');
     const gap = unmatchedBuildExit(beds, need, installed, {}, noLeases, NOW, matches);
     assert.ok(gap);
-    assert.equal(gap.verdict, 'unknown');
+    assert.equal(gap.verdict, 'inconc');
     assert.match(gap.missing, /没有任何自动化测试环境最近一次观察到装的是 Rel_FAMX_10_6_1_9（构建名或它的基础构建逐字相等才算；观察只对它被观察的时刻成立）/);
     assert.match(gap.missing, /最近一次观察到的是别的构建：bed-a\/afamx0 装的是 Rel_FAMX_10_6_1_8/);
     assert.doesNotMatch(gap.missing, /版本线/, 'a different build is not called a different version line');

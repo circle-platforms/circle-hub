@@ -39,15 +39,15 @@ async function main(): Promise<void> {
     check: 'board',
     note: '合成样例：20 个用例中无期望 1、已判断 19 且含糊 0、负面 1；指标写在结论数据里',
     subject: within,
-    expect: [{ verdict: 'support', item: '10.6.1/SSL', tier: 'advisory' }],
+    expect: [{ verdict: 'pass', item: '10.6.1/SSL', tier: 'advisory' }],
   });
   await write('positive', 'within-thresholds', {
     id: 'within_thresholds',
     source: 'author',
     check: 'thresholds',
-    note: '合成样例：已判断 19 个、含糊 0 个；无期望和负面各 5.0%——等于上限不算越界，高于下限，记支持（提示档）',
+    note: '合成样例：已判断 19 个、含糊 0 个；无期望和负面各 5.0%——等于上限不算越界，高于下限，记通过（提示档）',
     subject: within,
-    expect: [{ verdict: 'support', item: '10.6.1/SSL', tier: 'advisory' }],
+    expect: [{ verdict: 'pass', item: '10.6.1/SSL', tier: 'advisory' }],
   });
 
   // Negative of board: the frozen counts contradict the definitions (more missing than cases).
@@ -57,9 +57,9 @@ async function main(): Promise<void> {
     id: 'counts_inconsistent',
     source: 'author',
     check: 'board',
-    note: '合成样例：分组的无期望结果数（5）多于用例总数（3），被判对象自相矛盾，指标不可信，记不通过（提示档）',
+    note: '合成样例：分组的无期望结果数（5）多于用例总数（3），被判对象自相矛盾，指标不可信，记未通过（提示档）',
     subject: inconsistent,
-    expect: [{ verdict: 'refute', code: 'quality-board.counts_inconsistent', item: '10.6.1/HA', tier: 'advisory' }],
+    expect: [{ verdict: 'fail', code: 'quality-board.counts_inconsistent', item: '10.6.1/HA', tier: 'advisory' }],
   });
 
   // Negative of thresholds: one group over the missing maximum and under the negative minimum at once.
@@ -73,12 +73,12 @@ async function main(): Promise<void> {
     id: 'thresholds_exceeded',
     source: 'author',
     check: 'thresholds',
-    note: '合成样例：无期望结果占 40.0% 超过上限 5.0%，已判断 6 个中含糊 3 个占 50.0% 超过上限 5.0%，负面用例占 0.0% 低于下限 2.0%——一个分组三个提示档的不通过',
+    note: '合成样例：无期望结果占 40.0% 超过上限 5.0%，已判断 6 个中含糊 3 个占 50.0% 超过上限 5.0%，负面用例占 0.0% 低于下限 2.0%——一个分组三个提示档的未通过',
     subject: exceeded,
     expect: [
-      { verdict: 'refute', code: 'quality-board.missing_expected', item: '10.6.1/WebUI', tier: 'advisory' },
-      { verdict: 'refute', code: 'quality-board.vague_expected', item: '10.6.1/WebUI', tier: 'advisory' },
-      { verdict: 'refute', code: 'quality-board.negative_share', item: '10.6.1/WebUI', tier: 'advisory' },
+      { verdict: 'fail', code: 'quality-board.missing_expected', item: '10.6.1/WebUI', tier: 'advisory' },
+      { verdict: 'fail', code: 'quality-board.vague_expected', item: '10.6.1/WebUI', tier: 'advisory' },
+      { verdict: 'fail', code: 'quality-board.negative_share', item: '10.6.1/WebUI', tier: 'advisory' },
     ],
   });
 
@@ -93,7 +93,7 @@ async function main(): Promise<void> {
       facetRow({ line: '10.6.1', module: 'SSL', has_expected: true, vague_expected: true, negative: false }, 1),
       facetRow({ line: '10.6.1', module: 'HA', has_expected: true, vague_expected: false, negative: false }, 20),
     ]),
-    expect: [{ verdict: 'support', tier: 'advisory' }],
+    expect: [{ verdict: 'pass', tier: 'advisory' }],
   });
 
   // Negative of totals: an untruncated view whose rows cannot hold its stated total.
@@ -103,9 +103,9 @@ async function main(): Promise<void> {
     id: 'total_undercount',
     source: 'author',
     check: 'totals',
-    note: '合成样例：视图声明未截断，各行加起来 3 个用例而声明共 100 个，视图自相矛盾，合计记不通过（提示档）而不是照写',
+    note: '合成样例：视图声明未截断，各行加起来 3 个用例而声明共 100 个，视图自相矛盾，合计记未通过（提示档）而不是照写',
     subject: undercount,
-    expect: [{ verdict: 'refute', code: 'quality-board.total_undercount', tier: 'advisory' }],
+    expect: [{ verdict: 'fail', code: 'quality-board.total_undercount', tier: 'advisory' }],
   });
 }
 

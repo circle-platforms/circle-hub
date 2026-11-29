@@ -21,7 +21,7 @@ function run(interpreter: string, tableName: string, subject: unknown, extra: ob
   return found.run({ interpreter, table: table(tableName), subject, context: { pack: 'case-review' }, ...extra });
 }
 
-const refutations = (outcomes: CheckOutcome[]) => outcomes.filter((outcome) => outcome.verdict === 'refute');
+const refutations = (outcomes: CheckOutcome[]) => outcomes.filter((outcome) => outcome.verdict === 'fail');
 const described = (subjects: StructureSubject[], outcomes: CheckOutcome[]): string[] =>
   refutations(outcomes)
     .map((outcome) => `${subjects.find((subject) => subject.id === outcome.item)?.title} ${outcome.code}${outcome.pointer?.endsWith('/tags') ? ' /tags' : ''}`)
@@ -134,13 +134,13 @@ describe('tables/structure.json (literal) on the review fixture', () => {
     assert.deepEqual(byItem('widget health interval pool1 5', 'core.structure.duplicate_key'), []);
     assert.deepEqual(byItem('widget health retries pool1 3', 'core.structure.duplicate_key'), []);
     assert.deepEqual(byItem('添加 - 端点', 'core.structure.duplicate_key'), []);
-    assert.equal(outcomes.filter((outcome) => outcome.verdict === 'support').length, subjects.length - 8);
+    assert.equal(outcomes.filter((outcome) => outcome.verdict === 'pass').length, subjects.length - 8);
   });
 
   it('accepts a case with one expected result per step', () => {
     const base = toStructureSubject(hubItems()[0]);
     const steps: StructureSubject = { ...base, id: 's', expected: ['第一步的结果', '第二步的结果'], expectedCount: 2 };
-    assert.deepEqual(run('structure@1', 'structure.json', { subjects: [steps] }).map((outcome) => outcome.verdict), ['support']);
+    assert.deepEqual(run('structure@1', 'structure.json', { subjects: [steps] }).map((outcome) => outcome.verdict), ['pass']);
   });
 
   it('reports a blank title, a blank tag, a blank expected result and a priority written as text', () => {
@@ -191,7 +191,7 @@ describe('the tag check (checks.ts tagSpelling): tag spellings consistent within
   it('reports resource texts outside the published closed set, at advisory tier, without folding spellings', () => {
     const subjects = toStructureSubjects(hubItems());
     const outcomes = tagOutcomes(subjects);
-    const refuted = outcomes.filter((outcome) => outcome.verdict === 'refute');
+    const refuted = outcomes.filter((outcome) => outcome.verdict === 'fail');
     // 不再按文档里的常见拼写互相比较。不在闭集里的原文直接 tag_variant，指针在 resource。
     assert.ok(refuted.every((outcome) => outcome.code === 'case-review.tag_variant' && outcome.tier === 'advisory' && outcome.pointer?.endsWith('/resource')));
     assert.ok(refuted.length > 0);
@@ -212,7 +212,7 @@ describe('the tag check (checks.ts tagSpelling): tag spellings consistent within
 
   it('is total on odd subjects', () => {
     // 没有 resource 是未声明，结论是 unknown，不能算已核对通过。
-    assert.deepEqual(tagSpelling({ subject: { subjects: [null, { id: 'x', tagVariants: [{ tag: 1 }] }] } }).map((o) => o.verdict), ['unknown']);
+    assert.deepEqual(tagSpelling({ subject: { subjects: [null, { id: 'x', tagVariants: [{ tag: 1 }] }] } }).map((o) => o.verdict), ['inconc']);
     assert.deepEqual(tagSpelling(null), []);
   });
 });
@@ -237,7 +237,7 @@ describe('tables/catalog.json: the optional scan of the case texts, advisory', (
     const subject = toCatalogSubject({ ...source, fields: { ...source.fields, tags: ['negative'], resource: ['negative'] } }, ['widget health interval pool1 61']);
     assert.equal(subject.negative, true);
     const [outcome] = run('catalog@1', 'catalog.json', subject, { catalog });
-    assert.equal(outcome.verdict, 'refute');
+    assert.equal(outcome.verdict, 'fail');
     assert.equal(outcome.code, 'core.catalog.param_out_of_range');
     assert.equal(outcome.tier, 'advisory');
     assert.equal(outcome.data?.negative_case, true);
@@ -254,7 +254,7 @@ describe('tables/catalog.json: the optional scan of the case texts, advisory', (
     const outcomes = run('catalog@1', 'catalog.json', toCatalogSubject(item('widget health interval pool1 5'), ['widget health interval pool1 5', 'widget health interval pool1 600', 'show health']), { catalog });
     assert.deepEqual(
       outcomes.map((outcome) => `${outcome.verdict} ${outcome.tier}`),
-      ['support advisory', 'refute advisory'],
+      ['pass advisory', 'fail advisory'],
     );
     assert.equal(outcomes[1].data?.expected, undefined);
   });

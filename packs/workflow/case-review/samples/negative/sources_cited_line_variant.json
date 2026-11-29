@@ -75,7 +75,7 @@
   },
   "expect": [
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "case-review.command_not_in_case",
       "item": "sample:c1",
       "tier": "blocking"

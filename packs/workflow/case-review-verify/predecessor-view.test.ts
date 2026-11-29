@@ -45,7 +45,7 @@ test('a shared draft and original admit another assigned reviewer, while an unsh
         ...(draft.run!.requirements.some(requirement => requirement.key === 'expected_quality') ? { expected_quality: [] } : {}),
       },
     })),
-    cross_item: [{ nature: 'judgment', statement: '合成初评等级', grounds: [], code: 'level', rank: 'P4' }],
+    cross_item: [{ epistemic: 'model_judgment', statement: '合成初评等级', grounds: [], code: 'level', rank: 'P4' }],
   }, bed.call('sess-predecessor-draft'));
   assert.equal(draftSubmission.acceptance, 'accepted', JSON.stringify(draftSubmission.errors));
   const draftResult = await bed.service.getResult(bed.reviewer, draft.run.run);
@@ -85,7 +85,7 @@ test('a shared draft and original admit another assigned reviewer, while an unsh
     run: started.run.run, model: 'synthetic-verifier', model_identity: VERIFIER_IDENTITY,
     items: started.run.items.map(item => ({ item: item.id, handling: 'handled', slots: { verification: [] } })),
     cross_item: [{
-      nature: 'judgment', statement: '合成独立复核通过',
+      epistemic: 'model_judgment', statement: '合成独立复核通过',
       grounds: [started.run!.items[0]!.location], code: 'PASS', rank: 'P4',
     }],
   }, bed.call('sess-other-verifier'));

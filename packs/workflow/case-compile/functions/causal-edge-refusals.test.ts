@@ -23,7 +23,7 @@ function gapsOf(data:ReturnType<typeof scenario>['data'],f:ReturnType<typeof fix
  return typedAuthorityGaps(f.contract,f.profile,parsed.slots,undefined,f.catalog,[],f.manifest_sha256);
 }
 const causal=(gaps:ReturnType<typeof gapsOf>)=>gaps.filter(gap=>gap.pointer.startsWith('/block_context/causal_links/'));
-const missing=(gaps:ReturnType<typeof gapsOf>,pointer:string)=>gaps.find(gap=>gap.verdict==='unknown'&&gap.pointer===pointer&&gap.message.includes('因果'));
+const missing=(gaps:ReturnType<typeof gapsOf>,pointer:string)=>gaps.find(gap=>gap.verdict==='inconc'&&gap.pointer===pointer&&gap.message.includes('因果'));
 const has=(text:string,...parts:string[])=>{for(const part of parts)assert.ok(text.includes(part),`missing ${JSON.stringify(part)} in: ${text}`);};
 const lacks=(text:string,...parts:string[])=>{for(const part of parts)assert.ok(!text.includes(part),`unexpected ${JSON.stringify(part)} in: ${text}`);};
 const RULE='因果边必须由已有步骤指向不早于它的原文观察';
@@ -33,7 +33,7 @@ const GOOD:Edge[]=[{from:'b_set',to:'b_probe'},{from:'b_more',to:'b_probe'}];
 test('an edge that ends at a configuration block says that the end is no observation, shows the edge, the ids that exist and what to do',()=>{
  const {f,data}=scenario([{from:'b_set',to:'b_more'},...GOOD.slice(1),{from:'b_set',to:'b_probe'}]);
  const [gap,...rest]=causal(gapsOf(data,f)) as any[];
- assert.equal(rest.length,0);assert.equal(gap.verdict,'refute');assert.equal(gap.pointer,'/block_context/causal_links/0');
+ assert.equal(rest.length,0);assert.equal(gap.verdict,'fail');assert.equal(gap.pointer,'/block_context/causal_links/0');
  has(gap.message,RULE,'这一条不是：','终点 b_more 是 CONFIG 块（第 3 步），不产生设备原文，不是观察块',
   '看到：{"from":"b_set","to":"b_more"}',
   '允许：to 取 b_set（第 2 步）之后（含它自己）的观察块 id：b_probe',
@@ -57,7 +57,7 @@ test('an end that is the id of no step block is shown with its value, and a save
 test('an observation earlier than the step is shown with both positions and the observations that are allowed',()=>{
  const {f,data}=scenario([{from:'b_probe',to:'b_show'},...GOOD]);
  const [gap,...rest]=causal(gapsOf(data,f)) as any[];
- assert.equal(rest.length,0);assert.equal(gap.verdict,'refute');
+ assert.equal(rest.length,0);assert.equal(gap.verdict,'fail');
  has(gap.message,'终点 b_show（第 1 步）排在起点 b_probe（第 4 步）之前，边只能指向不早于起点的观察','看到：{"from":"b_probe","to":"b_show"}','允许：to 取 b_probe（第 4 步）之后（含它自己）的观察块 id：b_probe');
  lacks(gap.message,'不是观察块','不是本条任何步骤块的 id');
 });
@@ -94,9 +94,9 @@ test('a configuration with no observation after it is told so instead of an empt
 test('correct edges leave no causal finding at all, and the refusals keep the verdicts and the places they always had',()=>{
  const good=scenario(GOOD);assert.deepEqual(gapsOf(good.data,good.f).filter(gap=>gap.message.includes('因果')),[]);
  const decisions=(edges:Edge[])=>{const {f,data}=scenario(edges);return gapsOf(data,f).filter(gap=>gap.message.includes('因果')).map(gap=>`${gap.verdict} ${gap.pointer}`);};
- assert.deepEqual(decisions([{from:'b_set',to:'b_more'},{from:'b_more',to:'b_probe'}]),['unknown /blocks/1/call','refute /block_context/causal_links/0']);
- assert.deepEqual(decisions([]),['unknown /blocks/1/call','unknown /blocks/2/call']);
- assert.deepEqual(decisions([{from:'gone',to:'b_probe'},{from:'b_set',to:'nowhere'},{from:'b_probe',to:'b_show'}]),['unknown /blocks/1/call','unknown /blocks/2/call','refute /block_context/causal_links/0','refute /block_context/causal_links/1','refute /block_context/causal_links/2']);
+ assert.deepEqual(decisions([{from:'b_set',to:'b_more'},{from:'b_more',to:'b_probe'}]),['inconc /blocks/1/call','fail /block_context/causal_links/0']);
+ assert.deepEqual(decisions([]),['inconc /blocks/1/call','inconc /blocks/2/call']);
+ assert.deepEqual(decisions([{from:'gone',to:'b_probe'},{from:'b_set',to:'nowhere'},{from:'b_probe',to:'b_show'}]),['inconc /blocks/1/call','inconc /blocks/2/call','fail /block_context/causal_links/0','fail /block_context/causal_links/1','fail /block_context/causal_links/2']);
 });
 
 test('the refusal is text only: the plan the model wrote is not rewritten',()=>{

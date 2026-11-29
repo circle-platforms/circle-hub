@@ -78,7 +78,7 @@ test('each check output of the 2,096 items stays under 2 MB with verdicts and co
   const { subject } = projected();
   const inScope = checkOutcomes('in_scope', subject);
   const uncovered = checkOutcomes('uncovered_changes', subject);
-  assert.equal(inScope.filter((o) => o.verdict === 'support').length, CASES);
+  assert.equal(inScope.filter((o) => o.verdict === 'pass').length, CASES);
   for (const [name, outcomes] of [['in_scope', inScope], ['uncovered_changes', uncovered]] as const) {
     const bytes = Buffer.byteLength(JSON.stringify(outcomes), 'utf8');
     assert.ok(bytes < 2 * 1024 * 1024, `${name} stays small: ${(bytes / 1024 / 1024).toFixed(2)} MB`);

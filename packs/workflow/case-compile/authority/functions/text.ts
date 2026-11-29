@@ -85,7 +85,7 @@ export function refusal(code: string, message: string, fix: string, warnings: Pa
 export interface Outcome {
   judgment_sources?:string[];
   missing?: string;
-  verdict: Extract<Verdict, 'support' | 'refute' | 'unknown'>;
+  verdict: Extract<Verdict, 'pass' | 'fail' | 'inconc' | 'error'>;
   code?: string;
   statement: string;
   grounds: string[];

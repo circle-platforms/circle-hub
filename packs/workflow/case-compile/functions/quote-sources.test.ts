@@ -147,23 +147,23 @@ describe('the verdicts are the interpreter\'s, quote by quote, on one tree',()=>
     for(const [index,[label]] of quotes.entries()){
       const core=hub[index]!,mine=own.outcomes[index]!;
       assert.equal(mine.verdict,core.verdict,`${label}: ${mine.statement}`);assert.equal(mine.code,core.code,label);
-      if(core.verdict==='support')assert.equal(mine.statement,core.statement,label);
+      if(core.verdict==='pass')assert.equal(mine.statement,core.statement,label);
       else assert.ok(mine.statement.startsWith(core.statement+'；位置：'),`${label}:\n  core ${core.statement}\n  mine ${mine.statement}`);
       assert.equal(mine.pointer!.startsWith(`/data/block_context/causal_links/${index}/quote/`),true,label);
       assert.deepEqual(mine.grounds,[list[index]!.reference],label);
     }
-    assert.ok(hub.some(row=>row.verdict==='support')&&hub.some(row=>row.verdict==='refute'),'the list holds both');
-    assert.ok(hub.filter(row=>row.verdict==='refute').length>=20,'and many ways to be refused');
+    assert.ok(hub.some(row=>row.verdict==='pass')&&hub.some(row=>row.verdict==='fail'),'the list holds both');
+    assert.ok(hub.filter(row=>row.verdict==='fail').length>=20,'and many ways to be refused');
   });
   test('the cap on a fragment is the core\'s: the whole huge node is refused, one of its entries is not',async()=>{
     const list=[{reference:`tree:${ROOT}/manual/cli-widget/Huge`,text:big},{reference:HUGE_ENTRY,text:big}];
     const hub=await hubOutcomes(list,HUGE_LINES,[ROOT],new Map()),own=quoteVerdicts('synthetic-item',placesOf(list),viewOf(HUGE_TREE));
-    assert.deepEqual(own.outcomes.map(row=>row.verdict),hub.map(row=>row.verdict));assert.deepEqual(hub.map(row=>row.verdict),['refute','support']);
+    assert.deepEqual(own.outcomes.map(row=>row.verdict),hub.map(row=>row.verdict));assert.deepEqual(hub.map(row=>row.verdict),['fail','pass']);
     assert.ok(own.outcomes[0]!.statement.includes('超过大小上限'),own.outcomes[0]!.statement);
   });
   test('a quote this machine cannot read is neither refused nor passed: it is listed with the reason',()=>{
     const own=quoteVerdicts('synthetic-item',[...placesOf([{reference:`src:${'a'.repeat(64)}/kityminder@1/n/other`,text:'某一节点的文字'},{reference:`rec:${'b'.repeat(64)}#/x`,text:'记录里的字'},{reference:publish,text:PUBLISH}]),{quote:{reference:`src:${'a'.repeat(64)}/kityminder@1/n/e/@assertion`,text:'{"op":"found"}'},place:'/fields/expected_nodes/0',frozen:true}],viewOf());
-    assert.deepEqual(own.outcomes.map(row=>row.verdict),['support']);
+    assert.deepEqual(own.outcomes.map(row=>row.verdict),['pass']);
     assert.deepEqual(own.unread.map(row=>row.place),['/block_context/causal_links/0/quote','/block_context/causal_links/1/quote','/fields/expected_nodes/0']);
     assert.deepEqual(own.unread.map(row=>row.frozen),[undefined,undefined,true],'only the frozen item\'s own declaration is marked as the item\'s');
     assert.ok(own.unread.every(row=>row.why.length>8));
@@ -178,7 +178,7 @@ describe('the verdicts are the interpreter\'s, quote by quote, on one tree',()=>
   });
   test('without the downloaded tree a tree reference is not read, and a reference of another root is still refused',()=>{
     const own=quoteVerdicts('synthetic-item',placesOf([{reference:publish,text:PUBLISH},{reference:publish.replace(ROOT,'e'.repeat(64)),text:PUBLISH}]),{root:ROOT,unversionedRoot:null,texts:new Map()});
-    assert.deepEqual(own.outcomes.map(row=>row.verdict),['refute']);assert.deepEqual(own.unread.map(row=>row.why),['缺本次冻结根的命令树 knowledge/nodes.jsonl']);
+    assert.deepEqual(own.outcomes.map(row=>row.verdict),['fail']);assert.deepEqual(own.unread.map(row=>row.why),['缺本次冻结根的命令树 knowledge/nodes.jsonl']);
   });
   test('the entries that hold a sentence are named in the tree\'s order, the cited node first, and a common phrase is counted, not listed',()=>{
     const many:FlatCatalog={...CATALOG,manual:[{words:['a'],entries:Array.from({length:30},(_,index)=>({statement:`第${index}条：同一句话。`}))},{words:['b'],entries:[{statement:'另一章：同一句话。'}]},{words:['c'],entries:[{statement:'别的'}]}]};

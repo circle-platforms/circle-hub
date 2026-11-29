@@ -59,7 +59,7 @@
   },
   "expect": [
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "bed-install.booking_missing",
       "item": "syn-upgrade-0"
     }

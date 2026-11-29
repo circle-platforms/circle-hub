@@ -10,7 +10,7 @@
     "item": { "type": "string", "minLength": 1 },
     "original": {
       "type": "object",
-      "description": "Either structured atoms/ledgers/sources or plain author_steps/expectations/intent."
+      "description": "Either recompose-record@2 (test_objective/traceability/preconditions/test_inputs/expected_results) or plain author_steps/expectations/intent."
     },
     "implementation": {
       "type": "object",

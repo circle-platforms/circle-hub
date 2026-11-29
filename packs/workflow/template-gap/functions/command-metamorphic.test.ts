@@ -22,7 +22,7 @@ for (const category of TABLE.categories.filter(c => c.group === 'command')) test
   const base = baseDocument(); const removed = withoutCategory(base, category.id);
   const gap = read(removed); assert.equal(gap.outcomes[0]!.code, 'template-gap.command_shortfall'); assert.deepEqual(gap.outcomes[0]!.data?.missing, [category.id]);
   const restored = read(withCase(removed, '其他', witnessCase(category.id, 1234)));
-  assert.equal(restored.outcomes[0]!.verdict, 'support');
+  assert.equal(restored.outcomes[0]!.verdict, 'pass');
 });
 test('permuting cases and index entries leaves item and conclusion bytes unchanged', () => {
   const base = baseDocument(); const expected = read(base);
@@ -45,8 +45,8 @@ test('permuting cases and index entries leaves item and conclusion bytes unchang
 test('an extra case absent from the index cannot turn known command support into refutation', () => {
   const base = baseDocument(); const added = withCase(base, '其他', witnessCase('audit_log', 9876));
   const result = read(added, base);
-  assert.equal(result.outcomes[0]!.verdict, 'support');
-  assert.ok(!result.outcomes.some(o => o.verdict === 'refute'));
+  assert.equal(result.outcomes[0]!.verdict, 'pass');
+  assert.ok(!result.outcomes.some(o => o.verdict === 'fail'));
   const gap = result.outcomes.find(o => o.data?.scope === 'document')!;
-  assert.equal(gap.verdict, 'unknown'); assert.equal(gap.data?.unmatched_cases_count, 1); assert.ok(gap.data?.next_action);
+  assert.equal(gap.verdict, 'inconc'); assert.equal(gap.data?.unmatched_cases_count, 1); assert.ok(gap.data?.next_action);
 });

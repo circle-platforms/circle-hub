@@ -41,7 +41,7 @@ function chain(subject:Subject,data:unknown,quotes:unknown[],review?:unknown,ext
  const rows=offlineChecks(run,subject.item,slots,tree,textOf,objects);
  const ran=new Set((local.hub_checks??[]).filter(row=>row.ran).map(row=>row.check));
  assert.ok(ran.size>0,'the local check ran the Hub checks it can run');
- assert.deepEqual(unique(local.problems),unique(rows.filter(row=>ran.has(row.check)).flatMap(row=>row.outcomes.filter(outcome=>outcome.verdict!=='support').flatMap(problemsOf))),'the local check and the offline Hub name the same problems');
+ assert.deepEqual(unique(local.problems),unique(rows.filter(row=>ran.has(row.check)).flatMap(row=>row.outcomes.filter(outcome=>outcome.verdict!=='pass').flatMap(problemsOf))),'the local check and the offline Hub name the same problems');
  const items=[{item:subject.item,handling:'handled' as const,slots}];
  return {run,slots,local,rows,problems:offlineProblems(rows),validation:offlineValidation(run,items,tree,textOf,objects),workbook:()=>offlineWorkbook(run,items,tree,documents,textOf,objects)};
 }
@@ -55,7 +55,7 @@ test('a flat reference plan passes the local plan check and every Hub check, gen
  assert.equal(result.local.authority_checked,true);
  assert.deepEqual(result.rows.filter(row=>row.ran).map(row=>row.check),['contract_shape','bed_addresses','commands_catalog','expected_sources','expected_quotes','author_step_coverage','scenario_fidelity']);
  assert.deepEqual(result.problems,[],'no Hub check refuses what the local check passes');
- const statuses=Object.fromEntries((result.validation.result.partitions.delivered[0].requirements as Array<{requirement:string;status:string}>).map(row=>[row.requirement,row.status]));
+ const statuses=Object.fromEntries((result.validation.result.partitions.accepted[0].requirements as Array<{requirement:string;status:string}>).map(row=>[row.requirement,row.status]));
  assert.deepEqual(statuses,{plan:'satisfied',contract_methods:'satisfied',bed_addresses:'satisfied',commands_known:'satisfied',expected_grounded:'satisfied',scenario_kept:'satisfied',workbook_verified:'pending'});
  const built=result.workbook();
  assert.equal(built.recipes.length,1);assert.ok(built.bytes.length>1000);
@@ -75,7 +75,7 @@ test('a quotation the offline run has no source text for is unknown, never passe
  const subject=flatSubject(),{run,objects}=runOf(subject);
  const rows=offlineChecks(run,subject.item,{plan:[{text:'合成计划',quotes:[QUOTE],data:goodData()}]},lockedTreeOf(subject.catalog,String(run.run)),()=>undefined,objects);
  const quotes=rows.find(row=>row.check==='expected_quotes')!;
- assert.equal(quotes.ran,true);assert.ok(quotes.outcomes.length>0&&quotes.outcomes.every(outcome=>outcome.verdict==='unknown'&&outcome.reason==='missing_input'));
+ assert.equal(quotes.ran,true);assert.ok(quotes.outcomes.length>0&&quotes.outcomes.every(outcome=>outcome.verdict==='inconc'&&outcome.reason==='missing_input'));
 });
 
 const blockSubject=(f:ReturnType<typeof cellFixture>,fields:Record<string,unknown>=f.fields):Subject=>({contract:f.contractDoc,profile:f.profileDoc,inventory:f.inventory,manifest_sha256:f.manifest_sha256,catalog:f.catalog as Subject['catalog'],item:'synthetic-case',location:EXPECTED_REF,fields});
@@ -140,7 +140,7 @@ test('a block reference plan whose blocks carry descriptions passes every gate o
  const result=chain(blockSubject(f),data,[blockQuote()]);
  assert.equal(result.local.ok,true,JSON.stringify(result.local.problems));
  assert.deepEqual(result.problems,[],JSON.stringify(result.problems));
- assert.equal(result.validation.result.partitions.delivered[0].requirements.every((row:{requirement:string;status:string})=>row.requirement==='workbook_verified'||row.status==='satisfied'),true);
+ assert.equal(result.validation.result.partitions.accepted[0].requirements.every((row:{requirement:string;status:string})=>row.requirement==='workbook_verified'||row.status==='satisfied'),true);
  const built=result.workbook(),model=coreModel(built.bytes),read=offlineReadback(built.bytes,built.recipes);assert.ok(read.ok,JSON.stringify(read));if(!read.ok)return;
  const d=(row:number)=>model.sheets[0]!.rows.find(entry=>entry.number===row)?.cells.find(cell=>cell.reference==='D'+row)?.text??'';
  const calls=read.executions.filter(execution=>!execution.assertion).map(execution=>d(execution.row));
@@ -160,10 +160,10 @@ function descriptive(){
 }
 function reviewOf(criterion:unknown,authorRun:string,code='accept'){
  const run={run:'run_00000000000000000000000002',predecessor:authorRun,runner:'synthetic-reviewer',pack:TABLE.review_pack.id+'@'+TABLE.review_pack.version,pack_digest:'c'.repeat(64),items:[{id:'criterion',fields:{criterion,author_run:authorRun}}]};
- const result={schema:'validation@1',run:run.run,acceptance:'accepted',locks:{pack:run.pack,pack_digest:run.pack_digest},partitions:{delivered:[{item:'criterion',requirements:[{requirement:'review',status:'satisfied',claims:[{statement:{code},warrant:{producer:'model',id:'synthetic-model',independence:'human_non_author'},qualifier:{nature:'judgment'},validity:{status:'valid'}}]}]}]}};
+ const result={schema:'validation@1',run:run.run,acceptance:'accepted',locks:{pack:run.pack,pack_digest:run.pack_digest},partitions:{accepted:[{item:'criterion',requirements:[{requirement:'review',status:'satisfied',claims:[{statement:{code},warrant:{producer:'model',id:'synthetic-model',independence:'human_non_author'},qualifier:{epistemic:'model_judgment'},validity:{status:'valid'}}]}]}]}};
  return {run:{external:null,meta:{kind:'run',record:'d'.repeat(64)},model:{kind:'run',body:run}},result:{external:null,meta:{kind:'validation_result',record:'e'.repeat(64)},model:{kind:'validation_result',body:result}}};
 }
-const statusesOf=(validation:ReturnType<typeof offlineValidation>)=>Object.fromEntries((validation.result.partitions.delivered[0].requirements as Array<{requirement:string;status:string}>).map(row=>[row.requirement,row.status]));
+const statusesOf=(validation:ReturnType<typeof offlineValidation>)=>Object.fromEntries((validation.result.partitions.accepted[0].requirements as Array<{requirement:string;status:string}>).map(row=>[row.requirement,row.status]));
 const groundingOf=(rows:ReturnType<typeof offlineChecks>)=>{
  const outcomes=rows.find(row=>row.check==='expected_sources')!.outcomes;
  assert.equal(outcomes.length,1,JSON.stringify(outcomes));
@@ -177,7 +177,7 @@ test('a descriptive expectation is grounded by the criterion the model wrote, as
  assert.deepEqual(alone.problems,[],JSON.stringify(alone.problems));
  assert.equal(statusesOf(alone.validation).expected_grounded,'satisfied');
  const {outcome,data:grounded}=groundingOf(alone.rows);
- assert.equal(outcome.verdict,'support');assert.deepEqual(grounded.typed_criteria,[]);assert.equal(grounded.model_criteria!.length,1);
+ assert.equal(outcome.verdict,'pass');assert.deepEqual(grounded.typed_criteria,[]);assert.equal(grounded.model_criteria!.length,1);
  const judged=grounded.model_criteria![0];
  assert.deepEqual({criterion:judged.criterion,expectation:judged.expectation,assertion:judged.assertion,basis:judged.basis,kind:judged.kind,operator:judged.operator,literal:judged.literal,rationale:judged.rationale,reviewed:judged.reviewed,status:judged.status,decided_by:judged.decided_by,conditional_on_judgment:judged.conditional_on_judgment},
   {criterion:'c_literal',expectation:EXPECTED_REF,assertion:'assertA',basis:MODEL_BASIS,kind:'literal',operator:'abs_found',literal:LITERAL,rationale:RATIONALE,reviewed:false,status:'未确认',decided_by:labelOf('producer_kind','model'),conditional_on_judgment:true});

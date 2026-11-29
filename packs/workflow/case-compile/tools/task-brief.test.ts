@@ -410,12 +410,12 @@ test('dry-run fixes: D1 multi-line answer, D3 submission rejection, D6 unrecorde
         title: '用例A',
         recomposition: {
           record: {
-            schema: 'recompose-record@1',
-            case: { id: 'doc-4:c-1', title: '用例A' },
-            atoms: [{ atom_id: 'a1', kind: 'expect', text: '返回正确结果', quote_ref: REF_Q }],
-            commands: [],
-            states: [],
-            references: { cited: [] },
+            schema: 'recompose-record@2',
+            test_case_identifier: { id: 'doc-4:c-1', node: 'c-1' },
+            traceability: { source_atoms: [{ id: 'a1', kind: 'expect', text: '返回正确结果', quote_ref: REF_Q }] },
+            test_inputs: { actions: [] },
+            preconditions: [],
+            open_issues: [],
           },
         },
       },
@@ -950,9 +950,9 @@ test('authoring, recomposition, fidelity and attribution rules allow sourced pre
 
   assert.ok(skill.length <= 9630, `SKILL.md length ${skill.length} exceeds 9630`);
   assert.ok(writer.includes('adapted` 与原始步骤只是等价动作描述，不是步骤白名单') && writer.includes('precondition_source'));
-  assert.ok(writer.includes('sources.states') && writer.includes('原始用例明确要测“前置不存在/未配置”的反向场景时保留该无配置前提'));
+  assert.ok(writer.includes('preconditions') && writer.includes('原始用例明确要测“前置不存在/未配置”的反向场景时保留该无配置前提'));
   assert.ok(recomposer.includes('不替换作者的被测对象、被测动作或边界条件') && recomposer.includes('配置示例'));
-  assert.ok(recomposeSkill.includes('states`（`missing_prerequisite`') && recomposeSkill.includes('配置示例'));
+  assert.ok(recomposeSkill.includes('preconditions`（`status="missing"`') && recomposeSkill.includes('配置示例'));
   assert.ok(fidelity.includes('mechanical.exemptions') && fidelity.includes('added_precondition') && fidelity.includes('无 `mechanical.exemptions` 依据'));
 
   for (const [label, text] of [['compile-writer', writer], ['SKILL.md', skill]] as const) {

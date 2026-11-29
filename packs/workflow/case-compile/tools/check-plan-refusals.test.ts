@@ -60,14 +60,14 @@ test('the decision of the frozen-run refusal is the one it was: not ok, nothing 
 });
 
 const RECEIPT='rec:'+'9'.repeat(64),CASE_ID='980000000000044789';
-const proofFor=(reference:string,text:string)=>({receipt:RECEIPT,run:'run_synthetic_recompose',source:'src:'+'a'.repeat(64),conditional_on_judgment:true,record:{case:{id:CASE_ID,node:'n/1',source_ref:'src:'+'a'.repeat(64)},atoms:[{id:'a6',kind:'expectation',quote_ref:reference,span:[0,6],text}],expectation_slots:[{slot:'e1',atom:'a6',evidence:[],knowledge_location:'has_verification_knowledge',proposal:null}]}});
+const proofFor=(reference:string,text:string)=>({receipt:RECEIPT,run:'run_synthetic_recompose',source:'src:'+'a'.repeat(64),conditional_on_judgment:true,record:{schema:'recompose-record@2',test_case_identifier:{id:CASE_ID,node:'n/1',source_ref:'src:'+'a'.repeat(64)},traceability:{source_atoms:[{id:'a6',kind:'expectation',quote_ref:reference,span:[0,6],text}]},expected_results:{statement:{text,quote_ref:reference,verbatim:true},method:null,slots:[{slot_id:'e1',atom_id:'a6',evidence_refs:[],knowledge_location:'has_verification_knowledge',proposal:null}]},preconditions:[],test_inputs:{actions:[]},open_issues:[]}});
 const withProof=()=>run({items:[{id:'doc:case-1',label:'合成用例',location:QUOTE.reference,fields:{recomposition:proofFor(QUOTE.reference,QUOTE.text)}}]});
 
 test('a plan that does not declare the recomposition it consumes gets the position and the values to copy', () => {
   const result=check(plan('doc:case-1'),withProof());
   assert.equal(result.ok,false);
   const own=result.problems.filter(row=>row.code==='missing_input');assert.equal(own.length,1,JSON.stringify(result.problems));
-  assert.equal(own[0]!.verdict,'unknown');
+  assert.equal(own[0]!.verdict,'inconc');
   has(own[0]!.message,'/slots/plan/0/data/recomposition',JSON.stringify(RECEIPT),JSON.stringify(CASE_ID),'/fields/recomposition','doc:case-1','"assertions":["1"]','下一步');
 });
 
@@ -75,7 +75,7 @@ test('the declaration that names an assertion the plan does not have is refuted 
   const data=goodData() as unknown as Record<string,unknown>;data.recomposition={receipt:RECEIPT,case_id:CASE_ID,slots:[{slot:'e1',assertions:['expect_1']}],rebindings:[]};
   const result=check(plan('doc:case-1',data as unknown as ReturnType<typeof goodData>),withProof());
   const own=result.problems.filter(row=>row.code==='case-compile.slots_invalid');assert.equal(own.length,1,JSON.stringify(result.problems));
-  assert.equal(own[0]!.verdict,'refute');
+  assert.equal(own[0]!.verdict,'fail');
   has(own[0]!.message,JSON.stringify('expect_1'),'允许：1','下一步');
 });
 

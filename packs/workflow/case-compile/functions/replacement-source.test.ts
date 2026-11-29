@@ -22,8 +22,14 @@ function subjectOf(planned:string,replacements:Array<{case:string;bed:string}>,r
   }
   return value;
 }
-const recordOf=(over:{adapted?:Array<Record<string,unknown>>;unknowns?:Array<Record<string,unknown>>;concretizations?:Array<Record<string,unknown>>;states?:Array<Record<string,unknown>>}={})=>({
-  case:{id:CASE_ID},atoms:[],expectation_slots:[],ledgers:{original:[],adapted:over.adapted??[],concretizations:over.concretizations??[],rebindings:[]},unknowns:over.unknowns??[],sources:{states:over.states??[]},
+const recordOf=(over:{adapted?:Array<Record<string,unknown>>;open_issues?:Array<Record<string,unknown>>;parameter_bindings?:Array<Record<string,unknown>>;preconditions?:Array<Record<string,unknown>>}={})=>({
+  schema:'recompose-record@2',
+  test_case_identifier:{id:CASE_ID},
+  traceability:{source_atoms:[]},
+  test_inputs:{actions:(over.adapted??[]).map((row,i)=>({atom_id:typeof row.atom==='string'?row.atom:`a${i+1}`,text:'',quote_ref:'ref',span:[0,0],adaptation:{action:row.action,commands:row.commands,adapted_text:row.text},parameter_bindings:i===0?(over.parameter_bindings??[]):[]}))},
+  expected_results:{slots:[]},
+  preconditions:over.preconditions??[],
+  open_issues:over.open_issues??[],
 });
 const adapted=(atom:string,...commands:string[])=>({atom,action:'structural_completion',commands,text:'补全前置'});
 const rows=(value:ReturnType<typeof subjectOf>)=>checkAddresses(value);
@@ -31,22 +37,22 @@ const refusals=(value:ReturnType<typeof subjectOf>)=>rows(value).filter(row=>row
 const has=(text:string,...parts:string[])=>{for(const part of parts)assert.ok(text.includes(part),`missing ${JSON.stringify(part)} in: ${text}`);};
 const lacks=(text:string,...parts:string[])=>{for(const part of parts)assert.ok(!text.includes(part),`unexpected ${JSON.stringify(part)} in: ${text}`);};
 
-test('the rule is unchanged: the author\'s address may be replaced, any other source is refused as a plan error, and nothing becomes unknown',()=>{
+test('the rule is unchanged: the author\'s address may be replaced, any other source is refused as a plan error, and nothing becomes inconc',()=>{
   const ok=rows(subjectOf(ON,[{case:AUTHORED,bed:ON}]));
-  assert.ok(!ok.some(row=>row.code==='case-compile.replacement_invalid'||row.verdict==='unknown'),JSON.stringify(ok));
+  assert.ok(!ok.some(row=>row.code==='case-compile.replacement_invalid'||row.verdict==='inconc'),JSON.stringify(ok));
   const placeholder=rows(subjectOf(ON,[{case:PLACEHOLDER,bed:ON}],recordOf({adapted:[adapted('a2',`show demo peer ${PLACEHOLDER}`)]})));
-  assert.deepEqual(placeholder.map(row=>[row.verdict,row.code,row.pointer]),[['refute','case-compile.replacement_invalid','/data/replacements/0']]);
+  assert.deepEqual(placeholder.map(row=>[row.verdict,row.code,row.pointer]),[['fail','case-compile.replacement_invalid','/data/replacements/0']]);
   const nothing=rows(subjectOf(ON,[{case:PLACEHOLDER,bed:ON}]));
-  assert.deepEqual(nothing.map(row=>[row.verdict,row.code,row.pointer]),[['refute','case-compile.replacement_invalid','/data/replacements/0']]);
+  assert.deepEqual(nothing.map(row=>[row.verdict,row.code,row.pointer]),[['fail','case-compile.replacement_invalid','/data/replacements/0']]);
 });
 
 test('a source that is an address of an adapted command of the recomposition record is said to be that, with the place in the record and the correct form',()=>{
   const value=subjectOf(ON,[{case:PLACEHOLDER,bed:ON}],recordOf({
     adapted:[adapted('a3','show demo peer 198.51.100.77'),adapted('a2',`show demo peer ${PLACEHOLDER}`)],
-    unknowns:[{missing:`按命令语法必填暂用文档保留地址 ${PLACEHOLDER}`,next_action:'脚本编写按测试环境替换'}],
+    open_issues:[{missing:`按命令语法必填暂用文档保留地址 ${PLACEHOLDER}`,next_action:'脚本编写按测试环境替换'}],
   }));
   const [row,...rest]=refusals(value);
-  assert.equal(rest.length,0);assert.equal(row.verdict,'refute');assert.equal(row.pointer,'/data/replacements/0');
+  assert.equal(rest.length,0);assert.equal(row.verdict,'fail');assert.equal(row.pointer,'/data/replacements/0');
   has(row.statement,
     `替换的来源 ${PLACEHOLDER} 不是作者命令里的地址`,
     '重组记录里暂用的文档保留地址',
@@ -54,28 +60,28 @@ test('a source that is an address of an adapted command of the recomposition rec
     `看到：{"case":"${PLACEHOLDER}","bed":"${ON}"}`,
     `允许：${AUTHORED}`,
     '这里解析出 1 个',
-    '作者动作 a2 的改写命令「show demo peer 203.0.113.9」（/ledgers/adapted/1/commands/0）',
+    '作者动作 a2 的改写命令「show demo peer 203.0.113.9」（/test_inputs/actions/1/adaptation/commands/0）',
     `下一步：删掉这一行；把测试环境清单里的地址 ${ON} 直接写进计划里原来写 ${PLACEHOLDER} 的步骤命令（该改写命令在计划里写成「show demo peer ${ON}」）；replacements 只留作者原文命令里的地址，没有就写 []`);
   lacks(row.statement,'a3','198.51.100.77','ipv4:');
 });
 
-test('an address that the record names only in a sentence of its unknowns is said to be named there, and the next step has no command to show',()=>{
+test('an address that the record names only in a sentence of its open_issues is said to be named there, and the next step has no command to show',()=>{
   const value=subjectOf(ON,[{case:PLACEHOLDER,bed:ON}],recordOf({
     adapted:[adapted('a2','show demo peer 198.51.100.77')],
-    unknowns:[{missing:'无关',next_action:'无关'},{missing:`主设备与对端的 IP 与名称`,next_action:`暂用 RFC5737 文档保留地址（${PLACEHOLDER}/203.0.113.10）示意；由脚本编写按测试环境替换为实际地址`}],
+    open_issues:[{missing:'无关',next_action:'无关'},{missing:`主设备与对端的 IP 与名称`,next_action:`暂用 RFC5737 文档保留地址（${PLACEHOLDER}/203.0.113.10）示意；由脚本编写按测试环境替换为实际地址`}],
   }));
   const [row]=refusals(value);
-  has(row.statement,'重组记录里暂用的文档保留地址','unknowns 第 2 条（/unknowns/1/next_action）写着「','暂用 RFC5737 文档保留地址（203.0.113.9/203.0.113.10）示意','不在任何改写命令里',`把测试环境清单里的地址 ${ON} 直接写进计划里用到这个地址的步骤命令的地址参数`,'没有就写 []');
+  has(row.statement,'重组记录里暂用的文档保留地址','open_issues 第 2 条（/open_issues/1/next_action）写着「','暂用 RFC5737 文档保留地址（203.0.113.9/203.0.113.10）示意','不在任何改写命令里',`把测试环境清单里的地址 ${ON} 直接写进计划里用到这个地址的步骤命令的地址参数`,'没有就写 []');
   lacks(row.statement,'作者动作','该改写命令');
 });
 
 test('an address that only starts like one the record names is not claimed to come from it',()=>{
   const value=subjectOf(ON,[{case:'203.0.113.9',bed:ON}],recordOf({
     adapted:[adapted('a2','show demo peer 203.0.113.99')],
-    unknowns:[{missing:'暂用 203.0.113.90 和 203.0.113.9.5',next_action:'按测试环境替换'}],
+    open_issues:[{missing:'暂用 203.0.113.90 和 203.0.113.9.5',next_action:'按测试环境替换'}],
   }));
   const [row]=refusals(value);
-  lacks(row.statement,'重组记录','改写命令','unknowns');
+  lacks(row.statement,'重组记录','改写命令','open_issues');
   has(row.statement,'替换的来源 203.0.113.9 不是作者命令里的地址','位置：/slots/plan/0/data/replacements/0','看到：','允许：198.51.100.7','下一步：删掉这一行');
 });
 
@@ -109,5 +115,5 @@ test('the refusal text is only text: the plan is not rewritten and the other fin
   assert.equal(JSON.stringify(value.subject.data),before);
   assert.equal(all.length,1,JSON.stringify(all));
   const family=rows(subjectOf(ON,[{case:PLACEHOLDER6,bed:ON}],recordOf({adapted:[adapted('a2',`show demo peer6 ${PLACEHOLDER6}`)]})));
-  assert.deepEqual(family.map(row=>[row.verdict,row.code,row.pointer]),[['refute','case-compile.replacement_invalid','/data/replacements/0'],['refute','case-compile.replacement_invalid','/data/replacements/0']],'a mapping across address families and a source that is no author address are two findings of one row, as before');
+  assert.deepEqual(family.map(row=>[row.verdict,row.code,row.pointer]),[['fail','case-compile.replacement_invalid','/data/replacements/0'],['fail','case-compile.replacement_invalid','/data/replacements/0']],'a mapping across address families and a source that is no author address are two findings of one row, as before');
 });

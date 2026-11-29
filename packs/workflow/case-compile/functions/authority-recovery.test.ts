@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { authorityRecovery, humanGapLocation } from './typed-authority.ts';
 test('authority recovery describes declared pointer structure and retains raw machine evidence',()=>{
-  const gaps=[{document:'blocks',pointer:'/blocks/1/call/args/0/command_parameters/2',message:'合成缺口',verdict:'unknown' as const}];
+  const gaps=[{document:'blocks',pointer:'/blocks/1/call/args/0/command_parameters/2',message:'合成缺口',verdict:'inconc' as const}];
   const original=JSON.stringify(gaps), output=authorityRecovery(gaps);
   assert.ok(output.includes('第 2 块调用步骤第 1 个参数的第 3 个命令参数'));
   assert.ok(output.includes('合成缺口'));assert.ok(output.includes('重新生成该构建的手册和命令树'));

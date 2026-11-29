@@ -129,12 +129,12 @@
   },
   "expect": [
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "core.structure.type_mismatch",
       "item": "sample:c1"
     },
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "core.structure.type_mismatch",
       "item": "sample:c2"
     }

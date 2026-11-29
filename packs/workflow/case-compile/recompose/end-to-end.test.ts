@@ -57,7 +57,7 @@ test('a product publication, genuine independent adjudication and append-only re
         assert.ok(auth.production);
         const authorityRun = auth.answer.run!;
         assert.equal(authorityRun.requirements[0].key, 'authority');
-        assert.ok(auth.production!.result.cross_item.some(c => c.requirement === 'authority' && c.statement.verdict === 'support'), JSON.stringify(auth.production));
+        assert.ok(auth.production!.result.cross_item.some(c => c.requirement === 'authority' && c.statement.verdict === 'pass'), JSON.stringify(auth.production));
         const authRecord = (await h.kit.store.find({ kind: 'run', key: INDEX.runId, value: authorityRun.run })).items[0], authResult = (await h.kit.store.find({ kind: 'validation_result', key: INDEX.resultRun, value: authorityRun.run, newestFirst: true })).items[0];
         await h.kit.authorizations.share(h.admin, authorityRun.run, [h.alice.id]);
         const external = 'agile:mindmap:synthetic-recompose', source = fixtureText('author-pass.km.json');
@@ -69,12 +69,12 @@ test('a product publication, genuine independent adjudication and append-only re
         const first = await h.service.startRunDetailed(h.alice, { ...start, pack: 'recompose', inputs, parameters: { case_depths: [1] } }, call());
         assert.equal(first.answer.call_result, 'ok', JSON.stringify(first.answer.errors));
         const original = first.answer.run!;
-        const record = fixtureJson('recompose-pass.json'), quotes = record.atoms.map((a: any) => ({ reference: a.quote_ref, text: a.text }));
+        const record = fixtureJson('recompose-pass.json'), quotes = record.traceability.source_atoms.map((a: any) => ({ reference: a.quote_ref, text: a.text }));
         for (const name of evidenceNames) {
             const bytes = fixtureText(name);
             quotes.push({ reference: 'src:' + sha(bytes), text: bytes });
             if (name === 'declarations.json') {
-                const ref = record.ledgers.adapted[0].equivalence_refs[0];
+                const ref = record.test_inputs.actions[0].adaptation.equivalence_refs[0];
                 quotes.push({ reference: ref, text: (await jsonParser.parse(Buffer.from(bytes), {}).locate('p/parameters/0'))!.text! });
             }
         }
@@ -94,16 +94,16 @@ test('a product publication, genuine independent adjudication and append-only re
         const second = await h.service.startRunDetailed(h.alice, { ...start, pack: 'recompose', predecessor: original.run, inputs: { ...inputs, review_run: { reference: 'rec:' + reviewRun.digest }, review_result: { reference: 'rec:' + reviewResult.digest }, previous_run: { reference: 'rec:' + oldRun.digest }, previous_result: { reference: 'rec:' + oldResult.digest } }, parameters: { case_depths: [1] } }, call());
         assert.equal(second.answer.call_result, 'ok', JSON.stringify(second.answer.errors));
         record.predecessor = original.run;
-        for (const state of record.sources.states)
+        for (const state of record.preconditions)
             state.adjudicated_by = 'rec:' + reviewResult.digest;
         const done = await h.service.submitResult(h.alice, submit(second.answer.run!.run, second.answer.run!.items[0].id, record), call());
         assert.equal(done.acceptance, 'accepted', JSON.stringify(done.errors));
         assert.ok(Object.values(done.result!.partitions).flat().every(i => i.requirements.every(r => r.status === 'satisfied')), JSON.stringify(done.result));
-        assert.ok(done.result!.cross_item.some(c => c.requirement === 'full_set' && c.statement.verdict === 'support'));
+        assert.ok(done.result!.cross_item.some(c => c.requirement === 'full_set' && c.statement.verdict === 'pass'));
         const saved = (await h.kit.store.find({ kind: 'run', key: INDEX.runId, value: second.answer.run!.run })).items[0], result = (await h.kit.store.find({ kind: 'validation_result', key: INDEX.resultRun, value: second.answer.run!.run, newestFirst: true })).items[0];
-        const bound = (kind: string, entry: any) => ({ external: null, meta: { kind, record: entry.digest }, model: { kind, body: entry.body } }), proof = admittedRecomposition(bound('run', saved), bound('validation_result', result), { product: 'orbit', root: build.root, product_pack_digest: product.version.digest }, record.case.source_ref, record.case.node);
+        const bound = (kind: string, entry: any) => ({ external: null, meta: { kind, record: entry.digest }, model: { kind, body: entry.body } }), proof = admittedRecomposition(bound('run', saved), bound('validation_result', result), { product: 'orbit', root: build.root, product_pack_digest: product.version.digest }, record.test_case_identifier.source_ref, record.test_case_identifier.node);
         assert.ok(proof);
-        assert.equal(proof.record.status, 'complete');
+        assert.equal(proof.record.status, 'pass');
         assert.equal((await h.service.getRun(h.alice, original.run))!.run.predecessor, undefined);
         assert.equal((saved.body as any).predecessor, original.run);
         // Consume the exact admitted case, then perform B1 criterion review, client export and successor workbook verification.
@@ -118,14 +118,14 @@ test('a product publication, genuine independent adjudication and append-only re
         for (const [name, value] of Object.entries({ contract, profile, inventory: runtime.inventory }))
             put('doc:doc:b2-' + name, JSON.stringify(value));
         const compileInputs = { subject: { external }, contract: { external: 'doc:doc:b2-contract' }, profile: { external: 'doc:doc:b2-profile' }, inventory: { external: 'doc:doc:b2-inventory' }, recomposition_run: { reference: 'rec:' + saved.digest }, recomposition_result: { reference: 'rec:' + result.digest } };
-        const compileParameters = { autoid: record.case.id, pipeline: 'recomposed' };
+        const compileParameters = { autoid: record.test_case_identifier.id, pipeline: 'recomposed' };
         const planStarted = await h.service.startRunDetailed(h.alice, { ...start, pack: 'case-compile', inputs: compileInputs, parameters: compileParameters }, call());
         assert.equal(planStarted.answer.call_result, 'ok', JSON.stringify(planStarted.answer.errors));
-        const expected = record.contract.expectation, quote = { reference: expected.quote_ref, text: expected.text }, criterion = { id: 'interval_literal', expectation: quote.reference, quote, kind: 'literal', operator: 'abs_found', literal: 'interval=5', rationale: '合成模型选择可观察间隔字段，交独立复核', scope_root: build.root };
-        const data = blockPlan([{ kind: 'CONFIG', id: 'configure', call: blockCall('widget health interval pool1 5'), author_step_refs: record.atoms.filter((atom: any) => atom.kind === 'action').map((atom: any) => atom.id) }, { kind: 'OBSERVE_ASSERT', id: 'observe', call: blockCall('show health pool1'), assertions: [{ id: 'assert_interval', output: 'observe', op: 'abs_found', literal: 'interval=5', quote, expectation: quote.reference, criterion: criterion.id }] }, { kind: 'CONFIG', id: 'cleanup', cleanup: true, call: blockCall('no widget health interval pool1') }], [{ expectation: quote.reference, status: 'asserted', assertions: ['assert_interval'] }]);
+        const expected = record.expected_results.statement, quote = { reference: expected.quote_ref, text: expected.text }, criterion = { id: 'interval_literal', expectation: quote.reference, quote, kind: 'literal', operator: 'abs_found', literal: 'interval=5', rationale: '合成模型选择可观察间隔字段，交独立复核', scope_root: build.root };
+        const data = blockPlan([{ kind: 'CONFIG', id: 'configure', call: blockCall('widget health interval pool1 5'), author_step_refs: record.traceability.source_atoms.filter((atom: any) => atom.kind === 'action').map((atom: any) => atom.id) }, { kind: 'OBSERVE_ASSERT', id: 'observe', call: blockCall('show health pool1'), assertions: [{ id: 'assert_interval', output: 'observe', op: 'abs_found', literal: 'interval=5', quote, expectation: quote.reference, criterion: criterion.id }] }, { kind: 'CONFIG', id: 'cleanup', cleanup: true, call: blockCall('no widget health interval pool1') }], [{ expectation: quote.reference, status: 'asserted', assertions: ['assert_interval'] }]);
         data.criteria = [criterion];
         data.block_context = { preconditions: [], causal_links: [{ from: 'configure', to: 'observe', quote }], responders: [] };
-        data.recomposition = { receipt: 'rec:' + result.digest, case_id: record.case.id, slots: [{ slot: 'e1', assertions: ['assert_interval'] }], rebindings: [] };
+        data.recomposition = { receipt: 'rec:' + result.digest, case_id: record.test_case_identifier.id, slots: [{ slot: 'e1', assertions: ['assert_interval'] }], rebindings: [] };
         const planSubmission = (run: any) => ({ run: run.run, model: 'scripted-compiler', items: [{ item: run.items[0].id, handling: 'handled' as const, slots: { plan: [{ text: '合成编写消费已受理重组', quotes: [quote], data }] } }] });
         const planDraft = await h.service.submitResult(h.alice, planSubmission(planStarted.answer.run!), call());
         assert.equal(planDraft.acceptance, 'accepted', JSON.stringify(planDraft.errors));
@@ -135,7 +135,7 @@ test('a product publication, genuine independent adjudication and append-only re
         assert.equal(publishedReview.ok, true, JSON.stringify(publishedReview));
         await h.registry.assign(h.admin, h.admin.id, 'case-compile-criterion-review');
         const planRecord = (await h.kit.store.find({ kind: 'submission', key: INDEX.submissionRun, value: planStarted.answer.run!.run })).items[0];
-        const criterionRun = await h.service.startRunDetailed(h.admin, { pack: 'case-compile-criterion-review', predecessor: planStarted.answer.run!.run, inputs: { declaration: { reference: 'rec:' + planRecord.digest }, evidence: [{ reference: record.case.source_ref }] } }, call());
+        const criterionRun = await h.service.startRunDetailed(h.admin, { pack: 'case-compile-criterion-review', predecessor: planStarted.answer.run!.run, inputs: { declaration: { reference: 'rec:' + planRecord.digest }, evidence: [{ reference: record.test_case_identifier.source_ref }] } }, call());
         assert.equal(criterionRun.answer.call_result, 'ok', JSON.stringify(criterionRun.answer.errors));
         const criterionResult = await h.service.submitResult(h.admin, { run: criterionRun.answer.run!.run, model: 'scripted-criterion-reviewer', items: criterionRun.answer.run!.items.map(i => ({ item: i.id, handling: 'handled', slots: { review: [{ code: 'accept', text: '合成判据独立复核', location: i.location, quotes: [quote], data: { reason: '合成输出字段忠实覆盖原期望' } }] } })) }, call());
         assert.equal(criterionResult.acceptance, 'accepted', JSON.stringify(criterionResult.errors));
@@ -166,10 +166,10 @@ test('a product publication, genuine independent adjudication and append-only re
         const partsRun = partsStart.answer.run!;
         const parts: any[] = [];
         for (const [index, name] of ['pass', 'underdetermined'].entries()) {
-            const r = fixtureJson('recompose-' + name + '.json'), old = r.case.source_ref;
+            const r = fixtureJson('recompose-' + name + '.json'), old = r.test_case_identifier.source_ref;
             const replace = (value: any): any => typeof value === 'string' && (value === old || value.startsWith(old + '/')) ? multiRef + value.slice(old.length) : Array.isArray(value) ? value.map(replace) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, replace(v)])) : value;
             const next = replace(r);
-            const q = [...quotes.filter((v: any) => !v.reference.startsWith(record.case.source_ref)), ...next.atoms.map((a: any) => ({ reference: a.quote_ref, text: a.text }))];
+            const q = [...quotes.filter((v: any) => !v.reference.startsWith(record.test_case_identifier.source_ref)), ...next.traceability.source_atoms.map((a: any) => ({ reference: a.quote_ref, text: a.text }))];
             parts.push({ run: partsRun.run, model: 'scripted-recomposer', items: [{ item: partsRun.items[index].id, handling: 'handled', slots: { record: [{ text: '合成逐案候选', quotes: q, data: next }] } }] });
             const aggregate = assembleRecompose({ run: partsRun }, parts, 'scripted-recomposer');
             assert.equal(aggregate.draft.items.length, 2);
@@ -177,9 +177,9 @@ test('a product publication, genuine independent adjudication and append-only re
             assert.equal(partial.acceptance, 'accepted', JSON.stringify(partial.errors));
             assert.equal(partial.result!.rounds.used, 0, JSON.stringify(partial.errors));
             if (index === 0)
-                assert.ok(partial.result!.cross_item.some(c => c.requirement === 'full_set' && c.statement.verdict === 'unknown'));
+                assert.ok(partial.result!.cross_item.some(c => c.requirement === 'full_set' && c.statement.verdict === 'inconc'));
             else
-                assert.ok(partial.result!.cross_item.some(c => c.requirement === 'full_set' && c.statement.verdict === 'support'));
+                assert.ok(partial.result!.cross_item.some(c => c.requirement === 'full_set' && c.statement.verdict === 'pass'));
         }
         const storedParts = await h.kit.store.find({ kind: 'submission', key: INDEX.submissionRun, value: partsRun.run });
         assert.equal(storedParts.items.length, 2);
@@ -195,16 +195,16 @@ test('a product publication, genuine independent adjudication and append-only re
             const sub = await h.service.submitResult(h.alice, submissionFor(threeRun as any, threeFiles.slice(0, k), 'scripted-recomposer', true) as any, call());
             assert.equal(sub.acceptance, 'accepted', JSON.stringify(sub.errors));
             assert.equal(sub.result!.rounds.used, 0, `partial step ${k}/3 must spend zero repair rounds`);
-            assert.ok(sub.result!.cross_item.some(c => c.requirement === 'full_set' && c.statement.verdict === (k < threeRun.items.length ? 'unknown' : 'support')));
+            assert.ok(sub.result!.cross_item.some(c => c.requirement === 'full_set' && c.statement.verdict === (k < threeRun.items.length ? 'inconc' : 'pass')));
         }
         const wholeStart = await h.service.startRunDetailed(h.alice, { ...start, pack: 'recompose', inputs: { subject: { external: multiExternal } }, parameters: { case_depths: [1] } }, call());
         assert.equal(wholeStart.answer.call_result, 'ok', JSON.stringify(wholeStart.answer.errors));
         const wholeRun = wholeStart.answer.run!;
-        const files = wholeRun.items.map((item: any, index: number) => ({ item: item.id, method: { kind: 'recomposed', text: '从作者动作取验证方法', sources: [item.fields.atoms[0].reference], basis: '合成依据' }, ...(index === 1 ? { states: [{ atom: item.fields.atoms[0].id, state: 'missing_prerequisite', reason: '功能默认关闭', prerequisites: ['先打开功能'] }] } : {}) }));
+        const files = wholeRun.items.map((item: any, index: number) => ({ item: item.id, method: { kind: 'recomposed', text: '从作者动作取验证方法', sources: [item.fields.atoms[0].reference], basis: '合成依据' }, ...(index === 1 ? { preconditions: [{ atom_id: item.fields.atoms[0].id, adjudication_state: 'missing_prerequisite', summary: '功能默认关闭', source_refs: ['先打开功能'] }] } : {}) }));
         const whole = await h.service.submitResult(h.alice, submissionFor(wholeRun as any, files, 'scripted-recomposer') as any, call());
         assert.equal(whole.acceptance, 'accepted', JSON.stringify(whole.errors));
         assert.ok(Object.values(whole.result!.partitions).flat().every(i => i.requirements.every(r => r.status === 'satisfied')), JSON.stringify(whole.result));
-        assert.ok(whole.result!.cross_item.some(c => c.requirement === 'full_set' && c.statement.verdict === 'support'));
+        assert.ok(whole.result!.cross_item.some(c => c.requirement === 'full_set' && c.statement.verdict === 'pass'));
         const wholeRecord = (await h.kit.store.find({ kind: 'run', key: INDEX.runId, value: wholeRun.run })).items[0];
         const compiled = await h.service.startRunDetailed(h.alice, { ...start, pack: 'case-compile', inputs: { ...compileInputs, subject: { external: multiExternal }, recomposition_run: { reference: 'rec:' + wholeRecord.digest }, recomposition_result: { run: wholeRun.run } }, parameters: {} }, call());
         assert.equal(compiled.answer.call_result, 'ok', JSON.stringify(compiled.answer.errors));
@@ -218,8 +218,8 @@ test('a product publication, genuine independent adjudication and append-only re
         const compiledLate = await lateOf(compiled.answer.run!);
         const carried = compiled.answer.run!.items.map((item: any) => compiledLate(item)?.recomposition);
         assert.equal(carried.length, wholeRun.items.length);
-        assert.ok(carried.every((proof: any) => proof?.record?.status === 'complete'), JSON.stringify(carried));
-        assert.equal(carried[1].record.sources.states[0].state, 'missing_prerequisite');
+        assert.ok(carried.every((proof: any) => proof?.record?.status === 'pass'), JSON.stringify(carried));
+        assert.equal(carried[1].record.preconditions[0].adjudication_state, 'missing_prerequisite');
 
         const firstId = String((wholeRun.items[0] as any).fields.case_id), secondId = String((wholeRun.items[1] as any).fields.case_id);
         const scopedStart = await h.service.startRunDetailed(h.alice, { ...start, pack: 'recompose', inputs: { subject: { external: multiExternal } }, parameters: { case_depths: [1], scope: { words: '本次仅范围验证第一条', cases: [firstId] } } }, call());
@@ -229,7 +229,7 @@ test('a product publication, genuine independent adjudication and append-only re
         const scopedFile = { item: (scopedRun.items[0] as any).id, method: { kind: 'recomposed', text: '从作者动作取验证方法', sources: [(scopedRun.items[0] as any).fields.atoms[0].reference], basis: '合成范围验证' } };
         const scopedDone = await h.service.submitResult(h.alice, submissionFor(scopedRun as any, [scopedFile], 'scripted-recomposer') as any, call());
         assert.equal(scopedDone.acceptance, 'accepted', JSON.stringify(scopedDone.errors));
-        assert.ok(scopedDone.result!.cross_item.some(c => c.requirement === 'full_set' && c.statement.verdict === 'support'));
+        assert.ok(scopedDone.result!.cross_item.some(c => c.requirement === 'full_set' && c.statement.verdict === 'pass'));
         const scopedRecord = (await h.kit.store.find({ kind: 'run', key: INDEX.runId, value: scopedRun.run })).items[0];
         assert.equal((scopedRecord.body as any).sources.find((s: any) => s.slot === 'subject')?.reference, multiRef, 'full mindmap digest stays bound as context');
         const recomposeGroup = (scopedRecord.body as any).groups.find((g: any) => g.kind === 'recompose-scope@1');
@@ -247,7 +247,7 @@ test('a product publication, genuine independent adjudication and append-only re
         const matchingCompile = await h.service.startRunDetailed(h.alice, { ...start, pack: 'case-compile', inputs: scopedCompileInputs, parameters: { pipeline: 'recomposed', scope: { words: '本次仅范围验证第一条', cases: [firstId] } } }, call());
         assert.equal(matchingCompile.answer.call_result, 'ok', JSON.stringify(matchingCompile.answer.errors));
         assert.deepEqual(matchingCompile.answer.run!.items.map((i: any) => i.fields.autoid), [firstId]);
-        assert.equal((await lateOf(matchingCompile.answer.run!))(matchingCompile.answer.run!.items[0])?.recomposition?.record?.status, 'complete');
+        assert.equal((await lateOf(matchingCompile.answer.run!))(matchingCompile.answer.run!.items[0])?.recomposition?.record?.status, 'pass');
 
         const bothScope = { words: '本次范围是这两条', cases: [firstId, secondId] };
         const bothStart = await h.service.startRunDetailed(h.alice, { ...start, pack: 'recompose', inputs: { subject: { external: multiExternal } }, parameters: { case_depths: [1], scope: bothScope } }, call());

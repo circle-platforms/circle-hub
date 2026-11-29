@@ -108,9 +108,9 @@ export type LocateAnswer = {
  * failed (check error, a pack defect), or a declaration conflict. `brief` says why in a few words (empty for support).
  */
 export type Judgment =
-  | { verdict: Extract<Verdict, 'support'>; statement: string; brief: string }
-  | { verdict: Extract<Verdict, 'unknown'>; reason: Extract<Reason, 'missing_input' | 'check_error'>; missing?: string; statement: string; brief: string }
-  | { verdict: Extract<Verdict, 'refute'>; code: string; statement: string; brief: string };
+  | { verdict: Extract<Verdict, 'pass'>; statement: string; brief: string }
+  | { verdict: Extract<Verdict, 'inconc'>; reason: Extract<Reason, 'missing_input' | 'check_error'>; missing?: string; statement: string; brief: string }
+  | { verdict: Extract<Verdict, 'fail'>; code: string; statement: string; brief: string };
 
 /** A mind-map document as the projection reads it from its bound input. */
 export type LocatedDocument = {

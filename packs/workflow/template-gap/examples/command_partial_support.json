@@ -1084,7 +1084,7 @@
     "id": "command_partial_support",
     "source": "author",
     "check": "command_coverage",
-    "note": "来源不全但已知九类齐全：保留支持并追加文档缺输入；完整反例不能假报覆盖完整",
+    "note": "来源不全但已知九类齐全：保留通过并追加文档缺输入；完整反例不能假报覆盖完整",
     "subject": {
       "source": {
         "sha256": "6024f7b255159f88191fab5e85dd5dc4f8a50b402a2d93823fe3404c232ff300",
@@ -1921,12 +1921,12 @@
     },
     "expect": [
       {
-        "verdict": "support",
+        "verdict": "pass",
         "item": "900001",
         "tier": "advisory"
       },
       {
-        "verdict": "unknown",
+        "verdict": "inconc",
         "reason": "missing_input",
         "item": "900001",
         "tier": "advisory"
@@ -1937,7 +1937,7 @@
     "id": "command_partial_support_restored",
     "source": "author",
     "check": "command_coverage",
-    "note": "来源不全但已知九类齐全：保留支持并追加文档缺输入；完整反例不能假报覆盖完整",
+    "note": "来源不全但已知九类齐全：保留通过并追加文档缺输入；完整反例不能假报覆盖完整",
     "subject": {
       "source": {
         "sha256": "6024f7b255159f88191fab5e85dd5dc4f8a50b402a2d93823fe3404c232ff300",
@@ -2774,7 +2774,7 @@
     },
     "expect": [
       {
-        "verdict": "support",
+        "verdict": "pass",
         "item": "900001",
         "tier": "advisory"
       }

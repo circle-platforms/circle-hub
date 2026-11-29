@@ -92,7 +92,7 @@ test('three device rounds end-to-end: segmented merge, pipeline.ts note, --state
   }
 });
 
-const assembled = (cases: number, delivered: number) => ({ code: 0, out: JSON.stringify({ out: 'delivery-1', totals: { cases, delivered, failed: cases - delivered, unsettled: 0, unrun: 0 }, files: { 'case.xlsx': 'a'.repeat(64) }, runs: [], added_runs: [], hints: [], booking: { run: BOOKING, state: 'released' }, reply: '原始脑图共 ' + cases + ' 条用例：生成成功 ' + delivered + ' 条，失败 ' + (cases - delivered) + ' 条。', message: '交付目录已组好', cases: [] }) });
+const assembled = (cases: number, accepted: number) => ({ code: 0, out: JSON.stringify({ out: 'delivery-1', totals: { cases, accepted, failed: cases - accepted, unsettled: 0, unrun: 0 }, files: { 'case.xlsx': 'a'.repeat(64) }, runs: [], added_runs: [], hints: [], booking: { run: BOOKING, state: 'released' }, reply: '原始脑图共 ' + cases + ' 条用例：生成成功 ' + accepted + ' 条，失败 ' + (cases - accepted) + ' 条。', message: '交付目录已组好', cases: [] }) });
 
 test('max device rounds, delivery volume exclusion, and single-case --autoid forwarding work accurately', async () => {
   const maxWorld = await makeWorld({ verdict: () => 'fail', assemble: () => assembled(1, 0) }), rMax = await maxWorld.run(startArgs());
@@ -318,7 +318,7 @@ test('Batch 3 09-6, 12-2 & 12-5: multi-batch compile, clarification_batch forwar
       code: 0,
       out: JSON.stringify({
         out: words[words.indexOf('--out') + 1],
-        totals: { cases: 5, delivered: 5, failed: 0, unsettled: 0, unrun: 0 },
+        totals: { cases: 5, accepted: 5, failed: 0, unsettled: 0, unrun: 0 },
         files: { 'case.xlsx': 'd'.repeat(64) },
         runs: words[words.indexOf('--runs') + 1]!.split(','),
         added_runs: [],

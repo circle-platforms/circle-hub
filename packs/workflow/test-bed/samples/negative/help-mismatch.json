@@ -91,7 +91,7 @@
   },
   "expect": [
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "test-bed.help_mismatch",
       "tier": "advisory"
     }

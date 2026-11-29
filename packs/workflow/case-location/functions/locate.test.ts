@@ -29,7 +29,7 @@ type Row = {
     module: string | null;
     source: VersionSource;
     confidence: Confidence;
-    verdict: 'support' | 'unknown' | 'refute';
+    verdict: 'pass' | 'inconc' | 'fail';
     conflict_code?: string;
     build?: string | null;
     /** Default: folders when there is a build date, else none. */
@@ -54,7 +54,7 @@ type Row = {
 const FAMY: Row['expect']['product'] = ['famx', 'FAMY'];
 const FAMX: Row['expect']['product'] = ['famx', 'FAMX'];
 const FULL = [P0, '060：10.6.1', '004：10.6.1-R2-2026/7', 'SSL'];
-const LOCATED = { product: FAMY, version: '10.6.1', line: '10.6.1', train: '10.6.1-R2-2026/7', module: 'SSL', source: 'folders', confidence: 'high', verdict: 'support' } as const;
+const LOCATED = { product: FAMY, version: '10.6.1', line: '10.6.1', train: '10.6.1-R2-2026/7', module: 'SSL', source: 'folders', confidence: 'high', verdict: 'pass' } as const;
 const NESTED = [P0, '010：9.8', '020：10.6', '101：10.6-主线-2026/01', 'SLB'];
 
 const ROWS: Row[] = [
@@ -65,35 +65,35 @@ const ROWS: Row[] = [
     root: 'FAMY',
     ancestors: [P0, '070：10.7.0', 'a10：10.7.0-BANK-20260625', 'WebUI'],
     title: '需求20931 证书链校验',
-    expect: { product: FAMY, version: '10.7.0', line: '10.7.0', train: '10.7.0-BANK-20260625', module: 'WebUI', source: 'folders', confidence: 'high', verdict: 'support', requirements: [] },
+    expect: { product: FAMY, version: '10.7.0', line: '10.7.0', train: '10.7.0-BANK-20260625', module: 'WebUI', source: 'folders', confidence: 'high', verdict: 'pass', requirements: [] },
   },
   {
     id: 'spaced-train-grouped-prefix',
     root: 'FAMY',
     ancestors: [P0, '030：10.6.2', '301：10.6.2 主线SY DEMOOS12-2026/08/02', '000-001-002：HA'],
     title: 'HA 切换',
-    expect: { product: FAMY, version: '10.6.2', line: '10.6.2', train: '10.6.2 主线SY DEMOOS12-2026/08/02', module: 'HA', source: 'folders', confidence: 'high', verdict: 'support' },
+    expect: { product: FAMY, version: '10.6.2', line: '10.6.2', train: '10.6.2 主线SY DEMOOS12-2026/08/02', module: 'HA', source: 'folders', confidence: 'high', verdict: 'pass' },
   },
   {
     id: 'full-width',
     root: 'FAMY',
     ancestors: [P0, '０６０：１０.６.１', '００４：１０.６.１－Ｒ１－２０２６/７', '认证'],
     title: 'Story#20777 认证方式',
-    expect: { product: FAMY, version: null, line: null, train: null, module: null, source: 'none', confidence: 'none', verdict: 'unknown', requirements: [] },
+    expect: { product: FAMY, version: null, line: null, train: null, module: null, source: 'none', confidence: 'none', verdict: 'inconc', requirements: [] },
   },
   {
     id: 'line-only',
     root: 'FAMY',
     ancestors: [P0, '060：10.6.1', 'SSL'],
     title: 'SSL 卸载',
-    expect: { product: FAMY, version: '10.6.1', line: '10.6.1', train: null, module: null, source: 'folders', confidence: 'high', verdict: 'unknown', note: '没有发布火车' },
+    expect: { product: FAMY, version: '10.6.1', line: '10.6.1', train: null, module: null, source: 'folders', confidence: 'high', verdict: 'inconc', note: '没有发布火车' },
   },
   {
     id: 'train-without-line',
     root: 'FAMY',
     ancestors: [P0, '004：10.6.1-R2-2026/7', 'SLB'],
     title: '61001-会话保持',
-    expect: { product: FAMY, version: '10.6.1', line: '10.6.1', train: '10.6.1-R2-2026/7', module: 'SLB', source: 'folders', confidence: 'high', verdict: 'support', unclassified: [], note: '版本线取自发布火车' },
+    expect: { product: FAMY, version: '10.6.1', line: '10.6.1', train: '10.6.1-R2-2026/7', module: 'SLB', source: 'folders', confidence: 'high', verdict: 'pass', unclassified: [], note: '版本线取自发布火车' },
   },
   // Deeper functional folders only quote versions.
   { id: 'deeper-quote', root: 'FAMY', ancestors: [...FULL, '10.7.3 迁移回归'], title: 'bug 61234 证书迁移', expect: { ...LOCATED, defects: [] } }, // 更深一层的目录不在声明的层级里，整段标签不读，也就没有“只当引用”的说明
@@ -111,28 +111,28 @@ const ROWS: Row[] = [
     root: 'FAMY',
     ancestors: [P0, 'V10.7.0'],
     title: '专项',
-    expect: { product: FAMY, version: '10.7.0', line: null, train: null, module: null, source: 'folders', confidence: 'high', verdict: 'unknown' },
+    expect: { product: FAMY, version: '10.7.0', line: null, train: null, module: null, source: 'folders', confidence: 'high', verdict: 'inconc' },
   },
   {
     id: 'pure-version-label-with-a-name',
     root: 'FAMY',
     ancestors: [P0, 'FAMY_10.7.3'],
     title: '补丁验证',
-    expect: { product: FAMY, version: '10.7.3', line: null, train: null, module: null, source: 'folders', confidence: 'high', verdict: 'unknown' },
+    expect: { product: FAMY, version: '10.7.3', line: null, train: null, module: null, source: 'folders', confidence: 'high', verdict: 'inconc' },
   },
   {
     id: 'folder-with-build-number',
     root: 'FAMY',
     ancestors: [P0, 'FAMY_10.6.1.57_专项'],
     title: '专项回归',
-    expect: { product: FAMY, version: null, line: null, train: null, module: null, source: 'none', confidence: 'none', verdict: 'unknown', build_names: [], brief: '没有版本层，发布火车层未知，模块层未知' },
+    expect: { product: FAMY, version: null, line: null, train: null, module: null, source: 'none', confidence: 'none', verdict: 'inconc', build_names: [], brief: '没有版本层，发布火车层未知，模块层未知' },
   },
   {
     id: 'v-prefix-among-words',
     root: 'FAMY',
     ancestors: [P0, 'V10.7.0 专项测试'],
     title: '专项',
-    expect: { product: FAMY, version: null, line: null, train: null, module: null, source: 'none', confidence: 'none', verdict: 'unknown', brief: '没有版本层，发布火车层未知，模块层未知' },
+    expect: { product: FAMY, version: null, line: null, train: null, module: null, source: 'none', confidence: 'none', verdict: 'inconc', brief: '没有版本层，发布火车层未知，模块层未知' },
   },
   // A version only in the title is a reference version.
   {
@@ -140,7 +140,7 @@ const ROWS: Row[] = [
     root: 'FAMY',
     ancestors: [P0, '专项', 'SSL'],
     title: 'FAMY 10.6.2.31 升级兼容',
-    expect: { product: FAMY, version: null, line: null, train: null, module: null, source: 'none', confidence: 'none', verdict: 'unknown', build_names: [], brief: '没有版本层，发布火车层未知，模块层未知' },
+    expect: { product: FAMY, version: null, line: null, train: null, module: null, source: 'none', confidence: 'none', verdict: 'inconc', build_names: [], brief: '没有版本层，发布火车层未知，模块层未知' },
   },
   // The FAMX-named root has no version level: version unknown, not an error.
   {
@@ -148,14 +148,14 @@ const ROWS: Row[] = [
     root: 'FAMX',
     ancestors: ['通用用例', '基础功能'],
     title: '设备基础配置',
-    expect: { product: FAMX, version: null, line: null, train: null, module: null, source: 'none', confidence: 'none', verdict: 'unknown', brief: '没有版本层' },
+    expect: { product: FAMX, version: null, line: null, train: null, module: null, source: 'none', confidence: 'none', verdict: 'inconc', brief: '没有版本层' },
   },
   {
     id: 'famx-root-direct',
     root: 'FAMX',
     ancestors: [],
     title: 'bug to case 90220 告警',
-    expect: { product: FAMX, version: null, line: null, train: null, module: null, source: 'none', confidence: 'none', verdict: 'unknown', defects: [] },
+    expect: { product: FAMX, version: null, line: null, train: null, module: null, source: 'none', confidence: 'none', verdict: 'inconc', defects: [] },
   },
   // Build dates and patches count only at the version level (the version's label, the labels above it, the release train).
   {
@@ -163,7 +163,7 @@ const ROWS: Row[] = [
     root: 'FAMY',
     ancestors: [P0, '060：10.7.0', '102：10.7.0-build20260402-2026/4', '网络'],
     title: '路由',
-    expect: { product: FAMY, version: '10.7.0', line: '10.7.0', train: '10.7.0-build20260402-2026/4', module: '网络', source: 'folders', confidence: 'high', verdict: 'support', build: null, build_source: 'none' },
+    expect: { product: FAMY, version: '10.7.0', line: '10.7.0', train: '10.7.0-build20260402-2026/4', module: '网络', source: 'folders', confidence: 'high', verdict: 'pass', build: null, build_source: 'none' },
   },
   {
     id: 'patch-in-the-train',
@@ -177,7 +177,7 @@ const ROWS: Row[] = [
     root: 'FAMY',
     ancestors: [P0, '060：10.6.1', 'build20260315 回归'],
     title: '回归验证',
-    expect: { product: FAMY, version: '10.6.1', line: '10.6.1', train: null, module: null, source: 'folders', confidence: 'high', verdict: 'unknown', build: null }, // build 日期方案已退役：不产出 build，也不再对深层目录作“只当引用”的说明
+    expect: { product: FAMY, version: '10.6.1', line: '10.6.1', train: null, module: null, source: 'folders', confidence: 'high', verdict: 'inconc', build: null }, // build 日期方案已退役：不产出 build，也不再对深层目录作“只当引用”的说明
   },
   { id: 'build-date-only-in-the-title', root: 'FAMY', ancestors: FULL, title: 'SSL 回归 build20260315', expect: { ...LOCATED, build: null } }, // 标题是散文：build 日期不抽取，也没有“只当引用”的说明
   { id: 'patch-in-a-functional-folder', root: 'FAMY', ancestors: [...FULL, '证书', 'patch2 遗留问题对比'], title: 'SSL 回归', expect: { ...LOCATED, patch: null } }, // patch 方案已退役：功能目录里的 patch 号不读，也不作说明
@@ -186,75 +186,75 @@ const ROWS: Row[] = [
     root: 'FAMY',
     ancestors: [P0, 'patch1.2 专项'],
     title: '补丁验证',
-    expect: { product: FAMY, version: null, line: null, train: null, module: null, source: 'none', confidence: 'none', verdict: 'unknown', patch: null, patch_source: 'none' },
+    expect: { product: FAMY, version: null, line: null, train: null, module: null, source: 'none', confidence: 'none', verdict: 'inconc', patch: null, patch_source: 'none' },
   },
   {
     id: 'patch-beside-a-mentioned-version',
     root: 'FAMY',
     ancestors: [P0, 'FAMY_10.7.3_patch3'],
     title: '补丁3',
-    expect: { product: FAMY, version: null, line: null, train: null, module: null, source: 'none', confidence: 'none', verdict: 'unknown', patch: null, patch_source: 'none' },
+    expect: { product: FAMY, version: null, line: null, train: null, module: null, source: 'none', confidence: 'none', verdict: 'inconc', patch: null, patch_source: 'none' },
   },
   {
     id: 'build-date-beside-a-mentioned-version',
     root: 'FAMY',
     ancestors: [P0, 'FAMX 10.7.0 build20260110'],
     title: '版本验证',
-    expect: { product: FAMY, version: null, line: null, train: null, module: null, source: 'none', confidence: 'none', verdict: 'unknown', build: null, build_source: 'none' },
+    expect: { product: FAMY, version: null, line: null, train: null, module: null, source: 'none', confidence: 'none', verdict: 'inconc', build: null, build_source: 'none' },
   },
   {
     id: 'title-build-date-beside-a-title-version',
     root: 'FAMY',
     ancestors: [P0, '专项'],
     title: 'FAMY 10.6.2.31 build20260315 回归',
-    expect: { product: FAMY, version: null, line: null, train: null, module: null, source: 'none', confidence: 'none', verdict: 'unknown', build: null, build_source: 'none' },
+    expect: { product: FAMY, version: null, line: null, train: null, module: null, source: 'none', confidence: 'none', verdict: 'inconc', build: null, build_source: 'none' },
   },
   {
     id: 'invalid-build-date',
     root: 'FAMY',
     ancestors: [P0, '060：10.6.1', 'build20261345'],
     title: '构建验证',
-    expect: { product: FAMY, version: '10.6.1', line: '10.6.1', train: null, module: null, source: 'folders', confidence: 'high', verdict: 'unknown', build: null }, // 无效 build 日期不再是拒绝理由：整个方案已退役，缺的层照 R6 记未知
+    expect: { product: FAMY, version: '10.6.1', line: '10.6.1', train: null, module: null, source: 'folders', confidence: 'high', verdict: 'inconc', build: null }, // 无效 build 日期不再是拒绝理由：整个方案已退役，缺的层照 R6 记未知
   },
   // The root decides the product.
-  { id: 'other-root', root: '合成平台', ancestors: FULL, title: 'SSL', expect: { ...LOCATED, product: [null, '合成平台'], verdict: 'unknown', brief: '不是产品名称' } },
+  { id: 'other-root', root: '合成平台', ancestors: FULL, title: 'SSL', expect: { ...LOCATED, product: [null, '合成平台'], verdict: 'inconc', brief: '不是产品名称' } },
   {
     id: 'no-root',
     root: null,
     ancestors: ['060：10.6.1', '004：10.6.1-R2-2026/7', 'SSL'],
     title: 'SSL',
-    expect: { ...LOCATED, product: [null, null], verdict: 'unknown', brief: '没有目录树的根' },
+    expect: { ...LOCATED, product: [null, null], verdict: 'inconc', brief: '没有目录树的根' },
   },
-  { id: 'root-full-width-lower-case', root: 'ｎｓａｅ', ancestors: FULL, title: 'SSL', expect: { ...LOCATED, product: [null, 'ｎｓａｅ'], verdict: 'unknown' }},
-  { id: 'unbound-run', root: 'FAMY', ancestors: FULL, title: 'SSL', unbound: true, expect: { ...LOCATED, product: [null, 'FAMY'], verdict: 'unknown', note: '运行没有绑定产品线' } },
+  { id: 'root-full-width-lower-case', root: 'ｎｓａｅ', ancestors: FULL, title: 'SSL', expect: { ...LOCATED, product: [null, 'ｎｓａｅ'], verdict: 'inconc' }},
+  { id: 'unbound-run', root: 'FAMY', ancestors: FULL, title: 'SSL', unbound: true, expect: { ...LOCATED, product: [null, 'FAMY'], verdict: 'inconc', note: '运行没有绑定产品线' } },
   // A tree that contradicts itself is not a fact: both values stay in the answer, the disagreement leads the summary.
   {
     id: 'several-line-nodes',
     root: 'FAMY',
     ancestors: NESTED,
     title: '负载均衡',
-    expect: { product: FAMY, version: '9.8', line: '10.6', train: '10.6-主线-2026/01', module: 'SLB', source: 'folders', confidence: 'low', verdict: 'refute', conflict_code: 'case-location.version_conflict', brief: '目录里有几个版本线：9.8、10.6' },
+    expect: { product: FAMY, version: '9.8', line: '10.6', train: '10.6-主线-2026/01', module: 'SLB', source: 'folders', confidence: 'low', verdict: 'fail', conflict_code: 'case-location.version_conflict', brief: '目录里有几个版本线：9.8、10.6' },
   },
   {
     id: 'train-of-another-line',
     root: 'FAMY',
     ancestors: [P0, '060：10.6.1', '004：10.6.2-R2-2026/7', 'SLB'],
     title: '负载均衡',
-    expect: { product: FAMY, version: '10.6.1', line: '10.6.1', train: '10.6.2-R2-2026/7', module: 'SLB', source: 'folders', confidence: 'low', verdict: 'refute', conflict_code: 'case-location.version_conflict', brief: '发布火车与版本线不一致' },
+    expect: { product: FAMY, version: '10.6.1', line: '10.6.1', train: '10.6.2-R2-2026/7', module: 'SLB', source: 'folders', confidence: 'low', verdict: 'fail', conflict_code: 'case-location.version_conflict', brief: '发布火车与版本线不一致' },
   },
   {
     id: 'nested-line-nodes-without-a-train',
     root: 'FAMY',
     ancestors: [P0, '010：9.8', 'SLB', '020：10.6'],
     title: '负载均衡',
-    expect: { product: FAMY, version: '9.8', line: '9.8', train: null, module: null, source: 'folders', confidence: 'low', verdict: 'refute', conflict_code: 'case-location.version_conflict', brief: '目录里有几个版本线：9.8、10.6' },
+    expect: { product: FAMY, version: '9.8', line: '9.8', train: null, module: null, source: 'folders', confidence: 'low', verdict: 'fail', conflict_code: 'case-location.version_conflict', brief: '目录里有几个版本线：9.8、10.6' },
   },
   {
     id: 'version-label-above-the-convention',
     root: 'FAMY',
     ancestors: ['10.6', P0, '060：10.6.1', '004：10.6.1-R2-2026/7', 'SSL'],
     title: 'SSL',
-    expect: { ...LOCATED, version: '10.6', confidence: 'low', verdict: 'refute', conflict_code: 'case-location.version_conflict', brief: '目录里的版本不一致：10.6、10.6.1' },
+    expect: { ...LOCATED, version: '10.6', confidence: 'low', verdict: 'fail', conflict_code: 'case-location.version_conflict', brief: '目录里的版本不一致：10.6、10.6.1' },
   },
   {
     id: 'document-folder-is-no-module',
@@ -286,42 +286,42 @@ const ROWS: Row[] = [
     root: 'FAMX',
     ancestors: ['TLSv1.3 握手'],
     title: 'TLS 握手',
-    expect: { product: FAMX, version: null, line: null, train: null, module: null, source: 'none', confidence: 'none', verdict: 'unknown' },
+    expect: { product: FAMX, version: null, line: null, train: null, module: null, source: 'none', confidence: 'none', verdict: 'inconc' },
   },
   {
     id: 'quantity',
     root: 'FAMX',
     ancestors: ['1.5倍压力测试'],
     title: '压力',
-    expect: { product: FAMX, version: null, line: null, train: null, module: null, source: 'none', confidence: 'none', verdict: 'unknown' },
+    expect: { product: FAMX, version: null, line: null, train: null, module: null, source: 'none', confidence: 'none', verdict: 'inconc' },
   },
   {
     id: 'address',
     root: 'FAMX',
     ancestors: ['192.0.2.10 地址测试'],
     title: '地址',
-    expect: { product: FAMX, version: null, line: null, train: null, module: null, source: 'none', confidence: 'none', verdict: 'unknown' },
+    expect: { product: FAMX, version: null, line: null, train: null, module: null, source: 'none', confidence: 'none', verdict: 'inconc' },
   },
   {
     id: 'standard-number-in-a-folder',
     root: 'FAMX',
     ancestors: ['网络', '802.1Q VLAN'],
     title: 'VLAN',
-    expect: { product: FAMX, version: null, line: null, train: null, module: null, source: 'none', confidence: 'none', verdict: 'unknown', brief: '没有版本层，发布火车层未知，模块层未知' },
+    expect: { product: FAMX, version: null, line: null, train: null, module: null, source: 'none', confidence: 'none', verdict: 'inconc', brief: '没有版本层，发布火车层未知，模块层未知' },
   },
   {
     id: 'software-version-in-a-folder',
     root: 'FAMX',
     ancestors: ['Chrome 120.0 兼容'],
     title: '兼容',
-    expect: { product: FAMX, version: null, line: null, train: null, module: null, source: 'none', confidence: 'none', verdict: 'unknown' },
+    expect: { product: FAMX, version: null, line: null, train: null, module: null, source: 'none', confidence: 'none', verdict: 'inconc' },
   },
   {
     id: 'library-version-in-a-folder',
     root: 'FAMX',
     ancestors: ['OpenSSL 1.1.1 升级'],
     title: '升级',
-    expect: { product: FAMX, version: null, line: null, train: null, module: null, source: 'none', confidence: 'none', verdict: 'unknown' },
+    expect: { product: FAMX, version: null, line: null, train: null, module: null, source: 'none', confidence: 'none', verdict: 'inconc' },
   },
   // Build names: only the names written in the tree, verbatim, of the line's name families; never made up.
   {
@@ -329,14 +329,14 @@ const ROWS: Row[] = [
     root: 'FAMY',
     ancestors: [P0, 'Rel_FAMY_10_6_1_57 回归'],
     title: '回归',
-    expect: { product: FAMY, version: '10.6.1', line: '10.6.1', train: null, module: null, source: 'folders', confidence: 'high', verdict: 'unknown', build_names: ['Rel_FAMY_10_6_1_57'] },
+    expect: { product: FAMY, version: '10.6.1', line: '10.6.1', train: null, module: null, source: 'folders', confidence: 'high', verdict: 'inconc', build_names: ['Rel_FAMY_10_6_1_57'] },
   },
   {
     id: 'older-line-build-name',
     root: 'FAMY',
     ancestors: [P0, '040：10.9.1', 'Rel_FAMY_10_9_1_37 回归'],
     title: '回归',
-    expect: { product: FAMY, version: '10.9.1', line: '10.9.1', train: null, module: null, source: 'folders', confidence: 'high', verdict: 'unknown', build_names: ['Rel_FAMY_10_9_1_37'] },
+    expect: { product: FAMY, version: '10.9.1', line: '10.9.1', train: null, module: null, source: 'folders', confidence: 'high', verdict: 'inconc', build_names: ['Rel_FAMY_10_9_1_37'] },
   },
   { id: 'build-name-of-another-product', root: 'FAMY', ancestors: [...FULL, 'Rel_OTHERPROD_9_1_0_3 对比'], title: 'SSL 对比', expect: { ...LOCATED, build_names: [], note: '不是这条产品线的名称族' } },
   {
@@ -353,7 +353,7 @@ const ROWS: Row[] = [
     ancestors: [P0, '060：10.6.1'],
     title: '33001-SSL证书链 bug to case 90101',
     id_ranges: { story: { min: 10000, max: 49999 }, bug: { min: 50000 } },
-    expect: { product: FAMY, version: '10.6.1', line: '10.6.1', train: null, module: null, source: 'folders', confidence: 'high', verdict: 'unknown', defects: [], unclassified: [], ranged: { requirements: [], defects: [] } },
+    expect: { product: FAMY, version: '10.6.1', line: '10.6.1', train: null, module: null, source: 'folders', confidence: 'high', verdict: 'inconc', defects: [], unclassified: [], ranged: { requirements: [], defects: [] } },
   },
   {
     id: 'story-range-alone',
@@ -368,21 +368,21 @@ const ROWS: Row[] = [
     root: 'FAMY',
     ancestors: [P0, '060：10.6.1'],
     title: 'bug to case-需求20931 证书',
-    expect: { product: FAMY, version: '10.6.1', line: '10.6.1', train: null, module: null, source: 'folders', confidence: 'high', verdict: 'unknown', requirements: [] },
+    expect: { product: FAMY, version: '10.6.1', line: '10.6.1', train: null, module: null, source: 'folders', confidence: 'high', verdict: 'inconc', requirements: [] },
   },
   {
     id: 'listed-defects',
     root: 'FAMY',
     ancestors: [P0, '060：10.6.1'],
     title: 'Bug 118000&118001 内存泄漏',
-    expect: { product: FAMY, version: '10.6.1', line: '10.6.1', train: null, module: null, source: 'folders', confidence: 'high', verdict: 'unknown', defects: [] },
+    expect: { product: FAMY, version: '10.6.1', line: '10.6.1', train: null, module: null, source: 'folders', confidence: 'high', verdict: 'inconc', defects: [] },
   },
   {
     id: 'dates-and-versions-are-no-ids',
     root: 'FAMY',
     ancestors: [P0, '060：10.6.1'],
     title: '2026/7 回归 10.6.1.32 验证 20260531',
-    expect: { product: FAMY, version: '10.6.1', line: '10.6.1', train: null, module: null, source: 'folders', confidence: 'high', verdict: 'unknown' },
+    expect: { product: FAMY, version: '10.6.1', line: '10.6.1', train: null, module: null, source: 'folders', confidence: 'high', verdict: 'inconc' },
   },
   { id: 'leading-quantity-is-no-id', root: 'FAMY', ancestors: FULL, title: '10000并发压力测试', expect: LOCATED },
   { id: 'short-leading-number-is-no-id', root: 'FAMY', ancestors: FULL, title: '8080 端口测试', expect: LOCATED },
@@ -393,7 +393,7 @@ const ROWS: Row[] = [
     ancestors: FULL,
     title: 'SSL',
     declared: { line: '10.7.3' },
-    expect: { ...LOCATED, verdict: 'refute', conflicts: [{ field: 'line', declared: '10.7.3', tree: '10.6.1' }] },
+    expect: { ...LOCATED, verdict: 'fail', conflicts: [{ field: 'line', declared: '10.7.3', tree: '10.6.1' }] },
   },
   { id: 'declared-line-agrees', root: 'FAMY', ancestors: FULL, title: 'SSL', declared: { line: '10.6' }, expect: LOCATED },
   {
@@ -402,7 +402,7 @@ const ROWS: Row[] = [
     ancestors: ['通用用例', '基础功能'],
     title: '设备基础配置',
     declared: { line: '10.6.1' },
-    expect: { product: FAMX, version: '10.6.1', line: '10.6.1', train: null, module: null, source: 'parameter', confidence: 'low', verdict: 'unknown', declared: ['line', 'version'], brief: '版本是声明的' },
+    expect: { product: FAMX, version: '10.6.1', line: '10.6.1', train: null, module: null, source: 'parameter', confidence: 'low', verdict: 'inconc', declared: ['line', 'version'], brief: '版本是声明的' },
   },
   {
     id: 'declared-line-beside-title-version',
@@ -410,7 +410,7 @@ const ROWS: Row[] = [
     ancestors: [P0, '专项', 'SSL'],
     title: 'FAMY 10.6.2.31 升级兼容',
     declared: { line: '10.6.2' },
-    expect: { product: FAMY, version: '10.6.2', line: '10.6.2', train: null, module: null, source: 'parameter', confidence: 'low', verdict: 'unknown', build_names: [], declared: ['line', 'version'] },
+    expect: { product: FAMY, version: '10.6.2', line: '10.6.2', train: null, module: null, source: 'parameter', confidence: 'low', verdict: 'inconc', build_names: [], declared: ['line', 'version'] },
   },
   {
     id: 'declared-reported-version-on-a-contradicting-tree',
@@ -426,7 +426,7 @@ const ROWS: Row[] = [
       module: 'SLB',
       source: 'folders',
       confidence: 'low',
-      verdict: 'refute', conflict_code: 'case-location.version_conflict',
+      verdict: 'fail', conflict_code: 'case-location.version_conflict',
       conflicts: [],
     },
   },
@@ -444,7 +444,7 @@ const ROWS: Row[] = [
       module: 'SLB',
       source: 'folders',
       confidence: 'low',
-      verdict: 'refute', conflict_code: 'case-location.version_conflict',
+      verdict: 'fail', conflict_code: 'case-location.version_conflict',
       conflicts: [],
     },
   },
@@ -454,16 +454,16 @@ const ROWS: Row[] = [
     ancestors: FULL,
     title: 'SSL',
     declared: { product: 'famy' },
-    expect: { ...LOCATED, product: [null, '合成平台'], verdict: 'refute', conflicts: [{ field: 'product', declared: 'famy', tree: '合成平台' }] },
+    expect: { ...LOCATED, product: [null, '合成平台'], verdict: 'fail', conflicts: [{ field: 'product', declared: 'famy', tree: '合成平台' }] },
   },
-  { id: 'declared-product-equal-to-another-root', root: '合成平台', ancestors: FULL, title: 'SSL', declared: { product: '合成平台' }, expect: { ...LOCATED, product: [null, '合成平台'], verdict: 'unknown' } },
+  { id: 'declared-product-equal-to-another-root', root: '合成平台', ancestors: FULL, title: 'SSL', declared: { product: '合成平台' }, expect: { ...LOCATED, product: [null, '合成平台'], verdict: 'inconc' } },
   {
     id: 'declared-product-fills-a-missing-root',
     root: null,
     ancestors: FULL,
     title: 'SSL',
     declared: { product: 'famy' },
-    expect: { ...LOCATED, verdict: 'unknown', declared: ['product_name'], brief: '声明的产品“famy”不是产品名称', product: [null, 'famy'] },
+    expect: { ...LOCATED, verdict: 'inconc', declared: ['product_name'], brief: '声明的产品“famy”不是产品名称', product: [null, 'famy'] },
   },
   {
     id: 'declared-product-conflict',
@@ -471,7 +471,7 @@ const ROWS: Row[] = [
     ancestors: FULL,
     title: 'SSL',
     declared: { product: '合成平台' },
-    expect: { ...LOCATED, verdict: 'refute', conflicts: [{ field: 'product', declared: '合成平台', tree: 'FAMY' }] },
+    expect: { ...LOCATED, verdict: 'fail', conflicts: [{ field: 'product', declared: '合成平台', tree: 'FAMY' }] },
   },
   { id: 'declared-product-of-the-same-line', root: 'FAMY', ancestors: FULL, title: 'SSL', declared: { product: 'FAMX' }, expect: { ...LOCATED, note: '同属产品线 famx' } },
   // A case item: the map path below the title is deeper still; the case texts name ids only after a marker word.
@@ -579,7 +579,7 @@ describe('the attribution scheme on invented ancestor paths', () => {
     assert.ok(ROWS.some((r) => r.root === 'FAMY') && ROWS.some((r) => r.root === 'FAMX'));
     // The build-date and patch schemes are retired: no row states a build or a patch any more.
     assert.ok(ROWS.every((r) => !r.expect.build && !r.expect.patch), 'no build or patch is read from a label');
-    for (const verdict of ['support', 'unknown', 'refute']) assert.ok(ROWS.some((r) => r.expect.verdict === verdict), verdict);
+    for (const verdict of ['pass', 'inconc', 'fail']) assert.ok(ROWS.some((r) => r.expect.verdict === verdict), verdict);
     assert.equal(new Set(ROWS.map((r) => r.id)).size, ROWS.length);
   });
 
@@ -591,9 +591,9 @@ describe('the attribution scheme on invented ancestor paths', () => {
       if (row.expect.note) assert.ok(answer.notes.some((n) => n.includes(row.expect.note!)), `${row.id}: no note with “${row.expect.note}” in ${JSON.stringify(answer.notes)}`);
       if (row.expect.from) assert.deepEqual(fromOf(answer), row.expect.from);
       if (row.expect.brief) assert.ok(judgment.brief.includes(row.expect.brief), `${row.id}: brief “${judgment.brief}” lacks “${row.expect.brief}”`);
-      if (judgment.verdict === 'unknown') assert.equal(judgment.reason, 'missing_input');
-      if (judgment.verdict === 'refute') assert.equal(judgment.code, row.expect.conflict_code ?? 'case-location.declaration_conflict');
-      if (judgment.verdict === 'support') assert.deepEqual([answer.confidence, answer.declared, judgment.brief], ['high', [], '']);
+      if (judgment.verdict === 'inconc') assert.equal(judgment.reason, 'missing_input');
+      if (judgment.verdict === 'fail') assert.equal(judgment.code, row.expect.conflict_code ?? 'case-location.declaration_conflict');
+      if (judgment.verdict === 'pass') assert.deepEqual([answer.confidence, answer.declared, judgment.brief], ['high', [], '']);
       assert.ok(judgment.statement.length > 0 && /\p{Script=Han}/u.test(judgment.statement));
     });
   }
@@ -767,11 +767,11 @@ describe('metamorphic properties', () => {
   it('a version mentioned above the version level is a quote; a version label above it that disagrees proves a conflict', () => {
     const row = ROWS[0];
     const mentioned = locateItem(inputOf(row, { ancestors: ['FAMX 9.9 系列', ...row.ancestors] }));
-    assert.deepEqual([mentioned.answer.version, mentioned.answer.confidence, mentioned.judgment.verdict], ['10.6.1', 'high', 'support']);
+    assert.deepEqual([mentioned.answer.version, mentioned.answer.confidence, mentioned.judgment.verdict], ['10.6.1', 'high', 'pass']);
     const labelled = locateItem(inputOf(row, { ancestors: ['010：9.9', ...row.ancestors] }));
-    assert.deepEqual([labelled.answer.version, labelled.answer.line, labelled.answer.confidence, labelled.judgment.verdict], ['9.9', '10.6.1', 'low', 'refute']);
+    assert.deepEqual([labelled.answer.version, labelled.answer.line, labelled.answer.confidence, labelled.judgment.verdict], ['9.9', '10.6.1', 'low', 'fail']);
     const agreeing = locateItem(inputOf(row, { ancestors: ['061：10.6.1', ...row.ancestors] }));
-    assert.deepEqual([agreeing.answer.version, agreeing.judgment.verdict], ['10.6.1', 'support']);
+    assert.deepEqual([agreeing.answer.version, agreeing.judgment.verdict], ['10.6.1', 'pass']);
     // A version written inside a folder label is prose: nothing is read out of it, so without a version layer there is no
     // version at all (the retired rule took the mention nearest the root as a low-confidence reference).
     const nearest = locate(inputOf(row, { ancestors: [P0, 'FAMX 9.9 系列', '专项 10.7 回归'] }));
@@ -816,7 +816,7 @@ describe('the scheme on bad input', () => {
   it('is total and deterministic on hostile and random input', () => {
     for (const [k, input] of hostileInputs().entries()) {
       const result = assertTotal(locateFunction, input, `hostile ${k}`) as { answer: LocateAnswer; judgment: { verdict: string } };
-      assert.ok(['support', 'unknown', 'refute'].includes(result.judgment.verdict));
+      assert.ok(['pass', 'inconc', 'fail'].includes(result.judgment.verdict));
     }
     const random = seeded(7);
     const labels = ['060：10.6.1', '004：10.6.1-R2-2026/7', 'SSL', P0, 'bug to case 61001', '10.6', '：', '000-001-002：HA', 'patch1.2', 'build20260101', 'Rel_FAMX_10_6_1_5', '\u0000', '０６０：', 'TLS1.3', '010：9.8', 'V10.7.0'];
@@ -826,7 +826,7 @@ describe('the scheme on bad input', () => {
       const result = assertTotal(locateFunction, input, JSON.stringify(input)) as { answer: LocateAnswer; judgment: { verdict: string } };
       if (result.answer.version !== null) assert.match(result.answer.version, /^[0-9]{1,3}(?:\.[0-9]{1,3}){1,3}$/);
       // A fact always has a consistent version level: high confidence and no declaration.
-      if (result.judgment.verdict === 'support') assert.deepEqual([result.answer.confidence, result.answer.version_source, result.answer.declared], ['high', 'folders', []]);
+      if (result.judgment.verdict === 'pass') assert.deepEqual([result.answer.confidence, result.answer.version_source, result.answer.declared], ['high', 'folders', []]);
       assert.ok(result.answer.notes.every((n) => !n.startsWith('内部错误')), JSON.stringify(result.answer.notes));
     }
   });
@@ -835,14 +835,14 @@ describe('the scheme on bad input', () => {
     const row = ROWS[0];
     for (const declared of [{ line: 'abc' }, { line: '10.6.x' }, { product: '   ' }, { line: 7 }, { product: ['FAMY'] }]) {
       const { answer, judgment } = locateItem(inputOf(row, { declared: declared as never }));
-      assert.deepEqual([answer.conflicts, answer.declared, judgment.verdict], [[], [], 'support'], JSON.stringify(declared));
+      assert.deepEqual([answer.conflicts, answer.declared, judgment.verdict], [[], [], 'pass'], JSON.stringify(declared));
     }
     assert.equal(locate(inputOf(row, { declared: { line: 'V10.7.3' } })).conflicts[0]?.declared, '10.7.3');
     // An unbound run is the reason the product line stays open, whatever else was declared; it cannot tell whether a declared
     // name and the root name one line, so it reports no conflict.
     const unbound = locateItem(inputOf(row, { names: [], product: null, declared: { product: '合成平台' } }));
     assert.match(unbound.judgment.statement, /产品线定不出（运行没有绑定产品线）/);
-    assert.deepEqual([unbound.judgment.verdict, unbound.answer.conflicts, unbound.answer.product_name], ['unknown', [], 'FAMY']);
+    assert.deepEqual([unbound.judgment.verdict, unbound.answer.conflicts, unbound.answer.product_name], ['inconc', [], 'FAMY']);
   });
 
   it('bounds what it reads and what it returns', () => {

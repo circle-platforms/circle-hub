@@ -46,7 +46,7 @@ function judgment(requirement: string, statement: Record<string, unknown>, resol
     requirement,
     pointer: '/items/0/slots/findings/0',
     statement,
-    qualifier: { nature: 'judgment', provenance: 'declared', basis_rank: 'judgment', marks: ['semantics_unasserted'] },
+    qualifier: { epistemic: 'model_judgment', provenance: 'declared', basis_rank: 'judgment', marks: ['semantics_unasserted'] },
     grounds: [],
     warrant: { producer: 'model', id: 'alpha-drafter 1.0' },
     ...(resolutions.length > 0 ? { resolution: 'resolved', resolutions } : {}),
@@ -56,8 +56,8 @@ function judgment(requirement: string, statement: Record<string, unknown>, resol
 
 const fact = (requirement: string) => ({
   requirement,
-  statement: { text: '检查通过', verdict: 'support' },
-  qualifier: { nature: 'fact', provenance: 'projected', basis_rank: 'rule_over_observation', source_role: 'subject', marks: [] },
+  statement: { text: '检查通过', verdict: 'pass' },
+  qualifier: { epistemic: 'verified', provenance: 'projected', basis_rank: 'rule_over_observation', source_role: 'subject', marks: [] },
   grounds: [],
   warrant: { producer: 'function', id: 'structure@1', independence: 'judge_not_author' },
   validity,
@@ -69,8 +69,8 @@ function item(node: string, label: string, findings: Record<string, unknown>[]) 
     label,
     location: loc(node),
     requirements: [
-      { requirement: 'literal', layers: [{ layer: 'static', terminal: 'pass' }], status: 'satisfied', claims: [fact('literal')] },
-      { requirement: 'findings', layers: [{ layer: 'static', terminal: 'judgment' }], status: 'satisfied', claims: [...findings, fact('findings')] },
+      { requirement: 'literal', layers: [{ layer: 'static', verdict: 'pass' }], status: 'satisfied', claims: [fact('literal')] },
+      { requirement: 'findings', layers: [{ layer: 'static', verdict: 'pass' }], status: 'satisfied', claims: [...findings, fact('findings')] },
     ],
   };
 }
@@ -88,7 +88,7 @@ function draftResult(changes: Record<string, unknown> = {}) {
     acceptance: 'accepted',
     errors: [],
     rounds: { used: 0, max: 2 },
-    partitions: { delivered: [item('c2', '设置重试次数', []), item('c1', '设置探测间隔', [finding])], rejected: [], quarantined: [], incomplete: [] },
+    partitions: { accepted: [item('c2', '设置重试次数', []), item('c1', '设置探测间隔', [finding])], rejected: [], quarantined: [], pending: [] },
     cross_item: [fact('literal'), judgment('level', { text: '等级理由：示例', code: 'level', rank: 'P4' })],
     coverage: { complete: true, examined: 2, total: 2 },
     locks: { pack: 'case-review@1.0.0', pack_digest: 'f'.repeat(64) },
@@ -103,7 +103,7 @@ function draftResult(changes: Record<string, unknown> = {}) {
     expected: entries.map(entry => ({ item: entry.item, location: entry.location })),
     selected: entries.map(entry => entry.item),
   });
-  if (!Object.hasOwn(changes, 'cross_item')) result.cross_item.splice(1, 0, { ...fact('level'), statement: { text: '冻结整份识别范围', verdict: 'support', data: { review_scope: scope } } });
+  if (!Object.hasOwn(changes, 'cross_item')) result.cross_item.splice(1, 0, { ...fact('level'), statement: { text: '冻结整份识别范围', verdict: 'pass', data: { review_scope: scope } } });
   return result;
 }
 
@@ -140,7 +140,7 @@ describe('projection of the draft result onto the target', () => {
     const findings = first.fields.draft_findings as Array<Record<string, unknown>>;
     assert.deepEqual(findings, [
       {
-        reference: `rec:${RECORD}#/partitions/delivered/1/requirements/1/claims/0`,
+        reference: `rec:${RECORD}#/partitions/accepted/1/requirements/1/claims/0`,
         code: 'coverage_gap',
         rank: 'major',
         text: '期望结果不可验证',
@@ -152,9 +152,9 @@ describe('projection of the draft result onto the target', () => {
     assert.deepEqual(second.fields.draft_findings, [], 'Hub facts are not draft findings');
     assert.deepEqual(first.fields.draft_level, { reference: `rec:${RECORD}#/cross_item/2`, rank: 'P4', text: '等级理由：示例' });
     assert.deepEqual(first.fields.path, ['需求 20931 示例网关健康检查', '基本功能']);
-    assert.equal(first.fields.draft_partition, 'delivered');
+    assert.equal(first.fields.draft_partition, 'accepted');
     for (const i of out.items) assert.ok(typeof i.summary === 'string' && i.summary.length <= MAX_SUMMARY);
-    assert.match(first.summary ?? '', /^初评 1 条发现：coverage_gap\/major｜初评分区 delivered/);
+    assert.match(first.summary ?? '', /^初评 1 条发现：coverage_gap\/major｜初评分区 accepted/);
     assert.deepEqual(out.groups[0], { kind: 'draft_level', reference: `rec:${RECORD}#/cross_item/2`, rank: 'P4', text: '等级理由：示例' });
     assert.deepEqual(out.groups[2], {
       kind: 'draft',
@@ -199,12 +199,12 @@ describe('projection of the draft result onto the target', () => {
     refused(projection(input([target(), draft(record(draftResult({ acceptance: 'not_accepted' })))])), 'case-review-verify.draft_not_accepted');
     refused(projection(input([target('9'.repeat(64)), draft(record(draftResult()))])), 'case-review-verify.target_mismatch');
     const moved = draftResult();
-    moved.partitions.delivered[0] = { ...moved.partitions.delivered[0], location: loc('gone') };
+    moved.partitions.accepted[0] = { ...moved.partitions.accepted[0], location: loc('gone') };
     refused(projection(input([target(), draft(record(moved))])), 'case-review-verify.draft_item_missing');
     const many = draftResult();
-    many.partitions.delivered = Array.from({ length: 101 }, (_, k) => item(`x${k}`, `用例 ${k}`, []));
+    many.partitions.accepted = Array.from({ length: 101 }, (_, k) => item(`x${k}`, `用例 ${k}`, []));
     refused(projection(input([target(), draft(record(many))])), 'case-review-verify.too_many_items');
-    refused(projection(input([target(), draft(record(draftResult({ partitions: { delivered: [], rejected: [], quarantined: [], incomplete: [] } })))])), 'case-review-verify.draft_invalid');
+    refused(projection(input([target(), draft(record(draftResult({ partitions: { accepted: [], rejected: [], quarantined: [], pending: [] } })))])), 'case-review-verify.draft_invalid');
     const hostile = input([target(), { ...draft(null), get model(): never { throw new Error('boom'); } }]);
     refused(projectionFn(hostile), 'case-review-verify.internal_error');
   });
@@ -242,7 +242,7 @@ describe('expected sources of the verification', () => {
   });
 });
 
-const ref = (k: number) => `rec:${RECORD}#/partitions/delivered/${k}/requirements/1/claims/0`;
+const ref = (k: number) => `rec:${RECORD}#/partitions/accepted/${k}/requirements/1/claims/0`;
 const claim = (code: string, changes: Record<string, unknown> = {}) => ({ text: '复核', code, rank: 'major', location: loc('c1'), quotes: [{ reference: loc('c1'), text: '设置探测间隔' }], ...changes });
 
 describe('the checks', () => {
@@ -250,7 +250,7 @@ describe('the checks', () => {
   const runSubject = (claims: unknown[], cross: unknown[], level: string | null = 'P4') => ({
     subject: { items: [{ id: '880001:c1', label: 'l', location: loc('c1'), fields: { draft_findings: [{ reference: ref(1), rank: 'major' }], draft_level: level === null ? null : { rank: level } }, slots: { verification: claims } }], cross_item: cross },
   });
-  const final = (code: string, rank: string | undefined = 'P4', grounds: string[] = []) => ({ nature: 'judgment', statement: code, grounds, code, ...(rank !== undefined ? { rank } : {}) });
+  const final = (code: string, rank: string | undefined = 'P4', grounds: string[] = []) => ({ epistemic: 'model_judgment', statement: code, grounds, code, ...(rank !== undefined ? { rank } : {}) });
 
   it('give check-outcome@1 values with the pack codes only', () => {
     const outcomes = [
@@ -268,10 +268,10 @@ describe('the checks', () => {
   });
 
   it('a verdict without a draft level to compare, or without any verdict, is unknown, not a pass', () => {
-    assert.deepEqual(verdict(runSubject([claim('verified', { data: { finding: ref(1) } })], [final('PASS')], null)).map((o) => [o.verdict, o.reason]), [['refute', undefined]]);
-    assert.deepEqual(verdict(runSubject([], [])).map((o) => [o.verdict, o.reason]), [['refute', undefined]]);
-    assert.deepEqual(verdict(runSubject([], [final('PARTIAL')], null)).map((o) => [o.verdict, o.reason]), [['refute', undefined]]);
-    assert.deepEqual(dispositions(itemSubject(null)).map((o) => [o.verdict, o.reason]), [['refute', undefined]]);
+    assert.deepEqual(verdict(runSubject([claim('verified', { data: { finding: ref(1) } })], [final('PASS')], null)).map((o) => [o.verdict, o.reason]), [['fail', undefined]]);
+    assert.deepEqual(verdict(runSubject([], [])).map((o) => [o.verdict, o.reason]), [['fail', undefined]]);
+    assert.deepEqual(verdict(runSubject([], [final('PARTIAL')], null)).map((o) => [o.verdict, o.reason]), [['fail', undefined]]);
+    assert.deepEqual(dispositions(itemSubject(null)).map((o) => [o.verdict, o.reason]), [['fail', undefined]]);
   });
 
   it('a PASS needs a quotation of its own into the target: a location, a ground, a quotation of another source or a copy of the draft\'s quotation is not one', () => {
@@ -290,7 +290,7 @@ describe('the checks', () => {
     // The draft's own quotation copied (the draft pinned a range, the verifier cites the fragment), white space aside.
     assert.deepEqual(codesOf(subjectWith([verified({ quotes: [{ reference: loc('c1'), text: '设置探测间隔 ' }] })])), [CODES.passWithoutEvidence]);
     // A quotation of the target the draft did not make.
-    assert.deepEqual(codesOf(subjectWith([verified({ quotes: [{ reference: loc('c1e'), text: '间隔生效' }] })])), ['support']);
+    assert.deepEqual(codesOf(subjectWith([verified({ quotes: [{ reference: loc('c1e'), text: '间隔生效' }] })])), ['pass']);
   });
 
   it('PARTIAL is consistent with a refuted or partly correct draft finding, while PASS cannot carry a correction', () => {
@@ -299,8 +299,8 @@ describe('the checks', () => {
     });
     const minorRefuted = [claim('refuted', { rank: 'minor', data: { finding: ref(1) } })];
     assert.deepEqual(verdict(runOf(minorRefuted, 'PASS')).map((o) => o.code), [CODES.passRefuted]);
-    assert.deepEqual(verdict(runOf(minorRefuted, 'PARTIAL')).map((o) => o.verdict), ['support'], 'an honest verifier has a consistent verdict');
-    assert.deepEqual(verdict(runOf([claim('partial', { rank: 'minor', data: { finding: ref(1) } })], 'PARTIAL', 'P2')).map((o) => o.verdict), ['support']);
+    assert.deepEqual(verdict(runOf(minorRefuted, 'PARTIAL')).map((o) => o.verdict), ['pass'], 'an honest verifier has a consistent verdict');
+    assert.deepEqual(verdict(runOf([claim('partial', { rank: 'minor', data: { finding: ref(1) } })], 'PARTIAL', 'P2')).map((o) => o.verdict), ['pass']);
     assert.deepEqual(verdict(runOf([claim('partial', { rank: 'major', data: { finding: ref(1) } })], 'PASS')).map((o) => o.code), [CODES.passPartial]);
     assert.deepEqual(verdict(runOf([claim('verified', { data: { finding: ref(1) } })], 'PARTIAL')).map((o) => o.code), [CODES.partialWithoutChange]);
   });
@@ -310,10 +310,10 @@ describe('the checks', () => {
       subject: { items: [{ id: '880001:c1', label: 'l', location: loc('c1'), fields: { draft_findings: [{ reference: ref(1), rank: 'minor' }], draft_level: { rank: 'P4' } }, slots: { verification: claims } }], cross_item: [final(code, rank)] },
     });
     const critical = claim('verified', { rank: 'critical', data: { finding: ref(1) } });
-    assert.deepEqual(verdict(runOf([critical], 'PARTIAL', 'P6')).map(outcome => outcome.verdict), ['support']);
+    assert.deepEqual(verdict(runOf([critical], 'PARTIAL', 'P6')).map(outcome => outcome.verdict), ['pass']);
     assert.deepEqual(verdict(runOf([critical], 'PARTIAL', 'P5')).map(outcome => outcome.code), [CODES.levelSeverityMismatch]);
     const fresh = claim('new_finding', { rank: 'minor', data: { probe: 'edge_case_gap' } });
-    assert.deepEqual(verdict(runOf([fresh], 'PARTIAL', 'P2')).map(outcome => outcome.verdict), ['support']);
+    assert.deepEqual(verdict(runOf([fresh], 'PARTIAL', 'P2')).map(outcome => outcome.verdict), ['pass']);
     const missing = claim('verified', { rank: undefined, data: { finding: ref(1) } });
     assert.ok(verdict(runOf([missing], 'PARTIAL')).some(outcome => outcome.code === CODES.severityMissing));
   });
@@ -324,8 +324,8 @@ describe('the checks', () => {
     });
     assert.deepEqual(verdict(runOf('minor', 'major')).map((o) => o.code), [CODES.failWithoutRefutation]);
     assert.deepEqual(verdict(runOf('minor', 'critical')).map((o) => o.code), [CODES.failWithoutRefutation]);
-    assert.deepEqual(verdict(runOf('major', 'minor')).map((o) => o.verdict), ['support']);
-    assert.deepEqual(verdict(runOf('critical', 'minor')).map((o) => o.verdict), ['support']);
+    assert.deepEqual(verdict(runOf('major', 'minor')).map((o) => o.verdict), ['pass']);
+    assert.deepEqual(verdict(runOf('critical', 'minor')).map((o) => o.verdict), ['pass']);
   });
 
   it('a PASS is refused while a draft finding has no disposition, on a skipped item too', () => {
@@ -338,7 +338,7 @@ describe('the checks', () => {
     assert.match(out[0].statement, /1 条初评发现没有处置/);
     assert.equal(out[0].item, '880001:c1', 'reported on the first handled item');
     const covered = verdict({ subject: { items: [items[0], { ...items[1], slots: { verification: [claim('verified', { data: { finding: ref(1) }, quotes: [{ reference: loc('c2'), text: '设置重试次数' }] })] } }], cross_item: [final('PASS', 'P4')] } });
-    assert.deepEqual(covered.map((o) => o.verdict), ['support']);
+    assert.deepEqual(covered.map((o) => o.verdict), ['pass']);
   });
 
   it('primary and verification item IDs match one by one under marked and tagged rules, and inherits draft rule', async () => {
@@ -368,8 +368,8 @@ describe('the checks', () => {
 
     const draftMarkedResult = draftResult({
       partitions: {
-        delivered: reviewMarked.items.map((item) => ({ item: item.id, label: item.label, location: loc(item.fields.nodeId as string), requirements: [] })),
-        rejected: [], quarantined: [], incomplete: [],
+        accepted: reviewMarked.items.map((item) => ({ item: item.id, label: item.label, location: loc(item.fields.nodeId as string), requirements: [] })),
+        rejected: [], quarantined: [], pending: [],
       },
     });
     const verifyMarked = projected(projection({ inputs: [targetInput, draft(record(draftMarkedResult))], parameters: { case_rule: 'marked' }, context }));
@@ -385,8 +385,8 @@ describe('the checks', () => {
 
     const draftTaggedResult = draftResult({
       partitions: {
-        delivered: reviewTagged.items.map((item) => ({ item: item.id, label: item.label, location: loc(item.fields.nodeId as string), requirements: [] })),
-        rejected: [], quarantined: [], incomplete: [],
+        accepted: reviewTagged.items.map((item) => ({ item: item.id, label: item.label, location: loc(item.fields.nodeId as string), requirements: [] })),
+        rejected: [], quarantined: [], pending: [],
       },
     });
     (draftTaggedResult.cross_item[1].statement as any).data.review_scope.parameters.case_rule = 'tagged';
@@ -408,16 +408,16 @@ describe('the checks', () => {
       { id: '880001:c1', label: 'l', location: loc('c1'), fields: { draft_findings: [{ reference: ref(1), rank: 'major' }], draft_level: { rank: 'P4' }, case_rule: 'marked', marked_only: 2 }, slots: { verification: [claim('verified', { data: { finding: ref(1) }, quotes: [{ reference: loc('c1e'), text: '间隔生效' }] })] } },
     ];
     const out = verdict({ subject: { items, cross_item: [final('PASS', 'P4')] } });
-    assert.deepEqual(out.map((o) => o.verdict), ['support']);
+    assert.deepEqual(out.map((o) => o.verdict), ['pass']);
     assert.match(out[0].statement, /用例规则：标签或标记；其中 2 个只靠标记识别（没有标签）/);
     assert.deepEqual((out[0].data as Record<string, unknown>).case_rule, 'marked');
     assert.deepEqual((out[0].data as Record<string, unknown>).marked_only, 2);
   });
 
   it('report a run-wide problem on the first handled item and point at the verdict', () => {
-    const subject = { subject: { items: [{ id: 'a:1', label: 'x', location: loc('c1'), fields: {}, slots: null }, { id: 'a:2', label: 'y', location: loc('c2'), fields: { draft_level: { rank: 'P4' } }, slots: { verification: [] } }], cross_item: [{ nature: 'judgment', statement: 's', grounds: [], code: 'PARTIAL', rank: 'P4' }] } };
+    const subject = { subject: { items: [{ id: 'a:1', label: 'x', location: loc('c1'), fields: {}, slots: null }, { id: 'a:2', label: 'y', location: loc('c2'), fields: { draft_level: { rank: 'P4' } }, slots: { verification: [] } }], cross_item: [{ epistemic: 'model_judgment', statement: 's', grounds: [], code: 'PARTIAL', rank: 'P4' }] } };
     const [o] = verdict(subject);
-    assert.deepEqual([o.verdict, o.code, o.item, o.pointer], ['refute', CODES.partialWithoutChange, 'a:2', '/cross_item/0']);
+    assert.deepEqual([o.verdict, o.code, o.item, o.pointer], ['fail', CODES.partialWithoutChange, 'a:2', '/cross_item/0']);
   });
 
   it('are total on hostile input and dispatch by the subject shape without a named export', () => {
@@ -495,13 +495,13 @@ describe('suggestion target and completeness checks',()=>{
   const suggestion=(grounds:string[],statement='补：间隔为 0 的用例；因为：只测上界；期望：拒绝非法输入')=>({code:'suggestion',statement,grounds,rank:'minor'});
   it('supports case and subitem targets and the absence of suggestions',()=>{
     for(const suggestions of [[],[suggestion([loc('c1')])],[suggestion([loc('g1')])]]){
-      const outcomes=suggestionTargets({subject:subject(suggestions)});assert.ok(outcomes.length>0);assert.ok(outcomes.every(outcome=>outcome.verdict==='support'));
+      const outcomes=suggestionTargets({subject:subject(suggestions)});assert.ok(outcomes.length>0);assert.ok(outcomes.every(outcome=>outcome.verdict==='pass'));
     }
   });
   it('refutes missing targets, expectation-only grounds and missing or empty labeled parts at their cross-item pointer',()=>{
     for(const candidate of [suggestion([]),suggestion(['src:'+'c'.repeat(64)+'/markdown@1/h/spec']),suggestion([loc('c1')],'补：用例；因为：缺口'),suggestion([loc('c1')],'补：；因为：缺口；期望：成功')]){
       const outcomes=suggestionTargets({subject:subject([candidate])});
-      assert.ok(outcomes.some(outcome=>outcome.verdict==='refute'));assert.ok(outcomes.every(outcome=>outcome.item==='handled'&&outcome.pointer==='/cross_item/1'));
+      assert.ok(outcomes.some(outcome=>outcome.verdict==='fail'));assert.ok(outcomes.every(outcome=>outcome.item==='handled'&&outcome.pointer==='/cross_item/1'));
       assert.ok(outcomes.some(outcome=>outcome.code===(candidate.grounds.length===0||candidate.grounds[0].includes('markdown@1')?'case-review-verify.suggestion_target_missing':'case-review-verify.suggestion_incomplete')));
     }
   });
@@ -509,31 +509,31 @@ describe('suggestion target and completeness checks',()=>{
 
 describe('read-only preservation of the initial Hub facts',()=>{
   it('keeps source-attributed refutations and their original record references in the accepted disposition fact',()=>{
-    const source=draftResult(),bad={...fact('literal'),statement:{verdict:'refute',code:'core.structure.required_empty',text:'期望为空'}};
-    source.partitions.delivered[0].requirements[0].claims.push(bad as any);
-    Object.assign(source.partitions.delivered[0].requirements[0].layers[0],{terminal:'violation',attribution:'author_input',code:'core.structure.required_empty'});
+    const source=draftResult(),bad={...fact('literal'),statement:{verdict:'fail',code:'core.structure.required_empty',text:'期望为空'}};
+    source.partitions.accepted[0].requirements[0].claims.push(bad as any);
+    Object.assign(source.partitions.accepted[0].requirements[0].layers[0],{verdict:'fail',attribution:'author_input',anomaly_code:'IEEE1044.SPEC.DEFECT_CONFLICT',code:'core.structure.required_empty'});
     const projectedRun=projected(projection(input([target(),draft(record(source))])));
     const original=projectedRun.items.find(item=>item.id.endsWith(':c2'))!;
     const snapshot=original.fields.draft_source_facts as Array<{reference:string;claim:unknown}>;
-    assert.equal(snapshot.length,1);assert.deepEqual(snapshot[0].claim,bad);assert.match(snapshot[0].reference,new RegExp('^rec:'+RECORD+'#/partitions/delivered/0/requirements/0/claims/1$'));
+    assert.equal(snapshot.length,1);assert.deepEqual(snapshot[0].claim,bad);assert.match(snapshot[0].reference,new RegExp('^rec:'+RECORD+'#/partitions/accepted/0/requirements/0/claims/1$'));
     const kept=dispositions({subject:{item:original.id,location:loc('c2'),fields:original.fields,slots:{verification:[]}}});
     assert.deepEqual(kept[0].data?.source_facts,snapshot);assert.ok(kept[0].grounds.includes(snapshot[0].reference));
   });
 });
 
 it('an expected catalog refutation is not preserved as an attributed source defect',()=>{
-  const source=draftResult(),entry=source.partitions.delivered[0];
-  entry.requirements.push({requirement:'catalog',layers:[{layer:'static',terminal:'violation',code:'core.catalog.param_out_of_range'}],status:'satisfied',
-    claims:[{...fact('catalog'),statement:{verdict:'refute',code:'core.catalog.param_out_of_range',text:'反向预期反驳',data:{negative_case:true,expected:true}}}]} as any);
+  const source=draftResult(),entry=source.partitions.accepted[0];
+  entry.requirements.push({requirement:'catalog',layers:[{layer:'static',verdict:'fail',code:'core.catalog.param_out_of_range'}],status:'satisfied',
+    claims:[{...fact('catalog'),statement:{verdict:'fail',code:'core.catalog.param_out_of_range',text:'反向预期反驳',data:{negative_case:true,expected:true}}}]} as any);
   const result=projected(projection(input([target(),draft(record(source))])));
   assert.deepEqual(result.items.find(item=>item.id.endsWith(':c2'))!.fields.draft_source_facts,[]);
 });
 
 it('mixed expected and author-input catalog refutations preserve only the unexpected claim',()=>{
-  const source=draftResult(),entry=source.partitions.delivered[0];
-  const unexpected={...fact('catalog'),statement:{verdict:'refute',code:'core.catalog.not_member',text:'合成未知命令',data:{expected:false}}};
-  entry.requirements.push({requirement:'catalog',layers:[{layer:'static',terminal:'violation',code:'core.catalog.not_member',attribution:'author_input'}],status:'unsatisfied',claims:[
-    {...fact('catalog'),statement:{verdict:'refute',code:'core.catalog.param_out_of_range',text:'合成期望越界',data:{expected:true,negative_case:true}}},unexpected]} as any);
+  const source=draftResult(),entry=source.partitions.accepted[0];
+  const unexpected={...fact('catalog'),statement:{verdict:'fail',code:'core.catalog.not_member',text:'合成未知命令',data:{expected:false}}};
+  entry.requirements.push({requirement:'catalog',layers:[{layer:'static',verdict:'fail',code:'core.catalog.not_member',attribution:'author_input',anomaly_code:'IEEE1044.SPEC.DEFECT_CONFLICT'}],status:'unsatisfied',claims:[
+    {...fact('catalog'),statement:{verdict:'fail',code:'core.catalog.param_out_of_range',text:'合成期望越界',data:{expected:true,negative_case:true}}},unexpected]} as any);
   const result=projected(projection(input([target(),draft(record(source))])));
   const snapshots=result.items.find(item=>item.id.endsWith(':c2'))!.fields.draft_source_facts as Array<{claim:unknown}>;
   assert.deepEqual(snapshots.map(row=>row.claim),[unexpected]);

@@ -33,11 +33,11 @@ const verdicts = (rows: Array<{ verdict: string }>) => rows.map((row) => row.ver
 
 test('a configuration command a runner rule covers needs no inverse, and the contract check says which rule and how far it is pinned', () => {
   const bare = fixture(['demo pool add one 10']);
-  assert.ok(checkCommandsKnown(bare).some((row) => row.verdict === 'refute' && row.statement.includes('缺同设备、逆序的清理操作')), 'without the declaration the inverse is required');
+  assert.ok(checkCommandsKnown(bare).some((row) => row.verdict === 'fail' && row.statement.includes('缺同设备、逆序的清理操作')), 'without the declaration the inverse is required');
   const value = declared(fixture(['demo pool add one 10']), [{ prefixes: ['demo lamp'], line: 7 }, { prefixes: ['demo pool'], line: 9 }]);
-  assert.deepEqual(verdicts(checkCommandsKnown(value)), ['support'], JSON.stringify(checkCommandsKnown(value)));
+  assert.deepEqual(verdicts(checkCommandsKnown(value)), ['pass'], JSON.stringify(checkCommandsKnown(value)));
   const [shape] = checkContractShape(value);
-  assert.equal(shape?.verdict, 'support', JSON.stringify(shape));
+  assert.equal(shape?.verdict, 'pass', JSON.stringify(shape));
   assert.match(shape!.statement, /其中 1 条配置命令由运行器自己的清理收尾，不要求逆命令（规则 fixture\/runner-cleanup-rules@cccccccccccc：自第 2 条用例开始前及整本关闭连接时，按清配对象（widget-seat）上发出的配置命令行逐条比前缀、第一条命中即用；原合约的源文件摘要表里没有这个文件，摘要只是 Hub 侧声明，跳转机上的字节未核对）/);
   assert.match(shape!.statement, /widget-seat 的“demo pool add one 10”（规则 2，fixture\/runner-cleanup-rules 第 9 行，前缀“demo pool”）/);
   const data = (shape as { data?: { runner_cleanup?: { pinned: boolean; covered: unknown[] } } }).data;
@@ -48,26 +48,26 @@ test('a configuration command a runner rule covers needs no inverse, and the con
 test('a cleanup step that is no declared inverse says the runner already covers this device, so the step can go', () => {
   const value = declared(fixture(['demo pool add one 10', cleanup('demo lamp dim')]), [{ prefixes: ['demo pool'], line: 12 }]);
   const rows = checkCommandsKnown(value);
-  assert.ok(rows.some((row) => row.verdict === 'refute' && row.statement.includes('清理段含没有对应执行命令的额外配置操作：“demo lamp dim”不是本设备任何配置的声明逆操作；本设备 1 条配置由运行器清理收尾，不用写清理，删掉这步')), JSON.stringify(rows));
+  assert.ok(rows.some((row) => row.verdict === 'fail' && row.statement.includes('清理段含没有对应执行命令的额外配置操作：“demo lamp dim”不是本设备任何配置的声明逆操作；本设备 1 条配置由运行器清理收尾，不用写清理，删掉这步')), JSON.stringify(rows));
 });
 
 test('a command outside every rule, or on an object the runner does not clear, still needs its inverse', () => {
   const outside = declared(fixture(['demo pool add one 10']), [{ prefixes: ['demo lamp'] }]);
-  assert.ok(checkCommandsKnown(outside).some((row) => row.verdict === 'refute' && row.statement.includes('缺同设备、逆序的清理操作')), JSON.stringify(checkCommandsKnown(outside)));
+  assert.ok(checkCommandsKnown(outside).some((row) => row.verdict === 'fail' && row.statement.includes('缺同设备、逆序的清理操作')), JSON.stringify(checkCommandsKnown(outside)));
   const other = declared(fixture(['demo pool add one 10']), [{ prefixes: ['demo pool'] }], { objects: ['widget-host'] });
-  assert.ok(checkCommandsKnown(other).some((row) => row.verdict === 'refute' && row.statement.includes('缺同设备、逆序的清理操作')), JSON.stringify(checkCommandsKnown(other)));
+  assert.ok(checkCommandsKnown(other).some((row) => row.verdict === 'fail' && row.statement.includes('缺同设备、逆序的清理操作')), JSON.stringify(checkCommandsKnown(other)));
 });
 
 test('an explicit inverse of a covered command is still accepted, and uncovered ones keep their reverse-order pairing', () => {
   const explicit = declared(fixture(['demo pool add one 10', cleanup('no demo pool add one')]), [{ prefixes: ['demo pool'] }]);
-  assert.deepEqual(verdicts(checkCommandsKnown(explicit)), ['support'], JSON.stringify(checkCommandsKnown(explicit)));
+  assert.deepEqual(verdicts(checkCommandsKnown(explicit)), ['pass'], JSON.stringify(checkCommandsKnown(explicit)));
   assert.doesNotMatch(checkContractShape(explicit)[0]!.statement, /由运行器自己的清理收尾/, 'the case undid it itself');
   for (const lines of [['demo pool add one 10', 'demo feature on', cleanup('demo feature off')], ['demo feature on', 'demo pool add one 10', cleanup('demo feature off')]]) {
     const mixed = declared(fixture(lines), [{ prefixes: ['demo pool'] }]);
-    assert.deepEqual(verdicts(checkCommandsKnown(mixed)), ['support'], JSON.stringify(checkCommandsKnown(mixed)));
+    assert.deepEqual(verdicts(checkCommandsKnown(mixed)), ['pass'], JSON.stringify(checkCommandsKnown(mixed)));
   }
   const missing = declared(fixture(['demo pool add one 10', 'demo feature on']), [{ prefixes: ['demo pool'] }]);
-  assert.ok(checkCommandsKnown(missing).some((row) => row.verdict === 'refute' && row.statement.includes('demo/feature')), 'the uncovered switch still needs its declared inverse');
+  assert.ok(checkCommandsKnown(missing).some((row) => row.verdict === 'fail' && row.statement.includes('demo/feature')), 'the uncovered switch still needs its declared inverse');
 });
 
 test('the declaration is a closed @2 addition: pinned by the original source digest when recorded, refused when it differs', () => {
@@ -109,7 +109,7 @@ test('optional clears and order are validated, disclosed when present, and refus
 
   const inMain = declared(fixture(['demo mode auto', 'demo mode manual']), rules, { order });
   const [okShape] = checkContractShape(inMain);
-  assert.equal(okShape?.verdict, 'support', JSON.stringify(okShape));
+  assert.equal(okShape?.verdict, 'pass', JSON.stringify(okShape));
   assert.match(okShape!.statement, /触发 “demo mode manual”/);
   assert.match(okShape!.statement, /“demo mode manual” 放在收尾末尾/);
   assert.match(okShape!.statement, /顺序约束：“clear demo a”先于“clear demo b”/);
@@ -120,16 +120,16 @@ test('optional clears and order are validated, disclosed when present, and refus
   ]) {
     const refused = declared(fixture(plan), rules, { order });
     const rows = checkCommandsKnown(refused);
-    assert.ok(rows.some((r) => r.verdict === 'refute' && r.statement.includes('这一步由执行器在收尾时做') && r.statement.includes('收尾阶段末尾执行')), JSON.stringify(rows));
+    assert.ok(rows.some((r) => r.verdict === 'fail' && r.statement.includes('这一步由执行器在收尾时做') && r.statement.includes('收尾阶段末尾执行')), JSON.stringify(rows));
     const [shapeRow] = checkContractShape(refused);
-    assert.equal(shapeRow?.verdict, 'refute', JSON.stringify(shapeRow));
+    assert.equal(shapeRow?.verdict, 'fail', JSON.stringify(shapeRow));
     assert.match(shapeRow!.statement, /其中 1 条配置命令由运行器自己的清理收尾/);
     assert.equal((shapeRow as { data?: { runner_cleanup?: { covered: unknown[] } } }).data?.runner_cleanup?.covered.length, 1);
   }
 
   const withUnknown = declared(fixture(['demo pool add one 10', 'demo lamp bright']), [{ prefixes: ['demo pool'], clears: ['clear demo pool'], line: 17 }]);
   const [unknownRow] = checkContractShape(withUnknown);
-  assert.equal(unknownRow?.verdict, 'unknown', JSON.stringify(unknownRow));
+  assert.equal(unknownRow?.verdict, 'inconc', JSON.stringify(unknownRow));
   assert.match(unknownRow!.statement, /其中 1 条配置命令由运行器自己的清理收尾/);
   assert.equal((unknownRow as { data?: { runner_cleanup?: { covered: unknown[] } } }).data?.runner_cleanup?.covered.length, 1);
 });
@@ -137,7 +137,7 @@ test('optional clears and order are validated, disclosed when present, and refus
 test('runner-wide clearing does not discharge a declared sibling or enum inverse',async()=>{
  for(const command of ['demo switch on','demo feature on']){
   const value=declared(fixture([command]),[{prefixes:['demo'],clears:['clear demo all']}]);
-  const rows=checkContractShape(value);assert.ok(rows.some(row=>row.verdict==='refute'&&row.statement.includes('off')),JSON.stringify(rows));
+  const rows=checkContractShape(value);assert.ok(rows.some(row=>row.verdict==='fail'&&row.statement.includes('off')),JSON.stringify(rows));
   const {checkPlanObject}=await import('../tools/check-plan.ts');
   const {frozenRun,groupFromSubject}=await import('../testing/frozen-run.ts');
   const cg=groupFromSubject(value);
@@ -150,10 +150,10 @@ test('runner-wide clearing does not discharge a declared sibling or enum inverse
 
 test('declared inverse before runner cleanup is required on the same device, including a different product spelling',()=>{
  for(const [on,off]of [['demo switch on','demo switch off'],['demo feature on','demo feature off'],['demo relay enable','demo relay disable']]){
-  const good=declared(fixture([on,cleanup(off)]),[{prefixes:['demo'],clears:['clear demo all']}]);assert.ok(checkContractShape(good).every(row=>row.verdict==='support'),JSON.stringify(checkContractShape(good)));
-  const wrongDevice=declared(fixture([on,cleanup(off)]),[{prefixes:['demo'],clears:['clear demo all']}]);(wrongDevice.subject.data as any).steps[1].object='widget-host';assert.ok(checkContractShape(wrongDevice).some(row=>row.verdict!=='support'));
+  const good=declared(fixture([on,cleanup(off)]),[{prefixes:['demo'],clears:['clear demo all']}]);assert.ok(checkContractShape(good).every(row=>row.verdict==='pass'),JSON.stringify(checkContractShape(good)));
+  const wrongDevice=declared(fixture([on,cleanup(off)]),[{prefixes:['demo'],clears:['clear demo all']}]);(wrongDevice.subject.data as any).steps[1].object='widget-host';assert.ok(checkContractShape(wrongDevice).some(row=>row.verdict!=='pass'));
  }
- const cancelled=declared(fixture(['demo switch on','demo switch off']),[{prefixes:['demo'],clears:['clear demo all']}]);assert.ok(checkContractShape(cancelled).every(row=>row.verdict==='support'));
+ const cancelled=declared(fixture(['demo switch on','demo switch off']),[{prefixes:['demo'],clears:['clear demo all']}]);assert.ok(checkContractShape(cancelled).every(row=>row.verdict==='pass'));
 });
 
 test('an explicit runner clear cannot run before the declared paired inverse',()=>{
@@ -165,7 +165,7 @@ test('an explicit runner clear cannot run before the declared paired inverse',()
  };
  for(const clear of ['clear demo all','clear   demo all']){
   const wrong=build(['demo switch on',clear,cleanup('demo switch off')]);
-  assert.ok(checkContractShape(wrong).some(row=>row.verdict==='refute'&&row.statement.includes('先执行')),clear);
+  assert.ok(checkContractShape(wrong).some(row=>row.verdict==='fail'&&row.statement.includes('先执行')),clear);
  }
- const correct=build(['demo switch on','demo switch off','clear demo all']);assert.ok(checkContractShape(correct).every(row=>row.verdict==='support'),JSON.stringify(checkContractShape(correct)));
+ const correct=build(['demo switch on','demo switch off','clear demo all']);assert.ok(checkContractShape(correct).every(row=>row.verdict==='pass'),JSON.stringify(checkContractShape(correct)));
 });

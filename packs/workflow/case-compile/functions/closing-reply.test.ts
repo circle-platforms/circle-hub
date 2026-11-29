@@ -5,15 +5,15 @@ import { readNotes, resultLine, type CaseNote, type CaseOutcome, type ReportInpu
 import { replyText } from '../tools/assemble-delivery.ts';
 
 const FILES = ['case.xlsx', 'delivery_report.md', 'unsuccessful_cases.md', 'delivery.json'];
-const passed = (autoid: string): CaseOutcome => ({ autoid, status: 'delivered', history: [{ ordinal: 1, run: 'first', job: 'first', terminal: 'pass' }] });
-const thrice: CaseOutcome = { autoid: 'b', status: 'failed', closing: 'authoring_failure', rounds: 3, history: [1, 2, 3].map((ordinal) => ({ ordinal, run: `run-${ordinal}`, job: 'job', terminal: 'fail' })) };
+const passed = (autoid: string): CaseOutcome => ({ autoid, status: 'accepted', history: [{ ordinal: 1, run: 'first', job: 'first', verdict: 'pass' }] });
+const thrice: CaseOutcome = { autoid: 'b', status: 'failed', closing: 'authoring_failure', rounds: 3, history: [1, 2, 3].map((ordinal) => ({ ordinal, run: `run-${ordinal}`, job: 'job', verdict: 'fail' })) };
 function input(cases: CaseOutcome[], notes: Record<string, CaseNote> = {}, scope?: ScopeSummary): ReportInput {
   const count = (status: CaseOutcome['status']) => cases.filter((outcome) => outcome.status === status).length;
   return {
     name: 'synthetic', generatedAt: '2026-11-21 09:00', build: null, notes: { cases: notes }, excluded: [], logs: {},
     originals: { a: { title: '合成甲', lines: [] }, b: { title: '合成乙', lines: [] }, c: { title: '合成丙', lines: [] } },
-    assembly: { cases, pass: null, unsuccessful: null, totals: { cases: cases.length, delivered: count('delivered'), failed: count('failed'), unsettled: count('unsettled'), unrun: count('unrun') } },
-    files: { pass: count('delivered') ? { sha256: 'a'.repeat(64) } : null, unsuccessful: null },
+    assembly: { cases, pass: null, unsuccessful: null, totals: { cases: cases.length, accepted: count('accepted'), failed: count('failed'), unsettled: count('unsettled'), unrun: count('unrun') } },
+    files: { pass: count('accepted') ? { sha256: 'a'.repeat(64) } : null, unsuccessful: null },
     ...(scope ? { scope } : {}),
   };
 }

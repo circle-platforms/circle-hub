@@ -16,7 +16,7 @@
             "池管理"
           ],
           "title": "设置池 c1 的探测间隔",
-          "draft_partition": "delivered",
+          "draft_partition": "accepted",
           "draft_findings": [],
           "draft_level": {
             "reference": "rec:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb#/cross_item/3",
@@ -33,7 +33,7 @@
   },
   "expect": [
     {
-      "verdict": "support",
+      "verdict": "pass",
       "item": "sample:c1",
       "tier": "blocking"
     }

@@ -15,7 +15,7 @@ const DRAFT = 'b'.repeat(64);
 const ROOT = 'd'.repeat(64);
 const SPEC = 'e'.repeat(64);
 const loc = (node: string): string => `src:${TARGET}/kityminder@1/n/${node}`;
-const draftRef = (n: number, c: number): string => `rec:${DRAFT}#/partitions/delivered/${n}/requirements/2/claims/${c}`;
+const draftRef = (n: number, c: number): string => `rec:${DRAFT}#/partitions/accepted/${n}/requirements/2/claims/${c}`;
 const LEVEL = { reference: `rec:${DRAFT}#/cross_item/3`, rank: 'P3', text: '等级理由：覆盖全部功能细节，有一些反向用例' };
 
 type Claim = Record<string, unknown>;
@@ -25,7 +25,7 @@ function draftFinding(n: number, c: number, code: string, rank: string, node: st
 }
 
 function fields(node: string, findings: Record<string, unknown>[]): Record<string, unknown> {
-  return { nodeId: node, path: ['示例文档', '池管理'], title: `设置池 ${node} 的探测间隔`, draft_partition: 'delivered', draft_findings: findings, draft_level: LEVEL };
+  return { nodeId: node, path: ['示例文档', '池管理'], title: `设置池 ${node} 的探测间隔`, draft_partition: 'accepted', draft_findings: findings, draft_level: LEVEL };
 }
 
 /** A quotation of the verifier's own into the target: the expected result of the case, which the draft did not quote. */
@@ -55,7 +55,7 @@ function runSubject(items: RunItem[], cross: Claim[]): unknown {
   };
 }
 
-const final = (code: string, rank: string, grounds: string[] = []): Claim => ({ nature: 'judgment', statement: `结论 ${code}`, grounds, code, rank });
+const final = (code: string, rank: string, grounds: string[] = []): Claim => ({ epistemic: 'model_judgment', statement: `结论 ${code}`, grounds, code, rank });
 
 /** A synthetic catalog (CatalogSpec of hub/rules): three commands with typed parameters. */
 export const CATALOG = {
@@ -88,15 +88,15 @@ export function samples(): Entry[] {
   const scope=createReviewScope({source:TARGET,document:'sample',parameters:{case_rule:'marked',case_priority:2,group_priority:1,precondition_priority:3},expected:[{item:'sample:c1',location:loc('c1')},{item:'sample:c2',location:loc('c2')}],selected:['sample:c1']});
   const scopeSubject=reviewScopeSubject({applies:'run',items:[],context:{groups:[{kind:REVIEW_SCOPE_GROUP,data:{review_scope:scope}}]}});
   return [
-    sample('positive','scope_frozen','review_scope','复核保留初评的整份识别范围',scopeSubject,[{verdict:'support',tier:'blocking'}],{sources:{[`src:${TARGET}/kityminder@1/i/0`]:'合成根'}}),
-    sample('negative','scope_conflict','review_scope','同次复核有两份识别范围不能任选一份',reviewScopeSubject({applies:'run',items:[],context:{groups:[{kind:REVIEW_SCOPE_GROUP,data:{review_scope:scope}},{kind:REVIEW_SCOPE_GROUP,data:{review_scope:scope}}]}}),[{verdict:'refute',code:'case-review-verify.scope_conflict',tier:'blocking'}]),
-    sample('negative','verdict_severity_missing','verdict','新增发现缺严重程度时不能核最终等级',runSubject([{node:'c1',findings:[f1],claims:[disposition('verified',draftRef(0,0),'c1'),newFinding('edge_case_gap','c1',{rank:undefined})]}],[final('PARTIAL','P3')]),[{verdict:'refute',code:'case-review-verify.severity_missing',item:'sample:c1',tier:'blocking'}]),
-    sample('negative','verdict_pass_partial','verdict','PASS 却有一条部分正确、需要修正的初评发现',runSubject([{node:'c1',findings:[f1],claims:[disposition('partial',draftRef(0,0),'c1')]}],[final('PASS','P3')]),[{verdict:'refute',code:'case-review-verify.pass_with_partial',item:'sample:c1',tier:'blocking'}]),
-    sample('negative','verdict_level_severity_mismatch','verdict','新增 critical 发现却把最终等级写成 major 区间',runSubject([{node:'c1',findings:[f1],claims:[disposition('verified',draftRef(0,0),'c1'),newFinding('edge_case_gap','c1',{rank:'critical'})]}],[final('PARTIAL','P3')]),[{verdict:'refute',code:'case-review-verify.level_severity_mismatch',item:'sample:c1',tier:'blocking'}]),
+    sample('positive','scope_frozen','review_scope','复核保留初评的整份识别范围',scopeSubject,[{verdict:'pass',tier:'blocking'}],{sources:{[`src:${TARGET}/kityminder@1/i/0`]:'合成根'}}),
+    sample('negative','scope_conflict','review_scope','同次复核有两份识别范围不能任选一份',reviewScopeSubject({applies:'run',items:[],context:{groups:[{kind:REVIEW_SCOPE_GROUP,data:{review_scope:scope}},{kind:REVIEW_SCOPE_GROUP,data:{review_scope:scope}}]}}),[{verdict:'fail',code:'case-review-verify.scope_conflict',tier:'blocking'}]),
+    sample('negative','verdict_severity_missing','verdict','新增发现缺严重程度时不能核最终等级',runSubject([{node:'c1',findings:[f1],claims:[disposition('verified',draftRef(0,0),'c1'),newFinding('edge_case_gap','c1',{rank:undefined})]}],[final('PARTIAL','P3')]),[{verdict:'fail',code:'case-review-verify.severity_missing',item:'sample:c1',tier:'blocking'}]),
+    sample('negative','verdict_pass_partial','verdict','PASS 却有一条部分正确、需要修正的初评发现',runSubject([{node:'c1',findings:[f1],claims:[disposition('partial',draftRef(0,0),'c1')]}],[final('PASS','P3')]),[{verdict:'fail',code:'case-review-verify.pass_with_partial',item:'sample:c1',tier:'blocking'}]),
+    sample('negative','verdict_level_severity_mismatch','verdict','新增 critical 发现却把最终等级写成 major 区间',runSubject([{node:'c1',findings:[f1],claims:[disposition('verified',draftRef(0,0),'c1'),newFinding('edge_case_gap','c1',{rank:'critical'})]}],[final('PARTIAL','P3')]),[{verdict:'fail',code:'case-review-verify.level_severity_mismatch',item:'sample:c1',tier:'blocking'}]),
     sample('positive', 'dispositions_complete', 'dispositions', '两条初评发现各一条处置，另有一条新发现，每条有位置和引文', itemSubject('c1', [f1, f2], [disposition('verified', draftRef(0, 0), 'c1'), disposition('partial', draftRef(0, 1), 'c1', { rank: 'minor' }), newFinding('edge_case_gap', 'c1')]), [
-      { verdict: 'support', item: 'sample:c1', tier: 'blocking' },
+      { verdict: 'pass', item: 'sample:c1', tier: 'blocking' },
     ]),
-    sample('positive', 'dispositions_nothing', 'dispositions', '没有初评发现、也没有新发现的条目：空列表', itemSubject('c2', [], []), [{ verdict: 'support', item: 'sample:c2' }]),
+    sample('positive', 'dispositions_nothing', 'dispositions', '没有初评发现、也没有新发现的条目：空列表', itemSubject('c2', [], []), [{ verdict: 'pass', item: 'sample:c2' }]),
     sample(
       'negative',
       'dispositions_broken',
@@ -104,23 +104,23 @@ export function samples(): Entry[] {
       '一条处置指向别的条目的发现、另一条没有引文、新发现没有写探针；一条初评发现没有处置',
       itemSubject('c1', [f1, f2], [disposition('refuted', draftRef(1, 0), 'c1'), disposition('verified', draftRef(0, 0), 'c1', { quotes: [] }), newFinding('missing', 'c1')]),
       [
-        { verdict: 'refute', code: 'case-review-verify.finding_unknown', item: 'sample:c1', tier: 'blocking' },
-        { verdict: 'refute', code: 'case-review-verify.quote_missing', item: 'sample:c1' },
-        { verdict: 'refute', code: 'case-review-verify.probe_missing', item: 'sample:c1' },
-        { verdict: 'refute', code: 'case-review-verify.disposition_missing', item: 'sample:c1' },
+        { verdict: 'fail', code: 'case-review-verify.finding_unknown', item: 'sample:c1', tier: 'blocking' },
+        { verdict: 'fail', code: 'case-review-verify.quote_missing', item: 'sample:c1' },
+        { verdict: 'fail', code: 'case-review-verify.probe_missing', item: 'sample:c1' },
+        { verdict: 'fail', code: 'case-review-verify.disposition_missing', item: 'sample:c1' },
       ],
     ),
     sample('negative', 'dispositions_twice', 'dispositions', '一条初评发现有两条处置，另一条处置没有位置', itemSubject('c2', [f3], [disposition('verified', draftRef(1, 0), 'c2'), disposition('refuted', draftRef(1, 0), 'c2', { location: undefined })]), [
-      { verdict: 'refute', code: 'case-review-verify.location_missing', item: 'sample:c2' },
-      { verdict: 'refute', code: 'case-review-verify.disposition_duplicate', item: 'sample:c2' },
+      { verdict: 'fail', code: 'case-review-verify.location_missing', item: 'sample:c2' },
+      { verdict: 'fail', code: 'case-review-verify.disposition_duplicate', item: 'sample:c2' },
     ]),
     // command_claims (verification): the verifier's statements that a command exists or does not, against the catalog.
     sample('positive', 'claims_agree', 'command_claims', '复核方说存在的命令在目录里，说不存在的命令不在目录里', claimsOf('c1', [disposition('verified', draftRef(0, 0), 'c1', { commands: [{ command: 'show pool', present: true }, { command: 'pool delete', present: false }] })]), [
-      { verdict: 'support', item: 'sample:c1' },
-      { verdict: 'support', item: 'sample:c1' },
+      { verdict: 'pass', item: 'sample:c1' },
+      { verdict: 'pass', item: 'sample:c1' },
     ], { catalog: CATALOG }),
     sample('negative', 'claims_contradicted', 'command_claims', '复核方推翻初评时说 health interval 不存在，目录里有：送回复核方修复', claimsOf('c1', [disposition('refuted', draftRef(0, 0), 'c1', { commands: [{ command: 'health interval', present: false }] })]), [
-      { verdict: 'refute', code: 'core.catalog.membership_contradicted', item: 'sample:c1', tier: 'blocking' },
+      { verdict: 'fail', code: 'core.catalog.membership_contradicted', item: 'sample:c1', tier: 'blocking' },
     ], { catalog: CATALOG }),
     sample(
       'positive',
@@ -128,7 +128,7 @@ export function samples(): Entry[] {
       'verdict',
       'PASS：全部证实，没有新发现，等级不变，复核方有一段自己从被复核脑图里逐字引用的原文（初评没有引过的期望结果）',
       runSubject([{ node: 'c1', findings: [f1], claims: [disposition('verified', draftRef(0, 0), 'c1')] }, { node: 'c2', findings: [], claims: [] }], [final('PASS', 'P3')]),
-      [{ verdict: 'support', item: 'sample:c1', tier: 'blocking' }],
+      [{ verdict: 'pass', item: 'sample:c1', tier: 'blocking' }],
     ),
     sample(
       'positive',
@@ -136,7 +136,7 @@ export function samples(): Entry[] {
       'verdict',
       'PARTIAL：有一条新发现',
       runSubject([{ node: 'c1', findings: [f1], claims: [disposition('verified', draftRef(0, 0), 'c1'), newFinding('negative_gap', 'c1')] }], [final('PARTIAL', 'P3')]),
-      [{ verdict: 'support', item: 'sample:c1' }],
+      [{ verdict: 'pass', item: 'sample:c1' }],
     ),
     sample(
       'positive',
@@ -144,7 +144,7 @@ export function samples(): Entry[] {
       'verdict',
       'PARTIAL：只推翻了一条初评定为次要的发现，没有新发现，等级不变（这时 PASS 和 FAIL 都不对）',
       runSubject([{ node: 'c1', findings: [f1, f2], claims: [disposition('verified', draftRef(0, 0), 'c1'), disposition('refuted', draftRef(0, 1), 'c1', { rank: 'minor' })] }], [final('PARTIAL', 'P3')]),
-      [{ verdict: 'support', item: 'sample:c1' }],
+      [{ verdict: 'pass', item: 'sample:c1' }],
     ),
     sample(
       'positive',
@@ -152,7 +152,7 @@ export function samples(): Entry[] {
       'verdict',
       'FAIL：推翻了一条初评定为严重的发现（复核方给推翻定的等级是次要，不影响），等级改了',
       runSubject([{ node: 'c2', findings: [f3], claims: [disposition('refuted', draftRef(1, 0), 'c2', { rank: 'minor' })] }], [final('FAIL', 'P5')]),
-      [{ verdict: 'support', item: 'sample:c2' }],
+      [{ verdict: 'pass', item: 'sample:c2' }],
     ),
     sample(
       'negative',
@@ -161,9 +161,9 @@ export function samples(): Entry[] {
       'PASS 却推翻了一条发现、列出了新发现、改了等级',
       runSubject([{ node: 'c1', findings: [f1], claims: [disposition('refuted', draftRef(0, 0), 'c1'), newFinding('coverage_gap', 'c1', { rank: 'major' })] }], [final('PASS', 'P4')]),
       [
-        { verdict: 'refute', code: 'case-review-verify.pass_with_refuted', item: 'sample:c1', tier: 'blocking' },
-        { verdict: 'refute', code: 'case-review-verify.pass_with_new_finding', item: 'sample:c1' },
-        { verdict: 'refute', code: 'case-review-verify.pass_level_changed', item: 'sample:c1' },
+        { verdict: 'fail', code: 'case-review-verify.pass_with_refuted', item: 'sample:c1', tier: 'blocking' },
+        { verdict: 'fail', code: 'case-review-verify.pass_with_new_finding', item: 'sample:c1' },
+        { verdict: 'fail', code: 'case-review-verify.pass_level_changed', item: 'sample:c1' },
       ],
     ),
     sample(
@@ -172,7 +172,7 @@ export function samples(): Entry[] {
       'verdict',
       'PASS，但复核方只写了空列表，没有一条自己落在被复核脑图里的引用',
       runSubject([{ node: 'c2', findings: [], claims: [] }], [final('PASS', 'P3', [`src:${SPEC}/markdown@1/s/interval`])]),
-      [{ verdict: 'refute', code: 'case-review-verify.pass_without_evidence', item: 'sample:c2' }],
+      [{ verdict: 'fail', code: 'case-review-verify.pass_without_evidence', item: 'sample:c2' }],
     ),
     sample(
       'negative',
@@ -180,7 +180,7 @@ export function samples(): Entry[] {
       'verdict',
       'PASS，处置的位置在被复核脑图里，引文却只引了规格书：位置是谁都能从条目列表抄的引用，不算复核方核对过被复核对象',
       runSubject([{ node: 'c1', findings: [f1], claims: [disposition('verified', draftRef(0, 0), 'c1', { quotes: specQuote })] }], [final('PASS', 'P3', [loc('c1')])]),
-      [{ verdict: 'refute', code: 'case-review-verify.pass_without_evidence', item: 'sample:c1' }],
+      [{ verdict: 'fail', code: 'case-review-verify.pass_without_evidence', item: 'sample:c1' }],
     ),
     sample(
       'negative',
@@ -188,7 +188,7 @@ export function samples(): Entry[] {
       'verdict',
       'PASS，复核方的引文照抄了初评的那段引文：不是复核方自己的核对',
       runSubject([{ node: 'c1', findings: [f1], claims: [disposition('verified', draftRef(0, 0), 'c1', { quotes: draftQuote('c1') })] }], [final('PASS', 'P3')]),
-      [{ verdict: 'refute', code: 'case-review-verify.pass_without_evidence', item: 'sample:c1' }],
+      [{ verdict: 'fail', code: 'case-review-verify.pass_without_evidence', item: 'sample:c1' }],
     ),
     sample(
       'negative',
@@ -196,7 +196,7 @@ export function samples(): Entry[] {
       'verdict',
       'PASS，但有一条初评发现所在的条目跳过了（没有槽位记录）：那条发现没有处置',
       runSubject([{ node: 'c1', findings: [f1], claims: [disposition('verified', draftRef(0, 0), 'c1')] }, { node: 'c2', findings: [f3], claims: null }], [final('PASS', 'P3')]),
-      [{ verdict: 'refute', code: 'case-review-verify.pass_with_unverified', item: 'sample:c1' }],
+      [{ verdict: 'fail', code: 'case-review-verify.pass_with_unverified', item: 'sample:c1' }],
     ),
     sample(
       'negative',
@@ -204,7 +204,7 @@ export function samples(): Entry[] {
       'verdict',
       'PARTIAL，但全部证实，没有新发现，没有推翻或修正的发现，等级也没改',
       runSubject([{ node: 'c1', findings: [f1], claims: [disposition('verified', draftRef(0, 0), 'c1')] }], [final('PARTIAL', 'P3')]),
-      [{ verdict: 'refute', code: 'case-review-verify.partial_without_change', item: 'sample:c1' }],
+      [{ verdict: 'fail', code: 'case-review-verify.partial_without_change', item: 'sample:c1' }],
     ),
     sample(
       'negative',
@@ -212,7 +212,7 @@ export function samples(): Entry[] {
       'verdict',
       'FAIL，但只推翻了一条初评定为次要的发现（复核方把推翻定为主要也不算）',
       runSubject([{ node: 'c1', findings: [f2], claims: [disposition('refuted', draftRef(0, 1), 'c1', { rank: 'major' })] }], [final('FAIL', 'P4')]),
-      [{ verdict: 'refute', code: 'case-review-verify.fail_without_major_refutation', item: 'sample:c1' }],
+      [{ verdict: 'fail', code: 'case-review-verify.fail_without_major_refutation', item: 'sample:c1' }],
     ),
 
     ...[
@@ -225,7 +225,7 @@ export function samples(): Entry[] {
       {folder:'negative',id:'suggestion_empty_part',grounds:[loc('c1')],statement:'补：；因为：边界缺口；期望：拒绝非法值',code:'suggestion_incomplete'},
     ].map(spec=>sample(spec.folder as Entry['folder'],spec.id,'suggestion_targets','建议落点和三段式的合成正反例',
       runSubject([{node:'c1',findings:[],claims:[]}],spec.grounds===null?[]:[{code:'suggestion',statement:spec.statement,grounds:spec.grounds,rank:'minor'}]),
-      [{verdict:spec.code?'refute':'support',...(spec.code?{code:'case-review-verify.'+spec.code}:{}),item:'sample:c1',tier:'blocking'}])),
+      [{verdict:spec.code?'fail':'pass',...(spec.code?{code:'case-review-verify.'+spec.code}:{}),item:'sample:c1',tier:'blocking'}])),
   ];
 }
 

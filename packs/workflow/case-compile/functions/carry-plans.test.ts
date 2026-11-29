@@ -13,18 +13,18 @@ import { carryPlansRun, type CarryIo } from './carry-plans.ts';
 const SOURCE_RUN = 'run_01aaaaaaaaaaaaaaaaaaaaaaaa';
 const TARGET_RUN = 'run_01bbbbbbbbbbbbbbbbbbbbbbbb';
 const RECORD_A = {
-  schema: 'recompose-record@1',
-  contract: { intent: { text: '合成意图 A' } },
-  atoms: [
-    { id: 'a1', kind: 'intent', text: '合成意图 A' },
-    { id: 'a2', kind: 'action', text: '配置合成规则 A' },
-  ],
-  ledgers: {
-    original: [{ atom: 'a2', text: '配置合成规则 A' }],
-    adapted: [],
-    concretizations: [],
-    rebindings: [],
+  schema: 'recompose-record@2',
+  test_case_identifier: { id: 'doc:c1' },
+  test_objective: { text: '合成意图 A', verbatim: true },
+  traceability: {
+    source_atoms: [
+      { id: 'a1', kind: 'intent', text: '合成意图 A' },
+      { id: 'a2', kind: 'action', text: '配置合成规则 A' },
+    ],
   },
+  preconditions: [],
+  test_inputs: { actions: [{ atom_id: 'a2', text: '配置合成规则 A', parameter_bindings: [] }] },
+  open_issues: [],
 };
 const VERDICT_A = {
   steps: [{ n: 'a2', verdict: 'preserved', step_indices: [1], rationale: '第 1 步实现原始动作' }],
@@ -189,7 +189,7 @@ test('carry-plans fails closed on mismatched build/root/sources, changed item sp
 
     run2BadBuild.sources = makeSources();
     run2BadBuild.parameters = { scope: { words: '只要 1 号', cases: ['100000000000000001', '100000000000000004'] } };
-    run2BadBuild.items[3].fields.recomposition = { record: { ...RECORD_A, atoms: [...RECORD_A.atoms, { id: 'a3', kind: 'action', text: '新增动作' }] } };
+    run2BadBuild.items[3].fields.recomposition = { record: { ...RECORD_A, traceability: { source_atoms: [...RECORD_A.traceability.source_atoms, { id: 'a3', kind: 'action', text: '新增动作' }] } } };
     await writeFile(join(w.targetDir, 'run.json'), JSON.stringify(run2BadBuild));
     const scopedOut = await carryPlansRun({ source: 'run1', target: 'run2', sourcePlans: 'plans1', plans: 'plans_scoped' });
     assert.deepEqual(scopedOut.skipped.spec_changed, ['100000000000000004']);

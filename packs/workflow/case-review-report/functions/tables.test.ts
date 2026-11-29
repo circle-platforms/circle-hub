@@ -19,12 +19,12 @@ function nodeDocument(){return {root:node('root','合成文档',[
 ])};}
 const ref=(id:string)=>'src:'+SHA+'/kityminder@1/n/'+id;
 const claim=(code:string,text:string,rank='minor',location?:string)=>({
-  statement:{code,text,rank,data:{probe:'coverage_gap'}},qualifier:{nature:'judgment'},warrant:{producer:'model',id:'synthetic-verifier@1'},
+  statement:{code,text,rank,data:{probe:'coverage_gap'}},qualifier:{epistemic:'model_judgment'},warrant:{producer:'model',id:'synthetic-verifier@1'},
   grounds:[],...(location?{resolutions:[{pointer:'/items/0/slots/verification/0/location',references:[location]}]}:{}),
 });
 function block(ids:string[],claims:Record<string,unknown>[][]=[],record='1'):TableBlock{
   return {record:record.repeat(64),result:{
-    partitions:{delivered:ids.map((id,index)=>({item:id,label:id,location:ref(id),requirements:[{requirement:'verification',claims:claims[index]??[]}]}))},
+    partitions:{accepted:ids.map((id,index)=>({item:id,label:id,location:ref(id),requirements:[{requirement:'verification',claims:claims[index]??[]}]}))},
     cross_item:[{...claim('PARTIAL','结论','P5'),requirement:'final'}],
   }};
 }
@@ -44,7 +44,7 @@ test('review-150 grouping, rows and nested cases follow source document order in
     while(group!==0&&caseIndexes.some(c=>{for(let p=model.nodes[group].parent;p!==null;p=model.nodes[p].parent)if(p===c)return true;return false;}))group=model.nodes[group].parent??0;
     groups.set(group,[...(groups.get(group)??[]),index]);
   }
-  const all=block([],[]);all.result.partitions={delivered:caseIndexes.map(i=>({item:model.nodes[i].selector,label:model.nodes[i].text,location:'src:'+SHA+'/kityminder@1/'+model.nodes[i].selector,requirements:[]}))};
+  const all=block([],[]);all.result.partitions={accepted:caseIndexes.map(i=>({item:model.nodes[i].selector,label:model.nodes[i].text,location:'src:'+SHA+'/kityminder@1/'+model.nodes[i].selector,requirements:[]}))};
   const out=reviewTables({...input(model,[all]),foldEmpty:false});
   const expected=[...groups].sort(([a],[b])=>a-b);
   assert.deepEqual(out.counts.subitems.map(group=>[group.selector,group.counts.cases]),expected.map(([i,rows])=>[model.nodes[i].selector,rows.length]));
@@ -100,10 +100,10 @@ test('empty subitems fold but suggestions and source-attributed Hub facts remain
   const b=block(['c1','c2','c3','direct']);
   const out=reviewTables(input(small(),[b]));
   assert.equal((out.markdown.match(/—— 用例 \d+ 个，无发现/g)??[]).length,3);
-  b.result.partitions.delivered[0].requirements[0].layers=[{layer:'static',terminal:'violation',attribution:'author_input'}];
-  b.result.partitions.delivered[0].requirements[0].claims.push({
-    qualifier:{nature:'fact',source_role:'subject'},warrant:{producer:'function',id:'structure@1'},
-    statement:{verdict:'refute',code:'core.structure.required_empty',text:'已核对：期望为空'},
+  b.result.partitions.accepted[0].requirements[0].layers=[{layer:'static',verdict:'fail',code:'core.structure.required_empty',attribution:'author_input',anomaly_code:'IEEE1044.SPEC.DEFECT_CONFLICT'}];
+  b.result.partitions.accepted[0].requirements[0].claims.push({
+    qualifier:{epistemic:'verified',source_role:'subject'},warrant:{producer:'function',id:'structure@1'},
+    statement:{verdict:'fail',code:'core.structure.required_empty',text:'已核对：期望为空'},
   });
   const checked=reviewTables(input(small(),[b]));assert.match(checked.markdown,/\| Hub 核对 \|/);assert.match(checked.markdown,/已核对：期望为空/);assert.equal(checked.counts.total.hubChecks,1);
   b.result.cross_item.push({...claim('suggestion','补：丙；因为：缺口；期望：成功'),grounds:[ref('c3')]});
@@ -114,7 +114,7 @@ test('500 source cases over five blocks remain below eight MiB',()=>{
   const model=kityminderParser.parse(Buffer.from(compactText(largeDocument()))).model;
   const projected=projectItems({documents:[{documentId:'large',model}],parameters:{caseRule:'marked'},limits:{outputBytes:Infinity}});
   assert.ok('items'in projected);assert.ok(projected.items.length>=500);
-  const blocks=Array.from({length:5},(_,index)=>{const b=block([],[],String(index+1));b.result.partitions={delivered:projected.items.slice(index*100,index*100+100).map(item=>({item:item.id,label:item.label,location:'src:'+SHA+'/kityminder@1/'+item.location.selector,requirements:[]}))};return b;});
+  const blocks=Array.from({length:5},(_,index)=>{const b=block([],[],String(index+1));b.result.partitions={accepted:projected.items.slice(index*100,index*100+100).map(item=>({item:item.id,label:item.label,location:'src:'+SHA+'/kityminder@1/'+item.location.selector,requirements:[]}))};return b;});
   const out=reviewTables({...input(model,blocks),foldEmpty:false});assert.equal(out.counts.total.cases,500);assert.ok(Buffer.byteLength(out.markdown)<8*1024*1024);
 });
 
@@ -128,14 +128,14 @@ test('label declarations preserve the source packs codes and Chinese names',()=>
 
 test('source-fact provenance is preserved while verifier errors and model-spoofed payloads stay out of Hub checks',()=>{
   const b=block(['c1','c2','c3','direct']),longText='原样判断'.repeat(800);
-  b.result.partitions.delivered[0].requirements[0].claims.push(claim('verified',longText));
-  const fact=(nature:string,role:string,producer:string,text:string)=>({qualifier:{nature,source_role:role},warrant:{producer},statement:{verdict:'refute',code:'core.structure.required_empty',text}});
-  b.result.partitions.delivered[0].requirements[0].claims.push({
-    qualifier:{nature:'fact',source_role:'artifact_under_verification'},warrant:{producer:'function',id:'source_facts'},
-    statement:{verdict:'support',data:{source_facts:[
-      {reference:'rec:'+'b'.repeat(64)+'#/fact/0',location:ref('c1'),layer:{layer:'static',terminal:'violation',attribution:'author_input'},claim:fact('fact','subject','function','原始字面事实')},
-      {reference:'rec:'+'b'.repeat(64)+'#/fact/1',location:ref('c1'),layer:{layer:'static',terminal:'violation',attribution:'author_input'},claim:fact('fact','artifact_under_verification','function','这是评论自身错误')},
-      {reference:'rec:'+'b'.repeat(64)+'#/fact/2',location:ref('c1'),layer:{layer:'static',terminal:'violation',attribution:'author_input'},claim:fact('judgment','subject','model','这是伪装的判断')},
+  b.result.partitions.accepted[0].requirements[0].claims.push(claim('verified',longText));
+  const fact=(epistemic:string,role:string,producer:string,text:string)=>({qualifier:{epistemic,source_role:role},warrant:{producer},statement:{verdict:'fail',code:'core.structure.required_empty',text}});
+  b.result.partitions.accepted[0].requirements[0].claims.push({
+    qualifier:{epistemic:'verified',source_role:'artifact_under_verification'},warrant:{producer:'function',id:'source_facts'},
+    statement:{verdict:'pass',data:{source_facts:[
+      {reference:'rec:'+'b'.repeat(64)+'#/fact/0',location:ref('c1'),layer:{layer:'static',verdict:'fail',code:'core.structure.required_empty',attribution:'author_input',anomaly_code:'IEEE1044.SPEC.DEFECT_CONFLICT'},claim:fact('verified','subject','function','原始字面事实')},
+      {reference:'rec:'+'b'.repeat(64)+'#/fact/1',location:ref('c1'),layer:{layer:'static',verdict:'fail',code:'core.structure.required_empty',attribution:'author_input',anomaly_code:'IEEE1044.SPEC.DEFECT_CONFLICT'},claim:fact('verified','artifact_under_verification','function','这是评论自身错误')},
+      {reference:'rec:'+'b'.repeat(64)+'#/fact/2',location:ref('c1'),layer:{layer:'static',verdict:'fail',code:'core.structure.required_empty',attribution:'author_input',anomaly_code:'IEEE1044.SPEC.DEFECT_CONFLICT'},claim:fact('model_judgment','subject','model','这是伪装的判断')},
     ]}},
   });
   const out=reviewTables(input(small(),[b]));
@@ -144,19 +144,19 @@ test('source-fact provenance is preserved while verifier errors and model-spoofe
 });
 
 test('an expected negative-case refutation without source-error attribution is not a Hub problem',()=>{
-  const b=block(['c1','c2','c3','direct']),requirement=b.result.partitions.delivered[1].requirements[0];
-  requirement.layers=[{layer:'static',terminal:'violation',code:'core.catalog.param_out_of_range'}];
-  requirement.claims.push({qualifier:{nature:'fact',source_role:'subject'},warrant:{producer:'function',id:'catalog@1'},
-    statement:{verdict:'refute',code:'core.catalog.param_out_of_range',text:'反向用例的预期越界',data:{negative_case:true,expected:true}}});
+  const b=block(['c1','c2','c3','direct']),requirement=b.result.partitions.accepted[1].requirements[0];
+  requirement.layers=[{layer:'static',verdict:'fail',code:'core.catalog.param_out_of_range'}];
+  requirement.claims.push({qualifier:{epistemic:'verified',source_role:'subject'},warrant:{producer:'function',id:'catalog@1'},
+    statement:{verdict:'fail',code:'core.catalog.param_out_of_range',text:'反向用例的预期越界',data:{negative_case:true,expected:true}}});
   const out=reviewTables(input(small(),[b]));assert.equal(out.counts.total.hubChecks,0);assert.ok(!out.markdown.includes('反向用例的预期越界'));
 });
 
 test('a mixed requirement never turns its expected refutation into a Hub source defect',()=>{
-  const b=block(['c1']);const requirement=b.result.partitions.delivered[0].requirements[0];
-  requirement.layers=[{layer:'static',terminal:'violation',code:'core.catalog.not_member',attribution:'author_input'}];
-  const expected={qualifier:{nature:'fact',source_role:'subject'},warrant:{producer:'function'},statement:{verdict:'refute',code:'core.catalog.param_out_of_range',text:'合成期望越界',data:{expected:true}}};
-  const unexpected={...expected,statement:{verdict:'refute',code:'core.catalog.not_member',text:'合成未知命令',data:{expected:false}}};
-  requirement.claims.push(expected,unexpected,{qualifier:{nature:'fact'},warrant:{producer:'function'},statement:{verdict:'support',data:{source_facts:[{location:ref('c1'),reference:'rec:'+SHA,layer:requirement.layers[0],claim:expected}]}}});
+  const b=block(['c1']);const requirement=b.result.partitions.accepted[0].requirements[0];
+  requirement.layers=[{layer:'static',verdict:'fail',code:'core.catalog.not_member',attribution:'author_input',anomaly_code:'IEEE1044.SPEC.DEFECT_CONFLICT'}];
+  const expected={qualifier:{epistemic:'verified',source_role:'subject'},warrant:{producer:'function'},statement:{verdict:'fail',code:'core.catalog.param_out_of_range',text:'合成期望越界',data:{expected:true}}};
+  const unexpected={...expected,statement:{verdict:'fail',code:'core.catalog.not_member',text:'合成未知命令',data:{expected:false}}};
+  requirement.claims.push(expected,unexpected,{qualifier:{epistemic:'verified'},warrant:{producer:'function'},statement:{verdict:'pass',data:{source_facts:[{location:ref('c1'),reference:'rec:'+SHA,layer:requirement.layers[0],claim:expected}]}}});
   const result=reviewTables(input(small(),[b]));assert.equal(result.counts.total.hubChecks,1);assert.ok(!result.markdown.includes('合成期望越界'));assert.ok(result.markdown.includes('合成未知命令'));
 });
 

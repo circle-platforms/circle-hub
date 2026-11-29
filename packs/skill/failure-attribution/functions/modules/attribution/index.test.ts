@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { ATTRIBUTION_TO_IEEE1044 as CONTRACT_IEEE1044 } from '../../../../../../contracts/generated/protocol.ts';
 import {
-  AttributionCallError, authorConflictProblems, evidenceProblems, executionRefusals, failureLine, lockedStatements, longNames, readNotes, runnerAbort, syntaxRejections,
+  ATTRIBUTION_TO_IEEE1044, AttributionCallError, anomalyCodeForAttribution, authorConflictProblems, evidenceProblems, executionRefusals, failureLine, lockedStatements, longNames, readNotes, runnerAbort, syntaxRejections,
 } from './index.ts';
 
 const MARKERS = ['Synthetic refusal of the command', 'Synthetic transfer failure from'];
@@ -57,4 +58,10 @@ test('readNotes, evidenceProblems, authorConflictProblems, and lockedStatements 
   assert.equal(found.statements.get(ENTRY), '名称禁止冒号字符');
   assert.deepEqual(authorConflictProblems('c1', { author: '配置含冒号名称', manual: '名称禁止冒号字符', reference: ENTRY }, { authored: { c1: ['配置含冒号名称'] }, statements: found.statements }, []), []);
   assert.equal(authorConflictProblems('c1', { author: '配置含冒号名称', manual: '名称禁止冒号字符', reference: ENTRY }, { authored: { c1: ['配置含冒号名称'] }, statements: found.statements }, [TYPED_AT_WRONG_PROMPT]).length, 1);
+
+  for (const [attr, entry] of Object.entries(CONTRACT_IEEE1044)) {
+    const k = attr as keyof typeof ATTRIBUTION_TO_IEEE1044;
+    assert.equal(ATTRIBUTION_TO_IEEE1044[k], entry.anomalyCode);
+    assert.equal(anomalyCodeForAttribution(k), entry.anomalyCode);
+  }
 });

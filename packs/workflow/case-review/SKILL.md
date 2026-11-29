@@ -45,7 +45,7 @@ Hub 自己判定字面问题（空字段、取值、重复用例、节点编号�
 
 整份（或这一块）给一个等级，写在 `cross_item` 里，只写一条：
 
-`{"nature": "judgment", "statement": "等级理由：……；证据缺口：……", "grounds": ["<所依据的引用>"], "code": "level", "rank": "P3"}`
+`{"epistemic": "model_judgment", "statement": "等级理由：……；证据缺口：……", "grounds": ["<所依据的引用>"], "code": "level", "rank": "P3"}`
 
 - P0：覆盖全部功能细节，兼容性、反向、压力、边角用例和极端场景非常丰富
 - P1：覆盖全部功能细节，兼容性、反向、压力用例丰富
@@ -104,7 +104,7 @@ Hub 自己判定字面问题（空字段、取值、重复用例、节点编号�
   ],
   "cross_item": [
     {
-      "nature": "judgment",
+      "epistemic": "model_judgment",
       "statement": "等级理由：覆盖了全部功能细节，兼容性、反向、压力用例比较丰富；证据缺口：命令的已验证测试事实（足迹）还没有",
       "grounds": [
         "src:cdee268f7e7db5e216b51d257a349f9d0ca408543bd4f66dd280509ad7c1c750"

@@ -26,8 +26,8 @@ export const isPlanIr = (value: unknown): value is Record<string, unknown> => is
 export function planIrEnvelope(item: unknown): Record<string, unknown> | null {
   if (!isRecord(item) || typeof item.id !== 'string') return null;
   const rec = recompositionRecordOf(item);
-  const slot_bindings = (isRecord(rec) && Array.isArray(rec.expectation_slots) ? rec.expectation_slots : [])
-    .filter(isRecord).filter((s) => typeof s.slot === 'string').map((s) => ({ slot: String(s.slot), assertions: [] }));
+  const slot_bindings = (isRecord(rec) && isRecord(rec.expected_results) && Array.isArray(rec.expected_results.slots) ? rec.expected_results.slots : [])
+    .filter(isRecord).filter((s) => typeof s.slot_id === 'string').map((s) => ({ slot: String(s.slot_id), assertions: [] }));
   return { schema: PLAN_IR_SCHEMA_VERSION, item: item.id, handling: 'handled', text: '', address_bindings: {}, cleanup_mode: 'auto', ...(slot_bindings.length ? { slot_bindings } : {}), steps: [], expects: [] };
 }
 
@@ -63,14 +63,14 @@ export function buildLoweringContext(params: { run: Record<string, unknown>; ite
   if (!g) return { problems: [{ code: 'missing_input', pointer: isRecord(run.groups) || Array.isArray(run.groups) ? '/run/groups' : '', message: '缺少唯一的 case-compile 组或冻结合约/清单/配置，无法下沉计划 IR' }] };
   const bed = g.beds.find((b) => b.name === g.profile.bed), leases = isRecord(g.group.leases) ? g.group.leases : {};
   const recomp = item ? recompositionOf(item, late) : undefined, rec = item ? recompositionRecordOf(item, late) : undefined;
-  const rawAtoms = isRecord(item?.fields) && Array.isArray(item!.fields.atoms) ? item!.fields.atoms : isRecord(rec) && Array.isArray(rec.atoms) ? rec.atoms : [];
+  const rawAtoms = isRecord(item?.fields) && Array.isArray(item!.fields.atoms) ? item!.fields.atoms : isRecord(rec) && isRecord(rec.traceability) && Array.isArray(rec.traceability.source_atoms) ? rec.traceability.source_atoms : [];
   const atoms = rawAtoms.filter(isRecord).map((a, i) => ({
     atom_id: typeof a.id === 'string' ? a.id : typeof a.atom_id === 'string' ? a.atom_id : `a${i + 1}`,
     reference: typeof a.reference === 'string' ? a.reference : typeof a.quote_ref === 'string' ? a.quote_ref : '',
     text: typeof a.text === 'string' ? a.text : typeof a.content === 'string' ? a.content : '',
   }));
-  const expectedSlots = isRecord(rec) && Array.isArray(rec.expectation_slots) ? rec.expectation_slots.filter(isRecord).map((s) => String(s.slot ?? '')).filter(Boolean) : undefined;
-  const caseId = isRecord(rec) && isRecord(rec.case) && typeof rec.case.id === 'string' ? rec.case.id : '';
+  const expectedSlots = isRecord(rec) && isRecord(rec.expected_results) && Array.isArray(rec.expected_results.slots) ? rec.expected_results.slots.filter(isRecord).map((s) => String(s.slot_id ?? '')).filter(Boolean) : undefined;
+  const caseId = isRecord(rec) && isRecord(rec.test_case_identifier) && typeof rec.test_case_identifier.id === 'string' ? rec.test_case_identifier.id : '';
   return {
     problems: [],
     ctx: {

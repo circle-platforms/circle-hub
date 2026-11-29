@@ -1158,7 +1158,7 @@
     "id": "command_unmatched",
     "source": "author",
     "check": "command_coverage",
-    "note": "脑图多了未收录用例：保留已知支持并追加文档缺输入；同步收录后为完整正例",
+    "note": "脑图多了未收录用例：保留已知通过并追加文档缺输入；同步收录后为完整正例",
     "subject": {
       "source": {
         "sha256": "510e8de4a9214a81ff93e245d97068e350ac54e69410e1ae9afe6a8b84846f1b",
@@ -2045,12 +2045,12 @@
     },
     "expect": [
       {
-        "verdict": "support",
+        "verdict": "pass",
         "item": "900001",
         "tier": "advisory"
       },
       {
-        "verdict": "unknown",
+        "verdict": "inconc",
         "reason": "missing_input",
         "item": "900001",
         "tier": "advisory"
@@ -2061,7 +2061,7 @@
     "id": "command_unmatched_restored",
     "source": "author",
     "check": "command_coverage",
-    "note": "脑图多了未收录用例：保留已知支持并追加文档缺输入；同步收录后为完整正例",
+    "note": "脑图多了未收录用例：保留已知通过并追加文档缺输入；同步收录后为完整正例",
     "subject": {
       "source": {
         "sha256": "510e8de4a9214a81ff93e245d97068e350ac54e69410e1ae9afe6a8b84846f1b",
@@ -2976,7 +2976,7 @@
     },
     "expect": [
       {
-        "verdict": "support",
+        "verdict": "pass",
         "item": "900001",
         "tier": "advisory"
       }

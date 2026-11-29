@@ -4,7 +4,7 @@ import {createTestParserRegistry} from '../../../hub/testing/parsers.ts';
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
 import { StartRunOutput } from '../../../contracts/src/tools.ts';
-import { ValidationResult, partitionCountsOf, type ItemResult } from '../../../contracts/src/validation.ts';
+import { ValidationResult, deliveryCountsOf, type ItemResult } from '../../../contracts/src/validation.ts';
 import { osIsolationAvailable } from '../../../hub/rules/api.ts';
 import { startPostgres, type TemporaryPostgres } from '../../../hub/testing/postgres.ts';
 import { buildImpact, reviewChanges, reviewOptions, facetInput } from './functions/test-support.ts';
@@ -118,15 +118,15 @@ describe('a production run of regression-scope', { skip }, () => {
     assert.ok(ValidationResult.safeParse(result).success);
     assert.equal(result.acceptance,'accepted');assert.equal(result.errors.length,1);
     assert.ok(result.errors.every(error=>error.code==='missing_input'&&error.requirement==='uncovered_changes'&&error.path==='/cross_item'&&error.rounds_left===0&&error.fix?.includes('请求 rec:')));
-    assert.deepEqual(production.counts, { delivered: 4, rejected: 0, quarantined: 0, incomplete: 0, unknown: 0 });
-    assert.deepEqual(production.counts, partitionCountsOf(result.partitions));
+    assert.deepEqual(production.counts, { accepted: 4, rejected: 0, quarantined: 0, pending: 0, unknown: 0 });
+    assert.deepEqual(production.counts, deliveryCountsOf(result.partitions));
     for (const id of ['doc-1:n1', 'doc-2:n2', 'doc-5:n1', 'doc-6:n1']) {
       const item = located(result, id);
       assert.equal(item.requirements[0].requirement, 'in_scope');
-      assert.deepEqual(item.requirements[0].layers, [{ layer: 'static', terminal: 'pass' }]);
+      assert.deepEqual(item.requirements[0].layers, [{ layer: 'static', verdict: 'pass' }]);
       const claim = item.requirements[0].claims[0];
-      assert.equal(claim.statement.verdict, 'support');
-      assert.equal(claim.qualifier.nature, 'fact');
+      assert.equal(claim.statement.verdict, 'pass');
+      assert.equal(claim.qualifier.epistemic, 'verified');
       assert.ok(claim.grounds.length > 0, id);
       assert.ok(claim.grounds.every((ground) => ground.startsWith('src:')), id);
     }
@@ -139,8 +139,8 @@ describe('a production run of regression-scope', { skip }, () => {
     const cross = result.cross_item.filter((claim) => claim.requirement === 'uncovered_changes');
     assert.equal(cross.length, 2);
     const summary = cross[0];
-    assert.equal(summary.statement.verdict, 'support');
-    assert.equal(summary.qualifier.nature, 'fact');
+    assert.equal(summary.statement.verdict, 'pass');
+    assert.equal(summary.qualifier.epistemic, 'verified');
     assert.equal(summary.grounds.length, 1);
     assert.ok(summary.grounds[0].startsWith('src:'), '依据是影响视图');
     assert.ok(summary.statement.text.startsWith('命令差共 6 条（路径、变更种类、后一构建用例数）：'), summary.statement.text);
@@ -154,13 +154,13 @@ describe('a production run of regression-scope', { skip }, () => {
     ]) {
       assert.ok(summary.statement.text.includes(line), line);
     }
-    const unknown = cross.filter((claim) => claim.statement.verdict === 'unknown');
+    const unknown = cross.filter((claim) => claim.statement.verdict === 'inconc');
     assert.equal(unknown.length, 1);
     assert.equal(unknown[0].statement.reason, 'missing_input');
-    assert.equal(unknown[0].qualifier.nature, 'unknown');
+    assert.equal(unknown[0].qualifier.epistemic, 'verified');
     assert.match(unknown[0].statement.text, /\/commands\/bare（新增）/);
     assert.match(unknown[0].statement.text, /不是失败/);
-    assert.ok(result.cross_item.every((claim) => claim.statement.verdict !== 'refute'));
+    assert.ok(result.cross_item.every((claim) => claim.statement.verdict !== 'fail'));
     const stored = (await hub.service.getRun(hub.alice, run.run))!;
     assert.equal(stored.latest?.result.acceptance, 'accepted');
     const note = stored.run.groups?.[0] as { uncovered?: unknown; message?: string };
@@ -185,11 +185,11 @@ describe('a production run of regression-scope', { skip }, () => {
     const cross = detail.production!.result.cross_item;
     assert.equal(cross.length, 2);
     const [summary, covered] = cross;
-    assert.equal(summary.statement.verdict, 'support');
+    assert.equal(summary.statement.verdict, 'pass');
     assert.ok(summary.statement.text.startsWith('命令差共 6 条'), summary.statement.text);
     assert.ok(summary.statement.text.includes('- /commands/add 新增 2 条（不进范围）'), 'include_added 为 false 时新增路径注明不进范围');
     assert.ok(summary.statement.text.includes('- /commands/bare 新增 0 条（不进范围）'), summary.statement.text);
-    assert.equal(covered.statement.verdict, 'support');
+    assert.equal(covered.statement.verdict, 'pass');
     assert.match(covered.statement.text, /都有用例/);
   });
 
@@ -200,7 +200,7 @@ describe('a production run of regression-scope', { skip }, () => {
       detail.answer.run!.items.map((item) => item.id),
       ['doc-1:n1', 'doc-5:n1'],
     );
-    const unknown = detail.production!.result.cross_item.filter((claim) => claim.statement.verdict === 'unknown');
+    const unknown = detail.production!.result.cross_item.filter((claim) => claim.statement.verdict === 'inconc');
     assert.equal(unknown.length, 1);
     assert.match(unknown[0].statement.text, /\/commands\/bare/);
     assert.ok(!unknown.some((claim) => claim.statement.text.includes('/commands/extra')));
@@ -222,8 +222,8 @@ describe('a production run of regression-scope', { skip }, () => {
     assert.equal(detail.answer.run!.items.length, 0);
     assert.notEqual(detail.production, null);
     const production = detail.production!;
-    assert.deepEqual(production.counts, { delivered: 0, rejected: 0, quarantined: 0, incomplete: 0, unknown: 0 });
-    assert.deepEqual(production.result.partitions, { delivered: [], incomplete: [], quarantined: [], rejected: [] });
+    assert.deepEqual(production.counts, { accepted: 0, rejected: 0, quarantined: 0, pending: 0, unknown: 0 });
+    assert.deepEqual(production.result.partitions, { accepted: [], rejected: [], quarantined: [], pending: [] });
     assert.deepEqual(production.result.coverage, { complete: true, examined: 0, total: 0 });
 
     const gapText = (detail.gaps ?? []).map((g) => `${g.code}：${g.message}`);
@@ -257,7 +257,7 @@ describe('a production run of regression-scope', { skip }, () => {
     assert.equal(content.reference, detail.answer.result!.reference);
     assert.equal(content.readable, true);
     const parsed = JSON.parse(content.text);
-    assert.deepEqual(parsed.partitions, { delivered: [], incomplete: [], quarantined: [], rejected: [] });
+    assert.deepEqual(parsed.partitions, { accepted: [], rejected: [], quarantined: [], pending: [] });
     assert.deepEqual(parsed.coverage, { complete: true, examined: 0, total: 0 });
     assert.ok(parsed.cross_item.some((claim: { statement: { text: string } }) => claim.statement.text === '两个构建之间没有纳入范围的变更路径，回归范围是空的。'));
   });
@@ -269,7 +269,7 @@ describe('a production run of regression-scope', { skip }, () => {
     const result = detail.production!.result;
     assert.ok(ValidationResult.safeParse(result).success);
     assert.equal(result.acceptance, 'accepted');
-    assert.ok(result.cross_item.every((claim) => claim.statement.verdict !== 'refute'), 'the references past the budget are never a refutation');
+    assert.ok(result.cross_item.every((claim) => claim.statement.verdict !== 'fail'), 'the references past the budget are never a refutation');
   });
 
   it('binds a facets view truncated only by unknown entries, starts, and says those cases as unknown', async () => {
@@ -284,12 +284,12 @@ describe('a production run of regression-scope', { skip }, () => {
     const cross = result.cross_item.filter((claim) => claim.requirement === 'uncovered_changes');
     const said = cross.filter((claim) => claim.statement.text.startsWith('后一构建有 3 个用例的命令归属未知'));
     assert.equal(said.length, 1, JSON.stringify(cross.map((claim) => claim.statement.text)));
-    assert.deepEqual([said[0].statement.verdict, said[0].statement.reason, said[0].qualifier.nature], ['unknown', 'missing_input', 'unknown']);
+    assert.deepEqual([said[0].statement.verdict, said[0].statement.reason, said[0].qualifier.epistemic], ['inconc', 'missing_input', 'verified']);
     assert.match(said[0].statement.text, /不是 0 个，也不算未归位/);
     assert.match(said[0].statement.text, /完整性无法证明/);
     assert.match(said[0].statement.text, /下一步照分面视图的说明补齐它们的命令归属，再重新开始运行（视图说明：3 个用例缺完整命令身份/);
-    assert.ok(cross.every((claim) => claim.statement.verdict !== 'support' || claim.statement.text.startsWith('命令差共')), 'no claim calls the scope whole');
-    assert.ok(result.cross_item.every((claim) => claim.statement.verdict !== 'refute'), 'unknown is never a failure');
+    assert.ok(cross.every((claim) => claim.statement.verdict !== 'pass' || claim.statement.text.startsWith('命令差共')), 'no claim calls the scope whole');
+    assert.ok(result.cross_item.every((claim) => claim.statement.verdict !== 'fail'), 'inconc is never a failure');
     assert.ok(result.errors.some((error) => error.code === 'missing_input' && error.requirement === 'uncovered_changes' && error.message.includes('3 个用例的命令归属未知')), JSON.stringify(result.errors));
     const stored = (await hub.service.getRun(hub.alice, run.run))!;
     const note = stored.run.groups?.[0] as { unplaced?: number; unknown_entries?: number; facet_notes?: string[]; message?: string };

@@ -18,7 +18,7 @@ const baseFlat=flatSpec();
 const flatSlots=(data=goodData())=>({plan:[{text:'合成计划',quotes:[QUOTE],data}]});
 const flatTree=lockedTreeOf(COMMAND_CATALOG as FlatCatalog);
 const flat=(data=goodData())=>commandTreeCheck({run:baseFlat.run,item:'doc:case-1',slots:flatSlots(data),catalog:flatTree,objects:baseFlat.objects});
-const problem=(pointer:string,verdict='refute',message='合成问题')=>({pointer,message,verdict,code:'case-compile.method_forbidden'});
+const problem=(pointer:string,verdict='fail',message='合成问题')=>({pointer,message,verdict,code:'case-compile.method_forbidden'});
 const made=(problems:CommandTreeCheck['problems']):CommandTreeCheck=>({ran:true,problems});
 
 test('a plan whose commands the locked tree resolves is accepted at every step',()=>{
@@ -55,7 +55,7 @@ test('a case whose recomposition is bound after the run opened is checked with t
  const cg=caseGroup({},{leases:LEASES});
  const item={id:'doc:case-1',label:'合成用例',location:QUOTE.reference,fields:{autoid:AUTOID,recomposition_late:{slot:'recomposition_result',run:RECOMPOSE,source:'src:'+'a'.repeat(64),node:'n/c-1'}}};
  const run=frozenRun({groups:[{...cg.group,recomposition_requested:true}],sources:cg.sources,items:[item],root:(COMMAND_CATALOG as {root:string}).root,command_policy:(COMMAND_CATALOG as {policy:unknown}).policy});
- const record={case:{id:AUTOID,node:'n/c-1',source_ref:'src:'+'a'.repeat(64)},atoms:[{id:'a1',kind:'expectation',quote_ref:QUOTE.reference,text:QUOTE.text}],expectation_slots:[{slot:'e1',atom:'a1'}]};
+ const record={schema:'recompose-record@2',test_case_identifier:{id:AUTOID,node:'n/c-1',source_ref:'src:'+'a'.repeat(64)},traceability:{source_atoms:[{id:'a1',kind:'expectation',quote_ref:QUOTE.reference,text:QUOTE.text}]},expected_results:{statement:{text:QUOTE.text,quote_ref:QUOTE.reference,verbatim:true},method:null,slots:[{slot_id:'e1',atom_id:'a1'}]},preconditions:[],test_inputs:{actions:[]},open_issues:[]};
  const receipt='rec:'+'d'.repeat(64),sha=recordSha256(record);
  const data={...goodData(),recomposition:{receipt,record_sha256:sha,case_id:AUTOID,slots:[{slot:'e1',assertions:['1']}],rebindings:[]}};
  const input={run,item:'doc:case-1',slots:flatSlots(data as never),catalog:flatTree,objects:cg.objects};
@@ -81,9 +81,9 @@ test('a step is judged by its own pointer: a refusal of step 10 is not a refusal
 });
 
 test('what the tree could not settle is undetermined, never accepted: an unknown at the step, or a problem that belongs to no step',()=>{
- const unknown=commandTreeAnswer(made([problem('/steps/0/args/0','unknown','缺少事实')]),'/steps/0');
+ const unknown=commandTreeAnswer(made([problem('/steps/0/args/0','inconc','缺少事实')]),'/steps/0');
  assert.equal(unknown.status,'undetermined');assert.match(unknown.reason!,/缺少事实/);
- const elsewhere=made([problem('/profile/allowed/3','unknown','缺合约类型'),problem('/steps/4/args/0')]);
+ const elsewhere=made([problem('/profile/allowed/3','inconc','缺合约类型'),problem('/steps/4/args/0')]);
  for(const scope of ['/steps/0','/steps/4']){const answer=commandTreeAnswer(elsewhere,scope);assert.notEqual(answer.status,'accepted',scope);}
  assert.equal(commandTreeAnswer(elsewhere,'/steps/0').status,'undetermined');assert.match(commandTreeAnswer(elsewhere,'/steps/0').reason!,/缺合约类型/);
  assert.equal(commandTreeAnswer(elsewhere,'/steps/4').status,'refused','a refusal of the step stays a refusal');
@@ -124,7 +124,7 @@ test('block plans are judged the same way, by the block that holds the command',
 
 const OVERRIDE='Plumb 判断（未确认）与命令树核对不一致；命令树核对通过，以命令树为准，需人工复核';
 const NOTE={reject:'Plumb match 落入 reject 区',review:'[需人工复核：Plumb match 落入 review 区]',pass:null} as const;
-const TREE:Record<string,TreeAnswer>={accepted:{status:'accepted'},refused:{status:'refused',problems:[problem('/steps/0/args/0','refute','命令不在锁定命令树里')]},undetermined:{status:'undetermined',reason:'缺合约类型'},not_run:{status:'not_run',reason:'没有冻结运行'}};
+const TREE:Record<string,TreeAnswer>={accepted:{status:'accepted'},refused:{status:'refused',problems:[problem('/steps/0/args/0','fail','命令不在锁定命令树里')]},undetermined:{status:'undetermined',reason:'缺合约类型'},not_run:{status:'not_run',reason:'没有冻结运行'}};
 
 test('the program has the last word on a command: what Plumb says and what the tree says make one verdict, in every combination',()=>{
  for(const strict of [false,true]){

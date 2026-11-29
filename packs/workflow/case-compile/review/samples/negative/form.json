@@ -36,7 +36,7 @@
   },
   "expect": [
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "case-compile-criterion-review.form",
       "tier": "blocking"
     }

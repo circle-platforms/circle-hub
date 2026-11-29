@@ -16,10 +16,10 @@
             "池管理"
           ],
           "title": "设置池 c1 的探测间隔",
-          "draft_partition": "delivered",
+          "draft_partition": "accepted",
           "draft_findings": [
             {
-              "reference": "rec:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb#/partitions/delivered/0/requirements/2/claims/1",
+              "reference": "rec:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb#/partitions/accepted/0/requirements/2/claims/1",
               "code": "literal_issue",
               "rank": "minor",
               "text": "初评的发现",
@@ -53,7 +53,7 @@
                 }
               ],
               "data": {
-                "finding": "rec:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb#/partitions/delivered/0/requirements/2/claims/1"
+                "finding": "rec:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb#/partitions/accepted/0/requirements/2/claims/1"
               }
             }
           ]
@@ -62,7 +62,7 @@
     ],
     "cross_item": [
       {
-        "nature": "judgment",
+        "epistemic": "model_judgment",
         "statement": "结论 FAIL",
         "grounds": [],
         "code": "FAIL",
@@ -72,7 +72,7 @@
   },
   "expect": [
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "case-review-verify.fail_without_major_refutation",
       "item": "sample:c1"
     }

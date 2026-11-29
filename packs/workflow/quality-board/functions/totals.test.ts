@@ -26,7 +26,7 @@ describe('totalsOutcome', () => {
       facetRow({ line: '10.6.1', module: 'HA', has_expected: true, vague_expected: false, negative: false }, 17),
     ]);
     const outcome = totalsOutcome(subject);
-    assert.equal(outcome.verdict, 'support');
+    assert.equal(outcome.verdict, 'pass');
     assert.equal(outcome.tier, 'advisory');
     assert.equal(outcome.item, undefined);
     const data = outcome.data as { cases: number; missing: number; vague: number; negative: number; ratios: { missing: { num: number; den: number } }; view: { total: number; skipped: number; truncated: boolean } };
@@ -46,13 +46,13 @@ describe('totalsOutcome', () => {
     const { subject } = subjectOf([facetRow({ line: '10.6.1', module: 'SSL', has_expected: true, vague_expected: false, negative: false }, 3)], { overrides: { skipped: 5 } });
     const outcome = totalsOutcome(subject);
     assert.match(outcome.statement, /5 份列出的来源没有读取/);
-    assert.equal(outcome.verdict, 'support');
+    assert.equal(outcome.verdict, 'pass');
   });
 
   it('refutes the totals when the rows of an untruncated view cannot hold its stated total', () => {
     const { subject } = subjectOf([facetRow({ line: '10.6.1', module: 'SSL', has_expected: true, vague_expected: false, negative: false }, 3)], { overrides: { total: 100 } });
     const outcome = totalsOutcome(subject);
-    assert.deepEqual([outcome.verdict, outcome.code, outcome.tier], ['refute', 'quality-board.total_undercount', 'advisory']);
+    assert.deepEqual([outcome.verdict, outcome.code, outcome.tier], ['fail', 'quality-board.total_undercount', 'advisory']);
     assert.match(outcome.statement, /未截断/);
   });
 
@@ -62,18 +62,18 @@ describe('totalsOutcome', () => {
       { overrides: { total: 2 } },
     );
     const outcome = totalsOutcome(subject);
-    assert.deepEqual([outcome.verdict, outcome.code], ['refute', 'quality-board.multi_valued']);
+    assert.deepEqual([outcome.verdict, outcome.code], ['fail', 'quality-board.multi_valued']);
   });
 
   it('a truncated view is not a mismatch: the totals cover the listed part and say so', () => {
     const { subject } = subjectOf([facetRow({ line: '10.6.1', module: 'SSL', has_expected: true, vague_expected: false, negative: false }, 3)], { overrides: { total: 100, truncated: true } });
     const outcome = totalsOutcome(subject);
-    assert.equal(outcome.verdict, 'support');
+    assert.equal(outcome.verdict, 'pass');
     assert.match(outcome.statement, /截断/);
   });
 
-  it('an empty subject is an unknown, not a silent pass', () => {
+  it('an empty subject is an inconc, not a silent pass', () => {
     const outcome = totalsOutcome(buildSubject({ applies: 'run', items: [], context: CONTEXT }));
-    assert.deepEqual([outcome.verdict, outcome.reason], ['unknown', 'check_error']);
+    assert.deepEqual([outcome.verdict, outcome.reason], ['inconc', 'check_error']);
   });
 });

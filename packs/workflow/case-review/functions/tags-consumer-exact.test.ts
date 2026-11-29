@@ -6,7 +6,7 @@ const item=(resource:unknown)=>({id:'synthetic:case',location:'src:'+'a'.repeat(
 test('an invalid common spelling stays an advisory structural violation even when every case uses it',()=>{
  const subjects=toStructureSubjects([item(['Functional']),{...item(['Functional']),id:'synthetic:case2'}]);
  const outcomes=tagSpelling({subject:{subjects}});assert.equal(outcomes.length,2);
- assert.ok(outcomes.every(o=>o.verdict==='refute'&&o.tier==='advisory'&&o.statement.includes('未声明的标签')));
+ assert.ok(outcomes.every(o=>o.verdict==='fail'&&o.tier==='advisory'&&o.statement.includes('未声明的标签')));
  assert.ok(outcomes.every(o=>!o.statement.includes('最常用')));
 });
 for(const resource of [['Negative'],['NEGATIVE'],['negative case'],['负向'],['functional','negative case'],[],['R2ADD']])test('catalog polarity is unresolved for '+JSON.stringify(resource),()=>assert.equal(toCatalogSubject(item(resource)).negative,null));

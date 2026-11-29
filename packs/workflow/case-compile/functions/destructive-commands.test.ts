@@ -21,11 +21,11 @@ function unscoped(value: Value, destructive: unknown = DESTRUCTIVE): Value {
     doc.contract_sha256 = runtimeDigest(doc);
   });
 }
-const refusals = (rows: Array<{ verdict: string; statement: string }>) => rows.filter((row) => row.verdict === 'refute').map((row) => row.statement).join('\n');
+const refusals = (rows: Array<{ verdict: string; statement: string }>) => rows.filter((row) => row.verdict === 'fail').map((row) => row.statement).join('\n');
 
 test('with destructive commands declared, an unscoped device CLI effect allows what the tree resolves and refuses the destructive ones', () => {
   const allowed = unscoped(fixture(['demo pool add one 10', cleanup('no demo pool add one')]));
-  assert.deepEqual(checkCommandsKnown(allowed).map((row) => row.verdict), ['support'], JSON.stringify(checkCommandsKnown(allowed)));
+  assert.deepEqual(checkCommandsKnown(allowed).map((row) => row.verdict), ['pass'], JSON.stringify(checkCommandsKnown(allowed)));
   assert.match(checkContractShape(allowed)[0]!.statement, /设备命令按锁定命令树放行，只拒运行器合约声明的破坏性命令（fixture\/destructive-commands\.json@eeeeeeeeeeee，同参考实现的禁令：\/commands\/demo\/relay 及其下的命令；路径里带 lamp 的命令）/);
   const lamp = refusals(checkCommandsKnown(unscoped(fixture(['demo lamp bright']))));
   assert.match(lamp, /破坏性命令不派发：\/commands\/demo\/lamp\/bright 命中运行器合约的破坏性命令声明（路径段 lamp；来源 fixture\/destructive-commands\.json@eeeeeeeeeeee/, lamp);

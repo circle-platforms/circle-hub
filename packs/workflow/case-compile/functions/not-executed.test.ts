@@ -95,36 +95,36 @@ test('the dispatch as a whole names the case and the step that ended its run, an
 
 const notExecuted = (title = '合成用例 501') => delivery.unexecutedRows([A, B], [reach(A, aborted), reach(B, null)], () => title).get(B)!;
 const dispatch = (run: string, items: string[], rows: JobRow[]): Dispatch => ({ run, job: `job-${run}`, plan_run: 'plan', sha256: 'a'.repeat(64), items, rows });
-const first = (rowOfB: JobRow = { item: B, dynamic_terminal: 'not_run', not_executed: notExecuted() }) => dispatch('d1', [A, B], [{ item: A, dynamic_terminal: 'no_verdict', evidence: { log: `src:${'1'.repeat(64)}` } }, rowOfB]);
+const first = (rowOfB: JobRow = { item: B, verdict: 'none', not_executed: notExecuted() }) => dispatch('d1', [A, B], [{ item: A, verdict: 'inconc', evidence: { log: `src:${'1'.repeat(64)}` } }, rowOfB]);
 
 test('a case the run did not reach has no device attempt: no history, no verdict, the first case keeps its own', () => {
   const result = delivery.assemble([A, B], [first()]);
   const [one, two] = result.cases;
-  assert.deepEqual([one.status, one.history.length, one.history[0].terminal], ['unsettled', 1, 'no_verdict'], 'the case that stopped the run keeps the verdict the Hub gave it');
+  assert.deepEqual([one.status, one.history.length, one.history[0].verdict], ['unsettled', 1, 'inconc'], 'the case that stopped the run keeps the verdict the Hub gave it');
   assert.deepEqual([two.status, two.history.length], ['unrun', 0], 'not on the device: no attempt');
   assert.deepEqual(two.not_executed?.map((n) => [n.ordinal, n.run, n.plan_run, n.by.item, n.by.step]), [[1, 'd1', 'plan', A, 9]]);
-  assert.deepEqual(result.totals, { cases: 2, delivered: 0, failed: 0, unsettled: 1, unrun: 1 });
+  assert.deepEqual(result.totals, { cases: 2, accepted: 0, failed: 0, unsettled: 1, unrun: 1 });
   assert.equal(result.unsuccessful?.items.includes(B), false, 'assemble leaves it out of the unsuccessful volume, as it does a case never dispatched; the delivery tool adds it with the plan it last had (assemble-delivery.test.ts)');
 });
 
 test('the real run of that case later is its first attempt, and the not-executed dispatch never breaks an earlier whole pass', () => {
-  const later = dispatch('d2', [B], [{ item: B, dynamic_terminal: 'fail', evidence: { log: `src:${'2'.repeat(64)}` } }]);
+  const later = dispatch('d2', [B], [{ item: B, verdict: 'fail', evidence: { log: `src:${'2'.repeat(64)}` } }]);
   const two = delivery.assemble([A, B], [first(), later]).cases[1];
-  assert.deepEqual([two.status, two.history.length, two.history[0].ordinal, two.history[0].terminal], ['failed', 1, 2, 'fail'], 'one attempt, the second dispatch');
+  assert.deepEqual([two.status, two.history.length, two.history[0].ordinal, two.history[0].verdict], ['failed', 1, 2, 'fail'], 'one attempt, the second dispatch');
   assert.deepEqual(two.not_executed?.map((n) => n.ordinal), [1]);
-  const whole = dispatch('d0', [B, C], [{ item: B, dynamic_terminal: 'pass' }, { item: C, dynamic_terminal: 'pass' }]);
-  const stopped = dispatch('d1', [A, B, C], [{ item: A, dynamic_terminal: 'no_verdict', evidence: { log: `src:${'1'.repeat(64)}` } }, { item: B, dynamic_terminal: 'not_run', not_executed: notExecuted() }, { item: C, dynamic_terminal: 'not_run', not_executed: notExecuted() }]);
+  const whole = dispatch('d0', [B, C], [{ item: B, verdict: 'pass' }, { item: C, verdict: 'pass' }]);
+  const stopped = dispatch('d1', [A, B, C], [{ item: A, verdict: 'inconc', evidence: { log: `src:${'1'.repeat(64)}` } }, { item: B, verdict: 'none', not_executed: notExecuted() }, { item: C, verdict: 'none', not_executed: notExecuted() }]);
   const kept = delivery.assemble([A, B, C], [whole, stopped]);
   assert.deepEqual([kept.pass?.run, kept.pass?.items], ['d0', [B, C]]);
-  assert.deepEqual(kept.totals, { cases: 3, delivered: 2, failed: 0, unsettled: 1, unrun: 0 });
+  assert.deepEqual(kept.totals, { cases: 3, accepted: 2, failed: 0, unsettled: 1, unrun: 0 });
   assert.deepEqual(kept.cases[1].not_executed?.map((n) => n.ordinal), [2]);
-  const failedLater = dispatch('d1', [A, B, C], [{ item: A, dynamic_terminal: 'no_verdict', evidence: { log: `src:${'1'.repeat(64)}` } }, { item: B, dynamic_terminal: 'fail' }, { item: C, dynamic_terminal: 'not_run', not_executed: notExecuted() }]);
+  const failedLater = dispatch('d1', [A, B, C], [{ item: A, verdict: 'inconc', evidence: { log: `src:${'1'.repeat(64)}` } }, { item: B, verdict: 'fail' }, { item: C, verdict: 'none', not_executed: notExecuted() }]);
   assert.equal(delivery.assemble([A, B, C], [whole, failedLater]).pass, null);
 });
 
 const inputOf = (outcome: CaseOutcome): ReportInput => ({
   name: 'synthetic', generatedAt: '2026-11-17 10:00', build: null,
-  assembly: { cases: [outcome], pass: null, unsuccessful: null, totals: { cases: 1, delivered: 0, failed: 0, unsettled: 0, unrun: 1 } },
+  assembly: { cases: [outcome], pass: null, unsuccessful: null, totals: { cases: 1, accepted: 0, failed: 0, unsettled: 0, unrun: 1 } },
   notes: { cases: { [B]: { judged: '合成说明', remedy: '合成下一步' } } },
   originals: { [A]: { title: '合成用例 501', lines: [] }, [B]: { title: '合成用例 502', lines: [] } }, excluded: [], files: { pass: null, unsuccessful: null }, logs: {},
 });
@@ -138,7 +138,7 @@ test('the report says the case was not executed, why, and what to do, and does n
   assert.equal(text, `原始用例 ${B} 合成用例 502：没有在设备上执行，无结论。原因：${why('合成用例 501', '在第 9 步')}。下一步：${NEXT}。`);
   assert.doesNotMatch(text, /运行器报|上机 \d+ 次|job resume|完整字段/);
   assert.equal(delivery.timeline(settled, false), `第 1 次未执行：${why('合成用例 501', '在第 9 步')}。`);
-  const later = dispatch('d2', [B], [{ item: B, dynamic_terminal: 'fail', evidence: { log: `src:${'2'.repeat(64)}` } }]);
+  const later = dispatch('d2', [B], [{ item: B, verdict: 'fail', evidence: { log: `src:${'2'.repeat(64)}` } }]);
   const ran = delivery.assemble([A, B], [first(), later]).cases[1];
   assert.equal(delivery.timeline(ran, false), `第 1 次未执行：${why('合成用例 501', '在第 9 步')}；第 2 次上机验证：未通过。`);
 });
@@ -151,7 +151,7 @@ test('a case that did not run is not asked for a round, and it needs no further 
 });
 
 test('a run where both cases have logs is read as before', () => {
-  const both = dispatch('d1', [A, B], [{ item: A, dynamic_terminal: 'fail', evidence: { log: `src:${'1'.repeat(64)}` } }, { item: B, dynamic_terminal: 'pass', evidence: { log: `src:${'2'.repeat(64)}` } }]);
+  const both = dispatch('d1', [A, B], [{ item: A, verdict: 'fail', evidence: { log: `src:${'1'.repeat(64)}` } }, { item: B, verdict: 'pass', evidence: { log: `src:${'2'.repeat(64)}` } }]);
   const result = delivery.assemble([A, B], [both]);
   assert.deepEqual(result.cases.map((c) => [c.status, c.history.length, c.not_executed]), [['failed', 1, undefined], ['unsettled', 1, undefined]]);
 });

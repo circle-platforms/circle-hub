@@ -70,7 +70,7 @@ export function dispositions(input: unknown): CheckOutcome[] {
   const draft = draftFindings(subject.fields);
   const out: CheckOutcome[] = [];
   const add = (code: string, statement: string, pointer?: string, data?: Record<string, unknown>): void => {
-    if (out.length < MAX_OUTCOMES) out.push({ verdict: 'refute', code, statement, grounds: [], tier: TIER, ...own, ...(pointer !== undefined ? { pointer } : {}), ...(data !== undefined ? { data } : {}) });
+    if (out.length < MAX_OUTCOMES) out.push({ verdict: 'fail', code, statement, grounds: [], tier: TIER, ...own, ...(pointer !== undefined ? { pointer } : {}), ...(data !== undefined ? { data } : {}) });
   };
   const counts = new Map<string, number>();
   claims.forEach((claim, j) => {
@@ -95,7 +95,7 @@ export function dispositions(input: unknown): CheckOutcome[] {
     const fresh = claims.filter((c) => c.code === NEW_FINDING).length;
     const fields=isRecord(subject.fields)?subject.fields:{};
     const sourceFacts=records(fields.draft_source_facts);
-    out.push({verdict:'support',statement:String(draft.size)+' 条初评发现各有一条处置，新发现 '+fresh+' 条，每条都有位置和引文',
+    out.push({verdict:'pass',statement:String(draft.size)+' 条初评发现各有一条处置，新发现 '+fresh+' 条，每条都有位置和引文',
       grounds:sourceFacts.flatMap(fact=>typeof fact.reference==='string'?[fact.reference]:[]),tier:TIER,...own,
       data:{draft:draft.size,new_findings:fresh,source_facts:sourceFacts}});
 
@@ -124,7 +124,7 @@ export function verdict(input: unknown): CheckOutcome[] {
   const anchor = typeof (handled[0] ?? items[0])?.id === 'string' ? ((handled[0] ?? items[0]).id as string) : undefined;
   const own = anchor !== undefined ? { item: anchor } : {};
   const finalIndex = cross.findIndex((c) => (VERDICTS as readonly unknown[]).includes(c.code));
-  if (finalIndex < 0) return [{ verdict: 'refute', code: CODES.verdictMissing, statement: '提交里没有结论：请在 cross_item 补一条 PASS、PARTIAL 或 FAIL，并写等级后重交', grounds: [], tier: TIER, ...own, pointer:'/cross_item' }];
+  if (finalIndex < 0) return [{ verdict: 'fail', code: CODES.verdictMissing, statement: '提交里没有结论：请在 cross_item 补一条 PASS、PARTIAL 或 FAIL，并写等级后重交', grounds: [], tier: TIER, ...own, pointer:'/cross_item' }];
   const final = cross[finalIndex];
   const pointer = `/cross_item/${finalIndex}`;
   const claims = handled.flatMap((it) => records((it.slots as Record<string, unknown>)[SLOT]).map((claim) => ({ claim, item: it })));
@@ -141,7 +141,7 @@ export function verdict(input: unknown): CheckOutcome[] {
     return null;
   })();
   const finalLevel = typeof final.rank === 'string' ? final.rank : null;
-  if (!draftLevel?.trim() || !finalLevel?.trim()) return [{verdict:'refute',code:CODES.levelMissing,statement:!draftLevel?.trim()?'初评没有等级，请先补齐初评等级并重交初评，再重开复核':'复核结论没有等级，请在结论主张 rank 写最终等级后重交',grounds:[],tier:TIER,...own,pointer}];
+  if (!draftLevel?.trim() || !finalLevel?.trim()) return [{verdict:'fail',code:CODES.levelMissing,statement:!draftLevel?.trim()?'初评没有等级，请先补齐初评等级并重交初评，再重开复核':'复核结论没有等级，请在结论主张 rank 写最终等级后重交',grounds:[],tier:TIER,...own,pointer}];
   const levelChanged = draftLevel !== finalLevel;
   const firstFields = isRecord(items[0]?.fields) ? (items[0].fields as Record<string, unknown>) : {};
   const case_rule = (firstFields.case_rule === 'tagged' ? 'tagged' : 'marked') as 'tagged' | 'marked';
@@ -150,7 +150,7 @@ export function verdict(input: unknown): CheckOutcome[] {
   const data = { verdict: final.code, level: finalLevel, draft_level: draftLevel, refuted: refuted.length, corrected: corrected.length, new_findings: fresh.length, remaining_findings: remaining.length, case_rule, marked_only };
   const out: CheckOutcome[] = [];
   const add = (code: string, statement: string): void => {
-    out.push({ verdict: 'refute', code, statement, grounds: [], tier: TIER, ...own, pointer, data });
+    out.push({ verdict: 'fail', code, statement, grounds: [], tier: TIER, ...own, pointer, data });
   };
   const numericLevel = levelNumber(finalLevel);
   if (numericLevel === null) add(CODES.levelMissing, `复核结论等级 ${finalLevel} 不在 P0–P7；先写有效等级再核对结论`);
@@ -190,7 +190,7 @@ export function verdict(input: unknown): CheckOutcome[] {
       add(CODES.partialWithoutChange, '结论 PARTIAL，但没有新发现，没有推翻或修正初评发现，等级也没有改：PARTIAL 要有其中之一；初评基本正确、没有补充时应为 PASS');
     }
   }
-  if (out.length === 0) out.push({ verdict: 'support', statement: `结论 ${String(final.code)}（等级 ${finalLevel}）与处置及最终仍成立发现的严重度区间一致\n${ruleLine}`, grounds: [], tier: TIER, ...own, pointer, data });
+  if (out.length === 0) out.push({ verdict: 'pass', statement: `结论 ${String(final.code)}（等级 ${finalLevel}）与处置及最终仍成立发现的严重度区间一致\n${ruleLine}`, grounds: [], tier: TIER, ...own, pointer, data });
   return out;
 }
 
@@ -199,18 +199,18 @@ export function suggestionTargets(input:unknown):CheckOutcome[] {
   const subject=isRecord(input)&&isRecord(input.subject)?input.subject:{},items=records(subject.items);
   const anchor=items.find(item=>isRecord(item.slots)),own=typeof anchor?.id==='string'?{item:anchor.id}:{};
   const suggestions=records(subject.cross_item).flatMap((claim,index)=>claim.code==='suggestion'?[{claim,index}]:[]);
-  if(suggestions.length===0)return [{verdict:'support',statement:'没有改进建议，无需补充落点',grounds:[],tier:TIER,...own}];
-  if(!anchor)return [{verdict:'unknown', missing: '尚未取得本检查所需的事实：' + ('改进建议没有可挂接的已处理条目；下一步：先完成至少一个用例的复核，再重新提交建议'),reason:'missing_input',statement:'改进建议没有可挂接的已处理条目；下一步：先完成至少一个用例的复核，再重新提交建议',grounds:[],tier:TIER,data:{fix:'先把一个用例按 handled 提交复核，再重新提交建议'}}];
+  if(suggestions.length===0)return [{verdict:'pass',statement:'没有改进建议，无需补充落点',grounds:[],tier:TIER,...own}];
+  if(!anchor)return [{verdict:'inconc', missing: '尚未取得本检查所需的事实：' + ('改进建议没有可挂接的已处理条目；下一步：先完成至少一个用例的复核，再重新提交建议'),reason:'missing_input',statement:'改进建议没有可挂接的已处理条目；下一步：先完成至少一个用例的复核，再重新提交建议',grounds:[],tier:TIER,data:{fix:'先把一个用例按 handled 提交复核，再重新提交建议'}}];
   const digest=targetDigest(items),out:CheckOutcome[]=[];
   for(const {claim,index} of suggestions){
     const pointer='/cross_item/'+index,grounds=Array.isArray(claim.grounds)?claim.grounds:[];
     const target=grounds.some(reference=>typeof reference==='string'&&digest!==null
       &&new RegExp('^src:'+digest+'/kityminder@1/(?:n/[^/]+|i(?:/(?:0|[1-9][0-9]*))*)(?:/@[^/]+)?(?::[0-9]+-[0-9]+)?$').test(reference));
-    if(!target)out.push({verdict:'refute',code:CODES.suggestionTargetMissing,statement:'这条建议没有指向被复核脑图节点的根据；针对已有用例指向用例，补新用例指向测试子项',grounds:[],tier:TIER,...own,pointer,data:{fix:'grounds 至少给出一条指向被复核脑图的 src: 节点引用；期望来源的引用不能代替落点'}});
+    if(!target)out.push({verdict:'fail',code:CODES.suggestionTargetMissing,statement:'这条建议没有指向被复核脑图节点的根据；针对已有用例指向用例，补新用例指向测试子项',grounds:[],tier:TIER,...own,pointer,data:{fix:'grounds 至少给出一条指向被复核脑图的 src: 节点引用；期望来源的引用不能代替落点'}});
     const parts=typeof claim.statement==='string'?/^补：([\s\S]*?)；\s*因为：([\s\S]*?)；\s*期望：([\s\S]*)$/u.exec(claim.statement.trim()):null;
-    if(parts===null||parts.slice(1).some(part=>part.trim()===''))out.push({verdict:'refute',code:CODES.suggestionIncomplete,statement:'这条建议缺少完整的三段（补：…；因为：…；期望：…）',grounds:[],tier:TIER,...own,pointer,data:{fix:'按“补：<用例>；因为：<原因>；期望：<结果>”填写三段，每段都要有内容'}});
+    if(parts===null||parts.slice(1).some(part=>part.trim()===''))out.push({verdict:'fail',code:CODES.suggestionIncomplete,statement:'这条建议缺少完整的三段（补：…；因为：…；期望：…）',grounds:[],tier:TIER,...own,pointer,data:{fix:'按“补：<用例>；因为：<原因>；期望：<结果>”填写三段，每段都要有内容'}});
   }
-  return out.length?out:[{verdict:'support',statement:String(suggestions.length)+' 条建议都有目标脑图落点，补、因为、期望三段齐全',grounds:[],tier:TIER,...own}];
+  return out.length?out:[{verdict:'pass',statement:String(suggestions.length)+' 条建议都有目标脑图落点，补、因为、期望三段齐全',grounds:[],tier:TIER,...own}];
 }
 
 function totally(run: (input: unknown) => CheckOutcome[], name: string): (input: unknown) => unknown {
@@ -218,7 +218,7 @@ function totally(run: (input: unknown) => CheckOutcome[], name: string): (input:
     try {
       return run(input);
     } catch {
-      return [{ verdict: 'unknown', missing: '尚未取得本检查所需的事实：' + (`检查 ${name} 内部出错（任务包的缺陷）`), reason: 'check_error', statement: `检查 ${name} 内部出错（任务包的缺陷）`, grounds: [], tier: TIER }];
+      return [{ verdict: 'error', missing: '尚未取得本检查所需的事实：' + (`检查 ${name} 内部出错（任务包的缺陷）`), reason: 'check_error', statement: `检查 ${name} 内部出错（任务包的缺陷）`, grounds: [], tier: TIER }];
     }
   };
 }

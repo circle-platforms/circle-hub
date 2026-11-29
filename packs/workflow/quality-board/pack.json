@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "quality-board",
-  "version": "2.0.13",
+  "version": "2.0.14",
   "kind": "workflow",
   "title": "质量看板",
   "description": "构建的用例质量看板：每个（版本线、模块）分组的用例数、无期望结果占比、只有含糊期望结果占比、负面用例占比，以及合计；阈值越界是提示档的管理信号，从不是阻断；不绑定产品线（输入的外部标识写明产品和构建）；只含事实要求项，开始运行时由 Hub 直接算出结果",
@@ -18,8 +18,8 @@
     },
     {
       "path": "functions/board.ts",
-      "sha256": "b30bc1788d34654c1dbd663b3de8a151b3b1acf0e9a8b9650b2ebdd1d3ab4766",
-      "size": 10825
+      "sha256": "41df276e03c272f3ce9ede78968e6b85d7f4ae45d6b5abef9010a82886ede20d",
+      "size": 10814
     },
     {
       "path": "functions/coverage.ts",
@@ -33,8 +33,8 @@
     },
     {
       "path": "functions/judgments.ts",
-      "sha256": "1d5b11bf75c39e8c9c410296e4f2e68af35ac1addfe7315b2f168a4cfad782eb",
-      "size": 5044
+      "sha256": "f3ed99e20d1e32a1c307f3f97b377fcc9f85b08d0f9bec82a5eae3fdf7cff647",
+      "size": 5051
     },
     {
       "path": "functions/project.ts",
@@ -63,13 +63,13 @@
     },
     {
       "path": "functions/thresholds.ts",
-      "sha256": "bb6cea922bcdd74943aa192f40690d91f7f9df42c4c3fb9f042a817d78ed8bf1",
-      "size": 8315
+      "sha256": "dd4c47057e6be701ffde7755630b54b2e6959324e4e94cd5a97ca58792b2a3c9",
+      "size": 8304
     },
     {
       "path": "functions/totals.ts",
-      "sha256": "6acade14c928fc251f625962b7b2cd7b1d81d05257a69b8d24b06f32039f3258",
-      "size": 6435
+      "sha256": "6d81355e7548827481d30d0d1eabae55612c8e06f5f1dadeae50c399e530e772",
+      "size": 6426
     },
     {
       "path": "functions/types.ts",
@@ -88,33 +88,33 @@
     },
     {
       "path": "samples/negative/counts-inconsistent.json",
-      "sha256": "03ad53b77726baf89844f1ed8eec579bf12e8ebfa221460eb16637ff8880295e",
-      "size": 2249
+      "sha256": "2d17f90930f161c2a25459c332e6a2fad71d82e92074cb003a591135ad15ed2f",
+      "size": 2247
     },
     {
       "path": "samples/negative/thresholds-exceeded.json",
-      "sha256": "2181036c7f02ffb600ebbc40e6ccdca5d437471d5a871a11817f3cb0cd7f06e2",
-      "size": 2605
+      "sha256": "f984e59c66101efa64ffc45136806e0e022ab68f1704e380a5aeab3d3f311f72",
+      "size": 2599
     },
     {
       "path": "samples/negative/total-undercount.json",
-      "sha256": "a73c35796fb8811da1b4a8af69aab94bfc4fccb373e3b2ffac21d6753f7a8c38",
-      "size": 2231
+      "sha256": "5b6b84a35770572f0c0c8138c45b33a6859df209e82d39b7d82e11b89f0e6adf",
+      "size": 2229
     },
     {
       "path": "samples/positive/board-with-metrics.json",
-      "sha256": "722aa7734281b03f1af4b20c6f1aa5a8b303baf79c28975ddd5c80f543dc485f",
-      "size": 2172
+      "sha256": "a302a29c1f7a142d48c0d11ace70a41b05ccd9d42ea63d1a778b58c7ac33100d",
+      "size": 2169
     },
     {
       "path": "samples/positive/totals-consistent.json",
-      "sha256": "de0bc628e86368e9cb8c6fa187c3170808503d3fc634eeca9e5b6d5a1db45e00",
-      "size": 3193
+      "sha256": "a236c7b3e005e2739227276279abeed480424dc440ae6b45c9f6d78bcb9f73fe",
+      "size": 3190
     },
     {
       "path": "samples/positive/within-thresholds.json",
-      "sha256": "1567e3b0e719ca10b0037fd6027cdb67f90e1b81d5b81679d612a70c05632cd6",
-      "size": 2214
+      "sha256": "38038ae6350b39fc2231710d5ba684de60590a4254afa525faa2bb67079d1369",
+      "size": 2211
     },
     {
       "path": "slots.schema.json",

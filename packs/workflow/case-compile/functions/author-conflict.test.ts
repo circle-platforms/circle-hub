@@ -13,7 +13,7 @@ const CONFLICT: AuthorConflict = { author: AUTHOR, manual: '特殊字符仅支�
 const TYPED_AT_THE_WRONG_PROMPT = ['seat(config)#exit', '', 'seat#widget sync to peer-b', '', 'widget sync to peer-b ', '^', ''].join('\n');
 const SEEN = 'seat(config)#widget name peer:b\nWidget name format error.\nseat(config)#\n';
 
-const failed = (autoid: string, status: CaseOutcome['status'] = 'failed'): CaseOutcome => ({ autoid, status, history: status === 'unrun' ? [] : [{ ordinal: 1, run: 'run_01aaaaaaaaaaaaaaaaaaaaaaaa', job: 'j'.repeat(64), terminal: status === 'failed' ? 'fail' : 'no_verdict' }] });
+const failed = (autoid: string, status: CaseOutcome['status'] = 'failed'): CaseOutcome => ({ autoid, status, history: status === 'unrun' ? [] : [{ ordinal: 1, run: 'run_01aaaaaaaaaaaaaaaaaaaaaaaa', job: 'j'.repeat(64), verdict: status === 'failed' ? 'fail' : 'inconc' }] });
 const note = (extra: Partial<Notes['cases'][string]> = {}): Notes['cases'][string] => ({ judged: '合成判断', remedy: '合成取舍', ...extra });
 const close = (outcome: CaseOutcome, notes: Notes, rounds: number | undefined, deviceTexts: string[] = [SEEN], ground: ConflictGround | undefined = GROUND) =>
   closeFailed([outcome], notes, rounds === undefined ? {} : { [outcome.autoid]: rounds }, {}, { [outcome.autoid]: deviceTexts }, ground);
@@ -121,7 +121,7 @@ test('the report names the closing and what was and was not checked, in plain wo
   const exhaustedLine = closingLine({ autoid: 'c4', rounds: 0, status: 'unrun', closing: 'authoring_failure', missing: { kind: 'repair_exhausted', plan_run: 'run_01aaaaaaaaaaaaaaaaaaaaaaaa', requirement: 'plan', missing: '合成拒绝原话' }, history: [] })!;
   assert.doesNotMatch(exhaustedLine, /收口|受理|计划运行/);
   assert.match(exhaustedLine, /计划已交给 Hub.*也没有被脚本合并接受.*不能据此确认原因在编写模型/);
-  const auditedLine = closingLine({ ...failed('c5'), rounds: 2, closing: 'authoring_failure', history: [{ ordinal: 1, run: 'run_01aaaaaaaaaaaaaaaaaaaaaaaa', job: 'job_1', terminal: 'pass', audit: { where: 'stdout', line: 'ERROR: bad' } }] })!;
+  const auditedLine = closingLine({ ...failed('c5'), rounds: 2, closing: 'authoring_failure', history: [{ ordinal: 1, run: 'run_01aaaaaaaaaaaaaaaaaaaaaaaa', job: 'job_1', verdict: 'pass', audit: { where: 'stdout', line: 'ERROR: bad' } }] })!;
   assert.doesNotMatch(auditedLine, /收口|受理|计划运行/);
   assert.equal(closingCounts([at(1), { ...failed('c2'), rounds: 3, closing: 'authoring_failure' }, { ...failed('c3', 'unrun'), closing: 'author_conflict', conflict: CONFLICT }]), `原始用例 c1，原因${labelOf('attribution','author_input')}。原始用例 c2，原因${labelOf('attribution','unattributed')}。原始用例 c3，原因${labelOf('attribution','author_input')}。`);
 });

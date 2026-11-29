@@ -8,7 +8,8 @@ import { shapeIssues } from './record-shape.ts';
 import seal from './seal.ts';
 import { selectCatalog, subject as recordSubject } from './subject.ts';
 import { CallFailure, isRecord } from './text.ts';
-import { isVerdict } from './generated/vocabulary.ts';
+import { isVerdict, type Verdict } from './generated/vocabulary.ts';
+const ALLOWS_REASON = { none: false, pass: false, inconc: true, fail: false, error: true } as const satisfies Record<Verdict, boolean>;
 
 type Row = { [key: string]: any };
 
@@ -97,18 +98,19 @@ export function frozenEvidence(item: Row, slots: Row): Row[] {
 const OUTCOME_KEYS = ['missing', 'exit', 'verdict', 'code', 'statement', 'grounds', 'tier', 'reason', 'item', 'pointer', 'data', 'judgment_sources'];
 const outcomeShape = (value: unknown): boolean =>
   isRecord(value) && Object.keys(value).every((key) => OUTCOME_KEYS.includes(key))
-  && isVerdict(value.verdict) && value.verdict !== 'abstain'
+  && isVerdict(value.verdict) && value.verdict !== 'none'
   && typeof value.statement === 'string' && value.statement.length > 0 && Array.isArray(value.grounds) && typeof value.tier === 'string'
   && (value.code === undefined || (typeof value.code === 'string' && value.code.length > 0))
-  && (value.verdict !== 'unknown' || (value.missing !== undefined && value.reason !== undefined));
+  && (value.verdict !== 'inconc' || (value.missing !== undefined && value.reason !== undefined))
+  && (value.verdict !== 'error' || value.reason !== undefined);
 
 function outputProblem(outcomes: Row[], pack: string): string | undefined {
   for (const [index, outcome] of outcomes.entries()) {
     const at = `第 ${index + 1} 项`;
-    if (outcome.verdict === 'refute' && outcome.code === undefined) return `${at}是反驳却没有码`;
-    if (outcome.verdict !== 'refute' && outcome.code !== undefined) return `${at}不是反驳却带了码 ${outcome.code}`;
-    if (outcome.verdict === 'unknown' && (typeof outcome.missing !== 'string' || !outcome.missing.trim())) return `${at}是未知却没有顶层 missing`;
-    if (outcome.verdict !== 'unknown' && outcome.reason !== undefined) return `${at}不是未知却带了原因 ${outcome.reason}`;
+    if (outcome.verdict === 'fail' && outcome.code === undefined) return `${at}是不通过却没有码`;
+    if (outcome.verdict !== 'fail' && outcome.code !== undefined) return `${at}不是不通过却带了码 ${outcome.code}`;
+    if (outcome.verdict === 'inconc' && (typeof outcome.missing !== 'string' || !outcome.missing.trim())) return `${at}是未知却没有顶层 missing`;
+    if (isVerdict(outcome.verdict) && !ALLOWS_REASON[outcome.verdict] && outcome.reason !== undefined) return `${at}不是未知或出错却带了原因 ${outcome.reason}`;
     if (outcome.code !== undefined) {
       if (outcome.code.startsWith('core.')) return `${at}的码 ${outcome.code} 属于核心解释器或协议，包内函数不能给出`;
       if (!outcome.code.startsWith(`${pack}.`) || outcome.code.length <= pack.length + 1) return `${at}的码 ${outcome.code} 不在包命名空间 ${pack}. 下`;
@@ -118,7 +120,7 @@ function outputProblem(outcomes: Row[], pack: string): string | undefined {
 }
 
 export function hubOutcomes(name: string, output: unknown, pack: string): Row[] {
-  const refused = (detail: string): Row[] => [{ verdict: 'unknown', reason: 'check_error', missing: detail, statement: detail, grounds: [], tier: 'blocking' }];
+  const refused = (detail: string): Row[] => [{ verdict: 'error', reason: 'check_error', missing: detail, statement: detail, grounds: [], tier: 'blocking' }];
   if (!Array.isArray(output) || output.length > 10_000 || !output.every(outcomeShape)) return refused(`包内函数 ${name} 的输出不是 check-outcome@1 数组`);
   const problem = outputProblem(output, pack);
   if (problem !== undefined) return refused(`包内函数 ${name} 的输出无效：${problem}`);
@@ -149,13 +151,12 @@ export interface LocalChecksInput {
 
 const subjectItem = (item: Row): Row => ({ id: item.id, label: item.label, location: item.location, fields: item.fields });
 const LITE_FIELD: ReadonlyArray<readonly [string, string]> = [
-  ['/contract/method', 'method'],
-  ['/expectation_slots', 'slots'],
-  ['/sources/states', 'states'],
-  ['/sources/candidates', 'candidates'],
-  ['/ledgers/adapted', 'adapted'],
-  ['/ledgers/concretizations', 'concretizations'],
-  ['/unknowns', 'unknowns'],
+  ['/expected_results/method', 'method'],
+  ['/expected_results/slots', 'slots'],
+  ['/preconditions', 'preconditions'],
+  ['/traceability/candidates', 'candidates'],
+  ['/test_inputs/actions', 'adapted'],
+  ['/open_issues', 'open_issues'],
 ];
 const wire = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 
@@ -193,13 +194,13 @@ export async function runLocalChecks(input: LocalChecksInput): Promise<LocalChec
     unread_sources: [],
     ...(catalog !== undefined ? { catalog } : {}),
   });
-  const guarded = async (check: Row, run: () => Promise<unknown>): Promise<Row[]> => {
+    const guarded = async (check: Row, run: () => Promise<unknown>): Promise<Row[]> => {
     try {
       return hubOutcomes(check.id, await run(), pack);
     } catch (error) {
       const own = error instanceof TypeError || error instanceof RangeError;
       const detail = own ? `包内函数 ${check.id} 无法运行：${error.message}` : `包内函数 ${check.id} 无法运行（内部错误）`;
-      return [{ verdict: 'unknown', reason: 'check_error', missing: detail, statement: detail, grounds: [], tier: 'blocking' }];
+      return [{ verdict: 'error', reason: 'check_error', missing: detail, statement: detail, grounds: [], tier: 'blocking' }];
     }
   };
 
@@ -215,7 +216,7 @@ export async function runLocalChecks(input: LocalChecksInput): Promise<LocalChec
           const field = LITE_FIELD.find(([prefix]) => issue.pointer === prefix || issue.pointer.startsWith(prefix + '/'));
           const where = field ? `${field[1]}（记录里的 ${issue.pointer}）` : issue.pointer === '' ? '整条记录' : `记录里的 ${issue.pointer}`;
           const statement = `${where}：${issue.found}；工作流声明的形状要的是 ${issue.expected}；改成允许的写法后重新自检`;
-          result.outcomes.push({ check: 'slots', item: entry.item, outcome: { verdict: 'refute', code: 'SUBMISSION_SCHEMA_VIOLATION', statement, grounds: [], tier: 'blocking', pointer: `/slots/${key}/${index}/data${issue.pointer}` } });
+          result.outcomes.push({ check: 'slots', item: entry.item, outcome: { verdict: 'fail', code: 'SUBMISSION_SCHEMA_VIOLATION', statement, grounds: [], tier: 'blocking', pointer: `/slots/${key}/${index}/data${issue.pointer}` } });
         }
       }
     }

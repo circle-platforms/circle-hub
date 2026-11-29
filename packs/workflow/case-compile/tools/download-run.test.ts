@@ -154,7 +154,7 @@ test('the knowledge root the run locked comes with the run as files to read and 
 
 test('items that carry a recomposition record get their authoring brief with the download', async (t) => {
   const bytes = ndjson(knowledgeLines());
-  const withRecord = (item: Record<string, unknown>, index: number) => index % 6 ? item : { ...item, fields: { title: `合成用例 ${index}`, recomposition: { record: { atoms: [], ledgers: { adapted: [{ atom: 'a1', commands: [], equivalence_refs: [`tree:${ROOT}/widgets/health@${ENTRY}`] }] } } } } };
+  const withRecord = (item: Record<string, unknown>, index: number) => index % 6 ? item : { ...item, fields: { title: `合成用例 ${index}`, recomposition: { record: { schema: 'recompose-record@2', traceability: { source_atoms: [] }, preconditions: [], test_inputs: { actions: [{ atom_id: 'a1', adaptation: { commands: [], equivalence_refs: [`tree:${ROOT}/widgets/health@${ENTRY}`] } }] }, open_issues: [] } } } };
   const h = await hub({ knowledge: { bytes }, runAnswer: (run) => ({ schema: 'run-export@1', run: { ...run, items: (run.items as Array<Record<string, unknown>>).map(withRecord) } }) }); t.after(h.close);
   const out = join(await mkdtemp(join(tmpdir(), 'cc-download-')), 'run');
   const { code, stdout, stderr } = await outputOf(() => main(['--hub', h.url, '--run', RUN, '--out', out], async () => TOKEN));
@@ -258,7 +258,7 @@ test('download-run and recompose download-run reject empty stdin without token w
 
 test('a run with a recomposition bound after its start keeps the late answer as late.json and briefs the cases already accepted', async (t) => {
   const bytes = ndjson(knowledgeLines());
-  const record = { atoms: [], ledgers: { adapted: [{ atom: 'a1', commands: [], equivalence_refs: [`tree:${ROOT}/widgets/health@${ENTRY}`] }] } };
+  const record = { schema: 'recompose-record@2', traceability: { source_atoms: [] }, preconditions: [], test_inputs: { actions: [{ atom_id: 'a1', adaptation: { commands: [], equivalence_refs: [`tree:${ROOT}/widgets/health@${ENTRY}`] } }] }, open_issues: [] };
   const marker = (index: number) => ({ slot: 'recomposition_result', run: 'run_01bbbbbbbbbbbbbbbbbbbbbbbb', source: 'src:' + 'a'.repeat(64), node: `n/${index}` });
   const late = {
     schema: 'run-late@1', run: RUN, run_reference: 'rec:' + 'c'.repeat(64), resolved_at: '2026-11-17T00:00:00.000Z',
@@ -300,7 +300,7 @@ function historyRoutes(runs: string[], jobs: Record<string, (response: import('n
   return (url, response) => {
     if (url.startsWith(`/run-export/${RUN}/history`)) {
       if (historyAnswer) { historyAnswer(response); return true; }
-      response.end(JSON.stringify({ schema: 'run-history@1', run: RUN, subjects: ['toy:mindmap:docq7'], limit: 6, complete: true, runs: runs.map((run, at) => ({ run, started_at: `2026-11-1${9 - at}T00:00:00.000Z`, build: 'synthetic-build-7', jobs: [{ job: jobOf(run), plan_run: P1, ended_at: `2026-11-1${9 - at}T01:00:00.000Z`, outcome: 'effective', rows: [{ item: CASE, dynamic_terminal: at ? 'fail' : 'pass' }] }] })) }));
+      response.end(JSON.stringify({ schema: 'run-history@1', run: RUN, subjects: ['toy:mindmap:docq7'], limit: 6, complete: true, runs: runs.map((run, at) => ({ run, started_at: `2026-11-1${9 - at}T00:00:00.000Z`, build: 'synthetic-build-7', jobs: [{ job: jobOf(run), plan_run: P1, ended_at: `2026-11-1${9 - at}T01:00:00.000Z`, outcome: 'effective', rows: [{ item: CASE, verdict: at ? 'fail' : 'pass' }] }] })) }));
       return true;
     }
     const listing = /^\/run-export\/(run_\w+)\/jobs$/.exec(url);
@@ -308,7 +308,7 @@ function historyRoutes(runs: string[], jobs: Record<string, (response: import('n
       const run = listing[1];
       if (jobs[run]) { jobs[run](response); return true; }
       response.end(JSON.stringify({ schema: 'run-jobs@1', run, jobs: [{ job: jobOf(run), verification_run: run, plan_run: P1, items: [CASE], sha256: 'd'.repeat(64), ended: 'done', outcome: 'effective', frozen: false, result: `src:${'9'.repeat(64)}`, device_return: null,
-        rows: [{ item: CASE, dynamic_terminal: run === runs[0] ? 'pass' : 'fail', evidence: { log: `src:${sha(caseLog(run))}`, sessions: { 'dev-a.txt': `src:${sha(caseSession(run))}` } } }] }] }));
+        rows: [{ item: CASE, verdict: run === runs[0] ? 'pass' : 'fail', evidence: { log: `src:${sha(caseLog(run))}`, sessions: { 'dev-a.txt': `src:${sha(caseSession(run))}` } } }] }] }));
       return true;
     }
     const source = /^\/run-export\/(run_\w+)\/sources\/([0-9a-f]{64})$/.exec(url);
@@ -330,7 +330,7 @@ test('the first download of a compile asks once for the earlier device verificat
   assert.deepEqual(JSON.parse(first.stdout).history, { status: 'fetched', runs: 2, downloaded: 2, file: join('plan-run', 'history.json') });
   const kept = JSON.parse(await readFile(join(workdir, 'plan-run', 'history.json'), 'utf8'));
   assert.deepEqual([kept.schema, kept.run, kept.status, kept.answer.schema, kept.answer.runs.map((run: { run: string }) => run.run), kept.returns], ['device-history@1', RUN, 'fetched', 'run-history@1', [V1, V2], [{ run: V1, dir: join('history', V1) }, { run: V2, dir: join('history', V2) }]], 'where the returns are is said from the working directory');
-  assert.deepEqual(kept.answer.runs[0].jobs[0], { job: jobOf(V1), plan_run: P1, ended_at: '2026-11-19T01:00:00.000Z', outcome: 'effective', rows: [{ item: CASE, dynamic_terminal: 'pass' }] });
+  assert.deepEqual(kept.answer.runs[0].jobs[0], { job: jobOf(V1), plan_run: P1, ended_at: '2026-11-19T01:00:00.000Z', outcome: 'effective', rows: [{ item: CASE, verdict: 'pass' }] });
   assert.deepEqual(JSON.parse(await readFile(join(workdir, 'history', 'history.json'), 'utf8')), kept);
   for (const run of [V1, V2]) {
     const folder = join(workdir, 'history', run, jobOf(run).slice(0, 12), 'cases', CASE);

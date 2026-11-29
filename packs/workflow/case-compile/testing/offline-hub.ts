@@ -52,8 +52,8 @@ export function offlineChecks(run:Record<string,unknown>,item:string,slots:unkno
    if(textOf===undefined||!Array.isArray(built.quotes)){rows.push({check:check.id,requirements,ran:false,why:textOf===undefined?'no source texts supplied':'the subject holds no readable quotes',outcomes:[]});continue;}
    rows.push({check:check.id,requirements,ran:true,outcomes:built.quotes.map((quote,index):Outcome=>{
     const text=typeof quote.reference==='string'?textOf(quote.reference):undefined;
-    if(text===undefined)return {verdict:'unknown',reason:'missing_input',missing:`no text for ${String(quote.reference)}`,statement:`quote ${index} has no source text offline`,grounds:[],tier:'blocking',item,pointer:`/quotes/${index}/text`};
-    return quoteMatches(text,String(quote.text))?{verdict:'support',statement:`quote ${index} is verbatim`,grounds:[],tier:'blocking',item,pointer:`/quotes/${index}/text`,data:{quote:quote.text,reference:quote.reference}}:{verdict:'refute',code:'quote_not_verbatim',statement:`quote ${index} is not in ${String(quote.reference)}`,grounds:[],tier:'blocking',item,pointer:`/quotes/${index}/text`};
+    if(text===undefined)return {verdict:'inconc',reason:'missing_input',missing:`no text for ${String(quote.reference)}`,statement:`quote ${index} has no source text offline`,grounds:[],tier:'blocking',item,pointer:`/quotes/${index}/text`};
+    return quoteMatches(text,String(quote.text))?{verdict:'pass',statement:`quote ${index} is verbatim`,grounds:[],tier:'blocking',item,pointer:`/quotes/${index}/text`,data:{quote:quote.text,reference:quote.reference}}:{verdict:'fail',code:'quote_not_verbatim',statement:`quote ${index} is not in ${String(quote.reference)}`,grounds:[],tier:'blocking',item,pointer:`/quotes/${index}/text`};
    })});
    continue;
   }
@@ -65,18 +65,18 @@ export function offlineChecks(run:Record<string,unknown>,item:string,slots:unkno
  return rows;
 }
 
-export const offlineProblems=(rows:OfflineCheck[]):Outcome[]=>rows.flatMap(row=>row.outcomes.filter(outcome=>outcome.verdict!=='support'));
+export const offlineProblems=(rows:OfflineCheck[]):Outcome[]=>rows.flatMap(row=>row.outcomes.filter(outcome=>outcome.verdict!=='pass'));
 
 function requirementRows(rows:OfflineCheck[]){
  return REQUIREMENTS.requirements.map(requirement=>{
   const claims=rows.filter(row=>row.requirements.includes(requirement.key)||(requirement.checks as string[]).includes(row.check)).flatMap(row=>row.outcomes);
-  if(requirement.key==='workbook_verified')return {requirement:requirement.key,status:'pending',layers:[{layer:'static',terminal:'unchecked',reason:'missing_input',gaps:[{reason:'missing_input'}]}],claims:[]};
+  if(requirement.key==='workbook_verified')return {requirement:requirement.key,status:'pending',layers:[{layer:'static',verdict:'inconc',reason:'missing_input',gaps:[{reason:'missing_input'}]}],claims:[]};
   const checks=requirement.checks as string[];
   const behind=rows.filter(row=>checks.includes(row.check));
   const all=behind.every(row=>row.ran)&&behind.length===checks.length;
-  const satisfied=checks.length===0||all&&claims.length>0&&claims.every(outcome=>outcome.verdict==='support');
-  const violated=claims.some(outcome=>outcome.verdict==='refute');
-  return {requirement:requirement.key,status:satisfied?'satisfied':'unsatisfied',layers:[{layer:'static',terminal:satisfied?(checks.length?'pass':'judgment'):violated?'violation':'unchecked'}],claims:claims.map(outcome=>({statement:{verdict:outcome.verdict,text:outcome.statement,...(outcome.data!==undefined?{data:outcome.data}:{}),...(outcome.code!==undefined?{code:outcome.code}:{})},...(outcome.pointer!==undefined?{pointer:outcome.pointer}:{})}))};
+  const satisfied=checks.length===0||all&&claims.length>0&&claims.every(outcome=>outcome.verdict==='pass');
+  const violated=claims.some(outcome=>outcome.verdict==='fail');
+  return {requirement:requirement.key,status:satisfied?'satisfied':'unsatisfied',layers:[{layer:'static',verdict:satisfied?'pass':violated?'fail':'inconc'}],claims:claims.map(outcome=>({statement:{verdict:outcome.verdict,text:outcome.statement,...(outcome.data!==undefined?{data:outcome.data}:{}),...(outcome.code!==undefined?{code:outcome.code}:{})},...(outcome.pointer!==undefined?{pointer:outcome.pointer}:{})}))};
  });
 }
 
@@ -88,7 +88,7 @@ export function offlineValidation(run:Record<string,unknown>,items:OfflineSubmis
   if(value.handling==='skipped')continue;
   errors.push({code:'missing_input',item:value.item,message:'no workbook yet',path:`/items/${index}`,requirement:'workbook_verified'});
  }
- const partitions={delivered:checked.map(value=>({item:value.item,requirements:requirementRows(value.rows)}))};
+ const partitions={accepted:checked.map(value=>({item:value.item,requirements:requirementRows(value.rows)}))};
  const result={schema:'validation@1',run:run.run,submission:sha256(canonicalJson(submission)),acceptance:'accepted',errors,locks:{pack:GENERATOR,pack_digest:run.pack_digest,root:run.root},coverage:{complete:true,examined:items.length,total:items.length},partitions};
  return {submission,result,checked};
 }

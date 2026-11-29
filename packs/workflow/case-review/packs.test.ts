@@ -279,7 +279,7 @@ describe('the vocabulary', () => {
   it('c3 applies contextual key constraints and generated value types across axes', () => {
     const file=join(root,'scan-types-self-test.ts');
     const text=[
-      "import type {ChangeKind,StaticTerminal,DynamicTerminal,Nature,PackKind} from './contracts/generated/vocabulary.ts';",
+      "import type {ChangeKind,Verdict,Epistemic,PackKind} from './contracts/generated/vocabulary.ts';",
       "type Labels=Record<ChangeKind,string>;",
       "const goodMapped={added:'a',removed:'b',modified:'c'} as const satisfies {readonly [K in ChangeKind]:string};",
       "const goodAlias:Labels={added:'a',removed:'b',modified:'c'};",
@@ -290,9 +290,9 @@ describe('the vocabulary', () => {
       "interface Identity {run:string;item:string} const goodIdentity:Identity={run:'run-1',item:'item-1'};",
       "const badBroad:Record<string,string>={added:'a',removed:'b',modified:'c'};",
       "const badSatisfies={added:'a',removed:'b',modified:'c'} satisfies Record<string,string>;",
-      "declare const terminal:StaticTerminal; terminal==='pass'||terminal==='incomplete';",
-      "declare const anyTerminal:StaticTerminal|DynamicTerminal; anyTerminal!=='pass'&&anyTerminal!=='judgment';",
-      "declare const nature:Nature; nature==='fact'||nature==='judgment';",
+      "declare const verdict:Verdict; verdict==='pass'||verdict==='inconc';",
+      "declare const anyVerdict:Verdict; anyVerdict!=='pass'&&anyVerdict!=='fail';",
+      "declare const epistemic:Epistemic; epistemic==='verified'||epistemic==='model_judgment';",
       "declare const kind:PackKind; kind==='product'||kind==='workflow';",
       "function generic<T extends ChangeKind>(v:T){return v==='added'||v==='removed'};",
       "type Mixed='other'|Extract<ChangeKind,'added'|'removed'>; declare const mixed:Mixed; mixed==='added'||mixed==='removed';",

@@ -136,7 +136,7 @@ steps*: 列表，每项：
   args*: 列表，每项 string
   keywords*: 同 plan.data.blocks[]（kind="CONFIG"）.call.keywords
   cleanup: 同 plan.data.blocks[]（kind="CONFIG"）.cleanup
-  precondition_source: 对象 — 前置步骤来源（可选）：若本步是为使作者命令或触发动作生效而从手册或示例补齐的前提步骤（含对应 cleanup:true 逆清理）且未在重组 sources.states 列出，填锁定 knowledge/ 手册条文或示例的引用及逐字原文，供 Hub 核对引文并列入保真豁免：
+  precondition_source: 对象 — 前置步骤来源（可选）：若本步是为使作者命令或触发动作生效而从手册或示例补齐的前提步骤（含对应 cleanup:true 逆清理）且未在重组 preconditions 列出，填锁定 knowledge/ 手册条文或示例的引用及逐字原文，供 Hub 核对引文并列入保真豁免：
     reference*: string（非空）
     text*: string（非空）
   author_step_refs: 列表（至少 1 项，至多 32 项），每项 string（非空，至多 64 字符） — 本步实现的作者步骤编号列表（本步不实现作者步骤时省略）：写本条重组记录里作者步骤的 id（items/<n>.json 的 atoms 里 kind 为 action 的 id，如 ["a2"] 或 ["a2", "a3"]），不是序号；每条作者动作原句至少要有一步写它的编号，没有的 check-plan 拒绝并点名；写了不存在的编号会在生成保真简报时被点名拒绝；不改变命令语义

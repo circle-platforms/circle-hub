@@ -110,7 +110,7 @@ function tracedStatement(fields: MatrixRow, info: DefectSystemInfo): string {
 
 function outcomeOf(item: Item, at: number, fields: MatrixRow, facts: { skipped: number; truncated: boolean }, info: DefectSystemInfo): CheckOutcome {
   const pointer = `/items/${at}/fields`;
-  if(fields.declaration_status==='undeclared')return {verdict:'unknown',reason:'missing_input',missing:fields.missing??'缺发布说明的结构状态',statement:'已修复状态未声明；下一步：'+fields.next_action,grounds:fields.references,tier:TIER,item:item.id,pointer,data:{...fields,status:null,fixed:null}};
+  if(fields.declaration_status==='undeclared')return {verdict:'inconc',reason:'missing_input',missing:fields.missing??'缺发布说明的结构状态',statement:'已修复状态未声明；下一步：'+fields.next_action,grounds:fields.references,tier:TIER,item:item.id,pointer,data:{...fields,status:null,fixed:null}};
   const caseGrounds = fields.cases.map((c) => c.reference);
   const grounds = [...fields.references, ...caseGrounds];
   // The join re-verified against the raw ids of each listed case, not trusted. A slim view (fields=document,node,title)
@@ -119,7 +119,7 @@ function outcomeOf(item: Item, at: number, fields: MatrixRow, facts: { skipped: 
   const offending = fields.cases.filter((c) => c.defects.length > 0 && !c.defects.some((d) => normalizeId(d) === fields.bug));
   if (offending.length > 0) {
     return {
-      verdict: 'refute',
+      verdict: 'fail',
       code: 'traceability.join_mismatch',
       statement: `条目 ${fields.bug} 的用例列表里有 ${offending.length} 个用例的原始缺陷编号不含这个缺陷（${offending
         .slice(0, 5)
@@ -133,7 +133,7 @@ function outcomeOf(item: Item, at: number, fields: MatrixRow, facts: { skipped: 
     };
   }
   if ((fields.collision_systems?.length ?? 0) > 1) return {
-    verdict: 'refute', code: 'traceability.id_collision',
+    verdict: 'fail', code: 'traceability.id_collision',
     statement: `缺陷 ${fields.bug} 在系统 ${fields.collision_systems!.join('、')} 已确认撞号；按系统分别列项，${fields.ambiguous_cases?.length ?? 0} 个用例在当前视图中未带系统，不强行连接，请补取用例的系统来源后重跑`,
     grounds: [...new Set([...grounds, ...(fields.collision_references ?? [])])], tier: TIER, item: item.id, pointer,
     data: { ...dataOf(fields, info), collision_systems: fields.collision_systems, ambiguous_cases: fields.ambiguous_cases ?? [] },
@@ -141,7 +141,7 @@ function outcomeOf(item: Item, at: number, fields: MatrixRow, facts: { skipped: 
   const sysText = defectSystemText(info);
   if (fields.conflict) {
     return {
-      verdict: 'refute',
+      verdict: 'fail',
       code: 'traceability.status_conflict',
       statement: `缺陷 ${fields.bug}（发布说明：${statusText(fields.statuses)}；${sysText}）：状态矛盾（${fields.statuses.map((s) => STATUS_SHORT[s] ?? s).join('、')}）：来源既把它列为已修复又列为已知；追溯到的用例照列（${fields.cases.length} 个），状态以缺陷系统为准${systemNote(fields.systems)}`,
       grounds,
@@ -155,10 +155,10 @@ function outcomeOf(item: Item, at: number, fields: MatrixRow, facts: { skipped: 
     const ambiguous = fields.ambiguous_cases ?? [];
     if (ambiguous.length > 0) {
       // Connected cases stay in the data, but a same-number case without a system field is not evidence for either
-      // system: the conclusion stays unknown, naming the missing fact and the next step.
+      // system: the conclusion stays inconc, naming the missing fact and the next step.
       const statement = `缺陷 ${fields.bug}（${sysText}）追溯到 ${fields.cases.length} 个已明确系统的用例；另有 ${ambiguous.length} 个同号用例未带系统，不能归入任何系统。缺少这些用例的系统来源事实；下一步由集成者按用例引用补取系统来源后重跑，不把未带系统的用例当作已有连接。`;
       return {
-        verdict: 'unknown',
+        verdict: 'inconc',
         missing: '尚未取得本检查所需的事实：' + (statement),
         reason: 'missing_input',
         statement,
@@ -170,7 +170,7 @@ function outcomeOf(item: Item, at: number, fields: MatrixRow, facts: { skipped: 
       };
     }
     return {
-      verdict: 'support',
+      verdict: 'pass',
       statement: tracedStatement(fields, info),
       grounds,
       tier: TIER,
@@ -180,7 +180,7 @@ function outcomeOf(item: Item, at: number, fields: MatrixRow, facts: { skipped: 
     };
   }
   return {
-    verdict: 'unknown', missing: '尚未取得本检查所需的事实：' + (untracedStatement(fields.bug, fields.statuses, info, facts)),
+    verdict: 'inconc', missing: '尚未取得本检查所需的事实：' + (untracedStatement(fields.bug, fields.statuses, info, facts)),
     reason: 'missing_input',
     statement: fields.ambiguous_cases?.length ? `缺陷 ${fields.bug} 在当前视图有 ${fields.ambiguous_cases.length} 个同号用例的系统归属待补；请集成者补取用例系统来源，在本次追溯重跑前明确归属，不能按无追溯或任一系统处理` : untracedStatement(fields.bug, fields.statuses, info, facts),
     grounds: [...fields.references],
@@ -215,16 +215,16 @@ export function traceOutcomes(
     try {
       const fields = fieldsOf(item);
       if (fields === null) {
-        out.push({ verdict: 'unknown', missing: '尚未取得本检查所需的事实：' + (`条目 ${item.id} 的字段不是追溯矩阵的形状（任务包缺陷）`), reason: 'check_error', statement: `条目 ${item.id} 的字段不是追溯矩阵的形状（任务包缺陷）`, grounds: [], tier: TIER, item: item.id, pointer: `/items/${at}/fields` });
+        out.push({ verdict: 'inconc', missing: '尚未取得本检查所需的事实：' + (`条目 ${item.id} 的字段不是追溯矩阵的形状（任务包缺陷）`), reason: 'check_error', statement: `条目 ${item.id} 的字段不是追溯矩阵的形状（任务包缺陷）`, grounds: [], tier: TIER, item: item.id, pointer: `/items/${at}/fields` });
         continue;
       }
       const info = defectSystemInfoOf(fields.bug, fields.systems, plmStatuses, plmUnread, closedSet, hasPlmSource, hasUnreadSources);
       out.push(outcomeOf(item, at, fields, facts, info));
     } catch (error) {
-      out.push({ verdict: 'unknown', missing: '尚未取得本检查所需的事实：' + (`追溯检查出错（任务包缺陷）：${internalError(error)}`), reason: 'check_error', statement: `追溯检查出错（任务包缺陷）：${internalError(error)}`, grounds: [], tier: TIER, item: item.id });
+      out.push({ verdict: 'inconc', missing: '尚未取得本检查所需的事实：' + (`追溯检查出错（任务包缺陷）：${internalError(error)}`), reason: 'check_error', statement: `追溯检查出错（任务包缺陷）：${internalError(error)}`, grounds: [], tier: TIER, item: item.id });
     }
   }
-  if (out.length === 0) out.push({ verdict: 'unknown', missing: '尚未取得本检查所需的事实：' + ('追溯检查的被判对象里没有条目（子对象构建函数没有给出 items）'), reason: 'check_error', statement: '追溯检查的被判对象里没有条目（子对象构建函数没有给出 items）', grounds: [], tier: TIER });
+  if (out.length === 0) out.push({ verdict: 'inconc', missing: '尚未取得本检查所需的事实：' + ('追溯检查的被判对象里没有条目（子对象构建函数没有给出 items）'), reason: 'check_error', statement: '追溯检查的被判对象里没有条目（子对象构建函数没有给出 items）', grounds: [], tier: TIER });
   return out;
 }
 
@@ -239,6 +239,6 @@ export default function traceCheck(input: unknown): unknown {
         checkInput.table,
         checkInput.unread_sources as ReadonlyArray<{ reference: string; reason: string }> | undefined,
       ),
-    (message) => [{ verdict: 'unknown', missing: '尚未取得本检查所需的事实：' + (`追溯检查出错（任务包缺陷）：${message}`), reason: 'check_error', statement: `追溯检查出错（任务包缺陷）：${message}`, grounds: [], tier: TIER }],
+    (message) => [{ verdict: 'inconc', missing: '尚未取得本检查所需的事实：' + (`追溯检查出错（任务包缺陷）：${message}`), reason: 'check_error', statement: `追溯检查出错（任务包缺陷）：${message}`, grounds: [], tier: TIER }],
   );
 }

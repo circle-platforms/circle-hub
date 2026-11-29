@@ -30,7 +30,7 @@ const scopeOf=(pointer:string):string=>pointer.endsWith('/call')?pointer.slice(0
 export function commandTreeAnswer(check:CommandTreeCheck,pointer:string):TreeAnswer{
  if(!check.ran)return {status:'not_run',reason:check.why??'命令树核对没有运行'};
  const scope=scopeOf(pointer),own=check.problems.filter(problem=>within(problem.pointer,scope));
- const refused=own.filter(problem=>problem.verdict==='refute');
+ const refused=own.filter(problem=>problem.verdict==='fail');
  if(refused.length)return {status:'refused',problems:refused.slice(0,3)};
  const unsettled=own.length?own:check.problems.filter(problem=>holderOf(problem.pointer)===null);
  if(unsettled.length)return {status:'undetermined',reason:`${own.length?'命令树核对在这一步没有结论':'命令树核对有不属于任何一步的问题，不能说它与这条命令无关'}：${clip(unsettled[0]!.message,160)}`,problems:unsettled.slice(0,3)};

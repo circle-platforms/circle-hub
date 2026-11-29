@@ -10,7 +10,7 @@ export * from './generated/skills/case-fidelity/fidelity-audit/index.ts';
 export function uncoveredAuthorStepText(brief: FidelityBrief, coverage: AuthorStepCoverage, step: AuthorStep): string {
   return genericUncoveredAuthorStepText(brief, coverage, step, {
     placePrefix: PLAN_DATA,
-    refSourceHint: `author_step_refs 里只能写本条重组记录里作者步骤的编号：冻结条目文件 items/<序号>.json（里面的 id 是 ${brief.item}）的 /fields/recomposition/record/atoms 里 kind 为 action 的 id`,
+    refSourceHint: `author_step_refs 里只能写本条重组记录里作者步骤的编号：冻结条目文件 items/<序号>.json（里面的 id 是 ${brief.item}）的 /fields/recomposition/record/traceability/source_atoms 里 kind 为 action 的 id`,
   });
 }
 
