@@ -17,7 +17,7 @@ describe('the profile', () => {
   test('shares the reads of the manual store: the functions are one module, byte for byte', () => {
     const own = readFileSync(new URL('./functions/webdav.ts', import.meta.url), 'utf8');
     const store = readFileSync(new URL('../manual-store/functions/webdav.ts', import.meta.url), 'utf8');
-    assert.equal(own, store, 'copy packs/system/manual-store/functions/webdav.ts here after changing it');
+    assert.equal(own, store, 'node tools/prepare-packs.ts packs/system/manual-store rewrites this copy from the manual store\'s module');
     const other = SystemProfile.parse(JSON.parse(readFileSync(new URL('../manual-store/system.json', import.meta.url), 'utf8')));
     assert.deepEqual(
       profile.reads.map((r) => [r.name, r.external.replace('openkm:', ''), r.plan, r.project]),
