@@ -147,7 +147,7 @@ export function reviewPack(version = '1.0.0'): PackDescription {
         source: 'author',
         check: 'titles',
         subject: { items: [{ id: 'a', fields: { title: '标题', expected: ['结果'] } }] },
-        expect: [{ verdict: 'support', item: 'a' }],
+        expect: [{ verdict: 'pass', item: 'a' }],
       },
       'samples/negative/titles-bad.json': {
         id: 'titles_bad',
@@ -160,8 +160,8 @@ export function reviewPack(version = '1.0.0'): PackDescription {
           ],
         },
         expect: [
-          { verdict: 'refute', code: 'core.structure.required_empty', item: 'a' },
-          { verdict: 'support', item: 'b' },
+          { verdict: 'fail', code: 'core.structure.required_empty', item: 'a' },
+          { verdict: 'pass', item: 'b' },
         ],
       },
       'samples/positive/codes-good.json': {
@@ -169,14 +169,14 @@ export function reviewPack(version = '1.0.0'): PackDescription {
         source: 'author',
         check: 'codes',
         subject: { item: 'x', slots: { notes: [{ code: 'gap' }] } },
-        expect: [{ verdict: 'support', item: 'x' }],
+        expect: [{ verdict: 'pass', item: 'x' }],
       },
       'samples/negative/codes-bad.json': {
         id: 'codes_bad',
         source: 'author',
         check: 'codes',
         subject: { item: 'x', slots: { notes: [{ code: 'other' }] } },
-        expect: [{ verdict: 'refute', code: 'core.membership.not_in_set', item: 'x' }],
+        expect: [{ verdict: 'fail', code: 'core.membership.not_in_set', item: 'x' }],
       },
     },
   };

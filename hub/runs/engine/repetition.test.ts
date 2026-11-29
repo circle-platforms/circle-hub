@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   AGGREGATION,
-  DYNAMIC_TERMINAL,
+  VERDICT,
   WORK_CLASS,
   labelOf,
   type Aggregation,
-  type DynamicTerminal,
+  type Verdict,
   type WorkClass,
 } from '../../../contracts/generated/vocabulary.ts';
 import {
@@ -21,14 +21,14 @@ import {
 } from './repetition.ts';
 
 const all = (count: number) => ({ count, aggregation: 'all' as const satisfies Aggregation });
-const pass = (round: number, meets = true): RoundOutcome => ({ round, terminal: 'pass', meets });
-const fail = (round: number, code: string, meets = false): RoundOutcome => ({ round, terminal: 'fail', code, meets });
-const gap = (round: number, terminal: Extract<DynamicTerminal, 'no_verdict' | 'not_run' | 'incomplete'>): RoundOutcome => ({ round, terminal });
+const pass = (round: number, meets = true): RoundOutcome => ({ round, verdict: 'pass', meets });
+const fail = (round: number, code: string, meets = false): RoundOutcome => ({ round, verdict: 'fail', code, meets });
+const gap = (round: number, verdict: Extract<Verdict, 'inconc' | 'none' | 'error'>): RoundOutcome => ({ round, verdict });
 
-function mixText(counts: Partial<Record<DynamicTerminal, number>>, where: readonly number[], count: number): string {
-  const parts = DYNAMIC_TERMINAL.flatMap((terminal) => {
-    const found = counts[terminal] ?? 0;
-    return found > 0 ? [`${found} 次${labelOf('dynamic_terminal', terminal)}`] : [];
+function mixText(counts: Partial<Record<Verdict, number>>, where: readonly number[], count: number): string {
+  const parts = VERDICT.flatMap((verdict) => {
+    const found = counts[verdict] ?? 0;
+    return found > 0 ? [`${found} 次${labelOf('verdict', verdict)}`] : [];
   });
   return `${labelOf('qualifier_mark', INTERMITTENT_MARK)}：${count} 次里 ${parts.join('、')}（第 ${where.join('、')} 次）`;
 }
@@ -38,7 +38,7 @@ test('V07 R[0] every meeting round meets, including a failure the contract expec
   assert.equal(support.outcome, 'meets');
   assert.equal(support.status, 'satisfied');
   assert.equal(support.unsatisfied_reason, undefined);
-  assert.equal(support.terminal, 'pass');
+  assert.equal(support.verdict, 'pass');
   assert.equal(support.code, undefined);
   assert.deepEqual(support.marks, []);
   assert.equal(support.firstCause, undefined);
@@ -46,17 +46,17 @@ test('V07 R[0] every meeting round meets, including a failure the contract expec
   assert.equal(support.exit, undefined);
   assert.equal(support.text, '3/3 次未见失败');
   assert.equal(Object.hasOwn(support, 'attribution'), false);
-  // One pass out of three is not a meet: the missing rounds are re-run, and the pass is not the terminal.
+  // One pass out of three is not a meet: the missing rounds are re-run, and the pass is not the verdict.
   const partial = aggregate([pass(1)], all(3));
   assert.equal(partial.outcome, 'undecided');
   assert.notEqual(partial.status, 'satisfied');
-  assert.equal(partial.terminal, 'not_run');
+  assert.equal(partial.verdict, 'none');
   assert.deepEqual(partial.missingRounds, [2, 3]);
 
   const expected = aggregate([fail(1, 'expected', true), fail(2, 'expected', true), fail(3, 'expected', true)], all(3));
   assert.equal(expected.outcome, 'meets');
   assert.equal(expected.status, 'satisfied');
-  assert.equal(expected.terminal, 'fail');
+  assert.equal(expected.verdict, 'fail');
   assert.equal(expected.code, 'expected');
   assert.equal(expected.text.includes('未见失败'), false);
 });
@@ -66,22 +66,22 @@ test('V07 R[0] one miss takes the first code, and a later code does not replace 
   assert.equal(summary.outcome, 'misses');
   assert.equal(summary.status, 'unsatisfied');
   assert.equal(summary.unsatisfied_reason, 'outcome_mismatch');
-  assert.equal(summary.terminal, 'fail');
+  assert.equal(summary.verdict, 'fail');
   assert.equal(summary.code, 'root');
-  assert.deepEqual(summary.firstCause, { round: 1, terminal: 'fail', code: 'root' });
+  assert.deepEqual(summary.firstCause, { round: 1, verdict: 'fail', code: 'root' });
   assert.equal(summary.distribution.rounds[1].code, 'later');
   assert.deepEqual(summary.marks, []);
   assert.equal(Object.hasOwn(summary, 'attribution'), false);
   // A gap beside a miss does not turn a decided miss into a missing judgment, and does not become a pass.
-  const beside = aggregate([gap(2, 'no_verdict'), fail(1, 'root')], all(2));
+  const beside = aggregate([gap(2, 'inconc'), fail(1, 'root')], all(2));
   assert.equal(beside.outcome, 'misses');
   assert.notEqual(beside.outcome, 'undecided');
-  assert.equal(beside.terminal, 'fail');
+  assert.equal(beside.verdict, 'fail');
   assert.equal(beside.code, 'root');
   assert.deepEqual(beside.missingRounds, []);
   assert.equal(beside.exit, undefined);
-  assert.equal(beside.distribution.byTerminal.pass, 0);
-  assert.equal(beside.distribution.byTerminal.no_verdict, 1);
+  assert.equal(beside.distribution.byVerdict.pass, 0);
+  assert.equal(beside.distribution.byVerdict.inconc, 1);
 });
 
 test('V07 R[0] a mix is intermittent and unsatisfied, and the causes are not an attribution', () => {
@@ -91,7 +91,7 @@ test('V07 R[0] a mix is intermittent and unsatisfied, and the causes are not an 
   assert.equal(summary.unsatisfied_reason, 'outcome_mismatch');
   assert.deepEqual(summary.marks, [INTERMITTENT_MARK]);
   assert.equal(labelOf('qualifier_mark', summary.marks[0]), '间歇');
-  assert.equal(summary.terminal, 'fail');
+  assert.equal(summary.verdict, 'fail');
   assert.equal(summary.code, 'root');
   assert.deepEqual(summary.missingRounds, []);
   assert.equal(summary.exit, undefined);
@@ -102,41 +102,41 @@ test('V07 R[0] a mix is intermittent and unsatisfied, and the causes are not an 
   const reversed = aggregate([fail(1, 'expected', true), pass(2, false), fail(3, 'expected', true)], all(3));
   assert.equal(reversed.outcome, 'misses');
   assert.notEqual(reversed.status, 'satisfied');
-  assert.equal(reversed.terminal, 'pass');
+  assert.equal(reversed.verdict, 'pass');
   assert.equal(reversed.code, undefined);
-  assert.deepEqual(reversed.firstCause, { round: 2, terminal: 'pass' });
+  assert.deepEqual(reversed.firstCause, { round: 2, verdict: 'pass' });
   assert.deepEqual(reversed.marks, [INTERMITTENT_MARK]);
   assert.equal(reversed.text, mixText({ pass: 1, fail: 2 }, [2], 3));
 });
 
 test('V07 R[0] a missing judgment takes the weakest round, names it, and exits by re-running it', () => {
-  const summary = aggregate([gap(1, 'incomplete'), gap(2, 'no_verdict')], all(2));
+  const summary = aggregate([gap(1, 'error'), gap(2, 'inconc')], all(2));
   assert.equal(summary.outcome, 'undecided');
   assert.equal(summary.status, 'pending');
-  assert.equal(summary.terminal, 'no_verdict');
-  assert.notEqual(summary.terminal, 'incomplete');
+  assert.equal(summary.verdict, 'inconc');
+  assert.notEqual(summary.verdict, 'error');
   assert.deepEqual(summary.missingRounds, [1, 2]);
   assert.equal(summary.missing, '缺少第 1、2 轮的动态层判定；出口是重跑这几轮');
   assert.deepEqual(summary.exit, { action: RERUN_ROUNDS, rounds: [1, 2] });
   assert.equal(labelOf('exit_action', summary.exit!.action), '重评');
   assert.deepEqual(summary.marks, []);
   assert.equal(summary.text.includes('未见失败'), false);
-  assert.equal(aggregate([gap(1, 'incomplete')], all(1)).terminal, 'incomplete');
-  // Equal strength keeps the earliest round.
-  assert.equal(aggregate([gap(1, 'no_verdict'), gap(2, 'not_run')], all(2)).terminal, 'no_verdict');
-  assert.equal(aggregate([gap(1, 'not_run'), gap(2, 'no_verdict')], all(2)).terminal, 'not_run');
-  // An absent round is not run, which is weaker than an observed incomplete, and it is not stored as an observation.
-  const absent = aggregate([gap(1, 'incomplete')], all(2));
-  assert.equal(absent.terminal, 'not_run');
+  assert.equal(aggregate([gap(1, 'error')], all(1)).verdict, 'error');
+  // Unrun none is strictly weaker than inconc; inconc is weaker than error.
+  assert.equal(aggregate([gap(1, 'inconc'), gap(2, 'none')], all(2)).verdict, 'none');
+  assert.equal(aggregate([gap(1, 'none'), gap(2, 'inconc')], all(2)).verdict, 'none');
+  // An absent round is none, which is weaker than an observed error, and it is not stored as an observation.
+  const absent = aggregate([gap(1, 'error')], all(2));
+  assert.equal(absent.verdict, 'none');
   assert.deepEqual(absent.missingRounds, [1, 2]);
-  assert.equal(absent.distribution.byTerminal.not_run, 0);
-  assert.equal(absent.distribution.byTerminal.incomplete, 1);
-  // A pass beside an observed incomplete stays open on that incomplete round.
-  assert.equal(aggregate([pass(1), gap(2, 'incomplete')], all(2)).terminal, 'incomplete');
+  assert.equal(absent.distribution.byVerdict.none, 0);
+  assert.equal(absent.distribution.byVerdict.error, 1);
+  // A pass beside an observed error stays open on that error round.
+  assert.equal(aggregate([pass(1), gap(2, 'error')], all(2)).verdict, 'error');
   const none = aggregate([], all(1));
   assert.equal(none.outcome, 'undecided');
   assert.notEqual(none.outcome, 'meets');
-  assert.equal(none.terminal, 'not_run');
+  assert.equal(none.verdict, 'none');
   assert.equal(none.text.includes('尚无轮次观察'), true);
 });
 
@@ -145,9 +145,9 @@ test('V07 R[1] k-of-n meets at the threshold, misses past it, and stays open in 
   const enough = aggregate([pass(1), fail(2, 'x'), pass(3)], policy);
   assert.equal(enough.outcome, 'meets');
   assert.equal(enough.status, 'satisfied');
-  assert.equal(enough.terminal, 'pass');
+  assert.equal(enough.verdict, 'pass');
   assert.deepEqual(enough.marks, [INTERMITTENT_MARK]);
-  assert.deepEqual(enough.firstCause, { round: 2, terminal: 'fail', code: 'x' });
+  assert.deepEqual(enough.firstCause, { round: 2, verdict: 'fail', code: 'x' });
   assert.equal(enough.distribution.rounds.length, 3);
   assert.equal(Object.hasOwn(enough, 'attribution'), false);
   const tooMany = aggregate([fail(1, 'root'), pass(2), fail(3, 'later')], policy);
@@ -155,39 +155,39 @@ test('V07 R[1] k-of-n meets at the threshold, misses past it, and stays open in 
   assert.equal(tooMany.code, 'root');
   assert.notEqual(tooMany.code, 'later');
   assert.deepEqual(tooMany.marks, [INTERMITTENT_MARK]);
-  const open = aggregate([pass(1), fail(2, 'x'), gap(3, 'no_verdict')], policy);
+  const open = aggregate([pass(1), fail(2, 'x'), gap(3, 'inconc')], policy);
   assert.equal(open.outcome, 'undecided');
   assert.notEqual(open.outcome, 'meets');
   assert.notEqual(open.outcome, 'misses');
-  assert.equal(open.terminal, 'no_verdict');
+  assert.equal(open.verdict, 'inconc');
   assert.deepEqual(open.missingRounds, [3]);
   assert.deepEqual(open.exit?.rounds, [3]);
   assert.deepEqual(open.marks, []);
   // One miss is not enough to fail k=2, and one meet is not enough to pass it.
-  assert.equal(aggregate([fail(1, 'x'), pass(2), gap(3, 'not_run')], policy).outcome, 'undecided');
-  assert.notEqual(aggregate([pass(1), gap(2, 'not_run'), gap(3, 'not_run')], policy).outcome, 'meets');
+  assert.equal(aggregate([fail(1, 'x'), pass(2), gap(3, 'none')], policy).outcome, 'undecided');
+  assert.notEqual(aggregate([pass(1), gap(2, 'none'), gap(3, 'none')], policy).outcome, 'meets');
   // k=1 is not the “all” rule.
-  const one = aggregate([pass(1), gap(2, 'no_verdict')], { count: 2, aggregation: 'k_of_n', k: 1 });
+  const one = aggregate([pass(1), gap(2, 'inconc')], { count: 2, aggregation: 'k_of_n', k: 1 });
   assert.equal(one.outcome, 'meets');
-  assert.equal(aggregate([pass(1), gap(2, 'no_verdict')], all(2)).outcome, 'undecided');
+  assert.equal(aggregate([pass(1), gap(2, 'inconc')], all(2)).outcome, 'undecided');
 });
 
 test('V07 R[1] k equal to the count matches all on every round sequence', () => {
   const support: Omit<RoundOutcome, 'round'>[] = [
-    { terminal: 'pass', meets: true },
-    { terminal: 'fail', meets: false, code: 'a' },
-    { terminal: 'fail', meets: false, code: 'b' },
-    { terminal: 'no_verdict' },
-    { terminal: 'not_run' },
-    { terminal: 'incomplete' },
+    { verdict: 'pass', meets: true },
+    { verdict: 'fail', meets: false, code: 'a' },
+    { verdict: 'fail', meets: false, code: 'b' },
+    { verdict: 'inconc' },
+    { verdict: 'none' },
+    { verdict: 'error' },
   ];
   const refute: Omit<RoundOutcome, 'round'>[] = [
-    { terminal: 'fail', meets: true, code: 'expected' },
-    { terminal: 'pass', meets: false },
-    { terminal: 'fail', meets: false, code: 'other' },
-    { terminal: 'no_verdict' },
-    { terminal: 'not_run' },
-    { terminal: 'incomplete' },
+    { verdict: 'fail', meets: true, code: 'expected' },
+    { verdict: 'pass', meets: false },
+    { verdict: 'fail', meets: false, code: 'other' },
+    { verdict: 'inconc' },
+    { verdict: 'none' },
+    { verdict: 'error' },
   ];
   let compared = 0;
   for (const alphabet of [support, refute]) {
@@ -198,7 +198,7 @@ test('V07 R[1] k equal to the count matches all on every round sequence', () => 
         assert.equal(left.outcome, right.outcome);
         assert.equal(left.status, right.status);
         assert.equal(left.unsatisfied_reason, right.unsatisfied_reason);
-        assert.equal(left.terminal, right.terminal);
+        assert.equal(left.verdict, right.verdict);
         assert.equal(left.code, right.code);
         assert.deepEqual(left.marks, right.marks);
         assert.deepEqual(left.missingRounds, right.missingRounds);
@@ -217,19 +217,19 @@ test('V07 R[2] the first meeting round meets, and earlier misses stay in the dis
   const stopped = aggregate([fail(1, 'root'), pass(2)], policy);
   assert.equal(stopped.outcome, 'meets');
   assert.equal(stopped.status, 'satisfied');
-  assert.equal(stopped.terminal, 'pass');
+  assert.equal(stopped.verdict, 'pass');
   assert.equal(stopped.code, undefined);
-  assert.deepEqual(stopped.firstCause, { round: 1, terminal: 'fail', code: 'root' });
+  assert.deepEqual(stopped.firstCause, { round: 1, verdict: 'fail', code: 'root' });
   assert.equal(stopped.distribution.rounds.length, 2);
   assert.equal(stopped.distribution.rounds[0].code, 'root');
   assert.deepEqual(stopped.marks, [INTERMITTENT_MARK]);
   assert.deepEqual(stopped.missingRounds, []);
   assert.equal(stopped.exit, undefined);
   assert.equal(Object.hasOwn(stopped, 'attribution'), false);
-  const trailed = aggregate([pass(1), gap(2, 'not_run')], { count: 2, aggregation: 'first_pass' });
+  const trailed = aggregate([pass(1), gap(2, 'none')], { count: 2, aggregation: 'first_pass' });
   assert.equal(trailed.outcome, 'meets');
-  assert.equal(trailed.distribution.byTerminal.pass, 1);
-  assert.equal(trailed.distribution.byTerminal.not_run, 1);
+  assert.equal(trailed.distribution.byVerdict.pass, 1);
+  assert.equal(trailed.distribution.byVerdict.none, 1);
   assert.deepEqual(trailed.marks, []);
   const every = aggregate([fail(1, 'root'), fail(2, 'later'), fail(3, 'tail')], policy);
   assert.equal(every.outcome, 'misses');
@@ -239,33 +239,33 @@ test('V07 R[2] the first meeting round meets, and earlier misses stay in the dis
   const unfinished = aggregate([fail(1, 'root')], policy);
   assert.equal(unfinished.outcome, 'undecided');
   assert.notEqual(unfinished.outcome, 'misses');
-  assert.notEqual(unfinished.terminal, 'fail');
-  assert.equal(unfinished.terminal, 'not_run');
-  assert.deepEqual(unfinished.firstCause, { round: 1, terminal: 'fail', code: 'root' });
+  assert.notEqual(unfinished.verdict, 'fail');
+  assert.equal(unfinished.verdict, 'none');
+  assert.deepEqual(unfinished.firstCause, { round: 1, verdict: 'fail', code: 'root' });
   assert.deepEqual(unfinished.missingRounds, [2, 3]);
   assert.deepEqual(unfinished.exit?.rounds, [2, 3]);
 });
 
 test('V07 R[3] the distribution keeps every round and does not count a gap as a pass', () => {
-  const summary = aggregate([fail(2, 'root'), pass(1), gap(3, 'no_verdict')], all(3));
+  const summary = aggregate([fail(2, 'root'), pass(1), gap(3, 'inconc')], all(3));
   assert.equal(summary.distribution.count, 3);
-  assert.deepEqual(summary.distribution.rounds.map((round) => [round.round, round.terminal, round.code ?? null, round.meets]), [
+  assert.deepEqual(summary.distribution.rounds.map((round) => [round.round, round.verdict, round.code ?? null, round.meets]), [
     [1, 'pass', null, true],
     [2, 'fail', 'root', false],
-    [3, 'no_verdict', null, null],
+    [3, 'inconc', null, null],
   ]);
-  assert.equal(summary.distribution.byTerminal.pass, 1);
-  assert.equal(summary.distribution.byTerminal.fail, 1);
-  assert.equal(summary.distribution.byTerminal.no_verdict, 1);
+  assert.equal(summary.distribution.byVerdict.pass, 1);
+  assert.equal(summary.distribution.byVerdict.fail, 1);
+  assert.equal(summary.distribution.byVerdict.inconc, 1);
   assert.equal(summary.text.includes('未见失败'), false);
-  const rounds = DYNAMIC_TERMINAL.map((terminal, index) => {
-    if (terminal === 'pass') return pass(index + 1);
-    if (terminal === 'fail') return fail(index + 1, 'x');
-    return { round: index + 1, terminal };
+  const rounds = VERDICT.map((verdict, index) => {
+    if (verdict === 'pass') return pass(index + 1);
+    if (verdict === 'fail') return fail(index + 1, 'x');
+    return { round: index + 1, verdict };
   });
-  const counted = aggregate(rounds, all(DYNAMIC_TERMINAL.length));
-  for (const terminal of DYNAMIC_TERMINAL) assert.equal(counted.distribution.byTerminal[terminal], 1);
-  assert.equal(counted.distribution.rounds.length, DYNAMIC_TERMINAL.length);
+  const counted = aggregate(rounds, all(VERDICT.length));
+  for (const verdict of VERDICT) assert.equal(counted.distribution.byVerdict[verdict], 1);
+  assert.equal(counted.distribution.rounds.length, VERDICT.length);
   assert.equal(aggregate([pass(1), pass(2)], all(2)).text, '2/2 次未见失败');
 });
 
@@ -277,7 +277,7 @@ test('V07 R[4] runs compare only when aggregation, k and round depth match', () 
   assert.equal(comparableRepetitions(verification, effectiveRepetition({ workClass: 'web' })), false);
   assert.equal(comparableRepetitions({ count: 3, aggregation: 'all' }, { count: 2, aggregation: 'all' }), false);
   assert.equal(comparableRepetitions({ count: 3, aggregation: 'k_of_n', k: 2 }, { count: 3, aggregation: 'k_of_n', k: 1 }), false);
-  // The same terminal does not make a different aggregation comparable.
+  // The same verdict does not make a different aggregation comparable.
   assert.equal(comparableRepetitions({ count: 3, aggregation: 'all' }, { count: 3, aggregation: 'k_of_n', k: 3 }), false);
   assert.equal(comparableRepetitions({ count: 2, aggregation: 'first_pass' }, { count: 2, aggregation: 'all' }), false);
 });
@@ -348,10 +348,10 @@ test('counts, aggregations and rounds outside the generated vocabulary are rejec
   assert.throws(() => effectiveRepetition({ dispatchCount: 0 }), /重复次数/);
   assert.throws(() => effectiveRepetition({ workClass: 'desktop' as WorkClass }), /工作类/);
   assert.throws(() => aggregate([pass(1), pass(1)], all(2)), /轮次重复/);
-  assert.throws(() => aggregate([{ round: 1, terminal: 'no_verdict', meets: true }], all(1)), /不能记成合期望/);
-  assert.throws(() => aggregate([{ round: 1, terminal: 'fail', code: 'x' }], all(1)), /要写明合不合期望/);
-  assert.throws(() => aggregate([{ round: 1, terminal: 'pass', meets: true, code: 'x' }], all(1)), /通过不带码/);
-  assert.throws(() => aggregate([pass(1), fail(2, 'other', true)], all(2)), /终态不一致/);
+  assert.throws(() => aggregate([{ round: 1, verdict: 'inconc', meets: true }], all(1)), /不能记成合期望/);
+  assert.throws(() => aggregate([{ round: 1, verdict: 'fail', code: 'x' }], all(1)), /要写明合不合期望/);
+  assert.throws(() => aggregate([{ round: 1, verdict: 'pass', meets: true, code: 'x' }], all(1)), /通过不带码/);
+  assert.throws(() => aggregate([pass(1), fail(2, 'other', true)], all(2)), /判定不一致/);
   for (const aggregation of AGGREGATION) {
     const policy = aggregation === 'k_of_n' ? { count: 1, aggregation, k: 1 } : { count: 1, aggregation };
     assert.equal(aggregate([pass(1)], policy).outcome, 'meets');

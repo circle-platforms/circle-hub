@@ -363,7 +363,7 @@ Semantics owned by the server:
   stay alike whatever the cursor). An empty `cursor` is no cursor, for a reference as for a subtree (hub/knowledge reads
   `''` so). A position past the content, or an offset between the two halves of a surrogate pair (the server's own cursors
   never split a character), is no page position: the first page is shown and the text says so. An empty partition or item
-  list (every item delivered leaves three partitions empty) reads as its head, `条目 0 个`.
+  list (every item accepted leaves three partitions empty) reads as its head, `条目 0 个`.
   Neither run, root nor reference is a schema violation.
 - `get_nodes {call_query: {start_run: <original arguments>}}` or `{call_query: {get_nodes: <original arguments>}}`
   checks the authenticated caller's current-process calls and recent completion logs without reissuing the call. Only an
@@ -506,11 +506,11 @@ The pages follow the design canvas (version 25) and the owner's choices in the s
   `/console/runs`, 知识库 `/console/knowledge`, 任务包 `/console/packs`, 连接 `/console/connections`, 记录
   `/console/records`, 团队 `/console/team`, 设置 `/console/settings`; the account and the sign-out button below them.
 - **Interface terms** (display rule 20): every vocabulary value is shown by `uiLabelOf`, its `ui` term where the model
-  gives one (引用校验 for the static layer, 未检查 for unchecked, 派发结果未确认 for quarantined, …), so the console
+  gives one (引用校验 for the static layer, 无结论 for inconc, 派发结果未确认 for quarantined, …), so the console
   never shows the model's internal words; the text models read keeps `labelOf` (`claims.ts` and the counts of `text.ts`
-  take the labels as a parameter, `MODEL_LABELS` by default, `INTERFACE_LABELS` on the console). A task's result
-  (`task_result`) is derived from the partition list and the requirement statuses of the authoritative result in
-  `console/status.ts` only; an unknown terminal keeps a delivered task from 已通过.
+  take the labels as a parameter, `MODEL_LABELS` by default, `INTERFACE_LABELS` on the console). A task's phase and
+  disposition (`run_phase`, `delivery_disposition`) are read from the statistics projection and the authoritative result in
+  `console/status.ts`; an unconfirmed or unknown verdict keeps an accepted task from `通过`.
 - **The task page** (`/console/runs/<run>`) puts the head and the execution process above the run's full record: the
   call-log lines of the run (each bar the Hub's time on one call; the gap before a submission is Circle's time, which the
   Hub does not observe), the Hub's checks of the authoritative result per requirement, the requests with their audience,
@@ -661,12 +661,12 @@ The pages follow the design canvas (version 25) and the owner's choices in the s
   `Origin: null` is never taken for this console's own origin (the pages' `same-origin` referrer policy makes a browser
   send the real one).
 - **Pages**: runs (`RunsService.listRuns`, pack filter, paging); one run, the authoritative view (display rule 17):
-  summary, version basis claims, sources, requirements, items, the partition list in the three groups of display rule 13
-  (adopted: delivered; still to handle: rejected, quarantined, incomplete; requests for you to decide: none in milestone
-  1), every partition with its count (an empty one too), each item's two cells by the conjunction of hub/runs `itemCell`
-  (V03 R[3], display rule 4: the strongest terminal and the counts of the non-pass values, an unknown never hidden), every
-  (item, requirement, layer) terminal with code, tier, reason and attribution, `本层不适用` for an undeclared layer,
-  `？` and its own colour for unknown terminals (never ✓ or ✗, display rule 5), claims in `DISPLAY_ORDER`, cross-item
+  summary, version basis claims, sources, requirements, items, the delivery disposition list in the three groups of display rule 13
+  (adopted: accepted; still to handle: rejected, quarantined, pending; requests for you to decide: none in milestone
+  1), every disposition with its count (an empty one too), each item's two cells by the conjunction of hub/runs `itemCell`
+  (V03 R[3], display rule 4: the strongest verdict and the counts of the non-pass values, an unknown never hidden), every
+  (item, requirement, layer) verdict with code, tier, reason and attribution, `本层不适用` for an undeclared layer,
+  `？` and its own colour for unknown verdicts (never ✓ or ✗, display rule 5), claims in `DISPLAY_ORDER`, cross-item
   claims apart, errors with fixes and rounds left, submissions with receipts and errors next to the submitted content
   as stored, marked `未经平台验证` (display rule 3; at most 256 Ki characters shown), locks, the run's call-log lines as
   the viewer may see them; knowledge (product lines with all their names, version lines with builds, aliases and roots,
@@ -682,19 +682,19 @@ The pages follow the design canvas (version 25) and the owner's choices in the s
   listed without a partial marker. A complete empty match says 没有符合筛选的生产运行; a partial empty page states its examined range;
   it never claims global absence from a partial scan (display rule 7). `/console/results/<run>` reads `getRun.production`, the start_run result whose submission is the run
   record digest, labelled 生产结果记录（start_run 计算）. Later accepted commentary cannot replace its record, counts or claims.
-  The authoritative run page uses that same production result as its partition list and displays the latest later accepted
+  The authoritative run page uses that same production result as its disposition list and displays the latest later accepted
   result separately as 模型评论（判断）; its counts are labelled 判断，未采用, with per-item judgment claims, the original model handling declarations and cross-item claims. Commentary never reuses the adopted/open/request group titles. The results page identifies that commentary record when present.
   If the production record is absent, both pages name the missing start_run result explicitly, distinguish any accepted
   commentary, show the run start time, and ask the reader to refresh the same page first: run storage may precede production-result storage. Only if the refreshed page still lacks the result does it suggest a new run with the same inputs and a new client_key; replaying the old key
-  would return the old run. Neither page starts or repairs a run. It shows partition counts via
+  would return the old run. Neither page starts or repairs a run. It shows disposition counts via
   `countsLine`, coverage and cross-item claims, then one row per item (id, label, projection summary and each requirement's
-  status, both layer terminals and claims). An undeclared layer is labelled 本层不适用. Display rules 4 and 16 require
-  both layers and the satisfaction reason even though the task brief requested static terminals only. The table also
-  preserves each item's partition and its code or reason: V05 and display rule 6 require this additional column even
-  though the task brief omitted it. `terminal` uses the generated union of static and dynamic terminals and matches
+  status, both layer verdicts and claims). An undeclared layer is labelled 本层不适用. Display rules 4 and 16 require
+  both layers and the satisfaction reason even though the task brief requested static verdicts only. The table also
+  preserves each item's disposition and its code or reason: V05 and display rule 6 require this additional column even
+  though the task brief omitted it. `verdict` uses the generated `VERDICT` union and matches
   either layer; `offset` pages 500 filtered
   items at a time. Counts are computed before filtering or paging. Bookkeeping delivery is not an overall pass;
-  unknown terminals keep their own symbol and colour, with the stored claims' missing evidence and next actions shown
+  unknown verdicts keep their own symbol and colour, with the stored claims' missing evidence and next actions shown
   as recorded. This page does not initiate work or generate missing content. The run link opens the authoritative view.
   Only the runner and admins can read results; a missing, hidden, malformed or non-production run gives the same neutral
   404. All existing authentication, Host/Origin checks, read-only methods, CSP and escaping apply unchanged.

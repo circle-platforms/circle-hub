@@ -4,7 +4,7 @@
 // can be told to give one raw answer or throw once, so tests reach protocol errors, refusals and malformed answers.
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { PARTITION, type EntryKind, type PackKind } from '../../contracts/generated/vocabulary.ts';
+import { DELIVERY_DISPOSITION, type EntryKind, type PackKind } from '../../contracts/generated/vocabulary.ts';
 import type { PackManifest, RequirementTemplate, SlotsFile, WorkflowFile } from '../../contracts/src/pack.ts';
 import type { KnownBuild, ProductDeclaration } from '../../contracts/src/product.ts';
 import type { Claim } from '../../contracts/src/claim.ts';
@@ -12,7 +12,7 @@ import type { ProtocolError } from '../../contracts/src/common.ts';
 import type { ItemProjection, PackSummary, RunRecord, RunRecordView, RunSummary } from '../../contracts/src/run.ts';
 import { Submission } from '../../contracts/src/submission.ts';
 import type { ResolveReferenceInput, StartRunInput } from '../../contracts/src/tools.ts';
-import { partitionCountsOf, type Partitions, type RequirementResult, type ValidationResult } from '../../contracts/src/validation.ts';
+import { deliveryCountsOf, type DeliveryDispositions, type RequirementResult, type ValidationResult } from '../../contracts/src/validation.ts';
 import type {
   CallContext,
   KnowledgePort,
@@ -597,7 +597,7 @@ export class FakeRuns implements RunsService {
       target_basis: [
         {
           statement: { text: '按包规则选定该版本线最新的已发布构建', data: { field: 'build', value: 'b-2.1-7' } },
-          qualifier: { nature: 'fact', provenance: 'projected', basis_rank: 'rule_over_observation', marks: [] },
+          qualifier: { epistemic: 'verified', provenance: 'projected', basis_rank: 'rule_over_observation', marks: [] },
           grounds: [subject],
           warrant: { producer: 'function', id: 'latest-release@1' },
           validity: { status: 'valid', bound: [ROOT_1], premises: [] },
@@ -636,17 +636,17 @@ export class FakeRuns implements RunsService {
    */
   async #produce(stored: StoredRun, context: CallContext): Promise<ProductionResult> {
     const items = stored.record.items;
-    const delivered = items.map((item, i) => ({
+    const accepted = items.map((item, i) => ({
       item: item.id,
       label: item.label,
       location: item.location,
       requirements: stored.record.requirements.map((r): RequirementResult =>
         i === 1
-          ? { requirement: r.key, layers: [{ layer: 'static', terminal: 'violation', code: 'core.structure.required_empty', tier: 'blocking', attribution: 'author_input' }], status: 'unsatisfied', unsatisfied_reason: 'outcome_mismatch', claims: [] }
-          : { requirement: r.key, layers: [{ layer: 'static', terminal: 'pass' }], status: 'satisfied', claims: [] },
+          ? { requirement: r.key, layers: [{ layer: 'static', verdict: 'fail', code: 'core.structure.required_empty', tier: 'blocking', attribution: 'author_input' }], status: 'unsatisfied', unsatisfied_reason: 'outcome_mismatch', claims: [] }
+          : { requirement: r.key, layers: [{ layer: 'static', verdict: 'pass' }], status: 'satisfied', claims: [] },
       ),
     }));
-    const partitions = { ...(Object.fromEntries(PARTITION.map((p) => [p, []])) as unknown as Partitions), delivered } as Partitions;
+    const partitions = { ...(Object.fromEntries(DELIVERY_DISPOSITION.map((p) => [p, []])) as unknown as DeliveryDispositions), accepted } as DeliveryDispositions;
     const result: ValidationResult = {
       schema: 'validation@1',
       run: stored.record.run,
@@ -663,7 +663,7 @@ export class FakeRuns implements RunsService {
     const record = await this.#records.store.put({ kind: 'validation_result', schema: 'validation@1', provenance: 'projected', body: result });
     stored.results.set(stored.recordDigest, { record: record.digest, result });
     stored.latest = { record: record.digest, result };
-    return { reference: `rec:${record.digest}`, record: record.digest, result, counts: partitionCountsOf(partitions) };
+    return { reference: `rec:${record.digest}`, record: record.digest, result, counts: deliveryCountsOf(partitions) };
   }
 
   /**
@@ -734,7 +734,7 @@ export class FakeRuns implements RunsService {
       locks: { pack: stored.record.pack, pack_digest: stored.record.pack_digest, root: ROOT_1 },
       trace: context.traceId,
     };
-    const empty = Object.fromEntries(PARTITION.map((p) => [p, []])) as unknown as Partitions;
+    const empty = Object.fromEntries(DELIVERY_DISPOSITION.map((p) => [p, []])) as unknown as DeliveryDispositions;
     let result: ValidationResult;
     if (!parsed.success) {
       result = {
@@ -772,13 +772,13 @@ export class FakeRuns implements RunsService {
   }
 
   #answer(result: ValidationResult): SubmitOut {
-    if (result.acceptance === 'accepted') return { call_result: 'ok', errors: [], acceptance: 'accepted', result, counts: partitionCountsOf(result.partitions) };
+    if (result.acceptance === 'accepted') return { call_result: 'ok', errors: [], acceptance: 'accepted', result, counts: deliveryCountsOf(result.partitions) };
     return { call_result: 'error', acceptance: 'not_accepted', errors: result.errors, result };
   }
 
   /** Handled items are delivered (an `unknown: true` slot leaves the static layer unchecked), skipped and uncovered ones incomplete. */
-  #partition(run: RunRecord, submission: z.infer<typeof Submission> & {model:string}): Partitions {
-    const parts = Object.fromEntries(PARTITION.map((p) => [p, [] as unknown[]])) as Record<string, unknown[]>;
+  #partition(run: RunRecord, submission: z.infer<typeof Submission> & {model:string}): DeliveryDispositions {
+    const parts = Object.fromEntries(DELIVERY_DISPOSITION.map((p) => [p, [] as unknown[]])) as Record<string, unknown[]>;
     const due = new Date(this.#now().getTime() + 72 * 60 * 60 * 1000).toISOString();
     const exit = { action: 'request' as const, request_kind: 'repair' as const, audience: { user: (run.runner ?? run.configurer)! }, due };
     for (const item of run.items) {
@@ -786,8 +786,8 @@ export class FakeRuns implements RunsService {
       const common = { item: item.id, label: item.label, location: item.location };
       if (entry === undefined || entry.handling === 'skipped') {
         const reason = entry === undefined ? 'not_covered' : 'declared_skip';
-        const requirements: RequirementResult[] = run.requirements.map((r) => ({ requirement: r.key, layers: [{ layer: 'static', terminal: 'incomplete', reason, missing: `合成条目 ${item.id} 的提交产物；下一步：补交后重核`, exit }], status: 'pending', claims: [] }));
-        parts.incomplete.push({ ...common, reason, requirements });
+        const requirements: RequirementResult[] = run.requirements.map((r) => ({ requirement: r.key, layers: [{ layer: 'static', verdict: 'inconc', reason, missing: `合成条目 ${item.id} 的提交产物；下一步：补交后重核`, exit }], status: 'pending', claims: [] }));
+        parts.pending.push({ ...common, reason, requirements });
         continue;
       }
       const slots = (entry.slots ?? {}) as { unknown?: unknown; findings?: unknown };
@@ -798,20 +798,20 @@ export class FakeRuns implements RunsService {
           item: item.id,
           requirement: 'findings',
           statement: { text: f.text, ...(typeof f.code === 'string' ? { code: f.code } : {}) },
-          qualifier: { nature: 'judgment', provenance: 'declared', basis_rank: 'judgment', marks: ['semantics_unasserted'] },
+          qualifier: { epistemic: 'model_judgment', provenance: 'declared', basis_rank: 'judgment', marks: ['semantics_unasserted'] },
           grounds: [],
           warrant: { producer: 'model', id: submission.model },
           validity: { status: 'valid', bound: [], premises: [] },
         }));
       const requirements: RequirementResult[] = [
         slots.unknown === true
-          ? { requirement: 'structure', layers: [{ layer: 'static', terminal: 'unchecked', reason: 'no_check', missing: '合成结构检查的判定结果；下一步：补齐检查后重跑', exit }], status: 'pending', claims: [] }
-          : { requirement: 'structure', layers: [{ layer: 'static', terminal: 'pass' }], status: 'satisfied', claims: [] },
-        { requirement: 'findings', layers: [{ layer: 'static', terminal: 'judgment' }], status: 'satisfied', claims },
+          ? { requirement: 'structure', layers: [{ layer: 'static', verdict: 'inconc', reason: 'no_check', missing: '合成结构检查的判定结果；下一步：补齐检查后重跑', exit }], status: 'pending', claims: [] }
+          : { requirement: 'structure', layers: [{ layer: 'static', verdict: 'pass' }], status: 'satisfied', claims: [] },
+        { requirement: 'findings', layers: [{ layer: 'static', verdict: 'pass', confirmed: false }], status: 'satisfied', claims },
       ];
-      parts.delivered.push({ ...common, requirements });
+      parts.accepted.push({ ...common, requirements });
     }
-    return parts as unknown as Partitions;
+    return parts as unknown as DeliveryDispositions;
   }
 
   async resolveReference(user: Principal, input: z.infer<typeof ResolveReferenceInput>, context: CallContext): Promise<ResolveOut> {

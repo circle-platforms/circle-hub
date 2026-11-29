@@ -58,7 +58,7 @@ test('intent storage failure rolls back the business key and never submits', asy
 test('plan_run must equal the verification predecessor and cannot be omitted', async t => {
   for (const value of [undefined, 'run_0123456789abcdefghjkmnpqrs']) {
     const c = await setup(); t.after(() => c.close());
-    const proof = c.detail.latest!.result.partitions.delivered[0].requirements[0].claims[0].statement.data as any;
+    const proof = c.detail.latest!.result.partitions.accepted[0].requirements[0].claims[0].statement.data as any;
     proof.plan_run = value;
     assert.equal((await c.service.dispatch(c.admin,c.run,c.executor.id)).outcome,'not_dispatched');
     assert.equal(c.calls.includes('send_blob'), false);
@@ -88,9 +88,9 @@ test('dispatch uses the latest accepted validation without relabeling an unrelat
 
 test('proof selects the declared function and ignores catalog and quote facts in the same requirement', async t => {
   const c = await setup(); t.after(() => c.close());
-  const row = c.detail.latest!.result.partitions.delivered[0].requirements[0];
+  const row = c.detail.latest!.result.partitions.accepted[0].requirements[0];
   const proof = row.claims[0];
-  for (const id of ['catalog@1', 'quote@1']) row.claims.push({ ...structuredClone(proof), warrant: { ...proof.warrant, id }, statement: { verdict: 'support', text: '合成独立核对事实', data: { other: id } } });
+  for (const id of ['catalog@1', 'quote@1']) row.claims.push({ ...structuredClone(proof), warrant: { ...proof.warrant, id }, statement: { verdict: 'pass', text: '合成独立核对事实', data: { other: id } } });
   assert.equal((await c.service.dispatch(c.admin, c.run, c.executor.id)).outcome, 'effective');
   assert.equal(c.calls.filter(name => name === 'send_blob').length, 1);
 });
@@ -98,7 +98,7 @@ test('proof selects the declared function and ignores catalog and quote facts in
 
 test('a different function cannot substitute for the declared verification function', async t => {
   const c = await setup(); t.after(() => c.close());
-  c.detail.latest!.result.partitions.delivered[0].requirements[0].claims[0].warrant.id = 'synthetic.other@1';
+  c.detail.latest!.result.partitions.accepted[0].requirements[0].claims[0].warrant.id = 'synthetic.other@1';
   assert.equal((await c.service.dispatch(c.admin,c.run,c.executor.id)).outcome,'not_dispatched');
   assert.equal(c.calls.includes('send_blob'), false);
 });
@@ -106,7 +106,7 @@ test('a different function cannot substitute for the declared verification funct
 test('verification support expiring during prechecks is rechecked before committing any intent',async t=>{
   let c:Awaited<ReturnType<typeof setup>>;
   c=await setup({alter:(name,value)=>{if(name==='inspect_slot')c.clock.ms+=2000;return value;}});t.after(()=>c.close());
-  c.detail.latest!.result.partitions.delivered[0].requirements[0].claims[0].validity.expires_at=new Date(c.clock.ms+1000).toISOString();
+  c.detail.latest!.result.partitions.accepted[0].requirements[0].claims[0].validity.expires_at=new Date(c.clock.ms+1000).toISOString();
   const state=await c.service.dispatch(c.admin,c.run,c.executor.id);
   assert.equal(state.outcome,'not_dispatched');assert.equal(c.calls.filter(n=>n==='send_blob').length,0);
   assert.equal((await c.service.journal.events(state.job)).some(e=>e.body.detail.phase==='intent'),false);

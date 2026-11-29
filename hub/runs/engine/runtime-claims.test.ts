@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {factClaim} from './claims.ts';
-const input={outcome:{verdict:'support' as const,statement:'合成结论',grounds:[],tier:'blocking' as const},rule:'运行内检查@'+'a'.repeat(64),judges:'subject' as const,overClaims:false,discrimination:true,bound:[]};
+const input={outcome:{verdict:'pass' as const,statement:'合成结论',grounds:[],tier:'blocking' as const},rule:'运行内检查@'+'a'.repeat(64),judges:'subject' as const,overClaims:false,discrimination:true,bound:[]};
 const runtime={admitted:true,admission:'rec:'+'b'.repeat(64)+'#/checks/0/samples',run:'c'.repeat(64),table:'a'.repeat(64),submission:'d'.repeat(64)};
 test('admitted runtime claims cite contrast evidence and bind the table, submission and this run',()=>{
  const claim=factClaim({...input,runtime});

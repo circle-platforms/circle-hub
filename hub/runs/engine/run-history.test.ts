@@ -50,7 +50,7 @@ async function dispatched(w: World, at: string, options: Dispatched = {}): Promi
   const stored = await storeQuietRun(w.h, { runner: runner.id, sources: options.sources ?? await subject(w, `${DOCUMENT}@3`), started_at: at, build: options.build }, at);
   const run = stored.body.run, plan = newId('run'), job = sha256Hex(newId('job')), workbook = sha256Hex(`workbook ${run}`);
   const verdicts = options.verdicts ?? { 'case-1': 'pass' };
-  const rows = Object.entries(verdicts).map(([item, dynamic_terminal]) => ({ item, dynamic_terminal, accepted_as_fact: false, qualifier: { nature: 'judgment', marks: ['target_reported'] }, missing_facts: [], evidence: { log: `src:${'9'.repeat(64)}` } }));
+  const rows = Object.entries(verdicts).map(([item, verdict]) => ({ item, verdict, accepted_as_fact: false, qualifier: { epistemic: 'model_judgment', marks: ['target_reported'] }, missing_facts: [], evidence: { log: `src:${'9'.repeat(64)}` } }));
   const outcome = options.outcome ?? 'effective', ended = options.ended === undefined ? 'done' : options.ended;
   let result: string | undefined;
   if (outcome === 'effective' && options.projection !== 'none') {
@@ -94,9 +94,9 @@ test('the runs of the same subject whose job took effect are listed newest first
     schema: 'run-history@1', run, subjects: [DOCUMENT], limit: 8, complete: true,
     runs: [
       { run: withheld.run, started_at: '2026-11-17T02:00:00.000Z', build: null, jobs: [{ job: withheld.job, plan_run: withheld.plan, ended_at: '2026-11-17T02:00:00.000Z', outcome: 'effective', rows: null }] },
-      { run: latest.run, started_at: '2026-11-17T08:00:00.000Z', build: null, jobs: [{ job: latest.job, plan_run: latest.plan, ended_at: '2026-11-17T01:30:00.000Z', outcome: 'effective', rows: [{ item: 'case-1', dynamic_terminal: 'pass' }, { item: 'case-2', dynamic_terminal: 'pass' }] }] },
-      { run: first.run, started_at: '2026-11-17T01:00:00.000Z', build: 'Rel_MEADOW_10_6_1_7', jobs: [{ job: first.job, plan_run: first.plan, ended_at: '2026-11-17T01:00:00.000Z', outcome: 'effective', rows: [{ item: 'case-1', dynamic_terminal: 'pass' }, { item: 'case-2', dynamic_terminal: 'fail' }] }] },
-      { run: untimed.run, started_at: '2026-11-16T00:00:00.000Z', build: null, jobs: [{ job: untimed.job, plan_run: untimed.plan, ended_at: null, outcome: 'effective', rows: [{ item: 'case-1', dynamic_terminal: 'pass' }] }] },
+      { run: latest.run, started_at: '2026-11-17T08:00:00.000Z', build: null, jobs: [{ job: latest.job, plan_run: latest.plan, ended_at: '2026-11-17T01:30:00.000Z', outcome: 'effective', rows: [{ item: 'case-1', verdict: 'pass' }, { item: 'case-2', verdict: 'pass' }] }] },
+      { run: first.run, started_at: '2026-11-17T01:00:00.000Z', build: 'Rel_MEADOW_10_6_1_7', jobs: [{ job: first.job, plan_run: first.plan, ended_at: '2026-11-17T01:00:00.000Z', outcome: 'effective', rows: [{ item: 'case-1', verdict: 'pass' }, { item: 'case-2', verdict: 'fail' }] }] },
+      { run: untimed.run, started_at: '2026-11-16T00:00:00.000Z', build: null, jobs: [{ job: untimed.job, plan_run: untimed.plan, ended_at: null, outcome: 'effective', rows: [{ item: 'case-1', verdict: 'pass' }] }] },
     ],
   }, 'a row carries its item and verdict only; a projection this reader may not read leaves the rows unknown, never a verdict');
   for (const absent of [elsewhere, theirs, running, unsent, unresolved]) assert.ok(!JSON.stringify(answer).includes(absent.run));
@@ -117,7 +117,7 @@ test('the runs of the same subject whose job took effect are listed newest first
   assert.deepEqual((await w.service.exportHistory!(w.h.bob, own))!.runs.map((row) => row.run), [theirs.run]);
   const all = (await w.service.exportHistory!(w.h.admin, run))!;
   assert.deepEqual(all.runs.map((row) => row.run), [theirs.run, withheld.run, latest.run, first.run, untimed.run]);
-  assert.deepEqual(all.runs[1].jobs[0].rows, [{ item: 'case-1', dynamic_terminal: 'pass' }]);
+  assert.deepEqual(all.runs[1].jobs[0].rows, [{ item: 'case-1', verdict: 'pass' }]);
 });
 
 test('bytes bound directly are the same subject only as the same bytes, and a run with nothing earlier answers an empty list', async (t) => {
@@ -167,7 +167,7 @@ async function costOf<T>(work: () => Promise<T>): Promise<{ cost: Cost; value: T
 async function journalled(h: Harness, at: string, sources: RunRecord['sources']): Promise<string> {
   const stored = await storeQuietRun(h, { sources, started_at: at, instructions: '合成规程。'.repeat(12_000) }, at);
   const run = stored.body.run, job = sha256Hex(newId('job')), workbook = sha256Hex(`workbook ${run}`);
-  const artifact = await h.kit.artifacts.ingest({ bytes: canonicalBytes({ job, sha256: workbook, rows: [{ item: 'case-1', dynamic_terminal: 'pass', accepted_as_fact: false, qualifier: { nature: 'judgment', marks: ['target_reported'] }, missing_facts: [] }] }), mediaType: 'application/json', origin: { generated: { generator: 'dispatch@1', inputs: [] } }, author: { user: null }, provenanceType: 'projected', visibility: { readers: [h.alice.id], admins: true, packs: [], shareable: false } });
+  const artifact = await h.kit.artifacts.ingest({ bytes: canonicalBytes({ job, sha256: workbook, rows: [{ item: 'case-1', verdict: 'pass', accepted_as_fact: false, qualifier: { epistemic: 'model_judgment', marks: ['target_reported'] }, missing_facts: [] }] }), mediaType: 'application/json', origin: { generated: { generator: 'dispatch@1', inputs: [] } }, author: { user: null }, provenanceType: 'projected', visibility: { readers: [h.alice.id], admins: true, packs: [], shareable: false } });
   const event = (phase: string, detail: Record<string, unknown>) => h.kit.store.put<ActionBody>({ kind: 'action', schema: 'action@1', provenance: 'observed', created_at: at,
     body: { action: 'validate', run, item: 'case-1', inputs: [], component: 'dispatch@1', lease: null, started_at: at, ended_at: at, result: 'completed', error_code: null, acceptance: null, codes: [], detail: { job, phase, event: newId('evt'), ...detail } },
     index: [{ key: 'dispatch.job', value: job }, { key: 'dispatch.phase', value: phase }] });

@@ -2,7 +2,7 @@
 // their samples are checked when the table is validated (C04 R[0]), within a work budget, once per table content.
 import { CORE_VIOLATION_CODES, type CoreViolationCode } from '../../../contracts/generated/protocol.ts';
 import { PatternTable, type CheckOutcome } from '../../../contracts/src/tables.ts';
-import { baseFor, quoted, refute, support, unknown } from '../outcome.ts';
+import { baseFor, fail, pass, quoted, unresolved } from '../outcome.ts';
 import { compilePattern, MAX_INPUT, type CompiledPattern } from '../pattern/regex.ts';
 import { codePoints, normalizeText } from '../text.ts';
 import type { TableIssue } from '../types.ts';
@@ -76,45 +76,45 @@ export const patternInterpreter = defineInterpreter({
     table.rules.forEach((rule, r) => {
       const result = compiled(rule);
       if (!result.ok) {
-        outcomes.push(unknown(base, 'check_error', `第 ${r + 1} 条模式无法使用：${result.error}`));
+        outcomes.push(unresolved(base, 'check_error', `第 ${r + 1} 条模式无法使用：${result.error}`));
         return;
       }
       const { values: selected, missing: absent } = selectLocations(request.subject, [rule.values]);
       if (absent.length > 0) {
         // Missing is not empty (C04 R[4]).
-        if (table.required === true) outcomes.push(unknown(base, 'missing_input', `被判对象里没有 ${rule.values}（缺失，不同于空列表）`));
+        if (table.required === true) outcomes.push(unresolved(base, 'missing_input', `被判对象里没有 ${rule.values}（缺失，不同于空列表）`));
         else if (!missing.includes(rule.values)) missing.push(rule.values);
         return;
       }
       for (const { pointer, value } of selected) {
         const text = scalarText(value);
         if (text === undefined) {
-          outcomes.push(unknown(base, 'check_error', `${pointer} 不是字符串或数值`, { pointer }));
+          outcomes.push(unresolved(base, 'check_error', `${pointer} 不是字符串或数值`, { pointer }));
           continue;
         }
         const normalized = normalizeText(text, table.match);
         const length = codePoints(normalized);
         if (length > MAX_INPUT) {
-          outcomes.push(unknown(base, 'check_error', `${pointer} 超过 ${MAX_INPUT} 个字符，不做模式匹配`, { pointer }));
+          outcomes.push(unresolved(base, 'check_error', `${pointer} 超过 ${MAX_INPUT} 个字符，不做模式匹配`, { pointer }));
           continue;
         }
         work += (length + 1) * result.pattern.states;
         if (work > MAX_WORK) {
-          outcomes.push(unknown(base, 'budget_exhausted', `本次核对的匹配工作量已用完，${pointer} 未核对`, { pointer }));
+          outcomes.push(unresolved(base, 'budget_exhausted', `本次核对的匹配工作量已用完，${pointer} 未核对`, { pointer }));
           continue;
         }
         checked += 1;
         const data = { value: text, pattern: rule.pattern, negate: rule.negate === true, rule: r };
-        if (accepts(result.pattern, rule, normalized)) outcomes.push(support(base, `${quoted(text)} 符合声明的写法`, { pointer, data }));
+        if (accepts(result.pattern, rule, normalized)) outcomes.push(pass(base, `${quoted(text)} 符合声明的写法`, { pointer, data }));
         else {
           const why = rule.negate === true ? `不应匹配 ${rule.pattern}` : `应匹配 ${rule.pattern}`;
-          outcomes.push(refute(base, 'core.pattern.no_match', `${quoted(text)} ${why}`, { pointer, data }));
+          outcomes.push(fail(base, 'core.pattern.no_match', `${quoted(text)} ${why}`, { pointer, data }));
         }
       }
     });
     if (outcomes.length === 0) {
       const note = missingNote(missing);
-      outcomes.push(support(base, `没有需要核对写法的取值${note.text}`, { data: { checked, ...note.data } }));
+      outcomes.push(pass(base, `没有需要核对写法的取值${note.text}`, { data: { checked, ...note.data } }));
     }
     return outcomes;
   },

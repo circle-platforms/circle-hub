@@ -36,7 +36,7 @@ for (const applies of ['item', 'run'] as const) {
         return items.map((it: any)=>{
           const missing=it.slots===null;
           const valid=it.slots?.findings?.[0]?.data?.valid===true;
-          return {item:it.item??it.id,verdict:valid?'support':'refute',...(valid?{}:{code:'toy-exclusion.shape_invalid'}),
+          return {item:it.item??it.id,verdict:valid?'pass':'fail',...(valid?{}:{code:'toy-exclusion.shape_invalid'}),
             statement:missing?'槽位数据不是对象':'合成计划标志不合法',grounds:[],tier:'blocking'};
         });
       }`;
@@ -55,7 +55,7 @@ for (const applies of ['item', 'run'] as const) {
         run:run.run,model:'synthetic-checker',items:run.items.map((it,i)=>({
           item:it.id,handling:'handled',slots:{findings:[{text:'合成发现',code:'literal_issue',rank:'minor',
             location:it.location,quotes:[{reference:it.location,text:badQuotes && (allFail || i===0)?'原文没有这句话':it.label}],data:{valid}}]},
-        })),cross_item:[{nature:'judgment',statement:'合成等级',grounds:[],code:'draft_level',rank:'P4'}],
+        })),cross_item:[{epistemic:'model_judgment',statement:'合成等级',grounds:[],code:'draft_level',rank:'P4'}],
       },h.call());
       const refused = await submit(true,false);
       assert.equal(refused.acceptance,'not_accepted');

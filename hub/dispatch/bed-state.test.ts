@@ -65,7 +65,7 @@ test('snapshot comparison uses the declared parser and ignores neighbouring text
 async function bind(c: Awaited<ReturnType<typeof setup>>, items: readonly object[] = bedState.items) {
   const stored = await c.kit.artifacts.ingest({ bytes: canonicalBytes({ id: 'synthetic-bed', devices: [1, 2].map(n => ({ interfaces: [{ address: `192.0.2.${n}/24` }] })), bed }), mediaType: 'application/json', origin: { upload: { session: 'synthetic' } }, author: { user: c.owner.id }, provenanceType: 'declared', visibility: { readers: [c.owner.id], admins: true, packs: [], shareable: false } });
   c.detail.run.sources = c.detail.run.sources.map(source => source.slot === 'synthetic-manifest' ? { ...source, reference: `src:${stored.body.sha256}` } : source);
-  (c.detail.latest!.result.partitions.delivered[0].requirements[0].claims[0].statement.data as { bed: { manifest_sha256: string } }).bed.manifest_sha256 = stored.body.sha256;
+  (c.detail.latest!.result.partitions.accepted[0].requirements[0].claims[0].statement.data as { bed: { manifest_sha256: string } }).bed.manifest_sha256 = stored.body.sha256;
   c.effectDocument.effects[0].parameters.values.manifest_sha256 = [stored.body.sha256];
   await c.registry.update(c.admin, c.executor.id, { ...c.executor.definition, manifest_sha256: stored.body.sha256, allowed_tools: [...c.executor.definition.allowed_tools, 'show_bed'], bed_state: { ...bedState, items: items as typeof bedState.items } });
   await c.freezeExecutor();
@@ -73,7 +73,7 @@ async function bind(c: Awaited<ReturnType<typeof setup>>, items: readonly object
 
 async function rotate(c: Awaited<ReturnType<typeof setup>>, text: string) {
   const payload = await c.kit.artifacts.ingest({ bytes: new TextEncoder().encode(text), mediaType: 'application/octet-stream', origin: { upload: { session: 'synthetic' } }, author: { user: c.owner.id }, provenanceType: 'declared', visibility: { readers: [c.owner.id], admins: true, packs: [], shareable: false } });
-  (c.detail.latest!.result.partitions.delivered[0].requirements[0].claims[0].statement.data as { sha256: string }).sha256 = payload.body.sha256;
+  (c.detail.latest!.result.partitions.accepted[0].requirements[0].claims[0].statement.data as { sha256: string }).sha256 = payload.body.sha256;
   c.detail.run.sources = c.detail.run.sources.map(source => source.slot === 'synthetic-artifact' ? { ...source, reference: `src:${payload.body.sha256}` } : source);
   c.effectDocument.effects[0].parameters.values.sha256 = [payload.body.sha256];
 }
@@ -110,9 +110,9 @@ test('a restored bed drops the shared-bed limit and leaves the reported pass in 
   const state = await c.service.dispatch(c.admin, c.run, c.executor.id);
   assert.equal(state.outcome, 'effective');
   const bytes = await c.kit.objects.get(String(state.result).slice(4));
-  const report = JSON.parse(new TextDecoder().decode(bytes!)) as { rows: Array<{ reported_terminal: string; dynamic_terminal: string; limits: string[] }>; bed_state: { recovery: string; limits: string[]; differences: unknown[] } };
-  assert.equal(report.rows[0].reported_terminal, 'pass');
-  assert.equal(report.rows[0].dynamic_terminal, 'no_verdict');
+  const report = JSON.parse(new TextDecoder().decode(bytes!)) as { rows: Array<{ reported_verdict: string; verdict: string; limits: string[] }>; bed_state: { recovery: string; limits: string[]; differences: unknown[] } };
+  assert.equal(report.rows[0].reported_verdict, 'pass');
+  assert.equal(report.rows[0].verdict, 'inconc');
   assert.equal(report.bed_state.recovery, 'restored');
   assert.deepEqual(report.bed_state.differences, []);
   assert.deepEqual(report.bed_state.limits, []);
@@ -128,8 +128,8 @@ test('an unrestored bed keeps the reported pass, attaches the diff, and blocks t
   const first = await c.service.dispatch(c.admin, c.run, c.executor.id);
   assert.equal(first.outcome, 'effective');
   const bytes = await c.kit.objects.get(String(first.result).slice(4));
-  const report = JSON.parse(new TextDecoder().decode(bytes!)) as { rows: Array<{ reported_terminal: string; limits: string[] }>; bed_state: { recovery: string; limits: string[]; differences: unknown[]; next_action: string } };
-  assert.equal(report.rows[0].reported_terminal, 'pass');
+  const report = JSON.parse(new TextDecoder().decode(bytes!)) as { rows: Array<{ reported_verdict: string; limits: string[] }>; bed_state: { recovery: string; limits: string[]; differences: unknown[]; next_action: string } };
+  assert.equal(report.rows[0].reported_verdict, 'pass');
   assert.equal(report.bed_state.recovery, 'unrestored');
   assert.deepEqual(report.bed_state.differences, [{ item: 'addresses', kind: 'extra', identity: '192.0.2.9/24' }]);
   assert.deepEqual(report.bed_state.limits, ['未排除共享床影响', '床面未恢复']);
@@ -176,7 +176,7 @@ const cliSessionDirty = { output: 'Session-ID      Source                  Desti
 async function bindSurface(c: Awaited<ReturnType<typeof setup>>) {
   const stored = await c.kit.artifacts.ingest({ bytes: canonicalBytes({ id: 'synthetic-bed', devices: [1, 2].map(n => ({ interfaces: [{ address: `192.0.2.${n}/24` }] })), bed, surface }), mediaType: 'application/json', origin: { upload: { session: 'synthetic' } }, author: { user: c.owner.id }, provenanceType: 'declared', visibility: { readers: [c.owner.id], admins: true, packs: [], shareable: false } });
   c.detail.run.sources = c.detail.run.sources.map(source => source.slot === 'synthetic-manifest' ? { ...source, reference: `src:${stored.body.sha256}` } : source);
-  (c.detail.latest!.result.partitions.delivered[0].requirements[0].claims[0].statement.data as { bed: { manifest_sha256: string } }).bed.manifest_sha256 = stored.body.sha256;
+  (c.detail.latest!.result.partitions.accepted[0].requirements[0].claims[0].statement.data as { bed: { manifest_sha256: string } }).bed.manifest_sha256 = stored.body.sha256;
   c.effectDocument.effects[0].parameters.values.manifest_sha256 = [stored.body.sha256];
   await c.registry.update(c.admin, c.executor.id, { ...c.executor.definition, manifest_sha256: stored.body.sha256, allowed_tools: [...c.executor.definition.allowed_tools, 'show_bed'], bed_state: surfaceState });
   await c.freezeExecutor();
@@ -380,7 +380,7 @@ test('snapshot_only config channel skips baseline residue check and verifies pre
       visibility: { readers: [c.owner.id], admins: true, packs: [], shareable: false },
     });
     c.detail.run.sources = c.detail.run.sources.map(s => s.slot === 'synthetic-manifest' ? { ...s, reference: `src:${stored.body.sha256}` } : s);
-    (c.detail.latest!.result.partitions.delivered[0].requirements[0].claims[0].statement.data as { bed: { manifest_sha256: string } }).bed.manifest_sha256 = stored.body.sha256;
+    (c.detail.latest!.result.partitions.accepted[0].requirements[0].claims[0].statement.data as { bed: { manifest_sha256: string } }).bed.manifest_sha256 = stored.body.sha256;
     c.effectDocument.effects[0].parameters.values.manifest_sha256 = [stored.body.sha256];
     await c.registry.update(c.admin, c.executor.id, {
       ...c.executor.definition,
@@ -452,7 +452,7 @@ test('raw capture probe without registered baseline blocks dispatch with unregis
       visibility: { readers: [c.owner.id], admins: true, packs: [], shareable: false },
     });
     c.detail.run.sources = c.detail.run.sources.map(s => s.slot === 'synthetic-manifest' ? { ...s, reference: `src:${stored.body.sha256}` } : s);
-    (c.detail.latest!.result.partitions.delivered[0].requirements[0].claims[0].statement.data as { bed: { manifest_sha256: string } }).bed.manifest_sha256 = stored.body.sha256;
+    (c.detail.latest!.result.partitions.accepted[0].requirements[0].claims[0].statement.data as { bed: { manifest_sha256: string } }).bed.manifest_sha256 = stored.body.sha256;
     c.effectDocument.effects[0].parameters.values.manifest_sha256 = [stored.body.sha256];
     await c.registry.update(c.admin, c.executor.id, {
       ...c.executor.definition,
@@ -498,7 +498,7 @@ test('raw capture probe with baseline mismatch blocks dispatch, lists diff lines
       visibility: { readers: [c.owner.id], admins: true, packs: [], shareable: false },
     });
     c.detail.run.sources = c.detail.run.sources.map(s => s.slot === 'synthetic-manifest' ? { ...s, reference: `src:${stored.body.sha256}` } : s);
-    (c.detail.latest!.result.partitions.delivered[0].requirements[0].claims[0].statement.data as { bed: { manifest_sha256: string } }).bed.manifest_sha256 = stored.body.sha256;
+    (c.detail.latest!.result.partitions.accepted[0].requirements[0].claims[0].statement.data as { bed: { manifest_sha256: string } }).bed.manifest_sha256 = stored.body.sha256;
     c.effectDocument.effects[0].parameters.values.manifest_sha256 = [stored.body.sha256];
     await c.registry.update(c.admin, c.executor.id, {
       ...c.executor.definition,
@@ -553,7 +553,7 @@ test('post-run match restores bed and post-run mismatch leaves bed unrestored wi
       visibility: { readers: [c.owner.id], admins: true, packs: [], shareable: false },
     });
     c.detail.run.sources = c.detail.run.sources.map(s => s.slot === 'synthetic-manifest' ? { ...s, reference: `src:${stored.body.sha256}` } : s);
-    (c.detail.latest!.result.partitions.delivered[0].requirements[0].claims[0].statement.data as { bed: { manifest_sha256: string } }).bed.manifest_sha256 = stored.body.sha256;
+    (c.detail.latest!.result.partitions.accepted[0].requirements[0].claims[0].statement.data as { bed: { manifest_sha256: string } }).bed.manifest_sha256 = stored.body.sha256;
     c.effectDocument.effects[0].parameters.values.manifest_sha256 = [stored.body.sha256];
     await c.registry.update(c.admin, c.executor.id, {
       ...c.executor.definition,

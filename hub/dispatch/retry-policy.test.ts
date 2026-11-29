@@ -41,8 +41,8 @@ for(const clause of [2,7] as const)test(`clause ${clause}: a policy check withou
  const row=c.effectDocument.effects[0],accepted=Object.fromEntries(Object.entries((row.parameters as {values:Record<string,unknown[]>}).values).map(([key,values])=>[key,values[0]]));
  if(clause===2)Object.assign(row,{parameters:{policy:'policies/synthetic.json',check:'policy_check'}});
  c.service.options.recheckChecks=async()=>({policy_check:c.calls.includes('send_blob')
-  ?[{verdict:'unknown',reason:'check_error',missing:'合成沙箱缺口',statement:'合成未知',grounds:[],tier:'blocking',data:{sandbox:'SANDBOX_UNAVAILABLE'}}]
-  :[{verdict:'support',statement:'合成政策通过',grounds:[],tier:'blocking',data:{parameters:accepted}}]});
+  ?[{verdict:'error',reason:'check_error',missing:'合成沙箱缺口',statement:'合成未知',grounds:[],tier:'blocking',data:{sandbox:'SANDBOX_UNAVAILABLE'}}]
+  :[{verdict:'pass',statement:'合成政策通过',grounds:[],tier:'blocking',data:{parameters:accepted}}]});
  const state=await c.service.dispatch(c.admin,c.run,c.executor.id);
  assert.equal(c.calls.filter(name=>name==='send_blob').length,1);
  const events=await c.service.journal.events(state.job);assert.equal(events.some(event=>event.body.detail.phase==='resend'),false);assert.equal(events.some(event=>event.body.detail.phase==='boundary_refused'),false);

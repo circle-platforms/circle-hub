@@ -13,7 +13,9 @@ import { digestOf, canonicalBytes, type Page, type StoredRecord } from '../../re
 import type { RunReservations } from '../../dispatch/api.ts';
 import type { RunRecord } from '../../../contracts/src/run.ts';
 import type { ValidationResult } from '../../../contracts/src/validation.ts';
-import { PARTITION } from '../../../contracts/generated/vocabulary.ts';
+import { DELIVERY_DISPOSITION } from '../../../contracts/generated/vocabulary.ts';
+import { ieee1044ForAttribution, summarizeVerdicts } from '../../../contracts/src/validation.ts';
+import { attributionByReason } from './terminals.ts';
 import type { EngineContext } from './deps.ts';
 import {latestAccepted,listRunRecords,putAction,runById,submissionsOf,submissionByDigest,actionOfSubmission,actionsOf,isVerbatimObject} from './store.ts';
 import {saveResult} from './result-summary.ts';
@@ -183,9 +185,17 @@ async function expireRun(ctx:EngineContext,stored:StoredRecord<RunRecord>):Promi
   const evidence = await putAction(ctx.deps.records.store, { action: 'validate', run: run.run, inputs: ['rec:' + stored.digest], startedAt: now.toISOString(), endedAt: ctx.now().toISOString(), acceptance: null, codes: [], detail: { input, deadline_checked: true, accepted_submission_absent: true } });
   const submission = digestOf(input);
   const request = await putRequest(ctx, { run: run.run, answer_action: 'rerun', kind: 'disposition', audience: runner, due: nextDue(ctx), source: stored.digest, code: 'not_covered', missing: `到 ${run.submission_due} 仍没有已受理的完整提交`, next_action: '用 start_run 以本运行为 predecessor 续跑新修订，或由运行者明确放弃；完整的新提交仍可用 submit_result 交到原运行' });
-  const partitions=Object.fromEntries(PARTITION.map(p=>[p,[]])) as unknown as ValidationResult['partitions'];
-  partitions.incomplete=run.items.map(item=>({item:item.id,label:item.label,location:item.location,reason:'not_covered',requirements:run.requirements.map(r=>({requirement:r.key,status:'pending',claims:[],layers:r.layers.map(layer=>({layer,terminal:'incomplete' as const,reason:'not_covered' as const,missing:`未在 ${run.submission_due} 前收到条目 ${item.id} / ${r.key} 的完整提交`,exit:{action:'request' as const,request_kind:'disposition' as const,audience:{user:runner},due:request.body.due}}))}))}));
-  const result:ValidationResult={schema:'validation@1',run:run.run,submission,system_input:'rec:'+evidence.digest,acceptance:'accepted',errors:[{code:'not_covered',message:request.body.missing,fix:`请求 rec:${request.digest}：${request.body.next_action}`}],rounds:{used:0,max:Math.max(0,...run.requirements.map(r=>r.repair_rounds))},partitions,cross_item:[],coverage:{complete:false,examined:0,total:run.items.length,note:'提交期限已过，Hub 按未覆盖交付'},locks:{...(run.feeding_offset?{feeding_offset:run.feeding_offset}:{}),pack:run.pack,pack_digest:run.pack_digest,...(run.root?{root:run.root}:{})},trace:randomBytes(16).toString('hex')};
+  const partitions=Object.fromEntries(DELIVERY_DISPOSITION.map(p=>[p,[]])) as unknown as ValidationResult['partitions'];
+  const expAttribution=ieee1044ForAttribution(attributionByReason('not_covered'));
+  partitions.pending=run.items.map(item=>{
+    const requirements=run.requirements.map(r=>{
+      const layers=r.layers.map(layer=>({layer,verdict:'inconc' as const,reason:'not_covered' as const,...expAttribution,missing:`未在 ${run.submission_due} 前收到条目 ${item.id} / ${r.key} 的完整提交`,exit:{action:'request' as const,request_kind:'disposition' as const,audience:{user:runner},due:request.body.due}}));
+      return {requirement:r.key,status:'pending' as const,verdict_summary:summarizeVerdicts(layers.map(l=>({verdict:l.verdict}))),claims:[],layers};
+    });
+    return {item:item.id,label:item.label,location:item.location,reason:'not_covered' as const,verdict_summary:summarizeVerdicts(requirements.flatMap(r=>r.layers.map(l=>({verdict:l.verdict})))),requirements};
+  });
+  const summary=summarizeVerdicts(partitions.pending.flatMap(item=>item.requirements.flatMap(r=>r.layers.map(l=>({verdict:l.verdict})))));
+  const result:ValidationResult={schema:'validation@1',run:run.run,submission,system_input:'rec:'+evidence.digest,acceptance:'accepted',errors:[{code:'not_covered',message:request.body.missing,fix:`请求 rec:${request.digest}：${request.body.next_action}`}],rounds:{used:0,max:Math.max(0,...run.requirements.map(r=>r.repair_rounds))},partitions,cross_item:[],verdict_summary:summary,coverage:{complete:false,examined:0,total:run.items.length,note:'提交期限已过，Hub 按未覆盖交付'},locks:{...(run.feeding_offset?{feeding_offset:run.feeding_offset}:{}),pack:run.pack,pack_digest:run.pack_digest,...(run.root?{root:run.root}:{})},trace:randomBytes(16).toString('hex')};
   const saved=await saveResult(ctx.deps.records.store,result,now.toISOString());
   await putAction(ctx.deps.records.store,{action:'validate',run:run.run,inputs:[`rec:${stored.digest}`],startedAt:now.toISOString(),endedAt:ctx.now().toISOString(),acceptance:null,codes:['not_covered'],detail:{deadline:true,submission,result:saved.digest,repair:[]}});
 }

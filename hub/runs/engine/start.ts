@@ -20,14 +20,14 @@ import type { ExecutionHost } from '../../../contracts/generated/vocabulary.ts';
 // under the same key is IDEMPOTENCY_MISMATCH. Arguments the records cannot hold are refused before anything is read, and
 // nothing is stored that a record could not hold.
 import { z } from 'zod';
-import { NatureSchema, VerdictSchema, isSourceRole, type SourceRole } from '../../../contracts/generated/vocabulary.ts';
+import { EpistemicSchema, VerdictSchema, isSourceRole, type SourceRole } from '../../../contracts/generated/vocabulary.ts';
 import { Ground } from '../../../contracts/src/reference.ts';
 import type { ProtocolError } from '../../../contracts/src/common.ts';
 import type { KnownBuild } from '../../../contracts/src/product.ts';
 import type { ContextBuild, RequirementTemplate, RunContext, ProjectionOutput } from '../../../contracts/src/pack.ts';
 import { RunRecord, RunSummary, type RequirementSummary, type RunRecordView } from '../../../contracts/src/run.ts';
 import { StartRunInput, type StartRunOutput } from '../../../contracts/src/tools.ts';
-import { partitionCountsOf, type PartitionCounts, type ValidationResult } from '../../../contracts/src/validation.ts';
+import { deliveryCountsOf, type DeliveryCounts, type ValidationResult } from '../../../contracts/src/validation.ts';
 import { CanonicalizationError, RecordsError, AccessError, LimitError, scanContent, canonicalize, newId, type VariableSnapshot, type Principal, type StoredRecord } from '../../records/api.ts';
 import { KnowledgeFlowError, describeFlowOutcome, type FlowManifestOutcome } from '../../knowledge/api.ts';
 import type { CallContext, LoadedWorkflow, Untraced } from '../../ports.ts';
@@ -63,7 +63,7 @@ export interface ProductionResult {
   reference: string;
   record: string;
   result: ValidationResult;
-  counts: PartitionCounts;
+  counts: DeliveryCounts;
 }
 
 export interface StartRunDetail {
@@ -432,7 +432,7 @@ function tooLarge(ctx: EngineContext, body: unknown, what: string, path: string)
  */
 async function productionOf(ctx: EngineContext, run: StoredRecord<RunRecord>): Promise<ProductionResult | null> {
   const stored = await resultFor(ctx.deps.records.store, run.body.run, run.digest);
-  return stored === null ? null : { reference: recReference(stored.digest), record: stored.digest, result: stored.body, counts: partitionCountsOf(stored.body.partitions) };
+  return stored === null ? null : { reference: recReference(stored.digest), record: stored.digest, result: stored.body, counts: deliveryCountsOf(stored.body.partitions) };
 }
 
 /** The gap note of a run without items (an empty item set is a legal answer, W01 R[3]): said in the answer, never hidden. */
@@ -1014,10 +1014,10 @@ async function evaluateProduction(ctx: EngineContext, run: RunRecord, runDigest:
     if (!(error instanceof HubReadFailure)) throw error;
     throw new Refusal([protocolError('SOURCE_READ_FAILED', error.message, { fix: error.fix })], `production evaluation of ${run.run} stopped by a source read failure (${error.reason}) on ${error.reference}`);
   }
-  const notes = (run.groups ?? []).map((group, i) => ({group, i})).filter(({group}) => group.nature === 'fact' && group.verdict === 'support');
+  const notes = (run.groups ?? []).map((group, i) => ({group, i})).filter(({group}) => group.epistemic === 'verified' && group.verdict === 'pass');
   if (notes.length === 0) return {evaluation, startedAt};
   const noteSchema = z.strictObject({
-    nature: NatureSchema.extract(['fact']), verdict: VerdictSchema.extract(['support']),
+    epistemic: EpistemicSchema.extract(['verified']), verdict: VerdictSchema.extract(['pass']),
     message: z.string().refine(value => value.trim().length > 0), grounds: z.array(Ground).min(1), data: z.record(z.string(), z.unknown()).optional(),
   });
   const scope = await buildScope(ctx, run, workflow, user, 'function');
@@ -1027,7 +1027,7 @@ async function evaluateProduction(ctx: EngineContext, run: RunRecord, runDigest:
   for (const {group, i} of notes) {
     const at = pointerOf('groups', i);
     const note = noteSchema.safeParse(group);
-    if (!note.success) throw new Refusal([protocolError('SUBMISSION_SCHEMA_VIOLATION', `任务包的确定说明 ${at} 不合格：需要 message 和非空 grounds；仅允许 nature、verdict、message、grounds、data，其余字段必须放入 data`, {fix:'请任务包维护人补齐 message 和非空 grounds，将其他说明字段显式放入 data 后重开运行'})]);
+    if (!note.success) throw new Refusal([protocolError('SUBMISSION_SCHEMA_VIOLATION', `任务包的确定说明 ${at} 不合格：需要 message 和非空 grounds；仅允许 epistemic、verdict、message、grounds、data，其余字段必须放入 data`, {fix:'请任务包维护人补齐 message 和非空 grounds，将其他说明字段显式放入 data 后重开运行'})]);
     const grounds: string[] = [];
     const roles: Array<SourceRole | null> = [];
     for (const reference of note.data.grounds) {
@@ -1045,7 +1045,7 @@ async function evaluateProduction(ctx: EngineContext, run: RunRecord, runDigest:
     // Projection notes are advisory cross-item facts, never evidence satisfying a requirement.
     evaluation.result.cross_item.push({...factClaim({
       coverage:sourceCoverage(run.sources,grounds),
-      outcome:{verdict:'support',statement:note.data.message,grounds,...(note.data.data === undefined ? {} : {data:note.data.data})},
+      outcome:{verdict:'pass',statement:note.data.message,grounds,...(note.data.data === undefined ? {} : {data:note.data.data})},
       rule:`${workflow.pack.id}.projection@${workflow.pack.version}`,judges:strongestRole(roles) ?? 'subject',
       overClaims:false,discrimination:false,bound:[runDigest, workflow.pack.digest, ...(run.root === undefined ? [] : [run.root]), ...grounds.flatMap(ref => {const digest = rootDigest(ref); return digest === null ? [] : [digest];})],
     }),pointer:at});
@@ -1077,7 +1077,7 @@ async function keepProduction(ctx: EngineContext, stored: StoredRecord<RunRecord
     codes: [],
     detail: { submission: stored.digest, session: sessionOf(call), model: null, repair: [], result: result.digest, production: true, retry_attempts: production.evaluation.retryAttempts,...(production.evaluation.parentObservedSuccess?{parent_observed_success:true}:{}) },
   });
-  return { reference: recReference(result.digest), record: result.digest, result: result.body, counts: partitionCountsOf(result.body.partitions) };
+  return { reference: recReference(result.digest), record: result.digest, result: result.body, counts: deliveryCountsOf(result.body.partitions) };
 }
 
 /** Re-evaluate only deterministic production, with the existing frozen run and current authorized source availability. */

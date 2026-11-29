@@ -12,7 +12,7 @@ function makeFixture(options: {
   verifyExclude?: readonly string[];
   planExclude?: readonly string[];
   editItem?: string;
-  priorTerminal?: Record<string, 'pass' | 'no_verdict' | 'fail'>;
+  priorTerminal?: Record<string, 'pass' | 'inconc' | 'fail'>;
   sameTarget?: boolean;
 } = {}) {
   const prevSubj = 'a'.repeat(64), currSubj = 'b'.repeat(64);
@@ -21,13 +21,13 @@ function makeFixture(options: {
   const prevPlanId = newId('run'), currPlanId = newId('run'), prevVerifyId = newId('run'), currVerifyId = newId('run');
   const ids = ['auto-0', 'auto-1', 'auto-2'];
 
-  const terminalFor = options.priorTerminal ?? { 'auto-0': 'pass', 'auto-1': 'no_verdict', 'auto-2': 'pass' };
+  const terminalFor = options.priorTerminal ?? { 'auto-0': 'pass', 'auto-1': 'inconc', 'auto-2': 'pass' };
   const reportObj = {
     job: jobId,
     sha256: reportShaPayload,
     rows: ids.map((id) => ({
       item: id,
-      dynamic_terminal: terminalFor[id],
+      verdict: terminalFor[id],
       limits: [],
     })),
   };
@@ -218,7 +218,7 @@ test('selectDispatchSubset skips unchanged passed items when continuing without 
   // Verify loadReusedRows integrity checks both valid and tampered reports.
   const loaded = await loadReusedRows(f.records, [{ item: 'auto-0', report: f.reportRef, job: f.jobId }, { item: 'auto-0', report: f.reportRef, job: 'wrong-job' }]);
   assert.equal(loaded.rows.size, 1);
-  assert.equal(loaded.rows.get('auto-0')?.dynamic_terminal, 'pass');
+  assert.equal(loaded.rows.get('auto-0')?.verdict, 'pass');
 });
 
 test('selectDispatchSubset dispatches everything when exclude is set, an item plan was edited, or target differs', async () => {
@@ -228,7 +228,7 @@ test('selectDispatchSubset dispatches everything when exclude is set, an item pl
     assert.deepEqual(selected.dispatchItems, f.input.items, JSON.stringify(patch));
   }
 
-  const edited = makeFixture({ editItem: 'auto-0', priorTerminal: { 'auto-0': 'pass', 'auto-1': 'pass', 'auto-2': 'no_verdict' } });
+  const edited = makeFixture({ editItem: 'auto-0', priorTerminal: { 'auto-0': 'pass', 'auto-1': 'pass', 'auto-2': 'inconc' } });
   const editedSelected = await selectDispatchSubset(edited.records, edited.runs, edited.service, admin, edited.currVerify, edited.input);
   assert.deepEqual(editedSelected.dispatchItems, ['auto-0', 'auto-2'], 'edited auto-0 must re-dispatch alongside unpassed auto-2');
 });

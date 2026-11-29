@@ -52,9 +52,9 @@ describe('table shapes', () => {
     const entry = { words: ['a'], signatures: [], reference: `tree:${'e'.repeat(64)}/a` };
     assert.ok(CatalogEntry.safeParse(entry).success);
     assert.equal(CatalogEntry.safeParse({ ...entry, extra: 1 }).success, false);
-    const outcome = { verdict: 'support', statement: '通过', grounds: [], tier: 'blocking' };
+    const outcome = { verdict: 'pass', statement: '通过', grounds: [], tier: 'blocking' };
     assert.ok(CheckOutcome.safeParse(outcome).success);
-    assert.equal(CheckOutcome.safeParse({ ...outcome, verdict: 'pass' }).success, false, 'verdicts come from the vocabulary');
+    assert.equal(CheckOutcome.safeParse({ ...outcome, verdict: 'support' }).success, false, 'verdicts come from the vocabulary');
     assert.equal(CheckOutcome.safeParse({ ...outcome, grounds: ['not a reference'] }).success, false);
   });
 });

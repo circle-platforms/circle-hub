@@ -19,7 +19,7 @@ const UNBOUND: PackSpec = { id: 'synthetic-unbound', version: '1.0.0', kind: 'wo
   'SKILL.md': 'Read one synthetic source',
   'functions/project.ts': `export default input=>({items:[{id:'one',label:'Synthetic',location:{slot:'subject',parser:'json@1',selector:'p'},fields:{}}],warnings:[]});`,
   'functions/subject.ts': `export default input=>({context:input.context});`,
-  'functions/check.ts': `export default input=>[{verdict:'support',statement:'Scripted probe',grounds:[],tier:'advisory'}];`,
+  'functions/check.ts': `export default input=>[{verdict:'pass',statement:'Scripted probe',grounds:[],tier:'advisory'}];`,
 } };
 
 test('an unbound workflow takes product and build together, never one of them alone', { skip: await sandboxSkip() }, async (t) => {

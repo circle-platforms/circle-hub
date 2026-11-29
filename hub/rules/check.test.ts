@@ -42,7 +42,7 @@ describe('runCheck with a core interpreter', () => {
 
   it('the declaration tier replaces the table tier', async () => {
     const [o] = await runCheck({ interpreter: 'membership@1', tier: 'blocking', basis: '测试条款 1' }, { table: membership, subject: { code: 'A' }, context: {} });
-    assert.equal(o.verdict, 'support');
+    assert.equal(o.verdict, 'pass');
     assert.equal(o.tier, 'blocking');
   });
 
@@ -70,10 +70,10 @@ describe('runCheck with a core interpreter', () => {
   it('a blocking check must name the contract clause it relies on (C05 R[1])', async () => {
     const table = { schema: 'membership@1', origin: '测试', values: ['$.code'], set: { values: ['A'] } };
     const [advisory] = await runCheck({ interpreter: 'membership@1' }, { table, subject: { code: 'B' }, context: {} });
-    assert.equal(advisory.verdict, 'refute');
+    assert.equal(advisory.verdict, 'fail');
     assert.equal(advisory.tier, 'advisory');
     const [refused] = await runCheck({ interpreter: 'membership@1', tier: 'blocking' }, { table, subject: { code: 'B' }, context: {} });
-    assert.equal(refused.verdict, 'unknown');
+    assert.equal(refused.verdict, 'error');
     assert.equal(refused.reason, 'check_error');
     const [declared] = await runCheck({ interpreter: 'membership@1', tier: 'blocking', basis: '测试条款 3' }, { table, subject: { code: 'B' }, context: {} });
     assert.equal(declared.code, 'core.membership.not_in_set');
@@ -90,7 +90,7 @@ describe('runCheck with a core interpreter', () => {
     const ref = `src:${'f'.repeat(64)}/markdown@1/p/2`;
     const quote = { schema: 'quote@1', origin: '测试', quotes: [{ select: '$.q[*]', text: '/t', reference: '/r' }] };
     const [q] = await runCheck({ interpreter: 'quote@1' }, { table: quote, subject: { q: [{ t: '片段', r: ref }] }, sources: sourcesFrom({ [ref]: '一个片段' }), context: {} });
-    assert.equal(q.verdict, 'support');
+    assert.equal(q.verdict, 'pass');
   });
 
   it('an interpreter that is not installed gives no outcome at all (no check is not a verdict); a malformed declaration is a check error', async () => {
@@ -110,7 +110,7 @@ describe('runCheck with a pack function', () => {
       'checks/echo.ts': [
         'export default function (input: { check: string; table: { want: string }; subject: { value: string }; context: { pack: string }; sources: Record<string, string>; catalog?: { words: string[] }[] }) {',
         '  const ok = input.subject.value === input.table.want;',
-        "  return [{ verdict: ok ? 'support' : 'refute', ...(ok ? {} : { code: `${input.context.pack}.wrong_value` }), statement: ok ? '取值正确' : '取值不对',",
+        "  return [{ verdict: ok ? 'pass' : 'fail', ...(ok ? {} : { code: `${input.context.pack}.wrong_value` }), statement: ok ? '取值正确' : '取值不对',",
         "    grounds: Object.keys(input.sources), tier: 'blocking', data: { check: input.check, heads: (input.catalog ?? []).map((e) => e.words.join(' ')) } }];",
         '}',
       ].join('\n'),
@@ -120,25 +120,25 @@ describe('runCheck with a pack function', () => {
     const declaration = { id: 'echo', function: { module: 'checks/echo.ts' }, catalogEntries: true, tier: 'advisory' as const };
     const bindings = { table: { want: 'x' }, subject: { value: 'y' }, catalog, context: { pack: 'synthetic-review' }, packDir: dir, sourceTexts: { [ref]: 'text' }, sandbox: sandbox() };
     const [o] = await runCheck(declaration, bindings);
-    assert.equal(o.verdict, 'refute');
+    assert.equal(o.verdict, 'fail');
     assert.equal(o.code, 'synthetic-review.wrong_value');
     assert.deepEqual(o.grounds, [ref]);
     assert.deepEqual(o.data, { check: 'echo', heads: ['gw status'] });
     const [s] = await runCheck({ ...declaration, tier: 'advisory' }, { ...bindings, subject: { value: 'x' } });
-    assert.equal(s.verdict, 'support');
+    assert.equal(s.verdict, 'pass');
     assert.equal(s.tier, 'advisory');
   });
 
   it('a pack function without a declared tier is not run: check error, the admin log gets the missing tier, no guess', async () => {
     const dir = pack({
-      'checks/echo.ts': "export default () => [{ verdict: 'support', statement: '不该跑到', grounds: [], tier: 'blocking' }];",
+      'checks/echo.ts': "export default () => [{ verdict: 'pass', statement: '不该跑到', grounds: [], tier: 'blocking' }];",
     });
     const errors: unknown[] = [];
     const [o] = await runCheck(
       { id: 'echo', function: { module: 'checks/echo.ts' } },
       { table: { basis: '测试条款' }, subject: {}, context: { pack: 'synthetic-review' }, packDir: dir, sandbox: sandbox(), onError: (e) => errors.push(e) },
     );
-    assert.equal(o.verdict, 'unknown');
+    assert.equal(o.verdict, 'error');
     assert.equal(o.reason, 'check_error');
     assert.match(o.statement, /没有声明档位（tier）/);
     assert.match(o.statement, /不猜档/);
@@ -146,21 +146,21 @@ describe('runCheck with a pack function', () => {
     assert.equal(errors.length, 1, 'the admin log gets the missing-tier detail');
     assert.match(String((errors[0] as Error).message), /没有声明档位/);
     const declared = await runCheck({ id: 'echo', function: { module: 'checks/echo.ts' }, tier: 'blocking', basis: '测试条款' }, { subject: {}, context: { pack: 'synthetic-review' }, packDir: dir, sandbox: sandbox() });
-    assert.equal(declared[0].verdict, 'support', 'a declared tier runs as before');
+    assert.equal(declared[0].verdict, 'pass', 'a declared tier runs as before');
     assert.equal(declared[0].tier, 'blocking');
   });
 
   it('invalid outcomes, a code outside the pack namespace and an empty result are check errors', async () => {
     const dir = pack({
-      'bad.ts': "export default () => [{ verdict: 'pass', statement: 'x', grounds: [], tier: 'blocking' }];",
-      'foreign.ts': "export default () => [{ verdict: 'refute', code: 'core.structure.cardinality', statement: '不对', grounds: [], tier: 'blocking' }];",
-      'nocode.ts': "export default () => [{ verdict: 'refute', statement: '不对', grounds: [], tier: 'blocking' }];",
+      'bad.ts': "export default () => [{ verdict: 'support', statement: 'x', grounds: [], tier: 'blocking' }];",
+      'foreign.ts': "export default () => [{ verdict: 'fail', code: 'core.structure.cardinality', statement: '不对', grounds: [], tier: 'blocking' }];",
+      'nocode.ts': "export default () => [{ verdict: 'fail', statement: '不对', grounds: [], tier: 'blocking' }];",
       'empty.ts': 'export default () => [];',
       'object.ts': 'export default () => ({});',
     });
     for (const module of ['bad.ts', 'foreign.ts', 'nocode.ts', 'empty.ts', 'object.ts']) {
       const [o] = await runCheck({ function: { module }, tier: 'advisory' }, { subject: {}, context: { pack: 'synthetic-review' }, packDir: dir, sandbox: sandbox() });
-      assert.equal(o.verdict, 'unknown', module);
+      assert.equal(o.verdict, 'error', module);
       assert.equal(o.reason, 'check_error', module);
     }
   });
@@ -187,12 +187,12 @@ describe('runCheck with a pack function', () => {
   it('without context.pack a pack function is not run; core and protocol codes are refused from any pack', async () => {
     const dir = pack({
       'protocol.ts':
-        "export default () => [{ verdict: 'refute', code: 'QUOTE_MISMATCH', statement: '不对', grounds: [], tier: 'blocking' }, { verdict: 'refute', code: 'core.catalog.not_member', statement: '不对', grounds: [], tier: 'blocking' }];",
-      'core.ts': "export default () => [{ verdict: 'refute', code: 'core.catalog.not_member', statement: '不对', grounds: [], tier: 'blocking' }];",
-      'bare.ts': "export default () => [{ verdict: 'refute', code: 'synthetic-review.', statement: '不对', grounds: [], tier: 'blocking' }];",
+        "export default () => [{ verdict: 'fail', code: 'QUOTE_MISMATCH', statement: '不对', grounds: [], tier: 'blocking' }, { verdict: 'fail', code: 'core.catalog.not_member', statement: '不对', grounds: [], tier: 'blocking' }];",
+      'core.ts': "export default () => [{ verdict: 'fail', code: 'core.catalog.not_member', statement: '不对', grounds: [], tier: 'blocking' }];",
+      'bare.ts': "export default () => [{ verdict: 'fail', code: 'synthetic-review.', statement: '不对', grounds: [], tier: 'blocking' }];",
     });
     const [noPack] = await runCheck({ function: { module: 'protocol.ts' }, tier: 'advisory' }, { subject: {}, context: {}, packDir: dir, sandbox: sandbox() });
-    assert.equal(noPack.verdict, 'unknown');
+    assert.equal(noPack.verdict, 'inconc');
     assert.equal(noPack.reason, 'missing_input');
     for (const [module, packName] of [
       ['core.ts', 'core'],
@@ -200,7 +200,7 @@ describe('runCheck with a pack function', () => {
       ['bare.ts', 'synthetic-review'],
     ]) {
       const [o] = await runCheck({ function: { module }, tier: 'advisory' }, { subject: {}, context: { pack: packName }, packDir: dir, sandbox: sandbox() });
-      assert.equal(o.verdict, 'unknown', module);
+      assert.equal(o.verdict, 'error', module);
       assert.equal(o.reason, 'check_error', module);
     }
   });
@@ -209,20 +209,21 @@ describe('runCheck with a pack function', () => {
     const outcome = (fields: string) => `export default () => [{ ${fields}, statement: '结果', grounds: [], tier: 'advisory' }];`;
     const dir = pack({
       'abstain.ts': outcome("verdict: 'abstain'"),
-      'skip.ts': outcome("verdict: 'unknown', missing: '合成检查所需事实', reason: 'declared_skip'"),
-      'nocheck.ts': outcome("verdict: 'unknown', missing: '合成检查所需事实', reason: 'no_check'"),
-      'integrity.ts': outcome("verdict: 'unknown', missing: '合成检查所需事实', reason: 'integrity_unproven'"),
-      'output.ts': outcome("verdict: 'unknown', missing: '合成检查所需事实', reason: 'output_failed'"),
+      'skip.ts': outcome("verdict: 'inconc', missing: '合成检查所需事实', reason: 'declared_skip'"),
+      'nocheck.ts': outcome("verdict: 'inconc', missing: '合成检查所需事实', reason: 'no_check'"),
+      'integrity.ts': outcome("verdict: 'inconc', missing: '合成检查所需事实', reason: 'integrity_unproven'"),
+      'output.ts': outcome("verdict: 'error', missing: '合成检查所需事实', reason: 'output_failed'"),
     });
     for (const module of ['abstain.ts', 'skip.ts', 'nocheck.ts']) {
       const [o] = await runCheck({ function: { module }, tier: 'advisory' }, { subject: {}, context: { pack: 'synthetic-review' }, packDir: dir, sandbox: sandbox() });
-      assert.equal(o.verdict, 'unknown', module);
+      assert.equal(o.verdict, 'error', module);
       assert.equal(o.reason, 'check_error', module);
     }
     const [kept] = await runCheck({ function: { module: 'integrity.ts' }, tier: 'advisory' }, { subject: {}, context: { pack: 'synthetic-review' }, packDir: dir, sandbox: sandbox() });
+    assert.equal(kept.verdict, 'inconc');
     assert.equal(kept.reason, 'integrity_unproven');
     const [output] = await runCheck({ function: { module: 'output.ts' }, tier: 'advisory' }, { subject: {}, context: { pack: 'synthetic-review' }, packDir: dir, sandbox: sandbox() });
-    assert.equal(output.verdict,'unknown');
+    assert.equal(output.verdict,'error');
     assert.equal(output.reason,'output_failed');
   });
 
@@ -230,8 +231,8 @@ describe('runCheck with a pack function', () => {
     const dir = pack({
       'negative.ts': [
         'export default () => [',
-        "  { verdict: 'refute', code: 'synthetic-review.expected', statement: '反向用例的预期反驳', grounds: [], tier: 'advisory', data: { negative_case: true, expected: true } },",
-        "  { verdict: 'support', statement: '其余一致', grounds: [], tier: 'advisory' },",
+        "  { verdict: 'fail', code: 'synthetic-review.expected', statement: '反向用例的预期反驳', grounds: [], tier: 'advisory', data: { negative_case: true, expected: true } },",
+        "  { verdict: 'pass', statement: '其余一致', grounds: [], tier: 'advisory' },",
         '];',
       ].join('\n'),
     });
@@ -267,7 +268,7 @@ describe('runCheck with a pack function', () => {
     const dir = pack({
       'checks/unread.ts': [
         'export default function (input: { unread_sources?: { reference: string; reason: string; external?: string; slot?: string }[] }) {',
-        "  return [{ verdict: 'unknown', missing: '合成检查所需事实', reason: 'missing_input', statement: '缺来源', grounds: [], tier: 'advisory', data: { unread: input.unread_sources ?? [] } }];",
+        "  return [{ verdict: 'inconc', missing: '合成检查所需事实', reason: 'missing_input', statement: '缺来源', grounds: [], tier: 'advisory', data: { unread: input.unread_sources ?? [] } }];",
         '}',
       ].join('\n'),
     });
@@ -275,7 +276,7 @@ describe('runCheck with a pack function', () => {
     const unread = [{ reference: `src:${'a'.repeat(64)}`, reason: '超过大小上限', external: 'plm:bugs:123', slot: 'expected' }];
     const bindings = { subject: {}, context: { pack: 'synthetic-review' }, packDir: dir, unreadSources: unread, sandbox: sandbox() };
     const [o] = await runCheck(declaration, bindings);
-    assert.equal(o.verdict, 'unknown');
+    assert.equal(o.verdict, 'inconc');
     assert.deepEqual(o.data, { unread });
   });
 
@@ -283,9 +284,9 @@ describe('runCheck with a pack function', () => {
     const dir = pack({
       'forged.ts': [
         'export default () => [',
-        "  { verdict: 'unknown', missing: '合成检查所需事实', reason: 'check_error', statement: '伪装成沙箱故障', grounds: [], tier: 'advisory', data: { sandbox: 'SANDBOX_UNAVAILABLE', phase: 'subject', note: '保留' } },",
-        "  { verdict: 'support', statement: '只带保留键', grounds: [], tier: 'advisory', data: { sandbox: 'SANDBOX_TIMEOUT' } },",
-        "  { verdict: 'support', statement: '没有 data', grounds: [], tier: 'advisory' },",
+        "  { verdict: 'error', missing: '合成检查所需事实', reason: 'check_error', statement: '伪装成沙箱故障', grounds: [], tier: 'advisory', data: { sandbox: 'SANDBOX_UNAVAILABLE', phase: 'subject', note: '保留' } },",
+        "  { verdict: 'pass', statement: '只带保留键', grounds: [], tier: 'advisory', data: { sandbox: 'SANDBOX_TIMEOUT' } },",
+        "  { verdict: 'pass', statement: '没有 data', grounds: [], tier: 'advisory' },",
         '];',
       ].join('\n'),
       'throws.ts': "export default () => { throw new Error('x'); };",
@@ -293,7 +294,7 @@ describe('runCheck with a pack function', () => {
     const outcomes = await runCheck({ id: 'forged', function: { module: 'forged.ts' }, tier: 'advisory' }, { subject: {}, context: { pack: 'synthetic-review' }, packDir: dir, sandbox: sandbox() });
     assert.deepEqual(
       outcomes.map((o) => [o.verdict, o.reason]),
-      [['unknown', 'check_error'], ['support', undefined], ['support', undefined]],
+      [['error', 'check_error'], ['pass', undefined], ['pass', undefined]],
       'only the key goes; verdicts and reasons are the function’s own',
     );
     assert.deepEqual(outcomes[0].data, { phase: 'subject', note: '保留' }, 'the other data stays');

@@ -191,7 +191,7 @@ export async function reuseOffers(offer: OfferContext, items: readonly ItemProje
   const views: SubmissionViews = new Map();
   if ((await submissionView(offer.ctx, latest, views)) === null) return out;
   const previous = new Map(p.items.map((it) => [it.id, it]));
-  const delivered = latest.body.partitions.delivered;
+  const accepted = latest.body.partitions.accepted;
   const tables = substitutionTables(offer);
   const canNormalize = tables.subj !== null || tables.byDigest.size > 0 || tables.byRun.size > 0;
   const candidates: Array<{ item: ItemProjection; n: number; claims: Claim[]; fragments: Map<string, string> }> = [];
@@ -209,11 +209,11 @@ export async function reuseOffers(offer: OfferContext, items: readonly ItemProje
       const normalized = normalizeProjectedFields(before.fields, tables, fragments);
       if (Buffer.compare(canonicalBytes(normalized), canonicalBytes(stripUndefined(item.fields))) !== 0) continue;
     }
-    const n = delivered.findIndex((d) => d.item === item.id);
+    const n = accepted.findIndex((d) => d.item === item.id);
     if (n < 0) continue;
     const original = await originalSlots(offer.ctx, latest, item.id, views);
     if (original === null || original.context === null) continue;
-    const claims = judgmentsOf(delivered[n]);
+    const claims = judgmentsOf(accepted[n]);
     for (const [oldRef, newRef] of fragments) {
       referenced.add(oldRef);
       referenced.add(newRef);
@@ -241,7 +241,7 @@ export async function reuseOffers(offer: OfferContext, items: readonly ItemProje
     }
     if (!fieldFragmentsMatch) continue;
     if (!(await unchanged(offer, claims))) continue;
-    out.set(item.id, recReference(latest.digest, pointerOf('partitions', 'delivered', n)));
+    out.set(item.id, recReference(latest.digest, pointerOf('partitions', 'accepted', n)));
   }
   return out;
 }

@@ -93,7 +93,7 @@ first (`*.shape` rules; the detail of a zod issue is the contract's English mess
 | `slots.missing_entry`, `slots.wrong_target`, `slots.independent_entry`, `slots.fact_entry`, `slots.unknown_requirement` | a judgment requirement has a slot entry under `item` or `run` by its target (an independent judgment too), a fact requirement has none, every entry belongs to a requirement |
 | `slots.code_overlap` | the codes of a run-level requirement identify it alone: disjoint from the other run-level requirements and from the item-level codes |
 | `workflow.shape` (subject), `workflow.duplicate_catalog`, `knowledge.duplicate_catalog`, `workflow.product_id` | the subject slot exists; required catalogs are versioned ids, listed once; `product.id` is a product line id |
-| `samples.*` | samples sit in `samples/positive/` or `samples/negative/` as `pack-sample@1` JSON with unique ids, exercise a declared check, expect at least one outcome, never abstain; a positive sample expects support only, a negative one at least one refutation; a sample carries a catalog only for a check that declares one (`samples.catalog_unused`); only workflow packs have samples |
+| `samples.*` | samples sit in `samples/positive/` or `samples/negative/` as `pack-sample@1` JSON with unique ids, exercise a declared check, expect at least one outcome (`pass` / `fail` / `inconc` / `error` / `none`); a positive sample expects `pass` only, a negative one at least one `fail`; a sample carries a catalog only for a check that declares one (`samples.catalog_unused`); only workflow packs have samples |
 | `publish.sample_failed`, `publish.unsampled` | (the publish check) every sample gives what it expects; every check, blocking or advisory, has a positive and a negative sample (C05 R[0], T02 R[0]) |
 | `requirements.unknown_code` | error handling rows and expected-outcome codes are `*`, a core violation code, a protocol code or a pack code `<pack id>.<code>` |
 | `skill.empty`, `skill.encoding` | SKILL.md is non-empty UTF-8 |
@@ -226,7 +226,7 @@ test file (`hub/testing/postgres.ts`) for the registry and port tests, and run p
 ## Deviations
 
 - Rules beyond the brief's list, all refusals a pack author can fix: a canonical version spelling and a version short enough
-  to be named, sample folder semantics (positive expects support only, negative at least one refutation), declaration files
+  to be named, sample folder semantics (positive expects pass only, negative at least one fail), declaration files
   of another kind, product names with surrounding white space, a check consulting an undeclared catalog, a catalog@1 check
   without `catalog`, a sample catalog for a check without one, a table naming an undeclared closed set, a blocking check
   without a basis, product packs not assignable to single users, hard links, paths differing only in case, JSON canonical

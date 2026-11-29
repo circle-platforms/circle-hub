@@ -128,7 +128,7 @@ export class MemoryDocuments{
    // Prefetch in batches, but preserve the scalar head order and the first scan/integrity failure.
    for(const row of rows){if(row.status==='rejected')throw row.reason;const {body,text}=row.value;this.#scan(body.title,body.path,text);}
   }
-  catch(error){const code=error instanceof KnowledgeError&&error.code?error.code:'SOURCE_UNAVAILABLE';Object.assign(check,{state:code==='SPACE_CONTENT_UNINSPECTABLE'?'incomplete':'violation',code,message:error instanceof KnowledgeError?error.message:PROTOCOL_CODES[code].when,fix:PROTOCOL_CODES[code].fix});}
+  catch(error){const code=error instanceof KnowledgeError&&error.code?error.code:'SOURCE_UNAVAILABLE';Object.assign(check,{state:code==='SPACE_CONTENT_UNINSPECTABLE'?'inconc':'fail',code,message:error instanceof KnowledgeError?error.message:PROTOCOL_CODES[code].when,fix:PROTOCOL_CODES[code].fix});}
   return [check];
  }
  #scan(title:string,path:string,markdown:string){
@@ -229,7 +229,7 @@ export class MemoryDocuments{
  }
  async #sharePlan(by:Principal,input:ReturnType<typeof MemoryShareInput.parse>,tx?:Transaction){
   const source=await this.read(by,input.document,input.version);if(source.space!==by.id)return fail('SOURCE_UNAVAILABLE');if(source.version!==source.current_version)return fail('MEMORY_VERSION_CONFLICT');
-  const checks:SharingCheck[]=ShareCheckSchema.extract(['team_memory_status','size','credentials']).options.map(check=>({check,state:'unchecked',code:null,message:'',fix:''}));let phase=0;
+  const checks:SharingCheck[]=ShareCheckSchema.extract(['team_memory_status','size','credentials']).options.map(check=>({check,state:'none',code:null,message:'',fix:''}));let phase=0;
   const history=await this.#all('memory_share','memory.share.source',by.id+':'+input.document,tx);
   const merged=history.map(row=>MemoryShareBody.parse(row.body)).filter(r=>r.status==='merged'&&r.by===by.id&&r.document===input.document),previous=merged.at(-1);
   const heads=new Map((await this.#index().heads('team',tx)).map(head=>[head.document,head])),old=previous?.team_document?heads.get(previous.team_document):undefined;
@@ -242,7 +242,7 @@ export class MemoryDocuments{
    const index=this.#index(),usage=await index.usage('team',tx),contextBytes=Buffer.byteLength(source.title+target+source.markdown),documents=usage.activeDocuments-Number(replacement?.state==='enabled')+1;
    if(source.bytes>index.limits.documentBytes)fail('MEMORY_DOCUMENT_LIMIT');if(usage.active-(replacement?.state==='enabled'?replacement.contextBytes:0)+contextBytes>index.limits.spaceBytes||documents>index.limits.spaceDocuments)fail('MEMORY_SPACE_LIMIT');
    checks[phase++].state='pass';this.#scan(source.title,target,source.markdown);checks[phase].state='pass';
-  }catch(error){const code=error instanceof KnowledgeError&&error.code?error.code:'SOURCE_UNAVAILABLE';checks[phase]={...checks[phase],state:code==='SPACE_CONTENT_UNINSPECTABLE'?'incomplete':'violation',code,message:error instanceof KnowledgeError?error.message:PROTOCOL_CODES[code].when,fix:PROTOCOL_CODES[code].fix};}
+  }catch(error){const code=error instanceof KnowledgeError&&error.code?error.code:'SOURCE_UNAVAILABLE';checks[phase]={...checks[phase],state:code==='SPACE_CONTENT_UNINSPECTABLE'?'inconc':'fail',code,message:error instanceof KnowledgeError?error.message:PROTOCOL_CODES[code].when,fix:PROTOCOL_CODES[code].fix};}
   return {source,checks,replacement,target,safeTarget,effect:disabled?null:effect as MemoryShareBody['effect'],ok:checks.every(c=>c.state==='pass')};
  }
  async share(by:Principal,raw:unknown):Promise<MemorySharingResult>{

@@ -20,6 +20,6 @@ test('disabling a personal workflow owner does not reinterpret an already frozen
  const map=await h.upload(h.alice,toyMap(standardDocument())),answer=await h.service.startRun(h.alice,{pack:'toy-review',pack_space:h.bob.id,product:'Meadow',version:'3.2',inputs:{map:{reference:map}}},h.call());assert.equal(answer.call_result,'ok',JSON.stringify(answer.errors));
  const run=answer.run!,stored=(await h.kit.store.find({kind:'run',key:'runs.id',value:run.run,limit:1})).items[0];
  await h.kit.principals.setDisabled(h.admin,h.bob.id,true);
- const result=await h.service.submitResult(h.alice,{run:run.run,model:'Scripted',items:run.items.map(item=>({item:item.id,handling:'handled',slots:{findings:[]}})),cross_item:[{nature:'judgment',statement:'合成冻结评估声明',grounds:[],code:'draft_level',rank:'P4'}]},h.call());
+ const result=await h.service.submitResult(h.alice,{run:run.run,model:'Scripted',items:run.items.map(item=>({item:item.id,handling:'handled',slots:{findings:[]}})),cross_item:[{epistemic:'model_judgment',statement:'合成冻结评估声明',grounds:[],code:'draft_level',rank:'P4'}]},h.call());
  assert.equal(result.call_result,'ok',JSON.stringify(result.errors));assert.equal(result.acceptance,'accepted');assert.deepEqual(await h.kit.store.get(stored.digest),stored);
 });

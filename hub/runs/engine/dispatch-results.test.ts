@@ -18,7 +18,7 @@ test('unknown dispatch quarantines only its bound item, reconciles without sendi
   h.review.requirements.find(r=>r.key==='catalog')!.observation='dispatch@1';
   const map=await h.upload(h.alice,toyMap(standardDocument()));
   const run=(await h.service.startRun(h.alice,{pack:'toy-review',product:'Meadow',version:'10.6.1',build:'Rel_MEADOW_10_6_1_7',inputs:{map:{reference:map}}},h.call())).run!;
-  const submitted=await h.service.submitResult(h.alice,{run:run.run,model:'synthetic',items:run.items.map(i=>({item:i.id,handling:'handled',slots:{findings:[]}})),cross_item:[{nature:'judgment',statement:'合成等级',grounds:[],code:'draft_level',rank:'P4'}]},h.call('observed-session'));
+  const submitted=await h.service.submitResult(h.alice,{run:run.run,model:'synthetic',items:run.items.map(i=>({item:i.id,handling:'handled',slots:{findings:[]}})),cross_item:[{epistemic:'model_judgment',statement:'合成等级',grounds:[],code:'draft_level',rank:'P4'}]},h.call('observed-session'));
   assert.equal(submitted.acceptance,'accepted');
   const job:RunJob={job:'a'.repeat(64),verification_run:run.run,plan_run:run.run,verification_item:run.items[0].id,items:[run.items[0].id],sha256:'b'.repeat(64),status:{job:'a'.repeat(64),phase:'unknown',outcome:'unknown',frozen:true,events:4,missing_fact:'原作业缺完整回执'},ended:'unknown',boundary_refused:false};
   let reconciles=0;
@@ -29,22 +29,22 @@ test('unknown dispatch quarantines only its bound item, reconciles without sendi
   assert.equal(quarantined.partitions.quarantined[0].item,run.items[0].id);
   assert.equal(reconciles,1);
   await service.maintain();assert.equal(reconciles,1,'one automatic reconciliation per observed journal state');
-  const artifact=await h.kit.artifacts.ingest({bytes:canonicalBytes({job:job.job,sha256:job.sha256,rows:[{item:run.items[0].id,dynamic_terminal:'pass',accepted_as_fact:false,qualifier:{nature:'judgment',marks:['target_reported','report_for_dispatch','local_ops_not_excluded']},missing_facts:[]}]}),mediaType:'application/json',origin:{generated:{generator:'dispatch@1',inputs:[]}},author:{user:null},provenanceType:'projected',visibility:{readers:[h.alice.id],admins:true,packs:[],shareable:false}});
+  const artifact=await h.kit.artifacts.ingest({bytes:canonicalBytes({job:job.job,sha256:job.sha256,rows:[{item:run.items[0].id,verdict:'pass',accepted_as_fact:false,qualifier:{epistemic:'model_judgment',marks:['target_reported','report_for_dispatch','local_ops_not_excluded']},missing_facts:[]}]}),mediaType:'application/json',origin:{generated:{generator:'dispatch@1',inputs:[]}},author:{user:null},provenanceType:'projected',visibility:{readers:[h.alice.id],admins:true,packs:[],shareable:false}});
   job.status={...job.status,phase:'complete',outcome:'effective',frozen:false,events:7,result:`src:${artifact.body.sha256}`};
   await service.maintain();
   const refreshed=(await service.getRun(h.alice,run.run))!.latest!.result;
   assert.equal(refreshed.partitions.quarantined.length,0);
   const requirement=Object.values(refreshed.partitions).flat().find(i=>i.item===run.items[0].id)!.requirements.find(r=>r.requirement==='catalog')!;
-  assert.equal(requirement.layers.find(l=>l.layer==='dynamic')!.terminal,'pass');
+  assert.equal(requirement.layers.find(l=>l.layer==='dynamic')!.verdict,'pass');
   assert.notEqual(requirement.status,'satisfied','target-reported judgments cannot satisfy fact-only requirements');
-  assert.ok(requirement.claims.some(c=>c.warrant.id==='dispatch@1'&&c.qualifier.nature==='judgment'));
+  assert.ok(requirement.claims.some(c=>c.warrant.id==='dispatch@1'&&c.qualifier.epistemic==='model_judgment'));
   assert.equal(quarantined.partitions.quarantined.length,1,'the previous receipt is unchanged');
-  const failed=await h.kit.artifacts.ingest({bytes:canonicalBytes({job:job.job,sha256:job.sha256,rows:[{item:run.items[0].id,dynamic_terminal:'fail',accepted_as_fact:false,qualifier:{nature:'judgment',marks:['target_reported','report_for_dispatch','local_ops_not_excluded']},missing_facts:[]}]}),mediaType:'application/json',origin:{generated:{generator:'dispatch@1',inputs:[]}},author:{user:null},provenanceType:'projected',visibility:{readers:[h.alice.id],admins:true,packs:[],shareable:false}});
+  const failed=await h.kit.artifacts.ingest({bytes:canonicalBytes({job:job.job,sha256:job.sha256,rows:[{item:run.items[0].id,verdict:'fail',accepted_as_fact:false,qualifier:{epistemic:'model_judgment',marks:['target_reported','report_for_dispatch','local_ops_not_excluded']},missing_facts:[]}]}),mediaType:'application/json',origin:{generated:{generator:'dispatch@1',inputs:[]}},author:{user:null},provenanceType:'projected',visibility:{readers:[h.alice.id],admins:true,packs:[],shareable:false}});
   job.status={...job.status,events:8,result:`src:${failed.body.sha256}`};
   await service.maintain();
   const failure=(await service.getRun(h.alice,run.run))!.latest!.result;
   const failedLayer=Object.values(failure.partitions).flat().find(i=>i.item===run.items[0].id)!.requirements.find(r=>r.requirement==='catalog')!.layers.find(l=>l.layer==='dynamic')!;
-  assert.equal(failedLayer.terminal,'fail');assert.equal(failedLayer.code,undefined,'an observed failure needs no invented violation code');
+  assert.equal(failedLayer.verdict,'fail');assert.equal(failedLayer.code,undefined,'an observed failure needs no invented violation code');
   const request=(await service.listRequests!(h.alice,run.run)).find(q=>q.job===job.job)!;
   job.status={...job.status,phase:'unknown',outcome:'unknown',events:9,frozen:true,result:undefined,disposition:'mark_failed',decided_by:h.alice.id,decided_at:'2026-10-22T08:02:00.000Z'};
   job.management_exit={action:'request',request_kind:request.kind,audience:{user:request.audience},due:request.due};
@@ -54,7 +54,7 @@ test('unknown dispatch quarantines only its bound item, reconciles without sendi
   assert.equal(rejected.code,'EFFECT_UNKNOWN_DISPOSED');assert.equal(disposed.partitions.quarantined.length,0);
   assert.equal(job.status.frozen,true,'management disposition never changes the physical safety freeze');
   const unresolved=rejected.requirements.find(r=>r.requirement==='catalog')!.layers.find(l=>l.layer==='dynamic')!;
-  assert.equal(unresolved.terminal,'no_verdict');assert.deepEqual(unresolved.exit,job.management_exit);
+  assert.equal(unresolved.verdict,'inconc');assert.deepEqual(unresolved.exit,job.management_exit);
   assert.ok((await service.listRequests!(h.alice,run.run)).find(q=>q.record===request.record)!.answered_by);
 });
 
@@ -63,12 +63,12 @@ test('dispatch recomputation keeps an unruled static judgment unmet for a fact-o
   template.layers=['static','dynamic'];template.observation='dispatch@1';template.run_table=true;
   const map=await h.upload(h.alice,toyMap(standardDocument()));
   const run=(await h.service.startRun(h.alice,{pack:'toy-review',product:'Meadow',version:'10.6.1',build:'Rel_MEADOW_10_6_1_7',inputs:{map:{reference:map}}},h.call())).run!;
-  const submitted=await h.service.submitResult(h.alice,{run:run.run,model:'synthetic',items:run.items.map(i=>({item:i.id,handling:'handled',slots:{findings:[]}})),cross_item:[{nature:'judgment',statement:'合成等级',grounds:[],code:'draft_level',rank:'P4'}],checks:[{requirement:'catalog',interpreter:'unruled@1',table:{},samples:[]}]},h.call('synthetic-unruled-dispatch'));
+  const submitted=await h.service.submitResult(h.alice,{run:run.run,model:'synthetic',items:run.items.map(i=>({item:i.id,handling:'handled',slots:{findings:[]}})),cross_item:[{epistemic:'model_judgment',statement:'合成等级',grounds:[],code:'draft_level',rank:'P4'}],checks:[{requirement:'catalog',interpreter:'unruled@1',table:{},samples:[]}]},h.call('synthetic-unruled-dispatch'));
   assert.equal(submitted.acceptance,'accepted');
   const result=submitted.result!;
   const item=run.items[0].id;
   const requirementOf=(value:typeof result)=>Object.values(value.partitions).flat().find(row=>row.item===item)!.requirements.find(row=>row.requirement==='catalog')!;
-  assert.equal(requirementOf(result).layers.find(layer=>layer.layer==='static')!.terminal,'judgment');
+  assert.equal(requirementOf(result).layers.find(layer=>layer.layer==='static')!.verdict,'pass');
   assert.deepEqual([requirementOf(result).status,requirementOf(result).unsatisfied_reason],['unsatisfied','outcome_mismatch']);
   assert.ok(result.cross_item.some(claim=>claim.qualifier.marks.includes('decision_shape_unruled')));
   const record=(await h.service.getRun(h.alice,run.run))!.run;
@@ -76,14 +76,14 @@ test('dispatch recomputation keeps an unruled static judgment unmet for a fact-o
   const job:RunJob={job:'c'.repeat(64),verification_run:run.run,plan_run:run.run,verification_item:item,items:[item],sha256:'d'.repeat(64),status:{job:'c'.repeat(64),phase:'unknown',outcome:'unknown',frozen:true,events:1,missing_fact:'合成作业缺少完整观察'},ended:'unknown',boundary_refused:false};
   const pending=structuredClone(result);
   assert.equal(await applyDispatchResults(ctx,record,pending,[job]),true);
-  assert.equal(requirementOf(pending).layers.find(layer=>layer.layer==='dynamic')!.terminal,'no_verdict');
+  assert.equal(requirementOf(pending).layers.find(layer=>layer.layer==='dynamic')!.verdict,'inconc');
   assert.deepEqual([requirementOf(pending).status,requirementOf(pending).unsatisfied_reason],['unsatisfied','outcome_mismatch']);
-  const artifact=await h.kit.artifacts.ingest({bytes:canonicalBytes({job:job.job,sha256:job.sha256,rows:[{item,dynamic_terminal:'pass',accepted_as_fact:false,qualifier:{nature:'judgment',marks:['target_reported','report_for_dispatch','local_ops_not_excluded']},missing_facts:[]}]}),mediaType:'application/json',origin:{generated:{generator:'dispatch@1',inputs:[]}},author:{user:null},provenanceType:'projected',visibility:{readers:[h.alice.id],admins:true,packs:[],shareable:false}});
+  const artifact=await h.kit.artifacts.ingest({bytes:canonicalBytes({job:job.job,sha256:job.sha256,rows:[{item,verdict:'pass',accepted_as_fact:false,qualifier:{epistemic:'model_judgment',marks:['target_reported','report_for_dispatch','local_ops_not_excluded']},missing_facts:[]}]}),mediaType:'application/json',origin:{generated:{generator:'dispatch@1',inputs:[]}},author:{user:null},provenanceType:'projected',visibility:{readers:[h.alice.id],admins:true,packs:[],shareable:false}});
   job.status={...job.status,phase:'complete',outcome:'effective',frozen:false,events:2,result:`src:${artifact.body.sha256}`};
   const observed=structuredClone(result);
   await applyDispatchResults(ctx,record,observed,[job]);
-  assert.equal(requirementOf(observed).layers.find(layer=>layer.layer==='static')!.terminal,'judgment');
-  assert.equal(requirementOf(observed).layers.find(layer=>layer.layer==='dynamic')!.terminal,'pass');
+  assert.equal(requirementOf(observed).layers.find(layer=>layer.layer==='static')!.verdict,'pass');
+  assert.equal(requirementOf(observed).layers.find(layer=>layer.layer==='dynamic')!.verdict,'pass');
   assert.equal(requirementOf(observed).status,'unsatisfied');
 });
 
@@ -92,7 +92,7 @@ test('a meeting intermittent carries no attribution and a missing one is unattri
   template.layers = ['static', 'dynamic']; template.observation = 'dispatch@1';
   const map = await h.upload(h.alice, toyMap(standardDocument()));
   const started = (await h.service.startRun(h.alice, { pack: 'toy-review', product: 'Meadow', version: '10.6.1', build: 'Rel_MEADOW_10_6_1_7', inputs: { map: { reference: map } } }, h.call())).run!;
-  const submitted = await h.service.submitResult(h.alice, { run: started.run, model: 'synthetic', items: started.items.map(row => ({ item: row.id, handling: 'handled', slots: { findings: [] } })), cross_item: [{ nature: 'judgment', statement: '合成等级', grounds: [], code: 'draft_level', rank: 'P4' }] }, h.call('synthetic-rounds'));
+  const submitted = await h.service.submitResult(h.alice, { run: started.run, model: 'synthetic', items: started.items.map(row => ({ item: row.id, handling: 'handled', slots: { findings: [] } })), cross_item: [{ epistemic: 'model_judgment', statement: '合成等级', grounds: [], code: 'draft_level', rank: 'P4' }] }, h.call('synthetic-rounds'));
   assert.equal(submitted.acceptance, 'accepted');
   const result = submitted.result!;
   const item = started.items[0].id;
@@ -100,24 +100,24 @@ test('a meeting intermittent carries no attribution and a missing one is unattri
   const frozen = record.requirements.find(row => row.key === 'catalog')!;
   frozen.repetition = { count: 3, aggregation: 'first_pass', basis: 'explicit', declared: { count: true, aggregation: true, k: false } };
   const ctx = createEngineContext({ records: h.kit, workflows: h.workflows, packs: h.packs, knowledge: h.knowledge, external: h.external });
-  const project = async (rounds: Array<{ round: number; terminal: string; meets: boolean | null; early_stop?: boolean }>, digest: string) => {
-    const artifact = await h.kit.artifacts.ingest({ bytes: canonicalBytes({ job: digest, sha256: 'e'.repeat(64), rows: [{ item, dynamic_terminal: rounds.find(round => round.terminal === 'pass' || round.terminal === 'fail')?.terminal ?? 'not_run', accepted_as_fact: false, qualifier: { nature: 'judgment', marks: ['target_reported', 'report_for_dispatch', 'local_ops_not_excluded'] }, missing_facts: [] }], rounds }), mediaType: 'application/json', origin: { generated: { generator: 'dispatch@1', inputs: [] } }, author: { user: null }, provenanceType: 'projected', visibility: { readers: [h.alice.id], admins: true, packs: [], shareable: false } });
+  const project = async (rounds: Array<{ round: number; verdict: string; meets: boolean | null; early_stop?: boolean }>, digest: string) => {
+    const artifact = await h.kit.artifacts.ingest({ bytes: canonicalBytes({ job: digest, sha256: 'e'.repeat(64), rows: [{ item, verdict: rounds.find(round => round.verdict === 'pass' || round.verdict === 'fail')?.verdict ?? 'none', accepted_as_fact: false, qualifier: { epistemic: 'model_judgment', marks: ['target_reported', 'report_for_dispatch', 'local_ops_not_excluded'] }, missing_facts: [] }], rounds }), mediaType: 'application/json', origin: { generated: { generator: 'dispatch@1', inputs: [] } }, author: { user: null }, provenanceType: 'projected', visibility: { readers: [h.alice.id], admins: true, packs: [], shareable: false } });
     const job: RunJob = { job: digest, verification_run: started.run, plan_run: started.run, verification_item: item, items: [item], sha256: 'e'.repeat(64), status: { job: digest, phase: 'complete', outcome: 'effective', frozen: false, events: 4, result: `src:${artifact.body.sha256}` }, ended: 'done', boundary_refused: false };
     return job;
   };
   const early = structuredClone(result);
-  await applyDispatchResults(ctx, record, early, [await project([{ round: 1, terminal: 'fail', meets: false }, { round: 2, terminal: 'pass', meets: true }, { round: 3, terminal: 'not_run', meets: null, early_stop: true }], 'a'.repeat(64))]);
+  await applyDispatchResults(ctx, record, early, [await project([{ round: 1, verdict: 'fail', meets: false }, { round: 2, verdict: 'pass', meets: true }, { round: 3, verdict: 'none', meets: null, early_stop: true }], 'a'.repeat(64))]);
   const earlyLayer = Object.values(early.partitions).flat().find(row => row.item === item)!.requirements.find(row => row.requirement === 'catalog')!.layers.find(layer => layer.layer === 'dynamic')!;
-  assert.equal(earlyLayer.terminal, 'pass');
+  assert.equal(earlyLayer.verdict, 'pass');
   assert.equal(earlyLayer.attribution, undefined);
   assert.match(earlyLayer.observation ?? '', /第 2 轮通过，按策略提前停，剩 1 轮未跑/);
   assert.equal((await h.kit.store.find({ kind: 'claim', key: 'runs.hypothesis.item', value: `${started.run}:${item}:catalog`, limit: 1 })).items.length, 0);
   frozen.repetition = { ...frozen.repetition, aggregation: 'all' };
   const missed = structuredClone(result);
-  await applyDispatchResults(ctx, record, missed, [await project([{ round: 1, terminal: 'pass', meets: true }, { round: 2, terminal: 'fail', meets: false }, { round: 3, terminal: 'pass', meets: true }], 'b'.repeat(64))]);
+  await applyDispatchResults(ctx, record, missed, [await project([{ round: 1, verdict: 'pass', meets: true }, { round: 2, verdict: 'fail', meets: false }, { round: 3, verdict: 'pass', meets: true }], 'b'.repeat(64))]);
   const missedRequirement = Object.values(missed.partitions).flat().find(row => row.item === item)!.requirements.find(row => row.requirement === 'catalog')!;
   const missedLayer = missedRequirement.layers.find(layer => layer.layer === 'dynamic')!;
-  assert.equal(missedLayer.terminal, 'fail');
+  assert.equal(missedLayer.verdict, 'fail');
   assert.equal(missedLayer.attribution, 'unattributed');
   assert.equal(missedLayer.intermittent, true);
   assert.match(missedRequirement.claims.find(claim => claim.statement.text.startsWith('目标报告：'))?.statement.text ?? '', /目标报告：3 次里/);
@@ -130,7 +130,7 @@ test('the runner exports the jobs of its run, with verdicts only from the dispat
   const map = await h.upload(h.alice, toyMap(standardDocument()));
   const run = (await h.service.startRun(h.alice, { pack: 'toy-review', product: 'Meadow', version: '10.6.1', build: 'Rel_MEADOW_10_6_1_7', inputs: { map: { reference: map } } }, h.call())).run!;
   const item = run.items[0].id, id = 'e'.repeat(64), workbook = 'f'.repeat(64), log = `src:${'1'.repeat(64)}`, deviceReturn = `src:${'2'.repeat(64)}`;
-  const rows = [{ item, dynamic_terminal: 'fail', accepted_as_fact: false, qualifier: { nature: 'judgment', marks: ['target_reported'] }, missing_facts: [], evidence: { log } }];
+  const rows = [{ item, verdict: 'fail', accepted_as_fact: false, qualifier: { epistemic: 'model_judgment', marks: ['target_reported'] }, missing_facts: [], evidence: { log } }];
   const ingest = (body: unknown, generator: string) => h.kit.artifacts.ingest({ bytes: canonicalBytes(body), mediaType: 'application/json', origin: { generated: { generator, inputs: [] } }, author: { user: null }, provenanceType: 'projected', visibility: { readers: [h.alice.id], admins: true, packs: [], shareable: false } });
   const own = await ingest({ job: id, sha256: workbook, rows }, 'dispatch@1');
   const forged = await ingest({ job: id, sha256: workbook, rows, note: 'not the dispatch service' }, 'synthetic@1');
@@ -151,7 +151,7 @@ test('a runner never receives an administrator-only result projection through jo
   const map=await h.upload(h.alice,toyMap(standardDocument()));
   const run=(await h.service.startRun(h.alice,{pack:'toy-review',product:'Meadow',version:'10.6.1',build:'Rel_MEADOW_10_6_1_7',inputs:{map:{reference:map}}},h.call())).run!;
   const id='c'.repeat(64),sha256='d'.repeat(64),item=run.items[0].id;
-  const row={item,dynamic_terminal:'no_verdict',accepted_as_fact:false,qualifier:{nature:'unknown',marks:['target_reported']},missing_facts:['synthetic restricted premise'],missing_fact:'synthetic restricted detail',next_action:'synthetic administrator action'};
+  const row={item,verdict:'inconc',accepted_as_fact:false,qualifier:{epistemic:'verified',marks:['target_reported']},missing_facts:['synthetic restricted premise'],missing_fact:'synthetic restricted detail',next_action:'synthetic administrator action'};
   const artifact=await h.kit.artifacts.ingest({bytes:canonicalBytes({job:id,sha256,rows:[row]}),mediaType:'application/json',origin:{generated:{generator:'dispatch@1',inputs:[]}},author:{user:null},provenanceType:'projected',visibility:{readers:[],admins:true,packs:[],shareable:false}});
   const job:RunJob={job:id,verification_run:run.run,verification_item:item,plan_run:run.run,items:[item],sha256,status:{job:id,phase:'complete',outcome:'effective',frozen:false,events:3,result:`src:${artifact.body.sha256}`},ended:'done',boundary_refused:false};
   assert.equal(await h.kit.artifacts.source(h.alice,artifact.body.sha256,{consumer:'function'}),null,'the caller cannot read the row source directly');

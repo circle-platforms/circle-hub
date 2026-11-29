@@ -136,7 +136,7 @@ test('device_down resolves cleanly finished items and names device and UTC minut
   const stop = runStop(value, declared(), ITEMS);
   const checks = ITEMS.map(id => reportOutcome(value, declared(), id, stop, parsed).check);
   assert.equal(checks[0].resolved, true);
-  assert.equal(checks[0].mapped_terminal, 'pass');
+  assert.equal(checks[0].mapped_verdict, 'pass');
   for (const unresolved of checks.slice(1)) {
     assert.equal(unresolved.resolved, false);
     assert.match(unresolved.missing_fact!, /dut1/);
@@ -148,7 +148,7 @@ test('device_down resolves cleanly finished items and names device and UTC minut
   const truncated = { ...report([{ case_id: ITEMS[0], result: 'PASS', log: closed(ITEMS[0]) }]), device_down: down };
   const partialChecks = ITEMS.slice(0, 2).map(id => reportOutcome(truncated, declared(), id, null, parsed).check);
   assert.equal(partialChecks[0].resolved, true);
-  assert.equal(partialChecks[0].mapped_terminal, 'pass');
+  assert.equal(partialChecks[0].mapped_verdict, 'pass');
   assert.equal(partialChecks[1].resolved, false);
   assert.match(partialChecks[1].missing_fact!, /dut1/);
   assert.match(partialChecks[1].missing_fact!, /03:47/);

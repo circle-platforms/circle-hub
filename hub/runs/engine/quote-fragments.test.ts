@@ -44,7 +44,7 @@ const submitQuote = async (h: Harness, map: string, quote: { text: string; refer
         { item: ITEM.c3, handling: 'handled', slots: { findings: [] } },
         { item: ITEM.c4, handling: 'handled', slots: { findings: [{ text: '期望来源引文', code: 'edge_case_gap', rank: 'major', quotes: [{ reference: topLevel, text: EXPECTED.c1 }], data: { expected_quote: { text: quote.text, reference } } }] } },
       ],
-      cross_item: [{ nature: 'judgment', statement: '一般', grounds: [], code: 'draft_level', rank: 'P4' }],
+      cross_item: [{ epistemic: 'model_judgment', statement: '一般', grounds: [], code: 'draft_level', rank: 'P4' }],
     };
   const answer = await h.service.submitResult(h.alice,submission,h.call());
   return {answer,run,submission};
@@ -74,10 +74,10 @@ test('a quote that appears only in slot data is checked against the bound source
   try {
     const findings = await quoteRun(h, map, { text: EXPECTED.c2, reference: '@c2expected' });
     // The requirement is an independent judgment: its static layer is a judgment; the two quote checks (the boundary's
-    // and the slot-data one) each support — the second proves the data-only reference was read and matched.
-    const quoteSupports = findings.claims.filter((c) => c.statement.verdict === 'support' && JSON.stringify(c.statement.data ?? {}).includes('逐字') === false && (c.statement.text ?? '').includes('逐字一致'));
+    // and the slot-data one) each pass — the second proves the data-only reference was read and matched.
+    const quoteSupports = findings.claims.filter((c) => c.statement.verdict === 'pass' && JSON.stringify(c.statement.data ?? {}).includes('逐字') === false && (c.statement.text ?? '').includes('逐字一致'));
     assert.equal(quoteSupports.length, 2, JSON.stringify(findings.claims.map((c) => c.statement)));
-    assert.ok(findings.claims.every((c) => c.statement.verdict !== 'refute' && c.statement.verdict !== 'unknown'), JSON.stringify(findings.claims.map((c) => c.statement)));
+    assert.ok(findings.claims.every((c) => c.statement.verdict !== 'fail' && c.statement.verdict !== 'inconc' && c.statement.verdict !== 'error'), JSON.stringify(findings.claims.map((c) => c.statement)));
   } finally {
     await h.close();
   }
@@ -88,8 +88,8 @@ test('the same slot-data quote, not verbatim, is refuted with QUOTE_MISMATCH', {
   try {
     const findings = await quoteRun(h, map, { text: `${EXPECTED.c2}？`, reference: '@c2expected' });
     const layer = findings.layers.find((l) => l.layer === 'static')!;
-    assert.equal(layer.terminal, 'violation', JSON.stringify(findings.layers));
-    assert.ok(findings.claims.some((c) => c.statement.verdict === 'refute' && (c.statement as { code?: string }).code === 'QUOTE_MISMATCH'), JSON.stringify(findings.claims.map((c) => c.statement)));
+    assert.equal(layer.verdict, 'fail', JSON.stringify(findings.layers));
+    assert.ok(findings.claims.some((c) => c.statement.verdict === 'fail' && (c.statement as { code?: string }).code === 'QUOTE_MISMATCH'), JSON.stringify(findings.claims.map((c) => c.statement)));
   } finally {
     await h.close();
   }
@@ -100,8 +100,8 @@ test('a quote whose source is not an input of this run is refuted', { skip }, as
   try {
     const findings = await quoteRun(h, map, { text: '随便什么文字', reference: `src:${'f'.repeat(64)}/kityminder@1/n/docq7/c1aaaaaaaaaa` });
     const layer = findings.layers.find((l) => l.layer === 'static')!;
-    assert.equal(layer.terminal, 'violation', JSON.stringify(findings.layers));
-    const refute = findings.claims.find((c) => c.statement.verdict === 'refute')!;
+    assert.equal(layer.verdict, 'fail', JSON.stringify(findings.layers));
+    const refute = findings.claims.find((c) => c.statement.verdict === 'fail')!;
     assert.match(refute.statement.text, /不是这次运行的输入/);
     assert.equal(refute.statement.code,'QUOTE_MISMATCH');
     assert.equal(refute.statement.data?.why,'not_bound');
@@ -115,8 +115,8 @@ test('a selector that resolves to no fragment of a bound source is refuted as �
   try {
     const findings = await quoteRun(h, map, { text: '随便什么文字', reference: `${map}/kityminder@1/n/docq7/nope` });
     const layer = findings.layers.find((l) => l.layer === 'static')!;
-    assert.equal(layer.terminal, 'violation', JSON.stringify(findings.layers));
-    const refute = findings.claims.find((c) => c.statement.verdict === 'refute')!;
+    assert.equal(layer.verdict, 'fail', JSON.stringify(findings.layers));
+    const refute = findings.claims.find((c) => c.statement.verdict === 'fail')!;
     assert.match(refute.statement.text, /片段不存在/);
     assert.equal(refute.statement.code,'QUOTE_MISMATCH');
     assert.equal(refute.statement.data?.why,'no_fragment');
@@ -152,19 +152,19 @@ test('two data-only quote rows over one reference resolve once per evaluation', 
             { text: '期望来源引文二', code: 'coverage_gap', rank: 'major', quotes: [{ reference, text: EXPECTED.c1 }], data: { expected_quote: { text: '命令 zone set', reference: dataReference } } },
           ] } },
         ],
-        cross_item: [{ nature: 'judgment', statement: '一般', grounds: [], code: 'draft_level', rank: 'P4' }],
+        cross_item: [{ epistemic: 'model_judgment', statement: '一般', grounds: [], code: 'draft_level', rank: 'P4' }],
       },
       h.call(),
     );
     assert.equal(answer.acceptance, 'accepted', JSON.stringify(answer.errors));
     const row = Object.values(answer.result!.partitions).flat().find((it) => it.item === ITEM.c4)!;
-    // Both rows over the one reference are checked (four quote supports: two rows x two checks) with no refute or
+    // Both rows over the one reference are checked (four quote passes: two rows x two checks) with no fail or
     // unknown — one parse served them all.
     const findings = row.requirements.find((r) => r.requirement === 'findings')!;
-    const quoteSupports = findings.claims.filter((c) => c.statement.verdict === 'support' && (c.statement.text ?? '').includes('逐字一致'));
+    const quoteSupports = findings.claims.filter((c) => c.statement.verdict === 'pass' && (c.statement.text ?? '').includes('逐字一致'));
     assert.equal(reads,1,'the data-only reference is resolved once across both rows and checks');
     assert.equal(quoteSupports.length, 4, JSON.stringify(findings.claims.map((c) => c.statement)));
-    assert.ok(findings.claims.every((c) => c.statement.verdict !== 'refute' && c.statement.verdict !== 'unknown'));
+    assert.ok(findings.claims.every((c) => c.statement.verdict !== 'fail' && c.statement.verdict !== 'inconc' && c.statement.verdict !== 'error'));
   } finally {
     await h.close();
   }
@@ -179,10 +179,10 @@ test('a tree reference whose root is the run\'s locked root is checked: verbatim
     const treeRef = `tree:${lockedRoot}/zone/set`;
     // The fake tree reader answers the text 命令 zone set for a catalog path; quote it verbatim.
     const findings = await quoteRun(h, map, { text: '命令 zone set', reference: treeRef });
-    assert.equal(findings.claims.filter(c => c.statement.verdict === 'support' && c.statement.text.includes('逐字一致')).length,2);
-    assert.ok(!findings.claims.some(c => c.statement.verdict === 'refute' || c.statement.verdict === 'unknown'));
+    assert.equal(findings.claims.filter(c => c.statement.verdict === 'pass' && c.statement.text.includes('逐字一致')).length,2);
+    assert.ok(!findings.claims.some(c => c.statement.verdict === 'fail' || c.statement.verdict === 'inconc' || c.statement.verdict === 'error'));
     const bad = await quoteRun(h, map, { text: '命令 zone set？', reference: treeRef });
-    assert.ok(bad.claims.some((c) => c.statement.verdict === 'refute' && (c.statement as { code?: string }).code === 'QUOTE_MISMATCH'), JSON.stringify(bad.claims.map((c) => c.statement)));
+    assert.ok(bad.claims.some((c) => c.statement.verdict === 'fail' && (c.statement as { code?: string }).code === 'QUOTE_MISMATCH'), JSON.stringify(bad.claims.map((c) => c.statement)));
   } finally {
     await h.close();
   }
@@ -194,7 +194,7 @@ test('a tree reference whose root is not the run\'s locked root is refuted', { s
     const map = await h.upload(h.alice, toyMap(standardDocument()));
     const otherRoot = ROOTS.grove105;
     const findings = await quoteRun(h, map, { text: '随便什么文字', reference: `tree:${otherRoot}/zone/set` });
-    const refute = findings.claims.find((c) => c.statement.verdict === 'refute');
+    const refute = findings.claims.find((c) => c.statement.verdict === 'fail');
     assert.ok(refute !== undefined, JSON.stringify(findings.claims.map((c) => c.statement)));
     assert.match(refute.statement.text, /不是这次运行的输入/);
     assert.equal(refute.statement.code,'QUOTE_MISMATCH');
@@ -212,10 +212,10 @@ test('an out of scope record reference is refuted with a binding remedy', { skip
     const stranger = 'e'.repeat(64);
     const findings = await quoteRun(h, map, { text: '随便什么文字', reference: `rec:${stranger}#/body/x` });
     const layer = findings.layers.find((l) => l.layer === 'static')!;
-    assert.equal(layer.terminal, 'violation', JSON.stringify(findings.layers));
+    assert.equal(layer.verdict, 'fail', JSON.stringify(findings.layers));
     assert.ok(findings.claims.some(c => c.statement.code === 'QUOTE_MISMATCH'));
-    assert.ok(findings.claims.some(c => c.statement.verdict === 'refute' && c.statement.data?.why === 'not_bound'));
-    const unknown = findings.claims.find((c) => c.statement.verdict === 'refute');
+    assert.ok(findings.claims.some(c => c.statement.verdict === 'fail' && c.statement.data?.why === 'not_bound'));
+    const unknown = findings.claims.find((c) => c.statement.verdict === 'fail');
     assert.ok(unknown !== undefined && /取不回|不可读|没有绑定|不是这次运行的输入/.test(unknown.statement.text), JSON.stringify(unknown?.statement));
   } finally {
     await h.close();
@@ -231,8 +231,8 @@ test('a readable record outside the run is refuted even when the quote matches',
   const reference=`rec:${record.digest}#/text`;
   for (const text of ['合成记录片段', '记录中没有的文字']) {
     const result = await quoteRun(h, map, { text, reference });
-    assert.ok(result.claims.some(c => c.statement.verdict === 'refute' && c.statement.data?.why === 'not_bound'));
-    assert.ok(!result.claims.some(c => c.statement.verdict === 'unknown'));
+    assert.ok(result.claims.some(c => c.statement.verdict === 'fail' && c.statement.data?.why === 'not_bound'));
+    assert.ok(!result.claims.some(c => c.statement.verdict === 'inconc' || c.statement.verdict === 'error'));
   }
 });
 
@@ -243,18 +243,18 @@ test('bound action records are checked but bound run records cannot serve as gro
   const action = await h.kit.store.put({ kind: 'action', schema: 'action@1', provenance: 'observed', body: { run: owner.run, text: '合成记录片段' } });
   const reference = `rec:${action.digest}#/text`;
   const good = await quoteRun(h, map, { text: '合成记录片段', reference }, `rec:${action.digest}`);
-  assert.equal(good.claims.filter(c => c.statement.verdict === 'support' && c.statement.text.includes('逐字一致')).length, 2);
+  assert.equal(good.claims.filter(c => c.statement.verdict === 'pass' && c.statement.text.includes('逐字一致')).length, 2);
   const wrong = await quoteRun(h, map, { text: '记录中没有的文字', reference }, `rec:${action.digest}`);
-  assert.ok(wrong.claims.some(c => c.statement.verdict === 'refute' && c.statement.code === 'QUOTE_MISMATCH'));
+  assert.ok(wrong.claims.some(c => c.statement.verdict === 'fail' && c.statement.code === 'QUOTE_MISMATCH'));
   const missing = await quoteRun(h, map, { text: '合成', reference: `rec:${action.digest}#/absent` }, `rec:${action.digest}`);
-  assert.ok(missing.claims.some(c => c.statement.verdict === 'refute' && c.statement.data?.why === 'no_fragment'));
+  assert.ok(missing.claims.some(c => c.statement.verdict === 'fail' && c.statement.data?.why === 'no_fragment'));
   const malformed = await quoteRun(h, map, { text: '合成', reference: 'src:bad' });
-  assert.ok(malformed.claims.some(c => c.statement.verdict === 'refute' && c.statement.data?.why === 'malformed'));
+  assert.ok(malformed.claims.some(c => c.statement.verdict === 'fail' && c.statement.data?.why === 'malformed'));
   const stored = await h.kit.store.find({ key: 'runs.id', value: owner.run, kind: 'run' });
   const runRef = `rec:${stored.items[0].digest}`;
   const forbidden = await quoteRun(h, map, { text: owner.run, reference: `${runRef}#/run` }, runRef);
-  assert.ok(forbidden.claims.some(c => c.statement.verdict === 'refute' && c.statement.data?.why === 'not_groundable'));
-  assert.ok(!forbidden.claims.some(c => c.statement.verdict === 'unknown'));
+  assert.ok(forbidden.claims.some(c => c.statement.verdict === 'fail' && c.statement.data?.why === 'not_groundable'));
+  assert.ok(!forbidden.claims.some(c => c.statement.verdict === 'inconc' || c.statement.verdict === 'error'));
 });
 
 test('standalone knowledge entries require a tree address', { skip }, async t => {
@@ -264,18 +264,18 @@ test('standalone knowledge entries require a tree address', { skip }, async t =>
     ? {text:'合成条目原文',mediaType:'text/plain',readTier:'model_readable' as const,grounds:[]}
     : null}));
   const good=await quoteRun(h,map,{text:'合成条目原文',reference:`entry:${entry}`});
-  assert.ok(good.claims.some(c=>c.statement.verdict==='refute' && c.statement.data?.why==='entry_unaddressed'));
-  assert.ok(!good.claims.some(c=>c.statement.verdict==='unknown'));
+  assert.ok(good.claims.some(c=>c.statement.verdict==='fail' && c.statement.data?.why==='entry_unaddressed'));
+  assert.ok(!good.claims.some(c=>c.statement.verdict==='inconc' || c.statement.verdict==='error'));
   const missing=await quoteRun(h,map,{text:'合成条目原文',reference:`entry:${'c'.repeat(64)}`});
-  assert.ok(missing.claims.some(c=>c.statement.verdict==='refute'));
-  assert.ok(!missing.claims.some(c=>c.statement.verdict==='unknown'));
+  assert.ok(missing.claims.some(c=>c.statement.verdict==='fail'));
+  assert.ok(!missing.claims.some(c=>c.statement.verdict==='inconc' || c.statement.verdict==='error'));
 });
 
 test('resolver codes refute parser and range failures even when the message never says 找不到', { skip }, async t => {
   const {h,map}=await open(); t.after(()=>h.close());
   for (const reference of [`${map}/absent@1/n/docq7/nope`,`${map}/kityminder@1/n/docq7/c1aaaaaaaaaae0:0-999999`]) {
     const result=await quoteRun(h,map,{text:'任意引文',reference});
-    const refute=result.claims.find(c=>c.statement.verdict==='refute');
+    const refute=result.claims.find(c=>c.statement.verdict==='fail');
     assert.ok(refute);
     assert.equal(refute.statement.code,'QUOTE_MISMATCH');
     assert.equal(refute.statement.data?.why,'no_fragment');
@@ -296,16 +296,16 @@ test('a locked tree preserves retained/empty grades and automatically recovers t
   }}));
   for (const [path,message] of [['/held',/含凭据，原文不可读/]] as const) {
     const result=await quoteRun(h,map,{text:'任意引文',reference:`tree:${ROOTS.meadow329}${path}`});
-    assert.ok(!result.claims.some(c=>c.statement.verdict==='refute'));
-    assert.ok(result.claims.some(c=>c.statement.verdict==='unknown' && message.test(c.statement.text)));
+    assert.ok(!result.claims.some(c=>c.statement.verdict==='fail'));
+    assert.ok(result.claims.some(c=>(c.statement.verdict==='inconc'||c.statement.verdict==='error') && message.test(c.statement.text)));
   }
   const recovered=await quoteRun(h,map,{text:'任意引文',reference:`tree:${ROOTS.meadow329}/offline`});
   assert.equal(offlineReads,3);
-  assert.ok(!recovered.claims.some(c=>c.statement.verdict==='unknown'||c.statement.verdict==='refute'));
+  assert.ok(!recovered.claims.some(c=>c.statement.verdict==='inconc'||c.statement.verdict==='error'||c.statement.verdict==='fail'));
   const empty=await quoteRun(h,map,{text:'任意引文',reference:`tree:${ROOTS.meadow329}/empty`});
-  assert.ok(empty.claims.some(c=>c.statement.verdict==='refute' && c.statement.data?.why==='no_fragment'));
+  assert.ok(empty.claims.some(c=>c.statement.verdict==='fail' && c.statement.data?.why==='no_fragment'));
   const missing=await quoteRun(h,map,{text:'任意引文',reference:`tree:${ROOTS.meadow329}/missing`});
-  const refute=missing.claims.find(c=>c.statement.verdict==='refute');
+  const refute=missing.claims.find(c=>c.statement.verdict==='fail');
   assert.ok(refute);
   assert.equal(refute.statement.code,'QUOTE_MISMATCH');
   assert.equal(refute.statement.data?.why,'no_fragment');
@@ -317,8 +317,8 @@ test('valid data-only references longer than 600 characters use the boundary len
   const reference=`tree:${ROOTS.meadow329}/${'long'.repeat(170)}`;
   assert.ok(reference.length > 600);
   const result=await quoteRun(h,map,{text:'知识树',reference});
-  assert.equal(result.claims.filter(c=>c.statement.verdict==='support' && c.statement.text.includes('逐字一致')).length,2);
-  assert.ok(!result.claims.some(c=>c.statement.verdict==='refute'||c.statement.verdict==='unknown'));
+  assert.equal(result.claims.filter(c=>c.statement.verdict==='pass' && c.statement.text.includes('逐字一致')).length,2);
+  assert.ok(!result.claims.some(c=>c.statement.verdict==='fail'||c.statement.verdict==='inconc'||c.statement.verdict==='error'));
 });
 
 test('a corrupted bound record preserves the integrity cause through Hub retry refusal and restoration', { skip }, async t => {
@@ -360,7 +360,7 @@ test('a source private to another account and a nonexistent hash have the same a
   assert.equal(answer.acceptance,'accepted',JSON.stringify(answer.errors));
   assert.ok(answer.result?.unavailable_references?.includes(reference));
   const requirement=Object.values(answer.result!.partitions).flat().find(item=>item.item===ITEM.c4)!.requirements.find(row=>row.requirement==='findings')!;
-  visible.push({layers:requirement.layers.map(layer=>[layer.layer,layer.terminal]),failures:requirement.claims.filter(claim=>claim.statement.verdict==='refute').map(claim=>[claim.statement.code,claim.statement.data?.why])});
+  visible.push({layers:requirement.layers.map(layer=>[layer.layer,layer.verdict]),failures:requirement.claims.filter(claim=>claim.statement.verdict==='fail').map(claim=>[claim.statement.code,claim.statement.data?.why])});
   const detail=await h.service.getRun(h.admin,answer.result!.run);assert.ok(detail?.latest,'the safe diagnostic result stays visible without exposing the referenced source');
   assert.ok(!JSON.stringify(detail).includes('private source bytes never disclosed'));
  }

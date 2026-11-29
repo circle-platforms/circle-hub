@@ -33,7 +33,7 @@ for(const operation of ['check','subject'])test(`exhausted ${operation} startup 
       if(args[1]?.some(arg=>String(arg).endsWith('/bootstrap.ts'))){launches++;throw Object.assign(new Error('SyntheticSpawnAdminOnly'),{code:'EAGAIN'});}
       return original(...args);
     }) as typeof original;syncBuiltinESMExports();
-    const submission={run:run.run,model:'synthetic-model',items:run.items.map(item=>({item:item.id,handling:'handled',slots:{findings:[]}})),cross_item:[{nature:'judgment',statement:'一般',grounds:[],code:'draft_level',rank:'P4'}]};
+    const submission={run:run.run,model:'synthetic-model',items:run.items.map(item=>({item:item.id,handling:'handled',slots:{findings:[]}})),cross_item:[{epistemic:'model_judgment',statement:'一般',grounds:[],code:'draft_level',rank:'P4'}]};
     const answer=await h.service.submitResult(h.alice,submission,h.call());
     assert.equal(answer.acceptance,'accepted');assert.equal(launches,3);
     const diagnostics=h.logs.map(entry=>entry.detail).join('\n');

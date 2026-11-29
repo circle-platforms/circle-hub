@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {after,before,test} from 'node:test';
 import {accepted,notAccepted,runRecord,RECOVERY,claim as fixtureClaim,sha} from '../../../contracts/src/fixtures.ts';
 import {ResultSummaryBody} from '../../../contracts/src/result-summary.ts';
-import {ValidationResult} from '../../../contracts/src/validation.ts';
+import {ValidationResult,ieee1044ForAttribution} from '../../../contracts/src/validation.ts';
 import {RunRecord} from '../../../contracts/src/run.ts';
 import {newId,withReadScope,IntegrityError,type StoredRecord} from '../../records/api.ts';
 import {runStatistics} from '../statistics.ts';
@@ -66,7 +66,7 @@ test('a result is stored with its summary, which says what the result says and n
  assert.equal((await h.kit.store.find({kind:'validation_result',key:INDEX.resultSummarized,value:'1',limit:5})).items.length,1);
  // A refused result is summarized too: it awaits, with nothing counted.
  const refused=await saveResult(h.kit.store,ValidationResult.parse({...notAccepted,run:run.run,submission:sha('synthetic refused')}),at(run));
- assert.deepEqual((await resultSummaryOf(h.kit.store,run.run,refused.digest))!.statistics,{result:'awaiting',pending:0,checks:[],blockers:[]});
+ assert.deepEqual((await resultSummaryOf(h.kit.store,run.run,refused.digest))!.statistics,{phase:'awaiting',summary:{verdict:'none',counts:{none:0,pass:0,inconc:0,fail:0,error:0},confirmed:false,unconfirmed_judgments:0},pending:0,checks:[],blockers:[]});
  // Not this run's result, and no result at all.
  assert.equal(await resultSummaryOf(h.kit.store,newId('run'),saved.digest),null);
  assert.equal(await resultSummaryOf(h.kit.store,run.run,sha('no such result')),null);
@@ -78,7 +78,7 @@ for(const withSummary of [true,false])test(`the statistics of a run ${withSummar
  const input=await h.kit.artifacts.ingest({bytes:Buffer.from('合成统计原件'),mediaType:'text/plain',origin:{read:{object:'synthetic:document:statistics-summary'}},author:{user:null},provenanceType:'observed',visibility:{readers:[h.alice.id,h.bob.id],admins:true,packs:[],shareable:false}});
  const run=RunRecord.parse({...runRecord,run:newId('run'),runner:h.alice.id,pack:`${h.review.pack.id}@${h.review.pack.version}`,pack_digest:h.review.pack.digest,requirements:[],sources:[{reference:'src:'+input.body.sha256,artifact:input.digest,role:'subject'}],items:[],target_basis:[],client_key:'synthetic-statistics-summary-'+withSummary});
  const stored=await putRun(h.kit.store,run,at(run));
- const result=ValidationResult.parse({...accepted,run:run.run,submission:stored.digest,cross_item:[],partitions:{delivered:[{item:'synthetic-item',label:'合成未知',location:'src:'+input.body.sha256,requirements:[{requirement:'synthetic',status:'pending',claims:[],layers:[{layer:'static',terminal:'unchecked',reason:'check_error',...RECOVERY,exit:{...RECOVERY.exit,audience:{user:h.alice.id}}}]}]}],rejected:[],incomplete:[],quarantined:[]}});
+ const result=ValidationResult.parse({...accepted,run:run.run,submission:stored.digest,cross_item:[],partitions:{accepted:[{item:'synthetic-item',label:'合成未知',location:'src:'+input.body.sha256,requirements:[{requirement:'synthetic',status:'pending',claims:[],layers:[{layer:'static',verdict:'error',reason:'check_error',...RECOVERY,exit:{...RECOVERY.exit,audience:{user:h.alice.id}},...ieee1044ForAttribution('producer_error')}]}]}],rejected:[],pending:[],quarantined:[]}});
  await write(result,at(run));await h.kit.authorizations.share(h.admin,run.run,[h.bob.id]);
  const compare=async()=>{for(const by of [h.alice,h.bob,h.admin]){
   const full=await withReadScope(()=>h.service.getRunSummary!(by,run.run));
@@ -90,13 +90,13 @@ for(const withSummary of [true,false])test(`the statistics of a run ${withSummar
  assert.equal((await h.service.getRunStatistics!(h.alice,run.run))!.pending,1);
  // A later result resting on a ground only the runner may read: the others have no current result, and are not told why.
  const secret=await h.kit.artifacts.ingest({bytes:Buffer.from('合成私人结论依据'),mediaType:'text/plain',origin:{upload:{session:null}},author:{user:h.alice.id},provenanceType:'declared',visibility:{readers:[h.alice.id],admins:false,packs:[],shareable:false}});
- const hidden=structuredClone(result);hidden.submission='a'.repeat(64);hidden.partitions.delivered[0].location='src:'+secret.body.sha256;
+ const hidden=structuredClone(result);hidden.submission='a'.repeat(64);hidden.partitions.accepted[0].location='src:'+secret.body.sha256;
  await write(hidden,at(run));await compare();
- assert.equal((await h.service.getRunStatistics!(h.admin,run.run))!.result,'awaiting');
- assert.equal((await h.service.getRunStatistics!(h.alice,run.run))!.result,'delivered_pending');
+ assert.equal((await h.service.getRunStatistics!(h.admin,run.run))!.phase,'awaiting');
+ assert.equal((await h.service.getRunStatistics!(h.alice,run.run))!.phase,'completed');
  // A refused result after it changes nothing: the newest accepted one still counts.
  await write(ValidationResult.parse({...notAccepted,run:run.run,submission:'b'.repeat(64)}),at(run));await compare();
- assert.equal((await h.service.getRunStatistics!(h.alice,run.run))!.result,'delivered_pending');
+ assert.equal((await h.service.getRunStatistics!(h.alice,run.run))!.phase,'completed');
  await h.kit.authorizations.unshare(h.admin,run.run,h.bob.id);
  assert.equal(await h.service.getRunStatistics!(h.bob,run.run),null);
  assert.equal(await h.service.getRunStatistics!(h.admin,newId('run')),null);
@@ -108,15 +108,15 @@ test('a summary is verified when it is read, cannot be replaced by a later one, 
  const h=await openHarness(pg);t.after(h.close);
  const run=RunRecord.parse({...runRecord,run:newId('run'),runner:h.alice.id,pack:`${h.review.pack.id}@${h.review.pack.version}`,pack_digest:h.review.pack.digest,requirements:[],sources:[],items:[],target_basis:[],client_key:'synthetic-summary-integrity'});
  const record=await putRun(h.kit.store,run,at(run));
- const result=ValidationResult.parse({...accepted,run:run.run,submission:record.digest,cross_item:[],partitions:{delivered:[{item:'synthetic',label:'合成',location:'src:'+'a'.repeat(64),requirements:[{requirement:'synthetic',status:'satisfied',claims:[fixtureClaim],layers:[{layer:'static',terminal:'pass'}]}]}],rejected:[],incomplete:[],quarantined:[]}});
+ const result=ValidationResult.parse({...accepted,run:run.run,submission:record.digest,cross_item:[],partitions:{accepted:[{item:'synthetic',label:'合成',location:'src:'+'a'.repeat(64),requirements:[{requirement:'synthetic',status:'satisfied',claims:[fixtureClaim],layers:[{layer:'static',verdict:'pass'}]}]}],rejected:[],pending:[],quarantined:[]}});
  const written=await saveResult(h.kit.store,result,at(run));
  const summary=(await h.kit.store.find<ResultSummaryBody>({kind:'result_summary',key:INDEX.summaryResult,value:written.digest,limit:1})).items[0];
  const expected=runStatistics({run:{...run,requirements:[]},latest:{record:written.digest,result},production:null});
  assert.deepEqual(await h.service.getRunStatistics!(h.alice,run.run),expected);
- assert.equal(expected.result,'passed');
+ assert.equal(expected.phase,'completed');
 
  // A record appended later that claims to summarize the same result with other figures is not the one that is read.
- const forged={...summary.body,statistics:{result:'rejected' as const,pending:0,checks:[],blockers:[]}};
+ const forged={...summary.body,statistics:{phase:'completed' as const,disposition:'rejected' as const,summary:summary.body.statistics.summary,pending:0,checks:[],blockers:[]}};
  await h.kit.store.put({kind:'result_summary',schema:'result-summary@1',provenance:'projected',body:forged,index:[{key:INDEX.summaryResult,value:written.digest}]});
  assert.deepEqual(await h.service.getRunStatistics!(h.alice,run.run),expected);
  // A summary filed under a result it does not name, or naming another run, is not used: the result itself is read.
@@ -125,7 +125,7 @@ test('a summary is verified when it is read, cannot be replaced by a later one, 
  await h.kit.store.put({kind:'result_summary',schema:'result-summary@1',provenance:'projected',body:forged,index:[{key:INDEX.summaryResult,value:bare.digest}]});
  await h.kit.store.put({kind:'result_summary',schema:'result-summary@1',provenance:'projected',body:{...forged,result:bare.digest},index:[{key:INDEX.summaryResult,value:bare.digest}]});
  const {value:answered,results}=await resultsRead(h,()=>h.service.getRunStatistics!(h.alice,stray.run));
- assert.equal(answered!.result,'passed');assert.ok(results>0,'read from the result');
+ assert.equal(answered!.phase,'completed');assert.ok(results>0,'read from the result');
 
  const database=new Database(createPool(h.kit.database,1));t.after(()=>database.end());
  const corrupt=async(sql:string,digest:string)=>{await database.transaction(async tx=>{await database.query("SET LOCAL session_replication_role='replica'",[],tx);await database.query(sql,[digest],tx);});};
@@ -135,7 +135,7 @@ test('a summary is verified when it is read, cannot be replaced by a later one, 
  await assert.rejects(h.service.getRunSummary!(h.alice,run.run),IntegrityError);
  await assert.rejects(h.service.getRun(h.alice,run.run),IntegrityError);
  // The summary altered: the statistics refuse it, as they refuse an altered result that has no summary.
- await corrupt("UPDATE records SET body=replace(body,'\"passed\"','\"rejected\"') WHERE digest=$1",summary.digest);
+ await corrupt("UPDATE records SET body=replace(body,'\"completed\"','\"held\"') WHERE digest=$1",summary.digest);
  await assert.rejects(h.service.getRunStatistics!(h.alice,run.run),IntegrityError);
 });
 
@@ -181,7 +181,7 @@ test('a request is shown to a reader by the summary of the result that issued it
  await putRun(h.kit.store,run,at(run));await h.kit.authorizations.share(h.admin,run.run,[h.bob.id]);
  const requests=createRequestService(h.kit);
  const issue=async(label:string,location:string,summarized:boolean)=>{
-  const result=ValidationResult.parse({...accepted,run:run.run,submission:sha('synthetic issuing '+label),cross_item:[],partitions:{delivered:[{item:'synthetic',label:'合成',location,requirements:[{requirement:'synthetic',status:'satisfied',claims:[],layers:[{layer:'static',terminal:'pass'}]}]}],rejected:[],incomplete:[],quarantined:[]}});
+  const result=ValidationResult.parse({...accepted,run:run.run,submission:sha('synthetic issuing '+label),cross_item:[],partitions:{accepted:[{item:'synthetic',label:'合成',location,requirements:[{requirement:'synthetic',status:'satisfied',claims:[],layers:[{layer:'static',verdict:'pass'}]}]}],rejected:[],pending:[],quarantined:[]}});
   if(summarized)await saveResult(h.kit.store,result,at(run));else await putResult(h.kit.store,result,at(run));
   return (await requests.write({run:run.run,source:result.submission,kind:'repair',audience:h.alice.id,due:'2026-10-21T00:00:00.000Z',missing:'合成缺口 '+label,next_action:'原样重交',code:'not_covered'})).digest;
  };
@@ -220,7 +220,7 @@ test('the statistics read in the page\'s own scope: the run a page listed is not
   const listed=await h.service.listRuns(h.alice,{limit:10,requests:false});
   assert.ok(listed.items.some(run=>run.run===withSummary.run.run));
   const first=await h.service.getRunStatistics!(h.alice,withSummary.run.run);
-  assert.equal(first!.result,runStatistics({run:{...withSummary.run,requirements:[]},latest:{record:withSummary.written.digest,result:withSummary.result},production:null}).result);
+  assert.equal(first!.phase,runStatistics({run:{...withSummary.run,requirements:[]},latest:{record:withSummary.written.digest,result:withSummary.result},production:null}).phase);
   // What the statistics read stays in the page's scope: asked again for the same task, nothing is asked of the database.
   const original=Database.prototype.query;let queries=0;
   Database.prototype.query=(async function(this:Database,...args:Parameters<typeof original>){queries++;return original.apply(this,args);}) as typeof original;

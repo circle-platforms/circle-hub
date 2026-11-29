@@ -94,7 +94,7 @@ export function judgmentClaim(input: JudgmentClaimInput): Claim {
       ...(input.data !== undefined ? { data: input.data } : {}),
     },
     qualifier: {
-      nature: 'judgment',
+      epistemic: 'model_judgment',
       provenance: 'declared',
       basis_rank: 'judgment',
       ...(input.sourceRole !== undefined ? { source_role: input.sourceRole } : {}),
@@ -137,15 +137,15 @@ export interface FactClaimInput {
 }
 
 /**
- * A Hub fact from a check outcome: support, refute or unknown with the outcome's statement, data and grounds (V01 R[4]). An
- * unknown outcome is not on the basis lattice (A02: a claim without grounds is unknown), so it carries no basis rank and
+ * A Hub fact from a check outcome: pass, fail, inconc, error or none with the outcome's statement, data and grounds (V01 R[4]). An
+ * unresolved outcome is not on the basis lattice (A02: a claim without grounds is unresolved), so it carries no basis rank and
  * nothing it would be conditional on.
  */
 export function factClaim(input: FactClaimInput): Claim {
   const o = input.outcome;
-  const known = o.verdict !== 'unknown';
+  const resolved = o.verdict === 'pass' || o.verdict === 'fail';
   const basis: BasisRank = input.overClaims ? 'rule_over_claims' : 'rule_over_observation';
-  const conditional = known && (input.overClaims || input.runtime?.admitted === false);
+  const conditional = resolved && (input.overClaims || input.runtime?.admitted === false);
   const unestablished = input.runtime !== undefined ? !input.runtime.admitted : input.discrimination;
   // Vocabulary order (QUALIFIER_MARK), deduplicated: the marks the run adds and the check's own sample marks.
   const marks = unique<QualifierMark>([...(conditional ? ['conditional_on_judgment' as const] : []), ...(unestablished ? ['discrimination_not_established' as const] : []), ...(input.sampleMarks ?? []),...(input.coverage?.complete===false?['partial' as const]:[])]).sort(
@@ -163,9 +163,9 @@ export function factClaim(input: FactClaimInput): Claim {
       ...(input.runtime ? {data:{...o.data,admission:input.runtime.admission}} : o.data !== undefined ? { data: o.data } : {}),
     },
     qualifier: {
-      nature: known ? 'fact' : 'unknown',
+      epistemic: 'verified',
       provenance: 'projected',
-      ...(known ? { basis_rank: basis } : {}),
+      ...(resolved ? { basis_rank: basis } : {}),
       source_role: input.judges,
       marks,
       ...(input.coverage?{coverage:input.coverage}:{}),

@@ -71,7 +71,7 @@ async function service(s: JobCommandSession, requireKey = true): Promise<Dispatc
 function output(s: JobCommandSession, state: JobStatus): void {
   s.out(`阶段 ${state.phase}；码 ${state.outcome}（${labelOf('effect_outcome', state.outcome)}）；作业摘要 ${state.job}；冻结 ${Number(state.frozen)}；动作 ${state.events}`);
   if(state.qualifier_marks?.length)s.out('判定限定：'+state.qualifier_marks.map(mark=>labelOf('qualifier_mark',mark)).join('、'));
-  for (const round of state.rounds ?? []) s.out(`第 ${round.round} 轮 ${labelOf('dynamic_terminal', round.terminal)}${round.reason ? `；${labelOf('reason', round.reason)}` : ''}`);
+  for (const round of state.rounds ?? []) s.out(`第 ${round.round} 轮 ${labelOf('verdict', round.verdict)}${round.reason ? `；${labelOf('reason', round.reason)}` : ''}`);
   for(const request of state.requests ?? [])s.out(`待终结请求 ${request.id}；问题摘要 ${request.question_sha256 ?? '历史未记录'}；期限 ${request.deadline ?? '历史未记录'}`);
   if(state.marks?.length)s.out(`效果标记：${state.marks.map(mark=>labelOf('effect_mark',mark)).join('、')}`);
   if(state.disposition)s.out(`处置：${labelOf('disposition',state.disposition)}；决定人 ${state.decided_by ?? '未记录'}；时间 ${state.decided_at ?? '未记录'}`);
@@ -270,7 +270,7 @@ export async function jobCommand(s: JobCommandSession, args: readonly string[]):
     s.out('只读诊断范围：第 3 款放行条件和租约覆盖；派发时仍须完整重核九款');
     for(const check of report.checks)s.out(JSON.stringify(check));
     for(const row of report.rows){s.out(JSON.stringify({row_sha256:row.row_sha256,applicable:row.applicable}));for(const check of row.checks)s.out(JSON.stringify(check));}
-    for(const gap of report.no_verdict)s.out(`无判定前提 ${gap.premise}；缺事实：${gap.missing_fact}；下一步：${gap.next_action}`);
+    for(const gap of report.unresolved)s.out(`无判定前提 ${gap.premise}；缺事实：${gap.missing_fact}；下一步：${gap.next_action}`);
     if(report.lease_coverage)s.out(JSON.stringify(report.lease_coverage));
     s.out(`放行条件满足 ${Number(report.satisfied)}`);
     const covered=report.lease_coverage?.satisfied;

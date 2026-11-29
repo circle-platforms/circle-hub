@@ -47,7 +47,7 @@ describe('shared quotation vectors', () => {
         sources: { text: (ref) => (ref === reference ? v.fragment : undefined) },
         context: {},
       });
-      assert.equal(outcome.verdict, v.match ? 'support' : 'refute', v.note);
+      assert.equal(outcome.verdict, v.match ? 'pass' : 'fail', v.note);
       if (!v.match) assert.equal(outcome.code, 'QUOTE_MISMATCH');
       assert.deepEqual(outcome.grounds, [reference]);
     }
@@ -65,9 +65,9 @@ describe('shared quotation vectors', () => {
     assert.deepEqual(
       outcomes.map((o) => [o.verdict, o.reason ?? o.code]),
       [
-        ['unknown', 'missing_input'],
-        ['refute', 'QUOTE_MISMATCH'],
-        ['unknown', 'missing_input'],
+        ['inconc', 'missing_input'],
+        ['fail', 'QUOTE_MISMATCH'],
+        ['inconc', 'missing_input'],
       ],
     );
   });
@@ -107,13 +107,13 @@ it('checks a shared MiB fragment across many quotations', { timeout: 60_000 }, (
   const check = (fragment: string, quotes: string[]) =>
     quoteInterpreter.run({ interpreter: 'quote@1', table, subject: { quotes: quotes.map((text) => ({ text, reference })) }, sources: { text: () => fragment }, context: {} });
   const outcomes = check(fragmentOf(1 << 20), Array.from({ length: 100 }, (_, i) => `absent${i}`));
-  assert.equal(outcomes.length, 100); assert.ok(outcomes.every(o => o.verdict === 'refute'));
+  assert.equal(outcomes.length, 100); assert.ok(outcomes.every(o => o.verdict === 'fail'));
   // A quotation found at the start of the fragment costs the same however long the fragment is: eight times the fragment
   // may cost at most twice as much, while reading or normalizing the whole fragment for each quotation would cost eight
   // times as much. That cost stays under the noise floor, where the ratio is not judged, and per-quotation work on the
   // whole fragment lifts it above. An absent quotation is searched through the whole fragment by nature, so its cost
   // grows with the fragment either way. A growth ratio does not depend on how fast or busy the runner is.
   const present = Array.from({ length: 100 }, () => 'alpha beta');
-  assert.ok(check(fragmentOf(1 << 20), present).every(o => o.verdict === 'support'));
+  assert.ok(check(fragmentOf(1 << 20), present).every(o => o.verdict === 'pass'));
   t.diagnostic(describeGrowth('present quotations', assertLinearGrowth('present quotations', fragmentOf, (fragment) => check(fragment, present), { small: 1 << 17, maxRatio: 2 })));
 });

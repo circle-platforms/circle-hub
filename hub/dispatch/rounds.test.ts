@@ -36,7 +36,7 @@ async function intents(c: Fixture) {
 async function reportOf(c: Fixture, reference: string) {
   const source = await c.kit.artifacts.source(c.owner, reference.slice(4));
   assert.ok(source?.bytes);
-  return JSON.parse(new TextDecoder().decode(source.bytes)) as { rounds: Array<{ round: number; terminal: string; reason?: string; early_stop?: boolean; meets?: boolean | null }> };
+  return JSON.parse(new TextDecoder().decode(source.bytes)) as { rounds: Array<{ round: number; verdict: string; reason?: string; early_stop?: boolean; meets?: boolean | null }> };
 }
 
 async function openCertified(options: { aggregation?: Aggregation; count?: number; fresh_context?: boolean; baseline_first?: boolean; window_seconds?: number; outcomes?: string[]; failVersion?: number; dirtyResidueRead?: number; onSubmit?: () => Promise<void>; onStatus?: () => Promise<void> } = {}) {
@@ -82,7 +82,7 @@ test('one dispatch runs each frozen round through its own intent', { timeout: 60
   assert.equal(c.calls.filter(name => name === 'send_blob').length, 3);
   assert.equal(state.outcome, 'effective');
   assert.deepEqual(state.rounds?.map(round => round.round), [1, 2, 3]);
-  assert.deepEqual(state.rounds?.map(round => round.terminal), ['pass', 'pass', 'pass']);
+  assert.deepEqual(state.rounds?.map(round => round.verdict), ['pass', 'pass', 'pass']);
   const written = await intents(c);
   assert.equal(written.length, 3);
   assert.deepEqual(written.map(row => row.body.detail.round), [1, 2, 3]);
@@ -98,7 +98,7 @@ test('first pass stops at the second round and keeps the unrun round in the deno
   const c = await openCertified({ aggregation: 'first_pass', outcomes: ['bad', 'good'] }); t.after(() => c.close());
   const state = await c.service.dispatch(c.admin, c.run, c.executor.id);
   assert.equal(c.calls.filter(name => name === 'send_blob').length, 2);
-  assert.deepEqual(state.rounds?.map(round => [round.round, round.terminal]), [[1, 'fail'], [2, 'pass'], [3, 'not_run']]);
+  assert.deepEqual(state.rounds?.map(round => [round.round, round.verdict]), [[1, 'fail'], [2, 'pass'], [3, 'none']]);
   assert.match(state.reason ?? '', /第 2 轮通过，按策略提前停，剩 1 轮未跑/);
   const report = await reportOf(c, state.result!);
   assert.equal(report.rounds.filter(round => round.early_stop).length, 1);
@@ -118,21 +118,21 @@ test('fresh context takes a distinct lease for each round', { timeout: 60000 }, 
   assert.equal(c.endpoint.calls.filter(call => call.method === 'initialize').length, 3);
 });
 
-test('a failed baseline round is not_run and does not count as a failure', { timeout: 60000 }, async t => {
+test('a failed baseline round is none and does not count as a failure', { timeout: 60000 }, async t => {
   const c = await openCertified({ baseline_first: true, failVersion: 3 }); t.after(() => c.close());
   const state = await c.service.dispatch(c.admin, c.run, c.executor.id);
   const rounds = state.rounds ?? [];
-  assert.deepEqual(rounds.map(round => round.terminal), ['pass', 'not_run', 'pass']);
+  assert.deepEqual(rounds.map(round => round.verdict), ['pass', 'none', 'pass']);
   assert.equal(rounds[1]?.reason, 'integrity_unproven');
   assert.equal((await intents(c)).some(row => row.body.detail.round === 2), false);
   assert.equal(c.calls.filter(name => name === 'send_blob').length, 2);
 });
 
-test('residue found at a later round\'s baseline makes that round not_run, like any other baseline mismatch', { timeout: 60000 }, async t => {
+test('residue found at a later round\'s baseline makes that round none, like any other baseline mismatch', { timeout: 60000 }, async t => {
   const c = await openCertified({ baseline_first: true, dirtyResidueRead: 5 }); t.after(() => c.close());
   const state = await c.service.dispatch(c.admin, c.run, c.executor.id);
   const rounds = state.rounds ?? [];
-  assert.deepEqual(rounds.map(round => round.terminal), ['pass', 'not_run', 'pass']);
+  assert.deepEqual(rounds.map(round => round.verdict), ['pass', 'none', 'pass']);
   assert.equal(rounds[1]?.reason, 'integrity_unproven');
   assert.equal((await intents(c)).some(row => row.body.detail.round === 2), false);
   assert.equal(c.calls.filter(name => name === 'send_blob').length, 2);
@@ -146,7 +146,7 @@ test('a round outside the window stays in the denominator as budget_exhausted', 
   t.after(() => c.close());
   const state = await c.service.dispatch(c.admin, c.run, c.executor.id);
   assert.equal(c.calls.filter(name => name === 'send_blob').length, 1);
-  assert.deepEqual(state.rounds?.map(round => [round.round, round.terminal, round.reason ?? null]), [[1, 'pass', null], [2, 'not_run', 'budget_exhausted'], [3, 'not_run', 'budget_exhausted']]);
+  assert.deepEqual(state.rounds?.map(round => [round.round, round.verdict, round.reason ?? null]), [[1, 'pass', null], [2, 'none', 'budget_exhausted'], [3, 'none', 'budget_exhausted']]);
   const report = await reportOf(c, state.result!);
   assert.equal(report.rounds.length, 3);
 });
@@ -157,16 +157,16 @@ test('an ended round with a pending report pauses readback without starting anot
   install(c, policy(2, 'all'));
   await certify(c);
   const state = await c.service.dispatch(c.admin, c.run, c.executor.id);
-  assert.equal(state.report_pending,true);assert.deepEqual(state.rounds?.map(round=>round.terminal),['no_verdict']);assert.equal(c.calls.filter(name=>name==='send_blob').length,1);
+  assert.equal(state.report_pending,true);assert.deepEqual(state.rounds?.map(round=>round.verdict),['inconc']);assert.equal(c.calls.filter(name=>name==='send_blob').length,1);
   const report = await reportOf(c, state.result!);
-  assert.ok(report.rounds.every(round => round.terminal === 'no_verdict' && (round as { lost?: boolean }).lost === true));
+  assert.ok(report.rounds.every(round => round.verdict === 'inconc' && (round as { lost?: boolean }).lost === true));
 });
 
-test('an uncertified result ownership premise makes every round no_verdict', { timeout: 60000 }, async t => {
+test('an uncertified result ownership premise makes every round inconc', { timeout: 60000 }, async t => {
   const c = await openCertified(); t.after(() => c.close());
   await certify(c, false);
   const state = await c.service.dispatch(c.admin, c.run, c.executor.id);
-  assert.deepEqual(state.rounds?.map(round => round.terminal), ['no_verdict', 'no_verdict', 'no_verdict']);
+  assert.deepEqual(state.rounds?.map(round => round.verdict), ['inconc', 'inconc', 'inconc']);
 });
 
 async function firstRoundThenResume(c: Fixture, t: TestContext) {
@@ -225,7 +225,7 @@ test('a later admitted intent that expires before sending does not erase the ear
   const state=await c.service.dispatch(c.admin,c.run,c.executor.id);
   assert.equal(c.calls.filter(name=>name==='send_blob').length,1);
   assert.equal(state.outcome,'effective');assert.equal(state.not_sent,undefined);assert.equal(state.frozen,false);
-  assert.deepEqual(state.rounds?.map(round=>round.terminal),['pass','not_run']);
+  assert.deepEqual(state.rounds?.map(round=>round.verdict),['pass','none']);
   const issued=await intents(c);assert.equal(issued.length,2);
   const effects=await c.kit.store.findMany<{outcome:string;intent_key:string}>({kind:'effect',key:'effect.job',values:[state.job]});
   const latest=new Map(effects.map(effect=>[effect.body.intent_key,effect.body.outcome]));

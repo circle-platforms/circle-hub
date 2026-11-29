@@ -13,5 +13,5 @@ export function attachParentRecovery(result:ValidationResult,attempts:unknown,no
   for(const error of result.errors)if(parentReasons.safeParse(error.code).success)error.fix='父级核验能力暂时不可用；Hub 将按原输入与已观察会话有界自动重评，仍失败则交具名管理员修复；'+(error.fix??'');
 }
 export function needsParentRecovery(result:ValidationResult):boolean{
-  return Object.values(result.partitions).flat().some(item=>item.requirements.some(r=>r.layers.some(layer=>layer.exit?.action==='reevaluate'||layer.gaps?.some(g=>g.exit.action==='reevaluate'))))||result.cross_item.some(c=>c.qualifier.nature==='unknown'&&parentReasons.safeParse(c.statement.reason).success);
+  return Object.values(result.partitions).flat().some(item=>item.requirements.some(r=>r.layers.some(layer=>layer.exit?.action==='reevaluate'||layer.gaps?.some(g=>g.exit.action==='reevaluate'))))||result.cross_item.some(c=>c.qualifier.epistemic==='verified'&&(c.statement.verdict==='inconc'||c.statement.verdict==='error')&&parentReasons.safeParse(c.statement.reason).success);
 }

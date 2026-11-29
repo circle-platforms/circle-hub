@@ -194,7 +194,7 @@
       },
       "expect": [
         {
-          "verdict": "support",
+          "verdict": "pass",
           "item": "doc1:n7",
           "pointer": "/fields/commands/0",
           "tier": "blocking",
@@ -204,43 +204,43 @@
           }
         },
         {
-          "verdict": "support",
+          "verdict": "pass",
           "pointer": "/fields/commands/1"
         },
         {
-          "verdict": "support",
+          "verdict": "pass",
           "data": {
             "head": "lab route add",
             "overload": 1
           }
         },
         {
-          "verdict": "support",
+          "verdict": "pass",
           "data": {
             "head": "lab route add",
             "overload": 2
           }
         },
         {
-          "verdict": "support",
+          "verdict": "pass",
           "data": {
             "head": "lab show build"
           }
         },
         {
-          "verdict": "support",
+          "verdict": "pass",
           "data": {
             "head": "lab mode set"
           }
         },
         {
-          "verdict": "support",
+          "verdict": "pass",
           "data": {
             "head": "lab cert load"
           }
         },
         {
-          "verdict": "support",
+          "verdict": "pass",
           "data": {
             "command": "lab cert load my cert"
           }
@@ -263,7 +263,7 @@
       },
       "expect": [
         {
-          "verdict": "support",
+          "verdict": "pass",
           "data": {
             "checked": 0,
             "skipped": 2
@@ -314,14 +314,14 @@
       },
       "expect": [
         {
-          "verdict": "support",
+          "verdict": "pass",
           "pointer": "/slots/findings/0/catalog/0",
           "data": {
             "in_catalog": true
           }
         },
         {
-          "verdict": "support",
+          "verdict": "pass",
           "pointer": "/slots/findings/0/catalog/1",
           "data": {
             "in_catalog": false
@@ -355,7 +355,7 @@
       },
       "expect": [
         {
-          "verdict": "support",
+          "verdict": "pass",
           "pointer": "/claims/0",
           "data": {
             "in_catalog": true,
@@ -363,7 +363,7 @@
           }
         },
         {
-          "verdict": "support",
+          "verdict": "pass",
           "pointer": "/claims/1",
           "data": {
             "in_catalog": false,
@@ -371,14 +371,14 @@
           }
         },
         {
-          "verdict": "support",
+          "verdict": "pass",
           "pointer": "/claims/2",
           "data": {
             "in_catalog": true
           }
         },
         {
-          "verdict": "support",
+          "verdict": "pass",
           "pointer": "/claims/3",
           "data": {
             "in_catalog": false
@@ -401,7 +401,7 @@
       },
       "expect": [
         {
-          "verdict": "support",
+          "verdict": "pass",
           "data": {
             "command": "lab pool remove \"web1\""
           }
@@ -446,7 +446,7 @@
       },
       "expect": [
         {
-          "verdict": "support",
+          "verdict": "pass",
           "data": {
             "head": "lab show build"
           }
@@ -468,7 +468,7 @@
       },
       "expect": [
         {
-          "verdict": "support",
+          "verdict": "pass",
           "tier": "blocking"
         }
       ]
@@ -490,7 +490,7 @@
       },
       "expect": [
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "core.catalog.param_out_of_range",
           "tier": "blocking",
           "pointer": "/fields/commands/0"
@@ -512,7 +512,7 @@
       },
       "expect": [
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "core.catalog.param_out_of_range",
           "tier": "advisory",
           "data": {
@@ -537,7 +537,7 @@
       },
       "expect": [
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "core.catalog.param_type_mismatch"
         }
       ]
@@ -558,14 +558,14 @@
       },
       "expect": [
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "core.catalog.arity_mismatch",
           "data": {
             "arguments": 1
           }
         },
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "core.catalog.arity_mismatch",
           "data": {
             "arguments": 1
@@ -588,7 +588,7 @@
       },
       "expect": [
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "core.catalog.param_type_mismatch"
         }
       ]
@@ -608,7 +608,7 @@
       },
       "expect": [
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "core.catalog.param_type_mismatch",
           "data": {
             "overload": 1
@@ -632,11 +632,11 @@
       },
       "expect": [
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "core.catalog.param_out_of_range"
         },
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "core.catalog.param_out_of_range"
         }
       ]
@@ -675,7 +675,7 @@
       },
       "expect": [
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "core.catalog.not_member",
           "data": {
             "command": "lab pool ad web1 192.0.2.10 80"
@@ -716,7 +716,7 @@
       },
       "expect": [
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "core.catalog.not_member"
         }
       ]
@@ -764,7 +764,7 @@
       },
       "expect": [
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "core.catalog.membership_contradicted",
           "data": {
             "claims_present": false,
@@ -772,7 +772,7 @@
           }
         },
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "core.catalog.membership_contradicted",
           "data": {
             "claims_present": true,
@@ -799,7 +799,7 @@
       },
       "expect": [
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "core.catalog.membership_contradicted",
           "data": {
             "claims_present": true,
@@ -807,7 +807,7 @@
           }
         },
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "core.catalog.membership_contradicted",
           "data": {
             "claims_present": false,
@@ -831,7 +831,7 @@
       },
       "expect": [
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "core.catalog.param_type_mismatch"
         }
       ]
@@ -871,7 +871,7 @@
       },
       "expect": [
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "core.catalog.not_member"
         }
       ]

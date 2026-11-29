@@ -8,14 +8,14 @@ import {randomBytes} from 'node:crypto';
 import {parse} from 'parse5';
 import { request as httpRequest } from 'node:http';
 import { after, before, describe, test } from 'node:test';
-import { TASK_RESULT, uiLabelOf } from '../../contracts/generated/vocabulary.ts';
+import { RUN_PHASE, uiLabelOf } from '../../contracts/generated/vocabulary.ts';
 import type { ValidationResult } from '../../contracts/src/validation.ts';
 import type { RunDetail } from '../ports.ts';
 import { shellWord } from './console/commands.ts';
 import { escapeHtml } from './console/html.ts';
 import { CSS } from './console/style.ts';
 import { NEUTRAL } from './console/context.ts';
-import { taskResultOf } from './console/status.ts';
+import { phaseOf, dispositionOf } from './console/status.ts';
 import { testConsoleCredentials, createTestServer, type TestServer, type TestUser } from './testing.ts';
 
 function managementForm(body: string, action: string, values: Record<string,string>): void {
@@ -162,13 +162,13 @@ describe('tasks', () => {
     const session = await signIn(user.token);
     const list = await get('/console/runs', session);
     assert.ok(list.body.includes(run));
-    const result = taskResultOf((await server.deps.runs.getRun(user.principal, run))!);
-    assert.ok(list.body.includes(uiLabelOf('task_result', result)), 'the result of the task');
-    const filtered = await get(`/console/runs?result=${result}`, session);
+    const phase = phaseOf((await server.deps.runs.getRun(user.principal, run))!);
+    assert.ok(list.body.includes(uiLabelOf('run_phase', phase)), 'the result of the task');
+    const filtered = await get(`/console/runs?phase=${phase}`, session);
     assert.ok(filtered.body.includes(run));
-    const other = TASK_RESULT.find((r) => r !== result)!;
-    assert.ok(!(await get(`/console/runs?result=${other}`, session)).body.includes(`/console/runs/${run}"`), 'another result filters it out');
-    assert.equal((await get('/console/runs?result=bogus', session)).status, 400);
+    const other = RUN_PHASE.find((r) => r !== phase)!;
+    assert.ok(!(await get(`/console/runs?phase=${other}`, session)).body.includes(`/console/runs/${run}"`), 'another result filters it out');
+    assert.equal((await get('/console/runs?phase=bogus', session)).status, 400);
     // Decision 151: the page opens with the result and what still waits for someone; the rest is one of six tabs.
     const detail = await get(`/console/runs/${run}`, session);
     const outcome = detail.body.indexOf('data-task-outcome');
@@ -190,23 +190,24 @@ describe('tasks', () => {
   });
 
   test('a task result follows display rule 20: held, incomplete and rejected first, unknown never passed', () => {
-    const requirement = (status: 'satisfied' | 'pending' | 'unsatisfied', terminal: 'pass' | 'unchecked' | 'violation' = 'pass') => ({ requirement: 'r', layers: [{ layer: 'static' as const, terminal }], status, ...(status === 'unsatisfied' ? { unsatisfied_reason: 'outcome_mismatch' as const } : {}), claims: [] });
+    const requirement = (status: 'satisfied' | 'pending' | 'unsatisfied', verdict: 'pass' | 'inconc' | 'fail' = 'pass') => ({ requirement: 'r', layers: [{ layer: 'static' as const, verdict }], status, ...(status === 'unsatisfied' ? { unsatisfied_reason: 'outcome_mismatch' as const } : {}), claims: [] });
     const item = (id: string, r = requirement('satisfied')) => ({ item: id, label: id, location: 'src:x', requirements: [r] });
     const detail = (partitions: Partial<ValidationResult['partitions']>, acceptance: 'accepted' | 'not_accepted' = 'accepted'): RunDetail => ({
       run: { run: 'run_x', requirements: [{ key: 'r', accepted_producer: 'judgment' }] },
       submissions: [], production: null,
-      latest: { record: 'r'.repeat(64), result: { acceptance, cross_item: [], partitions: { delivered: [], rejected: [], quarantined: [], incomplete: [], ...partitions } } },
+      latest: { record: 'r'.repeat(64), result: { acceptance, cross_item: [], partitions: { accepted: [], rejected: [], quarantined: [], pending: [], ...partitions } } },
     } as unknown as RunDetail);
-    assert.equal(taskResultOf(detail({ delivered: [item('a')] })), 'passed');
-    assert.equal(taskResultOf(detail({ delivered: [item('a'), item('b', requirement('pending'))] })), 'delivered_pending');
-    assert.equal(taskResultOf(detail({ delivered: [item('a', requirement('satisfied', 'unchecked'))] })), 'delivered_pending', 'an unknown terminal is never passed');
-    assert.equal(taskResultOf(detail({ delivered: [item('a', requirement('unsatisfied', 'violation'))] })), 'delivered_unsatisfied');
-    assert.equal(taskResultOf(detail({ delivered: [item('a')], rejected: [{ ...item('b'), code: 'x' }] as never })), 'rejected');
-    assert.equal(taskResultOf(detail({ rejected: [{ ...item('b'), code: 'x' }] as never, incomplete: [{ ...item('c'), reason: 'not_covered' }] as never })), 'incomplete');
-    assert.equal(taskResultOf(detail({ incomplete: [{ ...item('c'), reason: 'not_covered' }] as never, quarantined: [{ ...item('d'), reason: 'integrity_unproven' }] as never })), 'held');
-    assert.equal(taskResultOf(detail({}, 'not_accepted')), 'awaiting');
-    assert.equal(taskResultOf({ ...detail({ delivered: [item('a')] }), latest: null }), 'awaiting');
-    assert.equal(taskResultOf({ ...detail({ delivered: [item('a')] }), management: { record: 'm'.repeat(64), disposition: 'abandon', result: null } }), 'abandoned');
+    assert.equal(phaseOf(detail({ accepted: [item('a')] })), 'completed');
+    assert.equal(dispositionOf(detail({ accepted: [item('a')] })), 'accepted');
+    assert.equal(dispositionOf(detail({ accepted: [item('a'), item('b', requirement('pending'))] })), 'accepted');
+    assert.equal(dispositionOf(detail({ accepted: [item('a', requirement('satisfied', 'inconc'))] })), 'accepted');
+    assert.equal(dispositionOf(detail({ accepted: [item('a', requirement('unsatisfied', 'fail'))] })), 'accepted');
+    assert.equal(dispositionOf(detail({ accepted: [item('a')], rejected: [{ ...item('b'), code: 'x' }] as never })), 'rejected');
+    assert.equal(dispositionOf(detail({ rejected: [{ ...item('b'), code: 'x' }] as never, pending: [{ ...item('c'), reason: 'not_covered' }] as never })), 'pending');
+    assert.equal(phaseOf(detail({ pending: [{ ...item('c'), reason: 'not_covered' }] as never, quarantined: [{ ...item('d'), reason: 'integrity_unproven' }] as never })), 'held');
+    assert.equal(phaseOf(detail({}, 'not_accepted')), 'awaiting');
+    assert.equal(phaseOf({ ...detail({ accepted: [item('a')] }), latest: null }), 'awaiting');
+    assert.equal(phaseOf({ ...detail({ accepted: [item('a')] }), management: { record: 'm'.repeat(64), disposition: 'abandon', result: null } }), 'abandoned');
   });
 });
 

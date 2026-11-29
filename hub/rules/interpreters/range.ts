@@ -3,7 +3,7 @@
 import { CORE_VIOLATION_CODES, type CoreViolationCode } from '../../../contracts/generated/protocol.ts';
 import { MEASURE_LABEL, labelOf } from '../../../contracts/generated/vocabulary.ts';
 import { RangeTable, type CheckOutcome } from '../../../contracts/src/tables.ts';
-import { baseFor, quoted, refute, support, unknown } from '../outcome.ts';
+import { baseFor, fail, pass, quoted, unresolved } from '../outcome.ts';
 import { normalizeText, trimWhitespace } from '../text.ts';
 import type { TableIssue } from '../types.ts';
 import {
@@ -103,7 +103,7 @@ export const rangeInterpreter = defineInterpreter({
       const { values: selected, missing: absent } = selectLocations(request.subject, [check.values]);
       if (absent.length > 0) {
         // Missing is not empty (C04 R[4]): not even a count of zero.
-        if (table.required === true) outcomes.push(unknown(base, 'missing_input', `被判对象里没有 ${check.values}（缺失，不同于空列表）`));
+        if (table.required === true) outcomes.push(unresolved(base, 'missing_input', `被判对象里没有 ${check.values}（缺失，不同于空列表）`));
         else if (!missing.includes(check.values)) missing.push(check.values);
         return;
       }
@@ -116,22 +116,22 @@ export const rangeInterpreter = defineInterpreter({
           if (numbers.some((n) => !n.ok)) {
             const tooLong = numbers.some((n) => !n.ok && n.tooLong);
             const why = tooLong ? `有超过 ${MAX_DECIMAL_LENGTH} 个字符的数值文本` : '有非数值';
-            outcomes.push(unknown(base, 'check_error', `${check.values} 选中的取值里${why}，无法计算${MEASURE_TEXT[t.measure]}`));
+            outcomes.push(unresolved(base, 'check_error', `${check.values} 选中的取值里${why}，无法计算${MEASURE_TEXT[t.measure]}`));
             return;
           }
           const ns = numbers.map((n) => (n as { value: Decimal }).value);
           if (ns.length === 0 && t.measure !== 'sum') {
             const data={measure:t.measure,empty:true,check:c};
-            const message=check.values+' 是空集，按'+(t.empty===undefined?'默认规则':'声明')+labelOf('verdict',t.empty??'refute')+'其'+MEASURE_TEXT[t.measure]+'阈值检查';
-            outcomes.push(t.empty==='support'?support(base,message,{data}):refute(base,'core.range.out_of_bounds',message,{data}));
+            const message=check.values+' 是空集，按'+(t.empty===undefined?'默认规则':'声明')+labelOf('verdict',t.empty??'fail')+'其'+MEASURE_TEXT[t.measure]+'阈值检查';
+            outcomes.push(t.empty==='pass'?pass(base,message,{data}):fail(base,'core.range.out_of_bounds',message,{data}));
             return;
           }
           if (t.measure === 'sum') measured = ns.reduce(addDecimal, ZERO);
           else measured = ns.reduce((a, b) => ((t.measure === 'min' ? compareDecimal(b, a) < 0 : compareDecimal(b, a) > 0) ? b : a));
         }
         const data = { measure: t.measure, value: decimalJson(measured), check: c };
-        if (within(measured, exactBounds(t))) outcomes.push(support(base, `${check.values} 的${MEASURE_TEXT[t.measure]}为 ${shownDecimal(measured)}，在界限内`, { data }));
-        else outcomes.push(refute(base, 'core.range.out_of_bounds', `${check.values} 的${MEASURE_TEXT[t.measure]}为 ${shownDecimal(measured)}，要求${boundsText(t)}`, { data }));
+        if (within(measured, exactBounds(t))) outcomes.push(pass(base, `${check.values} 的${MEASURE_TEXT[t.measure]}为 ${shownDecimal(measured)}，在界限内`, { data }));
+        else outcomes.push(fail(base, 'core.range.out_of_bounds', `${check.values} 的${MEASURE_TEXT[t.measure]}为 ${shownDecimal(measured)}，要求${boundsText(t)}`, { data }));
         return;
       }
       for (const { pointer, value } of selected) {
@@ -139,17 +139,17 @@ export const rangeInterpreter = defineInterpreter({
           const n = numberOf(value);
           const data = { value, check: c };
           if (!n.ok && n.tooLong) {
-            outcomes.push(unknown(base, 'check_error', `${pointer} 的数值文本超过 ${MAX_DECIMAL_LENGTH} 个字符，不做比较`, { pointer, data: { check: c } }));
-          } else if (!n.ok) outcomes.push(refute(base, 'core.range.out_of_bounds', `${quoted(value)} 不是数值`, { pointer, data }));
-          else if (check.range.integer === true && !isIntegral(n.value)) outcomes.push(refute(base, 'core.range.out_of_bounds', `${shownDecimal(n.value)} 不是整数`, { pointer, data }));
+            outcomes.push(unresolved(base, 'check_error', `${pointer} 的数值文本超过 ${MAX_DECIMAL_LENGTH} 个字符，不做比较`, { pointer, data: { check: c } }));
+          } else if (!n.ok) outcomes.push(fail(base, 'core.range.out_of_bounds', `${quoted(value)} 不是数值`, { pointer, data }));
+          else if (check.range.integer === true && !isIntegral(n.value)) outcomes.push(fail(base, 'core.range.out_of_bounds', `${shownDecimal(n.value)} 不是整数`, { pointer, data }));
           else if (!within(n.value, exactBounds(check.range))) {
-            outcomes.push(refute(base, 'core.range.out_of_bounds', `${shownDecimal(n.value)} 超出界限，要求${boundsText(check.range)}`, { pointer, data }));
-          } else outcomes.push(support(base, `${shownDecimal(n.value)} 在界限内`, { pointer, data }));
+            outcomes.push(fail(base, 'core.range.out_of_bounds', `${shownDecimal(n.value)} 超出界限，要求${boundsText(check.range)}`, { pointer, data }));
+          } else outcomes.push(pass(base, `${shownDecimal(n.value)} 在界限内`, { pointer, data }));
           continue;
         }
         const text = scalarText(value);
         if (text === undefined) {
-          outcomes.push(unknown(base, 'check_error', `${pointer} 不是字符串或数值`, { pointer }));
+          outcomes.push(unresolved(base, 'check_error', `${pointer} 不是字符串或数值`, { pointer }));
           continue;
         }
         const normalized = normalizeText(text, table.match);
@@ -163,13 +163,13 @@ export const rangeInterpreter = defineInterpreter({
         };
         const matched = prefixes.find(starts);
         const data = { value: text, check: c, ...(matched !== undefined ? { prefix: matched } : {}) };
-        if (matched !== undefined) outcomes.push(support(base, `${quoted(text)} 以 ${quoted(matched)} 开头`, { pointer, data }));
-        else outcomes.push(refute(base, 'core.range.out_of_bounds', `${quoted(text)} 不以声明的前缀开头（${check.prefix.values.join('、')}）`, { pointer, data }));
+        if (matched !== undefined) outcomes.push(pass(base, `${quoted(text)} 以 ${quoted(matched)} 开头`, { pointer, data }));
+        else outcomes.push(fail(base, 'core.range.out_of_bounds', `${quoted(text)} 不以声明的前缀开头（${check.prefix.values.join('、')}）`, { pointer, data }));
       }
     });
     if (outcomes.length === 0) {
       const note = missingNote(missing);
-      outcomes.push(support(base, `没有需要核对界限的取值${note.text}`, { data: { checked: 0, ...note.data } }));
+      outcomes.push(pass(base, `没有需要核对界限的取值${note.text}`, { data: { checked: 0, ...note.data } }));
     }
     return outcomes;
   },

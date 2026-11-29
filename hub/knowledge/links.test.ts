@@ -211,7 +211,7 @@ async function linksWorkflow(t:{after(fn:()=>Promise<void>):void},f:Awaited<Retu
       'workflow.json':{json:{schema:'workflow@1',inputs:[{slot:'view',role:'subject',description:'Synthetic links',accepts:['knowledge:links','application/json'],required:true,many:false}],parameters:[],product:{id:'widget',catalogs:[]},subject:'view',projection:{module:'functions/project.ts'}}},
       'requirements.json':{json:{schema:'requirements@1',requirements:[{key:'source',name:'合成输入',description:'Synthetic source',target:'item',required:true,done_rule:'bookkeeping',layers:['static'],accepted_producer:'fact',checks:['source'],error_handling:[]}]}},
       'checks.json':{json:{schema:'checks@1',checks:[{id:'source',title:'合成输入',function:{module:'functions/check.ts'},applies:'item',judges:'subject',tier:'blocking',basis:'Synthetic source data'}]}},
-      'functions/check.ts':"export default ()=>[{verdict:'support',statement:'已核对合成输入',grounds:[],tier:'blocking'}];",
+      'functions/check.ts':"export default ()=>[{verdict:'pass',statement:'已核对合成输入',grounds:[],tier:'blocking'}];",
       'slots.schema.json':{json:{schema:'slots@1',item:{},run:{}}},
       'functions/project.ts':"export default function(input:any){const value=input.inputs[0].model;return {items:[{id:'view',label:'合成关联',location:{slot:'view',parser:'json@1',selector:'p/schema'},fields:{composition:value.composition,links:value.totals.links}}],warnings:[]};}",
     }});

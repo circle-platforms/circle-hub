@@ -55,16 +55,17 @@ export async function recordResultRequests(ctx:EngineContext,run:RunRecord,resul
     }
   }
   for(const claim of result.cross_item){
-    if(claim.qualifier.nature!=='unknown'||!claim.requirement)continue;
+    if((claim.statement.verdict!=='inconc'&&claim.statement.verdict!=='error')||!claim.requirement)continue;
     const owner=await ctx.deps.workflows.ownerOf?.(run.pack_digest,run.pack_space);
     const administrator=(await ctx.deps.records.principals?.list?.())?.find(p=>p.role==='admin'&&!p.disabled)?.id;
     const runner=run.runner??run.configurer;
     if(!owner||!administrator||!runner)throw new Error('整份检查未知缺少具名出口身份');
     const reason=claim.statement.reason??'check_error';
+    const verdict=reason==='check_error'||reason==='budget_exhausted'||reason==='output_failed'?'error':'inconc';
     const template=workflow?.requirements.find(t=>t.key===claim.requirement);
     const row=routeOf(template?.error_handling??[],undefined,reason);
     const rounds_left=Math.max(0,(run.requirements.find(r=>r.key===claim.requirement)?.repair_rounds??0)-(roundsUsed.get(claim.requirement)??0));
-    const layer=bindRecovery({layer:'static',terminal:'unchecked',reason},{owner,administrator,runner,due:new Date(ctx.now().getTime()+86400000).toISOString(),location:'整份检查 '+claim.requirement},[{verdict:'unknown',reason,missing:claim.statement.text,statement:claim.statement.text,grounds:[],tier:'advisory'}]);
+    const layer=bindRecovery({layer:'static',verdict,reason},{owner,administrator,runner,due:new Date(ctx.now().getTime()+86400000).toISOString(),location:'整份检查 '+claim.requirement},[{verdict,reason,missing:claim.statement.text,statement:claim.statement.text,grounds:[],tier:'advisory'}]);
     const exit=layer.exit!;
     const sourceRows=claim.statement.data?.unread_sources;
     const sources=Array.isArray(sourceRows)?sourceRows.flatMap(row=>typeof row==='object'&&row!==null&&'reason'in row&&row.reason==='credential_unreadable'&&'reference'in row&&ReferenceUri.safeParse(row.reference).success?[String(row.reference)]:[]):[];
@@ -122,7 +123,7 @@ export async function answerRepairedRequests(ctx:EngineContext,run:RunRecord,res
     const item=Object.values(result.partitions).flat().find(i=>i.item===request.item);
     const settled=item?.requirements.find(r=>r.requirement===request.requirement);
     const cross=result.cross_item.filter(c=>c.requirement===request.requirement);
-    if(settled?.status==='satisfied'||request.item===undefined&&cross.length>0&&!result.errors.some(e=>e.requirement===request.requirement)&&cross.every(c=>c.qualifier.nature!=='unknown'&&c.statement.verdict!=='refute'))await answerRequest(ctx,request.record,record);
+    if(settled?.status==='satisfied'||request.item===undefined&&cross.length>0&&!result.errors.some(e=>e.requirement===request.requirement)&&cross.every(c=>c.statement.verdict!=='inconc'&&c.statement.verdict!=='error'&&c.statement.verdict!=='none'&&c.statement.verdict!=='fail'))await answerRequest(ctx,request.record,record);
   }
 }
 

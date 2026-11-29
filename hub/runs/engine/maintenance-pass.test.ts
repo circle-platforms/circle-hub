@@ -84,7 +84,7 @@ test('scheduled passes visit only the runs something happened to, a passed deadl
   assert.ok(!(await visited(() => h.service.maintain({ incremental: true }))).has(fresh.run), 'still ahead nine minutes on');
   h.advance(2 * 60000);
   assert.ok((await visited(() => h.service.maintain({ incremental: true }))).has(fresh.run), 'the deadline passed since the last visit');
-  assert.equal((await h.service.getRun(h.alice, fresh.run))!.latest!.result.partitions.incomplete.length, fresh.items.length, 'and the run was delivered as expired');
+  assert.equal((await h.service.getRun(h.alice, fresh.run))!.latest!.result.partitions.pending.length, fresh.items.length, 'and the run was delivered as expired');
   // Half an hour on, a scheduled pass visits every run again.
   h.advance(FULL_PASS_MS);
   const full = await visited(() => h.service.maintain({ incremental: true }));
@@ -102,5 +102,5 @@ test('a pass asked to stop returns before its next run, and the next pass does t
   assert.ok(!(await h.service.getRun(h.alice, run))!.latest, 'the stopped pass did not reach the run');
   await h.service.maintain();
   const done = (await h.service.getRun(h.alice, run))!;
-  assert.equal(done.latest!.result.partitions.incomplete.length, items, 'the next pass delivered the expired run');
+  assert.equal(done.latest!.result.partitions.pending.length, items, 'the next pass delivered the expired run');
 });

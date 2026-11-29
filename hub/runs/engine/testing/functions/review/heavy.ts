@@ -4,5 +4,5 @@ export default function heavy(_input: unknown): unknown {
   const until = Date.now() + 1500;
   let sum = 0;
   while (Date.now() < until) { sum = 0; for (const block of blocks) sum += block[block.length - 1]; }
-  return [{ verdict: 'support', statement: '占用大量内存的检查照常完成', grounds: [], tier: 'advisory', data: { megabytes: sum } }];
+  return [{ verdict: 'pass', statement: '占用大量内存的检查照常完成', grounds: [], tier: 'advisory', data: { megabytes: sum } }];
 }

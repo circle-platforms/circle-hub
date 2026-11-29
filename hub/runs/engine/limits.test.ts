@@ -38,7 +38,7 @@ test('a result too large for one record is answered not accepted with the fix to
   const started = await h.service.startRun(h.alice, { pack: 'toy-review', product: 'Meadow', version: '3.2', inputs: { map: { reference: map } } }, h.call());
   assert.equal(started.call_result, 'ok', JSON.stringify(started.errors));
   const run = started.run!;
-  const args = { run: run.run, model: 'aster-7', items: run.items.map((it) => ({ item: it.id, handling: 'handled', slots: { findings: [] } })), cross_item: [{ nature: 'judgment', statement: '一般', grounds: [], code: 'draft_level', rank: 'P4' }] };
+  const args = { run: run.run, model: 'aster-7', items: run.items.map((it) => ({ item: it.id, handling: 'handled', slots: { findings: [] } })), cross_item: [{ epistemic: 'model_judgment', statement: '一般', grounds: [], code: 'draft_level', rank: 'P4' }] };
   const answer = await h.service.submitResult(h.alice, args, h.call());
   assert.ok(SubmitResultOutput.safeParse({ ...answer, trace: '0af7651916cd43dd8448eb211c80319c' }).success);
   assert.deepEqual([answer.call_result, answer.acceptance], ['error', 'not_accepted']);

@@ -114,7 +114,7 @@ test('scenario 19 under load: ten 67-item MCP submissions each launch a fixed nu
       if (answer.status !== 'fulfilled') continue;
       assert.equal(answer.value.isError, false); assert.equal(answer.value.out.acceptance, 'accepted');
       const result = resultOf(answer.value); assert.equal(result.run, batch[index].run);
-      assert.equal(result.partitions.delivered.length, ITEMS);
+      assert.equal(result.partitions.accepted.length, ITEMS);
       assert.equal((await bed.hub.records.store.find({ key: 'runs.result.run', value: result.run })).items.length, 1);
     }
   }

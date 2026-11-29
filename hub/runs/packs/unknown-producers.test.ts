@@ -13,7 +13,7 @@ for (const pack of await readdir(root)) {
       const module = await import(new URL(`${pack}/${check.function.module}`, root).href);
       const output = await module[check.function.export ?? 'default']({ subject: {}, context: {}, table: {} });
       assert.ok(Array.isArray(output));
-      for (const outcome of output) if (outcome.verdict === 'unknown') assert.ok(CheckOutcome.safeParse(outcome).success, JSON.stringify(outcome));
+      for (const outcome of output) if (outcome.verdict === 'inconc' || outcome.verdict === 'error') assert.ok(CheckOutcome.safeParse(outcome).success, JSON.stringify(outcome));
     });
   }
 }

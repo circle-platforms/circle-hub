@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import type { RunSummary } from '../../../contracts/src/run.ts';
-import type { ItemResult, ValidationResult } from '../../../contracts/src/validation.ts';
+import { ieee1044ForAttribution, type ItemResult, type ValidationResult } from '../../../contracts/src/validation.ts';
 import { startPostgres, type TemporaryPostgres } from '../../testing/postgres.ts';
 import { openHarness, sandboxSkip, type Harness } from './testing/harness.ts';
 import { sha } from './testing/knowledge.ts';
@@ -36,7 +36,7 @@ async function startDraft(harness: Harness, model_identity?:{model_id:string;mod
           ? { item: id, handling: 'handled', slots: { findings: [{ text: '缺少 0 分钟的边界用例', code: 'edge_case_gap', rank: 'major', location: at, quotes: [{ reference: at, text: TITLES[id] }] }] } }
           : { item: id, handling: 'handled', slots: { findings: [] } },
       ),
-      cross_item: [{ nature: 'judgment', statement: '反向用例偏少', grounds: [], code: 'draft_level', rank: 'P4' }],
+      cross_item: [{ epistemic: 'model_judgment', statement: '反向用例偏少', grounds: [], code: 'draft_level', rank: 'P4' }],
     },
     harness.call('sess-draft'),
   );
@@ -86,7 +86,7 @@ function verdicts(run: RunSummary, model: string, codes: Record<string, string> 
         },
       };
     }),
-    cross_item: [{ nature: 'judgment', statement: '初评基本正确', grounds: [run.items[0].location], code: 'verdict', rank: verdict }],
+    cross_item: [{ epistemic: 'model_judgment', statement: '初评基本正确', grounds: [run.items[0].location], code: 'verdict', rank: verdict }],
   };
 }
 
@@ -102,7 +102,7 @@ test('handover by a Hub record reference: the draft result is a bound source; it
   assert.equal(run.items[0].location, `src:${sha}/kityminder@1/n/c1aaaaaaaaaa`);
   const findings = run.items[0].fields.draft_findings as string[];
   assert.equal(findings.length, 1);
-  assert.ok(findings[0].startsWith(`${handover}#/partitions/delivered/0/requirements/`));
+  assert.ok(findings[0].startsWith(`${handover}#/partitions/accepted/0/requirements/`));
   // no carry-over is offered across a handover: the receiver never inherits the earlier judgments
   assert.ok(run.items.every((i) => i.reuse === undefined));
   assert.equal(run.predecessor, draft.run);
@@ -127,7 +127,7 @@ test('another session and another model name are no family evidence: independenc
   assert.equal(answer.acceptance, 'accepted');
   for (const id of IDS) {
     const r = verificationOf(answer.result!, id);
-    assert.deepEqual([r.status, r.unsatisfied_reason, r.layers[0].terminal], ['unsatisfied', 'independence_unknown', 'judgment'], id);
+    assert.deepEqual([r.status, r.unsatisfied_reason, r.layers[0].verdict, r.layers[0].confirmed], ['unsatisfied', 'independence_unknown', 'pass', false], id);
     const judgment = r.claims.find((c) => c.warrant.producer === 'model')!;
     assert.equal(judgment.warrant.independence, 'unknown');
     assert.ok(judgment.qualifier.marks.includes('independence_declared'), 'the template still accepts a declared independence');
@@ -178,7 +178,7 @@ test('a verdict inconsistent with the dispositions is a violation routed into re
   assert.equal(answer.acceptance, 'accepted');
   assert.deepEqual(answer.errors.map((e) => [e.code, e.item, e.rounds_left]), [['toy-verify.inconsistent', ITEM.c2, 1]]);
   const r = verificationOf(answer.result!, ITEM.c2);
-  assert.deepEqual(r.layers, [{ layer: 'static', terminal: 'violation', code: 'toy-verify.inconsistent', tier: 'blocking', attribution: 'producer_error' }]);
+  assert.deepEqual(r.layers, [{ layer: 'static', verdict: 'fail', code: 'toy-verify.inconsistent', tier: 'blocking', ...ieee1044ForAttribution('producer_error') }]);
   assert.equal(r.unsatisfied_reason, 'outcome_mismatch');
   assert.deepEqual([verificationOf(answer.result!, ITEM.c1).status, verificationOf(answer.result!, ITEM.c1).unsatisfied_reason], ['unsatisfied', 'independence_unknown'], 'the consistent item still fails on independence, not on its outcome');
   // PARTIAL with the same dispositions is consistent
@@ -239,7 +239,7 @@ async function draftBy(start: string, submit: string, model: string, options: { 
           ? { item: id, handling: 'handled', ...context, slots: { findings: [{ text: '缺少 0 分钟的边界用例', code: 'edge_case_gap', rank: 'major', location: at, quotes: [{ reference: at, text: TITLES[id] }] }] } }
           : { item: id, handling: 'handled', ...context, slots: { findings: [] } };
       }),
-      cross_item: [{ nature: 'judgment', statement: '反向用例偏少', grounds: [], code: 'draft_level', rank: 'P4' }],
+      cross_item: [{ epistemic: 'model_judgment', statement: '反向用例偏少', grounds: [], code: 'draft_level', rank: 'P4' }],
     },
     h.call(submit),
   );
@@ -279,7 +279,7 @@ test('a predecessor of the same pack is the author of an independent judgment (A
       run: started.run!.run,
       model: VERIFIER,
       items: IDS.map((id) => ({ item: id, handling: 'handled', slots: { findings: [] } })),
-      cross_item: [{ nature: 'judgment', statement: '一般', grounds: [], code: 'draft_level', rank: 'P4' }],
+      cross_item: [{ epistemic: 'model_judgment', statement: '一般', grounds: [], code: 'draft_level', rank: 'P4' }],
     },
     h.call('sess-same-judge'),
   );
@@ -325,10 +325,10 @@ test('every drafter of the lineage counts: the producer of an older handed-over 
   // the draft gets an accepted submission by the draft model, then another one by a second model
   const started = await h.service.startRun(h.alice, { pack: 'toy-review', product: 'Meadow', version: '3.2', inputs: { map: { reference: map } } }, h.call('sess-o-start'));
   const draftRun = started.run!;
-  const first = await h.service.submitResult(h.alice, { run: draftRun.run, model: DRAFT_MODEL, items: IDS.map((id) => ({ item: id, handling: 'handled', slots: { findings: [] } })), cross_item: [{ nature: 'judgment', statement: '一般', grounds: [], code: 'draft_level', rank: 'P4' }] }, h.call('sess-o-1'));
+  const first = await h.service.submitResult(h.alice, { run: draftRun.run, model: DRAFT_MODEL, items: IDS.map((id) => ({ item: id, handling: 'handled', slots: { findings: [] } })), cross_item: [{ epistemic: 'model_judgment', statement: '一般', grounds: [], code: 'draft_level', rank: 'P4' }] }, h.call('sess-o-1'));
   assert.equal(first.acceptance, 'accepted');
   const older = `rec:${(await h.service.getResult(h.alice, draftRun.run))!.record}`;
-  const second = await h.service.submitResult(h.alice, { run: draftRun.run, model: 'cedar-3', items: IDS.map((id) => ({ item: id, handling: 'handled', slots: { findings: [] } })), cross_item: [{ nature: 'judgment', statement: '偏弱', grounds: [], code: 'draft_level', rank: 'P5' }] }, h.call('sess-o-2'));
+  const second = await h.service.submitResult(h.alice, { run: draftRun.run, model: 'cedar-3', items: IDS.map((id) => ({ item: id, handling: 'handled', slots: { findings: [] } })), cross_item: [{ epistemic: 'model_judgment', statement: '偏弱', grounds: [], code: 'draft_level', rank: 'P5' }] }, h.call('sess-o-2'));
   assert.equal(second.acceptance, 'accepted');
   // the older result handed over and verified by the model that produced it, from a fresh session: not independent
   const byFirst = await verification('sess-o-v1', h, older, draftRun);
@@ -354,7 +354,7 @@ test('judgments carried into a revision of the draft keep their author: the firs
         run: run.run,
         model: 'cedar-3',
         items: IDS.map((id) => (id === ITEM.c1 ? { item: id, handling: 'handled', reuse: offer } : { item: id, handling: 'handled', slots: { findings: [] } })),
-        cross_item: [{ nature: 'judgment', statement: '反向用例偏少', grounds: [], code: 'draft_level', rank: 'P4' }],
+        cross_item: [{ epistemic: 'model_judgment', statement: '反向用例偏少', grounds: [], code: 'draft_level', rank: 'P4' }],
       },
       h.call('sess-c-2'),
     );

@@ -28,9 +28,9 @@ async function pack(options:{override?:Record<string,unknown>;unmarked?:boolean;
   spec.files['functions/project.ts']=`export default function(input:any) {
     const source=input.inputs.find((s:any)=>s.slot==='map');
     const n=source.model.cases.filter((c:any)=>c.commands.length===0).length;
-    const note={nature:'fact',verdict:'support',message:'有 '+n+' 个用例解析不出命令',grounds:['src:'+source.sha256+'/json@1/p/cases'],${options.metadataOnly?"considered:n,details:['合成细节'],":"data:{empty:n},"}...${JSON.stringify(options.override??{})}};
+    const note={epistemic:'verified',verdict:'pass',message:'有 '+n+' 个用例解析不出命令',grounds:['src:'+source.sha256+'/json@1/p/cases'],${options.metadataOnly?"considered:n,details:['合成细节'],":"data:{empty:n},"}...${JSON.stringify(options.override??{})}};
     return {items:${options.empty?'[]':"source.model.cases.map((c:any,i:number)=>({id:c.id,label:c.id,location:{parser:'json@1',selector:'p/cases/'+i},fields:{document:'synthetic',path:['root'],expected:['state']}}))"},
-      groups:[${options.unmarked?"{message:'未标记的投影说明'},{nature:'unknown',verdict:'unknown',message:'不能直接当事实的说明'}":'note'}],warnings:[{code:'${spec.id}.hint',message:'可能有遗漏的普通 warning'}]};
+      groups:[${options.unmarked?"{message:'未标记的投影说明'},{epistemic:'model_judgment',verdict:'inconc',message:'不能直接当事实的说明'}":'note'}],warnings:[{code:'${spec.id}.hint',message:'可能有遗漏的普通 warning'}]};
   }`;
   if(options.judgment){
     const file=spec.files['requirements.json'];assert.ok(typeof file==='object'&&'json'in file);
@@ -49,7 +49,7 @@ test('a nonempty production run persists grounded projection facts and renders p
   assert.equal(detail.answer.run!.items.length,3);
   const result=detail.production!.result;const note=noteOf(result)!;
   assert.equal(note.statement.text,'有 2 个用例解析不出命令');assert.deepEqual(note.statement.data,{empty:2});
-  assert.deepEqual([note.qualifier.nature,note.statement.verdict,note.warrant.producer],['fact','support','function']);
+  assert.deepEqual([note.qualifier.epistemic,note.statement.verdict,note.warrant.producer],['verified','pass','function']);
   assert.deepEqual(note.grounds,[`${source}/json@1/p/cases`]);assert.ok(note.validity.bound.includes(source.slice(4)));
   assert.ok(ValidationResult.safeParse(result).success);
   assert.deepEqual((await h.service.getResult(h.alice,detail.answer.run!.run))!.result,result);

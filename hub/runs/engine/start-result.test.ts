@@ -9,7 +9,7 @@ import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { StartRunOutput, SubmitResultOutput } from '../../../contracts/src/tools.ts';
-import { partitionCountsOf } from '../../../contracts/src/validation.ts';
+import { deliveryCountsOf } from '../../../contracts/src/validation.ts';
 import { startPostgres, type TemporaryPostgres } from '../../testing/postgres.ts';
 import { openHarness, sandboxSkip, type Harness } from './testing/harness.ts';
 import { standardDocument, toyMap } from './testing/mindmap.ts';
@@ -70,16 +70,16 @@ describe('start_run answers carry the production result and the evidence gaps', 
     assert.ok(StartRunOutput.safeParse(trace(answer)).success, 'the answer matches the tool output schema');
     assert.ok(answer.result);
     const latest = (await h.service.getRun(h.alice, answer.run!.run))!.latest!;
-    assert.deepEqual(answer.result, { reference: `rec:${latest.record}`, counts: partitionCountsOf(latest.result.partitions) });
+    assert.deepEqual(answer.result, { reference: `rec:${latest.record}`, counts: deliveryCountsOf(latest.result.partitions) });
     const detail = await h.service.startRunDetailed(h.alice, { pack: 'toy-locate', inputs: { map: { reference: map } } }, h.call('sess-result'));
     assert.deepEqual(detail.answer.result, { reference: detail.production!.reference, counts: detail.production!.counts });
-    assert.deepEqual(partitionCountsOf(detail.production!.result.partitions), detail.production!.counts);
+    assert.deepEqual(deliveryCountsOf(detail.production!.result.partitions), detail.production!.counts);
     const record = await h.kit.store.get(detail.runRecord!);
     assert.deepEqual([record?.kind, (record?.body as { run?: string }).run], ['run', detail.answer.run!.run], 'the run record digest');
     assert.equal(detail.production!.result.submission, detail.runRecord, 'a production result names the run record as its submission');
     const tidy = Object.values(detail.production!.result.partitions)
       .flat()
-      .flatMap((item) => item.requirements.filter((r) => r.requirement === 'tidy' && r.layers.some((l) => l.layer === 'static' && l.terminal === 'violation')));
+      .flatMap((item) => item.requirements.filter((r) => r.requirement === 'tidy' && r.layers.some((l) => l.layer === 'static' && l.verdict === 'fail')));
     assert.ok(tidy.length > 0, 'the structure violation of the toy map is in the whole result');
     assert.deepEqual([detail.unavailable, detail.gaps], [[], []], 'a pack without expected sources has no gaps');
   });
@@ -87,7 +87,7 @@ describe('start_run answers carry the production result and the evidence gaps', 
   test('a repeated client key answers the same production result, also after a commentary submission', { skip }, async () => {
     const request = { pack: 'toy-locate', inputs: { map: { reference: map } }, client_key: 'result-key-1' };
     const first = await h.service.startRun(h.alice, request, h.call('sess-result'));
-    const commentary = await h.service.submitResult(h.alice, { run: first.run!.run, model: 'model-a', items: [], cross_item: [{ nature: 'judgment', statement: '分组清楚', grounds: [first.run!.items[0].location] }] }, h.call('sess-result'));
+    const commentary = await h.service.submitResult(h.alice, { run: first.run!.run, model: 'model-a', items: [], cross_item: [{ epistemic: 'model_judgment', statement: '分组清楚', grounds: [first.run!.items[0].location] }] }, h.call('sess-result'));
     assert.equal(commentary.acceptance, 'accepted');
     assert.notEqual((await h.service.getRun(h.alice, first.run!.run))!.latest!.record, first.result!.reference.slice(4), 'the latest result is the commentary');
     const again = await h.service.startRun(h.alice, request, h.call('another-session'));

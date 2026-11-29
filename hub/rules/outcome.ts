@@ -1,6 +1,6 @@
 // Building check outcomes (V01): one place for statements, tiers, grounds and the item an outcome is about.
 import { CORE_VIOLATION_CODES, PROTOCOL_CODES, type CoreViolationCode, type ProtocolCode } from '../../contracts/generated/protocol.ts';
-import type { CheckTier, Reason } from '../../contracts/generated/vocabulary.ts';
+import type { CheckTier, Reason, Verdict } from '../../contracts/generated/vocabulary.ts';
 import { labelOf } from '../../contracts/generated/vocabulary.ts';
 import { ReferenceUri } from '../../contracts/src/reference.ts';
 import type { CheckOutcome } from '../../contracts/src/tables.ts';
@@ -56,23 +56,39 @@ function shape(base: OutcomeBase, outcome: Omit<CheckOutcome, 'tier' | 'grounds'
   return out;
 }
 
-export function support(base: OutcomeBase, statement: string, extra: Extra = {}): CheckOutcome {
-  return shape(base, { verdict: 'support', statement }, extra);
+/** V01 R[2], V03 R[1]: execution faults and exhausted budgets map to error; input, timeout, integrity and wait causes map to inconc. */
+export const REASON_VERDICT = {
+  no_check: 'inconc',
+  check_error: 'error',
+  timeout: 'inconc',
+  missing_input: 'inconc',
+  integrity_unproven: 'inconc',
+  budget_exhausted: 'error',
+  declared_skip: 'inconc',
+  not_covered: 'inconc',
+  awaiting_step: 'inconc',
+  output_failed: 'error',
+  repair_exhausted: 'inconc',
+} as const satisfies Record<Reason, Extract<Verdict, 'inconc' | 'error'>>;
+
+export function pass(base: OutcomeBase, statement: string, extra: Extra = {}): CheckOutcome {
+  return shape(base, { verdict: 'pass', statement }, extra);
 }
 
-/** Refutation with a core violation code; the statement starts with the registered description of the code. */
-export function refute(base: OutcomeBase, code: CoreViolationCode, detail: string, extra: Extra = {}): CheckOutcome {
-  return shape(base, { verdict: 'refute', code, statement: `${CORE_VIOLATION_CODES[code].when}：${detail}` }, extra);
+/** Failure with a core violation code; the statement starts with the registered description of the code. */
+export function fail(base: OutcomeBase, code: CoreViolationCode, detail: string, extra: Extra = {}): CheckOutcome {
+  return shape(base, { verdict: 'fail', code, statement: `${CORE_VIOLATION_CODES[code].when}：${detail}` }, extra);
 }
 
-/** Refutation with a protocol code (quotation mismatch). */
-export function refuteProtocol(base: OutcomeBase, code: ProtocolCode, detail: string, extra: Extra = {}): CheckOutcome {
-  return shape(base, { verdict: 'refute', code, statement: `${PROTOCOL_CODES[code].when}：${detail}` }, extra);
+/** Failure with a protocol code (quotation mismatch). */
+export function failProtocol(base: OutcomeBase, code: ProtocolCode, detail: string, extra: Extra = {}): CheckOutcome {
+  return shape(base, { verdict: 'fail', code, statement: `${PROTOCOL_CODES[code].when}：${detail}` }, extra);
 }
 
-/** Unknown with its reason (V01 R[2]); the statement starts with the reason label. */
-export function unknown(base: OutcomeBase, reason: Reason, detail: string, extra: Extra = {}): CheckOutcome {
-  return shape(base, { verdict: 'unknown', reason, missing: extra.missing ?? detail, statement: `${labelOf('verdict', 'unknown')}（${labelOf('reason', reason)}）：${detail}` }, extra);
+/** Inconclusive or errored outcome by reason (V01 R[2]); the statement starts with the verdict and reason label. */
+export function unresolved(base: OutcomeBase, reason: Reason, detail: string, extra: Extra = {}): CheckOutcome {
+  const verdict = REASON_VERDICT[reason];
+  return shape(base, { verdict, reason, missing: extra.missing ?? detail, statement: `${labelOf('verdict', verdict)}（${labelOf('reason', reason)}）：${detail}` }, extra);
 }
 
 /** Code-point quoted value for statements. */

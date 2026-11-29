@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {after,before,test} from 'node:test';
 import {accepted,runRecord,RECOVERY} from '../../../contracts/src/fixtures.ts';
-import {ValidationResult} from '../../../contracts/src/validation.ts';
+import {ieee1044ForAttribution,ValidationResult} from '../../../contracts/src/validation.ts';
 import {RunRecord} from '../../../contracts/src/run.ts';
 import {newId,withReadScope} from '../../records/api.ts';
 import {runStatistics} from '../statistics.ts';
@@ -16,9 +16,9 @@ test('compact statistics use verified current heads and preserve private grounds
  const input=await h.kit.artifacts.ingest({bytes:Buffer.from('合成统计原件'),mediaType:'text/plain',origin:{read:{object:'synthetic:document:statistics'}},author:{user:null},provenanceType:'observed',visibility:{readers:[h.alice.id,h.bob.id],admins:true,packs:[],shareable:false}});
  const run=RunRecord.parse({...runRecord,run:newId('run'),runner:h.alice.id,pack:`${h.review.pack.id}@${h.review.pack.version}`,pack_digest:h.review.pack.digest,requirements:[],sources:[{reference:'src:'+input.body.sha256,artifact:input.digest,role:'subject'}],items:[],target_basis:[],client_key:'synthetic-statistics'});
  const stored=await putRun(h.kit.store,run,new Date(run.started_at).toISOString());
- const result=ValidationResult.parse({...accepted,run:run.run,submission:stored.digest,cross_item:[],partitions:{delivered:[{item:'synthetic-item',label:'合成未知',location:'src:'+input.body.sha256,requirements:[{requirement:'synthetic',status:'pending',claims:[],layers:[{layer:'static',terminal:'unchecked',reason:'check_error',...RECOVERY,exit:{...RECOVERY.exit,audience:{user:h.alice.id}}}]}]}],rejected:[],incomplete:[],quarantined:[]}});
+ const result=ValidationResult.parse({...accepted,run:run.run,submission:stored.digest,cross_item:[],partitions:{accepted:[{item:'synthetic-item',label:'合成未知',location:'src:'+input.body.sha256,requirements:[{requirement:'synthetic',status:'pending',claims:[],layers:[{layer:'static',verdict:'inconc',reason:'check_error',...ieee1044ForAttribution('transient'),...RECOVERY,exit:{...RECOVERY.exit,audience:{user:h.alice.id}}}]}]}],rejected:[],pending:[],quarantined:[]}});
  await putResult(h.kit.store,result,new Date(run.started_at).toISOString());await h.kit.authorizations.share(h.admin,run.run,[h.bob.id]);
  const compare=async()=>{for(const by of [h.alice,h.bob,h.admin])await withReadScope(async()=>{const full=await h.service.getRunSummary!(by,run.run),small=await h.service.getRunStatistics!(by,run.run);assert.ok(full&&small);assert.deepEqual(small,runStatistics(full));assert.ok(!JSON.stringify(small).includes(input.body.sha256));});};await compare();
- const secret=await h.kit.artifacts.ingest({bytes:Buffer.from('合成私人结论依据'),mediaType:'text/plain',origin:{upload:{session:null}},author:{user:h.alice.id},provenanceType:'declared',visibility:{readers:[h.alice.id],admins:false,packs:[],shareable:false}});const hidden=structuredClone(result);hidden.submission='a'.repeat(64);hidden.partitions.delivered[0].location='src:'+secret.body.sha256;await putResult(h.kit.store,hidden,new Date(run.started_at).toISOString());await compare();assert.equal((await h.service.getRunStatistics!(h.admin,run.run))!.result,'awaiting');
+ const secret=await h.kit.artifacts.ingest({bytes:Buffer.from('合成私人结论依据'),mediaType:'text/plain',origin:{upload:{session:null}},author:{user:h.alice.id},provenanceType:'declared',visibility:{readers:[h.alice.id],admins:false,packs:[],shareable:false}});const hidden=structuredClone(result);hidden.submission='a'.repeat(64);hidden.partitions.accepted[0].location='src:'+secret.body.sha256;await putResult(h.kit.store,hidden,new Date(run.started_at).toISOString());await compare();assert.equal((await h.service.getRunStatistics!(h.admin,run.run))!.phase,'awaiting');
  await h.kit.authorizations.unshare(h.admin,run.run,h.bob.id);assert.equal(await h.service.getRunStatistics!(h.bob,run.run),null);assert.equal(await h.service.getRunStatistics!(h.admin,newId('run')),null);await h.kit.principals.setDisabled(h.admin,h.alice.id,true);assert.equal(await h.service.getRunStatistics!(h.alice,run.run),null);
 });

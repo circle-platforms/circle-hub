@@ -15,7 +15,7 @@ export async function criterionHarness(pg:TemporaryPostgres,options:{leases?:boo
   'slots.schema.json':{json:{schema:'slots@1',item:{},run:{}}},'SKILL.md':'# 合成声明\n提供原件与声明，Hub 只核验。\n',
   'functions/project.ts':`export default function(input:any){return {items:[{id:'one',label:'合成对象',location:{slot:'subject',parser:'json@1',selector:'p/value'},fields:{expected:'旧判据'}}],warnings:[]}}`,
   'functions/subject.ts':`export default function(input:any){return {...input.item,context:input.context,slots:input.slots}}`,
-  'functions/check.ts':`export default function(input:any){const item=input.subject;const changed=item.context?.accepted_criteria?.find((change:any)=>change.item===item.id);const expected=changed?.new??item.fields.expected;return [{verdict:expected==='新判据'?'support':'refute',...(expected==='新判据'?{}:{code:'criterion-draft.original'}),statement:'合成判据核验',grounds:[],tier:'blocking',data:{used_criterion:expected}}]}`,
+  'functions/check.ts':`export default function(input:any){const item=input.subject;const changed=item.context?.accepted_criteria?.find((change:any)=>change.item===item.id);const expected=changed?.new??item.fields.expected;return [{verdict:expected==='新判据'?'pass':'fail',...(expected==='新判据'?{}:{code:'criterion-draft.original'}),statement:'合成判据核验',grounds:[],tier:'blocking',data:{used_criterion:expected}}]}`,
 
  }};
  const workflow=await h.workflows.add(await writePack(dir,spec));h.workflows.assign(h.alice.id,workflow.pack.id);

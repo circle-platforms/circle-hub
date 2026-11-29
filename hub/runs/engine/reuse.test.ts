@@ -59,7 +59,7 @@ function firstSubmission(run: RunSummary, contexts = true): Record<string, unkno
       if (id === ITEM.c3) return { item: id, handling: 'handled', ...context, slots: { findings: [{ text: '与 c2 的期望不一致', code: 'self_contradiction', rank: 'major', location: at(id), quotes: [{ reference: c2expected, text: '列出 8 个分区的状态' }] }] } };
       return { item: id, handling: 'handled', ...context, slots: { findings: [] } };
     }),
-    cross_item: [{ nature: 'judgment', statement: '反向用例偏少', grounds: [], code: 'draft_level', rank: 'P4' }],
+    cross_item: [{ epistemic: 'model_judgment', statement: '反向用例偏少', grounds: [], code: 'draft_level', rank: 'P4' }],
   };
 }
 
@@ -78,10 +78,10 @@ test('an unchanged item is offered for carry-over; a changed item or one whose c
   const r2 = await start(v2, r1.run);
   const offered = Object.fromEntries(r2.items.map((i) => [i.id, i.reuse]));
   const result1 = (await h.service.getResult(h.alice, r1.run))!;
-  assert.equal(offered[ITEM.c1], `rec:${result1.record}#/partitions/delivered/0`);
+  assert.equal(offered[ITEM.c1], `rec:${result1.record}#/partitions/accepted/0`);
   assert.equal(offered[ITEM.c2], undefined, 'the changed item');
   assert.equal(offered[ITEM.c3], undefined, 'its quotation cites a fragment the revision changed');
-  assert.equal(offered[ITEM.c4], `rec:${result1.record}#/partitions/delivered/3`);
+  assert.equal(offered[ITEM.c4], `rec:${result1.record}#/partitions/accepted/3`);
   assert.equal(r2.items.find((i) => i.id === ITEM.c1)!.digest, r1.items.find((i) => i.id === ITEM.c1)!.digest);
   assert.notEqual(r2.items.find((i) => i.id === ITEM.c2)!.digest, r1.items.find((i) => i.id === ITEM.c2)!.digest);
 
@@ -90,7 +90,7 @@ test('an unchanged item is offered for carry-over; a changed item or one whose c
     run: r2.run,
     model: 'aster-7 temperature=0',
     items: [{ item: ITEM.c2, handling: 'handled', reuse: offered[ITEM.c1] }],
-    cross_item: [{ nature: 'judgment', statement: '一般', grounds: [], code: 'draft_level', rank: 'P4' }],
+    cross_item: [{ epistemic: 'model_judgment', statement: '一般', grounds: [], code: 'draft_level', rank: 'P4' }],
   };
   const refused = await h.service.submitResult(h.alice, wrong, h.call('sess-draft'));
   assert.deepEqual(refused.errors.map((e) => [e.code, e.path]), [['SUBMISSION_SCHEMA_VIOLATION', '/items/0/reuse'],...Array.from({length:3},()=>['not_covered','/items'])]);
@@ -105,7 +105,7 @@ test('an unchanged item is offered for carry-over; a changed item or one whose c
       { item: ITEM.c3, handling: 'handled', slots: { findings: [] } },
       { item: ITEM.c4, handling: 'handled', reuse: offered[ITEM.c4] },
     ],
-    cross_item: [{ nature: 'judgment', statement: '反向用例偏少', grounds: [], code: 'draft_level', rank: 'P4' }],
+    cross_item: [{ epistemic: 'model_judgment', statement: '反向用例偏少', grounds: [], code: 'draft_level', rank: 'P4' }],
   };
   const answer = await h.service.submitResult(h.alice, second, h.call('sess-draft'));
   assert.equal(answer.acceptance, 'accepted', JSON.stringify(answer.errors));
@@ -115,7 +115,7 @@ test('an unchanged item is offered for carry-over; a changed item or one whose c
   const before = itemOf(first.result!, ITEM.c1).requirements.find((r) => r.requirement === 'findings')!.claims.filter((c) => c.warrant.producer === 'model');
   const after = c1.requirements.find((r) => r.requirement === 'findings')!.claims;
   assert.deepEqual(after.filter((c) => c.warrant.producer === 'model'), before, 'judge and model configuration come from the original record');
-  assert.ok(after.some((c) => c.warrant.producer === 'function' && c.warrant.id === 'quote@1' && c.statement.verdict === 'support'), 'the checks re-ran on the carried slot record');
+  assert.ok(after.some((c) => c.warrant.producer === 'function' && c.warrant.id === 'quote@1' && c.statement.verdict === 'pass'), 'the checks re-ran on the carried slot record');
   assert.ok(c1.requirements.find((r) => r.requirement === 'structure')!.claims.length > 0);
   // the carried judgment is the predecessor's own: not independent of it
   assert.equal(c1.requirements.find((r) => r.requirement === 'findings')!.unsatisfied_reason, 'independence_unknown');
@@ -148,7 +148,7 @@ test('a slot record written in one go (no context digest) is marked no_reuse and
   const r2 = await start(v1, r1.run);
   assert.ok(r2.items.every((i) => i.reuse === undefined), 'nothing written in one go is offered, not even an unchanged item with nothing to report');
   // a carry-over that was not offered is refused like any other
-  const refused = await h.service.submitResult(h.alice, { ...firstSubmission(r2), items: [{ item: ITEM.c1, handling: 'handled', reuse: `rec:${(await h.service.getResult(h.alice, r1.run))!.record}#/partitions/delivered/0` }] }, h.call('sess-draft'));
+  const refused = await h.service.submitResult(h.alice, { ...firstSubmission(r2), items: [{ item: ITEM.c1, handling: 'handled', reuse: `rec:${(await h.service.getResult(h.alice, r1.run))!.record}#/partitions/accepted/0` }] }, h.call('sess-draft'));
   assert.deepEqual(refused.errors.map((e) => [e.code, e.path]), [['SUBMISSION_SCHEMA_VIOLATION', '/items/0/reuse'],...Array.from({length:3},()=>['not_covered','/items'])]);
 });
 
@@ -158,7 +158,7 @@ test('a fact-only pack gets no carry-over offers: its results hold no judgment t
   const r2 = await start(v1, r1.run, 'toy-locate');
   assert.ok(r2.items.every((i) => i.reuse === undefined));
   // the commentary of a production run is no source of offers either
-  assert.equal((await h.service.submitResult(h.alice, { run: r2.run, model: 'aster-7', items: [], cross_item: [{ nature: 'judgment', statement: '分组清楚', grounds: [] }] }, h.call())).acceptance, 'accepted');
+  assert.equal((await h.service.submitResult(h.alice, { run: r2.run, model: 'aster-7', items: [], cross_item: [{ epistemic: 'model_judgment', statement: '分组清楚', grounds: [] }] }, h.call())).acceptance, 'accepted');
   const r3 = await start(v1, r2.run, 'toy-locate');
   assert.ok(r3.items.every((i) => i.reuse === undefined));
 });
@@ -205,12 +205,12 @@ test('an unchanged item whose fields rebind moved subject fragments, replaced bo
       submission: subDigest,
       acceptance: 'accepted',
       partitions: {
-        delivered: [
-          { item: 'c0', requirements: [{ requirement: 'plan', status: 'satisfied', claims: [{ warrant: { producer: 'model', id: 'm' }, statement: { verdict: 'support' }, grounds: [`src:${prevSubj}/toy@1/c0`], resolutions: [] }] }] },
-          { item: 'c1', requirements: [{ requirement: 'plan', status: 'satisfied', claims: [{ warrant: { producer: 'model', id: 'm' }, statement: { verdict: 'support' }, grounds: [`src:${prevSubj}/toy@1/c1`], resolutions: [] }] }] },
-          { item: 'c2', requirements: [{ requirement: 'plan', status: 'satisfied', claims: [{ warrant: { producer: 'model', id: 'm' }, statement: { verdict: 'support' }, grounds: [`src:${prevSubj}/toy@1/c2`], resolutions: [] }] }] },
+        accepted: [
+          { item: 'c0', requirements: [{ requirement: 'plan', status: 'satisfied', claims: [{ warrant: { producer: 'model', id: 'm' }, statement: { verdict: 'pass' }, grounds: [`src:${prevSubj}/toy@1/c0`], resolutions: [] }] }] },
+          { item: 'c1', requirements: [{ requirement: 'plan', status: 'satisfied', claims: [{ warrant: { producer: 'model', id: 'm' }, statement: { verdict: 'pass' }, grounds: [`src:${prevSubj}/toy@1/c1`], resolutions: [] }] }] },
+          { item: 'c2', requirements: [{ requirement: 'plan', status: 'satisfied', claims: [{ warrant: { producer: 'model', id: 'm' }, statement: { verdict: 'pass' }, grounds: [`src:${prevSubj}/toy@1/c2`], resolutions: [] }] }] },
         ],
-        rejected: [], incomplete: [], quarantined: [],
+        rejected: [], pending: [], quarantined: [],
       },
     },
   };
@@ -262,7 +262,7 @@ test('an unchanged item whose fields rebind moved subject fragments, replaced bo
     { id: 'c1', label: 'case 1', location: `src:${currSubj}/toy@1/c1`, fields: v2f1, digest: sha('d-v2-1') },
     { id: 'c2', label: 'case 2', location: `src:${currSubj}/toy@1/c2`, fields: v2f2, digest: sha('d-v2-2') },
   ]);
-  assert.equal(offers.get('c0'), `rec:${resDigest}#/partitions/delivered/0`);
+  assert.equal(offers.get('c0'), `rec:${resDigest}#/partitions/accepted/0`);
   assert.equal(offers.get('c1'), undefined);
   assert.equal(offers.get('c2'), undefined, 'embedded fragment reference whose text changed prevents carry-over');
 });

@@ -1,3 +1,4 @@
+import { VerdictSchema } from '../../contracts/generated/vocabulary.ts';
 import { sha256Hex, type RecordsKit } from '../records/api.ts';
 import type { JobStatus } from './service.ts';
 import type { RunJob } from './read-runs.ts';
@@ -12,15 +13,16 @@ export interface DispatchDiagnostics {
   frozen: boolean;
   not_sent?: boolean;
   report_pending?: boolean;
-  no_verdict?: boolean;
+  unresolved?: boolean;
   missing_facts: DispatchMissingFact[];
   next_action: string;
 }
 const object = (value: unknown): Record<string, unknown> | null => value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
 const clip = (value: string): string => value.slice(0, 800);
+const SETTLED_VERDICT = VerdictSchema.extract(['pass', 'fail']);
 export const BOOKING_NEXT = '先预订整个测试环境，再带着预订重新开始运行';
 
-export async function reportMissingFacts(records: Pick<RecordsKit, 'objects'>, job: RunJob, admin: boolean): Promise<Pick<DispatchDiagnostics, 'no_verdict' | 'missing_facts'>> {
+export async function reportMissingFacts(records: Pick<RecordsKit, 'objects'>, job: RunJob, admin: boolean): Promise<Pick<DispatchDiagnostics, 'unresolved' | 'missing_facts'>> {
   const reference = job.status.result;
   if (!reference || !/^src:[0-9a-f]{64}$/.test(reference) || job.status.outcome === 'not_dispatched') return { missing_facts: [] };
   try {
@@ -29,8 +31,8 @@ export async function reportMissingFacts(records: Pick<RecordsKit, 'objects'>, j
     const report = object(JSON.parse(Buffer.from(bytes).toString('utf8')));
     if (!report || report.job !== job.job || report.sha256 !== job.sha256 || !Array.isArray(report.rows)) return { missing_facts: [] };
     const rows = report.rows.map(object);
-    if (rows.length !== job.items.length || new Set(rows.map(row => row?.item)).size !== job.items.length || rows.some(row => !row || !job.items.includes(String(row.item)) || typeof row.dynamic_terminal !== 'string')) return { missing_facts: [] };
-    const unresolved = rows.filter(row => row!.dynamic_terminal === 'no_verdict');
+    if (rows.length !== job.items.length || new Set(rows.map(row => row?.item)).size !== job.items.length || rows.some(row => !row || !job.items.includes(String(row.item)) || typeof row.verdict !== 'string')) return { missing_facts: [] };
+    const unresolved = rows.filter(row => !SETTLED_VERDICT.safeParse(row!.verdict).success);
     const facts: DispatchMissingFact[] = [];
     for (const row of unresolved) {
       if (admin && typeof row!.missing_fact === 'string' && typeof row!.next_action === 'string') {
@@ -41,7 +43,7 @@ export async function reportMissingFacts(records: Pick<RecordsKit, 'objects'>, j
         facts.push({ fact, next_action: '读取本次答复中的结果引用查看缺失前提；需要管理员处理的，联系管理员核对；不要重新发送作业' });
       }
     }
-    return { no_verdict: unresolved.length > 0, missing_facts: facts.slice(0, 16) };
+    return { unresolved: unresolved.length > 0, missing_facts: facts.slice(0, 16) };
   } catch { return { missing_facts: [] }; }
 }
 

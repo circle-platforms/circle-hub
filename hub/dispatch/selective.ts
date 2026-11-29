@@ -135,7 +135,7 @@ async function readPassingReportRows(
   if (!isRecord(parsed) || parsed.job !== jobId || parsed.sha256 !== expectedSha256 || !Array.isArray(parsed.rows)) return null;
   const passing = new Map<string, Record<string, unknown>>();
   for (const row of parsed.rows) {
-    if (isRecord(row) && typeof row.item === 'string' && row.dynamic_terminal === 'pass') passing.set(row.item, row);
+    if (isRecord(row) && typeof row.item === 'string' && row.verdict === 'pass') passing.set(row.item, row);
   }
   return passing;
 }
@@ -251,7 +251,7 @@ export async function loadReusedRows(
       cache.set(reportRef, parsed);
     }
     if (!parsed || parsed.job !== item.job || !Array.isArray(parsed.rows)) continue;
-    const found = parsed.rows.find((row) => isRecord(row) && row.item === item.item && row.dynamic_terminal === 'pass');
+    const found = parsed.rows.find((row) => isRecord(row) && row.item === item.item && row.verdict === 'pass');
     if (found && isRecord(found)) {
       rows.set(item.item, found);
       if (!refs.includes(reportRef)) refs.push(reportRef);

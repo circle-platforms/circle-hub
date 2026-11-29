@@ -11,9 +11,9 @@ import {Extractor} from './extract.ts';
 test('publication samples run without a member lock and deletion wins before promotion',async t=>{
  const pg=await startPostgres();t.after(()=>pg.stop());const bed=await openPackTestbed({postgres:pg});t.after(()=>bed.close());const db=new Database(createPool(bed.kit.database));t.after(()=>db.end());
  const base=workflowPack(),pack=withFiles(editJson<Record<string,any>>(base,'checks.json',c=>void c.checks.push({id:'pause',function:{module:'functions/pause.ts'},applies:'run',judges:'subject',tier:'advisory'})),{
-  'functions/pause.ts':"export default async function(input){await new Promise(resolve=>setTimeout(resolve,1000));return [{verdict:input.subject.bad?'refute':'support',...(input.subject.bad?{code:'demo-review.paused'}:{}),statement:'synthetic check',grounds:[],tier:'advisory'}];}",
-  'samples/positive/pause.json':{id:'pause_good',source:'author',check:'pause',subject:{bad:false},expect:[{verdict:'support'}]},
-  'samples/negative/pause.json':{id:'pause_bad',source:'author',check:'pause',subject:{bad:true},expect:[{verdict:'refute',code:'demo-review.paused'}]},
+  'functions/pause.ts':"export default async function(input){await new Promise(resolve=>setTimeout(resolve,1000));return [{verdict:input.subject.bad?'fail':'pass',...(input.subject.bad?{code:'demo-review.paused'}:{}),statement:'synthetic check',grounds:[],tier:'advisory'}];}",
+  'samples/positive/pause.json':{id:'pause_good',source:'author',check:'pause',subject:{bad:false},expect:[{verdict:'pass'}]},
+  'samples/negative/pause.json':{id:'pause_bad',source:'author',check:'pause',subject:{bad:true},expect:[{verdict:'fail',code:'demo-review.paused'}]},
  });
  const original=Extractor.prototype.stage;let deleting:Promise<unknown>|undefined,directory='',promoted=false;
  t.mock.method(Extractor.prototype,'stage',async function(this:Extractor,...args:Parameters<Extractor['stage']>){

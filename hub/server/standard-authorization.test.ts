@@ -530,17 +530,17 @@ describe('decisions, names and limits', () => {
 describe('console sign-in return path', () => {
   test('a page without a session sends the browser to sign in and back', async () => {
     const user = await member();
-    const away = await send('/console/runs?result=passed');
+    const away = await send('/console/runs?phase=completed');
     assert.equal(away.status, 303);
-    assert.equal(away.headers.location, `/console/login?next=${encodeURIComponent('/console/runs?result=passed')}`);
+    assert.equal(away.headers.location, `/console/login?next=${encodeURIComponent('/console/runs?phase=completed')}`);
     const page = await send(String(away.headers.location));
-    assert.match(page.body, /name="next" value="\/console\/runs\?result=passed"/);
+    assert.match(page.body, /name="next" value="\/console\/runs\?phase=completed"/);
     const reply = await send('/console/login', {
       method: 'POST',
       headers: { ...FORM, cookie: `circle_hub_login=${valueOf(cookieOf(page, 'circle_hub_login'))}`, origin: origin() },
-      body: form({ ...testConsoleCredentials(user.token), csrf: csrfOf(page.body), next: '/console/runs?result=passed' }),
+      body: form({ ...testConsoleCredentials(user.token), csrf: csrfOf(page.body), next: '/console/runs?phase=completed' }),
     });
-    assert.equal(reply.headers.location, '/console/runs?result=passed');
+    assert.equal(reply.headers.location, '/console/runs?phase=completed');
   });
 
   test('a retired one-time login path and its JSON twin are absent', async () => {

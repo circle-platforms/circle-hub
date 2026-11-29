@@ -64,7 +64,7 @@ for (const applies of ['item', 'run'] as const) for (const copyFault of [false, 
       }
       return Reflect.apply(originalParse, JSON, [text, ...rest]);
     }) as typeof JSON.parse;
-    const submissions = runs.map(run => ({ run: run.run, model: 'synthetic-model', items: [{ item: run.items[0].id, handling: 'handled', slots: {} }], cross_item: [{ nature: 'judgment', statement: '一般', grounds: [], code: 'draft_level', rank: 'P4' }] }));
+    const submissions = runs.map(run => ({ run: run.run, model: 'synthetic-model', items: [{ item: run.items[0].id, handling: 'handled', slots: {} }], cross_item: [{ epistemic: 'model_judgment', statement: '一般', grounds: [], code: 'draft_level', rank: 'P4' }] }));
     const answers = await Promise.all(submissions.map(args => h.service.submitResult(h.alice, args, h.call())));
     for (const answer of answers) assert.equal(answer.acceptance, 'accepted');
     assert.equal(checks, copyFault ? 3 : 4, 'checks with an available subject execute independently');

@@ -31,7 +31,7 @@ for (const mode of ['recover', 'exhaust', 'absence']) test(`exact source ${mode}
     const submission = { run: run.run, model: 'synthetic-model', items: [{ item: item.id, handling: 'handled', slots: { findings: [{
       text: '合成核对', code: 'edge_case_gap', rank: 'major', location: item.location,
       quotes: [{ reference: item.location, text: mode === 'exhaust' ? '合成不逐字引用' : item.label }],
-    }] } }], cross_item: [{ nature: 'judgment', statement: '一般', grounds: [], code: 'draft_level', rank: 'P4' }] };
+    }] } }], cross_item: [{ epistemic: 'model_judgment', statement: '一般', grounds: [], code: 'draft_level', rank: 'P4' }] };
     const answer = await h.service.submitResult(h.alice, submission, h.call());
     const actions = async () => (await h.kit.store.find<ActionBody>({ key: INDEX.actionRun, value: run.run, kind: 'action' })).items.filter(record => record.body.action === 'validate');
     assert.ok(!JSON.stringify(answer).includes('SyntheticPrivateReadFailure'));

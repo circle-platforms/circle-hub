@@ -725,7 +725,7 @@ async function upload(deps: ServerDeps, call: ToolCall, args: Record<string, unk
     try{
       if(parsed.data.memory)return {call_result:'ok',errors:[],acceptance:'accepted',memory_write:await memory.write(call.principal,parsed.data.memory)};
       const result=await memory.share(call.principal,parsed.data.memory_share);
-      const errors=result.checks.filter(check=>check.state!=='pass'&&check.state!=='unchecked').map(check=>({code:check.code??'SOURCE_UNAVAILABLE',message:check.message,fix:check.fix}));
+      const errors=result.checks.filter(check=>check.state!=='pass'&&check.state!=='none').map(check=>({code:check.code??'SOURCE_UNAVAILABLE',message:check.message,fix:check.fix}));
       const prior=result.share?.code?Object.entries(PROTOCOL_CODES).find(([code])=>code===result.share!.code):undefined;
       if(!errors.length&&prior)errors.push({code:prior[0] as ProtocolCode,message:result.share!.message,fix:prior[1].fix});
       return result.ok?{call_result:'ok',errors:[],acceptance:'accepted',memory_share:result}:{...errorAnswer('upload_file',errors.length?errors:[unavailable()]),memory_share:result};

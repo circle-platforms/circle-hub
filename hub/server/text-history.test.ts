@@ -31,8 +31,8 @@ test('historical results retain each original case conclusion and its unknown st
 });
 
 for(const [suffix,select] of [
-  ['#/partitions/delivered',(v:any)=>v.partitions.delivered],
-  ['#/partitions/delivered/1',(v:any)=>v.partitions.delivered[1]],
+  ['#/partitions/accepted',(v:any)=>v.partitions.accepted],
+  ['#/partitions/accepted/1',(v:any)=>v.partitions.accepted[1]],
 ] as const)test('historical partition pointer keeps item layout '+suffix,()=>{
   const value=select(legacy());const text=render(reference+suffix,value);
   assert.match(text,/^原始用例 未改动的用例：还没有确认结论；状态未知；原因缺资料；下一步使用者核对资料后重新交给 Hub 检查；决定者程序$/m);
@@ -40,8 +40,8 @@ for(const [suffix,select] of [
 });
 
  test('a large historical result gives every original case conclusion without truncation',()=>{
-  const value=legacy();const item=value.partitions.delivered[1];
-  value.partitions.delivered=Array.from({length:500},(_,i)=>({...structuredClone(item),item:'legacy:'+i,label:'合成历史条目'+i+'很'.repeat(200)}));
+  const value=legacy();const item=value.partitions.accepted[1];
+  value.partitions.accepted=Array.from({length:500},(_,i)=>({...structuredClone(item),item:'legacy:'+i,label:'合成历史条目'+i+'很'.repeat(200)}));
   const text=render(reference,value);
   const lines=text.split('\n').filter(line=>line.startsWith('原始用例 合成历史条目'));
   assert.equal(lines.length,500);

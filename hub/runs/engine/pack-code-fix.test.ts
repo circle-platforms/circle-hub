@@ -27,7 +27,7 @@ test('scripted model submissions return frozen package fixes, preserve core fixe
     { code: 'toy-review.registered_fix', when: '合成已登记码', fix: registeredFix },
     { code: core, when: '不能覆盖核心码', fix: '不应返回这条包内覆盖' },
   ] } };
-  spec.files['functions/pack-probe.ts'] = `export default input => ['toy-review.registered_fix','toy-review.unregistered_fix'].map(code => ({item:input.subject.id,verdict:'refute',code,statement:'合成脚本模型产物待改正',grounds:[],tier:'blocking'}));`;
+  spec.files['functions/pack-probe.ts'] = `export default input => ['toy-review.registered_fix','toy-review.unregistered_fix'].map(code => ({item:input.subject.id,verdict:'fail',code,statement:'合成脚本模型产物待改正',grounds:[],tier:'blocking'}));`;
   const workflow = await h.workflows.add(await writePack(dirname(h.review.pack.directory), spec));
   const document = standardDocument(); document.groups = [{ ...document.groups[0], cases: [document.groups[0].cases[0]] }];
   const source = await h.upload(h.alice, toyMap(document));
@@ -36,7 +36,7 @@ test('scripted model submissions return frozen package fixes, preserve core fixe
   const answer = await h.service.submitResult(h.alice, {
     run: started.run.run, model: 'synthetic-scripted-model',
     items: started.run.items.map(item => ({ item: item.id, handling: 'handled', slots: { findings: [{ text: '合成发现', code: 'literal_issue', rank: 'minor', location: item.location, quotes: [{ reference: item.location, text: item.label }] }] } })),
-    cross_item: [{ nature: 'judgment', statement: '合成等级', grounds: [], code: 'draft_level', rank: 'P4' }],
+    cross_item: [{ epistemic: 'model_judgment', statement: '合成等级', grounds: [], code: 'draft_level', rank: 'P4' }],
   }, h.call());
   assert.equal(answer.acceptance, 'accepted', JSON.stringify(answer.errors));
   assert.ok(answer.errors.some(row => row.code === 'toy-review.registered_fix'), JSON.stringify(answer.errors));

@@ -30,7 +30,7 @@ before(async () => {
     run: run.run,
     model: 'model-a',
     items: IDS.map((id) => ({ item: id, handling: 'handled', slots: { findings: [] } })),
-    cross_item: [{ nature: 'judgment', statement: '一般', grounds: [], code: 'draft_level', rank: 'P4' }],
+    cross_item: [{ epistemic: 'model_judgment', statement: '一般', grounds: [], code: 'draft_level', rank: 'P4' }],
   };
   await h.service.submitResult(h.alice, accepted, h.call());
 });

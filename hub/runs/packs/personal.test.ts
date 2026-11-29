@@ -23,7 +23,7 @@ test('personal publication admits only usable skill dependencies and treats abse
  const teamFlow={...pack,id:'synthetic-team-dependent',dependencies:[{pack:team.id}]};assert.equal((await personal.check(bed.alice,(await bed.write(teamFlow)).dir)).ok,false);
  await bed.registry.install(bed.admin,team.id+'@'+team.version);assert.ok((await personal.publish(bed.alice,(await bed.write(teamFlow)).dir)).ok);
  const ownedFlow={...pack,id:'synthetic-own-dependent',dependencies:[{pack:own.id}]};assert.ok((await personal.publish(bed.alice,(await bed.write(ownedFlow)).dir)).ok);
- assert.equal((await personal.precheckGrant(bed.alice,ownedFlow.id,[bed.bob])).at(-1)?.state,'violation');
+ assert.equal((await personal.precheckGrant(bed.alice,ownedFlow.id,[bed.bob])).at(-1)?.state,'fail');
  await personal.grant(bed.alice,own.id,{audience:'member',member:bed.bob.id});assert.equal((await personal.precheckGrant(bed.alice,ownedFlow.id,[bed.bob])).at(-1)?.state,'pass');
  await personal.grant(bed.alice,ownedFlow.id,{audience:'member',member:bed.bob.id});assert.ok(await personal.resolve(bed.bob,bed.alice.id,ownedFlow.id));
  assert.equal((await personal.check(bed.alice,(await bed.write({...pack,id:'synthetic-wrong-version',dependencies:[{pack:own.id,space:bed.alice.id,version:'9.0.0'}]})).dir)).ok,false);
@@ -34,7 +34,7 @@ test('third-party dependency grants never change personal workflow grant preview
  const bed=await openPackTestbed({postgres});t.after(()=>bed.close());const personal=bed.registry.personal!,dependency=skill('synthetic-foreign-dependency');
  assert.ok((await personal.publish(bed.carol,(await bed.write(dependency)).dir)).ok);await personal.grant(bed.carol,dependency.id,{audience:'member',member:bed.alice.id});
  const pack=workflowPack({id:'synthetic-oracle-flow'});pack.dependencies=[{pack:dependency.id,space:bed.carol.id}];assert.ok((await personal.publish(bed.alice,(await bed.write(pack)).dir)).ok);
- const before=await bed.kit.store.watermark!(),preview=await personal.precheckGrant(bed.alice,pack.id,[bed.bob]);assert.equal(preview.at(-1)?.state,'violation');assert.equal(await bed.kit.store.watermark!(),before);
+ const before=await bed.kit.store.watermark!(),preview=await personal.precheckGrant(bed.alice,pack.id,[bed.bob]);assert.equal(preview.at(-1)?.state,'fail');assert.equal(await bed.kit.store.watermark!(),before);
  await personal.grant(bed.carol,dependency.id,{audience:'member',member:bed.bob.id});assert.deepEqual(await personal.precheckGrant(bed.alice,pack.id,[bed.bob]),preview);
  const admin=await personal.precheckGrant(bed.alice,pack.id,[bed.admin]);await personal.grant(bed.carol,dependency.id,{audience:'administrators'});assert.deepEqual(await personal.precheckGrant(bed.alice,pack.id,[bed.admin]),admin);assert.deepEqual(admin,preview);
  await assert.rejects(personal.grant(bed.alice,pack.id,{audience:'member',member:bed.bob.id}));assert.equal(await personal.resolve(bed.bob,bed.alice.id,pack.id),null);
@@ -107,7 +107,7 @@ test('promotion previews stop at permission, store nothing, and confirmation che
  const bed=await openPackTestbed({postgres});t.after(()=>bed.close());const personal=bed.registry.personal!,pack=skill('synthetic-preview');
  assert.equal((await personal.publish(bed.carol,(await bed.write(pack)).dir)).ok,true);
  const before=await bed.kit.store.watermark!();const denied=await personal.precheckPromotion(bed.carol,pack.id);
- assert.deepEqual(denied.checks.map(c=>c.state),['violation','unchecked','unchecked','unchecked','unchecked']);assert.equal(await bed.kit.store.watermark!(),before);
+ assert.deepEqual(denied.checks.map(c=>c.state),['fail','none','none','none','none']);assert.equal(await bed.kit.store.watermark!(),before);
  await bed.kit.authorizations.grantPublishRight(bed.admin,bed.carol.id);
  const ready=await personal.precheckPromotion(bed.carol,pack.id);assert.equal(ready.ok,true,JSON.stringify(ready));assert.equal(await bed.registry.resolve(pack.id),null);
  await bed.kit.authorizations.revokePublishRight(bed.admin,bed.carol.id);

@@ -49,18 +49,18 @@
       },
       "expect": [
         {
-          "verdict": "support",
+          "verdict": "pass",
           "pointer": "/fields/priority"
         },
         {
-          "verdict": "support",
+          "verdict": "pass",
           "pointer": "/build",
           "data": {
             "prefix": "1.2"
           }
         },
         {
-          "verdict": "support",
+          "verdict": "pass",
           "data": {
             "measure": "count",
             "value": 2
@@ -82,13 +82,13 @@
       },
       "expect": [
         {
-          "verdict": "support"
+          "verdict": "pass"
         },
         {
-          "verdict": "support"
+          "verdict": "pass"
         },
         {
-          "verdict": "support"
+          "verdict": "pass"
         }
       ]
     },
@@ -112,7 +112,7 @@
       },
       "expect": [
         {
-          "verdict": "support"
+          "verdict": "pass"
         }
       ]
     },
@@ -154,21 +154,21 @@
       },
       "expect": [
         {
-          "verdict": "support",
+          "verdict": "pass",
           "data": {
             "measure": "sum",
             "value": 90.5
           }
         },
         {
-          "verdict": "support",
+          "verdict": "pass",
           "data": {
             "measure": "min",
             "value": 10
           }
         },
         {
-          "verdict": "support",
+          "verdict": "pass",
           "data": {
             "measure": "max",
             "value": 60
@@ -200,7 +200,7 @@
       },
       "expect": [
         {
-          "verdict": "support",
+          "verdict": "pass",
           "data": {
             "prefix": "rel_"
           }
@@ -227,7 +227,7 @@
       },
       "expect": [
         {
-          "verdict": "support"
+          "verdict": "pass"
         }
       ]
     }
@@ -252,17 +252,17 @@
       },
       "expect": [
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "core.range.out_of_bounds",
           "pointer": "/fields/priority"
         },
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "core.range.out_of_bounds",
           "pointer": "/build"
         },
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "core.range.out_of_bounds",
           "data": {
             "value": 6
@@ -296,12 +296,12 @@
       },
       "expect": [
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "core.range.out_of_bounds",
           "pointer": "/fields/priority/0"
         },
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "core.range.out_of_bounds",
           "pointer": "/fields/priority/1"
         }
@@ -330,12 +330,12 @@
       },
       "expect": [
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "core.range.out_of_bounds",
           "pointer": "/ratio/0"
         },
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "core.range.out_of_bounds",
           "pointer": "/ratio/1"
         }
@@ -379,7 +379,7 @@
       },
       "expect": [
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "core.range.out_of_bounds",
           "data": {
             "measure": "sum",
@@ -387,7 +387,7 @@
           }
         },
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "core.range.out_of_bounds",
           "data": {
             "measure": "min",
@@ -395,7 +395,7 @@
           }
         },
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "core.range.out_of_bounds",
           "data": {
             "measure": "max",
@@ -428,7 +428,7 @@
       },
       "expect": [
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "core.range.out_of_bounds"
         }
       ]
@@ -453,7 +453,7 @@
       },
       "expect": [
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "core.range.out_of_bounds"
         }
       ]

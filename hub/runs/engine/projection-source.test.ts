@@ -106,7 +106,7 @@ describe('item locations pick their source by FragmentRef.source', { skip }, () 
       [`src:${shaA}/kityminder@1/n/n1`, `src:${shaB}/kityminder@1/n/n1`],
       'each item located in the source its fragment names',
     );
-    assert.deepEqual(detail.production!.counts, { delivered: 2, rejected: 0, quarantined: 0, incomplete: 0, unknown: 0 });
+    assert.deepEqual(detail.production!.counts, { accepted: 2, rejected: 0, quarantined: 0, pending: 0, unknown: 0 });
   });
 
   it('without source the same two documents are still refused as ambiguous (unchanged behavior)', async () => {

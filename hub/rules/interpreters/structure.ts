@@ -3,7 +3,7 @@
 import { CORE_VIOLATION_CODES, type CoreViolationCode } from '../../../contracts/generated/protocol.ts';
 import { StructureTable, type CheckOutcome, type ValueType } from '../../../contracts/src/tables.ts';
 import { getAt, joinPointer, locate, stableJson } from '../json.ts';
-import { baseFor, quoted, refute, support, tierOf, unknown, type OutcomeBase } from '../outcome.ts';
+import { baseFor, fail, pass, quoted, tierOf, unresolved, type OutcomeBase } from '../outcome.ts';
 import { codePoints, normalizeText, trimWhitespace } from '../text.ts';
 import type { TableIssue } from '../types.ts';
 import { defineInterpreter, pathIssues, rangeIssue } from './define.ts';
@@ -153,8 +153,8 @@ export const structureInterpreter = defineInterpreter({
     const subject = request.subject;
     const fallback: OutcomeBase = { tier: tierOf(table), grounds: [] };
     const nodes = locate(subject, table.nodes ?? '$');
-    if (nodes.missing) return [unknown(fallback, 'missing_input', `被判对象里没有 ${table.nodes ?? '$'}（缺失，不同于空列表）`)];
-    if (nodes.selected.length === 0) return [support(fallback, `${table.nodes ?? '$'} 是空的，没有要核对的节点`, { data: { checked: 0, nodes: 0 } })];
+    if (nodes.missing) return [unresolved(fallback, 'missing_input', `被判对象里没有 ${table.nodes ?? '$'}（缺失，不同于空列表）`)];
+    if (nodes.selected.length === 0) return [pass(fallback, `${table.nodes ?? '$'} 是空的，没有要核对的节点`, { data: { checked: 0, nodes: 0 } })];
     const visited: Visited[] = [];
     // The first subtree the limits kept out, and how many: what was not examined stays unknown, never silently skipped.
     let stopped: { pointer: string; depth: boolean } | undefined;
@@ -249,21 +249,21 @@ export const structureInterpreter = defineInterpreter({
     for (const node of visited) {
       if (!node.checked) continue;
       if (node.violations.length === 0) {
-        outcomes.push(support(node.base, '结构符合表中的规则', { pointer: node.pointer }));
+        outcomes.push(pass(node.base, '结构符合表中的规则', { pointer: node.pointer }));
         continue;
       }
-      for (const v of node.violations) outcomes.push(refute(node.base, v.code, v.detail, { pointer: v.pointer, ...(v.data ? { data: v.data } : {}) }));
+      for (const v of node.violations) outcomes.push(fail(node.base, v.code, v.detail, { pointer: v.pointer, ...(v.data ? { data: v.data } : {}) }));
     }
     if (stopped) {
       const limit = stopped.depth ? `超过 ${MAX_DEPTH} 层` : `超过 ${MAX_NODES} 个节点`;
       outcomes.push(
-        unknown(fallback, 'budget_exhausted', `结构检查在 ${stopped.pointer} 处停下（${limit}），之后的 ${notExamined} 棵子树没有核对，唯一键也只在已核对的节点里比较`, {
+        unresolved(fallback, 'budget_exhausted', `结构检查在 ${stopped.pointer} 处停下（${limit}），之后的 ${notExamined} 棵子树没有核对，唯一键也只在已核对的节点里比较`, {
           pointer: stopped.pointer,
           data: { not_examined: notExamined, examined: visited.length, max_depth: MAX_DEPTH, max_nodes: MAX_NODES },
         }),
       );
     }
-    if (outcomes.length === 0) return [support(fallback, '没有节点适用表中的规则，无需核对', { data: { checked: 0, nodes: visited.length } })];
+    if (outcomes.length === 0) return [pass(fallback, '没有节点适用表中的规则，无需核对', { data: { checked: 0, nodes: visited.length } })];
     return outcomes;
   },
 });

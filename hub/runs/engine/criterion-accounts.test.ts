@@ -10,7 +10,7 @@ test('independence by account ignores the session and model family but never adm
  assert.equal(accountIndependenceOf('reviewer',authors),'independent');assert.equal(accountIndependenceOf('author',authors),'not_independent');
  assert.equal(accountIndependenceOf('reviewer',{...authors,complete:false}),'unknown');
  assert.equal(warrantIndependence('independent',true),'human_non_author');
- const input={producer:'independent_judgment' as const,layers:[{layer:'static' as const,terminal:'pass' as const}],hasProducer:true,expectation:{outcome:'support' as const,codes:[]},expectedRefutation:false,acceptsDeclared:false,accountVerified:true};
+ const input={producer:'independent_judgment' as const,layers:[{layer:'static' as const,verdict:'pass' as const}],hasProducer:true,expectation:{outcome:'pass' as const,codes:[]},expectedRefutation:false,acceptsDeclared:false,accountVerified:true};
  assert.equal(requirementStatus({...input,independence:'independent'}).status,'satisfied');
  assert.equal(requirementStatus({...input,independence:'not_independent',acceptsDeclared:true}).status,'unsatisfied');
 });

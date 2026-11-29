@@ -143,8 +143,8 @@ export class PersonalPacks {
     return this.#options.records.personalPayloads?.withStagingSlot(by.id,work)??work();
   }
   async #precheckPromotionAdmitted(by:Principal,ref:string){
-    by=await this.#own(by);const checks:SharingCheck[]=ShareCheckSchema.extract(['permission','structure','sandbox','references','credentials']).options.map(check=>({check,state:'unchecked',code:null,message:'',fix:''}));let phase=0;
-    const reject=(problems:PackProblem[])=>{checks[phase]={...checks[phase],state:'violation',message:problems.map(p=>p.rule+'：'+p.message).join('；'),fix:problems.map(p=>p.fix).join('；')};return {ok:false,checks};};
+    by=await this.#own(by);const checks:SharingCheck[]=ShareCheckSchema.extract(['permission','structure','sandbox','references','credentials']).options.map(check=>({check,state:'none',code:null,message:'',fix:''}));let phase=0;
+    const reject=(problems:PackProblem[])=>{checks[phase]={...checks[phase],state:'fail',message:problems.map(p=>p.rule+'：'+p.message).join('；'),fix:problems.map(p=>p.fix).join('；')};return {ok:false,checks};};
     let staged:StagedTree|null=null;
     try{
       if(!await this.#options.records.authorizations.canPublish(by.id))return reject([problem('publish.no_right','.','没有发布权','由管理员在团队页授予发布权')]);
@@ -160,17 +160,17 @@ export class PersonalPacks {
       const team=await this.#team.check(by,opened.handle.directory,{deferCredentials:true});if(!team.ok)return reject(team.problems);
       checks[phase++].state='pass';const credentials=credentialProblems(read.pack);if(credentials.length)return reject(credentials);
       by=await this.#own(by);checks[phase].state='pass';return {ok:true,checks};
-    }catch(error){if(error instanceof AccessError)throw error;checks[phase]={...checks[phase],state:'incomplete',message:'发布内容或检查暂不可用',fix:'恢复读取条件后重新预检'};return {ok:false,checks};}finally{await staged?.discard();}
+    }catch(error){if(error instanceof AccessError)throw error;checks[phase]={...checks[phase],state:'inconc',message:'发布内容或检查暂不可用',fix:'恢复读取条件后重新预检'};return {ok:false,checks};}finally{await staged?.discard();}
   }
   async precheckGrant(by:Principal,pack:string,targets?:readonly Principal[]){
-    by=await this.#own(by);const checks:SharingCheck[]=ShareCheckSchema.extract(['credentials','dependencies']).options.map(check=>({check,state:'unchecked',code:null,message:'',fix:''}));let phase=0;
+    by=await this.#own(by);const checks:SharingCheck[]=ShareCheckSchema.extract(['credentials','dependencies']).options.map(check=>({check,state:'none',code:null,message:'',fix:''}));let phase=0;
     try{
       const versions=await this.versions(by.id,pack);if(!versions.length)throw new AccessError('对象不存在或无权读取');
-      for(const version of versions){const opened=await this.open(by.id,version.digest);if(!opened)throw new IntegrityError('包文件暂不可读');for(const file of version.manifest.files){const scan=scanForCredentials(await readFile(join(opened.handle.directory,file.path)));if(!scan.inspected||scan.truncated||scan.findings.length){checks[phase]={...checks[phase],state:'violation',message:'包文件可能含有凭据',fix:'移除凭据并发布修订版本'};return checks;}}}
+      for(const version of versions){const opened=await this.open(by.id,version.digest);if(!opened)throw new IntegrityError('包文件暂不可读');for(const file of version.manifest.files){const scan=scanForCredentials(await readFile(join(opened.handle.directory,file.path)));if(!scan.inspected||scan.truncated||scan.findings.length){checks[phase]={...checks[phase],state:'fail',message:'包文件可能含有凭据',fix:'移除凭据并发布修订版本'};return checks;}}}
       checks[phase++].state='pass';
-      for(const version of versions){const problems=await this.#dependencyProblems(by,version.manifest.dependencies??[],true,targets);if(problems.length){checks[phase]={...checks[phase],state:problems[0].rule==='personal.grantee'?'unchecked':'violation',message:problems[0].message,fix:problems[0].fix};return checks;}}
+      for(const version of versions){const problems=await this.#dependencyProblems(by,version.manifest.dependencies??[],true,targets);if(problems.length){checks[phase]={...checks[phase],state:problems[0].rule==='personal.grantee'?'inconc':'fail',message:problems[0].message,fix:problems[0].fix};return checks;}}
       checks[phase].state='pass';return checks;
-    }catch(error){if(error instanceof AccessError)throw error;checks[phase]={...checks[phase],state:'incomplete',message:'包文件暂不可读',fix:'恢复读取后重试'};return checks;}
+    }catch(error){if(error instanceof AccessError)throw error;checks[phase]={...checks[phase],state:'inconc',message:'包文件暂不可读',fix:'恢复读取后重试'};return checks;}
   }
   async promote(by:Principal,ref:string):Promise<PublishOutcome>{
     by=await this.#own(by);return this.#options.records.store.withTransaction(async tx=>{by=await this.#options.records.principals.lockActive(by,tx);const info=await this.resolve(by,by.id,ref);if(!info)throw new AccessError('对象不存在或无权读取');const opened=await this.open(by.id,info.digest);if(!opened)throw new IntegrityError('个人包文件暂不可读');

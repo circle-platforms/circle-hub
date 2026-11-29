@@ -157,9 +157,9 @@ test('sharing previews are read-only, ordered, and confirmation rechecks current
  const refused=await spaces.share(w.user,raw);assert.equal(refused.code,'SHARE_UNVERIFIED');
  const privateSource=await observed(w,true);const personal=await spaces.write(w.user,{...note('合成个人凭据预检规则'),grounds:[{reference:'src:'+privateSource.body.sha256,quotation:'每次保留两份'}]}),before=await w.kit.store.watermark!();
  const stopped=await spaces.precheckShare(w.user,{root:personal.root,path:'/notes',entry:personal.entry});
- assert.deepEqual(stopped.checks.map(c=>c.state),['pass','pass','violation','unchecked','unchecked']);assert.equal(stopped.checks[2].code,'SHARE_PERSONAL_SOURCE');assert.equal(await w.kit.store.watermark!(),before);
+ assert.deepEqual(stopped.checks.map(c=>c.state),['pass','pass','fail','none','none']);assert.equal(stopped.checks[2].code,'SHARE_PERSONAL_SOURCE');assert.equal(await w.kit.store.watermark!(),before);
  const original=w.kit.artifacts.source.bind(w.kit.artifacts);w.kit.artifacts.source=async()=>{throw new Error('synthetic storage outage');};
- try{const incomplete=await spaces.precheckShare(w.user,{root:personal.root,path:'/notes',entry:personal.entry});assert.equal(incomplete.checks[0].state,'incomplete');assert.ok(incomplete.checks.slice(1).every(c=>c.state==='unchecked'));}finally{w.kit.artifacts.source=original;}
+ try{const incomplete=await spaces.precheckShare(w.user,{root:personal.root,path:'/notes',entry:personal.entry});assert.equal(incomplete.checks[0].state,'inconc');assert.ok(incomplete.checks.slice(1).every(c=>c.state==='none'));}finally{w.kit.artifacts.source=original;}
 });
 
 test('mindmap kityminder@1 grounds share into team space without a run or refs.legacy-parser',async t=>{

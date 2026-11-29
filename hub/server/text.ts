@@ -2,13 +2,13 @@ import { createHash } from 'node:crypto';
 import type { DispatchNote } from '../dispatch/api.ts';
 import { viewIdExample } from '../knowledge/api.ts';
 import { z } from 'zod';
-import { CALL_ERROR_CATEGORY, CHECK_TIER, DYNAMIC_TERMINAL, LAYER, PARTITION, REQUIREMENT_STATUS, STATIC_TERMINAL, UNSATISFIED_REASON, labelOf, isReason, isKnowledgeEntryStatus, type KnowledgeEntryStatus, type Layer, type Partition, type Reason, type SourceRole } from '../../contracts/generated/vocabulary.ts';
+import { CALL_ERROR_CATEGORY, CHECK_TIER, DELIVERY_DISPOSITION, LAYER, REQUIREMENT_STATUS, UNSATISFIED_REASON, VERDICT, labelOf, isReason, isKnowledgeEntryStatus, type DeliveryDisposition, type KnowledgeEntryStatus, type Layer, type Reason, type SourceRole } from '../../contracts/generated/vocabulary.ts';
 import type { Claim } from '../../contracts/src/claim.ts';
 import type { ProtocolError } from '../../contracts/src/common.ts';
 import { ItemProjection, type PackSummary, type RequirementSummary, type RunSummary, type SlotSchema } from '../../contracts/src/run.ts';
 import { Submission } from '../../contracts/src/submission.ts';
 import { StartRunInput, type GetNodesOutput, type ListTaskPacksOutput, type ResolveReferenceOutput, type StartRunOutput, type SubmitResultOutput, type UploadFileOutput } from '../../contracts/src/tools.ts';
-import { PartitionCounts, StoredValidationResult, StoredPartitionItem, Partitions, ValidationResult, partitionCountsOf, isUnknownTerminal, type ItemResult, type RequirementResult } from '../../contracts/src/validation.ts';
+import { DeliveryCounts, StoredValidationResult, StoredPartitionItem, DeliveryDispositions, ValidationResult, deliveryCountsOf, isUnknownVerdict, type ItemResult, type RequirementResult } from '../../contracts/src/validation.ts';
 import { oneLine, type Entry, type Omission } from './budget.ts';
 import { MODEL_LABELS, NOT_APPLICABLE, coverageText, terminalLabel, terminalSymbol, userClaimText, userVerdict, userReason, userNextStep, USER_DECIDER, USER_REASON, type Labels, type LayerTerminal } from './claims.ts';
 import { callErrorFact, callErrorNext } from './call-error-category.ts';
@@ -177,18 +177,18 @@ function reasonCounts(items: readonly ItemResult[] | undefined, { of: labelOf }:
   return counted.size === 0 ? '' : `（${[...counted].map(([reason, n]) => `${labelOf('reason', reason)} ${n}`).join('，')}）`;
 }
 
-/** Items per partition (a declared skip is told apart from an item the submission did not cover) and the items with an unknown terminal (V03 R[4]); unknown is never an error. */
-export function countsText(counts: PartitionCounts, partitions?: Partitions, labels: Labels = MODEL_LABELS): string {
+/** Items per delivery disposition (a declared skip is told apart from an item the submission did not cover) and the items with an unknown verdict (V03 R[4]); unknown is never an error. */
+export function countsText(counts: DeliveryCounts, partitions?: DeliveryDispositions, labels: Labels = MODEL_LABELS): string {
   const { of: labelOf, axis: axisLabel } = labels;
-  const shown = PARTITION.map((p) => `${labelOf('partition', p)} ${counts[p]}${reasonCounts(partitions?.[p], labels)}`).join('，');
-  return `${axisLabel('partition')}：${shown}；${labelOf('nature', 'unknown')} ${counts.unknown}${counts.pending_unknown ? `；其中 ${counts.pending_unknown} 个还有未决未知` : ''}`;
+  const shown = DELIVERY_DISPOSITION.map((p) => `${labelOf('delivery_disposition', p)} ${counts[p]}${reasonCounts(partitions?.[p], labels)}`).join('，');
+  return `${axisLabel('delivery_disposition')}：${shown}；${labelOf('verdict', 'inconc')} ${counts.unknown}${counts.pending_unknown ? `；其中 ${counts.pending_unknown} 个还有未决未知` : ''}`;
 }
 
-/** The partition counts line: receipt, items per partition and the items with an unknown terminal. */
-export function countsLine(acceptance: SubmitOut['acceptance'], partitions: Partitions | undefined, labels: Labels = MODEL_LABELS): string {
+/** The delivery counts line: receipt, items per disposition and the items with an unknown verdict. */
+export function countsLine(acceptance: SubmitOut['acceptance'], partitions: DeliveryDispositions | undefined, labels: Labels = MODEL_LABELS): string {
   const receipt = `${labels.axis('acceptance')}：${labels.of('acceptance', acceptance)}`;
   if (partitions === undefined) return `${receipt}；没有分区（未受理的提交不分区）`;
-  return `${receipt}；${countsText(partitionCountsOf(partitions), partitions, labels)}`;
+  return `${receipt}；${countsText(deliveryCountsOf(partitions), partitions, labels)}`;
 }
 
 function unknownError(error: ProtocolError): boolean {
@@ -262,7 +262,7 @@ function packMarkedDeterminedError(claim: Claim): boolean {
 
 function requirementDeterminedError(requirement: RequirementResult): boolean {
   if (requirement.unsatisfied_reason === 'outcome_mismatch') return true;
-  return requirement.claims.some((claim) => claim.statement.verdict === 'refute' || packMarkedDeterminedError(claim));
+  return requirement.claims.some((claim) => claim.statement.verdict === 'fail' || packMarkedDeterminedError(claim));
 }
 
 function conclusionErrorLine(error: ProtocolError, message: string, fix: string | undefined, options: { rounds?: boolean } = {}): string {
@@ -524,7 +524,7 @@ const isProductionRun = (run: RunSummary): boolean => run.requirements.length > 
 export function submitExample(run: RunSummary): string {
   const model = run.model_identity !== undefined && run.session !== undefined ? {} : {model: MODEL_PLACEHOLDER};
   if (isProductionRun(run)) {
-    const commentary = (grounds: string[]) => ({ run: run.run, ...model, items: [], cross_item: [{ nature: 'judgment', statement: '<你的评论>', grounds }] });
+    const commentary = (grounds: string[]) => ({ run: run.run, ...model, items: [], cross_item: [{ epistemic: 'model_judgment', statement: '<你的评论>', grounds }] });
     const grounded = commentary(run.items.length > 0 ? [run.items[0].location] : []);
     return JSON.stringify(Submission.safeParse(grounded).success ? grounded : commentary([]));
   }
@@ -537,8 +537,8 @@ export function submitExample(run: RunSummary): string {
 // ---------------------------------------------------------------- validation results
 
 /** Items in partition order with their partition and index in it. */
-function itemsOf(partitions: Partitions): { partition: Partition; index: number; item: ItemResult }[] {
-  return PARTITION.flatMap((partition) => partitions[partition].map((item, index) => ({ partition, index, item })));
+function itemsOf(partitions: DeliveryDispositions): { partition: DeliveryDisposition; index: number; item: ItemResult }[] {
+  return DELIVERY_DISPOSITION.flatMap((partition) => partitions[partition].map((item, index) => ({ partition, index, item })));
 }
 
 /**
@@ -572,8 +572,8 @@ export function requirementCounts(result: ValidationResult, declared: readonly P
       if (r.unsatisfied_reason !== undefined) add(t.reasons, r.unsatisfied_reason);
       for (const l of r.layers) {
         t.layers.add(l.layer);
-        add(t.terminals, `${l.layer}:${l.terminal}`);
-        if (l.tier !== undefined) add(t.tiers, `${l.layer}:${l.terminal}:${l.tier}`);
+        add(t.terminals, `${l.layer}:${l.verdict}`);
+        if (l.tier !== undefined) add(t.tiers, `${l.layer}:${l.verdict}:${l.tier}`);
       }
     }
   }
@@ -592,12 +592,11 @@ export function requirementCounts(result: ValidationResult, declared: readonly P
     const layers = d?.layers ?? LAYER.filter((l) => t.layers.has(l));
     const perLayer = LAYER.map((layer) => {
       if (!layers.includes(layer)) return `${labelOf('layer', layer)}：${NOT_APPLICABLE}`;
-      const order: readonly string[] = layer === 'static' ? STATIC_TERMINAL : DYNAMIC_TERMINAL;
-      const counted = order.flatMap((terminal) => {
-        const n = t.terminals.get(`${layer}:${terminal}`) ?? 0;
+      const counted = VERDICT.flatMap((verdict) => {
+        const n = t.terminals.get(`${layer}:${verdict}`) ?? 0;
         if (n === 0) return [];
-        const tiers = CHECK_TIER.filter((tier) => t.tiers.has(`${layer}:${terminal}:${tier}`)).map((tier) => `${labelOf('check_tier', tier)} ${t.tiers.get(`${layer}:${terminal}:${tier}`)}`);
-        const shown = { layer, terminal } as LayerTerminal;
+        const tiers = CHECK_TIER.filter((tier) => t.tiers.has(`${layer}:${verdict}:${tier}`)).map((tier) => `${labelOf('check_tier', tier)} ${t.tiers.get(`${layer}:${verdict}:${tier}`)}`);
+        const shown: LayerTerminal = { layer, verdict };
         return [`${terminalSymbol(shown)} ${terminalLabel(shown)} ${n}${tiers.length > 0 ? `（${tiers.join('，')}）` : ''}`];
       });
       return `${labelOf('layer', layer)}：${counted.length > 0 ? counted.join('，') : '没有结果'}`;
@@ -643,19 +642,19 @@ function itemConclusion(item: ItemResult, original: ItemProjection | undefined, 
   const pending = item.requirements.some(requirement => requirement.status === 'pending' || requirement.unsatisfied_reason === 'independence_unknown');
   const wrong = item.requirements.filter(requirement => requirement.status === 'unsatisfied' && requirement.unsatisfied_reason === 'outcome_mismatch');
   const claims = item.requirements.flatMap(requirement => requirement.claims);
-  const model = claims.some(claim => claim.qualifier.nature === 'judgment' || claim.warrant.producer === 'model');
+  const model = claims.some(claim => claim.qualifier.epistemic === 'model_judgment' || claim.warrant.producer === 'model');
   const partial = claims.some(claim => claim.qualifier.coverage?.complete === false || claim.qualifier.marks.includes('partial'));
   const packDetermined = item.requirements.some(requirement => requirement.claims.some(packMarkedDeterminedError));
   const determined = wrong.length > 0 || packDetermined || item.requirements.some(requirementDeterminedError);
-  const unknown = !determined && (partial || pending || item.requirements.length === 0 || claims.some(claim => claim.qualifier.nature === 'unknown' || claim.validity.status !== 'valid' || userVerdict(claim.statement.verdict) === null) || item.requirements.some(requirement => requirement.layers.some(layer => isUnknownTerminal(layer) || layer.terminal === 'incomplete')));
+  const unknown = !determined && (partial || pending || item.requirements.length === 0 || claims.some(claim => claim.validity.status !== 'valid' || userVerdict(claim.statement.verdict) === null) || item.requirements.some(requirement => requirement.layers.some(layer => isUnknownVerdict(layer))));
   const status = determined ? (model ? '未确认' : '已确认') : unknown ? '未知' : model ? '未确认' : '已确认';
   const judgment = determined ? '错误' : unknown ? null : '正确';
-  const problems = item.requirements.filter(requirement => requirement.status !== 'satisfied' || requirement.layers.some(layer => isUnknownTerminal(layer) || layer.terminal === 'incomplete') || requirement.claims.some(packMarkedDeterminedError));
-  const layers = problems.flatMap(requirement => requirement.layers.filter(layer => layer.terminal !== 'pass' && layer.terminal !== 'judgment'));
+  const problems = item.requirements.filter(requirement => requirement.status !== 'satisfied' || requirement.layers.some(layer => isUnknownVerdict(layer)) || requirement.claims.some(packMarkedDeterminedError));
+  const layers = problems.flatMap(requirement => requirement.layers.filter(layer => layer.verdict !== 'pass'));
   const gapFacts = [...new Set(problems.flatMap((requirement) => {
     const fromLayers = requirement.layers.flatMap((layer) => typeof layer.missing === 'string' ? [layer.missing] : []);
     const fromClaims = requirement.claims
-      .filter((claim) => claim.statement.verdict === 'unknown' || claim.statement.verdict === 'refute' || packMarkedDeterminedError(claim))
+      .filter((claim) => claim.statement.verdict === 'inconc' || claim.statement.verdict === 'error' || claim.statement.verdict === 'fail' || packMarkedDeterminedError(claim))
       .map((claim) => claim.statement.text);
     return [...fromLayers, ...fromClaims];
   }).filter((text) => text.length > 0))];
@@ -879,7 +878,7 @@ function contentText(c: Content, _trace: string, context: TextContext): string {
     if (typeof value === 'string') return value;
     const result = StoredValidationResult.safeParse(value);
     if (result.success) return [...resultConclusions(result.data, context.items), ...result.data.cross_item.map(claimLine)].join('\n');
-    const shape = z.union(PARTITION.map(partition => StoredPartitionItem[partition]));
+    const shape = z.union(DELIVERY_DISPOSITION.map(partition => StoredPartitionItem[partition]));
     const item = shape.safeParse(value);
     if (item.success) return itemConclusion(item.data, context.items?.find(original => original.id === item.data.item));
     const items = shape.array().safeParse(value);

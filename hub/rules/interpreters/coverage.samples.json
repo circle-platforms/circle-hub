@@ -87,7 +87,7 @@
       },
       "expect": [
         {
-          "verdict": "support",
+          "verdict": "pass",
           "data": {
             "required": 3,
             "covered": 3
@@ -116,7 +116,7 @@
       },
       "expect": [
         {
-          "verdict": "support",
+          "verdict": "pass",
           "data": {
             "covered": 2,
             "skipped": [
@@ -151,7 +151,7 @@
       },
       "expect": [
         {
-          "verdict": "support",
+          "verdict": "pass",
           "data": {
             "required": 2,
             "covered": 2
@@ -177,7 +177,7 @@
       },
       "expect": [
         {
-          "verdict": "support",
+          "verdict": "pass",
           "data": {
             "required": 2
           }
@@ -207,7 +207,7 @@
       },
       "expect": [
         {
-          "verdict": "support",
+          "verdict": "pass",
           "data": {
             "required": 2
           }
@@ -229,7 +229,7 @@
       },
       "expect": [
         {
-          "verdict": "support",
+          "verdict": "pass",
           "data": {
             "required": 2,
             "covered": 2
@@ -260,7 +260,7 @@
       },
       "expect": [
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "core.coverage.shortfall",
           "data": {
             "missing": [
@@ -288,7 +288,7 @@
       },
       "expect": [
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "core.coverage.shortfall",
           "data": {
             "missing": [
@@ -313,7 +313,7 @@
       },
       "expect": [
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "core.coverage.shortfall",
           "data": {
             "missing": [
@@ -339,7 +339,7 @@
       },
       "expect": [
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "core.coverage.shortfall",
           "data": {
             "required": 2,
@@ -363,7 +363,7 @@
       },
       "expect": [
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "core.coverage.shortfall",
           "data": {
             "missing": [

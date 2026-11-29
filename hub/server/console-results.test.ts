@@ -3,10 +3,10 @@ import {THEME_TAGS} from './console/html.ts';
 import assert from 'node:assert/strict';
 import { request } from 'node:http';
 import { after, before, test } from 'node:test';
-import { PARTITION, STATIC_TERMINAL, uiLabelOf } from '../../contracts/generated/vocabulary.ts';
+import { DELIVERY_DISPOSITION, VERDICT, uiLabelOf } from '../../contracts/generated/vocabulary.ts';
 import { INTERFACE_LABELS } from './claims.ts';
 import { NEUTRAL } from './console/context.ts';
-import { partitionCountsOf } from '../../contracts/src/validation.ts';
+import { deliveryCountsOf } from '../../contracts/src/validation.ts';
 import { countsLine } from './text.ts';
 import { probeConsole } from '../../scripts/real/console-page.ts';
 import { defaultPacks, fakeWorkflowPack } from './fakes.ts';
@@ -69,14 +69,14 @@ test('result page keeps the production record and counts after accepted model co
 test('each result row retains its partition and partition code or reason',async()=>{
   const user=await server.createUser('分区');const id=await start(user,'facts',4);const cookie=await login(user);
   const parts=server.fakes.runs.runs.get(id)!.production!.result.partitions;
-  parts.rejected.push({...parts.delivered.pop()!,code:'synthetic.<reject>'});
-  parts.quarantined.push({...parts.delivered.pop()!,reason:'missing_input'});
-  parts.incomplete.push({...parts.delivered.pop()!,reason:'not_covered'});
+  parts.rejected.push({...parts.accepted.pop()!,code:'synthetic.<reject>'});
+  parts.quarantined.push({...parts.accepted.pop()!,reason:'missing_input'});
+  parts.pending.push({...parts.accepted.pop()!,reason:'not_covered'});
   const result=await send(`/console/results/${id}`,cookie);
   const rows=[...result.body.matchAll(/<tr>([\s\S]*?)<\/tr>/g)].map(match=>match[1]);
-  for(const partition of PARTITION){
+  for(const partition of DELIVERY_DISPOSITION){
     const item=parts[partition][0];const row=rows.find(row=>row.includes(`<code>${item.item}</code>`))!;
-    assert.ok(row.includes(uiLabelOf('partition',partition)),partition);
+    assert.ok(row.includes(uiLabelOf('delivery_disposition',partition)),partition);
     if('code'in item)assert.match(row,/synthetic\.&lt;reject&gt;/);
     if('reason'in item)assert.ok(row.includes(uiLabelOf('reason',item.reason)));
   }
@@ -84,9 +84,9 @@ test('each result row retains its partition and partition code or reason',async(
 
 test('requirements show both layers, satisfaction and reason, and dynamic unknowns can be filtered',async()=>{
   const user=await server.createUser('动态层');const id=await start(user);const cookie=await login(user);
-  const items=server.fakes.runs.runs.get(id)!.production!.result.partitions.delivered;
-  Object.assign(items[0].requirements[0],{layers:[{layer:'static',terminal:'pass'},{layer:'dynamic',terminal:'not_run',reason:'missing_input'}],status:'pending'});
-  Object.assign(items[1].requirements[0],{layers:[{layer:'dynamic',terminal:'fail',code:'synthetic.dynamic_failure'}],status:'unsatisfied',unsatisfied_reason:'outcome_mismatch'});
+  const items=server.fakes.runs.runs.get(id)!.production!.result.partitions.accepted;
+  Object.assign(items[0].requirements[0],{layers:[{layer:'static',verdict:'pass'},{layer:'dynamic',verdict:'none',reason:'missing_input'}],status:'pending'});
+  Object.assign(items[1].requirements[0],{layers:[{layer:'dynamic',verdict:'fail',code:'synthetic.dynamic_failure'}],status:'unsatisfied',unsatisfied_reason:'outcome_mismatch'});
   const response=await send(`/console/results/${id}`,cookie);
   const rows=[...response.body.matchAll(/<tr>([\s\S]*?)<\/tr>/g)].map(match=>match[1]);
   const first=rows.find(row=>row.includes('<code>entry-0</code>'))!;
@@ -94,9 +94,9 @@ test('requirements show both layers, satisfaction and reason, and dynamic unknow
   const second=rows.find(row=>row.includes('<code>entry-1</code>'))!;
   assert.match(second,/引用校验：本层不适用/);assert.match(second,/沙箱复验：未通过/);assert.match(second,/未满足（结果不符合期望）/);
   const third=rows.find(row=>row.includes('<code>entry-2</code>'))!;assert.match(third,/沙箱复验：本层不适用/);
-  const filtered=await send(`/console/results/${id}?terminal=not_run`,cookie);
+  const filtered=await send(`/console/results/${id}?verdict=none`,cookie);
   assert.equal(filtered.status,200);assert.match(filtered.body,/筛选后 1 个/);assert.ok(!filtered.body.includes('<code>entry-1</code>'));
-  assert.equal((await send(`/console/results/${id}?terminal=fail`,cookie)).status,200);
+  assert.equal((await send(`/console/results/${id}?verdict=fail`,cookie)).status,200);
 });
 
 test('production visibility, neutral refusals, admin and list filters', async () => {
@@ -131,21 +131,21 @@ test('security gates and immediate revocation apply to result pages', async () =
   assert.equal((await send(path, cookie)).headers.location, `/console/login?next=${encodeURIComponent(path)}`);
 });
 
-test('1200 items have three pages, stable whole-result counts, summaries, claims and terminal filters', async () => {
+test('1200 items have three pages, stable whole-result counts, summaries, claims and verdict filters', async () => {
   const user = await server.createUser('分页'); const id = await start(user, 'facts', 1200); const cookie = await login(user);
   const stored = server.fakes.runs.runs.get(id)!;
   const result = stored.latest!.result;
-  const all = result.partitions.delivered;
-  all.forEach((item, i) => { item.requirements[0].layers = [{ layer: 'static', terminal: STATIC_TERMINAL[i % STATIC_TERMINAL.length] }]; });
-  const claim = { statement: { text: '缺少原件；下一步由来源读取任务补采', data: {} }, qualifier: { nature: 'fact' as const, provenance: 'projected' as const, marks: [] }, grounds: [], warrant: { producer: 'function' as const, id: 'synthetic' }, validity: { status: 'valid' as const, bound: [], premises: [] } };
+  const all = result.partitions.accepted;
+  all.forEach((item, i) => { item.requirements[0].layers = [{ layer: 'static', verdict: VERDICT[i % VERDICT.length] }]; });
+  const claim = { statement: { text: '缺少原件；下一步由来源读取任务补采', data: {} }, qualifier: { epistemic: 'verified' as const, provenance: 'projected' as const, marks: [] }, grounds: [], warrant: { producer: 'function' as const, id: 'synthetic' }, validity: { status: 'valid' as const, bound: [], premises: [] } };
   all[0].requirements[0].claims.push(claim); result.cross_item.push(claim);
-  for (const p of PARTITION.filter((p) => p !== 'delivered')) {
+  for (const p of DELIVERY_DISPOSITION.filter((p) => p !== 'accepted')) {
     const item = all.pop()!;
     if (p === 'rejected') result.partitions[p].push({ ...item, code: 'synthetic' });
     else result.partitions[p].push({ ...item, reason: 'not_covered' });
   }
-  assert.equal(PARTITION.reduce((n, p) => n + result.partitions[p].length, 0), 1200);
-  const counts = partitionCountsOf(result.partitions); assert.equal(counts.unknown, 240);
+  assert.equal(DELIVERY_DISPOSITION.reduce((n, p) => n + result.partitions[p].length, 0), 1200);
+  const counts = deliveryCountsOf(result.partitions); assert.equal(counts.unknown, 720);
   const pages = await Promise.all([0, 500, 1000].map((offset) => send(`/console/results/${id}?offset=${offset}`, cookie)));
   for (const [i, page] of pages.entries()) {
     assert.equal(page.status, 200); assert.ok(page.body.includes(countsLine(result.acceptance, result.partitions, INTERFACE_LABELS)));
@@ -155,12 +155,12 @@ test('1200 items have three pages, stable whole-result counts, summaries, claims
   const ids = pages.flatMap((page) => [...page.body.matchAll(/<code>(entry-[0-9]+)<\/code>/g)].map((match) => match[1]));
   assert.equal(ids.length, 1200); assert.equal(new Set(ids).size, 1200);
   assert.match(pages[0].body, /合成摘要0/); assert.match(pages[0].body, /class="t-unknown"/);
-  const unknown = await send(`/console/results/${id}?terminal=unchecked`, cookie);
+  const unknown = await send(`/console/results/${id}?verdict=inconc`, cookie);
   assert.equal((unknown.body.match(/<tbody>[\s\S]*?<\/tbody>/g) ?? []).flatMap((body) => body.match(/<tr>/g) ?? []).length, 240);
   assert.doesNotMatch(unknown.body, /✓|✗/);
-  assert.match(unknown.body, /class="t-unknown">？ 引用校验：未检查/);
+  assert.match(unknown.body, /class="t-unknown">？ 引用校验：无结论/);
   assert.doesNotMatch(unknown.body, /<strong>[^<]*通过/);
-  assert.equal((await send(`/console/results/${id}?terminal=bogus`, cookie)).status, 400);
+  assert.equal((await send(`/console/results/${id}?verdict=bogus`, cookie)).status, 400);
   stored.latest = null;
   stored.production = null;
   assert.match((await send(`/console/results/${id}`, cookie)).body, /没有找到 start_run 留下的校验结果记录/);
