@@ -276,6 +276,17 @@ function neutral(note: string): KnowledgeFlowError {
 
 const cut = (text: string, length: number): string => (text.length > length ? text.slice(0, length) + '…' : text);
 
+/**
+ * The uploaded originals a definition names as the content of its base (their `src:` references): the documents the base
+ * rests on. They are its maintainer's own: an administrator reads none of them unless the maintainer shares.
+ */
+export function flowSourceReferences(flow: KnowledgeFlowDefinition): string[] {
+  const source = flow.source;
+  if (source.kind === 'rag' || source.kind === 'plain_text') return [...source.source_refs];
+  if (source.kind === 'circle_memory') return [source.snapshot_ref];
+  return [];
+}
+
 interface FlowState {
   record: StoredRecord<KnowledgeFlowDefinition>;
   visibility: FlowVisibility;
@@ -431,10 +442,7 @@ export class KnowledgeFlows {
       throw refuse('permission_denied', 'SOURCE_NOT_PERMITTED', `知识库标识 ${def.id} 已被占用，当前账户不能用它建库，也不能改它`, '换一个知识库标识', `${caller.id} tried to register the id ${def.id} of the knowledge flow kept by ${existing.body.maintainer}`);
     }
 
-    const refs: string[] = [];
-    if (def.source.kind === 'rag' || def.source.kind === 'plain_text') refs.push(...def.source.source_refs);
-    else if (def.source.kind === 'circle_memory') refs.push(def.source.snapshot_ref);
-    for (const ref of refs) {
+    for (const ref of flowSourceReferences(def)) {
       const sha = parseSrcSha(ref);
       const read = sha === null ? null : await this.#original(caller, sha);
       if (sha === null || read === null || !read.ok) throw await this.#unusableSource(caller, ref, sha, read);

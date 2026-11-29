@@ -20,7 +20,7 @@ import { lstat, readFile, writeFile } from 'node:fs/promises';
 import { basename, isAbsolute, resolve } from 'node:path';
 import { isLeaseOp, labelOf, type BotSecretAction, type BotSecretSlot } from '../../contracts/generated/vocabulary.ts';
 import { HubConfigError, HubEnvironmentError } from '../config/index.ts';
-import { productionShareKey, isSha256, type IssuedToken, type Page, type Principal, type RecordsKit, type SourceArtifactBody, type StoredRecord, type User } from '../records/api.ts';
+import { productionShareKey, isSha256, personalOwnerOf, type IssuedToken, type Page, type Principal, type RecordsKit, type SourceArtifact, type SourceArtifactBody, type StoredRecord, type User } from '../records/api.ts';
 import { parsePackRef } from '../runs/api.ts';
 import type { CliCommand, CliContext } from './api.ts';
 import { hintOf, messageOf } from './assemble/errors.ts';
@@ -231,14 +231,15 @@ export async function originalCommand(session: Session, args: readonly string[])
     if (records.length > 0) {
       let allowed = false;
       for (const rec of records) {
-        if (
-          (await kit.artifacts.canRead(viewer, rec)) ||
-          (rec.body.read_tier === 'retain_only' && !(await kit.artifacts.isPrivateMemberArtifact?.(rec.digest)))
-        ) {
+        // A held original (retain_only) is the administrator's to take out, except one that is a member's own capture or belongs to a private run.
+        const held = rec.body.read_tier === 'retain_only' && personalOwnerOf(rec) === null && !(await kit.artifacts.isPrivateMemberArtifact?.(rec.digest));
+        if (held || (await kit.artifacts.canRead(viewer, rec))) {
           allowed = true;
           break;
         }
       }
+      // A member's own original is the administrator's to export only when the member shared it with him.
+      if (!allowed) allowed = await sharedWithViewer(session, viewer, records);
       if (!allowed) throw new CliError('Hub 没有保存这份原件');
     }
     const bytes = await kit.artifacts.trustedBytes(sha);
@@ -256,6 +257,14 @@ export async function originalCommand(session: Session, args: readonly string[])
     return 0;
   }
   throw new UsageError(`original 的子命令：${ORIGINAL_USAGE}`);
+}
+
+/** Whether one of these captures is a member's original that the member shared with this viewer: the knowledge space decides, as it does for the console and the tools. */
+async function sharedWithViewer(session: Session, viewer: Principal, records: readonly SourceArtifact[]): Promise<boolean> {
+  const spaces = (await session.hub()).knowledge.spaces;
+  if (spaces === undefined) return false;
+  for (const record of records) if (await spaces.mayReadSource(viewer, record.body.sha256, undefined, 'model', record.digest)) return true;
+  return false;
 }
 
 // ---------------------------------------------------------------- lease: the lease table, listed and force-released
