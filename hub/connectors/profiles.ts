@@ -52,6 +52,27 @@ export class ProfileCache {
     return { pack, profile };
   }
 
+  /**
+   * The profile of the system pack with this content digest: what a resource was bound to. Its version may have been replaced
+   * since (only the version in use resolves by name), and its read types are still the ones the resource was configured with.
+   * Null when the Hub cannot say: it holds no pack of this digest, the pack is no system pack, or its profile cannot be read.
+   */
+  async bound(digest: string): Promise<SystemProfile | null> {
+    const cached = this.#byDigest.get(digest);
+    if (cached !== undefined) return cached;
+    const pack = (await this.#packs.packByDigest?.(digest)) ?? null;
+    if (pack === null || pack.kind !== 'system' || pack.digest !== digest) return null;
+    let profile: SystemProfile;
+    try {
+      profile = await readProfile(pack);
+    } catch {
+      return null;
+    }
+    if (this.#byDigest.size >= MAX_CACHED) this.#byDigest.clear();
+    this.#byDigest.set(digest, profile);
+    return profile;
+  }
+
   async #handle(ref: string): Promise<PackHandle | null> {
     const now = this.#now();
     const hit = this.#handles.get(ref);

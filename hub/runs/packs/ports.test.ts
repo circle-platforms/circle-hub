@@ -275,6 +275,21 @@ test('PacksPort: packs by reference, active product lines only, readable product
   assert.equal(await port.pack('demo-review@1.0.0'), null);
 });
 
+test('PacksPort: a replaced version no longer resolves by name, and what was bound to it is still read by its digest', async (t) => {
+  const bed = await testbed(t);
+  await bed.publish(bed.alice, systemPack());
+  const port = createPacksPort(bed.registry);
+  const first = await port.pack('tracker-system@1.0.0');
+  assert.equal(first?.kind, 'system');
+  await bed.publish(bed.alice, systemPack({ version: '1.0.1' }));
+  assert.equal(await port.pack('tracker-system@1.0.0'), null, 'only the version in use resolves by name');
+  assert.equal((await port.pack('tracker-system'))?.version, '1.0.1');
+  const bound = await port.packByDigest!(first!.digest);
+  assert.deepEqual([bound?.id, bound?.version, bound?.kind, bound?.digest], ['tracker-system', '1.0.0', 'system', first!.digest]);
+  assert.equal(JSON.parse(await readFile(join(bound!.directory, 'system.json'), 'utf8')).schema, 'system@1', 'the content it was bound to is readable');
+  assert.equal(await port.packByDigest!('0'.repeat(64)), null, 'a digest the Hub holds no pack of');
+});
+
 test('PacksPort: a name or line id several active product packs claim answers null and is reported, never picked', async (t) => {
   const errors: [unknown, string][] = [];
   const bed = await openPackTestbed({ postgres, registry: { onError: (error, context) => errors.push([error, context]) } });

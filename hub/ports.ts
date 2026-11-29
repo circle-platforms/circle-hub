@@ -84,6 +84,13 @@ export interface ProductHandle extends PackHandle {
 export interface PacksPort {
   /** `id` (latest published version) or `id@version`. Null when unknown, withdrawn or retired. */
   pack(ref: string): Promise<PackHandle | null>;
+  /**
+   * The published pack whose content has this digest, whether or not its version is still the one in use: only the version in
+   * use resolves by name, and what a record was bound to is still what that content declares. For reading what a binding
+   * declared (the read types of the system pack a resource was configured with), never for running the pack. Null when the
+   * Hub holds no pack of this digest.
+   */
+  packByDigest?(digest: string): Promise<PackHandle | null>;
   /** The latest published product pack that declares this name (case-insensitive, any of its names). */
   productByName(name: string): Promise<ProductHandle | null>;
   productById(id: string): Promise<ProductHandle | null>;

@@ -36,3 +36,33 @@ test('broken bound profiles are visible in admin resource lists and private read
  assert.ok((await w.kit.connectors.catalog.list(w.kit.admin))[0].binding_error);
  assert.equal((await w.kit.connectors.admin.listResources(w.kit.user))[0].binding_error,undefined);assert.deepEqual(await w.kit.connectors.catalog.list(w.kit.user),[]);
 });
+
+const systemOf=(external:string)=>({schema:'system@1',title:'合成资源',roles:[{name:'source'}],auth:{kind:'none'},routes:[{id:'one',role:'source',method:'GET',path:'/one',response:'json',read:true,max_bytes:1024}],reads:[{name:'one',external,request:{route:'one'}}]});
+test('a resource still bound to a replaced version of its pack does not stop another resource from being configured, and its own read types still count',async t=>{
+ const w=await world(t);
+ w.kit.packs.set(await writePack(w.kit.packRoot,{id:'unique-three',system:systemOf('fixture:other')}));
+ const stale=await w.add();const other=await w.add('unique-three');
+ // A newer version of the first pack is published: the version the first resource is bound to no longer resolves by name.
+ w.kit.packs.replace(await writePack(w.kit.packRoot,{id:'unique-one',version:'1.0.1',system:systemOf('fixture:item')}));w.kit.connectors.refresh();
+ assert.equal(await w.kit.packs.pack('unique-one@1.0.0'),null);
+ const renamed=await w.kit.connectors.admin.updateResource(w.kit.admin,other.id,{name:'合成改名'});
+ assert.equal(renamed.name,'合成改名','the other resource is configured although the first waits for its new version');
+ await assert.rejects(w.add('unique-two'),/fixture:item/,'the type the waiting resource was configured with is still taken');
+ const moved=await w.kit.connectors.admin.updateResource(w.kit.admin,stale.id,{system_pack:'unique-one@1.0.1'});
+ assert.equal(moved.system_pack,'unique-one@1.0.1');
+ // Two resources waiting at once (two system packs published together) do not block each other either.
+ w.kit.packs.replace(await writePack(w.kit.packRoot,{id:'unique-one',version:'1.0.2',system:systemOf('fixture:item')}));
+ w.kit.packs.replace(await writePack(w.kit.packRoot,{id:'unique-three',version:'1.0.1',system:systemOf('fixture:other')}));w.kit.connectors.refresh();
+ assert.equal((await w.kit.connectors.admin.updateResource(w.kit.admin,stale.id,{system_pack:'unique-one@1.0.2'})).system_pack,'unique-one@1.0.2');
+ assert.equal((await w.kit.connectors.admin.updateResource(w.kit.admin,other.id,{system_pack:'unique-three@1.0.1'})).system_pack,'unique-three@1.0.1');
+});
+test('a resource whose pack the Hub no longer holds at all still stops the configuration: its read types cannot be known',async t=>{
+ const w=await world(t);
+ w.kit.packs.set(await writePack(w.kit.packRoot,{id:'unique-three',system:systemOf('fixture:other')}));
+ const gone=await w.add();w.kit.packs.remove('unique-one');w.kit.connectors.refresh();
+ // A service that read the profile keeps knowing it (the content of a digest never changes); one that never did has nothing to go by.
+ const cold=w.kit.make();
+ await assert.rejects(cold.admin.addResource(w.kit.admin,{system_pack:'unique-three',name:'unique-three',environment:'test',origins:{source:'http://192.0.2.1'}}),(error:unknown)=>error instanceof Error&&error.message.includes(gone.id)&&error.message.includes('绑定读取类型'));
+ await cold.admin.disable(w.kit.admin,gone.id);
+ assert.equal((await cold.admin.addResource(w.kit.admin,{system_pack:'unique-three',name:'unique-three',environment:'test',origins:{source:'http://192.0.2.1'}})).system_pack,'unique-three@1.0.0','after the unreadable resource is disabled, as the refusal says');
+});
