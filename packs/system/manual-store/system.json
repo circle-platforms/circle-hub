@@ -67,7 +67,7 @@
     {
       "name": "cli",
       "external": "manual:cli",
-      "description": "一个版本线的 CLI 手册",
+      "description": "一个版本线的 CLI 手册；键写版本线，也可以写构建名或更长的版本号（按它所属的版本线读）",
       "plan": {
         "module": "functions/webdav.ts",
         "export": "manualPlan"
@@ -84,7 +84,7 @@
     {
       "name": "app",
       "external": "manual:app",
-      "description": "一个版本线的应用手册",
+      "description": "一个版本线的应用手册；键写版本线，也可以写构建名或更长的版本号（按它所属的版本线读）",
       "plan": {
         "module": "functions/webdav.ts",
         "export": "manualPlan"

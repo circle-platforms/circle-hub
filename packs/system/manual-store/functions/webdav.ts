@@ -5,7 +5,9 @@
 // followed (it is skipped and named in a warning). Reads, with <type> the pack's own prefix:
 // - <type>:file:<path>          one file by its path below the base (percent-encoded where needed)
 // - <type>:cli:<line>           the CLI manual of a version line: the subfolder of settings.cli_folder (default cli) whose
-//                               name ends in the line's numbers (rel_x_10_7_1 is line 10.7.1), file settings.cli_file
+//                               name ends in the line's numbers (rel_x_10_7_1 is line 10.7.1), file settings.cli_file.
+//                               A key that is a longer version, or a name ending in one (a build), is read under the
+//                               nearest line it begins with that has a subfolder; the result names the line that was read
 // - <type>:app:<line>           the same for the application manual (settings.app_folder, settings.app_file)
 // - <type>:spec-search:<terms>  terms joined by +: settings.spec_folders (default [spec]) listed once each. Keyword
 //                               retrieval is retired (owner ruling U19/U20, 2026-10-24): the terms are disclosed and not
@@ -214,6 +216,30 @@ export function folderLine(name: string): string | null {
   return match === null ? null : lineKey(match[1]);
 }
 
+/**
+ * The version a key asks with: a version line, or the numbers a longer name ends in (a build named x-10.7.1.433 asks with
+ * 10.7.1.433). Null when the key ends in no version.
+ */
+export function keyLine(key: string): string | null {
+  return lineKey(key) ?? folderLine(key.trim());
+}
+
+/**
+ * The lines a key's manual may be kept under, nearest first: its own numbers, then each shorter line they begin with
+ * (10.7.1.433, then 10.7.1, then 10.7). A store keeps one manual per line, so a build is read under the line it belongs to.
+ */
+export function linesOf(key: string): string[] {
+  const own = keyLine(key);
+  if (own === null) return [];
+  const lines = [own];
+  for (let parts = own.split('.'); parts.length > 2; ) {
+    parts = parts.slice(0, -1);
+    const line = lineKey(parts.join('.'));
+    if (line !== null && !lines.includes(line)) lines.push(line);
+  }
+  return lines;
+}
+
 const KINDS: Record<string, { folder: Setting; file: Setting }> = { cli: { folder: 'cli_folder', file: 'cli_file' }, app: { folder: 'app_folder', file: 'app_file' } };
 
 function kindOf(type: string): 'cli' | 'app' | null {
@@ -230,21 +256,22 @@ export function filePlan(input: unknown): PlanOutput {
 
 const byName = (a: Entry, b: Entry): number => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
 
-/** The readable subfolders of a manual folder listing whose names end in the line, in name order (at most four). */
-export function manualCandidates(model: unknown, line: string): Entry[] {
-  const wanted = lineKey(line);
-  if (wanted === null) return [];
-  return membersOf(model)
-    .members.filter((entry) => entry.collection && folderLine(entry.name) === wanted)
-    .sort(byName)
-    .slice(0, MAX_CANDIDATES);
+/** The readable subfolders of a manual folder listing whose names end in the line the key belongs to, in name order (at most four). */
+export function manualCandidates(model: unknown, key: string): Entry[] {
+  const folders = membersOf(model).members.filter((entry) => entry.collection);
+  // The nearest line that has a folder: the key's own numbers first, then the shorter lines they begin with.
+  for (const line of linesOf(key)) {
+    const found = folders.filter((entry) => folderLine(entry.name) === line);
+    if (found.length > 0) return found.sort(byName).slice(0, MAX_CANDIDATES);
+  }
+  return [];
 }
 
 /** Plan of <type>:cli:<line> and <type>:app:<line>: list the manual folder, read the file of each matching subfolder, keep the first that answers. */
 export function manualPlan(input: unknown): PlanOutput {
   const { round, type, key, settings, responses } = partsOf(input);
   const kind = kindOf(type);
-  if (kind === null || lineKey(key) === null) return { requests: [], done: true };
+  if (kind === null || keyLine(key) === null) return { requests: [], done: true };
   const folder = setting(settings, KINDS[kind].folder);
   if (round === 1) return { requests: [{ key: 'list', route: 'list', params: { dir: folder } }], done: false };
   const file = setting(settings, KINDS[kind].file);
@@ -276,7 +303,8 @@ export function manualProject(input: unknown): unknown {
   const kind = kindOf(type);
   const original = isRecord(input) && typeof input.original === 'string' ? input.original : '';
   if (kind === null || !original.startsWith('file-')) {
-    return { error: { code: 'manual.not_found', message: `${kind === null ? '' : setting(settings, KINDS[kind].folder)} 下没有名称以版本线 ${key} 结尾的目录，或其中没有手册文件` } };
+    const lines = linesOf(key);
+    return { error: { code: 'manual.not_found', message: `${kind === null ? '' : setting(settings, KINDS[kind].folder)} 下没有名称以版本线 ${lines.length > 1 ? lines.join(' 或 ') : key} 结尾的目录，或其中没有手册文件` } };
   }
   const response = responses[original];
   if (typeof response?.text !== 'string') return { error: { code: 'manual.unreadable', message: '手册文件没有文本' } };
@@ -284,15 +312,24 @@ export function manualProject(input: unknown): unknown {
   const candidates = manualCandidates(responses.list?.model, key);
   const folder = candidates[Number(original.slice('file-'.length)) - 1];
   // Folders of the line the listing names but the plan did not read (another origin, outside the folder, an unusable name).
-  const wanted = lineKey(key);
-  const skipped = membersOf(responses.list?.model).skipped.filter((s) => folderLine(s.name) === wanted);
+  // The line that was read is the folder's: the key's own when it is a line with a folder, else the nearest line the key belongs to.
+  const asked = lineKey(key);
+  const line = (folder === undefined ? null : folderLine(folder.name)) ?? asked ?? keyLine(key);
+  const nearer = asked === null || asked !== line;
+  const lines = linesOf(key);
+  const skipped = membersOf(responses.list?.model).skipped.filter((s) => { const named = folderLine(s.name); return named !== null && lines.includes(named); });
   const warning = skippedWarning(setting(settings, KINDS[kind].folder), skipped);
+  const notes = [
+    // Nobody should take the manual of a line for a manual of the build that was asked for.
+    ...(nearer ? [`读的是版本线 ${line} 的手册：手册库按版本线存放，${setting(settings, KINDS[kind].folder)} 下没有 ${key} 自己的目录`] : []),
+    ...(removed > 0 ? [`去掉了 ${removed} 个 NUL 字符（原件保留全部字节）`] : []),
+  ];
   return {
     artifacts: [
       { name: 'content', media_type: 'text/markdown; charset=utf-8', text },
-      { name: 'meta', media_type: 'application/json', json: { title: `${kind === 'cli' ? 'CLI 手册' : '应用手册'} ${key}`, line: lineKey(key), folder: folder?.name ?? null, nul_removed: removed } },
+      { name: 'meta', media_type: 'application/json', json: { title: `${kind === 'cli' ? 'CLI 手册' : '应用手册'} ${nearer ? line : key}`, line, folder: folder?.name ?? null, nul_removed: removed, ...(nearer ? { asked: key } : {}) } },
     ],
-    ...(removed > 0 ? { note: `去掉了 ${removed} 个 NUL 字符（原件保留全部字节）` } : {}),
+    ...(notes.length > 0 ? { note: notes.join('；') } : {}),
     ...(warning !== null ? { warnings: [warning] } : {}),
   };
 }

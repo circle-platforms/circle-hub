@@ -497,14 +497,20 @@ export class ResourceRegistry {
     const types=new Set(profile.reads.map(read=>read.external));
     for(const state of await this.#read(tx)) {
       if(!state.enabled || state.resource.id===resource.id || state.resource.environment!==resource.environment)continue;
-      let loaded;
+      let reads:string[];
       try {
-        loaded=await this.#o.profiles.load(state.resource.system_pack);
+        const loaded=await this.#o.profiles.load(state.resource.system_pack);
         if(loaded.pack.digest!==state.resource.system_pack_digest)throw new Error('bound pack differs');
+        reads=loaded.profile.reads.map(read=>read.external);
       } catch(error) {
-        throw new ConnectorError('RESOURCE_INVALID',`缺少已启用资源 ${state.resource.id} 的绑定读取类型；请管理员恢复原包或停用它后再配置`,{cause:error});
+        // The version this resource was bound to no longer resolves by name (a newer one was published since, or the name now
+        // gives other content). What it was configured to read is still what the pack of its own digest declares: one resource
+        // waiting to be moved to a new version must not stop every other resource of the environment from being configured.
+        const bound=await this.#o.profiles.bound(state.resource.system_pack_digest);
+        if(bound===null)throw new ConnectorError('RESOURCE_INVALID',`缺少已启用资源 ${state.resource.id} 的绑定读取类型；请管理员恢复原包或停用它后再配置`,{cause:error});
+        reads=bound.reads.map(read=>read.external);
       }
-      const overlap=loaded.profile.reads.map(read=>read.external).filter(type=>types.has(type));
+      const overlap=reads.filter(type=>types.has(type));
       if(overlap.length)throw new ConnectorError('RESOURCE_INVALID',`环境 ${resource.environment} 的外部类型 ${overlap.join('、')} 已由资源 ${state.resource.id} 启用；停用冲突资源或选择其他环境后再配置`);
     }
   }

@@ -36,6 +36,9 @@ export async function writePack(root: string, pack: SyntheticPack): Promise<Pack
 
 export interface FakePacks extends PacksPort {
   set(handle: PackHandle): void;
+  /** Publishes a newer version the way the Hub does: the versions before it no longer resolve by name, their content stays known by digest. */
+  replace(handle: PackHandle): void;
+  /** The Hub no longer holds the pack at all: no name and no digest of it resolves. */
   remove(id: string): void;
   calls: string[];
 }
@@ -44,16 +47,26 @@ export interface FakePacks extends PacksPort {
 export function fakePacks(handles: PackHandle[] = []): FakePacks {
   const byRef = new Map<string, PackHandle>();
   const calls: string[] = [];
+  const byDigest = new Map<string, PackHandle>();
   const set = (handle: PackHandle) => {
     byRef.set(`${handle.id}@${handle.version}`, handle);
     byRef.set(handle.id, handle);
+    byDigest.set(handle.digest, handle);
   };
   handles.forEach(set);
   return {
     calls,
     set,
+    replace(handle: PackHandle) {
+      for (const key of [...byRef.keys()]) if (key.startsWith(`${handle.id}@`)) byRef.delete(key);
+      set(handle);
+    },
     remove(id: string) {
       for (const key of [...byRef.keys()]) if (key === id || key.startsWith(`${id}@`)) byRef.delete(key);
+      for (const [digest, handle] of [...byDigest]) if (handle.id === id) byDigest.delete(digest);
+    },
+    async packByDigest(digest: string) {
+      return byDigest.get(digest) ?? null;
     },
     async pack(ref: string) {
       calls.push(ref);

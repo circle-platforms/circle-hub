@@ -103,6 +103,9 @@ export function createPacksPort(registry: PackRegistry): PacksPort {
       if (info.kind === 'product' && !(await registry.isActive(info.id))) return null;
       return (await registry.open(info.digest))?.handle ?? null;
     },
+    async packByDigest(digest: string): Promise<PackHandle | null> {
+      return (await registry.open(digest))?.handle ?? null;
+    },
     // Several active product packs claiming one name or line id is a state the registry refuses; should one slip past it,
     // the lookup answers null (and the registry reports it to the admin log) instead of picking one.
     async productByName(name: string): Promise<ProductHandle | null> {

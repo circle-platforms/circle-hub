@@ -40,7 +40,7 @@ nav_order: 7
 
 - **A 类包**（以 `test-bed` 为例）：把 `packs/workflow/test-bed/pack-files.ts` 中的 `version: '1.3.2'` 改成 `1.3.3`。
 - **B 类包**（以 `template-gap` 为例）：把 `packs/workflow/template-gap/pack.json` 中的 `"version": "1.2.23"` 改成 `"1.2.24"`。
-- **搜包内硬编码版本号**：改完版本后在包目录下搜一下旧版本号（例如 `grep -rn '1.3.2' packs/workflow/test-bed/`）。部分包的测试文件、表格或样例写死了精确版本（实测如 `test-bed/pack.test.ts`、`template-gap/pack.test.ts` 与 `engine.test.ts`、`case-compile/tables/workbook-format.json` 及样例），需要同步更新。
+- **别处写着版本号的地方**：下一步的 `prepare-packs` 会把包自己 `pack.test.ts` 里固定的 `'<包ID>', '<版本>', '<类型>'`，以及快速开始的示例和文档（`docs/quickstart.md`、`docs/quickstart.en.md`、`docs/examples/quickstart-deployment.json`、`hub/server/quickstart-deployment.test.ts`）里的 `<包ID>@<版本>` 改成清单里的版本；`case-compile` 跟随版本的表和样例由它的 `pack-files.ts --write` 重写。其余写死精确版本的地方（实测如 `template-gap/engine.test.ts`）不在其中：改完版本后在包目录下搜一下旧版本号（例如 `grep -rn '1.3.2' packs/workflow/test-bed/`），有就同步更新。
 
 ### 3. 重算 `pack.json` 清单与 SHA-256 摘要
 
@@ -54,6 +54,8 @@ node tools/prepare-packs.ts packs/workflow/test-bed
 # 如果是四段嵌套子包，改用各自 api.ts sign：
 # node packs/workflow/case-compile/recompose/api.ts sign
 ```
+
+手册库和文档库共用同一份读取函数：`packs/system/manual-store/functions/webdav.ts` 是源文件，`packs/system/openkm/functions/webdav.ts` 是它的副本。准备其中任何一个包时，`prepare-packs` 按源文件重写副本，两个包的清单一起重算，不用手工复制；内容变了的那个包的版本号仍由作者自己改。
 
 ### 4. 本地自检与跑包内测试
 
