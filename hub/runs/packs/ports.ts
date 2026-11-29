@@ -239,7 +239,7 @@ export function createWorkflowStore(registry: PackRegistry): WorkflowStore {
 /**
  * The list entry of an installed generic skill. It names the skill's tools/ files as a workflow's entry does, so that a
  * client installs the skill by itself: a workflow dispatches subagents and runs tools of the skills it depends on, and the
- * member has them only when his client took them from here (goal page step 7, situation 4).
+ * member has them only when his client took them from here (decision 204).
  */
 function skillSummary(info:PackVersionInfo):PackSummary{const tools=localToolsOf(info);return {...(info.space?{space:info.space}:{}),pack:info.id+'@'+info.version,id:info.id,version:info.version,kind:info.kind,title:info.title,description:info.description,digest:info.digest,products:[],inputs:[],parameters:[],requirements:[],...(tools!==null?{local_tools:tools}:{}),...(info.manifest.engines!==undefined?{engines:structuredClone(info.manifest.engines)}:{})};}
 
