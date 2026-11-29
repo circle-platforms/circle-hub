@@ -199,6 +199,17 @@ export class ExecutorRegistry {
             };
         }));
     }
+    /**
+     * What the console's pages list of each executor (administrators only): the target, the address and the keys as values. A
+     * registration may write them through ordinary variables; its own text is listed only while those cannot be read.
+     */
+    async views(by: Principal): Promise<Array<{ id: string; target: string; endpoint: string; enabled: boolean; resources: string[] }>> {
+        await this.admin(by);
+        return Promise.all((await this.internalSources()).map(async (entry) => {
+            const resolved = await resolveExecutor(this.records, entry.source).then((found) => found.definition, () => null);
+            return { id: entry.id, target: resolved?.target ?? entry.source.target, endpoint: resolved?.endpoint ?? entry.source.endpoint, enabled: entry.source.enabled, resources: [...(resolved?.resources ?? entry.source.resources)] };
+        }));
+    }
     /** Every enabled executor that declares version probes and an inventory, read without borrowing a caller's privileges: for the Hub's own device observations (decision 112). */
     async probed(): Promise<RegisteredExecutor[]> { const sources = await this.internalSources(); const entries = await Promise.all(sources.map(e => this.get(e.id))); return entries.filter((e): e is RegisteredExecutor => e !== null && e.definition.enabled && e.definition.probes !== undefined && typeof e.definition.manifest_sha256 === 'string'); }
     private async internalSources() { const ids = new Set<string>(); let cursor: string | null = null; do {

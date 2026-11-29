@@ -58,6 +58,8 @@ test('an environment registered with its name in an ordinary variable is listed 
   assert.deepEqual(listed.map(row=>row.name),['synthetic-by-variable'],'the member reads the name, not the reference');
   assert.ok(!listed[0].missing.some(text=>text.includes('变量')));
   assert.equal((await w.registry.bindings()).find(binding=>binding.id===viaVariable.id)?.target,'synthetic-by-variable','a binding has the value too');
+  assert.deepEqual((await w.registry.views(w.admin)).filter(view=>view.id===viaVariable.id).map(view=>[view.target,view.resources]),[['synthetic-by-variable',['synthetic/zone/variable']]],'and so has what the console lists for administrators');
+  await assert.rejects(w.registry.views(w.alice),'the list of every executor is the administrators\'');
   // The variables cannot be read now: the row is still there, under the registration's own text, and says what is missing.
   const unreadable = new MemberEnvironments(w.records,{readSource:id=>w.registry.readSource(id),get:async()=>{throw new Error('synthetic: the variable store does not answer');}},w.leases,w.permission);
   const raw = await unreadable.list(w.alice);

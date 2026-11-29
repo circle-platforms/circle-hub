@@ -357,11 +357,11 @@ export async function assembleHub(config: HubConfig, records: RecordsKit, option
       ...(dispatch && leases ? { readiness: createEnvironmentReadiness(records, new ExecutorRegistry(records), dispatch, leases, (actor, id) => canUseEnvironment(records, actor, id), now) } : {}),
       executors: async (by) => {
         const views: ExecutorView[] = [];
-        for (const entry of await new ExecutorRegistry(records).sources(by)) {
+        for (const entry of await new ExecutorRegistry(records).views(by)) {
           // The state is read per environment; one that cannot be read stays unknown and leaves the others as they are.
           const state = dispatch === null ? null : await dispatch.environment(by, entry.id).catch(() => null);
           const calls = await readEnvironmentCalls(records.store, [entry.id], now?.() ?? new Date()).catch(() => null);
-          views.push({ id: entry.id, target: entry.source.target, endpoint: entry.source.endpoint, enabled: entry.source.enabled, resources: [...entry.source.resources], ...(state === null ? {} : { state }), calls_24h: calls?.[0] ?? null });
+          views.push({ ...entry, ...(state === null ? {} : { state }), calls_24h: calls?.[0] ?? null });
         }
         return views;
       },
