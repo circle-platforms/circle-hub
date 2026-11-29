@@ -48,6 +48,23 @@ test('only assigned environments are listed and a disabled one says so', {timeou
   assert.equal(disabled[0].enabled,false);assert.equal(disabled[0].can_use,false);assert.ok(disabled[0].missing.some(text=>text.includes('停用')));
 });
 
+test('an environment registered with its name in an ordinary variable is listed by the value, and by the registration\'s own text only while the variable cannot be read', {timeout:60000}, async t => {
+  const w = await world(t);
+  await w.records.variables.setVariable(w.admin,'SYNTHETIC_TARGET','synthetic-by-variable','合成：环境名字');
+  const viaVariable = await w.registry.add(w.admin,{...definition('http://127.0.0.1:1/mcp'),target:'${var:SYNTHETIC_TARGET}',resources:['synthetic/zone/variable']});
+  await w.records.authorizations.assignResource(w.admin,viaVariable.id,w.alice.id);
+  assert.equal((await w.registry.readSource(viaVariable.id))!.source.target,'${var:SYNTHETIC_TARGET}','the registration keeps the reference');
+  const listed = await w.environments.list(w.alice);
+  assert.deepEqual(listed.map(row=>row.name),['synthetic-by-variable'],'the member reads the name, not the reference');
+  assert.ok(!listed[0].missing.some(text=>text.includes('变量')));
+  assert.equal((await w.registry.bindings()).find(binding=>binding.id===viaVariable.id)?.target,'synthetic-by-variable','a binding has the value too');
+  // The variables cannot be read now: the row is still there, under the registration's own text, and says what is missing.
+  const unreadable = new MemberEnvironments(w.records,{readSource:id=>w.registry.readSource(id),get:async()=>{throw new Error('synthetic: the variable store does not answer');}},w.leases,w.permission);
+  const raw = await unreadable.list(w.alice);
+  assert.deepEqual(raw.map(row=>row.name),['${var:SYNTHETIC_TARGET}']);
+  assert.ok(raw[0].missing.some(text=>text.includes('读不出的变量')&&text.includes('管理员')));
+});
+
 test('member occupancy shows names and times only within assigned keys and never calls missing reads free', {timeout:60000}, async t => {
   const w = await world(t);
   await w.records.authorizations.assignResource(w.admin,w.first.id,w.alice.id);

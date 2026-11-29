@@ -183,14 +183,20 @@ export class ExecutorRegistry {
     async sources(by: Principal) {await this.admin(by);return this.internalSources();}
     /** Minimal non-secret bindings of configured executors: target, lease resources, the documents each names and the program it was made from. */
     async bindings(): Promise<ExecutorBinding[]> {
-        return (await this.internalSources()).map((entry) => ({
-            id: entry.id,
-            target: entry.source.target,
-            enabled: entry.source.enabled,
-            resources: entry.source.resources,
-            documents: Object.values(entry.source.input_documents ?? {}),
-            manifest: typeof entry.source.manifest_sha256 === 'string' && entry.source.manifest_sha256 !== '' ? entry.source.manifest_sha256 : null,
-            program: programOf(entry.source),
+        // A target, the keys or the inventory digest may be written through ordinary variables: a binding has the values, and the
+        // source's own text only for a registration whose variables cannot be read now.
+        return Promise.all((await this.internalSources()).map(async (entry) => {
+            const resolved = await resolveExecutor(this.records, entry.source).then((found) => found.definition, () => null);
+            const manifest = resolved !== null ? resolved.manifest_sha256 : entry.source.manifest_sha256;
+            return {
+                id: entry.id,
+                target: resolved?.target ?? entry.source.target,
+                enabled: entry.source.enabled,
+                resources: resolved?.resources ?? entry.source.resources,
+                documents: Object.values((resolved !== null ? resolved.input_documents : entry.source.input_documents) ?? {}),
+                manifest: typeof manifest === 'string' && manifest !== '' ? manifest : null,
+                program: programOf(entry.source),
+            };
         }));
     }
     /** Every enabled executor that declares version probes and an inventory, read without borrowing a caller's privileges: for the Hub's own device observations (decision 112). */

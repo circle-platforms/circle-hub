@@ -110,6 +110,7 @@ test('an environment is known with the devices and types of the inventory its ex
   await w.kit.variables.setVariable(w.admin, 'SYNTHETIC_BED_INVENTORY', inventory.sha256, '合成：清单摘要');
   await w.executors.update(w.admin, literal.id, { ...definition(ENDPOINT), target: 'bed-v', resources, manifest_sha256: '${var:SYNTHETIC_BED_INVENTORY}' });
   assert.equal((await w.executors.readSource(literal.id))!.source.manifest_sha256, '${var:SYNTHETIC_BED_INVENTORY}', 'the source keeps the reference');
+  assert.equal((await w.executors.bindings()).find((binding) => binding.id === literal.id)?.manifest, inventory.sha256, 'a binding has the digest, not the reference');
   assert.deepEqual(await types(), [['env-v', 'synthetic-bed-inventory', ['lb0:load-balancer', 'client0:client']]]);
 
   // The variable now holds a digest no published document has: the environment is still known, by the names of its devices only.

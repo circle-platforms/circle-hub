@@ -14,12 +14,12 @@ export interface MemberEnvironment {
 
 export class MemberEnvironments {
   readonly records: Pick<RecordsKit, 'authorizations' | 'principals' | 'artifacts'>;
-  readonly registry: Pick<ExecutorRegistry, 'readSource'>;
+  readonly registry: Pick<ExecutorRegistry, 'readSource' | 'get'>;
   readonly leases: Pick<LeaseService, 'view' | 'registrations'>;
   readonly permission: EnvironmentPermission;
   constructor(
     records: Pick<RecordsKit, 'authorizations' | 'principals' | 'artifacts'>,
-    registry: Pick<ExecutorRegistry, 'readSource'>,
+    registry: Pick<ExecutorRegistry, 'readSource' | 'get'>,
     leases: Pick<LeaseService, 'view' | 'registrations'>,
     permission: EnvironmentPermission,
   ) {
@@ -45,12 +45,17 @@ export class MemberEnvironments {
     for (const id of await this.ids()) {
       const entry = await this.registry.readSource(id);
       if (!entry) continue;
-      const ownsAll = entry.source.resources.length > 0 && entry.source.resources.every(key => registered.some(registration => registration.owner === viewer.id && key.startsWith(registration.prefix)));
+      // The registered source may write the name or the keys through ordinary variables (`${var:…}`): the member is shown the values.
+      // A variable that cannot be read now leaves the source's own text, and the row says so.
+      const resolved = await this.registry.get(id).then(found => found?.definition ?? null, () => null);
+      const resources = resolved?.resources ?? entry.source.resources;
+      const ownsAll = resources.length > 0 && resources.every(key => registered.some(registration => registration.owner === viewer.id && key.startsWith(registration.prefix)));
       const assigned = await this.permission(actor, id);
       if (!ownsAll && !assigned) continue;
-      const row: MemberEnvironment = { name: entry.source.target, enabled: entry.source.enabled, assigned: true, can_use: entry.source.enabled, occupancy: null, missing: [] };
+      const row: MemberEnvironment = { name: resolved?.target ?? entry.source.target, enabled: entry.source.enabled, assigned: true, can_use: entry.source.enabled, occupancy: null, missing: [] };
+      if (resolved === null) row.missing.push('运行环境的登记里有现在读不出的变量，名字按登记的原文显示；请管理员核对变量后重读');
       try {
-        const keys = new Set(entry.source.resources);
+        const keys = new Set(resources);
         const entries = (await this.leases.view('', true)).entries.filter(lease => keys.has(lease.key));
         const occupants = new Map<string, NonNullable<MemberEnvironment['occupancy']>[number]>();
         for (const lease of entries) {
