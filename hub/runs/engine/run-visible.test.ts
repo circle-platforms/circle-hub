@@ -17,7 +17,7 @@ test('run visibility answers like the detail read without loading any result his
  const h=await openHarness(pg);t.after(h.close);
  const body=RunRecord.parse({...runRecord,run:newId('run'),runner:h.alice.id,pack:`${h.review.pack.id}@${h.review.pack.version}`,pack_digest:h.review.pack.digest,requirements:[],sources:[],items:[],target_basis:[],client_key:'visibility-probe'});
  const stored=await putRun(h.kit.store,body,AT(body));
- const result=ValidationResult.parse({...accepted,run:body.run,submission:stored.digest,cross_item:[],partitions:{delivered:[],rejected:[],incomplete:[],quarantined:[]}});
+ const result=ValidationResult.parse({...accepted,run:body.run,submission:stored.digest,cross_item:[],partitions:{accepted:[],rejected:[],pending:[],quarantined:[]}});
  await putResult(h.kit.store,result,AT(body));
  const HISTORY=24;
  for(let n=0;n<HISTORY;n++)await putResult(h.kit.store,{...result,submission:n.toString(16).padStart(64,'0'),acceptance:'not_accepted',errors:[{code:'CHECK_ERROR',message:'synthetic historical body '+String(n)+'x'.repeat(64*1024),fix:'synthetic recovery'}]},AT(body));

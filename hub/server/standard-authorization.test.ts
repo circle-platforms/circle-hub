@@ -170,12 +170,12 @@ describe('the MCP standard authorization', () => {
     for (const path of ['/.well-known/oauth-protected-resource/mcp', '/.well-known/oauth-protected-resource']) {
       const reply = await send(path);
       assert.equal(reply.status, 200);
-      assert.deepEqual(JSON.parse(reply.body), { resource: `${origin()}/mcp`, authorization_servers: [origin()], scopes_supported: [...TOKEN_SCOPE], bearer_methods_supported: ['header'], resource_name: 'circle-hub' });
+      assert.deepEqual(JSON.parse(reply.body), { resource: `${origin()}/mcp`, authorization_servers: [origin()], bearer_methods_supported: ['header'], resource_name: 'circle-hub' });
     }
     const server_ = JSON.parse((await send('/.well-known/oauth-authorization-server')).body);
     assert.equal(server_.issuer, origin());
     assert.equal(server_.authorization_endpoint, `${origin()}/oauth/authorize`);
-    assert.deepEqual(server_.scopes_supported, [...TOKEN_SCOPE]);
+    assert.equal('scopes_supported' in server_, false);
     assert.deepEqual(server_.code_challenge_methods_supported, ['S256']);
     assert.deepEqual(server_.grant_types_supported, ['authorization_code', 'urn:ietf:params:oauth:grant-type:device_code']);
     assert.equal(server_.device_authorization_endpoint, `${origin()}/oauth/device_authorization`);
@@ -530,17 +530,17 @@ describe('decisions, names and limits', () => {
 describe('console sign-in return path', () => {
   test('a page without a session sends the browser to sign in and back', async () => {
     const user = await member();
-    const away = await send('/console/runs?result=passed');
+    const away = await send('/console/runs?phase=completed');
     assert.equal(away.status, 303);
-    assert.equal(away.headers.location, `/console/login?next=${encodeURIComponent('/console/runs?result=passed')}`);
+    assert.equal(away.headers.location, `/console/login?next=${encodeURIComponent('/console/runs?phase=completed')}`);
     const page = await send(String(away.headers.location));
-    assert.match(page.body, /name="next" value="\/console\/runs\?result=passed"/);
+    assert.match(page.body, /name="next" value="\/console\/runs\?phase=completed"/);
     const reply = await send('/console/login', {
       method: 'POST',
       headers: { ...FORM, cookie: `circle_hub_login=${valueOf(cookieOf(page, 'circle_hub_login'))}`, origin: origin() },
-      body: form({ ...testConsoleCredentials(user.token), csrf: csrfOf(page.body), next: '/console/runs?result=passed' }),
+      body: form({ ...testConsoleCredentials(user.token), csrf: csrfOf(page.body), next: '/console/runs?phase=completed' }),
     });
-    assert.equal(reply.headers.location, '/console/runs?result=passed');
+    assert.equal(reply.headers.location, '/console/runs?phase=completed');
   });
 
   test('a retired one-time login path and its JSON twin are absent', async () => {
@@ -731,7 +731,7 @@ describe('the device authorization grant (RFC 8628)', () => {
     assert.deepEqual(JSON.parse(plain.body).grant_types, ['authorization_code']);
   });
 
-  test('device authorization shows unchecked bot consent only when requested and issues consented scope on approval', async () => {
+  test('device authorization never shows a bot consent box, ignores a forged scope_bot and issues tokens that record no scope (the answer says scope is empty when bot was asked for)', async () => {
     newWindow();
     const user = await member();
     const session = await signIn(user.token);
@@ -748,11 +748,8 @@ describe('the device authorization grant (RFC 8628)', () => {
 
     const declinedReq = await deviceCodes(client, { resource: `${origin()}/mcp`, scope: 'mcp bot extra' });
     const declinedPage = await devicePage(declinedReq.user_code, session);
-    const checkbox = /<input\b[^>]*name="scope_bot"[^>]*>/i.exec(declinedPage.page.body)?.[0];
-    assert.ok(checkbox, 'checkbox must appear when bot scope is requested');
-    assert.doesNotMatch(checkbox, /\bchecked\b/i, 'checkbox must default to unchecked');
-    assert.match(declinedPage.page.body, /允许这个客户端使用我的机器人/);
-    assert.match(declinedPage.page.body, /同意之后这个客户端可以读写当前账号和机器人的私聊与附件。/);
+    assert.doesNotMatch(declinedPage.page.body, /name="scope_bot"/);
+    assert.doesNotMatch(declinedPage.page.body, /允许这个客户端使用我的机器人/);
     assert.equal((await post(declinedPage.path, approval(declinedPage.page.body), declinedPage.cookie)).status, 303);
     const declinedTok = await poll(client, declinedReq.device_code, { resource: `${origin()}/mcp`, scope: 'bot' });
     assert.equal(declinedTok.status, 200, declinedTok.body);
@@ -762,21 +759,22 @@ describe('the device authorization grant (RFC 8628)', () => {
 
     const consentedReq = await deviceCodes(client, { resource: `${origin()}/mcp`, scope: 'bot' });
     const consentedPage = await devicePage(consentedReq.user_code, session);
+    assert.doesNotMatch(consentedPage.page.body, /name="scope_bot"/);
     assert.equal((await post(consentedPage.path, { ...approval(consentedPage.page.body), scope_bot: '1' }, consentedPage.cookie)).status, 303);
     const consentedTok = await poll(client, consentedReq.device_code, { resource: `${origin()}/mcp` });
     assert.equal(consentedTok.status, 200, consentedTok.body);
     const consentedJson = JSON.parse(consentedTok.body);
-    assert.equal(consentedJson.scope, 'bot');
+    assert.equal(consentedJson.scope, '');
 
     const tokens = (await server.records.principals.tokens(user.user.id)).filter((t) => t.client === client);
     assert.equal(tokens.length, 3);
-    assert.deepEqual(tokens.map((t) => t.scope), [['bot'], [], []]);
-    assert.deepEqual((await server.records.principals.authenticateAccessToken?.(`Bearer ${consentedJson.access_token}`))?.scope, ['bot']);
+    assert.deepEqual(tokens.map((t) => t.scope), [[], [], []]);
+    assert.deepEqual((await server.records.principals.authenticateAccessToken?.(`Bearer ${consentedJson.access_token}`))?.scope, []);
   });
 });
 
-describe('bot scope consent in authorization code flow', () => {
-  test('only requests naming bot show the unchecked consent box and grant bot scope on approval', async () => {
+describe('bot scope removal in authorization code flow', () => {
+  test('never renders scope_bot checkbox and leaves per-client token scope empty while granting MCP access', async () => {
     const user = await member();
     const session = await signIn(user.token);
     const client = await register();
@@ -798,11 +796,8 @@ describe('bot scope consent in authorization code flow', () => {
 
     const noConsentPair = pkce();
     const noConsentOpened = await openPage(authorizeUrl(client, noConsentPair.challenge, { scope: 'mcp bot unknown' }), session);
-    const checkbox = /<input\b[^>]*name="scope_bot"[^>]*>/i.exec(noConsentOpened.page.body)?.[0];
-    assert.ok(checkbox);
-    assert.doesNotMatch(checkbox, /\bchecked\b/i);
-    assert.match(noConsentOpened.page.body, /允许这个客户端使用我的机器人/);
-    assert.match(noConsentOpened.page.body, /同意之后这个客户端可以读写当前账号和机器人的私聊与附件。/);
+    assert.doesNotMatch(noConsentOpened.page.body, /name="scope_bot"/);
+    assert.doesNotMatch(noConsentOpened.page.body, /允许这个客户端使用我的机器人/);
     const noConsentApproved = await post(noConsentOpened.path, approval(noConsentOpened.page.body), noConsentOpened.cookie);
     const noConsentCode = new URL(String(noConsentApproved.headers.location)).searchParams.get('code')!;
     const noConsentExchanged = await exchange({ grant_type: 'authorization_code', code: noConsentCode, client_id: client, redirect_uri: 'http://127.0.0.1:43123/callback', code_verifier: noConsentPair.verifier, scope: 'bot' });
@@ -813,13 +808,14 @@ describe('bot scope consent in authorization code flow', () => {
 
     const consentPair = pkce();
     const consentOpened = await openPage(authorizeUrl(client, consentPair.challenge, { scope: 'bot' }), session);
+    assert.doesNotMatch(consentOpened.page.body, /name="scope_bot"/);
     const consentApproved = await post(consentOpened.path, { ...approval(consentOpened.page.body), scope_bot: '1' }, consentOpened.cookie);
     const consentCode = new URL(String(consentApproved.headers.location)).searchParams.get('code')!;
     const consentExchanged = await exchange({ grant_type: 'authorization_code', code: consentCode, client_id: client, redirect_uri: 'http://127.0.0.1:43123/callback', code_verifier: consentPair.verifier });
     assert.equal(consentExchanged.status, 200, consentExchanged.body);
     const consentJson = JSON.parse(consentExchanged.body);
-    assert.equal(consentJson.scope, 'bot');
-    assert.deepEqual((await server.records.principals.authenticateAccessToken?.(`Bearer ${consentJson.access_token}`))?.scope, ['bot']);
+    assert.equal(consentJson.scope, '');
+    assert.deepEqual((await server.records.principals.authenticateAccessToken?.(`Bearer ${consentJson.access_token}`))?.scope, []);
   });
 });
 
@@ -897,15 +893,14 @@ describe('bot scope gating when bot is disabled, toggled, or unreadable', () => 
     }
   });
 
-  test('evaluates bot enablement at decision time for both toggle orders in auth-code and device flows', async () => {
+  test('ignores bot enablement toggles in auth-code and device flows without rendering scope_bot', async () => {
     const user = await member();
     const session = await signIn(user.token);
     const client = await register(undefined, '切换竞态客户端');
     try {
-      // Order 1: enabled when confirm page opens -> disabled before approve is submitted (bot must NOT be granted).
       const pair1 = pkce();
       const opened1 = await openPage(authorizeUrl(client, pair1.challenge, { scope: 'bot' }), session);
-      assert.match(opened1.page.body, /name="scope_bot"/);
+      assert.doesNotMatch(opened1.page.body, /name="scope_bot"/);
       await disableBot(server.records.vault);
       const approved1 = await post(opened1.path, { ...approval(opened1.page.body), scope_bot: '1' }, opened1.cookie);
       const code1 = new URL(String(approved1.headers.location)).searchParams.get('code')!;
@@ -923,62 +918,12 @@ describe('bot scope gating when bot is disabled, toggled, or unreadable', () => 
       newWindow();
       const dev1 = await deviceCodes(client, { resource: `${origin()}/mcp`, scope: 'bot' });
       const devPage1 = await devicePage(dev1.user_code, session);
-      assert.match(devPage1.page.body, /name="scope_bot"/);
+      assert.doesNotMatch(devPage1.page.body, /name="scope_bot"/);
       await disableBot(server.records.vault);
       assert.equal((await post(devPage1.path, { ...approval(devPage1.page.body), scope_bot: '1' }, devPage1.cookie)).status, 303);
       const devTok1 = JSON.parse((await poll(client, dev1.device_code, { resource: `${origin()}/mcp` })).body) as { access_token: string; scope?: string };
       assert.equal(devTok1.scope, '');
       assert.deepEqual((await server.records.principals.authenticateAccessToken?.(`Bearer ${devTok1.access_token}`))?.scope, []);
-
-      // Order 2: disabled when confirm page opens -> enabled before approve.
-      const pair2a = pkce();
-      const opened2a = await openPage(authorizeUrl(client, pair2a.challenge, { scope: 'bot' }), session);
-      assert.doesNotMatch(opened2a.page.body, /name="scope_bot"/);
-      const pair2b = pkce();
-      const opened2b = await openPage(authorizeUrl(client, pair2b.challenge, { scope: 'bot' }), session);
-      assert.doesNotMatch(opened2b.page.body, /name="scope_bot"/);
-
-      await setBotProfile(server.records.vault, BOT_FIXTURE);
-
-      // Submitting the previously opened form as-is (unchecked) still omits bot.
-      const approved2a = await post(opened2a.path, approval(opened2a.page.body), opened2a.cookie);
-      const code2a = new URL(String(approved2a.headers.location)).searchParams.get('code')!;
-      const tok2a = JSON.parse((await exchange({
-        grant_type: 'authorization_code',
-        code: code2a,
-        client_id: client,
-        redirect_uri: 'http://127.0.0.1:43123/callback',
-        code_verifier: pair2a.verifier,
-      })).body) as { access_token: string; scope?: string };
-      assert.equal(tok2a.scope, '');
-
-      // Reloading the open confirmation page after bot is enabled renders scope_bot and lets the member consent.
-      const reloaded2b = await send(opened2b.path, { headers: { cookie: opened2b.cookie } });
-      assert.match(reloaded2b.body, /name="scope_bot"/);
-      const approved2b = await post(opened2b.path, { ...approval(reloaded2b.body), scope_bot: '1' }, opened2b.cookie);
-      const code2b = new URL(String(approved2b.headers.location)).searchParams.get('code')!;
-      const tok2b = JSON.parse((await exchange({
-        grant_type: 'authorization_code',
-        code: code2b,
-        client_id: client,
-        redirect_uri: 'http://127.0.0.1:43123/callback',
-        code_verifier: pair2b.verifier,
-      })).body) as { access_token: string; scope?: string };
-      assert.equal(tok2b.scope, 'bot');
-      assert.deepEqual((await server.records.principals.authenticateAccessToken?.(`Bearer ${tok2b.access_token}`))?.scope, ['bot']);
-
-      // Device flow for Order 2 as well.
-      await disableBot(server.records.vault);
-      const dev2 = await deviceCodes(client, { resource: `${origin()}/mcp`, scope: 'bot' });
-      const devPage2 = await devicePage(dev2.user_code, session);
-      assert.doesNotMatch(devPage2.page.body, /name="scope_bot"/);
-      await setBotProfile(server.records.vault, BOT_FIXTURE);
-      const devReloaded2 = await send(devPage2.path, { headers: { cookie: devPage2.cookie } });
-      assert.match(devReloaded2.body, /name="scope_bot"/);
-      assert.equal((await post(devPage2.path, { ...approval(devReloaded2.body), scope_bot: '1' }, devPage2.cookie)).status, 303);
-      const devTok2 = JSON.parse((await poll(client, dev2.device_code, { resource: `${origin()}/mcp` })).body) as { access_token: string; scope?: string };
-      assert.equal(devTok2.scope, 'bot');
-      assert.deepEqual((await server.records.principals.authenticateAccessToken?.(`Bearer ${devTok2.access_token}`))?.scope, ['bot']);
     } finally {
       await setBotProfile(server.records.vault, BOT_FIXTURE);
     }

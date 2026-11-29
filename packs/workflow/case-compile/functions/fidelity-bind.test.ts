@@ -1,17 +1,21 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { embedFidelity, fidelityBrief, fidelityJudgmentProblems, fidelityProblems } from './fidelity.ts';
-import { partitionFidelityBlocks } from './fidelity-render.ts';
+import { embedFidelity, fidelityBrief, fidelityJudgmentProblems, fidelityProblems, partitionFidelityBlocks } from './fidelity.ts';
 import { buildFidelityVerdictDocument, mapPlumbSequenceToFidelityRow, mapStepIndices } from './fidelity-bind.ts';
 
 const RECORD = {
-  schema: 'recompose-record@1',
-  contract: { intent: { text: '验证接口启用与静态路由' } },
-  atoms: [
-    { id: '1', kind: 'action', text: '配置接口 eth0 地址 192.0.2.10/24' },
-    { id: '2', kind: 'action', text: '配置静态路由 198.51.100.0/24 下一跳 192.0.2.1' },
-  ],
-  ledgers: { original: [], adapted: [], rebindings: [] },
+  schema: 'recompose-record@2',
+  test_case_identifier: { id: 'doc:1' },
+  test_objective: { text: '验证接口启用与静态路由', verbatim: true },
+  traceability: {
+    source_atoms: [
+      { id: '1', kind: 'action', text: '配置接口 eth0 地址 192.0.2.10/24' },
+      { id: '2', kind: 'action', text: '配置静态路由 198.51.100.0/24 下一跳 192.0.2.1' },
+    ],
+  },
+  preconditions: [],
+  test_inputs: { actions: [] },
+  open_issues: [],
 };
 
 const PLAN = {

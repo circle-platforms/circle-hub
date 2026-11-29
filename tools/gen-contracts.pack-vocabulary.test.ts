@@ -111,7 +111,7 @@ test('registered label snapshots expose generated labels guards and labelOf with
   assert.ok(files[path],'the registered consumer must get a package local runtime vocabulary');
   for(const legacy of ['maintenance-sweep','regression-scope']){const file=`packs/workflow/${legacy}/functions/generated/vocabulary.ts`;assert.equal(files[file],readFileSync(join(repo,file),'utf8'));}
   write(root,{},files);const generated=await import(pathToFileURL(join(root,path)).href);
-  for(const axis of ['requirement_status','reason','static_terminal','dynamic_terminal','unsatisfied_reason','layer']){
+  for(const axis of ['requirement_status','reason','verdict','unsatisfied_reason','layer']){
     const source=model.vocabulary.find((v:any)=>v.axis===axis);const type=axis.split('_').map(v=>v[0].toUpperCase()+v.slice(1)).join('');
     for(const value of source.values){assert.equal(generated.labelOf(axis,value.code),value.label);assert.equal(generated['is'+type](value.code),true);}
     for(const value of [undefined,null,1,{},'synthetic-invalid'])assert.equal(generated['is'+type](value),false);

@@ -16,6 +16,8 @@ export function selectedScope(ctx:PageContext):KnowledgeSearchScope{
 export const inScope=(scope:KnowledgeSearchScope,space:string,viewer:string)=>scope==='all'||(scope==='team'?space==='team':scope==='personal'?space===viewer:space!=='team'&&space!==viewer);
 /** Where the product knowledge sources are listed: a page of the knowledge place, beside its three views. */
 export const PRODUCT_SOURCES_PATH='/console/knowledge/products';
+/** Where an administrator sees the knowledge bases the members built and decides who may use them (administrators only). */
+export const FLOWS_PATH='/console/knowledge/flows';
 /**
  * The tabs of the knowledge place: its three views, then the product knowledge sources. The fourth is no view of the
  * vocabulary: it is the list of the packs of that kind, named by the kind's own label, at a path of its own.
@@ -34,7 +36,7 @@ export function knowledgeGuide():Html{
  return html`<details class="ch-section" data-knowledge-guide><summary>${view('knowledge')}、${view('memory')}和${view('sources')}有什么不同</summary><p class="ch-meta">${view('knowledge')}是带来源的陈述，可以分享到公共空间，供任务引用。${view('memory')}是客户端会话用的偏好和习惯，不作为任务的来源。${view('sources')}是上传或读取到的原始文件，供${view('knowledge')}逐字引用。左侧按内容属于谁来选：本人的、其他成员分享的、公共空间的。</p></details>`;
 }
 export function knowledgeTabs(ctx:PageContext):Html{
- const scope=selectedScope(ctx),products=ctx.url.pathname===PRODUCT_SOURCES_PATH,current=products?null:ctx.url.pathname.endsWith('/sources')?'sources':KnowledgeViewSchema.safeParse(ctx.url.searchParams.get('view')).data??'knowledge';
+ const scope=selectedScope(ctx),products=ctx.url.pathname===PRODUCT_SOURCES_PATH,flows=ctx.url.pathname===FLOWS_PATH,current=products||flows?null:ctx.url.pathname.endsWith('/sources')?'sources':KnowledgeViewSchema.safeParse(ctx.url.searchParams.get('view')).data??'knowledge';
  return segments('知识库内容', [
   ...KnowledgeViewSchema.options.map((view) => ({
    href: '/console/knowledge?' + new URLSearchParams({ scope, ...(view === 'knowledge' ? {} : { view }) }),
@@ -46,6 +48,7 @@ export function knowledgeTabs(ctx:PageContext):Html{
    label: uiLabelOf('pack_kind', 'product'),
    current: products,
   },
+  ...(ctx.admin?[{href:FLOWS_PATH,label:'成员建的知识库',current:flows}]:[]),
  ]);
 }
 export async function currentAudience(ctx:PageContext,space:string,path='/',product=false,pack?:string,memory=false){
@@ -72,12 +75,16 @@ function ancestors(paths:readonly string[]):string[]{
 /** `packs` with the kind of the place that shows them (workflows or skills): counts, the summary and its links stay inside that kind. */
 export async function spaceLayout(ctx:PageContext,content:Html,packs?:readonly PackListing[],place:PlaceKind='workflow'):Promise<Html>{
  const scope=selectedScope(ctx),memory=ctx.url.searchParams.get('view')==='memory',sources=ctx.url.searchParams.get('view')==='sources'||ctx.url.pathname.endsWith('/sources'),base=packs?PACK_PLACES[place].path:'/console/knowledge';
- const memories=memory?await ctx.deps.knowledge.memory?.items(ctx.principal)??[]:[];
- const visible=packs||memory?[]:await ctx.deps.knowledge.spaces?.visible(ctx.principal,'all',undefined,{initialize:false})??[];
- const archive=sources?await ctx.deps.knowledge.spaces?.archive(ctx.principal,{scope:'all',limit:1}):null;
- const names=new Map(await Promise.all([...new Set([...visible.map(v=>v.space),...memories.map(v=>v.space)])].map(async space=>[space,await ctx.userName(space)] as const)));
- const readable=await ctx.deps.products?.readableProducts(ctx.principal)??new Set<string>();
- const products=await ctx.deps.products?.products?.()??[];
+ const needProducts=!packs&&!memory&&scope!=='all';
+ const [memories,visible,archive,readable,products]=await Promise.all([
+  memory?ctx.deps.knowledge.memory?.items(ctx.principal)??[]:[],
+  packs||memory?[]:ctx.deps.knowledge.spaces?.visible(ctx.principal,'all',undefined,{initialize:false})??[],
+  !packs&&sources?ctx.deps.knowledge.spaces?.archive(ctx.principal,{scope:'all',limit:1}):null,
+  needProducts?ctx.deps.products?.readableProducts(ctx.principal)??new Set<string>():new Set<string>(),
+  needProducts?ctx.deps.products?.products?.()??[]:[],
+ ]);
+ const ownerIds=!packs&&scope!=='all'?[...new Set([...visible,...memories].map(v=>v.space).filter(space=>space!=='team'&&space!==ctx.principal.id))]:[];
+ const names=new Map(await Promise.all(ownerIds.map(async space=>[space,await ctx.userName(space)] as const)));
  const productNames=new Map(products.filter(value=>readable.has(value.product.id)).map(value=>[value.product.id,value.product.title]));
  const shared=packs?packs.some(p=>p.space&&p.space!=='team'&&p.space!==ctx.principal.id):memory?memories.some(v=>v.space!=='team'&&v.space!==ctx.principal.id):visible.some(v=>v.space!=='team'&&v.space!==ctx.principal.id);
  const values=KnowledgeSearchScopeSchema.enum,scopes=[values.all,values.personal,values.shared,values.team];

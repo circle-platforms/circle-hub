@@ -13,7 +13,7 @@ test('a clause-six refusal without an intent does not block a new verification r
  assert.equal(history.at(-1)!.body.detail.boundary_clause,6);
  const next=structuredClone(c.detail),run=newId('run');next.run.run=run;next.run.policy=policy;next.run.executors=executors;next.run.predecessor=c.run;
  next.latest!.result.run=run;next.latest!.record=sha256Hex('synthetic next validation');
- (next.latest!.result.partitions.delivered[0].requirements[0].claims[0].statement.data as any).plan_run=c.run;
+ (next.latest!.result.partitions.accepted[0].requirements[0].claims[0].statement.data as any).plan_run=c.run;
  const read=c.runs.getRun;c.runs.getRun=async(by,id)=>id===run?next:read(by,id);
  const result=await c.service.dispatch(c.admin,run,c.executor.id);
  assert.equal(result.outcome,'effective');assert.equal(c.calls.filter(name=>name==='send_blob').length,1);

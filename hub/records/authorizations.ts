@@ -227,11 +227,13 @@ export class RecordAuthorizations implements Authorizations {
     });
   }
 
+  async #snapshot(user: string): Promise<NonNullable<ReturnType<typeof requestPermissions>>> {
+    return requestPermissions(user) ?? captureRequestPermissions(this.#db, user, this.#now());
+  }
+
   async packsFor(user: string): Promise<string[]> {
     if (user === WHOLE_HUB) return this.#wholeHubPacks();
-    if (!UserId.safeParse(user).success) return [];
-    const snapshot = requestPermissions(user) ?? await captureRequestPermissions(this.#db,{id:user,name:user,role:'user'},this.#now());
-    return snapshot.packs();
+    return UserId.safeParse(user).success ? (await this.#snapshot(user)).packs() : [];
   }
   async packsForMany(users: readonly string[]): Promise<Map<string,string[]>> {
     const snapshots=await capturePermissionSnapshots(this.#db,users.filter(id=>UserId.safeParse(id).success),this.#now());
@@ -253,26 +255,14 @@ export class RecordAuthorizations implements Authorizations {
     const assignments=await this.packsForMany(users);
     return new Map([...new Set(packs)].map(pack=>[pack,[...assignments].filter(([,assigned])=>assigned.includes(pack)).map(([id])=>id).sort()]));
   }
-  async canUse(user: string, pack: string): Promise<boolean> {
-    return (await this.packsFor(user)).includes(pack);
-  }
+  async canUse(user: string, pack: string): Promise<boolean> { return (await this.packsFor(user)).includes(pack); }
   async canUseResource(user: string, resource: string): Promise<boolean> {
-    if (!UserId.safeParse(user).success || !isTerm(resource)) return false;
-    const snapshot=requestPermissions(user)??await captureRequestPermissions(this.#db,{id:user,name:user,role:'user'},this.#now());
-    return snapshot.canUseResource(resource);
+    return UserId.safeParse(user).success && isTerm(resource) ? (await this.#snapshot(user)).canUseResource(resource) : false;
   }
-  async assignTeam(by: Principal, team: string, pack: string, options: {expiresAt?:string|null;note?:string|null} = {}): Promise<AuthorizationRecord> {
-    return this.grant(by,{permission:ASSIGN,subject:TeamId.parse(team),object:packId(pack),...options});
-  }
-  async unassignTeam(by: Principal, team: string, pack: string, reason?:string|null): Promise<AuthorizationRecord> {
-    return this.revoke(by,{permission:ASSIGN,subject:TeamId.parse(team),object:packId(pack),note:reason});
-  }
-  async assignResource(by: Principal, resource: string, subject: string, options: {expiresAt?:string|null;note?:string|null} = {}): Promise<AuthorizationRecord> {
-    return this.grant(by,{permission:'resource_assign',subject:resourceSubject(subject,resource),object:term(resource,'resource'),...options});
-  }
-  async unassignResource(by: Principal, resource: string, subject: string, reason?:string|null): Promise<AuthorizationRecord> {
-    return this.revoke(by,{permission:'resource_assign',subject:resourceSubject(subject,resource),object:term(resource,'resource'),note:reason});
-  }
+  async assignTeam(by: Principal, team: string, pack: string, options: {expiresAt?:string|null;note?:string|null} = {}): Promise<AuthorizationRecord> { return this.grant(by,{permission:ASSIGN,subject:TeamId.parse(team),object:packId(pack),...options}); }
+  async unassignTeam(by: Principal, team: string, pack: string, reason?:string|null): Promise<AuthorizationRecord> { return this.revoke(by,{permission:ASSIGN,subject:TeamId.parse(team),object:packId(pack),note:reason}); }
+  async assignResource(by: Principal, resource: string, subject: string, options: {expiresAt?:string|null;note?:string|null} = {}): Promise<AuthorizationRecord> { return this.grant(by,{permission:'resource_assign',subject:resourceSubject(subject,resource),object:term(resource,'resource'),...options}); }
+  async unassignResource(by: Principal, resource: string, subject: string, reason?:string|null): Promise<AuthorizationRecord> { return this.revoke(by,{permission:'resource_assign',subject:resourceSubject(subject,resource),object:term(resource,'resource'),note:reason}); }
 
   async teamsOf(by: Principal, kind: 'pack' | 'resource', object: string): Promise<{teams:import('./teams.ts').Team[];all:boolean}> {
     const actor=await this.#decider(by);if(!isAdmin(actor))throw new AccessError('只有管理员可以查看团队分配');
@@ -284,22 +274,12 @@ export class RecordAuthorizations implements Authorizations {
   }
   async packSources(by: Principal, userId: string): Promise<Array<{pack:string;via:'user'|{team:string}}>> {
     const actor=await this.#decider(by);if(!isAdmin(actor))throw new AccessError('只有管理员可以查看分配来源');
-    if(!UserId.safeParse(userId).success)return [];
-    return (await captureRequestPermissions(this.#db,{id:userId,name:userId,role:'user'},this.#now())).packSources();
+    return UserId.safeParse(userId).success ? (await this.#snapshot(userId)).packSources() : [];
   }
 
-  async canPublish(user: string): Promise<boolean> {
-    return this.isActive(PUBLISH_RIGHT, user, WHOLE_HUB);
-  }
-
-  async usersOf(pack: string): Promise<string[]> {
-    return (await this.usersOfMany([pack])).get(pack)??[];
-  }
-
-  async isSharedWith(user: string, object: string): Promise<boolean> {
-    const snapshot=requestPermissions(user)??await captureRequestPermissions(this.#db,{id:user,name:user,role:'user'},this.#now());
-    return snapshot.shared(object);
-  }
+  async canPublish(user: string): Promise<boolean> { return this.isActive(PUBLISH_RIGHT, user, WHOLE_HUB); }
+  async usersOf(pack: string): Promise<string[]> { return (await this.usersOfMany([pack])).get(pack)??[]; }
+  async isSharedWith(user: string, object: string): Promise<boolean> { return (await this.#snapshot(user)).shared(object); }
 
   async ownerOf(pack: string): Promise<string | null> {
     if (!PackId.safeParse(pack).success) return null;
@@ -307,12 +287,31 @@ export class RecordAuthorizations implements Authorizations {
   }
 
   async publication(packVersion: string): Promise<AuthorizationRecord | null> {
-    const parsed = packVersionOf(packVersion);
-    if (parsed === null) return null;
-    const owner = await this.#ownerOf(parsed.pack);
-    if (owner === null) return null;
-    const record = await this.#latest(PUBLISH, owner, packVersion);
+    if (packVersionOf(packVersion) === null) return null;
+    const latestPub = (await this.#store.find<AuthorizationBody>({ key: 'authz.published', value: packVersion, kind: 'authorization', newestFirst: true, limit: 1 })).items[0];
+    if (latestPub === undefined) return null;
+    const record = await this.#latest(PUBLISH, latestPub.body.subject, packVersion);
     return record !== null && this.#active(record) ? record : null;
+  }
+
+  async currentPublication(pack: string, tx?: Transaction): Promise<AuthorizationRecord | null> {
+    if (!PackId.safeParse(pack).success) return null;
+    const latestPub = (await this.#store.find<AuthorizationBody>({ key: 'authz.published-pack', value: pack, kind: 'authorization', newestFirst: true, limit: 1 }, tx)).items[0];
+    if (latestPub === undefined) return null;
+    const record = await this.#latest(PUBLISH, latestPub.body.subject, latestPub.body.object, tx);
+    return record !== null && this.#active(record) ? record : null;
+  }
+
+  async hasRevokedPublication(packOrVersion: string): Promise<boolean> {
+    if (packVersionOf(packOrVersion) !== null) {
+      const latest = (await this.#store.find<AuthorizationBody>({ key: 'authz.object', value: `${PUBLISH}|${packOrVersion}`, kind: 'authorization', newestFirst: true, limit: 1 })).items[0];
+      return latest?.body.revoked === true;
+    }
+    if (!PackId.safeParse(packOrVersion).success) return false;
+    const latestPub = (await this.#store.find<AuthorizationBody>({ key: 'authz.published-pack', value: packOrVersion, kind: 'authorization', newestFirst: true, limit: 1 })).items[0];
+    if (latestPub === undefined) return false;
+    const latest = await this.#latest(PUBLISH, latestPub.body.subject, latestPub.body.object);
+    return latest?.body.revoked === true;
   }
 
   async isPublished(packVersion: string, bound?: string): Promise<boolean> {
@@ -333,10 +332,83 @@ export class RecordAuthorizations implements Authorizations {
     return page.items[0] ?? null;
   }
 
-  /** The owner of a pack id is the subject of its first publication (R01 R[0]: new versions only by the owner). */
+  /** The current owner of a pack id (latest publication or ownership transfer). */
   async #ownerOf(pack: string, tx?: Transaction): Promise<string | null> {
-    const first = await this.#store.find<AuthorizationBody>({ key: 'authz.published-pack', value: pack, kind: 'authorization', limit: 1 }, tx);
-    return first.items[0]?.body.subject ?? null;
+    const latest = await this.#store.find<AuthorizationBody>({ key: 'authz.published-pack', value: pack, kind: 'authorization', newestFirst: true, limit: 1 }, tx);
+    return latest.items[0]?.body.subject ?? null;
+  }
+
+  async ownedPacks(user: string, tx?: Transaction): Promise<string[]> {
+    if (!UserId.safeParse(user).success) return [];
+    const candidates = new Set<string>();
+    let cursor: string | null = null;
+    do {
+      const page: Page<AuthorizationRecord> = await this.#store.find<AuthorizationBody>(
+        { kind: 'authorization', key: 'authz.subject', value: `${PUBLISH}|${user}`, limit: 500, cursor },
+        tx,
+      );
+      for (const row of page.items) {
+        if (row.body.revoked) continue;
+        const parsed = packVersionOf(row.body.object);
+        if (parsed !== null) candidates.add(parsed.pack);
+      }
+      cursor = page.next;
+    } while (cursor !== null);
+    const owned: string[] = [];
+    for (const pack of candidates) {
+      if ((await this.#ownerOf(pack, tx)) === user && (await this.currentPublication(pack, tx)) !== null) {
+        owned.push(pack);
+      }
+    }
+    return owned.sort();
+  }
+
+  async transferPackOwnership(by: Principal, pack: string, toUser: string, reason?: string | null, outer?: Transaction): Promise<AuthorizationRecord> {
+    const packKey = packId(pack);
+    const toUserId = userId(toUser);
+    return this.#store.withTransaction(async (tx) => {
+      const decider = await this.#decider(by, tx);
+      if (!isAdmin(decider)) throw new AccessError('只有管理员可以转移包所有者');
+      const row = (await this.#db.query<{ id: string; disabled: boolean; deleted_at: string | null }>('SELECT id, disabled, deleted_at FROM users WHERE id = $1', [toUserId], tx)).rows[0];
+      if (row === undefined || row.disabled === true || row.deleted_at !== null) throw new ConflictError('目标用户不存在、已停用或已注销');
+      await this.#db.query('SELECT pg_advisory_xact_lock($1, hashtext($2))', [PACK_LOCK_SPACE, packKey], tx);
+      const current = await this.currentPublication(packKey, tx);
+      if (current === null || current.body.bound === null) throw new ConflictError(`没有当前在用的包 ${packKey}，无法转移所有者`);
+      if ((await this.#ownerOf(packKey, tx)) === toUserId) return current;
+      const key = `${PUBLISH}|${toUserId}|${current.body.object}`;
+      await this.#db.query('SELECT pg_advisory_xact_lock($1, hashtext($2))', [DECISION_LOCK_SPACE, key], tx);
+      const previous = await this.#latest(PUBLISH, toUserId, current.body.object, tx);
+      const decidedAt = this.#now().toISOString();
+      const body: AuthorizationBody = {
+        permission: PUBLISH,
+        subject: toUserId,
+        object: current.body.object,
+        revoked: false,
+        bound: current.body.bound,
+        decided_by: decider.id,
+        decided_at: decidedAt,
+        expires_at: null,
+        note: reason?.trim() || '管理员转移包所有者',
+        supersedes: previous?.digest ?? null,
+      };
+      const index: IndexEntry[] = [
+        { key: 'authz.key', value: key },
+        { key: 'authz.subject', value: `${PUBLISH}|${toUserId}` },
+        { key: 'authz.object', value: `${PUBLISH}|${current.body.object}` },
+        { key: 'authz.permission', value: PUBLISH },
+        { key: 'authz.subject-any', value: toUserId },
+        { key: 'authz.object-any', value: current.body.object },
+        { key: 'authz.decider', value: decider.id },
+        { key: 'authz.published', value: current.body.object },
+        { key: 'authz.published-pack', value: packKey },
+      ];
+      const stored = await this.#store.put<AuthorizationBody>(
+        { kind: 'authorization', schema: RECORD_SCHEMAS.authorization, provenance: 'declared', body, created_at: decidedAt, index },
+        tx,
+      );
+      if (!stored.created) throw new IntegrityError('许可决定与一条已有记录完全相同（决定链断了）', { detail: { digest: stored.digest } });
+      return stored;
+    }, outer);
   }
 
   async #existingUser(id: string): Promise<void> {
@@ -386,10 +458,12 @@ export class RecordAuthorizations implements Authorizations {
           // The owner withdraws a version, or an admin does (R01 R[1]).
           if (decider.id !== subject && !isAdmin(decider)) throw new AccessError('只有包的所有者或管理员可以退役');
         } else {
-          await this.#checkPublication(decider.id, subject, published.pack, object, bound as string, tx);
+          await this.#checkPublication(decider, subject, published.pack, object, bound as string, tx);
         }
       } else if (!isAdmin(decider)) {
-        throw new AccessError('只有管理员可以分配包、授予发布权、配置资源和分享');
+        if (permission !== 'resource_assign' || !(await this.#ownsExecutorResources(decider.id, object, tx))) {
+          throw new AccessError('只有管理员可以分配包、授予发布权、配置资源和分享');
+        }
       }
       const key = `${permission}|${subject}|${object}`;
       await this.#db.query('SELECT pg_advisory_xact_lock($1, hashtext($2))', [DECISION_LOCK_SPACE, key], tx);
@@ -434,19 +508,37 @@ export class RecordAuthorizations implements Authorizations {
   }
 
   /**
-   * R01 R[0], B04 F[0]/R[1]: the owner publishes, holding an active publish right; the first publication of a pack id makes
-   * its subject the owner, so another account cannot publish versions of it; a version, once published, names one content.
+   * B04 F[0]/R[1]: an enabled admin with publish right may overwrite any team pack and becomes its current owner;
+   * non-admin publishers update only packs they own. A version, once published, keeps its bound content.
    */
-  async #checkPublication(decider: string, subject: string, pack: string, object: string, bound: string, tx: Transaction): Promise<void> {
-    if (decider !== subject) throw new AccessError('只有包的所有者可以发布它的版本');
-    const right = await this.#latest(PUBLISH_RIGHT, decider, WHOLE_HUB, tx);
+  async #checkPublication(decider: { id: string; role: PermissionRole }, subject: string, pack: string, object: string, bound: string, tx: Transaction): Promise<void> {
+    if (decider.id !== subject) throw new AccessError('只有包的所有者或管理员可以发布它的版本');
+    const right = await this.#latest(PUBLISH_RIGHT, decider.id, WHOLE_HUB, tx);
     if (right === null || !this.#active(right)) throw new AccessError('没有发布权；发布权由管理员授予');
     await this.#db.query('SELECT pg_advisory_xact_lock($1, hashtext($2))', [PACK_LOCK_SPACE, pack], tx);
     const owner = await this.#ownerOf(pack, tx);
-    if (owner !== null && owner !== decider) throw new AccessError('这个包属于另一位所有者；新版本只能由包的所有者发布');
+    if (owner !== null && owner !== decider.id && decider.role !== 'admin') throw new AccessError('这个包属于另一位所有者；非管理员只能更新自己的包');
     const first = await this.#store.find<AuthorizationBody>({ key: 'authz.published', value: object, kind: 'authorization', limit: 1 }, tx);
     const earlier = first.items[0];
     if (earlier !== undefined && earlier.body.bound !== bound) throw new ConflictError('这个版本已经以另一份内容发布过；内容变了请发布新版本');
+  }
+
+  /** Whether `userId` owns every lease resource prefix configured on executor `object`. */
+  async #ownsExecutorResources(userId: string, object: string, tx: Transaction): Promise<boolean> {
+    if (!EnvironmentId.safeParse(object).success) return false;
+    const config = await this.#latest(RESOURCE_CONFIG, WHOLE_HUB, `executor.${object}`, tx);
+    if (!config || !this.#active(config) || config.body.bound === null) return false;
+    const bytes = await this.#objects.get(config.body.bound);
+    if (!bytes) return false;
+    let parsed: unknown;
+    try { parsed = JSON.parse(Buffer.from(bytes).toString()); } catch { return false; }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return false;
+    const rawResources = (parsed as { resources?: unknown }).resources;
+    if (!Array.isArray(rawResources)) return false;
+    const resources = rawResources.filter((r): r is string => typeof r === 'string' && r.length > 0);
+    if (resources.length === 0) return false;
+    const owned = (await this.#db.query<{ prefix: string }>('SELECT prefix FROM lease_registrations WHERE owner = $1', [userId], tx)).rows.map((r) => String(r.prefix));
+    return resources.every((resource) => owned.some((prefix) => resource.startsWith(prefix)));
   }
 
   /** The decider as stored now: an enabled account (its current role decides, not the one in the token's Principal). */

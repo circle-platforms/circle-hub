@@ -187,14 +187,14 @@ describe('defect-to-case end to end run', { skip }, () => {
     const result = sub2.result as ValidationResult;
 
     // Check partitions
-    // 74001 was handled and delivered
+    // 74001 was handled and accepted
     assert.ok(
-      result.partitions.delivered.some((p) => p.item === '74001'),
-      '74001 should be in delivered partition',
+      result.partitions.accepted.some((p) => p.item === '74001'),
+      '74001 should be in accepted partition',
     );
     // At zero remaining rounds the skipped work is repair exhausted; its submitted reason remains visible.
-    const skippedItem = result.partitions.incomplete.find((p) => p.item === '71010');
-    assert.ok(skippedItem, '71010 should be in incomplete partition');
+    const skippedItem = result.partitions.pending.find((p) => p.item === '71010');
+    assert.ok(skippedItem, '71010 should be in pending partition');
     assert.equal(skippedItem.reason,'repair_exhausted');
     assert.ok(skippedItem.skip_reason);
     assert.ok(result.errors.some(error=>error.item==='71010'&&error.code==='repair_exhausted'&&error.rounds_left===0&&error.fix?.includes('请求 rec:')));

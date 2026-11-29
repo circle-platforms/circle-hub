@@ -2,7 +2,7 @@ export { exportConfigurationSnapshot, validateConfigurationSnapshot, restoreConf
 export type { ConfigurationSnapshot, ConfigurationClosure, ConfigurationObject, ConfigurationPackage, ConfigurationAuthentication } from './configuration-snapshot-types.ts';
 import type { SecretCipherIdentity } from '../../contracts/src/variables.ts';
 export { diagnoseRecordsSchema, currentRecordMigrations, type RecordsSchemaCompatibility, type RecordMigrationReceipt } from './schema-compatibility.ts';
-export { PgTeams, type Team, type TeamRow, type TeamMember, type TeamAssignments, type TeamDeletion, type Teams } from './teams.ts';
+export { PgTeams, type ShareTeamMatch, type Team, type TeamRow, type TeamMember, type TeamAssignments, type TeamDeletion, type Teams } from './teams.ts';
 export { canUseEnvironment } from './environment-permissions.ts';
 export { isAdmin, canSeeRun, memberCapabilities, type MemberCapabilities, type MemberCapabilitySources, type MemberPackCapability, type MemberConnectionCapability, type MemberEnvironmentCapability } from './permissions.ts';
 export { RECORD_ACCESS, runOfRecord, mayReadRecord, type RecordVisibilityPorts } from './record-visibility.ts';
@@ -16,8 +16,8 @@ import type {PgPersonalSync} from './personal-sync.ts';
 import type {PgPersonalPayloads} from './personal-payloads.ts';
 export type { SpaceIndexScope, SpaceIndexState, SpaceSearchDocument, SpaceSearchIndex, SpaceSearchRow } from './space-index.ts';
 export { PRODUCT_QUOTA_PREFIX, pathKey } from './space-index.ts';
-export type { MemberHandover, MemberHandoverItem, MemberDeletionPreview } from './member-deletions.ts';
-export {withReadScope,retireReadScope,scopedRecordStore,memoReadPort,memoReadValue,memoReadCall} from './read-scope.ts';
+export type { MemberAssetHandover, MemberHandover, MemberHandoverItem, MemberLeaseHandover, MemberDeletionPreview } from './member-deletions.ts';
+export {withReadScope,retireReadScope,readScopeValue,scopedRecordStore,memoReadPort,memoReadValue,memoReadCall} from './read-scope.ts';
 export { knowledgeTokens } from './space-index.ts';
 // Public surface of the records package (B01 B02 B04 B05 B08, R01, R02). Other packages code against this file only.
 // Field names of stored bodies are snake_case like the contracts; enumerations come from the generated vocabulary.
@@ -46,13 +46,14 @@ export { maskPlaceholder, isMaskableMediaType, compileMasking, MASKING_DICTIONAR
 export type { NamedVersion, VariableSnapshot, SecretWrite, SecretMaterial, PreparedSecrets } from './variables.ts';
 export { recordIntegrityNotes, noteRecordIntegrity, type RecordIntegrityNote } from './integrity-notes.ts';
 export { createRecordStore, verifiedBodyDigest, type StoreOptions } from './store.ts';
+export { currentExecutorDefinition, currentProjection, vocabularyRefusal } from './stored-shapes.ts';
 export { parseStrictJson } from './strict-json.ts';
 export { decodeCursor } from './db.ts';
 export { canonicalize, canonicalBytes, canonicalByteLength, createCanonicalEncoder, CanonicalizationError } from './canonical.ts';
 export { sha256Hex, digestOf, recordDigest, isSha256, SHA256_PATTERN } from './digest.ts';
 export { newId, ulid, idTime, isId } from './ids.ts';
 export { INVITATION_TTL_MS, normalizeInvitation } from './principals.ts';
-export { initialPassword, validPassword } from './password.ts';
+export { initialPassword, PASSWORD_POLICY_RULES, passwordPolicyProblem, validPassword } from './password.ts';
 export type { VaultReadinessIssue } from './errors.ts';
 export { RecordsError, IntegrityError, LimitError, AccessError, ConflictError, MigrationError, VaultError, VaultReadinessError } from './errors.ts';
 export { scanContent, CONTENT_SCANNER } from './content-scan.ts';
@@ -146,8 +147,18 @@ export interface IssuedInvitation extends InvitationInfo {
 /** What an invitation code names: its invitation and account, or why it cannot be used. */
 export type InvitationCheck = { ok: true; invitation: string; user: User; expires_at: string } | { ok: false; reason: 'absent' | 'used' | 'expired' | 'disabled' };
 
+/** Result of checking an account name and password; only exact password match on a non-deleted disabled account surfaces `disabled`. */
+export type PasswordCheck =
+  | { status: 'ok'; user: User; revision: number; mustChange: boolean }
+  | { status: 'disabled' }
+  | { status: 'invalid' };
+
 /** The first administrator's username when the installer, init-admin, user create or the setup page is given none. */
 export const DEFAULT_ADMIN_NAME = 'admin';
+
+export type PasswordVerifyResult =
+  | { ok: true; user: User; revision: number; mustChange: boolean }
+  | { ok: false; reason: 'invalid' | 'disabled' };
 
 export interface Principals {
   bindExternalIdentity(by: Principal, issuer: string, subject: string): Promise<void>;
@@ -161,12 +172,16 @@ export interface Principals {
   /** Password material never leaves the principals boundary; only this state is public. */
   passwordState(userId: string): Promise<{ configured: boolean; mustChange: boolean; revision: number }>;
   verifyPassword(name: string, password: string): Promise<{ user: User; revision: number; mustChange: boolean } | null>;
+  verifyPasswordDetailed?(name: string, password: string): Promise<PasswordVerifyResult>;
+  checkPassword?(name: string, password: string): Promise<PasswordCheck>;
   /** A bounded console credential, hidden from Circle device listings. Refused after a concurrent password change. */
   openConsoleSession(userId: string, revision: number): Promise<IssuedToken | null>;
+  /** Direct member access token issued via Circle plugin sign-in (revoked on password change or reset). */
+  issuePluginToken?(userId: string, revision: number, label?: string): Promise<IssuedToken | null>;
   resetPassword(by: Principal, userId: string): Promise<string>;
   changePassword(by: Principal, current: string, next: string): Promise<boolean>;
   setRole(by: Principal, userId: string, role: PermissionRole): Promise<User>;
-  setDisabled(by: Principal, userId: string, disabled: boolean): Promise<User>;
+  setDisabled(by: Principal, userId: string, disabled: boolean, options?: { beforeDisable?: (target: User, tx: Transaction) => Promise<void> }): Promise<User>;
   /**
    * Admins rename an account, a disabled one included: same name rules as createUser. Refused (ConflictError) for a deleted
    * member, an unchanged name and a name a live account holds (a deleted member's name is free, as for createUser).
@@ -254,7 +269,16 @@ export interface StoredRecord<B = unknown> {
   digest: string;
   provenance: ProvenanceType;
   created_at: string;
+  /**
+   * The body in the current vocabulary. A record written before model 97 is converted when it is read (decision 206, one
+   * module: contracts/src/stored-vocabulary.ts); its stored bytes and digest stay as they were written.
+   */
   body: B;
+  /**
+   * The body exactly as stored, present only when `body` is the conversion of an older one. What a digest was computed over
+   * (the references of `rec:`) is this, never `body`.
+   */
+  stored_body?: unknown;
 }
 
 export interface PutResult<B = unknown> extends StoredRecord<B> {
@@ -369,6 +393,8 @@ export interface RecordStore {
   findFirstMany<B = unknown>(query: { key: string; values: readonly string[]; kind?: RecordKind ;}, tx?: Transaction): Promise<Map<string, StoredRecord<B>>>;
   /** The digests find would answer, page for page and with the same cursor, in a query that reads no record body. */
   findDigests?(query: FindQuery, tx?: Transaction): Promise<Page<string>>;
+  /** Batch equivalent of `findDigests`, returning one digest page per query without reading bodies. */
+  findDigestsBatch?(queries: readonly FindQuery[], tx?: Transaction): Promise<Page<string>[]>;
   /** The digests findFirstMany would answer, in one query that reads no record body. */
   firstDigests(query: { key: string; values: readonly string[]; kind?: RecordKind ;}, tx?: Transaction): Promise<Map<string, string>>;
   /** Bounded index scan retaining each matching value and the record's append position. */
@@ -645,6 +671,10 @@ export interface Artifacts {
   trustedBytes(sha256: string): Promise<Uint8Array | null>;
   /** Text for a reader: null when absent or forbidden; NUL stripped; the stored bytes are untouched. `record` pins it as for source(). */
   text(principal: Principal, sha256: string, options?: { maxBytes?: number; record?: string }): Promise<ArtifactText | null>;
+  /** Marks uploaded/read source_artifact digests of a private member run inaccessible to unshared admins. */
+  markPrivateMember?(owner: string, runId: string, artifactDigests: readonly string[], at: string, tx?: Transaction): Promise<void>;
+  /** True when this source_artifact digest is registered in `private_member_artifacts`. */
+  isPrivateMemberArtifact?(digest: string): Promise<boolean>;
 }
 
 // ---------------------------------------------------------------- vault
@@ -819,10 +849,18 @@ export interface Authorizations {
   usersOfMany?(packIds:readonly string[]):Promise<Map<string,string[]>>;
   isSharedWith(userId: string, object: string): Promise<boolean>;
 
-  /** Owner of a pack id: the subject of its first publication, or null when it was never published. */
+  /** Current owner of a pack id (latest publication or ownership transfer), or null when never published. */
   ownerOf(packId: string): Promise<string | null>;
+  /** Admin: explicitly transfers team pack ownership to another enabled user and returns the new publish record. */
+  transferPackOwnership(by: Principal, packId: string, toUserId: string, reason?: string | null, tx?: Transaction): Promise<AuthorizationRecord>;
+  /** Team pack IDs whose current owner is `userId`. */
+  ownedPacks(userId: string, tx?: Transaction): Promise<string[]>;
   /** The owner's active publication of `pack-id@x.y.z` (with its bound digest), or null when unpublished, withdrawn or expired. */
   publication(packVersion: string): Promise<AuthorizationRecord | null>;
+  /** Latest active publication decision for `packId` (single current version per pack id), or null. */
+  currentPublication(packId: string, tx?: Transaction): Promise<AuthorizationRecord | null>;
+  /** True when the pack or version has an un-superseded historical revocation record (read-only compatibility). */
+  hasRevokedPublication(packOrVersion: string): Promise<boolean>;
   /** True when publication() is non-null and, when `bound` is given, binds exactly that digest (B04 R[1], R[2]). */
   isPublished(packVersion: string, bound?: string): Promise<boolean>;
 }
@@ -1001,6 +1039,8 @@ export interface CallLog {
   declaredClient?(userId:string,mcpSession:string|null,tokenId:string|null):Promise<{name:string;version:string|null}|null>;
   /** The newest initialize declaration made with this account and token, for showing a connection; it binds no write. */
   latestDeclaredClient?(userId:string,tokenId:string):Promise<{name:string;version:string|null;at:string}|null>;
+  /** Newest call timestamp (`at`) per requested run readable by `principal`. */
+  latestAtByRun?(principal: Principal, runs: readonly string[]): Promise<Map<string, string>>;
   /** Appends to the JSONL files every call logged in [from, to) that its file is missing (after a crash). Returns the lines written. */
   repairFiles(range: { from: string; to: string }): Promise<number>;
 }
@@ -1010,8 +1050,11 @@ export interface CallLog {
 export {type MemoryIndex,type MemoryHead} from './memory-index.ts';
 export type {PurgeRequester,PurgePending,PurgeRequestBody} from './personal-sync.ts';
 export type PersonalSyncStore=Pick<PgPersonalSync,'state'|'purgeRequests'|'confirmPurge'|'usageForSpace'|'stableItem'|'registerClient'|'openSession'|'inventory'|'missing'|'upload'|'download'|'operation'|'abort'|'collect'|'object'|'limits'|'resume'|'transact'|'fingerprint'|'head'|'stage'|'bindings'|'note'|'nativeBytes'|'credit'|'reserve'|'checkpoint'|'retained'|'assertCapacity'|'commit'|'result'|'sourceBytes'|'memoryProjection'|'modeCheck'|'changeMode'|'modeOperation'|'memberMetadata'|'sessionClient'>;
+export {PgPersonalSync} from './personal-sync.ts';
+export { PgBotStore, interactionIdOf, type BotSettingsRow, type BotMemberEnablementRow, type BotConversationState, type BotInteractionDecision, type BotPendingAnswer, type SessionListFilter } from './bot-store.ts';
 export interface RecordsKit {
-  memberDeletions?: Pick<import('./member-deletions.ts').PgMemberDeletions,'preview'|'prepare'|'finish'|'status'|'registerCacheRoot'|'registerBotFilesRoot'|'registerHandover'>;
+  bot?: import('./bot-store.ts').PgBotStore;
+  memberDeletions?: Pick<import('./member-deletions.ts').PgMemberDeletions,'preview'|'prepare'|'finish'|'status'|'registerCacheRoot'|'registerBotFilesRoot'|'registerHandover'|'registerLeaseHandover'>;
   personalSync?:PersonalSyncStore;
   personalPayloads?:Pick<PgPersonalPayloads,'scope'|'account'|'withStagingSlot'|'stage'|'holdPack'|'get'|'put'|'object'|'inspect'|'cleared'|'purge'|'mode'|'purgedRunOriginals'>;
   memoryIndex?:import('./memory-index.ts').MemoryIndex;

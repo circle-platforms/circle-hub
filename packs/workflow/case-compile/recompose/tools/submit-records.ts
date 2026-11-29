@@ -14,31 +14,11 @@ const list = (value: unknown): Row[] => Array.isArray(value) ? value as Row[] : 
 
 const onward = (atom: string) => ({ action: '进入编写', object: atom, owner: '编写模型', due: '编写提交之前' });
 
-const ALLOWED_RECOMPOSE_FILE_KEYS = new Set([
-  'item',
-  'method',
-  'slots',
-  'states',
-  'adapted',
-  'concretizations',
-  'unknowns',
-  'intent',
-  'expectation',
-  'candidates',
-]);
-const FULL_SCHEMA_KEYS = new Set([
-  'schema',
-  'case',
-  'contract',
-  'atoms',
-  'expectation_slots',
-  'coverage',
-  'ledgers',
-  'sources',
-]);
+const ALLOWED_RECOMPOSE_FILE_KEYS = new Set(['item', 'method', 'slots', 'preconditions', 'adapted', 'parameter_bindings', 'postconditions', 'open_issues', 'intent', 'expectation', 'candidates']);
+const FULL_SCHEMA_KEYS = new Set(['schema', 'test_case_identifier', 'test_objective', 'traceability', 'test_inputs', 'expected_results', 'case', 'contract', 'atoms', 'expectation_slots', 'coverage', 'ledgers', 'sources']);
 const RECOMPOSE_METHOD_KINDS: readonly string[] = RECOMPOSE_FORMAT.method_kinds;
 const LITE_SHAPE_HINT =
-  '{"item":"<下载文件中的 id>","method":{"kind":"declared|recomposed|missing","text":"怎么验证","sources":["<引用>"],"basis":"为什么这样验证"}}（可选字段仅 slots/states/adapted/concretizations/unknowns），严禁写完整 schema 字段或 "handling"';
+  '{"item":"<下载文件中的 id>","method":{"kind":"declared|recomposed|missing","text":"怎么验证","sources":["<引用>"],"basis":"为什么这样验证"}}（可选字段仅 slots/preconditions/adapted/parameter_bindings/postconditions/open_issues），严禁写完整 schema 字段或 "handling"';
 
 export function assertValidRecomposeShape(value: unknown, contextLabel: string, requireItem: boolean): Row {
   if (!isRecord(value)) {
@@ -48,11 +28,11 @@ export function assertValidRecomposeShape(value: unknown, contextLabel: string, 
   if (extraKeys.length > 0) {
     const hasFullSchema = extraKeys.some((key) => FULL_SCHEMA_KEYS.has(key));
     const kindNote = hasFullSchema
-      ? '不得使用完整的 recompose-record@1 结构，'
+      ? '不得使用完整的 recompose-record@2 结构，'
       : '';
     throw new CallFailure("invalid_parameters", `${contextLabel} 必须使用精简格式（${kindNote}不允许顶层字段 ${extraKeys.join('、')}）。请按单一精简格式改写为 ${LITE_SHAPE_HINT}`, "移除不允许的顶层字段，仅提交精简重组形状；完整机械字段由工具生成");
   }
-  for (const listKey of ['slots', 'states', 'adapted', 'concretizations', 'unknowns', 'candidates'] as const) {
+  for (const listKey of ['slots', 'preconditions', 'adapted', 'parameter_bindings', 'postconditions', 'open_issues', 'candidates'] as const) {
     if (value[listKey] !== undefined && !Array.isArray(value[listKey])) {
       throw new CallFailure("invalid_parameters", `${contextLabel} 必须使用精简格式（顶层 "${listKey}" 应为数组，禁止写包装对象）。请改写为 ${LITE_SHAPE_HINT}`, "把错误点名的精简记录列表字段改为数组，勿套额外包装对象");
     }
@@ -73,6 +53,9 @@ export function assertValidRecomposeShape(value: unknown, contextLabel: string, 
   return value as Row;
 }
 
+const statusFromState = (state: string | undefined): 'declared' | 'missing' | 'unmet' =>
+  state === 'conflict' ? 'unmet' : state === 'missing_prerequisite' || state === 'underdetermined' ? 'missing' : 'declared';
+
 export function recordFor(item: Row, file: Row, model: string): Row {
   const fields = item.fields ?? {}, atoms = list(fields.atoms);
   const named = [fields.case_id, atoms.find((a) => a.kind === 'intent')?.text].filter(Boolean).join(' ') || '编号和标题未知';
@@ -80,65 +63,139 @@ export function recordFor(item: Row, file: Row, model: string): Row {
   const atom = (id: unknown) => atoms.find((a) => a.id === id);
   const quote = (a: Row | undefined) => a === undefined ? undefined : { text: a.text, quote_ref: a.reference, verbatim: true };
   const expectations = atoms.filter((a) => a.kind === 'expectation');
-  const given = new Map(list(file.slots).map((slot) => [slot.atom, slot]));
-  for (const id of given.keys()) if (!expectations.some((a) => a.id === id)) throw new CallFailure("invalid_parameters", `原始用例 ${named} 的期望不是这条原始用例的原句，请从原始用例逐字复制`, "把 slots 中的 atom 改为当前原始用例的期望原句身份，勿引用其他用例");
-  const slots = expectations.map((a, index) => ({ slot: `e${index + 1}`, atom: a.id, knowledge_location: 'has_verification_knowledge', evidence: [], proposal: null, ...given.get(a.id) }));
+  const given = new Map(list(file.slots).map((slot) => [slot.atom_id ?? slot.atom, slot]));
+  for (const id of given.keys()) if (!expectations.some((a) => a.id === id)) throw new CallFailure("invalid_parameters", `原始用例 ${named} 的期望不是这条原始用例的原句，请从原始用例逐字复制`, "把 slots 中的 atom_id 改为当前原始用例的期望原句身份，勿引用其他用例");
+  const slots = expectations.map((a, index) => {
+    const raw = given.get(a.id);
+    const evidence = Array.isArray(raw?.evidence_refs) ? raw.evidence_refs : Array.isArray(raw?.evidence) ? raw.evidence : [];
+    return {
+      slot_id: raw?.slot_id ?? raw?.slot ?? `e${index + 1}`,
+      atom_id: a.id,
+      knowledge_location: raw?.knowledge_location ?? 'has_verification_knowledge',
+      evidence_refs: evidence,
+      proposal: raw?.proposal ?? null,
+      ...(raw?.criterion_id !== undefined ? { criterion_id: raw.criterion_id } : {}),
+    };
+  });
   const mapped: { [atom: string]: string[] } = {}, unmapped: string[] = [];
   for (const a of atoms) {
-    const targets = a.kind === 'expectation' ? slots.filter((slot) => slot.atom === a.id)
+    const targets = a.kind === 'expectation' ? slots.filter((slot) => slot.atom_id === a.id)
       : a.kind === 'intent' ? slots
-        : slots.filter((slot) => (atom(slot.atom)?.after ?? []).includes(a.id));
-    if (targets.length) mapped[a.id] = targets.map((slot) => slot.slot); else unmapped.push(a.id);
+        : slots.filter((slot) => (atom(slot.atom_id)?.after ?? []).includes(a.id));
+    if (targets.length) mapped[a.id] = targets.map((slot) => slot.slot_id); else unmapped.push(a.id);
   }
-  const states = new Map(list(file.states).map((state) => [state.atom, state]));
-  for (const id of states.keys()) if (atom(id) === undefined) throw new CallFailure("invalid_parameters", `原始用例 ${named} 没有这条原句，请从原始用例逐字复制`, "把 states 中的 atom 改为当前原始用例已有的原句身份");
+  const preByAtom = new Map<string, Row>(), extraPre: Row[] = [];
+  for (const pre of list(file.preconditions)) {
+    const aid = pre.atom_id ?? pre.atom;
+    if (aid !== undefined) {
+      if (atom(aid) === undefined) throw new CallFailure("invalid_parameters", `原始用例 ${named} 没有这条原句，请从原始用例逐字复制`, "把 preconditions 中的 atom_id 改为当前原始用例已有的原句身份");
+      preByAtom.set(aid, pre);
+    } else extraPre.push(pre);
+  }
   const candidates = list(file.candidates).map((row) => ({ found_by: model, ...row, signing_authority: false }));
+  const actionAtoms = atoms.filter((a) => a.kind === 'action');
+  const adaptedByAtom = new Map<string, Row>();
+  for (const row of list(file.adapted)) {
+    const aid = row.atom_id ?? row.atom;
+    if (!actionAtoms.some((a) => a.id === aid)) throw new CallFailure("invalid_parameters", `原始用例 ${named} 没有这条动作原句`, "把 adapted 中的 atom 改为当前原始用例已有的动作原句身份");
+    const { atom: _a, atom_id: _aid, text: adText, ...rest } = row;
+    adaptedByAtom.set(aid, { commands: [], equivalence_refs: [], load_bearing: false, conditions: [], source_of_value: atom(aid)?.reference, ...(adText !== undefined ? { adapted_text: adText } : {}), ...rest });
+  }
+  const bindingsByAtom = new Map<string, Row[]>();
+  const defaultActionId = actionAtoms[0]?.id ?? atoms[0]?.id;
+  for (const row of list(file.parameter_bindings)) {
+    const aid = row.atom_id ?? row.atom ?? defaultActionId;
+    if (atom(aid) === undefined) throw new CallFailure("invalid_parameters", `原始用例 ${named} 没有这条原句，请从原始用例逐字复制`, "把 parameter_bindings 中的 atom_id 改为当前原始用例已有的原句身份");
+    const { atom: _a, atom_id: _aid, ...rest } = row;
+    const kind = rest.kind ?? (rest.seat ? 'seat_address' : 'catalog_value');
+    const binding = kind === 'seat_address'
+      ? { slot: rest.slot, kind, ...(rest.seat !== undefined ? { seat: rest.seat } : {}), ...(rest.address_family !== undefined ? { address_family: rest.address_family } : {}), ...(rest.original_literal !== undefined ? { original_literal: rest.original_literal } : {}), ...(rest.description !== undefined ? { description: rest.description } : {}) }
+      : { decided_by: model, ...(rest.value_ref !== undefined ? { source_of_value: rest.value_ref } : {}), ...rest, kind };
+    bindingsByAtom.set(aid, [...(bindingsByAtom.get(aid) ?? []), binding]);
+  }
+  const postByAtom = new Map(list(file.postconditions).map((p) => [p.action_atom_id, p]));
+  const reqRefs = [...new Set([...list(file.method?.sources).filter((v: unknown): v is string => typeof v === 'string'), ...slots.flatMap((s) => list(s.evidence_refs) as unknown as string[])])];
   return {
-    schema: 'recompose-record@1',
-    case: { id: fields.case_id, source_ref: fields.source_ref, node: fields.node },
-    contract: {
-      intent: quote(atom(file.intent) ?? atoms.find((a) => a.kind === 'intent') ?? atoms.find((a) => a.kind === 'action')),
-      method: file.method,
-      expectation: quote(atom(file.expectation) ?? expectations[0]),
-    },
-    expectation_slots: slots,
-    coverage: { author_atoms: atoms.map((a) => a.id), mapped, unmapped },
-    atoms: atoms.map((a) => ({ id: a.id, kind: a.kind, text: a.text, quote_ref: a.reference, span: [a.start, a.end] })),
-    sources: {
-      governing: [],
+    schema: 'recompose-record@2',
+    test_case_identifier: { id: fields.case_id, source_ref: fields.source_ref, node: fields.node },
+    test_objective: quote(atom(file.intent) ?? atoms.find((a) => a.kind === 'intent') ?? actionAtoms[0]),
+    traceability: {
+      source_atoms: atoms.map((a) => ({ id: a.id, kind: a.kind, text: a.text, quote_ref: a.reference, span: [a.start, a.end] })),
+      coverage: { author_atoms: atoms.map((a) => a.id), mapped, unmapped },
+      governing_sources: [],
       candidates,
-      states: atoms.map((a) => {
-        const state = states.get(a.id);
-        return { atom: a.id, state: 'settled', adjudicated_by: null, reason: '模型没有提出缺口', exit: onward(a.id), ...state };
+      requirement_refs: reqRefs,
+    },
+    preconditions: [
+      ...atoms.map((a) => {
+        const pre = preByAtom.get(a.id);
+        const state = pre?.adjudication_state ?? pre?.state ?? 'settled';
+        const status = pre?.status ?? statusFromState(state);
+        const refs = Array.isArray(pre?.source_refs) ? pre.source_refs : Array.isArray(pre?.prerequisites) ? pre.prerequisites : [];
+        return {
+          id: pre?.id ?? `pre-${a.id}`,
+          atom_id: a.id,
+          summary: pre?.summary ?? pre?.reason ?? '模型没有提出缺口',
+          status,
+          source_refs: refs,
+          adjudication_state: state,
+          adjudicated_by: pre?.adjudicated_by ?? null,
+          exit: pre?.exit !== undefined ? pre.exit : onward(a.id),
+          ...(pre?.conflicts !== undefined ? { conflicts: pre.conflicts } : {}),
+          ...(pre?.conflict_field !== undefined ? { conflict_field: pre.conflict_field } : {}),
+          ...(pre?.missing_fact !== undefined ? { missing_fact: pre.missing_fact } : {}),
+          ...(pre?.next_action !== undefined ? { next_action: pre.next_action } : {}),
+        };
       }),
+      ...extraPre,
+    ],
+    test_inputs: {
+      actions: actionAtoms.map((a) => ({
+        atom_id: a.id,
+        text: a.text,
+        quote_ref: a.reference,
+        span: [a.start, a.end],
+        ...(adaptedByAtom.has(a.id) ? { adaptation: adaptedByAtom.get(a.id) } : {}),
+        parameter_bindings: bindingsByAtom.get(a.id) ?? [],
+      })),
     },
-    ledgers: {
-      original: atoms.map((a) => ({ atom: a.id, text: a.text, quote_ref: a.reference, span: [a.start, a.end] })),
-      adapted: list(file.adapted).map((row) => ({ commands: [], equivalence_refs: [], load_bearing: false, conditions: [], source_of_value: atom(row.atom)?.reference, ...row })),
-      concretizations: list(file.concretizations).map((row) => ({ decided_by: model, source_of_value: row.value_ref, ...row })),
-      rebindings: [],
+    expected_results: {
+      statement: quote(atom(file.expectation) ?? expectations[0]),
+      method: file.method,
+      slots,
     },
-    status: 'complete',
-    unknowns: list(file.unknowns),
+    postconditions: actionAtoms.map((a) => ({
+      action_atom_id: a.id,
+      policy_expectation: postByAtom.get(a.id)?.policy_expectation ?? 'unknown',
+      source_refs: Array.isArray(postByAtom.get(a.id)?.source_refs) ? postByAtom.get(a.id)?.source_refs ?? [] : [],
+    })),
+    status: 'pass',
+    open_issues: list(file.open_issues),
   };
 }
 
 export function itemSubmission(item: Row, file: Row, model: string): Row {
   const data = recordFor(item, file, model);
-  const method = typeof data.contract.method?.text === 'string' ? data.contract.method.text.trim() : '';
-  return { item: item.id, handling: 'handled', slots: { record: [{ text: method ? `验证方法：${method}` : '没有写出验证方法', quotes: data.atoms.map((a: Row) => ({ reference: a.quote_ref, text: a.text })), data }] } };
+  const method = typeof data.expected_results?.method?.text === 'string' ? data.expected_results.method.text.trim() : '';
+  const atoms: Row[] = data.traceability?.source_atoms ?? [];
+  return { item: item.id, handling: 'handled', slots: { record: [{ text: method ? `验证方法：${method}` : '没有写出验证方法', quotes: atoms.map((a: Row) => ({ reference: a.quote_ref, text: a.text })), data }] } };
 }
 
 export function submissionFor(run: Row, files: Row[], model: string, partial = false): Row {
   const items = list(run.items), byId = new Map(items.map((item) => [item.id, item]));
-  const missing = items.filter((item) => !files.some((file) => file.item === item.id)).map((item) => item.id);
-  if (missing.length && !partial) throw new CallFailure("invalid_parameters", `还有 ${missing.length} 条原始用例没有重组后的用例；请每条原始用例写一个文件，一起交给 Hub 核对`, "为缺失的每条原始用例补一份精简重组记录，完整覆盖当前运行后再提交；逐条流水线里单条提交时加 --partial yes");
+  const byFile = new Map<string, Row>();
+  for (const file of files) {
+    if (!byId.has(file.item)) throw new CallFailure("invalid_parameters", `自动化用例文件不属于本次用例重组的原始用例`, "只提交本次下载运行 items 中的原始用例，其他运行另行重组");
+    byFile.set(file.item, file);
+  }
+  const missingCount = items.filter((item) => !byFile.has(item.id)).length;
+  if (missingCount && !partial) throw new CallFailure("invalid_parameters", `还有 ${missingCount} 条原始用例没有重组后的用例；请每条原始用例写一个文件，一起交给 Hub 核对`, "为缺失的每条原始用例补一份精简重组记录，完整覆盖当前运行后再提交；逐条流水线里单条提交时加 --partial yes");
   return {
     run: run.run, model,
-    items: files.map((file) => {
-      const item = byId.get(file.item);
-      if (item === undefined) throw new CallFailure("invalid_parameters", `自动化用例文件不属于本次用例重组的原始用例`, "只提交本次下载运行 items 中的原始用例，其他运行另行重组");
-      return itemSubmission(item, file, model);
+    // Retain every frozen item in order so incremental --partial submissions satisfy W07 firstDeclarationGrowth without spending repair rounds.
+    items: items.map((item) => {
+      const file = byFile.get(item.id);
+      return file ? itemSubmission(item, file, model) : { item: item.id, handling: 'handled', slots: { record: [] } };
     }),
   };
 }

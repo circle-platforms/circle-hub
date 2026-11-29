@@ -93,7 +93,7 @@ first (`*.shape` rules; the detail of a zod issue is the contract's English mess
 | `slots.missing_entry`, `slots.wrong_target`, `slots.independent_entry`, `slots.fact_entry`, `slots.unknown_requirement` | a judgment requirement has a slot entry under `item` or `run` by its target (an independent judgment too), a fact requirement has none, every entry belongs to a requirement |
 | `slots.code_overlap` | the codes of a run-level requirement identify it alone: disjoint from the other run-level requirements and from the item-level codes |
 | `workflow.shape` (subject), `workflow.duplicate_catalog`, `knowledge.duplicate_catalog`, `workflow.product_id` | the subject slot exists; required catalogs are versioned ids, listed once; `product.id` is a product line id |
-| `samples.*` | samples sit in `samples/positive/` or `samples/negative/` as `pack-sample@1` JSON with unique ids, exercise a declared check, expect at least one outcome, never abstain; a positive sample expects support only, a negative one at least one refutation; a sample carries a catalog only for a check that declares one (`samples.catalog_unused`); only workflow packs have samples |
+| `samples.*` | samples sit in `samples/positive/` or `samples/negative/` as `pack-sample@1` JSON with unique ids, exercise a declared check, expect at least one outcome (`pass` / `fail` / `inconc` / `error` / `none`); a positive sample expects `pass` only, a negative one at least one `fail`; a sample carries a catalog only for a check that declares one (`samples.catalog_unused`); only workflow packs have samples |
 | `publish.sample_failed`, `publish.unsampled` | (the publish check) every sample gives what it expects; every check, blocking or advisory, has a positive and a negative sample (C05 R[0], T02 R[0]) |
 | `requirements.unknown_code` | error handling rows and expected-outcome codes are `*`, a core violation code, a protocol code or a pack code `<pack id>.<code>` |
 | `skill.empty`, `skill.encoding` | SKILL.md is non-empty UTF-8 |
@@ -138,16 +138,27 @@ artifact under verification, W02 F[7]), `publish.author_samples_only`.
 3. **Publication state** of every version comes from the owner's publish decisions in one query (the rule of
    `Authorizations.isPublished`: the owner's latest decision for `id@x.y.z`, not revoked, not expired, bound to the content);
    the version selected for use (`resolve`, behind `forUser` and `PacksPort.pack`) is confirmed with `isPublished` itself.
-   Withdrawn versions stay readable by digest (`byDigest`, `open`) so that existing runs can be read and finished.
+   A pack id has one version in force: `#readPublications` reads only the last publication decision of the id
+   (`Authorizations.currentPublication`), whatever the number of its version, so an earlier version no longer resolves by name
+   (`resolve`, `getVersion`, the pack's listing) and a replaced or withdrawn version stays readable by its digest (`byDigest`,
+   `open`) so that what was bound to it, existing runs included, can be read and finished.
 4. **Versions** follow semantic version order (segments compared as integers of any length); a version with a leading zero
    is refused so that each number has one spelling, and `id@x.y.z` may have at most 100 characters (`MAX_PACK_REF_LENGTH`,
    what `parsePackRef` names; records terms take 300, index values 1000 bytes), so every published version can be found
    (`manifest.version`, `versionProblems`).
 5. **Assignment** is an admin decision on a pack id, for workflow packs only: a system pack is refused (T01 R[3]), a product
    pack is refused with the fix to activate it, an unknown pack id is refused. Assigning to `WHOLE_HUB` is activation.
-   **Withdrawal** (`retire`) is an admin decision too (R01 R[1], T02 R[4]: the owner publishes, the admin assigns and
-   withdraws); the right is checked first, so to anyone else an absent version and a forbidden one give the same AccessError.
-6. **Activation** of a product pack is an assignment to `WHOLE_HUB` (B04). Only product packs with a usable version. No two
+   There is no withdrawal (`retire`) of a team pack any more: the registry has none, and neither the CLI nor the console offers
+   one; a new version published over the old one takes its place (item 3). The decision itself stays in records
+   (`Authorizations.revoke`), where the owner's revoke of their own publication undoes a colliding product publication
+   (Deviations). **Ownership** is the subject of the last publication of the id: an enabled administrator who holds the publish
+   right may publish over any team pack and becomes its owner, other holders only update their own packs, and `transferOwner`
+   (the CLI's `pack transfer`) hands a pack that has a version in force to another enabled account; the right is checked
+   first, so to anyone else an absent version and a forbidden one give the same AccessError.
+6. **Activation** of a product pack is an assignment to `WHOLE_HUB` (B04). (The paragraphs of this item and of Deviations
+   that speak of withdrawing the version in use and falling back to an earlier version were written before item 3 kept one
+   version in force per pack id: with one version there is nothing to fall back to, and a withdrawal is only the undo of a
+   colliding publication.) Only product packs with a usable version. No two
    active product packs claim one product line id or one name (NFC, lower case, as ProductDeclaration compares them), and
    since withdrawing the version in use falls back to the next version that is not withdrawn, every such version counts:
    activation compares every version of the pack that is not withdrawn with every such version of the other active product
@@ -168,9 +179,11 @@ artifact under verification, W02 F[7]), `publish.author_samples_only`.
    not match is moved to `.quarantine/` (kept for inspection), reported to `onTamper` and rebuilt from the verified objects.
    One build per digest at a time in a process.
 8. **Ports.** Every call re-reads the account (absent or disabled: null or empty; the role stored now, not the one in the
-   Principal). `WorkflowStore.forUser` needs the pack assigned to the caller, admins included; absent, unassigned, withdrawn,
-   unknown, malformed and other kinds give the same `null`. `summaries` lists the newest usable version of every assigned
-   workflow pack; `products` are the names of the bound lines, `repair_rounds` the most rounds any repair row allows.
+   Principal). `WorkflowStore.forUser` lets enabled administrators use every published, non-withdrawn team workflow pack
+   without an assignment (R01 R[1]), while other callers need an assignment and personal-space packs keep their owner or
+   explicitly shared audience; absent, unassigned, withdrawn, unknown, malformed and other kinds give the same `null`.
+   `summaries` lists the newest usable version of every usable workflow pack; `products` are the names of the bound lines,
+   `repair_rounds` the most rounds any repair row allows.
    `PacksPort` shows workflow and system packs by reference and product packs only while active; `readableProducts` is the
    lines bound by the assigned workflow packs (`product.id`, else every active product pack offering every required catalog),
    and every active line for admins. `PackCatalogPort` lists for a user the newest usable version of each assigned workflow
@@ -224,7 +237,7 @@ test file (`hub/testing/postgres.ts`) for the registry and port tests, and run p
 ## Deviations
 
 - Rules beyond the brief's list, all refusals a pack author can fix: a canonical version spelling and a version short enough
-  to be named, sample folder semantics (positive expects support only, negative at least one refutation), declaration files
+  to be named, sample folder semantics (positive expects pass only, negative at least one fail), declaration files
   of another kind, product names with surrounding white space, a check consulting an undeclared catalog, a catalog@1 check
   without `catalog`, a sample catalog for a check without one, a table naming an undeclared closed set, a blocking check
   without a basis, product packs not assignable to single users, hard links, paths differing only in case, JSON canonical
@@ -273,8 +286,8 @@ test file (`hub/testing/postgres.ts`) for the registry and port tests, and run p
   keep the names apart.
 - **server**: create one registry, `createPackRegistry({ records: kit, extractDir: <data dir>/packs, sandbox: { requireOsIsolation:
   true }, onError, onTamper })`, and the three ports from it; log `onError` (including `packs.product_ambiguous`) and
-  `onTamper` to the admin log; offer publish (owner), assign, unassign, activate, deactivate and retire (admin) on the
-  console or CLI.
+  `onTamper` to the admin log; offer publish (the owner, or an enabled administrator who holds the publish right), transfer, assign, unassign,
+  activate and deactivate (admin) on the console or CLI; a team pack has no retire.
 - **packs**: every check needs a positive and a negative sample, advisory ones too; a catalog@1 check needs `catalog` in
   checks.json; `{ name }` sets must be declared in slots.schema.json; a helper module needs ES module syntax (`export {};`);
   no credential-like text in any file.
@@ -282,7 +295,6 @@ test file (`hub/testing/postgres.ts`) for the registry and port tests, and run p
 
 ## Open questions
 
-- Should admins use workflow packs without being assigned them? Here they need an assignment like everyone else.
 - Should the W02 F[7] `reject` rule refuse instead of warn?
 - A withdrawal that would put a colliding version in use is refused with the fix to deactivate first. Should it instead
   deactivate the pack itself as part of the admin's decision?

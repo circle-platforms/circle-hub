@@ -19,7 +19,7 @@ function replaceCell(xml: string, reference: string, replacement: string) { retu
 test('core parser model independently reads every generated execution and supports only compact dispatch metadata', () => {
   const input = generationFixture(); const bytes = generateWorkbook(input); const read = readWorkbook(coreModel(bytes), input); assert.ok(read.ok, JSON.stringify(read)); if (!read.ok) return;
   assert.deepEqual(read.executions.map((v) => [v.method, v.row]), [['configure', 8], ['literal', 9], ['shell', 10], ['pause', 11]]);
-  const result = check(workbookCheckInput(bytes)); assert.equal(result.length, 1); assert.equal(result[0].verdict, 'support', JSON.stringify(result));
+  const result = check(workbookCheckInput(bytes)); assert.equal(result.length, 1); assert.equal(result[0].verdict, 'pass', JSON.stringify(result));
   const data = result[0].data!; assert.deepEqual(Object.keys(data).sort(), ['sha256', 'autoids', 'bed', 'build', 'generator', 'plan_run'].sort()); assert.equal(data.sha256, digest(bytes)); assert.equal(data.generator, GENERATOR); assert.deepEqual(data.bed, { id: input.profile.bed, manifest_sha256: workbookCheckInput(bytes).subject.manifest_sha256 }); assert.ok(!JSON.stringify(result).includes('<worksheet'));
 });
 const mutations: Record<string, { rule: string; edit: (parts: Map<string, string>) => void }> = {
@@ -48,16 +48,16 @@ const mutations: Record<string, { rule: string; edit: (parts: Map<string, string
 };
 for (const [name, mutation] of Object.entries(mutations)) test(`independent reader rejects ${name}`, () => {
   const bytes = changedWorkbook(mutation.edit); const model = coreModel(bytes); const result = readWorkbook(model, generationFixture()); assert.equal(result.ok, false); if (!result.ok) assert.ok(result.problems.some((v) => v.rule === mutation.rule), JSON.stringify(result.problems));
-  assert.ok(check(workbookCheckInput(bytes)).some((v) => v.verdict === 'refute'));
+  assert.ok(check(workbookCheckInput(bytes)).some((v) => v.verdict === 'fail'));
 });
 test('one changed original byte is refused even when the generic parsed model is unchanged', () => {
   const bytes = Buffer.from(generateWorkbook(generationFixture())); bytes[10] ^= 1;
   assert.equal(readWorkbook(coreModel(bytes), generationFixture()).ok, true);
-  const result = check(workbookCheckInput(bytes)); assert.equal(result[0].verdict, 'refute'); assert.match(result[0].statement, /自动化用例 Excel 与重新生成的文件不一致，请重新生成并上传后继续脚本合并/);
+  const result = check(workbookCheckInput(bytes)); assert.equal(result[0].verdict, 'fail'); assert.match(result[0].statement, /自动化用例 Excel 与重新生成的文件不一致，请重新生成并上传后继续脚本合并/);
 });
 test('verification does not turn a bad plan or invented expectation into a support receipt', () => {
   const input = workbookCheckInput(); input.subject.data = { ...generationFixture().slots, expects: [] };
-  assert.ok(check(input).every((v) => v.verdict !== 'support'));
+  assert.ok(check(input).every((v) => v.verdict !== 'pass'));
 });
 
 const absenceLiteral='record+a.[x](value)$\\tail';
@@ -85,8 +85,8 @@ test('one sequential workbook preserves absence and ordinary expectations withou
   found.slots.expects=[{text:absenceLiteral,quote:{reference:EXPECTED_REF,text:absenceLiteral},after:1}];
   for(const input of [absent,found]){
     const source=checkExpectedSources(input.frozen),contract=checkContractShape(input.frozen);
-    assert.ok(source.every(row=>row.verdict==='support'),JSON.stringify(source));
-    assert.ok(contract.every(row=>row.verdict==='support'),JSON.stringify(contract));
+    assert.ok(source.every(row=>row.verdict==='pass'),JSON.stringify(source));
+    assert.ok(contract.every(row=>row.verdict==='pass'),JSON.stringify(contract));
   }
   const inputs=[absent,found],read=readWorkbook(coreModel(generateWorkbookSet(inputs)),inputs);
   assert.ok(read.ok,JSON.stringify(read));if(!read.ok)return;

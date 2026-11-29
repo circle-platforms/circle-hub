@@ -17,7 +17,7 @@ async function fixture(cases:()=>unknown[],items:string[]=ITEMS){
   return value;
  }});
  const manifest=await c.kit.artifacts.ingest({bytes:canonicalBytes({id:'synthetic-bed',devices:[1,2].map(n=>({interfaces:[{address:`192.0.2.${n}/24`}]}))}),mediaType:'application/json',origin:{upload:{session:'synthetic'}},author:{user:c.owner.id},provenanceType:'declared',visibility:{readers:[c.owner.id],admins:true,packs:[],shareable:false}});
- c.detail.run.sources=c.detail.run.sources.map(source=>source.slot==='synthetic-manifest'?{...source,reference:'src:'+manifest.body.sha256}:source);(c.detail.latest!.result.partitions.delivered[0].requirements[0].claims[0].statement.data as any).bed.manifest_sha256=manifest.body.sha256;c.effectDocument.effects[0].parameters.values.manifest_sha256=[manifest.body.sha256];
+ c.detail.run.sources=c.detail.run.sources.map(source=>source.slot==='synthetic-manifest'?{...source,reference:'src:'+manifest.body.sha256}:source);(c.detail.latest!.result.partitions.accepted[0].requirements[0].claims[0].statement.data as any).bed.manifest_sha256=manifest.body.sha256;c.effectDocument.effects[0].parameters.values.manifest_sha256=[manifest.body.sha256];
  const proof=await c.kit.artifacts.ingest({bytes:Buffer.from('synthetic result ownership certification'),mediaType:'text/plain',origin:{upload:{session:'synthetic'}},author:{user:c.admin.id},provenanceType:'declared',visibility:{readers:[c.admin.id],admins:true,packs:[],shareable:false}});
  const result={...c.executor.definition.result,ownership:{pointer:'/ownership',value:'staging_directory',reason:'/ownership_reason'},request_id:'/request_id',id:'/task_id',sha256:'/xlsx_sha256',submitted_at:'/submitted_at',items:'/cases',item_id:'/case_id',item_outcome:'/result',map:{PASS:'pass' as const,FAIL:'fail' as const},log:'/log',sessions:'/sessions',log_stale:'/log_stale',closing_marker:marker};
  await c.registry.update(c.admin,c.executor.id,{...c.executor.definition,manifest_sha256:manifest.body.sha256,allowed_tools:[...c.executor.definition.allowed_tools,'inspect_seat'],probes,premises:{result_ownership:{version:'1',evidence:['src:'+proof.body.sha256]}},result});await c.freezeExecutor();
@@ -34,7 +34,7 @@ test('a workbook whose execution ended inside an item is told so in the checks, 
  ]);t.after(()=>c.close());
  const state=await c.service.dispatch(c.admin,c.run,c.executor.id),value=await report(c,state.result!);
  assert.deepEqual(value.rows.map((row:{item:string})=>row.item),ITEMS);
- assert.deepEqual(value.rows.map((row:{dynamic_terminal:string})=>row.dynamic_terminal),['no_verdict','no_verdict','no_verdict']);
+ assert.deepEqual(value.rows.map((row:{verdict:string})=>row.verdict),['inconc','inconc','inconc']);
  assert.deepEqual(value.rows.map((row:{missing_facts:string[]})=>row.missing_facts),[['complete','report'],['complete','closed','report'],['complete','closed','report']]);
  assert.equal(value.report_pending,true);assert.equal(state.report_pending,true);
  for(const row of value.rows){

@@ -6,18 +6,18 @@ import { generateWorkbookSet, type GenerationInput } from './generate.ts';
 import { conflictText, movedText, volumeOrder, volumeProblems } from './channels.ts';
 import { workbookCheckInput, coreModel, digest } from '../testing/workbook-model.ts';
 import { AUTOIDS, BOOT, DISK, PEER, contractDoc, plainPolicy, planInput, profileDoc, rawCatalog, recipe } from '../testing/channels.ts';
-import { MANIFEST_DOC } from './test-support.ts';
+import { MANIFEST_DOC, withSubjectDocs } from './test-support.ts';
 
 const [A, B, C, D, E] = AUTOIDS;
 const SHOW = 'show pool', STORE = 'demo store file backup', PUSH = 'demo mirror push unit-b', BOOT_ON = 'demo mirror boot on', BOOT_OFF = 'demo mirror boot off', RELOAD = 'demo reload file backup';
 const RANK_LOCAL = 'demo link rank group-a 10 20', RANK_PEER = 'demo link rank group-a 10 20 unit-b';
-const codes = (outcomes: Array<{ verdict: string; code?: string }>) => outcomes.filter((row) => row.verdict === 'refute').map((row) => row.code);
+const codes = (outcomes: Array<{ verdict: string; code?: string }>) => outcomes.filter((row) => row.verdict === 'fail').map((row) => row.code);
 const autoids = (inputs: readonly GenerationInput[]) => inputs.map((input) => input.fields.autoid);
 
 function itemInput(inputs: GenerationInput[], bytes: Uint8Array, k: number) {
-  const base = workbookCheckInput(bytes).subject;
+  const base = workbookCheckInput(bytes);
   const planSet = inputs.map((input, at) => ({ item: `doc-1:c-${at + 1}`, fields: { autoid: input.fields.autoid, title: input.fields.title, path: input.fields.path, priority: input.fields.priority, steps: input.fields.steps }, plan: input.slots, command_catalog: input.fields.command_catalog }));
-  return { subject: { ...base, item: `doc-1:c-${k + 1}`, data: inputs[k].slots, fields: inputs[k].fields, contract: contractDoc, profile: profileDoc, manifest: MANIFEST_DOC, command_identities: [], command_catalog: rawCatalog(), case_texts: [], plan_set: planSet } };
+  return withSubjectDocs({ ...base, subject: { ...base.subject, item: `doc-1:c-${k + 1}`, data: inputs[k].slots, fields: inputs[k].fields, command_identities: [], command_catalog: rawCatalog(), case_texts: [], plan_set: planSet } }, { contract: contractDoc, profile: profileDoc, manifest: MANIFEST_DOC });
 }
 
 test('the cases that leave state behind are written last, in the order they had, and everything else keeps its place', () => {
@@ -80,14 +80,14 @@ test('the verification run supports a volume with its placement disclosed, and r
   const inputs = [recipe(A, [SHOW]), recipe(B, [STORE]), recipe(C, [SHOW]), recipe(D, [PUSH])];
   const bytes = generateWorkbookSet(inputs);
   const results = inputs.map((_, k) => check(itemInput(inputs, bytes, k)));
-  for (const result of results) { assert.equal(result.length, 1); assert.equal(result[0].verdict, 'support', JSON.stringify(result)); }
+  for (const result of results) { assert.equal(result.length, 1); assert.equal(result[0].verdict, 'pass', JSON.stringify(result)); }
   const data = results[0][0].data as { autoids: string[]; moved_tail: Array<{ autoid: string; channels: Array<{ id: string; source: string }> }> };
   assert.deepEqual(data.autoids, [A, C, B, D], 'the run reports the cases in the order the workbook holds them');
   assert.deepEqual(data.moved_tail.map((row) => [row.autoid, row.channels.map((channel) => [channel.id, channel.source])]), [[B, [['disk', DISK]]], [D, [['peer', PEER]]]]);
   assert.match(results[0][0].statement, new RegExp(`原始用例 ${B} 合成用例 42、${D} 合成用例 44 的命令会留下用例结束后仍未清除的配置，已在自动化用例 Excel 中排到最后。决定者程序。`));
   assert.deepEqual(results[1][0].data, results[0][0].data, 'every item of the run reports the same volume');
   const unordered = generateWorkbookSet(inputs.map((input) => ({ ...input, fields: { ...input.fields, command_catalog: { ...(input.fields.command_catalog as object), policy: plainPolicy } } })));
-  assert.ok(check(itemInput(inputs, unordered, 0)).some((row) => row.verdict === 'refute' && row.code === 'case-compile.workbook_invalid'));
+  assert.ok(check(itemInput(inputs, unordered, 0)).some((row) => row.verdict === 'fail' && row.code === 'case-compile.workbook_invalid'));
   const quiet = [recipe(A, [SHOW]), recipe(C, [SHOW])];
   const quietData = check(itemInput(quiet, generateWorkbookSet(quiet), 0))[0].data as Record<string, unknown>;
   assert.deepEqual(Object.keys(quietData).sort(), ['autoids', 'bed', 'build', 'generator', 'plan_run', 'sha256']);
@@ -95,7 +95,7 @@ test('the verification run supports a volume with its placement disclosed, and r
   const forbidden = [recipe(A, [BOOT_ON]), recipe(B, [SHOW]), recipe(C, [RELOAD])];
   const written = generateWorkbookSet(forbidden);
   const outcomes = forbidden.map((_, k) => check(itemInput(forbidden, written, k)));
-  assert.deepEqual(outcomes.map((rows) => rows.map((row) => row.verdict)), [['refute'], ['support'], ['refute']], 'the cases on the two sides are refused; the other case is verified as before');
+  assert.deepEqual(outcomes.map((rows) => rows.map((row) => row.verdict)), [['fail'], ['pass'], ['fail']], 'the cases on the two sides are refused; the other case is verified as before');
   for (const k of [0, 2]) {
     const refused = outcomes[k][0] as unknown as { code: string; statement: string; item: string; data: { conflicts: Array<{ combination: string }> } };
     assert.equal(refused.code, 'case-compile.combination_forbidden');
@@ -107,13 +107,13 @@ test('the verification run supports a volume with its placement disclosed, and r
 
 test('a plan that holds both sides of a forbidden combination is refused when it is checked, with the step that holds side B', () => {
   const supported = checkCommandsKnown(planInput([SHOW, BOOT_ON, SHOW]));
-  assert.deepEqual(supported.map((row) => row.verdict), ['support'], JSON.stringify(supported));
-  assert.deepEqual(checkCommandsKnown(planInput([BOOT_ON, BOOT_OFF, RELOAD])).map((row) => row.verdict), ['refute'], 'the boot sync is still side A once it has been on');
+  assert.deepEqual(supported.map((row) => row.verdict), ['pass'], JSON.stringify(supported));
+  assert.deepEqual(checkCommandsKnown(planInput([BOOT_ON, BOOT_OFF, RELOAD])).map((row) => row.verdict), ['fail'], 'the boot sync is still side A once it has been on');
   const refused = checkCommandsKnown(planInput([SHOW, BOOT_ON, SHOW, RELOAD])) as unknown as Array<{ verdict: string; code: string; statement: string; pointer: string; data: { conflicts: Array<{ combination: string; a: string[]; b: string[] }> } }>;
-  assert.deepEqual(refused.map((row) => [row.verdict, row.code, row.pointer]), [['refute', 'case-compile.combination_forbidden', '/data/steps/3/args/0']]);
+  assert.deepEqual(refused.map((row) => [row.verdict, row.code, row.pointer]), [['fail', 'case-compile.combination_forbidden', '/data/steps/3/args/0']]);
   for (const part of ['自动化用例中有产品文档声明不能一起使用的命令', BOOT_ON, RELOAD, '请使用者决定是否修改原始用例']) assert.ok(refused[0].statement.includes(part), part);
   assert.deepEqual(refused[0].data.conflicts.map((row) => [row.combination, row.a, row.b]), [['boot_reload', [BOOT_ON], [RELOAD]]]);
   assert.deepEqual(codes(checkCommandsKnown(planInput([BOOT_ON, PUSH]))), ['case-compile.combination_forbidden'], 'a push is side B and a channel command at once');
-  assert.deepEqual(checkCommandsKnown(planInput([BOOT_ON, RELOAD], plainPolicy)).map((row) => row.verdict), ['support'], 'without the declaration nothing is refused');
-  assert.deepEqual(checkCommandsKnown(planInput([STORE, PUSH])).map((row) => row.verdict), ['support'], 'channel commands alone are ordered, never refused');
+  assert.deepEqual(checkCommandsKnown(planInput([BOOT_ON, RELOAD], plainPolicy)).map((row) => row.verdict), ['pass'], 'without the declaration nothing is refused');
+  assert.deepEqual(checkCommandsKnown(planInput([STORE, PUSH])).map((row) => row.verdict), ['pass'], 'channel commands alone are ordered, never refused');
 });

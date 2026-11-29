@@ -19,8 +19,8 @@ const resource = 'res_0123456789abcdefghjkmnpqrs';
 
 test('N2 registered actions cover member, pack install, and environment registration commands', () => {
   for (const action of [
-    'user-invite', 'token-issue', 'password-reset', 'user-disable', 'user-enable',
-    'pack-install', 'pack-uninstall', 'pack-activate', 'pack-deactivate', 'pack-retire',
+    'user-invite', 'token-issue', 'password-reset', 'user-disable', 'user-enable', 'user-set-role',
+    'pack-install', 'pack-uninstall', 'pack-activate', 'pack-deactivate',
     'executor-add', 'executor-update', 'executor-disable', 'executor-assign', 'doc-put',
   ] as const) {
     assert.equal(typeof REGISTERED_ACTIONS[action], 'string');
@@ -35,6 +35,10 @@ test('pack install and executor assign build argv from the command registry', ()
   assert.deepEqual(
     buildRegisteredAction('pack-install', formOf({ pack: 'synth-skill@1.0.0' })),
     { argv: ['pack', 'install', 'synth-skill@1.0.0'] },
+  );
+  assert.deepEqual(
+    buildRegisteredAction('user-set-role', formOf({ user, role: 'admin' })),
+    { argv: ['user', 'set-role', user, 'admin'] },
   );
   assert.deepEqual(
     buildRegisteredAction('executor-assign', formOf({ executor: 'exe_synthetic', team: 'tm_0123456789abcdefghjkmnpqrs' })),

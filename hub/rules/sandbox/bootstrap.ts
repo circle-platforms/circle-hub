@@ -19,6 +19,7 @@ const call = Function.prototype.call;
 const startsWith = call.bind(String.prototype.startsWith) as unknown as (s: string, prefix: string) => boolean;
 const endsWith = call.bind(String.prototype.endsWith) as unknown as (s: string, suffix: string) => boolean;
 const stringSlice = call.bind(String.prototype.slice) as unknown as (s: string, start: number, end?: number) => string;
+const stringLastIndexOf = call.bind(String.prototype.lastIndexOf) as unknown as (s: string, search: string) => number;
 const arrayPush = call.bind(Array.prototype.push) as unknown as <T>(array: T[], value: T) => number;
 const arrayIncludes = call.bind(Array.prototype.includes) as unknown as (array: readonly unknown[], value: unknown) => boolean;
 const setHas = call.bind(Set.prototype.has) as unknown as (set: Set<string>, value: string) => boolean;
@@ -33,6 +34,7 @@ const stringify = JSON.stringify;
 const arrayIsArray = Array.isArray;
 const clockNow = performance.now.bind(performance);
 const objectKeys = Object.keys;
+const objectFreeze = Object.freeze;
 const hasOwn = Object.hasOwn;
 const byteLength = Buffer.byteLength;
 const bufferFrom = Buffer.from;
@@ -63,6 +65,7 @@ interface Request {
   dependencyDirs: string[];
   outputBytes: number;
   logBytes: number;
+  objects?: Record<string, unknown>;
   input: unknown;
 }
 
@@ -123,6 +126,14 @@ if (request.linuxOsIsolation) {
 }
 const dependencies = new Map(request.dependencies.map((d) => [d.name, d] as const));
 const loadable = [request.pack, ...request.dependencyDirs];
+function deepFreeze(value: unknown, seen = new Set<object>()): unknown {
+  if (value === null || typeof value !== 'object' || seen.has(value)) return value;
+  seen.add(value);
+  if (arrayIsArray(value)) for (let i = 0; i < value.length; i++) deepFreeze(value[i], seen);
+  else for (const key of objectKeys(value)) deepFreeze((value as Record<string, unknown>)[key], seen);
+  return objectFreeze(value);
+}
+const frozenObjects = request.objects === undefined ? undefined : deepFreeze(request.objects);
 
 function writeAll(fd: number, text: string): void {
   const data = bufferFrom(text, 'utf8');
@@ -400,7 +411,26 @@ registerHooks({
       return nextResolve(specifier, context);
     }
     if (!fromPack) {
-      const resolved = nextResolve(specifier, context);
+      let resolveContext = context;
+      if (isBare(specifier) && inside(parent, request.dependencyDirs)) {
+        const marker = `/node_modules/${packageOf(specifier)}/`;
+        let matchedBase: string | undefined;
+        let matchedDepth = -1;
+        for (let i = 0; i < request.dependencyDirs.length; i++) {
+          const dirUrl = request.dependencyDirs[i];
+          if (!endsWith(dirUrl, marker)) continue;
+          const at = stringLastIndexOf(dirUrl, marker);
+          const containerPrefix = stringSlice(dirUrl, 0, at + 1);
+          if (startsWith(parent, containerPrefix) && at > matchedDepth) {
+            matchedDepth = at;
+            matchedBase = `${stringSlice(dirUrl, 0, at)}/__resolve__.js`;
+          } else if (matchedDepth < 0) {
+            matchedBase = `${stringSlice(dirUrl, 0, at)}/__resolve__.js`;
+          }
+        }
+        if (matchedBase !== undefined) resolveContext = { ...context, parentURL: matchedBase };
+      }
+      const resolved = nextResolve(specifier, resolveContext);
       if (!inside(resolved.url, loadable) && !startsWith(resolved.url, 'node:')) deny('SANDBOX_VIOLATION', `load outside the pack: ${resolved.url}`);
       return resolved;
     }
@@ -444,8 +474,12 @@ if (violations.length > 0) failViolation();
 if (typeof fn !== 'function') finish({ status: 'error', code: 'FUNCTION_NOT_FOUND', detail: { export: request.exportName } });
 
 async function invoke(input: unknown): Promise<Frame> {
+  const effectiveInput =
+    frozenObjects !== undefined && input !== null && typeof input === 'object' && !arrayIsArray(input)
+      ? { ...(input as Record<string, unknown>), objects: frozenObjects }
+      : input;
   let output: unknown;
-  try { output = await (fn as (input: unknown) => unknown)(input); }
+  try { output = await (fn as (input: unknown) => unknown)(effectiveInput); }
   catch (error) { return errorFrame(error, 'call'); }
   if (violations.length > 0) failViolation();
   let text: unknown;

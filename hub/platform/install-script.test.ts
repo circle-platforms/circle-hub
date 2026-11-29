@@ -4,6 +4,7 @@
 // tools/build-bundle.ts are checked here too.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createServer, type Server } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { test, type TestContext } from 'node:test';
 import { access, mkdir, mkdtemp, readFile, readlink, rm, symlink, writeFile } from 'node:fs/promises';
@@ -11,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BUNDLED_NODE, hydratePostgresLinks, nodeTarball, npmTarget, shasumOf } from '../../tools/build-bundle.ts';
 import { DEFAULT_ADMIN_NAME } from '../records/api.ts';
+import { freePort } from './test-support.ts';
 
 const SCRIPT = fileURLToPath(new URL('../../install.sh', import.meta.url));
 
@@ -144,6 +146,8 @@ test('a macOS dry run plans init with HTTPS, key, tls and a bundle deploy with t
   assert.match(out, /tls init/);
   assert.match(out, /deploy --bundle \/srv\/synthetic-hub\/runtime\/bundles\/circle-hub-0\.3\.0-darwin-arm64-<commit> --node \/srv\/synthetic-hub\/runtime\/bundles\/circle-hub-0\.3\.0-darwin-arm64-<commit>\/node\/bin\/node/);
   assert.match(out, /https:\/\/127\.0\.0\.1:7443\/console\//);
+  assert.match(out, /首次在浏览器打开和首次在 Circle 连接各确认一次即可.*无需手动导入证书、无需重启.*circle-hub tls status/);
+  assert.doesNotMatch(out, /证书颁发机构：/);
   assert.doesNotMatch(out, /部署定义样例：/);
   assert.doesNotMatch(out, /下一步：circle-hub apply/);
   assert.doesNotMatch(out, /useradd|apparmor_parser/, 'no Linux step on macOS');
@@ -249,4 +253,73 @@ test('the PostgreSQL library links are made when npm skipped the postinstall, ke
   await rm(join(lib, 'libz.so'));
   await symlink('elsewhere', join(lib, 'libz.so'));
   await assert.rejects(hydratePostgresLinks(app, 'linux-x64'), /应为 libz\.so\.1\.3\.1/);
+});
+
+async function listenPort(t: TestContext, wildcard = false): Promise<number> {
+  const server: Server = createServer();
+  await new Promise<void>((resolve) => (wildcard ? server.listen(0, resolve) : server.listen(0, '127.0.0.1', resolve)));
+  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  return address.port;
+}
+
+// The probe reads this machine's own sockets with this system's own tools (lsof and the BSD nc on macOS, /proc/net on Linux),
+// so the script is told the system it really runs on: a Darwin run on a Linux machine has neither tool and finds every port
+// free. On a Linux machine that has a Hub installed the installer would upgrade it and ask for sudo, so the probe is not run.
+const HOST_SYSTEM: [string, string] = process.platform === 'darwin' ? ['Darwin', 'arm64'] : ['Linux', 'x86_64'];
+const hubInstalledHere = process.platform === 'linux' && spawnSync('id', ['circle-hub']).status === 0;
+
+test('fresh installation probes occupied HTTP and HTTPS ports before downloading bundles or installing dependencies', { skip: hubInstalledHere && 'this machine has a circle-hub account: the installer would upgrade that Hub' }, async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'circle-hub-install-ports-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const busyHttp = await listenPort(t);
+  const busyHttps = await listenPort(t, true);
+  const idlePort = await freePort();
+  assert.notEqual(busyHttp, busyHttps);
+  assert.notEqual(busyHttps, idlePort);
+
+  const missingBundle = join(dir, 'nonexistent-bundle.tar.gz');
+  const httpBlocked = install(['--port', String(busyHttp), '--https-port', String(idlePort), '--bundle', missingBundle], ...HOST_SYSTEM, { CIRCLE_HUB_DATA_DIR: dir });
+  assert.equal(httpBlocked.code, 1);
+  assert.match(httpBlocked.err, new RegExp(`127\\.0\\.0\\.1:${busyHttp}.*--port.*--https-port.*CIRCLE_HUB_DATA_DIR`), 'fails at preflight before checking --bundle');
+  assert.doesNotMatch(httpBlocked.err, /没有这个发布包/);
+
+  const httpsLoopbackBlocked = install(['--port', String(idlePort), '--https-port', String(busyHttps), '--bundle', missingBundle], ...HOST_SYSTEM, { CIRCLE_HUB_DATA_DIR: dir });
+  assert.equal(httpsLoopbackBlocked.code, 1);
+  assert.match(httpsLoopbackBlocked.err, new RegExp(`127\\.0\\.0\\.1:${busyHttps}`));
+  assert.doesNotMatch(httpsLoopbackBlocked.err, /没有这个发布包/);
+
+  const bothBlocked = install(['--port', String(busyHttp), '--https-port', String(busyHttps), '--https-host', '192.0.2.20', '--bundle', missingBundle], ...HOST_SYSTEM, { CIRCLE_HUB_DATA_DIR: dir });
+  assert.equal(bothBlocked.code, 1);
+  assert.match(bothBlocked.err, new RegExp(`127\\.0\\.0\\.1:${busyHttp}`), 'HTTP port reported');
+  assert.match(bothBlocked.err, new RegExp(`192\\.0\\.2\\.20:${busyHttps}`), 'HTTPS port reported');
+});
+
+test('rerunning install.sh with an existing platform.json announces in-place upgrade and port-change instructions without failing on its own listening ports', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'circle-hub-install-existing-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await mkdir(join(dir, 'config'), { recursive: true });
+  await writeFile(join(dir, 'config', 'platform.json'), '{}');
+  const busyPort = await listenPort(t);
+  const otherPort = await freePort();
+  const missingBundle = join(dir, 'nonexistent-bundle.tar.gz');
+
+  const upgrade = install(['--port', String(busyPort), '--https-port', String(otherPort), '--bundle', missingBundle], 'Darwin', 'arm64', { CIRCLE_HUB_DATA_DIR: dir });
+  assert.equal(upgrade.code, 1, 'stops only later when reading the synthetic nonexistent --bundle');
+  assert.match(upgrade.out, /检测到已有 Hub 部署.*原地升级.*不覆盖已有数据/);
+  assert.match(upgrade.out, /如需更改端口或内网地址.*platform\.json.*circle-hub service install/);
+  assert.match(upgrade.err, /没有这个发布包/, 'proceeded past preflight without failing on the existing instance listening port');
+});
+
+test('dry-run mentions checking existing deployment and port occupancy for fresh installs', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'circle-hub-install-dryrun-preflight-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const { code, out, err } = install(['--dry-run', '--version', '0.3.0', '--https-host', '192.0.2.20'], 'Linux', 'x86_64');
+  assert.equal(code, 0, err);
+  assert.match(out, /将检查是否已有部署.*platform\.json.*探测端口 127\.0\.0\.1:7420、192\.0\.2\.20:7443/);
+
+  const macDry = install(['--dry-run', '--version', '0.3.0'], 'Darwin', 'arm64', { CIRCLE_HUB_DATA_DIR: dir });
+  assert.equal(macDry.code, 0, macDry.err);
+  assert.match(macDry.out, /将检查是否已有部署/);
 });

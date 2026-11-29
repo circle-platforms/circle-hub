@@ -17,7 +17,7 @@
   },
   "expect": [
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "QUOTE_MISMATCH",
       "item": "74001",
       "tier": "blocking"

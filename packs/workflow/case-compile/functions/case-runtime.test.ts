@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { extractCases } from './cases.ts';
+import { readMindmapCases } from './generated/skills/mindmap-format/case-structure/index.ts';
 import { projectItems } from './project.ts';
 import { MANIFEST_DOC } from './test-support.ts';
 import { runtimeDocument, profileDocument } from '../testing/runtime.ts';
@@ -16,7 +16,7 @@ export function runtimeInput(value: unknown = model(), autoid = AUTOID) { return
   { slot: 'contract', model: runtimeDocument() }, { slot: 'profile', model: profileDocument() }, { slot: 'inventory', model: MANIFEST_DOC },
 ], parameters: { autoid }, context: { leases: { now: '2026-10-23T02:00:00.000Z', entries: [] } } }; }
 for (const body of [false, true]) test(`extract authored operations without rewriting, layout body=${body}`, () => {
-  const found = extractCases(model(body), 'marked').cases[0];
+  const found = readMindmapCases({ model: model(body), rule: 'marked' }).cases[0];
   assert.equal(found.autoid, AUTOID); assert.equal(found.auto, '01'); assert.equal(found.priority, '02');
   assert.equal(found.steps.length, 1); assert.deepEqual(found.steps[0].expected, ['期望成功']);
   assert.equal(found.steps[0].text, body ? '合成标题\n执行 widget health interval 60' : '执行 widget health interval 60');

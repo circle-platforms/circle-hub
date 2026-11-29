@@ -2,8 +2,8 @@
 // WorkflowStore (what a run needs of a workflow pack) and PackCatalogPort (the console listing). Absent, unassigned,
 // withdrawn and unknown give the same null or empty answer; the account is re-read on every call.
 import type { LocalToolsSummary, PackSummary } from '../../../contracts/src/run.ts';
-import type { LoadedWorkflow, PackCatalogPort, PackHandle, PackListing, PacksPort, ProductHandle, WorkflowAbsence, WorkflowStore } from '../../ports.ts';
-import {withReadScope} from '../../records/api.ts';
+import type { CallAuthority, LoadedWorkflow, PackCatalogPort, PackHandle, PackListing, PacksPort, ProductHandle, WorkflowAbsence, WorkflowStore } from '../../ports.ts';
+import {IntegrityError,withReadScope} from '../../records/api.ts';
 import type { Principal } from '../../records/api.ts';
 import type { ActiveProduct, PackRegistry } from './registry.ts';
 import type { PackVersionInfo, WorkflowDeclarations } from './types.ts';
@@ -84,6 +84,7 @@ export function packSummary(info: Pick<PackVersionInfo, 'id' | 'version' | 'kind
     })),
     ...((declarations.workflow.context ?? []).length > 0 ? { run_context: { parts: [...declarations.workflow.context!], ...(declarations.workflow.leases ? { lease_prefix: declarations.workflow.leases.prefix } : {}) } } : {}),
     ...(tools !== null ? { local_tools: tools } : {}),
+    ...(info.manifest.engines !== undefined ? { engines: structuredClone(info.manifest.engines) } : {}),
   };
 }
 
@@ -101,6 +102,9 @@ export function createPacksPort(registry: PackRegistry): PacksPort {
       if(info.kind==='skill'&&!(await registry.installedSkills()).some(p=>p.info.digest===info.digest))return null;
       if (info.kind === 'product' && !(await registry.isActive(info.id))) return null;
       return (await registry.open(info.digest))?.handle ?? null;
+    },
+    async packByDigest(digest: string): Promise<PackHandle | null> {
+      return (await registry.open(digest))?.handle ?? null;
     },
     // Several active product packs claiming one name or line id is a state the registry refuses; should one slip past it,
     // the lookup answers null (and the registry reports it to the admin log) instead of picking one.
@@ -126,7 +130,8 @@ export function createPacksPort(registry: PackRegistry): PacksPort {
       for (const id of await registry.packsFor(account.id)) {
         const info = await registry.latestVersion(id);
         if (info === null || info.kind !== 'workflow') continue;
-        const raw = await registry.declarations(info.digest);
+        const raw = await declarationsOrNull(registry, info.digest);
+        if (raw === null) continue;
         const declarations=raw?.kind==='skill'?raw.method:raw;
         if (declarations?.kind !== 'workflow') continue;
         for (const bound of boundProducts(declarations, active)) out.add(bound.product.id);
@@ -135,6 +140,17 @@ export function createPacksPort(registry: PackRegistry): PacksPort {
      });
     },
   };
+}
+
+/**
+ * The declarations of a published version, or null for one published before model 97 that no longer parses (the registry names it
+ * and tells the admin log): a listing goes on without that pack, and `start_run` on it gives the named refusal.
+ */
+async function declarationsOrNull(registry: PackRegistry, digest: string) {
+  try { return await registry.declarations(digest); } catch (error) {
+    if (error instanceof IntegrityError && error.detail.pack_out_of_date === true) return null;
+    throw error;
+  }
 }
 
 export function createWorkflowStore(registry: PackRegistry): WorkflowStore {
@@ -163,14 +179,18 @@ export function createWorkflowStore(registry: PackRegistry): WorkflowStore {
     };
   };
   return {
-    forUser(user: Principal, ref: string, space?:string): Promise<LoadedWorkflow | null> {
+    forUser(user: Principal, ref: string, space?:string, authority?: CallAuthority): Promise<LoadedWorkflow | null> {
      return withReadScope(async()=>{
       if(space&&space!=='team'){const info=await registry.personal?.resolve(user,space,ref);return info?load(info):null;}
       const account = await registry.account(user);
       const parsed = parsePackRef(ref);
-      if (account === null || parsed === null || !(await registry.canUse(account.id, parsed.id))) return null;
+      if (account === null || parsed === null) return null;
+      // A narrow authority names one workflow pack the call may use without the assignment; every other rule below is the same.
+      const assigned = await registry.canUse(account.id, parsed.id);
+      if (!assigned && authority?.pack !== parsed.id) return null;
       const info = await registry.resolve(ref);
-      return info === null || info.kind==='skill'&&!(await registry.installedSkills()).some(p=>p.info.digest===info.digest) ? null : load(info);
+      if (info === null || (!assigned && info.kind !== 'workflow')) return null;
+      return info.kind==='skill'&&!(await registry.installedSkills()).some(p=>p.info.digest===info.digest) ? null : load(info);
      });
     },
     async skillForTools(user: Principal, ref: string) {
@@ -188,11 +208,13 @@ export function createWorkflowStore(registry: PackRegistry): WorkflowStore {
       if (account === null) return 'disabled';
       const parsed = parsePackRef(ref);
       if (parsed === null) return 'unknown';
-      // A bare id names the newest version that is not withdrawn; with every version withdrawn there is none to use.
-      const info = parsed.version === null ? await registry.latestVersion(parsed.id) : await registry.getVersion(parsed.id, parsed.version);
-      if (info === null) return parsed.version === null && (await registry.publications(parsed.id)).length > 0 ? 'withdrawn' : 'unknown';
-      if (info.withdrawn) return 'withdrawn';
-      if (info.kind==='skill'&&!(await registry.installedSkills()).some(p=>p.info.digest===info.digest)) return 'uninstalled';
+      // Only the current published version of a team pack exists; explicit historical revocations stay `withdrawn` for read-only audit compatibility.
+      const current = await registry.latestVersion(parsed.id);
+      if (current === null || (parsed.version !== null && current.version !== parsed.version)) {
+        const probe = parsed.version === null ? parsed.id : ref;
+        return (await registry.hasRevoked?.(probe)) ? 'withdrawn' : 'unknown';
+      }
+      if (current.kind==='skill'&&!(await registry.installedSkills()).some(p=>p.info.digest===current.digest)) return 'uninstalled';
       if (!(await registry.canUse(account.id, parsed.id))) return 'unassigned';
       return null;
     },
@@ -215,7 +237,8 @@ export function createWorkflowStore(registry: PackRegistry): WorkflowStore {
         const installed=skills.find(p=>p.info.id===id);
         const info = installed?.info ?? await registry.latestVersion(id);
         if (info === null || info.kind !== 'workflow' && info.kind !== 'skill') continue;
-        const raw = await registry.declarations(info.digest);
+        const raw = await declarationsOrNull(registry, info.digest);
+        if (raw === null) continue;
         const declarations=raw?.kind==='skill'?raw.method:raw;
         if (declarations?.kind !== 'workflow') {if(info.kind==='skill')out.push(skillSummary(info));continue;}
         out.push(packSummary(info, declarations, boundProducts(declarations, active)));
@@ -229,7 +252,12 @@ export function createWorkflowStore(registry: PackRegistry): WorkflowStore {
   };
 }
 
-function skillSummary(info:PackVersionInfo):PackSummary{return {...(info.space?{space:info.space}:{}),pack:info.id+'@'+info.version,id:info.id,version:info.version,kind:info.kind,title:info.title,description:info.description,digest:info.digest,products:[],inputs:[],parameters:[],requirements:[]};}
+/**
+ * The list entry of an installed generic skill. It names the skill's tools/ files as a workflow's entry does, so that a
+ * client installs the skill by itself: a workflow dispatches subagents and runs tools of the skills it depends on, and the
+ * member has them only when his client took them from here (decision 204).
+ */
+function skillSummary(info:PackVersionInfo):PackSummary{const tools=localToolsOf(info);return {...(info.space?{space:info.space}:{}),pack:info.id+'@'+info.version,id:info.id,version:info.version,kind:info.kind,title:info.title,description:info.description,digest:info.digest,products:[],inputs:[],parameters:[],requirements:[],...(tools!==null?{local_tools:tools}:{}),...(info.manifest.engines!==undefined?{engines:structuredClone(info.manifest.engines)}:{})};}
 
 function listing(info: PackVersionInfo, active: boolean, assigned?: string[]): PackListing {
   const out: PackListing = {

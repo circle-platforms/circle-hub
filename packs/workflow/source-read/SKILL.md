@@ -29,11 +29,12 @@ Hub 保证：
 | `defect_list` | 按条件列出的 PLM 缺陷（条件 名=值 用 & 连接，名取 product、status、severity、assignedTo、openedBy、lastEditedDate_start、lastEditedDate_end；不分页，回答带条件和行数，空列表不说明没有） | `plm:bug-list` | `{"external": "plm:bug-list:assignedTo=alice&status=active"}` |
 | `story` | PLM 需求记录详情 | `plm:story` | `{"external": "plm:story:20931"}` |
 | `build` | PLM 产品构建列表 | `plm:builds` | `{"external": "plm:builds:101"}` |
-| `mindmap` | 敏捷测试平台脑图文档 | `agile:mindmap` | `{"external": "agile:mindmap:880001"}` |
+| `mindmap` | 敏捷测试平台脑图文档或目录搜索 | `agile:mindmap` / `agile:search` | `{"external": "agile:mindmap:880001"}` 或 `{"external": "agile:search:关键词"}` |
 | `build_page` | 构建站页面或文件 | `buildsite:listing` / `buildsite:file` | `{"external": "buildsite:listing:rel_demo.html"}` |
 | `spec_list` | 列出已配置规格目录的直接成员；只列清单，不选或读文件 | `manual:spec-list` | `{"external": "manual:spec-list:configured"}` |
 | `manual_file` | 手册库或文档库文件 | `manual:file` / `openkm:file` | `{"external": "manual:file:cli.md"}` |
 | `svn_file` | SVN 仓库只读文件 | `svn:file` | `{"external": "svn:file:17/path/to/file.txt"}` |
+| `external` | 已接入且获授权的自定义业务系统只读条目 | `*:*`（由 `list_task_packs` 动态列出） | `{"external": "<system>:<type>:<id>"}` |
 
 ## 查找规格书：先清单，再显式读取
 

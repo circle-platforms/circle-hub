@@ -32,7 +32,7 @@
     },
     {
       "name": "product",
-      "required": true,
+      "required": false,
       "kind": "string",
       "multiple": false,
       "placeholder": "<产品>",
@@ -40,7 +40,7 @@
     },
     {
       "name": "build",
-      "required": true,
+      "required": false,
       "kind": "string",
       "multiple": false,
       "placeholder": "<构建>",
@@ -48,7 +48,7 @@
     },
     {
       "name": "booking",
-      "required": true,
+      "required": false,
       "kind": "string",
       "multiple": false,
       "placeholder": "<test-bed 预订号>",
@@ -76,6 +76,14 @@
       "kind": "string",
       "multiple": false,
       "placeholder": "<版本线>",
+      "type": "text"
+    },
+    {
+      "name": "autoid",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<autoid>",
       "type": "text"
     },
     {
@@ -165,17 +173,17 @@
         {
           "name": "product",
           "placeholder": "<产品>",
-          "optional": false
+          "optional": true
         },
         {
           "name": "build",
           "placeholder": "<构建>",
-          "optional": false
+          "optional": true
         },
         {
           "name": "booking",
           "placeholder": "<test-bed 预订号>",
-          "optional": false
+          "optional": true
         },
         {
           "name": "booking-acquired",
@@ -190,6 +198,11 @@
         {
           "name": "version",
           "placeholder": "<版本线>",
+          "optional": true
+        },
+        {
+          "name": "autoid",
+          "placeholder": "<autoid>",
           "optional": true
         },
         {

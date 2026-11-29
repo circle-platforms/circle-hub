@@ -69,12 +69,12 @@ describe('publishing the case-location pack', { skip }, () => {
   });
 
   it('runs the sample of trees that are no facts: a fact expected for a contradicting tree refuses the version', async () => {
-    // The negative sample guards the location rules, not only the declarations: the check answers unknown for the tree whose
-    // train belongs to another line, so an expectation of support (what a regressed scheme would answer) fails the publish.
+    // The negative sample guards the location rules, not only the declarations: the check answers inconc for the tree whose
+    // train belongs to another line, so an expectation of pass (what a regressed scheme would answer) fails the publish.
     const dir = await staged();
     const path = join(dir, 'samples/negative/trees-that-are-no-facts.json');
     const sample = JSON.parse(await readFile(path, 'utf8')) as { expect: Array<{ verdict: string; reason?: string }> };
-    sample.expect[1] = { ...sample.expect[1], verdict: 'support' };
+    sample.expect[1] = { ...sample.expect[1], verdict: 'pass' };
     delete sample.expect[1].reason;
     await writeFile(path, `${JSON.stringify(sample, null, 2)}\n`);
     await signPack(dir, { version: '1.0.3' });

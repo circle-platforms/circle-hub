@@ -36,7 +36,7 @@
   },
   "expect": [
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "tier": "blocking",
       "code": "recompose-adjudication.form"
     }

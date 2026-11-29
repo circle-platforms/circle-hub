@@ -219,6 +219,15 @@ describe('/mcp transport', () => {
   test('GET and DELETE are 405, a wrong media type 415, a body that is not JSON 400', async () => {
     assert.equal((await send('/mcp', { headers: mcpHeaders(server.admin.token) })).status, 405);
     assert.equal((await send('/mcp', { method: 'DELETE', headers: mcpHeaders(server.admin.token) })).status, 405);
+    // What the 405 says is true: POST only, and the one stream the Hub has is the one of the resource notifications.
+    for (const method of ['GET', 'DELETE']) {
+      const refused = await send('/mcp', { method, headers: mcpHeaders(server.admin.token) });
+      assert.equal(refused.headers.allow, 'POST');
+      const said = String(JSON.parse(refused.body).error.message);
+      assert.match(said, /只接受 POST/);
+      assert.ok(said.includes('GET /mcp?stream=resources'), said);
+      assert.ok(!said.includes('没有 SSE 流'), said);
+    }
     assert.equal((await send('/mcp', { method: 'POST', headers: { ...mcpHeaders(server.admin.token), 'content-type': 'text/plain' }, body: initialize })).status, 415);
     const bad = await send('/mcp', { method: 'POST', headers: mcpHeaders(server.admin.token), body: '{"jsonrpc":' });
     assert.equal(bad.status, 400);
@@ -277,7 +286,7 @@ describe('/mcp transport', () => {
       assert.ok(line.admin_reasons?.length, 'the reason is in private admin reasons');
       assert.equal(line.admin_note, `管理员理由 ${line.admin_reasons.length} 条；详见管理员调用日志详情`);
     }
-    assert.match((lines[0].admin_reasons ?? []).join('\n'), /method PUT is not served/);
+    assert.match((lines[0].admin_reasons ?? []).join('\n'), /method PUT is not served \(stateless JSON mode; the only stream is GET \/mcp\?stream=resources\)/);
     assert.match((lines[1].admin_reasons ?? []).join('\n'), /text\/plain is not application\/json/);
     assert.match((lines[2].admin_reasons ?? []).join('\n'), /the transport answered HTTP 400/);
     // Neither is a call: a GET (the client's probe for the optional server stream, 405 by the specification) and a

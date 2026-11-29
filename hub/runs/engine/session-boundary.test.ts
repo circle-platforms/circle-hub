@@ -22,7 +22,7 @@ test('missing submission session keeps the receipt and never consumes or suppres
   h.review.requirements.find(r=>r.key==='findings')!.independent_of='predecessor';
   const start=await h.service.startRun(h.alice,{pack:'toy-review',product:'Meadow',version:'10.6.1',build:'Rel_MEADOW_10_6_1_7',inputs:{map:{reference:map}}},h.call('author-session'));
   const run=start.run!;
-  const body={run:run.run,model:'synthetic-author',cross_item:[{nature:'judgment',statement:'合成等级',grounds:[],code:'draft_level',rank:'P4'}],items:run.items.map(i=>({item:i.id,handling:'handled',slots:{findings:i.id===run.items[0].id?[{text:'合成目录陈述',code:'edge_case_gap',rank:'major',location:i.location,quotes:[{reference:i.location,text:'设置 3 区浇灌 15 分钟'}],commands:[{command:'zone set',present:false}]}]:[]}}))};
+  const body={run:run.run,model:'synthetic-author',cross_item:[{epistemic:'model_judgment',statement:'合成等级',grounds:[],code:'draft_level',rank:'P4'}],items:run.items.map(i=>({item:i.id,handling:'handled',slots:{findings:i.id===run.items[0].id?[{text:'合成目录陈述',code:'edge_case_gap',rank:'major',location:i.location,quotes:[{reference:i.location,text:'设置 3 区浇灌 15 分钟'}],commands:[{command:'zone set',present:false}]}]:[]}}))};
   const refusal=await h.service.submitResult(h.alice,body,h.call(null));
   assert.equal(refusal.acceptance,'not_accepted');
   assert.ok(refusal.errors.some(e=>e.path===''&&e.fix?.includes('Circle-Session-Id')));

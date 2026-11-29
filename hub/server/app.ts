@@ -31,8 +31,15 @@ import {
   pruneExpiredBotFiles,
 } from './bot-files.ts';
 import { botError } from './access-auth.ts';
-import { chatPath, handleBot, handleBotChannel, isBotEnabled, maskVaultSecrets, refreshChannel, syncHostOnStartup } from './personal-bot.ts';
+import { certificateSha256Of, createBotDelegationManager } from './bot-delegation.ts';
+import { createBotRenewal } from './bot-renewal.ts';
+import { botMemberSecretsPath, botSessionsPath, handleBotMemberSecrets, handleBotSessions } from './bot-sync.ts';
+import { callBot, chatPath, handleBot, handleBotChannel, isBotEnabled, isBotEnabledForPrincipal, maskVaultSecrets, refreshChannel, syncHostOnStartup } from './personal-bot.ts';
+import { CIRCLE_LOGIN_PATH, handleCircleLogin } from './circle-login.ts';
 import { handleMcp } from './mcp.ts';
+import { componentIdOf } from './component-path.ts';
+import { handleComponent, hostedComponents } from './components.ts';
+import { closeResourceBroker } from './mcp-resources.ts';
 import { AuthorizationStore, RegistrationWindow, handleOAuth, issuerOf, oauthTarget, resourceMetadataUrl } from './oauth.ts';
 import { SYNC_DISCOVERY_PATH, handleSyncDiscovery } from './sync-discovery.ts';
 import { describeError } from './notes.ts';
@@ -80,7 +87,7 @@ function encrypted(request: IncomingMessage): boolean {
 /** Where a request enters (B08): MCP and sync by their paths; everything else is the Hub's web surface, under the console. */
 function requestEntry(pathname: string | undefined): Pick<TraceOptions, 'name' | 'origin'> {
   // A plain exchange until it gets its call-log line (mcp.ts): a GET, a notification or a refused token never does.
-  if (pathname === '/mcp') return { name: 'serve-http', origin: 'mcp' };
+  if (pathname === '/mcp' || componentIdOf(pathname) !== null) return { name: 'serve-http', origin: 'mcp' };
   if (pathname !== undefined && personalSyncTarget(pathname)) return { name: 'serve-sync', origin: 'sync' };
   if (pathname === '/console' || pathname?.startsWith('/console/')) return { name: consoleStep(pathname), origin: 'console' };
   return { name: 'serve-http', origin: 'console' };
@@ -108,6 +115,12 @@ export interface BotAppTimeoutOptions {
   requestTimeoutMs?: number;
   botFileUploadTimeoutMs?: number;
   channelSyncIntervalMs?: number;
+  /** How long the credential the bot host acts as a member with lives; fifteen minutes by default. */
+  botCredentialTtlMs?: number;
+  /** How long after the own last call of a member the Hub still renews his credential for a request that runs on; twenty-four hours by default. */
+  botRenewalCapMs?: number;
+  /** How often the Hub asks the host who has a request queued or running and renews for each; a third of the credential's life by default. */
+  botRenewalIntervalMs?: number;
 }
 
 export function createApp(deps: ServerDeps, options: AppOptions & BotAppTimeoutOptions = {}): HubApp {
@@ -122,6 +135,7 @@ export function createApp(deps: ServerDeps, options: AppOptions & BotAppTimeoutO
   const https = deps.config.https;
   if (https && (!validListenAddress(https.host) || (!isLoopbackAddress(https.host) && !declared) || proxyOrigin)) throw new Error('内置 HTTPS 的监听地址无效，或与 HTTPS 代理同时配置');
   if (https && !options.tls) throw new Error('配置了内置 HTTPS，但没有给证书和私钥');
+  hostedComponents(deps);
   const release = readReleaseId(options.codeRoot);
   const log = options.log ?? ((line: string) => process.stderr.write(`${line}\n`));
   const closeTimeoutMs = options.closeTimeoutMs ?? 10_000;
@@ -149,7 +163,32 @@ export function createApp(deps: ServerDeps, options: AppOptions & BotAppTimeoutO
     && request.headers.host?.toLowerCase() === proxyAuthority
     && request.socket.remoteAddress?.replace(/^::ffff:/, '') === proxyPeer);
   const clients = new DeclaredClients(deps);
-  const mcpOptions = { deps, traces: options.observation?.traces, serverVersion: packageVersion(), log, budget, clients, resourceMetadata: (request: IncomingMessage) => resourceMetadataUrl(request, secureRequest(request)), ...(options.keepalive ? { keepalive: options.keepalive } : {}), ...(options.health ? { sessions: options.health.sessions } : {}) };
+  // Defer reading deps.records until verification so listener checks can build an app without records.
+  // The bot host uses a delegated credential at this request's own origin (the issuer OAuth uses), when that is one of the Hub's own
+  // origins; the certificate the Hub serves goes with it only when the request arrived on the Hub's own HTTPS listener.
+  const hostCertificate = options.tls === undefined ? null : certificateSha256Of(options.tls.cert);
+  const botDelegation = createBotDelegationManager({ get: (id: string) => deps.records.principals.get(id) }, {
+    now: clock,
+    ...(options.botCredentialTtlMs === undefined ? {} : { ttlMs: options.botCredentialTtlMs }),
+    ...(options.botRenewalCapMs === undefined ? {} : { renewalCapMs: options.botRenewalCapMs }),
+    endpoint: (request) => {
+      const origin = issuerOf(request, secureRequest(request));
+      if (!origins.has(origin)) return null;
+      return { url: `${origin}/mcp`, ...(encrypted(request) && hostCertificate !== null ? { certificateSha256: hostCertificate } : {}) };
+    },
+  });
+  // While a request of a member is queued or running on the bot host the Hub renews his credential, with no call of his (hub/server/
+  // bot-renewal.ts). Who may still use his bot is decided as for his own calls: his account is active and the bot is enabled for him.
+  const botRenewal = createBotRenewal({
+    delegation: botDelegation,
+    callHost: (frame) => callBot(deps.config.dataDir, frame),
+    mayUse: async (memberId) => {
+      const account = await deps.records.principals.get(memberId);
+      return account !== null && !account.disabled && !account.deleted_at && (await isBotEnabledForPrincipal(deps, memberId));
+    },
+    log,
+  });
+  const mcpOptions = { deps, traces: options.observation?.traces, serverVersion: packageVersion(), log, budget, clients, resourceMetadata: (request: IncomingMessage) => resourceMetadataUrl(request, secureRequest(request)), ...(options.keepalive ? { keepalive: options.keepalive } : {}), ...(options.health ? { sessions: options.health.sessions } : {}), verifyBotDelegation: botDelegation.verify };
   // Read when a request comes: an app may be created before its records are (the listener checks build one without).
   const oauthOptions = { get principals() { return deps.records.principals; }, botEnabled: () => isBotEnabled(deps.records?.vault), store: authorizations, registrations, secureRequest, log };
   const jobs = new JobStore(clock);
@@ -160,6 +199,8 @@ export function createApp(deps: ServerDeps, options: AppOptions & BotAppTimeoutO
   let lastChannelFailureKey: string | null = null;
   let retentionTimer: ReturnType<typeof setInterval> | undefined;
   let retentionSweep: Promise<void> | undefined;
+  let renewalTimer: ReturnType<typeof setInterval> | undefined;
+  let renewalRound: Promise<unknown> | undefined;
   const consoleOptions = {
     deps, sessions, ownOrigins: () => origins, log, jobs, live,
     staging,
@@ -199,7 +240,11 @@ export function createApp(deps: ServerDeps, options: AppOptions & BotAppTimeoutO
     // Each listener answers only to its own authorities: an HTTPS name sent over plain HTTP (or the reverse) is refused.
     const listenerHosts = encrypted(request) ? secureHosts : hosts;
     const isMcp = target?.url.pathname === '/mcp';
+    const component = componentIdOf(target?.url.pathname);
+    // Both are JSON-RPC endpoints: their refusals before the route are JSON-RPC errors.
+    const isRpc = isMcp || component !== null;
     const isBot = isBotPath(target?.url.pathname);
+    const isCircleLogin = target?.url.pathname === CIRCLE_LOGIN_PATH;
     // An absolute-form target names an authority too: it must be this server, like the Host header.
     const usesProxy = proxyAuthority !== null && (request.headers.host?.toLowerCase() === proxyAuthority || target?.authority === proxyAuthority || request.headers.origin === proxyOrigin);
     const peer = request.socket.remoteAddress?.replace(/^::ffff:/, '');
@@ -207,8 +252,9 @@ export function createApp(deps: ServerDeps, options: AppOptions & BotAppTimeoutO
     if (!hostOk || !originAllowed(request, declared ? origins : undefined)) {
       request.resume();
       const message = hostOk ? refusedOrigin : refusedHost;
-      if (isMcp) sendRpcError(response, 403, -32000, message, { connection: 'close' });
+      if (isRpc) sendRpcError(response, 403, -32000, message, { connection: 'close' });
       else if(target&&personalSyncTarget(target.url.pathname))sendJson(response,403,{code:'SOURCE_UNAVAILABLE'},{connection:'close'});
+      else if (isCircleLogin) sendJson(response, 403, { error: 'forbidden', message }, { connection: 'close' });
       else if (isBot) {
         const nextAction = hostOk
           ? '请确认请求来源在允许名单内后重试'
@@ -226,15 +272,18 @@ export function createApp(deps: ServerDeps, options: AppOptions & BotAppTimeoutO
       request.resume();
       const headers = { connection: 'close', 'retry-after': '5' };
       const message = 'Hub 正在重启，这次调用没有执行，稍后原样重试';
-      if (isMcp) return sendRpcError(response, 503, -32000, message, headers);
+      if (isRpc) return sendRpcError(response, 503, -32000, message, headers);
+      if (isCircleLogin) return sendJson(response, 503, { error: 'temporarily_unavailable', message }, headers);
       if (isBot) return sendJson(response, 503, botError('BOT_UPSTREAM_UNAVAILABLE', message, '请等待 Hub 重启完成后原样重试'), headers);
       return sendText(response, 503, message, headers);
     }
     const url = target.url;
-    if (url.pathname.startsWith(botFilesPath)) return handleBotFile(request, response, deps, url.pathname.slice(botFilesPath.length), () => isBotEnabled(deps.records?.vault));
-    if (url.pathname.startsWith('/api/bot-channel/v1/files/')) return handleBotChannel(request, response, deps, budget, url.pathname.slice('/api/bot-channel/v1/files/'.length));
-    if (url.pathname === '/api/bot-channel/v1') return handleBotChannel(request, response, deps, budget);
-    if (url.pathname === chatPath) return handleBot(request, response, deps, budget);
+    if (url.pathname === botSessionsPath || url.pathname.startsWith(botSessionsPath + '/')) return handleBotSessions(request, response, deps, budget, url);
+    if (url.pathname === botMemberSecretsPath || url.pathname.startsWith(botMemberSecretsPath + '/')) return handleBotMemberSecrets(request, response, deps, budget, url);
+    if (url.pathname.startsWith(botFilesPath)) return handleBotFile(request, response, deps, url.pathname.slice(botFilesPath.length), (p) => isBotEnabledForPrincipal(deps, p?.id));
+    if (url.pathname.startsWith('/api/bot-channel/v1/files/')) return handleBotChannel(request, response, deps, budget, url.pathname.slice('/api/bot-channel/v1/files/'.length), botDelegation);
+    if (url.pathname === '/api/bot-channel/v1') return handleBotChannel(request, response, deps, budget, undefined, botDelegation);
+    if (url.pathname === chatPath) return handleBot(request, response, deps, budget, botDelegation);
     if (isBot) {
       request.resume();
       return sendJson(response, 404, botError('BOT_NOT_FOUND', '没有这个机器人接口地址', '请核对请求路径后重试'));
@@ -247,8 +296,10 @@ export function createApp(deps: ServerDeps, options: AppOptions & BotAppTimeoutO
       return sendJson(response, 200, { status: 'ok', release });
     }
     if(personalSyncTarget(url.pathname))return handlePersonalSync(request,response,url,{deps,budget,admission:syncAdmission,origins,log,clients,issuer:r=>issuerOf(r,secureRequest(r))});
-    if(url.pathname===SYNC_DISCOVERY_PATH)return handleSyncDiscovery(request,response,issuerOf(request,secureRequest(request)));
+    if(url.pathname===SYNC_DISCOVERY_PATH)return handleSyncDiscovery(request,response,issuerOf(request,secureRequest(request)),{...(deps.config?.minCircleVersion!==undefined?{minCircleVersion:deps.config.minCircleVersion}:{}),components:[...hostedComponents(deps).values()]});
     if (isMcp) return handleMcp(request, response, mcpOptions, deps.config.limits.maxRequestBytes);
+    if (component !== null) return handleComponent(request, response, mcpOptions, deps.config.limits.maxRequestBytes, component);
+    if (isCircleLogin) return handleCircleLogin(request, response, { principals: deps.records.principals, sessions, ownOrigins: () => origins, maxRequestBytes: deps.config.limits.maxRequestBytes });
     if (oauthTarget(url.pathname)) return handleOAuth(request, response, url, oauthOptions, authorizeRefusal);
     if (url.pathname === '/console/rebuild' || url.pathname.startsWith('/console/rebuild/') || url.pathname.startsWith('/console/reset/status/') || url.pathname === '/console/admin/do/reset') return handleReset(request, response, url);
     if (url.pathname === '/console' || url.pathname.startsWith('/console/')) return handleConsole(request, response, url, consoleOptions);
@@ -460,6 +511,16 @@ export function createApp(deps: ServerDeps, options: AppOptions & BotAppTimeoutO
         options.botRetentionSweepIntervalMs ?? DEFAULT_BOT_RETENTION_SWEEP_INTERVAL_MS,
       );
       retentionTimer.unref();
+      const renewBotCredentials = () => {
+        renewalRound ??= botRenewal
+          .round()
+          .catch((error: unknown) => log(`续机器人宿主的凭据出错：${describeError(error)}`))
+          .finally(() => {
+            renewalRound = undefined;
+          });
+      };
+      renewalTimer = setInterval(renewBotCredentials, options.botRenewalIntervalMs ?? botDelegation.renewEveryMs);
+      renewalTimer.unref();
     }
     if (typeof deps.records?.vault?.has === 'function') {
       const reportChannelFailure = async (key: string, detail: string) => {
@@ -512,10 +573,13 @@ export function createApp(deps: ServerDeps, options: AppOptions & BotAppTimeoutO
       stopping = true;
       clearInterval(channelTimer);
       clearInterval(retentionTimer);
+      clearInterval(renewalTimer);
       await channelSync;
       await retentionSweep;
+      await renewalRound;
       // An event stream is a request in flight that never ends by itself.
       live.close();
+      closeResourceBroker(deps);
       const current = server;
       const listeners = [server, secureServer].filter((s): s is Server => s !== null);
       if (current !== null) {

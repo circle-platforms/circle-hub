@@ -219,6 +219,17 @@ export interface PlumbTiming {
   pause: (ms: number) => Promise<void>;
 }
 
+export interface PlumbResilienceHooks {
+  parseRetryAfterMs?: (header: string | string[] | undefined, nowMs: number) => number | null;
+  classifyStatus?: (status: number) => 'retry' | 'conflict_reread' | 'fast_fail';
+  computeDelayMs?: (attempt: number, retryAfterMs: number | null, nowMs: number) => number | null;
+  breaker?: {
+    allowRequest(key: string): { allowed: true } | { allowed: false; retryAfterMs: number; reason: string };
+    recordSuccess(key: string): void;
+    recordFailure(key: string, reason?: string): void;
+  };
+}
+
 export interface PlumbClientConfig {
   baseUrl: string;
   apiKey?: string;
@@ -236,6 +247,7 @@ export interface PlumbClientConfig {
   maxBodyBytes?: number;
   userAgent?: string;
   timing?: PlumbTiming;
+  resilience?: PlumbResilienceHooks;
 }
 
 export class PlumbHttpError extends Error {

@@ -7,7 +7,7 @@ import type {ActionBody} from '../records/api.ts';
 
 type Fixture=Awaited<ReturnType<typeof setup>>;
 async function independent(c:Fixture,ancestor?:string){
- const run=newId('run'),plan=newId('run'),detail=structuredClone(c.detail),original=c.runs.getRun.bind(c.runs);detail.run.run=run;detail.run.predecessor=plan;detail.latest!.result.run=run;detail.latest!.record=sha256Hex('synthetic independent validation '+run);detail.latest!.result.partitions.delivered[0].requirements[0].claims[0].statement.data!.plan_run=plan;
+ const run=newId('run'),plan=newId('run'),detail=structuredClone(c.detail),original=c.runs.getRun.bind(c.runs);detail.run.run=run;detail.run.predecessor=plan;detail.latest!.result.run=run;detail.latest!.record=sha256Hex('synthetic independent validation '+run);detail.latest!.result.partitions.accepted[0].requirements[0].claims[0].statement.data!.plan_run=plan;
  c.runs.getRun=async(by,id)=>id===run?detail:id===plan?{...detail,run:{...detail.run,run:plan,predecessor:ancestor}}:original(by,id);
  return {run,plan,detail};
 }

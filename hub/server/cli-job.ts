@@ -8,7 +8,8 @@ import { dirname, join, resolve, basename } from 'node:path';
 import { ExecutorNames, ExecutorRegistry, ExecutorSource, registrationMissing, observationHashes, staleWarrant, type DispatchService, type JobStatus } from '../dispatch/api.ts';
 import type { BuildKnowledge } from '../dispatch/api.ts';
 import {VariableInputError,referencesIn} from '../../contracts/src/variables.ts';
-import { isSha256, sha256Hex, VariableError, type Principal, type RecordsKit } from '../records/api.ts';
+import { currentExecutorDefinition, isAdmin, isSha256, sha256Hex, VariableError, type Principal, type RecordsKit } from '../records/api.ts';
+import type { LeaseService } from '../leases/api.ts';
 import { labelOf } from '../../contracts/generated/vocabulary.ts';
 import { ResourceAssignmentSubject, UserId } from '../../contracts/src/common.ts';
 import { CliError, UsageError } from './errors.ts';
@@ -59,6 +60,8 @@ export interface JobCommandSession {
   out(line: string): void;
   err(line: string): void;
   admin(): Promise<Principal>;
+  member?(): Promise<Principal>;
+  leases?(): Promise<Pick<LeaseService, 'registrations'>>;
   records(): Promise<RecordsKit>;
   hub(requireVaultKey?: boolean): Promise<{ dispatch: DispatchService | null; records: RecordsKit; executorRegistry: ExecutorRegistry; knowledge?: BuildKnowledge; deps?: { dispatch?: Pick<DispatchView, 'readiness'> }; registry?: PackVersionsInUse }>;
 }
@@ -68,7 +71,7 @@ async function service(s: JobCommandSession, requireKey = true): Promise<Dispatc
 function output(s: JobCommandSession, state: JobStatus): void {
   s.out(`阶段 ${state.phase}；码 ${state.outcome}（${labelOf('effect_outcome', state.outcome)}）；作业摘要 ${state.job}；冻结 ${Number(state.frozen)}；动作 ${state.events}`);
   if(state.qualifier_marks?.length)s.out('判定限定：'+state.qualifier_marks.map(mark=>labelOf('qualifier_mark',mark)).join('、'));
-  for (const round of state.rounds ?? []) s.out(`第 ${round.round} 轮 ${labelOf('dynamic_terminal', round.terminal)}${round.reason ? `；${labelOf('reason', round.reason)}` : ''}`);
+  for (const round of state.rounds ?? []) s.out(`第 ${round.round} 轮 ${labelOf('verdict', round.verdict)}${round.reason ? `；${labelOf('reason', round.reason)}` : ''}`);
   for(const request of state.requests ?? [])s.out(`待终结请求 ${request.id}；问题摘要 ${request.question_sha256 ?? '历史未记录'}；期限 ${request.deadline ?? '历史未记录'}`);
   if(state.marks?.length)s.out(`效果标记：${state.marks.map(mark=>labelOf('effect_mark',mark)).join('、')}`);
   if(state.disposition)s.out(`处置：${labelOf('disposition',state.disposition)}；决定人 ${state.decided_by ?? '未记录'}；时间 ${state.decided_at ?? '未记录'}`);
@@ -127,7 +130,7 @@ export async function executorCommand(s: JobCommandSession, args: readonly strin
   const fileCount = sub === 'add' ? 1 : sub === 'update' ? 2 : null;
   if (reference !== undefined && (fileCount === null || parsed.positionals.length !== fileCount - 1) || fileCount !== null && reference === undefined && parsed.positionals.length !== fileCount) throw new UsageError('定义文件和 --reference 必须且只能提供一种；引用只用于 add/update');
   if (reference !== undefined && (!reference.startsWith('src:') || !isSha256(reference.slice(4)))) throw new UsageError('上传引用须为 src:<完整摘要>');
-  const by = await s.admin();
+  const by = assignment && s.member ? await s.member() : await s.admin();
   const hub = await s.hub(sub === 'add' || sub === 'update'); const registry = hub.executorRegistry;
   if(sub==='name'){
     const result=await new ExecutorNames(hub.records).assign(by,parsed.positionals[0],parsed.positionals[1]);
@@ -136,14 +139,35 @@ export async function executorCommand(s: JobCommandSession, args: readonly strin
   if (assignment) {
     const current = await registry.readSource(parsed.positionals[0]);
     if (!current) throw new CliError('执行器不可用');
-    const recipient = parsed.values.team !== undefined
-      ? await hub.records.teams.get(by, await teamOf(hub.records.teams, by, parsed.values.team))
-      : UserId.safeParse(parsed.values.user).success ? await hub.records.principals.get(parsed.values.user!) : await hub.records.principals.findByName(parsed.values.user!);
+    if (!isAdmin(by)) {
+      if (!s.leases) throw new CliError('只有管理员或环境登记主人可以分享测试环境');
+      const registrations = await (await s.leases()).registrations('');
+      const owned = registrations.filter(row => row.owner === by.id).map(row => row.prefix);
+      if (!current.source.resources.length || !current.source.resources.every(res => owned.some(prefix => res.startsWith(prefix)))) {
+        throw new CliError('只有管理员或环境登记主人可以分享测试环境');
+      }
+    }
+    let recipient: { id: string; name: string } | null = null;
+    if (parsed.values.team !== undefined) {
+      const teamArg = parsed.values.team;
+      if (isAdmin(by)) {
+        recipient = await hub.records.teams.get(by, await teamOf(hub.records.teams, by, teamArg));
+      } else if (hub.records.teams.findForShare) {
+        const matched = await decided(() => hub.records.teams.findForShare!(by, teamArg));
+        if (matched.status === 'ambiguous') throw new UsageError(`有 ${matched.count} 个团队都叫「${teamArg.slice(0, 80)}」；请联系管理员在控制台处理`);
+        if (matched.status === 'not_found') throw new UsageError(`没有叫「${teamArg.slice(0, 80)}」的团队`);
+        recipient = matched.team;
+      }
+    } else {
+      recipient = UserId.safeParse(parsed.values.user).success ? await hub.records.principals.get(parsed.values.user!) : await hub.records.principals.findByName(parsed.values.user!);
+    }
     if (!recipient) throw new CliError(parsed.values.team !== undefined ? '团队不可用' : '账户不可用');
     const subject = ResourceAssignmentSubject.parse(recipient.id);
     if (sub === 'assign') await decided(() => hub.records.authorizations.assignResource(by, current.id, subject));
     else await decided(() => hub.records.authorizations.unassignResource(by, current.id, subject));
-    s.out(sub === 'assign' ? `测试环境 ${current.source.target} 已分配给 ${recipient.name}` : `已撤回测试环境 ${current.source.target} 给 ${recipient.name} 的分配`);
+    // The registration may write the environment's name through an ordinary variable: the answer names the environment, not the reference.
+    const environment = (await registry.get(current.id).then((found) => found?.definition.target, () => undefined)) ?? current.source.target;
+    s.out(sub === 'assign' ? `测试环境 ${environment} 已分配给 ${recipient.name}` : `已撤回测试环境 ${environment} 给 ${recipient.name} 的分配`);
     return 0;
   }
   if (sub === 'list' && !parsed.positionals.length) {
@@ -203,7 +227,7 @@ async function exportPrecheck(s: JobCommandSession, dispatch: DispatchService, j
   const definitionBytes = await (await s.records()).objects.get(binding.executor_digest);
   if (!definitionBytes) throw new Error('冻结的执行器定义不可读取');
   const { ExecutorDefinition } = await import('../dispatch/api.ts');
-  const definition = ExecutorDefinition.parse(JSON.parse(new TextDecoder().decode(definitionBytes)));
+  const definition = ExecutorDefinition.parse(currentExecutorDefinition(JSON.parse(new TextDecoder().decode(definitionBytes)), binding.executor_digest));
   const refs = [...new Set(events.filter(e => /^(?:precheck(?:\.[0-9]+)?|query|submit|probe\.[0-9]+\.[^.]+)\.response$/.test(String(e.body.detail.phase))).flatMap(e => e.body.inputs).filter(r => /^src:[a-f0-9]{64}$/.test(r)))];
   const by = await s.admin(); const records = await s.records(); let count = 0; const hashes: Array<Record<string, unknown>> = [];
   for (const reference of refs) {
@@ -246,7 +270,7 @@ export async function jobCommand(s: JobCommandSession, args: readonly string[]):
     s.out('只读诊断范围：第 3 款放行条件和租约覆盖；派发时仍须完整重核九款');
     for(const check of report.checks)s.out(JSON.stringify(check));
     for(const row of report.rows){s.out(JSON.stringify({row_sha256:row.row_sha256,applicable:row.applicable}));for(const check of row.checks)s.out(JSON.stringify(check));}
-    for(const gap of report.no_verdict)s.out(`无判定前提 ${gap.premise}；缺事实：${gap.missing_fact}；下一步：${gap.next_action}`);
+    for(const gap of report.unresolved)s.out(`无判定前提 ${gap.premise}；缺事实：${gap.missing_fact}；下一步：${gap.next_action}`);
     if(report.lease_coverage)s.out(JSON.stringify(report.lease_coverage));
     s.out(`放行条件满足 ${Number(report.satisfied)}`);
     const covered=report.lease_coverage?.satisfied;

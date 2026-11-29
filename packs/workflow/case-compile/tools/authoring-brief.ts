@@ -17,7 +17,7 @@ import { PRIOR_DEVICE_HISTORY_UNAVAILABLE_REASON, RECORDS_DIRECTORY,
   type PlumbBriefCandidateStep,
 } from '../functions/authoring-brief.ts';
 import { bedFacts, triggerTypesOf, type BedFacts } from '../functions/bed.ts';
-import { HISTORY_FILE, parseDeviceHistory, priorDeviceHistory, sessionCommandCount, stepCommands, unavailableHistory, type DeviceHistoryFile, type LocalCaseReturn, type PriorDeviceHistory } from '../functions/device-history.ts';
+import { HISTORY_FILE, olderHistoryFile, parseDeviceHistory, priorDeviceHistory, sessionCommandCount, stepCommands, unavailableHistory, type DeviceHistoryFile, type LocalCaseReturn, type PriorDeviceHistory } from '../functions/device-history.ts';
 import { parseManifest } from '../functions/manifest.ts';
 import { parseProfile } from '../functions/profile.ts';
 import { buildCaseIdSet, type PriorAttributionItem, type PriorRoundRecord } from '../functions/rework-history.ts';
@@ -46,7 +46,7 @@ const parameterOf = (data: unknown): { parameter?: { commands: string[]; name: s
 export async function readKnowledge(directory: string): Promise<BriefKnowledge | null> {
   let raw: string;
   try { raw = await readFile(join(directory, 'knowledge', 'nodes.jsonl'), 'utf8'); } catch (error) { if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return null; throw error; }
-  const [head, ...rows] = raw.split('\n').filter((line) => line.length > 0).map((line) => parsed('knowledge/nodes.jsonl', line));
+  const [head, ...rows] = raw.replace(/^\uFEFF/, '').split(/\r?\n/).filter((line) => line.length > 0).map((line) => parsed('knowledge/nodes.jsonl', line));
   if (!isRecord(head) || head.schema !== 'run-knowledge@1' || typeof head.root !== 'string') throw new CallFailure("invalid_parameters", 'knowledge/nodes.jsonl 不是运行下载写的手册和命令树', "重新下载该运行的知识根，保留 run-knowledge@1 首行及锁定 root");
   const nodes = new Map<string, BriefNode>();
   for (const row of rows) {
@@ -58,13 +58,14 @@ export async function readKnowledge(directory: string): Promise<BriefKnowledge |
         ...(typeof entry.kind === 'string' ? { kind: entry.kind } : {}), statement: entry.statement as string, reference: entry.reference as string,
         ...(typeof entry.applicability === 'string' && entry.applicability ? { applicability: entry.applicability } : {}),
         ...(Array.isArray(entry.fragments) ? { fragments: entry.fragments.filter((fragment): fragment is string => typeof fragment === 'string') } : {}),
+        ...(isRecord(entry.data) ? { data: entry.data } : {}),
         ...parameterOf(entry.data),
       })),
     });
   }
   const lines: BriefKnowledge['lines'] = new Map();
   for (const file of (await readdir(join(directory, 'knowledge'))).filter((name) => name.endsWith('.txt')).sort()) {
-    const text = (await readFile(join(directory, 'knowledge', file), 'utf8')).split('\n');
+    const text = (await readFile(join(directory, 'knowledge', file), 'utf8')).replace(/^\uFEFF/, '').split(/\r?\n/);
     const starts: Array<{ path: string; at: number }> = [];
     text.forEach((value, at) => { if (value.startsWith('# /')) { const path = canonicalPath(value.slice(2)); if (nodes.has(path)) starts.push({ path, at }); } });
     starts.forEach((start, order) => {
@@ -78,23 +79,41 @@ export async function readKnowledge(directory: string): Promise<BriefKnowledge |
 }
 
 export interface BriefReport { briefs: number; kept: number; without_record: number }
-export async function writeBriefs(directory: string): Promise<BriefReport> {
+export async function writeBriefs(directory: string, options: { indices?: readonly string[] } = {}): Promise<BriefReport> {
   const report: BriefReport = { briefs: 0, kept: 0, without_record: 0 };
-  const knowledge = await readKnowledge(directory);
-  if (!knowledge) return report;
+  const itemNames = options.indices !== undefined
+    ? [...new Set(options.indices)].filter((value) => /^\d+$/.test(value)).sort().map((value) => `${value}.json`)
+    : (await readdir(join(directory, 'items')).catch(() => [] as string[])).filter((value) => /^\d+\.json$/.test(value)).sort();
+  if (itemNames.length === 0) return report;
   const run = parsed('run.json', await readFile(join(directory, 'run.json'), 'utf8'));
-  const policy = policyOf(isRecord(run) ? run.command_policy : null);
-  const groups = isRecord(run) && Array.isArray(run.groups) ? run.groups.filter(isRecord) : [];
-  const bed = groups.map((group) => (isRecord(group.profile) && typeof group.profile.bed === 'string' ? group.profile.bed : null)).find((value) => value !== null) ?? null;
-  const runnerCleanup = (await loadOptionalBoundSources(directory, bed)).runnerCleanup;
   const present = new Set(await readdir(join(directory, 'briefs')).catch(() => [] as string[]));
   const late = readLateFile(directory, isRecord(run) && typeof run.run === 'string' ? run.run : undefined);
-  for (const name of (await readdir(join(directory, 'items'))).filter((value) => /^\d+\.json$/.test(value)).sort()) {
+  const pending: Array<{ index: string; item: unknown }> = [];
+  for (const name of itemNames) {
+    let itemRaw: string;
+    try { itemRaw = await readFile(join(directory, 'items', name), 'utf8'); } catch (error) {
+      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') continue;
+      throw error;
+    }
     const index = name.slice(0, -'.json'.length);
-    const item = withLate(parsed(`items/${name}`, await readFile(join(directory, 'items', name), 'utf8')), late);
-    const brief = authoringBrief(item, index, knowledge, policy, bed, runnerCleanup);
-    if (!brief) { report.without_record++; continue; }
+    const item = withLate(parsed(`items/${name}`, itemRaw), late);
+    if (!recompositionOf(item)) { report.without_record++; continue; }
     if (present.has(`${index}.md`)) { report.kept++; continue; }
+    pending.push({ index, item });
+  }
+  if (pending.length === 0) return report;
+  const knowledge = await readKnowledge(directory);
+  if (!knowledge) return report;
+  const runKnowledge: BriefKnowledge = isRecord(run) && Array.isArray(run.value_domains)
+    ? { ...knowledge, valueDomains: run.value_domains }
+    : knowledge;
+  const policy = policyOf(isRecord(run) ? run.command_policy : null);
+  const groups = isRecord(run) && Array.isArray(run.groups) ? run.groups.filter(isRecord) : [];
+  const bed = groups.map((group) => (typeof group.bed === 'string' ? group.bed : isRecord(group.profile) && typeof group.profile.bed === 'string' ? group.profile.bed : null)).find((value) => value !== null) ?? null;
+  const runnerCleanup = (await loadOptionalBoundSources(directory, bed)).runnerCleanup;
+  for (const { index, item } of pending) {
+    const brief = authoringBrief(item, index, runKnowledge, policy, bed, runnerCleanup);
+    if (!brief) { report.without_record++; continue; }
     await mkdir(join(directory, 'briefs'), { recursive: true, mode: 0o700 });
     await writeFile(join(directory, 'briefs', `${index}.md`), Buffer.from(brief.text), { flag: 'wx', mode: 0o600 });
     await mkdir(join(directory, RECORDS_DIRECTORY), { recursive: true, mode: 0o700 });
@@ -137,8 +156,9 @@ async function localCaseReturns(root: string, dir: string, autoid: string): Prom
 export async function loadPriorDeviceHistory(directory: string, autoid: string, cwd: string = process.cwd()): Promise<PriorDeviceHistory> {
   let raw: string;
   try { raw = await readFile(join(directory, HISTORY_FILE), 'utf8'); } catch { return unavailableHistory(PRIOR_DEVICE_HISTORY_UNAVAILABLE_REASON); }
-  let file: DeviceHistoryFile | null = null;
-  try { file = parseDeviceHistory(JSON.parse(raw)); } catch { file = null; }
+  let file: DeviceHistoryFile | null = null, older = false;
+  try { const value: unknown = JSON.parse(raw); older = olderHistoryFile(value); file = parseDeviceHistory(value); } catch { file = null; }
+  if (file === null && older) return unavailableHistory(`运行目录里的 ${HISTORY_FILE} 是升级前的包写的（里面的判定词是旧的），这版不读它，也不替它换算；用 download-run 重新取历次上机的返还（加 --replace 覆盖这份），再接着做。`);
   if (file === null) return unavailableHistory(`运行目录里的 ${HISTORY_FILE} 读不出来（不是 device-history@1）。`);
   if (!autoid) return unavailableHistory('这一条用例没有 autoid，对不上此前上机的报告行。');
   const root = realpathSync(cwd);
@@ -266,7 +286,7 @@ export async function loadRunStructuredContext(directory: string): Promise<RunSt
   const policy = policyOf(runRec.command_policy ?? null);
   const groups = Array.isArray(runRec.groups) ? runRec.groups.filter(isRecord) : [];
   const bedHint =
-    groups.map((g) => (isRecord(g.profile) && typeof g.profile.bed === 'string' ? g.profile.bed : null)).find((v) => v !== null) ?? null;
+    groups.map((g) => (typeof g.bed === 'string' ? g.bed : isRecord(g.profile) && typeof g.profile.bed === 'string' ? g.profile.bed : null)).find((v) => v !== null) ?? null;
 
   const { bedFactsData, triggerTypes, failureMarkers, runnerCleanup } = await loadOptionalBoundSources(directory, bedHint);
   const params = isRecord(runRec.parameters) ? runRec.parameters : {};
@@ -279,9 +299,13 @@ export async function loadRunStructuredContext(directory: string): Promise<RunSt
     exclusions,
   };
 
+  const runKnowledge: BriefKnowledge = Array.isArray(runRec.value_domains)
+    ? { ...knowledge, valueDomains: runRec.value_domains }
+    : knowledge;
+
   return {
     directory,
-    knowledge,
+    knowledge: runKnowledge,
     policy,
     runMeta,
     late: readLateFile(directory, runMeta.run || undefined),

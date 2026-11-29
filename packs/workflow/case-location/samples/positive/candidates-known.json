@@ -99,12 +99,12 @@
   },
   "expect": [
     {
-      "verdict": "support",
+      "verdict": "pass",
       "item": "24021",
       "tier": "advisory"
     },
     {
-      "verdict": "support",
+      "verdict": "pass",
       "item": "24022",
       "tier": "advisory"
     }

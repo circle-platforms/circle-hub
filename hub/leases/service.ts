@@ -57,11 +57,28 @@ export interface HolderSnapshot {
 export type RegistrationOutcome = { ok: true; prefix: string; owner: string } |
   { ok: false; code: 'LEASE_UNAVAILABLE'; message: string };
 
+/** What a non-administrator claims for himself: the prefix, the declared prefix it lies under, and the account that claims it. */
+export interface Claim {
+  prefix: string;
+  declaredPrefix: string;
+  owner: string;
+  by: string;
+}
+
+/**
+ * What the lease service cannot know and its caller can: whether a prefix is already somebody's by another way than a
+ * registration (the assembly knows the executors). It answers the sentence the claimant is told when the claim must not stand,
+ * or null when nothing known to the Hub stands in its way. It is asked for claims by non-administrators only.
+ */
+export type ClaimGuard = (claim: Claim) => Promise<string | null>;
+
 export interface ServiceOptions {
   /** The clock the service reads (never Date.now of the process); default: the database clock. */
   now?: () => Promise<Date>;
   /** The configured records store, sharing the lease transaction; defaults to the standard record limit. */
   records?: RecordStore;
+  /** Asked before a non-administrator's registration; without one, only the registrations themselves stand in his way. */
+  claimGuard?: ClaimGuard;
 }
 
 const KEY = /^[a-z0-9][a-z0-9:._/-]{0,199}$/;
@@ -92,9 +109,11 @@ export class LeaseService {
   readonly #db: Database;
   readonly #now: (tx?: PgTransaction) => Promise<Date>;
   readonly #records: RecordStore;
+  readonly #claimGuard: ClaimGuard | undefined;
 
   constructor(db: Database, options: ServiceOptions = {}) {
     this.#db = db;
+    this.#claimGuard = options.claimGuard;
     this.#records = options.records ?? createRecordStore(db, { maxRecordBytes: DEFAULT_LIMITS.maxRecordBytes, now: () => new Date() });
     this.#now = options.now ?? (async (tx?: PgTransaction) => (await db.query<{ now: Date }>('SELECT clock_timestamp()::timestamptz AS now',[],tx)).rows[0]!.now);
   }
@@ -164,6 +183,17 @@ export class LeaseService {
     }
     if (!isId('usr', input.owner) || !input.reason.trim() || (!input.admin && input.owner !== input.by)) {
       return { ok: false, code: 'LEASE_UNAVAILABLE', message: '登记须写有效用户和理由，普通用户只能登记给自己' };
+    }
+    // A claim by a non-administrator is asked of the guard first, outside the transaction: what it reads is not in the lease
+    // tables. A guard that cannot answer refuses (unknown is not "free"): nobody takes a name on the strength of a failed look.
+    if (!input.admin && this.#claimGuard !== undefined) {
+      let refusal: string | null;
+      try {
+        refusal = await this.#claimGuard({ prefix, declaredPrefix: input.declaredPrefix, owner: input.owner, by: input.by });
+      } catch {
+        return { ok: false, code: 'LEASE_UNAVAILABLE', message: '现在核对不了这个前缀有没有别人的登记，没有登记；稍后再试' };
+      }
+      if (refusal !== null) return { ok: false, code: 'LEASE_UNAVAILABLE', message: refusal };
     }
     return this.#db.transaction(async tx => {
       await this.#ownershipLock(tx);
@@ -259,6 +289,108 @@ export class LeaseService {
       await this.#appendAction(tx, 'force_release', lease, input.keys, holder, until, token, { by: input.by, reason: input.reason, previous_holders: holding.map(row=>({key:row.key,user:row.user_id,run:row.run_id})) });
       return { ok: true, lease, until, token };
     });
+  }
+
+  /** Active (unreleased, unexpired) lease rows currently held by `userId`. */
+  async activeForUser(userId: string, tx?: Transaction): Promise<Array<{ key: string; lease: string; run: string; expires_at: string | null }>> {
+    if (!isId('usr', userId)) return [];
+    const now = tx === undefined ? await this.#now() : await this.#nowIn(tx as PgTransaction);
+    const rows = await this.#db.query<Row>(
+      `SELECT key, lease_id, run_id, expires_at FROM leases
+       WHERE user_id = $1 AND released_at IS NULL AND (expires_at IS NULL OR expires_at > $2)
+       ORDER BY key`,
+      [userId, now],
+      tx,
+    );
+    return rows.rows.map((row) => ({
+      key: row.key,
+      lease: row.lease_id,
+      run: row.run_id,
+      expires_at: row.expires_at?.toISOString() ?? null,
+    }));
+  }
+
+  /** Atomically force-releases every active lease held by `userId` after `guard`, writing `force_release` action records. */
+  async releaseForUser(input: {
+    userId: string;
+    by: string;
+    reason: string;
+    tx?: Transaction;
+    guard?: (holding: Array<{ key: string; lease: string; run: string }>, tx: Transaction) => Promise<void>;
+  }): Promise<{ released: number; keys: string[] }> {
+    if (!input.reason.trim()) throw new Error('释放成员租约须写理由');
+    if (!isId('usr', input.userId)) return { released: 0, keys: [] };
+    return this.#db.transaction(async (tx) => {
+      await this.#ownershipLock(tx);
+      const now = await this.#nowIn(tx);
+      const rows = await this.#db.query<Row>(
+        `SELECT key, lease_id, run_id, user_id, token, acquired_at, expires_at, released_at
+         FROM leases WHERE user_id = $1 AND released_at IS NULL ORDER BY key FOR UPDATE`,
+        [input.userId],
+        tx,
+      );
+      const holding = rows.rows.filter((row) => row.expires_at === null || row.expires_at.getTime() > now.getTime());
+      await input.guard?.(holding.map((row) => ({ key: row.key, lease: row.lease_id, run: row.run_id })), tx);
+      if (holding.length === 0) return { released: 0, keys: [] };
+      const byLease = new Map<string, Row[]>();
+      for (const row of holding) {
+        await this.#db.query(`UPDATE leases SET released_at = $2, token = token + 1 WHERE key = $1 AND released_at IS NULL`, [row.key, now], tx);
+        const list = byLease.get(row.lease_id) ?? [];
+        list.push(row);
+        byLease.set(row.lease_id, list);
+      }
+      for (const [lease, group] of byLease) {
+        const groupKeys = group.map((row) => row.key);
+        const holder: Holder = { user: input.userId, run: group[0]!.run_id };
+        const token = group.reduce((max, row) => Math.max(max, Number(row.token)), 0) + 1;
+        const until = group[0]!.expires_at?.toISOString() ?? null;
+        await this.#appendAction(tx, 'force_release', lease, groupKeys, holder, until, token, {
+          by: input.by,
+          reason: input.reason,
+          previous_holders: group.map((row) => ({ key: row.key, user: row.user_id, run: row.run_id })),
+        });
+      }
+      return { released: holding.length, keys: holding.map((row) => row.key) };
+    }, input.tx);
+  }
+
+  /** Lease prefixes registered to `owner`. */
+  async ownedPrefixes(owner: string, tx?: Transaction): Promise<string[]> {
+    if (!isId('usr', owner)) return [];
+    const rows = await this.#db.query<{ prefix: string }>(
+      'SELECT prefix FROM lease_registrations WHERE owner = $1 ORDER BY prefix',
+      [owner],
+      tx,
+    );
+    return rows.rows.map((row) => row.prefix);
+  }
+
+  /** Atomically transfers every registered lease prefix owned by `from` to `to`, recording registration actions. */
+  async transferRegistrations(input: {
+    from: string;
+    to: string;
+    by: string;
+    reason: string;
+    tx?: Transaction;
+  }): Promise<string[]> {
+    if (!input.reason.trim()) throw new Error('转移租约登记须写理由');
+    if (!isId('usr', input.from) || !isId('usr', input.to) || input.from === input.to) return [];
+    return this.#db.transaction(async (tx) => {
+      await this.#ownershipLock(tx);
+      const now = await this.#nowIn(tx);
+      const rows = (
+        await this.#db.query<{ prefix: string; owner: string }>(
+          'SELECT prefix, owner FROM lease_registrations WHERE owner = $1 ORDER BY prefix FOR UPDATE',
+          [input.from],
+          tx,
+        )
+      ).rows;
+      for (const row of rows) {
+        await this.#db.query('UPDATE lease_registrations SET owner = $2 WHERE prefix = $1', [row.prefix, input.to], tx);
+        await this.#registrationAction(tx, 'register', row.prefix, input.to, input.from, input.by, input.reason, now);
+      }
+      return rows.map((row) => row.prefix);
+    }, input.tx);
   }
 
   /** The rows of the given keys as they stand (holder user and run, released, expiry), for the lineage check of

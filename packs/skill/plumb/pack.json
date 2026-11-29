@@ -1,15 +1,22 @@
 {
   "schema": "pack@1",
   "id": "plumb",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "kind": "skill",
   "title": "Plumb 判断客户端",
   "description": "在客户端查 Plumb 推理网关的模型与就绪状态、唤醒后端或提交判别题时使用；工具受 TLS 与主机锁定约束，另有供工作流内嵌的客户端模块，不代 Hub 调用模型。",
+  "embeds": [
+    {
+      "pack": "run-tools",
+      "version": "1.0.4",
+      "module": "http-resilience"
+    }
+  ],
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "5b83fef04b22c1c7ce0c62fbfd41ade3cd7435f55479db57b1c27034819efc90",
-      "size": 3235
+      "sha256": "d061201843ab6cb69cf6c1cad43a65205978380da3d3642b3d90f241cb8972c1",
+      "size": 1589
     },
     {
       "path": "examples/choice-node.json",
@@ -27,14 +34,19 @@
       "size": 380
     },
     {
+      "path": "functions/generated/skills/run-tools/http-resilience/index.ts",
+      "sha256": "65de3decf5a1b9d0bfd846e1de8c1a528cbcb90546ea28b751db69221b40df2d",
+      "size": 12097
+    },
+    {
       "path": "functions/modules/plumb-client/cache.ts",
       "sha256": "e83c2d3f6dfbf6b1cdf8e929de19c5afbc1a069efe068f6cb5a2b51663256f84",
       "size": 3217
     },
     {
       "path": "functions/modules/plumb-client/client.ts",
-      "sha256": "f52ae611acc389bbba683688372bfb41aac2c3418c6fe352442900d847db6191",
-      "size": 46123
+      "sha256": "e2e746c90e1123b7e05d0a01dcdfba776ebe3c5f5fe05fde8297c94f0a52aa68",
+      "size": 44495
     },
     {
       "path": "functions/modules/plumb-client/gateway-limits.ts",
@@ -53,8 +65,8 @@
     },
     {
       "path": "functions/modules/plumb-client/types.ts",
-      "sha256": "d009a4c7e0ef422ecc6a50e580a3f6af1ddc33b54e4a5d6349292e613a88dd61",
-      "size": 6753
+      "sha256": "63636260eb20ff9fac68e570f41b5a3591912272076e4cb604b15cbd6166b9ed",
+      "size": 7330
     },
     {
       "path": "skill.json",
@@ -68,8 +80,8 @@
     },
     {
       "path": "tools/plumb.ts",
-      "sha256": "675c9411c3434cbdfa80f3362e037656bbb1b903edcbab9bc3e5b30c5d530552",
-      "size": 15945
+      "sha256": "fec67af8c360ddc2941bd6617546aab981a694e1a429209836157100c08ca902",
+      "size": 16708
     }
   ]
 }

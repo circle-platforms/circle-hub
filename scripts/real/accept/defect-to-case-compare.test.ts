@@ -29,7 +29,7 @@ const submissionOf = (...drafts: unknown[]) => ({ run: 'run_x', items: [{ item: 
 const resultWith = (groundedClaims: unknown[], duplicateClaims: unknown[] = []) => ({
   schema: 'validation@1',
   partitions: {
-    satisfied: [
+    accepted: [
       {
         requirements: [
           { requirement: 'grounded', claims: groundedClaims },
@@ -40,9 +40,9 @@ const resultWith = (groundedClaims: unknown[], duplicateClaims: unknown[] = []) 
   },
 });
 
-const supportClaim = { statement: { text: '所有期望结果均具有对应引文依据，未引入无原文依据的数字、命令或开关状态', verdict: 'support' } };
-const refuteQuoteClaim = { statement: { text: '第 1 个起草用例第 1 个期望结果文字中包含数字“60”，但所附引文中未包含此数字', code: 'defect-to-case.unsupported_entity', verdict: 'refute' } };
-const dupClaim = (title: string) => ({ statement: { text: `起草用例“${title}”与已索引用例重复：文档 24110 节点 case-1“widget health interval pool1 5”（tree:ref）`, code: 'defect-to-case.duplicate_case', verdict: 'refute' } });
+const supportClaim = { statement: { text: '所有期望结果均具有对应引文依据，未引入无原文依据的数字、命令或开关状态', verdict: 'pass' } };
+const refuteQuoteClaim = { statement: { text: '第 1 个起草用例第 1 个期望结果文字中包含数字“60”，但所附引文中未包含此数字', code: 'defect-to-case.unsupported_entity', verdict: 'fail' } };
+const dupClaim = (title: string) => ({ statement: { text: `起草用例“${title}”与已索引用例重复：文档 24110 节点 case-1“widget health interval pool1 5”（tree:ref）`, code: 'defect-to-case.duplicate_case', verdict: 'fail' } });
 
 describe('draftsOf and the head overlap (report only, no verdict)', () => {
   test('drafts come from items[].slots.cases[].data', () => {
@@ -71,7 +71,7 @@ describe('the verbatim report reads the Hub’s claims, never re-judged', () => 
   test('all support: every quotation judged verbatim', () => {
     const comparison = computeComparison(docGold, submissionOf(draft('a', 'show health')), resultWith([supportClaim, supportClaim]));
     assert.equal(comparison.quotes.allVerbatim, true);
-    assert.equal(comparison.quotes.support, 2);
+    assert.equal(comparison.quotes.pass, 2);
     assert.match(renderComparison(comparison), /支持 2 条/);
   });
 
@@ -286,7 +286,7 @@ test('CLI exit codes follow known command disagreements and successful compariso
   t.mock.method(process.stdout,'write',()=>true);
   const manual=Buffer.from('SYNTHETIC_EXPECTATION');
   const digest=createHash('sha256').update(manual).digest('hex');
-  const files={gold:docGold,result:{partitions:{delivered:[{item:'74001',requirements:[{requirement:'commands',status:'satisfied'},{requirement:'grounded',status:'satisfied'}]}]}},run:{sources:[]}};
+  const files={gold:docGold,result:{partitions:{accepted:[{item:'74001',requirements:[{requirement:'commands',status:'satisfied'},{requirement:'grounded',status:'satisfied'}]}]}},run:{sources:[]}};
   for(const [name,value] of Object.entries(files))writeFileSync(join(dir,name),JSON.stringify(value));
   writeFileSync(join(dir,'manual'),manual);writeFileSync(join(dir,'commands'),'<commands><menu name="widget"><item name="set"><arguments><arg name="" type="U16"/></arguments></item></menu></commands>');
   for(const [value,expected] of [['5',0],['99999',1]] as const){
@@ -318,7 +318,7 @@ test('comparison rejects whitespace variants through the independent verbatim or
   const quoted = { ...draft('synthetic', 'show health'), expected: [{ text: '返回成功', quote: { reference: `src:${digest}/text@1/l/1-2`, text: '返回成功' } }] };
   const options = { sources: new Map([[digest, bytes]]), run: { sources: [] } };
   const report = computeComparison(docGold, submissionOf(quoted), {}, options).quoteOracle;
-  assert.equal(report.counts.refute, 1); assert.equal(report.expectedVerbatim, 0);
+  assert.equal(report.counts.fail, 1); assert.equal(report.expectedVerbatim, 0);
   quoted.expected[0].quote.text = 'set 100';
-  assert.equal(computeComparison(docGold, submissionOf(quoted), {}, options).quoteOracle.counts.refute, 1);
+  assert.equal(computeComparison(docGold, submissionOf(quoted), {}, options).quoteOracle.counts.fail, 1);
 });

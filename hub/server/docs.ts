@@ -68,7 +68,7 @@ export interface DocPutResult extends DocInfo {
 }
 
 export interface Docs {
-  put(admin: Principal, name: string, bytes: Uint8Array, options?: { fileName?: string; mediaType?: string }): Promise<DocPutResult>;
+  put(admin: Principal, name: string, bytes: Uint8Array, options?: { fileName?: string; mediaType?: string; note?: string }): Promise<DocPutResult>;
   list(): Promise<DocInfo[]>;
   show(name: string): Promise<DocInfo | null>;
   reader: ExternalReaderPort;
@@ -78,6 +78,12 @@ export interface DocsDeps {
   records: RecordsKit;
   workflows: WorkflowStore;
   now?: () => Date;
+  /**
+   * Why this account may not read this named document though a run of his could: a document that belongs to somebody's environment is
+   * read only by those who may use it (assemble/environment-documents.ts). Null when nothing restricts it; absent, nothing does.
+   * Administrators are not asked.
+   */
+  restriction?: (name: string, reader: Principal) => Promise<string | null>;
 }
 
 const MEDIA_BY_SUFFIX: ReadonlyArray<[string, string]> = [
@@ -115,7 +121,7 @@ export function createDocs(deps: DocsDeps): Docs {
   const { records } = deps;
   const now = deps.now ?? (() => new Date());
 
-  async function put(admin: Principal, name: string, bytes: Uint8Array, options: { fileName?: string; mediaType?: string } = {}): Promise<DocPutResult> {
+  async function put(admin: Principal, name: string, bytes: Uint8Array, options: { fileName?: string; mediaType?: string; note?: string } = {}): Promise<DocPutResult> {
     if (!isAdmin(admin)) throw new DocsError(`没有叫 ${name.slice(0, 80)} 的命名文档`);
     if (!DOC_NAME.test(name)) throw new DocsError(`命名文档的名字要写成小写字母开头的字母、数字或连字符，1 到 64 个字符：${name.slice(0, 80)}`);
     if (!(bytes instanceof Uint8Array)) throw new TypeError('bytes must be a Uint8Array');
@@ -138,7 +144,7 @@ export function createDocs(deps: DocsDeps): Docs {
     });
     for (let attempt = 0; ; attempt++) {
       const before = attempt === 0 ? current : await records.pointers.get(pointer);
-      const moved = await records.pointers.move({ name: pointer, expected: before?.target ?? null, next: sha256, by: admin, component: COMPONENT });
+      const moved = await records.pointers.move({ name: pointer, expected: before?.target ?? null, next: sha256, by: admin, component: COMPONENT, ...(options.note === undefined ? {} : { note: options.note.slice(0, 500) }) });
       if (moved.moved) {
         return { name, sha256, size: bytes.byteLength, version: moved.pointer.version, created: true, findings: stored.body.scan.findings.length, ...(before ? { previous: before.target } : {}) };
       }
@@ -221,12 +227,14 @@ export function createDocs(deps: DocsDeps): Docs {
         ...(includeOptions ? { options: options.slice(0, 20), options_coverage: { examined: Math.min(total, 20), ...(complete ? { total } : {}), complete: complete && total <= 20, ...(!complete || total > 20 ? { note: '仅列出本次已经核验可读的部分名称' } : {}) } } : {}),
       } };
     };
-    const forbidden = (why: string): ExternalRead => ({ ok: false, id: bare, reason: `${why}；${neutral}`, inputError: { code: 'SOURCE_NOT_PERMITTED', message: `命名文档 ${parsed.name} 存在，你没有读取权限：${why}`, fix: '经你自己的、工作流声明了命名文档输入的运行读取它；没有这样的工作流时请管理员分配' } });
+    const forbidden = (why: string, fix = '经你自己的、工作流声明了命名文档输入的运行读取它；没有这样的工作流时请管理员分配'): ExternalRead => ({ ok: false, id: bare, reason: `${why}；${neutral}`, inputError: { code: 'SOURCE_NOT_PERMITTED', message: `命名文档 ${parsed.name} 存在，你没有读取权限：${why}`, fix } });
     const lost = (message: string): ExternalRead => ({ ok: false, id: bare, reason: message, inputError: { code: 'SOURCE_INTEGRITY_UNPROVEN', message, fix: '请管理员从备份恢复这份命名文档后重读' } });
     const pointer = await records.pointers.get(docPointerName(parsed.name));
     if (pointer === null) return absent(`Hub 里没有命名文档 ${parsed.name}${await readable(parsed.name)}`);
     const why = await denial();
     if (why !== null) return forbidden(why);
+    const restricted = isAdmin(principal) || deps.restriction === undefined ? null : await deps.restriction(parsed.name, principal);
+    if (restricted !== null) return forbidden(restricted, '请这套环境的主人把环境分享给你，或请管理员把它分配给你');
     const target = parsed.sha256 ?? pointer.target;
     if (parsed.sha256 !== null && target !== pointer.target && !(await documentRevisions(records.pointers, parsed.name)).has(target)) {
       return absent(`命名文档 ${parsed.name} 没有过这份摘要的内容`, '要读当前版本就不写 @ 和后面的部分；要读某一版，@ 后面写这份命名文档做过的那一版的 64 位摘要');
@@ -326,7 +334,7 @@ export function createDocs(deps: DocsDeps): Docs {
 export function routeDocs(docs: ExternalReaderPort, other: ExternalReaderPort): ExternalReaderPort {
   const ours = (id: string): boolean => typeof id === 'string' && id.startsWith('doc:');
   return {
-    accepts: (id) => (ours(id) ? docs.accepts(id) : other.accepts(id)),
+    accepts: (id, context) => (ours(id) ? docs.accepts(id, context) : other.accepts(id, context)),
     read: (id, context) => (ours(id) ? docs.read(id, context) : other.read(id, context)),
   };
 }

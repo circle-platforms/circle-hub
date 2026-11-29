@@ -1,7 +1,7 @@
 import { diagnoseRecordsSchema } from '../records/api.ts';
 import { isAdmin } from '../records/api.ts';
 import { BUILTIN_COMMANDS, RESERVED_DESCRIPTIONS } from './command-registry.ts';
-import {deletionCheck,deleteMember,DELETION_EFFECT,handoverLines} from './member-deletion.ts';
+import {deletionCheck,deleteMember,DELETION_EFFECT,handoverLines,assetHandoverLines,attachLeaseHandover} from './member-deletion.ts';
 // `circle-hub <command>`: the server's commands. main(argv) returns the exit code and never runs on import (bin/circle-hub
 // calls it). Platform commands go to hub/platform's runPlatformCommand; serve is main.ts; user, token, logs and run need only
 // records (run show the assembly module's command-time assembly; run list the same records, administrator only); pack,
@@ -13,13 +13,16 @@ import {deletionCheck,deleteMember,DELETION_EFFECT,handoverLines} from './member
 // terminal (stored text may come from users' documents), and never shows a secret: a token is printed once, when it is
 // issued, and never again.
 import { readFile, writeFile } from 'node:fs/promises';
-import { isAbsolute, resolve } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { PARTITION, PERMISSION_ROLE, isPermissionRole, labelOf, uiLabelOf, type PermissionRole } from '../../contracts/generated/vocabulary.ts';
+import { DELIVERY_DISPOSITION, PERMISSION_ROLE, isPermissionRole, labelOf, uiLabelOf, type PermissionRole } from '../../contracts/generated/vocabulary.ts';
 import { HubConfigError, HubEnvironmentError, assertNoRetiredEnvironment, type HubConfig } from '../config/index.ts';
 import { DEFAULT_EVENT_LIMIT, DEFAULT_SINCE_MS, MAX_EVENT_LIMIT, eventLines, healthLines, healthReader, parseSince, type HealthReader } from '../health/api.ts';
 import { PLATFORM_COMMANDS, hubKeyProvider, isPlatformCommand, liveKeyPipe, platformCommands } from '../platform/api.ts';
 import { Database, createPool } from '../records/api.ts';
+import { activeDispatchJobsForUser } from '../dispatch/api.ts';
+import { LeaseService } from '../leases/api.ts';
+import { createPackRegistry } from '../runs/api.ts';
 import { RecordsError, openRecords, type CallLogLine, type Principal, type RecordsKit, type User } from '../records/api.ts';
 import type { AssemblyModule, CliCommand, CliContext, CliIo, RegisterCommand, ServerDeps } from './api.ts';
 import { OPERATOR_TOKEN_VARIABLE, takeEnvironmentToken, type OperatorTokenStore } from './assemble/operator-token.ts';
@@ -197,8 +200,40 @@ export async function userCommand(args: readonly string[], ctx: CliContext, opti
     const act = await (await tokenRules(options)).act(ctx);
     const kit = await ctx.records();
     const user = await requireUser(kit, positionals[0]);
-    const changed = await kit.principals.setDisabled(act.admin, user.id, sub === 'disable');
-    out(io, `${changed.name}（${changed.id}）${labelOf('account_status', changed.disabled ? 'disabled' : 'enabled')}${changed.disabled ? '：它的令牌立即失效' : ''}`);
+    let releasedKeys: string[] = [];
+    let changed: User;
+    if (sub === 'disable') {
+      const leaseDb = new Database(createPool(ctx.config().database, 2));
+      try {
+        const leases = new LeaseService(leaseDb, { records: kit.store, ...(options.now ? { now: async () => options.now!() } : {}) });
+        changed = await kit.principals.setDisabled(act.admin, user.id, true, {
+          beforeDisable: async (target, tx) => {
+            const released = await leases.releaseForUser({
+              userId: target.id,
+              by: act.admin.id,
+              reason: '停用账户自动释放持有的租约',
+              tx,
+              guard: async (holding) => {
+                const jobs = await activeDispatchJobsForUser(kit.store, target.id, holding.map((row) => row.key), tx);
+                if (jobs.length) {
+                  throw new CliError(
+                    `作业 ${jobs.join('、')} 还没有终态或仍待处置，停用账户不能停止网关上的远程作业`,
+                    '等这些作业结束，或用 circle-hub job status 查看并用 job dispose 处置后再停用',
+                  );
+                }
+              },
+            });
+            releasedKeys = released.keys;
+          },
+        });
+      } finally {
+        await leaseDb.end();
+      }
+    } else {
+      changed = await kit.principals.setDisabled(act.admin, user.id, false);
+    }
+    const leaseNote = releasedKeys.length ? `；已自动释放 ${releasedKeys.length} 个租约（${releasedKeys.join('、')}）` : '';
+    out(io, `${changed.name}（${changed.id}）${labelOf('account_status', changed.disabled ? 'disabled' : 'enabled')}${changed.disabled ? `：它的令牌立即失效${leaseNote}` : ''}`);
     if (changed.disabled) await sayIfLost(io, act);
     return 0;
   };
@@ -240,14 +275,38 @@ export async function userCommand(args: readonly string[], ctx: CliContext, opti
     return 0;
   },
     'delete': async () => {
-    const {values,positionals}=parse(rest,{'dry-run':{type:'boolean'},json:{type:'boolean'},confirm:{type:'boolean'},'operation-id':{type:'string'},'expected-state':{type:'string'},epoch:{type:'string'},as:{type:'string'}},1);noAs(values.as);
+    const {values,positionals}=parse(rest,{'dry-run':{type:'boolean'},json:{type:'boolean'},confirm:{type:'boolean'},'operation-id':{type:'string'},'expected-state':{type:'string'},epoch:{type:'string'},'handover-to':{type:'string'},as:{type:'string'}},1);noAs(values.as);
     const member=positionals[0];if(!/^usr_[0-9a-z]{26}$/.test(member))throw new UsageError('永久删除须使用成员编号，不能使用名字');
     if(values.confirm&&values['dry-run'])throw new UsageError('检查与确认不能同时执行');
     const by=await operatorOf(ctx,options),kit=await ctx.records();
-    if(!values.confirm){const check=await deletionCheck(kit,by,member);if(values.json)io.stdout(JSON.stringify(check));else{out(io,DELETION_EFFECT);out(io,`清除范围：记录 ${check.preview.counts.records}，载荷 ${check.preview.counts.payloads}，原件 ${check.preview.counts.objects}，来源确认 ${check.preview.counts.attributions}，归档登记 ${check.preview.counts.archives}，私人版本 ${check.preview.counts.private_versions}，机器人私聊附件 ${check.preview.bot_files.count} 份（${check.preview.bot_files.bytes} 字节）`);for(const line of handoverLines(check.preview))out(io,line);io.stdout(check.command);}return 0;}
-    if(!values['operation-id'])throw new UsageError('确认须带上检查结果中的 --operation-id');
-    const receipt=await deleteMember(kit,by,member,values['operation-id'],values['expected-state'],values.epoch);
-    if(values.json)io.stdout(JSON.stringify(receipt));else out(io,`${labelOf('account_status','deleted')}（${member}）；私人内容已清除，私人工作流和技能按检查结果转给执行删除的管理员，审计记录 ${receipt.record}`);return 0;
+    const handoverTo=values['handover-to']!==undefined?(await requireUser(kit,values['handover-to'])).id:undefined;
+    createPackRegistry({records:kit,extractDir:join(kit.config.dataDir,'packs'),...(options.now?{now:options.now}:{})});
+    const leaseDb=new Database(createPool(ctx.config().database,2));
+    try{
+      const leases=new LeaseService(leaseDb,{records:kit.store,...(options.now?{now:async()=>options.now!()}:{})});
+      attachLeaseHandover(kit,leases);
+      if(!values.confirm){
+        const check=await deletionCheck(kit,by,member,handoverTo===undefined?undefined:{handoverTo});
+        if(values.json)io.stdout(JSON.stringify(check));
+        else{
+          out(io,DELETION_EFFECT);
+          out(io,`清除范围：记录 ${check.preview.counts.records}，载荷 ${check.preview.counts.payloads}，原件 ${check.preview.counts.objects}，来源确认 ${check.preview.counts.attributions}，归档登记 ${check.preview.counts.archives}，私人版本 ${check.preview.counts.private_versions}，机器人私聊附件 ${check.preview.bot_files.count} 份（${check.preview.bot_files.bytes} 字节）`);
+          if(check.preview.handover_to){
+            const receiver=await kit.principals.get(check.preview.handover_to);
+            const basis=check.preview.handover_source==='explicit'?'指定的接收管理员':'最早在职管理员';
+            out(io,`交接接收人：${receiver?.name??check.preview.handover_to}（${check.preview.handover_to}，${basis}）`);
+          }
+          for(const line of [...handoverLines(check.preview),...assetHandoverLines(check.preview)])out(io,line);
+          io.stdout(check.command);
+        }
+        return 0;
+      }
+      if(!values['operation-id'])throw new UsageError('确认须带上检查结果中的 --operation-id');
+      const receipt=await deleteMember(kit,by,member,values['operation-id'],values['expected-state'],values.epoch,handoverTo===undefined?undefined:{handoverTo});
+      if(values.json)io.stdout(JSON.stringify(receipt));
+      else out(io,`${labelOf('account_status','deleted')}（${member}）；私人内容已清除，私人工作流和技能、团队包与租约前缀登记按检查结果转给接收管理员，活动租约已释放，审计记录 ${receipt.record}`);
+      return 0;
+    }finally{await leaseDb.end();}
   },
     'password-reset': async () => {
     const { values, positionals } = parse(rest, { as: { type: 'string' } }, 1);
@@ -273,6 +332,23 @@ export async function userCommand(args: readonly string[], ctx: CliContext, opti
     out(io, `已把 ${user.name}（${user.id}）改名为 ${renamed.name}；登录控制台和 --as 从现在起用新名字，旧名字不再可用；记录按成员编号引用，不受影响`);
     return 0;
   },
+    'set-role': async () => {
+    const { values, positionals } = parse(rest, { as: { type: 'string' } }, 2);
+    noAs(values.as);
+    const role = positionals[1];
+    if (!isPermissionRole(role)) throw new UsageError(`角色只能是 ${PERMISSION_ROLE.map((code) => `${code}（${roleText(code)}）`).join('、')}`);
+    const act = await (await tokenRules(options)).act(ctx);
+    const kit = await ctx.records();
+    const user = await requireUser(kit, positionals[0]);
+    if (user.role === role) {
+      out(io, `${user.name}（${user.id}）现在已经是${roleText(role)}`);
+      return 0;
+    }
+    const changed = await kit.principals.setRole(act.admin, user.id, role);
+    out(io, `已将 ${changed.name}（${changed.id}）的角色改为${roleText(changed.role)}；现有会话与客户端令牌保持有效，自下一次请求起按新角色鉴权`);
+    if (changed.role !== 'admin') await sayIfLost(io, act);
+    return 0;
+  },
     'invite': async () => {
     const { values, positionals } = parse(rest, { as: { type: 'string' } }, 1);
     noAs(values.as);
@@ -287,7 +363,7 @@ export async function userCommand(args: readonly string[], ctx: CliContext, opti
   },
   };
   const handler = sub !== undefined && Object.hasOwn(handlers, sub) ? handlers[sub] : undefined;
-  if (handler === undefined) throw new UsageError('user 的子命令是 create、list、disable、enable、rename、delete、password-reset 或 invite');
+  if (handler === undefined) throw new UsageError('user 的子命令是 create、list、disable、enable、rename、set-role、delete、password-reset 或 invite');
   return handler();
 }
 
@@ -563,7 +639,7 @@ export async function runCommand(args: readonly string[], ctx: CliContext, optio
   else {
     out(io, (latest.result.system_input?'系统交付；':'')+countsLine(latest.result.acceptance, latest.result.acceptance === 'accepted' ? latest.result.partitions : undefined));
     if(latest.result.system_input)out(io,'系统交付输入摘要 '+latest.result.submission+'；来源 '+latest.result.system_input);
-    for (const p of PARTITION) for (const item of latest.result.partitions[p]) out(io, `- ${labelOf('partition', p)} ${item.item} ${item.label}`);
+    for (const p of DELIVERY_DISPOSITION) for (const item of latest.result.partitions[p]) out(io, `- ${uiLabelOf('delivery_disposition', p)} ${item.item} ${item.label}`);
   }
   return 0;
 }

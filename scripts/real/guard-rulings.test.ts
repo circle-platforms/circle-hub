@@ -100,9 +100,11 @@ test('decision 179: the recompose run and a case-compile plan run are opened onl
       assert.equal(recompose.decision, 'deny', profile);
       assert.match(JSON.stringify(recompose), /用例重组运行只经开运行工具开/);
       assert.match(JSON.stringify(recompose), /open-compile\.ts/);
+      assert.match(JSON.stringify(recompose), /case-compile:compile-flow/);
       const plan = await start({ pack: 'case-compile', predecessor: 'run_01synthetic', inputs: {} });
       assert.equal(plan.decision, 'deny', profile);
       assert.match(JSON.stringify(plan), /脚本编写运行只经开运行工具开/);
+      assert.match(JSON.stringify(plan), /case-compile:compile-flow/);
       const merge = await start({ pack: 'case-compile', predecessor: 'run_01synthetic', parameters: { plan_run: 'run_01synthetic' }, inputs: {} });
       assert.notEqual(merge.decision, 'deny', `${profile}: a merge run starts as before`);
       const bed = await start({ pack: 'test-bed', parameters: { action: 'acquire' }, inputs: {} });

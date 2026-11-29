@@ -5,15 +5,15 @@ import { readNotes, resultLine, type CaseNote, type CaseOutcome, type ReportInpu
 import { replyText } from '../tools/assemble-delivery.ts';
 
 const FILES = ['case.xlsx', 'delivery_report.md', 'unsuccessful_cases.md', 'delivery.json'];
-const passed = (autoid: string): CaseOutcome => ({ autoid, status: 'delivered', history: [{ ordinal: 1, run: 'first', job: 'first', terminal: 'pass' }] });
-const thrice: CaseOutcome = { autoid: 'b', status: 'failed', closing: 'authoring_failure', rounds: 3, history: [1, 2, 3].map((ordinal) => ({ ordinal, run: `run-${ordinal}`, job: 'job', terminal: 'fail' })) };
+const passed = (autoid: string): CaseOutcome => ({ autoid, status: 'accepted', history: [{ ordinal: 1, run: 'first', job: 'first', verdict: 'pass' }] });
+const thrice: CaseOutcome = { autoid: 'b', status: 'failed', closing: 'authoring_failure', rounds: 3, history: [1, 2, 3].map((ordinal) => ({ ordinal, run: `run-${ordinal}`, job: 'job', verdict: 'fail' })) };
 function input(cases: CaseOutcome[], notes: Record<string, CaseNote> = {}, scope?: ScopeSummary): ReportInput {
   const count = (status: CaseOutcome['status']) => cases.filter((outcome) => outcome.status === status).length;
   return {
     name: 'synthetic', generatedAt: '2026-11-21 09:00', build: null, notes: { cases: notes }, excluded: [], logs: {},
     originals: { a: { title: '合成甲', lines: [] }, b: { title: '合成乙', lines: [] }, c: { title: '合成丙', lines: [] } },
-    assembly: { cases, pass: null, unsuccessful: null, totals: { cases: cases.length, delivered: count('delivered'), failed: count('failed'), unsettled: count('unsettled'), unrun: count('unrun') } },
-    files: { pass: count('delivered') ? { sha256: 'a'.repeat(64) } : null, unsuccessful: null },
+    assembly: { cases, pass: null, unsuccessful: null, totals: { cases: cases.length, accepted: count('accepted'), failed: count('failed'), unsettled: count('unsettled'), unrun: count('unrun') } },
+    files: { pass: count('accepted') ? { sha256: 'a'.repeat(64) } : null, unsuccessful: null },
     ...(scope ? { scope } : {}),
   };
 }
@@ -33,7 +33,7 @@ test('a case that did not succeed has one line: what happened and why, the model
     '- 原始用例 b 合成乙：上机 3 次、写过 3 版自动化用例，都没有通过。原因（模型的分析）：设备拒绝了作者写的名字。',
     '',
     `失败用例的详细说明：${join('/out', 'unsuccessful_cases.md')}`,
-    `失败用例的 Excel（没有整卷上机验证）：${join('/out', 'unsuccessful_cases.xlsx')}`,
+    `失败用例的 Excel（这份 Excel 没有上机验证）：${join('/out', 'unsuccessful_cases.xlsx')}`,
     `交付报告：${join('/out', 'delivery_report.md')}`,
   ]);
   const long = '合成说明'.repeat(60);

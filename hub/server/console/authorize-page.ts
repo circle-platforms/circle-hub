@@ -18,6 +18,14 @@ import {
   type ConsoleOptions, sendHtml, redirect, anonymous, forbidden, sameOrigin, formOf,
 } from './console-http.ts';
 
+async function readAuthorizeForm(request: IncomingMessage, response: ServerResponse, options: ConsoleOptions, originMsg: string, formatMsg: string, checkCsrf: (f: URLSearchParams) => boolean, expiredMsg: string): Promise<URLSearchParams | null> {
+  if (!sameOrigin(request, options.ownOrigins())) { request.resume(); forbidden(response, originMsg); return null; }
+  const form = await formOf(request);
+  if (form === 'aborted') { response.destroy(); return null; }
+  if (typeof form === 'string' || !checkCsrf(form)) { forbidden(response, typeof form === 'string' ? formatMsg : expiredMsg); return null; }
+  return form;
+}
+
 export function authorizeRefusal(response: ServerResponse, status: number, message: string): void {
   sendHtml(response, status, refusedPage(message));
 }
@@ -51,13 +59,8 @@ export async function authorizePage(request: IncomingMessage, response: ServerRe
     request.resume();
     return sendHtml(response, 405, page(anonymous('方法不允许'), html`<p>只接受 GET 和 POST</p>`), { allow: 'GET, POST' });
   }
-  if (!sameOrigin(request, options.ownOrigins())) {
-    request.resume();
-    return forbidden(response, '连接确认表单只能从本控制台的页面提交');
-  }
-  const form = await formOf(request);
-  if (form === 'aborted') return void response.destroy();
-  if (typeof form === 'string' || form.get('csrf') !== open.csrf) return forbidden(response, '表单已过期或不是本控制台发出的，请在客户端中重新连接');
+  const form = await readAuthorizeForm(request, response, options, '连接确认表单只能从本控制台的页面提交', '表单已过期或不是本控制台发出的，请在客户端中重新连接', (f) => f.get('csrf') === open.csrf, '表单已过期或不是本控制台发出的，请在客户端中重新连接');
+  if (form === null) return;
   const step = form.get('step');
   if (step === 'decide' && open.decision !== null) {
     const decided = await open.decision;
@@ -98,7 +101,7 @@ export async function authorizePage(request: IncomingMessage, response: ServerRe
       open.invitation = null;
       return { status: 409, error: `邀请码已失效（已使用、已过期，或账号${uiLabelOf('account_status', 'disabled')}）：请管理员重新签发` };
     }
-    const consented: readonly TokenScope[] = (await isBotEnabled(options.deps.records?.vault)) && (open.requestedScopes ?? []).includes('bot') && form.get('scope_bot') === '1' ? ['bot'] : [];
+    const consented: readonly TokenScope[] = [];
     if (open.device !== null) {
       if (!store!.decideDevice(open, named.id, consented)) return deviceGone;
       options.log(`标准授权：客户端 ${open.client.id}（${open.client.name}）获设备码授权，账号 ${named.id}`);
@@ -134,15 +137,11 @@ export async function devicePage(request: IncomingMessage, response: ServerRespo
     request.resume();
     return sendHtml(response, 405, page(anonymous('方法不允许'), html`<p>只接受 GET 和 POST</p>`), { allow: 'GET, POST' });
   }
-  if (!sameOrigin(request, options.ownOrigins())) {
-    request.resume();
-    return forbidden(response, '设备码表单只能从本控制台的页面提交');
-  }
-  const form = await formOf(request);
-  if (form === 'aborted') return void response.destroy();
-  if (typeof form === 'string') return forbidden(response, '设备码请求的格式不对');
-  const nonce = form.get('csrf') ?? '';
-  if (nonce.length === 0 || cookiesOf(request).get(secure ? SECURE_DEVICE_COOKIE : DEVICE_COOKIE) !== nonce || !options.sessions.takeNonce(nonce, secure)) return forbidden(response, '表单已过期或不是本控制台发出的，请重新打开设备码页面');
+  const form = await readAuthorizeForm(request, response, options, '设备码表单只能从本控制台的页面提交', '设备码请求的格式不对', (f) => {
+    const n = f.get('csrf') ?? '';
+    return n.length > 0 && cookiesOf(request).get(secure ? SECURE_DEVICE_COOKIE : DEVICE_COOKIE) === n && options.sessions.takeNonce(n, secure);
+  }, '表单已过期或不是本控制台发出的，请重新打开设备码页面');
+  if (form === null) return;
   const typed = (form.get('user_code') ?? '').trim().slice(0, 64);
   const peer = peerOf(request);
   if (!options.sessions.takeLoginAttempt('device:' + peer, MAX_DEVICE_CODE_ATTEMPTS)) return show(429, '', '设备码输入次数过多，请在 15 分钟后重试');

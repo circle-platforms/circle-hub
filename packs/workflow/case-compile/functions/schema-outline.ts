@@ -33,9 +33,9 @@ export function schemaOutline(schema: unknown, path = 'data'): string[] {
     if (!isRecord(node)) { lines.push(`${indent}${head}任意`); return; }
     if (head && !head.startsWith('·')) {
       const whole = head + JSON.stringify(node);
-      const first = whole.length > 150 ? seen.get(whole) : undefined;
+      const first = whole.length > 50 ? seen.get(whole) : undefined;
       if (first) { lines.push(`${indent}${head}同 ${first}`); return; }
-      if (whole.length > 150) seen.set(whole, at);
+      if (whole.length > 50) seen.set(whole, at);
     }
     const options = alternatives(node);
     if (options) {

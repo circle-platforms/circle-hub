@@ -2,13 +2,13 @@ import { createHash } from 'node:crypto';
 import type { DispatchNote } from '../dispatch/api.ts';
 import { viewIdExample } from '../knowledge/api.ts';
 import { z } from 'zod';
-import { CALL_ERROR_CATEGORY, CHECK_TIER, DYNAMIC_TERMINAL, LAYER, PARTITION, REQUIREMENT_STATUS, STATIC_TERMINAL, UNSATISFIED_REASON, labelOf, isReason, isKnowledgeEntryStatus, type KnowledgeEntryStatus, type Layer, type Partition, type Reason, type SourceRole } from '../../contracts/generated/vocabulary.ts';
+import { CALL_ERROR_CATEGORY, CHECK_TIER, DELIVERY_DISPOSITION, LAYER, REQUIREMENT_STATUS, UNSATISFIED_REASON, VERDICT, labelOf, isReason, isKnowledgeEntryStatus, type DeliveryDisposition, type KnowledgeEntryStatus, type Layer, type Reason, type SourceRole } from '../../contracts/generated/vocabulary.ts';
 import type { Claim } from '../../contracts/src/claim.ts';
 import type { ProtocolError } from '../../contracts/src/common.ts';
 import { ItemProjection, type PackSummary, type RequirementSummary, type RunSummary, type SlotSchema } from '../../contracts/src/run.ts';
 import { Submission } from '../../contracts/src/submission.ts';
 import { StartRunInput, type GetNodesOutput, type ListTaskPacksOutput, type ResolveReferenceOutput, type StartRunOutput, type SubmitResultOutput, type UploadFileOutput } from '../../contracts/src/tools.ts';
-import { PartitionCounts, StoredValidationResult, StoredPartitionItem, Partitions, ValidationResult, partitionCountsOf, isUnknownTerminal, type ItemResult, type RequirementResult } from '../../contracts/src/validation.ts';
+import { DeliveryCounts, StoredValidationResult, StoredPartitionItem, DeliveryDispositions, ValidationResult, deliveryCountsOf, isUnknownVerdict, type ItemResult, type RequirementResult } from '../../contracts/src/validation.ts';
 import { oneLine, type Entry, type Omission } from './budget.ts';
 import { MODEL_LABELS, NOT_APPLICABLE, coverageText, terminalLabel, terminalSymbol, userClaimText, userVerdict, userReason, userNextStep, USER_DECIDER, USER_REASON, type Labels, type LayerTerminal } from './claims.ts';
 import { callErrorFact, callErrorNext } from './call-error-category.ts';
@@ -16,6 +16,7 @@ import { SOURCE_UNKNOWN_CODES, callErrorCategoryOf, errorPresentationOf } from '
 import { fixByRole, proseByRole, type CallerRole } from './fix-by-role.ts';
 import { packListHead } from './pack-words.ts';
 import { isEscalatedError } from './refusal-escalate.ts';
+import { UNAVAILABLE_MESSAGE } from '../refs/api.ts';
 import { toolLocalMinute } from '../telemetry/api.ts';
 
 type ListOut = z.infer<typeof ListTaskPacksOutput>;
@@ -43,6 +44,15 @@ export interface TextContext {
   unavailable?: readonly { external: string; role: SourceRole }[];
   /** start_run: what the pack's expected-sources function reported, its failure included (further evidence gaps). */
   gaps?: readonly { code: string; message: string }[];
+  /**
+   * start_run: what the Hub did itself when it accepted the run (a knowledge base it built, vectors it stored, a choice it
+   * recorded). The answer then says that, and nothing of the items: they are not cases to verify.
+   */
+  done?: readonly string[];
+  /** start_run: what the member needs to know of the version the run locked, in words (a manual that is not there and his choices, the sources he set for it). */
+  notices?: readonly string[];
+  searchQuery?: { search: string; scope: string };
+  nodeContext?: { version?: string };
   caller?: { role: CallerRole; name?: string };
 }
 
@@ -167,18 +177,18 @@ function reasonCounts(items: readonly ItemResult[] | undefined, { of: labelOf }:
   return counted.size === 0 ? '' : `（${[...counted].map(([reason, n]) => `${labelOf('reason', reason)} ${n}`).join('，')}）`;
 }
 
-/** Items per partition (a declared skip is told apart from an item the submission did not cover) and the items with an unknown terminal (V03 R[4]); unknown is never an error. */
-export function countsText(counts: PartitionCounts, partitions?: Partitions, labels: Labels = MODEL_LABELS): string {
+/** Items per delivery disposition (a declared skip is told apart from an item the submission did not cover) and the items with an unknown verdict (V03 R[4]); unknown is never an error. */
+export function countsText(counts: DeliveryCounts, partitions?: DeliveryDispositions, labels: Labels = MODEL_LABELS): string {
   const { of: labelOf, axis: axisLabel } = labels;
-  const shown = PARTITION.map((p) => `${labelOf('partition', p)} ${counts[p]}${reasonCounts(partitions?.[p], labels)}`).join('，');
-  return `${axisLabel('partition')}：${shown}；${labelOf('nature', 'unknown')} ${counts.unknown}${counts.pending_unknown ? `；其中 ${counts.pending_unknown} 个还有未决未知` : ''}`;
+  const shown = DELIVERY_DISPOSITION.map((p) => `${labelOf('delivery_disposition', p)} ${counts[p]}${reasonCounts(partitions?.[p], labels)}`).join('，');
+  return `${axisLabel('delivery_disposition')}：${shown}；${labelOf('verdict', 'inconc')} ${counts.unknown}${counts.pending_unknown ? `；其中 ${counts.pending_unknown} 个还有未决未知` : ''}`;
 }
 
-/** The partition counts line: receipt, items per partition and the items with an unknown terminal. */
-export function countsLine(acceptance: SubmitOut['acceptance'], partitions: Partitions | undefined, labels: Labels = MODEL_LABELS): string {
+/** The delivery counts line: receipt, items per disposition and the items with an unknown verdict. */
+export function countsLine(acceptance: SubmitOut['acceptance'], partitions: DeliveryDispositions | undefined, labels: Labels = MODEL_LABELS): string {
   const receipt = `${labels.axis('acceptance')}：${labels.of('acceptance', acceptance)}`;
   if (partitions === undefined) return `${receipt}；没有分区（未受理的提交不分区）`;
-  return `${receipt}；${countsText(partitionCountsOf(partitions), partitions, labels)}`;
+  return `${receipt}；${countsText(deliveryCountsOf(partitions), partitions, labels)}`;
 }
 
 function unknownError(error: ProtocolError): boolean {
@@ -252,13 +262,13 @@ function packMarkedDeterminedError(claim: Claim): boolean {
 
 function requirementDeterminedError(requirement: RequirementResult): boolean {
   if (requirement.unsatisfied_reason === 'outcome_mismatch') return true;
-  return requirement.claims.some((claim) => claim.statement.verdict === 'refute' || packMarkedDeterminedError(claim));
+  return requirement.claims.some((claim) => claim.statement.verdict === 'fail' || packMarkedDeterminedError(claim));
 }
 
 function conclusionErrorLine(error: ProtocolError, message: string, fix: string | undefined, options: { rounds?: boolean } = {}): string {
   const withRounds = options.rounds !== false;
   const presentation = errorPresentationOf(error.code);
-  if (presentation.kind === 'unavailable') {
+  if (presentation.kind === 'unavailable' && error.message === UNAVAILABLE_MESSAGE) {
     return [
       '当前账户读不到这份资料',
       '状态未知',
@@ -484,6 +494,7 @@ function listText(v: ListOut, context: TextContext): string {
     lines.push(...pack.inputs.map(input => `${input.description}，${required(input.required)}`));
     lines.push(...pack.parameters.map(parameter => `${parameter.description}，${required(parameter.required)}`));
     if (pack.local_tools) lines.push(`已提供 ${pack.local_tools.count} 个本地工具。`);
+    if (pack.engines?.circle) lines.push(`需要客户端最低版本 ${pack.engines.circle}。`);
   }
   return lines.join('\n');
 }
@@ -513,7 +524,7 @@ const isProductionRun = (run: RunSummary): boolean => run.requirements.length > 
 export function submitExample(run: RunSummary): string {
   const model = run.model_identity !== undefined && run.session !== undefined ? {} : {model: MODEL_PLACEHOLDER};
   if (isProductionRun(run)) {
-    const commentary = (grounds: string[]) => ({ run: run.run, ...model, items: [], cross_item: [{ nature: 'judgment', statement: '<你的评论>', grounds }] });
+    const commentary = (grounds: string[]) => ({ run: run.run, ...model, items: [], cross_item: [{ epistemic: 'model_judgment', statement: '<你的评论>', grounds }] });
     const grounded = commentary(run.items.length > 0 ? [run.items[0].location] : []);
     return JSON.stringify(Submission.safeParse(grounded).success ? grounded : commentary([]));
   }
@@ -526,8 +537,8 @@ export function submitExample(run: RunSummary): string {
 // ---------------------------------------------------------------- validation results
 
 /** Items in partition order with their partition and index in it. */
-function itemsOf(partitions: Partitions): { partition: Partition; index: number; item: ItemResult }[] {
-  return PARTITION.flatMap((partition) => partitions[partition].map((item, index) => ({ partition, index, item })));
+function itemsOf(partitions: DeliveryDispositions): { partition: DeliveryDisposition; index: number; item: ItemResult }[] {
+  return DELIVERY_DISPOSITION.flatMap((partition) => partitions[partition].map((item, index) => ({ partition, index, item })));
 }
 
 /**
@@ -561,8 +572,8 @@ export function requirementCounts(result: ValidationResult, declared: readonly P
       if (r.unsatisfied_reason !== undefined) add(t.reasons, r.unsatisfied_reason);
       for (const l of r.layers) {
         t.layers.add(l.layer);
-        add(t.terminals, `${l.layer}:${l.terminal}`);
-        if (l.tier !== undefined) add(t.tiers, `${l.layer}:${l.terminal}:${l.tier}`);
+        add(t.terminals, `${l.layer}:${l.verdict}`);
+        if (l.tier !== undefined) add(t.tiers, `${l.layer}:${l.verdict}:${l.tier}`);
       }
     }
   }
@@ -581,12 +592,11 @@ export function requirementCounts(result: ValidationResult, declared: readonly P
     const layers = d?.layers ?? LAYER.filter((l) => t.layers.has(l));
     const perLayer = LAYER.map((layer) => {
       if (!layers.includes(layer)) return `${labelOf('layer', layer)}：${NOT_APPLICABLE}`;
-      const order: readonly string[] = layer === 'static' ? STATIC_TERMINAL : DYNAMIC_TERMINAL;
-      const counted = order.flatMap((terminal) => {
-        const n = t.terminals.get(`${layer}:${terminal}`) ?? 0;
+      const counted = VERDICT.flatMap((verdict) => {
+        const n = t.terminals.get(`${layer}:${verdict}`) ?? 0;
         if (n === 0) return [];
-        const tiers = CHECK_TIER.filter((tier) => t.tiers.has(`${layer}:${terminal}:${tier}`)).map((tier) => `${labelOf('check_tier', tier)} ${t.tiers.get(`${layer}:${terminal}:${tier}`)}`);
-        const shown = { layer, terminal } as LayerTerminal;
+        const tiers = CHECK_TIER.filter((tier) => t.tiers.has(`${layer}:${verdict}:${tier}`)).map((tier) => `${labelOf('check_tier', tier)} ${t.tiers.get(`${layer}:${verdict}:${tier}`)}`);
+        const shown: LayerTerminal = { layer, verdict };
         return [`${terminalSymbol(shown)} ${terminalLabel(shown)} ${n}${tiers.length > 0 ? `（${tiers.join('，')}）` : ''}`];
       });
       return `${labelOf('layer', layer)}：${counted.length > 0 ? counted.join('，') : '没有结果'}`;
@@ -632,19 +642,19 @@ function itemConclusion(item: ItemResult, original: ItemProjection | undefined, 
   const pending = item.requirements.some(requirement => requirement.status === 'pending' || requirement.unsatisfied_reason === 'independence_unknown');
   const wrong = item.requirements.filter(requirement => requirement.status === 'unsatisfied' && requirement.unsatisfied_reason === 'outcome_mismatch');
   const claims = item.requirements.flatMap(requirement => requirement.claims);
-  const model = claims.some(claim => claim.qualifier.nature === 'judgment' || claim.warrant.producer === 'model');
+  const model = claims.some(claim => claim.qualifier.epistemic === 'model_judgment' || claim.warrant.producer === 'model');
   const partial = claims.some(claim => claim.qualifier.coverage?.complete === false || claim.qualifier.marks.includes('partial'));
   const packDetermined = item.requirements.some(requirement => requirement.claims.some(packMarkedDeterminedError));
   const determined = wrong.length > 0 || packDetermined || item.requirements.some(requirementDeterminedError);
-  const unknown = !determined && (partial || pending || item.requirements.length === 0 || claims.some(claim => claim.qualifier.nature === 'unknown' || claim.validity.status !== 'valid' || userVerdict(claim.statement.verdict) === null) || item.requirements.some(requirement => requirement.layers.some(layer => isUnknownTerminal(layer) || layer.terminal === 'incomplete')));
+  const unknown = !determined && (partial || pending || item.requirements.length === 0 || claims.some(claim => claim.validity.status !== 'valid' || userVerdict(claim.statement.verdict) === null) || item.requirements.some(requirement => requirement.layers.some(layer => isUnknownVerdict(layer))));
   const status = determined ? (model ? '未确认' : '已确认') : unknown ? '未知' : model ? '未确认' : '已确认';
   const judgment = determined ? '错误' : unknown ? null : '正确';
-  const problems = item.requirements.filter(requirement => requirement.status !== 'satisfied' || requirement.layers.some(layer => isUnknownTerminal(layer) || layer.terminal === 'incomplete') || requirement.claims.some(packMarkedDeterminedError));
-  const layers = problems.flatMap(requirement => requirement.layers.filter(layer => layer.terminal !== 'pass' && layer.terminal !== 'judgment'));
+  const problems = item.requirements.filter(requirement => requirement.status !== 'satisfied' || requirement.layers.some(layer => isUnknownVerdict(layer)) || requirement.claims.some(packMarkedDeterminedError));
+  const layers = problems.flatMap(requirement => requirement.layers.filter(layer => layer.verdict !== 'pass'));
   const gapFacts = [...new Set(problems.flatMap((requirement) => {
     const fromLayers = requirement.layers.flatMap((layer) => typeof layer.missing === 'string' ? [layer.missing] : []);
     const fromClaims = requirement.claims
-      .filter((claim) => claim.statement.verdict === 'unknown' || claim.statement.verdict === 'refute' || packMarkedDeterminedError(claim))
+      .filter((claim) => claim.statement.verdict === 'inconc' || claim.statement.verdict === 'error' || claim.statement.verdict === 'fail' || packMarkedDeterminedError(claim))
       .map((claim) => claim.statement.text);
     return [...fromLayers, ...fromClaims];
   }).filter((text) => text.length > 0))];
@@ -692,8 +702,9 @@ function resultConclusions(result: ValidationResult, originals: readonly ItemPro
 
 function startText(v: StartOut, context: TextContext): string {
   if (v.call_result === 'error' || v.run === undefined) return errorText(v, context);
+  if (context.done !== undefined && context.done.length > 0) return context.done.join('\n');
   const run = v.run;
-  const lines = [run.build === undefined ? '资料已读取。' : `资料已读取，本次核对采用构建 ${run.build}。`];
+  const lines = [run.build === undefined ? '资料已读取。' : `资料已读取，本次核对采用构建 ${run.build}。`, ...(context.notices ?? [])];
   if (context.production !== undefined && context.production !== null) lines.push(...resultConclusions(context.production, run.items), ...context.production.cross_item.map(claimLine));
   else lines.push(...run.items.map(item => `${caseName(item, item.label)}，${itemSummary(item)}；状态未知；原因缺资料；下一步由模型按说明核对原始用例；决定者程序`));
   for (const source of run.sources) if (source.coverage?.complete === false) lines.push('原始用例或资料尚未读全；状态未知；原因缺资料；下一步由使用者补齐资料。');
@@ -793,13 +804,39 @@ function observationText(result: NonNullable<NodesOut['observability']>): string
   return [`这次调用的步骤 ${lines.length} 个${detail.truncated ? '，超过读取上限，只列出一部分' : ''}。`, ...lines].join('\n');
 }
 
+/** The sources of the reader's own bases that belong to the version, said as what they are: his, and not the released manual. */
+function supplementLines(supplements: NonNullable<NodesOut['supplements']>): string[] {
+  const lines: string[] = [];
+  for (const supplement of supplements) {
+    if (supplement.sources.length === 0) lines.push(`补充来源「${supplement.title}」是你为这个版本设的，里面现在没有可读的内容；状态未知；原因缺资料；下一步由使用者核对这个知识库的来源。`);
+    for (const source of supplement.sources) {
+      if (source.text === null) {
+        lines.push(`补充来源「${supplement.title}」里的 ${source.label} 现在读不出：${source.unread ?? '原因没有查清'}；状态未知；原因缺资料；下一步由使用者核对这个来源。`);
+        continue;
+      }
+      lines.push(`补充来源「${supplement.title}」（${source.label}）：你自己设的，没有经过正式发布的核对，不是手册。`, source.text);
+      if (source.truncated) lines.push('这份补充来源很长，只列出了开头；完整内容按它的引用读。');
+    }
+  }
+  return lines;
+}
+
 function nodesText(v: NodesOut, context: TextContext): string {
   if (v.call_result === 'error') return errorText(v, context);
   if (v.skill_file) return v.skill_file.text;
   if (v.observability) return observationText(v.observability);
   if (v.memory_document) return `${v.memory_document.title}\n${MEMORY_NOTE}\n${v.memory_document.markdown}`;
   if (v.memory_page) return [MEMORY_NOTE, ...v.memory_page.items.map(document => document.title)].join('\n');
-  if (v.matches !== undefined) return [`找到 ${v.matches.length} 份相关资料，仅作参考。`, ...v.matches.map(hit => hit.statement), ...(v.warnings ?? []).map(warning => `${warning.message}；下一步${warning.fix ?? '使用者核对资料'}`)].join('\n');
+  if (v.matches !== undefined) {
+    const scopeLabel = context.searchQuery?.scope === 'team' ? '公共空间'
+      : context.searchQuery?.scope === 'personal' ? '个人空间'
+        : context.searchQuery?.scope === 'shared' ? '共享空间'
+          : '公共空间、个人空间及共享空间';
+    const head = context.searchQuery
+      ? `用关键词「${context.searchQuery.search}」检索过${scopeLabel}，找到 ${v.matches.length} 份相关资料，仅作参考。`
+      : `找到 ${v.matches.length} 份相关资料，仅作参考。`;
+    return [head, ...v.matches.map(hit => hit.statement), ...(v.warnings ?? []).map(warning => `${warning.message}；下一步${warning.fix ?? '使用者核对资料'}`)].join('\n');
+  }
   if (v.call_status) {
     const status = v.call_status;
     return [`正在处理 ${status.active_total} 次，已结束 ${status.completed.length} 次。`, ...(status.active.map(call => `开始时间 ${toolLocalMinute(call.started_at)}`)), ...(status.missing ? [`状态未知；原因缺资料；${status.missing}`] : []), `下一步${status.next_action}`].join('\n');
@@ -814,7 +851,11 @@ function nodesText(v: NodesOut, context: TextContext): string {
   }
   const nodes = v.nodes ?? [];
   const role = callerRole(context);
-  return ['手册和命令树', ...nodes.flatMap(node => entryLines(nodeEntry(node, v.root ?? '', role))), ...(v.next ? ['还有资料未列出，请继续读取。'] : [])].join('\n');
+  if (nodes.length === 0 && context.nodeContext?.version) {
+    const missingDetail = v.coverage?.note ? `：${v.coverage.note}` : '';
+    return `版本 ${context.nodeContext.version} 的手册里没有找到相关内容${missingDetail}`;
+  }
+  return ['手册和命令树', ...nodes.flatMap(node => entryLines(nodeEntry(node, v.root ?? '', role))), ...supplementLines(v.supplements ?? []), ...(v.next ? ['还有资料未列出，请继续读取。'] : [])].join('\n');
 }
 
 function insidePair(text: string, at: number): boolean {
@@ -837,7 +878,7 @@ function contentText(c: Content, _trace: string, context: TextContext): string {
     if (typeof value === 'string') return value;
     const result = StoredValidationResult.safeParse(value);
     if (result.success) return [...resultConclusions(result.data, context.items), ...result.data.cross_item.map(claimLine)].join('\n');
-    const shape = z.union(PARTITION.map(partition => StoredPartitionItem[partition]));
+    const shape = z.union(DELIVERY_DISPOSITION.map(partition => StoredPartitionItem[partition]));
     const item = shape.safeParse(value);
     if (item.success) return itemConclusion(item.data, context.items?.find(original => original.id === item.data.item));
     const items = shape.array().safeParse(value);
@@ -856,6 +897,10 @@ function contentText(c: Content, _trace: string, context: TextContext): string {
 
 function resolveText(v: ResolveOut, context: TextContext): string {
   if (v.call_result === 'error' || v.resolution === undefined) return errorText(v, context);
+  if (v.resolution === 'unresolved' && v.command_check?.evidence_status === 'not_in_manual') {
+    const versionPrefix = v.command_check.version ? `版本 ${v.command_check.version} 的` : '';
+    return `在${versionPrefix}命令树中没有找到命令「${v.command_check.command}」。`;
+  }
   const state = v.resolution === 'resolved' ? '已确认' : '未知';
   const lines = [`原句核对状态${state}。`, ...v.references.map(reference => reference.text)];
   if (state === '未知') lines.push('原因还没查清；下一步由使用者给出更完整的原句。');

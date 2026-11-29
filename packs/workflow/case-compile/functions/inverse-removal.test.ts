@@ -2,6 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkCommandsKnown, checkContractShape } from './checks.ts';
 import { runtimeDigest } from './runtime-contract.ts';
+import { withSubjectDocs } from './test-support.ts';
+import { readObjectByRef } from './text.ts';
 import { fixture as oneDevice } from '../testing/inverse-alternatives.ts';
 import { fixture, cleanup, policy as directed } from '../testing/confirmations.ts';
 import { signTypedRuntime } from '../testing/typed-fixtures.ts';
@@ -9,8 +11,8 @@ import { signTypedRuntime } from '../testing/typed-fixtures.ts';
 const mirrored = { schema: 'command-policy@1', read_only: ['/commands/show'], inverse_rules: [{ source_prefix: '/commands/no', inverse_prefix: '/commands' }, { source_prefix: '/commands', inverse_prefix: '/commands/no' }] };
 const shapes: Array<[string, unknown]> = [['one direction', directed], ['declared back as well', mirrored]];
 
-const supported = (value: unknown) => { const rows = checkCommandsKnown(value); assert.ok(rows.length > 0 && rows.every(row => row.verdict === 'support'), JSON.stringify(rows)); };
-const statements = (value: unknown) => checkCommandsKnown(value).filter(row => row.verdict !== 'support').map(row => row.statement).join('\n');
+const supported = (value: unknown) => { const rows = checkCommandsKnown(value); assert.ok(rows.length > 0 && rows.every(row => row.verdict === 'pass'), JSON.stringify(rows)); };
+const statements = (value: unknown) => checkCommandsKnown(value).filter(row => row.verdict !== 'pass').map(row => row.statement).join('\n');
 const named = (text: string) => [...text.matchAll(/配置命令 (\/commands\/[\w/]+)/g)].map(match => match[1]);
 
 for (const [shape, policy] of shapes) {
@@ -62,18 +64,16 @@ const undo = (object: string, line: string): Step => ({ object, line, cleanup: t
 function twoDevices(steps: Step[], runner?: string[]) {
   const value = oneDevice([]);
   (value.subject.data as Doc).steps = steps.map(step => ({ object: step.object, method: 'configure', args: [step.line], keywords: {}, ...(step.cleanup ? { cleanup: true } : {}) }));
-  const contract = structuredClone(value.subject.contract) as Doc;
+  const contract = structuredClone(readObjectByRef(value.objects, value.subject.contract)) as Doc;
   contract.objects.push({ name: B, status: 'enabled' });
   contract.entries.push({ ...structuredClone(contract.entries.find((row: Doc) => row.e === A && row.f === 'configure')), e: B });
   if (runner) contract.cleanup = { source: 'fixture/runner-cleanup-rules', sha256: 'c'.repeat(64), objects: [A, B], rules: [{ prefixes: runner }] };
   const signed = signTypedRuntime(contract) as Doc;
   signed.contract_sha256 = runtimeDigest(signed);
-  const profile = structuredClone(value.subject.profile) as Doc;
+  const profile = structuredClone(readObjectByRef(value.objects, value.subject.profile)) as Doc;
   profile.allowed.push({ object: B, method: 'configure', parameters: { line: 'device_cli' }, reviewed: true });
   profile.seats.push({ object: B, device: 'dut1', ordinal: 1 });
-  value.subject.contract = signed as never;
-  value.subject.profile = profile as never;
-  return value;
+  return withSubjectDocs(value, { contract: signed, profile });
 }
 
 test('a removal clears what the same device configures, not what another device does', () => {
@@ -85,6 +85,6 @@ test('a removal clears what the same device configures, not what another device 
 test('with the runner clearing the configuration, the removal ahead of it still needs nothing', () => {
   supported(twoDevices([on(A, 'no demo pool add one'), on(A, 'demo pool add one 10')], ['demo pool']));
   const [shape] = checkContractShape(twoDevices([on(A, 'no demo pool add one'), on(A, 'demo pool add one 10')], ['demo pool']));
-  assert.equal(shape?.verdict, 'support', JSON.stringify(shape));
+  assert.equal(shape?.verdict, 'pass', JSON.stringify(shape));
   assert.doesNotMatch(shape!.statement, /no demo pool add one/, 'the removal is not a configuration the runner clears');
 });

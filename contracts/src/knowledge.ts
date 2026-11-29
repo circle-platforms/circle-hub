@@ -425,6 +425,192 @@ export const SeedlingBody = z.strictObject({
 });
 export type SeedlingBody = z.infer<typeof SeedlingBody>;
 
+// ---------------------------------------------------------------- Batch 4: knowledge-flow, version manifests, RAG, mindmap search & fallback
+
+const SafeSlug = z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/, 'lowercase identifier');
+const ExternalOrRef = z.string().min(1).max(512);
+
+const KnowledgeFlowMcpSource = z.strictObject({
+  kind: z.literal('mcp_platform'),
+  platform: SafeSlug.describe('Connected system pack or platform kind identifier'),
+  locators: z.array(z.string().min(1).max(512)).min(1).max(200),
+});
+
+const KnowledgeFlowRagSource = z.strictObject({
+  kind: z.literal('rag'),
+  source_refs: z.array(SrcReferenceUri).min(1).max(1000),
+  splitter: z.strictObject({
+    strategy: z.enum(['markdown_heading', 'recursive_character', 'command_section']),
+    chunk_size: z.number().int().min(128).max(16384),
+    chunk_overlap: z.number().int().min(0).max(4096),
+  }),
+  embedding_model: z.string().min(1).max(128).describe('Client-side embedding model identifier; the Hub never calls any model'),
+  dimensions: z.number().int().min(1).max(8192).optional(),
+});
+
+const KnowledgeFlowPlainTextSource = z.strictObject({
+  kind: z.literal('plain_text'),
+  source_refs: z.array(SrcReferenceUri).min(1).max(1000),
+});
+
+const KnowledgeFlowCircleMemorySource = z.strictObject({
+  kind: z.literal('circle_memory'),
+  memory_scopes: z.array(z.enum(['project', 'account'])).min(1).max(2),
+  snapshot_ref: SrcReferenceUri,
+});
+
+const KnowledgeFlowExternalKbSource = z.strictObject({
+  kind: z.literal('external_kb'),
+  resource_id: z.string().min(1).max(128),
+  collection: z.string().min(1).max(256),
+});
+
+export const KNOWLEDGE_FLOW_SCHEMA = 'knowledge-flow@1' as const;
+
+export const KnowledgeFlowDefinition = z.strictObject({
+  schema: z.literal(KNOWLEDGE_FLOW_SCHEMA),
+  id: SafeSlug,
+  title: z.string().min(1).max(200),
+  maintainer: z.string().min(1).max(128),
+  visibility: z.enum(['personal', 'public']),
+  product_scope: z.string().min(1).max(128).optional(),
+  version_line: z.string().min(1).max(128).optional(),
+  provenance_grade: z.enum(['official_release', 'declared_supplement']).optional(),
+  source: z.discriminatedUnion('kind', [
+    KnowledgeFlowMcpSource,
+    KnowledgeFlowRagSource,
+    KnowledgeFlowPlainTextSource,
+    KnowledgeFlowCircleMemorySource,
+    KnowledgeFlowExternalKbSource,
+  ]),
+  format: z.enum(['markdown', 'adoc', 'xml_command_tree', 'plain_text', 'kityminder', 'xmind', 'json']),
+  index_mode: z.enum(['direct_on_demand', 'vector_chunks', 'full_text', 'command_tree']),
+});
+export type KnowledgeFlowDefinition = z.infer<typeof KnowledgeFlowDefinition>;
+
+/**
+ * An administrator's decision on who may use a knowledge flow (08-2: a base is its maintainer's own until an administrator sets
+ * it general). The `visibility` a definition carries is only what its maintainer asks for; the base is general exactly when
+ * the newest decision of the flow says public and was made for the flow's current maintainer.
+ */
+export const KNOWLEDGE_FLOW_VISIBILITY_SCHEMA = 'knowledge-flow-visibility@1' as const;
+export const KnowledgeFlowVisibilityDecision = z.strictObject({
+  schema: z.literal(KNOWLEDGE_FLOW_VISIBILITY_SCHEMA),
+  flow: SafeSlug,
+  maintainer: z.string().min(1).max(128).describe('The maintainer of the flow when the decision was made; the decision does not carry over to another maintainer'),
+  visibility: z.enum(['personal', 'public']),
+  decided_by: UserId,
+  decided_at: IsoTime,
+  reason: z.string().min(1).max(500).optional(),
+});
+export type KnowledgeFlowVisibilityDecision = z.infer<typeof KnowledgeFlowVisibilityDecision>;
+
+export const KnowledgeVersionManifestOriginal = z.strictObject({
+  role: z.enum(['command_tree', 'cli_manual', 'app_manual', 'spec', 'glossary', 'other']),
+  uri: z.string().min(1).max(1024),
+  system: z.string().min(1).max(64),
+  external_id: z.string().min(1).max(512).optional(),
+  sha256: Sha256,
+  size: z.number().int().min(0),
+  media_type: z.string().min(1).max(128),
+  revision: z.strictObject({
+    etag: z.string().max(512).nullable().optional(),
+    last_modified: z.string().max(128).nullable().optional(),
+    revision_id: z.string().max(256).nullable().optional(),
+    content_length: z.number().int().min(0).nullable().optional(),
+  }),
+  fetched_at: IsoTime,
+  checked_at: IsoTime.nullable().optional(),
+});
+export type KnowledgeVersionManifestOriginal = z.infer<typeof KnowledgeVersionManifestOriginal>;
+
+export const KnowledgeVersionManifest = z.strictObject({
+  schema: z.literal('knowledge-version-manifest@1'),
+  product: z.string().min(1).max(64),
+  version_key: z.string().min(1).max(200),
+  line: z.string().max(100).nullable().optional(),
+  build: z.string().max(200).nullable().optional(),
+  product_pack: z.string().max(128).nullable().optional(),
+  originals: z.array(KnowledgeVersionManifestOriginal).max(2000),
+  updated_at: IsoTime,
+});
+export type KnowledgeVersionManifest = z.infer<typeof KnowledgeVersionManifest>;
+
+export const RagIngestChunk = z.strictObject({
+  source_ref: SrcReferenceUri,
+  section_path: z.string().max(512).optional(),
+  utf8_start: z.number().int().min(0),
+  utf8_end: z.number().int().min(1),
+  text_sha256: Sha256,
+  vector: z.array(z.number().finite()).min(1).max(8192),
+});
+
+export const RagIngestBatch = z.strictObject({
+  schema: z.literal('rag-ingest-batch@1'),
+  flow_id: SafeSlug,
+  embedding_model: z.string().min(1).max(128),
+  dimensions: z.number().int().min(1).max(8192),
+  chunks: z.array(RagIngestChunk).min(1).max(256),
+});
+export type RagIngestBatch = z.infer<typeof RagIngestBatch>;
+
+export const RagRetrieveHit = z.strictObject({
+  chunk_id: z.string().min(1).max(128),
+  text: z.string().max(32768),
+  score: z.number().min(0).max(1),
+  provenance_ref: ExternalOrRef,
+});
+
+export const RagRetrieveResult = z.strictObject({
+  schema: z.literal('rag-retrieve-result@1'),
+  flow_id: SafeSlug,
+  evidence_status: z.enum(['found', 'not_in_manual', 'partial_search']),
+  searched_sources: z.array(z.string().max(512)).max(100),
+  hits: z.array(RagRetrieveHit).max(50),
+  audit_provenance_ref: z.string().max(256),
+});
+export type RagRetrieveResult = z.infer<typeof RagRetrieveResult>;
+
+export const MindmapSearchReport = z.strictObject({
+  schema: z.literal('mindmap-search-report@1'),
+  status: z.enum(['single_match', 'multiple_matches', 'no_match', 'partial_failure']),
+  query_terms: z.array(z.string().max(200)).max(32),
+  searched_locations: z.array(
+    z.strictObject({
+      location_kind: z.enum(['agile_root', 'circle_workspace', 'knowledge_flow']),
+      name: z.string().max(300),
+      outcome: z.enum(['searched', 'permission_denied', 'unavailable', 'truncated']),
+      detail: z.string().max(300).optional(),
+    }),
+  ).min(1).max(100),
+  candidates: z.array(
+    z.strictObject({
+      title: z.string().max(300),
+      location: z.string().max(500),
+      source_ref: ExternalOrRef,
+      format: z.enum(['kityminder', 'xmind', 'markdown']),
+      updated_at: IsoTime.optional(),
+    }),
+  ).max(200),
+});
+export type MindmapSearchReport = z.infer<typeof MindmapSearchReport>;
+
+export const ManualFallbackDecision = z.strictObject({
+  schema: z.literal('manual-fallback-decision@1'),
+  product: z.string().min(1).max(128),
+  target_build: z.string().min(1).max(200),
+  checked_platforms: z.array(z.string().max(256)).min(1).max(32),
+  decision: z.enum(['pending_choice', 'wait_for_docs', 'force_continue_with_declared_sources']),
+  mounted_sources: z.array(
+    z.strictObject({
+      kind: z.enum(['rd_spec', 'version_control', 'local_upload']),
+      external_or_ref: ExternalOrRef,
+      provenance_grade: z.literal('declared_supplement'),
+    }),
+  ).max(50).optional(),
+});
+export type ManualFallbackDecision = z.infer<typeof ManualFallbackDecision>;
+
 export const schemas: Record<string, z.ZodType> = {
   'tree_node@1': TreeNodeBody,
   'knowledge-entry@1': KnowledgeEntryBody,
@@ -438,4 +624,11 @@ export const schemas: Record<string, z.ZodType> = {
   'knowledge-calibration@1': KnowledgeCalibrationBody,
   'knowledge-observation@1': KnowledgeObservationBody,
   [KNOWLEDGE_CONTRIBUTION_SCHEMA]: KnowledgeContributionBody,
+  [KNOWLEDGE_FLOW_SCHEMA]: KnowledgeFlowDefinition,
+  [KNOWLEDGE_FLOW_VISIBILITY_SCHEMA]: KnowledgeFlowVisibilityDecision,
+  'knowledge-version-manifest@1': KnowledgeVersionManifest,
+  'rag-ingest-batch@1': RagIngestBatch,
+  'rag-retrieve-result@1': RagRetrieveResult,
+  'mindmap-search-report@1': MindmapSearchReport,
+  'manual-fallback-decision@1': ManualFallbackDecision,
 };

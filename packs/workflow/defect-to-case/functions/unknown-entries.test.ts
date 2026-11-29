@@ -39,8 +39,8 @@ test('complete view: no new compact fields, a different structure is supported a
  for(const field of NEW_FIELDS)assert.equal(Object.hasOwn(compact,field),false,field);
  assert.equal(compact.complete,true);
  const [duplicate,distinct]=dedup(compact);
- assert.equal(duplicate.verdict,'refute');assert.equal(duplicate.code,'defect-to-case.duplicate_case');
- assert.equal(distinct.verdict,'support');assert.equal(Object.hasOwn(distinct.data??{},'unknown_entries'),false);
+ assert.equal(duplicate.verdict,'fail');assert.equal(duplicate.code,'defect-to-case.duplicate_case');
+ assert.equal(distinct.verdict,'pass');assert.equal(Object.hasOwn(distinct.data??{},'unknown_entries'),false);
 });
 
 test('unknown-only view: a visible duplicate is refuted, no duplicate is unknown with the count, the view notes and the next action',()=>{
@@ -52,8 +52,8 @@ test('unknown-only view: a visible duplicate is refuted, no duplicate is unknown
  // The narrowed view the engine injects and the compact form the projection froze give the same outcomes.
  for(const indexed of [UNKNOWN_ONLY_INDEX_VIEW,compact]){
   const [duplicate,distinct]=dedup(indexed);
-  assert.equal(duplicate.verdict,'refute');assert.equal(duplicate.code,'defect-to-case.duplicate_case');
-  assert.equal(distinct.verdict,'unknown');assert.equal(distinct.reason,'integrity_unproven');
+  assert.equal(duplicate.verdict,'fail');assert.equal(duplicate.code,'defect-to-case.duplicate_case');
+  assert.equal(distinct.verdict,'inconc');assert.equal(distinct.reason,'integrity_unproven');
   assert.match(distinct.statement,/源索引有 2 个用例缺本次查询所需的事实/);
   assert.match(distinct.statement,/不能当作没有用例或没有重复/);
   assert.ok(distinct.statement.includes(`视图说明「${UNKNOWN_COMMANDS_NOTE}」`));
@@ -66,7 +66,7 @@ test('unknown-only view: a visible duplicate is refuted, no duplicate is unknown
 
 test('unknown-only view without the requested key: the absent key is unknown, never an empty result',()=>{
  const [,distinct]=dedup(view({keys:{},entries:{},total_keys:0,total_entries:0,truncated:true,unknown_entries:4,unknown_only:true,notes:[UNKNOWN_COMMANDS_NOTE]}));
- assert.equal(distinct.verdict,'unknown');
+ assert.equal(distinct.verdict,'inconc');
  assert.match(distinct.statement,/请求的键 \/commands\/show\/health\/detail 在已列出的用例里没有条目/);
  assert.doesNotMatch(distinct.statement,/缺少请求的键/);
 });
@@ -82,8 +82,8 @@ for(const [name,changes] of [
  assert.equal(Object.hasOwn(compact,'unknownOnly'),false);assert.equal(Object.hasOwn(compact,'sourceNotes'),false);
  assert.ok(compact.notes.includes('源用例索引已被截断'));
  const [duplicate,distinct]=dedup(compact);
- assert.equal(duplicate.verdict,'refute');
- assert.equal(distinct.verdict,'unknown');assert.equal(distinct.reason,'integrity_unproven');
+ assert.equal(duplicate.verdict,'fail');
+ assert.equal(distinct.verdict,'inconc');assert.equal(distinct.reason,'integrity_unproven');
  assert.match(distinct.statement,/源索引截断；下一步同根补完整范围/);
  assert.match(distinct.missing!,/截断时按同一根补读/);
  assert.equal(Object.hasOwn(distinct.data??{},'unknown_entries'),false);
@@ -94,8 +94,8 @@ test('malformed unknown-entry fields prove no completeness, and a visible duplic
   const compact=buildCompactIndex(view(changes));
   assert.equal(compact.invalidUnknown,true,JSON.stringify(changes));assert.equal(compact.complete,false);
   const [duplicate,distinct]=dedup(compact);
-  assert.equal(duplicate.verdict,'refute');
-  assert.equal(distinct.verdict,'unknown');assert.match(distinct.statement,/unknown_entries 或 unknown_only 字段形状无效或与 truncated 矛盾/);
+  assert.equal(duplicate.verdict,'fail');
+  assert.equal(distinct.verdict,'inconc');assert.match(distinct.statement,/unknown_entries 或 unknown_only 字段形状无效或与 truncated 矛盾/);
  }
 });
 
@@ -132,7 +132,7 @@ test('the real knowledge views: cases whose steps are not complete commands keep
  const draft=makeDuplicateDraft();draft.id='system-show';draft.steps=[{command:'system show',identity:{tree_root:'b'.repeat(64),path:'/commands/system/show',signature,parameters:[]}}];
  const catalog=[{words:['system','show'],reference:'tree:'+'a'.repeat(64)+'/commands/system/show',signatures:[{id:'show',reference:signature,params:[]}]}];
  const [outcome]=checkDuplicate({subject:{indexed_cases:indexed,drafts:[draft]},catalog});
- assert.equal(outcome.verdict,'unknown');assert.equal(outcome.reason,'integrity_unproven');
+ assert.equal(outcome.verdict,'inconc');assert.equal(outcome.reason,'integrity_unproven');
  assert.match(outcome.statement,/源索引有 40 个用例缺本次查询所需的事实/);
  assert.match(outcome.statement,/请求的键 \/commands\/system\/show 在已列出的用例里没有条目/);
  for(const note of indexed.notes)assert.ok(outcome.statement.includes(note),note);

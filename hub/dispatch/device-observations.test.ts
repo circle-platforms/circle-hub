@@ -6,11 +6,13 @@ import { canonicalBytes } from '../records/api.ts';
 import { setup } from './testing/context.ts';
 import { probes } from './testing/probes.ts';
 
-async function bound(build: (seat: number) => string) {
+async function bound(build: (seat: number) => string | { ok: false; output: string }) {
   const c = await setup({ extraTools: ['inspect_seat'], alter: (name, value) => {
     if (name !== 'inspect_seat') return value;
     const args = c.endpoint.calls.filter((e) => e.params.name === 'inspect_seat').at(-1)!.params.arguments as Record<string, unknown>;
-    return { output: args.command === 'inspect version' ? `version: ${build(Number(args.seat))}` : `address: 192.0.2.${Number(args.seat) + 1}` };
+    if (args.command !== 'inspect version') return { output: `address: 192.0.2.${Number(args.seat) + 1}` };
+    const result = build(Number(args.seat));
+    return typeof result === 'string' ? { output: `version: ${result}` } : result;
   } });
   const manifest = await c.kit.artifacts.ingest({ bytes: canonicalBytes({ id: 'synthetic-bed', devices: [1, 2].map((n) => ({ interfaces: [{ address: `192.0.2.${n}/24` }] })) }), mediaType: 'application/json', origin: { upload: { session: 'synthetic' } }, author: { user: c.admin.id }, provenanceType: 'declared', visibility: { readers: [c.owner.id, c.admin.id], admins: true, packs: [], shareable: false } });
   await c.registry.update(c.admin, c.executor.id, { ...c.executor.definition, manifest_sha256: manifest.body.sha256, allowed_tools: [...c.executor.definition.allowed_tools, 'inspect_seat'], probes });
@@ -49,4 +51,17 @@ test('an echo with no single build is an observation with a null build and the r
   const result = await c.service.observeDevices(c.owner, 'run_synthetic', [{ inventory, device: '/devices/0', label: 'bed/synthetic-0' }]);
   assert.equal(result.observed[0]?.build, null);
   assert.equal(result.observed[0]?.note, '版本探针的回显里没有抽到构建');
+});
+
+test('a broken seat keeps healthy observations isolated and names the device and registered owner in missing', async (t) => {
+  const { c, inventory } = await bound((seat) => (seat === 1 ? { ok: false, output: '' } : 'synthetic-build-0'));
+  t.after(() => c.close());
+  await c.leases.register({ prefix: 'synthetic/device/', declaredPrefix: 'synthetic/', owner: c.owner.id, by: c.owner.id, reason: '合成维修测试登记' });
+  const result = await c.service.observeDevices(c.owner, 'run_synthetic_partial', [
+    { inventory, device: '/devices/0', label: 'lab/client0' },
+    { inventory, device: '/devices/1', label: 'lab/client1' },
+  ]);
+  assert.deepEqual(result.observed.map((o) => [o.label, o.build]), [['lab/client0', 'synthetic-build-0']]);
+  assert.ok(result.missing?.includes('lab/client1') && result.missing?.includes(c.owner.name), result.missing ?? '');
+  assert.equal((await c.service.latestDeviceObservations()).some((o) => o.device === '/devices/1'), false);
 });

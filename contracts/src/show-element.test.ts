@@ -39,19 +39,19 @@ test('an unknown element is reported with suggestions and exit status 1, the kno
 });
 
 test('--vocab prints axes, lists every axis without names and suggests close names', () => {
-  const one = show('--vocab', 'partition');
+  const one = show('--vocab', 'delivery_disposition');
   assert.equal(one.status, 0);
-  assert.match(one.out, /^partition 分区 \(V05\)$/m);
-  assert.match(one.out, /^ {2}delivered\t已交付$/m);
+  assert.match(one.out, /^delivery_disposition 交付处置 \(V05\)$/m);
+  assert.match(one.out, /^ {2}accepted\t已采纳$/m);
   const all = show('--vocab');
   assert.equal(all.status, 0);
   const lines = all.out.split('\n');
   assert.equal(lines.length, axisCount, 'one line per declared axis');
   // One line each, as `axis<TAB>label (owner)<TAB>n values`.
   for (const axis of declared.vocabulary) assert.ok(lines.some((line) => line.startsWith(`${axis.axis}\t`)), axis.axis);
-  const wrong = show('--vocab', 'partitions');
+  const wrong = show('--vocab', 'delivery_dispositions');
   assert.equal(wrong.status, 1);
-  assert.match(wrong.err, /no axis partitions; did you mean partition/);
+  assert.match(wrong.err, /no axis delivery_dispositions; did you mean delivery_disposition/);
 });
 
 test('--list and --pending print the model; no arguments means --list', () => {

@@ -65,7 +65,7 @@
   },
   "expect": [
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "core.catalog.membership_contradicted",
       "item": "sample:c1",
       "tier": "blocking"

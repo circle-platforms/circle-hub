@@ -21,7 +21,7 @@ export function criterionReviewed(declaration:Record<string,any>,evidence:unknow
  const item=run.items.find((row:any)=>isRecord(row)&&isRecord(row.fields)&&canonicalJson(row.fields.criterion)===canonicalJson(declaration));
  if(!item||typeof item.fields.author_run!=='string'||run.predecessor!==item.fields.author_run)return {ok:false,missing:'复核运行的实际前驱不等于原声明运行；下一步：以正确 author_run 重开独立复核，不能换无关前驱取得独立标记，'+OR_NO_REVIEW};
  const rows=Object.values(body.partitions).flatMap(value=>Array.isArray(value)?value:[]),row=rows.find((value:any)=>isRecord(value)&&value.item===item.id),requirement=isRecord(row)&&Array.isArray(row.requirements)?row.requirements.find((value:any)=>value.requirement==='review'):null;
- const claim=requirement?.status==='satisfied'&&Array.isArray(requirement.claims)?requirement.claims.find((value:any)=>value.statement?.code==='accept'&&value.warrant?.producer==='model'&&value.warrant?.independence==='human_non_author'&&value.qualifier?.nature==='judgment'&&value.validity?.status==='valid'):null;
+ const claim=requirement?.status==='satisfied'&&Array.isArray(requirement.claims)?requirement.claims.find((value:any)=>value.statement?.code==='accept'&&value.warrant?.producer==='model'&&value.warrant?.independence==='human_non_author'&&value.qualifier?.epistemic==='model_judgment'&&value.validity?.status==='valid'):null;
  if(!claim)return {ok:false,missing:'类型化判据尚无通过账号独立性核验的接受判断；下一步：非作者账号复核接受，或修改判据后重交，拒绝不能当作通过，'+OR_NO_REVIEW};
  return {ok:true,data:{criterion:declaration.id,review:result.reference,review_run:snapshot.reference,reviewer:run.runner,model:claim.warrant.id,conditional_on_judgment:true}};
 }
@@ -33,8 +33,8 @@ function modelCriterion(criterion:Record<string,any>,expect:PlanExpect):Record<s
 }
 export function checkBlockExpected(slots:PlanSlots,nodes:unknown,evidence:unknown,root:unknown,item:string):Outcome[]{
  const meta=blockMeta(slots);if(!meta)return [];
- const unknown=(missing:string,pointer='/data/obligations'):Outcome=>({verdict:'unknown',reason:'missing_input',missing,statement:missing,grounds:[],tier:'blocking',item,pointer});
- const bad=(message:string,pointer:string):Outcome=>({verdict:'refute',code:'case-compile.expect_not_in_quote',statement:message,grounds:[],tier:'blocking',item,pointer});
+ const unknown=(missing:string,pointer='/data/obligations'):Outcome=>({verdict:'inconc',reason:'missing_input',missing,statement:missing,grounds:[],tier:'blocking',item,pointer});
+ const bad=(message:string,pointer:string):Outcome=>({verdict:'fail',code:'case-compile.expect_not_in_quote',statement:message,grounds:[],tier:'blocking',item,pointer});
  if(!Array.isArray(nodes)||!nodes.length||nodes.some(node=>!isRecord(node)||typeof node.reference!=='string'||typeof node.text!=='string'))return [unknown('缺作者期望全集及稳定节点引用；下一步：按完整脑图原件重新投影，不用模型选中的子集替代')];
  if(!Array.isArray(slots.obligations))return [unknown('缺逐期望履约账；下一步：模型为全部期望逐条绑定断言，未实现写 unmet、缺事实和下一步')];
  if(typeof root!=='string')return [unknown('缺本轮锁定根，不能核对类型化判据适用范围；下一步：绑定产品构建与命令目录后重开运行')];
@@ -72,5 +72,5 @@ export function checkBlockExpected(slots:PlanSlots,nodes:unknown,evidence:unknow
  if(out.length)return out;
  const held=labelOf('qualifier_mark','conditional_on_judgment')+'，不证明设备结果';
  const statement=judged.length?`作者期望全集已逐条履约；字面声明与显式输出关系已核对；其中 ${judged.length} 条类型化判据是模型自写的检查点（${labelOf('expectation_basis',MODEL_BASIS)}），未经独立复核，状态未确认，由上机验证的设备输出裁定；${held}`:`作者期望全集已逐条履约；字面声明、类型化判据复核与显式输出关系已核对；${held}`;
- return [{verdict:'support',statement,grounds:nodes.map(node=>node.reference),tier:'blocking',item,data:{typed_criteria:reviews,...(judged.length?{model_criteria:judged}:{}),obligations:slots.obligations},judgment_sources:['/plan/0']}];
+ return [{verdict:'pass',statement,grounds:nodes.map(node=>node.reference),tier:'blocking',item,data:{typed_criteria:reviews,...(judged.length?{model_criteria:judged}:{}),obligations:slots.obligations},judgment_sources:['/plan/0']}];
 }

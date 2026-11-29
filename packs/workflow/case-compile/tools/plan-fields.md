@@ -32,20 +32,20 @@ blocks*: 列表（至多 256 项），每项：
         expectation*: string（非空）
         criterion: string（非空） — Id of the typed criterion in criteria[] that holds your own checkpoint for this author expectation. Write it only when the expectation node carries no literal declaration. The checkpoint is a model judgment, status 未确认, decided by the device run; no independent review is needed and none is started. The criterion's quote, operator and literal (or count, or relation) must equal this assertion's.
       author_step_refs: 同 plan.data.blocks[]（kind="CONFIG"）.author_step_refs
-      description: string（非空） — 一行中文，说明这一块做什么（不是抄作者步骤），写进工作簿 D 列；单行，无首尾空白，不以 = 开头。只是说明，不是命令、断言或期望的依据，场景保真核对也看不到它
+      description: 同 plan.data.blocks[]（kind="CONFIG"）.description
     · kind="OBSERVE_ONLY"：对象：
       id*: string（非空）
       kind*: 固定为 "OBSERVE_ONLY"
       call*: 同 plan.data.blocks[]（kind="CONFIG"）.call
       author_step_refs: 同 plan.data.blocks[]（kind="CONFIG"）.author_step_refs
-      description: string（非空） — 一行中文，说明这一块做什么（不是抄作者步骤），写进工作簿 D 列；单行，无首尾空白，不以 = 开头。只是说明，不是命令、断言或期望的依据，场景保真核对也看不到它
+      description: 同 plan.data.blocks[]（kind="CONFIG"）.description
     · kind="CAPTURE"：对象：
       id*: string（非空）
       kind*: 固定为 "CAPTURE"
       call*: 同 plan.data.blocks[]（kind="CONFIG"）.call
       register*: string（非空）
       author_step_refs: 同 plan.data.blocks[]（kind="CONFIG"）.author_step_refs
-      description: string（非空） — 一行中文，说明这一块做什么（不是抄作者步骤），写进工作簿 D 列；单行，无首尾空白，不以 = 开头。只是说明，不是命令、断言或期望的依据，场景保真核对也看不到它
+      description: 同 plan.data.blocks[]（kind="CONFIG"）.description
     · kind="SELECT_CELL"：对象：
       id*: string（非空）
       kind*: 固定为 "SELECT_CELL"
@@ -66,7 +66,7 @@ blocks*: 列表（至多 256 项），每项：
             column*: integer（1..）
             value*: string
       author_step_refs: 同 plan.data.blocks[]（kind="CONFIG"）.author_step_refs
-      description: string（非空） — 一行中文，说明这一块做什么（不是抄作者步骤），写进工作簿 D 列；单行，无首尾空白，不以 = 开头。只是说明，不是命令、断言或期望的依据，场景保真核对也看不到它
+      description: 同 plan.data.blocks[]（kind="CONFIG"）.description
     · kind="CAPTURE_COMPARE"：对象：
       id*: string（非空）
       kind*: 固定为 "CAPTURE_COMPARE"
@@ -78,7 +78,7 @@ blocks*: 列表（至多 256 项），每项：
       expectation*: string（非空）
       criterion: 同 plan.data.blocks[]（kind="OBSERVE_ASSERT"）.assertions[].criterion
       author_step_refs: 同 plan.data.blocks[]（kind="CONFIG"）.author_step_refs
-      description: string（非空） — 一行中文，说明这一块做什么（不是抄作者步骤），写进工作簿 D 列；单行，无首尾空白，不以 = 开头。只是说明，不是命令、断言或期望的依据，场景保真核对也看不到它
+      description: 同 plan.data.blocks[]（kind="CONFIG"）.description
     · kind="EXPECT_FROM"：对象：
       id*: string（非空）
       kind*: 固定为 "EXPECT_FROM"
@@ -90,13 +90,13 @@ blocks*: 列表（至多 256 项），每项：
       expectation*: string（非空）
       criterion: 同 plan.data.blocks[]（kind="OBSERVE_ASSERT"）.assertions[].criterion
       author_step_refs: 同 plan.data.blocks[]（kind="CONFIG"）.author_step_refs
-      description: string（非空） — 一行中文，说明这一块做什么（不是抄作者步骤），写进工作簿 D 列；单行，无首尾空白，不以 = 开头。只是说明，不是命令、断言或期望的依据，场景保真核对也看不到它
+      description: 同 plan.data.blocks[]（kind="CONFIG"）.description
     · kind="SLEEP"：对象：
       id*: string（非空）
       kind*: 固定为 "SLEEP"
       call*: 同 plan.data.blocks[]（kind="CONFIG"）.call
       author_step_refs: 同 plan.data.blocks[]（kind="CONFIG"）.author_step_refs
-      description: string（非空） — 一行中文，说明这一块做什么（不是抄作者步骤），写进工作簿 D 列；单行，无首尾空白，不以 = 开头。只是说明，不是命令、断言或期望的依据，场景保真核对也看不到它
+      description: 同 plan.data.blocks[]（kind="CONFIG"）.description
     · kind="STEP"：对象：
       id*: string（非空）
       kind*: 固定为 "STEP"
@@ -106,7 +106,7 @@ blocks*: 列表（至多 256 项），每项：
       cleanup: 同 plan.data.blocks[]（kind="CONFIG"）.cleanup
       input_register: string（非空）
       author_step_refs: 同 plan.data.blocks[]（kind="CONFIG"）.author_step_refs
-      description: string（非空） — 一行中文，说明这一块做什么（不是抄作者步骤），写进工作簿 D 列；单行，无首尾空白，不以 = 开头。只是说明，不是命令、断言或期望的依据，场景保真核对也看不到它
+      description: 同 plan.data.blocks[]（kind="CONFIG"）.description
     · kind="RESTORE_FROM"：对象：
       id*: string（非空）
       kind*: 固定为 "RESTORE_FROM"
@@ -114,29 +114,29 @@ blocks*: 列表（至多 256 项），每项：
       register*: string（非空）
       for*: string（非空）
       author_step_refs: 同 plan.data.blocks[]（kind="CONFIG"）.author_step_refs
-      description: string（非空） — 一行中文，说明这一块做什么（不是抄作者步骤），写进工作簿 D 列；单行，无首尾空白，不以 = 开头。只是说明，不是命令、断言或期望的依据，场景保真核对也看不到它
+      description: 同 plan.data.blocks[]（kind="CONFIG"）.description
     · kind="OBSERVE_DIST"：对象：
       id*: string（非空）
       kind*: 固定为 "OBSERVE_DIST"
       payload*: 对象；可带其它键
-      description: string（非空） — 一行中文，说明这一块做什么（不是抄作者步骤），写进工作簿 D 列；单行，无首尾空白，不以 = 开头。只是说明，不是命令、断言或期望的依据，场景保真核对也看不到它
+      description: 同 plan.data.blocks[]（kind="CONFIG"）.description
     · kind="OBSERVE_MEMBER"：对象：
       id*: string（非空）
       kind*: 固定为 "OBSERVE_MEMBER"
-      payload*: 对象；可带其它键
-      description: string（非空） — 一行中文，说明这一块做什么（不是抄作者步骤），写进工作簿 D 列；单行，无首尾空白，不以 = 开头。只是说明，不是命令、断言或期望的依据，场景保真核对也看不到它
+      payload*: 同 plan.data.blocks[]（kind="OBSERVE_DIST"）.payload
+      description: 同 plan.data.blocks[]（kind="CONFIG"）.description
     · kind="OBSERVE_EXIT"：对象：
       id*: string（非空）
       kind*: 固定为 "OBSERVE_EXIT"
-      payload*: 对象；可带其它键
-      description: string（非空） — 一行中文，说明这一块做什么（不是抄作者步骤），写进工作簿 D 列；单行，无首尾空白，不以 = 开头。只是说明，不是命令、断言或期望的依据，场景保真核对也看不到它
+      payload*: 同 plan.data.blocks[]（kind="OBSERVE_DIST"）.payload
+      description: 同 plan.data.blocks[]（kind="CONFIG"）.description
 steps*: 列表，每项：
   object*: string（非空）
   method*: string（非空）
   args*: 列表，每项 string
-  keywords*: 对象；其余键的值：string | integer（0..）
+  keywords*: 同 plan.data.blocks[]（kind="CONFIG"）.call.keywords
   cleanup: 同 plan.data.blocks[]（kind="CONFIG"）.cleanup
-  precondition_source: 对象 — 前置步骤来源（可选）：若本步是为使作者命令或触发动作生效而从手册或示例补齐的前提步骤（含对应 cleanup:true 逆清理）且未在重组 sources.states 列出，填锁定 knowledge/ 手册条文或示例的引用及逐字原文，供 Hub 核对引文并列入保真豁免：
+  precondition_source: 对象 — 前置步骤来源（可选）：若本步是为使作者命令或触发动作生效而从手册或示例补齐的前提步骤（含对应 cleanup:true 逆清理）且未在重组 preconditions 列出，填锁定 knowledge/ 手册条文或示例的引用及逐字原文，供 Hub 核对引文并列入保真豁免：
     reference*: string（非空）
     text*: string（非空）
   author_step_refs: 列表（至少 1 项，至多 32 项），每项 string（非空，至多 64 字符） — 本步实现的作者步骤编号列表（本步不实现作者步骤时省略）：写本条重组记录里作者步骤的 id（items/<n>.json 的 atoms 里 kind 为 action 的 id，如 ["a2"] 或 ["a2", "a3"]），不是序号；每条作者动作原句至少要有一步写它的编号，没有的 check-plan 拒绝并点名；写了不存在的编号会在生成保真简报时被点名拒绝；不改变命令语义
@@ -229,7 +229,7 @@ fidelity: 对象：
   model_disclosure: 对象：
     status*: 固定为 "未确认"
     decided_by*: 固定为 "模型"
-    model_version*: string（非空，至多 128 字符）
-    request_sha256: string（至少 64 字符，至多 64 字符）
+    model_version*: 同 plan.data.fidelity.steps[].model_judgment.model_version
+    request_sha256: 同 plan.data.fidelity.steps[].model_judgment.request_sha256
     prompt_version: string（非空，至多 128 字符）
     review_required_steps: 列表（至多 256 项），每项 string（非空，至多 64 字符）

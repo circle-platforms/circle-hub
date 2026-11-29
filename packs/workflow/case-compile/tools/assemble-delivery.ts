@@ -2,37 +2,118 @@ import {extractScopeUserRulings} from '../functions/scope.ts';
 import { formatClientCallError, parseHubOrigin } from '../functions/client-cli.ts';
 import { realpathSync } from 'node:fs';
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { basename, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { SYSEXITS, clientErrorExitCode, failExit } from '../functions/sysexits.ts';
 import { isRecord, failCall, CallFailure, localMinute } from '../functions/text.ts';
+import { checkReturnsFormat } from '../functions/returns-format.ts';
 import { generateWorkbookSet, GENERATOR } from '../functions/generate.ts';
 import { volumeOrder, type MovedCase } from '../functions/channels.ts';
-import { JUDGE_LINES, openedJudge, openRecordBelongs, closingHints, modelCheckpointsOf, neverReachedBed, unsentOf, type Unsent, assemble, auditKey, auditPasses, closeFailed, closeUnrun, caseConclusion, caseBasisOf, REPORT_FILES, CLOSING, resultLine, deliveryReport, evidenceProblems, failureLine, lockedStatements, parseRunJobs, readNotes, reworked, settledDispatch, STATUS, terminalLabel, trailingUnreached, unexecutedAfter, unsuccessfulReport, type CaseOutcome, type ModelCheckpoint, type ConflictGround, type Dispatch, type JobRow, type MissingFact, type Original, type OutOfScopeCase, type ReportInput, type RowAudit, type ScopeSummary } from '../functions/delivery.ts';
+import { assemblyVerdictSummary, caseAnomalyClassification, caseDisposition, caseVerdict, deviceOutputs, JUDGE_LINES, junitXmlReport, repeatsLine, openedJudge, openRecordBelongs, closingHints, modelCheckpointsOf, neverReachedBed, parseSuccessors, ranRows, reportableProse, unsentOf, type Unsent, assemble, auditKey, auditPasses, closeFailed, closeUnrun, caseConclusion, caseBasisOf, REPORT_FILES, CLOSING, resultLine, deliveryReport, evidenceProblems, failureLine, lockedStatements, parseRunJobs, readNotes, reworked, settledDispatch, STATUS, terminalLabel, trailingUnreached, unexecutedAfter, unsuccessfulReport, type CaseNote, type CaseOutcome, type ClarificationBatch, type ClarificationQuestion, type ModelCheckpoint, type ConflictGround, type Dispatch, type JobRow, type MissingFact, type Original, type OutOfScopeCase, type Repeats, type ReportInput, type RowAudit, type ScopeSummary } from '../functions/delivery.ts';
+import { DELIVERY_PREFIX, latestReturns, NOTES_DIRECTORY, roundDirectories, type CaseView, type StateView } from '../functions/round-position.ts';
 import { canonicalJson } from '../functions/canonical-json.ts';
 import { HubReplyError, RUN_ID, sha256 } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 import { fetchBytesRetrying, getRetrying, downloadRetryControl, KNOWLEDGE_MAX_BYTES, KNOWLEDGE_TIMEOUT_MS, readSubmittedFileBytes, readTokenFromStdin, requireBearerToken, type RetryControl } from '../functions/hub-retry.ts';
-import { fetchRunInputs, type RunInputs } from './fetch-run.ts';
-import { passReviewInputs, satisfiedRecipes } from './generate-workbook.ts';
+import { fetchRunInputs, type RunInputs } from '../functions/fetch-run.ts';
+import { passReviewInputs, satisfiedRecipes } from '../functions/generate-workbook.ts';
 import { parsedPlanFile } from './submit-plans.ts';
-import { afterDelivery } from '../functions/next-step.ts';
-import { hubTools, NotReady, refusalWords, type CallTool } from './open-compile.ts';
+import { givenBookingOf, hubTools, NotReady, openedBooking, refusalWords, releaseBooking, settledBooking, type CallTool, type GivenBooking, type Settled } from './open-compile.ts';
 
-const OPTIONS = { hub: true, runs: true, notes: true, out: true, open: true, recompose: false, name: false, 'keep-booking': false, 'release-booking': false } as const;
-const BOOKING_OPTIONS = '；预订另有可选的 --keep-booking yes（保留）和 --release-booking yes（释放），不能一起写';
+const OPTIONS = { hub: true, runs: true, notes: false, state: false, returns: false, out: true, open: true, recompose: false, name: false, 'keep-booking': false, 'release-booking': false, booking: false, 'booking-acquired': false } as const;
+const BOOKING_OPTIONS = '；预订另有可选的 --keep-booking yes（保留）和 --release-booking yes（释放），不能一起写；--booking 写这次启动给的预订，--booking-acquired yes 说它是这次编译自己预订的：它不是 --open 的开运行记录里的那份时，保留或释放的就是它';
 function options(argv: string[]): Record<string, string> {
   const values: Record<string, string> = {};
   for (let i = 0; i < argv.length; i += 2) {
     const key = argv[i]?.startsWith('--') ? argv[i].slice(2) : '';
-    if (!Object.hasOwn(OPTIONS, key) || !argv[i + 1] || Object.hasOwn(values, key)) failCall('invalid_parameters', `参数写法：--hub --runs --notes --out --open 必填，--recompose --name 可选，每个只写一次${BOOKING_OPTIONS}`, '请使用 --hub、--runs、--notes、--out 和 --open 的合法写法重试');
+    if (!Object.hasOwn(OPTIONS, key) || !argv[i + 1] || Object.hasOwn(values, key)) failExit('invalid_parameters', `参数写法：--hub --runs --notes --out --open 必填，--recompose --name 可选，每个只写一次${BOOKING_OPTIONS}`, '请使用 --hub、--runs、--notes、--out 和 --open 的合法写法重试', { exitCode: SYSEXITS.EX_USAGE });
     values[key] = argv[i + 1];
   }
   const missing = Object.entries(OPTIONS).filter(([key, required]) => required && !values[key]).map(([key]) => '--' + key);
+  if (!values.notes && !values.state) missing.push('--notes');
   if (missing.length) {
-    failCall('invalid_parameters', `缺少参数：${missing.join('、')}${missing.includes('--notes') ? '（--notes 为模型手写的说明 JSON 文件路径）' : ''}${missing.includes('--open') ? '（--open 为这一轮用的开运行记录，pipeline.json 的 open）' : ''}。参数写法：--hub --runs --notes --out --open 必填，--recompose --name 可选，每个只写一次${BOOKING_OPTIONS}`, '请使用 --hub、--runs、--notes、--out 和 --open 的合法写法重试');
+    failExit('invalid_parameters', `缺少参数：${missing.join('、')}${missing.includes('--notes') ? '（--notes 为模型手写的说明 JSON 文件路径）' : ''}${missing.includes('--open') ? '（--open 为这一轮用的开运行记录，pipeline.json 的 open）' : ''}。参数写法：--hub --runs --notes --out --open 必填，--recompose --name 可选，每个只写一次${BOOKING_OPTIONS}`, '请使用 --hub、--runs、--notes、--out 和 --open 的合法写法重试', { exitCode: SYSEXITS.EX_USAGE });
   }
-  if (values['keep-booking'] !== undefined && values['release-booking'] !== undefined) failCall('invalid_parameters', '--keep-booking 和 --release-booking 不能一起写：一个要保留预订，一个要释放它', '只写其中一个后重试');
-  for (const key of ['keep-booking', 'release-booking']) if (values[key] !== undefined && values[key] !== 'yes') failCall('invalid_parameters', `--${key} 只能写 yes`, `要${key === 'keep-booking' ? '保留' : '释放'}预订就写 --${key} yes，不要就不写这个选项`);
+  if (values['keep-booking'] !== undefined && values['release-booking'] !== undefined) failExit('invalid_parameters', '--keep-booking 和 --release-booking 不能一起写：一个要保留预订，一个要释放它', '只写其中一个后重试', { exitCode: SYSEXITS.EX_USAGE });
+  for (const key of ['keep-booking', 'release-booking']) if (values[key] !== undefined && values[key] !== 'yes') failExit('invalid_parameters', `--${key} 只能写 yes`, `要${key === 'keep-booking' ? '保留' : '释放'}预订就写 --${key} yes，不要就不写这个选项`, { exitCode: SYSEXITS.EX_USAGE });
+  givenBooking(values);
   return values;
+}
+/** The booking this launch was given, as the options name it: refused before anything is read when they do not say one coherently. */
+function givenBooking(values: Record<string, string>): GivenBooking | null {
+  const read = givenBookingOf(values);
+  if ('problem' in read) failExit('invalid_parameters', read.problem, read.fix, { exitCode: SYSEXITS.EX_USAGE });
+  return read.given;
+}
+
+const CAUSE_CHARS = 200, REASON_CHARS = 600, EVIDENCE_CHARS = 300;
+const REFERENCE_RE = /(?:run|usr|exe)_[a-z0-9]{26}\b|(?:src|rec):[a-f0-9]{64}|tree:[a-f0-9]{64}(?:\/[^\s，；。]+)?/gu;
+const clipText = (text: string, chars: number): string => (text.length > chars ? `${text.slice(0, chars - 1)}…` : text);
+const plainWords = (text: string): string => text.replace(REFERENCE_RE, '（对应记录见机器资料）').replace(/\s+/g, ' ').trim();
+const readJsonOrNull = async (path: string): Promise<unknown> => { try { return JSON.parse(await readFile(path, 'utf8')); } catch { return null; } };
+const lastOwnLine = (texts: readonly string[]): string | undefined => {
+  for (const text of texts) {
+    const line = text.replace(/\r/g, '').split('\n').map((row) => row.trim()).filter((row) => row !== '' && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(row) && row.length <= EVIDENCE_CHARS).at(-1);
+    if (line !== undefined) return line;
+  }
+  return undefined;
+};
+function neverRanNote(c: CaseView): CaseNote {
+  const reason = clipText(plainWords(c.excluded ?? c.stopped ?? '没有记下原因'), REASON_CHARS);
+  return {
+    judged: `无结论：这条原始用例的自动化用例没有写成，没有上机验证。停下的原因（取自编译流水线的记录）：${reason}`,
+    cause: clipText(`没有写成，没有上机验证：${reason}`, CAUSE_CHARS),
+    remedy: '由使用者决定：补充停下原因里缺的资料后重新编译这一条，或这次不再编译它。',
+  };
+}
+export async function finalNotes(input: { state: string; returns?: string; add?: string[]; drop?: string[] }): Promise<{ notes: { cases: Record<string, CaseNote> }; accepted: string[]; undelivered: Array<{ autoid: string; source: string }> }> {
+  const raw = await readJsonOrNull(input.state);
+  if (!isRecord(raw) || raw.schema !== 'compile-pipeline@1' || !Array.isArray(raw.cases)) failCall('invalid_parameters', `--state ${input.state} 不是流水线的状态文件`, '写 pipeline.json');
+  const state = raw as unknown as StateView;
+  const record = typeof state.open === 'string' ? await readJsonOrNull(state.open) : null;
+  const left = isRecord(record) && Array.isArray(record.exclude) ? record.exclude.filter((value): value is string => typeof value === 'string') : [];
+  const index = input.returns === undefined ? null : await readJsonOrNull(join(input.returns, 'index.json'));
+  if (input.returns !== undefined) checkReturnsFormat(index, join(input.returns, 'index.json'));
+  const rows = input.returns === undefined ? null : ranRows(index);
+  const byCase = new Map((rows ?? []).map((row) => [String(row.item), row]));
+  const members = state.cases.filter((c) => c.stage === 'ready');
+  const whole = rows !== null && members.length > 0 && members.every((c) => byCase.get(c.autoid)?.verdict === 'pass');
+  const accepted = whole ? members.map((c) => c.autoid) : [];
+  const dropped = new Set(input.drop ?? []);
+  const wanted = [...new Set([...state.cases.map((c) => c.autoid), ...left, ...(input.add ?? [])])].filter((autoid) => !accepted.includes(autoid) && !dropped.has(autoid));
+  const rounds = roundDirectories(state).reverse();
+  const candidates: Array<{ autoid: string; source: string; note: CaseNote }> = [];
+  for (const autoid of wanted) {
+    const c = state.cases.find((row) => row.autoid === autoid);
+    let found: { autoid: string; source: string; note: CaseNote } | null = null;
+    if (c) for (const round of rounds) {
+      const kept = await readJsonOrNull(join(round, NOTES_DIRECTORY, `${c.plan.index}.json`));
+      const note = isRecord(kept) && isRecord(kept.cases) && isRecord(kept.cases[autoid]) ? kept.cases[autoid] : null;
+      if (!note) continue;
+      try { found = { autoid, source: 'analysis', note: readNotes({ cases: { [autoid]: note } }, [autoid]).cases[autoid]! }; break; } catch { continue; }
+    }
+    if (found) { candidates.push(found); continue; }
+    if (!c) { candidates.push({ autoid, source: 'excluded', note: { judged: '无结论：使用者要求这次先不编译这条原始用例，没有上机验证。', remedy: '由使用者决定什么时候补编。' } }); continue; }
+    let texts: string[] = [];
+    for (const round of rounds) {
+      const returned = await latestReturns(round);
+      if (!returned) continue;
+      texts = await deviceOutputs(returned.dir, autoid);
+      if (texts.length) break;
+    }
+    if (!texts.length) { candidates.push({ autoid, source: 'pipeline', note: neverRanNote(c) }); continue; }
+    const passed = byCase.get(autoid)?.verdict === 'pass';
+    const evidence = lastOwnLine(texts);
+    candidates.push({
+      autoid, source: 'pipeline',
+      note: {
+        judged: passed ? '无结论：这条在最近一次上机验证里通过，但这次没有整体通过的交付卷，尚不能交付。' : '无结论：这条在最近一次上机验证里没有通过，失败分析没有交回可采用的结论。',
+        cause: passed ? '最近一次上机通过，但交付卷没有整体通过，没有整卷核验通过的交付卷。' : '最近一次上机没有通过，失败分析没有交回可采用的结论。',
+        remedy: '由使用者核对设备输出后决定下一步。',
+        ...(evidence === undefined ? {} : { evidence }),
+      },
+    });
+  }
+  return { notes: { cases: Object.fromEntries(candidates.map((row) => [row.autoid, row.note])) }, accepted, undelivered: candidates.map((row) => ({ autoid: row.autoid, source: row.source })) };
 }
 const json = (value: unknown) => Buffer.from(JSON.stringify(value, null, 2) + '\n');
 function hubDocument(bytes: Uint8Array): unknown {
@@ -83,25 +164,19 @@ export function lineageKeyOf(sources: unknown): string | null {
   return bound('recomposition_run') ?? bound('recomposition_result') ?? bound('subject') ?? null;
 }
 const lineageKey = (run: Record<string, unknown>) => lineageKeyOf(run.sources);
-function parseSuccessors(value: unknown, run: string): Array<{ run: string; pack: string; started_at: string; parameters: Record<string, unknown>; sources: unknown }> {
-  if (!isRecord(value) || value.schema !== 'run-successors@1' || value.run !== run || !Array.isArray(value.successors)) failCall('temporarily_unavailable', `Hub 返回的后续脚本编写和上机验证信息不完整`, '请维护者核对原运行导出协议与完整性后重试');
-  return value.successors.map((r) => {
-    if (!isRecord(r) || typeof r.run !== 'string' || !RUN_ID.test(r.run) || typeof r.pack !== 'string' || typeof r.started_at !== 'string' || !isRecord(r.parameters) || !Array.isArray(r.sources)) failCall('temporarily_unavailable', `Hub 返回的后续脚本编写和上机验证信息不完整`, '请维护者核对原运行导出协议与完整性后重试');
-    return { run: r.run, pack: r.pack, started_at: r.started_at, parameters: r.parameters, sources: r.sources };
-  });
-}
 export function replyText(out: string, files: string[], cases: CaseOutcome[], input: ReportInput): string {
   const at = (name: string): string => join(out, name);
-  const others = cases.filter((outcome) => outcome.status !== 'delivered');
-  const drafted = cases.filter((outcome) => outcome.status === 'delivered').map((outcome) => input.checkpoints?.[outcome.autoid]?.length ?? 0).filter((count) => count > 0);
+  const others = cases.filter((outcome) => outcome.status !== 'accepted');
+  const drafted = cases.filter((outcome) => outcome.status === 'accepted').map((outcome) => input.checkpoints?.[outcome.autoid]?.length ?? 0).filter((count) => count > 0);
   return [
     resultLine(input),
     ...(input.judge ? [JUDGE_LINES[input.judge]] : []),
+    ...(input.repeats ? [repeatsLine(input.name, input.repeats)] : []),
     files.includes('case.xlsx') ? `自动化用例 Excel：${at('case.xlsx')}` : '没有生成成功的用例，没有自动化用例 Excel。',
     ...(others.length ? ['', `失败的 ${others.length} 条：`, ...others.map((outcome) => `- ${caseConclusion(input, outcome, 'cause')}`), ''] : []),
     ...(drafted.length ? [`生成成功的用例里有 ${drafted.length} 条含模型拟定的检查点（共 ${drafted.reduce((sum, count) => sum + count, 0)} 处），建议复核，逐项见交付报告。`] : []),
     ...(others.length && files.includes(REPORT_FILES.unsuccessful) ? [`失败用例的详细说明：${at(REPORT_FILES.unsuccessful)}`] : []),
-    ...(files.includes('unsuccessful_cases.xlsx') ? [`失败用例的 Excel（没有整卷上机验证）：${at('unsuccessful_cases.xlsx')}`] : []),
+    ...(files.includes('unsuccessful_cases.xlsx') ? [`失败用例的 Excel（这份 Excel 没有上机验证）：${at('unsuccessful_cases.xlsx')}`] : []),
     `交付报告：${at(REPORT_FILES.report)}`,
   ].join('\n');
 }
@@ -111,6 +186,13 @@ export function missingFactOf(exported: unknown, run: string, id: string): Missi
   for (const entries of Object.values(exported.result.partitions)) for (const entry of Array.isArray(entries) ? entries : []) {
     if (!isRecord(entry) || entry.item !== id || !Array.isArray(entry.requirements)) continue;
     const basis = caseBasisOf(exported, run, id);
+    const clarifications = basis?.gaps.filter(gap => gap.requirement !== 'workbook_verified' && gap.reason === 'declared_skip' && isRecord(gap.exit) && gap.exit.action === 'request' && gap.exit.request_kind === 'clarification') ?? [];
+    if (clarifications.length) {
+      const fallback = typeof entry.skip_reason === 'string' && entry.skip_reason.trim() ? entry.skip_reason.trim() : '原始用例有歧义，等待澄清';
+      const items = clarifications.map(gap => ({ missing: typeof gap.missing === 'string' && gap.missing.trim() ? gap.missing : fallback, ...(gap.reason ? { reason: gap.reason } : {}), exit: gap.exit }));
+      const texts = [...new Set(items.map(g => g.missing))];
+      return { kind: 'data_gap', request_kind: 'clarification', plan_run: run, requirement: clarifications[0].requirement, missing: texts.join('；'), gaps: items, exit: clarifications[0].exit, attributions: [...new Set(['data_gap' as const, ...(basis?.attributions ?? [])])] };
+    }
     const dataGaps = basis?.gaps.filter(gap => gap.requirement !== 'workbook_verified' && (gap.attribution === 'data_gap' || gap.reason === 'missing_input') && typeof gap.missing === 'string' && isRecord(gap.exit) && gap.exit.action === 'request') ?? [];
     if (dataGaps.length) return { kind: 'data_gap', plan_run: run, requirement: dataGaps[0].requirement, missing: dataGaps.map(gap => gap.missing).join('；'), gaps: dataGaps.map(gap => ({ missing: gap.missing!, ...(gap.reason ? { reason: gap.reason } : {}), exit: gap.exit })), exit: dataGaps[0].exit, attributions: [...new Set(['data_gap' as const, ...(basis?.attributions ?? [])])] };
     const rounds = isRecord(exported.result.rounds) ? exported.result.rounds : null;
@@ -175,37 +257,29 @@ async function citedStatements(origin: string, bearer: string, cited: ReadonlySe
   return { statements, unavailable };
 }
 
-const RELEASE_TIMEOUT_MS = 60_000;
-// What the client adds to its own words when the Hub does not answer: it tells to run the opening tool again, which is not what a release needs.
-const CLIENT_ADVICE = /；(?:读运行列表确认有没有开出运行，再重跑本工具|核对 --hub 和网络后重跑本工具)$/u;
-interface OpenedBooking { run: string; acquired: boolean; inventory: unknown }
-/** The booking the open record names and whether this compile took it itself; a record that names no booking says nothing about one. */
-function openedBooking(record: unknown): OpenedBooking | null {
-  if (!isRecord(record)) return null;
-  const acquired = record.booking_acquired;
-  if (acquired !== undefined && acquired !== true) failCall('invalid_parameters', `--open 里的 booking_acquired 是 ${JSON.stringify(acquired).slice(0, 40)}，只能是 true（没有这一项就是这次编译没有自己预订测试环境）`, '--open 写 open-compile.ts 写的文件，不手改');
-  if (typeof record.booking === 'string' && RUN_ID.test(record.booking)) {
-    return { run: record.booking, acquired: acquired === true, inventory: record.inventory };
+const DELIVERY_NAME = new RegExp(`^${DELIVERY_PREFIX}([0-9]+)$`);
+const jobKey = (run: unknown, job: unknown): string => `${String(run)}\u0000${String(job)}`;
+/**
+ * The earliest finished delivery beside this one that holds every device run this one holds: then this delivery did not run on the devices again, it repeats the
+ * device result that one delivered. A delivery that still had hints was not a result handed over, and one that cannot be read says nothing.
+ */
+async function repeatedDelivery(out: string, dispatches: readonly Dispatch[], started: ReadonlyMap<string, string>): Promise<Repeats | null> {
+  if (!dispatches.length) return null;
+  const here = resolve(out), folder = dirname(here), own = DELIVERY_NAME.exec(basename(here))?.[1];
+  const earlier = (await readdir(folder).catch(() => [] as string[])).flatMap((name) => { const n = DELIVERY_NAME.exec(name)?.[1]; return n !== undefined && join(folder, name) !== here && (own === undefined || Number(n) < Number(own)) ? [{ name, n: Number(n) }] : []; }).sort((a, b) => a.n - b.n);
+  for (const { name } of earlier) {
+    const summary = await readJsonOrNull(join(folder, name, REPORT_FILES.summary));
+    if (!isRecord(summary) || summary.schema !== 'case-delivery@1' || summary.incomplete !== false || !Array.isArray(summary.dispatches)) continue;
+    const held = new Set(summary.dispatches.flatMap((d) => (isRecord(d) ? [jobKey(d.run, d.job)] : [])));
+    if (!dispatches.every((d) => held.has(jobKey(d.run, d.job)))) continue;
+    const times = dispatches.map((d) => Date.parse(started.get(d.run) ?? '')).filter(Number.isFinite);
+    return { delivery: name, startedAt: times.length ? new Date(Math.max(...times)).toISOString() : null };
   }
-  if (acquired === true) failCall('invalid_parameters', '--open 说这次编译自己预订了测试环境，却没有写预订的运行编号（booking）', '--open 写 open-compile.ts 写的文件，不手改');
   return null;
 }
-type Settled = { run: string; state: 'released'; reason?: string } | { run: string; state: 'kept'; asked: boolean } | { run: string; state: 'not_released'; reason: string } | { run: string; state: 'unknown'; reason: string };
-/** One start_run of the test-bed release action as the test-bed skill gives it: the booking is the predecessor and the booking released, with the inventory the compile was opened with. */
-async function releaseBooking(call: CallTool, run: string, inventory: string): Promise<Settled> {
-  try {
-    const answer = await call('start_run', { pack: 'test-bed', inputs: { inventory: { external: inventory } }, predecessor: run, parameters: { action: 'release', booking: run } });
-    if (!answer.failed) return { run, state: 'released' };
-    const words = refusalWords(answer).slice(0, 300);
-    const errors = Array.isArray(answer.envelope?.errors) ? answer.envelope.errors.filter(isRecord) : [];
-    // test-bed answers a release of a booking that holds nothing with not_holder: nothing is left to release.
-    return errors.some((error) => error.code === 'test-bed.not_holder') ? { run, state: 'released', reason: words } : { run, state: 'not_released', reason: words };
-  } catch (error) {
-    // No answer to go by (no reply in time, no connection, an HTTP error, a broken body): whether the Hub released the booking is not known.
-    return { run, state: 'unknown', reason: (error instanceof NotReady ? error.message.replace(CLIENT_ADVICE, '') : `释放没有做成：${error instanceof Error ? error.message : String(error)}`).slice(0, 300) };
-  }
-}
-function bookingSettlement(booking: OpenedBooking, args: Record<string, string>, call: CallTool): () => Promise<Settled> {
+
+const RELEASE_TIMEOUT_MS = 60_000;
+function bookingSettlement(booking: NonNullable<ReturnType<typeof openedBooking>>, args: Record<string, string>, call: CallTool): () => Promise<Settled> {
   const keep = args['keep-booking'] !== undefined;
   if (keep || (!booking.acquired && args['release-booking'] === undefined)) {
     return async () => ({ run: booking.run, state: 'kept', asked: keep });
@@ -223,7 +297,7 @@ function bookingReply(settled: Settled): string {
 function bookingNext(settled: Settled): string[] {
   if (settled.state === 'kept' && !settled.asked) return [`预订 ${settled.run} 不是这次编译预订的，没有释放；使用者要求时在重跑时加 --release-booking yes，或按 test-bed 技能的 release 释放`];
   if (settled.state === 'not_released') return [`预订 ${settled.run} 没有释放（原因见 booking.reason）：按 test-bed 技能的 release 再试一次，仍被拒绝就把原话告诉使用者`];
-  if (settled.state === 'unknown') return [`预订 ${settled.run} 是否已释放未知（原因见 booking.reason）：按 test-bed 技能的 release 再试一次，答复没有持有这个预订就是已经释放`];
+  if (settled.state === 'unknown') return [`预订 ${settled.run} 是否已释放未知（原因见 booking.reason）：按 test-bed 技能的 release 再试一次；答复说没有持有这个预订的，不能当成已经释放，把原话告诉使用者，请预订的持有人或管理员核对`];
   return [];
 }
 
@@ -232,11 +306,12 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     const args = options(argv);
     const runs = [...new Set(args.runs.split(',').map((v) => v.trim()).filter(Boolean))];
     if (!runs.length || runs.some((run) => !RUN_ID.test(run)) || (args.recompose !== undefined && !RUN_ID.test(args.recompose))) failCall('invalid_parameters', '--runs 请按上机验证的先后顺序填写编号，以逗号分隔；--recompose 请填写用例重组的编号', '请核对运行、范围、产物身份和原始输入，修正后重试');
-    const notesValue = parsedPlanFile(`说明文件 ${basename(args.notes)}`, await readSubmittedFileBytes(args.notes, 'notes'));
+    const notesValue = args.notes ? parsedPlanFile(`说明文件 ${basename(args.notes)}`, await readSubmittedFileBytes(args.notes, 'notes')) : null;
+    if (args.state && !args.notes) await finalNotes({ state: args.state, ...(args.returns ? { returns: args.returns } : {}) });
     // The record that opened this compile says who judged its commands and scenarios (no field means Plumb); the report says it in a line the program writes.
     const openRecord = parsedPlanFile(`开运行记录 ${basename(args.open)}`, await readSubmittedFileBytes(args.open, 'open'));
     const judge = openedJudge(openRecord);
-    const booking = openedBooking(openRecord);
+    const booking = settledBooking(openedBooking(openRecord), givenBooking(args));
     if (args['release-booking'] !== undefined && booking === null) failCall('invalid_parameters', '--release-booking 没有预订可释放：--open 的开运行记录里没有预订的运行编号（booking）', '--open 写这一轮用的 open-compile.json（pipeline.json 的 open），不手改');
     await emptyOrAbsent(args.out);
     const origin = parseHubOrigin(args.hub);
@@ -261,15 +336,49 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       if (!isRecord(exported) || exported.schema !== 'run-export@1' || !isRecord(exported.run) || exported.run.run !== run) failCall('temporarily_unavailable', 'Hub 元数据不属于所请求的运行', '请维护者核对导出的运行身份后重试');
       return exported.run;
     };
-    const ours = (run: Record<string, unknown> | null, key: string) => !!run && typeof run.pack === 'string' && run.pack.split('@')[0] === 'case-compile' && lineageKey(run) === key;
-    for (const d of [...given.values(), ...unsent]) { const key = lineageKey((await planOf(d.plan_run)).run as Record<string, unknown>); if (key) keys.add(key); }
-    if (keys.size !== 1) failCall('invalid_parameters', '--runs 中的自动化用例不是来自同一份重组后的用例或原始用例，请只选择这份原始用例的上机验证', '请核对运行、范围、产物身份和原始输入，修正后重试');
-    const [key] = keys;
-    for (const d of [...given.values(), ...unsent]) {
-      let current = (await planOf(d.plan_run)).run as Record<string, unknown>;
+    const ours = (run: Record<string, unknown> | null, allowed: ReadonlySet<string>) => !!run && typeof run.pack === 'string' && run.pack.split('@')[0] === 'case-compile' && allowed.has(lineageKey(run) ?? '');
+    const runEntries = [...given.values(), ...unsent];
+    const planMetas: Array<{ d: Dispatch | Unsent; run: Record<string, unknown>; key: string | null }> = [];
+    for (const d of runEntries) {
+      const run = (await planOf(d.plan_run)).run as Record<string, unknown>;
+      planMetas.push({ d, run, key: lineageKey(run) });
+    }
+    const slotRef = (run: Record<string, unknown>, slot: string) => {
+      const found = Array.isArray(run.sources) ? run.sources.find((s) => isRecord(s) && s.slot === slot && typeof s.reference === 'string') : undefined;
+      return isRecord(found) ? String(found.reference) : undefined;
+    };
+    const primaryMeta = planMetas.find((m) => isRecord(openRecord) && openRecord.plan_run === m.d.plan_run) ?? planMetas[0];
+    const primaryKey = primaryMeta?.key ?? null;
+    if (primaryKey) keys.add(primaryKey);
+    const primaryPopulation = new Set(
+      planMetas
+        .filter((m) => m.key === primaryKey)
+        .flatMap((m) => ((Array.isArray(m.run.items) ? m.run.items : []).map(autoidOf).filter((id): id is string => id !== null))),
+    );
+    for (const m of planMetas) {
+      if (!m.key) continue;
+      if (m.key === primaryKey) continue;
+      const sameMeta =
+        m.run.product === primaryMeta.run.product &&
+        m.run.build === primaryMeta.run.build &&
+        (['contract', 'inventory', 'profile'] as const).every((slot) => {
+          const a = slotRef(m.run, slot), b = slotRef(primaryMeta.run, slot);
+          return !a || !b || a === b;
+        });
+      const subsetOfPrimary = m.d.items.length > 0 && m.d.items.every((id) => primaryPopulation.has(id));
+      if (!sameMeta || !subsetOfPrimary) {
+        failCall('invalid_parameters', '--runs 中的自动化用例不是来自同一份重组后的用例或原始用例，请只选择这份原始用例的上机验证', '请核对运行、范围、产物身份和原始输入，修正后重试');
+      }
+      keys.add(m.key);
+    }
+    if (!keys.size) failCall('invalid_parameters', '--runs 中的自动化用例不是来自同一份重组后的用例或原始用例，请只选择这份原始用例的上机验证', '请核对运行、范围、产物身份和原始输入，修正后重试');
+    for (const d of runEntries) {
+      const pRun = plans.get(d.plan_run)!.run as Record<string, unknown>;
+      if (!planRuns.has(d.plan_run)) planRuns.set(d.plan_run, typeof pRun.started_at === 'string' ? pRun.started_at : '');
+      let current = pRun;
       for (let hops = 0; typeof current.predecessor === 'string' && hops < 200; hops++) {
         const up = await runOf(current.predecessor);
-        if (!ours(up, key)) { roots.add(current.predecessor); break; }
+        if (!ours(up, keys)) { roots.add(current.predecessor); break; }
         current = up!;
       }
     }
@@ -277,7 +386,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     while (queue.length) {
       const run = queue.shift()!; if (visited.has(run)) continue; visited.add(run);
       for (const next of await successorsOf(run)) {
-        if (next.pack.split('@')[0] !== 'case-compile' || lineageKeyOf(next.sources) !== key) continue;
+        if (next.pack.split('@')[0] !== 'case-compile' || !keys.has(lineageKeyOf(next.sources) ?? '')) continue;
         if (typeof next.parameters.plan_run === 'string') started.set(next.run, next.started_at); else planRuns.set(next.run, next.started_at);
         queue.push(next.run);
       }
@@ -415,7 +524,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       if (!markers.length) continue;
       markerCount = Math.max(markerCount ?? 0, markers.length);
       for (const row of d.rows) {
-        if (row.dynamic_terminal !== 'pass') continue;
+        if (row.verdict !== 'pass') continue;
         const text = row.evidence?.log ? await textOf(d.run, row.evidence.log) : null;
         if (text === null) { wordless++; missingOutputs.add(auditKey(d.run,row.item)); continue; }
         read++;
@@ -424,7 +533,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       }
     }
     const audited = auditPasses(dispatches, hits).map(d => ({ ...d, rows: d.rows.map(row => missingOutputs.has(auditKey(d.run, row.item)) ? {
-      ...row, reported_terminal: row.dynamic_terminal, dynamic_terminal: 'no_verdict',
+      ...row, reported_verdict: row.verdict, verdict: 'inconc',
       missing_fact: '缺少已声明执行失败规则所需的完整设备输出，交付资格尚未核验；请从原作业补齐原件后重评',
     } : row) }));
     dispatches.splice(0, dispatches.length, ...audited);
@@ -434,11 +543,22 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       if (!tail) continue;
       const reference = d.rows.find((row) => row.item === tail.last)?.evidence?.log;
       const found = unexecutedAfter(tail, reference ? await textOf(d.run, reference) : null, (item) => originals[item]?.title);
-      if (found.size) dispatches[k] = { ...d, rows: d.rows.map((row) => found.has(row.item) ? { ...row, dynamic_terminal: 'not_run', not_executed: found.get(row.item)! } : row) };
+      if (found.size) dispatches[k] = { ...d, rows: d.rows.map((row) => found.has(row.item) ? { ...row, verdict: 'none', not_executed: found.get(row.item)! } : row) };
     }
-    const assembly = assemble(inScope, dispatches);
-    const undelivered = assembly.cases.filter((c) => c.status !== 'delivered').map((c) => c.autoid);
-    const notes = readNotes(notesValue, undelivered);
+    const combineDisjointPasses = dispatches.length > 1 && (
+      planMetas.some((m) => m.key !== primaryKey || (isRecord(m.run.parameters) && typeof m.run.parameters.autoid === 'string')) ||
+      (new Set(dispatches.map((d) => d.plan_run)).size === 1 && dispatches.every((d, idx) => idx === 0 || !d.items.some((id) => dispatches[idx - 1]!.items.includes(id))))
+    );
+    const assembly = assemble(inScope, dispatches, { combineDisjointPasses });
+    const undelivered = assembly.cases.filter((c) => c.status !== 'accepted').map((c) => c.autoid);
+    const deliveredIds = assembly.cases.filter((c) => c.status === 'accepted').map((c) => c.autoid);
+    const rawNotes = notesValue ?? (await finalNotes({
+      state: args.state!,
+      ...(args.returns ? { returns: args.returns } : {}),
+      add: undelivered,
+      drop: deliveredIds,
+    })).notes;
+    const notes = readNotes(rawNotes, undelivered);
     const unissuedPlans = assembly.cases.filter(c => c.status === 'unrun' && (unsent.some(u => u.items.includes(c.autoid)) || c.not_executed?.length));
     if (unissuedPlans.length) {
       const volume = assembly.unsuccessful ?? { items: [], sources: {} };
@@ -476,11 +596,26 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     let passFile: { sha256: string } | null = null, unsuccessfulFile: { sha256: string } | null = null;
     let passLast: MovedCase[] = [], unsuccessfulLast: MovedCase[] = [];
     if (assembly.pass) {
-      const passRecipes = recipesOf(plans.get(assembly.pass.plan_run)!);
-      const bytes = generateWorkbookSet(passRecipes);
-      if (sha256(bytes) !== assembly.pass.sha256) failCall('invalid_parameters', `重新生成的自动化用例 Excel 与上机验证使用的文件不一致；请使用最近一次一起做上机验证且全部正确的自动化用例 Excel`, '请核对运行、范围、产物身份和原始输入，修正后重试');
-      passLast = volumeOrder(passRecipes).moved;
-      outputs.push({ name: 'case.xlsx', bytes }); passFile = { sha256: assembly.pass.sha256 };
+      if (assembly.passRuns && assembly.passRuns.length > 1) {
+        const byItem = new Map<string, Dispatch>();
+        for (const d of assembly.passRuns) for (const item of d.items) byItem.set(item, d);
+        const passRecipes = inScope.flatMap((autoid) => {
+          const d = byItem.get(autoid);
+          if (!d) return [];
+          const match = recipesOf(plans.get(d.plan_run)!).filter((r) => String(r.fields.autoid) === autoid);
+          if (match.length !== 1) failCall('invalid_parameters', `原始用例 ${autoid} 缺少唯一可交付的自动化用例内容`, '请核对脚本编写与上机验证绑定后重试');
+          return match;
+        });
+        const bytes = generateWorkbookSet(passRecipes, { merged: true });
+        passLast = volumeOrder(passRecipes).moved;
+        outputs.push({ name: 'case.xlsx', bytes }); passFile = { sha256: sha256(bytes) };
+      } else {
+        const passRecipes = recipesOf(plans.get(assembly.pass.plan_run)!);
+        const bytes = generateWorkbookSet(passRecipes);
+        if (sha256(bytes) !== assembly.pass.sha256) failCall('invalid_parameters', `重新生成的自动化用例 Excel 与上机验证使用的文件不一致；请使用最近一次一起做上机验证且全部正确的自动化用例 Excel`, '请核对运行、范围、产物身份和原始输入，修正后重试');
+        passLast = volumeOrder(passRecipes).moved;
+        outputs.push({ name: 'case.xlsx', bytes }); passFile = { sha256: assembly.pass.sha256 };
+      }
     }
     if (assembly.unsuccessful) {
       const { items, sources } = assembly.unsuccessful;
@@ -500,14 +635,14 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     }
 
     const logs: ReportInput['logs'] = {};
-    for (const outcome of assembly.cases.filter((c) => c.status !== 'delivered')) {
+    for (const outcome of assembly.cases.filter((c) => c.status !== 'accepted')) {
       const last = outcome.history.at(-1); const found = last?.log ? /^src:([0-9a-f]{64})$/.exec(last.log) : null;
       if (!last || !found) continue;
       try { const bytes = await getRetrying(`${origin}/run-export/${last.run}/sources/${found[1]}`, bearer, sourceRetry); if (sha256(bytes) !== found[1]) failCall('temporarily_unavailable', '设备输出与保存的原件不一致', '请维护者恢复与原摘要一致的设备输出原件后重试'); logs[outcome.autoid] = { reference: last.log!, job: last.job, text: new TextDecoder('utf-8').decode(bytes) }; }
       catch (error) { if (error instanceof CallFailure) throw error; logs[outcome.autoid] = { reference: last.log!, job: last.job, text: null, withheld: error instanceof HubReplyError && error.status === 403 ? '没有读取这份设备输出的权限' : '没有取得已核验的设备输出原件，缺少来源读取结果' }; }
     }
     const deviceTexts: Record<string, string[]> = {};
-    for (const outcome of assembly.cases.filter((c) => c.status !== 'delivered')) {
+    for (const outcome of assembly.cases.filter((c) => c.status !== 'accepted')) {
       const last = outcome.history.at(-1); if (!last) continue;
       const texts: string[] = []; const logText = logs[outcome.autoid]?.text; if (logText) texts.push(logText);
       for (const reference of Object.values(last.sessions ?? {})) {
@@ -517,7 +652,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       deviceTexts[outcome.autoid] = texts;
     }
     const rounds: Record<string, number> = {};
-    for (const outcome of assembly.cases.filter(reworked)) rounds[outcome.autoid] = new Set(outcome.history.filter((h) => h.terminal === 'fail' || h.audit).map((h) => planDigest(plans.get(dispatches[h.ordinal - 1].plan_run)!, outcome.autoid)).filter((digest): digest is string => digest !== null)).size;
+    for (const outcome of assembly.cases.filter(reworked)) rounds[outcome.autoid] = new Set(outcome.history.filter((h) => h.verdict === 'fail' || h.audit).map((h) => planDigest(plans.get(dispatches[h.ordinal - 1].plan_run)!, outcome.autoid)).filter((digest): digest is string => digest !== null)).size;
     const authored = Object.fromEntries(Object.entries(originals).map(([autoid, original]) => [autoid, original.lines.flatMap((line) => line.expected)]));
     const conflictGround: ConflictGround = {
       authored: Object.fromEntries(Object.entries(originals).map(([autoid, original]) => [autoid, [original.title, ...original.lines.flatMap((line) => [line.text, ...line.expected])].filter((text) => text.length > 0)])),
@@ -525,7 +660,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     };
     const closed = closeFailed(assembly.cases, notes, rounds, authored, deviceTexts, conflictGround);
     const facts: Record<string, MissingFact> = {};
-    const unrun = closed.cases.filter((c) => c.status !== 'delivered').map((c) => c.autoid);
+    const unrun = closed.cases.filter((c) => c.status !== 'accepted').map((c) => c.autoid);
     const bases = new Map<string, NonNullable<ReturnType<typeof caseBasisOf>>>();
     if (unrun.length) {
       const latestFirst = [...planRuns.keys()].sort((a, b) => (planRuns.get(a)! > planRuns.get(b)! ? -1 : planRuns.get(a)! < planRuns.get(b)! ? 1 : a > b ? -1 : 1));
@@ -572,19 +707,41 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       }
     }
     const checkpoints: Record<string, ModelCheckpoint[]> = {};
+    const passPlanByItem = new Map<string, string>();
+    for (const d of assembly.passRuns ?? (assembly.pass ? [assembly.pass] : [])) for (const item of d.items) passPlanByItem.set(item, d.plan_run);
     for (const outcome of assembly.cases) {
-      const planRun = assembly.pass?.items.includes(outcome.autoid) ? assembly.pass.plan_run : assembly.unsuccessful?.sources[outcome.autoid]?.plan_run;
+      const planRun = passPlanByItem.get(outcome.autoid) ?? assembly.unsuccessful?.sources[outcome.autoid]?.plan_run;
       const plan = planRun === undefined ? undefined : plans.get(planRun);
       const item = plan && Array.isArray(plan.run.items) ? plan.run.items.find((entry) => autoidOf(entry) === outcome.autoid) : undefined;
       const found = plan && isRecord(item) && typeof item.id === 'string' ? modelCheckpointsOf(plan.result, item.id) : [];
       if (found.length) checkpoints[outcome.autoid] = found;
     }
     const hints = closingHints(assembly.cases, notes, unsent);
-    const input: ReportInput = { judge, ...(Object.keys(userRulings).length?{userRulings}:{}),...(Object.keys(checkpoints).length?{checkpoints}:{}),unsent, name: args.name ?? basename(resolve(args.out)), generatedAt: localMinute(now()), build: typeof lastPlan.build === 'string' ? lastPlan.build : null, assembly, notes, originals, excluded, files: { pass: passFile, unsuccessful: unsuccessfulFile }, logs, passAudit: { markers: markerCount, read, downgraded: hits.size, wordless }, placedLast: { pass: passLast, unsuccessful: unsuccessfulLast }, ...(scopeSummary ? { scope: scopeSummary } : {}) };
+    const clarificationQuestions: ClarificationQuestion[] = assembly.cases
+      .filter((c) => c.status !== 'accepted' && (c.missing?.request_kind === 'clarification' || (isRecord(c.missing?.exit) && c.missing.exit.request_kind === 'clarification')))
+      .map((c) => ({
+        autoid: c.autoid,
+        title: originals[c.autoid]?.title ?? '标题未知',
+        plan_run: c.missing!.plan_run,
+        requirement: c.missing!.requirement,
+        missing: c.missing!.missing,
+        ...(isRecord(c.missing?.exit) ? { audience: c.missing.exit.audience, exit: c.missing.exit } : {}),
+      }));
+    const clarificationBatch: ClarificationBatch | undefined = clarificationQuestions.length
+      ? { schema: 'clarification-batch@1', count: clarificationQuestions.length, questions: clarificationQuestions }
+      : undefined;
+    const repeats = await repeatedDelivery(args.out, dispatches, started);
+    const input: ReportInput = { judge, ...(repeats ? { repeats } : {}), ...(Object.keys(userRulings).length?{userRulings}:{}),...(Object.keys(checkpoints).length?{checkpoints}:{}),...(clarificationBatch ? { clarificationBatch } : {}),unsent, name: args.name ?? basename(resolve(args.out)), generatedAt: localMinute(now()), build: typeof lastPlan.build === 'string' ? lastPlan.build : null, assembly, notes, originals, excluded, files: { pass: passFile, unsuccessful: unsuccessfulFile }, logs, passAudit: { markers: markerCount, read, downgraded: hits.size, wordless }, placedLast: { pass: passLast, unsuccessful: unsuccessfulLast }, ...(scopeSummary ? { scope: scopeSummary } : {}) };
     input.artifacts = [...outputs.map(output => output.name), ...Object.values(REPORT_FILES)];
-    outputs.push({ name: REPORT_FILES.report, bytes: Buffer.from(deliveryReport(input)) }, { name: REPORT_FILES.unsuccessful, bytes: Buffer.from(unsuccessfulReport(input)) });
+    outputs.push(
+      { name: REPORT_FILES.report, bytes: Buffer.from(deliveryReport(input)) },
+      { name: REPORT_FILES.unsuccessful, bytes: Buffer.from(unsuccessfulReport(input)) },
+      { name: REPORT_FILES.junit, bytes: Buffer.from(junitXmlReport({ ...input, suiteName: input.name, secrets: bearer ? [bearer] : [] })) },
+    );
+    const acceptedItems = assembly.passRuns && assembly.passRuns.length > 1 ? inScope.filter((id) => assembly.cases.some((c) => c.autoid === id && c.status === 'accepted')) : (assembly.pass?.items ?? []);
     const summary = {
       schema: 'case-delivery@1', generator: GENERATOR, name: input.name, generated_at: now().toISOString(), build: input.build, judge, judge_line: JUDGE_LINES[judge], totals: assembly.totals,
+      verdict_summary: assemblyVerdictSummary(assembly.cases, input),
       ...(scopeSummary ? {
         scope: { source: 'hub_run_parameters', words: scopeSummary.words, cases: scopeSummary.cases },
         in_scope_total: inScope.length,
@@ -593,15 +750,17 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       } : {}),
       dispatches: dispatches.map((d) => ({ run: d.run, job: d.job, plan_run: d.plan_run, sha256: d.sha256, items: d.items })),
       added_runs: added,
+      ...(repeats ? { repeats: { delivery: repeats.delivery, device_run_started_at: repeats.startedAt } } : {}),
       unsent_runs: unsent,
       pass_audit: { markers: markerCount, read, downgraded: [...hits.entries()].map(([key, hit]) => { const [run, item] = key.split('\u0000'); return { run, item, where: hit.where, line: hit.line }; }), wordless },
-      pass_volume: assembly.pass ? { file: 'case.xlsx', sha256: assembly.pass.sha256, run: assembly.pass.run, job: assembly.pass.job, plan_run: assembly.pass.plan_run, items: assembly.pass.items, ...(passLast.length ? { moved_tail: passLast } : {}) } : null,
+      pass_volume: assembly.pass ? { file: 'case.xlsx', sha256: passFile!.sha256, run: assembly.pass.run, ...(assembly.passRuns && assembly.passRuns.length > 1 ? { runs: assembly.passRuns.map((d) => d.run) } : {}), job: assembly.pass.job, plan_run: assembly.pass.plan_run, items: acceptedItems, ...(passLast.length ? { moved_tail: passLast } : {}) } : null,
       unsuccessful_volume: assembly.unsuccessful ? { file: 'unsuccessful_cases.xlsx', sha256: unsuccessfulFile!.sha256, items: assembly.unsuccessful.items.map((autoid) => ({ autoid, plan_run: assembly.unsuccessful!.sources[autoid].plan_run, run: assembly.unsuccessful!.sources[autoid].run })), dispatched: false, ...(unsuccessfulLast.length ? { moved_tail: unsuccessfulLast } : {}) } : null,
+      ...(clarificationBatch ? { clarification_batch: clarificationBatch } : {}),
       hints,
       incomplete: hints.length > 0,
       closings: Object.fromEntries((Object.keys(CLOSING) as Array<keyof typeof CLOSING>).map((closing) => [closing, assembly.cases.filter((c) => c.closing === closing).length])),
       artifacts: input.artifacts,
-      cases: assembly.cases.map((c) => ({ autoid: c.autoid, title: originals[c.autoid]?.title ?? null, status: c.status, label: STATUS[c.status], ...(c.closing ? { closing: c.closing, closing_label: CLOSING[c.closing], rounds: c.rounds } : {}), ...(c.missing ? { missing: c.missing } : {}), ...(c.basis ? { basis: c.basis } : {}), ...(notes.cases[c.autoid] ? { model_claims: { ...notes.cases[c.autoid], ...(!c.history.length ? { round: undefined } : {}) } } : {}), ...(c.pending?.length ? { pending: c.pending, reenter: true } : {}), ...(c.not_executed?.length ? { not_executed: c.not_executed } : {}), ...(c.conflict ? { conflict: c.conflict } : {}), ...(userRulings[c.autoid]?.length?{user_rulings:userRulings[c.autoid]}:{}),...(checkpoints[c.autoid]?.length?{model_checkpoints:checkpoints[c.autoid]}:{}), dispatches: c.history.map((h) => ({ run: h.run, job: h.job, terminal: h.terminal, ...(h.report_check ? { report_check: h.report_check } : {}), dynamic_terminal: h.reported_terminal ?? h.terminal, label: terminalLabel(h.terminal), ...(h.audit ? { audit: h.audit } : {}), ...(h.qualifier ? { qualifier: h.qualifier } : {}), ...(h.accepted_as_fact === undefined ? {} : { accepted_as_fact: h.accepted_as_fact }), ...(h.missing_facts ? { missing_facts: h.missing_facts } : {}), ...(h.missing_fact ? { missing_fact: h.missing_fact } : {}), ...(h.next_action ? { next_action: h.next_action } : {}) })) })),
+      cases: assembly.cases.map((c) => ({ autoid: c.autoid, title: originals[c.autoid]?.title ?? null, status: c.status, label: STATUS[c.status], verdict: caseVerdict(c), disposition: caseDisposition(c), anomaly_classification: caseAnomalyClassification(c, notes), ...(c.closing ? { closing: c.closing, closing_label: CLOSING[c.closing], rounds: c.rounds } : {}), ...(c.missing ? { missing: c.missing } : {}), ...(c.basis ? { basis: c.basis } : {}), ...(notes.cases[c.autoid] ? { model_claims: { ...notes.cases[c.autoid], ...(!c.history.length ? { round: undefined } : {}) } } : {}), ...(c.pending?.length ? { pending: c.pending, reenter: true } : {}), ...(c.not_executed?.length ? { not_executed: c.not_executed } : {}), ...(c.conflict ? { conflict: c.conflict } : {}), ...(userRulings[c.autoid]?.length?{user_rulings:userRulings[c.autoid]}:{}),...(checkpoints[c.autoid]?.length?{model_checkpoints:checkpoints[c.autoid]}:{}), dispatches: c.history.map((h) => ({ run: h.run, job: h.job, verdict: h.verdict, reported_verdict: h.reported_verdict ?? h.verdict, label: terminalLabel(h.verdict), ...(h.report_check ? { report_check: h.report_check } : {}), ...(h.audit ? { audit: h.audit } : {}), ...(h.qualifier ? { qualifier: h.qualifier } : {}), ...(h.accepted_as_fact === undefined ? {} : { accepted_as_fact: h.accepted_as_fact }), ...(h.missing_facts ? { missing_facts: h.missing_facts } : {}), ...(h.missing_fact ? { missing_fact: h.missing_fact } : {}), ...(h.next_action ? { next_action: h.next_action } : {}) })) })),
     };
     outputs.push({ name: REPORT_FILES.summary, bytes: json(summary) });
 
@@ -620,12 +779,14 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       files,
       runs: dispatches.map((d) => d.run),
       added_runs: added,
+      cases: assembly.cases.map((c) => ({ autoid: c.autoid, title: originals[c.autoid]?.title ?? null, status: c.status, label: STATUS[c.status], ...(c.closing ? { closing: c.closing, closing_label: CLOSING[c.closing] } : {}) })),
+      ...(clarificationBatch ? { clarification_batch: clarificationBatch } : {}),
       hints,
       ...(bookingOutcome ? { booking: bookingJson(bookingOutcome) } : {}),
       reply: [replyText(out, Object.keys(files), assembly.cases, input), ...(bookingOutcome ? [bookingReply(bookingOutcome)] : [])].join('\n'),
-      message: [afterDelivery(hints.length), ...(bookingOutcome ? bookingNext(bookingOutcome) : [])].join('。'),
+      message: [hints.length ? `交付目录还缺 ${hints.length} 项（见 hints）` : '交付目录已组好', ...(bookingOutcome ? bookingNext(bookingOutcome) : [])].join('。'),
     }) + '\n');
-    return hints.length ? 1 : 0;
-  } catch (error) { process.stderr.write(formatClientCallError(error) + '\n'); return 1; }
+    return hints.length ? SYSEXITS.EX_DATAERR : SYSEXITS.EX_OK;
+  } catch (error) { process.stderr.write(formatClientCallError(error) + '\n'); return clientErrorExitCode(error); }
 }
 if (process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url))) process.exitCode = await main(process.argv.slice(2));

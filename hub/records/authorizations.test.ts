@@ -26,10 +26,14 @@ async function setup(kit: TestRecordsKit) {
   return { admin, alice, bob };
 }
 
-test('pack assignment: the latest record per user and pack wins, and nothing is ever deleted', async (t) => {
-  const kit = await openTestRecords({ postgres });
+async function openAuth(t: import('node:test').TestContext, now?: () => Date) {
+  const kit = await openTestRecords({ postgres, ...(now ? { now } : {}) });
   t.after(() => kit.close());
-  const { admin, alice, bob } = await setup(kit);
+  return { kit, ...(await setup(kit)) };
+}
+
+test('pack assignment: the latest record per user and pack wins, and nothing is ever deleted', async (t) => {
+  const { kit, admin, alice, bob } = await openAuth(t);
   const first = await kit.authorizations.assign(admin, alice.id, 'case-review', { note: '试用' });
   assert.equal(first.kind, 'authorization');
   assert.equal(first.schema, 'authorization@1');
@@ -66,9 +70,7 @@ test('pack assignment: the latest record per user and pack wins, and nothing is 
 
 test('an assignment with an expiry stops at that moment', async (t) => {
   let clock = Date.parse('2026-10-21T08:00:00.000Z');
-  const kit = await openTestRecords({ postgres, now: () => new Date(clock) });
-  t.after(() => kit.close());
-  const { admin, alice } = await setup(kit);
+  const { kit, admin, alice } = await openAuth(t, () => new Date(clock));
   await kit.authorizations.assign(admin, alice.id, 'case-review', { expiresAt: '2026-10-21T09:00:00.000Z' });
   assert.equal(await kit.authorizations.canUse(alice.id, 'case-review'), true);
   clock = Date.parse('2026-10-21T09:00:00.000Z');
@@ -78,9 +80,7 @@ test('an assignment with an expiry stops at that moment', async (t) => {
 });
 
 test('only admins decide assignments, publish rights, resource configuration and shares', async (t) => {
-  const kit = await openTestRecords({ postgres });
-  t.after(() => kit.close());
-  const { admin, alice, bob } = await setup(kit);
+  const { kit, admin, alice, bob } = await openAuth(t);
   const digest = digestOf({ endpoint: 'http://192.0.2.10/', environment: 'test' });
   await assert.rejects(kit.authorizations.assign(alice, bob.id, 'case-review'), AccessError);
   await assert.rejects(kit.authorizations.grantPublishRight(alice, alice.id), AccessError);
@@ -102,9 +102,7 @@ test('only admins decide assignments, publish rights, resource configuration and
 });
 
 test('publish rights, publish records by the owner and withdrawal', async (t) => {
-  const kit = await openTestRecords({ postgres });
-  t.after(() => kit.close());
-  const { admin, alice, bob } = await setup(kit);
+  const { kit, admin, alice, bob } = await openAuth(t);
   assert.equal(await kit.authorizations.canPublish(alice.id), false);
   await kit.authorizations.grantPublishRight(admin, alice.id);
   assert.equal(await kit.authorizations.canPublish(alice.id), true);
@@ -126,9 +124,7 @@ test('publish rights, publish records by the owner and withdrawal', async (t) =>
 
 test('with a frozen clock every decision is still its own record: the last one wins (assign, share, publish)', async (t) => {
   const frozen = new Date('2026-10-21T08:00:00.000Z');
-  const kit = await openTestRecords({ postgres, now: () => new Date(frozen) });
-  t.after(() => kit.close());
-  const { admin, alice, bob } = await setup(kit);
+  const { kit, admin, alice, bob } = await openAuth(t, () => new Date(frozen));
   const a = kit.authorizations;
   const first = await a.unassign(admin, bob.id, 'case-review');
   await a.assign(admin, bob.id, 'case-review');
@@ -162,9 +158,7 @@ test('with a frozen clock every decision is still its own record: the last one w
 });
 
 test('concurrent decisions on one triple are serialised into one chain', async (t) => {
-  const kit = await openTestRecords({ postgres });
-  t.after(() => kit.close());
-  const { admin, bob } = await setup(kit);
+  const { kit, admin, bob } = await openAuth(t);
   await Promise.all(Array.from({ length: 12 }, (_, index) => (index % 2 === 0 ? kit.authorizations.assign(admin, bob.id, 'case-review') : kit.authorizations.unassign(admin, bob.id, 'case-review'))));
   const chain = (await kit.authorizations.history({ permission: 'assign', subject: bob.id, object: 'case-review', newestFirst: false, limit: 100 })).items;
   assert.equal(chain.length, 12);
@@ -173,9 +167,7 @@ test('concurrent decisions on one triple are serialised into one chain', async (
 });
 
 test('a publication needs the publish right, a SHA-256 bound and the pack owner; a version keeps its content', async (t) => {
-  const kit = await openTestRecords({ postgres });
-  t.after(() => kit.close());
-  const { admin, alice, bob } = await setup(kit);
+  const { kit, admin, alice, bob } = await openAuth(t);
   const carol = asPrincipal(await kit.principals.createUser(admin, '丙'));
   const a = kit.authorizations;
   const v1 = digestOf({ files: ['pack.json'], version: '1.0.0' });
@@ -207,11 +199,15 @@ test('a publication needs the publish right, a SHA-256 bound and the pack owner;
   // Withdrawn by an admin: not published, and an admin's withdrawal under another subject changes nothing for the owner.
   await a.revoke(admin, { permission: 'publish', subject: alice.id, object: 'case-review@1.0.0', note: '退役' });
   assert.equal(await a.publication('case-review@1.0.0'), null);
+  assert.equal(await a.hasRevokedPublication('case-review@1.0.0'), true);
   await a.revoke(admin, { permission: 'publish', subject: bob.id, object: 'case-review@1.1.0' });
   assert.equal(await a.isPublished('case-review@1.1.0', v2), true);
-  // The owner may list the withdrawn version again with the same content; ownership outlives a revoked publish right.
+  assert.equal((await a.currentPublication('case-review'))?.body.object, 'case-review@1.1.0');
+  // Re-publishing 1.0.0 with the same content overwrites 1.1.0 as current publication (05-1); ownership outlives a revoked publish right.
   await publish(alice, 'case-review@1.0.0', v1);
   assert.equal(await a.isPublished('case-review@1.0.0', v1), true);
+  assert.equal(await a.hasRevokedPublication('case-review@1.0.0'), false);
+  assert.equal((await a.currentPublication('case-review'))?.body.object, 'case-review@1.0.0');
   await a.revokePublishRight(admin, alice.id);
   await assert.rejects(publish(alice, 'case-review@1.2.0', v2), AccessError);
   assert.equal(await a.ownerOf('case-review'), alice.id);
@@ -219,9 +215,7 @@ test('a publication needs the publish right, a SHA-256 bound and the pack owner;
 });
 
 test('two first publications of one new pack race: exactly one account becomes its owner', async (t) => {
-  const kit = await openTestRecords({ postgres });
-  t.after(() => kit.close());
-  const { admin, alice, bob } = await setup(kit);
+  const { kit, admin, alice, bob } = await openAuth(t);
   await kit.authorizations.grantPublishRight(admin, alice.id);
   await kit.authorizations.grantPublishRight(admin, bob.id);
   const results = await Promise.allSettled(
@@ -239,9 +233,7 @@ test('two first publications of one new pack race: exactly one account becomes i
 });
 
 test('resource configuration binds a content digest; the latest one is current', async (t) => {
-  const kit = await openTestRecords({ postgres });
-  t.after(() => kit.close());
-  const { admin } = await setup(kit);
+  const { kit, admin } = await openAuth(t);
   assert.equal(await kit.authorizations.resourceConfig('plm-main'), null);
   const first = digestOf({ endpoint: 'http://192.0.2.10/', environment: 'test' });
   const second = digestOf({ endpoint: 'http://192.0.2.11/', environment: 'test' });
@@ -256,9 +248,7 @@ test('resource configuration binds a content digest; the latest one is current',
 });
 
 test('queries with malformed terms answer nothing instead of failing', async (t) => {
-  const kit = await openTestRecords({ postgres });
-  t.after(() => kit.close());
-  const { admin, alice } = await setup(kit);
+  const { kit, admin, alice } = await openAuth(t);
   await kit.authorizations.assign(admin, alice.id, 'case-review');
   assert.equal(await kit.authorizations.canUse(`${alice.id}|x`, 'case-review'), false);
   assert.equal(await kit.authorizations.canUse(alice.id, 'case review'), false);
@@ -273,9 +263,7 @@ test('queries with malformed terms answer nothing instead of failing', async (t)
 });
 
 test('sharing writes one record per audience member and can be taken back per member', async (t) => {
-  const kit = await openTestRecords({ postgres });
-  t.after(() => kit.close());
-  const { admin, alice, bob } = await setup(kit);
+  const { kit, admin, alice, bob } = await openAuth(t);
   const records = await kit.authorizations.share(admin, 'run_00000000000000000000000001', [alice.id, bob.id, alice.id]);
   assert.equal(records.length, 2);
   assert.equal(await kit.authorizations.isSharedWith(alice.id, 'run_00000000000000000000000001'), true);
@@ -346,4 +334,31 @@ test('pack audiences follow current assignments with one append-only share decis
   await assert.rejects(kit.authorizations.shares(alice, object), AccessError);
   await kit.authorizations.share(admin, object, [alice.id]);
   assert.deepEqual((await kit.authorizations.shares(admin, object)).map(r => r.body.subject), [alice.id]);
+});
+
+test('enabled admin overwrite and explicit transferPackOwnership update ownerOf and ownedPacks (05-3)', async t => {
+  const kit = await openTestRecords({ postgres }); t.after(() => kit.close());
+  const { admin, alice, bob } = await setup(kit);
+  await kit.authorizations.grantPublishRight(admin, alice.id);
+  await kit.authorizations.grantPublishRight(admin, admin.id);
+  await kit.authorizations.grant(alice, { permission: 'publish', subject: alice.id, object: 'team-pack@1.0.0', bound: digestOf({ v: 1 }) });
+  assert.deepEqual(await kit.authorizations.ownedPacks(alice.id), ['team-pack']);
+  assert.equal(await kit.authorizations.ownerOf('team-pack'), alice.id);
+
+  // Another non-admin cannot overwrite alice's pack.
+  await assert.rejects(kit.authorizations.grant(bob, { permission: 'publish', subject: bob.id, object: 'team-pack@1.0.1', bound: digestOf({ v: 2 }) }), AccessError);
+
+  // Enabled admin overwrites and becomes owner.
+  await kit.authorizations.grant(admin, { permission: 'publish', subject: admin.id, object: 'team-pack@1.0.1', bound: digestOf({ v: 2 }) });
+  assert.equal(await kit.authorizations.ownerOf('team-pack'), admin.id);
+  assert.deepEqual(await kit.authorizations.ownedPacks(alice.id), []);
+  assert.deepEqual(await kit.authorizations.ownedPacks(admin.id), ['team-pack']);
+
+  // Explicit transfer moves ownership to bob and keeps current publication active.
+  await assert.rejects(kit.authorizations.transferPackOwnership(alice, 'team-pack', bob.id), AccessError);
+  await kit.authorizations.transferPackOwnership(admin, 'team-pack', bob.id, '交接测试');
+  assert.equal(await kit.authorizations.ownerOf('team-pack'), bob.id);
+  assert.deepEqual(await kit.authorizations.ownedPacks(bob.id), ['team-pack']);
+  assert.deepEqual(await kit.authorizations.ownedPacks(admin.id), []);
+  assert.equal((await kit.authorizations.currentPublication('team-pack'))?.body.bound, digestOf({ v: 2 }));
 });

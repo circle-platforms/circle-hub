@@ -3,7 +3,7 @@
 import { CORE_VIOLATION_CODES, type CoreViolationCode } from '../../../contracts/generated/protocol.ts';
 import { CoverageTable } from '../../../contracts/src/tables.ts';
 import { getAt } from '../json.ts';
-import { baseFor, quoted, refute, support, unknown } from '../outcome.ts';
+import { baseFor, fail, pass, quoted, unresolved } from '../outcome.ts';
 import { normalizeText, trimWhitespace } from '../text.ts';
 import { defineInterpreter, pathIssues } from './define.ts';
 import { resolveSet, scalarText, selectLocations, selectValues } from './values.ts';
@@ -26,7 +26,7 @@ export const coverageInterpreter = defineInterpreter({
     const grounds: string[] = [];
     if ('select' in table.required) {
       const selection = selectLocations(request.subject, [table.required.select]);
-      if (selection.missing.length > 0) return [unknown(base, 'missing_input', `被判对象里没有 ${table.required.select}（缺失，不同于空列表），无法确定要覆盖的成员`)];
+      if (selection.missing.length > 0) return [unresolved(base, 'missing_input', `被判对象里没有 ${table.required.select}（缺失，不同于空列表），无法确定要覆盖的成员`)];
       required = [];
       for (const { value } of selection.values) {
         const text = scalarText(value);
@@ -34,14 +34,14 @@ export const coverageInterpreter = defineInterpreter({
       }
     } else {
       const set = resolveSet(table.required, request);
-      if (!set.ok) return [unknown(base, set.reason, set.detail)];
+      if (!set.ok) return [unresolved(base, set.reason, set.detail)];
       required = set.values;
       if (set.ground) grounds.push(set.ground);
     }
     const norm = (text: string): string => normalizeText(text, table.match);
     const coveredSelection = selectLocations(request.subject, table.covered);
     if (coveredSelection.missing.length === table.covered.length) {
-      return [unknown(base, 'missing_input', `被判对象里没有 ${table.covered.join('、')}（缺失，不同于空列表），无法确定覆盖到的成员`)];
+      return [unresolved(base, 'missing_input', `被判对象里没有 ${table.covered.join('、')}（缺失，不同于空列表），无法确定覆盖到的成员`)];
     }
     const covered = new Set<string>();
     for (const { value } of coveredSelection.values) {
@@ -64,9 +64,9 @@ export const coverageInterpreter = defineInterpreter({
     const skippedList = unique.filter((m) => !covered.has(m) && skipped.has(m)).map((m) => ({ member: m, reason: skipped.get(m) }));
     const data = { required: unique.length, covered: unique.length - missing.length - skippedList.length, skipped: skippedList, missing: missing.slice(0, 100) };
     if (missing.length === 0) {
-      return [support(base, `${unique.length} 个必须覆盖的成员都已覆盖${skippedList.length ? `（其中 ${skippedList.length} 个写明了跳过理由）` : ''}`, { grounds, data })];
+      return [pass(base, `${unique.length} 个必须覆盖的成员都已覆盖${skippedList.length ? `（其中 ${skippedList.length} 个写明了跳过理由）` : ''}`, { grounds, data })];
     }
     const shown = missing.slice(0, 10).map((m) => quoted(m)).join('、');
-    return [refute(base, 'core.coverage.shortfall', `缺 ${missing.length} 个：${shown}${missing.length > 10 ? '…' : ''}`, { grounds, data })];
+    return [fail(base, 'core.coverage.shortfall', `缺 ${missing.length} 个：${shown}${missing.length > 10 ? '…' : ''}`, { grounds, data })];
   },
 });

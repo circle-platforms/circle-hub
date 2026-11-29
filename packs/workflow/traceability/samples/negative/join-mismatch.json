@@ -2,12 +2,12 @@
   "id": "join_mismatch",
   "source": "author",
   "check": "traced",
-  "note": "合成样例：条目冻结的用例列表里，用例的原始缺陷编号不含这个缺陷——检查不信字段，按原始编号重核，对不上记不通过（提示档）",
+  "note": "合成样例：条目冻结的用例列表里，用例的原始缺陷编号不含这个缺陷——检查不信字段，按原始编号重核，对不上记未通过（提示档）",
   "subject": {
     "items": [
       {
         "id": "71021",
-        "location": "src:2caae70ea66eceadeaeba0a5d905b61aefeec0a0e8d996f52cfebfeb02225142/json@1/p/entries/8941c75f7c208e2b4c87195e1c26c052f383b69f2ed8cc92ebe84690f999298c",
+        "location": "src:7d37b2a8bd19605d774cb6b95bcaf241bceb5829d3e9fa575068d36443e8a3ea/json@1/p/entries/8941c75f7c208e2b4c87195e1c26c052f383b69f2ed8cc92ebe84690f999298c",
         "fields": {
           "bug": "71021",
           "declaration_status": "declared",
@@ -21,7 +21,7 @@
           "conflict": false,
           "statement": "缺陷 71021 的合成摘要",
           "references": [
-            "tree:67e914f22d224053b4e7f968c09058ac4cd4bf88e25abce867dbcb03e15f4591/release-notes/8941c75f7c20@8941c75f7c208e2b4c87195e1c26c052f383b69f2ed8cc92ebe84690f999298c"
+            "tree:4f5129fe55f5fcf3d27af34d5233b940bc4f8a20db92862bbd733f95ec9e6794/release-notes/8941c75f7c20@8941c75f7c208e2b4c87195e1c26c052f383b69f2ed8cc92ebe84690f999298c"
           ],
           "digests": [
             "8941c75f7c208e2b4c87195e1c26c052f383b69f2ed8cc92ebe84690f999298c"
@@ -31,7 +31,7 @@
               "case": "C-121",
               "title": "编号对不上的用例",
               "document": "24001",
-              "reference": "tree:67e914f22d224053b4e7f968c09058ac4cd4bf88e25abce867dbcb03e15f4591/cases/1624e31d80e1@1624e31d80e1b31a90208f6e991eeb83f8f33b6e3e106557c7cea0b7abf2f28b",
+              "reference": "tree:4f5129fe55f5fcf3d27af34d5233b940bc4f8a20db92862bbd733f95ec9e6794/cases/1624e31d80e1@1624e31d80e1b31a90208f6e991eeb83f8f33b6e3e106557c7cea0b7abf2f28b",
               "defects": [
                 "79999"
               ],
@@ -53,14 +53,14 @@
         {
           "product": "famx",
           "build": "Rel_FAMX_10_6_1_57",
-          "root": "67e914f22d224053b4e7f968c09058ac4cd4bf88e25abce867dbcb03e15f4591",
+          "root": "4f5129fe55f5fcf3d27af34d5233b940bc4f8a20db92862bbd733f95ec9e6794",
           "statuses": [
             "fixed",
             "known"
           ],
           "views": {
             "defects": {
-              "source": "src:2caae70ea66eceadeaeba0a5d905b61aefeec0a0e8d996f52cfebfeb02225142",
+              "source": "src:7d37b2a8bd19605d774cb6b95bcaf241bceb5829d3e9fa575068d36443e8a3ea",
               "skipped": 0,
               "truncated": false,
               "total_keys": 1,
@@ -70,7 +70,7 @@
               "missing": 0
             },
             "cases": {
-              "source": "src:cae7992c6b586f8bc0fdcebcb8cfafec7817ed5b99fd8689e9bdc16a43e882d2",
+              "source": "src:ce55146f276150c68ece93e614ab30b8dadbade7872446094e876c6e90afacfa",
               "skipped": 0,
               "truncated": false,
               "total_keys": 1,
@@ -86,7 +86,7 @@
   },
   "expect": [
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "traceability.join_mismatch",
       "item": "71021",
       "tier": "advisory"

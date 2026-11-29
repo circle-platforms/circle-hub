@@ -14,7 +14,7 @@ import { ExternalObjectId, Ground, ReferenceUri, TreePath, referenceUriOf } from
 import { Backlinks } from './views.ts';
 import { InputBinding, LocalToolsSummary, PackSummary, RunSummary } from './run.ts';
 import { Submission } from './submission.ts';
-import { PartitionCounts, ValidationResult, partitionCountsOf } from './validation.ts';
+import { DeliveryCounts, ValidationResult, deliveryCountsOf } from './validation.ts';
 import type { EffectClass } from '../generated/vocabulary.ts';
 
 const Envelope=BaseEnvelope.extend({feeding_objects:z.array(Sha256).optional(),feeding_offset:FeedingOffsetSchema.optional(),feeding_pending:z.array(z.strictObject({source:Sha256,missing:z.string(),next_action:z.string()})).optional()});
@@ -48,6 +48,7 @@ Sharing: upload_file with share_entry submits a verified personal entry; team_pa
 Personal knowledge: upload_file with personal_entry writes only to the caller's space; space=personal imports an original without drafting entries. get_nodes with search and scope searches current readable knowledge only without run. During a run, copy exact tree addresses from the frozen team/personal roots and the initiator's currently authorized content.
 If start_run or get_nodes times out, get_nodes call_query checks the exact original arguments without rerunning them. Use the original trace when known; without it matching calls are candidates, not proven to be the timed-out call.
 Hub call diagnostics: discover the bundled hub-observability skill with list_task_packs { "pack_id": "hub-observability" }, then read its SKILL.md with get_nodes. It uses this same authenticated MCP connection.
+Hub documentation: discover the bundled hub-doc skill with list_task_packs { "pack_id": "hub-doc" }, then read SKILL.md and its referenced files under references/ with get_nodes before answering Hub setup, platform integration, or test-environment questions.
 Rules: quote exact values verbatim from the sources; never invent commands, numbers or identifiers; relay the server's results unchanged and mark your own commentary as model relay.`;
 
 const Fields = {
@@ -168,7 +169,7 @@ export const UploadFileOutput = Envelope.safeExtend({
 export const StartRunInput = z.strictObject({
   pack: z.string().min(1).describe('Pack id from list_task_packs, optionally followed by @version'),
   pack_space: SpaceId.optional().describe('Personal owner id for a personal workflow; omitted or team selects the team catalog'),
-  product: z.string().optional().describe('Product name; every name of a product line is accepted'),
+  product: z.string().optional().describe('Product name; every name of a product line is accepted, and so is the line id a run reports as its product'),
   version: z.string().optional().describe('Version line of the product'),
   build: z.string().optional().describe('Exact build name; chosen by the pack rule when omitted'),
   model_identity: ModelIdentitySchema.optional().describe('Explicit model and family declaration; submissions from this same observed session can reuse it'),
@@ -187,7 +188,7 @@ export const StartRunInput = z.strictObject({
 /** The result the Hub computed itself at start_run, for a run whose requirements are all facts: stored, readable by reference. */
 export const ProductionResult = z.strictObject({
   reference: referenceUriOf('rec').describe('the validation_result record of the run; read it with get_nodes and this reference'),
-  counts: PartitionCounts,
+  counts: DeliveryCounts,
 });
 /** The inputs of the reader's packs that accept the type (`system:kind`, exact) of a source the run read (decision 113). */
 export const AcceptedBy = z.strictObject({
@@ -295,6 +296,20 @@ const KnowledgeNode = z.strictObject({
   feeding_structure: z.string().optional().describe('The knowledge-structure@1 contract document (the feeding shapes beside seedlings, kb-feeding), returned on the root path `/` so the model reads the one shape it may feed against; not part of the root digest'),
 });
 
+/** What a version's knowledge carries for one reader besides its own tree (15-2): a knowledge base he set for that version. */
+export const KnowledgeSupplement = z.strictObject({
+  flow: z.string().min(1).max(64).describe('Identifier of the knowledge base that holds the source'),
+  title: z.string().min(1).max(200),
+  sources: z.array(z.strictObject({
+    label: z.string().max(300),
+    reference: ReferenceUri.nullable().describe('The copy the Hub holds of the source, for citing it; null when it could not be read'),
+    text: z.string().max(65536).nullable().describe('What the source says now; null when it could not be read'),
+    truncated: z.boolean().describe('The text is the start of a longer source'),
+    unread: z.string().max(500).nullable().describe('Why the source could not be read'),
+  })).max(50),
+}).describe('A source the reader set for this version in a knowledge base of his own, read now with his own permission: never part of the root, never what another reader sees, and not the released manual');
+export type KnowledgeSupplement = z.infer<typeof KnowledgeSupplement>;
+
 export const GetNodesOutput = Envelope.extend({
   observability: ObservationResult.optional().describe('Call diagnostics, outside the evidence chain. A null trace has no currently visible details.'),
   skill_file: z.strictObject({ pack: z.string(), path: z.string(), sha256: Sha256, text: z.string() }).optional()
@@ -303,6 +318,7 @@ export const GetNodesOutput = Envelope.extend({
   memory_document:MemoryDocumentView.optional(),
   warnings:z.array(ProtocolError).max(100).optional().describe('Unavailable knowledge search scopes omitted from the matches; never claim a complete search while warnings are present'),
   matches: z.array(SpaceSearchHit).optional(),
+  supplements: z.array(KnowledgeSupplement).max(20).optional().describe('Only with the top of a version\'s knowledge (root and path /): the sources the reader set for that version in his own knowledge bases, beside the nodes and outside the root'),
   call_status:z.strictObject({
     tool:z.string(),
     active_total:z.number().int().nonnegative(),
@@ -327,7 +343,7 @@ export const GetNodesOutput = Envelope.extend({
     .optional(),
 }).superRefine((o, ctx) => {
   if (o.call_result === 'error') {
-    if (o.observability!==undefined||o.skill_file!==undefined||o.memory_page!==undefined||o.memory_document!==undefined||(o.nodes ?? []).length > 0 || o.content !== undefined || (o.matches ?? []).length > 0 || o.call_status !== undefined) issue(ctx, ['nodes'], 'an error answer carries no nodes, content or call status');
+    if (o.observability!==undefined||o.skill_file!==undefined||o.memory_page!==undefined||o.memory_document!==undefined||(o.nodes ?? []).length > 0 || o.content !== undefined || (o.matches ?? []).length > 0 || (o.supplements ?? []).length > 0 || o.call_status !== undefined) issue(ctx, ['nodes'], 'an error answer carries no nodes, content or call status');
     return;
   }
   if(o.call_status!==undefined && (o.root!==undefined || o.nodes!==undefined || o.content!==undefined))issue(ctx,['call_status'],'a call status is separate from a knowledge or reference read');
@@ -364,6 +380,16 @@ export const ResolveReferenceOutput = Envelope.extend({
     .array(z.strictObject({ reference: Ground, text: z.string(), role: SourceRoleSchema.optional() }))
     .describe('Possible referents, citable as grounds; empty on a protocol error'),
   diagnostics: z.array(z.string()),
+  command_check: z
+    .strictObject({
+      command: z.string(),
+      version: z.string().nullable().optional(),
+      tree_present: z.boolean(),
+      tree_complete: z.boolean(),
+      evidence_status: z.enum(['found', 'not_in_manual', 'tree_absent']),
+    })
+    .optional()
+    .describe('Optional deterministic state when resolve_reference checked a command against a loaded command tree'),
 }).superRefine((o, ctx) => {
   if (o.call_result === 'ok' && o.resolution === undefined) issue(ctx, ['resolution'], 'an ok answer states the resolution');
   if (o.call_result === 'error' && (o.resolution !== undefined || o.references.length > 0)) {
@@ -381,7 +407,7 @@ export const SubmitResultOutput = Envelope.safeExtend({
   result: ValidationResult.optional().describe(
     'The validation result (validation@1) when the submission was validated against a run you may use; absent on a protocol error such as an unknown or unavailable run. A repeated submission returns the stored result, whose trace is that of the call that produced it',
   ),
-  counts: PartitionCounts.optional().describe('Counts derived from result.partitions, only when the submission was accepted'),
+  counts: DeliveryCounts.optional().describe('Counts derived from result.partitions, only when the submission was accepted'),
   dispatch: z.array(z.strictObject({
     job: Sha256.optional().describe('The job the Hub dispatched for this run'),
     executor: z.string().min(1).max(200).optional().describe('The executor the job runs on'),
@@ -397,7 +423,7 @@ export const SubmitResultOutput = Envelope.safeExtend({
   if (o.result === undefined) issue(ctx, ['result'], 'an accepted submission comes with its validation result');
   if (o.counts === undefined) issue(ctx, ['counts'], 'an accepted submission comes with its counts');
   if (o.result === undefined || o.counts === undefined) return;
-  const derived = partitionCountsOf(o.result.partitions);
+  const derived = deliveryCountsOf(o.result.partitions);
   const counts: Record<string, number> = o.counts;
   if (Object.entries(derived).some(([key, value]) => counts[key] !== value)) issue(ctx, ['counts'], 'counts are derived from result.partitions (W08 R[0])');
 });

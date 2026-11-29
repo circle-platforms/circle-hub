@@ -60,11 +60,11 @@ describe('scenario 8: second product pack reviews with same workflow pack', () =
     assert.equal(answer.out.acceptance, 'accepted');
 
     const result = resultOf(answer);
-    assert.equal(result.partitions.delivered.length, run.items.length);
+    assert.equal(result.partitions.accepted.length, run.items.length);
 
     for (const item of run.items) {
       const res = itemResult(result, item.id);
-      assert.equal(res.partition, 'delivered');
+      assert.equal(res.partition, 'accepted');
       assert.deepEqual(res.item.requirements.map((r) => r.requirement), ['literal', 'catalog', 'findings', 'expected_quality']);
     }
 

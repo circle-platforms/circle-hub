@@ -15,7 +15,7 @@ test('fact production checking bound artifacts never fabricates missing model ha
     const answer=started.answer,result=started.production!.result;
     assert.equal(answer.call_result,'ok',JSON.stringify(answer.errors));assert.ok(answer.result);
     assert.deepEqual(result.errors,[]);
-    assert.equal(result.partitions.delivered.length,answer.run!.items.length);
-    assert.ok(result.partitions.delivered.every(item=>item.requirements.every(r=>r.layers.every(layer=>layer.reason!=='not_covered'&&layer.reason!=='repair_exhausted'))),'existing factual verdicts remain separate from absent model handling');
+    assert.equal(result.partitions.accepted.length,answer.run!.items.length);
+    assert.ok(result.partitions.accepted.every(item=>item.requirements.every(r=>r.layers.every(layer=>layer.reason!=='not_covered'&&layer.reason!=='repair_exhausted'))),'existing factual verdicts remain separate from absent model handling');
   }finally{await h.close();}
 });

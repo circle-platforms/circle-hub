@@ -51,6 +51,8 @@ export interface SandboxOptions {
   requireOsIsolation?: boolean;
   /** Parent-side attempt metadata, never function inputs, output or messages. Observer failures are ignored. */
   onAttempt?: (attempt: FunctionAttempt) => void;
+  /** Read-only shared objects attached at request top level for batch calls instead of repeating per item. */
+  objects?: Readonly<Record<string, unknown>>;
 }
 
 export interface SandboxResult {
@@ -291,10 +293,14 @@ async function executePack(
       const started = performance.now();
       addUsage('sandbox.wait_ms', started - asked);
       try {
+        const objectsText = options.objects === undefined ? undefined : serializeInput(options.objects, lim.inputBytes);
         const inputText = serializeInput(input, lim.inputBytes);
+        if (objectsText !== undefined && Buffer.byteLength(objectsText) + Buffer.byteLength(inputText) > lim.inputBytes) {
+          throw new RangeError(`包内函数的输入超过 ${lim.inputBytes} 字节`);
+        }
         const pack = await preparePack(target);
         if (epoch !== stopEpoch) throw new SandboxError('SANDBOX_UNAVAILABLE', { reason: 'stopping' });
-        return await runChild(pack, inputText, lim, os, batch);
+        return await runChild(pack, inputText, lim, os, batch, objectsText);
       } finally {
         addUsage('sandbox.runs', 1);
         addUsage('sandbox.ms', performance.now() - started);
@@ -332,8 +338,8 @@ function spawnFailure(error: unknown): SandboxError {
   });
 }
 
-async function runChild(pack: PreparedPack, inputText: string, lim: SandboxLimits, os: boolean, batch: boolean): Promise<SandboxResult> {
-  if (!os || process.platform !== 'linux') return runChildWithProbe(pack, inputText, lim, os, batch);
+async function runChild(pack: PreparedPack, inputText: string, lim: SandboxLimits, os: boolean, batch: boolean, objectsText?: string): Promise<SandboxResult> {
+  if (!os || process.platform !== 'linux') return runChildWithProbe(pack, inputText, lim, os, batch, undefined, objectsText);
   let dir: string | undefined;
   const server = createServer(socket => socket.destroy());
   let listening = false;
@@ -344,7 +350,7 @@ async function runChild(pack: PreparedPack, inputText: string, lim: SandboxLimit
       server.once('error', reject);
       server.listen(join(dir!, 'probe.sock'), () => { listening = true; resolve(); });
     });
-    return await runChildWithProbe(pack, inputText, lim, os, batch, dir);
+    return await runChildWithProbe(pack, inputText, lim, os, batch, dir, objectsText);
   } catch (error) {
     if (error instanceof SandboxError) throw error;
     throw new SandboxError('SANDBOX_UNAVAILABLE', { reason: 'linux_isolation_selftest_unavailable' });
@@ -354,7 +360,7 @@ async function runChild(pack: PreparedPack, inputText: string, lim: SandboxLimit
   }
 }
 
-function runChildWithProbe(pack: PreparedPack, inputText: string, lim: SandboxLimits, os: boolean, batch: boolean, probeDir?: string): Promise<SandboxResult> {
+function runChildWithProbe(pack: PreparedPack, inputText: string, lim: SandboxLimits, os: boolean, batch: boolean, probeDir?: string, objectsText?: string): Promise<SandboxResult> {
   const deps = declaredDependencies();
   const nonce = randomBytes(16).toString('hex');
   const dirUrl = (dir: string): string => `${pathToFileURL(dir).href}/`;
@@ -371,7 +377,7 @@ function runChildWithProbe(pack: PreparedPack, inputText: string, lim: SandboxLi
     outputBytes: lim.outputBytes,
     logBytes: lim.logBytes,
   });
-  const request = `${header.slice(0, -1)},"input":${inputText}}`;
+  const request = `${header.slice(0, -1)}${objectsText === undefined ? '' : `,"objects":${objectsText}`},"input":${inputText}}`;
   let command: ReturnType<typeof isolatedCommand>;
   try {
     command = isolatedCommand({

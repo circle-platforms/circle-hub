@@ -9,7 +9,7 @@ import { buildLocalCliProbes } from './testing/local-cli-probes.ts';
 import { buildRemoteCliProbes } from './testing/remote-cli-probes.ts';
 import { CASE_COMPILE_CLI_HELPERS, verifyCliInvocations } from './verify-tool-cli.ts';
 
-test('all twenty-four staged release CLI entry points match declared argv and stdin contracts', { timeout: 120_000 }, async () => {
+test('all thirteen staged release CLI entry points match declared argv and stdin contracts', { timeout: 120_000 }, async () => {
   const root = await mkdtemp(join(tmpdir(), 'case-compile-cli-contracts-'));
   try {
     const cc = await stage(join(root, 'case-compile'));
@@ -17,12 +17,12 @@ test('all twenty-four staged release CLI entry points match declared argv and st
     const local = await buildLocalCliProbes(cc, root);
     const remote = await buildRemoteCliProbes(cc, rc, join(root, 'remote'));
     try {
-      assert.deepEqual(verifyCliInvocations(cc, CASE_COMPILE_CLI_HELPERS, { ...local.caseCompile, ...remote.caseCompile, ...remote.plumbCaseCompile, ...remote.lateCaseCompile, ...remote.readCaseCompile }), { declarations: 24, invocations: 37, processes: 53 });
+      assert.deepEqual(verifyCliInvocations(cc, CASE_COMPILE_CLI_HELPERS, { ...local.caseCompile, ...remote.caseCompile, ...remote.plumbCaseCompile, ...remote.readCaseCompile }), { declarations: 14, invocations: 26, processes: 39 });
       assert.deepEqual(verifyCliInvocations(rc, new Set(), { ...local.recompose, ...remote.recompose }), { declarations: 3, invocations: 3, processes: 5 });
       const receipts = await remote.receipts();
       assert.ok(receipts.length > 0);
       assert.ok(receipts.every(receipt => receipt.authorized));
-      assert.equal(receipts.filter(receipt => receipt.method === 'POST').length, 7);
+      assert.equal(receipts.filter(receipt => receipt.method === 'POST').length, 4);
     } finally { await remote.close(); }
   } finally { await rm(root, { recursive: true, force: true }); }
 });

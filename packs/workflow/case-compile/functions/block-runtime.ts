@@ -34,7 +34,7 @@ export function assertionCells(expect:PlanExpect,target:AssertionTarget):{g:stri
 }
 export function blockRuntimeGaps(contract:RuntimeContract,profile:RuntimeProfile,slots:PlanSlots,catalog?:unknown):AuthorityGap[]{
  const meta=blockMeta(slots);if(!meta)return [];
- const gaps:AuthorityGap[]=[],note=(pointer:string,message:string,refute=false)=>gaps.push({document:'blocks',pointer,message,verdict:refute?'refute':'unknown'});
+ const gaps:AuthorityGap[]=[],note=(pointer:string,message:string,refute=false)=>gaps.push({document:'blocks',pointer,message,verdict:refute?'fail':'inconc'});
  for(const row of meta.deferred)note(row.pointer,row.missing+'；下一步：'+row.next_action);
  if(gaps.length)return gaps;
  const cap=runtimeBlocks(contract),document=sourceDocument(contract),runtime=isRecord(document?.runtime)?document.runtime:{};

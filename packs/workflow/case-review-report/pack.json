@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "case-review-report",
-  "version": "2.0.12",
+  "version": "2.0.13",
   "kind": "workflow",
   "title": "评审终稿",
   "description": "按已受理复核记录与目标原文确定性排出测试子项对照表，核对简短终稿的整体结论和等级",
@@ -28,13 +28,13 @@
     },
     {
       "path": "examples/submit-result.json",
-      "sha256": "a0135d0f719c3e707a2129c3290592a97f0dcde2bbc57f07b287777b477f03f2",
-      "size": 526
+      "sha256": "06062e424aec96d1f122f346ea9816028a7b315fe55a9ffd747e5e4375695741",
+      "size": 535
     },
     {
       "path": "functions/checks.ts",
-      "sha256": "7d93b01e6c68579e2d67245385370eda95db9ffca5d16918f619b3abe376ef7a",
-      "size": 5743
+      "sha256": "c7e8fdd552c1b9607bcd9895b10888a24d353781f552db35795e7db2e031e075",
+      "size": 5727
     },
     {
       "path": "functions/common.ts",
@@ -43,23 +43,23 @@
     },
     {
       "path": "functions/generated/vocabulary.ts",
-      "sha256": "6e6a6840515f72b28aeaf7dad219046d097000375510d476ab8323ef78df2335",
-      "size": 4163
+      "sha256": "c119739a487f657f7050613d6beb684037f3e8b149531872fb37e27430151407",
+      "size": 3415
     },
     {
       "path": "functions/projection.ts",
-      "sha256": "8889d2d19464d82814960dca2b558bf9a8801a23950aa48bde37b50f1b1904d1",
-      "size": 30008
+      "sha256": "6a16749cfcd78c709e1f6b376c8b44252617778a45b8546906f6b0671a09145d",
+      "size": 29776
     },
     {
       "path": "functions/review-scope.ts",
-      "sha256": "57ef1954d1f161543111a2c0f0e059b88afe6e43fb0618bafee100c5e2b9f5cb",
-      "size": 4730
+      "sha256": "677750ef05399dfc2dc9a505ebf52d8272e63f4a34f6026b5f9d1b1eb7aba125",
+      "size": 4723
     },
     {
       "path": "functions/tables.ts",
-      "sha256": "11ea019d6069f266282969d2d40999bae2fe90878c23299eb901d1c73d717a5d",
-      "size": 17087
+      "sha256": "50292293b8700bc8b80049e754487873367c7f950b667b001be82b87eeb04a39",
+      "size": 17130
     },
     {
       "path": "requirements.json",
@@ -68,38 +68,38 @@
     },
     {
       "path": "samples/negative/overall_not_worst.json",
-      "sha256": "2160a0dcdd4c758bed1f4b7402aa9675d20702a69fb1c85f52905b8046c4b8b7",
-      "size": 2726
+      "sha256": "0c9ea6db3b1fc3911049fcf4a1b765251ca43b60467dacf1addf093dc1ad8bde",
+      "size": 2724
     },
     {
       "path": "samples/negative/report_gap_level_mismatch.json",
-      "sha256": "ed28919681c569990a3c4eaf1fd1f5958c80957f61b084da196922ecdcd23b76",
-      "size": 873
+      "sha256": "e8692395690b392b80f657dc2eedb8b42ca63c57d530fc87fe1f9921f4b12b03",
+      "size": 889
     },
     {
       "path": "samples/negative/report_multiple_verdicts.json",
-      "sha256": "a8d3930de1802bbfe146cc9e0d8adcc35e2e8d4bce52d1cc693d9352d7008395",
-      "size": 852
+      "sha256": "d9cbfc303f1a779d55ce8573b944433045d4e9f2ff5ce41f5079f5c76cd1b73e",
+      "size": 868
     },
     {
       "path": "samples/negative/report_wrong_level.json",
-      "sha256": "27d815594ce0ee5204d245a87edbda6d7e8487ef4c7c47f5cc0c3c1c9d6f9a72",
-      "size": 2482
+      "sha256": "3f17eb6dd672c159138cd8dfef4d76e9a0febca6b73588587c4659e5127a11f7",
+      "size": 2494
     },
     {
       "path": "samples/negative/report_wrong_verdict.json",
-      "sha256": "06280bac7de09a6806d2958b39a4a153f1034df3210c5f42864a48d41cec6ce0",
-      "size": 2483
+      "sha256": "b00247f8d6f1ed86f1b9bfac7af3c50e21f1a1afbdb881798df6a04a0ec346e2",
+      "size": 2495
     },
     {
       "path": "samples/positive/overall_worst.json",
-      "sha256": "ca2e9ea0e9704a7ac0326ccdc89f0873ff2482781833ef6436447138126a6a6b",
-      "size": 2557
+      "sha256": "73a20bc3bf6de512e6bab10992b534dd55057c407a397967320e35cd0a7f99f5",
+      "size": 2556
     },
     {
       "path": "samples/positive/report_agrees.json",
-      "sha256": "d2e4633ccadffb2c27aecb7a26a3e3d586b75809678dbc830413d6a48bf0f78c",
-      "size": 2496
+      "sha256": "c09024854b7f1229c6cb7c4e39b2f4d0da06ca88b87194a1faa3ee7a3258f18e",
+      "size": 2507
     },
     {
       "path": "slots.schema.json",

@@ -32,7 +32,7 @@ function read(subject: unknown): { counts: GroupCounts; facts: RunFacts } | null
 export function totalsOutcome(subject: unknown): CheckOutcome {
   const read_ = read(subject);
   if (read_ === null || read_.counts.cases === 0) {
-    return { verdict: 'unknown', missing: '尚未取得本检查所需的事实：' + ('合计检查的被判对象里没有条目或没有视图事实（任务包缺陷）'), reason: 'check_error', statement: '合计检查的被判对象里没有条目或没有视图事实（任务包缺陷）', grounds: [], tier: TIER };
+    return { verdict: 'inconc', missing: '尚未取得本检查所需的事实：' + ('合计检查的被判对象里没有条目或没有视图事实（任务包缺陷）'), reason: 'check_error', statement: '合计检查的被判对象里没有条目或没有视图事实（任务包缺陷）', grounds: [], tier: TIER };
   }
   const { counts, facts } = read_;
   const view = facts.view;
@@ -63,7 +63,7 @@ export function totalsOutcome(subject: unknown): CheckOutcome {
   };
   if (!view.truncated && counts.cases < view.total) {
     return {
-      verdict: 'refute',
+      verdict: 'fail',
       code: 'quality-board.total_undercount',
       statement: `视图声明未截断，但各行加起来的用例数（${counts.cases}）少于视图声明的用例总数（${view.total}）：视图自相矛盾，合计不可信`,
       grounds,
@@ -73,7 +73,7 @@ export function totalsOutcome(subject: unknown): CheckOutcome {
   }
   if (!view.truncated && counts.cases > view.total) {
     return {
-      verdict: 'refute',
+      verdict: 'fail',
       code: 'quality-board.multi_valued',
       statement: `视图声明未截断，但各行加起来的用例数（${counts.cases}）多于视图声明的用例总数（${view.total}）：有用例在分组字段上带了多个值，被重复计数，合计不可信`,
       grounds,
@@ -86,13 +86,13 @@ export function totalsOutcome(subject: unknown): CheckOutcome {
   if (facts.placement) statement += `；${COMMANDLESS_CASES} ${facts.placement.unplaced} 个，计入合计` + (facts.placement.skipped > 0 ? `；${COMMANDLESS_CASES}计数只覆盖已索引的来源，另有 ${facts.placement.skipped} 份来源未读，下一步同步这些来源后重跑` : '');
   if (view.skipped > 0) statement += `；有 ${view.skipped} 份列出的来源没有读取，其中的用例不在计数里`;
   if (view.truncated) statement += '；视图被截断，合计只覆盖列出的部分';
-  return { verdict: 'support', statement, grounds, tier: TIER, data };
+  return { verdict: 'pass', statement, grounds, tier: TIER, data };
 }
 
 /** Pack check function: PackCheckInput of hub/rules -> a one-element check-outcome@1 array. */
 export default function totalsCheck(input: unknown): unknown {
   return guarded<unknown>(
     () => [totalsOutcome(isRecord(input) ? input.subject : undefined)],
-    (message) => [{ verdict: 'unknown', missing: '尚未取得本检查所需的事实：' + (`合计检查出错（任务包缺陷）：${message}`), reason: 'check_error', statement: `合计检查出错（任务包缺陷）：${message}`, grounds: [], tier: TIER }],
+    (message) => [{ verdict: 'inconc', missing: '尚未取得本检查所需的事实：' + (`合计检查出错（任务包缺陷）：${message}`), reason: 'check_error', statement: `合计检查出错（任务包缺陷）：${message}`, grounds: [], tier: TIER }],
   );
 }

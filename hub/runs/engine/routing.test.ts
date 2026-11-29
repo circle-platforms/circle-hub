@@ -43,15 +43,15 @@ test('a repair row never applies to a check on the target: the violation is deli
         run: run.run,
         model: 'aster-7',
         items: IDS.map((id) => ({ item: id, handling: 'handled', slots: { findings: [] } })),
-        cross_item: [{ nature: 'judgment', statement: '一般', grounds: [], code: 'draft_level', rank }],
+        cross_item: [{ epistemic: 'model_judgment', statement: '一般', grounds: [], code: 'draft_level', rank }],
       },
       h.call(),
     );
     assert.equal(answer.acceptance, 'accepted', JSON.stringify(answer.errors));
     const c4 = itemOf(answer.result!, ITEM.c4);
-    assert.equal(c4.partition, 'delivered', rank);
+    assert.equal(c4.partition, 'accepted', rank);
     const structure = c4.item.requirements.find((r) => r.requirement === 'structure')!;
-    assert.deepEqual(structure.layers, [{ layer: 'static', terminal: 'violation', code: 'core.structure.required_empty', tier: 'blocking', attribution: 'author_input' }], rank);
+    assert.deepEqual(structure.layers, [{ layer: 'static', verdict: 'fail', code: 'core.structure.required_empty', tier: 'blocking', attribution: 'author_input', anomaly_code: 'IEEE1044.SPEC.DEFECT_CONFLICT' }], rank);
     assert.deepEqual(answer.errors, [], `${rank}: nothing is routed back to the model`);
     assert.deepEqual(answer.result!.rounds, { used: 0, max: 2 }, `${rank}: no round is used`);
   }

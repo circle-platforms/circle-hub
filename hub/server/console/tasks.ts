@@ -6,15 +6,15 @@ import { count } from './numbers.ts';
 // time on one call; the gap before a submission is Circle's own time, which the Hub does not observe), the Hub's checks of
 // the authoritative result, the requests with their audience and due time, the dispatch jobs (administrators only) and the
 // result. A time the Hub did not record is not drawn.
-import { DYNAMIC_TERMINAL, LAYER, STATIC_TERMINAL, uiLabelOf, type EffectOutcome, type RequestStatus, type TaskResult } from '../../../contracts/generated/vocabulary.ts';
+import { LAYER, VERDICT, uiLabelOf, type EffectOutcome, type RequestStatus, type RunPhase } from '../../../contracts/generated/vocabulary.ts';
 import { TOOLS } from '../../../contracts/src/tools.ts';
 import type { RunRecordView } from '../../../contracts/src/run.ts';
-import { isUnknownTerminal, type LayerResult, type RequirementResult } from '../../../contracts/src/validation.ts';
+import { isUnknownVerdict, type LayerResult, type RequirementResult } from '../../../contracts/src/validation.ts';
 import type { RunDetail, RunRequestView, RunStatistics } from '../../ports.ts';
 import type { CallLogLine } from '../../records/api.ts';
 import {runStatistics} from '../../runs/api.ts';
 import { code, html, link, type Html } from './html.ts';
-import { TASK_DOT, TASK_FILL, confirmationChip, pendingCount, primaryResult, taskResultOf } from './status.ts';
+import { confirmationChip, pendingCount, phaseOf, primaryResult, statisticsDot, statisticsFill } from './status.ts';
 import { card, kpi, chip, duration, when, fullTime, clock, localMinute, type DotState } from './ui.ts';
 import type { PageContext } from './context.ts';
 import { environmentState } from './connections.ts';
@@ -23,33 +23,52 @@ export interface TaskRow {
   run: RunRecordView;
   /** Null when the run could not be read just now; its result is then not shown. */
   statistics: RunStatistics | null;
-  result: TaskResult | null;
+  phase: RunPhase | null;
   pending: number;
   lastActivityAt?: string;
 }
 
-/** The detail of each run, to derive its result; a run that cannot be read is listed without one. */
-export async function loadTasks(ctx: PageContext, runs: readonly RunRecordView[]): Promise<TaskRow[]> {
-  const rows=new Array<TaskRow>(runs.length);let next=0;
-  await Promise.all(Array.from({length:Math.min(4,runs.length)},async()=>{
-   while(next<runs.length){const index=next++,run=runs[index];
-    let statistics:RunStatistics|null=null;
-    try {
-      if(ctx.deps.runs.getRunStatistics)statistics=await ctx.deps.runs.getRunStatistics(ctx.principal,run.run);
-      else{const detail=await (ctx.deps.runs.getRunSummary?.(ctx.principal,run.run)??ctx.deps.runs.getRun(ctx.principal,run.run));statistics=detail?runStatistics(detail):null;}
-    } catch {
-      statistics=null;
-    }
-    rows[index]={run,statistics,result:statistics?.result??null,pending:statistics?.pending??0};
-   }
+async function pooled<T, R>(items: readonly T[], concurrency: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+    while (next < items.length) { const i = next++; out[i] = await fn(items[i]); }
   }));
-  return rows;
+  return out;
 }
 
-/** The unanswered requests of the listed tasks: a page never needs the requests of any other run. Asked together, its read scope batches them. */
+/** The detail of each run, to derive its result; a run that cannot be read is listed without one. */
+export async function loadTasks(ctx: PageContext, runs: readonly RunRecordView[]): Promise<TaskRow[]> {
+  if (!runs.length) return [];
+  if (ctx.deps.runs.getRunStatisticsBatch) {
+    try {
+      const stats = await ctx.deps.runs.getRunStatisticsBatch(ctx.principal, runs.map((run) => run.run));
+      return runs.map((run) => {
+        const statistics = stats.get(run.run) ?? null;
+        return { run, statistics, phase: statistics?.phase ?? null, pending: statistics?.pending ?? 0 };
+      });
+    } catch {
+      // Fall back to bounded per-run statistics so one unexpected fault never hides the whole list.
+    }
+  }
+  return pooled(runs, 4, async (run) => {
+    let statistics: RunStatistics | null = null;
+    try {
+      if (ctx.deps.runs.getRunStatistics) statistics = await ctx.deps.runs.getRunStatistics(ctx.principal, run.run);
+      else { const d = await (ctx.deps.runs.getRunSummary?.(ctx.principal, run.run) ?? ctx.deps.runs.getRun(ctx.principal, run.run)); statistics = d ? runStatistics(d) : null; }
+    } catch { statistics = null; }
+    return { run, statistics, phase: statistics?.phase ?? null, pending: statistics?.pending ?? 0 };
+  });
+}
+
+/** The unanswered requests of the listed tasks: a page never needs the requests of any other run. */
 export async function waitingRequests(ctx: PageContext, tasks: readonly TaskRow[]): Promise<RunRequestView[]> {
-  const lists = await Promise.all(tasks.map((task) => ctx.deps.runs.listRequests?.(ctx.principal, task.run.run, { waiting: true }) ?? []));
-  return lists.flat().filter((request) => request.answered_by === null);
+  if (!tasks.length) return [];
+  if (ctx.deps.runs.listWaitingRequestsForRuns) {
+    return (await ctx.deps.runs.listWaitingRequestsForRuns(ctx.principal, tasks.map((task) => task.run.run))).filter((r) => r.answered_by === null);
+  }
+  if (!ctx.deps.runs.listRequests) return [];
+  return (await pooled(tasks, 4, (task) => ctx.deps.runs.listRequests!(ctx.principal, task.run.run, { waiting: true }))).flat().filter((r) => r.answered_by === null);
 }
 
 /** `id@version` to the pack's title, for the packs the reader may list. */
@@ -72,23 +91,23 @@ export function taskTitle(run: Pick<RunRecordView, 'pack'|'pack_space'>, titles:
   return titles.get(`${run.pack_space??'team'}/${run.pack}`) ?? ((!run.pack_space||run.pack_space==='team')?titles.get(run.pack):undefined) ?? '工作流名称暂不可读';
 }
 
-export function resultCell(row: Pick<TaskRow, 'result' | 'pending' | 'lastActivityAt'>): Html {
-  const awaiting = row.result === 'awaiting' && row.lastActivityAt
+export function resultCell(row: Pick<TaskRow, 'statistics' | 'pending' | 'lastActivityAt'>): Html {
+  const awaiting = row.statistics?.phase === 'awaiting' && row.lastActivityAt
     ? html` <span class="ch-meta">还没有提交结果（最近一次活动 ${localMinute(row.lastActivityAt)}）</span>`
     : '';
-  return html`${confirmationChip(row.result, row.pending)}${row.result === 'delivered_pending' && row.pending > 0 ? html` ${chip(`${row.pending} 项未决`, 'unknown')}` : ''}${awaiting}`;
+  return html`${confirmationChip(row.statistics)}${row.statistics?.disposition === 'accepted' && row.pending > 0 ? html` ${chip(`${row.pending} 项未决`, 'unknown')}` : ''}${awaiting}`;
 }
 
 // ---------------------------------------------------------------- the head of one task
 
 export async function taskHead(ctx: PageContext, detail: RunDetail, titles: ReadonlyMap<string, string>): Promise<Html> {
   const run = detail.run;
-  const result = taskResultOf(detail);
+  const statistics = runStatistics(detail);
   const pending = pendingCount(detail);
   const who = run.runner === undefined ? uiLabelOf('execution_host', run.host) : await ctx.userName(run.runner);
   const line = [run.product, run.version, run.build].filter(Boolean).join(' / ');
   return card(null, html`<div class="dhead"><div class="grow">
-<div class="ch-actions"><h2 class="ch-panel-title" title="需人工处理的事项在对应的客户端中完成">${taskTitle(run, titles)}</h2>${resultCell({ result, pending })}</div>
+<div class="ch-actions"><h2 class="ch-panel-title" title="需人工处理的事项在对应的客户端中完成">${taskTitle(run, titles)}</h2>${resultCell({ statistics, pending })}</div>
 <p class="ch-meta">工作流 ${taskTitle(run,titles)}${line ? ` · ${line}` : ''} · 执行人 ${who} · 开始于 ${when(run.started_at)}</p>
 </div></div>`);
 }
@@ -137,22 +156,20 @@ function callSub(line: CallLogLine, run: RunRecordView): string {
 /** The colour of a requirement's checks: a failure first, then unknown, then a judgment still to be made, else passed. */
 function requirementLook(results: readonly RequirementResult[]): { fill: string; dot: DotState } {
   const layers = results.flatMap((r) => r.layers);
-  if (layers.some((l) => l.terminal === 'violation' || l.terminal === 'fail')) return { fill: 'fill-fail', dot: 'down' };
-  if (layers.some((l) => isUnknownTerminal(l)) || results.some((r) => r.status === 'pending')) return { fill: 'fill-wait', dot: 'unknown' };
-  if (layers.some((l) => l.terminal === 'judgment' || l.terminal === 'no_verdict')) return { fill: 'fill-hand', dot: 'info' };
-  if (layers.some((l) => l.terminal === 'incomplete')) return { fill: 'fill-incomplete', dot: 'warn' };
+  if (layers.some((l) => l.verdict === 'fail' || l.verdict === 'error')) return { fill: 'fill-fail', dot: 'down' };
+  if (layers.some((l) => isUnknownVerdict(l)) || results.some((r) => r.status === 'pending')) return { fill: 'fill-wait', dot: 'unknown' };
+  if (layers.some((l) => l.verdict === 'pass' && l.confirmed === false)) return { fill: 'fill-hand', dot: 'info' };
   return { fill: 'fill-hub', dot: 'ok' };
 }
 
-/** Each declared layer with the count of every terminal its items reached, in vocabulary order. */
+/** Each declared layer with the count of every verdict its items reached, in vocabulary order. */
 function layerSummary(results: readonly RequirementResult[]): string {
   const out: string[] = [];
   for (const layer of LAYER) {
     const found: LayerResult[] = results.flatMap((r) => r.layers.filter((l) => l.layer === layer));
     if (found.length === 0) continue;
-    const order: readonly string[] = layer === 'static' ? STATIC_TERMINAL : DYNAMIC_TERMINAL;
-    const counts = order.map((terminal) => [terminal, found.filter((l) => l.terminal === terminal).length] as const).filter(([, n]) => n > 0);
-    const words = counts.map(([terminal, n]) => `${layer === 'static' ? uiLabelOf('static_terminal', terminal as never) : uiLabelOf('dynamic_terminal', terminal as never)} ${n}`);
+    const counts = VERDICT.map((verdict) => [verdict, found.filter((l) => l.verdict === verdict).length] as const).filter(([, n]) => n > 0);
+    const words = counts.map(([verdict, n]) => `${uiLabelOf('verdict', verdict)} ${n}`);
     out.push(`${uiLabelOf('layer', layer)}：${words.join('、')}`);
   }
   return out.join(' · ');
@@ -261,9 +278,9 @@ export async function taskSteps(ctx: PageContext, detail: RunDetail, calls: read
     }
   }
 
-  const result = taskResultOf(detail);
+  const statistics = runStatistics(detail);
   const resultMoment = resultAt ?? (lines.length > 0 ? Date.parse(lines[lines.length - 1].at) : Date.parse(run.started_at));
-  steps.push({ name: '任务结果', sub: uiLabelOf('task_result', result), fill: TASK_FILL[result], dot: TASK_DOT[result], start: resultMoment, end: resultMoment, point: true, depth: 0, dur: '' });
+  steps.push({ name: '任务结果', sub: uiLabelOf('run_phase', statistics.phase), fill: statisticsFill(statistics), dot: statisticsDot(statistics), start: resultMoment, end: resultMoment, point: true, depth: 0, dur: '' });
   return steps;
 }
 

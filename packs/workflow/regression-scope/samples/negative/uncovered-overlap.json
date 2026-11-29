@@ -55,11 +55,11 @@
   },
   "expect": [
     {
-      "verdict": "support",
+      "verdict": "pass",
       "tier": "advisory"
     },
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "regression-scope.not_uncovered",
       "tier": "advisory"
     }

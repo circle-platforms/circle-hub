@@ -61,7 +61,8 @@ type ExistenceStore={find(query:{kind:'run';key:string;value:string;limit:number
 /** A run is personal content when it is a personal workflow's run or one of its bound inputs is personal content. */
 async function personalRun(store:ExistenceStore,run:{kind:RecordKind;schema?:string;body:unknown}):Promise<boolean>{
  if(personalOwnerOf(run)!==null)return true;
- const body=run.body as {sources?:unknown;knowledge_spaces?:{personal?:unknown}}|null;
+ const body=run.body as {sources?:unknown;knowledge_spaces?:{personal?:unknown};private_member_run?:unknown}|null;
+ if(body?.private_member_run===true)return true;
  const personalRoot=typeof body?.knowledge_spaces?.personal==='string'?body.knowledge_spaces.personal:null;
  for(const binding of Array.isArray(body?.sources)?body.sources as {reference?:unknown;artifact?:unknown}[]:[]){
   if(personalRoot!==null&&typeof binding.reference==='string'&&binding.reference.startsWith('tree:'+personalRoot))return true;

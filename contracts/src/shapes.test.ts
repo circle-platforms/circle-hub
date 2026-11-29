@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import type { z } from 'zod';
 import { REFERENCE_FORMS } from '../generated/protocol.ts';
-import { ITEM_HANDLING, LAYER, PARTITION, REFERENCE_SCHEME } from '../generated/vocabulary.ts';
+import { DELIVERY_DISPOSITION, ITEM_HANDLING, LAYER, REFERENCE_SCHEME, VERDICT } from '../generated/vocabulary.ts';
 import { Claim, ValueResolution } from './claim.ts';
 import { Coverage, Envelope, JsonPointer, RecordId, RunId, SchemaId, TraceId, UserId } from './common.ts';
 import { accepted, ADMIN, claim, copy, H, H2, H3, hubRun, judgment, notAccepted, partitions, RUN, runRecord, submission, summary, TRACE, USER } from './fixtures.ts';
@@ -12,7 +12,7 @@ import { RecordEnvelope } from './records.ts';
 import { ExternalObjectId, Ground, MAX_REFERENCE_LENGTH, NEVER_RAW_BMP, Reference, ReferenceUri, referenceUriOf, TreePath } from './reference.ts';
 import { InputBinding, RunRecord, RunSummary, SourceBinding } from './run.ts';
 import { CrossItemSubmission, ItemSubmission, ReceivedSubmission, Submission } from './submission.ts';
-import { LayerResult, partitionCountsOf, PartitionCounts, Partitions, ValidationResult, type Partitions as PartitionsType } from './validation.ts';
+import { DeliveryCounts, DeliveryDispositions, LayerResult, ValidationResult, VERDICT_PRECEDENCE, VerdictSummary, deliveryCountsOf, ieee1044ForAttribution, summarizeVerdicts, worseVerdict, type DeliveryDispositions as DeliveryDispositionsType } from './validation.ts';
 
 /** Parses a JSON copy and expects the very same value back. */
 function roundTrips(schema: z.ZodType, value: unknown): void {
@@ -222,7 +222,7 @@ describe('ExternalObjectId', () => {
 describe('InputBinding', () => {
   test('exactly one of reference or external', () => {
     roundTrips(InputBinding, { reference: `src:${H}` });
-    roundTrips(InputBinding, { reference: `rec:${H}#/partitions/delivered/1` });
+    roundTrips(InputBinding, { reference: `rec:${H}#/partitions/accepted/1` });
     roundTrips(InputBinding, { external: 'tracker:story:42@3' });
     rejects(InputBinding, {}, 'neither');
     rejects(InputBinding, { reference: `src:${H}`, external: 'tracker:story:42' }, 'both');
@@ -233,22 +233,24 @@ describe('InputBinding', () => {
 });
 
 describe('Claim', () => {
-  test('a rule verdict, an unknown with its reason and a model judgment round-trip', () => {
+  test('a TTCN-3 rule verdict, an inconclusive reason and a model judgment round-trip', () => {
     roundTrips(Claim, claim);
     roundTrips(Claim, judgment);
     roundTrips(Claim, {
       ...claim,
-      statement: { text: '检查超时，结论未知', verdict: 'unknown', reason: 'timeout' },
-      qualifier: { nature: 'unknown', provenance: 'projected', marks: [] },
+      statement: { text: '检查超时，结论未知', verdict: 'inconc', reason: 'timeout' },
+      qualifier: { epistemic: 'verified', provenance: 'projected', marks: [] },
     });
-    rejects(Claim, { ...claim, statement: { text: 'x', verdict: 'unknown', reason: 'flaky' } }, 'reason outside the vocabulary');
+    rejects(Claim, { ...claim, statement: { text: 'x', verdict: 'inconc', reason: 'flaky' } }, 'reason outside the vocabulary');
   });
-  test('values outside the vocabulary or the reference grammar are rejected', () => {
-    rejects(Claim, { ...claim, qualifier: { ...claim.qualifier, nature: 'probable' } }, 'nature');
+  test('values outside the vocabulary or retired terms are rejected', () => {
+    rejects(Claim, { ...claim, qualifier: { ...claim.qualifier, epistemic: 'probable' } }, 'epistemic');
+    for (const retired of ['support', 'refute', 'unknown', 'abstain', 'violation', 'unchecked', 'no_verdict', 'not_run']) {
+      rejects(Claim, { ...claim, statement: { ...claim.statement, verdict: retired } }, `retired verdict ${retired}`);
+    }
     rejects(Claim, { ...claim, qualifier: { ...claim.qualifier, marks: ['green'] } }, 'mark');
     rejects(Claim, { ...claim, qualifier: { ...claim.qualifier, collected_at: '2026-10-21T17:00:00+09:00' } }, 'time with offset');
     rejects(Claim, { ...claim, grounds: ['the manual, page 3'] }, 'ground is not a reference');
-    rejects(Claim, { ...claim, statement: { ...claim.statement, verdict: 'pass' } }, 'pass is a terminal, not a verdict');
     rejects(Claim, { ...claim, warrant: { producer: 'target', id: 'device@1' } }, 'producer kind');
     rejects(Claim, { ...claim, validity: { ...claim.validity, status: 'ok' } }, 'validity status');
     rejects(Claim, { ...claim, validity: { status: 'valid', bound: ['abc'], premises: [] } }, 'bound digest');
@@ -262,7 +264,7 @@ describe('Claim', () => {
   });
   test('every object is strict: an unknown or misspelled key is an issue with a path', () => {
     rejectsAt(Claim, { ...claim, ground: [] }, [], 'misspelled key');
-    rejectsAt(Claim, { ...claim, statement: { ...claim.statement, verdikt: 'refute' } }, ['statement'], 'misspelled nested key');
+    rejectsAt(Claim, { ...claim, statement: { ...claim.statement, verdikt: 'fail' } }, ['statement'], 'misspelled nested key');
     rejectsAt(Claim, { ...claim, qualifier: { ...claim.qualifier, extra: 1 } }, ['qualifier'], 'unknown qualifier key');
   });
   test('each exact value sits beside what it resolved to (T04 R[1])', () => {
@@ -287,7 +289,7 @@ describe('Submission', () => {
   });
   test('the item and cross-item unions cover exactly their vocabularies', () => {
     assert.deepEqual(ItemSubmission.options.map((o) => o.shape.handling.value), [...ITEM_HANDLING]);
-    assert.deepEqual(CrossItemSubmission.options.map((o) => o.shape.nature.value), ['fact', 'judgment']);
+    assert.deepEqual(CrossItemSubmission.options.map((o) => o.shape.epistemic.value), ['verified', 'model_judgment']);
   });
   test('malformed submissions are rejected', () => {
     rejects(Submission, { ...submission, run: 'run_123' }, 'short run id');
@@ -297,8 +299,8 @@ describe('Submission', () => {
     rejects(Submission, { ...submission, items: [{ item: 'x', handling: 'done' }] }, 'handling');
     rejects(Submission, { ...submission, items: [{ item: 'x', handling: 'handled', reuse: `src:${H}` }] }, 'reuse must be a Hub record reference');
     rejects(Submission, { ...submission, items: [{ item: '', handling: 'handled' }] }, 'empty item id');
-    rejects(Submission, { ...submission, cross_item: [{ nature: 'unknown', statement: 'x', grounds: [] }] }, 'cross-item nature');
-    rejects(Submission, { ...submission, cross_item: [{ nature: 'judgment', statement: 'x', grounds: [], premises: ['/items/0'] }] }, 'premise outside cross_item');
+    rejects(Submission, { ...submission, cross_item: [{ epistemic: 'unknown', statement: 'x', grounds: [] }] }, 'cross-item epistemic');
+    rejects(Submission, { ...submission, cross_item: [{ epistemic: 'model_judgment', statement: 'x', grounds: [], premises: ['/items/0'] }] }, 'premise outside cross_item');
   });
   test('unknown and misspelled keys are issues with paths, never dropped (T03 R[3])', () => {
     const misspelled = { run: RUN, model: 'm', items: [{ item: 'doc:n1', handling: 'handled', slot: { findings: [] } }], cross_items: [] };
@@ -312,20 +314,20 @@ describe('Submission', () => {
     rejects(Submission, { ...submission, items: [{ item: 'a', handling: 'skipped', reason: 'r', slots: {} }] }, 'slots on a skipped item');
   });
   test('reuse is given instead of slots, not beside them (C08 R[4])', () => {
-    rejectsAt(Submission, { ...submission, items: [{ item: 'a', handling: 'handled', slots: {}, reuse: `rec:${H}#/partitions/delivered/0` }] }, ['items', 0, 'reuse'], 'both');
+    rejectsAt(Submission, { ...submission, items: [{ item: 'a', handling: 'handled', slots: {}, reuse: `rec:${H}#/partitions/accepted/0` }] }, ['items', 0, 'reuse'], 'both');
   });
   test('an item is declared once', () => {
     const twice = { ...submission, items: [{ item: 'a', handling: 'handled' }, { item: 'a', handling: 'skipped', reason: '废弃' }] };
     rejectsAt(Submission, twice, ['items', 1, 'item'], 'conflicting declarations of one item');
   });
   test('a cross-item fact rests on at least one reference and on no premise', () => {
-    rejectsAt(Submission, { ...submission, cross_item: [{ nature: 'fact', statement: 's', grounds: [] }] }, ['cross_item', 0, 'grounds'], 'fact without grounds');
-    rejects(Submission, { ...submission, cross_item: [{ nature: 'fact', statement: 's', grounds: [`src:${H}`], premises: [] }] }, 'fact with premises');
-    rejects(Submission, { ...submission, cross_item: [{ nature: 'fact', statement: 's', grounds: [`entry:${H}`] }] }, 'entry ground');
+    rejectsAt(Submission, { ...submission, cross_item: [{ epistemic: 'verified', statement: 's', grounds: [] }] }, ['cross_item', 0, 'grounds'], 'fact without grounds');
+    rejects(Submission, { ...submission, cross_item: [{ epistemic: 'verified', statement: 's', grounds: [`src:${H}`], premises: [] }] }, 'fact with premises');
+    rejects(Submission, { ...submission, cross_item: [{ epistemic: 'verified', statement: 's', grounds: [`entry:${H}`] }] }, 'entry ground');
   });
   test('premises point to earlier entries only, written without leading zeros', () => {
     const fact = submission.cross_item[0];
-    const judge = (premises: string[]) => ({ nature: 'judgment', statement: 's', grounds: [], premises });
+    const judge = (premises: string[]) => ({ epistemic: 'model_judgment', statement: 's', grounds: [], premises });
     rejectsAt(Submission, { ...submission, cross_item: [judge(['/cross_item/0'])] }, ['cross_item', 0, 'premises', 0], 'itself');
     rejectsAt(Submission, { ...submission, cross_item: [fact, judge(['/cross_item/9'])] }, ['cross_item', 1, 'premises', 0], 'past the end');
     rejectsAt(Submission, { ...submission, cross_item: [fact, judge(['/cross_item/1']), fact] }, ['cross_item', 1, 'premises', 0], 'itself, not earlier');
@@ -341,80 +343,108 @@ describe('Submission', () => {
 });
 
 describe('ValidationResult', () => {
-  const item = accepted.partitions.delivered[0] as Record<string, unknown> & { requirements: unknown[] };
+  const item = accepted.partitions.accepted[0] as Record<string, unknown> & { requirements: unknown[] };
   const withPartitions = (filled: Parameters<typeof partitions>[0]) => ({ ...accepted, partitions: partitions(filled) });
   const withLayer = (layer: unknown, extra: Record<string, unknown> = {}) =>
-    withPartitions({ delivered: [{ ...item, requirements: [{ requirement: 'r', layers: [layer], status: 'pending', claims: [], ...extra }] }] });
+    withPartitions({ accepted: [{ ...item, requirements: [{ requirement: 'r', layers: [layer], status: 'pending', claims: [], ...extra }] }] });
 
   test('an accepted and a not-accepted result round-trip', () => {
     roundTrips(ValidationResult, accepted);
     roundTrips(ValidationResult, notAccepted);
   });
-  test('the partitions and the layer union cover exactly their vocabularies', () => {
-    assert.deepEqual(Object.keys(Partitions.shape), [...PARTITION]);
+  test('dispositions, verdicts and layer union cover exactly their vocabularies', () => {
+    assert.deepEqual(Object.keys(DeliveryDispositions.shape), [...DELIVERY_DISPOSITION]);
+    assert.deepEqual([...VERDICT], ['none', 'pass', 'inconc', 'fail', 'error']);
     assert.deepEqual(LayerResult.options.map((o) => o.shape.layer.value), [...LAYER]);
-    assert.deepEqual(Object.keys(PartitionCounts.shape), [...PARTITION, 'unknown', 'pending_unknown']);
+    assert.deepEqual(Object.keys(DeliveryCounts.shape), [...DELIVERY_DISPOSITION, 'unknown', 'pending_unknown']);
   });
-  test('wrong values are rejected', () => {
+  test('wrong values and retired enum literals are rejected', () => {
     rejects(ValidationResult, { ...accepted, schema: 'validation@2' }, 'schema');
     rejects(ValidationResult, { ...accepted, trace: '0'.repeat(32) }, 'all-zero trace');
     rejects(ValidationResult, { ...accepted, acceptance: 'partly' }, 'acceptance');
-    rejects(ValidationResult, withLayer({ layer: 'static', terminal: 'fail', code: 'x' }), 'fail is a dynamic terminal');
-    rejects(ValidationResult, withLayer({ layer: 'dynamic', terminal: 'violation', code: 'x' }), 'violation is a static terminal');
-    rejects(ValidationResult, withLayer({ layer: 'runtime', terminal: 'pass' }), 'layer');
-    rejects(ValidationResult, withLayer({ layer: 'static', terminal: 'violation', code: 'x', attribution: 'device_defect' }), 'attribution');
-    rejects(ValidationResult, { ...accepted, partitions: { ...accepted.partitions, failed: [] } }, 'partition');
-    rejects(ValidationResult, withPartitions({ delivered: [{ ...item, location: 'node 7' }] }), 'location is a reference');
-    rejects(ValidationResult, withPartitions({ incomplete: [{ ...item, reason: 'flaky' }] }), 'reason');
-    rejects(ValidationResult, withPartitions({ delivered: [{ ...item, partition: 'delivered' }] }), 'the partition is the array, not a field');
+    for (const retired of ['violation', 'unchecked', 'no_verdict', 'not_run', 'support', 'refute', 'unknown']) {
+      rejects(ValidationResult, withLayer({ layer: 'static', verdict: retired, code: 'x' }), `retired verdict ${retired}`);
+      rejects(ValidationResult, withLayer({ layer: 'dynamic', verdict: retired, code: 'x' }), `retired dynamic verdict ${retired}`);
+    }
+    rejects(ValidationResult, withLayer({ layer: 'runtime', verdict: 'pass' }), 'layer');
+    rejects(ValidationResult, withLayer({ layer: 'static', verdict: 'fail', code: 'x', attribution: 'device_defect' }), 'attribution');
+    rejects(ValidationResult, { ...accepted, partitions: { ...accepted.partitions, delivered: [] } }, 'retired partition key delivered');
+    rejects(ValidationResult, withPartitions({ accepted: [{ ...item, location: 'node 7' }] }), 'location is a reference');
+    rejects(ValidationResult, withPartitions({ pending: [{ ...item, reason: 'flaky' }] }), 'reason');
+    rejects(ValidationResult, withPartitions({ accepted: [{ ...item, partition: 'accepted' }] }), 'the disposition is the bucket, not a field');
   });
-  test('every item is in exactly one partition (V05 R[0])', () => {
-    const twice = withPartitions({ delivered: [item], rejected: [{ ...item, code: 'review.blocked' }] });
-    rejectsAt(ValidationResult, twice, ['partitions', 'rejected', 0, 'item'], 'one item in two partitions');
-    rejectsAt(ValidationResult, withPartitions({ delivered: [item, item] }), ['partitions', 'delivered', 1, 'item'], 'one item twice in a partition');
+  test('every item is in exactly one disposition (V05 R[0])', () => {
+    const twice = withPartitions({ accepted: [item], rejected: [{ ...item, code: 'review.blocked' }] });
+    rejectsAt(ValidationResult, twice, ['partitions', 'rejected', 0, 'item'], 'one item in two dispositions');
+    rejectsAt(ValidationResult, withPartitions({ accepted: [item, item] }), ['partitions', 'accepted', 1, 'item'], 'one item twice in a disposition');
   });
-  test('each partition carries what V05 F[0]-F[3] say', () => {
+  test('each disposition carries what V05 F[0]-F[3] say', () => {
     rejectsAt(ValidationResult, withPartitions({ rejected: [item] }), ['partitions', 'rejected', 0, 'code'], 'rejected without code');
-    rejectsAt(ValidationResult, withPartitions({ incomplete: [item] }), ['partitions', 'incomplete', 0, 'reason'], 'incomplete without reason');
+    rejectsAt(ValidationResult, withPartitions({ pending: [item] }), ['partitions', 'pending', 0, 'reason'], 'pending without reason');
     rejectsAt(ValidationResult, withPartitions({ quarantined: [item] }), ['partitions', 'quarantined', 0, 'reason'], 'quarantined without reason');
-    rejects(ValidationResult, withPartitions({ delivered: [{ ...item, code: 'x' }] }), 'delivered with a code');
-    rejects(ValidationResult, withPartitions({ delivered: [{ ...item, reason: 'timeout' }] }), 'delivered with a reason');
+    rejects(ValidationResult, withPartitions({ accepted: [{ ...item, code: 'x' }] }), 'accepted with a code');
+    rejects(ValidationResult, withPartitions({ accepted: [{ ...item, reason: 'timeout' }] }), 'accepted with a reason');
     rejects(ValidationResult, withPartitions({ rejected: [{ ...item, code: 'x', reason: 'timeout' }] }), 'rejected with a reason');
     roundTrips(ValidationResult, withPartitions({ rejected: [{ ...item, code: 'review.blocked' }], quarantined: [{ ...item, item: 'q', reason: 'awaiting_step' }] }));
   });
-  test('a submission that is not accepted produces no partitions, no cross-item claims and names its codes (V05 R[5], W08 R[1])', () => {
-    rejectsAt(ValidationResult, { ...notAccepted, partitions: accepted.partitions }, ['partitions', 'delivered'], 'items on a not-accepted result');
+  test('a submission that is not accepted produces no dispositions, no cross-item claims and names its codes (V05 R[5], W08 R[1])', () => {
+    rejectsAt(ValidationResult, { ...notAccepted, partitions: accepted.partitions }, ['partitions', 'accepted'], 'items on a not-accepted result');
     rejectsAt(ValidationResult, { ...notAccepted, cross_item: [judgment] }, ['cross_item'], 'cross-item claims on a not-accepted result');
     rejectsAt(ValidationResult, { ...notAccepted, errors: [] }, ['errors'], 'not accepted without a code');
     roundTrips(ValidationResult, { ...accepted, partitions: partitions({}), cross_item: [] });
   });
-  test('layer terminals carry what V03 and V04 R[1] say', () => {
-    const at = ['partitions', 'delivered', 0, 'requirements', 0, 'layers', 0];
-    rejectsAt(ValidationResult, withLayer({ layer: 'static', terminal: 'violation' }), [...at, 'code'], 'violation without code');
-    roundTrips(ValidationResult, withLayer({ layer: 'dynamic', terminal: 'fail' }));
-    rejectsAt(ValidationResult, withLayer({ layer: 'static', terminal: 'pass', attribution: 'author_input' }, { status: 'satisfied' }), [...at, 'attribution'], 'attribution on pass');
-    rejectsAt(ValidationResult, withLayer({ layer: 'static', terminal: 'judgment', attribution: 'author_input' }), [...at, 'attribution'], 'attribution on a judgment');
-    rejectsAt(ValidationResult, withLayer({ layer: 'dynamic', terminal: 'pass', attribution: 'transient' }, { status: 'satisfied' }), [...at, 'attribution'], 'attribution on a dynamic pass');
-    rejectsAt(ValidationResult, withLayer({ layer: 'static', terminal: 'pass', code: 'x' }, { status: 'satisfied' }), [...at, 'code'], 'pass with a code');
-    rejectsAt(ValidationResult, withLayer({ layer: 'static', terminal: 'unchecked' }), [...at, 'reason'], 'unchecked without reason');
-    rejectsAt(ValidationResult, withLayer({ layer: 'dynamic', terminal: 'not_run' }), [...at, 'reason'], 'not run without reason');
-    rejectsAt(ValidationResult, withLayer({ layer: 'dynamic', terminal: 'no_verdict' }), [...at, 'reason'], 'no verdict without reason');
-    rejectsAt(ValidationResult, withLayer({ layer: 'static', terminal: 'incomplete' }), [...at, 'reason'], 'incomplete without reason');
-    roundTrips(ValidationResult, withLayer({ layer: 'static', terminal: 'unchecked', reason: 'no_check', attribution: 'data_gap', missing:'合成检查',exit:{action:'reevaluate',audience:{hub:true},due:'2026-11-01T12:00:00.000Z'} }));
-    roundTrips(ValidationResult, withLayer({ layer: 'dynamic', terminal: 'not_run', reason: 'no_check',missing:'合成观察',exit:{action:'observe',audience:{hub:true},due:'2026-11-01T12:00:00.000Z'} }));
+  test('layer verdicts carry what V03, V04 R[1], and IEEE 1044 say', () => {
+    const at = ['partitions', 'accepted', 0, 'requirements', 0, 'layers', 0];
+    rejectsAt(ValidationResult, withLayer({ layer: 'static', verdict: 'fail' }), [...at, 'code'], 'static fail without code');
+    roundTrips(ValidationResult, withLayer({ layer: 'dynamic', verdict: 'fail' }));
+    rejectsAt(ValidationResult, withLayer({ layer: 'static', verdict: 'pass', attribution: 'author_input' }, { status: 'satisfied' }), [...at, 'attribution'], 'attribution on pass');
+    rejectsAt(ValidationResult, withLayer({ layer: 'dynamic', verdict: 'none', attribution: 'transient' }), [...at, 'attribution'], 'attribution on none');
+    rejectsAt(ValidationResult, withLayer({ layer: 'dynamic', verdict: 'pass', attribution: 'transient' }, { status: 'satisfied' }), [...at, 'attribution'], 'attribution on dynamic pass');
+    rejectsAt(ValidationResult, withLayer({ layer: 'static', verdict: 'pass', code: 'x' }, { status: 'satisfied' }), [...at, 'code'], 'pass with a code');
+    rejectsAt(ValidationResult, withLayer({ layer: 'static', verdict: 'inconc' }), [...at, 'reason'], 'inconc without reason');
+    rejectsAt(ValidationResult, withLayer({ layer: 'dynamic', verdict: 'error' }), [...at, 'reason'], 'error without reason');
+    roundTrips(ValidationResult, withLayer({ layer: 'static', verdict: 'inconc', reason: 'no_check', ...ieee1044ForAttribution('data_gap', 'SPEC_MISSING_DOC'), missing: '合成检查', exit: { action: 'reevaluate', audience: { hub: true }, due: '2026-11-01T12:00:00.000Z' } }));
+    roundTrips(ValidationResult, withLayer({ layer: 'dynamic', verdict: 'none', reason: 'declared_skip' }));
+    rejectsAt(ValidationResult, withLayer({ layer: 'static', verdict: 'fail', code: 'x', attribution: 'data_gap', anomaly_code: 'IEEE1044.INFRA.TRANSIENT_FAULT' }), [...at, 'anomaly_code'], 'mismatched IEEE 1044 code');
+    rejectsAt(ValidationResult, withLayer({ layer: 'static', verdict: 'fail', code: 'x', attribution: 'data_gap', ieee1044_detail: 'INFRA_TIMEOUT' }), [...at, 'ieee1044_detail'], 'mismatched IEEE 1044 detail');
+  });
+  test('TTCN-3 verdict precedence lattice and non-masking VerdictSummary hold', () => {
+    assert.deepEqual(Object.entries(VERDICT_PRECEDENCE).sort((a, b) => a[1] - b[1]).map(([k]) => k), ['none', 'pass', 'inconc', 'fail', 'error']);
+    assert.equal(worseVerdict('none', 'pass'), 'pass');
+    assert.equal(worseVerdict('pass', 'inconc'), 'inconc');
+    assert.equal(worseVerdict('inconc', 'fail'), 'fail');
+    assert.equal(worseVerdict('fail', 'error'), 'error');
+    assert.equal(worseVerdict('error', 'pass'), 'error');
+
+    const masked = summarizeVerdicts([{ verdict: 'fail', epistemic: 'verified' }, { verdict: 'inconc', epistemic: 'verified' }]);
+    assert.equal(masked.verdict, 'fail');
+    assert.equal(masked.counts.inconc, 1);
+    assert.equal(masked.confirmed, false);
+    roundTrips(VerdictSummary, masked);
+
+    const judged = summarizeVerdicts([{ verdict: 'pass', epistemic: 'model_judgment' }]);
+    assert.equal(judged.verdict, 'pass');
+    assert.equal(judged.confirmed, false);
+    assert.equal(judged.unconfirmed_judgments, 1);
+
+    const confirmedPass = summarizeVerdicts([{ verdict: 'pass', epistemic: 'verified' }]);
+    assert.equal(confirmedPass.confirmed, true);
+
+    rejectsAt(VerdictSummary, { ...masked, confirmed: true }, ['confirmed'], 'fail+inconc cannot claim confirmed');
+    rejectsAt(VerdictSummary, { ...masked, verdict: 'pass' }, ['verdict'], 'cannot downgrade fail to pass');
   });
   test('a requirement lists each layer once and names why it is unsatisfied', () => {
-    const at = ['partitions', 'delivered', 0, 'requirements', 0];
-    const pass = { layer: 'static', terminal: 'pass' };
-    rejectsAt(ValidationResult, withPartitions({ delivered: [{ ...item, requirements: [{ requirement: 'r', layers: [pass, pass], status: 'satisfied', claims: [] }] }] }), [...at, 'layers', 1, 'layer'], 'two static terminals');
+    const at = ['partitions', 'accepted', 0, 'requirements', 0];
+    const pass = { layer: 'static', verdict: 'pass' };
+    rejectsAt(ValidationResult, withPartitions({ accepted: [{ ...item, requirements: [{ requirement: 'r', layers: [pass, pass], status: 'satisfied', claims: [] }] }] }), [...at, 'layers', 1, 'layer'], 'two static verdicts');
     rejectsAt(ValidationResult, withLayer(pass, { status: 'unsatisfied' }), [...at, 'unsatisfied_reason'], 'unsatisfied without reason');
     rejectsAt(ValidationResult, withLayer(pass, { status: 'satisfied', unsatisfied_reason: 'abandoned' }), [...at, 'unsatisfied_reason'], 'reason on a satisfied requirement');
     const twice = { ...item, requirements: [item.requirements[0], item.requirements[0]] };
-    rejectsAt(ValidationResult, withPartitions({ delivered: [twice] }), ['partitions', 'delivered', 0, 'requirements', 1, 'requirement'], 'one requirement twice');
+    rejectsAt(ValidationResult, withPartitions({ accepted: [twice] }), ['partitions', 'accepted', 0, 'requirements', 1, 'requirement'], 'one requirement twice');
   });
   test('a carried-over item names the predecessor fragment (C08 R[4])', () => {
-    rejects(ValidationResult, withPartitions({ delivered: [{ ...item, carried_over: `src:${H}` }] }), 'carry-over is a Hub record reference');
-    roundTrips(ValidationResult, withPartitions({ delivered: [{ ...item, carried_over: `rec:${H}#/partitions/delivered/4` }] }));
+    rejects(ValidationResult, withPartitions({ accepted: [{ ...item, carried_over: `src:${H}` }] }), 'carry-over is a Hub record reference');
+    roundTrips(ValidationResult, withPartitions({ accepted: [{ ...item, carried_over: `rec:${H}#/partitions/accepted/4` }] }));
   });
   test('rounds and coverage are consistent', () => {
     rejectsAt(ValidationResult, { ...accepted, rounds: { used: 4, max: 3 } }, ['rounds', 'used'], 'more rounds used than allowed');
@@ -423,10 +453,10 @@ describe('ValidationResult', () => {
     roundTrips(Coverage, { complete: false, examined: 2, total: 3 });
     roundTrips(Coverage, { complete: true, examined: 2 });
   });
-  test('counts are derived from the partitions: unknown counts items with an unchecked, no-verdict or not-run terminal', () => {
-    const counts = partitionCountsOf(accepted.partitions as unknown as PartitionsType);
-    assert.deepEqual(counts, { delivered: 2, rejected: 0, quarantined: 0, incomplete: 1, unknown: 1 });
-    roundTrips(PartitionCounts, counts);
+  test('counts are derived from the dispositions: unknown counts items with an inconc, error, or none verdict', () => {
+    const counts = deliveryCountsOf(accepted.partitions as unknown as DeliveryDispositionsType);
+    assert.deepEqual(counts, { accepted: 2, rejected: 0, quarantined: 0, pending: 1, unknown: 2 });
+    roundTrips(DeliveryCounts, counts);
   });
 });
 

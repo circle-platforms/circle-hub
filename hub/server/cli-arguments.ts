@@ -1,7 +1,7 @@
 import {knowledgeMessage} from './capacity.ts';
 import { parseArgs } from 'node:util';
 import { ConnectorError } from '../connectors/api.ts';
-import { KnowledgeError } from '../knowledge/api.ts';
+import { KnowledgeError, KnowledgeFlowError } from '../knowledge/api.ts';
 import { DocsError } from './docs.ts';
 import { RecordsError } from '../records/api.ts';
 import { SecretInputError } from './assemble/secret-input.ts';
@@ -28,6 +28,7 @@ export async function decided<T>(fn: () => Promise<T>): Promise<T> {
     if (error instanceof RecordsError) throw new CliError(error.message, error.fix ?? null);
     if (error instanceof DocsError) throw new CliError(error.message, error.hint);
     if(error instanceof KnowledgeError)throw new CliError(knowledgeMessage(error),error.fix);
+    if (error instanceof KnowledgeFlowError) throw new CliError(error.message, error.nextAction);
     if (error instanceof ConnectorError || error instanceof SecretInputError) throw new CliError(error.message);
     throw error;
   }

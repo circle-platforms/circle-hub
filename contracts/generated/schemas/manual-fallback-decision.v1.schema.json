@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schema": {
+      "type": "string",
+      "const": "manual-fallback-decision@1"
+    },
+    "product": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "target_build": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "checked_platforms": {
+      "minItems": 1,
+      "maxItems": 32,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "maxLength": 256
+      }
+    },
+    "decision": {
+      "type": "string",
+      "enum": [
+        "pending_choice",
+        "wait_for_docs",
+        "force_continue_with_declared_sources"
+      ]
+    },
+    "mounted_sources": {
+      "maxItems": 50,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "rd_spec",
+              "version_control",
+              "local_upload"
+            ]
+          },
+          "external_or_ref": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "provenance_grade": {
+            "type": "string",
+            "const": "declared_supplement"
+          }
+        },
+        "required": [
+          "kind",
+          "external_or_ref",
+          "provenance_grade"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "schema",
+    "product",
+    "target_build",
+    "checked_platforms",
+    "decision"
+  ],
+  "additionalProperties": false
+}

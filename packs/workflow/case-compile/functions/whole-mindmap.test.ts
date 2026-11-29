@@ -15,7 +15,7 @@ const itemOf = (k: number) => 'doc-1:c-' + (k + 1);
 function planSet(inputs: GenerationInput[]) { return inputs.map((input, k) => ({ item: itemOf(k), fields: { autoid: input.fields.autoid, title: input.fields.title, path: input.fields.path, priority: input.fields.priority, steps: input.fields.steps }, plan: input.slots, command_catalog: input.fields.command_catalog, command_identities: input.fields.command_identities })); }
 function itemInput(inputs: GenerationInput[], bytes: Uint8Array, k: number, data: unknown = inputs[k].slots) {
   const base = workbookCheckInput(bytes);
-  return { subject: { ...base.subject, item: itemOf(k), data, fields: inputs[k].fields, plan_set: planSet(inputs) } };
+  return { subject: { ...base.subject, item: itemOf(k), data, fields: inputs[k].fields, plan_set: planSet(inputs) }, objects: base.objects };
 }
 
 test('two cases make one workbook: one identity, header and description, each case followed by a blank row, then the closing row', () => {
@@ -29,7 +29,7 @@ test('two cases make one workbook: one identity, header and description, each ca
 test('each item check regenerates the whole workbook from the frozen plans and supports with every autoid', () => {
   const inputs = twoCases(); const bytes = generateWorkbookSet(inputs);
   const results = [0, 1].map((k) => check(itemInput(inputs, bytes, k)));
-  for (const result of results) { assert.equal(result.length, 1); assert.equal(result[0].verdict, 'support', JSON.stringify(result)); }
+  for (const result of results) { assert.equal(result.length, 1); assert.equal(result[0].verdict, 'pass', JSON.stringify(result)); }
   assert.deepEqual(results[0][0].data!.autoids, [AUTOID, SECOND]);
   assert.deepEqual(results[0][0].data, results[1][0].data);
   assert.equal(results[0][0].data!.sha256, digest(bytes));
@@ -39,7 +39,7 @@ test('an item whose resubmitted plan differs from its frozen plan is refused', (
   const inputs = twoCases(); const bytes = generateWorkbookSet(inputs);
   const changed = structuredClone(inputs[1].slots); changed.steps[0] = { ...changed.steps[0], args: ['widget health interval 61'] };
   const result = check(itemInput(inputs, bytes, 1, changed));
-  assert.ok(result.some((row) => row.verdict === 'refute' && row.statement.includes(inputs[1].plan_run) && row.statement.includes('已受理版本不一致') && row.statement.includes('start_run 新开一次脚本编写运行')), JSON.stringify(result));
+  assert.ok(result.some((row) => row.verdict === 'fail' && row.statement.includes(inputs[1].plan_run) && row.statement.includes('已受理版本不一致') && row.statement.includes('start_run 新开一次脚本编写运行')), JSON.stringify(result));
 });
 
 test('a workbook read against one case, against another order, or one case missing from the frozen set is refused', () => {
@@ -47,7 +47,7 @@ test('a workbook read against one case, against another order, or one case missi
   assert.equal(readWorkbook(model, [inputs[0]]).ok, false);
   assert.equal(readWorkbook(model, [inputs[1], inputs[0]]).ok, false);
   const single = check(itemInput(inputs, generateWorkbook(inputs[0]), 0));
-  assert.ok(single.some((row) => row.verdict !== 'support'), JSON.stringify(single));
+  assert.ok(single.some((row) => row.verdict !== 'pass'), JSON.stringify(single));
 });
 
 test('duplicate autoids cannot share one workbook', () => {
@@ -58,10 +58,10 @@ test('duplicate autoids cannot share one workbook', () => {
 test('the dispatch policy binds every case of the workbook and its declared maximum', () => {
   const inputs = twoCases(); const bytes = generateWorkbookSet(inputs);
   const supported = dispatchPolicy({ ...itemInput(inputs, bytes, 0), table: DISPATCH });
-  assert.equal(supported[0].verdict, 'support', JSON.stringify(supported));
+  assert.equal(supported[0].verdict, 'pass', JSON.stringify(supported));
   assert.deepEqual((supported[0].data as any).parameters.items, [AUTOID, SECOND]);
   const capped = dispatchPolicy({ ...itemInput(inputs, bytes, 0), table: { ...DISPATCH, max_items: 1 } });
-  assert.equal(capped[0].verdict, 'refute', JSON.stringify(capped));
+  assert.equal(capped[0].verdict, 'fail', JSON.stringify(capped));
   assert.match(capped[0].statement, /工作簿有 2 个用例，超过一次派发最多 1 个/); assert.doesNotMatch(capped[0].statement, /修正政策表/);
 });
 
@@ -154,20 +154,20 @@ test('a workbook of several cases needs the plan run accepted result, and its pl
   assert.equal(noPlanResult.error?.code, 'case-compile.workbook_context');
   assert.equal(noPlanResult.error?.pointer, '/inputs/plan_result');
   const ids = (projectItems(recomposedStartInput(twoCaseModel())) as { items: Array<{ id: string }> }).items.map((item) => item.id);
-  const planClaim = (data: unknown, extra: Record<string, unknown> = {}) => ({ item: 'x', requirement: 'plan', pointer: '/items/0/slots/plan/0', statement: { text: '合成计划', ...(data === undefined ? {} : { data }), ...extra }, qualifier: { nature: 'judgment' } });
+  const planClaim = (data: unknown, extra: Record<string, unknown> = {}) => ({ item: 'x', requirement: 'plan', pointer: '/items/0/slots/plan/0', statement: { text: '合成计划', ...(data === undefined ? {} : { data }), ...extra }, qualifier: { epistemic: 'model_judgment' } });
   const rows = (plan: (k: number) => unknown) => ids.map((item, k) => ({ item, requirements: [
     { requirement: 'plan', status: 'satisfied', claims: [plan(k)] },
-    { requirement: 'commands_known', status: 'satisfied', claims: [{ statement: { verdict: 'support', data: { command_catalog: { root: 'c'.repeat(64), entries: [] } } } }] },
+    { requirement: 'commands_known', status: 'satisfied', claims: [{ statement: { verdict: 'pass', data: { command_catalog: { root: 'c'.repeat(64), entries: [] } } } }] },
   ] }));
   const delivered = rows((k) => planClaim({ plan: k }));
-  const result = (body: Record<string, unknown>) => ({ slot: 'plan_result', external: null, meta: { kind: 'validation_result', record: 'd'.repeat(64) }, model: { kind: 'validation_result', body: { schema: 'validation@1', acceptance: 'accepted', run: 'run_plan', locks: { pack: FORMAT.generator }, partitions: { delivered }, ...body } } });
+  const result = (body: Record<string, unknown>) => ({ slot: 'plan_result', external: null, meta: { kind: 'validation_result', record: 'd'.repeat(64) }, model: { kind: 'validation_result', body: { schema: 'validation@1', acceptance: 'accepted', run: 'run_plan', locks: { pack: FORMAT.generator }, partitions: { accepted: delivered }, ...body } } });
   const out = projectItems(recomposedStartInput(twoCaseModel(), { plan_run: 'run_plan' }, [workbook, result({})])) as { groups: Array<{ plan_set: Array<{ item: string; plan: unknown; fields: { autoid: string } }> }> };
   assert.deepEqual(out.groups[0].plan_set.map((entry) => [entry.item, entry.plan, entry.fields.autoid]), [[ids[0], { plan: 0 }, AUTOID], [ids[1], { plan: 1 }, SECOND]]);
   const wrongRun = projectItems(recomposedStartInput(twoCaseModel(), { plan_run: 'run_other' }, [workbook, result({})])) as { error?: { code: string; pointer?: string } };
   assert.equal(wrongRun.error?.code, 'case-compile.workbook_context'); assert.equal(wrongRun.error?.pointer, '/inputs/plan_result');
-  assert.equal(errorCode(recomposedStartInput(twoCaseModel(), { plan_run: 'run_plan' }, [workbook, result({ partitions: { delivered: delivered.slice(0, 1) } })])), 'case-compile.workbook_context');
-  for (const plan of [(_k: number) => planClaim(undefined), (k: number) => planClaim({ plan: k }, { verdict: 'support' })])
-    assert.equal(errorCode(recomposedStartInput(twoCaseModel(), { plan_run: 'run_plan' }, [workbook, result({ partitions: { delivered: rows(plan) } })])), 'case-compile.workbook_context');
+  assert.equal(errorCode(recomposedStartInput(twoCaseModel(), { plan_run: 'run_plan' }, [workbook, result({ partitions: { accepted: delivered.slice(0, 1) } })])), 'case-compile.workbook_context');
+  for (const plan of [(_k: number) => planClaim(undefined), (k: number) => planClaim({ plan: k }, { verdict: 'pass' })])
+    assert.equal(errorCode(recomposedStartInput(twoCaseModel(), { plan_run: 'run_plan' }, [workbook, result({ partitions: { accepted: rows(plan) } })])), 'case-compile.workbook_context');
 });
 
 import { createTestParserRegistry } from '../../../../hub/testing/parsers.ts';
@@ -229,17 +229,65 @@ test('two block-plan cases that both capture into baseline verify, and a registe
   assert.ok(!moved.ok && moved.problems.some((problem) => problem.rule === 'register' && /寄存器未先捕获/.test(problem.message)), JSON.stringify(moved));
 });
 
-test('more cases than one dispatch takes are refused at the start with the cap and a split the workflow offers', () => {
+test('more cases than one dispatch takes run as automatic plan batches with an estimate, while a bound workbook still refuses above max_items (Batch 3 09-6)', () => {
   const cases = (n: number) => parsed(Array.from({ length: n }, (_, k) => ({ ...caseOne, id: `case-${k}`, autoid: String(990000000000000100n + BigInt(k)) })));
-  const over = project(recomposedStartInput(cases(DISPATCH.max_items + 1))).error;
+  const large = project(recomposedStartInput(cases(100))) as { error?: { code: string }; items: unknown[]; groups: Array<{ message: string; batches: Array<{ batch: number; count: number }>; estimated_minutes: number }> };
+  assert.equal(large.error, undefined, JSON.stringify(large.error));
+  assert.equal(large.items.length, 100);
+  assert.deepEqual(large.groups[0].batches.map((b) => [b.batch, b.count]), [[1, DISPATCH.max_items], [2, 100 - DISPATCH.max_items]]);
+  assert.ok(large.groups[0].estimated_minutes >= 1);
+  assert.match(large.groups[0].message, /自动分 2 批.*预计共约/);
+
+  const workbook = { slot: 'workbook', parser: 'xlsx@1', sha256: 'b'.repeat(64), model: coreModel(generateWorkbook(generationFixture())) };
+  const over = project(recomposedStartInput(cases(DISPATCH.max_items + 1), { plan_run: 'run_plan' }, [workbook])).error;
   assert.equal(over?.code, 'case-compile.too_many_cases', JSON.stringify(over));
   assert.ok(over!.message.includes(`${DISPATCH.max_items + 1} 个自动化用例`) && over!.message.includes(`最多 ${DISPATCH.max_items} 个`), over!.message);
-  assert.match(over!.fix, /拆成几份/); assert.match(over!.fix, /parameters\.autoid/);
   const full = project(recomposedStartInput(cases(DISPATCH.max_items)));
   assert.equal(full.error, undefined, JSON.stringify(full.error)); assert.equal(full.items.length, DISPATCH.max_items);
 });
 
-import { rootDocumentId } from './cases.ts';
+test('whole mindmap skips duplicate or missing autoid cases with title warnings when valid cases remain, while all-duplicate still refuses (Batch 3 09-5)', () => {
+  const THIRD = '990000000000000033';
+  const dupMixed = parsed([
+    caseOne,
+    { id: 'dup-1', autoid: SECOND, title: '重复用例甲', step: 'widget health interval pool-b 61', expect: '生效二' },
+    { id: 'dup-2', autoid: SECOND, title: '重复用例乙', step: 'widget health interval pool-c 62', expect: '生效三' },
+    { id: 'no-id', autoid: undefined, title: '缺编号用例丙', step: 'widget health interval pool-d 63', expect: '生效四' },
+  ]);
+  const out = projectItems({
+    inputs: [
+      { slot: 'subject', sha256: 'a'.repeat(64), parser: 'kityminder@1', model: dupMixed },
+      { slot: 'contract', model: runtimeDocument() }, { slot: 'profile', model: profileDocument() }, { slot: 'inventory', model: MANIFEST_DOC },
+      {
+        slot: 'recomposition_run', external: null, meta: { kind: 'run', record: 'f'.repeat(64) },
+        model: { kind: 'run', body: { run: 'run_recompose_dup', pack: 'recompose@1.3.2', pack_digest: 'd'.repeat(64), product: 'orbit', root: 'r'.repeat(64), product_pack_digest: 'p'.repeat(64), predecessor: null, items: [{ id: 'recompose-item-1', fields: { source_ref: `src:${'a'.repeat(64)}`, node: 'n/case-a', case_id: AUTOID } }] } },
+      },
+      {
+        slot: 'recomposition_result', external: null, meta: { kind: 'validation_result', record: 'e'.repeat(64) },
+        model: { kind: 'validation_result', body: { schema: 'validation@1', run: 'run_recompose_dup', acceptance: 'accepted', locks: { pack: 'recompose@1.3.2', pack_digest: 'd'.repeat(64) }, partitions: {} } },
+      },
+    ],
+    parameters: {},
+    context: { product: 'orbit', root: 'r'.repeat(64), product_pack_digest: 'p'.repeat(64), leases: { now: '2026-10-23T02:00:00.000Z', entries: [] } },
+  }) as { error?: { code: string }; items: Array<{ fields: { autoid: string; autoid_warnings?: string[] } }>; groups: Array<{ message: string }>; warnings: Array<{ code: string; message: string }> };
+  assert.equal(out.error, undefined, JSON.stringify(out.error));
+  assert.deepEqual(out.items.map((i) => i.fields.autoid), [AUTOID]);
+  const summary = JSON.stringify({ warnings: out.warnings, message: out.groups[0].message, autoid_warnings: out.items[0].fields.autoid_warnings });
+  for (const title of ['重复用例甲', '重复用例乙', '缺编号用例丙']) {
+    assert.ok(summary.includes(title), summary);
+    assert.ok(JSON.stringify(out.items[0].fields.autoid_warnings).includes(title), summary);
+  }
+  const recompOut = projectRecompose({ inputs: [{ slot: 'subject', sha256: 'a'.repeat(64), parser: 'kityminder@1', model: dupMixed }], parameters: {}, context: { run: 'run_rec' } }) as unknown as { items: Array<{ fields: { case_id: string; autoid_warnings?: string[] } }>; warnings: Array<{ message: string }> };
+  assert.deepEqual(recompOut.items.map((i) => i.fields.case_id), [AUTOID]);
+  for (const title of ['重复用例甲', '重复用例乙', '缺编号用例丙']) {
+    assert.ok(JSON.stringify(recompOut.warnings).includes(title));
+    assert.ok(JSON.stringify(recompOut.items[0].fields.autoid_warnings).includes(title));
+  }
+  assert.equal((projectItems(startInput(parsed([caseOne]))) as { items: Array<{ fields: { autoid_warnings?: string[] } }> }).items[0].fields.autoid_warnings, undefined);
+  assert.ok(THIRD);
+});
+
+import { rootDocumentId } from './generated/skills/mindmap-format/case-structure/index.ts';
 const outline = (leaf = '期望成功') => { const bytes = new TextEncoder().encode(JSON.stringify({ root: { data: { text: '合成文档' }, children: [{ data: { text: '合成分组' }, children: [{ data: { text: '合成标题一', resource: ['功能'], autoid: AUTOID }, children: [{ data: { text: '执行 widget health interval 60' }, children: [{ data: { text: leaf } }] }] }] }] } }));
   const read = recognize(createTestParserRegistry(), bytes, 'application/json'); assert.ok(read); return read.document.model; };
 test('an uploaded mind map is named by its root node id, not by its first case', () => {
@@ -311,10 +359,10 @@ test('parameters.scope projects only in-scope cases, freezes out_of_scope metada
     item: item.id,
     requirements: [
       { requirement: 'plan', status: 'satisfied', claims: [{ item: item.id, requirement: 'plan', statement: { text: '合成计划', data: { plan: 1 } } }] },
-      { requirement: 'commands_known', status: 'satisfied', claims: [{ statement: { verdict: 'support', data: { command_catalog: { root: 'c'.repeat(64), entries: [] } } } }] },
+      { requirement: 'commands_known', status: 'satisfied', claims: [{ statement: { verdict: 'pass', data: { command_catalog: { root: 'c'.repeat(64), entries: [] } } } }] },
     ],
   }));
-  const planResult = { slot: 'plan_result', external: null, meta: { kind: 'validation_result', record: 'd'.repeat(64) }, model: { kind: 'validation_result', body: { schema: 'validation@1', acceptance: 'accepted', run: 'run_plan', locks: { pack: FORMAT.generator }, partitions: { delivered } } } };
+  const planResult = { slot: 'plan_result', external: null, meta: { kind: 'validation_result', record: 'd'.repeat(64) }, model: { kind: 'validation_result', body: { schema: 'validation@1', acceptance: 'accepted', run: 'run_plan', locks: { pack: FORMAT.generator }, partitions: { accepted: delivered } } } };
   const narrowed = project(recomposedStartInput(three, { plan_run: 'run_plan', scope: { words: '中途改成一条', cases: [AUTOID] } }, [workbook, planResult]));
   assert.equal(narrowed.error?.code, 'case-compile.workbook_context');
 });
@@ -338,11 +386,11 @@ test('parameters.exclude inside parameters.scope leaves those cases out of the r
   assert.deepEqual([(projectItems(recomposedStartInput(three, { ...SCOPED_REOPEN, exclude: ['990000000000000099'] })) as Scoped).error?.code], ['case-compile.autoid_not_found'], 'an exclude that names no case of the document is refused as before');
 
   const workbook = { slot: 'workbook', parser: 'xlsx@1', sha256: 'b'.repeat(64), model: coreModel(generateWorkbook(generationFixture())) };
-  const planResultOf = (items: Scoped['items']) => ({ slot: 'plan_result', external: null, meta: { kind: 'validation_result', record: 'd'.repeat(64) }, model: { kind: 'validation_result', body: { schema: 'validation@1', acceptance: 'accepted', run: 'run_plan', locks: { pack: FORMAT.generator }, partitions: { delivered: items.map((item) => ({
+  const planResultOf = (items: Scoped['items']) => ({ slot: 'plan_result', external: null, meta: { kind: 'validation_result', record: 'd'.repeat(64) }, model: { kind: 'validation_result', body: { schema: 'validation@1', acceptance: 'accepted', run: 'run_plan', locks: { pack: FORMAT.generator }, partitions: { accepted: items.map((item) => ({
     item: item.id,
     requirements: [
       { requirement: 'plan', status: 'satisfied', claims: [{ item: item.id, requirement: 'plan', statement: { text: '合成计划', data: { plan: 1 } } }] },
-      { requirement: 'commands_known', status: 'satisfied', claims: [{ statement: { verdict: 'support', data: { command_catalog: { root: 'c'.repeat(64), entries: [] } } } }] },
+      { requirement: 'commands_known', status: 'satisfied', claims: [{ statement: { verdict: 'pass', data: { command_catalog: { root: 'c'.repeat(64), entries: [] } } } }] },
     ],
   })) } } } });
   const merged = projectItems(recomposedStartInput(three, { plan_run: 'run_plan', ...SCOPED_REOPEN }, [workbook, planResultOf(reopened.items)])) as Scoped;
@@ -403,11 +451,11 @@ test('recompose parameters.scope filters items & seal batch while retaining full
       items: recomposeOut.items.map((i) => ({
         id: i.id,
         fields: i.fields,
-        slots: { record: [{ data: { case: { source_ref: i.fields.source_ref, node: i.fields.node } } }] },
+        slots: { record: [{ data: { test_case_identifier: { source_ref: i.fields.source_ref, node: i.fields.node } } }] },
       })),
     },
   });
-  assert.equal(sealOk[0].verdict, 'support');
+  assert.equal(sealOk[0].verdict, 'pass');
   assert.equal((sealOk[0].data as { total: number; supplied: number }).total, 2);
 
   const recompRunBound = {

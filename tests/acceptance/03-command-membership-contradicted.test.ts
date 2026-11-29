@@ -63,14 +63,14 @@ describe('scenario 3: command membership contradicted', () => {
 
     // Settled facts and the known violation remain unchanged; only unsettled layers may wait for repairs.
     const itemRes = itemResult(result, item0.id);
-    assert.equal(itemRes.partition,'delivered');
+    assert.equal(itemRes.partition,'accepted');
     const waiting=itemRes.item.requirements.flatMap(requirement=>requirement.layers).filter(layer=>layer.reason==='awaiting_step');
     assert.equal(waiting.length,0,'settled facts do not become incomplete because of another repair');
 
     const findingsReq = requirementOf(result, item0.id, 'findings');
     const staticLayer = findingsReq.layers.find((l) => l.layer === 'static');
     assert.ok(staticLayer);
-    assert.equal(staticLayer.terminal, 'violation');
+    assert.equal(staticLayer.verdict, 'fail');
     assert.equal(staticLayer.code, 'core.catalog.membership_contradicted');
     assert.equal(staticLayer.tier, 'blocking');
     assert.equal(staticLayer.attribution, 'producer_error');

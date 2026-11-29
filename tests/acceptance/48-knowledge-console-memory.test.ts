@@ -88,7 +88,7 @@ test('a duplicate stops the preview before credential scanning and team rows ret
  assert.match(home.body,/<a href="\/console\/knowledge\/space\?space=team[^\"]+">合成重复预检观察<\/a>/);
  assert.doesNotMatch(home.body,new RegExp('>'+saved.entry.slice(0,12)+'</a>'));
  const preview=await browser.get(space({space:owner.user.id,root:saved.root,path:verified.path,entry:saved.entry,team_path:input.team_path,share:'1'}));assert.equal(preview.status,200,preview.body);
- const checks=rowTexts(parse(preview.body));assert.ok(checks.some(row=>row.startsWith('与团队条目不重复未通过')));assert.ok(checks.some(row=>row.startsWith('凭据扫描未检查')));assert.match(preview.body,/已有团队条目/);
+ const checks=rowTexts(parse(preview.body));assert.ok(checks.some(row=>row.startsWith('与团队条目不重复未通过')));assert.ok(checks.some(row=>row.startsWith('凭据扫描未运行')));assert.match(preview.body,/已有团队条目/);
  const team=await received.get(space({space:'team',path:input.team_path}));assert.equal(team.status,200,team.body);for(const field of ['提交人','来源','合并时间'])assert.ok(team.body.includes(field));assert.doesNotMatch(team.body,/<input[^>]+name="selected_entry"/);
 });
 

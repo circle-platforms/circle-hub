@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "fidelity-brief-input@1",
+  "title": "场景保真简报输入",
+  "description": "Accepts an original case (standalone step list or structured recomposition record) paired with an automated implementation.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["original", "implementation"],
+  "properties": {
+    "item": { "type": "string", "minLength": 1 },
+    "original": {
+      "type": "object",
+      "description": "Either recompose-record@2 (test_objective/traceability/preconditions/test_inputs/expected_results) or plain author_steps/expectations/intent."
+    },
+    "implementation": {
+      "type": "object",
+      "description": "Automated implementation containing blocks[] or steps[], optional expects[], replacements[], block_context."
+    }
+  }
+}

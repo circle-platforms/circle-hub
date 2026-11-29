@@ -89,6 +89,21 @@ function adminForCode(code: string): string | undefined {
 export function fixByRole(code: string, role: CallerRole, memberFix?: string, callerName?: string): string | undefined {
   const member = memberDefault(code, memberFix);
   if (role !== 'admin') return member;
+  if (
+    code === 'SOURCE_UNAVAILABLE'
+    && memberFix !== undefined
+    && memberFix.length > 0
+    && memberFix !== PROTOCOL_CODES.SOURCE_UNAVAILABLE.fix
+    && /账号凭据/.test(memberFix)
+  ) {
+    const step = memberFix.replace(/^请\s*Hub\s*管理员/u, '').trim().replace(/[。．.!！;；]+$/u, '');
+    const filled = fillCallerAccountName(
+      `${step}；可用 ${circleHubFromMetadata('secret', { brief: true })}、${circleHubFromMetadata('resource', { brief: true })} 与 ${circleHubFromMetadata('logs', { brief: true })}`,
+      callerName,
+    );
+    assertRegisteredNames(filled);
+    return filled;
+  }
   const mapped = adminForCode(code);
   if (mapped !== undefined) {
     const filled = fillCallerAccountName(mapped, callerName);

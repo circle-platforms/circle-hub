@@ -70,12 +70,12 @@ for (const kinds of MIXTURES) test(`a block plan with a cell selection and a fla
 test('workbook_verified supports every case of a mixed workbook with the same data, and the dispatch policy binds all of them', () => {
   const s = scenario(['block', 'flat']);
   const results = [0, 1].map((k) => check(itemInput(s, k)));
-  for (const result of results) { assert.equal(result.length, 1); assert.equal(result[0].verdict, 'support', JSON.stringify(result)); }
+  for (const result of results) { assert.equal(result.length, 1); assert.equal(result[0].verdict, 'pass', JSON.stringify(result)); }
   assert.deepEqual(results[0][0].data!.autoids, [autoidOf(0), autoidOf(1)]);
   assert.deepEqual(results[0][0].data, results[1][0].data);
   assert.equal(results[0][0].data!.sha256, digest(s.bytes));
   const dispatched = dispatchPolicy({...itemInput(s, 0), table: DISPATCH});
-  assert.equal(dispatched[0].verdict, 'support', JSON.stringify(dispatched));
+  assert.equal(dispatched[0].verdict, 'pass', JSON.stringify(dispatched));
   assert.deepEqual((dispatched[0].data!.parameters as {items: string[]}).items, [autoidOf(0), autoidOf(1)]);
 });
 
@@ -87,7 +87,7 @@ for (const kinds of [['block', 'flat'], ['flat', 'block']] as Kind[][]) for (con
     assert.equal(read.ok, false);
     if (!read.ok) assert.ok(read.problems.some((problem) => problem.rule === 'execution' && problem.pointer === `/sheets/0/rows/${row - 1}`), JSON.stringify(read.problems));
     const result = check(itemInput(s, flat, compactModel(s.model)));
-    assert.ok(result.length > 0 && result.every((outcome) => outcome.verdict === 'refute' && outcome.code === 'case-compile.workbook_invalid'), JSON.stringify(result));
+    assert.ok(result.length > 0 && result.every((outcome) => outcome.verdict === 'fail' && outcome.code === 'case-compile.workbook_invalid'), JSON.stringify(result));
     assert.ok(result.some((outcome) => outcome.statement.includes('H/I 必须为空')), JSON.stringify(result));
   });
 }
@@ -106,7 +106,7 @@ for (const kinds of [['block', 'flat'], ['flat', 'block']] as Kind[][]) for (con
     assert.equal(read.ok, false);
     if (!read.ok) assert.ok(read.problems.some((problem) => problem.rule === 'register' && rows.some((row) => problem.pointer === `/sheets/0/rows/${row - 1}`)), JSON.stringify(read.problems));
     const result = check(itemInput(s, block, compactModel(s.model)));
-    assert.ok(result.length > 0 && result.every((outcome) => outcome.verdict === 'refute'), JSON.stringify(result));
+    assert.ok(result.length > 0 && result.every((outcome) => outcome.verdict === 'fail'), JSON.stringify(result));
   });
 }
 

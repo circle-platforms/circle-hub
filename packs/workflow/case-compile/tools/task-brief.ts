@@ -30,6 +30,7 @@ import {
   loadRunStructuredContext,
   type RunStructuredContext,
 } from './authoring-brief.ts';
+import { summarizeRunPlanSchema } from '../functions/plan-ir.ts';
 import { loadCasePriorRounds } from './rework-inputs.ts';
 import { parsedPlanFile } from './submit-plans.ts';
 import {
@@ -68,6 +69,8 @@ const MAX_SCOPE_BYTES = 16_384;
 export const VERBATIM_LINE_DISCLOSURE_THRESHOLD = 1_800;
 const MAX_DISCLOSED_LONG_LINES = 50;
 const DEFAULT_PACK_ROOT = realpathSync(resolve(fileURLToPath(new URL('..', import.meta.url))));
+const FIDELITY_BLIND_ERROR = '参数无效：保真核对（fidelity-auditor）必须严格盲审，禁止传入 --brief-json、--run 或 --prior-* 历史参数';
+const BLIND_NEXT = '请核对当前角色、工作目录内的输入输出路径和任务参数后重试 task-brief.ts';
 
 export interface BuildTaskBriefOptions {
   role: string;
@@ -390,54 +393,27 @@ function inferItemIndex(
   return '01';
 }
 
-async function resolveOptionalRunContext(
-  cwd: ResolvedCwd,
-  options: BuildTaskBriefOptions,
-  briefRelative: string,
-): Promise<RunStructuredContext | null> {
+async function resolveOptionalRunContext(cwd: ResolvedCwd, options: BuildTaskBriefOptions, briefRelative: string): Promise<RunStructuredContext | null> {
   if (options.runDir !== undefined) {
-    const resolved = resolveRunDirectory(options.runDir, cwd);
-    const ctx = await loadRunStructuredContext(resolved.canonical);
-    if (!ctx) {
-      throw new CallFailure('not_found', `不存在：--run 目录 ${resolved.relative} 中缺少 knowledge/nodes.jsonl，无法加载结构化简报上下文`, "请核对当前角色、工作目录内的输入输出路径和任务参数后重试 task-brief.ts");
-    }
+    const resolved = resolveRunDirectory(options.runDir, cwd), ctx = await loadRunStructuredContext(resolved.canonical);
+    if (!ctx) throw new CallFailure('not_found', `不存在：--run 目录 ${resolved.relative} 中缺少 knowledge/nodes.jsonl，无法加载结构化简报上下文`, "请核对当前角色、工作目录内的输入输出路径和任务参数后重试 task-brief.ts");
     return ctx;
   }
-
-  const candidateDirs: string[] = [];
-  const briefParent = dirname(briefRelative);
-  if (basename(briefParent) === 'briefs') {
-    candidateDirs.push(dirname(briefParent));
-  }
+  const candidateDirs: string[] = [], briefParent = dirname(briefRelative);
+  if (basename(briefParent) === 'briefs') candidateDirs.push(dirname(briefParent));
   if (options.itemPath !== undefined) {
-    const itemRel = resolveInsideCwd(cwd, options.itemPath, '--item').relative;
-    const itemParent = dirname(itemRel);
-    if (basename(itemParent) === 'items') {
-      candidateDirs.push(dirname(itemParent));
-    }
+    const itemParent = dirname(resolveInsideCwd(cwd, options.itemPath, '--item').relative);
+    if (basename(itemParent) === 'items') candidateDirs.push(dirname(itemParent));
   }
-  for (const relDir of candidateDirs) {
-    try {
-      const resolved = resolveRunDirectory(relDir, cwd);
-      const ctx = await loadRunStructuredContext(resolved.canonical);
-      if (ctx) return ctx;
-    } catch {
-    }
-  }
+  for (const relDir of candidateDirs) { try { const ctx = await loadRunStructuredContext(resolveRunDirectory(relDir, cwd).canonical); if (ctx) return ctx; } catch { } }
   return null;
 }
 
-async function readVerifiedRoleReferences(
-  packReal: string,
-  role: SubagentRoleSpec,
-): Promise<ResolvedRoleReference[]> {
+async function readVerifiedRoleReferences(packReal: string, role: SubagentRoleSpec): Promise<ResolvedRoleReference[]> {
   const resolved: ResolvedRoleReference[] = [];
   for (const ref of role.referenceFiles) {
-    const fullPath = join(packReal, ref.relPath);
-    const st = await lstat(fullPath).catch(() => null);
-    if (!st || !st.isFile() || st.isSymbolicLink()) {
-      throw new Error(`不存在：找不到技能包参考文件 ${ref.relPath}（期望路径 ${fullPath}）。请重新安装或核对技能包目录后再派发`);
-    }
+    const fullPath = join(packReal, ref.relPath), st = await lstat(fullPath).catch(() => null);
+    if (!st || !st.isFile() || st.isSymbolicLink()) throw new Error(`不存在：找不到技能包参考文件 ${ref.relPath}（期望路径 ${fullPath}）。请重新安装或核对技能包目录后再派发`);
     await readFile(fullPath, 'utf8');
     resolved.push({ label: ref.label, relPath: ref.relPath, fullPath, size: st.size });
   }
@@ -473,7 +449,7 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
     || options.priorAnswers !== undefined
     || options.priorNotes !== undefined;
   if (role.key === 'fidelity' && (options.briefJsonPath !== undefined || options.runDir !== undefined || hasExplicitPriorArgs)) {
-    throw new CallFailure('invalid_parameters', '参数无效：保真核对（compile-fidelity）必须严格盲审，禁止传入 --brief-json、--run 或 --prior-* 历史参数', "请核对当前角色、工作目录内的输入输出路径和任务参数后重试 task-brief.ts");
+    throw new CallFailure('invalid_parameters', FIDELITY_BLIND_ERROR, BLIND_NEXT);
   }
 
   let round = parseRoundNumber(options.round);
@@ -593,10 +569,13 @@ async function buildTaskBriefWithMeta(options: BuildTaskBriefOptions): Promise<{
   const caseTitle = [compileBrief?.identity.title, siblingFields.title, isRecord(siblingItem) ? siblingItem.label : undefined].find((value): value is string => typeof value === 'string' && value.trim().length > 0);
   const resolvedReferences = await readVerifiedRoleReferences(packReal, role);
   const frozenRunDir = options.runDir !== undefined && (role.key === 'plan' || role.key === 'recompose') ? resolveRunDirectory(options.runDir, cwd).canonical : undefined;
+  const irRunDir = role.key === 'plan' ? (frozenRunDir ?? runCtx?.directory) : undefined;
+  const irSchemaSummary = irRunDir ? await summarizeRunPlanSchema(irRunDir) : null;
   let brief = renderTaskBrief({
     ...(caseTitle === undefined ? {} : { caseTitle }),
     role,
     ...(frozenRunDir === undefined ? {} : { frozenRunDir }),
+    ...(irSchemaSummary ? { irSchemaSummary } : {}),
     caseRef,
     briefPath,
     outPath,
@@ -836,7 +815,7 @@ async function resolveBatchItems(
       throw new CallFailure('invalid_parameters', '参数无效：使用目录形式的 --batch 时必须同时指定 --task-dir <核对任务目录>', "请核对当前角色、工作目录内的输入输出路径和任务参数后重试 task-brief.ts");
     }
     if (args.run !== undefined || args['brief-json'] !== undefined || args['prior-plans'] !== undefined || args['prior-returns'] !== undefined || args['prior-answers'] !== undefined || args['prior-notes'] !== undefined) {
-      throw new CallFailure('invalid_parameters', '参数无效：保真核对（compile-fidelity）必须严格盲审，禁止传入 --brief-json、--run 或 --prior-* 历史参数', "请核对当前角色、工作目录内的输入输出路径和任务参数后重试 task-brief.ts");
+      throw new CallFailure('invalid_parameters', FIDELITY_BLIND_ERROR, BLIND_NEXT);
     }
     const batchDir = resolveExistingDirInsideCwd(cwd, args.batch!, '--batch');
     const taskDir = resolveInsideCwd(cwd, args['task-dir'], '--task-dir');

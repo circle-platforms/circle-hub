@@ -5,11 +5,12 @@
 // ---------------------------------------------------------------- run engine (its own api.ts)
 export * from './engine/api.ts';
 export { findSubschema, renderExpected } from './engine/api.ts';
-export {primaryRunResult,runTaskResult,runPendingCount,runStatistics} from './statistics.ts';
+export {primaryRunResult,runPhase,runDisposition,runPendingCount,runStatistics} from './statistics.ts';
 
 // ---------------------------------------------------------------- pack registry (T01 T02 B04)
 export { createPackRegistry, PACK_VERSION_SCHEMA, productNameKey } from './packs/registry.ts';
 export type { ActiveProduct, OpenedPack, PackRegistry, PackRegistryOptions, RegistryRecords } from './packs/registry.ts';
+export type { EmbeddedSkill } from './packs/embedded.ts';
 export { PersonalPacks } from './packs/personal.ts';
 
 export { createPackCatalog, createPacksPort, createWorkflowStore, boundProducts, packSummary, localToolsOf } from './packs/ports.ts';
@@ -27,7 +28,7 @@ export type { FunctionEntry, ImportPolicy } from './packs/imports.ts';
 export { PackFileError } from './packs/load.ts';
 export type { TamperEvent } from './packs/extract.ts';
 export {sweepPackStages} from './packs/extract.ts';
-export { compareVersions, highestVersion, isCanonicalVersion, MAX_PACK_REF_LENGTH, parsePackRef } from './packs/versions.ts';
+export { compareVersions, highestVersion, isCanonicalVersion, MAX_PACK_REF_LENGTH, packVersionKey, parsePackRef } from './packs/versions.ts';
 export { packChanges, type PackFileChange } from './packs/changes.ts';
 export type { PackRef } from './packs/versions.ts';
 export { DEFAULT_PACK_LIMITS } from './packs/types.ts';
@@ -77,5 +78,7 @@ export {recheckEffectChecks} from './engine/recheck-effect.ts';
 export { packSchema } from './engine/slots.ts';
 
 export {runById, listRunRecords, resultsOf} from './engine/store.ts';
-export { backfillCitations, citedNodeKey, personalCitedEntryKey, citationIndex, citationsComplete, countCitations, citationsIndexedSince, type CitationCount } from './engine/store.ts';
+/** The summary of a stored result worked out again from the result: what a reader uses for a summary that has not the current shape. */
+export {summarizeStored} from './engine/result-summary.ts';
+export { backfillCitations, citedNodeKey, personalCitedEntryKey, citationIndex, citationsComplete, countCitations, countEntryCitations, citationsIndexedSince, type CitationCount } from './engine/store.ts';
 export {canViewRun} from './engine/readers.ts';

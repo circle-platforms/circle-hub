@@ -9,8 +9,8 @@ import { main, readClaim } from './device-read.ts';
 import { NotReady, type CallTool, type ToolAnswer } from './open-compile.ts';
 
 const BOOKING = 'run_0' + 'a'.repeat(25);
-const observation = (output: string | null, truncated = false) => ({ run: { run: 'run_0' + 'b'.repeat(25), device_reads: [{ statement: { text: '在 bed-a/dev0 上读“show widget name”：设备输出 2 行', data: { label: 'bed-a/dev0', line: 'show widget name', has_output: output !== null, output, truncated, withheld: false } }, qualifier: { nature: 'fact', provenance: 'observed', marks: ['target_reported', 'local_ops_not_excluded'], collected_at: '2026-01-02T03:04:05.000Z' } }] } });
-const unknown = { run: { run: 'run_0' + 'b'.repeat(25), device_reads: [{ statement: { text: '没有读设备：这台执行器没有声明可以按请求读设备。下一步：管理员声明后重试', verdict: 'unknown', data: { sent: false } }, qualifier: { nature: 'unknown', marks: [] } }] } };
+const observation = (output: string | null, truncated = false) => ({ run: { run: 'run_0' + 'b'.repeat(25), device_reads: [{ statement: { text: '在 bed-a/dev0 上读“show widget name”：设备输出 2 行', data: { label: 'bed-a/dev0', line: 'show widget name', has_output: output !== null, output, truncated, withheld: false } }, qualifier: { epistemic: 'verified', provenance: 'observed', marks: ['target_reported', 'local_ops_not_excluded'], collected_at: '2026-01-02T03:04:05.000Z' } }] } });
+const unknown = { run: { run: 'run_0' + 'b'.repeat(25), device_reads: [{ statement: { text: '没有读设备：这台执行器没有声明可以按请求读设备。下一步：管理员声明后重试', verdict: 'inconc', data: { sent: false } }, qualifier: { epistemic: 'verified', marks: [] } }] } };
 async function capture(run: () => Promise<number>) {
   const write = process.stdout.write.bind(process.stdout), err = process.stderr.write.bind(process.stderr); let out = '', errors = '';
   process.stdout.write = ((chunk: string) => { out += chunk; return true; }) as typeof process.stdout.write;
@@ -59,13 +59,13 @@ test('a read that cannot be made is said in one line with exit 0, and nothing is
 
 test('a booking that is no run number, a line with a control character, or a read without the booking\'s inventory is refused before any call', async () => {
   const seen: Array<{ name: string; args: Record<string, unknown> }> = [];
-  for (const argv of [
-    ['--hub', 'https://hub.example.invalid/mcp', '--booking', 'nope', '--device', 'dev0', '--line', 'show widget name', '--inventory', 'doc:doc:bed-topology', '--out', 'x.txt'],
-    ['--hub', 'https://hub.example.invalid/mcp', '--booking', BOOKING, '--device', 'dev0', '--line', 'show widget\tname', '--inventory', 'doc:doc:bed-topology', '--out', 'x.txt'],
-    ['--hub', 'https://hub.example.invalid/mcp', '--booking', BOOKING, '--device', 'dev0', '--line', 'show widget name', '--out', 'x.txt'],
-  ]) {
-    const got = await capture(() => main(argv, async () => 'synthetic-token-1234', answering({ failed: false, text: '合成', envelope: observation('x') }, seen)));
-    assert.equal(got.code, 1); assert.match(got.errors, /^参数无效：/);
+  for (const [argv, code] of [
+    [['--hub', 'https://hub.example.invalid/mcp', '--booking', 'nope', '--device', 'dev0', '--line', 'show widget name', '--inventory', 'doc:doc:bed-topology', '--out', 'x.txt'], 65],
+    [['--hub', 'https://hub.example.invalid/mcp', '--booking', BOOKING, '--device', 'dev0', '--line', 'show widget\tname', '--inventory', 'doc:doc:bed-topology', '--out', 'x.txt'], 65],
+    [['--hub', 'https://hub.example.invalid/mcp', '--booking', BOOKING, '--device', 'dev0', '--line', 'show widget name', '--out', 'x.txt'], 64],
+  ] as const) {
+    const got = await capture(() => main([...argv], async () => 'synthetic-token-1234', answering({ failed: false, text: '合成', envelope: observation('x') }, seen)));
+    assert.equal(got.code, code, argv.join(' ')); assert.match(got.errors, /^参数无效：/);
   }
   assert.deepEqual(seen, []);
 });

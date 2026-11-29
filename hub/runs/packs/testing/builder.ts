@@ -14,6 +14,7 @@ export type FileContent = string | Uint8Array | Record<string, unknown> | unknow
 
 export interface PackDescription {
   dependencies?:import('../../../../contracts/src/skills.ts').SkillDependency[];
+  engines?:import('../../../../contracts/src/common.ts').PackEngines;
   id: string;
   version: string;
   kind: PackKind;
@@ -30,6 +31,7 @@ export interface ManifestEntry {
 
 export interface WrittenManifest {
   dependencies?:import('../../../../contracts/src/skills.ts').SkillDependency[];
+  engines?:import('../../../../contracts/src/common.ts').PackEngines;
   schema: 'pack@1';
   id: string;
   version: string;
@@ -76,6 +78,7 @@ function manifestOf(pack: Omit<PackDescription, 'files'>, files: ManifestEntry[]
   return {
     schema: 'pack@1',
     ...(pack.dependencies!==undefined?{dependencies:pack.dependencies}:{}),
+    ...(pack.engines!==undefined?{engines:pack.engines}:{}),
     id: pack.id,
     version: pack.version,
     kind: pack.kind,
@@ -291,7 +294,7 @@ export function workflowPack(options: WorkflowOptions = {}): PackDescription {
         source: 'author',
         check: 'titles',
         subject: { items: [{ id: 'a', fields: { title: '标题' } }] },
-        expect: [{ verdict: 'support', item: 'a' }],
+        expect: [{ verdict: 'pass', item: 'a' }],
       },
       'samples/negative/titles-bad.json': {
         id: 'titles_bad',
@@ -299,8 +302,8 @@ export function workflowPack(options: WorkflowOptions = {}): PackDescription {
         check: 'titles',
         subject: { items: [{ id: 'a', fields: { title: '' } }, { id: 'b', fields: { title: '有' } }] },
         expect: [
-          { verdict: 'refute', code: 'core.structure.required_empty', item: 'a' },
-          { verdict: 'support', item: 'b' },
+          { verdict: 'fail', code: 'core.structure.required_empty', item: 'a' },
+          { verdict: 'pass', item: 'b' },
         ],
       },
       'samples/positive/codes-good.json': {
@@ -308,14 +311,14 @@ export function workflowPack(options: WorkflowOptions = {}): PackDescription {
         source: 'author',
         check: 'codes',
         subject: { item: 'x', slots: { findings: [{ code: 'gap' }] } },
-        expect: [{ verdict: 'support', item: 'x' }],
+        expect: [{ verdict: 'pass', item: 'x' }],
       },
       'samples/negative/codes-bad.json': {
         id: 'codes_bad',
         source: 'author',
         check: 'codes',
         subject: { item: 'x', slots: { findings: [{ code: 'other' }] } },
-        expect: [{ verdict: 'refute', code: 'core.membership.not_in_set', item: 'x' }],
+        expect: [{ verdict: 'fail', code: 'core.membership.not_in_set', item: 'x' }],
       },
     },
   };

@@ -90,12 +90,9 @@ export class SessionStore {
   }
 
   open(token: string, secure = false): ConsoleSession {
-    const at = this.#now();
-    const dig = digestOf(token);
-    this.#idle.set(dig, { seen: at, secure, created: at });
+    const at = this.#now(), dig = digestOf(token);
     this.#notices.delete(dig);
-    while (this.#idle.size > this.#limits.maxSessions) this.#idle.delete(this.#idle.keys().next().value!);
-    return this.#view(token, secure, at, at);
+    return this.#recordIdle(token, dig, secure, at);
   }
 
   get(token: string | undefined, secure = false): ConsoleSession | null {
@@ -121,16 +118,16 @@ export class SessionStore {
     this.#attempts.clear();
   }
 
+  #recordIdle(token: string, dig: string, secure: boolean, at: number): ConsoleSession {
+    this.#idle.set(dig, { seen: at, secure, created: at });
+    while (this.#idle.size > this.#limits.maxSessions) this.#idle.delete(this.#idle.keys().next().value!);
+    return this.#view(token, secure, at, at);
+  }
+
   #lookup(token: string | undefined, secure: boolean, touch: boolean): ConsoleSession | null {
     if (token === undefined || token.length === 0) return null;
-    const dig = digestOf(token);
-    const at = this.#now();
-    const prior = this.#idle.get(dig);
-    if (prior === undefined) {
-      this.#idle.set(dig, { seen: at, secure, created: at });
-      while (this.#idle.size > this.#limits.maxSessions) this.#idle.delete(this.#idle.keys().next().value!);
-      return this.#view(token, secure, at, at);
-    }
+    const dig = digestOf(token), at = this.#now(), prior = this.#idle.get(dig);
+    if (prior === undefined) return this.#recordIdle(token, dig, secure, at);
     if (prior.secure !== secure) return null;
     if (at - prior.seen > this.#limits.idleMs) return null;
     if (touch) {

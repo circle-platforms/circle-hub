@@ -8,8 +8,9 @@ import { Database, createPool } from './db.ts';
 import { MIGRATIONS, migrate } from './migrations.ts';
 import { PgPrincipals } from './principals.ts';
 import { newId } from './ids.ts';
+import { randomUUID } from 'node:crypto';
 import { sha256Hex } from './digest.ts';
-import { hashPassword } from './password.ts';
+import { hashPassword, initialPassword, passwordPolicyProblem } from './password.ts';
 
 test('concurrent password derivations wait their turn instead of being refused as busy',async()=>{
   // Two derivations run at once; the others queue (several members may sign in together).
@@ -54,6 +55,15 @@ test('passwords stay salted and private, reset revokes browser sessions, and cha
   assert.equal(await kit.principals.authenticate('Bearer '+bounded.token),null,'browser credential has an absolute lifetime');
   await kit.principals.setDisabled(admin,user.id,true);
   assert.equal(await kit.principals.verifyPassword(user.name,'synthetic-new-password'),null);
+  assert.ok(kit.principals.verifyPasswordDetailed);
+  assert.deepEqual(await kit.principals.verifyPasswordDetailed(user.name,'synthetic-new-password'),{ok:false,reason:'disabled'});
+  assert.deepEqual(await kit.principals.verifyPasswordDetailed(user.name,'wrong'),{ok:false,reason:'invalid'});
+  assert.deepEqual(await kit.principals.verifyPasswordDetailed('不存在','synthetic-new-password'),{ok:false,reason:'invalid'});
+  await kit.principals.setDisabled(admin,user.id,false);
+  assert.equal((await kit.principals.verifyPasswordDetailed(user.name,'synthetic-new-password')).ok,true);
+  const preview=await kit.memberDeletions!.preview(admin,user.id);
+  await kit.memberDeletions!.prepare(admin,{...preview,operation_id:randomUUID()});
+  assert.deepEqual(await kit.principals.verifyPasswordDetailed(user.name,'synthetic-new-password'),{ok:false,reason:'invalid'},'deleted accounts never distinguish disabled from invalid');
 });
 
 test('the password migration preserves version-7 accounts and Circle credentials until an explicit reset',async t=>{
@@ -74,4 +84,32 @@ test('the password migration preserves version-7 accounts and Circle credentials
   const initial=await principals.resetPassword(user,id);
   assert.ok((await principals.verifyPassword(user.name,initial))?.mustChange);
   assert.equal((await principals.authenticate('Bearer '+token))?.id,id);
+});
+
+test('NIST SP 800-63B password policy accepts passphrases without forced character classes and enforces all 4 rules', () => {
+  // Rule 1: 12-256 characters without control characters; no forced uppercase/digits/symbols.
+  assert.equal(passwordPolicyProblem('maple lantern river stone', { username: 'alice' }), null);
+  assert.equal(passwordPolicyProblem('ab-unique-word', { username: 'ab' }), null, 'usernames shorter than 3 characters are not matched');
+  for (const synthetic of ['synthetic-new-password', 'synthetic-changed-password', 'Synthetic-member-password-71!', 'synthetic-console-only-2026']) {
+    assert.equal(passwordPolicyProblem(synthetic, { username: '合成测试账户' }), null, synthetic);
+  }
+  assert.match(passwordPolicyProblem('short-pass', { username: 'alice' }) ?? '', /12 至 256/);
+  assert.match(passwordPolicyProblem('a' + 'b'.repeat(256), { username: 'alice' }) ?? '', /12 至 256/);
+  assert.match(passwordPolicyProblem('line-one\nline-two', { username: 'alice' }) ?? '', /12 至 256/);
+  // Rule 2: all-same character or simple sequential runs.
+  assert.match(passwordPolicyProblem('aaaaaaaaaaaa', { username: 'alice' }) ?? '', /同一个字符/);
+  assert.match(passwordPolicyProblem('ａａａａａａａａａａａａ', { username: 'alice' }) ?? '', /同一个字符/);
+  assert.match(passwordPolicyProblem('123456789012', { username: 'alice' }) ?? '', /连续字符序列/);
+  assert.match(passwordPolicyProblem('abcdefghijkl', { username: 'alice' }) ?? '', /连续字符序列/);
+  assert.match(passwordPolicyProblem('lkjihgfedcba', { username: 'alice' }) ?? '', /连续字符序列/);
+  // Rule 3: username (>= 3 chars) or service name circle-hub.
+  assert.match(passwordPolicyProblem('My-Alice-Pass-2026', { username: 'alice' }) ?? '', /当前用户名/);
+  assert.match(passwordPolicyProblem('pass-circle-hub-99') ?? '', /circle-hub/);
+  assert.match(passwordPolicyProblem('pass-Ｃｉｒｃｌｅ－Ｈｕｂ-99') ?? '', /circle-hub/);
+  // Rule 4: built-in weak-password and keyboard-walk blocklist.
+  for (const weak of ['password1234', 'qwertyuiop12', 'admin1234567', '1qaz2wsx3edc']) {
+    assert.match(passwordPolicyProblem(weak, { username: 'alice' }) ?? '', /常见/, weak);
+  }
+  // System-generated initialPassword format keeps working without user-policy interference.
+  for (let i = 0; i < 10; i++) assert.ok(initialPassword().length >= 24);
 });

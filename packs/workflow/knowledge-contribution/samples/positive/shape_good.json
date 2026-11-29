@@ -24,7 +24,7 @@
   },
   "expect": [
     {
-      "verdict": "support"
+      "verdict": "pass"
     }
   ]
 }

@@ -1,0 +1,87 @@
+{
+  "schema": "pack@1",
+  "id": "judge-tools",
+  "version": "1.0.1",
+  "kind": "skill",
+  "title": "统一判断与标定统计",
+  "description": "通用模型判断接口与标定统计：对齐 hub/jev 题型与记录结构，强制未标定题型只作参考，按合成或真实记录只读计算精确率、召回率、F1 与 Cohen's κ，不代 Hub 调用模型。",
+  "embeds": [
+    {
+      "pack": "run-tools",
+      "version": "1.0.4",
+      "module": "http-resilience"
+    }
+  ],
+  "files": [
+    {
+      "path": "SKILL.md",
+      "sha256": "3c9b649e3ccd4040d6e71f0b64153aa42b08556302189594796cd8a7d5970d3a",
+      "size": 596
+    },
+    {
+      "path": "functions/generated/skills/run-tools/http-resilience/index.ts",
+      "sha256": "65de3decf5a1b9d0bfd846e1de8c1a528cbcb90546ea28b751db69221b40df2d",
+      "size": 12097
+    },
+    {
+      "path": "functions/modules/judgment/calibration.ts",
+      "sha256": "531255dabbcf1f82b347bc6fc98f76a261525e8a4547a325dc3746e374126bff",
+      "size": 5606
+    },
+    {
+      "path": "functions/modules/judgment/index.ts",
+      "sha256": "def3a7948877b80c5b1f99b164beece70803e4e629f9692efe470c0c0d18b7d8",
+      "size": 11740
+    },
+    {
+      "path": "functions/modules/judgment/providers.ts",
+      "sha256": "ef85dabeef2dbe674a986af0056b36f0ebebc0cc28acae31c34736f665b2f989",
+      "size": 36997
+    },
+    {
+      "path": "functions/modules/judgment/types.ts",
+      "sha256": "34231cf56d7d4206629e4f020dada69b503dd36ac91ca45f655618d12ad91d3c",
+      "size": 4486
+    },
+    {
+      "path": "functions/modules/judgment/vocabulary.ts",
+      "sha256": "6b63d1263f60a1e946a7c871d83cff18b179ee659aa6326ae47d277cac6d9782",
+      "size": 1616
+    },
+    {
+      "path": "functions/providers.ts",
+      "sha256": "b43566e1fbcc39d9fb39fbd6e8b5d71af0200853c6e29edb1833001b39c73ab7",
+      "size": 1215
+    },
+    {
+      "path": "skill.json",
+      "sha256": "9f5c4588324f03275307c9497c0cb0600a7ec0b2c8a0fbe3d21c3562e7d024d4",
+      "size": 284
+    },
+    {
+      "path": "tables/calibration-stats.schema.json",
+      "sha256": "24e85ef54e9dcd273e417685db199ca9c31e77023051c1043258fd369b6ed4db",
+      "size": 1694
+    },
+    {
+      "path": "tables/judgment-batch.input.schema.json",
+      "sha256": "8c50f2b2f2d47c1fe5dd5d6e9424b51527f96f38366e8955ad498e3de0913280",
+      "size": 1735
+    },
+    {
+      "path": "tables/judgment-batch.output.schema.json",
+      "sha256": "e6663488b976190bb4b1649db1949f3f29d2fa73b61d8a7e75f0e52507633fec",
+      "size": 617
+    },
+    {
+      "path": "tools/judgment.cli.json",
+      "sha256": "230bbf93086cbee36a6107fd37daba7577e7c109ed3b2ce7b8a3e32491c983d5",
+      "size": 455
+    },
+    {
+      "path": "tools/judgment.ts",
+      "sha256": "5e3e9a7f3d09497f89ab845ac4cabe54a90a5391fc175340cd3a0caedab74fd9",
+      "size": 4444
+    }
+  ]
+}

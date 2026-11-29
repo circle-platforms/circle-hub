@@ -54,7 +54,7 @@ Authorization: Bearer <访问令牌>
           "plan_run": "run_…",
           "ended_at": "2026-11-19T03:00:00.000Z",
           "outcome": "effective",
-          "rows": [{ "item": "<条目>", "dynamic_terminal": "pass" }]
+          "rows": [{ "item": "<条目>", "verdict": "pass" }]
         }
       ]
     }
@@ -65,7 +65,7 @@ Authorization: Bearer <访问令牌>
 - `runs[].run` 是作业所属的运行（核验运行）；`jobs[].plan_run` 是这份作业核验的计划运行，作业没有记时为 `null`。
 - `build` 是该运行开始时锁定的构建，没有锁定时为 `null`。
 - `ended_at` 是作业日志里第一条终结记录的时刻（`RunJob.ended_at`，本次在 `hub/dispatch/read-runs.ts` 加的字段），那条记录不带时刻时为 `null`。
-- `outcome` 用词表 `effect_outcome`，这里总是 `effective`；`dynamic_terminal` 用词表 `dynamic_terminal`。
+- `outcome` 用词表 `effect_outcome`，这里总是 `effective`；`verdict` 用词表 `verdict`。
 - 顺序：按各运行最晚一个作业的结束时刻，晚的在前；一个运行里的作业按日志顺序。
 - 被问的运行自己不在列表里。核验它的运行（`plan_run` 等于它）只要满足条件照样列出，由 `plan_run` 可以认出。
 

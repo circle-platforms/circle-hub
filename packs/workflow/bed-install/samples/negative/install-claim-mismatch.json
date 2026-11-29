@@ -63,7 +63,7 @@
   },
   "expect": [
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "bed-install.claim_mismatch",
       "item": "syn-upgrade-0"
     }

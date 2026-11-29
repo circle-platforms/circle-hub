@@ -7,11 +7,11 @@ for(const clause of [1,2,3,4,5,6,7,8])test(`the real dispatch refuses clause ${c
  const c=await setup();t.after(()=>c.close());
  if(clause===1)c.effectDocument.effects=[];
  if(clause===2)c.effectDocument.effects[0].parameters.values.build=['outside'];
- if(clause===3)c.detail.latest!.result.partitions.delivered[0].requirements[0].status='pending';
+ if(clause===3)c.detail.latest!.result.partitions.accepted[0].requirements[0].status='pending';
  if(clause===5)await c.leases.forceRelease({keys:c.executor.definition.resources,by:c.admin.id,reason:'合成围栏变化'});
  if(clause===4)c.clock.ms+=86400001;
  if(clause===6)c.detail.run.policy='f'.repeat(64);
- if(clause===7)c.service.options.recheckChecks=async()=>({policy_check:[{verdict:'refute',statement:'合成拒绝',grounds:[],tier:'blocking',codes:['SYNTHETIC_DENIED']}]});
+ if(clause===7)c.service.options.recheckChecks=async()=>({policy_check:[{verdict:'fail',statement:'合成拒绝',grounds:[],tier:'blocking',code:'SYNTHETIC_DENIED'}]} as never);
  if(clause===8){const source=c.kit.artifacts.source.bind(c.kit.artifacts);c.kit.artifacts.source=async(...args)=>{const value=await source(...args);return value&&args[1]===c.payload.body.sha256?{...value,bytes:Buffer.from('tampered synthetic bytes')}:value;};}
  const state=await c.service.dispatch(c.admin,c.run,c.executor.id);
  assert.equal(c.calls.includes('send_blob'),false);assert.equal(state.outcome,'not_dispatched');
@@ -76,10 +76,10 @@ for(const missing of ['accepted result','replay port','policy result'] as const)
  assert.match(state.missing_fact!,missing==='accepted result'?/受理.*核验事实/:/参数.*政策|参数政策/);assert.match(state.next_action!,missing==='accepted result'?/完成.*核验/:/恢复.*(接口|读取)/);assert.ok(!state.missing_fact!.includes('参数未落'));
  const effects=await c.kit.store.findMany<{boundary:{code:string;row:string};outcome:string}>({kind:'effect',key:'effect.job',values:[state.job]});assert.equal(effects.length,1);assert.equal(effects[0].body.boundary.code,refusal.body.error_code);assert.equal(effects[0].body.boundary.row,row.id);assert.ok(!JSON.stringify(effects).includes('SyntheticPrivatePolicyDetail84'));
 });
-const unknownOutcome=(extra:Partial<CheckOutcome>):CheckOutcome=>({verdict:'unknown',statement:'合成未知',grounds:[],tier:'blocking',...extra});
+const unknownOutcome=(extra:Partial<CheckOutcome>):CheckOutcome=>({verdict:'error',statement:'合成未知',grounds:[],tier:'blocking',...extra} as CheckOutcome);
 const noConclusionCases={
  sandbox:{outcomes:[unknownOutcome({reason:'check_error',missing:'缺少沙箱进程树完整的内存观测；下一步：沙箱恢复后重核',data:{sandbox:'SANDBOX_UNAVAILABLE',phase:'subject'}})],message:[/沙箱没能运行/,/1\/1 条结果是未知/],absent:[/冻结来源/],fix:/原样重核/},
- 'missing input':{outcomes:[unknownOutcome({reason:'missing_input',missing:'X',data:{}})],message:[/缺 X/,/缺输入/],absent:[/沙箱/,/冻结来源/],fix:/补上.*缺.*重核/},
+ 'missing input':{outcomes:[unknownOutcome({verdict:'inconc',reason:'missing_input',missing:'X',data:{}})],message:[/缺 X/,/缺输入/],absent:[/沙箱/,/冻结来源/],fix:/补上.*缺.*重核/},
  'no result':{outcomes:[],message:[/没有给出任何结果/],absent:[/沙箱/,/冻结来源/],fix:/核对冻结包里该检查的声明和输出/},
 };
 for(const clause of [2,7] as const)for(const [cause,expected] of Object.entries(noConclusionCases))test(`clause ${clause}: a policy check without a conclusion says it was ${cause}, and nothing was sent`,async t=>{
@@ -97,14 +97,14 @@ for(const clause of [2,7] as const)for(const [cause,expected] of Object.entries(
 });
 test('clause 7: a refutation next to an unknown is still the policy refusing, not a missing conclusion',async t=>{
  const c=await setup();t.after(()=>c.close());
- c.service.options.recheckChecks=async()=>({policy_check:[unknownOutcome({reason:'missing_input',missing:'X',data:{}}),{verdict:'refute',code:'synthetic.denied',statement:'合成拒绝',grounds:[],tier:'blocking'}]});
+ c.service.options.recheckChecks=async()=>({policy_check:[unknownOutcome({verdict:'inconc',reason:'missing_input',missing:'X',data:{}}),{verdict:'fail',code:'synthetic.denied',statement:'合成拒绝',grounds:[],tier:'blocking'}]});
  const state=await c.service.dispatch(c.admin,c.run,c.executor.id);assert.equal(c.calls.includes('send_blob'),false);
  const refusal=(await c.service.journal.events(state.job)).find(event=>event.body.detail.phase==='boundary_refused')!;
  assert.equal(refusal.body.error_code,'PACK_POLICY_DENIED');assert.equal(refusal.body.detail.boundary_clause,7);assert.match(state.missing_fact!,/重核未通过/);assert.doesNotMatch(state.missing_fact!,/缺 X|没有给出/);
 });
-const refuted:CheckOutcome={verdict:'refute',code:'synthetic.denied',statement:'合成拒绝',grounds:[],tier:'blocking'};
+const refuted:CheckOutcome={verdict:'fail',code:'synthetic.denied',statement:'合成拒绝',grounds:[],tier:'blocking'};
 const otherUnknowns={
- 'missing input':unknownOutcome({reason:'missing_input',missing:'X',data:{}}),
+ 'missing input':unknownOutcome({verdict:'inconc',reason:'missing_input',missing:'X',data:{}}),
  sandbox:unknownOutcome({reason:'check_error',missing:'缺少沙箱进程树完整的内存观测；下一步：沙箱恢复后重核',data:{sandbox:'SANDBOX_UNAVAILABLE',phase:'subject'}}),
 };
 for(const [cause,other] of Object.entries(otherUnknowns))for(const refutedFirst of [true,false])test(`clause 2: a refutation ${refutedFirst?'before':'after'} an unknown (${cause}) is the parameters out of range, not a missing conclusion`,async t=>{

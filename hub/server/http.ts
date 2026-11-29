@@ -79,6 +79,50 @@ const COMMON_HEADERS: Record<string, string> = {
   'cross-origin-resource-policy': 'same-origin',
 };
 
+export const PRIVATE_IMMUTABLE_CACHE = 'private, max-age=31536000, immutable';
+
+export function ifNoneMatchHit(header: string | string[] | undefined, etag: string): boolean {
+  const raw = Array.isArray(header) ? header.join(',') : header ?? '';
+  return raw.split(',').some((tag) => {
+    const trimmed = tag.trim();
+    return trimmed === etag || trimmed === `W/${etag}` || trimmed === '*';
+  });
+}
+
+/** True when `Accept` explicitly prefers `application/gzip` over `application/json` (ignoring wildcards so default clients stay JSON). */
+export function wantsGzipBundle(header: string | string[] | undefined): boolean {
+  const raw = Array.isArray(header) ? header.join(',') : header ?? '';
+  let gzip: { q: number; index: number } | null = null;
+  let json: { q: number; index: number } | null = null;
+  for (const [index, part] of raw.split(',').entries()) {
+    const [name, ...params] = part.split(';').map((s) => s.trim().toLowerCase());
+    const qParam = params.find((p) => p.startsWith('q='));
+    const q = qParam === undefined ? 1 : Number(qParam.slice(2));
+    const weight = Number.isFinite(q) && q >= 0 && q <= 1 ? q : 0;
+    if (name === 'application/gzip' && !gzip) gzip = { q: weight, index };
+    else if (name === 'application/json' && !json) json = { q: weight, index };
+  }
+  return gzip !== null && gzip.q > 0 && (json === null || gzip.q > json.q || (gzip.q === json.q && gzip.index < json.index));
+}
+
+export function finishConditionalResponse(
+  request: IncomingMessage,
+  response: ServerResponse,
+  status: number,
+  bytes: Buffer,
+  headers: Record<string, string>,
+  notModified: boolean,
+): void {
+  setCommonHeaders(response);
+  response.statusCode = notModified ? 304 : status;
+  if (notModified || (status === 200 && headers.etag)) headers['cache-control'] = PRIVATE_IMMUTABLE_CACHE;
+  else response.setHeader('cache-control', 'no-store');
+  for (const [key, value] of Object.entries(headers)) response.setHeader(key, value);
+  if (notModified) { response.end(); return; }
+  response.setHeader('content-length', bytes.length);
+  response.end(request.method === 'HEAD' ? undefined : bytes);
+}
+
 export function setCommonHeaders(response: ServerResponse): void {
   for (const [name, value] of Object.entries(COMMON_HEADERS)) response.setHeader(name, value);
 }

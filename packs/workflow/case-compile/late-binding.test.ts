@@ -18,6 +18,7 @@ import { lockedTreeOf } from './testing/locked-tree.ts';
 import { hubProblems, unique, PLAN_REQUIREMENTS } from './testing/hub-answer.ts';
 import { itemSubmission, recordFor } from './recompose/tools/submit-records.ts';
 import { checkPlanObject } from './tools/check-plan.ts';
+import { packObjects } from './functions/test-support.ts';
 import { readLate, type RunLate } from './functions/late.ts';
 import { recordSha256 } from './functions/recomposition.ts';
 
@@ -80,18 +81,18 @@ test('a plan waits for its case\'s recomposition, then the same plan is satisfie
     const records = recomposeRun.items.map((item: any, index: number) => recordFor(item, files[index], 'scripted-recomposer'));
     const recomposeOf = (planItem: any) => recomposeRun.items.findIndex((item: any) => item.fields.node === planItem.fields.recomposition_late.node);
     const planOf = (record: any) => {
-      const expected = record.contract.expectation, quote = { reference: expected.quote_ref, text: expected.text };
+      const expected = record.expected_results.statement, quote = { reference: expected.quote_ref, text: expected.text };
       const criterion = { id: 'interval_literal', expectation: quote.reference, quote, kind: 'literal', operator: 'abs_found', literal: 'interval=5', rationale: '合成模型选择可观察间隔字段', scope_root: build.root };
-      const data = blockPlan([{ kind: 'CONFIG', id: 'configure', call: blockCall('widget health interval pool1 5'), author_step_refs: record.atoms.filter((atom: any) => atom.kind === 'action').map((atom: any) => atom.id) }, { kind: 'OBSERVE_ASSERT', id: 'observe', call: blockCall('show health pool1'), assertions: [{ id: 'assert_interval', output: 'observe', op: 'abs_found', literal: 'interval=5', quote, expectation: quote.reference, criterion: criterion.id }] }, { kind: 'CONFIG', id: 'cleanup', cleanup: true, call: blockCall('no widget health interval pool1') }], [{ expectation: quote.reference, status: 'asserted', assertions: ['assert_interval'] }]) as any;
+      const data = blockPlan([{ kind: 'CONFIG', id: 'configure', call: blockCall('widget health interval pool1 5'), author_step_refs: (record.traceability?.source_atoms ?? []).filter((atom: any) => atom.kind === 'action').map((atom: any) => atom.id) }, { kind: 'OBSERVE_ASSERT', id: 'observe', call: blockCall('show health pool1'), assertions: [{ id: 'assert_interval', output: 'observe', op: 'abs_found', literal: 'interval=5', quote, expectation: quote.reference, criterion: criterion.id }] }, { kind: 'CONFIG', id: 'cleanup', cleanup: true, call: blockCall('no widget health interval pool1') }], [{ expectation: quote.reference, status: 'asserted', assertions: ['assert_interval'] }]) as any;
       data.criteria = [criterion];
       data.block_context = { preconditions: [], causal_links: [{ from: 'configure', to: 'observe', quote }], responders: [] };
-      data.recomposition = { receipt: 'rec:' + '0'.repeat(64), record_sha256: recordSha256(record), case_id: record.case.id, slots: [{ slot: 'e1', assertions: ['assert_interval'] }], rebindings: [] };
+      data.recomposition = { receipt: 'rec:' + '0'.repeat(64), record_sha256: recordSha256(record), case_id: record.test_case_identifier.id, slots: [{ slot: 'e1', assertions: ['assert_interval'] }], rebindings: [] };
       return { text: '合成编写消费开运行后受理的重组', quotes: [quote], data };
     };
     const planItems = planRun.items.map((item: any) => ({ item: item.id, handling: 'handled' as const, slots: { plan: [planOf(records[recomposeOf(item)])] } }));
     const submitPlans = () => h!.service.submitResult(h!.alice, { run: planRun.run, model: 'scripted-compiler', items: planItems } as never, call());
     const claimsOf = (answer: any, item: string) => Object.values(answer.result?.partitions ?? {}).flat().filter((row: any) => row.item === item).flatMap((row: any) => row.requirements).filter((requirement: any) => PLAN_CHECKED.includes(requirement.requirement));
-    const awaiting = (answer: any, item: string) => claimsOf(answer, item).flatMap((requirement: any) => requirement.claims).filter((claim: any) => claim.statement?.verdict === 'unknown' && claim.statement?.reason === 'awaiting_step' && String(claim.statement?.text ?? '').includes('的重组记录还没有被 Hub 受理'));
+    const awaiting = (answer: any, item: string) => claimsOf(answer, item).flatMap((requirement: any) => requirement.claims).filter((claim: any) => claim.statement?.verdict === 'inconc' && claim.statement?.reason === 'awaiting_step' && String(claim.statement?.text ?? '').includes('的重组记录还没有被 Hub 受理'));
 
     const before = await submitPlans();
     for (const item of planRun.items) {
@@ -127,11 +128,12 @@ test('a plan waits for its case\'s recomposition, then the same plan is satisfie
 
     const exported = (await h.service.exportRun!(h.alice, planRun.run))!;
     const frozen = JSON.parse(JSON.stringify(exported.run)) as Record<string, unknown>;
+    const objects = packObjects([['contract', contract], ['profile', profile], ['inventory', runtime.inventory]]);
     const view = await h.knowledge.catalog(build.root, 'commands@1');
     assert.ok(view);
     const catalog = lockedTreeOf({ root: build.root, complete: view.complete, entries: view.entries() });
     for (const [index, item] of planRun.items.entries()) {
-      const local = checkPlanObject('plan.json', planItems[index], frozen, catalog, late), hubSide = hubProblems(after, item.id, index);
+      const local = checkPlanObject('plan.json', planItems[index], frozen, catalog, late, undefined, objects), hubSide = hubProblems(after, item.id, index);
       assert.deepEqual(hubSide.structure, [], item.id);
       const localAwaiting = local.problems.filter((row) => row.code === 'awaiting_step');
       const hubAwaiting = Object.values(after.result?.partitions ?? {}).flat().filter((row: any) => row.item === item.id).flatMap((row: any) => row.requirements).filter((requirement: any) => PLAN_REQUIREMENTS.has(requirement.requirement)).flatMap((requirement: any) => requirement.claims).filter((claim: any) => claim.statement?.reason === 'awaiting_step' && String(claim.statement?.text ?? '').includes('的重组记录还没有被 Hub 受理')).map((claim: any) => claim.statement.text);
@@ -139,7 +141,7 @@ test('a plan waits for its case\'s recomposition, then the same plan is satisfie
       assert.deepEqual(unique(local.problems.filter((row) => row.code !== 'awaiting_step')), unique(hubSide.checks), `${item.id}: the same problems of the Hub checks`);
       assert.equal(local.ok, hubSide.checks.length === 0 && hubAwaiting.length === 0, `${item.id}: the verdict of the Hub`);
     }
-    assert.ok(checkPlanObject('plan.json', planItems[0], frozen, catalog).problems.some((row) => row.pointer === '/run/late.json'));
+    assert.ok(checkPlanObject('plan.json', planItems[0], frozen, catalog, undefined, undefined, objects).problems.some((row) => row.pointer === '/run/late.json'));
   } finally {
     await h?.close();
     await temp.remove();

@@ -15,28 +15,48 @@ import { canonicalBytes, sha256Hex, VaultReadinessError, type Principal, type Re
 import { step } from '../telemetry/api.ts';
 import type { ReadDeclaration } from '../../contracts/src/resources.ts';
 import { ConnectorError, asConnectorError } from './errors.ts';
-import { adminCommand, readExit, secretNamesOf } from './read-exit.ts';
+import { adminCommand, readExit, secretNamesOf, systemCredentialCallerExit } from './read-exit.ts';
 import { HttpSource, type ConnectorLog, type FetchLike } from './http.ts';
 import { LoginManager, StaticCredential, type LoginStatus } from './login.ts';
 import { ProfileCache, type LoadedProfile } from './profiles.ts';
 import { ReadEngine, externalRoutingType, externalSizeReason, parseExternal, type PackFunctionRunner, type ReadArgs, type ReadEngineOptions, type ReadOutcome, type ResourceRuntime } from './read.ts';
-import { TrialLoginStops, trialSystem, forgetTrialLogin, type SystemTrialInput, type SystemTrialReport, type SystemTrialForget } from './trial.ts';
+import { TrialLoginStops, trialSystem, forgetTrialLogin, verifySystemConnection, type SystemTrialInput, type SystemTrialReport, type SystemTrialForget, type SystemVerifyInput, type SystemVerifyResult } from './trial.ts';
 import { Redactor } from './redact.ts';
 import { ResourceRegistry, sessionEntry, storedCredential, type AddResourceInput, type ResourceDescription, type ResourceState, type UpdateResourceInput } from './resources.ts';
 import { compileRoutes } from './routes.ts';
 import type { ResourceRecord } from '../../contracts/src/resources.ts';
 
+type ResourceContextInfo = Pick<ResourceRecord, 'id' | 'name' | 'credentials'>;
+const failedSystem = new WeakMap<object, { resource: ResourceContextInfo; systemTitle: string }>();
+
+function formatSystemLabel(resource: Pick<ResourceRecord, 'name'> | null, systemTitle?: string): string {
+  const name = resource?.name?.trim() ?? '';
+  const title = systemTitle?.trim() ?? '';
+  if (name !== '' && title !== '' && name !== title) return `${name}（${title}）`;
+  if (name !== '') return name;
+  if (title !== '') return title;
+  return '该业务系统';
+}
+
 /** Attaches the code-keyed caller exit. A retained envelope or a code with no caller row stays on the admin reason. */
-function exposeRead(id: string, outcome: Extract<ReadOutcome, { ok: false }>, resource: Pick<ResourceRecord, 'id' | 'credentials'> | null): ExternalRead {
+function exposeRead(
+  id: string,
+  outcome: Extract<ReadOutcome, { ok: false }>,
+  resource: ResourceContextInfo | null,
+  systemTitle?: string,
+  redact: (text: string) => string = (text) => text,
+): ExternalRead {
   const exit = readExit(outcome.code);
   const command = adminCommand(exit.admin, resource?.id ?? '', resource === null ? [] : secretNamesOf(resource.credentials));
   const reason = outcome.reason.includes('下一步：') ? `${outcome.code}：${outcome.reason}` : `${outcome.code}：${outcome.reason}；下一步：${command}`;
   const retry = outcome.disclosable !== false && outcome.retry ? { retry: outcome.retry } : {};
   if (outcome.disclosable === false || exit.caller === null) return { ok: false, id, manifest: outcome.manifest, reason, ...retry };
+  const label = redact(formatSystemLabel(resource, systemTitle));
+  const callerExit = systemCredentialCallerExit(outcome.code, label) ?? exit.caller;
   const redirect = outcome.redirect ? { redirect: outcome.redirect } : {};
-  const message = outcome.redirect ? `来源明确给出 HTTP ${outcome.redirect.status} 重定向；本次没有跟随该地址` : exit.caller.message;
-  const protocol = outcome.retry ? 'SOURCE_RETRYABLE' : outcome.redirect ? 'SOURCE_REDIRECT_REFUSED' : exit.caller.protocol;
-  return { ok: false, id, manifest: outcome.manifest, reason, ...retry, ...redirect, inputError: { code: protocol, message, fix: exit.caller.fix } };
+  const message = outcome.redirect ? `来源明确给出 HTTP ${outcome.redirect.status} 重定向；本次没有跟随该地址` : callerExit.message;
+  const protocol = outcome.retry ? 'SOURCE_RETRYABLE' : outcome.redirect ? 'SOURCE_REDIRECT_REFUSED' : callerExit.protocol;
+  return { ok: false, id, manifest: outcome.manifest, reason, ...retry, ...redirect, inputError: { code: protocol, message, fix: callerExit.fix } };
 }
 
 export interface ConnectorsOptions {
@@ -103,6 +123,8 @@ export interface ResourceAdmin {
   trial(by: Principal, input: SystemTrialInput): Promise<SystemTrialReport>;
   /** Clears only the stop of the typed login, without making a request or saving its configuration. */
   forgetTrialLogin(by: Principal, input: SystemTrialInput): Promise<SystemTrialForget>;
+  /** Admins only: read-only reachability and single-attempt login verification run before adding or updating a resource. */
+  verifyConnection(by: Principal, input: SystemVerifyInput): Promise<SystemVerifyResult>;
 }
 
 export interface Connectors {
@@ -291,27 +313,59 @@ export function createConnectors(options: ConnectorsOptions): Connectors {
     return runtime;
   }
 
-  /** Enabled resources whose system pack declares the external type, with the read that serves it. */
-  async function resolve(type: string, context?: ExternalReadContext): Promise<{ runtime: ResourceRuntime; read: ReadDeclaration }[]> {
+  async function requireAdmin(by: Principal, message?: string) {
+    const viewer = typeof by?.id === 'string' ? await records.principals.get(by.id) : null;
+    if (viewer === null || viewer.disabled || !isAdmin(viewer)) throw new ConnectorError('ACCESS_DENIED', message);
+    return viewer;
+  }
+
+  function noteBindingFailure(resourceId: string, error: unknown, context?: ExternalReadContext): void {
+    const failed = asConnectorError(error, 'PACK_UNAVAILABLE');
+    const reason = redactor.text(`资源 ${resourceId} 的绑定不可读：${failed.code}：${failed.message}；缺少原包的核验结果，请管理员恢复原包或重新配置`);
+    event('resource_binding_failed', { resource: resourceId, code: failed.code, reason });
+    context?.adminNote?.(reason);
+  }
+
+  /** Enabled resources whose system pack declares the external type, distinguishing authorized vs unassigned resources. */
+  async function resolveResources(
+    type: string,
+    context?: ExternalReadContext,
+  ): Promise<{
+    allowed: { runtime: ResourceRuntime; read: ReadDeclaration }[];
+    unassigned: { resource: ResourceContextInfo; systemTitle: string }[];
+  }> {
     registry.invalidate();
-    const out: { runtime: ResourceRuntime; read: ReadDeclaration }[] = [];
+    const allowed: { runtime: ResourceRuntime; read: ReadDeclaration }[] = [];
+    const unassigned: { resource: ResourceContextInfo; systemTitle: string }[] = [];
     for (const state of await registry.states()) {
       if (!state.enabled) continue;
-      if (context && !await records.authorizations.canUseResource(context.principal.id, state.resource.id)) continue;
       let loaded;
-      try {
-        loaded = await loadBound(state);
-      } catch(error) {
-        const failed=asConnectorError(error,'PACK_UNAVAILABLE');
-        const reason=redactor.text(`资源 ${state.resource.id} 的绑定不可读：${failed.code}：${failed.message}；缺少原包的核验结果，请管理员恢复原包或重新配置`);
-        event('resource_binding_failed',{resource:state.resource.id,code:failed.code,reason});
-        context?.adminNote?.(reason);
+      try { loaded = await loadBound(state); }
+      catch (error) {
+        if (context && !await records.authorizations.canUseResource(context.principal.id, state.resource.id)) continue;
+        noteBindingFailure(state.resource.id, error, context);
         continue;
       }
       const read = loaded.profile.reads.find((r) => r.external === type);
-      if (read !== undefined) out.push({ runtime: await runtimeOf(state, loaded, context), read });
+      if (read === undefined) continue;
+      if (context && !await records.authorizations.canUseResource(context.principal.id, state.resource.id)) {
+        unassigned.push({ resource: state.resource, systemTitle: loaded.profile.title });
+        continue;
+      }
+      try {
+        allowed.push({ runtime: await runtimeOf(state, loaded, context), read });
+      } catch (error) {
+        if (typeof error === 'object' && error !== null) {
+          failedSystem.set(error, { resource: state.resource, systemTitle: loaded.profile.title });
+        }
+        throw error;
+      }
     }
-    return out;
+    return { allowed, unassigned };
+  }
+
+  async function resolve(type: string, context?: ExternalReadContext): Promise<{ runtime: ResourceRuntime; read: ReadDeclaration }[]> {
+    return (await resolveResources(type, context)).allowed;
   }
 
   const engine = new ReadEngine({
@@ -349,17 +403,54 @@ export function createConnectors(options: ConnectorsOptions): Connectors {
         for(const state of await registry.states()) if(state.enabled) {
           if(context && !await records.authorizations.canUseResource(context.principal.id, state.resource.id))continue;
           try {if((await loadBound(state)).profile.reads.some(r=>r.external===type))return true;}
-          catch(error){
-            const failed=asConnectorError(error,'PACK_UNAVAILABLE');
-            const reason=redactor.text(`资源 ${state.resource.id} 的绑定不可读：${failed.code}：${failed.message}；缺少原包的核验结果，请管理员恢复原包或重新配置`);
-            event('resource_binding_failed',{resource:state.resource.id,code:failed.code,reason});
-            context?.adminNote?.(reason);
-          }
+          catch(error){noteBindingFailure(state.resource.id, error, context);}
         }
         return false;
       } catch (error) {
         event('accepts_failed', { reason: asConnectorError(error, 'RESOURCE_UNAVAILABLE').message });
         return false;
+      }
+    },
+    async acceptedTypes(principal: Principal): Promise<string[]> {
+      try {
+        registry.invalidate();
+        const types = new Set<string>();
+        for (const state of await registry.states()) {
+          if (!state.enabled) continue;
+          if (!(await records.authorizations.canUseResource(principal.id, state.resource.id))) continue;
+          try {
+            for (const read of (await loadBound(state)).profile.reads) types.add(read.external);
+          } catch {
+            // Skip resources whose bound system pack cannot be loaded cleanly.
+          }
+        }
+        return [...types].sort();
+      } catch {
+        return [];
+      }
+    },
+    async describeExternalTypes(principal: Principal): Promise<Record<string, string>> {
+      try {
+        registry.invalidate();
+        const labels: Record<string, string> = {};
+        for (const state of await registry.states()) {
+          if (!state.enabled) continue;
+          if (!(await records.authorizations.canUseResource(principal.id, state.resource.id))) continue;
+          try {
+            const loaded = await loadBound(state);
+            const label = redactor.text(formatSystemLabel(state.resource, loaded.profile.title));
+            for (const read of loaded.profile.reads) {
+              labels[read.external] ??= label;
+              const prefix = read.external.split(':')[0];
+              if (prefix) labels[prefix] ??= label;
+            }
+          } catch {
+            // Skip resources whose bound system pack cannot be loaded cleanly.
+          }
+        }
+        return labels;
+      } catch {
+        return {};
       }
     },
     async read(id: string, context: ExternalReadContext): Promise<ExternalRead> {
@@ -376,13 +467,30 @@ export function createConnectors(options: ConnectorsOptions): Connectors {
         }
         const subject = typeof id === 'string' ? parseExternal(id) : null;
         if (subject === null) return { ok: false, id: shown, reason: `${redactor.text(shown)} 不是外部对象标识` };
-        const candidates = await resolve(`${subject.system}:${subject.type}`,context);
+        const externalType = `${subject.system}:${subject.type}`;
+        const { allowed: candidates, unassigned } = await resolveResources(externalType, context);
+        if (candidates.length === 0 && unassigned.length > 0) {
+          const ids = unassigned.map((u) => u.resource.id);
+          const names = unassigned.map((u) => redactor.text(formatSystemLabel(u.resource, u.systemTitle))).join('、');
+          const reason = `当前用户没有权限读取声明外部类型 ${externalType} 的已启用资源 ${ids.join('、')}；下一步：${ids.map((r) => `circle-hub resource assign ${r} --team <团队名>`).join('；')}`;
+          event('read_unresolved', { external: subject.id, reason });
+          return {
+            ok: false,
+            id: subject.id,
+            reason,
+            inputError: {
+              code: 'SOURCE_NOT_PERMITTED',
+              message: `当前账户尚未在 Hub 获分配使用业务系统 ${names}（${externalType}），没有读取权限`,
+              fix: '请联系管理员在 Hub 把该业务系统资源分配给你或你所在的团队后再重新开始',
+            },
+          };
+        }
         if (candidates.length !== 1) {
           const ids = candidates.map((c) => c.runtime.resource.id);
           const reason =
             ids.length === 0
-              ? `没有启用的资源声明外部类型 ${subject.system}:${subject.type}（或其系统包不可用）`
-              : `${ids.length} 个启用的资源都声明了外部类型 ${subject.system}:${subject.type}：${ids.join('、')}`;
+              ? `没有启用的资源声明外部类型 ${externalType}（或其系统包不可用）`
+              : `${ids.length} 个启用的资源都声明了外部类型 ${externalType}：${ids.join('、')}`;
           event('read_unresolved', { external: subject.id, reason });
           const exit = readExit('RESOURCE_UNAVAILABLE');
           const command = ids.length === 0 ? adminCommand('list', '') : ids.map((resource) => adminCommand('show', resource)).join('；');
@@ -390,12 +498,13 @@ export function createConnectors(options: ConnectorsOptions): Connectors {
         }
         const [{ runtime, read }] = candidates;
         const outcome = await step('read-source', () => engine.top(runtime, read, subject, context), { type: 'retriever' });
-        if (!outcome.ok) return exposeRead(subject.id, outcome, runtime.resource);
-        return { ok: true, id: subject.id, revision: outcome.revision, artifacts: outcome.artifacts, manifest: outcome.manifest,coverage:outcome.coverage,...(outcome.absent?{absent:outcome.absent}:{}) };
+        if (!outcome.ok) return exposeRead(subject.id, outcome, runtime.resource, runtime.profile.title, (text) => redactor.text(text));
+        return { ok: true, id: subject.id, revision: outcome.revision, artifacts: outcome.artifacts, manifest: outcome.manifest,coverage:outcome.coverage,...(outcome.absent?{absent:outcome.absent}:{}),...(outcome.http_meta?{http_meta:outcome.http_meta}:{}) };
       } catch (error) {
         const failure = asConnectorError(error, 'STORE_FAILED');
-        event('read_failed',{reason:failure.message});
-        return exposeRead(shown, { ok: false, external: shown, code: failure.code, reason: redactor.text(failure.message), manifest: null }, null);
+        const failed = typeof error === 'object' && error !== null ? failedSystem.get(error) : undefined;
+        event('read_failed',{...(failed ? { resource: failed.resource.id } : {}), reason:failure.message});
+        return exposeRead(shown, { ok: false, external: shown, code: failure.code, reason: redactor.text(failure.message), manifest: null }, failed?.resource ?? null, failed?.systemTitle, (text) => redactor.text(text));
       }
     },
   };
@@ -432,52 +541,57 @@ export function createConnectors(options: ConnectorsOptions): Connectors {
   const failedTrialLogins = new TrialLoginStops(records.store, records.vault);
   const admin: ResourceAdmin = {
     async trial(by, input) {
-      const viewer = typeof by?.id === 'string' ? await records.principals.get(by.id) : null;
-      if (viewer === null || viewer.disabled || !isAdmin(viewer)) throw new ConnectorError('ACCESS_DENIED', '只有管理员能尝试连接业务系统');
+      const viewer = await requireAdmin(by, '只有管理员能尝试连接业务系统');
       return trialSystem({ store: records.store, load: (ref) => profiles.load(ref), redactor, now, ...(options.fetch ? { fetch: options.fetch } : {}), ...(options.log ? { log: options.log } : {}), failedLogins: failedTrialLogins }, input, viewer.id);
     },
     async forgetTrialLogin(by, input) {
-      const viewer = typeof by?.id === 'string' ? await records.principals.get(by.id) : null;
-      if (viewer === null || viewer.disabled || !isAdmin(viewer)) throw new ConnectorError('ACCESS_DENIED', '只有管理员能清除登录失败记录');
+      const viewer = await requireAdmin(by, '只有管理员能清除登录失败记录');
       return forgetTrialLogin({ load: (ref) => profiles.load(ref), redactor, now, failedLogins: failedTrialLogins }, input, viewer.id);
+    },
+    async verifyConnection(by, input) {
+      const viewer = typeof by?.id === 'string' ? await records.principals.get(by.id) : null;
+      if (viewer === null || viewer.disabled || !isAdmin(viewer)) throw new ConnectorError('ACCESS_DENIED', '只有管理员能验证并接入业务系统');
+      return verifySystemConnection({
+        store: records.store,
+        load: (ref) => profiles.load(ref),
+        redactor,
+        now,
+        ...(options.fetch ? { fetch: options.fetch } : {}),
+        ...(options.log ? { log: options.log } : {}),
+        failedLogins: failedTrialLogins,
+        resolveSecret: async (name) => {
+          const [material] = await records.variables.readSecrets([{ name }]);
+          redactor.add(material.value);
+          return { value: material.value, digest_rule: material.metadata.digest_rule };
+        },
+      }, input, viewer.id);
     },
     addResource: (by, input) => registry.add(by, input),
     // Nested reads cached under the old definition are not served after a change (they are keyed by it as well).
-    updateResource: async (by, id, changes) => {
-      const record = await registry.update(by, id, changes);
-      engine.clearCache();
-      return record;
-    },
+    updateResource: async (by, id, changes) => { const record = await registry.update(by, id, changes); engine.clearCache(); return record; },
     listResources: (by) => resourceList(by),
     describe: (by, id) => registry.describe(by, id),
-    disable: async (by, id, note) => {
-      await registry.disable(by, id, note);
-      engine.clearCache();
-    },
-    enable: async (by, id, note) => {
-      await registry.enable(by, id, note);
-      engine.clearCache();
-    },
+    disable: async (by, id, note) => { await registry.disable(by, id, note); engine.clearCache(); },
+    enable: async (by, id, note) => { await registry.enable(by, id, note); engine.clearCache(); },
     async loginStatus(by, id) {
-      const viewer = typeof by?.id === 'string' ? await records.principals.get(by.id) : null;
-      if (viewer === null || viewer.disabled || !isAdmin(viewer)) throw new ConnectorError('ACCESS_DENIED', '只有管理员能看登录状态');
+      await requireAdmin(by, '只有管理员能看登录状态');
       const state = await registry.get(id);
       if (state === null) return null;
       const runtime = await runtimeOf(state, await loadBound(state));
-      const status=(await (runtime.login ?? runtime.credential)?.status())??null;
-      const shared=await runtime.gate?.status();
-      return status&&shared?.stopped?{...status,stopped:true,cooldownUntil:null,failure:status.failure??shared.code??'LOGIN_FAILED'}:status;
+      const status = (await (runtime.login ?? runtime.credential)?.status()) ?? null;
+      const shared = await runtime.gate?.status();
+      return status && shared?.stopped ? { ...status, stopped: true, cooldownUntil: null, failure: status.failure ?? shared.code ?? 'LOGIN_FAILED' } : status;
     },
-    resetLogin: async (by,id,note)=>{
-      const actual=await records.principals.get(by.id);if(!actual||actual.disabled||!isAdmin(actual))throw new ConnectorError('ACCESS_DENIED');
-      registry.invalidate();const state=await registry.get(id);
-      if(state) {
-        const names=Object.values(state.resource.credentials).map(secretNameOf).filter((name):name is string=>name!==null);
-        const identities=await Promise.all(names.map(name=>records.vault.secretIdentity(name)));
-        const versions=identities.filter(identity=>identity!==null).map(secretVersionKey);
-        if(versions.length)await new CredentialStop(records.store,records.vault,versions,names,id).reset();
+    resetLogin: async (by, id, note) => {
+      await requireAdmin(by);
+      registry.invalidate();
+      const state = await registry.get(id);
+      if (state) {
+        const names = Object.values(state.resource.credentials).map(secretNameOf).filter((name): name is string => name !== null);
+        const versions = (await Promise.all(names.map((name) => records.vault.secretIdentity(name)))).filter((id) => id !== null).map(secretVersionKey);
+        if (versions.length) await new CredentialStop(records.store, records.vault, versions, names, id).reset();
       }
-      await registry.resetLogin(by,id,note);
+      await registry.resetLogin(by, id, note);
     },
   };
 

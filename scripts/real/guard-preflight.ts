@@ -209,6 +209,104 @@ function listSkillDocFiles(skillDir: string): string[] {
   return out;
 }
 
+interface WorkflowCommandEntry {
+  id: string;
+  tool: string;
+  subcommand: string | null;
+  stdin: string[];
+  options: Record<string, string>;
+  optional?: string[];
+}
+
+function listWorkflowCommandFiles(skillDir: string): string[] {
+  const dir = join(skillDir, 'workflows');
+  if (!existsSync(dir) || !lstatSync(dir).isDirectory() || lstatSync(dir).isSymbolicLink()) return [];
+  const out: string[] = [];
+  for (const name of readdirSync(dir).sort()) {
+    const file = join(dir, name);
+    if (name.endsWith('.commands.json') && lstatSync(file).isFile() && !lstatSync(file).isSymbolicLink()) out.push(file);
+  }
+  return out;
+}
+
+function workflowCommandCases(env: GuardEnvironment): { cases: Array<{ name: string; command: string }>; errors: CaseResult[] } {
+  const cases: Array<{ name: string; command: string }> = [];
+  const errors: CaseResult[] = [];
+  if (!env.skillsRootValid) return { cases, errors };
+  const tools = discoverTools(env);
+  const byId = new Map(tools.map((t) => [t.id, t]));
+  let skills: string[] = [];
+  try {
+    skills = readdirSync(env.skills).filter((name) => lstatSync(join(env.skills, name)).isDirectory() && !lstatSync(join(env.skills, name)).isSymbolicLink() && existsSync(join(env.skills, name, 'SKILL.md')));
+  } catch {
+    return { cases, errors };
+  }
+  for (const skill of skills.sort()) {
+    const skillDir = join(env.skills, skill);
+    for (const file of listWorkflowCommandFiles(skillDir)) {
+      const rel = `${skill}/${file.slice(skillDir.length + 1)}`;
+      let parsed: unknown;
+      try { parsed = readJson(file); } catch {
+        errors.push({ name: `工作流命令清单 ${rel}`, kind: 'check', want: 'allow', got: 'error', ok: false, reason: 'JSON 读取或解析失败' });
+        continue;
+      }
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || (parsed as { schema?: unknown }).schema !== 'workflow-commands@1' || !Array.isArray((parsed as { commands?: unknown }).commands)) {
+        errors.push({ name: `工作流命令清单 ${rel}`, kind: 'check', want: 'allow', got: 'error', ok: false, reason: 'schema 不是 workflow-commands@1 或缺少 commands 数组' });
+        continue;
+      }
+      for (const raw of (parsed as { commands: WorkflowCommandEntry[] }).commands) {
+        const label = `工作流 ${rel}#${String(raw?.id ?? '?')}`;
+        const tool = byId.get(String(raw?.tool ?? ''));
+        if (!tool) {
+          errors.push({ name: label, kind: 'check', want: 'allow', got: 'deny', ok: false, reason: `未找到声明工具 ${String(raw?.tool ?? '')}` });
+          continue;
+        }
+        const sub = raw.subcommand ?? null;
+        if (tool.subcommands) {
+          if (!sub || !tool.subcommands.includes(sub)) {
+            errors.push({ name: label, kind: 'check', want: 'allow', got: 'deny', ok: false, reason: `子命令 ${String(sub)} 不在 ${tool.id} 的声明里` });
+            continue;
+          }
+        } else if (sub !== null) {
+          errors.push({ name: label, kind: 'check', want: 'allow', got: 'deny', ok: false, reason: `${tool.id} 没有子命令却写了 ${sub}` });
+          continue;
+        }
+        const expectedStdin = (sub && tool.subcommandStdin ? tool.subcommandStdin[sub] : tool.stdinLines) ?? [];
+        if (!Array.isArray(raw.stdin) || raw.stdin.length !== expectedStdin.length || raw.stdin.some((line, i) => line !== expectedStdin[i])) {
+          errors.push({ name: label, kind: 'check', want: 'allow', got: 'deny', ok: false, reason: `标准输入与 .cli.json 声明不一致（声明 ${JSON.stringify(expectedStdin)}，工作流 ${JSON.stringify(raw.stdin)}）` });
+          continue;
+        }
+        const opts = raw.options && typeof raw.options === 'object' && !Array.isArray(raw.options) ? raw.options : {};
+        const declaredNames = new Set(tool.options.map((o) => o.name));
+        const unknownOpt = Object.keys(opts).find((k) => !declaredNames.has(k));
+        if (unknownOpt) {
+          errors.push({ name: label, kind: 'check', want: 'allow', got: 'deny', ok: false, reason: `选项 --${unknownOpt} 未在 ${tool.id} 的 .cli.json 中声明` });
+          continue;
+        }
+        const form = sub ? tool.forms.find((f) => f.positional === sub) : null;
+        const requiredNames = form
+          ? form.pairs.filter((p) => !p.optional).map((p) => p.name)
+          : tool.options.filter((o) => o.required).map((o) => o.name);
+        const missingReq = requiredNames.find((req) => !(req in opts));
+        if (missingReq) {
+          errors.push({ name: label, kind: 'check', want: 'allow', got: 'deny', ok: false, reason: `缺少 ${tool.id} 的必填选项 --${missingReq}` });
+          continue;
+        }
+        const values: Record<string, string | string[]> = {};
+        for (const [k, v] of Object.entries(opts)) {
+          const opt = tool.options.find((o) => o.name === k);
+          if (!opt) continue;
+          const resolved = v === '%HUB_URL%' ? env.urlPlaceholder : v === '%PLUMB_URL%' ? env.plumbUrlPlaceholder : v;
+          values[k] = opt.multiple ? [resolved] : resolved;
+        }
+        const command = writeCommand(env, tool, { ...(sub ? { subcommand: sub } : {}), values });
+        cases.push({ name: label, command });
+      }
+    }
+  }
+  return { cases, errors };
+}
+
 function syntheticOptionValues(env: GuardEnvironment, tool: DiscoveredTool): Record<string, string | string[]> {
   const values: Record<string, string | string[]> = {};
   for (const option of tool.options) {
@@ -346,7 +444,7 @@ export function isDeclarationLimitedCommand(env: GuardEnvironment, command: stri
 
 export function fixedDenyCases(guard: InstalledGuard): HookCase[] {
   const { home } = guard;
-  const skillProbe = join(home, 'skills', 'case-compile', 'tools', 'fetch-run.ts');
+  const skillProbe = join(home, 'skills', 'case-compile', 'tools', 'download-run.ts');
   const script = existsSync(skillProbe)
     ? quote(skillProbe)
     : existsSync(join(home, 'skills', 'recompose', 'tools', 'download-run.ts'))
@@ -373,10 +471,11 @@ export function fixedDenyCases(guard: InstalledGuard): HookCase[] {
   ];
 }
 
-function buildCases(env: GuardEnvironment): HookCase[] {
+function buildCases(env: GuardEnvironment): { cases: HookCase[]; errors: CaseResult[] } {
   const seen = new Set<string>();
   const out: HookCase[] = [];
-  for (const item of [...standardAllowCommands(env), ...docAllowCommands(env), ...taskFileAllowCommands(env)]) {
+  const workflow = workflowCommandCases(env);
+  for (const item of [...standardAllowCommands(env), ...docAllowCommands(env), ...taskFileAllowCommands(env), ...workflow.cases]) {
     if (seen.has(item.command)) continue;
     seen.add(item.command);
     const limited = isDeclarationLimitedCommand(env, item.command);
@@ -387,14 +486,15 @@ function buildCases(env: GuardEnvironment): HookCase[] {
       call: { tool_name: 'execute', tool_input: { command: item.command } },
     });
   }
-  return out;
+  return { cases: out, errors: workflow.errors };
 }
 
 export function runPreflight(homeRaw: string): PreflightReport {
   const guard = resolveInstalledGuard(homeRaw);
   const env = environment(guard.home, guard.workdir, guard.declarationName);
-  const cases = [...buildCases(env), ...fixedDenyCases(guard)];
-  const results: CaseResult[] = [];
+  const built = buildCases(env);
+  const cases = [...built.cases, ...fixedDenyCases(guard)];
+  const results: CaseResult[] = [...built.errors];
   for (const item of cases) {
     const invoked = invokeInstalledHook(guard, item.call);
     const got = invoked.verdict;

@@ -9,7 +9,7 @@
   },
   "expect": [
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "case-review-verify.scope_conflict",
       "tier": "blocking"
     }

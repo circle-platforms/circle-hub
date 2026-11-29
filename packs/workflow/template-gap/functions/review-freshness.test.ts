@@ -20,7 +20,7 @@ test('deletion-only stale indices give the same conclusions as fresh indices wit
     const conclusions = (outcomes: ReturnType<typeof commandOutcomes>) => outcomes.map(o => ({ verdict: o.verdict, code: o.code, command: o.data?.command, missing: o.data?.missing }));
     assert.deepEqual(conclusions(stale), conclusions(fresh));
     // 用例类别是空的，还没分类，不能把命令缺口判成反驳。两种索引的结论相同，且都是未知。
-    assert.ok(stale.every(o => o.verdict === 'unknown'));
+    assert.ok(stale.every(o => o.verdict === 'inconc'));
     // 独占命令的删除行到不了孤儿键；共享命令时删除键仍记在结论上。两种索引各自和新鲜索引一致。
     assert.deepEqual(stale[0]!.data?.orphaned_keys, shared ? ['deleted'] : undefined);
     assert.deepEqual(commandCoverage(template as Exclude<typeof template, string>, document, cases, indexView(rows), [], false, LOCK, 'tagged', nodes).orphaned, []);
@@ -28,7 +28,7 @@ test('deletion-only stale indices give the same conclusions as fresh indices wit
 });
 test('missing index recovery names the locked build, exact scope and all revision fields', () => {
   const gap = commandOutcomes(subject(null))[0]!;
-  assert.equal(gap.verdict, 'unknown');
+  assert.equal(gap.verdict, 'inconc');
   const action = String(gap.data?.next_action);
   assert.ok(action.includes(String(LOCK.build)));
   assert.ok(action.includes(`only=${document}`));
@@ -39,7 +39,7 @@ test('unplaced note wording never determines index completeness', () => {
     const view = indexView(records.slice(0, 1)); view.notes = [note];
     const outcomes = commandOutcomes(subject(view));
     // 未归位说明的措辞不改变结论。用例尚未分类时结论是未知，不是命令缺口反驳。
-    assert.deepEqual(outcomes.map(row => row.verdict), ['unknown']);
+    assert.deepEqual(outcomes.map(row => row.verdict), ['inconc']);
     assert.equal(outcomes[0]!.code, undefined);
   }
 });

@@ -91,7 +91,7 @@ describe('maintenance sweep edge cases', () => {
       items: [{ id: 'doc-1:n1', label: '甲', location: 'src:loc', fields: { document: 'doc-1', node: 'n1', reasons: [{ detail: 0, change: 'removed' }] } }],
       note: { details: [{ path: '/commands/drop', change: 'removed', fields: [] }] },
     });
-    assert.deepEqual([outcome.verdict, outcome.code], ['refute', 'maintenance-sweep.case.command_removed']);
+    assert.deepEqual([outcome.verdict, outcome.code], ['fail', 'maintenance-sweep.case.command_removed']);
     assert.match(outcome.statement, /已删除/);
   });
 
@@ -109,7 +109,7 @@ describe('maintenance sweep edge cases', () => {
       items: [{ id: 'doc-1:n1', location: '', fields: { document: 'doc-1', node: 'n1', title: '甲', reasons: [reason] } }],
       note: { skipped_from: 1, truncated: false, changed_paths: 1, ignore_fields: [] },
     });
-    const loose = outcomes.find((outcome) => outcome.item === undefined && outcome.verdict === 'unknown');
+    const loose = outcomes.find((outcome) => outcome.item === undefined && outcome.verdict === 'inconc');
     assert.equal(loose?.reason, 'missing_input');
     assert.match(loose?.statement ?? '', /缺少 1 份列出的文档/);
   });

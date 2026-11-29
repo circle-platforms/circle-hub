@@ -36,7 +36,7 @@ import type { ExternalRead, ExternalReadContext, ExternalReaderPort, PacksPort, 
 import { readRootNote } from './root-note.ts';
 import {KnowledgeError} from './errors.ts';
 import {seedlingOfRoot} from './seedling.ts';
-import type { FeedingCut } from './feeding-types.ts';
+import type { FeedingCut, KnowledgeStructureObject } from './feeding-types.ts';
 import { onlyMatcher, rootIndependentField, rootIndependentValues } from './fed-case-fields.ts';
 
 /** The feeding-layer context a view read carries: the run's frozen cut (null offset: everything now in the layer). */
@@ -222,6 +222,13 @@ export function parseViewId(id: string): Parsed<ViewRequest> {
     if(revision!==null&&!Sha256.safeParse(revision).success)return {ok:false,reason:'链接视图修订是一份组成摘要'};
     return {ok:true,value:{type:'links',product,build,prefix:values.prefix!,target:values.target,rule:values.rule,composition:values.composition,cursor:values.cursor,limit,revision}};
   }
+  const validFields = (name: string): Parsed<string[] | null> => {
+    if (!query.has(name)) return { ok: true, value: null };
+    const raw = query.get(name) ?? [];
+    if (raw.length === 0) return { ok: false, reason: `${name} 要列至少一个字段名` };
+    for (const field of raw) if (!DataFieldName.safeParse(field).success) return { ok: false, reason: `字段名 ${cutText(field, 40)} 不对（小写字母开头，只有小写字母、数字和下划线）` };
+    return { ok: true, value: [...new Set(raw)].sort(compareText) };
+  };
   if (view === 'impact') {
     if (from === '' || to === '') return { ok: false, reason: '版本差要写成 <起始构建>..<目标构建>' };
     let catalog: string | null = null;
@@ -237,14 +244,9 @@ export function parseViewId(id: string): Parsed<ViewRequest> {
     if (changed.value.length === 0 && catalog === null) return { ok: false, reason: 'changed 至少要有一个条目种类' };
     const attached = kindsOf(query.get('attached') ?? [...DEFAULT_ATTACHED_KINDS], 'attached');
     if (!attached.ok) return attached;
-    let attached_fields: string[] | null = null;
-    if (query.has('attached_fields')) {
-      const raw = query.get('attached_fields') ?? [];
-      if (raw.length === 0) return { ok: false, reason: 'attached_fields 要列至少一个字段名' };
-      for (const field of raw) if (!DataFieldName.safeParse(field).success) return { ok: false, reason: `字段名 ${cutText(field, 40)} 不对（小写字母开头，只有小写字母、数字和下划线）` };
-      attached_fields = [...new Set(raw)].sort(compareText);
-    }
-    return { ok: true, value: { type: 'impact', after, product, from, to, changed: changed.value, attached: attached.value, attached_fields, catalog, revision } };
+    const attachedFields = validFields('attached_fields');
+    if (!attachedFields.ok) return attachedFields;
+    return { ok: true, value: { type: 'impact', after, product, from, to, changed: changed.value, attached: attached.value, attached_fields: attachedFields.value, catalog, revision } };
   }
   const kindText = one('kind');
   if (!kindText.ok) return kindText;
@@ -265,14 +267,9 @@ export function parseViewId(id: string): Parsed<ViewRequest> {
     only = [...new Set(query.get('only') ?? [])].sort(compareText);
     if (only.length === 0 || only.length > MAX_ONLY_VALUES) return { ok: false, reason: `only 要列 1 到 ${MAX_ONLY_VALUES} 个取值` };
   }
-  let fields: string[] | null = null;
-  if (query.has('fields')) {
-    const raw = query.get('fields') ?? [];
-    if (raw.length === 0) return { ok: false, reason: 'fields 要列至少一个字段名' };
-    for (const field of raw) if (!DataFieldName.safeParse(field).success) return { ok: false, reason: `字段名 ${cutText(field, 40)} 不对（小写字母开头，只有小写字母、数字和下划线）` };
-    fields = [...new Set(raw)].sort(compareText);
-  }
-  return { ok: true, value: { type: 'index', after, product, build, kind: kind.value[0], key: key.value, only, fields, revision } };
+  const fields = validFields('fields');
+  if (!fields.ok) return fields;
+  return { ok: true, value: { type: 'index', after, product, build, kind: kind.value[0], key: key.value, only, fields: fields.value, revision } };
 }
 
 // ---------------------------------------------------------------- data values
@@ -501,64 +498,128 @@ function rootlessNote(rootless: RootlessCases, kind: EntryKind, root: string, pr
   return `${rootless.missing} 个${labelOf('entry_kind', kind)}缺所查树苗 ${root.slice(0, 12)} 的投影，未计入${where}${list}；Hub 已按你的账号排队重读这些原件并按本根投影（有界后台任务，完成与否以喂入回执为准）。下一步：稍后重读本视图；仍缺时用 start_run 重读原件：pack 写 source-read，顶层写 product ${product} 和 build ${build}，把上列外部标识放进接受它的输入槽`;
 }
 
+/** The fed-case@1 projections of a cut under one root, each with the claim record it stands on (none in a cut that keeps no records). */
+function fedCaseSources(root: string, cut: FeedingCut, sourceEntries: boolean): Array<{ body: KnowledgeStructureObject; record: string | null }> {
+  const cases=cut.casesByRoot?.get(root);
+  const objects: Array<{ body: KnowledgeStructureObject; record: string | null; position: number }>=cut.casesByRoot===undefined?[...cut.objects.values()].map(body=>({body,record:null,position:0})):[...cases?.values()??[]].flatMap(sources=>{const values=[...sources.values()].sort((a,b)=>a.position-b.position);return sourceEntries?values:values.slice(-1);});
+  return objects.filter(({body})=>body.schema === 'fed-case@1' && body.root === root);
+}
+
+/** One fed case as a case row; a source-entry row is named by its claim record, otherwise by its content identity. */
+function fedCaseRow(root: string, object: KnowledgeStructureObject, recordDigest: string | null, sourceEntries: boolean): KindEntry {
+  const declaration = record(object.resource_declaration);
+  const declared = declaration?.status === 'declared';
+  const types = Array.isArray(declaration?.types) ? declaration.types : [];
+  const expects = Array.isArray(object.expects) ? object.expects : [];
+  const lines = Array.isArray(object.document_lines) ? object.document_lines.filter((line): line is string => typeof line === 'string') : [];
+  const steps = Array.isArray(object.steps) ? object.steps : [];
+  const first = steps.map(record).find((step) => step !== null && typeof step.text === 'string');
+  const source=record(object.source),identities=Array.isArray(object.commands)?object.commands.map(record).filter((value):value is Record<string,unknown>=>value!==null):[];
+  const paths=[...new Set(identities.flatMap(value=>typeof value.path==='string'?[value.path]:[]))].sort(compareText);
+  const treeRoots=[...new Set(identities.flatMap(value=>typeof value.tree_root==='string'?[value.tree_root]:[]))];
+  let rawResource:unknown;
+  if(typeof declaration?.raw_json==='string')try{rawResource=JSON.parse(declaration.raw_json);}catch{/* The stored declaration stays unknown. */}
+  const tags=Array.isArray(rawResource)?rawResource.filter((value):value is string=>typeof value==='string'):[];
+  const resourceEmpty=declaration?.present===false?true:Array.isArray(rawResource)?rawResource.length===0:rawResource!==undefined?false:null;
+  const caseLocation=typeof source?.bytes==='string'&&typeof object.node_parser==='string'&&typeof object.node_selector==='string'?srcFragment(source.bytes,object.node_parser,object.node_selector):null;
+  return {
+    entry: sourceEntries&&recordDigest!==null?recordDigest:object.object,
+    path: typeof object.path === 'string' ? object.path : '/',
+    unplaced: object.path === null,
+    root,
+    unversioned: false,
+    reference: recordDigest===null?null:`rec:${recordDigest}`,
+    content: {
+      kind: 'case',
+      statement: first && typeof first.text === 'string' ? first.text : '',
+      data: {
+        line: lines.length===1?lines[0]:null,
+        ...(lines.length>1?{line_candidates:lines}:{}),
+        module: typeof object.module==='string'?object.module:null,
+        has_expected: typeof object.has_expected==='boolean'?object.has_expected:expects.length===0?false:null,
+        test_type_status: declared ? 'declared' : 'undeclared',
+        negative: declared ? types.includes('negative') : null,
+        object: object.object,
+        ...(typeof source?.document==='string'?{document:source.document}:{}),
+        ...(typeof object.node_key==='string'?{node:object.node_key}:{}),
+        ...(typeof object.title==='string'?{title:object.title}:{}),
+        ...(typeof object.autoid==='string'||object.autoid===null?{autoid:object.autoid}:{}),
+        ...(typeof object.priority==='number'||object.priority===null?{priority:object.priority}:{}),
+        ...(Array.isArray(object.path_labels)?{path_labels:object.path_labels}:{}),
+        ...(Array.isArray(object.stories)?{stories:object.stories}:{}),
+        ...(Array.isArray(object.defects)?{defects:object.defects}:{}),
+        ...(caseLocation?{case_location:caseLocation}:{}),
+        ...(typeof source?.bytes==='string'?{source_sha256:source.bytes}:{}),
+        ...(object.unparsed_steps===0?{commands:paths,command_identities:identities}:{}),
+        command_tree_root: typeof object.command_tree_root==='string'?object.command_tree_root:treeRoots.length===1?treeRoots[0]:null,
+        ...(typeof object.unparsed_steps==='number'?{unparsed_steps:object.unparsed_steps}:{}),
+        ...(declaration?{...(rawResource!==undefined?{tags}:{}),resource_empty:resourceEmpty,tag_valid:Array.isArray(declaration.violations)?declaration.violations.length===0:null}:{}),
+      },
+      applicability: null,
+    },
+  };
+}
+
 /** Facets count content once; indexes preserve the separately citable sources of that content. */
 function fedCaseRows(root: string, cut: FeedingCut, sourceEntries=false): KindEntry[] {
-  const rows: KindEntry[] = [];
-  const cases=cut.casesByRoot?.get(root);
-  const objects=cut.casesByRoot===undefined?[...cut.objects.values()].map(body=>({body,record:null,position:0})):[...cases?.values()??[]].flatMap(sources=>{const values=[...sources.values()].sort((a,b)=>a.position-b.position);return sourceEntries?values:values.slice(-1);});
-  for (const {body:object,record:recordDigest} of objects) {
-    if (object.schema !== 'fed-case@1' || object.root !== root) continue;
-    const declaration = record(object.resource_declaration);
-    const declared = declaration?.status === 'declared';
-    const types = Array.isArray(declaration?.types) ? declaration.types : [];
-    const expects = Array.isArray(object.expects) ? object.expects : [];
+  return fedCaseSources(root, cut, sourceEntries).map(({ body, record: recordDigest }) => fedCaseRow(root, body, recordDigest, sourceEntries));
+}
+
+/** What the fed cases of a seedling root give an impact view: the rows by the command paths they use, and the cases it cannot place. */
+export interface FedAttachments {
+  /** The fed cases that use an asked path, by the claim record each stands on: one record is one case row, listed at each path it uses. */
+  objects: Map<string, KnowledgeStructureObject>;
+  /** The digests of those records by the command path they use. */
+  byPath: Map<string, string[]>;
+  /** Distinct fed cases left out because not every step of them is a parsed command: whether they use an asked path is unknown. */
+  unattributed: number;
+  /** Distinct fed cases left out because their document names more than one version line. */
+  conflicting: number;
+  /** The case row of one record, built when the view lists it and not before; undefined for a digest that is no listed record. */
+  row(digest: string): KindEntry | undefined;
+}
+
+/**
+ * The fed cases of a seedling root that use one of the command paths asked for, one row per source record (the same citable
+ * claim record an index lists). A case whose steps are not all parsed commands has no complete command set, and one whose
+ * document names several lines has no single version level: neither is listed at any path, both are counted for the view's
+ * notes. The work is one pass over the root's fed cases (what a facet view over the same root does); only the cases that use
+ * an asked path are kept, and a case becomes a row when the view lists it, so a page of the view builds the rows it shows.
+ */
+export function fedCasesAtPaths(root: string, cut: FeedingCut, asked: ReadonlySet<string>): FedAttachments {
+  const objects = new Map<string, KnowledgeStructureObject>();
+  const byPath = new Map<string, string[]>();
+  const unattributed = new Set<string>();
+  const conflicting = new Set<string>();
+  for (const { body: object, record: recordDigest } of fedCaseSources(root, cut, true)) {
     const lines = Array.isArray(object.document_lines) ? object.document_lines.filter((line): line is string => typeof line === 'string') : [];
-    const steps = Array.isArray(object.steps) ? object.steps : [];
-    const first = steps.map(record).find((step) => step !== null && typeof step.text === 'string');
-    const source=record(object.source),identities=Array.isArray(object.commands)?object.commands.map(record).filter((value):value is Record<string,unknown>=>value!==null):[];
-    const paths=[...new Set(identities.flatMap(value=>typeof value.path==='string'?[value.path]:[]))].sort(compareText);
-    const treeRoots=[...new Set(identities.flatMap(value=>typeof value.tree_root==='string'?[value.tree_root]:[]))];
-    let rawResource:unknown;
-    if(typeof declaration?.raw_json==='string')try{rawResource=JSON.parse(declaration.raw_json);}catch{/* The stored declaration stays unknown. */}
-    const tags=Array.isArray(rawResource)?rawResource.filter((value):value is string=>typeof value==='string'):[];
-    const resourceEmpty=declaration?.present===false?true:Array.isArray(rawResource)?rawResource.length===0:rawResource!==undefined?false:null;
-    const caseLocation=typeof source?.bytes==='string'&&typeof object.node_parser==='string'&&typeof object.node_selector==='string'?srcFragment(source.bytes,object.node_parser,object.node_selector):null;
-    rows.push({
-      entry: sourceEntries&&recordDigest!==null?recordDigest:object.object,
-      path: typeof object.path === 'string' ? object.path : '/',
-      unplaced: object.path === null,
-      root,
-      unversioned: false,
-      reference: recordDigest===null?null:`rec:${recordDigest}`,
-      content: {
-        kind: 'case',
-        statement: first && typeof first.text === 'string' ? first.text : '',
-        data: {
-          line: lines.length===1?lines[0]:null,
-          ...(lines.length>1?{line_candidates:lines}:{}),
-          module: typeof object.module==='string'?object.module:null,
-          has_expected: typeof object.has_expected==='boolean'?object.has_expected:expects.length===0?false:null,
-          test_type_status: declared ? 'declared' : 'undeclared',
-          negative: declared ? types.includes('negative') : null,
-          object: object.object,
-          ...(typeof source?.document==='string'?{document:source.document}:{}),
-          ...(typeof object.node_key==='string'?{node:object.node_key}:{}),
-          ...(typeof object.title==='string'?{title:object.title}:{}),
-          ...(Array.isArray(object.path_labels)?{path_labels:object.path_labels}:{}),
-          ...(Array.isArray(object.stories)?{stories:object.stories}:{}),
-          ...(Array.isArray(object.defects)?{defects:object.defects}:{}),
-          ...(caseLocation?{case_location:caseLocation}:{}),
-          ...(typeof source?.bytes==='string'?{source_sha256:source.bytes}:{}),
-          ...(object.unparsed_steps===0?{commands:paths,command_identities:identities}:{}),
-          command_tree_root: typeof object.command_tree_root==='string'?object.command_tree_root:treeRoots.length===1?treeRoots[0]:null,
-          ...(typeof object.unparsed_steps==='number'?{unparsed_steps:object.unparsed_steps}:{}),
-          ...(declaration?{...(rawResource!==undefined?{tags}:{}),resource_empty:resourceEmpty,tag_valid:Array.isArray(declaration.violations)?declaration.violations.length===0:null}:{}),
-        },
-        applicability: null,
-      },
-    });
+    if (lines.length > 1) { conflicting.add(object.object); continue; }
+    if (object.unparsed_steps !== 0) { unattributed.add(object.object); continue; }
+    const used = [...new Set((Array.isArray(object.commands) ? object.commands : []).flatMap((identity) => { const value = record(identity); return typeof value?.path === 'string' && asked.has(value.path) ? [value.path] : []; }))];
+    if (used.length === 0) continue;
+    if (recordDigest === null) throw new ImpactRefusal('缺喂入用例对应的可引用记录；请维护者补完整记录后重读视图');
+    objects.set(recordDigest, object);
+    for (const path of used) {
+      const listed = byPath.get(path);
+      if (listed === undefined) byPath.set(path, [recordDigest]);
+      else listed.push(recordDigest);
+    }
   }
-  return rows;
+  const built = new Map<string, KindEntry>();
+  const row = (digest: string): KindEntry | undefined => {
+    const object = objects.get(digest);
+    if (object === undefined) return undefined;
+    let made = built.get(digest);
+    if (made === undefined) built.set(digest, (made = fedCaseRow(root, object, digest, true)));
+    return made;
+  };
+  return { objects, byPath, unattributed: unattributed.size, conflicting: conflicting.size, row };
+}
+
+/** A sorted list of entry digests with the fed cases a side lists at one path merged in, still sorted. */
+export function withFed(digests: string[], fed: FedAttachments | null, path: string): string[] {
+  const more = fed?.byPath.get(path);
+  return more === undefined ? digests : [...digests, ...more].sort(compareText);
 }
 
 /**
@@ -855,6 +916,13 @@ export class KnowledgeViews {
       return { kind: content.kind, statement: '', data, applicability: content.applicability };
     };
     const nodes = (await this.#reading.changedNodes(from.root, to.root)) ?? [];
+    // A case that came into the feeding layer (a run read its document) is no entry of any root: a seedling side lists such
+    // cases at the command paths they use, looked up for the paths that differ between the two roots and no others.
+    const askedPaths = new Set(nodes.map((node) => node.path));
+    const fedSide = (side: At): FedAttachments | null => (side.seedling === true && attachedSet.has('case') && feeding?.cut && askedPaths.size > 0 ? fedCasesAtPaths(side.root, feeding.cut, askedPaths) : null);
+    const fedFrom = fedSide(from);
+    const fedTo = fedSide(to);
+    const fedRow = (digest: string): KindEntry | undefined => fedFrom?.row(digest) ?? fedTo?.row(digest);
     const [fromComposition, toComposition] = pinned?[pinned.from,pinned.to]:await Promise.all([this.#buildView(product,from),this.#buildView(product,to)]);
     const page=pageState(after,{product,from,to,changed,attached,attachedFields,catalog,compositions:[fromComposition?.record,toComposition?.record],scope:scope?.record??null,exclude:[...exclude].sort(),...(feeding?.identity?{feeding:feeding.identity}:{})});
     const budget = this.#budget(pinned?.reserve);
@@ -870,13 +938,15 @@ export class KnowledgeViews {
       content: EntryContent;
       root: string;
       path: string;
+      /** The claim record a fed case is cited by (rec:...); absent for a tree entry, whose reference is built from its root and path. */
+      reference?: string;
       bytes: number;
     }
     const kept: Item[] = [];
     const named = new Map<string, Named>();
     const sized = (digest: string, value: Omit<Named, 'bytes'>): Named => {
       const content = slim(value.content);
-      return { ...value, content, bytes: memberBytes(digest, viewEntry(digest, content, value.root, value.path)) };
+      return { ...value, content, bytes: memberBytes(digest, viewEntry(digest, content, value.root, value.path, false, value.reference)) };
     };
     let bytes = 0;
     let full = false;
@@ -904,8 +974,8 @@ export class KnowledgeViews {
           continue;
         }
       }
-      const fromAll = pick(node.before, a, attachedSet);
-      const toAll = pick(node.after, b, attachedSet);
+      const fromAll = withFed(pick(node.before, a, attachedSet), fedFrom, node.path);
+      const toAll = withFed(pick(node.after, b, attachedSet), fedTo, node.path);
       changedPaths++;
       attachedFrom += fromAll.length;
       attachedTo += toAll.length;
@@ -915,8 +985,8 @@ export class KnowledgeViews {
         for (const digest of flaggedChange) excludedEntries.set(digest, treeReference(after.includes(digest) ? to.root : from.root, node.path, digest));
         continue;
       }
-      for (const digest of fromAll) if (exclude.has(digest)) excludedEntries.set(digest, treeReference(from.root, node.path, digest));
-      for (const digest of toAll) if (exclude.has(digest)) excludedEntries.set(digest, treeReference(to.root, node.path, digest));
+      for (const digest of fromAll) if (exclude.has(digest)) excludedEntries.set(digest, fedFrom?.objects.has(digest) ? `rec:${digest}` : treeReference(from.root, node.path, digest));
+      for (const digest of toAll) if (exclude.has(digest)) excludedEntries.set(digest, fedTo?.objects.has(digest) ? `rec:${digest}` : treeReference(to.root, node.path, digest));
       if (full || changedPaths <= page.offset) continue;
       const fromAttached = fromAll.filter((d) => !exclude.has(d));
       const toAttached = toAll.filter((d) => !exclude.has(d));
@@ -931,10 +1001,12 @@ export class KnowledgeViews {
       ] as const) {
         for (const digest of digests) {
           const held = named.get(digest) ?? additions.get(digest);
-          if (held !== undefined && (held.root === to.root || root === from.root)) continue;
-          const content = held?.content ?? (await this.#content(list.get(digest)?.row ?? null, digest));
+          const fed = fedRow(digest);
+          // A fed case is cited by its claim record whichever root or path lists it, so one already held is not cited again.
+          if (held !== undefined && (fed !== undefined || held.root === to.root || root === from.root)) continue;
+          const content = held?.content ?? fed?.content ?? (await this.#content(list.get(digest)?.row ?? null, digest));
           if (content === null) continue;
-          const next = sized(digest, { content, root, path: node.path });
+          const next = sized(digest, { content, root, path: node.path, ...(fed?.reference ? { reference: fed.reference } : {}) });
           size += next.bytes - (held?.bytes ?? 0);
           additions.set(digest, next);
         }
@@ -951,7 +1023,7 @@ export class KnowledgeViews {
     }
     // An entry named only on the earlier side of the kept paths is cited in the later root when it is there at another path
     // (its first path there); only the rows of those entries' kinds are read, until every one is found.
-    const earlierOnly = new Map([...named].filter(([, value]) => value.root === from.root));
+    const earlierOnly = new Map([...named].filter(([, value]) => value.root === from.root && value.reference === undefined));
     if (earlierOnly.size > 0 && toComposition !== null && from.root !== to.root) {
       const kinds = new Set([...earlierOnly.values()].map((value) => value.content.kind));
       for await (const row of toComposition.rows(kinds)) {
@@ -974,6 +1046,11 @@ export class KnowledgeViews {
       if (syntaxOnly > 0) notes.push(`${syntaxOnly} 个路径的目录成员只有说明性内容（参数说明、条目摘要）或签名顺序的差异，不算变更`);
       if (attachedFields !== null) notes.push(`附着的${attached.map((k) => labelOf('entry_kind', k)).join('、')}条目只带字段 ${attachedFields.join('、')}（attached_fields 参数），陈述为空；变更的条目不受影响`);
       if (from.root === to.root) notes.push(`两个构建用的是同一个根 ${to.root}，没有版本差`);
+      for (const [side, fed] of [[from, fedFrom], [to, fedTo]] as const) {
+        if (fed === null) continue;
+        if (fed.unattributed > 0) notes.push(`构建 ${side.build} 的喂入用例有 ${fed.unattributed} 个缺完整的命令身份（有步骤没解析成命令），不知道它们用没用到有变化的命令，没有列在任何变化路径上；这是未知，不是没有。下一步：核对锁定命令树或补完整命令后重读`);
+        if (fed.conflicting > 0) notes.push(`构建 ${side.build} 的喂入用例有 ${fed.conflicting} 个的文档写了不止一条版本线，版本层有冲突，没有列在任何变化路径上；下一步由来源维护者核对目录后重读`);
+      }
       for (const side of [from, to]) if (side.seedlingNote && !notes.includes(side.seedlingNote)) notes.push(side.seedlingNote);
       const missingAttachedOverall: EntryKind[] = [];
       {
@@ -1000,7 +1077,7 @@ export class KnowledgeViews {
       const entries: Record<string, ViewEntry> = {};
       for (const digest of digests) {
         const value = named.get(digest) as Named;
-        entries[digest] = viewEntry(digest, value.content, value.root, value.path);
+        entries[digest] = viewEntry(digest, value.content, value.root, value.path, false, value.reference);
       }
       const mainDone = !full && count === kept.length;
       let nextOffset=items.length ? items.at(-1)!.position+1 : page.offset;
@@ -1679,7 +1756,12 @@ export class KnowledgeViews {
       if (reader === undefined) return null;
       const handle = await this.#packs.productById(product) ?? await this.#packs.productByName(product);
       if (handle === null) return null;
-      if(reader===this.#context.feeding){const at=await resolveOnce(request.type==='impact'?request.to:request.build);if('absent' in at||!await seedlingOfRoot(this.#context,product,at.root))return null;}
+      if(reader===this.#context.feeding){
+        // The layer is read when a root of the question is a seedling: the one build of a case view, either side of a version difference.
+        let seeded=false;
+        for(const name of request.type==='impact'?[request.from,request.to]:[request.build]){const at=await resolveOnce(name);if(!('absent' in at)&&await seedlingOfRoot(this.#context,product,at.root)){seeded=true;break;}}
+        if(!seeded)return null;
+      }
       const offset = context.feeding_offset?.offset??(context.run === undefined || context.run === null ? null : await reader.frozenOffset(context.run));
       if(context.run&&offset===null)throw new KnowledgeError('旧运行缺少冻结的喂入序号；另开运行以冻结树苗和喂入层，不能用最新序号冒充历史',{code:'REFERENCE_UNRESOLVED'});
       const cut=await reader.cut(handle.product.id, offset,context.principal);
@@ -1946,7 +2028,7 @@ export function viewReader(views: KnowledgeViews): ExternalReaderPort {
 export function routeKnowledgeViews(views: ExternalReaderPort, other: ExternalReaderPort): ExternalReaderPort {
   const ours = (id: string): boolean => typeof id === 'string' && id.startsWith(`${VIEW_SYSTEM}:`);
   return {
-    accepts: (id: string) => (ours(id) ? views.accepts(id) : other.accepts(id)),
+    accepts: (id: string, context?: ExternalReadContext) => (ours(id) ? views.accepts(id, context) : other.accepts(id, context)),
     read: (id: string, context: ExternalReadContext) => (ours(id) ? views.read(id, context) : other.read(id, context)),
   };
 }

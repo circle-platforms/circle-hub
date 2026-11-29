@@ -1,7 +1,7 @@
 // Entirely synthetic original contract, roles, tree and bed. No runtime implementation is imported or executed.
 import {entry,runtimeDocument,profileDocument} from './runtime.ts';
 import {signTypedRuntime} from './typed-fixtures.ts';
-import {MANIFEST_DOC} from '../functions/test-support.ts';
+import {MANIFEST_DOC,packObjectRef,packObjects,withSubjectDocs} from '../functions/test-support.ts';
 import {parseRuntimeContract} from '../functions/runtime-contract.ts';
 import {parseProfile} from '../functions/profile.ts';
 import {parseManifest} from '../functions/manifest.ts';
@@ -34,7 +34,17 @@ export function fixture(){
  const contract=parseRuntimeContract(contractDoc);if(!contract.ok)throw new Error(JSON.stringify(contract.problems));const beds=parseManifest(inventory);if(!beds.ok)throw new Error('synthetic inventory invalid');const profile=parseProfile(profileDoc,contract.contract,beds.beds);if(!profile.ok)throw new Error(JSON.stringify(profile.problems));
  const manifest_sha256=createHash('sha256').update(JSON.stringify(inventory)).digest('hex');
  const fields={bed_services:inventory.beds[0].services,autoid:'SYN-BLOCK-1',title:'合成 ORBIT/COMET 用例',path:['合成文档','合成分组','合成 ORBIT/COMET 用例'],priority:'2',steps:[{text:'合成作者步骤'}],expected_nodes:[{reference:EXPECTED_REF,text:EXPECTED,declaration:{op:'abs_found',literal:EXPECTED}}],command_catalog:catalog,manifest_sha256};
- const subject=(data:unknown,extra={})=>({subject:{item:'synthetic-case',location:EXPECTED_REF,data,contract:contractDoc,profile:profileDoc,manifest:inventory,manifest_sha256,bed_services:fields.bed_services,case_texts:[],criteria:[],expected_nodes:fields.expected_nodes,command_catalog:catalog,...extra}});
+ const baseObjects=packObjects([['contract',contractDoc],['profile',profileDoc],['inventory',inventory]]);
+ const baseRefs={contract:packObjectRef('contract',contractDoc).ref,profile:packObjectRef('profile',profileDoc).ref,manifest:packObjectRef('inventory',inventory).ref};
+ const subject=(data:unknown,extra:Record<string,unknown>={})=>{
+  const {contract:cDoc,profile:pDoc,manifest:mDoc,...rest}=extra;
+  const base={subject:{item:'synthetic-case',location:EXPECTED_REF,data,...baseRefs,manifest_sha256,bed_services:fields.bed_services,case_texts:[],criteria:[],expected_nodes:fields.expected_nodes,command_catalog:catalog,...rest} as Record<string,any>,objects:{...baseObjects}};
+  const docs:{contract?:unknown;profile?:unknown;manifest?:unknown}={};
+  if(Object.hasOwn(extra,'contract'))docs.contract=cDoc;
+  if(Object.hasOwn(extra,'profile'))docs.profile=pDoc;
+  if(Object.hasOwn(extra,'manifest'))docs.manifest=mDoc;
+  return Object.keys(docs).length?withSubjectDocs(base,docs):base;
+ };
  return {contractDoc,profileDoc,inventory,catalog,contract:contract.contract,profile:profile.profile,fields,subject,manifest_sha256};
 }
 export function positiveBlocks():Record<string,PlanSlots>{

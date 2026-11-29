@@ -59,7 +59,7 @@ mkdir -p "$CIRCLE_HUB_DATA_DIR"
   "schema": "deployment@2",
   "packs": [
     {
-      "ref": "test-bed@1.4.2",
+      "ref": "test-bed@1.4.5",
       "directory": "../../packs/workflow/test-bed"
     }
   ],
@@ -195,7 +195,7 @@ chmod -R u+w /tmp/ch-quickstart/d && rm -rf /tmp/ch-quickstart
 
 | 包类型 | 发布命令 | 发布后必须做的生效动作 |
 |---|---|---|
-| 通用技能（`skill`） | `./bin/circle-hub pack publish packs/skill/mindmap-format --stage` | `./bin/circle-hub pack install mindmap-format@…` |
+| 通用技能（`skill`） | `./bin/circle-hub pack publish packs/skill/mindmap-format --stage` | 第一次：`./bin/circle-hub pack install mindmap-format@…`；已经安装的技能，发布更高的版本时安装随之换到新版本 |
 | 产品知识来源（`product`） | `./bin/circle-hub pack publish packs/product/famx --stage` | `./bin/circle-hub pack activate famx` |
 | 业务系统接入（`system`） | `./bin/circle-hub pack publish packs/system/plm --stage` | 实例化资源、写入密钥并 `resource assign` |
 

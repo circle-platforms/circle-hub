@@ -16,10 +16,10 @@
             "池管理"
           ],
           "title": "设置池 c1 的探测间隔",
-          "draft_partition": "delivered",
+          "draft_partition": "accepted",
           "draft_findings": [
             {
-              "reference": "rec:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb#/partitions/delivered/0/requirements/2/claims/0",
+              "reference": "rec:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb#/partitions/accepted/0/requirements/2/claims/0",
               "code": "coverage_gap",
               "rank": "major",
               "text": "初评的发现",
@@ -53,7 +53,7 @@
                 }
               ],
               "data": {
-                "finding": "rec:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb#/partitions/delivered/0/requirements/2/claims/0"
+                "finding": "rec:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb#/partitions/accepted/0/requirements/2/claims/0"
               }
             }
           ]
@@ -70,10 +70,10 @@
             "池管理"
           ],
           "title": "设置池 c2 的探测间隔",
-          "draft_partition": "delivered",
+          "draft_partition": "accepted",
           "draft_findings": [
             {
-              "reference": "rec:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb#/partitions/delivered/1/requirements/2/claims/0",
+              "reference": "rec:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb#/partitions/accepted/1/requirements/2/claims/0",
               "code": "negative_gap",
               "rank": "critical",
               "text": "初评的发现",
@@ -98,7 +98,7 @@
     ],
     "cross_item": [
       {
-        "nature": "judgment",
+        "epistemic": "model_judgment",
         "statement": "结论 PASS",
         "grounds": [],
         "code": "PASS",
@@ -108,7 +108,7 @@
   },
   "expect": [
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "case-review-verify.pass_with_unverified",
       "item": "sample:c1"
     }

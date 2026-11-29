@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "runner-workbook",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "kind": "skill",
   "title": "运行器工作簿",
   "description": "读写自动化运行器的用例工作簿：填运行器模板、确定性打包、G 列语法、回读模型。工作流内嵌使用，不判断内容",
@@ -20,6 +20,11 @@
       "path": "functions/modules/workbook-writer/g-syntax.ts",
       "sha256": "6a0027369719d5d1149a206c20a4ed03ce74121350eb213cb3e995521041da39",
       "size": 6342
+    },
+    {
+      "path": "functions/modules/workbook-writer/workbook-rows.ts",
+      "sha256": "33f42d34183253d79ea92b0d5fdc61e485a580410c77bb9cf924c1341b200912",
+      "size": 5377
     },
     {
       "path": "functions/modules/workbook-writer/workbook-template.ts",

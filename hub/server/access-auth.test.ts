@@ -66,7 +66,7 @@ test('authenticateAccessOnly accepts an access token identity', async () => {
   });
 });
 
-test('requireAccessBearer is removed and requireDirectAccessBearer accepts direct and bot-scoped tokens while returning BOT_UNAUTHENTICATED on 401 and BOT_CLIENT_FORBIDDEN on 403', async () => {
+test('requireAccessBearer is removed and requireDirectAccessBearer accepts direct and OAuth access tokens while returning BOT_UNAUTHENTICATED on 401 and BOT_CLIENT_FORBIDDEN on 403 for console sessions', async () => {
   assert.equal('requireAccessBearer' in accessAuth, false);
   const { requireDirectAccessBearer, botError } = accessAuth;
   assert.equal(typeof requireDirectAccessBearer, 'function');
@@ -74,7 +74,7 @@ test('requireAccessBearer is removed and requireDirectAccessBearer accepts direc
 
   assert.equal(canAccessBot({ client_id: null, scope: [] }), true);
   assert.equal(canAccessBot({ client_id: 'cli_oauth_1', scope: ['bot'] }), true);
-  assert.equal(canAccessBot({ client_id: 'cli_oauth_1', scope: [] }), false);
+  assert.equal(canAccessBot({ client_id: 'cli_oauth_1', scope: [] }), true);
 
   const principals = {
     authenticateAccessToken: async (authorization: string | null | undefined) => {
@@ -90,7 +90,7 @@ test('requireAccessBearer is removed and requireDirectAccessBearer accepts direc
   let gateEnabled = true;
   const botGate: accessAuth.BotGate = {
     enabled: async () => gateEnabled,
-    disabledBody: () => botError('BOT_DISABLED', '机器人模型尚未启用', '请管理员在控制台配置并启用机器人模型后重试'),
+    disabledBody: () => botError('BOT_DISABLED', '机器人尚未启用', '请管理员在控制台「Bot 管理」页配置模型并启用当前成员后重试'),
   };
 
   const direct = fakePair('Bearer direct');
@@ -100,15 +100,8 @@ test('requireAccessBearer is removed and requireDirectAccessBearer accepts direc
   assert.deepEqual(await requireDirectAccessBearer(oauthBot.req, oauthBot.res, principals, botGate), admin);
 
   const oauth = fakePair('Bearer oauth');
-  assert.equal(await requireDirectAccessBearer(oauth.req, oauth.res, principals, botGate), null);
-  assert.equal(oauth.result().status, 403);
-  assert.equal(oauth.result().headers['www-authenticate'], BOT_INSUFFICIENT_SCOPE_HEADER);
+  assert.deepEqual(await requireDirectAccessBearer(oauth.req, oauth.res, principals, botGate), admin);
   assert.equal(BOT_INSUFFICIENT_SCOPE_HEADER, 'Bearer error="insufficient_scope", scope="bot"');
-  assert.equal(oauth.result().json.code, 'BOT_CLIENT_FORBIDDEN');
-  assert.match(oauth.result().json.message, /^无权限：/);
-  assert.match(oauth.result().json.message, /允许这个客户端使用我的机器人/);
-  assert.ok(!String(oauth.result().json.message).includes('个人助手'));
-  assert.ok(String(oauth.result().json.message).includes('机器人'));
 
   const consoleTok = fakePair('Bearer console');
   assert.equal(await requireDirectAccessBearer(consoleTok.req, consoleTok.res, principals, botGate), null);
@@ -146,29 +139,16 @@ test('requireAccessBearer is removed and requireDirectAccessBearer accepts direc
   assert.equal(disabledMissing.result().json.code, 'BOT_UNAUTHENTICATED');
 
   const disabledOAuth = fakePair('Bearer oauth');
-  assert.equal(await requireDirectAccessBearer(disabledOAuth.req, disabledOAuth.res, principals, botGate), null);
-  assert.equal(disabledOAuth.result().status, 503);
-  assert.equal(disabledOAuth.result().headers['www-authenticate'], undefined);
-  assert.equal(disabledOAuth.result().json.code, 'BOT_DISABLED');
-  assert.equal(
-    disabledOAuth.result().json.message,
-    '暂时不可用：机器人模型尚未启用。请管理员在控制台配置并启用机器人模型后重试。',
-  );
-
-  gateEnabled = true;
-  const enabledOAuth = fakePair('Bearer oauth');
-  assert.equal(await requireDirectAccessBearer(enabledOAuth.req, enabledOAuth.res, principals, botGate), null);
-  assert.equal(enabledOAuth.result().status, 403);
-  assert.equal(enabledOAuth.result().headers['www-authenticate'], BOT_INSUFFICIENT_SCOPE_HEADER);
-  assert.equal(enabledOAuth.result().json.code, 'BOT_CLIENT_FORBIDDEN');
+  assert.deepEqual(await requireDirectAccessBearer(disabledOAuth.req, disabledOAuth.res, principals, botGate), admin);
 
   // F2: botError default fallback and situational override behavior
   const defaultErr = botError('BOT_DISABLED');
   assert.equal(defaultErr.code, 'BOT_DISABLED');
-  assert.equal(defaultErr.message, '暂时不可用：机器人尚未配置启用。请管理员在控制台配置机器人模型后重试。');
+  assert.match(defaultErr.message, /^暂时不可用：/);
+  assert.match(defaultErr.message, /Bot 管理/);
 
   const factOnlyErr = botError('BOT_DISABLED', '自定义事实');
-  assert.equal(factOnlyErr.message, '暂时不可用：自定义事实。请管理员在控制台配置机器人模型后重试。');
+  assert.match(factOnlyErr.message, /^暂时不可用：自定义事实。/);
 
   const customNextErr = botError('BOT_CLIENT_FORBIDDEN', '缺少有效来源', '请核对请求来源后重试');
   assert.equal(customNextErr.message, '无权限：缺少有效来源。请核对请求来源后重试。');

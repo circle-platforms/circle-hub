@@ -37,6 +37,8 @@ export const teamPath = (memberId?: string): string => (memberId === undefined ?
 export const teamsPath = (): string => '/console/teams';
 export const teamDetailPath = (teamId: string): string => `/console/teams/${enc(teamId)}`;
 export const settingsPath = (): string => '/console/settings';
+export const botPath = (): string => '/console/bot';
+export const componentsPath = (): string => '/console/components';
 export const rebuildPath = (): string => '/console/rebuild';
 export const rebuildAuthorizePath = (): string => '/console/rebuild/authorize';
 export const rebuildPreviewPath = (): string => '/console/rebuild/preview';

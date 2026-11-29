@@ -11,8 +11,9 @@ import {hubProblems,unique} from './testing/hub-answer.ts';
 import {lockedTreeOf} from './testing/locked-tree.ts';
 import {fixture,cleanup,catalog,policy} from './testing/inverse-alternatives.ts';
 import {runtimeDigest} from './functions/runtime-contract.ts';
-import {PROFILE_DOC,MANIFEST_DOC,AUTOID,goodData} from './functions/test-support.ts';
+import {PROFILE_DOC,MANIFEST_DOC,AUTOID,goodData,packObjects} from './functions/test-support.ts';
 import {checkPlanObject} from './tools/check-plan.ts';
+import { readObjectByRef } from './functions/text.ts';
 
 type Doc=Record<string,any>;
 type Step=Parameters<typeof fixture>[0][number];
@@ -23,12 +24,14 @@ const clearAll={words:['clear','demo','all'],signatures:[{id:'1',reference:`src:
 const ENTRIES=[...catalog.entries.map(entry=>({words:entry.words,signatures:entry.signatures})),clearAll];
 const POLICY={...structuredClone(policy),read_only:[...policy.read_only,'/commands/clear']};
 const CONTRACT=(()=>{
- const doc=structuredClone(fixture([]).subject.contract) as Doc;
+ const f=fixture([]);
+ const doc=structuredClone(readObjectByRef(f.objects,f.subject.contract)) as Doc;
  doc.cleanup={source:'fixture/clear',sha256:'a'.repeat(64),objects:['widget-seat'],rules:[{prefixes:['demo'],clears:['clear demo all']}]};
  doc.effects.effect_0.command_scope.push('/commands/clear');
  doc.contract_sha256=runtimeDigest(doc);
  return doc;
 })();
+const OBJECTS=packObjects([['contract',CONTRACT],['profile',PROFILE_DOC],['inventory',MANIFEST_DOC]]);
 
 const VARIANTS:Array<[string,Step[],string|null]>=[
  ['a switch turned on and never off',['demo switch on'],'demo switch off'],
@@ -74,7 +77,7 @@ describe('check-plan against the real Hub: the cleanup a declared pair owes',{sk
   const answer=await hub.service.submitResult(hub.alice,{run:run.run,model:'synthetic-model',items} as never,call());
   assert.ok(hub.knowledge.selectedCatalogReads>0&&hub.knowledge.fullCatalogReads===0,'the engine reads the catalog through the selection of the check');
   for(const [index,[label,,owed]] of VARIANTS.entries()){
-   const item=run.items[index].id,local=checkPlanObject('plan.json',items[index],frozen,tree),hubSide=hubProblems(answer,item,index);
+   const item=run.items[index].id,local=checkPlanObject('plan.json',items[index],frozen,tree,undefined,undefined,OBJECTS),hubSide=hubProblems(answer,item,index);
    assert.deepEqual(hubSide.structure,[],label);
    assert.deepEqual(unique(local.problems),unique(hubSide.checks),`${label}: check-plan says what the Hub says`);
    assert.equal(local.ok,hubSide.checks.length===0,label);

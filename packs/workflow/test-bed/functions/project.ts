@@ -39,6 +39,7 @@ interface Slot {
   slot: string;
   model: unknown;
   sha256?: unknown;
+  meta?: Record<string, unknown> | null;
 }
 
 type LeaseRequest = OwnershipRequest | { op?: Extract<LeaseOp,'acquire'>; keys:string[] } | { op:Extract<LeaseOp,'release'>; keys:string[] };
@@ -95,6 +96,13 @@ export default function project(input: unknown): Out | Failure {
     );
   }
   const beds = manifest.beds;
+  const allowedPrefixes = isRecord(slot.meta) && Array.isArray(slot.meta.authorized_prefixes)
+    ? slot.meta.authorized_prefixes.filter((value): value is string => typeof value === 'string')
+    : null;
+  const forceReleasePrefixes = isRecord(slot.meta) && Array.isArray(slot.meta.force_release_prefixes)
+    ? slot.meta.force_release_prefixes.filter((value): value is string => typeof value === 'string')
+    : null;
+  const visibleBeds = allowedPrefixes !== null ? beds.filter((bed) => allowedPrefixes.includes(`bed/${bed.name}/`)) : beds;
   const context = isRecord(params.context) ? params.context : {};
   const frozenLeases = isRecord(context.leases) ? (context.leases as unknown as FrozenLeases) : undefined;
   const now = typeof frozenLeases?.now === 'string' ? frozenLeases.now : new Date(0).toISOString();
@@ -122,6 +130,8 @@ export default function project(input: unknown): Out | Failure {
       inventory,
       observations,
       leases: { now, entries: frozenLeases?.entries ?? [], registrations: frozenLeases?.registrations ?? [] },
+      ...(allowedPrefixes !== null ? { authorized_prefixes: allowedPrefixes } : {}),
+      ...(forceReleasePrefixes !== null ? { force_release_prefixes: forceReleasePrefixes } : {}),
       ...(surface ? { surface: context.surface, probes: context.probes } : {}),
     },
   ];
@@ -131,8 +141,8 @@ export default function project(input: unknown): Out | Failure {
   }
 
   if (action === 'search') {
-    const fields = searchFields(beds, normalized.need, leases, now, installs, frozenLeases);
-    const gap = unmatchedBuild(beds, normalized.need, leases, now, installs);
+    const fields = searchFields(visibleBeds, normalized.need, leases, now, installs, frozenLeases);
+    const gap = unmatchedBuild(visibleBeds, normalized.need, leases, now, installs);
     if (gap) warnings.push({ code: 'test-bed.no_matching_build', message: `${gap.missing}。下一步：${gap.fix}` });
     return {
       items: fields.map((f) => ({
@@ -147,7 +157,7 @@ export default function project(input: unknown): Out | Failure {
     };
   }
   if (action === 'facts') {
-    const fields = factsFields(beds, installs, frozenLeases, surface);
+    const fields = factsFields(visibleBeds, installs, frozenLeases, surface);
     return {
       items: fields.map((f) => ({
         id: f.bed,
@@ -185,7 +195,7 @@ export default function project(input: unknown): Out | Failure {
     };
   }
   if(action==='register'||action==='unregister'||action==='force_release'){
-    const planned=ownershipPlan(beds,normalized,frozenLeases);
+    const planned=ownershipPlan(beds,normalized,frozenLeases,forceReleasePrefixes);
     if(!planned.ok)return failure(planned.failure.code,planned.failure.message,planned.failure.fix);
     return {items:[{id:planned.fields.bed,label:planned.fields.bed,summary:planned.fields.conclusion,location:locationOf(slot.model,planned.fields.bed),fields:planned.fields}],groups:[{...groups[0],lease_requests:[planned.request]}],warnings,lease_requests:[planned.request]};
   }
@@ -211,7 +221,7 @@ export default function project(input: unknown): Out | Failure {
     };
   }
   // acquire
-  const planned = acquirePlan(beds, normalized.need, normalized.bed, normalized.addresses, leases, now, installs);
+  const planned = acquirePlan(visibleBeds, normalized.need, normalized.bed, normalized.addresses, leases, now, installs);
   if (!planned.ok) {
     // A refusal about a named bed rests on that bed's fragment of the frozen inventory.
     const named = normalized.bed !== null && beds.some((bed) => bed.name === normalized.bed) && typeof slot.sha256 === 'string';

@@ -30,7 +30,7 @@ function summarize(model: unknown, parameters: unknown = {}): { summary: Summary
   const subject = buildSubject({ items: projected.items, context: { groups: projected.groups } });
   const outcomes = checkOutcomes('uncovered_changes', subject) as SummaryOutcome[];
   const summary = outcomes[0];
-  assert.equal(summary.verdict, 'support', JSON.stringify(outcomes));
+  assert.equal(summary.verdict, 'pass', JSON.stringify(outcomes));
   assert.equal(summary.item, undefined, '命令差总结是跨条目结论');
   return { summary, outcomes, projected };
 }

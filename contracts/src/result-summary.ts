@@ -3,17 +3,20 @@
 // (issue 200). The summary is projected from the result when the result is stored and never changes it: the result stays
 // the authority, and a result with no summary is read as before.
 import { z } from 'zod';
-import { AcceptanceSchema, DynamicTerminalSchema, LayerSchema, ReasonSchema, StaticTerminalSchema, TaskResultSchema } from '../generated/vocabulary.ts';
+import { AcceptanceSchema, DeliveryDispositionSchema, LayerSchema, ReasonSchema, RunPhaseSchema, VerdictSchema } from '../generated/vocabulary.ts';
 import { RunId, Sha256 } from './common.ts';
 import { Ground } from './reference.ts';
+import { VerdictSummary } from './validation.ts';
 
 /** What a result comes to when it is the one that counts for its run: the figures a list row and the overview show. */
 export const ResultStatistics = z.strictObject({
-  result: TaskResultSchema,
-  pending: z.number().int().nonnegative().describe('delivered requirements still pending or with an unknown terminal'),
+  phase: RunPhaseSchema,
+  disposition: DeliveryDispositionSchema.optional(),
+  summary: VerdictSummary,
+  pending: z.number().int().nonnegative().describe('accepted requirements still inconclusive, none, or unconfirmed'),
   checks: z.array(z.strictObject({
     layer: LayerSchema,
-    terminal: z.union([StaticTerminalSchema, DynamicTerminalSchema]),
+    verdict: VerdictSchema,
     unknown: z.boolean(),
     count: z.number().int().positive(),
   })),

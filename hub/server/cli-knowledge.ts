@@ -8,8 +8,9 @@ import { messageOf } from './assemble/errors.ts';
 import { type AssembledHub } from './assemble/hub.ts';
 import { CliError, UsageError } from './errors.ts';
 import { parse, decided } from './cli-arguments.ts';
+import { flowKindLabel } from '../knowledge/api.ts';
 import type { Session } from './cli-session.ts';
-export const KNOWLEDGE_USAGE = 'knowledge sync --product <产品> [--line <版本线>] [--dry-run] [--recheck] [--include-unreleased] | seed --product <产品> --line <版本线> [--build <构建>] --basis <一句理由> [--dry-run] | reproject <产品> <版本线> | retract (--entry <记录摘要> | --run <运行> | --object <对象摘要>)… --reason <一行原因> | roots <产品> | diff <根A> <根B> | view <knowledge外部标识> [--only <取值列表>] [--as <管理员>] --out <文件>';
+export const KNOWLEDGE_USAGE = 'knowledge sync --product <产品> [--line <版本线>] [--dry-run] [--recheck] [--include-unreleased] | seed --product <产品> --line <版本线> [--build <构建>] --basis <一句理由> [--dry-run] | reproject <产品> <版本线> | retract (--entry <记录摘要> | --run <运行> | --object <对象摘要>)… --reason <一行原因> | roots <产品> | diff <根A> <根B> | view <knowledge外部标识> [--only <取值列表>] [--as <管理员>] --out <文件> | flows [--json] [--as <管理员>] | flow-set <知识库标识> <personal|public> [--reason <一行原因>]';
 async function productOf(hub: AssembledHub, viewer: Principal, name: string): Promise<ProductHandle> {
   const product = (await hub.packs.productByName(name)) ?? (await hub.packs.productById(name));
   if (product === null || !(await hub.packs.readableProducts(viewer)).has(product.product.id)) {
@@ -226,6 +227,48 @@ export async function knowledgeCommand(session: Session, args: readonly string[]
     for (const path of diff.added) session.out(`+ ${path}`);
     for (const path of diff.removed) session.out(`- ${path}`);
     for (const path of diff.modified) session.out(`~ ${path}`);
+    return 0;
+  }
+  if (sub === 'flows') {
+    const { values } = parse(rest, { json: { type: 'boolean' }, as: { type: 'string' } }, 0);
+    const viewer = await session.viewer(values.as);
+    if (!isAdmin(viewer)) throw new CliError('只有管理员能看成员建了哪些知识库');
+    const hub = await session.hub();
+    const flows = hub.knowledge.flows;
+    if (flows === undefined) throw new CliError('Hub 没有装上自建知识库', '用当前版本装配 Hub 后重试');
+    const rows = await decided(() => flows.listAll(viewer));
+    const kit = await session.records();
+    const names = new Map<string, string>();
+    for (const row of rows) for (const id of [row.maintainer, row.decided_by]) if (id !== null && !names.has(id)) names.set(id, (await kit.principals.get(id))?.name ?? '账户已不存在');
+    const nameOf = (id: string | null): string | null => (id === null ? null : (names.get(id) ?? null));
+    if (values.json === true) {
+      session.out(JSON.stringify(rows.map((row) => ({ ...row, maintainer_name: nameOf(row.maintainer), decided_by_name: nameOf(row.decided_by) }))));
+      return 0;
+    }
+    session.out(`成员建的知识库 ${rows.length} 个：这里只看得到有哪些、谁维护、谁能用，知识库里的内容管理员读不到`);
+    for (const row of rows) {
+      const asked = row.asked_visibility === 'public' && row.visibility !== 'public' ? '；维护人申请设成通用，等管理员决定' : '';
+      session.out([row.id, row.title, `维护人 ${nameOf(row.maintainer) ?? '账户已不存在'}`, flowKindLabel(row.kind), (row.visibility === 'public' ? '通用' : '只给维护人自己用') + asked].join('\t'));
+    }
+    return 0;
+  }
+  if (sub === 'flow-set') {
+    const { values, positionals } = parse(rest, { reason: { type: 'string' } }, 2);
+    const [flow, visibility] = positionals;
+    if (flow === undefined || (visibility !== 'personal' && visibility !== 'public')) throw new UsageError('knowledge flow-set 的第二个参数写 personal（只给维护人自己用）或 public（通用）');
+    const reason = values.reason;
+    if (reason !== undefined && (reason.trim() === '' || reason.includes('\n') || reason.includes('\r') || reason.length > 500)) throw new UsageError('knowledge flow-set 的 --reason 要是一行，不超过 500 字');
+    const admin = await session.admin();
+    const hub = await session.hub();
+    const flows = hub.knowledge.flows;
+    if (flows === undefined) throw new CliError('Hub 没有装上自建知识库', '用当前版本装配 Hub 后重试');
+    const decision = await decided(() => flows.setVisibility(admin, flow, visibility, reason));
+    const kit = await session.records();
+    const maintainer = (await flows.listAll(admin)).find((row) => row.id === flow)?.maintainer;
+    const name = maintainer === undefined ? '账户已不存在' : ((await kit.principals.get(maintainer))?.name ?? '账户已不存在');
+    const words = (value: string): string => (value === 'public' ? '通用' : '只给维护人自己用');
+    session.out(`知识库 ${flow}（维护人 ${name}）现在${words(decision.visibility)}；原来是${words(decision.before)}。`);
+    session.out(decision.visibility === 'public' ? '大家按各自读产品的权限读得到、问得到它，里面的内容也就公开了；要收回，再用 flow-set 设成 personal。' : '只有维护人自己读得到、问得到它，管理员也读不到里面的内容。');
     return 0;
   }
   throw new UsageError(`knowledge 的子命令：${KNOWLEDGE_USAGE}`);

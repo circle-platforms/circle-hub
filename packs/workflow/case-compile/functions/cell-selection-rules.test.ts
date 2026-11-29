@@ -27,17 +27,17 @@ for(const [label,value] of [['one space',' '],['a tab','\t'],['spaces around an 
 test(`separator ${label} is refused at its own field with its value and the G rule, not the ordinary single-line text`,()=>{
  const input=separator(value),gaps=gapsOf(input),own=gapAt(gaps,'/blocks/1/table/separator');
  assert.equal(gaps.length,1,JSON.stringify(gaps));assert.equal(own.length,1,JSON.stringify(gaps));
- const [gap]=own;assert.equal(gap.verdict,'refute');
+ const [gap]=own;assert.equal(gap.verdict,'fail');
  assert.ok(gap.message.includes(JSON.stringify(value)),gap.message);assert.match(gap.message,/首尾带空白/);assert.match(gap.message,/去掉首尾/);
  for(const piece of GENERIC_TEXT.slice(0,2))assert.ok(!gap.message.includes(piece),`${piece}：${gap.message}`);
  const text=authorityRecovery(gaps);assert.ok(text.includes('/table/separator'),text);assert.ok(text.includes(JSON.stringify(value)),text);
- const outcome=checkContractShape(input.subject(input.slots)).find(row=>row.verdict==='refute')!;assert.ok(outcome);assert.equal((outcome as any).pointer,'/data/blocks/1/table/separator');
+ const outcome=checkContractShape(input.subject(input.slots)).find(row=>row.verdict==='fail')!;assert.ok(outcome);assert.equal((outcome as any).pointer,'/data/blocks/1/table/separator');
 });
 
 test('a separator is judged by the cell rules alone, whatever the ordinary value policy says about its neighbours',()=>{
  for(const legal of [':','|','=','+','::','->','{{','}}','a b','é','x=y','1a','_']){
   const input=separator(legal),gaps=gapsOf(input);assert.deepEqual(gaps,[],legal);
-  const outcomes=checkContractShape(input.subject(input.slots));assert.ok(outcomes.every(row=>row.verdict==='support'),legal+JSON.stringify(outcomes));
+  const outcomes=checkContractShape(input.subject(input.slots));assert.ok(outcomes.every(row=>row.verdict==='pass'),legal+JSON.stringify(outcomes));
   const read=readWorkbook(coreModel(generateWorkbook(input)),input);assert.ok(read.ok,legal+JSON.stringify(read));
  }
 });
@@ -51,7 +51,7 @@ test('every separator the cell rules accept reaches the workbook, and every refu
   const gaps=gapsOf(input),own=gapAt(gaps,'/blocks/1/table/separator');
   if(lost)assert.equal(own.length,1,JSON.stringify([value,gaps]));
   if(own.length){assert.ok(own.every(gap=>gap.message.includes(JSON.stringify(value))),JSON.stringify([value,own]));continue;}
-  const refused=checkContractShape(input.subject(input.slots)).filter(row=>row.verdict==='refute');
+  const refused=checkContractShape(input.subject(input.slots)).filter(row=>row.verdict==='fail');
   assert.ok(!lost,`${JSON.stringify(value)} reached the later G stage: ${JSON.stringify(refused)}`);
  }
 });
@@ -64,8 +64,8 @@ for(const [label,value,why] of READ_DIFFERENTLY)
 test(`separator ${label} is refused at its own field: the runner would not read it as written`,()=>{
  const input=separator(value),gaps=gapsOf(input),own=gapAt(gaps,'/blocks/1/table/separator');
  assert.equal(gaps.length,1,JSON.stringify(gaps));assert.equal(own.length,1,JSON.stringify(gaps));
- assert.equal(own[0].verdict,'refute');assert.ok(own[0].message.includes(JSON.stringify(value)),own[0].message);assert.match(own[0].message,why);assert.match(own[0].message,/下一步/);
- const outcome=checkContractShape(input.subject(input.slots)).find(row=>row.verdict==='refute')!;assert.ok(outcome,'the Hub check refuses it too');assert.equal((outcome as any).pointer,'/data/blocks/1/table/separator');
+ assert.equal(own[0].verdict,'fail');assert.ok(own[0].message.includes(JSON.stringify(value)),own[0].message);assert.match(own[0].message,why);assert.match(own[0].message,/下一步/);
+ const outcome=checkContractShape(input.subject(input.slots)).find(row=>row.verdict==='fail')!;assert.ok(outcome,'the Hub check refuses it too');assert.equal((outcome as any).pointer,'/data/blocks/1/table/separator');
 });
 
 const PIN_READ_DIFFERENTLY:Array<[string,string,RegExp]>=[
@@ -76,8 +76,8 @@ for(const [label,value,why] of PIN_READ_DIFFERENTLY)
 test(`a condition constant with ${label} is refused at its own field: the runner would not read it as written`,()=>{
  const input=recipe(block=>{block.select={where:[{column:1,value}]};}),gaps=gapsOf(input),own=gapAt(gaps,'/blocks/1/select/where/0/value');
  assert.equal(gaps.length,1,JSON.stringify(gaps));assert.equal(own.length,1,JSON.stringify(gaps));
- assert.equal(own[0].verdict,'refute');assert.ok(own[0].message.includes(JSON.stringify(value)),own[0].message);assert.match(own[0].message,why);assert.match(own[0].message,/下一步/);
- const outcome=checkContractShape(input.subject(input.slots)).find(row=>row.verdict==='refute')!;assert.ok(outcome,'the Hub check refuses it too');assert.equal((outcome as any).pointer,'/data/blocks/1/select/where/0/value');
+ assert.equal(own[0].verdict,'fail');assert.ok(own[0].message.includes(JSON.stringify(value)),own[0].message);assert.match(own[0].message,why);assert.match(own[0].message,/下一步/);
+ const outcome=checkContractShape(input.subject(input.slots)).find(row=>row.verdict==='fail')!;assert.ok(outcome,'the Hub check refuses it too');assert.equal((outcome as any).pointer,'/data/blocks/1/select/where/0/value');
 });
 
 test('what the runner reads as written stays legal in a separator and a condition constant, and reaches the workbook',()=>{
@@ -163,6 +163,6 @@ test('a legal table of every format, header, width and row selector passes every
   const sep=format==='key_value'||columns>1?'|':'';
   const input=recipe(block=>{block.table={format,separator:sep,columns,header};block.column=column;block.select=select;});
   assert.deepEqual(gapsOf(input),[],JSON.stringify([format,header,columns,column,select]));
-  assert.ok(checkContractShape(input.subject(input.slots)).every(row=>row.verdict==='support'),JSON.stringify([format,header,columns,column,select]));
+  assert.ok(checkContractShape(input.subject(input.slots)).every(row=>row.verdict==='pass'),JSON.stringify([format,header,columns,column,select]));
  }
 });

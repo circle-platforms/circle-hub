@@ -87,6 +87,14 @@ changing the four samples the publish tests pin. `functions/facets.test.ts` and 
 view, an unknown-only view, unknown entries with other truncation and a truncated view with neither field;
 `examples/scope.json` illustrates the disclosure.
 
+## Cases that came in through a run (1.8.13)
+
+The impact view attaches the fed cases of a seedling side (`hub/knowledge/README.md`, "The shared `ViewEntry` contract"
+paragraph): a case a member's run read is cited by its claim record, `rec:<digest>`, and carries `autoid` and `priority` as a
+tree case does. `functions/view.ts` reads both reference forms and refuses any other, so a later build whose cases came in
+through runs is in scope as one whose cases a root holds, and a `priorities` filter sees the priority of a fed case instead
+of dropping it as unnumbered.
+
 ## Decisions
 
 1. The pack names no product and no catalog, so a run must not pass `product`, `version` or `build`.

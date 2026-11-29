@@ -2,12 +2,12 @@
   "id": "thresholds_exceeded",
   "source": "author",
   "check": "thresholds",
-  "note": "合成样例：无期望结果占 40.0% 超过上限 5.0%，已判断 6 个中含糊 3 个占 50.0% 超过上限 5.0%，负面用例占 0.0% 低于下限 2.0%——一个分组三个提示档的不通过",
+  "note": "合成样例：无期望结果占 40.0% 超过上限 5.0%，已判断 6 个中含糊 3 个占 50.0% 超过上限 5.0%，负面用例占 0.0% 低于下限 2.0%——一个分组三个提示档的未通过",
   "subject": {
     "items": [
       {
         "id": "10.6.1/WebUI",
-        "location": "src:3e7b711189bd81807db4efa6a494d0e0e77bcacf5c436b5164663f43ebb23778/json@1/p/rows",
+        "location": "src:226f792beae2623f4299e6f2d62cd790ccfa030442c344f4eaed1926b63a8289/json@1/p/rows",
         "fields": {
           "line": "10.6.1",
           "module": "WebUI",
@@ -59,15 +59,15 @@
         {
           "placement": {
             "unplaced": 0,
-            "source": "src:7127126a17c6f74ad21dc0bb35cf21c2a7d4e125624445e47f70ba6f5b9b78c9",
+            "source": "src:856120fcb0138675d2248265c2dc7a898b8ed258c3ac0cc738c397bb5c24b140",
             "skipped": 0,
             "truncated": false
           },
           "product": "famx",
           "build": "Rel_FAMX_10_6_1_57",
-          "root": "88896053e8847222fbfccf724b2b53ef1d7ef1c71c02f6ed9db214579482ecf7",
+          "root": "cb4ff505b45bb9ea932ad10b1749c296df061287f0adaa5eaec5e11653179989",
           "view": {
-            "source": "src:3e7b711189bd81807db4efa6a494d0e0e77bcacf5c436b5164663f43ebb23778",
+            "source": "src:226f792beae2623f4299e6f2d62cd790ccfa030442c344f4eaed1926b63a8289",
             "total": 10,
             "truncated": false,
             "skipped": 0,
@@ -79,19 +79,19 @@
   },
   "expect": [
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "quality-board.missing_expected",
       "item": "10.6.1/WebUI",
       "tier": "advisory"
     },
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "quality-board.vague_expected",
       "item": "10.6.1/WebUI",
       "tier": "advisory"
     },
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "quality-board.negative_share",
       "item": "10.6.1/WebUI",
       "tier": "advisory"

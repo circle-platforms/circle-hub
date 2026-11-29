@@ -20,25 +20,29 @@ import type { ExecutionHost } from '../../../contracts/generated/vocabulary.ts';
 // under the same key is IDEMPOTENCY_MISMATCH. Arguments the records cannot hold are refused before anything is read, and
 // nothing is stored that a record could not hold.
 import { z } from 'zod';
-import { NatureSchema, VerdictSchema, isSourceRole, type SourceRole } from '../../../contracts/generated/vocabulary.ts';
+import { EpistemicSchema, VerdictSchema, isSourceRole, type SourceRole } from '../../../contracts/generated/vocabulary.ts';
 import { Ground } from '../../../contracts/src/reference.ts';
 import type { ProtocolError } from '../../../contracts/src/common.ts';
 import type { KnownBuild } from '../../../contracts/src/product.ts';
 import type { ContextBuild, RequirementTemplate, RunContext, ProjectionOutput } from '../../../contracts/src/pack.ts';
 import { RunRecord, RunSummary, type RequirementSummary, type RunRecordView } from '../../../contracts/src/run.ts';
 import { StartRunInput, type StartRunOutput } from '../../../contracts/src/tools.ts';
-import { partitionCountsOf, type PartitionCounts, type ValidationResult } from '../../../contracts/src/validation.ts';
+import { deliveryCountsOf, type DeliveryCounts, type ValidationResult } from '../../../contracts/src/validation.ts';
 import { CanonicalizationError, RecordsError, AccessError, LimitError, scanContent, canonicalize, newId, type VariableSnapshot, type Principal, type StoredRecord } from '../../records/api.ts';
+import { KnowledgeFlowError, describeFlowOutcome, type FlowManifestOutcome } from '../../knowledge/api.ts';
 import type { CallContext, LoadedWorkflow, Untraced } from '../../ports.ts';
 import { parseReference, prefetchReferences, recReference, resolveReference } from '../../refs/api.ts';
 import type { EngineContext } from './deps.ts';
 import { Refusal, describe, missing, protocolError, unavailable } from './errors.ts';
+import { outOfDateRefusal, outOfDateText, retiredVocabularyOf } from './old-pack.ts';
 import { step } from '../../telemetry/api.ts';
 import { HubReadFailure } from './retry-read.ts';
 import { productionEvaluationInput, evaluate, type Evaluation } from './evaluate.ts';
 import { factClaim, sourceCoverage, rootDigest, strongestRole } from './claims.ts';
 import { buildScope, createResolver } from './exact.ts';
 import { bindInputs } from './inputs.ts';
+import { ownUploadsNamedBy } from './flow-documents.ts';
+import { enrichOwnershipProjectionRefusal, filterManifestInputsForLeases, leaseOwnershipHint, loadEnvironmentAccess, prefixesForKeysAndBed } from './environments.ts';
 import { foreignArtifacts, packIdOf } from './lineage.ts';
 import { bindExpected, projectItems } from './projection.ts';
 import { canSeeRun, canViewRun, identityOf, runOfRecord, sourceReader } from './readers.ts';
@@ -60,7 +64,7 @@ export interface ProductionResult {
   reference: string;
   record: string;
   result: ValidationResult;
-  counts: PartitionCounts;
+  counts: DeliveryCounts;
 }
 
 export interface StartRunDetail {
@@ -80,6 +84,11 @@ export interface StartRunDetail {
    * source was bound): further evidence gaps, as code and Chinese message. At most 100, like the parse action keeps them.
    */
   gaps?: { code: string; message: string }[];
+  /**
+   * What the Hub did on its own account when it accepted the run, in words the caller reads (the knowledge base a run of a
+   * knowledge_flow workflow built, the vectors it stored, the choice it recorded). Only a fresh start has it.
+   */
+  notices?: string[];
 }
 
 export interface StartMode {
@@ -109,7 +118,7 @@ export function hasRulingSummary(record:RunRecord):record is RunRecordView {
   return record.requirements.every(row=>row.rules!==undefined && row.run_interpreters!==undefined);
 }
 export function summaryOf(record: RunRecord, workflow?:Pick<LoadedWorkflow,'pack'|'requirements'|'checks'|'ledger'> & { workflow?: Pick<import('../../../contracts/src/pack.ts').WorkflowFile,'work_class'>; effects?: LoadedWorkflow['effects'] }): RunSummary {
-  const {product_pack_digest:_productPackDigest,command_policy:_commandPolicy,accepted_criteria:_ac,criterion_requests:_cr,criterion_review:_cv,predecessor_access:_pa, runner: _r, host: _h, trigger: _t, configurer: _c, parameters: _p, policy: _po, executors: _e, groups: _g, builds: _b, client_key: _k, request_digest: _d, client_key_expires_at: _x, leases: _l, lease_context: _lc, lease_registrations: _lr, observation_context: _oc, ...summary } = record;
+  const {product_pack_digest:_productPackDigest,command_policy:_commandPolicy,accepted_criteria:_ac,criterion_requests:_cr,criterion_review:_cv,predecessor_access:_pa,private_member_run:_pmr, runner: _r, host: _h, trigger: _t, configurer: _c, parameters: _p, policy: _po, executors: _e, groups: _g, builds: _b, client_key: _k, request_digest: _d, client_key_expires_at: _x, leases: _l, lease_context: _lc, lease_registrations: _lr, observation_context: _oc, ...summary } = record;
   const requirements=record.requirements.map(row=>{
     if(row.rules!==undefined && row.run_interpreters!==undefined)return row;
     const template=workflow?.requirements.find(t=>t.key===row.key);
@@ -140,7 +149,8 @@ export async function contextLeases(ctx: EngineContext, workflow: LoadedWorkflow
   if (!(workflow.workflow.context ?? []).includes('leases')) return null;
   if (!ctx.deps.leases || !ctx.deps.leaseJobs) throw new Refusal([protocolError('SUBMISSION_SCHEMA_VIOLATION','租约或只读作业端口未配置',{path:'/pack',fix:'请管理员配置租约服务和按键只读作业端口后重开运行'})]);
   const prefix=workflow.workflow.leases?.prefix ?? workflow.pack.id+'/';
-  const registered=await ctx.deps.leases.registrations(prefix);
+  const access=await loadEnvironmentAccess(ctx,user,prefix);
+  const registered=access.registrations;
   const rows=(await ctx.deps.leases.view(prefix,true)).entries;
   const jobs=await ctx.deps.leaseJobs(rows.map(row=>row.key));
   const identity=async(id:string)=>{
@@ -150,8 +160,8 @@ export async function contextLeases(ctx: EngineContext, workflow: LoadedWorkflow
   };
   return {now:ctx.now().toISOString(),entries:await Promise.all(rows.map(async row=>({key:row.key,since:row.since,until:row.until,run:row.run,mine:false,
     jobs:jobs.filter(job=>job.key===row.key).map(job=>job.job),
-    ...(user.role==='admin'||registered.some(r=>r.owner===user.id&&row.key.startsWith(r.prefix))?{holder:await identity(row.user)}:{})}))),
-    registrations:await Promise.all(registered.map(async row=>({prefix:row.prefix,mine:row.owner===user.id,...(user.role==='admin'?{owner:await identity(row.owner)}:{})})))};
+    ...(await access.canActOnKey(row.key)?{holder:await identity(row.user)}:{})}))),
+    registrations:await Promise.all(registered.map(async row=>({prefix:row.prefix,mine:row.owner===(access.actor?.id??user.id),...(access.activeAdmin?{owner:await identity(row.owner)}:{})})))};
 }
 
 /**
@@ -193,7 +203,11 @@ async function lineageHolds(ctx: EngineContext, user: Principal, workflow: Loade
   const now = ctx.now();
   for (const key of keys) {
     const row = rows.find((r) => r.key === key);
-    if (!row || row.user !== user.id || !lineage.has(row.run)) refuse('LEASE_UNAVAILABLE', `设备的租约 ${key} 不在这次运行的血缘持有之下，${words.unheld}`, '先预订这台设备，开始这次运行时 predecessor 写预订那次运行的编号');
+    if (!row || row.user !== user.id || !lineage.has(row.run)) {
+      const hint = await leaseOwnershipHint(ctx, user, declared.prefix, prefixesForKeysAndBed(declared.prefix, undefined, keys)).catch(() => null);
+      const fix = hint ? `${hint}；先预订这台设备，开始这次运行时 predecessor 写预订那次运行的编号` : '先预订这台设备，开始这次运行时 predecessor 写预订那次运行的编号';
+      refuse('LEASE_UNAVAILABLE', `设备的租约 ${key} 不在这次运行的血缘持有之下，${words.unheld}${hint ? `（${hint}）` : ''}`, fix);
+    }
     if (row.released || (row.expires_at !== null && Date.parse(row.expires_at) <= now.getTime())) refuse('LEASE_EXPIRED', `设备的租约 ${key} 已释放或过期`, words.again);
   }
   return now;
@@ -251,7 +265,8 @@ export async function grantLeases(
   const now = ctx.now(); const service=ctx.deps.leases;
   const lineage=await lineageOf(ctx,runId,predecessor);
   const rows=await service.holders([...new Set(requests.flatMap(requestKeys))]);
-  const registered=await service.registrations(prefix);
+  const access=await loadEnvironmentAccess(ctx,user,prefix);
+  const registered=access.registrations;
   function refuse(code:ProtocolError['code'],message:string,fix:string):never { throw new Refusal([{code,message,fix}]); }
   // Validate the entire operation list before any irreversible mutation.
   for(const request of requests){
@@ -265,14 +280,17 @@ export async function grantLeases(
     }
     if(request.op==='unregister'){
       const owner=registered.find(row=>row.prefix===request.prefix);
-      if(!owner || user.role!=='admin'&&owner.owner!==user.id)refuse('LEASE_UNAVAILABLE','这个前缀不能由你注销','由主人或管理员带理由注销');
+      if(!owner || !access.activeAdmin&&owner.owner!==(access.actor?.id??user.id))refuse('LEASE_UNAVAILABLE','这个前缀不能由你注销','由主人或管理员带理由注销');
       if((await service.view(request.prefix)).entries.length)refuse('LEASE_UNAVAILABLE','这个前缀还有未释放的租约','先强制释放，或等它释放');
       continue;
     }
     if(request.op==='force_release'){
       if(!request.reason.trim())refuse('LEASE_UNAVAILABLE','强制释放须写理由','reason 写用户原话');
       for(const key of keys){
-        if(user.role!=='admin'&&!registered.some(row=>row.owner===user.id&&key.startsWith(row.prefix)))refuse('LEASE_UNAVAILABLE','这些键不在你登记的前缀下','由主人或管理员带理由强制释放');
+        if(!await access.canActOnKey(key)){
+          const hint=await leaseOwnershipHint(ctx,user,prefix,prefixesForKeysAndBed(prefix,undefined,keys)).catch(()=>null);
+          refuse('LEASE_UNAVAILABLE','这些键不在你登记或获授权使用的范围内'+(hint?'（'+hint+'）':''),(hint?hint+'；':'')+'由主人、获分配成员或管理员带理由强制释放');
+        }
         const row=rows.find(r=>r.key===key);
         if(!row||row.released||(row.expires_at!==null&&Date.parse(row.expires_at)<=now.getTime()))refuse('LEASE_UNAVAILABLE','要强制释放的键没有未释放的租约','重新读取当前占用再决定是否释放');
       }
@@ -296,15 +314,18 @@ export async function grantLeases(
   try{
     for(const request of requests){
       if(request.op==='register'||request.op==='unregister'){
-        const outcome=request.op==='register'?await service.register({prefix:request.prefix,declaredPrefix:prefix,owner:user.id,by:user.id,reason:'用户登记'}):await service.unregister({prefix:request.prefix,by:user.id,admin:user.role==='admin',reason:request.reason});
+        const actorId=access.actor?.id??user.id;
+        const outcome=request.op==='register'?await service.register({prefix:request.prefix,declaredPrefix:prefix,owner:actorId,by:actorId,reason:'用户登记'}):await service.unregister({prefix:request.prefix,by:actorId,admin:access.activeAdmin,reason:request.reason});
         if(!outcome.ok)refuse(outcome.code,outcome.message,'重新读取登记状态，注销前先强制释放，或等它释放');
         done.push({op:request.op,prefix:request.prefix,owner:outcome.owner});
       }
       if(request.op==='force_release'){
-        const outcome=await service.forceRelease({keys:request.keys,by:user.id,reason:request.reason,guard:async()=>{
+        const actorId=access.actor?.id??user.id;
+        const canUseViaExecutor=(await Promise.all(request.keys.map(key=>access.canUseExecutorForKey(key)))).every(Boolean);
+        const outcome=await service.forceRelease({keys:request.keys,by:actorId,reason:request.reason,guard:async()=>{
           const jobs=await ctx.deps.leaseJobs!(request.keys);
           if(jobs.length)refuse('LEASE_UNAVAILABLE','作业 '+jobs.map(job=>job.job).join('、')+' 还没有终态，本地释放停不了网关上的作业','等它结束，或者请管理员用 circle-hub job status 看、用 job dispose 处置');
-        },...(user.role==='admin'?{}:{owner:user.id})});
+        },...(access.activeAdmin||canUseViaExecutor?{}:{owner:actorId})});
         if(!outcome.ok)refuse(outcome.code,outcome.message,'重新读取占用和登记后再决定是否释放');
         done.push({op:'force_release',keys:request.keys,reason:request.reason,until:outcome.until,previous_holders:rows.filter(r=>request.keys.includes(r.key)).map(r=>({key:r.key,run:r.run}))});
       }
@@ -318,10 +339,18 @@ export async function grantLeases(
     for(const request of requests)if(request.op===undefined||request.op==='acquire'){
       const outcome=await service.acquire({keys:request.keys,ttlSeconds:request.ttl_seconds,holder:{user:user.id,run:runId},prefix,maxTtlSeconds:cap});
       if(!outcome.ok){
-        // The refusal names the holding run and when it took the key (B01 grounds), and says when that run is the caller's own.
+        // The refusal names the holding run, when it took the key, and the holder's name for authorized callers (09-2, 14-2).
         const when=outcome.earliestFree?'，最早空闲时刻 '+outcome.earliestFree:'';const holder=outcome.holder;const own=holder!==undefined&&holder.user===user.id;
-        const held=holder===undefined?'':'（持有运行 '+holder.run+'，取得于 '+holder.acquired_at+(own?'，是你自己的运行'+(lineage.has(holder.run)?'，在这次运行的前驱谱系里':''):'')+'）';
-        const fix=outcome.code!=='LEASE_UNAVAILABLE'?'核对租约前缀和期限后重开运行':own?'这个键已在你自己的运行 '+holder!.run+' 名下：计划、核验和派发把 predecessor 写成这个运行（或它的后继），沿用这份租约；要一次取得更多键，先由这个运行的谱系释放，再一起取得':'等持有谱系释放、请主人带理由处置，或改用别的键'+when;
+        let holderName:string|null=null;
+        if(holder!==undefined&&!own){
+          const busyKey=request.keys.find(key=>outcome.message.includes(key))??request.keys[0];
+          if(busyKey&&await access.canActOnKey(busyKey)){
+            const account=await ctx.deps.records.principals?.get(holder.user);
+            if(account)holderName=account.deleted_at?uiLabelOf('account_display_name','deleted_member'):account.name;
+          }
+        }
+        const held=holder===undefined?'':own?'（持有运行 '+holder.run+'，取得于 '+holder.acquired_at+'，是你自己的运行'+(lineage.has(holder.run)?'，在这次运行的前驱谱系里':'')+'）':holderName!==null?'（被 '+holderName+' 的运行 '+holder.run+' 占用，自 '+holder.acquired_at+' 起）':'（持有运行 '+holder.run+'，取得于 '+holder.acquired_at+'）';
+        const fix=outcome.code!=='LEASE_UNAVAILABLE'?'核对租约前缀和期限后重开运行':own?'这个键已在你自己的运行 '+holder!.run+' 名下：计划、核验和派发把 predecessor 写成这个运行（或它的后继），沿用这份租约；要一次取得更多键，先由这个运行的谱系释放，再一起取得':'等持有谱系释放、请授权成员或管理员带理由处置，或改用别的键'+when;
         refuse(outcome.code,outcome.message+held+when,fix);
       }
       acquired.push(...outcome.keys);done.push({lease:outcome.lease,keys:outcome.keys,until:outcome.until});
@@ -404,7 +433,7 @@ function tooLarge(ctx: EngineContext, body: unknown, what: string, path: string)
  */
 async function productionOf(ctx: EngineContext, run: StoredRecord<RunRecord>): Promise<ProductionResult | null> {
   const stored = await resultFor(ctx.deps.records.store, run.body.run, run.digest);
-  return stored === null ? null : { reference: recReference(stored.digest), record: stored.digest, result: stored.body, counts: partitionCountsOf(stored.body.partitions) };
+  return stored === null ? null : { reference: recReference(stored.digest), record: stored.digest, result: stored.body, counts: deliveryCountsOf(stored.body.partitions) };
 }
 
 /** The gap note of a run without items (an empty item set is a legal answer, W01 R[3]): said in the answer, never hidden. */
@@ -540,8 +569,10 @@ async function authorizedStart(
   requestDigest: string,
   variables: VariableSnapshot,
 ): Promise<StartRunDetail> {
-  const workflow = await step('load-workflow', () => ctx.deps.workflows.forUser(user, input.pack,input.pack_space));
+  const workflow = await step('load-workflow', () => ctx.deps.workflows.forUser(user, input.pack,input.pack_space,call.authority).catch((error: unknown) => { throw outOfDateRefusal(error) ?? error; }));
   if (workflow === null || workflow.pack.kind !== 'workflow') throw await packMissing(ctx, user, input.pack, workflow, input.pack_space);
+  const retired = retiredVocabularyOf(workflow);
+  if (retired !== null) { const text = outOfDateText(`${workflow.pack.id}@${workflow.pack.version}`, retired, null); throw new Refusal([protocolError('SUBMISSION_SCHEMA_VIOLATION', text.message, { path: '/pack', fix: text.fix })]); }
   if(isPersonalSpace(workflow.pack.space)&&personalWorkflowProblems(workflow.workflow,workflow.effects).length)throw new Refusal([personalCapabilityError()]);
   const declaration=PublishableRequirementsFile.safeParse({schema:'requirements@1',requirements:workflow.requirements});
   if(!declaration.success){
@@ -621,7 +652,17 @@ async function startFresh(
   let predecessor: StoredRecord<RunRecord> | null = null;
   if (input.predecessor !== undefined) {
     predecessor = await runById(store, input.predecessor);
-    if (predecessor === null || !(workflow.workflow.predecessor_access==='view'?await canViewRun(user,predecessor.body,store):canSeeRun(user, predecessor.body))) throw missing(predecessor !== null, '/predecessor', `运行 ${input.predecessor}`, `predecessor ${input.predecessor} is ${predecessor === null ? 'unknown' : `not visible to ${user.id}`}`, predecessor === null ? '核对运行号；用你自己的运行或别人分享给你的运行作前序' : '用你自己的运行作前序，或请这个运行的运行者分享给你');
+    if (predecessor === null || !(workflow.workflow.predecessor_access==='view'?await canViewRun(user,predecessor.body,store):canSeeRun(user, predecessor.body))) {
+      let fix = predecessor === null ? '核对运行号；用你自己的运行或别人分享给你的运行作前序' : '用你自己的运行作前序，或请这个运行的运行者分享给你';
+      const declaredPrefix = workflow.workflow.leases?.prefix;
+      if (predecessor !== null && declaredPrefix !== undefined && ctx.deps.leases !== undefined) {
+        const leaseKeys = (predecessor.body.leases ?? []).flatMap((l) => ('keys' in l ? l.keys : 'prefix' in l ? [l.prefix] : []));
+        const prefixes = prefixesForKeysAndBed(declaredPrefix, input.parameters?.bed, leaseKeys);
+        const hint = await leaseOwnershipHint(ctx, user, declaredPrefix, prefixes).catch(() => null);
+        if (hint) fix = `${hint}；${fix}`;
+      }
+      throw missing(predecessor !== null, '/predecessor', `运行 ${input.predecessor}`, `predecessor ${input.predecessor} is ${predecessor === null ? 'unknown' : `not visible to ${user.id}`}`, fix);
+    }
   }
   if (workflow.requirements.some(t => t.independent_of !== undefined&&!t.independence_by_account)) {
     if (sessionOf(call) === null) throw new Refusal([protocolError('SUBMISSION_SCHEMA_VIOLATION', '独立复核运行缺少本会话的 id，运行没有开始', {path:'',fix:'在请求头 Circle-Session-Id 里带上本会话的 id（1 到 200 个可打印 ASCII 字符），原样再开始'})]);
@@ -703,9 +744,13 @@ async function startFresh(
     ...(builds !== null ? { builds } : {}),
     ...(leaseRows !== null ? { leases: { now: startedAt, registrations: leaseView!.registrations, entries: leaseRows.map((row) => ({ ...row, mine: leaseLineageHolders.has(row.key) })) } } : {}),
   };
-  const projection = await step('project-items', () => projectItems(ctx, user, workflow, bound, parameters, context, call.traceId)).catch(error=>predecessorInputRefusal(error,predecessor?.body??null,workflow));
+  const filteredBound = await filterManifestInputsForLeases(ctx, user, workflow, bound, parameters);
+  const projection = await step('project-items', () => projectItems(ctx, user, workflow, filteredBound, parameters, context, call.traceId)).catch(async (error) => {
+    const enriched = await enrichOwnershipProjectionRefusal(ctx, user, workflow, parameters, error);
+    return predecessorInputRefusal(enriched, predecessor?.body ?? null, workflow);
+  });
   if(isPersonalSpace(workflow.pack.space)&&projection.leaseRequests.length)throw new Refusal([personalCapabilityError()]);
-  const expected = await step('bind-expected', () => bindExpected(ctx, user, workflow, bound, projection.projected, parameters, { ...context, groups: projection.groups }, runId, call.traceId, target.root?.composition ?? null,selectedBuild,variables,target.unversionedRoot ? {root:target.unversionedRoot.root,composition:target.unversionedRoot.composition} : null));
+  const expected = await step('bind-expected', () => bindExpected(ctx, user, workflow, filteredBound, projection.projected, parameters, { ...context, groups: projection.groups }, runId, call.traceId, target.root?.composition ?? null,selectedBuild,variables,target.unversionedRoot ? {root:target.unversionedRoot.root,composition:target.unversionedRoot.composition} : null));
   // The leases are granted after the projection asked for them and before anything is stored; every failure from here
   // on compensates by releasing what was granted (D04 R[0]: no lease outlives the run it was taken for).
   let grantedLeases: Array<LeaseDone> = [];
@@ -729,6 +774,25 @@ async function startFresh(
     const shaOf = (reference: string): string | null => /^src:([0-9a-f]{64})$/.exec(reference)?.[1] ?? null;
     const boundShas = new Set<string>([...bound.map((b) => b.sha256), ...expected.sources.map((s) => shaOf(s.reference)).filter((s): s is string => s !== null)]);
     const boundRecords = new Set(bound.flatMap((b) => (b.record !== null ? [b.record.digest] : [])));
+    const inputSubstitutions = new Map<string, { currRecord: string; prevRun?: string; currRun?: string }>();
+    for (const b of bound) {
+      if (b.record === null || b.slot === workflow.workflow.subject) continue;
+      const sameSlotBound = bound.filter((entry) => entry.slot === b.slot);
+      const prevForSlot = previous.body.sources.filter((s) => s.slot === b.slot);
+      if (sameSlotBound.length !== 1 || prevForSlot.length !== 1) continue;
+      let prevRef: ReturnType<typeof parseReference>;
+      try { prevRef = parseReference(prevForSlot[0].reference); } catch { continue; }
+      if (prevRef.scheme !== 'rec' || prevRef.record === b.record.digest) continue;
+      const prevStored = await ctx.deps.records.store.get(prevRef.record);
+      if (prevStored === null) continue;
+      const prevRun = isObject(prevStored.body) && typeof prevStored.body.run === 'string' ? prevStored.body.run : undefined;
+      const currRun = b.record.run ?? undefined;
+      inputSubstitutions.set(prevStored.digest, {
+        currRecord: b.record.digest,
+        ...(prevRun ? { prevRun } : {}),
+        ...(currRun ? { currRun } : {}),
+      });
+    }
     const resolveCtx = { reader: identityOf(user), parsers: ctx.parsers, sources: sourceReader(artifacts, 'function'), consumer: 'function' as const, documents: ctx.documents };
     const offers = await reuseOffers(
       {
@@ -742,6 +806,7 @@ async function startFresh(
         boundShas,
         boundRecords,
         subjectShas: bound.filter((b) => b.slot === workflow.workflow.subject).map((b) => b.sha256),
+        inputSubstitutions,
         prefetchFragments: references => prefetchReferences(references,resolveCtx),
         fragmentText: async (reference) => {
           const r = await resolveReference(reference, resolveCtx);
@@ -767,6 +832,15 @@ async function startFresh(
   const session = sessionOf(call);
   const effectRegistry=await ctx.deps.effectRegistry?.snapshot(variables);
   const frozenCommandPolicy=await commandPolicyForRoot(ctx.deps.records.store,target.root);
+  const privateMemberRun =
+    !hub &&
+    workflow.requirements.length === 0 &&
+    !target.product &&
+    !target.line &&
+    !target.buildName &&
+    !target.root &&
+    !target.unversionedRoot &&
+    !workflow.pack.team_shared;
   const record: RunRecord = RunRecord.parse({
     ...(ctx.deps.knowledge.spaces?{knowledge_spaces:await ctx.deps.knowledge.spaces.locks(user)}:{}),
     ...(target.product ? {product_pack_digest:target.product.digest}:{}),
@@ -780,6 +854,7 @@ async function startFresh(
     pack: `${workflow.pack.id}@${workflow.pack.version}`,
     ...(workflow.pack.space?{pack_space:workflow.pack.space}:{}),
     ...(workflow.pack.team_shared?{team_shared:true}:{}),
+    ...(privateMemberRun ? { private_member_run: true } : {}),
     pack_digest: workflow.pack.digest,
     ...(target.product !== null ? { product: target.product.product.id } : {}),
     ...(target.line !== null ? { version: target.line } : {}),
@@ -828,15 +903,30 @@ async function startFresh(
     const resultTooLarge = tooLarge(ctx, production.evaluation.result, `这个被判对象的校验结果（${items.length} 个条目）`, subjectPath);
     if (resultTooLarge !== null) throw resultTooLarge;
   }
+  // A run of a workflow that builds knowledge bases builds the runner's base when the Hub accepts it: before the run is stored, so
+  // that a refusal leaves no run behind, and for the runner alone (the maintainer is the caller, whatever the document names).
+  const registered = production !== null && workflow.workflow.knowledge_flow !== undefined && production.evaluation.result.acceptance === 'accepted'
+    ? await registerKnowledgeFlow(ctx, user, workflow.workflow.knowledge_flow!.slot, bound)
+    : null;
   let stored: StoredRecord<RunRecord>;
+  // What the runner's own base rests on stays his: the documents it names are private to him as the inputs of this run are.
+  const named = privateMemberRun && registered?.kind === 'definition' ? await ownUploadsNamedBy(ctx.deps.records.artifacts, user, registered.flow) : [];
+  const privateDigests = privateMemberRun ? [...new Set([...bound.flatMap((b) => (b.binding.artifact ? [b.binding.artifact] : [])), ...named])] : [];
   try {
     const principals=ctx.deps.records.principals;
-    if(principals?.lockActive){stored=await store.withTransaction(async tx=>{
+    const teamPacks=!isPersonalSpace(workflow.pack.space)?[...new Set([workflow.pack.id,...(record.skills??[]).filter(skill=>!isPersonalSpace(skill.space)).map(skill=>skill.pack),...(target.product?[target.product.id]:[])])].sort():[];
+    if(principals?.lockActive||teamPacks.length>0){stored=await store.withTransaction(async tx=>{
+      for(const id of teamPacks)await store.lock('pack.publish:'+id,tx);
       const owners=[workflow.pack.space,...(record.skills??[]).map(skill=>skill.space)].filter((space):space is string=>typeof space==='string'&&isPersonalSpace(space));
-      try{user=await principals.lockActive!(user,tx,owners);}catch(error){if(error instanceof AccessError)throw unavailable('/pack','the actor or a personal owner is disabled');throw error;}
+      if(principals?.lockActive){try{user=await principals.lockActive(user,tx,owners);}catch(error){if(error instanceof AccessError)throw unavailable('/pack','the actor or a personal owner is disabled');throw error;}}
       if(owners.length&&!await ctx.deps.workflows.forUser(user,record.pack,record.pack_space))throw unavailable('/pack','the personal workflow is no longer available');
-      return putRun(store,record,startedAt,tx);
-    });}else{if(isPersonalSpace(workflow.pack.space))throw unavailable('/pack','the personal commit account boundary is unavailable');stored = await putRun(store, record, startedAt);}
+      if(teamPacks.length>0){const current=await ctx.deps.workflows.forUser(user,input.pack,record.pack_space,call.authority);if(!current||current.pack.digest!==workflow.pack.digest)throw unavailable('/pack','the workflow pack version is no longer current');if(target.product&&(await ctx.deps.packs.pack(target.product.id))?.digest!==target.product.digest)throw unavailable('/pack','the product pack version is no longer current');}
+      const saved = await putRun(store,record,startedAt,tx);
+      if (privateMemberRun && privateDigests.length > 0) {
+        await ctx.deps.records.artifacts.markPrivateMember?.(user.id, runId, privateDigests, startedAt, tx);
+      }
+      return saved;
+    });}else{if(isPersonalSpace(workflow.pack.space))throw unavailable('/pack','the personal commit account boundary is unavailable');stored = await putRun(store, record, startedAt);if (privateMemberRun && privateDigests.length > 0) {await ctx.deps.records.artifacts.markPrivateMember?.(user.id, runId, privateDigests, startedAt);}}
   } catch (error) {
     if (!(error instanceof LimitError)) throw error;
     throw new Refusal([protocolError('SUBMISSION_SCHEMA_VIOLATION', `这个被判对象投影出 ${items.length} 个条目，运行记录超过 Hub 一条记录的上限，运行没有开始`, { path: subjectPath, fix: SPLIT_FIX })], describe(error));
@@ -870,6 +960,7 @@ async function startFresh(
     answer: {...okAnswer(record, result),run:{...summaryOf(record),...(criterionSnapshot.notices.length?{criterion_changes:criterionSnapshot.notices}:{})}},
     production: result,
     runRecord: stored.digest,
+    ...(registered === null ? {} : { notices: describeFlowOutcome(registered) }),
     unavailable: expected.unavailable.map(({ external, role }) => ({ external, role })),
     // A run without items says so in the answer and carries the projection's notes; with items the projection warnings stay in the parse action.
     gaps: gapsFrom([...(items.length === 0 ? [EMPTY_ITEMS_NOTE, ...projection.warnings] : []), ...absences, ...expected.warnings]),
@@ -886,6 +977,34 @@ async function startFresh(
   });
 }
 
+/**
+ * What the Hub does for the runner when it accepts a run of a workflow that declares knowledge_flow: the one JSON document
+ * bound to the declared slot is a knowledge base definition, a batch of vectors or a choice, and it is registered for the
+ * runner (the knowledge package checks who may keep what). Anything it refuses is the refusal of the start: no run is stored.
+ */
+async function registerKnowledgeFlow(ctx: EngineContext, user: Principal, slot: string, bound: ReadonlyArray<{ slot: string; sha256: string }>): Promise<FlowManifestOutcome> {
+  const path = `/inputs/${slot}`;
+  const flows = ctx.deps.knowledge.flows;
+  if (flows === undefined) throw new Refusal([protocolError('SOURCE_READ_FAILED', 'Hub 没有装上自建知识库的登记', { path, fix: '请管理员用当前版本装配 Hub 后重试' })]);
+  const held = bound.filter((row) => row.slot === slot);
+  if (held.length !== 1) throw new Refusal([protocolError('SUBMISSION_SCHEMA_VIOLATION', `输入槽 ${slot} 要绑定一份 JSON 文档`, { path })]);
+  const source = await ctx.deps.records.artifacts.source(user, held[0]!.sha256, { consumer: 'function' });
+  if (source === null || source.bytes === null) throw unavailable(path, `the document bound to ${slot} of ${user.id} could not be read again`);
+  let manifest: unknown;
+  try {
+    manifest = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(source.bytes));
+  } catch {
+    throw new Refusal([protocolError('SUBMISSION_SCHEMA_VIOLATION', '绑定的文档不是合法的 JSON', { path })]);
+  }
+  try {
+    return await flows.acceptManifest(user, manifest);
+  } catch (error) {
+    if (!(error instanceof KnowledgeFlowError)) throw error;
+    if (error.code === 'SOURCE_UNAVAILABLE') throw unavailable(path, error.adminNote ?? error.message);
+    throw new Refusal([protocolError(error.code, error.message, { path, fix: error.nextAction })], error.adminNote ?? null);
+  }
+}
+
 /** The evaluation of a production run, made before its run record is stored (the result names the record's digest). */
 async function evaluateProduction(ctx: EngineContext, run: RunRecord, runDigest: string, workflow: LoadedWorkflow, traceId: string, user: Principal): Promise<{ evaluation: Evaluation; startedAt: string }> {
   if(ctx.parsers.forRun)ctx={...ctx,parsers:await ctx.parsers.forRun(run.run)};
@@ -898,10 +1017,10 @@ async function evaluateProduction(ctx: EngineContext, run: RunRecord, runDigest:
     if (!(error instanceof HubReadFailure)) throw error;
     throw new Refusal([protocolError('SOURCE_READ_FAILED', error.message, { fix: error.fix })], `production evaluation of ${run.run} stopped by a source read failure (${error.reason}) on ${error.reference}`);
   }
-  const notes = (run.groups ?? []).map((group, i) => ({group, i})).filter(({group}) => group.nature === 'fact' && group.verdict === 'support');
+  const notes = (run.groups ?? []).map((group, i) => ({group, i})).filter(({group}) => group.epistemic === 'verified' && group.verdict === 'pass');
   if (notes.length === 0) return {evaluation, startedAt};
   const noteSchema = z.strictObject({
-    nature: NatureSchema.extract(['fact']), verdict: VerdictSchema.extract(['support']),
+    epistemic: EpistemicSchema.extract(['verified']), verdict: VerdictSchema.extract(['pass']),
     message: z.string().refine(value => value.trim().length > 0), grounds: z.array(Ground).min(1), data: z.record(z.string(), z.unknown()).optional(),
   });
   const scope = await buildScope(ctx, run, workflow, user, 'function');
@@ -911,7 +1030,7 @@ async function evaluateProduction(ctx: EngineContext, run: RunRecord, runDigest:
   for (const {group, i} of notes) {
     const at = pointerOf('groups', i);
     const note = noteSchema.safeParse(group);
-    if (!note.success) throw new Refusal([protocolError('SUBMISSION_SCHEMA_VIOLATION', `任务包的确定说明 ${at} 不合格：需要 message 和非空 grounds；仅允许 nature、verdict、message、grounds、data，其余字段必须放入 data`, {fix:'请任务包维护人补齐 message 和非空 grounds，将其他说明字段显式放入 data 后重开运行'})]);
+    if (!note.success) throw new Refusal([protocolError('SUBMISSION_SCHEMA_VIOLATION', `任务包的确定说明 ${at} 不合格：需要 message 和非空 grounds；仅允许 epistemic、verdict、message、grounds、data，其余字段必须放入 data`, {fix:'请任务包维护人补齐 message 和非空 grounds，将其他说明字段显式放入 data 后重开运行'})]);
     const grounds: string[] = [];
     const roles: Array<SourceRole | null> = [];
     for (const reference of note.data.grounds) {
@@ -929,7 +1048,7 @@ async function evaluateProduction(ctx: EngineContext, run: RunRecord, runDigest:
     // Projection notes are advisory cross-item facts, never evidence satisfying a requirement.
     evaluation.result.cross_item.push({...factClaim({
       coverage:sourceCoverage(run.sources,grounds),
-      outcome:{verdict:'support',statement:note.data.message,grounds,...(note.data.data === undefined ? {} : {data:note.data.data})},
+      outcome:{verdict:'pass',statement:note.data.message,grounds,...(note.data.data === undefined ? {} : {data:note.data.data})},
       rule:`${workflow.pack.id}.projection@${workflow.pack.version}`,judges:strongestRole(roles) ?? 'subject',
       overClaims:false,discrimination:false,bound:[runDigest, workflow.pack.digest, ...(run.root === undefined ? [] : [run.root]), ...grounds.flatMap(ref => {const digest = rootDigest(ref); return digest === null ? [] : [digest];})],
     }),pointer:at});
@@ -961,7 +1080,7 @@ async function keepProduction(ctx: EngineContext, stored: StoredRecord<RunRecord
     codes: [],
     detail: { submission: stored.digest, session: sessionOf(call), model: null, repair: [], result: result.digest, production: true, retry_attempts: production.evaluation.retryAttempts,...(production.evaluation.parentObservedSuccess?{parent_observed_success:true}:{}) },
   });
-  return { reference: recReference(result.digest), record: result.digest, result: result.body, counts: partitionCountsOf(result.body.partitions) };
+  return { reference: recReference(result.digest), record: result.digest, result: result.body, counts: deliveryCountsOf(result.body.partitions) };
 }
 
 /** Re-evaluate only deterministic production, with the existing frozen run and current authorized source availability. */

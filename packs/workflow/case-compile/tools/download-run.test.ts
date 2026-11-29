@@ -81,13 +81,13 @@ test('a run with nothing submitted yet lands on disk: the record, one file per i
   assert.deepEqual(bindings[3], { slot: 'profile', role: 'expected', reference: `src:${sha(secret)}`, label: null, media_type: null, file: null, sha256: sha(secret), withheld: '你的读取层级不给这份原件的字节' });
   assert.equal(bindings[4].file, null, 'a record reference has no original to download');
   const again = await outputOf(() => main(['--hub', h.url, '--run', RUN, '--out', out], async () => TOKEN));
-  assert.equal(again.code, 1); assert.match(again.stderr, /输出位置不是空的普通目录/);
+  assert.equal(again.code, 75); assert.match(again.stderr, /输出位置不是空的普通目录/);
 });
 
 test('bytes that do not match the bound digest write nothing at all', async (t) => {
   const h = await hub({ tamper: true }); t.after(h.close); const out = join(await mkdtemp(join(tmpdir(), 'cc-download-')), 'run');
   const { code, stderr } = await outputOf(() => main(['--hub', h.url, '--run', RUN, '--out', out], async () => TOKEN));
-  assert.equal(code, 1); assert.match(stderr, /来源字节与运行绑定摘要不一致/);
+  assert.equal(code, 65); assert.match(stderr, /来源字节与运行绑定摘要不一致/);
   await assert.rejects(readdir(out), 'the directory is not even made');
 });
 
@@ -154,7 +154,7 @@ test('the knowledge root the run locked comes with the run as files to read and 
 
 test('items that carry a recomposition record get their authoring brief with the download', async (t) => {
   const bytes = ndjson(knowledgeLines());
-  const withRecord = (item: Record<string, unknown>, index: number) => index % 6 ? item : { ...item, fields: { title: `合成用例 ${index}`, recomposition: { record: { atoms: [], ledgers: { adapted: [{ atom: 'a1', commands: [], equivalence_refs: [`tree:${ROOT}/widgets/health@${ENTRY}`] }] } } } } };
+  const withRecord = (item: Record<string, unknown>, index: number) => index % 6 ? item : { ...item, fields: { title: `合成用例 ${index}`, recomposition: { record: { schema: 'recompose-record@2', traceability: { source_atoms: [] }, preconditions: [], test_inputs: { actions: [{ atom_id: 'a1', adaptation: { commands: [], equivalence_refs: [`tree:${ROOT}/widgets/health@${ENTRY}`] } }] }, open_issues: [] } } } };
   const h = await hub({ knowledge: { bytes }, runAnswer: (run) => ({ schema: 'run-export@1', run: { ...run, items: (run.items as Array<Record<string, unknown>>).map(withRecord) } }) }); t.after(h.close);
   const out = join(await mkdtemp(join(tmpdir(), 'cc-download-')), 'run');
   const { code, stdout, stderr } = await outputOf(() => main(['--hub', h.url, '--run', RUN, '--out', out], async () => TOKEN));
@@ -186,7 +186,7 @@ test('a knowledge batch whose bytes do not match the digest, or that is another 
   ] as const) {
     const h = await hub({ knowledge }); t.after(h.close);
     const result = await outputOf(() => main(['--hub', h.url, '--run', RUN, '--out', join(dir, name)], async () => TOKEN));
-    assert.equal(result.code, 1, name); assert.match(result.stderr, message, name);
+    assert.equal(result.code, 65, name); assert.match(result.stderr, message, name);
     await assert.rejects(readdir(join(dir, name)), name + ': nothing was written');
   }
 });
@@ -235,7 +235,7 @@ test('download-run and recompose download-run retry 503 Retry-After and ECONNREF
       timing: { now: () => failNow, pause: async (ms) => { failPauses.push(ms); failNow += ms; } },
       fetch: async () => { throw new TypeError('fetch failed', { cause: Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }) }); },
     }));
-    assert.equal(fail.code, 1, label);
+    assert.equal(fail.code, label === 'compile' ? 69 : 1, label);
     assert.deepEqual(failPauses, [2_000, 4_000, 8_000, 8_000, 8_000, 8_000, 8_000, 8_000, 6_000], label);
     assert.match(fail.stderr, /^暂时不可用：Hub 不可达（ECONNREFUSED），已等待 60 秒并尝试 10 次仍未恢复。请.*。$/m, label);
     await assert.rejects(readdir(failDir), `${label}: nothing written after retry exhaustion`);
@@ -248,7 +248,7 @@ test('download-run and recompose download-run reject empty stdin without token w
     for (const rawToken of ['', '   \n\t ']) {
       const out = join(await mkdtemp(join(tmpdir(), `cc-dl-notok-${label}-`)), 'run');
       const res = await outputOf(() => entry(['--hub', h.url, '--run', RUN, '--out', out], async () => rawToken));
-      assert.equal(res.code, 1, label);
+      assert.equal(res.code, label === 'plan' ? 78 : 1, label);
       assert.match(res.stderr, /^参数无效：标准输入里没有令牌/, label);
       assert.match(res.stderr, /切勿在 <<'EOF' 前换行/, label);
       await assert.rejects(readdir(out), `${label}: nothing written without token`);
@@ -258,7 +258,7 @@ test('download-run and recompose download-run reject empty stdin without token w
 
 test('a run with a recomposition bound after its start keeps the late answer as late.json and briefs the cases already accepted', async (t) => {
   const bytes = ndjson(knowledgeLines());
-  const record = { atoms: [], ledgers: { adapted: [{ atom: 'a1', commands: [], equivalence_refs: [`tree:${ROOT}/widgets/health@${ENTRY}`] }] } };
+  const record = { schema: 'recompose-record@2', traceability: { source_atoms: [] }, preconditions: [], test_inputs: { actions: [{ atom_id: 'a1', adaptation: { commands: [], equivalence_refs: [`tree:${ROOT}/widgets/health@${ENTRY}`] } }] }, open_issues: [] };
   const marker = (index: number) => ({ slot: 'recomposition_result', run: 'run_01bbbbbbbbbbbbbbbbbbbbbbbb', source: 'src:' + 'a'.repeat(64), node: `n/${index}` });
   const late = {
     schema: 'run-late@1', run: RUN, run_reference: 'rec:' + 'c'.repeat(64), resolved_at: '2026-11-17T00:00:00.000Z',
@@ -282,7 +282,7 @@ test('a run with a recomposition bound after its start keeps the late answer as 
   const forged = await hub({ late: { ...late, run: 'run_01zzzzzzzzzzzzzzzzzzzzzzzz' } }); t.after(forged.close);
   const refused = join(await mkdtemp(join(tmpdir(), 'cc-download-')), 'run');
   const answer = await outputOf(() => main(['--hub', forged.url, '--run', RUN, '--out', refused], async () => TOKEN));
-  assert.equal(answer.code, 1);
+  assert.equal(answer.code, 65);
   assert.match(answer.stderr, /不是运行 run_01aaaaaaaaaaaaaaaaaaaaaaaa 的 run-late@1 答复/);
   await assert.rejects(readdir(refused), 'nothing was written');
   const plain = await hub({}); t.after(plain.close);
@@ -300,7 +300,7 @@ function historyRoutes(runs: string[], jobs: Record<string, (response: import('n
   return (url, response) => {
     if (url.startsWith(`/run-export/${RUN}/history`)) {
       if (historyAnswer) { historyAnswer(response); return true; }
-      response.end(JSON.stringify({ schema: 'run-history@1', run: RUN, subjects: ['toy:mindmap:docq7'], limit: 6, complete: true, runs: runs.map((run, at) => ({ run, started_at: `2026-11-1${9 - at}T00:00:00.000Z`, build: 'synthetic-build-7', jobs: [{ job: jobOf(run), plan_run: P1, ended_at: `2026-11-1${9 - at}T01:00:00.000Z`, outcome: 'effective', rows: [{ item: CASE, dynamic_terminal: at ? 'fail' : 'pass' }] }] })) }));
+      response.end(JSON.stringify({ schema: 'run-history@1', run: RUN, subjects: ['toy:mindmap:docq7'], limit: 6, complete: true, runs: runs.map((run, at) => ({ run, started_at: `2026-11-1${9 - at}T00:00:00.000Z`, build: 'synthetic-build-7', jobs: [{ job: jobOf(run), plan_run: P1, ended_at: `2026-11-1${9 - at}T01:00:00.000Z`, outcome: 'effective', rows: [{ item: CASE, verdict: at ? 'fail' : 'pass' }] }] })) }));
       return true;
     }
     const listing = /^\/run-export\/(run_\w+)\/jobs$/.exec(url);
@@ -308,7 +308,7 @@ function historyRoutes(runs: string[], jobs: Record<string, (response: import('n
       const run = listing[1];
       if (jobs[run]) { jobs[run](response); return true; }
       response.end(JSON.stringify({ schema: 'run-jobs@1', run, jobs: [{ job: jobOf(run), verification_run: run, plan_run: P1, items: [CASE], sha256: 'd'.repeat(64), ended: 'done', outcome: 'effective', frozen: false, result: `src:${'9'.repeat(64)}`, device_return: null,
-        rows: [{ item: CASE, dynamic_terminal: run === runs[0] ? 'pass' : 'fail', evidence: { log: `src:${sha(caseLog(run))}`, sessions: { 'dev-a.txt': `src:${sha(caseSession(run))}` } } }] }] }));
+        rows: [{ item: CASE, verdict: run === runs[0] ? 'pass' : 'fail', evidence: { log: `src:${sha(caseLog(run))}`, sessions: { 'dev-a.txt': `src:${sha(caseSession(run))}` } } }] }] }));
       return true;
     }
     const source = /^\/run-export\/(run_\w+)\/sources\/([0-9a-f]{64})$/.exec(url);
@@ -330,7 +330,7 @@ test('the first download of a compile asks once for the earlier device verificat
   assert.deepEqual(JSON.parse(first.stdout).history, { status: 'fetched', runs: 2, downloaded: 2, file: join('plan-run', 'history.json') });
   const kept = JSON.parse(await readFile(join(workdir, 'plan-run', 'history.json'), 'utf8'));
   assert.deepEqual([kept.schema, kept.run, kept.status, kept.answer.schema, kept.answer.runs.map((run: { run: string }) => run.run), kept.returns], ['device-history@1', RUN, 'fetched', 'run-history@1', [V1, V2], [{ run: V1, dir: join('history', V1) }, { run: V2, dir: join('history', V2) }]], 'where the returns are is said from the working directory');
-  assert.deepEqual(kept.answer.runs[0].jobs[0], { job: jobOf(V1), plan_run: P1, ended_at: '2026-11-19T01:00:00.000Z', outcome: 'effective', rows: [{ item: CASE, dynamic_terminal: 'pass' }] });
+  assert.deepEqual(kept.answer.runs[0].jobs[0], { job: jobOf(V1), plan_run: P1, ended_at: '2026-11-19T01:00:00.000Z', outcome: 'effective', rows: [{ item: CASE, verdict: 'pass' }] });
   assert.deepEqual(JSON.parse(await readFile(join(workdir, 'history', 'history.json'), 'utf8')), kept);
   for (const run of [V1, V2]) {
     const folder = join(workdir, 'history', run, jobOf(run).slice(0, 12), 'cases', CASE);

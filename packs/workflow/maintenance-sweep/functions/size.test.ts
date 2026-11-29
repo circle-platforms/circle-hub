@@ -71,13 +71,13 @@ test('both check outputs of the 2,096 items stay under 2 MB with verdicts and co
   const exists = checkOutcomes('command_exists', subject);
   const unchanged = checkOutcomes('command_unchanged', subject);
   // Every case rides at least one removed path and one modified path (step-6 attachment), so every item refutes once per check.
-  assert.equal(exists.filter((o) => o.verdict === 'refute').length, CASES);
-  assert.equal(unchanged.filter((o) => o.verdict === 'refute').length, CASES);
+  assert.equal(exists.filter((o) => o.verdict === 'fail').length, CASES);
+  assert.equal(unchanged.filter((o) => o.verdict === 'fail').length, CASES);
   for (const [name, outcomes] of [['command_exists', exists], ['command_unchanged', unchanged]] as const) {
     const bytes = Buffer.byteLength(JSON.stringify(outcomes), 'utf8');
     assert.ok(bytes < 2 * 1024 * 1024, `${name} stays small: ${(bytes / 1024 / 1024).toFixed(2)} MB`);
   }
-  const outcome = unchanged.find((o) => o.verdict === 'refute');
+  const outcome = unchanged.find((o) => o.verdict === 'fail');
   assert.ok(outcome !== undefined && outcome.grounds.length <= 1, 'one ground reference per outcome');
   assert.ok(!JSON.stringify(outcome).includes('args'), 'no definition body in the outcome');
 });

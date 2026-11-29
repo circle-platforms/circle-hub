@@ -1,11 +1,11 @@
 import {tooltip,technicalCode,technical,sourceBlock} from './presentation.ts';
-import { LAYER, PARTITION, TASK_RESULT, axisUiLabel, isItemHandling, isTaskResult, uiLabelOf, type Partition, type TaskResult, type ValidityStatus } from '../../../contracts/generated/vocabulary.ts';
+import { DELIVERY_DISPOSITION, LAYER, RUN_PHASE, axisUiLabel, isItemHandling, isRunPhase, uiLabelOf, type DeliveryDisposition, type RunPhase, type ValidityStatus } from '../../../contracts/generated/vocabulary.ts';
 import { acceptedProducerHead, doneRuleHead } from './pack-display.ts';
 import type { Claim } from '../../../contracts/src/claim.ts';
 import { PROTOCOL_CODES } from '../../../contracts/generated/protocol.ts';
 import type { ProtocolError } from '../../../contracts/src/common.ts';
 import type { RunRecord } from '../../../contracts/src/run.ts';
-import { EXIT_NOT_RECORDED, MISSING_NOT_RECORDED, partitionCountsOf, type ItemResult, type LayerResult, type RequirementResult, type ValidationResult } from '../../../contracts/src/validation.ts';
+import { EXIT_NOT_RECORDED, MISSING_NOT_RECORDED, deliveryCountsOf, type ItemResult, type LayerResult, type RequirementResult, type ValidationResult } from '../../../contracts/src/validation.ts';
 import type { RunDetail } from '../../ports.ts';
 import type { CallLogLine } from '../../records/api.ts';
 import { productionShareKey } from '../../records/api.ts';
@@ -13,7 +13,8 @@ import { canSeeRun, itemCell, isAbandonedResult } from '../../runs/api.ts';
 import { INTERFACE_LABELS, NOT_APPLICABLE, cellText, statusText, claimFields, coverageText, terminalKind, terminalText, type LayerTerminal } from '../claims.ts';
 import { countsLine, countsText } from '../text.ts';
 import { code, definitions, emptyBlock, html, href, link, liveModule, page, pageLayout, pre, section, table, type Html } from './html.ts';
-import { pendingCount, taskResultOf } from './status.ts';
+import { pendingCount, phaseOf, dispositionOf } from './status.ts';
+import { runStatistics } from '../../runs/api.ts';
 import { loadTasks, packIdOf, packTitles, resultCell, runLink, taskTitle, taskWaterfall, toolCell, waitingRequests } from './tasks.ts';
 import { box, pills, when } from './ui.ts';
 import { awaitingRequests, groupRequests } from './requests.ts';
@@ -56,13 +57,19 @@ export const TASKS_PER_PAGE = 30;
 export async function runsPage(ctx: PageContext): Promise<PageResult> {
   const pack = param(ctx, 'pack');
   const cursor = param(ctx, 'cursor');
-  const wanted = param(ctx, 'result');
+  const wanted = param(ctx, 'phase');
   const filtering = pack !== undefined || wanted !== undefined;
-  if (wanted !== undefined && !isTaskResult(wanted)) return { status: 400, body: page(ctx.chrome('请求有误', { active: 'tasks' }), errorLine('筛选的任务结果不对')) };
+  if (wanted !== undefined && !isRunPhase(wanted)) return { status: 400, body: page(ctx.chrome('请求有误', { active: 'tasks' }), errorLine('筛选的任务结果不对')) };
   const listing = await ctx.deps.runs.listRuns(ctx.principal, { pack, limit: TASKS_PER_PAGE, cursor: cursor ?? null, requests: false });
   const [tasks, titles] = await Promise.all([loadTasks(ctx, listing.items), packTitles(ctx)]);
+  const awaitingRuns = tasks.filter((task) => task.phase === 'awaiting').map((task) => task.run.run);
+  let latestByRun: Map<string, string> | null = null;
+  if (awaitingRuns.length && ctx.deps.records.callLog.latestAtByRun) {
+    try { latestByRun = await ctx.deps.records.callLog.latestAtByRun(ctx.principal, awaitingRuns); } catch { latestByRun = null; }
+  }
   await Promise.all(tasks.map(async (task) => {
-    if (task.result !== 'awaiting') { task.lastActivityAt = task.run.started_at; return; }
+    if (task.phase !== 'awaiting') { task.lastActivityAt = task.run.started_at; return; }
+    if (latestByRun) { task.lastActivityAt = latestByRun.get(task.run.run) ?? task.run.started_at; return; }
     try {
       const latest = await ctx.deps.records.callLog.query(ctx.principal, { runId: task.run.run, limit: 1, newestFirst: true });
       task.lastActivityAt = latest.items[0]?.at ?? task.run.started_at;
@@ -70,34 +77,33 @@ export async function runsPage(ctx: PageContext): Promise<PageResult> {
       task.lastActivityAt = task.run.started_at;
     }
   }));
-  const counts = new Map<TaskResult, number>();
-  for (const task of tasks) if (task.result !== null) counts.set(task.result, (counts.get(task.result) ?? 0) + 1);
-  const shown = wanted === undefined ? tasks : tasks.filter((task) => task.result === wanted);
+  const counts = new Map<RunPhase, number>();
+  for (const task of tasks) if (task.phase !== null) counts.set(task.phase, (counts.get(task.phase) ?? 0) + 1);
+  const shown = wanted === undefined ? tasks : tasks.filter((task) => task.phase === wanted);
   const requests=await waitingRequests(ctx,tasks);
   const waitingOf = new Map<string, number>();
   for (const request of requests) if (request.run) waitingOf.set(request.run, (waitingOf.get(request.run) ?? 0) + 1);
   const view = param(ctx, 'view') === 'requests' ? 'requests' : 'tasks';
-  const rows = [];
-  for (const task of shown) {
+  const rows = await Promise.all(shown.map(async (task) => {
     const run = task.run, waiting = waitingOf.get(run.run) ?? 0;
-    rows.push([
+    return [
       runLink(run, html`<b>${taskTitle(run, titles)}</b>`),
       [run.product, run.version, run.build].filter(Boolean).join(' / ') || '未指定',
       run.runner === undefined ? uiLabelOf('execution_host', run.host) : await ctx.userName(run.runner),
       when(run.started_at),
       run.items.length,
       html`${resultCell(task)}${waiting > 0 ? html`<p class="ch-meta">${count(waiting)} 条请求${uiLabelOf('request_status', 'waiting')}</p>` : ''}`,
-    ]);
-  }
+    ];
+  }));
   const filters = pills([
     { label: '全部', count: tasks.length, path: runsPath(), params: { pack, cursor }, on: wanted === undefined },
-    ...TASK_RESULT.filter((result) => (counts.get(result) ?? 0) > 0 || result === wanted).map((result) => ({ label: uiLabelOf('task_result', result), count: counts.get(result) ?? 0, path: runsPath(), params: { pack, cursor, result }, on: result === wanted })),
+    ...RUN_PHASE.filter((phase) => (counts.get(phase) ?? 0) > 0 || phase === wanted).map((phase) => ({ label: uiLabelOf('run_phase', phase), count: counts.get(phase) ?? 0, path: runsPath(), params: { pack, cursor, phase }, on: phase === wanted })),
   ], '按任务结果筛选');
   const used = new Map<string, string>();
   for (const task of tasks) used.set(packIdOf(task.run.pack), taskTitle(task.run, titles));
   if (pack !== undefined && !used.has(pack)) used.set(pack, pack);
-  const filter = used.size < 2 && !filtering ? html`` : filterForm(runsPath(), html`<label>按${uiLabelOf('pack_kind','workflow')}筛选 ${selectControl('pack', [...used].map(([id, title]) => ({ value: id, label: title, selected: id === pack })), { value: '', label: html`全部${uiLabelOf('pack_kind','workflow')}`, selected: pack === undefined })}</label>${wanted === undefined ? '' : html`<input type="hidden" name="result" value="${wanted}">`}`);
-  const next = listing.next === null ? html`` : nextPage(runsPath(), { pack, result: wanted, cursor: listing.next });
+  const filter = used.size < 2 && !filtering ? html`` : filterForm(runsPath(), html`<label>按${uiLabelOf('pack_kind','workflow')}筛选 ${selectControl('pack', [...used].map(([id, title]) => ({ value: id, label: title, selected: id === pack })), { value: '', label: html`全部${uiLabelOf('pack_kind','workflow')}`, selected: pack === undefined })}</label>${wanted === undefined ? '' : html`<input type="hidden" name="phase" value="${wanted}">`}`);
+  const next = listing.next === null ? html`` : nextPage(runsPath(), { pack, phase: wanted, cursor: listing.next });
   const empty = tasks.length === 0 && !filtering;
   const list = empty
     ? box(null, emptyBlock({ title: '尚无任务', text: '客户端启动任务后在此列出。' }))
@@ -125,7 +131,7 @@ function itemCells(requirements: readonly RequirementResult[]): Html {
   return html`${LAYER.map((layer) => {
     const found = cell[layer];
     if (found === undefined) return html`<div>${uiLabelOf('layer', layer)}：${NOT_APPLICABLE}</div>`;
-    return html`<div>${terminalHtml({ layer, terminal: found.terminal } as LayerTerminal, cellText(layer, found, INTERFACE_LABELS))}</div>`;
+    return html`<div>${terminalHtml({ layer, verdict: found.verdict } as LayerTerminal, cellText(layer, found, INTERFACE_LABELS))}</div>`;
   })}`;
 }
 
@@ -157,25 +163,25 @@ function itemTable(items: readonly ItemResult[], names: ReadonlyMap<string, stri
   return table(['条目', '位置', '原因', `条目结果（每种${axisUiLabel('layer')}一格）`, '要求项', `各${axisUiLabel('layer')}的结果`, axisUiLabel('requirement_status'), '结论'], rows, '没有条目');
 }
 
-const GROUP_OF = { delivered: 'adopted', rejected: 'open', quarantined: 'open', incomplete: 'open' } as const satisfies Record<Partition, 'adopted' | 'open'>;
+const GROUP_OF = { accepted: 'adopted', rejected: 'open', quarantined: 'open', pending: 'open' } as const satisfies Record<DeliveryDisposition, 'adopted' | 'open'>;
 const GROUP_TITLE = { adopted: '已交付的结果', open: '仍需处理的事项' } as const;
 
 function partitionGroups(result: ValidationResult, run: RunRecord, renderClaim:typeof claimBlock = claimBlock): Html {
   const names = new Map(run.requirements.map((r) => [r.key, r.name]));
   const groups: Html[] = [];
   for (const group of ['adopted', 'open'] as const) {
-    const members = PARTITION.filter((p) => GROUP_OF[p] === group);
+    const members = DELIVERY_DISPOSITION.filter((p) => GROUP_OF[p] === group);
     const total = members.reduce((sum, p) => sum + result.partitions[p].length, 0);
-    const parts = members.map((p) => section(`${uiLabelOf('partition', p)}（${result.partitions[p].length}）`, itemTable(result.partitions[p], names,renderClaim)));
-    groups.push(section(`${GROUP_TITLE[group]}（${members.map((p) => uiLabelOf('partition', p)).join('、')}，${total}）`, html`${parts}`));
+    const parts = members.map((p) => section(`${uiLabelOf('delivery_disposition', p)}（${result.partitions[p].length}）`, itemTable(result.partitions[p], names,renderClaim)));
+    groups.push(section(`${GROUP_TITLE[group]}（${members.map((p) => uiLabelOf('delivery_disposition', p)).join('、')}，${total}）`, html`${parts}`));
   }
 
   return html`${groups}`;
 }
 
 function commentaryJudgments(result: ValidationResult,renderClaim:typeof claimBlock = claimBlock): Html {
-  return table(['条目', '名称', '模型逐条判断（未采用）'], PARTITION.flatMap(partition => result.partitions[partition]).map(item => [technicalCode(item.item), item.label,
-    html`${item.requirements.flatMap(requirement => requirement.claims).filter(claim => claim.qualifier.nature === 'judgment').map(renderClaim)}`]), '没有逐条模型判断');
+  return table(['条目', '名称', '模型逐条判断（未采用）'], DELIVERY_DISPOSITION.flatMap(partition => result.partitions[partition]).map(item => [technicalCode(item.item), item.label,
+    html`${item.requirements.flatMap(requirement => requirement.claims).filter(claim => claim.qualifier.epistemic === 'model_judgment').map(renderClaim)}`]), '没有逐条模型判断');
 }
 
 async function commentaryHandling(ctx: PageContext, detail: RunDetail, result: NonNullable<RunDetail['latest']>): Promise<Html> {
@@ -244,7 +250,7 @@ async function runSharing(ctx: PageContext, run: RunRecord): Promise<Html> {
 }
 
 function resultHeadline(result: ValidationResult, commentary = false): string {
-  return `${isAbandonedResult(result)?'管理放弃（不代表目标正确）；':commentary ? '模型声明的分区（判断，未采用）：' : ''}${result.system_input?'系统交付；'+countsText(partitionCountsOf(result.partitions),result.partitions,INTERFACE_LABELS):countsLine(result.acceptance, result.acceptance === 'accepted' ? result.partitions : undefined, INTERFACE_LABELS)}`;
+  return `${isAbandonedResult(result)?'管理放弃（不代表目标正确）；':commentary ? '模型声明的分区（判断，未采用）：' : ''}${result.system_input?'系统交付；'+countsText(deliveryCountsOf(result.partitions),result.partitions,INTERFACE_LABELS):countsLine(result.acceptance, result.acceptance === 'accepted' ? result.partitions : undefined, INTERFACE_LABELS)}`;
 }
 function taskTabOf(ctx: PageContext): TaskTab {
   const asked = param(ctx, 'tab') ?? (ctx.url.searchParams.get('view') === 'record' ? 'record' : undefined);
@@ -312,7 +318,7 @@ ${section('错误与修正', errorsTable(result.errors))}`;
     : html`<ul class="ch-todo">${groups.slice(0, 3).map((group) => html`<li><span class="ch-todo-count">${count(group.rows.length)}</span> <span><b>${group.missing}</b></span></li>`)}</ul>
 <p class="ch-meta">${groups.length > 3 ? `另有 ${count(groups.length - 3)} 类；` : ''}${link(base, '查看全部请求', { tab: 'requests' })}</p>`;
   const outcome = html`<section class="ch-card ch-result" data-task-outcome><div><h2 class="ch-card-title">任务结果</h2>
-<div class="ch-actions">${resultCell({ result: taskResultOf(detail), pending: pendingCount(detail) })}</div>
+<div class="ch-actions">${resultCell({ statistics: runStatistics(detail), pending: pendingCount(detail) })}</div>
 ${primary === null ? html`<p class="ch-meta">${factOnly ? '没有找到生产结果记录，原因见“条目”页签。' : '还没有校验结果。'}</p>` : html`<p><strong>${resultHeadline(primary.result)}</strong></p>`}</div>
 <div><h2 class="ch-card-title">还需处理${requests.length > 0 ? ` · ${count(requests.length)} 条请求${uiLabelOf('request_status', 'waiting')}` : ''}</h2>${owing}</div></section>`;
   const notices = html`${sharedRunNotice(ctx,run)}${ruleWithdrawalNotice(detail)}
@@ -322,7 +328,7 @@ ${detail.management?section('管理处置',html`<p>目标已放弃；来源 ${li
   let body: Html;
   if (tab === 'requirements') {
     const tally = new Map<string, Map<string, number>>();
-    if (primary !== null) for (const item of PARTITION.flatMap((partition) => primary.result.partitions[partition])) for (const r of item.requirements) {
+    if (primary !== null) for (const item of DELIVERY_DISPOSITION.flatMap((partition) => primary.result.partitions[partition])) for (const r of item.requirements) {
       const row = tally.get(r.requirement) ?? new Map<string, number>(), label = statusText(r, INTERFACE_LABELS);
       row.set(label, (row.get(label) ?? 0) + 1); tally.set(r.requirement, row);
     }
@@ -342,7 +348,7 @@ ${detail.management?section('管理处置',html`<p>目标已放弃；来源 ${li
     const results=primary===null?(factOnly?missingProductionResult(detail):html`<p class="empty">还没有校验结果</p>`):renderResult(primary,factOnly?'生产结果记录（start_run 计算）':'校验结果记录');
     const commentary=factOnly&&detail.latest!==null&&detail.latest.record!==primary?.record
       ? section('模型评论（判断）',html`<p class="notice">后续已核对的模型评论，以下判断不替代 start_run 计算的生产结果。</p>${renderResult(detail.latest,'模型评论结果记录',true)}${section('模型处理声明（未经平台验证）', await commentaryHandling(ctx, detail, detail.latest))}`):'';
-    body = html`<div class="ch-section" id="task-evidence">${section(axisUiLabel('partition'), results)}
+    body = html`<div class="ch-section" id="task-evidence">${section(axisUiLabel('delivery_disposition'), results)}
 ${commentary}</div>`;
   } else if (tab === 'requests') {
     body = html`${requests.length === 0 ? box(null, emptyBlock({ title: `没有${uiLabelOf('request_status', 'waiting')}的请求`, text: '这个任务下发的请求都已回应或已作废。' })) : await awaitingRequests(ctx, requests)}
@@ -402,9 +408,9 @@ ${liveModule('task-record', ['task.updated', 'request.updated'], html`<div class
 }
 
 export async function names(ctx: PageContext, lines: readonly CallLogLine[]): Promise<Map<string, string>> {
-  const out = new Map<string, string>();
-  for (const line of lines) if (line.user !== null && !out.has(line.user)) out.set(line.user, await ctx.userName(line.user));
-  return out;
+  const unique = [...new Set(lines.flatMap((line) => (line.user === null ? [] : [line.user])))];
+  const resolved = await Promise.all(unique.map(async (id) => [id, await ctx.userName(id)] as const));
+  return new Map(resolved);
 }
 
 export function callTable(lines: readonly CallLogLine[], admin: boolean, users: ReadonlyMap<string, string>,selection?:{path:string;params:Record<string,string>;selected?:string;compact?:boolean}): Html {

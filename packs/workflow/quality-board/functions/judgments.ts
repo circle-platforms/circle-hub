@@ -17,14 +17,14 @@ export function applyExpectedJudgments(groups:GroupBoard[],view:Pick<FacetViewDa
  for(const bound of inputs.filter(isRecord).filter(b=>b.slot==='reviews')){
   const meta=isRecord(bound.meta)?bound.meta:{};if(typeof meta.record!=='string'||!HEX.test(meta.record)||meta.kind!=='validation_result'||meta.schema!=='validation@1'||meta.pointer!==undefined||seen.has(meta.record))continue;
   const record=bound.model;if(!isRecord(record)||record.kind!=='validation_result'||record.schema!=='validation@1'||!isRecord(record.body))continue;
-  const body=record.body;if(body.acceptance!=='accepted'||!isRecord(body.locks)||body.locks.root!==view.root||typeof body.locks.pack!=='string'||body.locks.pack.split('@')[0]!=='case-review'||!isRecord(body.partitions)||!Array.isArray(body.partitions.delivered))continue;
+  const body=record.body;if(body.acceptance!=='accepted'||!isRecord(body.locks)||body.locks.root!==view.root||typeof body.locks.pack!=='string'||body.locks.pack.split('@')[0]!=='case-review'||!isRecord(body.partitions)||!Array.isArray(body.partitions.accepted))continue;
   seen.add(meta.record);
-  for(const item of body.partitions.delivered.filter(isRecord)){
+  for(const item of body.partitions.accepted.filter(isRecord)){
    if(typeof item.location!=='string'||ambiguous.has(item.location))continue;const original=cases.get(item.location);if(!original||item.item!==original.id||!Array.isArray(item.requirements))continue;
    for(const req of item.requirements.filter(isRecord)){
     if(req.requirement!=='expected_quality'||req.status!=='satisfied'||!Array.isArray(req.claims))continue;
     for(const claim of req.claims.filter(isRecord)){
-     if(claim.item!==item.item||claim.requirement!=='expected_quality'||!isRecord(claim.statement)||claim.statement.code!=='expected_quality'||!isRecord(claim.statement.data)||!isRecord(claim.qualifier)||claim.qualifier.nature!=='judgment'||!isRecord(claim.warrant)||claim.warrant.producer!=='model'||!isRecord(claim.validity)||claim.validity.status!=='valid'||!Array.isArray(claim.validity.bound)||!claim.validity.bound.includes(view.root)||!claim.validity.bound.includes(original.source))continue;
+     if(claim.item!==item.item||claim.requirement!=='expected_quality'||!isRecord(claim.statement)||claim.statement.code!=='expected_quality'||!isRecord(claim.statement.data)||!isRecord(claim.qualifier)||claim.qualifier.epistemic!=='model_judgment'||!isRecord(claim.warrant)||claim.warrant.producer!=='model'||!isRecord(claim.validity)||claim.validity.status!=='valid'||!Array.isArray(claim.validity.bound)||!claim.validity.bound.includes(view.root)||!claim.validity.bound.includes(original.source))continue;
      const d=claim.statement.data,refs=d.expected_references;
      if(d.schema!=='expected-quality@1'||typeof d.vague!=='boolean'||d.source_sha256!==original.source||!Number.isSafeInteger(d.expected_count)||Number(d.expected_count)<1||!Array.isArray(refs)||refs.length!==d.expected_count||new Set(refs).size!==refs.length||!Array.isArray(claim.grounds)||!Array.isArray(claim.resolutions))continue;
      const grounds=claim.grounds,resolutions=claim.resolutions;

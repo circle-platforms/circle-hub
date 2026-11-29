@@ -64,6 +64,11 @@ export interface HttpRequest {
   path: string;
   query?: Record<string, string>;
   body?: unknown;
+  /** Conditional cache validators (RFC 9110); a matching 304 Not Modified response returns with `notModified: true`. */
+  ifNoneMatch?: string;
+  ifModifiedSince?: string;
+  /** Optional non-credential headers (transport and auth headers are refused). */
+  headers?: Record<string, string>;
   /** The credential header, when the route's role carries the credential. */
   credential?: { name: string; value: string } | null;
 }
@@ -82,6 +87,9 @@ export interface HttpExchange {
   serverMediaType: string;
   mediaType: string;
   etag: string | null;
+  lastModified?: string | null;
+  conditionalSent?: boolean;
+  notModified?: boolean;
   bytes: Uint8Array;
   sha256: string;
   startedAt: number;
@@ -286,8 +294,13 @@ interface RawAnswer {
   status: number;
   mediaType: string;
   etag: string | null;
+  lastModified: string | null;
   bytes: Uint8Array;
 }
+
+const FORBIDDEN_CALLER_HEADERS = new Set([
+  'host', 'authorization', 'cookie', 'proxy-authorization', 'content-length', 'transfer-encoding', 'connection', 'upgrade', 'te',
+]);
 
 export class HttpSource {
   readonly resource: string;
@@ -383,6 +396,25 @@ export class HttpSource {
       this.#plaintext(url, route.role);
     }
     const headers: Record<string, string> = { accept: '*/*', 'user-agent': 'circle-hub', ...(route.headers ?? {}) };
+    if (request.headers !== undefined) {
+      const credName = credential?.name.toLowerCase();
+      for (const [key, value] of Object.entries(request.headers)) {
+        const lower = key.toLowerCase();
+        if (FORBIDDEN_CALLER_HEADERS.has(lower) || (credName !== undefined && lower === credName) || typeof value !== 'string' || /[\r\n\0]/.test(value)) {
+          throw new ConnectorError('ROUTE_REFUSED', `请求头 ${this.#redactor.text(key)} 不允许由调用方设置`, { layer: 'transport', detail: { route: route.id } });
+        }
+        headers[lower] = value;
+      }
+    }
+    if (request.ifNoneMatch !== undefined) {
+      if (/[\r\n\0]/.test(request.ifNoneMatch)) throw new ConnectorError('ROUTE_REFUSED', 'If-None-Match 头含有非法换行或空字符', { layer: 'transport', detail: { route: route.id } });
+      headers['if-none-match'] = request.ifNoneMatch;
+    }
+    if (request.ifModifiedSince !== undefined) {
+      if (/[\r\n\0]/.test(request.ifModifiedSince)) throw new ConnectorError('ROUTE_REFUSED', 'If-Modified-Since 头含有非法换行或空字符', { layer: 'transport', detail: { route: route.id } });
+      headers['if-modified-since'] = request.ifModifiedSince;
+    }
+    const conditionalSent = headers['if-none-match'] !== undefined || headers['if-modified-since'] !== undefined;
     let body: string | undefined;
     if (request.body !== undefined) {
       body = JSON.stringify(request.body);
@@ -413,6 +445,8 @@ export class HttpSource {
       serverMediaType: raw.mediaType === '' ? DEFAULT_MEDIA_TYPES[route.response] : raw.mediaType,
       mediaType: masked?.mediaType ?? media,
       etag: raw.etag,
+      ...(raw.lastModified === null ? {} : { lastModified: raw.lastModified }),
+      ...(conditionalSent ? { conditionalSent: true } : {}),
       ...(raw.retryAfterMs===undefined?{}:Number.isNaN(raw.retryAfterMs)?{retryAfterInvalid:true}:{retryAfterMs:raw.retryAfterMs}),
       bytes: answerBytes,
       sha256: createHash('sha256').update(answerBytes).digest('hex'),
@@ -485,6 +519,49 @@ export class HttpSource {
   /** The longest a login exchange may take once sent: its declared timeout, else the resource's. */
   loginTimeoutMs(declaration: LoginDeclaration): number {
     return declaration.timeout_ms ?? this.#timeoutMs;
+  }
+
+  /**
+   * Read-only reachability probe for a role that had no argument-free route exercised during connection verification.
+   * Enforces URL canonicalization, manual redirects, plaintext refusal when credentials apply, byte limits, and timeout.
+   */
+  async probeRole(role: string, credential: { name: string; value: string } | null = null): Promise<{ status: number; code: string | null }> {
+    const base = this.#bases.get(role);
+    if (base === undefined) throw new ConnectorError('ORIGIN_REFUSED', `资源没有为角色 ${role} 配置地址`, { layer: 'transport', detail: { role } });
+    const url = this.#url(role, '/', {});
+    if (credential !== null) {
+      this.#redactor.addSent(credential.value);
+      this.#plaintext(url, role);
+    }
+    const headers: Record<string, string> = { accept: '*/*', 'user-agent': 'circle-hub' };
+    if (credential !== null) headers[credential.name] = credential.value;
+    const release = await this.#limiter.acquire();
+    let raw: RawAnswer;
+    try {
+      raw = await this.#send(url, 'GET', headers, undefined, LOGIN_MAX_BYTES, this.#timeoutMs, `probe:${role}`);
+    } finally {
+      release();
+    }
+    let code: string | null = null;
+    if (this.#envelope !== null) {
+      try {
+        const json = JSON.parse(decodeText(raw.bytes, raw.mediaType || 'application/json'));
+        const envCode = atPointer(json, this.#envelope.code);
+        if (typeof envCode === 'string' || typeof envCode === 'number') code = String(envCode);
+        if (credential !== null && envCode !== undefined && sameCode(envCode, this.#envelope.expired)) {
+          throw new ConnectorError('SOURCE_LOGIN_EXPIRED', `角色 ${role} 的凭据失效（信封码 ${code}）`, { layer: 'envelope', detail: { route: role, status: raw.status, envelope_code: code } });
+        }
+      } catch (error) {
+        if (error instanceof ConnectorError) throw error;
+      }
+    }
+    if (credential !== null && (raw.status === 401 || raw.status === 403)) {
+      throw new ConnectorError('CREDENTIAL_REFUSED', `角色 ${role} 的凭据被拒绝（HTTP ${raw.status}）`, { layer: 'transport', detail: { route: role, status: raw.status } });
+    }
+    if (raw.status >= 500) {
+      throw new ConnectorError('SOURCE_HTTP_STATUS', `角色 ${role} 返回服务错误（HTTP ${raw.status}）`, { layer: 'transport', detail: { route: role, status: raw.status } });
+    }
+    return { status: raw.status, code };
   }
 
   #url(role: string, path: string, query: Record<string, string>): URL {
@@ -573,12 +650,14 @@ export class HttpSource {
       }
       const contentType = response.headers.get('content-type');
       const etag = response.headers.get('etag');
+      const lastModified = response.headers.get('last-modified');
       return {
         retryAfterMs:retryAfterMs(response.headers.get('retry-after'),this.#now()),
         ...(response.headers.get('location')===null?{}:{location:response.headers.get('location')!}),
         status: response.status,
         mediaType: contentType !== null && MEDIA_TYPE.test(contentType.trim()) ? contentType.trim() : '',
         etag: etag !== null && ETAG.test(etag) ? etag : null,
+        lastModified: lastModified !== null && !/[\r\n\0]/.test(lastModified) && lastModified.trim() !== '' ? lastModified.trim() : null,
         bytes: Buffer.concat(chunks),
       };
     } finally {
@@ -593,6 +672,7 @@ export class HttpSource {
     const error = (code: ConstructorParameters<typeof ConnectorError>[0], message: string, layer: ErrorLayer, extra: Record<string, unknown> = {}): ConnectorError =>
       new ConnectorError(code, message, { layer, detail: { ...detail, ...extra } });
     if(exchange.retryAfterInvalid && (status===429 || status>=500 && status<=599))throw error('SOURCE_MALFORMED','来源 Retry-After 不是可表示的合法时间；请来源管理员修正该退避声明','transport');
+    if (status === 304 && exchange.conditionalSent) return { ...exchange, notModified: true };
     if (status >= 300 && status < 400) throw error('SOURCE_REDIRECT_REFUSED', `路由 ${route.id} 的应答要求重定向（HTTP ${status}），Hub 不跟随`, 'transport');
     if (status === 401) throw error('SOURCE_LOGIN_EXPIRED', `路由 ${route.id} 的应答是 HTTP 401`, 'transport');
     if (status === 403) throw error('SOURCE_FORBIDDEN', `路由 ${route.id} 的应答是 HTTP 403`, 'transport');

@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { link, lstat, mkdir, open, readdir, rename, rm, rmdir, stat, utimes } from 'node:fs/promises';
+import { copyFile, link, lstat, mkdir, open, readdir, rename, rm, rmdir, stat, utimes } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { pipeline } from 'node:stream/promises';
@@ -30,7 +30,7 @@ export const fileDescriptor = z.strictObject({
 export const botFilesPath = '/api/bot/v1/files/';
 export type BotFile = z.infer<typeof fileDescriptor>;
 
-type BotFileScope = 'files' | 'channel-staging';
+type BotFileScope = 'files' | 'channel-staging' | 'workspaces';
 type QuotaReservation = { files: number; bytes: number };
 
 const quotaLocks = new Map<string, Promise<void>>();
@@ -40,6 +40,63 @@ const ownerHash = (owner: string) => createHash('sha256').update(owner).digest('
 
 const folder = (root: string, owner: string, scope: BotFileScope = 'files') =>
   join(root, 'bot-runtime', scope, ownerHash(owner));
+
+export function memberWorkspaceDir(root: string, owner: string): string {
+  return folder(root, owner, 'workspaces');
+}
+
+export async function ensureBotMemberWorkspace(root: string, owner: string): Promise<string | null> {
+  if (typeof root !== 'string' || root.length === 0) return null;
+  await ensureBotRuntimeDir(root).catch(() => undefined);
+  const dirCheck = await inspectBotRuntimeDir(root);
+  if (!dirCheck.ok) return null;
+  const workspacesRoot = join(root, 'bot-runtime', 'workspaces');
+  await mkdir(workspacesRoot, { mode: 0o700, recursive: true });
+  const workspace = memberWorkspaceDir(root, owner);
+  await mkdir(workspace, { mode: 0o700, recursive: true });
+  const info = await lstat(workspace).catch(() => null);
+  if (!info || info.isSymbolicLink() || !info.isDirectory()) return null;
+  return workspace;
+}
+
+export async function deliverFileToWorkspace(root: string, owner: string, file: BotFile): Promise<string | null> {
+  const workspace = await ensureBotMemberWorkspace(root, owner);
+  if (!workspace) return null;
+  const source = await verifiedBotFile(root, owner, file.sha256, file.size);
+  if (!source) return null;
+  await source.handle.close();
+  const inboxDir = join(workspace, 'inbox');
+  await mkdir(inboxDir, { mode: 0o700, recursive: true });
+  const safeName = file.name.replace(/[^\p{L}\p{N}._-]/gu, '_').slice(0, 120) || 'file';
+  const rel = join('inbox', `${file.sha256.slice(0, 16)}_${safeName}`);
+  const dest = join(workspace, rel);
+  const src = join(folder(root, owner, 'files'), file.sha256);
+  try {
+    await link(src, dest);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'EXDEV') await copyFile(src, dest);
+    else if (code !== 'EEXIST') return null;
+  }
+  return rel;
+}
+
+export async function listBotWorkspaceFiles(
+  root: string,
+  owner: string,
+): Promise<Array<{ name: string; size: number; modified_at: string }>> {
+  const workspace = memberWorkspaceDir(root, owner);
+  const inbox = join(workspace, 'inbox');
+  const entries = await readdir(inbox, { withFileTypes: true }).catch(() => []);
+  const out: Array<{ name: string; size: number; modified_at: string }> = [];
+  for (const entry of entries) {
+    if (!entry.isFile()) continue;
+    const info = await stat(join(inbox, entry.name)).catch(() => null);
+    if (!info || !info.isFile()) continue;
+    out.push({ name: entry.name, size: info.size, modified_at: info.mtime.toISOString() });
+  }
+  return out.sort((a, b) => a.name.localeCompare(b.name));
+}
 
 function quotaLockKey(root: string, scope: BotFileScope, ownerKey: string): string {
   return `${resolve(root)}\0${scope}\0${ownerKey}`;
@@ -768,22 +825,21 @@ export async function transferBotFile(
 }
 
 const botFilesDisabledBody = () =>
-  botError('BOT_DISABLED', '机器人尚未启用', '请管理员在控制台配置并启用机器人模型后重试');
+  botError('BOT_DISABLED', '机器人尚未启用', '请管理员在控制台「Bot 管理」页配置模型并启用当前成员后重试');
 
 export async function handleBotFile(
   req: IncomingMessage,
   res: ServerResponse,
   deps: ServerDeps,
   sha: string,
-  botEnabled: () => Promise<boolean>,
+  botEnabled: (principal?: import('../records/api.ts').Principal) => Promise<boolean>,
 ): Promise<void> {
   const actor = await requireDirectAccessBearer(req, res, deps.records.principals, {
     enabled: botEnabled,
     disabledBody: botFilesDisabledBody,
   });
   if (!actor) return;
-  const configured = await deps.records.vault.has('personal-bot.model');
-  if (!configured) {
+  if (!(await botEnabled(actor))) {
     req.resume();
     return sendBotJson(res, 503, botFilesDisabledBody());
   }
@@ -795,7 +851,7 @@ export async function handleBotFile(
     sha,
     async () => {
       const again = await authenticateAccessOnly(deps.records.principals, req.headers.authorization ?? null);
-      return again.ok && again.principal.id === actor.id && canAccessBot(again);
+      return again.ok && again.principal.id === actor.id && canAccessBot(again) && (await botEnabled(actor));
     },
     { now: () => (deps.now?.() ?? new Date()).getTime() },
   );

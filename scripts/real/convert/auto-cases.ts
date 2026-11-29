@@ -1,8 +1,6 @@
 import { readFileSync } from 'node:fs';
-import { normalizeMindmap } from '../../../packs/workflow/case-compile/tools/normalize-mindmap.ts';
-import { kityminderParser } from '../../../packs/skill/mindmap-format/api.ts';
+import { kityminderParser, normalizeMindmap, readMindmapCases, type CaseRule } from '../../../packs/skill/mindmap-format/api.ts';
 import { ParseError, ParseLimitError } from '../../../packs/skill/mindmap-format/functions/format.ts';
-import { extractCases, type CaseRule } from '../../../packs/workflow/case-compile/functions/cases.ts';
 import { argumentsOf, jsonBytes, main, output, record, readJson, requireFact, sha256 } from './io.ts';
 const CONTENT_EXPORT = '请改喂 agile:mindmap 的 content 制品（内层 KityMinder JSON），不要喂 original。先执行 circle-hub resource read <资源> mindmap <文档键>，再执行 circle-hub original export <产物 content 的摘要> --out <仓库外文件>';
 function agileEnvelope(bytes: Uint8Array): boolean {
@@ -14,7 +12,7 @@ function agileEnvelope(bytes: Uint8Array): boolean {
 }
 function normalized(bytes: Uint8Array) {
   requireFact(!agileEnvelope(bytes), `这是敏捷平台的原始应答信封，解包 data 不在两种允许的规整里。${CONTENT_EXPORT}`);
-  try { return normalizeMindmap(bytes); } catch { requireFact(false, '原件无法按公开规整规则读取；请集成者用 normalize-mindmap.ts 核对两项已知变换并补取有效原件后重跑，不猜修内容'); }
+  try { return normalizeMindmap(bytes); } catch { requireFact(false, '原件无法按公开规整规则读取；请集成者用 read-mindmap.ts 核对两项已知变换并补取有效原件后重跑，不猜修内容'); }
 }
 export function autoCases(bytes: Uint8Array, rule: CaseRule = 'marked', profile?: unknown, requested?: readonly string[]): string[] {
   let parsed: ReturnType<typeof kityminderParser.parse>;
@@ -23,8 +21,8 @@ export function autoCases(bytes: Uint8Array, rule: CaseRule = 'marked', profile?
     if (!(error instanceof ParseError)) throw error;
     requireFact(false, `${error.message}；下一步：${error instanceof ParseLimitError ? '集成者按报告的上限拆分脑图，保留各原件及范围后重跑' : '集成者从平台重新导出完整脑图后重跑，不猜修节点内容'}`);
   }
-  const extracted = extractCases(parsed.model, rule);
-  requireFact(extracted.impreciseAutoids.length === 0, '文档含有精度不确定的数值 autoid；集成者从原脑图以文本重导出全部编号，再按相同 case_rule 重跑，不能使用已舍入值');
+  const extracted = readMindmapCases({ model: parsed.model, rule });
+  requireFact(extracted.imprecise_autoids.length === 0, '文档含有精度不确定的数值 autoid；集成者从原脑图以文本重导出全部编号，再按相同 case_rule 重跑，不能使用已舍入值');
   const selected = extracted.cases.filter((v) => v.auto === 'YES');
   let chosen = selected;
   if (requested !== undefined) {
@@ -35,7 +33,7 @@ export function autoCases(bytes: Uint8Array, rule: CaseRule = 'marked', profile?
     const want = new Set(requested);
     chosen = selected.filter((v) => v.autoid !== null && want.has(v.autoid));
   } else requireFact(selected.length === 5, `找到 ${selected.length} 个 auto 正好为 YES 的用例，需要 5 个；集成者核对原脑图和 case_rule 后重跑，或用 --autoids 从这些用例里显式列出五个，不补选`);
-  requireFact(chosen.every((v) => v.autoid !== null && v.autoid.trim() !== '' && !extracted.impreciseAutoids.some((problem) => problem.node === v.id)), '所选用例缺少精确 autoid；集成者从源文档补取文字编号后重跑');
+  requireFact(chosen.every((v) => v.autoid !== null && v.autoid.trim() !== '' && !extracted.imprecise_autoids.some((problem) => problem.node === v.case_id)), '所选用例缺少精确 autoid；集成者从源文档补取文字编号后重跑');
   const ids = chosen.map((v) => v.autoid!);
   requireFact(ids.every(id => extracted.cases.filter(value => value.autoid === id).length === 1), '所选 autoid 与文档中其他用例重复；集成者修正原件重复身份，按相同 case_rule 重跑');
   if (profile !== undefined) {

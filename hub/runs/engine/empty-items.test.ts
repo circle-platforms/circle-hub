@@ -5,7 +5,7 @@
 // way. The pack's own refusal (its PackFailure) still refuses the start.
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
-import { ValidationResult, partitionCountsOf } from '../../../contracts/src/validation.ts';
+import { ValidationResult, deliveryCountsOf } from '../../../contracts/src/validation.ts';
 import type { ActionBody } from '../../records/api.ts';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -127,8 +127,8 @@ describe('an empty item set is a legal answer (W01 R[3])', { skip }, () => {
     assert.equal(detail.production !== null, true, 'a fact-only pack still gets its production result');
     const production = detail.production!;
     assert.ok(ValidationResult.safeParse(production.result).success);
-    assert.deepEqual(production.counts, { delivered: 0, rejected: 0, quarantined: 0, incomplete: 0, unknown: 0 });
-    assert.deepEqual(production.counts, partitionCountsOf(production.result.partitions));
+    assert.deepEqual(production.counts, { accepted: 0, rejected: 0, quarantined: 0, pending: 0, unknown: 0 });
+    assert.deepEqual(production.counts, deliveryCountsOf(production.result.partitions));
     assert.deepEqual(production.result.coverage, { complete: true, examined: 0, total: 0 });
     assert.deepEqual([production.result.acceptance, production.result.errors], ['accepted', []]);
     // The run-level fact was computed: zero cases.

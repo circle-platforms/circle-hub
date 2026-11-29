@@ -1,8 +1,8 @@
 import SHAPE from '../tables/recompose-product.schema.json' with { type: 'json' };
 import { schema } from './schema.ts';
 // Verifies published product bytes and their original publication; no product-specific rule lives in core.
-import T from '../tables/recompose-format.json' with { type: 'json' };
 import { envelope, object } from './recompose-evidence.ts';
+const PRODUCT_SCHEMA = 'recompose-product@1';
 export function productAuthority(inputs: any[], context: any): {
     authority: any | null;
     missing: string;
@@ -15,7 +15,7 @@ export function productAuthority(inputs: any[], context: any): {
     const v = version.body, p = publication.body, file = v.manifest?.files?.find((f: any) => f.path === 'product.json');
     if (v.kind !== 'product' || v.pack !== context.product || v.digest !== context.product_pack_digest || p.permission !== 'publish' || p.revoked !== false || p.bound !== v.digest || p.object !== v.pack + '@' + v.version || !file || file.sha256 !== data.sha256 || data.model.id !== v.pack)
         return { authority: null, missing, invalid: true };
-    const declarations = (data.model.producers ?? []).flatMap((producer: any) => producer.params?.recompose?.schema === T.product ? [producer.params.recompose] : []);
+    const declarations = (data.model.producers ?? []).flatMap((producer: any) => producer.params?.recompose?.schema === PRODUCT_SCHEMA ? [producer.params.recompose] : []);
     if (declarations.length !== 1)
         return { authority: null, missing: '缺唯一 recompose-product@1 产品声明；等待产品包作者在生产器 params.recompose 中声明规范来源、适用版本和参数用途，重新发布后重开，不采用工作包默认排序' };
     const policy = declarations[0];

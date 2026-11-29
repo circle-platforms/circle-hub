@@ -21,7 +21,7 @@ describe('the pack files', () => {
   it('pack.json lists exactly the pack files with their digests (run pack-files.ts --write after a change)', async () => {
     assert.equal(text('pack.json'), manifestText(await computeManifest()));
     const manifest = PackManifest.parse(json('pack.json'));
-    assert.deepEqual([manifest.id, manifest.version, manifest.kind], ['quality-board', '2.0.13', 'workflow']);
+    assert.deepEqual([manifest.id, manifest.version, manifest.kind], ['quality-board', '2.0.14', 'workflow']);
     const files = await packFiles();
     assert.ok(files.includes('functions/board.ts') && files.includes('samples/negative/thresholds-exceeded.json'));
     assert.ok(!files.some((f) => f.endsWith('.test.ts') || f === 'functions/test-support.ts' || f === 'README.md' || f === 'pack-files.ts'));
@@ -92,8 +92,8 @@ describe('the pack files', () => {
       assert.ok(own.some((s) => s.path.startsWith('samples/negative/')), `${check}: a negative sample`);
     }
     for (const { path, sample } of samples) {
-      if (path.startsWith('samples/positive/')) assert.ok(sample.expect.every((e) => e.verdict === 'support'), path);
-      else assert.ok(sample.expect.some((e) => e.verdict === 'refute'), path);
+      if (path.startsWith('samples/positive/')) assert.ok(sample.expect.every((e) => e.verdict === 'pass'), path);
+      else assert.ok(sample.expect.some((e) => e.verdict === 'fail'), path);
     }
   });
 

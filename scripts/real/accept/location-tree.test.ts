@@ -9,7 +9,7 @@ import type { ToolText } from '../hub-call.ts';
 
 const tree = (count = 1): unknown => ({ root: { id: 'synthetic-root', label: '合成产品' }, children: [{ id: 'line', label: '181：10.8.1', children: [{ id: 'train', label: '182：10.8.1-R9', children: [{ id: 'module', label: '183：合成模块甲', children: Array.from({ length: count }, (_, i) => ({ id: String(940801 + i), label: '合成文档', children: [] })) }] }] }] });
 const data = (fields = {}): Record<string, unknown> => ({ case_id: '940801', version: '10.8.1', line: '10.8.1', train: '10.8.1-R9', module: '合成模块甲', requirements: ['840001'], defects: ['850001'], unclassified: ['860001'], ...fields });
-const result = (documents = ['940801'], fields = {}): { partitions: { delivered: { item: string; requirements: { requirement: string; claims: { statement: { data: Record<string, unknown> } }[] }[] }[] } } => ({ partitions: { delivered: documents.map(document => ({ item: document, requirements: [{ requirement: 'location', claims: [{ statement: { data: data({ ...fields, case_id: document }) } }] }, { requirement: 'build_candidates', claims: [{ statement: { data: { candidates: [] } } }] }] })) } });
+const result = (documents = ['940801'], fields = {}): { partitions: { accepted: { item: string; requirements: { requirement: string; claims: { statement: { data: Record<string, unknown> } }[] }[] }[] } } => ({ partitions: { accepted: documents.map(document => ({ item: document, requirements: [{ requirement: 'location', claims: [{ statement: { data: data({ ...fields, case_id: document }) } }] }, { requirement: 'build_candidates', claims: [{ statement: { data: { candidates: [] } } }] }] })) } });
 const captures = (raw: unknown): Capture[] => [{ request: { tool: 'get_nodes', args: { reference: `rec:${'a'.repeat(64)}` } }, response: { isError: false, text: '', structured: { call_result: 'ok', content: { text: JSON.stringify(raw) } } } }];
 const emptyBuilds = [{ line: '10.8.1', candidates: [] }];
 
@@ -50,7 +50,7 @@ test('facets report missing documents and use document-bound production reasons 
 });
 test('compares all structured candidates including beyond the display limit', () => {
   const gold = Array.from({ length: 15 }, (_, i) => ({ name: `Rel_FAMX_10_8_1_${i}`, family: 'FAMX', base: `Rel_FAMX_10_8_1_${i}`, built: null, released: null }));
-  const raw = result(); const req = raw.partitions.delivered[0].requirements[1];
+  const raw = result(); const req = raw.partitions.accepted[0].requirements[1];
   req.claims[0].statement.data = { candidates: gold.map(c => ({ name: c.name, family: c.family, base: c.base, alias: false, built_at: null, released: false })).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0) };
   const correct = compareLocationTree(tree(), captures(raw), [{ line: '10.8.1', candidates: gold }]);
   assert.equal(correct.summary.candidates.equal, 1);
@@ -91,7 +91,7 @@ test('source never imports hub or packs', () => {
 
 test('missing Hub candidate fields are mismatches and identify a reread action', () => {
   const raw = result();
-  raw.partitions.delivered[0].requirements[1].claims[0].statement.data = { candidates: [{ name: 'Rel_FAMX_10_8_1_41' }] };
+  raw.partitions.accepted[0].requirements[1].claims[0].statement.data = { candidates: [{ name: 'Rel_FAMX_10_8_1_41' }] };
   const report = compareLocationTree(tree(), captures(raw), [{ line: '10.8.1', candidates: [{ name: 'Rel_FAMX_10_8_1_41', family: 'FAMX', base: 'Rel_FAMX_10_8_1_41', built: null, released: null }] }]);
   assert.equal(report.summary.candidates.not_run, 0);
   assert.equal(report.summary.candidates.not_equal, 1);
@@ -174,9 +174,9 @@ test('unavailable facet explanations are not-run rather than an overall verified
 test('location review 2: Hub ISO Z and milliseconds compare at source precision without hiding a different second', () => {
   const gold = { line: '10.8.1', candidates: [{ name: 'Rel_FAMX_10_8_1_41', family: 'FAMX', base: 'Rel_FAMX_10_8_1_41', built: '2026-08-20T12:30:40', released: null }] };
   for (const built_at of ['2026-08-20T12:30:40Z', '2026-08-20T12:30:40.000Z']) {
-    const raw = result(); raw.partitions.delivered[0].requirements[1].claims[0].statement.data = { candidates: [{ name: gold.candidates[0].name, family: 'FAMX', base: gold.candidates[0].base, alias: false, built_at, released: false }] };
+    const raw = result(); raw.partitions.accepted[0].requirements[1].claims[0].statement.data = { candidates: [{ name: gold.candidates[0].name, family: 'FAMX', base: gold.candidates[0].base, alias: false, built_at, released: false }] };
     assert.equal(compareLocationTree(tree(), captures(raw), [gold]).summary.candidates.equal, 1);
-    (raw.partitions.delivered[0].requirements[1].claims[0].statement.data.candidates as { built_at: string }[])[0].built_at = '2026-08-20T12:30:41Z';
+    (raw.partitions.accepted[0].requirements[1].claims[0].statement.data.candidates as { built_at: string }[])[0].built_at = '2026-08-20T12:30:41Z';
     assert.equal(compareLocationTree(tree(), captures(raw), [gold]).summary.candidates.not_equal, 1);
   }
 });
@@ -198,7 +198,7 @@ test('location review 5: a title version is not a folder version line', () => {
 });
 
 test('location review 7: missing Hub candidate output is wrong rather than missing gold input', () => {
-  const raw = result(); raw.partitions.delivered[0].requirements = raw.partitions.delivered[0].requirements.slice(0, 1);
+  const raw = result(); raw.partitions.accepted[0].requirements = raw.partitions.accepted[0].requirements.slice(0, 1);
   const report = compareLocationTree(tree(), captures(raw), emptyBuilds);
   assert.equal(report.summary.candidates.not_equal, 1); assert.equal(report.summary.candidates.not_run, 0);
   assert.ok(report.details.candidates.some(row => row.reason.includes('缺候选') && row.next_action));
@@ -228,7 +228,7 @@ test('closure null line is a definite empty candidate answer and can pass the fu
  const raw=result(['940801'],{version:null,line:null,train:null,module:null});
  const report=compareLocationTree(input,captures(raw));
  assert.equal(report.summary.candidates.equal,1);assert.equal(report.summary.candidates.not_run,0);
- const bad=structuredClone(raw);bad.partitions.delivered[0].requirements[1].claims[0].statement.data={candidates:[{}]};
+ const bad=structuredClone(raw);bad.partitions.accepted[0].requirements[1].claims[0].statement.data={candidates:[{}]};
  assert.ok(compareLocationTree(input,captures(bad)).details.candidates.some(d=>d.reason==='目录没有版本线却给出候选'));
  const root=mkdtempSync(join(tmpdir(),'null-line-'));t.after(()=>rmSync(root,{recursive:true,force:true}));mkdirSync(join(root,'out/runs'),{recursive:true});
  writeFileSync(join(root,'tree.json'),JSON.stringify(input));writeFileSync(join(root,'out/runs/000001.json'),JSON.stringify(captures(raw)[0]));

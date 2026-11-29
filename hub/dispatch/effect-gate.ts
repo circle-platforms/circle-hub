@@ -14,9 +14,9 @@ import {checkEffectBoundary,deny,durationBudget,EffectBoundaryError,unconcluded,
 const equal=(a:unknown,b:unknown)=>a!==undefined&&b!==undefined&&canonicalize(a)===canonicalize(b);
 export function effectParameters(input:VerifiedInput):Record<string,unknown>{return {target:input.target,manifest_sha256:input.manifest_sha256,build:input.build,sha256:input.sha256,items:input.items,generator:input.generator};}
 const CONCLUSION={2:{check:'参数政策检查',verdict:'参数范围结论'},7:{check:'政策检查',verdict:'政策结论'}} as const;
-const refutes=(outcomes:readonly CheckOutcome[]|undefined)=>Array.isArray(outcomes)&&outcomes.some(outcome=>outcome.verdict==='refute');
+const refutes=(outcomes:readonly CheckOutcome[]|undefined)=>Array.isArray(outcomes)&&outcomes.some(outcome=>outcome.verdict==='fail');
 function noConclusion(clause:2|7,id:string,outcomes:readonly CheckOutcome[]|undefined,row:AllowedEffect):EffectBoundaryError{
- const {check,verdict}=CONCLUSION[clause],all:readonly CheckOutcome[]=Array.isArray(outcomes)?outcomes:[],unknown=all.filter(outcome=>outcome.verdict==='unknown'),first=unknown[0],count=`${unknown.length}/${all.length}`;
+ const {check,verdict}=CONCLUSION[clause],all:readonly CheckOutcome[]=Array.isArray(outcomes)?outcomes:[],unknown=all.filter(outcome=>outcome.verdict==='inconc'||outcome.verdict==='error'||outcome.verdict==='none'),first=unknown[0],count=`${unknown.length}/${all.length}`;
  const [what,fix]=!first
   ?[`没有给出任何结果，未取得${verdict}`,'请 Hub 管理员核对冻结包里该检查的声明和输出后重核同一参数对象']
   :first.data?.sandbox==='SANDBOX_UNAVAILABLE'
@@ -32,7 +32,7 @@ export async function prepareEffectGate(o:{records:RecordsKit;runs:VerificationP
  const d=o.definition;
  // These are untrusted candidate parameters for row selection only. Clause 3 re-derives them from a verified warrant.
  const claims=detail.latest?[...detail.latest.result.cross_item,...Object.values(detail.latest.result.partitions).flatMap(items=>items.flatMap(item=>item.requirements.flatMap(requirement=>requirement.claims)))]:[];
- const data=claims.find(claim=>claim.requirement===d.proof.requirement&&claim.warrant.id===d.proof.warrant_id&&claim.warrant.producer==='function'&&claim.statement.verdict==='support')?.statement.data;
+ const data=claims.find(claim=>claim.requirement===d.proof.requirement&&claim.warrant.id===d.proof.warrant_id&&claim.warrant.producer==='function'&&claim.statement.verdict==='pass')?.statement.data;
  const parameters:Record<string,unknown>={};
  for(const [name,pointer] of Object.entries({target:d.proof.target,manifest_sha256:d.proof.manifest_sha256,build:d.proof.build,sha256:d.proof.sha256,items:d.proof.items,generator:d.proof.generator})){const value=at(data,pointer);if(value!==undefined)parameters[name]=value;}
  const replay=async(checks:readonly string[])=>{
@@ -41,7 +41,7 @@ export async function prepareEffectGate(o:{records:RecordsKit;runs:VerificationP
  };
  const supports=async(checks:readonly string[],row:AllowedEffect):Promise<boolean>=>{
    const outcomes=await replay(checks);
-   const unsupported=checks.find(id=>!(Array.isArray(outcomes[id])&&outcomes[id].length>0&&outcomes[id].every(outcome=>outcome.verdict==='support')));
+   const unsupported=checks.find(id=>!(Array.isArray(outcomes[id])&&outcomes[id].length>0&&outcomes[id].every(outcome=>outcome.verdict==='pass')));
    if(unsupported===undefined)return true;
    if(checks.some(id=>refutes(outcomes[id])))return false;
    throw noConclusion(7,unsupported,outcomes[unsupported],row);
@@ -65,11 +65,11 @@ export async function prepareEffectGate(o:{records:RecordsKit;runs:VerificationP
      const requirement=workflow?.requirements.find(requirement=>requirement.key===key);
      trace.check('release.requirements.'+index+'.declared','效果行的放行要求项在冻结包中声明',!!requirement,[releaseField('row.release.requirements.'+index,key,requirement?.key,!!requirement)]);
      if(requirement?.target==='item'){
-       const statuses=latest?.latest?.result.partitions.delivered.map(item=>{const position=item.requirements.findIndex(requirement=>requirement.requirement===key);return {position,status:item.requirements[position]?.status};});
-       trace.check('release.requirements.'+index+'.satisfied','当前交付条目的放行要求项全部满足',statuses?statuses.every(value=>value.status==='satisfied'):null,statuses?.map((value,item)=>releaseField('latest.partitions.delivered.'+item+'.requirements'+(value.position>=0?'.'+value.position+'.status':''),'satisfied',value.status,value.status==='satisfied'))??[]);
+       const statuses=latest?.latest?.result.partitions.accepted.map(item=>{const position=item.requirements.findIndex(requirement=>requirement.requirement===key);return {position,status:item.requirements[position]?.status};});
+       trace.check('release.requirements.'+index+'.satisfied','当前受理条目的放行要求项全部满足',statuses?statuses.every(value=>value.status==='satisfied'):null,statuses?.map((value,item)=>releaseField('latest.partitions.accepted.'+item+'.requirements'+(value.position>=0?'.'+value.position+'.status':''),'satisfied',value.status,value.status==='satisfied'))??[]);
      }else{
        const values=latest?.latest?.result.cross_item.filter(claim=>claim.requirement===key);
-       trace.check('release.requirements.'+index+'.satisfied','当前运行级放行要求项有有效且未过期的支持主张',requirement&&values?values.length>0&&values.every(claim=>claim.statement.verdict==='support'&&claim.validity.status==='valid'&&(!claim.validity.expires_at||Date.parse(claim.validity.expires_at)>o.now().getTime())):null,values?.flatMap((claim)=>{const position=latest!.latest!.result.cross_item.indexOf(claim);return [releaseField('latest.cross_item.'+position+'.statement.verdict','support',claim.statement.verdict,claim.statement.verdict==='support'),releaseField('latest.cross_item.'+position+'.validity.status','valid',claim.validity.status,claim.validity.status==='valid'),releaseField('latest.cross_item.'+position+'.validity.expires_at','after_now_or_absent',claim.validity.expires_at,!claim.validity.expires_at||Date.parse(claim.validity.expires_at)>o.now().getTime())];})??[]);
+       trace.check('release.requirements.'+index+'.satisfied','当前运行级放行要求项有有效且未过期的通过主张',requirement&&values?values.length>0&&values.every(claim=>claim.statement.verdict==='pass'&&claim.validity.status==='valid'&&(!claim.validity.expires_at||Date.parse(claim.validity.expires_at)>o.now().getTime())):null,values?.flatMap((claim)=>{const position=latest!.latest!.result.cross_item.indexOf(claim);return [releaseField('latest.cross_item.'+position+'.statement.verdict','pass',claim.statement.verdict,claim.statement.verdict==='pass'),releaseField('latest.cross_item.'+position+'.validity.status','valid',claim.validity.status,claim.validity.status==='valid'),releaseField('latest.cross_item.'+position+'.validity.expires_at','after_now_or_absent',claim.validity.expires_at,!claim.validity.expires_at||Date.parse(claim.validity.expires_at)>o.now().getTime())];})??[]);
      }
    }
    return {checks:trace.checks,...(proof.input&&trace.checks.every(check=>check.satisfied===true)?{input:proof.input}:{}),latest};
@@ -84,8 +84,8 @@ export async function prepareEffectGate(o:{records:RecordsKit;runs:VerificationP
      if(!o.recheck)throw new EffectBoundaryError({...deny(2,'PACK_POLICY_DENIED',`参数政策检查 ${id} 缺少冻结提交重核接口；未取得参数范围结论，请 Hub 管理员恢复接口后重核，未提交`,row),fix:'请 Hub 管理员恢复冻结提交的检查重核接口，再重核该参数政策；不修改已核验的参数'});
      const outcomes=(await replay([id]))?.[id];
      if(refutes(outcomes))return false;
-     if(!Array.isArray(outcomes)||!outcomes.length||outcomes.some(outcome=>outcome.verdict==='unknown'))throw noConclusion(2,id,outcomes,row);
-     return outcomes.every(outcome=>outcome.verdict==='support'&&equal(at(outcome.data,'/parameters'),parameters));
+     if(!Array.isArray(outcomes)||!outcomes.length||outcomes.some(outcome=>outcome.verdict==='inconc'||outcome.verdict==='error'))throw noConclusion(2,id,outcomes,row);
+     return outcomes.every(outcome=>outcome.verdict==='pass'&&equal(at(outcome.data,'/parameters'),parameters));
    },
    release:async row=>{
      const report=await inspectRelease(row);

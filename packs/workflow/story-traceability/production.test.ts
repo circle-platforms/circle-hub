@@ -19,11 +19,11 @@ describe('synthetic story production run', { skip }, () => {
     assert.deepEqual(result.answer.run?.items.map(i => i.id), ['21', '22']);
     assert.ok(result.production);
     assert.equal(result.production.result.acceptance, 'accepted');
-    assert.deepEqual(result.production.counts, { delivered: 2, rejected: 0, quarantined: 0, incomplete: 0, unknown: 0 });
+    assert.deepEqual(result.production.counts, { accepted: 2, rejected: 0, quarantined: 0, pending: 0, unknown: 0 });
     const count = result.production.result.cross_item.find(c => c.requirement === 'counts')!;
     assert.deepEqual([count.statement.data?.stories, count.statement.data?.traced, count.statement.data?.plm_unread], [2, 1, 1]);
-    const unknown = result.production.result.partitions.delivered.find(i => i.item === '22')!;
-    assert.equal(unknown.requirements[0].claims[0].statement.verdict, 'support');
+    const unknown = result.production.result.partitions.accepted.find(i => i.item === '22')!;
+    assert.equal(unknown.requirements[0].claims[0].statement.verdict, 'pass');
     assert.match(unknown.requirements[0].claims[0].statement.text, /完整需求号键列表覆盖的索引视图/);
   });
   test('build-derived scope reads details automatically and records its origin', async () => {

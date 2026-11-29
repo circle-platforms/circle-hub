@@ -15,7 +15,7 @@
               "rank": "minor",
               "location": "src:<被复核脑图的摘要>/kityminder@1/n/<节点编号>",
               "quotes": [{ "reference": "src:<被复核脑图的摘要>/kityminder@1/n/<节点编号>", "text": "<用例里的原文>" }],
-              "data": { "finding": "rec:<初评验证结果的摘要>#/partitions/delivered/<n>/requirements/<k>/claims/<m>" }
+              "data": { "finding": "rec:<初评验证结果的摘要>#/partitions/accepted/<n>/requirements/<k>/claims/<m>" }
             },
             {
               "text": "缺少探测间隔为 0 的反向用例",
@@ -30,8 +30,8 @@
       }
     ],
     "cross_item": [
-      { "nature": "judgment", "statement": "结论理由：初评基本正确，遗漏了一个反向用例；对初评等级的质疑：P2 合适", "grounds": ["src:<被复核脑图的摘要>/kityminder@1/n/<节点编号>"], "code": "PARTIAL", "rank": "P2" },
-      { "nature": "judgment", "statement": "补一个探测间隔为 0 的反向用例；期望结果：提示参数超出范围", "grounds": [], "code": "suggestion", "rank": "minor" }
+      { "epistemic": "model_judgment", "statement": "结论理由：初评基本正确，遗漏了一个反向用例；对初评等级的质疑：P2 合适", "grounds": ["src:<被复核脑图的摘要>/kityminder@1/n/<节点编号>"], "code": "PARTIAL", "rank": "P2" },
+      { "epistemic": "model_judgment", "statement": "补一个探测间隔为 0 的反向用例；期望结果：提示参数超出范围", "grounds": [], "code": "suggestion", "rank": "minor" }
     ]
   }
 }

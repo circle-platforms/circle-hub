@@ -7,7 +7,7 @@
     "items": [
       {
         "id": "10.6.1/SSL",
-        "location": "src:fbe47d299762fb4dcbdf4a1fdbc4e0c34ea3b118b43a374f18ec8cdf9ee27359/json@1/p/rows",
+        "location": "src:64338e15be810390d44d0081128cbc00f49f4d061f9fd78bb5a63bf07baa6c94/json@1/p/rows",
         "fields": {
           "line": "10.6.1",
           "module": "SSL",
@@ -59,15 +59,15 @@
         {
           "placement": {
             "unplaced": 0,
-            "source": "src:7a4ab396679963e7ae543d748f9a235c02445f669071a3fe925980cc9f46c447",
+            "source": "src:17739b3df610067dc7d690a5371ffee328514fba34fbd15b2458b1b8f4be257a",
             "skipped": 0,
             "truncated": false
           },
           "product": "famx",
           "build": "Rel_FAMX_10_6_1_57",
-          "root": "88896053e8847222fbfccf724b2b53ef1d7ef1c71c02f6ed9db214579482ecf7",
+          "root": "cb4ff505b45bb9ea932ad10b1749c296df061287f0adaa5eaec5e11653179989",
           "view": {
-            "source": "src:fbe47d299762fb4dcbdf4a1fdbc4e0c34ea3b118b43a374f18ec8cdf9ee27359",
+            "source": "src:64338e15be810390d44d0081128cbc00f49f4d061f9fd78bb5a63bf07baa6c94",
             "total": 20,
             "truncated": false,
             "skipped": 0,
@@ -79,7 +79,7 @@
   },
   "expect": [
     {
-      "verdict": "support",
+      "verdict": "pass",
       "item": "10.6.1/SSL",
       "tier": "advisory"
     }

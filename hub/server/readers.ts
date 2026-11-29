@@ -40,7 +40,19 @@ export function sourceReaderFor(
     },{type:'retriever'}),
     // Whether the Hub holds the source at all, so refs tells absent from forbidden (D05 R[3], decision 112).
     async exists(sha256): Promise<boolean | null> {
-      const existence = disclosedExistence(principal.id, await records.artifacts.records(sha256));
+      const all = await records.artifacts.records(sha256);
+      const nonPrivate: SourceArtifact[] = [];
+      let sawPrivate = false;
+      for (const record of all) {
+        const isPrivate = await records.artifacts.isPrivateMemberArtifact?.(record.digest);
+        if (isPrivate && !(await records.artifacts.canRead(principal, record))) {
+          sawPrivate = true;
+        } else {
+          nonPrivate.push(record);
+        }
+      }
+      const existence = disclosedExistence(principal.id, nonPrivate);
+      if (existence === 'absent' && sawPrivate) return null;
       return existence === 'neutral' ? null : existence === 'exists';
     },
   };

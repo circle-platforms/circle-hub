@@ -91,7 +91,7 @@ test('forUser: an assigned user gets the loaded workflow; unknown, unassigned, w
   assert.equal(await store.absence?.(bed.carol, 'demo-review@1.0.0'), 'unassigned');
   assert.equal(await store.absence?.(bed.bob, 'unknown-pack@10.6.0'), 'unknown');
   assert.equal(await store.absence?.(bed.bob, 'demo-review@1.0.0'), null);
-  await bed.registry.retire(bed.admin, 'demo-review', '1.0.0');
+  await bed.kit.authorizations.revoke(bed.admin, { permission: 'publish', subject: bed.alice.id, object: 'demo-review@1.0.0', note: '历史退役兼容性验证' });
   assert.equal(await store.absence?.(bed.bob, 'demo-review@1.0.0'), 'withdrawn');
   assert.equal(await store.forUser(bed.bob, 'demo-review'), null, 'withdrawn: no latest version');
   assert.equal(await store.forUser(bed.bob, 'demo-review@1.0.0'), null, 'withdrawn: not by its version either');
@@ -101,6 +101,28 @@ test('forUser: an assigned user gets the loaded workflow; unknown, unassigned, w
   await bed.kit.principals.setDisabled(bed.admin, bed.bob.id, true);
   assert.equal(await store.absence?.(bed.bob, 'demo-review@1.0.1'), 'disabled');
   assert.equal(await store.forUser(bed.bob, 'demo-review'), null, 'a disabled account gets nothing');
+});
+
+test('forUser with a narrow authority: the one workflow pack it names is used unassigned; every other rule still applies', async (t) => {
+  const bed = await testbed(t);
+  const { version } = await bed.publish(bed.alice, workflowPack());
+  await bed.publish(bed.alice, systemPack());
+  const store = createWorkflowStore(bed.registry);
+  const authority = { pack: 'demo-review' };
+  // carol was assigned nothing: without the authority she gets nothing, with it she gets the pack, by name and by version.
+  assert.equal(await store.forUser(bed.carol, 'demo-review'), null);
+  assert.equal((await store.forUser(bed.carol, 'demo-review', undefined, authority))?.pack.digest, version.digest);
+  assert.equal((await store.forUser(bed.carol, 'demo-review@1.0.0', undefined, authority))?.pack.digest, version.digest);
+  // The authority of another pack is none for this one, and it reaches no pack of another kind.
+  assert.equal(await store.forUser(bed.carol, 'demo-review', undefined, { pack: 'other-pack' }), null);
+  assert.equal(await store.forUser(bed.carol, 'tracker-system', undefined, { pack: 'tracker-system' }), null);
+  assert.equal(await store.forUser(bed.carol, 'demo-review@9.9.9', undefined, authority), null, 'a version that does not exist');
+  // A disabled or unknown account has no authority either, and a withdrawn pack is not used.
+  assert.equal(await store.forUser(ghost, 'demo-review', undefined, authority), null);
+  await bed.kit.authorizations.revoke(bed.admin, { permission: 'publish', subject: bed.alice.id, object: 'demo-review@1.0.0', note: '历史退役兼容性验证' });
+  assert.equal(await store.forUser(bed.carol, 'demo-review', undefined, authority), null, 'withdrawn');
+  await bed.kit.principals.setDisabled(bed.admin, bed.carol.id, true);
+  assert.equal(await store.forUser(bed.carol, 'demo-review', undefined, authority), null, 'a disabled account');
 });
 
 test('byDigest answers for workflow versions ever published and nothing else', async (t) => {
@@ -162,7 +184,7 @@ test('summaries: the packs a user may use, with the names of the bound product l
   assert.deepEqual(bound.products, ['Sprocket'], 'a workflow with product.id binds that line only');
 });
 
-test('summaries read each publish decision once: a further version costs its row, not a row per pack listed', async (t) => {
+test('summaries read each assigned pack current decision once: publishing versions of other packs adds no rows', async (t) => {
   const bed = await testbed(t);
   for (const id of ['first-review', 'second-review', 'third-review']) {
     await bed.publish(bed.alice, workflowPack({ id }));
@@ -174,7 +196,7 @@ test('summaries read each publish decision once: a further version costs its row
   const versions = ['1.0.0', '1.0.1', '1.0.2', '1.0.3', '1.0.4'];
   for (const version of versions) await bed.publish(bed.alice, workflowPack({ id: 'other-review', version }));
   const after = await usageOf(() => store.summaries(bed.bob));
-  assert.equal(after['db.rows'], (before['db.rows'] ?? 0) + versions.length, 'on a real deployment every decision was read again for each pack listed');
+  assert.equal(after['db.rows'], before['db.rows'] ?? 0, 'single current publication lookup per assigned pack ignores unrelated versions');
   assert.equal(after['db.queries'], before['db.queries']);
 });
 
@@ -248,9 +270,24 @@ test('PacksPort: packs by reference, active product lines only, readable product
   await bed.registry.deactivate(bed.admin, 'widget');
   assert.deepEqual([...(await port.readableProducts(bed.bob))], []);
 
-  await bed.registry.retire(bed.admin, 'demo-review', '1.0.0');
+  await bed.kit.authorizations.revoke(bed.admin, { permission: 'publish', subject: bed.alice.id, object: 'demo-review@1.0.0', note: '历史退役兼容性验证' });
   assert.equal(await port.pack('demo-review'), null);
   assert.equal(await port.pack('demo-review@1.0.0'), null);
+});
+
+test('PacksPort: a replaced version no longer resolves by name, and what was bound to it is still read by its digest', async (t) => {
+  const bed = await testbed(t);
+  await bed.publish(bed.alice, systemPack());
+  const port = createPacksPort(bed.registry);
+  const first = await port.pack('tracker-system@1.0.0');
+  assert.equal(first?.kind, 'system');
+  await bed.publish(bed.alice, systemPack({ version: '1.0.1' }));
+  assert.equal(await port.pack('tracker-system@1.0.0'), null, 'only the version in use resolves by name');
+  assert.equal((await port.pack('tracker-system'))?.version, '1.0.1');
+  const bound = await port.packByDigest!(first!.digest);
+  assert.deepEqual([bound?.id, bound?.version, bound?.kind, bound?.digest], ['tracker-system', '1.0.0', 'system', first!.digest]);
+  assert.equal(JSON.parse(await readFile(join(bound!.directory, 'system.json'), 'utf8')).schema, 'system@1', 'the content it was bound to is readable');
+  assert.equal(await port.packByDigest!('0'.repeat(64)), null, 'a digest the Hub holds no pack of');
 });
 
 test('PacksPort: a name or line id several active product packs claim answers null and is reported, never picked', async (t) => {
@@ -282,46 +319,115 @@ test('publishCheckMarks gives a run the marks of the stored publish report (T02 
   assert.deepEqual(marks, { titles: [], codes: ['author_samples_only'] });
   assert.deepEqual(marks, Object.fromEntries(version.report.checks.map((c) => [c.check, c.marks])), 'the same marks as the stored report');
   // Withdrawn: the frozen version still loads by digest while the reference names nothing usable.
-  await bed.registry.retire(bed.admin, 'demo-review', '1.0.0');
+  await bed.kit.authorizations.revoke(bed.admin, { permission: 'publish', subject: bed.alice.id, object: 'demo-review@1.0.0', note: '历史退役兼容性验证' });
   assert.equal(await createPacksPort(bed.registry).pack('demo-review@1.0.0'), null);
   assert.ok(await store.byDigest(version.digest));
   assert.equal((await bed.registry.byDigest(version.digest))?.withdrawn, true);
 });
 
-test('PackCatalogPort: a user lists the packs assigned to them, an admin every version with owner, digest, withdrawal, activation, samples and assignments', async (t) => {
+test('PackCatalogPort: a user lists assigned packs and an admin sees the single current version with owner, digest, activation, samples and assignments', async (t) => {
   const bed = await testbed(t);
-  const first = await bed.publish(bed.alice, workflowPack());
-  await bed.publish(bed.alice, workflowPack({ version: '1.1.0' }));
+  await bed.publish(bed.alice, workflowPack());
+  const second = await bed.publish(bed.alice, workflowPack({ version: '1.1.0' }));
   await bed.publish(bed.bob, productPack());
   await bed.registry.activate(bed.admin, 'widget');
   await bed.registry.assign(bed.admin, bed.bob.id, 'demo-review');
-  await bed.registry.retire(bed.admin, 'demo-review', '1.1.0');
   const catalog = createPackCatalog(bed.registry);
 
   const mine = await catalog.list(bed.bob);
   assert.equal(mine.length, 1);
-  assert.equal(mine[0].version, '1.0.0', 'the newest version that is not withdrawn');
+  assert.equal(mine[0].version, '1.1.0', 'publishing a new version replaces the previous one');
   assert.equal(mine[0].assigned_to, undefined, 'assignments are for admins');
   assert.deepEqual(await catalog.list(bed.carol), []);
   assert.deepEqual(await catalog.list(ghost), []);
 
   const everything = await catalog.list(bed.admin);
   const row = (id: string, version: string) => everything.find((l) => l.id === id && l.version === version);
-  assert.deepEqual(row('demo-review', '1.0.0'), {
+  assert.equal(everything.filter((l) => l.id === 'demo-review').length, 1);
+  assert.deepEqual(row('demo-review', '1.1.0'), {
     id: 'demo-review',
-    version: '1.0.0',
+    version: '1.1.0',
     kind: 'workflow',
     title: '合成评审',
     owner: bed.alice.id,
-    digest: first.version.digest,
-    published_at: first.version.published_at,
+    digest: second.version.digest,
+    published_at: second.version.published_at,
     withdrawn: false,
     active: false,
     samples: { author: 3, returned_counterexample: 1, retained_delivery: 0 },
     assigned_to: [bed.bob.id],
   });
-  assert.equal(row('demo-review', '1.1.0')?.withdrawn, true);
   assert.equal(row('widget', '1.0.0')?.active, true);
   assert.equal(row('widget', '1.0.0')?.owner, bed.bob.id);
   assert.deepEqual(row('widget', '1.0.0')?.assigned_to, []);
+});
+
+test('summaries: an installed generic skill that ships tools/ lists them as a workflow does, so that a client installs the skill by itself; one without tools/ lists none', async (t) => {
+  const bed = await testbed(t);
+  const tool = 'export const audit = 1;\n', agent = '---\nname: demo-auditor\n---\n合成子代理\n';
+  const skill = (id: string, files: Record<string, unknown>) => ({ id, version: '1.0.0', kind: 'skill' as const, title: '合成通用做法', description: '合成技能', files: { 'SKILL.md': '# 合成技能\n', 'skill.json': { schema: 'skill@1', parsers: [] }, ...files } });
+  const withTools = await bed.publish(bed.alice, skill('demo-audit', { 'tools/audit.ts': tool, 'agents/demo-auditor.md': agent }));
+  await bed.publish(bed.alice, skill('demo-plain', {}));
+  await bed.publish(bed.alice, skill('demo-not-installed', { 'tools/audit.ts': tool }));
+  await bed.registry.install(bed.admin, 'demo-audit@1.0.0');
+  await bed.registry.install(bed.admin, 'demo-plain@1.0.0');
+  const summaries = await createWorkflowStore(bed.registry).summaries(bed.bob);
+  const audit = summaries.find((s) => s.id === 'demo-audit'), plain = summaries.find((s) => s.id === 'demo-plain');
+  assert.ok(PackSummary.safeParse(audit).success, JSON.stringify(PackSummary.safeParse(audit).error?.issues));
+  assert.deepEqual(audit?.local_tools, { count: 1, files: [{ path: 'tools/audit.ts', sha256: sha256Hex(tool), size: Buffer.byteLength(tool) }], install: `circle-hub local-tools install demo-audit@1.0.0 --digest ${withTools.version.digest} --into <目录>` });
+  assert.ok(plain !== undefined && plain.local_tools === undefined, 'a skill without tools/ has nothing for a client to install');
+  assert.equal(summaries.some((s) => s.id === 'demo-not-installed'), false, 'a skill nobody installed is not offered at all');
+});
+
+test('summaries forward optional manifest engines on workflows and installed skills', async (t) => {
+  const bed = await testbed(t);
+  await bed.publish(bed.alice, { ...workflowPack({ id: 'engine-flow' }), engines: { circle: '1.18.1' } });
+  await bed.publish(bed.alice, {
+    id: 'engine-skill',
+    version: '1.0.0',
+    kind: 'skill',
+    title: '合成通用做法',
+    description: '带版本下限的技能',
+    engines: { circle: '1.19.0' },
+    files: { 'SKILL.md': '# 合成技能\n', 'skill.json': { schema: 'skill@1', parsers: [] } },
+  });
+  await bed.registry.assign(bed.admin, bed.bob.id, 'engine-flow');
+  await bed.registry.install(bed.admin, 'engine-skill@1.0.0');
+  const summaries = await createWorkflowStore(bed.registry).summaries(bed.bob);
+  const flow = summaries.find((s) => s.id === 'engine-flow');
+  const skill = summaries.find((s) => s.id === 'engine-skill');
+  assert.deepEqual(flow?.engines, { circle: '1.18.1' });
+  assert.deepEqual(skill?.engines, { circle: '1.19.0' });
+  assert.ok(PackSummary.safeParse(flow).success);
+  assert.ok(PackSummary.safeParse(skill).success);
+});
+
+test('enabled admins use published team workflows by default while withdrawn, disabled, unknown and ungranted personal workflows remain excluded (R01 R[1])', async (t) => {
+  const bed = await testbed(t);
+  await bed.publish(bed.alice, workflowPack());
+  await bed.publish(bed.alice, workflowPack({ id: 'retired-flow' }));
+  await bed.kit.authorizations.revoke(bed.admin, { permission: 'publish', subject: bed.alice.id, object: 'retired-flow@1.0.0', note: '历史退役兼容性验证' });
+  const priv = await bed.registry.personal!.publish(bed.carol, (await bed.write(workflowPack({ id: 'carol-private' }))).dir);
+  assert.equal(priv.ok, true);
+  const created = await bed.kit.principals.createUser(bed.admin, '管理员乙', 'admin');
+  const admin2: Principal = { id: created.id, name: created.name, role: created.role };
+  const store = createWorkflowStore(bed.registry);
+  const catalog = createPackCatalog(bed.registry);
+
+  assert.equal((await store.forUser(admin2, 'demo-review'))?.manifest.id, 'demo-review');
+  assert.equal(await store.absence?.(admin2, 'demo-review@1.0.0'), null);
+  assert.deepEqual((await store.summaries(admin2)).map((s) => s.id), ['demo-review']);
+  assert.equal((await catalog.list(admin2)).some((item) => item.id === 'demo-review'), true);
+  assert.equal(await store.absence?.(admin2, 'retired-flow@1.0.0'), 'withdrawn');
+  assert.equal(await store.forUser(admin2, 'carol-private', bed.carol.id), null);
+  assert.equal(await store.absence?.(admin2, 'carol-private', bed.carol.id), 'unassigned');
+  assert.equal(await store.forUser(bed.bob, 'demo-review'), null);
+  assert.equal(await store.absence?.(bed.bob, 'demo-review@1.0.0'), 'unassigned');
+  assert.equal(await store.forUser(ghost, 'demo-review'), null);
+  assert.deepEqual(await store.summaries(ghost), []);
+
+  await bed.kit.principals.setDisabled(bed.admin, admin2.id, true);
+  assert.equal(await store.forUser(admin2, 'demo-review'), null);
+  assert.equal(await store.absence?.(admin2, 'demo-review@1.0.0'), 'disabled');
+  assert.deepEqual(await store.summaries(admin2), []);
 });

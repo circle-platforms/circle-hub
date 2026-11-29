@@ -30,7 +30,7 @@ test('a start shows its steps under one root, and a maintenance pass is a backgr
 
   rows.length = 0;
   const submission = { run: started.run.run, model: 'synthetic-model', items: started.run.items.map((item) => ({ item: item.id, handling: 'handled', slots: { findings: [] } })),
-    cross_item: [{ nature: 'judgment', statement: '一般', grounds: [], code: 'draft_level', rank: 'P4' }] };
+    cross_item: [{ epistemic: 'model_judgment', statement: '一般', grounds: [], code: 'draft_level', rank: 'P4' }] };
   const answer = await startTrace({ name: 'submit_result', origin: 'mcp' }, () => h.service.submitResult(h.alice, submission, h.call()));
   assert.equal(answer.acceptance, 'accepted');
   const submitted = names(rows);

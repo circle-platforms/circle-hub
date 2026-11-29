@@ -3,7 +3,7 @@ import { after, before, test, type TestContext } from 'node:test';
 import { startPostgres, type TemporaryPostgres } from '../testing/postgres.ts';
 import { openConnectorKit } from './testing/kit.ts';
 import { writePack } from './testing/packs.ts';
-import { json, startStub } from './testing/stub.ts';
+import { json, startStub, text } from './testing/stub.ts';
 
 let postgres: TemporaryPostgres;
 before(async () => { postgres = await startPostgres(); });
@@ -29,11 +29,17 @@ async function world(t: TestContext) {
   return { kit, source, resource, context, assignment };
 }
 
-test('resource configuration grants no business read while administrators retain the management directory', async t => {
+test('resource configuration grants no member read while administrators read enabled shared resources by default', async t => {
   const w = await world(t);
   assert.deepEqual(await w.kit.connectors.admin.listResources(w.kit.user), []);
   assert.equal(await w.kit.connectors.reader.accepts('fixture:item:one', w.context), false);
-  assert.equal((await w.kit.connectors.reader.read('fixture:item:one', w.context)).ok, false);
+  const unassigned = await w.kit.connectors.reader.read('fixture:item:one', w.context);
+  assert.equal(unassigned.ok, false);
+  if (!unassigned.ok) {
+    assert.equal(unassigned.inputError?.code, 'SOURCE_NOT_PERMITTED');
+    assert.match(unassigned.inputError?.message ?? '', /合成资源.*未.*分配|尚未.*分配/);
+    assert.match(unassigned.inputError?.fix ?? '', /管理员.*分配/);
+  }
   const direct = await w.kit.connectors.executeRead(w.resource.id, 'one', { id: 'one' }, w.context);
   assert.equal(direct.ok, false);
   if (!direct.ok) assert.equal(direct.code, 'ACCESS_DENIED');
@@ -42,12 +48,31 @@ test('resource configuration grants no business read while administrators retain
   assert.equal(w.source.requests.length, 0, 'routing without a principal does not make a source request');
   assert.equal((await w.kit.connectors.catalog.list(w.kit.admin)).length, 1);
   assert.equal((await w.kit.connectors.admin.listResources(w.kit.admin)).length, 1);
-  assert.equal((await w.kit.connectors.reader.read('fixture:item:one', { ...w.context, principal: w.kit.admin })).ok, false);
-  assert.equal((await w.kit.connectors.executeRead(w.resource.id, 'one', { id: 'one' }, { ...w.context, principal: w.kit.admin })).ok, false);
-  assert.equal(w.source.requests.length, 0);
-  await w.kit.records.authorizations.grant(w.kit.admin, w.assignment);
+  // Revised R01 R[2], R[13] (agy-1127-goal.md Step 08): enabled administrators read enabled shared resources without resource_assign.
+  assert.equal(await w.kit.connectors.reader.accepts('fixture:item:one', { ...w.context, principal: w.kit.admin }), true);
   assert.equal((await w.kit.connectors.reader.read('fixture:item:one', { ...w.context, principal: w.kit.admin })).ok, true);
-  assert.equal(w.source.requests.length, 1);
+  assert.equal((await w.kit.connectors.executeRead(w.resource.id, 'one', { id: 'one' }, { ...w.context, principal: w.kit.admin })).ok, true);
+  assert.equal(w.source.requests.length, 2);
+  await w.kit.records.authorizations.grant(w.kit.admin, w.assignment);
+  assert.equal((await w.kit.connectors.reader.read('fixture:item:one', w.context)).ok, true);
+  assert.equal(w.source.requests.length, 3);
+});
+
+test('external 403 maps to SOURCE_NOT_PERMITTED naming the business system maintainer without asking Hub admin to assign', async t => {
+  const w = await world(t);
+  await w.kit.records.authorizations.grant(w.kit.admin, w.assignment);
+  const deniedSource = await startStub(() => text('forbidden', 'text/plain', 403));
+  t.after(() => deniedSource.close());
+  await w.kit.connectors.admin.updateResource(w.kit.admin, w.resource.id, { origins: { source: deniedSource.origin } });
+  const result = await w.kit.connectors.reader.read('fixture:item:one', w.context);
+  assert.equal(result.ok, false);
+  if (!result.ok) {
+    assert.equal(result.inputError?.code, 'SOURCE_NOT_PERMITTED');
+    assert.match(result.inputError?.message ?? '', /合成资源（合成授权来源）/);
+    assert.match(result.inputError?.message ?? '', /拒绝访问|没有权限/);
+    assert.match(result.inputError?.fix ?? '', /维护者/);
+    assert.doesNotMatch(`${result.inputError?.message ?? ''} ${result.inputError?.fix ?? ''}`, /管理员|分配/);
+  }
 });
 
 test('revoking an all-member resource assignment closes the next read and listing without a connector refresh', async t => {

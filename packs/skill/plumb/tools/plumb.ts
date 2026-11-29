@@ -2,10 +2,16 @@ import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import {
+  EndpointCircuitBreaker,
+  classifyHttpRetry,
+  computeRetryDelayMs,
+  formatCallError,
+  parseRetryAfterMs,
+  redactSecret,
+} from '../functions/generated/skills/run-tools/http-resilience/index.ts';
+import {
   PlumbClient,
   PlumbHttpError,
-  formatPlumbCallError,
-  redactSecret,
   writePrivateFile,
   type PlumbBatchQuestion,
   type PlumbCandidate,
@@ -61,19 +67,19 @@ function parseCliArgs(argv: readonly string[]): {
   }
   const [subcommand, ...rest] = argv;
   if (subcommand.startsWith('-')) {
-    throw new Error(formatPlumbCallError('参数无效', `首个参数必须是子命令，收到 ${subcommand}`, '请指定 models/status/wake/judge/ask/request-key/claim-key'));
+    throw new Error(formatCallError('参数无效', `首个参数必须是子命令，收到 ${subcommand}`, '请指定 models/status/wake/judge/ask/request-key/claim-key'));
   }
   const flags = new Map<string, string | true>();
   for (let i = 0; i < rest.length; i += 1) {
     const token = rest[i];
     if (!token.startsWith('-')) {
-      throw new Error(formatPlumbCallError('参数无效', `未识别的位置参数 ${token}`, '所有参数请使用 --选项 值 的形式传入'));
+      throw new Error(formatCallError('参数无效', `未识别的位置参数 ${token}`, '所有参数请使用 --选项 值 的形式传入'));
     }
     const eqIndex = token.indexOf('=');
     const flagName = eqIndex === -1 ? token : token.slice(0, eqIndex);
     if (SECRET_VALUE_FLAGS.has(flagName)) {
       throw new Error(
-        formatPlumbCallError(
+        formatCallError(
           '参数无效',
           `禁止通过命令行参数 ${flagName} 传入密钥或领取码`,
           '请改用 --key-stdin 或 --claim-code-stdin 从标准输入第一行传入，或设置 PLUMB_API_KEY',
@@ -81,7 +87,7 @@ function parseCliArgs(argv: readonly string[]): {
       );
     }
     if (eqIndex !== -1) {
-      throw new Error(formatPlumbCallError('参数无效', `选项 ${token} 不允许使用 = 连接`, '请改用空格分隔：--选项 值'));
+      throw new Error(formatCallError('参数无效', `选项 ${token} 不允许使用 = 连接`, '请改用空格分隔：--选项 值'));
     }
     if (BOOLEAN_FLAGS.has(token)) {
       flags.set(token, true);
@@ -89,7 +95,7 @@ function parseCliArgs(argv: readonly string[]): {
     }
     const next = rest[i + 1];
     if (next === undefined || next.startsWith('--')) {
-      throw new Error(formatPlumbCallError('参数无效', `选项 ${token} 缺少取值`, '请在该选项后补充对应参数值'));
+      throw new Error(formatCallError('参数无效', `选项 ${token} 缺少取值`, '请在该选项后补充对应参数值'));
     }
     flags.set(token, next);
     i += 1;
@@ -110,11 +116,11 @@ function intFlag(flags: Map<string, string | true>, name: string): number | unde
   const raw = stringFlag(flags, name);
   if (raw === undefined) return undefined;
   if (!/^\d+$/u.test(raw)) {
-    throw new Error(formatPlumbCallError('参数无效', `选项 ${name} 需要非负整数，收到 ${raw}`, '请传入合法整数'));
+    throw new Error(formatCallError('参数无效', `选项 ${name} 需要非负整数，收到 ${raw}`, '请传入合法整数'));
   }
   const n = Number(raw);
   if (!Number.isSafeInteger(n)) {
-    throw new Error(formatPlumbCallError('参数无效', `选项 ${name} 整数越界`, '请传入较小整数'));
+    throw new Error(formatCallError('参数无效', `选项 ${name} 整数越界`, '请传入较小整数'));
   }
   return n;
 }
@@ -125,17 +131,17 @@ async function readRegularText(filePath: string, label: string): Promise<string>
     handle = await open(filePath, constants.O_RDONLY | constants.O_NOFOLLOW);
     const info = await handle.stat();
     if (!info.isFile()) {
-      throw new Error(formatPlumbCallError('参数无效', `${label} 不是常规文件`, '请指定真实文件路径'));
+      throw new Error(formatCallError('参数无效', `${label} 不是常规文件`, '请指定真实文件路径'));
     }
     if (info.size > MAX_INPUT_BYTES) {
-      throw new Error(formatPlumbCallError('参数无效', `${label} 超过 ${MAX_INPUT_BYTES} 字节上限`, '请拆分输入文件后重试'));
+      throw new Error(formatCallError('参数无效', `${label} 超过 ${MAX_INPUT_BYTES} 字节上限`, '请拆分输入文件后重试'));
     }
     return await handle.readFile({ encoding: 'utf8' });
   } catch (error) {
     if (error instanceof Error && error.message.includes('：')) throw error;
     const code = (error as NodeJS.ErrnoException)?.code;
     throw new Error(
-      formatPlumbCallError(
+      formatCallError(
         code === 'ENOENT' ? '不存在' : code === 'EACCES' ? '无权限' : '参数无效',
         `无法读取${label}（${code ?? 'IO'}）`,
         '请确认路径存在且非符号链接',
@@ -151,7 +157,7 @@ async function readJsonFile(filePath: string, label: string): Promise<unknown> {
   try {
     return JSON.parse(text) as unknown;
   } catch {
-    throw new Error(formatPlumbCallError('参数无效', `${label} 不是合法 JSON`, '请核对文件内容格式后重试'));
+    throw new Error(formatCallError('参数无效', `${label} 不是合法 JSON`, '请核对文件内容格式后重试'));
   }
 }
 
@@ -193,12 +199,16 @@ export async function runPlumbCli(argv: readonly string[], io: CliIo = {}): Prom
     if (needsKeyStdin) {
       const line = firstLine(stdinValue ?? '');
       if (!line) {
-        throw new Error(formatPlumbCallError('参数无效', '已传入 --key-stdin 但标准输入首行为空', '请将 PLUMB_API_KEY 写入标准输入第一行'));
+        throw new Error(formatCallError('参数无效', '已传入 --key-stdin 但标准输入首行为空', '请将 PLUMB_API_KEY 写入标准输入第一行'));
       }
       apiKey = line;
     }
     loadedSecret = apiKey ?? env.PLUMB_API_KEY;
 
+    const timing = io.timing ?? { now: () => Date.now(), pause: (ms: number) => new Promise<void>((r) => setTimeout(r, ms)) };
+    const clock = { now: timing.now, pause: timing.pause, random: Math.random };
+    const retryPolicy = { maxElapsedMs: 60_000, baseDelayMs: 1_000, maxDelayMs: 16_000, jitter: 'full' as const, maxZeroDelayRetries: 2 };
+    const breaker = new EndpointCircuitBreaker({}, clock);
     const client = new PlumbClient(
       PlumbClient.configFromEnv(
         {
@@ -213,6 +223,12 @@ export async function runPlumbCli(argv: readonly string[], io: CliIo = {}): Prom
           auditOut: stringFlag(flags, '--out'),
           timeoutMs: intFlag(flags, '--timeout-ms'),
           timing: io.timing,
+          resilience: {
+            parseRetryAfterMs: (h, now) => parseRetryAfterMs(h, now, 60_000),
+            classifyStatus: classifyHttpRetry,
+            computeDelayMs: (attempt, retryAfterMs) => computeRetryDelayMs(attempt, retryAfterMs, retryPolicy, clock),
+            breaker,
+          },
         },
         env,
       ),
@@ -252,7 +268,7 @@ export async function runPlumbCli(argv: readonly string[], io: CliIo = {}): Prom
       }
       case 'claim-key': {
         if (!needsClaimStdin) {
-          throw new Error(formatPlumbCallError('参数无效', 'claim-key 必须传入 --claim-code-stdin', '请通过标准输入首行传入 claim code'));
+          throw new Error(formatCallError('参数无效', 'claim-key 必须传入 --claim-code-stdin', '请通过标准输入首行传入 claim code'));
         }
         const claimCode = firstLine(stdinValue ?? '');
         const requestId = stringFlag(flags, '--request-id') ?? '';
@@ -264,11 +280,11 @@ export async function runPlumbCli(argv: readonly string[], io: CliIo = {}): Prom
       case 'ask': {
         const filePath = stringFlag(flags, '--file');
         if (!filePath) {
-          throw new Error(formatPlumbCallError('参数无效', 'ask 子命令缺少 --file <路径>', '请传入包含 systemone 请求体 JSON 的文件路径'));
+          throw new Error(formatCallError('参数无效', 'ask 子命令缺少 --file <路径>', '请传入包含 systemone 请求体 JSON 的文件路径'));
         }
         const payload = await readJsonFile(filePath, '--file');
         if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
-          throw new Error(formatPlumbCallError('参数无效', 'ask 请求体必须是 JSON 对象', '请核对文件内容'));
+          throw new Error(formatCallError('参数无效', 'ask 请求体必须是 JSON 对象', '请核对文件内容'));
         }
         const body: PlumbSystemOneRequest = { ...(payload as PlumbSystemOneRequest) };
         const modelOverride = stringFlag(flags, '--model');
@@ -289,7 +305,7 @@ export async function runPlumbCli(argv: readonly string[], io: CliIo = {}): Prom
         if (filePath) {
           const payload = await readJsonFile(filePath, '--file');
           if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
-            throw new Error(formatPlumbCallError('参数无效', '--file 必须是 JSON 对象', '请传入 /v1/judge 请求结构'));
+            throw new Error(formatCallError('参数无效', '--file 必须是 JSON 对象', '请传入 /v1/judge 请求结构'));
           }
           const reqObj = { ...(payload as PlumbJudgeRequest) };
           if (taskOverride) reqObj.task = taskOverride;
@@ -306,13 +322,13 @@ export async function runPlumbCli(argv: readonly string[], io: CliIo = {}): Prom
           }
         } else {
           if (!taskOverride) {
-            throw new Error(formatPlumbCallError('参数无效', '未使用 --file 时必须传 --task', '请指定 match/choice/sequence 等任务名'));
+            throw new Error(formatCallError('参数无效', '未使用 --file 时必须传 --task', '请指定 match/choice/sequence 等任务名'));
           }
           if (!stateFile && !nodeFile) {
-            throw new Error(formatPlumbCallError('参数无效', '缺少 --state-file 或 --node-file', '请二选一提供待判上下文'));
+            throw new Error(formatCallError('参数无效', '缺少 --state-file 或 --node-file', '请二选一提供待判上下文'));
           }
           if (stateFile && nodeFile) {
-            throw new Error(formatPlumbCallError('参数无效', '不能同时指定 --state-file 与 --node-file', '网关规定 state 与 node 互斥'));
+            throw new Error(formatCallError('参数无效', '不能同时指定 --state-file 与 --node-file', '网关规定 state 与 node 互斥'));
           }
           const reqObj: PlumbJudgeRequest = {
             task: taskOverride,
@@ -326,7 +342,7 @@ export async function runPlumbCli(argv: readonly string[], io: CliIo = {}): Prom
               try {
                 reqObj.state = JSON.parse(rawText) as string | Record<string, unknown> | unknown[];
               } catch {
-                throw new Error(formatPlumbCallError('参数无效', '--state-file 为 .json 但不是合法 JSON', '请修复 JSON 格式'));
+                throw new Error(formatCallError('参数无效', '--state-file 为 .json 但不是合法 JSON', '请修复 JSON 格式'));
               }
             } else {
               reqObj.state = rawText;
@@ -335,14 +351,14 @@ export async function runPlumbCli(argv: readonly string[], io: CliIo = {}): Prom
           if (nodeFile) {
             const rawNode = await readJsonFile(nodeFile, '--node-file');
             if (typeof rawNode !== 'object' || rawNode === null || Array.isArray(rawNode)) {
-              throw new Error(formatPlumbCallError('参数无效', '--node-file 必须是 JSON 对象', '请传入 { line, module, path, title }'));
+              throw new Error(formatCallError('参数无效', '--node-file 必须是 JSON 对象', '请传入 { line, module, path, title }'));
             }
             reqObj.node = rawNode as PlumbMindmapNode;
           }
           if (candidatesFile) {
             const rawCands = await readJsonFile(candidatesFile, '--candidates-file');
             if (!Array.isArray(rawCands)) {
-              throw new Error(formatPlumbCallError('参数无效', '--candidates-file 必须是 JSON 数组', '请传入候选命令或选项数组'));
+              throw new Error(formatCallError('参数无效', '--candidates-file 必须是 JSON 数组', '请传入候选命令或选项数组'));
             }
             reqObj.candidates = rawCands as PlumbCandidate[];
           }
@@ -351,7 +367,7 @@ export async function runPlumbCli(argv: readonly string[], io: CliIo = {}): Prom
         break;
       }
       default:
-        throw new Error(formatPlumbCallError('参数无效', `未知子命令 ${subcommand}`, '支持的子命令为 models、status、wake、judge、ask、request-key、claim-key'));
+        throw new Error(formatCallError('参数无效', `未知子命令 ${subcommand}`, '支持的子命令为 models、status、wake、judge、ask、request-key、claim-key'));
     }
 
     const resultOutPath = stringFlag(flags, '--result-out');

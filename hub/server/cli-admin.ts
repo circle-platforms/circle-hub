@@ -13,22 +13,25 @@ import { ADMIN_COMMANDS } from './command-registry.ts';
 import { RECORD_KINDS, type RecordKind } from '../../contracts/generated/protocol.ts';
 import { BotSecretChangeAudit } from '../../contracts/src/resources.ts';
 import { ExecutorRegistry } from '../dispatch/api.ts';
+import { unassignedOwners } from './assemble/claim-guard.ts';
 import { readUploadedSource, staleManifestLine } from './cli-job.ts';
 import { DOC_MEDIA_TYPES, DOC_SUFFIXES, docMediaType, docSuffixOf } from './docs.ts';
 import { lstat, readFile, writeFile } from 'node:fs/promises';
 import { basename, isAbsolute, resolve } from 'node:path';
 import { isLeaseOp, labelOf, type BotSecretAction, type BotSecretSlot } from '../../contracts/generated/vocabulary.ts';
 import { HubConfigError, HubEnvironmentError } from '../config/index.ts';
-import { productionShareKey, isSha256, type IssuedToken, type Page, type Principal, type RecordsKit, type SourceArtifactBody, type StoredRecord, type User } from '../records/api.ts';
-import { parsePackRef } from '../runs/api.ts';
+import { productionShareKey, isSha256, personalOwnerOf, type IssuedToken, type Page, type Principal, type RecordsKit, type SourceArtifact, type SourceArtifactBody, type StoredRecord, type User } from '../records/api.ts';
+import { parsePackRef, summarizeStored } from '../runs/api.ts';
+import { SHAPE_CHECKS, verifyShapes } from './records-shape.ts';
 import type { CliCommand, CliContext } from './api.ts';
 import { hintOf, messageOf } from './assemble/errors.ts';
 import { tokenBytes, type OperatorTokenStore } from './assemble/operator-token.ts';
-import { DEFAULT_ADMIN_NAME, initialPassword, validPassword } from '../records/api.ts';
+import { DEFAULT_ADMIN_NAME, initialPassword, passwordPolicyProblem } from '../records/api.ts';
 import { readSecret as readSecretFromStdin } from './assemble/secret-input.ts';
 import { terminalSafe } from './assemble/terminal.ts';
 import { CliError, UsageError } from './errors.ts';
 import { parse, decided } from './cli-arguments.ts';
+import { refuseWhileRunning, type CancelScene } from './bot-running.ts';
 import { Session, REISSUE_LABEL, REISSUE, REMOVE_ITEM, type AdminCommandOptions, type OperatorAct } from './cli-session.ts';
 import { packIdOf } from './cli-pack.ts';
 import {
@@ -39,6 +42,7 @@ import {
   disableBot,
   identityProfile,
   identityProfileName,
+  isBotEnabled,
   maskVaultSecrets,
   newChannel,
   readBotConfigState,
@@ -92,7 +96,8 @@ export async function initAdminCommand(session: Session, args: readonly string[]
   const name = positionals[0] ?? DEFAULT_ADMIN_NAME;
   const supplied = values['password-stdin'] === true ? await (session.options.readSecret ?? readSecretFromStdin)('管理员密码') : '';
   if (values['password-stdin'] === true && supplied === '') throw new UsageError('未收到管理员密码；未创建账号或操作令牌');
-  if (supplied !== '' && !validPassword(supplied)) throw new UsageError('密码须为 12 至 256 个字符，不含控制字符');
+  const policyProblem = supplied === '' ? null : passwordPolicyProblem(supplied, { username: name });
+  if (policyProblem !== null) throw new UsageError(policyProblem);
   const password = supplied || initialPassword();
   const kit = await session.records();
   if ((await kit.principals.list()).some((user) => isAdmin(user))) {
@@ -198,6 +203,7 @@ export async function originalCommand(session: Session, args: readonly string[])
       for (const record of page.items) {
         const body = record.body;
         if (!('read' in body.origin)) continue;
+        if ((await kit.artifacts.isPrivateMemberArtifact?.(record.digest)) && !(await kit.artifacts.canRead(viewer, record))) continue;
         const object = body.origin.read.object;
         if (values.external !== undefined && !object.startsWith(values.external)) continue;
         if (values.suffix !== undefined && !object.endsWith(values.suffix)) continue;
@@ -224,6 +230,21 @@ export async function originalCommand(session: Session, args: readonly string[])
       throw new CliError('Hub 没有保存这份原件');
     }
     const kit = await session.records();
+    const records = await kit.artifacts.records(sha);
+    if (records.length > 0) {
+      let allowed = false;
+      for (const rec of records) {
+        // A held original (retain_only) is the administrator's to take out, except one that is a member's own capture or belongs to a private run.
+        const held = rec.body.read_tier === 'retain_only' && personalOwnerOf(rec) === null && !(await kit.artifacts.isPrivateMemberArtifact?.(rec.digest));
+        if (held || (await kit.artifacts.canRead(viewer, rec))) {
+          allowed = true;
+          break;
+        }
+      }
+      // A member's own original is the administrator's to export only when the member shared it with him.
+      if (!allowed) allowed = await sharedWithViewer(session, viewer, records);
+      if (!allowed) throw new CliError('Hub 没有保存这份原件');
+    }
     const bytes = await kit.artifacts.trustedBytes(sha);
     if (bytes === null) throw new CliError('Hub 没有保存这份原件');
     const target = resolve(values.out);
@@ -239,6 +260,14 @@ export async function originalCommand(session: Session, args: readonly string[])
     return 0;
   }
   throw new UsageError(`original 的子命令：${ORIGINAL_USAGE}`);
+}
+
+/** Whether one of these captures is a member's original that the member shared with this viewer: the knowledge space decides, as it does for the console and the tools. */
+async function sharedWithViewer(session: Session, viewer: Principal, records: readonly SourceArtifact[]): Promise<boolean> {
+  const spaces = (await session.hub()).knowledge.spaces;
+  if (spaces === undefined) return false;
+  for (const record of records) if (await spaces.mayReadSource(viewer, record.body.sha256, undefined, 'model', record.digest)) return true;
+  return false;
 }
 
 // ---------------------------------------------------------------- lease: the lease table, listed and force-released
@@ -264,6 +293,11 @@ export async function leaseCommand(session: Session, args: readonly string[]): P
       session.out([row.key,name(owner?.owner),name(row.user),row.run,row.since,row.until??'无到期时刻'].join('\t'));
     }
     for(const reg of registrations)if(!view.entries.some(row=>row.key.startsWith(reg.prefix)))session.out([reg.prefix,name(reg.owner),'空闲','—','—','—'].join('\t'));
+    // A registration is not an assignment: with it the owner can assign the covering executor to others and book it. Say which owners
+    // were never given the executor that covers their prefix, so that somebody confirms it is theirs (read-only).
+    const kit=await session.records();
+    for(const row of await unassignedOwners(kit,await new ExecutorRegistry(kit).bindings(),registrations))
+      session.out(`注意：前缀 ${row.prefix} 登记给 ${name(row.owner)}，覆盖它的执行器 ${row.executors.join('、')} 没有分配给他；凭这个登记他能把执行器分配给别人、预订并强制释放。确是他的环境：circle-hub executor assign；不是：circle-hub lease unregister ${row.prefix} --reason <理由>`);
     return 0;
   }
   if(isLeaseOp(sub)&&(sub==='register'||sub==='unregister')){
@@ -394,10 +428,26 @@ export async function docCommand(session: Session, args: readonly string[]): Pro
   throw new UsageError(`doc 的子命令：${DOC_USAGE}`);
 }
 
+const RECORDS_USAGE='records verify [--kind <记录类型>] [--vault] | records verify --shape [--kind <run|submission|validation_result|claim|action|result_summary>] [--vault]';
+/** 升级后核对：升级前后改过用词的记录类型，经存储读出（旧记录在这里换算，决定 206），再按现行形状核对；只读，不输出正文。 */
+async function shapeCommand(session:Session,kind:string|undefined,vault:boolean):Promise<number>{
+  const known=SHAPE_CHECKS.map(check=>check.kind) as readonly string[];
+  if(kind!==undefined&&!known.includes(kind))throw new UsageError(`--shape 只核对这些记录类型：${known.join('、')}`);
+  const records=await session.records();
+  const report=await verifyShapes(records.store,{...(kind===undefined?{}:{kinds:[kind]}),recompute:(run,result)=>summarizeStored(records.store,run,result)});
+  for(const row of report.counts)session.out(`${row.kind}：读取 ${row.read}；换算 ${row.converted}；已是现行 ${row.current}；拒绝 ${row.refused}${row.outside?`；另有 ${row.outside} 条是其他格式，不在核对范围`:''}`);
+  for(const row of report.refusals)session.out(`拒绝：记录 ${row.id}；摘要 ${row.digest}；${row.kind}；${terminalSafe(row.reason)}`);
+  if(report.refused>report.refusals.length)session.out(`另有 ${report.refused-report.refusals.length} 条拒绝没有列出`);
+  if(report.refused){session.out(`形状核对没有通过：${report.refused} 条记录读不成现行形状；下一步：按上面的记录编号逐条核对（备份恢复，或把摘要交给维护者补换算规则），修好后重跑`);return 1;}
+  session.out('形状核对通过：核对过的记录都能读成现行形状；没有写入任何记录');
+  return vault?vaultVerification(session,records):0;
+}
+
 export async function recordsCommand(session:Session,args:readonly string[]):Promise<number> {
-  const [sub,...rest]=args;if(sub!=='verify')throw new UsageError('records verify [--kind <记录类型>] [--vault]');
-  const {values}=parse(rest,{kind:{type:'string'},as:{type:'string'},vault:{type:'boolean'}},0);
+  const [sub,...rest]=args;if(sub!=='verify')throw new UsageError(RECORDS_USAGE);
+  const {values}=parse(rest,{kind:{type:'string'},as:{type:'string'},vault:{type:'boolean'},shape:{type:'boolean'}},0);
   const viewer=await session.viewer(values.as);if(!isAdmin(viewer))throw new CliError('只有管理员能核对记录完整性');
+  if(values.shape)return shapeCommand(session,values.kind,values.vault===true);
   const kind=values.kind ?? 'action';if(!(RECORD_KINDS as readonly string[]).includes(kind))throw new UsageError('记录类型不在生成的协议词表里');
   const records=await session.records();let cursor:string|null=null,total=0,notes=0;
   do {
@@ -406,14 +456,16 @@ export async function recordsCommand(session:Session,args:readonly string[]):Pro
     cursor=page.next;
   }while(cursor);
   session.out(`已核对记录 ${total}；正文不是规范写法、内容与摘要一致 ${notes}`);
-  if(values.vault){
-    if(!records.vault.verify){session.out('密钥库核验未知：当前密钥库不支持只读逐条核验；下一步：安装支持核验的版本并停写后重试');return 1;}
-    let result;
-    try { result=await records.vault.verify(); } catch {session.out('密钥库核验未知：读取或解密核验未完成；下一步：停写并检查密钥来源和密钥库完整性后重试');return 1;}
-    session.out(`密钥库：已核验 ${result.checked} 条；异常 ${result.failed} 项`);
-    if(result.unknown){session.out('密钥库核验未知：没有可核对的密文条目或缺少必要事实；下一步：确认迁移源含密文条目和正确主密钥，停写后重试');return 1;}
-    if(result.failed){session.out('密钥库核验未通过；下一步：检查备份、密钥及密文条目，停写后重试');return 1;}
-  }
+  return values.vault?vaultVerification(session,records):0;
+}
+
+async function vaultVerification(session:Session,records:RecordsKit):Promise<number>{
+  if(!records.vault.verify){session.out('密钥库核验未知：当前密钥库不支持只读逐条核验；下一步：安装支持核验的版本并停写后重试');return 1;}
+  let result;
+  try { result=await records.vault.verify(); } catch {session.out('密钥库核验未知：读取或解密核验未完成；下一步：停写并检查密钥来源和密钥库完整性后重试');return 1;}
+  session.out(`密钥库：已核验 ${result.checked} 条；异常 ${result.failed} 项`);
+  if(result.unknown){session.out('密钥库核验未知：没有可核对的密文条目或缺少必要事实；下一步：确认迁移源含密文条目和正确主密钥，停写后重试');return 1;}
+  if(result.failed){session.out('密钥库核验未通过；下一步：检查备份、密钥及密文条目，停写后重试');return 1;}
   return 0;
 }
 
@@ -465,6 +517,10 @@ const BOT_COMMANDS = [
   'set',
   'disable',
   'test',
+  'scope',
+  'limit',
+  'member-enable',
+  'member-disable',
   'identity-set',
   'identity-remove',
   'identity-unbind',
@@ -531,6 +587,16 @@ async function readSecretJson(
   }
 }
 
+/** What bot-running.ts reads of this Hub: its stores, and the host on its private socket. */
+function cancelScene(session: Session, kit: RecordsKit, bot: NonNullable<RecordsKit['bot']>): CancelScene {
+  return {
+    modelConfigured: () => isBotEnabled(kit.vault),
+    bot,
+    principals: kit.principals,
+    callHost: (frame) => callBot(session.config().dataDir, frame),
+  };
+}
+
 export async function botCommand(session: Session, args: readonly string[]): Promise<number> {
   const [sub, ...rest] = args;
   if (!sub || !BOT_COMMANDS.includes(sub as (typeof BOT_COMMANDS)[number])) {
@@ -549,11 +615,53 @@ export async function botCommand(session: Session, args: readonly string[]): Pro
     session.out(removed > 0 ? `已解除成员 ${target.name}（${target.id}）的 ${removed} 项外部身份绑定` : `成员 ${target.name}（${target.id}）当前没有外部身份绑定`);
     return 0;
   }
+  if (sub === 'scope') {
+    if (rest.length !== 1 || (rest[0] !== 'all' && rest[0] !== 'selected')) {
+      throw new UsageError('bot scope <all|selected>');
+    }
+    const admin = await session.admin();
+    const kit = await session.records();
+    if (!kit.bot) throw new CliError('Bot 管理存储未初始化');
+    // The narrower scope takes the bot from every member who is not enabled one by one: not while one of them works (bot-running.ts).
+    if (rest[0] === 'selected') await refuseWhileRunning(cancelScene(session, kit, kit.bot), { what: 'scope-selected' });
+    await decided(() => kit.bot!.setScope(admin, rest[0] as 'all' | 'selected'));
+    session.out(rest[0] === 'all' ? '已将 Bot 使用范围设为：全部成员可用' : '已将 Bot 使用范围设为：仅已启用成员可用');
+    return 0;
+  }
+  if (sub === 'limit') {
+    const n = rest.length === 1 ? Number(rest[0]) : NaN;
+    if (!Number.isInteger(n) || n < 1 || n > 64) {
+      throw new UsageError('bot limit <1..64>');
+    }
+    const admin = await session.admin();
+    const kit = await session.records();
+    if (!kit.bot) throw new CliError('Bot 管理存储未初始化');
+    await decided(() => kit.bot!.setConcurrencyLimit(admin, n));
+    session.out(`已将 Bot 并发上限设为 ${n}`);
+    return 0;
+  }
+  if (sub === 'member-enable' || sub === 'member-disable') {
+    if (rest.length !== 1 || !rest[0]) {
+      throw new UsageError(`bot ${sub} <成员>`);
+    }
+    const admin = await session.admin();
+    const kit = await session.records();
+    if (!kit.bot) throw new CliError('Bot 管理存储未初始化');
+    const target = /^usr_[0-9a-z]{26}$/.test(rest[0]) ? await kit.principals.get(rest[0]) : await kit.principals.findByName(rest[0]);
+    if (!target || target.deleted_at) throw new CliError(`没有用户 ${rest[0]}`);
+    const enabled = sub === 'member-enable';
+    // His bot is not cancelled while it runs a task (bot-running.ts); enabling is never refused.
+    if (!enabled) await refuseWhileRunning(cancelScene(session, kit, kit.bot), { what: 'member', member: { id: target.id, name: target.name } });
+    await decided(() => kit.bot!.setMemberEnabled(admin, target.id, enabled));
+    session.out(enabled ? `已启用成员 ${target.name}（${target.id}）的 Bot 使用权限` : `已停用成员 ${target.name}（${target.id}）的 Bot 使用权限`);
+    return 0;
+  }
   if (args.length !== 1) {
     throw new UsageError(`bot ${BOT_COMMANDS.join(' | ')}`);
   }
   const admin = await session.admin();
-  const { vault, store } = await session.records();
+  const kit = await session.records();
+  const { vault, store } = kit;
   const readSecret = session.options.readSecret ?? readSecretFromStdin;
   if (sub === 'identity-set' || sub === 'channel-set') {
     const identity = sub === 'identity-set';
@@ -601,6 +709,8 @@ export async function botCommand(session: Session, args: readonly string[]): Pro
     return 0;
   }
   if (sub === 'disable') {
+    // Without the model connection no member has a bot: not while one of them works (bot-running.ts).
+    if (kit.bot) await refuseWhileRunning(cancelScene(session, kit, kit.bot), { what: 'model' });
     const prior = await readBotProfile(vault).catch(() => null);
     await disableBot(vault);
     const hostSync = await refreshHost(

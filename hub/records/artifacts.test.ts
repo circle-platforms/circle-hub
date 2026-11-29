@@ -60,10 +60,14 @@ function upload(by: Principal, bytes: Uint8Array, visibility?: Partial<Visibilit
   };
 }
 
-test('a clean upload stores the bytes and a source_artifact record; repeating it returns the same record', async (t) => {
-  const kit = await openTestRecords({ postgres });
+async function openArtifacts(t: import('node:test').TestContext, limits?: NonNullable<Parameters<typeof openTestRecords>[0]>['limits']) {
+  const kit = await openTestRecords({ postgres, ...(limits ? { limits } : {}) });
   t.after(() => kit.close());
-  const { uploader, admin } = await people(kit);
+  return { kit, ...(await people(kit)) };
+}
+
+test('a clean upload stores the bytes and a source_artifact record; repeating it returns the same record', async (t) => {
+  const { kit, uploader, admin } = await openArtifacts(t);
   const bytes = Buffer.from('# 用例\n\n预期：返回成功。\n');
   const artifact = await kit.artifacts.ingest(upload(uploader, bytes));
   assert.equal(artifact.kind, 'source_artifact');
@@ -90,9 +94,7 @@ test('a clean upload stores the bytes and a source_artifact record; repeating it
 });
 
 test('explicit capture times distinguish equal bytes and the same capture replays idempotently', async (t) => {
-  const kit = await openTestRecords({ postgres });
-  t.after(() => kit.close());
-  const { uploader } = await people(kit);
+  const { kit, uploader } = await openArtifacts(t);
   const input = { ...upload(uploader, Buffer.from('synthetic repeated capture')), provenanceType: 'client_captured' as const };
   const first = await kit.artifacts.ingest({ ...input, capturedAt: '2026-10-27T08:00:00.000Z' });
   const second = await kit.artifacts.ingest({ ...input, capturedAt: '2026-10-27T08:00:01.000Z' });
@@ -104,9 +106,7 @@ test('explicit capture times distinguish equal bytes and the same capture replay
 });
 
 test('a fresh capture creates a new identity when an old record has no time-source marker', async (t) => {
-  const kit = await openTestRecords({ postgres });
-  t.after(() => kit.close());
-  const { uploader } = await people(kit);
+  const { kit, uploader } = await openArtifacts(t);
   const bytes = Buffer.from('synthetic legacy capture');
   const capturedAt = '2026-10-27T08:00:00.000Z';
   // The record main wrote: its uploads named no capture time, and their dedupe key had none.
@@ -137,9 +137,7 @@ test('a fresh capture creates a new identity when an old record has no time-sour
 });
 
 test('a connector answer read again at another time reuses its record, as before capture times existed', async (t) => {
-  const kit = await openTestRecords({ postgres });
-  t.after(() => kit.close());
-  const { uploader } = await people(kit);
+  const { kit, uploader } = await openArtifacts(t);
   const read = {
     bytes: Buffer.from('synthetic connector answer'), mediaType: 'application/json',
     origin: { read: { object: 'synthetic:item:obj-1', resource: 'res-synthetic', action: null } }, author: { user: null },
@@ -157,9 +155,7 @@ test('a connector answer read again at another time reuses its record, as before
 // because it looks like a credential; the tests after this one open their records with the detectors that used to decide,
 // which still govern the records stored under them.
 test('content that looks like it carries a credential is stored and read like any other: an upload, a connector answer, bytes that are not text', async (t) => {
-  const kit = await openTestRecords({ postgres });
-  t.after(() => kit.close());
-  const { uploader, other, admin } = await people(kit);
+  const { kit, uploader, other, admin } = await openArtifacts(t);
   const bytes = Buffer.from('登录步骤\npassword=Synth3tic9x\nAuthorization: Bearer synthetic-token-0123456789abcdef\n');
   const uploaded = await kit.artifacts.ingest(upload(uploader, bytes));
   assert.equal(uploaded.body.read_tier, 'model_readable');
@@ -183,9 +179,7 @@ test('content that looks like it carries a credential is stored and read like an
 });
 
 test('a connector read an older Hub held for a credential stays retain_only and its text is not returned', async (t) => {
-  const kit = await openTestRecords({ postgres });
-  t.after(() => kit.close());
-  const { admin } = await people(kit);
+  const { kit, admin } = await openArtifacts(t);
   const bytes = Buffer.from(["config",":\n  ap","i_key ","= 'abc","123def","456ghi","'\n"].join(''));
   // Held when it was read, under the detectors of credential-scan@3 (issue 194); no running Hub holds a read any more.
   const artifact = await storeLegacyHeld(kit, { bytes, mediaType: 'text/plain', object: 'manuals:file:spec/config.md@3', visibility: { readers: [], admins: true, packs: [], shareable: false } });
@@ -223,9 +217,7 @@ test('a connector read an older Hub held for a credential stays retain_only and 
 });
 
 test('a read an older Hub held stays held for every reader, reaches an administrator\'s export only, and a new read of the object makes a readable record (decision 161)', async (t) => {
-  const kit = await openTestRecords({ postgres });
-  t.after(() => kit.close());
-  const { admin } = await people(kit);
+  const { kit, admin } = await openArtifacts(t);
   const bytes = Buffer.from('settings\nDB_PASS=Synth3tic9x\n');
   const sha = sha256Hex(bytes);
   const visibility = { readers: [], admins: true, packs: [], shareable: false };
@@ -250,9 +242,7 @@ test('a read an older Hub held stays held for every reader, reaches an administr
 });
 
 test('an acceptance an older Hub recorded keeps a held read readable, also after a new read of the object (decision 161)', async (t) => {
-  const kit = await openTestRecords({ postgres });
-  t.after(() => kit.close());
-  const { admin } = await people(kit);
+  const { kit, admin } = await openArtifacts(t);
   const bytes = Buffer.from('copy ftp://user:Ftp4e5f6a7b9@192.0.2.10/images/system.bin flash:\n');
   const sha = sha256Hex(bytes);
   const visibility = { readers: [], admins: true, packs: [], shareable: false };
@@ -270,56 +260,41 @@ test('an acceptance an older Hub recorded keeps a held read readable, also after
   assert.deepEqual({ tier: named?.readTier, bytes: Buffer.from(named?.bytes ?? []) }, { tier: 'model_readable', bytes });
 });
 
+const adminVis: { readers: string[]; admins: boolean; packs: string[]; shareable: boolean } = { readers: [], admins: true, packs: [], shareable: false };
+const legacyCleanBody = (sha256: string, size: number) => ({
+  sha256, size, media_type: 'text/plain', name: null, author: { user: null, declared: null },
+  origin: { generated: { generator: 'synthetic-exporter@1', inputs: [], read_back: null } },
+  captured_at: '2026-10-01T00:00:00.000Z', provenance_type: 'observed', read_tier: 'model_readable',
+  visibility: adminVis, scan: { scanner: 'credential-scan@1', inspected: true, clean: true, findings: [], truncated: false },
+});
+
 test('a credential hit by the newest scanner makes the bytes retain_only for every record of them', async (t) => {
-  const kit = await openTestRecords({ postgres });
-  t.after(() => kit.close());
-  const { admin } = await people(kit);
+  const { kit, admin } = await openArtifacts(t);
   const bytes = Buffer.from('settings\nDB_PASS=Synth3tic9x\n');
   const sha = sha256Hex(bytes);
   // A record written by an older scanner that missed the credential (simulated directly in the store).
   await kit.objects.put(bytes, 'text/plain');
-  const old = {
-    sha256: sha,
-    size: bytes.byteLength,
-    media_type: 'text/plain',
-    name: null,
-    origin: { generated: { generator: 'synthetic-exporter@1', inputs: [], read_back: null } },
-    author: { user: null, declared: null },
-    captured_at: '2026-10-01T00:00:00.000Z',
-    provenance_type: 'observed',
-    read_tier: 'model_readable',
-    visibility: { readers: [], admins: true, packs: [], shareable: false },
-    scan: { scanner: 'credential-scan@1', inspected: true, clean: true, findings: [], truncated: false },
-  };
-  await kit.store.put({ kind: 'source_artifact', schema: 'source_artifact@1', provenance: 'observed', body: old, index: [{ key: 'artifact.sha256', value: sha }] });
+  await kit.store.put({ kind: 'source_artifact', schema: 'source_artifact@1', provenance: 'observed', body: legacyCleanBody(sha, bytes.byteLength), index: [{ key: 'artifact.sha256', value: sha }] });
   assert.equal((await kit.artifacts.text(admin, sha))?.readable, true);
   // A newer scanner found it (credential-scan@3, in a record an older Hub stored): every view turns to retain_only.
-  const rescanned = await storeLegacyHeld(kit, { bytes, mediaType: 'text/plain', object: 'manuals:file:settings@2', visibility: { readers: [], admins: true, packs: [], shareable: false } });
+  const rescanned = await storeLegacyHeld(kit, { bytes, mediaType: 'text/plain', object: 'manuals:file:settings@2', visibility: adminVis });
   assert.equal(rescanned.body.scan.findings.length, 1);
   assert.deepEqual({ readable: (await kit.artifacts.text(admin, sha))?.readable, tier: (await kit.artifacts.source(admin, sha))?.readTier }, { readable: false, tier: 'retain_only' });
   assert.equal((await kit.artifacts.source(admin, sha, { consumer: 'function' }))?.bytes, null);
   // A read under the content scan makes a readable record of its own, and releases neither of the older ones (decision 161).
-  const read = await kit.artifacts.ingest({ bytes, mediaType: 'text/plain', origin: { read: { object: 'manuals:file:settings@3' } }, author: { user: null }, provenanceType: 'observed', visibility: { readers: [], admins: true, packs: [], shareable: false } });
+  const read = await kit.artifacts.ingest({ bytes, mediaType: 'text/plain', origin: { read: { object: 'manuals:file:settings@3' } }, author: { user: null }, provenanceType: 'observed', visibility: adminVis });
   assert.equal((await kit.artifacts.source(admin, sha))?.artifact.digest, read.digest);
   assert.equal((await kit.artifacts.source(admin, sha))?.readTier, 'model_readable');
   for (const record of [rescanned.digest, (await kit.artifacts.records(sha))[0].digest]) assert.equal((await kit.artifacts.source(admin, sha, { record }))?.readTier, 'retain_only', record);
 });
 
 test('a run reading its bound generated record on its own authority takes the newest scan of the bytes into account (B02 R[4])', async (t) => {
-  const kit = await openTestRecords({ postgres });
-  t.after(() => kit.close());
-  const { uploader } = await people(kit);
+  const { kit, uploader } = await openArtifacts(t);
   const bytes = Buffer.from('exported\nDB_PASS=Synth3tic9y\n');
   const sha = sha256Hex(bytes);
   // A private generated record an older scanner wrote without the hit, bound to a run of the uploader's.
   await kit.objects.put(bytes, 'text/plain');
-  const old = await kit.store.put({ kind: 'source_artifact', schema: 'source_artifact@1', provenance: 'observed', index: [{ key: 'artifact.sha256', value: sha }], body: {
-    sha256: sha, size: bytes.byteLength, media_type: 'text/plain', name: null,
-    origin: { generated: { generator: 'synthetic-exporter@1', inputs: [], read_back: null } }, author: { user: null, declared: null },
-    captured_at: '2026-10-01T00:00:00.000Z', provenance_type: 'observed', read_tier: 'model_readable',
-    visibility: { readers: [], admins: true, packs: [], shareable: false },
-    scan: { scanner: 'credential-scan@1', inspected: true, clean: true, findings: [], truncated: false },
-  } });
+  const old = await kit.store.put({ kind: 'source_artifact', schema: 'source_artifact@1', provenance: 'observed', index: [{ key: 'artifact.sha256', value: sha }], body: legacyCleanBody(sha, bytes.byteLength) });
   const run = 'run_01arz3ndektsv4rrffq69g5faw';
   await kit.store.put({ kind: 'run', schema: 'run@1', provenance: 'observed', index: [{ key: 'runs.id', value: run }], body: {
     ...runRecord, run, runner: uploader.id, sources: [{ reference: `src:${sha}`, role: 'subject', artifact: old.digest }],
@@ -328,7 +303,7 @@ test('a run reading its bound generated record on its own authority takes the ne
   assert.equal((await kit.artifacts.sourceForRun(uploader, sha, run, { consumer: 'function' }))?.readTier, 'model_readable');
   // A newer scanner found the credential in a newer record of the same bytes (credential-scan@3, stored by an older Hub):
   // the run's read is held back too.
-  const rescanned = await storeLegacyHeld(kit, { bytes, mediaType: 'text/plain', object: 'exports:file:settings@2', visibility: { readers: [], admins: true, packs: [], shareable: false } });
+  const rescanned = await storeLegacyHeld(kit, { bytes, mediaType: 'text/plain', object: 'exports:file:settings@2', visibility: adminVis });
   assert.equal(rescanned.body.scan.findings.length, 1);
   const held = await kit.artifacts.sourceForRun(uploader, sha, run, { consumer: 'function' });
   assert.equal(held?.artifact.digest, old.digest);
@@ -336,9 +311,7 @@ test('a run reading its bound generated record on its own authority takes the ne
 });
 
 test('a share covers the shared record only: other uploads of the same bytes stay private (B02 R[3], B04 R[3])', async (t) => {
-  const kit = await openTestRecords({ postgres });
-  t.after(() => kit.close());
-  const { admin, uploader: dave, other: bob, shared: carol } = await people(kit);
+  const { kit, admin, uploader: dave, other: bob, shared: carol } = await openArtifacts(t);
   const same = Buffer.from('shared synthetic bytes');
   const daveUpload = await kit.artifacts.ingest({ ...upload(dave, same), name: 'dave-private-name.txt', origin: { upload: { session: 'dave-session' } } });
   const bobUpload = await kit.artifacts.ingest({ ...upload(bob, same), name: 'bob.txt', origin: { upload: { session: 'bob-session' } } });
@@ -353,9 +326,7 @@ test('a share covers the shared record only: other uploads of the same bytes sta
 });
 
 test('reads re-read the account: a disabled or demoted admin loses access at once', async (t) => {
-  const kit = await openTestRecords({ postgres });
-  t.after(() => kit.close());
-  const { admin, uploader } = await people(kit);
+  const { kit, admin, uploader } = await openArtifacts(t);
   const artifact = await kit.artifacts.ingest(upload(uploader, Buffer.from('synthetic upload for admins')));
   const second = await kit.principals.createUser(admin, '二号管理员', 'admin');
   const stale: Principal = { id: second.id, name: second.name, role: 'admin' };
@@ -374,9 +345,7 @@ test('reads re-read the account: a disabled or demoted admin loses access at onc
 });
 
 test('recorded bytes that went missing are reported as data loss, not as absent', async (t) => {
-  const kit = await openTestRecords({ postgres });
-  t.after(() => kit.close());
-  const { uploader } = await people(kit);
+  const { kit, uploader } = await openArtifacts(t);
   const bytes = Buffer.from('合成的原件');
   const artifact = await kit.artifacts.ingest(upload(uploader, bytes));
   const sha = artifact.body.sha256;
@@ -391,9 +360,7 @@ test('recorded bytes that went missing are reported as data loss, not as absent'
 });
 
 test('an archive is accepted readable and its scan is the content scan, which looks for nothing (decision 161)', async (t) => {
-  const kit = await openTestRecords({ postgres });
-  t.after(() => kit.close());
-  const { uploader } = await people(kit);
+  const { kit, uploader } = await openArtifacts(t);
   const archive = gzipSync(Buffer.from('notes\npassword=Synth3tic9x\n'));
   const artifact = await kit.artifacts.ingest({ ...upload(uploader, archive), mediaType: 'application/gzip' });
   assert.deepEqual(artifact.body.scan, { scanner: CONTENT_SCANNER, inspected: true, clean: true, findings: [], truncated: false });
@@ -401,30 +368,16 @@ test('an archive is accepted readable and its scan is the content scan, which lo
 });
 
 test('visibility matrix (B02 R[3]); absent and forbidden are indistinguishable', async (t) => {
-  const kit = await openTestRecords({ postgres });
-  t.after(() => kit.close());
-  const who = await people(kit);
+  const { kit, ...who } = await openArtifacts(t);
   const { admin, uploader, other, packUser, shared } = who;
   await kit.authorizations.assign(admin, packUser.id, 'case-review');
   const bytes = () => Buffer.from(`synthetic ${randomBytes(8).toString('hex')}`);
   const runUpload = await kit.artifacts.ingest(upload(uploader, bytes()));
   const excerpt = await kit.artifacts.ingest(upload(uploader, bytes(), { admins: false, shareable: false }));
-  const personalRead = await kit.artifacts.ingest({
-    bytes: bytes(),
-    mediaType: 'text/plain',
-    origin: { read: { object: 'plm:story:9001@2', resource: 'plm-personal' } },
-    author: { user: null },
-    provenanceType: 'observed',
-    visibility: { readers: [uploader.id], admins: false, packs: [], shareable: false },
-  });
-  const packRead = await kit.artifacts.ingest({
-    bytes: bytes(),
-    mediaType: 'text/plain',
-    origin: { read: { object: 'build:catalog:synthetic-build@1', resource: 'build-site' } },
-    author: { user: null },
-    provenanceType: 'observed',
-    visibility: { readers: [], admins: true, packs: ['case-review'], shareable: false },
-  });
+  const readIngest = (object: string, resource: string, visibility: typeof adminVis & { admins: boolean; packs: string[]; readers: string[] }) =>
+    kit.artifacts.ingest({ bytes: bytes(), mediaType: 'text/plain', origin: { read: { object, resource } }, author: { user: null }, provenanceType: 'observed', visibility });
+  const personalRead = await readIngest('plm:story:9001@2', 'plm-personal', { readers: [uploader.id], admins: false, packs: [], shareable: false });
+  const packRead = await readIngest('build:catalog:synthetic-build@1', 'build-site', { readers: [], admins: true, packs: ['case-review'], shareable: false });
   // An admin share widens a shareable upload; a share of a connector read changes nothing.
   await kit.authorizations.share(admin, artifactShareKey(runUpload), [shared.id]);
   await kit.authorizations.share(admin, artifactShareKey(packRead), [shared.id]);
@@ -458,9 +411,7 @@ test('visibility matrix (B02 R[3]); absent and forbidden are indistinguishable',
 });
 
 test('text views strip NUL while the stored bytes stay intact', async (t) => {
-  const kit = await openTestRecords({ postgres });
-  t.after(() => kit.close());
-  const { uploader } = await people(kit);
+  const { kit, uploader } = await openArtifacts(t);
   const bytes = Buffer.concat([Buffer.from('命令手册'), Buffer.from([0, 0]), Buffer.from(' 第二节'), Buffer.from([0])]);
   const artifact = await kit.artifacts.ingest(upload(uploader, bytes));
   const view = await kit.artifacts.text(uploader, artifact.body.sha256);
@@ -476,37 +427,24 @@ test('text views strip NUL while the stored bytes stay intact', async (t) => {
 });
 
 test('ingest validates provenance, visibility rules and the size cap', async (t) => {
-  const kit = await openTestRecords({ postgres, limits: { maxUploadBytes: 2048 } });
-  t.after(() => kit.close());
-  const { uploader } = await people(kit);
+  const { kit, uploader } = await openArtifacts(t, { maxUploadBytes: 2048 });
   const good = upload(uploader, Buffer.from('ok'));
   await assert.rejects(kit.artifacts.ingest({ ...good, bytes: Buffer.alloc(2049, 0x61) }), LimitError);
-  await assert.rejects(kit.artifacts.ingest({ ...good, mediaType: 'not a type' }), TypeError);
-  await assert.rejects(kit.artifacts.ingest({ ...good, provenanceType: 'trusted' as never }), TypeError);
-  await assert.rejects(kit.artifacts.ingest({ ...good, readTier: 'public' as never }), TypeError);
-  await assert.rejects(kit.artifacts.ingest({ ...good, origin: {} as never }), TypeError);
-  await assert.rejects(kit.artifacts.ingest({ ...good, origin: { upload: { session: null }, read: { object: 'a:b:c' } } as never }), TypeError);
-  await assert.rejects(kit.artifacts.ingest({ ...good, origin: { read: { object: 'not an object id' } } }), TypeError);
-  // generator@major as contracts Versioned: no leading-zero major, no upper case.
-  for (const generator of ['renderer@01', 'Renderer@1', 'renderer', '@1']) {
-    await assert.rejects(kit.artifacts.ingest({ ...good, origin: { generated: { generator, inputs: [] } } }), TypeError, generator);
-  }
-  await assert.rejects(
-    kit.artifacts.ingest({ ...good, origin: { read: { object: 'plm:bug:1@1' } }, visibility: { readers: [], admins: true, packs: [], shareable: true } }),
-    /never shareable/,
-  );
+  // generator@major as contracts Versioned: no leading-zero major, no upper case; object id longer than an index value fails before byte write.
+  const badTypes: Record<string, unknown>[] = [
+    { mediaType: 'not a type' }, { provenanceType: 'trusted' }, { readTier: 'public' }, { origin: {} },
+    { origin: { upload: { session: null }, read: { object: 'a:b:c' } } }, { origin: { read: { object: 'not an object id' } } },
+    ...['renderer@01', 'Renderer@1', 'renderer', '@1'].map((generator) => ({ origin: { generated: { generator, inputs: [] } } })),
+    { visibility: { readers: ['someone'], admins: true, packs: [], shareable: false } },
+    { visibility: { readers: [], admins: true, packs: ['Bad Pack'], shareable: false } },
+    { author: { user: 'nobody' } }, { name: `bad${String.fromCharCode(10)}name` }, { capturedAt: 'yesterday' },
+    { capturedAt: '+010000-01-01T00:00:00.000Z' },
+    { origin: { read: { object: `sys:doc:${'x'.repeat(1000)}` } }, visibility: adminVis },
+    { visibility: { readers: [uploader.id], admins: true, packs: Array.from({ length: 65 }, (_, index) => `pack-${index}`), shareable: false } },
+  ];
+  for (const patch of badTypes) await assert.rejects(kit.artifacts.ingest({ ...good, ...patch } as never), TypeError);
+  await assert.rejects(kit.artifacts.ingest({ ...good, origin: { read: { object: 'plm:bug:1@1' } }, visibility: { ...adminVis, shareable: true } }), /never shareable/);
   await assert.rejects(kit.artifacts.ingest({ ...good, visibility: { readers: [uploader.id], admins: false, packs: [], shareable: true } }), /admins may read/);
-  await assert.rejects(kit.artifacts.ingest({ ...good, visibility: { readers: ['someone'], admins: true, packs: [], shareable: false } }), TypeError);
-  await assert.rejects(kit.artifacts.ingest({ ...good, visibility: { readers: [], admins: true, packs: ['Bad Pack'], shareable: false } }), TypeError);
-  await assert.rejects(kit.artifacts.ingest({ ...good, author: { user: 'nobody' } }), TypeError);
-  await assert.rejects(kit.artifacts.ingest({ ...good, name: `bad${String.fromCharCode(10)}name` }), TypeError);
-  await assert.rejects(kit.artifacts.ingest({ ...good, capturedAt: 'yesterday' }), TypeError);
-  await assert.rejects(kit.artifacts.ingest({ ...good, capturedAt: '+010000-01-01T00:00:00.000Z' }), TypeError);
-  // An object id longer than an index value is refused before any byte is written (objects are never deleted).
-  const read = { ...good, origin: { read: { object: `sys:doc:${'x'.repeat(1000)}` } }, visibility: { readers: [], admins: true, packs: [], shareable: false } };
-  await assert.rejects(kit.artifacts.ingest(read), TypeError);
-  const many = Array.from({ length: 65 }, (_, index) => `pack-${index}`);
-  await assert.rejects(kit.artifacts.ingest({ ...good, visibility: { readers: [uploader.id], admins: true, packs: many, shareable: false } }), TypeError);
   assert.deepEqual(await readdir(join(kit.dataDir, 'objects')), []);
   assert.equal((await kit.store.list({ kind: 'source_artifact' })).items.length, 0);
 });

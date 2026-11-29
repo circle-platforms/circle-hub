@@ -70,7 +70,8 @@ export function recordReader(kit: Pick<RecordsKit, 'store' | 'artifacts'> & {pri
         submission:async(by,run,row)=>(await actionOfSubmission(store,row.digest))?.body.acceptance==='accepted' && (!readSubmission || await readSubmission(by,run,row.digest)),
       });
       if(!allowed)return null;
-      return { kind: record.kind, schema: record.schema, provenance: record.provenance, created_at: record.created_at, body: record.body };
+      // The digest is computed over the stored body; the pointer is followed in the current one (decision 206).
+      return { kind: record.kind, schema: record.schema, provenance: record.provenance, created_at: record.created_at, body: record.stored_body ?? record.body, ...(record.stored_body === undefined ? {} : { current: record.body }) };
     },
     async exists(digest) {
       const existence = await recordExistence(store, '', await store.get(digest));

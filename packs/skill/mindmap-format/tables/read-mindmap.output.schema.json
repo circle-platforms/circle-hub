@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mindmap-read@1",
+  "title": "Mindmap Read Output",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "document_id", "source_sha256", "rule", "rule_summary", "marked_only", "candidates", "modules", "cases", "unclassified", "problems", "imprecise_autoids", "unnumbered_autoids", "malformed_autoids", "duplicate_autoids"],
+  "properties": {
+    "schema": { "const": "mindmap-read@1" }, "document_id": { "type": "string" }, "source_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "rule": { "type": "string", "enum": ["marked", "tagged"] }, "rule_summary": { "type": "string" }, "marked_only": { "type": "integer", "minimum": 0 }, "candidates": { "type": "integer", "minimum": 0 },
+    "modules": { "type": "array", "items": { "type": "object", "required": ["selector", "id", "title", "depth", "priority", "cases", "automated", "unnumbered", "excluded"] } },
+    "cases": { "type": "array", "items": { "type": "object", "required": ["id", "case_id", "autoid", "title", "selector", "steps", "expected", "atoms", "missing", "excluded"] } },
+    "unclassified": { "type": "array", "items": { "type": "object", "required": ["selector", "missing", "next_action"] } },
+    "problems": { "type": "array", "items": { "type": "object", "required": ["code", "selector", "node_id", "message", "next_action"] } },
+    "imprecise_autoids": { "type": "array" }, "unnumbered_autoids": { "type": "array" }, "malformed_autoids": { "type": "array" },
+    "duplicate_autoids": { "type": "array", "items": { "type": "string" } }, "run": { "type": "string" },
+    "source_format": { "type": "string", "enum": ["kityminder", "xmind", "markdown"] },
+    "platform_enrichment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["defects", "stories", "products", "commands", "manuals_checked"],
+      "properties": {
+        "defects": { "type": "array", "items": { "type": "string" } },
+        "stories": { "type": "array", "items": { "type": "string" } },
+        "products": { "type": "array", "items": { "type": "string" } },
+        "commands": { "type": "array", "items": { "type": "string" } },
+        "manuals_checked": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "normalization": { "type": "object", "required": ["before_sha256", "after_sha256", "transformations"] }
+  }
+}

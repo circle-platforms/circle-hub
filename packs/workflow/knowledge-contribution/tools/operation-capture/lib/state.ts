@@ -297,8 +297,9 @@ export async function readEvents(dir: string, session: string): Promise<Manifest
   if (!stat) return [];
   need(stat.size <= EGRESS.max_manifest_bytes, 'manifest_too_large', '清单超过核验上限');
   const raw = await readFile(path, 'utf8');
-  need(raw === '' || raw.endsWith('\n'), 'manifest_tampered', '清单末尾不完整；先用 recover 保全未提交尾部');
-  const lines = raw === '' ? [] : raw.trimEnd().split('\n');
+  const text = raw.replace(/^\uFEFF/, '');
+  need(text === '' || text.endsWith('\n'), 'manifest_tampered', '清单末尾不完整；先用 recover 保全未提交尾部');
+  const lines = text === '' ? [] : text.trimEnd().split(/\r?\n/);
   const events: ManifestEvent[] = [];
   let previous: string | null = null;
   for (const [index, line] of lines.entries()) {

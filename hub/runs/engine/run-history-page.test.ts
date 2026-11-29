@@ -16,7 +16,7 @@ before(async()=>{pg=await startPostgres();});after(()=>pg?.stop());
 async function history(h:Harness,count:number,filler=2048,acceptedAt=1){
  const body=RunRecord.parse({...runRecord,run:newId('run'),runner:h.alice.id,pack:`${h.review.pack.id}@${h.review.pack.version}`,pack_digest:h.review.pack.digest,requirements:[],sources:[],items:[],target_basis:[],client_key:'history-'+count});
  const at=new Date(body.started_at).toISOString(),stored=await putRun(h.kit.store,body,at);
- const base=ValidationResult.parse({...accepted,run:body.run,submission:stored.digest,cross_item:[],partitions:{delivered:[],rejected:[],incomplete:[],quarantined:[]}});
+ const base=ValidationResult.parse({...accepted,run:body.run,submission:stored.digest,cross_item:[],partitions:{accepted:[],rejected:[],pending:[],quarantined:[]}});
  const production=await putResult(h.kit.store,base,at);
  const records:string[]=[];
  for(let n=0;n<count;n++){

@@ -13,7 +13,7 @@ test('an empty task list hides filters and zero counts, while an active filter r
   const empty = String((await runsPage(context(deps, '/console/runs'))).body);
   assert.match(empty, /尚无任务/);
   assert.doesNotMatch(empty, /name="pack"|本页 0 个任务|按任务结果筛选/);
-  for (const query of ['?pack=missing', '?result=passed']) {
+  for (const query of ['?pack=missing', '?phase=completed']) {
     const filtered = String((await runsPage(context(deps, `/console/runs${query}`))).body);
     assert.match(filtered, /name="pack"/);
     assert.match(filtered, /本页 0 个任务，筛选后 0 个/);

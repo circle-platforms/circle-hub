@@ -398,7 +398,7 @@
   },
   "expect": [
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "template-gap.command_shortfall",
       "item": "900001",
       "tier": "advisory"

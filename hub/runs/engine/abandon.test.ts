@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {after,before,test} from 'node:test';
-import {partitionCountsOf} from '../../../contracts/src/validation.ts';
+import {deliveryCountsOf,ieee1044ForAttribution} from '../../../contracts/src/validation.ts';
 import {startPostgres,type TemporaryPostgres} from '../../testing/postgres.ts';
 import {createRequestService} from '../../requests/api.ts';
 import {openRetryHarness} from './testing/retry-harness.ts';
@@ -19,8 +19,8 @@ test('abandon is an authenticated administrative delivery, not a successful targ
   await assert.rejects(h.service.abandonRun!(h.bob,run.run,question.record,'合成放弃理由'));
   const answer=await h.service.abandonRun!(h.alice,run.run,question.record,'合成放弃理由');
   assert.ok(answer.result.system_input);
-  assert.equal(answer.result.partitions.delivered.length,run.items.length);
-  assert.ok(answer.result.partitions.delivered.every(i=>i.requirements.every(r=>r.status==='unsatisfied'&&r.unsatisfied_reason==='abandoned')));
+  assert.equal(answer.result.partitions.accepted.length,run.items.length);
+  assert.ok(answer.result.partitions.accepted.every(i=>i.requirements.every(r=>r.status==='unsatisfied'&&r.unsatisfied_reason==='abandoned')));
   const source=await h.kit.store.get<{detail:{input:unknown}}>(answer.decision);
   assert.equal(answer.result.submission,(await import('../../records/api.ts')).digestOf(source!.body.detail.input));
   assert.deepEqual((await h.kit.store.get(before.record))!.body,before.result,'the old result bytes are untouched');
@@ -34,17 +34,17 @@ test('abandon is an authenticated administrative delivery, not a successful targ
 test('legacy missing exits use only this real management request in the new projection and preserve unknown counts', {skip},async()=>{
   const map=await h.upload(h.alice,toyMap(standardDocument()));
   const start=await h.service.startRunDetailed(h.alice,{pack:'toy-locate',inputs:{map:{reference:map}}},h.call());const run=start.answer.run!;
-  const old=structuredClone(start.production!.result),layer=old.partitions.delivered[0].requirements[0];
-  layer.layers=[{layer:'static',terminal:'unchecked',reason:'check_error'}];layer.status='pending';delete layer.unsatisfied_reason;
+  const old=structuredClone(start.production!.result),layer=old.partitions.accepted[0].requirements[0];
+  layer.layers=[{layer:'static',verdict:'error',reason:'check_error',...ieee1044ForAttribution('transient')}];layer.status='pending';delete layer.unsatisfied_reason;
   const record=await h.kit.store.put({kind:'validation_result',schema:'validation@1',provenance:'projected',body:old,index:[{key:INDEX.resultRun,value:run.run}]});
   const stored=(await runById(h.kit.store,run.run))!;
   const question=await createRequestService(h.kit).write({run:run.run,kind:'disposition',audience:h.alice.id,due:'2026-10-26T00:00:00.000Z',source:stored.digest,code:'awaiting_step',missing:'合成管理选择',next_action:'明确是否继续工作'});
   const result=await h.service.abandonRun!(h.alice,run.run,question.digest,'不再追求本次目标');
-  const current=result.result.partitions.delivered[0].requirements[0].layers[0];
-  assert.equal(current.terminal,'unchecked');assert.deepEqual(current.exit?.audience,{user:h.alice.id});assert.equal(current.exit?.due,question.body.due);
-  assert.equal(partitionCountsOf(result.result.partitions).unknown,partitionCountsOf(old.partitions).unknown);
+  const current=result.result.partitions.accepted[0].requirements[0].layers[0];
+  assert.equal(current.verdict,'error');assert.deepEqual(current.exit?.audience,{user:h.alice.id});assert.equal(current.exit?.due,question.body.due);
+  assert.equal(deliveryCountsOf(result.result.partitions).unknown,deliveryCountsOf(old.partitions).unknown);
   assert.deepEqual((await h.kit.store.get(record.digest))!.body,old);
-  assert.equal(old.partitions.delivered[0].requirements[0].layers[0].exit,undefined);
+  assert.equal(old.partitions.accepted[0].requirements[0].layers[0].exit,undefined);
 });
 
 test('an interrupted management projection is visible and recovered without repeating the human choice', {skip},async t=>{

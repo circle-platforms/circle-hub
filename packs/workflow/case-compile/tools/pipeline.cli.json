@@ -13,7 +13,6 @@
       "%PLUMB_API_KEY%",
       "%JEV_API_KEY%"
     ],
-    "status": [],
     "collect": [],
     "retry": [],
     "rework": [
@@ -26,7 +25,12 @@
       "%PLUMB_API_KEY%",
       "%JEV_API_KEY%"
     ],
-    "judge": []
+    "position": [],
+    "note": [],
+    "checkpoint": [],
+    "stop": [
+      "%HUB_TOKEN%"
+    ]
   },
   "options": [
     {
@@ -126,6 +130,14 @@
       "type": "text"
     },
     {
+      "name": "ruling",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<modify_condition|report_device_issue>",
+      "type": "text"
+    },
+    {
       "name": "returns",
       "required": false,
       "kind": "string",
@@ -156,6 +168,86 @@
       "multiple": false,
       "placeholder": "60",
       "type": "int"
+    },
+    {
+      "name": "dir",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "notes",
+      "type": "path"
+    },
+    {
+      "name": "autoid",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<autoid>",
+      "type": "text"
+    },
+    {
+      "name": "index",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "00",
+      "type": "text"
+    },
+    {
+      "name": "round",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "1",
+      "type": "int"
+    },
+    {
+      "name": "result",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<base64>",
+      "type": "text"
+    },
+    {
+      "name": "runs",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "run1,run2",
+      "type": "text"
+    },
+    {
+      "name": "keep-booking",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "yes",
+      "type": "text"
+    },
+    {
+      "name": "release-booking",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "yes",
+      "type": "text"
+    },
+    {
+      "name": "booking",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<test-bed 预订号>",
+      "type": "run"
+    },
+    {
+      "name": "booking-acquired",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "yes",
+      "type": "text"
     }
   ]
 }

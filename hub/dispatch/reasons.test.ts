@@ -38,16 +38,16 @@ test('an unresolved send never becomes not_sent and has no blind retry action', 
 test('a result reference alone never establishes a device verdict', async () => {
   const source = job({ outcome: 'effective', result: `src:${'c'.repeat(64)}` });
   const result = await reportMissingFacts({ objects: { get: async () => null } } as never, source, false);
-  assert.equal(result.no_verdict, undefined);
-  assert.equal(runnerNote(source).no_verdict, undefined);
+  assert.equal(result.unresolved, undefined);
+  assert.equal(runnerNote(source).unresolved, undefined);
 });
 
-test('integrity-checked projected no_verdict preserves safe facts and never relays raw administrator prose', async () => {
-  const report = { job: jobId, sha256: content, rows: [{ item: 'synthetic-case', dynamic_terminal: 'no_verdict', missing_facts: ['owned'], missing_fact: 'usr_private secret-private', next_action: 'circle-hub executor update exe_private' }] };
+test('integrity-checked projected unresolved preserves safe facts and never relays raw administrator prose', async () => {
+  const report = { job: jobId, sha256: content, rows: [{ item: 'synthetic-case', verdict: 'inconc', missing_facts: ['owned'], missing_fact: 'usr_private secret-private', next_action: 'circle-hub executor update exe_private' }] };
   const bytes = canonicalBytes(report), source = job({ outcome: 'effective', result: `src:${sha256Hex(bytes)}` });
   const records = { objects: { get: async () => bytes } } as never;
   const member = await reportMissingFacts(records, source, false);
-  assert.equal(member.no_verdict, true); assert.match(member.missing_facts[0].fact, /归属/);
+  assert.equal(member.unresolved, true); assert.match(member.missing_facts[0].fact, /归属/);
   assert.doesNotMatch(JSON.stringify(member), /usr_private|secret-private|exe_private|circle-hub/);
   assert.match((await reportMissingFacts(records, source, true)).missing_facts[0].next_action, /executor update/);
 });
@@ -57,7 +57,7 @@ test('another job or corrupted projected bytes cannot supply a verdict', async (
     const bytes = canonicalBytes({ job: wrongHash ? jobId : 'd'.repeat(64), sha256: content, rows: [] });
     const source = job({ outcome: 'effective', result: `src:${wrongHash ? 'e'.repeat(64) : sha256Hex(bytes)}` });
     const result = await reportMissingFacts({ objects: { get: async () => bytes } } as never, source, false);
-    assert.equal(result.no_verdict, undefined); assert.deepEqual(result.missing_facts, []);
+    assert.equal(result.unresolved, undefined); assert.deepEqual(result.missing_facts, []);
   }
 });
 

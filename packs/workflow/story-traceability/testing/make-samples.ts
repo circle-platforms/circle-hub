@@ -9,8 +9,8 @@ for (const [check, code] of [['traced', 'join_mismatch'], ['counts', 'count_mism
     const value = structuredClone(subject) as any;
     if (!positive && check === 'traced') value.items[0].fields.cases[0].stories = ['22'];
     if (!positive && check === 'counts') value.context.groups[0].view.total_entries++;
-    const sample = { id: `${check}_${positive ? 'support' : 'refute'}`, source: 'author', check, note: '合成完整性样例', subject: value,
-      expect: [positive ? { verdict: 'support', tier: 'advisory' } : { verdict: 'refute', code: `story-traceability.${code}`, tier: 'advisory' }] };
+    const sample = { id: `${check}_${positive ? 'pass' : 'fail'}`, source: 'author', check, note: '合成完整性样例', subject: value,
+      expect: [positive ? { verdict: 'pass', tier: 'advisory' } : { verdict: 'fail', code: `story-traceability.${code}`, tier: 'advisory' }] };
     await writeFile(new URL(`../samples/${positive ? 'positive' : 'negative'}/${check}.json`, import.meta.url), JSON.stringify(sample, null, 2) + '\n');
   }
 }

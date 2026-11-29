@@ -114,15 +114,15 @@ export function boardOutcomes(subject: unknown): CheckOutcome[] {
     const grounds = location === '' ? [] : [location];
     try {
       const fields = fieldsOf(value.fields);
-      if(fields?.coverage?.invalid_source)out.push({verdict:'refute',code:'quality-board.undeclared_tag',statement:'未声明的标签：'+(fields.coverage.invalid_values??[]).map(issue=>JSON.stringify(issue.raw)).join('、')+'；resource 的闭集或形状校验未通过；未携带的原值请按根引用读取源条目的 tag_declaration，作者按发布闭集修正后重产视图',grounds,tier:TIER,item:id,pointer:pointer+'/coverage/invalid_values',data:{issues:fields.coverage.invalid_values}});
+      if(fields?.coverage?.invalid_source)out.push({verdict:'fail',code:'quality-board.undeclared_tag',statement:'未声明的标签：'+(fields.coverage.invalid_values??[]).map(issue=>JSON.stringify(issue.raw)).join('、')+'；resource 的闭集或形状校验未通过；未携带的原值请按根引用读取源条目的 tag_declaration，作者按发布闭集修正后重产视图',grounds,tier:TIER,item:id,pointer:pointer+'/coverage/invalid_values',data:{issues:fields.coverage.invalid_values}});
       if (fields === null) {
-        out.push({ verdict: 'unknown', missing: '尚未取得本检查所需的事实：' + (`条目 ${id} 的字段不是质量看板的形状（任务包缺陷）`), reason: 'check_error', statement: `条目 ${id} 的字段不是质量看板的形状（任务包缺陷）`, grounds: [], tier: TIER, item: id, pointer });
+        out.push({ verdict: 'inconc', missing: '尚未取得本检查所需的事实：' + (`条目 ${id} 的字段不是质量看板的形状（任务包缺陷）`), reason: 'check_error', statement: `条目 ${id} 的字段不是质量看板的形状（任务包缺陷）`, grounds: [], tier: TIER, item: id, pointer });
         continue;
       }
       const breach = inconsistencyOf(fields.counts);
       if (breach !== null) {
         out.push({
-          verdict: 'refute',
+          verdict: 'fail',
           code: 'quality-board.counts_inconsistent',
           statement: `分组 ${id} 的计数组不自洽：${breach}——被判对象自相矛盾，指标不可信`,
           grounds,
@@ -134,7 +134,7 @@ export function boardOutcomes(subject: unknown): CheckOutcome[] {
         continue;
       }
       out.push({
-        verdict: 'support',
+        verdict: 'pass',
         statement: summaryOf(fields.counts, fields.quality) + coverageSummary(fields.coverage) + (fields.coverage ? `；出现的类型：${fields.coverage.present.join('、') || '无'}` : '') + (fields.coverage?.partial ? '；补取动作：同步未读来源并重新读取同根标签视图，若仍截断则报告分面补读能力缺口' : ''),
         grounds: [...grounds, ...(fields.quality?.sources??[]), ...(fields.coverage ? [fields.coverage.source] : [])],
         tier: TIER,
@@ -143,10 +143,10 @@ export function boardOutcomes(subject: unknown): CheckOutcome[] {
         data: { quality:fields.quality, ...(fields.coverage ? { coverage: fields.coverage } : {}), line: fields.line, module: fields.module, counts: fields.counts, ratios: fields.ratios, display: fields.display },
       });
     } catch (error) {
-      out.push({ verdict: 'unknown', missing: '尚未取得本检查所需的事实：' + (`看板检查出错（任务包缺陷）：${internalError(error)}`), reason: 'check_error', statement: `看板检查出错（任务包缺陷）：${internalError(error)}`, grounds: [], tier: TIER, item: id });
+      out.push({ verdict: 'inconc', missing: '尚未取得本检查所需的事实：' + (`看板检查出错（任务包缺陷）：${internalError(error)}`), reason: 'check_error', statement: `看板检查出错（任务包缺陷）：${internalError(error)}`, grounds: [], tier: TIER, item: id });
     }
   }
-  if (out.length === 0) out.push({ verdict: 'unknown', missing: '尚未取得本检查所需的事实：' + ('看板检查的被判对象里没有条目（子对象构建函数没有给出 items）'), reason: 'check_error', statement: '看板检查的被判对象里没有条目（子对象构建函数没有给出 items）', grounds: [], tier: TIER });
+  if (out.length === 0) out.push({ verdict: 'inconc', missing: '尚未取得本检查所需的事实：' + ('看板检查的被判对象里没有条目（子对象构建函数没有给出 items）'), reason: 'check_error', statement: '看板检查的被判对象里没有条目（子对象构建函数没有给出 items）', grounds: [], tier: TIER });
   return out;
 }
 
@@ -154,6 +154,6 @@ export function boardOutcomes(subject: unknown): CheckOutcome[] {
 export default function boardCheck(input: unknown): unknown {
   return guarded<unknown>(
     () => boardOutcomes(isRecord(input) ? input.subject : undefined),
-    (message) => [{ verdict: 'unknown', missing: '尚未取得本检查所需的事实：' + (`看板检查出错（任务包缺陷）：${message}`), reason: 'check_error', statement: `看板检查出错（任务包缺陷）：${message}`, grounds: [], tier: TIER }],
+    (message) => [{ verdict: 'inconc', missing: '尚未取得本检查所需的事实：' + (`看板检查出错（任务包缺陷）：${message}`), reason: 'check_error', statement: `看板检查出错（任务包缺陷）：${message}`, grounds: [], tier: TIER }],
   );
 }

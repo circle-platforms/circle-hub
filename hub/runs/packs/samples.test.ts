@@ -64,7 +64,7 @@ test('the number of outcomes, the verdict, the item and the tier are compared', 
   assert.ok(tooFew.differences.some((d) => /期望 1 个结果，实际 2 个/.test(d)));
   assert.ok(tooFew.differences.some((d) => /多出的第 2 个结果/.test(d)));
   const verdict = editJson<Json>(base, 'samples/positive/titles-good.json', (s) => void (s.subject.items[0].fields.title = ''));
-  assert.ok((await checked(verdict)).report.failures[0].differences.some((d) => /应为支持/.test(d)));
+  assert.ok((await checked(verdict)).report.failures[0].differences.some((d) => /应为通过/.test(d)));
   const item = editJson<Json>(base, 'samples/positive/titles-good.json', (s) => void (s.expect[0].item = 'z'));
   assert.ok((await checked(item)).report.failures[0].differences.some((d) => /item 应为 z/.test(d)));
   const tier = editJson<Json>(base, 'samples/positive/titles-good.json', (s) => void (s.expect[0].tier = 'advisory'));
@@ -98,6 +98,25 @@ test('a declaration that makes a check advisory does not exempt it from samples'
   assert.deepEqual(refusalsOf(report, pack).map((p) => [p.rule, p.field]), [['publish.unsampled', '/checks/0']]);
 });
 
+test('verified src:<sha256> JSON sources are injected as objects into check functions during sample verification', async () => {
+  const { createHash } = await import('node:crypto');
+  const payload = JSON.stringify({ flag: 'ok' });
+  const digest = createHash('sha256').update(payload).digest('hex');
+  const pack = editJson<Json>(
+    editJson<Json>(workflowPack(), 'checks.json', (c) => void c.checks.push({ id: 'obj_check', function: { module: 'functions/obj.ts' }, tier: 'blocking', basis: '合成测试条款', applies: 'run', judges: 'subject' })),
+    'requirements.json',
+    (r) => void r.requirements[0].checks.push('obj_check'),
+  );
+  const withObj = withFiles(pack, {
+    'functions/obj.ts': `export default (input: any) => input.objects?.['${digest}']?.flag === 'ok' ? [{ verdict: 'pass', statement: '核对', grounds: [], tier: 'blocking' }] : [{ verdict: 'fail', code: 'demo-review.bad', statement: '核对', grounds: [], tier: 'blocking' }];`,
+    'samples/positive/obj-good.json': { id: 'obj_good', source: 'author', check: 'obj_check', subject: { ref: `doc@${digest}` }, sources: { [`src:${digest}`]: payload }, expect: [{ verdict: 'pass' }] },
+    'samples/negative/obj-bad.json': { id: 'obj_bad', source: 'author', check: 'obj_check', subject: { ref: `doc@${digest}` }, sources: { [`src:${digest}`]: '{"flag":"tampered"}' }, expect: [{ verdict: 'fail', code: 'demo-review.bad', tier: 'blocking' }] },
+  });
+  const { report } = await checked(withObj);
+  assert.equal(report.samples.failed, 0, JSON.stringify(report.failures));
+  assert.equal(report.samples.passed, 6);
+});
+
 test("a sample's catalog is bound only for a check that declares one, as a run binds it", async () => {
   const root = 'c'.repeat(64);
   const catalogTable = { schema: 'catalog@1', origin: '决定：合成的命令目录检查', item: '/id', catalog: 'commands', commands: ['$.commands'], scope: 'all', required: true };
@@ -109,13 +128,13 @@ test("a sample's catalog is bound only for a check that declares one, as a run b
     ),
     {
       'tables/commands.json': catalogTable,
-      'samples/positive/commands-good.json': { id: 'commands_good', source: 'author', check: 'commands', subject: { id: 'i1', commands: ['show widget'] }, catalog: { root, entries: [{ head: 'show widget' }] }, expect: [{ verdict: 'support', item: 'i1' }] },
-      'samples/negative/commands-bad.json': { id: 'commands_bad', source: 'author', check: 'commands', subject: { id: 'i1', commands: ['show gizmo'] }, catalog: { root, entries: [{ head: 'show widget' }] }, expect: [{ verdict: 'refute', code: 'core.catalog.not_member', item: 'i1' }] },
+      'samples/positive/commands-good.json': { id: 'commands_good', source: 'author', check: 'commands', subject: { id: 'i1', commands: ['show widget'] }, catalog: { root, entries: [{ head: 'show widget' }] }, expect: [{ verdict: 'pass', item: 'i1' }] },
+      'samples/negative/commands-bad.json': { id: 'commands_bad', source: 'author', check: 'commands', subject: { id: 'i1', commands: ['show gizmo'] }, catalog: { root, entries: [{ head: 'show widget' }] }, expect: [{ verdict: 'fail', code: 'core.catalog.not_member', item: 'i1' }] },
     },
   );
   const { pack: validated, dir } = await checked(pack);
   // The same samples for a check that declares no catalog (validation refuses that pack; here the declaration is changed
-  // after it) see no catalog: the support they expect becomes unknown (missing input), exactly what a run would give.
+  // after it) see no catalog: the pass they expect becomes inconc (missing input), exactly what a run would give.
   const unbound = structuredClone(validated);
   if (unbound.declarations.kind !== 'workflow') throw new Error('workflow expected');
   delete unbound.declarations.checks.checks[2].catalog;
@@ -135,8 +154,8 @@ test('a sample with a catalog consults it; a malformed catalog is a failure of t
     ),
     {
       'tables/commands.json': catalogTable,
-      'samples/positive/commands-good.json': { id: 'commands_good', source: 'retained_delivery', check: 'commands', subject: { id: 'i1', commands: ['show widget'] }, catalog: { root, entries: [{ head: 'show widget' }] }, expect: [{ verdict: 'support', item: 'i1' }] },
-      'samples/negative/commands-bad.json': { id: 'commands_bad', source: 'author', check: 'commands', subject: { id: 'i1', commands: ['show gizmo'] }, catalog: { root, entries: [{ head: 'show widget' }] }, expect: [{ verdict: 'refute', code: 'core.catalog.not_member', item: 'i1' }] },
+      'samples/positive/commands-good.json': { id: 'commands_good', source: 'retained_delivery', check: 'commands', subject: { id: 'i1', commands: ['show widget'] }, catalog: { root, entries: [{ head: 'show widget' }] }, expect: [{ verdict: 'pass', item: 'i1' }] },
+      'samples/negative/commands-bad.json': { id: 'commands_bad', source: 'author', check: 'commands', subject: { id: 'i1', commands: ['show gizmo'] }, catalog: { root, entries: [{ head: 'show widget' }] }, expect: [{ verdict: 'fail', code: 'core.catalog.not_member', item: 'i1' }] },
     },
   );
   const { report } = await checked(pack);
@@ -166,13 +185,13 @@ test('samples of a pack function run in the sandbox against the pack directory',
         'interface Input { subject: { id: string; left: number; right: number } }',
         'export default function balance(input: unknown): unknown {',
         '  const { subject } = input as Input;',
-        "  if (subject.left === subject.right) return [{ verdict: 'support', statement: '两边相等', grounds: [], tier: 'advisory', item: subject.id }];",
-        "  return [{ verdict: 'refute', code: 'demo-review.unbalanced', statement: '两边不等', grounds: [], tier: 'advisory', item: subject.id }];",
+        "  if (subject.left === subject.right) return [{ verdict: 'pass', statement: '两边相等', grounds: [], tier: 'advisory', item: subject.id }];",
+        "  return [{ verdict: 'fail', code: 'demo-review.unbalanced', statement: '两边不等', grounds: [], tier: 'advisory', item: subject.id }];",
         '}',
         '',
       ].join('\n'),
-      'samples/positive/balance-good.json': { id: 'balance_good', source: 'author', check: 'balance', subject: { id: 'k', left: 1, right: 1 }, expect: [{ verdict: 'support', item: 'k', tier: 'blocking' }] },
-      'samples/negative/balance-bad.json': { id: 'balance_bad', source: 'returned_counterexample', check: 'balance', subject: { id: 'k', left: 1, right: 2 }, expect: [{ verdict: 'refute', code: 'demo-review.unbalanced', item: 'k' }] },
+      'samples/positive/balance-good.json': { id: 'balance_good', source: 'author', check: 'balance', subject: { id: 'k', left: 1, right: 1 }, expect: [{ verdict: 'pass', item: 'k', tier: 'blocking' }] },
+      'samples/negative/balance-bad.json': { id: 'balance_bad', source: 'returned_counterexample', check: 'balance', subject: { id: 'k', left: 1, right: 2 }, expect: [{ verdict: 'fail', code: 'demo-review.unbalanced', item: 'k' }] },
     },
   );
   const { report } = await checked(functionCheck);
@@ -196,11 +215,11 @@ test('a pack check function sees the context a run gives it: the pack, the first
         'export default function echo(input: unknown): unknown {',
         '  const { context } = input as Input;',
         "  const item = [context.pack, context.requirement, Object.keys(context.sets ?? {}).sort().join(',')].join('/');",
-        "  return [{ verdict: 'support', statement: '回显', grounds: [], tier: 'advisory', item }];",
+        "  return [{ verdict: 'pass', statement: '回显', grounds: [], tier: 'advisory', item }];",
         '}',
         '',
       ].join('\n'),
-      'samples/positive/echo.json': { id: 'echo_context', source: 'author', check: 'echo', subject: null, expect: [{ verdict: 'support', item: 'demo-review/findings/findings.codes,findings.ranks,level.codes,level.ranks' }] },
+      'samples/positive/echo.json': { id: 'echo_context', source: 'author', check: 'echo', subject: null, expect: [{ verdict: 'pass', item: 'demo-review/findings/findings.codes,findings.ranks,level.codes,level.ranks' }] },
     },
   );
   const { report } = await checked(echo);

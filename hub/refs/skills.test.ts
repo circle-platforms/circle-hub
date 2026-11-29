@@ -135,7 +135,7 @@ test('a runnable skill is available by its installed digest without per-user ass
 });
 
 test('sandbox transport preserves the original format vectors and enforces declared limits',async()=>{
-  await bed.registry.install(bed.admin,'mindmap-format@1.0.1');
+  await bed.registry.install(bed.admin,'mindmap-format@1.0.2');
   const registry=createSkillParserRegistry(options());await registry.refresh!();
   const parser=registry.get('kityminder@1')!;
   const fixture=await readFile(new URL('./fixtures/mindmap.km.json',import.meta.url));
@@ -173,7 +173,7 @@ test('standalone forReference resolves installed skill packs without refs.legacy
     assert.doesNotMatch(missing.message,/bind-legacy/);
     assert.doesNotMatch(missing.fix,/bind-legacy/);
   }
-  await bed.registry.install(bed.admin,'mindmap-format@1.0.1');
+  await bed.registry.install(bed.admin,'mindmap-format@1.0.2');
   assert.equal((await bed.kit.store.find({kind:'action',key:'refs.legacy-parser',value:'kityminder@1',limit:10})).items.length,0);
   const fresh=createSkillParserRegistry(options());
   const resolved=await resolveReference(reference,{parsers:fresh,reader:{user:bed.bob.id,role:'user'},sources:{read}});

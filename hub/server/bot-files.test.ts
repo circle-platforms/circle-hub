@@ -106,7 +106,7 @@ test('bot-files returns 503 BOT_DISABLED when bot profile is absent or disabled,
     assert.equal(putDisabledOAuth.headers.get('www-authenticate'), null);
     const putDisabledOAuthJson = (await putDisabledOAuth.json()) as { code?: string; message?: string };
     assert.equal(putDisabledOAuthJson.code, 'BOT_DISABLED');
-    assert.equal(putDisabledOAuthJson.message, '暂时不可用：机器人尚未启用。请管理员在控制台配置并启用机器人模型后重试。');
+    assert.match(putDisabledOAuthJson.message ?? '', /Bot 管理/);
 
     const getDisabledOAuth = await fetch(hub.url + botFilesPath + sha, {
       headers: { authorization: 'Bearer ' + oauthToken },
@@ -115,7 +115,7 @@ test('bot-files returns 503 BOT_DISABLED when bot profile is absent or disabled,
     assert.equal(getDisabledOAuth.headers.get('www-authenticate'), null);
     const getDisabledOAuthJson = (await getDisabledOAuth.json()) as { code?: string; message?: string };
     assert.equal(getDisabledOAuthJson.code, 'BOT_DISABLED');
-    assert.equal(getDisabledOAuthJson.message, '暂时不可用：机器人尚未启用。请管理员在控制台配置并启用机器人模型后重试。');
+    assert.match(getDisabledOAuthJson.message ?? '', /Bot 管理/);
 
     await setBotProfile(hub.records.vault, sampleProfile);
 
@@ -124,16 +124,12 @@ test('bot-files returns 503 BOT_DISABLED when bot profile is absent or disabled,
       headers: { authorization: 'Bearer ' + oauthToken, 'content-length': String(data.length) },
       body: data,
     });
-    assert.equal(putOAuth.status, 403);
-    assert.equal(putOAuth.headers.get('www-authenticate'), 'Bearer error="insufficient_scope", scope="bot"');
-    assert.equal(((await putOAuth.json()) as { code?: string }).code, 'BOT_CLIENT_FORBIDDEN');
+    assert.equal(putOAuth.status, 200);
 
     const getOAuth = await fetch(hub.url + botFilesPath + sha, {
       headers: { authorization: 'Bearer ' + oauthToken },
     });
-    assert.equal(getOAuth.status, 403);
-    assert.equal(getOAuth.headers.get('www-authenticate'), 'Bearer error="insufficient_scope", scope="bot"');
-    assert.equal(((await getOAuth.json()) as { code?: string }).code, 'BOT_CLIENT_FORBIDDEN');
+    assert.equal(getOAuth.status, 200);
 
     const mcpRes = await fetch(hub.mcpUrl, {
       method: 'POST',
@@ -1006,7 +1002,7 @@ test(
   },
 );
 
-test('bot-files rejects unconsented OAuth tokens with insufficient_scope, allows consented OAuth tokens and revokes cleanly', async () => {
+test('bot-files takes an OAuth token with or without the bot scope, answers BOT_DISABLED while the member\'s bot is disabled and revokes cleanly', async () => {
   const hub = await createTestServer();
   try {
     await setBotProfile(hub.records.vault, sampleProfile);
@@ -1017,21 +1013,28 @@ test('bot-files rejects unconsented OAuth tokens with insufficient_scope, allows
     const payload = Buffer.from('consented-bot-attachment-bytes');
     const sha = createHash('sha256').update(payload).digest('hex');
 
-    const putDenied = await fetch(hub.url + botFilesPath + sha, {
+    const putOAuthUnscoped = await fetch(hub.url + botFilesPath + sha, {
       method: 'PUT',
       headers: { authorization: 'Bearer ' + unconsented, 'content-length': String(payload.length) },
       body: payload,
     });
-    assert.equal(putDenied.status, 403);
-    assert.equal(putDenied.headers.get('www-authenticate'), 'Bearer error="insufficient_scope", scope="bot"');
-    assert.equal(((await putDenied.json()) as { code?: string }).code, 'BOT_CLIENT_FORBIDDEN');
+    assert.equal(putOAuthUnscoped.status, 200);
 
-    const getDenied = await fetch(hub.url + botFilesPath + sha, {
+    const getOAuthUnscoped = await fetch(hub.url + botFilesPath + sha, {
       headers: { authorization: 'Bearer ' + unconsented },
     });
-    assert.equal(getDenied.status, 403);
-    assert.equal(getDenied.headers.get('www-authenticate'), 'Bearer error="insufficient_scope", scope="bot"');
+    assert.equal(getOAuthUnscoped.status, 200);
 
+    await hub.records.bot!.setMemberEnabled(hub.admin.principal, user.principal.id, false);
+    const putMemberDisabled = await fetch(hub.url + botFilesPath + sha, {
+      method: 'PUT',
+      headers: { authorization: 'Bearer ' + consented, 'content-length': String(payload.length) },
+      body: payload,
+    });
+    assert.equal(putMemberDisabled.status, 503);
+    assert.equal(((await putMemberDisabled.json()) as { code?: string }).code, 'BOT_DISABLED');
+
+    await hub.records.bot!.setMemberEnabled(hub.admin.principal, user.principal.id, true);
     const putAllowed = await fetch(hub.url + botFilesPath + sha, {
       method: 'PUT',
       headers: { authorization: 'Bearer ' + consented, 'content-length': String(payload.length) },

@@ -8,7 +8,9 @@ import {requestKnowledgeFact} from './requests.ts';
 // createKnowledge: wires the knowledge service. It provides KnowledgePort exactly as hub/ports.ts declares it, plus the
 // production, sync, current-root, calibration, placement, provenance and layer operations of this package.
 import type { JevClient } from '../jev/api.ts';
-import type { EntryDiff, KnowledgeRunReadPort, KnowledgePackReadPort, KnowledgePort, NodesPage, NodesQuery, PacksPort, ProductHandle, ReadRoot, ReadRootQuery, RootDiff, RootInfo, ExternalReaderPort } from '../ports.ts';
+import type { CacheRestoreResult, EnsureVersionResult, EnsureVersionSearched, EntryDiff, ManualState, ExternalRead, ExternalReaderPort, KnowledgeRunReadPort, KnowledgePackReadPort, KnowledgePort, NodesPage, NodesQuery, PacksPort, ProductHandle, ReadRoot, ReadRootQuery, RootDiff, RootInfo } from '../ports.ts';
+import { produceSeedling, seedlingName } from './seedling.ts';
+import { findManifest, hydrateOfflineProduct, isOfflineRestoredRoot, listProductManifests, loadArtifactsBySha, originalsFromProduction, readCacheMeta, roleForSource, saveVersionManifest, trackExternalMeta, versionKeyOf } from './cache-manifests.ts';
 import type { KnownBuild } from '../../contracts/src/product.ts';
 import type { RootSource } from '../../contracts/src/knowledge.ts';
 import type { EntryKind } from '../../contracts/generated/vocabulary.ts';
@@ -20,11 +22,12 @@ import { CalibrationStore, PLACEMENT_CHAIN, maskLiterals, type CalibrationState,
 import { DEFAULT_KNOWLEDGE_LIMITS, DEFAULT_SANDBOX, WriteQueue, requireAdmin, type KnowledgeContext, type KnowledgeLimits, type KnowledgeRecords } from './context.ts';
 import { canonicalSize,compareText, cutText } from './digest.ts';
 import { ObservationLayer } from './layers.ts';
+import { KnowledgeFlows } from './flows.ts';
 import { ContributionLayer } from './contributions.ts';
 import { contributionNodes } from './contribution-pages.ts';
 import { withoutEmptyApplicability } from './applicability-fields.ts';
 import { MAX_DESCRIPTION, Placer, type PlaceOptions, type PlacementChild, type PlacementOutcome, type PlacementSpan, type PlacementTree } from './placement.ts';
-import { produceTree, type ProduceInput, type ProduceResult } from './produce.ts';
+import { infoOf, plannedSources, produceTree, type ProduceInput, type ProduceResult } from './produce.ts';
 import { TreeReading, type ProvenanceRow, type TreeLock } from './read.ts';
 import { KnowledgeStore, INDEX } from './store.ts';
 import { canonicalize, withReadScope } from '../records/api.ts';
@@ -55,6 +58,10 @@ export interface KnowledgeOptions {
   limits?: Partial<KnowledgeLimits>;
   /** Default admin context of syncs and productions that name none. */
   admin?: Principal | null;
+  /** Persistent Hub data root for Layer 2 out-of-DB manifests (`<dataDir>/knowledge-cache/manifests`). */
+  dataDir?: string | null;
+  /** Listener called when cached source manifests refresh on demand. */
+  onCacheUpdated?: (uris: readonly string[]) => void;
   /** Reads the feeding layer beside seedlings (kb-feeding); absent when nothing was fed yet. */
   feeding?:import('./feeding-types.ts').FeedingReader;
 }
@@ -125,6 +132,11 @@ export function createKnowledge(options: KnowledgeOptions): Knowledge {
   const store = new KnowledgeStore(options.records.store);
   const placer = new Placer({ jev: options.jev ?? null, store, now });
   const calibration = new CalibrationStore(store, options.records.principals);
+  const cacheListeners = new Set<(uris: readonly string[]) => void>();
+  const emitCacheUpdated = (uris: readonly string[]): void => {
+    options.onCacheUpdated?.(uris);
+    for (const listener of cacheListeners) listener(uris);
+  };
   const context: KnowledgeContext = {
     additionalScopeRoots: options.additionalScopeRoots,
     additionalScopeRootsDeclared: options.additionalScopeRoots !== undefined,
@@ -145,6 +157,8 @@ export function createKnowledge(options: KnowledgeOptions): Knowledge {
     },
     limits: { ...DEFAULT_KNOWLEDGE_LIMITS, ...(options.limits ?? {}) },
     admin: options.admin ?? null,
+    dataDir: options.dataDir ?? null,
+    onCacheUpdated: emitCacheUpdated,
     feedingReader: options.feeding,
     writes: new WriteQueue(),
   };
@@ -263,31 +277,331 @@ export function createKnowledge(options: KnowledgeOptions): Knowledge {
     return { record, samples: samples.length, state: await calibration.state(kind, model) };
   };
 
-  // One sync per product at a time in this process: a second one waits, then finds the first one's work done.
+  // One sync or on-demand version resolution per product at a time in this process.
   const syncing = new Map<string, Promise<unknown>>();
-  const syncOne = (product: ProductHandle, syncOptions: SyncOptions): Promise<SyncReport> => {
-    const id = product.product.id;
-    const run = (syncing.get(id) ?? Promise.resolve()).then(() => syncProduct(context, builds, product, syncOptions));
-    const settled = run.then(
-      () => undefined,
-      () => undefined,
-    );
-    syncing.set(id, settled);
+  const serializedForProduct = <T>(productId: string, fn: () => Promise<T>): Promise<T> => {
+    const run = (syncing.get(productId) ?? Promise.resolve()).then(fn);
+    const settled = run.then(() => undefined, () => undefined);
+    syncing.set(productId, settled);
     void settled.then(() => {
-      if (syncing.get(id) === settled) syncing.delete(id);
+      if (syncing.get(productId) === settled) syncing.delete(productId);
     });
     return run;
   };
+  const syncOne = (product: ProductHandle, syncOptions: SyncOptions): Promise<SyncReport> =>
+    serializedForProduct(product.product.id, () => syncProduct(context, builds, product, syncOptions));
+
+  const activeAdmin = async (by: Principal | null | undefined): Promise<Principal | null> => {
+    if (by && by.role === 'admin') {
+      const row = await context.records.principals.get(by.id);
+      if (row && !row.disabled && row.role === 'admin') return row;
+    }
+    if (context.admin) {
+      const row = await context.records.principals.get(context.admin.id);
+      if (row && !row.disabled && row.role === 'admin') return row;
+    }
+    const listed = await context.records.principals.list?.();
+    return listed?.find((u) => !u.deleted_at && !u.disabled && u.role === 'admin') ?? null;
+  };
+
+  const restoreFromCache = async (by: Principal, products?: readonly string[]): Promise<CacheRestoreResult[]> => {
+    const admin = await activeAdmin(by);
+    if (admin === null || !context.dataDir) return [];
+    const filter = products && products.length > 0 ? new Set(products) : null;
+    const handles = await context.packs.products();
+    const out: CacheRestoreResult[] = [];
+    for (const handle of handles) {
+      if (filter !== null && !filter.has(handle.id) && !filter.has(handle.product.id)) continue;
+      const restored = await serializedForProduct(handle.product.id, () => hydrateOfflineProduct(context, builds, handle, admin));
+      out.push(...restored);
+    }
+    return out;
+  };
+
+  const ensureVersionReady = async (
+    productId: string,
+    target: { build?: string | null; line?: string | null },
+    by: Principal,
+  ): Promise<EnsureVersionResult> => {
+    const query = [target.build, target.line].filter((v): v is string => typeof v === 'string' && v.trim() !== '');
+    const product = (await context.packs.products()).find((p) => p.product.id === productId || p.id === productId) ?? null;
+    if (product === null) return { ok: false, root: null, searched: [], query, reason: `没有已安装的产品包 ${productId}` };
+
+    return serializedForProduct(productId, async () => {
+      const admin = await activeAdmin(by);
+      if (context.dataDir && admin !== null && !(await builds.hasRoot(productId))) {
+        const manifests = await listProductManifests(context.dataDir, productId);
+        if (manifests.length > 0) await hydrateOfflineProduct(context, builds, product, admin);
+      }
+
+      const resolveExisting = async (): Promise<ReadRoot | null> => {
+        if (target.build) {
+          const b = await builds.resolve(productId, target.build);
+          return b ? rootForRead(productId, { build: target.build, line: b.line }) : null;
+        }
+        if (target.line) return rootForRead(productId, { line: target.line });
+        const all = await builds.known(productId);
+        const withRoot = all.find((b) => b.root !== null);
+        return withRoot ? rootForRead(productId, { build: withRoot.name, line: withRoot.line }) : null;
+      };
+
+      const existing = await resolveExisting();
+      if (existing !== null) {
+        if (await isOfflineRestoredRoot(context, productId, existing.info.root)) {
+          return { ok: true, root: existing.info, offline_restored: true, searched: [], query };
+        }
+        const buildObj = existing.info.build;
+        const vKey = versionKeyOf(buildObj, buildObj?.line ?? target.line ?? null);
+        const manifest = await findManifest(context.dataDir, productId, vKey, buildObj?.line ?? target.line ?? null);
+        if (manifest === null || admin === null) {
+          return { ok: true, root: existing.info, updated: false, searched: [], query };
+        }
+        const meta = await readCacheMeta(context, manifest);
+        const searched: EnsureVersionSearched[] = [];
+        const changedExternals = new Set<string>();
+        const freshReads = new Map<string, Extract<ExternalRead, { ok: true }>>();
+        const cachedArtifacts = new Map<string, { sha256: string; size: number; media_type: string; revision_id: string | null }>();
+        const changedUris: string[] = [];
+
+        for (const orig of manifest.originals) {
+          if (orig.system === 'cache' || !orig.external_id) continue;
+          cachedArtifacts.set(orig.external_id, {
+            sha256: orig.sha256,
+            size: orig.size,
+            media_type: orig.media_type,
+            revision_id: orig.revision.revision_id ?? null,
+          });
+          const res = await context.external.read(orig.external_id, {
+            principal: admin,
+            run: null,
+            purpose: 'knowledge cache revalidate',
+            cachedRevision: {
+              sha256: orig.sha256,
+              etag: orig.revision.etag ?? null,
+              last_modified: orig.revision.last_modified ?? null,
+              content_length: orig.revision.content_length ?? orig.size,
+            },
+          });
+          if (!res.ok) {
+            searched.push({ kind: orig.system, location: orig.external_id, outcome: 'unavailable', detail: res.reason });
+            continue;
+          }
+          searched.push({ kind: orig.system, location: orig.external_id, outcome: 'searched' });
+          const art = res.artifacts.find((item) => item.name === 'original') ?? res.artifacts[0];
+          if (art !== undefined && art.artifact.body.sha256 !== orig.sha256) {
+            changedExternals.add(orig.external_id);
+            freshReads.set(orig.external_id, res);
+            changedUris.push(orig.uri);
+          }
+        }
+
+        if (changedExternals.size === 0) {
+          return { ok: true, root: existing.info, updated: false, searched, query };
+        }
+
+        const hybridExternal: ExternalReaderPort = {
+          accepts: async (id, ctx) => freshReads.has(id) || cachedArtifacts.has(id) || context.external.accepts(id, ctx),
+          read: async (id, ctx) => {
+            const fresh = freshReads.get(id);
+            if (fresh !== undefined) return fresh;
+            const cached = cachedArtifacts.get(id);
+            if (cached !== undefined) {
+              const recs = await context.records.artifacts.records(cached.sha256);
+              if (recs.length > 0) {
+                return { ok: true, id, revision: cached.revision_id, artifacts: [{ name: 'original', artifact: recs[recs.length - 1] }], manifest: recs[recs.length - 1].digest };
+              }
+            }
+            return context.external.read(id, ctx);
+          },
+        };
+        const tracked = trackExternalMeta(hybridExternal, context.now);
+        const refreshCtx: KnowledgeContext = { ...context, external: tracked.external };
+        for (const [id, read] of freshReads) {
+          const art = read.artifacts.find((item) => item.name === 'original') ?? read.artifacts[0];
+          if (art !== undefined && read.ok) {
+            tracked.meta.set(id, {
+              sha256: art.artifact.body.sha256,
+              media_type: art.artifact.body.media_type,
+              size: art.artifact.body.size,
+              revision_id: read.revision,
+              ...(read.http_meta ? { http_meta: read.http_meta } : {}),
+              fetched_at: context.now().toISOString(),
+            });
+          }
+        }
+        const buildForProduce = meta?.build ?? buildObj;
+        const produced = await produceTree(refreshCtx, {
+          product,
+          build: buildForProduce ? { ...buildForProduce, root: existing.info.root } : null,
+          by: admin,
+          ...(meta?.producers ? { producers: meta.producers } : {}),
+          ...(meta?.overlay_sources ? { sources: meta.overlay_sources } : {}),
+          ...(meta?.directory_skill ? { directorySkill: meta.directory_skill } : {}),
+        });
+        if (!produced.ok || produced.root === null || produced.composition === null || produced.action === null) {
+          return { ok: true, root: existing.info, updated: false, searched, query, reason: produced.reason ?? undefined };
+        }
+        const artifactsBySha = await loadArtifactsBySha(refreshCtx, produced.sources);
+        const originals = originalsFromProduction(refreshCtx, produced.sources, artifactsBySha, tracked.meta);
+        await saveVersionManifest(refreshCtx, {
+          product,
+          build: buildForProduce,
+          line: buildForProduce?.line ?? target.line ?? null,
+          versionKey: versionKeyOf(buildForProduce, buildForProduce?.line ?? target.line ?? null),
+          originals,
+          producers: meta?.producers,
+          overlaySources: meta?.overlay_sources ?? null,
+          directorySkill: meta?.directory_skill ?? null,
+          seedling: meta?.seedling ?? null,
+        });
+        if (existing.source === 'seedling' && meta?.seedling && buildForProduce !== null) {
+          const selfKnowledge: Knowledge = { ...api, produceTree: (input) => produceTree(refreshCtx, input) };
+          await produceSeedling(refreshCtx, selfKnowledge, product, {
+            line: meta.seedling.line,
+            build: buildForProduce.name,
+            by: admin,
+            basis: meta.seedling.basis,
+            roles: meta.seedling.roles,
+            revisions: { cli: meta.seedling.revisions.cli ?? null, app: meta.seedling.revisions.app ?? null },
+            ...(meta.overlay_sources ? { sources: meta.overlay_sources } : {}),
+            ...(meta.directory_skill ? { directorySkill: meta.directory_skill } : {}),
+          });
+        } else if (buildForProduce !== null) {
+          await builds.reconcileLine(productId, buildForProduce.line, admin).catch(() => null);
+        }
+        context.onCacheUpdated?.(changedUris);
+        const refreshed = await resolveExisting();
+        return { ok: true, root: refreshed?.info ?? existing.info, updated: true, changed_uris: changedUris, searched, query };
+      }
+
+      if (admin === null || product.product.sync === undefined) {
+        return {
+          ok: false,
+          root: null,
+          searched: [{ kind: 'product_sync', location: productId, outcome: 'unavailable', detail: product.product.sync === undefined ? '产品包未声明构建来源 sync' : '缺少可用于只读拉取的管理员上下文' }],
+          query,
+        };
+      }
+
+      const typeLabels: Record<string, string> = await context.external.describeExternalTypes?.(admin).catch((): Record<string, string> => ({})) ?? {};
+      const labelFor = (ext: string): string | undefined => {
+        const parts = ext.split(':');
+        return typeLabels[parts.slice(0, 2).join(':')] ?? typeLabels[parts[0] ?? ''];
+      };
+      const withLabel = (entry: EnsureVersionSearched): EnsureVersionSearched => {
+        const label = entry.system_label ?? labelFor(entry.location);
+        return label ? { ...entry, system_label: label } : entry;
+      };
+      const report = await syncProduct(context, builds, product, {
+        by: admin,
+        includeUnreleased: true,
+        ...(target.build ? { targetBuilds: [target.build] } : {}),
+        ...(target.line ? { targetLines: [target.line] } : {}),
+        onDemand: true,
+      });
+      const searched: EnsureVersionSearched[] = [...(report.searched ?? [])].map(withLabel);
+      const seenLocations = new Set(searched.map((s) => s.location));
+      const seenSystems = new Set(searched.map((s) => s.kind));
+      const after = await resolveExisting();
+      if (after === null) {
+        const resolvedLine = target.line || (target.build ? (await builds.resolve(productId, target.build))?.line ?? null : null);
+        for (const producer of product.product.producers) {
+          if (producer.unversioned === true) continue;
+          for (const source of Object.values(producer.inputs)) {
+            if (typeof source !== 'object' || source === null || !('external' in source) || typeof source.external !== 'string') continue;
+            const kind = source.external.split(':')[0] ?? 'external';
+            if (resolvedLine) {
+              const extId = source.external.replaceAll('{line}', resolvedLine).replaceAll('{product}', productId);
+              if (!extId.includes('{') && !seenLocations.has(extId)) {
+                seenLocations.add(extId);
+                seenSystems.add(kind);
+                const probe = await context.external.read(extId, { principal: admin, run: null, purpose: 'knowledge probe absent version' }).catch(() => null);
+                searched.push(withLabel({ kind, location: extId, outcome: probe?.ok ? 'searched' : 'absent', ...(probe && !probe.ok ? { detail: probe.reason } : {}) }));
+                continue;
+              }
+            }
+            if (!seenSystems.has(kind) && labelFor(source.external)) {
+              seenSystems.add(kind);
+              searched.push(withLabel({
+                kind,
+                location: source.external,
+                outcome: 'absent',
+                detail: '未先查到目标所属版本线，无法按版本线定位该来源',
+              }));
+            }
+          }
+        }
+      }
+      if (after !== null && context.dataDir) {
+        const vKey = versionKeyOf(after.info.build, after.info.build?.line ?? target.line ?? null);
+        const manifest = await findManifest(context.dataDir, productId, vKey, after.info.build?.line ?? target.line ?? null);
+        if (manifest) {
+          context.onCacheUpdated?.(manifest.originals.filter((o) => o.system !== 'cache').map((o) => o.uri));
+        }
+      }
+      return {
+        ok: after !== null,
+        root: after?.info ?? null,
+        updated: after !== null,
+        searched,
+        query,
+        ...(after === null && report.error ? { reason: report.error } : {}),
+      };
+    });
+  };
 
   const memory=new MemoryDocuments(context,spaces);
+  /**
+   * The manual of a version that is not in its knowledge: the product pack declares which manuals each build has (producer
+   * inputs the manual role gives, K01); a root made without any of them is asked of the system that holds them, with the
+   * Hub's own reading identity, so that what is said is what the system answered and not what is missing from the root.
+   */
+  const manualOf = async (productId: string, root: string, by: Principal): Promise<ManualState | null> => {
+    const product = (await context.packs.products()).find((p) => p.product.id === productId || p.id === productId) ?? null;
+    if (product === null) return null;
+    const info = (await builds.rootInfo(root)).find((row) => row.product === product.product.id && row.build !== null);
+    if (info === undefined || info.build === null) return null;
+    const declared = [...new Set(plannedSources(product, infoOf(info.build)).flatMap((source) => (source.external !== null && !source.many && ['cli_manual', 'app_manual'].includes(roleForSource(source.slot, source.external)) ? [source.external] : [])))];
+    if (declared.length === 0) return null;
+    const held = new Set(((await api.rootSources?.(root)) ?? []).map((source) => source.external));
+    if (declared.some((external) => held.has(external))) return null;
+    const admin = await activeAdmin(by);
+    const labels: Record<string, string> = admin === null ? {} : (await context.external.describeExternalTypes?.(admin).catch((): Record<string, string> => ({}))) ?? {};
+    const labelFor = (external: string): string | null => labels[external.split(':').slice(0, 2).join(':')] ?? labels[external.split(':')[0] ?? ''] ?? null;
+    const asked: ManualState['asked'] = [];
+    for (const external of declared) {
+      const read = admin === null ? null : await context.external.read(external, { principal: admin, run: null, purpose: 'knowledge manual probe' }).catch(() => null);
+      const outcome = read === null || !read.ok ? 'unavailable' : read.absent !== undefined ? 'absent' : read.artifacts.length > 0 ? 'present' : 'unavailable';
+      asked.push({ external, label: labelFor(external), outcome });
+    }
+    const state = asked.some((row) => row.outcome === 'present') ? 'published' : asked.some((row) => row.outcome === 'unavailable') ? 'unknown' : 'absent';
+    return { state, build: info.build.name, line: info.build.line, asked };
+  };
+
+  // The versions a root is the knowledge of: the bases of a reader that name that product (and line) are attached to it for him.
+  const flows = new KnowledgeFlows(context, {
+    rootScopes: async (root) => (await builds.rootInfo(root)).map((info) => ({ product: info.product, line: info.build?.line ?? null, build: info.build?.name ?? null })),
+  });
   const personalSync=context.records.personalSync?new PersonalKnowledgeSync(context,spaces,memory,context.records.personalSync):undefined;
-  return {
+  const api: Knowledge = {
     personalSync,memory,
     spaces,
+    flows,
     // ------------------------------------------------ KnowledgePort
     /** The context this service was created with (the seedling production and tests of this package reach for it). */
     __context: context,
     feeding,
+    hasRoot: (product: string) => builds.hasRoot(product),
+    restoreFromCache,
+    ensureVersionReady,
+    manualOf,
+    cachedManifests: (product?: string) => listProductManifests(context.dataDir, product),
+    subscribeCacheUpdates: (listener: (uris: readonly string[]) => void) => {
+      cacheListeners.add(listener);
+      return () => {
+        cacheListeners.delete(listener);
+      };
+    },
     async builds(product: string, filter: { line?: string; released?: boolean } = {}): Promise<KnownBuild[]> {
       return (await builds.known(product)).filter(
         (build) => (filter.line === undefined || build.line === filter.line) && (filter.released === undefined || (build.released_at !== null) === filter.released),
@@ -374,4 +688,5 @@ export function createKnowledge(options: KnowledgeOptions): Knowledge {
     views,
     store,
   };
+  return api;
 }

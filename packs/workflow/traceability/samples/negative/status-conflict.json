@@ -2,12 +2,12 @@
   "id": "status_conflict",
   "source": "author",
   "check": "traced",
-  "note": "合成样例：同一个缺陷既列为已修复又列为已知，记不通过（提示档）；没有已索引用例的缺陷记未知（缺输入），从不记为不通过",
+  "note": "合成样例：同一个缺陷既列为已修复又列为已知，记未通过（提示档）；没有已索引用例的缺陷记未知（缺输入），从不记为未通过",
   "subject": {
     "items": [
       {
         "id": "71011",
-        "location": "src:2bcef6460415ef0a16ff987bce432096879288c65b21fc65fe65861c845dfee2/json@1/p/entries/91b96ea26b9999ea063927296e02c6040084d8d268536c8c8ca5823e38c425ff",
+        "location": "src:33f303b7c708e82de75e76e63e00d3d7ac2ff309e9c79111ea885ef4dfb83dbe/json@1/p/entries/91b96ea26b9999ea063927296e02c6040084d8d268536c8c8ca5823e38c425ff",
         "fields": {
           "bug": "71011",
           "declaration_status": "declared",
@@ -22,8 +22,8 @@
           "conflict": true,
           "statement": "71011 已修复",
           "references": [
-            "tree:67e914f22d224053b4e7f968c09058ac4cd4bf88e25abce867dbcb03e15f4591/release-notes/91b96ea26b99@91b96ea26b9999ea063927296e02c6040084d8d268536c8c8ca5823e38c425ff",
-            "tree:67e914f22d224053b4e7f968c09058ac4cd4bf88e25abce867dbcb03e15f4591/release-notes/cdb947c277ff@cdb947c277ff100a77126e5785911220cbec2535755a1d111d0cccb130308d61"
+            "tree:4f5129fe55f5fcf3d27af34d5233b940bc4f8a20db92862bbd733f95ec9e6794/release-notes/91b96ea26b99@91b96ea26b9999ea063927296e02c6040084d8d268536c8c8ca5823e38c425ff",
+            "tree:4f5129fe55f5fcf3d27af34d5233b940bc4f8a20db92862bbd733f95ec9e6794/release-notes/cdb947c277ff@cdb947c277ff100a77126e5785911220cbec2535755a1d111d0cccb130308d61"
           ],
           "digests": [
             "91b96ea26b9999ea063927296e02c6040084d8d268536c8c8ca5823e38c425ff",
@@ -34,7 +34,7 @@
               "case": "C-111",
               "title": "矛盾状态的缺陷的用例",
               "document": "24001",
-              "reference": "tree:67e914f22d224053b4e7f968c09058ac4cd4bf88e25abce867dbcb03e15f4591/cases/339ecf00da11@339ecf00da11ac2cc3c3290764a481e185c60148852b2631d2f37c46b16e1eb3",
+              "reference": "tree:4f5129fe55f5fcf3d27af34d5233b940bc4f8a20db92862bbd733f95ec9e6794/cases/339ecf00da11@339ecf00da11ac2cc3c3290764a481e185c60148852b2631d2f37c46b16e1eb3",
               "defects": [],
               "entry": "339ecf00da11ac2cc3c3290764a481e185c60148852b2631d2f37c46b16e1eb3"
             }
@@ -44,7 +44,7 @@
       },
       {
         "id": "71012",
-        "location": "src:2bcef6460415ef0a16ff987bce432096879288c65b21fc65fe65861c845dfee2/json@1/p/entries/9621efb62898a4f225fb75f20c32f1d55a9b7542abf7e36d594dd41085406d54",
+        "location": "src:33f303b7c708e82de75e76e63e00d3d7ac2ff309e9c79111ea885ef4dfb83dbe/json@1/p/entries/9621efb62898a4f225fb75f20c32f1d55a9b7542abf7e36d594dd41085406d54",
         "fields": {
           "bug": "71012",
           "declaration_status": "declared",
@@ -58,7 +58,7 @@
           "conflict": false,
           "statement": "没有用例的缺陷",
           "references": [
-            "tree:67e914f22d224053b4e7f968c09058ac4cd4bf88e25abce867dbcb03e15f4591/release-notes/9621efb62898@9621efb62898a4f225fb75f20c32f1d55a9b7542abf7e36d594dd41085406d54"
+            "tree:4f5129fe55f5fcf3d27af34d5233b940bc4f8a20db92862bbd733f95ec9e6794/release-notes/9621efb62898@9621efb62898a4f225fb75f20c32f1d55a9b7542abf7e36d594dd41085406d54"
           ],
           "digests": [
             "9621efb62898a4f225fb75f20c32f1d55a9b7542abf7e36d594dd41085406d54"
@@ -79,14 +79,14 @@
         {
           "product": "famx",
           "build": "Rel_FAMX_10_6_1_57",
-          "root": "67e914f22d224053b4e7f968c09058ac4cd4bf88e25abce867dbcb03e15f4591",
+          "root": "4f5129fe55f5fcf3d27af34d5233b940bc4f8a20db92862bbd733f95ec9e6794",
           "statuses": [
             "fixed",
             "known"
           ],
           "views": {
             "defects": {
-              "source": "src:2bcef6460415ef0a16ff987bce432096879288c65b21fc65fe65861c845dfee2",
+              "source": "src:33f303b7c708e82de75e76e63e00d3d7ac2ff309e9c79111ea885ef4dfb83dbe",
               "skipped": 0,
               "truncated": false,
               "total_keys": 2,
@@ -96,7 +96,7 @@
               "missing": 0
             },
             "cases": {
-              "source": "src:98989a8722fab954f069ebc77c819fa54de2beb056c7f3f738320a36e9cd25a8",
+              "source": "src:5c4c163873a73c3dfa492ff6b9f457a9ca5675a83aef1b3de2dedc3f12242a5f",
               "skipped": 0,
               "truncated": false,
               "total_keys": 1,
@@ -112,13 +112,13 @@
   },
   "expect": [
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "traceability.status_conflict",
       "item": "71011",
       "tier": "advisory"
     },
     {
-      "verdict": "unknown",
+      "verdict": "inconc",
       "reason": "missing_input",
       "item": "71012",
       "tier": "advisory"

@@ -20,7 +20,7 @@ import { adminCommand, readExit, secretNamesOf } from './read-exit.ts';
 import {readRetryDelay,READ_TRANSPORT_RETRIES,READ_RETRY_WAIT_MS,type ReadRetry} from './read-retry.ts';
 import { SANDBOX_ERRORS, SandboxError } from '../rules/api.ts';
 import { parseDocument, type ParserRegistry } from '../refs/api.ts';
-import { type ExternalArtifact, type ExternalReadContext, type ExternalRedirect, type PackHandle } from '../ports.ts';
+import { type ExternalArtifact, type ExternalReadContext, type ExternalReadHttpMeta, type ExternalRedirect, type PackHandle } from '../ports.ts';
 import type { Artifacts, CompiledMasking, Principal, Principals, RecordStore, SourceArtifact, Visibility } from '../records/api.ts';
 import { SOURCE_ABSENCE_GENERATOR, canonicalBytes, sha256Hex, scanForCredentials } from '../records/api.ts';
 import type {Coverage} from '../../contracts/src/common.ts';
@@ -95,6 +95,7 @@ export type ReadOutcome =
       meta: unknown;
       coverage:Coverage;
       absent?:SourceAbsent;
+      http_meta?: ExternalReadHttpMeta;
     }
   | { ok: false; external: string; code: ConnectorErrorCode; reason: string; message?:string; disclosable?:boolean; manifest: string | null;retry?:ReadRetry;redirect?:ExternalRedirect };
 
@@ -340,6 +341,7 @@ export class ReadEngine {
     // the sync raises its own review requests.
     const forRun = RunId.safeParse(context.run).success || context.bindPending === true;
     const responses = new Map<string, ResponseState>();
+    const exchangeMeta = new Map<string, ExternalReadHttpMeta>();
     const echoedArtifacts=new Set<string>();
     const entries: ReadRequestEntry[] = [];
     const nested = new Map<string, NestedState>();
@@ -557,6 +559,7 @@ export class ReadEngine {
         attempts++;
         const started = this.#o.now().toISOString();
         let received: { exchange: HttpExchange; stored: Stored } | null = null;
+        let cachedNotModifiedBytes: Uint8Array | null = null;
         const entry = (ok: boolean, error: string | null): ReadRequestEntry => {
           const sealed = received !== null && received.stored.held && forRun;
           const unlinked = sealed || received?.stored.echoed === true;
@@ -584,11 +587,45 @@ export class ReadEngine {
           };
         };
         try {
+          const conditional = route.method === 'GET' && context.cachedRevision !== undefined
+            ? {
+                ifNoneMatch: context.cachedRevision.etag ?? `"sha256:${context.cachedRevision.sha256}"`,
+                ...(context.cachedRevision.last_modified ? { ifModifiedSince: context.cachedRevision.last_modified } : {}),
+              }
+            : {};
           const reply = await runtime.http.request(
-            { route: route.id, method: route.method, path, query, body: planned.body, credential },
+            { route: route.id, method: route.method, path, query, body: planned.body, ...conditional, credential },
             {
               received: async (exchange) => {
+                if (exchange.status === 304 && exchange.conditionalSent && context.cachedRevision !== undefined && principal !== null) {
+                  const cachedArtifact = await this.#o.artifacts.readable(principal, context.cachedRevision.sha256);
+                  const rawCached = cachedArtifact !== null ? await this.#o.artifacts.trustedBytes(context.cachedRevision.sha256) : null;
+                  if (cachedArtifact !== null && rawCached !== null) {
+                    const echoed = this.#o.redactor.echoedIn(rawCached, cachedArtifact.body.media_type);
+                    const held = echoed || cachedArtifact.body.read_tier === RETAIN_ONLY || await this.#held(principal, cachedArtifact);
+                    if (echoed) echoedArtifacts.add(cachedArtifact.body.sha256);
+                    if (held) heldRecords.add(cachedArtifact.digest);
+                    cachedNotModifiedBytes = rawCached;
+                    received = {
+                      exchange: { ...exchange, bytes: rawCached, sha256: cachedArtifact.body.sha256, mediaType: cachedArtifact.body.media_type, notModified: true },
+                      stored: { artifact: cachedArtifact, echoed, held },
+                    };
+                    exchangeMeta.set(planned.key, {
+                      etag: exchange.etag ?? context.cachedRevision.etag ?? null,
+                      last_modified: exchange.lastModified ?? context.cachedRevision.last_modified ?? null,
+                      not_modified: true,
+                    });
+                    return;
+                  }
+                }
                 received = { exchange, stored: await store(exchange, planned.key) };
+                if (exchange.status >= 200 && exchange.status < 300) {
+                  exchangeMeta.set(planned.key, {
+                    etag: exchange.etag,
+                    last_modified: exchange.lastModified ?? null,
+                    not_modified: context.cachedRevision !== undefined && exchange.sha256 === context.cachedRevision.sha256,
+                  });
+                }
               },
               // An answer that echoes a credential the Hub sent is not touched: it is kept whole, for an administrator only (B02 R[6]),
               // and a rule that matched part of the value must not leave the rest of it in a readable record.
@@ -597,10 +634,17 @@ export class ReadEngine {
           );
           const got = received as { exchange: HttpExchange; stored: Stored } | null;
           if (got === null) throw new ConnectorError('STORE_FAILED', `路由 ${route.id} 的应答没有保存`);
-          const kept = await keptParts(route, path, query, reply, got.stored, planned.key);
-          let view: ReadResponse = kept?.view ?? withheld(route.id, path, query, reply, got.stored, null) ?? this.#view(route.id, path, query, reply, null);
-          if (view.ok && kept === null && route.parse !== undefined) view = await this.#parsed(view, route.parse, reply.bytes, reply.mediaType);
-          responses.set(planned.key, { view, url: reply.url, artifact: kept?.artifact ?? got.stored.artifact, held: kept === null && got.stored.held, ...(kept === null ? {} : { received: got.stored.artifact }) });
+          let effectiveReply: HttpReply = reply;
+          if (reply.notModified === true && cachedNotModifiedBytes !== null) {
+            const text = route.response === 'bytes' ? undefined : decodeText(cachedNotModifiedBytes, got.exchange.mediaType);
+            let json: unknown = undefined;
+            if (route.response === 'json' && text !== undefined) json = JSON.parse(text);
+            effectiveReply = { ...reply, status: 200, bytes: cachedNotModifiedBytes, sha256: got.exchange.sha256, mediaType: got.exchange.mediaType, ...(text === undefined ? {} : { text }), ...(json === undefined ? {} : { json }) };
+          }
+          const kept = await keptParts(route, path, query, effectiveReply, got.stored, planned.key);
+          let view: ReadResponse = kept?.view ?? withheld(route.id, path, query, effectiveReply, got.stored, null) ?? this.#view(route.id, path, query, effectiveReply, null);
+          if (view.ok && kept === null && route.parse !== undefined) view = await this.#parsed(view, route.parse, effectiveReply.bytes, effectiveReply.mediaType);
+          responses.set(planned.key, { view, url: effectiveReply.url, artifact: kept?.artifact ?? got.stored.artifact, held: kept === null && got.stored.held, ...(kept === null ? {} : { received: got.stored.artifact }) });
           entries.push(entry(view.ok, view.ok ? null : (view.error?.code ?? 'SOURCE_MALFORMED')));
         } catch (error) {
           const failed = asConnectorError(error, 'SOURCE_UNREACHABLE', 'transport');
@@ -974,7 +1018,8 @@ export class ReadEngine {
       const command = depth === 0 ? adminCommand(readExit(final.code).admin, runtime.resource.id, secretNamesOf(runtime.resource.credentials)) : '';
       return { ok: false, external: subject.id, code: final.code, disclosable, message:this.#o.redactor.text(final.message), reason: command === '' ? admin : `${admin}；下一步：${command}`, manifest: digest,...(redirect?{redirect}:{}),...(typeof final.detail.retry_at==='string'?{retry:{code:final.code,at:final.detail.retry_at,attempts:Number(final.detail.attempts)}}:{}) };
     }
-    const succeeded: ReadOutcome = { ok: true, external: subject.id, revision, artifacts, manifest: digest, content, meta,coverage:manifest.coverage,...(absent?{absent}:{}) };
+    const origMeta = original === null ? undefined : exchangeMeta.get(original);
+    const succeeded: ReadOutcome = { ok: true, external: subject.id, revision, artifacts, manifest: digest, content, meta,coverage:manifest.coverage,...(absent?{absent}:{}),...(origMeta?{http_meta:origMeta}:{}) };
     const used = new Map<string, { artifact: SourceArtifact; held: boolean }>();
     for (const state of responses.values()) if (state.artifact) used.set(state.artifact.digest, { artifact: state.artifact, held: state.held === true });
     for (const { artifact } of artifacts) used.set(artifact.digest, { artifact, held: artifact.body.read_tier === RETAIN_ONLY || heldRecords.has(artifact.digest) || used.get(artifact.digest)?.held === true });

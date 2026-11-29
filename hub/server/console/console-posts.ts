@@ -5,6 +5,7 @@ import { KnowledgeError } from '../../knowledge/api.ts';
 import { LimitError, RecordsError, IntegrityError, sha256Hex, withRequestPermissions, withReadScope, type Principal } from '../../records/api.ts';
 import { mediaTypeOf, readBody, sendJson, setCommonHeaders } from '../http.ts';
 import { mediaTypeFor } from '../upload.ts';
+import { disconnectRef } from './circles.ts';
 import { action } from './console-actions.ts';
 import { ROUTES } from './console-routes.ts';
 import { actionNotice } from './feedback.ts';
@@ -35,6 +36,25 @@ export async function handleAuthenticatedConsole(
 ): Promise<void> {
   let result: PageResult | null;
   try {
+    if (segments.join('/') === 'settings/disconnect') {
+      if (!sameOrigin(request, options.ownOrigins())) { request.resume(); return forbidden(response, '表单只能从本控制台提交'); }
+      const parsed = await formOf(request, ACTION_FORM_LIMIT);
+      if (parsed === 'aborted') return void response.destroy();
+      if (parsed === 'too_large') return sendHtml(response, 413, page(ctx.chrome('表单超出大小上限'), html`<p>表单超出 ${ACTION_FORM_LIMIT} 字节上限</p>`));
+      if (typeof parsed === 'string') return forbidden(response, '表单格式不正确');
+      if (parsed.get('csrf') !== session.csrf) return forbidden(response, '表单已过期或不是本控制台发出的');
+      const tokenId = (parsed.get('token') ?? '').trim();
+      const ownTokens = await options.deps.records.principals.tokens(principal.id);
+      const targetToken = tokenId.length > 0
+        ? ownTokens.find((row) => row.revoked_at === null && (row.id === tokenId || disconnectRef(row.id) === tokenId))
+        : undefined;
+      const revoked = targetToken ? await options.deps.records.principals.revokeToken(principal, targetToken.id) : false;
+      if (!revoked) {
+        return sendHtml(response, 403, page(ctx.chrome('请求有误', { active: 'settings' }), errorLine('没有找到可断开的本人客户端连接')));
+      }
+      session.notice = '已断开该客户端';
+      return redirect(response, '/console/settings');
+    }
     if (segments.join('/') === 'knowledge/download') {
       const sha = url.searchParams.get('sha256') ?? '', artifact = url.searchParams.get('artifact') ?? '';
       const source = Sha256.safeParse(sha).success && Sha256.safeParse(artifact).success ? await options.deps.knowledge.spaces?.source(principal, sha, undefined, 'model', artifact) : null;

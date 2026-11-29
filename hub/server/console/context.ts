@@ -24,6 +24,13 @@ export interface PageContext {
   hub?: HubFacts;
   rebuildNeeded?: RebuildNeeded | null;
   userName: (userId: string | null | undefined) => Promise<string>;
+  userNames?: (userIds: readonly (string | null | undefined)[]) => Promise<void>;
+}
+
+/** Pre-loads distinct user display names in one batch when supported by the page context. */
+export async function warmUsers(ctx: Pick<PageContext, 'userName' | 'userNames'>, userIds: readonly (string | null | undefined)[]): Promise<void> {
+  if (ctx.userNames) { await ctx.userNames(userIds); return; }
+  await Promise.all([...new Set(userIds.filter((id): id is string => typeof id === 'string'))].map((id) => ctx.userName(id)));
 }
 
 export interface PageResult {

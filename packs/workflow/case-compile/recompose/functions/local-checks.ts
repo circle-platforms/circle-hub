@@ -1,13 +1,15 @@
 import { lstat, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { selectedCatalog as selectTreeCatalog, UNREADABLE_PATH } from './generated/skills/command-tools/command-check/catalog-selection.ts';
 import { commandTokens } from './generated/skills/command-tools/command-check/grammar.ts';
 import { checkRecomposition } from './recompose-check.ts';
 import { shapeIssues } from './record-shape.ts';
 import seal from './seal.ts';
 import { selectCatalog, subject as recordSubject } from './subject.ts';
 import { CallFailure, isRecord } from './text.ts';
-import { isVerdict } from './generated/vocabulary.ts';
+import { isVerdict, type Verdict } from './generated/vocabulary.ts';
+const ALLOWS_REASON = { none: false, pass: false, inconc: true, fail: false, error: true } as const satisfies Record<Verdict, boolean>;
 
 type Row = { [key: string]: any };
 
@@ -43,60 +45,8 @@ export async function readKnowledgeNodes(runDir: string, run: Row): Promise<Know
   return new Map(nodes.filter(isRecord).filter((node) => typeof node.path === 'string').map((node) => [node.path as string, node]));
 }
 
-function catalogData(data: unknown): { words: string[]; signatures: Row[] } | null {
-  if (!isRecord(data) || !Array.isArray(data.words) || data.words.length === 0 || data.words.some((word) => typeof word !== 'string' || word.length === 0)) return null;
-  const signatures = data.signatures ?? [];
-  if (!Array.isArray(signatures) || signatures.some((signature) => !isRecord(signature) || !Array.isArray(signature.params) || Object.keys(signature).some((key) => !['id', 'params', 'reference', 'access'].includes(key)))) return null;
-  return { words: data.words as string[], signatures };
-}
-
-const SELECTION_ERROR = '目录选择必须声明路径和至多 128 条完整命令，每条至多 8192 字节；拆分计划后重核';
-const UNREADABLE_PATH = '缺锁定目录的所选路径；管理员修复目录读取后原样重交，不用整棵目录代替';
-
 export function selectedCatalog(nodes: KnowledgeNodes, selection: unknown): { entries: Row[] } | { missing: string } {
-  if (!isRecord(selection) || typeof selection.base !== 'string' || !Array.isArray(selection.lines) || selection.lines.length > 128
-    || selection.lines.some((line) => typeof line !== 'string' || Buffer.byteLength(line) > 8192)) return { missing: SELECTION_ERROR };
-  const start = nodes.get(selection.base);
-  const selected = new Map<string, Row>();
-  const passed = new Set<string>();
-  for (const line of new Set(selection.lines as string[])) {
-    const tokens = commandTokens(line);
-    if (!tokens) continue;
-    if (tokens.length > 128) return { missing: '单条命令超过 128 个语法令牌；拆分计划后重核' };
-    let current = start;
-    for (const token of tokens) {
-      if (!current || token.quoted) break;
-      const edge = (current.children as Row[] | undefined)?.find((child) => child.name === token.value);
-      if (!edge) break;
-      const next = nodes.get(edge.path);
-      if (next === undefined) return { missing: UNREADABLE_PATH };
-      current = next;
-      if (Array.isArray(next.entries) && next.entries.length > 0) passed.add(next.path);
-    }
-  }
-  let bytes = 0;
-  for (const path of passed) {
-    const kept = (nodes.get(path)!.entries as Row[]).filter((row) => row.kind === 'definition');
-    if (selected.size + kept.length > 512) return { missing: '所选路径超过 512 个目录条目；拆分计划后重核' };
-    for (const row of kept) {
-      const data = catalogData(row.data);
-      if (data === null) continue;
-      const entry = { words: data.words, signatures: data.signatures, reference: row.reference };
-      bytes += Buffer.byteLength(JSON.stringify(entry));
-      if (bytes > 1024 * 1024) return { missing: '所选目录超过 1 MiB；拆分计划后重核' };
-      selected.set(path + '@' + row.entry, entry);
-    }
-  }
-  const merged = new Map<string, Row>();
-  for (const entry of selected.values()) {
-    const words = (entry.words as string[]).map((word) => word.normalize('NFC'));
-    const key = words.join('\0');
-    const same = merged.get(key);
-    if (same) same.signatures.push(...entry.signatures);
-    else merged.set(key, { ...entry, words, signatures: [...entry.signatures] });
-  }
-  const head = (entry: Row) => (entry.words as string[]).join(' ');
-  return { entries: [...merged.values()].sort((a, b) => (head(a) < head(b) ? -1 : head(a) > head(b) ? 1 : 0)) };
+  return selectTreeCatalog({ root: '', complete: false, nodes }, selection, { allowMissingSignatures: true });
 }
 
 const productNamesOf = (run: Row): string[] => {
@@ -148,18 +98,19 @@ export function frozenEvidence(item: Row, slots: Row): Row[] {
 const OUTCOME_KEYS = ['missing', 'exit', 'verdict', 'code', 'statement', 'grounds', 'tier', 'reason', 'item', 'pointer', 'data', 'judgment_sources'];
 const outcomeShape = (value: unknown): boolean =>
   isRecord(value) && Object.keys(value).every((key) => OUTCOME_KEYS.includes(key))
-  && isVerdict(value.verdict) && value.verdict !== 'abstain'
+  && isVerdict(value.verdict) && value.verdict !== 'none'
   && typeof value.statement === 'string' && value.statement.length > 0 && Array.isArray(value.grounds) && typeof value.tier === 'string'
   && (value.code === undefined || (typeof value.code === 'string' && value.code.length > 0))
-  && (value.verdict !== 'unknown' || (value.missing !== undefined && value.reason !== undefined));
+  && (value.verdict !== 'inconc' || (value.missing !== undefined && value.reason !== undefined))
+  && (value.verdict !== 'error' || value.reason !== undefined);
 
 function outputProblem(outcomes: Row[], pack: string): string | undefined {
   for (const [index, outcome] of outcomes.entries()) {
     const at = `第 ${index + 1} 项`;
-    if (outcome.verdict === 'refute' && outcome.code === undefined) return `${at}是反驳却没有码`;
-    if (outcome.verdict !== 'refute' && outcome.code !== undefined) return `${at}不是反驳却带了码 ${outcome.code}`;
-    if (outcome.verdict === 'unknown' && (typeof outcome.missing !== 'string' || !outcome.missing.trim())) return `${at}是未知却没有顶层 missing`;
-    if (outcome.verdict !== 'unknown' && outcome.reason !== undefined) return `${at}不是未知却带了原因 ${outcome.reason}`;
+    if (outcome.verdict === 'fail' && outcome.code === undefined) return `${at}是不通过却没有码`;
+    if (outcome.verdict !== 'fail' && outcome.code !== undefined) return `${at}不是不通过却带了码 ${outcome.code}`;
+    if (outcome.verdict === 'inconc' && (typeof outcome.missing !== 'string' || !outcome.missing.trim())) return `${at}是未知却没有顶层 missing`;
+    if (isVerdict(outcome.verdict) && !ALLOWS_REASON[outcome.verdict] && outcome.reason !== undefined) return `${at}不是未知或出错却带了原因 ${outcome.reason}`;
     if (outcome.code !== undefined) {
       if (outcome.code.startsWith('core.')) return `${at}的码 ${outcome.code} 属于核心解释器或协议，包内函数不能给出`;
       if (!outcome.code.startsWith(`${pack}.`) || outcome.code.length <= pack.length + 1) return `${at}的码 ${outcome.code} 不在包命名空间 ${pack}. 下`;
@@ -169,7 +120,7 @@ function outputProblem(outcomes: Row[], pack: string): string | undefined {
 }
 
 export function hubOutcomes(name: string, output: unknown, pack: string): Row[] {
-  const refused = (detail: string): Row[] => [{ verdict: 'unknown', reason: 'check_error', missing: detail, statement: detail, grounds: [], tier: 'blocking' }];
+  const refused = (detail: string): Row[] => [{ verdict: 'error', reason: 'check_error', missing: detail, statement: detail, grounds: [], tier: 'blocking' }];
   if (!Array.isArray(output) || output.length > 10_000 || !output.every(outcomeShape)) return refused(`包内函数 ${name} 的输出不是 check-outcome@1 数组`);
   const problem = outputProblem(output, pack);
   if (problem !== undefined) return refused(`包内函数 ${name} 的输出无效：${problem}`);
@@ -200,13 +151,12 @@ export interface LocalChecksInput {
 
 const subjectItem = (item: Row): Row => ({ id: item.id, label: item.label, location: item.location, fields: item.fields });
 const LITE_FIELD: ReadonlyArray<readonly [string, string]> = [
-  ['/contract/method', 'method'],
-  ['/expectation_slots', 'slots'],
-  ['/sources/states', 'states'],
-  ['/sources/candidates', 'candidates'],
-  ['/ledgers/adapted', 'adapted'],
-  ['/ledgers/concretizations', 'concretizations'],
-  ['/unknowns', 'unknowns'],
+  ['/expected_results/method', 'method'],
+  ['/expected_results/slots', 'slots'],
+  ['/preconditions', 'preconditions'],
+  ['/traceability/candidates', 'candidates'],
+  ['/test_inputs/actions', 'adapted'],
+  ['/open_issues', 'open_issues'],
 ];
 const wire = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 
@@ -244,13 +194,13 @@ export async function runLocalChecks(input: LocalChecksInput): Promise<LocalChec
     unread_sources: [],
     ...(catalog !== undefined ? { catalog } : {}),
   });
-  const guarded = async (check: Row, run: () => Promise<unknown>): Promise<Row[]> => {
+    const guarded = async (check: Row, run: () => Promise<unknown>): Promise<Row[]> => {
     try {
       return hubOutcomes(check.id, await run(), pack);
     } catch (error) {
       const own = error instanceof TypeError || error instanceof RangeError;
       const detail = own ? `包内函数 ${check.id} 无法运行：${error.message}` : `包内函数 ${check.id} 无法运行（内部错误）`;
-      return [{ verdict: 'unknown', reason: 'check_error', missing: detail, statement: detail, grounds: [], tier: 'blocking' }];
+      return [{ verdict: 'error', reason: 'check_error', missing: detail, statement: detail, grounds: [], tier: 'blocking' }];
     }
   };
 
@@ -266,7 +216,7 @@ export async function runLocalChecks(input: LocalChecksInput): Promise<LocalChec
           const field = LITE_FIELD.find(([prefix]) => issue.pointer === prefix || issue.pointer.startsWith(prefix + '/'));
           const where = field ? `${field[1]}（记录里的 ${issue.pointer}）` : issue.pointer === '' ? '整条记录' : `记录里的 ${issue.pointer}`;
           const statement = `${where}：${issue.found}；工作流声明的形状要的是 ${issue.expected}；改成允许的写法后重新自检`;
-          result.outcomes.push({ check: 'slots', item: entry.item, outcome: { verdict: 'refute', code: 'SUBMISSION_SCHEMA_VIOLATION', statement, grounds: [], tier: 'blocking', pointer: `/slots/${key}/${index}/data${issue.pointer}` } });
+          result.outcomes.push({ check: 'slots', item: entry.item, outcome: { verdict: 'fail', code: 'SUBMISSION_SCHEMA_VIOLATION', statement, grounds: [], tier: 'blocking', pointer: `/slots/${key}/${index}/data${issue.pointer}` } });
         }
       }
     }

@@ -10,7 +10,7 @@
   ],
   "cross_item": [
     {
-      "nature": "judgment",
+      "epistemic": "model_judgment",
       "statement": "评审意见（合成）：整体 PARTIAL。功能细节仍有覆盖缺口，等级理由沿用已受理的独立复核结论；逐例内容见 Hub 排出的评审表。",
       "grounds": [],
       "code": "PARTIAL",

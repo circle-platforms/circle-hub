@@ -1,6 +1,7 @@
 // Shared V03 recovery rules. Intent binding never creates a request or performs an action.
-import {labelOf,ReasonSchema,type Reason} from '../../../contracts/generated/vocabulary.ts';
-import {UnknownExit,isUnknownTerminal,type LayerResult} from '../../../contracts/src/validation.ts';
+import {labelOf,ReasonSchema,VerdictSchema,type Reason} from '../../../contracts/generated/vocabulary.ts';
+const UNKNOWN_CHECK_VERDICT=VerdictSchema.extract(['inconc','error']);
+import {UnknownExit,isUnknownVerdict,type LayerResult} from '../../../contracts/src/validation.ts';
 import type {CheckOutcome} from '../../../contracts/src/tables.ts';
 
 /** V03 R[11]-R[15]: after bounded check/read recovery, unresolved facts go to a named person. */
@@ -36,12 +37,12 @@ function bindNamedRecovery(layer: LayerResult, context: NamedRecoveryContext, ou
   };
   const distinct = new Map<string, ReturnType<typeof gap>>();
   for (const outcome of outcomes) {
-    if (outcome.verdict !== 'unknown') continue;
+    if (outcome.verdict !== 'inconc' && outcome.verdict !== 'error') continue;
     const cause = outcome.reason ?? 'check_error';
     const missing = outcome.missing ?? outcome.statement;
     distinct.set(JSON.stringify([cause, missing]), gap(cause, missing));
   }
-  if (layer.terminal!=='incomplete'&&!isUnknownTerminal(layer)) return distinct.size ? {...layer,gaps:[...distinct.values()]} : layer;
+  if (!isUnknownVerdict(layer)) return distinct.size ? {...layer,gaps:[...distinct.values()]} : layer;
   const selected = [...distinct.values()].find(g => g.reason === reason)
     ?? gap(reason, `${context.location}：缺少${EXIT_BY_REASON[reason].missing}（${labelOf('reason',reason)}）`);
   const rest = [...distinct.values()].filter(g => g !== selected);
@@ -60,7 +61,7 @@ export function bindRecovery(layer:LayerResult,second:NamedRecoveryContext|reado
   const due=new Date(context.now.getTime()+72*60*60*1000).toISOString();
   const bound=bindNamedRecovery(layer,{runner:context.runner,owner:context.owner,administrator:context.admin,due,location:'判定'},second);
   const decorate=(gap:{reason:Reason;missing:string;exit:unknown})=>{
-    const outcome=second.find(o=>o.verdict==='unknown'&&o.reason===gap.reason&&o.missing===gap.missing);
+    const outcome=second.find(o=>UNKNOWN_CHECK_VERDICT.safeParse(o.verdict).success&&o.reason===gap.reason&&o.missing===gap.missing);
     let procedure:string=EXIT_BY_REASON[gap.reason].next_action;
     // Only parent-observed evidence can propose automatic recovery. Pack data and authored exits grant no authority.
     if(context.trustedCore&&outcome){

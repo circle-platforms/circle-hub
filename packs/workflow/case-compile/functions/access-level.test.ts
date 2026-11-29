@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import { checkCommandsKnown, checkContractShape } from './checks.ts';
 import { parseRuntimeContract, refusedAccess } from './runtime-contract.ts';
 import { planSubject } from './subject.ts';
-import { goodData, AUTOID, COMMAND_CATALOG, CONTRACT_DOC, MANIFEST_DOC, PROFILE_DOC, QUOTE } from './test-support.ts';
+import { goodData, AUTOID, COMMAND_CATALOG, CONTRACT_DOC, QUOTE } from './test-support.ts';
+import { caseGroup } from '../testing/frozen-run.ts';
 import { signTypedRuntime } from '../testing/typed-fixtures.ts';
 
 const SHA = 'b'.repeat(64);
@@ -17,11 +18,12 @@ function catalogWith(level?: string) {
 function outcomes(contract: unknown, level?: string) {
   const data = goodData(); delete data.command_identities;
   const fields = { autoid: AUTOID, title: '合成用例', path: ['合成文档', '合成用例'], priority: '2', steps: [{ text: '合成步骤' }], expected: [QUOTE.text] };
-  const raw = { item: { id: 'doc-1:c-1', location: QUOTE.reference, fields }, slots: { plan: [{ data }] }, catalog: catalogWith(level), catalog_complete: true, context: { command_policy: COMMAND_CATALOG.policy, root: COMMAND_CATALOG.root, groups: [{ kind: 'case-compile', contract, profile: PROFILE_DOC, manifest: MANIFEST_DOC }] } };
+  const cg = caseGroup({ contract });
+  const raw = { item: { id: 'doc-1:c-1', location: QUOTE.reference, fields }, slots: { plan: [{ data }] }, catalog: catalogWith(level), catalog_complete: true, context: { command_policy: COMMAND_CATALOG.policy, root: COMMAND_CATALOG.root, groups: [cg.group] }, objects: cg.objects };
   const subject = planSubject(raw);
-  return [...checkCommandsKnown({ subject }), ...checkContractShape({ subject })];
+  return [...checkCommandsKnown({ subject, objects: cg.objects }), ...checkContractShape({ subject, objects: cg.objects })];
 }
-const refusals = (rows: Array<{ verdict: string; statement: string }>) => rows.filter((row) => row.verdict === 'refute' && row.statement.includes('refused_access'));
+const refusals = (rows: Array<{ verdict: string; statement: string }>) => rows.filter((row) => row.verdict === 'fail' && row.statement.includes('refused_access'));
 
 test('the contract declares, row by row, the access levels a method’s prompt refuses; the original identity is untouched', () => {
   const plain = parseRuntimeContract(contractWith()), declared = parseRuntimeContract(contractWith(REFUSED));
@@ -58,6 +60,6 @@ test('nothing is refused without all three facts: the level on the signature, th
   assert.deepEqual(refusals(outcomes(contractWith(), 'DEMO_LEVEL_CONFIG')), [], 'the contract declares no refusal');
   assert.deepEqual(refusals(outcomes(contractWith(REFUSED), 'DEMO_LEVEL_USER')), [], 'another level: accepted at that prompt as far as anyone has declared');
   assert.deepEqual(refusals(outcomes(contractWith({ ...REFUSED, rows: [{ object: 'widget-seat', method: 'credential', access: ['DEMO_LEVEL_CONFIG'] }] }), 'DEMO_LEVEL_CONFIG')), [], 'declared for another method of the object');
-  assert.equal(checkCommandsKnownVerdict(outcomes(contractWith(REFUSED), 'DEMO_LEVEL_USER')), 'support');
+  assert.equal(checkCommandsKnownVerdict(outcomes(contractWith(REFUSED), 'DEMO_LEVEL_USER')), 'pass');
 });
 function checkCommandsKnownVerdict(rows: Array<{ verdict: string }>): string { return rows[0].verdict; }

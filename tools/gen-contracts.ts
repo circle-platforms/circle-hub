@@ -32,6 +32,10 @@ type Model = {
     recordKinds: string[];
     packFiles: { path: string; content: string; elements: string[] }[];
     displayOrder: string[];
+    anomalyClassification?: {
+      categories: { attribution: string; anomalyCode: string; origin: string; type: string; mode: string; disposition: string }[];
+      details: { code: string; attribution: string }[];
+    };
     sharedInterfaces?: unknown;
   };
 };
@@ -77,10 +81,14 @@ export const GENERATED_DIR = 'contracts/generated';
 /** Runtime vocabulary snapshots shipped inside sandboxed packs. Only these model axes belong to each target. */
 interface PackVocabularyTarget { axes: readonly string[]; labels?: boolean; resourceTags?: boolean; uiLabels?: boolean }
 export const PACK_VOCABULARY_TARGETS: Readonly<Record<string, PackVocabularyTarget>> = {
+  'packs/skill/command-tools/functions/generated/vocabulary.ts': {axes:['call_error_category'],labels:true},
+  'packs/skill/run-tools/functions/modules/hub-client/vocabulary.ts': {axes:['call_error_category'],labels:true},
+  'packs/skill/judge-tools/functions/modules/judgment/vocabulary.ts': {axes:['call_error_category','verdict'],labels:true,uiLabels:true},
+  'packs/skill/mindmap-format/functions/generated/vocabulary.ts': {axes:['call_error_category'],labels:true},
   'packs/workflow/case-compile/authority/functions/generated/vocabulary.ts': {axes:['call_error_category'],labels:true},
   'packs/workflow/case-compile/recompose/functions/generated/vocabulary.ts': {axes:['call_error_category','verdict'],labels:true},
   'packs/workflow/case-compile/adjudicate/functions/generated/vocabulary.ts': {axes:['call_error_category'],labels:true},
-  'packs/workflow/case-compile/functions/generated/vocabulary.ts': {axes:['expectation_basis','qualifier_mark','dynamic_terminal','acceptance','item_handling','attribution','exit_action','producer_kind','call_error_category','target'],labels:true,uiLabels:true},
+  'packs/workflow/case-compile/functions/generated/vocabulary.ts': {axes:['expectation_basis','qualifier_mark','verdict','acceptance','item_handling','attribution','exit_action','producer_kind','call_error_category','target'],labels:true,uiLabels:true},
   'packs/workflow/quality-board/functions/generated/vocabulary.ts': { axes: ['knowledge_count','declaration_status','judgment_status'], labels: true, resourceTags: true },
   'packs/product/famx/functions/generated/vocabulary.ts': { axes: ['applicability_field','declaration_status','judgment_status','type_declaration_status','command_parse_status','reason','release_status'], labels: true, resourceTags: true },
   'packs/workflow/case-review/functions/generated/vocabulary.ts': {axes:['declaration_status'],labels:true,resourceTags:true},
@@ -90,7 +98,9 @@ export const PACK_VOCABULARY_TARGETS: Readonly<Record<string, PackVocabularyTarg
   'packs/workflow/traceability/functions/generated/vocabulary.ts': {axes:['declaration_status','release_status'],labels:true},
   'packs/workflow/maintenance-sweep/functions/generated/vocabulary.ts': { axes: ['entry_kind', 'change_kind'] },
   'packs/workflow/regression-scope/functions/generated/vocabulary.ts': { axes: ['entry_kind', 'change_kind'] },
-  'packs/workflow/case-review-report/functions/generated/vocabulary.ts': { axes: ['requirement_status', 'reason', 'static_terminal', 'dynamic_terminal', 'unsatisfied_reason', 'layer'], labels: true },
+  'packs/workflow/case-review-report/functions/generated/vocabulary.ts': { axes: ['requirement_status', 'reason', 'verdict', 'unsatisfied_reason', 'layer'], labels: true },
+  'packs/skill/case-fidelity/functions/modules/fidelity-audit/vocabulary.ts': { axes: ['call_error_category'], labels: true },
+  'packs/skill/failure-attribution/functions/modules/attribution/vocabulary.ts': { axes: ['verdict', 'attribution', 'call_error_category'], labels: true, uiLabels: true },
 };
 
 const RESOURCE_TAG_SOURCE = 'packs/workflow/case-review/tables/resource-tags.json';
@@ -315,6 +325,35 @@ export function validateInputs(model: unknown, codes: unknown): string[] {
     list(f.displayOrder).forEach((x, i) => {
       if (!isText(x)) p.push(`${M}: formatProposals.displayOrder[${i}] must be non-empty text`);
     });
+    const attributionAxis = list(model.vocabulary).find((a) => isRecord(a) && a.axis === 'attribution');
+    const attributionCodes = new Set(isRecord(attributionAxis) ? list(attributionAxis.values).map((v) => (isRecord(v) ? String(v.code) : '')) : []);
+    if (!isRecord(f.anomalyClassification) || !Array.isArray(f.anomalyClassification.categories) || !Array.isArray(f.anomalyClassification.details)) {
+      p.push(`${M}: formatProposals.anomalyClassification must declare categories and details arrays`);
+    } else {
+      const catAttrs: string[] = [];
+      const anomalyCodes: string[] = [];
+      f.anomalyClassification.categories.forEach((c, i) => {
+        const at = `${M}: formatProposals.anomalyClassification.categories[${i}]`;
+        if (!isRecord(c) || typeof c.attribution !== 'string' || !attributionCodes.has(c.attribution)) p.push(`${at}: attribution must belong to the attribution vocabulary`);
+        else catAttrs.push(c.attribution);
+        if (!isRecord(c) || typeof c.anomalyCode !== 'string' || !/^IEEE1044\.[A-Z0-9_]+\.[A-Z0-9_]+$/.test(c.anomalyCode)) p.push(`${at}: anomalyCode must be IEEE1044.<CATEGORY>.<CODE>`);
+        else anomalyCodes.push(c.anomalyCode);
+        for (const field of ['origin', 'type', 'mode', 'disposition'] as const) {
+          if (!isRecord(c) || !isText(c[field])) p.push(`${at}: ${field} must be non-empty text`);
+        }
+      });
+      for (const d of duplicates(catAttrs)) p.push(`${M}: anomalyClassification category attribution ${d} appears twice`);
+      for (const d of duplicates(anomalyCodes)) p.push(`${M}: anomalyClassification anomalyCode ${d} appears twice`);
+      for (const attr of attributionCodes) if (!catAttrs.includes(attr)) p.push(`${M}: anomalyClassification categories missing attribution ${attr}`);
+      const detailCodes: string[] = [];
+      f.anomalyClassification.details.forEach((d, i) => {
+        const at = `${M}: formatProposals.anomalyClassification.details[${i}]`;
+        if (!isRecord(d) || typeof d.code !== 'string' || !PROTOCOL_CODE.test(d.code)) p.push(`${at}: code must be UPPER_SNAKE_CASE`);
+        else detailCodes.push(d.code);
+        if (!isRecord(d) || typeof d.attribution !== 'string' || !attributionCodes.has(d.attribution)) p.push(`${at}: attribution must belong to the attribution vocabulary`);
+      });
+      for (const d of duplicates(detailCodes)) p.push(`${M}: anomalyClassification detail ${d} appears twice`);
+    }
   }
 
   const C = 'contracts/codes.json';
@@ -341,8 +380,8 @@ export function validateInputs(model: unknown, codes: unknown): string[] {
   return p;
 }
 
-const FIXED_VALUES = ['AXES', 'LABELS', 'labelOf', 'axisLabel', 'UI_LABELS', 'uiLabelOf', 'axisUiLabel', 'z', 'PROTOCOL_CODES', 'PROTOCOL_CODE_NAMES', 'isProtocolCode', 'CORE_VIOLATION_CODES', 'CORE_VIOLATION_CODE_NAMES', 'CORE_VIOLATION_CODE_INTERPRETERS', 'isCoreViolationCode', 'REFERENCE_FORMS', 'RECORD_KINDS', 'PACK_FILE_PATHS', 'DISPLAY_ORDER', 'MODEL_VERSION', 'CALL_ERROR_CATEGORY_BY_CODE', 'callErrorCategory', 'formatCallError'];
-const FIXED_TYPES = ['AxisName', 'AxisValues', 'ProtocolCode', 'CoreViolationCode', 'RecordKind'];
+const FIXED_VALUES = ['AXES', 'LABELS', 'labelOf', 'axisLabel', 'UI_LABELS', 'uiLabelOf', 'axisUiLabel', 'z', 'PROTOCOL_CODES', 'PROTOCOL_CODE_NAMES', 'isProtocolCode', 'CORE_VIOLATION_CODES', 'CORE_VIOLATION_CODE_NAMES', 'CORE_VIOLATION_CODE_INTERPRETERS', 'isCoreViolationCode', 'IEEE1044_ANOMALY_CODES', 'isIeee1044AnomalyCode', 'ATTRIBUTION_TO_IEEE1044', 'IEEE1044_TO_ATTRIBUTION', 'IEEE1044_DETAILS', 'isIeee1044Detail', 'IEEE1044_DETAIL_TO_ATTRIBUTION', 'anomalyCodeForAttribution', 'attributionForAnomalyCode', 'REFERENCE_FORMS', 'RECORD_KINDS', 'PACK_FILE_PATHS', 'DISPLAY_ORDER', 'MODEL_VERSION', 'CALL_ERROR_CATEGORY_BY_CODE', 'callErrorCategory', 'formatCallError'];
+const FIXED_TYPES = ['AxisName', 'AxisValues', 'ProtocolCode', 'CoreViolationCode', 'Ieee1044AnomalyCode', 'Ieee1044Detail', 'RecordKind'];
 
 /** Names the vocabulary module declares; two axes must never render to the same name, nor to a fixed one. */
 function identifierClashes(axes: string[]): string[] {
@@ -408,8 +447,9 @@ function renderVocabulary(model: Model): string {
 
 function renderProtocolCodes(model: Model, codes: Codes): string {
   const out: string[] = [HEADER];
-  out.push("import type { CallErrorCategory } from './vocabulary.ts';\n");
+  out.push("import type { Attribution, CallErrorCategory } from './vocabulary.ts';\n");
   const f = model.formatProposals;
+  const ac = f.anomalyClassification!;
   out.push(`export const PROTOCOL_CODE_NAMES = [${f.protocolCodes.map((c) => q(c.code)).join(', ')}] as const;`);
   out.push('export type ProtocolCode = (typeof PROTOCOL_CODE_NAMES)[number];\n');
   out.push(`export function isProtocolCode(value: unknown): value is ProtocolCode {
@@ -432,6 +472,33 @@ export function callErrorCategory(code: string, packageCode = false): CallErrorC
   out.push(`export function isCoreViolationCode(value: unknown): value is CoreViolationCode {
   return (CORE_VIOLATION_CODE_NAMES as readonly unknown[]).includes(value);
 }\n`);
+  out.push(`export const IEEE1044_ANOMALY_CODES = [${ac.categories.map((c) => q(c.anomalyCode)).join(', ')}] as const;`);
+  out.push('export type Ieee1044AnomalyCode = (typeof IEEE1044_ANOMALY_CODES)[number];\n');
+  out.push(`export function isIeee1044AnomalyCode(value: unknown): value is Ieee1044AnomalyCode {
+  return (IEEE1044_ANOMALY_CODES as readonly unknown[]).includes(value);
+}\n`);
+  out.push('export const ATTRIBUTION_TO_IEEE1044 = {');
+  for (const c of ac.categories) {
+    out.push(`  ${c.attribution}: { anomalyCode: ${q(c.anomalyCode)}, origin: ${q(c.origin)}, type: ${q(c.type)}, mode: ${q(c.mode)}, disposition: ${q(c.disposition)} },`);
+  }
+  out.push('} as const satisfies Record<Attribution, { readonly anomalyCode: Ieee1044AnomalyCode; readonly origin: string; readonly type: string; readonly mode: string; readonly disposition: string }>;\n');
+  out.push('export const IEEE1044_TO_ATTRIBUTION = {');
+  for (const c of ac.categories) out.push(`  ${q(c.anomalyCode)}: ${q(c.attribution)},`);
+  out.push('} as const satisfies Record<Ieee1044AnomalyCode, Attribution>;\n');
+  out.push(`export function anomalyCodeForAttribution(attribution: Attribution): Ieee1044AnomalyCode {
+  return ATTRIBUTION_TO_IEEE1044[attribution].anomalyCode;
+}\n`);
+  out.push(`export function attributionForAnomalyCode(code: Ieee1044AnomalyCode): Attribution {
+  return IEEE1044_TO_ATTRIBUTION[code];
+}\n`);
+  out.push(`export const IEEE1044_DETAILS = [${ac.details.map((d) => q(d.code)).join(', ')}] as const;`);
+  out.push('export type Ieee1044Detail = (typeof IEEE1044_DETAILS)[number];\n');
+  out.push(`export function isIeee1044Detail(value: unknown): value is Ieee1044Detail {
+  return (IEEE1044_DETAILS as readonly unknown[]).includes(value);
+}\n`);
+  out.push('export const IEEE1044_DETAIL_TO_ATTRIBUTION = {');
+  for (const d of ac.details) out.push(`  ${q(d.code)}: ${q(d.attribution)},`);
+  out.push('} as const satisfies Record<Ieee1044Detail, Attribution>;\n');
   out.push(`export const RECORD_KINDS = [${f.recordKinds.map(q).join(', ')}] as const;`);
   out.push('export type RecordKind = (typeof RECORD_KINDS)[number];\n');
   out.push(`export const PACK_FILE_PATHS = [${f.packFiles.map((x) => q(x.path)).join(', ')}] as const;\n`);
@@ -453,6 +520,17 @@ function renderProtocol(model: Model, codes: Codes): string {
   type CoreViolationCode,
   CORE_VIOLATION_CODE_INTERPRETERS,
   isCoreViolationCode,
+  IEEE1044_ANOMALY_CODES,
+  type Ieee1044AnomalyCode,
+  isIeee1044AnomalyCode,
+  ATTRIBUTION_TO_IEEE1044,
+  IEEE1044_TO_ATTRIBUTION,
+  anomalyCodeForAttribution,
+  attributionForAnomalyCode,
+  IEEE1044_DETAILS,
+  type Ieee1044Detail,
+  isIeee1044Detail,
+  IEEE1044_DETAIL_TO_ATTRIBUTION,
   RECORD_KINDS,
   type RecordKind,
   PACK_FILE_PATHS,

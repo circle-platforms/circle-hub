@@ -17,6 +17,7 @@ import * as resetSchemas from './reset.ts';
 import * as deploymentSchemas from './deployment.ts';
 import * as tokenSchemas from './tokens.ts';
 import * as resultSummarySchemas from './result-summary.ts';
+import * as botSchemas from './bot.ts';
 import { Claim } from './claim.ts';
 import { SchemaId, TeamId, TeamAssignmentSubject, ResourceAssignmentSubject } from './common.ts';
 import { RecordEnvelope } from './records.ts';
@@ -90,9 +91,11 @@ export const SCHEMA_REGISTRY: Record<string, z.ZodType> = registry({
   'deployment.ts': deploymentSchemas.schemas,
   'tokens.ts': tokenSchemas.schemas,
   'result-summary.ts': resultSummarySchemas.schemas,
+  'bot.ts': botSchemas.BOT_SCHEMAS,
 });
 
 export * from './memory.ts';
 
 export * from './sync.ts';
 export * from './sync-canonical.ts';
+export * from './bot.ts';

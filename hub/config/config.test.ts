@@ -264,3 +264,14 @@ test('sync request limits use the approved variable and reject invalid values', 
   for(const value of ['1','10000'])assert.equal(loadConfig({...BASE,CIRCLE_HUB_SYNC_REQUESTS_PER_MINUTE:value}).limits.syncRequestsPerMinute,Number(value));
   for(const value of ['0','10001','1.5','-1','NaN'])assert.throws(()=>loadConfig({...BASE,CIRCLE_HUB_SYNC_REQUESTS_PER_MINUTE:value}));
 });
+
+test('CIRCLE_HUB_MIN_CIRCLE_VERSION accepts strict MAJOR.MINOR.PATCH and rejects ranges or leading zeros', () => {
+  assert.equal('minCircleVersion' in loadConfig(BASE), false);
+  assert.equal(loadConfig({ ...BASE, CIRCLE_HUB_MIN_CIRCLE_VERSION: '' }).minCircleVersion, undefined);
+  assert.equal(loadConfig({ ...BASE, CIRCLE_HUB_MIN_CIRCLE_VERSION: '1.18.1' }).minCircleVersion, '1.18.1');
+  assert.equal(loadConfig({ ...BASE, CIRCLE_HUB_MIN_CIRCLE_VERSION: '0.0.1' }).minCircleVersion, '0.0.1');
+  for (const bad of ['>=1.18.1', '^1.18.0', '1.18', '01.18.1', '1.18.1-beta.1']) {
+    const found = problems({ ...BASE, CIRCLE_HUB_MIN_CIRCLE_VERSION: bad });
+    assert.ok(found.some((problem) => problem.includes('CIRCLE_HUB_MIN_CIRCLE_VERSION')), bad);
+  }
+});

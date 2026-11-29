@@ -100,13 +100,14 @@ administrator commands of `cli-admin.ts`.
 | --- | --- |
 | `api.ts` | `ServerDeps` (with `runsDetail`), `HubApp`, `AppOptions`, `AssembleFunction`, `CommandAssembleFunction`, `CommandIo`, `AssemblyModule`, `CliCommand`/`registerCommand`, `ServerCallContext`, `TextContext`; re-exports `createApp`, `main`, `serve` |
 | `app.ts` | `createApp(deps, options)` → `{ handler, listen(), close(), release }`: the request target parsed once, routes, Host and Origin checks, `/healthz`, the body budget, graceful close |
-| `mcp.ts` | `POST /mcp`: bearer token per request, bounded body, one JSON-RPC request per POST, one SDK `Server` + stateless JSON transport per request, call-log lines |
+| `mcp.ts` | `POST /mcp`: bearer token per request, bounded body, one JSON-RPC request per POST, one SDK `Server` + stateless JSON transport per request, call-log lines; the handlers of `resources/*` and `GET /mcp?stream=resources` hand over to `mcp-resources.ts` |
+| `mcp-resources.ts` | the MCP resources: the three address forms, `resources/list`, `templates/list`, `read`, `subscribe`, `unsubscribe`, the in-memory subscription broker and the `text/event-stream` of `GET /mcp?stream=resources` |
 | `tools.ts` | the six tools: input parsing, server-owned semantics, delegation, output validation, isError, annotations per caller, the text context of each answer |
 | `text.ts`, `budget.ts`, `claims.ts` | the Chinese content text, whole (decisions 157 and 158), page cursors, the fallback text of an answer whose text cannot be laid out, claims in `DISPLAY_ORDER`, terminal symbols and kinds, item cells |
 | `readers.ts` | the refs `SourceReader` on `Artifacts.source` and the `RecordReader` with R02 visibility |
 | `notes.ts` | admin notes and operator log text that records accept (no NUL, no lone surrogate, cut between code points) |
 | `upload.ts` | strict base64, media types (given, by name, sniffed), the parser structure summary |
-| `trace.ts`, `http.ts`, `release.ts` | W3C traceparent, Circle-Session-Id, loopback rules, body limits and the body budget, release.json |
+| `trace.ts`, `http.ts`, `release.ts`, `archive.ts` | W3C traceparent, Circle-Session-Id, loopback rules, body limits/budget, `release.json`, deterministic POSIX ustar/gzip tarballs, RFC 9110 `ETag`/`If-None-Match` (`304`), `Cache-Control: immutable`, and `Vary: accept` on CAS `/run-export/*/sources/<sha>`, `/knowledge`, and `/local-tools/<pack>` |
 | `console/` | sign-in, sessions, CSRF, CSP and the eight places of the design canvas: overview, tasks (list, waterfall and the run's record), knowledge, workflows (with generic skills), connections, records, team, settings; the four operations and the command dialogs; `style.ts` the stylesheet, `ui.ts` the blocks, `status.ts` the task result |
 | `main.ts` | `serve [--migrate-only] [--migrate]`, `loadServerConfig` (serve refuses the operator token, commands accept it) |
 | `cli.ts` | `main(argv)`: user, token, logs, run, platform delegation, `registerCommand` |
@@ -161,7 +162,7 @@ host exactly matches the deployment's allowed-host declaration (and its HTTPS pr
 requires a valid Bearer token on every request; a client gets one through the MCP standard authorization (below) or from
 an administrator (`circle-hub token issue`). `/healthz` and the authorization's metadata and endpoints are unauthenticated.
 
-Routes: `POST /mcp`; `GET|HEAD /healthz` (no token, `{"status":"ok","release":<id or null>}` with the id of
+Routes: `POST /mcp`; `POST /components/<id>/mcp` for each hosted component (below); `GET|HEAD /healthz` (no token, `{"status":"ok","release":<id or null>}` with the id of
 `release.json` in the code root, so a deploy tells the new process from the old one; a `release.json` that is not a
 `circle-hub-release@1` record refuses to start); the standard authorization's `/.well-known/oauth-protected-resource`,
 `/.well-known/oauth-protected-resource/mcp`, `/.well-known/oauth-authorization-server` and `/oauth/{register,authorize,
@@ -205,23 +206,22 @@ RFC 8414, 7591, 8707, 9728, 7009, 9207), in `oauth.ts`, with no new dependency.
   (then 503 `temporarily_unavailable`); a client that obtained no token and used no invitation within a day is removed at
   a later registration. The self-chosen `client_name` loses control and format characters, keeps 100 characters, and
   labels the client's token.
-- **Metadata (`/.well-known/oauth-protected-resource*` and `/.well-known/oauth-authorization-server`)**: both documents advertise `scopes_supported: [...TOKEN_SCOPE]` (`["bot"]`) only when a bot model is configured and enabled in the vault (`isBotEnabled`, matching `readBotProfile` on `POST /api/bot/v1`, treating vault read errors as disabled); when disabled, `scopes_supported` is omitted from both metadata responses per RFC 8414 3.2 and RFC 9728 3.2.
+- **Metadata (`/.well-known/oauth-protected-resource*` and `/.well-known/oauth-authorization-server`)**: neither document advertises `scopes_supported`. The Hub grants no OAuth scope (model 95 removed the `bot` scope gate, which advertised `["bot"]` only while a bot model was enabled), so there is nothing to advertise (RFC 8414 3.2, RFC 9728 3.2).
 - **Authorization** (`GET /oauth/authorize`): every refusal (an unknown client, a redirect URI that is not registered, a
   response type other than `code`, no PKCE S256, a resource that is not this Hub's `/mcp`) is an error page and never a
   redirect: a client registers its redirect URIs itself, so redirecting before anybody looked at the request would make the
-  Hub an open redirector (RFC 9700 4.11). Space-separated `scope` values keep only registered `token_scope` entries (`bot`); any other scope is ignored. An accepted request is kept in memory for `AUTHORIZATION_REQUEST_TTL_MS`
+  Hub an open redirector (RFC 9700 4.11). A space-separated `scope` is read only for the registered `token_scope` entries (`bot`), so that the token answer can say nothing was granted (see Token); any other value is ignored. An accepted request is kept in memory for `AUTHORIZATION_REQUEST_TTL_MS`
   (10 minutes; at most ten open per client and a hundred per sender, the oldest of that client or sender ending first, and
   5000 in all, beyond which new ones are refused rather than evicting others) and the browser goes to the console's authorization page `/console/authorize/<request>`
   (under `/console`, so the console session cookie is sent) with a cookie scoped to that page (`circle_hub_authorize`,
   SameSite=Lax, 10 minutes): the request belongs to that browser, and to every other one it does not exist, so nobody can
-  finish, or watch, a request another browser identified itself on. When the request asked for `bot` and `isBotEnabled` is true, the confirmation page
-  also renders an unchecked checkbox (`scope_bot`) letting the member grant `/api/bot/v1` and `/api/bot/v1/files/<sha256>` access; omitting `bot` or keeping the bot disabled leaves the page unchanged, and approving without checking (or approving while the bot is disabled at decision time) still connects `/mcp`.
+  finish, or watch, a request another browser identified itself on. The confirmation page names the client and the account and asks to allow or refuse; it has no `bot` choice (model 95), and an approval records no scope whatever the request asked for.
 - **Token** (`POST /oauth/token`, form encoding, each parameter once): the code is used once, within
   `AUTHORIZATION_CODE_TTL_MS` (2 minutes), by the client it was issued to, with the same resource, the PKCE verifier of
   its challenge, and the same redirect URI when the authorization request named one (RFC 6749 4.1.3); an account that
   went away meanwhile is `invalid_grant`, never a 500; a code presented again, by any client, is refused and the token it gave is revoked
   (RFC 6749 4.1.2), also when the first exchange is still under way (it then revokes what it issues) and whatever the
-  account's state. Client-supplied `scope` on `/oauth/token` is ignored; `bot` is recorded at approval only if `isBotEnabled` is true when the member submits approval, and only the recorded scope is stored on the issued token and returned in the response (`"scope": "bot"` when consented while enabled, `"scope": ""` per RFC 6749 5.1 when `bot` was requested while disabled or left unchecked, or omitted when `bot` was not requested). Already-issued `bot` tokens remain untouched across bot disable/re-enable (returning `503 BOT_DISABLED` on bot endpoints while disabled). While `isBotEnabled` is false, personal bot endpoints (`POST /api/bot/v1` across every operation including the post-body `canAccessBot(renewed)` re-check, and `GET`/`PUT /api/bot/v1/files/<sha256>`) return `503 BOT_DISABLED` (using each endpoint's existing fact and nextAction, with no `insufficient_scope` header) to OAuth access tokens carrying `client_id` without `bot`, transitioning to `403 BOT_CLIENT_FORBIDDEN` with `WWW-Authenticate: Bearer error="insufficient_scope", scope="bot"` once enabled; direct tokens, `bot`-scoped tokens, console sessions, and unauthenticated requests keep their existing behavior.
+  account's state. Client-supplied `scope` on `/oauth/token` is ignored and the issued token records none (`tokens.scope` stays `{}`; the column, the `token_scope` axis and the optional `scope` of `token-issuance@1` remain only so that tokens issued before model 95 read as before). The answer omits `scope` when the authorization request named no registered scope, and carries `"scope": ""` (RFC 6749 5.1: what was granted differs from what was asked) when it named `bot`. The personal bot endpoints under `/api/bot/v1` (`POST /api/bot/v1` and `GET`/`PUT /api/bot/v1/files/<sha256>` among them) take any Hub access token, direct or issued by this flow, with no scope check (`canAccessBot` is always true): a member whose bot an administrator has not enabled gets `503 BOT_DISABLED` from them, a console session credential is refused with `403 BOT_CLIENT_FORBIDDEN`, an unauthenticated request gets `401`, and no answer carries `insufficient_scope`. A token issued earlier with the `bot` scope keeps working as before.
   The answer is an ordinary Hub token (`Bearer`, no `expires_in`, no refresh token) issued by the account to itself,
   labelled with the client's name and bound to the client (`tokens.client_id`). Hub tokens are checked against the records
   on every request, so revocation is immediate: disconnecting a Circle is revoking its token (`circle-hub token revoke`).
@@ -230,7 +230,7 @@ RFC 8414, 7591, 8707, 9728, 7009, 9207), in `oauth.ts`, with no new dependency.
 - **Device code** (RFC 8628; owner, 2026-11-09: a client signs in without opening a browser itself or taking a redirect,
   as GitHub's device login does). `POST /oauth/device_authorization` (form encoding) takes a registered `client_id`,
   optionally the `resource`, which must be this Hub's `/mcp` (`invalid_target` otherwise), and optionally space-separated `scope`
-  (recognizing `bot` and ignoring any other value; confirmation display and grant issuance are gated on `isBotEnabled` at the time of page render and approval). It answers
+  (read as in the authorization request: `bot` is recognized, any other value is ignored, and no scope is granted). It answers
   a 43-character `device_code`, a `user_code` of eight letters of twenty consonants shown as `XXXX-XXXX` (about 34 bits),
   `verification_uri` `<origin>/console/device`, `verification_uri_complete` with `?user_code=`, `expires_in` 600 and
   `interval` 5. Device requests live in memory for `DEVICE_REQUEST_TTL_MS` (10 minutes) with the same bounds as
@@ -264,14 +264,14 @@ Official SDK 1.32.2, streamable HTTP in stateless JSON mode: one low-level `Serv
 UTF-8 (anything else is 400 / -32700, never decoded with replacement characters: RFC 8259), parsed, and handed to the
 transport as `parsedBody`. **One JSON-RPC message per POST:** a JSON array (a batch) is 400 / -32600 before anything runs.
 MCP 2025-06-18 removed batching, and in a batch two requests sharing an id, or a `notifications/cancelled` of a sibling,
-would run calls that the call log and the HTTP answer never see. GET is 405 (no SSE stream), DELETE and other methods
+would run calls that the call log and the HTTP answer never see. A GET is 405 (no SSE stream) except `GET /mcp?stream=resources`, the one stream, which carries resource notifications (see Resources below); DELETE and other methods
 405, a non-JSON media type 415, a body that is not JSON 400. The `Authorization: Bearer <token>` header is authenticated
 on every request (`Principals.authenticate`): missing, unknown, revoked, disabled or another scheme give the same 401 body
 with `WWW-Authenticate: Bearer realm="circle-hub"`, so revoking a token or disabling an account takes effect at the next
 request. The token and cookies are not forwarded to the transport.
 
-`initialize` answers `serverInfo.name = circle-hub`, `instructions = SERVER_INSTRUCTIONS` and the tools capability
-(`listChanged: false`). `tools/list` gives the six tools with title, description, `inputSchema` and `outputSchema`
+`initialize` answers `serverInfo.name = circle-hub`, `instructions = SERVER_INSTRUCTIONS` and two capabilities,
+tools (`listChanged: false`) and resources (`subscribe: true`, `listChanged: true`; see Resources below). `tools/list` gives the six tools with title, description, `inputSchema` and `outputSchema`
 exactly as published in `contracts/generated/tools.json`, and annotations from `annotationsFor`: `start_run` is
 open-world for a caller when start_run reads an external system for them (D06 F[2], D03 R[6]): an assigned pack has an
 input slot accepting `system:type` (no slash) of an external system, or its workflow binds expected sources at start_run
@@ -279,6 +279,8 @@ input slot accepting `system:type` (no slash) of an external system, or its work
 Hub's own knowledge views (`knowledge:impact|facets|index`, system `knowledge`) are bound like external objects but read
 inside the Hub, so a pack whose inputs take only them stays closed-world (`readsOutside` of `tools.ts`). For such a caller
 the annotations equal `tools.json`.
+
+**Resources** (`mcp-resources.ts`; its access rules mirror B08 and D05 R[3]): `initialize` declares `resources: { subscribe: true, listChanged: true }` beside `tools: { listChanged: false }`. `resources/list` (200 to a page, `cursor` carries the offset) lists, for the products the caller may read, the `circle-cache://<product>/<version_key>` manifest of each cached version and the `circle-knowledge://<system>/<locator>` address of each original in it, and the knowledge bases the caller may use as `circle-flow://<flow_id>`; `resources/templates/list` gives the three templates. `resources/read` answers the manifest (`knowledge-version-manifest@1`, JSON), an original (the cached bytes, checked against size and SHA-256 first, else a read through the connectors with the caller's own rights; `_meta.cached` tells which) or a base's definition, as `text` for a text media type and as a base64 `blob` otherwise. An address that does not exist and one the caller may not read get the same `InvalidParams` answer naming `SOURCE_UNAVAILABLE`, and `resources/subscribe` makes the same checks. The notifications `notifications/resources/updated` (with `uri`) and `notifications/resources/list_changed` go to `GET /mcp?stream=resources` (`text/event-stream`, the same Bearer authentication, Host and Origin checks, a `: ready` comment first) or, while no stream is open, wait in a queue of at most 500 messages per subscriber until one opens. Subscriptions and queues are in memory and end with the process or with a `DELETE /mcp` of their `Mcp-Session-Id`.
 
 Every tool call:
 
@@ -338,7 +340,7 @@ characters, else `sha256:<hex>` (the call log's rule, so runs and call-log lines
 
 Semantics owned by the server:
 
-- `list_task_packs`: `WorkflowStore.summaries(user)` filtered by `kind` and, when supplied, an exact `pack_id`. The optional zero-based `offset` continues that same filtered list. When even the brief form exceeds the text budget, the answer supplies the next offset and retains the filters; an unknown or unassigned ID produces the same empty list. The list is live, so an assignment or publication change between pages can change positions. When the whole details of the listed packs do not fit one answer, every pack is shown briefly instead of some in full: its description, the start of each input's description and how it is written, its parameter names and the example; the head of the details is marked 部分 and names what is left out and how to read one pack by its exact `pack_id` (A05 R[1]). An exact `pack_id` query keeps the full form: a single pack too long for an answer is then left out with a note pointing at the console.
+- `list_task_packs`: `WorkflowStore.summaries(user)` filtered by `kind` and, when supplied, an exact `pack_id`. The optional zero-based `offset` continues that same filtered list. When even the brief form exceeds the text budget, the answer supplies the next offset and retains the filters; an unknown or unassigned ID produces the same empty list. The list is live, so an assignment or publication change between pages can change positions. When the whole details of the listed packs do not fit one answer, every pack is shown briefly instead of some in full: its description, the start of each input's description and how it is written, its parameter names and the example; the head of the details is marked 部分 and names what is left out and how to read one pack by its exact `pack_id` (A05 R[1]). An exact `pack_id` query keeps the full form: a single pack too long for an answer is then left out with a note pointing at the console. With the optional `booking: {run, workflow}` the answer also carries `booking_documents` (`DispatchView.bookingDocuments`, answered by `ExecutorRegistry.bookingDocuments`): for each distinct configuration of the enabled executors whose resources the caller's own booking still holds, the named documents they declare for that team workflow, and the booking's own manifest. A workflow the caller cannot use, a run that does not exist, a run of another account and a booking that holds no live lease each get their own refusal; the rows come from the executor registrations and the lease table, never from the caller's word (`hub/dispatch/README.md`).
 - `upload_file`: `file_path` is base64, decoded strictly (canonical padding; a second spelling of the same bytes is
   refused); the cap is `min(limits.maxUploadBytes, MAX_UPLOAD_BYTES)`, checked before decoding; the media type is the
   argument's (validated like records), else by the file name's extension, else sniffed (JSON, HTML, XML, UTF-8 text,
@@ -363,7 +365,7 @@ Semantics owned by the server:
   stay alike whatever the cursor). An empty `cursor` is no cursor, for a reference as for a subtree (hub/knowledge reads
   `''` so). A position past the content, or an offset between the two halves of a surrogate pair (the server's own cursors
   never split a character), is no page position: the first page is shown and the text says so. An empty partition or item
-  list (every item delivered leaves three partitions empty) reads as its head, `条目 0 个`.
+  list (every item accepted leaves three partitions empty) reads as its head, `条目 0 个`.
   Neither run, root nor reference is a schema violation.
 - `get_nodes {call_query: {start_run: <original arguments>}}` or `{call_query: {get_nodes: <original arguments>}}`
   checks the authenticated caller's current-process calls and recent completion logs without reissuing the call. Only an
@@ -385,7 +387,7 @@ Semantics owned by the server:
 - `resolve_reference`, `submit_result`: `RunsService`; a `submit_result` answer that carries a result also gets its stored
   record from `runsDetail.getResult`.
 
-For readers without established permission, absent and forbidden give the same `SOURCE_UNAVAILABLE` ("对你不可用") shape; tests compare it byte for byte apart from the trace. Authorized bad cursors, missing locked roots, retry exhaustion and integrity faults have explicit corrections. Connector absence is a determined SOURCE_ABSENT observation, rather than this neutral answer.
+For readers without established permission, credential echoes (`SOURCE_CREDENTIAL`, B02 R[6]), and invalid reader accounts, absent and forbidden give the same `SOURCE_UNAVAILABLE` ("对你不可用") shape; tests compare it byte for byte apart from the trace. Disclosed shared business-system login/credential `SOURCE_UNAVAILABLE` refusals retain their non-sensitive business-system identity and Hub-administrator credential recovery guidance instead of the masked "对你不可用" sentence. Authorized bad cursors, missing locked roots, retry exhaustion and integrity faults have explicit corrections. Connector absence is a determined SOURCE_ABSENT observation, rather than this neutral answer.
 
 **Record visibility by reference (R02).** Records decides `source_artifact` records for everyone, admins included
 (`Artifacts.canRead`: a read with a person's own credential, `visibility.admins: false`, is theirs alone, B02 R[3]). A
@@ -506,11 +508,11 @@ The pages follow the design canvas (version 25) and the owner's choices in the s
   `/console/runs`, 知识库 `/console/knowledge`, 任务包 `/console/packs`, 连接 `/console/connections`, 记录
   `/console/records`, 团队 `/console/team`, 设置 `/console/settings`; the account and the sign-out button below them.
 - **Interface terms** (display rule 20): every vocabulary value is shown by `uiLabelOf`, its `ui` term where the model
-  gives one (引用校验 for the static layer, 未检查 for unchecked, 派发结果未确认 for quarantined, …), so the console
+  gives one (引用校验 for the static layer, 无结论 for inconc, 派发结果未确认 for quarantined, …), so the console
   never shows the model's internal words; the text models read keeps `labelOf` (`claims.ts` and the counts of `text.ts`
-  take the labels as a parameter, `MODEL_LABELS` by default, `INTERFACE_LABELS` on the console). A task's result
-  (`task_result`) is derived from the partition list and the requirement statuses of the authoritative result in
-  `console/status.ts` only; an unknown terminal keeps a delivered task from 已通过.
+  take the labels as a parameter, `MODEL_LABELS` by default, `INTERFACE_LABELS` on the console). A task's phase and
+  disposition (`run_phase`, `delivery_disposition`) are read from the statistics projection and the authoritative result in
+  `console/status.ts`; an unconfirmed or unknown verdict keeps an accepted task from `通过`.
 - **The task page** (`/console/runs/<run>`) puts the head and the execution process above the run's full record: the
   call-log lines of the run (each bar the Hub's time on one call; the gap before a submission is Circle's time, which the
   Hub does not observe), the Hub's checks of the authoritative result per requirement, the requests with their audience,
@@ -661,12 +663,12 @@ The pages follow the design canvas (version 25) and the owner's choices in the s
   `Origin: null` is never taken for this console's own origin (the pages' `same-origin` referrer policy makes a browser
   send the real one).
 - **Pages**: runs (`RunsService.listRuns`, pack filter, paging); one run, the authoritative view (display rule 17):
-  summary, version basis claims, sources, requirements, items, the partition list in the three groups of display rule 13
-  (adopted: delivered; still to handle: rejected, quarantined, incomplete; requests for you to decide: none in milestone
-  1), every partition with its count (an empty one too), each item's two cells by the conjunction of hub/runs `itemCell`
-  (V03 R[3], display rule 4: the strongest terminal and the counts of the non-pass values, an unknown never hidden), every
-  (item, requirement, layer) terminal with code, tier, reason and attribution, `本层不适用` for an undeclared layer,
-  `？` and its own colour for unknown terminals (never ✓ or ✗, display rule 5), claims in `DISPLAY_ORDER`, cross-item
+  summary, version basis claims, sources, requirements, items, the delivery disposition list in the three groups of display rule 13
+  (adopted: accepted; still to handle: rejected, quarantined, pending; requests for you to decide: none in milestone
+  1), every disposition with its count (an empty one too), each item's two cells by the conjunction of hub/runs `itemCell`
+  (V03 R[3], display rule 4: the strongest verdict and the counts of the non-pass values, an unknown never hidden), every
+  (item, requirement, layer) verdict with code, tier, reason and attribution, `本层不适用` for an undeclared layer,
+  `？` and its own colour for unknown verdicts (never ✓ or ✗, display rule 5), claims in `DISPLAY_ORDER`, cross-item
   claims apart, errors with fixes and rounds left, submissions with receipts and errors next to the submitted content
   as stored, marked `未经平台验证` (display rule 3; at most 256 Ki characters shown), locks, the run's call-log lines as
   the viewer may see them; knowledge (product lines with all their names, version lines with builds, aliases and roots,
@@ -682,19 +684,19 @@ The pages follow the design canvas (version 25) and the owner's choices in the s
   listed without a partial marker. A complete empty match says 没有符合筛选的生产运行; a partial empty page states its examined range;
   it never claims global absence from a partial scan (display rule 7). `/console/results/<run>` reads `getRun.production`, the start_run result whose submission is the run
   record digest, labelled 生产结果记录（start_run 计算）. Later accepted commentary cannot replace its record, counts or claims.
-  The authoritative run page uses that same production result as its partition list and displays the latest later accepted
+  The authoritative run page uses that same production result as its disposition list and displays the latest later accepted
   result separately as 模型评论（判断）; its counts are labelled 判断，未采用, with per-item judgment claims, the original model handling declarations and cross-item claims. Commentary never reuses the adopted/open/request group titles. The results page identifies that commentary record when present.
   If the production record is absent, both pages name the missing start_run result explicitly, distinguish any accepted
   commentary, show the run start time, and ask the reader to refresh the same page first: run storage may precede production-result storage. Only if the refreshed page still lacks the result does it suggest a new run with the same inputs and a new client_key; replaying the old key
-  would return the old run. Neither page starts or repairs a run. It shows partition counts via
+  would return the old run. Neither page starts or repairs a run. It shows disposition counts via
   `countsLine`, coverage and cross-item claims, then one row per item (id, label, projection summary and each requirement's
-  status, both layer terminals and claims). An undeclared layer is labelled 本层不适用. Display rules 4 and 16 require
-  both layers and the satisfaction reason even though the task brief requested static terminals only. The table also
-  preserves each item's partition and its code or reason: V05 and display rule 6 require this additional column even
-  though the task brief omitted it. `terminal` uses the generated union of static and dynamic terminals and matches
+  status, both layer verdicts and claims). An undeclared layer is labelled 本层不适用. Display rules 4 and 16 require
+  both layers and the satisfaction reason even though the task brief requested static verdicts only. The table also
+  preserves each item's disposition and its code or reason: V05 and display rule 6 require this additional column even
+  though the task brief omitted it. `verdict` uses the generated `VERDICT` union and matches
   either layer; `offset` pages 500 filtered
   items at a time. Counts are computed before filtering or paging. Bookkeeping delivery is not an overall pass;
-  unknown terminals keep their own symbol and colour, with the stored claims' missing evidence and next actions shown
+  unknown verdicts keep their own symbol and colour, with the stored claims' missing evidence and next actions shown
   as recorded. This page does not initiate work or generate missing content. The run link opens the authoritative view.
   Only the runner and admins can read results; a missing, hidden, malformed or non-production run gives the same neutral
   404. All existing authentication, Host/Origin checks, read-only methods, CSP and escaping apply unchanged.
@@ -719,8 +721,7 @@ The refresh target reader follows the [HTML shared declarative refresh steps](ht
 Owner decision 122 (2026-10-31): administrators manage the Hub from the browser. Decision 124 keeps four of the operations
 as console pages under `/console/operations/`: adding a member (`member-add`: `user create`, then `user invite`, the
 initial password and invitation code shown once with this Hub's Circle entry for the standard authorization; or `token issue` for a client
-without it), connecting a business system (`system-add`: `resource add`, then `secret set` for the credentials typed with
-it), publishing a task pack (`pack-stage`, then `pack-publish` or `pack-discard`, below) and importing knowledge
+without it), connecting a business system (`system-add`: live read-only verification of reachability and single-attempt login first, then `secret set` for typed credentials and `resource add`), publishing a task pack (`pack-stage`, then `pack-publish` or `pack-discard`, below) and importing knowledge
 (`knowledge-sync`). Every
 other operation (disabling a member, disconnecting a Circle, a spare login token, changing or withdrawing a credential,
 switching a system or a product pack, use and maintenance of a pack, retiring a version, an environment, the stopping
@@ -776,6 +777,7 @@ circle-hub crashes [--limit <N>] [--json] [--as <admin>]
 circle-hub run show <run> [--json] [--as <account>]                   # the assembly module's assembleCommand
 circle-hub setup-code                                                 # no admin yet: a one-time code for /console/setup, shown once
 circle-hub trace list|show|top …                                      # administrators: traces, step trees and totals (hub/telemetry/README.md)
+circle-hub component list [--json] [--as <admin>]                     # administrators: the hosted components, whether the running Hub serves them, what they say of themselves
 circle-hub <platform command>                                         # init, db, key, service, backup, restore, deploy, rollback, rehearse, status, tls
 circle-hub pack|resource|secret|knowledge|init-admin|operator-token … # registered by the assembly module
 circle-hub knowledge retract (--entry <记录摘要> | --run <运行> | --object <对象摘要>)… --reason <一行原因>
@@ -884,8 +886,9 @@ pages and tools described elsewhere in this README are what exists.
    from `toolText` (or `fallbackText`), followed by the `modelReferencesText` JSON block (`供模型引用\n...` with
    `original_cases` and `source_context` when present), matching the MCP specification's backwards-compatibility SHOULD
    for clients that ignore `structuredContent`. Open question for the owner below.
-5. One SDK `Server` per request and one JSON-RPC message per POST: stateless mode, no session state, no batches, no
-   server-initiated notifications (`listChanged: false`); a client re-lists tools to see assignment changes.
+5. One SDK `Server` per request and one JSON-RPC message per POST: stateless mode, no batches, no server-initiated
+   notifications about tools (`listChanged: false`; a client re-lists tools to see assignment changes). The one state the
+   endpoint keeps is the in-memory subscription to resources (see Resources above); a restart ends it.
 6. Console sessions live in memory: a restart signs everyone out. The token is kept server-side, the cookie is a random id.
 7. The run of a call-log line is taken only when it is a well-formed run id (the `run` argument, or the `start_run`
    answer).
@@ -914,9 +917,151 @@ pages and tools described elsewhere in this README are what exists.
 18. **The knowledge views do not make start_run open-world**: the server names their system (`KNOWLEDGE_VIEW_SYSTEM`,
     pinned by a test to hub/knowledge's `VIEW_SYSTEM`) instead of importing hub/knowledge, as decision 10.
 19. **A valid answer is never lost to its text** (`fallbackText`, the reason in the admin note).
+20. **The bot host is told where to use its credential.** The frame the Hub hands the host carries
+    `mcpDelegation: { token, url, certificateSha256? }` (`bot-delegation.ts`; built in `personal-bot.ts` for the member door
+    and for the two channel actions that reach the host). `url` is the origin the request that caused the call reached the Hub
+    on (`issuerOf`, the issuer OAuth uses), when that origin is one of the Hub's own, plus `/mcp`; a request from any other
+    origin gets no credential at all, because the host starts knowing nothing of the Hub and must never guess an address for a
+    member's credential. `certificateSha256` (64 lowercase hex digits; the console shows the same bytes as `AA:BB:...`) is the
+    SHA-256 of the server certificate the built-in HTTPS listener serves, not the authority's that `circle-hub tls status`
+    prints, and is present only when that request arrived on that listener: behind the configured proxy or over plain HTTP the
+    host would not meet the Hub's certificate. The token is the only secret: `redactDelegationTokens` still masks it in logs and
+    records, the address stays.
+21. **The approval mode is the member's setting, and the Hub keeps it** (`bot_conversation_states.mode`; `personal-bot.ts`,
+    `bot-mode.ts`, `PgBotStore.setConversationMode` and `recordHostState`). The host works with the mode it was told; a host
+    that was away, restarted or never received a `set_mode` says its own default (auto) in every answer. So: (1) only the member
+    changes the mode, by `set_mode` or by the `mode` a `send` or `new` carries (`ChatOperationV2`), and it is kept only once
+    the host has accepted it, or while the host is away (socket absent) for a conversation the Hub already has a row for; a
+    conversation the Hub knows nothing of cannot be told from another member's, so it answers `503 BOT_UPSTREAM_UNAVAILABLE`
+    and writes nothing, and a setting the host refuses (or any other error) is not kept either; a setting kept while the host
+    is away is answered `200` with `host_told: false` and a note, so that kept is not read as done; (2) what the host reports
+    (status, place in the queue, the question it waits on) is kept as before, but its mode never replaces a kept one, it only
+    starts a conversation the Hub has not seen; (3) a `send` that names no mode carries the kept one in the `op` it hands the
+    host, so the host is told with the next call; (4) every answer about a conversation shows the kept mode, over a host that
+    says another one (`withKeptModes`); an answer that names no conversation and says a mode is about the conversation the call
+    named (Circle's host names none in `history`), and the same holds for the answer shown beside a question (`pending_answer`); (5) a message of the chat platform (`inbound`) carries the kept mode too (decision 26).
+22. **A decision is the member's first answer** (`recordDecision`, README of records, decision 21): the same answer again is
+    passed on to the host once more and answered `200`, a different one is `409 BOT_CONFLICT` and is not passed on. An answer
+    is recorded before it is passed on; one that could not be delivered (the host is away) stays the answer, and the same one
+    sent again is delivered; it cannot be changed to another. The question it answers keeps waiting until the host has taken the
+    answer (decision 26).
+23. **The secrets a member saved in his own Circle reach his bot with his own key, which the Hub keeps nowhere** (`personal-bot.ts`,
+    `bot-sync.ts`; decision of 2026-11-28 on the goal page's step 17, "已定"). His Circle seals each named secret of its own store with a
+    key it made itself and keeps the sealed copies here through `PUT`/`DELETE /api/bot/v1/member-secrets/<NAME>` (a `bot-member-secret@1`
+    holding an `encrypted-blob@1`; the Hub checks the shape and never reads a ciphertext). Every call he makes to `POST /api/bot/v1` carries
+    the key in the header `Bot-Member-Secret-Key` (43 base64url characters, a 32-byte key); a header that is anything else is
+    `400 BOT_INVALID_REQUEST`, and the answer does not repeat it. The frame handed to the host for a call of his has two fields for this:
+    `memberSecrets`, his own sealed copies (an array, empty when he has none; left out only when they could not be read, so that a host does not
+    take a failed read for "none"), and `memberSecretKey`, the key that came with this call when one did. The key is kept nowhere: not in a record,
+    a queue row, the log, telemetry, the call log or an error text (`recordHostFailure` masks it in a host's failure text as it masks the vault's
+    secrets, and an answer of the host that carries it is a `502`, as one that carries the model's key is). The frames of the chat channel
+    (`inbound`, `decide`) carry `memberSecrets` and never a key: the host holds a member's key only while a request of his is queued or
+    running, so a request that comes from the chat platform runs with his passwords only while a request of his own Circle is live, and without
+    them otherwise. One member's frames carry only his own copies and only the key of his own call (`hub/server/bot-member-secrets.test.ts`, which
+    also looks for the key in the database, the call log, the files and the log after calls that failed).
+24. **The bot host's credential is renewed while a request of the member is queued or running** (`bot-delegation.ts`,
+    `bot-renewal.ts`, the timer in `app.ts`; the goal page's 17-2: he closes his computer and the bot goes on compiling). The
+    credential stays short-lived (`botCredentialTtlMs`, 15 minutes) and reaches the host only over its private socket: with a
+    call of the member (decision 20) or from the Hub's renewal, never by presenting an old credential. A timer a third of the
+    credential's life apart (`botRenewalIntervalMs`) asks the host `{ owner: '_hub', op: { action: 'working' } }`, answered with
+    `{ members }`, the members with a request queued or running; for each of them who may still use his bot (the account is
+    active and `isBotEnabledForPrincipal`, as for his own calls) and whose own last call this process remembers within the cap
+    (`botRenewalCapMs`, 24 hours by default) it sends `{ owner: <member>, op: { action: 'renew' }, mcpDelegation: { token } }`,
+    answered with `{ renewed }`. The token alone: no address and no certificate, which the host keeps from his last call, and a
+    renewal that carries one is refused by the host. The chain ends when the host no longer names him, when he or his bot is
+    disabled, or when the cap has run out, which is measured from his own last call (`credentialFor`) and never moves with a
+    renewal. What the host names is not believed beyond ids of the form the Hub gives, once each, at most 256 a round, and a
+    token is minted only for a member whose own call is remembered. A renewal is not a call of the member: no call-log line, no
+    record, nothing he can see (his sign-ins and conversation states are untouched, as the app test checks); the Hub counts it in
+    its telemetry as a background round `renew-bot-credential`, one for each round in which the host named anybody, its status
+    the counts (renewed, ended, not taken by the host, failed), never a member or a token. The members' doors take the operations
+    of `ChatOperationV2` and no other, so `working` and `renew` are the Hub's alone. A host older than this Hub answers the
+    question with an error: the Hub says so once in its log and the credentials come with calls, as before. After a Hub restart
+    nothing is renewed until a call of his: the signing secret and the time of his last call are made and kept in memory, so the
+    host's credentials are refused and a request that runs on finds the Hub's tools answering unauthorized (a call of his brings a
+    credential that the host now gives the running request). Carrying a request across a restart would take a signing secret kept
+    over it (a vault entry read at start, which `createBotDelegationManager` already takes as `secret`) and the time of his last
+    call kept with it (a mutable store with a migration); neither is built.
+25. **A member's bot uses the components the Hub hosts, with the credential the Hub gave the bot host for him** (`authenticateCaller` in
+    `mcp.ts`, taken by `handleMcp` and by `handleComponent`; the owner's decision of 2026-11-28 on the goal page's steps 09, 11 and 17: the bot
+    compiles for him and needs the environment component). The endpoint of a component takes exactly what `/mcp` takes: an access token, or the
+    credential of decision 20 (the signed `cbd_` token). The caller is that member with the role his account has at the request, and no
+    more: a credential of a member who is disabled, one that ran out and one another Hub signed are refused as `/mcp` refuses them, and the
+    component's server is built for him alone, whatever an argument names (`bot-host-credential.test.ts`, which also compares the call-log
+    line with `/mcp`'s). A console session's token stays refused, and nothing else of the endpoint changed. The host reads the list of components
+    from the discovery document at the address its frame gave, so no field was added to the frame, and sends the credential to the components on that
+    origin only (Circle, `src/remote_bot_runtime.ts`). Not changed here: `contracts/model.json` D06 R[8] still says the component endpoint takes
+    access tokens only (see Deviations).
+26. **What waits for the member keeps waiting until the host has his answer, and a message of the chat platform works with the approval he
+    set** (`personal-bot.ts`, `bot-mode.ts`, `PgBotStore.answerTaken`, `answersTo`, `conversationsOfInteraction`, `modeOfCurrentConversation`;
+    goal page 17-3: "手动模式把要同意的事留在会话里，他在任何一台电脑上点同意"; step 17, "审批设置也和 Circle 保持一致"; step 19, kind 6: "机器人需要他同意（手动审批时）。在企业微信里问他").
+    (1) Recording an answer (decision 22) no longer takes the question out of what the Hub keeps for the conversation: `pending_interaction`
+    stays as the host reported it, and the state the Hub answers with while the host is away (`queue_status`, `list_conversations`, a kept
+    `set_mode`), and every answer of the host about a conversation whose question it still reports as waiting, carries his answer beside it:
+    `pending_answer: { interaction_id, decision, decided_at, delivered: false }`, answered and not yet delivered. The question goes when the
+    host has taken the answer: after the host's `200` to his `decide`, to the channel's `decide` and to an `inbound` that carries the answer,
+    only the question the answer is for (a newer one stays), and only for an answer on record. An answer the host did not take is told to him as
+    before (`503 BOT_UPSTREAM_UNAVAILABLE` while the host is away), now with the words that it is on record and that the same answer given again
+    goes through; a reason the host gave is told as it is. The Hub does not send it again by itself. (2) What the host reports in its answer to a
+    message of the chat platform or to the channel's `decide` is kept as it is for his own calls (`keepHostReport`), so a question the host asks
+    in answer to a message of his chat account waits in what his computers read. (3) An `inbound` carries the kept approval mode in its `op`
+    (`mode`), as a `send` does, and the adapter has no say in it: the channel's input has no `mode`, and a field it does not know is refused
+    (`400`). The message names no conversation: the host puts it in the member's current one and says which that is when it is asked, so the
+    Hub first sends the host a `discover` frame of its own (the member as owner, the same model connection, nothing of the message) and reads
+    `current` from the answer (`modeForInbound`). The `op` then carries the mode the Hub keeps for exactly that conversation and names it
+    (`modeConversation`): the host sets the mode there and nowhere else, whichever conversation the message ends up in. A current
+    conversation the Hub keeps nothing of gets no `mode`, and the host works with the one it has. A host that does not say its current
+    conversation leaves the Hub a guess, told with no `modeConversation`: it goes by the one he last worked in (the conversation it last heard
+    the host report on, or he last set something on), and never lets that guess weaken what he set: that conversation's mode when it is manual,
+    or when none of his conversations is manual; no `mode` at all when it is auto and another of his is manual; none either when the Hub keeps
+    no conversation of his. An `inbound` that carries an answer goes on in the conversation of that question, with that conversation's mode
+    and its name in `modeConversation`. A `decide` carries no mode: the host asked, so it has the mode. (4) An answer that comes with a message of the chat
+    platform (`interaction`) goes through the record of decision 22 as a `decide` does: the first answer counts, the same one goes through, a
+    different one is `409 BOT_CONFLICT` and is not passed on. The record is of a conversation: the one the adapter names, or else the only
+    conversation of his in which the Hub keeps a question with that id, or an answer to it; where there is none or more than one the answer is
+    refused (`404 BOT_NOT_FOUND`, "无法确定答案对应的会话，答案没有送给机器人") before anything of the message is kept, and the host is given nothing.
+    Needs from Circle's bot host: it works with `op.mode` of `inbound` as it does with that of `send` and `new`, and its page shows `pending_answer`.
+    Limits: the question and the answer are read through the id the host puts in its `pending_interaction` (`interactionId`, `interaction_id` or
+    `id`); a document that names none is kept and shown as the host reported it, without his answer beside it, and it goes when the host has taken
+    an answer in that conversation. A report of the host that is older than the answer it was taken after can put a taken question back until the
+    host reports again, and so can a stop of the Hub between the host's `200` and the removal of the question. A question the host raised while no call of his
+    passed through the Hub is not known to it until his computer, or a message of his chat account, has the host report on the conversation; an answer
+    to it that names no conversation is refused until then. The words "同意" or "不同意" typed as text in a message with no `interaction` are words to the host;
+    the Hub does not read them.
+27. **A member's bot is not cancelled while it runs a task** (`bot-running.ts`, `cli-admin.ts`; the owner's decision of 2026-11-29, 「成员的机器人在跑的时候不允许取消」).
+    The three commands that take a bot away from members ask the host before they write anything: `bot member-disable <member>`, `bot scope selected`
+    (every member who is not enabled one by one loses the bot) and `bot disable` (the model connection, so every member loses it). The console's forms run
+    these commands (decision 122), so the command line and the console refuse alike and the answer is the same. Not refused: `member-enable` and
+    `scope all`, `bot set` (the connection is replaced, the bot stays, and a leaked key must stay replaceable while members work), `bot limit`, the channel and
+    identity commands, his own `stop` (a call of his at the member door, which a cancelled member could no longer make), and what happens to his account
+    (`user disable` and `user delete` cut his credentials at once, as before). `reset` is the platform's and runs with the Hub stopped; it is not asked.
+    (1) **How the Hub knows.** Only the host does. The Hub asks it the question of its renewal (decision 24, `WORKING_QUESTION`: `{ owner: '_hub', op: { action:
+    'working' } }`, answered with `{ members }`, the members who have a request queued or running) and believes the ids of the form it gives, with no cap on their
+    number. What the Hub keeps of a conversation (`bot_conversation_states`: the status of the host's latest report, and when it came) can be old, so it never
+    decides whether a task runs; it only dates one. A request that is queued and one that waits for his decision count as running.
+    (2) **A bot at work.** The action is refused before anything is written, and the host is told nothing but the question: `ConflictError` with `BOT_CONFLICT`,
+    printed in the CLI's two lines (the category word and a sentence of fact after 错误：, the next step after 处理：; together the call error of
+    `call-error-category.ts`): 「已被占用：成员 X 的机器人正在运行任务，Hub 最近一次记下它在运行是 <time>，这次操作会取消它。」「请等任务结束后再试；成员自己可以停止他的任务，停止后就可以取消。」
+    A member the action would not take the bot from is not named (one enabled one by one under the narrower scope, one already switched off, an account stopped or
+    deleted); several who work are named in one answer, in the order of their ids.
+    (3) **Since when.** The host reports no time at which a request began and the Hub keeps none: `updated_at` of a conversation is rewritten by every report. So the
+    time is the latest time the Hub recorded one of his conversations as at work, said as that, and the answer says when it recorded none (「没有记下它是什么时候开始运行的」).
+    An exact start needs the host to say it (in the answer to `working`) or a column the Hub writes when the status changes (a migration); neither is built.
+    (4) **When the Hub cannot tell.** A host that is there and gives no usable answer (an error, no list of members, no answer in 20 seconds, a runtime folder
+    the Hub does not trust) leaves it not knowing: `RecordsError` with `BOT_UPSTREAM_UNAVAILABLE`, nothing is taken away, and the answer names the missing fact and
+    the next step (「暂时不可用：机器人宿主没有回答 Hub 的提问：…」「请管理员检查机器人宿主…」). A host older than decision 24 answers the question with an error, so with such a
+    host no bot can be cancelled until it is updated.
+    (5) **No host.** With no runtime folder or socket (`socketAbsent` of `callBot`), or a socket nobody listens on (`connectionRefused`, as after a host that died), nothing
+    can run a task, as `bot-renewal.ts` already reads it, and the commands go on as before: otherwise an administrator could not withdraw a bot from a host that is
+    down. Limits: the check and the write are two steps, and a member can send his message between them (the task then runs on with the bot cancelled, as it
+    did before); the command and the member door share no lock.
 
 ## Limits
 
+- A member's sealed copies travel in every frame for him and the host refuses a frame over 128 KiB (`BOT_INVALID_REQUEST`, "the body is too large"
+  to the member). So `PUT /api/bot/v1/member-secrets` bounds them: at most 256 copies for one member and 96 KiB together (`413 BOT_INVALID_REQUEST`
+  for the copy that would go over; a copy of a name he already has replaces it), and it keeps a copy only for a member the bot is enabled for
+  (`503 BOT_DISABLED`; listing and removing still work). His Circle is not told which bound refused a copy beyond the answer's sentence.
 - No per-user rate limit or concurrency cap; the process-wide body budget bounds the memory request bodies take. An
   explicitly configured internal listener needs network restrictions and, if required, a TLS proxy.
 - `handler` used without `listen()` checks Host against `config.port` (0 accepts nothing).
@@ -940,63 +1085,16 @@ npx tsc --noEmit
 ```
 
 Every test uses a temporary PostgreSQL from `hub/testing/postgres.ts` (one cluster per file, a fresh database per server),
-temporary directories, synthetic packs and fakes (`hub/server/fakes.ts`: an invented product line, invented commands,
-192.0.2.0/24 addresses), operator tokens in memory (never the owner's token file) and loopback only. `mcp.test.ts` (SDK
-client over streamable HTTP, raw POSTs where the SDK would not send the body): every tool's happy and error paths;
-initialize; schemas and annotations equal to `tools.json`, `start_run` closed-world without an external input and for a
-pack whose inputs take only the knowledge views, open-world for one that also takes an external type and for a pack with
-upload-only inputs and expected sources; the isError matrix with every answer checked against
-its zod output schema (the SDK client checks the published schema) and one plain-text block; absent equals forbidden for
-every tool (byte for byte apart from the trace); the admin note; call-log lines with trace, session, run and receipt and no
-argument content (records and JSONL files); traceparent and session handling; token revocation and account disabling; 24
-concurrent calls; service answers that violate their output schema and thrown errors; `__proto__` reaching
-`submit_result` and the same digest in the call log; the content text (source text, 60 items as id | label | summary with
-the location rule said once, the compact slot schema and where the whole one is, claims under their requirement, the
-stored result named); paging through the server: a 4,000-line source read on with the `下一页` cursor every note gives
-(every line once; a cursor of another reference or a text that is none refused at `/cursor`, root, paths and depth beside a
-reference refused, an absent reference with a cursor still neutral), 3,000 start_run items read from the run record with
-the note's cursor (every item once, in order), the item details of a 1,200-item receipt read from its stored result by
-cursor, a receipt that is not accepted naming its record; the empty partitions of a stored result read by reference and
-an empty cursor read as none (reference and subtree); a stored-result lookup that throws or finds nothing (the receipt
-stands, no record named, the reason in the admin note); a production run's text (counts, per-requirement counts,
-problems, the whole result readable by reference), a production result the text cannot lay out (the minimal text, the
-reason in the admin note, the call logged as answered) and the evidence gaps of the engine's detail; a server without
-`runsDetail`; records by reference (admins and `admins: false`, the `received` submission shape, the contribution layer);
-a refused batch with a duplicate id and a cancellation (nothing ingested, one line per request); notes cut in a
-surrogate pair or quoting NUL, and a note records refuse. `text.test.ts` and `budget.test.ts`: the texts of 5 to 3,000
-items through the real text functions (budget, facts first, the note, cursors, ranges, example calls), empty partitions,
-item lists and arrays read by reference, a cursor offset inside a surrogate pair (first page, said; the offsets around it
-are positions), the fallback text, and through the server the cursors it offers and the ranges a text without paging
-gives, both read to the end. `http.test.ts`: `/healthz` and release.json; raw request targets (`//`, `///`, `//?x`, `//:80`, `//a:b`,
-`//x/healthz`, `POST //x/mcp`, `http://a:b/`, `http://%zz/`, `*`, absolute form of this server, of another host and with
-user information) with no unhandled rejection; Host, missing Host, Origin and DNS-rebinding refusals; the same 401 for
-five kinds of bad credentials; 405, 415, 400, 406; one transport_failure line per refused request (and none for a GET or
-a notification); a body that is not UTF-8; bodies over the cap (declared and chunked); the body budget (503, Retry-After,
-freed again); close with a request in flight and with a handler slower than the deadline (its line is written before
-close() resolves). `console.test.ts`: CSP, cookie flags, CSRF (missing, mismatched, forged, reused nonce, other origin,
-`Origin: null`, other media type), sign-in and sign-out with the Origin a browser derives under the pages'
-Referrer-Policy, bad tokens, sign-out, revocation ending a session, the run page (partitions, item cells, the three
-groups, not applicable, unknown symbol and colour, display order, submissions marked unverified, call log), XSS payloads
-in case labels, finding text, session ids and user names, neutral pages, knowledge pages and visibility, packs, admin
-pages. `cli.test.ts`: retired names in-process and through `bin/circle-hub`, configuration errors, migrate-only as the
-owner role with the runtime role granted (it cannot DELETE or disable triggers), serve with a placeholder module and
-with an assembly (and its unhandled-rejection listener while serving, its operator log one escaped line even for an error
-quoting a line break and control sequences; the server stops in a `finally`, so a failed check fails the test instead of
-keeping the process alive), serve refusing `CIRCLE_HUB_TOKEN` (empty too, never printing it), users and tokens as the
-operator token's admin (refused without a token, with a user's or an invalid one, nothing changed; `CIRCLE_HUB_TOKEN` for
-one command and taken out of the environment; `--as` a usage error), `token issue --raw` (in-process, and in a child
-process given the admin token as `CIRCLE_HUB_TOKEN`, never on its command line: stdout is the new token and one newline),
-log export, `logs export` and `run show` as the operator token's account (`CIRCLE_HUB_TOKEN` or the item; a user's token
-reads their own calls without notes; `--as` of another account refused; without a token `--as`), stored text with control
-sequences, a line separator and a bidirectional control in item ids and labels, build and pack names, user names and
-token labels shown as escapes by `run show`, `user list` and `token list`, and `run show --json` and `logs export` (stdout
-and file) escaping what JSON.stringify leaves raw with the same JSON values, run show through `assembleCommand` (never
-serve's `assemble`), reserved and registered commands, platform delegation with `CIRCLE_HUB_TOKEN` accepted and removed.
-`units.test.ts`: traceparent, sessions, base64, media types, escaping, the CSP hash, origins, request targets, admin
-notes, the body budget, session expiry, claim display order, terminal symbols, item cells, the run of a record, pointers,
-the knowledge views as types bound like external objects but read inside the Hub (the system name pinned to
-hub/knowledge's). The assembly's own tests are listed in `assemble/README.md`; the engine's answers that the start_run text
-uses are tested by the engine (`hub/runs/engine/start-result.test.ts`).
+temporary directories, synthetic packs and fakes (`hub/server/fakes.ts`: invented product line, `192.0.2.0/24` addresses),
+in-memory operator tokens and loopback only:
+
+- `mcp.test.ts`: streamable HTTP via SDK client + raw POSTs, tool schemas/annotations (`start_run` open/closed-world), `isError` matrix, absent=forbidden, call-log redaction/traceparent/sessions/revocation, concurrency, `__proto__`, paging cursors, stored-result lookups, and failure isolation.
+- `text.test.ts` & `budget.test.ts`: Chinese plain-text answers across 5–3,000 items, cursor slicing (including surrogate pairs), and `fallbackText`.
+- `http.test.ts`, `console.test.ts`, `cli.test.ts`, `units.test.ts`: `/healthz`/`release.json`, request-target/Host/Origin/DNS-rebinding guards, body budget/graceful close, CSP/CSRF/cookie security and read-only console views, operator-token/user/log/run CLI escaping, and unit parsers.
+- `run-export.test.ts`, `local-tools.test.ts`, `cli-local-tools.test.ts`: raw artifact/knowledge/local-tool export, `Cache-Control: private, max-age=31536000, immutable`, auth-gated `If-None-Match` (`304`), `Vary: accept`, and deterministic `application/gzip` tarball packing/unpacking.
+- `bot-mode.test.ts`, `bot-pending.test.ts`: the approval mode and the decisions of the member's bot (decisions 21, 22 and 26), against a stand-in bot host on the private socket that works with the mode it was told and asks before it acts when that mode is manual: a question that waits until the host has taken the answer, an answer that comes by the chat platform's channel under the same record and rule as one from Circle, and the mode a message of the chat platform carries.
+- `bot-running.test.ts`, `bot-cancel-running.test.ts` and step 17 of `tests/story`: a member's bot is not cancelled while it runs a task (decision 27): the question to the host and how its answer is read, the words of the refusals, and the three commands against a host on a real socket that answers, is silent, is absent or died, with the console's form beside the command.
+- Assembly tests are in `assemble/README.md`; `start_run` engine answers are tested in `hub/runs/engine/start-result.test.ts`.
 
 ## Deviations from the brief
 
@@ -1032,6 +1130,7 @@ uses are tested by the engine (`hub/runs/engine/start-result.test.ts`).
   refuse it or ask first: refusing would block stopping a leaked operator token, and asking first needs records to say
   which token authenticated (Needs).
 - **`serve` refuses `CIRCLE_HUB_TOKEN`** instead of removing it (the task allowed either; reasons in the CLI section).
+- **The endpoint of a hosted component takes the bot host's credential** (decision 25), where `contracts/model.json` D06 R[8] says it takes access tokens only ("同一个只认访问令牌的检查"): the model wins, so the integrator changes that sentence of R[8] to say that the check is `/mcp`'s, the host's credential included; this package has not touched the model.
 
 ## Needs from other packages
 
@@ -1385,8 +1484,45 @@ The owner's 18:40 decision moves reset orchestration into `hub/server/reset`. Th
 
 T8：submit_result 的未派发/目标拒绝/已证明未执行注记按 outcome 保留具名原因与下一步；带预检 result 引用不再显示为设备输出已取回，不由未执行推断用例判断错误。
 
-## Bundled call observability
+## Bundled skills (documentation and call observability)
 
-`list_task_packs` includes the manifest-pinned `hub-observability` team skill for every caller: it is added after the member-capability filter, is not an assignment and is left out of the pack context. `get_nodes` reads its declared text files directly from the verified release bytes. These are built-in method files, separate from the publication registry and from sources admitted as evidence.
+`list_task_packs` includes the manifest-pinned `hub-doc` and `hub-observability` team skills (`hub/server/bundled-skills.ts`) for every caller: they are added after the member-capability filter, are not assignments and are left out of the pack context. `get_nodes` reads their declared text files (`SKILL.md` and `references/*.md` under `hub-doc`) directly from the verified release bytes. These are built-in method files, separate from the publication registry and from sources admitted as evidence.
 
 `get_nodes.observability` reads call metadata or a bounded MCP trace tree using the authenticated caller. The records and telemetry readers resolve the live account role. The response omits call payload fields, administrative notes and trace status messages; diagnostic replies bypass read recovery. On this line the session filter reads the call log without a dedicated index; the indexes are left to the next schema migration.
+
+## Hosted components (D06 R[8])
+
+The Hub hosts generic components, each a standard MCP server, in its own process: `POST /components/<id>/mcp` (`components.ts`; the address is written once in `component-path.ts`). The server package names none of them. `ServerDeps.components` (the `HostedComponent` of `hub/ports.ts`) is what the assembly hands over: `assemble/components.ts` is the one file that names the components an installed Hub brings up (a pack exception in `package-edges.json` and a `core-names-no-pack` entry in `exceptions.json` say so), `assembleHub` starts them once the leases and dispatch exist and not for a command assembly (`AssemblyOptions.components` is `false` or a list of factories for a test, each with or without the `id` and `title` the assembly declares for it), and its `close` closes them after the app has answered what was in flight and before dispatch ends the lease pool. A component's id is lowercase letters, digits and hyphens (at most 64 characters), its title at most 120; an id that is not allowed or is taken twice is refused where the app is made.
+
+For every request the Hub does what it does for `/mcp`, so that no component has to and none can leave it out. The Host and Origin checks, the draining while the app stops (a JSON-RPC 503 with `Retry-After`) and the traces come first (`app.ts`). The caller is who `authenticateCaller` (`mcp.ts`, which `/mcp` takes its callers from too) makes of the Bearer header: an access token, or the credential the Hub gave the bot host for a member (decision 25). A console session's token is refused with the sentence of `/mcp`, a token or a credential that does not work gets the one 401 challenge (`sendUnauthenticated` in `mcp.ts`), and a revoked token, a credential that ran out and a disabled account stop at the next request. The component's server is built for that `Principal` alone (`serverFor`); nothing an argument says about who is calling is read, and what a component does with such an argument is its own refusal to make. The body is one JSON-RPC message of `application/json` within `limits.maxRequestBytes` and the body budget, UTF-8, never a batch, never with the caller's own token in it. Every request of an authenticated caller writes one call-log line as a call of that member, the line `/mcp` writes for the same caller, with no token id for the bot host's credential (the tool name or the method, the result, the code a tool refused with, the arguments only as a digest and a size, what an error said as the administrator's note), after the answer is ready and before it is sent; a notification and the GET probe for a stream have none. A server that cannot be built or a handler that throws is answered with the Hub's internal-error sentence and the trace id, its own message is the administrator's note, and the Hub goes on.
+
+Not done here: sessions (nothing is kept between two requests, so no `Mcp-Session-Id`) and the keepalive of long calls (a component answers within its client's own timeout). Tool names are logged as the component names them; the six tools of `/mcp` are the only ones the Hub's own endpoint has, and a component's tool is unknown there.
+
+`GET /.well-known/knowledge-sync` lists the hosted components (`components`: `id`, `title`, `endpoint` on the origin the request came on, sorted by id) and has no such member when none is hosted. The console's connections page shows them to an administrator beside the business systems as provided by this Hub: one line for each component, read-only, no address and no account to enter, and a link to the page below (`hostedComponentsCard` in `console/connections.ts`).
+
+The page of components (`/console/components`, `console/components-page.ts`; decision 201) is the administrators' place for them: a navigation entry only an administrator has, and for a member the neutral page every administrators' page gives him. It is read-only and names no component. It lists what the assembly tried to bring up, the ones that did not start too: `startComponents(deps, entries, attempts)` of `assemble/components.ts` fills `ServerDeps.componentAttempts` (an entry of the assembly's list may declare its `id` and `title`, so that one that fails is listed by name; the operator's log line `第 N 个托管组件没有启动` is kept with its attempt and shown on the page, never what the error said), and without attempts (a Hub assembled by hand) the page lists `ServerDeps.components`. For each component: its title, its id, the address of its endpoint on the origin of the request (`endpointOn` of `component-facts.ts`, the address the discovery document gives, with the sentence that the client adds it by itself) and whether it is served. For a served one: what it says of itself, the tools it offers and how each was used in the last 24 hours. What it says of itself is the optional `HostedComponent.facts(caller)` (labelled values in Chinese, `null` for a value it cannot read): `readFacts` bounds it (a dozen facts, labels and texts cut), and a component that rejects, does not answer within five seconds or answers what is not a list is unknown, as is a `null` value; unknown is shown as 未知 and never as zero. The tools are what the component's own server lists for the administrator who looks (`serverFor(caller)`, asked in memory through the SDK client and closed afterwards): the name, the description as the tool wrote it (shown as data), and `readOnlyHint` and `_meta['circle/requiresUserInteraction']` as only reads, changes something or asks the person first (a tool that declares neither is 未知). The calls are counted in the call log, as the administrator who looks reads it, from 24 hours before the request: for each tool its calls and the calls that were not `ok`, from the newest 500 lines (more is shown as 至少), with the link into the records page for that tool. The call log keeps the name of the tool and no component, so a tool is counted by its name: two components that name a tool alike are counted together, and so is a call of that name that was refused at `/mcp`. No member is named on the page.
+
+`circle-hub component list [--json] [--as <admin>]` (`cli-component.ts`, registered with the other administrators' read commands) says the same of each component, less the tools: its title, id and address, whether it is served and what it says of itself. It is a process of its own and hosts nothing, so whether a component is served is what the running Hub's discovery document says, asked at the address the configuration gives (`http://<host>:<port>`; unknown, with the reason, when no Hub answers there or the configuration has no fixed port), and what a component says of itself is read by starting it in the command over the Hub's records and leases, which serves nobody and writes nothing. Needs from another package: `hub/records/trace-names.ts` has the command's trace name `run-component` (`hub/telemetry/names.test.ts` wants one for every registered command).
+
+What the Hub hands a component besides its records, leases and dispatch (`HostedComponentDeps`): a run port (`runs`, `assemble/component-runs.ts`) and the Hub's own act for a member's environment (`environments`, `assemble/environments.ts`). A component that starts runs on a member's behalf declares a grant (a `RunGrant`: one pack and the values one of its parameters may take; `startComponents` takes it from the factory), and the port reaches no further: a start of another pack, another value or a personal-space pack never reaches the engine, a start inside it reaches the engine with `CallContext.authority` naming that one pack, so the user need not have it assigned, and the engine still applies every rule of a run to him; a component without a grant is handed a port that starts nothing. No `RunRecord` field says a run came through a component (that needs a field in the run record, `contracts/src/run.ts`); the call log has the component call and the run is the member's own. `environments` writes only what an environment of a member needs and no request of a member writes otherwise: the inventory document, the copies of a registered verification program's documents and the executor derived from it (as the first enabled administrator, the member named in the note), and answers which executors cover which environments and whom they are given to. `createClaimGuard` (`assemble/claim-guard.ts`) is the lease service's guard against making an administrator's environment one's own. The documents the Hub writes for an environment are read by those who may use it and by administrators (`assemble/environment-documents.ts`, the `restriction` of `docs.ts`): the reader of named documents asks, after its own rule (a run of the reader's own, of a workflow that declares the input), whether the document is an environment's (a derived executor names it or its content is that executor's inventory; or it is the inventory the Hub published for a registered environment no executor covers) and refuses it with `SOURCE_NOT_PERMITTED` to an account that may not use that environment, saying whose the environment is and who holds it now (never what the document holds).
+
+## Members' own knowledge bases and versions without a manual (goal page step 08 kind 12, step 15 kind 4)
+
+- `start_run`: when the engine reports what the Hub did when it accepted the run (`StartRunDetail.notices`), the answer says that and nothing of the items (`TextContext.done`). For any other run that locked a version, `version-notes.ts` adds, after the line that names the build, what the knowledge package says of its manual (`manualOf`): absent (the version is named, the system that answered is named, the two ways on are given in words: wait for the documents or go on with the developers' spec as a source), published since the root was made, or unknown; and, when the reader has attached sources of his own to the version, that he has. Looking this up never fails the run: a failure is a note in the administrator's call log only. The words are not stored in the run record.
+- `get_nodes`: a search by words also searches the caller's own knowledge bases and the general ones (his passages first, on the first page; a failure to search them is a warning, never an empty result without a word), and the first page that holds the top of a version's tree carries `supplements` (structured, in the model block, and as lines after the manual that say they are his own and not the released manual). `mcp-resources.ts` describes a base by who may use it now and gives the effective visibility in `_meta`; identifiers with an underscore are addressable.
+- CLI, administrators only: `circle-hub knowledge flows [--json]` lists the bases members built (title, maintainer, kind of source, who may use it, what the maintainer asked), never their content; `circle-hub knowledge flow-set <知识库标识> <personal|public> [--reason <一行原因>]` decides who may use one. Both are registered in the command registry (`knowledge.flows`, `knowledge.flow-set`), so the console and the command bridge take them from there.
+- Console, administrators only: `/console/knowledge/flows` (the tab "成员建的知识库" of the knowledge place, `console/knowledge-flows.ts`) lists the same rows with a form per base; the action `knowledge-flow-set` (POST `/console/admin/do/knowledge-flow-set`) runs `knowledge flow-set` through the command bridge with the administrator's own session. For a member the page is as if it were not there.
+- Limits: the supplements ride beside the tree in the answer of `get_nodes`; they are not part of any root and are not bound into the sources of a run. The reset selection classifies `knowledge-flow-visibility@1` with the knowledge records.
+
+## The documents of a member's own knowledge base are his alone (the owner's decision of 2026-11-29)
+
+An administrator reads the documents of a member's own knowledge base only when the member shared them, and for another member's own space he is a reader like any other member. What is asked by every door he has was asked and tried on a Hub (the story tests of `tests/story/step-08-own-knowledge.test.ts`):
+
+- Closed before and after, pinned: his own space (originals, entries with and without a ground, folders, versions, search in every scope, `resolve_reference` by root or by run), a run that bound them (not even the run is his to open), the console pages that show or link to them, and the call log, which holds argument digests and no content. The refusal is the code a member gets (`SOURCE_UNAVAILABLE` for a source and a space; a root that is not his is as absent to him as to any member).
+- `circle-hub original export` (`cli-admin.ts`) followed only the visibility of the capture. It now also exports an original the member shared with the administrator (the knowledge space's own rule, `mayReadSource`: a folder given to all administrators or to him by name, until the member takes it back), and a held (`retain_only`) original is no longer the administrator's when it is one member's own capture (`personalOwnerOf`).
+- The uploads a base names (`flowSourceReferences` of `knowledge-flow@1`) are marked private to the maintainer when the run that registers the base is stored (`runs/engine/flow-documents.ts`, the same `private_member_artifacts` the inputs of a private run go into), bound to the run or not.
+- Not decided: an upload that no base names and no run binds stays readable by its uploader and by administrators (B02 R[3]; the `test.todo` of the story file). Making it the uploader's alone would make a result that cites such an upload, unbound, a result an administrator cannot read, which the Hub refuses (`RESULT_GROUNDS_UNREADABLE`).
+
+## `records verify --shape` (decision 206, model 97)
+
+`circle-hub records verify --shape [--kind <run|submission|validation_result|claim|action|result_summary>] [--vault]` (`cli-admin.ts`, `records-shape.ts`): reads every stored record of the changed kinds through the record store (the boundary every reader uses, which converts the older ones), validates it against the current shape (`RunRecord`, `Submission`, `StoredValidationResult`, `Claim`, `ResultSummaryBody`; an older result summary counts as converted when its result can be read and its summary worked out again), and prints per kind how many records were read, converted, already current and refused, naming the first five refusals by record id, digest and reason. Read-only, no body content (a reason is a position and a kind of problem, never a value), and a non-zero exit code when anything is refused.

@@ -1,9 +1,12 @@
 // The files of the case-compile pack and its manifest. The source directory also holds this tool, the README, the
 // tests and the testing harness, which are not part of the pack, so a publication goes through a staged copy of the
 // listed files (stage). pack.json in the source directory is the manifest of exactly those files:
-//   node packs/workflow/case-compile/pack-files.ts --write   rewrites pack.json after a change
-//   node packs/workflow/case-compile/pack-files.ts --check   exits 1 when pack.json is stale
+//   node packs/workflow/case-compile/pack-files.ts --write   rewrites pack.json after a change, and first the files that
+//                                                           follow the version: the generator in tables/workbook-format.json,
+//                                                           the workbook of the typed samples, the golden workbook digest
+//   node packs/workflow/case-compile/pack-files.ts --check   exits 1 when pack.json or one of those files is stale
 //   node packs/workflow/case-compile/pack-files.ts --stage <empty directory>   copies the pack there, ready to publish
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFile, mkdir, readdir, readFile, writeFile, lstat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -14,10 +17,12 @@ export const PACK_DIR = fileURLToPath(new URL('./', import.meta.url));
 export const IDENTITY = {
   schema: 'pack@1',
   id: 'case-compile',
-  version: '3.27.0',
+  version: '3.30.7',
   kind: 'workflow',
-  dependencies: [{pack:'mindmap-format'},{pack:'workbook-format'}],
-  embeds: [{pack:'mindmap-format',version:'1.0.27',module:'case-structure'},{pack:'run-tools',version:'1.0.3',module:'hub-client'},{pack:'runner-workbook',version:'1.0.2',module:'workbook-writer'},{pack:'command-tools',version:'1.1.2',module:'command-check'},{pack:'plumb',version:'1.0.4',module:'plumb-client'},{pack:'jev-judge',version:'1.0.0',module:'jev-client'}],
+  // The format skills parse this workflow's inputs on the Hub; case-fidelity and failure-attribution bring the subagents the
+  // compile flow dispatches (fidelity-auditor, failure-attributor), which a client only has when the Hub has them installed.
+  dependencies: [{pack:'mindmap-format'},{pack:'workbook-format'},{pack:'case-fidelity'},{pack:'failure-attribution'}],
+  embeds: [{pack:'mindmap-format',version:'1.0.29',module:'case-structure'},{pack:'run-tools',version:'1.0.4',module:'hub-client'},{pack:'run-tools',version:'1.0.4',module:'http-resilience'},{pack:'runner-workbook',version:'1.0.3',module:'workbook-writer'},{pack:'command-tools',version:'1.1.5',module:'command-check'},{pack:'command-tools',version:'1.1.5',module:'plan-lowering'},{pack:'judge-tools',version:'1.0.1',module:'judgment'},{pack:'case-fidelity',version:'1.0.1',module:'fidelity-audit'},{pack:'failure-attribution',version:'1.0.1',module:'attribution'}],
   title: '用例编译',
   description: '把一整份测试脑图编译成自动化用例 Excel 工作簿，再交给自动化测试环境执行；需要这份脑图在敏捷平台上的文档号。每个用例的第一行写着它在脑图里的层级（AAA>BBB>CCC），方便人工对照原文。工作簿由客户端生成，Hub 只逐行核对并重算，不生成内容、不调用模型；核对通过不证明在真实设备上跑得通',
 } as const;
@@ -96,19 +101,48 @@ export async function verifyInstall(target: string): Promise<{ files: number; sh
   return { files: expected.files.length, sha256: createHash('sha256').update(text).digest('hex') };
 }
 
+/** The generator a workbook of this version names; tables/workbook-format.json carries it for the pack functions. */
+export const GENERATOR_OF_VERSION = `${IDENTITY.id}@${IDENTITY.version}`;
+const FORMAT_TABLE = join(PACK_DIR, 'tables', 'workbook-format.json');
+const GENERATOR_LINE = /^(\s*"generator": )"[^"\n]*"(,?)$/m;
+const RUN_WRITE = 'run node packs/workflow/case-compile/pack-files.ts --write';
+
+/** The table's text with the generator of this version; null when the table has no generator line to rewrite. */
+export function withGenerator(table: string, generator = GENERATOR_OF_VERSION): string | null {
+  return GENERATOR_LINE.test(table) ? table.replace(GENERATOR_LINE, (_line, key: string, comma: string) => `${key}${JSON.stringify(generator)}${comma}`) : null;
+}
+
+/** The samples and the golden digest are made by the pack's own generator, in a process that reads the table as it now is. */
+function derived(mode: '--write' | '--check'): boolean {
+  return spawnSync(process.execPath, [join(PACK_DIR, 'testing', 'refresh-workbook-samples.ts'), mode], { stdio: 'inherit' }).status === 0;
+}
+
 async function main(): Promise<void> {
   const arg = process.argv[2];
   if (arg === '--write') {
     const { writeFile: write } = await import('node:fs/promises');
+    const table = await readFile(FORMAT_TABLE, 'utf8'), next = withGenerator(table);
+    if (next === null) throw new Error('tables/workbook-format.json has no generator line');
+    if (next !== table) await write(FORMAT_TABLE, next);
+    if (!derived('--write')) throw new Error('the files that follow the version could not be rewritten');
     await write(join(PACK_DIR, 'pack.json'), manifestText(await computeManifest()));
     console.log('pack.json rewritten');
     return;
   }
   if (arg === '--check') {
+    const table = await readFile(FORMAT_TABLE, 'utf8');
+    if (withGenerator(table) !== table) {
+      console.error(`tables/workbook-format.json does not name ${GENERATOR_OF_VERSION}: ${RUN_WRITE}`);
+      process.exit(1);
+    }
+    if (!derived('--check')) {
+      console.error(`a file that follows the version is stale: ${RUN_WRITE}`);
+      process.exit(1);
+    }
     const current = await readFile(join(PACK_DIR, 'pack.json'), 'utf8').catch(() => null);
     const expected = manifestText(await computeManifest());
     if (current !== expected) {
-      console.error('pack.json is stale: run node packs/workflow/case-compile/pack-files.ts --write');
+      console.error(`pack.json is stale: ${RUN_WRITE}`);
       process.exit(1);
     }
     console.log('pack.json is fresh');

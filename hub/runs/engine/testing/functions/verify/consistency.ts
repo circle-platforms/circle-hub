@@ -15,11 +15,11 @@ export default function consistency(input: unknown): unknown {
     const list = item.slots?.verification ?? [];
     const contradicts = list.some((c) => c.code === 'refuted' || c.code === 'new_finding');
     if (verdict === 'PASS' && contradicts) {
-      out.push({ verdict: 'refute', code: 'toy-verify.inconsistent', statement: '结论为 PASS，却列出了被反驳的发现或新发现', grounds: [item.location], tier: 'blocking', item: item.id });
+      out.push({ verdict: 'fail', code: 'toy-verify.inconsistent', statement: '结论为 PASS，却列出了被反驳的发现或新发现', grounds: [item.location], tier: 'blocking', item: item.id });
     } else {
-      out.push({ verdict: 'support', statement: '逐条处置与结论一致', grounds: [item.location], tier: 'blocking', item: item.id, data: { verdict } });
+      out.push({ verdict: 'pass', statement: '逐条处置与结论一致', grounds: [item.location], tier: 'blocking', item: item.id, data: { verdict } });
     }
   }
-  if (out.length === 0) out.push({ verdict: 'support', statement: '没有条目要核对', grounds: [], tier: 'blocking' });
+  if (out.length === 0) out.push({ verdict: 'pass', statement: '没有条目要核对', grounds: [], tier: 'blocking' });
   return out;
 }

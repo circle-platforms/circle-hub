@@ -11,7 +11,7 @@ test('scope rulings bind exact declared headings and preserve the recorded wordi
   ]);
 });
 test('scope decisions refresh cached brief derivations without mutating sealed files or keeping withdrawn decisions', () => {
-  const brief = buildCompileBrief({item:{id:'item-synthetic',fields:{autoid:'case-a',title:'合成裁定',recomposition:{receipt:`rec:${'b'.repeat(64)}`,record:{case:{id:'case-a'},atoms:[],sources:{states:[]},expectation_slots:[]}}}}, index:'0', knowledge:{root:'a'.repeat(64),nodes:new Map(),lines:new Map(),parameters:new Map()},policy:null,createdAt:'2026-01-01T00:00:00.000Z'})!;
+  const brief = buildCompileBrief({item:{id:'item-synthetic',fields:{autoid:'case-a',title:'合成裁定',recomposition:{receipt:`rec:${'b'.repeat(64)}`,record:{schema:'recompose-record@2',test_case_identifier:{id:'case-a'},traceability:{source_atoms:[]},preconditions:[],expected_results:{slots:[]},test_inputs:{actions:[]},open_issues:[]}}}}, index:'0', knowledge:{root:'a'.repeat(64),nodes:new Map(),lines:new Map(),parameters:new Map()},policy:null,createdAt:'2026-01-01T00:00:00.000Z'})!;
   const original = JSON.stringify(brief);
   const current = withScopeUserRulings(brief,[{target:'case-a',ruling:'使用者决定：按原话重写'}],'cards/current.md');
   assert.deepEqual(current.task.user_rulings,[{source:'cards/current.md',target:'case-a',ruling:'使用者决定：按原话重写',from_scope:true}]);

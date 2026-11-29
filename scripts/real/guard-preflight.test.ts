@@ -29,11 +29,21 @@ function installSkills(home: string): void {
   const ccDst = join(home, 'skills/case-compile');
   mkdirSync(join(ccDst, 'tools'), { recursive: true });
   mkdirSync(join(ccDst, 'agents'), { recursive: true });
+  mkdirSync(join(ccDst, 'workflows'), { recursive: true });
   writeFileSync(join(ccDst, 'SKILL.md'), readFileSync(join(ccSrc, 'SKILL.md')));
   cpSync(join(ccSrc, 'tools'), join(ccDst, 'tools'), { recursive: true });
-  for (const name of ['compile-writer.md', 'compile-fidelity.md', 'compile-recomposer.md', 'compile-attributor.md']) {
+  writeFileSync(join(ccDst, 'workflows/compile-flow.commands.json'), readFileSync(join(ccSrc, 'workflows/compile-flow.commands.json')));
+  for (const name of ['compile-writer.md', 'compile-recomposer.md']) {
     const src = join(ccSrc, 'agents', name);
     if (existsSync(src)) writeFileSync(join(ccDst, 'agents', name), readFileSync(src));
+  }
+  for (const name of ['case-fidelity', 'failure-attribution']) {
+    const src = join(REPO_ROOT, 'packs/skill', name), dst = join(home, 'skills', name);
+    mkdirSync(join(dst, 'tools'), { recursive: true });
+    mkdirSync(join(dst, 'agents'), { recursive: true });
+    writeFileSync(join(dst, 'SKILL.md'), readFileSync(join(src, 'SKILL.md')));
+    cpSync(join(src, 'tools'), join(dst, 'tools'), { recursive: true });
+    cpSync(join(src, 'agents'), join(dst, 'agents'), { recursive: true });
   }
 
   const plumbSrc = join(REPO_ROOT, 'packs/skill/plumb');
@@ -41,6 +51,12 @@ function installSkills(home: string): void {
   mkdirSync(join(plumbDst, 'tools'), { recursive: true });
   writeFileSync(join(plumbDst, 'SKILL.md'), readFileSync(join(plumbSrc, 'SKILL.md')));
   cpSync(join(plumbSrc, 'tools'), join(plumbDst, 'tools'), { recursive: true });
+
+  const cmdSrc = join(REPO_ROOT, 'packs/skill/command-tools');
+  const cmdDst = join(home, 'skills/command-tools');
+  mkdirSync(join(cmdDst, 'tools'), { recursive: true });
+  writeFileSync(join(cmdDst, 'SKILL.md'), readFileSync(join(cmdSrc, 'SKILL.md')));
+  cpSync(join(cmdSrc, 'tools'), join(cmdDst, 'tools'), { recursive: true });
 
   const rcSrc = join(ccSrc, 'recompose');
   const rcDst = join(home, 'skills/recompose');
@@ -215,7 +231,7 @@ test('preflight checks the commands the task files hand to subagents', () => {
     const fresh = runPreflight(home);
     assert.equal(fresh.ok, true, fresh.mismatches.map((m) => `${m.name} ${m.reason ?? ''}`).join('\n'));
     const taskFileCases = fresh.results.filter((r) => r.name.startsWith('任务文件'));
-    for (const script of ['case-compile/tools/check-plan.ts', 'case-compile/tools/cmd-lookup.ts', 'recompose/tools/check-record.ts']) {
+    for (const script of ['case-compile/tools/check-plan.ts', 'case-compile/tools/contract-lookup.ts', 'command-tools/tools/cmd-lookup.ts', 'recompose/tools/check-record.ts']) {
       assert.ok(taskFileCases.some((r) => r.name.includes(script) && r.want === 'allow' && r.ok), `${script}: ${taskFileCases.map((r) => r.name).join('; ')}`);
     }
 
@@ -368,9 +384,6 @@ test('preflight discovers plumb tools under tools/ and validates skills-profile 
     const report = runPreflight(home);
     assert.equal(report.ok, true, report.mismatches.map((m) => `${m.name} want=${m.want} got=${m.got} ${m.reason ?? ''}`).join('\n'));
     assert.ok(report.results.some((r) => /plumb\/SKILL\.md.*tools\/plumb\.ts'? models/.test(r.name) && r.want === 'allow' && r.ok));
-    assert.ok(report.results.some((r) => /fidelity-plumb\.ts/.test(r.name) && r.want === 'allow' && r.ok));
-    assert.ok(report.results.some((r) => /cmd-select-plumb\.ts/.test(r.name) && r.want === 'allow' && r.ok));
-    assert.ok(report.results.some((r) => /cmd-verify-plumb\.ts/.test(r.name) && r.want === 'allow' && r.ok));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -395,6 +408,28 @@ test('preflight validates settings.json hooks.PreToolUse and custom mcpServers k
     const report = runPreflight(home);
     assert.equal(report.ok, true, report.mismatches.map((m) => `${m.name} want=${m.want} got=${m.got} ${m.reason ?? ''}`).join('\n'));
     assert.ok(report.results.some((r) => r.name === '必拒：释放预订' && r.want === 'deny' && r.ok));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('preflight validates workflows/*.commands.json against .cli.json and fails on drift', () => {
+  const dir = scratch('workflow-commands');
+  try {
+    const home = makeHome(dir, 'ops', 'home');
+    const clean = runPreflight(home);
+    assert.equal(clean.ok, true, clean.mismatches.map((m) => `${m.name}: ${m.reason ?? ''}`).join('\n'));
+    assert.ok(clean.results.some((r) => r.name.includes('compile-flow.commands.json#open-compile-plumb') && r.ok));
+    assert.ok(clean.results.some((r) => r.name.includes('compile-flow.commands.json#pipeline-checkpoint') && r.ok));
+
+    const declPath = join(home, 'skills/case-compile/tools/open-compile.cli.json');
+    const decl = JSON.parse(readFileSync(declPath, 'utf8')) as { options: Array<{ name: string }>; forms: Array<{ pairs: Array<{ name: string }> }> };
+    decl.options = decl.options.filter((o) => o.name !== 'autoid');
+    decl.forms = decl.forms.map((f) => ({ ...f, pairs: f.pairs.filter((p) => p.name !== 'autoid') }));
+    writeFileSync(declPath, JSON.stringify(decl));
+    const drifted = runPreflight(home);
+    assert.equal(drifted.ok, false);
+    assert.ok(drifted.mismatches.some((m) => m.name.includes('open-compile-plumb') && /--autoid/.test(m.reason ?? '')));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

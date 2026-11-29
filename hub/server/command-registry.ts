@@ -18,6 +18,7 @@ import { variableCommand, namedSecretCommand, VAR_USAGE } from './variables.ts';
 import { maskCommand, MASK_USAGE } from './cli-mask.ts';
 import { executorCommand, jobCommand, EXECUTOR_USAGE, JOB_USAGE, bedCommand, BED_USAGE } from './cli-job.ts';
 import { traceCommand, TRACE_USAGE } from './cli-trace.ts';
+import { componentCommand, COMPONENT_USAGE } from './cli-component.ts';
 import { commandParameterHelp } from './command-parameters.ts';
 type BuiltinHandler = (args: readonly string[], ctx: CliContext, options: CliOptions) => Promise<number>;
 type AdminHandler = (session: Session, args: readonly string[]) => Promise<number>;
@@ -25,7 +26,7 @@ interface CommandMetadata { name: string; summary: string; bridge: boolean; step
 const builtins: { name: string; help: string[]; handler: BuiltinHandler; bridge: boolean }[] = [
   { name: 'reset', help: [resetUsage()], handler: (args, _ctx, options) => import('./cli-reset.ts').then(module => module.dispatchReset(args, options)), bridge: false },
   { name: 'serve', help: [`  ${SERVE_USAGE}`], handler: (args, _ctx, options) => import('./main.ts').then(module => module.serve(args, options)), bridge: false },
-  { name: 'user', help: [`  user create <名字> [--role ${PERMISSION_ROLE.join('|')}]   建用户；还没有管理员时先用 --role admin 建第一位管理员（省略名字时为 ${DEFAULT_ADMIN_NAME}），并只显示一次它的令牌`, '  user list [--json]                           列出用户（JSON 不含密码摘要或令牌）', '  user disable|enable <用户>                    停用或恢复一个账号（停用立即生效）', '  user rename <用户> <新名字>                    给账号改名；记录按成员编号引用账号，改名后登录和 --as 用新名字', '  user delete <成员编号> [--dry-run] [--json]    先检查清除范围；按显示的确认命令永久删除，失败后重试同一操作', '  user password-reset <用户>                   重置初始密码，只显示一次；首次登录须修改，控制台会话立即失效', '  user invite <用户>                            签发邀请码（24 小时内有效，仅可使用一次，只显示这一次）：成员的 Circle 经标准授权连接时，在授权页输入它'], handler: (args, ctx, options) => import('./cli.ts').then(module => module.userCommand(args, ctx, options)), bridge: true },
+  { name: 'user', help: [`  user create <名字> [--role ${PERMISSION_ROLE.join('|')}]   建用户；还没有管理员时先用 --role admin 建第一位管理员（省略名字时为 ${DEFAULT_ADMIN_NAME}），并只显示一次它的令牌`, '  user list [--json]                           列出用户（JSON 不含密码摘要或令牌）', '  user disable|enable <用户>                    停用或恢复一个账号（停用立即生效）', '  user rename <用户> <新名字>                    给账号改名；记录按成员编号引用账号，改名后登录和 --as 用新名字', `  user set-role <用户> <${PERMISSION_ROLE.join('|')}>          改用户角色（不吊销现有会话与令牌，下一次请求按新角色鉴权）`, '  user delete <成员编号> [--dry-run] [--json] [--handover-to <管理员>]  先检查清除范围和交接对象；按显示的确认命令永久删除，失败后重试同一操作', '  user password-reset <用户>                   重置初始密码，只显示一次；首次登录须修改，控制台会话立即失效', '  user invite <用户>                            签发邀请码（24 小时内有效，仅可使用一次，只显示这一次）：成员的 Circle 经标准授权连接时，在授权页输入它'], handler: (args, ctx, options) => import('./cli.ts').then(module => module.userCommand(args, ctx, options)), bridge: true },
   { name: 'token', help: ['  token issue <用户> [--label <标签>] [--raw]    签发令牌，令牌只显示这一次；--raw 时标准输出上只有令牌和换行，确认写到标准错误', '  token revoke <令牌编号>                        撤销令牌（立即生效）', '  token list [<用户>]                           列出令牌（不显示令牌值）'], handler: (args, ctx, options) => import('./cli.ts').then(module => module.tokenCommand(args, ctx, options)), bridge: true },
   { name: 'logs', help: ['  logs export [--from <时间>] [--to <时间>] [--user <用户>] [--tool <工具>] [--run <运行>] [--out <文件>] [--as <管理员>]   导出调用日志（JSON Lines）'], handler: (args, ctx, options) => import('./cli.ts').then(module => module.logsCommand(args, ctx, options)), bridge: false },
   { name: 'local-tools', help: [`  ${LOCAL_TOOLS_USAGE}`], handler: (args, ctx) => localToolsCommand(args, ctx.io), bridge: false },
@@ -40,7 +41,7 @@ const administrative: { name: string; summary: string; handler: AdminHandler; br
   { name: 'export', summary: EXPORT_USAGE, handler: (session, args) => import('./cli-apply.ts').then(module => module.exportCommand(session, args)) },
 {name:'share',summary:SHARE_USAGE.slice('share '.length),handler: (session,args) => import('./cli-admin.ts').then(module => module.sharingCommand(session,args))},
   {name:'unshare',summary:UNSHARE_USAGE.slice('unshare '.length),handler:(session,args)=>import('./cli-admin.ts').then(module=>module.sharingCommand(session,args,true))},
-  {name:'records',summary:'verify [--kind <记录类型>] [--vault]（核存储摘要，可选核验密钥库解密，不输出正文）',handler: (session,args) => import('./cli-admin.ts').then(module => module.recordsCommand(session,args))},
+  {name:'records',summary:'verify [--kind <记录类型>] [--vault] [--shape]（核存储摘要；--vault 核验密钥库解密；--shape 核对升级后各类记录读成现行形状，旧记录读时换算，只读；都不输出正文）',handler: (session,args) => import('./cli-admin.ts').then(module => module.recordsCommand(session,args))},
   { name: 'executor', summary: EXECUTOR_USAGE, bridge: true, handler: executorCommand },
   { name: 'job', summary: JOB_USAGE, handler: jobCommand },
   { name: 'bed', summary: BED_USAGE, bridge: true, handler: bedCommand },
@@ -51,10 +52,11 @@ const administrative: { name: string; summary: string; handler: AdminHandler; br
   { name: 'secret', reserved: '管理密钥库条目', bridge: true, summary: SECRET_USAGE.slice('secret '.length), handler: namedSecretCommand },
   { name: 'original', summary: ORIGINAL_USAGE.slice('original '.length), handler: (session,args) => import('./cli-admin.ts').then(module => module.originalCommand(session,args)) },
   { name: 'lease', summary: LEASE_USAGE.slice('lease '.length), bridge: true, handler: (session,args) => import('./cli-admin.ts').then(module => module.leaseCommand(session,args)) },
-  { name: 'bot', summary: 'set | test | disable | identity-set | identity-remove | identity-unbind <用户> [--issuer <issuer>] | channel-set | channel-remove | channel-start | channel-stop', bridge: true, handler: (session, args) => import('./cli-admin.ts').then(module => module.botCommand(session, args)) },
+  { name: 'bot', summary: 'set | test | disable | scope <all|selected> | limit <1..64> | member-enable <用户> | member-disable <用户> | identity-set | identity-remove | identity-unbind <用户> [--issuer <issuer>] | channel-set | channel-remove | channel-start | channel-stop', bridge: true, handler: (session, args) => import('./cli-admin.ts').then(module => module.botCommand(session, args)) },
   { name: 'knowledge', reserved: '读取和管理知识树', bridge: true, summary: KNOWLEDGE_USAGE.slice('knowledge '.length), handler: knowledgeCommand },
   { name: 'team', reserved: '管理团队', bridge: true, summary: TEAM_USAGE.slice('team '.length), handler: teamCommand },
   { name: 'trace', summary: TRACE_USAGE.slice('trace '.length), handler: traceCommand },
+  { name: 'component', summary: COMPONENT_USAGE.slice('component '.length), handler: componentCommand },
   { name: 'doc', summary: commandParameterHelp('doc.put').slice('doc '.length) + ' | list | show <名字>', bridge: true, handler: (session,args) => import('./cli-admin.ts').then(module => module.docCommand(session,args)) },
   { name: 'init-admin', reserved: '初始化管理员', summary: INIT_ADMIN_USAGE.slice('init-admin '.length), handler: (session,args) => import('./cli-admin.ts').then(module => module.initAdminCommand(session,args)) },
   { name: 'operator-token', reserved: '管理操作令牌', summary: OPERATOR_TOKEN_USAGE.slice('operator-token '.length), handler: (session,args) => import('./cli-admin.ts').then(module => module.operatorTokenCommand(session,args)) },

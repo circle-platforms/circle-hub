@@ -70,16 +70,16 @@ export function reviewScopeSubject(input: unknown): unknown {
 
 export function captureReviewScope(input: unknown, pack: string): CheckOutcome[] {
   const subject = isRecord(input) && isRecord(input.subject) ? input.subject : {};
-  if (subject.conflict === true) return [{ verdict: 'refute', code: `${pack}.scope_conflict`, statement: '同一次运行有多份整份识别范围，不能选择其中一份充当完整覆盖', grounds: [], tier: 'blocking' }];
+  if (subject.conflict === true) return [{ verdict: 'fail', code: `${pack}.scope_conflict`, statement: '同一次运行有多份整份识别范围，不能选择其中一份充当完整覆盖', grounds: [], tier: 'blocking' }];
   const scope = readReviewScope(subject.scope);
   if (scope === null) return [{
-    verdict: 'unknown', reason: 'check_error', tier: 'blocking', grounds: [],
+    verdict: 'error', reason: 'check_error', tier: 'blocking', grounds: [],
     missing: '初评投影冻结的完整用例识别范围；下一步：使用当前评审包重新初评、独立复核，再开始终稿',
     statement: '缺少可核验的完整用例识别范围，不能把已有块当作整份覆盖',
     data: { pack },
   }];
   return [{
-    verdict: 'support', tier: 'blocking', grounds: [`src:${scope.source}/kityminder@1/i/0`],
+    verdict: 'pass', tier: 'blocking', grounds: [`src:${scope.source}/kityminder@1/i/0`],
     statement: `已冻结整份 ${scope.expected.length} 个预期条目及本块 ${scope.selected.length} 个条目的识别范围`,
     data: { review_scope: scope },
   }];

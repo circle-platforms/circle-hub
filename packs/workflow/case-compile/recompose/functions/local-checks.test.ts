@@ -95,20 +95,20 @@ test('the limits of the Hub\'s selection are the local runner\'s, with the Hub\'
 });
 
 test('what the local runner makes of a function\'s output is what the Hub\'s runCheck makes of it', async () => {
-  const good = { verdict: 'support', statement: '核对通过', grounds: [], tier: 'blocking' };
-  const unknown = { verdict: 'unknown', reason: 'missing_input', missing: '缺一件事', statement: '缺一件事', grounds: [], tier: 'blocking' };
-  const refuted = { verdict: 'refute', code: 'recompose.atom_dropped', statement: '少了命令', grounds: [], tier: 'blocking' };
+  const good = { verdict: 'pass', statement: '核对通过', grounds: [], tier: 'blocking' };
+  const unknown = { verdict: 'inconc', reason: 'missing_input', missing: '缺一件事', statement: '缺一件事', grounds: [], tier: 'blocking' };
+  const refuted = { verdict: 'fail', code: 'recompose.atom_dropped', statement: '少了命令', grounds: [], tier: 'blocking' };
   for (const [name, output] of [
-    ['support, unknown and refute with a code of the pack', [good, unknown, refuted]],
-    ['a refutation without a code', [{ ...refuted, code: undefined }]],
-    ['a code on an outcome that does not refute', [{ ...good, code: 'recompose.atom_dropped' }]],
-    ['an unknown without the missing fact', [{ ...unknown, missing: undefined }]],
-    ['an unknown without a reason', [{ ...unknown, reason: undefined }]],
-    ['a reason on an outcome that is not unknown', [{ ...good, reason: 'missing_input' }]],
+    ['pass, inconc and fail with a code of the pack', [good, unknown, refuted]],
+    ['a failure without a code', [{ ...refuted, code: undefined }]],
+    ['a code on an outcome that does not fail', [{ ...good, code: 'recompose.atom_dropped' }]],
+    ['an inconclusive outcome without the missing fact', [{ ...unknown, missing: undefined }]],
+    ['an inconclusive outcome without a reason', [{ ...unknown, reason: undefined }]],
+    ['a reason on an outcome that is not inconc', [{ ...good, reason: 'missing_input' }]],
     ['a code of another pack', [{ ...refuted, code: 'other.atom_dropped' }]],
     ['a code of the core', [{ ...refuted, code: 'core.quote.mismatch' }]],
     ['no outcome at all', []],
-    ['not a list', { verdict: 'support' }],
+    ['not a list', { verdict: 'pass' }],
   ] as const) {
     const hub = await runCheck(
       { id: 'record', function: { module: 'functions/recompose-check.ts', export: 'checkRecomposition' }, tier: 'blocking', basis: 'Declared structure and exact source identities' },
@@ -133,29 +133,40 @@ test('the context the local runner gives the checks is the Hub\'s runContextOf o
 });
 
 test('a value outside the pack\'s record schema is found where it is, with what the schema allows', () => {
+  const ref = 'src:' + 'a'.repeat(64) + '/x';
   const record = {
-    schema: 'recompose-record@1',
-    case: { id: 'c1', source_ref: 'src:' + 'a'.repeat(64), node: 'n/1' },
-    contract: { intent: { text: 'i', quote_ref: 'src:' + 'a'.repeat(64) + '/x', verbatim: true }, method: { kind: 'declared', text: 't', sources: ['s'], basis: 'b' }, expectation: { text: 'e', quote_ref: 'src:' + 'a'.repeat(64) + '/y', verbatim: true } },
-    expectation_slots: [{ slot: 'e1', atom: 'a2', knowledge_location: 'has_verification_knowledge', evidence: [], proposal: null }],
-    coverage: { author_atoms: ['a1'], mapped: { a1: ['e1'] }, unmapped: [] },
-    atoms: [{ id: 'a1', kind: 'action', text: 'x', quote_ref: 'src:' + 'a'.repeat(64) + '/x', span: [0, 1] }],
-    sources: { governing: [], candidates: [], states: [{ atom: 'a1', state: 'settled', adjudicated_by: null, reason: 'r', exit: { action: 'a', object: 'o', owner: 'w', due: 'd' } }] },
-    ledgers: { original: [{ atom: 'a1', text: 'x', quote_ref: 'src:' + 'a'.repeat(64) + '/x', span: [0, 1] }], adapted: [], concretizations: [], rebindings: [] },
-    status: 'complete',
-    unknowns: [],
+    schema: 'recompose-record@2',
+    test_case_identifier: { id: 'c1', source_ref: 'src:' + 'a'.repeat(64), node: 'n/1' },
+    test_objective: { text: 'i', quote_ref: ref, verbatim: true },
+    traceability: {
+      source_atoms: [{ id: 'a1', kind: 'action', text: 'x', quote_ref: ref, span: [0, 1] }],
+      coverage: { author_atoms: ['a1'], mapped: { a1: ['e1'] }, unmapped: [] },
+      governing_sources: [],
+      candidates: [],
+      requirement_refs: ['s'],
+    },
+    preconditions: [{ id: 'pre-a1', atom_id: 'a1', summary: 'r', status: 'declared', source_refs: [], adjudication_state: 'settled', adjudicated_by: null, exit: { action: 'a', object: 'o', owner: 'w', due: 'd' } }],
+    test_inputs: { actions: [{ atom_id: 'a1', text: 'x', quote_ref: ref, span: [0, 1], parameter_bindings: [] }] },
+    expected_results: {
+      statement: { text: 'e', quote_ref: 'src:' + 'a'.repeat(64) + '/y', verbatim: true },
+      method: { kind: 'declared', text: 't', sources: ['s'], basis: 'b' },
+      slots: [{ slot_id: 'e1', atom_id: 'a2', knowledge_location: 'has_verification_knowledge', evidence_refs: [], proposal: null }],
+    },
+    postconditions: [{ action_atom_id: 'a1', policy_expectation: 'unknown', source_refs: [] }],
+    status: 'pass',
+    open_issues: [],
   };
   assert.deepEqual(shapeIssues(SHAPE, record), []);
   const bad = structuredClone(record) as Row;
-  bad.expectation_slots[0].knowledge_location = 'unspecified';
-  delete bad.sources.states[0].reason;
-  bad.unknowns = [{ missing: 'm', owner: 'someone' }];
+  bad.expected_results.slots[0].knowledge_location = 'unspecified';
+  delete bad.preconditions[0].summary;
+  bad.open_issues = [{ missing: 'm', owner: 'someone' }];
   bad.status = 7;
   const issues = shapeIssues(SHAPE, bad);
-  assert.deepEqual(issues.map((issue) => issue.pointer).sort(), ['/expectation_slots/0/knowledge_location', '/sources/states/0/reason', '/status', '/unknowns/0/owner']);
-  const slot = issues.find((issue) => issue.pointer === '/expectation_slots/0/knowledge_location')!;
+  assert.deepEqual(issues.map((issue) => issue.pointer).sort(), ['/expected_results/slots/0/knowledge_location', '/open_issues/0/owner', '/preconditions/0/summary', '/status']);
+  const slot = issues.find((issue) => issue.pointer === '/expected_results/slots/0/knowledge_location')!;
   assert.equal(slot.found, '写的是 "unspecified"');
   assert.equal(slot.expected, '"has_verification_knowledge" | "recomposable_from_elsewhere" | "genuinely_missing"');
-  assert.equal(issues.find((issue) => issue.pointer === '/unknowns/0/owner')!.found, '多了这个字段');
-  assert.equal(issues.find((issue) => issue.pointer === '/sources/states/0/reason')!.found, '缺这一项');
+  assert.equal(issues.find((issue) => issue.pointer === '/open_issues/0/owner')!.found, '多了这个字段');
+  assert.equal(issues.find((issue) => issue.pointer === '/preconditions/0/summary')!.found, '缺这一项');
 });

@@ -132,3 +132,31 @@ test('each endpoint request is logged without raw paths file contents or tokens'
   const count = calls.length; await get('/local-tools/fixture-tools@10.6.0/tools/fixture.ts'); assert.equal(calls.length, count + 1);
   const last = calls.at(-1)!; assert.equal(last.tool, 'local-tools'); const args = JSON.stringify(last.arguments); assert.ok(!args.includes('fixture') && !args.includes('export')); assert.match(args, /sha256/); assert.ok(!JSON.stringify(calls).includes('fixture-token'));
 });
+
+test('immutable Cache-Control, If-None-Match 304, and Accept gzip bundle negotiation honor authz and integrity', async () => {
+  const { unpackTarGz } = await import('./archive.ts');
+  const jsonRes = await get('/local-tools/fixture-tools@10.6.0', 'GET', 'fixture-token', { accept: '*/*' });
+  assert.equal(jsonRes.status, 200);
+  assert.equal(jsonRes.headers['content-type'], 'application/json');
+  assert.equal(jsonRes.headers.vary, 'accept');
+  assert.equal(jsonRes.headers['cache-control'], 'private, max-age=31536000, immutable');
+  const hitJson = await get('/local-tools/fixture-tools@10.6.0', 'GET', 'fixture-token', { 'if-none-match': String(jsonRes.headers.etag) });
+  assert.equal(hitJson.status, 304); assert.equal(hitJson.bytes.length, 0);
+  assert.equal(hitJson.headers.etag, jsonRes.headers.etag);
+  assert.equal(hitJson.headers['cache-control'], 'private, max-age=31536000, immutable');
+  assert.equal(hitJson.headers.vary, 'accept');
+  assert.equal(calls.at(-1)?.callResult, 'ok');
+  const gz = await get('/local-tools/fixture-tools@10.6.0', 'GET', 'fixture-token', { accept: 'application/gzip, application/json;q=0.9' });
+  assert.equal(gz.status, 200); assert.equal(gz.headers['content-type'], 'application/gzip');
+  assert.equal(gz.headers.vary, 'accept'); assert.notEqual(gz.headers.etag, jsonRes.headers.etag);
+  assert.equal(gz.headers['content-digest'], digestHeader(gz.bytes));
+  const gzAgain = await get('/local-tools/fixture-tools@10.6.0', 'GET', 'fixture-token', { accept: 'application/gzip' });
+  assert.deepEqual(gzAgain.bytes, gz.bytes);
+  const unpacked = unpackTarGz(gz.bytes, 1024 * 1024);
+  assert.deepEqual([...unpacked.keys()], ['pack.json', 'product.json', 'tools/fixture.ts']);
+  assert.deepEqual(unpacked.get('tools/fixture.ts'), content);
+  assert.equal((await get('/local-tools/fixture-tools@10.6.0', 'GET', 'fixture-token', { accept: 'application/gzip', 'if-none-match': String(jsonRes.headers.etag) })).status, 200);
+  assert.equal((await get('/local-tools/fixture-tools@10.6.0', 'GET', 'fixture-token', { accept: 'application/gzip', 'if-none-match': String(gz.headers.etag) })).status, 304);
+  assert.equal((await get('/local-tools/fixture-tools@10.6.0', 'GET', null, { 'if-none-match': String(jsonRes.headers.etag) })).status, 401);
+  assert.equal((await get('/local-tools/fixture-tools@10.6.0?format=tar.gz', 'GET', 'fixture-token', { accept: 'application/gzip' })).status, 404);
+});

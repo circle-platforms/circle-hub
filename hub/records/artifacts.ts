@@ -537,13 +537,68 @@ export class RecordArtifacts implements Artifacts {
     return { id: String(row.id), role: isAdmin(row) ? 'admin' : 'user' };
   }
 
+  async markPrivateMember(owner: string, runId: string, artifactDigests: readonly string[], at: string, tx?: Transaction): Promise<void> {
+    if (!USER_ID.test(owner)) throw new TypeError('private member owner must be a user id');
+    const unique = [...new Set(artifactDigests.filter((d) => isSha256(d)))];
+    for (const digest of unique) {
+      const packScoped = await this.#db.query(
+        "SELECT 1 FROM records WHERE digest = $1 AND kind = 'source_artifact' AND jsonb_array_length(COALESCE((body::jsonb)->'visibility'->'packs', '[]'::jsonb)) > 0 LIMIT 1",
+        [digest],
+        tx,
+      );
+      if (packScoped.rows.length > 0) continue;
+      await this.#db.query(
+        'INSERT INTO private_member_artifacts (artifact, owner, run_id, created_at) VALUES ($1, $2, $3, $4) ON CONFLICT (artifact) DO NOTHING',
+        [digest, owner, runId, at],
+        tx,
+      );
+    }
+  }
+
+  async isPrivateMemberArtifact(digest: string): Promise<boolean> {
+    if (!isSha256(digest)) return false;
+    return (await this.#privateOwner(digest)) !== null;
+  }
+
+  async #privateOwner(digest: string): Promise<string | null> {
+    const row = (await this.#db.query<{ owner: string }>('SELECT owner FROM private_member_artifacts WHERE artifact = $1', [digest])).rows[0];
+    return row ? String(row.owner) : null;
+  }
+
+  async #isTeamSharedSource(artifact: SourceArtifact, owner: string): Promise<boolean> {
+    const hit = await this.#db.query(
+      "SELECT 1 FROM records WHERE kind = 'knowledge_space_source' AND (body::jsonb)->>'space' = 'team' AND (body::jsonb)->>'sha256' = $1 AND ((body::jsonb)->>'artifact' = $2 OR (body::jsonb)->>'by' = $3) LIMIT 1",
+      [artifact.body.sha256, artifact.digest, owner],
+    );
+    return hit.rows.length > 0;
+  }
+
   /** B02 R[3] for one record; a share names this record, not the bytes, so other uploads of the same bytes stay private. */
   async #mayRead(viewer: Viewer, artifact: SourceArtifact): Promise<boolean> {
     const visibility = artifact.body.visibility;
-    if (visibility.readers.includes(viewer.id)) return true;
-    if (visibility.admins && isAdmin(viewer)) return true;
+    const isAuthorOrPersonal = artifact.body.author.user === viewer.id || artifact.body.personal_scope?.owner === viewer.id;
+    // Author uploads, personal-space files, and non-admin connector reads cannot be hidden by private_member_artifacts; avoid per-read SQL on the hot path.
+    if (visibility.readers.includes(viewer.id) && (isAuthorOrPersonal || (!isAdmin(viewer) && 'read' in artifact.body.origin))) {
+      return true;
+    }
+    let checkedPrivate = false;
+    const isPrivateRestricted = async (): Promise<boolean> => {
+      checkedPrivate = true;
+      if (isAuthorOrPersonal || visibility.packs.length > 0) return false;
+      const privateOwner = await this.#privateOwner(artifact.digest);
+      if (privateOwner === null || privateOwner === viewer.id) return false;
+      if (visibility.shareable && (await this.#authorizations.isSharedWith(viewer.id, artifactShareKey(artifact)))) return false;
+      return !(await this.#isTeamSharedSource(artifact, privateOwner));
+    };
+    if (visibility.readers.includes(viewer.id)) return !(await isPrivateRestricted());
+    if (visibility.admins && isAdmin(viewer)) return !(await isPrivateRestricted());
     for (const pack of visibility.packs) if (await this.#authorizations.canUse(viewer.id, pack)) return true;
-    return visibility.shareable && (await this.#authorizations.isSharedWith(viewer.id, artifactShareKey(artifact)));
+    if (visibility.shareable && (await this.#authorizations.isSharedWith(viewer.id, artifactShareKey(artifact)))) return true;
+    if (artifact.body.personal_scope === undefined && !checkedPrivate && visibility.packs.length === 0) {
+      const privateOwner = await this.#privateOwner(artifact.digest);
+      if (privateOwner !== null) return this.#isTeamSharedSource(artifact, privateOwner);
+    }
+    return false;
   }
 
   /**

@@ -89,9 +89,9 @@ test('a work class declared by the workflow reaches both summaries as its defaul
   }
 });
 
-test('the dynamic layer shows its observed distribution beside the terminal', () => {
-  assert.equal(terminalLabel({ layer: 'dynamic', terminal: 'pass' }), '通过');
-  assert.equal(terminalLabel({ layer: 'dynamic', terminal: 'pass', observation: '3/3 次未见失败' }), '通过（3/3 次未见失败）');
-  assert.equal(terminalLabel({ layer: 'dynamic', terminal: 'fail', observation: '间歇：3 次里 1 次失败（第 2 次）' }), `失败（间歇：3 次里 1 次失败（第 2 次））`);
-  assert.equal(terminalLabel({ layer: 'static', terminal: 'pass', observation: '不该出现在静态层' }), '通过', 'a static layer keeps its own label');
+test('the dynamic layer shows its observed distribution beside the verdict', () => {
+  assert.equal(terminalLabel({ layer: 'dynamic', verdict: 'pass' }), '通过');
+  assert.equal(terminalLabel({ layer: 'dynamic', verdict: 'pass', observation: '3/3 次未见失败' }), '通过（3/3 次未见失败）');
+  assert.equal(terminalLabel({ layer: 'dynamic', verdict: 'fail', observation: '间歇：3 次里 1 次失败（第 2 次）' }), `不通过（间歇：3 次里 1 次失败（第 2 次））`);
+  assert.equal(terminalLabel({ layer: 'static', verdict: 'pass', observation: '不该出现在静态层' }), '通过', 'a static layer keeps its own label');
 });

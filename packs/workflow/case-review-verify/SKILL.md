@@ -42,7 +42,7 @@ description: 作为独立复核方在另一会话用不同模型族核对 case-r
 
 ## 3. 结论与等级（跨条目主张，只写一条）
 
-`{"nature": "judgment", "statement": "结论理由：……；对初评等级的质疑：……", "grounds": ["<你核对过的引用>"], "code": "PASS", "rank": "P3"}`
+`{"epistemic": "model_judgment", "statement": "结论理由：……；对初评等级的质疑：……", "grounds": ["<你核对过的引用>"], "code": "PASS", "rank": "P3"}`
 
 - **PASS**：初评基本正确，没有补充重要问题。不能有被推翻的发现、需要修正的 partial、新发现，等级不能改；每条初评发现都有处置；并且至少要有一段你自己从被复核脑图里逐字引用的原文（位置和根据只是引用，照抄初评的引文也不算：引一段初评没有引过的原文，例如用例的期望结果）。
 - **PARTIAL**：基本正确，但遗漏了问题、有初评发现被推翻或要修正（只是次要的），或等级偏松、偏紧：要有新发现、`refuted` 或 `partial` 的处置，或等级调整。需要修正即 PARTIAL，不能写 PASS。
@@ -91,7 +91,7 @@ Hub 按这些规则核对结论和处置是否一致，不一致会退回修复�
               }
             ],
             "data": {
-              "finding": "rec:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef#/partitions/delivered/0/requirements/0/claims/0"
+              "finding": "rec:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef#/partitions/accepted/0/requirements/0/claims/0"
             }
           },
           {
@@ -115,7 +115,7 @@ Hub 按这些规则核对结论和处置是否一致，不一致会退回修复�
   ],
   "cross_item": [
     {
-      "nature": "judgment",
+      "epistemic": "model_judgment",
       "statement": "结论理由：初评基本正确，但遗漏了反向用例，补充了一条新发现；对初评等级的质疑：初评 P2 合适",
       "grounds": [
         "src:48728fe18b2e89689f4aa1b00063fc3a3ef0c41744a32de6b12a449e01374d5f/kityminder@1/n/imyvp5mr10r6"
@@ -124,7 +124,7 @@ Hub 按这些规则核对结论和处置是否一致，不一致会退回修复�
       "rank": "P2"
     },
     {
-      "nature": "judgment",
+      "epistemic": "model_judgment",
       "statement": "补：探测间隔为 0 的反向用例；因为：只覆盖了上界外的 61；期望：提示参数超出范围 1-60",
       "grounds": ["src:48728fe18b2e89689f4aa1b00063fc3a3ef0c41744a32de6b12a449e01374d5f/kityminder@1/n/imyvp5mr10r6"],
       "code": "suggestion",

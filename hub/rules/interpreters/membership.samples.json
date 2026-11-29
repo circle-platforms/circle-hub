@@ -34,11 +34,11 @@
       },
       "expect": [
         {
-          "verdict": "support",
+          "verdict": "pass",
           "pointer": "/slots/findings/0/code"
         },
         {
-          "verdict": "support",
+          "verdict": "pass",
           "pointer": "/slots/findings/1/code"
         }
       ]
@@ -73,7 +73,7 @@
       },
       "expect": [
         {
-          "verdict": "support"
+          "verdict": "pass"
         }
       ]
     },
@@ -103,7 +103,7 @@
       },
       "expect": [
         {
-          "verdict": "support"
+          "verdict": "pass"
         }
       ]
     },
@@ -117,7 +117,7 @@
       },
       "expect": [
         {
-          "verdict": "support",
+          "verdict": "pass",
           "data": {
             "checked": 0
           }
@@ -151,7 +151,7 @@
       },
       "expect": [
         {
-          "verdict": "support"
+          "verdict": "pass"
         }
       ]
     },
@@ -183,7 +183,7 @@
       },
       "expect": [
         {
-          "verdict": "support"
+          "verdict": "pass"
         }
       ]
     },
@@ -217,7 +217,7 @@
       },
       "expect": [
         {
-          "verdict": "support",
+          "verdict": "pass",
           "data": {
             "value": "Ｆ－ＳＴＥＰ"
           }
@@ -243,10 +243,10 @@
       },
       "expect": [
         {
-          "verdict": "support"
+          "verdict": "pass"
         },
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "core.membership.not_in_set",
           "pointer": "/slots/findings/1/code"
         }
@@ -279,7 +279,7 @@
       },
       "expect": [
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "core.membership.not_in_set"
         }
       ]
@@ -314,7 +314,7 @@
       },
       "expect": [
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "core.membership.not_in_set"
         }
       ]

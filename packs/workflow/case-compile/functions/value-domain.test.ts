@@ -40,7 +40,7 @@ const catalogWith = (value_domains?: unknown): any => {
 };
 const flat = (...lines: string[]): PlanSlots => ({ bucket: 'bed-a', blocks: [], steps: lines.map((line) => ({ object: 'ORBIT_0', method: 'command', args: [line], keywords: {} })), expects: [], replacements: [] } as unknown as PlanSlots);
 const plan = (line: string, value_domains?: unknown) => planCommands(f.contract, f.profile, flat(line), catalogWith(value_domains));
-const refusals = (line: string, value_domains?: unknown) => plan(line, value_domains).problems.filter((problem) => problem.verdict === 'refute');
+const refusals = (line: string, value_domains?: unknown) => plan(line, value_domains).problems.filter((problem) => problem.verdict === 'fail');
 
 test('a host name excluded by the manual’s row is refused with its quotation and an unconfirmed model judgment', () => {
   const refused = refusals('demo host name a:b 60', [claim()]);
@@ -114,11 +114,11 @@ test('claims that disagree on a rule do not judge by it; the rules they agree on
 test('the refusal reaches the plan check of the pack as a refusal of the command, and the claims reach it through the check’s input', () => {
   const data = (line: string): any => ({ bucket: 'bed-a', blocks: [], steps: [{ object: 'ORBIT_0', method: 'command', args: [line], keywords: {} }], expects: [], replacements: [] });
   const check = (line: string, value_domains?: unknown) => { const input: any = f.subject(data(line)); input.subject.command_catalog = catalogWith(value_domains); return checkCommandsKnown(input); };
-  assert.deepEqual(check('demo show host a:b').map((one) => one.verdict), ['support']);
+  assert.deepEqual(check('demo show host a:b').map((one) => one.verdict), ['pass']);
   const refused = check('demo show host a:b', [claim({ commands: ['demo show host'] })]);
-  assert.deepEqual(refused.map((one) => one.verdict), ['refute']);
+  assert.deepEqual(refused.map((one) => one.verdict), ['fail']);
   assert.match(refused[0]!.statement, /命令“demo show host”的参数 host_name 的取值“a:b”不符合手册对这个参数的说明/);
-  assert.deepEqual(check('demo show host a.b', [claim({ commands: ['demo show host'] })]).map((one) => one.verdict), ['support']);
+  assert.deepEqual(check('demo show host a.b', [claim({ commands: ['demo show host'] })]).map((one) => one.verdict), ['pass']);
 
   const raw = (extra: Record<string, unknown>): any => {
     const slots = goodData();

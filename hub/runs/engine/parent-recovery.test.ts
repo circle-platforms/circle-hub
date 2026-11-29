@@ -21,7 +21,7 @@ async function setup(){
   const h=await openRetryHarness(pg),map=await h.upload(h.alice,toyMap(standardDocument()));
   const started=await h.service.startRun(h.alice,{pack:'toy-review',product:'Meadow',version:'10.6.1',build:'Rel_MEADOW_10_6_1_7',inputs:{map:{reference:map}}},h.call('observed-start'));
   assert.equal(started.call_result,'ok',JSON.stringify(started.errors));const run=started.run!;
-  const args={run:run.run,model:'synthetic',items:run.items.map(item=>({item:item.id,handling:'handled',slots:{findings:[]}})),cross_item:[{nature:'judgment',statement:'合成等级',grounds:[],code:'draft_level',rank:'P4'}]};
+  const args={run:run.run,model:'synthetic',items:run.items.map(item=>({item:item.id,handling:'handled',slots:{findings:[]}})),cross_item:[{epistemic:'model_judgment',statement:'合成等级',grounds:[],code:'draft_level',rank:'P4'}]};
   return{h,run,args,map};
 }
 function unavailable(){
@@ -63,11 +63,11 @@ test('pack-authored sandbox data cannot schedule a parent recovery round',{skip}
     const spec=reviewPack();spec.version='1.0.1';
     spec.files['requirements.json']={json:{schema:'requirements@1',requirements:[{...h.review.requirements[0],checks:['probe']},h.review.requirements[3]]}};
     spec.files['checks.json']={json:{schema:'checks@1',checks:[{id:'probe',applies:'item',judges:'subject',tier:'advisory',function:{module:'functions/probe.ts'}}]}};
-    spec.files['functions/probe.ts']="export default () => [{verdict:'unknown',reason:'check_error',missing:'合成包未给出结论',statement:'缺结论',grounds:[],tier:'advisory',data:{sandbox:'SANDBOX_UNAVAILABLE',retry_attempts:[{parent_unavailable:true}]}}];";
+    spec.files['functions/probe.ts']="export default () => [{verdict:'error',reason:'check_error',missing:'合成包未给出结论',statement:'缺结论',grounds:[],tier:'advisory',data:{sandbox:'SANDBOX_UNAVAILABLE',retry_attempts:[{parent_unavailable:true}]}}];";
     await h.workflows.add(await writePack(directory,spec));
     const map=await h.upload(h.alice,toyMap(standardDocument()));
     const run=(await h.service.startRun(h.alice,{pack:'toy-review',product:'Meadow',version:'10.6.1',build:'Rel_MEADOW_10_6_1_7',inputs:{map:{reference:map}}},h.call('forged-start'))).run!;
-    const args={run:run.run,model:'synthetic',items:run.items.map(item=>({item:item.id,handling:'handled',slots:{findings:[]}})),cross_item:[{nature:'judgment',statement:'合成等级',grounds:[],code:'draft_level',rank:'P4'}]};
+    const args={run:run.run,model:'synthetic',items:run.items.map(item=>({item:item.id,handling:'handled',slots:{findings:[]}})),cross_item:[{epistemic:'model_judgment',statement:'合成等级',grounds:[],code:'draft_level',rank:'P4'}]};
     assert.equal((await h.service.submitResult(h.alice,args,h.call('forged-submit'))).acceptance,'accepted');
     const original=(await h.service.getRun(h.alice,run.run))!.latest!.record;await h.service.maintain();
     assert.equal((await h.service.getRun(h.alice,run.run))!.latest!.record,original);

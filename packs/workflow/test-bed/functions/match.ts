@@ -150,7 +150,7 @@ export function matchNeed(
 
 /** No bed has the needed build. Per-bed fields stay as matchNeed wrote them; this is only the search-level unknown. */
 export interface UnmatchedBuild {
-  verdict: 'unknown';
+  verdict: 'inconc';
   missing: string;
   fix: string;
 }
@@ -206,7 +206,7 @@ export function unmatchedBuildExit(
   if (absent.length > 0) parts.push(`没有观察记录：${absent.join('、')}`);
   // A different build is not a different version line: say only what the devices last showed (D05 R[8]; decision 112).
   if (other.length > 0) parts.push(`最近一次观察到的是别的构建：${other.join('、')}`);
-  return { verdict: 'unknown', missing: parts.join('。'), fix: UNMATCHED_FIX };
+  return { verdict: 'inconc', missing: parts.join('。'), fix: UNMATCHED_FIX };
 }
 
 const TYPE_LABEL: Record<string, string> = {

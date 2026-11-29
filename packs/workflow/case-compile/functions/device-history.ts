@@ -16,7 +16,7 @@ export const HISTORY_REPLY_CHARS = 120;
 export const HISTORY_TOKEN_CHARS = 40;
 export const HISTORY_PASSED_COMMANDS_SHOWN = 40;
 
-export interface HistoryJob { job: string; plan_run: string | null; ended_at: string | null; outcome: string; rows: Array<{ item: string; dynamic_terminal: string }> | null }
+export interface HistoryJob { job: string; plan_run: string | null; ended_at: string | null; outcome: string; rows: Array<{ item: string; verdict: string }> | null }
 export interface HistoryRun { run: string; started_at: string | null; build: string | null; jobs: HistoryJob[] }
 export interface HubHistory { schema: 'run-history@1'; run: string; subjects: string[]; limit: number | null; complete: boolean; runs: HistoryRun[] }
 export interface HistoryReturn { run: string; dir: string | null; reason?: string }
@@ -42,8 +42,8 @@ export function parseHubHistory(value: unknown, run: string): HubHistory | null 
     const jobs: HistoryJob[] = [];
     for (const job of row.jobs) {
       if (!isRecord(job) || typeof job.job !== 'string' || !/^[0-9a-f]{64}$/.test(job.job) || typeof job.outcome !== 'string') return null;
-      if (job.rows !== null && (!Array.isArray(job.rows) || job.rows.some((r) => !isRecord(r) || typeof r.item !== 'string' || typeof r.dynamic_terminal !== 'string'))) return null;
-      jobs.push({ job: job.job, plan_run: text(job.plan_run), ended_at: text(job.ended_at), outcome: job.outcome, rows: job.rows === null ? null : (job.rows as Array<Record<string, unknown>>).map((r) => ({ item: String(r.item), dynamic_terminal: String(r.dynamic_terminal) })) });
+      if (job.rows !== null && (!Array.isArray(job.rows) || job.rows.some((r) => !isRecord(r) || typeof r.item !== 'string' || typeof r.verdict !== 'string'))) return null;
+      jobs.push({ job: job.job, plan_run: text(job.plan_run), ended_at: text(job.ended_at), outcome: job.outcome, rows: job.rows === null ? null : (job.rows as Array<Record<string, unknown>>).map((r) => ({ item: String(r.item), verdict: String(r.verdict) })) });
     }
     runs.push({ run: row.run, started_at: text(row.started_at), build: text(row.build), jobs });
   }
@@ -118,7 +118,7 @@ export function priorDeviceHistory(file: DeviceHistoryFile | null, autoid: strin
       const refused = here?.execution_refused ?? [], rejected = here?.syntax_rejected ?? [];
       entries.push({
         verification_run: run.run, plan_run: here?.plan_run ?? job.plan_run, build: run.build, ended_at: job.ended_at,
-        verdict: here?.verdict ?? said!.dynamic_terminal,
+        verdict: here?.verdict ?? said!.verdict,
         log: here?.log ?? null, sessions: here?.sessions ?? [], device_commands: here?.device_commands ?? null,
         execution_refused: { total: refused.length, shown: refused.slice(0, HISTORY_REFUSALS_SHOWN).map((row) => ({ command: cut(row.command, HISTORY_COMMAND_CHARS), reply: cut(row.reply.join(' / '), HISTORY_REPLY_CHARS) })) },
         syntax_rejected: { total: rejected.length, shown: rejected.slice(0, HISTORY_REFUSALS_SHOWN).map((row) => ({ command: cut(row.command, HISTORY_COMMAND_CHARS), ...(row.token ? { token: cut(row.token, HISTORY_TOKEN_CHARS) } : {}) })) },
@@ -133,4 +133,10 @@ export function priorDeviceHistory(file: DeviceHistoryFile | null, autoid: strin
   const passed = entries.findIndex((entry) => entry.verdict === 'pass');
   const ordered = passed > 0 ? [entries[passed], ...entries.slice(0, passed), ...entries.slice(passed + 1)] : entries;
   return { ...empty('available'), entries: ordered.slice(0, HISTORY_MAX_ENTRIES).map(({ order: _order, ...entry }, at) => { if (at > 0) delete entry.passed_commands; return entry; }) };
+}
+
+/** Whether a history file was written by the previous version of the tool: its rows still carry the verdict under the word model 97 replaced (dynamic_terminal). */
+export function olderHistoryFile(value: unknown): boolean {
+  if (!isRecord(value) || !isRecord(value.answer) || !Array.isArray(value.answer.runs)) return false;
+  return value.answer.runs.some((run) => isRecord(run) && Array.isArray(run.jobs) && run.jobs.some((job) => isRecord(job) && Array.isArray(job.rows) && job.rows.some((row) => isRecord(row) && Object.hasOwn(row, 'dynamic_terminal'))));
 }

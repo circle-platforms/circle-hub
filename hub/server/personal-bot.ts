@@ -4,6 +4,7 @@ import { request as unixRequest, type IncomingMessage, type ServerResponse } fro
 import { connect as connectUnixSocket } from 'node:net';
 import { join } from 'node:path';
 import { z } from 'zod';
+import { BotApprovalModeSchema, BotConversationStatusSchema, BotDecisionActionSchema, ChatOperationV2, type BotApprovalMode, type MemberSecretEnvelope } from '../../contracts/src/bot.ts';
 import type { ProtocolCode } from '../../contracts/generated/protocol-codes.ts';
 import { ActionKindSchema, BotMessageRoleSchema, BotModelProtocolSchema, EffectOutcomeSchema, ProvenanceTypeSchema } from '../../contracts/generated/vocabulary.ts';
 import { MemberBotInbound, MemberNotificationIntent, MemberNotificationReceipt } from '../../contracts/src/resources.ts';
@@ -17,8 +18,12 @@ import {
   sendBotJson,
 } from './access-auth.ts';
 import type { ServerDeps } from './api.ts';
+import { redactDelegationTokens, type BotDelegationManager, type BotHostCredential } from './bot-delegation.ts';
+import { conversationsIn, pendingIn, withKeptAnswers, withKeptModes } from './bot-mode.ts';
 import {
   commitChannelStagedFiles,
+  deliverFileToWorkspace,
+  ensureBotMemberWorkspace,
   ensureBotRuntimeDir,
   fileDescriptor,
   inspectBotRuntimeDir,
@@ -39,6 +44,13 @@ const reviewerProfileName = 'personal-bot.reviewer';
 export const identityProfileName = 'personal-bot.identity';
 export const channelProfileName = 'personal-bot.channel';
 export const chatPath = '/api/bot/v1';
+/**
+ * The header of a member's call that carries the key his own Circle sealed the secrets he saved there with (decision 23 of this
+ * package's README). The Hub passes it on to the host in the frame of that call and keeps it nowhere: it is in no record, queue
+ * row, log, telemetry line, call log note or error text. A 32-byte key written in base64url.
+ */
+export const memberSecretKeyHeader = 'bot-member-secret-key';
+const MEMBER_SECRET_KEY = /^[A-Za-z0-9_-]{43}$/;
 
 const SEMVER_2_0_0 =
   /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*)?(?:\+[0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*)?$/;
@@ -107,24 +119,18 @@ export async function readIdentity(vault: Vault): Promise<z.infer<typeof identit
 
 export type BotProfile = z.infer<typeof profileSchema>;
 
-export const chatOperation = z.discriminatedUnion('action', [
-  z.strictObject({ action: z.literal('discover') }),
-  z.strictObject({
-    action: z.literal('history'),
-    conversation: z.uuid(),
-    after: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
-  }),
-  z.strictObject({
-    action: z.literal('send'),
-    conversation: z.uuid(),
-    request: z.uuid(),
-    replyTo: z.uuid().optional(),
-    text: z.string().max(16000),
-    files: z.array(fileDescriptor).max(8).optional(),
-  }),
-  z.strictObject({ action: z.literal('new'), request: z.uuid() }),
-  z.strictObject({ action: z.literal('stop'), conversation: z.uuid(), request: z.uuid() }),
-]);
+export const chatOperation = ChatOperationV2;
+
+export async function isBotEnabledForPrincipal(
+  deps: Pick<ServerDeps, 'records'>,
+  principalId?: string,
+): Promise<boolean> {
+  if (!(await isBotEnabled(deps.records?.vault))) return false;
+  if (principalId && deps.records?.bot) {
+    return deps.records.bot.isMemberEnabled(principalId);
+  }
+  return true;
+}
 
 export async function readBotProfile(vault: Vault): Promise<BotProfile | null> {
   const sealed = await vault.get(profileName);
@@ -137,6 +143,7 @@ export async function readBotProfile(vault: Vault): Promise<BotProfile | null> {
 export async function isBotEnabled(vault: Vault | null | undefined): Promise<boolean> {
   if (!vault) return false;
   try {
+    if (!(await vault.has(profileName))) return false;
     return (await readBotProfile(vault)) !== null;
   } catch {
     return false;
@@ -317,7 +324,7 @@ export async function maskVaultSecrets(
   extraSecrets: readonly string[] = [],
 ): Promise<string> {
   const secrets = await vaultSecrets(vault, extraSecrets);
-  return maskSecrets(text, secrets);
+  return redactDelegationTokens(maskSecrets(text, secrets));
 }
 
 function mapHostError(
@@ -359,9 +366,26 @@ function mapHostError(
       rawCode,
     };
   }
+  if (rawCode === 'model_quota_exhausted') {
+    return {
+      status: 503,
+      code: 'BOT_MODEL_QUOTA_EXHAUSTED',
+      fact: '机器人上游模型配额已耗尽，待配额恢复后继续',
+      nextAction: '请联系管理员检查模型配额并在恢复后继续排队消息',
+      rawCode,
+    };
+  }
+  if (rawCode === 'model_auth_failed') {
+    return {
+      status: 502,
+      code: 'BOT_MODEL_AUTH_FAILED',
+      fact: '机器人上游模型凭证验证失败，对话已暂停',
+      nextAction: '请联系管理员在控制台 Bot 管理页更新密钥后重试',
+      rawCode,
+    };
+  }
   const upstreamStatus = status === 502 || status === 503 ? status : 502;
   const upstreamMessages: Record<string, { fact: string; nextAction?: string }> = {
-    model_auth_failed: { fact: '机器人上游模型凭证验证失败', nextAction: '请联系管理员检查配置后重试' },
     model_not_found: { fact: '机器人配置的模型不可用', nextAction: '请联系管理员检查配置后重试' },
     model_output_blocked: { fact: '机器人回复未能通过内容限制', nextAction: '请调整内容后重试' },
     model_empty_reply: { fact: '机器人未生成有效回复', nextAction: '请稍后重试' },
@@ -384,12 +408,13 @@ async function recordHostFailure(
   rawBody: unknown,
   mappedCode: ProtocolCode,
   adminDetail?: string,
+  extraSecrets: readonly string[] = [],
 ): Promise<void> {
   const obj = rawBody && typeof rawBody === 'object' ? (rawBody as Record<string, unknown>) : {};
   const rawMessage =
     adminDetail ??
     (typeof obj.message === 'string' ? obj.message : typeof obj.error === 'string' ? obj.error : '');
-  const sanitized = (await maskVaultSecrets(deps.records.vault, rawMessage)).slice(0, 512);
+  const sanitized = (await maskVaultSecrets(deps.records.vault, rawMessage, extraSecrets)).slice(0, 512);
   const adminNote = `personal_bot action=${action} host_status=${hostStatus} code=${mappedCode} detail=${sanitized}`;
   if (typeof deps.records.callLog?.append !== 'function') return;
   await deps.records.callLog
@@ -435,7 +460,7 @@ export async function callBot(
   directory: string,
   frame: unknown,
   service: 'host' | 'channel' = 'host',
-): Promise<{ status: number; body: unknown; adminDetail?: string; socketAbsent?: boolean }> {
+): Promise<{ status: number; body: unknown; adminDetail?: string; socketAbsent?: boolean; connectionRefused?: boolean }> {
   const dirCheck = await inspectBotRuntimeDir(directory);
   if (!dirCheck.ok) {
     return {
@@ -447,12 +472,14 @@ export async function callBot(
   }
   const bytes = Buffer.from(JSON.stringify(frame));
   return new Promise((resolve) => {
-    const unavailable = (detail?: string, socketAbsent = false) =>
+    // socketAbsent: the folder or the socket is not there. connectionRefused (only when it is so): the socket is there and nobody listens on it, as after a host that died.
+    const unavailable = (detail?: string, socketAbsent = false, connectionRefused = false) =>
       resolve({
         status: 503,
         body: botError('BOT_UPSTREAM_UNAVAILABLE', '机器人宿主暂不可用', '请管理员检查宿主进程后稍后重试'),
         ...(detail ? { adminDetail: detail } : {}),
         socketAbsent,
+        ...(connectionRefused ? { connectionRefused } : {}),
       });
     const req = unixRequest(
       {
@@ -488,6 +515,7 @@ export async function callBot(
       unavailable(
         error instanceof Error ? error.message : String(error),
         (error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT',
+        (error as NodeJS.ErrnoException | undefined)?.code === 'ECONNREFUSED',
       ),
     );
     req.end(bytes);
@@ -537,9 +565,101 @@ async function readJsonBody(
 }
 
 const botDisabledBody = () =>
-  botError('BOT_DISABLED', '机器人模型尚未启用', '请管理员在控制台配置并启用机器人模型后重试');
+  botError('BOT_DISABLED', '机器人尚未启用', '请管理员在控制台「Bot 管理」页配置模型并启用当前成员后重试');
 
-export async function handleBot(req: IncomingMessage, res: ServerResponse, deps: ServerDeps, budget: BodyBudget): Promise<void> {
+/**
+ * The copies the Hub keeps of the secrets this member saved in his own Circle, sealed: what the host is handed with each frame for
+ * him, never another member's. An array, empty when he saved none, which tells the host to hold none; nothing when they cannot be
+ * read, which tells it nothing, so that a request already running does not lose its copies to a failed read.
+ */
+async function sealedCopiesOf(
+  botStore: NonNullable<ServerDeps['records']['bot']> | undefined,
+  memberId: string,
+): Promise<MemberSecretEnvelope[] | undefined> {
+  if (!botStore) return undefined;
+  try {
+    return await botStore.listSecrets(memberId);
+  } catch {
+    return undefined;
+  }
+}
+
+type BotStore = NonNullable<ServerDeps['records']['bot']>;
+
+const CONVERSATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * The words for an answer of his that could not be passed on to the host. The answer is on record and the question goes on waiting, so
+ * when the host was not there (or gave no reason of its own) he is told that, and that the same answer sent again goes through once the
+ * host is back; a reason the host gave is told as it is.
+ */
+function undeliveredAnswerWords(mapped: ReturnType<typeof mapHostError>): { fact?: string; nextAction?: string } {
+  if (mapped.code !== 'BOT_UPSTREAM_UNAVAILABLE' || mapped.fact !== undefined) {
+    return { ...(mapped.fact !== undefined ? { fact: mapped.fact } : {}), ...(mapped.nextAction !== undefined ? { nextAction: mapped.nextAction } : {}) };
+  }
+  return { fact: '这个答案已记下，机器人宿主还没有收到', nextAction: '宿主恢复后，请用同一个答案再回答一次' };
+}
+
+type HostReport = Omit<Parameters<BotStore['recordHostState']>[1], 'conversation_id'>;
+
+/** What an answer of the host reports about a conversation, in the fields the Hub keeps: mode, status, place in the queue, the question it waits on. */
+function hostReportOf(body: Record<string, unknown>): HostReport {
+  const mode = BotApprovalModeSchema.safeParse(body.mode);
+  const status = BotConversationStatusSchema.safeParse(body.status);
+  return {
+    ...(mode.success ? { mode: mode.data } : {}),
+    ...(status.success ? { status: status.data } : {}),
+    ...(body.queue_position === null || typeof body.queue_position === 'number' ? { queue_position: body.queue_position } : {}),
+    ...('pending_interaction' in body ? { pending_interaction: body.pending_interaction ?? null } : {}),
+  };
+}
+
+/**
+ * Keeps what an answer of the host reports about a conversation (its mode never replaces the one the member set, PgBotStore.recordHostState).
+ * An answer that does not name its conversation is about `named`, the one the call was about, when there is one.
+ */
+async function keepHostReport(botStore: BotStore, memberId: string, body: unknown, named: string | null): Promise<void> {
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) return;
+  const answer = body as Record<string, unknown>;
+  const conversation = typeof answer.conversation === 'string' ? answer.conversation : named;
+  if (conversation === null || !CONVERSATION_ID.test(conversation)) return;
+  const report = hostReportOf(answer);
+  if (Object.keys(report).length === 0) return;
+  await botStore.recordHostState(memberId, { conversation_id: conversation, ...report }).catch(() => undefined);
+}
+
+/**
+ * The approval mode to tell the host with a message of the chat platform, and the conversation it is kept for. Such a message names no
+ * conversation: the host puts it in the member's current one, and says which that is when it is asked (`discover` answers `current`).
+ * So the Hub asks first and tells the mode it keeps for exactly that conversation, with the conversation named (`modeConversation`), so
+ * that the host sets it there and nowhere else, whichever conversation the message ends up in. For a conversation the Hub keeps nothing
+ * of it tells no mode, and the host works with the one it has. A host that does not say its current conversation leaves the Hub the rule
+ * that never weakens his setting on a guess (PgBotStore.modeOfCurrentConversation), told with no conversation named. The question is a
+ * frame of its own to the host, with the same model connection as the message; what the host answers to it is not kept.
+ */
+async function modeForInbound(
+  dataDir: string,
+  botStore: BotStore,
+  memberId: string,
+  connection: { config: unknown; configVersion: unknown },
+): Promise<{ mode: BotApprovalMode; conversation?: string } | null> {
+  const asked = await callBot(dataDir, { owner: memberId, op: { action: 'discover' }, config: connection.config, configVersion: connection.configVersion });
+  const current = asked.status === 200 && asked.body !== null && typeof asked.body === 'object' ? (asked.body as Record<string, unknown>).current : undefined;
+  if (typeof current === 'string' && CONVERSATION_ID.test(current)) {
+    const mode = (await botStore.conversationModes(memberId, [current])).get(current.toLowerCase());
+    return mode === undefined ? null : { mode, conversation: current.toLowerCase() };
+  }
+  const guessed = await botStore.modeOfCurrentConversation(memberId);
+  return guessed === null ? null : { mode: guessed };
+}
+
+export async function handleBot(
+  req: IncomingMessage,
+  res: ServerResponse,
+  deps: ServerDeps,
+  budget: BodyBudget,
+  delegation?: BotDelegationManager,
+): Promise<void> {
   if (req.method !== 'POST') {
     req.resume();
     return sendBotJson(
@@ -550,10 +670,14 @@ export async function handleBot(req: IncomingMessage, res: ServerResponse, deps:
     );
   }
   const principal = await requireDirectAccessBearer(req, res, deps.records.principals, {
-    enabled: () => isBotEnabled(deps.records.vault),
+    enabled: (p) => isBotEnabledForPrincipal(deps, p?.id),
     disabledBody: botDisabledBody,
   });
   if (!principal) return;
+  if (deps.records.bot && !(await deps.records.bot.isMemberEnabled(principal.id))) {
+    req.resume();
+    return sendBotJson(res, 503, botDisabledBody());
+  }
   if (mediaTypeOf(req) !== 'application/json') {
     req.resume();
     return sendBotJson(
@@ -579,9 +703,6 @@ export async function handleBot(req: IncomingMessage, res: ServerResponse, deps:
       return sendBotJson(res, 401, botError('BOT_UNAUTHENTICATED'), { 'www-authenticate': 'Bearer' });
     }
     if (!canAccessBot(renewed)) {
-      if (!(await isBotEnabled(deps.records.vault))) {
-        return sendBotJson(res, 503, botDisabledBody());
-      }
       sendBotInsufficientScope(res);
       return;
     }
@@ -589,8 +710,27 @@ export async function handleBot(req: IncomingMessage, res: ServerResponse, deps:
     if (typeof version !== 'string' || !SEMVER_2_0_0.test(version)) {
       return sendBotJson(res, 400, botError('BOT_VERSION_INVALID'));
     }
+    // His own Circle sends the key of his saved secrets with each call; a key that is not one is refused without being shown
+    const keyHeader = req.headers[memberSecretKeyHeader];
+    if (keyHeader !== undefined && (typeof keyHeader !== 'string' || !MEMBER_SECRET_KEY.test(keyHeader))) {
+      return sendBotJson(
+        res,
+        400,
+        botError('BOT_INVALID_REQUEST', '成员已保存秘密的密钥请求头格式无效', '请将 Circle 更新到与当前 Hub 兼容的版本后重试'),
+      );
+    }
+    const memberSecretKey = keyHeader;
     const nowMs = (deps.now?.() ?? new Date()).getTime();
-    const { config, configVersion } = await readBotConfigState(deps.records.vault);
+    let config: BotProfile | null = null;
+    let configVersion = 0;
+    try {
+      ({ config, configVersion } = await readBotConfigState(deps.records.vault));
+    } catch {
+      return sendBotJson(res, 503, botDisabledBody());
+    }
+    if (!config && op.data.action !== 'discover') {
+      return sendBotJson(res, 503, botDisabledBody());
+    }
     if (
       op.data.action === 'send' &&
       ((!op.data.text.trim() && !op.data.files?.length) ||
@@ -602,25 +742,99 @@ export async function handleBot(req: IncomingMessage, res: ServerResponse, deps:
         botError('BOT_INVALID_REQUEST', '消息或附件不可用', '请提供非空消息文本或重新上传有效附件后重试'),
       );
     }
-    if (op.data.action === 'send' && !config) {
-      return sendBotJson(res, 503, botDisabledBody());
+    if (op.data.action === 'send' && op.data.files?.length) {
+      for (const file of op.data.files) {
+        await deliverFileToWorkspace(deps.config.dataDir, principal.id, file).catch(() => null);
+      }
+    }
+    const botStore = deps.records.bot;
+    if (op.data.action === 'decide' && botStore) {
+      const recorded = await botStore.recordDecision(principal.id, {
+        conversation_id: op.data.conversation,
+        interaction_id: op.data.interactionId,
+        decision: op.data.decision,
+        answers: op.data.answers ?? null,
+      });
+      if (recorded.status === 'conflict') {
+        return sendBotJson(
+          res,
+          409,
+          botError('BOT_CONFLICT', '该交互请求已有不同的决定记录', '不能对同一个等待决定提交不同的结果'),
+        );
+      }
+    }
+    // The approval mode is the member's setting and the Hub keeps it: a send that names none carries the one kept for its conversation,
+    // so a host that was away, restarted or never got the setting is told with the next call.
+    let hostOp: ChatOperationV2 = op.data;
+    if (op.data.action === 'send' && op.data.mode === undefined && botStore) {
+      const kept = await botStore.getConversationState(principal.id, op.data.conversation);
+      if (kept !== null) hostOp = { ...op.data, mode: kept.mode };
     }
     const identity =
-      op.data.action === 'send' && (await deps.records.vault.has(identityProfileName))
+      (op.data.action === 'send' || op.data.action === 'decide') && (await deps.records.vault.has(identityProfileName))
         ? await readIdentity(deps.records.vault)
         : null;
     const issuer = identity ? identityIssuer(identity.tenant) : null;
     const route = issuer
       ? { source: 'client', issuer, subject: await deps.records.principals.externalSubject(principal.id, issuer) }
       : undefined;
+    const [workspace, botSettings, memberSecrets] = await Promise.all([
+      ensureBotMemberWorkspace(deps.config.dataDir, principal.id).catch(() => null),
+      botStore ? botStore.getSettings().catch(() => null) : Promise.resolve(null),
+      sealedCopiesOf(botStore, principal.id),
+    ]);
+    const concurrencyLimit = botSettings?.concurrency_limit ?? 4;
+    const credential = delegation?.credentialFor(req, principal.id) ?? null;
+    const delegatedToken = credential?.token;
     const result = await callBot(deps.config.dataDir, {
       owner: principal.id,
-      op: op.data,
+      op: hostOp,
       version,
       config,
       configVersion,
       route,
+      ...(workspace ? { workspace } : {}),
+      limits: { concurrencyLimit },
+      ...(credential ? { mcpDelegation: credential } : {}),
+      // His saved secrets: the sealed copies the Hub keeps, and the key that came with this call, which nothing here keeps
+      ...(memberSecrets ? { memberSecrets } : {}),
+      ...(memberSecretKey !== undefined ? { memberSecretKey } : {}),
     });
+    if (
+      result.socketAbsent &&
+      botStore &&
+      (op.data.action === 'set_mode' || op.data.action === 'list_conversations' || op.data.action === 'queue_status')
+    ) {
+      if (op.data.action === 'set_mode') {
+        // The host is away. The setting is the member's: for a conversation of his that the Hub knows it is kept, and the host is told
+        // with the next send. One the Hub knows nothing of cannot be told from another member's, so it is not taken.
+        if ((await botStore.getConversationState(principal.id, op.data.conversation)) === null) {
+          return sendBotJson(
+            res,
+            503,
+            botError('BOT_UPSTREAM_UNAVAILABLE', '机器人宿主暂不可用，这个会话的审批设置没有保存', '请稍后重试；若持续出现请联系管理员检查宿主进程'),
+          );
+        }
+        const state = await botStore.setConversationMode(principal.id, op.data.conversation, op.data.mode);
+        // Kept is not told: the answer says that the host has not heard of it, so it is not read as the bot already working so.
+        return sendBotJson(res, 200, {
+          conversation: op.data.conversation,
+          mode: state.mode,
+          state,
+          host_told: false,
+          note: '机器人宿主暂不可用：这个审批设置已由 Hub 记下，宿主回来后随你的下一条消息送到。',
+        });
+      }
+      if (op.data.action === 'list_conversations') {
+        return sendBotJson(res, 200, { conversations: await botStore.listConversationStates(principal.id) });
+      }
+      const state = op.data.conversation ? await botStore.getConversationState(principal.id, op.data.conversation) : null;
+      return sendBotJson(res, 200, {
+        conversation: op.data.conversation ?? null,
+        state,
+        concurrency_limit: concurrencyLimit,
+      });
+    }
     if (result.status >= 400) {
       const mapped = mapHostError(result.status, result.body);
       await recordHostFailure(
@@ -631,16 +845,56 @@ export async function handleBot(req: IncomingMessage, res: ServerResponse, deps:
         result.body,
         mapped.code,
         result.adminDetail,
+        memberSecretKey !== undefined ? [memberSecretKey] : [],
       );
-      return sendBotJson(res, mapped.status, botError(mapped.code, mapped.fact, mapped.nextAction));
+      const words = op.data.action === 'decide' ? undeliveredAnswerWords(mapped) : { fact: mapped.fact, nextAction: mapped.nextAction };
+      return sendBotJson(res, mapped.status, botError(mapped.code, words.fact, words.nextAction));
+    }
+    // The host has his answer: the question it was for no longer waits. Until then it did, and what he read said so.
+    if (op.data.action === 'decide' && botStore) {
+      await botStore.answerTaken(principal.id, { conversation_id: op.data.conversation, interaction_id: op.data.interactionId }).catch(() => false);
+    }
+    if (result.status === 200 && botStore && result.body && typeof result.body === 'object') {
+      const bodyObj = result.body as Record<string, unknown>;
+      const convId =
+        typeof bodyObj.conversation === 'string'
+          ? bodyObj.conversation
+          : 'conversation' in op.data && typeof op.data.conversation === 'string'
+            ? op.data.conversation
+            : null;
+      if (convId && CONVERSATION_ID.test(convId)) {
+        // The mode the member put on this call, which the host has accepted, is kept as he set it, for the conversation he named (a new
+        // one is the conversation the host made); what the host reports never replaces it.
+        const asked =
+          op.data.action === 'set_mode' || op.data.action === 'send'
+            ? op.data.mode === undefined ? null : { conversation: op.data.conversation, mode: op.data.mode }
+            : op.data.action === 'new' && op.data.mode !== undefined ? { conversation: convId, mode: op.data.mode } : null;
+        if (asked !== null) await botStore.setConversationMode(principal.id, asked.conversation, asked.mode);
+        await keepHostReport(botStore, principal.id, bodyObj, convId);
+      }
+      // What he reads about a conversation is the mode the Hub keeps for it, not the host's default; and where the host still says a
+      // question waits that he has answered, his answer is shown beside it: the host has not taken it.
+      // An answer that does not name its conversation is about the one the call named (Circle's host names none in `history`).
+      const about = 'conversation' in op.data && typeof op.data.conversation === 'string' ? op.data.conversation : null;
+      result.body = withKeptModes(result.body, await botStore.conversationModes(principal.id, conversationsIn(result.body, about)), about);
+      result.body = withKeptAnswers(result.body, await botStore.answersTo(principal.id, pendingIn(result.body, about)), about);
     }
     if (op.data.action === 'discover' && result.status === 200 && (await deps.records.vault.has(profileName))) {
       const profile = await readBotProfile(deps.records.vault);
-      if (profile) result.body = { ...(result.body as object), name: profile.name };
+      if (profile) {
+        result.body = {
+          ...(result.body as object),
+          name: profile.name,
+          capabilities: ['sessions', 'member_secrets', 'mode_switch', 'decide', 'queue_status'],
+          concurrency_limit: concurrencyLimit,
+        };
+      }
     }
     const serializedReply = JSON.stringify(result.body);
     if (
       (config?.key && serializedReply.includes(config.key)) ||
+      (delegatedToken && serializedReply.includes(delegatedToken)) ||
+      (memberSecretKey !== undefined && serializedReply.includes(memberSecretKey)) ||
       (await maskVaultSecrets(deps.records.vault, serializedReply)) !== serializedReply
     ) {
       await recordHostFailure(
@@ -673,6 +927,23 @@ const channelInput = z.discriminatedUnion('action', [
     platformId: word,
     text: z.string().max(16000),
     files: z.array(fileDescriptor).max(8).optional(),
+    interaction: z
+      .strictObject({
+        conversation: z.uuid().optional(),
+        interactionId: z.string().min(1).max(128),
+        decision: BotDecisionActionSchema,
+        answers: z.record(z.string().min(1), z.union([z.string(), z.array(z.string())])).optional(),
+      })
+      .optional(),
+  }),
+  z.strictObject({
+    action: z.literal('decide'),
+    subject: word,
+    platformId: word,
+    conversation: z.uuid(),
+    interactionId: z.string().min(1).max(128),
+    decision: BotDecisionActionSchema,
+    answers: z.record(z.string().min(1), z.union([z.string(), z.array(z.string())])).optional(),
   }),
   z.strictObject({ action: z.literal('next') }),
   z.strictObject({
@@ -746,7 +1017,7 @@ async function handleChannelFile(
     return sendBotJson(
       res,
       403,
-      botError('BOT_CLIENT_FORBIDDEN', '外部身份未绑定有效成员', '请成员在控制台绑定外部身份并确认账号启用后重试'),
+      botError('CHANNEL_IDENTITY_UNBOUND', '外部身份未绑定有效成员', '请成员在控制台设置页扫码绑定外部身份并确认账号启用后重试'),
     );
   }
   const stillActive = async () => {
@@ -1054,6 +1325,7 @@ async function handleChannelInbound(
   issuer: string,
   channelId: string,
   bot: string,
+  credentialFor?: (memberId: string) => BotHostCredential | null,
 ): Promise<void> {
   if (!op.text.trim() && !op.files?.length) {
     return sendBotJson(
@@ -1063,12 +1335,29 @@ async function handleChannelInbound(
     );
   }
   const { config, configVersion } = await readBotConfigState(deps.records.vault);
-  if (!config) {
+  if (!config || (deps.records.bot && !(await deps.records.bot.isMemberEnabled(member.id)))) {
     return sendBotJson(
       res,
       503,
-      botError('BOT_DISABLED', '机器人模型尚未启用', '请管理员在控制台配置并启用机器人模型后重试'),
+      botDisabledBody(),
     );
+  }
+
+  // An answer to a question the bot asked can come with the message. It is his answer as much as one he gives in Circle, so it goes through
+  // the same record and the same rule (the first answer counts), and a record is of a conversation: the one the adapter names, or else the
+  // only conversation of his that the Hub knows the question, or an answer to it, in. Where there is none the answer is not passed on.
+  const botStore = deps.records.bot;
+  let answeredIn: string | null = null;
+  if (op.interaction && botStore) {
+    const found = op.interaction.conversation === undefined ? await botStore.conversationsOfInteraction(member.id, op.interaction.interactionId) : [op.interaction.conversation];
+    if (found.length !== 1) {
+      return sendBotJson(
+        res,
+        404,
+        botError('BOT_NOT_FOUND', '无法确定答案对应的会话，答案没有送给机器人', '请带上会话编号重新发送，或在 Circle 的「我的机器人」里回答'),
+      );
+    }
+    answeredIn = found[0]!;
   }
 
   // RFC 9562 v8 deterministic request UUID derived from the inbound message identity.
@@ -1171,12 +1460,61 @@ async function handleChannelInbound(
     }
   }
 
+  for (const file of files) {
+    await deliverFileToWorkspace(deps.config.dataDir, member.id, file).catch(() => null);
+  }
+  if (op.interaction && answeredIn !== null && botStore) {
+    const dec = await botStore.recordDecision(member.id, {
+      conversation_id: answeredIn,
+      interaction_id: op.interaction.interactionId,
+      decision: op.interaction.decision,
+      answers: op.interaction.answers ?? null,
+    });
+    if (dec.status === 'conflict') {
+      return sendBotJson(
+        res,
+        409,
+        botError('BOT_CONFLICT', '该交互请求已有不同的决定记录', '不能对同一个等待决定提交不同的结果'),
+      );
+    }
+  }
+  // The approval mode is the member's setting and the Hub keeps it: a message of the chat platform carries the mode kept for the conversation
+  // it goes on in, as a send from Circle does, so a host that was away, restarted or never got the setting works with it. The adapter has
+  // no say in it. An answer to a question goes on in the conversation of that question; any other message goes in the conversation the
+  // host says is his current one (modeForInbound).
+  const kept = botStore
+    ? answeredIn !== null
+      ? await botStore.conversationModes(member.id, [answeredIn]).then((modes) => {
+          const mode = modes.get(answeredIn.toLowerCase());
+          return mode === undefined ? null : { mode, conversation: answeredIn.toLowerCase() };
+        })
+      : await modeForInbound(deps.config.dataDir, botStore, member.id, { config, configVersion })
+    : null;
+  const [workspace, botSettings, memberSecrets] = await Promise.all([
+    ensureBotMemberWorkspace(deps.config.dataDir, member.id).catch(() => null),
+    botStore ? botStore.getSettings().catch(() => null) : Promise.resolve(null),
+    sealedCopiesOf(botStore, member.id),
+  ]);
+  const credential = credentialFor?.(member.id) ?? null;
   const result = await callBot(deps.config.dataDir, {
     owner: member.id,
-    op: { action: 'inbound', request, text: op.text, files: op.files },
+    op: {
+      action: 'inbound',
+      request,
+      text: op.text,
+      files: op.files,
+      ...(op.interaction ? { interaction: op.interaction } : {}),
+      ...(kept !== null ? { mode: kept.mode, ...(kept.conversation !== undefined ? { modeConversation: kept.conversation } : {}) } : {}),
+    },
     config,
     configVersion,
     route: { source: 'channel', issuer, subject: op.subject },
+    ...(workspace ? { workspace } : {}),
+    limits: { concurrencyLimit: botSettings?.concurrency_limit ?? 4 },
+    ...(credential ? { mcpDelegation: credential } : {}),
+    // A message from the chat platform comes with no key of his: his bot opens his saved secrets only while a request of his own Circle
+    // is live and the host holds the key that came with it
+    ...(memberSecrets ? { memberSecrets } : {}),
   });
   if (result.status >= 400) {
     const mapped = mapHostError(result.status, result.body);
@@ -1189,7 +1527,15 @@ async function handleChannelInbound(
       mapped.code,
       result.adminDetail,
     );
-    return sendBotJson(res, mapped.status, botError(mapped.code, mapped.fact, mapped.nextAction));
+    const words = answeredIn !== null ? undeliveredAnswerWords(mapped) : { fact: mapped.fact, nextAction: mapped.nextAction };
+    return sendBotJson(res, mapped.status, botError(mapped.code, words.fact, words.nextAction));
+  }
+  // The host has his message, and with it his answer: the question no longer waits. What the host says of the conversation is kept.
+  if (botStore) {
+    if (op.interaction && answeredIn !== null) {
+      await botStore.answerTaken(member.id, { conversation_id: answeredIn, interaction_id: op.interaction.interactionId }).catch(() => false);
+    }
+    await keepHostReport(botStore, member.id, result.body, null);
   }
   return sendBotJson(res, result.status, { accepted: result.status === 200 });
 }
@@ -1200,6 +1546,7 @@ export async function handleBotChannel(
   deps: ServerDeps,
   budget: BodyBudget,
   sha?: string,
+  delegation?: BotDelegationManager,
 ): Promise<void> {
   if (sha === undefined && (req.method !== 'POST' || req.headers.origin || mediaTypeOf(req) !== 'application/json')) {
     req.resume();
@@ -1252,6 +1599,8 @@ export async function handleBotChannel(
     const issuer = identityIssuer(identity.tenant);
     const channelId = sha256Hex(JSON.stringify([issuer, channel.bot]));
     const op = parsed.data;
+    // The host is given the Hub's address (as the adapter's request reached it) together with the credential it acts as the member with.
+    const credentialFor = delegation ? (memberId: string) => delegation.credentialFor(req, memberId) : undefined;
     if (op.action === 'receipt') return handleChannelReceipt(res, deps, op, channelId);
     if (op.action === 'next') return handleChannelNext(res, deps, issuer, channelId);
     const member = await deps.records.principals.externalMember(issuer, op.subject);
@@ -1259,11 +1608,64 @@ export async function handleBotChannel(
       return sendBotJson(
         res,
         403,
-        botError('BOT_CLIENT_FORBIDDEN', '外部身份未绑定有效成员', '请成员在控制台绑定外部身份并确认账号启用后重试'),
+        botError('CHANNEL_IDENTITY_UNBOUND', '外部身份未绑定有效成员', '请成员在控制台设置页扫码绑定外部身份并确认账号启用后重试'),
       );
     }
     if (op.action === 'authorize') return sendBotJson(res, 200, { bound: true });
-    return handleChannelInbound(res, deps, member, op, issuer, channelId, channel.bot);
+    if (op.action === 'decide') {
+      const { config, configVersion } = await readBotConfigState(deps.records.vault);
+      if (!config || (deps.records.bot && !(await deps.records.bot.isMemberEnabled(member.id)))) {
+        return sendBotJson(res, 503, botDisabledBody());
+      }
+      if (deps.records.bot) {
+        const dec = await deps.records.bot.recordDecision(member.id, {
+          conversation_id: op.conversation,
+          interaction_id: op.interactionId,
+          decision: op.decision,
+          answers: op.answers ?? null,
+        });
+        if (dec.status === 'conflict') {
+          return sendBotJson(
+            res,
+            409,
+            botError('BOT_CONFLICT', '该交互请求已有不同的决定记录', '不能对同一个等待决定提交不同的结果'),
+          );
+        }
+      }
+      const [workspace, memberSecrets] = await Promise.all([
+        ensureBotMemberWorkspace(deps.config.dataDir, member.id).catch(() => null),
+        sealedCopiesOf(deps.records.bot, member.id),
+      ]);
+      const credential = credentialFor?.(member.id) ?? null;
+      const result = await callBot(deps.config.dataDir, {
+        owner: member.id,
+        op: {
+          action: 'decide',
+          conversation: op.conversation,
+          interactionId: op.interactionId,
+          decision: op.decision,
+          ...(op.answers ? { answers: op.answers } : {}),
+        },
+        config,
+        configVersion,
+        route: { source: 'channel', issuer, subject: op.subject },
+        ...(workspace ? { workspace } : {}),
+        ...(credential ? { mcpDelegation: credential } : {}),
+        ...(memberSecrets ? { memberSecrets } : {}),
+      });
+      if (result.status >= 400) {
+        const mapped = mapHostError(result.status, result.body);
+        const words = undeliveredAnswerWords(mapped);
+        return sendBotJson(res, mapped.status, botError(mapped.code, words.fact, words.nextAction));
+      }
+      // The host has his answer: the question no longer waits, and what the host says of the conversation is kept as it is for his own calls.
+      if (deps.records.bot) {
+        await deps.records.bot.answerTaken(member.id, { conversation_id: op.conversation, interaction_id: op.interactionId }).catch(() => false);
+        await keepHostReport(deps.records.bot, member.id, result.body, op.conversation);
+      }
+      return sendBotJson(res, result.status, result.body);
+    }
+    return handleChannelInbound(res, deps, member, op, issuer, channelId, channel.bot, credentialFor);
   } finally {
     hold.release();
   }

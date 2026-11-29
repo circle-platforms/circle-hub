@@ -3,7 +3,8 @@ import type { UnknownExit } from '../../contracts/src/validation.ts';
 // Read-only journal projection for the run engine. The dispatch service rechecks the actual administrator per job.
 import { z } from 'zod';
 import { RunId, Sha256, UserId, IsoTime } from '../../contracts/src/common.ts';
-import { IntegrityError, type ActionBody, type Page, type Principal, type RecordsKit, type StoredRecord } from '../records/api.ts';
+import { IntegrityError, sha256Hex, type ActionBody, type Page, type Principal, type RecordStore, type RecordsKit, type StoredRecord, type Transaction } from '../records/api.ts';
+import { isDone, isFrozen } from './journal.ts';
 import type { DispatchService, JobStatus } from './service.ts';
 const Input=z.object({run:RunId,plan_run:RunId,item:z.string().min(1),items:z.array(z.string().min(1)),sha256:Sha256});
 export interface RunJob {
@@ -43,10 +44,10 @@ export type RunReservations=ReadonlyMap<string,readonly ReservationBinding[]>;
  * them all: a pass over many runs reads this once and hands it to readRunJobs. They are only appended, so an older reading
  * misses at most the newest, which the next pass sees.
  */
-export async function runReservations(records:Pick<RecordsKit,'store'>):Promise<RunReservations>{
+export async function runReservations(records:{store:Pick<RecordStore,'find'>}, tx?: Transaction):Promise<RunReservations>{
   const runs=new Map<string,ReservationBinding[]>();let cursor:string|null=null;
   do{
-    const page:Page<StoredRecord<ActionBody>>=await records.store.find<ActionBody>({kind:'action',key:'dispatch.phase',value:'reservation',limit:500,cursor});
+    const page:Page<StoredRecord<ActionBody>>=await records.store.find<ActionBody>({kind:'action',key:'dispatch.phase',value:'reservation',limit:500,cursor}, tx);
     for(const record of page.items){
       const binding=record.body.detail.binding as ReservationBinding|undefined;
       if(!binding)continue;
@@ -55,6 +56,119 @@ export async function runReservations(records:Pick<RecordsKit,'store'>):Promise<
     cursor=page.next;
   }while(cursor!==null);
   return runs;
+}
+
+/** Runs whose bound dispatch jobs have not finished or still hold an open uncertain disposition request. */
+export async function activeDispatchRuns(store: Pick<RecordStore, 'find' | 'findMany'>, tx?: Transaction): Promise<Map<string, string[]>> {
+  const reservations = await runReservations({ store }, tx);
+  const runsByJob = new Map<string, Set<string>>();
+  for (const [run, bindings] of reservations) {
+    for (const binding of bindings) {
+      if (typeof binding.job !== 'string') continue;
+      let set = runsByJob.get(binding.job);
+      if (!set) runsByJob.set(binding.job, set = new Set());
+      set.add(run);
+    }
+  }
+  const jobs = [...runsByJob.keys()];
+  if (jobs.length === 0) return new Map();
+  const eventsByJob = new Map<string, StoredRecord<ActionBody>[]>();
+  for (let offset = 0; offset < jobs.length; offset += 128) {
+    for (const event of await store.findMany<ActionBody>({ kind: 'action', key: 'dispatch.job', values: jobs.slice(offset, offset + 128) }, tx)) {
+      const job = String(event.body.detail.job);
+      const list = eventsByJob.get(job);
+      if (list) list.push(event);
+      else eventsByJob.set(job, [event]);
+    }
+  }
+  const active = new Map<string, string[]>();
+  for (const [job, runSet] of runsByJob) {
+    const events = eventsByJob.get(job) ?? [];
+    if (isDone(events) && !isFrozen(events)) continue;
+    for (const run of runSet) {
+      const list = active.get(run);
+      if (list) list.push(job);
+      else active.set(run, [job]);
+    }
+  }
+  return active;
+}
+
+/** Job ids belonging to `userId` (or touching any key in `keys`) whose dispatch journal is unfinished or frozen. */
+export async function activeDispatchJobsForUser(
+  store: Pick<RecordStore, 'find' | 'findMany'>,
+  userId: string,
+  keys: readonly string[] = [],
+  tx?: Transaction,
+): Promise<string[]> {
+  const jobs = new Set<string>();
+  const keySet = new Set(keys);
+  let cursor: string | null = null;
+  do {
+    const page: Page<StoredRecord<ActionBody>> = await store.find<ActionBody>(
+      { kind: 'action', key: 'dispatch.phase', value: 'reservation', limit: 500, cursor },
+      tx,
+    );
+    for (const record of page.items) {
+      if (record.body.detail.read_only === true) continue;
+      const binding = record.body.detail.binding as
+        | { job?: unknown; user?: unknown; initiated_by?: unknown; acting_by?: unknown; resources?: unknown }
+        | undefined;
+      if (!binding || typeof binding.job !== 'string') continue;
+      const resources = Array.isArray(binding.resources) ? binding.resources : [];
+      if (
+        binding.user === userId ||
+        binding.initiated_by === userId ||
+        binding.acting_by === userId ||
+        resources.some((resource) => typeof resource === 'string' && keySet.has(resource))
+      ) {
+        jobs.add(binding.job);
+      }
+    }
+    cursor = page.next;
+  } while (cursor !== null);
+  if (keys.length > 0) {
+    const byResource = await store.findMany<ActionBody>(
+      { kind: 'action', key: 'dispatch.resource', values: keys.map((key) => sha256Hex(key)) },
+      tx,
+    );
+    for (const record of byResource) {
+      if (typeof record.body.detail.job === 'string') jobs.add(record.body.detail.job);
+    }
+  }
+  const jobIds = [...jobs].sort();
+  if (jobIds.length === 0) return [];
+  const eventsByJob = new Map<string, StoredRecord<ActionBody>[]>();
+  for (let offset = 0; offset < jobIds.length; offset += 128) {
+    for (const event of await store.findMany<ActionBody>(
+      { kind: 'action', key: 'dispatch.job', values: jobIds.slice(offset, offset + 128) },
+      tx,
+    )) {
+      const job = String(event.body.detail.job);
+      const list = eventsByJob.get(job);
+      if (list) list.push(event);
+      else eventsByJob.set(job, [event]);
+    }
+  }
+  const active: string[] = [];
+  for (const job of jobIds) {
+    const events = eventsByJob.get(job) ?? [];
+    const reservation = events.find((event) => event.body.detail.phase === 'reservation');
+    const binding = reservation?.body.detail.binding as
+      | { user?: unknown; initiated_by?: unknown; acting_by?: unknown; resources?: unknown }
+      | undefined;
+    if (!binding) throw new IntegrityError('作业缺少资源登记，请管理员恢复作业登记后核验');
+    if (reservation?.body.detail.read_only === true) continue;
+    const resources = Array.isArray(binding.resources) ? binding.resources : [];
+    const touches =
+      binding.user === userId ||
+      binding.initiated_by === userId ||
+      binding.acting_by === userId ||
+      resources.some((resource) => typeof resource === 'string' && keySet.has(resource));
+    if (!touches) continue;
+    if (!isDone(events) || isFrozen(events)) active.push(job);
+  }
+  return active;
 }
 /**
  * The jobs bound to a run. With `unbound`, also the run's jobs refused by the preflight before any input was bound (their

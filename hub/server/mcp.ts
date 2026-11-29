@@ -3,12 +3,27 @@
 // sibling would run calls the call log never sees). The bearer token is checked on every request (a revoked token or a
 // disabled account stops at once); the body is bounded per request and over all requests. Every request of an authenticated
 // caller gets one call-log line (B08), refusals at the transport included, after its answer is ready and before it is sent.
+// One GET is served besides: GET /mcp?stream=resources, the event stream of the resource notifications (mcp-resources.ts); every other
+// GET, DELETE and the rest are 405.
 import { createHash, randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { performance } from 'node:perf_hooks';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
-import { CallToolRequestSchema, ListToolsRequestSchema, CancelledNotificationSchema, JSONRPCMessageSchema, isInitializeRequest, SUPPORTED_PROTOCOL_VERSIONS, McpError } from '@modelcontextprotocol/sdk/types.js';
+import {
+  CallToolRequestSchema,
+  ListToolsRequestSchema,
+  ListResourcesRequestSchema,
+  ListResourceTemplatesRequestSchema,
+  ReadResourceRequestSchema,
+  SubscribeRequestSchema,
+  UnsubscribeRequestSchema,
+  CancelledNotificationSchema,
+  JSONRPCMessageSchema,
+  isInitializeRequest,
+  SUPPORTED_PROTOCOL_VERSIONS,
+  McpError,
+} from '@modelcontextprotocol/sdk/types.js';
 import { labelOf } from '../../contracts/generated/vocabulary.ts';
 import { SERVER_INSTRUCTIONS } from '../../contracts/src/tools.ts';
 import type { SessionTracker } from '../health/api.ts';
@@ -23,10 +38,20 @@ import type { ClientDeclaration } from '../../contracts/src/spaces.ts';
 import { callTool, internalError, listTools, supportsReadCancellation, type CallState, type ToolCall } from './tools.ts';
 import { beginObservedCall } from './inflight-calls.ts';
 import { retainReadReply } from './read-replies.ts';
-import { authenticateAccessOnly, CONSOLE_SESSION_REFUSED } from './access-auth.ts';
+import { authenticateAccessOnly, CONSOLE_SESSION_REFUSED, type AccessAuthResult } from './access-auth.ts';
 import { identifyRequest } from './request-entry.ts';
 import { privateDiagnosticScope, rejectedDiagnostics } from './call-diagnostics.ts';
 import { bearerToken } from './token-echo.ts';
+import {
+  getResourceBroker,
+  handleResourceStream,
+  isResourceStreamRequest,
+  listResourceTemplates,
+  listResources,
+  readResource,
+  subscribeResource,
+  unsubscribeResource,
+} from './mcp-resources.ts';
 
 export interface McpOptions {
   deps: ServerDeps;
@@ -47,6 +72,13 @@ export interface McpOptions {
   keepalive?: { headersAfterMs: number; keepaliveMs: number };
   /** Counts open MCP sessions (hub/health); the Hub itself stays stateless. */
   sessions?: SessionTracker;
+  /** Verifies short-lived signed member delegation tokens issued for remote-bot MCP calls (17-2). */
+  verifyBotDelegation?: (authorization: string | null | undefined) => Promise<{
+    principal: Principal;
+    token_id: null;
+    client_id: string;
+    scope: readonly import('../../contracts/generated/vocabulary.ts').TokenScope[];
+  } | null>;
 }
 
 const readCancellations = new WeakMap<ServerDeps, Map<string, Set<AbortController>>>();
@@ -54,30 +86,30 @@ const readCancellations = new WeakMap<ServerDeps, Map<string, Set<AbortControlle
 const KEEPALIVE = { headersAfterMs: 20_000, keepaliveMs: 30_000 } as const;
 
 /** Same body for missing, unknown, revoked and disabled tokens. */
-const UNAUTHENTICATED = '需要有效的 Bearer 令牌';
-const TOKEN_IN_REQUEST = 'Invalid params: 请求正文里含调用方当前的 Hub 令牌，整份请求没有处理，也没有保存；删去令牌后重发';
-const BATCH_REFUSED = 'Invalid Request: 不接受 JSON-RPC 批量请求（MCP 2025-06-18 起没有批量）；每个请求单独用一次 POST 发送';
+export const UNAUTHENTICATED = '需要有效的 Bearer 令牌';
+export const TOKEN_IN_REQUEST = 'Invalid params: 请求正文里含调用方当前的 Hub 令牌，整份请求没有处理，也没有保存；删去令牌后重发';
+export const BATCH_REFUSED = 'Invalid Request: 不接受 JSON-RPC 批量请求（MCP 2025-06-18 起没有批量）；每个请求单独用一次 POST 发送';
 const LOGGED_TOOL = /^[A-Za-z0-9_./:-]{1,100}$/;
-const LOGGED_CODE = /^[A-Za-z0-9_.:-]{1,100}$/;
+export const LOGGED_CODE = /^[A-Za-z0-9_.:-]{1,100}$/;
 const LOGGED_RUN = /^run_[0-9a-z]{26}$/;
 /** Requests of a refused batch that get a line each (the SDK's own batch cap); the rest share one line. */
 const LOGGED_BATCH = 100;
 /** RFC 8259: JSON exchanged between systems is UTF-8; anything else is refused, never silently replaced with U+FFFD. */
-const UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+export const UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
-type JsonRpcMessage = { jsonrpc?: unknown; id?: unknown; method?: unknown; params?: unknown; error?: unknown; result?: unknown };
-type JsonRpcRequest = JsonRpcMessage & { method: string; id: string | number };
+export type JsonRpcMessage = { jsonrpc?: unknown; id?: unknown; method?: unknown; params?: unknown; error?: unknown; result?: unknown };
+export type JsonRpcRequest = JsonRpcMessage & { method: string; id: string | number };
 
-const idKey = (id: unknown): string => `${typeof id}:${String(id)}`;
+export const idKey = (id: unknown): string => `${typeof id}:${String(id)}`;
 const isPlainObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
-function isRequest(message: unknown): message is JsonRpcRequest {
+export function isRequest(message: unknown): message is JsonRpcRequest {
   const m = message as JsonRpcMessage | null;
   return typeof m === 'object' && m !== null && typeof m.method === 'string' && (typeof m.id === 'string' || typeof m.id === 'number');
 }
 
 /** What one request contributes to its call-log line, from the server's own parse of the body. */
-function stateOf(message: JsonRpcRequest, started: number): CallState {
+export function stateOf(message: JsonRpcRequest, started: number): CallState {
   const params = isPlainObject(message.params) ? message.params : {};
   const isCall = message.method === 'tools/call';
   const args = isCall ? (params.arguments ?? null) : (message.params ?? null);
@@ -125,7 +157,7 @@ function clientInfoOf(value: unknown): { client?: ClientDeclaration; clientPlatf
 }
 
 /** A line for a refusal no request of the body can carry: tool `mcp`, no arguments. */
-function transportState(reason: string, started: number): CallState {
+export function transportState(reason: string, started: number): CallState {
   return { method: 'mcp', tool: 'mcp', args: null, started, runId: null, callResult: 'transport_failure', acceptance: null, errorCode: null, notes: [reason] };
 }
 
@@ -137,7 +169,7 @@ async function traceClient(options: McpOptions, principal: Principal, tokenId: s
 }
 
 /** One line per request of a refused batch (at most LOGGED_BATCH), or one line when it has none. */
-function batchStates(messages: readonly unknown[], started: number): CallState[] {
+export function batchStates(messages: readonly unknown[], started: number): CallState[] {
   const requests = messages.filter(isRequest);
   const out = requests.slice(0, LOGGED_BATCH).map((message, index) => {
     const state = stateOf(message, started);
@@ -151,7 +183,7 @@ function batchStates(messages: readonly unknown[], started: number): CallState[]
 }
 
 /** The message of the transport's JSON-RPC error, for the admin note. */
-function transportDetail(text: string): string {
+export function transportDetail(text: string): string {
   try {
     const message = (JSON.parse(text) as { error?: { message?: unknown } }).error?.message;
     return typeof message === 'string' ? `: ${clipNote(message, 300)}` : '';
@@ -163,7 +195,7 @@ function transportDetail(text: string): string {
 /** Credentials stay here: the transport and the handlers never see the token or a cookie. */
 const NOT_FORWARDED = new Set(['authorization', 'cookie', 'proxy-authorization']);
 
-function headersOf(request: IncomingMessage): Headers {
+export function headersOf(request: IncomingMessage): Headers {
   const headers = new Headers();
   for (const [name, value] of Object.entries(request.headers)) {
     if (value === undefined || NOT_FORWARDED.has(name)) continue;
@@ -176,7 +208,7 @@ function headersOf(request: IncomingMessage): Headers {
  * Writes one call-log line; a failure to write is reported to the operator and never changes the answer. A note records
  * refuses never costs the line: it is written once more without the note, and the operator's log says so.
  */
-async function logCall(options: McpOptions, principal: Principal, traceId: string, sessionId: string | null, state: CallState, tokenId: string | null = null, mcpSessionId: string | null = null, spanId?: string): Promise<void> {
+export async function logCall(options: Pick<McpOptions, 'deps' | 'log'>, principal: Principal, traceId: string, sessionId: string | null, state: CallState, tokenId: string | null = null, mcpSessionId: string | null = null, spanId?: string): Promise<void> {
   // The line is what makes a request a call: one with no span of its own here was refused before any step could name it.
   if (spanId === undefined) updateTrace({ name: 'handle-mcp' });
   const tool = LOGGED_TOOL.test(state.tool) ? state.tool : state.method === 'tools/call' ? 'tools/call' : 'mcp';
@@ -216,23 +248,42 @@ async function logCall(options: McpOptions, principal: Principal, traceId: strin
   }
 }
 
+/**
+ * The answer to a request whose credentials did not authenticate: 401 with the challenge of RFC 6750 3.1 (a request without
+ * credentials gets no error code; one with a token that does not work gets invalid_token). The hosted components answer the same.
+ */
+export function sendUnauthenticated(request: IncomingMessage, response: ServerResponse, authorization: string | undefined, resourceMetadata: McpOptions['resourceMetadata']): void {
+  const challenge = ['Bearer realm="circle-hub"'];
+  if (resourceMetadata !== undefined) challenge.push(`resource_metadata="${resourceMetadata(request)}"`);
+  if (typeof authorization === 'string') challenge.push('error="invalid_token"');
+  sendRpcError(response, 401, -32001, UNAUTHENTICATED, { 'www-authenticate': challenge.join(', '), connection: 'close' });
+}
+
+/**
+ * Who is calling the Hub's MCP endpoint or the endpoint of a hosted component: the access token of the Bearer header or, as the bot
+ * host's, the short-lived credential the Hub gave it for a member (bot-delegation.ts). The caller is that member with his rights and no
+ * more, and a console session's token is refused. Both endpoints take their callers from here, so that they accept exactly the same.
+ */
+export async function authenticateCaller(options: Pick<McpOptions, 'deps' | 'verifyBotDelegation'>, credential: string | null): Promise<AccessAuthResult> {
+  const access = await authenticateAccessOnly(options.deps.records.principals, credential);
+  if (access.ok || access.reason !== 'unauthenticated' || !options.verifyBotDelegation) return access;
+  const delegated = await options.verifyBotDelegation(credential);
+  return delegated ? { ok: true, ...delegated } : access;
+}
+
 export async function handleMcp(request: IncomingMessage, response: ServerResponse, options: McpOptions, limit: number): Promise<void> {
   const started = performance.now();
   const { deps } = options;
   const authorization = request.headers.authorization;
   const credential = typeof authorization === 'string' ? authorization : null;
-  const access = await step('authenticate', () => authenticateAccessOnly(deps.records.principals, credential), { type: 'guardrail' });
+  const access = await step('authenticate', () => authenticateCaller(options, credential), { type: 'guardrail' });
   if (!access.ok) {
     request.resume();
     if (access.reason === 'console_session') {
       sendRpcError(response, 403, -32001, CONSOLE_SESSION_REFUSED, { connection: 'close' });
       return;
     }
-    // RFC 6750 3.1: a request without credentials gets no error code; one with a token that does not work gets invalid_token.
-    const challenge = ['Bearer realm="circle-hub"'];
-    if (options.resourceMetadata !== undefined) challenge.push(`resource_metadata="${options.resourceMetadata(request)}"`);
-    if (typeof authorization === 'string') challenge.push('error="invalid_token"');
-    sendRpcError(response, 401, -32001, UNAUTHENTICATED, { 'www-authenticate': challenge.join(', '), connection: 'close' });
+    sendUnauthenticated(request, response, authorization, options.resourceMetadata);
     return;
   }
   const principal = access.principal;
@@ -257,14 +308,21 @@ export async function handleMcp(request: IncomingMessage, response: ServerRespon
   };
 
   if (request.method !== 'POST') {
+    if (request.method === 'GET' && isResourceStreamRequest(request.url)) {
+      return handleResourceStream(request, response, getResourceBroker(deps), principal, session);
+    }
     request.resume();
-    const message = '只接受 POST：这个服务器是无状态的 JSON 模式，没有 SSE 流';
+    const message = '只接受 POST：这个服务器是无状态的 JSON 模式；唯一的 SSE 流是资源更新通知的 GET /mcp?stream=resources';
     // The specification lets a client end its session with DELETE, even where the answer is 405: it is done with it.
-    if (request.method === 'DELETE') options.sessions?.closed(session);
-    // A GET is the streamable HTTP client's probe for the optional server stream; the specification prescribes 405 for a
-    // server without one, so it is the expected answer to every session, not a failed call, and gets no line.
+    if (request.method === 'DELETE') {
+      options.sessions?.closed(session);
+      getResourceBroker(deps).closeSession(principal.id, session);
+    }
+    // A plain GET is the streamable HTTP client's probe for the optional server stream; the specification prescribes 405 for a
+    // server without one at this address (the Hub's one stream, GET /mcp?stream=resources, is handled above), so it is the
+    // expected answer to every session, not a failed call, and gets no line.
     if (request.method === 'GET') return sendRpcError(response, 405, -32000, message, { allow: 'POST' });
-    return refuse(405, -32000, message, `HTTP method ${clipNote(request.method, 20)} is not served (stateless JSON mode, no SSE stream)`, { allow: 'POST' });
+    return refuse(405, -32000, message, `HTTP method ${clipNote(request.method, 20)} is not served (stateless JSON mode; the only stream is GET /mcp?stream=resources)`, { allow: 'POST' });
   }
   if (mediaTypeOf(request) !== 'application/json') {
     request.resume();
@@ -345,7 +403,7 @@ async function answer(
 
   const server = new Server(
     { name: 'circle-hub', version: options.serverVersion },
-    { capabilities: { tools: { listChanged: false } }, instructions: SERVER_INSTRUCTIONS },
+    { capabilities: { tools: { listChanged: false }, resources: { subscribe: true, listChanged: true } }, instructions: SERVER_INSTRUCTIONS },
   );
   const noteOn = (state: CallState) => (reason: string) => {
     if (typeof reason !== 'string' || reason.length === 0) return;
@@ -375,6 +433,26 @@ async function answer(
   server.setRequestHandler(ListToolsRequestSchema, async (_message, extra) => {
     const state = stateFor(extra.requestId);
     return guarded(state, async () => ({ tools: await listTools(deps, principal, noteOn(state)) }));
+  });
+  server.setRequestHandler(ListResourcesRequestSchema, async (message, extra) => {
+    const state = stateFor(extra.requestId);
+    return guarded(state, async () => listResources(deps, principal, message.params?.cursor));
+  });
+  server.setRequestHandler(ListResourceTemplatesRequestSchema, async (_message, extra) => {
+    const state = stateFor(extra.requestId);
+    return guarded(state, async () => listResourceTemplates());
+  });
+  server.setRequestHandler(ReadResourceRequestSchema, async (message, extra) => {
+    const state = stateFor(extra.requestId);
+    return guarded(state, async () => readResource(deps, principal, message.params.uri, noteOn(state)));
+  });
+  server.setRequestHandler(SubscribeRequestSchema, async (message, extra) => {
+    const state = stateFor(extra.requestId);
+    return guarded(state, async () => subscribeResource(getResourceBroker(deps), deps, principal, session, message.params.uri, noteOn(state)));
+  });
+  server.setRequestHandler(UnsubscribeRequestSchema, async (message, extra) => {
+    const state = stateFor(extra.requestId);
+    return guarded(state, async () => unsubscribeResource(getResourceBroker(deps), principal, session, message.params.uri));
   });
   server.setRequestHandler(CallToolRequestSchema, async (message, extra) => {
     const state = stateFor(extra.requestId);

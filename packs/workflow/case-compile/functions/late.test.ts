@@ -6,10 +6,10 @@ import { test } from 'node:test';
 import { LATE_FILE, readLate, readLateFile, recompositionOf, recompositionRecordOf, withLate } from './late.ts';
 import { buildCaseIdSet } from './rework-history.ts';
 import { planEnvelope } from './authoring-brief.ts';
-import { planCases } from '../tools/fidelity-brief.ts';
+import { planCases } from './fidelity-brief.ts';
 
 const RUN = 'run_01aaaaaaaaaaaaaaaaaaaaaaaa', RECOMPOSE = 'run_01bbbbbbbbbbbbbbbbbbbbbbbb';
-const record = { schema: 'recompose-record@1', case: { id: 'synthetic-case-7' }, atoms: [{ id: 'A1', kind: 'action', text: 'Configure interval 60' }, { id: 'E1', kind: 'expectation', text: 'Interval is 60' }], expectation_slots: [{ slot: 'e1', atom: 'E1' }], ledgers: { original: [{ atom: 'A1', text: 'Configure interval 60' }], adapted: [], rebindings: [] }, contract: { intent: { text: 'Configure interval' } } };
+const record = { schema: 'recompose-record@2', test_case_identifier: { id: 'synthetic-case-7' }, test_objective: { text: 'Configure interval', verbatim: true }, traceability: { source_atoms: [{ id: 'A1', kind: 'action', text: 'Configure interval 60' }, { id: 'E1', kind: 'expectation', text: 'Interval is 60' }] }, expected_results: { statement: { text: 'Interval is 60', verbatim: true }, method: null, slots: [{ slot_id: 'e1', atom_id: 'E1' }] }, test_inputs: { actions: [{ atom_id: 'A1', text: 'Configure interval 60', parameter_bindings: [] }] }, preconditions: [], open_issues: [] };
 const proof = { record, receipt: 'rec:' + 'd'.repeat(64), late: true, record_sha256: 'f'.repeat(64) };
 const late = (items: unknown[], over: Record<string, unknown> = {}) => ({ schema: 'run-late@1', run: RUN, run_reference: 'rec:' + 'c'.repeat(64), resolved_at: '2026-11-17T00:00:00.000Z', late: { inputs: [{ slot: 'recomposition_result', run: RECOMPOSE, reference: 'rec:' + 'd'.repeat(64) }], refresh: 'e'.repeat(64) }, items, ...over });
 const lateItem = { id: 'doc:a', label: '合成', fields: { autoid: '990000000000000101', recomposition_late: { slot: 'recomposition_result', run: RECOMPOSE, source: 'src:' + 'a'.repeat(64), node: 'n/a' } } };

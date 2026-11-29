@@ -162,10 +162,24 @@
   },
   {
     "check": "core-names-no-pack",
+    "path": "contracts/src/knowledge.ts",
+    "what": "knowledge-flow",
+    "reason": "False positive: versioned record schema literal 'knowledge-flow@1' shares a token prefix with the workflow pack id",
+    "removeWhen": "never (schema identifier 'knowledge-flow@1' overlaps pack id token)"
+  },
+  {
+    "check": "core-names-no-pack",
     "path": "contracts/src/pack.ts",
     "what": "knowledge-contribution",
     "reason": "Field schema .describe() text on line 674 names the 'knowledge-contribution' workflow pack",
     "removeWhen": "C6"
+  },
+  {
+    "check": "core-names-no-pack",
+    "path": "contracts/src/tools.ts",
+    "what": "hub-doc",
+    "reason": "Permitted by T01 (model 94, agy-1127-goal.md L229/L321): the Hub documentation skill ships with the core as its bundled skill, and the server instructions name it so that a connected client can find it (line 51)",
+    "removeWhen": "never (unless the bundled skill is found without the instructions naming it)"
   },
   {
     "check": "core-names-no-pack",
@@ -260,9 +274,23 @@
   },
   {
     "check": "core-names-no-pack",
-    "path": "hub/server/observability.ts",
+    "path": "hub/server/assemble/components.ts",
+    "what": "import packs/system/automation-platform/api.ts",
+    "reason": "Permitted by D06 R[8]: the assembly of an installed Hub names the generic components it brings up in its own process, in this one file; hub/server hosts what the assembly hands over and names none",
+    "removeWhen": "never (unless the components an installed Hub hosts are found by a registry that is not an import)"
+  },
+  {
+    "check": "core-names-no-pack",
+    "path": "hub/server/bundled-skills.ts",
+    "what": "packs/skill/hub-doc",
+    "reason": "Permitted by T01 (model 94, agy-1127-goal.md L229/L321): the server reads the files of its bundled documentation skill from its own release and verifies them against the pack manifest",
+    "removeWhen": "never (unless the bundled skill moves out of packs/)"
+  },
+  {
+    "check": "core-names-no-pack",
+    "path": "hub/server/bundled-skills.ts",
     "what": "packs/skill/hub-observability",
-    "reason": "Permitted by T01 (model 84, decision 180): the server reads the files of its bundled call observability skill from its own release and checks them against the pack manifest (line 7)",
+    "reason": "Permitted by T01 (model 84, decision 180): the server reads the files of its bundled call observability skill from its own release and checks them against the pack manifest",
     "removeWhen": "never (unless the bundled skill moves out of packs/)"
   },
   {
@@ -991,6 +1019,13 @@
     "path": "hub/server/text.ts",
     "what": "symbol:StoredValidationResult",
     "reason": "Legacy/compatibility path (StoredValidationResult on line(s) 14,541); remove in C3",
+    "removeWhen": "C3"
+  },
+  {
+    "check": "no-compat-paths",
+    "path": "hub/server/records-shape.ts",
+    "what": "symbol:StoredValidationResult",
+    "reason": "Legacy/compatibility path (StoredValidationResult on line(s) 9,121); remove in C3",
     "removeWhen": "C3"
   }
 ]

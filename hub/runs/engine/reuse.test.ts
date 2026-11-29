@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import type { RunSummary } from '../../../contracts/src/run.ts';
+import type { RunRecord, RunSummary } from '../../../contracts/src/run.ts';
 import type { ItemResult, ValidationResult } from '../../../contracts/src/validation.ts';
 import { startPostgres, type TemporaryPostgres } from '../../testing/postgres.ts';
 import { openHarness, sandboxSkip, type Harness } from './testing/harness.ts';
@@ -59,7 +59,7 @@ function firstSubmission(run: RunSummary, contexts = true): Record<string, unkno
       if (id === ITEM.c3) return { item: id, handling: 'handled', ...context, slots: { findings: [{ text: '与 c2 的期望不一致', code: 'self_contradiction', rank: 'major', location: at(id), quotes: [{ reference: c2expected, text: '列出 8 个分区的状态' }] }] } };
       return { item: id, handling: 'handled', ...context, slots: { findings: [] } };
     }),
-    cross_item: [{ nature: 'judgment', statement: '反向用例偏少', grounds: [], code: 'draft_level', rank: 'P4' }],
+    cross_item: [{ epistemic: 'model_judgment', statement: '反向用例偏少', grounds: [], code: 'draft_level', rank: 'P4' }],
   };
 }
 
@@ -78,10 +78,10 @@ test('an unchanged item is offered for carry-over; a changed item or one whose c
   const r2 = await start(v2, r1.run);
   const offered = Object.fromEntries(r2.items.map((i) => [i.id, i.reuse]));
   const result1 = (await h.service.getResult(h.alice, r1.run))!;
-  assert.equal(offered[ITEM.c1], `rec:${result1.record}#/partitions/delivered/0`);
+  assert.equal(offered[ITEM.c1], `rec:${result1.record}#/partitions/accepted/0`);
   assert.equal(offered[ITEM.c2], undefined, 'the changed item');
   assert.equal(offered[ITEM.c3], undefined, 'its quotation cites a fragment the revision changed');
-  assert.equal(offered[ITEM.c4], `rec:${result1.record}#/partitions/delivered/3`);
+  assert.equal(offered[ITEM.c4], `rec:${result1.record}#/partitions/accepted/3`);
   assert.equal(r2.items.find((i) => i.id === ITEM.c1)!.digest, r1.items.find((i) => i.id === ITEM.c1)!.digest);
   assert.notEqual(r2.items.find((i) => i.id === ITEM.c2)!.digest, r1.items.find((i) => i.id === ITEM.c2)!.digest);
 
@@ -90,7 +90,7 @@ test('an unchanged item is offered for carry-over; a changed item or one whose c
     run: r2.run,
     model: 'aster-7 temperature=0',
     items: [{ item: ITEM.c2, handling: 'handled', reuse: offered[ITEM.c1] }],
-    cross_item: [{ nature: 'judgment', statement: '一般', grounds: [], code: 'draft_level', rank: 'P4' }],
+    cross_item: [{ epistemic: 'model_judgment', statement: '一般', grounds: [], code: 'draft_level', rank: 'P4' }],
   };
   const refused = await h.service.submitResult(h.alice, wrong, h.call('sess-draft'));
   assert.deepEqual(refused.errors.map((e) => [e.code, e.path]), [['SUBMISSION_SCHEMA_VIOLATION', '/items/0/reuse'],...Array.from({length:3},()=>['not_covered','/items'])]);
@@ -105,7 +105,7 @@ test('an unchanged item is offered for carry-over; a changed item or one whose c
       { item: ITEM.c3, handling: 'handled', slots: { findings: [] } },
       { item: ITEM.c4, handling: 'handled', reuse: offered[ITEM.c4] },
     ],
-    cross_item: [{ nature: 'judgment', statement: '反向用例偏少', grounds: [], code: 'draft_level', rank: 'P4' }],
+    cross_item: [{ epistemic: 'model_judgment', statement: '反向用例偏少', grounds: [], code: 'draft_level', rank: 'P4' }],
   };
   const answer = await h.service.submitResult(h.alice, second, h.call('sess-draft'));
   assert.equal(answer.acceptance, 'accepted', JSON.stringify(answer.errors));
@@ -115,7 +115,7 @@ test('an unchanged item is offered for carry-over; a changed item or one whose c
   const before = itemOf(first.result!, ITEM.c1).requirements.find((r) => r.requirement === 'findings')!.claims.filter((c) => c.warrant.producer === 'model');
   const after = c1.requirements.find((r) => r.requirement === 'findings')!.claims;
   assert.deepEqual(after.filter((c) => c.warrant.producer === 'model'), before, 'judge and model configuration come from the original record');
-  assert.ok(after.some((c) => c.warrant.producer === 'function' && c.warrant.id === 'quote@1' && c.statement.verdict === 'support'), 'the checks re-ran on the carried slot record');
+  assert.ok(after.some((c) => c.warrant.producer === 'function' && c.warrant.id === 'quote@1' && c.statement.verdict === 'pass'), 'the checks re-ran on the carried slot record');
   assert.ok(c1.requirements.find((r) => r.requirement === 'structure')!.claims.length > 0);
   // the carried judgment is the predecessor's own: not independent of it
   assert.equal(c1.requirements.find((r) => r.requirement === 'findings')!.unsatisfied_reason, 'independence_unknown');
@@ -148,7 +148,7 @@ test('a slot record written in one go (no context digest) is marked no_reuse and
   const r2 = await start(v1, r1.run);
   assert.ok(r2.items.every((i) => i.reuse === undefined), 'nothing written in one go is offered, not even an unchanged item with nothing to report');
   // a carry-over that was not offered is refused like any other
-  const refused = await h.service.submitResult(h.alice, { ...firstSubmission(r2), items: [{ item: ITEM.c1, handling: 'handled', reuse: `rec:${(await h.service.getResult(h.alice, r1.run))!.record}#/partitions/delivered/0` }] }, h.call('sess-draft'));
+  const refused = await h.service.submitResult(h.alice, { ...firstSubmission(r2), items: [{ item: ITEM.c1, handling: 'handled', reuse: `rec:${(await h.service.getResult(h.alice, r1.run))!.record}#/partitions/accepted/0` }] }, h.call('sess-draft'));
   assert.deepEqual(refused.errors.map((e) => [e.code, e.path]), [['SUBMISSION_SCHEMA_VIOLATION', '/items/0/reuse'],...Array.from({length:3},()=>['not_covered','/items'])]);
 });
 
@@ -158,9 +158,113 @@ test('a fact-only pack gets no carry-over offers: its results hold no judgment t
   const r2 = await start(v1, r1.run, 'toy-locate');
   assert.ok(r2.items.every((i) => i.reuse === undefined));
   // the commentary of a production run is no source of offers either
-  assert.equal((await h.service.submitResult(h.alice, { run: r2.run, model: 'aster-7', items: [], cross_item: [{ nature: 'judgment', statement: '分组清楚', grounds: [] }] }, h.call())).acceptance, 'accepted');
+  assert.equal((await h.service.submitResult(h.alice, { run: r2.run, model: 'aster-7', items: [], cross_item: [{ epistemic: 'model_judgment', statement: '分组清楚', grounds: [] }] }, h.call())).acceptance, 'accepted');
   const r3 = await start(v1, r2.run, 'toy-locate');
   assert.ok(r3.items.every((i) => i.reuse === undefined));
+});
+
+test('an unchanged item whose fields rebind moved subject fragments, replaced bound records, and sibling digests is still offered when contents match', { skip }, async () => {
+  const { canonicalBytes, sha256Hex } = await import('../../records/api.ts');
+  const prevSubj = sha('subj-v1'), currSubj = sha('subj-v2');
+  const prevRec = sha('recomp-res-v1'), currRec = sha('recomp-res-v2');
+  const prevSubRun = `run_${'0'.repeat(25)}1`, currSubRun = `run_${'0'.repeat(25)}2`;
+  const packDigest = sha('synthetic-pack');
+  const itemBody = (sel: string, subj: string, rec: string, subRun: string, text: string) => {
+    const inner = { ref: `src:${subj}/toy@1/${sel}`, text };
+    return { source_ref: `src:${subj}`, envelope: { run: subRun, receipt: `rec:${rec}`, inner, inner_sha256: sha256Hex(canonicalBytes(inner)) } };
+  };
+  const v1f0 = itemBody('c0', prevSubj, prevRec, prevSubRun, 'unchanged step');
+  const v2f0 = itemBody('c0', currSubj, currRec, currSubRun, 'unchanged step');
+  const v1f1 = itemBody('c1', prevSubj, prevRec, prevSubRun, 'before edit');
+  const v2f1 = itemBody('c1', currSubj, currRec, currSubRun, 'after edit');
+  const v1f2 = itemBody('c1', prevSubj, prevRec, prevSubRun, 'unchanged text referencing edited node');
+  const v2f2 = itemBody('c1', currSubj, currRec, currSubRun, 'unchanged text referencing edited node');
+  const prevRunRecord: RunRecord = {
+    run: `run_${'0'.repeat(25)}3`,
+    pack: 'synthetic-pack@1.0.0',
+    pack_digest: packDigest,
+    sources: [{ slot: 'map', role: 'subject', reference: `src:${prevSubj}` }],
+    items: [
+      { id: 'c0', label: 'case 0', location: `src:${prevSubj}/toy@1/c0`, fields: v1f0, digest: sha('d-v1-0') },
+      { id: 'c1', label: 'case 1', location: `src:${prevSubj}/toy@1/c1`, fields: v1f1, digest: sha('d-v1-1') },
+      { id: 'c2', label: 'case 2', location: `src:${prevSubj}/toy@1/c2`, fields: v1f2, digest: sha('d-v1-2') },
+    ],
+    requirements: [],
+    started_at: '2026-11-28T00:00:00.000Z',
+    submission_due: '2026-11-29T00:00:00.000Z',
+    parameters: {},
+    target_basis: [],
+  } as unknown as RunRecord;
+  const subDigest = sha('sub-v1'), resDigest = sha('val-v1');
+  const prevResult = {
+    digest: resDigest,
+    kind: 'validation_result',
+    body: {
+      schema: 'validation@1',
+      run: prevRunRecord.run,
+      submission: subDigest,
+      acceptance: 'accepted',
+      partitions: {
+        accepted: [
+          { item: 'c0', requirements: [{ requirement: 'plan', status: 'satisfied', claims: [{ warrant: { producer: 'model', id: 'm' }, statement: { verdict: 'pass' }, grounds: [`src:${prevSubj}/toy@1/c0`], resolutions: [] }] }] },
+          { item: 'c1', requirements: [{ requirement: 'plan', status: 'satisfied', claims: [{ warrant: { producer: 'model', id: 'm' }, statement: { verdict: 'pass' }, grounds: [`src:${prevSubj}/toy@1/c1`], resolutions: [] }] }] },
+          { item: 'c2', requirements: [{ requirement: 'plan', status: 'satisfied', claims: [{ warrant: { producer: 'model', id: 'm' }, statement: { verdict: 'pass' }, grounds: [`src:${prevSubj}/toy@1/c2`], resolutions: [] }] }] },
+        ],
+        rejected: [], pending: [], quarantined: [],
+      },
+    },
+  };
+  const fakeCtx = {
+    deps: {
+      records: {
+        store: {
+          async find(q: { kind?: string; key?: string }) {
+            if (q.kind === 'run') return { items: [{ digest: sha('runrec'), kind: 'run', body: prevRunRecord }], next: null };
+            if (q.kind === 'submission' || q.key === 'runs.submission.digest') {
+              return {
+                items: [{
+                  digest: subDigest,
+                  kind: 'submission',
+                  body: { run: prevRunRecord.run, model: 'm', items: [{ item: 'c0', handling: 'handled', context: sha('ctx0'), slots: { plan: [] } }, { item: 'c1', handling: 'handled', context: sha('ctx1'), slots: { plan: [] } }, { item: 'c2', handling: 'handled', context: sha('ctx2'), slots: { plan: [] } }] },
+                }],
+                next: null,
+              };
+            }
+            if (q.kind === 'validation_result') return { items: [prevResult], next: null };
+            return { items: [], next: null };
+          },
+          async findMany() { return []; },
+        },
+      },
+    },
+  } as never;
+  const { reuseOffers } = await import('./reuse.ts');
+  const workflow = { pack: { id: 'synthetic-pack' }, workflow: { subject: 'map' }, requirements: [{ key: 'plan', target: 'item', accepted_producer: 'model' }], slots: { item: { plan: {} } } } as never;
+  const fragTexts: Record<string, string> = {
+    [`src:${prevSubj}/toy@1/c0`]: 'c0 text', [`src:${currSubj}/toy@1/c0`]: 'c0 text',
+    [`src:${prevSubj}/toy@1/c1`]: 'before edit', [`src:${currSubj}/toy@1/c1`]: 'after edit',
+    [`src:${prevSubj}/toy@1/c2`]: 'c2 text', [`src:${currSubj}/toy@1/c2`]: 'c2 text',
+  };
+  const offers = await reuseOffers({
+    ctx: fakeCtx,
+    user: h.alice,
+    predecessor: prevRunRecord,
+    workflow,
+    packDigest,
+    root: null,
+    boundShas: new Set([currSubj]),
+    boundRecords: new Set([currRec]),
+    subjectShas: [currSubj],
+    inputSubstitutions: new Map([[prevRec, { currRecord: currRec, prevRun: prevSubRun, currRun: currSubRun }]]),
+    fragmentText: async (ref) => fragTexts[ref] ?? null,
+  }, [
+    { id: 'c0', label: 'case 0', location: `src:${currSubj}/toy@1/c0`, fields: { ...v2f0, optional_unset: undefined }, digest: sha('d-v2-0') },
+    { id: 'c1', label: 'case 1', location: `src:${currSubj}/toy@1/c1`, fields: v2f1, digest: sha('d-v2-1') },
+    { id: 'c2', label: 'case 2', location: `src:${currSubj}/toy@1/c2`, fields: v2f2, digest: sha('d-v2-2') },
+  ]);
+  assert.equal(offers.get('c0'), `rec:${resDigest}#/partitions/accepted/0`);
+  assert.equal(offers.get('c1'), undefined);
+  assert.equal(offers.get('c2'), undefined, 'embedded fragment reference whose text changed prevents carry-over');
 });
 
 // Last in this file: it adds toy-review@1.1.0, which then is the latest version of the pack.

@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { RUN_ID } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 import { readTokenFromStdin, requireBearerToken } from '../functions/hub-retry.ts';
 import { formatClientCallError, parseHubOrigin } from '../functions/client-cli.ts';
+import { SYSEXITS, clientErrorExitCode } from '../functions/sysexits.ts';
 import { failCall, isRecord, parseCliOptions } from '../functions/text.ts';
 import { hubTools, NotReady, refusalWords, type CallTool } from './open-compile.ts';
 
@@ -42,11 +43,11 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     let got: Awaited<ReturnType<typeof readDevice>>;
     try { got = await readDevice(tools(origin, bearer), { booking: args.booking, device: args.device, line: args.line.trim(), inventory: args.inventory, ...(args.bed ? { bed: args.bed } : {}) }); }
     catch (error) { if (!(error instanceof NotReady)) throw error; got = error.message.split('\n')[0]!.replace(/[：:]\s*$/, '').slice(0, 300); }
-    if (typeof got === 'string') { process.stdout.write(JSON.stringify({ read: false, why: got } satisfies NoDeviceRead) + '\n'); return 0; }
+    if (typeof got === 'string') { process.stdout.write(JSON.stringify({ read: false, why: got } satisfies NoDeviceRead) + '\n'); return SYSEXITS.EX_OK; }
     const head = `# 设备 ${args.device} 对“${args.line.trim()}”的输出${got.observed ? `（${got.observed} 读到）` : ''}；目标自报，未排除本地操作${got.truncated ? '；输出过长，已截断' : ''}\n# 只说明输出的写法和排版，不能当期望值的依据。\n`;
     await writeFile(args.out, head + got.output + (got.output.endsWith('\n') ? '' : '\n'), { flag: 'wx', mode: 0o600 });
     process.stdout.write(JSON.stringify({ read: true, file: args.out, line: args.line.trim(), device: args.device, lines: got.output.split('\n').length, chars: got.output.length, truncated: got.truncated } satisfies DeviceRead) + '\n');
-    return 0;
-  } catch (error) { process.stderr.write(formatClientCallError(error) + '\n'); return 1; }
+    return SYSEXITS.EX_OK;
+  } catch (error) { process.stderr.write(formatClientCallError(error) + '\n'); return clientErrorExitCode(error); }
 }
 if (process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url))) process.exitCode = await main(process.argv.slice(2));

@@ -8,14 +8,14 @@ import {randomBytes} from 'node:crypto';
 import {parse} from 'parse5';
 import { request as httpRequest } from 'node:http';
 import { after, before, describe, test } from 'node:test';
-import { TASK_RESULT, uiLabelOf } from '../../contracts/generated/vocabulary.ts';
+import { RUN_PHASE, uiLabelOf } from '../../contracts/generated/vocabulary.ts';
 import type { ValidationResult } from '../../contracts/src/validation.ts';
 import type { RunDetail } from '../ports.ts';
 import { shellWord } from './console/commands.ts';
 import { escapeHtml } from './console/html.ts';
 import { CSS } from './console/style.ts';
 import { NEUTRAL } from './console/context.ts';
-import { taskResultOf } from './console/status.ts';
+import { phaseOf, dispositionOf } from './console/status.ts';
 import { testConsoleCredentials, createTestServer, type TestServer, type TestUser } from './testing.ts';
 
 function managementForm(body: string, action: string, values: Record<string,string>): void {
@@ -162,13 +162,13 @@ describe('tasks', () => {
     const session = await signIn(user.token);
     const list = await get('/console/runs', session);
     assert.ok(list.body.includes(run));
-    const result = taskResultOf((await server.deps.runs.getRun(user.principal, run))!);
-    assert.ok(list.body.includes(uiLabelOf('task_result', result)), 'the result of the task');
-    const filtered = await get(`/console/runs?result=${result}`, session);
+    const phase = phaseOf((await server.deps.runs.getRun(user.principal, run))!);
+    assert.ok(list.body.includes(uiLabelOf('run_phase', phase)), 'the result of the task');
+    const filtered = await get(`/console/runs?phase=${phase}`, session);
     assert.ok(filtered.body.includes(run));
-    const other = TASK_RESULT.find((r) => r !== result)!;
-    assert.ok(!(await get(`/console/runs?result=${other}`, session)).body.includes(`/console/runs/${run}"`), 'another result filters it out');
-    assert.equal((await get('/console/runs?result=bogus', session)).status, 400);
+    const other = RUN_PHASE.find((r) => r !== phase)!;
+    assert.ok(!(await get(`/console/runs?phase=${other}`, session)).body.includes(`/console/runs/${run}"`), 'another result filters it out');
+    assert.equal((await get('/console/runs?phase=bogus', session)).status, 400);
     // Decision 151: the page opens with the result and what still waits for someone; the rest is one of six tabs.
     const detail = await get(`/console/runs/${run}`, session);
     const outcome = detail.body.indexOf('data-task-outcome');
@@ -190,23 +190,24 @@ describe('tasks', () => {
   });
 
   test('a task result follows display rule 20: held, incomplete and rejected first, unknown never passed', () => {
-    const requirement = (status: 'satisfied' | 'pending' | 'unsatisfied', terminal: 'pass' | 'unchecked' | 'violation' = 'pass') => ({ requirement: 'r', layers: [{ layer: 'static' as const, terminal }], status, ...(status === 'unsatisfied' ? { unsatisfied_reason: 'outcome_mismatch' as const } : {}), claims: [] });
+    const requirement = (status: 'satisfied' | 'pending' | 'unsatisfied', verdict: 'pass' | 'inconc' | 'fail' = 'pass') => ({ requirement: 'r', layers: [{ layer: 'static' as const, verdict }], status, ...(status === 'unsatisfied' ? { unsatisfied_reason: 'outcome_mismatch' as const } : {}), claims: [] });
     const item = (id: string, r = requirement('satisfied')) => ({ item: id, label: id, location: 'src:x', requirements: [r] });
     const detail = (partitions: Partial<ValidationResult['partitions']>, acceptance: 'accepted' | 'not_accepted' = 'accepted'): RunDetail => ({
       run: { run: 'run_x', requirements: [{ key: 'r', accepted_producer: 'judgment' }] },
       submissions: [], production: null,
-      latest: { record: 'r'.repeat(64), result: { acceptance, cross_item: [], partitions: { delivered: [], rejected: [], quarantined: [], incomplete: [], ...partitions } } },
+      latest: { record: 'r'.repeat(64), result: { acceptance, cross_item: [], partitions: { accepted: [], rejected: [], quarantined: [], pending: [], ...partitions } } },
     } as unknown as RunDetail);
-    assert.equal(taskResultOf(detail({ delivered: [item('a')] })), 'passed');
-    assert.equal(taskResultOf(detail({ delivered: [item('a'), item('b', requirement('pending'))] })), 'delivered_pending');
-    assert.equal(taskResultOf(detail({ delivered: [item('a', requirement('satisfied', 'unchecked'))] })), 'delivered_pending', 'an unknown terminal is never passed');
-    assert.equal(taskResultOf(detail({ delivered: [item('a', requirement('unsatisfied', 'violation'))] })), 'delivered_unsatisfied');
-    assert.equal(taskResultOf(detail({ delivered: [item('a')], rejected: [{ ...item('b'), code: 'x' }] as never })), 'rejected');
-    assert.equal(taskResultOf(detail({ rejected: [{ ...item('b'), code: 'x' }] as never, incomplete: [{ ...item('c'), reason: 'not_covered' }] as never })), 'incomplete');
-    assert.equal(taskResultOf(detail({ incomplete: [{ ...item('c'), reason: 'not_covered' }] as never, quarantined: [{ ...item('d'), reason: 'integrity_unproven' }] as never })), 'held');
-    assert.equal(taskResultOf(detail({}, 'not_accepted')), 'awaiting');
-    assert.equal(taskResultOf({ ...detail({ delivered: [item('a')] }), latest: null }), 'awaiting');
-    assert.equal(taskResultOf({ ...detail({ delivered: [item('a')] }), management: { record: 'm'.repeat(64), disposition: 'abandon', result: null } }), 'abandoned');
+    assert.equal(phaseOf(detail({ accepted: [item('a')] })), 'completed');
+    assert.equal(dispositionOf(detail({ accepted: [item('a')] })), 'accepted');
+    assert.equal(dispositionOf(detail({ accepted: [item('a'), item('b', requirement('pending'))] })), 'accepted');
+    assert.equal(dispositionOf(detail({ accepted: [item('a', requirement('satisfied', 'inconc'))] })), 'accepted');
+    assert.equal(dispositionOf(detail({ accepted: [item('a', requirement('unsatisfied', 'fail'))] })), 'accepted');
+    assert.equal(dispositionOf(detail({ accepted: [item('a')], rejected: [{ ...item('b'), code: 'x' }] as never })), 'rejected');
+    assert.equal(dispositionOf(detail({ rejected: [{ ...item('b'), code: 'x' }] as never, pending: [{ ...item('c'), reason: 'not_covered' }] as never })), 'pending');
+    assert.equal(phaseOf(detail({ pending: [{ ...item('c'), reason: 'not_covered' }] as never, quarantined: [{ ...item('d'), reason: 'integrity_unproven' }] as never })), 'held');
+    assert.equal(phaseOf(detail({}, 'not_accepted')), 'awaiting');
+    assert.equal(phaseOf({ ...detail({ accepted: [item('a')] }), latest: null }), 'awaiting');
+    assert.equal(phaseOf({ ...detail({ accepted: [item('a')] }), management: { record: 'm'.repeat(64), disposition: 'abandon', result: null } }), 'abandoned');
   });
 });
 
@@ -384,6 +385,10 @@ describe('operations and commands', () => {
     const disabled=await get(`/console/team/${other.user.id}`,admin);
     assert.ok(disabled.body.includes(uiLabelOf('account_status','disabled')));
     assert.doesNotMatch(disabled.body,/使用中/);
+    const otherAdmin=await server.createUser('默认可用管理员','admin');
+    const adminWorkflow=await get(`/console/team/${otherAdmin.user.id}?workflow=review`,admin);
+    assert.match(adminWorkflow.body,/可使用（管理员默认可用，无需分配）/);
+    assert.doesNotMatch(adminWorkflow.body,/action="\/console\/admin\/do\/pack-assign"/);
   });
   test('registered management forms and remaining command dialogs retain exact administrative targets', async () => {
     const user = await member();
@@ -391,6 +396,8 @@ describe('operations and commands', () => {
     const settings = await get('/console/team/'+user.user.id, admin);
     const [token] = await server.records.principals.tokens(user.user.id);
     managementForm(settings.body,'user-disable',{user:user.user.id});
+    managementForm(settings.body,'user-set-role',{user:user.user.id});
+    assert.match(settings.body, /action="\/console\/admin\/do\/user-set-role"[\s\S]*?<select name="role">[\s\S]*?<option value="user" selected>/);
     managementForm(settings.body,'token-issue',{user:user.user.id,label:'客户端'});
     const [resource] = await server.deps.resources.list(server.admin.principal);
     const connections = await get('/console/connections?system='+resource.id, admin);
@@ -399,7 +406,7 @@ describe('operations and commands', () => {
     assert.ok(connections.body.includes(`circle-hub resource disable ${resource.id}`) || connections.body.includes(`circle-hub resource enable ${resource.id}`));
     assert.ok((await get('/console/connections?tab=environments', admin)).body.includes('这个 Hub 进程未接入在运行环境上执行'), 'no runtime environments without the dispatch port');
     const pack = await get('/console/workflows/review', admin);
-    managementForm(pack.body,'pack-retire',{pack:'review@1.0.0'});
+    assert.doesNotMatch(pack.body, /pack-retire/);
     assert.ok(pack.body.includes('要求项') && pack.body.includes('检查项'));
     for (const path of ['/console/workflows/absent', '/console/workflows/__proto__', '/console/packs', '/console/operations/backup']) assert.equal((await get(path, admin)).status, 404, path);
     assert.match(CSS, /\.ch-dialog:target/);
@@ -482,4 +489,104 @@ test('record periods constrain the list and chart together, and an unresolved me
  const store=server.deps.records.store,original=store.countIndexed;let countCalls=0;t.after(()=>{store.countIndexed=original;});store.countIndexed=async()=>{countCalls++;return {count:999,capped:false};};
  const none=await get('/console/records?user=synthetic-nobody&days=30',admin);assert.equal(none.status,200);assert.equal(countCalls,0,'an unresolved member must not count all private refusal records');assert.match(none.body,/ch-stat-value">0/);assert.doesNotMatch(none.body,new RegExp(recent.digest+'|'+old.digest));
  assert.equal((await get(base+'&from=2099-01-01',admin)).status,400);assert.equal((await get(base+'&from=2026-11-02&to=2026-11-01',admin)).status,400);
+});
+
+test('changing a member role from /console/team takes effect on the next request without revoking sessions, tokens or assignments', async t => {
+  const { createCommandBridge } = await import('./command-bridge.ts');
+  const { startPostgres } = await import('../testing/postgres.ts');
+  const pg = await startPostgres({ socket: true, passwordless: true });
+  t.after(() => pg.stop());
+  const bridged = await createTestServer({
+    postgres: pg,
+    bridge: (records) => createCommandBridge({
+      cwd: records.dataDir,
+      env: {
+        CIRCLE_HUB_DATA_DIR: records.dataDir,
+        CIRCLE_HUB_LOG_DIR: records.dataDir + '/logs',
+        CIRCLE_HUB_HOST: '127.0.0.1',
+        CIRCLE_HUB_PORT: '0',
+        ...(records.database.host.startsWith('/') ? { CIRCLE_HUB_DATABASE_SOCKET_DIR: records.database.host } : { CIRCLE_HUB_DATABASE_HOST: records.database.host }),
+        CIRCLE_HUB_DATABASE_PORT: String(records.database.port),
+        CIRCLE_HUB_DATABASE_NAME: records.database.database,
+        CIRCLE_HUB_DATABASE_USER: records.database.user,
+      },
+      overrides: { keyProvider: () => records.keyProvider },
+    }),
+  });
+  t.after(() => bridged.close());
+
+  const target = await bridged.createUser('合成调角成员', 'user');
+  await bridged.assign(target.principal, 'review');
+  const postTo = async (path: string, fields: Record<string, string>, cookieHeader = '') => {
+    return new Promise<Reply>((resolve, reject) => {
+      const encoded = new URLSearchParams(fields).toString();
+      const req = httpRequest(new URL(path, bridged.url), {
+        method: 'POST',
+        headers: {
+          origin: bridged.url,
+          'content-type': 'application/x-www-form-urlencoded',
+          ...(cookieHeader ? { cookie: cookieHeader } : {}),
+        },
+      }, (res) => {
+        let body = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk) => body += chunk);
+        res.on('end', () => resolve({ status: res.statusCode!, headers: res.headers, body }));
+      });
+      req.on('error', reject);
+      req.end(encoded);
+    });
+  };
+  const getFrom = (path: string, cookieHeader = '') => new Promise<Reply>((resolve, reject) => {
+    const req = httpRequest(new URL(path, bridged.url), { headers: cookieHeader ? { cookie: cookieHeader } : {} }, (res) => {
+      let body = '';
+      res.setEncoding('utf8');
+      res.on('data', (chunk) => body += chunk);
+      res.on('end', () => resolve({ status: res.statusCode!, headers: res.headers, body }));
+    });
+    req.on('error', reject);
+    req.end();
+  });
+  const signInBridged = async (token: string) => {
+    const page = await getFrom('/console/login');
+    const loginCookie = (page.headers['set-cookie'] as string[] ?? []).find((row) => row.startsWith('circle_hub_login='))!.split(';')[0];
+    const tokenVal = /name="csrf" value="([^"]+)"/.exec(page.body)![1];
+    const reply = await postTo('/console/login', { ...testConsoleCredentials(token), csrf: tokenVal }, loginCookie);
+    assert.equal(reply.status, 303);
+    return (reply.headers['set-cookie'] as string[] ?? []).find((row) => row.startsWith('circle_hub_session='))!.split(';')[0];
+  };
+
+  const adminCookie = await signInBridged(bridged.admin.token);
+  const targetCookie = await signInBridged(target.token);
+  assert.equal((await getFrom('/console/operations/member', targetCookie)).status, 404, 'user cannot open admin operations before promotion');
+
+  const detail = await getFrom('/console/team/' + target.user.id, adminCookie);
+  const csrf = /action="\/console\/admin\/do\/user-set-role"[\s\S]*?name="csrf" value="([^"]+)"/.exec(detail.body)![1];
+  const promoted = await postTo('/console/admin/do/user-set-role', { csrf, user: target.user.id, role: 'admin' }, adminCookie);
+  assert.equal(promoted.status, 200, promoted.body);
+  assert.match(promoted.body, /角色改为管理员/);
+
+  // Existing console session and Bearer token remain valid and authorize as admin on the next request.
+  assert.equal((await getFrom('/console/operations/member', targetCookie)).status, 200);
+  assert.equal((await bridged.records.principals.authenticate('Bearer ' + target.token))?.role, 'admin');
+
+  // Ordinary member cannot submit role-change form.
+  const denied = await postTo('/console/admin/do/user-set-role', { csrf: 'synthetic', user: bridged.admin.user.id, role: 'user' }, targetCookie);
+  assert.equal(denied.status, 403);
+
+  // Demote back to user: direct workflow assignment stays intact.
+  const detail2 = await getFrom('/console/team/' + target.user.id, adminCookie);
+  const csrf2 = /action="\/console\/admin\/do\/user-set-role"[\s\S]*?name="csrf" value="([^"]+)"/.exec(detail2.body)![1];
+  const demoted = await postTo('/console/admin/do/user-set-role', { csrf: csrf2, user: target.user.id, role: 'user' }, adminCookie);
+  assert.equal(demoted.status, 200, demoted.body);
+  assert.equal((await getFrom('/console/operations/member', targetCookie)).status, 404);
+  assert.deepEqual(await bridged.records.authorizations.packsFor(target.user.id), ['review']);
+
+  // Last remaining enabled admin cannot be demoted.
+  const adminDetail = await getFrom('/console/team/' + bridged.admin.user.id, adminCookie);
+  const adminCsrf = /action="\/console\/admin\/do\/user-set-role"[\s\S]*?name="csrf" value="([^"]+)"/.exec(adminDetail.body)![1];
+  const lastAdmin = await postTo('/console/admin/do/user-set-role', { csrf: adminCsrf, user: bridged.admin.user.id, role: 'user' }, adminCookie);
+  assert.equal(lastAdmin.status, 409);
+  assert.match(lastAdmin.body, /至少保留一名|最后/);
+  assert.equal((await bridged.records.principals.get(bridged.admin.user.id))?.role, 'admin');
 });

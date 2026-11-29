@@ -46,7 +46,7 @@ describe('boardOutcomes', () => {
     const outcomes = boardOutcomes(subject);
     assert.equal(outcomes.length, 1);
     const [outcome] = outcomes;
-    assert.deepEqual([outcome.verdict, outcome.tier, outcome.item, outcome.pointer], ['support', 'advisory', '10.6.1/SSL', '/items/0/fields']);
+    assert.deepEqual([outcome.verdict, outcome.tier, outcome.item, outcome.pointer], ['pass', 'advisory', '10.6.1/SSL', '/items/0/fields']);
     // 没有期望质量判断时，含糊数保持 0，并写明未判断和有效声明分母。
     assert.equal(outcome.statement, '用例 25 个；无期望结果 2 个（8.0%）；含糊期望 0 个（未判断，已判断 0 个）；未判断 25 个；负面用例 2 个（8.0%；有效声明分母 25；类型未声明 0）');
     const data = outcome.data as { counts: { cases: number; missing: number }; ratios: { missing: { num: number; den: number } }; display: { missing: number } };
@@ -65,7 +65,7 @@ describe('boardOutcomes', () => {
       }),
     );
     const [outcome] = outcomes;
-    assert.deepEqual([outcome.verdict, outcome.code, outcome.tier], ['refute', 'quality-board.counts_inconsistent', 'advisory']);
+    assert.deepEqual([outcome.verdict, outcome.code, outcome.tier], ['fail', 'quality-board.counts_inconsistent', 'advisory']);
     assert.match(outcome.statement, /不自洽/);
   });
 
@@ -77,18 +77,18 @@ describe('boardOutcomes', () => {
         },
       }),
     );
-    assert.deepEqual([outcomes[0].verdict, outcomes[0].reason], ['unknown', 'check_error']);
+    assert.deepEqual([outcomes[0].verdict, outcomes[0].reason], ['inconc', 'check_error']);
   });
 
-  it('an empty subject gives one unknown outcome instead of a silent pass', () => {
+  it('an empty subject gives one inconc outcome instead of a silent pass', () => {
     const outcomes = boardOutcomes(buildSubject({ applies: 'run', items: [], context: CONTEXT }));
     assert.equal(outcomes.length, 1);
-    assert.deepEqual([outcomes[0].verdict, outcomes[0].reason], ['unknown', 'check_error']);
+    assert.deepEqual([outcomes[0].verdict, outcomes[0].reason], ['inconc', 'check_error']);
   });
 });
 
 describe('thresholdOutcomes', () => {
-  it('a group within the thresholds is support, at advisory tier', () => {
+  it('a group within the thresholds is pass, at advisory tier', () => {
     // 20 cases: 1 missing (5.0%), 1 vague (5.0%), 1 negative (5.0%) — exactly at both maxima, above the minimum.
     const subject = subjectOf([
       facetRow({ line: '10.6.1', module: 'SSL', has_expected: false, vague_expected: false, negative: false }, 1),
@@ -99,7 +99,7 @@ describe('thresholdOutcomes', () => {
     const outcomes = thresholdOutcomes(subject);
     assert.deepEqual(
       outcomes.map((o) => [o.verdict, o.tier]),
-      [['support', 'advisory']],
+      [['pass', 'advisory']],
     );
     assert.match(outcomes[0].statement, /阈值内/);
   });
@@ -109,13 +109,13 @@ describe('thresholdOutcomes', () => {
     const at = thresholdOutcomes(subjectOf([facetRow({ line: '10.6.1', module: 'SSL', has_expected: false, vague_expected: false, negative: true }, 1), facetRow({ line: '10.6.1', module: 'SSL', has_expected: true, vague_expected: false, negative: false }, 19)], { edit: (fields) => judged(fields) }));
     assert.deepEqual(
       at.map((o) => o.verdict),
-      ['support'],
+      ['pass'],
     );
     // 25 cases, 2 missing = 8.0% > 5.0%: a missing_expected violation.
     const over = thresholdOutcomes(subjectOf([facetRow({ line: '10.6.1', module: 'SSL', has_expected: false, vague_expected: false, negative: true }, 2), facetRow({ line: '10.6.1', module: 'SSL', has_expected: true, vague_expected: false, negative: false }, 23)], { edit: (fields) => judged(fields) }));
     assert.deepEqual(
       over.map((o) => [o.verdict, o.code ?? null]),
-      [['refute', 'quality-board.missing_expected']],
+      [['fail', 'quality-board.missing_expected']],
     );
     assert.match(over[0].statement, /8\.0%/);
     assert.match(over[0].statement, /5\.0%/);
@@ -128,18 +128,18 @@ describe('thresholdOutcomes', () => {
     const at = thresholdOutcomes(subjectOf([facetRow({ line: '10.6.1', module: 'HA', has_expected: true, vague_expected: false, negative: true }, 1), facetRow({ line: '10.6.1', module: 'HA', has_expected: true, vague_expected: false, negative: false }, 49)], { edit: (fields) => judged(fields) }));
     assert.deepEqual(
       at.map((o) => o.verdict),
-      ['support'],
+      ['pass'],
     );
     // 50 cases, none negative = 0.0% < 2.0%.
     const under = thresholdOutcomes(subjectOf([facetRow({ line: '10.6.1', module: 'HA', has_expected: true, vague_expected: false, negative: false }, 50)], { edit: (fields) => judged(fields) }));
     assert.deepEqual(
       under.map((o) => [o.verdict, o.code ?? null]),
-      [['refute', 'quality-board.negative_share']],
+      [['fail', 'quality-board.negative_share']],
     );
     assert.match(under[0].statement, /低于下限/);
   });
 
-  it('one group may violate several thresholds: one refute per violation', () => {
+  it('one group may violate several thresholds: one fail per violation', () => {
     // 10 cases: 4 missing (40%), 3 vague (30%), 0 negative (0%).
     const subject = subjectOf([
       facetRow({ line: '10.6.1', module: 'WebUI', has_expected: false, vague_expected: false, negative: false }, 4),
@@ -159,7 +159,7 @@ describe('thresholdOutcomes', () => {
     const loose = thresholdOutcomes(subjectOf(rows, { parameters: { max_missing_ratio: 0.1, min_negative_ratio: 0.01 }, edit: (fields) => judged(fields) }));
     assert.deepEqual(
       loose.map((o) => o.verdict),
-      ['support'],
+      ['pass'],
     );
     const strict = thresholdOutcomes(subjectOf(rows, { parameters: { max_missing_ratio: 0.04 }, edit: (fields) => judged(fields) }));
     assert.deepEqual(

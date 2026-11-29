@@ -4,10 +4,14 @@ import { test } from 'node:test';
 
 const SKILLS: ReadonlyArray<[string, string]> = [
   ['skill/adoc-format/SKILL.md', 'adoc-format'],
+  ['skill/case-fidelity/SKILL.md', 'case-fidelity'],
   ['skill/command-tools/SKILL.md', 'command-tools'],
+  ['skill/failure-attribution/SKILL.md', 'failure-attribution'],
   ['skill/html-format/SKILL.md', 'html-format'],
+  ['skill/hub-doc/SKILL.md', 'hub-doc'],
   ['skill/hub-observability/SKILL.md', 'hub-observability'],
   ['skill/jev-judge/SKILL.md', 'jev-judge'],
+  ['skill/judge-tools/SKILL.md', 'judge-tools'],
   ['skill/mindmap-format/SKILL.md', 'mindmap-format'],
   ['skill/plumb/SKILL.md', 'plumb'],
   ['skill/run-tools/SKILL.md', 'run-tools'],

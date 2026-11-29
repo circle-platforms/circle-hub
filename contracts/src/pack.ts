@@ -32,7 +32,8 @@ import {
   type Target,
 } from '../generated/vocabulary.ts';
 import { PACK_FILE_PATHS } from '../generated/protocol.ts';
-import { ErrorClaimFields, ItemId, IsoTime, JsonPointer, PackId, PackVersion, RunId, Sha256, Versioned } from './common.ts';
+import { ErrorClaimFields, ItemId, IsoTime, JsonPointer, PackEngines, PackId, PackVersion, RunId, Sha256, Versioned } from './common.ts';
+export { PackEngines } from './common.ts';
 import { MissingFact } from './recovery.ts';
 import { LateInputRow } from './validation.ts';
 import { CommandPolicy, FragmentRef, PackFunctionRef } from './product.ts';
@@ -117,6 +118,7 @@ export const PackManifest = z
     title: z.string().min(1),
     description: z.string().min(1),
     dependencies: SkillDependencies.optional(),
+    engines: PackEngines.optional().describe('minimum client engine versions required by this pack (MAJOR.MINOR.PATCH, no ranges)'),
     embeds: EmbeddedModules.optional().describe('skill modules this pack carries as generated files; publication compares them with the named skill version (T01 R[6])'),
     files: z.array(PackFileEntry).describe('every file of the pack except pack.json, sorted by path'),
   })
@@ -157,7 +159,7 @@ export const ErrorHandlingRow = z
 export type ErrorHandlingRow = z.infer<typeof ErrorHandlingRow>;
 
 /**
- * What a check is expected to say: support, unless an item field says otherwise. A negative case expects the refutation the
+ * What a check is expected to say: pass, unless an item field says otherwise. A negative case expects the failure the
  * check gives (for example a parameter out of range); an outcome that matches is satisfied (V03), one that does not is not.
  */
 export const ExpectedOutcome = z.strictObject({
@@ -165,8 +167,8 @@ export const ExpectedOutcome = z.strictObject({
     .array(
       z.strictObject({
         when: z.strictObject({ pointer: JsonPointer.describe('into the item fields'), equals: z.union([z.string(), z.number(), z.boolean()]) }),
-        outcome: VerdictSchema.extract(['refute']),
-        codes: z.array(z.string().min(1)).min(1).describe('the refutation codes that meet the expectation'),
+        outcome: VerdictSchema.extract(['fail']),
+        codes: z.array(z.string().min(1)).min(1).describe('the failure codes that meet the expectation'),
       }),
     )
     .min(1),
@@ -729,6 +731,7 @@ export const WorkflowFile = z
     expected_sources: PackFunctionRef.optional().describe('ExpectedSourcesInput -> ExpectedSourcesOutput: external objects to bind as expected sources'),
     feeding:z.strictObject({require_version:z.boolean().optional(),classifications:z.array(z.string().min(1)).max(1000).optional(),declared_line_parameter:Key.optional()}).optional(),
     contribution: z.strictObject({slot:Key,requirement:Key}).optional().describe('a dedicated knowledge-contribution run; slot holds the artifact and requirement names its item-level fact verification'),
+    knowledge_flow: z.strictObject({slot:Key}).optional().describe('a run of this workflow builds a knowledge base of the person who runs it: the one JSON document bound to this slot is a knowledge base definition, a batch of slice vectors or a recorded choice about a missing manual, which the Hub registers for the runner when it accepts the run at start_run (so every requirement of the workflow is a fact); the runner is the maintainer whatever the document names, and the base is the runner\'s own until an administrator sets it general'),
     outputs: WorkflowOutputs.optional().describe('task-specific outputs stay in ordinary run submissions'),
     leases: z
       .strictObject({
@@ -746,6 +749,11 @@ export const WorkflowFile = z
       ctx.addIssue({ code: 'custom', path: ['context'], message: 'observations are of the devices behind a lease prefix: a workflow that asks for them declares leases' });
     }
     if (!w.inputs.some((i) => i.slot === w.subject)) ctx.addIssue({ code: 'custom', path: ['subject'], message: 'the subject names an input slot' });
+    if (w.knowledge_flow !== undefined) {
+      const held = w.inputs.find((i) => i.slot === w.knowledge_flow!.slot);
+      if (held === undefined) ctx.addIssue({ code: 'custom', path: ['knowledge_flow', 'slot'], message: `knowledge_flow names an unknown slot ${w.knowledge_flow.slot}` });
+      else if (held.many || !held.accepts.some((type) => type.toLowerCase() === 'application/json')) ctx.addIssue({ code: 'custom', path: ['knowledge_flow', 'slot'], message: 'the knowledge_flow slot holds one JSON document: many false and application/json accepted' });
+    }
     w.inputs.forEach((i, k) => {
       if (w.inputs.findIndex((x) => x.slot === i.slot) !== k) ctx.addIssue({ code: 'custom', path: ['inputs', k, 'slot'], message: `slot ${i.slot} is declared twice` });
     });

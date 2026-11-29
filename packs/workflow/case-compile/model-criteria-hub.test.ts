@@ -7,7 +7,7 @@ import {fixture,positiveBlocks,EXPECTED,BLOCK_ROOT} from './testing/blocks.ts';
 import {generateWorkbook} from './functions/generate.ts';
 import {readWorkbook} from './functions/workbook.ts';
 import {modelCheckpointsOf} from './functions/delivery.ts';
-import {satisfiedRecipe} from './tools/generate-workbook.ts';
+import {satisfiedRecipe} from './functions/generate-workbook.ts';
 import {coreModel} from './testing/workbook-model.ts';
 
 const skip = (await osIsolationAvailable()) ? false : 'no OS network isolation on this machine (sandbox-exec)';
@@ -33,13 +33,13 @@ test('a typed criterion the model wrote itself is accepted without a review and 
   const requirements=Object.values(checked.result!.partitions).flat().flatMap(item=>item.requirements);
   for(const requirement of requirements.filter(row=>row.requirement!=='workbook_verified'))assert.equal(requirement.status,'satisfied',JSON.stringify(requirement));
   const grounded=requirements.find(row=>row.requirement==='expected_grounded')!;
-  const fact=grounded.claims.find(claim=>claim.warrant.producer==='function'&&claim.statement.verdict==='support')!;
+  const fact=grounded.claims.find(claim=>claim.warrant.producer==='function'&&claim.statement.verdict==='pass')!;
   assert.ok(fact,JSON.stringify(grounded));assert.ok(fact.qualifier.marks.includes('conditional_on_judgment'),JSON.stringify(fact.qualifier));
   const data=fact.statement.data as {typed_criteria:unknown[];model_criteria:Array<Record<string,unknown>>};
   assert.deepEqual(data.typed_criteria,[]);assert.equal(data.model_criteria.length,1);
   assert.deepEqual({reviewed:data.model_criteria[0].reviewed,status:data.model_criteria[0].status,decided_by:data.model_criteria[0].decided_by,literal:data.model_criteria[0].literal,rationale:data.model_criteria[0].rationale},{reviewed:false,status:'未确认',decided_by:'模型',literal:LITERAL,rationale:RATIONALE});
   const judgment=grounded.claims.find(claim=>claim.warrant.producer==='model');
-  assert.ok(judgment,JSON.stringify(grounded));assert.equal(judgment.qualifier.nature,'judgment');assert.ok(judgment.qualifier.marks.includes('conditional_on_judgment'));assert.equal(judgment.warrant.id,'synthetic-author');
+  assert.ok(judgment,JSON.stringify(grounded));assert.equal(judgment.qualifier.epistemic,'model_judgment');assert.ok(judgment.qualifier.marks.includes('conditional_on_judgment'));assert.equal(judgment.warrant.id,'synthetic-author');
   assert.notEqual(judgment.warrant.independence,'human_non_author');
   assert.deepEqual(modelCheckpointsOf(checked.result,run.items[0].id),[{expectation:EXPECTED,literal:LITERAL,rationale:RATIONALE}]);
   const recipe=satisfiedRecipe({run:started.answer,result:checked,submission:sent,contract:Buffer.from(JSON.stringify(f.contractDoc)),profile:Buffer.from(JSON.stringify(f.profileDoc)),inventory:Buffer.from(JSON.stringify(f.inventory))});

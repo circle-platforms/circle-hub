@@ -333,9 +333,9 @@ describe('the pack check findings_sources', () => {
   const hint = `src:${'f'.repeat(64)}/kityminder@1/n/h1`;
   const spec = `src:${'e'.repeat(64)}/markdown@1/s/x`;
 
-  it('gives check-outcome@1 values: support, or a refutation per finding with the pack codes', () => {
+  it('gives check-outcome@1 values: pass, or a refutation per finding with the pack codes', () => {
     const good = findingSources(subject([{ text: 't', location: `src:${SHA}/kityminder@1/n/c1`, quotes: [{ reference: spec, text: 'q' }] }], [{ reference: spec, resolved: true, role: 'expected' }]));
-    assert.deepEqual(good.map((o) => o.verdict), ['support']);
+    assert.deepEqual(good.map((o) => o.verdict), ['pass']);
     const bad = findingSources(subject([{ text: 't', location: `src:${SHA}/kityminder@1/n/c1`, grounds: [hint], quotes: [{ reference: hint, text: 'q' }] }, { text: 'u', quotes: [{ reference: spec, text: 'q' }] }], [{ reference: hint, resolved: true, role: 'hint' }, { reference: spec, resolved: true, role: 'expected' }]));
     assert.deepEqual(bad.map((o) => [o.code, o.pointer]), [[HINT_ONLY, '/slots/findings/0'], [LOCATION_MISSING, '/slots/findings/1']]);
     for (const o of [...good, ...bad]) assert.ok(CheckOutcome.safeParse(o).success, JSON.stringify(o));
@@ -353,21 +353,21 @@ describe('the pack check findings_sources', () => {
       ]),
     );
     assert.deepEqual(out.map((o) => [o.verdict, o.code, o.pointer]), [
-      ['refute', QUOTE_MISSING, '/slots/findings/1'],
-      ['refute', COMMAND_NOT_IN_CASE, '/slots/findings/2/commands/0'],
+      ['fail', QUOTE_MISSING, '/slots/findings/1'],
+      ['fail', COMMAND_NOT_IN_CASE, '/slots/findings/2/commands/0'],
     ]);
     assert.ok(out.every((o) => o.tier === 'blocking' && CheckOutcome.safeParse(o).success));
     assert.match(out[1].statement, /widget health interval pool1 999/);
-    assert.deepEqual(findingSources(withFields([{ text: 'ok', location, quotes: [{ reference: spec, text: 'q' }], commands: [{ command: 'Widget Health Interval POOL1 5' }] }])).map((o) => o.verdict), ['refute']);
-    assert.deepEqual(findingSources(withFields([{text:'ok',location,quotes:[{reference:spec,text:'q'}],commands:[{command:'widget health interval pool1 5'}]}])).map(o=>o.verdict),['support']);
+    assert.deepEqual(findingSources(withFields([{ text: 'ok', location, quotes: [{ reference: spec, text: 'q' }], commands: [{ command: 'Widget Health Interval POOL1 5' }] }])).map((o) => o.verdict), ['fail']);
+    assert.deepEqual(findingSources(withFields([{text:'ok',location,quotes:[{reference:spec,text:'q'}],commands:[{command:'widget health interval pool1 5'}]}])).map(o=>o.verdict),['pass']);
   });
 
   it('is unknown without a slot record and total on hostile input', () => {
     const none = findingSources({ subject: { item: 'd:c1', slots: null, evidence: [] } });
-    assert.deepEqual(none.map((o) => [o.verdict, o.reason]), [['support', undefined]]);
+    assert.deepEqual(none.map((o) => [o.verdict, o.reason]), [['pass', undefined]]);
     const hostile = { subject: { get slots(): never { throw new Error('boom'); } } };
     const out = checksFn(hostile) as Array<{ verdict: string; reason: string }>;
-    assert.deepEqual(out.map((o) => [o.verdict, o.reason]), [['unknown', 'check_error']]);
+    assert.deepEqual(out.map((o) => [o.verdict, o.reason]), [['error', 'check_error']]);
   });
 });
 
@@ -401,7 +401,7 @@ it('negative cases without a cited command fall back to their own lines',()=>{
 
 it('negative command checking without a catalog declares the missing fact at top level', () => {
   const outcomes = negativeCommands({ subject: { item: 'synthetic-negative', negative: true, phrases: ['demo probe'] } });
-  assert.equal(outcomes[0].verdict, 'unknown');
+  assert.equal(outcomes[0].verdict, 'inconc');
   assert.match(outcomes[0].missing ?? '', /冻结命令目录/);
   assert.match(outcomes[0].statement, /重开评审/);
 });

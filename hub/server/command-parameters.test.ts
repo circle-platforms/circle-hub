@@ -75,3 +75,18 @@ test('resource add forms accept optional audiences with generated team validatio
   assert.match(commandParameterHelp('resource.add'), /--team/);
   assert.equal(commandParameterShape('resource.update').fields.some(field => field.name === 'all' || field.name === 'team'), false);
 });
+
+test('the commands that list the knowledge bases members built and decide who may use one are registered with the values the contract allows', () => {
+  assert.deepEqual(buildCommandArgv('knowledge.flows', {}), ['knowledge', 'flows']);
+  assert.deepEqual(buildCommandArgv('knowledge.flows', { json: true }), ['knowledge', 'flows', '--json']);
+  assert.deepEqual(buildCommandArgv('knowledge.flow-set', { flow: 'kb-one', visibility: 'public' }), ['knowledge', 'flow-set', 'kb-one', 'public']);
+  assert.deepEqual(buildCommandArgv('knowledge.flow-set', { flow: 'kb-one', visibility: 'personal', reason: '合成：收回' }), ['knowledge', 'flow-set', 'kb-one', 'personal', '--reason=合成：收回']);
+  const shape = commandParameterShape('knowledge.flow-set');
+  assert.deepEqual(shape.argumentSchema.properties.visibility.enum, ['personal', 'public'], 'the values are the contract\'s');
+  assert.deepEqual(commandParameterShape('knowledge.flow-set', { visibility: [{ value: 'invented', label: '无效' }] }).argumentSchema.properties.visibility.enum, ['personal', 'public'], 'no choice replaces them');
+  for (const wrong of [{ flow: 'kb-one', visibility: 'team' }, { flow: 'KB One', visibility: 'public' }, { flow: 'kb-one' }, { visibility: 'public' }, { flow: 'kb-one', visibility: 'public', reason: '' }]) {
+    assert.throws(() => buildCommandArgv('knowledge.flow-set', wrong), UsageError, JSON.stringify(wrong));
+  }
+  assert.match(commandParameterHelp('knowledge.flow-set'), /<知识库> <谁能用>/);
+  assert.equal(parseCommandParameters('knowledge.flow-set', ['kb-one', 'public']).positionals.join(' '), 'kb-one public');
+});

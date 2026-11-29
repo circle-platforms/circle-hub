@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { isCheckTier } from '../../../contracts/generated/vocabulary.ts';
 import type { CheckOutcome } from '../../../contracts/src/tables.ts';
 import { parseJsonPath, pointerOf } from '../json.ts';
-import { hasBasis, unknown, type OutcomeBase } from '../outcome.ts';
+import { hasBasis, unresolved, type OutcomeBase } from '../outcome.ts';
 import type { CheckRequest, Interpreter, TableIssue } from '../types.ts';
 
 const chinese = z.locales.zhCN();
@@ -147,15 +147,15 @@ export function defineInterpreter<T extends object>(spec: {
         if (value === undefined || issues.length > 0) {
           const first = issues[0];
           return [
-            unknown(base, 'check_error', `表不符合 ${spec.id}：${first ? `${first.path || '/'} ${first.message}` : '无法读取'}`, { data: { issues: issues.map((i) => ({ ...i })) } }),
+            unresolved(base, 'check_error', `表不符合 ${spec.id}：${first ? `${first.path || '/'} ${first.message}` : '无法读取'}`, { data: { issues: issues.map((i) => ({ ...i })) } }),
           ];
         }
         // A declared tier replaces the table's own; the interpreter still gives negative cases their negative tier.
         const table = request.tier === undefined ? value : ({ ...value, tier: request.tier } as T);
         const outcomes = spec.run(table, request);
-        return outcomes.length > 0 ? outcomes : [unknown(base, 'check_error', `${spec.id} 没有给出结果`)];
+        return outcomes.length > 0 ? outcomes : [unresolved(base, 'check_error', `${spec.id} 没有给出结果`)];
       } catch (error) {
-        return [unknown(base, 'check_error', `${spec.id} 检查出错：${messageOf(error)}`)];
+        return [unresolved(base, 'check_error', `${spec.id} 检查出错：${messageOf(error)}`)];
       }
     },
   };

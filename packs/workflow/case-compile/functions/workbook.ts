@@ -15,10 +15,10 @@ import { parseManifest } from './manifest.ts';
 import { parseProfile, allowedCall } from './profile.ts';
 import { bindArguments } from './binding.ts';
 import { checkContractShape, checkAddresses, checkExpectedSources } from './checks.ts';
-import { generateWorkbookSet, caseRecipe, recipeDigest, pathCell, type GenerationInput, type GenerationFields } from './generate.ts';
+import { generateWorkbookSet, caseRecipe, recipeDigest, pathCell, describedRun, type GenerationInput, type GenerationFields } from './generate.ts';
 import { CONFLICT_FIX, conflictText, movedText, volumeOrder, volumeProblems } from './channels.ts';
 import { readTemplate, TemplateError, type WorkbookTemplate } from './generated/skills/runner-workbook/workbook-writer/workbook-template.ts';
-import { isRecord, markers, type Outcome, opened } from './text.ts';
+import { isRecord, markers, readObjectByRef, type Outcome, opened } from './text.ts';
 export interface WorkbookProblem { rule: string; pointer: string; message: string }
 export interface ReadExecution { row: number; object: string; method: string; args: string[]; keywords: Record<string, string | number>; assertion: boolean;h?:string;i?:string }
 export type WorkbookRead = { ok: true; executions: ReadExecution[]; autoids: string[] } | { ok: false; problems: WorkbookProblem[] };
@@ -77,7 +77,7 @@ export function readWorkbook(input: unknown, recipes: GenerationInput | Generati
   if (sheet.lastRow !== template.lastRow || [...values].some(([number, cells]) => number > expectedLast && cells.some(Boolean))) issue('closing', '/sheets/0', '收尾行之后不能再有内容，模板的行数不能变');
   if (JSON.stringify(grid(expectedLast)) !== JSON.stringify(book.closing_row)) issue('closing', '/sheets/0', '收尾行与配置不符');
   const description = headerRow + 1;
-  if (grid(expectedLast - 1).some(Boolean) || grid(description)[2] !== '0' || grid(description)[3] !== `Author         : ${FORMAT.generator}\n计划运行 ${recipe.plan_run}；构建 ${recipe.build}` || grid(description).some((v, i) => i !== 2 && i !== 3 && v !== '')) issue('description', '/sheets/0', '自动化用例 Excel 的说明与脚本编写或构建号不符，说明行的执行内容必须为空');
+  if (grid(expectedLast - 1).some(Boolean) || grid(description)[2] !== '0' || grid(description)[3] !== describedRun(recipe.plan_run, recipe.build) || grid(description).some((v, i) => i !== 2 && i !== 3 && v !== '')) issue('description', '/sheets/0', '自动化用例 Excel 的说明与脚本编写或构建号不符，说明行的执行内容必须为空');
   // Scan every post-header E–I row, including description, blank and closing rows. Registers live within one case, as in
   // the reference runner: it resets them at every row that starts a case (an autoid in A on a row whose C is not the init
   // type 1) to the registers its init rows captured, and clears them before each case's init. This generator writes no init rows, so every case
@@ -150,24 +150,26 @@ function generationFields(value: unknown): GenerationFields | null {
 }
 export default function check(input: unknown): Outcome[] {
   const given = isRecord(input) && isRecord(input.subject) ? input.subject : {};
+  const objects = isRecord(input) ? input.objects : undefined;
   const s: Record<string, unknown> = { ...given, plan_set: opened(given.plan_set), fields: isRecord(given.fields) ? { ...given.fields, command_catalog: opened(given.fields.command_catalog) } : given.fields };
   const item = typeof s.item === 'string' ? s.item : undefined;
-  const unknown = (reason: NonNullable<Outcome['reason']>, statement: string): Outcome[] => [{ verdict: 'unknown', missing: '尚未取得本检查所需的事实：' + (statement), reason, statement, grounds: [], tier: 'blocking', ...(item ? { item } : {}) }];
+  const unknown = (reason: NonNullable<Outcome['reason']>, statement: string): Outcome[] => [{ verdict: 'inconc', missing: '尚未取得本检查所需的事实：' + (statement), reason, statement, grounds: [], tier: 'blocking', ...(item ? { item } : {}) }];
   if (!s.workbook) {
-    const identity = parseRuntimeContract(s.contract);
-    const basis = identity.ok && isRecord(s.profile) && typeof s.profile.synthetic === 'boolean' ? markers(s.profile.synthetic, identity.contract) : '（不证明在真实设备上跑得通）';
+    const identity = parseRuntimeContract(readObjectByRef(objects, s.contract));
+    const profileDoc = readObjectByRef(objects, s.profile);
+    const basis = identity.ok && isRecord(profileDoc) && typeof profileDoc.synthetic === 'boolean' ? markers(profileDoc.synthetic, identity.contract) : '（不证明在真实设备上跑得通）';
     return unknown('missing_input', '缺少自动化用例 Excel。下一步由编写模型把自动化用例核对正确，生成并上传自动化用例 Excel，再继续脚本合并' + basis);
   }
   const raw = isRecord(s.workbook) ? s.workbook : {}; const generation = isRecord(s.generation) ? s.generation : {};
-  const contract = parseRuntimeContract(s.contract); const inventory = parseManifest(s.manifest); const slots = readSlots(s.data); const fields = generationFields(s.fields);
-  const profile = contract.ok && inventory.ok ? parseProfile(s.profile, contract.contract, inventory.beds) : null;
+  const contract = parseRuntimeContract(readObjectByRef(objects, s.contract)); const inventory = parseManifest(readObjectByRef(objects, s.manifest)); const slots = readSlots(s.data); const fields = generationFields(s.fields);
+  const profile = contract.ok && inventory.ok ? parseProfile(readObjectByRef(objects, s.profile), contract.contract, inventory.beds) : null;
   if (!contract.ok || !inventory.ok || !profile?.ok || !slots.ok || !fields || typeof generation.plan_run !== 'string' || typeof generation.build !== 'string' || generation.generator !== FORMAT.generator || typeof s.manifest_sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(s.manifest_sha256)) return unknown('check_error', '缺少执行器规则、测试环境或自动化用例的原始资料；下一步由编写模型重新下载已核对正确的自动化用例和原始资料，再做脚本合并。');
   const qualifier = markers(profile.profile.synthetic, contract.contract); const pointer = '/workbook';
   const grounds = typeof raw.sha256 === 'string' && /^[a-f0-9]{64}$/.test(raw.sha256) ? [`src:${raw.sha256}`, `src:${s.manifest_sha256}`] : [];
-  const fail = (message: string, at = pointer): Outcome[] => [{ verdict: 'refute', code: 'case-compile.workbook_invalid', statement: message + qualifier, grounds, tier: 'blocking', ...(item ? { item } : {}), pointer: at }];
-  const checked = [checkContractShape, checkAddresses, checkExpectedSources].flatMap((fn) => fn({ subject: s }));
-  if (checked.some(v => v.verdict === 'refute')) return fail('自动化用例中的步骤、地址或期望有错误；下一步由编写模型改好自动化用例，再生成自动化用例 Excel');
-  const unverified = checked.find(v => v.verdict === 'unknown');
+  const fail = (message: string, at = pointer): Outcome[] => [{ verdict: 'fail', code: 'case-compile.workbook_invalid', statement: message + qualifier, grounds, tier: 'blocking', ...(item ? { item } : {}), pointer: at }];
+  const checked = [checkContractShape, checkAddresses, checkExpectedSources].flatMap((fn) => fn({ subject: s, objects }));
+  if (checked.some(v => v.verdict === 'fail')) return fail('自动化用例中的步骤、地址或期望有错误；下一步由编写模型改好自动化用例，再生成自动化用例 Excel');
+  const unverified = checked.find(v => v.verdict === 'inconc');
   if (unverified) return [{ ...unverified, statement: '自动化用例 Excel 尚未核对。' + unverified.statement, grounds, ...(item ? { item } : {}) }];
   fields.source_atoms=isRecord(s.fields)?s.fields.source_atoms:undefined;fields.bed_services=s.bed_services;fields.manifest_sha256=s.manifest_sha256 as string;fields.criteria_review=s.criteria_review;fields.expected_nodes=isRecord(s.fields)?s.fields.expected_nodes:undefined;fields.command_identities=isRecord(s.fields)?s.fields.command_identities:undefined;fields.command_catalog=isRecord(s.fields)?s.fields.command_catalog:undefined;
   const own: GenerationInput = { slots: slots.slots, fields, contract: contract.contract, profile: profile.profile, plan_run: generation.plan_run, build: generation.build };
@@ -188,11 +190,11 @@ export default function check(input: unknown): Outcome[] {
   }
   try {
     const forbidden = volumeProblems(recipes).filter((row) => [...row.side_a, ...row.side_b].some((placed) => placed.autoid === fields.autoid));
-    if (forbidden.length) return [{ verdict: 'refute', code: 'case-compile.combination_forbidden', statement: `${forbidden.map(conflictText).join('；')}。${CONFLICT_FIX}。这份自动化用例 Excel 未做上机验证，尚未向设备发送命令${qualifier}`, grounds, tier: 'blocking', ...(item ? { item } : {}), pointer: '/data', data: { conflicts: forbidden } }];
+    if (forbidden.length) return [{ verdict: 'fail', code: 'case-compile.combination_forbidden', statement: `${forbidden.map(conflictText).join('；')}。${CONFLICT_FIX}。这份自动化用例 Excel 未做上机验证，尚未向设备发送命令${qualifier}`, grounds, tier: 'blocking', ...(item ? { item } : {}), pointer: '/data', data: { conflicts: forbidden } }];
     const read = readWorkbook(raw.model, recipes); if (!read.ok) return read.problems.map((v) => fail(`${v.message}；下一步由编写模型改好自动化用例，重新生成自动化用例 Excel 后继续脚本合并`, `/workbook/model${v.pointer}`)[0]);
     const regenerated = generateWorkbookSet(recipes);
     if (typeof raw.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(raw.sha256) || hash(regenerated) !== raw.sha256) return fail('自动化用例 Excel 与重新生成的文件不一致，请重新生成并上传后继续脚本合并');
     const moved = volumeOrder(recipes).moved, titles = new Map(recipes.map((recipe) => [recipe.fields.autoid, recipe.fields.title] as const));
-    return [{ verdict: 'support', statement: '自动化用例 Excel 与自动化用例逐行一致，重新生成的文件也一致，状态已确认，判断正确。决定者程序。' + (moved.length ? `；${movedText(moved, titles)}` : '') + qualifier, grounds, tier: 'blocking', ...(item ? { item } : {}), data: { sha256: raw.sha256, autoids: read.autoids, bed: { id: profile.profile.bed, manifest_sha256: s.manifest_sha256 }, build: generation.build, generator: FORMAT.generator, plan_run: generation.plan_run, ...(moved.length ? { moved_tail: moved } : {}) } }];
+    return [{ verdict: 'pass', statement: '自动化用例 Excel 与自动化用例逐行一致，重新生成的文件也一致，状态已确认，判断正确。决定者程序。' + (moved.length ? `；${movedText(moved, titles)}` : '') + qualifier, grounds, tier: 'blocking', ...(item ? { item } : {}), data: { sha256: raw.sha256, autoids: read.autoids, bed: { id: profile.profile.bed, manifest_sha256: s.manifest_sha256 }, build: generation.build, generator: FORMAT.generator, plan_run: generation.plan_run, ...(moved.length ? { moved_tail: moved } : {}) } }];
   } catch (error) { return fail('自动化用例无法生成自动化用例 Excel。' + (error instanceof Error ? error.message : '无法重算')); }
 }

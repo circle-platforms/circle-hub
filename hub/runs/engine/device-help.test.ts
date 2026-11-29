@@ -49,7 +49,7 @@ const entry = (key: string, extra: Record<string, unknown> = {}) => ({ inventory
 const ECHO_SUBJECT = `export default function subject(_input: unknown): unknown { return { items: [], context: {} }; }
 `;
 const ECHO_CHECK = `export default function echo(_input: unknown): unknown {
-  return [{ verdict: 'support', statement: '探针（合成）', grounds: [], tier: 'advisory' }];
+  return [{ verdict: 'pass', statement: '探针（合成）', grounds: [], tier: 'advisory' }];
 }
 `;
 
@@ -127,7 +127,7 @@ describe('a run that asks the devices its lineage holds', { skip }, () => {
     assert.equal(claims[2]!.statement.data?.help, WORDS, 'the words as received, the lines kept');
     assert.deepEqual(claims[2]!.grounds, [`src:${'b'.repeat(64)}`, `src:${'c'.repeat(64)}`], 'the stored answer and the text the model may read');
     for (const claim of claims) assert.ok(claim.qualifier.marks.includes('target_reported') && claim.qualifier.marks.includes('local_ops_not_excluded'), claim.statement.text);
-    assert.deepEqual(claims.slice(1).map((c) => [c.qualifier.nature, c.qualifier.provenance, c.qualifier.collected_at]), [['fact', 'observed', '2026-10-22T08:00:31.000Z'], ['fact', 'observed', '2026-10-22T08:00:32.000Z']]);
+    assert.deepEqual(claims.slice(1).map((c) => [c.qualifier.epistemic, c.qualifier.provenance, c.qualifier.collected_at]), [['verified', 'observed', '2026-10-22T08:00:31.000Z'], ['verified', 'observed', '2026-10-22T08:00:32.000Z']]);
     assert.deepEqual((await storedRun(run.run)).device_help, claims, 'the record keeps them');
     assert.ok(!run.sources.some((source) => /[abc]{64}/.test(source.reference)), 'the device words are no source of the run: nothing can take them as an expected value');
     const text = toolText('start_run', detail.answer);
@@ -176,8 +176,8 @@ describe('a run that asks the devices its lineage holds', { skip }, () => {
     assert.equal(refused.answer.call_result, 'ok', JSON.stringify(refused.answer.errors));
     const [unknown] = refused.answer.run!.device_help!;
     assert.equal(refused.answer.run!.device_help!.length, 1);
-    assert.equal(unknown!.qualifier.nature, 'unknown');
-    assert.equal(unknown!.statement.verdict, 'unknown');
+    assert.equal(unknown!.qualifier.epistemic, 'verified');
+    assert.equal(unknown!.statement.verdict, 'inconc');
     assert.equal(unknown!.statement.reason, 'missing_input');
     assert.equal(unknown!.statement.text, '没有向设备问：bed/meadow/dev/4：目标这一版没有认证。下一步：管理员登记认证后再问');
     assert.deepEqual(unknown!.grounds, []);
@@ -200,7 +200,7 @@ describe('a run that asks the devices its lineage holds', { skip }, () => {
     const claims = detail.answer.run!.device_help!;
     assert.deepEqual(claims.map((c) => c.statement.data?.kind ?? 'stopped'), ['summary', 'position', 'stopped']);
     assert.equal(claims[0]!.statement.text, 'bed/meadow/dev/5 上问“widget set demo 5”：问了 1 个位置，最短的“widget set demo 5 ?”处设备也没有给出说明');
-    assert.equal(claims[2]!.qualifier.nature, 'unknown');
+    assert.equal(claims[2]!.qualifier.epistemic, 'verified');
     assert.match(claims[2]!.statement.text, /没有问完：对“widget set demo”的这一问连续三次没有取得完整应答，不再往下问。下一步：稍后再问一次/);
   });
 

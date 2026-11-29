@@ -53,45 +53,19 @@ async function fileLines(kit: TestRecordsKit, day: string): Promise<CallLogLine[
     .map((line) => JSON.parse(line) as CallLogLine);
 }
 
-test('one line per call: a call_log record, a typed row and a JSONL line, with only the digest and size of the arguments', async (t) => {
-  const kit = await openTestRecords({ postgres });
+async function openCallKit(t: import('node:test').TestContext, now?: () => Date) {
+  const kit = await openTestRecords({ postgres, ...(now ? { now } : {}) });
   t.after(() => kit.close());
-  const { alice } = await people(kit);
+  return { kit, ...(await people(kit)) };
+}
+
+test('one line per call: a call_log record, a typed row and a JSONL line, with only the digest and size of the arguments', async (t) => {
+  const { kit, alice } = await openCallKit(t);
   const marker = 'CASE-TEXT-合成用例正文-do-not-store';
   const args = { run: newId('run'), items: [{ item: 'doc:n1', slots: { findings: [{ statement: marker, quote: marker }] } }] };
-  const input: CallLogInput = {
-    at: '2026-10-21T23:59:59.999Z',
-    traceId: trace(1),
-    spanId: span(1),
-    userId: alice.id,
-    sessionId: 'circle-session-42',
-    tool: 'submit_result',
-    runId: args.run,
-    arguments: args,
-    callResult: 'error',
-    acceptance: 'not_accepted',
-    errorCode: 'QUOTE_MISMATCH',
-    durationMs: 12.6,
-  };
+  const input: CallLogInput = { at: '2026-10-21T23:59:59.999Z', traceId: trace(1), spanId: span(1), userId: alice.id, sessionId: 'circle-session-42', tool: 'submit_result', runId: args.run, arguments: args, callResult: 'error', acceptance: 'not_accepted', errorCode: 'QUOTE_MISMATCH', durationMs: 12.6 };
   const line = await kit.callLog.append(input);
-  assert.deepEqual({ ...line, digest: undefined }, {
-    at: '2026-10-21T23:59:59.999Z',
-    trace_id: trace(1),
-    span_id: span(1),
-    user: alice.id,
-    session: 'circle-session-42',
-    tool: 'submit_result',
-    run: args.run,
-    args_digest: digestOf(args),
-    args_size: Buffer.byteLength(canonicalize(args)),
-    args_preview: null,
-    call_result: 'error',
-    acceptance: 'not_accepted',
-    error_code: 'QUOTE_MISMATCH',
-    duration_ms: 13,
-    admin_note: null,
-    digest: undefined,
-  });
+  assert.deepEqual({ ...line, digest: undefined }, { at: '2026-10-21T23:59:59.999Z', trace_id: trace(1), span_id: span(1), user: alice.id, session: 'circle-session-42', tool: 'submit_result', run: args.run, args_digest: digestOf(args), args_size: Buffer.byteLength(canonicalize(args)), args_preview: null, call_result: 'error', acceptance: 'not_accepted', error_code: 'QUOTE_MISMATCH', duration_ms: 13, admin_note: null, digest: undefined });
   const record = await kit.store.get(line.digest);
   assert.equal(record?.kind, 'call_log');
   assert.equal(record?.schema, 'call_log@1');
@@ -121,9 +95,7 @@ test('one line per call: a call_log record, a typed row and a JSONL line, with o
 
 test('two calls with equal fields in the same millisecond stay two lines: each call has its own span id', async (t) => {
   const frozen = new Date('2026-10-21T08:00:00.000Z');
-  const kit = await openTestRecords({ postgres, now: () => new Date(frozen) });
-  t.after(() => kit.close());
-  const { admin, alice } = await people(kit);
+  const { kit, admin, alice } = await openCallKit(t, () => new Date(frozen));
   const call: CallLogInput = { traceId: trace(5), userId: alice.id, sessionId: 'one-session', tool: 'get_nodes', runId: null, arguments: { paths: ['/'] }, callResult: 'ok', durationMs: 3 };
   const [first, second] = await Promise.all([kit.callLog.append(call), kit.callLog.append(call)]);
   assert.notEqual(first.span_id, second.span_id);
@@ -134,9 +106,7 @@ test('two calls with equal fields in the same millisecond stay two lines: each c
 });
 
 test('the real reason is kept outside the record: no digest a user sees covers the admin note', async (t) => {
-  const kit = await openTestRecords({ postgres });
-  t.after(() => kit.close());
-  const { admin, alice, bob } = await people(kit);
+  const { kit, admin, alice, bob } = await openCallKit(t);
   const run = newId('run');
   const base = { sessionId: null, arguments: {}, durationMs: 1 } as const;
   const at = (second: number) => `2026-10-21T08:00:0${second}.000Z`;
@@ -184,61 +154,20 @@ test('the real reason is kept outside the record: no digest a user sees covers t
 });
 
 test('countRecentErrors counts same account+tool+error_code since a time, excluding other rows', async (t) => {
-  const kit = await openTestRecords({ postgres });
-  t.after(() => kit.close());
-  const { alice, bob } = await people(kit);
-  const base = {
-    sessionId: null,
-    arguments: {},
-    durationMs: 1,
-    tool: 'start_run',
-    runId: null,
-    callResult: 'error' as const,
-    errorCode: 'SUBMISSION_SCHEMA_VIOLATION',
-  };
+  const { kit, alice, bob } = await openCallKit(t);
+  const base = { sessionId: null, arguments: {}, durationMs: 1, tool: 'start_run', runId: null, callResult: 'error' as const, errorCode: 'SUBMISSION_SCHEMA_VIOLATION' };
   await kit.callLog.append({ ...base, at: '2026-11-14T01:00:00.000Z', traceId: trace(50), userId: alice.id });
   await kit.callLog.append({ ...base, at: '2026-11-14T02:30:00.000Z', traceId: trace(51), userId: alice.id });
   await kit.callLog.append({ ...base, at: '2026-11-14T02:45:00.000Z', traceId: trace(52), userId: alice.id, errorCode: 'SOURCE_ABSENT' });
   await kit.callLog.append({ ...base, at: '2026-11-14T02:50:00.000Z', traceId: trace(53), userId: bob.id });
-  await kit.callLog.append({
-    ...base,
-    at: '2026-11-14T02:55:00.000Z',
-    traceId: trace(54),
-    userId: alice.id,
-    tool: 'submit_result',
-  });
-  await kit.callLog.append({
-    ...base,
-    at: '2026-11-14T02:56:00.000Z',
-    traceId: trace(55),
-    userId: alice.id,
-    callResult: 'ok',
-    errorCode: null,
-  });
-  assert.equal(
-    await kit.callLog.countRecentErrors!({
-      userId: alice.id,
-      tool: 'start_run',
-      errorCode: 'SUBMISSION_SCHEMA_VIOLATION',
-      since: '2026-11-14T02:00:00.000Z',
-    }),
-    1,
-  );
-  assert.equal(
-    await kit.callLog.countRecentErrors!({
-      userId: alice.id,
-      tool: 'start_run',
-      errorCode: 'SUBMISSION_SCHEMA_VIOLATION',
-      since: '2026-11-14T00:00:00.000Z',
-    }),
-    2,
-  );
+  await kit.callLog.append({ ...base, at: '2026-11-14T02:55:00.000Z', traceId: trace(54), userId: alice.id, tool: 'submit_result' });
+  await kit.callLog.append({ ...base, at: '2026-11-14T02:56:00.000Z', traceId: trace(55), userId: alice.id, callResult: 'ok', errorCode: null });
+  assert.equal(await kit.callLog.countRecentErrors!({ userId: alice.id, tool: 'start_run', errorCode: 'SUBMISSION_SCHEMA_VIOLATION', since: '2026-11-14T02:00:00.000Z' }), 1);
+  assert.equal(await kit.callLog.countRecentErrors!({ userId: alice.id, tool: 'start_run', errorCode: 'SUBMISSION_SCHEMA_VIOLATION', since: '2026-11-14T00:00:00.000Z' }), 2);
 });
 
 test('the stored account decides what a query shows, not the Principal the caller kept', async (t) => {
-  const kit = await openTestRecords({ postgres });
-  t.after(() => kit.close());
-  const { admin, alice, bob } = await people(kit);
+  const { kit, admin, alice, bob } = await openCallKit(t);
   const base = { sessionId: null, arguments: {}, durationMs: 1, tool: 'get_nodes', runId: null, callResult: 'ok' } as const;
   await kit.callLog.append({ ...base, traceId: trace(40), userId: alice.id, adminNote: '内部原因' });
   await kit.callLog.append({ ...base, traceId: trace(41), userId: bob.id });
@@ -258,9 +187,7 @@ test('the stored account decides what a query shows, not the Principal the calle
 });
 
 test('a file write that fails is completed by retrying with the same span id, and repairFiles restores lost lines', async (t) => {
-  const kit = await openTestRecords({ postgres });
-  t.after(() => kit.close());
-  const { admin, alice } = await people(kit);
+  const { kit, admin, alice } = await openCallKit(t);
   const logDir = join(kit.dataDir, 'logs');
   const day = '2026-10-21';
   const call: CallLogInput = { at: `${day}T09:00:00.000Z`, traceId: trace(50), spanId: span(50), userId: alice.id, sessionId: null, tool: 'start_run', runId: null, arguments: {}, callResult: 'ok', durationMs: 2, adminNote: '首因' };
@@ -294,8 +221,7 @@ test('a file write that fails is completed by retrying with the same span id, an
 });
 
 test('a client preview is kept only when it is at most 1 KB and holds no credential (B08 F[7], R[1])', async (t) => {
-  const kit = await openTestRecords({ postgres });
-  t.after(() => kit.close());
+  const { kit } = await openCallKit(t);
   const valid: CallLogInput = { traceId: trace(60), userId: null, sessionId: null, tool: 'submit_result', runId: null, arguments: {}, callResult: 'ok', durationMs: 0 };
   const preview = '{"run":"run_…","items":[{"item":"doc:n1","handling":"judged","slots":"…"}]}';
   assert.equal((await kit.callLog.append({ ...valid, argsPreview: preview })).args_preview, preview);
@@ -306,9 +232,7 @@ test('a client preview is kept only when it is at most 1 KB and holds no credent
 });
 
 test('a call log row altered behind the triggers is refused when read', async (t) => {
-  const kit = await openTestRecords({ postgres });
-  t.after(() => kit.close());
-  const { admin, alice } = await people(kit);
+  const { kit, admin, alice } = await openCallKit(t);
   await kit.callLog.append({ traceId: trace(20), userId: alice.id, sessionId: null, tool: 'submit_result', runId: null, arguments: {}, callResult: 'error', durationMs: 1 });
   const client = new pg.Client({ ...kit.database, ssl: false });
   await client.connect();
@@ -322,8 +246,7 @@ test('a call log row altered behind the triggers is refused when read', async (t
 });
 
 test('inputs are validated; odd session headers are kept only as a digest; any argument value can be digested', async (t) => {
-  const kit = await openTestRecords({ postgres });
-  t.after(() => kit.close());
+  const { kit } = await openCallKit(t);
   const valid: CallLogInput = { traceId: trace(30), userId: null, sessionId: null, tool: 'list_task_packs', runId: null, arguments: {}, callResult: 'ok', durationMs: 0 };
   for (const traceId of ['0'.repeat(32), 'A'.repeat(32), 'abc', `${'a'.repeat(31)}g`]) await assert.rejects(kit.callLog.append({ ...valid, traceId }), TypeError, traceId);
   for (const spanId of ['0'.repeat(16), 'A'.repeat(16), 'abc', 'a'.repeat(32)]) await assert.rejects(kit.callLog.append({ ...valid, spanId }), TypeError, spanId);
@@ -343,9 +266,7 @@ test('inputs are validated; odd session headers are kept only as a digest; any a
 });
 
 test('a client declaration is kept well formed: a lone surrogate costs the call neither its line nor its declaration', async (t) => {
-  const kit = await openTestRecords({ postgres });
-  t.after(() => kit.close());
-  const { alice } = await people(kit);
+  const { kit, alice } = await openCallKit(t);
   const session = '00000000-0000-4000-8000-000000000001';
   const line = await kit.callLog.append({ traceId: trace(32), userId: alice.id, sessionId: null, tool: 'initialize', runId: null, arguments: {}, callResult: 'ok', durationMs: 0, client: { name: 'synthetic\ud83d client', version: '1.\ud83d' }, tokenId: 'tok_synthetic', mcpSessionId: session });
   assert.equal(line.tool, 'initialize');
@@ -353,7 +274,7 @@ test('a client declaration is kept well formed: a lone surrogate costs the call 
 });
 
 test('full administrator reasons are separate immutable rows outside records and JSONL',async t=>{
- const kit=await openTestRecords({postgres});t.after(()=>kit.close());const {admin,alice}=await people(kit);
+ const {kit,admin,alice}=await openCallKit(t);
  const reasons=['第一条合成原因'+ '甲'.repeat(2500)+'FIRST-TAIL','第二条合成原因'+ '乙'.repeat(2500)+'SECOND-TAIL'];
  const input={at:'2026-10-21T08:00:01.000Z',sessionId:null,runId:null,traceId:trace(71),spanId:span(71),userId:alice.id,tool:'get_nodes',arguments:{},callResult:'error' as const,errorCode:'SOURCE_RETRYABLE',durationMs:1,adminNote:'合成摘要',adminReasons:reasons};
  const line=await kit.callLog.append(input);await kit.callLog.append(input);
@@ -368,7 +289,7 @@ test('full administrator reasons are separate immutable rows outside records and
  await assert.rejects(query(kit,"UPDATE call_reasons SET note='changed'"));await assert.rejects(query(kit,'DELETE FROM call_reasons'));
 });
 test('administrator reasons never turn credential matches into stored text or fingerprints',async t=>{
- const kit=await openTestRecords({postgres});t.after(()=>kit.close());const {admin,alice}=await people(kit);
+ const {kit,admin,alice}=await openCallKit(t);
  const secret='LogSyntheticCredential987654',reason='password = '+secret;
  const line=await kit.callLog.append({traceId:trace(72),spanId:span(72),userId:alice.id,sessionId:null,runId:null,tool:'get_nodes',arguments:{},callResult:'error',durationMs:1,adminNote:reason,adminReasons:['可记录的合成原因',reason]});
  const visible=(await kit.callLog.query(admin,{userId:alice.id})).items.find(item=>item.digest===line.digest)!;
@@ -378,13 +299,14 @@ test('administrator reasons never turn credential matches into stored text or fi
 });
 
 test('a query can name one call by its trace id and the digest of its arguments, and a user still sees only their own calls', async (t) => {
-  const kit = await openTestRecords({ postgres });
-  t.after(() => kit.close());
-  const { alice, bob } = await people(kit);
-  const make = (n: number, user: Principal, args: unknown): CallLogInput => ({ at: `2026-10-22T00:00:0${n}.000Z`, traceId: trace(80 + n), spanId: span(80 + n), userId: user.id, sessionId: null, tool: 'get_nodes', runId: null, arguments: args, callResult: 'ok', durationMs: 1 });
-  await kit.callLog.append(make(1, alice, { reference: 'one' }));
-  await kit.callLog.append(make(2, alice, { reference: 'two' }));
-  await kit.callLog.append(make(3, bob, { reference: 'one' }));
+  const { kit, admin, alice, bob } = await openCallKit(t);
+  const runA = newId('run'), runB = newId('run');
+  const make = (n: number, user: Principal, args: unknown, runId: string | null = null): CallLogInput => ({ at: `2026-10-22T00:00:0${n}.000Z`, traceId: trace(80 + n), spanId: span(80 + n), userId: user.id, sessionId: null, tool: 'get_nodes', runId, arguments: args, callResult: 'ok', durationMs: 1 });
+  await kit.callLog.append(make(1, alice, { reference: 'one' }, runA));
+  await kit.callLog.append(make(2, alice, { reference: 'two' }, runA));
+  await kit.callLog.append(make(3, bob, { reference: 'one' }, runB));
+  assert.deepEqual([...(await kit.callLog.latestAtByRun!(admin, [runA, runB, newId('run')])).entries()], [[runA, '2026-10-22T00:00:02.000Z'], [runB, '2026-10-22T00:00:03.000Z']]);
+  assert.deepEqual([...(await kit.callLog.latestAtByRun!(alice, [runA, runB])).entries()], [[runA, '2026-10-22T00:00:02.000Z']]);
   const one = argumentDigest({ reference: 'one' }).digest;
   const byDigest = await kit.callLog.query(alice, { tool: 'get_nodes', argsDigest: one });
   assert.deepEqual(byDigest.items.map((line) => line.trace_id), [trace(81)], 'bob\'s call with the same arguments is not alice\'s');

@@ -319,7 +319,7 @@
   },
   "expect": [
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "template-gap.no_commands",
       "item": "900001",
       "tier": "advisory"

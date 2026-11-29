@@ -79,8 +79,8 @@ after(async () => {
 
 interface Reply { status: number; headers: Record<string, string | string[] | undefined>; body: string }
 
-function send(path: string, options: { method?: string; headers?: Record<string, string>; body?: string } = {}): Promise<Reply> {
-  return new Promise((resolve, reject) => {
+const send = (path: string, options: { method?: string; headers?: Record<string, string>; body?: string } = {}): Promise<Reply> =>
+  new Promise((resolve, reject) => {
     const req = httpRequest({ host: '127.0.0.1', port: server.port, path, method: options.method ?? 'GET', headers: { host: `127.0.0.1:${server.port}`, ...options.headers }, setHost: false }, (res) => {
       const chunks: Buffer[] = [];
       res.on('data', (chunk: Buffer) => chunks.push(chunk));
@@ -90,21 +90,15 @@ function send(path: string, options: { method?: string; headers?: Record<string,
     if (options.body !== undefined) req.write(options.body);
     req.end();
   });
-}
 
-const valueOf = (header: string | undefined): string => (header ?? '').split(';')[0].split('=').slice(1).join('=');
-const cookieOf = (reply: Reply, name: string): string | undefined => ([] as string[]).concat(reply.headers['set-cookie'] ?? []).find((value) => value.startsWith(`${name}=`));
+const cookie = (reply: Reply, name: string): string => (([] as string[]).concat(reply.headers['set-cookie'] ?? []).find((value) => value.startsWith(`${name}=`)) ?? '').split(';')[0].split('=').slice(1).join('=');
 
 async function signIn(token: string): Promise<string> {
   const page = await send('/console/login');
-  const nonce = /name="csrf" value="([^"]+)"/.exec(page.body)![1];
-  const reply = await send('/console/login', {
-    method: 'POST',
-    headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: `circle_hub_login=${valueOf(cookieOf(page, 'circle_hub_login'))}`, origin: `http://127.0.0.1:${server.port}` },
-    body: new URLSearchParams({ ...testConsoleCredentials(token), csrf: nonce }).toString(),
-  });
+  const csrf = /name="csrf" value="([^"]+)"/.exec(page.body)![1];
+  const reply = await send('/console/login', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: `circle_hub_login=${cookie(page, 'circle_hub_login')}`, origin: `http://127.0.0.1:${server.port}` }, body: new URLSearchParams({ ...testConsoleCredentials(token), csrf }).toString() });
   assert.equal(reply.status, 303, reply.body);
-  return `circle_hub_session=${valueOf(cookieOf(reply, 'circle_hub_session'))}`;
+  return `circle_hub_session=${cookie(reply, 'circle_hub_session')}`;
 }
 
 async function member(): Promise<TestUser> {

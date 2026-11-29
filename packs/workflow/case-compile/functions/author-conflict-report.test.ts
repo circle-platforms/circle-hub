@@ -3,7 +3,7 @@ import {test} from 'node:test';
 import {caseConclusion,closingCounts,deliveryReport,type CaseOutcome,type ReportInput} from './delivery.ts';
 import {labelOf} from './generated/vocabulary.ts';
 function inputOf(outcome:CaseOutcome):ReportInput{
- return {name:'synthetic',generatedAt:'2026-11-16 09:00',build:null,assembly:{cases:[outcome],pass:null,unsuccessful:null,totals:{cases:1,delivered:0,failed:0,unsettled:0,unrun:1}},notes:{cases:{a:{judged:'合成模型说明',remedy:'合成下一步'}}},originals:{a:{title:'合成标题',lines:[]}},excluded:[],files:{pass:null,unsuccessful:null},logs:{}};
+ return {name:'synthetic',generatedAt:'2026-11-16 09:00',build:null,assembly:{cases:[outcome],pass:null,unsuccessful:null,totals:{cases:1,accepted:0,failed:0,unsettled:0,unrun:1}},notes:{cases:{a:{judged:'合成模型说明',remedy:'合成下一步'}}},originals:{a:{title:'合成标题',lines:[]}},excluded:[],files:{pass:null,unsuccessful:null},logs:{}};
 }
 test('verified author conflict uses the generated author-input reason without replacing recorded causes or other closings',()=>{
  const conflict:CaseOutcome={autoid:'a',status:'unrun',history:[],closing:'author_conflict',basis:{plan_run:'synthetic',attributions:['unattributed'],gaps:[]}};

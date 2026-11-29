@@ -10,7 +10,6 @@ import {
   AcceptedProducerSchema,
   AggregationSchema,
   DoneRuleSchema,
-  DynamicTerminalSchema,
   EffectOutcomeSchema,
   ExecutionHostSchema,
   LayerSchema,
@@ -18,9 +17,10 @@ import {
   PackKindSchema,
   SourceRoleSchema,
   TriggerSchema,
+  VerdictSchema,
 } from '../generated/vocabulary.ts';
 import { Claim } from './claim.ts';
-import { Coverage, Versioned, IsoTime, ItemId, LeaseId, PackId, PackVersion, RunId, Sha256, UserId } from './common.ts';
+import { Coverage, Versioned, IsoTime, ItemId, LeaseId, PackEngines, PackId, PackVersion, RunId, Sha256, UserId } from './common.ts';
 import { ContextBuild, ContextKeySchema, DeviceObservation, IndexBindingDefault, LeaseContextRow, LeaseRegistrationRow, PredecessorInputDefault, RunResultSource } from './pack.ts';
 import { ExternalObjectId, ReferenceUri, referenceUriOf } from './reference.ts';
 import { LateLocks } from './validation.ts';
@@ -133,6 +133,7 @@ export const PackSummary = z.strictObject({
   parameters: z.array(z.strictObject({ name: z.string(), description: z.string(), required: z.boolean(), schema: z.record(z.string(), z.unknown()).optional().describe('JSON Schema 2020-12 of the value, as the pack declares it; absent when the pack declares none') })),
   requirements: z.array(RequirementSummary),
   local_tools: LocalToolsSummary.optional().describe('the tools/ files this version ships for client installation; absent when it ships none'),
+  engines: PackEngines.optional().describe('minimum client engine versions required by this pack (MAJOR.MINOR.PATCH, no ranges); absent when unconstrained'),
   run_context: z.strictObject({ parts: z.array(ContextKeySchema), lease_prefix: z.string().min(1).optional() }).optional()
     .describe('the run-context parts the workflow declares beyond the defaults and its lease prefix; absent when it declares none (decision 113)'),
 });
@@ -237,6 +238,7 @@ export const RunRecord = RunSummary.omit({criterion_changes:true}).extend({
   criterion_requests:z.array(Sha256).optional(),
   criterion_review:z.strictObject({submission:Sha256,requests:z.array(Sha256)}).optional(),
   predecessor_access:z.literal('view').optional(),
+  private_member_run:z.literal(true).optional().describe('private lookup or member-private run excluded from unshared administrator content reads (B02 R[3])'),
   requirements:z.array(PersistedRequirementSummary),
   runner: UserId.optional().describe('the user the run is executed for; absent only when the Hub itself executes a standing obligation'),
   host: ExecutionHostSchema,
@@ -324,7 +326,7 @@ export const RunHistoryExport = z.strictObject({
       plan_run: RunId.nullable().describe('the run whose plan the job verified; null when the job records none'),
       ended_at: IsoTime.nullable().describe('when the journal recorded the end of the job; null when that record carries no time'),
       outcome: EffectOutcomeSchema,
-      rows: z.array(z.strictObject({ item: z.string().min(1), dynamic_terminal: DynamicTerminalSchema })).nullable()
+      rows: z.array(z.strictObject({ item: z.string().min(1), verdict: VerdictSchema })).nullable()
         .describe('each report row\u2019s item and verdict, from the same checked projection the jobs export reads at the reader\u2019s tier; null when that projection cannot be shown to this reader'),
     })).min(1).describe('the jobs of the run that ended and took effect, in journal order'),
   })).describe('newest first by the end of the latest job'),

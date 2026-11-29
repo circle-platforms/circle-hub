@@ -1,4 +1,5 @@
-import { sha256Hex, type RecordsKit } from '../records/api.ts';
+import { VerdictSchema } from '../../contracts/generated/vocabulary.ts';
+import { currentProjection, sha256Hex, type RecordsKit } from '../records/api.ts';
 import type { JobStatus } from './service.ts';
 import type { RunJob } from './read-runs.ts';
 import { hasSupersededManifest, releaseNextStep, UPDATE_MANIFEST, warrantVersions } from './refusal-text.ts';
@@ -12,25 +13,26 @@ export interface DispatchDiagnostics {
   frozen: boolean;
   not_sent?: boolean;
   report_pending?: boolean;
-  no_verdict?: boolean;
+  unresolved?: boolean;
   missing_facts: DispatchMissingFact[];
   next_action: string;
 }
 const object = (value: unknown): Record<string, unknown> | null => value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
 const clip = (value: string): string => value.slice(0, 800);
+const SETTLED_VERDICT = VerdictSchema.extract(['pass', 'fail']);
 export const BOOKING_NEXT = '先预订整个测试环境，再带着预订重新开始运行';
 
-export async function reportMissingFacts(records: Pick<RecordsKit, 'objects'>, job: RunJob, admin: boolean): Promise<Pick<DispatchDiagnostics, 'no_verdict' | 'missing_facts'>> {
+export async function reportMissingFacts(records: Pick<RecordsKit, 'objects'>, job: RunJob, admin: boolean): Promise<Pick<DispatchDiagnostics, 'unresolved' | 'missing_facts'>> {
   const reference = job.status.result;
   if (!reference || !/^src:[0-9a-f]{64}$/.test(reference) || job.status.outcome === 'not_dispatched') return { missing_facts: [] };
   try {
     const bytes = await records.objects.get(reference.slice(4));
     if (!bytes || sha256Hex(bytes) !== reference.slice(4)) return { missing_facts: [] };
-    const report = object(JSON.parse(Buffer.from(bytes).toString('utf8')));
+    const report = object(currentProjection(JSON.parse(Buffer.from(bytes).toString('utf8')), reference.slice(4)));
     if (!report || report.job !== job.job || report.sha256 !== job.sha256 || !Array.isArray(report.rows)) return { missing_facts: [] };
     const rows = report.rows.map(object);
-    if (rows.length !== job.items.length || new Set(rows.map(row => row?.item)).size !== job.items.length || rows.some(row => !row || !job.items.includes(String(row.item)) || typeof row.dynamic_terminal !== 'string')) return { missing_facts: [] };
-    const unresolved = rows.filter(row => row!.dynamic_terminal === 'no_verdict');
+    if (rows.length !== job.items.length || new Set(rows.map(row => row?.item)).size !== job.items.length || rows.some(row => !row || !job.items.includes(String(row.item)) || typeof row.verdict !== 'string')) return { missing_facts: [] };
+    const unresolved = rows.filter(row => !SETTLED_VERDICT.safeParse(row!.verdict).success);
     const facts: DispatchMissingFact[] = [];
     for (const row of unresolved) {
       if (admin && typeof row!.missing_fact === 'string' && typeof row!.next_action === 'string') {
@@ -41,7 +43,7 @@ export async function reportMissingFacts(records: Pick<RecordsKit, 'objects'>, j
         facts.push({ fact, next_action: '读取本次答复中的结果引用查看缺失前提；需要管理员处理的，联系管理员核对；不要重新发送作业' });
       }
     }
-    return { no_verdict: unresolved.length > 0, missing_facts: facts.slice(0, 16) };
+    return { unresolved: unresolved.length > 0, missing_facts: facts.slice(0, 16) };
   } catch { return { missing_facts: [] }; }
 }
 
@@ -77,7 +79,7 @@ export function statusDiagnostics(job: Pick<RunJob, 'job' | 'status' | 'ended' |
     for (const condition of status.failed_conditions ?? []) missing_facts.push(readConditionFact(condition));
     for (const check of status.failed_checks ?? []) {
       if (!check.seat && !check.check && missing_facts.length) continue;
-      missing_facts.push({ fact: check.seat||check.check ? `核对项目 ${[check.seat,check.check].filter(Boolean).join(' ')}：`+(check.check === 'version' ? '设备报告的版本尚未与本次核验要求匹配' : check.check === 'interfaces' ? '设备接口集合尚未与本次绑定清单匹配' : '本次环境核对仍有未满足的条件') : '环境只读核对缺少可供成员读取的项目说明', next_action: '请管理员核对该项目的声明和受限原件，补齐这项条件后重新核验' });
+      missing_facts.push({ fact: check.seat||check.check ? `核对项目 ${[check.seat,check.check].filter(Boolean).join(' ')}：`+(check.check === 'version' ? '设备报告的版本尚未与本次核验要求匹配' : check.check === 'interfaces' ? '设备接口集合尚未与本次绑定清单匹配' : check.check?.startsWith('residue') ? '设备上仍留有未清理或未排除的残留状态' : '本次环境核对仍有未满足的条件') : '环境只读核对缺少可供成员读取的项目说明', next_action: '请管理员核对该项目的声明和受限原件，补齐这项条件后重新核验' });
     }
     if (!missing_facts.length && (status.missing_fact || status.reason || status.failed_conditions?.length)) missing_facts.push({ fact: uncertain ? '原作业是否执行或执行到哪一步尚未确认' : status.report_pending ? '原作业的完整报告尚未取得' : status.outcome === 'not_dispatched' ? '本次上机验证未发出，但缺少可供成员读取的具体原因' : '本次结果仍有缺失事实，尚不能据此确认逐条结论', next_action: next });
   }

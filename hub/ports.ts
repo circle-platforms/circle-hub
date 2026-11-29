@@ -7,6 +7,7 @@ import type { z } from 'zod';
 import type { EntryKind, PackKind, RequestKind, ExitAction } from '../contracts/generated/vocabulary.ts';
 import type { PathChange } from '../contracts/src/views.ts';
 import type { Coverage } from '../contracts/src/common.ts';
+import type { ResultStatistics } from '../contracts/src/result-summary.ts';
 import type { ChecksFile, LedgerFile, KnowledgeFile, SkillDeclaration, PackManifest, RequirementsFile, SlotsFile, WorkflowFile } from '../contracts/src/pack.ts';
 import type { PackSummary } from '../contracts/src/run.ts';
 import type { ProductDeclaration, KnownBuild } from '../contracts/src/product.ts';
@@ -15,7 +16,10 @@ import type { RunRecord, RunRecordView } from '../contracts/src/run.ts';
 import type { PackContextView, ResolveReferenceInput, ResolveReferenceOutput, StartRunInput, StartRunOutput, SubmitResultOutput, GetNodesOutput } from '../contracts/src/tools.ts';
 import type { ValidationResult } from '../contracts/src/validation.ts';
 import type { Acceptance } from '../contracts/generated/vocabulary.ts';
-import type { Page, Principal, SourceArtifact, RecordStore, StoredRecord } from './records/api.ts';
+import type { Server } from '@modelcontextprotocol/sdk/server/index.js';
+import type { DispatchService } from './dispatch/api.ts';
+import type { LeaseService } from './leases/api.ts';
+import type { Page, Principal, RecordsKit, SourceArtifact, RecordStore, StoredRecord } from './records/api.ts';
 import type { TreeReader } from './refs/api.ts';
 import type { CatalogView } from './rules/api.ts';
 
@@ -81,6 +85,13 @@ export interface ProductHandle extends PackHandle {
 export interface PacksPort {
   /** `id` (latest published version) or `id@version`. Null when unknown, withdrawn or retired. */
   pack(ref: string): Promise<PackHandle | null>;
+  /**
+   * The published pack whose content has this digest, whether or not its version is still the one in use: only the version in
+   * use resolves by name, and what a record was bound to is still what that content declares. For reading what a binding
+   * declared (the read types of the system pack a resource was configured with), never for running the pack. Null when the
+   * Hub holds no pack of this digest.
+   */
+  packByDigest?(digest: string): Promise<PackHandle | null>;
   /** The latest published product pack that declares this name (case-insensitive, any of its names). */
   productByName(name: string): Promise<ProductHandle | null>;
   productById(id: string): Promise<ProductHandle | null>;
@@ -123,8 +134,12 @@ export interface WorkflowStore {
   /** Owner of a published workflow version, for named B07 repair requests. */
   ownerOf?(digest: string, space?: string): Promise<string | null>;
   publicationOf?(digest: string, space?: string): Promise<string | null>;
-  /** A version the user may use: `id` (latest published, assigned to the user) or `id@version`. Unknown, unassigned and withdrawn give the same null. */
-  forUser(user: Principal, ref: string, space?: string): Promise<LoadedWorkflow | null>;
+  /**
+   * A version the user may use: `id` (latest published, assigned to the user) or `id@version`. Unknown, unassigned and withdrawn give the
+   * same null. A call that holds a narrow authority (`CallContext.authority`) may also use the one pack that authority names, assigned
+   * or not; the version rules are the same.
+   */
+  forUser(user: Principal, ref: string, space?: string, authority?: CallAuthority): Promise<LoadedWorkflow | null>;
   /** Installed skill packages may expose local tools without declaring a workflow method. */
   skillForTools?(user: Principal, ref: string): Promise<Pick<LoadedWorkflow, 'pack' | 'manifest'> | null>;
   /**
@@ -140,6 +155,58 @@ export interface WorkflowStore {
 }
 
 // ---------------------------------------------------------------- external systems (provided by connectors)
+
+export interface CachedRevision {
+  sha256: string;
+  etag?: string | null;
+  last_modified?: string | null;
+  content_length?: number | null;
+}
+
+export interface ExternalReadHttpMeta {
+  etag: string | null;
+  last_modified: string | null;
+  not_modified?: boolean;
+}
+
+export interface EnsureVersionSearched {
+  kind: string;
+  location: string;
+  outcome: string;
+  system_label?: string;
+  detail?: string;
+}
+
+export interface EnsureVersionResult {
+  ok: boolean;
+  root: RootInfo | null;
+  updated?: boolean;
+  offline_restored?: boolean;
+  searched: EnsureVersionSearched[];
+  query: string[];
+  changed_uris?: string[];
+  reason?: string;
+}
+
+/**
+ * The manual of a version that is not in its knowledge (K01, step 15): what the system that holds the manuals answered when the
+ * Hub asked for each manual the product pack declares for the build. absent: every one was asked for and is not there;
+ * published: one is there now and the root does not hold it; unknown: a system could not be asked or did not say.
+ */
+export interface ManualState {
+  state: 'absent' | 'published' | 'unknown';
+  build: string;
+  line: string | null;
+  asked: Array<{ external: string; label: string | null; outcome: 'absent' | 'present' | 'unavailable' }>;
+}
+
+export interface CacheRestoreResult {
+  product: string;
+  version_key: string;
+  restored: boolean;
+  root: string | null;
+  reason?: string;
+}
 
 export interface ExternalReadContext {
   feeding_offset?: import('../contracts/src/feeding.ts').FeedingOffset;
@@ -160,6 +227,8 @@ export interface ExternalReadContext {
   unversioned?: {root:string;composition:string} | null;
   /** Canonical name of the build selected by the run; absent on legacy callers. */
   build?:string;
+  /** Cached revision validators for conditional HTTP GET (RFC 9110 / WebDAV). */
+  cachedRevision?: CachedRevision;
 }
 
 /** Names the engine looks for in the artifacts of a read: the response as received, the content to parse, and metadata about the object. */
@@ -183,7 +252,7 @@ export interface ExternalRedirect {status:number;location:string|null;observed_a
 export interface ExternalReadRetry {code:string;at:string;attempts:number}
 
 export type ExternalRead =
-  | { ok: true; id: string; revision: string | null; artifacts: ExternalArtifact[]; manifest: string; coverage?:Coverage;absent?:SourceAbsent }
+  | { ok: true; id: string; revision: string | null; artifacts: ExternalArtifact[]; manifest: string; coverage?:Coverage;absent?:SourceAbsent; http_meta?: ExternalReadHttpMeta }
   | { ok: false; id: string; reason: string; manifest?:string|null; retry?:ExternalReadRetry; redirect?:ExternalRedirect; inputError?: InputError };
 
 /** What a reader of the system is told of an object held for review (D05 R[3]): that it exists, and when that was read. */
@@ -194,15 +263,30 @@ export type InputError = { code?:ProtocolCode; message: string; fix: string } & 
 export interface ExternalReaderPort {
   /** Whether some enabled resource declares this external object type (`system:type:id`). */
   accepts(id: string, context?:ExternalReadContext): Promise<boolean>;
+  /** Permitted external object types (`system:type`) across enabled resources for this caller. */
+  acceptedTypes?(principal: Principal): Promise<string[]>;
+  /** Human system/resource labels keyed by external type (`system:type`) and prefix (`system`) for this caller. */
+  describeExternalTypes?(principal: Principal): Promise<Record<string, string>>;
   read(id: string, context: ExternalReadContext): Promise<ExternalRead>;
 }
 
 // ---------------------------------------------------------------- runs (provided by runs-engine, consumed by the server)
 
+/**
+ * A narrow authority a call holds on top of what the user was assigned: the one workflow pack it may start without an assignment
+ * (D06 R[8], decision 5). The assembly's restricted run port of a hosted component sets it after checking the call against the grant
+ * that component declared; a request never carries one.
+ */
+export interface CallAuthority {
+  readonly pack: string;
+}
+
 /** What the server knows about the call: the W3C trace id and the client session id it observed (Circle-Session-Id). */
 export interface CallContext {
   traceId: string;
   sessionId: string | null;
+  /** Set only by the assembly's restricted run port of a hosted component; the engine lets this call start that one pack unassigned. */
+  authority?: CallAuthority;
   /** The real reason behind a neutral answer (absent, forbidden, failed): admins see it in the call log, the caller never does. */
   adminNote?: (reason: string) => void;
 }
@@ -262,12 +346,7 @@ export interface RunHistoryOptions {
 export interface RunListing extends Page<RunRecordView> {requests?:RunRequestView[];overdue_requests?:RunRequestView[];open_runs?:string[]}
 /** Protected result heads for list rows and aggregate charts, without submission/request detail or display qualifiers. */
 export type RunSummary=Pick<RunDetail,'run'|'latest'|'production'|'management'>;
-export interface RunStatistics {
- result:import('../contracts/generated/vocabulary.ts').TaskResult;
- pending:number;
- checks:Array<{layer:import('../contracts/generated/vocabulary.ts').Layer;terminal:import('../contracts/generated/vocabulary.ts').StaticTerminal|import('../contracts/generated/vocabulary.ts').DynamicTerminal;unknown:boolean;count:number}>;
- blockers:Array<{code?:string;reason?:import('../contracts/generated/vocabulary.ts').Reason;count:number}>;
-}
+export type RunStatistics = ResultStatistics;
 
 export interface ExportedSuccessor { run: string; pack: string; started_at: string; predecessor: string | null; parameters: Record<string, unknown>; sources: Array<{ slot: string | null; reference: string }> }
 export interface ExportedJob {
@@ -276,11 +355,11 @@ export interface ExportedJob {
   member_missing_facts?: Array<{ fact: string; next_action: string }>;
   result: string | null; device_return: string | null;
   rows: Array<{
-    item: string; dynamic_terminal: import('../contracts/generated/vocabulary.ts').DynamicTerminal;
-    qualifier?: { nature: import('../contracts/generated/vocabulary.ts').Nature; marks: import('../contracts/generated/vocabulary.ts').QualifierMark[] };
+    item: string; verdict: import('../contracts/generated/vocabulary.ts').Verdict;
+    qualifier?: { epistemic: import('../contracts/generated/vocabulary.ts').Epistemic; marks: import('../contracts/generated/vocabulary.ts').QualifierMark[] };
     accepted_as_fact?: false; missing_facts?: string[]; missing_fact?: string; next_action?: string;
     code?: string; judgment_premises?: import('../contracts/src/claim.ts').Claim[];
-    report_check?: { condition: string; pointer: string; declared_pointer: string; resolved: boolean; present: boolean; actual_sha256: string; result_definition_sha256: string; mapped_terminal?: import('../contracts/generated/vocabulary.ts').DynamicTerminal; missing_fact?: string; next_action?: string };
+    report_check?: { condition: string; pointer: string; declared_pointer: string; resolved: boolean; present: boolean; actual_sha256: string; result_definition_sha256: string; mapped_verdict?: import('../contracts/generated/vocabulary.ts').Verdict; missing_fact?: string; next_action?: string };
     evidence?: { log?: string; sessions?: Record<string, string> };
   }> | null;
 }
@@ -298,10 +377,12 @@ export interface RunsService {
   getRun(user: Principal, run: string, options?: RunHistoryOptions): Promise<RunDetail | null>;
   getRunSummary?(user:Principal,run:string):Promise<RunSummary|null>;
   /** The fields run visibility and `canSeeRun` decide on, null exactly when `getRun` answers null; reads no submission, result or request. */
-  runHeader?(user:Principal,run:string):Promise<Pick<RunRecord,'runner'|'host'|'pack_space'>|null>;
+  runHeader?(user:Principal,run:string):Promise<Pick<RunRecord,'runner'|'host'|'pack_space'|'private_member_run'>|null>;
   /** Whether `getRun` would answer for this run, by the same visibility rule and without reading its submissions or results. */
   runVisible?(user:Principal,run:string):Promise<boolean>;
   getRunStatistics?(user:Principal,run:string):Promise<RunStatistics|null>;
+  getRunStatisticsBatch?(user:Principal,runs:readonly string[]):Promise<Map<string,RunStatistics>>;
+  listWaitingRequestsForRuns?(user:Principal,runs:readonly string[]):Promise<RunRequestView[]>;
   /** Recheck an individual immutable result against current run and ground permissions. */
   resultState?(user:Principal,result:ValidationResult):Promise<{readable:boolean;grounds_withdrawn:string[];grounds_withdrawn_hidden_count?:number}>;
   requestReadable?(user:Principal,request:import('./requests/api.ts').RequestBody):Promise<boolean>;
@@ -450,6 +531,7 @@ export interface KnowledgePort {
   memory?:import('./knowledge/api.ts').MemoryDocuments;
   spaces?: import('./knowledge/api.ts').KnowledgeSpaces;
   feeding?:import('./knowledge/api.ts').FeedingLayer;
+  flows?: import('./knowledge/api.ts').KnowledgeFlows;
   seedlingRoot?(product:string,line:string):Promise<RootInfo|null>;
   /** Seedling pointer of the line, otherwise the sync root. Absent on older ports; runs then keep the seedling-then-sync fallback. */
   rootForRead?(product: string, query: ReadRootQuery): Promise<ReadRoot | null>;
@@ -459,6 +541,8 @@ export interface KnowledgePort {
   rootSources?(root: string): Promise<import('../contracts/src/knowledge.ts').RootSource[]>;
   /** Builds the knowledge base knows for a product, any name family, newest first. */
   builds(product: string, filter?: { line?: string; released?: boolean }): Promise<KnownBuild[]>;
+  /** Whether this product has at least one produced root, without enumerating every build. */
+  hasRoot?(product: string): Promise<boolean>;
   /** Any build name, of any family, to the build record whose tree it uses (aliases resolved). Null when unknown. */
   resolveBuild(product: string, name: string): Promise<KnownBuild | null>;
   /** The root of the newest produced build of a version line. */
@@ -484,6 +568,19 @@ export interface KnowledgePort {
    * diffRoots it takes no reader: callers check the reader first.
    */
   diffEntries(from: string, to: string, options: { kinds: readonly EntryKind[]; limit?: number }): Promise<EntryDiff | null>;
+  /** Restores Layer 3 derived trees/builds/pointers offline from Layer 1 objects and Layer 2 manifests without network I/O. */
+  restoreFromCache?(by: Principal, products?: readonly string[]): Promise<CacheRestoreResult[]>;
+  /** Ensures a build/line is fetched on demand or conditionally revalidated, keeping old content-addressed copies intact. */
+  ensureVersionReady?(product: string, target: { build?: string | null; line?: string | null }, by: Principal): Promise<EnsureVersionResult>;
+  /** Lists Layer 2 out-of-DB version manifests currently persisted on disk. */
+  cachedManifests?(product?: string): Promise<import('../contracts/src/knowledge.ts').KnowledgeVersionManifest[]>;
+  /** Registers an in-process listener invoked when cached source manifests refresh on demand. */
+  subscribeCacheUpdates?(listener: (uris: readonly string[]) => void): () => void;
+  /**
+   * Whether the version a root is the knowledge of has no manual: null when the product pack declares none for the build or the
+   * root holds one, else what the system holding the manuals answered for each manual the pack declares.
+   */
+  manualOf?(product: string, root: string, by: Principal): Promise<ManualState | null>;
 }
 
 /** Internal effect-boundary metadata, frozen with the same ordinary-variable snapshot as start_run. */
@@ -494,4 +591,146 @@ export interface EffectRegistryPort {
 /** Pure re-evaluation of named frozen-package checks; it cannot store submissions or spend repair rounds. */
 export interface EffectCheckReplay {
  (input:{run:string;submission:string;result?:string;checks:readonly string[]}):Promise<Record<string,import('../contracts/src/tables.ts').CheckOutcome[]>>;
+}
+
+// ---------------------------------------------------------------- hosted components (provided by a component, consumed by the server)
+
+/**
+ * What a hosted component declares it may start on a member's behalf (decision 5): one workflow pack and, for one of its parameters, the
+ * values that parameter may take. The assembly enforces it on every call; the component cannot widen it.
+ */
+export interface RunGrant {
+  readonly pack: string;
+  readonly parameter: string;
+  readonly values: readonly string[];
+}
+
+/**
+ * What only the Hub may do for a member's environment, done as the Hub's own act with the member named (decision 2): it writes the
+ * named documents an environment's runs read. A component asks; it writes none of them itself and no member's request writes one.
+ */
+export interface HostedEnvironments {
+  /**
+   * Publishes the named inventory document of one member's environment (the document the booking workflow reads) and answers its
+   * name and digest; the same manifest again changes nothing. Refused, with the reason, when the name is taken by a document the Hub
+   * did not make for this environment.
+   */
+  publishInventory(input: { owner: { id: string; name: string }; environment: string; manifest: unknown }): Promise<{ ok: true; document: string; sha256: string } | { ok: false; message: string }>;
+  /**
+   * The verification program an administrator registered at the address a member's environment names, with the documents it reads. The
+   * member names an address only to say which program he means: a credential is sent to no address a member names, so an address no
+   * administrator registered is no program. `said` is what the member is told, in words: what is missing and who can supply it.
+   */
+  program(input: { endpoint: string; environment: string }): Promise<{ ok: true; program: { id: string; documents: Readonly<Record<string, Uint8Array>> } } | { ok: false; said: string }>;
+  /**
+   * Binds the environment to the program: publishes the environment's own copy of each document the program reads, registers the
+   * executor that verifies on the environment's devices, and gives it to the owner. All of it is the Hub's own act with the owner named.
+   * `check` is what a read-only look through the program said, in words, or null when none was made.
+   */
+  /**
+   * The environments the Hub knows through the executors that cover them (an executor's resources are lease keys <prefix><environment>/<device>):
+   * whoever registered them, whatever they are made of, and whom they are given to. This is one model of an environment: what a member
+   * may use through an assignment is one of these, whoever registered it, and what he shares through the component is an assignment of
+   * these executors.
+   */
+  known(prefix: string): Promise<KnownEnvironment[]>;
+  bind(input: {
+    owner: { id: string; name: string };
+    environment: string;
+    program: string;
+    inventory: { sha256: string };
+    /** The devices in the order of the inventory document. */
+    devices: readonly string[];
+    /** The lease keys of the devices. */
+    resources: readonly string[];
+    /** The environment's own copy of each document the program reads, by slot. */
+    documents: Readonly<Record<string, Uint8Array>>;
+  }): Promise<{ ok: true; executor: string; check: string | null } | { ok: false; said: string }>;
+}
+
+/** An environment as the Hub knows it from the executors that cover it. */
+export interface KnownEnvironment {
+  environment: string;
+  /** The executors that cover it: its devices' lease keys are among their resources, or it is their target. */
+  executors: ReadonlyArray<{ id: string; enabled: boolean }>;
+  /** Whoever registered its lease prefix; null when nobody did. */
+  owner: { id: string; name: string } | null;
+  /** The name of the inventory document its executors bind, when a document of that digest is published; null otherwise. */
+  document: string | null;
+  /** Its devices as that document describes them, or by their lease keys when the document cannot be read. */
+  devices: ReadonlyArray<{ name: string; type: string | null; addresses: readonly string[]; build: string | null }>;
+  /** Whom its executors are given to: accounts, teams, and everybody. */
+  assigned: { users: readonly string[]; teams: readonly string[]; everyone: boolean };
+}
+
+/** The run port of a hosted component: start a run of the granted pack for a member, and read a run back. */
+export interface HostedRuns {
+  startRun(user: Principal, input: z.infer<typeof StartRunInput>): Promise<Untraced<z.infer<typeof StartRunOutput>>>;
+  getRun(user: Principal, run: string): Promise<RunDetail | null>;
+}
+
+/**
+ * What the Hub that hosts a component hands it (D06 R[8]): the services it keeps its state in. A component remembers nothing
+ * that these hold, so what it says of who holds an environment is what the leases say when it is asked.
+ */
+export interface HostedComponentDeps {
+  records: Pick<RecordsKit, 'store' | 'principals' | 'teams' | 'authorizations'>;
+  leases: Pick<LeaseService, 'register' | 'acquire' | 'release' | 'forceRelease' | 'registrations' | 'view'>;
+  dispatch: Pick<DispatchService, 'activeLeaseJobs'>;
+  /** Runs, as far as the component's grant reaches and no further: a component without a grant is handed a port that starts nothing. */
+  runs: HostedRuns;
+  /** The documents the Hub writes for a member's environment. */
+  environments: HostedEnvironments;
+  now(): Date;
+  /** The operator's log, one line each; never arguments or secrets. */
+  log(line: string): void;
+}
+
+/**
+ * A generic component the Hub hosts in its own process as a standard MCP server at /components/<id>/mcp (D06 R[8]). The server
+ * package hosts it without naming it: the assembly hands the components over. The Hub authenticates every request (the caller's
+ * own access token or the credential the Hub gave the bot host for a member, as on /mcp), writes its call-log line as a call of that
+ * member and bounds its body; the component answers.
+ */
+export interface HostedComponent {
+  /** The component's own name: lowercase letters, digits and hyphens, at most 64 characters. */
+  readonly id: string;
+  /** A short name for people, at most 120 characters. */
+  readonly title: string;
+  /**
+   * A server for one request of this caller, who is the member the Hub authenticated: never somebody an argument names. The host
+   * connects it to one stateless exchange and closes it afterwards, so it holds nothing between requests.
+   */
+  serverFor(caller: Principal): Promise<Server>;
+  /**
+   * Optional: a few facts of its own for the administrator's page of components and `circle-hub component list`, read for `caller`,
+   * the administrator who is looking, so that what it says is what he may see. The Hub shows every label and value as given and
+   * knows nothing of what they mean. A value the component cannot read is `null`, which is shown as unknown and never as zero;
+   * rejecting means none could be read.
+   */
+  facts?(caller: Principal): Promise<readonly HostedComponentFact[]>;
+  /** Releases what the component holds when the Hub stops: the assembly calls it once the app has answered what was in flight. */
+  close?(): Promise<void>;
+}
+
+/** One thing a component says of itself on the page of components: a label and its value, in Chinese for people (see `HostedComponent.facts`). */
+export interface HostedComponentFact {
+  readonly label: string;
+  /** A number or a short text; `null` is a value that could not be read. */
+  readonly value: string | number | null;
+}
+
+/**
+ * What the assembly did with one component it was to bring up (D06 R[8]), for the page of components, which lists every one of them,
+ * the ones that did not start too. `place` is the position in the assembly's list, from 1: the number the operator's log line names.
+ */
+export interface HostedComponentAttempt {
+  readonly place: number;
+  /** The id the assembly declared for it, or its own once it started; null for one that did not start and was declared none. */
+  readonly id: string | null;
+  /** The title, the same way. */
+  readonly title: string | null;
+  readonly started: boolean;
+  /** The line the operator's log got when it did not start (the error's name, never what it said); null when it started. */
+  readonly log: string | null;
 }

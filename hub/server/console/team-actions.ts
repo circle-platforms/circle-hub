@@ -47,68 +47,45 @@ function resourceTarget(form: Form): string[] {
   return [flag('team', word(form, 'team', '团队'))];
 }
 
+function targetsOf(form: Form, listField: string, singleField: string, label: string): string[] {
+  const lines = form.get(listField).split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  return lines.length > 0 ? lines : [word(form, singleField, label)];
+}
+
 export const TEAM_ACTIONS: Readonly<Record<string, Action>> = {
-  'team-create': {
-    title: '新建团队',
-    back: TEAMS,
-    active: 'team',
-    build: (form) => fromRegistration('team-create', form),
-  },
-  'team-delete': {
-    title: '删除团队',
-    back: TEAMS,
-    active: 'team',
-    build: (form) => fromRegistration('team-delete', form),
-  },
-  'team-add': {
-    title: '加入成员',
-    back: TEAMS,
-    active: 'team',
-    build: (form) => fromRegistration('team-add', form),
-  },
-  'team-remove': {
-    title: '移出成员',
-    back: TEAMS,
-    active: 'team',
-    build: (form) => fromRegistration('team-remove', form),
-  },
+  'team-create': { title: '新建团队', back: TEAMS, active: 'team', build: (form) => fromRegistration('team-create', form) },
+  'team-delete': { title: '删除团队', back: TEAMS, active: 'team', build: (form) => fromRegistration('team-delete', form) },
+  'team-add': { title: '加入成员', back: TEAMS, active: 'team', build: (form) => fromRegistration('team-add', form) },
+  'team-remove': { title: '移出成员', back: TEAMS, active: 'team', build: (form) => fromRegistration('team-remove', form) },
   'pack-assign-team': {
     title: '分配工作流给团队',
     back: TEAMS,
     active: 'team',
     build: (form) => {
       const team = flag('team', word(form, 'team', '团队'));
-      const packs = form.get('packs').split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-      const list = packs.length > 0 ? packs : [word(form, 'pack', uiLabelOf('pack_kind', 'workflow'))];
-      return list.map((pack) => ({ argv: ['pack', 'assign', pack, team] }));
+      return targetsOf(form, 'packs', 'pack', uiLabelOf('pack_kind', 'workflow')).map((pack) => ({ argv: ['pack', 'assign', pack, team] }));
     },
   },
   'pack-unassign-team': {
     title: '撤回团队的工作流',
     back: TEAMS,
     active: 'team',
-    build: (form) => ({
-      argv: ['pack', 'unassign', word(form, 'pack', uiLabelOf('pack_kind', 'workflow')), flag('team', word(form, 'team', '团队'))],
-    }),
+    build: (form) => ({ argv: ['pack', 'unassign', word(form, 'pack', uiLabelOf('pack_kind', 'workflow')), flag('team', word(form, 'team', '团队'))] }),
   },
   'resource-assign': {
     title: '分配业务系统',
     back: TEAMS,
     active: 'team',
     build: (form) => {
-      const listed = form.get('resources').split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-      const list = listed.length > 0 ? listed : [word(form, 'resource', '业务系统')];
       const target = resourceTarget(form);
-      return list.map((resource) => ({ argv: ['resource', 'assign', resource, ...target] }));
+      return targetsOf(form, 'resources', 'resource', '业务系统').map((resource) => ({ argv: ['resource', 'assign', resource, ...target] }));
     },
   },
   'resource-unassign': {
     title: '撤回业务系统分配',
     back: TEAMS,
     active: 'team',
-    build: (form) => ({
-      argv: ['resource', 'unassign', word(form, 'resource', '业务系统'), ...resourceTarget(form)],
-    }),
+    build: (form) => ({ argv: ['resource', 'unassign', word(form, 'resource', '业务系统'), ...resourceTarget(form)] }),
   },
 };
 

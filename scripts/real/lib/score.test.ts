@@ -1,4 +1,4 @@
-import type { Attribution, StaticTerminal, Reason, CheckTier } from '../../../contracts/generated/vocabulary.ts';
+import type { Attribution, Verdict, Reason, CheckTier } from '../../../contracts/generated/vocabulary.ts';
 // Tests of the review scoring (task gold-review step 3). Fixtures are synthetic run results; the mind maps behind
 // the literal answers are synthetic too.
 import assert from 'node:assert/strict';
@@ -14,39 +14,39 @@ const doc = (root: MindNode): MindTree => ({ root });
 
 interface Req {
   requirement: string;
-  layers: Array<{ terminal: StaticTerminal; code?: string; tier?: CheckTier; attribution?: Attribution; reason?: Reason }>;
+  layers: Array<{ verdict: Verdict; code?: string; tier?: CheckTier; attribution?: Attribution; anomaly_code?: string; reason?: Reason }>;
   claims: ItemLike['requirements'][number]['claims'];
 }
 
 const req = (requirement: string, claims: Req['claims'], layer: Partial<Req['layers'][number]> = {}): Req => ({
   requirement,
-  layers: [{ terminal: layer.terminal ?? 'pass', ...(layer.code === undefined ? {} : { code: layer.code }), ...(layer.attribution === undefined ? {} : { attribution: layer.attribution }), ...(layer.reason === undefined ? {} : { reason: layer.reason }) }],
+  layers: [{ verdict: layer.verdict ?? 'pass', ...(layer.code === undefined ? {} : { code: layer.code }), ...(layer.attribution === undefined ? {} : { attribution: layer.attribution, ...(layer.attribution === 'unattributed' ? {} : { anomaly_code: layer.anomaly_code ?? 'IEEE1044.SPEC.DEFECT_CONFLICT' }) }), ...(layer.reason === undefined ? {} : { reason: layer.reason }) }],
   claims,
 });
 
 const item = (id: string, ...requirements: Req[]): ItemLike => ({ item: `run:x:case:${id}`, requirements });
-const result = (delivered: ItemLike[], incomplete: ItemLike[] = []): ResultLike => ({ partitions: { delivered, rejected: [], quarantined: [], incomplete } });
+const result = (accepted: ItemLike[], pending: ItemLike[] = []): ResultLike => ({ partitions: { accepted, rejected: [], quarantined: [], pending } });
 
-const refute = (code: string): Req['claims'][number] => ({ statement: { verdict: 'refute', code }, qualifier: { nature: 'fact', source_role: 'subject' } });
-const judgment = (code: string): Req['claims'][number] => ({ statement: { code }, qualifier: { nature: 'judgment' } });
+const refute = (code: string): Req['claims'][number] => ({ statement: { verdict: 'fail', code }, qualifier: { epistemic: 'verified', source_role: 'subject' } });
+const judgment = (code: string): Req['claims'][number] => ({ statement: { code }, qualifier: { epistemic: 'model_judgment' } });
 
 const entry = (over: Partial<GoldEntry>): GoldEntry => ({ label: '缺陷', seen_by: 'judgment', kind: 'replace_expected', node: 'c1', note: '', ...over });
 
 test('a Hub refute inside the findings requirement is not a model finding; only judgment claims are', () => {
   const gold: GoldEntry[] = [entry({ node: 'c1' })];
-  const hubRefuteOnly = score(gold, result([item('c1', req('findings', [{ statement: { code: 'core.structure.required_empty' }, qualifier: { nature: 'fact' } }]))]));
-  assert.equal(hubRefuteOnly.detections[0]?.draft, false, 'a refuted fact claim is the Hub\'s, not a model finding');
-  const withJudgment = score(gold, result([item('c1', req('findings', [{ statement: { code: 'core.structure.required_empty' }, qualifier: { nature: 'fact' } }, judgment('case-review.vague')]))]));
-  assert.equal(withJudgment.detections[0]?.draft, true, 'a judgment claim with a code is the model\'s finding');
+  const hubRefuteOnly = score(gold, result([item('c1', req('findings', [{ statement: { code: 'core.structure.required_empty' }, qualifier: { epistemic: 'verified' } }]))]));
+  assert.equal(hubRefuteOnly.detections[0]?.draft, false, 'a failing verified claim is the Hub\'s, not a model finding');
+  const withJudgment = score(gold, result([item('c1', req('findings', [{ statement: { code: 'core.structure.required_empty' }, qualifier: { epistemic: 'verified' } }, judgment('case-review.vague')]))]));
+  assert.equal(withJudgment.detections[0]?.draft, true, 'a model_judgment claim with a code is the model\'s finding');
 });
 
 test('two refutes on one case both count; an expected refutation (unattributed) never marks', () => {
   const gold: GoldEntry[] = [entry({ seen_by: 'mechanical', kind: 'delete_expected', node: 'c1' })];
   const two = score(gold, result([item('c1',
-    req('literal', [refute('core.structure.required_empty'), refute('core.structure.type_mismatch')], { terminal: 'violation', attribution: 'author_input' }),
+    req('literal', [refute('core.structure.required_empty'), refute('core.structure.type_mismatch')], { verdict: 'fail', attribution: 'author_input' }),
   )]));
   assert.deepEqual(two.detections[0]?.seen.marks.sort(), ['core.structure.required_empty', 'core.structure.type_mismatch']);
-  const expected = score(gold, result([item('c1', req('literal', [refute('core.structure.required_empty')], { terminal: 'violation' }))]));
+  const expected = score(gold, result([item('c1', req('literal', [refute('core.structure.required_empty')], { verdict: 'fail' }))]));
   assert.deepEqual(expected.detections[0]?.seen.marks, [], 'an expected refutation carries no attribution and is not a mark');
   assert.deepEqual(expected.detections[0]?.seen.unattributedRefutes, ['core.structure.required_empty']);
   assert.equal(expected.detections[0]?.mechanical, false);
@@ -63,21 +63,21 @@ test('structure marks on untouched cases: supported, false positive and missed, 
   // The answer has a1 required_empty (its expectation is blank) and b2 required_empty (blank title).
   // Hub marks a1 required_empty (supported) and a1 duplicate_key (the answer does not have it: false positive);
   // Hub marks b2 type_mismatch (the answer does not have it: false positive) and misses b2 required_empty.
-  const scored = score(gold, result([item('a1', req('literal', [refute('core.structure.required_empty'), refute('core.structure.duplicate_key')], { terminal: 'violation', attribution: 'author_input' })), item('b2', req('literal', [refute('core.structure.type_mismatch')], { terminal: 'violation', attribution: 'author_input' })), item('touched', req('literal', [], { terminal: 'violation', attribution: 'author_input' }))]), { literal: answer });
+  const scored = score(gold, result([item('a1', req('literal', [refute('core.structure.required_empty'), refute('core.structure.duplicate_key')], { verdict: 'fail', attribution: 'author_input' })), item('b2', req('literal', [refute('core.structure.type_mismatch')], { verdict: 'fail', attribution: 'author_input' })), item('touched', req('literal', [], { verdict: 'fail', attribution: 'author_input' }))]), { literal: answer });
   assert.deepEqual(scored.structure.supported, [{ node: 'a1', code: 'core.structure.required_empty' }]);
   assert.deepEqual(scored.structure.falsePositives, [{ node: 'a1', code: 'core.structure.duplicate_key' }, { node: 'b2', code: 'core.structure.type_mismatch' }]);
   assert.deepEqual(scored.structure.missed, [{ node: 'b2', code: 'core.structure.required_empty' }]);
 });
 
 test('a literal static layer that is neither pass nor violation is counted apart, never scored', () => {
-  const scored = score([entry({ node: 'c1' })], result([item('c2', req('literal', [], { terminal: 'incomplete', reason: 'declared_skip' })), item('c1', req('findings', [judgment('case-review.vague')]))]));
+  const scored = score([entry({ node: 'c1' })], result([item('c2', req('literal', [], { verdict: 'inconc', reason: 'declared_skip' })), item('c1', req('findings', [judgment('case-review.vague')]))]));
   assert.equal(scored.literalUnscored, 1);
 });
 
 test('marks with no independent answer (tag_variant, catalog) are counted with their fresh ones', () => {
   const gold: GoldEntry[] = [entry({ node: 'c1' })];
-  const base = result([item('c2', req('catalog', [refute('core.catalog.not_member')], { terminal: 'violation', attribution: 'author_input' }))]);
-  const now = result([item('c1', req('findings', [judgment('case-review.vague')])), item('c2', req('catalog', [refute('core.catalog.not_member')], { terminal: 'violation', attribution: 'author_input' })), item('c3', req('literal', [refute('case-review.tag_variant')], { terminal: 'violation', attribution: 'author_input' }))]);
+  const base = result([item('c2', req('catalog', [refute('core.catalog.not_member')], { verdict: 'fail', attribution: 'author_input' }))]);
+  const now = result([item('c1', req('findings', [judgment('case-review.vague')])), item('c2', req('catalog', [refute('core.catalog.not_member')], { verdict: 'fail', attribution: 'author_input' })), item('c3', req('literal', [refute('case-review.tag_variant')], { verdict: 'fail', attribution: 'author_input' }))]);
   const scored = score(gold, now, { baseline: base });
   assert.equal(scored.otherMarks.total, 2);
   assert.equal(scored.otherMarks.fresh, 1, 'the baseline already had c2\'s catalog mark');
@@ -129,14 +129,14 @@ test('aggregate: injections × valid runs per kind, four channels, one invalid r
     entry({ seen_by: 'judgment', kind: 'contradict_manual', node: 'b' }),
   ];
   const runA = result([
-    item('a', req('literal', [refute('core.structure.required_empty')], { terminal: 'violation', attribution: 'author_input' })),
+    item('a', req('literal', [refute('core.structure.required_empty')], { verdict: 'fail', attribution: 'author_input' })),
     item('b', req('findings', [judgment('case-review.wrong_value')])),
-    item('u', req('literal', [refute('core.structure.required_empty')], { terminal: 'violation', attribution: 'author_input' })),
+    item('u', req('literal', [refute('core.structure.required_empty')], { verdict: 'fail', attribution: 'author_input' })),
   ]);
   const runB = result([
-    item('a', req('literal', [refute('core.structure.required_empty')], { terminal: 'violation', attribution: 'author_input' })),
+    item('a', req('literal', [refute('core.structure.required_empty')], { verdict: 'fail', attribution: 'author_input' })),
     item('b', req('findings', [])),
-    item('u', req('literal', [refute('core.structure.duplicate_key')], { terminal: 'violation', attribution: 'author_input' })),
+    item('u', req('literal', [refute('core.structure.duplicate_key')], { verdict: 'fail', attribution: 'author_input' })),
   ]);
   const verifyB = result([item('b', req('verification', [{ statement: { code: 'new_finding', data: { probe: 'manual_check' } } }]))]);
   const runs = [
@@ -160,7 +160,7 @@ test('the screen lines carry no node ids, titles or texts; the detail file does'
   const gold: GoldEntry[] = [entry({ node: 'c1' })];
   const scored = score(gold, result([
     item('c1', req('findings', [judgment('case-review.vague')])),
-    item('u9', req('findings', [judgment('case-review.vague')]), req('literal', [refute('core.structure.required_empty')], { terminal: 'violation', attribution: 'author_input' })),
+    item('u9', req('findings', [judgment('case-review.vague')]), req('literal', [refute('core.structure.required_empty')], { verdict: 'fail', attribution: 'author_input' })),
   ]), { literal: literalGold(map) });
   const screen = render(scored).join('\n');
   for (const secret of ['c1', 'u9', '标题甲', '标题乙', 'run:x']) assert.ok(!screen.includes(secret), `the screen leaks ${secret}`);
@@ -170,17 +170,17 @@ test('the screen lines carry no node ids, titles or texts; the detail file does'
 
 
 test('catalog refutations of model command statements stay separate from subject marks', () => {
-  const commandClaim: Req['claims'][number] = { statement: { verdict: 'refute', code: 'core.catalog.not_member' }, qualifier: { nature: 'fact', source_role: 'artifact_under_verification' } };
-  const subjectClaim: Req['claims'][number] = { statement: { verdict: 'refute', code: 'core.catalog.param_out_of_range' }, qualifier: { nature: 'fact', source_role: 'subject' } };
-  const layer: Req['layers'][number] = { terminal: 'violation', attribution: 'author_input' };
+  const commandClaim: Req['claims'][number] = { statement: { verdict: 'fail', code: 'core.catalog.not_member' }, qualifier: { epistemic: 'verified', source_role: 'artifact_under_verification' } };
+  const subjectClaim: Req['claims'][number] = { statement: { verdict: 'fail', code: 'core.catalog.param_out_of_range' }, qualifier: { epistemic: 'verified', source_role: 'subject' } };
+  const layer: Req['layers'][number] = { verdict: 'fail', attribution: 'author_input', anomaly_code: 'IEEE1044.SPEC.DEFECT_CONFLICT' };
   const gold = [entry({ node: 'c1', seen_by: 'mechanical', kind: 'replace_command_word' })];
   const onlyModel = score(gold, result([item('c1', req('catalog', [commandClaim], layer))]));
   assert.equal(onlyModel.detections[0]!.mechanical, false);
   assert.deepEqual(onlyModel.detections[0]!.seen.marks, []);
   assert.deepEqual(onlyModel.detections[0]!.seen.modelStatementRefutes, ['core.catalog.not_member']);
   const mixed = score(gold, result([item('c1', req('catalog', [commandClaim, subjectClaim,
-    { statement: { verdict: 'refute', code: 'synthetic.judgment' }, qualifier: { nature: 'judgment', source_role: 'subject' } },
-    { statement: { verdict: 'refute', code: 'synthetic.no_role' }, qualifier: { nature: 'fact' } },
+    { statement: { verdict: 'fail', code: 'synthetic.judgment' }, qualifier: { epistemic: 'model_judgment', source_role: 'subject' } },
+    { statement: { verdict: 'fail', code: 'synthetic.no_role' }, qualifier: { epistemic: 'verified' } },
   ], layer))]));
   assert.deepEqual(mixed.detections[0]!.seen.marks, ['core.catalog.param_out_of_range']);
   assert.equal(mixed.detections[0]!.draft, false);
@@ -194,10 +194,10 @@ test('missing and duplicate raw node ids are excluded despite Hub positional and
   )));
   const answer = literalGold(tree);
   const judged = result(['same#1', 'same#2', '@6'].map(id => item(id,
-    req('literal', [refute(id.startsWith('@') ? 'core.structure.required_empty' : 'core.structure.duplicate_key')], { terminal: 'violation', attribution: 'author_input' }),
-    req('catalog', [refute('core.catalog.not_member')], { terminal: 'violation', attribution: 'author_input' }),
+    req('literal', [refute(id.startsWith('@') ? 'core.structure.required_empty' : 'core.structure.duplicate_key')], { verdict: 'fail', attribution: 'author_input' }),
+    req('catalog', [refute('core.catalog.not_member')], { verdict: 'fail', attribution: 'author_input' }),
     req('findings', [judgment('synthetic.finding')]),
-  )).concat(item('healthy', req('literal', [], { terminal: 'pass' }))));
+  )).concat(item('healthy', req('literal', [], { verdict: 'pass' }))));
   const scored = score([], judged, { literal: answer });
   assert.equal(scored.noUniqueId, 3);
   assert.deepEqual(scored.structure, { supported: [], falsePositives: [], missed: [] });
@@ -211,16 +211,16 @@ test('missing and duplicate raw node ids are excluded despite Hub positional and
 test('unidentifiable injected nodes are excluded from recall and repeated aggregate denominators', () => {
   const answer = literalGold(doc(group('r', '合成文档', group('g', '合成分组', kase('same', '甲', '期望甲'), kase('same', '乙', '期望乙')))));
   const gold = [entry({ node: 'same', kind: 'delete_expected', seen_by: 'mechanical' })];
-  const judged = result([item('same#1', req('literal', [refute('core.structure.required_empty')], { terminal: 'violation', attribution: 'author_input' }))]);
+  const judged = result([item('same#1', req('literal', [refute('core.structure.required_empty')], { verdict: 'fail', attribution: 'author_input' }))]);
   assert.deepEqual(score(gold, judged, { literal: answer }).recall.mechanical, [0, 0]);
   assert.equal(aggregate(gold, [{ result: judged, valid: true }], answer).kinds[0]!.injected, 0);
 });
 
 test('untouched catalog marks are counted per claim and explicitly have no independent answer', () => {
-  const base = result([item('catalog-case', req('catalog', [refute('core.catalog.not_member')], { terminal: 'violation', attribution: 'author_input' }))]);
+  const base = result([item('catalog-case', req('catalog', [refute('core.catalog.not_member')], { verdict: 'fail', attribution: 'author_input' }))]);
   const judged = result([
-    item('catalog-case', req('catalog', [refute('core.catalog.not_member'), refute('core.catalog.param_out_of_range')], { terminal: 'violation', attribution: 'author_input' })),
-    item('tag-case', req('literal', [refute('case-review.tag_variant')], { terminal: 'violation', attribution: 'author_input' })),
+    item('catalog-case', req('catalog', [refute('core.catalog.not_member'), refute('core.catalog.param_out_of_range')], { verdict: 'fail', attribution: 'author_input' })),
+    item('tag-case', req('literal', [refute('case-review.tag_variant')], { verdict: 'fail', attribution: 'author_input' })),
   ]);
   const scored = score([], judged, { baseline: base, literal: { cases: [{ id: 'catalog-case', codes: [] }, { id: 'tag-case', codes: [] }], noUniqueId: [] } });
   assert.deepEqual(scored.otherMarks.catalog, { total: 2, fresh: 1 });
@@ -238,10 +238,10 @@ test('untouched catalog marks are counted per claim and explicitly have no indep
 
 test('review 2: an unrelated mark cannot detect a mechanical injection and judgment kinds receive no Hub credit', () => {
   const gold = [entry({ seen_by: 'mechanical', kind: 'delete_expected' })];
-  const unrelated = result([item('c1', req('literal', [refute('case-review.tag_variant')], { terminal: 'violation', attribution: 'author_input' }))]);
+  const unrelated = result([item('c1', req('literal', [refute('case-review.tag_variant')], { verdict: 'fail', attribution: 'author_input' }))]);
   assert.equal(score(gold, unrelated).detections[0].mechanical, false);
   const duplicated = entry({ seen_by: 'mechanical', kind: 'duplicate', copy: 'copy' });
-  const half = result([item('c1', req('literal', [refute('core.structure.duplicate_key')], { terminal: 'violation', attribution: 'author_input' }))]);
+  const half = result([item('c1', req('literal', [refute('core.structure.duplicate_key')], { verdict: 'fail', attribution: 'author_input' }))]);
   assert.equal(score([duplicated], half).detections[0].mechanical, false);
   assert.equal(score([entry({ kind: 'vague_expected' })], half).detections[0].mechanical, false);
 });
@@ -254,13 +254,13 @@ test('review 3: a delivered document-wide gap finds a deleted negative group on 
 
 test('review 4: incomplete literal entries are counted but never supported falsely or missed', () => {
   const answer = { cases: [{ id: 'c1', codes: ['core.structure.required_empty'] }], noUniqueId: [] };
-  const scored = score([], result([], [item('c1', req('literal', [refute('core.structure.required_empty')], { terminal: 'incomplete', attribution: 'unattributed' }))]), { literal: answer });
+  const scored = score([], result([], [item('c1', req('literal', [refute('core.structure.required_empty')], { verdict: 'inconc', attribution: 'unattributed' }))]), { literal: answer });
   assert.equal(scored.literalUnscored, 1); assert.deepEqual(scored.structure, { supported: [], falsePositives: [], missed: [] });
 });
 
 test('review 9: structure is scored once per case and code while raw claims remain available', () => {
   const answer = { cases: [{ id: 'c1', codes: ['core.structure.required_empty'] }], noUniqueId: [] };
-  const scored = score([], result([item('c1', req('literal', [refute('core.structure.required_empty'), refute('core.structure.required_empty')], { terminal: 'violation', attribution: 'author_input' }))]), { literal: answer });
+  const scored = score([], result([item('c1', req('literal', [refute('core.structure.required_empty'), refute('core.structure.required_empty')], { verdict: 'fail', attribution: 'author_input' }))]), { literal: answer });
   assert.equal(scored.structure.supported.length, 1);
 });
 

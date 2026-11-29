@@ -22,7 +22,7 @@ for(const mode of ['recover','exhaust','retain','missing'])test(`data-only fragm
       if(mode==='exhaust'||mode==='recover'&&reads<3)throw new Error('SyntheticFragmentReadFailure');
       const value=await original(...args);return mode==='retain'&&value?{...value,bytes:null,readTier:'retain_only'}:value;
     };
-    const submission={run:run.run,model:'synthetic-model',items:[{item:run.items[0].id,handling:'handled',slots:{findings:[{text:'合成引文',code:'edge_case_gap',rank:'major',quotes:[{reference:run.items[0].location,text:run.items[0].label}],data:{expected_quote:{reference:ref,text:'分区编号 1 到 8'}}}]}}],cross_item:[{nature:'judgment',statement:'一般',grounds:[],code:'draft_level',rank:'P4'}]};
+    const submission={run:run.run,model:'synthetic-model',items:[{item:run.items[0].id,handling:'handled',slots:{findings:[{text:'合成引文',code:'edge_case_gap',rank:'major',quotes:[{reference:run.items[0].location,text:run.items[0].label}],data:{expected_quote:{reference:ref,text:'分区编号 1 到 8'}}}]}}],cross_item:[{epistemic:'model_judgment',statement:'一般',grounds:[],code:'draft_level',rank:'P4'}]};
     const answer=await h.service.submitResult(h.alice,submission,h.call());
     // Missing sources take one direct and one run-scoped read; retain-only metadata needs no second read.
     assert.equal(reads,mode==='recover'||mode==='exhaust'?3:mode==='missing'?2:1);
@@ -34,9 +34,9 @@ for(const mode of ['recover','exhaust','retain','missing'])test(`data-only fragm
     }
     assert.equal(answer.acceptance,'accepted',JSON.stringify(answer.errors));
     const claims=Object.values(answer.result!.partitions).flat().flatMap(item=>item.requirements).flatMap(req=>req.claims);
-    if(mode==='recover')assert.ok(!claims.some(claim=>claim.statement.verdict==='unknown'),JSON.stringify(claims));
+    if(mode==='recover')assert.ok(!claims.some(claim=>claim.statement.verdict==='inconc'||claim.statement.verdict==='error'),JSON.stringify(claims));
     else {
-      assert.ok(claims.some(claim=>claim.statement.verdict==='unknown'));
+      assert.ok(claims.some(claim=>claim.statement.verdict==='inconc'));
       if(mode==='retain') {
         const requests=await h.service.listRequests!(h.admin,run.run);
         assert.ok(requests.some(r=>r.kind==='disposition'&&r.audience===h.admin.id&&r.missing.includes('只保留的来源不放开')));

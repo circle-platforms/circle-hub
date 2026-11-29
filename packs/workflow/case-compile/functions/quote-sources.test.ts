@@ -5,7 +5,7 @@ import {PROTOCOL_CODES} from '../../../../contracts/generated/protocol.ts';
 import {ReferenceUri} from '../../../../contracts/src/reference.ts';
 import {createDefaultRegistry,parseReference,resolveReference} from '../../../../hub/refs/api.ts';
 import {getInterpreter,quoteMatches as hubQuoteMatches,type CheckRequest} from '../../../../hub/rules/api.ts';
-import {frozenRun} from '../testing/frozen-run.ts';
+import {caseGroup,frozenRun} from '../testing/frozen-run.ts';
 import {lockedTreeOf,treeLines,type FlatCatalog} from '../testing/locked-tree.ts';
 import {fixture,positiveBlocks} from '../testing/blocks.ts';
 import {treeReaderOf} from '../testing/manual-tree.ts';
@@ -147,23 +147,23 @@ describe('the verdicts are the interpreter\'s, quote by quote, on one tree',()=>
     for(const [index,[label]] of quotes.entries()){
       const core=hub[index]!,mine=own.outcomes[index]!;
       assert.equal(mine.verdict,core.verdict,`${label}: ${mine.statement}`);assert.equal(mine.code,core.code,label);
-      if(core.verdict==='support')assert.equal(mine.statement,core.statement,label);
+      if(core.verdict==='pass')assert.equal(mine.statement,core.statement,label);
       else assert.ok(mine.statement.startsWith(core.statement+'；位置：'),`${label}:\n  core ${core.statement}\n  mine ${mine.statement}`);
       assert.equal(mine.pointer!.startsWith(`/data/block_context/causal_links/${index}/quote/`),true,label);
       assert.deepEqual(mine.grounds,[list[index]!.reference],label);
     }
-    assert.ok(hub.some(row=>row.verdict==='support')&&hub.some(row=>row.verdict==='refute'),'the list holds both');
-    assert.ok(hub.filter(row=>row.verdict==='refute').length>=20,'and many ways to be refused');
+    assert.ok(hub.some(row=>row.verdict==='pass')&&hub.some(row=>row.verdict==='fail'),'the list holds both');
+    assert.ok(hub.filter(row=>row.verdict==='fail').length>=20,'and many ways to be refused');
   });
   test('the cap on a fragment is the core\'s: the whole huge node is refused, one of its entries is not',async()=>{
     const list=[{reference:`tree:${ROOT}/manual/cli-widget/Huge`,text:big},{reference:HUGE_ENTRY,text:big}];
     const hub=await hubOutcomes(list,HUGE_LINES,[ROOT],new Map()),own=quoteVerdicts('synthetic-item',placesOf(list),viewOf(HUGE_TREE));
-    assert.deepEqual(own.outcomes.map(row=>row.verdict),hub.map(row=>row.verdict));assert.deepEqual(hub.map(row=>row.verdict),['refute','support']);
+    assert.deepEqual(own.outcomes.map(row=>row.verdict),hub.map(row=>row.verdict));assert.deepEqual(hub.map(row=>row.verdict),['fail','pass']);
     assert.ok(own.outcomes[0]!.statement.includes('超过大小上限'),own.outcomes[0]!.statement);
   });
   test('a quote this machine cannot read is neither refused nor passed: it is listed with the reason',()=>{
     const own=quoteVerdicts('synthetic-item',[...placesOf([{reference:`src:${'a'.repeat(64)}/kityminder@1/n/other`,text:'某一节点的文字'},{reference:`rec:${'b'.repeat(64)}#/x`,text:'记录里的字'},{reference:publish,text:PUBLISH}]),{quote:{reference:`src:${'a'.repeat(64)}/kityminder@1/n/e/@assertion`,text:'{"op":"found"}'},place:'/fields/expected_nodes/0',frozen:true}],viewOf());
-    assert.deepEqual(own.outcomes.map(row=>row.verdict),['support']);
+    assert.deepEqual(own.outcomes.map(row=>row.verdict),['pass']);
     assert.deepEqual(own.unread.map(row=>row.place),['/block_context/causal_links/0/quote','/block_context/causal_links/1/quote','/fields/expected_nodes/0']);
     assert.deepEqual(own.unread.map(row=>row.frozen),[undefined,undefined,true],'only the frozen item\'s own declaration is marked as the item\'s');
     assert.ok(own.unread.every(row=>row.why.length>8));
@@ -178,7 +178,7 @@ describe('the verdicts are the interpreter\'s, quote by quote, on one tree',()=>
   });
   test('without the downloaded tree a tree reference is not read, and a reference of another root is still refused',()=>{
     const own=quoteVerdicts('synthetic-item',placesOf([{reference:publish,text:PUBLISH},{reference:publish.replace(ROOT,'e'.repeat(64)),text:PUBLISH}]),{root:ROOT,unversionedRoot:null,texts:new Map()});
-    assert.deepEqual(own.outcomes.map(row=>row.verdict),['refute']);assert.deepEqual(own.unread.map(row=>row.why),['缺本次冻结根的命令树 knowledge/nodes.jsonl']);
+    assert.deepEqual(own.outcomes.map(row=>row.verdict),['fail']);assert.deepEqual(own.unread.map(row=>row.why),['缺本次冻结根的命令树 knowledge/nodes.jsonl']);
   });
   test('the entries that hold a sentence are named in the tree\'s order, the cited node first, and a common phrase is counted, not listed',()=>{
     const many:FlatCatalog={...CATALOG,manual:[{words:['a'],entries:Array.from({length:30},(_,index)=>({statement:`第${index}条：同一句话。`}))},{words:['b'],entries:[{statement:'另一章：同一句话。'}]},{words:['c'],entries:[{statement:'别的'}]}]};
@@ -191,8 +191,8 @@ describe('the verdicts are the interpreter\'s, quote by quote, on one tree',()=>
 });
 
 describe('the quotes of a plan, and the place of each',()=>{
-  const frozen=(subjectFixture:ReturnType<typeof fixture>)=>frozenRun({groups:[{kind:'case-compile',contract:subjectFixture.contractDoc,profile:subjectFixture.profileDoc,manifest:subjectFixture.inventory,manifest_sha256:subjectFixture.manifest_sha256,leases:{now:'2026-10-23T02:00:00.000Z',entries:[]}}],items:[{id:'synthetic-case',label:'合成用例',location:'src:'+'a'.repeat(64)+'/kityminder@1/n/expected',fields:subjectFixture.fields}],root:ROOT,command_policy:(subjectFixture.catalog as {policy:unknown}).policy});
-  const rawOf=(data:unknown,subjectFixture=f)=>{const run=frozen(subjectFixture);return checkInput(run,(run.items as Array<Record<string,unknown>>)[0]!,{plan:[{text:'合成计划',data}]},{entries:subjectFixture.catalog.entries as unknown[],complete:true});};
+  const frozen=(subjectFixture:ReturnType<typeof fixture>)=>{const cg=caseGroup({contract:subjectFixture.contractDoc,profile:subjectFixture.profileDoc,manifest:subjectFixture.inventory},{leases:{now:'2026-10-23T02:00:00.000Z',entries:[]}});return {objects:cg.objects,run:frozenRun({groups:[cg.group],sources:cg.sources,items:[{id:'synthetic-case',label:'合成用例',location:'src:'+'a'.repeat(64)+'/kityminder@1/n/expected',fields:subjectFixture.fields}],root:ROOT,command_policy:(subjectFixture.catalog as {policy:unknown}).policy})};};
+  const rawOf=(data:unknown,subjectFixture=f)=>{const {run,objects}=frozen(subjectFixture);return checkInput(run,(run.items as Array<Record<string,unknown>>)[0]!,{plan:[{text:'合成计划',data}]},{entries:subjectFixture.catalog.entries as unknown[],complete:true},undefined,objects);};
   const placesFor=(data:unknown,subjectFixture=f)=>{const found=quotePlaces(rawOf(data,subjectFixture));assert.equal(found.kind,'quotes',JSON.stringify(found));return found.kind==='quotes'?found.places:[];};
   const manualQuote=(statement:string)=>({reference:ref(CHAPTER,statement),text:statement});
 
@@ -203,9 +203,10 @@ describe('the quotes of a plan, and the place of each',()=>{
     assert.deepEqual((quoteSubject(raw) as {quotes:unknown[]}).quotes,found.kind==='quotes'?found.places.map(row=>row.quote):[]);
   });
   test('a flat plan: an expectation and a step\'s precondition source, at the places the writer wrote them',()=>{
-    const run=frozenRun({groups:[{kind:'case-compile',contract:CONTRACT_DOC,profile:PROFILE_DOC,manifest:MANIFEST_DOC,leases:{now:'2026-10-23T02:00:00.000Z',entries:[]}}],items:[{id:'doc:case-1',label:'合成用例',location:QUOTE.reference,fields:{}}],root:(COMMAND_CATALOG as {root:string}).root,command_policy:(COMMAND_CATALOG as {policy:unknown}).policy});
+    const cg=caseGroup({},{leases:{now:'2026-10-23T02:00:00.000Z',entries:[]}});
+    const run=frozenRun({groups:[cg.group],sources:cg.sources,items:[{id:'doc:case-1',label:'合成用例',location:QUOTE.reference,fields:{}}],root:(COMMAND_CATALOG as {root:string}).root,command_policy:(COMMAND_CATALOG as {policy:unknown}).policy});
     const data=goodData();data.steps[1]!.precondition_source=manualQuote(SIGN);
-    const found=quotePlaces(checkInput(run,(run.items as Array<Record<string,unknown>>)[0]!,{plan:[{text:'合成计划',data}]},{entries:(COMMAND_CATALOG as {entries:unknown[]}).entries,complete:true}));
+    const found=quotePlaces(checkInput(run,(run.items as Array<Record<string,unknown>>)[0]!,{plan:[{text:'合成计划',data}]},{entries:(COMMAND_CATALOG as {entries:unknown[]}).entries,complete:true},undefined,cg.objects));
     assert.equal(found.kind,'quotes',JSON.stringify(found));
     assert.deepEqual(found.kind==='quotes'?found.places.map(row=>[row.place,row.quote.text]):[],[['/expects/0/quote',QUOTE.text],['/steps/1/precondition_source',SIGN]]);
   });
@@ -251,7 +252,7 @@ describe('the quotes of a plan, and the place of each',()=>{
     assert.deepEqual([...found].sort(),Object.keys(READ).sort(),'a quote the schema gained has to be put here with the way the Hub reads it (or the plan check will not say where it is refused)');
   });
   test('the frozen item\'s own texts: an expectation node and an atom are the texts of their src: references, the declared assertion under /@assertion',()=>{
-    const texts=frozenSourceTexts(frozen(f));
+    const texts=frozenSourceTexts(frozen(f).run);
     assert.equal(texts.get(f.fields.expected_nodes[0]!.reference),f.fields.expected_nodes[0]!.text);
     assert.equal(texts.get(f.fields.expected_nodes[0]!.reference+'/@assertion'),JSON.stringify(f.fields.expected_nodes[0]!.declaration));
     assert.deepEqual(frozenQuoteView({root:ROOT,items:[]},TREE).texts.size,0);

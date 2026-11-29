@@ -170,3 +170,12 @@ test('get_nodes integrity error text for admin uses registry commands', () => {
   assert.match(text, /circle-hub restore /);
   assertCommandsRegistered(text);
 });
+
+test('SOURCE_UNAVAILABLE shared business-system credential error preserves system name for admin without imperative ask-admin', () => {
+  const memberFix = '请 Hub 管理员更新或重置 合成 PLM（PLM 查询服务） 的账号凭据后，再用同样参数重新开始';
+  assert.equal(fixByRole('SOURCE_UNAVAILABLE', 'user', memberFix), memberFix);
+  const adminFix = fixByRole('SOURCE_UNAVAILABLE', 'admin', memberFix)!;
+  assert.match(adminFix, /合成 PLM（PLM 查询服务）/);
+  assert.doesNotMatch(adminFix, /请.*管理员/);
+  assertCommandsRegistered(adminFix);
+});

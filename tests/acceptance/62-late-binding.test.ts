@@ -63,7 +63,7 @@ test('a consumer run binds a stage run after the start and follows its accepted 
   assert.deepEqual(one.locks.late?.inputs, [{ slot: 'stage', run: stageRun, reference: 'rec:' + firstRecord }]);
   assert.equal(plan(one, ITEM.one).status, 'satisfied');
   assert.equal(plan(one, ITEM.two).status, 'pending');
-  assert.equal(plan(one, ITEM.two).layers[0].terminal, 'incomplete');
+  assert.equal(plan(one, ITEM.two).layers[0].verdict, 'inconc');
   assert.equal(plan(one, ITEM.two).layers[0].reason, 'awaiting_step');
   const waiting = one.errors.find((error) => error.item === ITEM.two && error.requirement === 'plan');
   assert.equal(waiting?.code, 'awaiting_step');

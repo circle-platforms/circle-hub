@@ -90,8 +90,8 @@ after(async () => {
 
 function accepted(unknown: boolean): ValidationResult {
   const literal = unknown
-    ? { layer: 'static' as const, terminal: 'unchecked' as const, reason: 'no_check' as const, missing: '合成缺口', exit: { ...RECOVERY.exit, audience: { user: RECOVERY.exit.audience.user } } }
-    : { layer: 'static' as const, terminal: 'pass' as const };
+    ? { layer: 'static' as const, verdict: 'inconc' as const, reason: 'no_check' as const, missing: '合成缺口', exit: { ...RECOVERY.exit, audience: { user: RECOVERY.exit.audience.user } } }
+    : { layer: 'static' as const, verdict: 'pass' as const };
   return ValidationResult.parse({
     schema: 'validation@1',
     run: 'run_01jacd5z8q3w7v9h2k4m6n8p0r',
@@ -100,13 +100,13 @@ function accepted(unknown: boolean): ValidationResult {
     errors: [],
     rounds: { used: 0, max: 0 },
     partitions: partitions({
-      delivered: [{
+      accepted: [{
         item: 'item-1',
         label: QUOTE,
         location: `src:${H}/text@1/l/1`,
         requirements: [
           { requirement: 'literal', layers: [literal], status: unknown ? 'pending' : 'satisfied', claims: [] },
-          { requirement: 'catalog', layers: [{ layer: 'static', terminal: 'violation', code: 'core.catalog.param_out_of_range', tier: 'advisory' }], status: 'unsatisfied', unsatisfied_reason: 'outcome_mismatch', claims: [] },
+          { requirement: 'catalog', layers: [{ layer: 'static', verdict: 'fail', code: 'core.catalog.param_out_of_range', tier: 'advisory' }], status: 'unsatisfied', unsatisfied_reason: 'outcome_mismatch', claims: [] },
         ],
       }],
     }),
@@ -186,7 +186,7 @@ test('unknown keeps only runs whose newest accepted result has an unknown termin
   assert.equal(answer.code, 0, answer.text);
   assert.deepEqual(idsOf(answer.text), [ids.unknown]);
   assert.match(answer.text, /验证 受理/);
-  assert.match(answer.text, /终态 catalog 不通过 1，literal 未核对 1/);
+  assert.match(answer.text, /终态 catalog 不通过 1，literal 未知 1/);
   assert.match(answer.text, /未知 1/);
   assert.match(answer.text, /发起 甲/);
   assert.match(answer.text, /包 case-review@1\.2\.0/);

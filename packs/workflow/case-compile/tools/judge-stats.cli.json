@@ -1,0 +1,46 @@
+{
+  "schema": "tool-cli@2",
+  "stdin": [],
+  "options": [
+    {
+      "name": "returns",
+      "required": true,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<回传目录>",
+      "type": "path"
+    },
+    {
+      "name": "state",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "pipeline.json",
+      "type": "path"
+    },
+    {
+      "name": "verify",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<命令核验目录或文件>",
+      "type": "path"
+    },
+    {
+      "name": "fidelity",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<保真目录>",
+      "type": "path"
+    },
+    {
+      "name": "out",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<输出统计 JSON>",
+      "type": "path"
+    }
+  ]
+}

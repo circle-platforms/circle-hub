@@ -29,7 +29,7 @@ export interface LeaseSessionContext {
 }
 
 interface DeviceContext extends Pick<DispatchService, 'now' | 'options' | 'registry' | 'recordObservation' | 'activeLeaseJobs' | 'journal' | 'sleep'>, LeaseSessionContext {
-  observeSeats(by: Principal, run: string, registered: RegisteredExecutor, seats: Probes['seats'], targets: ReadonlyMap<string, { label: string }>): Promise<DeviceObservation[]>;
+  observeSeats(by: Principal, run: string, registered: RegisteredExecutor, seats: Probes['seats'], targets: ReadonlyMap<string, { label: string }>): Promise<{ observed: DeviceObservation[]; failed: string[] }>;
   askDevice(by: Principal, run: string, target: DeviceHelpTarget): Promise<DeviceHelpResult>;
   queued<T>(executor: string, work: () => Promise<T>): Promise<T>;
   askSeat(by: Principal, run: string, registered: RegisteredExecutor, seat: Seat, target: DeviceHelpTarget, asked: AskedLine): Promise<DeviceHelpResult>;
@@ -173,6 +173,19 @@ export async function latestDeviceObservations(this: DeviceContext): Promise<Dev
     return out;
   }
 
+async function registrationOwnerName(ctx: DeviceContext, resources: readonly string[]): Promise<string | null> {
+  if (!ctx.options.leases.registrations || !resources.length) return null;
+  try {
+    const registrations = await ctx.options.leases.registrations('');
+    const hit = registrations.find((row) => resources.some((resource) => resource.startsWith(row.prefix)));
+    if (!hit) return null;
+    const owner = await ctx.options.records.principals.get(hit.owner);
+    return owner && !owner.deleted_at ? owner.name : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function observeDevices(this: DeviceContext, by: Principal, run: string, targets: ReadonlyArray<{ inventory: string; device: string; label: string }>): Promise<{ observed: DeviceObservation[]; missing: string | null }> {
     const pending = new Map(targets.map((t) => [`${t.inventory}#${t.device}`, t]));
     const observed: DeviceObservation[] = [];
@@ -182,10 +195,17 @@ export async function observeDevices(this: DeviceContext, by: Principal, run: st
       const seats = d.probes!.seats.filter((seat) => pending.has(`${d.manifest_sha256}#${seat.manifest.device}`));
       if (!seats.length) continue;
       try {
-        for (const o of await this.observeSeats(by, run, registered, seats, pending)) observed.push(o);
+        const result = await this.observeSeats(by, run, registered, seats, pending);
+        observed.push(...result.observed);
+        if (result.failed.length) {
+          const owner = await registrationOwnerName(this, d.resources);
+          problems.push(`${result.failed.join('、')} 这次没能连上设备（原因在管理员记录里）${owner ? `，请找这套环境的主人 ${owner} 维修` : ''}`);
+        }
       } catch (error) {
-        this.options.adminLog?.({ traceId: null, run, what: 'device_observation', detail: `executor ${registered.id}: ${error instanceof Error ? error.message : String(error)}`.slice(0, 1000) } as AdminLogEntry);
-        problems.push(`执行器 ${registered.id} 这次没能连上设备（原因在管理员记录里）`);
+        this.options.adminLog?.({ traceId: null, run, what: 'device_observation', detail: `executor ${registered.id}: ${describe(error)}`.slice(0, 1000) } as AdminLogEntry);
+        const owner = await registrationOwnerName(this, d.resources);
+        const seatLabels = seats.map((seat) => pending.get(`${d.manifest_sha256}#${seat.manifest.device}`)?.label ?? seat.seat);
+        problems.push(`${seatLabels.join('、')}（执行器 ${registered.id}）这次没能连上设备（原因在管理员记录里）${owner ? `，请找这套环境的主人 ${owner} 维修` : ''}`);
       }
       for (const seat of seats) pending.delete(`${d.manifest_sha256}#${seat.manifest.device}`);
     }
@@ -196,18 +216,24 @@ export async function observeDevices(this: DeviceContext, by: Principal, run: st
     return { observed, missing: problems.length ? problems.join('；') : null };
   }
 
-export async function observeSeats(this: DeviceContext, by: Principal, run: string, registered: RegisteredExecutor, seats: Probes['seats'], targets: ReadonlyMap<string, { label: string }>): Promise<DeviceObservation[]> {
+export async function observeSeats(this: DeviceContext, by: Principal, run: string, registered: RegisteredExecutor, seats: Probes['seats'], targets: ReadonlyMap<string, { label: string }>): Promise<{ observed: DeviceObservation[]; failed: string[] }> {
     const d = registered.definition;
     return withLease(this, probeBinding(by, registered), d, async (client, leased) => {
       const context = await leased();
-      const out: DeviceObservation[] = [];
+      const observed: DeviceObservation[] = [];
+      const failed: string[] = [];
       const leases = await this.options.leases.holderSnapshot(d.resources).then(leaseGeneration, () => null);
       for (const seat of seats) {
-        const response = await client.declaredRead(d.probes!.call, { ...context, command: seat.version.command, seat_index: seat.index }, `observe.${seat.index}.version`);
         const label = targets.get(`${d.manifest_sha256}#${seat.manifest.device}`)?.label ?? seat.seat;
-        out.push(await this.recordObservation({ inventory: d.manifest_sha256!, device: seat.manifest.device, label, values: probeValues(at(response.value, d.probes!.output), seat.version.pattern), reference: response.source, run, job: null, executor: registered.id, product: d.precheck_context?.product, ...(leases === null ? {} : { booking: { executorDigest: registered.resolved_digest, version: response.source, leases } }) }));
+        try {
+          const response = await client.declaredRead(d.probes!.call, { ...context, command: seat.version.command, seat_index: seat.index }, `observe.${seat.index}.version`);
+          observed.push(await this.recordObservation({ inventory: d.manifest_sha256!, device: seat.manifest.device, label, values: probeValues(at(response.value, d.probes!.output), seat.version.pattern), reference: response.source, run, job: null, executor: registered.id, product: d.precheck_context?.product, ...(leases === null ? {} : { booking: { executorDigest: registered.resolved_digest, version: response.source, leases } }) }));
+        } catch (error) {
+          this.options.adminLog?.({ traceId: null, run, what: 'device_observation', detail: `executor ${registered.id} seat ${seat.seat}: ${describe(error)}`.slice(0, 1000) } as AdminLogEntry);
+          failed.push(label);
+        }
       }
-      return out;
+      return { observed, failed };
     });
   }
 

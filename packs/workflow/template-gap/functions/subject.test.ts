@@ -38,11 +38,11 @@ describe('coverageSubject', () => {
     for (const category of ['stress', 'audit_log', 'upgrade_new_to_old']) {
       const gap = itemOf(withoutCategory(baseDocument(), category), { external: 'agile:mindmap:900001' });
       const [shortfall] = await judge(coverageSubject(builderInput(gap)));
-      assert.deepEqual([shortfall.verdict, shortfall.code, shortfall.tier, shortfall.item, shortfall.grounds], ['refute', 'core.coverage.shortfall', 'advisory', '900001', [LOCATION]], category);
+      assert.deepEqual([shortfall.verdict, shortfall.code, shortfall.tier, shortfall.item, shortfall.grounds], ['fail', 'core.coverage.shortfall', 'advisory', '900001', [LOCATION]], category);
       assert.deepEqual(shortfall.data?.missing, [category]);
       const skipped = itemOf(withoutCategory(baseDocument(), category), { external: 'agile:mindmap:900001' }, { skipped: [{ category, reason: '用户说这份脑图不涉及' }] });
       const [support] = await judge(coverageSubject(builderInput(skipped)));
-      assert.equal(support.verdict, 'support', category);
+      assert.equal(support.verdict, 'pass', category);
       assert.deepEqual(support.data?.skipped, [{ member: category, reason: '用户说这份脑图不涉及' }]);
     }
   });
@@ -57,9 +57,9 @@ describe('coverageSubject', () => {
         const bound = bind(variant, { external: 'agile:mindmap:900001' });
         const [outcome] = coverageCheck({ subject: { item: item.id, document: item.fields.document, location: LOCATION, case_rule: item.fields.case_rule, scope_complete: item.fields.scope_complete, skipped, source: { sha256: bound.sha256, model: bound.model } } });
         // 还有未分类用例时不判缺类别，检查是未知。分类完成才按 missing 支持或反驳。
-        const want = item.fields.classification_status !== 'classified' || item.fields.scope_complete !== true ? 'unknown' : item.fields.missing.length === 0 ? 'support' : 'refute';
+        const want = item.fields.classification_status !== 'classified' || item.fields.scope_complete !== true ? 'inconc' : item.fields.missing.length === 0 ? 'pass' : 'fail';
         assert.equal(outcome.verdict, want, `variant ${n}`);
-        if (want === 'refute') assert.deepEqual(outcome.data?.missing, item.fields.missing, `variant ${n}`);
+        if (want === 'fail') assert.deepEqual(outcome.data?.missing, item.fields.missing, `variant ${n}`);
       }
     }
     // With every case below it gone, the tagged group node (priority 1, tag Function) is a case itself (case-review's rule,
@@ -70,17 +70,17 @@ describe('coverageSubject', () => {
     assert.deepEqual([last.items[0].fields.caseCount, last.items[0].fields.missing], [2, []]);
   });
 
-  it('leaves the covered list absent when the item has no category list, so the check is unknown (missing input), not a judgment of nothing', async () => {
+  it('leaves the covered list absent when the item has no category list, so the check is inconc (missing input), not a judgment of nothing', async () => {
     for (const input of [null, {}, { item: null }, { item: { id: 'x', fields: {} } }, { item: { id: 'x', fields: { categories: 'x' } } }]) {
       const subject = subjectDefault(input) as { covered?: unknown };
       assert.equal(subject.covered, undefined, JSON.stringify(input));
       const [outcome] = await judge(subject);
-      assert.deepEqual([outcome.verdict, outcome.reason], ['unknown', 'missing_input'], JSON.stringify(input));
+      assert.deepEqual([outcome.verdict, outcome.reason], ['inconc', 'missing_input'], JSON.stringify(input));
     }
     const nothing = coverageSubject({ item: { id: 'x', fields: { categories: [{ id: 'functional', required: true, present: false }, 'junk', { id: 7, present: true }], skipped: [{ category: 1 }, 'x'] } } });
     assert.deepEqual([nothing.covered, nothing.skipped], [[], []]);
     const [refuted] = await judge(nothing);
-    assert.deepEqual([refuted.verdict, refuted.data?.missing], ['refute', CATEGORIES], 'an empty covered list is judged: every category is missing');
+    assert.deepEqual([refuted.verdict, refuted.data?.missing], ['fail', CATEGORIES], 'an empty covered list is judged: every category is missing');
   });
 
   it('has no totality guard: a failure throws, so the engine records a check error instead of judging a refusal object', () => {

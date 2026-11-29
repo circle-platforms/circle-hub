@@ -6,6 +6,7 @@ import { KNOWLEDGE_CONTRIBUTION_SCHEMA, KnowledgeContributionBody } from '../../
 import { z } from 'zod';
 import {
   CompositionContentRow,
+  KNOWLEDGE_FLOW_SCHEMA,
   KnowledgeBuildBody,
   KnowledgeCalibrationBody,
   KnowledgeEntryBody,
@@ -44,6 +45,10 @@ export const SCHEMAS = {
   calibration: 'knowledge-calibration@1',
   observation: 'knowledge-observation@1',
   contribution: KNOWLEDGE_CONTRIBUTION_SCHEMA,
+  flow: KNOWLEDGE_FLOW_SCHEMA,
+  ragIngest: 'rag-ingest-batch@1',
+  ragResult: 'rag-retrieve-result@1',
+  manualFallback: 'manual-fallback-decision@1',
   action: RECORD_SCHEMAS.action,
 } as const;
 
@@ -101,6 +106,13 @@ export const INDEX = {
   calibration: 'knowledge.calibration',
   observation: 'knowledge.observation.product',
   contribution: 'knowledge.contribution.product',
+  flow: 'knowledge.flow',
+  flowAll: 'knowledge.flow.all',
+  /** An administrator's decision on who may use a flow: the flow id -> its decisions, and all of them. */
+  flowDecision: 'knowledge.flow.decision',
+  flowDecisionAll: 'knowledge.flow.decision.all',
+  ragIngest: 'knowledge.rag.ingest',
+  manualFallback: 'knowledge.manual.fallback',
   /** A list source the knowledge package loaded: external id -> its read action. */
   read: 'knowledge.read',
   /** A producer call's stored output: memo key -> its generate action. */

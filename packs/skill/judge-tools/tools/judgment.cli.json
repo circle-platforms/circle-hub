@@ -1,0 +1,26 @@
+{
+  "schema": "tool-cli@2",
+  "stdin": [],
+  "subcommands": {
+    "calibrate": []
+  },
+  "options": [
+    {
+      "name": "input",
+      "required": true,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<记录JSON>",
+      "type": "path"
+    },
+    {
+      "name": "out",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<统计JSON>",
+      "type": "path"
+    }
+  ],
+  "forms": []
+}

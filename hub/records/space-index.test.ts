@@ -151,3 +151,49 @@ test('current-version counters are idempotent and history and product scopes nev
   assert.equal(await raised.ready(current,'/'),true,'a higher configured limit permits the refused work to finish');
   assert.equal((await raised.search('稳定',[{version:current,paths:['/']}],0,10)).length,2);
 });
+
+test('Migration 4 index keeps version-scoped search off full sequential scans across thousands of historical rows', async (t) => {
+  const kit = await openTestRecords({ postgres });
+  t.after(() => kit.close());
+  const db = new Database(createPool(kit.database, 1));
+  t.after(() => db.end());
+  const idx = (await db.query<{ indexname: string }>("SELECT indexname FROM pg_indexes WHERE tablename='knowledge_space_search'")).rows.map((r) => r.indexname);
+  assert.ok(idx.includes('knowledge_space_search_record'), `expected Migration 4 index, saw ${idx.join(', ')}`);
+
+  const index = kit.spaceIndex!;
+  const activeVersion = (await kit.store.put({ kind: 'knowledge_space_version', schema: 'knowledge-space-version@1', provenance: 'projected', body: { synthetic: 'active' } })).digest;
+  const entry = await kit.store.put({ kind: 'knowledge_space_entry', schema: 'knowledge-space-entry@1', provenance: 'declared', body: { synthetic: 'active-entry' } });
+  await index.add(activeVersion, [{ space: 'team', path: '/notes/one', entry: entry.digest, record: entry.digest, text: '合成唯一稳定标引词' }]);
+  await db.query(
+    `INSERT INTO records(id, digest, kind, schema, provenance, created_at, body, size)
+     SELECT 'rcd_d' || lpad(n::text, 25, '0'), 'd' || lpad(n::text, 63, '0'), 'knowledge_space_entry', 'knowledge-space-entry@1', 'declared', '2026-11-01T00:00:00.000Z'::timestamptz, '{}', 2
+     FROM generate_series(1, 2500) AS n
+     UNION ALL
+     SELECT 'rcd_e' || lpad(n::text, 25, '0'), 'e' || lpad(n::text, 63, '0'), 'knowledge_space_version', 'knowledge-space-version@1', 'projected', '2026-11-01T00:00:00.000Z'::timestamptz, '{}', 2
+     FROM generate_series(1, 2500) AS n`,
+  );
+  await db.query(
+    `INSERT INTO knowledge_space_search_documents(record, tokens, token_bytes)
+     SELECT 'd' || lpad(n::text, 63, '0'), $1::text[], 128 FROM generate_series(1, 2500) AS n ON CONFLICT DO NOTHING`,
+    [knowledgeTokens('合成唯一稳定标引词')],
+  );
+  await db.query(
+    `INSERT INTO knowledge_space_search(version, space, path, entry, record, quota_space)
+     SELECT 'e' || lpad(n::text, 63, '0'), 'team', '/history/' || n, 'd' || lpad(n::text, 63, '0'), 'd' || lpad(n::text, 63, '0'), 'team'
+     FROM generate_series(1, 2500) AS n`,
+  );
+  await db.query('ANALYZE knowledge_space_search; ANALYZE knowledge_space_search_documents;');
+
+  const seen: Array<{ sql: string; params: unknown[] }> = [];
+  const original = Database.prototype.query;
+  Database.prototype.query = (async function (this: Database, ...args: Parameters<typeof original>) {
+    if (String(args[0]).includes('FROM knowledge_space_search s')) seen.push({ sql: String(args[0]), params: [...((args[1] as unknown[]) ?? [])] });
+    return original.apply(this, args);
+  }) as typeof original;
+  let hits: Awaited<ReturnType<typeof index.search>>;
+  try { hits = await index.search('稳定标引', [{ version: activeVersion, paths: ['/'] }], 0, 10); } finally { Database.prototype.query = original; }
+  assert.equal(seen.length, 1);
+  assert.deepEqual(hits.map((h) => h.version), [activeVersion]);
+  const plan = JSON.stringify((await db.query<{ 'QUERY PLAN': unknown }>(`EXPLAIN (ANALYZE, FORMAT JSON) ${seen[0].sql}`, seen[0].params)).rows[0]['QUERY PLAN']);
+  assert.doesNotMatch(plan, /"Relation Name":\s*"knowledge_space_search"[^}]*"Node Type":\s*"Seq Scan"/);
+});

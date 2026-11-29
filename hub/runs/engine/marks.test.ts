@@ -34,7 +34,7 @@ async function reviewed(options: HarnessOptions = {}): Promise<{ h: Harness; res
       run: started.run!.run,
       model: 'model-a',
       items: IDS.map((id) => ({ item: id, handling: 'handled', slots: { findings: [] } })),
-      cross_item: [{ nature: 'judgment', statement: '一般', grounds: [], code: 'draft_level', rank: 'P4' }],
+      cross_item: [{ epistemic: 'model_judgment', statement: '一般', grounds: [], code: 'draft_level', rank: 'P4' }],
     },
     h.call(),
   );
@@ -43,12 +43,12 @@ async function reviewed(options: HarnessOptions = {}): Promise<{ h: Harness; res
 }
 
 /** The claims of one requirement of one item, from the stored result. */
-function claimsOf(result: ValidationResult, item: string, requirement: string): Array<{ qualifier: { nature: string; marks: string[] } }> {
+function claimsOf(result: ValidationResult, item: string, requirement: string): Array<{ qualifier: { epistemic: string; marks: string[] } }> {
   for (const entries of Object.values(result.partitions)) {
     const found = (entries as Array<{ item: string; requirements: Array<{ requirement: string; claims: unknown[] }> }>).find((it) => it.item === item);
     if (found === undefined) continue;
     const row = found.requirements.find((r) => r.requirement === requirement);
-    return (row?.claims ?? []) as Array<{ qualifier: { nature: string; marks: string[] } }>;
+    return (row?.claims ?? []) as Array<{ qualifier: { epistemic: string; marks: string[] } }>;
   }
   throw new Error(`item ${item} is in no partition`);
 }
@@ -71,7 +71,7 @@ describe('the only-author-samples mark on fact claims (T02 R[1])', { skip }, () 
     const { h, result } = await reviewed({ review: { externalSamples: ['findings_quotes', 'findings_catalog', 'findings_rank', 'findings_grounds'] } });
     t.after(() => h.close());
     const claims = claimsOf(result, ITEM.c1, 'findings');
-    const facts = claims.filter((c) => c.qualifier.nature === 'fact');
+    const facts = claims.filter((c) => c.qualifier.epistemic === 'verified');
     assert.ok(facts.length > 0, 'the findings requirement records fact claims');
     for (const claim of facts) assert.ok(!claim.qualifier.marks.includes('author_samples_only'), JSON.stringify(claim.qualifier.marks));
   });
@@ -82,7 +82,7 @@ describe('the only-author-samples mark on fact claims (T02 R[1])', { skip }, () 
     const { h, result } = await reviewed({ review: { externalSamples: ['findings_quotes'] } });
     t.after(() => h.close());
     const claims = claimsOf(result, ITEM.c1, 'findings');
-    const facts = claims.filter((c) => c.qualifier.nature === 'fact');
+    const facts = claims.filter((c) => c.qualifier.epistemic === 'verified');
     assert.equal(facts.length, 4, 'one fact claim per check of the requirement');
     // The three author-only checks carry the mark; the one with an external sample does not.
     assert.equal(facts.filter((c) => c.qualifier.marks.includes('author_samples_only')).length, 3, JSON.stringify(facts.map((c) => c.qualifier.marks)));
@@ -91,8 +91,8 @@ describe('the only-author-samples mark on fact claims (T02 R[1])', { skip }, () 
   test('a model judgment never carries the mark (it speaks about a rule\'s samples)', async (t) => {
     const { h, result } = await reviewed();
     t.after(() => h.close());
-    const cross = result.cross_item as Array<{ qualifier: { nature: string; marks: string[] } }>;
-    const judgment = cross.find((c) => c.qualifier.nature === 'judgment');
+    const cross = result.cross_item as Array<{ qualifier: { epistemic: string; marks: string[] } }>;
+    const judgment = cross.find((c) => c.qualifier.epistemic === 'model_judgment');
     assert.ok(judgment !== undefined, 'the submitted level judgment is recorded');
     assert.ok(!judgment.qualifier.marks.includes('author_samples_only'), JSON.stringify(judgment.qualifier.marks));
   });

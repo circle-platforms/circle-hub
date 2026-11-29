@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 import type { z } from 'zod';
 import { PROTOCOL_CODES, type ProtocolCode } from '../../contracts/generated/protocol.ts';
-import { SyncModeSchema, labelOf, type Acceptance, type CallResult } from '../../contracts/generated/vocabulary.ts';
+import { SyncModeSchema, labelOf, type Acceptance, type CallResult, type KnowledgeSearchScope } from '../../contracts/generated/vocabulary.ts';
 import { annotationsFor, type ToolAnnotations } from '../../contracts/src/annotations.ts';
 import { RunId, type ProtocolError } from '../../contracts/src/common.ts';
 import type { PackSummary } from '../../contracts/src/run.ts';
@@ -34,7 +34,9 @@ import { recordReaderFor, sourceReaderFor } from './readers.ts';
 import { fixByRole, type CallerRole } from './fix-by-role.ts';
 import { modelReferencesText, fallbackText, pageCursorProblem, toolText, type TextContext } from './text.ts';
 import { callStatus } from './call-status.ts';
-import { observabilitySkill, observabilitySkillFile, observedCall, observedStep } from './observability.ts';
+import { supplementsOf, versionNotices } from './version-notes.ts';
+import { BUNDLED_SKILL_SUMMARIES, findBundledSkill, isBundledSkillId } from './bundled-skills.ts';
+import { observedCall, observedStep } from './observability.ts';
 import { cachedReadReply } from './read-replies.ts';
 import { recoverRead } from './recover-read.ts';
 import { escalateProtocolErrors } from './refusal-escalate.ts';
@@ -509,6 +511,16 @@ export function readsExternalFor(summaries: readonly PackSummary[]): boolean {
   return summaries.some((pack) => pack.inputs.some((input) => input.accepts.some(readsOutside)));
 }
 
+/** D06 R[4], F[2]: default-usable team workflows for admins do not enter start_run / submit_result annotation inference; only assigned workflows (plus personal/skills) do. */
+async function assignedForAnnotations(deps: ServerDeps, principal: Principal, listed?: readonly PackSummary[]): Promise<readonly PackSummary[]> {
+  const summaries = listed ?? (await deps.workflows.summaries(principal));
+  if (principal.role !== 'admin' || !deps.records?.authorizations?.packsFor) return summaries;
+  const assigned = new Set(await deps.records.authorizations.packsFor(principal.id));
+  return summaries.filter(
+    (pack) => pack.kind !== 'workflow' || (pack.space !== undefined && pack.space !== 'team') || assigned.has(pack.id),
+  );
+}
+
 /**
  * Whether start_run reads an external system for this caller (D06 F[2], D03 R[6]): an assigned pack has an input slot that
  * takes an external object (the Hub's knowledge views are not one), or binds expected sources at start_run (workflow
@@ -516,7 +528,7 @@ export function readsExternalFor(summaries: readonly PackSummary[]): boolean {
  * cannot be loaded counts as reading outside (the cautious annotation), with the reason in the admin note.
  */
 export async function startRunReadsExternal(deps: ServerDeps, principal: Principal, note: (reason: string) => void = () => {}, listed?: readonly PackSummary[]): Promise<boolean> {
-  const summaries = listed ?? await deps.workflows.summaries(principal);
+  const summaries = listed ?? (await assignedForAnnotations(deps, principal));
   if (readsExternalFor(summaries)) return true;
   for (const summary of summaries) {
     let loaded;
@@ -535,7 +547,7 @@ export async function startRunReadsExternal(deps: ServerDeps, principal: Princip
 /** D06 R[4], decision 105: submit_result makes the Hub dispatch for this caller when one of the caller's packs declares a
  * hub_template effect row; a pack that cannot be loaded counts as dispatching, so the hints stay conservative. */
 export async function submitDispatchesJobs(deps: ServerDeps, principal: Principal, note: (reason: string) => void = () => {}, listed?: readonly PackSummary[]): Promise<boolean> {
-  for (const summary of listed ?? await deps.workflows.summaries(principal)) {
+  for (const summary of listed ?? (await assignedForAnnotations(deps, principal))) {
     let loaded;
     try {
       loaded = await deps.workflows.forUser(principal, summary.pack);
@@ -556,8 +568,9 @@ export function listTools(deps: ServerDeps, principal: Principal, note: (reason:
 
 async function publishedTools(deps: ServerDeps, principal: Principal, note: (reason: string) => void): Promise<PublishedTool[]> {
   const summaries = await deps.workflows.summaries(principal);
-  const external = await startRunReadsExternal(deps, principal, note, summaries);
-  const dispatches = await submitDispatchesJobs(deps, principal, note, summaries);
+  const assignedSummaries = await assignedForAnnotations(deps, principal, summaries);
+  const external = await startRunReadsExternal(deps, principal, note, assignedSummaries);
+  const dispatches = await submitDispatchesJobs(deps, principal, note, assignedSummaries);
   return TOOLS.map((tool) => {
     const published = PUBLISHED.get(tool.name)!;
     return {
@@ -630,10 +643,25 @@ const listTaskPacks: Handler = async (deps, call, args) => {
       (personal ? owner !== null && item.owner === owner.name : item.owner === undefined))) assigned.push(pack);
   }
   checkReadCancellation(call);
-  const packs = [...assigned.filter(pack => (pack.space ?? 'team') !== 'team' || pack.pack !== observabilitySkill.pack), observabilitySkill];
+  const bundledPacks = new Set(BUNDLED_SKILL_SUMMARIES.map((pack) => pack.pack));
+  const rawPacks = [...assigned.filter((pack) => (pack.space ?? 'team') !== 'team' || !bundledPacks.has(pack.pack)), ...BUNDLED_SKILL_SUMMARIES];
+  const needsDynamicExternal = deps.external?.acceptedTypes !== undefined && rawPacks.some((pack) => pack.inputs.some((input) => input.accepts.includes('*:*')));
+  const dynamicExternal = needsDynamicExternal ? await deps.external!.acceptedTypes!(call.principal).catch(() => []) : [];
+  const packs = dynamicExternal.length > 0
+    ? rawPacks.map((pack) =>
+        pack.inputs.some((input) => input.accepts.includes('*:*'))
+          ? {
+              ...pack,
+              inputs: pack.inputs.map((input) =>
+                input.accepts.includes('*:*') ? { ...input, accepts: [...new Set([...input.accepts, ...dynamicExternal])] } : input,
+              ),
+            }
+          : pack,
+      )
+    : rawPacks;
   const { kind, pack_id: packId, offset = 0 } = parsed.data;
   const filtered = packs.filter((pack) => (kind === undefined || pack.kind === kind) && (packId === undefined || pack.id === packId));
-  if (packId !== undefined && packId !== observabilitySkill.id && filtered.length === 0) {
+  if (packId !== undefined && !isBundledSkillId(packId) && filtered.length === 0) {
     const absence = await deps.workflows.absence?.(call.principal, packId) ?? null;
     if (absence !== null) {
       call.context.adminNote(`list_task_packs: pack_id ${packId} is ${absence} for ${call.principal.id}`.slice(0, 1000));
@@ -671,7 +699,8 @@ const listTaskPacks: Handler = async (deps, call, args) => {
   let contextUnread = false;
   if (deps.runs.packContext !== undefined) {
     try {
-      context = await deps.runs.packContext(call.principal, filtered.filter(pack => pack !== observabilitySkill));
+      const bundledSet = new Set(BUNDLED_SKILL_SUMMARIES);
+      context = await deps.runs.packContext(call.principal, filtered.filter((pack) => !bundledSet.has(pack)));
     } catch (error) {
       contextUnread = true;
       call.context.adminNote(`list_task_packs: the run context of the listed packs was not read: ${error instanceof Error ? error.message : String(error)}`.slice(0, 1000));
@@ -696,7 +725,7 @@ async function upload(deps: ServerDeps, call: ToolCall, args: Record<string, unk
     try{
       if(parsed.data.memory)return {call_result:'ok',errors:[],acceptance:'accepted',memory_write:await memory.write(call.principal,parsed.data.memory)};
       const result=await memory.share(call.principal,parsed.data.memory_share);
-      const errors=result.checks.filter(check=>check.state!=='pass'&&check.state!=='unchecked').map(check=>({code:check.code??'SOURCE_UNAVAILABLE',message:check.message,fix:check.fix}));
+      const errors=result.checks.filter(check=>check.state!=='pass'&&check.state!=='none').map(check=>({code:check.code??'SOURCE_UNAVAILABLE',message:check.message,fix:check.fix}));
       const prior=result.share?.code?Object.entries(PROTOCOL_CODES).find(([code])=>code===result.share!.code):undefined;
       if(!errors.length&&prior)errors.push({code:prior[0] as ProtocolCode,message:result.share!.message,fix:prior[1].fix});
       return result.ok?{call_result:'ok',errors:[],acceptance:'accepted',memory_share:result}:{...errorAnswer('upload_file',errors.length?errors:[unavailable()]),memory_share:result};
@@ -820,6 +849,7 @@ const startRun: Handler = async (deps, call, args) => {
       production: detail.production !== null && detail.production.reference === named ? detail.production.result : null,
       unavailable: detail.unavailable ?? [],
       gaps: detail.gaps ?? [],
+      ...(detail.notices === undefined ? {} : { done: detail.notices }),
     };
   } else {
     answer = (await deps.runs.startRun(call.principal, parsed.data, call.context)) as Answer;
@@ -827,6 +857,11 @@ const startRun: Handler = async (deps, call, args) => {
   const run = (answer.run as { run?: unknown } | undefined)?.run;
   if (typeof run === 'string' && RunId.safeParse(run).success) call.state.runId = run;
   if (answer.call_result === 'ok') {
+    // What the version the run locked lacks (its manual) and what the member set for it: said in the answer, never part of the run.
+    if (text.done === undefined) {
+      const notices = await versionNotices(deps, call.principal, answer.run as { product?: string; root?: string } | undefined, call.context.adminNote);
+      if (notices.length > 0) text = { ...text, notices };
+    }
     try {
       const accepted = await step('list-packs', () => acceptedBy(deps, call.principal, answer));
       if (accepted.length > 0) answer = { ...answer, accepted_by: accepted };
@@ -861,7 +896,7 @@ export async function acceptedBy(deps: Pick<ServerDeps, 'workflows'>, principal:
   if (types.length === 0) return [];
   const packs = await deps.workflows.summaries(principal);
   return types.flatMap((type) => {
-    const inputs = packs.flatMap((p) => p.inputs.filter((i) => i.accepts.includes(type)).map((i) => ({ pack: p.pack, slot: i.slot, role: i.role })));
+    const inputs = packs.flatMap((p) => p.inputs.filter((i) => i.accepts.includes(type) || i.accepts.includes('*:*')).map((i) => ({ pack: p.pack, slot: i.slot, role: i.role })));
     return inputs.length > 0 ? [{ type, inputs }] : [];
   });
 }
@@ -909,6 +944,18 @@ async function storedResult(deps: ServerDeps, call: ToolCall, answer: Answer): P
 
 const READ_FIX = '读引用和读子树分两次调用；翻下一页只给 reference 和 cursor';
 const CURSOR_FIX = '照抄上一页末尾给出的 cursor，和它的引用一起给；从头读就不给 cursor';
+
+/** The passages of the caller's own and the general knowledge bases that hold the words; a failure is a warning, never a silent miss. */
+async function searchBases(deps: ServerDeps, call: ToolCall, words: string, scope: KnowledgeSearchScope): Promise<{ matches: NonNullable<Awaited<ReturnType<NonNullable<ServerDeps['knowledge']['flows']>['search']>>>['matches']; warnings: ProtocolError[] }> {
+  const flows = deps.knowledge.flows;
+  if (flows === undefined) return { matches: [], warnings: [] };
+  try {
+    return await flows.search(call.principal, words, scope);
+  } catch (error) {
+    call.context.adminNote(`the knowledge bases were not searched: ${describeError(error)}`.slice(0, 1000));
+    return { matches: [], warnings: [{ code: 'SOURCE_UNAVAILABLE', path: '/', message: '自建知识库这次没能检索；未检索该范围', fix: '稍后从第一页重试；仍不可用时请管理员核对记录' }] };
+  }
+}
 
 const getNodes: Handler = async (deps, call, args) => {
   const parsed = GetNodesInput.safeParse(args);
@@ -961,9 +1008,10 @@ const getNodes: Handler = async (deps, call, args) => {
   if(input.pack!==undefined){
     if(input.run!==undefined||input.search!==undefined||input.reference!==undefined||input.root!==undefined||input.paths!==undefined||input.depth!==undefined||input.space!==undefined||input.scope!==undefined)return {answer:errorAnswer('get_nodes',[violation('get_nodes','/pack','读取工作流或通用技能文件时只给 pack、pack_space、file 与 cursor')])};
     const space=input.pack_space??'team';
-    if (space === 'team' && (input.pack === observabilitySkill.id || input.pack === observabilitySkill.pack)) {
+    const bundled = space === 'team' ? findBundledSkill(input.pack) : null;
+    if (bundled !== null) {
       if (input.cursor !== undefined) return { answer: errorAnswer('get_nodes', [violation('get_nodes', '/cursor', '内置技能文件一次读完')]) };
-      const skill_file = observabilitySkillFile(input.file);
+      const skill_file = bundled.readFile(input.file);
       return skill_file === null
         ? { answer: errorAnswer('get_nodes', [unavailable()]) }
         : { answer: { call_result: 'ok', errors: [], skill_file } };
@@ -986,7 +1034,12 @@ const getNodes: Handler = async (deps, call, args) => {
     if(input.run!==undefined)return {answer:errorAnswer('get_nodes',[{code:'SPACE_SEARCH_IN_RUN',message:PROTOCOL_CODES.SPACE_SEARCH_IN_RUN.when,fix:PROTOCOL_CODES.SPACE_SEARCH_IN_RUN.fix}])};
     if(input.reference!==undefined||input.root!==undefined||input.paths!==undefined||input.depth!==undefined||input.space!==undefined)return {answer:errorAnswer('get_nodes',[violation('get_nodes','/search','搜索只接受 search、scope 与 cursor')])};
     if(!deps.knowledge.spaces)return {answer:errorAnswer('get_nodes',[unavailable()])};
-    try{return {answer:{call_result:'ok',errors:[],...await deps.knowledge.spaces.search(call.principal,input.search,input.scope??'all',input.cursor??null)}}}
+    try{
+      const found=await deps.knowledge.spaces.search(call.principal,input.search,input.scope??'all',input.cursor??null);
+      // The knowledge bases the caller built or may use are searched beside the spaces, on the first page: their passages first.
+      const own=input.cursor===undefined||input.cursor===''?await searchBases(deps,call,input.search,input.scope??'all'):{matches:[],warnings:[]};
+      const warnings=[...(found.warnings??[]),...own.warnings].slice(0,100);
+      return {answer:{call_result:'ok',errors:[],...found,matches:[...own.matches,...found.matches],...(warnings.length?{warnings}:{})},text:{searchQuery:{search:input.search,scope:input.scope??'all'}}}}
     catch(error){if(error instanceof KnowledgeError&&error.code)return {answer:errorAnswer('get_nodes',[{code:error.code,message:knowledgeMessage(error),fix:error.fix!}])};throw error;}
   }
   // An empty cursor is no cursor (a model may fill an optional string with ''), for a reference as for a subtree.
@@ -1075,7 +1128,18 @@ const getNodes: Handler = async (deps, call, args) => {
     const exists = probe ? await Promise.resolve(probe(root)).catch(() => null) : null;
     return { answer: errorAnswer('get_nodes', [exists === null ? unavailable() : missingObject(exists, `知识树根 ${root}`, exists ? ROOT_FORBIDDEN_FIX : ROOT_ABSENT_FIX)]) };
   }
-  return { answer: { call_result: 'ok', errors: [], root, nodes: page.nodes, coverage: page.coverage, next: page.next } };
+  let nodeVersion: string | undefined;
+  if (input.space === undefined && (page.nodes.length === 0 || page.coverage.note?.includes('不存在'))) {
+    const infos = await deps.knowledge.rootInfo(root).catch(() => []);
+    const build = infos.find((info) => info.build !== null)?.build;
+    if (build) nodeVersion = build.name || build.line;
+  }
+  // What the reader's own knowledge bases add to this version: read with his permission, on the first page that holds the top.
+  const supplements = cursor === null && page.nodes.length > 0 && (input.paths ?? ['/']).includes('/') ? await supplementsOf(deps, call.principal, root, call.context.adminNote) : [];
+  return {
+    answer: { call_result: 'ok', errors: [], root, nodes: page.nodes, coverage: page.coverage, next: page.next, ...(supplements.length > 0 ? { supplements } : {}) },
+    ...(nodeVersion ? { text: { nodeContext: { version: nodeVersion } } } : {}),
+  };
 };
 
 /**

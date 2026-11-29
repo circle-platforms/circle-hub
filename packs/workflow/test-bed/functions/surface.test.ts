@@ -123,7 +123,7 @@ describe('facts recompute the declaration', () => {
       items: projected.items.map((item) => ({ id: item.id, location: `src:${'b'.repeat(64)}/json@1/${item.location.selector}`, fields: item.fields })),
       context: { groups: projected.groups },
     };
-    assert.equal(bedOutcomes(subject)[0]?.verdict, 'support');
+    assert.equal(bedOutcomes(subject)[0]?.verdict, 'pass');
     const parsed = parseManifest(manifest);
     assert.equal(parsed.ok, true);
     if (parsed.ok) assert.equal(factsFields(parsed.beds, { installed: {}, builds: {} }, undefined, { declaration, probes: {} })[0]?.surface?.occupancy, 'unknown');

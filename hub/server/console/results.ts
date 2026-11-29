@@ -3,9 +3,9 @@ import {technicalCode} from './presentation.ts';
 import {packTitles,taskTitle} from './tasks.ts';
 // Read-only production results computed at start_run, separate from later model commentary; every value under its
 // interface term (display rule 20).
-import { DYNAMIC_TERMINAL, LAYER, STATIC_TERMINAL, isDynamicTerminal, isStaticTerminal, uiLabelOf } from '../../../contracts/generated/vocabulary.ts';
+import { DELIVERY_DISPOSITION, LAYER, VERDICT, isVerdict, uiLabelOf } from '../../../contracts/generated/vocabulary.ts';
 import type { RunRecord } from '../../../contracts/src/run.ts';
-import { PARTITION } from '../../../contracts/generated/vocabulary.ts';
+import { EXIT_NOT_RECORDED, MISSING_NOT_RECORDED, type ValidationResult } from '../../../contracts/src/validation.ts';
 import { INTERFACE_LABELS, NOT_APPLICABLE, coverageText, statusText, terminalKind, terminalText } from '../claims.ts';
 import { countsLine } from '../text.ts';
 import { errorLine, filterForm, nextPage, selectControl } from './components.ts';
@@ -40,24 +40,24 @@ export async function resultPage(ctx: PageContext, runId: string): Promise<PageR
   const detail = await ctx.deps.runs.getRun(ctx.principal, runId);
   if (detail === null || !production(detail.run)) return neutralPage(ctx);
   const renderClaim=claimBlockAtRead(detail.rule_withdrawn===true);
-  const terminal = param(ctx, 'terminal');
+  const verdict = param(ctx, 'verdict');
   const rawOffset = param(ctx, 'offset') ?? '0';
-  if ((terminal !== undefined && !isStaticTerminal(terminal) && !isDynamicTerminal(terminal)) || !/^(0|[1-9][0-9]*)$/.test(rawOffset) || !Number.isSafeInteger(Number(rawOffset))) {
-    return { status: 400, body: page(ctx.chrome('请求有误', { active: 'tasks' }), errorLine('筛选终态或分页位置不对')) };
+  if ((verdict !== undefined && !isVerdict(verdict)) || !/^(0|[1-9][0-9]*)$/.test(rawOffset) || !Number.isSafeInteger(Number(rawOffset))) {
+    return { status: 400, body: page(ctx.chrome('请求有误', { active: 'tasks' }), errorLine('筛选判定或分页位置不对')) };
   }
   const authority = html`<p>${link(`/console/runs/${runId}`, '查看任务完整记录（以任务页的记录为准）')}</p>`;
   if (detail.production === null) return { status: 200, body: page(ctx.chrome('生产结果', { active: 'tasks', sub: html`${link(`/console/runs/${runId}`, '任务')} · 运行 ${technicalCode(runId)}`, hint: PRODUCTION_RESULT_HINT }), html`${sharedRunNotice(ctx,detail.run)}${ruleWithdrawalNotice(detail)}${authority}${missingProductionResult(detail)}`) };
   const commentary=detail.latest!==null&&detail.latest.record!==detail.production.record
     ? html`<p class="notice">另有后续已核对的模型评论，结果记录 ${technicalCode(detail.latest.record)}；任务页在“模型评论（判断）”中单列，不替代本页生产结果。</p>`:'';
   const result = detail.production.result;
-  const items = PARTITION.flatMap((partition) => result.partitions[partition].map(item=>({partition,item})));
-  const filtered = terminal === undefined ? items : items.filter(({item}) => item.requirements.some((r) => r.layers.some((l) => l.terminal === terminal)));
+  const items = DELIVERY_DISPOSITION.flatMap((partition) => result.partitions[partition].map(item=>({partition,item})));
+  const filtered = verdict === undefined ? items : items.filter(({item}) => item.requirements.some((r) => r.layers.some((l) => l.verdict === verdict)));
   const offset = Number(rawOffset);
   const projections = new Map(detail.run.items.map((item) => [item.id, item]));
   const names = new Map(detail.run.requirements.map((r) => [r.key, r.name]));
   const rows = filtered.slice(offset, offset + 500).map(({partition,item}) => [
     technicalCode(item.item), item.label, projections.get(item.item)?.summary ?? '',
-    html`${uiLabelOf('partition',partition)}${'code' in item ? html`：${code(item.code)}` : 'reason' in item ? html`：${uiLabelOf('reason',item.reason)}` : ''}`,
+    html`${uiLabelOf('delivery_disposition',partition)}${'code' in item ? html`：${code(item.code)}` : 'reason' in item ? html`：${uiLabelOf('reason',item.reason)}` : ''}`,
     html`${item.requirements.map((r) => {
       return html`<div>${r.requirement} ${names.get(r.requirement) ?? ''}：${statusText(r, INTERFACE_LABELS)}<br>${LAYER.map(name=>{
         const layer=r.layers.find(l=>l.layer===name);
@@ -65,13 +65,12 @@ export async function resultPage(ctx: PageContext, runId: string): Promise<PageR
       })}${r.claims.map(renderClaim)}</div>`;
     })}`,
   ]);
-  const terminals=[...new Set([...STATIC_TERMINAL,...DYNAMIC_TERMINAL])];
-  const filter = filterForm(`/console/results/${runId}`, html`<label>任一层终态 ${selectControl('terminal', terminals.map((value) => ({
+  const filter = filterForm(`/console/results/${runId}`, html`<label>任一层判定 ${selectControl('verdict', VERDICT.map((value) => ({
     value,
-    label: isStaticTerminal(value) ? uiLabelOf('static_terminal', value) : uiLabelOf('dynamic_terminal', value),
-    selected: value === terminal,
-  })), { value: '', label: '全部', selected: terminal === undefined })}</label>`);
-  const nav = html`<p>${offset > 0 ? link(`/console/results/${runId}`, '上一页', { terminal, offset: Math.max(0, offset - 500) }) : ''} ${offset + 500 < filtered.length ? link(`/console/results/${runId}`, '下一页', { terminal, offset: offset + 500 }) : ''}</p>`;
+    label: uiLabelOf('verdict', value),
+    selected: value === verdict,
+  })), { value: '', label: '全部', selected: verdict === undefined })}</label>`);
+  const nav = html`<p>${offset > 0 ? link(`/console/results/${runId}`, '上一页', { verdict, offset: Math.max(0, offset - 500) }) : ''} ${offset + 500 < filtered.length ? link(`/console/results/${runId}`, '下一页', { verdict, offset: offset + 500 }) : ''}</p>`;
   return { status: 200, body: page(ctx.chrome('生产结果', { active: 'tasks', sub: html`${link(`/console/runs/${runId}`, '任务')} · 运行 ${technicalCode(runId)}`, hint: PRODUCTION_RESULT_HINT }), html`${sharedRunNotice(ctx,detail.run)}${ruleWithdrawalNotice(detail)}${authority}${commentary}
 <p><strong>${countsLine(result.acceptance, result.acceptance === 'accepted' ? result.partitions : undefined, INTERFACE_LABELS)}</strong></p>
 ${definitions([['覆盖', coverageText(result.coverage) ?? '未记录'], ['生产结果记录（start_run 计算）', technicalCode(detail.production.record)]])}

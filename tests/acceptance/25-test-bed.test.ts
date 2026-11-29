@@ -62,7 +62,7 @@ const DUPLICATE = {
 
 interface Claim {
   statement: { text: string; data?: unknown; verdict?: string };
-  qualifier?: { nature?: string };
+  qualifier?: { epistemic?: string };
   warrant?: Record<string, unknown>;
 }
 
@@ -314,7 +314,7 @@ describe('scenario 25: test-bed search, facts and acquire through the real Hub',
     // A team pack that exists and is not assigned is answered as not permitted (D05 R[3], model 37).
     assert.equal((neutral.out as { errors?: Array<{ code: string }> }).errors?.[0]?.code, 'SOURCE_NOT_PERMITTED');
   });
-  test('A registers, B books, C sees no holder identity, and owner release fences the former lineage',async()=>{
+  test('A registers, B books, authorized C sees holder and force-releases, unassigned D stays blocked, and owner release fences the former lineage',async()=>{
     const {adminCommands}=await import('../../hub/server/cli-admin.ts');
     const {memoryOperatorTokens}=await import('../../hub/server/assemble/operator-token.ts');
     const {newId,sha256Hex}=await import('../../hub/records/api.ts');
@@ -323,10 +323,10 @@ describe('scenario 25: test-bed search, facts and acquire through the real Hub',
     const inventory={schema:'test-bed-manifest@1',beds:[{name:'owned',devices:[{name:'client',type:'client',ipv4:['192.0.2.20/26'],ipv6:[]}],services:[],reserved:[]}]};
     const admin=bed.hub.admin;
     await bed.hub.hub.docs.put(admin.principal,'ownership-topology',new TextEncoder().encode(JSON.stringify(inventory)),{fileName:'ownership.json'});
-    const a=await bed.user('合成登记人',['test-bed']);const b=await bed.user('合成预订人',['test-bed']);const c=await bed.user('合成第三人',['test-bed']);
+    const a=await bed.user('合成登记人',['test-bed']);const b=await bed.user('合成预订人',['test-bed']);const c=await bed.user('合成第三人',['test-bed']);const unassigned=await bed.user('合成未分配人',['test-bed']);
     const ownedExecutors=await declareBookingEnvironments(inventory,'ownership-topology');
     for(const member of [a,b,c])await allowBooking(member,ownedExecutors);
-    const ca=await bed.connect(a,'ownership-a');const cb=await bed.connect(b,'ownership-b');const cc=await bed.connect(c,'ownership-c');
+    const ca=await bed.connect(a,'ownership-a');const cb=await bed.connect(b,'ownership-b');const cc=await bed.connect(c,'ownership-c');const cd=await bed.connect(unassigned,'ownership-d');
     const inputs={inventory:{external:'doc:doc:ownership-topology'}};
     const call=(client:McpClient,parameters:Record<string,unknown>)=>client.call('start_run',{pack:'test-bed',inputs,parameters});
     const stored=async(run:string)=>(await bed.hub.records.store.find({key:INDEX.runId,value:run,kind:'run',limit:1})).items[0]!;
@@ -336,10 +336,13 @@ describe('scenario 25: test-bed search, facts and acquire through the real Hub',
     const booked=await stored(booking);const key='bed/owned/client';
     const before=(await bed.hub.leases.holderSnapshot([key]))[0]!;
     assert.equal(before.expires_at,null);
-    const ownSearch=runId(await call(ca,{action:'search'}));const otherSearch=runId(await call(cc,{action:'search'}));
-    const ownText=JSON.stringify(await claimsOf(bed,ownSearch));const otherText=JSON.stringify(await claimsOf(bed,otherSearch));
+    const ownSearch=runId(await call(ca,{action:'search'}));const authorizedSearch=runId(await call(cc,{action:'search'}));
+    const ownText=JSON.stringify(await claimsOf(bed,ownSearch));const authorizedText=JSON.stringify(await claimsOf(bed,authorizedSearch));
+    // 09-2 (briefs/agy-1127-goal.md): both owner and authorized colleagues see holder identity, while unassigned members remain excluded.
     assert.ok(ownText.includes(b.user.name)&&ownText.includes(booking)&&ownText.includes(before.run));
-    assert.ok(otherText.includes(booking)&&!otherText.includes(b.user.name)&&!otherText.includes(b.user.id));
+    assert.ok(authorizedText.includes(b.user.name)&&authorizedText.includes(booking)&&authorizedText.includes(before.run));
+    const deniedSearch=await call(cd,{action:'search'});
+    assert.equal(deniedSearch.isError,true);assert.ok(!deniedSearch.text.includes(b.user.name)&&!deniedSearch.text.includes(b.user.id));
     const invoke=async(args:string[])=>{
       const out:string[]=[];
       const command=adminCommands({tokens:()=>memoryOperatorTokens(admin.token),assembly:{leases:bed.hub.leases}}).find(cmd=>cmd.name==='lease')!;
@@ -349,9 +352,9 @@ describe('scenario 25: test-bed search, facts and acquire through the real Hub',
     const listing=await invoke(['list','--prefix','bed/owned/']);
     assert.ok(listing.includes(a.user.name)&&listing.includes(b.user.name)&&listing.includes(booking));
     assert.ok(!listing.includes('lse_')&&!listing.includes('fencing'));
-    const refused=await call(cc,{action:'force_release',bed:'owned',reason:'合成第三人要求'});
+    const refused=await call(cd,{action:'force_release',bed:'owned',reason:'合成未分配第三人要求'});
     assert.equal(refused.isError,true);assert.match(refused.text,/不是你登记/);
-    assert.equal((await call(cc,{action:'register',bed:'owned'})).isError,true);
+    assert.equal((await call(cd,{action:'register',bed:'owned'})).isError,true);
 
     // Script only the already-verified proof port; bytes, principals, predecessor booking and resource enforcement
     // use this same assembled Hub. The loopback endpoint is never reached: release must refuse before connect.
@@ -362,8 +365,8 @@ describe('scenario 25: test-bed search, facts and acquire through the real Hub',
     const d=ExecutorDefinition.parse({...raw,credential:'${secret:DEMO_OWNERSHIP_AUTH}',probes,refused_tools:['synthetic_admin_reset'],allowed_tools:[...raw.allowed_tools,'inspect_seat'],target:'owned',resources:[key],manifest_sha256:sha});
     assert.deepEqual(registrationMissing(d),[]);
     const verification=newId('run');const plan=newId('run');const digest=sha256Hex('synthetic ownership workflow');
-    const fact={requirement:'workbook_verified',statement:{verdict:'support',text:'合成核验事实',data:{plan_run:plan,sha256:payload.body.sha256,autoids:['synthetic-case'],bed:{id:'owned',manifest_sha256:sha},build:'synthetic-10.6',generator:'synthetic-workflow@1.0.0'}},qualifier:{nature:'fact'},warrant:{producer:'function',id:'synthetic.verify@1'},validity:{status:'valid'}};
-    const detail={run:{...(booked.body as object),run:verification,pack:'synthetic-workflow@1.0.0',pack_digest:digest,runner:b.user.id,predecessor:plan,items:[{id:'synthetic-item'}],sources:[{reference:`src:${payload.body.sha256}`,slot:'synthetic-artifact',role:'artifact_under_verification'},{reference:`src:${sha}`,role:'expected'}]},submissions:[],latest:{record:sha256Hex('synthetic validation'),result:{run:verification,acceptance:'accepted',errors:[],partitions:{delivered:[{item:'synthetic-item',requirements:[{requirement:'workbook_verified',status:'satisfied',claims:[fact]}]}],rejected:[],incomplete:[],quarantined:[]},cross_item:[]}}} as unknown as import('../../hub/ports.ts').RunDetail;
+    const fact={requirement:'workbook_verified',statement:{verdict:'pass',text:'合成核验事实',data:{plan_run:plan,sha256:payload.body.sha256,autoids:['synthetic-case'],bed:{id:'owned',manifest_sha256:sha},build:'synthetic-10.6',generator:'synthetic-workflow@1.0.0'}},qualifier:{epistemic:'verified'},warrant:{producer:'function',id:'synthetic.verify@1'},validity:{status:'valid'}};
+    const detail={run:{...(booked.body as object),run:verification,pack:'synthetic-workflow@1.0.0',pack_digest:digest,runner:b.user.id,predecessor:plan,items:[{id:'synthetic-item'}],sources:[{reference:`src:${payload.body.sha256}`,slot:'synthetic-artifact',role:'artifact_under_verification'},{reference:`src:${sha}`,role:'expected'}]},submissions:[],latest:{record:sha256Hex('synthetic validation'),result:{run:verification,acceptance:'accepted',errors:[],partitions:{accepted:[{item:'synthetic-item',requirements:[{requirement:'workbook_verified',status:'satisfied',claims:[fact]}]}],rejected:[],pending:[],quarantined:[]},cross_item:[]}}} as unknown as import('../../hub/ports.ts').RunDetail;
     const runs={getRun:async(by:import('../../hub/records/api.ts').Principal,id:string)=>id===verification?detail:id===plan?{...detail,run:{...detail.run,run:plan,predecessor:booking}}:bed.hub.hub.runs.getRun(by,id)};
     const allowed=effectsDocument({target:'owned',manifest_sha256:sha,build:'synthetic-10.6',sha256:payload.body.sha256,items:['synthetic-case'],generator:'synthetic-workflow@1.0.0'});
     const workflows={byDigest:async()=>({pack:{id:'synthetic-workflow',version:'1.0.0',digest},requirements:[{key:'workbook_verified',required:true,target:'item',accepted_producer:'fact'}],readJson:async()=>allowed}) as unknown as import('../../hub/ports.ts').LoadedWorkflow};
@@ -381,10 +384,17 @@ describe('scenario 25: test-bed search, facts and acquire through the real Hub',
     const dispatchEvents=await dispatcher.journal.events(refusedDispatch.job);const refusal=dispatchEvents.find(event=>event.body.detail.phase==='boundary_refused')!;
     assert.equal(refusal.body.detail.boundary_clause,5);assert.equal(refusal.body.error_code,'LEASE_UNAVAILABLE');assert.equal(dispatchEvents.some(event=>event.body.detail.phase==='intent'),false);
     assert.ok((await bed.hub.leases.actionLog('bed/owned/')).some(row=>row.op==='force_release'&&row.by===a.user.id&&row.reason===reason));
+    const peerBooking=runId(await call(cb,{action:'acquire',bed:'owned',need:{devices:[{type:'client',count:1}]}}));
+    assert.ok(peerBooking.startsWith('run_'));
+    // 14-2 (briefs/agy-1127-goal.md): an authorized member who is not the current owner can force_release with a reason.
+    runId(await call(cc,{action:'force_release',bed:'owned',reason:'合成获授权同事接手释放'}));
+    assert.deepEqual((await bed.hub.leases.view('bed/owned/')).entries,[]);
     await invoke(['register','bed/owned/','--owner',c.user.id,'--reason','合成管理员更正']);
     const nextBooking=runId(await call(cb,{action:'acquire',bed:'owned',need:{devices:[{type:'client',count:1}]}}));
-    const oldOwnerSearch=runId(await call(ca,{action:'search'}));const newOwnerSearch=runId(await call(cc,{action:'search'}));
-    assert.ok(!JSON.stringify(await claimsOf(bed,oldOwnerSearch)).includes(b.user.name));
+    // 09-2 (briefs/agy-1127-goal.md): after revoking A's assignment when C becomes owner, A cannot see the environment or holder, while C can.
+    for(const executorId of ownedExecutors)await bed.hub.records.authorizations.unassignResource(admin.principal,executorId,a.user.id);
+    const revokedOldOwnerSearch=await call(ca,{action:'search'});const newOwnerSearch=runId(await call(cc,{action:'search'}));
+    assert.equal(revokedOldOwnerSearch.isError,true);assert.ok(!revokedOldOwnerSearch.text.includes(b.user.name));
     assert.ok(JSON.stringify(await claimsOf(bed,newOwnerSearch)).includes(b.user.name));
     const updated=await invoke(['list','--prefix','bed/owned/']);
     assert.ok(updated.includes(c.user.name)&&updated.includes(b.user.name)&&updated.includes(nextBooking));

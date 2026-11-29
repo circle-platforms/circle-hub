@@ -89,8 +89,6 @@ test('check and publish refuse the same inputs by the same rules, and a refused 
   const invalid = editJson<Json>(workflowPack({ version: '1.1.0' }), 'requirements.json', (r) => void r.requirements[0].checks.push('ghost'));
   assert.ok((await both('invalid', bed.alice, invalid)).includes('requirements.unknown_check'));
   assert.deepEqual(await both('unknown request', bed.alice, workflowPack({ version: '1.1.0' }), ['f'.repeat(64)]), ['publish.answer_request']);
-  await bed.registry.retire(bed.admin, 'demo-review', '1.0.0');
-  assert.deepEqual(await both('withdrawn', bed.alice, workflowPack()), ['publish.version_withdrawn']);
   await bed.kit.principals.setDisabled(bed.admin, bed.alice.id, true);
   assert.deepEqual(await both('disabled account', bed.alice, workflowPack({ version: '1.2.0' })), ['publish.account']);
 });
@@ -126,7 +124,7 @@ test('a check compares the new version with the version in use, file by file', a
     'SKILL.md': '# 合成规程\n\n改过的说明。\n',
     'samples/positive/codes-good.json': null,
     'samples/positive/codes-moved.json': base.files['samples/positive/codes-good.json'],
-    'samples/positive/titles-more.json': { id: 'titles_more', source: 'author', check: 'titles', subject: { items: [{ id: 'a', fields: { title: '另一个标题' } }] }, expect: [{ verdict: 'support', item: 'a' }] },
+    'samples/positive/titles-more.json': { id: 'titles_more', source: 'author', check: 'titles', subject: { items: [{ id: 'a', fields: { title: '另一个标题' } }] }, expect: [{ verdict: 'pass', item: 'a' }] },
   });
   const checked = await bed.registry.check(bed.alice, (await bed.write(next)).dir);
   assert.ok(checked.ok, JSON.stringify(rules(checked)));

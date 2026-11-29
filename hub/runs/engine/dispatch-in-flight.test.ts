@@ -17,7 +17,7 @@ const effect = (requirements: string[]) => ({ id: 'synthetic_submit', resource_k
 test('an accepted run tries to dispatch only once the release requirements its items list are satisfied; while its job runs, a different submission is kept but not validated', { skip }, async (t) => {
   const original = h.review.effects; t.after(() => { (h.review as { effects?: unknown }).effects = original; });
   const start = async () => (await h.service.startRun(h.alice, { pack: 'toy-review', product: 'Meadow', version: '10.6.1', build: 'Rel_MEADOW_10_6_1_7', inputs: { map: { reference: await h.upload(h.alice, toyMap(standardDocument())) } } }, h.call())).run!;
-  const submission = (run: { run: string; items: Array<{ id: string }> }, model: string) => ({ run: run.run, model, items: run.items.map((i) => ({ item: i.id, handling: 'handled', slots: { findings: [] } })), cross_item: [{ nature: 'judgment', statement: '合成等级', grounds: [], code: 'draft_level', rank: 'P4' }] });
+  const submission = (run: { run: string; items: Array<{ id: string }> }, model: string) => ({ run: run.run, model, items: run.items.map((i) => ({ item: i.id, handling: 'handled', slots: { findings: [] } })), cross_item: [{ epistemic: 'model_judgment', statement: '合成等级', grounds: [], code: 'draft_level', rank: 'P4' }] });
   const callers: string[] = [];let failDispatch=false;
   const ready: boolean[] = []; let flight: { jobs: string[]; notes: Array<{ job?: string; text: string }> } | null = null;
   const job = 'c'.repeat(64);
@@ -28,7 +28,7 @@ test('an accepted run tries to dispatch only once the release requirements its i
   const probe = await start();
   const probed = await service.submitResult(h.alice, submission(probe, 'synthetic'), h.call('probe-session'));
   assert.equal(probed.acceptance, 'accepted', JSON.stringify(probed.errors));
-  const delivered = probed.result!.partitions.delivered;
+  const delivered = probed.result!.partitions.accepted;
   const keys = [...new Set(delivered.flatMap((item) => item.requirements.map((row) => row.requirement)))];
   const statusOf = (key: string) => delivered.map((item) => item.requirements.find((row) => row.requirement === key)?.status);
   const done = keys.find((key) => statusOf(key).every((status) => status === 'satisfied')), open = keys.find((key) => statusOf(key).some((status) => status !== 'satisfied'));

@@ -1,0 +1,40 @@
+{
+  "schema": "pack@1",
+  "id": "knowledge-flow",
+  "version": "1.1.0",
+  "kind": "workflow",
+  "title": "自建与按需知识流",
+  "description": "通用工作流包：开运行时为运行者登记自己的知识库（五类来源：MCP 平台、客户端向量 RAG、纯文本、记忆导出、外部 KB），默认只有维护人能用，设成通用由管理员决定；也登记 RAG 向量切片和无官方手册时的选择",
+  "files": [
+    {
+      "path": "SKILL.md",
+      "sha256": "f144a800849472231133a39aca1e4df42221a8b1dc810b00f5401a3a46d703fb",
+      "size": 3737
+    },
+    {
+      "path": "checks.json",
+      "sha256": "f5277bbab13aaf2a35ee2be2562197d38acd6cc3db1a2768b388663142812026",
+      "size": 43
+    },
+    {
+      "path": "functions/project.ts",
+      "sha256": "af190ff00510050d2e3f598fa18e35ab1840209dcb9b879afa3596ef3c378ea4",
+      "size": 4817
+    },
+    {
+      "path": "requirements.json",
+      "sha256": "fc4bc3259cc2ce828496bde69697b04f67195a012503489d145c5778ec090811",
+      "size": 55
+    },
+    {
+      "path": "slots.schema.json",
+      "sha256": "851202e03d46a4b40941830a276007f860f657166b31d30da18d0d2268567516",
+      "size": 53
+    },
+    {
+      "path": "workflow.json",
+      "sha256": "a53a2bd58fba05623300c34189070f40356ff1a198a57b65b62cf64956a60939",
+      "size": 1048
+    }
+  ]
+}

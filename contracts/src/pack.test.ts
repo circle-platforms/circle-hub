@@ -37,7 +37,7 @@ const requirements = {
     { key: 'structure', name: 'Structure', description: 'Case structure', target: 'item', required: true, done_rule: 'bookkeeping', layers: ['static'], accepted_producer: 'fact', checks: ['structure'], error_handling: [{ code: '*', action: 'reject' }] },
     {
       key: 'catalog', name: 'Catalog', description: 'Commands exist', target: 'item', required: true, done_rule: 'bookkeeping', layers: ['static'], accepted_producer: 'fact', checks: ['catalog'],
-      expected: { overrides: [{ when: { pointer: '/negative', equals: true }, outcome: 'refute', codes: ['core.catalog.param_out_of_range'] }] },
+      expected: { overrides: [{ when: { pointer: '/negative', equals: true }, outcome: 'fail', codes: ['core.catalog.param_out_of_range'] }] },
       error_handling: [{ code: 'core.catalog.not_member', action: 'repair', max_rounds: 2 }, { code: '*', action: 'unknown' }],
     },
     { key: 'findings', name: 'Findings', description: 'Judged findings', target: 'item', required: true, done_rule: 'bookkeeping', layers: ['static'], accepted_producer: 'independent_judgment', independent_of: 'predecessor', checks: [], error_handling: [] },
@@ -72,10 +72,10 @@ test('every pack kind has required files that are legal pack paths', () => {
 });
 
 test('pack paths stay inside the places packs keep files', () => {
-  for (const ok of ['pack.json', 'SKILL.md', 'functions/a.ts', 'functions/sub/b.ts', 'tables/structure.json', 'samples/positive/one.json', 'policies/x.json', 'product.json', 'system.json']) {
+  for (const ok of ['pack.json', 'SKILL.md', 'functions/a.ts', 'functions/sub/b.ts', 'references/setup-members-and-platforms.md', 'tables/structure.json', 'samples/positive/one.json', 'policies/x.json', 'product.json', 'system.json']) {
     assert.equal(packPathProblem(ok), null, ok);
   }
-  for (const bad of ['', '/etc/passwd', '../x', 'functions/../x.ts', 'functions//a.ts', 'functions/.hidden', 'functions', 'node_modules/x.js', 'other.json', 'functions/a b.ts', 'functions/ü.ts', 'functions/a.ts/', 'x'.repeat(201)]) {
+  for (const bad of ['', '/etc/passwd', '../x', 'functions/../x.ts', 'functions//a.ts', 'functions/.hidden', 'functions', 'references', 'references/../x.md', 'references/.hidden.md', 'node_modules/x.js', 'other.json', 'functions/a b.ts', 'functions/ü.ts', 'functions/a.ts/', 'x'.repeat(201)]) {
     assert.notEqual(packPathProblem(bad), null, JSON.stringify(bad));
   }
 });
@@ -174,10 +174,13 @@ test('projection and expected-source functions exchange parsed models and extern
 });
 
 test('samples carry their source and what the check must say', () => {
-  const sample = { id: 'good_case', source: 'author', check: 'structure', subject: { items: [] }, expect: [{ verdict: 'support' }] };
+  const sample = { id: 'good_case', source: 'author', check: 'structure', subject: { items: [] }, expect: [{ verdict: 'pass' }] };
   assert.ok(PackSample.safeParse(sample).success);
   assert.ok(!PackSample.safeParse({ ...sample, source: 'someone' }).success);
   assert.ok(!PackSample.safeParse({ ...sample, expect: [{ verdict: 'maybe' }] }).success);
+  for (const retired of ['support', 'refute', 'unknown', 'abstain']) {
+    assert.ok(!PackSample.safeParse({ ...sample, expect: [{ verdict: retired }] }).success, retired);
+  }
 });
 
 test('every registered schema key is name@major', () => {
@@ -213,6 +216,14 @@ test('SkillDeclaration accepts both published v1 parsers with optional migration
   assert.ok(!SkillDeclaration.safeParse({ schema: 'skill@1', parsers: [{ ...parser, unexpected_key: 'x' }] }).success);
 });
 
+test('PackManifest accepts strict minimum engines.circle versions and rejects ranges or unknown keys', () => {
+  assert.ok(PackManifest.safeParse({ ...manifest, engines: { circle: '1.18.1' } }).success);
+  assert.ok(PackManifest.safeParse({ ...manifest, engines: {} }).success);
+  for (const circle of ['>=1.18.1', '^1.18.0', '1.18', '01.18.1', '1.18.1-beta.1', '']) {
+    assert.equal(PackManifest.safeParse({ ...manifest, engines: { circle } }).success, false, circle);
+  }
+  assert.equal(PackManifest.safeParse({ ...manifest, engines: { circle: '1.18.1', node: '24.0.0' } }).success, false);
+});
 
 test('an executor document declaration belongs to a single named document slot', () => {
   const slot = {slot:'rules', role:'expected', description:'Synthetic rules', accepts:['doc:doc'], required:true, many:false, executor_document:true};

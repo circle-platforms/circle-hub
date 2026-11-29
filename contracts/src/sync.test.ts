@@ -87,4 +87,39 @@ test('additive v1 capability vectors: discovery and error detail parse, the froz
   if(body.detail!==undefined)assert.equal(body.detail,personalSyncErrorDetail(body.code as Parameters<typeof personalSyncErrorDetail>[0]));
  }
  assert.equal(PersonalSyncError.safeParse({code:'SYNC_OBJECT_INVALID',detail:''}).success,false,'detail is never empty');
+ const baseDiscovery = vectors('discovery.json');
+ assert.ok(KnowledgeSyncDiscovery.safeParse({ ...baseDiscovery, min_circle_version: '1.18.1' }).success);
+ for (const bad of ['>=1.18.1', '^1.18.0', '1.18', '01.18.1', '']) {
+  assert.equal(KnowledgeSyncDiscovery.safeParse({ ...baseDiscovery, min_circle_version: bad }).success, false, bad);
+ }
+});
+
+test('discovery lists the components a Hub hosts: id, title and an endpoint on the origin of the issuer; the field is absent when the Hub hosts none (D06 R[8])',()=>{
+ const vector=(name:string)=>JSON.parse(readFileSync(new URL('../test-fixtures/sync/v1-capabilities/'+name,import.meta.url),'utf8'));
+ const plain=vector('discovery.json'),hosting=vector('discovery-components.json');
+ assert.equal('components' in plain,false,'a Hub that hosts nothing serves the document it always did');
+ assert.deepEqual(KnowledgeSyncDiscovery.parse(plain),plain);
+ const parsed=KnowledgeSyncDiscovery.parse(hosting);
+ assert.deepEqual(parsed.components,[{id:'automation-platform',title:'自动化环境管理',endpoint:'https://192.0.2.10/components/automation-platform/mcp'}]);
+ const {components:_listed,...rest}=hosting;
+ assert.deepEqual(rest,plain,'the component vector differs from the plain one by the components member alone');
+ assert.deepEqual(Object.keys(parsed).slice(-2),['mcp','components'],'components follows every member a Hub without components serves');
+ const entry=hosting.components[0];
+ const valid=(components:unknown)=>KnowledgeSyncDiscovery.safeParse({...plain,components}).success;
+ assert.equal(valid([entry]),true);
+ assert.equal(valid([entry,{...entry,id:'other-one',endpoint:'https://192.0.2.10/components/other-one/mcp'}]),true);
+ assert.equal(valid([]),false,'no components is the absence of the field');
+ for(const id of ['','Automation','-start','has space','under_score','a'.repeat(65)])assert.equal(valid([{...entry,id}]),false,'id '+JSON.stringify(id));
+ assert.equal(valid([{...entry,id:'a'.repeat(64)}]),true,'64 characters are allowed');
+ assert.equal(valid([{...entry,title:''}]),false);
+ assert.equal(valid([{...entry,title:'一'.repeat(121)}]),false);
+ assert.equal(valid([{...entry,title:'一'.repeat(120)}]),true);
+ assert.equal(valid([entry,{...entry,endpoint:'https://192.0.2.10/components/automation-platform/other'}]),false,'the same id twice is refused');
+ assert.equal(valid([{...entry,endpoint:'https://192.0.2.99/components/automation-platform/mcp'}]),false,'an endpoint on another host');
+ assert.equal(valid([{...entry,endpoint:'http://192.0.2.10/components/automation-platform/mcp'}]),false,'an endpoint on another scheme is another origin');
+ assert.equal(valid([{...entry,endpoint:'https://192.0.2.10:8443/components/automation-platform/mcp'}]),false,'an endpoint on another port');
+ assert.equal(valid([{...entry,endpoint:'ftp://192.0.2.10/components/automation-platform/mcp'}]),false);
+ assert.equal(valid([{...entry,endpoint:'/components/automation-platform/mcp'}]),false,'the endpoint is an absolute URL');
+ assert.equal(valid([{...entry,extra:true}]),false,'a component entry has exactly id, title and endpoint');
+ assert.equal(valid(Array.from({length:65},(_,at)=>({id:'c'+at,title:'t',endpoint:'https://192.0.2.10/components/c'+at+'/mcp'}))),false,'at most 64 components');
 });

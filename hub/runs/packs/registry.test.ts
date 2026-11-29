@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { lstat } from 'node:fs/promises';
+import { access, lstat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { AccessError, ConflictError, WHOLE_HUB, canonicalBytes, newId } from '../../records/api.ts';
@@ -79,7 +79,7 @@ test('the owner of a pack id is its first publisher; only the owner publishes ne
   assert.ok(!still.ok && still.problems[0].rule === 'publish.not_owner');
 });
 
-test('a version number is never reused and a published version never changes', async (t) => {
+test('a published version keeps its content while a newer version overwrites it and old versions can be re-published', async (t) => {
   const bed = await testbed(t);
   const first = await bed.publish(bed.alice, workflowPack());
   const again = await bed.publish(bed.alice, workflowPack());
@@ -90,11 +90,24 @@ test('a version number is never reused and a published version never changes', a
   assert.equal(changed.problems[0].rule, 'publish.version_reused');
   assert.equal(changed.problems[0].field, '/version');
   assert.equal((await bed.registry.getVersion('demo-review', '1.0.0'))?.digest, first.version.digest);
-  await bed.registry.retire(bed.admin, 'demo-review', '1.0.0', '有问题');
-  const republished = await bed.attempt(bed.alice, workflowPack());
-  assert.ok(!republished.ok && republished.problems[0].rule === 'publish.version_withdrawn');
+  // Publishing 1.0.1 overwrites 1.0.0, removes 1.0.0 extracted dir, and re-publishing 1.0.0 overwrites back (05-1).
+  const next = await bed.publish(bed.alice, workflowPack({ version: '1.0.1' }));
+  assert.equal((await bed.registry.latestVersion('demo-review'))?.version, '1.0.1');
+  assert.equal(await bed.registry.resolve('demo-review@1.0.0'), null);
+  assert.equal(await bed.registry.getVersion('demo-review', '1.0.0'), null);
+  await assert.rejects(access(join(bed.extractDir, first.version.digest)), 'overwritten extract dir is deleted');
+  assert.ok(await bed.registry.byDigest(first.version.digest));
+  const back = await bed.publish(bed.alice, workflowPack());
+  assert.equal(back.created, true);
+  assert.equal((await bed.registry.latestVersion('demo-review'))?.version, '1.0.0');
+  assert.equal(await bed.registry.resolve('demo-review@1.0.1'), null);
+  assert.ok(await bed.registry.open(back.version.digest));
+  assert.ok(await bed.registry.getVersion('demo-review', '1.0.0'));
+  assert.equal((await bed.registry.getVersion('demo-review', '1.0.1')), null);
+  assert.equal((await bed.registry.publications('demo-review')).map((p) => p.version).join(','), '1.0.0');
   const kind = await bed.attempt(bed.alice, { ...productPack({ pack: 'demo-review' }), version: '3.0.0' });
   assert.ok(!kind.ok && kind.problems[0].rule === 'publish.kind_changed');
+  assert.ok(next.version.digest !== back.version.digest);
 });
 
 test('a failing sample or a blocking check without samples refuses the publication and stores nothing', async (t) => {
@@ -184,53 +197,15 @@ test('a new version of an active product pack may not take a name another active
   assert.ok((await bed.attempt(bed.alice, productPack({ id: 'sprocket', names: ['Sprocket', 'widget'], version: '1.1.0' }))).ok);
 });
 
-test('the latest version follows semantic version order among versions not withdrawn', async (t) => {
+test('each pack keeps only the last published version in use regardless of version number', async (t) => {
   const bed = await testbed(t);
   for (const version of ['1.0.0', '1.10.0', '1.2.0']) await bed.publish(bed.alice, workflowPack({ version }));
-  assert.equal((await bed.registry.latestVersion('demo-review'))?.version, '1.10.0');
-  const newest = await bed.registry.getVersion('demo-review', '1.10.0');
-  await bed.registry.retire(bed.admin, 'demo-review', '1.10.0');
   assert.equal((await bed.registry.latestVersion('demo-review'))?.version, '1.2.0');
   assert.equal((await bed.registry.resolve('demo-review'))?.version, '1.2.0');
-  assert.equal(await bed.registry.resolve('demo-review@1.10.0'), null, 'a withdrawn version cannot be used');
-  assert.equal((await bed.registry.resolve('demo-review@1.0.0'))?.version, '1.0.0', 'an older version can still be named');
-  const withdrawn = await bed.registry.getVersion('demo-review', '1.10.0');
-  assert.equal(withdrawn?.withdrawn, true);
-  assert.ok(withdrawn?.withdrawn_at);
-  assert.equal((await bed.registry.byDigest(newest?.digest as string))?.withdrawn, true, 'a withdrawn version stays readable by digest');
+  assert.equal(await bed.registry.resolve('demo-review@1.10.0'), null, 'overwritten version cannot be resolved');
+  assert.equal(await bed.registry.resolve('demo-review@1.0.0'), null);
   const info = await bed.registry.getPack('demo-review');
-  assert.deepEqual(info?.versions.map((v) => [v.version, v.withdrawn]), [['1.10.0', true], ['1.2.0', false], ['1.0.0', false]]);
-  await assert.rejects(bed.registry.retire(bed.admin, 'demo-review', '1.10.0'), ConflictError, 'withdrawn once');
-  await assert.rejects(bed.registry.retire(bed.bob, 'demo-review', '1.2.0'), AccessError, 'not the owner and not an admin');
-  await bed.registry.retire(bed.admin, 'demo-review', '1.2.0');
-  await bed.registry.retire(bed.admin, 'demo-review', '1.0.0');
-  assert.equal(await bed.registry.latestVersion('demo-review'), null);
-  assert.equal(await bed.registry.resolve('demo-review'), null);
-});
-
-test('only an admin withdraws (R01 R[1], T02 R[4]); to anyone else absent and forbidden look the same', async (t) => {
-  const bed = await testbed(t);
-  await bed.publish(bed.alice, workflowPack());
-  const refusals: string[] = [];
-  for (const [who, version] of [
-    [bed.alice, '1.0.0'],
-    [bed.alice, '9.9.9'],
-    [bed.carol, '1.0.0'],
-    [bed.carol, '9.9.9'],
-    [bed.bob, '1.0.0'],
-  ] as const) {
-    await assert.rejects(bed.registry.retire(who, 'demo-review', version), (e: unknown) => {
-      assert.ok(e instanceof AccessError, `${who.name} ${version}: ${String(e)}`);
-      refusals.push(e.message);
-      return true;
-    });
-  }
-  assert.equal(new Set(refusals).size, 1, 'one neutral refusal whatever exists');
-  assert.equal((await bed.registry.getVersion('demo-review', '1.0.0'))?.withdrawn, false, 'the owner did not withdraw it');
-  await assert.rejects(bed.registry.retire(bed.admin, 'demo-review', '9.9.9'), ConflictError, 'an admin learns that the version does not exist');
-  const record = await bed.registry.retire(bed.admin, 'demo-review', '1.0.0', '有问题');
-  assert.equal(record.body.decided_by, bed.admin.id);
-  assert.equal(record.body.revoked, true);
+  assert.deepEqual(info?.versions.map((v) => v.version), ['1.2.0']);
 });
 
 test('a version too long to be named is refused before anything is written', async (t) => {
@@ -244,13 +219,11 @@ test('a version too long to be named is refused before anything is written', asy
   assert.equal((await bed.publish(bed.alice, workflowPack())).version.owner, bed.alice.id);
 });
 
-test('activation compares every version not withdrawn: an older version may become the version in use', async (t) => {
+test('activation compares only the current version of each product pack; overwriting clears old collisions', async (t) => {
   const bed = await testbed(t);
-  // The reviewers' case: zline is active; aline 1.0.0 claims its line id and a name, aline 2.0.0 claims neither.
   await bed.publish(bed.bob, productPack({ id: 'zline', names: ['Zeta', 'Zed'] }));
   await bed.registry.activate(bed.admin, 'zline');
   await bed.publish(bed.alice, productPack({ pack: 'aline', id: 'zline', names: ['Zeta'], version: '1.0.0' }));
-  await bed.publish(bed.alice, productPack({ pack: 'aline', id: 'decoy', names: ['Decoy'], version: '2.0.0' }));
   await assert.rejects(bed.registry.activate(bed.admin, 'aline'), (e: unknown) => {
     assert.ok(e instanceof ConflictError);
     assert.match(e.message, /aline@1\.0\.0/);
@@ -260,49 +233,25 @@ test('activation compares every version not withdrawn: an older version may beco
     return true;
   });
   assert.equal(await bed.registry.isActive('aline'), false);
-  // Withdrawing the colliding old version (an admin decision) clears the way.
-  await bed.registry.retire(bed.admin, 'aline', '1.0.0');
+  // Overwriting aline with a non-colliding version clears the collision cleanly without retiring 1.0.0.
+  await bed.publish(bed.alice, productPack({ pack: 'aline', id: 'decoy', names: ['Decoy'], version: '2.0.0' }));
   await bed.registry.activate(bed.admin, 'aline');
   assert.deepEqual((await bed.registry.activeProducts()).map((a) => a.info.id).sort(), ['aline', 'zline']);
 });
 
-test('a new version of an active product pack may not claim a name an older version of another active one still has', async (t) => {
+test('overwriting an active product pack checks collisions only against the current version of each pack', async (t) => {
   const bed = await testbed(t);
   await bed.publish(bed.bob, productPack({ id: 'widget', names: ['Widget'], version: '1.0.0' }));
   await bed.publish(bed.bob, productPack({ id: 'widget', names: ['Gizmo'], version: '2.0.0' }));
   await bed.publish(bed.alice, productPack({ id: 'sprocket', names: ['Sprocket'] }));
   await bed.registry.activate(bed.admin, 'widget');
   await bed.registry.activate(bed.admin, 'sprocket');
-  const clash = await bed.attempt(bed.alice, productPack({ id: 'sprocket', names: ['Sprocket', 'WIDGET'], version: '1.1.0' }));
+  // Overwritten widget@1.0.0 (Widget) no longer blocks sprocket from claiming Widget; current widget@2.0.0 (Gizmo) still does.
+  const clash = await bed.attempt(bed.alice, productPack({ id: 'sprocket', names: ['Sprocket', 'Gizmo'], version: '1.1.0' }));
   assert.ok(!clash.ok);
   assert.deepEqual(clash.problems.map((p) => [p.rule, p.field]), [['product.name_collision', '/names/1']]);
-  assert.match(clash.problems[0].message, /widget@1\.0\.0（未退役的旧版本/);
-  // A lower number is no way around it: every version not withdrawn can become the version in use.
-  const lower = await bed.attempt(bed.alice, productPack({ id: 'sprocket', names: ['Gizmo'], version: '0.9.0' }));
-  assert.ok(!lower.ok && lower.problems[0].rule === 'product.name_collision');
-  assert.deepEqual((await bed.registry.getPack('sprocket'))?.versions.map((v) => v.version), ['1.0.0']);
-});
-
-test('withdrawing the version in use is refused when the version taking its place would collide; the fix says what to do', async (t) => {
-  const bed = await testbed(t);
-  await bed.publish(bed.bob, productPack({ id: 'widget', names: ['Widget'], version: '1.0.0' }));
-  await bed.publish(bed.bob, productPack({ id: 'widget', names: ['Gizmo'], version: '2.0.0' }));
-  await bed.publish(bed.alice, productPack({ id: 'sprocket', names: ['Widget'] }));
-  await bed.registry.activate(bed.admin, 'widget');
-  await assert.rejects(bed.registry.activate(bed.admin, 'sprocket'), ConflictError, 'widget@1.0.0 can become the version in use');
-  // The state the registry refuses, reached around it (straight through records, or by an earlier Hub): both active.
-  await bed.kit.authorizations.grant(bed.admin, { permission: 'assign', subject: WHOLE_HUB, object: 'sprocket' });
-  await assert.rejects(bed.registry.retire(bed.admin, 'widget', '2.0.0'), (e: unknown) => {
-    assert.ok(e instanceof ConflictError);
-    assert.match(e.message, /widget@1\.0\.0 会成为在用版本/);
-    assert.match(e.fix ?? '', /先停用 widget 或 sprocket，再退役这一版/);
-    return true;
-  });
-  assert.equal((await bed.registry.getVersion('widget', '2.0.0'))?.withdrawn, false);
-  // Following the fix: once one of the two is deactivated, the version in use can be withdrawn.
-  await bed.registry.deactivate(bed.admin, 'sprocket');
-  await bed.registry.retire(bed.admin, 'widget', '2.0.0');
-  assert.equal((await bed.registry.latestVersion('widget'))?.version, '1.0.0');
+  assert.equal((await bed.attempt(bed.alice, productPack({ id: 'sprocket', names: ['Sprocket', 'WIDGET'], version: '1.2.0' }))).ok, true);
+  assert.deepEqual((await bed.registry.getPack('sprocket'))?.versions.map((v) => v.version), ['1.2.0']);
 });
 
 /** Pairs of active product packs that claim one line id or name in versions not withdrawn, from what the registry shows. */
@@ -437,8 +386,6 @@ test('published variable names belong permanently to one pack and keep their sch
   const changed=await publish(source('demo-first','1.1.0',{type:'string'},'demo'));
   assert.equal(changed.ok,false);
   assert.equal((await publish(source('demo-first','1.2.0',undefined,['demo']))).ok,true);
-  await registry.retire(bed.admin,'demo-first','1.0.0');
-  await registry.retire(bed.admin,'demo-first','1.2.0');
   assert.equal((await publish(source('demo-second','1.1.0'))).ok,false);
 });
 
@@ -477,4 +424,158 @@ test('an owning pack can publish after deployment starts using its variable whil
  assert.equal(next.ok,true,JSON.stringify(!next.ok&&next.problems));
  const changed=await publish('1.2.0',{type:'integer'},1);
  assert.equal(changed.ok,false);if(!changed.ok)assert.equal(changed.problems[0].rule,'variables.schema_changed');
+});
+
+test('a compile started under a booking keeps its pack from being overwritten only while that booking stands (decision 204)', async (t) => {
+  let held = true;
+  const asked: Array<Array<{ key: string; run: string }>> = [];
+  const bed = await openPackTestbed({ postgres, registry: { heldLeases: async (rows) => { asked.push(rows.map((row) => ({ ...row }))); return held; } } });
+  t.after(() => bed.close());
+  const first = await bed.publish(bed.alice, workflowPack());
+  const runId = newId('run'), booking = newId('run'), another = newId('run');
+  const row = (key: string, run: string, mine: boolean, who: { id: string; name: string }) => ({ key, run, mine, holder: { name: who.name, user: who.id }, jobs: [], since: '2026-11-27T00:59:00.000Z', until: null });
+  await bed.kit.store.put({
+    kind: 'run',
+    schema: 'run@1',
+    provenance: 'observed',
+    body: {
+      schema: 'run@1', run: runId, pack: 'demo-review@1.0.0', pack_digest: first.version.digest, product: 'widget', target_basis: [], sources: [], requirements: [], items: [],
+      instructions: '# synthetic', instructions_digest: 'e'.repeat(64), runner: bed.bob.id, host: 'local_circle', trigger: 'manual', parameters: {},
+      started_at: '2026-11-27T01:00:00.000Z', submission_due: '2099-01-01T00:00:00.000Z', predecessor: booking,
+      // The rows frozen at the start: the environment this compile booked, and a neighbour's device that is not its own.
+      lease_context: [row('bed/demo/a', booking, true, bed.bob), row('bed/demo/b', another, false, bed.carol)],
+    },
+    index: [{ key: 'runs.id', value: runId }, { key: 'runs.pack', value: 'demo-review' }],
+  });
+  const next = (await bed.write(workflowPack({ version: '1.0.1' }))).dir;
+  // While the booking stands the compile goes on: the refusal names the compiler and says what ends the compile.
+  const blocked = await bed.registry.publish(bed.alice, next);
+  assert.equal(blocked.ok, false);
+  if (!blocked.ok) {
+    assert.equal(blocked.problems[0].rule, 'publish.compiling');
+    assert.ok(blocked.problems[0].message.includes(bed.bob.name) && blocked.problems[0].message.includes(runId));
+    assert.equal(blocked.problems[0].fix, `等 ${bed.bob.name} 的编译运行 ${runId} 结束后再重新发布；它占用的测试环境释放以后（本人释放，或有权使用这套环境的人强制释放），这次编译就算结束`);
+  }
+  assert.deepEqual(asked.at(-1), [{ key: 'bed/demo/a', run: booking }], 'the question is about the rows of the compile\'s own lineage only');
+  // The environment is released: the compile cannot reach it again, so it is over long before its deadline and the fixed pack goes in.
+  held = false;
+  const published = await bed.registry.publish(bed.alice, next);
+  assert.equal(published.ok && published.created, true, JSON.stringify(!published.ok && published.problems));
+});
+
+test('overwriting an active pack is refused while a team compile run or dispatch job is unfinished, and succeeds once finished (05-2)', async (t) => {
+  const bed = await testbed(t);
+  const first = await bed.publish(bed.alice, workflowPack());
+  const runId = newId('run');
+  const jobId = 'd'.repeat(64);
+  const baseRun = (id: string, overrides: Record<string, unknown> = {}) => ({
+    schema: 'run@1',
+    run: id,
+    pack: `demo-review@1.0.0`,
+    pack_digest: first.version.digest,
+    product: 'widget',
+    target_basis: [],
+    sources: [],
+    requirements: [],
+    items: [],
+    instructions: '# synthetic',
+    instructions_digest: 'e'.repeat(64),
+    runner: bed.bob.id,
+    host: 'local_circle',
+    trigger: 'manual',
+    parameters: {},
+    started_at: '2026-11-27T01:00:00.000Z',
+    submission_due: '2099-01-01T00:00:00.000Z',
+    ...overrides,
+  });
+  await bed.kit.store.put({
+    kind: 'run',
+    schema: 'run@1',
+    provenance: 'observed',
+    body: baseRun(runId),
+    index: [{ key: 'runs.id', value: runId }, { key: 'runs.pack', value: 'demo-review' }],
+  });
+
+  // In-flight compile blocks both check (stage) and publish, naming the compiler and run.
+  const dir101 = (await bed.write(workflowPack({ version: '1.0.1' }))).dir;
+  const checked = await bed.registry.check(bed.alice, dir101);
+  assert.equal(checked.ok, false);
+  if (!checked.ok) {
+    assert.equal(checked.problems[0].rule, 'publish.compiling');
+    assert.ok(checked.problems[0].message.includes(bed.bob.name));
+    assert.ok(checked.problems[0].message.includes(runId));
+  }
+  const blocked = await bed.registry.publish(bed.alice, dir101);
+  assert.equal(blocked.ok, false);
+  if (!blocked.ok) assert.equal(blocked.problems[0].rule, 'publish.compiling');
+
+  // Rejected validation result still counts as compiling.
+  await bed.kit.store.put({
+    kind: 'validation_result',
+    schema: 'validation@1',
+    provenance: 'projected',
+    body: { run: runId, acceptance: 'rejected' },
+    index: [{ key: 'runs.result.run', value: runId }],
+  });
+  assert.equal((await bed.registry.publish(bed.alice, dir101)).ok, false);
+
+  // Accepted validation result PLUS an unfinished dispatch job still blocks until the job finishes.
+  await bed.kit.store.put({
+    kind: 'validation_result',
+    schema: 'validation@1',
+    provenance: 'projected',
+    body: { run: runId, acceptance: 'accepted' },
+    index: [{ key: 'runs.result.run', value: runId }],
+  });
+  await bed.kit.store.put({
+    kind: 'action',
+    schema: 'action@1',
+    provenance: 'observed',
+    body: { action: 'dispatch', run: runId, component: 'dispatch@1', result: 'completed', detail: { job: jobId, phase: 'reservation', binding: { job: jobId, input: { run: runId, plan_run: runId, item: 'i1', items: ['i1'], sha256: 'f'.repeat(64) } } } },
+    index: [{ key: 'dispatch.phase', value: 'reservation' }, { key: 'dispatch.job', value: jobId }],
+  });
+  assert.equal((await bed.registry.publish(bed.alice, dir101)).ok, false);
+
+  // Finishing the dispatch job clears the blocker; personal-space runs of the same pack id never block team publish.
+  await bed.kit.store.put({
+    kind: 'action',
+    schema: 'action@1',
+    provenance: 'observed',
+    body: { action: 'dispatch', run: runId, component: 'dispatch@1', result: 'completed', detail: { job: jobId, phase: 'done', done: true } },
+    index: [{ key: 'dispatch.phase', value: 'done' }, { key: 'dispatch.job', value: jobId }],
+  });
+  const personalPub = await bed.registry.personal!.publish(bed.bob, (await bed.write(workflowPack())).dir);
+  assert.equal(personalPub.ok, true);
+  if (!personalPub.ok) return;
+  const personalRun = newId('run');
+  await bed.kit.store.put({
+    kind: 'run',
+    schema: 'run@1',
+    provenance: 'observed',
+    body: baseRun(personalRun, { pack_space: bed.bob.id, pack_digest: personalPub.version.digest }),
+    index: [{ key: 'runs.id', value: personalRun }, { key: 'runs.pack', value: 'demo-review' }],
+  });
+  const ok = await bed.registry.publish(bed.alice, dir101);
+  assert.equal(ok.ok, true, JSON.stringify(!ok.ok && ok.problems));
+});
+
+test('enabled admin overwrites another owner team pack and transferOwner updates maintainer (05-3)', async (t) => {
+  const bed = await testbed(t);
+  await bed.publish(bed.alice, workflowPack());
+  const secondCreated = await bed.kit.principals.createUser(bed.admin, '管理员乙', 'admin');
+  const admin2 = { id: secondCreated.id, name: secondCreated.name, role: 'admin' as const };
+  await bed.kit.authorizations.grantPublishRight(bed.admin, admin2.id);
+
+  // Admin2 updates alice's pack and becomes current owner.
+  const updated = await bed.publish(admin2, workflowPack({ version: '1.0.1' }));
+  assert.equal(updated.version.owner, admin2.id);
+  assert.equal((await bed.registry.getPack('demo-review'))?.owner, admin2.id);
+  const stolenBack = await bed.attempt(bed.alice, workflowPack({ version: '1.0.2' }));
+  assert.ok(!stolenBack.ok && stolenBack.problems[0].rule === 'publish.not_owner');
+
+  // Explicit transfer back to alice restores alice's ownership without changing version/digest.
+  await bed.registry.transferOwner(admin2, 'demo-review', bed.alice.id, '团队分工移交');
+  assert.equal((await bed.registry.getPack('demo-review'))?.owner, bed.alice.id);
+  const aliceNext = await bed.publish(bed.alice, workflowPack({ version: '1.0.2' }));
+  assert.equal(aliceNext.version.owner, bed.alice.id);
 });

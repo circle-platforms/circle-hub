@@ -1,0 +1,67 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { ATTRIBUTION_TO_IEEE1044 as CONTRACT_IEEE1044 } from '../../../../../../contracts/generated/protocol.ts';
+import {
+  ATTRIBUTION_TO_IEEE1044, AttributionCallError, anomalyCodeForAttribution, authorConflictProblems, evidenceProblems, executionRefusals, failureLine, lockedStatements, longNames, readNotes, runnerAbort, syntaxRejections,
+} from './index.ts';
+
+const MARKERS = ['Synthetic refusal of the command', 'Synthetic transfer failure from'];
+const TYPED_AT_WRONG_PROMPT = ['seat(config)#widget leave', '', 'seat#widget sync to peer-b', '', 'widget sync to peer-b ', '^', '', 'seat#widget sync rollback peer-b', '', 'widget sync rollback peer-b ', '^', 'seat#widget enter', ''].join('\n');
+const SESSION = ['seat(config)#widget name "a_b:c" 60', 'Widget name format error.', 'Synthetic refusal of the command', 'seat(config)#widget pool "a_b:c" "p1"', 'The widget "a_b:c" does not exist.', 'Synthetic refusal of the command', 'seat#'].join('\n');
+const NAME_A = 'a'.repeat(30) + 'MIDDLE' + 'z'.repeat(34), NAME_B = 'n'.repeat(200);
+const LINE = 'www.example.invalid.\t300\tIN\tA\t192.0.2.10';
+
+test('syntaxRejections, executionRefusals, longNames, runnerAbort, and failureLine extract exact evidence', () => {
+  assert.deepEqual(syntaxRejections(TYPED_AT_WRONG_PROMPT), [{ command: 'widget sync to peer-b', token: 'widget', prompt: 'seat#' }, { command: 'widget sync rollback peer-b', token: 'widget', prompt: 'seat#' }]);
+  assert.deepEqual(syntaxRejections('seat#widget sync to peer-b\n     ^\n'), [{ command: 'widget sync to peer-b', prompt: 'seat#' }]);
+  assert.deepEqual(syntaxRejections('seat(config)#widget match ^abc$\nseat#'), []);
+
+  assert.deepEqual(executionRefusals(SESSION, MARKERS), [
+    { command: 'widget name "a_b:c" 60', prompt: 'seat(config)#', reply: ['Widget name format error.', 'Synthetic refusal of the command'] },
+    { command: 'widget pool "a_b:c" "p1"', prompt: 'seat(config)#', reply: ['The widget "a_b:c" does not exist.', 'Synthetic refusal of the command'] },
+  ]);
+  assert.deepEqual(executionRefusals(SESSION, []), []);
+  const redrawn = 'seat(config)#widget name "aaaaaaaaaaaaaaaaaaaa\b\b\b\b$aaaaaaaa" 60\r\n' + Array.from({ length: 8 }, (_, k) => `reason ${k + 1}`).join('\r\n') + '\r\nSynthetic transfer failure from peer\r\nseat#';
+  const [cut] = executionRefusals(redrawn, MARKERS);
+  assert.equal(cut!.command, 'widget name "aaaaaaaaaaaaaaaaaaaa');
+  assert.equal(cut!.echo_cut, true);
+  assert.equal(cut!.reply.length, 6);
+
+  assert.deepEqual(longNames(`copy ${NAME_A} ${NAME_A} "${NAME_B}."`, [`Error: ${NAME_A}`, `seen ${NAME_B}.`]), [
+    { chars: 70, in: 'command', head: 'a'.repeat(16), tail: 'z'.repeat(16) },
+    { chars: 200, in: 'command', head: 'n'.repeat(16), tail: 'n'.repeat(16), final_dot: true },
+    { chars: 70, in: 'reply', head: 'a'.repeat(16), tail: 'z'.repeat(16) },
+    { chars: 200, in: 'reply', head: 'n'.repeat(16), tail: 'n'.repeat(16), final_dot: true },
+  ]);
+  assert.deepEqual(longNames('x'.repeat(63)), []);
+  assert.equal(longNames('x'.repeat(64)).length, 1);
+
+  assert.deepEqual(runnerAbort('## step2: act\n>   bad()\nE   AssertionError: x\n'), { step: 2 });
+  assert.deepEqual(failureLine({ 's.txt': 'ok\nError: boom' }, ['Error:'], []), { where: 's.txt', line: 'Error: boom' });
+});
+
+test('readNotes, evidenceProblems, authorConflictProblems, and lockedStatements validate verbatim quotes cleanly', () => {
+  const NOTE = { judged: '合成判断', remedy: '合成下一步' };
+  const notes = readNotes({ cases: { c1: { ...NOTE, attribution: 'target_side', evidence: ` ${LINE}\n ` } } }, ['c1']);
+  assert.equal(notes.cases.c1!.evidence, LINE);
+  assert.deepEqual(evidenceProblems(notes, { c1: [`;hdr\n${LINE}\n`] }), []);
+  assert.equal(evidenceProblems(readNotes({ cases: { c1: { ...NOTE, evidence: LINE.replace(/\t/g, ' ') } } }, ['c1']), { c1: [LINE] }).length, 1);
+  assert.throws(() => readNotes({ cases: { c1: { ...NOTE, evidence: 'a\u0001b' } } }, ['c1']), (e: unknown) => e instanceof AttributionCallError && e.category === 'invalid_parameters' && /第 2 个字符是控制字符 U\+0001/.test(e.fact));
+  assert.throws(() => readNotes({ cases: { c1: { ...NOTE, cause: 'a\nb' } } }, ['c1']), /一句话/);
+
+  const ROOT = '1'.repeat(64), ENTRY = `tree:${ROOT}/manual/names@${'2'.repeat(64)}`;
+  const batch = Buffer.from([
+    JSON.stringify({ schema: 'run-knowledge@1', run: 'run_01aaaaaaaaaaaaaaaaaaaaaaaa', root: ROOT, composition: null, nodes: 1, entries: 1 }),
+    JSON.stringify({ path: '/manual/names', children: [], entries: [{ entry: '3'.repeat(64), kind: 'behaviour', statement: '名称禁止冒号字符', reference: ENTRY, data: {} }] }),
+  ].join('\n') + '\n');
+  const found = lockedStatements(batch, 'run_01aaaaaaaaaaaaaaaaaaaaaaaa', new Set([ENTRY]));
+  assert.equal(found.statements.get(ENTRY), '名称禁止冒号字符');
+  assert.deepEqual(authorConflictProblems('c1', { author: '配置含冒号名称', manual: '名称禁止冒号字符', reference: ENTRY }, { authored: { c1: ['配置含冒号名称'] }, statements: found.statements }, []), []);
+  assert.equal(authorConflictProblems('c1', { author: '配置含冒号名称', manual: '名称禁止冒号字符', reference: ENTRY }, { authored: { c1: ['配置含冒号名称'] }, statements: found.statements }, [TYPED_AT_WRONG_PROMPT]).length, 1);
+
+  for (const [attr, entry] of Object.entries(CONTRACT_IEEE1044)) {
+    const k = attr as keyof typeof ATTRIBUTION_TO_IEEE1044;
+    assert.equal(ATTRIBUTION_TO_IEEE1044[k], entry.anomalyCode);
+    assert.equal(anomalyCodeForAttribution(k), entry.anomalyCode);
+  }
+});

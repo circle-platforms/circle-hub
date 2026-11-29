@@ -61,3 +61,16 @@ test('executor assignment fields generate exclusive team or account CLI calls th
     for (const audience of [{}, { team, user }, { all: true }, { team: 'missing' }]) assert.throws(() => buildCommandArgv(id, { executor, ...audience }), UsageError);
   }
 });
+
+test('the answer names the environment by the value its registration resolves to, and by the registration\'s own text only when the variables cannot be read', async t => {
+  const source = { ...definition('http://127.0.0.1/mcp'), target: '${var:SYNTHETIC_TARGET}' };
+  t.mock.method(ExecutorRegistry.prototype, 'readSource', async (id: string) => id === executor ? { id, digest: 'a'.repeat(64), source } : null);
+  const resolved = t.mock.method(ExecutorRegistry.prototype, 'get', async (id: string) => (id === executor ? { id, digest: 'a'.repeat(64), source, definition: { ...source, target: 'synthetic-env' }, variables: [], resolved_digest: 'b'.repeat(64) } : null) as never);
+  const f = fixture();
+  assert.equal(await executorCommand(f.session, ['assign', executor, '--user=合成成员']), 0);
+  assert.equal(await executorCommand(f.session, ['unassign', executor, '--user=合成成员']), 0);
+  assert.deepEqual(f.lines, ['测试环境 synthetic-env 已分配给 合成成员', '已撤回测试环境 synthetic-env 给 合成成员 的分配']);
+  resolved.mock.mockImplementation(async () => { throw new Error('synthetic: the variable store does not answer'); });
+  assert.equal(await executorCommand(f.session, ['assign', executor, '--user=合成成员']), 0);
+  assert.equal(f.lines.at(-1), '测试环境 ${var:SYNTHETIC_TARGET} 已分配给 合成成员');
+});

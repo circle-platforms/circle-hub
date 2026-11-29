@@ -182,7 +182,7 @@ test('memory content is knowledge while directory grants, memory grants and quot
 test('current feeding claims validate their exact nested schema instead of matching a run field', () => {
   const claim = (feeding: unknown) => ({ statement: { text: '合成声明', data: { feeding, run: 'run_' + '0'.repeat(26) } },
     grounds: [], warrant: { producer: 'function', id: 'synthetic@1', independence: 'judge_not_author' },
-    qualifier: { nature: 'fact', provenance: 'projected', basis_rank: 'rule_over_observation', marks: [] },
+    qualifier: { epistemic: 'verified', provenance: 'projected', basis_rank: 'rule_over_observation', marks: [] },
     validity: { status: 'valid', bound: [], premises: [] } });
   assert.equal(classifyCurrentRecord(record(1, 'claim', 'claim@1', claim({ schema: 'usage@1', object: hash(20), run: 'run_' + '0'.repeat(26), line: null, at }))), 'history');
   assert.equal(classifyCurrentRecord(record(2, 'claim', 'claim@1', claim({ schema: 'fed-note@1', object: hash(20), product: null,
@@ -318,3 +318,49 @@ test('personal-bot notification intents and receipts classify into history and a
   assert.deepEqual(selected.blocked, []);
   assert.deepEqual(selected.cleared, [intent.digest, receipt.digest, inbound.digest]);
 });
+
+test('knowledge-flow claims and rag/fallback records classify under knowledge scope with src references tracked', () => {
+  const srcSha = hash(77);
+  const flowClaim = record(10, 'claim', 'knowledge-flow@1', {
+    schema: 'knowledge-flow@1',
+    id: 'user-kb',
+    title: '自建库',
+    maintainer: user,
+    visibility: 'personal',
+    format: 'plain_text',
+    index_mode: 'full_text',
+    source: { kind: 'plain_text', source_refs: [`src:${srcSha}`] },
+  });
+  const ingestClaim = record(11, 'claim', 'rag-ingest-batch@1', {
+    schema: 'rag-ingest-batch@1',
+    flow_id: 'user-kb',
+    embedding_model: 'client-embed-v1',
+    dimensions: 2,
+    chunks: [{ source_ref: `src:${srcSha}`, utf8_start: 0, utf8_end: 5, text_sha256: hash(78), vector: [1, 0] }],
+  });
+  const fallbackClaim = record(12, 'claim', 'manual-fallback-decision@1', {
+    schema: 'manual-fallback-decision@1',
+    product: 'acme',
+    target_build: 'B1',
+    checked_platforms: ['manual-store', 'build-site'],
+    decision: 'force_continue_with_declared_sources',
+    mounted_sources: [{ kind: 'local_upload', external_or_ref: `src:${srcSha}`, provenance_grade: 'declared_supplement' }],
+  });
+  // An administrator's decision on who may use a base goes with the bases: a reset of the knowledge clears both.
+  const decisionClaim = record(13, 'claim', 'knowledge-flow-visibility@1', {
+    schema: 'knowledge-flow-visibility@1',
+    flow: 'user-kb',
+    maintainer: user,
+    visibility: 'public',
+    decided_by: user,
+    decided_at: '2026-11-28T00:00:00.000Z',
+  });
+  assert.equal(classifyCurrentRecord(decisionClaim), 'knowledge');
+  assert.equal(classifyCurrentRecord(flowClaim), 'knowledge');
+  assert.equal(classifyCurrentRecord(ingestClaim), 'knowledge');
+  assert.equal(classifyCurrentRecord(fallbackClaim), 'knowledge');
+  assert.ok(currentRecordReferences(flowClaim).some((r) => r.kind === 'object' && r.digest === srcSha));
+  assert.ok(currentRecordReferences(ingestClaim).some((r) => r.kind === 'object' && r.digest === srcSha));
+  assert.ok(currentRecordReferences(fallbackClaim).some((r) => r.kind === 'object' && r.digest === srcSha));
+});
+

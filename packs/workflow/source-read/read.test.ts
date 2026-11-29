@@ -77,6 +77,7 @@ export class FakeExternal implements ExternalReaderPort {
       'manual:file',
       'openkm:file',
       'svn:file',
+      'custom-kb:doc',
     ].includes(prefix);
   }
 
@@ -288,7 +289,7 @@ describe('source-read workflow runs', { skip }, () => {
     // Production result was computed and accepted with zero contradictions
     assert.ok(detail.production);
     assert.equal(detail.production.result.acceptance, 'accepted');
-    assert.deepEqual(detail.production.counts, { delivered: 0, rejected: 0, quarantined: 0, incomplete: 0, unknown: 0 });
+    assert.deepEqual(detail.production.counts, { accepted: 0, rejected: 0, quarantined: 0, pending: 0, unknown: 0 });
     assert.deepEqual(detail.production.result.errors, []);
 
     // Verbatim bytes readable by reference
@@ -481,5 +482,17 @@ describe('source-read workflow runs', { skip }, () => {
     assert.equal(detail.answer.call_result, 'error');
     assert.equal(detail.answer.run, undefined);
     assert.ok(detail.answer.errors.some((e) => e.code === 'source-read.no_source'));
+  });
+
+  it('S06-5 reads any newly added custom system external object via the generic external (*:*) slot', async () => {
+    w.external.put('custom-kb:doc:ENTRY-901', '{"title":"Custom KB Doc","body":"synthetic entry body"}', 'application/json');
+    const detail = await w.service.startRunDetailed(
+      w.alice,
+      { pack: 'source-read', inputs: { external: { external: 'custom-kb:doc:ENTRY-901' } } },
+      call(),
+    );
+    assert.equal(detail.answer.call_result, 'ok', JSON.stringify(detail.answer));
+    assert.equal(detail.answer.run?.sources.length, 1);
+    assert.equal(detail.answer.run?.sources[0].external, 'custom-kb:doc:ENTRY-901@1');
   });
 });

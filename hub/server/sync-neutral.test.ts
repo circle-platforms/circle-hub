@@ -21,9 +21,16 @@ const http=async(hub:Hub,token:string|undefined,path:string,body?:unknown)=>{
 test('the discovery document names the sync base, capabilities, OAuth resource, local tools and MCP tools without authentication',async t=>{
  const hub=await createTestHub(options);t.after(()=>hub.close());const issuer='http://127.0.0.1:'+hub.port;
  const reply=await requestHttp(hub.port,SYNC_DISCOVERY_PATH);assert.equal(reply.status,200,reply.body);assert.equal(reply.headers['cache-control'],'max-age=60');
- const served=KnowledgeSyncDiscovery.parse(JSON.parse(reply.body));assert.deepEqual(served,knowledgeSyncDiscovery(issuer));
- const fixture=readFileSync(new URL('../../contracts/test-fixtures/sync/v1-capabilities/discovery.json',import.meta.url),'utf8');
- assert.deepEqual(served,JSON.parse(fixture.replaceAll('https://192.0.2.10',issuer)),'only the origin differs from the shared vector');
+ const served=KnowledgeSyncDiscovery.parse(JSON.parse(reply.body));
+ // An installed Hub hosts the components its assembly brings up, and the document lists them (D06 R[8]); a Hub that hosts none serves the plain vector.
+ assert.ok(hub.deps.components&&hub.deps.components.length>0,'the Hub the assembly makes hosts its components');assert.deepEqual(served,knowledgeSyncDiscovery(issuer,{components:hub.deps.components}));
+ const fixture=readFileSync(new URL('../../contracts/test-fixtures/sync/v1-capabilities/discovery-components.json',import.meta.url),'utf8');
+ assert.deepEqual(served,JSON.parse(fixture.replaceAll('https://192.0.2.10',issuer)),'only the origin differs from the shared vector of a Hub that hosts its component');
+ const bare=await createTestHub({...options,components:false});t.after(()=>bare.close());const bareIssuer='http://127.0.0.1:'+bare.port;
+ const plain=await requestHttp(bare.port,SYNC_DISCOVERY_PATH);assert.equal(plain.status,200,plain.body);assert.equal('components' in JSON.parse(plain.body),false);
+ const plainServed=KnowledgeSyncDiscovery.parse(JSON.parse(plain.body));assert.deepEqual(plainServed,knowledgeSyncDiscovery(bareIssuer));
+ const plainFixture=readFileSync(new URL('../../contracts/test-fixtures/sync/v1-capabilities/discovery.json',import.meta.url),'utf8');
+ assert.deepEqual(plainServed,JSON.parse(plainFixture.replaceAll('https://192.0.2.10',bareIssuer)),'only the origin differs from the shared vector');
  assert.ok(Object.values(PERSONAL_SYNC_HTTP_ROUTES).every(route=>route.path.startsWith(new URL(served.sync.versions[0].base_url).pathname+'/')));
  const metadata=JSON.parse((await requestHttp(hub.port,new URL(served.authorization.resource_metadata).pathname)).body);assert.equal(metadata.resource,served.authorization.resource);
  for(const use of Object.values(served.mcp!.capabilities)){const tool=TOOLS.find(t=>t.name===use.tool);assert.ok(tool,use.tool);assert.ok(use.argument in (tool.input as unknown as {shape:object}).shape);}

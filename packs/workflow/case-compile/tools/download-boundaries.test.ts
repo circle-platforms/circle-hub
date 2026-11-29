@@ -6,7 +6,7 @@ import { HubReplyError } from '../functions/generated/skills/run-tools/hub-clien
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { main as fetchMain } from './fetch-run.ts';
+import { fetchRunToDir } from '../functions/fetch-run.ts';
 import { main as downloadMain } from './download-run.ts';
 import { main as returnsMain } from './download-returns.ts';
 
@@ -29,13 +29,13 @@ test('the CLI HTTP origin parser classifies only its declared URL grammar', () =
 });
 
 test('all download CLIs reject missing parameters and malformed Hub URLs before reading a token or fetching', async () => {
-  for (const main of [fetchMain, downloadMain, returnsMain]) {
+  for (const main of [downloadMain, returnsMain]) {
     let tokenReads = 0;
     const token = async () => { tokenReads++; throw new Error('the test must never read a token'); };
     const missing = await stderrOf(() => main([], token));
-    assert.equal(missing.code, 1); assert.match(missing.text, /^参数无效：缺少必填参数 --hub/);
+    assert.equal(missing.code, 64); assert.match(missing.text, /^参数无效：缺少必填参数 --hub/);
     const badHub = await stderrOf(() => main(['--hub', 'file:///tmp/poison', '--run', RUN, '--out', 'synthetic-uncreated-output'], token));
-    assert.equal(badHub.code, 1); assert.match(badHub.text, /^参数无效：--hub 的协议不是 http 或 https/);
+    assert.equal(badHub.code, 64); assert.match(badHub.text, /^参数无效：--hub 的协议不是 http 或 https/);
     assert.match(badHub.text, /合法写法：--hub/); assert.equal(tokenReads, 0);
   }
 });
@@ -47,17 +47,17 @@ test('only the known HTTP reply class can declare an HTTP category', () => {
   }
 });
 
-test('all download CLIs preserve an actual HTTP refusal category from their declared reply boundary', async (t) => {
+test('all download helpers and CLIs preserve an actual HTTP refusal category from their declared reply boundary', async (t) => {
   const scratch = await mkdtemp(join(tmpdir(), 'typed-download-http-')); t.after(() => rm(scratch, { recursive: true, force: true }));
-  const retry = { fetch: async () => new Response('synthetic forbidden response', { status: 403 }) };
+  const retry = { fetch: async () => new Response('synthetic forbidden response', { status: 403 }), sourceCacheDirectory: false as const };
   const args = ['--hub', 'https://example.invalid/mcp', '--run', RUN, '--out', join(scratch, 'out')];
   const token = async () => 'synthetic-token-1234';
   const outcomes = [
-    await stderrOf(() => fetchMain(args, token, retry)),
     await stderrOf(() => downloadMain(args, token, async () => ({ briefs: 0 }), retry)),
     await stderrOf(() => returnsMain(args, token, { now: () => 0, pause: async () => {} }, retry)),
   ];
-  for (const outcome of outcomes) { assert.equal(outcome.code, 1); assert.match(outcome.text, /^无权限：Hub 答复 403/); assert.doesNotMatch(outcome.text, /缺少结构化错误原因/); }
+  for (const outcome of outcomes) { assert.equal(outcome.code, 77); assert.match(outcome.text, /^无权限：Hub 答复 403/); assert.doesNotMatch(outcome.text, /缺少结构化错误原因/); }
+  await assert.rejects(fetchRunToDir({ origin: 'https://example.invalid', bearer: 'synthetic-token-1234', run: RUN, out: join(scratch, 'out') }, retry), (err: any) => err?.status === 403);
 });
 
 test('a missing records directory keeps its declared option, legal form and native cause', async (t) => {

@@ -6,7 +6,7 @@ import type { Claim } from '../../contracts/src/claim.ts';
 import { canonicalize, isSha256 } from '../records/api.ts';
 import { at, type ExecutorDefinition } from './definition.ts';
 import { versionsApart } from './warrant-version.ts';
-export type VerificationPort = Pick<RunsService, 'getRun'>;
+export type VerificationPort = Pick<RunsService, 'getRun'> & Partial<Pick<RunsService, 'exportRun' | 'exportSuccessors'>>;
 export interface VerifiedInput {
   judgments?:Claim[];
   product?: string; root?: string; build_base?: string;
@@ -15,7 +15,7 @@ export interface VerifiedInput {
 }
 export class InputVerificationError extends ReleaseDiagnosticError {}
 function validClaim(c: Claim, now: Date): boolean {
-  return c.statement.verdict === 'support' && c.validity.status === 'valid' && (!c.validity.expires_at || Date.parse(c.validity.expires_at) > now.getTime());
+  return c.statement.verdict === 'pass' && c.validity.status === 'valid' && (!c.validity.expires_at || Date.parse(c.validity.expires_at) > now.getTime());
 }
 async function usesSupersededManifest(records: RecordsKit, sources: RunDetail['run']['sources'], declared: string, verified: string): Promise<boolean> {
   const names = new Set<string>();
@@ -53,10 +53,10 @@ export async function inspectInput(by:Principal,id:string,d:ExecutorDefinition,r
  add('workflow.identity','冻结包的版本及摘要相符',detail?!!workflow&&`${workflow.pack.id}@${workflow.pack.version}`===detail.run.pack&&workflow.pack.digest===detail.run.pack_digest:null,[f('workflow.pack',detail?.run.pack,workflow?`${workflow.pack.id}@${workflow.pack.version}`:undefined,detail&&workflow?`${workflow.pack.id}@${workflow.pack.version}`===detail.run.pack:null),f('workflow.pack_digest',detail?.run.pack_digest,workflow?.pack.digest,detail&&workflow?workflow.pack.digest===detail.run.pack_digest:null)]);
  add('result.run','核验结果属于本运行',result?result.run===id:null,[f('result.run',id,result?.run,result?result.run===id:null)]);
  add('result.errors','核验结果没有未消除错误',result?result.errors.length===0:null,[f('result.errors',[],result?.errors,result?result.errors.length===0:null)]);
- add('result.partitions','所有条目都在交付分区',result?Object.entries(result.partitions).every(([key,list])=>key==='delivered'||list.length===0):null,Object.entries(result?.partitions??{}).filter(([key])=>key!=='delivered').map(([key,list])=>f('result.partitions.'+key,[],list,list.length===0)));
+ add('result.partitions','所有条目都在交付分区',result?Object.entries(result.partitions).every(([key,list])=>key==='accepted'||list.length===0):null,Object.entries(result?.partitions??{}).filter(([key])=>key!=='accepted').map(([key,list])=>f('result.partitions.'+key,[],list,list.length===0)));
  const projected=detail?.run.items.map(item=>item.id).sort();
  add('run.items','核验运行有明确的目标条目',detail?projected!.length>=1:null,[f('run.items.length','at_least_one',projected?.length,detail?projected!.length>=1:null)]);
- add('result.coverage','交付结果覆盖投影条目',result&&projected?canonicalize(projected)===canonicalize(result.partitions.delivered.map(item=>item.item).sort()):null,[f('result.partitions.delivered.items',projected,result?.partitions.delivered.map(item=>item.item).sort(),result&&projected?canonicalize(projected)===canonicalize(result.partitions.delivered.map(item=>item.item).sort()):null)]);
+ add('result.coverage','交付结果覆盖投影条目',result&&projected?canonicalize(projected)===canonicalize(result.partitions.accepted.map(item=>item.item).sort()):null,[f('result.partitions.accepted.items',projected,result?.partitions.accepted.map(item=>item.item).sort(),result&&projected?canonicalize(projected)===canonicalize(result.partitions.accepted.map(item=>item.item).sort()):null)]);
  const required=workflow?.requirements.filter(requirement=>requirement.required)??[];
  if(!workflow)add('requirements.available','必需要求项声明可读取',null);
  // Several items share one job (decision 104). A dispatch-observed dynamic layer is projected onto the verification item, so
@@ -66,28 +66,28 @@ export async function inspectInput(by:Principal,id:string,d:ExecutorDefinition,r
   add('run.items.dynamic','多条目核验运行的任务包没有派发观察的动态层',workflow?!dynamicObserved:null,[f('workflow.requirements.dynamic_dispatch',false,dynamicObserved,workflow?!dynamicObserved:null)]);
  }
  for(const [index,requirement] of required.entries()){
-  const values=requirement.target==='item'?result?.partitions.delivered.map(item=>item.requirements.find(row=>row.requirement===requirement.key)?.status):result?.cross_item.filter(claim=>claim.requirement===requirement.key);
+  const values=requirement.target==='item'?result?.partitions.accepted.map(item=>item.requirements.find(row=>row.requirement===requirement.key)?.status):result?.cross_item.filter(claim=>claim.requirement===requirement.key);
   const pass=!!values?.length&&(requirement.target==='item'?values.every(value=>value==='satisfied'):(values as Claim[]).every(claim=>validClaim(claim,now)));
   const fields=[f('workflow.requirements.'+workflow!.requirements.indexOf(requirement)+'.key',requirement.key,requirement.key,true)];
-  if(requirement.target==='item'&&result)for(const [itemIndex,item]of result.partitions.delivered.entries()){
+  if(requirement.target==='item'&&result)for(const [itemIndex,item]of result.partitions.accepted.entries()){
    const position=item.requirements.findIndex(row=>row.requirement===requirement.key),value=item.requirements[position];
-   fields.push(f('result.partitions.delivered.'+itemIndex+'.requirements'+(position>=0?'.'+position+'.status':''),'satisfied',value?.status,value?.status==='satisfied'));
+   fields.push(f('result.partitions.accepted.'+itemIndex+'.requirements'+(position>=0?'.'+position+'.status':''),'satisfied',value?.status,value?.status==='satisfied'));
   }else if(result)for(const claim of result.cross_item.filter(claim=>claim.requirement===requirement.key)){
    const position=result.cross_item.indexOf(claim);fields.push(f('result.cross_item.'+position+'.validity','valid_support',claim.validity,validClaim(claim,now)));
   }
-  add('requirements.'+index,requirement.target==='item'?'条目必需要求项满足':'运行必需要求项有有效支持主张',result?pass:null,fields);
+  add('requirements.'+index,requirement.target==='item'?'条目必需要求项满足':'运行必需要求项有有效通过主张',result?pass:null,fields);
  }
  const proofRequirement=required.find(requirement=>requirement.key===d.proof.requirement);
  add('proof.requirement','派发要求项是必需事实要求项',workflow?!!proofRequirement&&proofRequirement.accepted_producer==='fact':null,[f('proof.requirement',d.proof.requirement,proofRequirement?.key,workflow?!!proofRequirement:null),f('proof.requirement.accepted_producer','fact',proofRequirement?.accepted_producer,workflow?proofRequirement?.accepted_producer==='fact':null)]);
- const all=result?[...result.cross_item,...result.partitions.delivered.flatMap(item=>item.requirements.filter(row=>row.requirement===d.proof.requirement).flatMap(row=>row.claims))].filter(claim=>claim.requirement===d.proof.requirement):[];
- const facts=all.filter(claim=>claim.qualifier.nature==='fact'),functions=facts.filter(claim=>claim.warrant.producer==='function'),designated=functions.filter(claim=>claim.warrant.id===d.proof.warrant_id),claims=designated.filter(claim=>validClaim(claim,now));
- add('proof.claims.nature','存在对应的事实主张',result?facts.length>0:null,all.map((claim,index)=>f('proof.claims.'+index+'.qualifier.nature','fact',claim.qualifier.nature,claim.qualifier.nature==='fact')));
+ const all=result?[...result.cross_item,...result.partitions.accepted.flatMap(item=>item.requirements.filter(row=>row.requirement===d.proof.requirement).flatMap(row=>row.claims))].filter(claim=>claim.requirement===d.proof.requirement):[];
+ const facts=all.filter(claim=>claim.qualifier.epistemic==='verified'),functions=facts.filter(claim=>claim.warrant.producer==='function'),designated=functions.filter(claim=>claim.warrant.id===d.proof.warrant_id),claims=designated.filter(claim=>validClaim(claim,now));
+ add('proof.claims.epistemic','存在已确认的核验主张',result?facts.length>0:null,all.map((claim,index)=>f('proof.claims.'+index+'.qualifier.epistemic','verified',claim.qualifier.epistemic,claim.qualifier.epistemic==='verified')));
  add('proof.claims.producer','存在函数生产的核验事实',result?functions.length>0:null,facts.map((claim,index)=>f('proof.claims.'+index+'.warrant.producer','function',claim.warrant.producer,claim.warrant.producer==='function')));
  // The two identities are shown in plain only when they are one function of one pack in two versions: both are then the name the
  // executor itself declares with a version number. Every other identity stays a digest.
  add('proof.claims.warrant_id','核验函数身份等于执行器指定身份',result?designated.length>0:null,functions.length?functions.map((claim,index)=>f('proof.claims.'+index+'.warrant.id',d.proof.warrant_id,claim.warrant.id,claim.warrant.id===d.proof.warrant_id,versionsApart(d.proof.warrant_id,claim.warrant.id)?{expected:String(d.proof.warrant_id),actual:claim.warrant.id}:undefined)):[f('proof.claims.warrant.id',d.proof.warrant_id,undefined,false)]);
  // Without a fact of the designated function there is nothing whose validity or agreement could be judged: both stay unchecked.
- add('proof.claims.validity','指定核验事实支持且有效未过期',result&&designated.length?claims.length>0:null,designated.flatMap((claim,index)=>[f('proof.claims.'+index+'.statement.verdict','support',claim.statement.verdict,claim.statement.verdict==='support'),f('proof.claims.'+index+'.validity.status','valid',claim.validity.status,claim.validity.status==='valid'),f('proof.claims.'+index+'.validity.expires_at','after_now_or_absent',claim.validity.expires_at,!claim.validity.expires_at||Date.parse(claim.validity.expires_at)>now.getTime())]),result&&!designated.length?{blocked_by:'proof.claims.warrant_id'}:undefined);
+ add('proof.claims.validity','指定核验事实支持且有效未过期',result&&designated.length?claims.length>0:null,designated.flatMap((claim,index)=>[f('proof.claims.'+index+'.statement.verdict','pass',claim.statement.verdict,claim.statement.verdict==='pass'),f('proof.claims.'+index+'.validity.status','valid',claim.validity.status,claim.validity.status==='valid'),f('proof.claims.'+index+'.validity.expires_at','after_now_or_absent',claim.validity.expires_at,!claim.validity.expires_at||Date.parse(claim.validity.expires_at)>now.getTime())]),result&&!designated.length?{blocked_by:'proof.claims.warrant_id'}:undefined);
  const consistent=claims.length>0&&claims.every(claim=>canonicalize(claim.statement.data??null)===canonicalize(claims[0].statement.data??null));
  add('proof.claims.consistency','有效核验事实的数据相互一致',result&&claims.length?consistent:null,claims.flatMap((claim,index)=>releaseDifferences('proof.claims.'+index+'.statement.data',claims[0]?.statement.data,claim.statement.data)),result&&!claims.length?{blocked_by:designated.length?'proof.claims.validity':'proof.claims.warrant_id'}:undefined);
  const data=claims[0]?.statement.data,planRun=at(data,d.proof.plan_run),sha256=at(data,d.proof.sha256),ids=at(data,d.proof.items),target=at(data,d.proof.target),manifest=at(data,d.proof.manifest_sha256),build=at(data,d.proof.build),generator=at(data,d.proof.generator);
@@ -135,7 +135,7 @@ export async function inspectInput(by:Principal,id:string,d:ExecutorDefinition,r
  let buildBase:string|undefined;
  try{if(detail)buildBase=lockedBuildBase(detail.run);add('run.build_basis','锁定构建依据没有冲突',detail?true:null);}
  catch{add('run.build_basis','锁定构建依据没有冲突',false,[f('run.target_basis','unique_build_base',detail?.run.target_basis,false)]);}
- const judgments=result?.partitions.delivered.flatMap(item=>item.requirements.filter(requirement=>required.some(template=>template.key===requirement.requirement)).flatMap(requirement=>requirement.claims)).filter(claim=>claim.qualifier.nature==='judgment'&&claim.warrant.producer==='model'&&claim.statement.data?.judgment_source!==undefined)??[];
+ const judgments=result?.partitions.accepted.flatMap(item=>item.requirements.filter(requirement=>required.some(template=>template.key===requirement.requirement)).flatMap(requirement=>requirement.claims)).filter(claim=>claim.qualifier.epistemic==='model_judgment'&&claim.warrant.producer==='model'&&claim.statement.data?.judgment_source!==undefined)??[];
  if(judgments.length)add('proof.judgment_premises','模型判断前提绑定到当前提交且仍有效',judgments.every(claim=>claim.validity.status==='valid'&&(!claim.validity.expires_at||Date.parse(claim.validity.expires_at)>now.getTime())&&at(claim.statement.data,'/judgment_source/submission')===result?.submission&&claim.validity.bound.includes(result!.submission)&&claim.statement.data?.model===claim.warrant.id),judgments.flatMap((claim,index)=>[f('proof.judgment_premises.'+index+'.source',result?.submission,at(claim.statement.data,'/judgment_source/submission'),at(claim.statement.data,'/judgment_source/submission')===result?.submission),f('proof.judgment_premises.'+index+'.validity.status','valid',claim.validity.status,claim.validity.status==='valid'),f('proof.judgment_premises.'+index+'.validity.expires_at','after_now_or_absent',claim.validity.expires_at,!claim.validity.expires_at||Date.parse(claim.validity.expires_at)>now.getTime()),f('proof.judgment_premises.'+index+'.validity.bound',result?.submission,claim.validity.bound,!!result&&claim.validity.bound.includes(result.submission)),f('proof.judgment_premises.'+index+'.model',claim.warrant.id,claim.statement.data?.model,claim.statement.data?.model===claim.warrant.id)]));
  if(trace.checks.some(check=>check.satisfied!==true)||!detail||!owner||!result)return {checks:trace.checks};
  return {checks:trace.checks,input:{...(judgments.length?{judgments}:{}),...(buildBase?{build_base:buildBase}:{}),...(detail.run.product?{product:detail.run.product}:{}),...(detail.run.root?{root:detail.run.root}:{}),run:id,plan_run:planRun as string,user:owner.id,lineage:ancestors.at(-1)!,ancestors,item:detail.run.items[0].id,items:ids as string[],sha256:sha256 as string,target:target as string,manifest_sha256:manifest as string,build:build as string,generator,result:detail.latest!.record}};

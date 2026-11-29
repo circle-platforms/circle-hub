@@ -53,14 +53,20 @@ test('all nine member areas use one three-column shell, the ordered navigation a
   }
 });
 
-test('运行状况 is the tenth place, listed for administrators only', () => {
+test('运行状况, Bot 管理 and 组件 are listed for administrators only', () => {
   const admin = { name: '合成管理员', role: '管理员', admin: true };
   const nav = (user: typeof admin, active: NavKey) => elements(bodyOf(page({ title: '合成页面', active, user, csrf: 'synthetic-csrf' }, html`<p>合成内容</p>`).text)).filter((el) => has(el, 'ch-nav-item'));
   const places = nav(admin, 'health');
-  assert.deepEqual(places.map(text), ['总览', '任务', '知识库', '工作流', '技能', '连接', '团队', '记录', '设置', '运行状况']);
+  assert.deepEqual(places.map(text), ['总览', '任务', '知识库', '工作流', '技能', '连接', '团队', '记录', '设置', '运行状况', 'Bot 管理', '组件']);
   assert.equal(attr(places[9], 'href'), '/console/health');
   assert.equal(attr(places[9], 'aria-current'), 'page');
+  assert.equal(attr(places[10], 'href'), '/console/bot');
+  assert.equal(attr(places[11], 'href'), '/console/components');
+  assert.equal(attr(places[11], 'aria-current'), undefined);
+  assert.equal(attr(nav(admin, 'components')[11], 'aria-current'), 'page');
   assert.ok(!nav(member, 'settings').map(text).includes('运行状况'));
+  assert.ok(!nav(member, 'settings').map(text).includes('Bot 管理'));
+  assert.ok(!nav(member, 'settings').map(text).includes('组件'));
 });
 
 test('pre-sign-in pages are single panels without navigation, account content or layout slots', () => {

@@ -35,7 +35,7 @@ node scripts/real/convert/runtime-profile.ts <填写后的配置> <清单> <合�
 node scripts/real/convert/auto-cases.ts <脑图原件> --out <暂存目录> [--case-rule marked] [--profile <运行环境配置>] [--autoids <逗号分隔的编号>]
 ```
 
-先调用包公开的 normalizeMindmap，再用核心 KityMinder 解析后直接调用包的 extractCases，case_rule 默认 marked，也可显式 tagged，必须与计划运行一致。不给 `--autoids` 时，只选 auto 文字恰好为 YES 的五个，保留文档次序；不是五个则报实际数量并停止。给了 `--autoids` 就只选这些编号：每个都必须在 auto 正好为 YES 的集合里、与原件文字精确相等、互不重复，数量必须是 5；输出仍按文档次序，不按参数里的次序，并在 auto-cases.json 记下「选择来源：集成者显式列出」。缺失、重复或不精确的 autoid 拒绝。输出 auto-cases.json 含规则、编号列表及规整前后摘要，标准输出仅个数、变换条数和摘要。集成者先只读确认脑图是否已有平台文档号，再按任务页绑定；本脚本不猜文档号、不上传。
+先调用 `mindmap-format` 公开的 `normalizeMindmap`，再用 `kityminderParser` 解析后直接调用 `readMindmapCases`，`case_rule` 默认 marked，也可显式 tagged，必须与计划运行一致。不给 `--autoids` 时，只选 auto 文字恰好为 YES 的五个，保留文档次序；不是五个则报实际数量并停止。给了 `--autoids` 就只选这些编号：每个都必须在 auto 正好为 YES 的集合里、与原件文字精确相等、互不重复，数量必须是 5；输出仍按文档次序，不按参数里的次序，并在 auto-cases.json 记下「选择来源：集成者显式列出」。缺失、重复或不精确的 autoid 拒绝。输出 auto-cases.json 含规则、编号列表及规整前后摘要，标准输出仅个数、变换条数和摘要。集成者先只读确认脑图是否已有平台文档号，再按任务页绑定；本脚本不猜文档号、不上传。
 
 输入必须是 KityMinder JSON，或本工具两种规整能还原成它的原件（文件头两个 U+FFFF、单元素数组包装）。敏捷平台的原始应答信封 `{code,msg,data}` 不能解包：解包 data 不在这两种变换里。Hub 的敏捷平台系统包对 `agile:mindmap` 另存了 content 制品，那才是内层 KityMinder JSON。应当喂 content 制品，不要喂 original。`circle-hub original list` 只列出读取时收到的 original，导不出 content 这个名字。先让资源读出制品摘要，再按摘要导出：
 
@@ -93,7 +93,7 @@ CLI 必须指向待验收的同一部署，管理员身份由集成者按现有 
 
 用例选择与计划运行同一抽取规则：任何抽取用例含不精确数值编号即拒绝；每个入选编号必须在全部抽取用例中只出现一次，不只比五个 YES。传 --profile 时按同份配置的 workbook.autoid_pattern 核对入选编号；未提供配置时不声称核过网关的编号位数，集成者在计划前应带同份配置重跑。
 
-原脑图先走同一份 normalize-mindmap.ts 的公开规整：仅去掉头部两个 U+FFFF、转换单元素数组包装。选用例使用 case-source.normalized.json 那份字节，仅作本工具的私有核对副本；另存变换说明及规整前后摘要。交给 Circle 的是原始导出文件，由 Circle 按 SKILL 运行 normalize-mindmap.ts；集成者把 Circle 输出的 before_sha256 与本工具 sha256、after_sha256 与 normalized_sha256 逐项比较，一致后在上传说明保留原件摘要和“客户端规整”说明。不要把本工具的规整副本当原始输入交给 Circle，否则会丢失原件摘要和变换说明。屏幕只加变换条数和规整摘要，不显示原件内容；无法规整时明确要求补取原件并重跑该工具。
+原脑图先走同一份 `mindmap-format` 的公开规整：仅去掉头部两个 U+FFFF、转换单元素数组包装。选用例使用 case-source.normalized.json 那份字节，仅作本工具的私有核对副本；另存变换说明及规整前后摘要。交给 Circle 的是原始导出文件，由 Circle 按 SKILL 运行 `mindmap-format` `read-mindmap.ts`（`file --normalize-out`）；集成者把 Circle 输出的 before_sha256 与本工具 sha256、after_sha256 与 normalized_sha256 逐项比较，一致后在上传说明保留原件摘要和“客户端规整”说明。不要把本工具的规整副本当原始输入交给 Circle，否则会丢失原件摘要和变换说明。屏幕只加变换条数和规整摘要，不显示原件内容；无法规整时明确要求补取原件并重跑该工具。
 
 解析器拒绝时逐项打印安全字段指针、固定问题类别和下一步，原始问题消息里的源值不进屏幕。源自动化测试环境标识仅转小写仍不合清单格式时，管理员可显式给 --bed-name（1–64 位小写字母、数字、连字符）；不自动删扩展名或改符号。topology-accounting.json 私有保存原标识、清单标识及是否显式映射，供管理员核对执行器和清单；原观察的两个摘要不受映射影响。输入文件不可读、JSON 损坏和暂存输出已存在也分别指明补件、重导出或更换新目录的动作。
 

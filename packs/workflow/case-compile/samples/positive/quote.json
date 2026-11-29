@@ -17,7 +17,7 @@
   },
   "expect": [
     {
-      "verdict": "support",
+      "verdict": "pass",
       "item": "doc-1:c-1",
       "tier": "blocking"
     }

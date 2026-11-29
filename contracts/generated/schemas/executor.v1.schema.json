@@ -1091,14 +1091,14 @@
                   "unknown"
                 ]
               },
-              "dynamic_terminal": {
+              "verdict": {
                 "type": "string",
                 "enum": [
+                  "none",
                   "pass",
+                  "inconc",
                   "fail",
-                  "no_verdict",
-                  "not_run",
-                  "incomplete"
+                  "error"
                 ]
               }
             },
@@ -1206,11 +1206,11 @@
           "additionalProperties": {
             "type": "string",
             "enum": [
+              "none",
               "pass",
+              "inconc",
               "fail",
-              "no_verdict",
-              "not_run",
-              "incomplete"
+              "error"
             ]
           }
         }

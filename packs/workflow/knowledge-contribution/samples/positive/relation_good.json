@@ -35,10 +35,10 @@
   },
   "expect": [
     {
-      "verdict": "support"
+      "verdict": "pass"
     },
     {
-      "verdict": "support"
+      "verdict": "pass"
     }
   ]
 }

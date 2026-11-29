@@ -38,9 +38,10 @@ import type { TestRecordsKit } from '../testing/records.ts';
 import { openAssemblyRuntimeRecords } from './assemble/testing-runtime-records.ts';
 import type { HubApp, ServerDeps } from './api.ts';
 import { createApp } from './app.ts';
+import { followDependencies } from './publication-follow.ts';
 import { removeTree } from './assemble/files.ts';
 import type { LeaseService } from '../leases/service.ts';
-import { assembleHub, type AssembledHub } from './assemble/hub.ts';
+import { assembleHub, type AssembledHub, type AssemblyOptions } from './assemble/hub.ts';
 import type { ClientOptions, TestMcpClient, TestUser, ToolCallResult } from './testing.ts';
 import { SYNTHETIC_CONSOLE_PASSWORD, registerTestConsoleAccount } from './testing.ts';
 
@@ -56,6 +57,7 @@ export interface TestHubOptions {
   postgres?: TemporaryPostgres;
   now?: () => Date;
   limits?: Partial<Limits>;
+  minCircleVersion?: string;
   /** Code root whose release.json /healthz names; default a directory without one. */
   codeRoot?: string;
   /**
@@ -84,6 +86,8 @@ export interface TestHubOptions {
   webdav?: Record<string, string>;
   /** Pack functions under sandbox-exec; default where it is available (synthetic tests may run without it). */
   requireOsIsolation?: boolean;
+  /** The components the Hub hosts (AssemblyOptions.components): by default the ones an installed Hub brings up; `false` for none. */
+  components?: AssemblyOptions['components'];
 }
 
 export interface TestStubs {
@@ -237,6 +241,7 @@ export async function createTestHub(options: TestHubOptions = {}): Promise<TestH
       logDir: join(records.dataDir, 'logs'),
       host: '127.0.0.1',
       port: 0,
+      ...(options.minCircleVersion !== undefined ? { minCircleVersion: options.minCircleVersion } : {}),
       database: records.database,
       limits: { ...records.config.limits },
     };
@@ -249,6 +254,7 @@ export async function createTestHub(options: TestHubOptions = {}): Promise<TestH
       ...(options.now === undefined ? {} : { now: options.now }),
       log: (line) => logs.push(line),
       resourceCacheMs: 0,
+      ...(options.components === undefined ? {} : { components: options.components }),
       // Outside the records' data directory, which records remove without unlocking read-only trees.
       extractDir: join(scratch, 'extracted'),
     });
@@ -269,6 +275,11 @@ export async function createTestHub(options: TestHubOptions = {}): Promise<TestH
       }
       if (outcome.version.kind === 'product' && publish.activate !== false && !(await hub.registry.isActive(outcome.version.id))) {
         await hub.registry.activate(admin.principal, outcome.version.id);
+      }
+      // As `circle-hub pack publish` does (decision 204): the generic skills a workflow depends on are installed with it.
+      if (outcome.version.kind === 'workflow') {
+        const opened = await hub.registry.open(outcome.version.digest);
+        if (opened !== null) await followDependencies(hub.registry, opened, admin.principal);
       }
       return outcome.version;
     };

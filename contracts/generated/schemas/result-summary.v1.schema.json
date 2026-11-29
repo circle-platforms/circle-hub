@@ -30,24 +30,97 @@
     "statistics": {
       "type": "object",
       "properties": {
-        "result": {
+        "phase": {
           "type": "string",
           "enum": [
-            "passed",
-            "delivered_pending",
-            "delivered_unsatisfied",
-            "rejected",
-            "incomplete",
-            "held",
             "awaiting",
+            "held",
+            "completed",
             "abandoned"
           ]
+        },
+        "disposition": {
+          "type": "string",
+          "enum": [
+            "accepted",
+            "rejected",
+            "quarantined",
+            "pending"
+          ]
+        },
+        "summary": {
+          "type": "object",
+          "properties": {
+            "verdict": {
+              "type": "string",
+              "enum": [
+                "none",
+                "pass",
+                "inconc",
+                "fail",
+                "error"
+              ]
+            },
+            "counts": {
+              "type": "object",
+              "properties": {
+                "none": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "pass": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "inconc": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "fail": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "error": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "none",
+                "pass",
+                "inconc",
+                "fail",
+                "error"
+              ],
+              "additionalProperties": false
+            },
+            "confirmed": {
+              "type": "boolean"
+            },
+            "unconfirmed_judgments": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "verdict",
+            "counts",
+            "confirmed",
+            "unconfirmed_judgments"
+          ],
+          "additionalProperties": false
         },
         "pending": {
           "type": "integer",
           "minimum": 0,
           "maximum": 9007199254740991,
-          "description": "delivered requirements still pending or with an unknown terminal"
+          "description": "accepted requirements still inconclusive, none, or unconfirmed"
         },
         "checks": {
           "type": "array",
@@ -61,28 +134,14 @@
                   "dynamic"
                 ]
               },
-              "terminal": {
-                "anyOf": [
-                  {
-                    "type": "string",
-                    "enum": [
-                      "pass",
-                      "violation",
-                      "judgment",
-                      "unchecked",
-                      "incomplete"
-                    ]
-                  },
-                  {
-                    "type": "string",
-                    "enum": [
-                      "pass",
-                      "fail",
-                      "no_verdict",
-                      "not_run",
-                      "incomplete"
-                    ]
-                  }
+              "verdict": {
+                "type": "string",
+                "enum": [
+                  "none",
+                  "pass",
+                  "inconc",
+                  "fail",
+                  "error"
                 ]
               },
               "unknown": {
@@ -96,7 +155,7 @@
             },
             "required": [
               "layer",
-              "terminal",
+              "verdict",
               "unknown",
               "count"
             ],
@@ -141,7 +200,8 @@
         }
       },
       "required": [
-        "result",
+        "phase",
+        "summary",
         "pending",
         "checks",
         "blockers"

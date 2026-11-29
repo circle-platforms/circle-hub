@@ -69,7 +69,7 @@ describe('createTestHub', () => {
     const client = await hub.client(alice.token, { sessionId: 'smoke-session-1' });
     const listed = await client.call('list_task_packs');
     assert.equal(listed.isError, false);
-    assert.deepEqual((listed.structuredContent.packs as { pack: string }[]).map((p) => p.pack).sort(), [`${REVIEW_PACK}@1.0.0`,...await Promise.all(['html-format','hub-observability','mindmap-format','workbook-format','xml-format'].map(async id=>id+'@'+await repositorySkillVersion(id)))].sort());
+    assert.deepEqual((listed.structuredContent.packs as { pack: string }[]).map((p) => p.pack).sort(), [`${REVIEW_PACK}@1.0.0`,...await Promise.all(['html-format','hub-doc','hub-observability','mindmap-format','workbook-format','xml-format'].map(async id=>id+'@'+await repositorySkillVersion(id)))].sort());
     assert.equal(listed.content.length, 2, 'reader text followed by model references');
     assert.ok(listed.content.every(block => block.type === 'text'));
     assert.match(listed.content[0].text ?? '', /合成用例检查/);
@@ -211,10 +211,10 @@ describe('createTestHub', () => {
   });
 
   test('the four reasons a pack cannot be used are said in one sentence by start_run, list_task_packs and the local-tools download, each ending with where the usable ones are listed', async (t) => {
-    // One name never published, a workflow pack retired, a skill pack published and not installed, a workflow pack not assigned.
+    // One name never published, a historical revoked workflow pack, a skill pack published and not installed, a workflow pack not assigned.
     const hub = await createTestHub({ postgres, repositoryPacks: false, xmlSkill: false, packs: [packs.review, locate, packs.xml], stubs: false });
     t.after(() => hub.close());
-    await hub.hub.registry.retire(hub.admin.principal, LOCATE_PACK, '1.0.0');
+    await hub.records.authorizations.revoke(hub.admin.principal, { permission: 'publish', subject: hub.admin.user.id, object: `${LOCATE_PACK}@1.0.0`, note: '历史退役记录' });
     const bob = await hub.createUser('乙');
     const client = await hub.client(bob.token, { sessionId: 'same-words-1' });
     t.after(() => client.close());
@@ -241,6 +241,26 @@ describe('createTestHub', () => {
       said.add(sentence);
     }
     assert.equal(said.size, 4, 'one sentence for each fact');
+  });
+
+  test('an enabled secondary administrator reads list_task_packs, local-tools and starts runs without assignment, while withdrawn stays absent (R01 R[1])', async (t) => {
+    const hub = await createTestHub({ postgres, repositoryPacks: false, packs: [packs.review, locate], stubs: false });
+    t.after(() => hub.close());
+    await hub.records.authorizations.revoke(hub.admin.principal, { permission: 'publish', subject: hub.admin.user.id, object: `${LOCATE_PACK}@1.0.0`, note: '历史退役记录' });
+    const admin2 = await hub.createUser('管理员乙', 'admin');
+    const client = await hub.client(admin2.token, { sessionId: 'admin-default-1' });
+    t.after(() => client.close());
+    const listed = await client.call('list_task_packs', { kind: 'workflow' });
+    assert.equal(listed.isError, false);
+    assert.deepEqual((listed.structuredContent.packs as { id: string }[]).map((p) => p.id), [REVIEW_PACK]);
+    const started = await client.call('start_run', { pack: REVIEW_PACK, inputs: { map: { reference: `src:${'a'.repeat(64)}` } } });
+    assert.ok(!JSON.stringify(started).includes('未获授权') && !JSON.stringify(started).includes('SOURCE_NOT_PERMITTED'));
+    const download = await fetch(`${hub.url}/local-tools/${REVIEW_PACK}@1.0.0`, { headers: { authorization: `Bearer ${admin2.token}` } });
+    assert.notEqual(download.status, 403);
+    assert.ok(!(await download.text()).includes('未获授权'));
+    const withdrawn = await client.call('list_task_packs', { pack_id: LOCATE_PACK });
+    assert.equal(withdrawn.isError, true);
+    assert.match(withdrawn.content[0]?.text ?? '', /^不存在：/);
   });
 
   test('by default the repository\'s packs are published with product packs activated; publishPack and knowledgeSync work on them', async (t) => {

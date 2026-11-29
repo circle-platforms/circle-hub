@@ -585,8 +585,18 @@ export function searchProject(input: unknown): unknown {
   const cut = total > documents.length;
   // Roots whose trees were not read were not listed: the result is incomplete, never "no such document".
   const unread = unreadRoots(reads, settings);
+  const aggregate = reads[treeId(ROOTS_KEY)];
+  const aggregateContent = isRecord(aggregate?.content) ? aggregate.content : null;
+  const searchedRoots: Array<{ id: string; title: string | null }> = Array.isArray(aggregateContent?.roots)
+    ? aggregateContent.roots.filter((r): r is { id: string; title?: string | null } => isRecord(r) && typeof r.id === 'string').map((r) => ({ id: r.id, title: typeof r.title === 'string' ? r.title : null }))
+    : roots.map((id) => {
+        const treeContent = reads[treeId(id)]?.content;
+        const rootNode = isRecord(treeContent) && isRecord(treeContent.root) ? treeContent.root : null;
+        return { id, title: rootNode ? labelOf(rootNode as TreeNode) : null };
+      });
+  const rootLabels = searchedRoots.map((r) => (r.title ? `${r.title}（${r.id}）` : r.id));
   const note = [
-    '关键词检索已退役（所有者裁定 U19/U20，2026-10-24）：本读法不按标题打分选文档，也不读任何文档正文；检索词只作披露，不作输入或查全依据。',
+    `敏捷测试平台脑图目录检索（检索词：${terms.join('、') || '无'}；已查询根：${rootLabels.join('、') || '无'}）：关键词检索已退役（所有者裁定 U19/U20，2026-10-24），本读法不按标题打分选文档，也不读任何文档正文；检索词只作披露，不作输入或查全依据。`,
     '缺的事实：这次要判断的来源身份。下一步：作者用 agile:mindmap:<文档编号> 或 agile:case:<文档编号> 按下面列出的编号显式读取，或由模型带逐字引文提出候选并经 Hub 核验。',
     ...(unread.length > 0 ? [`${unreadNote(unread, settings)}，这些根没有列出`] : []),
     ...(cut ? [`文档超过 ${SEARCH_LISTING_LIMIT} 份，其余没有列出；下一步用 agile:tree:<根> 读法取完整清单`] : []),
@@ -597,6 +607,8 @@ export function searchProject(input: unknown): unknown {
         name: 'content',
         media_type: 'application/json',
         json: {
+          platform: '敏捷测试平台',
+          searched_roots: searchedRoots,
           terms,
           terms_used: false,
           documents: documents.map((doc) => ({ id: doc.id, title: doc.title, ancestors: doc.ancestors, root: doc.root })),
@@ -607,7 +619,7 @@ export function searchProject(input: unknown): unknown {
           ...(cut ? { cut: true } : {}),
         },
       },
-      { name: 'meta', media_type: 'application/json', json: { title: `配置的根里的文档清单（检索词只作披露）：${terms.join('、')}`, terms, terms_used: false, documents: documents.length, selection: 'retired', ...(unread.length > 0 ? { unread: unread.length } : {}) } },
+      { name: 'meta', media_type: 'application/json', json: { title: `敏捷测试平台配置根（${rootLabels.join('、') || '无'}）里的文档清单（检索词只作披露）：${terms.join('、')}`, platform: '敏捷测试平台', searched_roots: searchedRoots, terms, terms_used: false, documents: documents.length, selection: 'retired', ...(unread.length > 0 ? { unread: unread.length } : {}) } },
     ],
     ...(unread.length > 0 ? { complete: false } : {}),
     note,

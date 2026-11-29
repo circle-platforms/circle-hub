@@ -31,11 +31,31 @@ import {
   type PlumbKeyRequestResponse,
   type PlumbModelsResponse,
   type PlumbNormalizedAnswer,
+  type PlumbResilienceHooks,
   type PlumbStatusResponse,
   type PlumbSystemOneRequest,
   type PlumbTiming,
   type PlumbWakeResponse,
 } from './types.ts';
+
+function httpErr(
+  category: CallErrorCategory,
+  code: string,
+  fact: string,
+  nextAction: string,
+  opts: { status?: number; retryable?: boolean; retryAfterMs?: number | null; requestId?: string; cause?: unknown } = {},
+): PlumbHttpError {
+  return new PlumbHttpError({
+    message: formatPlumbCallError(category, fact, nextAction),
+    status: opts.status ?? 0,
+    code,
+    retryable: opts.retryable ?? false,
+    retryAfterMs: opts.retryAfterMs ?? null,
+    category,
+    requestId: opts.requestId,
+    cause: opts.cause,
+  });
+}
 
 const DEFAULT_TIMEOUT_MS = 120_000;
 const DEFAULT_WAKE_TIMEOUT_MS = 720_000;
@@ -398,6 +418,7 @@ export class PlumbClient {
   private readonly maxBodyBytes: number;
   private readonly userAgent: string;
   private readonly timing: PlumbTiming;
+  private readonly resilience?: PlumbResilienceHooks;
   private readonly limiter: AsyncLimiter;
   private readonly cache: PlumbDiskCache | null;
   private readonly auditOut?: string;
@@ -415,6 +436,7 @@ export class PlumbClient {
     this.maxBodyBytes = config.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
     this.userAgent = config.userAgent ?? 'circle-hub-plumb-client/1.0.0';
     this.timing = config.timing ?? DEFAULT_PLUMB_TIMING;
+    this.resilience = config.resilience;
     this.limiter = new AsyncLimiter(
       config.maxConcurrent ?? DEFAULT_MAX_CONCURRENT,
       config.maxRpm ?? DEFAULT_MAX_RPM,
@@ -442,6 +464,7 @@ export class PlumbClient {
       maxBodyBytes: overrides.maxBodyBytes,
       userAgent: overrides.userAgent,
       timing: overrides.timing,
+      resilience: overrides.resilience,
     };
   }
 
@@ -484,14 +507,7 @@ export class PlumbClient {
     if (params.body !== undefined) {
       bodyBytes = Buffer.from(params.body, 'utf8');
       if (bodyBytes.byteLength > this.maxBodyBytes) {
-        throw new PlumbHttpError({
-          message: formatPlumbCallError('参数无效', `请求体 ${bodyBytes.byteLength} 字节超出上限 ${this.maxBodyBytes} 字节`, '请拆分题目或缩减上下文后重试'),
-          status: 413,
-          code: 'request_too_large',
-          retryable: false,
-          retryAfterMs: null,
-          category: '参数无效',
-        });
+        throw httpErr('参数无效', 'request_too_large', `请求体 ${bodyBytes.byteLength} 字节超出上限 ${this.maxBodyBytes} 字节`, '请拆分题目或缩减上下文后重试', { status: 413 });
       }
       headers['Content-Type'] = 'application/json; charset=utf-8';
       headers['Content-Length'] = String(bodyBytes.byteLength);
@@ -529,36 +545,14 @@ export class PlumbClient {
           if (!sock || typeof sock.getPeerCertificate !== 'function' || !peerChainMatchesFingerprint(sock, caSha, caPem)) {
             res.resume();
             req.destroy();
-            done(() =>
-              reject(
-                new PlumbHttpError({
-                  message: formatPlumbCallError('无权限', '网关 TLS 证书链路指纹与预设 --ca-sha256 不匹配', '请核对网关证书后再连接'),
-                  status: 0,
-                  code: 'ca_fingerprint_mismatch',
-                  retryable: false,
-                  retryAfterMs: null,
-                  category: '无权限',
-                }),
-              ),
-            );
+            done(() => reject(httpErr('无权限', 'ca_fingerprint_mismatch', '网关 TLS 证书链路指纹与预设 --ca-sha256 不匹配', '请核对网关证书后再连接')));
             return;
           }
         }
         const status = res.statusCode ?? 0;
         if (status >= 300 && status < 400) {
           res.resume();
-          done(() =>
-            reject(
-              new PlumbHttpError({
-                message: formatPlumbCallError('暂时不可用', `网关返回重定向状态 ${status}，客户端拒绝跨源跟踪`, '请直接配置最终 HTTPS 地址'),
-                status,
-                code: 'redirect_refused',
-                retryable: false,
-                retryAfterMs: null,
-                category: '暂时不可用',
-              }),
-            ),
-          );
+          done(() => reject(httpErr('暂时不可用', 'redirect_refused', `网关返回重定向状态 ${status}，客户端拒绝跨源跟踪`, '请直接配置最终 HTTPS 地址', { status })));
           return;
         }
         const chunks: Buffer[] = [];
@@ -568,18 +562,7 @@ export class PlumbClient {
           if (totalBytes > MAX_RESPONSE_BYTES) {
             res.destroy();
             req.destroy();
-            done(() =>
-              reject(
-                new PlumbHttpError({
-                  message: formatPlumbCallError('暂时不可用', '网关响应体超过 16 MiB 上限', '请缩小批处理规模后重试'),
-                  status: 502,
-                  code: 'response_too_large',
-                  retryable: false,
-                  retryAfterMs: null,
-                  category: '暂时不可用',
-                }),
-              ),
-            );
+            done(() => reject(httpErr('暂时不可用', 'response_too_large', '网关响应体超过 16 MiB 上限', '请缩小批处理规模后重试', { status: 502 })));
             return;
           }
           chunks.push(chunk);
@@ -588,40 +571,13 @@ export class PlumbClient {
           done(() => resolve({ status, headers: res.headers, body: Buffer.concat(chunks).toString('utf8') }));
         });
         res.on('error', (error) => {
-          done(() =>
-            reject(
-              new PlumbHttpError({
-                message: formatPlumbCallError('暂时不可用', `读取网关响应失败（${redactSecret(error.message, [this.apiKey])}）`, '请确认网关连接状态后再试'),
-                status: 0,
-                code: (error as NodeJS.ErrnoException).code ?? 'stream_error',
-                retryable: params.method === 'GET',
-                retryAfterMs: null,
-                category: '暂时不可用',
-                cause: error,
-              }),
-            ),
-          );
+          done(() => reject(httpErr('暂时不可用', (error as NodeJS.ErrnoException).code ?? 'stream_error', `读取网关响应失败（${redactSecret(error.message, [this.apiKey])}）`, '请确认网关连接状态后再试', { retryable: params.method === 'GET', cause: error })));
         });
       });
 
       req.on('timeout', () => {
         req.destroy();
-        done(() =>
-          reject(
-            new PlumbHttpError({
-              message: formatPlumbCallError(
-                '暂时不可用',
-                `Plumb 请求超时（${timeoutMs} ms，方法 ${params.method}）`,
-                params.method === 'POST' ? '禁止自动重发 POST，请先确认服务端状态再手动重试' : '请确认网关网络可达后重试',
-              ),
-              status: 504,
-              code: 'timeout',
-              retryable: params.method === 'GET',
-              retryAfterMs: null,
-              category: '暂时不可用',
-            }),
-          ),
-        );
+        done(() => reject(httpErr('暂时不可用', 'timeout', `Plumb 请求超时（${timeoutMs} ms，方法 ${params.method}）`, params.method === 'POST' ? '禁止自动重发 POST，请先确认服务端状态再手动重试' : '请确认网关网络可达后重试', { status: 504, retryable: params.method === 'GET' })));
       });
 
       req.on('error', (error) => {
@@ -636,19 +592,7 @@ export class PlumbClient {
           : params.method === 'POST'
             ? 'POST 失败不自动重发；请先排查网关可达性后再决定是否重试'
             : '请确认网关地址与网络连通后重试';
-        done(() =>
-          reject(
-            new PlumbHttpError({
-              message: formatPlumbCallError(category, safeFact, nextAction),
-              status: 0,
-              code: errno,
-              retryable: params.method === 'GET' && !isTlsFailure,
-              retryAfterMs: null,
-              category,
-              cause: error,
-            }),
-          ),
-        );
+        done(() => reject(httpErr(category, errno, safeFact, nextAction, { retryable: params.method === 'GET' && !isTlsFailure, cause: error })));
       });
 
       if (bodyBytes !== undefined) req.write(bodyBytes);
@@ -669,6 +613,12 @@ export class PlumbClient {
     const maxAttempts = params.method === 'GET' ? 4 : 3;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      if (this.resilience?.breaker) {
+        const gate = this.resilience.breaker.allowRequest(this.baseOrigin);
+        if (!gate.allowed) {
+          throw httpErr('暂时不可用', 'circuit_open', gate.reason, `请等待 ${Math.ceil(gate.retryAfterMs / 1000)} 秒冷却后重试`, { retryAfterMs: gate.retryAfterMs });
+        }
+      }
       let resp: { status: number; headers: http.IncomingHttpHeaders; body: string };
       try {
         resp = await this.limiter.run(() =>
@@ -683,32 +633,31 @@ export class PlumbClient {
         );
       } catch (error) {
         if (error instanceof PlumbHttpError && params.method === 'GET' && error.retryable && attempt < maxAttempts) {
-          const delayMs = GET_BACKOFF_MS[Math.min(attempt - 1, GET_BACKOFF_MS.length - 1)];
+          this.resilience?.breaker?.recordFailure(this.baseOrigin, error.code);
+          const delayMs = this.resilience?.computeDelayMs?.(attempt - 1, null, this.timing.now())
+            ?? GET_BACKOFF_MS[Math.min(attempt - 1, GET_BACKOFF_MS.length - 1)];
           await this.timing.pause(delayMs);
           continue;
+        }
+        if (error instanceof PlumbHttpError && error.category === '暂时不可用') {
+          this.resilience?.breaker?.recordFailure(this.baseOrigin, error.code);
         }
         throw error;
       }
 
       if (resp.status >= 200 && resp.status < 300) {
+        this.resilience?.breaker?.recordSuccess(this.baseOrigin);
         try {
           return JSON.parse(resp.body) as T;
         } catch {
-          throw new PlumbHttpError({
-            message: formatPlumbCallError('暂时不可用', '网关返回非 JSON 成功响应', '请核对网关健康检查接口'),
-            status: resp.status,
-            code: 'invalid_json',
-            retryable: false,
-            retryAfterMs: null,
-            category: '暂时不可用',
-          });
+          throw httpErr('暂时不可用', 'invalid_json', '网关返回非 JSON 成功响应', '请核对网关健康检查接口', { status: resp.status });
         }
       }
 
       let errCode = `http_${resp.status}`;
       let errMsg = `HTTP ${resp.status}`;
       let reqId: string | undefined;
-      let retryAfterMs = parseRetryAfterMs(resp.headers['retry-after'], this.timing.now());
+      let retryAfterMs = (this.resilience?.parseRetryAfterMs ?? parseRetryAfterMs)(resp.headers['retry-after'], this.timing.now());
       try {
         const parsed = JSON.parse(resp.body) as Record<string, unknown>;
         const errObj = typeof parsed.error === 'object' && parsed.error !== null ? (parsed.error as Record<string, unknown>) : parsed;
@@ -723,12 +672,15 @@ export class PlumbClient {
         errMsg = redactSecret(resp.body.slice(0, 240) || errMsg, [this.apiKey]);
       }
 
+      const retryClass = this.resilience?.classifyStatus?.(resp.status);
       const isPostRateLimit = params.method === 'POST' && resp.status === 429;
-      const isGetTransient = params.method === 'GET' && (resp.status === 429 || resp.status === 503);
-      const canRetry = (isGetTransient || isPostRateLimit) && attempt < maxAttempts;
-      if (canRetry) {
+      const isGetTransient = params.method === 'GET' && (retryClass ? retryClass === 'retry' : (resp.status === 429 || resp.status === 503));
+      if (isGetTransient || isPostRateLimit || resp.status >= 500) {
+        this.resilience?.breaker?.recordFailure(this.baseOrigin, errCode);
+      }
+      if ((isGetTransient || isPostRateLimit) && attempt < maxAttempts) {
         const fallbackWait = GET_BACKOFF_MS[Math.min(attempt - 1, GET_BACKOFF_MS.length - 1)];
-        const waitMs = retryAfterMs ?? fallbackWait;
+        const waitMs = (this.resilience?.computeDelayMs?.(attempt - 1, retryAfterMs, this.timing.now()) ?? retryAfterMs) ?? fallbackWait;
         if (params.method === 'GET' || waitMs <= MAX_POST_RATE_LIMIT_WAIT_MS) {
           await this.timing.pause(waitMs);
           continue;
@@ -736,13 +688,10 @@ export class PlumbClient {
       }
 
       const category = categoryForStatus(resp.status, errCode);
-      throw new PlumbHttpError({
-        message: formatPlumbCallError(category, `Plumb 网关拒绝（${resp.status} ${errCode}）：${errMsg}`, nextActionForError(resp.status, errCode, params.duringWake === true)),
+      throw httpErr(category, errCode, `Plumb 网关拒绝（${resp.status} ${errCode}）：${errMsg}`, nextActionForError(resp.status, errCode, params.duringWake === true), {
         status: resp.status,
-        code: errCode,
         retryable: resp.status === 429 || errCode === 'backend_down' || errCode === 'backend_busy',
         retryAfterMs,
-        category,
         requestId: reqId,
       });
     }
@@ -808,14 +757,7 @@ export class PlumbClient {
       const current = await this.readStatus(resolvedModel, true);
       if (current.status === 'ready') return current;
       if (current.status === 'version_mismatch' || current.status === 'error') {
-        throw new PlumbHttpError({
-          message: formatPlumbCallError('暂时不可用', `网关状态异常（${current.status}）`, nextActionForError(503, current.status)),
-          status: 503,
-          code: current.status,
-          retryable: false,
-          retryAfterMs: null,
-          category: '暂时不可用',
-        });
+        throw httpErr('暂时不可用', current.status, `网关状态异常（${current.status}）`, nextActionForError(503, current.status), { status: 503 });
       }
       if (current.backend_state !== 'failed') {
         failedSince = null;
@@ -825,14 +767,7 @@ export class PlumbClient {
       failedSince ??= polledAt;
       if (polledAt - failedSince >= BACKEND_FAILED_FOR_MS) throw this.backendFailedError(current);
     }
-    throw new PlumbHttpError({
-      message: formatPlumbCallError('暂时不可用', '等待 Plumb 后端唤醒超时', '请检查后端服务状态或延长 --timeout-sec 后重试'),
-      status: 504,
-      code: 'wake_timeout',
-      retryable: false,
-      retryAfterMs: null,
-      category: '暂时不可用',
-    });
+    throw httpErr('暂时不可用', 'wake_timeout', '等待 Plumb 后端唤醒超时', '请检查后端服务状态或延长 --timeout-sec 后重试', { status: 504 });
   }
 
   /** The gateway says the backend's start attempt failed: quote its reason and send the person to the administrator, not to another wake. */
@@ -844,14 +779,7 @@ export class PlumbClient {
       : phase
         ? `Plumb 后端启动失败，网关报告的阶段：${phase}`
         : 'Plumb 后端启动失败，网关没有说明原因';
-    return new PlumbHttpError({
-      message: formatPlumbCallError('暂时不可用', fact, `${ASK_PLUMB_ADMIN_ABOUT_BACKEND}，不要再次唤醒`),
-      status: 503,
-      code: 'backend_failed',
-      retryable: false,
-      retryAfterMs: null,
-      category: '暂时不可用',
-    });
+    return httpErr('暂时不可用', 'backend_failed', fact, `${ASK_PLUMB_ADMIN_ABOUT_BACKEND}，不要再次唤醒`, { status: 503 });
   }
 
   async requestKey(params: { name: string; purpose: string; contact?: string }): Promise<PlumbKeyRequestResponse> {
@@ -917,21 +845,7 @@ export class PlumbClient {
     if (this.cache && cacheKey) {
       const hit = await this.cache.get(cacheKey, model || '(default)');
       if (hit) {
-        const single = 'answer' in hit ? normalizeJudgeAnswer(hit) : undefined;
-        await this.appendAudit({
-          ts: new Date(this.timing.now()).toISOString(),
-          endpoint: '/v1/judge',
-          task: hit.task ?? request.task ?? 'unknown',
-          model_version: hit.model_version,
-          request_sha256: reqHash,
-          request_id: hit.request_id ?? null,
-          status: '未确认',
-          decided_by: '模型',
-          choice: single?.choice,
-          confidence: single?.confidence,
-          gate_action: single?.gate?.action,
-          cache_hit: true,
-        });
+        await this.logJudgeAudit('/v1/judge', hit.task ?? request.task ?? 'unknown', hit.model_version, reqHash, hit.request_id ?? null, 'answer' in hit ? normalizeJudgeAnswer(hit) : undefined, true);
         return hit as T;
       }
     }
@@ -947,37 +861,37 @@ export class PlumbClient {
       if (this.cache && cacheKey) {
         await this.cache.put(cacheKey, model || '(default)', verified);
       }
-      const single = 'answer' in verified ? normalizeJudgeAnswer(verified) : undefined;
-      await this.appendAudit({
-        ts: new Date(this.timing.now()).toISOString(),
-        endpoint: '/v1/judge',
-        task: verified.task ?? request.task ?? 'unknown',
-        model_version: verified.model_version,
-        request_sha256: reqHash,
-        request_id: verified.request_id ?? null,
-        status: '未确认',
-        decided_by: '模型',
-        choice: single?.choice,
-        confidence: single?.confidence,
-        gate_action: single?.gate?.action,
-        cache_hit: false,
-      });
+      await this.logJudgeAudit('/v1/judge', verified.task ?? request.task ?? 'unknown', verified.model_version, reqHash, verified.request_id ?? null, 'answer' in verified ? normalizeJudgeAnswer(verified) : undefined, false);
       return { ...verified, cache_hit: false };
     } catch (error) {
-      await this.appendAudit({
-        ts: new Date(this.timing.now()).toISOString(),
-        endpoint: '/v1/judge',
-        task: request.task ?? 'unknown',
-        model_version: model || '(default)',
-        request_sha256: reqHash,
-        request_id: error instanceof PlumbHttpError ? (error.requestId ?? null) : null,
-        status: '未确认',
-        decided_by: '模型',
-        cache_hit: false,
-        error_code: error instanceof PlumbHttpError ? error.code : 'client_error',
-      }).catch(() => {});
+      await this.logJudgeAudit('/v1/judge', request.task ?? 'unknown', model || '(default)', reqHash, error instanceof PlumbHttpError ? (error.requestId ?? null) : null, undefined, false, error instanceof PlumbHttpError ? error.code : 'client_error').catch(() => {});
       throw error;
     }
+  }
+
+  private async logJudgeAudit(
+    endpoint: string,
+    task: string,
+    modelVersion: string,
+    reqHash: string,
+    requestId: string | null,
+    single: PlumbNormalizedAnswer | undefined,
+    cacheHit: boolean,
+    errorCode?: string,
+  ): Promise<void> {
+    await this.appendAudit({
+      ts: new Date(this.timing.now()).toISOString(),
+      endpoint,
+      task,
+      model_version: modelVersion,
+      request_sha256: reqHash,
+      request_id: requestId,
+      status: '未确认',
+      decided_by: '模型',
+      ...(single ? { choice: single.choice, confidence: single.confidence, gate_action: single.gate?.action } : {}),
+      cache_hit: cacheHit,
+      ...(errorCode ? { error_code: errorCode } : {}),
+    });
   }
 
   private requestFrame(params: { model?: string; task?: string; state?: PlumbJudgeRequest['state'] }): Record<string, unknown> {
@@ -1074,17 +988,7 @@ export class PlumbClient {
     if (this.cache && cacheKey) {
       const hit = await this.cache.get(cacheKey, model || '(default)');
       if (hit) {
-        await this.appendAudit({
-          ts: new Date(this.timing.now()).toISOString(),
-          endpoint: '/v1/systemone',
-          task: hit.task ?? 'systemone',
-          model_version: hit.model_version,
-          request_sha256: reqHash,
-          request_id: hit.request_id ?? null,
-          status: '未确认',
-          decided_by: '模型',
-          cache_hit: true,
-        });
+        await this.logJudgeAudit('/v1/systemone', hit.task ?? 'systemone', hit.model_version, reqHash, hit.request_id ?? null, undefined, true);
         return hit;
       }
     }
@@ -1099,17 +1003,7 @@ export class PlumbClient {
     if (this.cache && cacheKey) {
       await this.cache.put(cacheKey, model || '(default)', verified);
     }
-    await this.appendAudit({
-      ts: new Date(this.timing.now()).toISOString(),
-      endpoint: '/v1/systemone',
-      task: verified.task ?? 'systemone',
-      model_version: verified.model_version,
-      request_sha256: reqHash,
-      request_id: verified.request_id ?? null,
-      status: '未确认',
-      decided_by: '模型',
-      cache_hit: false,
-    });
+    await this.logJudgeAudit('/v1/systemone', verified.task ?? 'systemone', verified.model_version, reqHash, verified.request_id ?? null, undefined, false);
     return { ...verified, cache_hit: false };
   }
 }

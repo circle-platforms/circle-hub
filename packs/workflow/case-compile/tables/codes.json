@@ -146,7 +146,7 @@
     {
       "code": "case-compile.fidelity_missing",
       "when": "计划没带场景保真审计判断（data.fidelity）",
-      "fix": "照 tools/fidelity.md 算简报、交新开的子代理审计，把判断原样写进 data.fidelity 再交卷"
+      "fix": "用保真简报生成器算出简报并交给独立盲审子代理核对，把判断原样写进 data.fidelity 再交卷"
     },
     {
       "code": "case-compile.fidelity_stale",

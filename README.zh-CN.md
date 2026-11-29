@@ -33,13 +33,13 @@ circle-hub 是 [Circle](https://github.com/circle-platforms/circle) 的知识与
 curl -fsSL https://raw.githubusercontent.com/circle-platforms/circle-hub/main/install.sh | bash
 ```
 
-带安装包的发行版从 0.3.0 起，目前还没有发布；在那之前，这条命令会停在下载这一步并说明原因。
+带安装包的发行版从 0.4.0 起（0.3.0 打过标签，发行页一直是草稿）；指定的版本没有安装包时，这条命令会停在下载这一步并说明原因。
 
 要让内网其他电脑访问，加上这台机器的内网地址：`… | bash -s -- --https-host 192.0.2.20`（可再加 `--hostname hub.example.lan`）。脚本下载这台机器对应的发布包（自带 Node 24、Hub 和 PostgreSQL），按 GitHub 发行版的 SHA256SUMS 核对后安装：建数据目录和数据库，HTTP 只监听本机，HTTPS 用 Hub 自己的证书颁发机构，部署并启动服务。还没有管理员时，脚本询问第一位管理员的用户名（直接回车即为默认的 `admin`）和可选的密码（留空则生成初始密码，首次登录必须修改）；之后的成员、工作流、业务系统和设置都在网页控制台里管理。macOS 用当前账户（LaunchAgent；密钥和 Linux 一样是数据根下的私有文件），需要 Homebrew 来装备份用的 PostgreSQL 客户端（没有 Homebrew 时，把 `CIRCLE_HUB_LIBPQ_BIN` 设成装有 PostgreSQL 18 的 `pg_dump` 和 `pg_restore` 的目录）；Linux 用专门的 `circle-hub` 账户和 systemd 用户服务，安装时要 sudo（建账户、装 bubblewrap 与 AppArmor 策略、PostgreSQL 18 客户端）。再运行一次就是升级：部署前自动备份，失败自动回滚。
 
 ## 状态
 
-第一个里程碑已建成并部署；0.3.0 是重建后 Hub 的第一个发行，带 macOS 和 Linux 的一键安装包（[CHANGELOG](CHANGELOG.md)）。通用模型、由它生成的合约、[架构简报](docs/hub-r4-architecture.md)、`hub/` 下的 15 个包（`config`、`records`、`telemetry`、`rules`、`refs`、`connectors`、`knowledge`、`dispatch`、`runs`、`server`、`health`、`jev`、`leases`、`requests`、`platform`，包依赖方向与无环约束由 [`.github/checks/package-edges.json`](.github/checks/package-edges.json) 强制校验）、单一汇总的数据库 `baseline` 迁移（`hub/records/migrations.ts`，`version: 1`）、任务包，以及单机持久部署都已就位；哪些部分已经落地、复核过，还有什么未完，见 [docs/hub-r4-progress.md](docs/hub-r4-progress.md)。此前的任务与审批服务器（截至 0.2.0）已退役，它的简报和交接文档保存在 Git 历史中。
+第一个里程碑已建成并部署；0.4.0 是重建后 Hub 第一个公开发布的发行，带 macOS 和 Linux 的一键安装包（[CHANGELOG](CHANGELOG.md)）。通用模型、由它生成的合约、[架构简报](docs/hub-r4-architecture.md)、`hub/` 下的 15 个包（`config`、`records`、`telemetry`、`rules`、`refs`、`connectors`、`knowledge`、`dispatch`、`runs`、`server`、`health`、`jev`、`leases`、`requests`、`platform`，包依赖方向与无环约束由 [`.github/checks/package-edges.json`](.github/checks/package-edges.json) 强制校验）、单一汇总的数据库 `baseline` 迁移（`hub/records/migrations.ts`，`version: 1`）、任务包，以及单机持久部署都已就位；哪些部分已经落地、复核过，还有什么未完，见 [docs/hub-r4-progress.md](docs/hub-r4-progress.md)。此前的任务与审批服务器（截至 0.2.0）已退役，它的简报和交接文档保存在 Git 历史中。
 
 ## 运行检查
 

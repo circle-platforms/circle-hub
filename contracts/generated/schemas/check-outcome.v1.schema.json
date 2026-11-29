@@ -3,7 +3,7 @@
   "type": "object",
   "properties": {
     "missing": {
-      "description": "Required for unknown; the Hub must not guess it from statement or data.missing",
+      "description": "Required for inconc or error; the Hub must not guess it from statement or data.missing",
       "type": "string",
       "pattern": "\\S"
     },
@@ -163,13 +163,15 @@
     "verdict": {
       "type": "string",
       "enum": [
-        "support",
-        "refute",
-        "unknown"
+        "none",
+        "pass",
+        "inconc",
+        "fail",
+        "error"
       ]
     },
     "code": {
-      "description": "Violation code when refuted: core.*, a protocol code, or a pack code under the pack name",
+      "description": "Violation code when failed: core.*, a protocol code, or a pack code under the pack name",
       "type": "string",
       "minLength": 1
     },
@@ -195,7 +197,7 @@
       ]
     },
     "reason": {
-      "description": "Why the verdict is unknown",
+      "description": "Why the verdict is inconc, error, or none",
       "type": "string",
       "enum": [
         "no_check",
@@ -252,7 +254,8 @@
         "properties": {
           "verdict": {
             "enum": [
-              "unknown"
+              "inconc",
+              "error"
             ]
           }
         },

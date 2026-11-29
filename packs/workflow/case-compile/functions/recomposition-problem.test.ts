@@ -29,7 +29,7 @@ test('the plan checks refuse with the named condition instead of waiting for a r
   input.subject.recomposition_requested = true;
   input.subject.recomposition_problem = 'recomposition_run 绑的是 validation_result 记录 rec:aaaaaaaaaaaa…，不是重组运行的运行记录：两个槽写成了同一个引用';
   const outcomes = checkContractShape(input) as Array<{ verdict: string; missing?: string }>;
-  const gap = outcomes.find((o) => o.verdict === 'unknown');
+  const gap = outcomes.find((o) => o.verdict === 'inconc');
   assert.ok(gap, JSON.stringify(outcomes));
   assert.match(String(gap!.missing), /重组记录不可受理：recomposition_run 绑的是 validation_result 记录/);
   assert.doesNotMatch(String(gap!.missing), /核对方/);

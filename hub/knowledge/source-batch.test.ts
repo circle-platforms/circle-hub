@@ -39,5 +39,5 @@ test('parallel sharing prechecks still inspect every original and retain the fir
  assert.equal(new Set(seen).size,6);assert.equal(checks[0].state,'pass');assert.deepEqual(checks.map(check=>check.state),['pass','pass','pass']);
  const first=(await spaces.sources(w.user)).find(row=>row.path==='/batch')!.sha256;
  spaces.source=async(...args)=>args[1]===first?null:source(...args);
- const missing=await spaces.precheckGrant(w.user,'/batch');assert.equal(missing[0].code,'SPACE_CONTENT_UNINSPECTABLE');assert.equal(missing[1].state,'unchecked');
+ const missing=await spaces.precheckGrant(w.user,'/batch');assert.equal(missing[0].code,'SPACE_CONTENT_UNINSPECTABLE');assert.equal(missing[1].state,'none');
 });

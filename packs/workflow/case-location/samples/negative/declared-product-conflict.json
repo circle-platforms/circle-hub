@@ -54,8 +54,8 @@
     "context": { "product": "famx", "names": ["FAMX", "FAMY"], "parameters": { "product": "合成平台" } }
   },
   "expect": [
-    { "verdict": "refute", "code": "case-location.declaration_conflict", "item": "24001", "tier": "advisory" },
-    { "verdict": "unknown", "reason": "missing_input", "item": "24002", "tier": "advisory" },
-    { "verdict": "unknown", "reason": "missing_input", "item": "24006", "tier": "advisory" }
+    { "verdict": "fail", "code": "case-location.declaration_conflict", "item": "24001", "tier": "advisory" },
+    { "verdict": "inconc", "reason": "missing_input", "item": "24002", "tier": "advisory" },
+    { "verdict": "inconc", "reason": "missing_input", "item": "24006", "tier": "advisory" }
   ]
 }

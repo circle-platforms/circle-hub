@@ -1,0 +1,38 @@
+{
+  "schema": "workflow@1",
+  "inputs": [
+    {
+      "slot": "subject",
+      "role": "subject",
+      "description": "一份 JSON 文档，Hub 开运行时为运行者登记它：knowledge-flow@1（建或更新自己的知识库）、rag-ingest-batch@1（客户端算好的向量切片）或 manual-fallback-decision@1（没有官方手册时选等文档发布还是强行继续）",
+      "accepts": [
+        "application/json"
+      ],
+      "required": true,
+      "many": false
+    },
+    {
+      "slot": "originals",
+      "role": "expected",
+      "description": "可选：定义和切片所依据的原件（src:<sha256>），绑在这里，运行里引用原话时 Hub 按原件核对",
+      "accepts": [
+        "text/plain",
+        "text/markdown",
+        "application/json"
+      ],
+      "required": false,
+      "many": true
+    }
+  ],
+  "parameters": [],
+  "product": {
+    "catalogs": []
+  },
+  "subject": "subject",
+  "knowledge_flow": {
+    "slot": "subject"
+  },
+  "projection": {
+    "module": "functions/project.ts"
+  }
+}

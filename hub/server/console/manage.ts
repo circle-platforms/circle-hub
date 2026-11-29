@@ -15,13 +15,16 @@ import {technicalCode} from './presentation.ts';
 //
 // The first administrator is created at /console/setup with the one-time setup code (`circle-hub setup-code`) while no
 import { randomBytes } from 'node:crypto';
-import { rm } from 'node:fs/promises';
+import { lstat, rm } from 'node:fs/promises';
+import { join } from 'node:path';
 import { ENVIRONMENT, PERMISSION_ROLE, isEnvironment, uiLabelOf, type PackKind } from '../../../contracts/generated/vocabulary.ts';
-import { initialPassword, validPassword } from '../../records/api.ts';
+import { initialPassword, passwordPolicyProblem } from '../../records/api.ts';
 import type { Principal } from '../../records/api.ts';
+import { MANIFEST_FILE } from '../../runs/api.ts';
 import type { CommandBridge, CommandRun } from '../command-bridge.ts';
+import { discoverPackBundle, formatMissingDependencies, PackBundleError, planPackBundle } from '../pack-bundle.ts';
 import { NEUTRAL, neutralPage } from './context.ts';
-import { stagedDigest, type PackStaging, type StagedPack } from './staging.ts';
+import { stagedDigest, type PackStaging, type StagedBundleItem, type StagedPack } from './staging.ts';
 import { checkSetupCode, removeSetupCode } from '../setup-code.ts';
 import { code, html, link, liveModule, page, pre, section, table, type Html, type PageChrome } from './html.ts';
 import { circleEntry, originOf } from './context.ts';
@@ -102,8 +105,8 @@ export function pairs(form: Form, name: string, label: string): string[] {
 function botModelAction(): Action {
   return {
     title: '保存模型配置',
-    back: '/console/settings?tab=bot',
-    active: 'settings',
+    back: '/console/bot',
+    active: 'bot',
     build: (form) => {
       const family = form.get('family').trim();
       return {
@@ -178,6 +181,7 @@ export const ACTIONS: Record<string, Action> = {
   'user-disable': { title: '停用用户', back: USERS, build: (form) => fromRegistration('user-disable', form) },
   'user-enable': { title: '恢复用户', back: USERS, build: (form) => fromRegistration('user-enable', form) },
   'user-rename': { title: '修改账户名', back: USERS, build: (form) => fromRegistration('user-rename', form) },
+  'user-set-role': { title: '修改角色', back: USERS, build: (form) => fromRegistration('user-set-role', form) },
   'user-invite': {
     title: '签发邀请码',
     back: USERS,
@@ -198,7 +202,6 @@ export const ACTIONS: Record<string, Action> = {
   'pack-unassign': { title: '取消分配', back: PACKS, build: (form) => fromRegistration('pack-unassign', form) },
   'pack-install': { title: '安装通用技能', back: '/console/skills', build: (form) => fromRegistration('pack-install', form) },
   'pack-uninstall': { title: '卸载通用技能', back: '/console/skills', build: (form) => fromRegistration('pack-uninstall', form) },
-  'pack-retire': { title: '退役包版本', back: PACKS, build: (form) => fromRegistration('pack-retire', form) },
   'pack-activate': { title: '启用产品知识来源', back: PACKS, build: (form) => fromRegistration('pack-activate', form) },
   'pack-deactivate': { title: '停用产品知识来源', back: PACKS, build: (form) => fromRegistration('pack-deactivate', form) },
   'executor-disable': { title: '停用执行器', back: RESOURCES, build: (form) => fromRegistration('executor-disable', form) },
@@ -311,7 +314,7 @@ export const ACTIONS: Record<string, Action> = {
       const secrets = credentialValues(form);
       const names = Object.keys(secrets);
       if (names.length === 0) return [add];
-      return [add, { argv: ['secret', 'set', ...names.map((name) => flag('name', name)), flag('reason', `接入业务系统 ${form.get('name')}`)], secrets }];
+      return [{ argv: ['secret', 'set', ...names.map((name) => flag('name', name)), flag('reason', `接入业务系统 ${form.get('name')}`)], secrets }, add];
     },
   },
   'knowledge-sync': {
@@ -321,10 +324,42 @@ export const ACTIONS: Record<string, Action> = {
     build: (form) => fromRegistration('knowledge-sync', form),
   },
   'bot-set': botModelAction(),
+  'bot-scope': {
+    title: '更新 Bot 使用范围',
+    back: '/console/bot',
+    active: 'bot',
+    build: (form) => {
+      const scope = form.get('scope').trim();
+      if (scope !== 'all' && scope !== 'selected') throw new FormError('Bot 使用范围须为 all 或 selected');
+      return { argv: ['bot', 'scope', scope] };
+    },
+  },
+  'bot-limit': {
+    title: '保存 Bot 并发上限',
+    back: '/console/bot',
+    active: 'bot',
+    build: (form) => {
+      const limit = Number(form.get('limit').trim());
+      if (!Number.isInteger(limit) || limit < 1 || limit > 64) throw new FormError('并发上限须为 1 到 64 的整数');
+      return { argv: ['bot', 'limit', String(limit)] };
+    },
+  },
+  'bot-member-enable': {
+    title: '启用成员 Bot 权限',
+    back: '/console/bot',
+    active: 'bot',
+    build: (form) => ({ argv: ['bot', 'member-enable', word(form, 'user', '成员')] }),
+  },
+  'bot-member-disable': {
+    title: '停用成员 Bot 权限',
+    back: '/console/bot',
+    active: 'bot',
+    build: (form) => ({ argv: ['bot', 'member-disable', word(form, 'user', '成员')] }),
+  },
   'bot-identity': {
     title: '保存登录应用',
-    back: '/console/settings?tab=bot',
-    active: 'settings',
+    back: '/console/bot',
+    active: 'bot',
     build: (form) => ({
       argv: ['bot', 'identity-set'],
       secrets: {
@@ -348,8 +383,8 @@ export const ACTIONS: Record<string, Action> = {
   },
   'bot-channel': {
     title: '保存私聊通道',
-    back: '/console/settings?tab=bot',
-    active: 'settings',
+    back: '/console/bot',
+    active: 'bot',
     build: (form) => ({
       argv: ['bot', 'channel-set'],
       secrets: {
@@ -363,26 +398,26 @@ export const ACTIONS: Record<string, Action> = {
   },
   'bot-channel-start': {
     title: '启动私聊通道',
-    back: '/console/settings?tab=bot',
-    active: 'settings',
+    back: '/console/bot',
+    active: 'bot',
     build: () => ({ argv: ['bot', 'channel-start'] }),
   },
   'bot-channel-stop': {
     title: '停止私聊通道',
-    back: '/console/settings?tab=bot',
-    active: 'settings',
+    back: '/console/bot',
+    active: 'bot',
     build: () => ({ argv: ['bot', 'channel-stop'] }),
   },
   'bot-test': {
     title: '测试模型连接',
-    back: '/console/settings?tab=bot',
-    active: 'settings',
+    back: '/console/bot',
+    active: 'bot',
     build: () => ({ argv: ['bot', 'test'] }),
   },
   'bot-disable': {
     title: '停用机器人模型',
-    back: '/console/settings?tab=bot',
-    active: 'settings',
+    back: '/console/bot',
+    active: 'bot',
     build: () => ({ argv: ['bot', 'disable'] }),
   },
 };
@@ -540,13 +575,15 @@ export async function displayCommandLine(ctx: PageContext, argv: readonly string
   return ['circle-hub', ...parts].join(' ');
 }
 
+function outputStreams(run: CommandRun, scrub: boolean): Html {
+  const stdout = scrub ? scrubInternalIds(run.stdout.join('\n')) : run.stdout.join('\n');
+  const stderr = scrub ? scrubInternalIds(run.stderr.join('\n')) : run.stderr.join('\n');
+  return html`${stdout.length > 0 ? pre(stdout) : ''}${stderr.length > 0 ? html`<pre class="error"><code>${stderr}</code></pre>` : ''}`;
+}
+
 function runLines(run: CommandRun, notice: string | null): Html {
-  const stdout = scrubInternalIds(run.stdout.join('\n'));
-  const stderr = scrubInternalIds(run.stderr.join('\n'));
   return html`<p class="${run.code === 0 ? 'ok' : 'error'}">${uiLabelOf('action_result', run.code === 0 ? 'completed' : 'error')}（退出码 ${run.code}）</p>
-${notice !== null && run.code === 0 ? html`<p class="notice">${notice}</p>` : ''}
-${stdout.length > 0 ? pre(stdout) : ''}
-${stderr.length > 0 ? html`<pre class="error"><code>${stderr}</code></pre>` : ''}`;
+${notice !== null && run.code === 0 ? html`<p class="notice">${notice}</p>` : ''}${outputStreams(run, true)}`;
 }
 
 /** The chrome of a management result: the place of the navigation the action belongs to. */
@@ -562,7 +599,7 @@ export async function resultPage(ctx: PageContext, action: Action, runs: Command
   const body = html`${await Promise.all(steps.map(async (step, index) => several
     ? card({ title: `第 ${index + 1} 步`, meta: html`<code>${await displayCommandLine(ctx, step.argv, form)}</code>` }, runLines(step.run, action.once === true ? onceNotice(step.argv) : null))
     : card(null, runLines(step.run, action.once === true ? action.onceNotice ?? TOKEN_ONCE : null))))}`;
-  const trust = ctx.secure ? '把颁发机构证书加入 trust_cert_files。' : '';
+  const trust = ctx.secure ? '首次连接时核对页眉或登录页上的 SHA-256 指纹并确认一次即可，无需手动导入证书。' : '';
   const connected = html`<p>${link('/console/team','查看团队')}</p>`;
   const afterMember = last.code !== 0 || action !== ACTIONS['member-add'] || form === undefined
     ? ''
@@ -659,14 +696,20 @@ export interface PublishStageResult {
   refused: StepRefusal | null;
 }
 
+/** Renders an ordered pack list when staging or checking a multi-pack bundle. */
+export function bundleSummaryList(items: readonly StagedBundleItem[]): Html {
+  return html`<ul class="ch-plain-list">${items.map((item) => html`<li>${technicalCode(`${item.pack}@${item.version}`)} <span class="ch-meta">${uiLabelOf('pack_kind', item.kind)}${item.alreadyPublished ? ' · 已在 Hub 发布（同内容将跳过）' : ''}</span></li>`)}</ul>`;
+}
+
 /**
  * Checks an uploaded zip as the signed-in administrator (`token`): unpacked into a private temporary directory, checked
- * with the dry run of `pack publish --stage`, then kept in the staging store when it passed and is new, removed otherwise.
+ * for multi-pack discovery and dependency closure over (uploaded ∪ already-published), then checked with the dry run of
+ * `pack publish --stage` and kept in the staging store when new.
  */
 export async function stagePack(ctx: PageContext, deps: ManageDeps, token: string, upload: Buffer | undefined): Promise<StageResult> {
   const none = { run: null, stage: null, published: null };
   if (deps.bridge === undefined) return { ...none, refused: { status: 503, message: BRIDGE_MISSING } };
-  if (upload === undefined || upload.length === 0) return { ...none, refused: { status: 400, message: `请选择要上传的${uiLabelOf('pack_kind',publishingKind(ctx))} zip 文件` } };
+  if (upload === undefined || upload.length === 0) return { ...none, refused: { status: 400, message: `请选择要上传的${uiLabelOf('pack_kind', publishingKind(ctx))} zip 文件` } };
   let unpacked: { root: string; dir: string };
   try {
     unpacked = await unpackZip(upload);
@@ -676,11 +719,47 @@ export async function stagePack(ctx: PageContext, deps: ManageDeps, token: strin
   }
   let kept = false;
   try {
+    let discovered;
+    try {
+      discovered = await discoverPackBundle(unpacked.dir);
+    } catch (error) {
+      if (error instanceof PackBundleError) return { ...none, refused: { status: 400, message: error.message } };
+      throw error;
+    }
+    const listed = await ctx.deps.packs.list(ctx.principal);
+    let orderedBundle: StagedBundleItem[] | undefined;
+    if (discovered === null) {
+      // Preserve single-pack CLI error output when root pack.json is unreadable, and reject empty zips cleanly.
+      const hasRootManifest = (await lstat(join(unpacked.dir, MANIFEST_FILE)).catch(() => null)) !== null;
+      if (!hasRootManifest) return { ...none, refused: { status: 400, message: '上传的 zip 里没有找到有效的 pack.json' } };
+    } else {
+      const plan = planPackBundle(discovered, listed);
+      if (plan.duplicate !== null) return { ...none, refused: { status: 400, message: plan.duplicate } };
+      if (plan.cycle !== null) return { ...none, refused: { status: 400, message: plan.cycle } };
+      if (plan.missing.length > 0) return { ...none, refused: { status: 409, message: formatMissingDependencies(plan.missing) } };
+      if (discovered.mode === 'bundle') {
+        orderedBundle = plan.ordered.map((entry) => ({
+          pack: entry.id,
+          version: entry.version,
+          kind: entry.kind,
+          digest: entry.digest,
+          alreadyPublished: listed.some((pack) => !pack.withdrawn && (!pack.space || pack.space === 'team') && pack.id === entry.id && pack.version === entry.version && pack.digest === entry.digest),
+        }));
+      }
+    }
+
     const run = withoutPaths(await deps.bridge.run(['pack', 'publish', unpacked.dir, '--stage', '--dry-run'], { token }), unpacked.dir, unpacked.root);
     deps.log(`控制台管理操作 pack publish --dry-run（${ctx.principal.name}）：退出码 ${run.code}`);
     if (run.code !== 0) return { run, stage: null, published: null, refused: null };
+    if (orderedBundle !== undefined) {
+      if (orderedBundle.every((item) => item.alreadyPublished)) {
+        const tail = orderedBundle.at(-1)!;
+        return { run, stage: null, published: { pack: tail.pack, version: tail.version }, refused: null };
+      }
+      kept = true;
+      return { run, stage: await deps.staging.add(ctx.principal.id, unpacked, undefined, orderedBundle), published: null, refused: null };
+    }
     const read = await stagedDigest(unpacked.dir);
-    const listed = read === null ? [] : await ctx.deps.packs.list(ctx.principal);
     if (read !== null && listed.some((pack) => pack.id === read.pack && pack.version === read.version && pack.digest === read.digest && !pack.withdrawn)) {
       return { run, stage: null, published: { pack: read.pack, version: read.version }, refused: null };
     }
@@ -701,8 +780,9 @@ export async function publishStage(ctx: PageContext, deps: ManageDeps, token: st
   if (taken === null) return { run: null, stage: null, refused: { status: 404, message: NEUTRAL } };
   const { stage, dir } = taken;
   try {
-    if(stage.space)return {run:null,stage,refused:{status:404,message:NEUTRAL}};
-    if ((await stagedDigest(dir))?.digest !== stage.digest) return { run: null, stage, refused: { status: 409, message: '暂存内容在校验后发生了变化，未发布；请重新上传并校验' } };
+    if (stage.space) return { run: null, stage, refused: { status: 404, message: NEUTRAL } };
+    const digestNow = stage.bundle ? await deps.staging.bundleDigestOf(dir, stage.bundle) : (await stagedDigest(dir))?.digest ?? null;
+    if (digestNow !== stage.digest) return { run: null, stage, refused: { status: 409, message: '暂存内容在校验后发生了变化，未发布；请重新上传并校验' } };
     const run = withoutPaths(await deps.bridge.run(['pack', 'publish', dir, '--stage'], { token }), dir);
     deps.log(`控制台管理操作 pack publish（${ctx.principal.name}）：退出码 ${run.code}`);
     return { run, stage, refused: null };
@@ -733,14 +813,13 @@ export function stageForms(stage: StagedPack, csrf: string): Html {
 
 function checkLines(run: CommandRun): Html {
   const state = run.code === 0 ? html`<p class="ok">发布校验正确（退出码 0）</p>` : run.code === 2 ? errorLine('参数不正确，未执行（退出码 2）') : errorLine(html`发布校验有错误（退出码 ${run.code}）`);
-  return html`${state}${run.stdout.length > 0 ? pre(run.stdout.join('\n')) : ''}${run.stderr.length > 0 ? html`<pre class="error"><code>${run.stderr.join('\n')}</code></pre>` : ''}`;
+  return html`${state}${outputStreams(run, false)}`;
 }
 
 function refusedPage(ctx: PageContext, refusal: StepRefusal): PageResult {
-  const action = publishAction(ctx);
   // A stage that ended, expired or belongs to someone else: the console's neutral answer.
   if (refusal.status === 404) return neutralPage(ctx);
-  return { status: refusal.status, body: page(actionChrome(ctx, action), html`${card(null, errorLine(refusal.message))}<p>${link(action.back, '返回')}</p>`) };
+  return { status: refusal.status, body: formErrorPage(ctx, publishAction(ctx), refusal.message).body };
 }
 
 /** The check's page: every result of the dry run, then the 发布 step when the pack was staged. */
@@ -750,7 +829,12 @@ export function stageResultPage(ctx: PageContext, result: StageResult): PageResu
   const run = result.run!;
   const stage = result.stage;
   const next = stage !== null
-    ? card({ title: '发布',hint:'确认后写入发布记录；暂存 30 分钟内有效，过期后需重新上传。', tail: chip('等待发布中', 'judgment'), meta: html`暂存至 ${when(new Date(stage.expires).toISOString())}` }, html`<p>${uiLabelOf('pack_kind',stage.kind??publishingKind(ctx))} 已暂存 ${technicalCode(`${stage.pack}@${stage.version} · ${stage.digest}`)}。</p>${stageForms(stage, ctx.csrf ?? '')}`)
+    ? card(
+        { title: '发布', hint: '确认后按依赖顺序写入发布记录；暂存 30 分钟内有效，过期后需重新上传。', tail: chip('等待发布中', 'judgment'), meta: html`暂存至 ${when(new Date(stage.expires).toISOString())}` },
+        stage.bundle
+          ? html`<p>组合包已按依赖拓扑序暂存 ${technicalCode(`${stage.bundle.length} 个包`)}：</p>${bundleSummaryList(stage.bundle)}${stageForms(stage, ctx.csrf ?? '')}`
+          : html`<p>${uiLabelOf('pack_kind', stage.kind ?? publishingKind(ctx))} 已暂存 ${technicalCode(`${stage.pack}@${stage.version} · ${stage.digest}`)}。</p>${stageForms(stage, ctx.csrf ?? '')}`,
+      )
     : result.published !== null
       ? callout('info', html`相同内容已发布为 ${technicalCode(`${result.published.pack}@${result.published.version}`)}，无需再次发布；未暂存。`)
       : run.code === 0
@@ -787,7 +871,7 @@ export async function publishFollowUp(ctx: PageContext, stage: StagedPack | unde
     const teamField = teams.length === 0
       ? html`<p class="ch-meta">尚无团队；请先在团队页新建，再分配这个工作流。</p>`
       : html`${field('团队', selectControl('team', teams.map((row) => ({ value: row.id, label: row.name })), undefined, { required: true }))}<input type="hidden" name="pack" value="${stage.pack}">`;
-    return card({ title: '分配给团队', hint: '工作流须分配给团队后，成员才能使用；下拉显示团队名。' },
+    return card({ title: '分配给团队', hint: '启用的管理员默认可用已发布的团队工作流；普通成员须通过团队或成员单独分配后才能使用；下拉显示团队名。' },
       teams.length === 0 ? teamField : postForm({
         action: '/console/admin/do/pack-assign-team',
         csrf,
@@ -875,7 +959,8 @@ export async function completeSetup(
   if (check === 'expired') return { ok: false, status: 403, message: '初始化码已过期：执行 circle-hub setup-code 重新生成' };
   if (check === 'wrong') return { ok: false, status: 403, message: '初始化码不正确' };
   const supplied=form.get('password');
-  if (supplied && !validPassword(supplied)) return {ok:false,status:400,message:'密码须为 12 至 256 个字符，不含控制字符'};
+  const policyProblem=supplied ? passwordPolicyProblem(supplied,{username:name}) : null;
+  if (policyProblem !== null) return {ok:false,status:400,message:policyProblem};
   const password=supplied || initialPassword();
   let created;
   try {

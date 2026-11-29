@@ -20,13 +20,19 @@ import {
   type FetchLike,
 } from '../../connectors/api.ts';
 import { createKnowledge, createKnowledgeReader, routeKnowledgeViews, type Knowledge } from '../../knowledge/api.ts';
-import type { ExternalReaderPort, PackCatalogPort, PacksPort, ResourceCatalogPort, WorkflowStore } from '../../ports.ts';
+import type { ExternalReaderPort, HostedComponent, HostedComponentAttempt, HostedComponentDeps, PackCatalogPort, PacksPort, ResourceCatalogPort, WorkflowStore } from '../../ports.ts';
 import { canUseEnvironment, memberCapabilities, type Principal, type RecordsKit } from '../../records/api.ts';
 import { LeaseService } from '../../leases/api.ts';
 import { createPool, Database } from '../../records/api.ts';
 import { createSkillParserRegistry, type ParserRegistry } from '../../refs/api.ts';
 import { isolationFailureText, osIsolationAvailable, osIsolationFailure, type SandboxOptions } from '../../rules/api.ts';
 import { AssemblyError } from './errors.ts';
+import { closeComponents, startComponents, type InstalledComponent } from './components.ts';
+import { createComponentRuns } from './component-runs.ts';
+import { createHostedEnvironments } from './environments.ts';
+import { leaseRowsHeld } from './lease-rows.ts';
+import { createClaimGuard } from './claim-guard.ts';
+import { createEnvironmentDocumentRule, type EnvironmentDocumentRule } from './environment-documents.ts';
 import {
   runById,
   canViewRun,
@@ -46,6 +52,7 @@ import {
 import type { AssembleFunction, CommandIo, ExecutorView, ServerDeps } from '../api.ts';
 import { createDocs, routeDocs, type Docs } from '../docs.ts';
 import { CallNotes, withCallNotes } from './notes.ts';
+import { attachLeaseHandover } from '../member-deletion.ts';
 import { terminalSafe } from './terminal.ts';
 import { requireVaultKey } from './vault.ts';
 
@@ -85,6 +92,12 @@ export interface AssemblyOptions {
   /** The lease service for workflows that declare leases (D04 R[0]). Default: one built over the same database as the
    * records kit (its clock follows this assembly's `now`); null for a read-only assembly that wants no pool of its own. */
   leases?: LeaseService | null;
+  /**
+   * The generic components the Hub hosts in its own process (D06 R[8]): by default the ones an installed Hub brings up
+   * (assemble/components.ts); `false` or an empty list for none; a list of factories (each with or without the id and title the
+   * assembly declares for it) for a test that hosts its own. A command assembly, and one without leases, hosts none.
+   */
+  components?: false | readonly InstalledComponent[];
 }
 
 /** Everything the assembly built: the server's dependencies and the services the administrator commands use. */
@@ -112,6 +125,10 @@ export interface AssembledHub {
   /** The lease service the engine uses (built over the same database unless the caller brought one). */
   leases: LeaseService;
   dispatch: DispatchService | null;
+  /** The components this assembly started and hosts (ServerDeps.components); the assembly closes them. */
+  components: readonly HostedComponent[];
+  /** What a hosted component is handed, for a command that starts one only to ask what it says of itself; null without leases or dispatch. */
+  componentDeps: HostedComponentDeps | null;
   notes: CallNotes;
   /** What the operator should know about this assembly, in Chinese (no sandbox-exec, ...). */
   notices: string[];
@@ -154,8 +171,11 @@ export async function assembleHub(config: HubConfig, records: RecordsKit, option
   }
 
   // 2. Package lifecycle and the installed, sandboxed format capabilities.
+  // The lease service is built further down; the registry asks it, at a publication, whether a compile's booking still stands.
+  let leasesForRegistry: LeaseService | undefined;
   const registry = createPackRegistry({
     variableNameAvailable: (name,tx)=>productVariableNameAvailable(records,name,tx),
+    heldLeases: async (rows) => (leasesForRegistry === undefined ? true : leaseRowsHeld(await leasesForRegistry.holders(rows.map((row) => row.key)), rows, now?.() ?? new Date())),
     records,
     extractDir: options.extractDir ?? join(config.dataDir, 'packs'),
     ...(now === undefined ? {} : { now }),
@@ -201,13 +221,16 @@ export async function assembleHub(config: HubConfig, records: RecordsKit, option
     parsers,
     packs,
     external,
+    dataDir: config.dataDir,
     sandbox: { requireOsIsolation: sandbox.requireOsIsolation },
     ...(now === undefined ? {} : { clock: now }),
     admin: options.knowledgeAdmin ?? null,
   });
 
   // 6. The named documents (C4): doc put/list/show and the reader of the `doc:doc:` external ids.
-  const docs = createDocs({ records, workflows, ...(now === undefined ? {} : { now }) });
+  // The documents of a member's environment are read by those who may use it; the rule needs the leases, which are made below.
+  let environmentDocuments: EnvironmentDocumentRule | null = null;
+  const docs = createDocs({ records, workflows, restriction: async (name, reader) => (environmentDocuments === null ? null : environmentDocuments(name, reader)), ...(now === undefined ? {} : { now }) });
 
   // 7. The run engine: inputs and expected sources of the knowledge views (`knowledge:impact|facets|index:...`) are read
   // from the knowledge service, the named documents (`doc:doc:...`) from the documents service, every other id through
@@ -218,7 +241,21 @@ export async function assembleHub(config: HubConfig, records: RecordsKit, option
   // and the test hub alike give lease-declaring workflows a service (C3); a CLI command's assembly may pass null to
   // keep a read-only command from opening a pool it does not need.
   const leaseDatabase = options.leases === undefined ? new Database(createPool(config.database, 2)) : null;
-  const leases = options.leases === null ? undefined : options.leases ?? new LeaseService(leaseDatabase!, { records: records.store, ...(now === undefined ? {} : { now: async () => now() }) });
+  const leases = options.leases === null ? undefined : options.leases ?? new LeaseService(leaseDatabase!, { records: records.store, claimGuard: createClaimGuard({ records, executors: executorRegistry }), ...(now === undefined ? {} : { now: async () => now() }) });
+  leasesForRegistry = leases;
+  environmentDocuments = createEnvironmentDocumentRule({
+    executors: executorRegistry,
+    current: (name) => docs.show(name),
+    bytes: (sha256) => records.objects.get(sha256),
+    registrations: async () => (leases === undefined ? [] : leases.registrations('')),
+    mayUse: (reader, executor) => canUseEnvironment(records, reader, executor),
+    nameOf: async (account) => {
+      const found = await records.principals.get(account);
+      return found === null || found.deleted_at ? null : found.name;
+    },
+    holding: async (prefix) => (leases === undefined ? [] : (await leases.view(prefix, true)).entries.map((entry) => entry.user)),
+  });
+  if (leases) attachLeaseHandover(records, leases);
   const environments = leases ? new MemberEnvironments(records, new ExecutorRegistry(records), leases, (actor, id) => canUseEnvironment(records, actor, id)) : null;
   let dispatch: DispatchService | null = null;
   const engineDeps:RunsEngineDeps = {
@@ -261,11 +298,27 @@ export async function assembleHub(config: HubConfig, records: RecordsKit, option
   const runs = withCallNotes(engine, notes);
   dispatch = leases ? new DispatchService({ records, executorRegistry, leases, runs, workflows, knowledge, adminLog:notes.engine,recheckChecks:input=>recheckEffectChecks(engineDeps,input),redactor:connectors.redactor, ...(leaseDatabase ? { close: () => leaseDatabase.end() } : {}), ...(now ? { now } : {}) }) : null;
 
+  // 8. The components the Hub hosts in its own process (D06 R[8]), over the services they keep their state in. A command assembly
+  // serves nobody and hosts none.
+  const componentAttempts: HostedComponentAttempt[] = [];
+  // What a component is handed: the services it keeps its state in, and the Hub's own acts for a member's environment. The run port here
+  // starts nothing; a component that declared a grant gets its own over the engine when it is started.
+  const componentDeps: HostedComponentDeps | null = leases === undefined || dispatch === null
+    ? null
+    : { records, leases, dispatch, runs: createComponentRuns(undefined, undefined), environments: createHostedEnvironments({ records, docs, leases, executors: executorRegistry }), now: now ?? (() => new Date()), log: line => notes.log(line) };
+  const hosted: readonly HostedComponent[] = options.command === true || options.components === false || componentDeps === null
+    ? []
+    : await startComponents(componentDeps, options.components, { attempts: componentAttempts, engine: runs });
+
   const deps: ServerDeps = {
     startupSecretIssues: () => startupSecretIssues,
     documents: docs,
     config,
-    close: () => dispatch?.close() ?? Promise.resolve(),
+    // The components go first: they use the leases and dispatch, and dispatch closes the pool of the leases.
+    close: async () => {
+      await closeComponents(hosted, line => notes.log(line));
+      await dispatch?.close();
+    },
     records,
     memberCapabilities: (by, userId, packSummaries) => memberCapabilities(records, {
       canUsePack: (target, pack) => registry.canUse(target.id, pack),
@@ -292,22 +345,23 @@ export async function assembleHub(config: HubConfig, records: RecordsKit, option
     workflows,
     packs: catalog,
     resources,
+    external,
     parsers,
     ...(now === undefined ? {} : { now }),
     products: packs,
     // The trial of a business system before it is connected: the connectors recheck the administrator.
-    systems: { trial: (by, input) => connectors.admin.trial(by, input), forgetTrialLogin: (by, input) => connectors.admin.forgetTrialLogin(by, input) },
+    systems: { trial: (by, input) => connectors.admin.trial(by, input), forgetTrialLogin: (by, input) => connectors.admin.forgetTrialLogin(by, input), verify: (by, input) => connectors.admin.verifyConnection(by, input) },
     // The console's read-only view of dispatch: the registry and readRunJobs recheck the administrator themselves.
     dispatch: {
       ...(dispatch && leases ? { bookingDocuments: (by, booking, workflow, adminNote) => executorRegistry.bookingDocuments(by, booking, workflow, leases, now?.() ?? new Date(), adminNote) } : {}),
       ...(dispatch && leases ? { readiness: createEnvironmentReadiness(records, new ExecutorRegistry(records), dispatch, leases, (actor, id) => canUseEnvironment(records, actor, id), now) } : {}),
       executors: async (by) => {
         const views: ExecutorView[] = [];
-        for (const entry of await new ExecutorRegistry(records).sources(by)) {
+        for (const entry of await new ExecutorRegistry(records).views(by)) {
           // The state is read per environment; one that cannot be read stays unknown and leaves the others as they are.
           const state = dispatch === null ? null : await dispatch.environment(by, entry.id).catch(() => null);
           const calls = await readEnvironmentCalls(records.store, [entry.id], now?.() ?? new Date()).catch(() => null);
-          views.push({ id: entry.id, target: entry.source.target, endpoint: entry.source.endpoint, enabled: entry.source.enabled, resources: [...entry.source.resources], ...(state === null ? {} : { state }), calls_24h: calls?.[0] ?? null });
+          views.push({ ...entry, ...(state === null ? {} : { state }), calls_24h: calls?.[0] ?? null });
         }
         return views;
       },
@@ -320,8 +374,10 @@ export async function assembleHub(config: HubConfig, records: RecordsKit, option
       }))),
     },
     ...(leases !== undefined ? { leases: { view: (prefix: string, withHolder?: true) => withHolder === true ? leases.view(prefix, true) : leases.view(prefix) } } : {}),
+    ...(hosted.length > 0 ? { components: hosted } : {}),
+    ...(componentAttempts.length > 0 ? { componentAttempts } : {}),
   };
-  return { deps, config, records, parsers, registry, executorRegistry, packs, workflows, catalog, connectors, external, runsExternal, resources, docs, knowledge, runs, leases: leases as LeaseService, dispatch, notes, notices };
+  return { deps, config, records, parsers, registry, executorRegistry, packs, workflows, catalog, connectors, external, runsExternal, resources, docs, knowledge, runs, leases: leases as LeaseService, dispatch, components: hosted, componentDeps, notes, notices };
 }
 
 /**

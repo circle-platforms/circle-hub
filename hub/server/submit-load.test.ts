@@ -114,15 +114,16 @@ test('scenario 19 under load: ten 67-item MCP submissions each launch a fixed nu
       if (answer.status !== 'fulfilled') continue;
       assert.equal(answer.value.isError, false); assert.equal(answer.value.out.acceptance, 'accepted');
       const result = resultOf(answer.value); assert.equal(result.run, batch[index].run);
-      assert.equal(result.partitions.delivered.length, ITEMS);
+      assert.equal(result.partitions.accepted.length, ITEMS);
       assert.equal((await bed.hub.records.store.find({ key: 'runs.result.run', value: result.run })).items.length, 1);
     }
   }
   // A child the Hub stops at a wall-clock or observation cap (a saturated machine: its time limit, or a resident-memory
   // reading that does not come back in time) is retried once or, for a batch, replaced by one call per item. Only then may
   // a phase launch more, and each stopped child at most ITEMS more; with nothing stopped the count is exact.
-  for (const [phase, submissions] of [[alone, 1], [together, SUBMISSIONS]] as const) {
-    const expected = submissions * LAUNCHES, label = `${submissions} submission(s): nine launches each, not one per item; ${phase.stopped} stopped by the Hub`;
+  // `tags` (run-level deterministic fact check on the shared mindmap) warms checkActionCache during `alone`, so `together` skips 1 launch per submission (8 each).
+  for (const [phase, submissions, perSubmission] of [[alone, 1, LAUNCHES], [together, SUBMISSIONS, LAUNCHES - 1]] as const) {
+    const expected = submissions * perSubmission, label = `${submissions} submission(s): ${perSubmission} launches each, not one per item; ${phase.stopped} stopped by the Hub`;
     if (phase.stopped === 0) assert.equal(phase.launches, expected, label);
     else assert.ok(phase.launches >= expected && phase.launches <= expected + phase.stopped * ITEMS, `${label}: ${phase.launches} launches`);
   }

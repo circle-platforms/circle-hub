@@ -13,7 +13,9 @@ import { digestOf, canonicalBytes, type Page, type StoredRecord } from '../../re
 import type { RunReservations } from '../../dispatch/api.ts';
 import type { RunRecord } from '../../../contracts/src/run.ts';
 import type { ValidationResult } from '../../../contracts/src/validation.ts';
-import { PARTITION } from '../../../contracts/generated/vocabulary.ts';
+import { DELIVERY_DISPOSITION } from '../../../contracts/generated/vocabulary.ts';
+import { ieee1044ForAttribution, summarizeVerdicts } from '../../../contracts/src/validation.ts';
+import { attributionByReason } from './terminals.ts';
 import type { EngineContext } from './deps.ts';
 import {latestAccepted,listRunRecords,putAction,runById,submissionsOf,submissionByDigest,actionOfSubmission,actionsOf,isVerbatimObject} from './store.ts';
 import {saveResult} from './result-summary.ts';
@@ -22,6 +24,26 @@ import { restoreLegacyRequests,restoreRecordedRequests } from './maintenance-req
 import { canFollow, clearRequestWork, noteChanges, noteDeadlines, noteRequests, noteVisit, requestsAwaitWork, type MaintenanceMemory } from './maintenance-memory.ts';
 
 const RUN_PAGE_SIZE = 4;
+const nextDue = (ctx: EngineContext) => new Date(ctx.now().getTime() + 86_400_000).toISOString();
+
+async function activeAdmin(ctx: EngineContext, label: string) {
+  const admin = (await ctx.deps.records.principals?.list?.())?.find((p) => p.role === 'admin' && !p.disabled);
+  if (!admin) throw new Error(label);
+  return admin;
+}
+
+const jobEnded = (job: import('../../dispatch/api.ts').RunJob) => Boolean(job.status.decided_by && job.status.decided_at && (job.status.disposition === 'mark_failed' || job.status.disposition === 'abandon'));
+const jobUncertain = (job: import('../../dispatch/api.ts').RunJob) => !jobEnded(job) && (job.status.frozen || job.status.outcome === 'unknown' || job.status.outcome === 'read_back_mismatch' || job.status.outcome === 'issued');
+
+async function answerResolvedJobRequests(ctx: EngineContext, runId: string, jobs: import('../../dispatch/api.ts').RunJob[], answerDigest?: string): Promise<void> {
+  const actions = answerDigest === undefined ? await actionsOf(ctx.deps.records.store, runId) : null;
+  for (const request of await requestRecords(ctx, runId)) {
+    const job = jobs.find((j) => j.job === request.job);
+    if (request.answered_by !== null || !job || jobUncertain(job)) continue;
+    const digest = answerDigest ?? actions!.find((a) => a.body.detail.dispatch_request_snapshot === dispatchState([job]))?.digest;
+    if (digest) await answerRequest(ctx, request.record, digest);
+  }
+}
 
 /**
  * One maintenance pass. `stop` is asked between runs and between the request sweeps: a pass asked to stop (the service is
@@ -128,10 +150,9 @@ async function recoverManagement(ctx:EngineContext,stored:StoredRecord<RunRecord
   const actions=await actionsOf(ctx.deps.records.store,stored.body.run);
   const failures=Math.max(actions.filter(a=>a.body.detail.management_interrupted===decision.digest).length,actions.filter(a=>a.body.detail.management_recovery_started===decision.digest).length);
   const projected=await ctx.deps.records.store.find({kind:'validation_result',key:'runs.result.system_input',value:'rec:'+decision.digest,limit:1});
-  if(failures>=3&&!projected.items.length){
-    const admin=(await ctx.deps.records.principals?.list?.())?.find(p=>p.role==='admin'&&!p.disabled);
-    if(!admin)throw new Error('管理交付恢复缺少具名管理员');
-    await putRequest(ctx,{run:stored.body.run,kind:'repair',audience:admin.id,due:new Date(ctx.now().getTime()+86400000).toISOString(),source:decision.digest,code:'check_error',missing:'管理选择 rec:'+decision.digest+' 已记录，但三次自动恢复仍未形成交付投影',next_action:'管理员修复记录写入或投影故障后，核对原管理选择，用 circle-hub run abandon '+stored.body.run+' --answer-request <原处置请求摘要> --reason <原理由> 原样重试；只补交付，不重做人的选择、不改旧件'});
+  if (failures >= 3 && !projected.items.length) {
+    const admin = await activeAdmin(ctx, '管理交付恢复缺少具名管理员');
+    await putRequest(ctx, { run: stored.body.run, kind: 'repair', audience: admin.id, due: nextDue(ctx), source: decision.digest, code: 'check_error', missing: '管理选择 rec:' + decision.digest + ' 已记录，但三次自动恢复仍未形成交付投影', next_action: '管理员修复记录写入或投影故障后，核对原管理选择，用 circle-hub run abandon ' + stored.body.run + ' --answer-request <原处置请求摘要> --reason <原理由> 原样重试；只补交付，不重做人的选择、不改旧件' });
     return;
   }
   if(!projected.items.length){
@@ -155,19 +176,26 @@ async function expireRun(ctx:EngineContext,stored:StoredRecord<RunRecord>):Promi
   const now=ctx.now();
   const account=await ctx.deps.records.principals?.get(runner);
   if(!account||account.disabled||!canSeeRun(account,run))return; // recoverRun has already issued the named administrator request.
-  if(!run.submission_due){
-    await putRequest(ctx,{run:run.run,answer_action:'rerun',kind:'disposition',audience:runner,due:new Date(now.getTime()+86400000).toISOString(),source:stored.digest,code:'not_covered',missing:'旧运行没有记录提交期限',next_action:'用 start_run 以本运行为 predecessor 开带 submission_due 的新修订，或由运行者明确放弃'});
+  if (!run.submission_due) {
+    await putRequest(ctx, { run: run.run, answer_action: 'rerun', kind: 'disposition', audience: runner, due: nextDue(ctx), source: stored.digest, code: 'not_covered', missing: '旧运行没有记录提交期限', next_action: '用 start_run 以本运行为 predecessor 开带 submission_due 的新修订，或由运行者明确放弃' });
     return;
   }
-  if(Date.parse(run.submission_due)>now.getTime())return;
-  const input={run:run.run,run_record:stored.digest,submission_due:run.submission_due,observed_at:now.toISOString()};
-  const evidence=await putAction(ctx.deps.records.store,{action:'validate',run:run.run,inputs:['rec:'+stored.digest],startedAt:now.toISOString(),endedAt:ctx.now().toISOString(),acceptance:null,codes:[],detail:{input,deadline_checked:true,accepted_submission_absent:true}});
-  const submission=digestOf(input);
-  const due=new Date(now.getTime()+86400000).toISOString();
-  const request=await putRequest(ctx,{run:run.run,answer_action:'rerun',kind:'disposition',audience:runner,due,source:stored.digest,code:'not_covered',missing:`到 ${run.submission_due} 仍没有已受理的完整提交`,next_action:'用 start_run 以本运行为 predecessor 续跑新修订，或由运行者明确放弃；完整的新提交仍可用 submit_result 交到原运行'});
-  const partitions=Object.fromEntries(PARTITION.map(p=>[p,[]])) as unknown as ValidationResult['partitions'];
-  partitions.incomplete=run.items.map(item=>({item:item.id,label:item.label,location:item.location,reason:'not_covered',requirements:run.requirements.map(r=>({requirement:r.key,status:'pending',claims:[],layers:r.layers.map(layer=>({layer,terminal:'incomplete' as const,reason:'not_covered' as const,missing:`未在 ${run.submission_due} 前收到条目 ${item.id} / ${r.key} 的完整提交`,exit:{action:'request' as const,request_kind:'disposition' as const,audience:{user:runner},due:request.body.due}}))}))}));
-  const result:ValidationResult={schema:'validation@1',run:run.run,submission,system_input:'rec:'+evidence.digest,acceptance:'accepted',errors:[{code:'not_covered',message:request.body.missing,fix:`请求 rec:${request.digest}：${request.body.next_action}`}],rounds:{used:0,max:Math.max(0,...run.requirements.map(r=>r.repair_rounds))},partitions,cross_item:[],coverage:{complete:false,examined:0,total:run.items.length,note:'提交期限已过，Hub 按未覆盖交付'},locks:{...(run.feeding_offset?{feeding_offset:run.feeding_offset}:{}),pack:run.pack,pack_digest:run.pack_digest,...(run.root?{root:run.root}:{})},trace:randomBytes(16).toString('hex')};
+  if (Date.parse(run.submission_due) > now.getTime()) return;
+  const input = { run: run.run, run_record: stored.digest, submission_due: run.submission_due, observed_at: now.toISOString() };
+  const evidence = await putAction(ctx.deps.records.store, { action: 'validate', run: run.run, inputs: ['rec:' + stored.digest], startedAt: now.toISOString(), endedAt: ctx.now().toISOString(), acceptance: null, codes: [], detail: { input, deadline_checked: true, accepted_submission_absent: true } });
+  const submission = digestOf(input);
+  const request = await putRequest(ctx, { run: run.run, answer_action: 'rerun', kind: 'disposition', audience: runner, due: nextDue(ctx), source: stored.digest, code: 'not_covered', missing: `到 ${run.submission_due} 仍没有已受理的完整提交`, next_action: '用 start_run 以本运行为 predecessor 续跑新修订，或由运行者明确放弃；完整的新提交仍可用 submit_result 交到原运行' });
+  const partitions=Object.fromEntries(DELIVERY_DISPOSITION.map(p=>[p,[]])) as unknown as ValidationResult['partitions'];
+  const expAttribution=ieee1044ForAttribution(attributionByReason('not_covered'));
+  partitions.pending=run.items.map(item=>{
+    const requirements=run.requirements.map(r=>{
+      const layers=r.layers.map(layer=>({layer,verdict:'inconc' as const,reason:'not_covered' as const,...expAttribution,missing:`未在 ${run.submission_due} 前收到条目 ${item.id} / ${r.key} 的完整提交`,exit:{action:'request' as const,request_kind:'disposition' as const,audience:{user:runner},due:request.body.due}}));
+      return {requirement:r.key,status:'pending' as const,verdict_summary:summarizeVerdicts(layers.map(l=>({verdict:l.verdict}))),claims:[],layers};
+    });
+    return {item:item.id,label:item.label,location:item.location,reason:'not_covered' as const,verdict_summary:summarizeVerdicts(requirements.flatMap(r=>r.layers.map(l=>({verdict:l.verdict})))),requirements};
+  });
+  const summary=summarizeVerdicts(partitions.pending.flatMap(item=>item.requirements.flatMap(r=>r.layers.map(l=>({verdict:l.verdict})))));
+  const result:ValidationResult={schema:'validation@1',run:run.run,submission,system_input:'rec:'+evidence.digest,acceptance:'accepted',errors:[{code:'not_covered',message:request.body.missing,fix:`请求 rec:${request.digest}：${request.body.next_action}`}],rounds:{used:0,max:Math.max(0,...run.requirements.map(r=>r.repair_rounds))},partitions,cross_item:[],verdict_summary:summary,coverage:{complete:false,examined:0,total:run.items.length,note:'提交期限已过，Hub 按未覆盖交付'},locks:{...(run.feeding_offset?{feeding_offset:run.feeding_offset}:{}),pack:run.pack,pack_digest:run.pack_digest,...(run.root?{root:run.root}:{})},trace:randomBytes(16).toString('hex')};
   const saved=await saveResult(ctx.deps.records.store,result,now.toISOString());
   await putAction(ctx.deps.records.store,{action:'validate',run:run.run,inputs:[`rec:${stored.digest}`],startedAt:now.toISOString(),endedAt:ctx.now().toISOString(),acceptance:null,codes:['not_covered'],detail:{deadline:true,submission,result:saved.digest,repair:[]}});
 }
@@ -175,21 +203,19 @@ async function expireRun(ctx:EngineContext,stored:StoredRecord<RunRecord>):Promi
 async function recoverRun(ctx:EngineContext,stored:StoredRecord<RunRecord>):Promise<void>{
   const run=stored.body;
   const account=await ctx.deps.records.principals?.get(run.runner??run.configurer??'');
-  if(!account||account.disabled||!canSeeRun(account,run)){
-    const admin=(await ctx.deps.records.principals?.list?.())?.find(p=>p.role==='admin'&&!p.disabled);
-    if(!admin)throw new Error('维护缺少可确认的运行者和具名启用管理员');
-    await putRequest(ctx,{run:run.run,kind:'disposition',audience:admin.id,due:new Date(ctx.now().getTime()+86400000).toISOString(),source:stored.digest,code:'awaiting_step',missing:account?.disabled?'原运行者已停用，不能按其身份自动重验':account?'原运行者当前无权读取冻结的运行，不能按其身份自动重验':'缺少原运行者账号或 principals.get 读取接线',next_action:'管理员补齐身份接线或按既有管理步骤恢复账号，再由原运行者以原运行为 predecessor 续跑；不代填原会话'});
+  if (!account || account.disabled || !canSeeRun(account, run)) {
+    const admin = await activeAdmin(ctx, '维护缺少可确认的运行者和具名启用管理员');
+    await putRequest(ctx, { run: run.run, kind: 'disposition', audience: admin.id, due: nextDue(ctx), source: stored.digest, code: 'awaiting_step', missing: account?.disabled ? '原运行者已停用，不能按其身份自动重验' : account ? '原运行者当前无权读取冻结的运行，不能按其身份自动重验' : '缺少原运行者账号或 principals.get 读取接线', next_action: '管理员补齐身份接线或按既有管理步骤恢复账号，再由原运行者以原运行为 predecessor 续跑；不代填原会话' });
     return;
   }
-  if(run.requirements.every(r=>r.accepted_producer==='fact')&&!await latestAccepted(ctx.deps.records.store,run.run)){
-    await ctx.lock('submit:'+run.run,async()=>{
-      if(await latestAccepted(ctx.deps.records.store,run.run))return;
-      const history=await actionsOf(ctx.deps.records.store,run.run);
-      const failures=Math.max(history.filter(a=>a.body.detail.production_interrupted===true).length,history.filter(a=>a.body.detail.production_recovery_started===stored.digest).length);
-      if(failures>=3){
-        const admin=(await ctx.deps.records.principals?.list?.())?.find(p=>p.role==='admin'&&!p.disabled);
-        if(!admin)throw new Error('事实生产重验缺少具名管理员');
-        await putRequest(ctx,{run:run.run,kind:'repair',audience:admin.id,due:new Date(ctx.now().getTime()+86400000).toISOString(),source:stored.digest,code:'check_error',missing:'事实生产缺少完整校验结果，三次有限重验均未完成',next_action:'管理员按本运行的中断动作修复核验能力或拆分输入，再以本运行为 predecessor 重跑；不补造旧结果'});
+  if (run.requirements.every((r) => r.accepted_producer === 'fact') && !(await latestAccepted(ctx.deps.records.store, run.run))) {
+    await ctx.lock('submit:' + run.run, async () => {
+      if (await latestAccepted(ctx.deps.records.store, run.run)) return;
+      const history = await actionsOf(ctx.deps.records.store, run.run);
+      const failures = Math.max(history.filter((a) => a.body.detail.production_interrupted === true).length, history.filter((a) => a.body.detail.production_recovery_started === stored.digest).length);
+      if (failures >= 3) {
+        const admin = await activeAdmin(ctx, '事实生产重验缺少具名管理员');
+        await putRequest(ctx, { run: run.run, kind: 'repair', audience: admin.id, due: nextDue(ctx), source: stored.digest, code: 'check_error', missing: '事实生产缺少完整校验结果，三次有限重验均未完成', next_action: '管理员按本运行的中断动作修复核验能力或拆分输入，再以本运行为 predecessor 重跑；不补造旧结果' });
         return;
       }
       const reservedAt=ctx.now().toISOString();
@@ -210,11 +236,10 @@ async function recoverRun(ctx:EngineContext,stored:StoredRecord<RunRecord>):Prom
     const historicalSession=detail&&typeof detail.session==='string'?detail.session:null;
     const history=await actionsOf(ctx.deps.records.store,run.run);
     const failures=Math.max(history.filter(a=>a.body.detail.hub_error===true&&a.body.detail.submission===(isObject(submission.body)?receivedDigest(submission.body).digest:null)).length,history.filter(a=>a.body.detail.recovery_submission===submission.digest).length);
-    if(isVerbatimObject(submission)||!isObject(submission.body)||independent&&historicalSession===null||failures>=3){
-      const admin=(await ctx.deps.records.principals?.list?.())?.find(p=>p.role==='admin'&&!p.disabled);
-      if(!admin)throw new Error('中断重验缺少具名管理员');
-      const missing=independent&&historicalSession===null?`提交记录 ${submission.digest} 当时没有记录会话 id`:`提交记录 ${submission.digest} 的核验仍未完成（自动恢复至多三次，包含进程终止前已预约的尝试）`;
-      await putRequest(ctx,{run:run.run,kind:'repair',audience:admin.id,due:new Date(ctx.now().getTime()+86400000).toISOString(),missing,source:submission.digest,code:'check_error',next_action:independent&&historicalSession===null?'请原提交者带 Circle-Session-Id 原样 submit_result；不能补造历史会话':'管理员修复核验故障后，请原提交者带原会话原样 submit_result'});
+    if (isVerbatimObject(submission) || !isObject(submission.body) || (independent && historicalSession === null) || failures >= 3) {
+      const admin = await activeAdmin(ctx, '中断重验缺少具名管理员');
+      const missing = independent && historicalSession === null ? `提交记录 ${submission.digest} 当时没有记录会话 id` : `提交记录 ${submission.digest} 的核验仍未完成（自动恢复至多三次，包含进程终止前已预约的尝试）`;
+      await putRequest(ctx, { run: run.run, kind: 'repair', audience: admin.id, due: nextDue(ctx), missing, source: submission.digest, code: 'check_error', next_action: independent && historicalSession === null ? '请原提交者带 Circle-Session-Id 原样 submit_result；不能补造历史会话' : '管理员修复核验故障后，请原提交者带原会话原样 submit_result' });
       continue;
     }
     const reservedAt=ctx.now().toISOString();
@@ -302,8 +327,7 @@ async function acceptedSourceRequests(ctx:EngineContext,listed:()=>Promise<Reque
 async function reconcileDispatch(ctx:EngineContext,stored:StoredRecord<RunRecord>,reservations:PassReservations,watching?:Map<string,number>):Promise<void>{
   if(!ctx.deps.dispatch)return;
   const run=stored.body;
-  const admin=(await ctx.deps.records.principals?.list?.())?.find(p=>p.role==='admin'&&!p.disabled);
-  if(!admin)throw new Error('派发核对缺少具名管理员');
+  const admin=await activeAdmin(ctx,'派发核对缺少具名管理员');
   const by={id:admin.id,name:admin.name,role:admin.role};
   const reading=await reservations();
   let jobs=await ctx.deps.dispatch.jobs(by,run.run,reading);
@@ -311,8 +335,7 @@ async function reconcileDispatch(ctx:EngineContext,stored:StoredRecord<RunRecord
   const actions=await actionsOf(ctx.deps.records.store,run.run);
   for(const job of jobs){
     const prior=[...actions].reverse().find(a=>a.body.detail.reconciled_job===job.job);
-    const finalized=job.status.decided_by&&job.status.decided_at&&(job.status.disposition==='mark_failed'||job.status.disposition==='abandon');
-    const uncertain=!finalized&&(job.status.frozen||job.status.outcome==='unknown'||job.status.outcome==='read_back_mismatch'||job.status.outcome==='issued');
+    const uncertain=jobUncertain(job);
     const growing=watching?.get(job.job)!==undefined&&watching.get(job.job)!==job.status.events;
     if(watching){if(uncertain)watching.set(job.job,job.status.events);else watching.delete(job.job);}
     if(!uncertain||growing||prior?.body.detail.events_after===job.status.events)continue;
@@ -332,9 +355,9 @@ async function reconcileDispatch(ctx:EngineContext,stored:StoredRecord<RunRecord
       const proof=await ctx.deps.records.artifacts.ingest({bytes:canonicalBytes({job:job.job,record:job.record??null,events:job.status.events}),mediaType:'application/json',origin:{generated:{generator:'runs.engine@1',inputs:[]}},author:{user:null},provenanceType:'projected',visibility:{readers:[],admins:true,packs:[],shareable:false}});
       observed=await putAction(ctx.deps.records.store,{action:'read',run:run.run,inputs:['src:'+proof.body.sha256],startedAt:at,endedAt:ctx.now().toISOString(),acceptance:null,codes:[],detail:{dispatch_request_snapshot:requestSnapshot,job:job.job,outcome:job.status.outcome,frozen:job.status.frozen,...(job.status.disposition?{disposition:job.status.disposition}:{}),...(job.status.decided_by?{decided_by:job.status.decided_by}:{}),...(job.status.decided_at?{decided_at:job.status.decided_at}:{})}});
     }
-    if((job.status.frozen||job.status.outcome==='unknown'||job.status.outcome==='read_back_mismatch')&&!(job.status.decided_by&&job.status.decided_at&&(job.status.disposition==='mark_failed'||job.status.disposition==='abandon')))await putRequest(ctx,{run:run.run,job:job.job,kind:'disposition',audience:admin.id,due:new Date(ctx.now().getTime()+86400000).toISOString(),source:observed.digest,code:'integrity_unproven',...(job.verification_run===run.run?{item:job.verification_item}:{}),missing:'作业 '+job.job+' 的原效果结局尚未证明；管理员记录保留核对所需事实',next_action:'管理员用 circle-hub job resume '+job.job+' 核对原请求和原作业；仍无结论时重证基线，以本运行为 predecessor 重跑，原效果和冻结/解除记录不改写，不重交原请求'});
+    if(!jobEnded(job)&&(job.status.frozen||job.status.outcome==='unknown'||job.status.outcome==='read_back_mismatch'))await putRequest(ctx,{run:run.run,job:job.job,kind:'disposition',audience:admin.id,due:nextDue(ctx),source:observed.digest,code:'integrity_unproven',...(job.verification_run===run.run?{item:job.verification_item}:{}),missing:'作业 '+job.job+' 的原效果结局尚未证明；管理员记录保留核对所需事实',next_action:'管理员用 circle-hub job resume '+job.job+' 核对原请求和原作业；仍无结论时重证基线，以本运行为 predecessor 重跑，原效果和冻结/解除记录不改写，不重交原请求'});
   }
-  if(await abandonDecision(ctx,run.run)){for(const request of await requestRecords(ctx,run.run)){const job=jobs.find(j=>j.job===request.job);if(request.answered_by===null&&job&&(!job.status.frozen&&job.status.outcome!=='unknown'&&job.status.outcome!=='read_back_mismatch'&&job.status.outcome!=='issued'||job.status.decided_by&&job.status.decided_at&&(job.status.disposition==='mark_failed'||job.status.disposition==='abandon'))){const witness=(await actionsOf(ctx.deps.records.store,run.run)).find(a=>a.body.detail.dispatch_request_snapshot===dispatchState([job]));if(witness)await answerRequest(ctx,request.record,witness.digest);}}return;}
+  if(await abandonDecision(ctx,run.run)){await answerResolvedJobRequests(ctx,run.run,jobs);return;}
   const signature=dispatchState(jobs);
   if(actions.some(a=>a.body.detail.dispatch_snapshot===signature))return;
   await ctx.lock(`submit:${run.run}`,async()=>{
@@ -348,7 +371,7 @@ async function reconcileDispatch(ctx:EngineContext,stored:StoredRecord<RunRecord
     if(!await applyDispatchResults(ctx,run,result,jobs))return;
     await recordResultRequests(ctx,run,result);
     const saved=await saveResult(ctx.deps.records.store,result,at);
-    for(const request of await requestRecords(ctx,run.run)){const job=jobs.find(j=>j.job===request.job);if(request.answered_by===null&&job&&(!job.status.frozen&&job.status.outcome!=='unknown'&&job.status.outcome!=='read_back_mismatch'&&job.status.outcome!=='issued'||job.status.decided_by&&job.status.decided_at&&(job.status.disposition==='mark_failed'||job.status.disposition==='abandon')))await answerRequest(ctx,request.record,saved.digest);}
+    await answerResolvedJobRequests(ctx,run.run,jobs,saved.digest);
     await putAction(ctx.deps.records.store,{action:'validate',run:run.run,inputs:[`rec:${latest.digest}`],startedAt:at,endedAt:ctx.now().toISOString(),acceptance:null,codes:[],detail:{dispatch_snapshot:signature,result:saved.digest}});
   });
 }
@@ -405,10 +428,10 @@ async function recoverParent(ctx:EngineContext,stored:StoredRecord<RunRecord>):P
   }
   await ctx.lock('submit:'+run.run,async()=>{
     const result=await latestAccepted(store,run.run);if(!result||!needsParentRecovery(result.body))return;
-    const admin=(await ctx.deps.records.principals?.list?.())?.find(p=>p.role==='admin'&&!p.disabled);if(!admin)throw new Error('父级核验恢复缺少具名管理员');
-    const input={run:run.run,source_result:result.digest,source_submission:source,automatic_rechecks:superseded?attempts:3,...(superseded?{successors:successors.map(s=>s.body.run)}:{}),observed_at:ctx.now().toISOString()};
-    const action=await putAction(store,{action:'validate',run:run.run,inputs:['rec:'+result.digest],startedAt:ctx.now().toISOString(),endedAt:ctx.now().toISOString(),acceptance:null,codes:['check_error'],detail:{input,parent_recovery_exhausted:source}});
-    const question=await putRequest(ctx,{run:run.run,kind:'repair',audience:admin.id,due:new Date(ctx.now().getTime()+86400000).toISOString(),source:action.digest,code:'check_error',missing:superseded?'父级核验失败后已有同包后继，旧运行不能再自动重交，缺少可用的宿主沙箱执行观察':'父级核验能力在三次自动重评后仍未恢复，缺少可用的宿主沙箱执行观察',next_action:superseded?'管理员核对并修复宿主沙箱及进程资源，请原运行者在同包后继运行带原会话提交；新的可信父级执行成功观察才关闭本请求，旧技术结果不改写':'管理员核对宿主沙箱及进程资源并修复；恢复后请原运行者带原会话用 submit_result 原样重交，实际父级执行成功后关闭本请求；不修改旧结果、不声称包作者已发布修复版本'});
+    const admin = await activeAdmin(ctx, '父级核验恢复缺少具名管理员');
+    const input = { run: run.run, source_result: result.digest, source_submission: source, automatic_rechecks: superseded ? attempts : 3, ...(superseded ? { successors: successors.map((s) => s.body.run) } : {}), observed_at: ctx.now().toISOString() };
+    const action = await putAction(store, { action: 'validate', run: run.run, inputs: ['rec:' + result.digest], startedAt: ctx.now().toISOString(), endedAt: ctx.now().toISOString(), acceptance: null, codes: ['check_error'], detail: { input, parent_recovery_exhausted: source } });
+    const question = await putRequest(ctx, { run: run.run, kind: 'repair', audience: admin.id, due: nextDue(ctx), source: action.digest, code: 'check_error', missing: superseded ? '父级核验失败后已有同包后继，旧运行不能再自动重交，缺少可用的宿主沙箱执行观察' : '父级核验能力在三次自动重评后仍未恢复，缺少可用的宿主沙箱执行观察', next_action: superseded ? '管理员核对并修复宿主沙箱及进程资源，请原运行者在同包后继运行带原会话提交；新的可信父级执行成功观察才关闭本请求，旧技术结果不改写' : '管理员核对宿主沙箱及进程资源并修复；恢复后请原运行者带原会话用 submit_result 原样重交，实际父级执行成功后关闭本请求；不修改旧结果、不声称包作者已发布修复版本' });
     const projected=structuredClone(result.body);projected.submission=digestOf(input);projected.system_input='rec:'+action.digest;projected.trace=randomBytes(16).toString('hex');
     const exit={action:'request' as const,request_kind:'repair' as const,audience:{user:admin.id},due:question.body.due};
     for(const item of Object.values(projected.partitions).flat())for(const requirement of item.requirements)for(const layer of requirement.layers){if(layer.exit?.action==='reevaluate')layer.exit=structuredClone(exit);for(const gap of layer.gaps??[])if(gap.exit.action==='reevaluate')gap.exit=structuredClone(exit);}

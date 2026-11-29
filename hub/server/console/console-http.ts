@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { uiLabelOf } from '../../../contracts/generated/vocabulary.ts';
-import { memoReadPort, type Principal, type Principals } from '../../records/api.ts';
+import { memoReadPort, readScopeValue, type Principal, type Principals } from '../../records/api.ts';
 import type { ServerDeps } from '../api.ts';
 import type { CommandBridge } from '../command-bridge.ts';
 import { mediaTypeOf, readBody, setCommonHeaders } from '../http.ts';
@@ -112,6 +112,51 @@ export async function principalOfConsoleSession(principals: Principals, token: s
 export function pageContext(options: ConsoleOptions, request: IncomingMessage, url: URL, principal: Principal, session: ConsoleSession, secure: boolean): PageContext {
   const notice = request.method === 'GET' && request.headers['circle-hub-refresh'] !== 'live' ? session.notice : undefined;
   if (notice) session.notice = undefined;
+  const labelOf = (user: { name: string; deleted_at?: string | null } | null | undefined, id: string) =>
+    user?.deleted_at ? uiLabelOf('account_display_name', 'deleted_member') : user?.name ?? id;
+  const cache = () => readScopeValue(options.deps.records.principals, 'console:userNames', () => new Map<string, Promise<string>>(), (m) => m.clear());
+  let pending = new Map<string, Array<(name: string) => void>>();
+  const resolveBatch = async (ids: readonly string[]): Promise<Map<string, string>> => {
+    const principals = memoReadPort(options.deps.records.principals, ['get', 'list']);
+    try {
+      const found = principals.some
+        ? new Map((await principals.some(ids)).map((u) => [u.id, u]))
+        : new Map((await Promise.all(ids.map(async (id) => [id, await principals.get(id)] as const))).filter((p): p is [string, NonNullable<typeof p[1]>] => p[1] !== null));
+      return new Map(ids.map((id) => [id, labelOf(found.get(id), id)]));
+    } catch {
+      return new Map(await Promise.all(ids.map(async (id) => [id, await principals.get(id).then((u) => labelOf(u, id), () => id)] as const)));
+    }
+  };
+  const flush = async () => {
+    const batch = pending;
+    pending = new Map();
+    if (!batch.size) return;
+    const names = await resolveBatch([...batch.keys()]);
+    for (const [id, resolvers] of batch) for (const resolve of resolvers) resolve(names.get(id) ?? id);
+  };
+  const userName = (userId: string | null | undefined): Promise<string> => {
+    if (userId === null || userId === undefined) return Promise.resolve('未记录');
+    const c = cache(), hit = c?.get(userId);
+    if (hit) return hit;
+    const p = new Promise<string>((resolve) => {
+      const waiters = pending.get(userId) ?? [];
+      waiters.push(resolve);
+      pending.set(userId, waiters);
+      if (pending.size === 1 && waiters.length === 1) queueMicrotask(() => { void flush(); });
+    });
+    c?.set(userId, p);
+    return p;
+  };
+  const userNames = async (ids: readonly (string | null | undefined)[]): Promise<void> => {
+    const c = cache(), missing = [...new Set(ids.filter((id): id is string => typeof id === 'string' && !c?.has(id)))];
+    if (!missing.length) return;
+    const loaded = resolveBatch(missing);
+    await Promise.all(missing.map((id) => {
+      const p = loaded.then((names) => names.get(id) ?? id);
+      c?.set(id, p);
+      return p;
+    }));
+  };
   return {
     deps: options.deps,
     principal,
@@ -123,9 +168,7 @@ export function pageContext(options: ConsoleOptions, request: IncomingMessage, u
     ...(options.hub === undefined ? {} : { hub: options.hub }),
     ...(options.rebuildNeeded === undefined ? {} : { rebuildNeeded: options.rebuildNeeded }),
     chrome: (title, extra = {}) => ({ title, notice, user: { name: principal.name, role: uiLabelOf('permission_role', principal.role), admin: principal.role === 'admin' }, csrf: session.csrf, ...extra }),
-    userName: (userId) => {
-      if (userId === null || userId === undefined) return Promise.resolve('未记录');
-      return memoReadPort(options.deps.records.principals, ['get', 'list']).get(userId).then((user) => user?.deleted_at ? uiLabelOf('account_display_name', 'deleted_member') : user?.name ?? userId);
-    },
+    userName,
+    userNames,
   };
 }

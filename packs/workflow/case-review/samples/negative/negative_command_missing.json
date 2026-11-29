@@ -62,7 +62,7 @@
   },
   "expect": [
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "case-review.negative_command_missing",
       "item": "sample:n1",
       "tier": "advisory"

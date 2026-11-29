@@ -1,10 +1,11 @@
 import { teamOf } from './cli-team.ts';
-import { isAdmin } from '../records/api.ts';
+import { isAdmin, type Principal } from '../records/api.ts';
 import {referencesIn} from '../../contracts/src/variables.ts';
 import { ENVIRONMENT, isEnvironment, labelOf, type Environment } from '../../contracts/generated/vocabulary.ts';
 import { type AddResourceInput, type LoginStatus, type UpdateResourceInput } from '../connectors/api.ts';
 import { WHOLE_HUB, parseStrictJson } from '../records/api.ts';
 import { messageOf } from './assemble/errors.ts';
+import { updateResourceChecked } from './resource-update.ts';
 import { vaultKeyProblem } from './assemble/vault.ts';
 import { CliError, UsageError } from './errors.ts';
 import { parse, decided } from './cli-arguments.ts';
@@ -50,6 +51,21 @@ function loginText(status: LoginStatus | null): string {
   return `密钥库里的登录状态：${state}`;
 }
 
+async function resolveResourceId(
+  hub: { resources: { list(by: Principal): Promise<ReadonlyArray<{ id: string; name: string }>> } },
+  by: Principal,
+  idOrName: string,
+): Promise<string> {
+  const listed = await hub.resources.list(by);
+  if (listed.some((row) => row.id === idOrName)) return idOrName;
+  const named = listed.filter((row) => row.name === idOrName);
+  if (named.length === 1) return named[0]!.id;
+  if (named.length > 1) {
+    throw new UsageError(`有 ${named.length} 个资源都叫「${idOrName}」；请改用资源编号或先用 resource update 改名`);
+  }
+  return idOrName;
+}
+
 export async function resourceCommand(session: Session, args: readonly string[]): Promise<number> {
   const [sub, ...rest] = args;
   switch (sub) {
@@ -59,7 +75,8 @@ export async function resourceCommand(session: Session, args: readonly string[])
       if ((values.team !== undefined) === (values.all === true)) throw new UsageError('资源分配须且只能指定 --team=<团队名或ID> 或 --all');
       const by = await session.admin(), hub = await session.hub();
       const subject = values.team !== undefined ? await teamOf(hub.records.teams, by, values.team) : WHOLE_HUB;
-      const resource = (await hub.resources.list(by)).find(row => row.id === positionals[0]);
+      const id = await resolveResourceId(hub, by, positionals[0]);
+      const resource = (await hub.resources.list(by)).find(row => row.id === id);
       if (!resource) throw new CliError('资源不可用');
       if (sub === 'assign') await decided(() => hub.records.authorizations.assignResource(by, resource.id, subject, { note: values.note }));
       else await decided(() => hub.records.authorizations.unassignResource(by, resource.id, subject, values.note));
@@ -123,6 +140,14 @@ export async function resourceCommand(session: Session, args: readonly string[])
         ...(plaintext.size > 0 ? { allow_plaintext: [...plaintext] } : {}),
         ...(Object.keys(settings).length > 0 ? { settings } : {}),
       };
+      const verified = await decided(() => hub.connectors.admin.verifyConnection(admin, {
+        system_pack: input.system_pack,
+        environment: input.environment,
+        origins: input.origins,
+        ...(input.allow_plaintext !== undefined ? { allow_plaintext: input.allow_plaintext } : {}),
+        ...(input.credentials !== undefined ? { credential_names: input.credentials } : {}),
+      }));
+      if (!verified.ok) throw new CliError(verified.reason ?? '业务系统连接验证失败，未保存配置', verified.hint);
       const record = await decided(() => hub.connectors.admin.addResource(admin, input));
       session.out(`已添加资源 ${record.name}（业务系统接入 ${record.system_pack}，环境 ${labelOf('environment', record.environment)}）`);
       if (subject !== undefined) {
@@ -203,28 +228,8 @@ export async function resourceCommand(session: Session, args: readonly string[])
       if (Object.keys(changes).length === 0) throw new UsageError('没有要改的项：给 --system-pack、--name、--environment、--origin、--allow-plaintext、--clear-plaintext 或 --setting');
       const admin = await session.admin();
       const hub = await session.hub();
-      const previous=await hub.connectors.admin.describe(admin,positionals[0]);
-      const clearedRoles: string[] = [];
-      if (changes.origins !== undefined && values['allow-plaintext'] === undefined && !values['clear-plaintext'] && previous) {
-        const prevOrigins = previous.origins ?? {};
-        const prevPlaintext = new Set(previous.allow_plaintext ?? []);
-        const kept = new Set<string>();
-        for (const [role, oldUrl] of Object.entries(prevOrigins)) {
-          try {
-            const oldOrigin = new URL(oldUrl).origin;
-            if (prevPlaintext.has(oldOrigin)) {
-              if (changes.origins[role] === oldUrl) {
-                kept.add(oldOrigin);
-              } else {
-                clearedRoles.push(role);
-              }
-            }
-          } catch {}
-        }
-        changes.allow_plaintext = [...kept];
-      }
-      const notInVault=(previous?.credentials??[]).filter(c=>!c.entry.startsWith('${secret:')&&!c.set&&changes.credentials?.[c.name]);
-      const record = await decided(() => hub.connectors.admin.updateResource(admin, positionals[0], changes));
+      const id = await resolveResourceId(hub, admin, positionals[0]);
+      const { record, clearedRoles, notInVault } = await updateResourceChecked(hub.connectors.admin, admin, id, changes);
       for(const item of notInVault)session.out(`原值不在密钥库里：接着用 circle-hub secret set --name ${changes.credentials![item.name]} 设置`);
       session.out(`已更新资源 ${record.name}（业务系统接入 ${record.system_pack}，环境 ${labelOf('environment', record.environment)}）`);
       if (values['clear-plaintext']) session.out('已清空所有明文放行');
@@ -235,7 +240,8 @@ export async function resourceCommand(session: Session, args: readonly string[])
     case 'show': {
       const {positionals,values}=parse(rest,{values:{type:'boolean'}},1);
       const by=await session.admin(), hub=await session.hub(false), kit=await session.records();
-      const d=await hub.connectors.admin.describe(by,positionals[0]);if(!d)throw new CliError('资源不可用');
+      const id=await resolveResourceId(hub,by,positionals[0]);
+      const d=await hub.connectors.admin.describe(by,id);if(!d)throw new CliError('资源不可用');
       session.out(`${d.name} ${d.system_pack}`);
       const config=await kit.authorizations.resourceConfig(d.id);let bound=config?.body.bound??null;
       let cursor:string|null=null;
@@ -255,9 +261,10 @@ export async function resourceCommand(session: Session, args: readonly string[])
       const admin = await session.admin();
       const hub = await session.hub(true, values.events !== true);
       const [resource, readName, key] = positionals;
-      const described = await decided(() => hub.connectors.admin.describe(admin, resource));
+      const id = await resolveResourceId(hub, admin, resource);
+      const described = await decided(() => hub.connectors.admin.describe(admin, id));
       if (described === null) throw new CliError('资源不可用');
-      const result = await hub.connectors.executeRead(resource, readName, { id: key }, { principal: admin, purpose: '管理员冒烟读取' });
+      const result = await hub.connectors.executeRead(described.id, readName, { id: key }, { principal: admin, purpose: '管理员冒烟读取' });
       session.out(`${described.system_pack}/${readName}：${result.ok ? '读取完成' : `失败（${result.code}）`}`);
       if (result.ok) for (const artifact of result.artifacts) session.out(`产物 ${artifact.name} ${artifact.artifact.body.sha256} ${artifact.artifact.body.size} 字节`);
       if (result.manifest !== null) session.out(`读清单 ${result.manifest}`);
@@ -300,7 +307,7 @@ export async function resourceCommand(session: Session, args: readonly string[])
       const { positionals } = parse(rest, {}, 1);
       const admin = await session.admin();
       const hub = await session.hub();
-      const id = positionals[0];
+      const id = await resolveResourceId(hub, admin, positionals[0]);
       if (sub === 'disable') await decided(() => hub.connectors.admin.disable(admin, id));
       else if (sub === 'enable') await decided(() => hub.connectors.admin.enable(admin, id));
       else await decided(() => hub.connectors.admin.resetLogin(admin, id));

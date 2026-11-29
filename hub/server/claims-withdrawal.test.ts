@@ -3,7 +3,7 @@ import {test} from 'node:test';
 import {Claim} from '../../contracts/src/claim.ts';
 import {canonicalBytes} from '../records/api.ts';
 import {claimFields} from './claims.ts';
-const example=()=>Claim.parse({statement:{text:'合成观察',verdict:'support'},qualifier:{nature:'fact',provenance:'projected',basis_rank:'rule_over_claims',marks:[]},grounds:[],warrant:{producer:'function',id:'synthetic-rule@1'},validity:{status:'valid',bound:['a'.repeat(64)],premises:[]}});
+const example=()=>Claim.parse({statement:{text:'合成观察',verdict:'pass'},qualifier:{epistemic:'verified',provenance:'projected',basis_rank:'rule_over_claims',marks:[]},grounds:[],warrant:{producer:'function',id:'synthetic-rule@1'},validity:{status:'valid',bound:['a'.repeat(64)],premises:[]}});
 const condition=(claim:Claim,withdrawn=false)=>claimFields(claim,withdrawn).find(([label])=>label==='有效条件')![1];
 test('read-time withdrawal qualifies the effective-condition display without changing any claim byte',()=>{
  const claim=example(),before=canonicalBytes(claim);

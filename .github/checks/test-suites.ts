@@ -19,6 +19,7 @@ const REAL_ACCEPT_REASON = 'real-system acceptance harness script: outside defau
 const REAL_CONVERT_REASON = 'real-system data conversion script: outside default Hub unit suite (run directly with node --test when needed)';
 const REAL_GOLD_REASON = 'real-system gold-corpus tooling test: outside default Hub unit suite (run directly with node --test when needed)';
 const REAL_LIB_REASON = 'real-system helper/driver library test: outside default Hub unit suite (run directly with node --test when needed)';
+const STORY_REASON = 'story test written from the goal page before its implementation: joins the acceptance suite when its step is delivered (run directly with node --test)';
 const REAL_TOOL_REASON = 'real-system diagnostic/probe/review runner test: outside default Hub unit suite (run directly with node --test when needed)';
 
 export const NOT_RUN: readonly NotRunEntry[] = [
@@ -106,6 +107,33 @@ export const NOT_RUN: readonly NotRunEntry[] = [
     'scripts/real/lib/report.test.ts',
     'scripts/real/lib/score-types.test.ts',
     'scripts/real/lib/score.test.ts',
+  ]),
+  ...withReason(STORY_REASON, [
+    'tests/story/step-01-version.test.ts',
+    'tests/story/step-02-install.test.ts',
+    'tests/story/step-02-rebuild.test.ts',
+    'tests/story/step-03-members.test.ts',
+    'tests/story/step-04-login.test.ts',
+    'tests/story/step-05-packs.test.ts',
+    'tests/story/step-06-connect.test.ts',
+    'tests/story/step-07-plugin-login.test.ts',
+    'tests/story/step-08-own-knowledge.test.ts',
+    'tests/story/step-08-permissions.test.ts',
+    'tests/story/step-08-questions.test.ts',
+    'tests/story/step-09-environments.test.ts',
+    'tests/story/step-10-build.test.ts',
+    'tests/story/step-11-12-environment.test.ts',
+    'tests/story/step-11-onboard.test.ts',
+    'tests/story/step-12-compile.test.ts',
+    'tests/story/step-13-again.test.ts',
+    'tests/story/step-13-recompile.test.ts',
+    'tests/story/step-14-handover.test.ts',
+    'tests/story/step-14-sharing.test.ts',
+    'tests/story/step-15-new-version.test.ts',
+    'tests/story/step-16-bot-enable.test.ts',
+    'tests/story/step-17-bot-work.test.ts',
+    'tests/story/step-18-sessions.test.ts',
+    'tests/story/step-19-wecom.test.ts',
   ]),
 ];
 

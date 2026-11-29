@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkAddresses, checkCommandsKnown } from './checks.ts';
 import { runtimeDigest } from './runtime-contract.ts';
+import { editSubjectDoc } from './test-support.ts';
 import { fixture, cleanup } from '../testing/inverse-alternatives.ts';
 
 const OFF = '198.51.100.7', ON = '192.0.2.10';
@@ -23,7 +24,7 @@ function peer(planned: string, authored: string, replacements: Array<{ case: str
 
 test('an off-environment address the author wrote is kept and disclosed; the same address made up by the plan is refused', () => {
   const rows = checkAddresses(peer(OFF, OFF));
-  assert.equal(rows[0]?.verdict, 'support', JSON.stringify(rows));
+  assert.equal(rows[0]?.verdict, 'pass', JSON.stringify(rows));
   assert.match(rows[0]!.statement, new RegExp(`作者原文命令里的 1 个地址不在本环境可达范围里，照原值保留（同 SyntheticReference：只拒计划自己编的地址，作者写的写进披露），上机时可能连不通：${OFF.replaceAll('.', '\\.')}`));
   const refused = checkAddresses(peer(OFF, '203.0.113.9'));
   assert.ok(refused.some((row) => row.code === 'case-compile.address_off_bed' && /也不是作者原文命令里的地址/.test(row.statement)), JSON.stringify(refused));
@@ -31,10 +32,10 @@ test('an off-environment address the author wrote is kept and disclosed; the sam
 
 test('a replacement may replace an address of the author’s commands, and is refused, not left unknown, for any other source', () => {
   const ok = checkAddresses(peer(ON, OFF, [{ case: OFF, bed: ON }]));
-  assert.ok(!ok.some((row) => row.code === 'case-compile.replacement_invalid' || row.verdict === 'unknown'), JSON.stringify(ok));
+  assert.ok(!ok.some((row) => row.code === 'case-compile.replacement_invalid' || row.verdict === 'inconc'), JSON.stringify(ok));
   const rows = checkAddresses(peer(ON, OFF, [{ case: '203.0.113.9', bed: ON }]));
-  assert.ok(rows.some((row) => row.verdict === 'refute' && row.code === 'case-compile.replacement_invalid' && /替换的来源 203\.0\.113\.9 不是作者命令里的地址/.test(row.statement)), JSON.stringify(rows));
-  assert.ok(!rows.some((row) => row.verdict === 'unknown'), 'a plan error, not a missing maintainer fact');
+  assert.ok(rows.some((row) => row.verdict === 'fail' && row.code === 'case-compile.replacement_invalid' && /替换的来源 203\.0\.113\.9 不是作者命令里的地址/.test(row.statement)), JSON.stringify(rows));
+  assert.ok(!rows.some((row) => row.verdict === 'inconc'), 'a plan error, not a missing maintainer fact');
 });
 
 test('an inverse with several valid leading-parameter counts accepts the cleanup the plan wrote and lists the forms otherwise', () => {
@@ -49,15 +50,15 @@ test('an inverse with several valid leading-parameter counts accepts the cleanup
         { id: '2', reference: `src:${catalog.root}/xml@1/x/commands/gate[3]/arguments`, params: [param('p0', 'string', 0), param('p1', 'int', 1)] },
       ] },
     );
-    const doc = value.subject.contract as Record<string, any>;
-    doc.effects.effect_0.command_scope = [...doc.effects.effect_0.command_scope, '/commands/demo/gate', '/commands/no/demo/gate'];
-    doc.contract_sha256 = runtimeDigest(doc);
-    return value;
+    return editSubjectDoc(value, 'contract', (doc: Record<string, any>) => {
+      doc.effects.effect_0.command_scope = [...doc.effects.effect_0.command_scope, '/commands/demo/gate', '/commands/no/demo/gate'];
+      doc.contract_sha256 = runtimeDigest(doc);
+    });
   };
   for (const written of ['no demo gate set g1', 'no demo gate set g1 5']) {
     const rows = checkCommandsKnown(ambiguous(['demo gate set g1 5', cleanup(written)]));
-    assert.deepEqual(rows.map((row) => row.verdict), ['support'], `${written}: ${JSON.stringify(rows)}`);
+    assert.deepEqual(rows.map((row) => row.verdict), ['pass'], `${written}: ${JSON.stringify(rows)}`);
   }
   const wrong = checkCommandsKnown(ambiguous(['demo gate set g1 5', cleanup('no demo gate set g2')]));
-  assert.ok(wrong.some((row) => row.verdict === 'refute' && /在逆序位置的清理应是下面之一：no demo gate set g1；no demo gate set g1 5/.test(row.statement)), JSON.stringify(wrong));
+  assert.ok(wrong.some((row) => row.verdict === 'fail' && /在逆序位置的清理应是下面之一：no demo gate set g1；no demo gate set g1 5/.test(row.statement)), JSON.stringify(wrong));
 });

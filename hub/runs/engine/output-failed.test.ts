@@ -26,7 +26,7 @@ const submitAll = async (h: Harness, map: string) => {
       run: run.run,
       model: 'aster-7',
       items: [ITEM.c1, ITEM.c2, ITEM.c3, ITEM.c4].map((id) => ({ item: id, handling: 'handled', slots: { findings: [] } })),
-      cross_item: [{ nature: 'judgment', statement: '一般', grounds: [], code: 'draft_level', rank: 'P4' }],
+      cross_item: [{ epistemic: 'model_judgment', statement: '一般', grounds: [], code: 'draft_level', rank: 'P4' }],
     },
     h.call(),
   );
@@ -39,17 +39,17 @@ test('output_failed keeps the requirement incomplete with that reason and the it
   t.after(() => h.close());
   const map = await h.upload(h.alice, toyMap(standardDocument()));
   const answer = await submitAll(h, map);
-  const rows = answer.result!.partitions.incomplete;
+  const rows = answer.result!.partitions.pending;
   assert.equal(rows.length,4);
-  assert.deepEqual(answer.counts,{delivered:0,rejected:0,quarantined:0,incomplete:4,unknown:4});
+  assert.deepEqual(answer.counts,{accepted:0,rejected:0,quarantined:0,pending:4,unknown:4});
   for (const row of rows) {
     assert.equal(row.reason,'output_failed');
     const fragile = row.requirements.find(r => r.requirement === 'fragile');
     assert.ok(fragile);
     const layer = fragile.layers.find(l => l.layer === 'static');
-    assert.equal(layer?.terminal,'incomplete');
+    assert.equal(layer?.verdict,'error');
     assert.equal(layer.reason,'output_failed');
-    const unknown = fragile.claims.find(c => c.statement.verdict === 'unknown');
+    const unknown = fragile.claims.find(c => c.statement.verdict === 'error');
     assert.ok(unknown);
     assert.equal(unknown.statement.reason,'output_failed');
     assert.match(unknown.statement.text,/出件失败/);
@@ -66,8 +66,8 @@ test('a reason outside the list still turns the check invalid (the old behaviour
   const fragile = rows.flatMap((row) => row.requirements).find((r) => r.requirement === 'fragile');
   assert.ok(fragile !== undefined);
   const layer = fragile.layers.find((l) => l.layer === 'static')!;
-  assert.equal(layer.terminal, 'unchecked');
+  assert.equal(layer.verdict, 'error');
   assert.equal(layer.reason, 'check_error');
-  assert.deepEqual(answer.counts,{delivered:4,rejected:0,quarantined:0,incomplete:0,unknown:4});
-  assert.ok(fragile.claims.some(c => c.statement.verdict === 'unknown' && c.statement.reason === 'check_error'));
+  assert.deepEqual(answer.counts,{accepted:4,rejected:0,quarantined:0,pending:0,unknown:4});
+  assert.ok(fragile.claims.some(c => c.statement.verdict === 'error' && c.statement.reason === 'check_error'));
 });

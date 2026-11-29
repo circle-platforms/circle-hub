@@ -1875,13 +1875,13 @@
     },
     "expect": [
       {
-        "verdict": "unknown",
+        "verdict": "inconc",
         "reason": "missing_input",
         "item": "900001",
         "tier": "advisory"
       },
       {
-        "verdict": "unknown",
+        "verdict": "inconc",
         "reason": "missing_input",
         "item": "900001",
         "tier": "advisory"
@@ -2727,7 +2727,7 @@
     },
     "expect": [
       {
-        "verdict": "support",
+        "verdict": "pass",
         "item": "900001",
         "tier": "advisory"
       }

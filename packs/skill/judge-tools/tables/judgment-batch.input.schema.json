@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "judgment-batch-input",
+  "description": "Generic judgment batch input compatible with hub/jev question definitions.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["provider", "task", "questions", "budget", "calibration"],
+  "properties": {
+    "provider": { "type": "string", "enum": ["plumb", "jev", "model", "scripted"] },
+    "task": { "type": "string", "minLength": 1 },
+    "model": { "type": "string", "minLength": 1 },
+    "questions": { "type": "object", "minProperties": 1 },
+    "budget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["maxEstTokens", "maxBytes", "maxConcurrency", "timeoutMs"],
+      "properties": {
+        "maxEstTokens": { "type": "integer", "minimum": 1 },
+        "maxBytes": { "type": "integer", "minimum": 1 },
+        "maxConcurrency": { "type": "integer", "minimum": 1 },
+        "timeoutMs": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "calibration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provider", "question_type", "task", "calibrated"],
+      "properties": {
+        "provider": { "type": "string", "enum": ["plumb", "jev", "model", "scripted"] },
+        "question_type": { "type": "string", "enum": ["noul", "choice", "score"] },
+        "task": { "type": "string", "minLength": 1 },
+        "calibrated": { "type": "boolean" },
+        "source": { "type": "string" },
+        "pass_threshold": { "type": "number" },
+        "reject_threshold": { "type": "number" }
+      }
+    },
+    "auditPath": { "type": "string", "minLength": 1 },
+    "answersCachePath": { "type": "string", "minLength": 1 }
+  }
+}

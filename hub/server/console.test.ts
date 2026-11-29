@@ -319,7 +319,7 @@ describe('pages', () => {
     assert.match(page.body, /提交期限/);
     assert.ok(!page.body.includes('旧运行没有记录期限'));
     const [stat, dyn] = [uiLabelOf('layer', 'static'), uiLabelOf('layer', 'dynamic')];
-    for (const text of ['已交付', '未完成', `${dyn}：本层不适用`, `？ ${stat}：未检查`, `✓ ${stat}：通过`, '回执：已受理；结果分类：已交付 2', '期望结果缺失', '调用日志', 'submit_result', '执行过程', '技术信息', DONE_RULE_NOTE, ACCEPTED_PRODUCER_NOTE]) {
+    for (const text of ['已交付', '未完成', `${dyn}：本层不适用`, `？ ${stat}：${uiLabelOf('verdict', 'inconc')}`, `✓ ${stat}：通过`, '回执：已受理；结果分类：已交付 2', '期望结果缺失', '调用日志', 'submit_result', '执行过程', '技术信息', DONE_RULE_NOTE, ACCEPTED_PRODUCER_NOTE]) {
       assert.ok(page.body.includes(text), `the run page shows ${text}`);
     }
     const blocks = [...page.body.matchAll(/<div class="ch-source"(?: data-evidence)?><dl[^>]*>([\s\S]*?)<\/dl><\/div>/g)].map((m) => [...m[1].matchAll(/<dt>([^<]+)<\/dt>/g)].map((d) => d[1]));
@@ -345,14 +345,14 @@ describe('pages', () => {
     const session = await signIn(user.token);
     const page = await everyTaskTab(`/console/runs/${run}`, (path) => get(path, session));
     assert.equal(page.status, 200);
-    // V03 R[3], display rule 4: one cell per layer, the strongest terminal and the counts of the non-pass values.
-    // The words are the interface terms of display rule 20: 引用校验 for the static layer, 等待判定中 for a judgment, ….
-    assert.ok(page.body.includes('◇ 引用校验：等待判定中（等待判定中 1）'), 'a handled item: pass and judgment give judgment');
-    assert.ok(page.body.includes('？ 引用校验：未检查（未检查 1，等待判定中 1）'), 'unknown is not hidden behind the judgment');
-    assert.ok(page.body.includes('… 引用校验：检查未完成（检查未完成 2）'), 'the item the submission did not cover');
+    // V03 R[3], display rule 4: one cell per layer, the strongest verdict and the counts of non-pass values.
+    // The words are the interface terms of display rule 20: 引用校验 for the static layer, 无结论 for inconc, ….
+    assert.ok(page.body.includes('✓ 引用校验：通过'), 'a handled item: pass and unconfirmed pass give pass');
+    assert.ok(page.body.includes('？ 引用校验：无结论（无结论 1）'), 'unknown is not hidden behind pass');
+    assert.ok(page.body.includes('？ 引用校验：无结论（无结论 2）'), 'the item the submission did not cover');
     assert.ok(page.body.includes('沙箱复验：本层不适用'), 'a layer no requirement declares');
     // Display rule 5: unknown has its own colour.
-    assert.match(page.body, /<span class="t-unknown">？ 引用校验：未检查/);
+    assert.match(page.body, /<span class="t-unknown">？ 引用校验：无结论/);
     assert.match(CONSOLE_CSS.body, /\.t-unknown\{color:/);
     // Display rule 13: the three groups derived from the partition list.
     const adopted = page.body.indexOf('已交付的结果（已交付');

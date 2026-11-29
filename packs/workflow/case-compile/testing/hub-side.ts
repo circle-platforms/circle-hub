@@ -39,7 +39,7 @@ export async function hubView(lines:readonly Row[],selection:unknown,declaration
 }
 
 export interface HubSide {problems:BoundaryProblem[];selections:Array<{check:string;lines:string[];view:HubView}>}
-export async function hubSide(run:Record<string,unknown>,item:string,slots:unknown,tree:readonly Row[]):Promise<HubSide>{
+export async function hubSide(run:Record<string,unknown>,item:string,slots:unknown,tree:readonly Row[],objects?:Record<string,unknown>):Promise<HubSide>{
  const row=(Array.isArray(run.items)?run.items:[]).find(value=>isRecord(value)&&value.id===item);
  if(!isRecord(row))throw new Error(`the frozen run has no item ${item}`);
  const problems:BoundaryProblem[]=[],selections:HubSide['selections']=[],views=new Map<string,Promise<{lines:string[];view:HubView}>>(),asked=new Set<string>();
@@ -47,7 +47,7 @@ export async function hubSide(run:Record<string,unknown>,item:string,slots:unkno
   if(notRunReason(check)!==null)continue;
   if('interpreter' in check)continue;
   const fn=(check as unknown as {function:{module:string;export?:string}}).function,subject=(check as unknown as {subject:{module:string;export:string}}).subject;
-  const bare=checkInput(run,row,slots);
+  const bare=checkInput(run,row,slots,undefined,undefined,objects);
   let raw=bare;
   const select=(check as {catalog_select?:{module:string;export:string}}).catalog_select;
   if('catalog' in check&&select!==undefined){
@@ -55,12 +55,12 @@ export async function hubSide(run:Record<string,unknown>,item:string,slots:unkno
    if(!views.has(key))views.set(key,(async()=>{const answer=(MODULES[select.module][select.export] as (value:unknown)=>unknown)(JSON.parse(JSON.stringify(bare)));return {lines:isRecord(answer)&&Array.isArray(answer.lines)?answer.lines as string[]:[],view:await hubView(tree,answer)};})());
    const {lines,view}=await views.get(key)!;
    if(!asked.has(key)){asked.add(key);selections.push({check:check.id,lines,view});}
-   raw=checkInput(run,row,slots,'entries' in view?{entries:view.entries,complete:view.complete}:{entries:[],complete:false,missing:view.missing});
+   raw=checkInput(run,row,slots,'entries' in view?{entries:view.entries,complete:view.complete}:{entries:[],complete:false,missing:view.missing},undefined,objects);
   }
   const requirement=REQUIREMENTS.requirements.find(value=>(value.checks as string[]).includes(check.id))?.key;
   const built=(MODULES[subject.module][subject.export] as (value:unknown)=>unknown)(raw);
-  const outcomes=(MODULES[fn.module][fn.export??'default'] as (value:unknown)=>Outcome[])({check:check.id,subject:built,context:{run:run.run,requirement,pack:'case-compile',sets:{}},sources:{},unread_sources:[]});
-  problems.push(...outcomes.filter(outcome=>outcome.verdict!=='support').flatMap(problemsOf));
+  const outcomes=(MODULES[fn.module][fn.export??'default'] as (value:unknown)=>Outcome[])({check:check.id,subject:built,...(objects!==undefined?{objects}:{}),context:{run:run.run,requirement,pack:'case-compile',sets:{}},sources:{},unread_sources:[]});
+  problems.push(...outcomes.filter(outcome=>outcome.verdict!=='pass').flatMap(problemsOf));
  }
  return {problems,selections};
 }

@@ -194,7 +194,7 @@ test('contracts schemas integrate with the generated schemas seamlessly', () => 
     id: 's',
     check: 'c',
     subject: {},
-    expect: [{ verdict: 'support' as const }],
+    expect: [{ verdict: 'pass' as const }],
   };
   for (const source of ['author', 'returned_counterexample', 'retained_delivery']) {
     assert.ok(PackSample.safeParse({ ...sampleBase, source }).success);

@@ -18,6 +18,9 @@ import { viewReader } from './views.ts';
 
 export { createKnowledge } from './service.ts';
 export { recoverySourcesReadable } from './recovery-sources.ts';
+export { listProductManifests, readManifestAt } from './cache-manifests.ts';
+export type { CacheMetaDocument, CacheOriginalRecord, CacheSeedlingMeta, CapturedHttpMeta } from './cache-manifests.ts';
+export { KnowledgeFlows, KnowledgeFlowError, describeFlowOutcome, flowKindLabel, flowSourceReferences, FLOW_DOCUMENT_BYTES, FLOW_SEARCH_BYTES, FLOW_SEARCH_LIMIT, type FallbackDecisionResult, type FlowKind, type FlowManifestOutcome, type FlowRecordResult, type FlowRetrieveQuery, type FlowSearchHit, type FlowSearchResult, type FlowSummary, type FlowSupplement, type FlowSupplements, type FlowVisibility, type FlowVisibilityResult, type RagIngestResult, type RootScope } from './flows.ts';
 export type { BuildCalibrationInput, Knowledge, KnowledgeCalibration, KnowledgeOptions, KnowledgePlacement } from './service.ts';
 export type { ReadRoot, ReadRootQuery } from '../ports.ts';
 

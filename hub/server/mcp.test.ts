@@ -218,6 +218,38 @@ describe('initialize and tools/list', () => {
     await assert.rejects(client.client.callTool({ name: 'delete_everything', arguments: {} }), (error: unknown) => error instanceof McpError && /没有这个工具/.test(error.message));
     await client.close();
   });
+
+  test('enabled admins use published team workflows by default without widening ungranted start_run or submit_result annotations (R01 R[1], D06 R[4])', async () => {
+    const packs = [
+      ...defaultPacks(),
+      fakeWorkflowPack('template-dispatch', '合成模板派发', ['application/json'], { hubTemplate: true }),
+      fakeWorkflowPack('expected-review', '合成期望来源评审', ['application/json'], { expectedSources: true }),
+    ];
+    const other = await createTestServer({ postgres, packs });
+    try {
+      const admin2 = await other.createUser('默认管理员', 'admin');
+      await other.assign(admin2.principal, 'local-review');
+      const client = await other.client(admin2.token);
+      const listed = await client.call('list_task_packs', { kind: 'workflow' });
+      assert.equal(listed.isError, false);
+      const ids = (listed.structuredContent.packs as { id: string }[]).map((p) => p.id).sort();
+      assert.deepEqual(ids, ['expected-review', 'local-review', 'review', 'template-dispatch']);
+      const view = listed.structuredContent.member_capabilities as import('../records/api.ts').MemberCapabilities;
+      assert.equal(view.unassigned_workflows_count, 0);
+      const initialTools = (await client.listTools()).tools;
+      assert.deepEqual(initialTools.find((t) => t.name === 'start_run')!.annotations, { readOnlyHint: false, destructiveHint: false, openWorldHint: false });
+      assert.deepEqual(initialTools.find((t) => t.name === 'submit_result')!.annotations, PUBLISHED.find((t) => t.name === 'submit_result')!.annotations);
+
+      await other.assign(admin2.principal, 'expected-review');
+      await other.assign(admin2.principal, 'template-dispatch');
+      const grantedTools = (await client.listTools()).tools;
+      assert.equal(grantedTools.find((t) => t.name === 'start_run')!.annotations?.openWorldHint, true);
+      assert.deepEqual(grantedTools.find((t) => t.name === 'submit_result')!.annotations, { readOnlyHint: false, destructiveHint: true, openWorldHint: true, idempotentHint: true });
+      await client.close();
+    } finally {
+      await other.close();
+    }
+  });
 });
 
 describe('list_task_packs', () => {
@@ -242,7 +274,7 @@ describe('list_task_packs', () => {
     assert.deepEqual(view.teams, ['投影团队']);
     assert.equal(view.unassigned_workflows_count, 0);
     assert.deepEqual(view.workflows.map(item => item.ref).sort(), ['local-review@1.0.0', 'review@1.0.0']);
-    assert.deepEqual((result.structuredContent.packs as { id: string }[]).map(item => item.id).sort(), ['hub-observability', 'local-review', 'review']);
+    assert.deepEqual((result.structuredContent.packs as { id: string }[]).map(item => item.id).sort(), ['hub-doc', 'hub-observability', 'local-review', 'review']);
     assert.equal(JSON.stringify(result).includes('hidden-pack'), false);
     assert.equal(JSON.stringify(result).includes('不应泄露的候选'), false);
     assert.equal(JSON.stringify(view).includes(team.id), false);
@@ -332,8 +364,11 @@ describe('list_task_packs', () => {
     const client = await connect(user);
     const all = await client.call('list_task_packs', {});
     assert.equal(all.isError, false);
-    assert.deepEqual((all.structuredContent.packs as { id: string }[]).map((p) => p.id).sort(), ['hub-observability', 'local-review', 'review']);
-    assert.match(all.content[0].text ?? '', /^当前账户可用的工作流和技能共 3 个。/);
+    assert.deepEqual((all.structuredContent.packs as { id: string }[]).map((p) => p.id).sort(), ['hub-doc', 'hub-observability', 'local-review', 'review']);
+    assert.match(all.content[0].text ?? '', /^当前账户可用的工作流和技能共 4 个。/);
+    // The version of the bundled documentation skill is its manifest's: it moves when the skill's text does.
+    const hubDocVersion = (JSON.parse(readFileSync(new URL('../../packs/skill/hub-doc/pack.json', import.meta.url), 'utf8')) as { version: string }).version;
+    assert.match(all.content[1].text ?? '', new RegExp('hub-doc@' + hubDocVersion.replaceAll('.', '\\.')));
     assert.match(all.content[1].text ?? '', /hub-observability@1\.0\.0/);
     const products = await client.call('list_task_packs', { kind: 'product' });
     assert.deepEqual(products.structuredContent.packs, []);
@@ -354,7 +389,7 @@ describe('list_task_packs', () => {
     const client = await connect(await person([]));
     const result = await client.call('list_task_packs', {});
     assert.equal(result.isError, false);
-    assert.deepEqual((result.structuredContent.packs as { id: string }[]).map(pack => pack.id), ['hub-observability']);
+    assert.deepEqual((result.structuredContent.packs as { id: string }[]).map(pack => pack.id), ['hub-doc', 'hub-observability']);
     assert.equal((result.structuredContent.member_capabilities as import('../records/api.ts').MemberCapabilities).unassigned_workflows_count,
       server.fakes.workflows.packs.filter(pack => pack.kind === 'workflow' && pack.summary !== null).length);
     await client.close();
@@ -587,7 +622,7 @@ describe('start_run, get_nodes, resolve_reference, submit_result', () => {
     assert.equal(accepted.isError, false, 'an accepted submission with unknown and incomplete items is not an error');
     assert.equal(accepted.structuredContent.acceptance, 'accepted');
     SubmitResultOutput.parse(accepted.structuredContent);
-    assert.deepEqual(accepted.structuredContent.counts, { delivered: 2, rejected: 0, quarantined: 0, incomplete: 1, unknown: 1 });
+    assert.deepEqual(accepted.structuredContent.counts, { accepted: 2, rejected: 0, quarantined: 0, pending: 1, unknown: 2 });
     assert.equal(accepted.content[0].text?.split('\n')[0], '核对已完成。');
     const repeat = await client.call('submit_result', submission);
     assert.deepEqual((repeat.structuredContent.result as { submission: string }).submission, (accepted.structuredContent.result as { submission: string }).submission);
@@ -723,8 +758,8 @@ describe('start_run, get_nodes, resolve_reference, submit_result', () => {
     const finding = lines.findIndex((line) => line.startsWith('原始用例 合成用例一：期望结果缺失'));
     assert.ok(finding > 0, 'the original case conclusion is in the content');
     assert.equal(lines[finding], '原始用例 合成用例一：期望结果缺失；状态未确认；判断正确；决定者模型');
-    const result = submitted.structuredContent.result as { partitions: { delivered: Array<{ requirements: Array<{ requirement: string; claims: Array<{ statement: { text: string }; warrant: { producer: string; id: string } }> }> }> } };
-    assert.deepEqual(result.partitions.delivered[0].requirements.find((requirement) => requirement.requirement === 'findings')!.claims[0].warrant, { producer: 'model', id: 'scripted-model@test' });
+    const result = submitted.structuredContent.result as { partitions: { accepted: Array<{ requirements: Array<{ requirement: string; claims: Array<{ statement: { text: string }; warrant: { producer: string; id: string } }> }> }> } };
+    assert.deepEqual(result.partitions.accepted[0].requirements.find((requirement) => requirement.requirement === 'findings')!.claims[0].warrant, { producer: 'model', id: 'scripted-model@test' });
     const stored = server.fakes.runs.runs.get(runId)!.latest!.record;
     assert.equal(submitted.structuredContent.record, `rec:${stored}`, 'the stored result stays machine-readable');
     await client.close();
@@ -811,14 +846,14 @@ describe('paging through the server', () => {
     const items = ['doc-1:n1', 'doc-1:n2', 'doc-1:n3'].map((item) => ({ item, handling: 'handled', slots: { findings: [] } }));
     const accepted = await client.call('submit_result', { run, model: 'scripted-model@test', items });
     assert.equal(accepted.structuredContent.acceptance, 'accepted', accepted.content[0].text);
-    assert.equal((accepted.structuredContent.counts as { delivered: number }).delivered, 3, 'every item delivered');
+    assert.equal((accepted.structuredContent.counts as { accepted: number }).accepted, 3, 'every item delivered');
     const stored = server.fakes.runs.runs.get(run)!.latest!.record;
-    for (const partition of ['rejected', 'quarantined', 'incomplete']) {
+    for (const partition of ['rejected', 'quarantined', 'pending']) {
       const read = await client.call('get_nodes', { reference: `rec:${stored}#/partitions/${partition}` });
       assert.equal(read.isError, false, `${partition}: ${read.content[0].text}`);
       assert.equal(read.content[0].text, '没有原始用例。');
     }
-    const delivered = await client.call('get_nodes', { reference: `rec:${stored}#/partitions/delivered`, cursor: '' });
+    const delivered = await client.call('get_nodes', { reference: `rec:${stored}#/partitions/accepted`, cursor: '' });
     assert.equal(delivered.isError, false, 'an empty cursor is no cursor, as for a subtree');
     assert.deepEqual(itemLabels(delivered.content[0].text ?? ''), ['合成用例一', '合成用例二', '合成用例三']);
     const source = await client.call('get_nodes', { reference });
@@ -873,10 +908,10 @@ describe('start_run with the engine\'s detail', () => {
       assert.deepEqual(started.structuredContent.result, { reference: production.reference, counts: production.counts });
       const lines = (started.content[0].text ?? '').split('\n');
       assert.equal(lines[1], '原始用例 合成用例一：已按要求核对；状态已确认；判断正确；决定者程序');
-      assert.deepEqual(production.counts, { delivered: 3, rejected: 0, quarantined: 0, incomplete: 0, unknown: 0 });
-      assert.deepEqual(production.result.partitions.delivered.map((item) => item.requirements.map((requirement) => [requirement.requirement, requirement.status, requirement.layers.map((layer) => [layer.layer, layer.terminal, layer.tier])])), [
+      assert.deepEqual(production.counts, { accepted: 3, rejected: 0, quarantined: 0, pending: 0, unknown: 0 });
+      assert.deepEqual(production.result.partitions.accepted.map((item) => item.requirements.map((requirement) => [requirement.requirement, requirement.status, requirement.layers.map((layer) => [layer.layer, layer.verdict, layer.tier])])), [
         [['structure', 'satisfied', [['static', 'pass', undefined]]]],
-        [['structure', 'unsatisfied', [['static', 'violation', 'blocking']]]],
+        [['structure', 'unsatisfied', [['static', 'fail', 'blocking']]]],
         [['structure', 'satisfied', [['static', 'pass', undefined]]]],
       ]);
       const problem = lines.findIndex((line) => line.startsWith('原始用例 合成用例二：'));

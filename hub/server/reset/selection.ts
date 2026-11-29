@@ -1,4 +1,5 @@
 import { KNOWLEDGE_CONTRIBUTION_SCHEMA } from '../../../contracts/src/contributions.ts';
+import { KNOWLEDGE_FLOW_SCHEMA, KNOWLEDGE_FLOW_VISIBILITY_SCHEMA } from '../../../contracts/src/knowledge.ts';
 import { RECORD_KINDS, type RecordKind } from '../../../contracts/generated/protocol.ts';
 import { AcceptanceSchema, ActionKindSchema, ActionResultSchema, CallResultSchema, LeaseOpSchema, PermissionKindSchema } from '../../../contracts/generated/vocabulary.ts';
 import { SCHEMA_REGISTRY } from '../../../contracts/src/index.ts';
@@ -110,7 +111,18 @@ function classifyAuthorization(record: CurrentRecord, body: Body): ResetDataScop
 }
 
 function classifyClaim(record: CurrentRecord, body: Body): ResetDataScope | null {
-  if (['knowledge-build@1', 'knowledge-calibration@1', 'knowledge-observation@1', KNOWLEDGE_CONTRIBUTION_SCHEMA, 'seedling@1'].includes(record.schema)) return 'knowledge';
+  if ([
+    'knowledge-build@1',
+    'knowledge-calibration@1',
+    'knowledge-observation@1',
+    KNOWLEDGE_CONTRIBUTION_SCHEMA,
+    'seedling@1',
+    KNOWLEDGE_FLOW_SCHEMA,
+    KNOWLEDGE_FLOW_VISIBILITY_SCHEMA,
+    'rag-ingest-batch@1',
+    'rag-retrieve-result@1',
+    'manual-fallback-decision@1',
+  ].includes(record.schema)) return 'knowledge';
   if (record.schema === 'hypothesis-set@1') return typeof body.question === 'string' && Array.isArray(body.hypotheses) ? 'history' : null;
   if (record.schema === 'feeding-offset@1') return 'history';
   if (record.schema !== 'claim@1') return null;
@@ -359,6 +371,17 @@ export function currentRecordReferences(record: CurrentRecord): CurrentReference
           strings(source?.sources).forEach((digest, n) => add('object', digest, path + '/sources/' + n));
           ref(source?.reference, path + '/reference');
         }
+      } else if (record.schema === KNOWLEDGE_FLOW_SCHEMA) {
+        const source = object(body.source);
+        strings(source?.source_refs).forEach((value, n) => ref(value, '/source/source_refs/' + n));
+        ref(source?.snapshot_ref, '/source/snapshot_ref');
+      } else if (record.schema === 'rag-ingest-batch@1') {
+        rows(body.chunks).forEach((chunk, n) => ref(chunk.source_ref, '/chunks/' + n + '/source_ref'));
+      } else if (record.schema === 'rag-retrieve-result@1') {
+        rows(body.hits).forEach((hit, n) => ref(hit.provenance_ref, '/hits/' + n + '/provenance_ref'));
+        ref(body.audit_provenance_ref, '/audit_provenance_ref');
+      } else if (record.schema === 'manual-fallback-decision@1') {
+        rows(body.mounted_sources).forEach((source, n) => ref(source.external_or_ref, '/mounted_sources/' + n + '/external_or_ref'));
       }
       break;
     }

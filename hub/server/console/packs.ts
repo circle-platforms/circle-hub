@@ -70,7 +70,7 @@ export async function packsPage(ctx: PageContext, kind: PlaceKind = 'workflow'):
   const canPublish=await ctx.deps.records.authorizations.canPublish(ctx.principal.id);
   const body=await spaceLayout(ctx,liveModule('packs',['pack.published'],await packList(ctx,listings,scope,kind)),listings,kind);
   return { status: 200, body: page(ctx.chrome(place.title, {
-    active: place.active, hint: packPurpose(kind)+'这里只列出当前账户可用的内容。',
+    active: place.active, hint: packPurpose(kind)+'这里只列出当前账户可用的内容；发布时可传单包或一次带齐依赖的组合包。',
     actions:html`${button(PERSONAL_PUBLISH,`发布我的${noun}`,{icon:'upload'})}${canPublish?button(operationsPackPath(), '发布到团队', {primary:true,icon:'upload',...(kind==='workflow'?{}:{params:{kind}})}):html`<span title="没有发布权。可以先把我的${noun}分享给指定成员使用；发布权由管理员在团队页设置">${submitButton('发布到团队', { secondary: true, disabled: true })}</span>`}`,
   }), body) };
 }
@@ -113,9 +113,7 @@ export async function packPage(ctx: PageContext, id: string): Promise<PageResult
   const listings=await ctx.deps.packs.list(ctx.principal);
   const versions = byId(listings).get(space&&space!=='team'?space+'/'+id:id);
   if (versions === undefined) return neutralPage(ctx);
-  const version=ctx.url.searchParams.get('version');
-  const pack=version?versions.find(pack=>pack.version===version):shownVersion(versions);
-  if(!pack)return neutralPage(ctx);
+  const pack=shownVersion(versions);
   const state = stateOf(pack), path = packPath(pack);
   const dialogs: CommandDialog[] = [];
   let loaded: LoadedWorkflow | null = null;
@@ -126,8 +124,8 @@ export async function packPage(ctx: PageContext, id: string): Promise<PageResult
       loaded = null;
     }
   }
-  // Every link of the page keeps the space, the list's scope and the version on show.
-  const place = { space: pack.space, scope: ctx.url.searchParams.get('scope') }, kept = { ...place, ...(version ? { version: pack.version } : {}) };
+  // Every link of the page keeps the space and the list's scope.
+  const kept = { space: pack.space, scope: ctx.url.searchParams.get('scope') };
   const tabsOf: readonly PackTab[] = pack.kind === 'workflow' ? PACK_TABS : PACK_TABS.filter((key) => key === 'versions' || key === 'technical');
   const asked = ctx.url.searchParams.get('tab'), tab = tabsOf.find((key) => key === asked) ?? tabsOf[0];
   const counts: Partial<Record<PackTab, number>> = { ...(loaded === null ? {} : { requirements: loaded.requirements.length, checks: loaded.checks.length }), versions: versions.length };
@@ -154,14 +152,14 @@ export async function packPage(ctx: PageContext, id: string): Promise<PageResult
     const workflow = pack.kind === 'workflow';
     content = box(null, table(
       ['发布时间', '状态', ...(workflow ? ['样例'] : []), '显示'],
-      versions.map((v) => { const s = stateOf(v); return [timestamp(v.published_at), chip(s.text, s.tone), ...(workflow ? [Object.values(v.samples).reduce((sum,n)=>sum+n,0)] : []), v === pack ? '当前显示' : link(path, '查看这个版本', { ...place, version: v.version })]; }),
-      '没有版本记录', undefined, { selected: versions.indexOf(pack), hrefs: versions.map((v) => href(path, { ...place, version: v.version })) }), { flush: true });
+      [[timestamp(pack.published_at), chip(state.text, state.tone), ...(workflow ? [Object.values(pack.samples).reduce((sum,n)=>sum+n,0)] : []), '当前显示']],
+      '没有版本记录'), { flush: true });
   } else {
     // The values a person does not read stand on this tab alone: identifiers, digests, version numbers and check scripts.
     content = box({ title: '技术信息', meta: '供排查和对账使用' }, html`<div class="ch-stack" data-technical>${kv([['标识',code(`${pack.id}@${pack.version}`)],['内容哈希',code(pack.digest)]])}
 ${loaded === null ? '' : html`${table(['要求项', '键'], loaded.requirements.map((r) => [r.name, code(r.key)]), '没有要求项')}
 ${table(['检查项', '标识', '检查脚本'], loaded.checks.map((c) => [c.title ?? '检查项', code(c.id), c.function ? html`${code(c.function.module)} · ${code(c.function.export ?? 'default')}` : code(c.interpreter ?? '未声明')]), '没有检查项')}`}
-${table(['发布时间', '版本', '内容哈希'], versions.map((v) => [timestamp(v.published_at), code(v.version), code(v.digest)]), '没有版本记录')}</div>`);
+${table(['发布时间', '版本', '内容哈希'], [[timestamp(pack.published_at), code(pack.version), code(pack.digest)]], '没有版本记录')}</div>`);
   }
   // What the page opens with: the state, whose it is, who may use it, and the actions on exactly that.
   const personalControls=await personalPackControls(ctx,pack);
@@ -191,15 +189,9 @@ ${table(['发布时间', '版本', '内容哈希'], versions.map((v) => [timesta
     }
     const d = commands.packMaintainer(pack.id); dialogs.push(d); accessForms.push(html`<p class="ch-meta"><a href="#${d.id}">调整维护人…</a></p>`);
   }
-  const retireForm = ctx.admin&&!pack.space&&!pack.withdrawn
-    ? registeredActionForm('pack-retire', csrf, '退役这个版本', { values: { pack: `${pack.id}@${pack.version}` } })
-    : null;
-  const current = shownVersion(versions);
   const head = html`<section class="ch-section" data-pack-head><p class="ch-meta" data-pack-facts>${chip(state.text, state.tone)} ${uiLabelOf('knowledge_search_scope', scopeOf(ctx, pack))} · 所有者 ${await ctx.userName(pack.owner)} · 发布于 ${timestamp(pack.published_at)}</p>
-${pack === current ? '' : html`<p class="notice" data-pack-earlier>这里显示的是较早的版本。${link(path, '查看当前版本', place)}</p>`}
 <div class="ch-toolbar">${personalControls.body.text ? personalControls.body : html`<p>使用范围：${await usageAudience(ctx, pack)}</p>`}</div>
 ${accessForms.length === 0 ? '' : html`<div class="ch-stack" data-pack-admin>${accessForms}</div>`}
-${retireForm === null ? '' : card({ title: '退役版本', hint: '退役后该版本不再用于新任务；已有任务照旧可读、可完成。' }, retireForm)}
 </section>`;
   const actions = html`${personalControls.actions}${ctx.admin&&!pack.space?button(operationsPackPath(),'发布新版本…',{primary:true,params:{kind:pack.kind}}):''}`;
   const body = html`<div class="ch-stack" data-pack-page>${head}${tabs}<div data-pack-tab="${tab}">${content}</div>${dialogs.map(commandModal)}</div>`;

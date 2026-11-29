@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "judgment-batch-output",
+  "description": "Unified judgment outcome forcing advisory_only when calibration is missing.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["provider", "model_version", "advisory_only", "results", "unanswered"],
+  "properties": {
+    "provider": { "type": "string", "enum": ["plumb", "jev", "model", "scripted"] },
+    "model_version": { "type": ["string", "null"] },
+    "advisory_only": { "type": "boolean" },
+    "results": { "type": "object" },
+    "unanswered": { "type": "object" }
+  }
+}

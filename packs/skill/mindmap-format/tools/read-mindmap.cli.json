@@ -1,0 +1,24 @@
+{
+  "schema": "tool-cli@2",
+  "stdin": [],
+  "subcommands": { "file": [], "workspace": [], "hub": ["%HUB_TOKEN%"] },
+  "options": [
+    { "name": "source", "required": false, "kind": "string", "multiple": false, "placeholder": "<导出文件>", "type": "path" },
+    { "name": "workspace-path", "required": false, "kind": "string", "multiple": false, "placeholder": "<相对路径>", "type": "path" },
+    { "name": "format", "required": false, "kind": "string", "multiple": false, "placeholder": "auto", "type": "text" },
+    { "name": "hub", "required": false, "kind": "string", "multiple": false, "placeholder": "%HUB_URL%", "type": "hub" },
+    { "name": "id", "required": false, "kind": "string", "multiple": false, "placeholder": "<文档号>", "type": "text" },
+    { "name": "subject", "required": false, "kind": "string", "multiple": false, "placeholder": "<脑图外部标识>", "type": "text" },
+    { "name": "rule", "required": false, "kind": "string", "multiple": false, "placeholder": "marked", "type": "text" },
+    { "name": "autoid-pattern", "required": false, "kind": "string", "multiple": false, "placeholder": "<正则>", "type": "text" },
+    { "name": "autoid", "required": false, "kind": "string", "multiple": false, "placeholder": "<autoid>", "type": "text" },
+    { "name": "depths", "required": false, "kind": "string", "multiple": false, "placeholder": "<深度>", "type": "text" },
+    { "name": "normalize-out", "required": false, "kind": "string", "multiple": false, "placeholder": "<规整文件>", "type": "path" },
+    { "name": "out", "required": false, "kind": "string", "multiple": false, "placeholder": "<结果.json>", "type": "path" }
+  ],
+  "forms": [
+    { "positional": "file", "pairs": [{ "name": "source", "optional": false, "placeholder": "<导出文件>" }, { "name": "format", "optional": true, "placeholder": "auto" }, { "name": "rule", "optional": true, "placeholder": "marked" }, { "name": "autoid-pattern", "optional": true, "placeholder": "<正则>" }, { "name": "autoid", "optional": true, "placeholder": "<autoid>" }, { "name": "depths", "optional": true, "placeholder": "<深度>" }, { "name": "normalize-out", "optional": true, "placeholder": "<规整文件>" }, { "name": "out", "optional": true, "placeholder": "<结果.json>" }] },
+    { "positional": "workspace", "pairs": [{ "name": "workspace-path", "optional": true, "placeholder": "<相对路径>" }, { "name": "format", "optional": true, "placeholder": "auto" }, { "name": "rule", "optional": true, "placeholder": "marked" }, { "name": "autoid-pattern", "optional": true, "placeholder": "<正则>" }, { "name": "autoid", "optional": true, "placeholder": "<autoid>" }, { "name": "depths", "optional": true, "placeholder": "<深度>" }, { "name": "out", "optional": true, "placeholder": "<结果.json>" }] },
+    { "positional": "hub", "pairs": [{ "name": "hub", "optional": false, "placeholder": "%HUB_URL%" }, { "name": "id", "optional": true, "placeholder": "<文档号>" }, { "name": "subject", "optional": true, "placeholder": "<脑图外部标识>" }, { "name": "rule", "optional": true, "placeholder": "marked" }, { "name": "autoid-pattern", "optional": true, "placeholder": "<正则>" }, { "name": "autoid", "optional": true, "placeholder": "<autoid>" }, { "name": "depths", "optional": true, "placeholder": "<深度>" }, { "name": "normalize-out", "optional": true, "placeholder": "<规整文件>" }, { "name": "out", "optional": true, "placeholder": "<结果.json>" }] }
+  ]
+}

@@ -1,6 +1,7 @@
 // Public dispatch boundary: declarative executor resources and generic job lifecycle only.
 export { ExecutorDefinition, at, bind, type CallRole, registrationMissing } from './definition.ts';
-export { ExecutorRegistry, type RegisteredExecutor, type BookingDocumentLookup } from './executors.ts';
+export { BOUND_PROGRAM, deriveExecutor, isProgram, programOf, sameAddress, type Derived, type EnvironmentShape } from './environment-binding.ts';
+export { ExecutorRegistry, type ExecutorBinding, type RegisteredExecutor, type BookingDocumentLookup } from './executors.ts';
 export { type Exchange, type SaveResponse, type ResponseMetadata } from './transport.ts';
 export { DispatchService, type DispatchOptions, type JobStatus } from './service.ts';
 export { verifyInput, type VerifiedInput, type VerificationPort } from './proof.ts';
@@ -9,7 +10,7 @@ export { observationHashes, rpcResponse, toolContent } from './observations.ts';
 
 export type { BuildKnowledge } from './probes.ts';
 
-export { dispatchedRuns, readRunJobs, runReservations, type RunJob, type RunReservations } from './read-runs.ts';
+export { activeDispatchJobsForUser, activeDispatchRuns, dispatchedRuns, readRunJobs, runReservations, type RunJob, type RunReservations } from './read-runs.ts';
 export { acceptedDispatch, runInFlight, type DispatchNote, type DispatchDiagnostics, type DispatchMissingFact } from './accepted.ts';
 export { statusDiagnostics } from './reasons.ts';
 export { earlyStopSentence } from './rounds.ts';
@@ -39,4 +40,4 @@ export { readEnvironmentReadiness, createEnvironmentReadiness, type EnvironmentR
 
 export { ExecutorNames } from './executor-names.ts';
 
-export { staleWarrant } from './warrant-version.ts';
+export { packWarrant, staleWarrant, versionOrder } from './warrant-version.ts';

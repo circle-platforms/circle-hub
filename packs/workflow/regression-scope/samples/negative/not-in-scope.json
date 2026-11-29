@@ -38,7 +38,7 @@
   },
   "expect": [
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "regression-scope.not_in_scope",
       "item": "doc-1:n1",
       "tier": "advisory"

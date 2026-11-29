@@ -56,7 +56,7 @@ describe('scenario 20: injected defects benchmark verification', () => {
     for (const item of untouchedRun.items) {
       const req = requirementOf(result, item.id, 'literal');
       const staticLayer = req.layers.find((l) => l.layer === 'static')!;
-      if (staticLayer.terminal === 'violation') {
+      if (staticLayer.verdict === 'fail') {
         untouchedViolations.set(item.id,refutationCodes(result,item.id,'literal'));
       }
     }
@@ -109,7 +109,7 @@ describe('scenario 20: injected defects benchmark verification', () => {
     for (const item of mutatedRun.items) {
       const req = requirementOf(result, item.id, 'literal');
       const staticLayer = req.layers.find((l) => l.layer === 'static')!;
-      if (staticLayer.terminal === 'violation' && refutationCodes(result,item.id,'literal').some(code=>!(untouchedViolations.get(item.id)??[]).includes(code))) {
+      if (staticLayer.verdict === 'fail' && refutationCodes(result,item.id,'literal').some(code=>!(untouchedViolations.get(item.id)??[]).includes(code))) {
         newlyFlaggedItems.add(item.id);
       }
     }
@@ -126,7 +126,7 @@ describe('scenario 20: injected defects benchmark verification', () => {
       const req = requirementOf(result, expectedId, 'literal');
       assert.equal(req.requirement, 'literal');
       const staticLayer = req.layers.find((l) => l.layer === 'static')!;
-      assert.equal(staticLayer.terminal, 'violation');
+      assert.equal(staticLayer.verdict, 'fail');
       assert.ok(staticLayer.attribution, 'must have attribution');
     }
 

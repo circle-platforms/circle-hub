@@ -41,7 +41,8 @@ test('tls status, issue and init: a server certificate needs an authority, init 
   const init = await run('tls', 'init');
   assert.equal(init.code, 0, init.err);
   assert.match(init.out, /已建立证书颁发机构/);
-  assert.match(init.out, /trust_cert_files/);
+  assert.match(init.out, /确认一次/);
+  assert.doesNotMatch(init.out, /trust_cert_files|钥匙串/);
   const paths = tlsPaths(root);
   const fingerprint = new X509Certificate(await readFile(paths.authorityCert, 'utf8')).fingerprint256;
   assert.ok(init.out.includes(fingerprint), 'the fingerprint to check before trusting is printed');

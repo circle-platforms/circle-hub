@@ -14,7 +14,8 @@ import {emptyScopeNote} from './empty-scope.ts';
 import type {OrdinaryVariableUse} from '../../contracts/src/variables.ts';
 import { BuildInfo, SyncPlanOutput, expandTemplate } from '../../contracts/src/product.ts';
 import type { SyncPlanInput } from '../../contracts/src/product.ts';
-import type { ProductHandle } from '../ports.ts';
+import type { EnsureVersionSearched, ProductHandle } from '../ports.ts';
+import { loadArtifactsBySha, originalsFromProduction, saveVersionManifest, trackExternalMeta, versionKeyOf, type CapturedHttpMeta } from './cache-manifests.ts';
 import { canonicalize, newId, sha256Hex, type ActionBody, type Principal } from '../records/api.ts';
 import { SANDBOX_ERRORS, SandboxError, callPackFunction } from '../rules/api.ts';
 import type { Builds, LineReconciliation } from './builds.ts';
@@ -56,6 +57,12 @@ export interface SyncOptions {
   /** List sources read at the same time per production (default the limit, 4). */
   readConcurrency?: number;
   signal?: AbortSignal;
+  /** Optional build-name filter used by on-demand fetch (`08-3`). */
+  targetBuilds?: readonly string[];
+  /** Optional line filter used by on-demand fetch (`08-3`). */
+  targetLines?: readonly string[];
+  /** True when triggered lazily during question/run startup; limits tree production to matching or newest build. */
+  onDemand?: boolean;
 }
 
 /** Outcome words of the per-build report, as the brief names them; no vocabulary axis holds them yet (README, Needs). */
@@ -110,6 +117,8 @@ export interface SyncReport {
   warnings: string[];
   /** A failure of the whole sync (no declaration, a broken plan function); builds are then not processed. */
   error: string | null;
+  /** External listing/source locations probed during this sync (`08-3`). */
+  searched?: EnsureVersionSearched[];
 }
 
 type SyncRead = SyncPlanInput['read'][string];
@@ -160,10 +169,20 @@ export async function syncProduct(context: KnowledgeContext, builds: Builds, pro
     warnings: [],
     error: null,
   };
+  const tracked = trackExternalMeta(context.external, context.now);
+  const syncContext: KnowledgeContext = { ...context, external: tracked.external };
   const finish = (): SyncReport => {
     report.ended_at = context.now().toISOString();
     for (const build of report.builds) report.counts[build.outcome]++;
     if (report.scope) report.counts[report.scope.outcome]++;
+    if (tracked.reads.length > 0) {
+      report.searched = tracked.reads.map((r) => ({
+        kind: r.external.split(':')[0] ?? 'external',
+        location: r.external,
+        outcome: r.ok ? 'searched' : 'absent',
+        ...(r.reason ? { detail: r.reason } : {}),
+      }));
+    }
     return report;
   };  if (declaration === undefined) {
     report.error = '产品包没有声明 sync，无法同步';
@@ -175,7 +194,7 @@ export async function syncProduct(context: KnowledgeContext, builds: Builds, pro
   report.variables=resolved.versions;
   const declarationResolved=product.product.sync!;
   const variableUses=resolved.uses;
-  const loader = knowledgeSourceLoader(context,by,'knowledge sync',resolved.snapshot);
+  const loader = knowledgeSourceLoader(syncContext,by,'knowledge sync',resolved.snapshot);
 
   // ---------------------------------------------------------------- plan rounds
   const planOptions: Record<string, unknown> = { ...(declarationResolved.options ?? {}), ...(options.options ?? {}) };
@@ -217,7 +236,7 @@ export async function syncProduct(context: KnowledgeContext, builds: Builds, pro
     report.plan.rounds = round;
     const known = (await builds.known(productId)).map((b) => ({ name: b.name, base: b.base, root: b.root }));
     const input: SyncPlanInput = { round, options: planOptions, read, known };
-    const planned = await runPlan(context, product, input);
+    const planned = await runPlan(syncContext, product, input);
     if (!dryRun) planAction = await writePlanAction(context, { sync, product: productId, round, fresh: fresh.length, pages: Object.keys(read), output: planned.ok ? planned.value : null, reason: planned.ok ? null : planned.reason, startedAt, read, variables:variableUses.filter(v=>v.at.includes('#/sync/options/')) });
     if (!planned.ok) {
       report.error = planned.reason;
@@ -334,7 +353,26 @@ export async function syncProduct(context: KnowledgeContext, builds: Builds, pro
   }
 
   const results = new Map<string, SyncBuildReport>();
-  await pool(own, Math.max(1, options.concurrency ?? context.limits.concurrency), async (build) => {
+  let ownToProduce = own;
+  if (options.targetBuilds && options.targetBuilds.length > 0) {
+    const targetNames = new Set(options.targetBuilds.flatMap((n) => {
+      const b = planned.get(n);
+      return b ? [n, b.base] : [n];
+    }));
+    ownToProduce = own.filter((b) => targetNames.has(b.name));
+  } else if (options.targetLines && options.targetLines.length > 0) {
+    const wantedLines = new Set(options.targetLines);
+    ownToProduce = own.filter((b) => wantedLines.has(b.line));
+  } else if (options.onDemand === true && own.length > 1) {
+    ownToProduce = [...own].sort((a, b) => (b.released_at ?? '').localeCompare(a.released_at ?? '') || (b.built_at ?? '').localeCompare(a.built_at ?? '') || compareText(a.name, b.name)).slice(0, 1);
+  }
+  const produceSet = new Set(ownToProduce.map((b) => b.name));
+  for (const b of own) {
+    if (!produceSet.has(b.name)) {
+      results.set(b.name, { name: b.name, family: b.family, line: b.line, base: b.base, outcome: 'skipped', reason: '按需拉取仅产出目标构建', root: null, composition: null });
+    }
+  }
+  await pool(ownToProduce, Math.max(1, options.concurrency ?? context.limits.concurrency), async (build) => {
     const base = { name: build.name, family: build.family, line: build.line, base: build.base };
     if (options.signal?.aborted) {
       results.set(build.name, { ...base, outcome: 'failed', reason: '同步被中止，这个构建没有处理', root: null, composition: null });
@@ -343,7 +381,7 @@ export async function syncProduct(context: KnowledgeContext, builds: Builds, pro
     try {
       results.set(
         build.name,
-        await processOwnTree(context, product, build, {
+        await processOwnTree(syncContext, product, build, {
           sync,
           listingDigest,
           variables:variableUses,
@@ -352,6 +390,7 @@ export async function syncProduct(context: KnowledgeContext, builds: Builds, pro
           dryRun,
           recheck: options.recheck === true,
           signal: options.signal,
+          metaMap: tracked.meta,
           ...(options.maxAgeSeconds === undefined ? {} : { maxAgeSeconds: options.maxAgeSeconds }),
           ...(options.readConcurrency === undefined ? {} : { readConcurrency: options.readConcurrency }),
         }),
@@ -388,7 +427,7 @@ export async function syncProduct(context: KnowledgeContext, builds: Builds, pro
       report.scope={outcome:'failed',reason:'同步被中止，不分版本范围没有处理；下一步：重新同步这条产品线',root:null,composition:null};
     } else try {
       const observed=dryRun?null:await context.records.pointers.get(pointerName(productId,null));
-      const result = await processOwnTree(context, product, null, { variables:variableUses, listingDigest, sync, loader, by, dryRun, recheck: options.recheck === true, signal: options.signal, maxAgeSeconds: options.maxAgeSeconds, readConcurrency: options.readConcurrency, planBuilds }, output.scope);
+      const result = await processOwnTree(syncContext, product, null, { variables:variableUses, listingDigest, sync, loader, by, dryRun, recheck: options.recheck === true, signal: options.signal, maxAgeSeconds: options.maxAgeSeconds, readConcurrency: options.readConcurrency, planBuilds, metaMap: tracked.meta }, output.scope);
       const { name: _n, family: _f, line: _l, base: _b, ...scopeReport } = result;
       report.scope = scopeReport;
       if (!dryRun && result.root !== null && result.composition !== null) {
@@ -468,7 +507,7 @@ async function processOwnTree(
   context: KnowledgeContext,
   product: ProductHandle,
   build: BuildInfo | null,
-  options: { variables:OrdinaryVariableUse[]; listingDigest:string; sync: string; loader: SourceLoader; by: Principal; dryRun: boolean; recheck: boolean; signal?: AbortSignal; maxAgeSeconds?: number; readConcurrency?: number; planBuilds?: readonly string[] },
+  options: { variables:OrdinaryVariableUse[]; listingDigest:string; sync: string; loader: SourceLoader; by: Principal; dryRun: boolean; recheck: boolean; signal?: AbortSignal; maxAgeSeconds?: number; readConcurrency?: number; planBuilds?: readonly string[]; metaMap?: ReadonlyMap<string, CapturedHttpMeta> },
   scope?: BuildInfo['sources']
 ): Promise<SyncBuildReport> {
   options={...options,variables:productionVariableUses(product,build===null,options.variables)};
@@ -617,6 +656,18 @@ async function processOwnTree(
     ...(options.readConcurrency === undefined ? {} : { readConcurrency: options.readConcurrency }),
   });
   if (!produced.ok) return { ...base, outcome: 'failed', reason: produced.reason ?? '生产失败', ...(produced.sourceFailures?.some(source=>source.code==='SOURCE_ABSENT')?{reason_code:'SOURCE_ABSENT' as const}:{}), root: null, composition: null, refused: produced.refusedCount };
+  if (produced.root !== null && context.dataDir) {
+    const artifactsBySha = await loadArtifactsBySha(context, produced.sources);
+    const originals = originalsFromProduction(context, produced.sources, artifactsBySha, options.metaMap ?? new Map());
+    await saveVersionManifest(context, {
+      product,
+      build: info,
+      line: info?.line ?? null,
+      versionKey: versionKeyOf(info),
+      originals,
+      seedling: null,
+    });
+  }
   const note = produced.refusedCount > 0 ? `；${produced.refusedCount} 个条目没有通过核对` : '';
   const skipped = produced.skippedCount > 0 ? `；跳过 ${produced.skippedCount} 份列出的来源（见组成记录）` : '';
   const calls = produced.calls.reused > 0 ? `；生产器调用 ${produced.calls.made} 次，复用 ${produced.calls.reused} 次` : '';

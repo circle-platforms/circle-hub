@@ -110,6 +110,92 @@ if [ "${OS}" = linux ]; then
   fi
 fi
 
+if [ "${OS}" = darwin ]; then
+  DATA="${CIRCLE_HUB_DATA_DIR:-${HOME}/Library/Application Support/circle-hub}"
+  WRAPPER_DIR="${HOME}/.local/bin"
+else
+  # The platform's data root of the circle-hub account (hub/platform/layout.ts defaultDataRoot), composed the same way.
+  SYSTEM_STATE=/var
+  DATA="${SYSTEM_STATE}/lib/circle-hub"
+  WRAPPER_DIR="/usr/local/bin"
+fi
+RUNTIME="${DATA}/runtime"
+
+# BEGIN preflight checks
+installer_existing_settings() {
+  local settings="${DATA}/config/platform.json"
+  if [ "${OS}" = darwin ] || [ "${DRY_RUN}" = 1 ]; then
+    [ -f "${settings}" ]
+  elif id circle-hub >/dev/null 2>&1; then
+    if [ -z "${SUDO}" ]; then runuser -u circle-hub -- test -f "${settings}"
+    else sudo -u circle-hub -H test -f "${settings}"; fi
+  else
+    return 1
+  fi
+}
+
+installer_port_occupied() {
+  local host="$1" port="$2"
+  if [ "${OS}" = darwin ]; then
+    if [ -x /usr/sbin/lsof ]; then
+      local lines line
+      lines="$(/usr/sbin/lsof -nP -iTCP:"${port}" -sTCP:LISTEN -F n 2>/dev/null || true)"
+      while IFS= read -r line; do
+        case "${line}" in
+          n\*:"${port}"|n0.0.0.0:"${port}"|n\[::\]:"${port}")
+            return 0 ;;
+          n"${host}:${port}"|n\["${host}"\]:"${port}")
+            return 0 ;;
+          n127.0.0.1:"${port}"|n\[::1\]:"${port}")
+            if [ "${host}" = "127.0.0.1" ]; then return 0; fi ;;
+        esac
+      done <<< "${lines}"
+    fi
+    if command -v nc >/dev/null 2>&1 && nc -z -G 1 -w 1 "${host}" "${port}" >/dev/null 2>&1; then
+      return 0
+    fi
+    return 1
+  fi
+  local hex
+  hex="$(printf '%04X' "${port}")"
+  if awk -v target="${hex}" 'NR > 1 { split($2, a, ":"); if (a[2] == target && $4 == "0A") found=1 } END { exit (found ? 0 : 1) }' /proc/net/tcp /proc/net/tcp6 2>/dev/null; then
+    return 0
+  fi
+  if command -v nc >/dev/null 2>&1; then
+    if command -v timeout >/dev/null 2>&1; then
+      timeout 2 nc -z -w 1 "${host}" "${port}" >/dev/null 2>&1 && return 0 || true
+    elif nc -z -w 1 "${host}" "${port}" >/dev/null 2>&1; then
+      return 0
+    fi
+  fi
+  return 1
+}
+
+installer_preflight() {
+  local https_addr="${HTTPS_HOST:-127.0.0.1}"
+  if installer_existing_settings; then
+    say "检测到已有 Hub 部署（${DATA}/config/platform.json）：这次重跑安装脚本会按原有数据与端口原地升级，不覆盖已有数据；若当前仍有编译运行，升级部署阶段会等待结束或拒绝直接停机。"
+    say "如需更改端口或内网地址，请在停机维护时修改 ${DATA}/config/platform.json 并重跑 circle-hub service install（这次传入的 --port/--https-port 不会修改已有部署）。"
+    return 0
+  fi
+  if [ "${DRY_RUN}" = 1 ]; then
+    say "将检查是否已有部署（${DATA}/config/platform.json），并探测端口 127.0.0.1:${HTTP_PORT}、${https_addr}:${HTTPS_PORT} 是否空闲"
+    return 0
+  fi
+  local occupied=""
+  if installer_port_occupied 127.0.0.1 "${HTTP_PORT}"; then
+    occupied="127.0.0.1:${HTTP_PORT}"
+  fi
+  if installer_port_occupied "${https_addr}" "${HTTPS_PORT}"; then
+    occupied="${occupied:+${occupied}、}${https_addr}:${HTTPS_PORT}"
+  fi
+  if [ -n "${occupied}" ]; then
+    fail "全新安装需要的端口已被占用：${occupied}。换端口重新安装请加 --port <HTTP端口> 和/或 --https-port <HTTPS端口>；若是升级已有 Hub 实例，请确认 CIRCLE_HUB_DATA_DIR（或原安装数据目录）指向包含 config/platform.json 的现有数据目录"
+  fi
+}
+# END preflight checks
+installer_preflight
+
 # ---------------------------------------------------------------- the bundle
 
 WORK="$(mktemp -d)"
@@ -138,7 +224,7 @@ else
   if [ "${DRY_RUN}" = 1 ]; then
     say "将下载：${BASE}/${NAME} 和 ${BASE}/SHA256SUMS"
   else
-    curl -fL --progress-bar -o "${WORK}/${NAME}" "${BASE}/${NAME}" || fail "下载失败：${BASE}/${NAME}（这个版本可能没有一键安装包：一键安装从 0.3.0 起，用 --version 指定）"
+    curl -fL --progress-bar -o "${WORK}/${NAME}" "${BASE}/${NAME}" || fail "下载失败：${BASE}/${NAME}（这个版本可能没有一键安装包：一键安装从 0.4.0 起，用 --version 指定）"
     curl -fsSL -o "${WORK}/SHA256SUMS" "${BASE}/SHA256SUMS" || fail "下载失败：${BASE}/SHA256SUMS"
   fi
 fi
@@ -164,8 +250,6 @@ if [ -n "${LIBPQ_BIN}" ]; then
 fi
 
 if [ "${OS}" = darwin ]; then
-  DATA="${CIRCLE_HUB_DATA_DIR:-${HOME}/Library/Application Support/circle-hub}"
-  WRAPPER_DIR="${HOME}/.local/bin"
   if [ -z "${LIBPQ_BIN}" ]; then
     for candidate in /opt/homebrew/opt/libpq/bin /usr/local/opt/libpq/bin; do
       if pg18 "${candidate}"; then LIBPQ_BIN="${candidate}"; break; fi
@@ -180,13 +264,7 @@ if [ "${OS}" = darwin ]; then
       fail "部署前要先备份数据库，需要 PostgreSQL 18 的 pg_dump 和 pg_restore：先安装 Homebrew（https://brew.sh），再重新运行；或把 CIRCLE_HUB_LIBPQ_BIN 设成它们所在的绝对目录再运行"
     fi
   fi
-else
-  # The platform's data root of the circle-hub account (hub/platform/layout.ts defaultDataRoot), composed the same way.
-  SYSTEM_STATE=/var
-  DATA="${SYSTEM_STATE}/lib/circle-hub"
-  WRAPPER_DIR="/usr/local/bin"
 fi
-RUNTIME="${DATA}/runtime"
 BUNDLE="${RUNTIME}/bundles/${BUNDLE_DIR_NAME}-<commit>"
 NODE="${BUNDLE}/node/bin/node"
 SETUP_HUB="${BUNDLE}/app/bin/circle-hub"
@@ -414,7 +492,7 @@ say ""
 say "circle-hub 已安装。"
 say "  控制台：https://${HOST_FOR_URL}:${HTTPS_PORT}/console/"
 say "  本机 HTTP：http://127.0.0.1:${HTTP_PORT}/console/"
-say "  证书颁发机构：${DATA}/tls/ca.crt（浏览器和 Circle 信任它之前，先用 circle-hub tls status 核对指纹）"
+say "  内置 HTTPS 证书：首次在浏览器打开和首次在 Circle 连接各确认一次即可（无需手动导入证书、无需重启）；可用 circle-hub tls status 或登录页核对 SHA-256 指纹"
 if [ "${HUB_INSTALL_ADMIN_CREATED}" = 1 ]; then
   say "  管理员用户名：${HUB_INSTALL_ADMIN_NAME}；使用设置的密码或上面仅显示一次的初始密码登录。"
 fi

@@ -19,7 +19,7 @@ function fixture(){
     const record=(i?'f':'e').repeat(64),validation=(i?'2':'1').repeat(64);
     submissions.set(record,{run,items:[{item:'item',slots:{cases:[{data:{title:'SYNTHETIC_DRAFT_TITLE',negative:false,expects_refutation:false,steps:[{command:'widget set 5'}],expected:[{text:'SYNTHETIC_FIX_QUOTATION',quote:{text:'SYNTHETIC_FIX_QUOTATION',reference:`src:${sourceSha}/json@1/p/fix`}}]}}]}}]});
     const requirements=['fields','commands','grounded','not_duplicate','traceability'];
-    const detail={run:{run,pack:'defect-to-case@1.0.0',pack_digest:'b'.repeat(64),root:'a'.repeat(64),sources:[{slot:'defects',reference:`src:${sourceSha}`},{slot:'indexed_cases',reference:`src:${indexSha}`},{role:'expected',external:'manual:cli:10.6.1',reference:`src:${manualSha}`}],requirements:requirements.map(key=>({key,repair_rounds:2}))},submissions:[{record,result:validation,acceptance:'accepted'},{record:'3'.repeat(64),result:null,acceptance:'not_accepted'}],latest:{record:validation,result:{schema:'validation@1',submission:'4'.repeat(64),rounds:{used:1,max:2},partitions:{delivered:[{item:'item',requirements:requirements.map(requirement=>({requirement,status:'satisfied',claims:[]}))}]}}}};
+    const detail={run:{run,pack:'defect-to-case@1.0.0',pack_digest:'b'.repeat(64),root:'a'.repeat(64),sources:[{slot:'defects',reference:`src:${sourceSha}`},{slot:'indexed_cases',reference:`src:${indexSha}`},{role:'expected',external:'manual:cli:10.6.1',reference:`src:${manualSha}`}],requirements:requirements.map(key=>({key,repair_rounds:2}))},submissions:[{record,result:validation,acceptance:'accepted'},{record:'3'.repeat(64),result:null,acceptance:'not_accepted'}],latest:{record:validation,result:{schema:'validation@1',submission:'4'.repeat(64),rounds:{used:1,max:2},partitions:{accepted:[{item:'item',requirements:requirements.map(requirement=>({requirement,status:'satisfied',claims:[]}))}]}}}};
     details.set(run,detail);
     const map=join(root,`map-${i}.json`);writeFileSync(map,JSON.stringify({root:{data:{text:`缺陷${defect} 回归`,id:'root'},children:[{data:{text:'widget set 5',id:'case',resource:['功能']}}]}}));
     config.pairings.push({defect,build:'Demo_1',commands,manual,regression_map:map,document});
@@ -31,7 +31,7 @@ function fixture(){
 test('two pairings aggregate counts and select the accepted submission by latest.record, without revealing content',async()=>{
   const f=fixture();try{
     const report=await runBatch(f.config,{out:f.out,endpointArgs:['--endpoint-from','circle'],token:'synthetic'},f.deps);
-    assert.equal(report.code,0);assert.deepEqual([report.totals.completed,report.totals.drafts,report.totals.domain_support],[2,2,2]);
+    assert.equal(report.code,0);assert.deepEqual([report.totals.completed,report.totals.drafts,report.totals.domain_pass],[2,2,2]);
     assert.deepEqual(f.records,['e'.repeat(64),'f'.repeat(64)]);
     assert.notEqual(f.details.get('run_synthetic_0').latest.result.submission,f.records[0]);
     assert.notEqual(f.reviews[0][f.reviews[0].indexOf('--out')+1],f.reviews[1][f.reviews[1].indexOf('--out')+1]);
@@ -87,7 +87,7 @@ test('the absent expected-text branch is a definite pack to-do and title recount
 });
 test('a pending requirement fails without writing or replacing the observed Hub result',async()=>{
   const f=fixture();try{f.config.pairings=f.config.pairings.slice(0,1);const detail=f.details.get('run_synthetic_0');
-    detail.latest.result.partitions.delivered[0].requirements.find((r:any)=>r.requirement==='commands').status='pending';let writes=0;
+    detail.latest.result.partitions.accepted[0].requirements.find((r:any)=>r.requirement==='commands').status='pending';let writes=0;
     Object.assign(f.deps,{replaySubmission:async()=>{writes++;}});
     const before=JSON.stringify(detail),report=await runBatch(f.config,{out:f.out,endpointArgs:[],token:'synthetic'},f.deps);
     assert.equal(writes,0);assert.equal(report.code,1);assert.equal(JSON.stringify(detail),before);
@@ -105,7 +105,7 @@ test('a referenced stored original is exported automatically, then a forbidden s
     const submission=f.submissions.get('e'.repeat(64)) as any;
     submission.items[0].slots.cases[0].data.expected=[{text:'ADDITIONAL_SYNTHETIC_SOURCE',quote:{text:'ADDITIONAL_SYNTHETIC_SOURCE',reference:`src:${digest}`}}];
     const report=await runBatch(f.config,{out:f.out,endpointArgs:[],token:'synthetic'},f.deps);
-    assert.equal(report.code,1);assert.equal(report.totals.quote_unknown,0);assert.equal(report.totals.design_gaps,0);assert.equal(report.totals.defects,1);assert.ok(report.totals.recovery_actions>0);
+    assert.equal(report.code,1);assert.equal(report.totals.quote_inconc,0);assert.equal(report.totals.design_gaps,0);assert.equal(report.totals.defects,1);assert.ok(report.totals.recovery_actions>0);
   }finally{f.close();}
 });
 test('an unreadable run is not falsely reported as absent after the automatic reread',async()=>{
@@ -167,7 +167,7 @@ test('fake child stdout and stderr for every process stay in private pairing evi
 test('the negative preparation-step difference is counted by item with positional details and still exits nonzero',async()=>{
   const f=fixture();try{f.config.pairings=f.config.pairings.slice(0,1);const submission=f.submissions.get('e'.repeat(64)) as any,data=submission.items[0].slots.cases[0].data;
     data.negative=true;data.expects_refutation=true;data.steps=[{command:'widget set 5'},{command:'widget set 70000'}];
-    f.details.get('run_synthetic_0').latest.result.partitions.delivered[0].requirements.find((r:any)=>r.requirement==='commands').status='unsatisfied';
+    f.details.get('run_synthetic_0').latest.result.partitions.accepted[0].requirements.find((r:any)=>r.requirement==='commands').status='unsatisfied';
     const report=await runBatch(f.config,{out:f.out,endpointArgs:[],token:'synthetic'},f.deps);
     assert.equal(report.code,1);assert.equal(report.totals.known_step_rule_items,1);assert.equal(report.totals.known_simplified_match_items,0);
     const details=JSON.parse(readFileSync(join(f.out,'pair-1','details.json'),'utf8'));
@@ -203,7 +203,7 @@ test('batch consumes an exported product declaration for enum case matching and 
     const declaration=Buffer.from(JSON.stringify({schema:'product@1',catalogs:[{id:'commands@1',complete:true,case_sensitive:false}]}));
     f.config.product_declaration=join(f.root,'product.json');writeFileSync(f.config.product_declaration,declaration);
     const report=await runBatch(f.config,{out:f.out,endpointArgs:[],token:'synthetic'},f.deps);
-    assert.equal(report.code,0);assert.equal(report.totals.domain_unknown,0);assert.ok(report.text.includes(sha256(declaration)));
+    assert.equal(report.code,0);assert.equal(report.totals.domain_inconc,0);assert.ok(report.text.includes(sha256(declaration)));
   }finally{f.close();}
 });
 
@@ -246,6 +246,6 @@ test('all expected manuals bound to the run are recognized as manual quote targe
     f.details.get('run_synthetic_0').run.sources.push({role:'expected',external:'manual:app:10.6.1',reference:`src:${digest}`});
     (f.submissions.get('e'.repeat(64)) as any).items[0].slots.cases[0].data.expected=[{text:bytes.toString(),quote:{text:bytes.toString(),reference:`src:${digest}`}}];
     const report=await runBatch(f.config,{out:f.out,endpointArgs:[],token:'synthetic'},f.deps);
-    assert.equal(report.code,0);assert.equal(report.totals.quote_manual_support,1);assert.equal(report.totals.quote_other_support,0);
+    assert.equal(report.code,0);assert.equal(report.totals.quote_manual_pass,1);assert.equal(report.totals.quote_other_pass,0);
   }finally{f.close();}
 });

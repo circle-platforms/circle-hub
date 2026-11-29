@@ -1,4 +1,5 @@
 import {preserveTeamAttributions} from './team-attributions.ts';
+import { PgBotStore } from './bot-store.ts';
 import {PgMemberDeletions} from './member-deletions.ts';
 import {PgPersonalSync} from './personal-sync.ts';
 // Entry point of the records package: everything in api.ts plus openRecords, which connects, migrates and wires the kit, and
@@ -96,13 +97,15 @@ export async function openRecords(config: RecordsConfig, options: OpenRecordsOpt
   const principals = new PgPrincipals(db, now, store, getAuditKey);
   const teams = new PgTeams(db, store, objects, principals, authorizations, now);
   const variables = new RecordVariables({ database: db, store, objects, vault, principals, authorizations, now });
-  const memberDeletions=new PgMemberDeletions(db,store,store.personalPayloads,now,getAuditKey);
+  const memberDeletions=new PgMemberDeletions(db,store,store.personalPayloads,now,getAuditKey,authorizations);
   memberDeletions.registerCacheRoot(join(config.dataDir,'packs','personal'));
   memberDeletions.registerCacheRoot(join(config.dataDir,'packs'),{shared:true});
   memberDeletions.registerBotFilesRoot(join(config.dataDir,'bot-runtime','files'));
   memberDeletions.registerBotFilesRoot(join(config.dataDir,'bot-runtime','channel-staging'));
+  memberDeletions.registerBotFilesRoot(join(config.dataDir,'bot-runtime','workspaces'));
   let closed: Promise<void> | undefined;
   return {
+    bot: new PgBotStore(db, now),
     teams,
     memberDeletions,
     personalSync:new PgPersonalSync(db,store,store.personalPayloads,config.limits,now),

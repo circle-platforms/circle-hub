@@ -58,7 +58,7 @@ test('concurrent identical submissions give one stored submission, one result an
     run: run.run,
     model: 'aster-7',
     items: [ITEM.c1, ITEM.c2, ITEM.c3, ITEM.c4].map((id) => ({ item: id, handling: 'handled', slots: { findings: [] } })),
-    cross_item: [{ nature: 'judgment', statement: '一般', grounds: [], code: 'draft_level', rank: 'P4' }],
+    cross_item: [{ epistemic: 'model_judgment', statement: '一般', grounds: [], code: 'draft_level', rank: 'P4' }],
   };
   const answers = await Promise.all(Array.from({ length: 6 }, () => h.service.submitResult(h.alice, structuredClone(args), h.call())));
   for (const answer of answers) assert.deepEqual(answer, answers[0]);

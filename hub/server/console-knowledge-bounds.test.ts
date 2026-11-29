@@ -22,3 +22,24 @@ test('integrated knowledge home and selected entry keep bounded SQL after the vi
  assert.deepEqual(large,small,'home and entry detail must keep the same statements when only off-page data grows');
  t.diagnostic(`125 / 500 personal entries: home ${small[0]} / ${large[0]}, entry ${small[1]} / ${large[1]} SQL`);
 });
+
+test('space directory listing and spaceLayout keep bounded SQL as visible entries grow', async t => {
+  const hub = await createTestHub({ postgres, repositoryPacks: false, stubs: false, mindmapSkill: false, workbookSkill: false, xmlSkill: false, htmlSkill: false, requireOsIsolation: false });
+  t.after(() => hub.close());
+  const by = hub.admin.principal, spaces = hub.hub.knowledge.spaces!, client = await openConsole(hub, hub.admin.token);
+  const writeEntries = async (start: number, end: number) => {
+    for (let n = start; n < end; n++) await spaces.write(by, { kind: 'observation', statement: `合成目录条目 ${n}`, path: '/notes' });
+  };
+  await writeEntries(0, 6);
+  const original = pg.Client.prototype.query;
+  let counting = false, calls = 0;
+  pg.Client.prototype.query = function (this: pg.Client, ...args: unknown[]) { if (counting) calls++; return Reflect.apply(original, this, args); } as typeof original;
+  t.after(() => { pg.Client.prototype.query = original; });
+  const sqlOf = async (path: string) => { calls = 0; counting = true; try { assert.equal((await client.get(path)).status, 200); } finally { counting = false; } return calls; };
+  const q = new URLSearchParams({ space: by.id, path: '/notes', scope: 'personal' });
+  const smallSpace = await sqlOf(`/console/knowledge/space?${q}`);
+  await writeEntries(6, 36);
+  const largeSpace = await sqlOf(`/console/knowledge/space?${q}`);
+  assert.equal(largeSpace, smallSpace, 'space entries and citations batch in O(1) SQL queries');
+  t.diagnostic(`6 / 36 entries: space ${smallSpace} / ${largeSpace} SQL`);
+});

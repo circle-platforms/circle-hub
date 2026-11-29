@@ -39,9 +39,9 @@ test('a marker line its own assertions do not read is found; one an assertion re
 
 test('an audited pass becomes no verdict carrying its line; other rows stay as reported', () => {
   const d: Dispatch = { run: 'run_01aaaaaaaaaaaaaaaaaaaaaaaa', job: 'j'.repeat(64), plan_run: 'run_01bbbbbbbbbbbbbbbbbbbbbbbb', sha256: SHA, items: ['990000000000000201', '990000000000000202', '990000000000000203'], rows: [
-    { item: '990000000000000201', dynamic_terminal: 'pass' }, { item: '990000000000000202', dynamic_terminal: 'pass' }, { item: '990000000000000203', dynamic_terminal: 'fail' }] };
+    { item: '990000000000000201', verdict: 'pass' }, { item: '990000000000000202', verdict: 'pass' }, { item: '990000000000000203', verdict: 'fail' }] };
   const hit = { where: '运行日志', line: 'synthetic transfer failed' };
   const [audited] = auditPasses([d], new Map([[auditKey(d.run, '990000000000000201'), hit], [auditKey(d.run, '990000000000000203'), hit]]));
-  assert.deepEqual(audited.rows.map((r) => [r.dynamic_terminal, r.audit ?? null]), [['no_verdict', hit], ['pass', null], ['fail', null]]);
-  assert.equal(d.rows[0].dynamic_terminal, 'pass', 'the input is not changed');
+  assert.deepEqual(audited.rows.map((r) => [r.verdict, r.audit ?? null]), [['inconc', hit], ['pass', null], ['fail', null]]);
+  assert.equal(d.rows[0].verdict, 'pass', 'the input is not changed');
 });

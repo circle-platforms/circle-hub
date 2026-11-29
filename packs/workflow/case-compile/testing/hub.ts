@@ -1,4 +1,4 @@
-import {installMindmapFixture, installWorkbookFixture, publishEmbeddedSkills} from '../../../../hub/testing/skills.ts';
+import {installMindmapFixture, installWorkbookFixture, publishEmbeddedSkills, repositorySkillVersion} from '../../../../hub/testing/skills.ts';
 import {commandTokens} from '../../../../contracts/generated/command-grammar.ts';
 import {catalogFor,SYNTHETIC_COMMAND_POLICY} from './command-catalog.ts';
 import {COMMAND_IDENTITIES} from '../functions/test-support.ts';
@@ -6,7 +6,7 @@ import {COMMAND_IDENTITIES} from '../functions/test-support.ts';
 // case document (agile:mindmap) and the two named documents (doc:doc), a fake knowledge port answering the command
 // catalog of the locked build, and the staged pack published into a temporary registry.
 import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { KnownBuild } from '../../../../contracts/src/product.ts';
@@ -165,7 +165,7 @@ export const call = (session = 'sess-case-compile') => ({
 });
 
 /** Publishes one repository skill pack as it is, so that the case-compile pack, which embeds a module of it, can be published (embeds.skill_missing). */
-async function publishRepositorySkill(registry: PackRegistry, records: Pick<TestRecordsKit, 'authorizations'>, admin: Principal, id: 'plumb' | 'jev-judge'): Promise<void> {
+async function publishRepositorySkill(registry: PackRegistry, records: Pick<TestRecordsKit, 'authorizations'>, admin: Principal, id: 'judge-tools' | 'plumb' | 'jev-judge' | 'case-fidelity' | 'failure-attribution'): Promise<void> {
   const temp = await temporaryDirectory(`hub-${id}-skill-`);
   try {
     await records.authorizations.grantPublishRight(admin, admin.id, '显式合成技能发布夹具');
@@ -182,14 +182,18 @@ async function publishRepositorySkill(registry: PackRegistry, records: Pick<Test
     const files: Record<string, Uint8Array> = {};
     for (const row of manifest.files) files[row.path] = await readFile(join(root, row.path));
     const staged = await writePack(join(temp.path, id), { ...manifest, files });
+    if (Array.isArray(manifest.embeds)) await writeFile(join(staged.dir, 'pack.json'), await readFile(join(root, 'pack.json')));
     const outcome = await registry.publish(admin, staged.dir);
     if (!outcome.ok) throw new Error(`synthetic ${id} skill publication refused: ${JSON.stringify(outcome.problems)}`);
   } finally {
     await temp.remove();
   }
 }
+export const publishJudgeToolsSkill = (registry: PackRegistry, records: Pick<TestRecordsKit, 'authorizations'>, admin: Principal): Promise<void> => publishRepositorySkill(registry, records, admin, 'judge-tools');
 export const publishPlumbSkill = (registry: PackRegistry, records: Pick<TestRecordsKit, 'authorizations'>, admin: Principal): Promise<void> => publishRepositorySkill(registry, records, admin, 'plumb');
 export const publishJevSkill = (registry: PackRegistry, records: Pick<TestRecordsKit, 'authorizations'>, admin: Principal): Promise<void> => publishRepositorySkill(registry, records, admin, 'jev-judge');
+export const publishCaseFidelitySkill = (registry: PackRegistry, records: Pick<TestRecordsKit, 'authorizations'>, admin: Principal): Promise<void> => publishRepositorySkill(registry, records, admin, 'case-fidelity');
+export const publishFailureAttributionSkill = (registry: PackRegistry, records: Pick<TestRecordsKit, 'authorizations'>, admin: Principal): Promise<void> => publishRepositorySkill(registry, records, admin, 'failure-attribution');
 
 export async function openHub(postgres: TemporaryPostgres, options: { knowledge?: FakeKnowledge } = {}): Promise<Hub> {
   let clock = Date.parse('2026-10-23T08:00:00.000Z');
@@ -205,8 +209,13 @@ export async function openHub(postgres: TemporaryPostgres, options: { knowledge?
     const parsers=await installMindmapFixture(registry,kit,admin);
     await installWorkbookFixture(registry,kit,admin);
     await publishEmbeddedSkills(registry,kit,admin);
+    await publishJudgeToolsSkill(registry,kit,admin);
     await publishPlumbSkill(registry,kit,admin);
     await publishJevSkill(registry,kit,admin);
+    await publishCaseFidelitySkill(registry,kit,admin);
+    await publishFailureAttributionSkill(registry,kit,admin);
+    // case-compile depends on these two (the subagents its flow dispatches come from them): a run starts only where they are installed.
+    for (const id of ['case-fidelity', 'failure-attribution']) await registry.install(admin, `${id}@${await repositorySkillVersion(id)}`);
     const staged = await stage(join(temp.path, 'case-compile'));
     const published = await registry.publish(alice, staged);
     if (!published.ok) throw new Error(`case-compile was not published: ${JSON.stringify(published.problems, null, 1)}`);

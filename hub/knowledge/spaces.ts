@@ -6,7 +6,7 @@ import {historyUsage,capacityUsage,requireCapacity,chargedBytes,safeBytes,type C
 import type {ProtocolError} from '../../contracts/src/common.ts';
 import { KnowledgeShareInput, KnowledgeShareBody, type KnowledgeShareReceipt } from '../../contracts/src/sharing.ts';
 import { SpaceId, SpaceEntryInput, SpaceEntryContent, SpaceEntryBody, SpaceVersionBody, SpaceGrantBody, SpaceQuotaBody, SpaceSourceBody, SpaceTreeNode, TeamSourceAttributionBody,SourceAttributionBody, type SpaceRow, type ClientDeclaration, } from '../../contracts/src/spaces.ts';
-import { SyncModeSchema, KnowledgeEntryStatusSchema, ShareCheckSchema, labelOf, type ShareCheck, type StaticTerminal, type KnowledgeSearchScope, type KnowledgeGrantee, type SourceAttributionStatus } from '../../contracts/generated/vocabulary.ts';
+import { SyncModeSchema, KnowledgeEntryStatusSchema, ShareCheckSchema, labelOf, type ShareCheck, type Verdict, type KnowledgeSearchScope, type KnowledgeGrantee, type SourceAttributionStatus, type ReadTier } from '../../contracts/generated/vocabulary.ts';
 import { PROTOCOL_CODES, type ProtocolCode, type RecordKind } from '../../contracts/generated/protocol.ts';
 import { noteRecordIntegrity,requestRead,withReadScope,scopedRecordStore,memoReadPort, canonicalize, isSha256, sha256Hex, scanContent, RecordsError, PRODUCT_QUOTA_PREFIX, type Principal, type Transaction, type StoredRecord, type ArtifactSource, type Page, type IngestInput, type SpaceIndexScope, type SpaceIndexState } from '../records/api.ts';
 import { pathOf, pathSegments, parseReference, resolveReference, verifyQuote, type TreeReader, type ReaderIdentity, type TreeRead } from '../refs/api.ts';
@@ -84,7 +84,7 @@ export interface ProductIndexSource {
   contents(entries: readonly string[]): Promise<ReadonlyMap<string, { statement: string; data: unknown }>>;
 }
 type ProductIndex = (mount: SpaceVersionBody['products'][number]) => Promise<ProductIndexSource | null>;
-export interface SharingCheck {check:ShareCheck;state:StaticTerminal;code:ProtocolCode|null;message:string;fix:string}
+export interface SharingCheck {check:ShareCheck;state:Verdict;code:ProtocolCode|null;message:string;fix:string}
 const SHARING_CHECKS=ShareCheckSchema.extract(['grounds','quotations','sources','duplicates','credentials']).options;
 export class KnowledgeSpaces {
   #rawCtx: KnowledgeContext;
@@ -272,7 +272,7 @@ export class KnowledgeSpaces {
   precheckGrant(by:Principal,path:string){return withReadScope(()=>this.#precheckGrant(by,path));}
   async #precheckGrant(by:Principal,path:string){
     by=await this.#user(by);path=pathCheck(path);const version=await this.current(by.id);
-    const checks:SharingCheck[]=ShareCheckSchema.extract(['credentials','personal_sources','local_only']).options.map(check=>({check,state:'unchecked',code:null,message:'',fix:''}));let phase=0;
+    const checks:SharingCheck[]=ShareCheckSchema.extract(['credentials','personal_sources','local_only']).options.map(check=>({check,state:'none',code:null,message:'',fix:''}));let phase=0;
     try{
       if(!version||!version.body.directories.includes(path))fail('SOURCE_UNAVAILABLE');
       const rows=version.body.entries.filter(row=>withinSpacePath(row.path,path)),bodies=await Promise.allSettled(rows.map(row=>this.#entry(row)));
@@ -285,7 +285,7 @@ export class KnowledgeSpaces {
       const grantable=await Promise.allSettled([...entries.flatMap(entry=>entry.grounds.map(ground=>this.#grantableGround(by,ground.reference))),...sources.map(source=>this.#grantableGround(by,'src:'+source.sha256,new Set(),source.artifact))]);
       for(const result of grantable)if(result.status==='rejected')throw result.reason;
       checks[phase++].state='pass';checks[phase].state='pass';
-    }catch(error){const code=error instanceof KnowledgeError&&error.code?error.code:'SOURCE_UNAVAILABLE';checks[phase]={...checks[phase],state:error instanceof KnowledgeError&&code!=='SPACE_CONTENT_UNINSPECTABLE'&&code!=='SHARE_GROUND_UNRESOLVED'?'violation':'incomplete',code,message:error instanceof KnowledgeError?error.message:PROTOCOL_CODES[code].when,fix:PROTOCOL_CODES[code].fix};}
+    }catch(error){const code=error instanceof KnowledgeError&&error.code?error.code:'SOURCE_UNAVAILABLE';checks[phase]={...checks[phase],state:error instanceof KnowledgeError&&code!=='SPACE_CONTENT_UNINSPECTABLE'&&code!=='SHARE_GROUND_UNRESOLVED'?'fail':'inconc',code,message:error instanceof KnowledgeError?error.message:PROTOCOL_CODES[code].when,fix:PROTOCOL_CODES[code].fix};}
     return checks;
   }
   async grant(by: Principal, input: {
@@ -543,18 +543,36 @@ export class KnowledgeSpaces {
       for(const row of version.body.entries){const key=canonicalize([row.path,row.entry]);if(!rows.has(key))rows.set(key,row);}
       for(const row of current?.body.entries??[])if(!states.has(row.entry))states.set(row.entry,row.status);
       const selected=wanted.map(w=>paths.some(path=>withinSpacePath(w.path,path))?rows.get(canonicalize([w.path,w.entry])):undefined);
-      await this.#ctx.records.store.getMany(selected.flatMap(row=>row?[row.record]:[]));
-      const results=await Promise.all(selected.map(async row=>{
+      const stored=await this.#ctx.records.store.getMany(selected.flatMap(row=>row?[row.record]:[]));
+      const clearedMemo=new Map<string,Promise<boolean>>();
+      const withdrawalMemo=new Map<string,Promise<{grounds_withdrawn:string[];grounds_withdrawn_hidden_count:number}>>();
+      const isCleared=(refs:readonly string[])=>{const key=canonicalize(refs);let p=clearedMemo.get(key);if(!p){p=this.#clearedGrounds(refs,version);clearedMemo.set(key,p);}return p;};
+      const withdrawalOf=(refs:readonly string[])=>{const key=canonicalize(refs);let p=withdrawalMemo.get(key);if(!p){p=this.withdrawalState(refs,by);withdrawalMemo.set(key,p);}return p;};
+      const includeCitations=version.body.space==='team'||by.id===version.body.space;
+      const store=this.#ctx.records.store;
+      const decoded=selected.map(row=>{
         if(!row)return null;
-        const body=await this.#entry(row);if(!body||body.space!==version.body.space||body.sync_private&&by.id!==body.space)return null;
-        let state=states.get(row.entry)??row.status;
-        if(body.space==='team'&&state===KnowledgeEntryStatusSchema.enum.verified&&await this.#clearedGrounds(body.grounds.map(g=>g.reference),version))state=KnowledgeEntryStatusSchema.enum.unverified;
-        const result={row:{...row,status:state},body,root,reference:refOf(root,row.path,row.entry),
-          ...await this.withdrawalState(body.grounds.map(g=>g.reference),by),cited_count:version.body.space==='team'||by.id===version.body.space?await this.#citations(version.body.space,row.entry):null};
-        return result;
+        const body=this.#entryOf(row,stored.get(row.record));
+        if(!body||body.space!==version.body.space||body.sync_private&&by.id!==body.space)return null;
+        return {row,body,refs:body.grounds.map(g=>g.reference)};
+      });
+      const uniqueEntries=includeCitations?[...new Set(decoded.flatMap(d=>d?[d.row.entry]:[]))]:[];
+      const citeCounts=new Map<string,number|null>();
+      if(includeCitations&&uniqueEntries.length){
+        if(store.countIndexed&&store.countIndexedBatch&&uniqueEntries.length>1){
+          const batch=await store.countIndexedBatch(uniqueEntries.map(entry=>this.#citationCountQuery(version.body.space,entry)));
+          uniqueEntries.forEach((entry,i)=>citeCounts.set(entry,batch[i].capped?null:batch[i].count));
+        }else{
+          await Promise.all(uniqueEntries.map(async entry=>citeCounts.set(entry,await this.#citations(version.body.space,entry))));
+        }
+      }
+      return Promise.all(decoded.map(async item=>{
+        if(!item)return null;
+        let state=states.get(item.row.entry)??item.row.status;
+        if(item.body.space==='team'&&state===KnowledgeEntryStatusSchema.enum.verified&&await isCleared(item.refs))state=KnowledgeEntryStatusSchema.enum.unverified;
+        return {row:{...item.row,status:state},body:item.body,root,reference:refOf(root,item.row.path,item.row.entry),
+          ...await withdrawalOf(item.refs),cited_count:includeCitations?(citeCounts.get(item.row.entry)??null):null};
       }));
-      const readable=await this.paths(by,version.body.space);
-      return results.map(view=>view&&readable.some(path=>withinSpacePath(view.row.path,path))?view:null);
     });
   }
   /** Page the authorized timestamp candidates before loading entry bodies; equal times keep snapshot iteration order. */
@@ -764,45 +782,86 @@ export class KnowledgeSpaces {
     }
     return owners;
   }
+  async #prepareTeamGrounds(by:Principal,previous:SpaceVersion|null,teamPath:string,groundList:ReadonlyArray<{reference:string;quotation:string;source?:string}>,sources:Map<string,{sha256:string;artifact:string;size:number;attribution?:string;team?:boolean}>,readSource:(hash:string)=>Promise<ArtifactSource|{bytes:Uint8Array|null;size:number;mediaType:string;readTier:ReadTier}|null>,tx?:Transaction,onPhase?:()=>void){
+    const resolved=[];
+    for(const ground of groundList){
+      const result=await resolveReference(ground.reference,{reader:{user:by.id,role:by.role},teamParsersOnly:true,parsers:this.#ctx.parsers,trees:this.treeReader(),sources:{read:readSource}});
+      if(!result.resolved&&result.code==='TEAM_PARSER_REQUIRED')fail(result.code);
+      if(!result.resolved||!result.readable)fail('SHARE_GROUND_UNRESOLVED');
+      resolved.push(result);
+    }
+    onPhase?.();
+    for(const [index,ground]of groundList.entries())if(verifyQuote(resolved[index],ground.quotation)!==true)fail('SHARE_QUOTE_MISMATCH');
+    onPhase?.();
+    const grounds:SpaceEntryBody['grounds']=[];
+    for(const ground of groundList){
+      let reference=ground.reference;
+      if(ground.source!==undefined){grounds.push({reference,quotation:ground.quotation});continue;}
+      await this.#shareSource(by,reference,sources,new Set(),0,undefined,tx);
+      const ref=parseReference(reference);
+      if(ref.scheme==='tree'){
+        const version=await this.version(ref.root);
+        if(version&&version.body.space!=='team'){
+          const team=(previous?.body.entries??[]).find(row=>row.entry===ref.entry&&active(row));
+          if(!team)fail('SHARE_GROUND_UNREADABLE');
+          reference=refOf(previous!.root,team.path,team.entry);
+        }else for(const reader of (await this.#ctx.records.principals.list?.()??fail('SHARE_GROUND_UNREADABLE')).filter(user=>!user.disabled)){
+          const read=await this.treeReader().read(ref.root,ref.path,ref.entry??null,{user:reader.id,role:reader.role});
+          if(!read||read.readTier!=='model_readable')fail('SHARE_GROUND_UNREADABLE');
+        }
+      }
+      grounds.push({reference,quotation:ground.quotation});
+    }
+    if(withinSpacePath(teamPath,PRODUCTS_PATH))fail('SHARE_GROUND_UNREADABLE','产品目录由产品知识来源维护；请选择普通团队目录');
+    if(new Set([...sources.values()].flatMap(source=>source.attribution?[source.attribution]:[])).size>100)fail('SPACE_ENTRY_INVALID');
+    onPhase?.();
+    return grounds;
+  }
+  async #checkTeamDuplicate(by:Principal,previous:SpaceVersion|null,entry:string,replacementRecord?:string):Promise<void>{
+    if((previous?.body.entries??[]).some(row=>row.entry===entry&&row.record!==replacementRecord))fail('SHARE_DUPLICATE');
+    const readable=await this.#ctx.packs.readableProducts(by);
+    for(const mount of (previous?.body.products??[]).filter(m=>readable.has(m.product)))if((await this.#productPaths(mount.root)).some(row=>row.entry===entry))fail('SHARE_DUPLICATE');
+  }
+  #isShareRefusal(error:unknown):error is KnowledgeError&{code:ProtocolCode}{
+    return error instanceof KnowledgeError&&!!error.code&&(error.code.startsWith('SHARE_')||error.code==='GROUNDS_WITHDRAWN'||error.code==='SPACE_CONTENT_UNINSPECTABLE'||error.code==='TEAM_PARSER_REQUIRED');
+  }
+  async #withTeamShareLock<T>(by:Principal,references:readonly string[],fn:(lockedBy:Principal,tx:Transaction)=>Promise<T>):Promise<T>{
+    await this.ensure(by,'team');
+    const owners=await this.#sharingOwners(by,references);
+    return this.#write('team',()=>this.#ctx.records.store.withTransaction(async tx=>{
+      for(const space of [...new Set([by.id,...owners])].sort())await this.#ctx.records.store.lock('knowledge-space:'+space,tx);
+      await this.#ctx.records.store.lock('knowledge-space:team',tx);
+      const locked=await lockActive(this.#ctx,by,tx,[...owners]);
+      const currentOwners=await this.#sharingOwners(locked,references);
+      if([...currentOwners].some(owner=>owner!==locked.id&&!owners.has(owner)))fail('SOURCE_UNAVAILABLE');
+      return fn(locked,tx);
+    }));
+  }
+  async #appendTeamSources(by:Principal,sources:Map<string,{sha256:string;artifact:string;size:number;attribution?:string;team?:boolean}>,sourceRecords:string[],teamPath:string,at:string,tx:Transaction):Promise<void>{
+    for(const source of sources.values()){
+      let artifact=source.artifact;
+      if(source.attribution&&!source.team){
+        const original=await this.source(by,source.sha256,undefined,'model',source.artifact);if(!original?.bytes)fail('SHARE_GROUND_UNRESOLVED');
+        const metadata=original.artifact.body;
+        const alias=await this.#ctx.records.artifacts.ingest({bytes:original.bytes,mediaType:metadata.media_type,name:metadata.name,origin:metadata.origin,...(metadata.masking?{masking:metadata.masking}:{}),author:metadata.author,provenanceType:'declared',capturedAt:metadata.captured_at,readTier:'model_readable',visibility:{readers:[...new Set([by.id,metadata.author.user!])],admins:true,packs:[],shareable:false}},tx);
+        artifact=alias.digest;
+      }
+      const stored=await this.#ctx.records.store.put({kind:'knowledge_space_source',schema:'knowledge-space-source@1',provenance:'declared',body:SpaceSourceBody.parse({sha256:source.sha256,artifact,size:source.size,...(source.attribution?{attribution:source.attribution}:{}),space:'team',path:teamPath,by:by.id,at}),index:[{key:SOURCE_KEY,value:'team'},{key:'knowledge.space.source_hash',value:source.sha256}]},tx);
+      sourceRecords.push(stored.digest);
+    }
+  }
   async #inspectSharing(by:Principal,input:z.infer<typeof KnowledgeShareInput>,view:SpaceEntryView,personal:SpaceVersion|null,previous:SpaceVersion|null,teamPath:string,tx?:Transaction){
       const row=personal?.body.entries.find(row=>row.entry===input.entry&&row.path===input.path);
-      const checks:SharingCheck[]=SHARING_CHECKS.map(check=>({check,state:'unchecked',code:null,message:'',fix:''}));let phase=0;
-      const sources=new Map<string,{sha256:string;artifact:string;size:number;attribution?:string;team?:boolean}>(),grounds:SpaceEntryBody['grounds']=[];
+      const checks:SharingCheck[]=SHARING_CHECKS.map(check=>({check,state:'none',code:null,message:'',fix:''}));let phase=0;
+      const sources=new Map<string,{sha256:string;artifact:string;size:number;attribution?:string;team?:boolean}>();let grounds:SpaceEntryBody['grounds']=[];
       let replacement:SpaceRow|undefined;
       try{
         if(!row||row.status!=='verified'||!view.body.grounds.length)fail('SHARE_UNVERIFIED');
         if(await this.hasWithdrawnGrounds(view.body.grounds.map(g=>g.reference)))fail('GROUNDS_WITHDRAWN');
-        const resolved=[];
-        for(const ground of view.body.grounds){
-          const result=await resolveReference(ground.reference,{reader:{user:by.id,role:by.role},teamParsersOnly:true,parsers:this.#ctx.parsers,trees:this.treeReader(),sources:{read:hash=>this.#sharingSource(by,hash,tx)}});
-          if(!result.resolved&&result.code==='TEAM_PARSER_REQUIRED')fail(result.code);
-          if(!result.resolved||!result.readable)fail('SHARE_GROUND_UNRESOLVED');resolved.push(result);
-        }
-        checks[phase++].state='pass';
-        for(const [index,ground] of view.body.grounds.entries())if(verifyQuote(resolved[index],ground.quotation)!==true)fail('SHARE_QUOTE_MISMATCH');
-        checks[phase++].state='pass';
-        for(const ground of view.body.grounds){
-          await this.#shareSource(by,ground.reference,sources,new Set(),0,undefined,tx);
-          let reference=ground.reference;const ref=parseReference(reference);
-          if(ref.scheme==='tree'){
-            const version=await this.version(ref.root);
-            if(version&&version.body.space!=='team'){
-              const team=(previous?.body.entries??[]).find(row=>row.entry===ref.entry&&active(row));
-              if(!team)fail('SHARE_GROUND_UNREADABLE');reference=refOf(previous!.root,team.path,team.entry);
-            }else{
-              for(const reader of (await this.#ctx.records.principals.list?.()??fail('SHARE_GROUND_UNREADABLE')).filter(user=>!user.disabled)){
-                const read=await this.treeReader().read(ref.root,ref.path,ref.entry??null,{user:reader.id,role:reader.role});if(!read||read.readTier!=='model_readable')fail('SHARE_GROUND_UNREADABLE');
-              }
-            }
-          }
-          grounds.push({...ground,reference});
-        }
-        if(withinSpacePath(teamPath,PRODUCTS_PATH))fail('SHARE_GROUND_UNREADABLE','产品目录由产品知识来源维护；请选择普通团队目录');
-        if(new Set([...sources.values()].flatMap(source=>source.attribution?[source.attribution]:[])).size>100)fail('SPACE_ENTRY_INVALID');
-        checks[phase++].state='pass';
+        grounds=await this.#prepareTeamGrounds(by,previous,teamPath,view.body.grounds,sources,hash=>this.#sharingSource(by,hash,tx),tx,()=>{checks[phase++].state='pass';});
         // Follow only the submitter's personal revision chain; another submitter's team content is never replaced.
-        const personalEntries=new Map(personal?.body.entries.map(row=>[row.entry,row]));
-        const ancestors=new Set<string>();let predecessor=view.body.replaces;
+        const personalEntries=new Map(personal?.body.entries.map(row=>[row.entry,row])),ancestors=new Set<string>();
+        let predecessor=view.body.replaces;
         while(predecessor){
           if(ancestors.has(predecessor)||ancestors.size>=64)fail('SHARE_UNVERIFIED');
           ancestors.add(predecessor);
@@ -815,15 +874,13 @@ export class KnowledgeSpaces {
           const candidate=teamEntries.get(ancestor),body=candidate?await this.#entry(candidate,tx):null;
           if(body?.by===by.id&&body.shared_from?.space===by.id&&body.shared_from.entry===ancestor){replacement=candidate;break;}
         }
-        if((previous?.body.entries??[]).some(row=>row.entry===input.entry&&row.record!==replacement?.record))fail('SHARE_DUPLICATE');
-        const readable=await this.#ctx.packs.readableProducts(by);
-        for(const mount of (previous?.body.products??[]).filter(mount=>readable.has(mount.product)))if((await this.#productPaths(mount.root)).some(row=>row.entry===input.entry))fail('SHARE_DUPLICATE');
+        await this.#checkTeamDuplicate(by,previous,input.entry,replacement?.record);
         checks[phase++].state='pass';
         try{this.#scan(teamPath);this.#scan(view.body);for(const source of sources.values()){const bytes=await this.source(by,source.sha256,undefined,'model',source.artifact);if(!bytes?.bytes)fail('SHARE_GROUND_UNRESOLVED');this.#inspectSource(bytes.bytes);}}catch(error){if(error instanceof KnowledgeError&&error.code==='SPACE_CREDENTIALS_DETECTED')fail('SHARE_CREDENTIALS');throw error;}
         checks[phase].state='pass';
       }catch(error){
         const code=error instanceof KnowledgeError&&error.code?error.code:'SOURCE_UNAVAILABLE';
-        checks[phase]={...checks[phase],state:error instanceof KnowledgeError&&code!=='SPACE_CONTENT_UNINSPECTABLE'&&code!=='SHARE_GROUND_UNRESOLVED'?'violation':'incomplete',code,message:error instanceof KnowledgeError?error.message:PROTOCOL_CODES.SOURCE_UNAVAILABLE.when,fix:PROTOCOL_CODES[code].fix};
+        checks[phase]={...checks[phase],state:error instanceof KnowledgeError&&code!=='SPACE_CONTENT_UNINSPECTABLE'&&code!=='SHARE_GROUND_UNRESOLVED'?'fail':'inconc',code,message:error instanceof KnowledgeError?error.message:PROTOCOL_CODES.SOURCE_UNAVAILABLE.when,fix:PROTOCOL_CODES[code].fix};
         return {sources,grounds,replacement,checks,error};
       }
       return {sources,grounds,replacement,checks,error:null};
@@ -845,45 +902,28 @@ export class KnowledgeSpaces {
     try{this.#scan(teamPath);}catch(error){if(error instanceof KnowledgeError&&error.code==='SPACE_CREDENTIALS_DETECTED')safeTargetPath=false;else throw error;}
     const origin=await this.version(input.root);if(!origin||origin.body.space!==by.id)fail('SOURCE_UNAVAILABLE');
     const view=await this.entry(by,input.root,input.path,input.entry);if(!view)fail('SOURCE_UNAVAILABLE');
-    await this.ensure(by,'team');
-    const owners=await this.#sharingOwners(by,view.body.grounds.map(ground=>ground.reference));
-    return this.#write('team',()=>this.#ctx.records.store.withTransaction(async tx=>{
-      for(const space of [...new Set([by.id,...owners])].sort())await this.#ctx.records.store.lock('knowledge-space:'+space,tx);
-      await this.#ctx.records.store.lock('knowledge-space:team',tx);
-      by=await lockActive(this.#ctx,by,tx,[...owners]);
-      const currentOwners=await this.#sharingOwners(by,view.body.grounds.map(ground=>ground.reference));
-      if([...currentOwners].some(owner=>owner!==by.id&&!owners.has(owner)))fail('SOURCE_UNAVAILABLE');
+    return this.#withTeamShareLock(by,view.body.grounds.map(g=>g.reference),async(locked,tx)=>{
       const previous=await this.current('team',tx);if(!previous)fail('SHARE_GROUND_UNRESOLVED');
-      const personal=await this.current(by.id,tx),row=personal?.body.entries.find(row=>row.entry===input.entry&&row.path===input.path);
-      const source={space:by.id,root:input.root,path:input.path,entry:input.entry},at=this.#ctx.now().toISOString();
+      const personal=await this.current(locked.id,tx);
+      const source={space:locked.id,root:input.root,path:input.path,entry:input.entry},at=this.#ctx.now().toISOString();
       const receipt=async(status:KnowledgeShareBody['status'],code:ProtocolCode|null,message:string,team:SpaceVersion|null):Promise<KnowledgeShareReceipt>=>{
-        const body=KnowledgeShareBody.parse({source,by:by.id,at,session,status,code,message,...(safeTargetPath?{target_path:teamPath}:{}),team_root:team?.root??null,reference:team?refOf(team.root,teamPath,input.entry):null});
-        const record=await this.#ctx.records.store.put({kind:'knowledge_share',schema:'knowledge-share@1',provenance:'declared',body,index:[{key:'knowledge.share.by',value:by.id},{key:'knowledge.share.entry',value:by.id+'/'+input.entry}]},tx);
+        const body=KnowledgeShareBody.parse({source,by:locked.id,at,session,status,code,message,...(safeTargetPath?{target_path:teamPath}:{}),team_root:team?.root??null,reference:team?refOf(team.root,teamPath,input.entry):null});
+        const record=await this.#ctx.records.store.put({kind:'knowledge_share',schema:'knowledge-share@1',provenance:'declared',body,index:[{key:'knowledge.share.by',value:locked.id},{key:'knowledge.share.entry',value:locked.id+'/'+input.entry}]},tx);
         return {record:record.digest,...body};
       };
-      const {sources,grounds,replacement,error}=await this.#inspectSharing(by,input,view,personal,previous,teamPath,tx);
-      if(error){if(error instanceof KnowledgeError&&error.code&&(error.code.startsWith('SHARE_')||error.code==='GROUNDS_WITHDRAWN'||error.code==='SPACE_CONTENT_UNINSPECTABLE'||error.code==='TEAM_PARSER_REQUIRED'))return receipt('rejected',error.code,error.message,null);throw error;}
+      const {sources,grounds,replacement,error}=await this.#inspectSharing(locked,input,view,personal,previous,teamPath,tx);
+      if(error){if(this.#isShareRefusal(error))return receipt('rejected',error.code,error.message,null);throw error;}
       if(withinSpacePath(teamPath,PRODUCTS_PATH))return receipt('rejected','SHARE_GROUND_UNREADABLE','产品目录由产品知识来源维护；请选择普通团队目录',null);
-      const {client:_personalClient,...shared}=view.body;const body=SpaceEntryBody.parse({...shared,space:'team',grounds,by:by.id,at,session,replaces:replacement?.entry??null,shared_from:source,...(client?{client}:{}),...([...sources.values()].some(source=>source.attribution)?{source_attributions:[...new Set([...sources.values()].flatMap(source=>source.attribution?[source.attribution]:[]))]}:{})});
-      const plannedRows=previous.body.entries.map(row=>row.record===replacement?.record&&active(row)?{...row,status:KnowledgeEntryStatusSchema.enum.superseded}:row),facts=await this.capacityFacts('team',tx);
-      const planned=this.#draft('team',previous,[...plannedRows,{path:teamPath,entry:input.entry,record:'0'.repeat(64),status:'verified'}],previous.body.directories,by,'提交共享',safeBytes(BigInt(chargedBytes(body))+[...sources.values()].reduce((sum,source)=>sum+BigInt(source.size),0n)),[...previous.body.sources,...[...sources.values()].map(()=>'0'.repeat(64))],undefined,facts.knowledge);
-      requireCapacity(facts,planned.used_bytes-facts.knowledge,{admin:by.role==='admin'});
+      const {client:_personalClient,...shared}=view.body;const body=SpaceEntryBody.parse({...shared,space:'team',grounds,by:locked.id,at,session,replaces:replacement?.entry??null,shared_from:source,...(client?{client}:{}),...([...sources.values()].some(s=>s.attribution)?{source_attributions:[...new Set([...sources.values()].flatMap(s=>s.attribution?[s.attribution]:[]))]}:{})});
+      const rows=previous.body.entries.map(row=>row.record===replacement?.record&&active(row)?{...row,status:KnowledgeEntryStatusSchema.enum.superseded}:row),facts=await this.capacityFacts('team',tx);
+      const planned=this.#draft('team',previous,[...rows,{path:teamPath,entry:input.entry,record:'0'.repeat(64),status:'verified'}],previous.body.directories,locked,'提交共享',safeBytes(BigInt(chargedBytes(body))+[...sources.values()].reduce((sum,s)=>sum+BigInt(s.size),0n)),[...previous.body.sources,...[...sources.values()].map(()=>'0'.repeat(64))],undefined,facts.knowledge);
+      requireCapacity(facts,planned.used_bytes-facts.knowledge,{admin:locked.role==='admin'});
       const record=await this.#ctx.records.store.put({kind:'knowledge_space_entry',schema:'knowledge-space-entry@1',provenance:'declared',body,index:[{key:'knowledge.space.entry',value:body.entry},{key:'knowledge.space.entry_owner',value:'team'}]},tx);
       const sourceRecords=[...previous.body.sources];
-      for(const source of sources.values()){
-        let artifact=source.artifact;
-        if(source.attribution&&!source.team){
-          const original=await this.source(by,source.sha256,undefined,'model',source.artifact);if(!original?.bytes)fail('SHARE_GROUND_UNRESOLVED');
-          const metadata=original.artifact.body;
-          // A new explicitly held team copy keeps declared provenance. The private capture and ACL are immutable.
-          const alias=await this.#ctx.records.artifacts.ingest({bytes:original.bytes,mediaType:metadata.media_type,name:metadata.name,origin:metadata.origin,...(metadata.masking?{masking:metadata.masking}:{}),author:metadata.author,provenanceType:'declared',capturedAt:metadata.captured_at,readTier:'model_readable',visibility:{readers:[...new Set([by.id,metadata.author.user!])],admins:true,packs:[],shareable:false}},tx);artifact=alias.digest;
-        }
-        const stored=await this.#ctx.records.store.put({kind:'knowledge_space_source',schema:'knowledge-space-source@1',provenance:'declared',body:SpaceSourceBody.parse({sha256:source.sha256,artifact,size:source.size,...(source.attribution?{attribution:source.attribution}:{}),space:'team',path:teamPath,by:by.id,at}),index:[{key:SOURCE_KEY,value:'team'},{key:'knowledge.space.source_hash',value:source.sha256}]},tx);sourceRecords.push(stored.digest);
-      }
-      const rows=previous.body.entries.map(row=>row.record===replacement?.record&&active(row)?{...row,status:KnowledgeEntryStatusSchema.enum.superseded}:row);
-      const team=await this.#save('team',previous,[...rows,{path:teamPath,entry:input.entry,record:record.digest,status:'verified'}],previous.body.directories,by,'提交共享',Buffer.byteLength(canonicalize(body)),tx,sourceRecords);
+      await this.#appendTeamSources(locked,sources,sourceRecords,teamPath,at,tx);
+      const team=await this.#save('team',previous,[...rows,{path:teamPath,entry:input.entry,record:record.digest,status:'verified'}],previous.body.directories,locked,'提交共享',Buffer.byteLength(canonicalize(body)),tx,sourceRecords);
       return receipt('merged',null,'',team);
-    }));
+    });
   }
   /**
    * Owner ruling 1 on issue 141 (sync capability share-single-item): one team-marked entry and only its own sources arrive
@@ -896,100 +936,60 @@ export class KnowledgeSpaces {
     try{this.#scan(teamPath);}catch(error){if(error instanceof KnowledgeError&&error.code==='SPACE_CREDENTIALS_DETECTED')safeTargetPath=false;else throw error;}
     const content=SpaceEntryContent.parse(input.content),entry=sha256Hex(canonicalize(content));
     const existing=input.grounds.flatMap(ground=>ground.source===undefined&&ground.reference!==undefined?[ground.reference]:[]);
-    await this.ensure(by,'team');
-    const owners=await this.#sharingOwners(by,existing);
-    return this.#write('team',()=>this.#ctx.records.store.withTransaction(async tx=>{
-      for(const space of [...new Set([by.id,...owners])].sort())await this.#ctx.records.store.lock('knowledge-space:'+space,tx);
-      await this.#ctx.records.store.lock('knowledge-space:team',tx);
-      by=await lockActive(this.#ctx,by,tx,[...owners]);
+    return this.#withTeamShareLock(by,existing,async(locked,tx)=>{
       const prior=(await this.#ctx.records.store.find({kind:'knowledge_share',key:SINGLE_SHARE_OPERATION_KEY,value:input.operation,limit:1},tx)).items[0];
-      if(prior){const body=KnowledgeShareBody.parse(prior.body);if(body.by!==by.id||body.single_item?.request!==input.request)fail('IDEMPOTENCY_MISMATCH');return {record:prior.digest,...body};}
-      const currentOwners=await this.#sharingOwners(by,existing);
-      if([...currentOwners].some(owner=>owner!==by.id&&!owners.has(owner)))fail('SOURCE_UNAVAILABLE');
+      if(prior){const body=KnowledgeShareBody.parse(prior.body);if(body.by!==locked.id||body.single_item?.request!==input.request)fail('IDEMPOTENCY_MISMATCH');return {record:prior.digest,...body};}
       const previous=await this.current('team',tx);if(!previous)fail('SHARE_GROUND_UNRESOLVED');
       const at=this.#ctx.now().toISOString(),uploaded=[...input.sources.keys()].sort();
       const single={item_id:input.item_id,object:input.object,team_mark:true as const,epoch:input.epoch,operation:input.operation,request:input.request,path:localPath,sources:uploaded};
       const receipt=async(status:KnowledgeShareBody['status'],code:ProtocolCode|null,message:string,team:SpaceVersion|null):Promise<KnowledgeShareReceipt>=>{
-        const body=KnowledgeShareBody.parse({single_item:single,by:by.id,at,session,status,code,message,...(safeTargetPath?{target_path:teamPath}:{}),team_root:team?.root??null,reference:team?refOf(team.root,teamPath,entry):null});
-        const record=await this.#ctx.records.store.put({kind:'knowledge_share',schema:'knowledge-share@1',provenance:'declared',body,index:[{key:'knowledge.share.by',value:by.id},{key:'knowledge.share.entry',value:by.id+'/'+entry},{key:SINGLE_SHARE_OPERATION_KEY,value:input.operation},{key:SINGLE_SHARE_ITEM_KEY,value:by.id+'/'+input.item_id}]},tx);
+        const body=KnowledgeShareBody.parse({single_item:single,by:locked.id,at,session,status,code,message,...(safeTargetPath?{target_path:teamPath}:{}),team_root:team?.root??null,reference:team?refOf(team.root,teamPath,entry):null});
+        const record=await this.#ctx.records.store.put({kind:'knowledge_share',schema:'knowledge-share@1',provenance:'declared',body,index:[{key:'knowledge.share.by',value:locked.id},{key:'knowledge.share.entry',value:locked.id+'/'+entry},{key:SINGLE_SHARE_OPERATION_KEY,value:input.operation},{key:SINGLE_SHARE_ITEM_KEY,value:locked.id+'/'+input.item_id}]},tx);
         return {record:record.digest,...body};
       };
-      const sources=new Map<string,{sha256:string;artifact:string;size:number;attribution?:string;team?:boolean}>(),grounds:SpaceEntryBody['grounds']=[];
+      const sources=new Map<string,{sha256:string;artifact:string;size:number;attribution?:string;team?:boolean}>();let grounds:SpaceEntryBody['grounds']=[];
       let replacement:SpaceRow|undefined;
       try{
         // Same order as #inspectSharing: verified grounds, resolution, verbatim quotation, eligibility, duplicates, credentials.
         if(!input.grounds.length)fail('SHARE_UNVERIFIED');
         if(input.grounds.some(ground=>ground.entry))fail('SHARE_GROUND_UNRESOLVED','单条分享只上传这一条及其来源；依据另一条本机条目的，先分享那一条');
         if(await this.hasWithdrawnGrounds(existing))fail('GROUNDS_WITHDRAWN');
-        const read=async(hash:string)=>{const sent=input.sources.get(hash);if(!sent)return this.#sharingSource(by,hash,tx);const scan=scanContent(sent.bytes),readable=scan.inspected&&!scan.truncated;return {bytes:readable?sent.bytes:null,size:sent.bytes.length,mediaType:sent.mediaType,readTier:readable?'model_readable' as const:'retain_only' as const};};
-        const resolved=[];
-        for(const ground of input.grounds){
-          const result=await resolveReference(ground.reference!,{reader:{user:by.id,role:by.role},teamParsersOnly:true,parsers:this.#ctx.parsers,trees:this.treeReader(),sources:{read}});
-          if(!result.resolved&&result.code==='TEAM_PARSER_REQUIRED')fail(result.code);
-          if(!result.resolved||!result.readable)fail('SHARE_GROUND_UNRESOLVED');resolved.push(result);
-        }
-        for(const [index,ground] of input.grounds.entries())if(verifyQuote(resolved[index],ground.quotation)!==true)fail('SHARE_QUOTE_MISMATCH');
-        for(const ground of input.grounds){
-          let reference=ground.reference!;
-          if(ground.source!==undefined){grounds.push({reference,quotation:ground.quotation});continue;}
-          await this.#shareSource(by,reference,sources,new Set(),0,undefined,tx);const ref=parseReference(reference);
-          if(ref.scheme==='tree'){
-            const version=await this.version(ref.root);
-            if(version&&version.body.space!=='team'){
-              const team=(previous.body.entries).find(row=>row.entry===ref.entry&&active(row));
-              if(!team)fail('SHARE_GROUND_UNREADABLE');reference=refOf(previous.root,team.path,team.entry);
-            }else for(const reader of (await this.#ctx.records.principals.list?.()??fail('SHARE_GROUND_UNREADABLE')).filter(user=>!user.disabled)){
-              const read=await this.treeReader().read(ref.root,ref.path,ref.entry??null,{user:reader.id,role:reader.role});if(!read||read.readTier!=='model_readable')fail('SHARE_GROUND_UNREADABLE');
-            }
-          }
-          grounds.push({reference,quotation:ground.quotation});
-        }
-        if(withinSpacePath(teamPath,PRODUCTS_PATH))fail('SHARE_GROUND_UNREADABLE','产品目录由产品知识来源维护；请选择普通团队目录');
-        if(new Set([...sources.values()].flatMap(source=>source.attribution?[source.attribution]:[])).size>100)fail('SPACE_ENTRY_INVALID');
+        const read=async(hash:string)=>{const sent=input.sources.get(hash);if(!sent)return this.#sharingSource(locked,hash,tx);const scan=scanContent(sent.bytes),readable=scan.inspected&&!scan.truncated;return {bytes:readable?sent.bytes:null,size:sent.bytes.length,mediaType:sent.mediaType,readTier:readable?'model_readable' as const:'retain_only' as const};};
+        grounds=await this.#prepareTeamGrounds(locked,previous,teamPath,input.grounds.map(g=>({reference:g.reference!,quotation:g.quotation,source:g.source})),sources,read,tx);
         // Only this account's earlier single-item share of the same item is replaced; another submitter's entry never is.
-        for(const record of await this.#ctx.records.store.findMany({kind:'knowledge_share',key:SINGLE_SHARE_ITEM_KEY,values:[by.id+'/'+input.item_id]},tx)){
-          const body=KnowledgeShareBody.parse(record.body);if(body.by!==by.id||body.status!=='merged'||!body.reference)continue;const ref=parseReference(body.reference);if(ref.scheme!=='tree')continue;
-          const row=previous.body.entries.find(row=>row.entry===ref.entry&&active(row)),old=row?await this.#entry(row,tx):null;if(row&&old?.by===by.id&&!old.shared_from)replacement=row;
+        for(const record of await this.#ctx.records.store.findMany({kind:'knowledge_share',key:SINGLE_SHARE_ITEM_KEY,values:[locked.id+'/'+input.item_id]},tx)){
+          const body=KnowledgeShareBody.parse(record.body);if(body.by!==locked.id||body.status!=='merged'||!body.reference)continue;const ref=parseReference(body.reference);if(ref.scheme!=='tree')continue;
+          const row=previous.body.entries.find(row=>row.entry===ref.entry&&active(row)),old=row?await this.#entry(row,tx):null;if(row&&old?.by===locked.id&&!old.shared_from)replacement=row;
         }
-        if(previous.body.entries.some(row=>row.entry===entry&&row.record!==replacement?.record))fail('SHARE_DUPLICATE');
-        const readable=await this.#ctx.packs.readableProducts(by);
-        for(const mount of previous.body.products.filter(mount=>readable.has(mount.product)))if((await this.#productPaths(mount.root)).some(row=>row.entry===entry))fail('SHARE_DUPLICATE');
-        try{this.#scan(teamPath);this.#scan({content,grounds});for(const sent of input.sources.values()){this.#scan({name:sent.name});this.#inspectSource(sent.bytes);}for(const source of sources.values()){const bytes=await this.source(by,source.sha256,undefined,'model',source.artifact);if(!bytes?.bytes)fail('SHARE_GROUND_UNRESOLVED');this.#inspectSource(bytes.bytes);}}catch(error){if(error instanceof KnowledgeError&&error.code==='SPACE_CREDENTIALS_DETECTED')fail('SHARE_CREDENTIALS');throw error;}
-      }catch(error){if(error instanceof KnowledgeError&&error.code&&(error.code.startsWith('SHARE_')||error.code==='GROUNDS_WITHDRAWN'||error.code==='SPACE_CONTENT_UNINSPECTABLE'||error.code==='TEAM_PARSER_REQUIRED'))return receipt('rejected',error.code,error.message,null);throw error;}
-      const body=SpaceEntryBody.parse({space:'team',entry,content,grounds,status:'verified',by:by.id,at,session,replaces:replacement?.entry??null,...([...sources.values()].some(source=>source.attribution)?{source_attributions:[...new Set([...sources.values()].flatMap(source=>source.attribution?[source.attribution]:[]))]}:{})});
-      const plannedRows=previous.body.entries.map(row=>row.record===replacement?.record&&active(row)?{...row,status:KnowledgeEntryStatusSchema.enum.superseded}:row),facts=await this.capacityFacts('team',tx),sent=[...input.sources.values()];
-      const added=[...sources.values()].reduce((sum,source)=>sum+BigInt(source.size),0n)+sent.reduce((sum,source)=>sum+BigInt(source.bytes.length),0n);
-      const planned=this.#draft('team',previous,[...plannedRows,{path:teamPath,entry,record:'0'.repeat(64),status:'verified'}],previous.body.directories,by,'提交共享',safeBytes(BigInt(chargedBytes(body))+added),[...previous.body.sources,...[...sources.values(),...sent].map(()=>'0'.repeat(64))],undefined,facts.knowledge);
-      requireCapacity(facts,planned.used_bytes-facts.knowledge,{admin:by.role==='admin'});
+        await this.#checkTeamDuplicate(locked,previous,entry,replacement?.record);
+        try{this.#scan(teamPath);this.#scan({content,grounds});for(const sent of input.sources.values()){this.#scan({name:sent.name});this.#inspectSource(sent.bytes);}for(const s of sources.values()){const bytes=await this.source(locked,s.sha256,undefined,'model',s.artifact);if(!bytes?.bytes)fail('SHARE_GROUND_UNRESOLVED');this.#inspectSource(bytes.bytes);}}catch(error){if(error instanceof KnowledgeError&&error.code==='SPACE_CREDENTIALS_DETECTED')fail('SHARE_CREDENTIALS');throw error;}
+      }catch(error){if(this.#isShareRefusal(error))return receipt('rejected',error.code,error.message,null);throw error;}
+      const body=SpaceEntryBody.parse({space:'team',entry,content,grounds,status:'verified',by:locked.id,at,session,replaces:replacement?.entry??null,...([...sources.values()].some(s=>s.attribution)?{source_attributions:[...new Set([...sources.values()].flatMap(s=>s.attribution?[s.attribution]:[]))]}:{})});
+      const rows=previous.body.entries.map(row=>row.record===replacement?.record&&active(row)?{...row,status:KnowledgeEntryStatusSchema.enum.superseded}:row),facts=await this.capacityFacts('team',tx),sent=[...input.sources.values()];
+      const added=[...sources.values()].reduce((sum,s)=>sum+BigInt(s.size),0n)+sent.reduce((sum,s)=>sum+BigInt(s.bytes.length),0n);
+      const planned=this.#draft('team',previous,[...rows,{path:teamPath,entry,record:'0'.repeat(64),status:'verified'}],previous.body.directories,locked,'提交共享',safeBytes(BigInt(chargedBytes(body))+added),[...previous.body.sources,...[...sources.values(),...sent].map(()=>'0'.repeat(64))],undefined,facts.knowledge);
+      requireCapacity(facts,planned.used_bytes-facts.knowledge,{admin:locked.role==='admin'});
       const record=await this.#ctx.records.store.put({kind:'knowledge_space_entry',schema:'knowledge-space-entry@1',provenance:'declared',body,index:[{key:'knowledge.space.entry',value:body.entry},{key:'knowledge.space.entry_owner',value:'team'}]},tx);
       const sourceRecords=[...previous.body.sources];
-      const associate=async(sha256:string,artifact:string,size:number,attribution?:string)=>{const stored=await this.#ctx.records.store.put({kind:'knowledge_space_source',schema:'knowledge-space-source@1',provenance:'declared',body:SpaceSourceBody.parse({sha256,artifact,size,...(attribution?{attribution}:{}),space:'team',path:teamPath,by:by.id,at}),index:[{key:SOURCE_KEY,value:'team'},{key:'knowledge.space.source_hash',value:sha256}]},tx);sourceRecords.push(stored.digest);};
-      for(const [sha256,original] of input.sources){
+      for(const [sha256,original]of input.sources){
         // The uploader's own declaration (team_mark) covers the team-held copy; nothing personal is stored.
-        const copy=await this.#ctx.records.artifacts.ingest({bytes:original.bytes,mediaType:original.mediaType,name:original.name,origin:{upload:{session,message:null}},author:{user:by.id,declared:null},provenanceType:'declared',readTier:'model_readable',visibility:{readers:[by.id],admins:true,packs:[],shareable:false}},tx);
-        if(copy.body.sha256!==sha256)fail('SHARE_GROUND_UNRESOLVED');await associate(sha256,copy.digest,original.bytes.length);
+        const copy=await this.#ctx.records.artifacts.ingest({bytes:original.bytes,mediaType:original.mediaType,name:original.name,origin:{upload:{session,message:null}},author:{user:locked.id,declared:null},provenanceType:'declared',readTier:'model_readable',visibility:{readers:[locked.id],admins:true,packs:[],shareable:false}},tx);
+        if(copy.body.sha256!==sha256)fail('SHARE_GROUND_UNRESOLVED');
+        const stored=await this.#ctx.records.store.put({kind:'knowledge_space_source',schema:'knowledge-space-source@1',provenance:'declared',body:SpaceSourceBody.parse({sha256,artifact:copy.digest,size:original.bytes.length,space:'team',path:teamPath,by:locked.id,at}),index:[{key:SOURCE_KEY,value:'team'},{key:'knowledge.space.source_hash',value:sha256}]},tx);
+        sourceRecords.push(stored.digest);
       }
-      for(const source of sources.values()){
-        let artifact=source.artifact;
-        if(source.attribution&&!source.team){
-          const original=await this.source(by,source.sha256,undefined,'model',source.artifact);if(!original?.bytes)fail('SHARE_GROUND_UNRESOLVED');
-          const metadata=original.artifact.body;
-          const alias=await this.#ctx.records.artifacts.ingest({bytes:original.bytes,mediaType:metadata.media_type,name:metadata.name,origin:metadata.origin,...(metadata.masking?{masking:metadata.masking}:{}),author:metadata.author,provenanceType:'declared',capturedAt:metadata.captured_at,readTier:'model_readable',visibility:{readers:[...new Set([by.id,metadata.author.user!])],admins:true,packs:[],shareable:false}},tx);artifact=alias.digest;
-        }
-        await associate(source.sha256,artifact,source.size,source.attribution);
-      }
-      const rows=previous.body.entries.map(row=>row.record===replacement?.record&&active(row)?{...row,status:KnowledgeEntryStatusSchema.enum.superseded}:row);
-      const team=await this.#save('team',previous,[...rows,{path:teamPath,entry,record:record.digest,status:'verified'}],previous.body.directories,by,'提交共享',Buffer.byteLength(canonicalize(body)),tx,sourceRecords);
+      await this.#appendTeamSources(locked,sources,sourceRecords,teamPath,at,tx);
+      const team=await this.#save('team',previous,[...rows,{path:teamPath,entry,record:record.digest,status:'verified'}],previous.body.directories,locked,'提交共享',Buffer.byteLength(canonicalize(body)),tx,sourceRecords);
       return receipt('merged',null,'',team);
-    }));
+    });
+  }
+  #citationCountQuery(space:string,entry:string){
+    const personal=space!=='team';
+    return {kind:'submission' as const,since:'0001-01-01T00:00:00.000Z',cap:10000,index:[{key:personal?'runs.submission.cites.personal_entry':'runs.submission.cites.entry',value:personal?sha256Hex(space+'\0'+entry):entry}]};
   }
   async #citations(space: string, entry: string): Promise<number | null> {
     if (!this.#ctx.records.store.countIndexed) return null;
-    const personal = space !== 'team';
-    const result = await this.#ctx.records.store.countIndexed({
-      kind:'submission',since:'0001-01-01T00:00:00.000Z',cap:10000,
-      index:[{key:personal?'runs.submission.cites.personal_entry':'runs.submission.cites.entry',value:personal?sha256Hex(space+'\0'+entry):entry}],
-    });
+    const result = await this.#ctx.records.store.countIndexed(this.#citationCountQuery(space, entry));
     return result.capped ? null : result.count;
   }
   async runAllows(by: Principal, root: string, path: string, runId?: string): Promise<boolean> {
@@ -1184,17 +1184,30 @@ export class KnowledgeSpaces {
     let rows:SpaceSearchRow[]=[];
     try{rows=await this.#ctx.records.spaceIndex?.search(text, [...spaces.map(s => ({ version: s.version.root, paths: s.paths,...(s.space!==by.id?{excludeRecords:s.version.body.entries.filter(r=>r.private_only).map(r=>r.record)}:{}) })), ...products.map(p => ({ version: p.version, paths: [p.path] }))], offset, limit + 1)??[];}
     catch(error){unavailable(null,error);}
+    const pageRows=rows.slice(0,limit);
+    const hydrated=await withReadScope(async()=>{
+      const byVersion=new Map<string,{path:string;entry:string}[]>();
+      for(const row of pageRows){const list=byVersion.get(row.version)??[];list.push({path:row.path,entry:row.entry});byVersion.set(row.version,list);}
+      const entryViews=new Map<string,SpaceEntryView|null>();
+      await Promise.all([...byVersion].map(async([root,items])=>{
+        const views=await this.entries(by,root,items);
+        items.forEach((item,i)=>entryViews.set(`${root}\0${item.path}\0${item.entry}`,views[i]));
+      }));
+      const missingProductRecords=pageRows.filter(row=>!entryViews.get(`${row.version}\0${row.path}\0${row.entry}`)&&products.some(p=>p.version===row.version&&withinSpacePath(row.path,p.path))).map(row=>row.record);
+      const productRecords=missingProductRecords.length?await this.#ctx.records.store.getMany(missingProductRecords):new Map();
+      return {entryViews,productRecords};
+    });
     const matches = [];
     let consumed = 0, size = 0;
-    for (const row of rows.slice(0, limit)) {
-      const entry = await this.entry(by, row.version, row.path, row.entry);
+    for (const row of pageRows) {
+      const entry = hydrated.entryViews.get(`${row.version}\0${row.path}\0${row.entry}`)??null;
       let hit;
       if (entry)
         hit = { space: row.space, root: row.version, path: row.path, entry: row.entry, reference: entry.reference, status: entry.row.status, statement: entry.body.content.statement, kind: entry.body.content.kind };
       else {
         const product = products.find(p => p.version === row.version && withinSpacePath(row.path, p.path));
         if (product) {
-          const record = await this.#ctx.records.store.get(row.record);
+          const record = hydrated.productRecords.get(row.record);
           if (record) {
             const content = KnowledgeEntryBody.parse(record.body);
             hit = { space: 'team', root: product.team, path: row.path, entry: row.entry, reference: refOf(product.team, row.path, row.entry), status: 'verified' as const, statement: content.statement, kind: content.kind };
@@ -1442,9 +1455,8 @@ export class KnowledgeSpaces {
     path = pathCheck(path);
     const epoch=await personalEpoch(this.#ctx,by.id);
     const upload:IngestInput={personalOwner:by.id,bytes,mediaType,name,origin:{upload:{session,message:null}},author:{user:by.id,declared:null},provenanceType:'declared',visibility:{readers:[by.id],admins:false,packs:[],shareable:false},readTier:'model_readable'};
-    try{
     this.#scan({path,name});
-    return await this.#write(by.id,() => this.#ctx.records.store.withTransaction(async (tx) => {
+    return this.#write(by.id,() => this.#ctx.records.store.withTransaction(async (tx) => {
       await this.#ctx.records.store.lock('knowledge-space:' + by.id, tx);
       await guardPersonalEpoch(this.#ctx,by.id,epoch,tx);
       by=await lockActive(this.#ctx,by,tx);
@@ -1460,10 +1472,6 @@ export class KnowledgeSpaces {
       await this.#save(by.id, previous, previous?.body.entries ?? [], [...previous?.body.directories ?? [], path], by, '导入个人知识原文', body.size, tx, [...previous?.body.sources ?? [], source.digest]);
       return artifact;
     }));
-    }catch(error){
-      // An upload is no longer refused for looking like a credential (decisions 154, 161), so no refusal is recorded here.
-      throw error;
-    }
   }
   /** Preserve independently authorized captures; a space import never takes authority over equal bytes. */
   async source(by: Principal, sha256: string, runId?: string,consumer:import('../../contracts/generated/vocabulary.ts').ProducerKind='model',capture?:string): Promise<ArtifactSource | null> {

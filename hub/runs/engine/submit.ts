@@ -27,8 +27,8 @@ import type { RunRecord } from '../../../contracts/src/run.ts';
 import { CrossItemSubmission, ItemSubmission, Submission } from '../../../contracts/src/submission.ts';
 import type { SubmitResultOutput } from '../../../contracts/src/tools.ts';
 import { PROTOCOL_CODES } from '../../../contracts/generated/protocol.ts';
-import { PARTITION, type Acceptance } from '../../../contracts/generated/vocabulary.ts';
-import { partitionCountsOf, type Partitions, type ValidationResult } from '../../../contracts/src/validation.ts';
+import { DELIVERY_DISPOSITION, type Acceptance } from '../../../contracts/generated/vocabulary.ts';
+import { deliveryCountsOf, summarizeVerdicts, type DeliveryDispositions, type ValidationResult } from '../../../contracts/src/validation.ts';
 import { CanonicalizationError, LimitError, canonicalize, isAdmin, recordExistence, sha256Hex, type Principal, type StoredRecord } from '../../records/api.ts';
 import type { LateInputRow } from '../../../contracts/src/validation.ts';
 import { resolveLateInputs } from './late-inputs.ts';
@@ -36,6 +36,7 @@ import type { CallContext, LoadedWorkflow, Untraced } from '../../ports.ts';
 import { parseReference, recReference } from '../../refs/api.ts';
 import type { EngineContext } from './deps.ts';
 import { describe, missingError, protocolError, unavailableError } from './errors.ts';
+import { outOfDateRefusal, outOfDateText, retiredVocabularyOf } from './old-pack.ts';
 import { evaluate, type RuntimeAdmission } from './evaluate.ts';
 import { buildScope, createResolver, recordBytes, resolveSubmission } from './exact.ts';
 import type { AuthorOrigin, ProducerOrigin } from './independence.ts';
@@ -58,16 +59,16 @@ export const MAX_SUBMISSION_DEPTH = 64;
 const UNDECLARED_MODEL = '(未声明的模型)';
 
 export function answerOf(result: ValidationResult): SubmitAnswer {
-  if (result.acceptance === 'accepted') return { call_result: 'ok', acceptance: 'accepted', errors: result.errors, result, counts: partitionCountsOf(result.partitions) };
+  if (result.acceptance === 'accepted') return { call_result: 'ok', acceptance: 'accepted', errors: result.errors, result, counts: deliveryCountsOf(result.partitions) };
   return { call_result: 'error', acceptance: 'not_accepted', errors: result.errors, result };
 }
 
-function emptyPartitions(): Partitions {
-  return Object.fromEntries(PARTITION.map((p) => [p, []])) as unknown as Partitions;
+function emptyPartitions(): DeliveryDispositions {
+  return Object.fromEntries(DELIVERY_DISPOSITION.map((p) => [p, []])) as unknown as DeliveryDispositions;
 }
 
 function transitional(result:ValidationResult):boolean{
-  return Object.values(result.partitions).flat().some(item=>item.requirements.some(r=>r.layers.some(l=>isUnsettled(l)||(l.gaps?.length??0)>0)))||result.cross_item.some(c=>c.qualifier.nature==='unknown');
+  return Object.values(result.partitions).flat().some(item=>item.requirements.some(r=>r.layers.some(l=>isUnsettled(l)||(l.gaps?.length??0)>0)))||result.cross_item.some(c=>c.statement.verdict==='inconc'||c.statement.verdict==='error'||c.statement.verdict==='none');
 }
 
 const sameLate = (a: unknown, b: readonly LateInputRow[] | null): boolean => canonicalize(a ?? null) === canonicalize(b ?? null);
@@ -211,7 +212,7 @@ async function submitLocked(ctx: EngineContext, user: Principal, args: Record<st
   const owner = keyOwner(run);
   const successors = (await successorsOf(store, run.run)).filter((s) => packIdOf(s.body.pack) === packIdOf(run.pack) && keyOwner(s.body) === owner);
   const eligible=!refresh&&parserError===null&&management===null&&successors.length===0;
-  const frozenWorkflow=eligible&&sessionNow===null?await ctx.deps.workflows.byDigest(run.pack_digest,run.pack_space):undefined;
+  const frozenWorkflow=eligible&&sessionNow===null?await ctx.deps.workflows.byDigest(run.pack_digest,run.pack_space).catch((error:unknown)=>{if(outOfDateRefusal(error)!==null)return undefined;throw error;}):undefined;
   const useCached=eligible&&(sessionNow!==null||frozenWorkflow!==undefined&&frozenWorkflow!==null&&frozenWorkflow.requirements.every(t=>t.independent_of===undefined));
   const late = await resolveLateInputs(ctx, run);
   const repeat = !useCached ? null : await resultForObserver(ctx, run.run, received.digest, sessionNow, modelNow, late);
@@ -265,11 +266,23 @@ async function submitLocked(ctx: EngineContext, user: Principal, args: Record<st
     await action({acceptance:'not_accepted',codes:['RUN_ABANDONED'],repair:[],result:saved.digest,extra:{refusal:'RUN_ABANDONED'}});
     return answerOf(saved.body);
   }
-  const workflow = frozenWorkflow===undefined?await ctx.deps.workflows.byDigest(run.pack_digest,run.pack_space):frozenWorkflow;
+  let workflow: Awaited<ReturnType<typeof ctx.deps.workflows.byDigest>>;
+  try { workflow = frozenWorkflow===undefined?await ctx.deps.workflows.byDigest(run.pack_digest,run.pack_space):frozenWorkflow; } catch (error) {
+    const refusal = outOfDateRefusal(error);
+    if (refusal === null) throw error;
+    await action({ acceptance: 'not_accepted', codes: ['SUBMISSION_SCHEMA_VIOLATION'], repair: [], result: null, extra: { refusal: 'pack_out_of_date' } });
+    return { call_result: 'error', acceptance: 'not_accepted', errors: refusal.errors.map((row) => ({ ...row, path: '/run' })) };
+  }
   if (workflow === null) {
     ctx.log({ traceId: call.traceId, run: run.run, what: 'submit_result', detail: `pack version ${run.pack} (${run.pack_digest}) is no longer loadable` });
     await action({ acceptance: 'not_accepted', codes: ['SOURCE_READ_FAILED'], repair: [], result: null });
     return { call_result: 'error', acceptance: 'not_accepted', errors: [protocolError('SOURCE_READ_FAILED', `运行 ${run.run} 锁定的任务包版本 ${run.pack} 读不出来`, { path: '/run', fix: '请管理员从备份恢复这个任务包版本后原样重交' })] };
+  }
+  const retired = retiredVocabularyOf(workflow);
+  if (retired !== null) {
+    const text = outOfDateText(run.pack, retired, run.run);
+    await action({ acceptance: 'not_accepted', codes: ['SUBMISSION_SCHEMA_VIOLATION'], repair: [], result: null, extra: { refusal: 'pack_out_of_date' } });
+    return { call_result: 'error', acceptance: 'not_accepted', errors: [protocolError('SUBMISSION_SCHEMA_VIOLATION', text.message, { path: '/run', fix: text.fix })] };
   }
   // A job of the run that has not ended verifies the run's latest accepted result again before its submit. While it runs,
   // the same submission reads progress from the stored result, and a different one is kept as received but not validated,
@@ -332,7 +345,7 @@ async function submitLocked(ctx: EngineContext, user: Principal, args: Record<st
 
 /** Decision 105 (W03, D06): an accepted run whose pack declares a hub_template effect row carries the jobs the Hub dispatched
  * for it. An accepted answer whose result is ready lets the Hub dispatch when the run has no job yet; a repeat of the same
- * submission reads the jobs' progress. Ready is every item delivered without error with every release requirement of the
+ * submission reads the jobs' progress. Ready is every item accepted without error with every release requirement of the
  * hub_template rows that the item lists satisfied, so a run whose artifact is not verified yet (a plan run) does not try. */
 async function withDispatch(ctx: EngineContext, run: RunRecord, answer: SubmitAnswer, traceId: string | null, user: Principal): Promise<SubmitAnswer> {
   if (answer.acceptance !== 'accepted' || !answer.result || !ctx.deps.dispatch?.accepted) return answer;
@@ -341,8 +354,8 @@ async function withDispatch(ctx: EngineContext, run: RunRecord, answer: SubmitAn
   if (!rows.length) return answer;
   const result = answer.result;
   const release = new Set(rows.flatMap((row) => row.release.requirements));
-  const released = result.partitions.delivered.every((item) => item.requirements.every((row) => !release.has(row.requirement) || row.status === 'satisfied'));
-  const ready = result.errors.length === 0 && Object.entries(result.partitions).every(([key, list]) => key === 'delivered' || list.length === 0) && result.partitions.delivered.length === run.items.length && released;
+  const released = result.partitions.accepted.every((item) => item.requirements.every((row) => !release.has(row.requirement) || row.status === 'satisfied'));
+  const ready = result.errors.length === 0 && Object.entries(result.partitions).every(([key, list]) => key === 'accepted' || list.length === 0) && result.partitions.accepted.length === run.items.length && released;
   try {
     const notes = await ctx.deps.dispatch.accepted(run.run, ready, user);
     return notes.length ? { ...answer, dispatch: notes } : answer;
@@ -453,15 +466,15 @@ async function keepResult(base: Basis, outcome: Validated): Promise<{ result: St
       // What storing the contributions reads is read now, before the transaction holds its locks (issue #104).
       const plans=new Map<string,ContributionAppendPlan|null>();
       if(outcome.prepared!==undefined){
-        const delivered=new Set(outcome.result.partitions.delivered.filter(item => item.requirements.length > 0 && item.requirements.every(r => r.status === 'satisfied')).map(item => item.item));
-        for(const [item,prepared] of outcome.prepared)if(delivered.has(item))plans.set(item,await ctx.deps.knowledge.layers!.contributions.planAppend(prepared,{run:base.run.run}));
+        const accepted=new Set(outcome.result.partitions.accepted.filter(item => item.requirements.length > 0 && item.requirements.every(r => r.status === 'satisfied')).map(item => item.item));
+        for(const [item,prepared] of outcome.prepared)if(accepted.has(item))plans.set(item,await ctx.deps.knowledge.layers!.contributions.planAppend(prepared,{run:base.run.run}));
       }
       return store.withTransaction(async tx => {
         await publishCriterionRequests(ctx,base.run,base.submissionRecord,criteria,outcome.result,tx);
         if(outcome.prepared===undefined){const stored=await saveResult(store,outcome.result,ctx.now().toISOString(),tx);await answerCriterionReview(ctx,base.run,stored,tx);return stored;}
 
         const receipt: NonNullable<ValidationResult['contributions']> = { submitted: outcome.prepared!.size+(outcome.refusals?.size??0), stored: [], not_stored: [...(outcome.refusals??new Map())].map(([item,reason])=>({item,reason})) };
-        const eligible = new Set(outcome.result.partitions.delivered.filter(item => item.requirements.length > 0 && item.requirements.every(r => r.status === 'satisfied')).map(item => item.item));
+        const eligible = new Set(outcome.result.partitions.accepted.filter(item => item.requirements.length > 0 && item.requirements.every(r => r.status === 'satisfied')).map(item => item.item));
         const layer = ctx.deps.knowledge.layers!.contributions;
         await layer.lockIdentities([...outcome.prepared!].filter(([item]) => eligible.has(item)).map(([, prepared]) => prepared), tx);
         for (const [item, prepared] of outcome.prepared!) {
@@ -539,7 +552,7 @@ async function validatePartial(base: Basis, args: Record<string, unknown>, error
       const entry = badCross.has(j) ? null : CrossItemSubmission.safeParse(raw);
       if (entry === null || !entry.success) return;
       // A premise is a position in the arguments; in the checked entries it would point elsewhere.
-      cross.push(entry.data.nature === 'judgment' ? { ...entry.data, premises: [] } : entry.data);
+      cross.push(entry.data.epistemic === 'model_judgment' ? { ...entry.data, premises: [] } : entry.data);
       positions.cross.push(j);
     });
   }
@@ -618,7 +631,7 @@ async function validate(base: Basis, submission: EffectiveSubmission, before: Pr
         if(error instanceof ContributionRefusal){
           const statement=`${error.message}；${error.fix}`;
           refusals.set(item.item,statement);
-          admission!.outcomes.set(item.item,[{verdict:'refute',code:error.admissionCode,statement,grounds:[],tier:'blocking',pointer:`/slots/${slot}/0`,data:{fix:error.fix}}]);
+          admission!.outcomes.set(item.item,[{verdict:'fail',code:error.admissionCode,statement,grounds:[],tier:'blocking',pointer:`/slots/${slot}/0`,data:{fix:error.fix}}]);
           ctx.log({traceId:call.traceId,run:run.run,what:'contribution.admission',detail:JSON.stringify({code:error.admissionCode,...error.detail})});
           continue;
         }

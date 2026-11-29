@@ -18,7 +18,7 @@ test('one document is prefetched once for item locations, cross-item grounds and
  const ctx={deps:{records:{artifacts:{source:async()=>({bytes,mediaType:'text/plain',size:bytes.length,readTier:'model_readable'})},store:{get:async()=>null}},knowledge:{treeReader:()=>({})}},parsers:createParserRegistry([parser]),documents:createDocumentCache(),log:()=>{}} as unknown as EngineContext;
  const scope:RunScope={reader:{user:'synthetic',role:'user'},sources:new Map([[sha,'expected']]),records:new Map(),subject:{shas:new Set([sha]),records:new Set()},root:null,catalogs:[],candidates:async()=>[]};
  const items=Array.from({length:40},(_,i)=>({id:'item-'+i,location:ref(i+1)})) as ItemProjection[];
- const submission={run:'synthetic',model:'synthetic',items:items.map(item=>({item:item.id,handling:'handled',slots:{}})),cross_item:items.map((_,i)=>({nature:'fact',statement:'synthetic',grounds:[ref(i+41)]})),criterion_changes:[{item:items[0].id,criterion:ref(81),assertion:'synthetic',old:'synthetic',new:'changed',grounds:[{reference:ref(82),quote:'synthetic'}]}]} as Submission;
+ const submission={run:'synthetic',model:'synthetic',items:items.map(item=>({item:item.id,handling:'handled',slots:{}})),cross_item:items.map((_,i)=>({epistemic:'verified',statement:'synthetic',grounds:[ref(i+41)]})),criterion_changes:[{item:items[0].id,criterion:ref(81),assertion:'synthetic',old:'synthetic',new:'changed',grounds:[{reference:ref(82),quote:'synthetic'}]}]} as Submission;
  const workflow={slots:{item:{}}} as LoadedWorkflow;
  const result=await resolveSubmission(scope,createResolver(ctx,scope,'model'),workflow,items,submission);
  assert.deepEqual(result.errors,[]);

@@ -31,7 +31,7 @@
   ],
   "cross_item": [
     {
-      "nature": "judgment",
+      "epistemic": "model_judgment",
       "statement": "等级理由：覆盖了基本功能，反向用例有覆盖，但兼容性用例不足；证据缺口：命令的已验证测试事实（足迹）还没有",
       "grounds": [
         "src:cdee268f7e7db5e216b51d257a349f9d0ca408543bd4f66dd280509ad7c1c750"

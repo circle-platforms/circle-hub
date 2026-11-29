@@ -27,36 +27,11 @@ export const RESET_CONFIRM_WORD = '重建';
 export type ResetChoice = ResetScope;
 
 export const RESET_SCOPES: readonly { value: ResetChoice; label: string; clears: string; keeps: string }[] = [
-  {
-    value: 'history',
-    label: RESET_SCOPE_LABEL.history,
-    clears: '清掉任务运行、提交、检查结果和调用记录。',
-    keeps: '留下账户、团队、分配、业务系统、执行器、知识和已发布的包。',
-  },
-  {
-    value: 'knowledge',
-    label: RESET_SCOPE_LABEL.knowledge,
-    clears: '清掉知识库里的条目、原文、记忆和相关版本记录。',
-    keeps: '留下账户、团队、分配、业务系统、执行器、包和运行历史。',
-  },
-  {
-    value: 'packs',
-    label: RESET_SCOPE_LABEL.packs,
-    clears: '清掉已发布的工作流与技能包及其分配。',
-    keeps: '留下账户、团队、业务系统、执行器、知识和运行历史。',
-  },
-  {
-    value: 'config',
-    label: RESET_SCOPE_LABEL.config,
-    clears: '清掉账户、团队、分配、业务系统、执行器和普通变量登记。',
-    keeps: '留下知识、已发布的包和运行历史；凭据的加密内容仍在密钥库里，按名字接回。',
-  },
-  {
-    value: 'all',
-    label: RESET_ALL_LABEL,
-    clears: '清掉上述全部内容，回到首次设置前的空库。',
-    keeps: '密钥库不动；归档里仍可查看重置前的库。',
-  },
+  { value: 'history', label: RESET_SCOPE_LABEL.history, clears: '清掉任务运行、提交、检查结果和调用记录。', keeps: '留下账户、团队、分配、业务系统、执行器、知识和已发布的包。' },
+  { value: 'knowledge', label: RESET_SCOPE_LABEL.knowledge, clears: '清掉知识库里的条目、原文、记忆和相关版本记录。', keeps: '留下账户、团队、分配、业务系统、执行器、包和运行历史。' },
+  { value: 'packs', label: RESET_SCOPE_LABEL.packs, clears: '清掉已发布的工作流与技能包及其分配。', keeps: '留下账户、团队、业务系统、执行器、知识和运行历史。' },
+  { value: 'config', label: RESET_SCOPE_LABEL.config, clears: '清掉账户、团队、分配、业务系统、执行器和普通变量登记。', keeps: '留下知识、已发布的包和运行历史；凭据的加密内容仍在密钥库里，按名字接回。' },
+  { value: 'all', label: RESET_ALL_LABEL, clears: '清掉上述全部内容，回到首次设置前的空库。', keeps: '密钥库不动；归档里仍可查看重置前的库。' },
 ];
 
 export function isResetScope(value: string): value is ResetChoice {
@@ -80,56 +55,25 @@ export function resetRebuildSection(ctx: PageContext): Html {
   if (!ctx.admin) return html``;
   const selected = ctx.url.searchParams.get('reset_scope') ?? 'history';
   const keepOn = ctx.url.searchParams.get('keep_config') === '1' || ctx.url.searchParams.get('keep-config') === '1';
-  const fields = html`${field(
-    '范围',
-    selectControl(
-      'scope',
-      RESET_SCOPES.map((row) => ({ value: row.value, label: row.label, selected: row.value === selected })),
-      undefined,
-      { required: true },
-    ),
-    '只清所选范围；全部初始化会回到空库。',
-  )}
+  const fields = html`${field('范围', selectControl('scope', RESET_SCOPES.map((row) => ({ value: row.value, label: row.label, selected: row.value === selected })), undefined, { required: true }), '只清所选范围；全部初始化会回到空库。')}
 <label class="check" data-wide-field><input type="checkbox" name="keep_config" value="1"${keepOn ? html` checked` : ''}> 保留配置重建</label>
 <p class="ch-meta">${KEEP_CONFIG_NOTE}</p>
-${field(
-    '确认',
-    html`<input name="confirm" autocomplete="off" required maxlength="16" placeholder="${RESET_CONFIRM_WORD}">`,
-    `请输入「${RESET_CONFIRM_WORD}」再预检。`,
-  )}
+${field('确认', html`<input name="confirm" autocomplete="off" required maxlength="16" placeholder="${RESET_CONFIRM_WORD}">`, `请输入「${RESET_CONFIRM_WORD}」再预检。`)}
 <p class="ch-meta">${ARCHIVE_NOTE}</p>
 <p class="ch-meta">${ASYNC_NOTE}</p>`;
-  return html`<section id="reset-rebuild">${card(
-    {
-      title: '重置和重建',
-      hint: '更新后不兼容、配置乱了、或想从头来时用这里。与命令行 circle-hub reset 是同一条命令。',
-    },
-    html`${callout('warn', html`<span>只有管理员可以执行。执行前请确认没有其他人正在写入 Hub。</span>`)}
-${scopeHelp()}
-${postForm({
-  action: adminDoPath('reset'),
-  csrf: ctx.csrf ?? '',
-  fields,
-  submit: '预检所选范围',
-  danger: true,
-})}`)}</section>`;
+  return html`<section id="reset-rebuild">${card({ title: '重置和重建', hint: '更新后不兼容、配置乱了、或想从头来时用这里。与命令行 circle-hub reset 是同一条命令。' },
+    html`${callout('warn', html`<span>只有管理员可以执行。执行前请确认没有其他人正在写入 Hub。</span>`)}${scopeHelp()}${postForm({ action: adminDoPath('reset'), csrf: ctx.csrf ?? '', fields, submit: '预检所选范围', danger: true })}`)}</section>`;
 }
 
 export function rebuildNeededBanner(needed: RebuildNeeded): Html {
-  return callout(
-    'warn',
-    html`<span><b>需要重建。</b>${needed.reason} ${link(rebuildPath(), '打开需要重建页面')}</span>`,
-  );
+  return callout('warn', html`<span><b>需要重建。</b>${needed.reason} ${link(rebuildPath(), '打开需要重建页面')}</span>`);
 }
 
 function authorizeForm(csrf: string, loginNonce?: string): Html {
   return postForm({
-    action: rebuildAuthorizePath(),
-    csrf,
+    action: rebuildAuthorizePath(), csrf, submit: '授权并继续', primary: true,
     fields: html`${loginNonce === undefined ? '' : html`<input type="hidden" name="nonce" value="${loginNonce}">`}
 ${field('本机维护码', html`<input name="setup_code" autocomplete="off" required maxlength="128">`, '在运行 Hub 的服务器上执行 circle-hub setup-code --rebuild 后，把只显示一次的码贴到这里。')}`,
-    submit: '授权并继续',
-    primary: true,
   });
 }
 
@@ -168,38 +112,13 @@ function authorizedRebuildBody(context: RebuildConsoleContext): Html {
     return html`${callout('warn', html`<span>${reason}</span>`)}${detail ? html`<p class="ch-meta">${detail}</p>` : ''}${operationPanel(context.operation)}`;
   }
 
-  const actionId = context.actionId;
-  const previewFields = html`${actionId === undefined ? '' : html`<input type="hidden" name="actionId" value="${actionId}">`}
-<input type="hidden" name="scope" value="all">
-<input type="hidden" name="confirm" value="${RESET_CONFIRM_WORD}">
-<p class="ch-meta">${ARCHIVE_NOTE}</p>
-<p class="ch-meta">${ASYNC_NOTE}</p>`;
+  const actionId = context.actionId, actionField = actionId === undefined ? '' : html`<input type="hidden" name="actionId" value="${actionId}">`;
   const previewForm = postForm({
-    action: rebuildPreviewPath(),
-    csrf: context.csrf,
-    fields: previewFields,
-    submit: '预检归档并初始化',
-    danger: true,
+    action: rebuildPreviewPath(), csrf: context.csrf, submit: '预检归档并初始化', danger: true,
+    fields: html`${actionField}<input type="hidden" name="scope" value="all"><input type="hidden" name="confirm" value="${RESET_CONFIRM_WORD}"><p class="ch-meta">${ARCHIVE_NOTE}</p><p class="ch-meta">${ASYNC_NOTE}</p>`,
   });
-  const executeForm =
-    actionId === undefined || !context.plan || context.plan.blocked.length
-      ? html``
-      : postForm({
-          action: rebuildExecutePath(),
-          csrf: context.csrf,
-          fields: html`<input type="hidden" name="actionId" value="${actionId}">`,
-          submit: '确认执行',
-          danger: true,
-        });
-  const newAction =
-    actionId === undefined
-      ? html``
-      : postForm({
-          action: rebuildNewActionPath(),
-          csrf: context.csrf,
-          fields: html``,
-          actions: submitButton('重新选择', { secondary: true }),
-        });
+  const executeForm = actionId === undefined || !context.plan || context.plan.blocked.length ? html`` : postForm({ action: rebuildExecutePath(), csrf: context.csrf, fields: actionField, submit: '确认执行', danger: true });
+  const newAction = actionId === undefined ? html`` : postForm({ action: rebuildNewActionPath(), csrf: context.csrf, fields: html``, actions: submitButton('重新选择', { secondary: true }) });
   const restoreHint = html`<p>若你已有一份部署定义文件（账户、团队、分配、业务系统、执行器和要发布的包），先完成「归档并初始化」，再到运行 Hub 的服务器上执行 ${code('circle-hub apply')}，把定义写回去；凭据仍按名字从密钥库接回。</p>
 <p class="ch-meta">定义文件的写法见部署说明；本页不上传文件，避免把明文凭据带进浏览器。</p>`;
   return html`${callout('warn', html`<span>${reason}</span>`)}
@@ -225,18 +144,7 @@ ${authorizeForm(context.csrf, context.loginNonce)}
 }
 
 export function renderRebuildPage(context: RebuildConsoleContext): string {
-  return String(
-    page(
-      {
-        title: '需要重建',
-        user: null,
-        csrf: context.csrf || null,
-        hint: PAGE_HINT,
-        active: 'settings',
-      },
-      rebuildPageBody(context),
-    ),
-  );
+  return String(page({ title: '需要重建', user: null, csrf: context.csrf || null, hint: PAGE_HINT, active: 'settings' }, rebuildPageBody(context)));
 }
 
 export function needsRebuildPage(ctx: PageContext, needed: RebuildNeeded | null): PageResult {
@@ -246,25 +154,7 @@ export function needsRebuildPage(ctx: PageContext, needed: RebuildNeeded | null)
     rebuildNeeded: needed,
     csrf: ctx.csrf ?? '',
     actionId: ctx.url.searchParams.get('actionId') ?? undefined,
-    ...(operationId
-      ? {
-          operation: {
-            operationId,
-            acknowledged: true,
-            running: true,
-            completed: false,
-          },
-        }
-      : {}),
+    ...(operationId ? { operation: { operationId, acknowledged: true, running: true, completed: false } } : {}),
   };
-  return {
-    status: 200,
-    body: page(
-      ctx.chrome('需要重建', {
-        active: 'settings',
-        hint: PAGE_HINT,
-      }),
-      rebuildPageBody(context),
-    ),
-  };
+  return { status: 200, body: page(ctx.chrome('需要重建', { active: 'settings', hint: PAGE_HINT }), rebuildPageBody(context)) };
 }

@@ -51,7 +51,7 @@ export function unknownOnlyRequirement(result: ValidationResult, key: string): b
         return false;
     for (const item of Object.values(result.partitions).flat())
         for (const requirement of item.requirements)
-            if (requirement.requirement === key && (requirement.status === 'unsatisfied' || requirement.layers.some(l => l.terminal === 'violation')))
+            if (requirement.requirement === key && (requirement.status === 'unsatisfied' || requirement.layers.some(l => l.verdict === 'fail' || l.verdict === 'error')))
                 return false;
-    return !result.cross_item.some(c => c.requirement === key && c.statement.verdict === 'refute');
+    return !result.cross_item.some(c => c.requirement === key && (c.statement.verdict === 'fail' || c.statement.verdict === 'error'));
 }

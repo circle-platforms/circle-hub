@@ -23,5 +23,5 @@
     ],
     "context": { "product": "famx", "names": ["FAMX", "FAMY"], "parameters": { "granularity": "case" } }
   },
-  "expect": [{ "verdict": "support", "item": "24003:24003n2", "tier": "advisory" }]
+  "expect": [{ "verdict": "pass", "item": "24003:24003n2", "tier": "advisory" }]
 }

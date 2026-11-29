@@ -18,26 +18,31 @@ function noEntries(ctx:PageContext,scope:string,local:boolean):EmptyState{
  if(scope==='personal')return {title:'我的知识还没有条目',text:'新建一条知识，或导入文件后从中摘录；每条知识都附带来源。',...(local?{}:{action:create})};
  return {title:'还没有可读的知识',text:'我的、公共空间和别人分享给我的知识都列在这里。',...(local?{}:{action:create})};
 }
-import type { PageContext } from './context.ts';
+import { warmUsers, type PageContext } from './context.ts';
 import {currentAudience,inScope,knowledgeContext,knowledgeGuide,knowledgeTabs,selectedScope,spaceLayout} from './space-layout.ts';
 import {containsDirectory,directoryName} from './audience.ts';
 /** The knowledge home: the entries readable in the chosen scope, and under 全部 what the reader shared to the team. */
 export async function knowledgeHome(ctx:PageContext):Promise<Html>{
  const spaces=ctx.deps.knowledge.spaces!; const scope=selectedScope(ctx);
- const local=await personalLocal(ctx),selectedSync=syncSelected(ctx)&&(scope==='personal'||scope==='all');
- const syncPanel=scope==='personal'||scope==='all'?await personalSyncNotice(ctx):html``;
- const rows:Array<{cells:unknown[];at:string}>=[];
- const recent=await spaces.recent(ctx.principal,scope,100);
- for(const entry of recent.items){
-   const space=entry.body.space,path=entry.row.path;
-   const audience=await currentAudience(ctx,space,path);
-   const group=space===ctx.principal.id?'personal':space==='team'?'team':'shared';
-   const location=[knowledgeSearchScopeLabel(group),...(group==='shared'?[await ctx.userName(space)]:[]),...(path==='/'?[]:[directoryName(path)])].join(' › ');
-   rows.push({at:entry.body.at,cells:[link('/console/knowledge/space',evidence(entry.body.content.statement),{space,path,entry:entry.row.entry,scope}),location,audience.text,knowledgeState(entry.row.status),timestamp(entry.body.at)]});
- }
- const history=await spaces.shareHistory(ctx.principal);
+ const [local,syncPanel,recent,history,capacity]=await Promise.all([
+  personalLocal(ctx),
+  scope==='personal'||scope==='all'?personalSyncNotice(ctx):Promise.resolve(html``),
+  spaces.recent(ctx.principal,scope,100),
+  spaces.shareHistory(ctx.principal),
+  scope==='personal'?spaces.usage(ctx.principal):Promise.resolve(null),
+ ]);
+ const selectedSync=syncSelected(ctx)&&(scope==='personal'||scope==='all');
+ const audienceMemo=new Map<string,ReturnType<typeof currentAudience>>();
+ const audienceOf=(space:string,path:string)=>{const key=`${space}\0${path}`;return audienceMemo.get(key)??audienceMemo.set(key,currentAudience(ctx,space,path)).get(key)!;};
+ await warmUsers(ctx,recent.items.filter(e=>e.body.space!==ctx.principal.id&&e.body.space!=='team').map(e=>e.body.space));
+ const rows=await Promise.all(recent.items.map(async entry=>{
+  const space=entry.body.space,path=entry.row.path;
+  const audience=await audienceOf(space,path);
+  const group=space===ctx.principal.id?'personal':space==='team'?'team':'shared';
+  const location=[knowledgeSearchScopeLabel(group),...(group==='shared'?[await ctx.userName(space)]:[]),...(path==='/'?[]:[directoryName(path)])].join(' › ');
+  return {at:entry.body.at,cells:[link('/console/knowledge/space',evidence(entry.body.content.statement),{space,path,entry:entry.row.entry,scope}),location,audience.text,knowledgeState(entry.row.status),timestamp(entry.body.at)]};
+ }));
  const search=filterForm('/console/search', html`<input type="hidden" name="scope" value="${scope}"><label>关键词<input name="q" required maxlength="200"></label>`, '搜索');
- const capacity=scope==='personal'?await spaces.usage(ctx.principal):null;
  const controls=scope==='personal'&&!local?html`<div class="ch-actions">${button('/console/knowledge/space','导入我的知识',{params:{space:ctx.principal.id,path:'/',import:'1',scope},hint:'上传本人原文进入私人空间'})}${actionLink('/console/knowledge/space?'+new URLSearchParams({space:ctx.principal.id,path:'/',scope})+'#grant-knowledge','分享…')}${button('/console/knowledge/space','新建',{primary:true,params:{space:ctx.principal.id,path:'/',edit:'1',scope}})}</div>`:scope==='team'&&ctx.admin?button('/console/operations/knowledge','导入公共知识',{primary:true}):html``;
  const submissions=box({title:'分享到公共空间记录',hint:'显示本人提交的检查结果；我的原条目与分享保留'},table(['条目','提交时间','结果','公共空间位置或原因'],await sharingRows(ctx,history.items),NO_TEAM_SHARES),{flush:history.items.length>0});
  // One list per page (decision 151): what is readable in this scope, newest change first, with its count in the head. No

@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
 import { PackId, TeamId, TokenId, UserId } from '../../contracts/src/common.ts';
 import { VariableName } from '../../contracts/src/variables.ts';
+import { KnowledgeFlowDefinition, KnowledgeFlowVisibilityDecision } from '../../contracts/src/knowledge.ts';
 import { ENVIRONMENT, PERMISSION_ROLE, labelOf } from '../../contracts/generated/vocabulary.ts';
 import { UsageError } from './errors.ts';
 
@@ -13,6 +14,7 @@ export interface Parameter {
   description: string;
   required: boolean;
   schema: Schema;
+  choices?: readonly { value: string; label: string }[];
   dynamicChoices?: true;
 }
 export interface Option {
@@ -64,11 +66,14 @@ const teamSchema = contract(TeamId), userSchema = contract(UserId), tokenSchema 
 const text = (label: string, description: string, extra: Omit<Partial<Option>, 'type' | 'label' | 'description'> = {}) => ({ type: 'string' as const, label, description, ...extra });
 const repeated = (label: string, description: string, extra: Omit<Partial<Option>, 'type' | 'label' | 'description' | 'multiple'> = {}) => ({ ...text(label, description, extra), multiple: true as const });
 const flag = (label: string, description: string, hidden = false) => ({ type: 'boolean' as const, label, description, ...(hidden ? { hidden: true as const } : {}) });
-const positional = (name: string, label: string, description: string, required = true, schema: Schema = stringSchema, dynamicChoices = false): Parameter => ({ name, label, description, required, schema, ...(dynamicChoices ? { dynamicChoices: true as const } : {}) });
+const positional = (name: string, label: string, description: string, required = true, schema: Schema = stringSchema, dynamicChoices = false, choices?: readonly { value: string; label: string }[]): Parameter => ({ name, label, description, required, schema, ...(choices ? { choices } : {}), ...(dynamicChoices ? { dynamicChoices: true as const } : {}) });
 const user = () => positional('user', '账户', '现有账户名或成员编号；原账户服务核对是否存在', true, stringSchema, true);
 const team = () => positional('team', '团队', '团队编号；成员读取时只显示所属团队的名称', true, teamSchema, true);
 const pack = () => positional('pack', '工作流', '已发布的工作流包号，不带版本；包准入仍由 registry 校验', true, packSchema, true);
 const resource = () => positional('resource', '资源', '现有业务系统资源编号', true, stringSchema, true);
+/** Who may use a knowledge base an administrator decides on, from the contract; the words are the goal page's. */
+const FLOW_VISIBILITY = KnowledgeFlowVisibilityDecision.shape.visibility.options;
+const FLOW_VISIBILITY_WORDS: Record<(typeof FLOW_VISIBILITY)[number], string> = { personal: '只给维护人自己用', public: '通用：大家按各自读产品的权限用' };
 const as = text('读取账户', '现有 --as 参数；写操作仍由原处理函数拒绝此参数', { hidden: true });
 const note = text('说明', '分配或撤回记录的说明');
 const reason = text('理由', '必填、至多 500 字符；原服务检查凭据内容，不在表单中替代扫描', { required: true, schema: { type: 'string', minLength: 1, maxLength: 500 } });
@@ -136,9 +141,10 @@ export const COMMAND_PARAMETERS = {
   'user.disable': define(['user', 'disable'], '停用账户', sources.user, [user()], { as }),
   'user.enable': define(['user', 'enable'], '启用账户', sources.user, [user()], { as }),
   'user.rename': define(['user', 'rename'], '修改账户名', sources.user, [user(), positional('name', '新名称', '由原账户服务核对名称和重名')], { as }),
+  'user.set-role': define(['user', 'set-role'], '修改角色', sources.user, [user(), positional('role', '角色', '管理员或普通成员', true, { type: 'string', enum: [...PERMISSION_ROLE] }, false, PERMISSION_ROLE.map(value => ({ value, label: labelOf('permission_role', value) })))], { as }),
   'user.password-reset': define(['user', 'password-reset'], '重置初始密码', sources.user, [user()], { as }, { sensitiveOutput: true }),
   'user.invite': define(['user', 'invite'], '签发邀请码', sources.user, [user()], { as }, { sensitiveOutput: true }),
-  'user.delete': define(['user', 'delete'], '检查并确认删除账户', sources.user, [positional('user', '成员编号', '永久删除只接受成员编号', true, userSchema, true)], { 'dry-run': flag('只检查', '不能和 --confirm 同时使用'), json: flag('JSON 输出', '输出检查或回执'), confirm: flag('确认删除', '确认须带原检查的 operation-id'), 'operation-id': text('操作编号', '照抄检查返回的编号'), 'expected-state': text('检查状态', '照抄检查返回值'), epoch: text('检查代数', '照抄检查返回值'), as }, { rules: [{ not: { required: ['confirm', 'dry-run'], properties: { confirm: { const: true }, 'dry-run': { const: true } } } }], validationNotes: ['永久删除的预览、确认、operation-id 校验仍全部由原处理函数执行'] }),
+  'user.delete': define(['user', 'delete'], '检查并确认删除账户', sources.user, [positional('user', '成员编号', '永久删除只接受成员编号', true, userSchema, true)], { 'dry-run': flag('只检查', '不能和 --confirm 同时使用'), json: flag('JSON 输出', '输出检查或回执'), confirm: flag('确认删除', '确认须带原检查的 operation-id'), 'operation-id': text('操作编号', '照抄检查返回的编号'), 'expected-state': text('检查状态', '照抄检查返回值'), epoch: text('检查代数', '照抄检查返回值'), 'handover-to': text('接收管理员', '可选，默认最早在职管理员；可写用户名或成员编号'), as }, { rules: [{ not: { required: ['confirm', 'dry-run'], properties: { confirm: { const: true }, 'dry-run': { const: true } } } }], validationNotes: ['永久删除的预览、确认、operation-id 校验仍全部由原处理函数执行'] }),
   'team.create': define(['team', 'create'], '建立团队', sources.team, [positional('name', '团队名', '由 records 校验名称，团队不嵌套')], {}),
   'team.list': define(['team', 'list'], '列出团队', sources.team, [], {}),
   'team.show': define(['team', 'show'], '查看团队', sources.team, [team()], {}),
@@ -154,9 +160,9 @@ export const COMMAND_PARAMETERS = {
   'pack.uninstall': define(['pack', 'uninstall'], '卸载通用技能', sources.pack, [positional('pack', '通用技能', '包号，不带版本；旧运行仍按冻结摘要复核', true, packSchema, true)], {}),
   'pack.activate': define(['pack', 'activate'], '启用产品知识来源', sources.pack, [positional('pack', '产品知识来源', '已发布的产品包号，不带版本；由原 registry 核验', true, packSchema, true)], {}),
   'pack.deactivate': define(['pack', 'deactivate'], '停用产品知识来源', sources.pack, [positional('pack', '产品知识来源', '已启用的产品包号，不带版本', true, packSchema, true)], {}),
-  'pack.retire': define(['pack', 'retire'], '退役包版本', sources.pack, [positional('pack', '包版本', '已发布的包号@精确版本；已有运行仍可读取和完成，由原 registry 核验', true, stringSchema, true)], {}),
   'pack.grant-publish': define(['pack', 'grant-publish'], '授予发布权', sources.pack, [user()], {}),
   'pack.revoke-publish': define(['pack', 'revoke-publish'], '撤回发布权', sources.pack, [user()], {}),
+  'pack.transfer': define(['pack', 'transfer'], '转移包所有者', sources.pack, [pack(), user()], { reason: text('理由', '可选的转移说明') }),
   'resource.add': define(['resource', 'add'], '接入业务系统资源', sources.resource, [positional('system-pack', '业务系统接入包', '已发布的系统包号或号@版本', true, stringSchema, true)], { ...resourceOptions, ...resourceAudienceOptions, name: { ...resourceOptions.name, required: true }, environment: { ...resourceOptions.environment, required: true }, origin: { ...resourceOptions.origin, required: true } }, { rules: [{ not: { required: Object.keys(resourceAudienceOptions), properties: { all: { const: true } } } }], validationNotes: ['所需角色、凭据项和设置来自选定系统包；不预设产品字段', '未指定 --all 或 --team 时不分配；接入和分配分步执行，分配未确认时资源仍已添加'] }),
   'resource.update': define(['resource', 'update'], '更新资源接入配置', sources.resource, [resource()], { 'system-pack': text('业务系统接入包', '新的已发布系统包引用', { dynamicChoices: true }), ...resourceOptions, 'clear-plaintext': flag('清除明文许可', '不能与 --allow-plaintext 同时提供') }, { rules: [{ not: { required: ['clear-plaintext', 'allow-plaintext'], properties: { 'clear-plaintext': { const: true } } } }] }),
   'resource.assign': resourceAssign('assign'), 'resource.unassign': resourceAssign('unassign'),
@@ -180,6 +186,11 @@ export const COMMAND_PARAMETERS = {
   'knowledge.sync': define(['knowledge', 'sync'], '同步知识来源', { file: 'hub/knowledge/cli.ts', symbol: 'parseKnowledgeSyncArgs' }, [], { product, line, 'dry-run': flag('只检查', '不保存同步产物'), recheck: flag('重新检查', '重新核对已知来源'), 'include-unreleased': flag('包含未发布构建', '同步未标为已发布的构建'), 'max-age': text('来源缓存秒数', '原解析允许 0 或至多 10 位十进制非负整数秒；0 强制重新读取', { schema: { type: 'string', pattern: '^(0|[1-9][0-9]{0,9})$' } }) }),
   'knowledge.seed': define(['knowledge', 'seed'], '建立版本线知识树', { file: 'hub/knowledge/seed.ts', symbol: 'parseKnowledgeSeedArgs' }, [], { product, line: { ...line, required: true }, build: text('构建', '可选的实际构建名', { dynamicChoices: true }), basis: text('理由', '去除首尾空白后 1–500 字，单行；原知识解析器执行此校验', { required: true }), 'dry-run': flag('只检查', '不保存产物') }),
   'knowledge.reproject': define(['knowledge', 'reproject'], '重做已有知识投影', { file: 'hub/knowledge/reproject.ts', symbol: 'parseKnowledgeReprojectArgs' }, [positional('product', '产品', '产品名或产品号', true, stringSchema, true), positional('line', '版本线', '已有版本线', true, stringSchema, true)], {}),
+  'knowledge.flows': define(['knowledge', 'flows'], '列出成员建的知识库', sources.knowledge, [], { json: flag('JSON 输出', '只含标识、标题、维护人、来源和谁能用，不含知识库里的内容'), as }),
+  'knowledge.flow-set': define(['knowledge', 'flow-set'], '决定谁能用成员建的一个知识库', sources.knowledge, [
+    positional('flow', '知识库', '成员建的知识库的标识，knowledge flows 列出', true, contract(KnowledgeFlowDefinition.shape.id)),
+    positional('visibility', '谁能用', '只给维护人自己用，或通用；成员在定义里写的 visibility 只是申请', true, { type: 'string', enum: [...FLOW_VISIBILITY] }, false, FLOW_VISIBILITY.map(value => ({ value, label: FLOW_VISIBILITY_WORDS[value] }))),
+  ], { reason: text('理由', '可选，一行，记进这次决定里', { schema: { type: 'string', minLength: 1, maxLength: 500 } }) }),
   'knowledge.retract': define(['knowledge', 'retract'], '撤回已有知识依据', sources.knowledge, [], { entry: repeated('条目记录', '条目记录摘要'), run: repeated('运行', '运行编号'), object: repeated('对象', '对象摘要'), reason }, { rules: [{ anyOf: [{ required: ['entry'] }, { required: ['run'] }, { required: ['object'] }] }] }),
 } as const;
 export type CommandParameterId = keyof typeof COMMAND_PARAMETERS;
@@ -212,7 +223,7 @@ function fieldSchema(field: Parameter | Option): Schema {
 export function commandParameterShape(id: CommandParameterId, choices: DynamicChoices = {}) {
   const definition: Definition = COMMAND_PARAMETERS[id], properties: Record<string, Schema> = {}, fields: Array<Parameter & { location: 'positional' | 'option'; multiple?: true; choices?: readonly { value: string; label: string }[] }> = [];
   for (const parameter of definition.positionals) {
-    const selected = parameter.dynamicChoices ? choices[parameter.name] : undefined;
+    const selected = parameter.choices ?? (parameter.dynamicChoices ? choices[parameter.name] : undefined);
     properties[parameter.name] = { ...fieldSchema(parameter), ...(selected ? { enum: selected.map(item => item.value) } : {}) };
     fields.push({ ...parameter, location: 'positional', ...(selected ? { choices: selected } : {}) });
   }

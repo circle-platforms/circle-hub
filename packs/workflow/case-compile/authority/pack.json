@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "recompose-authority",
-  "version": "1.1.19",
+  "version": "1.1.22",
   "kind": "workflow",
   "title": "recompose-authority",
   "description": "独立重组工作阶段，非平台默认能力",
@@ -23,8 +23,8 @@
     },
     {
       "path": "functions/check.ts",
-      "sha256": "f534ec93bf87726d92645b4dd8426d35fe864e98611286608fdff2da460f3f66",
-      "size": 993
+      "sha256": "b8302a9e9f2c966d4341603a1a93ce868f001a7abf40145221abd1ad54491e20",
+      "size": 987
     },
     {
       "path": "functions/generated/vocabulary.ts",
@@ -38,13 +38,13 @@
     },
     {
       "path": "functions/recompose-authority.ts",
-      "sha256": "b0b2e93058e221daf2c06077bdb58131bd19ea77df416caa122114981463a555",
-      "size": 3122
+      "sha256": "b3bd6fcc5b35bcbf2fcae6118f67f4ce1375726d48d929bf84b3b4cce6a40ca5",
+      "size": 3102
     },
     {
       "path": "functions/recompose-evidence.ts",
-      "sha256": "9e6a499c86419beaf0f0c8b77f404a0ca097a56f32859961c7fbbb4da73a33f4",
-      "size": 4701
+      "sha256": "9126d35bca0da1f84b4ecb89c85067a14db9f5b4bdfc026072f643a57e12a868",
+      "size": 5254
     },
     {
       "path": "functions/schema.ts",
@@ -53,8 +53,8 @@
     },
     {
       "path": "functions/text.ts",
-      "sha256": "0c3f2d5ad16377ee596fed88e35ed2f618c0fc207c54706aec6639c6311c04d8",
-      "size": 10376
+      "sha256": "bdffdb7d353090e6b6a9f2d4208bba548c97ad63c28404aa943cdf64faf9bc7e",
+      "size": 10787
     },
     {
       "path": "requirements.json",
@@ -63,13 +63,13 @@
     },
     {
       "path": "samples/negative/authority.json",
-      "sha256": "b96846789c737ea96212aad0e52c82f0c597cbee0569b204923bbd366b04da76",
-      "size": 401
+      "sha256": "4c45ee06d7692d9c7495c955bfc76ee8a0c499bc30ee7647485107a980104369",
+      "size": 399
     },
     {
       "path": "samples/positive/authority.json",
-      "sha256": "303298a13b57199fadeb080dad1a21ef6b09ef0cb15c6e89191d2e8b73da98ca",
-      "size": 3261
+      "sha256": "e456f5e068e9bc9806b17499385f8c999a6a8edaf39a496a20f0e927532b146c",
+      "size": 3258
     },
     {
       "path": "slots.schema.json",
@@ -80,11 +80,6 @@
       "path": "tables/codes.json",
       "sha256": "366ba86c6a0cc5e15c893855ef1e924fee1d7815afebe35b624d51338a77181d",
       "size": 274
-    },
-    {
-      "path": "tables/recompose-format.json",
-      "sha256": "e40cb38424a2e4e9c5a9b576e9228e6bd9bf42a051ae3ba245354f3da75e07cd",
-      "size": 1439
     },
     {
       "path": "tables/recompose-product.schema.json",

@@ -33,7 +33,7 @@ export default function echo(input: unknown): unknown {
   const builds = subject?.context?.builds;
   return [
     {
-      verdict: 'support',
+      verdict: 'pass',
       statement: '探针（合成）',
       grounds: [],
       tier: 'advisory',

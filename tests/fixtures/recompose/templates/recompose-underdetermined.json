@@ -1,14 +1,100 @@
 {
-  "schema": "recompose-record@1",
-  "case": {
+  "schema": "recompose-record@2",
+  "test_case_identifier": {
     "id": "orbit-case-0002",
     "source_ref": "src:3ee2d93294a40bdfe810ed51dfccb488df39b53909c3c05497e631976538f9ca",
     "source_path": "tests/fixtures/mindmaps/tiny.km.json",
     "node": "n/<合成节点id>"
   },
-  "contract": {
-    "intent": {
-      "text": "widget pool add pool1",
+  "test_objective": {
+    "text": "widget pool add pool1",
+    "quote_ref": "src:3ee2d93294a40bdfe810ed51dfccb488df39b53909c3c05497e631976538f9ca#/node/text",
+    "verbatim": true
+  },
+  "traceability": {
+    "source_atoms": [
+      {
+        "id": "a1",
+        "kind": "action",
+        "text": "新建 pool1",
+        "quote_ref": "src:3ee2d93294a40bdfe810ed51dfccb488df39b53909c3c05497e631976538f9ca#/node/text",
+        "span": [
+          0,
+          8
+        ]
+      },
+      {
+        "id": "a2",
+        "kind": "expectation",
+        "text": "用 show pools 观察 pool1 存在",
+        "quote_ref": "src:3ee2d93294a40bdfe810ed51dfccb488df39b53909c3c05497e631976538f9ca#/node/text",
+        "span": [
+          0,
+          21
+        ]
+      }
+    ],
+    "coverage": {
+      "author_atoms": [
+        "a1",
+        "a2"
+      ],
+      "mapped": {
+        "a1": [
+          "e1"
+        ]
+      },
+      "unmapped": [
+        "a2"
+      ]
+    },
+    "governing_sources": [],
+    "candidates": [
+      {
+        "ref": "src:0000000000000000000000000000000000000000000000000000000000000000",
+        "path": "（合成）检索命中但无签发权",
+        "found_by": "search",
+        "signing_authority": false
+      }
+    ],
+    "requirement_refs": []
+  },
+  "preconditions": [
+    {
+      "id": "pre-a2",
+      "atom_id": "a2",
+      "summary": "没有任何有签发权的来源覆盖该观察",
+      "status": "missing",
+      "source_refs": [],
+      "adjudication_state": "underdetermined",
+      "adjudicated_by": null,
+      "missing_fact": "没有任何有签发权的来源覆盖该观察",
+      "next_action": "补规范来源后重交",
+      "exit": {
+        "action": "补规范来源后重交",
+        "object": "a2 的验证方法",
+        "owner": "产品包作者",
+        "due": "重新提交之前"
+      }
+    }
+  ],
+  "test_inputs": {
+    "actions": [
+      {
+        "atom_id": "a1",
+        "text": "新建 pool1",
+        "quote_ref": "src:3ee2d93294a40bdfe810ed51dfccb488df39b53909c3c05497e631976538f9ca#/node/text",
+        "span": [
+          0,
+          8
+        ],
+        "parameter_bindings": []
+      }
+    ]
+  },
+  "expected_results": {
+    "statement": {
+      "text": "show pools 显示 pool1",
       "quote_ref": "src:3ee2d93294a40bdfe810ed51dfccb488df39b53909c3c05497e631976538f9ca#/node/text",
       "verbatim": true
     },
@@ -18,90 +104,25 @@
       "sources": [],
       "basis": null
     },
-    "expectation": {
-      "text": "show pools 显示 pool1",
-      "quote_ref": "src:3ee2d93294a40bdfe810ed51dfccb488df39b53909c3c05497e631976538f9ca#/node/text",
-      "verbatim": true
-    }
-  },
-  "expectation_slots": [
-    {
-      "slot": "e1",
-      "knowledge_location": "genuinely_missing",
-      "evidence": [],
-      "proposal": "作者或产品包补一份声明 show pools 输出字段与判定点的规范来源；在此之前这条期望的判断依据只有提议，不是契约"
-    }
-  ],
-  "coverage": {
-    "author_atoms": [
-      "a1",
-      "a2"
-    ],
-    "mapped": {
-      "a1": [
-        "e1"
-      ]
-    },
-    "unmapped": [
-      "a2"
-    ]
-  },
-  "atoms": [
-    {
-      "id": "a1",
-      "text": "新建 pool1",
-      "quote_ref": "src:3ee2d93294a40bdfe810ed51dfccb488df39b53909c3c05497e631976538f9ca#/node/text"
-    },
-    {
-      "id": "a2",
-      "text": "用 show pools 观察 pool1 存在",
-      "quote_ref": "src:3ee2d93294a40bdfe810ed51dfccb488df39b53909c3c05497e631976538f9ca#/node/text"
-    }
-  ],
-  "sources": {
-    "governing": [],
-    "candidates": [
+    "slots": [
       {
-        "ref": "src:0000000000000000000000000000000000000000000000000000000000000000",
-        "path": "（合成）检索命中但无签发权",
-        "found_by": "search",
-        "signing_authority": false
-      }
-    ],
-    "states": [
-      {
-        "atom": "a2",
-        "state": "underdetermined",
-        "adjudicated_by": null,
-        "reason": "没有任何有签发权的来源覆盖该观察",
-        "exit": {
-          "action": "补规范来源后重交",
-          "object": "a2 的验证方法",
-          "owner": "产品包作者",
-          "due": "重新提交之前"
-        }
+        "slot_id": "e1",
+        "atom_id": "a2",
+        "knowledge_location": "genuinely_missing",
+        "evidence_refs": [],
+        "proposal": "作者或产品包补一份声明 show pools 输出字段与判定点的规范来源；在此之前这条期望的判断依据只有提议，不是契约"
       }
     ]
   },
-  "ledgers": {
-    "original": [
-      {
-        "atom": "a1",
-        "text": "新建 pool1",
-        "quote_ref": "src:3ee2d93294a40bdfe810ed51dfccb488df39b53909c3c05497e631976538f9ca#/node/text"
-      },
-      {
-        "atom": "a2",
-        "text": "用 show pools 观察 pool1 存在",
-        "quote_ref": "src:3ee2d93294a40bdfe810ed51dfccb488df39b53909c3c05497e631976538f9ca#/node/text"
-      }
-    ],
-    "adapted": [],
-    "concretizations": [],
-    "rebindings": []
-  },
-  "status": "partial",
-  "unknowns": [
+  "postconditions": [
+    {
+      "action_atom_id": "a1",
+      "policy_expectation": "unknown",
+      "source_refs": []
+    }
+  ],
+  "status": "inconc",
+  "open_issues": [
     {
       "missing": "声明 show pools 的观察字段与判定点的规范来源（现有合成手册夹具里没有这条命令的任何记载）",
       "next_action": "产品包作者补规范来源并重新发布，或作者把期望改成已有来源覆盖的观察",

@@ -49,7 +49,7 @@ async function tamperingStatements(session: SqlSession): Promise<string[]> {
       updateProbe = [`UPDATE ${table} SET ${quoted} = ${quoted}`];
     }
     out.push(
-      ...(['lease_registrations', 'oauth_clients', 'trace_spans', 'resource_samples', 'process_events', 'team_members', 'external_member_identities'].includes(table) ? [] : [`DELETE FROM ${table}`]),
+      ...(['lease_registrations', 'oauth_clients', 'trace_spans', 'resource_samples', 'process_events', 'team_members', 'external_member_identities', 'bot_member_enablements', 'bot_encrypted_sessions', 'bot_shared_sessions', 'bot_member_secrets', 'bot_conversation_states', 'bot_interaction_decisions', 'private_member_artifacts'].includes(table) ? [] : [`DELETE FROM ${table}`]),
       ...updateProbe,
       `TRUNCATE ${table}`,
       `TRUNCATE ${table} CASCADE`,

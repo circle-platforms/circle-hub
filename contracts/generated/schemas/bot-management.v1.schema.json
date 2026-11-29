@@ -1,0 +1,98 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schema": {
+      "type": "string",
+      "const": "bot-management@1"
+    },
+    "model": {
+      "type": "object",
+      "properties": {
+        "configured": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "protocol": {
+          "type": "string",
+          "enum": [
+            "openai",
+            "anthropic",
+            "responses"
+          ]
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "family": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "endpoint": {
+          "type": "string",
+          "maxLength": 2048,
+          "format": "uri"
+        }
+      },
+      "required": [
+        "configured"
+      ],
+      "additionalProperties": false
+    },
+    "concurrency_limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 64
+    },
+    "enabled_scope": {
+      "type": "string",
+      "enum": [
+        "all",
+        "selected"
+      ]
+    },
+    "enabled_users": {
+      "maxItems": 10000,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^usr_[0-7][0-9a-hjkmnp-tv-z]{25}$"
+      }
+    },
+    "queue": {
+      "type": "object",
+      "properties": {
+        "running": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "waiting": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "running",
+        "waiting"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "schema",
+    "model",
+    "concurrency_limit",
+    "enabled_scope",
+    "enabled_users"
+  ],
+  "additionalProperties": false
+}

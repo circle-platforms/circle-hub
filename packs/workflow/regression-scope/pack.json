@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "regression-scope",
-  "version": "1.8.11",
+  "version": "1.8.14",
   "kind": "workflow",
   "title": "回归范围",
   "description": "按两个构建的影响视图（限定命令目录：catalog=commands@1；瘦身：attached_fields=document,node,title,priority,negative）先按路径列出整个命令差（变更种类、后一构建用例数），再列出后一构建里放在新增或修改路径上的用例；没有用例的变更路径记为未知而不是失败。一次最多 4,000 条。只含事实要求项，开始运行时由 Hub 直接算出结果",
@@ -18,13 +18,13 @@
     },
     {
       "path": "examples/scope.json",
-      "sha256": "9a1fe716a2e394272565f71dbfc4e1eae11413913254c645d5e34def64c6388e",
-      "size": 1093
+      "sha256": "04d01f6936ee3f6a74181a212939af8429fcf6e4ff649317eeba044d701d2854",
+      "size": 1091
     },
     {
       "path": "functions/check.ts",
-      "sha256": "9946a598e3a7cc90acfba8cc128666c0c7deb77a73ffb080a1b50c657c7484b2",
-      "size": 16925
+      "sha256": "86841fa20ea91d524287adae39784add20a3009a9cbbcf48ecd8b72d72e5f84f",
+      "size": 16891
     },
     {
       "path": "functions/facets.ts",
@@ -38,13 +38,13 @@
     },
     {
       "path": "functions/project.ts",
-      "sha256": "047c99c0f3c4422e38b42d3807c266ad2ac044eaa9649ddb796792c8c01844ab",
-      "size": 9374
+      "sha256": "bcec2395380914aff89ad35f8c5da799f369789bdafc862bca532031edbffb6b",
+      "size": 9861
     },
     {
       "path": "functions/scope.ts",
-      "sha256": "4b7b189cb9dac4849574ea455212d62cd9422f4645483475eac323cf1f95775e",
-      "size": 17050
+      "sha256": "dc4a709c7ae3b8271c77159fbf30d9642d2264317db4ae4bba0b1a70cd9c7a70",
+      "size": 20542
     },
     {
       "path": "functions/subject.ts",
@@ -58,8 +58,8 @@
     },
     {
       "path": "functions/view.ts",
-      "sha256": "a9c53467525e928e33417fa9bc8b7ea4d6cd337be40b7e327b50f61118c9a4b3",
-      "size": 7493
+      "sha256": "725aaa881ab168e87cfcdc1399260c5206cc7e454d79015ea0a6f517942da40e",
+      "size": 7734
     },
     {
       "path": "requirements.json",
@@ -68,23 +68,23 @@
     },
     {
       "path": "samples/negative/not-in-scope.json",
-      "sha256": "0ad5e188b1687bb91b94515d0d1c4b08a9f78d81a391fcd8e1857c4117b0fc1d",
-      "size": 1194
+      "sha256": "7db2bfaffae5cf2e4a7f7e029786ccf072921c600a65ccdd6795841a971af743",
+      "size": 1192
     },
     {
       "path": "samples/negative/uncovered-overlap.json",
-      "sha256": "7b499320ed1e20a60b7564fad4abe97e0c59d30889b95e260fd2d176c3a0a558",
-      "size": 1608
+      "sha256": "4aae8ec7b9cd26bc6a62effaf8531c4d8453d048ba2197c1768fa6ade744b6fa",
+      "size": 1603
     },
     {
       "path": "samples/positive/covered-paths.json",
-      "sha256": "ddf75c7354971b5150a96f7cf3b0dc55f067952b4fe005c81b6e1cd51977d35e",
-      "size": 2559
+      "sha256": "7f84b8c96b16a4441a0b971848cea7c41b6c6656afed826c12071e662b8b794d",
+      "size": 2553
     },
     {
       "path": "samples/positive/in-scope.json",
-      "sha256": "18f212456e6b9ec945094d2267f2258561a9eaa51bb2d3fab425cdcffaaed13a",
-      "size": 1111
+      "sha256": "9e837237f674a64aa8be32e7ecb813b79358be7016221783188f02658b55f881",
+      "size": 1108
     },
     {
       "path": "slots.schema.json",

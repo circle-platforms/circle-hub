@@ -41,7 +41,7 @@ async function setup(options:{declared?:boolean;many?:boolean;slot?:string;runti
   const map=await h.upload(h.alice,toyMap(standardDocument()));
   const start=await h.service.startRun(h.alice,{pack:'toy-review',product:'Meadow',version:'10.6.1',build:'Rel_MEADOW_10_6_1_7',inputs:{map:{reference:map}}},h.call('draft-session'));
   assert.equal(start.call_result,'ok',JSON.stringify(start.errors));const draft=start.run!;
-  const body={run:draft.run,model:'synthetic-drafter',items:draft.items.map(i=>({item:i.id,handling:'handled',slots:{findings:[]}})),cross_item:[{nature:'judgment',statement:'合成初评等级',grounds:[],code:'draft_level',rank:'P4'}]};
+  const body={run:draft.run,model:'synthetic-drafter',items:draft.items.map(i=>({item:i.id,handling:'handled',slots:{findings:[]}})),cross_item:[{epistemic:'model_judgment',statement:'合成初评等级',grounds:[],code:'draft_level',rank:'P4'}]};
   const submit=async(statement='合成初评等级')=>{
     const result=await h.service.submitResult(h.alice,{...body,cross_item:[{...body.cross_item[0],statement}]},h.call('draft-session'));
     assert.equal(result.acceptance,'accepted',JSON.stringify(result.errors));return(await h.service.getResult(h.alice,draft.run))!;

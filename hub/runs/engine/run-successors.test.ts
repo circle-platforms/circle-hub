@@ -11,7 +11,7 @@ test('the runner exports the runs started from its run, with what each bound; a 
     const source = await h.upload(h.alice, toyMap(standardDocument()));
     const draft = await h.service.startRun(h.alice, { pack: 'toy-review', product: 'Meadow', version: '3.2', inputs: { map: { reference: source } } }, h.call('draft'));
     assert.equal(draft.call_result, 'ok', JSON.stringify(draft.errors));
-    const input = { run: draft.run!.run, model: 'synthetic-model', items: draft.run!.items.map(item => ({ item: item.id, handling: 'handled' as const, slots: { findings: [] } })), cross_item: [{ nature: 'judgment', statement: '合成初评', grounds: [], code: 'draft_level', rank: 'P4' }] };
+    const input = { run: draft.run!.run, model: 'synthetic-model', items: draft.run!.items.map(item => ({ item: item.id, handling: 'handled' as const, slots: { findings: [] } })), cross_item: [{ epistemic: 'model_judgment', statement: '合成初评', grounds: [], code: 'draft_level', rank: 'P4' }] };
     const submitted = await h.service.submitResult(h.alice, input, h.call('draft')); assert.equal(submitted.acceptance, 'accepted', JSON.stringify(submitted.errors));
     const result = await h.service.getResult(h.alice, draft.run!.run); assert.ok(result);
     assert.deepEqual(await h.service.exportSuccessors!(h.alice, draft.run!.run), { run: draft.run!.run, successors: [] });

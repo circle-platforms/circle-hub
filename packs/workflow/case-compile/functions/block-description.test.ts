@@ -5,8 +5,7 @@ import TABLE from '../tables/blocks-format.json' with {type:'json'};
 import {blockSchema} from '../testing/gen-block-schema.ts';
 import {cellFixture,cellPlan,fixture,positiveBlocks} from '../testing/blocks.ts';
 import {coreModel} from '../testing/workbook-model.ts';
-import {fidelityBrief} from './fidelity.ts';
-import {formatBlockForFidelity,partitionFidelityBlocks,renderFidelityStepState} from './fidelity-render.ts';
+import {fidelityBrief,formatBlockForFidelity,partitionFidelityBlocks,renderFidelityStepState} from './fidelity.ts';
 import {generateWorkbook,pathCell} from './generate.ts';
 import {readSlots,type PlanSlots} from './slots.ts';
 import {readWorkbook} from './workbook.ts';
@@ -16,7 +15,7 @@ const RUN={plan_run:'run_00000000000000000000000000',build:'SYN_ORBIT_10_8_1'};
 const json=(path:string)=>JSON.parse(readFileSync(new URL('../'+path,import.meta.url),'utf8'));
 const columnD=(model:ReturnType<typeof coreModel>,row:number):string=>model.sheets[0]!.rows.find(entry=>entry.number===row)?.cells.find(cell=>cell.reference==='D'+row)?.text??'';
 const described=(data:PlanSlots,say:(kind:string,index:number)=>string):PlanSlots=>{const copy=structuredClone(data);copy.blocks.forEach((block,index)=>{block.description=say(String(block.kind),index);});return copy;};
-const RECORD={schema:'recompose-record@1',contract:{intent:{text:'合成意图'}},atoms:[{id:'a1',kind:'intent',text:'合成意图'},{id:'a2',kind:'action',text:'配置合成值并查看'}],ledgers:{original:[{atom:'a2',text:'配置合成值并查看'}],adapted:[],concretizations:[],rebindings:[]}};
+const RECORD={schema:'recompose-record@2',test_case_identifier:{id:'doc-1:c-1'},test_objective:{text:'合成意图',verbatim:true},traceability:{source_atoms:[{id:'a1',kind:'intent',text:'合成意图'},{id:'a2',kind:'action',text:'配置合成值并查看'}]},preconditions:[],test_inputs:{actions:[{atom_id:'a2',text:'配置合成值并查看',parameter_bindings:[]}]},open_issues:[]};
 
 test('every block kind declares an optional description, and both published block schemas accept it on every kind',()=>{
  for(const row of TABLE.kinds){

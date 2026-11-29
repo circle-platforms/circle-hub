@@ -9,7 +9,7 @@ import { baseDocument, bytesOf, renamed, withoutCategory } from './mindmap.ts';
 import manifest from '../pack.json' with { type: 'json' };
 
 const FOLDERS = ['合成产品线', '030：合成测试项目', '101：10.6.8', '201: 10.6.8-R1-2026/1', '探测'];
-const WARRANT = ['fact', 'projected', 'function', `template-gap.coverage@${manifest.version}`] as const;
+const WARRANT = ['verified', 'projected', 'function', `template-gap.coverage@${manifest.version}`] as const;
 
 function requirementOf(result: ValidationResult, item: string): { partition: string; result: ItemResult['requirements'][number] } {
   for (const [partition, items] of Object.entries(result.partitions)) {
@@ -41,18 +41,18 @@ export async function proveCategoryGap(bed: Bed, category: string, index: number
   assert.equal(submitted.acceptance, 'accepted', JSON.stringify(submitted.errors));
   const result = ValidationResult.parse(submitted.result);
   const { partition, result: req } = requirementOf(result, id);
-  assert.equal(partition, 'delivered', 'a gap is delivered content');
+  assert.equal(partition, 'accepted', 'a gap is delivered content');
   const [claim] = req.claims;
-  assert.deepEqual([claim.qualifier.nature, claim.qualifier.provenance, claim.warrant.producer, claim.warrant.id], WARRANT);
+  assert.deepEqual([claim.qualifier.epistemic, claim.qualifier.provenance, claim.warrant.producer, claim.warrant.id], WARRANT);
   const item = run.items.find((it) => it.id === id)!;
   assert.ok(claim.grounds.includes(item.location), 'the claim rests on the document');
   if (category === 'functional') {
-    assert.deepEqual([req.status, req.layers], ['satisfied', [{ layer: 'static', terminal: 'judgment' }]], category);
+    assert.deepEqual([req.status, req.layers], ['satisfied', [{ layer: 'static', verdict: 'pass' }]], category);
     assert.deepEqual(item.fields.missing, []);
     assert.match(item.summary ?? '', /24 个模板类别都已覆盖/);
     return;
   }
-  assert.deepEqual(req.layers, [{ layer: 'static', terminal: 'violation', code: 'template-gap.category_shortfall', tier: 'advisory', attribution: 'author_input' }], category);
+  assert.deepEqual(req.layers, [{ layer: 'static', verdict: 'fail', code: 'template-gap.category_shortfall', tier: 'advisory', attribution: 'author_input', anomaly_code: 'IEEE1044.SPEC.DEFECT_CONFLICT' }], category);
   assert.deepEqual([req.status, req.unsatisfied_reason], ['unsatisfied', 'outcome_mismatch']);
   assert.deepEqual(claim.statement.data?.missing, [category], `exactly ${category} is missing`);
   assert.deepEqual(item.fields.missing, [category]);

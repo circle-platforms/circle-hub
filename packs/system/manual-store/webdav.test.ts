@@ -9,7 +9,7 @@ import type { ExternalRead } from '../../../hub/ports.ts';
 import { startPostgres, type TemporaryPostgres } from '../../../hub/testing/postgres.ts';
 import { QA_SEARCH_FILE, SPEC_SEARCH_FILES, SPEC_SEARCH_TERMS, SPEC_SEARCH_TEXT, manualStoreFiles, storeFiles } from '../../../tests/fixtures/manual-store/index.ts';
 import { artifactBytes, openSystemKit, type SystemKit } from '../testing/kit.ts';
-import { entriesOf, filePlan, folderLine, lineKey, manualCandidates, manualPlan, manualProject, membersOf, searchPlan, searchProject, setting, termsOf } from './functions/webdav.ts';
+import { entriesOf, filePlan, folderLine, keyLine, lineKey, linesOf, manualCandidates, manualPlan, manualProject, membersOf, searchPlan, searchProject, setting, termsOf } from './functions/webdav.ts';
 
 const profile = SystemProfile.parse(JSON.parse(readFileSync(new URL('./system.json', import.meta.url), 'utf8')));
 
@@ -113,6 +113,34 @@ describe('the read functions', () => {
     assert.ok(ReadProjectionOutput.safeParse(projected).success);
     assert.equal(projected.artifacts.find((a) => a.name === 'meta')?.json?.folder, 'rel_orbit_7_2_0');
     assert.ok((projected.warnings ?? []).some((w) => w.includes('rel_x_7_2')), 'a candidate on another origin is named as skipped');
+  });
+
+  test('a key that is a build or a longer version is read under the nearest line it begins with that has a folder, and the result says which', () => {
+    assert.deepEqual([keyLine('7.2'), keyLine('orbit-7.2.1.345'), keyLine('Beta.Orbit-K.7.2.0.345'), keyLine('configured'), keyLine('orbit')], ['7.2', '7.2.1.345', '7.2.0.345', null, null]);
+    assert.deepEqual(linesOf('orbit-7.2.1.345'), ['7.2.1.345', '7.2.1', '7.2']);
+    assert.deepEqual(linesOf('Beta.Orbit-K.7.2.0.345'), ['7.2.0.345', '7.2'], 'a .0 part beyond the second is no line of its own');
+    assert.deepEqual(linesOf('7.2'), ['7.2']);
+    assert.deepEqual(linesOf('configured'), []);
+    const model = multistatus('/cli/', ['/cli/rel_comet_7_2/', '/cli/rel_orbit_7_2_0/', '/cli/rel_orbit_7_1_0/', '/cli/rel_orbit_7_2_1/', 'http://192.0.2.77/cli/rel_x_7_2/']);
+    assert.deepEqual(manualCandidates(model, 'orbit-7.2.1.345').map((e) => e.name), ['rel_orbit_7_2_1'], 'the nearest line with a folder');
+    assert.deepEqual(manualCandidates(model, 'Beta.Orbit-K.7.2.0.345').map((e) => e.name), ['rel_comet_7_2', 'rel_orbit_7_2_0']);
+    assert.deepEqual(manualCandidates(model, 'orbit-7.1.4.302').map((e) => e.name), ['rel_orbit_7_1_0']);
+    assert.deepEqual(manualCandidates(model, 'orbit-9.9.0.301'), [], 'no line it begins with has a folder');
+    assert.deepEqual(manualCandidates(model, '7.2.1').map((e) => e.name), ['rel_orbit_7_2_1'], 'a line with its own folder is read there, as before');
+    // The plan lists the folder for such a key instead of planning nothing, and reads the folder of the nearest line.
+    assert.deepEqual(manualPlan({ round: 1, external: { type: 'cli', key: 'Beta.Orbit-K.7.2.0.345' }, settings: {} }).requests, [{ key: 'list', route: 'list', params: { dir: 'cli' } }]);
+    assert.deepEqual(manualPlan({ round: 2, external: { type: 'cli', key: 'orbit-7.1.4.302' }, settings: {}, responses: { list: { ok: true, model } } }).requests, [{ key: 'file-1', route: 'file', params: { path: 'cli/rel_orbit_7_1_0/cli_cn/cli_cn.md' } }]);
+    assert.deepEqual(manualPlan({ round: 1, external: { type: 'cli', key: 'configured' }, settings: {} }), { requests: [], done: true }, 'a key that ends in no version still plans nothing');
+    type Projected = { artifacts: Array<{ name: string; json?: Record<string, unknown> }>; note?: string; warnings?: string[] };
+    const nearer = manualProject({ external: { type: 'cli', key: 'orbit-7.1.4.302' }, settings: {}, responses: { list: { ok: true, model }, 'file-1': { ok: true, text: '# CLI' } }, original: 'file-1' }) as Projected;
+    assert.ok(ReadProjectionOutput.safeParse(nearer).success);
+    assert.deepEqual(nearer.artifacts.find((a) => a.name === 'meta')?.json, { title: 'CLI 手册 7.1', line: '7.1', folder: 'rel_orbit_7_1_0', nul_removed: 0, asked: 'orbit-7.1.4.302' });
+    assert.equal(nearer.note, '读的是版本线 7.1 的手册：手册库按版本线存放，cli 下没有 orbit-7.1.4.302 自己的目录');
+    const exact = manualProject({ external: { type: 'cli', key: '7.1' }, settings: {}, responses: { list: { ok: true, model }, 'file-1': { ok: true, text: '# CLI' } }, original: 'file-1' }) as Projected;
+    assert.deepEqual(exact.artifacts.find((a) => a.name === 'meta')?.json, { title: 'CLI 手册 7.1', line: '7.1', folder: 'rel_orbit_7_1_0', nul_removed: 0 }, 'a line read under itself keeps its meta as it was');
+    assert.equal(exact.note, undefined);
+    const absent = manualProject({ external: { type: 'cli', key: 'orbit-9.9.0.301' }, settings: {}, responses: { list: { ok: true, model } }, original: '' }) as { error?: { code: string; message: string } };
+    assert.deepEqual(absent.error, { code: 'manual.not_found', message: 'cli 下没有名称以版本线 9.9.0.301 或 9.9 结尾的目录，或其中没有手册文件' });
   });
 
   test('the spec search parses the terms of its key and selects nothing with them', () => {
@@ -250,6 +278,20 @@ describe('reads through the connectors', () => {
     const missing = await read('manual:cli:9.9');
     assert.ok(missing.ok && missing.absent?.code==='SOURCE_ABSENT');
     const noApp=await read('manual:app:7.2');assert.ok(noApp.ok && noApp.absent?.code==='SOURCE_ABSENT','no application manual for 7.2');
+  });
+
+  test('a build is read under the line it belongs to, an unknown line is absent after the listing, and a key without a version sends nothing', async () => {
+    const manual = ok(await read('manual:cli:orbit-7.1.0.345'));
+    const meta = JSON.parse(new TextDecoder().decode(await artifactBytes(kit, named(manual, 'meta').sha256)));
+    assert.deepEqual([meta.line, meta.folder, meta.asked, meta.title], ['7.1', 'rel_orbit_7_1_0', 'orbit-7.1.0.345', 'CLI 手册 7.1']);
+    const sameLine = ok(await read('manual:cli:7.1'));
+    assert.equal(named(manual, 'content').sha256, named(sameLine, 'content').sha256, 'the same manual as the line itself gives');
+    const missing = await read('manual:cli:orbit-9.9.0.301');
+    assert.ok(missing.ok && missing.absent?.code === 'SOURCE_ABSENT', 'absent by the listing, not a failed read');
+    const before = dav.requests.length;
+    const noVersion = await read('manual:cli:configured');
+    assert.equal(noVersion.ok, false);
+    assert.equal(dav.requests.length, before, 'nothing is asked of the store for a key that names no version');
   });
 
   test('the spec search lists the members of the folder and reads no file', async () => {

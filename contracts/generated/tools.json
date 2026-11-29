@@ -798,6 +798,18 @@
                 ],
                 "additionalProperties": {}
               },
+              "engines": {
+                "description": "minimum client engine versions required by this pack (MAJOR.MINOR.PATCH, no ranges); absent when unconstrained",
+                "type": "object",
+                "properties": {
+                  "circle": {
+                    "description": "minimum Circle client version required (MAJOR.MINOR.PATCH); omit when unconstrained",
+                    "type": "string",
+                    "pattern": "^(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)$"
+                  }
+                },
+                "additionalProperties": {}
+              },
               "run_context": {
                 "description": "the run-context parts the workflow declares beyond the defaults and its lease prefix; absent when it declares none (decision 113)",
                 "type": "object",
@@ -1799,11 +1811,11 @@
                   "state": {
                     "type": "string",
                     "enum": [
+                      "none",
                       "pass",
-                      "violation",
-                      "judgment",
-                      "unchecked",
-                      "incomplete"
+                      "inconc",
+                      "fail",
+                      "error"
                     ]
                   },
                   "code": {
@@ -2282,7 +2294,7 @@
           ]
         },
         "product": {
-          "description": "Product name; every name of a product line is accepted",
+          "description": "Product name; every name of a product line is accepted, and so is the line id a run reports as its product",
           "type": "string"
         },
         "version": {
@@ -3090,10 +3102,11 @@
                       "verdict": {
                         "type": "string",
                         "enum": [
-                          "support",
-                          "refute",
-                          "unknown",
-                          "abstain"
+                          "none",
+                          "pass",
+                          "inconc",
+                          "fail",
+                          "error"
                         ]
                       },
                       "code": {
@@ -3101,7 +3114,7 @@
                         "type": "string"
                       },
                       "reason": {
-                        "description": "why the verdict is unknown: check error, timeout, missing input (V01 R[2])",
+                        "description": "why the verdict is inconc, error, or none (V01 R[2])",
                         "type": "string",
                         "enum": [
                           "no_check",
@@ -3138,12 +3151,11 @@
                   "qualifier": {
                     "type": "object",
                     "properties": {
-                      "nature": {
+                      "epistemic": {
                         "type": "string",
                         "enum": [
-                          "fact",
-                          "judgment",
-                          "unknown"
+                          "verified",
+                          "model_judgment"
                         ]
                       },
                       "provenance": {
@@ -3252,7 +3264,7 @@
                       }
                     },
                     "required": [
-                      "nature",
+                      "epistemic",
                       "provenance",
                       "marks"
                     ],
@@ -3439,10 +3451,11 @@
                       "verdict": {
                         "type": "string",
                         "enum": [
-                          "support",
-                          "refute",
-                          "unknown",
-                          "abstain"
+                          "none",
+                          "pass",
+                          "inconc",
+                          "fail",
+                          "error"
                         ]
                       },
                       "code": {
@@ -3450,7 +3463,7 @@
                         "type": "string"
                       },
                       "reason": {
-                        "description": "why the verdict is unknown: check error, timeout, missing input (V01 R[2])",
+                        "description": "why the verdict is inconc, error, or none (V01 R[2])",
                         "type": "string",
                         "enum": [
                           "no_check",
@@ -3487,12 +3500,11 @@
                   "qualifier": {
                     "type": "object",
                     "properties": {
-                      "nature": {
+                      "epistemic": {
                         "type": "string",
                         "enum": [
-                          "fact",
-                          "judgment",
-                          "unknown"
+                          "verified",
+                          "model_judgment"
                         ]
                       },
                       "provenance": {
@@ -3601,7 +3613,7 @@
                       }
                     },
                     "required": [
-                      "nature",
+                      "epistemic",
                       "provenance",
                       "marks"
                     ],
@@ -3787,10 +3799,11 @@
                       "verdict": {
                         "type": "string",
                         "enum": [
-                          "support",
-                          "refute",
-                          "unknown",
-                          "abstain"
+                          "none",
+                          "pass",
+                          "inconc",
+                          "fail",
+                          "error"
                         ]
                       },
                       "code": {
@@ -3798,7 +3811,7 @@
                         "type": "string"
                       },
                       "reason": {
-                        "description": "why the verdict is unknown: check error, timeout, missing input (V01 R[2])",
+                        "description": "why the verdict is inconc, error, or none (V01 R[2])",
                         "type": "string",
                         "enum": [
                           "no_check",
@@ -3835,12 +3848,11 @@
                   "qualifier": {
                     "type": "object",
                     "properties": {
-                      "nature": {
+                      "epistemic": {
                         "type": "string",
                         "enum": [
-                          "fact",
-                          "judgment",
-                          "unknown"
+                          "verified",
+                          "model_judgment"
                         ]
                       },
                       "provenance": {
@@ -3949,7 +3961,7 @@
                       }
                     },
                     "required": [
-                      "nature",
+                      "epistemic",
                       "provenance",
                       "marks"
                     ],
@@ -4135,10 +4147,11 @@
                       "verdict": {
                         "type": "string",
                         "enum": [
-                          "support",
-                          "refute",
-                          "unknown",
-                          "abstain"
+                          "none",
+                          "pass",
+                          "inconc",
+                          "fail",
+                          "error"
                         ]
                       },
                       "code": {
@@ -4146,7 +4159,7 @@
                         "type": "string"
                       },
                       "reason": {
-                        "description": "why the verdict is unknown: check error, timeout, missing input (V01 R[2])",
+                        "description": "why the verdict is inconc, error, or none (V01 R[2])",
                         "type": "string",
                         "enum": [
                           "no_check",
@@ -4183,12 +4196,11 @@
                   "qualifier": {
                     "type": "object",
                     "properties": {
-                      "nature": {
+                      "epistemic": {
                         "type": "string",
                         "enum": [
-                          "fact",
-                          "judgment",
-                          "unknown"
+                          "verified",
+                          "model_judgment"
                         ]
                       },
                       "provenance": {
@@ -4297,7 +4309,7 @@
                       }
                     },
                     "required": [
-                      "nature",
+                      "epistemic",
                       "provenance",
                       "marks"
                     ],
@@ -4993,7 +5005,7 @@
             "counts": {
               "type": "object",
               "properties": {
-                "delivered": {
+                "accepted": {
                   "type": "integer",
                   "minimum": 0,
                   "maximum": 9007199254740991
@@ -5008,7 +5020,7 @@
                   "minimum": 0,
                   "maximum": 9007199254740991
                 },
-                "incomplete": {
+                "pending": {
                   "type": "integer",
                   "minimum": 0,
                   "maximum": 9007199254740991
@@ -5017,20 +5029,20 @@
                   "type": "integer",
                   "minimum": 0,
                   "maximum": 9007199254740991,
-                  "description": "items with at least one layer terminal that is unknown: unchecked, no verdict or not run (V03 R[4])"
+                  "description": "items with at least one layer verdict that is inconc, error, or none (V03 R[4])"
                 },
                 "pending_unknown": {
-                  "description": "Additional count, not a partition: items whose layers retain unresolved unknown gaps beside their primary terminal",
+                  "description": "Additional count, not a disposition: items whose layers retain unresolved unknown gaps beside their primary verdict",
                   "type": "integer",
                   "minimum": 0,
                   "maximum": 9007199254740991
                 }
               },
               "required": [
-                "delivered",
+                "accepted",
                 "rejected",
                 "quarantined",
-                "incomplete",
+                "pending",
                 "unknown"
               ],
               "additionalProperties": {}
@@ -6402,6 +6414,96 @@
               "kind"
             ],
             "additionalProperties": {}
+          }
+        },
+        "supplements": {
+          "description": "Only with the top of a version's knowledge (root and path /): the sources the reader set for that version in his own knowledge bases, beside the nodes and outside the root",
+          "maxItems": 20,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "flow": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "description": "Identifier of the knowledge base that holds the source"
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "sources": {
+                "maxItems": 50,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "label": {
+                      "type": "string",
+                      "maxLength": 300
+                    },
+                    "reference": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "maxLength": 8192,
+                          "pattern": "^(?:src:[0-9a-f]{64}(?:\\/[a-z][a-z0-9_.-]{0,63}@(?:0|[1-9][0-9]{0,8})\\/(?:[^%/:\\u0000-\\u0020\\u007F-\\u00A0\\u00AD\\u0600-\\u0605\\u061C\\u06DD\\u070F\\u0890-\\u0891\\u08E2\\u1680\\u180E\\u2000-\\u200F\\u2028-\\u202F\\u205F-\\u2064\\u2066-\\u206F\\u3000\\uFEFF\\uFFF9-\\uFFFB]|%[0-9A-F]{2})+(?:\\/(?:[^%/:\\u0000-\\u0020\\u007F-\\u00A0\\u00AD\\u0600-\\u0605\\u061C\\u06DD\\u070F\\u0890-\\u0891\\u08E2\\u1680\\u180E\\u2000-\\u200F\\u2028-\\u202F\\u205F-\\u2064\\u2066-\\u206F\\u3000\\uFEFF\\uFFF9-\\uFFFB]|%[0-9A-F]{2})+)*(?::(?:0|[1-9][0-9]{0,15})-(?:0|[1-9][0-9]{0,15}))?)?|tree:[0-9a-f]{64}\\/(?:(?:[^%/@\\u0000-\\u0020\\u007F-\\u00A0\\u00AD\\u0600-\\u0605\\u061C\\u06DD\\u070F\\u0890-\\u0891\\u08E2\\u1680\\u180E\\u2000-\\u200F\\u2028-\\u202F\\u205F-\\u2064\\u2066-\\u206F\\u3000\\uFEFF\\uFFF9-\\uFFFB]|%[0-9A-F]{2})+(?:\\/(?:[^%/@\\u0000-\\u0020\\u007F-\\u00A0\\u00AD\\u0600-\\u0605\\u061C\\u06DD\\u070F\\u0890-\\u0891\\u08E2\\u1680\\u180E\\u2000-\\u200F\\u2028-\\u202F\\u205F-\\u2064\\u2066-\\u206F\\u3000\\uFEFF\\uFFF9-\\uFFFB]|%[0-9A-F]{2})+)*)?(?:@[0-9a-f]{64})?|entry:[0-9a-f]{64}|rec:[0-9a-f]{64}(?:#(?:\\/(?:[^%~/#\\u0000-\\u0020\\u007F-\\u00A0\\u00AD\\u0600-\\u0605\\u061C\\u06DD\\u070F\\u0890-\\u0891\\u08E2\\u1680\\u180E\\u2000-\\u200F\\u2028-\\u202F\\u205F-\\u2064\\u2066-\\u206F\\u3000\\uFEFF\\uFFF9-\\uFFFB]|%[0-9A-F]{2}|~[01])*)+)?)$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "The copy the Hub holds of the source, for citing it; null when it could not be read"
+                    },
+                    "text": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "maxLength": 65536
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "What the source says now; null when it could not be read"
+                    },
+                    "truncated": {
+                      "type": "boolean",
+                      "description": "The text is the start of a longer source"
+                    },
+                    "unread": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "maxLength": 500
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Why the source could not be read"
+                    }
+                  },
+                  "required": [
+                    "label",
+                    "reference",
+                    "text",
+                    "truncated",
+                    "unread"
+                  ],
+                  "additionalProperties": {}
+                }
+              }
+            },
+            "required": [
+              "flow",
+              "title",
+              "sources"
+            ],
+            "additionalProperties": {},
+            "description": "A source the reader set for this version in a knowledge base of his own, read now with his own permission: never part of the root, never what another reader sees, and not the released manual"
           }
         },
         "call_status": {
@@ -15588,6 +15690,42 @@
           "items": {
             "type": "string"
           }
+        },
+        "command_check": {
+          "description": "Optional deterministic state when resolve_reference checked a command against a loaded command tree",
+          "type": "object",
+          "properties": {
+            "command": {
+              "type": "string"
+            },
+            "version": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "tree_present": {
+              "type": "boolean"
+            },
+            "tree_complete": {
+              "type": "boolean"
+            },
+            "evidence_status": {
+              "type": "string",
+              "enum": [
+                "found",
+                "not_in_manual",
+                "tree_absent"
+              ]
+            }
+          },
+          "required": [
+            "command",
+            "tree_present",
+            "tree_complete",
+            "evidence_status"
+          ],
+          "additionalProperties": {}
         }
       },
       "required": [
@@ -15884,9 +16022,9 @@
               {
                 "type": "object",
                 "properties": {
-                  "nature": {
+                  "epistemic": {
                     "type": "string",
-                    "const": "fact"
+                    "const": "verified"
                   },
                   "statement": {
                     "type": "string",
@@ -15901,7 +16039,7 @@
                       "pattern": "^(?:src:[0-9a-f]{64}(?:\\/[a-z][a-z0-9_.-]{0,63}@(?:0|[1-9][0-9]{0,8})\\/(?:[^%/:\\u0000-\\u0020\\u007F-\\u00A0\\u00AD\\u0600-\\u0605\\u061C\\u06DD\\u070F\\u0890-\\u0891\\u08E2\\u1680\\u180E\\u2000-\\u200F\\u2028-\\u202F\\u205F-\\u2064\\u2066-\\u206F\\u3000\\uFEFF\\uFFF9-\\uFFFB]|%[0-9A-F]{2})+(?:\\/(?:[^%/:\\u0000-\\u0020\\u007F-\\u00A0\\u00AD\\u0600-\\u0605\\u061C\\u06DD\\u070F\\u0890-\\u0891\\u08E2\\u1680\\u180E\\u2000-\\u200F\\u2028-\\u202F\\u205F-\\u2064\\u2066-\\u206F\\u3000\\uFEFF\\uFFF9-\\uFFFB]|%[0-9A-F]{2})+)*(?::(?:0|[1-9][0-9]{0,15})-(?:0|[1-9][0-9]{0,15}))?)?|tree:[0-9a-f]{64}\\/(?:(?:[^%/@\\u0000-\\u0020\\u007F-\\u00A0\\u00AD\\u0600-\\u0605\\u061C\\u06DD\\u070F\\u0890-\\u0891\\u08E2\\u1680\\u180E\\u2000-\\u200F\\u2028-\\u202F\\u205F-\\u2064\\u2066-\\u206F\\u3000\\uFEFF\\uFFF9-\\uFFFB]|%[0-9A-F]{2})+(?:\\/(?:[^%/@\\u0000-\\u0020\\u007F-\\u00A0\\u00AD\\u0600-\\u0605\\u061C\\u06DD\\u070F\\u0890-\\u0891\\u08E2\\u1680\\u180E\\u2000-\\u200F\\u2028-\\u202F\\u205F-\\u2064\\u2066-\\u206F\\u3000\\uFEFF\\uFFF9-\\uFFFB]|%[0-9A-F]{2})+)*)?(?:@[0-9a-f]{64})?|rec:[0-9a-f]{64}(?:#(?:\\/(?:[^%~/#\\u0000-\\u0020\\u007F-\\u00A0\\u00AD\\u0600-\\u0605\\u061C\\u06DD\\u070F\\u0890-\\u0891\\u08E2\\u1680\\u180E\\u2000-\\u200F\\u2028-\\u202F\\u205F-\\u2064\\u2066-\\u206F\\u3000\\uFEFF\\uFFF9-\\uFFFB]|%[0-9A-F]{2}|~[01])*)+)?)$",
                       "description": "reference a claim rests on: src, tree or rec; a knowledge entry is cited by its tree address"
                     },
-                    "description": "a fact needs at least one reference; a knowledge entry is cited by its tree address"
+                    "description": "a verified fact needs at least one reference; a knowledge entry is cited by its tree address"
                   },
                   "code": {
                     "type": "string",
@@ -15913,7 +16051,7 @@
                   }
                 },
                 "required": [
-                  "nature",
+                  "epistemic",
                   "statement",
                   "grounds"
                 ],
@@ -15922,9 +16060,9 @@
               {
                 "type": "object",
                 "properties": {
-                  "nature": {
+                  "epistemic": {
                     "type": "string",
-                    "const": "judgment"
+                    "const": "model_judgment"
                   },
                   "statement": {
                     "type": "string",
@@ -15957,7 +16095,7 @@
                   }
                 },
                 "required": [
-                  "nature",
+                  "epistemic",
                   "statement",
                   "grounds"
                 ],
@@ -16025,10 +16163,11 @@
                           "verdict": {
                             "type": "string",
                             "enum": [
-                              "support",
-                              "refute",
-                              "unknown",
-                              "abstain"
+                              "none",
+                              "pass",
+                              "inconc",
+                              "fail",
+                              "error"
                             ]
                           },
                           "code": {
@@ -16832,7 +16971,7 @@
             "partitions": {
               "type": "object",
               "properties": {
-                "delivered": {
+                "accepted": {
                   "type": "array",
                   "items": {
                     "type": "object",
@@ -16905,6 +17044,74 @@
                         "maxLength": 8192,
                         "pattern": "^(?:rec:[0-9a-f]{64}(?:#(?:\\/(?:[^%~/#\\u0000-\\u0020\\u007F-\\u00A0\\u00AD\\u0600-\\u0605\\u061C\\u06DD\\u070F\\u0890-\\u0891\\u08E2\\u1680\\u180E\\u2000-\\u200F\\u2028-\\u202F\\u205F-\\u2064\\u2066-\\u206F\\u3000\\uFEFF\\uFFF9-\\uFFFB]|%[0-9A-F]{2}|~[01])*)+)?)$"
                       },
+                      "verdict_summary": {
+                        "type": "object",
+                        "properties": {
+                          "verdict": {
+                            "type": "string",
+                            "enum": [
+                              "none",
+                              "pass",
+                              "inconc",
+                              "fail",
+                              "error"
+                            ]
+                          },
+                          "counts": {
+                            "type": "object",
+                            "properties": {
+                              "none": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "pass": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "inconc": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "fail": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "error": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              }
+                            },
+                            "required": [
+                              "none",
+                              "pass",
+                              "inconc",
+                              "fail",
+                              "error"
+                            ],
+                            "additionalProperties": {}
+                          },
+                          "confirmed": {
+                            "type": "boolean"
+                          },
+                          "unconfirmed_judgments": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          }
+                        },
+                        "required": [
+                          "verdict",
+                          "counts",
+                          "confirmed",
+                          "unconfirmed_judgments"
+                        ],
+                        "additionalProperties": {}
+                      },
                       "requirements": {
                         "type": "array",
                         "items": {
@@ -16925,15 +17132,18 @@
                                         "type": "string",
                                         "const": "static"
                                       },
-                                      "terminal": {
+                                      "verdict": {
                                         "type": "string",
                                         "enum": [
+                                          "none",
                                           "pass",
-                                          "violation",
-                                          "judgment",
-                                          "unchecked",
-                                          "incomplete"
+                                          "inconc",
+                                          "fail",
+                                          "error"
                                         ]
+                                      },
+                                      "confirmed": {
+                                        "type": "boolean"
                                       },
                                       "missing": {
                                         "type": "string",
@@ -17280,7 +17490,7 @@
                                         }
                                       },
                                       "code": {
-                                        "description": "violation code; required for a static violation, optional for observed dynamic failure",
+                                        "description": "violation code; required for a static fail, optional for dynamic fail",
                                         "type": "string",
                                         "minLength": 1
                                       },
@@ -17292,7 +17502,7 @@
                                         ]
                                       },
                                       "reason": {
-                                        "description": "why; required when the terminal is unknown (unchecked, no verdict, not run) or incomplete",
+                                        "description": "why; required when the verdict is inconc or error",
                                         "type": "string",
                                         "enum": [
                                           "no_check",
@@ -17309,7 +17519,7 @@
                                         ]
                                       },
                                       "attribution": {
-                                        "description": "only on a non-pass terminal that misses the check contract's expected outcome, never on a judgment (V04)",
+                                        "description": "only on a non-pass verdict that misses the check contract's expected outcome (V04)",
                                         "type": "string",
                                         "enum": [
                                           "data_gap",
@@ -17319,26 +17529,57 @@
                                           "target_side",
                                           "unattributed"
                                         ]
+                                      },
+                                      "anomaly_code": {
+                                        "description": "IEEE 1044-2009 internal classification code paired 1-to-1 with attribution (V04)",
+                                        "type": "string",
+                                        "enum": [
+                                          "IEEE1044.SPEC.INCOMPLETE_INFO",
+                                          "IEEE1044.SPEC.DEFECT_CONFLICT",
+                                          "IEEE1044.PRODUCER.LOGIC_OR_SYNTAX",
+                                          "IEEE1044.INFRA.TRANSIENT_FAULT",
+                                          "IEEE1044.SUT.BEHAVIOR_ANOMALY",
+                                          "IEEE1044.INVESTIGATION.OPEN"
+                                        ]
+                                      },
+                                      "ieee1044_detail": {
+                                        "description": "Optional fine-grained IEEE 1044-2009 detail code under attribution (V04)",
+                                        "type": "string",
+                                        "enum": [
+                                          "SPEC_MISSING_DOC",
+                                          "SPEC_MISSING_ADDRESS",
+                                          "SPEC_AUTHOR_CONTRADICTION",
+                                          "PRODUCER_SYNTAX_REJECTED",
+                                          "PRODUCER_ASSERTION_MISMATCH",
+                                          "PRODUCER_CLEANUP_OMITTED",
+                                          "INFRA_TIMEOUT",
+                                          "INFRA_RUNNER_LOST",
+                                          "INFRA_RATE_LIMITED",
+                                          "SUT_UNEXPECTED_ERROR",
+                                          "SUT_VALUE_MISMATCH",
+                                          "OPEN_TRUNCATED_EVIDENCE",
+                                          "OPEN_MULTIPLE_HYPOTHESES"
+                                        ]
                                       }
                                     },
                                     "required": [
                                       "layer",
-                                      "terminal"
+                                      "verdict"
                                     ],
                                     "additionalProperties": {},
                                     "allOf": [
                                       {
                                         "if": {
                                           "properties": {
-                                            "terminal": {
+                                            "verdict": {
                                               "enum": [
-                                                "unchecked",
-                                                "incomplete"
+                                                "inconc",
+                                                "error"
                                               ]
                                             }
                                           },
                                           "required": [
-                                            "terminal"
+                                            "verdict"
                                           ]
                                         },
                                         "then": {
@@ -17363,15 +17604,18 @@
                                         "type": "string",
                                         "const": "dynamic"
                                       },
-                                      "terminal": {
+                                      "verdict": {
                                         "type": "string",
                                         "enum": [
+                                          "none",
                                           "pass",
+                                          "inconc",
                                           "fail",
-                                          "no_verdict",
-                                          "not_run",
-                                          "incomplete"
+                                          "error"
                                         ]
+                                      },
+                                      "confirmed": {
+                                        "type": "boolean"
                                       },
                                       "missing": {
                                         "type": "string",
@@ -17718,7 +17962,7 @@
                                         }
                                       },
                                       "code": {
-                                        "description": "violation code; required for a static violation, optional for observed dynamic failure",
+                                        "description": "violation code; required for a static fail, optional for dynamic fail",
                                         "type": "string",
                                         "minLength": 1
                                       },
@@ -17730,7 +17974,7 @@
                                         ]
                                       },
                                       "reason": {
-                                        "description": "why; required when the terminal is unknown (unchecked, no verdict, not run) or incomplete",
+                                        "description": "why; required when the verdict is inconc or error",
                                         "type": "string",
                                         "enum": [
                                           "no_check",
@@ -17747,7 +17991,7 @@
                                         ]
                                       },
                                       "attribution": {
-                                        "description": "only on a non-pass terminal that misses the check contract's expected outcome, never on a judgment (V04)",
+                                        "description": "only on a non-pass verdict that misses the check contract's expected outcome (V04)",
                                         "type": "string",
                                         "enum": [
                                           "data_gap",
@@ -17756,6 +18000,37 @@
                                           "transient",
                                           "target_side",
                                           "unattributed"
+                                        ]
+                                      },
+                                      "anomaly_code": {
+                                        "description": "IEEE 1044-2009 internal classification code paired 1-to-1 with attribution (V04)",
+                                        "type": "string",
+                                        "enum": [
+                                          "IEEE1044.SPEC.INCOMPLETE_INFO",
+                                          "IEEE1044.SPEC.DEFECT_CONFLICT",
+                                          "IEEE1044.PRODUCER.LOGIC_OR_SYNTAX",
+                                          "IEEE1044.INFRA.TRANSIENT_FAULT",
+                                          "IEEE1044.SUT.BEHAVIOR_ANOMALY",
+                                          "IEEE1044.INVESTIGATION.OPEN"
+                                        ]
+                                      },
+                                      "ieee1044_detail": {
+                                        "description": "Optional fine-grained IEEE 1044-2009 detail code under attribution (V04)",
+                                        "type": "string",
+                                        "enum": [
+                                          "SPEC_MISSING_DOC",
+                                          "SPEC_MISSING_ADDRESS",
+                                          "SPEC_AUTHOR_CONTRADICTION",
+                                          "PRODUCER_SYNTAX_REJECTED",
+                                          "PRODUCER_ASSERTION_MISMATCH",
+                                          "PRODUCER_CLEANUP_OMITTED",
+                                          "INFRA_TIMEOUT",
+                                          "INFRA_RUNNER_LOST",
+                                          "INFRA_RATE_LIMITED",
+                                          "SUT_UNEXPECTED_ERROR",
+                                          "SUT_VALUE_MISMATCH",
+                                          "OPEN_TRUNCATED_EVIDENCE",
+                                          "OPEN_MULTIPLE_HYPOTHESES"
                                         ]
                                       },
                                       "rounds": {
@@ -17768,14 +18043,14 @@
                                               "minimum": 1,
                                               "maximum": 9007199254740991
                                             },
-                                            "terminal": {
+                                            "verdict": {
                                               "type": "string",
                                               "enum": [
+                                                "none",
                                                 "pass",
+                                                "inconc",
                                                 "fail",
-                                                "no_verdict",
-                                                "not_run",
-                                                "incomplete"
+                                                "error"
                                               ]
                                             },
                                             "code": {
@@ -17792,7 +18067,7 @@
                                           },
                                           "required": [
                                             "round",
-                                            "terminal",
+                                            "verdict",
                                             "meets"
                                           ],
                                           "additionalProperties": {}
@@ -17807,16 +18082,16 @@
                                             "maximum": 9007199254740991,
                                             "description": "the frozen round count, whether or not every round ran"
                                           },
-                                          "by_terminal": {
+                                          "by_verdict": {
                                             "type": "object",
                                             "propertyNames": {
                                               "type": "string",
                                               "enum": [
+                                                "none",
                                                 "pass",
+                                                "inconc",
                                                 "fail",
-                                                "no_verdict",
-                                                "not_run",
-                                                "incomplete"
+                                                "error"
                                               ]
                                             },
                                             "additionalProperties": {
@@ -17825,11 +18100,11 @@
                                               "maximum": 9007199254740991
                                             },
                                             "required": [
+                                              "none",
                                               "pass",
+                                              "inconc",
                                               "fail",
-                                              "no_verdict",
-                                              "not_run",
-                                              "incomplete"
+                                              "error"
                                             ]
                                           },
                                           "early_stop": {
@@ -17841,7 +18116,7 @@
                                         },
                                         "required": [
                                           "count",
-                                          "by_terminal"
+                                          "by_verdict"
                                         ],
                                         "additionalProperties": {}
                                       },
@@ -17856,23 +18131,22 @@
                                     },
                                     "required": [
                                       "layer",
-                                      "terminal"
+                                      "verdict"
                                     ],
                                     "additionalProperties": {},
                                     "allOf": [
                                       {
                                         "if": {
                                           "properties": {
-                                            "terminal": {
+                                            "verdict": {
                                               "enum": [
-                                                "no_verdict",
-                                                "not_run",
-                                                "incomplete"
+                                                "inconc",
+                                                "error"
                                               ]
                                             }
                                           },
                                           "required": [
-                                            "terminal"
+                                            "verdict"
                                           ]
                                         },
                                         "then": {
@@ -17912,6 +18186,74 @@
                                 "independence_unknown"
                               ]
                             },
+                            "verdict_summary": {
+                              "type": "object",
+                              "properties": {
+                                "verdict": {
+                                  "type": "string",
+                                  "enum": [
+                                    "none",
+                                    "pass",
+                                    "inconc",
+                                    "fail",
+                                    "error"
+                                  ]
+                                },
+                                "counts": {
+                                  "type": "object",
+                                  "properties": {
+                                    "none": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 9007199254740991
+                                    },
+                                    "pass": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 9007199254740991
+                                    },
+                                    "inconc": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 9007199254740991
+                                    },
+                                    "fail": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 9007199254740991
+                                    },
+                                    "error": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 9007199254740991
+                                    }
+                                  },
+                                  "required": [
+                                    "none",
+                                    "pass",
+                                    "inconc",
+                                    "fail",
+                                    "error"
+                                  ],
+                                  "additionalProperties": {}
+                                },
+                                "confirmed": {
+                                  "type": "boolean"
+                                },
+                                "unconfirmed_judgments": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                }
+                              },
+                              "required": [
+                                "verdict",
+                                "counts",
+                                "confirmed",
+                                "unconfirmed_judgments"
+                              ],
+                              "additionalProperties": {}
+                            },
                             "claims": {
                               "type": "array",
                               "items": {
@@ -17940,10 +18282,11 @@
                                       "verdict": {
                                         "type": "string",
                                         "enum": [
-                                          "support",
-                                          "refute",
-                                          "unknown",
-                                          "abstain"
+                                          "none",
+                                          "pass",
+                                          "inconc",
+                                          "fail",
+                                          "error"
                                         ]
                                       },
                                       "code": {
@@ -17951,7 +18294,7 @@
                                         "type": "string"
                                       },
                                       "reason": {
-                                        "description": "why the verdict is unknown: check error, timeout, missing input (V01 R[2])",
+                                        "description": "why the verdict is inconc, error, or none (V01 R[2])",
                                         "type": "string",
                                         "enum": [
                                           "no_check",
@@ -17988,12 +18331,11 @@
                                   "qualifier": {
                                     "type": "object",
                                     "properties": {
-                                      "nature": {
+                                      "epistemic": {
                                         "type": "string",
                                         "enum": [
-                                          "fact",
-                                          "judgment",
-                                          "unknown"
+                                          "verified",
+                                          "model_judgment"
                                         ]
                                       },
                                       "provenance": {
@@ -18102,7 +18444,7 @@
                                       }
                                     },
                                     "required": [
-                                      "nature",
+                                      "epistemic",
                                       "provenance",
                                       "marks"
                                     ],
@@ -18258,7 +18600,7 @@
                                 ],
                                 "additionalProperties": {}
                               },
-                              "description": "in display order: position, statement, nature and basis rank, qualifier, grounds, producer, resolution, validity"
+                              "description": "in display order: position, statement, epistemic and basis rank, qualifier, grounds, producer, resolution, validity"
                             }
                           },
                           "required": [
@@ -18358,6 +18700,74 @@
                         "maxLength": 8192,
                         "pattern": "^(?:rec:[0-9a-f]{64}(?:#(?:\\/(?:[^%~/#\\u0000-\\u0020\\u007F-\\u00A0\\u00AD\\u0600-\\u0605\\u061C\\u06DD\\u070F\\u0890-\\u0891\\u08E2\\u1680\\u180E\\u2000-\\u200F\\u2028-\\u202F\\u205F-\\u2064\\u2066-\\u206F\\u3000\\uFEFF\\uFFF9-\\uFFFB]|%[0-9A-F]{2}|~[01])*)+)?)$"
                       },
+                      "verdict_summary": {
+                        "type": "object",
+                        "properties": {
+                          "verdict": {
+                            "type": "string",
+                            "enum": [
+                              "none",
+                              "pass",
+                              "inconc",
+                              "fail",
+                              "error"
+                            ]
+                          },
+                          "counts": {
+                            "type": "object",
+                            "properties": {
+                              "none": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "pass": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "inconc": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "fail": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "error": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              }
+                            },
+                            "required": [
+                              "none",
+                              "pass",
+                              "inconc",
+                              "fail",
+                              "error"
+                            ],
+                            "additionalProperties": {}
+                          },
+                          "confirmed": {
+                            "type": "boolean"
+                          },
+                          "unconfirmed_judgments": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          }
+                        },
+                        "required": [
+                          "verdict",
+                          "counts",
+                          "confirmed",
+                          "unconfirmed_judgments"
+                        ],
+                        "additionalProperties": {}
+                      },
                       "requirements": {
                         "type": "array",
                         "items": {
@@ -18378,15 +18788,18 @@
                                         "type": "string",
                                         "const": "static"
                                       },
-                                      "terminal": {
+                                      "verdict": {
                                         "type": "string",
                                         "enum": [
+                                          "none",
                                           "pass",
-                                          "violation",
-                                          "judgment",
-                                          "unchecked",
-                                          "incomplete"
+                                          "inconc",
+                                          "fail",
+                                          "error"
                                         ]
+                                      },
+                                      "confirmed": {
+                                        "type": "boolean"
                                       },
                                       "missing": {
                                         "type": "string",
@@ -18733,7 +19146,7 @@
                                         }
                                       },
                                       "code": {
-                                        "description": "violation code; required for a static violation, optional for observed dynamic failure",
+                                        "description": "violation code; required for a static fail, optional for dynamic fail",
                                         "type": "string",
                                         "minLength": 1
                                       },
@@ -18745,7 +19158,7 @@
                                         ]
                                       },
                                       "reason": {
-                                        "description": "why; required when the terminal is unknown (unchecked, no verdict, not run) or incomplete",
+                                        "description": "why; required when the verdict is inconc or error",
                                         "type": "string",
                                         "enum": [
                                           "no_check",
@@ -18762,7 +19175,7 @@
                                         ]
                                       },
                                       "attribution": {
-                                        "description": "only on a non-pass terminal that misses the check contract's expected outcome, never on a judgment (V04)",
+                                        "description": "only on a non-pass verdict that misses the check contract's expected outcome (V04)",
                                         "type": "string",
                                         "enum": [
                                           "data_gap",
@@ -18772,26 +19185,57 @@
                                           "target_side",
                                           "unattributed"
                                         ]
+                                      },
+                                      "anomaly_code": {
+                                        "description": "IEEE 1044-2009 internal classification code paired 1-to-1 with attribution (V04)",
+                                        "type": "string",
+                                        "enum": [
+                                          "IEEE1044.SPEC.INCOMPLETE_INFO",
+                                          "IEEE1044.SPEC.DEFECT_CONFLICT",
+                                          "IEEE1044.PRODUCER.LOGIC_OR_SYNTAX",
+                                          "IEEE1044.INFRA.TRANSIENT_FAULT",
+                                          "IEEE1044.SUT.BEHAVIOR_ANOMALY",
+                                          "IEEE1044.INVESTIGATION.OPEN"
+                                        ]
+                                      },
+                                      "ieee1044_detail": {
+                                        "description": "Optional fine-grained IEEE 1044-2009 detail code under attribution (V04)",
+                                        "type": "string",
+                                        "enum": [
+                                          "SPEC_MISSING_DOC",
+                                          "SPEC_MISSING_ADDRESS",
+                                          "SPEC_AUTHOR_CONTRADICTION",
+                                          "PRODUCER_SYNTAX_REJECTED",
+                                          "PRODUCER_ASSERTION_MISMATCH",
+                                          "PRODUCER_CLEANUP_OMITTED",
+                                          "INFRA_TIMEOUT",
+                                          "INFRA_RUNNER_LOST",
+                                          "INFRA_RATE_LIMITED",
+                                          "SUT_UNEXPECTED_ERROR",
+                                          "SUT_VALUE_MISMATCH",
+                                          "OPEN_TRUNCATED_EVIDENCE",
+                                          "OPEN_MULTIPLE_HYPOTHESES"
+                                        ]
                                       }
                                     },
                                     "required": [
                                       "layer",
-                                      "terminal"
+                                      "verdict"
                                     ],
                                     "additionalProperties": {},
                                     "allOf": [
                                       {
                                         "if": {
                                           "properties": {
-                                            "terminal": {
+                                            "verdict": {
                                               "enum": [
-                                                "unchecked",
-                                                "incomplete"
+                                                "inconc",
+                                                "error"
                                               ]
                                             }
                                           },
                                           "required": [
-                                            "terminal"
+                                            "verdict"
                                           ]
                                         },
                                         "then": {
@@ -18816,15 +19260,18 @@
                                         "type": "string",
                                         "const": "dynamic"
                                       },
-                                      "terminal": {
+                                      "verdict": {
                                         "type": "string",
                                         "enum": [
+                                          "none",
                                           "pass",
+                                          "inconc",
                                           "fail",
-                                          "no_verdict",
-                                          "not_run",
-                                          "incomplete"
+                                          "error"
                                         ]
+                                      },
+                                      "confirmed": {
+                                        "type": "boolean"
                                       },
                                       "missing": {
                                         "type": "string",
@@ -19171,7 +19618,7 @@
                                         }
                                       },
                                       "code": {
-                                        "description": "violation code; required for a static violation, optional for observed dynamic failure",
+                                        "description": "violation code; required for a static fail, optional for dynamic fail",
                                         "type": "string",
                                         "minLength": 1
                                       },
@@ -19183,7 +19630,7 @@
                                         ]
                                       },
                                       "reason": {
-                                        "description": "why; required when the terminal is unknown (unchecked, no verdict, not run) or incomplete",
+                                        "description": "why; required when the verdict is inconc or error",
                                         "type": "string",
                                         "enum": [
                                           "no_check",
@@ -19200,7 +19647,7 @@
                                         ]
                                       },
                                       "attribution": {
-                                        "description": "only on a non-pass terminal that misses the check contract's expected outcome, never on a judgment (V04)",
+                                        "description": "only on a non-pass verdict that misses the check contract's expected outcome (V04)",
                                         "type": "string",
                                         "enum": [
                                           "data_gap",
@@ -19209,6 +19656,37 @@
                                           "transient",
                                           "target_side",
                                           "unattributed"
+                                        ]
+                                      },
+                                      "anomaly_code": {
+                                        "description": "IEEE 1044-2009 internal classification code paired 1-to-1 with attribution (V04)",
+                                        "type": "string",
+                                        "enum": [
+                                          "IEEE1044.SPEC.INCOMPLETE_INFO",
+                                          "IEEE1044.SPEC.DEFECT_CONFLICT",
+                                          "IEEE1044.PRODUCER.LOGIC_OR_SYNTAX",
+                                          "IEEE1044.INFRA.TRANSIENT_FAULT",
+                                          "IEEE1044.SUT.BEHAVIOR_ANOMALY",
+                                          "IEEE1044.INVESTIGATION.OPEN"
+                                        ]
+                                      },
+                                      "ieee1044_detail": {
+                                        "description": "Optional fine-grained IEEE 1044-2009 detail code under attribution (V04)",
+                                        "type": "string",
+                                        "enum": [
+                                          "SPEC_MISSING_DOC",
+                                          "SPEC_MISSING_ADDRESS",
+                                          "SPEC_AUTHOR_CONTRADICTION",
+                                          "PRODUCER_SYNTAX_REJECTED",
+                                          "PRODUCER_ASSERTION_MISMATCH",
+                                          "PRODUCER_CLEANUP_OMITTED",
+                                          "INFRA_TIMEOUT",
+                                          "INFRA_RUNNER_LOST",
+                                          "INFRA_RATE_LIMITED",
+                                          "SUT_UNEXPECTED_ERROR",
+                                          "SUT_VALUE_MISMATCH",
+                                          "OPEN_TRUNCATED_EVIDENCE",
+                                          "OPEN_MULTIPLE_HYPOTHESES"
                                         ]
                                       },
                                       "rounds": {
@@ -19221,14 +19699,14 @@
                                               "minimum": 1,
                                               "maximum": 9007199254740991
                                             },
-                                            "terminal": {
+                                            "verdict": {
                                               "type": "string",
                                               "enum": [
+                                                "none",
                                                 "pass",
+                                                "inconc",
                                                 "fail",
-                                                "no_verdict",
-                                                "not_run",
-                                                "incomplete"
+                                                "error"
                                               ]
                                             },
                                             "code": {
@@ -19245,7 +19723,7 @@
                                           },
                                           "required": [
                                             "round",
-                                            "terminal",
+                                            "verdict",
                                             "meets"
                                           ],
                                           "additionalProperties": {}
@@ -19260,16 +19738,16 @@
                                             "maximum": 9007199254740991,
                                             "description": "the frozen round count, whether or not every round ran"
                                           },
-                                          "by_terminal": {
+                                          "by_verdict": {
                                             "type": "object",
                                             "propertyNames": {
                                               "type": "string",
                                               "enum": [
+                                                "none",
                                                 "pass",
+                                                "inconc",
                                                 "fail",
-                                                "no_verdict",
-                                                "not_run",
-                                                "incomplete"
+                                                "error"
                                               ]
                                             },
                                             "additionalProperties": {
@@ -19278,11 +19756,11 @@
                                               "maximum": 9007199254740991
                                             },
                                             "required": [
+                                              "none",
                                               "pass",
+                                              "inconc",
                                               "fail",
-                                              "no_verdict",
-                                              "not_run",
-                                              "incomplete"
+                                              "error"
                                             ]
                                           },
                                           "early_stop": {
@@ -19294,7 +19772,7 @@
                                         },
                                         "required": [
                                           "count",
-                                          "by_terminal"
+                                          "by_verdict"
                                         ],
                                         "additionalProperties": {}
                                       },
@@ -19309,23 +19787,22 @@
                                     },
                                     "required": [
                                       "layer",
-                                      "terminal"
+                                      "verdict"
                                     ],
                                     "additionalProperties": {},
                                     "allOf": [
                                       {
                                         "if": {
                                           "properties": {
-                                            "terminal": {
+                                            "verdict": {
                                               "enum": [
-                                                "no_verdict",
-                                                "not_run",
-                                                "incomplete"
+                                                "inconc",
+                                                "error"
                                               ]
                                             }
                                           },
                                           "required": [
-                                            "terminal"
+                                            "verdict"
                                           ]
                                         },
                                         "then": {
@@ -19365,6 +19842,74 @@
                                 "independence_unknown"
                               ]
                             },
+                            "verdict_summary": {
+                              "type": "object",
+                              "properties": {
+                                "verdict": {
+                                  "type": "string",
+                                  "enum": [
+                                    "none",
+                                    "pass",
+                                    "inconc",
+                                    "fail",
+                                    "error"
+                                  ]
+                                },
+                                "counts": {
+                                  "type": "object",
+                                  "properties": {
+                                    "none": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 9007199254740991
+                                    },
+                                    "pass": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 9007199254740991
+                                    },
+                                    "inconc": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 9007199254740991
+                                    },
+                                    "fail": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 9007199254740991
+                                    },
+                                    "error": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 9007199254740991
+                                    }
+                                  },
+                                  "required": [
+                                    "none",
+                                    "pass",
+                                    "inconc",
+                                    "fail",
+                                    "error"
+                                  ],
+                                  "additionalProperties": {}
+                                },
+                                "confirmed": {
+                                  "type": "boolean"
+                                },
+                                "unconfirmed_judgments": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                }
+                              },
+                              "required": [
+                                "verdict",
+                                "counts",
+                                "confirmed",
+                                "unconfirmed_judgments"
+                              ],
+                              "additionalProperties": {}
+                            },
                             "claims": {
                               "type": "array",
                               "items": {
@@ -19393,10 +19938,11 @@
                                       "verdict": {
                                         "type": "string",
                                         "enum": [
-                                          "support",
-                                          "refute",
-                                          "unknown",
-                                          "abstain"
+                                          "none",
+                                          "pass",
+                                          "inconc",
+                                          "fail",
+                                          "error"
                                         ]
                                       },
                                       "code": {
@@ -19404,7 +19950,7 @@
                                         "type": "string"
                                       },
                                       "reason": {
-                                        "description": "why the verdict is unknown: check error, timeout, missing input (V01 R[2])",
+                                        "description": "why the verdict is inconc, error, or none (V01 R[2])",
                                         "type": "string",
                                         "enum": [
                                           "no_check",
@@ -19441,12 +19987,11 @@
                                   "qualifier": {
                                     "type": "object",
                                     "properties": {
-                                      "nature": {
+                                      "epistemic": {
                                         "type": "string",
                                         "enum": [
-                                          "fact",
-                                          "judgment",
-                                          "unknown"
+                                          "verified",
+                                          "model_judgment"
                                         ]
                                       },
                                       "provenance": {
@@ -19555,7 +20100,7 @@
                                       }
                                     },
                                     "required": [
-                                      "nature",
+                                      "epistemic",
                                       "provenance",
                                       "marks"
                                     ],
@@ -19711,7 +20256,7 @@
                                 ],
                                 "additionalProperties": {}
                               },
-                              "description": "in display order: position, statement, nature and basis rank, qualifier, grounds, producer, resolution, validity"
+                              "description": "in display order: position, statement, epistemic and basis rank, qualifier, grounds, producer, resolution, validity"
                             }
                           },
                           "required": [
@@ -19824,6 +20369,74 @@
                         "maxLength": 8192,
                         "pattern": "^(?:rec:[0-9a-f]{64}(?:#(?:\\/(?:[^%~/#\\u0000-\\u0020\\u007F-\\u00A0\\u00AD\\u0600-\\u0605\\u061C\\u06DD\\u070F\\u0890-\\u0891\\u08E2\\u1680\\u180E\\u2000-\\u200F\\u2028-\\u202F\\u205F-\\u2064\\u2066-\\u206F\\u3000\\uFEFF\\uFFF9-\\uFFFB]|%[0-9A-F]{2}|~[01])*)+)?)$"
                       },
+                      "verdict_summary": {
+                        "type": "object",
+                        "properties": {
+                          "verdict": {
+                            "type": "string",
+                            "enum": [
+                              "none",
+                              "pass",
+                              "inconc",
+                              "fail",
+                              "error"
+                            ]
+                          },
+                          "counts": {
+                            "type": "object",
+                            "properties": {
+                              "none": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "pass": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "inconc": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "fail": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "error": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              }
+                            },
+                            "required": [
+                              "none",
+                              "pass",
+                              "inconc",
+                              "fail",
+                              "error"
+                            ],
+                            "additionalProperties": {}
+                          },
+                          "confirmed": {
+                            "type": "boolean"
+                          },
+                          "unconfirmed_judgments": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          }
+                        },
+                        "required": [
+                          "verdict",
+                          "counts",
+                          "confirmed",
+                          "unconfirmed_judgments"
+                        ],
+                        "additionalProperties": {}
+                      },
                       "requirements": {
                         "type": "array",
                         "items": {
@@ -19844,15 +20457,18 @@
                                         "type": "string",
                                         "const": "static"
                                       },
-                                      "terminal": {
+                                      "verdict": {
                                         "type": "string",
                                         "enum": [
+                                          "none",
                                           "pass",
-                                          "violation",
-                                          "judgment",
-                                          "unchecked",
-                                          "incomplete"
+                                          "inconc",
+                                          "fail",
+                                          "error"
                                         ]
+                                      },
+                                      "confirmed": {
+                                        "type": "boolean"
                                       },
                                       "missing": {
                                         "type": "string",
@@ -20199,7 +20815,7 @@
                                         }
                                       },
                                       "code": {
-                                        "description": "violation code; required for a static violation, optional for observed dynamic failure",
+                                        "description": "violation code; required for a static fail, optional for dynamic fail",
                                         "type": "string",
                                         "minLength": 1
                                       },
@@ -20211,7 +20827,7 @@
                                         ]
                                       },
                                       "reason": {
-                                        "description": "why; required when the terminal is unknown (unchecked, no verdict, not run) or incomplete",
+                                        "description": "why; required when the verdict is inconc or error",
                                         "type": "string",
                                         "enum": [
                                           "no_check",
@@ -20228,7 +20844,7 @@
                                         ]
                                       },
                                       "attribution": {
-                                        "description": "only on a non-pass terminal that misses the check contract's expected outcome, never on a judgment (V04)",
+                                        "description": "only on a non-pass verdict that misses the check contract's expected outcome (V04)",
                                         "type": "string",
                                         "enum": [
                                           "data_gap",
@@ -20238,26 +20854,57 @@
                                           "target_side",
                                           "unattributed"
                                         ]
+                                      },
+                                      "anomaly_code": {
+                                        "description": "IEEE 1044-2009 internal classification code paired 1-to-1 with attribution (V04)",
+                                        "type": "string",
+                                        "enum": [
+                                          "IEEE1044.SPEC.INCOMPLETE_INFO",
+                                          "IEEE1044.SPEC.DEFECT_CONFLICT",
+                                          "IEEE1044.PRODUCER.LOGIC_OR_SYNTAX",
+                                          "IEEE1044.INFRA.TRANSIENT_FAULT",
+                                          "IEEE1044.SUT.BEHAVIOR_ANOMALY",
+                                          "IEEE1044.INVESTIGATION.OPEN"
+                                        ]
+                                      },
+                                      "ieee1044_detail": {
+                                        "description": "Optional fine-grained IEEE 1044-2009 detail code under attribution (V04)",
+                                        "type": "string",
+                                        "enum": [
+                                          "SPEC_MISSING_DOC",
+                                          "SPEC_MISSING_ADDRESS",
+                                          "SPEC_AUTHOR_CONTRADICTION",
+                                          "PRODUCER_SYNTAX_REJECTED",
+                                          "PRODUCER_ASSERTION_MISMATCH",
+                                          "PRODUCER_CLEANUP_OMITTED",
+                                          "INFRA_TIMEOUT",
+                                          "INFRA_RUNNER_LOST",
+                                          "INFRA_RATE_LIMITED",
+                                          "SUT_UNEXPECTED_ERROR",
+                                          "SUT_VALUE_MISMATCH",
+                                          "OPEN_TRUNCATED_EVIDENCE",
+                                          "OPEN_MULTIPLE_HYPOTHESES"
+                                        ]
                                       }
                                     },
                                     "required": [
                                       "layer",
-                                      "terminal"
+                                      "verdict"
                                     ],
                                     "additionalProperties": {},
                                     "allOf": [
                                       {
                                         "if": {
                                           "properties": {
-                                            "terminal": {
+                                            "verdict": {
                                               "enum": [
-                                                "unchecked",
-                                                "incomplete"
+                                                "inconc",
+                                                "error"
                                               ]
                                             }
                                           },
                                           "required": [
-                                            "terminal"
+                                            "verdict"
                                           ]
                                         },
                                         "then": {
@@ -20282,15 +20929,18 @@
                                         "type": "string",
                                         "const": "dynamic"
                                       },
-                                      "terminal": {
+                                      "verdict": {
                                         "type": "string",
                                         "enum": [
+                                          "none",
                                           "pass",
+                                          "inconc",
                                           "fail",
-                                          "no_verdict",
-                                          "not_run",
-                                          "incomplete"
+                                          "error"
                                         ]
+                                      },
+                                      "confirmed": {
+                                        "type": "boolean"
                                       },
                                       "missing": {
                                         "type": "string",
@@ -20637,7 +21287,7 @@
                                         }
                                       },
                                       "code": {
-                                        "description": "violation code; required for a static violation, optional for observed dynamic failure",
+                                        "description": "violation code; required for a static fail, optional for dynamic fail",
                                         "type": "string",
                                         "minLength": 1
                                       },
@@ -20649,7 +21299,7 @@
                                         ]
                                       },
                                       "reason": {
-                                        "description": "why; required when the terminal is unknown (unchecked, no verdict, not run) or incomplete",
+                                        "description": "why; required when the verdict is inconc or error",
                                         "type": "string",
                                         "enum": [
                                           "no_check",
@@ -20666,7 +21316,7 @@
                                         ]
                                       },
                                       "attribution": {
-                                        "description": "only on a non-pass terminal that misses the check contract's expected outcome, never on a judgment (V04)",
+                                        "description": "only on a non-pass verdict that misses the check contract's expected outcome (V04)",
                                         "type": "string",
                                         "enum": [
                                           "data_gap",
@@ -20675,6 +21325,37 @@
                                           "transient",
                                           "target_side",
                                           "unattributed"
+                                        ]
+                                      },
+                                      "anomaly_code": {
+                                        "description": "IEEE 1044-2009 internal classification code paired 1-to-1 with attribution (V04)",
+                                        "type": "string",
+                                        "enum": [
+                                          "IEEE1044.SPEC.INCOMPLETE_INFO",
+                                          "IEEE1044.SPEC.DEFECT_CONFLICT",
+                                          "IEEE1044.PRODUCER.LOGIC_OR_SYNTAX",
+                                          "IEEE1044.INFRA.TRANSIENT_FAULT",
+                                          "IEEE1044.SUT.BEHAVIOR_ANOMALY",
+                                          "IEEE1044.INVESTIGATION.OPEN"
+                                        ]
+                                      },
+                                      "ieee1044_detail": {
+                                        "description": "Optional fine-grained IEEE 1044-2009 detail code under attribution (V04)",
+                                        "type": "string",
+                                        "enum": [
+                                          "SPEC_MISSING_DOC",
+                                          "SPEC_MISSING_ADDRESS",
+                                          "SPEC_AUTHOR_CONTRADICTION",
+                                          "PRODUCER_SYNTAX_REJECTED",
+                                          "PRODUCER_ASSERTION_MISMATCH",
+                                          "PRODUCER_CLEANUP_OMITTED",
+                                          "INFRA_TIMEOUT",
+                                          "INFRA_RUNNER_LOST",
+                                          "INFRA_RATE_LIMITED",
+                                          "SUT_UNEXPECTED_ERROR",
+                                          "SUT_VALUE_MISMATCH",
+                                          "OPEN_TRUNCATED_EVIDENCE",
+                                          "OPEN_MULTIPLE_HYPOTHESES"
                                         ]
                                       },
                                       "rounds": {
@@ -20687,14 +21368,14 @@
                                               "minimum": 1,
                                               "maximum": 9007199254740991
                                             },
-                                            "terminal": {
+                                            "verdict": {
                                               "type": "string",
                                               "enum": [
+                                                "none",
                                                 "pass",
+                                                "inconc",
                                                 "fail",
-                                                "no_verdict",
-                                                "not_run",
-                                                "incomplete"
+                                                "error"
                                               ]
                                             },
                                             "code": {
@@ -20711,7 +21392,7 @@
                                           },
                                           "required": [
                                             "round",
-                                            "terminal",
+                                            "verdict",
                                             "meets"
                                           ],
                                           "additionalProperties": {}
@@ -20726,16 +21407,16 @@
                                             "maximum": 9007199254740991,
                                             "description": "the frozen round count, whether or not every round ran"
                                           },
-                                          "by_terminal": {
+                                          "by_verdict": {
                                             "type": "object",
                                             "propertyNames": {
                                               "type": "string",
                                               "enum": [
+                                                "none",
                                                 "pass",
+                                                "inconc",
                                                 "fail",
-                                                "no_verdict",
-                                                "not_run",
-                                                "incomplete"
+                                                "error"
                                               ]
                                             },
                                             "additionalProperties": {
@@ -20744,11 +21425,11 @@
                                               "maximum": 9007199254740991
                                             },
                                             "required": [
+                                              "none",
                                               "pass",
+                                              "inconc",
                                               "fail",
-                                              "no_verdict",
-                                              "not_run",
-                                              "incomplete"
+                                              "error"
                                             ]
                                           },
                                           "early_stop": {
@@ -20760,7 +21441,7 @@
                                         },
                                         "required": [
                                           "count",
-                                          "by_terminal"
+                                          "by_verdict"
                                         ],
                                         "additionalProperties": {}
                                       },
@@ -20775,23 +21456,22 @@
                                     },
                                     "required": [
                                       "layer",
-                                      "terminal"
+                                      "verdict"
                                     ],
                                     "additionalProperties": {},
                                     "allOf": [
                                       {
                                         "if": {
                                           "properties": {
-                                            "terminal": {
+                                            "verdict": {
                                               "enum": [
-                                                "no_verdict",
-                                                "not_run",
-                                                "incomplete"
+                                                "inconc",
+                                                "error"
                                               ]
                                             }
                                           },
                                           "required": [
-                                            "terminal"
+                                            "verdict"
                                           ]
                                         },
                                         "then": {
@@ -20831,6 +21511,74 @@
                                 "independence_unknown"
                               ]
                             },
+                            "verdict_summary": {
+                              "type": "object",
+                              "properties": {
+                                "verdict": {
+                                  "type": "string",
+                                  "enum": [
+                                    "none",
+                                    "pass",
+                                    "inconc",
+                                    "fail",
+                                    "error"
+                                  ]
+                                },
+                                "counts": {
+                                  "type": "object",
+                                  "properties": {
+                                    "none": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 9007199254740991
+                                    },
+                                    "pass": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 9007199254740991
+                                    },
+                                    "inconc": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 9007199254740991
+                                    },
+                                    "fail": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 9007199254740991
+                                    },
+                                    "error": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 9007199254740991
+                                    }
+                                  },
+                                  "required": [
+                                    "none",
+                                    "pass",
+                                    "inconc",
+                                    "fail",
+                                    "error"
+                                  ],
+                                  "additionalProperties": {}
+                                },
+                                "confirmed": {
+                                  "type": "boolean"
+                                },
+                                "unconfirmed_judgments": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                }
+                              },
+                              "required": [
+                                "verdict",
+                                "counts",
+                                "confirmed",
+                                "unconfirmed_judgments"
+                              ],
+                              "additionalProperties": {}
+                            },
                             "claims": {
                               "type": "array",
                               "items": {
@@ -20859,10 +21607,11 @@
                                       "verdict": {
                                         "type": "string",
                                         "enum": [
-                                          "support",
-                                          "refute",
-                                          "unknown",
-                                          "abstain"
+                                          "none",
+                                          "pass",
+                                          "inconc",
+                                          "fail",
+                                          "error"
                                         ]
                                       },
                                       "code": {
@@ -20870,7 +21619,7 @@
                                         "type": "string"
                                       },
                                       "reason": {
-                                        "description": "why the verdict is unknown: check error, timeout, missing input (V01 R[2])",
+                                        "description": "why the verdict is inconc, error, or none (V01 R[2])",
                                         "type": "string",
                                         "enum": [
                                           "no_check",
@@ -20907,12 +21656,11 @@
                                   "qualifier": {
                                     "type": "object",
                                     "properties": {
-                                      "nature": {
+                                      "epistemic": {
                                         "type": "string",
                                         "enum": [
-                                          "fact",
-                                          "judgment",
-                                          "unknown"
+                                          "verified",
+                                          "model_judgment"
                                         ]
                                       },
                                       "provenance": {
@@ -21021,7 +21769,7 @@
                                       }
                                     },
                                     "required": [
-                                      "nature",
+                                      "epistemic",
                                       "provenance",
                                       "marks"
                                     ],
@@ -21177,7 +21925,7 @@
                                 ],
                                 "additionalProperties": {}
                               },
-                              "description": "in display order: position, statement, nature and basis rank, qualifier, grounds, producer, resolution, validity"
+                              "description": "in display order: position, statement, epistemic and basis rank, qualifier, grounds, producer, resolution, validity"
                             }
                           },
                           "required": [
@@ -21200,7 +21948,7 @@
                     "additionalProperties": {}
                   }
                 },
-                "incomplete": {
+                "pending": {
                   "type": "array",
                   "items": {
                     "type": "object",
@@ -21282,13 +22030,81 @@
                           "budget_exhausted",
                           "integrity_unproven"
                         ],
-                        "description": "why the item is not complete, for example not_covered or declared_skip (V05 F[3])"
+                        "description": "why the item is awaiting completion, for example not_covered or declared_skip (V05 F[3])"
                       },
                       "carried_over": {
                         "description": "the predecessor run fragment this item was carried over from; set only after the Hub checked that the item and the cited content are unchanged (C08 R[4])",
                         "type": "string",
                         "maxLength": 8192,
                         "pattern": "^(?:rec:[0-9a-f]{64}(?:#(?:\\/(?:[^%~/#\\u0000-\\u0020\\u007F-\\u00A0\\u00AD\\u0600-\\u0605\\u061C\\u06DD\\u070F\\u0890-\\u0891\\u08E2\\u1680\\u180E\\u2000-\\u200F\\u2028-\\u202F\\u205F-\\u2064\\u2066-\\u206F\\u3000\\uFEFF\\uFFF9-\\uFFFB]|%[0-9A-F]{2}|~[01])*)+)?)$"
+                      },
+                      "verdict_summary": {
+                        "type": "object",
+                        "properties": {
+                          "verdict": {
+                            "type": "string",
+                            "enum": [
+                              "none",
+                              "pass",
+                              "inconc",
+                              "fail",
+                              "error"
+                            ]
+                          },
+                          "counts": {
+                            "type": "object",
+                            "properties": {
+                              "none": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "pass": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "inconc": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "fail": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "error": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              }
+                            },
+                            "required": [
+                              "none",
+                              "pass",
+                              "inconc",
+                              "fail",
+                              "error"
+                            ],
+                            "additionalProperties": {}
+                          },
+                          "confirmed": {
+                            "type": "boolean"
+                          },
+                          "unconfirmed_judgments": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          }
+                        },
+                        "required": [
+                          "verdict",
+                          "counts",
+                          "confirmed",
+                          "unconfirmed_judgments"
+                        ],
+                        "additionalProperties": {}
                       },
                       "requirements": {
                         "type": "array",
@@ -21310,15 +22126,18 @@
                                         "type": "string",
                                         "const": "static"
                                       },
-                                      "terminal": {
+                                      "verdict": {
                                         "type": "string",
                                         "enum": [
+                                          "none",
                                           "pass",
-                                          "violation",
-                                          "judgment",
-                                          "unchecked",
-                                          "incomplete"
+                                          "inconc",
+                                          "fail",
+                                          "error"
                                         ]
+                                      },
+                                      "confirmed": {
+                                        "type": "boolean"
                                       },
                                       "missing": {
                                         "type": "string",
@@ -21665,7 +22484,7 @@
                                         }
                                       },
                                       "code": {
-                                        "description": "violation code; required for a static violation, optional for observed dynamic failure",
+                                        "description": "violation code; required for a static fail, optional for dynamic fail",
                                         "type": "string",
                                         "minLength": 1
                                       },
@@ -21677,7 +22496,7 @@
                                         ]
                                       },
                                       "reason": {
-                                        "description": "why; required when the terminal is unknown (unchecked, no verdict, not run) or incomplete",
+                                        "description": "why; required when the verdict is inconc or error",
                                         "type": "string",
                                         "enum": [
                                           "no_check",
@@ -21694,7 +22513,7 @@
                                         ]
                                       },
                                       "attribution": {
-                                        "description": "only on a non-pass terminal that misses the check contract's expected outcome, never on a judgment (V04)",
+                                        "description": "only on a non-pass verdict that misses the check contract's expected outcome (V04)",
                                         "type": "string",
                                         "enum": [
                                           "data_gap",
@@ -21704,26 +22523,57 @@
                                           "target_side",
                                           "unattributed"
                                         ]
+                                      },
+                                      "anomaly_code": {
+                                        "description": "IEEE 1044-2009 internal classification code paired 1-to-1 with attribution (V04)",
+                                        "type": "string",
+                                        "enum": [
+                                          "IEEE1044.SPEC.INCOMPLETE_INFO",
+                                          "IEEE1044.SPEC.DEFECT_CONFLICT",
+                                          "IEEE1044.PRODUCER.LOGIC_OR_SYNTAX",
+                                          "IEEE1044.INFRA.TRANSIENT_FAULT",
+                                          "IEEE1044.SUT.BEHAVIOR_ANOMALY",
+                                          "IEEE1044.INVESTIGATION.OPEN"
+                                        ]
+                                      },
+                                      "ieee1044_detail": {
+                                        "description": "Optional fine-grained IEEE 1044-2009 detail code under attribution (V04)",
+                                        "type": "string",
+                                        "enum": [
+                                          "SPEC_MISSING_DOC",
+                                          "SPEC_MISSING_ADDRESS",
+                                          "SPEC_AUTHOR_CONTRADICTION",
+                                          "PRODUCER_SYNTAX_REJECTED",
+                                          "PRODUCER_ASSERTION_MISMATCH",
+                                          "PRODUCER_CLEANUP_OMITTED",
+                                          "INFRA_TIMEOUT",
+                                          "INFRA_RUNNER_LOST",
+                                          "INFRA_RATE_LIMITED",
+                                          "SUT_UNEXPECTED_ERROR",
+                                          "SUT_VALUE_MISMATCH",
+                                          "OPEN_TRUNCATED_EVIDENCE",
+                                          "OPEN_MULTIPLE_HYPOTHESES"
+                                        ]
                                       }
                                     },
                                     "required": [
                                       "layer",
-                                      "terminal"
+                                      "verdict"
                                     ],
                                     "additionalProperties": {},
                                     "allOf": [
                                       {
                                         "if": {
                                           "properties": {
-                                            "terminal": {
+                                            "verdict": {
                                               "enum": [
-                                                "unchecked",
-                                                "incomplete"
+                                                "inconc",
+                                                "error"
                                               ]
                                             }
                                           },
                                           "required": [
-                                            "terminal"
+                                            "verdict"
                                           ]
                                         },
                                         "then": {
@@ -21748,15 +22598,18 @@
                                         "type": "string",
                                         "const": "dynamic"
                                       },
-                                      "terminal": {
+                                      "verdict": {
                                         "type": "string",
                                         "enum": [
+                                          "none",
                                           "pass",
+                                          "inconc",
                                           "fail",
-                                          "no_verdict",
-                                          "not_run",
-                                          "incomplete"
+                                          "error"
                                         ]
+                                      },
+                                      "confirmed": {
+                                        "type": "boolean"
                                       },
                                       "missing": {
                                         "type": "string",
@@ -22103,7 +22956,7 @@
                                         }
                                       },
                                       "code": {
-                                        "description": "violation code; required for a static violation, optional for observed dynamic failure",
+                                        "description": "violation code; required for a static fail, optional for dynamic fail",
                                         "type": "string",
                                         "minLength": 1
                                       },
@@ -22115,7 +22968,7 @@
                                         ]
                                       },
                                       "reason": {
-                                        "description": "why; required when the terminal is unknown (unchecked, no verdict, not run) or incomplete",
+                                        "description": "why; required when the verdict is inconc or error",
                                         "type": "string",
                                         "enum": [
                                           "no_check",
@@ -22132,7 +22985,7 @@
                                         ]
                                       },
                                       "attribution": {
-                                        "description": "only on a non-pass terminal that misses the check contract's expected outcome, never on a judgment (V04)",
+                                        "description": "only on a non-pass verdict that misses the check contract's expected outcome (V04)",
                                         "type": "string",
                                         "enum": [
                                           "data_gap",
@@ -22141,6 +22994,37 @@
                                           "transient",
                                           "target_side",
                                           "unattributed"
+                                        ]
+                                      },
+                                      "anomaly_code": {
+                                        "description": "IEEE 1044-2009 internal classification code paired 1-to-1 with attribution (V04)",
+                                        "type": "string",
+                                        "enum": [
+                                          "IEEE1044.SPEC.INCOMPLETE_INFO",
+                                          "IEEE1044.SPEC.DEFECT_CONFLICT",
+                                          "IEEE1044.PRODUCER.LOGIC_OR_SYNTAX",
+                                          "IEEE1044.INFRA.TRANSIENT_FAULT",
+                                          "IEEE1044.SUT.BEHAVIOR_ANOMALY",
+                                          "IEEE1044.INVESTIGATION.OPEN"
+                                        ]
+                                      },
+                                      "ieee1044_detail": {
+                                        "description": "Optional fine-grained IEEE 1044-2009 detail code under attribution (V04)",
+                                        "type": "string",
+                                        "enum": [
+                                          "SPEC_MISSING_DOC",
+                                          "SPEC_MISSING_ADDRESS",
+                                          "SPEC_AUTHOR_CONTRADICTION",
+                                          "PRODUCER_SYNTAX_REJECTED",
+                                          "PRODUCER_ASSERTION_MISMATCH",
+                                          "PRODUCER_CLEANUP_OMITTED",
+                                          "INFRA_TIMEOUT",
+                                          "INFRA_RUNNER_LOST",
+                                          "INFRA_RATE_LIMITED",
+                                          "SUT_UNEXPECTED_ERROR",
+                                          "SUT_VALUE_MISMATCH",
+                                          "OPEN_TRUNCATED_EVIDENCE",
+                                          "OPEN_MULTIPLE_HYPOTHESES"
                                         ]
                                       },
                                       "rounds": {
@@ -22153,14 +23037,14 @@
                                               "minimum": 1,
                                               "maximum": 9007199254740991
                                             },
-                                            "terminal": {
+                                            "verdict": {
                                               "type": "string",
                                               "enum": [
+                                                "none",
                                                 "pass",
+                                                "inconc",
                                                 "fail",
-                                                "no_verdict",
-                                                "not_run",
-                                                "incomplete"
+                                                "error"
                                               ]
                                             },
                                             "code": {
@@ -22177,7 +23061,7 @@
                                           },
                                           "required": [
                                             "round",
-                                            "terminal",
+                                            "verdict",
                                             "meets"
                                           ],
                                           "additionalProperties": {}
@@ -22192,16 +23076,16 @@
                                             "maximum": 9007199254740991,
                                             "description": "the frozen round count, whether or not every round ran"
                                           },
-                                          "by_terminal": {
+                                          "by_verdict": {
                                             "type": "object",
                                             "propertyNames": {
                                               "type": "string",
                                               "enum": [
+                                                "none",
                                                 "pass",
+                                                "inconc",
                                                 "fail",
-                                                "no_verdict",
-                                                "not_run",
-                                                "incomplete"
+                                                "error"
                                               ]
                                             },
                                             "additionalProperties": {
@@ -22210,11 +23094,11 @@
                                               "maximum": 9007199254740991
                                             },
                                             "required": [
+                                              "none",
                                               "pass",
+                                              "inconc",
                                               "fail",
-                                              "no_verdict",
-                                              "not_run",
-                                              "incomplete"
+                                              "error"
                                             ]
                                           },
                                           "early_stop": {
@@ -22226,7 +23110,7 @@
                                         },
                                         "required": [
                                           "count",
-                                          "by_terminal"
+                                          "by_verdict"
                                         ],
                                         "additionalProperties": {}
                                       },
@@ -22241,23 +23125,22 @@
                                     },
                                     "required": [
                                       "layer",
-                                      "terminal"
+                                      "verdict"
                                     ],
                                     "additionalProperties": {},
                                     "allOf": [
                                       {
                                         "if": {
                                           "properties": {
-                                            "terminal": {
+                                            "verdict": {
                                               "enum": [
-                                                "no_verdict",
-                                                "not_run",
-                                                "incomplete"
+                                                "inconc",
+                                                "error"
                                               ]
                                             }
                                           },
                                           "required": [
-                                            "terminal"
+                                            "verdict"
                                           ]
                                         },
                                         "then": {
@@ -22297,6 +23180,74 @@
                                 "independence_unknown"
                               ]
                             },
+                            "verdict_summary": {
+                              "type": "object",
+                              "properties": {
+                                "verdict": {
+                                  "type": "string",
+                                  "enum": [
+                                    "none",
+                                    "pass",
+                                    "inconc",
+                                    "fail",
+                                    "error"
+                                  ]
+                                },
+                                "counts": {
+                                  "type": "object",
+                                  "properties": {
+                                    "none": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 9007199254740991
+                                    },
+                                    "pass": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 9007199254740991
+                                    },
+                                    "inconc": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 9007199254740991
+                                    },
+                                    "fail": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 9007199254740991
+                                    },
+                                    "error": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 9007199254740991
+                                    }
+                                  },
+                                  "required": [
+                                    "none",
+                                    "pass",
+                                    "inconc",
+                                    "fail",
+                                    "error"
+                                  ],
+                                  "additionalProperties": {}
+                                },
+                                "confirmed": {
+                                  "type": "boolean"
+                                },
+                                "unconfirmed_judgments": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                }
+                              },
+                              "required": [
+                                "verdict",
+                                "counts",
+                                "confirmed",
+                                "unconfirmed_judgments"
+                              ],
+                              "additionalProperties": {}
+                            },
                             "claims": {
                               "type": "array",
                               "items": {
@@ -22325,10 +23276,11 @@
                                       "verdict": {
                                         "type": "string",
                                         "enum": [
-                                          "support",
-                                          "refute",
-                                          "unknown",
-                                          "abstain"
+                                          "none",
+                                          "pass",
+                                          "inconc",
+                                          "fail",
+                                          "error"
                                         ]
                                       },
                                       "code": {
@@ -22336,7 +23288,7 @@
                                         "type": "string"
                                       },
                                       "reason": {
-                                        "description": "why the verdict is unknown: check error, timeout, missing input (V01 R[2])",
+                                        "description": "why the verdict is inconc, error, or none (V01 R[2])",
                                         "type": "string",
                                         "enum": [
                                           "no_check",
@@ -22373,12 +23325,11 @@
                                   "qualifier": {
                                     "type": "object",
                                     "properties": {
-                                      "nature": {
+                                      "epistemic": {
                                         "type": "string",
                                         "enum": [
-                                          "fact",
-                                          "judgment",
-                                          "unknown"
+                                          "verified",
+                                          "model_judgment"
                                         ]
                                       },
                                       "provenance": {
@@ -22487,7 +23438,7 @@
                                       }
                                     },
                                     "required": [
-                                      "nature",
+                                      "epistemic",
                                       "provenance",
                                       "marks"
                                     ],
@@ -22643,7 +23594,7 @@
                                 ],
                                 "additionalProperties": {}
                               },
-                              "description": "in display order: position, statement, nature and basis rank, qualifier, grounds, producer, resolution, validity"
+                              "description": "in display order: position, statement, epistemic and basis rank, qualifier, grounds, producer, resolution, validity"
                             }
                           },
                           "required": [
@@ -22668,10 +23619,10 @@
                 }
               },
               "required": [
-                "delivered",
+                "accepted",
                 "rejected",
                 "quarantined",
-                "incomplete"
+                "pending"
               ],
               "additionalProperties": {}
             },
@@ -22703,10 +23654,11 @@
                       "verdict": {
                         "type": "string",
                         "enum": [
-                          "support",
-                          "refute",
-                          "unknown",
-                          "abstain"
+                          "none",
+                          "pass",
+                          "inconc",
+                          "fail",
+                          "error"
                         ]
                       },
                       "code": {
@@ -22714,7 +23666,7 @@
                         "type": "string"
                       },
                       "reason": {
-                        "description": "why the verdict is unknown: check error, timeout, missing input (V01 R[2])",
+                        "description": "why the verdict is inconc, error, or none (V01 R[2])",
                         "type": "string",
                         "enum": [
                           "no_check",
@@ -22751,12 +23703,11 @@
                   "qualifier": {
                     "type": "object",
                     "properties": {
-                      "nature": {
+                      "epistemic": {
                         "type": "string",
                         "enum": [
-                          "fact",
-                          "judgment",
-                          "unknown"
+                          "verified",
+                          "model_judgment"
                         ]
                       },
                       "provenance": {
@@ -22865,7 +23816,7 @@
                       }
                     },
                     "required": [
-                      "nature",
+                      "epistemic",
                       "provenance",
                       "marks"
                     ],
@@ -23021,7 +23972,75 @@
                 ],
                 "additionalProperties": {}
               },
-              "description": "claims over several items, listed apart and not counted in any partition"
+              "description": "claims over several items, listed apart and not counted in any disposition"
+            },
+            "verdict_summary": {
+              "type": "object",
+              "properties": {
+                "verdict": {
+                  "type": "string",
+                  "enum": [
+                    "none",
+                    "pass",
+                    "inconc",
+                    "fail",
+                    "error"
+                  ]
+                },
+                "counts": {
+                  "type": "object",
+                  "properties": {
+                    "none": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "pass": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "inconc": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "fail": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "error": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "none",
+                    "pass",
+                    "inconc",
+                    "fail",
+                    "error"
+                  ],
+                  "additionalProperties": {}
+                },
+                "confirmed": {
+                  "type": "boolean"
+                },
+                "unconfirmed_judgments": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "verdict",
+                "counts",
+                "confirmed",
+                "unconfirmed_judgments"
+              ],
+              "additionalProperties": {}
             },
             "coverage": {
               "type": "object",
@@ -23230,7 +24249,7 @@
           "description": "Counts derived from result.partitions, only when the submission was accepted",
           "type": "object",
           "properties": {
-            "delivered": {
+            "accepted": {
               "type": "integer",
               "minimum": 0,
               "maximum": 9007199254740991
@@ -23245,7 +24264,7 @@
               "minimum": 0,
               "maximum": 9007199254740991
             },
-            "incomplete": {
+            "pending": {
               "type": "integer",
               "minimum": 0,
               "maximum": 9007199254740991
@@ -23254,20 +24273,20 @@
               "type": "integer",
               "minimum": 0,
               "maximum": 9007199254740991,
-              "description": "items with at least one layer terminal that is unknown: unchecked, no verdict or not run (V03 R[4])"
+              "description": "items with at least one layer verdict that is inconc, error, or none (V03 R[4])"
             },
             "pending_unknown": {
-              "description": "Additional count, not a partition: items whose layers retain unresolved unknown gaps beside their primary terminal",
+              "description": "Additional count, not a disposition: items whose layers retain unresolved unknown gaps beside their primary verdict",
               "type": "integer",
               "minimum": 0,
               "maximum": 9007199254740991
             }
           },
           "required": [
-            "delivered",
+            "accepted",
             "rejected",
             "quarantined",
-            "incomplete",
+            "pending",
             "unknown"
           ],
           "additionalProperties": {}

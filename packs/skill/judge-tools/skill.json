@@ -1,0 +1,11 @@
+{
+  "schema": "skill@1",
+  "parsers": [],
+  "modules": [
+    {
+      "id": "judgment",
+      "title": "统一模型判断与标定统计",
+      "family": "题型与记录形状对齐 hub/jev，强制未标定题型只作参考，计算命中/漏报/误报与 Cohen's κ"
+    }
+  ]
+}

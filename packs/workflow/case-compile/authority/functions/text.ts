@@ -8,6 +8,15 @@ export function isRecord(value: unknown): value is { [key: string]: unknown } {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+const OBJECT_REF = /^[^@\s]+@([0-9a-f]{64})$/;
+export function objectRefSha256(ref: unknown): string | null {
+  return typeof ref === 'string' ? (OBJECT_REF.exec(ref)?.[1] ?? null) : null;
+}
+export function readObjectByRef(objects: unknown, ref: unknown): unknown {
+  const sha = objectRefSha256(ref);
+  return sha !== null && isRecord(objects) && Object.hasOwn(objects, sha) ? objects[sha] : undefined;
+}
+
 export function sealed(value: unknown): unknown {
   return value === undefined || value === null ? value : { sealed: JSON.stringify(value) };
 }
@@ -76,7 +85,7 @@ export function refusal(code: string, message: string, fix: string, warnings: Pa
 export interface Outcome {
   judgment_sources?:string[];
   missing?: string;
-  verdict: Extract<Verdict, 'support' | 'refute' | 'unknown'>;
+  verdict: Extract<Verdict, 'pass' | 'fail' | 'inconc' | 'error'>;
   code?: string;
   statement: string;
   grounds: string[];

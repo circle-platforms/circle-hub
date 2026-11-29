@@ -6,7 +6,12 @@ import { SYNTHETIC_CONSOLE_PASSWORD, createTestServer, testConsoleCredentials, t
 import { createCommandBridge } from './command-bridge.ts';
 import { handleConsole, type ConsoleOptions } from './console/index.ts';
 import { SessionStore } from './console/session.ts';
-import { JobStore } from './console/manage.ts';
+import { completeSetup, JobStore } from './console/manage.ts';
+import { setupPage } from './console/login-pages.ts';
+import { issueSetupCode } from './setup-code.ts';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { PackStaging } from './console/staging.ts';
 import { startPostgres, type TemporaryPostgres } from '../testing/postgres.ts';
 let server: TestServer;
@@ -170,4 +175,123 @@ test('username failures lock a source for every account and an account from ever
   assert.equal((await loginPeer('192.0.2.13',{username:'合成跨来源失败账户',password:'invalid'})).status,429,'switching sources does not bypass an account lock');
   assert.equal((await loginPeer('192.0.2.12',admin)).status,303,'an account lock does not lock its source for another account');
   assert.equal((await loginPeer('192.0.2.13',admin)).status,303,'nor another account on any source');
+});
+
+test('console password change and setup display NIST rules and enforce all 4 rules while accepting lowercase passphrases', async () => {
+  const initial = 'synthetic-init-passphrase';
+  const user = await server.records.principals.createUser(server.admin.principal, '合成弱口令测试员', 'user', { password: initial, mustChange: true });
+  const signed = await login({ username: user.name, password: initial });
+  assert.equal(signed.status, 303);
+  const session = cookie(signed, 'circle_hub_session');
+
+  const page = await send('/console/password', 'GET', undefined, session);
+  assert.equal(page.status, 200);
+  assert.match(page.body, /长度 12 至 256 个字符，不含控制字符/);
+  assert.match(page.body, /不能全部为同一字符/);
+  assert.match(page.body, /不能包含当前用户名/);
+  assert.match(page.body, /不能使用常见弱密码/);
+
+  for (const [weak, expected] of [
+    ['aaaaaaaaaaaa', /同一个字符/],
+    ['abcdefghijkl', /连续字符序列/],
+    ['合成弱口令测试员-pass-99', /当前用户名/],
+    ['qwertyuiop12', /常见/],
+  ] as const) {
+    const form = await send('/console/password', 'GET', undefined, session);
+    const res = await send('/console/password', 'POST', { current: initial, password: weak, confirm: weak, csrf: csrf(form.body) }, session);
+    assert.equal(res.status, 400, weak);
+    assert.match(res.body, expected, weak);
+  }
+  const latestForm = await send('/console/password', 'GET', undefined, session);
+  const ok = await send('/console/password', 'POST', { current: initial, password: 'maple lantern river stone', confirm: 'maple lantern river stone', csrf: csrf(latestForm.body) }, session);
+  assert.equal(ok.status, 200, 'all-lowercase 12+ character passphrase is accepted without forced character classes');
+  assert.match(ok.body, /密码已修改/);
+
+  // Service-name rule verified on a fresh account so rate limit (5 attempts) is exercised separately.
+  const second = await server.records.principals.createUser(server.admin.principal, '合成弱口令次席', 'user', { password: initial, mustChange: true });
+  const secondSession = cookie(await login({ username: second.name, password: initial }), 'circle_hub_session');
+  const secondForm = await send('/console/password', 'GET', undefined, secondSession);
+  const serviceRefused = await send('/console/password', 'POST', { current: initial, password: 'my-circle-hub-99', confirm: 'my-circle-hub-99', csrf: csrf(secondForm.body) }, secondSession);
+  assert.equal(serviceRefused.status, 400);
+  assert.match(serviceRefused.body, /circle-hub/);
+
+  // /console/setup displays rules and refuses weak supplied admin passwords while keeping empty optional.
+  const dir = await mkdtemp(join(tmpdir(), 'circle-hub-setup-policy-'));
+  try {
+    const setupCode = await issueSetupCode(dir);
+    let bootstrapCalled = 0;
+    const emptyPrincipals = {
+      list: async () => [],
+      bootstrapAdmin: async () => { bootstrapCalled++; return { user: { name: 'admin' }, token: { token: 't' } }; },
+    };
+    const bad = await completeSetup(dir, emptyPrincipals, { get: (k) => ({ code: setupCode, name: 'alice', password: 'password1234' }[k] ?? '') });
+    assert.deepEqual(bad.ok, false);
+    if (!bad.ok) { assert.equal(bad.status, 400); assert.match(bad.message, /常见/); }
+    const userInPass = await completeSetup(dir, emptyPrincipals, { get: (k) => ({ code: setupCode, name: 'alice', password: 'alice-secret-phrase' }[k] ?? '') });
+    assert.deepEqual(userInPass.ok, false);
+    if (!userInPass.ok) { assert.equal(userInPass.status, 400); assert.match(userInPass.message, /当前用户名/); }
+    assert.equal(bootstrapCalled, 0);
+    let renderedBody = '';
+    const fakeResponse = { setHeader() {}, writeHead() {}, end(body?: string) { renderedBody = body ?? ''; } } as unknown as import('node:http').ServerResponse;
+    await setupPage({ deps: { records: { principals: emptyPrincipals } }, sessions: new SessionStore(), secureRequest: () => false, ownOrigins: () => new Set(), jobs: new JobStore(), staging: new PackStaging(), log: () => {} } as unknown as ConsoleOptions, fakeResponse, 200, null, false);
+    assert.match(renderedBody, /不能全部为同一字符/);
+    assert.match(renderedBody, /不能使用常见弱密码/);
+    const { wordingProblems } = await import('./console/testing-wording.ts');
+    assert.deepEqual(wordingProblems(renderedBody), []);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('disabled account with correct password answers 403 disabled notice without clearing attempts while wrong password, deleted account and Bearer remain generic', async () => {
+  const { randomUUID } = await import('node:crypto');
+  const { wordingProblems } = await import('./console/testing-wording.ts');
+  const password = 'disabled-check-passphrase';
+  const disabledUser = await server.records.principals.createUser(server.admin.principal, '合成停用登录账户', 'user', { password, mustChange: false });
+  const bearer = await server.records.principals.issueToken(server.admin.principal, disabledUser.id, '合成停用客户端');
+  await server.records.principals.setDisabled(server.admin.principal, disabledUser.id, true);
+
+  // Bearer auth remains neutral (401 on /mcp, null on authenticate).
+  assert.equal(await server.records.principals.authenticate('Bearer ' + bearer.token), null);
+  const mcpReply = await new Promise<Reply>((resolve, reject) => {
+    const req = request(new URL('/mcp', server.url), {
+      method: 'POST',
+      headers: { authorization: 'Bearer ' + bearer.token, 'content-type': 'application/json' },
+    }, (res) => {
+      let body = '';
+      res.setEncoding('utf8');
+      res.on('data', (chunk) => body += chunk);
+      res.on('end', () => resolve({ status: res.statusCode!, body, headers: res.headers }));
+    });
+    req.on('error', reject);
+    req.end(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }));
+  });
+  assert.equal(mcpReply.status, 401);
+
+  // Wrong password on disabled account stays generic 401 (does not disclose disabled status).
+  const wrong = await login({ username: disabledUser.name, password: 'synthetic-wrong-passphrase' });
+  assert.equal(wrong.status, 401);
+  assert.match(wrong.body, /用户名或密码无效/);
+  assert.doesNotMatch(wrong.body, /已停用/);
+  assert.equal(cookie(wrong, 'circle_hub_session'), '');
+
+  // Correct password on disabled non-deleted account explains disabled status (HTTP 403) and keeps failure attempts un-cleared.
+  for (let i = 0; i < 4; i++) {
+    const res = await login({ username: disabledUser.name, password });
+    assert.equal(res.status, 403, `attempt ${i + 2}`);
+    assert.ok(res.body.includes('无权限：这个账号已停用。请联系管理员。'));
+    assert.equal(cookie(res, 'circle_hub_session'), '');
+    if (i === 0) assert.deepEqual(wordingProblems(res.body), []);
+  }
+  const throttled = await login({ username: disabledUser.name, password });
+  assert.equal(throttled.status, 429, 'rate limit still locks after 5 attempts even when disabled account submits matching password');
+
+  // Deleted account always stays generic 401 even with matching password.
+  const deletedUser = await server.records.principals.createUser(server.admin.principal, '合成已删登录账户', 'user', { password, mustChange: false });
+  const preview = await server.records.memberDeletions!.preview(server.admin.principal, deletedUser.id);
+  await server.records.memberDeletions!.prepare(server.admin.principal, { ...preview, operation_id: randomUUID() });
+  const deletedReply = await login({ username: deletedUser.name, password });
+  assert.equal(deletedReply.status, 401);
+  assert.match(deletedReply.body, /用户名或密码无效/);
+  assert.doesNotMatch(deletedReply.body, /已停用/);
 });

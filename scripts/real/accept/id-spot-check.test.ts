@@ -7,7 +7,7 @@ import { main, sampleIds } from './id-spot-check.ts';
 import { fileURLToPath } from 'node:url';
 
 const data = { requirements: ['870001', '870002', '870001'], defects: ['880001'], unclassified: ['890001', '890002'] };
-const raw = { partitions: { delivered: [{ item: '950801', requirements: [{ requirement: 'location', claims: [{ statement: { data } }] }] }] } };
+const raw = { partitions: { accepted: [{ item: '950801', requirements: [{ requirement: 'location', claims: [{ statement: { data } }] }] }] } };
 function world(t: { after(fn: () => void): void }) {
   const root = mkdtempSync(join(tmpdir(), 'gold-location-spot-')); t.after(() => rmSync(root, { recursive: true, force: true }));
   const results = join(root, 'results'); mkdirSync(results); mkdirSync(join(results, 'runs'));
@@ -61,7 +61,7 @@ test('incomplete ID facts produce no sample and record the exact missing field a
   const w = world(t);
   const file = join(w.results, 'runs/000001.get_nodes.json'), capture = JSON.parse(readFileSync(file, 'utf8'));
   const result = JSON.parse(capture.response.structured.content.text);
-  delete result.partitions.delivered[0].requirements[0].claims[0].statement.data.unclassified;
+  delete result.partitions.accepted[0].requirements[0].claims[0].statement.data.unclassified;
   capture.response.structured.content.text = JSON.stringify(result); writeFileSync(file, JSON.stringify(capture));
   assert.equal(await main(['sample', '--results', w.results, '--record', w.record], () => {}), 2);
   const record = JSON.parse(readFileSync(w.record, 'utf8'));

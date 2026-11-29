@@ -16,7 +16,7 @@
             "池管理"
           ],
           "title": "设置池 c2 的探测间隔",
-          "draft_partition": "delivered",
+          "draft_partition": "accepted",
           "draft_findings": [],
           "draft_level": {
             "reference": "rec:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb#/cross_item/3",
@@ -31,7 +31,7 @@
     ],
     "cross_item": [
       {
-        "nature": "judgment",
+        "epistemic": "model_judgment",
         "statement": "结论 PASS",
         "grounds": [
           "src:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee/markdown@1/s/interval"
@@ -43,7 +43,7 @@
   },
   "expect": [
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "case-review-verify.pass_without_evidence",
       "item": "sample:c2"
     }

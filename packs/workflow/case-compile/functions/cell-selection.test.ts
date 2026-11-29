@@ -20,7 +20,7 @@ function recipe(){const f=cellFixture();return {...f,slots:cellPlan(),plan_run:'
 test('selection lowers readable multiple-equality arguments and roundtrips G H and I',()=>{
  const input=recipe(),parsed=readSlots(input.slots);assert.ok(parsed.ok,JSON.stringify(parsed));if(!parsed.ok)return;
  assert.deepEqual(typedAuthorityGaps(input.contract,input.profile,parsed.slots,undefined,input.catalog,[],input.manifest_sha256),[]);
- assert.ok(checkAddresses(input.subject(input.slots)).every(outcome=>outcome.verdict==='support'));
+ assert.ok(checkAddresses(input.subject(input.slots)).every(outcome=>outcome.verdict==='pass'));
  const selected=parsed.slots.steps[1];assert.deepEqual(selected.args,['{}','where 1=node-a','where 2=ready']);assert.deepEqual(selected.keywords,{separator:'|',columns:3,column:3,format:'delimited',header:0,row:0});
  assert.equal(selected.input_register,'source_text');assert.equal(selected.save_as,'selected');assert.equal(selected.output,undefined);assert.equal(blockMeta(parsed.slots)!.registers.get('selected')!.cell,true);
  const read=readWorkbook(coreModel(generateWorkbook(input)),input);assert.ok(read.ok,JSON.stringify(read));if(!read.ok)return;
@@ -60,10 +60,10 @@ test('command templates preserve dynamic references without inventing concrete i
  const input=recipe(),parsed=readSlots(input.slots);assert.ok(parsed.ok);if(!parsed.ok)return;
  const resolved=planCommands(input.contract,input.profile,parsed.slots,input.catalog);assert.deepEqual(resolved.problems,[]);assert.equal(resolved.templates.length,1);
  const template=resolved.templates[0];assert.equal(template.path,'/commands/demo/set');assert.equal(template.parameters[0].parsed.kind,'runtime_cell');assert.equal('value'in template.parameters[0].parsed,false);assert.ok(!resolved.identities.some(identity=>identity.path===template.path));
- const staticSlot=structuredClone(input.slots);delete staticSlot.blocks[2].input_register;const missing=readSlots(staticSlot);assert.ok(missing.ok);if(missing.ok)assert.ok(typedAuthorityGaps(input.contract,input.profile,missing.slots,undefined,input.catalog).some(gap=>gap.verdict==='refute'));
+ const staticSlot=structuredClone(input.slots);delete staticSlot.blocks[2].input_register;const missing=readSlots(staticSlot);assert.ok(missing.ok);if(missing.ok)assert.ok(typedAuthorityGaps(input.contract,input.profile,missing.slots,undefined,input.catalog).some(gap=>gap.verdict==='fail'));
 });
 test('template methods still require frozen cell capabilities and exact method registration',()=>{
- const input=recipe();for(const field of ['cell_inputs','cell_methods']){const doc=structuredClone(input.contractDoc) as any;delete doc.runtime.block_model[field];const contract=signTypedRuntime(doc);const subject=input.subject(input.slots,{contract,profile:{...input.profileDoc,runtime:{...input.profileDoc.runtime }}});assert.ok(checkContractShape(subject).some(outcome=>outcome.verdict==='unknown'));}
+ const input=recipe();for(const field of ['cell_inputs','cell_methods']){const doc=structuredClone(input.contractDoc) as any;delete doc.runtime.block_model[field];const contract=signTypedRuntime(doc);const subject=input.subject(input.slots,{contract,profile:{...input.profileDoc,runtime:{...input.profileDoc.runtime }}});assert.ok(checkContractShape(subject).some(outcome=>outcome.verdict==='inconc'));}
 });
 test('independent workbook reading rejects changed source result type scope and template',()=>{
  const input=recipe(),bytes=generateWorkbook(input);
@@ -90,7 +90,7 @@ test('cleanup carries the same selected-cell reference rather than comparing pla
  const parsed=readSlots(input.slots);assert.ok(parsed.ok);if(!parsed.ok)return;
  assert.deepEqual(typedAuthorityGaps(input.contract,input.profile,parsed.slots,undefined,catalog,[],input.manifest_sha256),[]);
  const another=structuredClone(input.slots.blocks[1]);another.id='cell_other';another.register='selected_other';input.slots.blocks.splice(2,0,another);input.slots.blocks.at(-1)!.input_register='selected_other';
- const wrong=readSlots(input.slots);assert.ok(wrong.ok);if(wrong.ok)assert.ok(typedAuthorityGaps(input.contract,input.profile,wrong.slots,undefined,catalog,[],input.manifest_sha256).some(gap=>gap.verdict==='refute'));
+ const wrong=readSlots(input.slots);assert.ok(wrong.ok);if(wrong.ok)assert.ok(typedAuthorityGaps(input.contract,input.profile,wrong.slots,undefined,catalog,[],input.manifest_sha256).some(gap=>gap.verdict==='fail'));
 });
 test('the same template text retains each distinct input reference',()=>{
  const input=recipe(),another=structuredClone(input.slots.blocks[1]);another.id='cell_other';another.register='selected_other';input.slots.blocks.splice(2,0,another);
@@ -99,13 +99,13 @@ test('the same template text retains each distinct input reference',()=>{
  assert.deepEqual(new Set(resolved.templates.map(template=>'input_register'in template?template.input_register:null)),new Set(['selected','selected_other']));
 });
 test('runtime parameters cannot replace command words or consume extra literal arguments',()=>{
- for(const line of ['demo {} 5','demo set {} extra']){const input=recipe();input.slots.blocks[2].call.args=[line];const parsed=readSlots(input.slots);assert.ok(parsed.ok);if(parsed.ok)assert.ok(planCommands(input.contract,input.profile,parsed.slots,input.catalog).problems.some(problem=>problem.verdict==='refute'));}
+ for(const line of ['demo {} 5','demo set {} extra']){const input=recipe();input.slots.blocks[2].call.args=[line];const parsed=readSlots(input.slots);assert.ok(parsed.ok);if(parsed.ok)assert.ok(planCommands(input.contract,input.profile,parsed.slots,input.catalog).problems.some(problem=>problem.verdict==='fail'));}
 });
 test('a declared host program accepts the bound position while its other syntax rules remain',()=>{
  const input=recipe(),document=structuredClone(input.contractDoc) as any;document.effects.host.allowed_literals=[];document.effects.host.allowed_programs=[{program:'echo'}];const contract=signTypedRuntime(document),profile={...input.profileDoc,runtime:{...input.profileDoc.runtime }};
  input.slots.blocks[2]={kind:'STEP',id:'configure',input_register:'selected',call:{object:'client',method:'shell',args:['echo {}'],keywords:{}}};input.slots.blocks.pop();
- const subject=(data:unknown)=>input.subject(data,{contract,profile});assert.ok(checkContractShape(subject(input.slots)).every(outcome=>outcome.verdict==='support'));
- for(const line of ['another {}','echo {}; other']){const data=structuredClone(input.slots);data.blocks[2].call.args=[line];assert.ok(checkContractShape(subject(data)).some(outcome=>outcome.verdict==='refute'));}
+ const subject=(data:unknown)=>input.subject(data,{contract,profile});assert.ok(checkContractShape(subject(input.slots)).every(outcome=>outcome.verdict==='pass'));
+ for(const line of ['another {}','echo {}; other']){const data=structuredClone(input.slots);data.blocks[2].call.args=[line];assert.ok(checkContractShape(subject(data)).some(outcome=>outcome.verdict==='fail'));}
 });
 
 function addressScenario(mode:'direct'|'command'|'host',member=true){
@@ -123,18 +123,18 @@ function addressScenario(mode:'direct'|'command'|'host',member=true){
  const subject=(data=input.slots,extra={})=>input.subject(data,{contract,profile,...extra});return {...input,subject,contract,profile};
 }
 for(const mode of ['direct','command','host'] as const)test('a declared member-address cell remains unknown for '+mode,()=>{
- const input=addressScenario(mode),out=checkAddresses(input.subject());assert.ok(out.some(row=>row.verdict==='unknown'),JSON.stringify(out));assert.ok(!out.some(row=>row.verdict==='support'));
+ const input=addressScenario(mode),out=checkAddresses(input.subject());assert.ok(out.some(row=>row.verdict==='inconc'),JSON.stringify(out));assert.ok(!out.some(row=>row.verdict==='pass'));
 });
 test('static member addresses and authored off-environment addresses retain their existing results',()=>{
  const input=addressScenario('command'),inventory=structuredClone(input.inventory);for(const bed of inventory.beds)for(const device of bed.devices)device.ipv4=device.ipv4.map(value=>value.split('/')[0]+'/32');
  const data=structuredClone(input.slots);delete data.blocks[2].input_register;data.blocks[2].call.args=['demo target 192.0.2.99'];const manifest_sha256=createHash('sha256').update(JSON.stringify(inventory)).digest('hex');
  const out=checkAddresses(input.subject(data,{manifest:inventory,manifest_sha256}));assert.ok(out.some(row=>row.code==='case-compile.address_off_bed'),JSON.stringify(out));
- const authored=checkAddresses(input.subject(data,{manifest:inventory,manifest_sha256,case_texts:['demo target 192.0.2.99']}));assert.ok(authored.every(row=>row.verdict==='support'),JSON.stringify(authored));assert.deepEqual(authored[0].data?.author_kept,['192.0.2.99']);
- const mixed=addressScenario('host'),mixedData=structuredClone(mixed.slots);mixedData.blocks[2].call.args=['probe --target=192.0.2.99 --target={}'];const combined=checkAddresses(mixed.subject(mixedData,{manifest:inventory,manifest_sha256}));assert.ok(combined.some(row=>row.verdict==='unknown'));assert.ok(combined.some(row=>row.code==='case-compile.address_off_bed'));
+ const authored=checkAddresses(input.subject(data,{manifest:inventory,manifest_sha256,case_texts:['demo target 192.0.2.99']}));assert.ok(authored.every(row=>row.verdict==='pass'),JSON.stringify(authored));assert.deepEqual(authored[0].data?.author_kept,['192.0.2.99']);
+ const mixed=addressScenario('host'),mixedData=structuredClone(mixed.slots);mixedData.blocks[2].call.args=['probe --target=192.0.2.99 --target={}'];const combined=checkAddresses(mixed.subject(mixedData,{manifest:inventory,manifest_sha256}));assert.ok(combined.some(row=>row.verdict==='inconc'));assert.ok(combined.some(row=>row.code==='case-compile.address_off_bed'));
 });
 test('a cell whose declared address use is outside the environment is not given a new member check',()=>{
- const input=addressScenario('direct',false),out=checkAddresses(input.subject());assert.ok(out.every(row=>row.verdict==='support'),JSON.stringify(out));
- const text=addressScenario('direct'),document=structuredClone(text.contract) as any;delete document.types.member_address.address_kind;document.types.member_address.declaration.catalog_type='string';const contract=signTypedRuntime(document),profile={...text.profile,runtime:{...text.profile.runtime }};assert.ok(checkAddresses(text.subject(text.slots,{contract,profile})).every(row=>row.verdict==='support'));
+ const input=addressScenario('direct',false),out=checkAddresses(input.subject());assert.ok(out.every(row=>row.verdict==='pass'),JSON.stringify(out));
+ const text=addressScenario('direct'),document=structuredClone(text.contract) as any;delete document.types.member_address.address_kind;document.types.member_address.declaration.catalog_type='string';const contract=signTypedRuntime(document),profile={...text.profile,runtime:{...text.profile.runtime }};assert.ok(checkAddresses(text.subject(text.slots,{contract,profile})).every(row=>row.verdict==='pass'));
 });
 
 test('selection format belongs to the declared closed set',()=>{
@@ -142,8 +142,8 @@ test('selection format belongs to the declared closed set',()=>{
 });
 test('selection arguments reject formatter braces outside the first input position',()=>{
  for(const mutate of [(block:Record<string,any>)=>{block.select.where[0].value='{field}';},(block:Record<string,any>)=>{block.table.separator='}';},(block:Record<string,any>)=>{block.table.separator='{separator}';}]){const data=cellPlan();mutate(data.blocks[1]);assert.equal(readSlots(data).ok,false);}
- const literal=recipe();literal.slots.blocks[1].select.where[0].value='{{field}}';assert.ok(checkContractShape(literal.subject(literal.slots)).every(outcome=>outcome.verdict==='support'));
- const input=recipe();input.slots.blocks[1].select.where[0].value=`a,'quoted',"value"`;assert.ok(checkContractShape(input.subject(input.slots)).some(outcome=>outcome.verdict==='refute'&&outcome.code==='case-compile.param_value'));
+ const literal=recipe();literal.slots.blocks[1].select.where[0].value='{{field}}';assert.ok(checkContractShape(literal.subject(literal.slots)).every(outcome=>outcome.verdict==='pass'));
+ const input=recipe();input.slots.blocks[1].select.where[0].value=`a,'quoted',"value"`;assert.ok(checkContractShape(input.subject(input.slots)).some(outcome=>outcome.verdict==='fail'&&outcome.code==='case-compile.param_value'));
 });
 test('literal JSON without an input keeps its existing G representation',()=>{
  const input=recipe(),step={object:'device0',method:'command',args:['{"field":"value"}'],keywords:{}};
@@ -159,15 +159,15 @@ test('observation or capture unknowns disclose frozen cell capabilities once per
  };
  const bare=fixture(),noCell=resign(bare,doc=>{doc.runtime.block_model.output_methods=[];doc.runtime.block_model.capture_registers=false;delete doc.runtime.block_model.cell_inputs;delete doc.runtime.block_model.cell_methods;});
  const [bareOutcome]=checkContractShape(bare.subject(positiveBlocks().CAPTURE,noCell));
- assert.equal(bareOutcome?.verdict,'unknown',JSON.stringify(bareOutcome));
+ assert.equal(bareOutcome?.verdict,'inconc',JSON.stringify(bareOutcome));
  const bareProblems=(bareOutcome as any).data.problems as Array<{pointer:string;message:string;verdict:string}>;
  const unregisteredText='本次执行器规则未登记取格（无 cell_inputs / cell_methods）；不要改用 SELECT_CELL 或 input_register 绕过；要单格回填须等维护者发布取格入口后再开新运行';
  assert.equal(bareProblems.filter(p=>p.message===unregisteredText).length,1,JSON.stringify(bareProblems));
- assert.ok(bareProblems.some(p=>p.pointer==='/blocks'&&p.verdict==='unknown'&&p.message===unregisteredText));
+ assert.ok(bareProblems.some(p=>p.pointer==='/blocks'&&p.verdict==='inconc'&&p.message===unregisteredText));
 
  const cell=recipe(),partial=resign(cell,doc=>{doc.runtime.block_model.capture_registers=false;});
  const [partialOutcome]=checkContractShape(cell.subject(cell.slots,partial));
- assert.equal(partialOutcome?.verdict,'unknown',JSON.stringify(partialOutcome));
+ assert.equal(partialOutcome?.verdict,'inconc',JSON.stringify(partialOutcome));
  const partialProblems=(partialOutcome as any).data.problems as Array<{pointer:string;message:string;verdict:string}>;
  assert.equal(partialProblems.filter(p=>p.message.includes('本次执行器规则取格登记')).length,1,JSON.stringify(partialProblems));
  assert.ok(partialProblems.some(p=>p.pointer==='/blocks'&&p.message==='本次执行器规则取格登记：cell_inputs=已声明；已登记 cell_methods：device0.table_cell'));
@@ -178,7 +178,7 @@ test('observation or capture unknowns disclose frozen cell capabilities once per
  (timesPlan.blocks[0] as Record<string,any>).assertions[0].op='found_times';
  (timesPlan.blocks[0] as Record<string,any>).assertions[0].count=2;
  const [noObsOutcome]=checkContractShape(bare.subject(timesPlan,noObs));
- assert.equal(noObsOutcome?.verdict,'unknown',JSON.stringify(noObsOutcome));
+ assert.equal(noObsOutcome?.verdict,'inconc',JSON.stringify(noObsOutcome));
  const noObsProblems=(noObsOutcome as any).data.problems as Array<{message:string}>;
  assert.ok(!noObsProblems.some(p=>p.message.includes('取格')),JSON.stringify(noObsProblems));
 });
@@ -193,18 +193,18 @@ test('checks separate unknown block gaps from downstream refutes instead of bund
  mixed.blocks.pop();
  const outcomes=checkContractShape(bare.subject(mixed,{contract,profile}));
  assert.equal(outcomes.length,2,JSON.stringify(outcomes));
- const refused=outcomes.find(o=>o.verdict==='refute'),unknown=outcomes.find(o=>o.verdict==='unknown');
+ const refused=outcomes.find(o=>o.verdict==='fail'),unknown=outcomes.find(o=>o.verdict==='inconc');
  assert.ok(refused&&refused.code==='case-compile.method_forbidden',JSON.stringify(outcomes));
  assert.ok(unknown&&unknown.reason==='missing_input',JSON.stringify(outcomes));
  const refuteProblems=(refused as any).data.problems as Array<{verdict:string}>;
  const unknownProblems=(unknown as any).data.problems as Array<{verdict:string;message:string}>;
- assert.ok(refuteProblems.length>=1&&refuteProblems.every(p=>p.verdict==='refute'),JSON.stringify(refuteProblems));
- assert.ok(unknownProblems.length>=1&&unknownProblems.every(p=>p.verdict!=='refute'),JSON.stringify(unknownProblems));
+ assert.ok(refuteProblems.length>=1&&refuteProblems.every(p=>p.verdict==='fail'),JSON.stringify(refuteProblems));
+ assert.ok(unknownProblems.length>=1&&unknownProblems.every(p=>p.verdict!=='fail'),JSON.stringify(unknownProblems));
  assert.ok(unknownProblems.some(p=>p.message.includes('本次执行器规则未登记取格（无 cell_inputs / cell_methods）')),JSON.stringify(unknownProblems));
 
  const disabledProfile=structuredClone(profile);disabledProfile.block_model=false;
  const earlyOutcomes=checkContractShape(bare.subject(mixed,{contract,profile:disabledProfile}));
  assert.equal(earlyOutcomes.length,1,JSON.stringify(earlyOutcomes));
- assert.equal(earlyOutcomes[0]?.verdict,'unknown');
+ assert.equal(earlyOutcomes[0]?.verdict,'inconc');
  assert.equal(earlyOutcomes[0]?.reason,'missing_input');
 });

@@ -28,7 +28,7 @@ for (const mode of ['recover', 'exhaust', 'size', 'retain', 'hub-retain', 'binar
     ] } };
     spec.files['checks.json'] = { json: { schema: 'checks@1', checks: [{ id: 'probe', applies: 'run', judges: 'subject', tier: 'advisory',
       function: { module: 'functions/probe.ts' }, reads: { roles: ['expected'], ...(mode === 'size' ? { max_bytes: 1 } : {}) } }] } };
-    spec.files['functions/probe.ts'] = `export default input => input.subject.items.map(item => ({item:item.id, verdict:'support', tier:'advisory', statement:'合成来源核对', grounds:[], data:{ reasons:input.unread_sources.map(source=>source.reason), observed:Object.values(input.sources) }}));`;
+    spec.files['functions/probe.ts'] = `export default input => input.subject.items.map(item => ({item:item.id, verdict:'pass', tier:'advisory', statement:'合成来源核对', grounds:[], data:{ reasons:input.unread_sources.map(source=>source.reason), observed:Object.values(input.sources) }}));`;
     await h.workflows.add(await writePack(root, spec));
     const document = standardDocument(); document.groups = [{ ...document.groups[0], cases: [document.groups[0].cases[0]] }];
     if (mode === 'binary') h.external.put('toy:story:4021', {bytes:new Uint8Array([0,255,0,254]),mediaType:'application/octet-stream'});
@@ -49,7 +49,7 @@ for (const mode of ['recover', 'exhaust', 'size', 'retain', 'hub-retain', 'binar
     };
     const answer = await h.service.submitResult(h.alice, { run: run.run, model: 'synthetic-model',
       items: run.items.map(item => ({ item: item.id, handling: 'handled', slots: { findings: [] } })),
-      cross_item: [{ nature: 'judgment', statement: '一般', grounds: [], code: 'draft_level', rank: 'P4' }] }, h.call());
+      cross_item: [{ epistemic: 'model_judgment', statement: '一般', grounds: [], code: 'draft_level', rank: 'P4' }] }, h.call());
     assert.equal(answer.acceptance, 'accepted');
     const stored = (await h.service.getResult(h.alice, run.run))!;
     let checked = stored.result;

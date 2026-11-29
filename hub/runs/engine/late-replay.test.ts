@@ -26,8 +26,8 @@ test('a replay reads the recorded stage result and refuses an overlay digest it 
     const input = { run: consume.run, submission: stored.result.submission, result: stored.record, checks: ['aligned'] };
     const replay = await recheckEffectChecks(deps, input);
     const byItem = new Map(replay.aligned.map((outcome) => [outcome.item, outcome]));
-    assert.equal(byItem.get(ITEM.one)?.verdict, 'support');
-    assert.equal(byItem.get(ITEM.two)?.verdict, 'unknown');
+    assert.equal(byItem.get(ITEM.one)?.verdict, 'pass');
+    assert.equal(byItem.get(ITEM.two)?.verdict, 'inconc');
     assert.equal(byItem.get(ITEM.two)?.reason, 'awaiting_step');
     const forged = await putResult(w.h.kit.store, { ...stored.result, locks: { ...stored.result.locks, late: { ...stored.result.locks.late!, refresh: '0'.repeat(64) } } }, new Date().toISOString());
     await assert.rejects(recheckEffectChecks(deps, { ...input, result: forged.digest }), /重放的晚绑定覆盖与记录不符/);

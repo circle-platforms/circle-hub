@@ -98,7 +98,7 @@ describe('maintenance sweep on a hand-built pair of trees', () => {
       ['doc-1:n1', 'doc-2:n2', 'doc-3:n1', 'doc-4:n1'],
     );
     assert.ok(!run.output.items.some((item) => item.id === 'doc-5:n1' || item.id === 'doc-6:n1' || item.id === 'doc-9:n9'));
-    const removed = run.exists.filter((outcome) => outcome.verdict === 'refute');
+    const removed = run.exists.filter((outcome) => outcome.verdict === 'fail');
     assert.deepEqual(
       removed.map((outcome) => outcome.item),
       ['doc-1:n1', 'doc-2:n2'],
@@ -106,7 +106,7 @@ describe('maintenance sweep on a hand-built pair of trees', () => {
     assert.ok(removed.every((outcome) => outcome.code === 'maintenance-sweep.case.command_removed' && outcome.tier === 'blocking'));
     assert.equal((removed[0].data as { fix: string }).fix, '按替代命令改写这条用例，或者停用它');
     assert.match(removed[0].statement, /按替代命令改写这条用例，或者停用它/);
-    const changed = run.unchanged.filter((outcome) => outcome.verdict === 'refute');
+    const changed = run.unchanged.filter((outcome) => outcome.verdict === 'fail');
     assert.deepEqual(
       changed.map((outcome) => outcome.item),
       ['doc-3:n1', 'doc-4:n1'],
@@ -120,8 +120,8 @@ describe('maintenance sweep on a hand-built pair of trees', () => {
     assert.deepEqual(helpFields, [{ path: '/help', before: '旧帮助', after: '新帮助' }]);
     assert.equal(run.output.items[2].summary, '优先级 1；文档 doc-3；1 处需要维护；/commands/show 修改');
     // A removal-only item is not a definition change. A definition change is not a removed command.
-    assert.equal(run.unchanged.find((outcome) => outcome.item === 'doc-2:n2')!.verdict, 'support');
-    assert.equal(run.exists.find((outcome) => outcome.item === 'doc-3:n1')!.verdict, 'support');
+    assert.equal(run.unchanged.find((outcome) => outcome.item === 'doc-2:n2')!.verdict, 'pass');
+    assert.equal(run.exists.find((outcome) => outcome.item === 'doc-3:n1')!.verdict, 'pass');
   });
 
   it('keeps both reasons on one case', () => {
@@ -142,8 +142,8 @@ describe('maintenance sweep on a hand-built pair of trees', () => {
     const changed = run.unchanged.find((outcome) => outcome.code === 'maintenance-sweep.case.command_changed');
     assert.deepEqual([run.exists[0].code, changed?.code], ['maintenance-sweep.case.command_removed', 'maintenance-sweep.case.command_changed']);
     assert.equal(run.output.items[0].fields.negative, true);
-    assert.equal(run.exists[0].verdict, 'refute');
-    assert.equal(changed?.verdict, 'refute');
+    assert.equal(run.exists[0].verdict, 'fail');
+    assert.equal(changed?.verdict, 'fail');
     assert.match(run.output.items[0].summary, /2 处需要维护；\/commands\/drop 删除/);
   });
 
@@ -174,7 +174,7 @@ describe('maintenance sweep on a hand-built pair of trees', () => {
     assert.doesNotMatch(String(run.output.groups[0].message), /索引没有收录的用例，这里不作结论/);
     const empty = run.exists.find((outcome) => outcome.item === undefined && outcome.statement.includes('巡检范围是空的'));
     assert.ok(empty, JSON.stringify(run.exists));
-    assert.equal(empty.verdict, 'support');
+    assert.equal(empty.verdict, 'pass');
   });
 
   it('says a short earlier index is not proof that nothing is stale', () => {
@@ -182,10 +182,10 @@ describe('maintenance sweep on a hand-built pair of trees', () => {
     assert.match(String(run.output.groups[0].message), /较早构建的索引缺少 3 份列出的文档/);
     assert.match(String(run.output.groups[0].message), /没有维护项并不能证明没有过期的用例/);
     const withItems = projected(buildImpact(removedTwo, { skipped: { from: 3, to: 0 } }));
-    const loose = withItems.exists.filter((outcome) => outcome.item === undefined && outcome.verdict === 'unknown');
+    const loose = withItems.exists.filter((outcome) => outcome.item === undefined && outcome.verdict === 'inconc');
     assert.equal(loose[0].reason, 'missing_input');
     assert.match(loose[0].statement, /缺少 3 份列出的文档/);
-    assert.ok(withItems.exists.filter((outcome) => outcome.item !== undefined).every((outcome) => outcome.verdict === 'refute'));
+    assert.ok(withItems.exists.filter((outcome) => outcome.item !== undefined).every((outcome) => outcome.verdict === 'fail'));
   });
 
   it('does not depend on the order of placements, entries or definition keys', () => {
@@ -259,7 +259,7 @@ describe('a named definition the view did not carry', () => {
     const { unchanged, output } = projected(viewWithoutEntry());
     const item = unchanged.find((o) => o.item !== undefined);
     assert.ok(item, JSON.stringify(unchanged));
-    assert.equal(item.verdict, 'unknown');
+    assert.equal(item.verdict, 'inconc');
     assert.equal(item.reason, 'missing_input');
     assert.match(item.statement, /没有带出/);
     assert.match(item.missing ?? '', /下一步/);
@@ -271,5 +271,45 @@ describe('a named definition the view did not carry', () => {
     assert.ok(summary, JSON.stringify(unchanged));
     assert.match(summary.statement, /未带出|无从比较/, summary.statement);
     assert.ok(output.warnings.some((w) => w.code === 'maintenance-sweep.missing_entry'), JSON.stringify(output.warnings));
+  });
+});
+
+describe('optional autoid, automation_case and affectedCompiledCases (Batch 3 15-1)', () => {
+  it('propagates optional autoid/automation_case when present and matches compiled cases without changing legacy fields', async () => {
+    const { affectedCompiledCases } = await import('./sweep.ts');
+    const legacy = projected(buildImpact([{ path: '/commands/drop', change: 'removed', before: [{ name: 'drop' }], from: [{ document: 'doc-leg', node: 'n0', title: '无扩展字段' }] }]));
+    assert.equal(Object.hasOwn(legacy.output.items[0]!.fields, 'autoid'), false);
+    assert.equal(Object.hasOwn(legacy.output.items[0]!.fields, 'automation_case'), false);
+    assert.equal(Object.hasOwn(legacy.output.groups[0]!, 'affected_compiled_cases'), false);
+
+    const view = buildImpact([{ path: '/commands/drop', change: 'removed', before: [{ name: 'drop' }], from: [{ document: 'doc-1', node: 'n1', title: '带已编用例' }] }]);
+    for (const entry of Object.values(view.entries as Record<string, { kind: string; data: Record<string, unknown> }>)) {
+      if (entry.kind === 'case') {
+        entry.data.autoid = '990000000000001001';
+        entry.data.automation_case = { run: 'run_01prev00000000000000000000', reference: 'rec:' + '1'.repeat(64) };
+      }
+    }
+    const run = projected(view);
+    const fields = run.output.items[0]!.fields as Record<string, unknown>;
+    assert.equal(fields.autoid, '990000000000001001');
+    assert.deepEqual(fields.automation_case, { run: 'run_01prev00000000000000000000', reference: 'rec:' + '1'.repeat(64) });
+    const note = run.output.groups[0] as { affected_compiled_cases?: { schema: string; count: number; matches: Array<{ autoid?: string; paths: string[] }> } };
+    assert.equal(note.affected_compiled_cases?.schema, 'affected-compiled-cases@1');
+    assert.equal(note.affected_compiled_cases?.count, 1);
+    assert.deepEqual(note.affected_compiled_cases?.matches[0]?.paths, ['/commands/drop']);
+
+    const parsedView = parsed(view)!;
+    const sweepRes = sweepOf(parsedView, NONE);
+    const matched = affectedCompiledCases(
+      sweepRes.items,
+      [
+        { autoid: '990000000000001001', run: 'run_01a', reference: 'rec:a' },
+        { document: 'doc-other', node: 'n9', autoid: '990000000000009999' },
+      ],
+      sweepRes.note.details,
+    );
+    assert.equal(matched.count, 1);
+    assert.equal(matched.unmatched_compiled.length, 1);
+    assert.equal(matched.matches[0]!.id, 'doc-1:n1');
   });
 });

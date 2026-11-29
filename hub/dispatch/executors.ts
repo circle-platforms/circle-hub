@@ -1,4 +1,5 @@
-import { isAdmin, RecordsError } from '../records/api.ts';
+import { programOf } from './environment-binding.ts';
+import { currentExecutorDefinition, isAdmin, RecordsError } from '../records/api.ts';
 import type { WorkflowInput } from '../../contracts/src/pack.ts';
 import { packWarrant } from './warrant-version.ts';
 import { docPointerName, parseDocId } from '../refs/api.ts';
@@ -14,6 +15,18 @@ import { ExecutorStableName } from '../../contracts/api.ts';
 import { ExecutorNames } from './executor-names.ts';
 import { ExecutorSource, resolveExecutor, checkedReferences } from './source.ts';
 export { ExecutorSource } from './source.ts';
+export interface ExecutorBinding {
+    id: string;
+    target: string;
+    enabled: boolean;
+    resources: string[];
+    /** The named documents it declares for the workflow's executor slots (input_documents), by name. */
+    documents: string[];
+    /** The digest of its inventory document; null when it names none. */
+    manifest: string | null;
+    /** The verification program it was made from for one environment (environment-binding.ts); null for an executor an administrator wrote. */
+    program: string | null;
+}
 export type BookingDocumentLookup = BookingDocuments[] | ProtocolError;
 
 export type RegisteredExecutor = {
@@ -95,15 +108,15 @@ export class ExecutorRegistry {
     }
     async admin(by: Principal) { const user = await this.records.principals.get(by.id); if (!user || user.disabled || !isAdmin(user))
         throw new Error('只有启用中的管理员能操作执行器和作业'); }
-    async add(by: Principal, input: unknown, name?: string): Promise<RegisteredExecutor> {
+    async add(by: Principal, input: unknown, name?: string, note?: string): Promise<RegisteredExecutor> {
       await this.admin(by);
       refuseBuildBaseline(input);
       const explicit = name === undefined ? undefined : ExecutorStableName.parse(name);
       const source = this.validate({ ...input as object, id: newId('exe') });
       await this.checkDocumentSlots(source);
-      return this.configure(by,source,undefined,undefined,explicit);
+      return this.configure(by,source,undefined,undefined,explicit,note);
     }
-    async update(by: Principal, id: string, input: unknown): Promise<RegisteredExecutor> {
+    async update(by: Principal, id: string, input: unknown, note?: string): Promise<RegisteredExecutor> {
         await this.admin(by);
         const current = await this.readSource(id);
         if (!current)
@@ -134,7 +147,7 @@ export class ExecutorRegistry {
                 migration = { name, value, short: true };
             }
         }
-        const result = await this.configure(by, source, migration, { digest: current.digest, source: current.source, target: previousTarget, rebind });
+        const result = await this.configure(by, source, migration, { digest: current.digest, source: current.source, target: previousTarget, rebind }, undefined, note);
         try {
             if (source.credential) {
                 await this.records.vault.remove(`executor.${id}.bearer`);
@@ -160,7 +173,7 @@ export class ExecutorRegistry {
         const bytes = await this.records.objects.get(auth.body.bound);
         if (!bytes)
             throw new Error('执行器源定义字节缺失');
-        const source = this.validate(JSON.parse(Buffer.from(bytes).toString()));
+        const source = this.validate(currentExecutorDefinition(JSON.parse(Buffer.from(bytes).toString()), auth.body.bound));
         if (source.id !== id)
             throw new Error('执行器源定义身份不符');
         return { id, digest: auth.body.bound, source };
@@ -168,6 +181,35 @@ export class ExecutorRegistry {
     async get(id: string, snapshot?: VariableSnapshot): Promise<RegisteredExecutor | null> { const current = await this.readSource(id); if (!current)
         return null; const resolved = await resolveExecutor(this.records, current.source, snapshot); return { ...current, ...resolved, resolved_digest: sha256Hex(canonicalBytes(resolved.definition)) }; }
     async sources(by: Principal) {await this.admin(by);return this.internalSources();}
+    /** Minimal non-secret bindings of configured executors: target, lease resources, the documents each names and the program it was made from. */
+    async bindings(): Promise<ExecutorBinding[]> {
+        // A target, the keys or the inventory digest may be written through ordinary variables: a binding has the values, and the
+        // source's own text only for a registration whose variables cannot be read now.
+        return Promise.all((await this.internalSources()).map(async (entry) => {
+            const resolved = await resolveExecutor(this.records, entry.source).then((found) => found.definition, () => null);
+            const manifest = resolved !== null ? resolved.manifest_sha256 : entry.source.manifest_sha256;
+            return {
+                id: entry.id,
+                target: resolved?.target ?? entry.source.target,
+                enabled: entry.source.enabled,
+                resources: resolved?.resources ?? entry.source.resources,
+                documents: Object.values((resolved !== null ? resolved.input_documents : entry.source.input_documents) ?? {}),
+                manifest: typeof manifest === 'string' && manifest !== '' ? manifest : null,
+                program: programOf(entry.source),
+            };
+        }));
+    }
+    /**
+     * What the console's pages list of each executor (administrators only): the target, the address and the keys as values. A
+     * registration may write them through ordinary variables; its own text is listed only while those cannot be read.
+     */
+    async views(by: Principal): Promise<Array<{ id: string; target: string; endpoint: string; enabled: boolean; resources: string[] }>> {
+        await this.admin(by);
+        return Promise.all((await this.internalSources()).map(async (entry) => {
+            const resolved = await resolveExecutor(this.records, entry.source).then((found) => found.definition, () => null);
+            return { id: entry.id, target: resolved?.target ?? entry.source.target, endpoint: resolved?.endpoint ?? entry.source.endpoint, enabled: entry.source.enabled, resources: [...(resolved?.resources ?? entry.source.resources)] };
+        }));
+    }
     /** Every enabled executor that declares version probes and an inventory, read without borrowing a caller's privileges: for the Hub's own device observations (decision 112). */
     async probed(): Promise<RegisteredExecutor[]> { const sources = await this.internalSources(); const entries = await Promise.all(sources.map(e => this.get(e.id))); return entries.filter((e): e is RegisteredExecutor => e !== null && e.definition.enabled && e.definition.probes !== undefined && typeof e.definition.manifest_sha256 === 'string'); }
     private async internalSources() { const ids = new Set<string>(); let cursor: string | null = null; do {
@@ -259,7 +301,7 @@ export class ExecutorRegistry {
         throw new Error('执行器源定义不是可规范化的 JSON；核对结构和取值');
     } if (scanForCredentials(bytes).findings.length)
         throw new Error('执行器定义不能含凭据原文；请使用 credential 密钥引用'); return structuredClone(parsed.data); }
-    private async configure(by: Principal, source: ExecutorSource, migration?: SecretWrite, guard?: UpdateGuard, name?:string): Promise<RegisteredExecutor> {
+    private async configure(by: Principal, source: ExecutorSource, migration?: SecretWrite, guard?: UpdateGuard, name?:string, note?: string): Promise<RegisteredExecutor> {
         const names = referencesIn(source).filter(ref => ref.kind === 'secret').map(ref => ref.name);
         for (const m of await this.records.variables.recentSecrets(names))
             if (containsSecret(source, m.value))
@@ -291,7 +333,7 @@ export class ExecutorRegistry {
             const pinned=await this.records.objects.put(canonicalBytes(resolved.definition),'application/json',tx);
             if (prepared)
                 await this.records.variables.commitSecrets(by, prepared, tx);
-            await this.records.authorizations.configureResourceInTransaction(by, 'executor.' + source.id, stored.sha256, '执行器定义配置', tx);
+            await this.records.authorizations.configureResourceInTransaction(by, 'executor.' + source.id, stored.sha256, note ?? '执行器定义配置', tx);
             if(names)await names.assignInTransaction(by,source.id!,name!,tx);
             return {stored,pinned};
         });

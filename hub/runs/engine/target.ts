@@ -9,7 +9,7 @@ import { SelectBuildInput, SelectBuildOutput, type KnownBuild } from '../../../c
 import type { StartRunInput } from '../../../contracts/src/tools.ts';
 import type { z } from 'zod';
 import type { Principal } from '../../records/api.ts';
-import type { LoadedWorkflow, ProductHandle, RootInfo } from '../../ports.ts';
+import type { EnsureVersionResult, LoadedWorkflow, ProductHandle, RootInfo } from '../../ports.ts';
 import {parseReference} from '../../refs/api.ts';
 import { treeReference } from '../../refs/api.ts';
 import { callPackFunction } from '../../rules/api.ts';
@@ -62,20 +62,36 @@ function withBuilds(builds: readonly KnownBuild[], what: string, claim: Omit<Ext
  * produces the roots. A product pack without that declaration gives the Hub no source of builds: the step is then its
  * owner's, who declares one and publishes the pack, and the code's generic fix (resolve_reference) is never the answer.
  */
-function noBuildToList(product: ProductHandle, known: readonly KnownBuild[], line: string | undefined): { fix?: string; missing: string } {
+function searchedSummary(ensured: EnsureVersionResult | null | undefined): string {
+  if (!ensured || ensured.searched.length === 0) return '';
+  const places = [...new Set(ensured.searched.map((s) => `${s.system_label ? `${s.system_label} ` : ''}${s.kind}:${s.location}（${s.outcome}）`))];
+  const shown = places.slice(0, 8).join('、');
+  const suffix = places.length > 8 ? ` 等 ${places.length} 处` : '';
+  const q = ensured.query.length > 0 ? `；检索关键词：${ensured.query.join('、')}` : '';
+  return `；已检索来源：${shown}${suffix}${q}`;
+}
+
+function noBuildToList(product: ProductHandle, known: readonly KnownBuild[], line: string | undefined, ensured?: EnsureVersionResult | null): { fix?: string; missing: string } {
   const pid = product.product.id;
   const scope = line === undefined ? `产品线 ${pid}` : `产品线 ${pid} 版本线 ${line}`;
   const inScope = line === undefined ? known : known.filter((b) => b.line === line);
   const elsewhere = [...new Set(known.map((b) => b.line))].sort(compareLines);
+  const searchedNote = searchedSummary(ensured);
   const lacking = inScope.length > 0
-    ? `${scope}已知的 ${inScope.length} 个构建都还没有知识根，所在版本线也没有树苗根`
+    ? `${scope}已知的 ${inScope.length} 个构建都还没有知识根，所在版本线也没有树苗根${searchedNote}`
     : known.length === 0
-      ? `${scope}在知识库里一个构建也没有：这条产品线还没有同步出构建`
-      : `${scope}在知识库里没有构建（这条产品线已知的 ${known.length} 个构建在版本线 ${elsewhere.slice(0, 20).join('、')}${elsewhere.length > 20 ? ` 等 ${elsewhere.length} 条` : ''}）`;
+      ? `${scope}在知识库里一个构建也没有${ensured ? searchedNote || '（未在已连接系统检索到该版本构建）' : '：这条产品线还没有同步出构建'}`
+      : `${scope}在知识库里没有构建（这条产品线已知的 ${known.length} 个构建在版本线 ${elsewhere.slice(0, 20).join('、')}${elsewhere.length > 20 ? ` 等 ${elsewhere.length} 条` : ''}）${searchedNote}`;
   if (product.product.sync === undefined) return {
     missing: `${lacking}；产品包 ${product.id}@${product.version} 没有声明构建同步（product.json 的 sync），Hub 没有读出这条产品线构建的来源`,
-    fix: `由产品包负责人在 product.json 里声明 sync（构建来源的起始页和计划函数）并发布新版本（circle-hub pack publish），再由管理员同步这条产品线（circle-hub knowledge sync）`,
+    fix: `由产品包负责人在 product.json 里声明 sync（构建来源的起始页和计划函数）并发布新版本（circle-hub pack publish）${ensured ? '' : '，再由管理员同步这条产品线（circle-hub knowledge sync）'}`,
   };
+  if (ensured && ensured.searched.length > 0) {
+    return {
+      missing: `没有${scope}的资料（手册、命令树）：${lacking}`,
+      fix: `没有该版本的资料（手册、命令树）${searchedNote}；请核对产品或版本号，或选择等待官方手册发布后重试，也可指定研发 Spec 或 SVN 路径继续`,
+    };
+  }
   const name = product.product.names[0] ?? pid;
   const command = `circle-hub knowledge sync --product ${/[\s'"]/.test(name) ? JSON.stringify(name) : name}${line === undefined ? '' : ` --line ${line}`}`;
   return { missing: lacking, fix: `由管理员同步这条产品线（${command}）：它从产品包声明的构建来源读出构建并产出知识根，同步报告逐个写明没产出根的构建和原因；同步后用报告里的构建名重试` };
@@ -133,7 +149,7 @@ function basisClaim(input: {
   return Claim.parse({
     statement: { text: input.text, data: { field: input.field, ...input.data } },
     qualifier: {
-      nature: 'fact',
+      epistemic: 'verified',
       provenance: input.provenance,
       ...(input.provenance === 'projected' ? { basis_rank: 'rule_over_claims' as const } : {}),
       marks: [],
@@ -179,9 +195,12 @@ export async function resolveTarget(ctx: EngineContext, user: Principal, workflo
 
   // ---- product line
   let product: ProductHandle | null = null;
+  /** Set when the build the caller named chose the line among this many lines that qualify. */
+  let settledByBuild: number | null = null;
   let declaredProduct = false;
   if (input.product !== undefined) {
-    const named = await packs.productByName(input.product);
+    // A name of the line, or the line's id: a run reports its line by the id, and a caller that hands that back names the same line.
+    const named = await packs.productByName(input.product) ?? await packs.productById(input.product);
     const ok = (!unbound || declaredTarget) && named !== null && readable.has(named.product.id) && (unbound || (binding.id !== undefined ? named.product.id === binding.id : provides(named, binding.catalogs)));
     if (!ok) {
       if (unbound && !declaredTarget) throw unresolved('/product', '这个任务包不绑定产品线，不写 build 时不能指定产品', [], '去掉 product 参数；要按某个构建读取并锁定它的知识根时，product 和 build 两项都写');
@@ -194,8 +213,15 @@ export async function resolveTarget(ctx: EngineContext, user: Principal, workflo
   } else if (binding.id !== undefined || binding.catalogs.length > 0) {
     const candidates = await eligible();
     if (candidates.length === 0) throw unresolved('/product', '没有能提供这个任务包所需目录的产品线', [], '请管理员安装对应的产品包');
-    if (candidates.length > 1) throw unresolved('/product', `有 ${candidates.length} 条产品线都能用，请用 product 参数指定一条`, namesOf(candidates), '用 product 参数写明产品名称');
-    product = candidates[0];
+    if (candidates.length > 1) {
+      // A build the caller names is a build of the lines that have one of that name (the lookup of the build step below: the whole
+      // name or an alias, never a part of it). With exactly one such line among those that qualify, the build settles the line:
+      // no other line could run it, so asking for the line would ask for nothing. None or several: the caller names the line.
+      const owners = input.build === undefined ? [] : (await Promise.all(candidates.map(async (candidate) => ((await knowledge.resolveBuild(candidate.product.id, input.build!)) !== null ? candidate : null)))).filter((candidate): candidate is ProductHandle => candidate !== null);
+      if (owners.length !== 1) throw unresolved('/product', `有 ${candidates.length} 条产品线都能用，请用 product 参数指定一条`, namesOf(candidates), '用 product 参数写明产品名称');
+      product = owners[0];
+      settledByBuild = candidates.length;
+    } else product = candidates[0];
   }
   if (product === null) {
     if (input.version !== undefined || input.build !== undefined) {
@@ -207,8 +233,8 @@ export async function resolveTarget(ctx: EngineContext, user: Principal, workflo
   const basis: Claim[] = [
     basisClaim({
       field: 'product',
-      text: `产品线 ${pid}（${product.product.names.join('、')}）`,
-      data: { value: pid, names: product.product.names, ...(input.product !== undefined ? { requested: input.product } : {}) },
+      text: `产品线 ${pid}（${product.product.names.join('、')}）${settledByBuild === null ? '' : `：能用的 ${settledByBuild} 条产品线里，只有它有运行者指定的构建 ${input.build}`}`,
+      data: { value: pid, names: product.product.names, ...(input.product !== undefined ? { requested: input.product } : {}), ...(settledByBuild === null ? {} : { by_build: input.build, lines_examined: settledByBuild }) },
       provenance: declaredProduct ? 'declared' : 'projected',
       warrant: declaredProduct ? human : { producer: 'function', id: BINDING_RULE },
       grounds: [],
@@ -229,6 +255,7 @@ export async function resolveTarget(ctx: EngineContext, user: Principal, workflo
     structuralLines=[...new Set(structuralLines)];if(structuralLines.length!==1)throw unresolved('/version',structuralLines.length?'来源结构存在多个版本层，不能自动选择':'来源结构未声明版本；缺版本事实，请在 start_run 指定版本', [...new Set((await knowledge.builds(pid)).map(build=>build.line))]);
   }
   const requestedLine=input.version??structuralLines[0];
+  const ensuredVersion = await knowledge.ensureVersionReady?.(pid, { build: input.build ?? null, line: requestedLine ?? null }, user) ?? null;
   let knownBuilds: Promise<KnownBuild[]> | undefined;
   const allKnown = (): Promise<KnownBuild[]> => knownBuilds ??= knowledge.builds(pid);
   const seeds = new Map<string, Promise<Awaited<ReturnType<NonNullable<typeof knowledge.feeding>['seedFor']>>>>();
@@ -267,17 +294,20 @@ export async function resolveTarget(ctx: EngineContext, user: Principal, workflo
         collected_at: at,
         coverage: { complete: true, examined: all.length, total: all.length, note: '名字或别名不分大小写逐字相等才算，不按部分文字或版本号猜' },
       });
-      const message = `产品线 ${pid} 里没有名字或别名是“${input.build}”的构建`;
+      const searched = searchedSummary(ensuredVersion);
+      const message = searched
+        ? `没有该版本的资料（手册、命令树）：产品线 ${pid} 里没有名字或别名是“${input.build}”的构建${searched}`
+        : `产品线 ${pid} 里没有名字或别名是“${input.build}”的构建`;
       if (options.length === 0) {
-        const empty = noBuildToList(product, all, requestedLine);
+        const empty = noBuildToList(product, all, requestedLine, ensuredVersion);
         throw unresolved('/build', message, options, empty.fix, { ...extra, missing: empty.missing });
       }
-      throw unresolved('/build', message, options, '把 build 改成下面列出的一个名字，照原样抄写', extra);
+      throw unresolved('/build', message, options, searched ? '这个版本没有资料（手册、命令树）；请核对 build 名称或改用下面列出的一个构建，若尚未发布官方手册也可指定研发 Spec 或 SVN 路径继续' : '把 build 改成下面列出的一个名字，照原样抄写', extra);
     }
     if (input.version !== undefined && found.line !== input.version) {
       const [options, extra] = withBuilds(await withRoot(), `版本线 ${input.version} 里可以锁定知识根的构建`, { warrant: NAME_RULE, provenance: 'projected', collected_at: at });
       const message = `构建“${input.build}”属于版本线 ${found.line}，不在版本线 ${input.version} 里`;
-      if (options.length === 0) throw unresolved('/build', message, options, `去掉 version，按构建 ${input.build} 自己的版本线 ${found.line} 运行`, { ...extra, missing: noBuildToList(product, await allKnown(), input.version).missing });
+      if (options.length === 0) throw unresolved('/build', message, options, `去掉 version，按构建 ${input.build} 自己的版本线 ${found.line} 运行`, { ...extra, missing: noBuildToList(product, await allKnown(), input.version, ensuredVersion).missing });
       throw unresolved('/build', message, options, '去掉 version，或把 build 改成下面列出的一个名字', extra);
     }
     build = found;
@@ -291,12 +321,15 @@ export async function resolveTarget(ctx: EngineContext, user: Principal, workflo
       const known = await allKnown();
       const [all, extra] = withBuilds(known.filter(b => input.version === undefined || b.line === input.version), `${line}已知的构建（都还没有知识根）`, { provenance: 'projected', collected_at: at });
       const where = input.version !== undefined ? '/version' : '/build';
-      const message = `产品线 ${pid} ${line}下没有已产出知识根的构建`;
+      const searched = searchedSummary(ensuredVersion);
+      const message = searched
+        ? `没有该版本的资料（手册、命令树）：产品线 ${pid} ${line}下没有已产出知识根的构建${searched}`
+        : `产品线 ${pid} ${line}下没有已产出知识根的构建`;
       if (all.length === 0) {
-        const empty = noBuildToList(product, known, input.version);
+        const empty = noBuildToList(product, known, input.version, ensuredVersion);
         throw unresolved(where, message, all, empty.fix, { ...extra, missing: empty.missing });
       }
-      throw unresolved(where, message, all, '换一个版本线；要这条版本线的知识，请管理员同步这条产品线（circle-hub knowledge sync）', extra);
+      throw unresolved(where, message, all, searched ? `没有该版本的资料（手册、命令树）；请换一个版本线，或等待官方手册发布后重试，也可指定研发 Spec 或 SVN 路径继续` : '换一个版本线；要这条版本线的知识，请管理员同步这条产品线（circle-hub knowledge sync）', extra);
     }
     const select = product.product.select_build;
     if (select !== undefined) {
@@ -349,11 +382,15 @@ export async function resolveTarget(ctx: EngineContext, user: Principal, workflo
   }
   if (root === null) {
     const [options, extra] = withBuilds(await withRoot(), '可以锁定知识根的构建', { provenance: 'projected', collected_at: at });
+    const searched = searchedSummary(ensuredVersion);
+    const message = searched
+      ? `没有该版本的资料（手册、命令树）：构建 ${buildName} 还没有知识根${searched}`
+      : `构建 ${buildName} 还没有知识根`;
     if (options.length === 0) {
-      const empty = noBuildToList(product, await allKnown(), build.line);
-      throw unresolved('/build', `构建 ${buildName} 还没有知识根`, options, empty.fix, { ...extra, missing: empty.missing });
+      const empty = noBuildToList(product, await allKnown(), build.line, ensuredVersion);
+      throw unresolved('/build', message, options, empty.fix, { ...extra, missing: empty.missing });
     }
-    throw unresolved('/build', `构建 ${buildName} 还没有知识根`, options, '换下面列出的一个构建；要这个构建的知识，请管理员同步这条产品线（circle-hub knowledge sync）', extra);
+    throw unresolved('/build', message, options, searched ? '没有该版本的资料（手册、命令树）；可改选下面列出的一个构建，或等待官方手册发布后重试，也可指定研发 Spec 或 SVN 路径继续' : '换下面列出的一个构建；要这个构建的知识，请管理员同步这条产品线（circle-hub knowledge sync）', extra);
   }
   const ground = treeReference(root.root, '/');
   basis.push(

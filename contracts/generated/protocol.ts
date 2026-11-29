@@ -13,6 +13,17 @@ export {
   type CoreViolationCode,
   CORE_VIOLATION_CODE_INTERPRETERS,
   isCoreViolationCode,
+  IEEE1044_ANOMALY_CODES,
+  type Ieee1044AnomalyCode,
+  isIeee1044AnomalyCode,
+  ATTRIBUTION_TO_IEEE1044,
+  IEEE1044_TO_ATTRIBUTION,
+  anomalyCodeForAttribution,
+  attributionForAnomalyCode,
+  IEEE1044_DETAILS,
+  type Ieee1044Detail,
+  isIeee1044Detail,
+  IEEE1044_DETAIL_TO_ATTRIBUTION,
   RECORD_KINDS,
   type RecordKind,
   PACK_FILE_PATHS,
@@ -25,8 +36,8 @@ export const PROTOCOL_CODES = {
   REFERENCE_AMBIGUOUS: { when: '精确值有歧义（T03 整份不受理之一）', fix: '从诊断给出的可能所指里选一个' },
   QUOTE_MISMATCH: { when: '原文与引用对不上（T03 整份不受理之一）', fix: '按原文逐字引用，或先调用 resolve_reference' },
   SOURCE_UNPARSEABLE: { when: '所有候选解析器拒收来源，保留最后确定的解析原因', fix: '按解析器在抛出处给出的修正说明修改后重传' },
-  SOURCE_UNAVAILABLE: { when: '别人个人空间里的内容（不区分有没有），或凭据与登录类读取失败：Hub 登录来源失败或过期、来源系统拒绝 Hub 的账号、应答回显 Hub 发出的凭据、被扣的应答说明不了对象存在、读取者不是有效账号、个人凭据来源；调用者面前同形（D05 R[3]）', fix: '核对引用；需要时请内容的主人分享，或请管理员按管理员记录恢复读取后按原引用重读；原因只记在管理员记录里' },
-  SOURCE_NOT_PERMITTED: { when: '团队、产品或业务系统的对象存在，读者没有读取权限（D05 R[3]）', fix: '请对象的主人或管理员分享读取权限，工作流和通用技能请管理员分配；也可以换一个你能读的引用' },
+  SOURCE_UNAVAILABLE: { when: '别人个人空间里的内容（不区分有没有），个人凭据来源、应答回显 Hub 发出的凭据、被扣的应答说明不了对象存在、读取者不是有效账号（调用者面前同形“对你不可用”），或已授权的共享业务系统发生登录／凭据失效（点名该业务系统，不含地址与密钥原文）（D05 R[3]）', fix: '个人内容或中性拒绝请核对引用、请主人分享或请管理员按管理员记录处理；共享业务系统登录或凭据失效请 Hub 管理员更新或重置该系统凭据后重试' },
+  SOURCE_NOT_PERMITTED: { when: '团队、产品或业务系统的对象或资源存在，读者在 Hub 未获授权或外部共享业务系统对 Hub 所用账号拒绝访问（D05 R[3]）', fix: 'Hub 内对象请主人或管理员分享、工作流／通用技能／业务系统资源请管理员分配；外部业务系统拒绝时请该外部系统维护者开通权限，也可以换一个你能读的引用' },
   IDEMPOTENCY_MISMATCH: { when: '同一步骤键或意图键内容不同（D05、B06）', fix: '改了内容就不要带原键' },
   IDENTITY_UNMAPPED: { when: '外部回答映射不到 Hub 用户（B07）', fix: '由管理员补身份映射' },
   RUN_SUPERSEDED: { when: '运行已被新修订取代（W06）', fix: '要修改已交的内容，请开始新的运行再提交；不修改时，在后续的运行里继续' },
@@ -91,7 +102,10 @@ export const PROTOCOL_CODES = {
   SYNC_RATE_LIMITED: { when: '同步请求过于频繁', fix: '等待答复中的重试时间后重试' },
   SYNC_PURGE_CONFIRMATION_REQUIRED: { when: '清除 Hub 上的私人空间需要本人在控制台确认', fix: '10 分钟内在 Hub 控制台的同步方式中确认这次清除，再用同一请求重试' },
   GROUNDS_PURGED: { when: '运行引用的私人原文已随所有者清除 Hub 上的私人空间而清除', fix: '由原文所有者重新上传后重新运行；原有回执和摘要保留' },
-  BOT_DISABLED: { when: '机器人尚未配置启用', fix: '请管理员在控制台配置机器人模型后重试' },
+  BOT_DISABLED: { when: '机器人尚未配置模型，或管理员尚未为当前成员启用机器人', fix: '请联系管理员在控制台「Bot 管理」页配置模型并为当前成员启用后重试' },
+  CHANNEL_IDENTITY_UNBOUND: { when: '外部消息平台身份尚未绑定有效的 Hub 成员账号', fix: '用浏览器打开 Hub 控制台设置页登录本人账号并点击「扫码绑定本人身份」；若提示未开通通道，请联系管理员配置' },
+  BOT_MODEL_QUOTA_EXHAUSTED: { when: '机器人所配置的模型服务额度已用尽或达到计费限额', fix: '请联系 Hub 管理员在「Bot 管理」页检查额度、充值或更换可用模型配置；恢复后可从原会话断点继续' },
+  BOT_MODEL_AUTH_FAILED: { when: '机器人所配置的模型服务密钥或认证凭据被拒绝', fix: '请联系 Hub 管理员在「Bot 管理」页更新有效的模型密钥并测试连接；恢复后可从原会话断点继续' },
   BOT_UNAUTHENTICATED: { when: '机器人接口缺少有效的访问凭据', fix: '携带有效的访问凭据重新请求' },
   BOT_CLIENT_FORBIDDEN: { when: '当前凭据无权访问该机器人接口', fix: '改用具备该机器人接口权限的凭据重新请求' },
   BOT_NOT_FOUND: { when: '机器人接口请求的目标对象不存在', fix: '核对目标标识后重试' },
@@ -145,4 +159,4 @@ export const REFERENCE_FORMS = {
   rec: 'rec:<记录摘要>[#<JSON Pointer>]'
 } as const;
 
-export const DISPLAY_ORDER = ['位置', '陈述', '性质与依据等级', '限定', '根据', '生产者', '解析状态', '有效条件'] as const;
+export const DISPLAY_ORDER = ['位置', '陈述', '认知性质与依据等级', '限定', '根据', '生产者', '解析状态', '有效条件'] as const;

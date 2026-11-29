@@ -56,10 +56,10 @@ export const ALIGNED = `interface Late { stage?: { status?: string; record?: str
 export default function aligned(input: unknown): unknown {
   const subject = (input as { subject?: { item?: string; late?: Late } }).subject ?? {};
   const late = subject.late;
-  if (late?.stage?.status === 'satisfied') return [{ verdict: 'support', statement: '前序记录已受理并满足（记录 ' + String(late.stage.record ?? '').slice(0, 12) + '）', grounds: [], tier: 'blocking', data: { record: late.stage.record ?? null } }];
-  if (late?.stage !== undefined) return [{ verdict: 'refute', code: 'toy-consume.stage_unsatisfied', statement: '前序记录已受理，但它的记录要求项未满足', grounds: [], tier: 'blocking' }];
+  if (late?.stage?.status === 'satisfied') return [{ verdict: 'pass', statement: '前序记录已受理并满足（记录 ' + String(late.stage.record ?? '').slice(0, 12) + '）', grounds: [], tier: 'blocking', data: { record: late.stage.record ?? null } }];
+  if (late?.stage !== undefined) return [{ verdict: 'fail', code: 'toy-consume.stage_unsatisfied', statement: '前序记录已受理，但它的记录要求项未满足', grounds: [], tier: 'blocking' }];
   const why = late?.waiting?.missing ?? ('运行 ' + String(late?.waiting?.run ?? '') + ' 里这一条还没有被受理');
-  return [{ verdict: 'unknown', reason: 'awaiting_step', missing: '用例 ' + String(subject.item ?? '') + ' 的前序记录：' + why + '；下一步：等前序运行受理这一条后原样重交', statement: '等待前序：' + why, grounds: [], tier: 'blocking' }];
+  return [{ verdict: 'inconc', reason: 'awaiting_step', missing: '用例 ' + String(subject.item ?? '') + ' 的前序记录：' + why + '；下一步：等前序运行受理这一条后原样重交', statement: '等待前序：' + why, grounds: [], tier: 'blocking' }];
 }
 `;
 
@@ -89,7 +89,7 @@ export interface ConsumeOptions { id?: string; version?: string; refresh?: strin
 
 export function consumePack(options: ConsumeOptions = {}): PackSpec {
   const id = options.id ?? 'toy-consume';
-  const sample = (verdict: Extract<Verdict, 'support' | 'refute'>, late: unknown, extra: Record<string, unknown> = {}) => ({ json: {
+  const sample = (verdict: Extract<Verdict, 'pass' | 'fail'>, late: unknown, extra: Record<string, unknown> = {}) => ({ json: {
     id: 'aligned_' + verdict, source: 'author', check: 'aligned', note: '合成样例（' + verdict + '）',
     subject: { item: ITEM.one, label: CASES.cases[0].title, location: 'src:' + 'a'.repeat(64), fields: { title: CASES.cases[0].title }, slots: { plan: [{ text: '合成计划' }] }, evidence: [], late },
     expect: [{ verdict, tier: 'blocking', ...extra }],
@@ -113,8 +113,8 @@ export function consumePack(options: ConsumeOptions = {}): PackSpec {
       'functions/project.ts': PROJECT,
       'functions/refresh.ts': options.refresh ?? REFRESH,
       'functions/aligned.ts': id === 'toy-consume' ? ALIGNED : ALIGNED.replaceAll('toy-consume.', id + '.'),
-      'samples/positive/aligned_support.json': sample('support', { stage: { status: 'satisfied', record: 'b'.repeat(64), run: 'run_01aaaaaaaaaaaaaaaaaaaaaaaa' } }),
-      'samples/negative/aligned_refute.json': sample('refute', { stage: { status: 'unsatisfied', record: 'b'.repeat(64), run: 'run_01aaaaaaaaaaaaaaaaaaaaaaaa' } }, { code: id + '.stage_unsatisfied' }),
+      'samples/positive/aligned_support.json': sample('pass', { stage: { status: 'satisfied', record: 'b'.repeat(64), run: 'run_01aaaaaaaaaaaaaaaaaaaaaaaa' } }),
+      'samples/negative/aligned_refute.json': sample('fail', { stage: { status: 'unsatisfied', record: 'b'.repeat(64), run: 'run_01aaaaaaaaaaaaaaaaaaaaaaaa' } }, { code: id + '.stage_unsatisfied' }),
     },
   };
 }

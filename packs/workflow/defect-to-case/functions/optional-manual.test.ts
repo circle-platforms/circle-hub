@@ -11,8 +11,8 @@ test('without a manual the run discloses the missing fact and only the configure
   assert.equal((result.items[0].fields.allowed_quote_sources as { manual: unknown }).manual, null);
   assert.match(result.warnings[0].message, /10\.7.*manual:cli:10\.7/); assert.match(result.warnings[0].message, /repair_notes/); assert.match(result.warnings[0].message, /重开/);
   const subject = (reference: string) => quoteSubject({ item: { id: '910001', fields: result.items[0].fields }, slots: { cases: [{ data: { expected: [{ text: '合成', quote: { text: '合成', reference } }] } }] } });
-  assert.equal(checkQuoteSources({ subject: subject(`src:${digest}/json@1/p/fields/repair_notes`) })[0].verdict, 'support');
-  assert.equal(checkQuoteSources({ subject: subject(`src:${'c'.repeat(64)}/markdown@1/b/0`) })[0].verdict, 'refute');
+  assert.equal(checkQuoteSources({ subject: subject(`src:${digest}/json@1/p/fields/repair_notes`) })[0].verdict, 'pass');
+  assert.equal(checkQuoteSources({ subject: subject(`src:${'c'.repeat(64)}/markdown@1/b/0`) })[0].verdict, 'fail');
 });
 
 for (const line of ['10.7', null]) test(`manual refusal gives a usable optional binding action for line ${line}`, () => {

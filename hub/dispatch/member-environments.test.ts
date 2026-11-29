@@ -48,6 +48,25 @@ test('only assigned environments are listed and a disabled one says so', {timeou
   assert.equal(disabled[0].enabled,false);assert.equal(disabled[0].can_use,false);assert.ok(disabled[0].missing.some(text=>text.includes('停用')));
 });
 
+test('an environment registered with its name in an ordinary variable is listed by the value, and by the registration\'s own text only while the variable cannot be read', {timeout:60000}, async t => {
+  const w = await world(t);
+  await w.records.variables.setVariable(w.admin,'SYNTHETIC_TARGET','synthetic-by-variable','合成：环境名字');
+  const viaVariable = await w.registry.add(w.admin,{...definition('http://127.0.0.1:1/mcp'),target:'${var:SYNTHETIC_TARGET}',resources:['synthetic/zone/variable']});
+  await w.records.authorizations.assignResource(w.admin,viaVariable.id,w.alice.id);
+  assert.equal((await w.registry.readSource(viaVariable.id))!.source.target,'${var:SYNTHETIC_TARGET}','the registration keeps the reference');
+  const listed = await w.environments.list(w.alice);
+  assert.deepEqual(listed.map(row=>row.name),['synthetic-by-variable'],'the member reads the name, not the reference');
+  assert.ok(!listed[0].missing.some(text=>text.includes('变量')));
+  assert.equal((await w.registry.bindings()).find(binding=>binding.id===viaVariable.id)?.target,'synthetic-by-variable','a binding has the value too');
+  assert.deepEqual((await w.registry.views(w.admin)).filter(view=>view.id===viaVariable.id).map(view=>[view.target,view.resources]),[['synthetic-by-variable',['synthetic/zone/variable']]],'and so has what the console lists for administrators');
+  await assert.rejects(w.registry.views(w.alice),'the list of every executor is the administrators\'');
+  // The variables cannot be read now: the row is still there, under the registration's own text, and says what is missing.
+  const unreadable = new MemberEnvironments(w.records,{readSource:id=>w.registry.readSource(id),get:async()=>{throw new Error('synthetic: the variable store does not answer');}},w.leases,w.permission);
+  const raw = await unreadable.list(w.alice);
+  assert.deepEqual(raw.map(row=>row.name),['${var:SYNTHETIC_TARGET}']);
+  assert.ok(raw[0].missing.some(text=>text.includes('读不出的变量')&&text.includes('管理员')));
+});
+
 test('member occupancy shows names and times only within assigned keys and never calls missing reads free', {timeout:60000}, async t => {
   const w = await world(t);
   await w.records.authorizations.assignResource(w.admin,w.first.id,w.alice.id);
@@ -55,8 +74,10 @@ test('member occupancy shows names and times only within assigned keys and never
   assert.equal((await w.leases.acquire({keys:['synthetic/zone/allowed'],prefix:'synthetic/',holder:{user:w.bob.id,run},ttlSeconds:300,maxTtlSeconds:600})).ok,true);
   assert.equal((await w.leases.acquire({keys:['synthetic/zone/hidden'],prefix:'synthetic/',holder:{user:w.admin.id,run:otherRun},ttlSeconds:300,maxTtlSeconds:600})).ok,true);
   const visible = await w.environments.list(w.alice);
-  assert.equal(visible.length,1);assert.equal(visible[0].occupancy?.[0].name,'其他成员');
-  assert.equal((await w.environments.list({...w.alice,role:'admin'}))[0].occupancy?.[0].name,'其他成员','claimed admin role cannot expose a holder');
+  // 09-2 (briefs/agy-1127-goal.md): every authorized member of an environment sees who holds its lease, while forged admin role still reveals no unassigned holder.
+  assert.equal(visible.length,1);assert.equal(visible[0].occupancy?.[0].name,w.bob.name);
+  assert.deepEqual(await w.environments.list({...w.bob,role:'admin'}),[],'claimed admin role cannot expose an unassigned environment or holder');
+  assert.equal((await w.environments.list({...w.alice,role:'admin'})).length,1,'claimed admin role never exposes unassigned second environment');
   assert.equal((await w.leases.register({prefix:'synthetic/zone/',declaredPrefix:'synthetic/',owner:w.alice.id,by:w.alice.id,reason:'合成登记'})).ok,true);
   assert.equal((await w.environments.list(w.alice))[0].occupancy?.[0].name,w.bob.name,'the current registered prefix owner can see the name');
   assert.equal(visible[0].occupancy?.[0].mine,false);assert.ok(visible[0].occupancy?.[0].since);
@@ -128,4 +149,28 @@ test('overlapping and nested resource declarations list no unassigned provider',
   await w.records.authorizations.unassignResource(w.admin,w.first.id,w.alice.id);
   assert.deepEqual(await w.environments.list(w.alice),[]);
   assert.deepEqual(await w.environments.list(w.bob),[]);
+});
+
+test('two registrations of one environment are listed once: usable while either is enabled, with the occupancy of both', {timeout:60000}, async t=>{
+  const w = await world(t);
+  const twin = await w.registry.add(w.admin,{...definition('http://127.0.0.1:2/mcp'),target:w.first.source.target,resources:['synthetic/zone/twin']});
+  await w.records.authorizations.assignResource(w.admin,w.first.id,w.alice.id);
+  await w.records.authorizations.assignResource(w.admin,twin.id,w.alice.id);
+  assert.equal((await w.leases.acquire({keys:['synthetic/zone/allowed'],prefix:'synthetic/',holder:{user:w.alice.id,run:'run_0'+'a'.repeat(25)},ttlSeconds:300,maxTtlSeconds:600})).ok,true);
+  assert.equal((await w.leases.acquire({keys:['synthetic/zone/twin'],prefix:'synthetic/',holder:{user:w.bob.id,run:'run_0'+'b'.repeat(25)},ttlSeconds:300,maxTtlSeconds:600})).ok,true);
+  const both = await w.environments.list(w.alice);
+  assert.deepEqual(both.map(row=>row.name),[w.first.source.target],'one name, one row');
+  assert.deepEqual(both[0].occupancy?.map(o=>[o.name,o.mine]).sort(),[['合成乙',false],['合成甲',true]],'the holders on either registration');
+  assert.deepEqual([both[0].enabled,both[0].can_use],[true,true]);
+  await w.registry.disable(w.admin,w.first.id);
+  const one = (await w.environments.list(w.alice))[0];
+  assert.deepEqual([one.enabled,one.can_use,one.missing.some(text=>text.includes('停用'))],[true,true,false],'the other registration still serves the environment');
+  await w.registry.disable(w.admin,twin.id);
+  const none = await w.environments.list(w.alice);
+  assert.equal(none.length,1);
+  assert.deepEqual([none[0].enabled,none[0].can_use,none[0].missing.filter(text=>text.includes('停用')).length],[false,false,1],'disabled only when every registration is');
+  await w.records.authorizations.unassignResource(w.admin,w.first.id,w.alice.id);
+  assert.deepEqual((await w.environments.list(w.alice)).map(row=>row.name),[w.first.source.target],'still assigned through the other registration');
+  await w.records.authorizations.unassignResource(w.admin,twin.id,w.alice.id);
+  assert.deepEqual(await w.environments.list(w.alice),[]);
 });

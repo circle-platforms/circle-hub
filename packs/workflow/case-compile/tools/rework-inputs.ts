@@ -14,6 +14,7 @@ import {
   type StreakAnalysis,
 } from '../functions/rework-history.ts';
 import { CallFailure, isRecord } from '../functions/text.ts';
+import { checkReturnsFormat } from '../functions/returns-format.ts';
 import { parsedPlanFile } from './submit-plans.ts';
 import {
   isInsideRoot,
@@ -125,6 +126,7 @@ async function loadDeviceEvidenceFromDir(
     throw new CallFailure("invalid_parameters", 'index.json 解析后超出返还目录', "使用返还目录自身的 index.json，不能以路径跳转读取其他目录");
   }
   const returnsIndex = parsedPlanFile(indexResolved.relative, await readFile(indexResolved.canonical));
+  checkReturnsFormat(returnsIndex, indexResolved.relative);
   if (!isRecord(returnsIndex) || returnsIndex.schema !== 'device-returns@1' || !Array.isArray(returnsIndex.jobs)) {
     throw new CallFailure("invalid_parameters", `${indexResolved.relative} 不是合法的 device-returns@1 索引文件`, "使用原始 device-returns@1 索引，保留 schema 和 jobs 数组后重试");
   }

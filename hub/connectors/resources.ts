@@ -230,11 +230,7 @@ export class ResourceRegistry {
       for (const [role, oldUrl] of Object.entries(current.origins)) {
         try {
           const oldOrigin = new URL(oldUrl).origin;
-          if (current.allow_plaintext.includes(oldOrigin)) {
-            if (changes.origins[role] === oldUrl) {
-              kept.add(oldOrigin);
-            }
-          }
+          if (changes.origins[role] === oldUrl && current.allow_plaintext.includes(oldOrigin)) kept.add(oldOrigin);
         } catch {}
       }
       allowPlaintext = [...kept];
@@ -356,11 +352,9 @@ export class ResourceRegistry {
     const viewer = await this.#viewer(by);
     if (viewer === null) return [];
     const admin = isAdmin(viewer);
-    const rows: ResourceListing[] = [];
-    for (const state of await this.states()) {
-      if (admin || await this.#o.authorizations.canUseResource(viewer.id, state.resource.id)) rows.push(listing(state, admin));
-    }
-    return rows;
+    const states = await this.states();
+    const allowed = admin ? states.map(() => true) : await Promise.all(states.map((state) => this.#o.authorizations.canUseResource(viewer.id, state.resource.id)));
+    return states.filter((_, index) => allowed[index]).map((state) => listing(state, admin));
   }
 
   /** Every resource, enabled or not, by name (no access check: for the connectors themselves). */
@@ -404,17 +398,20 @@ export class ResourceRegistry {
       cursor = page.next;
     } while (cursor !== null);
     const now = this.#o.now().getTime();
+    const loaded = await Promise.all(
+      [...latest].flatMap(([id, decision]) => {
+        const bound = definition.get(id)?.body.bound;
+        return bound ? [this.#definition(bound).then((resource) => ({ id, decision, bound, resource }))] : [];
+      }),
+    );
     const states: ResourceState[] = [];
-    for (const [id, decision] of latest) {
-      const defined = definition.get(id);
-      if (defined === undefined || defined.body.bound === null) continue;
-      const resource = await this.#definition(defined.body.bound);
+    for (const { id, decision, bound, resource } of loaded) {
       if (resource === null || resource.id !== id) {
         this.#event('resource_unreadable', { resource: id });
         continue;
       }
       const expired = decision.body.expires_at !== null && Date.parse(decision.body.expires_at) <= now;
-      states.push({ resource, enabled: !decision.body.revoked && !expired, decision: decision.digest, bound: defined.body.bound });
+      states.push({ resource, enabled: !decision.body.revoked && !expired, decision: decision.digest, bound });
     }
     return states.sort((a, b) => a.resource.name.localeCompare(b.resource.name) || a.resource.id.localeCompare(b.resource.id));
   }
@@ -500,14 +497,20 @@ export class ResourceRegistry {
     const types=new Set(profile.reads.map(read=>read.external));
     for(const state of await this.#read(tx)) {
       if(!state.enabled || state.resource.id===resource.id || state.resource.environment!==resource.environment)continue;
-      let loaded;
+      let reads:string[];
       try {
-        loaded=await this.#o.profiles.load(state.resource.system_pack);
+        const loaded=await this.#o.profiles.load(state.resource.system_pack);
         if(loaded.pack.digest!==state.resource.system_pack_digest)throw new Error('bound pack differs');
+        reads=loaded.profile.reads.map(read=>read.external);
       } catch(error) {
-        throw new ConnectorError('RESOURCE_INVALID',`缺少已启用资源 ${state.resource.id} 的绑定读取类型；请管理员恢复原包或停用它后再配置`,{cause:error});
+        // The version this resource was bound to no longer resolves by name (a newer one was published since, or the name now
+        // gives other content). What it was configured to read is still what the pack of its own digest declares: one resource
+        // waiting to be moved to a new version must not stop every other resource of the environment from being configured.
+        const bound=await this.#o.profiles.bound(state.resource.system_pack_digest);
+        if(bound===null)throw new ConnectorError('RESOURCE_INVALID',`缺少已启用资源 ${state.resource.id} 的绑定读取类型；请管理员恢复原包或停用它后再配置`,{cause:error});
+        reads=bound.reads.map(read=>read.external);
       }
-      const overlap=loaded.profile.reads.map(read=>read.external).filter(type=>types.has(type));
+      const overlap=reads.filter(type=>types.has(type));
       if(overlap.length)throw new ConnectorError('RESOURCE_INVALID',`环境 ${resource.environment} 的外部类型 ${overlap.join('、')} 已由资源 ${state.resource.id} 启用；停用冲突资源或选择其他环境后再配置`);
     }
   }

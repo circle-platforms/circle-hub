@@ -1,4 +1,4 @@
-import type {RequirementStatus, Verdict} from '../../../../contracts/generated/vocabulary.ts';
+import type { RequirementStatus, Verdict } from '../../../../contracts/generated/vocabulary.ts';
 import { createHash } from 'node:crypto';
 import { canonicalJson } from './canonical-json.ts';
 // Consume an admitted case artifact, not a review receipt or a self-described upload.
@@ -16,9 +16,9 @@ export function admittedRecomposition(runInput: any, resultInput: any, context: 
     const row = Object.values(pair.result.partitions ?? {}).flatMap((v: any) => Array.isArray(v) ? v : []).find((i: any) => i.item === target.id), requirement = row?.requirements?.find((r: any) => r.requirement === 'record');
     if (requirement?.status !== 'satisfied')
         return null;
-    const claim = requirement.claims?.find((c: any) => c.warrant?.producer === 'model' && c.validity?.status === 'valid' && c.statement?.data?.schema === T.record && c.statement.data.case.source_ref === source && c.statement.data.case.node === node);
+    const claim = requirement.claims?.find((c: any) => c.warrant?.producer === 'model' && c.validity?.status === 'valid' && c.statement?.data?.schema === T.record && c.statement.data.test_case_identifier?.source_ref === source && c.statement.data.test_case_identifier?.node === node);
     const record = claim?.statement.data;
-    if (!record || record.status !== 'complete' || (record.predecessor ?? null) !== (pair.run.predecessor ?? null))
+    if (!record || record.status !== 'pass' || (record.predecessor ?? null) !== (pair.run.predecessor ?? null))
         return null;
     return { record, receipt: pair.reference, run: pair.run.run, source, conditional_on_judgment: true, record_sha256: recordSha256(record) };
 }
@@ -26,7 +26,7 @@ export function recordSha256(record: unknown): string {
     return createHash('sha256').update(canonicalJson(record), 'utf8').digest('hex');
 }
 export interface LateMarker { slot: string; run: string; source: string; node: string }
-export type WaitingState = 'no_result' | 'uncovered' | Extract<RequirementStatus, 'unsatisfied' | 'pending'> | 'partial';
+export type WaitingState = 'no_result' | 'uncovered' | Extract<RequirementStatus, 'unsatisfied' | 'pending'> | 'inconc';
 export interface RecompositionWaiting { run: string; result: string | null; state: WaitingState; item: string | null; autoid?: string; missing?: string }
 export interface LateResult { run: string; input: unknown; missing?: string }
 
@@ -76,8 +76,8 @@ function diagnose(runInput: any, resultInput: any, context: any, source: string,
         const state = status === 'unsatisfied' ? 'unsatisfied' : status === 'pending' ? 'pending' : 'uncovered';
         return { text: `重组运行 ${run.body.run} 最近受理的结果 ${result.reference.slice(0, 16)}… 里${state === 'uncovered' ? `没有这一条（条目 ${target.id}）的 record 要求项` : `这一条（条目 ${target.id}）的 record 要求项 status 为 ${state}`}；等这一条在重组运行 ${run.body.run} 单条提交并被受理`, waiting: state, item: target.id };
     }
-    const claim = row.requirements.find((r: any) => r.requirement === 'record').claims?.find((c: any) => c.warrant?.producer === 'model' && c.validity?.status === 'valid' && c.statement?.data?.schema === T.record && c.statement.data.case?.source_ref === source && c.statement.data.case?.node === node);
-    if (late && claim?.statement.data.status === 'partial') return { text: `重组运行 ${run.body.run} 最近受理的结果 ${result.reference.slice(0, 16)}… 里这一条（条目 ${target.id}）的记录 status 为 partial；等这一条补齐后在重组运行 ${run.body.run} 单条提交并被受理`, waiting: 'partial', item: target.id };
+    const claim = row.requirements.find((r: any) => r.requirement === 'record').claims?.find((c: any) => c.warrant?.producer === 'model' && c.validity?.status === 'valid' && c.statement?.data?.schema === T.record && c.statement.data.test_case_identifier?.source_ref === source && c.statement.data.test_case_identifier?.node === node);
+    if (late && claim?.statement.data.status === 'inconc') return { text: `重组运行 ${run.body.run} 最近受理的结果 ${result.reference.slice(0, 16)}… 里这一条（条目 ${target.id}）的记录 status 为 inconc；等这一条补齐后在重组运行 ${run.body.run} 单条提交并被受理`, waiting: 'inconc', item: target.id };
     return problem('重组记录不完整，或它的前驱与重组运行不同；按重组回执补齐后重交');
 }
 
@@ -87,17 +87,17 @@ const LATE_DISCLOSED = '/late/recomposition';
 
 export function recompositionGaps(slots: PlanSlots, proof: any, where: { item?: string } = {}): Array<{
     message: string;
-    verdict: Extract<Verdict, 'unknown' | 'refute'>;
+    verdict: Extract<Verdict, 'inconc' | 'fail'>;
 }> {
     if (!proof)
         return [];
     const issues: Array<{
         message: string;
-        verdict: Extract<Verdict, 'unknown' | 'refute'>;
-    }> = [], use = slots.recomposition, note = (message: string, verdict: Extract<Verdict, 'unknown' | 'refute'> = 'unknown') => issues.push({ message, verdict });
+        verdict: Extract<Verdict, 'inconc' | 'fail'>;
+    }> = [], use = slots.recomposition, note = (message: string, verdict: Extract<Verdict, 'inconc' | 'fail'> = 'inconc') => issues.push({ message, verdict });
     const expects = slots.expects.map((e, i) => ({ ...e, identity: e.id ?? String(i + 1), index: i }));
-    const slotsRead = (): any[] => proof.record?.expectation_slots ?? [];
-    const atomOf = (slot: any) => proof.record?.atoms?.find?.((a: any) => a.id === slot.atom);
+    const slotsRead = (): any[] => proof.record?.expected_results?.slots ?? [];
+    const atomOf = (slot: any) => !use ? proof.record?.traceability?.source_atoms?.find?.((a: any) => a.id === slot.atom_id) : proof.record.traceability.source_atoms.find((a: any) => a.id === slot.atom_id);
     const serving = (slot: any): string[] => { const atom = atomOf(slot); return expects.filter(e => e.quote?.reference === atom?.quote_ref && e.quote?.text === atom?.text && (slot.criterion_id === undefined || e.criterion === slot.criterion_id)).map(e => e.identity); };
     const late = proof.late === true, digestOf = (): string => typeof proof.record_sha256 === 'string' ? proof.record_sha256 : recordSha256(proof.record);
     const file = late
@@ -105,12 +105,12 @@ export function recompositionGaps(slots: PlanSlots, proof: any, where: { item?: 
         : (where.item === undefined ? '冻结条目文件 items/<序号>.json ' : `冻结条目文件 items/<序号>.json（里面的 id 是 ${where.item}）`);
     const at = late ? LATE_DISCLOSED : DISCLOSED;
     const disclosed = late
-        ? `${file}${at}（late.json 由 download-run.ts 或 refresh-late.ts 写，是 Hub 这次核对时取的最近受理的重组结果）：record_sha256 在 ${at}/record_sha256，case_id 在 ${at}/record/case/id，期望判断依据在 ${at}/record/expectation_slots，receipt 在 ${at}/receipt（只披露，不核对）`
-        : `${file}的 ${DISCLOSED}：receipt 在 ${DISCLOSED}/receipt，case_id 在 ${DISCLOSED}/record/case/id，期望判断依据在 ${DISCLOSED}/record/expectation_slots`;
+        ? `${file}${at}（late.json 由 download-run.ts 或 refresh-late.ts 写，是 Hub 这次核对时取的最近受理的重组结果）：record_sha256 在 ${at}/record_sha256，case_id 在 ${at}/record/test_case_identifier/id，期望判断依据在 ${at}/record/expected_results/slots，receipt 在 ${at}/receipt（只披露，不核对）`
+        : `${file}的 ${DISCLOSED}：receipt 在 ${DISCLOSED}/receipt，case_id 在 ${DISCLOSED}/record/test_case_identifier/id，期望判断依据在 ${DISCLOSED}/record/expected_results/slots`;
     const sentence = (slot: any) => { const atom = atomOf(slot); return `reference ${shownValue(atom?.quote_ref)}，text ${shownValue(atom?.text)}`; };
     if (!use) {
-        const rows = slotsRead().map(slot => ({ slot: slot.slot, assertions: serving(slot), sentence: sentence(slot) }));
-        const declaration = JSON.stringify({ receipt: proof.receipt, ...(late ? { record_sha256: digestOf() } : {}), case_id: proof.record?.case?.id, slots: rows.map(row => ({ slot: row.slot, assertions: row.assertions.length ? row.assertions : ['<断言 id>'] })), rebindings: [] });
+        const rows = slotsRead().map(slot => ({ slot: slot.slot_id, assertions: serving(slot), sentence: sentence(slot) }));
+        const declaration = JSON.stringify({ receipt: proof.receipt, ...(late ? { record_sha256: digestOf() } : {}), case_id: proof.record?.test_case_identifier?.id, slots: rows.map(row => ({ slot: row.slot, assertions: row.assertions.length ? row.assertions : ['<断言 id>'] })), rebindings: [] });
         note(refusalText({
             what: '计划没有声明它消费的重组记录（recomposition）',
             place: DECLARED,
@@ -125,30 +125,31 @@ export function recompositionGaps(slots: PlanSlots, proof: any, where: { item?: 
     }
     const wrongReceipt = !late && use.receipt !== proof.receipt;
     const wrongDigest = late ? use.record_sha256 !== digestOf() : use.record_sha256 !== undefined && use.record_sha256 !== digestOf();
-    if (wrongReceipt || wrongDigest || use.case_id !== proof.record.case.id) {
-        const wrongCase = use.case_id !== proof.record?.case?.id, digest = wrongDigest ? digestOf() : '';
+    const caseId = wrongReceipt || wrongDigest ? proof.record?.test_case_identifier?.id : proof.record.test_case_identifier.id;
+    if (wrongReceipt || wrongDigest || use.case_id !== caseId) {
+        const wrongCase = use.case_id !== caseId, digest = wrongDigest ? digestOf() : '';
         const names = [wrongReceipt ? 'receipt' : '', wrongDigest ? 'record_sha256' : '', wrongCase ? 'case_id' : ''].filter(Boolean);
         note(refusalText({
             what: `recomposition 的 ${names.join('、')} 不是本条用例已受理的重组记录的，不能用评审或别的用例的替代`,
             place: [wrongReceipt ? `${DECLARED}/receipt` : '', wrongDigest ? `${DECLARED}/record_sha256` : '', wrongCase ? `${DECLARED}/case_id` : ''].filter(Boolean).join('、'),
             seen: [wrongReceipt ? `receipt ${shownValue(use.receipt)}` : '', wrongDigest ? `record_sha256 ${shownValue(use.record_sha256)}` : '', wrongCase ? `case_id ${shownValue(use.case_id)}` : ''].filter(Boolean).join('，'),
-            allowed: [wrongReceipt ? `receipt 只能是 ${shownValue(proof.receipt)}` : '', wrongDigest ? `record_sha256 只能是 ${shownValue(digest)}` : '', wrongCase ? `case_id 只能是 ${shownValue(proof.record?.case?.id)}` : ''].filter(Boolean),
+            allowed: [wrongReceipt ? `receipt 只能是 ${shownValue(proof.receipt)}` : '', wrongDigest ? `record_sha256 只能是 ${shownValue(digest)}` : '', wrongCase ? `case_id 只能是 ${shownValue(caseId)}` : ''].filter(Boolean),
             also: [`这些值披露在${disclosed}`, ...(late && wrongDigest ? ['这一条的重组记录按 record_sha256 核对：同一重组运行里别的用例被受理只换 receipt，不换这个值；这个值变了，说明这一条的重组记录重新被受理过，计划要按新记录核对改写'] : [])],
             next: '照允许的值改写',
-        }), 'refute');
+        }), 'fail');
         return issues;
     }
-    const recordSlots: any[] = proof.record.expectation_slots, slotIds: string[] = recordSlots.map(s => s.slot);
+    const recordSlots: any[] = proof.record.expected_results.slots, slotIds: string[] = recordSlots.map(s => s.slot_id);
     const assigned = new Map<string, string>();
     for (const [i, row] of use.slots.entries()) {
-        if (!recordSlots.some((s: any) => s.slot === row.slot))
+        if (!recordSlots.some((s: any) => s.slot_id === row.slot))
             note(refusalText({
                 what: '对应关系里有重组记录之外的期望判断依据',
                 place: `${DECLARED}/slots/${i}/slot`,
                 seen: shownValue(row.slot),
                 allowed: slotIds,
                 next: '改成允许的期望判断依据，或删去这一行',
-            }), 'refute');
+            }), 'fail');
         for (const [j, id] of row.assertions.entries()) {
             if (assigned.has(id))
                 note(refusalText({
@@ -156,39 +157,39 @@ export function recompositionGaps(slots: PlanSlots, proof: any, where: { item?: 
                     place: `${DECLARED}/slots/${i}/assertions/${j}`,
                     seen: `断言 ${shownValue(id)} 已经列在 ${assigned.get(id)} 下，又列在 ${row.slot} 下`,
                     next: `每个断言只列在一个期望判断依据下；${row.slot} 另选断言 id（本计划的断言 id：${listed(expects.map(e => e.identity))}）`,
-                }), 'refute');
+                }), 'fail');
             else
                 assigned.set(id, row.slot);
         }
     }
     for (const slot of recordSlots) {
-        const rows = use.slots.filter(r => r.slot === slot.slot);
+        const rows = use.slots.filter(r => r.slot === slot.slot_id);
         if (rows.length !== 1 || !rows[0].assertions.length) {
             const offered = serving(slot);
             note(refusalText({
-                what: `重组记录里的期望判断依据 ${slot.slot} 还没有自己的断言`,
+                what: `重组记录里的期望判断依据 ${slot.slot_id} 还没有自己的断言`,
                 place: `${DECLARED}/slots`,
-                seen: rows.length === 1 ? `${slot.slot} 的一行 assertions 是空的` : `${slot.slot} 写了 ${rows.length} 行`,
+                seen: rows.length === 1 ? `${slot.slot_id} 的一行 assertions 是空的` : `${slot.slot_id} 写了 ${rows.length} 行`,
                 allowed: offered,
-                also: [`允许的是本计划里引文与 ${slot.slot} 的用例原句相同的断言${offered.length ? '' : `；现在没有这样的断言（${sentence(slot)}）`}`],
-                next: `为 ${slot.slot} 写且只写一行 ${JSON.stringify({ slot: slot.slot, assertions: offered.length ? offered : ['<断言 id>'] })}${offered.length ? '' : '，并先在计划里写一条引文是这句原文的断言'}`,
+                also: [`允许的是本计划里引文与 ${slot.slot_id} 的用例原句相同的断言${offered.length ? '' : `；现在没有这样的断言（${sentence(slot)}）`}`],
+                next: `为 ${slot.slot_id} 写且只写一行 ${JSON.stringify({ slot: slot.slot_id, assertions: offered.length ? offered : ['<断言 id>'] })}${offered.length ? '' : '，并先在计划里写一条引文是这句原文的断言'}`,
             }));
             continue;
         }
-        const atom = proof.record.atoms.find((a: any) => a.id === slot.atom), rowIndex = use.slots.indexOf(rows[0]);
+        const atom = proof.record.traceability.source_atoms.find((a: any) => a.id === slot.atom_id), rowIndex = use.slots.indexOf(rows[0]);
         for (const [j, id] of rows[0].assertions.entries()) {
             const e = expects.find(e => e.identity === id);
             if (!e || e.quote.reference !== atom?.quote_ref || e.quote.text !== atom?.text || slot.criterion_id !== undefined && e.criterion !== slot.criterion_id) {
                 const offered = serving(slot);
                 if (!e)
                     note(refusalText({
-                        what: `期望判断依据 ${slot.slot} 列的断言不在本计划里`,
+                        what: `期望判断依据 ${slot.slot_id} 列的断言不在本计划里`,
                         place: `${DECLARED}/slots/${rowIndex}/assertions/${j}`,
                         seen: shownValue(id),
                         allowed: expects.map(x => x.identity),
-                        also: offered.length === expects.length ? [] : [offered.length ? `其中引文与 ${slot.slot} 的用例原句相同的是 ${listed(offered)}` : `其中没有引文与 ${slot.slot} 的用例原句相同的（${sentence(slot)}）`],
+                        also: offered.length === expects.length ? [] : [offered.length ? `其中引文与 ${slot.slot_id} 的用例原句相同的是 ${listed(offered)}` : `其中没有引文与 ${slot.slot_id} 的用例原句相同的（${sentence(slot)}）`],
                         next: '改成允许的断言 id（平面计划是 expects 从 1 起的序号写成字符串，分块计划是断言自己的 id）',
-                    }), 'refute');
+                    }), 'fail');
                 else {
                     const differs = [
                         e.quote.reference !== atom?.quote_ref ? `quote.reference 是 ${shownValue(e.quote.reference)}，应是 ${shownValue(atom?.quote_ref)}` : '',
@@ -196,11 +197,11 @@ export function recompositionGaps(slots: PlanSlots, proof: any, where: { item?: 
                         slot.criterion_id !== undefined && e.criterion !== slot.criterion_id ? `criterion 是 ${shownValue(e.criterion)}，应是 ${shownValue(slot.criterion_id)}` : '',
                     ].filter(Boolean);
                     note(refusalText({
-                        what: `期望判断依据 ${slot.slot} 的断言 ${shownValue(id)} 与它的用例原句对不上`,
+                        what: `期望判断依据 ${slot.slot_id} 的断言 ${shownValue(id)} 与它的用例原句对不上`,
                         place: `${PLAN_DATA}${e.origin ?? `/expects/${e.index}`}/quote`,
                         seen: differs.join('，'),
-                        next: `把这条断言的引文改成 ${slot.slot} 的用例原句（${sentence(slot)}），或在 recomposition 里为 ${slot.slot} 改列引文已经是它的断言${offered.length ? `：${listed(offered)}` : ''}`,
-                    }), 'refute');
+                        next: `把这条断言的引文改成 ${slot.slot_id} 的用例原句（${sentence(slot)}），或在 recomposition 里为 ${slot.slot_id} 改列引文已经是它的断言${offered.length ? `：${listed(offered)}` : ''}`,
+                    }), 'fail');
                 }
             }
         }

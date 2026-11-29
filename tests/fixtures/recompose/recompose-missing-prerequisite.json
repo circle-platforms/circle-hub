@@ -1,15 +1,123 @@
 {
-  "schema": "recompose-record@1",
-  "case": {
+  "schema": "recompose-record@2",
+  "test_case_identifier": {
     "id": "orbit-case-0004",
+    "node": "n/case-4",
     "source_ref": "src:d598af7c4e2fd74b0d6dc40bb44737e10cb7d4d8629a1d0c0d9fbd1103e18dbe",
-    "source_path": "tests/fixtures/recompose/author-missing-prerequisite.km.json",
-    "node": "n/case-4"
+    "source_path": "tests/fixtures/recompose/author-missing-prerequisite.km.json"
   },
-  "contract": {
-    "intent": {
-      "text": "widget health probe pool1 http",
-      "quote_ref": "src:d598af7c4e2fd74b0d6dc40bb44737e10cb7d4d8629a1d0c0d9fbd1103e18dbe/kityminder@1/n/case-4",
+  "test_objective": {
+    "text": "widget health probe pool1 http",
+    "quote_ref": "src:d598af7c4e2fd74b0d6dc40bb44737e10cb7d4d8629a1d0c0d9fbd1103e18dbe/kityminder@1/n/case-4",
+    "verbatim": true
+  },
+  "traceability": {
+    "source_atoms": [
+      {
+        "id": "a1",
+        "kind": "action",
+        "text": "widget health probe pool1 http",
+        "quote_ref": "src:d598af7c4e2fd74b0d6dc40bb44737e10cb7d4d8629a1d0c0d9fbd1103e18dbe/kityminder@1/n/case-4",
+        "span": [
+          0,
+          30
+        ]
+      },
+      {
+        "id": "a2",
+        "kind": "expectation",
+        "text": "show health 显示 pool1 的探测类型为 http",
+        "quote_ref": "src:d598af7c4e2fd74b0d6dc40bb44737e10cb7d4d8629a1d0c0d9fbd1103e18dbe/kityminder@1/n/expected-4",
+        "span": [
+          0,
+          32
+        ]
+      }
+    ],
+    "coverage": {
+      "author_atoms": [
+        "a1",
+        "a2"
+      ],
+      "mapped": {
+        "a1": [
+          "e1"
+        ],
+        "a2": [
+          "e1"
+        ]
+      },
+      "unmapped": []
+    },
+    "governing_sources": [
+      {
+        "kind": "spec",
+        "ref": "src:f13eb55d7393200cf252623fbc638dc55d62d9c568f4ad036a478eaa6d4da5f1",
+        "version": "1.0",
+        "authority": "product-declared"
+      }
+    ],
+    "candidates": [],
+    "requirement_refs": [
+      "src:f13eb55d7393200cf252623fbc638dc55d62d9c568f4ad036a478eaa6d4da5f1"
+    ]
+  },
+  "preconditions": [
+    {
+      "id": "pre-a1",
+      "atom_id": "a1",
+      "summary": "配置对象的存在前置未在原文声明",
+      "status": "missing",
+      "source_refs": [
+        "src:d598af7c4e2fd74b0d6dc40bb44737e10cb7d4d8629a1d0c0d9fbd1103e18dbe/kityminder@1/n/case-4"
+      ],
+      "adjudication_state": "missing_prerequisite",
+      "adjudicated_by": null,
+      "missing_fact": "作者原文没有声明 pool1 及其成员的存在前置",
+      "next_action": "编写阶段补声明前置",
+      "exit": {
+        "action": "编写阶段补声明前置",
+        "object": "pool1 及其成员",
+        "owner": "编写阶段",
+        "due": "重新提交之前"
+      }
+    },
+    {
+      "id": "pre-a2",
+      "atom_id": "a2",
+      "summary": "观察方法与判定点来自作者原文",
+      "status": "declared",
+      "source_refs": [
+        "src:d598af7c4e2fd74b0d6dc40bb44737e10cb7d4d8629a1d0c0d9fbd1103e18dbe/kityminder@1/n/expected-4"
+      ],
+      "adjudication_state": "settled",
+      "adjudicated_by": null,
+      "exit": {
+        "action": "交编写阶段消费已受理重组记录",
+        "object": "a2",
+        "owner": "编写模型",
+        "due": "编写提交之前"
+      }
+    }
+  ],
+  "test_inputs": {
+    "actions": [
+      {
+        "atom_id": "a1",
+        "text": "widget health probe pool1 http",
+        "quote_ref": "src:d598af7c4e2fd74b0d6dc40bb44737e10cb7d4d8629a1d0c0d9fbd1103e18dbe/kityminder@1/n/case-4",
+        "span": [
+          0,
+          30
+        ],
+        "parameter_bindings": []
+      }
+    ]
+  },
+  "expected_results": {
+    "statement": {
+      "text": "show health 显示 pool1 的探测类型为 http",
+      "quote_ref": "src:d598af7c4e2fd74b0d6dc40bb44737e10cb7d4d8629a1d0c0d9fbd1103e18dbe/kityminder@1/n/expected-4",
       "verbatim": true
     },
     "method": {
@@ -20,127 +128,27 @@
       ],
       "basis": "作者原文"
     },
-    "expectation": {
-      "text": "show health 显示 pool1 的探测类型为 http",
-      "quote_ref": "src:d598af7c4e2fd74b0d6dc40bb44737e10cb7d4d8629a1d0c0d9fbd1103e18dbe/kityminder@1/n/expected-4",
-      "verbatim": true
-    }
-  },
-  "expectation_slots": [
-    {
-      "slot": "e1",
-      "knowledge_location": "has_verification_knowledge",
-      "evidence": [
-        "src:d598af7c4e2fd74b0d6dc40bb44737e10cb7d4d8629a1d0c0d9fbd1103e18dbe/kityminder@1/n/expected-4"
-      ],
-      "proposal": null,
-      "atom": "a2"
-    }
-  ],
-  "coverage": {
-    "author_atoms": [
-      "a1",
-      "a2"
-    ],
-    "mapped": {
-      "a1": [
-        "e1"
-      ],
-      "a2": [
-        "e1"
-      ]
-    },
-    "unmapped": []
-  },
-  "atoms": [
-    {
-      "id": "a1",
-      "kind": "action",
-      "text": "widget health probe pool1 http",
-      "quote_ref": "src:d598af7c4e2fd74b0d6dc40bb44737e10cb7d4d8629a1d0c0d9fbd1103e18dbe/kityminder@1/n/case-4",
-      "span": [
-        0,
-        30
-      ]
-    },
-    {
-      "id": "a2",
-      "kind": "expectation",
-      "text": "show health 显示 pool1 的探测类型为 http",
-      "quote_ref": "src:d598af7c4e2fd74b0d6dc40bb44737e10cb7d4d8629a1d0c0d9fbd1103e18dbe/kityminder@1/n/expected-4",
-      "span": [
-        0,
-        32
-      ]
-    }
-  ],
-  "sources": {
-    "governing": [
+    "slots": [
       {
-        "kind": "spec",
-        "ref": "src:f13eb55d7393200cf252623fbc638dc55d62d9c568f4ad036a478eaa6d4da5f1",
-        "version": "1.0",
-        "authority": "product-declared"
-      }
-    ],
-    "candidates": [],
-    "states": [
-      {
-        "atom": "a1",
-        "state": "missing_prerequisite",
-        "adjudicated_by": null,
-        "reason": "配置对象的存在前置未在原文声明",
-        "exit": {
-          "action": "编写阶段补声明前置",
-          "object": "pool1 及其成员",
-          "owner": "编写阶段",
-          "due": "重新提交之前"
-        },
-        "prerequisites": [
-          "src:d598af7c4e2fd74b0d6dc40bb44737e10cb7d4d8629a1d0c0d9fbd1103e18dbe/kityminder@1/n/case-4"
-        ]
-      },
-      {
-        "atom": "a2",
-        "state": "settled",
-        "adjudicated_by": null,
-        "reason": "观察方法与判定点来自作者原文",
-        "exit": {
-          "action": "交编写阶段消费已受理重组记录",
-          "object": "a2",
-          "owner": "编写模型",
-          "due": "编写提交之前"
-        }
+        "slot_id": "e1",
+        "atom_id": "a2",
+        "knowledge_location": "has_verification_knowledge",
+        "evidence_refs": [
+          "src:d598af7c4e2fd74b0d6dc40bb44737e10cb7d4d8629a1d0c0d9fbd1103e18dbe/kityminder@1/n/expected-4"
+        ],
+        "proposal": null
       }
     ]
   },
-  "ledgers": {
-    "original": [
-      {
-        "atom": "a1",
-        "text": "widget health probe pool1 http",
-        "quote_ref": "src:d598af7c4e2fd74b0d6dc40bb44737e10cb7d4d8629a1d0c0d9fbd1103e18dbe/kityminder@1/n/case-4",
-        "span": [
-          0,
-          30
-        ]
-      },
-      {
-        "atom": "a2",
-        "text": "show health 显示 pool1 的探测类型为 http",
-        "quote_ref": "src:d598af7c4e2fd74b0d6dc40bb44737e10cb7d4d8629a1d0c0d9fbd1103e18dbe/kityminder@1/n/expected-4",
-        "span": [
-          0,
-          32
-        ]
-      }
-    ],
-    "adapted": [],
-    "concretizations": [],
-    "rebindings": []
-  },
-  "status": "partial",
-  "unknowns": [
+  "postconditions": [
+    {
+      "action_atom_id": "a1",
+      "policy_expectation": "unknown",
+      "source_refs": []
+    }
+  ],
+  "status": "inconc",
+  "open_issues": [
     {
       "missing": "作者原文没有声明 pool1 及其成员的存在前置；这是缺前置，不是矛盾",
       "next_action": "编写阶段按声明前置补齐（先建 pool 与成员，再改探测类型），不改作者意图、不记为冲突",

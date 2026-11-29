@@ -25,7 +25,7 @@ describe('countsOutcome', () => {
     const cases = [caseEntry({ defects: ['7001'], case: 'C-1' }), caseEntry({ defects: ['7003'], case: 'C-2' })];
     const { subject, projected } = subjectOf(defects, cases);
     const outcome = countsOutcome(subject);
-    assert.equal(outcome.verdict, 'support');
+    assert.equal(outcome.verdict, 'pass');
     assert.equal(outcome.tier, 'advisory');
     assert.equal(outcome.item, undefined);
     const data = outcome.data as { defects: number; traced: number; untraced: number; conflicts: number; statuses: string[]; build: string; status_unknown: number };
@@ -64,7 +64,7 @@ describe('countsOutcome', () => {
       }),
     };
     const outcome = countsOutcome(subject, sources);
-    assert.equal(outcome.verdict, 'support');
+    assert.equal(outcome.verdict, 'pass');
     const data = outcome.data as {
       defects: number;
       traced: number;
@@ -140,7 +140,7 @@ describe('countsOutcome', () => {
       }),
     };
     const outcome = countsOutcome(subject, sources);
-    assert.equal(outcome.verdict, 'support');
+    assert.equal(outcome.verdict, 'pass');
     const data = outcome.data as {
       defects: number;
       traced: number;
@@ -165,7 +165,7 @@ describe('countsOutcome', () => {
     const defects = [defectEntry({ bug: '7004', status: 'fixed' }), defectEntry({ bug: '7004', status: 'known' }), defectEntry({ bug: '7005' })];
     const { subject } = subjectOf(defects, [caseEntry({ defects: ['7004'], case: 'C-1' })]);
     const outcome = countsOutcome(subject);
-    assert.equal(outcome.verdict, 'support');
+    assert.equal(outcome.verdict, 'pass');
     const data = outcome.data as { defects: number; traced: number; untraced: number; conflicts: number };
     assert.deepEqual([data.defects, data.traced, data.untraced, data.conflicts], [2, 1, 1, 1]);
   });
@@ -173,21 +173,21 @@ describe('countsOutcome', () => {
   it('refuses to state the counts of a view that declares itself complete but lists fewer keys than its totals', () => {
     const { subject } = subjectOf([defectEntry({ bug: '7006' })], [], { defectsView: { total_keys: 5 } });
     const outcome = countsOutcome(subject);
-    assert.deepEqual([outcome.verdict, outcome.code, outcome.tier], ['refute', 'traceability.count_mismatch', 'advisory']);
+    assert.deepEqual([outcome.verdict, outcome.code, outcome.tier], ['fail', 'traceability.count_mismatch', 'advisory']);
     assert.match(outcome.statement, /缺陷索引/);
   });
 
   it('refuses the counts when the cases view lists fewer entries than its stated totals while not truncated', () => {
     const { subject } = subjectOf([defectEntry({ bug: '7007' })], [caseEntry({ defects: ['7007'], case: 'C-1' })], { casesView: { total_entries: 9 } });
     const outcome = countsOutcome(subject);
-    assert.deepEqual([outcome.verdict, outcome.code], ['refute', 'traceability.count_mismatch']);
+    assert.deepEqual([outcome.verdict, outcome.code], ['fail', 'traceability.count_mismatch']);
     assert.match(outcome.statement, /用例索引/);
   });
 
   it('a truncated view is not a mismatch: the counts cover the listed part and the statement says so', () => {
     const { subject } = subjectOf([defectEntry({ bug: '7008' })], [], { defectsView: { total_keys: 5, truncated: true } });
     const outcome = countsOutcome(subject);
-    assert.equal(outcome.verdict, 'support');
+    assert.equal(outcome.verdict, 'pass');
     assert.match(outcome.statement, /截断/);
   });
 
@@ -205,7 +205,7 @@ describe('countsOutcome', () => {
     const { subject } = subjectOf(defects, []);
     const unreadSources = [{ reference: 'src:2222222222222222222222222222222222222222222222222222222222222222', reason: '来源不可用' }];
     const outcome = countsOutcome(subject, {}, undefined, unreadSources);
-    assert.equal(outcome.verdict, 'support');
+    assert.equal(outcome.verdict, 'pass');
     const data = outcome.data as { defects: number; closed_defects: number; status_unknown: number };
     assert.equal(data.defects, 2);
     assert.equal(data.closed_defects, 0);
@@ -213,8 +213,8 @@ describe('countsOutcome', () => {
     assert.match(outcome.statement, /缺陷系统状态未知 2 个（不算已关闭也不算未关闭）/);
   });
 
-  it('an empty subject is an unknown, not a silent pass', () => {
+  it('an empty subject is an inconc, not a silent pass', () => {
     const outcome = countsOutcome(buildSubject({ applies: 'run', items: [], context: CONTEXT }));
-    assert.deepEqual([outcome.verdict, outcome.reason], ['unknown', 'check_error']);
+    assert.deepEqual([outcome.verdict, outcome.reason], ['inconc', 'check_error']);
   });
 });

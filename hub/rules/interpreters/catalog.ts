@@ -7,7 +7,7 @@ import { matchSignatures, type SignatureResult } from '../catalog/signature.ts';
 import { splitWords, tokenize } from '../catalog/tokenize.ts';
 import type { CatalogView } from '../catalog/view.ts';
 import { getAt, locate } from '../json.ts';
-import { baseFor, quoted, refute, support, unknown, type OutcomeBase } from '../outcome.ts';
+import { baseFor, fail, pass, quoted, unresolved, type OutcomeBase } from '../outcome.ts';
 import { normalizeText } from '../text.ts';
 import type { TableIssue } from '../types.ts';
 import { basisIssue, defineInterpreter, pathIssues } from './define.ts';
@@ -67,7 +67,7 @@ export const catalogInterpreter = defineInterpreter({
     const subject = request.subject;
     const base = baseFor(subject, table);
     const catalog = request.catalog;
-    if (!catalog) return [unknown(base, 'missing_input', `没有绑定目录 ${table.catalog}`)];
+    if (!catalog) return [unresolved(base, 'missing_input', `没有绑定目录 ${table.catalog}`)];
     const negative = table.negative !== undefined && getAt(subject, table.negative.flag).value === true;
     const phraseBase: OutcomeBase = negative ? { ...base, tier: table.negative?.tier ?? 'advisory' } : base;
     const fold = !catalog.caseSensitive || table.match?.case === 'insensitive';
@@ -84,7 +84,7 @@ export const catalogInterpreter = defineInterpreter({
     for (const path of table.commands ?? []) {
       const located = locate(subject, path);
       if (located.missing) {
-        if (table.required === true) phraseOutcomes.push(unknown(phraseBase, 'missing_input', `被判对象里没有 ${path}（缺失，不同于空列表）`));
+        if (table.required === true) phraseOutcomes.push(unresolved(phraseBase, 'missing_input', `被判对象里没有 ${path}（缺失，不同于空列表）`));
         else missing.push(path);
         continue;
       }
@@ -96,12 +96,12 @@ export const catalogInterpreter = defineInterpreter({
               ? selected.value.map((text, i) => ({ pointer: `${selected.pointer}/${i}`, text: text as unknown }))
               : undefined;
         if (!phrases) {
-          phraseOutcomes.push(unknown(phraseBase, 'check_error', `${selected.pointer} 不是命令文本`, { pointer: selected.pointer }));
+          phraseOutcomes.push(unresolved(phraseBase, 'check_error', `${selected.pointer} 不是命令文本`, { pointer: selected.pointer }));
           continue;
         }
         for (const { pointer, text } of phrases) {
           if (typeof text !== 'string') {
-            phraseOutcomes.push(unknown(phraseBase, 'check_error', `${pointer} 不是字符串`, { pointer }));
+            phraseOutcomes.push(unresolved(phraseBase, 'check_error', `${pointer} 不是字符串`, { pointer }));
             continue;
           }
           const tokens = words(text);
@@ -117,15 +117,15 @@ export const catalogInterpreter = defineInterpreter({
             continue;
           }
           if (tokens === null) {
-            phraseOutcomes.push(unknown(phraseBase, 'check_error', `无法切分 ${quoted(text)}：引号不成对或以反斜杠结尾`, { pointer }));
+            phraseOutcomes.push(unresolved(phraseBase, 'check_error', `无法切分 ${quoted(text)}：引号不成对或以反斜杠结尾`, { pointer }));
             continue;
           }
           const command = tokens.join(' ');
           if (!match) {
             phraseOutcomes.push(
               catalog.complete
-                ? refute(phraseBase, 'core.catalog.not_member', `${quoted(command)} 在目录里找不到对应的命令`, { pointer, grounds: catalogGrounds, data: { command } })
-                : unknown(phraseBase, 'integrity_unproven', `${quoted(command)} 不在目录里，但目录没有声明完备，不能断定它不存在`, { pointer, grounds: catalogGrounds, data: { command } }),
+                ? fail(phraseBase, 'core.catalog.not_member', `${quoted(command)} 在目录里找不到对应的命令`, { pointer, grounds: catalogGrounds, data: { command } })
+                : unresolved(phraseBase, 'integrity_unproven', `${quoted(command)} 不在目录里，但目录没有声明完备，不能断定它不存在`, { pointer, grounds: catalogGrounds, data: { command } }),
             );
             continue;
           }
@@ -135,7 +135,7 @@ export const catalogInterpreter = defineInterpreter({
           const grounds = [match.entry.reference];
           if (result.kind === 'arity') {
             phraseOutcomes.push(
-              refute(phraseBase, 'core.catalog.arity_mismatch', `${quoted(command)} 有 ${args.length} 个参数，“${headText}”的签名要求 ${arityText(result.arities)}`, {
+              fail(phraseBase, 'core.catalog.arity_mismatch', `${quoted(command)} 有 ${args.length} 个参数，“${headText}”的签名要求 ${arityText(result.arities)}`, {
                 pointer,
                 grounds,
                 data: { command, head: headText, arguments: args.length, arities: result.arities },
@@ -147,18 +147,18 @@ export const catalogInterpreter = defineInterpreter({
           if (best.signature.reference) grounds.push(best.signature.reference);
           const data = { command, head: headText, overload: best.overload, signature: best.signature.id ?? null, arguments: best.bindings };
           if(result.kind==='unchecked'){
-            phraseOutcomes.push({...unknown(phraseBase,best.unchecked[0].constraint.reason,`${quoted(command)} 的参数约束未核对；${best.unchecked.map(gap=>gap.constraint.next_action).join('；')}`,{pointer,grounds,data:{...data,unchecked_constraints:best.unchecked}}),missing:[...new Set(best.unchecked.map(gap=>gap.constraint.missing))].join('；')});
+            phraseOutcomes.push({...unresolved(phraseBase,best.unchecked[0].constraint.reason,`${quoted(command)} 的参数约束未核对；${best.unchecked.map(gap=>gap.constraint.next_action).join('；')}`,{pointer,grounds,data:{...data,unchecked_constraints:best.unchecked}}),missing:[...new Set(best.unchecked.map(gap=>gap.constraint.missing))].join('；')});
           } else if (result.kind === 'violations') {
             const first = best.violations[0];
             phraseOutcomes.push(
-              refute(phraseBase, first.code, `${quoted(command)} 的参数 ${first.param} 取值 ${quoted(first.value)}，应为${first.expected}`, {
+              fail(phraseBase, first.code, `${quoted(command)} 的参数 ${first.param} 取值 ${quoted(first.value)}，应为${first.expected}`, {
                 pointer,
                 grounds,
                 data: { ...data, violations: best.violations },
               }),
             );
           } else {
-            phraseOutcomes.push(support(phraseBase, `${quoted(command)} 与目录中“${headText}”的签名一致`, { pointer, grounds, data }));
+            phraseOutcomes.push(pass(phraseBase, `${quoted(command)} 与目录中“${headText}”的签名一致`, { pointer, grounds, data }));
           }
         }
       }
@@ -172,12 +172,12 @@ export const catalogInterpreter = defineInterpreter({
         const presentFound = getAt(selected.value, claims.present);
         const pointer = selected.pointer;
         if (!commandFound.found || typeof commandFound.value !== 'string' || !presentFound.found || typeof presentFound.value !== 'boolean') {
-          claimOutcomes.push(unknown(base, 'missing_input', `${pointer} 的陈述缺少命令文本或“是否存在”`, { pointer }));
+          claimOutcomes.push(unresolved(base, 'missing_input', `${pointer} 的陈述缺少命令文本或“是否存在”`, { pointer }));
           continue;
         }
         const tokens = words(commandFound.value);
         if (tokens === null || tokens.length === 0) {
-          claimOutcomes.push(unknown(base, 'check_error', `无法切分 ${quoted(commandFound.value)}`, { pointer }));
+          claimOutcomes.push(unresolved(base, 'check_error', `无法切分 ${quoted(commandFound.value)}`, { pointer }));
           continue;
         }
         const command = tokens.join(' ');
@@ -187,28 +187,28 @@ export const catalogInterpreter = defineInterpreter({
         const data = { command, claims_present: claimsPresent, in_catalog: found.exists, ...(found.head !== undefined ? { head: found.head } : {}) };
         const why = 'misfit' in found && found.misfit ? `（有命令“${found.head}”，但${found.misfit}）` : '';
         if(found.exists===null){
-          claimOutcomes.push({...unknown(base,found.unchecked[0].constraint.reason,`尚未核对 ${quoted(command)} 的参数约束，不能据此判断存在或不存在`,{pointer,grounds,data:{...data,unchecked_constraints:found.unchecked}}),missing:[...new Set(found.unchecked.map(gap=>gap.constraint.missing))].join('；')});
-        } else if (found.exists && claimsPresent) claimOutcomes.push(support(base, `目录里有 ${quoted(command)}，与陈述一致`, { pointer, grounds, data }));
+          claimOutcomes.push({...unresolved(base,found.unchecked[0].constraint.reason,`尚未核对 ${quoted(command)} 的参数约束，不能据此判断存在或不存在`,{pointer,grounds,data:{...data,unchecked_constraints:found.unchecked}}),missing:[...new Set(found.unchecked.map(gap=>gap.constraint.missing))].join('；')});
+        } else if (found.exists && claimsPresent) claimOutcomes.push(pass(base, `目录里有 ${quoted(command)}，与陈述一致`, { pointer, grounds, data }));
         else if (found.exists) {
-          claimOutcomes.push(refute(base, 'core.catalog.membership_contradicted', `陈述说 ${quoted(command)} 不存在，目录里有这个命令`, { pointer, grounds, data }));
+          claimOutcomes.push(fail(base, 'core.catalog.membership_contradicted', `陈述说 ${quoted(command)} 不存在，目录里有这个命令`, { pointer, grounds, data }));
         } else if (!catalog.complete) {
-          claimOutcomes.push(unknown(base, 'integrity_unproven', `目录里没有 ${quoted(command)}${why}，但目录没有声明完备，不能断定它不存在`, { pointer, grounds, data }));
+          claimOutcomes.push(unresolved(base, 'integrity_unproven', `目录里没有 ${quoted(command)}${why}，但目录没有声明完备，不能断定它不存在`, { pointer, grounds, data }));
         } else if (claimsPresent) {
-          claimOutcomes.push(refute(base, 'core.catalog.membership_contradicted', `陈述说 ${quoted(command)} 存在，目录里没有这个命令${why}`, { pointer, grounds, data }));
+          claimOutcomes.push(fail(base, 'core.catalog.membership_contradicted', `陈述说 ${quoted(command)} 存在，目录里没有这个命令${why}`, { pointer, grounds, data }));
         } else {
-          claimOutcomes.push(support(base, `目录里没有 ${quoted(command)}${why}，与陈述一致`, { pointer, grounds, data }));
+          claimOutcomes.push(pass(base, `目录里没有 ${quoted(command)}${why}，与陈述一致`, { pointer, grounds, data }));
         }
       }
     }
 
     if (phraseOutcomes.length === 0 && claimOutcomes.length === 0) {
       const note = missingNote(missing);
-      phraseOutcomes.push(support(phraseBase, `没有需要按目录核对的命令（跳过 ${skipped} 条）${note.text}`, { data: { checked: 0, skipped, ...note.data } }));
+      phraseOutcomes.push(pass(phraseBase, `没有需要按目录核对的命令（跳过 ${skipped} 条）${note.text}`, { data: { checked: 0, skipped, ...note.data } }));
     }
     if (negative && table.negative) {
       const expect = table.negative.expect;
       for (const outcome of phraseOutcomes) {
-        outcome.data = { ...outcome.data, negative_case: true, expected: outcome.verdict === 'refute' && outcome.code !== undefined && expect.includes(outcome.code) };
+        outcome.data = { ...outcome.data, negative_case: true, expected: outcome.verdict === 'fail' && outcome.code !== undefined && expect.includes(outcome.code) };
       }
     }
     return [...phraseOutcomes, ...claimOutcomes];

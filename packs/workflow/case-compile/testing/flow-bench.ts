@@ -1,0 +1,274 @@
+// A synthetic world for workflows/compile-flow.js using the real pipeline.ts and delivery tools in a scratch directory.
+import { RETURNS_FORMAT } from '../functions/returns-format.ts';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { basename, join } from 'node:path';
+import { SYSEXITS } from '../functions/sysexits.ts';
+import { finalNotes } from '../tools/assemble-delivery.ts';
+import { main as pipelineMain, type RunTool, type ToolRun } from '../tools/pipeline.ts';
+
+export const FLOW = new URL('../workflows/compile-flow.js', import.meta.url);
+export const SKILL = '/synthetic skills/case-compile';
+export const SECRETS = ['synthetic-token-1234', 'synthetic-plumb-key', 'synthetic-jev-key'];
+export const RECOMPOSE_RUN = 'run_01recomposerecompose00', BOOKING = 'run_01bookingbookingbooking0';
+const REFERENCE = 'rec:' + 'a'.repeat(64), DOCS = { contract: 'doc:doc:runner-contract@' + '1'.repeat(64), inventory: 'doc:doc:bed-topology@' + '2'.repeat(64), profile: 'doc:doc:runtime-profile@' + '3'.repeat(64) };
+export const LOG_LINE = '% Unknown command: widget init';
+export const autoidOf = (n: number): string => '99000000000000' + String(1000 + n);
+const two = (n: number): string => String(n).padStart(2, '0');
+const planOf = (k: string, how: string) => ({ item: 'doc:' + k, handling: 'handled', slots: { plan: [{ text: '合成计划', data: { bucket: 'bed-a', blocks: [], replacements: [], expects: [], steps: [{ object: 'dut0', method: 'exec', args: ['widget init ' + how], keywords: {}, description: '一步' }] } }] } });
+const ok = (stdout = '{"ok":true}'): ToolRun => ({ code: 0, stdout, stderr: '' });
+const planRunOf = (n: number): string => 'run_01planplanplanplanplan' + two(n);
+const mergeRunOf = (n: number): string => 'run_01mergemergemergemerge' + two(n);
+
+export interface Out { code: number; output: string }
+export interface Options {
+  cases?: number; batchSize?: number; hubUrl?: string; verdict?: (run: number, autoid: string) => string; slices?: number | ((run: number) => number); card?: boolean;
+  unsent?: (asked: number) => string | { fact: string; next_action?: string } | undefined; abortedRun?: boolean;
+  cleanupProbe?: { device: string; bed?: string; command: string }; plumbReady?: () => boolean;
+  intercept?: (tool: string, words: string[], count: number) => Out | Promise<Out | undefined> | undefined;
+  gate?: (tool: string, args: string[]) => ToolRun | undefined;
+  writes?: (label: string, start: number) => boolean; ends?: (label: string, start: number) => boolean;
+  /** What Circle says when it has no subagent of this type: the call is refused, it does not run and fail. */
+  refuses?: (agentType: string, label: string) => string | undefined;
+  attributor?: (call: { prompt: string; autoid: string; run: number; attempt: number }) => unknown;
+  assemble?: (call: { words: string[]; notes: Record<string, unknown> }) => { out: string; code: number };
+  submitPlans?: (call: { run: string; model: string; plans: string }) => Out | undefined;
+  openDecision?: (argv: string[]) => Out | undefined;
+  deviceRead?: (call: { booking: string; device: string; line: string; out: string; bed?: string; inventory?: string }) => Out | undefined;
+  refuse?: (attempt: number) => { kind: 'plan' | 'merge'; cases: Array<{ item: string; requirement: string; words: string }> } | undefined;
+}
+
+export async function makeWorld(options: Options = {}) {
+  const dir = await mkdtemp(join(tmpdir(), 'compile-flow-'));
+  process.chdir(dir);
+  const count = options.cases ?? 1;
+  const commands: string[] = [], logs: string[] = [], phases: string[] = [], pipelineCalls: string[] = [], tasks: Array<{ words: string[] }> = [], started: string[] = [], pauses: number[] = [];
+  const merges = new Map<string, { plan: string; cases: string[] }>(), delivered: Array<{ notes: Record<string, unknown>; words: string[] }> = [];
+  const resubmits: Array<{ run: string; model: string; plans: string }> = [], deviceReads: Array<{ booking: string; device: string; line: string; out: string; bed?: string; inventory?: string }> = [];
+  const asked = new Map<string, number>(), tally = (key: string): number => { const n = (asked.get(key) ?? 0) + 1; asked.set(key, n); return n; };
+  const deviceRuns = { n: 0 }, sliceLeft = { n: -1 };
+  let opens = 0, now = Date.UTC(2026, 10, 26, 4, 0, 0), inCommand = false, working = 0, most = 0;
+  const wordsOf = (line: string): string[] => [...line.matchAll(/'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2]!);
+  const at = (words: string[], name: string): string | undefined => { const i = words.indexOf(name); return i < 0 ? undefined : words[i + 1]; };
+  const expand = (word: string): string => (word === '%HUB_URL%' ? (options.hubUrl ?? 'http://127.0.0.1:9/mcp') : word === '%PLUMB_URL%' ? 'https://127.0.0.1:9' : word);
+  const allAutoids = Array.from({ length: count }, (_, n) => autoidOf(n));
+  const batchSize = options.batchSize ?? 64;
+  const totalBatches = Math.max(1, Math.ceil(allAutoids.length / batchSize));
+  const batches = Array.from({ length: totalBatches }, (_, idx) => {
+    const slice = allAutoids.slice(idx * batchSize, (idx + 1) * batchSize);
+    return { batch: idx + 1, total: totalBatches, count: slice.length, cases: slice };
+  });
+  const estimated_minutes = Math.max(1, Math.ceil(count * 0.5));
+  const record = (extra: Record<string, unknown> = {}) => ({ schema: 'open-compile@1', ready: true, subject: 'agile:mindmap:900001', product: 'widget', build: 'Fixture_Build_A', booking: BOOKING, recompose_run: RECOMPOSE_RUN, recompose_record: REFERENCE, items: count, estimated_minutes, batches, ...DOCS, ...extra });
+  const writeJson = async (path: string, value: unknown) => { await mkdir(join(path, '..'), { recursive: true }); await writeFile(path, JSON.stringify(value)); };
+  const lroOut = (name: string, done: boolean, meta: Record<string, unknown>, key: 'response' | 'error', body: Record<string, unknown>) => JSON.stringify({ name, done, metadata: meta, [key]: body });
+
+  const downloadRun = async (out: string, run: string, kind: 'recompose' | 'plan') => {
+    await mkdir(join(out, 'items'), { recursive: true }); await mkdir(join(out, 'briefs'), { recursive: true });
+    for (let n = 0; n < count; n++) {
+      const i = two(n);
+      if (kind === 'recompose') await writeJson(join(out, 'items', i + '.json'), { id: 'n/r' + i, fields: { case_id: autoidOf(n), node: 'n/' + i } });
+      else { await writeJson(join(out, 'items', i + '.json'), { id: 'doc:' + i, fields: { autoid: autoidOf(n), title: '合成用例 ' + i }, location: { selector: 'n/' + i } }); await writeFile(join(out, 'briefs', i + '.md'), '合成简报'); }
+    }
+    if (kind === 'plan' && options.cleanupProbe) {
+      await writeJson(join(out, 'sources', 'profile.json'), { ...(options.cleanupProbe.bed ? { bed: options.cleanupProbe.bed } : {}), seats: [{ object: 'dut0', device: options.cleanupProbe.device }] });
+      await writeJson(join(out, 'sources', 'contract.json'), { cleanup: { objects: ['dut0'], rules: [{ prefixes: ['widget'], line: 1, probe: { command: options.cleanupProbe.command, reference: 'tree:' + 'a'.repeat(64) + '/commands/show', read_only: true } }] } });
+    }
+    await writeJson(join(out, 'run.json'), { run, sources: Object.entries(DOCS).map(([slot, external]) => ({ slot, external, reference: 'src:' + external.split('@')[1] })) });
+  };
+
+  const recordsAnswer = ok('合成答复\n供模型引用\n' + JSON.stringify({ call_result: 'ok', acceptance: 'accepted', result: { partitions: { accepted: Array.from({ length: count }, (_, n) => ({ item: 'n/r' + two(n), requirements: [{ requirement: 'record', status: 'satisfied', claims: [] }] })) } } }));
+  const inner: RunTool = async (skill, tool, args) => {
+    const word = (name: string) => at(args, name)!;
+    pipelineCalls.push(skill + '/' + tool + ' ' + args.join(' '));
+    const gated = options.gate?.(tool, args);
+    if (gated) return gated;
+    if (tool === 'task-brief.ts') return ok('派发提示 ' + word('--role') + ' ' + word('--case'));
+    if (tool === 'submit-records.ts') return recordsAnswer;
+    if (tool === 'open-compile.ts') {
+      opens++;
+      const planRun = planRunOf(opens);
+      await writeJson(word('--out'), record({ plan_run: planRun, plan_record: 'rec:' + 'b'.repeat(64), ...(args.includes('--autoid') ? { autoid: word('--autoid') } : {}), ...(args.includes('--judge') ? { judge: word('--judge') } : {}), ...(args.includes('--exclude') ? { exclude: word('--exclude').split(',') } : {}) }));
+      return ok('就绪：用例重组运行 ' + RECOMPOSE_RUN + '、脚本编写运行 ' + planRun + '，共 ' + count + ' 条用例');
+    }
+    if (tool === 'download-run.ts') { await downloadRun(word('--out'), word('--run'), 'plan'); return ok(); }
+    if (tool === 'carry-plans.ts') {
+      mkdirSync(word('--plans'), { recursive: true });
+      const again = (args.includes('--rework') ? word('--rework') : args.includes('--exclude') ? word('--exclude') : '').split(',').filter(Boolean);
+      const carried = readdirSync(word('--source-plans')).filter((name) => name.endsWith('.json')).map((name) => {
+        const k = name.slice(0, -5), autoid = autoidOf(Number(k)), file = join(word('--plans'), name), text = JSON.stringify({ plan: k + ' carried' });
+        if (again.includes(autoid)) return null;
+        writeFileSync(file, text);
+        return { autoid, file, sha256: createHash('sha256').update(text).digest('hex') };
+      }).filter((row) => row !== null);
+      return ok(JSON.stringify({ schema: 'carry-plans@1', carried, needs_recheck: [], skipped: { rework: again } }));
+    }
+    return ok();
+  };
+
+  const execute = async (command: string, opts: { timeout?: number; label?: string } = {}): Promise<Out> => {
+    assert.equal(inCommand, false, 'one command at a time');
+    inCommand = true;
+    try {
+      commands.push(command);
+      assert.ok(opts.timeout !== undefined && opts.timeout <= 600 && opts.label, 'each command names itself and takes at most what a command may');
+      const [first, ...rest] = command.split('\n'), heredoc = first!.endsWith(" <<'EOF'");
+      const words = wordsOf(heredoc ? first!.slice(0, -" <<'EOF'".length) : first!);
+      assert.equal(words[0], 'node');
+      const tool = basename(words[1]!), argv = words.slice(2);
+      const stdin = heredoc ? rest.slice(0, rest.indexOf('EOF')).map((l) => (l === '%HUB_TOKEN%' ? SECRETS[0]! : l === '%PLUMB_API_KEY%' ? SECRETS[1]! : l === '%JEV_API_KEY%' ? SECRETS[2]! : l)) : [];
+      const overridden = await options.intercept?.(tool, argv, tally(tool + ' ' + (tool === 'pipeline.ts' ? argv[0] : '')));
+      if (overridden) return overridden;
+      if (tool === 'pipeline.ts') {
+        const pause = argv.indexOf('--pause');
+        if (pause >= 0) { pauses.push(Number(argv[pause + 1])); now += Number(argv[pause + 1]) * 1000; argv.splice(pause, 2); }
+        return await capturing(() => pipelineMain(argv.map(expand), async () => stdin, inner, undefined, () => now));
+      }
+      if (tool === 'open-compile.ts') {
+        const out = at(argv, '--out')!, decided = options.openDecision?.(argv);
+        if (decided) return decided;
+        if (existsSync(out)) return { code: SYSEXITS.EX_TEMPFAIL, output: '已被占用：--out ' + out + ' 已经存在，不覆盖。另给一个新文件名' };
+        if (!argv.includes('--judge') && !(options.plumbReady?.() ?? true)) return { code: SYSEXITS.EX_UNAVAILABLE, output: '无法编译：Plumb 判定服务没有就绪（status=waking，phase=loading）；下一步：唤醒 Plumb，等状态为 ready 后重跑' };
+        opens++;
+        const judge = at(argv, '--judge'), booking = at(argv, '--booking') ?? BOOKING, product = at(argv, '--product') ?? 'widget', build = at(argv, '--build') ?? 'Fixture_Build_A';
+        await writeJson(out, record({ product, build, booking, plan_run: planRunOf(opens), ...(at(argv, '--autoid') ? { autoid: at(argv, '--autoid') } : {}), ...(at(argv, '--booking-acquired') ? { booking_acquired: true } : {}), ...(judge ? { judge } : {}), ...(at(argv, '--exclude') ? { exclude: at(argv, '--exclude')!.split(',') } : {}) }));
+        return { code: 0, output: '就绪：用例重组运行 ' + RECOMPOSE_RUN + '、脚本编写运行 ' + planRunOf(opens) + '，共 ' + count + ' 条用例。\n' + readFileSync(out, 'utf8') };
+      }
+      if (tool === 'download-run.ts') { await downloadRun(at(argv, '--out')!, at(argv, '--run')!, words[1]!.includes('/recompose/') ? 'recompose' : 'plan'); return { code: 0, output: JSON.stringify({ run: at(argv, '--run'), written: 3 }) }; }
+      if (tool === 'open-merge.ts') {
+        const plans = at(argv, '--plans')!, out = at(argv, '--out')!, batchNo = at(argv, '--batch'), opened = JSON.parse(readFileSync(at(argv, '--open')!, 'utf8')) as { plan_run: string; batches?: Array<{ batch: number; cases: string[] }> }, statePath = join(out, 'merge-state.json'), op = 'operations/merge/' + opened.plan_run;
+        await mkdir(out, { recursive: true });
+        let st = existsSync(statePath) ? JSON.parse(readFileSync(statePath, 'utf8')) as { step: string; merge_run?: string; xlsx?: string; workbook?: string } : null;
+        if (!st || st.step === 'submit_plan') {
+          const refusal = options.refuse?.(tally('merge attempt'));
+          if (refusal?.kind === 'plan') {
+            const msg = '参数无效：Hub 没有判正确的计划有 ' + refusal.cases.length + ' 条，不能合并';
+            return { code: SYSEXITS.EX_DATAERR, output: msg + '\n' + lroOut(op, true, {}, 'error', { code: SYSEXITS.EX_DATAERR, message: msg, cases: refusal.cases }) };
+          }
+          await writeJson(statePath, { schema: 'open-merge-state@1', plan_run: opened.plan_run, step: 'build_and_upload_workbook' });
+          return { code: 0, output: JSON.stringify({ name: op, done: false, metadata: { schema: 'open-merge-operation@1', plan_run: opened.plan_run, step: 'submit_plan', next_step: 'build_and_upload_workbook', poll_interval_seconds: 0 } }) };
+        }
+        if (st.step === 'build_and_upload_workbook') {
+          await writeJson(statePath, { schema: 'open-merge-state@1', plan_run: opened.plan_run, step: 'start_merge_run', workbook: 'src:' + 'c'.repeat(64), xlsx: join(out, 'case.xlsx') });
+          return { code: 0, output: JSON.stringify({ name: op, done: false, metadata: { schema: 'open-merge-operation@1', plan_run: opened.plan_run, step: 'build_and_upload_workbook', next_step: 'start_merge_run', poll_interval_seconds: 0 } }) };
+        }
+        const allCases = readdirSync(plans).filter((name) => name.endsWith('.json')).map((name) => autoidOf(Number(name.slice(0, -5))));
+        const matchedBatch = batchNo ? opened.batches?.find((b) => String(b.batch) === batchNo) : undefined;
+        const cases = matchedBatch ? allCases.filter((id) => matchedBatch.cases.includes(id)) : allCases;
+        if (st.step === 'start_merge_run') {
+          const merge = st.merge_run ?? mergeRunOf(merges.size + 1);
+          if (!merges.has(merge)) merges.set(merge, { plan: opened.plan_run, cases });
+          await writeJson(statePath, { schema: 'open-merge-state@1', plan_run: opened.plan_run, ...st, step: 'submit_merge', merge_run: merge });
+          return { code: 0, output: JSON.stringify({ name: op, done: false, metadata: { schema: 'open-merge-operation@1', plan_run: opened.plan_run, merge_run: merge, step: 'start_merge_run', next_step: 'submit_merge', poll_interval_seconds: 0 } }) };
+        }
+        const merge = st.merge_run!, refusal = options.refuse?.(tally('merge submit'));
+        if (refusal?.kind === 'merge') {
+          const refusedPath = join(out, 'refused.json');
+          await writeJson(refusedPath, { schema: 'merge-refused@1', plan_run: opened.plan_run, merge_run: merge, cases: refusal.cases });
+          await writeJson(statePath, { schema: 'open-merge-state@1', plan_run: opened.plan_run, ...st, refused: refusedPath });
+          const msg = '参数无效：脚本合并运行 ' + merge + ' 里 Hub 没有判正确的有 ' + refusal.cases.length + ' 条';
+          return { code: SYSEXITS.EX_DATAERR, output: msg + '\n' + lroOut(op, true, { refused: refusedPath }, 'error', { code: SYSEXITS.EX_DATAERR, message: msg, cases: refusal.cases, refused: refusedPath }) };
+        }
+        const made = { schema: 'open-merge@1', plan_run: opened.plan_run, merge_run: merge, workbook: st.workbook!, xlsx: st.xlsx!, items: cases.length };
+        await writeJson(join(out, 'open-merge.json'), made);
+        await writeJson(statePath, { schema: 'open-merge-state@1', plan_run: opened.plan_run, ...st, step: 'done' });
+        return { code: 0, output: lroOut(op, true, { schema: 'open-merge-operation@1', plan_run: opened.plan_run, merge_run: merge, step: 'done' }, 'response', made) };
+      }
+      if (tool === 'download-returns.ts') {
+        const run = at(argv, '--run')!, out = at(argv, '--out')!, merge = merges.get(run), op = 'operations/device-run/' + run;
+        assert.ok(merge, 'the run waited for is a merge run the world opened: ' + run);
+        if (sliceLeft.n < 0) { const total = options.slices ?? 0; sliceLeft.n = typeof total === 'function' ? total(deviceRuns.n + 1) : total; }
+        if (sliceLeft.n > 0) {
+          sliceLeft.n--;
+          const msg = '暂时不可用：等了 ' + at(argv, '--wait') + ' 秒，上机验证还没有结束，设备输出尚未保存。用同一命令继续等待。';
+          return { code: SYSEXITS.EX_TEMPFAIL, output: msg + '\n' + lroOut(op, false, { schema: 'device-returns-operation@1', run, poll_interval_seconds: 20 }, 'error', { code: SYSEXITS.EX_TEMPFAIL, message: msg }) };
+        }
+        sliceLeft.n = -1;
+        const missingRaw = options.unsent?.(tally('device run asked for'));
+        if (missingRaw !== undefined) {
+          const mf = typeof missingRaw === 'string' ? { fact: missingRaw, next_action: '合成：补齐后重交' } : { fact: missingRaw.fact, next_action: missingRaw.next_action ?? '合成：补齐后重交' };
+          await writeJson(join(out, 'index.json'), { schema: 'device-returns@1', format: RETURNS_FORMAT, run, jobs: [{ outcome: 'not_dispatched', missing_facts: [mf], job: 'bbbb', plan_run: merge.plan, ended: 'done', rows: [] }] });
+          const resp = { outcomes: { not_dispatched: 1 }, missing_facts: [mf], message: '有 1 个上机验证作业没有发到设备，不算一轮上机，也不返工', run, out, jobs: 1, ended: ['done'], verdicts: {} };
+          return { code: 0, output: lroOut(op, true, { schema: 'device-returns-operation@1', run, out, jobs: 1, ended: ['done'], outcomes: resp.outcomes }, 'response', resp) };
+        }
+        const runNumber = ++deviceRuns.n, folder = 'a'.repeat(12), rows = merge.cases.map((autoid) => ({ item: autoid, verdict: options.verdict?.(runNumber, autoid) ?? 'pass', log: join(folder, 'cases', autoid, 'log.txt'), sessions: { dut0: join(folder, 'cases', autoid, 'session-1.txt') } }));
+        for (const row of rows) {
+          await mkdir(join(out, folder, 'cases', row.item), { recursive: true });
+          await writeFile(join(out, row.log), '步骤 1：widget init\n' + LOG_LINE + '\n运行 ' + runNumber + '\n');
+          await writeFile(join(out, row.sessions.dut0), 'dut0# widget init\n' + LOG_LINE + '\n');
+        }
+        const aborted = options.abortedRun ? { by: { item: merge.cases[0], step: 1 }, reason: '运行器断开', next_action: '核对设备残留后重试' } : undefined;
+        await writeJson(join(out, 'index.json'), { schema: 'device-returns@1', format: RETURNS_FORMAT, run, jobs: [{ outcome: 'effective', missing_facts: [], job: folder + 'bbbb', plan_run: merge.plan, ended: 'done', ...(aborted ? { aborted } : {}), rows }] });
+        const verdicts: Record<string, number> = {}; for (const row of rows) verdicts[row.verdict] = (verdicts[row.verdict] ?? 0) + 1;
+        const resp = { outcomes: { effective: 1 }, missing_facts: [], run, out, jobs: 1, ended: ['done'], verdicts, files: rows.length * 2 + 2, withheld: [], syntax_rejected: 0, execution_refused: 0 };
+        return { code: 0, output: lroOut(op, true, { schema: 'device-returns-operation@1', run, out, jobs: 1, ended: ['done'], outcomes: resp.outcomes }, 'response', resp) };
+      }
+      if (tool === 'submit-plans.ts') {
+        const call = { run: at(argv, '--run')!, model: at(argv, '--model')!, plans: at(argv, '--plans')! };
+        resubmits.push(call);
+        return options.submitPlans?.(call) ?? { code: 0, output: '1 份自动化用例已交给 Hub 做脚本合并\n全文在 ' + join(call.plans, 'answer-resubmit.txt') };
+      }
+      if (tool === 'device-read.ts') {
+        const call = { booking: at(argv, '--booking')!, device: at(argv, '--device')!, line: at(argv, '--line')!, out: at(argv, '--out')!, ...(at(argv, '--bed') ? { bed: at(argv, '--bed')! } : {}), ...(at(argv, '--inventory') ? { inventory: at(argv, '--inventory')! } : {}) };
+        deviceReads.push(call);
+        const custom = options.deviceRead?.(call);
+        if (custom) return custom;
+        await writeJson(call.out, { device: call.device, line: call.line, clean: true });
+        return { code: 0, output: JSON.stringify({ read: true, file: call.out, line: call.line, device: call.device, lines: 1, chars: 20, truncated: false }) };
+      }
+      if (tool === 'task-brief.ts') { tasks.push({ words: argv }); return { code: 0, output: '派发提示 ' + at(argv, '--role') + ' ' + at(argv, '--case') }; }
+      if (tool === 'assemble-delivery.ts') {
+        const notes = at(argv, '--notes') ? (JSON.parse(readFileSync(at(argv, '--notes')!, 'utf8')) as Record<string, unknown>) : (await finalNotes({ state: at(argv, '--state')!, ...(at(argv, '--returns') ? { returns: at(argv, '--returns') } : {}) })).notes as unknown as Record<string, unknown>;
+        delivered.push({ notes, words: argv });
+        const made = options.assemble?.({ words: argv, notes }), out = at(argv, '--out')!;
+        if (made === undefined || made.code === 0) await mkdir(out, { recursive: true });
+        if (made) return { code: made.code, output: made.out };
+        return { code: 0, output: JSON.stringify({ out, totals: { cases: count, accepted: count, failed: 0, unsettled: 0, unrun: 0 }, files: { 'case.xlsx': 'd'.repeat(64), 'delivery_report.md': 'e'.repeat(64) }, runs: argv[argv.indexOf('--runs') + 1]!.split(','), added_runs: [], hints: [], booking: { run: BOOKING, state: 'released' }, reply: '原始脑图共 ' + count + ' 条用例：生成成功 ' + count + ' 条，失败 0 条。\n自动化用例 Excel：' + out + '/case.xlsx\n交付报告：' + out + '/delivery_report.md\n测试环境的预订已释放。', message: '交付目录已组好：最后回复原样用 reply，不另加表格或逐条重述', cases: Array.from({ length: count }, (_, n) => ({ autoid: autoidOf(n), status: 'accepted', label: '交付' })) }) };
+      }
+      throw new Error('the world has no tool ' + tool);
+    } finally { inCommand = false; }
+  };
+
+  const agent = async (prompt: string, opts: { agentType?: string; label?: string; phase?: string; schema?: object }): Promise<unknown> => {
+    const label = opts.label!;
+    const refusal = options.refuses?.(opts.agentType ?? '', label);
+    if (refusal !== undefined) throw new Error(refusal);
+    if (opts.agentType === 'failure-attribution:failure-attributor') {
+      const autoid = autoidOf(Number(label.split(' ')[1])), attempt = tally('analysis ' + autoid + ' run ' + deviceRuns.n);
+      started.push(label); assert.ok(opts.schema, 'the answer of the failure analysis comes through a schema');
+      return options.attributor?.({ prompt, autoid, run: deviceRuns.n, attempt }) ?? { judged: '无结论：设备不认这条命令（模型的判断，未经确认）', cause: '设备回答未知命令，命令写法与设备不符', remedy: '改用手册里的写法后再上机', evidence: LOG_LINE };
+    }
+    const [kind, k] = label.split(' ') as [string, string];
+    assert.equal(opts.agentType, kind === '重组' ? 'case-compile:compile-recomposer' : kind === '编写' ? 'case-compile:compile-writer' : 'case-fidelity:fidelity-auditor');
+    assert.equal(opts.phase, kind); started.push(label);
+    const start = started.filter((name) => name === label).length;
+    working++; most = Math.max(most, working);
+    await new Promise((done) => setTimeout(done, 1));
+    if (!(options.ends?.(label, start) ?? true)) { working--; return null; }
+    if (!(options.writes?.(label, start) ?? true)) { working--; return 'done'; }
+    if (kind === '重组') await writeFile(join('records', k + '.json'), '{}');
+    else if (kind === '编写') { await mkdir(join('cases', k, 'plan'), { recursive: true }); await writeFile(join('cases', k, 'plan', k + '.json'), JSON.stringify(planOf(k, 'written'))); }
+    working--; return 'done';
+  };
+
+  await mkdir('records', { recursive: true });
+  if (options.card !== false) await writeFile('scope.md', '# 使用者原话，由主会话记录\n\n整份脑图。\n');
+  const AsyncFunction = Object.getPrototypeOf(async () => undefined).constructor as new (...names: string[]) => (...values: unknown[]) => Promise<unknown>;
+  const source = readFileSync(FLOW, 'utf8'), body = new AsyncFunction('agent', 'execute', 'args', 'log', 'phase', source.replace(/^export const meta = /, 'const meta = '));
+  return { dir, run: async (args: Record<string, unknown>) => (await body(agent, execute, args, (line: string) => logs.push(line), (title: string) => phases.push(title))) as Record<string, unknown>, commands, logs, phases, pauses, pipelineCalls, tasks, started, merges, delivered, resubmits, deviceReads, deviceRuns, most: () => most, source };
+}
+
+export async function capturing(call: () => Promise<number>): Promise<Out> {
+  const out: string[] = [], stdout = process.stdout.write, stderr = process.stderr.write;
+  const own = () => /\/tools\/pipeline\.ts/.test(new Error().stack ?? '');
+  const patch = (orig: typeof process.stdout.write) => ((...given: unknown[]) => { if (own()) { out.push(String(given[0])); return true; } return (orig as (...r: unknown[]) => boolean).apply(process.stdout, given); }) as typeof process.stdout.write;
+  process.stdout.write = patch(stdout); process.stderr.write = patch(stderr);
+  try { return { code: await call(), output: out.join('').trimEnd() }; } finally { process.stdout.write = stdout; process.stderr.write = stderr; }
+}
+
+export const startArgs = (extra: Record<string, unknown> = {}): Record<string, unknown> => ({ skill: SKILL, subject: 'agile:mindmap:900001', product: 'widget', build: 'Fixture_Build_A', booking: BOOKING, booking_acquired: true, model: 'synthetic-model', ...extra });
+export const readJsonFile = async (path: string): Promise<any> => JSON.parse(await readFile(path, 'utf8'));
+export type { Out as BenchOut };

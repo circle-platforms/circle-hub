@@ -27,14 +27,14 @@ async function pack(change:(spec:ReturnType<typeof locatePack>)=>void=()=>{},las
  spec.files['functions/expected.ts']="export default function(){return {sources:[{external:'toy:manual:absent',role:'expected',reason:'合成预期'}],warnings:[]}}";
  const req=spec.files['requirements.json'] as {json:{requirements:Array<{key:string}>}};req.json.requirements=req.json.requirements.filter(r=>r.key==='overview');
  const checks=spec.files['checks.json'] as {json:{checks:Array<Record<string,unknown>>}};checks.json.checks=checks.json.checks.filter(c=>c.id==='overview');checks.json.checks.find(c=>c.id==='overview')!.reads={roles:['expected'],types:['toy:manual'],max_bytes:4096};
- spec.files['functions/overview.ts']="export default function(i){const pair=Object.entries(i.sources).find(([r,t])=>{try{return JSON.parse(t).code==='SOURCE_ABSENT'}catch{return false}});return [{tier:'advisory',verdict:pair?'support':'refute',statement:pair?'已读到确定缺席观察':'未读到缺席观察',grounds:pair?[pair[0]]:[],data:{observation:pair?JSON.parse(pair[1]):null}}];}";
+ spec.files['functions/overview.ts']="export default function(i){const pair=Object.entries(i.sources).find(([r,t])=>{try{return JSON.parse(t).code==='SOURCE_ABSENT'}catch{return false}});return [{tier:'advisory',verdict:pair?'pass':'fail',statement:pair?'已读到确定缺席观察':'未读到缺席观察',grounds:pair?[pair[0]]:[],data:{observation:pair?JSON.parse(pair[1]):null}}];}";
  last(spec);await h.workflows.add(await writePack(dir,spec));h.workflows.assign(h.alice.id,spec.id);return spec.id;
 }
 test('expected absence binds a readable determined observation and reaches the check',{skip},async()=>{
  const id=await pack();const detail=await h.service.startRunDetailed(h.alice,{pack:id,inputs:{map:{external:'toy:mindmap:map'}}},h.call());
  assert.equal(detail.answer.call_result,'ok',JSON.stringify(detail.answer.errors));
  const source=detail.answer.run!.sources.find(s=>s.role==='expected')!;assert.ok(source);assert.match(source.label!,/系统 toy 里没有.*读于/);
- const fact=detail.production!.result.cross_item.find(c=>c.requirement==='overview')!;assert.equal(fact.statement.verdict,'support',JSON.stringify(fact));assert.equal((fact.statement.data?.observation as {code:string}).code,'SOURCE_ABSENT');
+ const fact=detail.production!.result.cross_item.find(c=>c.requirement==='overview')!;assert.equal(fact.statement.verdict,'pass',JSON.stringify(fact));assert.equal((fact.statement.data?.observation as {code:string}).code,'SOURCE_ABSENT');
  assert.equal(fact.statement.data?.unread_sources,undefined);
 });
 test('a required absent input is refused with system object and observation time',{skip},async()=>{

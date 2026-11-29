@@ -7,8 +7,8 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Disposition, EffectOutcome } from '../../contracts/generated/vocabulary.ts';
 import type { EnvironmentCalls, EnvironmentFacts, EnvironmentReadiness } from '../dispatch/api.ts';
 import type { HubConfig } from '../config/index.ts';
-import type { SystemTrialInput, SystemTrialReport, SystemTrialForget } from '../connectors/api.ts';
-import type { PacksPort, KnowledgePort, PackCatalogPort, ResourceCatalogPort, RunsService, WorkflowStore } from '../ports.ts';
+import type { SystemTrialInput, SystemTrialReport, SystemTrialForget, SystemVerifyInput, SystemVerifyResult } from '../connectors/api.ts';
+import type { PacksPort, KnowledgePort, PackCatalogPort, ResourceCatalogPort, ExternalReaderPort, RunsService, WorkflowStore, HostedComponent, HostedComponentAttempt } from '../ports.ts';
 import type { Principal, RecordsKit, MemberCapabilities } from '../records/api.ts';
 import type { ParserRegistry } from '../refs/api.ts';
 import type { RunsEngine } from '../runs/api.ts';
@@ -45,6 +45,7 @@ export interface ServerDeps {
   workflows: WorkflowStore;
   packs: PackCatalogPort;
   resources: ResourceCatalogPort;
+  external?: Pick<ExternalReaderPort, 'acceptedTypes'> & Partial<Pick<ExternalReaderPort, 'accepts' | 'read'>>;
   /** Core parsers: the upload structure summary and get_nodes reference reads. */
   parsers: ParserRegistry;
   /** Clock for call-log times and console sessions; default the system clock. */
@@ -63,12 +64,23 @@ export interface ServerDeps {
       entries: Array<{ key: string; since: string; until: string | null; run: string; user?: string }>;
     }>;
   };
+  /**
+   * The components this Hub hosts in its own process (D06 R[8]), each at /components/<id>/mcp; the assembly hands them over and
+   * closes them, the server only hosts them and lists them in the discovery document. Absent: none.
+   */
+  components?: readonly HostedComponent[];
+  /**
+   * What the assembly tried to bring up and how it went, one entry for each component of its list, the ones that did not start
+   * included: what the console's page of components lists. Absent where the assembly hands none over; the page then lists `components`.
+   */
+  componentAttempts?: readonly HostedComponentAttempt[];
 }
 
-/** Business systems as the console's administrators try them; the connectors recheck the administrator themselves. */
+/** Business systems as the console's administrators try and verify them; the connectors recheck the administrator themselves. */
 export interface SystemsView {
   trial(by: Principal, input: SystemTrialInput): Promise<SystemTrialReport>;
   forgetTrialLogin(by: Principal, input: SystemTrialInput): Promise<SystemTrialForget>;
+  verify(by: Principal, input: SystemVerifyInput): Promise<SystemVerifyResult>;
 }
 
 /** One registered executor as the console lists it (the runtime environment of the design canvas). */

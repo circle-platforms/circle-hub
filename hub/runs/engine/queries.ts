@@ -1,5 +1,5 @@
 import {withdrawalState,groundsReadableBy,runReadableBy,resultReadableBy,summaryReadableBy} from './grounds.ts';
-import {resultSummaryOf,type ResultSummary} from './result-summary.ts';
+import {storedSummariesOf,type ResultSummary} from './result-summary.ts';
 import {runStatistics,statisticsFor} from '../statistics.ts';
 import {criterionNotices} from './criterion-changes.ts';
 import { isReason,labelOf } from '../../../contracts/generated/vocabulary.ts';
@@ -13,9 +13,9 @@ import {RunId,IsoTime} from '../../../contracts/src/common.ts';
 import type { RunRecord, RunRecordView } from '../../../contracts/src/run.ts';
 import {hasRulingSummary,summaryOf} from './start.ts';
 import type { ValidationResult } from '../../../contracts/src/validation.ts';
-import { RecordsError, type RecordStore, type Page, type Principal, type StoredRecord } from '../../records/api.ts';
+import { RecordsError, type ActionBody, type FindQuery, type RecordStore, type Page, type Principal, type StoredRecord } from '../../records/api.ts';
 import type { RunDetail, RunSummary, RunSubmissionView, RunListing, LoadedWorkflow, RunHistoryOptions, RunStatistics } from '../../ports.ts';
-import type { EngineContext } from './deps.ts';
+import { ENGINE_COMPONENT, type EngineContext } from './deps.ts';
 import { canSeeRun, canViewRun } from './readers.ts';
 import { actionOfSubmission, isVerbatimObject, latestAccepted, listRunRecords, resultFor, resultsOf, runById, submissionByDigest, submissionsOf, INDEX, keyOwner } from './store.ts';
 import { isObject, receivedDigest } from './util.ts';
@@ -66,9 +66,32 @@ async function selectedHead(ctx:EngineContext,user:Principal,stored:StoredRecord
 }
 
 /** What a record-level read needs of a run: whether `getRun` would answer, and the fields `canSeeRun` decides on. Never reads the history. */
-export async function runHeader(ctx:EngineContext,user:Principal,run:string):Promise<Pick<RunRecord,'runner'|'host'|'pack_space'>|null>{
+export async function runHeader(ctx:EngineContext,user:Principal,run:string):Promise<Pick<RunRecord,'runner'|'host'|'pack_space'|'private_member_run'>|null>{
   const stored=await visibleRun(ctx,user,run);if(stored===null)return null;
-  const {runner,host,pack_space}=stored.body;return {host,...(runner===undefined?{}:{runner}),...(pack_space===undefined?{}:{pack_space})};
+  const {runner,host,pack_space,private_member_run}=stored.body;return {host,...(runner===undefined?{}:{runner}),...(pack_space===undefined?{}:{pack_space}),...(private_member_run===undefined?{}:{private_member_run})};
+}
+
+function adminPrivateHeaderRow(user: Principal, record: RunRecord): RunRecord | null {
+  if (user.role !== 'admin' || record.private_member_run !== true || record.runner === user.id) return null;
+  return {
+    run: record.run,
+    pack: record.pack,
+    pack_digest: record.pack_digest,
+    ...(record.pack_space === undefined ? {} : { pack_space: record.pack_space }),
+    ...(record.runner === undefined ? {} : { runner: record.runner }),
+    started_at: record.started_at,
+    submission_due: record.submission_due,
+    host: record.host,
+    trigger: record.trigger,
+    target_basis: [],
+    sources: [],
+    requirements: [],
+    items: [],
+    instructions: '',
+    instructions_digest: record.instructions_digest,
+    parameters: {},
+    private_member_run: true,
+  };
 }
 /** The visibility rule of `getRun`, which answers null exactly when this is false; it reads the run record and its grounds only, never the history. */
 export async function runVisible(ctx:EngineContext,user:Principal,run:string):Promise<boolean>{return await visibleRun(ctx,user,run)!==null;}
@@ -77,63 +100,112 @@ export async function runVisible(ctx:EngineContext,user:Principal,run:string):Pr
 export async function getRunSummary(ctx:EngineContext,user:Principal,run:string):Promise<RunSummary|null>{
   const stored=await visibleRun(ctx,user,run);if(!stored)return null;
   const store=ctx.deps.records.store,technicalLatest=await latestAccepted(store,run,1),head=await selectedHead(ctx,user,stored,technicalLatest?[technicalLatest]:[]);
-  let production:RunSummary['production']=null,cursor:string|null=null;
-  do{
-    const page:Page<StoredRecord<ValidationResult>>=await store.find<ValidationResult>({key:INDEX.resultSubmission,value:run+':'+stored.digest,kind:'validation_result',limit:1,cursor,newestFirst:true});
-    const candidate=page.items[0];
-    if(candidate&&candidate.body.submission===stored.digest&&candidate.body.system_input===undefined&&await resultReadableBy(ctx,stored.body,candidate.body,user)){
-      production={record:candidate.digest,result:candidate.body};break;
-    }
-    cursor=page.next;
-  }while(cursor!==null);
-  return {run:await withRulingSummary(ctx,stored.body),latest:head.latest?{record:head.latest.digest,result:head.latest.body}:null,production,...(head.management?{management:head.management}:{})};
+  const production=await newestReadable(ctx,user,stored.body,`${run}:${stored.digest}`,1,(c)=>c.submission===stored.digest&&c.system_input===undefined);
+  return {run:await withRulingSummary(ctx,stored.body),latest:head.latest?{record:head.latest.digest,result:head.latest.body}:null,production:production?{record:production.digest,result:production.body}:null,...(head.management?{management:head.management}:{})};
 }
 
-/**
- * The statistics of a run: what runStatistics gives for getRunSummary, worked out from the summary record of each result
- * (W08 R[6]) instead of the results. The heads are chosen the same way, each result named by its digest from the same index
- * and known by its summary; a result without one is read whole, with the same answer. Who may read a result is decided as
- * before, over the grounds its summary lists.
- */
+const RUN_ID_SHAPE = /^run_[0-9a-hjkmnp-tv-z]{26}$/;
+const WHOLE_CONCURRENCY = 4;
+
+/** Statistics of one run from result summaries instead of parsing full result bodies. */
 export async function getRunStatistics(ctx:EngineContext,user:Principal,run:string,options:{whole?:(run:string,digest:string)=>Promise<ResultSummary|null>}={}):Promise<RunStatistics|null>{
-  const store=ctx.deps.records.store;
-  if(!store.findDigests){const summary=await getRunSummary(ctx,user,run);return summary?runStatistics(summary):null;}
-  const stored=await visibleRun(ctx,user,run);if(!stored)return null;
-  // One result can be both the current and the production result: it is asked about once.
-  const asked=new Map<string,Promise<ResultSummary|null>>();
-  const known=(digest:string):Promise<ResultSummary|null>=>{let summary=asked.get(digest);if(!summary){summary=resultSummaryOf(store,run,digest,options.whole);asked.set(digest,summary);}return summary;};
-  // latestAccepted, by summary: the newest result first, then pages that double.
-  let technicalLatest:ResultSummary|null=null,cursor:string|null=null,size=1;
-  search:do{
-    const page:Page<string>=await store.findDigests({key:INDEX.resultRun,value:run,kind:'validation_result',limit:size,cursor,newestFirst:true});
-    for(const digest of page.items){const summary=await known(digest);if(summary?.acceptance==='accepted'){technicalLatest=summary;break search;}}
-    cursor=page.next;size=Math.min(size*2,64);
-  }while(cursor!==null);
-  // selectedHead, by summary.
-  const management=await abandonDecision(ctx,run);
-  const delivered=management?(await store.findDigests({kind:'validation_result',key:INDEX.resultSystemInput,value:'rec:'+management.digest,limit:1})).items[0]:undefined;
-  const selected=management?(delivered===undefined?null:await known(delivered)):technicalLatest;
-  const latest=selected!==null&&!await summaryReadableBy(ctx,stored.body,selected,user)?null:selected;
-  // The production result, as getRunSummary finds it.
-  let production:ResultSummary|null=null;cursor=null;
-  do{
-    const page:Page<string>=await store.findDigests({key:INDEX.resultSubmission,value:run+':'+stored.digest,kind:'validation_result',limit:1,cursor,newestFirst:true});
-    const candidate=page.items[0]===undefined?null:await known(page.items[0]);
-    if(candidate&&candidate.submission===stored.digest&&!candidate.system_input&&await summaryReadableBy(ctx,stored.body,candidate,user)){production=candidate;break;}
-    cursor=page.next;
-  }while(cursor!==null);
-  // primaryRunResult, by summary: the requirements are the run's as the summary read gives them.
-  const requirements=(await withRulingSummary(ctx,stored.body)).requirements;
-  const primary=latest?.system_input?latest:requirements.length>0&&requirements.every(row=>row.accepted_producer==='fact')?production:latest;
-  return statisticsFor(management!==null,primary?.statistics??null);
+  return (await getRunStatisticsBatch(ctx,user,[run],options)).get(run)??null;
+}
+
+/** Batched statistics over a page of runs, reading summaries and heads without per-run database round trips. */
+export async function getRunStatisticsBatch(
+  ctx: EngineContext,
+  user: Principal,
+  runs: readonly string[],
+  options: { whole?: (run: string, digest: string) => Promise<ResultSummary | null> } = {},
+): Promise<Map<string, RunStatistics>> {
+  const out = new Map<string, RunStatistics>(), uniqueRuns = [...new Set(runs)].filter((run) => RUN_ID_SHAPE.test(run));
+  if (!uniqueRuns.length) return out;
+  const store = ctx.deps.records.store;
+  if (!store.findDigests) {
+    for (let at = 0; at < uniqueRuns.length; at += WHOLE_CONCURRENCY) {
+      for (const [run, summary] of await Promise.all(uniqueRuns.slice(at, at + WHOLE_CONCURRENCY).map(async (run) => [run, await getRunSummary(ctx, user, run)] as const))) {
+        if (summary) out.set(run, runStatistics(summary));
+      }
+    }
+    return out;
+  }
+  const runRecords = new Map<string, StoredRecord<RunRecord>>();
+  for (let at = 0; at < uniqueRuns.length; at += 500) {
+    for (const [run, record] of await store.findFirstMany<RunRecord>({ key: INDEX.runId, values: uniqueRuns.slice(at, at + 500), kind: 'run' })) runRecords.set(run, record);
+  }
+  const visible = (await Promise.all(uniqueRuns.map(async (run) => {
+    const stored = runRecords.get(run);
+    return stored && await runReadableBy(ctx, user, stored.body) ? stored : null;
+  }))).filter((row): row is StoredRecord<RunRecord> => row !== null);
+  if (!visible.length) return out;
+
+  const visibleIds = visible.map((s) => s.body.run), abandonByRun = new Map<string, StoredRecord<ActionBody>>();
+  for (let at = 0; at < visibleIds.length; at += 256) {
+    for (const action of await store.findMany<ActionBody>({ kind: 'action', key: INDEX.actionRun, values: visibleIds.slice(at, at + 256) })) {
+      if (action.body.component === ENGINE_COMPONENT && action.body.detail.run_disposition === 'abandon' && typeof action.body.run === 'string') abandonByRun.set(action.body.run, action);
+    }
+  }
+  const findDigestsAll = (queries: readonly FindQuery[]): Promise<Page<string>[]> =>
+    queries.length === 0 ? Promise.resolve([]) : store.findDigestsBatch ? store.findDigestsBatch(queries) : Promise.all(queries.map((q) => store.findDigests!(q)));
+  const packages = new Map<string, Promise<LoadedWorkflow | null>>();
+  const [headPages, ruled] = await Promise.all([
+    findDigestsAll(visible.map((stored) => {
+      const m = abandonByRun.get(stored.body.run);
+      return m ? { kind: 'validation_result', key: INDEX.resultSystemInput, value: `rec:${m.digest}`, limit: 1 } : { key: INDEX.resultRun, value: stored.body.run, kind: 'validation_result', limit: 4, newestFirst: true };
+    })),
+    Promise.all(visible.map((stored) => withRulingSummary(ctx, stored.body, packages))),
+  ]);
+  const storedMap = await storedSummariesOf(store, visible.flatMap((s, i) => headPages[i].items.map((digest) => ({ run: s.body.run, digest }))));
+  const wholePromises = new Map<string, Promise<ResultSummary | null>>();
+  const known = (run: string, digest: string): Promise<ResultSummary | null> => {
+    const key = `${run}\0${digest}`;
+    return wholePromises.get(key) ?? wholePromises.set(key, storedMap.get(key) !== undefined ? Promise.resolve(storedMap.get(key)!) : options.whole?.(run, digest) ?? Promise.resolve(null)).get(key)!;
+  };
+  const firstMatch = async (run: string, initial: Page<string>, next: (cursor: string) => FindQuery, match: (s: ResultSummary) => Promise<boolean> | boolean): Promise<ResultSummary | null> => {
+    let page: Page<string> | null = initial;
+    while (page !== null) {
+      if (page !== initial && page.items.length) {
+        for (const [k, s] of await storedSummariesOf(store, page.items.map((digest) => ({ run, digest })))) if (!storedMap.has(k)) storedMap.set(k, s);
+      }
+      for (const digest of page.items) { const s = await known(run, digest); if (s && await match(s)) return s; }
+      page = page.next === null ? null : await store.findDigests!(next(page.next));
+    }
+    return null;
+  };
+
+  const selectedHeads = await Promise.all(visible.map(async (stored, i) => {
+    const run = stored.body.run;
+    if (abandonByRun.has(run)) return headPages[i].items[0] === undefined ? null : known(run, headPages[i].items[0]);
+    let size = 4;
+    return firstMatch(run, headPages[i], (cursor) => ({ key: INDEX.resultRun, value: run, kind: 'validation_result', limit: (size = Math.min(size * 2, 64)), cursor, newestFirst: true }), (s) => s.acceptance === 'accepted');
+  }));
+  const latestHeads = await Promise.all(visible.map(async (stored, i) => selectedHeads[i] && await summaryReadableBy(ctx, stored.body, selectedHeads[i]!, user) ? selectedHeads[i] : null));
+  const prodIndices = visible.flatMap((_, i) => !latestHeads[i]?.system_input && ruled[i].requirements.length > 0 && ruled[i].requirements.every((r) => r.accepted_producer === 'fact') ? [i] : []);
+  const prodPages = await findDigestsAll(prodIndices.map((i) => ({ key: INDEX.resultSubmission, value: `${visible[i].body.run}:${visible[i].digest}`, kind: 'validation_result', limit: 1, newestFirst: true })));
+  const unseenProd = prodIndices.flatMap((vi, pi) => prodPages[pi].items.flatMap((digest) => { const k = `${visible[vi].body.run}\0${digest}`; return !storedMap.has(k) && !wholePromises.has(k) ? [{ run: visible[vi].body.run, digest }] : []; }));
+  if (unseenProd.length) for (const [k, s] of await storedSummariesOf(store, unseenProd)) storedMap.set(k, s);
+
+  const productions = new Map<number, ResultSummary | null>(await Promise.all(prodIndices.map(async (vi, pi) => {
+    const stored = visible[vi], run = stored.body.run;
+    const hit = await firstMatch(run, prodPages[pi], (cursor) => ({ key: INDEX.resultSubmission, value: `${run}:${stored.digest}`, kind: 'validation_result', limit: 1, cursor, newestFirst: true }),
+      (s) => s.submission === stored.digest && !s.system_input && summaryReadableBy(ctx, stored.body, s, user));
+    return [vi, hit] as const;
+  })));
+  visible.forEach((stored, i) => {
+    const latest = latestHeads[i], reqs = ruled[i].requirements;
+    const primary = latest?.system_input ? latest : reqs.length > 0 && reqs.every((r) => r.accepted_producer === 'fact') ? (productions.get(i) ?? null) : latest;
+    out.set(stored.body.run, statisticsFor(abandonByRun.has(stored.body.run), primary?.statistics ?? null));
+  });
+  return out;
 }
 
 /** The newest readable result of this index value (a submission of the run, or the run's own production), without reading older ones once found. */
-async function newestReadable(ctx:EngineContext,user:Principal,run:RunRecord,value:string):Promise<StoredRecord<ValidationResult>|null>{
+async function newestReadable(ctx:EngineContext,user:Principal,run:RunRecord,value:string,limit=4,match:(body:ValidationResult)=>boolean=()=>true):Promise<StoredRecord<ValidationResult>|null>{
   let cursor:string|null=null;
   do{
-    const page:Page<StoredRecord<ValidationResult>>=await ctx.deps.records.store.find<ValidationResult>({key:INDEX.resultSubmission,value,kind:'validation_result',limit:4,cursor,newestFirst:true});
-    for(const record of page.items)if(await resultReadableBy(ctx,run,record.body,user))return record;
+    const page:Page<StoredRecord<ValidationResult>>=await ctx.deps.records.store.find<ValidationResult>({key:INDEX.resultSubmission,value,kind:'validation_result',limit,cursor,newestFirst:true});
+    for(const record of page.items)if(match(record.body)&&await resultReadableBy(ctx,run,record.body,user))return record;
     cursor=page.next;
   }while(cursor!==null);
   return null;
@@ -229,7 +301,10 @@ export async function listRuns(ctx: EngineContext, user: Principal, query: { pac
       // A malformed header cannot be a continuation boundary. Scan once and skip/log it in the same fallback as adapters.
       if(candidates.some(record=>!validHeader(record))){fallback=true;rows.length=0;break;}
       const readable=await Promise.all(candidates.map(record=>runReadableBy(ctx,user,record.body)));
-      for(let i=0;i<candidates.length&&rows.length<=limit;i++)if(readable[i])rows.push(candidates[i].body);
+      for(let i=0;i<candidates.length&&rows.length<=limit;i++){
+        if(readable[i])rows.push(candidates[i].body);
+        else{const header=adminPrivateHeaderRow(user,candidates[i].body);if(header)rows.push(header);}
+      }
       if(candidates.length<count)break;
       const last=candidates.at(-1)!;candidateAfter=[last.body.started_at,last.body.run];
     }
@@ -245,7 +320,10 @@ export async function listRuns(ctx: EngineContext, user: Principal, query: { pac
     }
     const candidates=page.items.filter(record=>{if(validHeader(record))return true;diagnose(record);return false;});
     const readable=await Promise.all(candidates.map(record=>runReadableBy(ctx,user,record.body)));
-    rows.push(...candidates.filter((_,i)=>readable[i]).map(record=>record.body));
+    for(let i=0;i<candidates.length;i++){
+      if(readable[i])rows.push(candidates[i].body);
+      else{const header=adminPrivateHeaderRow(user,candidates[i].body);if(header)rows.push(header);}
+    }
     cursor = page.next;
    } while (cursor !== null);
   }
@@ -254,7 +332,7 @@ export async function listRuns(ctx: EngineContext, user: Principal, query: { pac
   rows.sort(order);
   const following = after === null ? rows : rows.filter(row => row.started_at < after!.at || row.started_at === after!.at && row.run < after!.id);
   const packages=new Map<string,Promise<LoadedWorkflow|null>>();
-  const items = await Promise.all(following.slice(0,limit).map(record=>withRulingSummary(ctx,record,packages)));
+  const items = await Promise.all(following.slice(0,limit).map(record=>record.private_member_run===true&&record.runner!==user.id?Promise.resolve(record as RunRecordView):withRulingSummary(ctx,record,packages)));
   const last = items.at(-1);
   const next = following.length > limit && last ? Buffer.from(JSON.stringify({reader:user.id,pack,at:last.started_at,id:last.run})).toString('base64url') : null;
   // These fields read every request the reader may see, whichever page is listed; a caller that shows none of them opts out.
@@ -262,7 +340,7 @@ export async function listRuns(ctx: EngineContext, user: Principal, query: { pac
   let requests=(await requestsOf(ctx,user,undefined,{waiting:true})).filter(r=>r.answered_by===null);
   if(query.pack){const matches=await Promise.all(requests.map(async request=>{const linked=request.run?await runById(ctx.deps.records.store,request.run):null;const pack=linked?.body.pack??(request.pack_digest?(await ctx.deps.workflows.byDigest(request.pack_digest))?.pack.id:null);return pack?.split('@')[0]===query.pack;}));requests=requests.filter((_,i)=>matches[i]);}
   const overdue_requests=requests.filter(request=>Date.parse(request.due)<=ctx.now().getTime());
-  const open=await Promise.all(items.map(async run=>{const superseded=await hasSuccessor(ctx,run);if((superseded||await abandonDecision(ctx,run.run))&&!requests.some(r=>r.run===run.run))return false;const latest=await latestAccepted(ctx.deps.records.store,run.run);return !latest||requests.some(r=>r.run===run.run)||latest.body.partitions.incomplete.length>0||latest.body.partitions.quarantined.length>0||latest.body.errors.some(e=>(e.rounds_left??0)>0);}));
+  const open=await Promise.all(items.map(async run=>{if(run.private_member_run===true&&run.runner!==user.id)return false;const superseded=await hasSuccessor(ctx,run);if((superseded||await abandonDecision(ctx,run.run))&&!requests.some(r=>r.run===run.run))return false;const latest=await latestAccepted(ctx.deps.records.store,run.run);return !latest||requests.some(r=>r.run===run.run)||latest.body.partitions.pending.length>0||latest.body.partitions.quarantined.length>0||latest.body.errors.some(e=>(e.rounds_left??0)>0);}));
   const open_runs=items.filter((_,i)=>open[i]).map(run=>run.run);
   return {items,next,...(overdue_requests.length?{overdue_requests}:{}),...(requests.length?{requests}:{}),...(open_runs.length?{open_runs}:{})};
 }

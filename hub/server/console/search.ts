@@ -11,7 +11,7 @@ import { packPath } from './pack-display.ts';
 import { code, html, link, page, table } from './html.ts';
 import { byId, shownVersion } from './packs.ts';
 import { spaceSearch } from './spaces.ts';
-import type { PageContext, PageResult } from './context.ts';
+import { warmUsers, type PageContext, type PageResult } from './context.ts';
 import { readableLines } from './pages.ts';
 import { RUN_ID, USER_ID } from './params.ts';
 import { TOOL_LABELS, packTitles, taskTitle } from './tasks.ts';
@@ -55,7 +55,7 @@ export function searchQuery(raw: string): string {
 const matches = (needle: string, ...values: (string | null | undefined)[]): boolean =>
   values.some((value) => typeof value === 'string' && value.toLowerCase().includes(needle));
 
-export async function searchHub(ctx: PageContext, raw: string): Promise<SearchResults> {
+export async function searchHub(ctx: PageContext, raw: string, options: { skipKnowledge?: boolean } = {}): Promise<SearchResults> {
   const q = searchQuery(raw);
   const results: SearchResults = { q, tasks: [], packs: [], knowledge: [], records: [], members: [], partial: { tasks: false, knowledge: false, records: false } };
   if (q === '') return results;
@@ -67,6 +67,7 @@ export async function searchHub(ctx: PageContext, raw: string): Promise<SearchRe
   let scanned = 0;
   scan: do {
     const listing = await ctx.deps.runs.listRuns(ctx.principal, { limit: RUN_PAGE, cursor, requests: false });
+    await warmUsers(ctx, listing.items.map((run) => run.runner));
     for (const run of listing.items) {
       scanned += 1;
       const runner = run.runner === undefined ? null : await ctx.userName(run.runner);
@@ -90,35 +91,37 @@ export async function searchHub(ctx: PageContext, raw: string): Promise<SearchRe
     }
   }
 
-  // Knowledge: the readable product lines, their builds and version lines, and a tree path in their current roots.
-  const lines = await readableLines(ctx);
-  if (lines.length > MAX_LINES) results.partial.knowledge = true;
-  const roots: { product: string; line: string; root: string }[] = [];
-  for (const line of lines.slice(0, MAX_LINES)) {
-    if (matches(needle, line.id, line.title, ...line.names)) results.knowledge.push({ kind: 'line', product: line.id, title: line.title, names: line.names });
-    const builds = await ctx.deps.knowledge.builds(line.id);
-    for (const build of builds) {
-      if (matches(needle, build.name, build.line)) results.knowledge.push({ kind: 'build', product: line.id, build: build.name, line: build.line, root: build.root });
-    }
-    if (q.startsWith('/')) {
-      for (const versionLine of new Set(builds.map((build) => build.line))) {
-        if (roots.length === MAX_ROOTS) {
-          results.partial.knowledge = true;
-          break;
+  // Knowledge: skipped by callers using full-text space search, otherwise product lines/builds/paths.
+  if (!options.skipKnowledge) {
+    const lines = await readableLines(ctx);
+    if (lines.length > MAX_LINES) results.partial.knowledge = true;
+    const roots: { product: string; line: string; root: string }[] = [];
+    for (const line of lines.slice(0, MAX_LINES)) {
+      if (matches(needle, line.id, line.title, ...line.names)) results.knowledge.push({ kind: 'line', product: line.id, title: line.title, names: line.names });
+      const builds = await ctx.deps.knowledge.builds(line.id);
+      for (const build of builds) {
+        if (matches(needle, build.name, build.line)) results.knowledge.push({ kind: 'build', product: line.id, build: build.name, line: build.line, root: build.root });
+      }
+      if (q.startsWith('/')) {
+        for (const versionLine of new Set(builds.map((build) => build.line))) {
+          if (roots.length === MAX_ROOTS) {
+            results.partial.knowledge = true;
+            break;
+          }
+          const current = await ctx.deps.knowledge.currentRoot(line.id, versionLine);
+          if (current !== null) roots.push({ product: line.id, line: versionLine, root: current.root });
         }
-        const current = await ctx.deps.knowledge.currentRoot(line.id, versionLine);
-        if (current !== null) roots.push({ product: line.id, line: versionLine, root: current.root });
       }
     }
-  }
-  for (const where of roots) {
-    const found = await ctx.deps.knowledge.getNodes({ root: where.root, paths: [q], depth: 0 }, ctx.principal);
-    const node = found?.nodes.find((candidate) => candidate.path === q);
-    if (node !== undefined) results.knowledge.push({ kind: 'path', ...where, path: node.path, name: node.name });
-  }
-  if (results.knowledge.length > SEARCH_MAX_HITS) {
-    results.knowledge = results.knowledge.slice(0, SEARCH_MAX_HITS);
-    results.partial.knowledge = true;
+    for (const where of roots) {
+      const found = await ctx.deps.knowledge.getNodes({ root: where.root, paths: [q], depth: 0 }, ctx.principal);
+      const node = found?.nodes.find((candidate) => candidate.path === q);
+      if (node !== undefined) results.knowledge.push({ kind: 'path', ...where, path: node.path, name: node.name });
+    }
+    if (results.knowledge.length > SEARCH_MAX_HITS) {
+      results.knowledge = results.knowledge.slice(0, SEARCH_MAX_HITS);
+      results.partial.knowledge = true;
+    }
   }
 
   // Records: the call-log lines the reader may see; exactly by a run, a tool or (administrators) a member, else the latest.
@@ -126,6 +129,7 @@ export async function searchHub(ctx: PageContext, raw: string): Promise<SearchRe
   const member = ctx.admin ? await memberNamed(ctx, q) : null;
   const filter = RUN_ID.test(q) ? { runId: q } : tool !== undefined ? { tool } : member !== null ? { userId: member } : null;
   const lines_ = await ctx.deps.records.callLog.query(ctx.principal, { ...(filter ?? {}), limit: filter === null ? CALLS_SCANNED : SEARCH_MAX_HITS });
+  await warmUsers(ctx, lines_.items.map((line) => line.user));
   for (const line of lines_.items) {
     const user = line.user === null ? null : await ctx.userName(line.user);
     if (filter !== null || matches(needle, line.tool, TOOL_LABELS.get(line.tool), line.run, line.trace_id, ctx.admin ? user : null)) {
@@ -157,8 +161,10 @@ async function memberNamed(ctx: PageContext, q: string): Promise<string | null> 
 /** The search page: /console/search?q=…, server-rendered; the sidebar's search box submits to it. */
 export async function searchPage(ctx: PageContext): Promise<PageResult> {
   const raw = ctx.url.searchParams.get('q') ?? '';
-  const spaceKnowledge=await spaceSearch(ctx);
-  const results = await searchHub(ctx, raw);
+  const [spaceKnowledge, results] = await Promise.all([
+    spaceSearch(ctx),
+    searchHub(ctx, raw, { skipKnowledge: Boolean(ctx.deps.knowledge.spaces) }),
+  ]);
   const chrome = ctx.chrome('搜索', results.q === '' ? { hint: '在任务、工作流、知识库与记录中查找' } : { sub: `“${results.q}”的查找结果` });
   const form = filterForm('/console/search', html`<label>关键词 <input name="q" value="${results.q}" maxlength="${SEARCH_MAX_QUERY}" required></label>`, '搜索');
   if (results.q === '') return { status: 200, body: page(chrome, html`${spaceKnowledge}${card(null, html`${form}`)}`) };

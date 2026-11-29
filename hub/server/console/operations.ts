@@ -9,10 +9,10 @@ import { publication, publishingKind, packHome, packPurpose } from './pack-displ
 import { ENVIRONMENT, PERMISSION_ROLE, isPackKind, uiLabelOf } from '../../../contracts/generated/vocabulary.ts';
 import { TRIAL_LOGIN_STOPPED } from '../../connectors/api.ts';
 import { code, href, html, link, liveModule, page, table, type Html } from './html.ts';
-import { actionForm, jobsSection, stageForms, type Form, type JobStore } from './manage.ts';
+import { actionForm, bundleSummaryList, jobsSection, stageForms, type Form, type JobStore } from './manage.ts';
 import { neutralPage, type PageContext, type PageResult } from './context.ts';
 import type { PackStaging } from './staging.ts';
-import { forgetTrialMessage, trialCard, type ForgetOutcome, type TrialOutcome } from './trial.ts';
+import { forgetTrialMessage, trialCard, type ForgetOutcome, type TrialOutcome, type VerifyOutcome } from './trial.ts';
 import { card, chip, stepper as steps, when } from './ui.ts';
 import { errorLine, segments, selectControl, submitButton } from './components.ts';
 import { commandFields } from './command-form.ts';
@@ -70,47 +70,66 @@ ${field('团队', teamSelect, { hint: '选「某团队」时填写；全体或�
 ${field('允许明文 http 的角色', html`<input name="plaintext" placeholder="逗号分隔，可留空" value="${prefilled(prefill, 'plaintext')}">`)}
 ${field('访问地址', html`<textarea name="origins" rows="3" required placeholder="api=https://192.0.2.20">${prefilled(prefill, 'origins')}</textarea>`, { hint: '每行 角色=地址；业务系统接入声明的每个角色一行', full: true })}
 ${field('设置', html`<textarea name="settings" rows="2" placeholder="tenant=demo">${prefilled(prefill, 'settings')}</textarea>`, { hint: '每行 键=值，可留空', full: true })}
-${field('凭据项', html`<textarea name="credentials" rows="2" placeholder="token=DEMO_TOKEN">${prefilled(prefill, 'credentials')}</textarea>`, { hint: '每行 凭据项=凭据名称；内容在下面填写，或之后在运行 Hub 的服务器上设置', full: true })}
+${field('凭据项', html`<textarea name="credentials" rows="2" placeholder="token=DEMO_TOKEN">${prefilled(prefill, 'credentials')}</textarea>`, { hint: '每行 凭据项=凭据名称；需要登录或凭据时须在下面填写内容，或预先在密钥库设置同名密钥，接入前当场验证', full: true })}
 ${secretRows}
 <div data-wide-field>${submitButton('尝试连接', { secondary: true, formaction: adminDoPath('system-test'), formnovalidate: true, title: '只尝试读取接口并记录结果，不保存配置与凭据内容' })} </div>
 ${canForget ? html`<div data-wide-field>${submitButton('清除这组凭据的失败记录', { secondary: true, formaction: adminDoPath('system-test-forget'), formnovalidate: true, title: '确认业务系统账户已解锁后，重新填写同一组凭据再清除，不会发送登录或自动重试。' })}</div>` : ''}
 </div>`, '接入', { primary: true });
   const trialStep = aside === undefined ? 1 : 2;
-  return html`${steps(['选择业务系统接入', '访问地址与凭据', '尝试连接', '完成'], trialStep)}
+  return html`${steps(['选择业务系统接入', '访问地址与凭据', '当场验证', '完成'], trialStep)}
 <section class="ch-section" data-columns="2">
-${card({ title: '业务系统', hint: '只读访问，不修改业务数据；凭据内容仅写入密钥库，之后不再显示，尝试连接后需重新填写。没有分配时对谁都不开放。' }, html`${form}`)}
-${aside ?? card({ title: '尝试连接', meta: '可选', hint: '接入前以只读方式尝试读取业务系统接入声明的接口：登录（若业务系统接入声明）至多一次，只尝试读取不需要参数的接口，显示认证结果、各接口结果与响应时间。每次尝试连接记一条尝试读取记录，不保存配置、凭据内容或来源原文；登录失败时加密保存防止重复登录的摘要。' }, html``)}
+${card({ title: '业务系统', hint: '保存前当场用真实目标做一次只读可达性与至多一次登录检查，失败时直接报错并拒绝保存；只读访问，不修改业务数据；凭据内容仅写入密钥库，之后不再显示，验证或试读后需重新填写。没有分配时对谁都不开放。' }, html`${form}`)}
+${aside ?? card({ title: '当场验证与尝试连接', meta: '接入前必检', hint: '提交接入前会当场检查角色地址可达性、明文策略与单次登录（允许公用或私人账号，登录失败绝不重试）。也可先点「尝试连接」只读试读接口并查看各接口细节，不保存配置或凭据内容。' }, html``)}
 </section>`;
+}
+
+function systemOutcomePage(ctx: PageContext, form: Form, ok: boolean, status: number, aside: Html, canForget: boolean): Promise<PageResult> {
+  const meta = TITLES.system;
+  return systemPage(ctx, form, aside, canForget).then((body) => ({
+    status: ok ? 200 : status,
+    body: page(ctx.chrome(meta.title, { active: meta.active, hint: meta.hint }), body),
+  }));
 }
 
 /** The system operation's page after a trial: the form as it was (without credential contents) and the trial's result. */
 export async function systemTrialPage(ctx: PageContext, form: Form, outcome: TrialOutcome): Promise<PageResult> {
   if ('status' in outcome && outcome.status === 404) return neutralPage(ctx);
   const aside = 'report' in outcome ? trialCard(outcome.report) : card({ title: '尝试连接结果' }, errorLine(outcome.message));
+  return systemOutcomePage(ctx, form, 'report' in outcome, 'status' in outcome ? outcome.status : 200, aside, 'report' in outcome && outcome.report.auth.reason === TRIAL_LOGIN_STOPPED);
+}
+
+/** Keeps typed non-secret configuration (never credential contents) when pre-save verification blocks system-add. */
+export async function systemVerifyFailedPage(ctx: PageContext, form: Form, outcome: Extract<VerifyOutcome, { ok: false }>): Promise<PageResult> {
+  if (outcome.status === 404) return neutralPage(ctx);
   const meta = TITLES.system;
-  const canForget = 'report' in outcome && outcome.report.auth.reason === TRIAL_LOGIN_STOPPED;
-  return { status: 'report' in outcome ? 200 : outcome.status, body: page(ctx.chrome(meta.title, { active: meta.active, hint: meta.hint }), await systemPage(ctx, form, aside, canForget)) };
+  const noticeCard = card(
+    { title: '连接验证未通过，未保存业务系统' },
+    html`${errorLine(outcome.reason)}${outcome.hint ? html`<p class="ch-meta">${outcome.hint}</p>` : ''}`,
+  );
+  const aside = outcome.report ? html`${noticeCard}${trialCard(outcome.report)}` : noticeCard;
+  const canForget = outcome.stopped || outcome.report?.auth.reason === TRIAL_LOGIN_STOPPED;
+  return {
+    status: outcome.status,
+    body: page(ctx.chrome(meta.title, { active: meta.active, hint: meta.hint }), await systemPage(ctx, form, aside, canForget)),
+  };
 }
 
 /** Keep the typed names and addresses, never the credential contents, after a targeted reset. */
 export async function systemForgetPage(ctx: PageContext, form: Form, outcome: ForgetOutcome): Promise<PageResult> {
   if ('status' in outcome && outcome.status === 404) return neutralPage(ctx);
-  const message = 'forgotten' in outcome ? forgetTrialMessage(outcome.forgotten) : outcome.message;
-  const aside = card({ title: '登录失败记录' }, html`<p>${message}</p>`);
-  const meta = TITLES.system;
-  const canForget = !('forgotten' in outcome) || (outcome.forgotten.found && !outcome.forgotten.cleared);
-  return { status: 'forgotten' in outcome ? 200 : outcome.status, body: page(ctx.chrome(meta.title, { active: meta.active, hint: meta.hint }), await systemPage(ctx, form, aside, canForget)) };
+  const aside = card({ title: '登录失败记录' }, html`<p>${'forgotten' in outcome ? forgetTrialMessage(outcome.forgotten) : outcome.message}</p>`);
+  return systemOutcomePage(ctx, form, 'forgotten' in outcome, 'status' in outcome ? outcome.status : 200, aside, !('forgotten' in outcome) || (outcome.forgotten.found && !outcome.forgotten.cleared));
 }
 
 function packPage(ctx: PageContext, staging: PackStaging): Html {
   const kind=publishingKind(ctx), label=uiLabelOf('pack_kind',kind);
-  const form = actionForm('pack-stage', ctx.csrf ?? '', html`<div data-fields>${field(`${label} zip 文件`, html`<input type="file" name="archive" accept=".zip,application/zip" required>`, { hint: '发布文件夹压缩成的 zip，文件夹中要有 pack.json', full: true })}</div>`, '上传并校验', { multipart: true, primary: true, kind });
-  const staged = staging.list(ctx.principal.id).filter(stage=>!stage.space&&(stage.kind??'workflow')===kind);
-  const waiting = staged.length === 0 ? '' : html`<div>${card({ title: `暂存的${label}`, tail: chip('等待发布中', 'judgment'), hint: '仅暂存人可见，30 分钟内有效' }, html`<div class="ch-section">${staged.map((stage) => html`<div><p>${technicalCode(`${stage.pack}@${stage.version} · ${stage.digest}`)} <span class="ch-meta">暂存至 ${when(new Date(stage.expires).toISOString())}</span></p>${stageForms(stage, ctx.csrf ?? '')}</div>`)}</div>`)}</div>`;
+  const form = actionForm('pack-stage', ctx.csrf ?? '', html`<div data-fields>${field(`${label}或组合包 zip 文件`, html`<input type="file" name="archive" accept=".zip,application/zip" required>`, { hint: '单个包文件夹压缩成的 zip，或在同一个 zip 内带齐工作流与所依赖的技能/系统/前置工作流包（各自含 pack.json）', full: true })}</div>`, '上传并校验', { multipart: true, primary: true, kind });
+  const staged = staging.list(ctx.principal.id).filter(stage=>!stage.space&&((stage.kind??'workflow')===kind||(stage.bundle?.some(item=>item.kind===kind)??false)));
+  const waiting = staged.length === 0 ? '' : html`<div>${card({ title: `暂存的${label}`, tail: chip('等待发布中', 'judgment'), hint: '仅暂存人可见，30 分钟内有效' }, html`<div class="ch-section">${staged.map((stage) => html`<div><p>${technicalCode(`${stage.pack}@${stage.version} · ${stage.digest}`)}${stage.bundle ? html` <span class="ch-meta">（组合包 ${stage.bundle.length} 个包）</span>` : ''} <span class="ch-meta">暂存至 ${when(new Date(stage.expires).toISOString())}</span></p>${stage.bundle ? bundleSummaryList(stage.bundle) : ''}${stageForms(stage, ctx.csrf ?? '')}</div>`)}</div>`)}</div>`;
   const kinds = ([['workflow', '完成有验收要求的任务'], ['skill', '提供通用做法'], ...(ctx.admin ? [['system', '接入业务系统'], ['product', '提供产品知识来源']] as const : [])] as const);
   return html`<section class="ch-section" aria-label="选择发布用途"><p>${packPurpose(kind)}</p>${segments('发布用途', kinds.map(([value, text]) => ({ href: href(operationsPackPath(), { kind: value }), label: text, current: value === kind })))}<p class="ch-meta">选择的是发布入口；上传内容的类型仍由 pack.json 声明并按原规则校验。</p></section>${steps(['上传', '发布校验', '发布', '完成'], 0)}
 <section class="ch-section" data-columns="2">
-${card({ title: `上传${label}`, hint: '上传人需为维护人；先检查结构、样例和来源，检查正确后暂存 30 分钟，确认发布时重新检查，相同内容不重复发布。' }, html`${form}`)}
+${card({ title: `上传${label}`, hint: '上传人需为维护人；先校验包依赖闭包与结构/样例/来源（支持单包 zip 或一次带齐依赖的组合包 zip），检查正确后暂存 30 分钟，确认发布时按拓扑顺序逐一发布，相同内容不重复发布。' }, html`${form}`)}
 ${card({ title: '在运行 Hub 的服务器上发布',hint:'维护人在运行 Hub 的服务器上先检查再发布，检查与记录和控制台相同。' }, html`<pre class="ch-quote"><code>${'circle-hub pack publish <文件夹> --dry-run\ncircle-hub pack publish <文件夹>'}</code></pre><p>${link(packHome(kind).path,'查看已发布版本')}</p>`)}
 </section>${waiting}`;
 }

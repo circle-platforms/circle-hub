@@ -30,17 +30,17 @@ const project = `export default function(input:any){const p=input.inputs.find((v
 const check = `import {createHash} from 'node:crypto';
 export default function(input:any){
  const p=input.subject?.fields??{};const sources=input.sources??{};
- const bad=()=>[{verdict:'refute',code:'${PACK}.mismatch',statement:'合成绑定不一致',grounds:[],tier:'blocking'}];
+ const bad=()=>[{verdict:'fail',code:'${PACK}.mismatch',statement:'合成绑定不一致',grounds:[],tier:'blocking'}];
  if(p.invalid)return bad();
  const payload=sources['src:'+p.sha256],manifest=sources['src:'+p.bed?.manifest_sha256];
  const hash=(s:string)=>createHash(input.table.hash).update(s).digest('hex');
  if(typeof payload!=='string'||typeof manifest!=='string'||hash(payload)!==p.sha256||hash(manifest)!==p.bed.manifest_sha256)return bad();
  let m;try{m=JSON.parse(manifest);}catch{return bad();}if(m.id!==p.bed.id)return bad();
  let plan:any=null;if(p.mode==='verify'){
-  for(const text of Object.values(sources)){try{const data=JSON.parse(text as string);const b=data.kind==='validation_result'?data.body:data;if(b.run===p.plan_run&&b.acceptance==='accepted'&&b.partitions?.delivered?.length&&['rejected','incomplete','quarantined'].every(k=>!b.partitions[k]?.length))plan=b;}catch{}}
+  for(const text of Object.values(sources)){try{const data=JSON.parse(text as string);const b=data.kind==='validation_result'?data.body:data;if(b.run===p.plan_run&&b.acceptance==='accepted'&&b.partitions?.accepted?.length&&['rejected','pending','quarantined'].every(k=>!b.partitions[k]?.length))plan=b;}catch{}}
   if(!plan)return bad();
  }
- return [{verdict:'support',statement:'合成字节与清单已逐项核对',grounds:input.subject?.location?[input.subject.location]:[],tier:'blocking',data:{sha256:p.sha256,autoids:['demo-case'],bed:p.bed,build:p.build,generator:'${PACK}@1.0.0',...(plan?{plan_run:plan.run}:{})}}];
+ return [{verdict:'pass',statement:'合成字节与清单已逐项核对',grounds:input.subject?.location?[input.subject.location]:[],tier:'blocking',data:{sha256:p.sha256,autoids:['demo-case'],bed:p.bed,build:p.build,generator:'${PACK}@1.0.0',...(plan?{plan_run:plan.run}:{})}}];
 }`;
 const payloadSample = 'DEMO_SAMPLE_BYTES', manifestSample = JSON.stringify({ id: 'demo-bed' });
 const sampleData = { mode: 'plan', sha256: sha256Hex(payloadSample), bed: { id: 'demo-bed', manifest_sha256: sha256Hex(manifestSample) }, build: 'DEMO_BUILD' };
@@ -61,8 +61,8 @@ before(async () => {
             'policies/binding.json': { json: { schema: 'demo-variables.binding-policy@1', hash: 'sha256' } },
             'checks.json': { json: { schema: 'checks@1', checks: [{ id: 'verified', function: { module: 'functions/check.ts' }, table: 'policies/binding.json', reads: { roles: ['subject', 'artifact_under_verification', 'expected'] }, applies: 'item', judges: 'artifact_under_verification', tier: 'blocking', basis: '合成验收合同：绑定的产物摘要、清单及已满足前驱必须逐项相同' }] } },
             'slots.schema.json': { json: { schema: 'slots@1', item: {}, run: {} } }, 'SKILL.md': '# 合成绑定核验\n\n脚本化客户端提供字节；Hub 只核验绑定。\n', 'functions/project.ts': project, 'functions/check.ts': check,
-            'samples/positive/ok.json': { json: { id: 'demo_positive', source: 'author', check: 'verified', note: '正例', subject: { fields: sampleData }, sources: { ['src:' + sampleData.sha256]: payloadSample, ['src:' + sampleData.bed.manifest_sha256]: manifestSample }, expect: [{ verdict: 'support', tier: 'blocking' }] } },
-            'samples/negative/no.json': { json: { id: 'demo_negative', source: 'author', check: 'verified', note: '反例', subject: { fields: { invalid: true } }, expect: [{ verdict: 'refute', code: PACK + '.mismatch', tier: 'blocking' }] } },
+            'samples/positive/ok.json': { json: { id: 'demo_positive', source: 'author', check: 'verified', note: '正例', subject: { fields: sampleData }, sources: { ['src:' + sampleData.sha256]: payloadSample, ['src:' + sampleData.bed.manifest_sha256]: manifestSample }, expect: [{ verdict: 'pass', tier: 'blocking' }] } },
+            'samples/negative/no.json': { json: { id: 'demo_negative', source: 'author', check: 'verified', note: '反例', subject: { fields: { invalid: true } }, expect: [{ verdict: 'fail', code: PACK + '.mismatch', tier: 'blocking' }] } },
         } });
     await bed.hub.publishPack(pack);
     await bed.hub.assignPack(bed.reviewer.principal, PACK);
@@ -85,7 +85,11 @@ test('two real resources share enrolled names and a rotation reaches both withou
     await namedSecretCommand(adminSession(), ['unset', '--name', 'DEMO_PORTAL_PASSWORD', '--reason', 'DEMO_REVOKE']);
     const refused = await client.call('start_run', { pack: 'case-review', product: bed.product.names[0], version: bed.site.LINE, inputs: { subject: { external: 'agile:mindmap:' + DOCUMENTS.review } } });
     assert.equal(refused.isError, true);
-    assert.match(JSON.stringify(refused.out), /对你不可用/);
+    // Revised D05 R[3] (agy-1127-goal.md Step 06): shared business-system credential failures identify the system and ask Hub admin to set/update credentials without naming secrets.
+    assert.equal(refused.out.errors[0]?.code, 'SOURCE_UNAVAILABLE');
+    assert.match(JSON.stringify(refused.out), /合成敏捷平台/);
+    assert.match(JSON.stringify(refused.out), /登录失败/);
+    assert.match(JSON.stringify(refused.out), /Hub 管理员/);
     assert.ok(!JSON.stringify(refused.out).includes('DEMO_PORTAL_PASSWORD'));
     const calls = await bed.hub.records.callLog.query(bed.hub.admin.principal, { tool: 'start_run', limit: 1 });
     assert.match((calls.items[0].admin_reasons ?? []).join('\n'), /secret set --name DEMO_PORTAL_PASSWORD/);

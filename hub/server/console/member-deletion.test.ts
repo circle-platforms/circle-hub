@@ -37,3 +37,21 @@ test('deletion preview is administrator-only and read-only; tombstone pages expo
   await assert.rejects(hub.hub.knowledge.spaces!.setCapacity(hub.admin.principal,member.user.id,1),{code:'SOURCE_UNAVAILABLE'});
  }finally{await hub.close();}
 });
+
+test('deletion preview names earliest active admin when another admin opens preview, and supports explicit handover_to query', async () => {
+ const hub = await createTestHub(options);
+ try {
+  const secondAdmin = await hub.createUser('合成第二预览管理员');
+  await hub.records.principals.setRole(hub.admin.principal, secondAdmin.user.id, 'admin');
+  const member = await hub.createUser('合成多管理员预览成员');
+  const consoleB = await openConsole(hub, secondAdmin.token);
+  const defaultPreview = await consoleB.get('/console/team/' + member.user.id + '?deletion=preview');
+  assert.equal(defaultPreview.status, 200);
+  assert.match(defaultPreview.body, new RegExp('接收人：' + hub.admin.principal.name + '（最早在职管理员）'));
+  const explicitPreview = await consoleB.get('/console/team/' + member.user.id + '?deletion=preview&handover_to=' + secondAdmin.user.id);
+  assert.equal(explicitPreview.status, 200);
+  assert.match(explicitPreview.body, new RegExp('接收人：' + secondAdmin.user.name + '（执行删除的管理员）'));
+ } finally {
+  await hub.close();
+ }
+});

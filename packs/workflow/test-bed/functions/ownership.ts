@@ -18,7 +18,7 @@ export function occupancyText(bed:ManifestBed,frozen:FrozenLeases):string[]{
 
 export type OwnershipRequest={op:Extract<LeaseOp,'register'>;prefix:string}|{op:Extract<LeaseOp,'unregister'>;prefix:string;reason:string}|{op:Extract<LeaseOp,'force_release'>;keys:string[];reason:string};
 export interface OwnershipFields extends Record<string,unknown>{action:Normalized['action'];bed:string;keys:string[];reason:string;conclusion:string;}
-export function ownershipPlan(beds:ManifestBed[],params:Normalized,frozen:FrozenLeases|undefined):
+export function ownershipPlan(beds:ManifestBed[],params:Normalized,frozen:FrozenLeases|undefined,forceReleasePrefixes?:readonly string[]|null):
  {ok:true;fields:OwnershipFields;request:OwnershipRequest}|{ok:false;failure:PlanFailure}{
   const fail=(code:string,message:string,fix:string):{ok:false;failure:PlanFailure}=>({ok:false,failure:{code,message,fix}});
   const bed=beds.find(b=>b.name===params.bed);
@@ -33,7 +33,8 @@ export function ownershipPlan(beds:ManifestBed[],params:Normalized,frozen:Frozen
     if(!registered?.mine)return fail('test-bed.not_owner','这个自动化测试环境不是你登记的','由登记主人或管理员带理由注销');
     request={op:'unregister',prefix,reason:params.reason};conclusion=`注销你登记的 ${bed.name}（理由：${params.reason}）`;
   }else{
-    if(!registered?.mine)return fail('test-bed.not_owner','这个自动化测试环境不是你登记的','由登记主人强制释放，或请管理员处置');
+    const mayForceRelease=Boolean(registered?.mine)||(Array.isArray(forceReleasePrefixes)&&forceReleasePrefixes.includes(prefix));
+    if(!mayForceRelease)return fail('test-bed.not_owner','这个自动化测试环境不是你登记的','由登记主人、获分配成员强制释放，或请管理员处置');
     if(params.devices?.some(name=>!bed.devices.some(device=>device.name===name)))return fail('test-bed.bad_devices','设备不在这个自动化测试环境的清单里','devices 写这个自动化测试环境里的设备名');
     keys=params.devices?params.devices.map(name=>prefix+name):frozen.entries.filter(row=>row.key.startsWith(prefix)&&(row.until===null||Date.parse(row.until)>Date.parse(frozen.now))).map(row=>row.key).sort();
     if(!keys.length||keys.some(key=>!frozen.entries.some(row=>row.key===key&&(row.until===null||Date.parse(row.until)>Date.parse(frozen.now)))))return fail('test-bed.not_occupied','要释放的键没有当前占用','重新搜索自动化测试环境，核对当前占用后再决定');

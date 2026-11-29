@@ -3,7 +3,7 @@
 // clarified), the run starts with an empty result. A sweep that would not fit the sandbox's output budget is a clean
 // refusal (too_large), never a sandbox memory failure.
 
-import { maintainable, readParameters, sweepOf, type SweepItem } from './sweep.ts';
+import { affectedCompiledCases, maintainable, readParameters, sweepOf, type SweepItem } from './sweep.ts';
 import { PACK, guarded, isRecord } from './text.ts';
 import { parseView } from './view.ts';
 import { FacetsError, readFacets, unknownSentence, unplacedMessage, FACETS_FIX } from './facets.ts';
@@ -41,6 +41,8 @@ function itemOf(item: SweepItem, sha256: string) {
       node: item.node,
       priority: item.priority,
       negative: item.negative,
+      ...(item.autoid !== undefined ? { autoid: item.autoid } : {}),
+      ...(item.automation_case !== undefined ? { automation_case: item.automation_case } : {}),
       reasons: item.reasons,
     },
   };
@@ -65,7 +67,7 @@ export function projectItems(input: unknown, limits: Partial<ProjectLimits> = {}
     return refusal(
       'changed_kinds',
       `影响视图按 ${parsed.view.changedKinds.join('、')} 算变更，巡检范围只按命令定义（definition）的变化算`,
-      `视图引用写成 knowledge:impact:<产品>:<起始构建>..<目标构建>?changed=definition&attached=case&attached_fields=document,node,title&catalog=commands@1（带上 changed=definition 和目录）`,
+      `视图引用写成 knowledge:impact:<产品>:<起始构建>..<目标构建>?changed=definition&attached=case&attached_fields=autoid,document,node,title&catalog=commands@1（带上 changed=definition 和目录）`,
     );
   }
   // The view must be filtered to the command catalog (decision 11): without it the change count is by entry kind alone
@@ -74,7 +76,7 @@ export function projectItems(input: unknown, limits: Partial<ProjectLimits> = {}
     return refusal(
       'catalog',
       `影响视图没有限定到命令目录 catalog=commands@1${parsed.view.catalog === null ? '' : `，带的是 ${parsed.view.catalog}`}，只按条目种类比会混进其他生产器在同一路径上的同类条目`,
-      '视图引用写成 knowledge:impact:<产品>:<起始构建>..<目标构建>?changed=definition&attached=case&attached_fields=document,node,title&catalog=commands@1（带上 catalog=commands@1）',
+      '视图引用写成 knowledge:impact:<产品>:<起始构建>..<目标构建>?changed=definition&attached=case&attached_fields=autoid,document,node,title&catalog=commands@1（带上 catalog=commands@1）',
     );
   }
   // The behaviour view of the same pair of builds (optional): never in the sweep, only a clue paragraph.
@@ -88,8 +90,10 @@ export function projectItems(input: unknown, limits: Partial<ProjectLimits> = {}
   // modified path.
   const open = maintainable(sweep.note.diff);
   const unknown = facets.unknown > 0 ? { unknown_entries: facets.unknown, facet_notes: facets.notes } : {};
+  const compiledItems = sweep.items.filter((item) => item.autoid !== undefined || item.automation_case !== undefined);
+  const affectedCompiled = compiledItems.length > 0 ? { affected_compiled_cases: affectedCompiledCases(sweep.items, compiledItems, sweep.note.details) } : {};
   // The run note also names the view itself: the command-diff summary of the check cites it as its ground.
-  const note = { ...sweep.note, view: `src:${sha256}`, unplaced: facets.unplaced, unplaced_build: facets.build, message: `${sweep.note.message} ${unplacedMessage(facets)}${facets.unknown > 0 ? `另有 ${unknownSentence(facets.unknown, facets.notes, open)}` : ''}`, ...unknown };
+  const note = { ...sweep.note, view: `src:${sha256}`, unplaced: facets.unplaced, unplaced_build: facets.build, message: `${sweep.note.message} ${unplacedMessage(facets)}${facets.unknown > 0 ? `另有 ${unknownSentence(facets.unknown, facets.notes, open)}` : ''}`, ...unknown, ...affectedCompiled };
   const budget = { ...LIMITS, ...limits };
   if (sweep.items.length > budget.maxItems) {
     return refusal('too_large', `要维护的用例有 ${sweep.items.length} 条，一次运行最多 ${budget.maxItems} 条`, '巡检范围只按命令定义的变化算：先看定义变化是否已经把范围缩小，再把起始构建换得离目标更近（少跨几个版本）', sweep.warnings.slice(0, 20));

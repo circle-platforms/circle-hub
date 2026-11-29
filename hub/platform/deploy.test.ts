@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { describe, test } from 'node:test';
 import { createContext } from './context.ts';
-import { deploy, guardSignals, OperationProgress, rollback, runDeploy, runRollback, type DeployHost, type DeploymentEntry } from './deploy.ts';
+import { deploy, guardSignals, OperationProgress, rollback, runDeploy, runRollback, type ActiveCompile, type DeployHost, type DeploymentEntry } from './deploy.ts';
 import { PlatformError } from './errors.ts';
 import { ensureLayout, layoutAt } from './layout.ts';
 import type { ReleaseRef } from './release.ts';
@@ -38,6 +38,8 @@ class FakeHost implements DeployHost {
   /** A signal arrives while this call runs. */
   signalDuring: string | undefined;
   signal: string | undefined;
+  notes: string[] = [];
+  onActiveCompiles?: () => Promise<ActiveCompile[]>;
   private count = 0;
   private seen = new Map<string, number>();
 
@@ -60,6 +62,13 @@ class FakeHost implements DeployHost {
 
   async log(event: Record<string, unknown>) {
     this.events.push(event);
+  }
+  note(message: string) {
+    this.notes.push(message);
+  }
+  async activeCompiles() {
+    this.calls.push('activeCompiles');
+    return this.onActiveCompiles ? this.onActiveCompiles() : [];
   }
   async currentRelease() {
     return this.current;
@@ -173,6 +182,7 @@ describe('deploy flow', () => {
     assert.deepEqual(host.calls, [
       'prepareRelease',
       `checkRelease:${V2.id}`,
+      'activeCompiles',
       'stopService',
       'portBusy',
       `startDatabase:${V1.id}`,
@@ -735,5 +745,45 @@ describe('signal guard', () => {
     }
     assert.equal(process.listenerCount('SIGINT'), before);
     assert.equal(process.listenerCount('SIGTERM'), beforeTerm);
+  });
+});
+
+describe('active compile guard during deploy', () => {
+  test('waits a bounded grace period and proceeds cleanly once an active compile finishes', async () => {
+    const host = new FakeHost(V1);
+    let checks = 0;
+    host.onActiveCompiles = async () => {
+      checks += 1;
+      if (checks === 1) return [{ kind: 'lease', run: 'run_0123456789abcdefghjkmnpqrs', user: 'usr_1', userName: '张三' }];
+      return [];
+    };
+    const report = await runDeploy(host, now, { compileGraceMs: 200, compilePollMs: 5 });
+    assert.equal(report.release, V2.id);
+    assert.equal(checks, 2);
+    assert.match(host.notes[0] ?? '', /发现 1 项进行中的编译（张三（运行 run_0123456789abcdefghjkmnpqrs））/);
+    assert.match(host.notes[1] ?? '', /进行中的编译已结束/);
+    assert.ok(host.events.some((event) => event.phase === 'waiting-compiles'));
+    assert.ok(host.events.some((event) => event.phase === 'compiles-cleared'));
+  });
+
+  test('refuses stopping the service when compiles stay active past the grace window, naming who and which run without touching service or progress', async () => {
+    const host = new FakeHost(V1);
+    host.onActiveCompiles = async () => [
+      { kind: 'lease', run: 'run_active000000000000000001', user: 'usr_a', userName: '王五' },
+      { kind: 'dispatch', run: 'run_active000000000000000002', job: 'job_busy1', user: 'usr_b', userName: '赵六' },
+    ];
+    await assert.rejects(
+      runDeploy(host, now, { compileGraceMs: 30, compilePollMs: 10 }),
+      (error: unknown) => {
+        assert.ok(error instanceof PlatformError);
+        assert.match(error.message, /仍有 2 项进行中的编译未结束，已拒绝停机打断：王五（运行 run_active000000000000000001）、赵六（运行 run_active000000000000000002，作业 job_busy1）/);
+        assert.match(error.hint ?? '', /均未改动/);
+        return true;
+      },
+    );
+    assert.ok(!host.calls.includes('stopService'), 'service was never stopped');
+    assert.equal(host.progress, undefined, 'no operation progress was written');
+    assert.equal(host.loaded, true);
+    assert.equal(host.current?.id, V1.id);
   });
 });

@@ -39,7 +39,7 @@
     "context": { "product": "famx", "names": ["FAMX", "FAMY"], "parameters": {} }
   },
   "expect": [
-    { "verdict": "support", "item": "24001", "tier": "advisory" },
-    { "verdict": "support", "item": "24002", "tier": "advisory" }
+    { "verdict": "pass", "item": "24001", "tier": "advisory" },
+    { "verdict": "pass", "item": "24002", "tier": "advisory" }
   ]
 }

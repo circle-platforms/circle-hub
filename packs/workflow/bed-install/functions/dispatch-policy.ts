@@ -9,7 +9,7 @@ const at = (value: unknown, path: string): unknown => path.split('/').slice(1).r
 export default function check(input: unknown): Outcome[] {
   const raw = isRecord(input) ? input : {};
   const outcome = installOutcome(raw.subject, raw.table);
-  if (outcome.verdict !== 'support') return [outcome];
+  if (outcome.verdict !== 'pass') return [outcome];
   const table = readTable(raw.table);
   const parameters: Record<string, unknown> = {};
   for (const [key, path] of Object.entries(table?.parameters ?? {})) parameters[key] = at(outcome.data, path);
@@ -17,7 +17,7 @@ export default function check(input: unknown): Outcome[] {
   const complete = Object.keys(parameters).length === 6 && strings.every((key) => typeof parameters[key] === 'string' && parameters[key] !== '')
     && Array.isArray(parameters.items) && parameters.items.length > 0;
   if (!complete) {
-    return [{ verdict: 'unknown', reason: 'check_error', missing: '派发参数表没有给全 target、manifest_sha256、build、sha256、items、generator；联系任务包作者修正 policies/install.json', statement: '派发参数不完整', grounds: outcome.grounds, tier: 'blocking', ...(outcome.item ? { item: outcome.item } : {}) }];
+    return [{ verdict: 'inconc', reason: 'check_error', missing: '派发参数表没有给全 target、manifest_sha256、build、sha256、items、generator；联系任务包作者修正 policies/install.json', statement: '派发参数不完整', grounds: outcome.grounds, tier: 'blocking', ...(outcome.item ? { item: outcome.item } : {}) }];
   }
   return [{ ...outcome, data: { ...outcome.data, parameters } }];
 }

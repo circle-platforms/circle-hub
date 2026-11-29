@@ -1,15 +1,15 @@
 {
   "schema": "pack@1",
   "id": "source-read",
-  "version": "0.1.10",
+  "version": "0.1.11",
   "kind": "workflow",
   "title": "来源原件读取",
   "description": "通用技能包：按系统路由读取平台原件（缺陷、需求、构建、脑图、构建页、规格目录清单、手册文件、SVN 文件），零要求项，返回原件引用与投影",
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "82df15550107a5b0861e19d79e1cf3c568028898cdadffd1fee4f71da7871fb4",
-      "size": 8510
+      "sha256": "d32bac01880c4138b16046b0c80e346cc19dceb84ec85560811b73a7d8401b6a",
+      "size": 8751
     },
     {
       "path": "checks.json",
@@ -18,8 +18,8 @@
     },
     {
       "path": "functions/project.ts",
-      "sha256": "e350635e2368b4379a9c7ef03f074d0beb9f3bc66957fa33cfca987880c56f83",
-      "size": 1510
+      "sha256": "38b9f524c4e31096fb520c71c0d5fcd335504ade970e44a0c9624774cd1261f8",
+      "size": 1521
     },
     {
       "path": "requirements.json",
@@ -33,8 +33,8 @@
     },
     {
       "path": "workflow.json",
-      "sha256": "dde04489529f01a9fc7154bda29b6da21f253c30d50f1701fdb4b4f748fc12e1",
-      "size": 3441
+      "sha256": "7e058f3eaf28193d4a059e46bd8478cc2459f3a1595dc1bc595e017dabe1344c",
+      "size": 3862
     }
   ]
 }

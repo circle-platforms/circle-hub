@@ -5,7 +5,7 @@ for (const folder of ['authority', 'recompose', 'adjudicate']) {
     const file = JSON.parse(readFileSync(new URL(folder + '/checks.json', base), 'utf8'));
     for (const c of file.checks)
         for (const negative of [false, true]) {
-            let subject: any, sources: any = {}, expect: any = { verdict: negative ? 'refute' : 'support', tier: 'blocking' };
+            let subject: any, sources: any = {}, expect: any = { verdict: negative ? 'fail' : 'pass', tier: 'blocking' };
             if (folder === 'authority')
                 subject = { context: { groups: [{ kind: 'recompose-product@1', authority: negative ? null : f.authority, invalid: negative }] } };
             else if (c.id === 'quotes') {
@@ -17,12 +17,12 @@ for (const folder of ['authority', 'recompose', 'adjudicate']) {
             else if (folder === 'recompose' && c.id === 'record') {
                 subject = structuredClone(f.subject);
                 if (negative) {
-                    subject.data.contract.expectation.text = '不是原件';
+                    subject.data.expected_results.statement.text = '不是原件';
                     expect.code = 'recompose.quote_not_verbatim';
                 }
             }
             else if (folder === 'recompose') {
-                subject = { items: [{ id: 'synthetic', fields: { source_ref: 'src:' + 'a'.repeat(64), node: 'n/c' }, slots: { record: [{ data: { case: { source_ref: 'src:' + (negative ? 'b' : 'a').repeat(64), node: 'n/c' } } }] } }] };
+                subject = { items: [{ id: 'synthetic', fields: { source_ref: 'src:' + 'a'.repeat(64), node: 'n/c' }, slots: { record: [{ data: { test_case_identifier: { source_ref: 'src:' + (negative ? 'b' : 'a').repeat(64), node: 'n/c' } } }] } }] };
                 if (negative)
                     expect.code = 'recompose.atom_dropped';
             }

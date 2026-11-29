@@ -1,15 +1,35 @@
 {
   "schema": "pack@1",
   "id": "command-tools",
-  "version": "1.1.2",
+  "version": "1.1.5",
   "kind": "skill",
   "title": "命令工具",
-  "description": "按命令树逐词解析命令、由产品规则推出逆命令。工作流内嵌使用，不写命令",
+  "description": "按锁定命令树解答命令写法、核对语法与参数取值并推出逆操作（含双轨引用过滤与未命中如实披露），并供上层工作流内嵌命令核对模块；只读查证，不写命令",
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "5bc64917dbd0cd126c27df1b1c0b264745942b95f62a8adede34a111dc67663a",
-      "size": 504
+      "sha256": "0f27652efa1924917e00ceaf958ee057b5d6ab5db2b7d90ef7b66a47aace6f72",
+      "size": 1224
+    },
+    {
+      "path": "functions/call-error.ts",
+      "sha256": "dc2d6eaebad247e208ea85ddf006b06736c7937c16dc9315abf8d51ac90d16b7",
+      "size": 8375
+    },
+    {
+      "path": "functions/cmd-lookup.ts",
+      "sha256": "c6c58d57b4ac0ce81e7b63b522761330c2e08d87f84d762368ea9e47d9e30a92",
+      "size": 50854
+    },
+    {
+      "path": "functions/generated/vocabulary.ts",
+      "sha256": "18b5252ec45fec48185200bacb1b5b3ab15623b9071fddf824bc4fa05784876d",
+      "size": 1117
+    },
+    {
+      "path": "functions/modules/command-check/catalog-selection.ts",
+      "sha256": "e71751873d6ebbe31fbf253e27aa9de17b22815140b2cfb6b8a5fca9cd599863",
+      "size": 5218
     },
     {
       "path": "functions/modules/command-check/command-policy.ts",
@@ -22,14 +42,49 @@
       "size": 11347
     },
     {
+      "path": "functions/modules/command-check/knowledge-text.ts",
+      "sha256": "34583a2e9f7898fca2b95a95218b1cffe77c824f54ae1030476591799835f478",
+      "size": 5672
+    },
+    {
       "path": "functions/modules/command-check/value-domain.ts",
       "sha256": "33a1f62cc86addc36d27df6f43b89f60d53750e5c86a1304a17a4cefd61b6f38",
       "size": 20474
     },
     {
+      "path": "functions/modules/plan-lowering/index.ts",
+      "sha256": "a677a8b8073211caba2b56475f9cd27acc734cfc32a4d24d95b9938df691f92f",
+      "size": 32572
+    },
+    {
+      "path": "functions/modules/plan-lowering/plan-ir.schema.json",
+      "sha256": "79e4499ec2c15a8f65f3b7e61c35d093cacc40b5ec8d212ff234124b4de11587",
+      "size": 7723
+    },
+    {
       "path": "skill.json",
-      "sha256": "29fc0c97b7ca2b02de1ee42c8679617b98243710be24c7e66fc229382f575c62",
-      "size": 364
+      "sha256": "64588d7a5cce03183dd924ab3730516c1dcc208fe3721811f104c12a6142284a",
+      "size": 549
+    },
+    {
+      "path": "tables/command-qa.input.schema.json",
+      "sha256": "52d0199941861329c8b83994f509b57734be613f2e5529232c32a6dc840b1e5b",
+      "size": 1177
+    },
+    {
+      "path": "tables/command-qa.output.schema.json",
+      "sha256": "5578706c4929952bc515c37d2b28543ae4d27fafe0d12aef751c5aeedd87cd7d",
+      "size": 4502
+    },
+    {
+      "path": "tools/cmd-lookup.cli.json",
+      "sha256": "0d4c29e4ae4a95dae1f748ca9cc3ee8dd8d2413d48db05ce5dbe5f6aa3f497de",
+      "size": 1873
+    },
+    {
+      "path": "tools/cmd-lookup.ts",
+      "sha256": "a6900ef20eef3bcad8f4effb4fee10d134678307e22b183541b915dc73911e34",
+      "size": 6201
     }
   ]
 }

@@ -27,7 +27,7 @@ test('bound records may be locations but only groundable kinds may be quotes or 
     const answer = await h.service.submitResult(h.alice, {
       run: run.run, model: 'aster-7',
       items: Object.values(ITEM).map(item => ({ item, handling: 'handled', slots: { findings: item === ITEM.c4 ? [{ text: '合成', code: 'edge_case_gap', rank: 'major', ...(form === 'quotes' ? { quotes: [{ reference: `${ref}#/run`, text: owner.run }] } : { grounds: [ref] }) }] : [] } })),
-      cross_item: [{ nature: 'judgment', statement: '一般', grounds: [], code: 'draft_level', rank: 'P4' }],
+      cross_item: [{ epistemic: 'model_judgment', statement: '一般', grounds: [], code: 'draft_level', rank: 'P4' }],
     }, h.call());
     assert.equal(answer.acceptance, 'not_accepted', form);
     assert.ok(answer.errors?.some(e => /B01 R\[4\].*结果.*动作.*效果/.test(e.message)), JSON.stringify(answer.errors));

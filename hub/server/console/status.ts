@@ -1,9 +1,9 @@
 // The result of one task (display rule 20): derived from the partition list and the requirement statuses of the result
 // the run page treats as authoritative, in one place, so no page computes it on its own. Unknown is never shown as passed.
-import { uiLabelOf, type TaskResult } from '../../../contracts/generated/vocabulary.ts';
+import { uiLabelOf, type DeliveryDisposition, type RunPhase } from '../../../contracts/generated/vocabulary.ts';
 import { type ValidationResult } from '../../../contracts/src/validation.ts';
-import type { RunDetail,RunSummary } from '../../ports.ts';
-import {primaryRunResult,runTaskResult,runPendingCount} from '../../runs/api.ts';
+import type { RunDetail, RunStatistics, RunSummary } from '../../ports.ts';
+import { primaryRunResult, runDisposition, runPendingCount, runPhase } from '../../runs/api.ts';
 import { html, type Html } from './html.ts';
 import { chip, type DotState, type Tone } from './ui.ts';
 
@@ -20,54 +20,60 @@ export function primaryResult(detail: RunSummary): { record: string; result: Val
   return primaryRunResult(detail);
 }
 
-export function taskResultOf(detail: RunSummary): TaskResult {
-  return runTaskResult(detail);
+export function phaseOf(detail: RunSummary): RunPhase {
+  return runPhase(detail);
 }
 
-/** Requirements of delivered items still without a conclusion: the 未决项 of a delivered task. */
+export function dispositionOf(detail: RunSummary): DeliveryDisposition | undefined {
+  return runDisposition(detail);
+}
+
+/** Requirements of accepted items still without a conclusion: the 未决项 of an accepted task. */
 export function pendingCount(detail: RunSummary): number {
   return runPendingCount(detail);
 }
 
-export const TASK_TONE: Readonly<Record<TaskResult, Tone>> = {
-  passed: 'pass',
-  delivered_pending: 'incomplete',
-  delivered_unsatisfied: 'incomplete',
-  rejected: 'fail',
-  incomplete: 'unchecked',
-  held: 'unknown',
-  awaiting: 'judgment',
-  abandoned: 'unchecked',
-};
+export type StatView = Pick<RunStatistics, 'phase' | 'disposition' | 'summary' | 'pending'>;
 
-export const TASK_DOT: Readonly<Record<TaskResult, DotState>> = {
-  passed: 'ok',
-  delivered_pending: 'warn',
-  delivered_unsatisfied: 'warn',
-  rejected: 'down',
-  incomplete: 'idle',
-  held: 'unknown',
-  awaiting: 'info',
-  abandoned: 'idle',
-};
+export function isCleanPass(stat: StatView): boolean {
+  return stat.phase === 'completed'
+    && stat.disposition === 'accepted'
+    && stat.pending === 0
+    && stat.summary.confirmed
+    && stat.summary.verdict === 'pass';
+}
 
-/** The fill class of a task result in charts. */
-export const TASK_FILL: Readonly<Record<TaskResult, string>> = {
-  passed: 'fill-pass',
-  delivered_pending: 'fill-incomplete',
-  delivered_unsatisfied: 'fill-incomplete',
-  rejected: 'fill-fail',
-  incomplete: 'fill-unchecked',
-  held: 'fill-unknown',
-  awaiting: 'fill-judgment',
-  abandoned: 'fill-unchecked',
-};
+export function statisticsTone(stat: StatView): Tone {
+  if (stat.phase === 'abandoned') return 'unchecked';
+  if (stat.phase === 'awaiting') return 'judgment';
+  if (stat.phase === 'held' || stat.disposition === 'quarantined') return 'unknown';
+  if (stat.disposition === 'rejected') return 'fail';
+  if (stat.disposition === 'pending') return 'unchecked';
+  return isCleanPass(stat) ? 'pass' : 'incomplete';
+}
+
+export function statisticsDot(stat: StatView): DotState {
+  if (stat.phase === 'abandoned' || stat.disposition === 'pending') return 'idle';
+  if (stat.phase === 'awaiting') return 'info';
+  if (stat.phase === 'held' || stat.disposition === 'quarantined') return 'unknown';
+  if (stat.disposition === 'rejected') return 'down';
+  return isCleanPass(stat) ? 'ok' : 'warn';
+}
+
+export function statisticsFill(stat: StatView): string {
+  if (stat.phase === 'abandoned' || stat.disposition === 'pending') return 'fill-unchecked';
+  if (stat.phase === 'awaiting') return 'fill-judgment';
+  if (stat.phase === 'held' || stat.disposition === 'quarantined') return 'fill-unknown';
+  if (stat.disposition === 'rejected') return 'fill-fail';
+  return isCleanPass(stat) ? 'fill-pass' : 'fill-incomplete';
+}
 
 export type ConfirmationStatus = '未确认' | '已确认' | '未知';
 
-export function confirmationStatus(result: TaskResult | null, pending = 0): ConfirmationStatus {
-  if (result === null || result === 'awaiting' || result === 'incomplete') return '未知';
-  if (result === 'held' || result === 'delivered_pending' || pending > 0) return '未确认';
+export function confirmationStatus(stat: StatView | null): ConfirmationStatus {
+  if (stat === null || stat.phase === 'awaiting' || stat.disposition === 'pending') return '未知';
+  if (stat.phase === 'abandoned' || stat.disposition === 'rejected') return '已确认';
+  if (stat.phase === 'held' || stat.disposition === 'quarantined' || stat.pending > 0 || !stat.summary.confirmed || stat.summary.verdict === 'inconc' || stat.summary.verdict === 'error') return '未确认';
   return '已确认';
 }
 
@@ -77,13 +83,19 @@ const CONFIRMATION_TONE: Readonly<Record<ConfirmationStatus, Tone>> = {
   未知: 'unknown',
 };
 
-export function taskChip(result: TaskResult): Html {
-  const status = confirmationStatus(result);
-  return html`<span title="${uiLabelOf('task_result', result)}">${chip(status, CONFIRMATION_TONE[status])}</span>`;
+function statTitle(stat: StatView): string {
+  const phase = uiLabelOf('run_phase', stat.phase);
+  if (stat.phase !== 'completed' || stat.disposition === undefined) return phase;
+  return `${phase} · ${uiLabelOf('delivery_disposition', stat.disposition)}`;
 }
 
-export function confirmationChip(result: TaskResult | null, pending = 0): Html {
-  const status = confirmationStatus(result, pending);
-  const title = result === null ? '结果暂不可用' : uiLabelOf('task_result', result);
+export function taskChip(stat: StatView): Html {
+  const status = confirmationStatus(stat);
+  return html`<span title="${statTitle(stat)}">${chip(status, CONFIRMATION_TONE[status])}</span>`;
+}
+
+export function confirmationChip(stat: StatView | null): Html {
+  const status = confirmationStatus(stat);
+  const title = stat === null ? '结果暂不可用' : statTitle(stat);
   return html`<span title="${title}">${chip(status, CONFIRMATION_TONE[status])}</span>`;
 }

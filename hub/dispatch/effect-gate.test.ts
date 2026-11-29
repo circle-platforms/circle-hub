@@ -12,9 +12,9 @@ const detail={run:{run:'run_synthetic',pack_digest:'c'.repeat(64),started_at:'20
 const gate=(recheck:EffectCheckReplay|undefined)=>prepareEffectGate({records:{} as never,runs:{getRun:async()=>detail} as never,workflows:{byDigest:async()=>({readJson:async()=>document})} as never,recheck,by:{} as never,run:detail.run.run,executor:'synthetic-executor',definition:definition('http://192.0.2.1') as never,resolved_digest:'f'.repeat(64),now:()=>new Date('2026-10-23T00:00:01.000Z')});
 const row=(over:Partial<AllowedEffect>):AllowedEffect=>({...document.effects[0],...over}) as AllowedEffect;
 const parameterRow=row({parameters:{policy:'policies/synthetic.json',check:'first'},policy_checks:['first']});
-const support:CheckOutcome={verdict:'support',statement:'合成通过',grounds:[],tier:'blocking'};
-const refute:CheckOutcome={verdict:'refute',code:'synthetic.denied',statement:'合成拒绝',grounds:[],tier:'blocking'};
-const unknown=(extra:Partial<CheckOutcome>):CheckOutcome=>({verdict:'unknown',reason:'check_error',missing:'M',statement:'合成未知',grounds:[],tier:'blocking',...extra});
+const support:CheckOutcome={verdict:'pass',statement:'合成通过',grounds:[],tier:'blocking'};
+const refute:CheckOutcome={verdict:'fail',code:'synthetic.denied',statement:'合成拒绝',grounds:[],tier:'blocking'};
+const unknown=(extra:Partial<CheckOutcome>):CheckOutcome=>({verdict:'error',reason:'check_error',missing:'M',statement:'合成未知',grounds:[],tier:'blocking',...extra} as CheckOutcome);
 const refusal=async(attempt:Promise<unknown>)=>{try{await attempt;}catch(error){assert.ok(error instanceof EffectBoundaryError,String(error));return error.failure;}assert.fail('the gate must refuse');};
 
 test('the policy rerun names the first check without a conclusion, with its reason and missing fact',async()=>{
@@ -84,7 +84,7 @@ test('the parameter gate and the policy rerun refuse with their own clause and t
  }
 });
 test('an unknown outcome that names no reason or missing fact is worded without printing an absent value',async()=>{
- const bare={verdict:'unknown',statement:'合成未知',grounds:[],tier:'blocking'} as CheckOutcome;
+ const bare={verdict:'inconc',statement:'合成未知',grounds:[],tier:'blocking'} as unknown as CheckOutcome;
  const g=await gate(async()=>({first:[bare]}));
  const failure=await refusal(g.context.parameterPolicy(parameterRow));
  assert.match(failure.message,/^参数政策检查 first 没有给出参数范围结论：1\/1 条结果是未知，缺 合成未知；/);assert.doesNotMatch(failure.message,/undefined/);

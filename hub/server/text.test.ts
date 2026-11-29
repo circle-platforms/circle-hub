@@ -17,7 +17,7 @@ import {
   SubmitResultOutput,
   UploadFileOutput,
 } from '../../contracts/src/tools.ts';
-import { ValidationResult, partitionCountsOf, type ItemResult, type RequirementResult } from '../../contracts/src/validation.ts';
+import { ValidationResult, deliveryCountsOf, type ItemResult, type RequirementResult } from '../../contracts/src/validation.ts';
 import type { LoadedWorkflow } from '../ports.ts';
 import { canonicalJson, recordDigest, resolveReference, type RecordRead } from '../refs/api.ts';
 import { slotSchemaOf } from '../runs/engine/api.ts';
@@ -93,7 +93,7 @@ function items(n: number, label: (i: number) => string = (i) => `合成用例 ${
 function basisClaim(): Claim {
   return {
     statement: { text: '按包规则选定版本线最新的已发布构建', data: { field: 'build', value: 'b-2.1-7' } },
-    qualifier: { nature: 'fact', provenance: 'projected', basis_rank: 'rule_over_observation', marks: [] },
+    qualifier: { epistemic: 'verified', provenance: 'projected', basis_rank: 'rule_over_observation', marks: [] },
     grounds: [SUBJECT],
     warrant: { producer: 'function', id: 'runs.newest_released@1' },
     validity: { status: 'valid', bound: [H('d')], premises: [] },
@@ -131,7 +131,7 @@ function claim(item: string, requirement: string, text: string, extra: Partial<C
     requirement,
     pointer: '/items/0/slots/findings/0',
     statement: { text, code: 'literal_issue', rank: 'major' },
-    qualifier: { nature: 'judgment', provenance: 'declared', basis_rank: 'judgment', source_role: 'subject', marks: ['semantics_unasserted'] },
+    qualifier: { epistemic: 'model_judgment', provenance: 'declared', basis_rank: 'judgment', source_role: 'subject', marks: ['semantics_unasserted'] },
     grounds: [`${SUBJECT}/kityminder@1/n/n0`],
     warrant: { producer: 'model', id: 'scripted-model@test' },
     resolution: 'resolved',
@@ -143,8 +143,8 @@ function claim(item: string, requirement: string, text: string, extra: Partial<C
 const fact = (id: string, requirement: string, text: string, code?: string): Claim => ({
   item: id,
   requirement,
-  statement: { text, verdict: code === undefined ? 'support' : 'refute', ...(code !== undefined ? { code } : {}) },
-  qualifier: { nature: 'fact', provenance: 'projected', basis_rank: 'rule_over_observation', source_role: 'subject', marks: [] },
+  statement: { text, verdict: code === undefined ? 'pass' : 'fail', ...(code !== undefined ? { code } : {}) },
+  qualifier: { epistemic: 'verified', provenance: 'projected', basis_rank: 'rule_over_observation', source_role: 'subject', marks: [] },
   grounds: [`${SUBJECT}/kityminder@1/n/${id.slice(5)}`],
   warrant: { producer: 'function', id: 'structure@1', independence: 'judge_not_author' },
   validity: { status: 'valid', bound: [H('c')], premises: [] },
@@ -155,7 +155,7 @@ function resultWith(partitions: Record<string, ItemResult[]>, errors: ProtocolEr
   partitions=structuredClone(partitions);
   // New synthetic results carry real-shaped recovery metadata; legacy reads have their own tests.
   for(const list of Object.values(partitions))for(const item of list)for(const requirement of item.requirements)for(const layer of requirement.layers){
-    if(layer.terminal==='unchecked'||layer.terminal==='incomplete'||layer.terminal==='no_verdict'||layer.terminal==='not_run'){
+    if(layer.verdict==='inconc'||layer.verdict==='error'||layer.verdict==='none'){
       layer.missing??='合成条目缺少完整观察';
       layer.exit??={action:'request',request_kind:'clarification',audience:{user:'usr_00000000000000000000000001'},due:'2026-10-25T00:00:00.000Z'};
     }
@@ -168,12 +168,12 @@ function resultWith(partitions: Record<string, ItemResult[]>, errors: ProtocolEr
     acceptance: 'accepted',
     errors,
     rounds: { used: 0, max: 2 },
-    partitions: { delivered: [], rejected: [], quarantined: [], incomplete: [], ...partitions },
+    partitions: { accepted: [], rejected: [], quarantined: [], pending: [], ...partitions },
     cross_item: cross ?? [
       {
         requirement: 'overview',
-        statement: { text: `共 ${total} 个用例`, verdict: 'support', data: { cases: total } },
-        qualifier: { nature: 'fact', provenance: 'projected', basis_rank: 'rule_over_observation', marks: [] },
+        statement: { text: `共 ${total} 个用例`, verdict: 'pass', data: { cases: total } },
+        qualifier: { epistemic: 'verified', provenance: 'projected', basis_rank: 'rule_over_observation', marks: [] },
         grounds: [SUBJECT],
         warrant: { producer: 'function', id: 'toy-locate.overview@1.0.0' },
         validity: { status: 'valid', bound: [H('c')], premises: [] },
@@ -186,55 +186,55 @@ function resultWith(partitions: Record<string, ItemResult[]>, errors: ProtocolEr
 }
 
 /**
- * A validation result over the items: every tenth incomplete (not covered), every tenth (offset 7) delivered with an unknown
- * static terminal, every tenth (offset 3) delivered with a violation, every 23rd (offset 5) rejected, the rest delivered with
+ * A validation result over the items: every tenth pending (not covered), every tenth (offset 7) accepted with an unknown
+ * static verdict, every tenth (offset 3) accepted with a fail, every 23rd (offset 5) rejected, the rest accepted with
  * `claims` findings each.
  */
 function resultOf(list: ItemProjection[], options: { claims?: number; claimText?: (i: number, k: number) => string; production?: boolean } = {}): ValidationResult {
   const claims = options.claims ?? 1;
-  const partitions: Record<string, ItemResult[]> = { delivered: [], rejected: [], quarantined: [], incomplete: [] };
+  const partitions: Record<string, ItemResult[]> = { accepted: [], rejected: [], quarantined: [], pending: [] };
   list.forEach((item, i) => {
     const base = { item: item.id, label: item.label, location: item.location };
     const findings = (): RequirementResult => ({
       requirement: 'findings',
-      layers: [{ layer: 'static', terminal: 'judgment' }],
+      layers: [{ layer: 'static', verdict: 'pass', confirmed: false }],
       status: 'satisfied',
       claims: Array.from({ length: claims }, (_, k) => claim(item.id, 'findings', options.claimText?.(i, k) ?? `第 ${k} 条发现：期望结果缺失`)),
     });
     const judged = options.production ? [] : [findings()];
     if (i % 10 === 9) {
-      partitions.incomplete.push({
+      partitions.pending.push({
         ...base,
         reason: 'not_covered',
         requirements: [
-          { requirement: 'structure', layers: [{ layer: 'static', terminal: 'pass' }], status: 'satisfied', claims: [fact(item.id, 'structure', '结构完整')] },
-          ...(options.production ? [] : [{ requirement: 'findings', layers: [{ layer: 'static', terminal: 'incomplete', reason: 'not_covered', missing: '未覆盖条目的合成产物；下一步：合成运行者补交后重核', exit: { action: 'request' as const, request_kind: 'repair' as const, audience: { user: 'usr_' + '1'.repeat(26) }, due: '2026-01-04T00:00:00.000Z' }, attribution: 'author_input' }], status: 'pending', claims: [] } satisfies RequirementResult]),
+          { requirement: 'structure', layers: [{ layer: 'static', verdict: 'pass' }], status: 'satisfied', claims: [fact(item.id, 'structure', '结构完整')] },
+          ...(options.production ? [] : [{ requirement: 'findings', layers: [{ layer: 'static', verdict: 'inconc', reason: 'not_covered', missing: '未覆盖条目的合成产物；下一步：合成运行者补交后重核', exit: { action: 'request' as const, request_kind: 'repair' as const, audience: { user: 'usr_' + '1'.repeat(26) }, due: '2026-01-04T00:00:00.000Z' }, attribution: 'author_input' }], status: 'pending', claims: [] } satisfies RequirementResult]),
         ],
       });
     } else if (i % 10 === 7) {
-      partitions.delivered.push({
+      partitions.accepted.push({
         ...base,
-        requirements: [{ requirement: 'structure', layers: [{ layer: 'static', terminal: 'unchecked', reason: 'check_error', missing: '合成结构检查的可用判定结果；下一步：修复合成检查后重核', exit: { action: 'request' as const, request_kind: 'repair' as const, audience: { user: 'usr_' + '1'.repeat(26) }, due: '2026-01-04T00:00:00.000Z' }, attribution: 'producer_error' }], status: 'pending', claims: [] }, ...judged],
+        requirements: [{ requirement: 'structure', layers: [{ layer: 'static', verdict: 'inconc', reason: 'check_error', missing: '合成结构检查的可用判定结果；下一步：修复合成检查后重核', exit: { action: 'request' as const, request_kind: 'repair' as const, audience: { user: 'usr_' + '1'.repeat(26) }, due: '2026-01-04T00:00:00.000Z' }, attribution: 'producer_error' }], status: 'pending', claims: [] }, ...judged],
       });
     } else if (i % 23 === 5) {
       partitions.rejected.push({
         ...base,
         code: 'core.structure.required_empty',
         requirements: [
-          { requirement: 'structure', layers: [{ layer: 'static', terminal: 'violation', code: 'core.structure.required_empty', tier: 'blocking', attribution: 'author_input' }], status: 'unsatisfied', unsatisfied_reason: 'outcome_mismatch', claims: [fact(item.id, 'structure', '必填字段为空', 'core.structure.required_empty')] },
+          { requirement: 'structure', layers: [{ layer: 'static', verdict: 'fail', code: 'core.structure.required_empty', tier: 'blocking', attribution: 'author_input' }], status: 'unsatisfied', unsatisfied_reason: 'outcome_mismatch', claims: [fact(item.id, 'structure', '必填字段为空', 'core.structure.required_empty')] },
           ...judged,
         ],
       });
     } else if (i % 10 === 3) {
-      partitions.delivered.push({
+      partitions.accepted.push({
         ...base,
         requirements: [
-          { requirement: 'structure', layers: [{ layer: 'static', terminal: 'violation', code: 'core.structure.duplicate_key', tier: 'advisory', attribution: 'author_input' }], status: 'satisfied', claims: [fact(item.id, 'structure', '用例重复', 'core.structure.duplicate_key')] },
+          { requirement: 'structure', layers: [{ layer: 'static', verdict: 'fail', code: 'core.structure.duplicate_key', tier: 'advisory', attribution: 'author_input' }], status: 'satisfied', claims: [fact(item.id, 'structure', '用例重复', 'core.structure.duplicate_key')] },
           ...judged,
         ],
       });
     } else {
-      partitions.delivered.push({ ...base, requirements: [{ requirement: 'structure', layers: [{ layer: 'static', terminal: 'pass' }], status: 'satisfied', claims: [fact(item.id, 'structure', '结构完整')] }, ...judged] });
+      partitions.accepted.push({ ...base, requirements: [{ requirement: 'structure', layers: [{ layer: 'static', verdict: 'pass' }], status: 'satisfied', claims: [fact(item.id, 'structure', '结构完整')] }, ...judged] });
     }
   });
   const uncovered = list.filter((_, i) => i % 10 === 9).length;
@@ -244,7 +244,7 @@ function resultOf(list: ItemProjection[], options: { claims?: number; claimText?
 const submitAnswer = (result: ValidationResult, trace = TRACE) =>
   SubmitResultOutput.parse(
     result.acceptance === 'accepted'
-      ? { call_result: 'ok', acceptance: 'accepted', errors: result.errors, result, counts: partitionCountsOf(result.partitions), trace }
+      ? { call_result: 'ok', acceptance: 'accepted', errors: result.errors, result, counts: deliveryCountsOf(result.partitions), trace }
       : { call_result: 'error', acceptance: 'not_accepted', errors: result.errors, result, trace },
   );
 
@@ -350,7 +350,7 @@ function filled(example: string, run: RunSummary): Submission {
       item.slots![key] = [{ text: '期望结果缺失', code: 'coverage_gap', rank: 'major', location: run.items[0].location, grounds: [run.items[0].location] }];
     }
   }
-  if (value.cross_item !== undefined) value.cross_item.push({ nature: 'judgment', statement: '整份等级 P2', code: 'level', rank: 'P2', grounds: [SUBJECT] });
+  if (value.cross_item !== undefined) value.cross_item.push({ epistemic: 'model_judgment', statement: '整份等级 P2', code: 'level', rank: 'P2', grounds: [SUBJECT] });
   return Submission.parse(value);
 }
 
@@ -397,6 +397,8 @@ const apart=toolText('start_run',StartRunOutput.parse({call_result:'error',error
 const rounds=toolText('start_run',StartRunOutput.parse({call_result:'error',errors:[{code:'SUBMISSION_SCHEMA_VIOLATION',message:'参数 a 不对',fix:'使用者补齐资料',path:'/inputs/a',rounds_left:2},{code:'SUBMISSION_SCHEMA_VIOLATION',message:'参数 b 不对',fix:'使用者补齐资料',path:'/inputs/b',rounds_left:1},{code:'SUBMISSION_SCHEMA_VIOLATION',message:'参数 c 不对',fix:'使用者补齐资料',path:'/inputs/c',rounds_left:2}],trace:TRACE}));assert.equal(rounds,'参数无效：\n- 参数 a 不对。\n- 参数 c 不对。\n下一步使用者补齐资料。\n还可以重交 2 次。\n参数无效：参数 b 不对。使用者补齐资料。还可以重交 1 次。','the rounds left are shared only by the refusals that have the same');
 const mixed=toolText('start_run',StartRunOutput.parse({call_result:'error',errors:[{code:'SUBMISSION_SCHEMA_VIOLATION',message:'参数 a 不对',fix:'使用者补齐资料',path:'/inputs/a'},{code:'SOURCE_ABSENT',message:'Hub 里没有名为「x」的工作流或技能',fix:'请核对名称',path:'/pack'},{code:'SUBMISSION_SCHEMA_VIOLATION',message:'参数 b 不对',fix:'使用者补齐资料',path:'/inputs/b'}],trace:TRACE}));assert.equal(mixed,'参数无效：\n- 参数 a 不对。\n- 参数 b 不对。\n下一步使用者补齐资料。\n不存在：Hub 里没有名为「x」的工作流或技能。请核对名称。','a category that differs is told apart');
 const short=toolText('start_run',StartRunOutput.parse({call_result:'error',errors:[{code:'SOURCE_UNAVAILABLE',message:'对你不可用',fix:'使用者请管理员核对权限'}],trace:TRACE}));assert.match(short,/^资料尚未取得。/);assert.match(short,/当前账户读不到这份资料；状态未知；原因缺资料；下一步由使用者联系管理员核对；决定者程序/);assert.doesNotMatch(short,/对你不可用|判断错误|这次核对有错误|参数无效|无权限/);
+// Revised D05 R[3] (agy-1127-goal.md Step 06): shared business-system login/credential disclosures keep their system-named fact and next step instead of neutral masking.
+const sharedLogin=toolText('start_run',StartRunOutput.parse({call_result:'error',errors:[{code:'SOURCE_UNAVAILABLE',message:'业务系统 合成 PLM（PLM 查询服务） 登录失败，当前无法读取',fix:'请 Hub 管理员更新或重置 合成 PLM（PLM 查询服务） 的账号凭据或核对登录服务后，再用同样参数重新开始'}],trace:TRACE}));assert.match(sharedLogin,/^资料尚未取得。/);assert.match(sharedLogin,/业务系统 合成 PLM（PLM 查询服务） 登录失败，当前无法读取；状态未知；原因缺资料；下一步请 Hub 管理员更新或重置 合成 PLM（PLM 查询服务） 的账号凭据或核对登录服务后，再用同样参数重新开始；决定者程序/);assert.doesNotMatch(sharedLogin,/当前账户读不到这份资料/);
 });
 
   test('D1: call refusals use the five-category sentence form without a status string', () => {
@@ -428,20 +430,20 @@ const answer=startAnswer(runOf(items(5)));const gaps=[{code:'runs.expected_sourc
 
 describe('a production run in the start_run text', () => {
   test('production explanations render only valid support facts produced by functions', () => {
-const list=items(1),result=resultOf(list,{production:true});const original=result.partitions.delivered[0].requirements[0].claims[0];original.statement.text='检查算出 2 个空组';const answer=startAnswer(runOf(list,{production:true}),{result:{reference:RESULT_RECORD,counts:partitionCountsOf(result.partitions)}});const text=toolText('start_run',answer,{production:result});assert.match(text,/检查算出 2 个空组；状态已确认；判断正确/);original.warrant={producer:'model',id:'scripted-model@test'};assert.match(toolText('start_run',answer,{production:result}),/状态未确认；判断正确/);original.validity.status='cited_fragment_changed';assert.match(toolText('start_run',answer,{production:result}),/状态未知/);const helpRun=runOf(list);helpRun.device_help=[{...original,statement:{text:'合成设备的命令说明',data:{help:'show test\nvalue\u001b'}},qualifier:{...original.qualifier,nature:'fact'},warrant:{producer:'function',id:'scripted-help@1'},validity:{status:'valid',bound:[],premises:[]}}];const help=toolText('start_run',startAnswer(helpRun));assert.match(help,/设备输出/);assert.ok(help.includes('show test\nvalue\\x1b'));assert.ok(!help.includes('\u001b'));
+const list=items(1),result=resultOf(list,{production:true});const original=result.partitions.accepted[0].requirements[0].claims[0];original.statement.text='检查算出 2 个空组';const answer=startAnswer(runOf(list,{production:true}),{result:{reference:RESULT_RECORD,counts:deliveryCountsOf(result.partitions)}});const text=toolText('start_run',answer,{production:result});assert.match(text,/检查算出 2 个空组；状态已确认；判断正确/);original.warrant={producer:'model',id:'scripted-model@test'};assert.match(toolText('start_run',answer,{production:result}),/状态未确认；判断正确/);original.validity.status='cited_fragment_changed';assert.match(toolText('start_run',answer,{production:result}),/状态未知/);const helpRun=runOf(list);helpRun.device_help=[{...original,statement:{text:'合成设备的命令说明',data:{help:'show test\nvalue\u001b'}},qualifier:{...original.qualifier,epistemic:'verified'},warrant:{producer:'function',id:'scripted-help@1'},validity:{status:'valid',bound:[],premises:[]}}];const help=toolText('start_run',startAnswer(helpRun));assert.match(help,/设备输出/);assert.ok(help.includes('show test\nvalue\\x1b'));assert.ok(!help.includes('\u001b'));
 });
   for (const n of SIZES) {
     test(`${n} items: the result first (counts, every requirement, where the whole is), then every problem and unknown, then the rest`, () => {
-const list=items(n),run=runOf(list,{production:true}),result=resultOf(list,{production:true});const answer=startAnswer(run,{result:{reference:RESULT_RECORD,counts:partitionCountsOf(result.partitions)}});const text=toolText('start_run',answer,{production:result});assert.equal(itemIdsOf(text).length,n);assert.match(text,/原始用例 CASE-0 合成用例 0.*状态已确认；判断正确/);assert.doesNotMatch(text,/分区：|静态：|动态：|本层不适用|rec:/);if(n>7)assert.match(text,/原始用例 CASE-7 合成用例 7.*状态未知/);
+const list=items(n),run=runOf(list,{production:true}),result=resultOf(list,{production:true});const answer=startAnswer(run,{result:{reference:RESULT_RECORD,counts:deliveryCountsOf(result.partitions)}});const text=toolText('start_run',answer,{production:result});assert.equal(itemIdsOf(text).length,n);assert.match(text,/原始用例 CASE-0 合成用例 0.*状态已确认；判断正确/);assert.doesNotMatch(text,/分区：|静态：|动态：|本层不适用|rec:/);if(n>7)assert.match(text,/原始用例 CASE-7 合成用例 7.*状态未知/);
 });
   }
 
   test('a long procedure remains in machine data without displacing any reader conclusion', () => {
-const list=items(3000),result=resultOf(list,{production:true});const procedure=Array.from({length:120},(_,i)=>'第 '+i+' 步：核对原始用例。').join('\n');const answer=startAnswer(runOf(list,{production:true,instructions:procedure}),{result:{reference:RESULT_RECORD,counts:partitionCountsOf(result.partitions)}});const text=toolText('start_run',answer,{production:result});assert.equal(itemIdsOf(text).length,3000);assert.equal(answer.run?.instructions,procedure);assert.doesNotMatch(text,/核对说明|第 \d+ 步/);
+const list=items(3000),result=resultOf(list,{production:true});const procedure=Array.from({length:120},(_,i)=>'第 '+i+' 步：核对原始用例。').join('\n');const answer=startAnswer(runOf(list,{production:true,instructions:procedure}),{result:{reference:RESULT_RECORD,counts:deliveryCountsOf(result.partitions)}});const text=toolText('start_run',answer,{production:result});assert.equal(itemIdsOf(text).length,3000);assert.equal(answer.run?.instructions,procedure);assert.doesNotMatch(text,/核对说明|第 \d+ 步/);
 });
 
   test('without the whole result the text still gives the counts and where the problems are', () => {
-const list=items(62),result=resultOf(list,{production:true});const answer=startAnswer(runOf(list,{production:true}),{result:{reference:RESULT_RECORD,counts:partitionCountsOf(result.partitions)}});const text=toolText('start_run',answer);assert.equal(itemIdsOf(text).length,62);assert.match(text,/状态未知/);assert.equal(answer.result?.reference,RESULT_RECORD);assert.doesNotMatch(text,/rec:/);
+const list=items(62),result=resultOf(list,{production:true});const answer=startAnswer(runOf(list,{production:true}),{result:{reference:RESULT_RECORD,counts:deliveryCountsOf(result.partitions)}});const text=toolText('start_run',answer);assert.equal(itemIdsOf(text).length,62);assert.match(text,/状态未知/);assert.equal(answer.result?.reference,RESULT_RECORD);assert.doesNotMatch(text,/rec:/);
 });
 });
 
@@ -457,7 +459,7 @@ describe('submit_result text', () => {
       ...resultOf(items(1)),
       acceptance: 'not_accepted',
       errors: [{ code: 'QUOTE_MISMATCH', message: '原句对不上', fix: '使用者按原文逐字引用', path: '/items/0', rounds_left: 1 }],
-      partitions: { delivered: [], rejected: [], quarantined: [], incomplete: [] },
+      partitions: { accepted: [], rejected: [], quarantined: [], pending: [] },
       cross_item: [],
     }));
     assert.equal(toolText('submit_result', refused).split('\n')[0], '核对有错误。');
@@ -470,7 +472,7 @@ const list=[{...items(1)[0],fields:{case_id:'900000000000000001',title:'合成�
 const quoteA='引文 “合成用例：示例标题” 与所引片段逐字一致';
 const quoteB='引文 “合成期望结果” 与所引片段逐字一致';
 const check='合成结构与原文已核对';
-const result=resultWith({delivered:[{item:list[0].id,label:list[0].label,location:list[0].location,requirements:[{requirement:'synthetic',layers:[{layer:'static',terminal:'judgment'}],status:'satisfied',claims:[
+const result=resultWith({accepted:[{item:list[0].id,label:list[0].label,location:list[0].location,requirements:[{requirement:'synthetic',layers:[{layer:'static',verdict:'pass',confirmed:false}],status:'satisfied',claims:[
  claim(list[0].id,'synthetic','合成判断'),
  claim(list[0].id,'synthetic','合成判断'),
  {...fact(list[0].id,'synthetic',check),warrant:{producer:'function',id:'synthetic-check@1'}},
@@ -492,11 +494,11 @@ const list=items(n),result=resultOf(list,{claims:2});const answer=submitAnswer(r
   }
 
   test('a delivered item with a violation or an unsatisfied requirement is a problem: counted first, listed one line each', () => {
-const list=items(400);const result=resultWith({delivered:list.map(item=>({item:item.id,label:item.label,location:item.location,requirements:[{requirement:'structure',layers:[{layer:'static',terminal:'violation',code:'core.structure.duplicate_key',tier:'blocking',attribution:'author_input'}],status:'unsatisfied',unsatisfied_reason:'outcome_mismatch',claims:[fact(item.id,'structure','用例重复')]}]}))});const text=toolText('submit_result',submitAnswer(result),{items:list});assert.equal(itemIdsOf(text).length,400);assert.equal(linesOf(text).filter(line=>line.includes('判断错误；原因原始用例的问题')).length,400);assert.doesNotMatch(text,/core.structure|structure|静态/);
+const list=items(400);const result=resultWith({accepted:list.map(item=>({item:item.id,label:item.label,location:item.location,requirements:[{requirement:'structure',layers:[{layer:'static',verdict:'fail',code:'core.structure.duplicate_key',tier:'blocking',attribution:'author_input'}],status:'unsatisfied',unsatisfied_reason:'outcome_mismatch',claims:[fact(item.id,'structure','用例重复')]}]}))});const text=toolText('submit_result',submitAnswer(result),{items:list});assert.equal(itemIdsOf(text).length,400);assert.equal(linesOf(text).filter(line=>line.includes('判断错误；原因原始用例的问题')).length,400);assert.doesNotMatch(text,/core.structure|structure|静态/);
 });
 
   test('cross-item claims (the verdict and level of the run) survive a large receipt', () => {
-const result=resultOf(items(1000));result.cross_item=[{statement:{text:'合成产物仍有问题',verdict:'refute'},qualifier:{nature:'judgment',provenance:'declared',marks:[]},grounds:[SUBJECT],warrant:{producer:'model',id:'scripted-model@test'},validity:{status:'valid',bound:[],premises:[]}}];const text=toolText('submit_result',submitAnswer(result));assert.match(text,/合成产物仍有问题；状态未确认；判断错误；原因还没查清/);assert.doesNotMatch(text,/scripted-model|src:/);
+const result=resultOf(items(1000));result.cross_item=[{statement:{text:'合成产物仍有问题',verdict:'fail'},qualifier:{epistemic:'model_judgment',provenance:'declared',marks:[]},grounds:[SUBJECT],warrant:{producer:'model',id:'scripted-model@test'},validity:{status:'valid',bound:[],premises:[]}}];const text=toolText('submit_result',submitAnswer(result));assert.match(text,/合成产物仍有问题；状态未确认；判断错误；原因还没查清/);assert.doesNotMatch(text,/scripted-model|src:/);
 });
 
   test('a repeat names this call’s trace last and the trace of the call that produced the stored result', () => {
@@ -504,9 +506,9 @@ const result=resultOf(items(400));const first=toolText('submit_result',submitAns
 });
 
   test('a submission that is not accepted: every error on a line of its own, the next step and the rounds left they share said once', () => {
-const errors:ProtocolError[]=Array.from({length:600},(_,i)=>({code:'QUOTE_MISMATCH',message:'原句 '+i+' 与资料对不上',fix:'使用者按原文逐字引用',path:'/items/'+i,rounds_left:1}));const result=ValidationResult.parse({...resultOf(items(1)),acceptance:'not_accepted',errors,partitions:{delivered:[],rejected:[],quarantined:[],incomplete:[]},cross_item:[]});const answer=submitAnswer(result);const text=toolText('submit_result',answer,{record:RESULT_RECORD});const lines=linesOf(text);
+const errors:ProtocolError[]=Array.from({length:600},(_,i)=>({code:'QUOTE_MISMATCH',message:'原句 '+i+' 与资料对不上',fix:'使用者按原文逐字引用',path:'/items/'+i,rounds_left:1}));const result=ValidationResult.parse({...resultOf(items(1)),acceptance:'not_accepted',errors,partitions:{accepted:[],rejected:[],quarantined:[],pending:[]},cross_item:[]});const answer=submitAnswer(result);const text=toolText('submit_result',answer,{record:RESULT_RECORD});const lines=linesOf(text);
 assert.equal(lines.filter(line=>line.startsWith('- 原句 ')).length,600,'every error keeps its fact');assert.equal(lines.filter(line=>line==='参数无效：').length,1);assert.equal(text.split('使用者按原文逐字引用').length-1,1,'the next step 600 errors share is said once');assert.equal(lines.filter(line=>line==='还可以重交 1 次。').length,1);assert.ok(lines.includes('- 原句 0 与资料对不上。')&&lines.includes('- 原句 599 与资料对不上。'));assert.doesNotMatch(text,/状态已确认|判断错误|决定者程序|原因还没查清|QUOTE_MISMATCH|\/items\/|rec:/);assert.equal(answer.errors.length,600);assert.ok(answer.errors.every(error=>error.fix==='使用者按原文逐字引用'&&error.rounds_left===1),'the structured errors keep each fix and its rounds');
-const alone=toolText('submit_result',submitAnswer(ValidationResult.parse({...resultOf(items(1)),acceptance:'not_accepted',errors:errors.slice(0,1),partitions:{delivered:[],rejected:[],quarantined:[],incomplete:[]},cross_item:[]})),{record:RESULT_RECORD});assert.match(alone,/参数无效：原句 0 与资料对不上。使用者按原文逐字引用。还可以重交 1 次。/,'one refusal alone keeps the one-sentence form');
+const alone=toolText('submit_result',submitAnswer(ValidationResult.parse({...resultOf(items(1)),acceptance:'not_accepted',errors:errors.slice(0,1),partitions:{accepted:[],rejected:[],quarantined:[],pending:[]},cross_item:[]})),{record:RESULT_RECORD});assert.match(alone,/参数无效：原句 0 与资料对不上。使用者按原文逐字引用。还可以重交 1 次。/,'one refusal alone keeps the one-sentence form');
 });
 
 });
@@ -525,7 +527,7 @@ const result=resultOf(items(n),{claims:2});const text=toolText('get_nodes',conte
   }
 
   test('a partition or one item read by pointer is shown as items; a cursor of another reference starts over and says so', () => {
-const list=items(30),result=resultOf(list);const item=result.partitions.incomplete[0];const text=toolText('get_nodes',contentAnswer(RESULT_RECORD+'#/partitions/incomplete/0',canonicalJson(item)),{items:list});assert.match(text,/原始用例 CASE-9 合成用例 9.*状态未知/);assert.doesNotMatch(text,/doc7:n|本层不适用/);assert.equal(pageCursorProblem(RESULT_RECORD,pageCursor(RESULT_RECORD,3)),null);assert.equal(pageCursorProblem(RESULT_RECORD,pageCursor(RESULT_RECORD+'#/x',3))===null,false);
+const list=items(30),result=resultOf(list);const item=result.partitions.pending[0];const text=toolText('get_nodes',contentAnswer(RESULT_RECORD+'#/partitions/pending/0',canonicalJson(item)),{items:list});assert.match(text,/原始用例 CASE-9 合成用例 9.*状态未知/);assert.doesNotMatch(text,/doc7:n|本层不适用/);assert.equal(pageCursorProblem(RESULT_RECORD,pageCursor(RESULT_RECORD,3)),null);assert.equal(pageCursorProblem(RESULT_RECORD,pageCursor(RESULT_RECORD+'#/x',3))===null,false);
 });
 
   test('an empty partition, an empty item list and an empty array read by reference: the head says so, with and without paging', () => {
@@ -622,6 +624,12 @@ const packs=[packOf(1),packOf(2)];const answer=ListTaskPacksOutput.parse({call_r
 const install='circle-hub local-tools install toy-pack-1@1.0.1 --digest '+H('a')+' --into <目录>';const tools={count:2,files:[{path:'tools/fetch-run.ts',sha256:H('b'),size:81},{path:'tools/generate-workbook.ts',sha256:H('c'),size:97}],install};const answer=ListTaskPacksOutput.parse({call_result:'ok',errors:[],packs:[{...packOf(1),local_tools:tools},packOf(2)],trace:TRACE});const text=toolText('list_task_packs',answer);assert.equal(linesOf(text).filter(line=>line==='已提供 2 个本地工具。').length,1);assert.equal(answer.packs[0].local_tools?.install,install);assert.doesNotMatch(text,/--digest|a{64}/);
 });
 
+  test('a pack declaring engines.circle shows its minimum client version line; a pack without none', () => {
+    const answer = ListTaskPacksOutput.parse({ call_result: 'ok', errors: [], packs: [{ ...packOf(1), engines: { circle: '2.4.0' } }, packOf(2)], trace: TRACE });
+    const text = toolText('list_task_packs', answer);
+    assert.equal(linesOf(text).filter((line) => line === '需要客户端最低版本 2.4.0。').length, 1);
+  });
+
   test('an upload with a large structure summary gives it whole', () => {
 const summary=Object.fromEntries(Array.from({length:5000},(_,i)=>['element'+i,i]));const answer=UploadFileOutput.parse({call_result:'ok',errors:[],acceptance:'accepted',reference:'src:'+H('e'),sha256:H('e'),size:12,media_type:'application/xml',structure:{parser:'xml@1',summary},trace:TRACE});const text=toolText('upload_file',answer);assert.equal(text,'资料已上传，共 12 字节。');assert.equal(Object.keys(answer.structure!.summary as object).length,5000);assert.doesNotMatch(text,/src:|sha256|element0/);
 });
@@ -629,6 +637,36 @@ const summary=Object.fromEntries(Array.from({length:5000},(_,i)=>['element'+i,i]
   test('resolve_reference with many long candidates lists every one, long texts shortened by field', () => {
 const references=Array.from({length:2000},(_,i)=>({reference:'src:'+H('e')+'/text@1/l/'+(i+1),text:'候选 '+i+'：'+'原文'.repeat(i%50===0?3000:20),role:'expected' as const}));const answer=ResolveReferenceOutput.parse({call_result:'ok',errors:[],resolution:'ambiguous',references,diagnostics:['这是预览，不是证据'],trace:TRACE});const text=toolText('resolve_reference',answer);assert.equal(linesOf(text).filter(line=>/^候选 \d+：/.test(line)).length,2000);assert.match(text,/原句核对状态未知/);assert.ok(text.includes(references[0].text));assert.doesNotMatch(text,/src:|解析状态/);
 });
+
+  test('S08-4 & S08-6: command_check not_in_manual avoids unknown state and empty node/search queries disclose version and scope', () => {
+    const cmdAnswer = ResolveReferenceOutput.parse({
+      call_result: 'ok',
+      errors: [],
+      resolution: 'unresolved',
+      references: [],
+      diagnostics: ['这是预览，不是证据'],
+      command_check: {
+        command: 'widget nosuchcommand',
+        version: 'Rel_SYN_10_6_1',
+        tree_present: true,
+        tree_complete: true,
+        evidence_status: 'not_in_manual',
+      },
+      trace: TRACE,
+    });
+    const cmdText = toolText('resolve_reference', cmdAnswer);
+    assert.match(cmdText, /Rel_SYN_10_6_1[\s\S]*命令树[\s\S]*没有找到[\s\S]*widget nosuchcommand/);
+    assert.doesNotMatch(cmdText, /状态未知/);
+
+    const searchAnswer = { call_result: 'ok', errors: [], matches: [], warnings: [], trace: TRACE };
+    const searchText = toolText('get_nodes', searchAnswer as never, { searchQuery: { search: '不存在的词', scope: 'all' } });
+    assert.match(searchText, /不存在的词/);
+    assert.match(searchText, /公共空间/);
+
+    const emptyNodeAnswer = { call_result: 'ok', errors: [], root: H('a'), nodes: [], coverage: { complete: true, examined: 0, total: 0, note: '这些路径在这个根里不存在：/endpoints/PATCH/v1/pools' }, next: null, trace: TRACE };
+    const nodeText = toolText('get_nodes', emptyNodeAnswer as never, { nodeContext: { version: 'lumen-2.1.0-b7' } });
+    assert.match(nodeText, /lumen-2\.1\.0-b7[\s\S]*手册[\s\S]*没有找到[\s\S]*PATCH/);
+  });
 });
 
 // ---------------------------------------------------------------- property
@@ -645,7 +683,7 @@ test('property: random item counts, labels up to 5,000 characters and claim coun
     const context: TextContext = next() < 0.5 ? { record: RUN_RECORD, paging } : { paging };
     const texts: [string, string][] = [
       ['start', toolText('start_run', startAnswer(runOf(list)), context)],
-      ['production', toolText('start_run', startAnswer(runOf(list, { production: true }), { result: { reference: RESULT_RECORD, counts: partitionCountsOf(result.partitions) } }), { production: result, paging })],
+      ['production', toolText('start_run', startAnswer(runOf(list, { production: true }), { result: { reference: RESULT_RECORD, counts: deliveryCountsOf(result.partitions) } }), { production: result, paging })],
       ['submit', toolText('submit_result', submitAnswer(result), { record: RESULT_RECORD, paging })],
       ['result page', toolText('get_nodes', contentAnswer(RESULT_RECORD, canonicalJson(result)), { paging })],
     ];
@@ -715,9 +753,9 @@ test('recordDigest gives the digest hub/refs checks a record against (the in-mem
   const read: RecordRead = { kind: 'validation_result', schema: 'validation@1', provenance: 'projected', created_at: '2026-10-22T08:00:00.000Z', body: result };
   const digest = recordDigest(read);
   const context = memory(new Map(), new Map([[digest, read]]));
-  const pages = await follow(context, `rec:${digest}#/partitions/delivered/0`, '逐个读：');
+  const pages = await follow(context, `rec:${digest}#/partitions/accepted/0`, '逐个读：');
   assert.equal(pages.length, 1);
-  assert.ok(pages[0].includes(result.partitions.delivered[0].label));
+  assert.ok(pages[0].includes(result.partitions.accepted[0].label));
 });
 
 test('get_nodes renders only relation references and one-line summaries, retaining the full backlink count',()=>{
@@ -745,7 +783,7 @@ test('criterion start notices distinguish pending expired and rejected requests 
 const run=runOf(items(1));const base={item:run.items[0].id,criterion:SUBJECT,assertion:'合成修改意见',old:'旧要求',new:'新要求',grounds:[{reference:SUBJECT,quote:'合成引文'}],request:'rec:'+H('7'),declaration:'rec:'+H('8')+'#/criterion_changes/0',audience:'usr_'+'1'.repeat(26),due:'2026-10-25T08:00:00.000Z',answered:false,expired:false,next_action:'使用者重新核对修改意见'};for(const change of [base,{...base,expired:true},{...base,answered:true,accepted:false,reviewer:base.audience,reason:'合成不同意'}]){run.criterion_changes=[change];const text=toolText('start_run',startAnswer(run));assert.ok(text.includes(change.next_action));assert.doesNotMatch(text,/rec:|usr_|T08:00/);if(change.expired)assert.match(text,/修改意见已过期/);if(change.answered)assert.match(text,/合成不同意/);}
 });
 test('criterion result text shows all replacement values and review attribution',()=>{
-const result=resultOf(items(1));const row=result.partitions.delivered[0];row.replaced_criteria=[{criterion:SUBJECT,old:'合成旧值',new:'合成新值',declaration:'rec:'+H('8')+'#/criterion_changes/0',review:'rec:'+H('7'),reviewer:'usr_'+'1'.repeat(26)}];const text=toolText('submit_result',submitAnswer(result),{items:items(1)});assert.match(text,/原始用例的要求由合成旧值改为合成新值/);assert.doesNotMatch(text,/rec:|usr_|src:/);assert.equal(row.replaced_criteria[0].review,'rec:'+H('7'));
+const result=resultOf(items(1));const row=result.partitions.accepted[0];row.replaced_criteria=[{criterion:SUBJECT,old:'合成旧值',new:'合成新值',declaration:'rec:'+H('8')+'#/criterion_changes/0',review:'rec:'+H('7'),reviewer:'usr_'+'1'.repeat(26)}];const text=toolText('submit_result',submitAnswer(result),{items:items(1)});assert.match(text,/原始用例的要求由合成旧值改为合成新值/);assert.doesNotMatch(text,/rec:|usr_|src:/);assert.equal(row.replaced_criteria[0].review,'rec:'+H('7'));
 });
 test('superseded criterion declarations are displayed as replaced rather than unanswered',()=>{
 const run=runOf(items(1));run.criterion_changes=[{item:run.items[0].id,criterion:SUBJECT,assertion:'旧修改意见',old:'旧要求',new:'先前提议',grounds:[{reference:SUBJECT,quote:'合成'}],request:'rec:'+H('7'),declaration:'rec:'+H('8')+'#/criterion_changes/0',audience:'usr_'+'1'.repeat(26),due:'2026-10-25T08:00:00.000Z',answered:true,expired:false,superseded_by:'rec:'+H('6'),next_action:'使用者核对新的修改意见'}] as any;const text=toolText('start_run',startAnswer(run));assert.match(text,/已有新的修改意见/);assert.doesNotMatch(text,/rec:|尚未确认/);
@@ -936,7 +974,7 @@ test('booking no-command devices stay one plain line; an in-flight row skips rea
   run.device_observations = [
     {
       statement: { text: 'demo0 装的是 Toy', data: { label: 'demo0', build: 'Toy', inventory: H('e'), device: '/d/0' } },
-      qualifier: { nature: 'fact', provenance: 'observed', marks: [], collected_at: at },
+      qualifier: { epistemic: 'verified', provenance: 'observed', marks: [], collected_at: at },
       grounds: [`src:${H('d')}`],
       warrant: { producer: 'function', id: 'dispatch.version_probe@1' },
       validity: { status: 'valid', bound: [H('e')], premises: [] },
@@ -946,7 +984,7 @@ test('booking no-command devices stay one plain line; an in-flight row skips rea
         text: 'client-a、client-b、client-c、console、router-a、router-b、server-a、server-b、server-c 共 9 台不接收命令，未读取构建版本',
         data: { missing: 'x', kind: 'no_command_devices' },
       },
-      qualifier: { nature: 'fact', provenance: 'projected', marks: [], collected_at: at },
+      qualifier: { epistemic: 'verified', provenance: 'projected', marks: [], collected_at: at },
       grounds: [],
       warrant: { producer: 'function', id: 'runs.observe_devices@1' },
       validity: { status: 'valid', bound: [], premises: [] },
@@ -962,14 +1000,14 @@ test('booking no-command devices stay one plain line; an in-flight row skips rea
     item: list[0].id,
     label: list[0].label,
     location: list[0].location,
-    requirements: [{ requirement: 'structure', status: 'pending', layers: [{ layer: 'static', terminal: 'pass' }, dynamic], claims: [fact(list[0].id, 'structure', '合成结构已核对')] }],
+    requirements: [{ requirement: 'structure', status: 'pending', layers: [{ layer: 'static', verdict: 'pass' }, dynamic], claims: [fact(list[0].id, 'structure', '合成结构已核对')] }],
   });
-  const issued = dispatchedItem({ layer: 'dynamic', terminal: 'no_verdict', reason: 'integrity_unproven', missing: `作业 ${H('6')}：缺少与原作业及产物摘要绑定的完整观察`, exit });
-  const notExecuted = dispatchedItem({ layer: 'dynamic', terminal: 'not_run', reason: 'awaiting_step', missing: '原派发已证明未执行，缺少新一次执行后的目标观察', exit });
+  const issued = dispatchedItem({ layer: 'dynamic', verdict: 'inconc', reason: 'integrity_unproven', missing: `作业 ${H('6')}：缺少与原作业及产物摘要绑定的完整观察`, exit });
+  const notExecuted = dispatchedItem({ layer: 'dynamic', verdict: 'inconc', reason: 'awaiting_step', missing: '原派发已证明未执行，缺少新一次执行后的目标观察', exit });
   const jobStatus = (outcome: JobStatus['outcome'], phase: string): JobStatus => ({ job: H('6'), phase, outcome, frozen: false, events: 3 });
   const runningNote = (outcome: JobStatus['outcome']) => runnerNote({ job: H('6'), ended: null, boundary_refused: false, status: jobStatus(outcome, outcome === 'issued' ? 'receipt' : 'device_probe') });
   const endedNote = runnerNote({ job: H('6'), ended: 'done', boundary_refused: false, status: { ...jobStatus('not_dispatched', 'complete'), not_sent: true } });
-  const withNotes = (item: ItemResult, notes: readonly unknown[]) => toolText('submit_result', { ...submitAnswer(resultWith({ delivered: [item], rejected: [], quarantined: [], incomplete: [] })), dispatch: notes } as never, { items: list });
+  const withNotes = (item: ItemResult, notes: readonly unknown[]) => toolText('submit_result', { ...submitAnswer(resultWith({ accepted: [item], rejected: [], quarantined: [], pending: [] })), dispatch: notes } as never, { items: list });
   const caseLine = (text: string) => text.split('\n').find((line) => line.startsWith('原始用例 ')) ?? '';
   for (const [item, outcome] of [[issued, 'issued'], [notExecuted, 'not_dispatched']] as const) {
     assert.equal(caseLine(withNotes(item, [runningNote(outcome)])), '原始用例 900000000000000001 合成用例：示例标题：上机验证还在进行，还没有设备输出；状态未知；下一步由模型在上机验证结束后读取设备输出；决定者程序', `a job that has not ended (${outcome})`);
@@ -985,7 +1023,7 @@ test('booking no-command devices stay one plain line; an in-flight row skips rea
     requirements: [{
       requirement: 'expected_quality',
       status: 'pending',
-      layers: [{ layer: 'static', terminal: 'unchecked', reason: 'awaiting_step' }],
+      layers: [{ layer: 'static', verdict: 'inconc', reason: 'awaiting_step' }],
       claims: [],
     }],
   };
@@ -1002,17 +1040,17 @@ test('booking no-command devices stay one plain line; an in-flight row skips rea
     requirements: [{
       requirement: 'synthetic_artifact',
       status: 'pending',
-      layers: [{ layer: 'static', terminal: 'unchecked', reason: 'missing_input', attribution: 'data_gap' }],
+      layers: [{ layer: 'static', verdict: 'inconc', reason: 'missing_input', attribution: 'data_gap' }],
       claims: [{
-        statement: { text: '缺少合成产物。下一步由模型生成并上传合成产物', verdict: 'unknown', reason: 'missing_input' },
-        qualifier: { nature: 'unknown', provenance: 'projected', marks: [] },
+        statement: { text: '缺少合成产物。下一步由模型生成并上传合成产物', verdict: 'inconc', reason: 'missing_input' },
+        qualifier: { epistemic: 'verified', provenance: 'projected', marks: [] },
         grounds: [],
         warrant: { producer: 'function', id: 'synthetic.artifact@1' },
         validity: { status: 'valid', bound: [], premises: [] },
       }],
     }],
   };
-  const namedNext = toolText('submit_result', submitAnswer(resultWith({ delivered: [], rejected: [], quarantined: [], incomplete: [namedNextItem] })), { items: list });
+  const namedNext = toolText('submit_result', submitAnswer(resultWith({ accepted: [], rejected: [], quarantined: [], pending: [namedNextItem] })), { items: list });
   assert.match(namedNext, /^原始用例 900000000000000001 合成用例：示例标题：合成条目缺少完整观察；缺少合成产物。下一步由模型生成并上传合成产物；状态未知；原因缺资料；决定者程序$/m);
   assert.doesNotMatch(namedNext, /下一步使用者/);
 
@@ -1055,7 +1093,7 @@ test('recompose refusal preserves producer facts and guidance with verbatim grou
     ...resultOf(items(1)),
     acceptance: 'not_accepted',
     errors: [...identical, shape],
-    partitions: { delivered: [], rejected: [], quarantined: [], incomplete: [] },
+    partitions: { accepted: [], rejected: [], quarantined: [], pending: [] },
     cross_item: [],
   });
   const text = toolText('submit_result', submitAnswer(refused), { items: list });
@@ -1091,22 +1129,22 @@ test('recompose refusal preserves producer facts and guidance with verbatim grou
       status: 'pending',
       layers: [{
         layer: 'static',
-        terminal: 'unchecked',
+        verdict: 'inconc',
         reason: 'missing_input',
         missing: stated,
         attribution: 'data_gap',
         exit: { action: 'request', request_kind: 'clarification', audience: { user: 'usr_' + '1'.repeat(26) }, due: '2026-01-04T00:00:00.000Z' },
       }],
       claims: [{
-        statement: { text: stated, verdict: 'unknown', reason: 'missing_input' },
-        qualifier: { nature: 'unknown', provenance: 'projected', marks: [] },
+        statement: { text: stated, verdict: 'inconc', reason: 'missing_input' },
+        qualifier: { epistemic: 'verified', provenance: 'projected', marks: [] },
         grounds: [],
         warrant: { producer: 'function', id: 'recompose-check@1' },
         validity: { status: 'valid', bound: [], premises: [] },
       }],
     }],
   };
-  const acceptedUnknown = toolText('submit_result', submitAnswer(resultWith({ delivered: [], rejected: [], quarantined: [], incomplete: [unknownItem] })), { items: list });
+  const acceptedUnknown = toolText('submit_result', submitAnswer(resultWith({ accepted: [], rejected: [], quarantined: [], pending: [unknownItem] })), { items: list });
   assert.match(acceptedUnknown, /改写后的命令没有锁定目录的完整语法身份；等待产品包作者在重新提交之前补事实并重产。下一步由模型改正重组记录后重交；状态未知；原因缺资料；决定者程序/);
   assert.doesNotMatch(acceptedUnknown, /还没有确认结论|下一步使用者/);
 
@@ -1118,23 +1156,23 @@ test('recompose refusal preserves producer facts and guidance with verbatim grou
     requirements: [{
       requirement: 'record',
       status: 'pending',
-      layers: [{ layer: 'static', terminal: 'unchecked', reason: 'check_error', attribution: 'producer_error' }],
+      layers: [{ layer: 'static', verdict: 'inconc', reason: 'check_error', attribution: 'producer_error' }],
       claims: [{
         statement: {
           text: '改写后的命令没有锁定目录的完整语法身份',
-          verdict: 'unknown',
+          verdict: 'inconc',
           reason: 'check_error',
           data: { determination: 'error' },
         },
-        qualifier: { nature: 'unknown', provenance: 'projected', marks: [] },
+        qualifier: { epistemic: 'verified', provenance: 'projected', marks: [] },
         grounds: [],
         warrant: { producer: 'function', id: 'recompose-check@1' },
         validity: { status: 'valid', bound: [], premises: [] },
       }],
     }],
   };
-  const determined = toolText('submit_result', submitAnswer(resultWith({ delivered: [], rejected: [], quarantined: [], incomplete: [determinedItem] })), { items: list });
-  assert.match(determined, /改写后的命令没有锁定目录的完整语法身份；状态已确认；判断错误；原因生产者错误；下一步由模型改正；决定者程序/);
+  const determined = toolText('submit_result', submitAnswer(resultWith({ accepted: [], rejected: [], quarantined: [], pending: [determinedItem] })), { items: list });
+  assert.match(determined, /改写后的命令没有锁定目录的完整语法身份；状态已确认；判断错误；原因编写模型的问题；下一步由模型改正；决定者程序/);
   assert.doesNotMatch(determined, /状态未知；原因缺资料/);
 });
 
@@ -1181,7 +1219,7 @@ test('a requested device read shows the device words as received under one cavea
   const marks: Claim['qualifier']['marks'] = ['target_reported', 'local_ops_not_excluded'];
   run.device_help = [{
     statement: { text: '设备在整行“widget ?”处给出了说明', data: { kind: 'position', label: 'bed-a/dev0', line: 'widget', help: 'set    configure a widget' } },
-    qualifier: { nature: 'fact', provenance: 'observed', marks, collected_at: at },
+    qualifier: { epistemic: 'verified', provenance: 'observed', marks, collected_at: at },
     grounds: [`src:${H('1')}`],
     warrant: { producer: 'function', id: 'dispatch.device_help@1' },
     validity: { status: 'valid', bound: [H('e')], premises: [] },
@@ -1189,14 +1227,14 @@ test('a requested device read shows the device words as received under one cavea
   run.device_reads = [
     {
       statement: { text: '在 bed-a/dev0 上读“inspect peers”：设备输出 3 行', data: { label: 'bed-a/dev0', inventory: H('e'), device: '/beds/0/devices/0', line: 'inspect peers', has_output: true, output: words, truncated: false, withheld: false } },
-      qualifier: { nature: 'fact', provenance: 'observed', marks, collected_at: at },
+      qualifier: { epistemic: 'verified', provenance: 'observed', marks, collected_at: at },
       grounds: [`src:${H('2')}`, `src:${H('3')}`],
       warrant: { producer: 'function', id: 'dispatch.device_read@1' },
       validity: { status: 'valid', bound: [H('e'), H('2'), H('3')], premises: ['设备的输出只说明这条命令当时在这台设备上的输出写法和排版：它不是运行的来源，不能作为期望值的依据'] },
     },
     {
-      statement: { text: '没有读设备：bed-a/dev1：这台执行器没有声明可以按请求读设备。下一步：管理员加上声明后再读', data: { label: 'bed-a/dev1', inventory: H('e'), device: '/beds/0/devices/1', line: 'inspect units', sent: false, missing_fact: 'bed-a/dev1：这台执行器没有声明可以按请求读设备', next_action: '管理员加上声明后再读' }, verdict: 'unknown', reason: 'missing_input' },
-      qualifier: { nature: 'unknown', provenance: 'projected', marks: [], collected_at: at },
+      statement: { text: '没有读设备：bed-a/dev1：这台执行器没有声明可以按请求读设备。下一步：管理员加上声明后再读', data: { label: 'bed-a/dev1', inventory: H('e'), device: '/beds/0/devices/1', line: 'inspect units', sent: false, missing_fact: 'bed-a/dev1：这台执行器没有声明可以按请求读设备', next_action: '管理员加上声明后再读' }, verdict: 'inconc', reason: 'missing_input' },
+      qualifier: { epistemic: 'verified', provenance: 'projected', marks: [], collected_at: at },
       grounds: [],
       warrant: { producer: 'function', id: 'dispatch.device_read@1' },
       validity: { status: 'valid', bound: [H('e')], premises: [] },
@@ -1214,4 +1252,40 @@ test('a requested device read shows the device words as received under one cavea
   const shown = lines.slice(indexOf(lines, (line) => line === '设备输出仅供参考，不能作为原始用例的期望依据。')).join('\n');
   assert.doesNotMatch(shown, /[0-9a-f]{64}|src:|dispatch\.device_read/, 'no digest, reference or rule id in what the reader is told');
   assert.doesNotMatch(toolText('start_run', startAnswer(runOf(items(1)))), /设备输出/);
+});
+
+describe('what the Hub did and what the version lacks (08-12, 15-4)', () => {
+  test('a run the Hub accepted by building something is answered with what it built, and nothing of the items', () => {
+    const answer = startAnswer(runOf(items(3)));
+    const done = ['知识库「合成知识库」（标识 kb-one）已建好：来源是纯文本文档，维护人是你。', '现在只有你自己读得到、问得到；设成通用要由管理员决定。'];
+    const text = toolText('start_run', answer, { record: RUN_RECORD, done });
+    assert.equal(text, done.join('\n'));
+    assert.doesNotMatch(text, /状态未知|原始用例|资料已读取/);
+    // An error answer is the error's: nothing was built, so nothing is claimed.
+    const refused = StartRunOutput.parse({ call_result: 'error', errors: [{ code: 'SOURCE_UNAVAILABLE', message: '对你不可用' }], trace: TRACE });
+    assert.doesNotMatch(toolText('start_run', refused, { done }), /已建好/);
+    assert.equal(toolText('start_run', answer, { done: [] }).includes('资料已读取'), true, 'an empty list says nothing: the run is told as any other');
+  });
+
+  test('the notices of a version come straight after the line that says which build was used, before the items', () => {
+    const notices = ['构建 Rel_ACME_10_6_2_1（版本线 10.6.2）的手册还没有在文档服务器上发布。', '请选择：等文档发布后再用这个版本，或者强行继续。'];
+    const lines = linesOf(toolText('start_run', startAnswer(runOf(items(3))), { notices }));
+    const at = indexOf(lines, line => /^资料已读取/.test(line));
+    assert.deepEqual(lines.slice(at + 1, at + 3), notices);
+    assert.ok(indexOf(lines, line => /^原始用例 CASE-0 /.test(line)) > at + 2, 'the items follow');
+    assert.deepEqual(linesOf(toolText('start_run', startAnswer(runOf(items(3))), {})).slice(at + 1, at + 2).filter(line => notices.includes(line)), []);
+  });
+
+  test('the sources a reader set for a version are said as his own and not the released manual, and an unreadable one as unknown with its reason', () => {
+    const root = H('d'), path = '/manual/test';
+    const supplements = [{ flow: 'kb-spec', title: '研发 spec', sources: [{ label: 'spec.md', reference: 'src:' + H('1'), text: '合成规格：探测间隔上限改为 120 秒。', truncated: true, unread: null }, { label: 'gone.md', reference: null, text: null, truncated: false, unread: '现在读不出' }] }, { flow: 'kb-empty', title: '空来源', sources: [] }];
+    const answer = GetNodesOutput.parse({ call_result: 'ok', errors: [], root, nodes: [{ path, reference: 'tree:' + root + path, name: '合成手册', level: 'leaf', digest: H('3'), children: [], entries: [{ entry: H('5'), kind: 'definition', statement: '手册原句', reference: 'tree:' + root + path + '@' + H('5') }] }], supplements, trace: TRACE });
+    const text = toolText('get_nodes', answer);
+    assert.ok(text.indexOf('手册原句') < text.indexOf('补充来源「研发 spec」'), 'after the manual, never before it');
+    assert.match(text, /补充来源「研发 spec」（spec\.md）：你自己设的，没有经过正式发布的核对，不是手册。\n合成规格：探测间隔上限改为 120 秒。\n这份补充来源很长，只列出了开头；完整内容按它的引用读。/);
+    assert.match(text, /补充来源「研发 spec」里的 gone\.md 现在读不出：现在读不出；状态未知；原因缺资料；下一步由使用者核对这个来源。/);
+    assert.match(text, /补充来源「空来源」是你为这个版本设的，里面现在没有可读的内容；状态未知；原因缺资料；下一步由使用者核对这个知识库的来源。/);
+    assert.doesNotMatch(text, /rec:|usr_|kb-spec|src:/, 'neither a number nor a reference is said to the member; the model has them in its own block');
+    assert.doesNotMatch(toolText('get_nodes', GetNodesOutput.parse({ ...answer, supplements: undefined })), /补充来源/);
+  });
 });

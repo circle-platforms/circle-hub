@@ -27,38 +27,26 @@ import { expandText } from './length-literals.ts';
 
 const CASE_ID = '990000000000000301';
 const OTHER_CASE_ID = '990000000000000399';
+const returnsDoc = (runId: string, row: Record<string, unknown>, rowsExtra: Record<string, unknown>[] = [], key: 'verification_run' | 'plan_run' = 'verification_run') => ({
+  schema: 'device-returns@1', run: runId, jobs: [{ job: 'e'.repeat(64), [key]: runId, rows: [...rowsExtra, row] }],
+});
+const sess = (text: string, name = 'dut0.txt') => new Map([[name, { path: name, text }]]);
 
 function makePlan(item: string, cmd1: string, cmd2: string, expectText: string, cleanupCmd?: string) {
   return {
-    item,
-    handling: 'handled',
-    slots: {
-      plan: [
-        {
-          text: '合成测试计划',
-          quotes: [{ reference: 'src:' + '1'.repeat(64) + '/kityminder@1/n/e1', text: '合成期望' }],
-          data: {
-            bucket: 'bed-a',
-            blocks: [],
-            replacements: [{ case: '192.0.2.50', bed: '192.0.2.10' }],
-            steps: [
-              { object: 'dut0', method: 'exec', args: [cmd1], keywords: {}, description: '第一步配置' },
-              { object: 'dut0', method: 'exec', args: [cmd2], keywords: {}, description: '第二步查询' },
-              ...(cleanupCmd
-                ? [{ object: 'dut0', method: 'exec', args: [cleanupCmd], keywords: {}, description: '清理', cleanup: true }]
-                : []),
-            ],
-            expects: [
-              {
-                text: expectText,
-                quote: { reference: 'src:' + '1'.repeat(64) + '/kityminder@1/n/e1', text: '合成期望' },
-                after: 2,
-              },
-            ],
-          },
-        },
-      ],
-    },
+    item, handling: 'handled',
+    slots: { plan: [{
+      text: '合成测试计划', quotes: [{ reference: 'src:' + '1'.repeat(64) + '/kityminder@1/n/e1', text: '合成期望' }],
+      data: {
+        bucket: 'bed-a', blocks: [], replacements: [{ case: '192.0.2.50', bed: '192.0.2.10' }],
+        steps: [
+          { object: 'dut0', method: 'exec', args: [cmd1], keywords: {}, description: '第一步配置' },
+          { object: 'dut0', method: 'exec', args: [cmd2], keywords: {}, description: '第二步查询' },
+          ...(cleanupCmd ? [{ object: 'dut0', method: 'exec', args: [cleanupCmd], keywords: {}, description: '清理', cleanup: true }] : []),
+        ],
+        expects: [{ text: expectText, quote: { reference: 'src:' + '1'.repeat(64) + '/kityminder@1/n/e1', text: '合成期望' }, after: 2 }],
+      },
+    }] },
   };
 }
 
@@ -107,49 +95,13 @@ test('device evidence extracts matched failing step excerpts and discloses missi
   const retainedTail = sessionBody.slice(-SESSION_RETAINED_CHARS);
   assert.ok(retainedTail.length <= SESSION_RETAINED_CHARS && !retainedTail.includes('widget broken-early-step'));
 
-  const returnsIndex = {
-    schema: 'device-returns@1',
-    run: 'run_01aaaaaaaaaaaaaaaaaaaaaaaa',
-    jobs: [
-      {
-        job: 'c'.repeat(64),
-        verification_run: 'run_01aaaaaaaaaaaaaaaaaaaaaaaa',
-        rows: [
-          {
-            item: OTHER_CASE_ID,
-            verdict: 'fail',
-            syntax_rejected: [{ session: 'dut0.txt', command: 'secret other case cmd', token: 'secret', prompt: 'seat#' }],
-          },
-          {
-            item: CASE_ID,
-            verdict: 'fail',
-            runner_verdict: 'fail',
-            log: 'c'.repeat(12) + `/cases/${CASE_ID}/log.txt`,
-            sessions: { 'dut0.txt': 'c'.repeat(12) + `/cases/${CASE_ID}/dut0.txt` },
-            syntax_rejected: [{ session: 'dut0.txt', command: 'widget broken-early-step', token: 'widget', prompt: 'seat#' }],
-            execution_refused: [
-              {
-                session: 'dut0.txt',
-                prompt: 'seat#',
-                command: 'show widget summary',
-                reply: ['Error: rule missing before summary'],
-              },
-            ],
-          },
-        ],
-      },
-    ],
-  };
-
-  const ev = extractCaseDeviceEvidence({
-    round: 1,
-    returnsIndex,
-    caseIds: ids,
-    sessionTexts: new Map([['dut0.txt', { path: 'dut0.txt', text: retainedTail }]]),
-    logText: 'step 1 dispatched widget broken-early-step\nstep 2 failed: rule missing before summary\n',
-    logPath: 'log.txt',
-    priorPlan: plan,
-  })!;
+  const returnsIndex = returnsDoc('run_01aaaaaaaaaaaaaaaaaaaaaaaa', {
+    item: CASE_ID, verdict: 'fail', runner_verdict: 'fail',
+    log: 'c'.repeat(12) + `/cases/${CASE_ID}/log.txt`, sessions: { 'dut0.txt': 'c'.repeat(12) + `/cases/${CASE_ID}/dut0.txt` },
+    syntax_rejected: [{ session: 'dut0.txt', command: 'widget broken-early-step', token: 'widget', prompt: 'seat#' }],
+    execution_refused: [{ session: 'dut0.txt', prompt: 'seat#', command: 'show widget summary', reply: ['Error: rule missing before summary'] }],
+  }, [{ item: OTHER_CASE_ID, verdict: 'fail', syntax_rejected: [{ session: 'dut0.txt', command: 'secret other case cmd', token: 'secret', prompt: 'seat#' }] }]);
+  const ev = extractCaseDeviceEvidence({ round: 1, returnsIndex, caseIds: ids, sessionTexts: sess(retainedTail), logText: 'step 1 dispatched widget broken-early-step\nstep 2 failed: rule missing before summary\n', logPath: 'log.txt', priorPlan: plan })!;
 
   assert.ok(ev);
   assert.ok(!JSON.stringify(ev).includes('secret other case cmd'), 'other case never leaks');
@@ -407,47 +359,15 @@ test('D4: step locator avoids 24-char prefix collisions, handles terminal redraw
     'demo#',
   ].join('\n');
 
-  const ev = extractCaseDeviceEvidence({
-    round: 1,
-    returnsIndex: {
-      schema: 'device-returns@1',
-      run: 'run_01aaaaaaaaaaaaaaaaaaaaaaaa',
-      jobs: [{ job: 'e'.repeat(64), verification_run: 'run_01aaaaaaaaaaaaaaaaaaaaaaaa', rows: [{ item: CASE_ID, verdict: 'fail', sessions: { 'dut0.txt': 'dut0.txt' } }] }],
-    },
-    caseIds: ids,
-    sessionTexts: new Map([['dut0.txt', { path: 'dut0.txt', text: sessionText }]]),
-    logText: null,
-    logPath: null,
-    priorPlan: plan,
-  })!;
+  const ev = extractCaseDeviceEvidence({ round: 1, returnsIndex: returnsDoc('run_01aaaaaaaaaaaaaaaaaaaaaaaa', { item: CASE_ID, verdict: 'fail', sessions: { 'dut0.txt': 'dut0.txt' } }), caseIds: ids, sessionTexts: sess(sessionText), logText: null, logPath: null, priorPlan: plan })!;
+  const [s1, s2, s3, s4, s5] = ev.stepExcerpts;
+  assert.ok(s1!.found && s1!.excerpt?.includes('pool addr = 192.0.2.10'), 'step 1 matches -t pool, never -t member');
+  assert.ok(s2!.found && s2!.excerpt?.includes('member target = gw.example.test'), 'step 2 matches -t member, never -t pool');
+  assert.ok(s3!.found && s3!.excerpt?.includes('KEY2 active'), 'step 3 handles terminal $ redraw preserving KEY2 token');
+  assert.ok(s4!.found && s4!.excerpt?.includes('first check: sync pending'), 'first duplicate occurrence binds to step 4');
+  assert.ok(s5!.found && s5!.excerpt?.includes('second check: sync done'), 'second duplicate occurrence binds to step 5');
 
-  const s1 = ev.stepExcerpts.find((s) => s.stepIndex === 1)!;
-  const s2 = ev.stepExcerpts.find((s) => s.stepIndex === 2)!;
-  const s3 = ev.stepExcerpts.find((s) => s.stepIndex === 3)!;
-  const s4 = ev.stepExcerpts.find((s) => s.stepIndex === 4)!;
-  const s5 = ev.stepExcerpts.find((s) => s.stepIndex === 5)!;
-  assert.ok(s1.found && s1.excerpt?.includes('pool addr = 192.0.2.10'), 'step 1 matches -t pool, never -t member');
-  assert.ok(s2.found && s2.excerpt?.includes('member target = gw.example.test'), 'step 2 matches -t member, never -t pool');
-  assert.ok(s3.found && s3.excerpt?.includes('KEY2 active'), 'step 3 handles terminal $ redraw preserving KEY2 token');
-  assert.ok(s4.found && s4.excerpt?.includes('first check: sync pending'), 'first duplicate occurrence binds to step 4');
-  assert.ok(s5.found && s5.excerpt?.includes('second check: sync done'), 'second duplicate occurrence binds to step 5');
-
-  const ambiguousEv = extractCaseDeviceEvidence({
-    round: 1,
-    returnsIndex: {
-      schema: 'device-returns@1',
-      run: 'run_01aaaaaaaaaaaaaaaaaaaaaaaa',
-      jobs: [{ job: 'e'.repeat(64), verification_run: 'run_01aaaaaaaaaaaaaaaaaaaaaaaa', rows: [{ item: CASE_ID, verdict: 'fail', sessions: { 'dut0.txt': 'dut0.txt' } }] }],
-    },
-    caseIds: ids,
-    sessionTexts: new Map([['dut0.txt', {
-      path: 'dut0.txt',
-      text: `${sessionText}\ndemo#check sync status\nthird check: extra occurrence\ndemo#\n`,
-    }]]),
-    logText: null,
-    logPath: null,
-    priorPlan: plan,
-  })!;
+  const ambiguousEv = extractCaseDeviceEvidence({ round: 1, returnsIndex: returnsDoc('run_01aaaaaaaaaaaaaaaaaaaaaaaa', { item: CASE_ID, verdict: 'fail', sessions: { 'dut0.txt': 'dut0.txt' } }), caseIds: ids, sessionTexts: sess(`${sessionText}\ndemo#check sync status\nthird check: extra occurrence\ndemo#\n`), logText: null, logPath: null, priorPlan: plan })!;
   const amb4 = ambiguousEv.stepExcerpts.find((s) => s.stepIndex === 4)!;
   assert.equal(amb4.found, false);
   assert.equal(amb4.ambiguous, true);
@@ -458,56 +378,17 @@ test('D2 & Section 6: short missing steps cite not-found (not 12,000 truncation)
   const ids = buildCaseIdSet(CASE_ID);
   const plan = parsePriorPlanSnapshot(makePlan(CASE_ID, 'widget setup-early', 'show widget summary', 'ok'), ids);
   const shortSession = 'demo#show widget summary\nStatus: active\ndemo#\n';
+  const rDoc = returnsDoc('run_01aaaaaaaaaaaaaaaaaaaaaaaa', { item: CASE_ID, verdict: 'fail', sessions: { 'dut0.txt': 'dut0.txt' } });
+  const shortEv = extractCaseDeviceEvidence({ round: 1, returnsIndex: rDoc, caseIds: ids, sessionTexts: sess(shortSession), logText: null, logPath: null, priorPlan: plan })!;
+  assert.equal(shortEv.stepExcerpts[0]!.found, false);
+  assert.equal(shortEv.stepExcerpts[0]!.missingNotice, MISSING_STEP_NOT_FOUND_MSG);
 
-  const shortEv = extractCaseDeviceEvidence({
-    round: 1,
-    returnsIndex: {
-      schema: 'device-returns@1',
-      run: 'run_01aaaaaaaaaaaaaaaaaaaaaaaa',
-      jobs: [{ job: 'e'.repeat(64), verification_run: 'run_01aaaaaaaaaaaaaaaaaaaaaaaa', rows: [{ item: CASE_ID, verdict: 'fail', sessions: { 'dut0.txt': 'dut0.txt' } }] }],
-    },
-    caseIds: ids,
-    sessionTexts: new Map([['dut0.txt', { path: 'dut0.txt', text: shortSession }]]),
-    logText: null,
-    logPath: null,
-    priorPlan: plan,
-  })!;
-  const earlyMissing = shortEv.stepExcerpts.find((s) => s.commandText === 'widget setup-early')!;
-  assert.equal(earlyMissing.found, false);
-  assert.equal(earlyMissing.missingNotice, MISSING_STEP_NOT_FOUND_MSG);
-
-  const near12kBody = Array.from({ length: 505 }, (_, i) => `demo#noise line ${String(i).padStart(3, '0')} ok`).join('\n')
-    + '\ndemo#show widget summary\nStatus: fail\ndemo#\n';
+  const near12kBody = Array.from({ length: 505 }, (_, i) => `demo#noise line ${String(i).padStart(3, '0')} ok`).join('\n') + '\ndemo#show widget summary\nStatus: fail\ndemo#\n';
   assert.ok(near12kBody.length >= 11_000 && near12kBody.length < 12_000);
-  const nearEv = extractCaseDeviceEvidence({
-    round: 1,
-    returnsIndex: {
-      schema: 'device-returns@1',
-      run: 'run_01aaaaaaaaaaaaaaaaaaaaaaaa',
-      jobs: [{ job: 'e'.repeat(64), verification_run: 'run_01aaaaaaaaaaaaaaaaaaaaaaaa', rows: [{ item: CASE_ID, verdict: 'fail', sessions: { 'dut0.txt': 'dut0.txt' } }] }],
-    },
-    caseIds: ids,
-    sessionTexts: new Map([['dut0.txt', { path: 'dut0.txt', text: near12kBody }]]),
-    logText: null,
-    logPath: null,
-    priorPlan: plan,
-  })!;
-  const nearMissing = nearEv.stepExcerpts.find((s) => s.commandText === 'widget setup-early')!;
-  assert.equal(nearMissing.missingNotice, MISSING_STEP_TRUNCATION_MSG);
+  const nearEv = extractCaseDeviceEvidence({ round: 1, returnsIndex: rDoc, caseIds: ids, sessionTexts: sess(near12kBody), logText: null, logPath: null, priorPlan: plan })!;
+  assert.equal(nearEv.stepExcerpts[0]!.missingNotice, MISSING_STEP_TRUNCATION_MSG);
 
-  assert.throws(() => extractCaseDeviceEvidence({
-    round: 1,
-    returnsIndex: {
-      schema: 'device-returns@1',
-      run: 'run_01bbbbbbbbbbbbbbbbbbbbbbbb',
-      jobs: [{ job: 'e'.repeat(64), verification_run: 'run_01bbbbbbbbbbbbbbbbbbbbbbbb', rows: [{ item: CASE_ID, verdict: 'fail', sessions: { 'dut0.txt': 'dut0.txt' } }] }],
-    },
-    caseIds: ids,
-    sessionTexts: new Map([['dut0.txt', { path: 'dut0.txt', text: 'demo#unrelated cmd\nok\ndemo#\n' }]]),
-    logText: null,
-    logPath: null,
-    priorPlan: plan,
-  }), /不属于同一次运行/);
+  assert.throws(() => extractCaseDeviceEvidence({ round: 1, returnsIndex: returnsDoc('run_01bbbbbbbbbbbbbbbbbbbbbbbb', { item: CASE_ID, verdict: 'fail', sessions: { 'dut0.txt': 'dut0.txt' } }), caseIds: ids, sessionTexts: sess('demo#unrelated cmd\nok\ndemo#\n'), logText: null, logPath: null, priorPlan: plan }), /不属于同一次运行/);
 });
 
 test('the commands a runner types by itself, a mode switch or one its log shows outside the steps, do not make a session look like another run\'s', () => {
@@ -572,104 +453,26 @@ test('D5 & D6: error words in benign free text never trigger a false streak, nor
   const ids = buildCaseIdSet(CASE_ID);
   const plan = parsePriorPlanSnapshot(makePlan(CASE_ID, 'widget on', 'show widget query', 'NO_ERROR'), ids);
 
-  const mkReturns = (runId: string) => ({
-    schema: 'device-returns@1',
-    run: runId,
-    jobs: [{ job: 'f'.repeat(64), verification_run: runId, rows: [{ item: CASE_ID, verdict: 'fail', sessions: { 'dut0.txt': 'dut0.txt' }, log: 'log.txt' }] }],
-  });
-
-  const benignEv = extractCaseDeviceEvidence({
-    round: 1,
-    returnsIndex: mkReturns('run_01aaaaaaaaaaaaaaaaaaaaaaaa'),
-    caseIds: ids,
-    sessionTexts: new Map([['dut0.txt', { path: 'dut0.txt', text: 'demo#show widget query\n;; widget status: NO_ERROR, id: 1001\ndemo#\n' }]]),
-    logText: 'dispatched show widget query\n;; widget reply: kind QUERY, status: NO_ERROR, id: 49684, no error found\n',
-    logPath: 'log.txt',
-    priorPlan: plan,
-  })!;
+  const benignEv = extractCaseDeviceEvidence({ round: 1, returnsIndex: returnsDoc('run_01aaaaaaaaaaaaaaaaaaaaaaaa', { item: CASE_ID, verdict: 'fail', sessions: { 'dut0.txt': 'dut0.txt' }, log: 'log.txt' }), caseIds: ids, sessionTexts: sess('demo#show widget query\n;; widget status: NO_ERROR, id: 1001\ndemo#\n'), logText: 'dispatched show widget query\n;; widget reply: kind QUERY, status: NO_ERROR, id: 49684, no error found\n', logPath: 'log.txt', priorPlan: plan })!;
   assert.deepEqual(benignEv.anomalyLines, []);
   assert.deepEqual(benignEv.errorSignatures, ['device_verdict:fail']);
-  const falseStreakCheck = analyzeRoundHistory({
-    currentRound: 3,
-    rounds: [
-      { round: 1, plan, deviceEvidence: benignEv, gateRefusals: [], attribution: null, errorSignatures: benignEv.errorSignatures },
-      { round: 2, plan, deviceEvidence: benignEv, gateRefusals: [], attribution: null, errorSignatures: benignEv.errorSignatures },
-    ],
-  });
+  const falseStreakCheck = analyzeRoundHistory({ currentRound: 3, rounds: [{ round: 1, plan, deviceEvidence: benignEv, gateRefusals: [], attribution: null, errorSignatures: benignEv.errorSignatures }, { round: 2, plan, deviceEvidence: benignEv, gateRefusals: [], attribution: null, errorSignatures: benignEv.errorSignatures }] });
   assert.equal(falseStreakCheck.consecutiveSameError, 1);
   assert.equal(falseStreakCheck.varyFormRequired, false);
 
-  const evR1 = extractCaseDeviceEvidence({
-    round: 1,
-    returnsIndex: mkReturns('run_01aaaaaaaaaaaaaaaaaaaaaaaa'),
-    caseIds: ids,
-    sessionTexts: new Map([['dut0.txt', { path: 'dut0.txt', text: 'demo#show widget query\nfailed\ndemo#\n' }]]),
-    logText: '#### Fail Num 1: assert expect failed at Mon Nov 14 15:00:01 2026 id: 49684 rc=0x1a2b\n',
-    logPath: 'log.txt',
-    priorPlan: plan,
-  })!;
-  const evR2 = extractCaseDeviceEvidence({
-    round: 2,
-    returnsIndex: mkReturns('run_01bbbbbbbbbbbbbbbbbbbbbbbb'),
-    caseIds: ids,
-    sessionTexts: new Map([['dut0.txt', { path: 'dut0.txt', text: 'demo#show widget query\nfailed\ndemo#\n' }]]),
-    logText: '#### Fail Num 2: assert expect failed at Mon Nov 14 15:08:19 2026 id: 51209 rc=0x1a2b\n',
-    logPath: 'log.txt',
-    priorPlan: plan,
-  })!;
+  const evR1 = extractCaseDeviceEvidence({ round: 1, returnsIndex: returnsDoc('run_01aaaaaaaaaaaaaaaaaaaaaaaa', { item: CASE_ID, verdict: 'fail', sessions: { 'dut0.txt': 'dut0.txt' }, log: 'log.txt' }), caseIds: ids, sessionTexts: sess('demo#show widget query\nfailed\ndemo#\n'), logText: '#### Fail Num 1: assert expect failed at Mon Nov 14 15:00:01 2026 id: 49684 rc=0x1a2b\n', logPath: 'log.txt', priorPlan: plan })!;
+  const evR2 = extractCaseDeviceEvidence({ round: 2, returnsIndex: returnsDoc('run_01bbbbbbbbbbbbbbbbbbbbbbbb', { item: CASE_ID, verdict: 'fail', sessions: { 'dut0.txt': 'dut0.txt' }, log: 'log.txt' }), caseIds: ids, sessionTexts: sess('demo#show widget query\nfailed\ndemo#\n'), logText: '#### Fail Num 2: assert expect failed at Mon Nov 14 15:08:19 2026 id: 51209 rc=0x1a2b\n', logPath: 'log.txt', priorPlan: plan })!;
   assert.equal(evR1.errorSignatures.length, 1);
   assert.deepEqual(evR1.errorSignatures, evR2.errorSignatures);
 
-  const streak = analyzeRoundHistory({
-    currentRound: 3,
-    rounds: [
-      { round: 1, plan, deviceEvidence: evR1, gateRefusals: [], attribution: null, errorSignatures: evR1.errorSignatures },
-      { round: 2, plan, deviceEvidence: evR2, gateRefusals: [], attribution: null, errorSignatures: evR2.errorSignatures },
-    ],
-  });
+  const streak = analyzeRoundHistory({ currentRound: 3, rounds: [{ round: 1, plan, deviceEvidence: evR1, gateRefusals: [], attribution: null, errorSignatures: evR1.errorSignatures }, { round: 2, plan, deviceEvidence: evR2, gateRefusals: [], attribution: null, errorSignatures: evR2.errorSignatures }] });
   assert.equal(streak.consecutiveSameError, 2);
   assert.equal(streak.varyFormRequired, false);
 
-  const streakFrozen = analyzeRoundHistory({
-    currentRound: 3,
-    rounds: [
-      { round: 1, plan, deviceEvidence: evR1, gateRefusals: [], attribution: null, errorSignatures: evR1.errorSignatures },
-      {
-        round: 2,
-        plan,
-        deviceEvidence: evR2,
-        gateRefusals: [],
-        attribution: {
-          round: 2,
-          roundRecorded: true,
-          sourceFile: 'attr-r2.json',
-          disposition: 'frozen',
-          confidence: 'hypothesis',
-          judged: '归因已冻结，需更换做法',
-          remedy: '更换命令形态',
-          evidenceQuotes: [],
-        },
-        errorSignatures: evR2.errorSignatures,
-      },
-    ],
-  });
+  const streakFrozen = analyzeRoundHistory({ currentRound: 3, rounds: [{ round: 1, plan, deviceEvidence: evR1, gateRefusals: [], attribution: null, errorSignatures: evR1.errorSignatures }, { round: 2, plan, deviceEvidence: evR2, gateRefusals: [], attribution: { round: 2, roundRecorded: true, sourceFile: 'attr-r2.json', disposition: 'frozen', confidence: 'hypothesis', judged: '归因已冻结，需更换做法', remedy: '更换命令形态', evidenceQuotes: [] }, errorSignatures: evR2.errorSignatures }] });
   assert.equal(streakFrozen.varyFormRequired, true);
 
-  const mdUnrecorded = renderPriorRoundsMarkdown({
-    caseRef: CASE_ID,
-    currentRound: 2,
-    rounds: [],
-    streak: analyzeRoundHistory({ currentRound: 2, rounds: [] }),
-    unrecordedAttribution: {
-      round: null,
-      roundRecorded: false,
-      sourceFile: 'notes.json',
-      confidence: 'hypothesis',
-      judged: '未记录轮次的分析',
-      remedy: '补查接口状态',
-      evidenceQuotes: [],
-    },
-  });
+  const mdUnrecorded = renderPriorRoundsMarkdown({ caseRef: CASE_ID, currentRound: 2, rounds: [], streak: analyzeRoundHistory({ currentRound: 2, rounds: [] }), unrecordedAttribution: { round: null, roundRecorded: false, sourceFile: 'notes.json', confidence: 'hypothesis', judged: '未记录轮次的分析', remedy: '补查接口状态', evidenceQuotes: [] } });
   assert.ok(mdUnrecorded.includes('最近一次失败分析（轮次未记录）'));
   assert.ok(!mdUnrecorded.includes('第 1 轮失败分析'));
   assert.ok(!mdUnrecorded.includes('上一轮（第 1 轮）'));
@@ -719,32 +522,7 @@ test('N1: horizontal-scroll \\x08/$ redraws match >=220-char commands and keep r
   const plan = parsePriorPlanSnapshot(makePlan(CASE_ID, cmdOne, cmdTwo, 'TWO succeeded'), ids);
   assert.ok(plan);
 
-  const returnsIndex = {
-    schema: 'device-returns@1',
-    run: 'run_01bbbbbbbbbbbbbbbbbbbbbbbb',
-    jobs: [
-      {
-        job: 'd'.repeat(64),
-        verification_run: 'run_01bbbbbbbbbbbbbbbbbbbbbbbb',
-        rows: [
-          {
-            item: CASE_ID,
-            verdict: 'fail',
-            runner_verdict: 'fail',
-            sessions: { 'dut0.log': 'd'.repeat(12) + `/cases/${CASE_ID}/dut0.log` },
-          },
-        ],
-      },
-    ],
-  };
-
-  const evidence = extractCaseDeviceEvidence({
-    round: 1,
-    returnsIndex,
-    caseIds: ids,
-    sessionTexts: new Map([['dut0.log', { path: 'dut0.log', text: session }]]),
-    priorPlan: plan,
-  })!;
+  const evidence = extractCaseDeviceEvidence({ round: 1, returnsIndex: returnsDoc('run_01bbbbbbbbbbbbbbbbbbbbbbbb', { item: CASE_ID, verdict: 'fail', runner_verdict: 'fail', sessions: { 'dut0.log': 'd'.repeat(12) + `/cases/${CASE_ID}/dut0.log` } }), caseIds: ids, sessionTexts: sess(session, 'dut0.log'), priorPlan: plan })!;
 
   assert.ok(evidence);
   assert.equal(evidence.stepExcerpts.length, 2);
@@ -764,60 +542,13 @@ test('N2: MISSING_STEP_TRUNCATION_MSG only triggers before first retained anchor
   const cmd1 = 'configure missing-pre-anchor step alpha';
   const cmd2 = 'show retained-middle status';
   const cmd3 = 'show missing-post-anchor status';
-  const plan = {
-    item: CASE_ID,
-    handling: 'handled',
-    slots: {
-      plan: [
-        {
-          text: 'N2 test',
-          quotes: [{ reference: 'src:' + '2'.repeat(64) + '/kityminder@1/n/e1', text: 'synth' }],
-          data: {
-            bucket: 'bed-a',
-            blocks: [],
-            replacements: [],
-            steps: [
-              { object: 'dut0', method: 'exec', args: [cmd1], keywords: {} },
-              { object: 'dut0', method: 'exec', args: [cmd2], keywords: {} },
-              { object: 'dut0', method: 'exec', args: [cmd3], keywords: {} },
-            ],
-            expects: [{ text: 'ok', after: 3 }],
-          },
-        },
-      ],
-    },
-  };
+  const plan = { item: CASE_ID, handling: 'handled', slots: { plan: [{ text: 'N2 test', quotes: [{ reference: 'src:' + '2'.repeat(64) + '/kityminder@1/n/e1', text: 'synth' }], data: { bucket: 'bed-a', blocks: [], replacements: [], steps: [cmd1, cmd2, cmd3].map((c) => ({ object: 'dut0', method: 'exec', args: [c], keywords: {} })), expects: [{ text: 'ok', after: 3 }] } }] } };
   const snapshot = parsePriorPlanSnapshot(plan, ids);
   assert.ok(snapshot);
 
   const filler = 'R'.repeat(11_400);
   const longSession = `${filler}\nDut0#${cmd2}\nok-middle\nDut0#`;
-  const returnsIndex = {
-    schema: 'device-returns@1',
-    run: 'run_01cccccccccccccccccccccccc',
-    jobs: [
-      {
-        job: 'e'.repeat(64),
-        verification_run: 'run_01cccccccccccccccccccccccc',
-        rows: [
-          {
-            item: CASE_ID,
-            verdict: 'fail',
-            runner_verdict: 'fail',
-            sessions: { 'dut0.log': 'e'.repeat(12) + `/cases/${CASE_ID}/dut0.log` },
-          },
-        ],
-      },
-    ],
-  };
-
-  const ev = extractCaseDeviceEvidence({
-    round: 1,
-    returnsIndex,
-    caseIds: ids,
-    sessionTexts: new Map([['dut0.log', { path: 'dut0.log', text: longSession }]]),
-    priorPlan: snapshot,
-  })!;
+  const ev = extractCaseDeviceEvidence({ round: 1, returnsIndex: returnsDoc('run_01cccccccccccccccccccccccc', { item: CASE_ID, verdict: 'fail', runner_verdict: 'fail', sessions: { 'dut0.log': 'e'.repeat(12) + `/cases/${CASE_ID}/dut0.log` } }), caseIds: ids, sessionTexts: sess(longSession, 'dut0.log'), priorPlan: snapshot })!;
 
   assert.ok(ev);
   assert.ok((ev.sessionLengths['dut0.log'] ?? 0) >= 11_000);
@@ -1029,9 +760,9 @@ test('a round whose dispatch did not reach the case is no device error: it makes
   const ids = buildCaseIdSet(CASE_ID);
   const reason = '同一份自动化用例 Excel 中排在前面的原始用例 990000000000000300 合成用例 300 在第 9 步出现异常，运行器中止了整本，本条没有在设备上执行';
   const next_action = '修正前一条后重新上机；本次不算本条的一次上机';
-  const returnsIndex = { schema: 'device-returns@1', run: 'run_01aaaaaaaaaaaaaaaaaaaaaaaa', jobs: [{ job: 'j'.repeat(64), verification_run: 'run_01aaaaaaaaaaaaaaaaaaaaaaaa', rows: [{ item: CASE_ID, verdict: 'not_run', not_executed: { reason, next_action, aborted_by: { item: '990000000000000300', step: 9 } }, log: null, sessions: {} }] }] };
+  const returnsIndex = { schema: 'device-returns@1', run: 'run_01aaaaaaaaaaaaaaaaaaaaaaaa', jobs: [{ job: 'j'.repeat(64), verification_run: 'run_01aaaaaaaaaaaaaaaaaaaaaaaa', rows: [{ item: CASE_ID, verdict: 'none', not_executed: { reason, next_action, aborted_by: { item: '990000000000000300', step: 9 } }, log: null, sessions: {} }] }] };
   const ev = extractCaseDeviceEvidence({ round: 1, returnsIndex, caseIds: ids, sessionTexts: new Map(), logText: null, logPath: null })!;
-  assert.deepEqual(ev.errorSignatures, [], 'no device_verdict:not_run for a case the device never saw');
+  assert.deepEqual(ev.errorSignatures, [], 'no device_verdict:none for a case the device never saw');
   assert.deepEqual(ev.notExecuted, { reason, next_action });
   const rounds = [{ round: 1, deviceEvidence: ev, gateRefusals: [], acceptedNotices: [], attribution: null, errorSignatures: [...ev.errorSignatures] }];
   const streak = analyzeRoundHistory({ currentRound: 2, rounds });

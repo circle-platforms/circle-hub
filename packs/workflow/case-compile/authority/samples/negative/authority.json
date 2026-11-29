@@ -15,7 +15,7 @@
   },
   "expect": [
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "tier": "blocking",
       "code": "recompose-authority.identity_invalid"
     }

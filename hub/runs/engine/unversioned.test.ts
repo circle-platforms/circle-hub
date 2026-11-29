@@ -30,12 +30,12 @@ test('start locks the product-wide root and boundary accepts exactly the locked 
   assert.match(scopeProblem(parseReference(`tree:${'d'.repeat(64)}/docs`),scope)!,/锁定/);
   const submitted = await h.service.submitResult(h.alice,{
     run:answer.run.run,model:'synthetic@1',items:answer.run.items.map(item=>({item:item.id,handling:'handled',context:'f'.repeat(64),slots:{findings:item.id===ITEM.c1?[{text:'合成发现',code:'edge_case_gap',rank:'major',quotes:[{reference:`tree:${root}/docs`,text:'合成用例'}],data:{expected_quote:{reference:`tree:${root}/docs`,text:'合成用例'}}}]:[]}})),
-    cross_item:[{nature:'judgment',statement:'一般',grounds:[],code:'draft_level',rank:'P4'}],
+    cross_item:[{epistemic:'model_judgment',statement:'一般',grounds:[],code:'draft_level',rank:'P4'}],
   },h.call());
   assert.equal(submitted.acceptance,'accepted',JSON.stringify(submitted.errors));
   assert.equal(submitted.result?.locks.unversioned_root,root);
   const findings=Object.values(submitted.result!.partitions).flat().find(i=>i.item===ITEM.c1)!.requirements.find(r=>r.requirement==='findings')!;
-  assert.equal(findings.claims.filter(c=>c.statement.verdict==='support'&&c.statement.text.includes('逐字一致')).length,2,JSON.stringify(findings));
+  assert.equal(findings.claims.filter(c=>c.statement.verdict==='pass'&&c.statement.text.includes('逐字一致')).length,2,JSON.stringify(findings));
   const successor = await h.service.startRun(h.alice,{pack:'toy-review',product:'Meadow',version:'10.6',inputs:{map:{reference:map}},predecessor:answer.run.run},h.call());
   assert.ok(successor.run);
   assert.ok(successor.run.items.find(i=>i.id===ITEM.c1)?.reuse,'unchanged product-wide evidence is reusable');

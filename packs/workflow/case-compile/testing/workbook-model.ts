@@ -5,7 +5,7 @@ import { readWorkbookModel, type WorkbookModel } from '../functions/generated/sk
 import { zipStore } from '../functions/generated/skills/runner-workbook/workbook-writer/zip-store.ts';
 import { generateWorkbook, GENERATOR } from '../functions/generate.ts';
 import { generationFixture } from './workbook.ts';
-import { CONTRACT_DOC, PROFILE_DOC, MANIFEST_DOC, subjectOf } from '../functions/test-support.ts';
+import { MANIFEST_DOC, subjectOf } from '../functions/test-support.ts';
 import { createHash } from 'node:crypto';
 export const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 export function coreModel(bytes: Uint8Array): WorkbookModel {
@@ -18,6 +18,6 @@ export function changedWorkbook(edit: (parts: Map<string, string>) => void): Uin
   edit(parts); return zipStore([...parts].map(([name, text]) => ({ name, bytes: Buffer.from(text, 'utf8') })));
 }
 export function workbookCheckInput(bytes = generateWorkbook(generationFixture())) {
-  const recipe = generationFixture(); const base = subjectOf(recipe.slots).subject;
-  return { subject: { ...base, fields: recipe.fields, contract: CONTRACT_DOC, profile: PROFILE_DOC, manifest: MANIFEST_DOC, manifest_sha256: digest(Buffer.from(JSON.stringify(MANIFEST_DOC))), generation: { plan_run: recipe.plan_run, build: recipe.build, generator: GENERATOR }, workbook: { model: coreModel(bytes), sha256: digest(bytes) } } };
+  const recipe = generationFixture(); const { subject: base, objects } = subjectOf(recipe.slots);
+  return { subject: { ...base, fields: recipe.fields, manifest_sha256: digest(Buffer.from(JSON.stringify(MANIFEST_DOC))), generation: { plan_run: recipe.plan_run, build: recipe.build, generator: GENERATOR }, workbook: { model: coreModel(bytes), sha256: digest(bytes) } }, objects };
 }

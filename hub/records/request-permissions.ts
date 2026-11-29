@@ -4,6 +4,7 @@ import { TeamId } from '../../contracts/api.ts';
 import { PackId } from '../../contracts/src/common.ts';
 import { isPermissionRole } from '../../contracts/generated/vocabulary.ts';
 import { step } from './trace-usage.ts';
+import { isAdmin } from './permissions.ts';
 import type { AuthorizationBody, AuthorizationRecord, Principal, User, Transaction } from './api.ts';
 import { iso, type Database } from './db.ts';
 import { digestOf } from './digest.ts';
@@ -47,7 +48,9 @@ export class RequestPermissions {
   }
   canUseResource(resource: string): boolean {
     if (!this.user || this.user.disabled || this.user.deleted_at) return false;
-    return [this.user.id,...this.teams(),'*'].some(subject => subject !== this.user!.id && this.enabled(this.latest('resource_assign',subject,resource)));
+    // Administrators read enabled shared business-system resources by default (R01 R[2], R[13]); environments still use canUseEnvironment.
+    if (isAdmin(this.user)) return true;
+    return [...this.teams(), '*'].some((subject) => this.enabled(this.latest('resource_assign', subject, resource)));
   }
   shared(object: string, expectedPack?: string): boolean {
     if (!this.user || this.user.disabled) return false;
@@ -127,8 +130,9 @@ export async function capturePermissionSnapshots(db: Database, userIds: readonly
   }
   return snapshots;
 }
-export async function captureRequestPermissions(db: Database, principal: Principal, at: Date, tx?: Transaction): Promise<RequestPermissions> {
-  return (await capturePermissionSnapshots(db,[principal.id],at,tx)).get(principal.id)!;
+export async function captureRequestPermissions(db: Database, principal: Principal | string, at: Date, tx?: Transaction): Promise<RequestPermissions> {
+  const id = typeof principal === 'string' ? principal : principal.id;
+  return (await capturePermissionSnapshots(db, [id], at, tx)).get(id)!;
 }
 
 /** Keep a snapshot only for the request; detached background work reverts to current permissions after it ends. */

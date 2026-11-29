@@ -58,7 +58,7 @@ test('intent storage failure rolls back the business key and never submits', asy
 test('plan_run must equal the verification predecessor and cannot be omitted', async t => {
   for (const value of [undefined, 'run_0123456789abcdefghjkmnpqrs']) {
     const c = await setup(); t.after(() => c.close());
-    const proof = c.detail.latest!.result.partitions.delivered[0].requirements[0].claims[0].statement.data as any;
+    const proof = c.detail.latest!.result.partitions.accepted[0].requirements[0].claims[0].statement.data as any;
     proof.plan_run = value;
     assert.equal((await c.service.dispatch(c.admin,c.run,c.executor.id)).outcome,'not_dispatched');
     assert.equal(c.calls.includes('send_blob'), false);
@@ -88,9 +88,9 @@ test('dispatch uses the latest accepted validation without relabeling an unrelat
 
 test('proof selects the declared function and ignores catalog and quote facts in the same requirement', async t => {
   const c = await setup(); t.after(() => c.close());
-  const row = c.detail.latest!.result.partitions.delivered[0].requirements[0];
+  const row = c.detail.latest!.result.partitions.accepted[0].requirements[0];
   const proof = row.claims[0];
-  for (const id of ['catalog@1', 'quote@1']) row.claims.push({ ...structuredClone(proof), warrant: { ...proof.warrant, id }, statement: { verdict: 'support', text: '合成独立核对事实', data: { other: id } } });
+  for (const id of ['catalog@1', 'quote@1']) row.claims.push({ ...structuredClone(proof), warrant: { ...proof.warrant, id }, statement: { verdict: 'pass', text: '合成独立核对事实', data: { other: id } } });
   assert.equal((await c.service.dispatch(c.admin, c.run, c.executor.id)).outcome, 'effective');
   assert.equal(c.calls.filter(name => name === 'send_blob').length, 1);
 });
@@ -98,7 +98,7 @@ test('proof selects the declared function and ignores catalog and quote facts in
 
 test('a different function cannot substitute for the declared verification function', async t => {
   const c = await setup(); t.after(() => c.close());
-  c.detail.latest!.result.partitions.delivered[0].requirements[0].claims[0].warrant.id = 'synthetic.other@1';
+  c.detail.latest!.result.partitions.accepted[0].requirements[0].claims[0].warrant.id = 'synthetic.other@1';
   assert.equal((await c.service.dispatch(c.admin,c.run,c.executor.id)).outcome,'not_dispatched');
   assert.equal(c.calls.includes('send_blob'), false);
 });
@@ -106,8 +106,77 @@ test('a different function cannot substitute for the declared verification funct
 test('verification support expiring during prechecks is rechecked before committing any intent',async t=>{
   let c:Awaited<ReturnType<typeof setup>>;
   c=await setup({alter:(name,value)=>{if(name==='inspect_slot')c.clock.ms+=2000;return value;}});t.after(()=>c.close());
-  c.detail.latest!.result.partitions.delivered[0].requirements[0].claims[0].validity.expires_at=new Date(c.clock.ms+1000).toISOString();
+  c.detail.latest!.result.partitions.accepted[0].requirements[0].claims[0].validity.expires_at=new Date(c.clock.ms+1000).toISOString();
   const state=await c.service.dispatch(c.admin,c.run,c.executor.id);
   assert.equal(state.outcome,'not_dispatched');assert.equal(c.calls.filter(n=>n==='send_blob').length,0);
   assert.equal((await c.service.journal.events(state.job)).some(e=>e.body.detail.phase==='intent'),false);
+});
+
+test('dispatch runs extra prechecks and device probes even when gateway conditions fail', async t => {
+  const c = await setup({
+    mode: 'seats',
+    lockedBuild: 'synthetic-build',
+    extraTools: ['peek_extra'],
+    alter: (name, value) => name === 'inspect_bound_seat' && String(value.output).startsWith('version:') ? { output: 'version: wrong-build' } : name === 'peek_extra' ? { ready: false } : value,
+  });
+  t.after(() => c.close());
+  await c.registry.update(c.admin, c.executor.id, {
+    ...c.executor.definition,
+    allowed_tools: [...c.executor.definition.allowed_tools, 'peek_extra'],
+    precheck_reads: [{ tool: 'peek_extra', arguments: {}, conditions: [{ pointer: '/ready', equals: true }] }],
+  });
+  await c.freezeExecutor();
+  const state = await c.service.dispatch(c.admin, c.run, c.executor.id);
+  assert.equal(state.outcome, 'not_dispatched');
+  assert.equal(state.frozen, false);
+  assert.deepEqual(state.failed_conditions, [{ pointer: '/seats', operator: 'at_least' }, { pointer: '/ready', operator: 'equals' }]);
+  assert.deepEqual(state.failed_checks?.filter(x => x.seat).map(x => [x.seat, x.check]), [['synthetic-0', 'version'], ['synthetic-1', 'version']]);
+  assert.ok(c.calls.includes('peek_extra') && c.calls.includes('inspect_bound_seat') && c.calls.includes('close_slot'));
+  assert.equal(c.calls.includes('send_blob'), false);
+});
+
+test('a lost submit reply reconciles via status and result without resending only when request_id and result_ownership are certified', async t => {
+  const unowned = await setup({ mode: 'disconnect-once' });
+  t.after(() => unowned.close());
+  const { reconciliation: _r0, ...unownedDef } = unowned.executor.definition;
+  await unowned.registry.update(unowned.admin, unowned.executor.id, {
+    ...unownedDef,
+    result: { ...unowned.executor.definition.result, request_id: '/request' },
+  });
+  await unowned.freezeExecutor();
+  const frozen = await unowned.service.dispatch(unowned.admin, unowned.run, unowned.executor.id);
+  assert.equal(frozen.outcome, 'unknown');
+  assert.equal(frozen.frozen, true);
+  assert.equal(unowned.calls.filter(n => n === 'send_blob').length, 1);
+
+  const c = await setup({
+    mode: 'disconnect-once',
+    alter: (name, value) => name === 'read_blob' ? { ...value, ownership: 'staging_directory' } : value,
+  });
+  t.after(() => c.close());
+  const certification = await c.kit.artifacts.ingest({
+    bytes: Buffer.from('synthetic ownership certification'),
+    mediaType: 'text/plain',
+    origin: { upload: { session: 'synthetic' } },
+    author: { user: c.admin.id },
+    provenanceType: 'declared',
+    visibility: { readers: [c.admin.id], admins: true, packs: [], shareable: false },
+  });
+  const { reconciliation: _reconcile, ...withoutQuery } = c.executor.definition;
+  await c.registry.update(c.admin, c.executor.id, {
+    ...withoutQuery,
+    premises: { result_ownership: { version: '1', evidence: [`src:${certification.body.sha256}`] } },
+    result: {
+      ...c.executor.definition.result,
+      request_id: '/request',
+      ownership: { pointer: '/ownership', value: 'staging_directory', reason: '/ownership_reason' },
+    },
+  });
+  await c.freezeExecutor();
+  const state = await c.service.dispatch(c.admin, c.run, c.executor.id);
+  assert.equal(state.outcome, 'effective');
+  assert.equal(state.frozen, false);
+  assert.equal(c.calls.filter(n => n === 'send_blob').length, 1);
+  const events = await c.service.journal.events(state.job);
+  assert.ok(events.some(e => e.body.detail.phase === 'reconciled' && e.body.detail.reconciled_by === 'result'));
 });

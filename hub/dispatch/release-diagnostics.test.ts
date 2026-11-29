@@ -6,7 +6,7 @@ import {prepareEffectGate} from './effect-gate.ts';
 import {ReleaseDiagnosticError} from './release-diagnostics.ts';
 import {checkEffectBoundary} from './boundary.ts';
 type C=Awaited<ReturnType<typeof setup>>;
-const claim=(c:C)=>c.detail.latest!.result.partitions.delivered[0].requirements[0].claims[0];
+const claim=(c:C)=>c.detail.latest!.result.partitions.accepted[0].requirements[0].claims[0];
 const data=(c:C)=>claim(c).statement.data as any;
 async function changeWorkflow(c:C,change:(value:any)=>void){const current=await c.workflows.byDigest();change(current);c.workflows.byDigest=async()=>current;}
 const cases:Array<[string,(c:C,d:any)=>void|Promise<void>]>=[
@@ -23,17 +23,17 @@ const cases:Array<[string,(c:C,d:any)=>void|Promise<void>]>=[
  ['result.errors',c=>{c.detail.latest!.result.errors.push({code:'SOURCE_UNAVAILABLE',message:'private-source-marker'});}],
  ['result.partitions',c=>{c.detail.latest!.result.partitions.rejected.push({item:'private-source-marker'} as any);}],
  ['run.items',c=>{c.detail.run.items=[];}],
- ['proof.fields.items',c=>{c.detail.run.items.push({...c.detail.run.items[0],id:'other-synthetic'});c.detail.latest!.result.partitions.delivered.push({...c.detail.latest!.result.partitions.delivered[0],item:'other-synthetic'});}],
- ['run.items.dynamic',c=>{c.detail.run.items.push({...c.detail.run.items[0],id:'other-synthetic'});c.detail.latest!.result.partitions.delivered.push({...c.detail.latest!.result.partitions.delivered[0],item:'other-synthetic'});data(c).autoids=[...data(c).autoids,'other-synthetic-id'];return changeWorkflow(c,workflow=>{workflow.requirements[0].layers=[...(workflow.requirements[0].layers??['static']),'dynamic'];workflow.requirements[0].observation='dispatch@1';});}],
- ['result.coverage',c=>{c.detail.latest!.result.partitions.delivered[0].item='other-synthetic';}],
- ['requirements.0',c=>{c.detail.latest!.result.partitions.delivered[0].requirements[0].status='pending';}],
+ ['proof.fields.items',c=>{c.detail.run.items.push({...c.detail.run.items[0],id:'other-synthetic'});c.detail.latest!.result.partitions.accepted.push({...c.detail.latest!.result.partitions.accepted[0],item:'other-synthetic'});}],
+ ['run.items.dynamic',c=>{c.detail.run.items.push({...c.detail.run.items[0],id:'other-synthetic'});c.detail.latest!.result.partitions.accepted.push({...c.detail.latest!.result.partitions.accepted[0],item:'other-synthetic'});data(c).autoids=[...data(c).autoids,'other-synthetic-id'];return changeWorkflow(c,workflow=>{workflow.requirements[0].layers=[...(workflow.requirements[0].layers??['static']),'dynamic'];workflow.requirements[0].observation='dispatch@1';});}],
+ ['result.coverage',c=>{c.detail.latest!.result.partitions.accepted[0].item='other-synthetic';}],
+ ['requirements.0',c=>{c.detail.latest!.result.partitions.accepted[0].requirements[0].status='pending';}],
  ['requirements.1',c=>changeWorkflow(c,workflow=>{workflow.requirements.push({...workflow.requirements[0],key:'synthetic-run',target:'run'});})],
  ['proof.requirement',c=>changeWorkflow(c,workflow=>{workflow.requirements[0].accepted_producer='judgment';})],
- ['proof.claims.nature',c=>{claim(c).qualifier.nature='judgment';}],
+ ['proof.claims.epistemic',c=>{claim(c).qualifier.epistemic='model_judgment';}],
  ['proof.claims.producer',c=>{claim(c).warrant.producer='model';}],
  ['proof.claims.warrant_id',c=>{claim(c).warrant.id='private-source-marker@1';}],
  ['proof.claims.validity',c=>{claim(c).validity.expires_at=c.now().toISOString();}],
- ['proof.claims.consistency',c=>{const second=structuredClone(claim(c));(second.statement.data as any).bed.id='private-source-marker';c.detail.latest!.result.partitions.delivered[0].requirements[0].claims.push(second);}],
+ ['proof.claims.consistency',c=>{const second=structuredClone(claim(c));(second.statement.data as any).bed.id='private-source-marker';c.detail.latest!.result.partitions.accepted[0].requirements[0].claims.push(second);}],
  ['proof.plan_run',c=>{data(c).plan_run='run_'+'1'.repeat(26);}],
  ['proof.fields.sha256',c=>{data(c).sha256='private-source-marker';}],
  ['proof.fields.items',c=>{data(c).autoids=[];}],
@@ -105,8 +105,8 @@ test('each dispatch parameter mismatch and artifact requirement mismatch names i
 test('release inspects missing latest results, undeclared requirements, item states and run-level validity',async t=>{
  const c=await setup();t.after(()=>c.close());const prepared=await gate(c),row=c.effectDocument.effects[0];
  row.release.requirements=['not-declared'];assert.ok((await prepared.inspectRelease(row)).checks.some(check=>check.condition==='release.requirements.0.declared'&&check.satisfied===false));
- row.release.requirements=['workbook_verified'];c.detail.latest!.result.partitions.delivered[0].requirements[0].status='pending';assert.ok((await prepared.inspectRelease(row)).checks.some(check=>check.condition==='release.requirements.0.satisfied'&&check.satisfied===false));
- c.detail.latest!.result.partitions.delivered[0].requirements[0].status='satisfied';
+ row.release.requirements=['workbook_verified'];c.detail.latest!.result.partitions.accepted[0].requirements[0].status='pending';assert.ok((await prepared.inspectRelease(row)).checks.some(check=>check.condition==='release.requirements.0.satisfied'&&check.satisfied===false));
+ c.detail.latest!.result.partitions.accepted[0].requirements[0].status='satisfied';
  const current=await c.workflows.byDigest();current.requirements[0].target='run';// gate froze its own declaration: new gate observes this controlled run-level definition.
  c.workflows.byDigest=async()=>current;const runGate=await gate(c);
  assert.ok((await runGate.inspectRelease(row)).checks.some(check=>check.condition==='release.requirements.0.satisfied'&&check.satisfied===false));
@@ -124,9 +124,9 @@ test('unexpected release exceptions are hashed and the public boundary message s
 test('a verification run of several items releases when the proof names one dispatched id per item',async t=>{
  const c=await setup();t.after(()=>c.close());
  c.detail.run.items.push({...c.detail.run.items[0],id:'other-synthetic'});
- c.detail.latest!.result.partitions.delivered.push({...structuredClone(c.detail.latest!.result.partitions.delivered[0]),item:'other-synthetic'});
+ c.detail.latest!.result.partitions.accepted.push({...structuredClone(c.detail.latest!.result.partitions.accepted[0]),item:'other-synthetic'});
  data(c).autoids=[...data(c).autoids,'other-synthetic-id'];
- for(const item of c.detail.latest!.result.partitions.delivered)(item.requirements[0].claims[0].statement.data as any).autoids=data(c).autoids;
+ for(const item of c.detail.latest!.result.partitions.accepted)(item.requirements[0].claims[0].statement.data as any).autoids=data(c).autoids;
  const result=await inspectInput(c.admin,c.run,c.executor.definition,c.kit,c.runs,c.workflows,c.now());
  assert.ok(result.input,JSON.stringify(result.checks.filter(check=>check.satisfied!==true)));
  assert.deepEqual(result.input!.items,data(c).autoids);

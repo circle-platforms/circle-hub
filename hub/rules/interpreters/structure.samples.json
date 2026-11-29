@@ -215,12 +215,12 @@
       ],
       "expect": [
         {
-          "verdict": "support",
+          "verdict": "pass",
           "item": "doc1:n1",
           "pointer": "/0"
         },
         {
-          "verdict": "support",
+          "verdict": "pass",
           "item": "doc1:n2",
           "pointer": "/1"
         }
@@ -269,10 +269,10 @@
       ],
       "expect": [
         {
-          "verdict": "support"
+          "verdict": "pass"
         },
         {
-          "verdict": "support"
+          "verdict": "pass"
         }
       ]
     },
@@ -305,17 +305,17 @@
       },
       "expect": [
         {
-          "verdict": "support",
+          "verdict": "pass",
           "item": "root",
           "pointer": ""
         },
         {
-          "verdict": "support",
+          "verdict": "pass",
           "item": "c1",
           "pointer": "/children/0"
         },
         {
-          "verdict": "support",
+          "verdict": "pass",
           "item": "g2",
           "pointer": "/children/1"
         }
@@ -355,11 +355,11 @@
       ],
       "expect": [
         {
-          "verdict": "support",
+          "verdict": "pass",
           "item": "a"
         },
         {
-          "verdict": "support",
+          "verdict": "pass",
           "item": "b"
         }
       ]
@@ -391,7 +391,7 @@
       ],
       "expect": [
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "core.structure.required_empty",
           "item": "doc1:n1",
           "pointer": "/0/fields/title",
@@ -422,7 +422,7 @@
       ],
       "expect": [
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "core.structure.required_empty",
           "pointer": "/0/fields/priority",
           "data": {
@@ -456,7 +456,7 @@
       ],
       "expect": [
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "core.structure.type_mismatch",
           "pointer": "/0/fields/priority",
           "data": {
@@ -491,7 +491,7 @@
       ],
       "expect": [
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "core.structure.type_mismatch",
           "pointer": "/0/fields/priority",
           "data": {
@@ -524,7 +524,7 @@
       ],
       "expect": [
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "core.structure.required_empty",
           "pointer": "/0/fields/tags"
         }
@@ -556,7 +556,7 @@
       ],
       "expect": [
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "core.structure.cardinality",
           "pointer": "/0/fields/expected",
           "data": {
@@ -590,7 +590,7 @@
       ],
       "expect": [
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "core.structure.required_empty",
           "pointer": "/0/fields/expected/0"
         }
@@ -657,7 +657,7 @@
       ],
       "expect": [
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "core.structure.duplicate_key",
           "item": "doc1:n1",
           "pointer": "/0/fields/title",
@@ -668,7 +668,7 @@
           }
         },
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "core.structure.duplicate_key",
           "item": "doc1:n2",
           "pointer": "/1/fields/title",
@@ -679,7 +679,7 @@
           }
         },
         {
-          "verdict": "support",
+          "verdict": "pass",
           "item": "doc1:n3"
         }
       ]
@@ -713,11 +713,11 @@
       },
       "expect": [
         {
-          "verdict": "support",
+          "verdict": "pass",
           "item": "root"
         },
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "core.structure.cardinality",
           "item": "c1",
           "pointer": "/children/0/children",
@@ -758,11 +758,11 @@
       },
       "expect": [
         {
-          "verdict": "support",
+          "verdict": "pass",
           "item": "root"
         },
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "core.structure.duplicate_key",
           "item": "c1",
           "data": {
@@ -772,7 +772,7 @@
           }
         },
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "core.structure.duplicate_key",
           "item": "g2",
           "data": {
@@ -814,7 +814,7 @@
       ],
       "expect": [
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "core.structure.type_mismatch",
           "item": "n1",
           "pointer": "/0/name",
@@ -823,13 +823,13 @@
           }
         },
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "core.structure.type_mismatch",
           "item": "n2",
           "pointer": "/1/active"
         },
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "core.structure.type_mismatch",
           "item": "n2",
           "pointer": "/1/ratio",
@@ -838,13 +838,13 @@
           }
         },
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "core.structure.duplicate_key",
           "item": "n2",
           "pointer": "/1/name"
         },
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "core.structure.type_mismatch",
           "item": "n3",
           "pointer": "/2/steps/1",
@@ -853,7 +853,7 @@
           }
         },
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "core.structure.type_mismatch",
           "item": "n3",
           "pointer": "/2/limits/1",
@@ -862,7 +862,7 @@
           }
         },
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "core.structure.duplicate_key",
           "item": "n3",
           "pointer": "/2/name"

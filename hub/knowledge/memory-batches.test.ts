@@ -59,5 +59,5 @@ test('batched grant preflight reports a missing payload and does not refuse refe
  const checks=await memory.precheckGrant(w.user,'/shared');
  // Decisions 154 and 161: the text is not scanned for credentials, so the missing payload is what the preflight reports.
  assert.equal(checks[0].code,'SOURCE_UNAVAILABLE');
- assert.equal(checks[0].state,'violation');assert.ok(!checks.some(check=>check.code==='MEMORY_CREDENTIALS_DETECTED'));
+ assert.equal(checks[0].state,'fail');assert.ok(!checks.some(check=>check.code==='MEMORY_CREDENTIALS_DETECTED'));
 });

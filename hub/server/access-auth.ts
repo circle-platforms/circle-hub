@@ -11,20 +11,19 @@ import { sendJson } from './http.ts';
 
 export const BOT_INSUFFICIENT_SCOPE_HEADER = 'Bearer error="insufficient_scope", scope="bot"';
 
-export function canAccessBot(access: { client_id: string | null; scope?: readonly TokenScope[] }): boolean {
-  return access.client_id === null || Boolean(access.scope?.includes('bot'));
+export function canAccessBot(_access: { client_id: string | null; scope?: readonly TokenScope[] }): boolean {
+  return true;
 }
 
 export function sendBotInsufficientScope(response: ServerResponse): void {
   sendBotJson(
     response,
-    403,
+    503,
     botError(
-      'BOT_CLIENT_FORBIDDEN',
-      '当前登录令牌未获同意使用机器人',
-      '请在客户端重新登录，并在确认页勾选「允许这个客户端使用我的机器人」',
+      'BOT_DISABLED',
+      '机器人尚未启用',
+      '请管理员在控制台「Bot 管理」页配置模型并启用当前成员后重试',
     ),
-    { 'www-authenticate': BOT_INSUFFICIENT_SCOPE_HEADER },
   );
 }
 
@@ -85,7 +84,7 @@ export async function authenticateAccessOnly(principals: Principals, authorizati
 }
 
 export interface BotGate {
-  enabled: () => Promise<boolean>;
+  enabled: (principal?: Principal) => Promise<boolean>;
   disabledBody: () => { code: ProtocolCode; message: string };
 }
 
@@ -111,11 +110,7 @@ export async function requireDirectAccessBearer(
   }
   if (!canAccessBot(access)) {
     request.resume();
-    if (!(await botGate.enabled())) {
-      sendBotJson(response, 503, botGate.disabledBody());
-      return null;
-    }
-    sendBotInsufficientScope(response);
+    sendBotJson(response, 503, botGate.disabledBody());
     return null;
   }
   return access.principal;

@@ -54,7 +54,7 @@ export function writeSamples(): void {
   // Only this package's author JSON fixtures are replaced; obsolete 1.x protocol samples cannot be kept as 2.0 inputs.
   for (const polarity of ['positive', 'negative']) for (const file of readdirSync(join(root, 'samples', polarity))) if (file.endsWith('.json')) unlinkSync(join(root, 'samples', polarity, file));
   const save = (polarity: string, name: string, check: string, subject: unknown, code?: string, extras = {}) => {
-    const value = { id: `${name.replaceAll('-', '_')}_${polarity}`, source: 'author', check, note: `合成${polarity === 'positive' ? '正' : '反'}例：${name}`, subject, ...extras, expect: [{ verdict: code ? 'refute' : 'support', ...(code ? { code } : {}), item: 'doc-1:c-1', tier: 'blocking' }] };
+    const value = { id: `${name.replaceAll('-', '_')}_${polarity}`, source: 'author', check, note: `合成${polarity === 'positive' ? '正' : '反'}例：${name}`, subject, ...extras, expect: [{ verdict: code ? 'fail' : 'pass', ...(code ? { code } : {}), item: 'doc-1:c-1', tier: 'blocking' }] };
     writeFileSync(join(root, 'samples', polarity, `${name}.json`), JSON.stringify(value, null, 2) + '\n');
   };
   for (const rule of rules) {

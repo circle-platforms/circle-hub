@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { authoringBrief, canonicalPath, commandPath, inverseOf, nodeBlock, pairedSibling, parameterRows, planEnvelope, policyOf, referencedPaths } from '../functions/authoring-brief.ts';
-import { knowledgeFiles } from '../functions/knowledge-text.ts';
+import { knowledgeFiles } from '../functions/generated/skills/command-tools/command-check/knowledge-text.ts';
 import * as authoringBriefTool from './authoring-brief.ts';
 import { readKnowledge, writeBriefs } from './authoring-brief.ts';
 
@@ -63,15 +63,26 @@ const ITEM = {
     recomposition: {
       receipt: `rec:${digest(7)}`,
       record: {
-        case: { id: 'case-0001', title: '合成用例' }, expectation_slots: [{ slot: 'e1', atom: 'a4' }, { slot: 'e2', atom: 'a5' }],
-        atoms: [{ id: 'a1', kind: 'action', text: 'widget sync to peer-b' }, { id: 'a2', kind: 'action', text: '合成步骤，不是命令' }, { id: 'a3', kind: 'action', text: 'widget sync' }],
-        ledgers: {
-          adapted: [{
-            atom: 'a2', commands: ['widget name "x" 9', 'widget on', 'widget reset'],
-            equivalence_reason: `说明见 tree:${ROOT}/commands/show/widget@${entry} 一条`,
-            equivalence_refs: [`tree:${ROOT}/commands/widget/name@${entry}`, `tree:${ROOT}/manual/guide/two%20words@${entry}`, `tree:${ROOT}/manual/guide/whole%20chapter`, `tree:${OTHER_ROOT}/commands/widget/off@${entry}`, `tree:${ROOT}/commands/widget/gone@${entry}`],
+        schema: 'recompose-record@2',
+        test_case_identifier: { id: 'case-0001', node: 'n/1', source_ref: `src:${digest(8)}/kityminder@1/n/c-1` },
+        test_objective: { text: '合成意图', quote_ref: `src:${digest(8)}/kityminder@1/n/c-1`, verbatim: true },
+        traceability: { source_atoms: [{ id: 'a1', kind: 'action', text: 'widget sync to peer-b', quote_ref: `src:${digest(8)}/kityminder@1/n/s-1` }, { id: 'a2', kind: 'action', text: '合成步骤，不是命令', quote_ref: `src:${digest(8)}/kityminder@1/n/s-2` }, { id: 'a3', kind: 'action', text: 'widget sync', quote_ref: `src:${digest(8)}/kityminder@1/n/s-3` }] },
+        preconditions: [],
+        test_inputs: {
+          actions: [{
+            atom_id: 'a2', text: '合成步骤，不是命令', quote_ref: `src:${digest(8)}/kityminder@1/n/s-2`,
+            adaptation: {
+              action: 'equivalent_form', adapted_text: '改写',
+              commands: ['widget name "x" 9', 'widget on', 'widget reset'],
+              equivalence_reason: `说明见 tree:${ROOT}/commands/show/widget@${entry} 一条`,
+              equivalence_refs: [`tree:${ROOT}/commands/widget/name@${entry}`, `tree:${ROOT}/manual/guide/two%20words@${entry}`, `tree:${ROOT}/manual/guide/whole%20chapter`, `tree:${OTHER_ROOT}/commands/widget/off@${entry}`, `tree:${ROOT}/commands/widget/gone@${entry}`],
+              load_bearing: false, conditions: [],
+            },
+            parameter_bindings: [],
           }],
         },
+        expected_results: { statement: { text: '合成期望一', quote_ref: `src:${digest(8)}/kityminder@1/n/e-1`, verbatim: true }, method: null, slots: [{ slot_id: 'e1', atom_id: 'a4' }, { slot_id: 'e2', atom_id: 'a5' }] },
+        postconditions: [], status: 'pass', open_issues: [],
       },
     },
   },
@@ -80,7 +91,7 @@ const ITEM = {
 async function downloaded(items: unknown[], policy: unknown = POLICY): Promise<string> {
   const directory = await mkdtemp(join(tmpdir(), 'cc-brief-'));
   for (const { name, bytes } of knowledgeFiles(batch(), RUN).outputs) { await mkdir(dirname(join(directory, name)), { recursive: true }); await writeFile(join(directory, name), bytes); }
-  await writeFile(join(directory, 'run.json'), JSON.stringify({ run: RUN, groups: [{ kind: 'other' }, { kind: 'case-compile', profile: { bed: 'bed-a' } }], ...(policy === null ? {} : { command_policy: policy }) }));
+  await writeFile(join(directory, 'run.json'), JSON.stringify({ run: RUN, groups: [{ kind: 'other' }, { kind: 'case-compile', bed: 'bed-a' }], ...(policy === null ? {} : { command_policy: policy }) }));
   await mkdir(join(directory, 'items'));
   for (const [at, item] of items.entries()) await writeFile(join(directory, 'items', `${String(at).padStart(2, '0')}.json`), JSON.stringify(item));
   return directory;
@@ -131,7 +142,7 @@ test('a brief holds the commands the record names with their entries word for wo
   assert.ok(commands.includes(block + '\n\n') && text.includes('### widget name\n' + block + '\n'));
   assert.ok(text.includes(`### widget name\n${block}\n逆操作（产品规则 /commands → /commands/no）：\n# /commands/no/widget/name\n· 引用 tree:${ROOT}/commands/no/widget/name@${digest(200)}\nno widget name <arg1:string>\n`));
   assert.ok(text.includes('只读前缀 /commands/show 下同样的词走到的命令：\n（/commands/show/widget 的条目已在上文）\n'), 'the words end one level up, at a command; shown once');
-  assert.match(text, /同级命令（\/commands\/widget 下另有 4 个，完整条目在 knowledge\/commands\.txt 第 \d+ 行起）：\n· widget off\n· widget on\n· widget reset\n· widget sync …（下面有 2 个子节点）\n/);
+  assert.match(text, /同级命令（\/commands\/widget 下另有 4 个，用 cmd-lookup\.ts --heads 'widget' 查询）：\n· widget off\n· widget on\n· widget reset\n· widget sync …（下面有 2 个子节点）\n/);
   assert.ok(text.includes(`### widget on\n# /commands/widget/on\n· 引用 tree:${ROOT}/commands/widget/on@${digest(200)}\nwidget on\n`));
   assert.ok(text.includes(`逆操作（产品声明的互逆取值 on/off：同级的另一条命令）：\n# /commands/widget/off\n· 引用 tree:${ROOT}/commands/widget/off@${digest(200)}\nwidget off\n`), 'the declared pair comes before the prefix rule');
   assert.ok(text.includes('逆操作（产品规则 /commands → /commands/no）：\n按这条规则算出的 /commands/no/widget/reset 不在锁定命令树里。\n'));
@@ -139,11 +150,10 @@ test('a brief holds the commands the record names with their entries word for wo
   assert.ok(text.includes(`### show widget\n# /commands/show/widget\n· 引用 tree:${ROOT}/commands/show/widget@${digest(200)}\nshow widget [<arg1:string="">]\n`));
   assert.ok(text.includes('这条命令在产品声明的只读前缀下。'));
   assert.ok(!text.includes('/commands/widget/off@' + entry) && !text.includes(OTHER_ROOT), 'nothing of another root');
-  assert.match(text, /## 重组记录点到的其它节点（2 个）\n\nknowledge\/manual\.txt 第 \d+ 行起，共 3 行：\n# \/manual\/guide\/two words\n· 引用 tree:a{64}\/manual\/guide\/two words@[0-9a-f]{64}\n合成手册句：部件默认关闭。\n/);
-  assert.match(text, /# \/manual\/guide\/whole chapter\n（knowledge\/manual\.txt 第 \d+ 行起，共 3 行，没有抄在这里）\n/);
+  assert.match(text, /## 重组记录点到的其它节点（2 个）\n\n预选摘录（锁定知识树引用）：\n# \/manual\/guide\/two words\n· 引用 tree:a{64}\/manual\/guide\/two words@[0-9a-f]{64}\n合成手册句：部件默认关闭。\n/);
+  assert.match(text, /# \/manual\/guide\/whole chapter\n（超出简报内联字节上限；缺项请用 cmd-lookup\.ts 查询，严禁整文件读或 grep 原始 knowledge\/\*\.txt）\n/);
+  assert.ok(!text.includes('到 knowledge/ 里搜') && !text.includes('knowledge/manual.txt 第') && !text.includes('knowledge/commands.txt 第'));
   assert.ok(text.includes('## 记录点到、锁定根里没有的路径\n- /commands/widget/gone\n\n## 这条用例的计划文件外壳\n'));
-  const at = knowledge.lines.get('/manual/guide/two%20words')!;
-  assert.equal((await readFile(join(directory, 'knowledge', at.file), 'utf8')).split('\n')[at.line - 1], '# /manual/guide/two words');
 });
 
 test('a brief lists under a command the manual rows that state its parameters, word for word with their references', async () => {
@@ -152,7 +162,7 @@ test('a brief lists under a command the manual rows that state its parameters, w
   assert.deepEqual([...knowledge.parameters!.keys()].sort(), ['widget sync from', 'widget sync to'], 'by the words of each command form a row names; a row without a whole statement names none');
   assert.deepEqual(parameterRows(knowledge.nodes.values()).get('widget sync from')!.map((row) => row.name), ['peer_name']);
   const text = authoringBrief(ITEM, '00', knowledge, policyOf(POLICY))!.text;
-  assert.match(text, /命令在锁定命令树里的条目、手册对这些命令各参数的说明、产品声明的逆操作/);
+  assert.match(text, /参数取值范围与 value_domains 限制、手册对各参数的说明、产品声明的逆操作/);
   const block = nodeBlock(knowledge.nodes.get('/commands/widget/sync/to')!).join('\n');
   assert.ok(text.includes([
     '### widget sync to', block,
@@ -193,17 +203,63 @@ test('the brief ends with the envelope of the plan file: the Hub’s shape, the 
   assert.equal(planEnvelope({ fields: {} }, 'bed-a'), null, 'an item without an id has no file to name');
 });
 
-test('without a declared policy no inverse is stated; without a record there is no brief; more siblings than fit are counted', async () => {
+test('without a declared policy no inverse is stated; without a record there is no brief; siblings cap at 8 with cmd-lookup guidance', async () => {
   const knowledge = (await readKnowledge(await downloaded([])))!;
   const plain = authoringBrief(ITEM, '00', knowledge, null)!;
   assert.ok(plain.text.includes('run.json 里没有产品声明的命令规则（command_policy），下面不列逆操作和只读命令。'));
   assert.ok(!plain.text.includes('逆操作（') && !plain.text.includes('只读前缀 /commands/show 下'));
   assert.equal(authoringBrief({ id: 'doc-1:c-2', fields: { title: '没有重组记录' } }, '01', knowledge, policyOf(POLICY)), null);
-  const none = authoringBrief({ id: 'doc-1:c-3', fields: { title: '没有点到命令', recomposition: { record: { atoms: [{ id: 'a1', text: '合成步骤' }], ledgers: { adapted: [] } } } } }, '02', knowledge, policyOf(POLICY))!;
-  assert.ok(none.text.includes('## 重组记录点到的命令（0 条）\n\n重组记录没有点到命令树里的命令；要用的命令到 knowledge/ 里搜。'));
+  const none = authoringBrief({ id: 'doc-1:c-3', fields: { title: '没有点到命令', recomposition: { record: { schema: 'recompose-record@2', test_case_identifier: { id: 'doc-1:c-3' }, traceability: { source_atoms: [{ id: 'a1', kind: 'action', text: '合成步骤' }] }, test_inputs: { actions: [] }, preconditions: [], open_issues: [] } } } }, '02', knowledge, policyOf(POLICY))!;
+  assert.ok(none.text.includes("## 重组记录点到的命令（0 条）\n\n重组记录没有点到命令树里的命令；需要命令写法时调用 cmd-lookup.ts --heads '<命令词前缀>' 与 --param '<命令词>' 查询，不搜原始 knowledge/ 文件。"));
   const wide = structuredClone(knowledge), parent = wide.nodes.get('/commands/widget')!;
-  for (let at = 0; at < 45; at++) { const path = `/commands/widget/extra${at}`; parent.children.push({ name: `extra${at}`, path }); wide.nodes.set(path, { path, children: [], entries: [{ kind: 'definition', statement: `widget extra${at}`, reference: `tree:${ROOT}${path}@${entry}` }] }); }
-  assert.match(authoringBrief(ITEM, '00', wide, policyOf(POLICY))!.text, /同级命令（\/commands\/widget 下另有 49 个，[^\n]+\n(?:· [^\n]+\n){40}（还有 9 个没有列出）\n/);
+  for (let at = 0; at < 10; at++) { const path = `/commands/widget/extra${at}`; parent.children.push({ name: `extra${at}`, path }); wide.nodes.set(path, { path, children: [], entries: [{ kind: 'definition', statement: `widget extra${at}`, reference: `tree:${ROOT}${path}@${entry}` }] }); }
+  assert.match(authoringBrief(ITEM, '00', wide, policyOf(POLICY))!.text, /同级命令（\/commands\/widget 下另有 14 个，用 cmd-lookup\.ts --heads 'widget' 查询）：\n(?:· [^\n]+\n){8}（还有 6 个未列出；用 --heads 列出）\n/);
+});
+
+test('T6 narrow retrieval & 0-hit regression: catalog-selection + value_domains inject bounds/refs while compile-writer logs 0 greps and 0 raw manual/commands reads', async () => {
+  const { renderAgentDefinition, SUBAGENT_ROLES } = await import('../functions/subagent-roles.ts');
+  const { WRITER_TOOLS } = await import('./case-writers/extension.ts');
+  const { writeTaskBrief } = await import('./task-brief.ts');
+  const { main: cmdLookupMain } = await import('../../../skill/command-tools/tools/cmd-lookup.ts');
+  const { buildSingleCaseStructuredBrief, loadRunStructuredContext } = authoringBriefTool;
+  const directory = await downloaded([ITEM]);
+  const nodesLines = (await readFile(join(directory, 'knowledge', 'nodes.jsonl'), 'utf8')).trim().split('\n').map((l) => JSON.parse(l));
+  nodesLines.find((n: any) => n.path === '/commands/widget/sync/to').entries[0].data = { words: ['widget', 'sync', 'to'], signatures: [{ id: '1', params: [{ name: 'peer_name', type: 'string', minLength: 1, maxLength: 32 }] }] };
+  await writeFile(join(directory, 'knowledge', 'nodes.jsonl'), nodesLines.map((n: any) => JSON.stringify(n)).join('\n') + '\n');
+  const runJson = JSON.parse(await readFile(join(directory, 'run.json'), 'utf8'));
+  const domainRef = `tree:${ROOT}/manual/guide/parameters@${digest(200)}`, row = '| peer_name | 合成参数说明：特殊字符仅支持“._-”。 |';
+  Object.assign(runJson, { run: nodesLines[0].run ?? 'run_01aaaaaaaaaaaaaaaaaaaaaaaa', root: nodesLines[0].root ?? ROOT, value_domains: [{ commands: ['widget sync to'], parameter: 'peer_name', reference: domainRef, row, rules: [{ kind: 'allowed_specials', characters: ['.', '_', '-'], quote: row }] }] });
+  await writeFile(join(directory, 'run.json'), JSON.stringify(runJson));
+  await writeFile(join(directory, 'scope.md'), '# 使用者原话\n全部用例。\n');
+  assert.equal((await writeBriefs(directory)).briefs, 1);
+  const briefMd = await readFile(join(directory, 'briefs', '00.md'), 'utf8');
+  assert.ok(briefMd.includes('参数取值范围：peer_name(string: 长度 1..32)') && briefMd.includes('手册取值限制（value_domains，共 1 条）：') && briefMd.includes(domainRef));
+  const compiled = buildSingleCaseStructuredBrief({ ctx: (await loadRunStructuredContext(directory))!, item: ITEM, index: '00', round: 1 })!;
+  assert.ok(!('local_corpus' in compiled.materials.commands_and_manual) && compiled.materials.commands_and_manual.named_commands.find((c) => c.words === 'widget sync to')?.value_domains?.[0]?.reference === domainRef);
+
+  const role = SUBAGENT_ROLES.find((r) => r.key === 'plan')!, writerTools = new Set(role.tools);
+  assert.ok(!role.tools.includes('grep') && !(WRITER_TOOLS as readonly string[]).includes('grep') && !renderAgentDefinition(role).includes('按需本地搜索 `knowledge/`'));
+  const recordedCalls: Array<{ tool: string; target?: string }> = [];
+  const callWriterTool = async (tool: string, args: Record<string, string>) => {
+    assert.ok(writerTools.has(tool));
+    recordedCalls.push({ tool, target: args.file_path ?? args.command });
+    if (tool === 'read_file') { assert.ok(!/knowledge\/(?:manual|commands)\.txt$/.test(args.file_path!)); return readFile(join(directory, args.file_path!), 'utf8'); }
+    if (tool === 'execute') {
+      let stdout = '', stderr = '';
+      assert.equal(await cmdLookupMain(['--run', '.', '--param', 'widget sync to', '--json'], { cwd: directory, out: (s) => { stdout += s; }, err: (s) => { stderr += s; } }), 0, stderr);
+      assert.ok(JSON.parse(stdout).references.some((r: { reference: string; kind: string }) => r.reference === domainRef && r.kind === 'value_domain'));
+      return stdout;
+    }
+    if (tool === 'write_file') { await mkdir(join(directory, 'plans'), { recursive: true }); await writeFile(join(directory, args.file_path!), args.content!); }
+    return '';
+  };
+  await writeTaskBrief({ role: '脚本编写', caseRef: 'doc-1:c-1', briefPath: 'briefs/00.md', outPath: 'plans/00.json', taskFilePath: 'tasks/00.md', runDir: directory, scopePath: 'scope.md', cwd: directory });
+  await callWriterTool('read_file', { file_path: 'tasks/00.md' });
+  await callWriterTool('read_file', { file_path: 'briefs/00.md' });
+  await callWriterTool('execute', { command: 'cmd-lookup.ts --param widget sync to' });
+  await callWriterTool('write_file', { file_path: 'plans/00.json', content: JSON.stringify(planEnvelope(ITEM, null)) });
+  assert.equal(recordedCalls.filter((c) => c.tool === 'grep').length, 0);
+  assert.equal(recordedCalls.filter((c) => c.tool === 'read_file' && /knowledge\/(?:manual|commands)\.txt/.test(c.target ?? '')).length, 0);
 });
 
 test('the tool writes one brief per item that carries a record, beside items/ and knowledge/, and never overwrites one', async () => {
@@ -246,7 +302,7 @@ test('authoringBrief and writeBriefs disclose contract.cleanup rules and ban wri
     id: 'doc-1:c-save',
     fields: {
       title: '运行器收尾命令披露',
-      recomposition: { receipt: 'rec:save', record: { atoms: [], ledgers: { adapted: [{ commands: ['demo save', 'widget health pool1 1'] }] } } },
+      recomposition: { receipt: 'rec:save', record: { schema: 'recompose-record@2', traceability: { source_atoms: [] }, test_inputs: { actions: [{ atom_id: 'a1', adaptation: { commands: ['demo save', 'widget health pool1 1'] } }] }, preconditions: [], open_issues: [] } },
     },
   };
   const contractDoc = structuredClone(CONTRACT_DOC) as Record<string, any>;
@@ -291,4 +347,34 @@ test('both writer brief formats retain declared paired inverses despite automati
  const detail=brief.materials.commands_and_manual.named_commands.find(command=>command.path==='/commands/widget/on')!.inverse;
  assert.equal(detail.kind,'paired_sibling');assert.match(detail.detail,/仍须先在 cleanup:true 执行同设备逆操作，再交运行器清除/);assert.doesNotMatch(detail.detail,/可省略 cleanup:true/);
  assert.ok(detail.node_block.join('\n').includes('widget off'));
+});
+
+test('writeBriefs supports on-demand indices and skips loading knowledge when every requested brief is already kept or lacks a record', async () => {
+  const second = { ...ITEM, id: 'doc-1:c-2', fields: { ...ITEM.fields, title: '第二条' } };
+  const directory = await downloaded([ITEM, second]);
+  assert.deepEqual(await writeBriefs(directory, { indices: ['01'] }), { briefs: 1, kept: 0, without_record: 0 });
+  assert.deepEqual(await readdir(join(directory, 'briefs')), ['01.md']);
+
+  await writeFile(join(directory, 'knowledge', 'nodes.jsonl'), '{corrupted');
+  assert.deepEqual(await writeBriefs(directory, { indices: ['01'] }), { briefs: 0, kept: 1, without_record: 0 }, 'knowledge is not parsed when all target briefs exist');
+  assert.deepEqual(await writeBriefs(directory, { indices: [] }), { briefs: 0, kept: 0, without_record: 0 });
+});
+
+test('readKnowledge, knowledgeFiles and writeBriefs tolerate UTF-8 BOM and Windows CRLF', async () => {
+  const crlfBytes = Buffer.from(`\uFEFF${batch().toString('utf8').replace(/\r?\n/g, '\r\n')}`);
+  const built = knowledgeFiles(crlfBytes, RUN);
+  assert.ok(built.knowledge.nodes > 0 && built.outputs.length > 0);
+  const directory = await downloaded([ITEM]);
+  try {
+    const nodesPath = join(directory, 'knowledge', 'nodes.jsonl');
+    await writeFile(nodesPath, crlfBytes);
+    for (const file of (await readdir(join(directory, 'knowledge'))).filter((name) => name.endsWith('.txt'))) {
+      const p = join(directory, 'knowledge', file);
+      await writeFile(p, `\uFEFF${(await readFile(p, 'utf8')).replace(/\r?\n/g, '\r\n')}`);
+    }
+    const knowledge = (await readKnowledge(directory))!;
+    assert.ok(knowledge.nodes.has('/commands/widget/on'));
+    assert.ok(knowledge.lines.has('/commands/widget/on'));
+    assert.deepEqual(await writeBriefs(directory), { briefs: 1, kept: 0, without_record: 0 });
+  } finally { await rm(directory, { recursive: true, force: true }); }
 });

@@ -63,7 +63,7 @@
   },
   "expect": [
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "bed-install.build_unlocked",
       "item": "syn-upgrade-0"
     }

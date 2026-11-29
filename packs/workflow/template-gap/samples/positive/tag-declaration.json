@@ -19,7 +19,7 @@
   },
   "expect": [
     {
-      "verdict": "support",
+      "verdict": "pass",
       "item": "synthetic-document",
       "tier": "advisory"
     }

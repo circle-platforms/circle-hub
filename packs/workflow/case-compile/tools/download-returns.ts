@@ -2,25 +2,39 @@ import { realpathSync } from 'node:fs';
 import { mkdir, readdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { executionRefusals, failureLine, parseRunJobs, syntaxRejections, unexecutedRows, workbookAbort, type ExecutionRefusal, type ReachRow, type RowAudit, type SyntaxRejection } from '../functions/delivery.ts';
+import { culprits, executionRefusals, failed, failureLine, parseRunJobs, ranJob, syntaxRejections, unexecutedRows, unjudged, workbookAbort, type ExecutionRefusal, type ReachRow, type RowAudit, type SyntaxRejection } from '../functions/delivery.ts';
 import { HubReplyError, RUN_ID, sha256 } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 import {
+  DEFAULT_TIMING,
   getOnce,
   getRetrying,
   isConnectionRefused,
+  parseRetryAfterMs,
   READ_RETRY_BUDGET_MS,
   READ_TIMEOUT_MS,
   readTokenFromStdin,
   requireBearerToken,
   RetryExhaustedError,
   TransientHubReplyError,
+  type FetchLike,
   type RetryControl,
+  type RetryTiming,
 } from '../functions/hub-retry.ts';
+import { ExitFailure, SYSEXITS, clientErrorExitCode, failExit, type SysExitCode } from '../functions/sysexits.ts';
 import { CallFailure, failCall, isRecord, parseCliOptions } from '../functions/text.ts';
 import { formatClientCallError, parseHubOrigin } from '../functions/client-cli.ts';
-import { fetchRunInputs } from './fetch-run.ts';
-import { contractFailureMarkers, passReviewInputs } from './generate-workbook.ts';
-import { afterRound, ranJob } from '../functions/next-step.ts';
+import { fetchRunInputs } from '../functions/fetch-run.ts';
+import { contractFailureMarkers, passReviewInputs } from '../functions/generate-workbook.ts';
+
+function roundStatus(round: { unsent: number; ended: boolean; rows: readonly Record<string, unknown>[] }): string | null {
+  if (!round.rows.length) return round.unsent ? `有 ${round.unsent} 个上机验证作业没有发到设备，不算一轮上机，也不返工：按 missing_facts 的原因和下一步处理` : null;
+  if (!round.ended) return null;
+  const blamed = culprits(round.rows), total = round.rows.length;
+  const wrong = round.rows.filter((row) => failed(row, blamed)).length, open = round.rows.filter((row) => row.verdict !== 'pass').length - wrong;
+  if (wrong) return `这一轮上机 ${total} 条里 ${wrong} 条没有通过`;
+  if (open) return `这一轮上机 ${total} 条里 ${open} 条的报告不完整、还没有结论${open < total ? `，其余 ${total - open} 条通过` : ''}`;
+  return `这一轮上机 ${total} 条全部通过`;
+}
 
 const SOURCE = /^src:([0-9a-f]{64})$/;
 const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$/;
@@ -33,7 +47,8 @@ export const WAIT_MAX_SECONDS = 86_400, POLL_MS = 20_000, UNDISPATCHED_MS = 300_
  * differ (version 2 lists the commands a device refused whatever the pack version of the run), and is downloaded again. Raise it whenever
  * the rows an index holds change in what they say.
  */
-export const RETURNS_FORMAT = 2;
+export { RETURNS_FORMAT } from '../functions/returns-format.ts';
+import { RETURNS_FORMAT } from '../functions/returns-format.ts';
 export interface Timing { now: () => number; pause: (ms: number) => Promise<void> }
 const REAL_TIME: Timing = { now: () => Date.now(), pause: (ms) => new Promise((done) => setTimeout(done, ms)) };
 
@@ -42,37 +57,93 @@ async function assertEmptyOutput(out: string): Promise<void> {
   if (taken.length) failCall('occupied', '输出目录里已有文件', '另选新的空目录下载，不覆盖已有资料', { path: out, legal_form: '--out <新的空目录>' });
 }
 
+export class OperationTimeoutError extends ExitFailure {
+  readonly operation: Record<string, unknown>;
+  constructor(fact: string, nextAction: string, operation: Record<string, unknown>, exitCode: SysExitCode = SYSEXITS.EX_TEMPFAIL) {
+    super('temporarily_unavailable', fact, nextAction, { exitCode });
+    this.operation = operation;
+  }
+}
+
+async function fetchWithRetryMeta(
+  timing: Timing,
+  fetcher: FetchLike | undefined,
+  run: (wrapped: FetchLike) => Promise<Uint8Array>,
+): Promise<{ bytes: Uint8Array; retryAfterMs: number | null }> {
+  let retryAfterMs: number | null = null;
+  const baseFetch = fetcher ?? fetch;
+  const bytes = await run(async (input, init) => {
+    const reply = await baseFetch(input, init);
+    if (reply.ok) retryAfterMs = parseRetryAfterMs(reply.headers.get('retry-after'), timing.now());
+    return reply;
+  });
+  return { bytes, retryAfterMs };
+}
+
+const getOnceWithMeta = (url: string, bearer: string, options: { fetch?: FetchLike; timeoutMs?: number; timing: RetryTiming }) =>
+  fetchWithRetryMeta(options.timing, options.fetch, (wrapped) => getOnce(url, bearer, { ...options, fetch: wrapped }));
+
+const getRetryingWithMeta = (url: string, bearer: string, control: RetryControl) =>
+  fetchWithRetryMeta(control.timing ?? REAL_TIME, control.fetch, (wrapped) => getRetrying(url, bearer, { ...control, fetch: wrapped }));
+
+const pollHintMs = (listed: unknown, retryAfterMs: number | null): number | null => {
+  if (retryAfterMs !== null) return retryAfterMs;
+  if (isRecord(listed) && typeof listed.poll_interval_seconds === 'number' && Number.isFinite(listed.poll_interval_seconds) && listed.poll_interval_seconds >= 0) {
+    return Math.ceil(listed.poll_interval_seconds * 1000);
+  }
+  return null;
+};
+
 export async function downloadReturns(input: { origin: string; bearer: string; run: string; out: string; wait?: number }, timing: Timing = REAL_TIME, retry?: Omit<RetryControl, 'timing'>): Promise<Record<string, unknown>> {
     const args = { run: input.run, out: input.out }, origin = input.origin, bearer = input.bearer, wait = input.wait ?? 0;
+    const opName = `operations/device-run/${args.run}`;
     await assertEmptyOutput(args.out);
     const readRetry: RetryControl = { ...retry, timing };
     const jobsUrl = `${origin}/run-export/${args.run}/jobs`;
     const started = timing.now(), deadline = started + wait * 1000;
     const initialBudget = wait ? Math.min(retry?.maxWaitMs ?? READ_RETRY_BUDGET_MS, wait * 1000) : retry?.maxWaitMs;
     const parsed = (bytes: Uint8Array) => { let answer: unknown; try { answer = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)); } catch { failCall('temporarily_unavailable', '上机作业列表不是完整的 UTF-8 JSON', '请维护者恢复符合声明协议的完整作业列表，再按同一请求读取'); } return { answer, own: parseRunJobs(answer, args.run).filter((job) => job.verification_run === args.run) }; };
-    let { answer: listed, own: jobs } = parsed(await getRetrying(jobsUrl, bearer, { ...readRetry, ...(initialBudget !== undefined ? { maxWaitMs: initialBudget } : {}) }));
+    const initial = await getRetryingWithMeta(jobsUrl, bearer, { ...readRetry, ...(initialBudget !== undefined ? { maxWaitMs: initialBudget } : {}) });
+    let { answer: listed, own: jobs } = parsed(initial.bytes);
+    let pendingRetryAfterMs: number | null = pollHintMs(listed, initial.retryAfterMs);
+    let pollIntervalSeconds: number | undefined = pendingRetryAfterMs !== null ? Math.ceil(pendingRetryAfterMs / 1000) : undefined;
     if (wait) {
-      let pendingRetryAfterMs: number | null = null;
       let zeroRetryAfterCount = 0;
       let pollAttempts = 1;
       let lastPollFailure: { reason: string; status?: number; code?: string } | null = null;
+      const inProgressMeta = (elapsedMs: number) => ({
+        schema: 'device-returns-operation@1',
+        run: args.run,
+        waited_seconds: Math.round(elapsedMs / 1000),
+        ended: jobs.map((job) => job.ended ?? 'running'),
+        ...(pollIntervalSeconds !== undefined ? { poll_interval_seconds: pollIntervalSeconds } : {}),
+      });
       process.stderr.write(`等待上机验证结束，最多 ${wait} 秒；结束后保存设备输出\n`);
       while (!jobs.length || jobs.some((job) => job.ended === null)) {
         const now = timing.now();
-        if (!jobs.length && now - started >= Math.min(UNDISPATCHED_MS, wait * 1000)) failCall('temporarily_unavailable', '尚未开始上机验证，设备输出尚未保存', '原样再做一次脚本合并，查看 Hub 的上机验证说明');
+        if (!jobs.length && now - started >= Math.min(UNDISPATCHED_MS, wait * 1000)) {
+          const fact = '尚未开始上机验证，设备输出尚未保存';
+          throw new OperationTimeoutError(fact, '原样再做一次脚本合并，查看 Hub 的上机验证说明', {
+            name: opName, done: false, metadata: inProgressMeta(now - started), error: { code: SYSEXITS.EX_TEMPFAIL, message: fact },
+          }, SYSEXITS.EX_TEMPFAIL);
+        }
         if (now >= deadline) {
           if (lastPollFailure) {
-            throw new RetryExhaustedError(
-              new CallFailure('temporarily_unavailable', `${lastPollFailure.reason}，已等待 ${Math.round((now - started) / 1000)} 秒并尝试 ${pollAttempts} 次仍未恢复`, '请待 Hub 恢复后用同一命令继续等待'),
-              { status: lastPollFailure.status, code: lastPollFailure.code, waitedMs: now - started, attempts: pollAttempts },
-            );
+            const fact = `${lastPollFailure.reason}，已等待 ${Math.round((now - started) / 1000)} 秒并尝试 ${pollAttempts} 次仍未恢复`;
+            throw new OperationTimeoutError(fact, '请待 Hub 恢复后用同一命令继续等待', {
+              name: opName, done: false, metadata: inProgressMeta(now - started), error: { code: SYSEXITS.EX_UNAVAILABLE, message: fact },
+            }, SYSEXITS.EX_UNAVAILABLE);
           }
-          failCall('temporarily_unavailable', `等了 ${wait} 秒，上机验证还没有结束，设备输出尚未保存`, '用同一命令继续等待');
+          const fact = `等了 ${wait} 秒，上机验证还没有结束，设备输出尚未保存`;
+          throw new OperationTimeoutError(fact, '用同一命令继续等待', {
+            name: opName, done: false, metadata: inProgressMeta(now - started), error: { code: SYSEXITS.EX_TEMPFAIL, message: fact },
+          }, SYSEXITS.EX_TEMPFAIL);
         }
         const remainingWait = deadline - now;
         if (pendingRetryAfterMs !== null && pendingRetryAfterMs > remainingWait) {
+          const fact = `${lastPollFailure?.reason ?? 'Hub 答复 503'}，已等待 ${Math.round((now - started) / 1000)} 秒并尝试 ${pollAttempts} 次，Hub 要求等待 ${Math.ceil(pendingRetryAfterMs / 1000)} 秒超过剩余等待时间`;
           throw new RetryExhaustedError(
-            new CallFailure('temporarily_unavailable', `${lastPollFailure?.reason ?? 'Hub 答复 503'}，已等待 ${Math.round((now - started) / 1000)} 秒并尝试 ${pollAttempts} 次，Hub 要求等待 ${Math.ceil(pendingRetryAfterMs / 1000)} 秒超过剩余等待时间`, '请待 Hub 恢复后用同一命令继续等待'),
+            new ExitFailure('temporarily_unavailable', fact, '请待 Hub 恢复后用同一命令继续等待', { exitCode: SYSEXITS.EX_UNAVAILABLE }),
             { status: 503, waitedMs: now - started, attempts: pollAttempts },
           );
         }
@@ -89,15 +160,16 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
         }
         await timing.pause(nextPause);
         pendingRetryAfterMs = null;
-        let bytes: Uint8Array | null = null;
+        let pollResult: { bytes: Uint8Array; retryAfterMs: number | null } | null = null;
         pollAttempts++;
         try {
-          bytes = await getOnce(jobsUrl, bearer, { fetch: retry?.fetch, timeoutMs: retry?.timeoutMs ?? READ_TIMEOUT_MS, timing });
+          pollResult = await getOnceWithMeta(jobsUrl, bearer, { fetch: retry?.fetch, timeoutMs: retry?.timeoutMs ?? READ_TIMEOUT_MS, timing });
           lastPollFailure = null;
         } catch (error) {
           if (error instanceof HubReplyError && error.status < 500) throw error;
           if (error instanceof TransientHubReplyError) {
             pendingRetryAfterMs = error.retryAfterMs;
+            if (error.retryAfterMs !== null) pollIntervalSeconds = Math.ceil(error.retryAfterMs / 1000);
             lastPollFailure = { reason: error.summary, status: 503 };
           } else if (isConnectionRefused(error)) {
             lastPollFailure = { reason: 'Hub 不可达（ECONNREFUSED）', code: 'ECONNREFUSED' };
@@ -107,10 +179,17 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
             lastPollFailure = { reason: error instanceof CallFailure ? error.fact : '读取上机验证状态失败' };
           }
         }
-        if (bytes) ({ answer: listed, own: jobs } = parsed(bytes));
+        if (pollResult) {
+          ({ answer: listed, own: jobs } = parsed(pollResult.bytes));
+          const hint = pollHintMs(listed, pollResult.retryAfterMs);
+          if (hint !== null) {
+            pendingRetryAfterMs = hint;
+            pollIntervalSeconds = Math.ceil(hint / 1000);
+          }
+        }
       }
     }
-    if (!jobs.length) failCall('temporarily_unavailable', '尚未开始上机验证', '--run 使用已开始上机验证的编号后重试');
+    if (!jobs.length) failExit('temporarily_unavailable', '尚未开始上机验证', '--run 使用已开始上机验证的编号后重试', { exitCode: SYSEXITS.EX_TEMPFAIL });
     const outputs: Array<{ name: string; bytes: Uint8Array }> = [{ name: 'jobs.json', bytes: json(listed) }];
     const withheld: string[] = [];
     const piece = async (reference: string | null | undefined, name: string): Promise<string | null> => {
@@ -169,12 +248,12 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
         if (!/^[0-9A-Za-z_-]{1,64}$/.test(row.item)) failCall('invalid_parameters', '原始用例的编号不能作为设备输出的目录名', '核对原始用例编号格式并重新导出后重试');
         const log = await piece(row.evidence?.log, join(folder, 'cases', row.item, 'log.txt'));
         let dropped: RowAudit | null = null;
-        if (row.dynamic_terminal === 'pass' && review && typeof review !== 'string' && review.markers.length && review.assertions !== null) {
+        if (row.verdict === 'pass' && review && typeof review !== 'string' && review.markers.length && review.assertions !== null) {
           const bytes = log === null ? undefined : outputs.find((output) => output.name === log)?.bytes;
           if (!bytes) passReview.wordless++;
           else { passReview.read++; dropped = failureLine({ 运行日志: new TextDecoder().decode(bytes) }, review.markers, review.assertions.get(row.item) ?? []); if (dropped) passReview.downgraded++; }
         }
-        const verdict = dropped ? 'no_verdict' : row.dynamic_terminal;
+        const verdict = dropped ? 'inconc' : row.verdict;
         const sessions: Record<string, string | null> = {};
         for (const [k, [name, reference]] of Object.entries(row.evidence?.sessions ?? {}).entries()) {
           const file = SAFE_NAME.test(name) && name !== 'log.txt' ? name : `session-${k + 1}.txt`;
@@ -195,7 +274,7 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
         unexecuted += failed.length;
         const logBytes = log === null ? undefined : outputs.find((output) => output.name === log)?.bytes;
         built.push({
-          entry: { item: row.item, verdict, ...(row.report_check ? { report_check: row.report_check } : {}), ...(dropped ? { runner_verdict: row.dynamic_terminal, pass_review: dropped } : {}), log, sessions, ...(Object.keys(sessions).length ? { syntax_rejected: rejected, ...(markers?.length ? { execution_refused: failed } : {}) } : {}) },
+          entry: { item: row.item, verdict, ...(row.report_check ? { report_check: row.report_check } : {}), ...(dropped ? { runner_verdict: row.verdict, pass_review: dropped } : {}), log, sessions, ...(Object.keys(sessions).length ? { syntax_rejected: rejected, ...(markers?.length ? { execution_refused: failed } : {}) } : {}) },
           reach: { item: row.item, reached: Boolean(row.evidence?.log) || Object.keys(row.evidence?.sessions ?? {}).length > 0, log: logBytes ? new TextDecoder().decode(logBytes) : null },
         });
       }
@@ -205,7 +284,7 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
       if (abort) aborted++;
       for (const { entry } of built) {
         const found = stopped.get(String(entry.item));
-        if (found) { unreached++; const { item, verdict: _hub, ...rest } = entry; rows.push({ item, verdict: 'not_run', not_executed: { reason: found.reason, next_action: found.next_action, aborted_by: found.by }, ...rest }); }
+        if (found) { unreached++; const { item, verdict: _hub, ...rest } = entry; rows.push({ item, verdict: 'none', not_executed: { reason: found.reason, next_action: found.next_action, aborted_by: found.by }, ...rest }); }
         else rows.push(entry);
         const verdict = String(rows.at(-1)!.verdict);
         verdicts[verdict] = (verdicts[verdict] ?? 0) + 1;
@@ -215,26 +294,49 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
     outputs.push({ name: 'index.json', bytes: json({ schema: 'device-returns@1', format: RETURNS_FORMAT, run: args.run, jobs: index, withheld, pass_review: passReview }) });
     for (const { name } of outputs) await mkdir(join(args.out, name, '..'), { recursive: true, mode: 0o700 });
     for (const { name, bytes } of outputs) await writeFile(join(args.out, name), bytes, { flag: 'wx', mode: 0o600 });
+    const ended = jobs.map((job) => job.ended ?? 'running');
     const outcomes: Record<string, number> = {};
     for (const job of jobs) outcomes[job.outcome] = (outcomes[job.outcome] ?? 0) + 1;
     const unsent = jobs.filter(job => job.outcome === 'not_dispatched');
     const missing = unsent.flatMap(job => job.missing_facts ?? []);
     const ran = ranJob(index);
-    const next = afterRound({ unsent: unsent.length, ended: jobs.every((job) => job.ended === 'done'), rows: (ran?.rows ?? []) as Array<Record<string, unknown>> });
-    return { outcomes, missing_facts: missing, ...(next ? { message: next } : {}), run: args.run, out: resolve(args.out), jobs: jobs.length, ended: jobs.map((job) => job.ended ?? 'running'), verdicts, files: outputs.length, withheld, syntax_rejected: refused, execution_refused: unexecuted, ...(unreached ? { not_executed: unreached } : {}), ...(aborted ? { aborted } : {}), pass_review: passReview };
+    const next = roundStatus({ unsent: unsent.length, ended: jobs.every((job) => job.ended === 'done'), rows: (ran?.rows ?? []) as Array<Record<string, unknown>> });
+    return {
+      name: opName,
+      done: true,
+      metadata: {
+        schema: 'device-returns-operation@1',
+        run: args.run,
+        out: resolve(args.out),
+        jobs: jobs.length,
+        ended,
+        outcomes,
+        ...(pollIntervalSeconds !== undefined ? { poll_interval_seconds: pollIntervalSeconds } : {}),
+      },
+      response: {
+        outcomes, missing_facts: missing, ...(next ? { message: next } : {}), run: args.run, out: resolve(args.out),
+        jobs: jobs.length, ended, verdicts, files: outputs.length, withheld, syntax_rejected: refused, execution_refused: unexecuted,
+        ...(unreached ? { not_executed: unreached } : {}), ...(aborted ? { aborted } : {}), pass_review: passReview,
+      },
+    };
 }
 
 export async function main(argv: string[], readToken: () => Promise<string> = readTokenFromStdin, timing: Timing = REAL_TIME, retry?: Omit<RetryControl, 'timing'>): Promise<number> {
   try {
     const args = parseCliOptions(argv, OPTIONS, 'download-returns.ts --hub <MCP地址> --run <运行编号> --out <新的空目录> [--wait <秒数>]') as Record<string, string>;
-    if (!RUN_ID.test(args.run)) failCall('invalid_parameters', '--run 不是声明格式的运行编号', '使用本次上机验证的编号后重试');
+    if (!RUN_ID.test(args.run)) failExit('invalid_parameters', '--run 不是声明格式的运行编号', '使用本次上机验证的编号后重试', { exitCode: SYSEXITS.EX_USAGE });
     const wait = args.wait === undefined ? 0 : Number(args.wait);
-    if (args.wait !== undefined && !(/^[1-9][0-9]{0,4}$/.test(args.wait) && wait <= WAIT_MAX_SECONDS)) failCall('invalid_parameters', '--wait 不在允许范围内', `填写 1 到 ${WAIT_MAX_SECONDS} 的整数秒数后重试`);
+    if (args.wait !== undefined && !(/^[1-9][0-9]{0,4}$/.test(args.wait) && wait <= WAIT_MAX_SECONDS)) failExit('invalid_parameters', '--wait 不在允许范围内', `填写 1 到 ${WAIT_MAX_SECONDS} 的整数秒数后重试`, { exitCode: SYSEXITS.EX_USAGE });
     const origin = parseHubOrigin(args.hub);
     await assertEmptyOutput(args.out);
     const bearer = await requireBearerToken(readToken);
     process.stdout.write(JSON.stringify(await downloadReturns({ origin, bearer, run: args.run, out: args.out, wait }, timing, retry)) + '\n');
-    return 0;
-  } catch (error) { process.stderr.write(formatClientCallError(error) + '\n'); return 1; }
+    return SYSEXITS.EX_OK;
+  } catch (error) {
+    const code = clientErrorExitCode(error);
+    process.stderr.write(formatClientCallError(error) + '\n');
+    if (error instanceof OperationTimeoutError) process.stdout.write(JSON.stringify(error.operation) + '\n');
+    return code;
+  }
 }
 if (process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url))) process.exitCode = await main(process.argv.slice(2));

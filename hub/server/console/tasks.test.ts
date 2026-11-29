@@ -9,7 +9,7 @@ import type { PageContext } from './context.ts';
 import {loadTasks,resultCell} from './tasks.ts';
 
 const runs=(count:number):RunRecordView[]=>Array.from({length:count},()=>({...RunRecord.parse({...runRecord,run:newId('run'),requirements:[]}),requirements:[]}));
-const summary=(run:RunRecordView,pending=0):RunSummary=>({run,latest:pending?{record:'a'.repeat(64),result:ValidationResult.parse({...accepted,cross_item:[],partitions:{delivered:[{item:'synthetic',label:'合成',location:'src:'+'a'.repeat(64),requirements:Array.from({length:pending},(_,i)=>({requirement:'synthetic-'+i,status:'pending',claims:[],layers:[]}))}],rejected:[],incomplete:[],quarantined:[]}})}:null,production:null});
+const summary=(run:RunRecordView,pending=0):RunSummary=>({run,latest:pending?{record:'a'.repeat(64),result:ValidationResult.parse({...accepted,cross_item:[],partitions:{accepted:[{item:'synthetic',label:'合成',location:'src:'+'a'.repeat(64),requirements:Array.from({length:pending},(_,i)=>({requirement:'synthetic-'+i,status:'pending',claims:[],layers:[]}))}],rejected:[],pending:[],quarantined:[]}})}:null,production:null});
 
 test('a full page bounds simultaneous heavy summaries without dropping or reordering its 120 runs',{timeout:10_000},async()=>{
  const input=runs(120),release=Promise.withResolvers<void>(),started=Promise.withResolvers<void>();let active=0,peak=0,launched=0;
@@ -27,14 +27,14 @@ test('reverse completion order keeps each summary attached to its original row',
 
 test('bounded summary loading keeps unavailable and unknown outcomes honest and supports an older detail-only port',async()=>{
  const input=runs(12);let legacyReads=0;
- const partial={...accepted,partitions:{delivered:[{item:'synthetic',label:'合成未决',requirements:[{requirement:'synthetic',status:'pending',layers:[]}]}],rejected:[],incomplete:[],quarantined:[]}};
+ const partial={...accepted,partitions:{accepted:[{item:'synthetic',label:'合成未决',requirements:[{requirement:'synthetic',status:'pending',layers:[]}]}],rejected:[],pending:[],quarantined:[]}};
  const ctx={principal:{id:newId('usr')},deps:{runs:{getRunSummary:async(_user:unknown,id:string)=>{
   const index=input.findIndex(run=>run.run===id);if(index===1)return null;if(index===2)throw Error('synthetic read unavailable');
   return index===3?{...summary(input[index]),latest:{record:'a'.repeat(64),result:partial}}:summary(input[index]);
  },getRun:async()=>{legacyReads++;throw Error('must not fall back past a summary result');}}}} as unknown as PageContext;
  const rows=await loadTasks(ctx,input);assert.equal(rows.length,12);assert.equal(legacyReads,0);
- for(const index of [1,2]){assert.equal(rows[index].pending,0);assert.equal(rows[index].result,null);assert.match(String(resultCell(rows[index])),/未知/);}
- assert.equal(rows[0].result,'awaiting');assert.equal(rows[3].result,'delivered_pending');assert.equal(rows[3].pending,1);
+ for(const index of [1,2]){assert.equal(rows[index].pending,0);assert.equal(rows[index].phase,null);assert.match(String(resultCell(rows[index])),/未知/);}
+ assert.equal(rows[0].phase,'awaiting');assert.equal(rows[3].phase,'completed');assert.equal(rows[3].statistics?.disposition,'accepted');assert.equal(rows[3].pending,1);
  assert.match(String(resultCell({...rows[0],lastActivityAt:'2026-11-14T05:00:00.000Z'})),/还没有提交结果（最近一次活动/);
  assert.match(String(resultCell({...rows[0],lastActivityAt:'2026-11-14T05:00:00.000Z'})),/data-local-minute/);
  assert.doesNotMatch(String(resultCell(rows[3])),/还没有提交结果/);

@@ -7,14 +7,10 @@ export const REASON = ['no_check', 'check_error', 'timeout', 'missing_input', 'd
 export type Reason = (typeof REASON)[number];
 export const REASON_LABEL = { 'no_check': '未装检查', 'check_error': '检查出错', 'timeout': '超时', 'missing_input': '缺输入', 'declared_skip': '模型声明跳过', 'not_covered': '提交未覆盖', 'awaiting_step': '在等某一步', 'output_failed': '出件失败', 'repair_exhausted': '修复轮数用完', 'budget_exhausted': '预算用完', 'integrity_unproven': '完整性未证明' } as const satisfies Record<Reason, string>;
 export function isReason(value: unknown): value is Reason { return typeof value === 'string' && (REASON as readonly string[]).includes(value); }
-export const STATIC_TERMINAL = ['pass', 'violation', 'judgment', 'unchecked', 'incomplete'] as const;
-export type StaticTerminal = (typeof STATIC_TERMINAL)[number];
-export const STATIC_TERMINAL_LABEL = { 'pass': '通过', 'violation': '不通过', 'judgment': '判断', 'unchecked': '未核对', 'incomplete': '未完成' } as const satisfies Record<StaticTerminal, string>;
-export function isStaticTerminal(value: unknown): value is StaticTerminal { return typeof value === 'string' && (STATIC_TERMINAL as readonly string[]).includes(value); }
-export const DYNAMIC_TERMINAL = ['pass', 'fail', 'no_verdict', 'not_run', 'incomplete'] as const;
-export type DynamicTerminal = (typeof DYNAMIC_TERMINAL)[number];
-export const DYNAMIC_TERMINAL_LABEL = { 'pass': '通过', 'fail': '失败', 'no_verdict': '无判定', 'not_run': '未运行', 'incomplete': '未完成' } as const satisfies Record<DynamicTerminal, string>;
-export function isDynamicTerminal(value: unknown): value is DynamicTerminal { return typeof value === 'string' && (DYNAMIC_TERMINAL as readonly string[]).includes(value); }
+export const VERDICT = ['none', 'pass', 'inconc', 'fail', 'error'] as const;
+export type Verdict = (typeof VERDICT)[number];
+export const VERDICT_LABEL = { 'none': '未触发', 'pass': '通过', 'inconc': '未知', 'fail': '不通过', 'error': '出错' } as const satisfies Record<Verdict, string>;
+export function isVerdict(value: unknown): value is Verdict { return typeof value === 'string' && (VERDICT as readonly string[]).includes(value); }
 export const UNSATISFIED_REASON = ['no_producer', 'abandoned', 'outcome_mismatch', 'independence_unknown'] as const;
 export type UnsatisfiedReason = (typeof UNSATISFIED_REASON)[number];
 export const UNSATISFIED_REASON_LABEL = { 'no_producer': '无生产者', 'abandoned': '已放弃', 'outcome_mismatch': '终态不符合期望', 'independence_unknown': '独立性未知' } as const satisfies Record<UnsatisfiedReason, string>;
@@ -23,7 +19,7 @@ export const LAYER = ['static', 'dynamic'] as const;
 export type Layer = (typeof LAYER)[number];
 export const LAYER_LABEL = { 'static': '静态', 'dynamic': '动态' } as const satisfies Record<Layer, string>;
 export function isLayer(value: unknown): value is Layer { return typeof value === 'string' && (LAYER as readonly string[]).includes(value); }
-export interface AxisValues { requirement_status: RequirementStatus; reason: Reason; static_terminal: StaticTerminal; dynamic_terminal: DynamicTerminal; unsatisfied_reason: UnsatisfiedReason; layer: Layer; }
+export interface AxisValues { requirement_status: RequirementStatus; reason: Reason; verdict: Verdict; unsatisfied_reason: UnsatisfiedReason; layer: Layer; }
 export type AxisName = keyof AxisValues;
-const LABELS: { [A in AxisName]: Record<AxisValues[A], string> } = { requirement_status: REQUIREMENT_STATUS_LABEL, reason: REASON_LABEL, static_terminal: STATIC_TERMINAL_LABEL, dynamic_terminal: DYNAMIC_TERMINAL_LABEL, unsatisfied_reason: UNSATISFIED_REASON_LABEL, layer: LAYER_LABEL };
+const LABELS: { [A in AxisName]: Record<AxisValues[A], string> } = { requirement_status: REQUIREMENT_STATUS_LABEL, reason: REASON_LABEL, verdict: VERDICT_LABEL, unsatisfied_reason: UNSATISFIED_REASON_LABEL, layer: LAYER_LABEL };
 export function labelOf<A extends AxisName>(axis: A, code: AxisValues[A]): string { return LABELS[axis][code]; }

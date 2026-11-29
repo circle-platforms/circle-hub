@@ -75,7 +75,7 @@ export function usage(platform: NodeJS.Platform = process.platform): string {
     `  service install|uninstall|start|stop|status    ${platform === 'linux' ? 'systemd' : 'launchd'} 用户服务 circle-hub serve`,
     '  backup [--keep <份数>]                         备份数据库、对象、密钥库与设置文件，并清理旧备份',
     '  restore <备份目录>                             校验后恢复到空的数据根',
-    '  deploy [--source <目录>] [--commit <提交>] [--copy] | --bundle <解开的发布包> [--node <路径>]   部署一个提交或发布包；失败时恢复部署前备份并切回上一版',
+    '  deploy [--source <目录>] [--commit <提交>] [--copy] | --bundle <解开的发布包> [--node <路径>] [--wait <秒>]   部署一个提交或发布包；若有编译进行中会等待或拒绝停机，失败时恢复部署前备份并切回上一版',
     '  rollback                                       回到上一版并恢复它部署前的备份',
     '  rehearse [--keep]                              在临时数据根里演练备份、销毁与恢复',
     '  tls init [--renew-authority]|issue|status      内置 HTTPS 的本地证书颁发机构和服务器证书（数据根的 tls 目录）',
@@ -224,7 +224,7 @@ const tls: Handler = async (args, context, io) => {
   if (result.createdAuthority) {
     io.stdout(`已建立证书颁发机构：${result.paths.authorityCert}`);
     io.stdout(`SHA-256 指纹：${result.authorityFingerprint}`);
-    io.stdout('让浏览器和 Circle 信任这份证书：在浏览器或系统钥匙串里导入它，Circle 在设置的 trust_cert_files 里加上它；信任前核对指纹');
+    io.stdout('连接内置 HTTPS 前请核对上面的 SHA-256 指纹；浏览器和 Circle 各自在首次打开或首次连接时确认一次即可，不需要手动导入证书或重启');
   } else {
     io.stdout(`沿用已有的证书颁发机构：${result.paths.authorityCert}（指纹 ${result.authorityFingerprint}）`);
   }
@@ -461,10 +461,15 @@ const restore: Handler = async (args, context, io) => {
 };
 
 const deployCommand: Handler = async (args, context, io) => {
-  const { values, positionals } = parse(args, { source: { type: 'string' }, commit: { type: 'string' }, copy: { type: 'boolean' }, bundle: { type: 'string' }, node: {type:'string'} });
+  const { values, positionals } = parse(args, { source: { type: 'string' }, commit: { type: 'string' }, copy: { type: 'boolean' }, bundle: { type: 'string' }, node: { type: 'string' }, wait: { type: 'string' } });
   noArguments(positionals);
   if (values.copy && values.commit !== undefined) throw new UsageError('--copy 与 --commit 不能同时用');
   if (values.bundle !== undefined && (values.copy || values.commit !== undefined || values.source !== undefined)) throw new UsageError('--bundle 不能和 --source、--commit 或 --copy 同时用');
+  let compileGraceMs: number | undefined;
+  if (values.wait !== undefined) {
+    if (!/^(?:0|[1-9][0-9]{0,3})$/.test(values.wait)) throw new UsageError(`--wait 要是非负整数秒：${values.wait}`);
+    compileGraceMs = Number(values.wait) * 1000;
+  }
   const source = values.bundle !== undefined
     ? { path: resolve(io.cwd, values.bundle), bundle: true }
     : {
@@ -474,7 +479,7 @@ const deployCommand: Handler = async (args, context, io) => {
     };
   io.stdout(`数据根：${context.layout.root}`);
   const node = context.platform === 'linux' || values.node !== undefined ? (await selectedNode(context, (await settingsOf(context)).node, values.node)).node : undefined;
-  const report = await deploy(node === undefined ? context : { ...context, nodePath: node }, source);
+  const report = await deploy(node === undefined ? context : { ...context, nodePath: node }, source, undefined, compileGraceMs === undefined ? {} : { compileGraceMs });
   io.stdout(`部署完成：发布 ${report.release}${report.previous ? `（上一版 ${report.previous}）` : ''}`);
   io.stdout(`部署前备份：${backupPath(context.layout, report.backup)}`);
   io.stdout(`日志：${deployLogPath(context)}`);

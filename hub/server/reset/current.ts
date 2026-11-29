@@ -9,7 +9,9 @@ const TABLE_SCOPES: Readonly<Record<string, ResetDataScope>> = {
   users: 'config', tokens: 'config', oauth_clients: 'config', invitations: 'config', user_history: 'config', external_member_identities: 'config',
   teams: 'config', team_members: 'config', leases: 'config', lease_registrations: 'config', member_deletion_intents: 'config',
   personal_spaces: 'config', personal_purges: 'config',
+  bot_settings: 'config', bot_member_enablements: 'config', bot_member_secrets: 'config',
   call_logs: 'history', call_notes: 'history', call_reasons: 'history', trace_spans: 'history', resource_samples: 'history', process_events: 'history',
+  bot_encrypted_sessions: 'history', bot_shared_sessions: 'history', bot_conversation_states: 'history', bot_interaction_decisions: 'history', private_member_artifacts: 'history',
   knowledge_space_search: 'knowledge', knowledge_space_search_documents: 'knowledge', knowledge_space_search_ready: 'knowledge', knowledge_space_search_totals: 'knowledge',
   memory_heads: 'knowledge', memory_space_usage: 'knowledge', personal_cache_installs: 'packs',
 };

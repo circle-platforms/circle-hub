@@ -1084,7 +1084,7 @@
     "id": "command_unknown_entries",
     "source": "author",
     "check": "command_coverage",
-    "note": "索引只因 2 个用例缺查询所需的事实而截断：已知九类齐全的命令保留支持，文档另给一条带条数、视图说明和下一步的未知；补齐事实后即 command_all 正例",
+    "note": "索引只因 2 个用例缺查询所需的事实而截断：已知九类齐全的命令保留通过，文档另给一条带条数、视图说明和下一步的未知；补齐事实后即 command_all 正例",
     "subject": {
       "source": {
         "sha256": "a9aa229516c48dea18365ed89704bce8ea91b458f50fc1c1d1e3ea9dbae90620",
@@ -1923,12 +1923,12 @@
     },
     "expect": [
       {
-        "verdict": "support",
+        "verdict": "pass",
         "item": "900001",
         "tier": "advisory"
       },
       {
-        "verdict": "unknown",
+        "verdict": "inconc",
         "reason": "missing_input",
         "item": "900001",
         "tier": "advisory"
@@ -1939,7 +1939,7 @@
     "id": "command_unknown_entries_restored",
     "source": "author",
     "check": "command_coverage",
-    "note": "索引只因 2 个用例缺查询所需的事实而截断：已知九类齐全的命令保留支持，文档另给一条带条数、视图说明和下一步的未知；补齐事实后即 command_all 正例",
+    "note": "索引只因 2 个用例缺查询所需的事实而截断：已知九类齐全的命令保留通过，文档另给一条带条数、视图说明和下一步的未知；补齐事实后即 command_all 正例",
     "subject": {
       "source": {
         "sha256": "a9aa229516c48dea18365ed89704bce8ea91b458f50fc1c1d1e3ea9dbae90620",
@@ -2774,7 +2774,7 @@
     },
     "expect": [
       {
-        "verdict": "support",
+        "verdict": "pass",
         "item": "900001",
         "tier": "advisory"
       }

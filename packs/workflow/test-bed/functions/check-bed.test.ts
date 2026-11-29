@@ -46,27 +46,27 @@ function subjectOf(parameters: Record<string, unknown>, options: { manifest?: un
   return { items, context: { product: null, names: [], line: null, build: null, root: null, parameters: {}, groups: out.groups ?? [] } };
 }
 
-describe('bedOutcomes support', () => {
+describe('bedOutcomes pass', () => {
   it('search: every item supports with its conclusion', () => {
     const outcomes = bedOutcomes(subjectOf({ need: { devices: [{ type: 'client', count: 1 }] } }));
     assert.equal(outcomes.length, 1);
-    assert.equal(outcomes[0].verdict, 'support');
+    assert.equal(outcomes[0].verdict, 'pass');
     assert.equal(outcomes[0].item, 'bed-a');
     assert.match(outcomes[0].statement, /Hub 记录里空闲（未排除本地操作）/);
     assert.deepEqual(outcomes[0].grounds, [`src:${'b'.repeat(64)}/json@1/p/beds/0`]);
   });
 
-  it('facts: support with the listener and blind lists', () => {
+  it('facts: pass with the listener and blind lists', () => {
     const outcomes = bedOutcomes(subjectOf({ action: 'facts' }));
-    assert.equal(outcomes[0].verdict, 'support');
+    assert.equal(outcomes[0].verdict, 'pass');
     const data = outcomes[0].data as { listeners: unknown[]; blind: unknown[] };
     assert.equal(data.listeners.length, 2);
     assert.equal(data.blind.length, 0);
   });
 
-  it('acquire: support with the plan, the keys sorted by the projection', () => {
+  it('acquire: pass with the plan, the keys sorted by the projection', () => {
     const outcomes = bedOutcomes(subjectOf({ action: 'acquire', bed: 'bed-a', need: { devices: [{ type: 'load-balancer', count: 1 }, { type: 'client', count: 1 }] } }));
-    assert.equal(outcomes[0].verdict, 'support');
+    assert.equal(outcomes[0].verdict, 'pass');
     assert.match(outcomes[0].statement, /^预订 bed-a/);
     const data = outcomes[0].data as { keys: string[]; ttl_seconds: number };
     assert.deepEqual(data.keys, ['bed/bed-a/afamx0', 'bed/bed-a/client0']);
@@ -79,50 +79,50 @@ describe('bedOutcomes support', () => {
     { key: 'bed/bed-a/ip/192.0.2.70', until: LATER, mine: true },
   ];
 
-  it('extend: support with the held keys and the extension length', () => {
+  it('extend: pass with the held keys and the extension length', () => {
     const outcomes = bedOutcomes(subjectOf({ action: 'release', booking: 'run_book1' }, { leases: HELD }));
     assert.equal(outcomes.length, 1);
-    assert.equal(outcomes[0].verdict, 'support');
+    assert.equal(outcomes[0].verdict, 'pass');
     assert.equal(outcomes[0].statement, '释放 bed-a 的预订 run_book1，设备 afamx0、client0，地址 192.0.2.70');
     const data = outcomes[0].data as { keys: string[]; ttl_seconds: number };
     assert.deepEqual(data.keys, ['bed/bed-a/afamx0', 'bed/bed-a/client0', 'bed/bed-a/ip/192.0.2.70']);
     assert.equal(Object.hasOwn(data,'ttl_seconds'),false);
   });
 
-  it('release: support naming the booking and the keys', () => {
+  it('release: pass naming the booking and the keys', () => {
     const outcomes = bedOutcomes(subjectOf({ action: 'release', booking: 'run_book1' }, { leases: HELD }));
-    assert.equal(outcomes[0].verdict, 'support');
+    assert.equal(outcomes[0].verdict, 'pass');
     assert.equal(outcomes[0].statement, '释放 bed-a 的预订 run_book1，设备 afamx0、client0，地址 192.0.2.70');
   });
 });
 
-describe('bedOutcomes refute and unknown', () => {
+describe('bedOutcomes fail and inconc', () => {
   it('refutes a search item whose frozen conclusion contradicts the frozen lease view', () => {
     const outcomes = bedOutcomes(subjectOf({ need: { devices: [{ type: 'client', count: 1 }] } }, { leases: [{ key: 'bed/bed-a/client0', until: LATER }], edit: (fields) => void (fields.earliest_free = null) }));
-    assert.equal(outcomes[0].verdict, 'refute');
+    assert.equal(outcomes[0].verdict, 'fail');
     assert.equal(outcomes[0].code, 'test-bed.search_mismatch');
     assert.match(outcomes[0].statement, /earliest_free/);
   });
 
   it('refutes a facts item with a tampered blind list', () => {
     const outcomes = bedOutcomes(subjectOf({ action: 'facts' }, { edit: (fields) => void (fields.blind = [{ device: 'afamx0', address: '192.0.2.74', subnet: '192.0.2.64/26' }]) }));
-    assert.equal(outcomes[0].verdict, 'refute');
+    assert.equal(outcomes[0].verdict, 'fail');
     assert.equal(outcomes[0].code, 'test-bed.facts_mismatch');
     assert.match(outcomes[0].statement, /blind/);
   });
 
   it('refutes an acquire item with tampered keys and a recomputed plan beside it', () => {
     const outcomes = bedOutcomes(subjectOf({ action: 'acquire', bed: 'bed-a', need: { devices: [{ type: 'load-balancer', count: 1 }, { type: 'client', count: 1 }] } }, { edit: (fields) => void (fields.keys = ['bed/bed-a/afamx0']) }));
-    assert.equal(outcomes[0].verdict, 'refute');
+    assert.equal(outcomes[0].verdict, 'fail');
     assert.equal(outcomes[0].code, 'test-bed.acquire_mismatch');
     assert.match(outcomes[0].statement, /keys/);
     const data = outcomes[0].data as { actual_keys: string[] };
     assert.deepEqual(data.actual_keys, ['bed/bed-a/afamx0', 'bed/bed-a/client0']);
   });
 
-  it('is unknown (check_error) when the frozen groups are missing', () => {
+  it('is inconc (check_error) when the frozen groups are missing', () => {
     const outcomes = bedOutcomes({ items: [{ id: 'bed-a', fields: { action: 'search' } }], context: { groups: [] } });
-    assert.equal(outcomes[0].verdict, 'unknown');
+    assert.equal(outcomes[0].verdict, 'inconc');
     assert.equal(outcomes[0].reason, 'check_error');
   });
 
@@ -133,25 +133,25 @@ describe('bedOutcomes refute and unknown', () => {
 
   it('refutes an extend item with tampered keys', () => {
     const outcomes = bedOutcomes(subjectOf({ action: 'release', booking: 'run_book1' }, { leases: HELD, edit: (fields) => void (fields.keys = ['bed/bed-a/afamx0']) }));
-    assert.equal(outcomes[0].verdict, 'refute');
+    assert.equal(outcomes[0].verdict, 'fail');
     assert.equal(outcomes[0].code, 'test-bed.release_mismatch');
     assert.match(outcomes[0].statement, /keys/);
   });
 
   it('refutes a release item with a tampered booking', () => {
     const outcomes = bedOutcomes(subjectOf({ action: 'release', booking: 'run_book1' }, { leases: HELD, edit: (fields) => void (fields.booking = 'run_other') }));
-    assert.equal(outcomes[0].verdict, 'refute');
+    assert.equal(outcomes[0].verdict, 'fail');
     assert.equal(outcomes[0].code, 'test-bed.release_mismatch');
     assert.match(outcomes[0].statement, /booking/);
   });
 
   it('refutes an extend item when the frozen view holds nothing any more', () => {
     const outcomes = bedOutcomes(subjectOf({ action: 'release', booking: 'run_book1' }, { leases: HELD, edit: (fields) => void (fields.conclusion = fields.conclusion) }));
-    assert.equal(outcomes[0].verdict, 'support', 'the unchanged item supports');
+    assert.equal(outcomes[0].verdict, 'pass', 'the unchanged item passes');
     const tampered = subjectOf({ action: 'release', booking: 'run_book1' }, { leases: HELD }) as { items: unknown[]; context: { groups: Array<{ leases: { entries: unknown[] } }> } };
     tampered.context.groups[0].leases.entries = [];
     const after = bedOutcomes(tampered);
-    assert.equal(after[0].verdict, 'refute');
+    assert.equal(after[0].verdict, 'fail');
     assert.equal(after[0].code, 'test-bed.release_mismatch');
     assert.match(after[0].statement, /没有持有/);
   });
@@ -170,33 +170,33 @@ describe('bedOutcomes refute and unknown', () => {
   // What the device showed (decision 112): the check recomputes from the same frozen observations as the projection.
   const OBSERVED = [{ inventory: 'a'.repeat(64), device: '/beds/0/devices/0', label: 'bed-a/afamx0', build: 'Rel_FAMY_10_6_1_8', base: 'Rel_FAMX_10_6_1_8', values: ['Rel_FAMY_10_6_1_8'], observed_at: '2026-10-21T12:00:00.000Z', run: 'run_synthetic', job: null, reference: `src:${'b'.repeat(64)}` }];
 
-  it('search with no matching build appends an unknown that names the missing install and the exit', () => {
+  it('search with no matching build appends an inconc that names the missing install and the exit', () => {
     const outcomes = bedOutcomes(subjectOf({ need: { devices: [{ type: 'load-balancer', count: 1 }], build: 'Rel_FAMX_10_6_1_9' } }, { manifest: DECLARED, observations: OBSERVED }));
-    assert.equal(outcomes[0].verdict, 'support');
+    assert.equal(outcomes[0].verdict, 'pass');
     const gap = outcomes.at(-1);
     assert.ok(gap);
-    assert.equal(gap.verdict, 'unknown');
+    assert.equal(gap.verdict, 'inconc');
     assert.equal(gap.reason, 'missing_input');
     assert.match(gap.missing ?? '', /最近一次观察到装的是 Rel_FAMX_10_6_1_9/);
     assert.ok(gap.statement.endsWith(`。下一步：要在这个构建上跑：去掉 need.build 整台预订一个设备够用的环境，再用 bed-install 给它装上这个构建（你的运行就能做）；只用环境现有的构建也可以，去掉 need.build 再搜索或预订。没有观察记录的设备，预订时 Hub 会在设备上看一次`));
     assert.equal(gap.data?.next_action, '要在这个构建上跑：去掉 need.build 整台预订一个设备够用的环境，再用 bed-install 给它装上这个构建（你的运行就能做）；只用环境现有的构建也可以，去掉 need.build 再搜索或预订。没有观察记录的设备，预订时 Hub 会在设备上看一次');
-    assert.ok(gap.grounds.length > 0, 'the unknown cites the inventory beds it compared');
+    assert.ok(gap.grounds.length > 0, 'the inconc cites the inventory beds it compared');
   });
 
-  it('search with a build requirement: support naming the observation and its moment, refute on a tampered build verdict', () => {
+  it('search with a build requirement: pass naming the observation and its moment, fail on a tampered build verdict', () => {
     const parameters = { need: { devices: [{ type: 'load-balancer', count: 1 }], build: 'Rel_FAMX_10_6_1_8' } };
     const good = bedOutcomes(subjectOf(parameters, { manifest: DECLARED, observations: OBSERVED }));
-    assert.equal(good[0].verdict, 'support');
+    assert.equal(good[0].verdict, 'pass');
     assert.match(good[0].statement, /观察于 2026-10-21T12:00:00.000Z/);
     const bad = bedOutcomes(subjectOf(parameters, { manifest: DECLARED, observations: OBSERVED, edit: (fields) => void (fields.build_ok = 'unknown') }));
-    assert.equal(bad[0].verdict, 'refute');
+    assert.equal(bad[0].verdict, 'fail');
     assert.equal(bad[0].code, 'test-bed.search_mismatch');
     assert.match(bad[0].statement, /build_ok/);
   });
 
   it('refutes a facts item with a tampered installed list', () => {
     const outcomes = bedOutcomes(subjectOf({ action: 'facts' }, { manifest: DECLARED, observations: OBSERVED, edit: (fields) => void (fields.installed = []) }));
-    assert.equal(outcomes[0].verdict, 'refute');
+    assert.equal(outcomes[0].verdict, 'fail');
     assert.equal(outcomes[0].code, 'test-bed.facts_mismatch');
     assert.match(outcomes[0].statement, /installed/);
   });

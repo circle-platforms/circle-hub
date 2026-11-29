@@ -254,6 +254,45 @@ describe('the doc:doc: reader', () => {
 
 });
 
+test('a named document that is restricted for an account is not read by it, with the reason and what he can do; an administrator is not asked and other documents are as they were', async (t) => {
+  const { kit, admin, user } = await world();
+  t.after(() => kit.close());
+  const asked: string[] = [];
+  const docs = createDocs({
+    records: kit,
+    workflows: fakeWorkflows(true),
+    restriction: async (name, reader) => {
+      asked.push(name + ' ' + reader.id);
+      return name === 'synthetic-environment-inventory' ? '这份文档是测试环境 synthetic 的，只有能用这套环境的账户可以读' : null;
+    },
+  });
+  await docs.put(admin, 'synthetic-environment-inventory', docJson([{ title: '合成设备', expected: ['192.0.2.20'] }]), { fileName: 'inventory.json' });
+  await docs.put(admin, 'topology', docJson([{ title: '甲', expected: ['乙'] }]), { fileName: 'topology.json' });
+  // A run of his that is being started: its record is not stored yet, which is when a run's inputs are read.
+  const run = newId('run');
+  const refused = await docs.reader.read('doc:doc:synthetic-environment-inventory', { principal: user, run, purpose: '测试' });
+  assert.equal(refused.ok, false);
+  if (!refused.ok) {
+    assert.equal(refused.inputError?.code, 'SOURCE_NOT_PERMITTED');
+    assert.match(String(refused.inputError?.message), /命名文档 synthetic-environment-inventory 存在，你没有读取权限：这份文档是测试环境 synthetic 的，只有能用这套环境的账户可以读/);
+    assert.equal(refused.inputError?.fix, '请这套环境的主人把环境分享给你，或请管理员把它分配给你');
+    assert.equal(JSON.stringify(refused).includes('192.0.2.20'), false, 'nothing of the content is in the refusal');
+  }
+  const pinned = await docs.reader.read(docIdOf('synthetic-environment-inventory', (await docs.show('synthetic-environment-inventory'))!.sha256), { principal: user, run, purpose: '测试' });
+  assert.equal(pinned.ok, false, 'the pinned form is no way round');
+  const free = await docs.reader.read('doc:doc:topology', { principal: user, run, purpose: '测试' });
+  assert.equal(free.ok, true, free.ok ? '' : free.reason);
+  const byAdmin = await docs.reader.read('doc:doc:synthetic-environment-inventory', { principal: admin, run: null, purpose: '测试' });
+  assert.equal(byAdmin.ok, true, 'an administrator reads it');
+  assert.equal(asked.some((row) => row.endsWith(admin.id)), false, 'and is not asked');
+  // A document nobody published is absent, whatever the restriction would say of its name.
+  const absent = await docs.reader.read('doc:doc:synthetic-environment-none', { principal: user, run, purpose: '测试' });
+  assert.equal(absent.ok, false);
+  if (!absent.ok) assert.equal(absent.inputError?.code, 'SOURCE_ABSENT');
+  // The names he is offered when a document is absent are the ones he can read: the restricted one is not among them.
+  if (!absent.ok) assert.equal(JSON.stringify(absent.inputError ?? {}).includes('synthetic-environment-inventory'), false);
+});
+
 describe('runs over named documents', () => {
   test('the digest freezes at start; the declaring pack reads it, undeclared packs and other users do not', async (t) => {
     const kit = await openTestRecords({ postgres });
