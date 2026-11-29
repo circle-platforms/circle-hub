@@ -81,3 +81,33 @@ test('among several lines that qualify, a build the caller names settles the lin
   assert.equal(only.answer.call_result, 'ok', JSON.stringify(only.answer.errors));
   assert.equal(only.answer.run!.product, 'grove');
 });
+
+test('the line id a run reports as its product is accepted as the product of a later call, whatever the names of the line are', { skip: await sandboxSkip() }, async (t) => {
+  const pg = await startPostgres();
+  t.after(() => pg.stop());
+  const h = await openHarness(pg);
+  t.after(() => h.close());
+  const dir = await mkdtemp(join(tmpdir(), 'hub-target-line-id-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await h.workflows.add(await writePack(dir, SHARED));
+  h.workflows.assign(h.alice.id, SHARED.id);
+  // A line whose id is none of its names.
+  const grove = h.packs.handles.find((handle) => handle.product.id === 'grove')!;
+  const names = grove.product.names;
+  grove.product.names = ['Orchard'];
+  t.after(() => { grove.product.names = names; });
+  const subject = { reference: await h.upload(h.alice, Buffer.from('{"synthetic":true}')) };
+  const start = (extra: Record<string, unknown>) => h.service.startRunDetailed(h.alice, { pack: SHARED.id, inputs: { subject }, ...extra }, h.call());
+
+  const first = await start({ build: 'Rel_GROVE_1_0_4' });
+  assert.equal(first.answer.call_result, 'ok', JSON.stringify(first.answer.errors));
+  assert.equal(first.answer.run!.product, 'grove', 'the run reports the line by its id');
+  const again = await start({ product: first.answer.run!.product, build: 'Rel_GROVE_1_0_4' });
+  assert.equal(again.answer.call_result, 'ok', JSON.stringify(again.answer.errors));
+  assert.deepEqual([again.answer.run!.product, again.answer.run!.root], ['grove', ROOTS.grove104]);
+  const byName = await start({ product: 'orchard', build: 'Rel_GROVE_1_0_4' });
+  assert.equal(byName.answer.call_result, 'ok', 'a name of the line, in any case');
+  const neither = await start({ product: 'Grove', build: 'Rel_GROVE_1_0_4' });
+  assert.equal(neither.answer.call_result, 'error', 'a word that is neither a name nor the id of a line');
+  assert.match(neither.answer.errors[0].message, /不是这个任务包能用的产品线/);
+});

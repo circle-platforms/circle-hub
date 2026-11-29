@@ -2294,7 +2294,7 @@
           ]
         },
         "product": {
-          "description": "Product name; every name of a product line is accepted",
+          "description": "Product name; every name of a product line is accepted, and so is the line id a run reports as its product",
           "type": "string"
         },
         "version": {

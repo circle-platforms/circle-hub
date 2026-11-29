@@ -169,7 +169,7 @@ export const UploadFileOutput = Envelope.safeExtend({
 export const StartRunInput = z.strictObject({
   pack: z.string().min(1).describe('Pack id from list_task_packs, optionally followed by @version'),
   pack_space: SpaceId.optional().describe('Personal owner id for a personal workflow; omitted or team selects the team catalog'),
-  product: z.string().optional().describe('Product name; every name of a product line is accepted'),
+  product: z.string().optional().describe('Product name; every name of a product line is accepted, and so is the line id a run reports as its product'),
   version: z.string().optional().describe('Version line of the product'),
   build: z.string().optional().describe('Exact build name; chosen by the pack rule when omitted'),
   model_identity: ModelIdentitySchema.optional().describe('Explicit model and family declaration; submissions from this same observed session can reuse it'),

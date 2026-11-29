@@ -199,7 +199,8 @@ export async function resolveTarget(ctx: EngineContext, user: Principal, workflo
   let settledByBuild: number | null = null;
   let declaredProduct = false;
   if (input.product !== undefined) {
-    const named = await packs.productByName(input.product);
+    // A name of the line, or the line's id: a run reports its line by the id, and a caller that hands that back names the same line.
+    const named = await packs.productByName(input.product) ?? await packs.productById(input.product);
     const ok = (!unbound || declaredTarget) && named !== null && readable.has(named.product.id) && (unbound || (binding.id !== undefined ? named.product.id === binding.id : provides(named, binding.catalogs)));
     if (!ok) {
       if (unbound && !declaredTarget) throw unresolved('/product', '这个任务包不绑定产品线，不写 build 时不能指定产品', [], '去掉 product 参数；要按某个构建读取并锁定它的知识根时，product 和 build 两项都写');
