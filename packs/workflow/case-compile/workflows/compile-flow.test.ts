@@ -236,6 +236,22 @@ test('wait slices, plan/merge refusals, writeLoop outages/retries, and Circle ex
   assert.deepEqual([(await retryDl.run(startArgs())).status, dlCalls], ['done', 3]);
 });
 
+test('a subagent this Circle does not have stops the flow at once and names the skill that brings it; it is not asked again like a subagent that ran and gave nothing', async () => {
+  const said = (type: string) => `agentType ${type} is not a subagent this session has; /agents lists them`;
+  // The loop that dispatches the recomposer, the writer and the auditor treats each the same way; the bench dispatches the first two.
+  const noWriter = await makeWorld({ refuses: (type) => (type === 'case-compile:compile-writer' ? said(type) : undefined) }), stopped = await noWriter.run(startArgs());
+  assert.equal(stopped.status, 'stopped'); assert.match(String(stopped.reason), CATEGORY_RE);
+  assert.ok(String(stopped.reason).startsWith('不存在：这台 Circle 派不出子代理 case-compile:compile-writer（编写 00）：' + said('case-compile:compile-writer') + '。这个子代理由技能 case-compile 提供：'), String(stopped.reason));
+  assert.match(String(stopped.reason), /Hub 上安装这个技能以后.*Circle 连上 Hub 会自己把它装到本机；装好后再启动 compile-flow/);
+  assert.deepEqual(noWriter.pauses, [], 'nothing was waited for: asking again cannot help');
+  assert.equal(noWriter.started.filter((label) => label.startsWith('编写')).length, 0, 'the writer never started');
+
+  const noAttributor = await makeWorld({ verdict: () => 'fail', slices: 1, refuses: (type) => (type === 'failure-attribution:failure-attributor' ? said(type) : undefined) }), second = await noAttributor.run(startArgs());
+  assert.equal(second.status, 'stopped');
+  assert.ok(String(second.reason).startsWith('不存在：这台 Circle 派不出子代理 failure-attribution:failure-attributor（失败分析 00）：'), String(second.reason));
+  assert.match(String(second.reason), /由技能 failure-attribution 提供/);
+});
+
 test('failure analysis notes reject invalid evidence, keep UTF-8/quotes via pipeline.ts note, and assemble hints stop cleanly', async () => {
   const good = { judged: '无结论：设备不认这条命令（模型的判断，未经确认）', cause: '设备回答未知命令', remedy: '改用手册里的写法后再上机', evidence: LOG_LINE };
   const wRetry = await makeWorld({ verdict: (r) => (r < 2 ? 'fail' : 'pass'), attributor: ({ attempt }) => (attempt === 1 ? { ...good, evidence: '非原话' } : good) });

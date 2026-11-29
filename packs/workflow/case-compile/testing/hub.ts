@@ -1,4 +1,4 @@
-import {installMindmapFixture, installWorkbookFixture, publishEmbeddedSkills} from '../../../../hub/testing/skills.ts';
+import {installMindmapFixture, installWorkbookFixture, publishEmbeddedSkills, repositorySkillVersion} from '../../../../hub/testing/skills.ts';
 import {commandTokens} from '../../../../contracts/generated/command-grammar.ts';
 import {catalogFor,SYNTHETIC_COMMAND_POLICY} from './command-catalog.ts';
 import {COMMAND_IDENTITIES} from '../functions/test-support.ts';
@@ -214,6 +214,8 @@ export async function openHub(postgres: TemporaryPostgres, options: { knowledge?
     await publishJevSkill(registry,kit,admin);
     await publishCaseFidelitySkill(registry,kit,admin);
     await publishFailureAttributionSkill(registry,kit,admin);
+    // case-compile depends on these two (the subagents its flow dispatches come from them): a run starts only where they are installed.
+    for (const id of ['case-fidelity', 'failure-attribution']) await registry.install(admin, `${id}@${await repositorySkillVersion(id)}`);
     const staged = await stage(join(temp.path, 'case-compile'));
     const published = await registry.publish(alice, staged);
     if (!published.ok) throw new Error(`case-compile was not published: ${JSON.stringify(published.problems, null, 1)}`);

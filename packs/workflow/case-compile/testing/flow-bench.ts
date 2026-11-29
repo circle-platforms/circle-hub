@@ -30,6 +30,8 @@ export interface Options {
   intercept?: (tool: string, words: string[], count: number) => Out | Promise<Out | undefined> | undefined;
   gate?: (tool: string, args: string[]) => ToolRun | undefined;
   writes?: (label: string, start: number) => boolean; ends?: (label: string, start: number) => boolean;
+  /** What Circle says when it has no subagent of this type: the call is refused, it does not run and fail. */
+  refuses?: (agentType: string, label: string) => string | undefined;
   attributor?: (call: { prompt: string; autoid: string; run: number; attempt: number }) => unknown;
   assemble?: (call: { words: string[]; notes: Record<string, unknown> }) => { out: string; code: number };
   submitPlans?: (call: { run: string; model: string; plans: string }) => Out | undefined;
@@ -231,6 +233,8 @@ export async function makeWorld(options: Options = {}) {
 
   const agent = async (prompt: string, opts: { agentType?: string; label?: string; phase?: string; schema?: object }): Promise<unknown> => {
     const label = opts.label!;
+    const refusal = options.refuses?.(opts.agentType ?? '', label);
+    if (refusal !== undefined) throw new Error(refusal);
     if (opts.agentType === 'failure-attribution:failure-attributor') {
       const autoid = autoidOf(Number(label.split(' ')[1])), attempt = tally('analysis ' + autoid + ' run ' + deviceRuns.n);
       started.push(label); assert.ok(opts.schema, 'the answer of the failure analysis comes through a schema');

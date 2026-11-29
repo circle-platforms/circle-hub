@@ -24,6 +24,9 @@ class Stop extends Error { constructor(result) { super(result.reason ?? result.q
 const sentence = (t) => String(t).trim().replace(/[。．.!！;；]+$/u, '') + '。'
 const failure = (word, fact, next) => new Stop({ status: 'stopped', reason: word + '：' + sentence(fact) + sentence(next) })
 const clip = (t, n) => (t.length > n ? t.slice(0, n - 1) + '…' : t)
+const saidBy = (error) => String(error !== null && typeof error === 'object' && typeof error.message === 'string' ? error.message : error).split('\n')[0].trim()
+// The subagent types of this flow are `<skill>:<agent>`: the skill before the colon is what a Circle must have installed.
+const missingAgent = (type, label, said) => failure(WORD.missing, '这台 Circle 派不出子代理 ' + type + '（' + label + '）：' + clip(said, 200), '这个子代理由技能 ' + String(type).split(':')[0] + ' 提供：Hub 上安装这个技能以后（发布依赖它的工作流时 Hub 会一并安装），Circle 连上 Hub 会自己把它装到本机；装好后' + again)
 const q = (v) => "'" + String(v) + "'"
 const safe = (w, n = 1500) => clip(String(w).replace(/[\r\n\0]+/g, ' ').replace(/'/g, '’').trim(), n)
 const within = (dir, name) => (dir === '.' ? name : dir + '/' + name)
@@ -145,13 +148,16 @@ async function runStateGraph({ initialNode, state, nodes, edges, onTransition, m
 async function writeLoop(judge) {
   phase('编写')
   const stateArg = '--state ' + q(ctx.state), run = (words, label) => pipeline(words, label, judge), running = new Map()
-  const launch = (action) => running.set(action.label, agent(action.description, { agentType: action.subagent_type, label: action.label, phase: action.label.split(' ')[0] }).then((v) => ({ action, byItself: v !== null && v !== undefined }), () => ({ action, byItself: false })))
+  // A call Circle refuses to make (it has no subagent of that type) is not a service fault: asking again cannot help, so the
+  // loop ends at once and says which skill brings the subagent. A subagent that ran and gave nothing is asked again.
+  const launch = (action) => running.set(action.label, agent(action.description, { agentType: action.subagent_type, label: action.label, phase: action.label.split(' ')[0] }).then((v) => ({ action, byItself: v !== null && v !== undefined }), (error) => ({ action, byItself: false, refused: saidBy(error) })))
   const start = (step) => { for (const action of step.actions ?? []) if (!running.has(action.label)) launch(action); return step }
-  let step = start(await run('resume ' + stateArg, 'resume')), broken = 0, interrupted
+  let step = start(await run('resume ' + stateArg, 'resume')), broken = 0, interrupted, unmade
   for (let pauses = 0; ; ) {
     if (running.size) {
-      const { action, byItself } = await Promise.race([...running.values()])
+      const { action, byItself, refused } = await Promise.race([...running.values()])
       const label = action.label
+      if (refused !== undefined) { unmade = { action, refused }; break }
       if (!byItself) {
         if (++broken >= 6) { interrupted = '子代理连续 ' + broken + ' 次没有跑成（模型服务出错，或被停下），流水线状态没有动，没有一条用例为此耗次数'; break }
         step = start(await run('resume ' + stateArg + ' --pause ' + Math.min(60 * broken, 300), label + ' 没有跑成，稍后再派'))
@@ -165,6 +171,7 @@ async function writeLoop(judge) {
     if ((!waiting && !(step.running ?? []).length) || ++pauses > 40) break
     step = start(await run('resume ' + stateArg + (waiting ? ' --pause 60' : ''), waiting ? '等服务恢复' : 'resume'))
   }
+  if (unmade) throw missingAgent(unmade.action.subagent_type, unmade.action.label, unmade.refused)
   const { actions, ...result } = step
   log(interrupted ?? '编写循环结束：就绪 ' + result.ready.length + ' 条，停下 ' + result.stopped.length + ' 条')
   if (interrupted) throw failure(WORD.unavailable, interrupted, '服务恢复后' + again)
@@ -278,10 +285,12 @@ async function analyze(g, s, rows) {
       if (made.code !== EX.OK || firstLine(made.output) === '') throw toolStop(made, 'task-brief.ts', again)
       tasks.push({ row: r, prompt: made.output.trim() })
     }
+    let unmade
     const answers = await Promise.all(tasks.map(async ({ row: r, prompt }) => {
       const earlier = told.get(r.index)
-      try { return await agent(prompt + '\n\n' + HAND_BACK + (earlier === undefined ? '' : '\n上一次交回的结论没有被收下：' + earlier + '。请改正后再交回。'), { agentType: 'failure-attribution:failure-attributor', label: '失败分析 ' + r.k, phase: '失败分析', schema: ANALYSIS }) } catch { return null }
+      try { return await agent(prompt + '\n\n' + HAND_BACK + (earlier === undefined ? '' : '\n上一次交回的结论没有被收下：' + earlier + '。请改正后再交回。'), { agentType: 'failure-attribution:failure-attributor', label: '失败分析 ' + r.k, phase: '失败分析', schema: ANALYSIS }) } catch (error) { unmade = { label: '失败分析 ' + r.k, refused: saidBy(error) }; return null }
     }))
+    if (unmade) throw missingAgent('failure-attribution:failure-attributor', unmade.label, unmade.refused)
     for (const [n, { row: r }] of tasks.entries()) {
       const answer = answers[n]
       if (answer === null || typeof answer !== 'object') { told.set(r.index, '没有收到结构化的结论'); continue }
