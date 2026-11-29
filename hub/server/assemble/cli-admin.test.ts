@@ -1936,7 +1936,7 @@ test('R34 records verify --shape reads the records of the changed kinds through 
   await insert('result_summary','result-summary@1',{run:fixtures.accepted.run,result:resultDigest,submission:fixtures.accepted.submission,acceptance:'accepted',system_input:false,statistics:{result:'passed',pending:0,checks:[],blockers:[]},grounds:[],bound:[],unavailable_references:[]});
   const clean=await admin.run(['records','verify','--shape']);
   assert.equal(clean.code,0,clean.text);
-  assert.match(clean.text,/^claim：读取 2；换算 1；已是现行 1；拒绝 0；不在核对范围或读不到 1$/m);
+  assert.match(clean.text,/^claim：读取 2；换算 1；已是现行 1；拒绝 0；另有 1 条是其他格式，不在核对范围$/m);
   assert.match(clean.text,/^validation_result：读取 1；换算 1；已是现行 0；拒绝 0$/m);
   assert.match(clean.text,/^run：读取 1；换算 1；已是现行 0；拒绝 0$/m);
   assert.match(clean.text,/^submission：读取 1；换算 1；已是现行 0；拒绝 0$/m);

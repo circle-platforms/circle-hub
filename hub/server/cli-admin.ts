@@ -435,7 +435,7 @@ async function shapeCommand(session:Session,kind:string|undefined,vault:boolean)
   if(kind!==undefined&&!known.includes(kind))throw new UsageError(`--shape 只核对这些记录类型：${known.join('、')}`);
   const records=await session.records();
   const report=await verifyShapes(records.store,{...(kind===undefined?{}:{kinds:[kind]}),recompute:(run,result)=>summarizeStored(records.store,run,result)});
-  for(const row of report.counts)session.out(`${row.kind}：读取 ${row.read}；换算 ${row.converted}；已是现行 ${row.current}；拒绝 ${row.refused}${row.outside?`；不在核对范围或读不到 ${row.outside}`:''}`);
+  for(const row of report.counts)session.out(`${row.kind}：读取 ${row.read}；换算 ${row.converted}；已是现行 ${row.current}；拒绝 ${row.refused}${row.outside?`；另有 ${row.outside} 条是其他格式，不在核对范围`:''}`);
   for(const row of report.refusals)session.out(`拒绝：记录 ${row.id}；摘要 ${row.digest}；${row.kind}；${terminalSafe(row.reason)}`);
   if(report.refused>report.refusals.length)session.out(`另有 ${report.refused-report.refusals.length} 条拒绝没有列出`);
   if(report.refused){session.out(`形状核对没有通过：${report.refused} 条记录读不成现行形状；下一步：按上面的记录编号逐条核对（备份恢复，或把摘要交给维护者补换算规则），修好后重跑`);return 1;}

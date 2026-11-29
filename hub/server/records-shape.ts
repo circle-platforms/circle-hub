@@ -19,6 +19,7 @@ export const SHAPE_CHECKS = [
   { kind: 'result_summary', schema: 'result-summary@1' },
 ] as const satisfies ReadonlyArray<{ kind: RecordKind; schema: string }>;
 
+/** `outside` counts the records of the kind that are kept under another schema: they are not what the check is about. A record the store lists and then does not return is not one of them: it is read and refused. */
 export interface ShapeCounts { kind: string; read: number; converted: number; current: number; refused: number; outside: number }
 export interface ShapeRefusal { id: string; digest: string; kind: string; reason: string }
 export interface ShapeReport { counts: ShapeCounts[]; refusals: ShapeRefusal[]; refused: number }
@@ -87,6 +88,8 @@ export async function verifyShapes(store: RecordStore, options: ShapeOptions = {
       row.refused++; refused++;
       if (refusals.length < named) refusals.push({ id: id ?? '（未知）', digest: digest ?? '（未知）', kind: check.kind, reason });
     };
+    // Listed and not returned: nothing shows that it reads in the current shape, so it is a refusal with its digest, never a record outside the check.
+    const absent = (digest: string): void => { row.read++; refuse(null, digest, '存储列出了这条记录，读取时没有返回它'); };
     const judge = async (record: StoredRecord): Promise<void> => {
       if (record.schema !== check.schema) { row.outside++; return; }
       row.read++;
@@ -100,11 +103,11 @@ export async function verifyShapes(store: RecordStore, options: ShapeOptions = {
         const batch = digests.slice(at, at + BATCH);
         try {
           const found = await store.getMany(batch);
-          for (const digest of batch) { const record = found.get(digest); if (record === undefined) row.outside++; else await judge(record); }
+          for (const digest of batch) { const record = found.get(digest); if (record === undefined) absent(digest); else await judge(record); }
         } catch {
           // One refusal fails the whole batch: read them one by one, so that each refusal is named and the rest are still counted.
           for (const digest of batch) {
-            try { const record = await store.get(digest); if (record === null) row.outside++; else await judge(record); } catch (error) { const found = refusalOf(error); row.read++; refuse(found.id, found.digest ?? digest, found.reason); }
+            try { const record = await store.get(digest); if (record === null) absent(digest); else await judge(record); } catch (error) { const found = refusalOf(error); row.read++; refuse(found.id, found.digest ?? digest, found.reason); }
           }
         }
       }

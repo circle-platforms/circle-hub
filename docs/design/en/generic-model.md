@@ -31,7 +31,7 @@ The Hub is a standard MCP server (D06): a local Circle, a bot and other clients 
 |---|---|---|
 | Basic records | B01–B08 | claim, source artifact, reference, authorization record, action record, effect record, request, call log |
 | Claim attributes | A01–A06 | provenance type, basis rank, source role, independence, coverage, bounds and control interval, unknown |
-| Verdicts and terminal states | V01–V08 | verdict, judgment, layered terminal state, attribution, partitioned manifest, definition of done, repetition policy, hypothesis set |
+| Verdicts and terminal states | V01–V08 | verdict, judgment, layered terminal state, attribution, delivery disposition manifest, definition of done, repetition policy, hypothesis set |
 | Work structure | W01–W10 | item and item projection, requirement item, workflow, decision shape and rulings ledger, intermediate representation and slots, run, submission, validation result, trigger, criterion change declaration |
 | Pipeline nodes | P01–P11 | ten step nodes (goal setting, source binding, decision-shape selection, slot filling, deterministic generation, static verification, dynamic verification, partitioned delivery, counterexample feedback, consolidation) and the unified pipeline with its pre-effect and pre-delivery boundaries |
 | Three invariants | I01–I03 | see above |
