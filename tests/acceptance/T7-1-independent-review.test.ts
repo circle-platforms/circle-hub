@@ -21,7 +21,7 @@ test('T7-1 a different account in the author family is saved but cannot release 
   const started=await verifier.call('start_run',{pack:'case-review-verify',product:bed.second.names[0],version:'2.1',predecessor:original.run,inputs:{target:{reference:subject},draft:{reference:'rec:'+receipt}}});
   assert.equal(started.isError,false,started.text);
   const run=started.out.run!;
-  const payload={run:run.run,model:'synthetic-verifier',model_identity:{model_id:'different-model-same-family',model_family_id:DRAFTER_IDENTITY.model_family_id},items:run.items.map(item=>({item:item.id,handling:'handled',slots:{verification:(item.fields.draft_findings as Array<{reference:string}>).map(f=>({text:'合成独立核实',code:'verified',rank:'major',location:item.location,quotes:[{reference:item.location.slice(0,item.location.lastIndexOf('/')+1)+'expect',text:'ready'}],data:{finding:f.reference}}))}})),cross_item:[{nature:'judgment',statement:'合成复核结论 PASS',grounds:[],code:'PASS',rank:'P4'}]};
+  const payload={run:run.run,model:'synthetic-verifier',model_identity:{model_id:'different-model-same-family',model_family_id:DRAFTER_IDENTITY.model_family_id},items:run.items.map(item=>({item:item.id,handling:'handled',slots:{verification:(item.fields.draft_findings as Array<{reference:string}>).map(f=>({text:'合成独立核实',code:'verified',rank:'major',location:item.location,quotes:[{reference:item.location.slice(0,item.location.lastIndexOf('/')+1)+'expect',text:'ready'}],data:{finding:f.reference}}))}})),cross_item:[{epistemic:'model_judgment',statement:'合成复核结论 PASS',grounds:[],code:'PASS',rank:'P4'}]};
   const saved=await verifier.call('submit_result',payload);assert.equal(saved.out.acceptance,'accepted',saved.text);
   const requirements=Object.values(saved.out.result!.partitions).flat().flatMap(item=>item.requirements).filter(r=>r.requirement==='verification');
   assert.ok(requirements.length>0);assert.ok(requirements.every(r=>r.status==='unsatisfied'&&r.unsatisfied_reason==='independence_unknown'),JSON.stringify(requirements));
@@ -36,8 +36,8 @@ test('T7-1 a different account in the author family is saved but cannot release 
   const released=await verifier.call('start_run',{pack:'case-review-report',inputs:{target:{reference:subject},verifications:[{reference:'rec:'+replacement}]}});
   assert.equal(released.isError,false,released.text);
   const finalRun=released.out.run!;
-  const final=await verifier.call('submit_result',{run:finalRun.run,model:'synthetic-reporter',model_identity:VERIFIER_IDENTITY,items:finalRun.items.map(item=>({item:item.id,handling:'handled',slots:{}})),cross_item:[{nature:'judgment',statement:'合成终稿 PASS',grounds:[],code:'PASS',rank:'P4'}]});
+  const final=await verifier.call('submit_result',{run:finalRun.run,model:'synthetic-reporter',model_identity:VERIFIER_IDENTITY,items:finalRun.items.map(item=>({item:item.id,handling:'handled',slots:{}})),cross_item:[{epistemic:'model_judgment',statement:'合成终稿 PASS',grounds:[],code:'PASS',rank:'P4'}]});
   assert.equal(final.out.acceptance,'accepted',final.text);
-  assert.equal(final.out.result!.partitions.delivered.length,finalRun.items.length);
+  assert.equal(final.out.result!.partitions.accepted.length,finalRun.items.length);
   assert.equal(final.out.result!.partitions.rejected.length,0);
 });

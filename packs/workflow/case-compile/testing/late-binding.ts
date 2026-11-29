@@ -12,12 +12,12 @@ export function twoCases() {
   const f = fixture();
   const one = structuredClone(f.record);
   const two = structuredClone(f.record);
-  two.case = { ...two.case, id: 'orbit-case-0002', node: 'n/case-2' };
-  return { records: [one, two], source: f.record.case.source_ref as string, context: f.context };
+  two.test_case_identifier = { ...two.test_case_identifier, id: 'orbit-case-0002', node: 'n/case-2' };
+  return { records: [one, two], source: f.record.test_case_identifier.source_ref as string, context: f.context };
 }
 
 export function runBody(records: any[], context: any, extra: Record<string, unknown> = {}) {
-  return { run: RECOMPOSE_RUN, pack: PACK, pack_digest: PACK_DIGEST, product: context.product, root: context.root, product_pack_digest: context.product_pack_digest, predecessor: null, items: records.map((record, index) => ({ id: `recompose-item-${index + 1}`, fields: { source_ref: record.case.source_ref, node: record.case.node, case_id: record.case.id } })), ...extra };
+  return { run: RECOMPOSE_RUN, pack: PACK, pack_digest: PACK_DIGEST, product: context.product, root: context.root, product_pack_digest: context.product_pack_digest, predecessor: null, items: records.map((record, index) => ({ id: `recompose-item-${index + 1}`, fields: { source_ref: record.test_case_identifier.source_ref, node: record.test_case_identifier.node, case_id: record.test_case_identifier.id } })), ...extra };
 }
 
 export function recordRow(item: string, record: any | null, status = 'satisfied') {
@@ -25,7 +25,7 @@ export function recordRow(item: string, record: any | null, status = 'satisfied'
 }
 
 export function resultBody(rows: any[], extra: Record<string, unknown> = {}) {
-  return { schema: 'validation@1', run: RECOMPOSE_RUN, acceptance: 'accepted', locks: { pack: PACK, pack_digest: PACK_DIGEST }, partitions: { delivered: rows }, ...extra };
+  return { schema: 'validation@1', run: RECOMPOSE_RUN, acceptance: 'accepted', locks: { pack: PACK, pack_digest: PACK_DIGEST }, partitions: { accepted: rows }, ...extra };
 }
 
 export function boundRecord(slot: string, kind: 'run' | 'validation_result', body: unknown, record: string) {
@@ -35,8 +35,8 @@ export function boundRecord(slot: string, kind: 'run' | 'validation_result', bod
 
 export function lateItems(records: any[], source: string) {
   return records.map((record, index) => ({
-    id: `synthetic-map:case-${index + 1}`, label: `合成用例${index + 1}`, location: `${source}/kityminder@1/${record.case.node}`,
-    fields: { autoid: record.case.id, recomposition_late: { slot: 'recomposition_result', run: RECOMPOSE_RUN, source, node: record.case.node } },
+    id: `synthetic-map:case-${index + 1}`, label: `合成用例${index + 1}`, location: `${source}/kityminder@1/${record.test_case_identifier.node}`,
+    fields: { autoid: record.test_case_identifier.id, recomposition_late: { slot: 'recomposition_result', run: RECOMPOSE_RUN, source, node: record.test_case_identifier.node } },
   }));
 }
 

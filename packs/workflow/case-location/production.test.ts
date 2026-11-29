@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
 import { IDENTITY } from './pack-files.ts';
 import { StartRunOutput, SubmitResultOutput } from '../../../contracts/src/tools.ts';
-import { LayerResult, ValidationResult, partitionCountsOf, type ItemResult } from '../../../contracts/src/validation.ts';
+import { LayerResult, ValidationResult, deliveryCountsOf, type ItemResult } from '../../../contracts/src/validation.ts';
 import { createPacksPort, createWorkflowStore } from '../../../hub/runs/api.ts';
 import { osIsolationAvailable } from '../../../hub/rules/api.ts';
 import { startPostgres, type TemporaryPostgres } from '../../../hub/testing/postgres.ts';
@@ -44,10 +44,10 @@ const ALL = { documents: Object.keys(DOCUMENTS).map(external) };
 
 /** The answers, written from the owner's scheme before the run. */
 const EXPECTED: Record<string, { verdict: string; product: [string | null, string | null]; version: string | null; source: string; confidence: string; line: string | null; train: string | null; module: string | null; build_names: string[]; requirements: string[]; defects: string[]; unclassified: string[] }> = {
-  '24001': { verdict: 'support', product: ['famx', 'FAMY'], version: '10.6.1', source: 'folders', confidence: 'high', line: '10.6.1', train: '10.6.1-R2-2026/7', module: 'SSL', build_names: [], requirements: ['20931'], defects: [], unclassified: [] },
-  '24002': { verdict: 'unknown', product: ['famx', 'FAMX'], version: null, source: 'none', confidence: 'none', line: null, train: null, module: null, build_names: [], requirements: [], defects: ['90220'], unclassified: [] },
-  '24003': { verdict: 'unknown', product: ['famx', 'FAMY'], version: null, source: 'none', confidence: 'none', line: null, train: null, module: null, build_names: [], requirements: [], defects: [], unclassified: [] },
-  '24004': { verdict: 'unknown', product: [null, '合成平台'], version: '10.6.1', source: 'folders', confidence: 'high', line: '10.6.1', train: '10.6.1-R2-2026/7', module: 'SLB', build_names: [], requirements: [], defects: ['61001'], unclassified: [] },
+  '24001': { verdict: 'pass', product: ['famx', 'FAMY'], version: '10.6.1', source: 'folders', confidence: 'high', line: '10.6.1', train: '10.6.1-R2-2026/7', module: 'SSL', build_names: [], requirements: ['20931'], defects: [], unclassified: [] },
+  '24002': { verdict: 'inconc', product: ['famx', 'FAMX'], version: null, source: 'none', confidence: 'none', line: null, train: null, module: null, build_names: [], requirements: [], defects: ['90220'], unclassified: [] },
+  '24003': { verdict: 'inconc', product: ['famx', 'FAMY'], version: null, source: 'none', confidence: 'none', line: null, train: null, module: null, build_names: [], requirements: [], defects: [], unclassified: [] },
+  '24004': { verdict: 'inconc', product: [null, '合成平台'], version: '10.6.1', source: 'folders', confidence: 'high', line: '10.6.1', train: '10.6.1-R2-2026/7', module: 'SLB', build_names: [], requirements: [], defects: ['61001'], unclassified: [] },
 };
 
 /** The candidates of line 10.6.1 as the check lists them (released first by date descending, then unreleased by name). */
@@ -60,10 +60,10 @@ const CANDIDATES_10_6_1 = [
 ];
 /** The build_candidates outcome per document of the main run: a located line gives its candidates, none is an unknown. */
 const CANDIDATES: Record<string, { status: string; verdict: string; line: string | null }> = {
-  '24001': { status: 'satisfied', verdict: 'support', line: '10.6.1' },
-  '24002': { status: 'pending', verdict: 'unknown', line: null },
-  '24003': { status: 'pending', verdict: 'unknown', line: null },
-  '24004': { status: 'satisfied', verdict: 'support', line: '10.6.1' },
+  '24001': { status: 'satisfied', verdict: 'pass', line: '10.6.1' },
+  '24002': { status: 'pending', verdict: 'inconc', line: null },
+  '24003': { status: 'pending', verdict: 'inconc', line: null },
+  '24004': { status: 'satisfied', verdict: 'pass', line: '10.6.1' },
 };
 
 before(async () => {
@@ -144,11 +144,11 @@ describe('a production run of case-location', { skip }, () => {
     assert.ok(result.errors.length>0,'missing location facts are visible in the accepted receipt');
     assert.ok(result.errors.every(error=>error.code==='missing_input'&&error.item!==undefined&&error.requirement!==undefined&&error.rounds_left===0&&error.path!==undefined&&error.fix?.includes('请求 rec:')));
     // 24002 and 24003 are unknown on both requirements (no version line), 24004 on location (a root of no product line).
-    assert.deepEqual(production.counts, { delivered: 4, rejected: 0, quarantined: 0, incomplete: 0, unknown: 3 });
-    assert.deepEqual(production.counts, partitionCountsOf(result.partitions));
+    assert.deepEqual(production.counts, { accepted: 4, rejected: 0, quarantined: 0, pending: 0, unknown: 3 });
+    assert.deepEqual(production.counts, deliveryCountsOf(result.partitions));
     for (const [k, [id, expected]] of Object.entries(EXPECTED).entries()) {
       const { partition, item } = located(result, id);
-      assert.equal(partition, 'delivered', id);
+      assert.equal(partition, 'accepted', id);
       assert.deepEqual(
         item.requirements.map((r) => r.requirement),
         ['location', 'build_candidates'],
@@ -163,12 +163,12 @@ describe('a production run of case-location', { skip }, () => {
       const candidatesData = candidatesClaim.statement.data as { kind: string; line: string | null; candidates: unknown[] };
       assert.equal(candidatesData.kind, 'candidates', id);
       assert.equal(candidatesData.line, expectedCandidates.line, id);
-      if (expectedCandidates.verdict === 'support') {
-        assert.deepEqual(candidates.layers, [{ layer: 'static', terminal: 'pass' }], id);
+      if (expectedCandidates.verdict === 'pass') {
+        assert.deepEqual(candidates.layers, [{ layer: 'static', verdict: 'pass' }], id);
         assert.deepEqual(candidatesData.candidates, CANDIDATES_10_6_1, id);
         assert.match(candidatesClaim.statement.text, /版本线 10\.6\.1 的构建候选 5 个，其中别名 1 个（别名基于它所基于的构建），按制作时间从新到旧/, id);
       } else {
-        assert.deepEqual(terminalFields(candidates.layers), [{ layer: 'static', terminal: 'unchecked', reason: 'missing_input', attribution: 'data_gap' }], id);
+        assert.deepEqual(terminalFields(candidates.layers), [{ layer: 'static', verdict: 'inconc', reason: 'missing_input', attribution: 'data_gap', anomaly_code: 'IEEE1044.SPEC.INCOMPLETE_INFO' }], id);
         assert.match(candidatesClaim.statement.text, /版本线/, id);
         assert.deepEqual(candidatesData.candidates, [], id);
       }
@@ -202,12 +202,12 @@ describe('a production run of case-location', { skip }, () => {
       assert.equal(claim.pointer, `/items/${k}/fields`);
       assert.deepEqual(run.items[k].fields.ancestors, DOCUMENTS[id].ancestors);
       assert.match(claim.statement.text, /目录是敏捷平台读取时列出的，取自系统包的元数据，没有引用片段/);
-      if (expected.verdict === 'support') {
-        assert.deepEqual([claim.qualifier.nature, claim.qualifier.basis_rank, requirement.status], ['fact', 'rule_over_observation', 'satisfied']);
-        assert.deepEqual(requirement.layers, [{ layer: 'static', terminal: 'pass' }]);
+      if (expected.verdict === 'pass') {
+        assert.deepEqual([claim.qualifier.epistemic, claim.qualifier.basis_rank, requirement.status], ['verified', 'rule_over_observation', 'satisfied']);
+        assert.deepEqual(requirement.layers, [{ layer: 'static', verdict: 'pass' }]);
       } else {
-        assert.deepEqual([claim.qualifier.nature, claim.statement.reason, requirement.status], ['unknown', 'missing_input', 'pending']);
-        assert.deepEqual(terminalFields(requirement.layers), [{ layer: 'static', terminal: 'unchecked', reason: 'missing_input', attribution: 'data_gap' }]);
+        assert.deepEqual([claim.qualifier.epistemic, claim.statement.reason, requirement.status], ['verified', 'missing_input', 'pending']);
+        assert.deepEqual(terminalFields(requirement.layers), [{ layer: 'static', verdict: 'inconc', reason: 'missing_input', attribution: 'data_gap', anomaly_code: 'IEEE1044.SPEC.INCOMPLETE_INFO' }]);
       }
     }
     // The result is the run's latest and readable by reference.
@@ -220,17 +220,17 @@ describe('a production run of case-location', { skip }, () => {
     assert.equal(detail.answer.call_result, 'ok', JSON.stringify(detail.answer.errors));
     const result = detail.production!.result;
     const conflict = located(result, '24001').item.requirements[0];
-    assert.deepEqual(conflict.layers, [{ layer: 'static', terminal: 'violation', code: 'case-location.declaration_conflict', tier: 'advisory', attribution: 'author_input' }]);
+    assert.deepEqual(conflict.layers, [{ layer: 'static', verdict: 'fail', code: 'case-location.declaration_conflict', tier: 'advisory', attribution: 'author_input', anomaly_code: 'IEEE1044.SPEC.DEFECT_CONFLICT' }]);
     assert.deepEqual([conflict.status, conflict.unsatisfied_reason], ['unsatisfied', 'outcome_mismatch']);
     assert.deepEqual((conflict.claims[0].statement.data as unknown as LocateAnswer).conflicts, [{ field: 'line', declared: '10.7.3', tree: '10.6.1' }]);
     const filled = located(result, '24002').item.requirements[0];
     const answer = filled.claims[0].statement.data as unknown as LocateAnswer;
     assert.deepEqual([answer.version, answer.version_source, answer.confidence, answer.declared], ['10.7.3', 'parameter', 'low', ['line', 'version']]);
-    assert.equal(filled.layers[0].terminal, 'unchecked');
+    assert.equal(filled.layers[0].verdict, 'inconc');
     // The document under another root has no product line, but its folders give 10.6.1: the declaration contradicts that too.
-    assert.equal(located(result, '24004').item.requirements[0].layers[0].terminal, 'violation');
-    assert.equal(located(result, '24003').item.requirements[0].layers[0].terminal, 'unchecked');
-    assert.deepEqual(detail.production!.counts, { delivered: 4, rejected: 0, quarantined: 0, incomplete: 0, unknown: 2 });
+    assert.equal(located(result, '24004').item.requirements[0].layers[0].verdict, 'fail');
+    assert.equal(located(result, '24003').item.requirements[0].layers[0].verdict, 'inconc');
+    assert.deepEqual(detail.production!.counts, { accepted: 4, rejected: 0, quarantined: 0, pending: 0, unknown: 2 });
   });
 
   it('binds the product line the pack declares when the run names none', async () => {
@@ -240,7 +240,7 @@ describe('a production run of case-location', { skip }, () => {
     assert.deepEqual([run.product, run.root], ['famx', ROOT]);
     const item = located(detail.production!.result, '24001').item.requirements[0];
     const answer = item.claims[0].statement.data as unknown as LocateAnswer;
-    assert.deepEqual([answer.product_line, answer.product_name, answer.version, item.claims[0].statement.verdict], ['famx', 'FAMY', '10.6.1', 'support']);
+    assert.deepEqual([answer.product_line, answer.product_name, answer.version, item.claims[0].statement.verdict], ['famx', 'FAMY', '10.6.1', 'pass']);
   });
 
   it('binds the kind the declared id ranges give and reports it apart from the tree facts', async () => {
@@ -256,7 +256,7 @@ describe('a production run of case-location', { skip }, () => {
     const ranged = answerOf(result, '24005');
     assert.deepEqual([ranged.unclassified, ranged.ranged, ranged.declared], [['33001'], { requirements: ['33001'], defects: [] }, []]);
     const claim = located(result, '24005').item.requirements[0].claims[0];
-    assert.deepEqual([claim.statement.verdict, claim.qualifier.nature], ['support', 'fact']);
+    assert.deepEqual([claim.statement.verdict, claim.qualifier.epistemic], ['pass', 'verified']);
     assert.match(claim.statement.text, /未分类编号 33001（声明的范围：需求）/);
     assert.deepEqual(answerOf(result, '24002').ranged, { requirements: [], defects: [] });
   });
@@ -274,7 +274,7 @@ describe('a production run of case-location', { skip }, () => {
     );
     const answer = answerOf(detail.production!.result, '24001:24001n2');
     assert.deepEqual([answer.version, answer.module, answer.ancestor_path.slice(-2)], ['10.6.1', 'SSL', ['story:20931', '基本功能']]);
-    assert.deepEqual(detail.production!.counts, { delivered: 2, rejected: 0, quarantined: 0, incomplete: 0, unknown: 0 });
+    assert.deepEqual(detail.production!.counts, { accepted: 2, rejected: 0, quarantined: 0, pending: 0, unknown: 0 });
   });
 
   it('a written build name of another line is an advisory violation naming that line, beside the candidates of the located one', async () => {
@@ -283,21 +283,21 @@ describe('a production run of case-location', { skip }, () => {
     const result = detail.production!.result;
     const item = located(result, '24006').item;
     const candidates = item.requirements.find((r) => r.requirement === 'build_candidates')!;
-    // The candidates of the located line, then the cross-check of the written name: one support and one violation.
+    // The candidates of the located line, then the cross-check of the written name: one pass and one violation.
     assert.deepEqual(
       candidates.claims.map((c) => [c.statement.verdict, c.statement.code ?? null]),
       [
-        ['support', null],
-        ['refute', 'case-location.build_other_line'],
+        ['pass', null],
+        ['fail', 'case-location.build_other_line'],
       ],
     );
     const data = candidates.claims[1].statement.data as { kind: string; name: string; line: string };
     assert.deepEqual([data.kind, data.name, data.line], ['written_build', 'Rel_FAMX_10_7_4_101', '10.7.4']);
     assert.match(candidates.claims[1].statement.text, /属于版本线 10\.7\.4/);
-    // The violation is advisory: the item is delivered, and the build_candidates requirement is unsatisfied.
-    assert.deepEqual(candidates.layers, [{ layer: 'static', terminal: 'violation', code: 'case-location.build_other_line', tier: 'advisory', attribution: 'author_input' }]);
+    // The violation is advisory: the item is accepted, and the build_candidates requirement is unsatisfied.
+    assert.deepEqual(candidates.layers, [{ layer: 'static', verdict: 'fail', code: 'case-location.build_other_line', tier: 'advisory', attribution: 'author_input', anomaly_code: 'IEEE1044.SPEC.DEFECT_CONFLICT' }]);
     assert.equal(candidates.status, 'unsatisfied');
-    assert.deepEqual(detail.production!.counts, { delivered: 1, rejected: 0, quarantined: 0, incomplete: 0, unknown: 0 });
+    assert.deepEqual(detail.production!.counts, { accepted: 1, rejected: 0, quarantined: 0, pending: 0, unknown: 0 });
   });
 
   it('keeps the pack from users it is not assigned to, and takes model commentary only as judgments', async () => {
@@ -308,11 +308,11 @@ describe('a production run of case-location', { skip }, () => {
     );
     const detail = await hub.service.startRunDetailed(hub.alice, { pack: 'case-location', product: 'FAMY', inputs: { documents: [external('24001')] } }, call());
     const run = detail.answer.run!;
-    const answer = await hub.service.submitResult(hub.alice, { run: run.run, model: 'scripted-model@test', items: [], cross_item: [{ nature: 'judgment', statement: '定位与目录一致', grounds: [run.items[0].location] }] }, call());
+    const answer = await hub.service.submitResult(hub.alice, { run: run.run, model: 'scripted-model@test', items: [], cross_item: [{ epistemic: 'model_judgment', statement: '定位与目录一致', grounds: [run.items[0].location] }] }, call());
     assert.ok(SubmitResultOutput.safeParse({ ...answer, trace: '4bf92f3577b34da6a3ce929d0e0e4736' }).success);
     assert.equal(answer.acceptance, 'accepted', JSON.stringify(answer.errors));
     const comment = answer.result!.cross_item.find((c) => c.warrant.producer === 'model')!;
-    assert.deepEqual([comment.qualifier.nature, comment.statement.text], ['judgment', '定位与目录一致']);
+    assert.deepEqual([comment.qualifier.epistemic, comment.statement.text], ['model_judgment', '定位与目录一致']);
     assert.deepEqual(answer.counts, detail.production!.counts);
   });
 

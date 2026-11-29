@@ -6,8 +6,8 @@ import { checkCommandsKnown } from './checks.ts';
 import { valueProblem } from './typed-contract.ts';
 import { fixture, cleanup } from '../testing/confirmations.ts';
 
-const supported = (value: unknown) => { const result = checkCommandsKnown(value); assert.ok(result.every(row => row.verdict === 'support'), JSON.stringify(result)); };
-const refused = (value: unknown, text: string) => { const result = checkCommandsKnown(value); assert.ok(result.some(row => row.verdict === 'refute' && row.statement.includes(text)), JSON.stringify(result)); };
+const supported = (value: unknown) => { const result = checkCommandsKnown(value); assert.ok(result.every(row => row.verdict === 'pass'), JSON.stringify(result)); };
+const refused = (value: unknown, text: string) => { const result = checkCommandsKnown(value); assert.ok(result.some(row => row.verdict === 'fail' && row.statement.includes(text)), JSON.stringify(result)); };
 
 test('a declared confirmation passes with the declared prompt and the answer as the next step, and the answer is not a command', () => {
   supported(fixture(['demo host virtual h1 vs1', cleanup('clear demo host h1', 'abort:'), cleanup('YES')]));
@@ -23,7 +23,7 @@ test('a declared confirmation without its prompt, without its answer or with ano
 test('a runner prompt on an undeclared command and an answer without its command are refused', () => {
   refused(fixture([{ line: 'demo pool add p1 5', prompt: 'abort:' }, cleanup('no demo pool add p1')]), '运行器提示符参数只用于产品声明需要设备确认的命令');
   const result = checkCommandsKnown(fixture(['YES']));
-  assert.ok(result.some(row => row.verdict !== 'support'), JSON.stringify(result));
+  assert.ok(result.some(row => row.verdict !== 'pass'), JSON.stringify(result));
 });
 
 test('without declared confirmations a runner prompt on a device command is refused', () => {
@@ -39,7 +39,7 @@ test('net effect: an execution step that is the declared inverse of a live earli
 
 test('net effect keeps every live configuration: a delete of something the plan never created still needs its own cleanup', () => {
   const result = checkCommandsKnown(fixture(['no demo pool add p1']));
-  assert.ok(result.some(row => row.verdict !== 'support'), JSON.stringify(result));
+  assert.ok(result.some(row => row.verdict !== 'pass'), JSON.stringify(result));
   refused(fixture(['demo pool add p1 5', 'demo pool add p2 6', 'no demo pool add p1']), '缺同设备、逆序的清理操作');
 });
 

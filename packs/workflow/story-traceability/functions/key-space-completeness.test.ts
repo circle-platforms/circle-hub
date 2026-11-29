@@ -38,7 +38,7 @@ test('known links remain observable as a lower bound when the key space is incom
   assert.ok(!result.error);
   assert.equal(result.items[0].fields.case_count_lower_bound, true);
   const outcomes = check({ subject: { items: result.items, context: { groups: result.groups } } }) as any[];
-  assert.ok(outcomes.some(outcome => outcome.verdict === 'support' && outcome.statement.includes('至少')));
+  assert.ok(outcomes.some(outcome => outcome.verdict === 'pass' && outcome.statement.includes('至少')));
 });
 
 test('a completeness claim cannot override a narrowed or incomplete source scope', () => {

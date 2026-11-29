@@ -49,7 +49,7 @@ const run = (commands: string[], negative = false, view = cli(), t: unknown = ta
 describe('catalog interpreter on a synthetic CLI', () => {
   it('a command that matches its signature is supported, grounded in the entry and the item', () => {
     const [o] = run(['gw listener add api 192.0.2.7 8443']);
-    assert.equal(o.verdict, 'support');
+    assert.equal(o.verdict, 'pass');
     assert.equal(o.item, 'map:7');
     assert.equal(o.tier, 'blocking');
     assert.deepEqual(o.grounds, [`tree:${ROOT}/gw/listener/add`, `src:${'b'.repeat(64)}/mindmap@1/7`]);
@@ -63,7 +63,7 @@ describe('catalog interpreter on a synthetic CLI', () => {
 
   it('an out-of-range port is refuted with core.catalog.param_out_of_range', () => {
     const [o] = run(['gw listener add api 192.0.2.7 70000']);
-    assert.equal(o.verdict, 'refute');
+    assert.equal(o.verdict, 'fail');
     assert.equal(o.code, 'core.catalog.param_out_of_range');
     assert.equal(o.tier, 'blocking');
     assert.match(o.statement, /参数取值超出目录声明的范围/);
@@ -72,7 +72,7 @@ describe('catalog interpreter on a synthetic CLI', () => {
 
   it('a negative case with an out-of-range port: still refuted, at advisory tier, marked as the expected outcome', () => {
     const [o] = run(['gw listener add api 192.0.2.7 70000'], true);
-    assert.equal(o.verdict, 'refute');
+    assert.equal(o.verdict, 'fail');
     assert.equal(o.code, 'core.catalog.param_out_of_range');
     assert.equal(o.tier, 'advisory');
     assert.equal(o.data?.negative_case, true);
@@ -81,7 +81,7 @@ describe('catalog interpreter on a synthetic CLI', () => {
 
   it('a negative case whose command is valid is marked as not producing the expected refutation', () => {
     const [o] = run(['gw listener add api 192.0.2.7 80'], true);
-    assert.equal(o.verdict, 'support');
+    assert.equal(o.verdict, 'pass');
     assert.equal(o.tier, 'advisory');
     assert.equal(o.data?.expected, false);
   });
@@ -106,20 +106,20 @@ describe('catalog interpreter on a synthetic CLI', () => {
     assert.deepEqual(
       outcomes.map((o) => [o.verdict, o.code ?? null, o.data?.overload ?? null]),
       [
-        ['support', null, 1],
-        ['support', null, 2],
-        ['refute', 'core.catalog.param_out_of_range', 2],
-        ['refute', 'core.catalog.param_type_mismatch', 1],
-        ['support', null, 1],
-        ['refute', 'core.catalog.param_type_mismatch', 1],
-        ['support', null, 1],
-        ['refute', 'core.catalog.param_type_mismatch', 1],
-        ['support', null, 1],
-        ['refute', 'core.catalog.arity_mismatch', null],
-        ['refute', 'core.catalog.arity_mismatch', null],
-        ['refute', 'core.catalog.param_out_of_range', 1],
-        ['refute', 'core.catalog.param_type_mismatch', 1],
-        ['refute', 'core.catalog.param_out_of_range', 1],
+        ['pass', null, 1],
+        ['pass', null, 2],
+        ['fail', 'core.catalog.param_out_of_range', 2],
+        ['fail', 'core.catalog.param_type_mismatch', 1],
+        ['pass', null, 1],
+        ['fail', 'core.catalog.param_type_mismatch', 1],
+        ['pass', null, 1],
+        ['fail', 'core.catalog.param_type_mismatch', 1],
+        ['pass', null, 1],
+        ['fail', 'core.catalog.arity_mismatch', null],
+        ['fail', 'core.catalog.arity_mismatch', null],
+        ['fail', 'core.catalog.param_out_of_range', 1],
+        ['fail', 'core.catalog.param_type_mismatch', 1],
+        ['fail', 'core.catalog.param_out_of_range', 1],
       ],
     );
   });
@@ -136,7 +136,7 @@ describe('catalog interpreter on a synthetic CLI', () => {
   it('absence is unknown, not refuted, when the catalog is not declared complete', () => {
     const incomplete = createCatalogView(cli().entries(), { complete: false, reference: `tree:${ROOT}/` });
     const [o] = run(['gw lisener add x'], false, incomplete, { ...table, scope: 'all' });
-    assert.equal(o.verdict, 'unknown');
+    assert.equal(o.verdict, 'inconc');
     assert.equal(o.reason, 'integrity_unproven');
     const claims = catalogInterpreter.run({
       interpreter: 'catalog@1',
@@ -148,9 +148,9 @@ describe('catalog interpreter on a synthetic CLI', () => {
     assert.deepEqual(
       claims.map((c) => [c.verdict, c.code ?? c.reason ?? null]),
       [
-        ['unknown', 'integrity_unproven'],
-        ['refute', 'core.catalog.membership_contradicted'],
-        ['support', null],
+        ['inconc', 'integrity_unproven'],
+        ['fail', 'core.catalog.membership_contradicted'],
+        ['pass', null],
       ],
     );
   });
@@ -160,7 +160,7 @@ describe('catalog interpreter on a synthetic CLI', () => {
     assert.equal(missing.reason, 'missing_input');
     const sensitive = createCatalogView(cli().entries(), { complete: true, caseSensitive: true });
     assert.equal(run(['GW STATUS'], false, sensitive, { ...table, scope: 'all' })[0].code, 'core.catalog.not_member');
-    assert.equal(run(['gw status'], false, sensitive)[0].verdict, 'support');
+    assert.equal(run(['gw status'], false, sensitive)[0].verdict, 'pass');
   });
 
   it('hostile phrases stay bounded: very many words, an unterminated quote, non-strings', () => {
@@ -169,13 +169,13 @@ describe('catalog interpreter on a synthetic CLI', () => {
     assert.deepEqual(
       outcomes.map((o) => [o.verdict, o.code ?? o.reason]),
       [
-        ['refute', 'core.catalog.arity_mismatch'],
-        ['unknown', 'check_error'],
-        ['support', undefined],
+        ['fail', 'core.catalog.arity_mismatch'],
+        ['error', 'check_error'],
+        ['pass', undefined],
       ],
     );
     const odd = catalogInterpreter.run({ interpreter: 'catalog@1', table, subject: { fields: { commands: [1, null, 'gw status'] } }, catalog: cli(), context: {} });
-    assert.deepEqual(odd.map((o) => o.verdict), ['unknown', 'unknown', 'support']);
+    assert.deepEqual(odd.map((o) => o.verdict), ['error', 'error', 'pass']);
   });
 
   it('a phrase that cannot be split stays outside the scope unless its head resolves', () => {
@@ -183,8 +183,8 @@ describe('catalog interpreter on a synthetic CLI', () => {
     assert.deepEqual(
       outcomes.map((o) => [o.verdict, o.code ?? o.reason ?? null]),
       [
-        ['support', null],
-        ['unknown', 'check_error'],
+        ['pass', null],
+        ['error', 'check_error'],
       ],
     );
     assert.equal(outcomes[1].pointer, '/fields/commands/3');
@@ -198,13 +198,13 @@ describe('catalog interpreter on a synthetic CLI', () => {
     const at = { ...table, commands: ['$.commands'] };
     const go = (t: unknown, s: unknown) => catalogInterpreter.run({ interpreter: 'catalog@1', table: t, subject: s, catalog: cli(), context: {} });
     const [optional] = go(at, {});
-    assert.equal(optional.verdict, 'support');
+    assert.equal(optional.verdict, 'pass');
     assert.deepEqual(optional.data?.missing, ['$.commands']);
     const [required] = go({ ...at, required: true }, {});
-    assert.equal(required.verdict, 'unknown');
+    assert.equal(required.verdict, 'inconc');
     assert.equal(required.reason, 'missing_input');
     const [empty] = go({ ...at, required: true }, { commands: [] });
-    assert.equal(empty.verdict, 'support');
+    assert.equal(empty.verdict, 'pass');
     assert.equal(empty.data?.checked, 0);
     assert.equal(empty.data?.missing, undefined);
   });
@@ -213,8 +213,8 @@ describe('catalog interpreter on a synthetic CLI', () => {
     const decomposed = 'café';
     const view = createCatalogView([{ words: [decomposed, 'show'], signatures: [], reference: `tree:${ROOT}/cafe/show` }], { complete: true, caseSensitive: true });
     const all = { ...table, scope: 'all' };
-    assert.equal(run([`${decomposed} show`], false, view, all)[0].verdict, 'support');
-    assert.equal(run(['café show'], false, view, all)[0].verdict, 'support');
+    assert.equal(run([`${decomposed} show`], false, view, all)[0].verdict, 'pass');
+    assert.equal(run(['café show'], false, view, all)[0].verdict, 'pass');
     assert.equal(run(['CAFÉ show'], false, view, all)[0].code, 'core.catalog.not_member');
     assert.equal(view.get(['café', 'show'])?.reference, `tree:${ROOT}/cafe/show`);
   });
@@ -239,14 +239,14 @@ describe('membership statements', () => {
     assert.deepEqual(
       outcomes.map((o) => [o.verdict, o.code ?? null, o.data?.in_catalog]),
       [
-        ['support', null, false],
-        ['refute', 'core.catalog.membership_contradicted', false],
-        ['support', null, true],
-        ['refute', 'core.catalog.membership_contradicted', true],
-        ['support', null, false],
-        ['refute', 'core.catalog.membership_contradicted', false],
-        ['support', null, true],
-        ['support', null, true],
+        ['pass', null, false],
+        ['fail', 'core.catalog.membership_contradicted', false],
+        ['pass', null, true],
+        ['fail', 'core.catalog.membership_contradicted', true],
+        ['pass', null, false],
+        ['fail', 'core.catalog.membership_contradicted', false],
+        ['pass', null, true],
+        ['pass', null, true],
       ],
     );
     assert.equal(outcomes[0].data?.head, 'gw status');
@@ -265,15 +265,15 @@ describe('membership statements', () => {
     assert.deepEqual(
       outcomes.map((o) => [o.verdict, o.reason ?? null]),
       [
-        ['unknown', 'missing_input'],
-        ['unknown', 'missing_input'],
-        ['unknown', 'missing_input'],
-        ['unknown', 'check_error'],
-        ['unknown', 'check_error'],
+        ['inconc', 'missing_input'],
+        ['inconc', 'missing_input'],
+        ['inconc', 'missing_input'],
+        ['error', 'check_error'],
+        ['error', 'check_error'],
       ],
     );
     const none = catalogInterpreter.run({ interpreter: 'catalog@1', table: claimsTable, subject: {}, catalog: cli(), context: {} });
-    assert.deepEqual(none.map((o) => [o.verdict, o.data?.checked]), [['support', 0]]);
+    assert.deepEqual(none.map((o) => [o.verdict, o.data?.checked]), [['pass', 0]]);
   });
 
   it('on an incomplete catalog, words that do not fit leave the statement unknown either way', () => {
@@ -289,9 +289,9 @@ describe('membership statements', () => {
     assert.deepEqual(
       outcomes.map((o) => [o.verdict, o.code ?? o.reason ?? null]),
       [
-        ['unknown', 'integrity_unproven'],
-        ['unknown', 'integrity_unproven'],
-        ['support', null],
+        ['inconc', 'integrity_unproven'],
+        ['inconc', 'integrity_unproven'],
+        ['pass', null],
       ],
     );
   });

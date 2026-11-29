@@ -103,20 +103,13 @@ const ITEM_WITH_STATES = {
     recomposition: {
       receipt: `rec:${digest(7)}`,
       record: {
-        case: { id: 'case-0001', title: '合成用例开启部件' },
-        expectation_slots: [{ slot: 'e1', atom: 'a2', reference: `src:${digest(8)}/kityminder@1/n/e-1`, text: '部件开启' }],
-        atoms: [
-          { id: 'a1', kind: 'action', text: 'widget on', reference: `src:${digest(8)}/kityminder@1/n/s-1` },
-          { id: 'a2', kind: 'expectation', text: '部件开启', reference: `src:${digest(8)}/kityminder@1/n/e-1` },
-        ],
-        sources: {
-          candidates: [],
-          governing: [],
-          states: [
-            { atom: 'a1', state: 'settled', adjudicated_by: null, reason: '使用者决定：保留开启步骤', exit: null, prerequisites: null },
-          ],
-        },
-        ledgers: { adapted: [] },
+        schema: 'recompose-record@2',
+        test_case_identifier: { id: 'case-0001', node: 'c-1', source_ref: `src:${digest(8)}/kityminder@1/n/c-1` },
+        expected_results: { statement: { text: '部件开启', quote_ref: `src:${digest(8)}/kityminder@1/n/e-1`, verbatim: true }, method: null, slots: [{ slot_id: 'e1', atom_id: 'a2' }] },
+        traceability: { source_atoms: [{ id: 'a1', kind: 'action', text: 'widget on', quote_ref: `src:${digest(8)}/kityminder@1/n/s-1` }, { id: 'a2', kind: 'expectation', text: '部件开启', quote_ref: `src:${digest(8)}/kityminder@1/n/e-1` }] },
+        preconditions: [{ id: 'pre-a1', atom_id: 'a1', adjudication_state: 'settled', adjudicated_by: null, summary: '使用者决定：保留开启步骤', exit: null, status: 'declared', source_refs: [] }],
+        test_inputs: { actions: [{ atom_id: 'a1', text: 'widget on', quote_ref: `src:${digest(8)}/kityminder@1/n/s-1`, parameter_bindings: [] }] },
+        postconditions: [], status: 'pass', open_issues: [],
       },
     },
   },
@@ -380,10 +373,12 @@ test('buildCompileBrief and renderCompileBriefMd disclose contract.cleanup for r
         recomposition: {
           receipt: 'rec:1',
           record: {
-            schema: 'recompose-record@1',
-            case: { id: 'case-save-1', title: '保存配置测试', atoms: [{ id: 'a1', text: '保存配置 demo save', quote_ref: 'src:1' }] },
-            atoms: [{ id: 'a1', text: '保存配置 demo save', quote_ref: 'src:1' }],
-            ledgers: { adapted: [{ atom: 'a1', action: 'keep', text: '保存配置', commands: ['demo save'] }] },
+            schema: 'recompose-record@2',
+            test_case_identifier: { id: 'case-save-1', node: 'c-1', source_ref: 'src:1' },
+            traceability: { source_atoms: [{ id: 'a1', kind: 'action', text: '保存配置 demo save', quote_ref: 'src:1' }] },
+            preconditions: [],
+            test_inputs: { actions: [{ atom_id: 'a1', text: '保存配置 demo save', quote_ref: 'src:1', adaptation: { action: 'equivalent_form', adapted_text: '保存配置', commands: ['demo save'], equivalence_reason: 'keep', equivalence_refs: [], load_bearing: false, conditions: [] }, parameter_bindings: [] }] },
+            postconditions: [], status: 'pass', open_issues: [],
           },
         },
       },

@@ -1,4 +1,4 @@
-import type { Attribution, Verdict, Nature, SourceRole, Layer, StaticTerminal, Acceptance, ItemHandling } from '../../../contracts/generated/vocabulary.ts';
+import type { Attribution, Verdict, Epistemic, SourceRole, Layer, Acceptance, ItemHandling } from '../../../contracts/generated/vocabulary.ts';
 // Synthetic XML and source lines only; this oracle imports no executable Hub or pack code.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -73,9 +73,9 @@ const submission = { run: 'run_synthetic', items: [
   { item: 'doc:case-range', handling: 'handled', slots: { findings: [{ text: '合成发现', commands: [{ command: 'widget port 21' }] }] } },
   { item: 'doc:case-negative', handling: 'handled', slots: { findings: [{ text: '合成反向发现', commands: [{ command: 'widget port 22' }] }] } },
 ] };
-const staticFixture = (terminal:StaticTerminal, attribution?:Attribution) => ({layer:'static' satisfies Layer,terminal,...(attribution === undefined ? {} : {attribution})});
-const hubMark = (command = 'widget port 21', code = 'core.catalog.param_out_of_range', role: SourceRole = 'subject', pointer = '/phrases/0') => ({ pointer, statement: { verdict: 'refute' satisfies Verdict, code, data: { command } }, qualifier: { nature: 'fact' satisfies Nature, source_role: role }, warrant: { id: 'catalog@1' } });
-const run = (claims: unknown[] = [hubMark()], attribution: Attribution | null = 'author_input') => ({ run: { run: 'run_synthetic' }, latest: { result: { partitions: { delivered: [{ item: 'doc:case-range', requirements: [{ requirement: 'catalog', layers: [staticFixture('violation',attribution ?? undefined)], claims }] }, { item: 'doc:case-negative', requirements: [{ requirement: 'catalog', layers: [staticFixture('violation')], claims: [hubMark('widget port 22')] }] }] } } } });
+const staticFixture = (verdict:Verdict, attribution?:Attribution) => ({layer:'static' satisfies Layer,verdict,...(attribution === undefined ? {} : {attribution, ...(attribution === 'unattributed' ? {} : {anomaly_code: 'IEEE1044.SPEC.DEFECT_CONFLICT'})})});
+const hubMark = (command = 'widget port 21', code = 'core.catalog.param_out_of_range', role: SourceRole = 'subject', pointer = '/phrases/0') => ({ pointer, statement: { verdict: 'fail' satisfies Verdict, code, data: { command } }, qualifier: { epistemic: 'verified' satisfies Epistemic, source_role: role }, warrant: { id: 'catalog@1' } });
+const run = (claims: unknown[] = [hubMark()], attribution: Attribution | null = 'author_input') => ({ run: { run: 'run_synthetic' }, latest: { result: { partitions: { accepted: [{ item: 'doc:case-range', requirements: [{ requirement: 'catalog', layers: [staticFixture('fail',attribution ?? undefined)], claims }] }, { item: 'doc:case-negative', requirements: [{ requirement: 'catalog', layers: [staticFixture('fail')], claims: [hubMark('widget port 22')] }] }] } } } });
 
 test('compares attributed cited-command marks and lists negative expected refutations separately', async () => {
   const { compareCatalogMarks } = await import('./catalog-marks.ts');
@@ -248,8 +248,8 @@ test('malformed declaration arrays have a fixed input reason at their own bounda
 test('expected negative citations stay separate when an unexpected model claim owns the layer attribution', async () => {
   const {compareCatalogMarks}=await import('./catalog-marks.ts');
   const shown=run() as any;
-  const negative=shown.latest.result.partitions.delivered[1].requirements[0];
-  negative.layers=[{layer:'static',terminal:'violation',attribution:'producer_error'}];
+  const negative=shown.latest.result.partitions.accepted[1].requirements[0];
+  negative.layers=[{layer:'static',verdict:'fail',attribution:'producer_error',anomaly_code:'IEEE1044.SPEC.DEFECT_CONFLICT'}];
   negative.claims.push(hubMark('widget port 22','core.catalog.membership_contradicted','subject','/claims/0'));
   const report=compareCatalogMarks({treeXml:tree,source,submission,run:shown});
   assert.equal(report.negative_observed.length,1); assert.equal(report.extra.length,0);
@@ -274,7 +274,7 @@ test('fallback cases without citations do not block a run and position selectors
   const submitted={items:[{...submission.items[0],item:'fallback'}]};
   const shown=run() as any;
   shown.run.items=[{id:'fallback',location:`src:${'b'.repeat(64)}/kityminder@1/i/0`}];
-  shown.latest.result.partitions.delivered=[{item:'fallback',requirements:[{requirement:'catalog',layers:[{layer:'static',terminal:'violation',attribution:'author_input'}],claims:[hubMark()]}]}];
+  shown.latest.result.partitions.accepted=[{item:'fallback',requirements:[{requirement:'catalog',layers:[{layer:'static',verdict:'fail',attribution:'author_input',anomaly_code:'IEEE1044.SPEC.DEFECT_CONFLICT'}],claims:[hubMark()]}]}];
   const compared=compareCatalogMarks({treeXml:tree,source:own,submission:submitted,run:shown});
   assert.equal(compared.requests.length,0); assert.equal(compared.supported.length,1);
 });
@@ -316,9 +316,9 @@ test('nondefault projection priorities request their exact run parameter positio
 
 test('catalog comparison vocabulary constants are generated-type constrained', async () => {
  const module=await import('./catalog-marks.ts');
- assert.equal(module.CATALOG_VALUES?.refute,'refute');
+ assert.equal(module.CATALOG_VALUES?.fail,'fail');
  const source=readFileSync(new URL('./catalog-marks.ts',import.meta.url),'utf8');
- assert.ok(!/\.(?:verdict|nature|source_role|acceptance|handling)\s*!?==?\s*'(?:refute|fact|subject|accepted|skipped)'/.test(source));
+ assert.ok(!/\.(?:verdict|epistemic|source_role|acceptance|handling)\s*!?==?\s*'(?:fail|verified|subject|accepted|skipped)'/.test(source));
 });
 
 // @ts-expect-error Values cannot drift outside the generated axis.

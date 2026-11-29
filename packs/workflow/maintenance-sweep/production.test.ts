@@ -4,7 +4,7 @@ import {createTestParserRegistry} from '../../../hub/testing/parsers.ts';
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
 import { StartRunOutput } from '../../../contracts/src/tools.ts';
-import { ValidationResult, partitionCountsOf, type ItemResult, type RequirementResult } from '../../../contracts/src/validation.ts';
+import { ValidationResult, deliveryCountsOf, type ItemResult, type RequirementResult } from '../../../contracts/src/validation.ts';
 import { osIsolationAvailable } from '../../../hub/rules/api.ts';
 import { startPostgres, type TemporaryPostgres } from '../../../hub/testing/postgres.ts';
 import { buildImpact, reviewSweep, facetInput } from './functions/test-support.ts';
@@ -106,30 +106,30 @@ describe('a production run of maintenance-sweep', { skip }, () => {
     const result = production.result;
     assert.ok(ValidationResult.safeParse(result).success);
     assert.equal(result.acceptance,'accepted');assert.equal(result.errors.length,0);
-    assert.deepEqual(production.counts, { delivered: 4, rejected: 0, quarantined: 0, incomplete: 0, unknown: 0 });
-    assert.deepEqual(production.counts, partitionCountsOf(result.partitions));
+    assert.deepEqual(production.counts, { accepted: 4, rejected: 0, quarantined: 0, pending: 0, unknown: 0 });
+    assert.deepEqual(production.counts, deliveryCountsOf(result.partitions));
 
     for (const id of ['doc-1:n1', 'doc-2:n2']) {
       const removed = requirement(located(result, id), 'command_exists');
-      assert.deepEqual(removed.layers, [{ layer: 'static', terminal: 'violation', code: 'maintenance-sweep.case.command_removed', tier: 'blocking', attribution: 'author_input' }]);
+      assert.deepEqual(removed.layers, [{ layer: 'static', verdict: 'fail', code: 'maintenance-sweep.case.command_removed', tier: 'blocking', attribution: 'author_input', anomaly_code: 'IEEE1044.SPEC.DEFECT_CONFLICT' }]);
       assert.deepEqual([removed.status, removed.unsatisfied_reason], ['unsatisfied', 'outcome_mismatch']);
       assert.equal((removed.claims[0].statement.data as { fix: string }).fix, '按替代命令改写这条用例，或者停用它');
-      assert.equal(requirement(located(result, id), 'command_unchanged').layers[0].terminal, 'pass');
+      assert.equal(requirement(located(result, id), 'command_unchanged').layers[0].verdict, 'pass');
     }
     const changed = requirement(located(result, 'doc-3:n1'), 'command_unchanged');
-    assert.deepEqual(changed.layers, [{ layer: 'static', terminal: 'violation', code: 'maintenance-sweep.case.command_changed', tier: 'advisory', attribution: 'author_input' }]);
+    assert.deepEqual(changed.layers, [{ layer: 'static', verdict: 'fail', code: 'maintenance-sweep.case.command_changed', tier: 'advisory', attribution: 'author_input', anomaly_code: 'IEEE1044.SPEC.DEFECT_CONFLICT' }]);
     // The field rows are not repeated on the claims; they live once in the run-level detail rows the reasons index.
     const storedForDetails = (await hub.service.getRun(hub.alice, run.run))!;
     const detailRows = (storedForDetails.run.groups?.[0] as { details?: Array<{ path: string; fields: unknown[] }> }).details ?? [];
     assert.deepEqual(detailRows.find((row) => row.path === '/commands/show')?.fields, [{ path: '/args/0/type', before: 'string', after: 'integer' }]);
-    assert.equal(requirement(located(result, 'doc-3:n1'), 'command_exists').layers[0].terminal, 'pass');
+    assert.equal(requirement(located(result, 'doc-3:n1'), 'command_exists').layers[0].verdict, 'pass');
     const help = requirement(located(result, 'doc-4:n1'), 'command_unchanged');
     assert.deepEqual(detailRows.find((row) => row.path === '/commands/help')?.fields, [{ path: '/help', before: '旧帮助', after: '新帮助' }]);
 
     // 命令差总结是 command_unchanged 的跨条目结论：事实，依据是影响视图，整个差都列得出（新增路径注明不进范围）。
-    const summary = result.cross_item.find((claim) => claim.requirement === 'command_unchanged' && claim.statement.verdict === 'support');
+    const summary = result.cross_item.find((claim) => claim.requirement === 'command_unchanged' && claim.statement.verdict === 'pass');
     assert.ok(summary, JSON.stringify(result.cross_item));
-    assert.equal(summary.qualifier.nature, 'fact');
+    assert.equal(summary.qualifier.epistemic, 'verified');
     assert.equal(summary.grounds.length, 1);
     assert.ok(summary.grounds[0].startsWith('src:'), '依据是影响视图');
     assert.ok(summary.statement.text.startsWith('命令差共 5 条（路径、变更种类、前一构建用例数）：'), summary.statement.text);
@@ -142,7 +142,7 @@ describe('a production run of maintenance-sweep', { skip }, () => {
     ]) {
       assert.ok(summary.statement.text.includes(line), line);
     }
-    const unknown = result.cross_item.filter((claim) => claim.statement.verdict === 'unknown');
+    const unknown = result.cross_item.filter((claim) => claim.statement.verdict === 'inconc');
     assert.equal(unknown.length, 0, JSON.stringify(unknown.map((claim) => claim.statement.text)));
     assert.ok(result.cross_item.every((claim) => !claim.statement.text.includes('个用例没有解析出命令')));
     const stored = (await hub.service.getRun(hub.alice, run.run))!;
@@ -167,8 +167,8 @@ describe('a production run of maintenance-sweep', { skip }, () => {
       ],
     );
     const item = located(detail.production!.result, 'doc-1:n1');
-    assert.equal(requirement(item, 'command_exists').layers[0].terminal, 'violation');
-    assert.equal(requirement(item, 'command_unchanged').layers[0].terminal, 'violation');
+    assert.equal(requirement(item, 'command_exists').layers[0].verdict, 'fail');
+    assert.equal(requirement(item, 'command_unchanged').layers[0].verdict, 'fail');
   });
 
   it('skips help when ignore_fields names it, and still reports a signature change', async () => {
@@ -196,8 +196,8 @@ describe('a production run of maintenance-sweep', { skip }, () => {
     assert.equal(detail.answer.run!.items.length, 0);
     assert.notEqual(detail.production, null);
     const production = detail.production!;
-    assert.deepEqual(production.counts, { delivered: 0, rejected: 0, quarantined: 0, incomplete: 0, unknown: 0 });
-    assert.deepEqual(production.result.partitions, { delivered: [], incomplete: [], quarantined: [], rejected: [] });
+    assert.deepEqual(production.counts, { accepted: 0, rejected: 0, quarantined: 0, pending: 0, unknown: 0 });
+    assert.deepEqual(production.result.partitions, { accepted: [], rejected: [], quarantined: [], pending: [] });
     assert.deepEqual(production.result.coverage, { complete: true, examined: 0, total: 0 });
 
     const gapText = (detail.gaps ?? []).map((g) => `${g.code}：${g.message}`);
@@ -232,7 +232,7 @@ describe('a production run of maintenance-sweep', { skip }, () => {
     assert.equal(content.reference, detail.answer.result!.reference);
     assert.equal(content.readable, true);
     const parsed = JSON.parse(content.text);
-    assert.deepEqual(parsed.partitions, { delivered: [], incomplete: [], quarantined: [], rejected: [] });
+    assert.deepEqual(parsed.partitions, { accepted: [], rejected: [], quarantined: [], pending: [] });
     assert.deepEqual(parsed.coverage, { complete: true, examined: 0, total: 0 });
   });
 
@@ -245,17 +245,17 @@ describe('a production run of maintenance-sweep', { skip }, () => {
     const result = detail.production!.result;
     assert.ok(ValidationResult.safeParse(result).success);
     assert.equal(result.acceptance, 'accepted');
-    assert.deepEqual(detail.production!.counts, { delivered: 4, rejected: 0, quarantined: 0, incomplete: 0, unknown: 0 });
+    assert.deepEqual(detail.production!.counts, { accepted: 4, rejected: 0, quarantined: 0, pending: 0, unknown: 0 });
     const said = result.cross_item.filter((claim) => claim.statement.text.startsWith('较早构建有 3 个用例的命令归属未知'));
     assert.equal(said.length, 1, JSON.stringify(result.cross_item.map((claim) => claim.statement.text)));
     assert.equal(said[0].requirement, 'command_exists');
-    assert.deepEqual([said[0].statement.verdict, said[0].statement.reason, said[0].qualifier.nature], ['unknown', 'missing_input', 'unknown']);
+    assert.deepEqual([said[0].statement.verdict, said[0].statement.reason, said[0].qualifier.epistemic], ['inconc', 'missing_input', 'verified']);
     assert.match(said[0].statement.text, /不是 0 个，也不算未归位/);
     assert.match(said[0].statement.text, /巡检可能漏了其中需要维护的用例/);
     assert.match(said[0].statement.text, /下一步照分面视图的说明补齐它们的命令归属，再重新开始运行（视图说明：3 个用例缺完整命令身份/);
-    assert.ok(result.cross_item.every((claim) => claim.statement.verdict !== 'support' || claim.statement.text.startsWith('命令差共')), 'no claim calls the sweep empty');
+    assert.ok(result.cross_item.every((claim) => claim.statement.verdict !== 'pass' || claim.statement.text.startsWith('命令差共')), 'no claim calls the sweep empty');
     assert.ok(result.errors.some((error) => error.code === 'missing_input' && error.requirement === 'command_exists' && error.message.includes('3 个用例的命令归属未知')), JSON.stringify(result.errors));
-    for (const id of ['doc-1:n1', 'doc-2:n2']) assert.equal(requirement(located(result, id), 'command_exists').layers[0].terminal, 'violation', 'the removed commands stay blocking');
+    for (const id of ['doc-1:n1', 'doc-2:n2']) assert.equal(requirement(located(result, id), 'command_exists').layers[0].verdict, 'fail', 'the removed commands stay blocking');
     const stored = (await hub.service.getRun(hub.alice, run.run))!;
     const note = stored.run.groups?.[0] as { unplaced?: number; unknown_entries?: number; facet_notes?: string[]; message?: string };
     assert.deepEqual([note.unplaced, note.unknown_entries, note.facet_notes?.length], [1, 3, 1]);

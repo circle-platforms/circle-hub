@@ -18,13 +18,13 @@
     ],
     "cross_item": [
       {
-        "nature": "judgment",
+        "epistemic": "model_judgment",
         "statement": "与整体一致的结论",
         "code": "PARTIAL",
         "rank": "P5"
       },
       {
-        "nature": "judgment",
+        "epistemic": "model_judgment",
         "statement": "缺少合成足迹；下一步：补充版本化观察",
         "code": "gap",
         "rank": "P4"
@@ -33,7 +33,7 @@
   },
   "expect": [
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "case-review-report.gap_level_mismatch",
       "tier": "blocking"
     }

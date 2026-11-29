@@ -3,7 +3,7 @@ import {writeFileSync} from 'node:fs';
 import {fixture,cleanup} from './authority-scope.ts';
 import {objectSources,PROFILE_DOC,withSubjectDocs} from '../functions/test-support.ts';
 import {runtimeDigest} from '../functions/runtime-contract.ts';
-const save=(name:string,input:{subject:unknown;objects:Record<string,unknown>},code?:string,check='commands_catalog')=>writeFileSync(new URL(`../samples/${code?'negative':'positive'}/typed-${name}.json`,import.meta.url),JSON.stringify({id:name.replaceAll('-','_')+'_'+(code?'negative':'positive'),source:'author',check,note:'合成闭集命令范围、逆序清理、作者次数与自动化测试环境容量',subject:input.subject,sources:objectSources(input.objects),expect:[{verdict:code?'refute':'support',...(code?{code}:{}),item:'doc-1:c-1',tier:'blocking'}]},null,2)+'\n');
+const save=(name:string,input:{subject:unknown;objects:Record<string,unknown>},code?:string,check='commands_catalog')=>writeFileSync(new URL(`../samples/${code?'negative':'positive'}/typed-${name}.json`,import.meta.url),JSON.stringify({id:name.replaceAll('-','_')+'_'+(code?'negative':'positive'),source:'author',check,note:'合成闭集命令范围、逆序清理、作者次数与自动化测试环境容量',subject:input.subject,sources:objectSources(input.objects),expect:[{verdict:code?'fail':'pass',...(code?{code}:{}),item:'doc-1:c-1',tier:'blocking'}]},null,2)+'\n');
 const valid=['demo pool add one 10',cleanup('no demo pool add one')];
 save('scope-authorized',fixture(valid).input);
 save('scope-missing-cleanup',fixture(['demo pool add one 10']).input,'case-compile.method_forbidden');

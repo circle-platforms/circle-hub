@@ -1917,6 +1917,51 @@ test('R32 a fresh administrator command exposes noncanonical action diagnostics 
   assert.match(result.text,/正文不是规范写法/);assert.match(result.text,new RegExp(digest));assert.doesNotMatch(result.text,/SYNTHETIC_PRIVATE_DIAGNOSTIC/);
 });
 
+test('R34 records verify --shape reads the records of the changed kinds through the store, counts them and names the refused ones without any body text',async t=>{
+  const admin=await setup();const kit=await admin.kit();t.after(()=>kit.close());
+  const {newId,recordDigest,canonicalize}=await import('../../records/api.ts');
+  const {readFileSync}=await import('node:fs');
+  const fixtures=(JSON.parse(readFileSync(new URL('../../../tests/fixtures/legacy-vocabulary/contract-fixtures.old.json',import.meta.url),'utf8')) as {values:Record<string,any>}).values;
+  const owner=new Database(createPool({...loadServerConfig(admin.deployment.env).database,user:harness.postgres.config.user},2));t.after(()=>owner.end());
+  const SECRET='SYNTHETIC_PRIVATE_BODY_TEXT';
+  const insert=async(kind:string,schema:string,body:unknown)=>{const created_at='2026-10-23T00:00:00.000Z',text=canonicalize(body),digest=recordDigest({kind,schema,provenance:'observed',created_at,body} as never);
+    await owner.query('INSERT INTO records(id,digest,kind,schema,provenance,created_at,body,size) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',[newId('rcd'),digest,kind,schema,'observed',created_at,text,Buffer.byteLength(text)]);return digest;};
+  const oldClaim={statement:{text:SECRET,verdict:'support'},qualifier:{nature:'fact',provenance:'projected',marks:[]},grounds:[],warrant:{producer:'function',id:'rule@1'},validity:{status:'valid',bound:[],premises:[]}};
+  const resultDigest=await insert('validation_result','validation@1',fixtures.accepted);
+  await insert('claim','claim@1',oldClaim);
+  await insert('claim','claim@1',{...oldClaim,qualifier:{epistemic:'verified',provenance:'projected',marks:[]},statement:{text:SECRET,verdict:'pass'}});
+  await insert('run','run@1',fixtures.hubRun);
+  await insert('submission','submission@1',fixtures.submission);
+  await insert('claim','knowledge-build@1',{build:'x'});
+  await insert('result_summary','result-summary@1',{run:fixtures.accepted.run,result:resultDigest,submission:fixtures.accepted.submission,acceptance:'accepted',system_input:false,statistics:{result:'passed',pending:0,checks:[],blockers:[]},grounds:[],bound:[],unavailable_references:[]});
+  const clean=await admin.run(['records','verify','--shape']);
+  assert.equal(clean.code,0,clean.text);
+  assert.match(clean.text,/^claim：读取 2；换算 1；已是现行 1；拒绝 0；不在核对范围或读不到 1$/m);
+  assert.match(clean.text,/^validation_result：读取 1；换算 1；已是现行 0；拒绝 0$/m);
+  assert.match(clean.text,/^run：读取 1；换算 1；已是现行 0；拒绝 0$/m);
+  assert.match(clean.text,/^submission：读取 1；换算 1；已是现行 0；拒绝 0$/m);
+  assert.match(clean.text,/^result_summary：读取 1；换算 1；已是现行 0；拒绝 0$/m,'a summary of the older shape is read by working the result out again');
+  assert.match(clean.text,/形状核对通过/);assert.doesNotMatch(clean.text,new RegExp(SECRET));
+  const before=(await owner.query<{n:number}>('SELECT count(*)::int AS n FROM records')).rows[0].n;
+  const mixed=await insert('claim','claim@1',{...oldClaim,qualifier:{nature:'fact',epistemic:'verified',provenance:'projected',marks:[]}});
+  const undecided=JSON.parse(JSON.stringify(fixtures.accepted));delete undecided.partitions.delivered[1].requirements[1].layers[0].reason;undecided.run='run_01jacd5z8q3w7v9h2k4m6n8p0q';
+  const undecidedDigest=await insert('validation_result','validation@1',undecided);
+  const refused=await admin.run(['records','verify','--shape']);
+  assert.equal(refused.code,1,refused.text);
+  assert.match(refused.text,/^claim：读取 3；换算 1；已是现行 1；拒绝 1/m);
+  assert.match(refused.text,/^validation_result：读取 2；换算 1；已是现行 0；拒绝 1$/m);
+  assert.match(refused.text,new RegExp('拒绝：记录 rcd_[0-9a-z]{26}；摘要 '+mixed+'；claim；'));
+  assert.match(refused.text,new RegExp('拒绝：记录 rcd_[0-9a-z]{26}；摘要 '+undecidedDigest+'；validation_result；'));
+  assert.match(refused.text,/形状核对没有通过：2 条记录读不成现行形状/);
+  assert.doesNotMatch(refused.text,new RegExp(SECRET),'no body text');
+  const onlyClaims=await admin.run(['records','verify','--shape','--kind','claim']);
+  assert.equal(onlyClaims.code,1);assert.doesNotMatch(onlyClaims.text,/^validation_result：/m);
+  const bad=await admin.run(['records','verify','--shape','--kind','tree_node']);
+  assert.notEqual(bad.code,0);assert.match(bad.text,/--shape 只核对这些记录类型/);
+  assert.equal((await owner.query<{n:number}>('SELECT count(*)::int AS n FROM records')).rows[0].n,before+2,'the check wrote no record');
+  const plainVerify=await admin.run(['records','verify','--kind','claim']);assert.equal(plainVerify.code,1,'the digest check reads through the same store: the refused record is named there too');
+});
+
 test('R33 lease release honors the configured record byte limit atomically',async t=>{
   const admin=await setup({deployment:{extra:{CIRCLE_HUB_MAX_RECORD_BYTES:'65536'}}});
   const kit=await admin.kit();t.after(()=>kit.close());const db=new Database(createPool(loadServerConfig(admin.deployment.env).database,2));t.after(()=>db.end());

@@ -43,11 +43,11 @@
   },
   "expect": [
     {
-      "verdict": "support",
+      "verdict": "pass",
       "tier": "advisory"
     },
     {
-      "verdict": "support",
+      "verdict": "pass",
       "item": "doc-1:n1",
       "tier": "advisory"
     }

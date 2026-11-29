@@ -9,6 +9,7 @@ import { parseStrictJson } from './strict-json.ts';
 export { recordIntegrityNotes, type RecordIntegrityNote } from './integrity-notes.ts';
 import { SchemaId,IsoTime } from '../../contracts/src/common.ts';
 import { RecordKindSchema } from '../../contracts/src/records.ts';
+import { StoredVocabularyError, UPCAST_RECORD_KINDS, upcastRecordBody } from '../../contracts/src/stored-vocabulary.ts';
 import { isProvenanceType } from '../../contracts/generated/vocabulary.ts';
 import type { AppendedEntry, AppendedQuery, AppendHorizon, FindQuery, IndexedCursor, IndexedQuery, IndexedRecord, IndexEntry, ListQuery, Page, PutResult, RecordInput, RecordStore, StoredRecord, Transaction } from './api.ts';
 import { canonicalize } from './canonical.ts';
@@ -17,6 +18,7 @@ import type { Database, Row } from './db.ts';
 import { envelopeDigest, isSha256 } from './digest.ts';
 import { IntegrityError, LimitError } from './errors.ts';
 import { newId } from './ids.ts';
+import { vocabularyRefusal } from './stored-shapes.ts';
 
 /** Dedicated two-key namespace for typed business identities, separate from all other records locks. */
 const BUSINESS_LOCK_SPACE = 730_160;
@@ -647,8 +649,19 @@ function verifyRecord<B>(row: Row): StoredRecord<B> {
     throw new IntegrityError('记录正文不是 JSON', { detail: { record: row.id }, cause: error });
   }
   if (noncanonical) noteNoncanonical(String(row.id), String(row.digest));
-  if (parsed !== null && typeof parsed === 'object') VERIFIED_BODIES.set(parsed, String(row.digest));
-  return { id: String(row.id), kind: kind.data, schema: meta.schema, digest: String(row.digest), provenance: meta.provenance, created_at: createdAt, body: parsed, ...(noncanonical?{integrity_note:NONCANONICAL_EXPLANATION}:{}) };
+  // Decision 206: a record written before model 97 is read in the current vocabulary; its bytes and digest are not touched.
+  let current: unknown = parsed, stored: unknown;
+  if ((UPCAST_RECORD_KINDS as readonly string[]).includes(kind.data)) {
+    try {
+      const upcast = upcastRecordBody(kind.data, meta.schema, parsed);
+      if (upcast.converted) { current = upcast.body; stored = parsed; }
+    } catch (error) {
+      if (error instanceof StoredVocabularyError) throw vocabularyRefusal(`记录 ${String(row.id)}（${kind.data}，${meta.schema}）`, { record: String(row.id), digest: String(row.digest), kind: kind.data, schema: meta.schema }, error);
+      throw error;
+    }
+  }
+  if (current !== null && typeof current === 'object') VERIFIED_BODIES.set(current, String(row.digest));
+  return { id: String(row.id), kind: kind.data, schema: meta.schema, digest: String(row.digest), provenance: meta.provenance, created_at: createdAt, body: current as B, ...(stored !== undefined ? { stored_body: stored } : {}), ...(noncanonical?{integrity_note:NONCANONICAL_EXPLANATION}:{}) };
 }
 
 function validateUniqueKey(key: string): void {

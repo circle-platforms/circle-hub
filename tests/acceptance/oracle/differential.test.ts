@@ -8,9 +8,9 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, before, test } from 'node:test';
 import type { ProtocolCode } from '../../../contracts/generated/protocol.ts';
-import type { CheckTier, Layer } from '../../../contracts/generated/vocabulary.ts';
+import type { CheckTier, DeliveryDisposition, Layer, Verdict } from '../../../contracts/generated/vocabulary.ts';
 import type { ChecksFile, RequirementsFile, SlotsFile, WorkflowFile } from '../../../contracts/src/pack.ts';
-import type { ItemResult, RequirementResult, ValidationResult } from '../../../contracts/src/validation.ts';
+import type { ItemResult, RequirementResult, ValidationResult, VerdictSummary } from '../../../contracts/src/validation.ts';
 import { RunSummary } from '../../../contracts/src/run.ts';
 import {seedLegacyRun} from '../../../hub/runs/engine/testing/legacy-run.ts';
 import { itemCell, readPackDirectory, validatePack } from '../../../hub/runs/api.ts';
@@ -93,12 +93,12 @@ export default function check(input) {
   const data = Array.isArray(claims) && claims[0] && claims[0].data;
   const frozen = subject && subject.fields && subject.fields.scripted_outcomes && subject.fields.scripted_outcomes[${JSON.stringify(key)}];
   const source = ${judges==='subject'?'frozen':'data && data.outcomes'};
-  const list = Array.isArray(source) ? source : [{ verdict: 'unknown', tier: 'blocking', reason: 'missing_input' }];
+  const list = Array.isArray(source) ? source : [{ verdict: 'inconc', tier: 'blocking', reason: 'missing_input' }];
   return list.map((o) => {
     const out = { verdict: o.verdict, statement: '合成检查', grounds: [], tier: o.tier || 'blocking' };
     if (typeof o.code === 'string') out.code = o.code;
     if (typeof o.reason === 'string') out.reason = o.reason;
-    if (o.verdict === 'unknown') out.missing = '合成检查缺少脚本声明的判定事实';
+    if (o.verdict === 'inconc' || o.verdict === 'error') out.missing = '合成检查缺少脚本声明的判定事实';
     return out;
   });
 }
@@ -141,7 +141,7 @@ function pack(id = 'oracle', admissible=false): PackSpec {
     ...(spec.independent ? { independent_of: 'predecessor' as const } : {}),
     ...(spec.acceptsDeclaredIndependence ? { accepts_declared_independence: true } : {}),
     checks: spec.check === undefined ? [] : [spec.check.id],
-    ...(spec.negative ? { expected: { overrides: [{ when: { pointer: '/negative', equals: true }, outcome: 'refute' as const, codes: [HIT] }] } } : {}),
+    ...(spec.negative ? { expected: { overrides: [{ when: { pointer: '/negative', equals: true }, outcome: 'fail' as const, codes: [HIT] }] } } : {}),
     error_handling: spec.errorTable.map((row) => ({ code: row.code, action: row.action, ...(row.maxRounds === undefined ? {} : { max_rounds: row.maxRounds }) })),
   }));
   const checks = SPECS.flatMap((spec) =>
@@ -197,7 +197,7 @@ function pack(id = 'oracle', admissible=false): PackSpec {
     'functions/project.ts': PROJECT_SOURCE,
   };
   for (const spec of SPECS) if (spec.check !== undefined) files[`functions/${spec.check.id}.ts`] = CHECK_SOURCE(spec.key,spec.check.judges);
-  if(admissible)files['functions/bootstrap.ts']="export default () => [{verdict:'support',statement:'合成引导检查',grounds:[],tier:'blocking'}];";
+  if(admissible)files['functions/bootstrap.ts']="export default () => [{verdict:'pass',statement:'合成引导检查',grounds:[],tier:'blocking'}];";
   return { id, version: '1.0.0', kind: 'workflow', title: '合成判定', description: '差分测试用的合成任务包', files };
 }
 
@@ -242,9 +242,10 @@ const UNKNOWN_REASONS = ['check_error', 'timeout', 'missing_input'] as const;
 
 function randomOutcome(random: () => number, wide: boolean): Outcome {
   const roll = random();
-  if (roll < 0.45) return { verdict: 'support' };
-  if (roll < 0.75) return { verdict: 'refute', code: wide && random() < 0.5 ? WIDE : HIT, tier: random() < 0.5 ? 'blocking' : 'advisory' };
-  return { verdict: 'unknown', reason: pick(random, UNKNOWN_REASONS) };
+  if (roll < 0.45) return { verdict: 'pass' };
+  if (roll < 0.75) return { verdict: 'fail', code: wide && random() < 0.5 ? WIDE : HIT, tier: random() < 0.5 ? 'blocking' : 'advisory' };
+  const reason = pick(random, UNKNOWN_REASONS);
+  return reason === 'check_error' ? { verdict: 'error', reason } : { verdict: 'inconc', reason };
 }
 
 function randomPlan(seed: number, roundsUsed: number, items: { id: string; negative: boolean }[], judge: Plan['judge'], author: Plan['author']): Plan {
@@ -261,7 +262,7 @@ function randomPlan(seed: number, roundsUsed: number, items: { id: string; negat
         if (spec.check === undefined) continue;
         // `both` is not refuted, because a static violation beside a dynamic layer that was not run is a combination
         // the model does not rank. `dyn` has no static layer.
-        if (spec.key === 'both' || spec.key === 'dyn') outcomes[spec.key] = [{ verdict: 'support' }];
+        if (spec.key === 'both' || spec.key === 'dyn') outcomes[spec.key] = [{ verdict: 'pass' }];
         else outcomes[spec.key] = [randomOutcome(random, spec.key === 'short' || spec.key === 'star')];
       }
       return { ...item, handling: 'handled', outcomes };
@@ -298,7 +299,7 @@ function referenceOf(plan: Plan): Expected {
   for (const spec of SPECS) {
     if (spec.check === undefined) continue;
     outcomes[spec.check.id] = {};
-    for (const item of plan.items) outcomes[spec.check.id][item.id] = item.outcomes[spec.key] ?? [{ verdict: 'support' }];
+    for (const item of plan.items) outcomes[spec.check.id][item.id] = item.outcomes[spec.key] ?? [{ verdict: 'pass' }];
   }
   return expected(run, submission, outcomes);
 }
@@ -307,7 +308,7 @@ function mindMap(items: { id: string; negative: boolean;outcomes?:Record<string,
   return new TextEncoder().encode(JSON.stringify({
     root: {
       data: { id: 'root', text: '合成', created: 1 },
-      children: items.map((item) => ({ data: { id: item.id, text: item.id, created: 1, resource: ['case'], negative: item.negative,scripted_outcomes:item.outcomes??Object.fromEntries(SPECS.filter(spec=>spec.check!==undefined).map(spec=>[spec.key,[{verdict:'support'}]])) }, children: [] })),
+      children: items.map((item) => ({ data: { id: item.id, text: item.id, created: 1, resource: ['case'], negative: item.negative,scripted_outcomes:item.outcomes??Object.fromEntries(SPECS.filter(spec=>spec.check!==undefined).map(spec=>[spec.key,[{verdict:'pass'}]])) }, children: [] })),
     },
     template: 'default',
     theme: 'fresh-blue',
@@ -364,27 +365,38 @@ async function submit(run: RunSummary, plan: Plan): Promise<{ acceptance: string
   };
 }
 
-function layerView(layer: { layer: string; terminal: string; code?: string; tier?: string; reason?: string; attribution?: string }): { layer: string; terminal: string; code?: string; tier?: string; reason?: string; attribution?: string } {
-  return { layer: layer.layer, terminal: layer.terminal, ...(layer.code === undefined ? {} : { code: layer.code }), ...(layer.tier === undefined ? {} : { tier: layer.tier }), ...(layer.reason === undefined ? {} : { reason: layer.reason }), ...(layer.attribution === undefined ? {} : { attribution: layer.attribution }) };
+function layerView(layer: { layer: string; verdict: string; confirmed?: boolean; code?: string; tier?: string; reason?: string; attribution?: string; anomaly_code?: string }): { layer: string; verdict: string; confirmed?: boolean; code?: string; tier?: string; reason?: string; attribution?: string; anomaly_code?: string } {
+  return {
+    layer: layer.layer,
+    verdict: layer.verdict,
+    ...(layer.confirmed === undefined ? {} : { confirmed: layer.confirmed }),
+    ...(layer.code === undefined ? {} : { code: layer.code }),
+    ...(layer.tier === undefined ? {} : { tier: layer.tier }),
+    ...(layer.reason === undefined ? {} : { reason: layer.reason }),
+    ...(layer.attribution === undefined ? {} : { attribution: layer.attribution }),
+    ...(layer.anomaly_code === undefined ? {} : { anomaly_code: layer.anomaly_code }),
+  };
 }
 
 function cellsOf(requirements: RequirementResult[]): { static: unknown; dynamic: unknown } {
   const cell = itemCell(requirements);
-  const one = (value: { terminal: string; counts: Record<string, number> } | undefined): unknown => (value === undefined ? null : { value: value.terminal, counts: value.counts });
+  const one = (value: { verdict: Verdict; counts: Partial<Record<Verdict, number>> } | undefined): unknown => (value === undefined ? null : { verdict: value.verdict, counts: value.counts });
   return { static: one(cell.static), dynamic: one(cell.dynamic) };
 }
 
 function engineView(result: ValidationResult): unknown {
   const items = [];
-  for (const partition of ['delivered', 'rejected', 'quarantined', 'incomplete'] as const) {
+  for (const partition of ['accepted', 'rejected', 'quarantined', 'pending'] as const satisfies readonly DeliveryDisposition[]) {
     for (const item of result.partitions[partition] as ItemResult[]) {
       const entry: Record<string, unknown> = { item: item.item, partition };
       if ('code' in item && item.code !== undefined) entry.code = item.code;
       if ('reason' in item && item.reason !== undefined) entry.reason = item.reason;
+      if (item.verdict_summary !== undefined) entry.verdict_summary = item.verdict_summary;
       entry.requirements = item.requirements.map((requirement) => ({
         requirement: requirement.requirement,
         status: requirement.status,
         ...(requirement.unsatisfied_reason === undefined ? {} : { unsatisfied_reason: requirement.unsatisfied_reason }),
+        ...(requirement.verdict_summary === undefined ? {} : { verdict_summary: requirement.verdict_summary }),
         layers: requirement.layers.map(layerView).sort((a, b) => String((a as { layer: string }).layer).localeCompare(String((b as { layer: string }).layer))),
       }));
       entry.cells = cellsOf(item.requirements);
@@ -394,6 +406,7 @@ function engineView(result: ValidationResult): unknown {
   return {
     acceptance: result.acceptance,
     rounds: result.rounds,
+    ...(result.verdict_summary === undefined ? {} : { verdict_summary: result.verdict_summary }),
     items,
     errors: result.errors.map((error) => ({ code: error.code, ...(error.item === undefined ? {} : { item: error.item }), ...(error.requirement === undefined ? {} : { requirement: error.requirement }), ...(error.rounds_left === undefined ? {} : { rounds_left: error.rounds_left }) })),
   };
@@ -403,15 +416,18 @@ function referenceView(value: Expected): unknown {
   return {
     acceptance: value.acceptance,
     rounds: value.rounds,
+    verdict_summary: value.verdict_summary,
     items: value.items.map((item) => ({
       item: item.item,
       partition: item.partition,
       ...(item.code === undefined ? {} : { code: item.code }),
       ...(item.reason === undefined ? {} : { reason: item.reason }),
+      verdict_summary: item.verdict_summary,
       requirements: item.requirements.map((requirement) => ({
         requirement: requirement.requirement,
         status: requirement.status,
         ...(requirement.unsatisfied_reason === undefined ? {} : { unsatisfied_reason: requirement.unsatisfied_reason }),
+        verdict_summary: requirement.verdict_summary,
         layers: requirement.layers.map(layerView).sort((a, b) => a.layer.localeCompare(b.layer)),
       })),
       cells: item.cells,
@@ -476,14 +492,16 @@ async function agree(plan: Plan, run: RunSummary): Promise<void> {
 interface Differ {
   counts?: Record<string, number>;
   rounds?: { used: number; max: number };
+  verdict_summary?: VerdictSummary;
   errors?: unknown[];
-  items?: { item: string; partition?: string; reason?: string; code?: string; requirements?: { requirement: string; status?: string; unsatisfied_reason?: string; layers?: unknown[] }[]; cells?: unknown }[];
+  items?: { item: string; partition?: string; reason?: string; code?: string; verdict_summary?: VerdictSummary; requirements?: { requirement: string; status?: string; unsatisfied_reason?: string; verdict_summary?: VerdictSummary; layers?: unknown[] }[]; cells?: unknown }[];
 }
 
 function differences(engine: Differ, oracle: Differ): string[] {
   const lines: string[] = [];
   if (JSON.stringify(engine.counts) !== JSON.stringify(oracle.counts)) lines.push(`counts engine ${JSON.stringify(engine.counts)} oracle ${JSON.stringify(oracle.counts)}`);
   if (JSON.stringify(engine.rounds) !== JSON.stringify(oracle.rounds)) lines.push(`rounds engine ${JSON.stringify(engine.rounds)} oracle ${JSON.stringify(oracle.rounds)}`);
+  if (JSON.stringify(engine.verdict_summary) !== JSON.stringify(oracle.verdict_summary)) lines.push(`verdict_summary engine ${JSON.stringify(engine.verdict_summary)} oracle ${JSON.stringify(oracle.verdict_summary)}`);
   if (JSON.stringify(engine.errors) !== JSON.stringify(oracle.errors)) lines.push(`errors engine ${JSON.stringify(engine.errors)} oracle ${JSON.stringify(oracle.errors)}`);
   const oracleItems = new Map((oracle.items ?? []).map((item) => [item.item, item]));
   for (const item of engine.items ?? []) {
@@ -495,6 +513,7 @@ function differences(engine: Differ, oracle: Differ): string[] {
     if (item.partition !== other.partition || item.reason !== other.reason || item.code !== other.code) {
       lines.push(`${item.item} partition engine ${item.partition}/${item.reason ?? ''}/${item.code ?? ''} oracle ${other.partition}/${other.reason ?? ''}/${other.code ?? ''}`);
     }
+    if (JSON.stringify(item.verdict_summary) !== JSON.stringify(other.verdict_summary)) lines.push(`${item.item} verdict_summary engine ${JSON.stringify(item.verdict_summary)} oracle ${JSON.stringify(other.verdict_summary)}`);
     if (JSON.stringify(item.cells) !== JSON.stringify(other.cells)) lines.push(`${item.item} cells engine ${JSON.stringify(item.cells)} oracle ${JSON.stringify(other.cells)}`);
     const requirements = new Map((other.requirements ?? []).map((requirement) => [requirement.requirement, requirement]));
     for (const requirement of item.requirements ?? []) {
@@ -513,9 +532,11 @@ const ITEMS = [
 ];
 
 interface ShownLayer {
-  terminal: string;
+  verdict: string;
+  confirmed?: boolean;
   reason?: string;
   attribution?: string;
+  anomaly_code?: string;
   tier?: string;
   code?: string;
 }
@@ -541,7 +562,7 @@ test('random submissions and the revised fixed branches agree with the independe
 
   // Independence against a predecessor whose accepted submission names the author.
   const author = { session: 'sess-author', model: 'alpha@1', model_identity: { model_id: 'synthetic-oracle-alpha', model_family_id: 'synthetic-oracle-family-alpha' } };
-  const baseItems = ITEMS.map((item) => ({ ...item, handling: 'handled' as const, outcomes: Object.fromEntries(SPECS.filter((spec) => spec.check !== undefined).map((spec) => [spec.key, [{ verdict: 'support' as const }]])) }));
+  const baseItems = ITEMS.map((item) => ({ ...item, handling: 'handled' as const, outcomes: Object.fromEntries(SPECS.filter((spec) => spec.check !== undefined).map((spec) => [spec.key, [{ verdict: 'pass' as const }]])) }));
   // The author run is another pack. A predecessor of the same pack is pinned below: the engine does not treat it as the author.
   const predecessor = await start(ITEMS, undefined, author.session, undefined, 'oracle-draft');
   await agree({ seed: SEED + 100, roundsUsed: 0, items: baseItems, judge: author, author: null, defects: [] }, predecessor);
@@ -560,10 +581,10 @@ test('random submissions and the revised fixed branches agree with the independe
   );
   assert.equal(duplicated.acceptance, 'not_accepted');
   assert.ok(duplicated.result);
-  for (const partition of ['delivered', 'rejected', 'quarantined', 'incomplete'] as const) assert.equal(duplicated.result.partitions[partition].length, 0);
+  for (const partition of ['accepted', 'rejected', 'quarantined', 'pending'] as const) assert.equal(duplicated.result.partitions[partition].length, 0);
   assert.ok(duplicated.errors.some((error) => error.code === 'SUBMISSION_SCHEMA_VIOLATION' && error.path === '/items/1/item'));
 
-  const supportOutcomes = Object.fromEntries(SPECS.filter((spec) => spec.check !== undefined).map((spec) => [spec.key, [{ verdict: 'support' as const }]]));
+  const passOutcomes = Object.fromEntries(SPECS.filter((spec) => spec.check !== undefined).map((spec) => [spec.key, [{ verdict: 'pass' as const }]]));
   const handledItems = (outcomes: ItemPlan['outcomes']): ItemPlan[] => ITEMS.map((item) => ({ ...item, handling: 'handled', outcomes }));
 
   async function acceptedView(plan: Plan, target: RunSummary): Promise<{ rounds: { used: number; max: number }; errors: { code?: string; item?: string; requirement?: string; rounds_left?: number }[]; items: { item: string; requirements: { requirement: string; status?: string; layers: ShownLayer[] }[] }[] }> {
@@ -576,13 +597,14 @@ test('random submissions and the revised fixed branches agree with the independe
   // A04: a predecessor of the same pack is still the author. A different session and model satisfy the independent judgment.
   // Seed 20261126.
   const samePackSeed = SEED + 104;
-  const sameItems = handledItems(supportOutcomes);
+  const sameItems = handledItems(passOutcomes);
   const sameAuthorRun = await start(ITEMS, undefined, author.session);
   await submit(sameAuthorRun, { seed: samePackSeed, roundsUsed: 0, items: sameItems, judge: author, author: null, defects: [] });
   const sameEngine = await acceptedView({ seed: samePackSeed, roundsUsed: 0, items: sameItems, judge, author, defects: [] }, await start(ITEMS, sameAuthorRun.run, judge.session));
   const sameWant = referenceOf({ seed: samePackSeed, roundsUsed: 0, items: sameItems, judge, author, defects: [] });
   assert.equal(shownLayer(sameEngine, 'i1', 'indep').status, 'satisfied');
-  assert.equal(shownLayer(sameEngine, 'i1', 'indep').layer?.terminal, 'judgment');
+  assert.equal(shownLayer(sameEngine, 'i1', 'indep').layer?.verdict, 'pass');
+  assert.equal(shownLayer(sameEngine, 'i1', 'indep').layer?.confirmed, false);
   assert.equal(sameWant.items.find((item) => item.item === 'i1')?.requirements.find((requirement) => requirement.requirement === 'indep')?.status, 'satisfied');
 
   // A later submission of the same body from the author's session. Both sides leave the independent judgment unsatisfied
@@ -595,9 +617,9 @@ test('random submissions and the revised fixed branches agree with the independe
   assert.equal(shownLayer(laterEngine, 'i1', 'indep').status, 'unsatisfied');
   assert.equal(laterWant.items.find((item) => item.item === 'i1')?.requirements.find((requirement) => requirement.requirement === 'indep')?.status, 'unsatisfied');
 
-  // A repeated transitional body is rechecked without another charge. Subject refutations stay known violations;
+  // A repeated transitional body is rechecked without another charge. Subject failures stay known fails;
   const roundSeed = SEED + 200;
-  const roundOutcomes = { ...supportOutcomes, short: [{ verdict: 'refute' as const, code: HIT, tier: 'blocking' as const }], recorded: [{ verdict: 'refute' as const, code: HIT, tier: 'blocking' as const }] };
+  const roundOutcomes = { ...passOutcomes, short: [{ verdict: 'fail' as const, code: HIT, tier: 'blocking' as const }], recorded: [{ verdict: 'fail' as const, code: HIT, tier: 'blocking' as const }] };
   const roundItems = handledItems(roundOutcomes);
   const roundRun = await start(roundItems);
   const roundPlan = (current: string, earlier: string[], statement = '合成检查'): Plan => ({
@@ -612,16 +634,16 @@ test('random submissions and the revised fixed branches agree with the independe
   const engineShort = shownLayer(roundEngine, 'i1', 'short');
   const wantShort = roundWant.items.find((item) => item.item === 'i1')?.requirements.find((requirement) => requirement.requirement === 'short');
   assert.equal(roundEngine.rounds.used, 0);
-  assert.equal(engineShort.layer?.terminal, 'violation');
+  assert.equal(engineShort.layer?.verdict, 'fail');
   assert.equal(roundWant.rounds.used, 0);
-  assert.equal(wantShort?.layers[0]?.terminal, 'violation');
+  assert.equal(wantShort?.layers[0]?.verdict, 'fail');
   assert.equal(wantShort?.layers[0]?.attribution, 'author_input');
   const engineRecorded = shownLayer(roundEngine, 'i1', 'recorded');
   const wantRecorded = roundWant.items.find((item) => item.item === 'i1')?.requirements.find((requirement) => requirement.requirement === 'recorded');
-  assert.equal(engineRecorded.layer?.terminal, 'violation');
+  assert.equal(engineRecorded.layer?.verdict, 'fail');
   assert.equal(engineRecorded.layer?.attribution, 'unattributed');
   assert.equal(engineRecorded.status, 'unsatisfied');
-  assert.equal(wantRecorded?.layers[0]?.terminal, 'violation');
+  assert.equal(wantRecorded?.layers[0]?.verdict, 'fail');
   assert.equal(wantRecorded?.layers[0]?.attribution, 'unattributed');
   assert.equal(wantRecorded?.status, 'unsatisfied');
 
@@ -686,10 +708,10 @@ test('random submissions and the revised fixed branches agree with the independe
   harness.workflows.assign(harness.alice.id, 'oracle-legacy');
 
   const tierSeed = SEED + 201;
-  const legacyPlan: Plan = { seed: tierSeed, roundsUsed: 0, items: handledItems({ ...supportOutcomes, loose: [{ verdict: 'refute' as const, code: legacyHit, tier: 'blocking' as const }] }), judge, author: null, defects: [] };
+  const legacyPlan: Plan = { seed: tierSeed, roundsUsed: 0, items: handledItems({ ...passOutcomes, loose: [{ verdict: 'fail' as const, code: legacyHit, tier: 'blocking' as const }] }), judge, author: null, defects: [] };
   const legacyEngine = await acceptedView(legacyPlan, await start(legacyPlan.items, undefined, 'sess-legacy', undefined, 'oracle-legacy'));
   const missingTier = shownLayer(legacyEngine, 'i1', 'loose').layer;
-  assert.equal(missingTier?.terminal, 'unchecked');
+  assert.equal(missingTier?.verdict, 'error');
   assert.equal(missingTier?.reason, 'check_error');
   assert.equal(missingTier?.attribution, 'producer_error');
   assert.equal(missingTier?.tier, undefined, 'no tier is guessed for a check that declares none');
@@ -715,7 +737,7 @@ test('random submissions and the revised fixed branches agree with the independe
   const skipPlan: Plan = {
     seed: skipSeed,
     roundsUsed: 0,
-    items: ITEMS.map((item, index) => ({ ...item, handling: index === 0 ? 'skipped' as const : 'handled' as const, outcomes: supportOutcomes })),
+    items: ITEMS.map((item, index) => ({ ...item, handling: index === 0 ? 'skipped' as const : 'handled' as const, outcomes: passOutcomes })),
     judge,
     author: null,
     defects: [],
@@ -724,18 +746,18 @@ test('random submissions and the revised fixed branches agree with the independe
   const skipWant = referenceOf(skipPlan);
   const skipFact = shownLayer(skipEngine, 'i1', 'fact');
   const skipJudged = shownLayer(skipEngine, 'i1', 'judged');
-  assert.equal(skipFact.layer?.terminal,'pass');
-  assert.equal(skipFact.layer?.reason,undefined);
-  assert.equal(skipFact.layer?.attribution,undefined);
-  assert.equal(skipJudged.layer?.terminal, 'incomplete');
-  assert.equal(skipJudged.layer?.reason,'repair_exhausted');
-  assert.equal(skipJudged.layer?.attribution,'producer_error');
+  assert.equal(skipFact.layer?.verdict, 'pass');
+  assert.equal(skipFact.layer?.reason, undefined);
+  assert.equal(skipFact.layer?.attribution, undefined);
+  assert.equal(skipJudged.layer?.verdict, 'inconc');
+  assert.equal(skipJudged.layer?.reason, 'repair_exhausted');
+  assert.equal(skipJudged.layer?.attribution, 'producer_error');
   const skipOracle = skipWant.items.find((item) => item.item === 'i1');
-  const artifactKeys=new Set(SPECS.filter(spec=>!spec.runLevel&&(spec.producer!=='fact'||spec.check?.judges==='artifact_under_verification')).map(spec=>spec.key));
-  for(const view of [skipOracle,skipEngine.items.find(item=>item.item==='i1')]){
+  const artifactKeys = new Set(SPECS.filter((spec) => !spec.runLevel && (spec.producer !== 'fact' || spec.check?.judges === 'artifact_under_verification')).map((spec) => spec.key));
+  for (const view of [skipOracle, skipEngine.items.find((item) => item.item === 'i1')]) {
     assert.ok(view);
-    assert.ok(view.requirements.filter(requirement=>artifactKeys.has(requirement.requirement)).every(requirement=>requirement.layers.every(layer=>layer.terminal==='incomplete'&&layer.reason==='repair_exhausted')));
-    assert.equal(view.requirements.find(requirement=>requirement.requirement==='fact')!.layers[0].terminal,'pass');
+    assert.ok(view.requirements.filter((requirement) => artifactKeys.has(requirement.requirement)).every((requirement) => requirement.layers.every((layer) => layer.verdict === 'inconc' && layer.reason === 'repair_exhausted')));
+    assert.equal(view.requirements.find((requirement) => requirement.requirement === 'fact')!.layers[0].verdict, 'pass');
   }
 
   // W07 R[3]: omitted artifact work is named per requirement; target facts remain and acceptance is unchanged.
@@ -743,7 +765,7 @@ test('random submissions and the revised fixed branches agree with the independe
   const missingPlan: Plan = {
     seed: missingSeed,
     roundsUsed: 0,
-    items: ITEMS.map((item) => ({ ...item, handling: item.id === 'i3' ? 'missing' as const : 'handled' as const, outcomes: supportOutcomes })),
+    items: ITEMS.map((item) => ({ ...item, handling: item.id === 'i3' ? 'missing' as const : 'handled' as const, outcomes: passOutcomes })),
     judge,
     author: null,
     defects: [],
@@ -754,31 +776,31 @@ test('random submissions and the revised fixed branches agree with the independe
     missingEngine.errors.some((error) => error.code === 'core.coverage.shortfall' && error.item === 'i3' && error.rounds_left === 0),
     JSON.stringify(missingEngine.errors),
   );
-  assert.equal(shownLayer(missingEngine, 'i3', 'fact').layer?.terminal,'pass');
-  assert.equal(shownLayer(missingEngine, 'i3', 'fact').layer?.reason,undefined);
-  assert.equal(shownLayer(missingEngine, 'i3', 'judged').layer?.reason,'repair_exhausted');
-  const missingOracle=missingWant.items.find(item=>item.item==='i3')!;
-  assert.equal(missingOracle.reason,'repair_exhausted');
-  for(const view of [missingOracle,missingEngine.items.find(item=>item.item==='i3')!]){
-    assert.ok(view.requirements.filter(requirement=>artifactKeys.has(requirement.requirement)).every(requirement=>requirement.layers.every(layer=>layer.terminal==='incomplete'&&layer.reason==='repair_exhausted')));
-    assert.equal(view.requirements.find(requirement=>requirement.requirement==='fact')!.layers[0].terminal,'pass');
+  assert.equal(shownLayer(missingEngine, 'i3', 'fact').layer?.verdict, 'pass');
+  assert.equal(shownLayer(missingEngine, 'i3', 'fact').layer?.reason, undefined);
+  assert.equal(shownLayer(missingEngine, 'i3', 'judged').layer?.reason, 'repair_exhausted');
+  const missingOracle = missingWant.items.find((item) => item.item === 'i3')!;
+  assert.equal(missingOracle.reason, 'repair_exhausted');
+  for (const view of [missingOracle, missingEngine.items.find((item) => item.item === 'i3')!]) {
+    assert.ok(view.requirements.filter((requirement) => artifactKeys.has(requirement.requirement)).every((requirement) => requirement.layers.every((layer) => layer.verdict === 'inconc' && layer.reason === 'repair_exhausted')));
+    assert.equal(view.requirements.find((requirement) => requirement.requirement === 'fact')!.layers[0].verdict, 'pass');
   }
-  assert.equal(missingWant.errors.filter(error=>error.item==='i3'&&error.code==='repair_exhausted').length,artifactKeys.size);
-  assert.equal(missingWant.errors.find(error=>error.item==='i3'&&error.code==='core.coverage.shortfall')!.rounds_left,0);
+  assert.equal(missingWant.errors.filter((error) => error.item === 'i3' && error.code === 'repair_exhausted').length, artifactKeys.size);
+  assert.equal(missingWant.errors.find((error) => error.item === 'i3' && error.code === 'core.coverage.shortfall')!.rounds_left, 0);
 
 });
 
 // Integrator 2026-10-24: a known expectation miss wins over an unsettled layer; raw layers remain separate.
-test('a known cross-layer expectation miss agrees without hiding the dynamic unknown',{skip},async()=>{
-  const judge={session:'sess-both',model:'beta@2'};
-  const supporting=Object.fromEntries(SPECS.filter(spec=>spec.check!==undefined).map(spec=>[spec.key,[{verdict:'support' as const}]]));
-  const outcomes={...supporting,both:[{verdict:'refute' as const,code:HIT,tier:'blocking' as const}]};
-  const plan:Plan={seed:SEED+10,roundsUsed:0,items:ITEMS.map(item=>({...item,handling:'handled',outcomes})),judge,author:null,defects:[]};
-  const answer=await submit(await start(plan.items),plan);
-  assert.equal(answer.acceptance,'accepted');assert.ok(answer.result);
-  const actual=Object.values(answer.result.partitions).flat().find(item=>item.item==='i1')!.requirements.find(requirement=>requirement.requirement==='both')!;
-  const independent=referenceOf(plan).items.find(item=>item.item==='i1')!.requirements.find(requirement=>requirement.requirement==='both')!;
-  assert.equal(actual.status,'unsatisfied');assert.equal(independent.status,'unsatisfied');
-  assert.equal(actual.unsatisfied_reason,'outcome_mismatch');assert.equal(independent.unsatisfied_reason,'outcome_mismatch');
-  const dynamic=actual.layers.find(layer=>layer.layer==='dynamic')!;assert.equal(dynamic.terminal,'not_run');assert.ok(dynamic.missing&&dynamic.exit);
+test('a known cross-layer expectation miss agrees without hiding the dynamic unknown', { skip }, async () => {
+  const judge = { session: 'sess-both', model: 'beta@2' };
+  const passing = Object.fromEntries(SPECS.filter((spec) => spec.check !== undefined).map((spec) => [spec.key, [{ verdict: 'pass' as const }]]));
+  const outcomes = { ...passing, both: [{ verdict: 'fail' as const, code: HIT, tier: 'blocking' as const }] };
+  const plan: Plan = { seed: SEED + 10, roundsUsed: 0, items: ITEMS.map((item) => ({ ...item, handling: 'handled', outcomes })), judge, author: null, defects: [] };
+  const answer = await submit(await start(plan.items), plan);
+  assert.equal(answer.acceptance, 'accepted'); assert.ok(answer.result);
+  const actual = Object.values(answer.result.partitions).flat().find((item) => item.item === 'i1')!.requirements.find((requirement) => requirement.requirement === 'both')!;
+  const independent = referenceOf(plan).items.find((item) => item.item === 'i1')!.requirements.find((requirement) => requirement.requirement === 'both')!;
+  assert.equal(actual.status, 'unsatisfied'); assert.equal(independent.status, 'unsatisfied');
+  assert.equal(actual.unsatisfied_reason, 'outcome_mismatch'); assert.equal(independent.unsatisfied_reason, 'outcome_mismatch');
+  const dynamic = actual.layers.find((layer) => layer.layer === 'dynamic')!; assert.equal(dynamic.verdict, 'none'); assert.equal(dynamic.reason, 'no_check'); assert.ok(dynamic.missing && dynamic.exit);
 });

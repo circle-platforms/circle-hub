@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { CORE_VIOLATION_CODES, PROTOCOL_CODES } from '../../../contracts/generated/protocol.ts';
 import { CheckOutcome } from '../../../contracts/src/tables.ts';
 import { buildCatalog } from '../catalog/view.ts';
-import { support } from '../outcome.ts';
+import { pass } from '../outcome.ts';
 import { loadSamples, runSamples } from '../samples.ts';
 import type { CheckContext, Interpreter } from '../types.ts';
 import { defineInterpreter } from './define.ts';
@@ -48,7 +48,7 @@ describe('samples', () => {
     for (const result of runSamples()) {
       const codes = INTERPRETERS.get(result.interpreter)?.codes ?? [];
       for (const o of result.outcomes) {
-        if (o.verdict === 'refute') assert.ok(codes.includes(o.code ?? ''), `${result.name}: ${o.code}`);
+        if (o.verdict === 'fail') assert.ok(codes.includes(o.code ?? ''), `${result.name}: ${o.code}`);
         assert.match(o.statement, /[一-鿿]/, o.statement);
       }
     }
@@ -74,9 +74,9 @@ describe('totality', () => {
           const outcomes = interpreter.run({ interpreter: interpreter.id, table, subject, catalog, sources: { text: () => undefined }, context: {} });
           assert.ok(outcomes.length > 0);
           for (const o of outcomes) assert.ok(CheckOutcome.safeParse(o).success, JSON.stringify(o).slice(0, 300));
-          // A tree walk cut short by the depth limit is unknown, never silently partial.
+          // A tree walk cut short by the depth limit is error (budget_exhausted), never silently partial.
           if (interpreter.id === 'structure@1' && subject === deep && (table as { children?: unknown }).children !== undefined) {
-            assert.ok(outcomes.some((o) => o.verdict === 'unknown' && o.reason === 'budget_exhausted'), 'a truncated walk is unknown');
+            assert.ok(outcomes.some((o) => o.verdict === 'error' && o.reason === 'budget_exhausted'), 'a truncated walk is error');
           }
         }
       }
@@ -86,7 +86,7 @@ describe('totality', () => {
       for (const table of [undefined, null, 'x', {}, { schema: interpreter.id }, { schema: 'other@1', origin: 'x' }]) {
         const outcomes = interpreter.run({ interpreter: interpreter.id, table, subject: {}, context: {} });
         assert.equal(outcomes.length, 1);
-        assert.equal(outcomes[0].verdict, 'unknown');
+        assert.equal(outcomes[0].verdict, 'error');
         assert.equal(outcomes[0].reason, 'check_error');
         assert.ok(interpreter.validateTable(table).length > 0);
       }
@@ -188,15 +188,15 @@ describe('pattern@1 limits', () => {
 
   it('flags i, required, over-long values and the work budget', () => {
     const rule = { pattern: '[a-z]+-[0-9]+', flags: 'i', samples: { match: ['AB-1'], reject: ['AB'] } };
-    assert.deepEqual(verdicts(runOn('pattern@1', table(rule), { v: 'Qa-7' })), [['support', null]]);
-    assert.deepEqual(verdicts(runOn('pattern@1', { ...table(rule), required: true }, {})), [['unknown', 'missing_input']]);
-    assert.deepEqual(verdicts(runOn('pattern@1', { ...table(rule), required: true }, { v: [] })), [['support', null]]);
+    assert.deepEqual(verdicts(runOn('pattern@1', table(rule), { v: 'Qa-7' })), [['pass', null]]);
+    assert.deepEqual(verdicts(runOn('pattern@1', { ...table(rule), required: true }, {})), [['inconc', 'missing_input']]);
+    assert.deepEqual(verdicts(runOn('pattern@1', { ...table(rule), required: true }, { v: [] })), [['pass', null]]);
     assert.deepEqual(runOn('pattern@1', table(rule), {})[0].data?.missing, ['$.v']);
-    assert.deepEqual(verdicts(runOn('pattern@1', table(rule), { v: `${'a'.repeat(20_001)}-1` })), [['unknown', 'check_error']]);
+    assert.deepEqual(verdicts(runOn('pattern@1', table(rule), { v: `${'a'.repeat(20_001)}-1` })), [['error', 'check_error']]);
     const values = Array.from({ length: 400 }, () => `${'a'.repeat(19_990)}-1`);
     const budget = runOn('pattern@1', table(rule), { v: values });
     assert.ok(budget.some((o) => o.reason === 'budget_exhausted'));
-    assert.ok(budget.some((o) => o.verdict === 'support'));
+    assert.ok(budget.some((o) => o.verdict === 'pass'));
   });
 });
 
@@ -211,7 +211,7 @@ describe('table validation is cached by content', () => {
         checks += 1;
         return [];
       },
-      run: () => [support({ tier: 'advisory', grounds: [] }, '探针')],
+      run: () => [pass({ tier: 'advisory', grounds: [] }, '探针')],
     });
     const table = { schema: 'probe@1', origin: 'x', n: 1 };
     assert.deepEqual(probe.validateTable(table), []);
@@ -233,41 +233,41 @@ describe('structure@1 limits', () => {
     let node: unknown = { kind: 'case' };
     for (let i = 0; i < 70; i++) node = { kind: 'case', text: 't', children: [node] };
     const outcomes = runOn('structure@1', tree, node);
-    const stop = outcomes.filter((o) => o.verdict === 'unknown');
-    assert.deepEqual(verdicts(stop), [['unknown', 'budget_exhausted']]);
+    const stop = outcomes.filter((o) => o.verdict === 'error');
+    assert.deepEqual(verdicts(stop), [['error', 'budget_exhausted']]);
     assert.equal(stop[0].pointer, '/children/0'.repeat(65));
     assert.equal(stop[0].data?.not_examined, 1);
   });
 
-  it('a list longer than the node limit is unknown for the rest; the deepest empty node alone is not a plain support', () => {
+  it('a list longer than the node limit is unknown for the rest; the deepest empty node alone is not a plain pass', () => {
     const list = Array.from({ length: 100_001 }, (_, i) => (i === 100_000 ? {} : { text: 't' }));
     const outcomes = runOn('structure@1', { schema: 'structure@1', origin: 'x', nodes: '$[*]', rules: [{ fields: [{ path: '/text', required: true }] }] }, list);
-    const stop = outcomes.filter((o) => o.verdict !== 'support');
-    assert.deepEqual(verdicts(stop), [['unknown', 'budget_exhausted']]);
+    const stop = outcomes.filter((o) => o.verdict !== 'pass');
+    assert.deepEqual(verdicts(stop), [['error', 'budget_exhausted']]);
     assert.equal(stop[0].pointer, '/100000');
     let only: unknown = { kind: 'case' };
     for (let i = 0; i < 70; i++) only = { kind: 'group', children: [only] };
     const groups = runOn('structure@1', tree, only);
-    assert.deepEqual(verdicts(groups), [['unknown', 'budget_exhausted']]);
+    assert.deepEqual(verdicts(groups), [['error', 'budget_exhausted']]);
   });
 
   it('an empty node list is nothing to check; a missing one is unknown (missing input)', () => {
     const items = { schema: 'structure@1', origin: 'x', nodes: '$.items[*]', rules: [{ fields: [{ path: '/text', required: true }] }] };
-    assert.deepEqual(verdicts(runOn('structure@1', items, { items: [] })), [['support', null]]);
-    assert.deepEqual(verdicts(runOn('structure@1', items, {})), [['unknown', 'missing_input']]);
+    assert.deepEqual(verdicts(runOn('structure@1', items, { items: [] })), [['pass', null]]);
+    assert.deepEqual(verdicts(runOn('structure@1', items, {})), [['inconc', 'missing_input']]);
   });
 });
 
 describe('missing is not empty (C04 R[4])', () => {
   it('coverage@1: a missing required selection is unknown; an empty one is nothing to cover', () => {
     const table = { schema: 'coverage@1', origin: 'x', required: { select: '$.required' }, covered: ['$.covered'] };
-    assert.deepEqual(verdicts(runOn('coverage@1', table, { covered: [] })), [['unknown', 'missing_input']]);
-    assert.deepEqual(verdicts(runOn('coverage@1', table, { covered: [], required: [] })), [['support', null]]);
+    assert.deepEqual(verdicts(runOn('coverage@1', table, { covered: [] })), [['inconc', 'missing_input']]);
+    assert.deepEqual(verdicts(runOn('coverage@1', table, { covered: [], required: [] })), [['pass', null]]);
     const defect = { schema: 'coverage@1', origin: 'x', required: { select: '$.defect.parameters[*]' }, covered: ['$.cases[*].parameter'] };
-    assert.deepEqual(verdicts(runOn('coverage@1', defect, { cases: [] })), [['unknown', 'missing_input']]);
-    assert.deepEqual(verdicts(runOn('coverage@1', defect, { defect: { parameters: ['p'] }, cases: [{}] })), [['refute', 'core.coverage.shortfall']]);
-    assert.deepEqual(verdicts(runOn('coverage@1', defect, { defect: { parameters: ['p'] } })), [['unknown', 'missing_input']]);
-    assert.deepEqual(verdicts(runOn('coverage@1', defect, { defect: { parameters: ['p'] }, cases: [{ parameter: 'p' }] })), [['support', null]]);
+    assert.deepEqual(verdicts(runOn('coverage@1', defect, { cases: [] })), [['inconc', 'missing_input']]);
+    assert.deepEqual(verdicts(runOn('coverage@1', defect, { defect: { parameters: ['p'] }, cases: [{}] })), [['fail', 'core.coverage.shortfall']]);
+    assert.deepEqual(verdicts(runOn('coverage@1', defect, { defect: { parameters: ['p'] } })), [['inconc', 'missing_input']]);
+    assert.deepEqual(verdicts(runOn('coverage@1', defect, { defect: { parameters: ['p'] }, cases: [{ parameter: 'p' }] })), [['pass', null]]);
   });
 
   it('coverage@1: sets by reference and by name, and what makes them unknown', () => {
@@ -276,44 +276,44 @@ describe('missing is not empty (C04 R[4])', () => {
     const sources = (text: string | undefined) => ({ text: (r: string) => (r === ref ? text : undefined) });
     const run = (table: unknown, subject: unknown, text?: string, context: CheckContext = {}) =>
       interpreter('coverage@1').run({ interpreter: 'coverage@1', table, subject, sources: sources(text), context });
-    assert.deepEqual(verdicts(run(byRef, { covered: ['a'] }, undefined)), [['unknown', 'missing_input']]);
-    assert.deepEqual(verdicts(run(byRef, { covered: ['a'] }, 'not json')), [['unknown', 'check_error']]);
-    assert.deepEqual(verdicts(run(byRef, { covered: ['a'] }, '[{"x":1}]')), [['unknown', 'check_error']]);
-    assert.deepEqual(verdicts(run(byRef, { covered: ['a'] }, '{"a":1}')), [['unknown', 'check_error']]);
+    assert.deepEqual(verdicts(run(byRef, { covered: ['a'] }, undefined)), [['inconc', 'missing_input']]);
+    assert.deepEqual(verdicts(run(byRef, { covered: ['a'] }, 'not json')), [['error', 'check_error']]);
+    assert.deepEqual(verdicts(run(byRef, { covered: ['a'] }, '[{"x":1}]')), [['error', 'check_error']]);
+    assert.deepEqual(verdicts(run(byRef, { covered: ['a'] }, '{"a":1}')), [['error', 'check_error']]);
     const byName = { schema: 'coverage@1', origin: 'x', required: { name: 'modules' }, covered: ['$.covered'] };
-    assert.deepEqual(verdicts(run(byName, { covered: ['a'] })), [['unknown', 'missing_input']]);
+    assert.deepEqual(verdicts(run(byName, { covered: ['a'] })), [['inconc', 'missing_input']]);
   });
 
   it('membership@1, pattern@1 and range@1 with required: a missing location is unknown, an empty list is nothing to check', () => {
     const membership = { schema: 'membership@1', origin: 'x', values: ['$.codes'], set: { values: ['A'] } };
-    assert.deepEqual(verdicts(runOn('membership@1', { ...membership, required: true }, {})), [['unknown', 'missing_input']]);
-    assert.deepEqual(verdicts(runOn('membership@1', { ...membership, required: true }, { codes: [] })), [['support', null]]);
+    assert.deepEqual(verdicts(runOn('membership@1', { ...membership, required: true }, {})), [['inconc', 'missing_input']]);
+    assert.deepEqual(verdicts(runOn('membership@1', { ...membership, required: true }, { codes: [] })), [['pass', null]]);
     const optional = runOn('membership@1', membership, {});
-    assert.deepEqual(verdicts(optional), [['support', null]]);
+    assert.deepEqual(verdicts(optional), [['pass', null]]);
     assert.deepEqual(optional[0].data?.missing, ['$.codes']);
     const range = { schema: 'range@1', origin: 'x', required: true, checks: [{ values: '$.p', range: { minimum: 1 } }, { values: '$.tags', threshold: { measure: 'count', minimum: 1 } }] };
     assert.deepEqual(verdicts(runOn('range@1', range, {})), [
-      ['unknown', 'missing_input'],
-      ['unknown', 'missing_input'],
+      ['inconc', 'missing_input'],
+      ['inconc', 'missing_input'],
     ]);
-    assert.deepEqual(verdicts(runOn('range@1', range, { p: [], tags: [] })), [['refute', 'core.range.out_of_bounds']]);
+    assert.deepEqual(verdicts(runOn('range@1', range, { p: [], tags: [] })), [['fail', 'core.range.out_of_bounds']]);
     const optionalRange = runOn('range@1', { ...range, required: undefined }, {});
-    assert.deepEqual(verdicts(optionalRange), [['support', null]]);
+    assert.deepEqual(verdicts(optionalRange), [['pass', null]]);
     assert.deepEqual(optionalRange[0].data?.missing, ['$.p', '$.tags']);
   });
 
   it('membership@1: the reasons a set is unknown', () => {
     const named = { schema: 'membership@1', origin: 'x', values: ['$.v'], set: { name: 'codes' } };
-    assert.deepEqual(verdicts(runOn('membership@1', named, { v: 'a' })), [['unknown', 'missing_input']]);
-    assert.deepEqual(verdicts(runOn('membership@1', named, { v: 'a' }, { sets: { codes: ['a'] } })), [['support', null]]);
-    assert.deepEqual(verdicts(runOn('membership@1', named, { v: { nested: true } }, { sets: { codes: ['a'] } })), [['unknown', 'check_error']]);
+    assert.deepEqual(verdicts(runOn('membership@1', named, { v: 'a' })), [['inconc', 'missing_input']]);
+    assert.deepEqual(verdicts(runOn('membership@1', named, { v: 'a' }, { sets: { codes: ['a'] } })), [['pass', null]]);
+    assert.deepEqual(verdicts(runOn('membership@1', named, { v: { nested: true } }, { sets: { codes: ['a'] } })), [['error', 'check_error']]);
   });
 
   it('pattern@1 and range@1 prefixes: a value that is not a string or number is unknown (check error)', () => {
     const pattern = { schema: 'pattern@1', origin: 'x', language: 'regexp', rules: [{ values: '$.v', pattern: 'a', samples: { match: ['a'], reject: ['b'] } }] };
-    assert.deepEqual(verdicts(runOn('pattern@1', pattern, { v: { a: 1 } })), [['unknown', 'check_error']]);
+    assert.deepEqual(verdicts(runOn('pattern@1', pattern, { v: { a: 1 } })), [['error', 'check_error']]);
     const prefix = { schema: 'range@1', origin: 'x', checks: [{ values: '$.v', prefix: { values: ['a'] } }] };
-    assert.deepEqual(verdicts(runOn('range@1', prefix, { v: [null] })), [['unknown', 'check_error']]);
+    assert.deepEqual(verdicts(runOn('range@1', prefix, { v: [null] })), [['error', 'check_error']]);
   });
 
   it('an interpreter that throws, or answers nothing, is unknown (check error) and never throws', () => {
@@ -328,15 +328,15 @@ describe('missing is not empty (C04 R[4])', () => {
     });
     const silent = defineInterpreter({ id: 'broken@1', codes: ['core.membership.not_in_set'], schema: shape, run: () => [] });
     for (const broken of [throws, silent]) {
-      assert.deepEqual(verdicts(broken.run({ interpreter: 'broken@1', table: { schema: 'broken@1', origin: 'x' }, subject: {}, context: {} })), [['unknown', 'check_error']]);
+      assert.deepEqual(verdicts(broken.run({ interpreter: 'broken@1', table: { schema: 'broken@1', origin: 'x' }, subject: {}, context: {} })), [['error', 'check_error']]);
     }
   });
 
   it('quote@1: a quotation without a bound source or without a reference is unknown (missing input)', () => {
     const table = { schema: 'quote@1', origin: 'x', quotes: [{ select: '$.q[*]', text: '/t', reference: '/r' }] };
     const ref = `src:${'d'.repeat(64)}`;
-    assert.deepEqual(verdicts(runOn('quote@1', table, { q: [{ t: '片段', r: ref }] })), [['unknown', 'missing_input']]);
-    assert.deepEqual(verdicts(runOn('quote@1', table, { q: [{ t: '片段' }] })), [['unknown', 'missing_input']]);
+    assert.deepEqual(verdicts(runOn('quote@1', table, { q: [{ t: '片段', r: ref }] })), [['inconc', 'missing_input']]);
+    assert.deepEqual(verdicts(runOn('quote@1', table, { q: [{ t: '片段' }] })), [['inconc', 'missing_input']]);
   });
 });
 
@@ -344,28 +344,28 @@ describe('range@1 numbers', () => {
   const range = (bounds: Record<string, unknown>) => ({ schema: 'range@1', origin: 'x', checks: [{ values: '$.v', range: bounds }] });
 
   it('decimal strings are compared exactly, also beyond 2^53 and with hundreds of digits', () => {
-    assert.deepEqual(verdicts(runOn('range@1', range({ maximum: 9007199254740992 }), { v: '9007199254740993' })), [['refute', 'core.range.out_of_bounds']]);
-    assert.deepEqual(verdicts(runOn('range@1', range({ maximum: 9007199254740992 }), { v: '9007199254740992' })), [['support', null]]);
-    assert.deepEqual(verdicts(runOn('range@1', range({ minimum: 0, integer: true }), { v: '1'.repeat(400) })), [['support', null]]);
-    assert.deepEqual(verdicts(runOn('range@1', range({ maximum: 1e300 }), { v: `1${'0'.repeat(300)}1` })), [['refute', 'core.range.out_of_bounds']]);
-    assert.deepEqual(verdicts(runOn('range@1', range({ minimum: 0, integer: true }), { v: '2.50' })), [['refute', 'core.range.out_of_bounds']]);
-    assert.deepEqual(verdicts(runOn('range@1', range({ minimum: 0, integer: true }), { v: '2.00' })), [['support', null]]);
-    assert.deepEqual(verdicts(runOn('range@1', range({ minimum: 0 }), { v: `1${'0'.repeat(2000)}` })), [['unknown', 'check_error']]);
+    assert.deepEqual(verdicts(runOn('range@1', range({ maximum: 9007199254740992 }), { v: '9007199254740993' })), [['fail', 'core.range.out_of_bounds']]);
+    assert.deepEqual(verdicts(runOn('range@1', range({ maximum: 9007199254740992 }), { v: '9007199254740992' })), [['pass', null]]);
+    assert.deepEqual(verdicts(runOn('range@1', range({ minimum: 0, integer: true }), { v: '1'.repeat(400) })), [['pass', null]]);
+    assert.deepEqual(verdicts(runOn('range@1', range({ maximum: 1e300 }), { v: `1${'0'.repeat(300)}1` })), [['fail', 'core.range.out_of_bounds']]);
+    assert.deepEqual(verdicts(runOn('range@1', range({ minimum: 0, integer: true }), { v: '2.50' })), [['fail', 'core.range.out_of_bounds']]);
+    assert.deepEqual(verdicts(runOn('range@1', range({ minimum: 0, integer: true }), { v: '2.00' })), [['pass', null]]);
+    assert.deepEqual(verdicts(runOn('range@1', range({ minimum: 0 }), { v: `1${'0'.repeat(2000)}` })), [['error', 'check_error']]);
   });
 
   it('exclusive bounds, and thresholds on sum, min and max of decimal values', () => {
     assert.deepEqual(verdicts(runOn('range@1', range({ exclusiveMinimum: -0.5, exclusiveMaximum: 2 }), { v: ['-0.5', -0.4, '1.99', 2] })), [
-      ['refute', 'core.range.out_of_bounds'],
-      ['support', null],
-      ['support', null],
-      ['refute', 'core.range.out_of_bounds'],
+      ['fail', 'core.range.out_of_bounds'],
+      ['pass', null],
+      ['pass', null],
+      ['fail', 'core.range.out_of_bounds'],
     ]);
     const threshold = (measure: string, bounds: Record<string, unknown>) => ({ schema: 'range@1', origin: 'x', checks: [{ values: '$.v', threshold: { measure, ...bounds } }] });
-    assert.deepEqual(verdicts(runOn('range@1', threshold('sum', { maximum: 0.3 }), { v: [0.1, 0.2] })), [['support', null]]);
-    assert.deepEqual(verdicts(runOn('range@1', threshold('sum', { maximum: 9007199254740992 }), { v: ['9007199254740992', '1'] })), [['refute', 'core.range.out_of_bounds']]);
-    assert.deepEqual(verdicts(runOn('range@1', threshold('min', { minimum: 1 }), { v: ['3', 1, '0.5'] })), [['refute', 'core.range.out_of_bounds']]);
-    assert.deepEqual(verdicts(runOn('range@1', threshold('max', { maximum: 3 }), { v: ['3', 1, '0.5'] })), [['support', null]]);
-    assert.deepEqual(verdicts(runOn('range@1', threshold('min', { minimum: 1 }), { v: [] })), [['refute', 'core.range.out_of_bounds']]);
-    assert.deepEqual(verdicts(runOn('range@1', threshold('sum', { maximum: 3 }), { v: ['x'] })), [['unknown', 'check_error']]);
+    assert.deepEqual(verdicts(runOn('range@1', threshold('sum', { maximum: 0.3 }), { v: [0.1, 0.2] })), [['pass', null]]);
+    assert.deepEqual(verdicts(runOn('range@1', threshold('sum', { maximum: 9007199254740992 }), { v: ['9007199254740992', '1'] })), [['fail', 'core.range.out_of_bounds']]);
+    assert.deepEqual(verdicts(runOn('range@1', threshold('min', { minimum: 1 }), { v: ['3', 1, '0.5'] })), [['fail', 'core.range.out_of_bounds']]);
+    assert.deepEqual(verdicts(runOn('range@1', threshold('max', { maximum: 3 }), { v: ['3', 1, '0.5'] })), [['pass', null]]);
+    assert.deepEqual(verdicts(runOn('range@1', threshold('min', { minimum: 1 }), { v: [] })), [['fail', 'core.range.out_of_bounds']]);
+    assert.deepEqual(verdicts(runOn('range@1', threshold('sum', { maximum: 3 }), { v: ['x'] })), [['error', 'check_error']]);
   });
 });

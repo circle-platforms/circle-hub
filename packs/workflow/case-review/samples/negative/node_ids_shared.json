@@ -129,13 +129,13 @@
   },
   "expect": [
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "core.structure.duplicate_key",
       "item": "sample:c1",
       "tier": "advisory"
     },
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "core.structure.duplicate_key",
       "item": "sample:c2",
       "tier": "advisory"

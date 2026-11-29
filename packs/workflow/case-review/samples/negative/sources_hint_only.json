@@ -81,13 +81,13 @@
   },
   "expect": [
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "case-review.hint_only",
       "item": "sample:c1",
       "tier": "blocking"
     },
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "case-review.location_missing",
       "item": "sample:c1",
       "tier": "blocking"

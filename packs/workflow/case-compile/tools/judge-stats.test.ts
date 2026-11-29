@@ -17,8 +17,8 @@ test('T8.3 judge-stats computes command_judge & fidelity_judge calibration, excl
         rows: [
           { item: 'A1', verdict: 'fail' },
           { item: 'A2', verdict: 'pass' },
-          { item: 'A3', verdict: 'not_run' },
-          { item: 'A4', verdict: 'no_verdict' },
+          { item: 'A3', verdict: 'none' },
+          { item: 'A4', verdict: 'inconc' },
         ],
       }],
     }));

@@ -60,7 +60,7 @@ export async function hubSide(run:Record<string,unknown>,item:string,slots:unkno
   const requirement=REQUIREMENTS.requirements.find(value=>(value.checks as string[]).includes(check.id))?.key;
   const built=(MODULES[subject.module][subject.export] as (value:unknown)=>unknown)(raw);
   const outcomes=(MODULES[fn.module][fn.export??'default'] as (value:unknown)=>Outcome[])({check:check.id,subject:built,...(objects!==undefined?{objects}:{}),context:{run:run.run,requirement,pack:'case-compile',sets:{}},sources:{},unread_sources:[]});
-  problems.push(...outcomes.filter(outcome=>outcome.verdict!=='support').flatMap(problemsOf));
+  problems.push(...outcomes.filter(outcome=>outcome.verdict!=='pass').flatMap(problemsOf));
  }
  return {problems,selections};
 }

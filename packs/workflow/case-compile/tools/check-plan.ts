@@ -47,7 +47,7 @@ const CODE_DIGEST = (() => {
 
 export interface CheckProblem {
   code?: string;
-  verdict?: Extract<Verdict, 'refute' | 'unknown'>;
+  verdict?: Extract<Verdict, 'fail' | 'inconc'>;
   requested?:import('../functions/call-boundaries.ts').CallBoundaryGap['requested'];
   allowed_calls?:import('../functions/call-boundaries.ts').CallBoundaryGap['allowed_calls'];
   allowed_seats?:string[];
@@ -161,7 +161,7 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
     irLowered = true;
     const preProblems = assertNoLoweredLiterals(expanded.value);
     if (preProblems.length) {
-      return { ok: false, file, item, handling, kind: null, ir_lowered: true, expansions: describeExpansions(file, expanded.expansions), counts: null, problems: preProblems.map((p) => ({ code: p.code, verdict: 'refute', pointer: p.pointer, message: p.message })) };
+      return { ok: false, file, item, handling, kind: null, ir_lowered: true, expansions: describeExpansions(file, expanded.expansions), counts: null, problems: preProblems.map((p) => ({ code: p.code, verdict: 'fail', pointer: p.pointer, message: p.message })) };
     }
     if (!isRecord(run)) {
       return { ok: false, file, item, handling, kind: null, ir_lowered: true, expansions: describeExpansions(file, expanded.expansions), counts: null, problems: [{ code: 'missing_input', pointer: '/run', message: 'plan-ir@1 需要 --run <运行目录> 完成地址绑定、引文切片与逆清理下沉' }] };
@@ -170,7 +170,7 @@ export function checkPlanObject(file: string, parsed: unknown, run?:unknown,cata
     const frozenItem = items.find((row) => isRecord(row) && row.id === item) as Record<string, unknown> | undefined;
     const lowered = lowerPlanIrRecord(expanded.value, { run, item: frozenItem, catalog, late, objects });
     if (!lowered.ok) {
-      return { ok: false, file, item, handling, kind: null, ir_lowered: true, expansions: describeExpansions(file, expanded.expansions), counts: null, problems: lowered.problems.map((p) => ({ code: p.code, verdict: 'refute', pointer: p.pointer, message: p.message })) };
+      return { ok: false, file, item, handling, kind: null, ir_lowered: true, expansions: describeExpansions(file, expanded.expansions), counts: null, problems: lowered.problems.map((p) => ({ code: p.code, verdict: 'fail', pointer: p.pointer, message: p.message })) };
     }
     expanded = { value: lowered.value, expansions: expanded.expansions };
     reviewFlags = lowered.review_flags;

@@ -10,7 +10,6 @@ import {
   AcceptedProducerSchema,
   AggregationSchema,
   DoneRuleSchema,
-  DynamicTerminalSchema,
   EffectOutcomeSchema,
   ExecutionHostSchema,
   LayerSchema,
@@ -18,6 +17,7 @@ import {
   PackKindSchema,
   SourceRoleSchema,
   TriggerSchema,
+  VerdictSchema,
 } from '../generated/vocabulary.ts';
 import { Claim } from './claim.ts';
 import { Coverage, Versioned, IsoTime, ItemId, LeaseId, PackEngines, PackId, PackVersion, RunId, Sha256, UserId } from './common.ts';
@@ -326,7 +326,7 @@ export const RunHistoryExport = z.strictObject({
       plan_run: RunId.nullable().describe('the run whose plan the job verified; null when the job records none'),
       ended_at: IsoTime.nullable().describe('when the journal recorded the end of the job; null when that record carries no time'),
       outcome: EffectOutcomeSchema,
-      rows: z.array(z.strictObject({ item: z.string().min(1), dynamic_terminal: DynamicTerminalSchema })).nullable()
+      rows: z.array(z.strictObject({ item: z.string().min(1), verdict: VerdictSchema })).nullable()
         .describe('each report row\u2019s item and verdict, from the same checked projection the jobs export reads at the reader\u2019s tier; null when that projection cannot be shown to this reader'),
     })).min(1).describe('the jobs of the run that ended and took effect, in journal order'),
   })).describe('newest first by the end of the latest job'),

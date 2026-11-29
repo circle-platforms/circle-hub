@@ -307,7 +307,7 @@ export function measureReview(options: MeasureOptions, drivers: Drivers, say: (l
     const previous = baselineItems.get(item.item);
     baselineItems.set(item.item, { ...item, requirements: [...(previous?.requirements ?? []), ...item.requirements] });
   }
-  const baseline: ResultLike | undefined = baselineResults.length ? { partitions: { delivered: [...baselineItems.values()] } } : undefined;
+  const baseline: ResultLike | undefined = baselineResults.length ? { partitions: { accepted: [...baselineItems.values()] } } : undefined;
 
   // 3. The rounds.
   const gold = injected.gold;

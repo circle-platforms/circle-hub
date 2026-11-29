@@ -29,21 +29,24 @@ test('item 4 preserves the disposition code while naming its time-bounded meanin
 const due='2026-11-01T12:00:00.000Z';
 const automatic={action:'reread',audience:{hub:true},due};
 const gap={missing:'Temporary read result of a bound synthetic source',exit:automatic};
-const unknown={verdict:'unknown',statement:'缺少合成原件',grounds:[],tier:'blocking',reason:'missing_input'};
-test('item 3 refuses a check unknown without top-level missing but lets the Hub fill its exit',()=>{
+const unknown={verdict:'inconc',statement:'缺少合成原件',grounds:[],tier:'blocking',reason:'missing_input'};
+test('item 3 refuses a check inconc or error without top-level missing but lets the Hub fill its exit',()=>{
   assert.equal(CheckOutcome.safeParse(unknown).success,false);
+  assert.equal(CheckOutcome.safeParse({...unknown,verdict:'error'}).success,false);
   assert.equal(CheckOutcome.safeParse({...unknown,data:{missing:['/source']}}).success,false);
   assert.ok(CheckOutcome.safeParse({...unknown,missing:gap.missing}).success);
+  assert.ok(CheckOutcome.safeParse({...unknown,verdict:'error',reason:'check_error',missing:gap.missing}).success);
   assert.ok(CheckOutcome.safeParse({...unknown,...gap}).success);
 });
-test('item 3 requires a complete recovery for every transitional new layer',()=>{
-  for(const layer of [{layer:'static',terminal:'unchecked'},{layer:'static',terminal:'incomplete'},{layer:'dynamic',terminal:'not_run'},{layer:'dynamic',terminal:'no_verdict'},{layer:'dynamic',terminal:'incomplete'}]){
-    const value={...layer,reason:'missing_input'};assert.equal(LayerResult.safeParse(value).success,false);
+test('item 3 requires a complete recovery for every transitional inconc and error layer',()=>{
+  for(const layer of [{layer:'static',verdict:'inconc'},{layer:'dynamic',verdict:'inconc'},{layer:'static',verdict:'error'},{layer:'dynamic',verdict:'error'}]){
+    const value={...layer,reason:layer.verdict==='error'?'check_error':'missing_input'};assert.equal(LayerResult.safeParse(value).success,false);
     assert.equal(LayerResult.safeParse({...value,missing:' '}).success,false);
     assert.equal(LayerResult.safeParse({...value,...gap,exit:{...automatic,due:'later'}}).success,false);
     assert.ok(LayerResult.safeParse({...value,...gap}).success);
   }
-  assert.ok(LayerResult.safeParse({layer:'static',terminal:'pass'}).success);
+  assert.ok(LayerResult.safeParse({layer:'static',verdict:'pass'}).success);
+  assert.ok(LayerResult.safeParse({layer:'dynamic',verdict:'none'}).success);
 });
 test('item 3 binds request kind and a named audience only to request exits',()=>{
   const valid={...unknown,missing:gap.missing};
@@ -53,16 +56,16 @@ test('item 3 binds request kind and a named audience only to request exits',()=>
 
 
 test('item 3 reads historical omissions without inventing facts, actors or deadlines',()=>{
-  const legacy=validation.ValidationResult.parse(copy(accepted));const requirement=legacy.partitions.delivered[0].requirements[0];
-  requirement.layers=[{layer:'static',terminal:'unchecked',reason:'timeout'}];requirement.status='pending';
+  const legacy=validation.ValidationResult.parse(copy(accepted));const requirement=legacy.partitions.accepted[0].requirements[0];
+  requirement.layers=[{layer:'static',verdict:'inconc',reason:'timeout'}];requirement.status='pending';
   assert.equal(validation.ValidationResult.safeParse(legacy).success,false);
   const read=validation.readStoredValidationResult(legacy);assert.deepEqual(read.result,legacy);
   assert.ok(read.notices.some(note=>note.path.endsWith('/exit')&&note.message==='下一步处理安排未记录'));
-  assert.ok(!Object.hasOwn(read.result.partitions.delivered[0].requirements[0].layers[0],'exit'));
+  assert.ok(!Object.hasOwn(read.result.partitions.accepted[0].requirements[0].layers[0],'exit'));
   assert.deepEqual(legacy,read.result);
 });
 test('item 3 retains independent secondary reasons and their own recovery facts',()=>{
-  const value={layer:'static',terminal:'unchecked',reason:'missing_input',...gap,gaps:[{reason:'budget_exhausted',missing:'Remaining synthetic batch',exit:{...automatic,action:'rerun'}}]};
+  const value={layer:'static',verdict:'inconc',reason:'missing_input',...gap,gaps:[{reason:'budget_exhausted',missing:'Remaining synthetic batch',exit:{...automatic,action:'rerun'}}]};
   const parsed=LayerResult.parse(value);assert.equal(parsed.gaps?.length,1);assert.equal(parsed.gaps?.[0].reason,'budget_exhausted');
   assert.equal(LayerResult.safeParse({...value,gaps:[{reason:'budget_exhausted',missing:'batch'}]}).success,false);
 });
@@ -70,18 +73,18 @@ test('item 3 publishes the same recovery admission constraints in JSON Schema',(
   const ajv=new AjvJsonSchemaValidator();
   const check=ajv.getValidator(JSON.parse(readFileSync(new URL('../generated/schemas/check-outcome.v1.schema.json',import.meta.url),'utf8')));
   for(const value of [unknown,{...unknown,missing:gap.missing},{...unknown,...gap},{...unknown,...gap,exit:{action:'request',audience:{hub:true},due}}])assert.equal(check(value).valid,CheckOutcome.safeParse(value).success,JSON.stringify(value));
-  const result=validation.ValidationResult.parse(copy(accepted));result.partitions.delivered[0].requirements[0].layers=[{layer:'static',terminal:'unchecked',reason:'timeout'}];
+  const result=validation.ValidationResult.parse(copy(accepted));result.partitions.accepted[0].requirements[0].layers=[{layer:'static',verdict:'inconc',reason:'timeout'}];
   const validate=ajv.getValidator(JSON.parse(readFileSync(new URL('../generated/schemas/validation.v1.schema.json',import.meta.url),'utf8')));
-  assert.equal(validate(result).valid,false);Object.assign(result.partitions.delivered[0].requirements[0].layers[0],gap);assert.equal(validate(result).valid,true);
+  assert.equal(validate(result).valid,false);Object.assign(result.partitions.accepted[0].requirements[0].layers[0],gap);assert.equal(validate(result).valid,true);
 });
 
 
 test('item 6 declares empty threshold behavior while omission means failure',()=>{
-  const table={schema:'range@1',origin:'Synthetic threshold rule',checks:[{values:'$.items[*]',threshold:{measure:'min',minimum:1,empty:'support'}}]};
+  const table={schema:'range@1',origin:'Synthetic threshold rule',checks:[{values:'$.items[*]',threshold:{measure:'min',minimum:1,empty:'pass'}}]};
   assert.ok(RangeTable.safeParse({...table,checks:[{values:'$.items[*]',threshold:{measure:'min',minimum:1}}]}).success);
   assert.ok(RangeTable.safeParse(table).success);
-  assert.ok(RangeTable.safeParse({...table,checks:[{values:'$.items[*]',threshold:{measure:'min',minimum:1,empty:'refute'}}]}).success);
-  assert.equal(RangeTable.safeParse({...table,checks:[{values:'$.items[*]',threshold:{measure:'min',empty:'unknown'}}]}).success,false);
+  assert.ok(RangeTable.safeParse({...table,checks:[{values:'$.items[*]',threshold:{measure:'min',minimum:1,empty:'fail'}}]}).success);
+  for(const bad of ['unknown','inconc','support','refute'])assert.equal(RangeTable.safeParse({...table,checks:[{values:'$.items[*]',threshold:{measure:'min',empty:bad}}]}).success,false);
 });
 
 

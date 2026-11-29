@@ -16,7 +16,7 @@ function fixture() {
   const contract = Buffer.from(JSON.stringify(CONTRACT_DOC)); const profile = Buffer.from(JSON.stringify(PROFILE_DOC)); const inventory = Buffer.from(JSON.stringify(MANIFEST_DOC));
   const submission = { run: recipe.plan_run, model: 'synthetic-model', items: [{ item: id, handling: 'handled', slots: { plan: [{ data: recipe.slots }] } }] };
   const run = { run: recipe.plan_run, pack: 'case-compile', pack_digest: 'b'.repeat(64), root:(recipe.fields.command_catalog as {root:string}).root, build: recipe.build, items: [{ id, fields: recipe.fields }], requirements: REQUIREMENTS.requirements.map((v) => ({ key: v.key, accepted_producer: v.accepted_producer })), sources: Object.entries({ contract, profile, inventory }).map(([slot, bytes]) => ({ slot, role: 'expected', reference: `src:${sha256(bytes)}` })) };
-  const result = { schema: 'validation@1', run: run.run, submission: sha256(canonicalJson(submission)), acceptance: 'accepted', errors: [], locks: { pack: GENERATOR, pack_digest: run.pack_digest, root: run.root }, coverage: { complete: true, examined: 1, total: 1 }, partitions: { delivered: [{ item: id, requirements: REQUIREMENTS.requirements.map((v) => ({ requirement: v.key, status: v.key === 'workbook_verified' ? 'unresolved' : 'satisfied', claims: v.key==='commands_known'?[{statement:{verdict:'support',data:{command_catalog:recipe.fields.command_catalog}}}]:v.key === 'contract_methods' ? [{ statement: { verdict: 'support', data: { runtime_version: recipe.contract.runtimeVersion, contract_sha256: recipe.contract.pinned.identity } } }] : [] })) }] } };
+  const result = { schema: 'validation@1', run: run.run, submission: sha256(canonicalJson(submission)), acceptance: 'accepted', errors: [], locks: { pack: GENERATOR, pack_digest: run.pack_digest, root: run.root }, coverage: { complete: true, examined: 1, total: 1 }, partitions: { accepted: [{ item: id, requirements: REQUIREMENTS.requirements.map((v) => ({ requirement: v.key, status: v.key === 'workbook_verified' ? 'unresolved' : 'satisfied', claims: v.key==='commands_known'?[{statement:{verdict:'pass',data:{command_catalog:recipe.fields.command_catalog}}}]:v.key === 'contract_methods' ? [{ statement: { verdict: 'pass', data: { runtime_version: recipe.contract.runtimeVersion, contract_sha256: recipe.contract.pinned.identity } } }] : [] })) }] } };
   return { run, submission, result, contract, profile, inventory };
 }
 test('local recipe comes from the exact accepted submission and bound bytes', () => {
@@ -24,7 +24,7 @@ test('local recipe comes from the exact accepted submission and bound bytes', ()
   assert.deepEqual(generateWorkbook(recipe), generateWorkbook(generationFixture()));
 });
 for (const [name, mutate] of Object.entries({
-  stale: (v: any) => { v.submission.items[0].slots.plan[0].data.steps[0].args[0] += 'x'; }, unsatisfied: (v: any) => { v.result.partitions.delivered[0].requirements[0].status = 'unresolved'; }, identity: (v: any) => { v.contract = Buffer.from('{}'); }, version: (v: any) => { v.result.locks.pack = 'case-compile@0.0.0'; }, missing: (v: any) => { v.run.requirements = []; }, coverage: (v: any) => { v.result.coverage.complete = false; },
+  stale: (v: any) => { v.submission.items[0].slots.plan[0].data.steps[0].args[0] += 'x'; }, unsatisfied: (v: any) => { v.result.partitions.accepted[0].requirements[0].status = 'unresolved'; }, identity: (v: any) => { v.contract = Buffer.from('{}'); }, version: (v: any) => { v.result.locks.pack = 'case-compile@0.0.0'; }, missing: (v: any) => { v.run.requirements = []; }, coverage: (v: any) => { v.result.coverage.complete = false; },
 })) test(`local recipe refuses ${name} without fabricating satisfaction`, () => { const value = fixture(); mutate(value); assert.throws(() => satisfiedRecipe(value)); });
 test('client CLI imports the same generator, writes only a new file and prints digest metadata', () => {
   const dir = mkdtempSync(join(tmpdir(), 'workbook-cli-')); try {
@@ -49,8 +49,8 @@ test('staging publishes identical client bytes under tools and the staged entry 
 test('the client generator permits only the explicit pre-generation workbook gap',()=>{
   const value=fixture();const result:any=value.result;
   result.errors=[{code:'missing_input',message:'生成前尚未绑定工作簿',requirement:'workbook_verified',item:'fixture-case'}];
-  const workbook=result.partitions.delivered[0].requirements.find((r:any)=>r.requirement==='workbook_verified');
-  workbook.status='pending';workbook.layers=[{layer:'static',terminal:'unchecked',reason:'missing_input'}];
+  const workbook=result.partitions.accepted[0].requirements.find((r:any)=>r.requirement==='workbook_verified');
+  workbook.status='pending';workbook.layers=[{layer:'static',verdict:'inconc',reason:'missing_input'}];
   assert.equal(satisfiedRecipe(value).plan_run,value.run.run);
   for(const error of [
     {code:'check_error',requirement:'workbook_verified',item:'fixture-case'},
@@ -61,6 +61,6 @@ test('the client generator permits only the explicit pre-generation workbook gap
     result.errors=[error];assert.throws(()=>satisfiedRecipe(value));
   }
   result.errors=[{code:'missing_input',requirement:'workbook_verified',item:'fixture-case'}];
-  workbook.layers=[{layer:'static',terminal:'violation',code:'case-compile.workbook_invalid'}];
+  workbook.layers=[{layer:'static',verdict:'fail',code:'case-compile.workbook_invalid'}];
   assert.throws(()=>satisfiedRecipe(value),'a known workbook refutation never becomes a generation gap');
 });

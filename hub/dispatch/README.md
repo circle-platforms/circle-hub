@@ -175,13 +175,13 @@ version 的单个提取值须逐字等于锁定构建的名字、基础名或知
 
 ## 结果、运行器声明与动态层
 
-结果先核远端身份及 S，不符整份不采用并冻结。每个输入条目只取唯一对应的报告，额外、缺失、重复或不完整条目不给动态判决。目标原样词按定义映射，另存 reported_terminal，不能冒充 Hub 的事实。
+结果先核远端身份及 S，不符整份不采用并冻结。每个输入条目只取唯一对应的报告，额外、缺失、重复或不完整条目不给动态判决。目标原样词按定义映射，另存 reported_verdict，不能冒充 Hub 的事实。
 
-`result.request_id/log/closing_marker/sessions` 分别声明结果请求回显、每条日志、字面收尾标记和会话位置。动态 pass/fail 要求：结果归属前提在当前版本有效；请求、远端编号、S 相符；通道和条目完整唯一；唯一归属目录的日志含收尾标记；本次同租约逐座位观察通过；围栏和租约连续性没有中断。任何一项不足都记 no_verdict、integrity_unproven，列 missing_facts 和补证动作。
+`result.request_id/log/closing_marker/sessions` 分别声明结果请求回显、每条日志、字面收尾标记和会话位置。动态 pass/fail 要求：结果归属前提在当前版本有效；请求、远端编号、S 相符；通道和条目完整唯一；唯一归属目录的日志含收尾标记；本次同租约逐座位观察通过；围栏和租约连续性没有中断。任何一项不足都记 inconc、integrity_unproven，列 missing_facts 和补证动作。
 
 此外 `result.ownership: {pointer, value, reason}` 声明该结果回答的归属字段、唯一归属的精确目标取值和原因字段。只有当前结果明确等于这个正面取值，且版本归属前提有效，才满足 owned；缺字段、否定值或未登记值都不通过。运行结果保存这一项的观察和原因，不把版本认证当成本次唯一归属的替代。缺唯一归属时，下一步是具名管理员检查原派发日志、收集器目录和保留证据，恢复归属或明确登记该版本的能力缺口；重复读取本身不能恢复已丢失的归属。
 
-所有者已明确 D02 R[5] 与本轮判定的边界：共享目标仍未排除本地入口时，满足上述条件可给 pass/fail，但 qualifier.nature 为 judgment，带 local_ops_not_excluded，accepted_as_fact 为 false，不作为只接受事实的根据。这个选择集中在 `dynamicDisposition`，没有在多处放宽。结果始终带“目标对本次派发的报告”和“未排除本地操作”。首个真实用例在结果归属认证前仍无判定。
+所有者已明确 D02 R[5] 与本轮判定的边界：共享目标仍未排除本地入口时，满足上述条件可给 pass/fail，但 qualifier.epistemic 为 model_judgment，带 local_ops_not_excluded，accepted_as_fact 为 false，不作为只接受事实的根据。这个选择集中在 `dynamicDisposition`，没有在多处放宽。结果始终带“目标对本次派发的报告”和“未排除本地操作”。首个真实用例在结果归属认证前仍无判定。
 
 `side_effects: [{message, marker?}]` 只记录证据边界。给 marker 的在声明的本次已保存日志/会话字节中查字面量，写“本次日志里有/没有这一项的标记”并给引用；不完整结果仍照写覆盖范围，不推断动作是否发生。没有 marker 的写“运行器会这样做（执行器定义声明，Hub 看不见）”，附 declared 和定义摘要，不把声明提升为观察事实。
 
@@ -278,7 +278,7 @@ protocol_versions 声明不替代认证。否定结论同时重核查询会话�
 
 ### 网关字段复核第 4 条 — 已复现并修复
 
-结果声称唯一归属时，原因字段必须缺失或为 null。肯定值同时带任何非 null 原因是矛盾记录，即使认证有效也不给动态判决；matched 仍反映实际字段相符，consistent 单列，原原因保留并引用原件。说明要求管理员核对协议实现和报告归属，修复矛盾或登记能力缺口。歧义原因、空串和错误布尔类型的反例均在改前得到 pass，改后为 no_verdict；正常肯定夹具改成协议实际给出的 null。
+结果声称唯一归属时，原因字段必须缺失或为 null。肯定值同时带任何非 null 原因是矛盾记录，即使认证有效也不给动态判决；matched 仍反映实际字段相符，consistent 单列，原原因保留并引用原件。说明要求管理员核对协议实现和报告归属，修复矛盾或登记能力缺口。歧义原因、空串和错误布尔类型的反例均在改前得到 pass，改后为 inconc；正常肯定夹具改成协议实际给出的 null。
 
 ### 网关字段复核第 5 条 — 已复现并修复
 
@@ -356,7 +356,7 @@ effect@1 随意图、回执、终局与处置追加快照，保存上个快照�
 
 执行器声明的状态已到可信终态而结果字段尚未完整时，Hub 按原请求读取状态及结果，指数退避且间隔最多 4 秒；每次补报告窗口最多 30 秒、8 次结果读取（传输故障仍受原来的最多三次只读重试约束）。只认声明的 complete、条目和结果字段，不从消息文字猜“正在生成”。身份或摘要不符仍转对账，未声明的非空结果值不当作暂缺报告。
 
-窗口耗尽后保留未知判定，记录 report_pending 和可执行的 `circle-hub job resume <job>`。执行已结束与报告是否齐备分开记录；resume 不再因旧 done=true 直接返回缓存。旧版 no_verdict 快照按 Hub 已保存、绑定原作业与产物摘要的结构化 missing_facts 中 report/complete 缺口识别；不再要求旧网关应答 complete=false、结果字段为空或旧原始应答仍可读取。传输完成且结果字段非空也可能尚无设备判定；管理员 resume 是新的只读补取指令，是否能判定由新应答的完整性、身份和原执行证据决定。补读沿用原请求身份、原件摘要及原执行窗口已有的完整性证据，不把正常释放后的租约当作执行期间失效，也不把真实的原完整性缺口修好。执行已结束后的报告补取不会 acquire/heartbeat/release 或再次 submit；新应答、新结果和更新后的轮次观察全部追加，旧原件不改写。
+窗口耗尽后保留未知判定，记录 report_pending 和可执行的 `circle-hub job resume <job>`。执行已结束与报告是否齐备分开记录；resume 不再因旧 done=true 直接返回缓存。旧版 inconc 快照按 Hub 已保存、绑定原作业与产物摘要的结构化 missing_facts 中 report/complete 缺口识别；不再要求旧网关应答 complete=false、结果字段为空或旧原始应答仍可读取。传输完成且结果字段非空也可能尚无设备判定；管理员 resume 是新的只读补取指令，是否能判定由新应答的完整性、身份和原执行证据决定。补读沿用原请求身份、原件摘要及原执行窗口已有的完整性证据，不把正常释放后的租约当作执行期间失效，也不把真实的原完整性缺口修好。执行已结束后的报告补取不会 acquire/heartbeat/release 或再次 submit；新应答、新结果和更新后的轮次观察全部追加，旧原件不改写。
 
 报告未齐的轮次暂停，不能通过再发下一轮掩盖缺失报告。补读只更新已经提交的轮次，不启动新轮次。多份轮次观察按每轮最新记录展示，历史缺报告记录仍保留。
 
@@ -420,3 +420,7 @@ T8：环境占用、残留捕获与基线比对拒绝保留成员可读事实和
 ### 验证程序与成员环境的绑定（D06 R[8]，2026-11-28 的决定）
 
 `environment-binding.ts`：**验证程序**是管理员登记的、停用且没有资源的执行器（它的地址、凭据、文档和探针）。成员不指定凭据发往的地址：环境只说它指的是登记在哪个地址的程序，Hub 只绑定已登记的程序。绑定从程序派生出这一套环境自己的执行器（`deriveExecutor`）：启用、`target` 是环境名、`resources` 是环境各设备的租约键、`manifest_sha256` 是环境清单文档的摘要、`input_documents` 指向环境自己的文档副本，`precheck_context.bound_program` 写明它由哪个程序而来；探针里每个座位的设备在清单里的位置按环境的设备顺序改写，程序点名了环境里没有的设备就不派生，答复里列出这些设备名。一个程序只绑一套环境（已有启用且带资源、`bound_program` 指向它的执行器，就不再绑给别的环境）。执行器的写入是 Hub 自己的动作，按派发服务的做法记为第一个在职管理员做的、备注里写明成员（`ExecutorRegistry.add/update` 的 `note`）；绑定的整套流程在 `hub/server/assemble/environments.ts`，本包只给不含名字的纯函数。 `ExecutorRegistry.bindings()`（不带密钥的最小绑定）除目标、启停和资源外，还给出执行器声明的文档名（`documents`）、清单文档摘要（`manifest`）和它由哪个验证程序派生（`program`，管理员自己写的执行器为 `null`），供装配判断一份命名文档是不是某套成员环境的。
+
+## Journal, reports and executor definitions of the older vocabulary (decision 206, model 97)
+
+The round, result and terminal events of the journal are records of kind `action`: the record store converts them when it reads them (`no_verdict` of a result event is `unresolved`, `terminal` of a round is `verdict`, the rows a round keeps and `reported_state.dynamic_terminal` follow). The report object a job stores (its rows and round notes) is read through `currentProjection` (`selective.ts`, `reasons.ts`, `service.ts`, and `readProjection` of the run engine), and an executor definition or its source through `currentExecutorDefinition` (`executors.ts`, `service.ts` `pinned`, `cli-job.ts`, `variables.ts`); both from `hub/records`. An executor map entry of the old terminal `incomplete` has no single current value and is refused (the administrator registers the executor again with `executor update`); the `reported_state` a terminal event keeps as evidence of what the map said when the target reported is the one exception: with `incomplete` in it, it is left as it was written, because no code reads it back and refusing a whole job over it would help nobody; a registration an administrator submits is not converted: the wire takes the current words only.

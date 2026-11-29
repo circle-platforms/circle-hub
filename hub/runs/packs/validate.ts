@@ -226,15 +226,15 @@ function readSamples(c: Collector, paths: readonly string[]): LoadedSample[] {
     }
     const verdict = (v: (typeof VERDICT)[number]): string => labelOf('verdict', v);
     sample.expect.forEach((e, i) => {
-      if (e.verdict === 'abstain') {
-        c.add(problem('samples.abstain', path, `样例 ${sample.id} 的第 ${i + 1} 个期望是${verdict('abstain')}；检查从不${verdict('abstain')}（V01）`, `改成 ${VERDICT.filter((v) => v !== 'abstain').join('、')} 之一`, { field: `/expect/${i}/verdict` }));
+      if (e.verdict === 'none') {
+        c.add(problem('samples.none', path, `样例 ${sample.id} 的第 ${i + 1} 个期望是${verdict('none')}；检查从不${verdict('none')}（V01）`, `改成 ${VERDICT.filter((v) => v !== 'none').join('、')} 之一`, { field: `/expect/${i}/verdict` }));
       }
     });
-    if (polarity === 'positive' && sample.expect.some((e) => e.verdict !== 'support')) {
-      c.add(problem('samples.polarity', path, `正例 ${sample.id} 期望了${verdict('support')}以外的结果；正例只期望${verdict('support')}`, `期望${verdict('refute')}的样例放进 samples/negative/`, { field: '/expect' }));
+    if (polarity === 'positive' && sample.expect.some((e) => e.verdict !== 'pass')) {
+      c.add(problem('samples.polarity', path, `正例 ${sample.id} 期望了${verdict('pass')}以外的结果；正例只期望${verdict('pass')}`, `期望${verdict('fail')}的样例放进 samples/negative/`, { field: '/expect' }));
     }
-    if (polarity === 'negative' && !sample.expect.some((e) => e.verdict === 'refute')) {
-      c.add(problem('samples.polarity', path, `反例 ${sample.id} 没有期望任何${verdict('refute')}；反例至少期望一次${verdict('refute')}`, `写出检查应给的${verdict('refute')}，或者把样例放进 samples/positive/`, { field: '/expect' }));
+    if (polarity === 'negative' && !sample.expect.some((e) => e.verdict === 'fail')) {
+      c.add(problem('samples.polarity', path, `反例 ${sample.id} 没有期望任何${verdict('fail')}；反例至少期望一次${verdict('fail')}`, `写出检查应给的${verdict('fail')}，或者把样例放进 samples/positive/`, { field: '/expect' }));
     }
     samples.push({ file: path, polarity, sample });
   }
@@ -347,14 +347,14 @@ async function validateWorkflow(c: Collector, directory: PackDirectory, policy: 
         // The table language names the catalog the caller binds (catalog@1); a run binds one only where checks.json says which.
         if (typeof table.catalog === 'string' && check.catalog === undefined) {
           c.add(
-            problem('checks.catalog_missing', 'checks.json', `检查 ${check.id} 的表 ${path} 按目录 ${table.catalog} 核对，checks.json 却没有给这个检查写 catalog；运行时不会绑定目录，每个结果都是${labelOf('verdict', 'unknown')}（缺输入）`, `给检查 ${check.id} 写 catalog：workflow.json 的 product.catalogs 或 knowledge.json 声明的目录号`, at('catalog')),
+            problem('checks.catalog_missing', 'checks.json', `检查 ${check.id} 的表 ${path} 按目录 ${table.catalog} 核对，checks.json 却没有给这个检查写 catalog；运行时不会绑定目录，每个结果都是${labelOf('verdict', 'inconc')}（缺输入）`, `给检查 ${check.id} 写 catalog：workflow.json 的 product.catalogs 或 knowledge.json 声明的目录号`, at('catalog')),
           );
         }
         for (const named of sets === null ? [] : namedSets(table)) {
           if (Object.hasOwn(sets as Record<string, string[]>, named.name)) continue;
           const declared = Object.keys(sets as Record<string, string[]>);
           c.add(
-            problem('checks.set_unknown', path as string, `${path} 的 ${named.pointer} 指向闭集 ${named.name}，slots.schema.json 没有声明这个闭集；运行时这个检查只能给出${labelOf('verdict', 'unknown')}（缺输入）`, declared.length > 0 ? `改成 slots.schema.json 声明的闭集之一：${declared.join('、')}` : '在 slots.schema.json 里声明这个闭集（<要求项>.codes 或 <要求项>.ranks），或者在表里直接列出成员', { field: named.pointer }),
+            problem('checks.set_unknown', path as string, `${path} 的 ${named.pointer} 指向闭集 ${named.name}，slots.schema.json 没有声明这个闭集；运行时这个检查只能给出${labelOf('verdict', 'inconc')}（缺输入）`, declared.length > 0 ? `改成 slots.schema.json 声明的闭集之一：${declared.join('、')}` : '在 slots.schema.json 里声明这个闭集（<要求项>.codes 或 <要求项>.ranks），或者在表里直接列出成员', { field: named.pointer }),
           );
         }
       }

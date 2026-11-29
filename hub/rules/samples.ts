@@ -100,8 +100,8 @@ export function runSamples(interpreter?: string): SampleResult[] {
             })
           : [];
         problems.push(...compare(sample.expect, outcomes));
-        if (kind === 'positive' && outcomes.some((o) => o.verdict !== 'support')) problems.push('a positive sample must give only support');
-        if (kind === 'negative' && !outcomes.some((o) => o.verdict === 'refute')) problems.push('a negative sample must give a refutation');
+        if (kind === 'positive' && outcomes.some((o) => o.verdict !== 'pass')) problems.push('a positive sample must give only pass');
+        if (kind === 'negative' && !outcomes.some((o) => o.verdict === 'fail')) problems.push('a negative sample must give a fail');
         results.push({ interpreter: id, kind, name: sample.name, ok: problems.length === 0, problems, outcomes });
       }
     }

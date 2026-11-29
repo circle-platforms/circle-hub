@@ -135,8 +135,8 @@ export function samples(): Entry[] {
   };
 
   return [
-    sample('positive','fixed_status_declared','fixed_status','原始结构状态明确 fixed',{item:BUG_ID,fields:{fixed_status:{declaration_status:'declared',status:'fixed'}}},[{verdict:'support',item:BUG_ID,tier:'advisory'}]),
-    sample('negative','fixed_status_known','fixed_status','known 不能支持已修复',{item:BUG_ID,fields:{fixed_status:{declaration_status:'declared',status:'known'}}},[{verdict:'refute',code:'defect-to-case.not_fixed',item:BUG_ID,tier:'advisory'}]),
+    sample('positive','fixed_status_declared','fixed_status','原始结构状态明确 fixed',{item:BUG_ID,fields:{fixed_status:{declaration_status:'declared',status:'fixed'}}},[{verdict:'pass',item:BUG_ID,tier:'advisory'}]),
+    sample('negative','fixed_status_known','fixed_status','known 不能支持已修复',{item:BUG_ID,fields:{fixed_status:{declaration_status:'declared',status:'known'}}},[{verdict:'fail',code:'defect-to-case.not_fixed',item:BUG_ID,tier:'advisory'}]),
     // 1. draft_shape
     sample(
       'positive',
@@ -144,7 +144,7 @@ export function samples(): Entry[] {
       'draft_shape',
       '起草用例结构完整、字段合法',
       defaultGoodSubject,
-      [{ verdict: 'support', item: BUG_ID }],
+      [{ verdict: 'pass', item: BUG_ID }],
     ),
     sample(
       'negative',
@@ -152,7 +152,7 @@ export function samples(): Entry[] {
       'draft_shape',
       '起草用例缺少标题、步骤和期望结果且优先级越界',
       defaultBadShapeSubject,
-      [{ verdict: 'refute', code: 'defect-to-case.shape_invalid', item: BUG_ID, tier: 'blocking' }],
+      [{ verdict: 'fail', code: 'defect-to-case.shape_invalid', item: BUG_ID, tier: 'blocking' }],
     ),
 
     // 2. commands_catalog
@@ -162,7 +162,7 @@ export function samples(): Entry[] {
       'commands_catalog',
       '用例步骤中的命令在目录中存在且参数类型和范围合法',
       commandSubject(defaultGoodSubject),
-      [{ verdict: 'support', item: BUG_ID }],
+      [{ verdict: 'pass', item: BUG_ID }],
       { catalog: SYNTHETIC_CATALOG_SPEC },
     ),
     sample(
@@ -176,7 +176,7 @@ export function samples(): Entry[] {
         phrases: ['widget health interval 999'],
         negative: false,
       },
-      [{ verdict: 'refute', code: 'core.catalog.param_out_of_range', item: BUG_ID, tier: 'blocking' }],
+      [{ verdict: 'fail', code: 'core.catalog.param_out_of_range', item: BUG_ID, tier: 'blocking' }],
       { catalog: SYNTHETIC_CATALOG_SPEC },
     ),
 
@@ -187,7 +187,7 @@ export function samples(): Entry[] {
       'commands_refutation',
       '反向用例声明预期被反驳且命令确实被目录反驳',
       defaultRefutationPositiveSubject,
-      [{ verdict: 'support', item: BUG_ID }],
+      [{ verdict: 'pass', item: BUG_ID }],
       { catalog: SYNTHETIC_CATALOG_SPEC },
     ),
     sample(
@@ -196,7 +196,7 @@ export function samples(): Entry[] {
       'commands_refutation',
       '反向用例声明预期被反驳但命令被目录接受',
       {...defaultRefutationNegativeSubject,slots:{cases:[{data:goodDraft({resource:['functional'],negative:false,expects_refutation:true})}]}},
-      [{ verdict: 'refute', code: 'defect-to-case.shape_invalid', item: BUG_ID, tier: 'blocking' }],
+      [{ verdict: 'fail', code: 'defect-to-case.shape_invalid', item: BUG_ID, tier: 'blocking' }],
       { catalog: SYNTHETIC_CATALOG_SPEC },
     ),
 
@@ -207,7 +207,7 @@ export function samples(): Entry[] {
       'grounded_quotes',
       '期望结果逐字引文完全存在于所引来源中',
       quoteSubject(defaultGoodSubject),
-      [{ verdict: 'support', item: BUG_ID }],
+      [{ verdict: 'pass', item: BUG_ID }],
       { sources: { [FIX_REF]: FIX_TEXT } },
     ),
     sample(
@@ -219,18 +219,18 @@ export function samples(): Entry[] {
         item: BUG_ID,
         quotes: [{ reference: FIX_REF, text: '故意捏造的不存在引文' }],
       },
-      [{ verdict: 'refute', code: 'QUOTE_MISMATCH', item: BUG_ID, tier: 'blocking' }],
+      [{ verdict: 'fail', code: 'QUOTE_MISMATCH', item: BUG_ID, tier: 'blocking' }],
       { sources: { [FIX_REF]: FIX_TEXT } },
     ),
 
     sample('positive', 'sources_allowed', 'grounded_sources', '只引用本条缺陷的配置修复字段', {
       item: BUG_ID, allowed_quote_sources: { defect: 'b'.repeat(64), manual: 'c'.repeat(64), fix_field: 'fix' },
       quotes: [{ reference: `src:${'b'.repeat(64)}/json@1/p/fields/fix`, text: '合成修复说明' }],
-    }, [{ verdict: 'support', item: BUG_ID, tier: 'blocking' }]),
+    }, [{ verdict: 'pass', item: BUG_ID, tier: 'blocking' }]),
     sample('negative', 'sources_forbidden', 'grounded_sources', '缺陷步骤字段不是修复说明', {
       item: BUG_ID, allowed_quote_sources: { defect: 'b'.repeat(64), manual: 'c'.repeat(64), fix_field: 'fix' },
       quotes: [{ reference: `src:${'b'.repeat(64)}/json@1/p/fields/steps`, text: '合成步骤' }],
-    }, [{ verdict: 'refute', code: 'defect-to-case.quote_source_forbidden', item: BUG_ID, tier: 'blocking' }]),
+    }, [{ verdict: 'fail', code: 'defect-to-case.quote_source_forbidden', item: BUG_ID, tier: 'blocking' }]),
 
     // 5. grounded_reading
     sample(
@@ -239,7 +239,7 @@ export function samples(): Entry[] {
       'grounded_reading',
       '期望文字为自身引文的逐字片段',
       defaultGoodSubject,
-      [{ verdict: 'support', item: BUG_ID }],
+      [{ verdict: 'pass', item: BUG_ID }],
       {sources:{['src:'+BUG_DIGEST]:JSON.stringify(SYNTHETIC_BUG_74001)}},
     ),
     sample(
@@ -248,12 +248,12 @@ export function samples(): Entry[] {
       'grounded_reading',
       '期望文字不是自身引文的逐字片段',
       defaultReadingBadSubject,
-      [{ verdict: 'refute', code: 'defect-to-case.expect_not_in_quote', item: BUG_ID, tier: 'blocking' }],
+      [{ verdict: 'fail', code: 'defect-to-case.expect_not_in_quote', item: BUG_ID, tier: 'blocking' }],
       {sources:{['src:'+BUG_DIGEST]:JSON.stringify(SYNTHETIC_BUG_74001)}},
     ),
 
-    sample('positive','refutation_expected','refutation_catalog','完整签名确认无效参数符合显式反向主张',{item:BUG_ID,claims:[{command:'widget health interval 999',present:false}]},[{verdict:'support',item:BUG_ID}],{catalog:STRUCTURAL_CATALOG_SPEC}),
-    sample('negative','refutation_contradicted','refutation_catalog','有效签名反驳不存在的主张',{item:BUG_ID,claims:[{command:'widget health interval 60',present:false}]},[{verdict:'refute',code:'core.catalog.membership_contradicted',item:BUG_ID}],{catalog:STRUCTURAL_CATALOG_SPEC}),
+    sample('positive','refutation_expected','refutation_catalog','完整签名确认无效参数符合显式反向主张',{item:BUG_ID,claims:[{command:'widget health interval 999',present:false}]},[{verdict:'pass',item:BUG_ID}],{catalog:STRUCTURAL_CATALOG_SPEC}),
+    sample('negative','refutation_contradicted','refutation_catalog','有效签名反驳不存在的主张',{item:BUG_ID,claims:[{command:'widget health interval 60',present:false}]},[{verdict:'fail',code:'core.catalog.membership_contradicted',item:BUG_ID}],{catalog:STRUCTURAL_CATALOG_SPEC}),
     // 6. duplicate_check
     sample(
       'positive',
@@ -271,7 +271,7 @@ export function samples(): Entry[] {
         ],
         indexed_cases: SYNTHETIC_INDEX_VIEW,
       },
-      [{ verdict: 'support', item: BUG_ID }],
+      [{ verdict: 'pass', item: BUG_ID }],
       { catalog: SYNTHETIC_CATALOG_SPEC },
     ),
     sample(
@@ -290,7 +290,7 @@ export function samples(): Entry[] {
         ],
         indexed_cases: SYNTHETIC_INDEX_VIEW,
       },
-      [{ verdict: 'refute', code: 'defect-to-case.duplicate_case', item: BUG_ID, tier: 'advisory' }],
+      [{ verdict: 'fail', code: 'defect-to-case.duplicate_case', item: BUG_ID, tier: 'advisory' }],
       { catalog: SYNTHETIC_CATALOG_SPEC },
     ),
     sample(
@@ -317,8 +317,8 @@ export function samples(): Entry[] {
         indexed_cases: UNKNOWN_ONLY_INDEX_VIEW,
       },
       [
-        { verdict: 'refute', code: 'defect-to-case.duplicate_case', item: BUG_ID, tier: 'advisory' },
-        { verdict: 'unknown', reason: 'integrity_unproven', item: BUG_ID, tier: 'advisory' },
+        { verdict: 'fail', code: 'defect-to-case.duplicate_case', item: BUG_ID, tier: 'advisory' },
+        { verdict: 'inconc', reason: 'integrity_unproven', item: BUG_ID, tier: 'advisory' },
       ],
       { catalog: SYNTHETIC_CATALOG_SPEC },
     ),

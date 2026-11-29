@@ -539,7 +539,7 @@
   },
   "expect": [
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "case-compile.replacement_invalid",
       "item": "doc-1:c-1",
       "tier": "blocking"

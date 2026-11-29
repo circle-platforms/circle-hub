@@ -47,7 +47,8 @@ export const WAIT_MAX_SECONDS = 86_400, POLL_MS = 20_000, UNDISPATCHED_MS = 300_
  * differ (version 2 lists the commands a device refused whatever the pack version of the run), and is downloaded again. Raise it whenever
  * the rows an index holds change in what they say.
  */
-export const RETURNS_FORMAT = 2;
+export { RETURNS_FORMAT } from '../functions/returns-format.ts';
+import { RETURNS_FORMAT } from '../functions/returns-format.ts';
 export interface Timing { now: () => number; pause: (ms: number) => Promise<void> }
 const REAL_TIME: Timing = { now: () => Date.now(), pause: (ms) => new Promise((done) => setTimeout(done, ms)) };
 
@@ -247,12 +248,12 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
         if (!/^[0-9A-Za-z_-]{1,64}$/.test(row.item)) failCall('invalid_parameters', '原始用例的编号不能作为设备输出的目录名', '核对原始用例编号格式并重新导出后重试');
         const log = await piece(row.evidence?.log, join(folder, 'cases', row.item, 'log.txt'));
         let dropped: RowAudit | null = null;
-        if (row.dynamic_terminal === 'pass' && review && typeof review !== 'string' && review.markers.length && review.assertions !== null) {
+        if (row.verdict === 'pass' && review && typeof review !== 'string' && review.markers.length && review.assertions !== null) {
           const bytes = log === null ? undefined : outputs.find((output) => output.name === log)?.bytes;
           if (!bytes) passReview.wordless++;
           else { passReview.read++; dropped = failureLine({ 运行日志: new TextDecoder().decode(bytes) }, review.markers, review.assertions.get(row.item) ?? []); if (dropped) passReview.downgraded++; }
         }
-        const verdict = dropped ? 'no_verdict' : row.dynamic_terminal;
+        const verdict = dropped ? 'inconc' : row.verdict;
         const sessions: Record<string, string | null> = {};
         for (const [k, [name, reference]] of Object.entries(row.evidence?.sessions ?? {}).entries()) {
           const file = SAFE_NAME.test(name) && name !== 'log.txt' ? name : `session-${k + 1}.txt`;
@@ -273,7 +274,7 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
         unexecuted += failed.length;
         const logBytes = log === null ? undefined : outputs.find((output) => output.name === log)?.bytes;
         built.push({
-          entry: { item: row.item, verdict, ...(row.report_check ? { report_check: row.report_check } : {}), ...(dropped ? { runner_verdict: row.dynamic_terminal, pass_review: dropped } : {}), log, sessions, ...(Object.keys(sessions).length ? { syntax_rejected: rejected, ...(markers?.length ? { execution_refused: failed } : {}) } : {}) },
+          entry: { item: row.item, verdict, ...(row.report_check ? { report_check: row.report_check } : {}), ...(dropped ? { runner_verdict: row.verdict, pass_review: dropped } : {}), log, sessions, ...(Object.keys(sessions).length ? { syntax_rejected: rejected, ...(markers?.length ? { execution_refused: failed } : {}) } : {}) },
           reach: { item: row.item, reached: Boolean(row.evidence?.log) || Object.keys(row.evidence?.sessions ?? {}).length > 0, log: logBytes ? new TextDecoder().decode(logBytes) : null },
         });
       }
@@ -283,7 +284,7 @@ export async function downloadReturns(input: { origin: string; bearer: string; r
       if (abort) aborted++;
       for (const { entry } of built) {
         const found = stopped.get(String(entry.item));
-        if (found) { unreached++; const { item, verdict: _hub, ...rest } = entry; rows.push({ item, verdict: 'not_run', not_executed: { reason: found.reason, next_action: found.next_action, aborted_by: found.by }, ...rest }); }
+        if (found) { unreached++; const { item, verdict: _hub, ...rest } = entry; rows.push({ item, verdict: 'none', not_executed: { reason: found.reason, next_action: found.next_action, aborted_by: found.by }, ...rest }); }
         else rows.push(entry);
         const verdict = String(rows.at(-1)!.verdict);
         verdicts[verdict] = (verdicts[verdict] ?? 0) + 1;

@@ -46,7 +46,7 @@ test('the sentence of one entry cited with the reference of the entry beside it 
  const neighbour=ref(CHAPTER,HOST_ROW),right=ref(CHAPTER,PUBLISH);
  const result=check([{reference:neighbour,text:PUBLISH}]);
  const [own,...rest]=quotesOf(result);assert.ok(own,JSON.stringify(result.problems));assert.deepEqual(rest,[]);
- assert.equal(result.ok,false);assert.equal(own.verdict,'refute');
+ assert.equal(result.ok,false);assert.equal(own.verdict,'fail');
  assert.equal(own.pointer,'/block_context/causal_links/0/quote/reference','the field to change is the reference');
  assert.ok(own.message.startsWith(`${HUB_WORDS}所引片段里没有 “${PUBLISH}”`),own.message);
  assert.ok(own.message.includes('位置：/slots/plan/0/data/block_context/causal_links/0/quote/reference'),own.message);

@@ -14,7 +14,7 @@ import { ExternalObjectId, Ground, ReferenceUri, TreePath, referenceUriOf } from
 import { Backlinks } from './views.ts';
 import { InputBinding, LocalToolsSummary, PackSummary, RunSummary } from './run.ts';
 import { Submission } from './submission.ts';
-import { PartitionCounts, ValidationResult, partitionCountsOf } from './validation.ts';
+import { DeliveryCounts, ValidationResult, deliveryCountsOf } from './validation.ts';
 import type { EffectClass } from '../generated/vocabulary.ts';
 
 const Envelope=BaseEnvelope.extend({feeding_objects:z.array(Sha256).optional(),feeding_offset:FeedingOffsetSchema.optional(),feeding_pending:z.array(z.strictObject({source:Sha256,missing:z.string(),next_action:z.string()})).optional()});
@@ -188,7 +188,7 @@ export const StartRunInput = z.strictObject({
 /** The result the Hub computed itself at start_run, for a run whose requirements are all facts: stored, readable by reference. */
 export const ProductionResult = z.strictObject({
   reference: referenceUriOf('rec').describe('the validation_result record of the run; read it with get_nodes and this reference'),
-  counts: PartitionCounts,
+  counts: DeliveryCounts,
 });
 /** The inputs of the reader's packs that accept the type (`system:kind`, exact) of a source the run read (decision 113). */
 export const AcceptedBy = z.strictObject({
@@ -407,7 +407,7 @@ export const SubmitResultOutput = Envelope.safeExtend({
   result: ValidationResult.optional().describe(
     'The validation result (validation@1) when the submission was validated against a run you may use; absent on a protocol error such as an unknown or unavailable run. A repeated submission returns the stored result, whose trace is that of the call that produced it',
   ),
-  counts: PartitionCounts.optional().describe('Counts derived from result.partitions, only when the submission was accepted'),
+  counts: DeliveryCounts.optional().describe('Counts derived from result.partitions, only when the submission was accepted'),
   dispatch: z.array(z.strictObject({
     job: Sha256.optional().describe('The job the Hub dispatched for this run'),
     executor: z.string().min(1).max(200).optional().describe('The executor the job runs on'),
@@ -423,7 +423,7 @@ export const SubmitResultOutput = Envelope.safeExtend({
   if (o.result === undefined) issue(ctx, ['result'], 'an accepted submission comes with its validation result');
   if (o.counts === undefined) issue(ctx, ['counts'], 'an accepted submission comes with its counts');
   if (o.result === undefined || o.counts === undefined) return;
-  const derived = partitionCountsOf(o.result.partitions);
+  const derived = deliveryCountsOf(o.result.partitions);
   const counts: Record<string, number> = o.counts;
   if (Object.entries(derived).some(([key, value]) => counts[key] !== value)) issue(ctx, ['counts'], 'counts are derived from result.partitions (W08 R[0])');
 });

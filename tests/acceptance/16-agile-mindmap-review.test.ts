@@ -75,8 +75,8 @@ describe('scenario 16: whole review of ~150-node agile mind map with linked expe
     assert.equal(answer.out.acceptance, 'accepted');
 
     const result = resultOf(answer);
-    assert.equal(result.partitions.delivered.length, run.items.length);
-    assert.equal(answer.out.counts?.delivered, run.items.length);
+    assert.equal(result.partitions.accepted.length, run.items.length);
+    assert.equal(answer.out.counts?.accepted, run.items.length);
 
     // Stored records: validation_result
     const stored = await bed.hub.records.store.find({ key: 'runs.result.run', value: run.run });
@@ -137,7 +137,7 @@ describe('scenario 16: whole review of ~150-node agile mind map with linked expe
         handling: 'skipped' as const,
         reason: '跳过以验证长问题列表整份返回',
       })),
-      cross_item: [{ nature: 'judgment' as const, statement: '结论等级 P3', grounds: [], code: 'level', rank: 'P3' }],
+      cross_item: [{ epistemic: 'model_judgment' as const, statement: '结论等级 P3', grounds: [], code: 'level', rank: 'P3' }],
     };
 
     const submitAnswer = await client.call('submit_result', skipSubmission);
@@ -149,7 +149,7 @@ describe('scenario 16: whole review of ~150-node agile mind map with linked expe
     const result=resultOf(submitAnswer);
     assert.deepEqual(Object.values(result.partitions).flat().map(item=>item.item).sort(),bigRun.items.map(item=>item.id).sort(),'the complete machine-readable result retains every original item id');
     const counts=submitAnswer.out.counts!;
-    assert.equal(counts.delivered+counts.rejected+counts.quarantined+counts.incomplete,95,'the complete answer retains all 95 items in its counts');
+    assert.equal(counts.accepted+counts.rejected+counts.quarantined+counts.pending,95,'the complete answer retains all 95 items in its counts');
     const saved=(await bed.hub.records.store.find({key:'runs.result.run',value:bigRun.run})).items[0];assert.ok(saved);
     const full=await client.call('get_nodes',{reference:'rec:'+saved.digest});assert.equal(full.isError,false,'the saved result remains readable');
   });

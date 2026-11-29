@@ -81,7 +81,7 @@
   },
   "expect": [
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "test-bed.unregister_mismatch",
       "tier": "advisory"
     }

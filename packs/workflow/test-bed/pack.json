@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "test-bed",
-  "version": "1.4.4",
+  "version": "1.4.5",
   "kind": "workflow",
   "title": "自动化测试环境",
   "description": "读管理员发布的自动化测试环境清单（命名文档），按需求搜索自动化测试环境（空闲状态、构建一致性、缺什么）、算环境事实（监听候选、盲地址、后端候选、空闲地址数）、预订自动化测试环境（租约键 bed/<自动化测试环境>/<设备>，可带地址分配，没有时长限额，由运行持有到释放）；只含事实要求项，开始运行时由 Hub 直接算出结果",
@@ -68,8 +68,8 @@
     },
     {
       "path": "functions/check-bed.ts",
-      "sha256": "5177e809230358e0fe8c36b72da4683bbccb0cc4e4d2f95ce065fe78d733a8e0",
-      "size": 17496
+      "sha256": "39cc0c8fce33e92b1a90191b6edae9fdbd78bc609cb18f907f303a4a1aca0470",
+      "size": 17478
     },
     {
       "path": "functions/common.ts",
@@ -93,8 +93,8 @@
     },
     {
       "path": "functions/match.ts",
-      "sha256": "2fae122c9b6b063e733ffdccce163e5219d2fc4b2e2f4507081a96672653cffb",
-      "size": 11547
+      "sha256": "a5ce5f10d8c391443f024ea76b149b364fcc0bd90142731f898ae8d058b17b2c",
+      "size": 11545
     },
     {
       "path": "functions/ownership.ts",
@@ -123,103 +123,103 @@
     },
     {
       "path": "samples/negative/acquire-mismatch.json",
-      "sha256": "ddc614bcbe292ef3c9197685ae3f80b9206b5b2830544db4f8e08f652e8fd739",
-      "size": 2395
+      "sha256": "6b792b4134890bd80facd325cbf2768362de1e82f19582de4c210f41959077d1",
+      "size": 2393
     },
     {
       "path": "samples/negative/facts-mismatch.json",
-      "sha256": "f2a0b7ececd4836f54429d0282d682dae5388a2b997dd7d3ea822d7ced05b6a4",
-      "size": 4431
+      "sha256": "e2fc180f654567e343b35c8e206e16713c361bea2ca41f0e9646d01a0b953725",
+      "size": 4429
     },
     {
       "path": "samples/negative/force_release-negative.json",
-      "sha256": "996859205f06fcd873ab5df9a90f5d1e15017e7ff0de37283de6a129c784d59e",
-      "size": 2321
+      "sha256": "f0ce03749c257df45a4ade29a8d489a6804754471cddb50b51882bbccedc5cab",
+      "size": 2319
     },
     {
       "path": "samples/negative/help-mismatch.json",
-      "sha256": "f0c20e377258184821aebeeed93d03687a922ea21d72efb03858ceec3da8ff89",
-      "size": 2707
+      "sha256": "f94af748d4211f490c3dd2ddd0b382d8d01dc8ea434ae556ad50cd2973044aa0",
+      "size": 2705
     },
     {
       "path": "samples/negative/read-mismatch.json",
-      "sha256": "bc8c7f6ce3e6e117bc6904ed7c4ef171110c34c9351ccc4208b68d33d7c547bf",
-      "size": 2702
+      "sha256": "007efd0985d9f3080759c7c9efbbfaa97e53881f6294a021c6e0e87f3296ac3e",
+      "size": 2700
     },
     {
       "path": "samples/negative/register-negative.json",
-      "sha256": "ff474824fdac2098419ab153fe719efe6e9522416d62bdbccd08d404304c84fc",
-      "size": 2049
+      "sha256": "5827a74d29cfbae45ead4cccc3e7cd36608341cc7620cddb2dbd0767fdec3815",
+      "size": 2047
     },
     {
       "path": "samples/negative/release-mismatch.json",
-      "sha256": "54d279ccecf0a75d73aaccc4f8d623e89c3028b1ca0ddae6ad95682aaa700e7c",
-      "size": 3185
+      "sha256": "63c6d2579cc09f17e3b5e14fc8cee45a614e213a9934c90eae3af3281f7eb841",
+      "size": 3183
     },
     {
       "path": "samples/negative/search-build-mismatch.json",
-      "sha256": "7f44f58f19586b4e57cdcfdef3adccc43d8e8a3ae9072609b92b813bccda13a9",
-      "size": 2648
+      "sha256": "83114d1701720b2097586503907eb60ddacdcc13fd3c19720e358b96fddd7cec",
+      "size": 2646
     },
     {
       "path": "samples/negative/search-mismatch.json",
-      "sha256": "9a5a4cf99a2324637d8ed6b96356f54efd8afc5293965a483a0ab64bbc330ac3",
-      "size": 2148
+      "sha256": "17b76f558fab87505cb76036d49ac8cea5fc5f77e516e2e5a148dbb1df021c5a",
+      "size": 2146
     },
     {
       "path": "samples/negative/unregister-negative.json",
-      "sha256": "3af3440e68ba0d88d8664ea8df7b3dd8e68e143cd74135184c895c2a7fd65695",
-      "size": 2222
+      "sha256": "6b7287949c510bb90f8f72d102dcaff135996621637bfbcd32b333dc78f4f3be",
+      "size": 2220
     },
     {
       "path": "samples/positive/acquire-support.json",
-      "sha256": "4f0b768ed01c2bfa6237ac46d1a53cd17ff3a35a21a8995438955fe4e85ea1b9",
-      "size": 2696
+      "sha256": "707808eb51f27e0dbb143335f84886a1d4024ab93e6402775aa83189ed647ae0",
+      "size": 2693
     },
     {
       "path": "samples/positive/facts-support.json",
-      "sha256": "67ba5071016d9fd4dda5e4a38d7c085eab3aceedf6a310c5bbb478b66ae53921",
-      "size": 4388
+      "sha256": "97ec17a04657de6da89e764214182cb06678207c1c1cdbbbcad7bdbf23a9fdc4",
+      "size": 4385
     },
     {
       "path": "samples/positive/force_release-positive.json",
-      "sha256": "35ee325ce347b94aea69d84c788336b47e5f834ce9429d4fb0586e58afe00a7f",
-      "size": 2330
+      "sha256": "5237fed0f070d2e82df3482c0d9e2ca32a9f57ceef003f8ca0027f902647310c",
+      "size": 2327
     },
     {
       "path": "samples/positive/help-support.json",
-      "sha256": "6851827ef4705f5faf3a39308b1907b141bebfe46217f86ac3c2b491b499d779",
-      "size": 2735
+      "sha256": "9e4f1e31878556e3a48293ef87953c47ac7325e14d110f83603eae63ed4e4e8f",
+      "size": 2732
     },
     {
       "path": "samples/positive/read-support.json",
-      "sha256": "9a922f4b04192966e963ebaf3d364fb3291c3a2db6edfaa08eaa261b72a1fd90",
-      "size": 2729
+      "sha256": "2eb6c2369eb6d827cc896bd3ec91c86c882b3d2323b3e64bd7ff988602e30d57",
+      "size": 2726
     },
     {
       "path": "samples/positive/register-positive.json",
-      "sha256": "5ffc079efb8615540c15754a8a71ae9fff873b389b9fb342ed7badf64c2bc1d7",
-      "size": 2017
+      "sha256": "fc9cc19a08c9984a77a68cb6fc5c6a572f20161cd82826481e4c734f7a22071b",
+      "size": 2014
     },
     {
       "path": "samples/positive/release-support.json",
-      "sha256": "6105738946e42e3fe89db2a73dd134f6206073289c0dcd630b4c2a9ba9d1d70a",
-      "size": 3256
+      "sha256": "dd55df8f94c3d5973c73b99393b52907589ceb9f1b4600f049447cb6cd830241",
+      "size": 3253
     },
     {
       "path": "samples/positive/search-build-support.json",
-      "sha256": "eeb40e7a3809780db0ce546aa01f5f3fb5e916c9f5d9813e20d69ceb195eca2b",
-      "size": 2773
+      "sha256": "396a98e5105b5b677667d5baed267421bde0964db78e24a8a016021aed197c26",
+      "size": 2770
     },
     {
       "path": "samples/positive/search-support.json",
-      "sha256": "83b6c284af4de8214daef0466d2af550b90925d4b57ef505fae63da1910ce691",
-      "size": 1918
+      "sha256": "0b8b3121885488e957920f3d98bc1884dfa3b299b512127f6cf31212c05f8f08",
+      "size": 1915
     },
     {
       "path": "samples/positive/unregister-positive.json",
-      "sha256": "ca14abce89cd9ac5553395e67d899f42b919362136203be80afc9657a607cac6",
-      "size": 2220
+      "sha256": "e7b1e7f53bbbbd3d70a21c65e24f1e639549b10345be5ac1fc9b5afea8cf3dfb",
+      "size": 2217
     },
     {
       "path": "slots.schema.json",

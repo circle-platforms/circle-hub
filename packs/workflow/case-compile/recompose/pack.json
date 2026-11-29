@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "recompose",
-  "version": "1.3.5",
+  "version": "1.3.6",
   "kind": "workflow",
   "title": "recompose",
   "description": "独立重组工作阶段，非平台默认能力",
@@ -30,8 +30,8 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "c7298f88b31f878d9c644a960288c0ea7c1329d32b6cad675568046154821d62",
-      "size": 12487
+      "sha256": "cf79a9a2f7a58518c33a7528c783a55a80f2f4793cadd4297282dd6b237fd0d2",
+      "size": 12760
     },
     {
       "path": "checks.json",
@@ -95,8 +95,8 @@
     },
     {
       "path": "functions/generated/vocabulary.ts",
-      "sha256": "4bb9f01326c96684003b2b30718d93110a76569efa0c2a3986d0eba737deb8e2",
-      "size": 1591
+      "sha256": "d3c5b0e09c8fe70f259b96bac46677a04d2b7a8309ad213642c97e3aec2397e6",
+      "size": 1607
     },
     {
       "path": "functions/hub-retry.ts",
@@ -105,8 +105,8 @@
     },
     {
       "path": "functions/local-checks.ts",
-      "sha256": "4b13edfb30afd13ca165bfa46438ca663da5b56d9ed2f94c472e327d6b673d4f",
-      "size": 16782
+      "sha256": "80aecb2fe81ee184286f1650460d7f9cdcaf9afb95691a5163fd1dde6002630a",
+      "size": 17012
     },
     {
       "path": "functions/project.ts",
@@ -115,13 +115,13 @@
     },
     {
       "path": "functions/recompose-check.ts",
-      "sha256": "818852b45a22f7fab42d76e02253d6307a3236f445fd6f531f0c40a0a2be5673",
-      "size": 38259
+      "sha256": "a33b7e48d405ec89e675018ba4191552c586c8c50dc03dfaca8405ac49cd0dbc",
+      "size": 40639
     },
     {
       "path": "functions/recompose-evidence.ts",
-      "sha256": "08e9382c651f09aff9b110356867e384e751f5d9d828ce74f3fba6f8960afeb1",
-      "size": 4739
+      "sha256": "9126d35bca0da1f84b4ecb89c85067a14db9f5b4bdfc026072f643a57e12a868",
+      "size": 5254
     },
     {
       "path": "functions/record-shape.ts",
@@ -135,8 +135,8 @@
     },
     {
       "path": "functions/seal.ts",
-      "sha256": "7d13b3c9a8c37d79eb4928e6594fc04beca6f73bd126ac905ff6208ed727bfbf",
-      "size": 1742
+      "sha256": "5790fbc7fe26f70e94e2df793832bff1b34f5b8d7e623e88a551ff478bfee6c4",
+      "size": 1768
     },
     {
       "path": "functions/source-cache.ts",
@@ -150,13 +150,13 @@
     },
     {
       "path": "functions/subject.ts",
-      "sha256": "7ec23bf8d26202e1cd92181a249d8b43739eadaf6fd29f10f54a152217d1e2e6",
-      "size": 2039
+      "sha256": "4e4696e684ea87f64d2f7acd90ae0619934a92166290f504b88fa9804eb0d83c",
+      "size": 2083
     },
     {
       "path": "functions/text.ts",
-      "sha256": "b8dac382beb71a783cd644cd228cd0b23d92e83d15761a35da67e71b94520c9d",
-      "size": 10783
+      "sha256": "bdffdb7d353090e6b6a9f2d4208bba548c97ad63c28404aa943cdf64faf9bc7e",
+      "size": 10787
     },
     {
       "path": "requirements.json",
@@ -165,38 +165,38 @@
     },
     {
       "path": "samples/negative/full_set.json",
-      "sha256": "50620e7c38403e1fd1c515a7c45f7574abf0f84c9048531ecf270dc4aab26753",
-      "size": 746
+      "sha256": "952efa4746f4ff6fe200c9dfccd0d09e5b14053693ec26798923b3b9a31ae9b1",
+      "size": 760
     },
     {
       "path": "samples/negative/quotes.json",
-      "sha256": "8213f39d5b0a720e8747057bd12526a15e34d8609599dad2809dac5d2d81df6c",
-      "size": 540
+      "sha256": "ea9dd4d5270b73d707a7ec37cfa96ae3f29c34467bb84862181c9948f48d8954",
+      "size": 538
     },
     {
       "path": "samples/negative/record.json",
-      "sha256": "e84c5adcfe5432d283ab89b415d799c0ec39c58adf031be72700871ec2ced8fb",
-      "size": 28861
+      "sha256": "9a3cc5b77b9a150f7d2b93803bb277b739f6a8eb2a5e05628e8bda76746e563e",
+      "size": 29221
     },
     {
       "path": "samples/positive/full_set.json",
-      "sha256": "b384ac6165d3080a4ab9e11bd6e029f103bc5b6ec7cb41219cee5a79ea86acdd",
-      "size": 707
+      "sha256": "0f0c077fcd49185f5e9292d29e634d47e02b8a286ea33d4ad20b99ed8f954041",
+      "size": 720
     },
     {
       "path": "samples/positive/quotes.json",
-      "sha256": "fb14fa4d8b39fbdfddf3e1df1faa5a251900625bf897c107e245e8e5a9db6bf5",
-      "size": 513
+      "sha256": "5991ec955567a0750936f1760ffcbb07255222c5cdb3efc66f6cc89b4503b5d2",
+      "size": 510
     },
     {
       "path": "samples/positive/record.json",
-      "sha256": "0e9d1b15a789dbef504d06618630ab16b857d007188bfda88f1bcf7631beedbe",
-      "size": 28927
+      "sha256": "87a45ceef06a978e9c23e0e5664fca45926375d9a923c7e464b547c40c0af974",
+      "size": 29286
     },
     {
       "path": "slots.schema.json",
-      "sha256": "51175f8d13aef396898934e6d72babd4fb428d84065b63a49520a2756b7cc7fe",
-      "size": 24318
+      "sha256": "f7e940aa7cb5ab8a04d6bf0bc1bacc958176f30e77847f73c123bf0b186a4b79",
+      "size": 26795
     },
     {
       "path": "tables/codes.json",
@@ -210,18 +210,18 @@
     },
     {
       "path": "tables/recompose-codes.json",
-      "sha256": "a2161cc837f84e258a472fe78b27e847b2e5a5ca4861c356265de691ab55903b",
-      "size": 1714
+      "sha256": "f346a809c7eef827b10ddbd692b6a4796c083e9749cd4f2f144d2a60341afad3",
+      "size": 1755
     },
     {
       "path": "tables/recompose-format.json",
-      "sha256": "e40cb38424a2e4e9c5a9b576e9228e6bd9bf42a051ae3ba245354f3da75e07cd",
-      "size": 1439
+      "sha256": "49e57345b9711231af8596da024c3ce22af33af4965e1b6742d6e7a95c9f7511",
+      "size": 1730
     },
     {
       "path": "tables/recompose-record.schema.json",
-      "sha256": "83ea2f6af63642b26a1948a345ca5a69550adc890b8853b0633cb6874a3891c3",
-      "size": 19388
+      "sha256": "904ce279a5ee58285de11c4b59e5ada1be0b1e4aa28658e938e114ec8aae7865",
+      "size": 21637
     },
     {
       "path": "tools/check-record.cli.json",
@@ -230,8 +230,8 @@
     },
     {
       "path": "tools/check-record.ts",
-      "sha256": "70d720f3ec8eb913a2bacb28e2eef456d93906823b4765c3bc050decb375381e",
-      "size": 12729
+      "sha256": "738929f8b1723da9ed2278f74100225a04760056b7347c92cc65a531085508b1",
+      "size": 12723
     },
     {
       "path": "tools/download-run.cli.json",
@@ -250,8 +250,8 @@
     },
     {
       "path": "tools/submit-records.ts",
-      "sha256": "aab0135f2db627e7dd7ef3ceaaa7e2d45be6caa911c6d36c580f6e41861516c2",
-      "size": 14421
+      "sha256": "33c1c1ea6eea73fa124dd649341518430accc4ad1a1d5f8dc8bd8d3f42a50991",
+      "size": 18523
     },
     {
       "path": "workflow.json",

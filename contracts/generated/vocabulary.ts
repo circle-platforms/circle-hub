@@ -5,7 +5,9 @@ import { z } from 'zod';
 export const AXES = {
   effect_trigger: { label: '触发方式', owner: 'W03', values: [{ code: 'runner_session', label: '由运行者会话经效果写入发起' }, { code: 'hub_template', label: '放行条件满足后由 Hub 按模板派发' }] },
   write_interaction: { label: '交互方式', owner: 'D03', values: [{ code: 'submit_then_read', label: '提交一次，再读状态和结果' }] },
-  nature: { label: '性质', owner: 'B01', values: [{ code: 'fact', label: '事实' }, { code: 'judgment', label: '判断' }, { code: 'unknown', label: '未知' }] },
+  epistemic: { label: '认知性质', ui: '确认状态', owner: 'B01', values: [{ code: 'verified', label: '已验证', ui: '已确认' }, { code: 'model_judgment', label: '模型判断', ui: '未确认' }] },
+  confirmation_status: { label: '确认状态', owner: 'B01', values: [{ code: 'confirmed', label: '已确认' }, { code: 'unconfirmed', label: '未确认' }, { code: 'unknown', label: '未知' }] },
+  judgment_polarity: { label: '判断正误', owner: 'B01', values: [{ code: 'correct', label: '正确' }, { code: 'incorrect', label: '错误' }] },
   basis_rank: { label: '依据等级', ui: '来源等级', owner: 'A02', values: [{ code: 'rule_over_observation', label: '观察上的规则' }, { code: 'rule_over_claims', label: '主张上的规则' }, { code: 'judgment', label: '判断' }, { code: 'relay', label: '转述' }] },
   expectation_basis: { label: '期望检查文字依据', ui: '期望检查文字来源', owner: 'A02', values: [{ code: 'model_judgment', label: '模型判断' }] },
   provenance_type: { label: '来源类型', owner: 'A01', values: [{ code: 'observed', label: '观察', ui: '观测' }, { code: 'projected', label: '投影', ui: '推算' }, { code: 'declared', label: '声明' }, { code: 'candidate', label: '候选', ui: '待确认' }, { code: 'client_captured', label: '客户端捕获', ui: '客户端采集' }] },
@@ -13,16 +15,14 @@ export const AXES = {
   independence: { label: '独立性', owner: 'A04', values: [{ code: 'human_non_author', label: '人且非作者' }, { code: 'model_family_declared', label: '不同模型族（客户端声明）' }, { code: 'judge_not_author', label: '判断者不是作者' }, { code: 'not_independent', label: '非独立' }, { code: 'unknown', label: '未知' }] },
   control: { label: '控制区间', owner: 'A05', values: [{ code: 'automatic', label: '自动' }, { code: 'human_takeover', label: '人工接管' }] },
   resolution: { label: '解析状态', ui: '来源定位', owner: 'T04', values: [{ code: 'resolved', label: '已解析', ui: '已定位' }, { code: 'ambiguous', label: '有歧义', ui: '多处匹配' }, { code: 'unresolved', label: '未解析', ui: '未定位' }] },
-  verdict: { label: '判定', ui: '校验结果', owner: 'V01', values: [{ code: 'support', label: '支持', ui: '成立' }, { code: 'refute', label: '反驳', ui: '不成立' }, { code: 'unknown', label: '未知' }, { code: 'abstain', label: '弃权' }] },
+  verdict: { label: '判定', ui: '校验结果', owner: 'V01', values: [{ code: 'none', label: '未触发', ui: '未运行' }, { code: 'pass', label: '通过' }, { code: 'inconc', label: '未知', ui: '无结论' }, { code: 'fail', label: '不通过', ui: '未通过' }, { code: 'error', label: '出错', ui: '检查出错' }] },
   discriminating_power: { label: '判别力', owner: 'V01', values: [{ code: 'established', label: '已建立' }, { code: 'not_established', label: '未建立' }] },
   layer: { label: '判定层', ui: '检查方式', owner: 'V03', values: [{ code: 'static', label: '静态', ui: '引用校验' }, { code: 'dynamic', label: '动态', ui: '沙箱复验' }] },
-  static_terminal: { label: '静态层终态', ui: '引用校验结果', owner: 'V03', values: [{ code: 'pass', label: '通过' }, { code: 'violation', label: '不通过', ui: '未通过' }, { code: 'judgment', label: '判断', ui: '等待判定中' }, { code: 'unchecked', label: '未核对', ui: '未检查' }, { code: 'incomplete', label: '未完成', ui: '检查未完成' }] },
-  dynamic_terminal: { label: '动态层终态', ui: '沙箱复验结果', owner: 'V03', values: [{ code: 'pass', label: '通过' }, { code: 'fail', label: '失败', ui: '未通过' }, { code: 'no_verdict', label: '无判定', ui: '无结论' }, { code: 'not_run', label: '未运行' }, { code: 'incomplete', label: '未完成', ui: '检查未完成' }] },
   requirement_status: { label: '要求满足状态', ui: '要求项状态', owner: 'V03', values: [{ code: 'satisfied', label: '满足' }, { code: 'unsatisfied', label: '未满足' }, { code: 'pending', label: '未决' }] },
   unsatisfied_reason: { label: '未满足原因', owner: 'V03', values: [{ code: 'no_producer', label: '无生产者', ui: '无产出方' }, { code: 'abandoned', label: '已放弃' }, { code: 'outcome_mismatch', label: '终态不符合期望', ui: '结果不符合期望' }, { code: 'independence_unknown', label: '独立性未知' }] },
   attribution: { label: '原因归类', owner: 'V04', values: [{ code: 'data_gap', label: '数据缺口', ui: '缺资料' }, { code: 'author_input', label: '作者输入', ui: '原始用例的问题' }, { code: 'producer_error', label: '生产者错误', ui: '编写模型的问题' }, { code: 'transient', label: '瞬态', ui: '临时故障' }, { code: 'target_side', label: '目标侧', ui: '设备的问题' }, { code: 'unattributed', label: '待归因', ui: '还没查清' }] },
-  partition: { label: '分区', ui: '结果分类', owner: 'V05', values: [{ code: 'delivered', label: '已交付' }, { code: 'rejected', label: '已拒收' }, { code: 'quarantined', label: '已隔离', ui: '派发结果未确认' }, { code: 'incomplete', label: '未完成' }] },
-  task_result: { label: '任务结果', owner: 'V05', values: [{ code: 'passed', label: '已通过' }, { code: 'delivered_pending', label: '已交付（含未决项）' }, { code: 'delivered_unsatisfied', label: '已交付（含未满足项）' }, { code: 'rejected', label: '已拒收' }, { code: 'incomplete', label: '未完成' }, { code: 'held', label: '派发结果未确认' }, { code: 'awaiting', label: '等待提交中' }, { code: 'abandoned', label: '已放弃' }] },
+  delivery_disposition: { label: '交付处置', ui: '结果分类', owner: 'V05', values: [{ code: 'accepted', label: '已采纳', ui: '已交付' }, { code: 'rejected', label: '已拒收' }, { code: 'quarantined', label: '已隔离', ui: '派发结果未确认' }, { code: 'pending', label: '待完成', ui: '未完成' }] },
+  run_phase: { label: '运行阶段', owner: 'V05', values: [{ code: 'awaiting', label: '等待提交中' }, { code: 'held', label: '派发结果未确认' }, { code: 'completed', label: '已完成' }, { code: 'abandoned', label: '已放弃' }] },
   environment_state: { label: '自动化测试环境状态', owner: 'D07', values: [{ code: 'available', label: '可用' }, { code: 'in_use', label: '使用中' }, { code: 'frozen', label: '已冻结' }, { code: 'deactivated', label: '已停用' }, { code: 'unknown', label: '未知' }] },
   done_rule: { label: '交付规则', owner: 'V06', values: [{ code: 'bookkeeping', label: '记账型' }, { code: 'gating', label: '门禁型' }] },
   aggregation: { label: '聚合方式', owner: 'V07', values: [{ code: 'first_pass', label: '首次通过' }, { code: 'k_of_n', label: 'k-of-n' }, { code: 'all', label: '全部' }] },
@@ -151,14 +151,34 @@ export function isWriteInteraction(value: unknown): value is WriteInteraction {
   return (WRITE_INTERACTION as readonly unknown[]).includes(value);
 }
 
-/** 性质 (B01) */
-export const NATURE = ['fact', 'judgment', 'unknown'] as const;
-export type Nature = (typeof NATURE)[number];
-export const NATURE_LABEL = { 'fact': '事实', 'judgment': '判断', 'unknown': '未知' } as const satisfies { readonly [K in Nature]: string };
-export const NATURE_UI = { 'fact': '事实', 'judgment': '判断', 'unknown': '未知' } as const satisfies { readonly [K in Nature]: string };
-export const NatureSchema = z.enum(NATURE);
-export function isNature(value: unknown): value is Nature {
-  return (NATURE as readonly unknown[]).includes(value);
+/** 认知性质 (B01) */
+export const EPISTEMIC = ['verified', 'model_judgment'] as const;
+export type Epistemic = (typeof EPISTEMIC)[number];
+export const EPISTEMIC_LABEL = { 'verified': '已验证', 'model_judgment': '模型判断' } as const satisfies { readonly [K in Epistemic]: string };
+export const EPISTEMIC_UI = { 'verified': '已确认', 'model_judgment': '未确认' } as const satisfies { readonly [K in Epistemic]: string };
+export const EpistemicSchema = z.enum(EPISTEMIC);
+export function isEpistemic(value: unknown): value is Epistemic {
+  return (EPISTEMIC as readonly unknown[]).includes(value);
+}
+
+/** 确认状态 (B01) */
+export const CONFIRMATION_STATUS = ['confirmed', 'unconfirmed', 'unknown'] as const;
+export type ConfirmationStatus = (typeof CONFIRMATION_STATUS)[number];
+export const CONFIRMATION_STATUS_LABEL = { 'confirmed': '已确认', 'unconfirmed': '未确认', 'unknown': '未知' } as const satisfies { readonly [K in ConfirmationStatus]: string };
+export const CONFIRMATION_STATUS_UI = { 'confirmed': '已确认', 'unconfirmed': '未确认', 'unknown': '未知' } as const satisfies { readonly [K in ConfirmationStatus]: string };
+export const ConfirmationStatusSchema = z.enum(CONFIRMATION_STATUS);
+export function isConfirmationStatus(value: unknown): value is ConfirmationStatus {
+  return (CONFIRMATION_STATUS as readonly unknown[]).includes(value);
+}
+
+/** 判断正误 (B01) */
+export const JUDGMENT_POLARITY = ['correct', 'incorrect'] as const;
+export type JudgmentPolarity = (typeof JUDGMENT_POLARITY)[number];
+export const JUDGMENT_POLARITY_LABEL = { 'correct': '正确', 'incorrect': '错误' } as const satisfies { readonly [K in JudgmentPolarity]: string };
+export const JUDGMENT_POLARITY_UI = { 'correct': '正确', 'incorrect': '错误' } as const satisfies { readonly [K in JudgmentPolarity]: string };
+export const JudgmentPolaritySchema = z.enum(JUDGMENT_POLARITY);
+export function isJudgmentPolarity(value: unknown): value is JudgmentPolarity {
+  return (JUDGMENT_POLARITY as readonly unknown[]).includes(value);
 }
 
 /** 依据等级 (A02) */
@@ -232,10 +252,10 @@ export function isResolution(value: unknown): value is Resolution {
 }
 
 /** 判定 (V01) */
-export const VERDICT = ['support', 'refute', 'unknown', 'abstain'] as const;
+export const VERDICT = ['none', 'pass', 'inconc', 'fail', 'error'] as const;
 export type Verdict = (typeof VERDICT)[number];
-export const VERDICT_LABEL = { 'support': '支持', 'refute': '反驳', 'unknown': '未知', 'abstain': '弃权' } as const satisfies { readonly [K in Verdict]: string };
-export const VERDICT_UI = { 'support': '成立', 'refute': '不成立', 'unknown': '未知', 'abstain': '弃权' } as const satisfies { readonly [K in Verdict]: string };
+export const VERDICT_LABEL = { 'none': '未触发', 'pass': '通过', 'inconc': '未知', 'fail': '不通过', 'error': '出错' } as const satisfies { readonly [K in Verdict]: string };
+export const VERDICT_UI = { 'none': '未运行', 'pass': '通过', 'inconc': '无结论', 'fail': '未通过', 'error': '检查出错' } as const satisfies { readonly [K in Verdict]: string };
 export const VerdictSchema = z.enum(VERDICT);
 export function isVerdict(value: unknown): value is Verdict {
   return (VERDICT as readonly unknown[]).includes(value);
@@ -259,26 +279,6 @@ export const LAYER_UI = { 'static': '引用校验', 'dynamic': '沙箱复验' } 
 export const LayerSchema = z.enum(LAYER);
 export function isLayer(value: unknown): value is Layer {
   return (LAYER as readonly unknown[]).includes(value);
-}
-
-/** 静态层终态 (V03) */
-export const STATIC_TERMINAL = ['pass', 'violation', 'judgment', 'unchecked', 'incomplete'] as const;
-export type StaticTerminal = (typeof STATIC_TERMINAL)[number];
-export const STATIC_TERMINAL_LABEL = { 'pass': '通过', 'violation': '不通过', 'judgment': '判断', 'unchecked': '未核对', 'incomplete': '未完成' } as const satisfies { readonly [K in StaticTerminal]: string };
-export const STATIC_TERMINAL_UI = { 'pass': '通过', 'violation': '未通过', 'judgment': '等待判定中', 'unchecked': '未检查', 'incomplete': '检查未完成' } as const satisfies { readonly [K in StaticTerminal]: string };
-export const StaticTerminalSchema = z.enum(STATIC_TERMINAL);
-export function isStaticTerminal(value: unknown): value is StaticTerminal {
-  return (STATIC_TERMINAL as readonly unknown[]).includes(value);
-}
-
-/** 动态层终态 (V03) */
-export const DYNAMIC_TERMINAL = ['pass', 'fail', 'no_verdict', 'not_run', 'incomplete'] as const;
-export type DynamicTerminal = (typeof DYNAMIC_TERMINAL)[number];
-export const DYNAMIC_TERMINAL_LABEL = { 'pass': '通过', 'fail': '失败', 'no_verdict': '无判定', 'not_run': '未运行', 'incomplete': '未完成' } as const satisfies { readonly [K in DynamicTerminal]: string };
-export const DYNAMIC_TERMINAL_UI = { 'pass': '通过', 'fail': '未通过', 'no_verdict': '无结论', 'not_run': '未运行', 'incomplete': '检查未完成' } as const satisfies { readonly [K in DynamicTerminal]: string };
-export const DynamicTerminalSchema = z.enum(DYNAMIC_TERMINAL);
-export function isDynamicTerminal(value: unknown): value is DynamicTerminal {
-  return (DYNAMIC_TERMINAL as readonly unknown[]).includes(value);
 }
 
 /** 要求满足状态 (V03) */
@@ -311,24 +311,24 @@ export function isAttribution(value: unknown): value is Attribution {
   return (ATTRIBUTION as readonly unknown[]).includes(value);
 }
 
-/** 分区 (V05) */
-export const PARTITION = ['delivered', 'rejected', 'quarantined', 'incomplete'] as const;
-export type Partition = (typeof PARTITION)[number];
-export const PARTITION_LABEL = { 'delivered': '已交付', 'rejected': '已拒收', 'quarantined': '已隔离', 'incomplete': '未完成' } as const satisfies { readonly [K in Partition]: string };
-export const PARTITION_UI = { 'delivered': '已交付', 'rejected': '已拒收', 'quarantined': '派发结果未确认', 'incomplete': '未完成' } as const satisfies { readonly [K in Partition]: string };
-export const PartitionSchema = z.enum(PARTITION);
-export function isPartition(value: unknown): value is Partition {
-  return (PARTITION as readonly unknown[]).includes(value);
+/** 交付处置 (V05) */
+export const DELIVERY_DISPOSITION = ['accepted', 'rejected', 'quarantined', 'pending'] as const;
+export type DeliveryDisposition = (typeof DELIVERY_DISPOSITION)[number];
+export const DELIVERY_DISPOSITION_LABEL = { 'accepted': '已采纳', 'rejected': '已拒收', 'quarantined': '已隔离', 'pending': '待完成' } as const satisfies { readonly [K in DeliveryDisposition]: string };
+export const DELIVERY_DISPOSITION_UI = { 'accepted': '已交付', 'rejected': '已拒收', 'quarantined': '派发结果未确认', 'pending': '未完成' } as const satisfies { readonly [K in DeliveryDisposition]: string };
+export const DeliveryDispositionSchema = z.enum(DELIVERY_DISPOSITION);
+export function isDeliveryDisposition(value: unknown): value is DeliveryDisposition {
+  return (DELIVERY_DISPOSITION as readonly unknown[]).includes(value);
 }
 
-/** 任务结果 (V05) */
-export const TASK_RESULT = ['passed', 'delivered_pending', 'delivered_unsatisfied', 'rejected', 'incomplete', 'held', 'awaiting', 'abandoned'] as const;
-export type TaskResult = (typeof TASK_RESULT)[number];
-export const TASK_RESULT_LABEL = { 'passed': '已通过', 'delivered_pending': '已交付（含未决项）', 'delivered_unsatisfied': '已交付（含未满足项）', 'rejected': '已拒收', 'incomplete': '未完成', 'held': '派发结果未确认', 'awaiting': '等待提交中', 'abandoned': '已放弃' } as const satisfies { readonly [K in TaskResult]: string };
-export const TASK_RESULT_UI = { 'passed': '已通过', 'delivered_pending': '已交付（含未决项）', 'delivered_unsatisfied': '已交付（含未满足项）', 'rejected': '已拒收', 'incomplete': '未完成', 'held': '派发结果未确认', 'awaiting': '等待提交中', 'abandoned': '已放弃' } as const satisfies { readonly [K in TaskResult]: string };
-export const TaskResultSchema = z.enum(TASK_RESULT);
-export function isTaskResult(value: unknown): value is TaskResult {
-  return (TASK_RESULT as readonly unknown[]).includes(value);
+/** 运行阶段 (V05) */
+export const RUN_PHASE = ['awaiting', 'held', 'completed', 'abandoned'] as const;
+export type RunPhase = (typeof RUN_PHASE)[number];
+export const RUN_PHASE_LABEL = { 'awaiting': '等待提交中', 'held': '派发结果未确认', 'completed': '已完成', 'abandoned': '已放弃' } as const satisfies { readonly [K in RunPhase]: string };
+export const RUN_PHASE_UI = { 'awaiting': '等待提交中', 'held': '派发结果未确认', 'completed': '已完成', 'abandoned': '已放弃' } as const satisfies { readonly [K in RunPhase]: string };
+export const RunPhaseSchema = z.enum(RUN_PHASE);
+export function isRunPhase(value: unknown): value is RunPhase {
+  return (RUN_PHASE as readonly unknown[]).includes(value);
 }
 
 /** 自动化测试环境状态 (D07) */
@@ -1374,7 +1374,9 @@ export function isTokenScope(value: unknown): value is TokenScope {
 export interface AxisValues {
   effect_trigger: EffectTrigger;
   write_interaction: WriteInteraction;
-  nature: Nature;
+  epistemic: Epistemic;
+  confirmation_status: ConfirmationStatus;
+  judgment_polarity: JudgmentPolarity;
   basis_rank: BasisRank;
   expectation_basis: ExpectationBasis;
   provenance_type: ProvenanceType;
@@ -1385,13 +1387,11 @@ export interface AxisValues {
   verdict: Verdict;
   discriminating_power: DiscriminatingPower;
   layer: Layer;
-  static_terminal: StaticTerminal;
-  dynamic_terminal: DynamicTerminal;
   requirement_status: RequirementStatus;
   unsatisfied_reason: UnsatisfiedReason;
   attribution: Attribution;
-  partition: Partition;
-  task_result: TaskResult;
+  delivery_disposition: DeliveryDisposition;
+  run_phase: RunPhase;
   environment_state: EnvironmentState;
   done_rule: DoneRule;
   aggregation: Aggregation;
@@ -1501,7 +1501,9 @@ export interface AxisValues {
 const LABELS: { [A in AxisName]: { readonly [K in AxisValues[A]]: string } } = {
   effect_trigger: EFFECT_TRIGGER_LABEL,
   write_interaction: WRITE_INTERACTION_LABEL,
-  nature: NATURE_LABEL,
+  epistemic: EPISTEMIC_LABEL,
+  confirmation_status: CONFIRMATION_STATUS_LABEL,
+  judgment_polarity: JUDGMENT_POLARITY_LABEL,
   basis_rank: BASIS_RANK_LABEL,
   expectation_basis: EXPECTATION_BASIS_LABEL,
   provenance_type: PROVENANCE_TYPE_LABEL,
@@ -1512,13 +1514,11 @@ const LABELS: { [A in AxisName]: { readonly [K in AxisValues[A]]: string } } = {
   verdict: VERDICT_LABEL,
   discriminating_power: DISCRIMINATING_POWER_LABEL,
   layer: LAYER_LABEL,
-  static_terminal: STATIC_TERMINAL_LABEL,
-  dynamic_terminal: DYNAMIC_TERMINAL_LABEL,
   requirement_status: REQUIREMENT_STATUS_LABEL,
   unsatisfied_reason: UNSATISFIED_REASON_LABEL,
   attribution: ATTRIBUTION_LABEL,
-  partition: PARTITION_LABEL,
-  task_result: TASK_RESULT_LABEL,
+  delivery_disposition: DELIVERY_DISPOSITION_LABEL,
+  run_phase: RUN_PHASE_LABEL,
   environment_state: ENVIRONMENT_STATE_LABEL,
   done_rule: DONE_RULE_LABEL,
   aggregation: AGGREGATION_LABEL,
@@ -1628,7 +1628,9 @@ const LABELS: { [A in AxisName]: { readonly [K in AxisValues[A]]: string } } = {
 const UI_LABELS: { [A in AxisName]: { readonly [K in AxisValues[A]]: string } } = {
   effect_trigger: EFFECT_TRIGGER_UI,
   write_interaction: WRITE_INTERACTION_UI,
-  nature: NATURE_UI,
+  epistemic: EPISTEMIC_UI,
+  confirmation_status: CONFIRMATION_STATUS_UI,
+  judgment_polarity: JUDGMENT_POLARITY_UI,
   basis_rank: BASIS_RANK_UI,
   expectation_basis: EXPECTATION_BASIS_UI,
   provenance_type: PROVENANCE_TYPE_UI,
@@ -1639,13 +1641,11 @@ const UI_LABELS: { [A in AxisName]: { readonly [K in AxisValues[A]]: string } } 
   verdict: VERDICT_UI,
   discriminating_power: DISCRIMINATING_POWER_UI,
   layer: LAYER_UI,
-  static_terminal: STATIC_TERMINAL_UI,
-  dynamic_terminal: DYNAMIC_TERMINAL_UI,
   requirement_status: REQUIREMENT_STATUS_UI,
   unsatisfied_reason: UNSATISFIED_REASON_UI,
   attribution: ATTRIBUTION_UI,
-  partition: PARTITION_UI,
-  task_result: TASK_RESULT_UI,
+  delivery_disposition: DELIVERY_DISPOSITION_UI,
+  run_phase: RUN_PHASE_UI,
   environment_state: ENVIRONMENT_STATE_UI,
   done_rule: DONE_RULE_UI,
   aggregation: AGGREGATION_UI,

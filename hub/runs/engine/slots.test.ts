@@ -26,13 +26,13 @@ after(async () => {
 });
 
 const SHA = 'b'.repeat(64);
-const REUSE = `rec:${'c'.repeat(64)}#/partitions/delivered/0`;
+const REUSE = `rec:${'c'.repeat(64)}#/partitions/accepted/0`;
 const items: ItemProjection[] = [
   { id: 'd:1', label: '一', location: `src:${SHA}/kityminder@1/n/1`, fields: {}, digest: SHA, reuse: REUSE },
   { id: 'd:2', label: '二', location: `src:${SHA}/kityminder@1/n/2`, fields: {} },
 ];
 const finding = (extra: Record<string, unknown> = {}) => ({ text: '缺边界用例', code: 'edge_case_gap', rank: 'major', quotes: [{ reference: `src:${SHA}/kityminder@1/n/1`, text: '一' }], ...extra });
-const level = { nature: 'judgment', statement: '一般', grounds: [], code: 'draft_level', rank: 'P4' };
+const level = { epistemic: 'model_judgment', statement: '一般', grounds: [], code: 'draft_level', rank: 'P4' };
 
 function submission(value: Record<string, unknown>): Submission {
   return Submission.parse({ run: 'run_01m5h9zh07x7amhg4bwmye5yhw', model: 'm', cross_item: [level], ...value });
@@ -138,13 +138,13 @@ test('a carry-over must be the one start_run offered', () => {
 test('cross-item entries: code names the run-level requirement, rank in its set, counts; free entries carry no rank', () => {
   const at = (cross: unknown[]) => slotProblems(review, items, submission({ items: [], cross_item: cross })).map((p) => p.path);
   assert.deepEqual(at([level]), []);
-  assert.deepEqual(at([level, { nature: 'fact', statement: '三个用例共用前置条件', grounds: [`src:${SHA}`] }]), []);
+  assert.deepEqual(at([level, { epistemic: 'verified', statement: '三个用例共用前置条件', grounds: [`src:${SHA}`] }]), []);
   assert.deepEqual(at([{ ...level, code: 'made_up' }]), ['/cross_item/0/code', '/cross_item']);
   assert.deepEqual(at([{ ...level, rank: 'major' }]), ['/cross_item/0/rank']);
   assert.deepEqual(at([{ ...level, rank: undefined }]), ['/cross_item/0/rank']);
   assert.deepEqual(at([]), ['/cross_item']);
   assert.deepEqual(at([level, level]), ['/cross_item']);
-  assert.deepEqual(at([level, { nature: 'judgment', statement: '自由评论', grounds: [], rank: 'P1' }]), ['/cross_item/1/rank']);
+  assert.deepEqual(at([level, { epistemic: 'model_judgment', statement: '自由评论', grounds: [], rank: 'P1' }]), ['/cross_item/1/rank']);
 });
 
 test('the requirement of a pointer into the submission', () => {

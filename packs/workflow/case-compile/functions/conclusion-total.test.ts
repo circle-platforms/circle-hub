@@ -4,10 +4,10 @@ import { assemble, auditKey, auditPasses, caseBasisOf, closeFailed, closeUnrun, 
 const before=process.env.TZ;
 process.env.TZ='Asia/Tokyo';
 after(()=>{if(before===undefined)delete process.env.TZ;else process.env.TZ=before;});
-const dispatch=(run:string,item:string):Dispatch=>({run,job:run,plan_run:run,sha256:'a'.repeat(64),items:[item],rows:[{item,dynamic_terminal:'pass',qualifier:{nature:'judgment',marks:['target_reported']},accepted_as_fact:false}]});
+const dispatch=(run:string,item:string):Dispatch=>({run,job:run,plan_run:run,sha256:'a'.repeat(64),items:[item],rows:[{item,verdict:'pass',qualifier:{epistemic:'model_judgment',marks:['target_reported']},accepted_as_fact:false}]});
 test('a correct observation outside the verified volume only leaves that case pending',()=>{
   const a=assemble(['a','b'],[dispatch('first','a'),dispatch('last','b')]);
-  assert.deepEqual(a.pass?.items,['b']);assert.equal(a.cases[0].history.at(-1)?.terminal,'pass');assert.ok(a.cases[0].pending?.length);assert.equal(a.cases[1].status,'delivered');
+  assert.deepEqual(a.pass?.items,['b']);assert.equal(a.cases[0].history.at(-1)?.verdict,'pass');assert.ok(a.cases[0].pending?.length);assert.equal(a.cases[1].status,'accepted');
 });
 test('every unwritten case gets a pending result without a fabricated closing credential',()=>{
   const cases:CaseOutcome[]=[{autoid:'a',status:'unrun',history:[]},{autoid:'b',status:'unrun',history:[]}];
@@ -46,7 +46,7 @@ test('free text and an unconfirmed model attribution cannot overwrite the engine
   const outcome:CaseOutcome={autoid:'a',status:'failed',history:[],pending:['设备问题、模型问题、用户问题都只是自述'],basis:{plan_run:'synthetic',attributions:[],gaps:[]}};
   const input={originals:{a:{title:'synthetic'}},notes:{cases:{a:{judged:'设备问题',remedy:'retry',attribution:'producer_error'}}}} as unknown as ReportInput;
   assert.match(caseConclusion(input,outcome),/原因（模型的分析）：设备问题。缺少：/);assert.doesNotMatch(caseConclusion(input,outcome),/原因：设备问题/);
-  assert.doesNotMatch(caseConclusion(input,outcome),/原因：编写模型的问题|原因（编写模型的问题）/);
+  assert.doesNotMatch(caseConclusion(input,outcome),/原因：编写模型的问题|原因（编写模型的问题）|原因：生产者错误|原因（生产者错误）/);
 });
 
 test('an audited device pass preserves its original observation and remains unknown at the recorded budget',()=>{
@@ -54,8 +54,8 @@ test('an audited device pass preserves its original observation and remains unkn
   const audited=auditPasses([d],new Map([[auditKey('first','a'),{where:'log',line:'declared failure'}]]));
   const assembly=assemble(['a'],audited);
   const closed=closeFailed(assembly.cases,{cases:{a:{judged:'model',remedy:'retry'}}},{a:3},{},{}).cases[0];
-  assert.equal(closed.history[0].terminal,'no_verdict');
-  assert.equal(closed.history[0].reported_terminal,'pass');
+  assert.equal(closed.history[0].verdict,'inconc');
+  assert.equal(closed.history[0].reported_verdict,'pass');
   assert.equal(closed.history[0].accepted_as_fact,false);
   const input={originals:{a:{title:'synthetic'}}} as unknown as ReportInput;
   assert.match(caseConclusion(input,closed),/上机 1 次、写过 3 版自动化用例，没有得到可采用的通过结论。/);

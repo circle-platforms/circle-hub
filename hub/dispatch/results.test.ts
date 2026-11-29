@@ -15,7 +15,7 @@ test('reports retain target outcomes but never assert dynamic verdicts without c
   const c = await setup(); t.after(() => c.close());
   const state = await c.service.dispatch(c.admin, c.run, c.executor.id);
   const value = await report(c, state.result!);
-  assert.equal(value.rows[0].reported_terminal, 'pass'); assert.equal(value.rows[0].dynamic_terminal, 'no_verdict');
+  assert.equal(value.rows[0].reported_verdict, 'pass'); assert.equal(value.rows[0].verdict, 'inconc');
   assert.ok(value.rows[0].limits.includes('目标对本次派发的报告'));
   assert.ok(value.rows[0].limits.includes('未排除本地操作'));
   const other = await c.kit.principals.createUser(c.admin, '其他合成用户');
@@ -28,7 +28,7 @@ test('incomplete channels and empty or unmapped rows have no verdict; mismatched
     const c = await setup({ mode, alter: (name, v) => name !== 'read_blob' ? v : mode === 'empty' ? { ...v, rows: [{}] } : mode === 'unmapped-row' ? { ...v, rows: [{ id: 'synthetic-case', outcome: 'unmapped' }] } : v }); t.after(() => c.close());
     const state = await c.service.dispatch(c.admin, c.run, c.executor.id);
     if (mode === 'result-sha') { assert.equal(state.frozen, true); assert.equal(state.result, undefined); }
-    else { const r = await report(c, state.result!); assert.equal(r.rows[0].dynamic_terminal, 'no_verdict'); assert.equal(r.rows[0].reported_terminal, null); }
+    else { const r = await report(c, state.result!); assert.equal(r.rows[0].verdict, 'inconc'); assert.equal(r.rows[0].reported_verdict, null); }
   }
 });
 
@@ -92,7 +92,7 @@ test('runner declarations are observations of saved literal markers even in an i
   assert.match(value.side_effects[0].text,/本次日志里有这一项的标记/);assert.match(value.side_effects[1].text,/本次日志里没有这一项的标记/);
   assert.match(value.side_effects[2].text,/运行器会这样做（执行器定义声明，Hub 看不见）/);
   assert.match(value.side_effects[0].reference,/^src:[a-f0-9]{64}$/);
-  assert.equal(value.rows[0].dynamic_terminal,'no_verdict');
+  assert.equal(value.rows[0].verdict,'inconc');
 });
 
 test('certified owned reports become qualified judgments only after per-seat proof and exact closing logs',async t=>{
@@ -107,13 +107,13 @@ test('certified owned reports become qualified judgments only after per-seat pro
     }});t.after(()=>c.close());
     const manifest=await c.kit.artifacts.ingest({bytes:canonicalBytes({id:'synthetic-bed',devices:[1,2].map(n=>({interfaces:[{address:`192.0.2.${n}/24`}]}))}),mediaType:'application/json',origin:{upload:{session:'synthetic'}},author:{user:c.owner.id},provenanceType:'declared',visibility:{readers:[c.owner.id],admins:true,packs:[],shareable:false}});
     c.detail.run.sources=c.detail.run.sources.map(s=>s.slot==='synthetic-manifest'?{...s,reference:`src:${manifest.body.sha256}`}:s);
-    (c.detail.latest!.result.partitions.delivered[0].requirements[0].claims[0].statement.data as any).bed.manifest_sha256=manifest.body.sha256;
+    (c.detail.latest!.result.partitions.accepted[0].requirements[0].claims[0].statement.data as any).bed.manifest_sha256=manifest.body.sha256;
     c.effectDocument.effects[0].parameters.values.manifest_sha256=[manifest.body.sha256];
     const proof=await c.kit.artifacts.ingest({bytes:new TextEncoder().encode('synthetic ownership certification'),mediaType:'text/plain',origin:{upload:{session:'synthetic'}},author:{user:c.admin.id},provenanceType:'declared',visibility:{readers:[c.admin.id],admins:true,packs:[],shareable:false}});
     await c.registry.update(c.admin,c.executor.id,{...c.executor.definition,manifest_sha256:manifest.body.sha256,allowed_tools:[...c.executor.definition.allowed_tools,'inspect_seat'],probes,premises:{result_ownership:{version:'1',evidence:[`src:${proof.body.sha256}`]}},result:{...c.executor.definition.result,ownership:{pointer:'/ownership',value:'staging_directory',reason:'/ownership_reason'},request_id:'/request',log:'/log',log_stale:'/stale',closing_marker:'SYNTHETIC_END'}});
     await c.freezeExecutor();
     const state=await c.service.dispatch(c.admin,c.run,c.executor.id);const value=await report(c,state.result!);
-    assert.equal(value.rows[0].dynamic_terminal,outcome==='good'?'pass':'fail');assert.equal(value.rows[0].qualifier.nature,'judgment');assert.equal(value.rows[0].accepted_as_fact,false);
+    assert.equal(value.rows[0].verdict,outcome==='good'?'pass':'fail');assert.equal(value.rows[0].qualifier.epistemic,'model_judgment');assert.equal(value.rows[0].accepted_as_fact,false);
   }
 });
 
@@ -144,7 +144,7 @@ test('the device return gives the runner what the target said word for word: eve
   assert.match(state.device_return ?? '', /^src:[a-f0-9]{64}$/, JSON.stringify(state));
   const source = await c.kit.artifacts.source(c.owner, state.device_return!.slice(4));
   const text = new TextDecoder().decode(source!.bytes!);
-  assert.ok(text.includes('synthetic-case：无判定'), text);
+  assert.ok(text.includes('synthetic-case：未知'), text);
   assert.ok(text.includes(said), 'the device reply is quoted whole');
   assert.equal(text.split('synthetic log').length, 2, 'a piece two places share is written once');
   assert.ok(text.includes('heldvalue'), 'decision 161: looking like a credential does not withhold the session text');

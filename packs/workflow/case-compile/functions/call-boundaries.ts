@@ -3,7 +3,7 @@ import {runtimeMethod,type RuntimeContract} from './runtime-contract.ts';
 import type {RuntimeProfile} from './profile.ts';
 import type {PlanSlots} from './slots.ts';
 export interface CallBoundaryGap {
- document:string;pointer:string;message:string;verdict:'refute';
+ document:string;pointer:string;message:string;verdict:'fail';
  requested:{object:string;method:string;responder?:string;output?:string};
  allowed_calls?:Array<{object:string;method:string}>;
  allowed_seats?:string[];
@@ -26,7 +26,7 @@ export function callBoundaryGaps(contract:RuntimeContract,profile:RuntimeProfile
  for(const [index,step]of slots.steps.entries()){
   const pointer=blockPointer(slots,`/steps/${index}`),requested={object:step.object,method:step.method};
   const call=allowed.find(row=>row.object===step.object&&row.method===step.method);
-  if(!call)gaps.push({document:'contract',pointer,verdict:'refute',requested,allowed_calls:calls,message:`${pointer} 写的是 ${step.object}.${step.method}；方法不在合约与发布配置的共同允许集合；共同允许：${listed(`${step.object}.${step.method}`,calls.map(row=>`${row.object}.${row.method}`))}`});
+  if(!call)gaps.push({document:'contract',pointer,verdict:'fail',requested,allowed_calls:calls,message:`${pointer} 写的是 ${step.object}.${step.method}；方法不在合约与发布配置的共同允许集合；共同允许：${listed(`${step.object}.${step.method}`,calls.map(row=>`${row.object}.${row.method}`))}`});
   const declared=profile.allowed.find(row=>row.object===step.object&&row.method===step.method);
   if(!blockMeta(slots)||!step.output||!Object.values(declared?.parameters??{}).includes('host_shell'))continue;
   const rows=slots.block_context?.responders;
@@ -36,7 +36,7 @@ export function callBoundaryGaps(contract:RuntimeContract,profile:RuntimeProfile
   const row=matches[0];
   if(row.kind==='device'&&!seats.includes(row.ref)){
    const at='/block_context/responders/'+rows.indexOf(row);
-   gaps.push({document:'blocks',pointer:at,step_pointer:pointer,verdict:'refute',requested:{...requested,responder:row.ref,output:step.id},allowed_seats:seats,message:`${at}（调用 ${pointer}，${step.object}.${step.method}，输出 ${step.id}）写的是设备应答者 ${row.ref}；设备应答者不在冻结设备座位中；冻结座位：${listed(row.ref,seats)}`});
+   gaps.push({document:'blocks',pointer:at,step_pointer:pointer,verdict:'fail',requested:{...requested,responder:row.ref,output:step.id},allowed_seats:seats,message:`${at}（调用 ${pointer}，${step.object}.${step.method}，输出 ${step.id}）写的是设备应答者 ${row.ref}；设备应答者不在冻结设备座位中；冻结座位：${listed(row.ref,seats)}`});
   }
  }
  return gaps;

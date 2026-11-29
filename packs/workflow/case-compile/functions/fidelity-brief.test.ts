@@ -9,7 +9,7 @@ import { formatCallError } from './text.ts';
 import { applyFidelityBriefs } from './fidelity-apply.ts';
 import { briefFile, buildFidelityBriefs, verdictFile } from './fidelity-brief.ts';
 
-const RECORD = { schema: 'recompose-record@1', contract: { intent: { text: '合成意图' } }, atoms: [{ id: 'a1', kind: 'intent', text: '合成意图' }, { id: 'a2', kind: 'action', text: '配置合成名字' }], ledgers: { original: [{ atom: 'a2', text: '配置合成名字' }], adapted: [], concretizations: [], rebindings: [] } };
+const RECORD = { schema: 'recompose-record@2', test_case_identifier: { id: 'doc-1:c-1' }, test_objective: { text: '合成意图', verbatim: true }, traceability: { source_atoms: [{ id: 'a1', kind: 'intent', text: '合成意图' }, { id: 'a2', kind: 'action', text: '配置合成名字' }] }, preconditions: [], test_inputs: { actions: [{ atom_id: 'a2', text: '配置合成名字', parameter_bindings: [] }] }, open_issues: [] };
 
 async function runBriefCall(run: string, plans: string, briefs: string) {
   try {
@@ -132,17 +132,13 @@ test('a verdict is merged only for the plan it answered, with the digest the too
   assert.equal((await w.planOf()).slots.plan[0].data.fidelity.steps[0].verdict, 'changed', 'the verdict is merged as the auditor gave it');
 });
 
-test('fidelityBrief populates added_precondition exemptions from sources.states, plan.precondition_source, and block_context.preconditions while hiding worker prose', () => {
+test('fidelityBrief populates added_precondition exemptions from preconditions, plan.precondition_source, and block_context.preconditions while hiding worker prose', () => {
   const recWithStates = {
     ...RECORD,
-    sources: {
-      governing: [],
-      candidates: [],
-      states: [
-        { atom: 'a2', state: 'missing_prerequisite', reason: '手册要求本端与对端均需先配置 peer', prerequisites: ['配置 dut0 widget peer', '配置 dut0 widget challenge'] },
-        { atom: 'a3', state: 'settled', reason: '已确定', prerequisites: [] },
-      ],
-    },
+    preconditions: [
+      { id: 'pre-a2', atom_id: 'a2', status: 'missing', adjudication_state: 'missing_prerequisite', summary: '手册要求本端与对端均需先配置 peer', source_refs: ['配置 dut0 widget peer', '配置 dut0 widget challenge'] },
+      { id: 'pre-a3', atom_id: 'a3', status: 'declared', adjudication_state: 'settled', summary: '已确定', source_refs: [] },
+    ],
   };
   const plan = structuredClone(goodData());
   (plan.steps[0] as unknown as Record<string, unknown>).description = '编写自述：不应出现在 brief 中';
@@ -150,14 +146,14 @@ test('fidelityBrief populates added_precondition exemptions from sources.states,
   const briefSourced = fidelityBrief('doc-1:c-1', recWithStates, plan)!;
   assert.equal(briefSourced.mechanical.exemptions.length, 2);
   assert.equal(briefSourced.mechanical.exemptions[0]!.kind, 'added_precondition');
-  assert.equal(briefSourced.mechanical.exemptions[0]!.origin, 'record.sources.states');
+  assert.equal(briefSourced.mechanical.exemptions[0]!.origin, 'record.preconditions');
   assert.deepEqual(briefSourced.mechanical.exemptions[0]!.prerequisites, ['配置 dut0 widget peer', '配置 dut0 widget challenge']);
   assert.equal(briefSourced.mechanical.exemptions[1]!.kind, 'added_precondition');
   assert.equal(briefSourced.mechanical.exemptions[1]!.origin, 'plan.precondition_source');
   assert.deepEqual(briefSourced.mechanical.exemptions[1]!.step_indices, [1]);
   assert.equal(briefSourced.mechanical.exemptions[1]!.reference, 'knowledge:manual#widget-peer-ex1');
   assert.ok(briefSourced.mechanical.note.includes('mechanical.exemptions 列出了 2 条前置步骤豁免依据'));
-  assert.ok(briefSourced.rules.some((r) => r.includes('added_precondition') && r.includes('recomposition.adapted 不是步骤白名单') && r.includes('前置不存在')));
+  assert.ok(briefSourced.rules.some((r) => r.includes('added_precondition') && r.includes('test_inputs.actions[].adaptation 不是步骤白名单') && r.includes('前置不存在')));
   assert.equal(JSON.stringify(briefSourced.blocks).includes('编写自述'), false, 'step.description never leaks to fidelity audit');
 
   const blockPlanData = {

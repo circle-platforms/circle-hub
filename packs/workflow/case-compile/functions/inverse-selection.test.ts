@@ -96,7 +96,7 @@ test('the sibling lines are never dropped: when they do not fit the limit the se
  const [selection]=over.hub.selections;
  assert.deepEqual(selection.view,{missing:ENGINE_LIMIT},'the engine refuses a selection over 128 lines');
  assert.ok(over.hubProblems.some(row=>row.message===ENGINE_LIMIT),JSON.stringify(over.hubProblems.slice(0,3)));
- assert.ok(over.hub.problems.every(row=>row.verdict==='unknown'),'it is unknown, with the next step to split the plan, never a pass and never a failure of the plan');
+ assert.ok(over.hub.problems.every(row=>row.verdict==='inconc'),'it is unknown, with the next step to split the plan, never a pass and never a failure of the plan');
  assert.deepEqual(canonical(over.localProblems),canonical(over.hubProblems),'check-plan says the same');
  const on=steps.slice(0,30),fits=await decide([...on,...on.map(step=>cleanup(step.replace(' on',' off'))).reverse()],options);
  assert.ok(fits.hub.selections.every(entry=>'entries' in entry.view),'the selection of 60 lines is read');

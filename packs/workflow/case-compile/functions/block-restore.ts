@@ -13,7 +13,7 @@ import {canonicalJson} from './canonical-json.ts';
 export function prepareRestores(contract:RuntimeContract,profile:RuntimeProfile,slots:PlanSlots,catalog:unknown,identities:ReadonlyMap<string,ResolvedCommand>,manifestSha?:string):AuthorityGap[]{
  if(!blockMeta(slots))return [];
  const cap=runtimeBlocks(contract),policy=readCommandPolicy(isRecord(catalog)?catalog.policy:undefined),gaps:AuthorityGap[]=[];
- const note=(pointer:string,message:string,refute=false)=>gaps.push({document:'blocks',pointer,message,verdict:refute?'refute':'unknown'});
+ const note=(pointer:string,message:string,refute=false)=>gaps.push({document:'blocks',pointer,message,verdict:refute?'fail':'inconc'});
  for(const step of slots.steps.filter(step=>step.restore_for!==undefined)){
   const at=step.origin??'/blocks',configured=slots.steps[(step.restore_for??0)-1];
   if(!configured||!isRecord(catalog)||typeof catalog.root!=='string'||!policy||!manifestSha){note(at,'缺捕获恢复的锁根目录、产品逆关系或冻结清单原字节摘要；下一步：绑定完整 inventory 与 command-policy 后重核');continue;}

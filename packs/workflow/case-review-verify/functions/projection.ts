@@ -51,7 +51,7 @@ function resultOf(model: unknown, meta: Record<string, unknown>): { result: Reco
 
 /** A model statement (a judgment claim the draft's model wrote), not a Hub fact. */
 function isModelJudgment(claim: unknown): claim is Record<string, unknown> {
-  return isRecord(claim) && isRecord(claim.qualifier) && claim.qualifier.nature === 'judgment' && isRecord(claim.warrant) && claim.warrant.producer === 'model' && isRecord(claim.statement);
+  return isRecord(claim) && isRecord(claim.qualifier) && claim.qualifier.epistemic === 'model_judgment' && isRecord(claim.warrant) && claim.warrant.producer === 'model' && isRecord(claim.statement);
 }
 
 const stringOr = (value: unknown, fallback: string | null = null): string | null => (typeof value === 'string' ? value : fallback);
@@ -145,7 +145,7 @@ export function projection(input: unknown): ProjectionOutput {
           const reference=recReference(record,base,['partitions',partition,n,'requirements',r,'claims',c]);
           if(requirement.requirement===FINDINGS&&isModelJudgment(claim))findings.push(findingOf(claim,reference));
           const attributed=Array.isArray(requirement.layers)?requirement.layers.find(layer=>isRecord(layer)&&layer.layer==='static'&&layer.attribution===SOURCE_ERROR):undefined;
-          if(attributed&&isRecord(claim)&&isRecord(claim.qualifier)&&claim.qualifier.nature==='fact'&&claim.qualifier.source_role==='subject'&&isRecord(claim.warrant)&&claim.warrant.producer==='function'&&isRecord(claim.statement)&&claim.statement.verdict==='refute'&&!(isRecord(claim.statement.data)&&claim.statement.data.expected===true)){
+          if(attributed&&isRecord(claim)&&isRecord(claim.qualifier)&&claim.qualifier.epistemic==='verified'&&claim.qualifier.source_role==='subject'&&isRecord(claim.warrant)&&claim.warrant.producer==='function'&&isRecord(claim.statement)&&claim.statement.verdict==='fail'&&!(isRecord(claim.statement.data)&&claim.statement.data.expected===true)){
             sourceFacts.push({reference,location:entry.location,layer:attributed,claim});
           }
         });
@@ -177,7 +177,7 @@ export function projection(input: unknown): ProjectionOutput {
   }
   if (draftLevel === null || !draftLevel.rank?.trim()) return failure('draft_level_missing','初评的验证结果缺少等级（跨条目主张 level 的 rank）；本次不能开始复核','先让初评方补等级和理由并重交初评；用新的受理结果重开复核，保留当前初评记录引用作定位');
 
-  const scopeFacts = cross.filter(claim => isRecord(claim) && claim.requirement === LEVEL && isRecord(claim.qualifier) && claim.qualifier.nature === 'fact' && isRecord(claim.warrant) && claim.warrant.producer === 'function' && isRecord(claim.statement) && claim.statement.verdict === 'support' && isRecord(claim.statement.data) && Object.hasOwn(claim.statement.data, 'review_scope'));
+  const scopeFacts = cross.filter(claim => isRecord(claim) && claim.requirement === LEVEL && isRecord(claim.qualifier) && claim.qualifier.epistemic === 'verified' && isRecord(claim.warrant) && claim.warrant.producer === 'function' && isRecord(claim.statement) && claim.statement.verdict === 'pass' && isRecord(claim.statement.data) && Object.hasOwn(claim.statement.data, 'review_scope'));
   if (scopeFacts.length !== 1) return failure('draft_scope_missing', '初评没有唯一由 Hub 核验的完整用例识别范围，不能开始独立复核', '用当前版本重新初评并取得受理结果，再以新结果为前驱独立复核；不要由模型补写覆盖清单');
   const scopeFact = scopeFacts[0];
   const scope = readReviewScope(isRecord(scopeFact.statement) && isRecord(scopeFact.statement.data) ? scopeFact.statement.data.review_scope : null);

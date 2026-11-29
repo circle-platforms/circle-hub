@@ -10,7 +10,7 @@ import { z } from 'zod';
 import { RunSummary } from './run.ts';
 import { ValidationResult } from './validation.ts';
 import { ProtocolError } from './common.ts';
-import { PARTITION } from '../generated/vocabulary.ts';
+import { DELIVERY_DISPOSITION } from '../generated/vocabulary.ts';
 import { accepted, acceptedCounts, copy, H, H2, H3, notAccepted, packSummary, partitions, RUN, submission, summary, TRACE, TRACE2, unavailable } from './fixtures.ts';
 import { MAX_UPLOAD_BASE64_LENGTH, SERVER_INSTRUCTIONS, TOOLS } from './tools.ts';
 
@@ -102,13 +102,13 @@ const CASES: Record<string, { input: Sides; output: Sides }> = {
       valid: [
         { why: 'run with an unknown key', value: { ...ok, run: { ...summary, phase: 'running' } } },
         { why: 'the run', value: { ...ok, run: summary } },
-        { why: 'the run with the result the Hub computed', value: { ...ok, run: summary, result: { reference: `rec:${H}`, counts: { delivered: 3, rejected: 0, quarantined: 0, incomplete: 1, unknown: 1 } } } },
+        { why: 'the run with the result the Hub computed', value: { ...ok, run: summary, result: { reference: `rec:${H}`, counts: { accepted: 3, rejected: 0, quarantined: 0, pending: 1, unknown: 1 } } } },
         { why: 'neutral answer', value: failed() },
       ],
       invalid: [
         { why: 'ok without the run', value: ok, refinement: true },
-        { why: 'a result without a run', value: { ...failed(), result: { reference: `rec:${H}`, counts: { delivered: 0, rejected: 0, quarantined: 0, incomplete: 0, unknown: 0 } } }, refinement: true },
-        { why: 'a result that points at a source', value: { ...ok, run: summary, result: { reference: `src:${H}`, counts: { delivered: 0, rejected: 0, quarantined: 0, incomplete: 0, unknown: 0 } } } },
+        { why: 'a result without a run', value: { ...failed(), result: { reference: `rec:${H}`, counts: { accepted: 0, rejected: 0, quarantined: 0, pending: 0, unknown: 0 } } }, refinement: true },
+        { why: 'a result that points at a source', value: { ...ok, run: summary, result: { reference: `src:${H}`, counts: { accepted: 0, rejected: 0, quarantined: 0, pending: 0, unknown: 0 } } } },
         { why: 'an error with a run', value: { ...failed(), run: summary }, refinement: true },
       ],
     },
@@ -172,14 +172,14 @@ const CASES: Record<string, { input: Sides; output: Sides }> = {
       invalid: [
         { why: 'misspelled keys', value: { run: RUN, model: 'm', items: [{ item: 'doc:n1', handling: 'handled', slot: {} }], cross_items: [] } },
         { why: 'skipped without a reason', value: { ...submission, items: [{ item: 'a', handling: 'skipped' }] } },
-        { why: 'fact without grounds', value: { ...submission, cross_item: [{ nature: 'fact', statement: 's', grounds: [] }] } },
-        { why: 'entry as a ground', value: { ...submission, cross_item: [{ nature: 'fact', statement: 's', grounds: [`entry:${H}`] }] } },
+        { why: 'fact without grounds', value: { ...submission, cross_item: [{ epistemic: 'verified', statement: 's', grounds: [] }] } },
+        { why: 'entry as a ground', value: { ...submission, cross_item: [{ epistemic: 'verified', statement: 's', grounds: [`entry:${H}`] }] } },
         { why: 'malformed run id', value: { ...submission, run: 'run_123' } },
         { why: 'an item declared twice', value: { ...submission, items: [submission.items[0], submission.items[0]] }, refinement: true },
-        { why: 'a premise on a later entry', value: { ...submission, cross_item: [{ nature: 'judgment', statement: 's', grounds: [], premises: ['/cross_item/1'] }, submission.cross_item[0]] }, refinement: true },
+        { why: 'a premise on a later entry', value: { ...submission, cross_item: [{ epistemic: 'model_judgment', statement: 's', grounds: [], premises: ['/cross_item/1'] }, submission.cross_item[0]] }, refinement: true },
         { why: 'slots and reuse', value: { ...submission, items: [{ item: 'a', handling: 'handled', slots: {}, reuse: `rec:${H}` }] }, refinement: true },
-        { why: 'reversed byte range in a ground', value: { ...submission, cross_item: [{ nature: 'fact', statement: 's', grounds: [`src:${H}/p@1/x:9-1`] }] }, refinement: true },
-        { why: 'astral format character in a ground', value: { ...submission, cross_item: [{ nature: 'fact', statement: 's', grounds: [`tree:${H}/a\u{E0001}`] }] }, refinement: true },
+        { why: 'reversed byte range in a ground', value: { ...submission, cross_item: [{ epistemic: 'verified', statement: 's', grounds: [`src:${H}/p@1/x:9-1`] }] }, refinement: true },
+        { why: 'astral format character in a ground', value: { ...submission, cross_item: [{ epistemic: 'verified', statement: 's', grounds: [`tree:${H}/a\u{E0001}`] }] }, refinement: true },
       ],
     },
     output: {
@@ -193,12 +193,12 @@ const CASES: Record<string, { input: Sides; output: Sides }> = {
       invalid: [
         { why: 'accepted without counts', value: { ...ok, acceptance: 'accepted', result: accepted }, refinement: true },
         { why: 'accepted without a result', value: { ...ok, acceptance: 'accepted', counts: acceptedCounts() }, refinement: true },
-        { why: 'counts not derived from the partitions', value: { ...ok, acceptance: 'accepted', result: accepted, counts: { ...acceptedCounts(), delivered: 3 } }, refinement: true },
+        { why: 'counts not derived from the partitions', value: { ...ok, acceptance: 'accepted', result: accepted, counts: { ...acceptedCounts(), accepted: 3 } }, refinement: true },
         { why: 'counts on a submission that is not accepted', value: { ...failed(), acceptance: 'not_accepted', result: notAccepted, counts: acceptedCounts() }, refinement: true },
         { why: 'receipt and result disagree', value: { ...failed(), acceptance: 'not_accepted', result: accepted }, refinement: true },
         {
           why: 'one item in two partitions',
-          value: { ...ok, acceptance: 'accepted', result: { ...accepted, partitions: { ...accepted.partitions, rejected: [{ ...(accepted.partitions.delivered[0] as object), code: 'x' }] } }, counts: acceptedCounts() },
+          value: { ...ok, acceptance: 'accepted', result: { ...accepted, partitions: { ...accepted.partitions, rejected: [{ ...(accepted.partitions.accepted[0] as object), code: 'x' }] } }, counts: acceptedCounts() },
           refinement: true,
         },
         { why: 'result bound to a malformed run id', value: { ...failed(malformedRun), acceptance: 'not_accepted', result: { ...notAccepted, run: 'run_123' } } },
@@ -276,7 +276,7 @@ describe('tool shapes: zod and the published schema agree', () => {
       { name: 'start_run', value: { ...ok, run: { ...summary, requirements: summary.requirements.map(row => ({ ...row, future_rule: { retained: true } })) } } },
       { name: 'get_nodes', value: { ...ok, root: H, nodes: [{ ...node, future_node: true, children: node.children.map(child => ({ ...child, future_child: true })), entries: node.entries.map(entry => ({ ...entry, future_entry: [1] })) }] } },
       { name: 'resolve_reference', value: { ...ok, resolution: 'resolved', references: [{ reference: `src:${H}`, text: 'synthetic', future_referent: true }], diagnostics: [] } },
-      { name: 'submit_result', value: { ...ok, acceptance: 'accepted', result: { ...accepted, rounds: { ...accepted.rounds, future_rounds: true }, partitions: { ...accepted.partitions, delivered: accepted.partitions.delivered.map(row => ({ ...(row as object), future_item: { retained: true } })) } }, counts: { ...acceptedCounts(), future_counts: 1 } } },
+      { name: 'submit_result', value: { ...ok, acceptance: 'accepted', result: { ...accepted, rounds: { ...accepted.rounds, future_rounds: true }, partitions: { ...accepted.partitions, accepted: accepted.partitions.accepted.map(row => ({ ...(row as object), future_item: { retained: true } })) } }, counts: { ...acceptedCounts(), future_counts: 1 } } },
     ];
     for (const { name, value } of cases) {
       assert.deepEqual(TOOLS.find(t => t.name === name)!.output.parse(copy(value)), value, name);
@@ -321,11 +321,11 @@ describe('tool shapes: zod and the published schema agree', () => {
   });
   test('the C7 baseline includes the booking query alongside the authorized tool shapes and dispatch presentation', () => {
     const hash = (value: string | Buffer): string => createHash('sha256').update(value).digest('hex');
-    assert.equal(hash(JSON.stringify(published.map(({ name, inputSchema }) => ({ name, inputSchema })))), 'f2072adbbc389ebf77712e9225506f36511d7aff522e8b7af3b5bf20196b005c');
+    assert.equal(hash(JSON.stringify(published.map(({ name, inputSchema }) => ({ name, inputSchema })))), '982adcccc73f8cf44510c3049a311c3e0efde68a6258cd42126fe6df866f681e');
     assert.deepEqual(TOOLS.map(({ name, input }) => ({ name, inputSchema: z.toJSONSchema(input, { target: 'draft-2020-12', io: 'input', unrepresentable: 'throw' }) })), published.map(({ name, inputSchema }) => ({ name, inputSchema })));
     assert.equal(hash(JSON.stringify(TOOLS.map(({ name, title, description }) => ({ name, title, description })))), '1cb501e66426544276347082f42c4003cadd4264c5ce3fe291cf7b2fd127b83b');
     assert.equal(hash(SERVER_INSTRUCTIONS), 'b0dc6b5e661def1aa72393bbc9f4e4fb3506c4d3258b35ec3de8bd08d9c4296b');
-    assert.equal(hash(readFileSync(new URL('../../hub/server/text.ts', import.meta.url))), '16457bf0b19440300f557bea6d6b9c83cdd72bce6a9edb9d231242687f7761c1');
+    assert.equal(hash(readFileSync(new URL('../../hub/server/text.ts', import.meta.url))), '415fb4d55123d5cbe338d133c322b0c755dcf56008e74b97c125eba71addebed');
   });
   test('a protocol error never needs invented run, lock or digest values (D05 R[3], T03 R[3])', () => {
     const submit = TOOLS.find((t) => t.name === 'submit_result');
@@ -342,13 +342,13 @@ describe('tool shapes: zod and the published schema agree', () => {
     assert.equal(upload?.input.safeParse({ file_path: atCap }).success, true, 'a payload at the cap is checked without overflow');
     assert.equal(upload?.input.safeParse({ file_path: `${atCap}AAAA` }).success, false);
     const huge = `tree:${H}/${'b'.repeat(20_000_000)}`;
-    assert.equal(submit?.input.safeParse({ ...submission, cross_item: [{ nature: 'fact', statement: 's', grounds: [huge] }] }).success, false);
+    assert.equal(submit?.input.safeParse({ ...submission, cross_item: [{ epistemic: 'verified', statement: 's', grounds: [huge] }] }).success, false);
     const item = { item: 'a', handling: 'handled', reuse: `rec:${H}#/${'c'.repeat(20_000_000)}` };
     assert.equal(submit?.input.safeParse({ ...submission, items: [item] }).success, false);
   });
   test('an empty manifest is accepted with zero counts', () => {
     const empty = { ...accepted, partitions: partitions({}), cross_item: [] };
-    const counts = Object.fromEntries([...PARTITION, 'unknown'].map((key) => [key, 0]));
+    const counts = Object.fromEntries([...DELIVERY_DISPOSITION, 'unknown'].map((key) => [key, 0]));
     const submit = TOOLS.find((t) => t.name === 'submit_result');
     assert.equal(submit?.output.safeParse({ ...ok, acceptance: 'accepted', result: empty, counts }).success, true);
   });

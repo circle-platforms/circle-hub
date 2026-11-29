@@ -173,7 +173,7 @@ export function quoteVerdicts(item:string,places:readonly QuotePlace[],view:Quot
   if('unread' in got){unread.push({place,reference,why:got.unread});continue;}
   const base={grounds:[reference],tier:'blocking' as const,item};
   if('text' in got&&quoteMatches(got.text,text)){
-   outcomes.push({verdict:'support',statement:`引文 ${quoted(text)} 与所引片段逐字一致`,...base,pointer:`/data${place}/text`,data:{quote:text,reference}});
+   outcomes.push({verdict:'pass',statement:`引文 ${quoted(text)} 与所引片段逐字一致`,...base,pointer:`/data${place}/text`,data:{quote:text,reference}});
    continue;
   }
   const kind:Refusal|'mismatch'='refusal' in got?got.refusal:'mismatch';
@@ -181,7 +181,7 @@ export function quoteVerdicts(item:string,places:readonly QuotePlace[],view:Quot
   let held=memo.get(key);if(held===undefined){held=holders(text,view,citedPath);memo.set(key,held);}
   const field=kind!=='mismatch'||held.total>0?'reference':'text';
   const detail='refusal' in got?REFUSAL_WORDS[got.refusal](reference):blank(text)?'引文为空':`所引片段里没有 ${quoted(text)}`;
-  outcomes.push({verdict:'refute',code:QUOTE_MISMATCH,statement:refusalText({
+  outcomes.push({verdict:'fail',code:QUOTE_MISMATCH,statement:refusalText({
    what:hubWords(detail),place:`${PLAN_DATA}${place}/${field}`,
    seen:'text' in got?`引用 ${reference} 读到的是 ${quoted(got.text)}`:`reference ${reference}`,
    ...(held.total>1?{allowed:held.names}:{}),

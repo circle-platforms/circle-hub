@@ -18,13 +18,13 @@
     ],
     "cross_item": [
       {
-        "nature": "judgment",
+        "epistemic": "model_judgment",
         "statement": "与整体一致的结论",
         "code": "PARTIAL",
         "rank": "P5"
       },
       {
-        "nature": "judgment",
+        "epistemic": "model_judgment",
         "statement": "多余的另一个结论",
         "code": "PASS",
         "rank": "P5"
@@ -33,7 +33,7 @@
   },
   "expect": [
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "case-review-report.multiple_verdicts",
       "tier": "blocking"
     }

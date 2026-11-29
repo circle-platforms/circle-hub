@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "story-traceability",
-  "version": "1.0.20",
+  "version": "1.0.21",
   "kind": "workflow",
   "title": "需求追溯矩阵",
   "description": "用户给出的需求编号或管理员配置的构建记录需求范围到已索引用例的矩阵；只核验事实，保留原样状态和阶段，按请求编号报告已列出的确定命中与条目下限，仅拒绝无法判断的编号，不绑定产品线",
@@ -23,13 +23,13 @@
     },
     {
       "path": "functions/check.ts",
-      "sha256": "9cb12dfda73eca80f2a78cfa1657263ca706c0ce4b3810036133e71a1086750a",
-      "size": 6946
+      "sha256": "e61253397f01c90c80269e0b552b3242497b9001bc468b0b00e1cce0b29b80f7",
+      "size": 6940
     },
     {
       "path": "functions/counts.ts",
-      "sha256": "0b33ea1bf6b4c4f36f1022d77c1f1c0d07d47b47aba4c1ed24ff38d9d53d6006",
-      "size": 3099
+      "sha256": "971841187d3347c5a53f14dae925f782dfdc55c81799937f593b8356a2ecdf13",
+      "size": 3094
     },
     {
       "path": "functions/expected.ts",
@@ -88,23 +88,23 @@
     },
     {
       "path": "samples/negative/counts.json",
-      "sha256": "bb6cf25906124fbfef0f6351190f8ed5aef99601e5bafbec4f64fc611a563112",
-      "size": 2336
+      "sha256": "0572f641649b0093f90ac267ef5b02e7eaef6b95a26567a6ada9c98ce3e810d3",
+      "size": 2332
     },
     {
       "path": "samples/negative/traced.json",
-      "sha256": "7c0ed8910b297f859f061580a96d9679a4a0e828f7fa11a78c115cfcb4f58676",
-      "size": 2335
+      "sha256": "19b25a29020abdb578d6828c55576cddf6fdde9916f07da115bedece09b81674",
+      "size": 2331
     },
     {
       "path": "samples/positive/counts.json",
-      "sha256": "fb00e184562d6ef9574f4018f137a5f6b977b0183768a960d85cc338d3344b09",
-      "size": 2287
+      "sha256": "8e9216195a980e86cca431cad38639309a8bed868f96c8ddbcfde897331980b5",
+      "size": 2281
     },
     {
       "path": "samples/positive/traced.json",
-      "sha256": "ac74a595ac324cd340907e03abb9027c4f9f9ae2405682a4d8dc0131b90eab21",
-      "size": 2287
+      "sha256": "5468a7a7a693d0be88db23d4bd298591c6b75e3a21e34008a91d9016e025e3b7",
+      "size": 2281
     },
     {
       "path": "slots.schema.json",

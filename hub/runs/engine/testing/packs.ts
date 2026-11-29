@@ -102,7 +102,7 @@ export function reviewPack(options: ReviewOptions = {}): PackSpec {
       accepted_producer: 'fact',
       checks: ['catalog'],
       ...(options.dynamic ? { layers: [...LAYER] } : {}),
-      expected: { overrides: [{ when: { pointer: '/negative', equals: true }, outcome: 'refute', codes: NEGATIVE_CODES }] },
+      expected: { overrides: [{ when: { pointer: '/negative', equals: true }, outcome: 'fail', codes: NEGATIVE_CODES }] },
     }),
     requirement({
       key: 'findings',

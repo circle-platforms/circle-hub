@@ -31,8 +31,8 @@ test('exhausted missing submissions persist named requests and keep full replace
   const map=await h.upload(h.alice,toyMap(standardDocument()));
   const run=(await h.service.startRun(h.alice,{pack:'toy-review',product:'Meadow',version:'10.6.1',build:'Rel_MEADOW_10_6_1_7',inputs:{map:{reference:map}}},h.call())).run!;
   let last;
-  for(let n=0;n<3;n++)last=await h.service.submitResult(h.alice,{run:run.run,model:`synthetic-${n}`,items:[],cross_item:[{nature:'judgment',statement:'合成等级',grounds:[],code:'draft_level',rank:'P4'}]},h.call());
-  assert.ok(last!.result!.partitions.incomplete.every(i=>i.requirements.find(r=>r.requirement==='findings')?.layers[0].reason==='repair_exhausted'));
+  for(let n=0;n<3;n++)last=await h.service.submitResult(h.alice,{run:run.run,model:`synthetic-${n}`,items:[],cross_item:[{epistemic:'model_judgment',statement:'合成等级',grounds:[],code:'draft_level',rank:'P4'}]},h.call());
+  assert.ok(last!.result!.partitions.pending.every(i=>i.requirements.find(r=>r.requirement==='findings')?.layers[0].reason==='repair_exhausted'));
   assert.ok(last!.errors.some(e=>e.fix?.includes('请求 rec:')&&e.fix.includes('完整的新提交')));
   const view=(await h.service.getRun(h.alice,run.run))!;
   assert.ok(view.requests!.some(r=>r.kind==='repair'&&r.audience===h.alice.id&&r.code==='repair_exhausted'&&r.answered_by===null));

@@ -2,25 +2,25 @@
 // go in; a summary comes out. No records, no dispatch, no clock. Vocabulary values come from the generated axes.
 import {
   AggregationSchema,
-  DYNAMIC_TERMINAL,
-  DynamicTerminalSchema,
+  VERDICT,
+  VerdictSchema,
   WorkClassSchema,
   labelOf,
   type Aggregation,
-  type DynamicTerminal,
   type ExitAction,
   type Layer,
   type QualifierMark,
   type RequirementStatus,
   type UnsatisfiedReason,
+  type Verdict,
   type WorkClass,
 } from '../../../contracts/generated/vocabulary.ts';
 
 const ALL = 'all' as const satisfies Aggregation;
 const K_OF_N = 'k_of_n' as const satisfies Aggregation;
 const FIRST_PASS = 'first_pass' as const satisfies Aggregation;
-const PASS = 'pass' as const satisfies DynamicTerminal;
-const NOT_RUN = 'not_run' as const satisfies DynamicTerminal;
+const PASS = 'pass' as const satisfies Verdict;
+const NONE = 'none' as const satisfies Verdict;
 const DYNAMIC = 'dynamic' as const satisfies Layer;
 
 /** V07: a determined mix of meeting and missing rounds. Causes of the mix stay out of attribution (V04 R[0]). */
@@ -35,7 +35,7 @@ export const RERUN_ROUNDS = 'reevaluate' as const satisfies ExitAction;
 /** One dynamic round that has already passed the integrity rules (V03 R[5]). `meets` is omitted when the round has no judgment. */
 export interface RoundOutcome {
   round: number;
-  terminal: DynamicTerminal;
+  verdict: Verdict;
   code?: string;
   meets?: boolean;
 }
@@ -49,23 +49,23 @@ export interface RepetitionPolicy {
 
 export interface ObservedRound {
   round: number;
-  terminal: DynamicTerminal;
+  verdict: Verdict;
   code?: string;
   /** Null when this round has no judgment. */
   meets: boolean | null;
 }
 
-/** V07 R[3]: the count, how many rounds showed each terminal, and every round. */
+/** V07 R[3]: the count, how many rounds showed each verdict, and every round. */
 export interface ObservationDistribution {
   count: number;
-  byTerminal: Record<DynamicTerminal, number>;
+  byVerdict: Record<Verdict, number>;
   rounds: ObservedRound[];
 }
 
 /** The earliest settled round that missed the expectation (V05 R[7], V07 R[0], R[2]). */
 export interface RoundCause {
   round: number;
-  terminal: DynamicTerminal;
+  verdict: Verdict;
   code?: string;
 }
 
@@ -74,7 +74,7 @@ export interface RepetitionSummary {
   outcome: 'meets' | 'misses' | 'undecided';
   status: RequirementStatus;
   unsatisfied_reason?: UnsatisfiedReason;
-  terminal: DynamicTerminal;
+  verdict: Verdict;
   code?: string;
   marks: QualifierMark[];
   distribution: ObservationDistribution;
@@ -98,26 +98,26 @@ interface Split {
   k: number;
 }
 
-/** Settled pass and fail have a judgment; the other dynamic terminals do not (V03 F[1], R[4]). */
+/** Settled pass and fail have a judgment; none, inconc, and error do not (V03 F[1], R[4]). */
 const UNSETTLED = {
   pass: false,
   fail: false,
-  no_verdict: true,
-  not_run: true,
-  incomplete: true,
-} as const satisfies Record<DynamicTerminal, boolean>;
+  inconc: true,
+  none: true,
+  error: true,
+} as const satisfies Record<Verdict, boolean>;
 
 /**
- * V03 R[3] projection, strongest first: fail, incomplete, no verdict or not run, pass. The undecided aggregate takes
- * the weakest open round; equal strength keeps the earliest round.
+ * V03 R[3] / V07 R[0]: when the aggregate is undecided, unrun rounds (`none`) are weakest; among run gaps, `inconc`
+ * beats `pass` while an observed `error` keeps `inconc` or `error` per monotone precedence.
  */
 const STRENGTH = {
   fail: 4,
-  incomplete: 3,
-  no_verdict: 2,
-  not_run: 2,
+  error: 3,
+  inconc: 2,
+  none: 1,
   pass: 1,
-} as const satisfies Record<DynamicTerminal, number>;
+} as const satisfies Record<Verdict, number>;
 
 const STATUS_OF = {
   meets: { status: 'satisfied' as const satisfies RequirementStatus },
@@ -194,53 +194,53 @@ function assertRounds(rounds: readonly RoundOutcome[], count: number): RoundOutc
     }
     if (seen.has(round.round)) throw new Error(`轮次重复：${round.round}`);
     seen.add(round.round);
-    if (!DynamicTerminalSchema.safeParse(round.terminal).success || !Object.hasOwn(UNSETTLED, round.terminal)) {
-      throw new Error(`动态层终态不在词表里：${String(round.terminal)}`);
+    if (!VerdictSchema.safeParse(round.verdict).success || !Object.hasOwn(UNSETTLED, round.verdict)) {
+      throw new Error(`动态层判定不在词表里：${String(round.verdict)}`);
     }
     if (round.code !== undefined && round.code.trim() === '') throw new Error(`第 ${round.round} 轮的码是空的`);
-    if (round.terminal === PASS && round.code !== undefined) throw new Error(`第 ${round.round} 轮通过不带码`);
-    if (UNSETTLED[round.terminal]) {
+    if (round.verdict === PASS && round.code !== undefined) throw new Error(`第 ${round.round} 轮通过不带码`);
+    if (UNSETTLED[round.verdict]) {
       if (round.meets === true) throw new Error(`第 ${round.round} 轮缺判定，不能记成合期望`);
     } else if (typeof round.meets !== 'boolean') {
-      throw new Error(`第 ${round.round} 轮已有终态，要写明合不合期望`);
+      throw new Error(`第 ${round.round} 轮已有判定，要写明合不合期望`);
     }
   }
   return [...rounds].sort((a, b) => a.round - b.round);
 }
 
 function causeOf(round: RoundOutcome): RoundCause {
-  return { round: round.round, terminal: round.terminal, ...(round.terminal === PASS || round.code === undefined ? {} : { code: round.code }) };
+  return { round: round.round, verdict: round.verdict, ...(round.verdict === PASS || round.code === undefined ? {} : { code: round.code }) };
 }
 
 function weakest(rounds: readonly RoundOutcome[]): RoundOutcome {
   const [first, ...rest] = rounds;
   if (first === undefined) throw new Error('没有可比较的缺判定轮次');
-  return rest.reduce((best, round) => (STRENGTH[round.terminal] < STRENGTH[best.terminal] ? round : best), first);
+  return rest.reduce((best, round) => (STRENGTH[round.verdict] < STRENGTH[best.verdict] ? round : best), first);
 }
 
-function emptyCounts(): Record<DynamicTerminal, number> {
-  return Object.fromEntries(DYNAMIC_TERMINAL.map((terminal) => [terminal, 0])) as Record<DynamicTerminal, number>;
+function emptyCounts(): Record<Verdict, number> {
+  return Object.fromEntries(VERDICT.map((verdict) => [verdict, 0])) as Record<Verdict, number>;
 }
 
 function distributionOf(rounds: readonly RoundOutcome[], count: number): ObservationDistribution {
-  const byTerminal = emptyCounts();
+  const byVerdict = emptyCounts();
   const observed: ObservedRound[] = [];
   for (const round of rounds) {
-    byTerminal[round.terminal] += 1;
+    byVerdict[round.verdict] += 1;
     observed.push({
       round: round.round,
-      terminal: round.terminal,
+      verdict: round.verdict,
       ...(round.code === undefined ? {} : { code: round.code }),
-      meets: UNSETTLED[round.terminal] ? null : round.meets === true,
+      meets: UNSETTLED[round.verdict] ? null : round.meets === true,
     });
   }
-  return { count, byTerminal, rounds: observed };
+  return { count, byVerdict, rounds: observed };
 }
 
 function observationText(distribution: ObservationDistribution, intermittent: boolean, missingRounds: readonly number[]): string {
-  const parts = DYNAMIC_TERMINAL.flatMap((terminal) => {
-    const found = distribution.byTerminal[terminal];
-    return found > 0 ? [`${found} 次${labelOf('dynamic_terminal', terminal)}`] : [];
+  const parts = VERDICT.flatMap((verdict) => {
+    const found = distribution.byVerdict[verdict];
+    return found > 0 ? [`${found} 次${labelOf('verdict', verdict)}`] : [];
   });
   const body = parts.join('、');
   if (intermittent) {
@@ -252,8 +252,9 @@ function observationText(distribution: ObservationDistribution, intermittent: bo
     return `缺第 ${missingRounds.join('、')} 轮的判定；${observed}`;
   }
   const uniformPass = distribution.rounds.length === distribution.count
-    && distribution.byTerminal.fail === 0
-    && distribution.rounds.every((round) => round.terminal === PASS);
+    && distribution.byVerdict.fail === 0
+    && distribution.byVerdict.error === 0
+    && distribution.rounds.every((round) => round.verdict === PASS);
   if (uniformPass) return `${distribution.count}/${distribution.count} 次未见失败`;
   return `${distribution.rounds.length}/${distribution.count} 次：${body}`;
 }
@@ -309,7 +310,7 @@ export function aggregate(rounds: readonly RoundOutcome[], policy: RepetitionPol
   const sorted = assertRounds(rounds, frozen.count);
   const split: Split = { meets: [], misses: [], open: [], count: frozen.count, k: frozen.k ?? frozen.count };
   for (const round of sorted) {
-    if (UNSETTLED[round.terminal]) split.open.push(round);
+    if (UNSETTLED[round.verdict]) split.open.push(round);
     else if (round.meets === true) split.meets.push(round);
     else split.misses.push(round);
   }
@@ -318,8 +319,8 @@ export function aggregate(rounds: readonly RoundOutcome[], policy: RepetitionPol
     const expected = split.meets[0];
     if (expected === undefined) throw new Error('合期望却没有合期望的轮');
     for (const round of split.meets) {
-      if (round.terminal !== expected.terminal || round.code !== expected.code) {
-        throw new Error(`合期望的轮次终态不一致：第 ${expected.round} 轮与第 ${round.round} 轮`);
+      if (round.verdict !== expected.verdict || round.code !== expected.code) {
+        throw new Error(`合期望的轮次判定不一致：第 ${expected.round} 轮与第 ${round.round} 轮`);
       }
     }
   }
@@ -330,20 +331,20 @@ export function aggregate(rounds: readonly RoundOutcome[], policy: RepetitionPol
   const missingRounds = decision === 'undecided'
     ? Array.from({ length: frozen.count }, (_, index) => index + 1).filter((round) => {
       const found = sorted.find((item) => item.round === round);
-      return found === undefined || UNSETTLED[found.terminal];
+      return found === undefined || UNSETTLED[found.verdict];
     })
     : [];
-  // Absent rounds are not run. They compete with observed gaps for the weakest terminal, and stay out of the distribution.
+  // Absent rounds are none (not run). They compete with observed gaps for the weakest round, and stay out of the distribution.
   const gaps = [...split.open];
   if (decision === 'undecided') {
     for (let round = 1; round <= frozen.count; round++) {
-      if (!sorted.some((item) => item.round === round)) gaps.push({ round, terminal: NOT_RUN });
+      if (!sorted.some((item) => item.round === round)) gaps.push({ round, verdict: NONE });
     }
   }
   const selected = decision === 'meets' ? split.meets[0] : decision === 'misses' ? split.misses[0] : gaps.length > 0 ? weakest(gaps) : undefined;
   if (selected === undefined) throw new Error('汇总没有可取的轮次');
-  const terminal = selected.terminal;
-  const code = terminal === PASS ? undefined : selected.code;
+  const verdict = selected.verdict;
+  const code = verdict === PASS ? undefined : selected.code;
   const marks: QualifierMark[] = intermittent ? [INTERMITTENT_MARK] : [];
   const status = STATUS_OF[decision];
   const missing = missingRounds.length === 0
@@ -354,7 +355,7 @@ export function aggregate(rounds: readonly RoundOutcome[], policy: RepetitionPol
     outcome: decision,
     status: status.status,
     ...('unsatisfied_reason' in status ? { unsatisfied_reason: status.unsatisfied_reason } : {}),
-    terminal,
+    verdict,
     ...(code === undefined ? {} : { code }),
     marks,
     distribution,

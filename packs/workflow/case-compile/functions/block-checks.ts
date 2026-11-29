@@ -23,7 +23,7 @@ export function responderOutputGaps(slots:PlanSlots,seats:readonly string[]=[]):
   const named=typeof value==='string'&&meta.steps.has(value)?value:undefined;
   const why=expected!==undefined?`；它是观察块 ${expected} 的保存名，应填块 id ${expected}`:saved?.cell?`；它是块 ${saved.block}（${kindOf(saved.block)}）保存的单格，不是观察块`:named!==undefined?`；它是块 ${named}（${kindOf(named)}）的 id，但该块不产生设备原文，不是观察块`:'';
   const ref=row?.kind==='device'&&seats.length&&!seats.includes(row.ref)?`；另外 kind=device 的 ref 要填冻结设备座位（${seats.join('、')}），这一条的 ref 是 ${quoted(row.ref)}`:'';
-  return [{document:'blocks',pointer:`/block_context/responders/${index}/output`,verdict:'refute' as const,requested_output:value,allowed_output_ids:ids,...(expected!==undefined?{expected_output:expected}:{}),message:`应答者 output 写的是 ${quoted(value)}，它不是本条任何观察块的 id；output 要填产生设备原文的观察块的 id，不是保存名或设备名；本条的观察块 id：${listed}${why}${ref}；不自动改写计划`}];
+  return [{document:'blocks',pointer:`/block_context/responders/${index}/output`,verdict:'fail' as const,requested_output:value,allowed_output_ids:ids,...(expected!==undefined?{expected_output:expected}:{}),message:`应答者 output 写的是 ${quoted(value)}，它不是本条任何观察块的 id；output 要填产生设备原文的观察块的 id，不是保存名或设备名；本条的观察块 id：${listed}${why}${ref}；不自动改写计划`}];
  });
 }
 const observationsFrom=(slots:PlanSlots,position:number):string[]=>slots.steps.flatMap((step,index)=>step.output&&step.id!==undefined&&index+1>=position?[step.id]:[]);
@@ -62,7 +62,7 @@ function missingEdgeText(slots:PlanSlots,meta:BlockMeta,links:Array<{from:string
 }
 export function blockGraphGaps(contract:RuntimeContract,profile:RuntimeProfile,slots:PlanSlots,catalog:unknown,identities:ReadonlyMap<string,Pick<CommandIdentity,'path'>>,services?:unknown):AuthorityGap[]{
  const meta=blockMeta(slots);if(!meta)return [];
- const gaps:AuthorityGap[]=[],note=(pointer:string,message:string,refute=false)=>gaps.push({document:'blocks',pointer,message,verdict:refute?'refute':'unknown'});
+ const gaps:AuthorityGap[]=[],note=(pointer:string,message:string,refute=false)=>gaps.push({document:'blocks',pointer,message,verdict:refute?'fail':'inconc'});
  const context=slots.block_context;
  if(!context||!Array.isArray(context.preconditions)||!Array.isArray(context.causal_links)||!Array.isArray(context.responders)){note('/block_context','缺显式前置、因果边及应答者声明（无前置也要写空表）；下一步：模型按作者原文补结构及引文，不猜测不存在前置');return gaps;}
  const observations=slots.steps.map((step,index)=>({step,index:index+1})).filter(row=>row.step.output);

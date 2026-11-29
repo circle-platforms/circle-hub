@@ -165,7 +165,7 @@ test('an unobserved tree becomes an unknown with a missing fact and next step, n
   const [outcome] = await runCheck({ id: 'synthetic', function: { module: 'fn.ts' }, tier: 'advisory' }, {
     subject: {}, context: { pack: 'synthetic' }, packDir: 'synthetic', functionRunner: async () => { throw error; },
   });
-  assert.equal(outcome.verdict, 'unknown'); assert.match(outcome.missing!, /内存观测/); assert.match(outcome.missing!, /下一步/);
+  assert.equal(outcome.verdict, 'error'); assert.match(outcome.missing!, /内存观测/); assert.match(outcome.missing!, /下一步/);
   assert.equal(outcome.data?.sandbox, 'SANDBOX_UNAVAILABLE');
 });
 

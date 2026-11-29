@@ -16,7 +16,7 @@ test('expired runs without an accepted submission get one incomplete delivery an
   await h.service.startMaintenance();
   await h.service.stopMaintenance();
   const result=(await h.service.getRun(h.alice,run.run))!;
-  assert.equal(result.latest!.result.partitions.incomplete.length,run.items.length);
+  assert.equal(result.latest!.result.partitions.pending.length,run.items.length);
   assert.ok(result.requests!.some(r=>r.kind==='disposition'&&r.audience===h.alice.id&&r.next_action.includes('predecessor')));
   const listing=await h.service.listRuns(h.alice);
   assert.ok(listing.open_runs?.includes(run.run));

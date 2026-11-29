@@ -14,5 +14,5 @@ test('undeclared and invalid tags do not enter either polarity denominator',()=>
 test('zero declared polarity denominator asks for the author declaration instead of reporting zero percent',()=>{
  const group=groups([row(null,'undeclared',3)])[0];assert.equal(group.display.negative,null);
  const outcomes=thresholdOutcomes({items:[{id:group.id,fields:group}],context:{parameters:{max_missing_ratio:1,max_vague_ratio:1,min_negative_ratio:0}}});
- assert.ok(outcomes.some(o=>o.verdict==='unknown'&&o.missing&&o.statement.includes('下一步')));assert.ok(!outcomes.some(o=>o.verdict==='support'));
+ assert.ok(outcomes.some(o=>o.verdict==='inconc'&&o.missing&&o.statement.includes('下一步')));assert.ok(!outcomes.some(o=>o.verdict==='pass'));
 });

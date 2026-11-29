@@ -1,7 +1,7 @@
 // Building blocks of the console pages in the design canvas's vocabulary of classes: chips, cards, figures, the command
 // dialog and the charts. Nothing here reads data; the pages pass what they show. Charts are SVG whose geometry lives in
 // attributes, because the Content-Security-Policy refuses style attributes; every value is escaped by `html`.
-import type { DynamicTerminal, Nature, StaticTerminal } from '../../../contracts/generated/vocabulary.ts';
+import type { Verdict } from '../../../contracts/generated/vocabulary.ts';
 import { html, href, icon, type Html, type ICONS } from './html.ts';
 
 import {time,fullTime,localMinute} from './format.ts';
@@ -9,8 +9,8 @@ import {count} from './numbers.ts';
 import {figure} from './components.ts';
 import {tooltip,panel, badge, facts, commandLink as sharedCommandLink,commandModal as sharedCommandModal} from './presentation.ts';
 
-/** The colour families of states, named after the terminals they colour (display rule 5: unknown has its own). */
-export type Tone = Extract<StaticTerminal, 'pass' | 'judgment' | 'unchecked' | 'incomplete'> | Extract<DynamicTerminal, 'fail'> | Extract<Nature, 'unknown'>;
+/** The colour families of states for console badges and indicators. */
+export type Tone = Extract<Verdict, 'pass' | 'fail'> | 'judgment' | 'unchecked' | 'incomplete' | 'unknown';
 export type DotState = 'ok' | 'warn' | 'down' | 'idle' | 'info' | 'unknown';
 
 export const chip=badge;

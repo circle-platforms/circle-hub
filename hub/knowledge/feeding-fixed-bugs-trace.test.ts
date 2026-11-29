@@ -119,7 +119,7 @@ test('a product-bound read of a fixed-bug page feeds the defect index, and trace
     const [requirement] = located(result, id).requirements;
     const [claim] = requirement.claims;
     // The release status of a fixed-bug page is undeclared: every defect stays unknown and names the missing fact.
-    assert.equal(claim.statement.verdict, 'unknown', id);
+    assert.equal(claim.statement.verdict, 'inconc', id);
     assert.deepEqual((claim.statement.data as { cases: Array<{ title: string }> }).cases.map((c) => c.title), titles, id);
     assert.ok(claim.grounds.some((ground) => ground.startsWith('rec:')), 'grounded on the fed record of the defect');
   }

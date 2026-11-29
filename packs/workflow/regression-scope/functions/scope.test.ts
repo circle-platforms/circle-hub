@@ -88,15 +88,15 @@ describe('regression scope on a hand-built pair of trees', () => {
       run.output.groups[0].uncovered,
       [{ path: '/commands/bare', change: 'added' }],
     );
-    assert.ok(run.uncovered.every((outcome) => outcome.verdict !== 'refute'));
+    assert.ok(run.uncovered.every((outcome) => outcome.verdict !== 'fail'));
     assert.deepEqual(
-      run.uncovered.filter((outcome) => outcome.verdict === 'unknown').map((outcome) => outcome.reason),
+      run.uncovered.filter((outcome) => outcome.verdict === 'inconc').map((outcome) => outcome.reason),
       ['missing_input'],
     );
-    const unknown = run.uncovered.find((outcome) => outcome.verdict === 'unknown')!;
+    const unknown = run.uncovered.find((outcome) => outcome.verdict === 'inconc')!;
     assert.match(unknown.statement, /\/commands\/bare（新增）/);
     assert.match(unknown.statement, /不是失败/);
-    assert.ok(run.inScope.every((outcome) => outcome.verdict === 'support'));
+    assert.ok(run.inScope.every((outcome) => outcome.verdict === 'pass'));
     // One ground per outcome: the item's own location (the case entry fragment); the path's definition references
     // live once per detail row.
     const grounds = run.inScope.find((outcome) => outcome.item === 'doc-1:n1')!.grounds;
@@ -149,7 +149,7 @@ describe('regression scope on a hand-built pair of trees', () => {
       ['doc-1:n1', 'doc-5:n1'],
     );
     assert.deepEqual(run.output.groups[0].uncovered, [{ path: '/commands/bare', change: 'added' }]);
-    assert.ok(!run.uncovered.some((outcome) => outcome.verdict === 'unknown' && outcome.statement.includes('/commands/extra')), '筛掉的用例不报未覆盖');
+    assert.ok(!run.uncovered.some((outcome) => outcome.verdict === 'inconc' && outcome.statement.includes('/commands/extra')), '筛掉的用例不报未覆盖');
   });
 
   it('drops added paths when include_added is false, including from a case that also sits on a modified path', () => {
@@ -162,7 +162,7 @@ describe('regression scope on a hand-built pair of trees', () => {
     const details = run.output.groups[0].details as Array<{ path: string }>;
     assert.deepEqual(reasons.map((reason) => details[reason.detail].path), ['/commands/show']);
     assert.deepEqual(run.output.groups[0].uncovered, []);
-    const covered = run.uncovered.find((outcome) => outcome.verdict === 'support' && outcome.statement.includes('都有用例'));
+    const covered = run.uncovered.find((outcome) => outcome.verdict === 'pass' && outcome.statement.includes('都有用例'));
     assert.ok(covered, JSON.stringify(run.uncovered));
   });
 
@@ -173,27 +173,27 @@ describe('regression scope on a hand-built pair of trees', () => {
     assert.match(String(run.output.groups[0].message), /回归范围是空的/);
     const empty = run.uncovered.find((outcome) => outcome.statement.includes('回归范围是空的'));
     assert.ok(empty, JSON.stringify(run.uncovered));
-    assert.equal(empty.verdict, 'support');
+    assert.equal(empty.verdict, 'pass');
   });
 
-  it('names a skipped later-build index on the unknown outcome and on the run-level note', () => {
+  it('names a skipped later-build index on the inconc outcome and on the run-level note', () => {
     const run = projected(buildImpact(reviewChanges(), { ...reviewOptions(), skipped: { from: 1, to: 4 } }));
     assert.match(String(run.output.groups[0].message), /后一构建的索引缺少 4 份列出的文档/);
-    const unknown = run.uncovered.find((outcome) => outcome.verdict === 'unknown')!;
+    const unknown = run.uncovered.find((outcome) => outcome.verdict === 'inconc')!;
     assert.equal(unknown.reason, 'missing_input');
     assert.match(unknown.statement, /缺少 4 份列出的文档/);
     assert.match(unknown.statement, /可能没有被读到/);
-    assert.ok(run.uncovered.every((outcome) => outcome.verdict !== 'refute'));
+    assert.ok(run.uncovered.every((outcome) => outcome.verdict !== 'fail'));
   });
 
   it('does not claim the list is complete when the view is truncated', () => {
     const run = projected(buildImpact([{ path: '/commands/show', change: 'modified', to: [{ document: 'doc-1', node: 'n1', title: '查看', priority: 1 }] }], { truncated: true, changedPaths: 80 }));
-    assert.ok(run.uncovered.some((outcome) => outcome.verdict === 'unknown' && outcome.reason === 'integrity_unproven' && outcome.statement.includes('80')));
+    assert.ok(run.uncovered.some((outcome) => outcome.verdict === 'inconc' && outcome.reason === 'integrity_unproven' && outcome.statement.includes('80')));
     // 命令差总结只陈述列出的部分，不算完整性的主张；其余结论没有一条说得上完整。
     assert.ok(
       run.uncovered
         .filter((outcome) => !outcome.statement.startsWith('命令差共') && !outcome.statement.includes('个用例没有解析出命令'))
-        .every((outcome) => outcome.verdict !== 'support'),
+        .every((outcome) => outcome.verdict !== 'pass'),
     );
   });
 

@@ -99,23 +99,23 @@
   },
   "expect": [
     {
-      "verdict": "support",
+      "verdict": "pass",
       "item": "24023",
       "tier": "advisory"
     },
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "case-location.build_other_line",
       "item": "24023",
       "tier": "advisory"
     },
     {
-      "verdict": "support",
+      "verdict": "pass",
       "item": "24024",
       "tier": "advisory"
     },
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "case-location.build_not_listed",
       "item": "24024",
       "tier": "advisory"

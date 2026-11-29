@@ -46,14 +46,14 @@
       },
       "expect": [
         {
-          "verdict": "support",
+          "verdict": "pass",
           "pointer": "/slots/findings/0/quotes/0/text"
         },
         {
-          "verdict": "support"
+          "verdict": "pass"
         },
         {
-          "verdict": "support"
+          "verdict": "pass"
         }
       ]
     }
@@ -95,19 +95,19 @@
       },
       "expect": [
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "QUOTE_MISMATCH"
         },
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "QUOTE_MISMATCH"
         },
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "QUOTE_MISMATCH"
         },
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "QUOTE_MISMATCH"
         }
       ]
@@ -139,11 +139,11 @@
       },
       "expect": [
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "QUOTE_MISMATCH"
         },
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "QUOTE_MISMATCH"
         }
       ]

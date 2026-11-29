@@ -117,7 +117,7 @@
                     "outcome": {
                       "type": "string",
                       "enum": [
-                        "refute"
+                        "fail"
                       ]
                     },
                     "codes": {
@@ -127,7 +127,7 @@
                         "type": "string",
                         "minLength": 1
                       },
-                      "description": "the refutation codes that meet the expectation"
+                      "description": "the failure codes that meet the expectation"
                     }
                   },
                   "required": [

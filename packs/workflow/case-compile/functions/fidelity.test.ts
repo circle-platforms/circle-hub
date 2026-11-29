@@ -5,19 +5,26 @@ import { checkScenarioFidelity } from './checks.ts';
 import { goodData, subjectOf } from './test-support.ts';
 
 const RECORD = {
-  schema: 'recompose-record@1',
-  contract: { intent: { text: '合成意图：组件经 TCP 查询解析' } },
-  atoms: [
-    { id: 'a1', kind: 'intent', text: '合成意图：组件经 TCP 查询解析' },
-    { id: 'a2', kind: 'action', text: '配置组件健康检查间隔 60' },
-    { id: 'a3', kind: 'action', text: '客户端用 TCP 查询组件' },
-    { id: 'a4', kind: 'expectation', text: '健康检查间隔设置成功' },
-  ],
-  ledgers: {
-    original: [{ atom: 'a2', text: '配置组件健康检查间隔 60' }, { atom: 'a3', text: '客户端用 TCP 查询组件' }],
-    adapted: [{ atom: 'a2', action: 'parameter_change', text: '配置组件健康检查间隔 60（本环境组件）', commands: ['widget health interval 60'], equivalence_reason: '合成依据：换成本环境的组件' }],
-    concretizations: [], rebindings: [],
+  schema: 'recompose-record@2',
+  test_case_identifier: { id: 'doc-1:c-1' },
+  test_objective: { text: '合成意图：组件经 TCP 查询解析', verbatim: true },
+  traceability: {
+    source_atoms: [
+      { id: 'a1', kind: 'intent', text: '合成意图：组件经 TCP 查询解析' },
+      { id: 'a2', kind: 'action', text: '配置组件健康检查间隔 60' },
+      { id: 'a3', kind: 'action', text: '客户端用 TCP 查询组件' },
+      { id: 'a4', kind: 'expectation', text: '健康检查间隔设置成功' },
+    ],
   },
+  preconditions: [],
+  test_inputs: {
+    actions: [
+      { atom_id: 'a2', text: '配置组件健康检查间隔 60', adaptation: { action: 'parameter_change', adapted_text: '配置组件健康检查间隔 60（本环境组件）', commands: ['widget health interval 60'], equivalence_reason: '合成依据：换成本环境的组件' }, parameter_bindings: [] },
+      { atom_id: 'a3', text: '客户端用 TCP 查询组件', parameter_bindings: [] },
+    ],
+  },
+  expected_results: { statement: { text: '健康检查间隔设置成功', verbatim: true }, method: null, slots: [{ slot_id: 'e1', atom_id: 'a4' }] },
+  open_issues: [],
 };
 const plan = () => { const data = goodData() as unknown as Record<string, unknown>; (data.steps as Array<Record<string, unknown>>)[0].description = '模型自己的说明'; return data; };
 const verdict = (brief: FidelityBrief, rows: Array<[string, string, number[]]>) => ({ brief_sha256: brief.brief_sha256, steps: rows.map(([n, v, i]) => ({ n, verdict: v, step_indices: i, rationale: `合成理由 ${n}` })), disclosure: '合成说明：逐条核对了作者步骤。' });
@@ -34,7 +41,7 @@ test('the brief lists every authored action beside the plan steps, without the m
   assert.equal(fidelityBrief('doc-1:c-1', RECORD, plan())!.brief_sha256, brief.brief_sha256);
   const changed = plan(); (changed.steps as Array<Record<string, unknown>>)[1].args = ['echo 192.0.2.91'];
   assert.notEqual(fidelityBrief('doc-1:c-1', RECORD, changed)!.brief_sha256, brief.brief_sha256, 'a changed plan has another brief');
-  assert.equal(fidelityBrief('doc-1:c-1', { ...RECORD, atoms: RECORD.atoms.filter((a) => a.kind !== 'action') }, plan()), null, 'nothing to audit');
+  assert.equal(fidelityBrief('doc-1:c-1', { ...RECORD, test_inputs: { actions: [] }, traceability: { source_atoms: RECORD.traceability.source_atoms.filter((a) => a.kind !== 'action') } }, plan()), null, 'nothing to audit');
 });
 
 test('a verdict answers this brief, decides every action once from the closed set and cites steps of the plan', () => {
@@ -69,11 +76,11 @@ test('the check recomputes the brief from the frozen record and the submitted pl
   assert.deepEqual(checkScenarioFidelity(input).map((o) => o.code), ['case-compile.scenario_changed']);
   data.fidelity = verdict(brief, [['a2', 'preserved', [1]], ['a3', 'preserved', [2]]]);
   const kept = checkScenarioFidelity(input);
-  assert.equal(kept[0].verdict, 'support');
+  assert.equal(kept[0].verdict, 'pass');
   assert.match(kept[0].statement, /作者 2 条动作原句逐条判为保住/);
   (data.steps as Array<Record<string, unknown>>)[1].args = ['echo 192.0.2.91'];
   assert.deepEqual(checkScenarioFidelity(input).map((o) => o.code), ['case-compile.fidelity_stale'], 'the plan changed after the audit');
-  const none = subjectOf(goodData()); assert.equal(checkScenarioFidelity(none)[0].verdict, 'support', 'no recomposition record');
+  const none = subjectOf(goodData()); assert.equal(checkScenarioFidelity(none)[0].verdict, 'pass', 'no recomposition record');
 });
 
 test('the brief carries the auditor\'s fixed rules and the measured length of every long literal, so nothing is retyped or counted by eye', () => {

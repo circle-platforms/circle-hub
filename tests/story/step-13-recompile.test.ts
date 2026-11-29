@@ -146,16 +146,16 @@ function mended(): Promise<Mended> {
 
 test('S13-2 上次没跑通的一条他改好了原始用例：点名这一条，只补编这一条，上机的也只有这一条', T, async () => {
   const s = await mended();
-  assert.equal(s.firstJob.rows?.find((row) => row.item === s.ids[1])?.dynamic_terminal, 'fail', '上次这一条没跑通');
+  assert.equal(s.firstJob.rows?.find((row) => row.item === s.ids[1])?.verdict, 'fail', '上次这一条没跑通');
   assert.deepEqual([...s.supplement.items.keys()], [s.ids[1]], '只补编这一条');
   assert.deepEqual(s.sendsOfSupplement, [[s.ids[1]]], '发到设备上的只有这一条');
-  assert.equal(s.supplementJob.rows?.[0]?.dynamic_terminal, 'pass', '改好以后跑通了');
+  assert.equal(s.supplementJob.rows?.[0]?.verdict, 'pass', '改好以后跑通了');
 });
 
 test('S13-2 上次没跑通的一条他改好了原始用例：补编的结果并进上次的交付，一份交付里三条都是已交付', T, async () => {
   const s = await mended();
   assert.equal(s.combined.code, 0, '并成一份交付：' + s.combined.stderr.slice(0, 600) + JSON.stringify(s.combined.out.hints));
-  assert.deepEqual(s.combined.summary?.totals, { cases: 3, delivered: 3, failed: 0, unsettled: 0, unrun: 0 }, JSON.stringify(s.combined.summary?.totals));
+  assert.deepEqual(s.combined.summary?.totals, { cases: 3, accepted: 3, failed: 0, unsettled: 0, unrun: 0 }, JSON.stringify(s.combined.summary?.totals));
 });
 
 // ================================================================ S13-6: the way into the device has changed

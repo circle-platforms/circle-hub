@@ -24,7 +24,7 @@ test('per-seat version and complete address sets are checked in the dispatch lea
     }}); t.after(()=>c.close());
     const manifest=await c.kit.artifacts.ingest({bytes:canonicalBytes({id:'synthetic-bed',devices:[1,2].map(n=>({interfaces:[{address:`192.0.2.${n}/24`}]}))}),mediaType:'application/json',origin:{upload:{session:'synthetic'}},author:{user:c.owner.id},provenanceType:'declared',visibility:{readers:[c.owner.id],admins:true,packs:[],shareable:false}});
     c.detail.run.sources=c.detail.run.sources.map(s=>s.slot==='synthetic-manifest'?{...s,reference:`src:${manifest.body.sha256}`}:s);
-    (c.detail.latest!.result.partitions.delivered[0].requirements[0].claims[0].statement.data as any).bed.manifest_sha256=manifest.body.sha256;
+    (c.detail.latest!.result.partitions.accepted[0].requirements[0].claims[0].statement.data as any).bed.manifest_sha256=manifest.body.sha256;
     c.effectDocument.effects[0].parameters.values.manifest_sha256=[manifest.body.sha256];
     await c.registry.update(c.admin,c.executor.id,{...c.executor.definition,manifest_sha256:manifest.body.sha256,allowed_tools:[...c.executor.definition.allowed_tools,'inspect_seat'],probes});
     await c.freezeExecutor();
@@ -83,7 +83,7 @@ const BED = [
 async function bindBed(c: Awaited<ReturnType<typeof setup>>, manifest: unknown, spec: unknown): Promise<void> {
   const stored = await c.kit.artifacts.ingest({ bytes: canonicalBytes(manifest), mediaType: 'application/json', origin: { upload: { session: 'synthetic' } }, author: { user: c.owner.id }, provenanceType: 'declared', visibility: { readers: [c.owner.id], admins: true, packs: [], shareable: false } });
   c.detail.run.sources = c.detail.run.sources.map(s => s.slot === 'synthetic-manifest' ? { ...s, reference: `src:${stored.body.sha256}` } : s);
-  (c.detail.latest!.result.partitions.delivered[0].requirements[0].claims[0].statement.data as any).bed.manifest_sha256 = stored.body.sha256;
+  (c.detail.latest!.result.partitions.accepted[0].requirements[0].claims[0].statement.data as any).bed.manifest_sha256 = stored.body.sha256;
   c.effectDocument.effects[0].parameters.values.manifest_sha256 = [stored.body.sha256];
   await c.registry.update(c.admin, c.executor.id, { ...c.executor.definition, manifest_sha256: stored.body.sha256, allowed_tools: [...c.executor.definition.allowed_tools, 'inspect_seat'], probes: spec });
   await c.freezeExecutor();
@@ -304,7 +304,7 @@ async function prepareFollowupRun(c: Harness, user: Harness['owner'], bytesText:
     { reference: `src:${nextManifest.body.sha256}`, slot: 'synthetic-manifest', role: 'expected' },
   ];
   nextDetail.latest.result.run = nextRun;
-  const claim = nextDetail.latest.result.partitions.delivered[0].requirements[0].claims[0];
+  const claim = nextDetail.latest.result.partitions.accepted[0].requirements[0].claims[0];
   claim.statement.data.plan_run = nextPlan;
   claim.statement.data.sha256 = nextPayload.body.sha256;
   claim.statement.data.bed.manifest_sha256 = nextManifest.body.sha256;

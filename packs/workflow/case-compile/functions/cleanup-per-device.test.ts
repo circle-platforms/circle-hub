@@ -34,8 +34,8 @@ function twoDevices(steps: Step[], runner?: string[]) {
   return withSubjectDocs(value, { contract: signed, profile });
 }
 const rows = (value: ReturnType<typeof twoDevices>) => checkCommandsKnown(value);
-const supported = (value: ReturnType<typeof twoDevices>) => { const result = rows(value); assert.ok(result.length > 0 && result.every((row) => row.verdict === 'support'), JSON.stringify(result)); };
-const refused = (value: ReturnType<typeof twoDevices>, text: string) => { const result = rows(value); assert.ok(result.some((row) => row.verdict === 'refute' && row.statement.includes(text)), JSON.stringify(result)); return result; };
+const supported = (value: ReturnType<typeof twoDevices>) => { const result = rows(value); assert.ok(result.length > 0 && result.every((row) => row.verdict === 'pass'), JSON.stringify(result)); };
+const refused = (value: ReturnType<typeof twoDevices>, text: string) => { const result = rows(value); assert.ok(result.some((row) => row.verdict === 'fail' && row.statement.includes(text)), JSON.stringify(result)); return result; };
 
 test('two devices configured in turn are cleaned in either device order', () => {
   const configure = [on(A, 'demo pool add one 10'), on(B, 'demo pool add two 20')];
@@ -50,7 +50,7 @@ test('with the runner covering both devices, an explicit inverse on the second d
   const value = twoDevices([...steps, undo(A, 'demo feature off')], ['demo pool', 'demo feature']);
   supported(value);
   const [shape] = checkContractShape(value);
-  assert.equal(shape?.verdict, 'support', JSON.stringify(shape));
+  assert.equal(shape?.verdict, 'pass', JSON.stringify(shape));
   assert.doesNotMatch(shape!.statement, /由运行器自己的清理收尾/, 'the declared switch inverse must run in the case before runner clearing');
   assert.doesNotMatch(shape!.statement, /demo pool add/, 'the case undid both pool entries itself');
 });

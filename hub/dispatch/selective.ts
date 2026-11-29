@@ -1,5 +1,5 @@
 // Selective verification dispatch: skip unchanged reusable items that passed in an earlier run unless exclusions apply.
-import { canonicalBytes, sha256Hex, type ActionBody, type Principal, type RecordsKit, type StoredRecord } from '../records/api.ts';
+import { canonicalBytes, currentProjection, sha256Hex, type ActionBody, type Principal, type RecordsKit, type StoredRecord } from '../records/api.ts';
 import { parseReference } from '../refs/api.ts';
 import type { RunDetail } from '../ports.ts';
 import { readRunJobs } from './read-runs.ts';
@@ -132,10 +132,11 @@ async function readPassingReportRows(
   if (!bytes || sha256Hex(bytes) !== reference.slice(4)) return null;
   let parsed: unknown;
   try { parsed = JSON.parse(new TextDecoder().decode(bytes)); } catch { return null; }
+  parsed = currentProjection(parsed, reference.slice(4));
   if (!isRecord(parsed) || parsed.job !== jobId || parsed.sha256 !== expectedSha256 || !Array.isArray(parsed.rows)) return null;
   const passing = new Map<string, Record<string, unknown>>();
   for (const row of parsed.rows) {
-    if (isRecord(row) && typeof row.item === 'string' && row.dynamic_terminal === 'pass') passing.set(row.item, row);
+    if (isRecord(row) && typeof row.item === 'string' && row.verdict === 'pass') passing.set(row.item, row);
   }
   return passing;
 }
@@ -244,14 +245,16 @@ export async function loadReusedRows(
     if (parsed === undefined) {
       const bytes = await records.objects.get(reportRef.slice(4));
       if (bytes && sha256Hex(bytes) === reportRef.slice(4)) {
-        try { const v = JSON.parse(new TextDecoder().decode(bytes)); parsed = isRecord(v) ? v : null; } catch { parsed = null; }
+        let v: unknown = null;
+        try { v = JSON.parse(new TextDecoder().decode(bytes)); } catch { v = null; }
+        parsed = isRecord(v) ? currentProjection(v, reportRef.slice(4)) as Record<string, unknown> : null;
       } else {
         parsed = null;
       }
       cache.set(reportRef, parsed);
     }
     if (!parsed || parsed.job !== item.job || !Array.isArray(parsed.rows)) continue;
-    const found = parsed.rows.find((row) => isRecord(row) && row.item === item.item && row.dynamic_terminal === 'pass');
+    const found = parsed.rows.find((row) => isRecord(row) && row.item === item.item && row.verdict === 'pass');
     if (found && isRecord(found)) {
       rows.set(item.item, found);
       if (!refs.includes(reportRef)) refs.push(reportRef);

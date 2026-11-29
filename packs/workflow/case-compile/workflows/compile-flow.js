@@ -362,7 +362,7 @@ async function stopCompile() {
 
 function nothingDelivered(pos) {
   const s = pos.state, n = s.excluded.length, lines = s.excluded.map((r) => '- 原始用例 ' + r.autoid + ' ' + r.title + '：' + r.reason)
-  return { status: 'done', delivery: null, reply: ['原始脑图共 ' + n + ' 条用例：生成成功 0 条，失败 ' + n + ' 条。', '没有生成成功的用例，没有自动化用例 Excel。', '', '失败的 ' + n + ' 条：', ...lines, '', '测试环境的预订仍保留。不再使用时请要求释放。'].join('\n'), totals: { cases: n, delivered: 0, failed: 0, unsettled: 0, unrun: n }, files: [], judge: s.judge, reviewed: s.reviewed, excluded: s.excluded }
+  return { status: 'done', delivery: null, reply: ['原始脑图共 ' + n + ' 条用例：生成成功 0 条，失败 ' + n + ' 条。', '没有生成成功的用例，没有自动化用例 Excel。', '', '失败的 ' + n + ' 条：', ...lines, '', '测试环境的预订仍保留。不再使用时请要求释放。'].join('\n'), totals: { cases: n, accepted: 0, failed: 0, unsettled: 0, unrun: n }, files: [], judge: s.judge, reviewed: s.reviewed, excluded: s.excluded }
 }
 
 const refusedTooOften = (w) => failure(WORD.unavailable, 'Hub 一再不接受脚本合并，重交 ' + REFUSALS_MAX + ' 次仍没有判正确（' + clip(String(w), 600) + '）', '这几条的写法要使用者或维护者看过 Hub 的原话后再定；定好后' + again)

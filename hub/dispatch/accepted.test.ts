@@ -54,7 +54,7 @@ test('when every executor refuses, the runner is told the conditions of the exec
   const c = await setup(); t.after(() => c.close());
   // The run was verified by version 1.1.0 of the workflow's function, for the test environment whose manifest it binds.
   const fresh = 'synthetic-workflow.sheet_verified@1.1.0', old = 'synthetic-workflow.sheet_verified@1.0.0';
-  c.detail.latest!.result.partitions.delivered[0].requirements[0].claims[0].warrant.id = fresh;
+  c.detail.latest!.result.partitions.accepted[0].requirements[0].claims[0].warrant.id = fresh;
   const base = c.executor.definition;
   // elsewhere: names the right function but declares another test environment. behind: the run's own environment, still naming the older version.
   const elsewhere = { ...base, target: 'synthetic-other-bed', proof: { ...base.proof, warrant_id: fresh } };
@@ -95,7 +95,7 @@ test('when every executor refuses, the runner is told the conditions of the exec
 test('an administrator who reads a member\'s refused run gets the administrator\'s wording, the member gets which side is behind', async (t) => {
   const c = await setup(); t.after(() => c.close());
   const fresh = 'synthetic-workflow.sheet_verified@1.1.0', old = 'synthetic-workflow.sheet_verified@1.0.0';
-  c.detail.latest!.result.partitions.delivered[0].requirements[0].claims[0].warrant.id = fresh;
+  c.detail.latest!.result.partitions.accepted[0].requirements[0].claims[0].warrant.id = fresh;
   await c.registry.update(c.admin, c.executor.id, { ...c.executor.definition, proof: { ...c.executor.definition.proof, warrant_id: old } });
   const [member] = await acceptedDispatch(c.kit, c.service, c.run, true, undefined, c.owner);
   assert.equal(member.outcome, 'not_dispatched');
@@ -429,14 +429,14 @@ test('missing baseline facts reach members from the actual pre-dispatch producer
   assert.equal(c.calls.includes('send_blob'),false);
 });
 
-test('unreadable certification evidence remains no_verdict and gives members its real safe cause',async t=>{
+test('unreadable certification evidence remains unresolved and gives members its real safe cause',async t=>{
   const c=await setup();t.after(()=>c.close());
   const proof=await c.kit.artifacts.ingest({bytes:Buffer.from('synthetic certification'),mediaType:'text/plain',origin:{upload:{session:'synthetic'}},author:{user:c.admin.id},provenanceType:'declared',visibility:{readers:[c.admin.id],admins:true,packs:[],shareable:false}});
   await c.registry.update(c.admin,c.executor.id,{...c.executor.definition,premises:{result_ownership:{version:'1',evidence:[`src:${proof.body.sha256}`]}}});await c.freezeExecutor();
   const source=c.kit.artifacts.source.bind(c.kit.artifacts);c.kit.artifacts.source=async(...args)=>args[1]===proof.body.sha256?null:source(...args);
   await acceptedDispatch(c.kit,c.service,c.run,true,undefined,c.owner);await ended(c,1);
   const [note]=await acceptedDispatch(c.kit,c.service,c.run,false,undefined,c.owner);
-  assert.equal(note.no_verdict,true);assert.ok(note.missing_facts?.some(fact=>fact.fact.includes('证据文件不可读取')));
+  assert.equal(note.unresolved,true);assert.ok(note.missing_facts?.some(fact=>fact.fact.includes('证据文件不可读取')));
   assert.doesNotMatch(JSON.stringify(note),/usr_|exe_|circle-hub|synthetic-secret/);
   assert.equal(c.calls.filter(call=>call==='send_blob').length,1);
   await acceptedDispatch(c.kit,c.service,c.run,true,undefined,c.owner);
@@ -500,7 +500,7 @@ async function secondDisclosureRun(c: C, actor: Principal, distinctBytes: boolea
       mediaType:'application/octet-stream',origin:{upload:{session:'synthetic-second'}},author:{user:actor.id},provenanceType:'declared',visibility:{readers:[actor.id],admins:true,packs:[],shareable:false}});
     source.reference = `src:${artifact.body.sha256}`;
     if (distinctBytes && source.slot==='synthetic-artifact') {
-      const row = detail.latest!.result.partitions.delivered[0].requirements[0].claims[0];
+      const row = detail.latest!.result.partitions.accepted[0].requirements[0].claims[0];
       (row.statement.data as Record<string,unknown>).sha256 = artifact.body.sha256;
       c.effectDocument.effects[0].parameters.values.sha256 = [artifact.body.sha256];
     }
@@ -508,7 +508,7 @@ async function secondDisclosureRun(c: C, actor: Principal, distinctBytes: boolea
   const plan = distinctBytes ? newId('run') : undefined;
   if (plan) {
     detail.run.predecessor = plan;
-    (detail.latest!.result.partitions.delivered[0].requirements[0].claims[0].statement.data as Record<string,unknown>).plan_run = plan;
+    (detail.latest!.result.partitions.accepted[0].requirements[0].claims[0].statement.data as Record<string,unknown>).plan_run = plan;
   }
   const get = c.runs.getRun.bind(c.runs);
   c.runs.getRun = async (by,id)=> id===run ? detail : plan && id===plan ? {...detail,run:{...detail.run,run:plan,predecessor:undefined}} : get(by,id);
@@ -595,7 +595,7 @@ test('a genuinely absent or expired own booking is not_found and never invents a
 
 test('an actual policy replay with no conclusion remains unclassified and preserves its public missing fact',async t=>{
   const c=await setup();t.after(()=>c.close());
-  c.service.options.recheckChecks=async()=>({policy_check:[{verdict:'unknown',reason:'missing_input',missing:'private-evidence-body circle-hub admin-command usr_private',statement:'合成政策尚无结论',grounds:[],tier:'blocking'}]});
+  c.service.options.recheckChecks=async()=>({policy_check:[{verdict:'inconc',reason:'missing_input',missing:'private-evidence-body circle-hub admin-command usr_private',statement:'合成政策尚无结论',grounds:[],tier:'blocking'}]});
   const [first]=await acceptedDispatch(c.kit,c.service,c.run,true,undefined,c.owner);
   assert.ok(first.job);await ended(c,1);
   const [note]=await acceptedDispatch(c.kit,c.service,c.run,false,undefined,c.owner);

@@ -12,5 +12,5 @@ export default function overview(input: unknown): unknown {
     const group = path[path.length - 1] ?? '';
     groups[group] = (groups[group] ?? 0) + 1;
   }
-  return [{ verdict: 'support', statement: `共 ${items.length} 个用例`, grounds: [], tier: 'advisory', data: { cases: items.length, groups } }];
+  return [{ verdict: 'pass', statement: `共 ${items.length} 个用例`, grounds: [], tier: 'advisory', data: { cases: items.length, groups } }];
 }

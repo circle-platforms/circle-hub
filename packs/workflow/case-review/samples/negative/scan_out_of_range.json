@@ -63,7 +63,7 @@
   },
   "expect": [
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "core.catalog.param_out_of_range",
       "item": "sample:c1",
       "tier": "advisory"

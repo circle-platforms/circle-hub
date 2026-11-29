@@ -49,7 +49,7 @@ export async function runSyntheticRecomposition(
       { method: { kind: 'declared', text: '按用例命令执行并核对预期结果', sources: [sourceRef], basis: '作者步骤已给出可执行动作或观察方式' } },
       model,
     );
-    const quotes = (data.atoms as Array<{ quote_ref: string; text: string }>).map((a) => ({ reference: a.quote_ref, text: a.text }));
+    const quotes = ((data.traceability?.source_atoms ?? []) as Array<{ quote_ref: string; text: string }>).map((a) => ({ reference: a.quote_ref, text: a.text }));
     return { item: item.id, handling: 'handled' as const, slots: { record: [{ text: '合成重组判断', quotes, data }] } };
   });
   const answer = await hub.service.submitResult(hub.alice, { run: run.run, model, items }, call());
@@ -67,9 +67,8 @@ export async function runSyntheticRecomposition(
 export function attachRecompositionFields(item: any, receipt: string, value: unknown): void {
   if (!isRecord(value) || !isRecord(item?.fields?.recomposition?.record)) return;
   const record = item.fields.recomposition.record as Record<string, any>;
-  const actionIds = Array.isArray(record.atoms)
-    ? record.atoms.filter((a: any) => a?.kind === 'action' && typeof a.id === 'string').map((a: any) => a.id as string)
-    : [];
+  const sourceAtoms = Array.isArray(record.traceability?.source_atoms) ? record.traceability.source_atoms : [];
+  const actionIds = sourceAtoms.filter((a: any) => a?.kind === 'action' && typeof a.id === 'string').map((a: any) => a.id as string);
   if (actionIds.length > 0) {
     if (Array.isArray(value.blocks) && value.blocks.length > 0 && !value.blocks.some((b: any) => isRecord(b) && Array.isArray(b.author_step_refs) && b.author_step_refs.length > 0)) {
       if (isRecord(value.blocks[0])) value.blocks[0].author_step_refs = actionIds;
@@ -80,10 +79,10 @@ export function attachRecompositionFields(item: any, receipt: string, value: unk
   if (value.recomposition === undefined) {
     const expects = Array.isArray(value.expects) ? value.expects : [];
     const expectIds = expects.map((e: any, idx: number) => (isRecord(e) && typeof e.id === 'string' ? e.id : String(idx + 1)));
-    const slots = Array.isArray(record.expectation_slots)
-      ? record.expectation_slots.map((slot: any, idx: number) => ({ slot: slot.slot, assertions: expectIds[idx] ? [expectIds[idx]] : [] }))
+    const slots = Array.isArray(record.expected_results?.slots)
+      ? record.expected_results.slots.map((slot: any, idx: number) => ({ slot: slot.slot_id, assertions: expectIds[idx] ? [expectIds[idx]] : [] }))
       : [];
-    value.recomposition = { receipt, case_id: record.case.id, slots, rebindings: [] };
+    value.recomposition = { receipt, case_id: record.test_case_identifier.id, slots, rebindings: [] };
   }
   const { fidelity: _old, ...plain } = value as Record<string, unknown>;
   const brief = fidelityBrief(item.id, record, plain);

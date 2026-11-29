@@ -41,7 +41,7 @@ for (const operation of ['check', 'subject']) test(`recovered ${operation} attem
     }) as typeof spawn;
     syncBuiltinESMExports();
     const submission = { run: run.run, model: 'synthetic-model', items: run.items.map(item => ({ item: item.id, handling: 'handled', slots: { findings: [] } })),
-      cross_item: [{ nature: 'judgment', statement: '一般', grounds: [], code: 'draft_level', rank: 'P4' }] };
+      cross_item: [{ epistemic: 'model_judgment', statement: '一般', grounds: [], code: 'draft_level', rank: 'P4' }] };
     const answer = await h.service.submitResult(h.alice, submission, h.call());
     assert.equal(answer.acceptance, 'accepted');
     const actions = async () => (await h.kit.store.find<ActionBody>({ key: INDEX.actionRun, value: run.run, kind: 'action' })).items.filter(record => record.body.action === 'validate');

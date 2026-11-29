@@ -4,8 +4,8 @@ import type { RequirementTemplate } from '../../../contracts/src/pack.ts';
 import { applyRouting, routeOf, staticTerminal } from './terminals.ts';
 const template:RequirementTemplate={key:'r',name:'r',description:'r',target:'item',required:true,done_rule:'bookkeeping',layers:['static'],accepted_producer:'fact',checks:['c'],error_handling:[{reason:'missing_input',action:'repair',max_rounds:2}]};
 test('a cause row routes missing artifact facts and exhausts the actual shared repair budget',()=>{
-  const outcome={check:'c',judges:'artifact_under_verification' as const,outcome:{verdict:'unknown' as const,reason:'missing_input' as const,missing:'条目 A 缺正文',statement:'没有正文',grounds:[],tier:'advisory' as const}};
-  const raw=staticTerminal({producer:'fact',hasProducer:true,checks:1,outcomes:[outcome],handling:null,expectation:{outcome:'support',codes:[]}});
+  const outcome={check:'c',judges:'artifact_under_verification' as const,outcome:{verdict:'inconc' as const,reason:'missing_input' as const,missing:'条目 A 缺正文',statement:'没有正文',grounds:[],tier:'advisory' as const}};
+  const raw=staticTerminal({producer:'fact',hasProducer:true,checks:1,outcomes:[outcome],handling:null,expectation:{outcome:'pass',codes:[]}});
   assert.equal(routeOf(template.error_handling,undefined,'missing_input')?.action,'repair');
   assert.equal(applyRouting(raw,template,0,[outcome]).routed[0]?.roundsLeft,2);
   assert.equal(applyRouting(raw,template,2,[outcome]).reason,'repair_exhausted');
@@ -28,8 +28,8 @@ test('selector priority is exact code, then cause, then wildcard regardless of r
 });
 
 test('wildcard repair really routes a code-less unknown and exhausts its declared budget',()=>{
-  const outcome={check:'c',judges:'artifact_under_verification' as const,outcome:{verdict:'unknown' as const,reason:'missing_input' as const,missing:'合成条目缺正文',statement:'没有正文',grounds:[],tier:'blocking' as const}};
-  const raw=staticTerminal({producer:'fact',hasProducer:true,checks:1,outcomes:[outcome],handling:null,expectation:{outcome:'support',codes:[]}});
+  const outcome={check:'c',judges:'artifact_under_verification' as const,outcome:{verdict:'inconc' as const,reason:'missing_input' as const,missing:'合成条目缺正文',statement:'没有正文',grounds:[],tier:'blocking' as const}};
+  const raw=staticTerminal({producer:'fact',hasProducer:true,checks:1,outcomes:[outcome],handling:null,expectation:{outcome:'pass',codes:[]}});
   const wildcard={...template,error_handling:[{code:'*',action:'repair' as const,max_rounds:2}]};
   const first=applyRouting(raw,wildcard,0,[outcome]);
   assert.equal(first.routed.length,1);assert.equal(first.routed[0].action,'repair');assert.equal(first.routed[0].roundsLeft,2);
@@ -37,15 +37,15 @@ test('wildcard repair really routes a code-less unknown and exhausts its declare
 });
 
 test('a wildcard reject row never treats an unknown as a blocking refutation',()=>{
-  const outcome={check:'c',judges:'artifact_under_verification' as const,outcome:{verdict:'unknown' as const,code:'synthetic.code',reason:'check_error' as const,missing:'合成检查没有结论',statement:'没有结论',grounds:[],tier:'blocking' as const}};
-  const raw=staticTerminal({producer:'fact',hasProducer:true,checks:1,outcomes:[outcome],handling:null,expectation:{outcome:'support',codes:[]}});
+  const outcome={check:'c',judges:'artifact_under_verification' as const,outcome:{verdict:'error' as const,code:'synthetic.code',reason:'check_error' as const,missing:'合成检查没有结论',statement:'没有结论',grounds:[],tier:'blocking' as const}};
+  const raw=staticTerminal({producer:'fact',hasProducer:true,checks:1,outcomes:[outcome],handling:null,expectation:{outcome:'pass',codes:[]}});
   const routed=applyRouting(raw,{...template,error_handling:[{code:'*',action:'reject'}]},0,[outcome]);
-  assert.deepEqual(routed.routed,[]);assert.equal(routed.terminal,'unchecked');
+  assert.deepEqual(routed.routed,[]);assert.equal(routed.verdict,'error');
 });
 
 test('inapplicable exact and cause rows fall through to the next applicable selector',()=>{
-  const outcome={check:'c',judges:'subject' as const,outcome:{verdict:'unknown' as const,code:'synthetic.code',reason:'missing_input' as const,missing:'合成对象缺正文',statement:'没有正文',grounds:[],tier:'advisory' as const}};
-  const raw=staticTerminal({producer:'fact',hasProducer:true,checks:1,outcomes:[outcome],handling:null,expectation:{outcome:'support',codes:[]}});
+  const outcome={check:'c',judges:'subject' as const,outcome:{verdict:'inconc' as const,code:'synthetic.code',reason:'missing_input' as const,missing:'合成对象缺正文',statement:'没有正文',grounds:[],tier:'advisory' as const}};
+  const raw=staticTerminal({producer:'fact',hasProducer:true,checks:1,outcomes:[outcome],handling:null,expectation:{outcome:'pass',codes:[]}});
   const exact={code:'synthetic.code',action:'repair',max_rounds:2} as const;
   const request={reason:'missing_input',action:'request'} as const;
   const wildcard={code:'*',action:'unknown'} as const;

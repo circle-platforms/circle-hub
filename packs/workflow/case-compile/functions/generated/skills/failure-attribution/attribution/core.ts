@@ -12,6 +12,25 @@ const FAILING_SOURCE = /^>\s{3,}\S/, EXCEPTION_TEXT = /^E\s{3,}\S/, STEP_LINE = 
 const PROMPT_LOOKBACK = 8;
 
 export const MAX_ROUNDS = 3;
+export type Ieee1044AnomalyCode =
+  | 'IEEE1044.SPEC.INCOMPLETE_INFO'
+  | 'IEEE1044.SPEC.DEFECT_CONFLICT'
+  | 'IEEE1044.PRODUCER.LOGIC_OR_SYNTAX'
+  | 'IEEE1044.INFRA.TRANSIENT_FAULT'
+  | 'IEEE1044.SUT.BEHAVIOR_ANOMALY'
+  | 'IEEE1044.INVESTIGATION.OPEN';
+
+/** Closed IEEE Std 1044-2009 internal classification mapped 1-to-1 from V04 attribution codes. */
+export const ATTRIBUTION_TO_IEEE1044 = {
+  data_gap: 'IEEE1044.SPEC.INCOMPLETE_INFO',
+  author_input: 'IEEE1044.SPEC.DEFECT_CONFLICT',
+  producer_error: 'IEEE1044.PRODUCER.LOGIC_OR_SYNTAX',
+  transient: 'IEEE1044.INFRA.TRANSIENT_FAULT',
+  target_side: 'IEEE1044.SUT.BEHAVIOR_ANOMALY',
+  unattributed: 'IEEE1044.INVESTIGATION.OPEN',
+} as const satisfies Record<Attribution, Ieee1044AnomalyCode>;
+
+export const anomalyCodeForAttribution = (code: Attribution): Ieee1044AnomalyCode => ATTRIBUTION_TO_IEEE1044[code];
 export const LOG_STAMP = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?\s+/;
 export const LEADING_PROMPT = /^([A-Za-z][A-Za-z0-9_.-]{0,20}(?:\([A-Za-z0-9_\- ]+\))?[#>])/;
 

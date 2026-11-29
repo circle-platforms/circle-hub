@@ -19,6 +19,7 @@ import { HISTORICAL_CAPTURE_TIME } from './contributions.ts';
 import { packSchema } from '../runs/engine/slots.ts';
 import { FROZEN_KNOWLEDGE_CONTRIBUTION } from './testing/frozen/knowledge-contribution.ts';
 import { UPGRADE_BUILD, UPGRADE_CALL, restoreRecords, type RecordsDump } from './testing/frozen/upgrade-records.ts';
+import { upcastRecordBody } from '../../contracts/src/stored-vocabulary.ts';
 
 interface UpgradeFixture extends RecordsDump {
   written_by: { revision: string; pack: string; pack_digest: string };
@@ -81,6 +82,26 @@ test('a run and receipt persisted by the frozen Hub replay unchanged after upgra
   external.set(UPGRADE_BUILD.sources.tree, { bytes: new TextEncoder().encode(catalogXml(BASE_CATALOG)), mediaType: 'application/xml' });
   const digests = async (kind: 'run' | 'validation_result') => (await kit.store.list({ kind, limit: 100 })).items.map((row: { digest: string }) => row.digest);
   const frozenDigests = (kind: 'run' | 'validation_result') => fixture.tables.find(table => table.name === 'records')!.rows.filter(row => row.kind === kind).map(row => row.digest);
+  // Decision 206 (2026-11-29): records the older Hub wrote are converted when they are read and are never rewritten. Reading the
+  // frozen records through the store gives each one in the current vocabulary, the stored body stays what was written, and the
+  // table of records holds the same digests before and after: reading wrote nothing.
+  const everyDigest = async (): Promise<string[]> => {
+    const reading = new Database(createPool(kit.database, 1));
+    try { return (await reading.query<{ digest: string }>('SELECT digest FROM records ORDER BY seq')).rows.map(row => row.digest); } finally { await reading.end(); }
+  };
+  const frozenRecords = (fixture.tables.find(table => table.name === 'records')!.rows as Array<{ digest: string; kind: string; schema: string; body: unknown }>).map(row => ({ ...row, raw: (typeof row.body === 'string' ? JSON.parse(row.body) : row.body) as unknown }));
+  const restored = await everyDigest();
+  assert.deepEqual([...restored].sort(), frozenRecords.map(row => row.digest).sort(), 'the table holds the frozen records and nothing else');
+  let convertedByRead = 0;
+  for (const row of frozenRecords) {
+    const read = await kit.store.get(row.digest);
+    assert.ok(read, row.kind);
+    const expected = upcastRecordBody(row.kind, row.schema, row.raw);
+    assert.deepEqual(plain(read.body), plain(expected.body), `${row.kind} ${row.digest} is read in the current vocabulary`);
+    if (expected.converted) { convertedByRead++; assert.deepEqual(plain(read.stored_body), plain(row.raw), `${row.kind} ${row.digest} keeps the body as written`); } else assert.equal(read.stored_body, undefined);
+  }
+  assert.ok(convertedByRead >= 9, 'the frozen Hub wrote older words in its claims, its run and its result (nature, terminal, partitions)');
+  assert.deepEqual(await everyDigest(), restored, 'reading wrote no record');
   const runsBefore = await digests('run');
   const resultsBefore = await digests('validation_result');
   assert.deepEqual(runsBefore, frozenDigests('run'));
@@ -110,7 +131,8 @@ test('a run and receipt persisted by the frozen Hub replay unchanged after upgra
   assert.equal(RunRecord.parse(reopened!.run).pack_digest, fixture.written_by.pack_digest);
   const replay = await upgraded.submitResult(admin, fixture.submission as Parameters<typeof upgraded.submitResult>[1], UPGRADE_CALL);
   assert.equal(replay.acceptance, 'accepted', JSON.stringify(replay.errors));
-  assert.deepEqual(plain(replay.result), fixture.result);
+  // The frozen result is the older Hub's: the replay is compared with it in the current vocabulary (decision 206); nothing else of it differs.
+  assert.deepEqual(plain(replay.result), plain(upcastRecordBody('validation_result', 'validation@1', fixture.result).body));
   assert.deepEqual(plain(await knowledge.layers.contributions.readView(fixture.receipt, admin)), upgradedView);
   assert.deepEqual(await digests('run'), runsBefore);
   assert.deepEqual(await digests('validation_result'), resultsBefore);

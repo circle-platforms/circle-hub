@@ -874,7 +874,7 @@
   },
   "expect": [
     {
-      "verdict": "support",
+      "verdict": "pass",
       "item": "880001",
       "tier": "advisory"
     }

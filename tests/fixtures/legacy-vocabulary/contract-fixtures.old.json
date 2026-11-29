@@ -1,0 +1,781 @@
+{
+ "source": "contracts/src/fixtures.ts at 8c7811f104 (the last commit before model 97), each export called with no arguments",
+ "values": {
+  "accepted": {
+   "schema": "validation@1",
+   "run": "run_01jacd5z8q3w7v9h2k4m6n8p0r",
+   "submission": "7692c3ad3540bb803c020b3aee66cd8887123234ea0c6e7143c0add73ff431ed",
+   "acceptance": "accepted",
+   "errors": [],
+   "rounds": {
+    "used": 1,
+    "max": 3
+   },
+   "partitions": {
+    "delivered": [
+     {
+      "item": "doc-1:n7",
+      "label": "端口越界",
+      "location": "src:3fc4ccfe745870e2c0d99f71f30ff0656c8dedd41cc1d7d3d376b0dbe685e2f3/mindmap@1/n7",
+      "requirements": [
+       {
+        "requirement": "structure",
+        "layers": [
+         {
+          "layer": "static",
+          "terminal": "pass"
+         }
+        ],
+        "status": "satisfied",
+        "claims": []
+       },
+       {
+        "requirement": "catalog",
+        "layers": [
+         {
+          "layer": "static",
+          "terminal": "violation",
+          "code": "core.catalog.param_out_of_range",
+          "tier": "advisory"
+         }
+        ],
+        "status": "satisfied",
+        "claims": [
+         {
+          "item": "doc-1:n7",
+          "requirement": "catalog",
+          "pointer": "/items/0/slots/findings/0",
+          "statement": {
+           "text": "参数取值超出目录声明的范围",
+           "verdict": "refute",
+           "code": "core.catalog.param_out_of_range",
+           "data": {
+            "parameter": "port"
+           }
+          },
+          "qualifier": {
+           "nature": "fact",
+           "provenance": "projected",
+           "basis_rank": "rule_over_observation",
+           "source_role": "expected",
+           "marks": [],
+           "coverage": {
+            "complete": true,
+            "examined": 3,
+            "total": 3
+           },
+           "collected_at": "2026-10-21T08:00:00.000Z",
+           "discriminating_power": "not_established"
+          },
+          "grounds": [
+           "tree:7692c3ad3540bb803c020b3aee66cd8887123234ea0c6e7143c0add73ff431ed/commands/show",
+           "src:3fc4ccfe745870e2c0d99f71f30ff0656c8dedd41cc1d7d3d376b0dbe685e2f3/mindmap@1/n7"
+          ],
+          "warrant": {
+           "producer": "function",
+           "id": "catalog@1"
+          },
+          "resolution": "resolved",
+          "resolutions": [
+           {
+            "pointer": "/items/0/slots/findings/0/command",
+            "text": "show item",
+            "resolution": "resolved",
+            "references": [
+             "tree:7692c3ad3540bb803c020b3aee66cd8887123234ea0c6e7143c0add73ff431ed/commands/show@8b5b9db0c13db24256c829aa364aa90c6d2eba318b9232a4ab9313b954d3555f"
+            ]
+           },
+           {
+            "pointer": "/items/0/slots/findings/0/quotes/0",
+            "text": "端口 70000",
+            "resolution": "resolved",
+            "references": [
+             "src:3fc4ccfe745870e2c0d99f71f30ff0656c8dedd41cc1d7d3d376b0dbe685e2f3/mindmap@1/n7:0-12"
+            ]
+           }
+          ],
+          "validity": {
+           "status": "valid",
+           "bound": [
+            "7692c3ad3540bb803c020b3aee66cd8887123234ea0c6e7143c0add73ff431ed",
+            "3fc4ccfe745870e2c0d99f71f30ff0656c8dedd41cc1d7d3d376b0dbe685e2f3"
+           ],
+           "premises": []
+          }
+         }
+        ]
+       },
+       {
+        "requirement": "findings",
+        "layers": [
+         {
+          "layer": "static",
+          "terminal": "violation",
+          "code": "core.catalog.membership_contradicted",
+          "attribution": "producer_error"
+         }
+        ],
+        "status": "unsatisfied",
+        "unsatisfied_reason": "outcome_mismatch",
+        "claims": [
+         {
+          "statement": {
+           "text": "期望结果没有写清楚判定条件",
+           "code": "review.unclear_expectation",
+           "rank": "major"
+          },
+          "qualifier": {
+           "nature": "judgment",
+           "provenance": "declared",
+           "basis_rank": "judgment",
+           "marks": [
+            "semantics_unasserted",
+            "independence_declared"
+           ]
+          },
+          "grounds": [
+           "src:3fc4ccfe745870e2c0d99f71f30ff0656c8dedd41cc1d7d3d376b0dbe685e2f3/mindmap@1/n7"
+          ],
+          "warrant": {
+           "producer": "model",
+           "id": "scripted-model@test",
+           "independence": "judge_not_author"
+          },
+          "validity": {
+           "status": "valid",
+           "bound": [
+            "3fc4ccfe745870e2c0d99f71f30ff0656c8dedd41cc1d7d3d376b0dbe685e2f3"
+           ],
+           "premises": [],
+           "expires_at": "2026-12-31T00:00:00Z"
+          }
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "item": "doc-1:n9",
+      "label": "未改动的用例",
+      "location": "src:3fc4ccfe745870e2c0d99f71f30ff0656c8dedd41cc1d7d3d376b0dbe685e2f3/mindmap@1/n9",
+      "carried_over": "rec:8b5b9db0c13db24256c829aa364aa90c6d2eba318b9232a4ab9313b954d3555f#/partitions/delivered/0",
+      "requirements": [
+       {
+        "requirement": "structure",
+        "layers": [
+         {
+          "layer": "static",
+          "terminal": "pass"
+         }
+        ],
+        "status": "satisfied",
+        "claims": []
+       },
+       {
+        "requirement": "catalog",
+        "layers": [
+         {
+          "layer": "static",
+          "terminal": "unchecked",
+          "reason": "no_check",
+          "missing": "包中未安装的合成检查",
+          "exit": {
+           "action": "request",
+           "request_kind": "repair",
+           "audience": {
+            "user": "usr_01jacd5z8q3w7v9h2k4m6n8p0t"
+           },
+           "due": "2026-11-01T12:00:00.000Z"
+          }
+         }
+        ],
+        "status": "pending",
+        "claims": []
+       }
+      ]
+     }
+    ],
+    "rejected": [],
+    "quarantined": [],
+    "incomplete": [
+     {
+      "item": "doc-1:n8",
+      "label": "已废弃",
+      "location": "src:3fc4ccfe745870e2c0d99f71f30ff0656c8dedd41cc1d7d3d376b0dbe685e2f3/mindmap@1/n8",
+      "reason": "declared_skip",
+      "requirements": [
+       {
+        "requirement": "structure",
+        "layers": [
+         {
+          "layer": "static",
+          "terminal": "incomplete",
+          "reason": "declared_skip",
+          "missing": "被跳过条目的合成提交",
+          "exit": {
+           "action": "request",
+           "request_kind": "repair",
+           "audience": {
+            "user": "usr_01jacd5z8q3w7v9h2k4m6n8p0s"
+           },
+           "due": "2026-11-01T12:00:00.000Z"
+          }
+         }
+        ],
+        "status": "pending",
+        "claims": []
+       }
+      ]
+     }
+    ]
+   },
+   "cross_item": [
+    {
+     "statement": {
+      "text": "期望结果没有写清楚判定条件",
+      "code": "review.unclear_expectation",
+      "rank": "major"
+     },
+     "qualifier": {
+      "nature": "judgment",
+      "provenance": "declared",
+      "basis_rank": "judgment",
+      "marks": [
+       "semantics_unasserted",
+       "independence_declared"
+      ]
+     },
+     "grounds": [
+      "src:3fc4ccfe745870e2c0d99f71f30ff0656c8dedd41cc1d7d3d376b0dbe685e2f3/mindmap@1/n7"
+     ],
+     "warrant": {
+      "producer": "model",
+      "id": "scripted-model@test",
+      "independence": "judge_not_author"
+     },
+     "validity": {
+      "status": "valid",
+      "bound": [
+       "3fc4ccfe745870e2c0d99f71f30ff0656c8dedd41cc1d7d3d376b0dbe685e2f3"
+      ],
+      "premises": [],
+      "expires_at": "2026-12-31T00:00:00Z"
+     }
+    }
+   ],
+   "coverage": {
+    "complete": true,
+    "examined": 3,
+    "total": 3
+   },
+   "locks": {
+    "pack": "review@1.0.0",
+    "pack_digest": "7692c3ad3540bb803c020b3aee66cd8887123234ea0c6e7143c0add73ff431ed",
+    "root": "3fc4ccfe745870e2c0d99f71f30ff0656c8dedd41cc1d7d3d376b0dbe685e2f3"
+   },
+   "trace": "4bf92f3577b34da6a3ce929d0e0e4736"
+  },
+  "acceptedCounts": {
+   "delivered": 2,
+   "rejected": 0,
+   "quarantined": 0,
+   "incomplete": 1,
+   "unknown": 1
+  },
+  "claim": {
+   "item": "doc-1:n7",
+   "requirement": "catalog",
+   "pointer": "/items/0/slots/findings/0",
+   "statement": {
+    "text": "参数取值超出目录声明的范围",
+    "verdict": "refute",
+    "code": "core.catalog.param_out_of_range",
+    "data": {
+     "parameter": "port"
+    }
+   },
+   "qualifier": {
+    "nature": "fact",
+    "provenance": "projected",
+    "basis_rank": "rule_over_observation",
+    "source_role": "expected",
+    "marks": [],
+    "coverage": {
+     "complete": true,
+     "examined": 3,
+     "total": 3
+    },
+    "collected_at": "2026-10-21T08:00:00.000Z",
+    "discriminating_power": "not_established"
+   },
+   "grounds": [
+    "tree:7692c3ad3540bb803c020b3aee66cd8887123234ea0c6e7143c0add73ff431ed/commands/show",
+    "src:3fc4ccfe745870e2c0d99f71f30ff0656c8dedd41cc1d7d3d376b0dbe685e2f3/mindmap@1/n7"
+   ],
+   "warrant": {
+    "producer": "function",
+    "id": "catalog@1"
+   },
+   "resolution": "resolved",
+   "resolutions": [
+    {
+     "pointer": "/items/0/slots/findings/0/command",
+     "text": "show item",
+     "resolution": "resolved",
+     "references": [
+      "tree:7692c3ad3540bb803c020b3aee66cd8887123234ea0c6e7143c0add73ff431ed/commands/show@8b5b9db0c13db24256c829aa364aa90c6d2eba318b9232a4ab9313b954d3555f"
+     ]
+    },
+    {
+     "pointer": "/items/0/slots/findings/0/quotes/0",
+     "text": "端口 70000",
+     "resolution": "resolved",
+     "references": [
+      "src:3fc4ccfe745870e2c0d99f71f30ff0656c8dedd41cc1d7d3d376b0dbe685e2f3/mindmap@1/n7:0-12"
+     ]
+    }
+   ],
+   "validity": {
+    "status": "valid",
+    "bound": [
+     "7692c3ad3540bb803c020b3aee66cd8887123234ea0c6e7143c0add73ff431ed",
+     "3fc4ccfe745870e2c0d99f71f30ff0656c8dedd41cc1d7d3d376b0dbe685e2f3"
+    ],
+    "premises": []
+   }
+  },
+  "judgment": {
+   "statement": {
+    "text": "期望结果没有写清楚判定条件",
+    "code": "review.unclear_expectation",
+    "rank": "major"
+   },
+   "qualifier": {
+    "nature": "judgment",
+    "provenance": "declared",
+    "basis_rank": "judgment",
+    "marks": [
+     "semantics_unasserted",
+     "independence_declared"
+    ]
+   },
+   "grounds": [
+    "src:3fc4ccfe745870e2c0d99f71f30ff0656c8dedd41cc1d7d3d376b0dbe685e2f3/mindmap@1/n7"
+   ],
+   "warrant": {
+    "producer": "model",
+    "id": "scripted-model@test",
+    "independence": "judge_not_author"
+   },
+   "validity": {
+    "status": "valid",
+    "bound": [
+     "3fc4ccfe745870e2c0d99f71f30ff0656c8dedd41cc1d7d3d376b0dbe685e2f3"
+    ],
+    "premises": [],
+    "expires_at": "2026-12-31T00:00:00Z"
+   }
+  },
+  "notAccepted": {
+   "schema": "validation@1",
+   "run": "run_01jacd5z8q3w7v9h2k4m6n8p0r",
+   "submission": "7692c3ad3540bb803c020b3aee66cd8887123234ea0c6e7143c0add73ff431ed",
+   "acceptance": "not_accepted",
+   "errors": [
+    {
+     "code": "QUOTE_MISMATCH",
+     "message": "原文与引用对不上",
+     "fix": "按原文逐字引用",
+     "path": "/items/0/slots/findings/0/quotes/0",
+     "item": "doc-1:n7",
+     "requirement": "findings",
+     "rounds_left": 2
+    }
+   ],
+   "rounds": {
+    "used": 1,
+    "max": 3
+   },
+   "partitions": {
+    "delivered": [],
+    "rejected": [],
+    "quarantined": [],
+    "incomplete": []
+   },
+   "cross_item": [],
+   "coverage": {
+    "complete": true,
+    "examined": 3,
+    "total": 3
+   },
+   "locks": {
+    "pack": "review@1.0.0",
+    "pack_digest": "7692c3ad3540bb803c020b3aee66cd8887123234ea0c6e7143c0add73ff431ed",
+    "root": "3fc4ccfe745870e2c0d99f71f30ff0656c8dedd41cc1d7d3d376b0dbe685e2f3"
+   },
+   "trace": "4bf92f3577b34da6a3ce929d0e0e4736"
+  },
+  "hubRun": {
+   "run": "run_01jacd5z8q3w7v9h2k4m6n8p0r",
+   "pack": "review@1.0.0",
+   "pack_digest": "7692c3ad3540bb803c020b3aee66cd8887123234ea0c6e7143c0add73ff431ed",
+   "product": "line-a",
+   "version": "2.1",
+   "build": "build-2.1-7",
+   "target_basis": [
+    {
+     "statement": {
+      "text": "按包规则选定该版本线最新的已发布构建",
+      "data": {
+       "field": "build",
+       "value": "build-2.1-7"
+      }
+     },
+     "qualifier": {
+      "nature": "fact",
+      "provenance": "projected",
+      "basis_rank": "rule_over_observation",
+      "marks": [],
+      "collected_at": "2026-10-21T08:00:00Z"
+     },
+     "grounds": [
+      "src:3fc4ccfe745870e2c0d99f71f30ff0656c8dedd41cc1d7d3d376b0dbe685e2f3"
+     ],
+     "warrant": {
+      "producer": "function",
+      "id": "latest-release@1"
+     },
+     "validity": {
+      "status": "valid",
+      "bound": [
+       "3fc4ccfe745870e2c0d99f71f30ff0656c8dedd41cc1d7d3d376b0dbe685e2f3"
+      ],
+      "premises": []
+     }
+    }
+   ],
+   "root": "3fc4ccfe745870e2c0d99f71f30ff0656c8dedd41cc1d7d3d376b0dbe685e2f3",
+   "sources": [
+    {
+     "reference": "src:7692c3ad3540bb803c020b3aee66cd8887123234ea0c6e7143c0add73ff431ed",
+     "role": "subject",
+     "slot": "mindmap",
+     "external": "mind-map:document:1@3",
+     "media_type": "application/json"
+    },
+    {
+     "reference": "src:3fc4ccfe745870e2c0d99f71f30ff0656c8dedd41cc1d7d3d376b0dbe685e2f3",
+     "role": "expected",
+     "external": "tracker:story:42@7",
+     "label": "合成需求"
+    }
+   ],
+   "requirements": [
+    {
+     "key": "structure",
+     "name": "结构",
+     "description": "用例结构",
+     "layers": [
+      "static"
+     ],
+     "done_rule": "bookkeeping",
+     "accepted_producer": "fact",
+     "repair_rounds": 2,
+     "rules": [],
+     "run_interpreters": []
+    }
+   ],
+   "items": [
+    {
+     "id": "doc-1:n7",
+     "label": "端口越界",
+     "location": "src:7692c3ad3540bb803c020b3aee66cd8887123234ea0c6e7143c0add73ff431ed/mindmap@1/n7",
+     "fields": {
+      "priority": 1
+     },
+     "digest": "3fc4ccfe745870e2c0d99f71f30ff0656c8dedd41cc1d7d3d376b0dbe685e2f3",
+     "reuse": "rec:7692c3ad3540bb803c020b3aee66cd8887123234ea0c6e7143c0add73ff431ed#/partitions/delivered/0"
+    }
+   ],
+   "slots": {
+    "schema": {
+     "$schema": "https://json-schema.org/draft/2020-12/schema",
+     "type": "object",
+     "properties": {
+      "findings": {
+       "type": "array"
+      }
+     },
+     "additionalProperties": false
+    },
+    "sha256": "8b5b9db0c13db24256c829aa364aa90c6d2eba318b9232a4ab9313b954d3555f"
+   },
+   "instructions": "按规程评审每个用例。",
+   "instructions_digest": "b4fd243643d50ad368645efbcfdffbd4376e865be7217b2ea0666de8258ccf5c",
+   "session": "session-1",
+   "started_at": "2026-10-21T08:00:00Z",
+   "host": "hub",
+   "trigger": "standing_obligation",
+   "configurer": "usr_01jacd5z8q3w7v9h2k4m6n8p0t",
+   "parameters": {}
+  },
+  "runRecord": {
+   "run": "run_01jacd5z8q3w7v9h2k4m6n8p0r",
+   "pack": "review@1.0.0",
+   "pack_digest": "7692c3ad3540bb803c020b3aee66cd8887123234ea0c6e7143c0add73ff431ed",
+   "product": "line-a",
+   "version": "2.1",
+   "build": "build-2.1-7",
+   "target_basis": [
+    {
+     "statement": {
+      "text": "按包规则选定该版本线最新的已发布构建",
+      "data": {
+       "field": "build",
+       "value": "build-2.1-7"
+      }
+     },
+     "qualifier": {
+      "nature": "fact",
+      "provenance": "projected",
+      "basis_rank": "rule_over_observation",
+      "marks": [],
+      "collected_at": "2026-10-21T08:00:00Z"
+     },
+     "grounds": [
+      "src:3fc4ccfe745870e2c0d99f71f30ff0656c8dedd41cc1d7d3d376b0dbe685e2f3"
+     ],
+     "warrant": {
+      "producer": "function",
+      "id": "latest-release@1"
+     },
+     "validity": {
+      "status": "valid",
+      "bound": [
+       "3fc4ccfe745870e2c0d99f71f30ff0656c8dedd41cc1d7d3d376b0dbe685e2f3"
+      ],
+      "premises": []
+     }
+    }
+   ],
+   "root": "3fc4ccfe745870e2c0d99f71f30ff0656c8dedd41cc1d7d3d376b0dbe685e2f3",
+   "sources": [
+    {
+     "reference": "src:7692c3ad3540bb803c020b3aee66cd8887123234ea0c6e7143c0add73ff431ed",
+     "role": "subject",
+     "slot": "mindmap",
+     "external": "mind-map:document:1@3",
+     "media_type": "application/json"
+    },
+    {
+     "reference": "src:3fc4ccfe745870e2c0d99f71f30ff0656c8dedd41cc1d7d3d376b0dbe685e2f3",
+     "role": "expected",
+     "external": "tracker:story:42@7",
+     "label": "合成需求"
+    }
+   ],
+   "requirements": [
+    {
+     "key": "structure",
+     "name": "结构",
+     "description": "用例结构",
+     "layers": [
+      "static"
+     ],
+     "done_rule": "bookkeeping",
+     "accepted_producer": "fact",
+     "repair_rounds": 2,
+     "rules": [],
+     "run_interpreters": []
+    }
+   ],
+   "items": [
+    {
+     "id": "doc-1:n7",
+     "label": "端口越界",
+     "location": "src:7692c3ad3540bb803c020b3aee66cd8887123234ea0c6e7143c0add73ff431ed/mindmap@1/n7",
+     "fields": {
+      "priority": 1
+     },
+     "digest": "3fc4ccfe745870e2c0d99f71f30ff0656c8dedd41cc1d7d3d376b0dbe685e2f3",
+     "reuse": "rec:7692c3ad3540bb803c020b3aee66cd8887123234ea0c6e7143c0add73ff431ed#/partitions/delivered/0"
+    }
+   ],
+   "slots": {
+    "schema": {
+     "$schema": "https://json-schema.org/draft/2020-12/schema",
+     "type": "object",
+     "properties": {
+      "findings": {
+       "type": "array"
+      }
+     },
+     "additionalProperties": false
+    },
+    "sha256": "8b5b9db0c13db24256c829aa364aa90c6d2eba318b9232a4ab9313b954d3555f"
+   },
+   "instructions": "按规程评审每个用例。",
+   "instructions_digest": "b4fd243643d50ad368645efbcfdffbd4376e865be7217b2ea0666de8258ccf5c",
+   "session": "session-1",
+   "started_at": "2026-10-21T08:00:00Z",
+   "runner": "usr_01jacd5z8q3w7v9h2k4m6n8p0s",
+   "host": "local_circle",
+   "trigger": "session",
+   "parameters": {
+    "strict": true
+   },
+   "client_key": "k-1",
+   "request_digest": "8b5b9db0c13db24256c829aa364aa90c6d2eba318b9232a4ab9313b954d3555f",
+   "client_key_expires_at": "2026-10-21T09:00:00Z"
+  },
+  "submission": {
+   "run": "run_01jacd5z8q3w7v9h2k4m6n8p0r",
+   "model": "scripted-model@test temperature=0",
+   "items": [
+    {
+     "item": "doc-1:n7",
+     "handling": "handled",
+     "slots": {
+      "findings": [
+       {
+        "code": "unclear_expectation",
+        "rank": "major"
+       }
+      ]
+     },
+     "context": "7692c3ad3540bb803c020b3aee66cd8887123234ea0c6e7143c0add73ff431ed"
+    },
+    {
+     "item": "doc-1:n8",
+     "handling": "skipped",
+     "reason": "用例已废弃"
+    },
+    {
+     "item": "doc-1:n9",
+     "handling": "handled",
+     "reuse": "rec:8b5b9db0c13db24256c829aa364aa90c6d2eba318b9232a4ab9313b954d3555f#/partitions/delivered/0"
+    }
+   ],
+   "cross_item": [
+    {
+     "nature": "fact",
+     "statement": "三个用例共用同一前置条件",
+     "grounds": [
+      "src:3fc4ccfe745870e2c0d99f71f30ff0656c8dedd41cc1d7d3d376b0dbe685e2f3/mindmap@1/n1"
+     ]
+    },
+    {
+     "nature": "judgment",
+     "statement": "前置条件应抽到父节点",
+     "grounds": [],
+     "premises": [
+      "/cross_item/0"
+     ],
+     "code": "structure_hint",
+     "rank": "minor"
+    }
+   ],
+   "notes": "合成样例"
+  },
+  "summary": {
+   "run": "run_01jacd5z8q3w7v9h2k4m6n8p0r",
+   "pack": "review@1.0.0",
+   "pack_digest": "7692c3ad3540bb803c020b3aee66cd8887123234ea0c6e7143c0add73ff431ed",
+   "product": "line-a",
+   "version": "2.1",
+   "build": "build-2.1-7",
+   "target_basis": [
+    {
+     "statement": {
+      "text": "按包规则选定该版本线最新的已发布构建",
+      "data": {
+       "field": "build",
+       "value": "build-2.1-7"
+      }
+     },
+     "qualifier": {
+      "nature": "fact",
+      "provenance": "projected",
+      "basis_rank": "rule_over_observation",
+      "marks": [],
+      "collected_at": "2026-10-21T08:00:00Z"
+     },
+     "grounds": [
+      "src:3fc4ccfe745870e2c0d99f71f30ff0656c8dedd41cc1d7d3d376b0dbe685e2f3"
+     ],
+     "warrant": {
+      "producer": "function",
+      "id": "latest-release@1"
+     },
+     "validity": {
+      "status": "valid",
+      "bound": [
+       "3fc4ccfe745870e2c0d99f71f30ff0656c8dedd41cc1d7d3d376b0dbe685e2f3"
+      ],
+      "premises": []
+     }
+    }
+   ],
+   "root": "3fc4ccfe745870e2c0d99f71f30ff0656c8dedd41cc1d7d3d376b0dbe685e2f3",
+   "sources": [
+    {
+     "reference": "src:7692c3ad3540bb803c020b3aee66cd8887123234ea0c6e7143c0add73ff431ed",
+     "role": "subject",
+     "slot": "mindmap",
+     "external": "mind-map:document:1@3",
+     "media_type": "application/json"
+    },
+    {
+     "reference": "src:3fc4ccfe745870e2c0d99f71f30ff0656c8dedd41cc1d7d3d376b0dbe685e2f3",
+     "role": "expected",
+     "external": "tracker:story:42@7",
+     "label": "合成需求"
+    }
+   ],
+   "requirements": [
+    {
+     "key": "structure",
+     "name": "结构",
+     "description": "用例结构",
+     "layers": [
+      "static"
+     ],
+     "done_rule": "bookkeeping",
+     "accepted_producer": "fact",
+     "repair_rounds": 2,
+     "rules": [],
+     "run_interpreters": []
+    }
+   ],
+   "items": [
+    {
+     "id": "doc-1:n7",
+     "label": "端口越界",
+     "location": "src:7692c3ad3540bb803c020b3aee66cd8887123234ea0c6e7143c0add73ff431ed/mindmap@1/n7",
+     "fields": {
+      "priority": 1
+     },
+     "digest": "3fc4ccfe745870e2c0d99f71f30ff0656c8dedd41cc1d7d3d376b0dbe685e2f3",
+     "reuse": "rec:7692c3ad3540bb803c020b3aee66cd8887123234ea0c6e7143c0add73ff431ed#/partitions/delivered/0"
+    }
+   ],
+   "slots": {
+    "schema": {
+     "$schema": "https://json-schema.org/draft/2020-12/schema",
+     "type": "object",
+     "properties": {
+      "findings": {
+       "type": "array"
+      }
+     },
+     "additionalProperties": false
+    },
+    "sha256": "8b5b9db0c13db24256c829aa364aa90c6d2eba318b9232a4ab9313b954d3555f"
+   },
+   "instructions": "按规程评审每个用例。",
+   "instructions_digest": "b4fd243643d50ad368645efbcfdffbd4376e865be7217b2ea0666de8258ccf5c",
+   "session": "session-1",
+   "started_at": "2026-10-21T08:00:00Z"
+  }
+ }
+}

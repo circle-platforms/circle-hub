@@ -19,7 +19,7 @@ test('a real-shaped unrelated per-key cut preserves exact links and determinate 
   const result=run(['21','23']);assert.ok(!result.error,JSON.stringify(result.error));
   assert.deepEqual(result.items.map((item:any)=>[item.id,item.fields.case_count_lower_bound,item.fields.coverage_complete]),[['21',false,true],['23',false,true]]);
   const outcomes=check({subject:{items:result.items,context:{groups:result.groups}}}) as any[];
-  assert.ok(outcomes.every(row=>row.verdict==='support'));
+  assert.ok(outcomes.every(row=>row.verdict==='pass'));
   assert.match(outcomes[0].statement,/2 个已索引用例追溯：/);
   assert.match(outcomes[1].statement,/没有条目携带需求号 23/);
   const cut=run(['99']);assert.equal(cut.items[0].fields.case_count_lower_bound,true);

@@ -11,45 +11,45 @@ const policyWithoutPairs = { schema: 'command-policy@1' as const, read_only: ['/
 test('a declared enum pair inverts within the same signature: demo feature on cleans up with off', () => {
   const value = fixture(['demo feature on', cleanup('demo feature off')]);
   const result = checkCommandsKnown(value);
-  assert.ok(result.every(row => row.verdict === 'support'), JSON.stringify(result));
+  assert.ok(result.every(row => row.verdict === 'pass'), JSON.stringify(result));
   const reversed = fixture(['demo feature off', cleanup('demo feature on')]);
-  assert.ok(checkCommandsKnown(reversed).every(row => row.verdict === 'support'), JSON.stringify(checkCommandsKnown(reversed)));
+  assert.ok(checkCommandsKnown(reversed).every(row => row.verdict === 'pass'), JSON.stringify(checkCommandsKnown(reversed)));
 });
 
 test('a cleanup that repeats the same value instead of the paired alternative is refused', () => {
   const value = fixture(['demo feature on', cleanup('demo feature on')]);
   const result = checkCommandsKnown(value);
-  assert.ok(result.some(row => row.verdict === 'refute' && row.statement.includes('缺同设备、逆序的清理操作')), JSON.stringify(result));
+  assert.ok(result.some(row => row.verdict === 'fail' && row.statement.includes('缺同设备、逆序的清理操作')), JSON.stringify(result));
 });
 
 test('an enum pair the product did not declare still refuses: demo mode auto has no declared inverse', () => {
   const value = fixture(['demo mode auto', cleanup('demo mode manual')], policyWithoutPairs);
   const result = checkCommandsKnown(value);
-  assert.ok(result.some(row => row.verdict !== 'support'), JSON.stringify(result));
+  assert.ok(result.some(row => row.verdict !== 'pass'), JSON.stringify(result));
 });
 
 test('declared sibling leaf paths invert by last segment: demo switch on cleans up with demo switch off', () => {
   const value = fixture(['demo switch on', cleanup('demo switch off')]);
-  assert.ok(checkCommandsKnown(value).every(row => row.verdict === 'support'), JSON.stringify(checkCommandsKnown(value)));
+  assert.ok(checkCommandsKnown(value).every(row => row.verdict === 'pass'), JSON.stringify(checkCommandsKnown(value)));
   const reversed = fixture(['demo relay disable', cleanup('demo relay enable')]);
-  assert.ok(checkCommandsKnown(reversed).every(row => row.verdict === 'support'), JSON.stringify(checkCommandsKnown(reversed)));
+  assert.ok(checkCommandsKnown(reversed).every(row => row.verdict === 'pass'), JSON.stringify(checkCommandsKnown(reversed)));
 });
 
 test('sibling leaves whose pair is not declared still refuse: demo lamp bright has no declared inverse', () => {
   const value = fixture(['demo lamp bright', cleanup('demo lamp dim')], policyWithoutPairs);
-  assert.ok(checkCommandsKnown(value).some(row => row.verdict !== 'support'), JSON.stringify(checkCommandsKnown(value)));
+  assert.ok(checkCommandsKnown(value).some(row => row.verdict !== 'pass'), JSON.stringify(checkCommandsKnown(value)));
 });
 
 test('same-signature enum inverses do not require a sibling leaf path', () => {
   // /commands/demo/feature is the same-signature form; nothing declares /commands/demo/feature-on leaves.
   const value = fixture(['demo feature on', cleanup('demo feature off')]);
-  assert.ok(checkCommandsKnown(value).every(row => row.verdict === 'support'), JSON.stringify(checkCommandsKnown(value)));
+  assert.ok(checkCommandsKnown(value).every(row => row.verdict === 'pass'), JSON.stringify(checkCommandsKnown(value)));
 });
 
 test('the no-prefix rules keep working beside the alternatives: demo pool add cleans up with no demo pool add', () => {
   const value = fixture(['demo pool add one 10', 'demo feature on', cleanup('demo feature off'), cleanup('no demo pool add one')]);
   const result = checkCommandsKnown(value);
-  assert.ok(result.every(row => row.verdict === 'support'), JSON.stringify(result));
+  assert.ok(result.every(row => row.verdict === 'pass'), JSON.stringify(result));
 });
 
 import {commandObligations} from './command-obligations.ts';
@@ -69,7 +69,7 @@ test('an enum at another signature or position cannot make a text label invertib
  const entry=catalogOf(value).entries.find(entry=>entry.words.join(' ')==='demo feature')!;
  const base=structuredClone(entry.signatures[0].params[0]);
  entry.signatures=[{...entry.signatures[0],params:[{...base,name:'label',type:'string',values:undefined,native_type:{...base.native_type!,name:'STRING'}},{...base,name:'mode',values:['auto','manual']}]},{...entry.signatures[0],id:'other',reference:entry.signatures[0].reference+'/other',params:[{...base},{...base,name:'extra',type:'int',values:undefined},{...base,name:'tail',type:'int',values:undefined}]}] as typeof entry.signatures;
- assert.ok(obligations(value).some(gap=>gap.verdict==='unknown'),'another overload cannot authorize swapping the text label');
+ assert.ok(obligations(value).some(gap=>gap.verdict==='inconc'),'another overload cannot authorize swapping the text label');
 });
 test('conflicting alternative pairs do not choose the first declaration',()=>{
  assert.equal(readCommandPolicy({...policyWithoutPairs,inverse_alternatives:[['on','off'],['on','auto']]}),null);
@@ -84,7 +84,7 @@ test('two invertible positions remain ambiguous even when a prefix inverse exist
  entry.signatures[0].params.push({...structuredClone(entry.signatures[0].params[0]),name:'second'});
  catalogOf(value).entries.push({...structuredClone(entry),words:['no','demo','feature'],reference:'tree:'+catalogOf(value).root+'/commands/no/demo/feature'});
  catalogOf(value).policy.inverse_rules.push({source_prefix:'/commands/demo/feature',inverse_prefix:'/commands/no/demo/feature',leading_parameters:2});
- assert.ok(obligations(value).some(gap=>gap.verdict==='unknown'),'ambiguous alternative inversion cannot fall through to another rule');
+ assert.ok(obligations(value).some(gap=>gap.verdict==='inconc'),'ambiguous alternative inversion cannot fall through to another rule');
 });
 
 test('other parameters keep their parsed values while their valid quote spelling may differ',()=>{
@@ -94,7 +94,7 @@ test('other parameters keep their parsed values while their valid quote spelling
  entry.signatures[0].params=[{...state,name:'label',type:'string',values:undefined,native_type:{...state.native_type!,name:'STRING'}},state];
  assert.deepEqual(obligations(value),[]);
  (value.subject.data as PlanSlots).steps[1].args[0]='demo feature other off';
- assert.ok(obligations(value).some(gap=>gap.verdict==='refute'),'changing an identity parameter is not cleanup');
+ assert.ok(obligations(value).some(gap=>gap.verdict==='fail'),'changing an identity parameter is not cleanup');
 });
 test('an ambiguous paired target cannot fall back to a prefix inverse',()=>{
  const value=fixture(['demo feature on',cleanup('no demo feature on')]);
@@ -103,7 +103,7 @@ test('an ambiguous paired target cannot fall back to a prefix inverse',()=>{
  entry.signatures.push({...structuredClone(entry.signatures[0]),id:'off-only',reference:entry.signatures[0].reference+'/off-only',params:[{...structuredClone(entry.signatures[0].params[0]),values:['off']}]} as CommandDefinition['signatures'][number]);
  doc.entries.push({...structuredClone(entry),words:['no','demo','feature'],reference:'tree:'+doc.root+'/commands/no/demo/feature',signatures:[structuredClone(entry.signatures[0])]});
  doc.policy.inverse_rules.push({source_prefix:'/commands/demo/feature',inverse_prefix:'/commands/no/demo/feature',leading_parameters:1});
- assert.ok(obligations(value).some(gap=>gap.verdict==='unknown'));
+ assert.ok(obligations(value).some(gap=>gap.verdict==='inconc'));
 });
 
 test('a missing cleanup obligation encodes the declared paired literal with the existing quote grammar',()=>{
@@ -111,7 +111,7 @@ test('a missing cleanup obligation encodes the declared paired literal with the 
  const value=fixture(['demo feature on'],{...policyWithoutPairs,inverse_alternatives:[['on',target]]});
  const entry=catalogOf(value).entries.find(entry=>entry.words.join(' ')==='demo feature')!;
  entry.signatures[0].params[0].values=['on',target];
- const missing=obligations(value).find(gap=>gap.verdict==='refute');assert.ok(missing);
+ const missing=obligations(value).find(gap=>gap.verdict==='fail');assert.ok(missing);
  const expected=missing.obligation?.inverse as import('../../../../contracts/generated/shared-interfaces.ts').CommandIdentity;
  assert.equal(expected.parameters[0].parsed.kind,'text');assert.equal((expected.parameters[0].parsed as {value:string}).value,target);
 });
@@ -119,7 +119,7 @@ test('a missing cleanup obligation encodes the declared paired literal with the 
 test('a declared sibling pair with no paired leaf cannot authorize repeated cleanup',()=>{
  const value=fixture(['demo switch on',cleanup('demo switch on')]);
  const doc=catalogOf(value);doc.entries=doc.entries.filter(entry=>entry.words.join(' ')!=='demo switch off');
- assert.ok(obligations(value).some(gap=>gap.verdict==='unknown'));
+ assert.ok(obligations(value).some(gap=>gap.verdict==='inconc'));
 });
 
 // A union argument type: the product's command-tree producer publishes a native IPADDR argument as one catalog signature
@@ -140,18 +140,18 @@ test('an address union under one signature reference is no enum alternative: the
  assert.deepEqual(obligations(withUnions(['demo peer add 192.0.2.74 80',cleanup('no demo peer add 192.0.2.74 80')])),[]);
  assert.deepEqual(obligations(withUnions(['demo peer add 2001:db8::74 80',cleanup('no demo peer add 2001:db8::74 80')])),[]);
  const changed=obligations(withUnions(['demo peer add 192.0.2.74 80',cleanup('no demo peer add 192.0.2.75 80')]));
- assert.ok(changed.some(gap=>gap.verdict==='refute'),JSON.stringify(changed));
+ assert.ok(changed.some(gap=>gap.verdict==='fail'),JSON.stringify(changed));
  const missing=obligations(withUnions(['demo peer add 192.0.2.74 80']));
- assert.ok(missing.some(gap=>gap.verdict==='refute'&&gap.obligation?.inverse_path==='/commands/no/demo/peer/add'),JSON.stringify(missing));
+ assert.ok(missing.some(gap=>gap.verdict==='fail'&&gap.obligation?.inverse_path==='/commands/no/demo/peer/add'),JSON.stringify(missing));
 });
 test('a declared enum pair still inverts a signature that an address union expands',()=>{
  assert.deepEqual(obligations(withUnions(['demo bind on 192.0.2.74 80',cleanup('demo bind off 192.0.2.74 80')])),[]);
  const repeated=obligations(withUnions(['demo bind on 192.0.2.74 80',cleanup('demo bind on 192.0.2.74 80')]));
- assert.ok(repeated.some(gap=>gap.verdict==='refute'&&gap.message.includes('声明的枚举互逆')),JSON.stringify(repeated));
+ assert.ok(repeated.some(gap=>gap.verdict==='fail'&&gap.message.includes('声明的枚举互逆')),JSON.stringify(repeated));
 });
 test('expansions of one signature that disagree on a paired enum stay ambiguous',()=>{
  const value=withUnions(['demo bind on 192.0.2.74 80',cleanup('demo bind off 192.0.2.74 80')]);
  const bind=catalogOf(value).entries.find(entry=>entry.words.join(' ')==='demo bind')!;
  bind.signatures[1].params[0].values=['on','off','auto'];
- assert.ok(obligations(value).some(gap=>gap.verdict==='unknown'));
+ assert.ok(obligations(value).some(gap=>gap.verdict==='inconc'));
 });

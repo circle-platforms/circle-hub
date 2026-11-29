@@ -88,7 +88,7 @@ const ECHO_SUBJECT = `export default function subject(input: unknown): unknown {
 `;
 const ECHO_CHECK = `export default function echo(input: unknown): unknown {
   const subject = (input as { subject?: { context?: { leases?: unknown } } }).subject;
-  return [{ verdict: 'support', statement: '探针（合成）', grounds: [], tier: 'advisory', data: { leases: subject?.context?.leases ?? null } }];
+  return [{ verdict: 'pass', statement: '探针（合成）', grounds: [], tier: 'advisory', data: { leases: subject?.context?.leases ?? null } }];
 }
 `;
 

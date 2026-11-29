@@ -7,7 +7,7 @@ import { selectedCatalog, type LockedTree } from './generated/skills/command-too
 import { within } from './generated/skills/command-tools/command-check/command-policy.ts';
 import { entryLines, nodeLines } from './generated/skills/command-tools/command-check/knowledge-text.ts';
 import { readValueDomainClaims, type ValueDomainClaim } from './generated/skills/command-tools/command-check/value-domain.ts';
-import { DYNAMIC_TERMINAL, labelOf, type DynamicTerminal } from './generated/vocabulary.ts';
+import { VERDICT, labelOf, type Verdict } from './generated/vocabulary.ts';
 import {
   analyzeRoundHistory,
   consecutiveRepeatedGateCodes,
@@ -122,8 +122,8 @@ export function planEnvelope(item: unknown, bed: string | null): Record<string, 
   const record = recomposition && isRecord(recomposition.record) ? recomposition.record : null;
   const quotes = (Array.isArray(fields.expected_nodes) ? fields.expected_nodes : []).filter(isRecord)
     .filter((node) => typeof node.reference === 'string' && typeof node.text === 'string').map((node) => ({ reference: node.reference, text: node.text }));
-  const slots = (record && Array.isArray(record.expectation_slots) ? record.expectation_slots : []).filter(isRecord).filter((slot) => typeof slot.slot === 'string').map((slot) => ({ slot: slot.slot, assertions: [] }));
-  const caseId = record && isRecord(record.case) && typeof record.case.id === 'string' ? record.case.id : '';
+  const slots = (record && isRecord(record.expected_results) && Array.isArray(record.expected_results.slots) ? record.expected_results.slots : []).filter(isRecord).filter((slot) => typeof slot.slot_id === 'string').map((slot) => ({ slot: slot.slot_id, assertions: [] }));
+  const caseId = record && isRecord(record.test_case_identifier) && typeof record.test_case_identifier.id === 'string' ? record.test_case_identifier.id : '';
   return {
     item: item.id, handling: 'handled',
     slots: { plan: [{
@@ -186,13 +186,15 @@ function collectKnowledgeSets(
   const named = new Set<string>(referencedPaths(recomposition, knowledge.root));
   const topWords = new Set((knowledge.nodes.get(COMMANDS)?.children ?? []).map((c) => c.name));
   const candidates: string[] = [...extraLines];
-  const ledgers = isRecord(record.ledgers) ? record.ledgers : {};
-  for (const row of Array.isArray(ledgers.adapted) ? ledgers.adapted : []) {
-    if (isRecord(row) && Array.isArray(row.commands)) {
+  const actions = isRecord(record.test_inputs) && Array.isArray(record.test_inputs.actions) ? record.test_inputs.actions : [];
+  for (const action of actions) {
+    const row = isRecord(action) && isRecord(action.adaptation) ? action.adaptation : null;
+    if (row && Array.isArray(row.commands)) {
       for (const line of row.commands) if (typeof line === 'string' && line.trim()) candidates.push(line);
     }
   }
-  for (const atom of Array.isArray(record.atoms) ? record.atoms : []) {
+  const sourceAtoms = isRecord(record.traceability) && Array.isArray(record.traceability.source_atoms) ? record.traceability.source_atoms : [];
+  for (const atom of sourceAtoms) {
     if (!isRecord(atom)) continue;
     const txt = typeof atom.text === 'string' ? atom.text : typeof atom.content === 'string' ? atom.content : null;
     if (!txt) continue;
@@ -419,13 +421,13 @@ export const PRIOR_DEVICE_HISTORY_DISCLAIMER =
   '以下是同一条原始用例此前上机的记录：别的计划在当时的构建上跑出来的设备原话，只说明设备当时怎么回答，不是本次期望值的依据。';
 export const PRIOR_DEVICE_HISTORY_UNAVAILABLE_REASON =
   '运行目录里没有 history.json：下载这次运行时没有向 Hub 取历次上机验证的记录。';
-const priorVerdictLabel = (verdict: string): string => (DYNAMIC_TERMINAL as readonly string[]).includes(verdict) ? `（${labelOf('dynamic_terminal', verdict as DynamicTerminal)}）` : '';
+const priorVerdictLabel = (verdict: string): string => (VERDICT as readonly string[]).includes(verdict) ? `（${labelOf('verdict', verdict as Verdict)}）` : '';
 export const PREREQ_SCAN_REASON =
   '当前简报未从重组记录与产品目录提取到前置；这不证明没有其他前置。编写前仍须核对同构建预选摘录与 cmd-lookup.ts 查询到的前置及示例（禁止整文件读取或搜索原始 knowledge/*.txt）。';
-export const PREREQ_PARTIAL_RECOMPOSE_REASON = '已从用例重组记录（record.sources.states）提取如下已知前置；当前简报未提取产品目录前置，仍须按预选摘录与 cmd-lookup.ts 查询确认其他前置条件。';
+export const PREREQ_PARTIAL_RECOMPOSE_REASON = '已从用例重组记录（record.preconditions）提取如下已知前置；当前简报未提取产品目录前置，仍须按预选摘录与 cmd-lookup.ts 查询确认其他前置条件。';
 export const PREREQ_STATES_UNREADABLE_REASON =
-  '读不到重组记录的 sources.states（预期是数组）；不能据此断定没有前置。请核对重组返回的记录形状后再开编写。';
-export const RECOMPOSE_STATES_ORIGIN = 'record.sources.states' as const;
+  '读不到重组记录的 preconditions（预期是数组）；不能据此断定没有前置。请核对重组返回的记录形状后再开编写。';
+export const RECOMPOSE_STATES_ORIGIN = 'record.preconditions' as const;
 
 export function formatRecomposeUnknown(u: unknown): string {
   if (typeof u === 'string') return u;
@@ -607,8 +609,9 @@ const KNOWN_TOP_KEYS = new Set([
 export function extractOriginalAtoms(item: unknown): CompileBriefAtom[] {
   if (!isRecord(item) || !isRecord(item.fields)) return [];
   const rec = recompositionRecordOf(item) ?? null;
-  if (rec && Array.isArray(rec.atoms)) {
-    return rec.atoms.filter(isRecord).map((atom, i) => ({
+  const sourceAtoms = rec && isRecord(rec.traceability) && Array.isArray(rec.traceability.source_atoms) ? rec.traceability.source_atoms : [];
+  if (sourceAtoms.length) {
+    return sourceAtoms.filter(isRecord).map((atom, i) => ({
       atom_id: typeof atom.id === 'string' ? atom.id : typeof atom.atom_id === 'string' ? atom.atom_id : `atom_${i + 1}`,
       kind: typeof atom.kind === 'string' ? atom.kind : 'action',
       text: typeof atom.text === 'string' ? atom.text : typeof atom.content === 'string' ? atom.content : '',
@@ -659,31 +662,36 @@ export function buildCompileBrief(input: BuildCompileBriefInput): CompileBriefV1
     return { path, where: '锁定知识树引用', included, node_block: included ? blockLines : [] };
   });
 
-  const ledgers = isRecord(record.ledgers) ? record.ledgers : {};
+  const actions = isRecord(record.test_inputs) && Array.isArray(record.test_inputs.actions) ? record.test_inputs.actions : [];
   const equivalenceNotes: string[] = [];
-  for (const row of Array.isArray(ledgers.adapted) ? ledgers.adapted : []) {
-    if (isRecord(row) && typeof row.equivalence_reason === 'string' && row.equivalence_reason.trim()) {
+  for (const action of actions) {
+    const row = isRecord(action) && isRecord(action.adaptation) ? action.adaptation : null;
+    if (row && typeof row.equivalence_reason === 'string' && row.equivalence_reason.trim()) {
       equivalenceNotes.push(row.equivalence_reason.trim());
     }
   }
-  const unresolvedUnknowns = Array.isArray(record.unknowns)
-    ? record.unknowns
+  const unresolvedUnknowns = Array.isArray(record.open_issues)
+    ? record.open_issues
         .map(formatRecomposeUnknown)
         .filter((s) => s.length > 0)
     : [];
 
-  const expectationSlots = (Array.isArray(record.expectation_slots) ? record.expectation_slots : [])
+  const sourceAtoms = isRecord(record.traceability) && Array.isArray(record.traceability.source_atoms) ? record.traceability.source_atoms.filter(isRecord) : [];
+  const rawSlots = isRecord(record.expected_results) && Array.isArray(record.expected_results.slots) ? record.expected_results.slots : [];
+  const expectationSlots = rawSlots
     .filter(isRecord)
-    .filter((slot) => typeof slot.slot === 'string')
-    .map((slot) => ({
-      slot: String(slot.slot),
-      quote_ref: typeof slot.reference === 'string' ? slot.reference : '',
-      text: typeof slot.text === 'string' ? slot.text : '',
-    }));
+    .filter((slot) => typeof slot.slot_id === 'string')
+    .map((slot) => {
+      const atom = typeof slot.atom_id === 'string' ? sourceAtoms.find((a) => a.id === slot.atom_id) : undefined;
+      return {
+        slot: String(slot.slot_id),
+        quote_ref: typeof atom?.quote_ref === 'string' ? atom.quote_ref : typeof slot.reference === 'string' ? slot.reference : '',
+        text: typeof atom?.text === 'string' ? atom.text : typeof slot.text === 'string' ? slot.text : '',
+      };
+    });
 
-  const sources = isRecord(record.sources) ? record.sources : null;
-  const statesReadable = sources !== null && Array.isArray(sources.states);
-  const statesSource: unknown[] = sources !== null && Array.isArray(sources.states) ? sources.states : [];
+  const statesReadable = Array.isArray(record.preconditions);
+  const statesSource: unknown[] = Array.isArray(record.preconditions) ? record.preconditions : [];
   const fromRecomposeStates: Array<{
     atom: string;
     reason: string;
@@ -693,18 +701,18 @@ export function buildCompileBrief(input: BuildCompileBriefInput): CompileBriefV1
   }> = [];
   let userRulings: Array<{ source: string; target: string; ruling: string }> = [];
   for (const st of statesSource.filter(isRecord)) {
-    const atom = typeof st.atom === 'string' ? st.atom : '';
-    const reason = typeof st.reason === 'string' ? st.reason : '';
-    const state = typeof st.state === 'string' ? st.state : '';
-    const prereqs = Array.isArray(st.prerequisites) ? st.prerequisites.filter((p): p is string => typeof p === 'string' && p.length > 0) : [];
-    if (state === 'missing_prerequisite' || prereqs.length > 0) {
+    const atom = typeof st.atom_id === 'string' ? st.atom_id : '';
+    const reason = typeof st.summary === 'string' ? st.summary : '';
+    const state = typeof st.adjudication_state === 'string' ? st.adjudication_state : '';
+    const prereqs = Array.isArray(st.source_refs) ? st.source_refs.filter((p): p is string => typeof p === 'string' && p.length > 0) : [];
+    if (state === 'missing_prerequisite' || st.status === 'missing' || prereqs.length > 0) {
       fromRecomposeStates.push({ atom, reason, prerequisites: prereqs, state, origin: RECOMPOSE_STATES_ORIGIN });
     }
     if (state === 'settled' && reason.startsWith('使用者决定：')) {
       userRulings.push({ source: RECOMPOSE_STATES_ORIGIN, target: atom, ruling: reason });
     }
   }
-  userRulings = mergeScopeRulings(userRulings, input.scopeRulings ?? [], new Set([input.item.id, fields.autoid, isRecord(record?.case) ? record.case.id : undefined]), input.scopeRulingsSource ?? SCOPE_RULINGS_ORIGIN);
+  userRulings = mergeScopeRulings(userRulings, input.scopeRulings ?? [], new Set([input.item.id, fields.autoid, isRecord(record?.test_case_identifier) ? record.test_case_identifier.id : undefined]), input.scopeRulingsSource ?? SCOPE_RULINGS_ORIGIN);
   const prerequisitesBlock: CompileBriefV1['materials']['prerequisites'] = !statesReadable
     ? {
         status: 'recompose_states_unreadable',
@@ -741,7 +749,7 @@ export function buildCompileBrief(input: BuildCompileBriefInput): CompileBriefV1
     directives.push(`机械规则错码 ${repeatedGateCodes.join('、')} 连续多轮未受理，须对照路径与字段要求逐项消除。`);
   }
 
-  const caseId = record && isRecord(record.case) && typeof record.case.id === 'string' ? record.case.id : '';
+  const caseId = record && isRecord(record.test_case_identifier) && typeof record.test_case_identifier.id === 'string' ? record.test_case_identifier.id : '';
   const autoid = typeof fields.autoid === 'string' ? fields.autoid : String(input.item.id ?? '');
   const bedName = input.bedFacts?.bed ?? null;
 
@@ -932,7 +940,7 @@ export function validateCompileBrief(value: unknown, expectedItem?: unknown): { 
     const hasCatalog = Array.isArray(prereqs.from_product_catalog) && prereqs.from_product_catalog.length > 0;
     if (!hasRecomp && !hasCatalog) {
       if (prereqs.status === 'recompose_states_unreadable') {
-        if (prereqs.manual_scan_required !== true || typeof prereqs.scan_reason !== 'string' || !prereqs.scan_reason.includes('sources.states')) problems.push('读不到 sources.states 时 prerequisites.status 必须为 recompose_states_unreadable，且 scan_reason 须写明该路径');
+        if (prereqs.manual_scan_required !== true || typeof prereqs.scan_reason !== 'string' || !prereqs.scan_reason.includes('preconditions')) problems.push('读不到 preconditions 时 prerequisites.status 必须为 recompose_states_unreadable，且 scan_reason 须写明该路径');
       } else if (prereqs.status !== 'none_declared_or_found_in_recompose' || prereqs.manual_scan_required !== true) problems.push('前置为空时 prerequisites.status 必须为 none_declared_or_found_in_recompose 且 manual_scan_required === true');
     }
     if (hasRecomp && !hasCatalog && (prereqs.status !== 'partial_recompose_only' || prereqs.manual_scan_required !== true)) problems.push('仅重组前置要求 partial_recompose_only 且仍须核对手册');

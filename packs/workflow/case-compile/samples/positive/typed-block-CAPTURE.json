@@ -184,7 +184,7 @@
   },
   "expect": [
     {
-      "verdict": "support",
+      "verdict": "pass",
       "item": "synthetic-case",
       "tier": "blocking"
     }

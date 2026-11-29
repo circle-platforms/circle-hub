@@ -530,7 +530,7 @@
   },
   "expect": [
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "case-compile.address_off_bed",
       "item": "doc-1:c-1",
       "tier": "blocking"

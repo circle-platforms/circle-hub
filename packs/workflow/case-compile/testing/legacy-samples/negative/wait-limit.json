@@ -530,7 +530,7 @@
   },
   "expect": [
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "case-compile.wait_value",
       "item": "doc-1:c-1",
       "tier": "blocking"

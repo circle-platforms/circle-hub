@@ -6,7 +6,7 @@ for(const cause of ['uncertified','undeclared','unmatched']) {
   test(`C4.3 completed ownership diagnostics name an executable step for ${cause}`,async t=>{
     const c=await setupOwned({certified:cause!=='uncertified',declared:cause!=='undeclared',word:cause==='unmatched'?'none':'staging_directory',reason:cause==='unmatched'?'no_report':null});t.after(()=>c.close());
     const first=await c.service.dispatch(c.admin,c.run,c.executor.id);const report=await c.report(first.result!);
-    assert.equal(report.rows[0].dynamic_terminal,'no_verdict');
+    assert.equal(report.rows[0].verdict,'inconc');
     if(cause==='uncertified'){
       assert.equal(report.ownership.matched,true);
       assert.equal(report.rows[0].unmet_premises.find((row:{premise:string})=>row.premise==='result_ownership').premise,'result_ownership');

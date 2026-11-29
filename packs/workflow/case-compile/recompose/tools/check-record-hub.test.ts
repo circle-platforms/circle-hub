@@ -70,9 +70,9 @@ test('check-record reports what the Hub validation says, for each of a set of re
       { name: 'a missing method without a way out, and a missing slot without a proposal', files: ([a, b]) => [{ item: a.id, method: { kind: 'missing', text: '无', sources: [], basis: '无' } }, { item: b.id, method: method(b), slots: [{ atom: b.fields.atoms[1].id, knowledge_location: 'genuinely_missing', evidence: [], proposal: null }] }] },
       { name: 'a parameter change the catalog allows, and a command that was dropped', files: ([a, b]) => [{ item: a.id, method: method(a), adapted: [adapted('a1', ['widget health interval pool1 6'], tree('widget/health/interval'))] }, { item: b.id, method: method(b), adapted: [adapted('a1', [], tree('widget/pool/add'), 'structural_completion')] }] },
       { name: 'a value outside the declared range, and a command the tree does not have', files: ([a, b]) => [{ item: a.id, method: method(a), adapted: [adapted('a1', ['widget health interval pool1 999'], tree('widget/health/interval'))] }, { item: b.id, method: method(b), adapted: [adapted('a1', ['gadget frobnicate x'], tree('widget/pool/add'))] }] },
-      { name: 'a placeholder left in a command, and a prerequisite the model found', files: ([a, b]) => [{ item: a.id, method: method(a), adapted: [adapted('a1', ['widget health interval <arg1:string> 5'], tree('widget/health/interval'))] }, { item: b.id, method: method(b), states: [{ atom: 'a1', state: 'missing_prerequisite', reason: '功能默认关闭', prerequisites: ['先打开功能'] }] }] },
-      { name: 'a value outside the closed set of the record shape, and a conflict nobody signed', refusedByStructure: true, files: ([a, b]) => [{ item: a.id, method: method(a), slots: [{ atom: a.fields.atoms[1].id, knowledge_location: 'unspecified', evidence: [], proposal: null }] }, { item: b.id, method: method(b), states: [{ atom: 'a1', state: 'conflict', reason: '合成冲突', conflicts: ['x', 'y'], conflict_field: 'f' }], unknowns: [gap] }] },
-      { name: 'a rewritten step without its reason, and a gap row with a field the shape does not have', refusedByStructure: true, files: ([a, b]) => [{ item: a.id, method: method(a), adapted: [{ atom: 'a1', action: 'parameter_change', text: '改参数', commands: ['widget health interval pool1 6'], equivalence_refs: [tree('widget/health/interval')] }] }, { item: b.id, method: method(b), unknowns: [{ ...gap, owner: '重组模型' }] }] },
+      { name: 'a placeholder left in a command, and a prerequisite the model found', files: ([a, b]) => [{ item: a.id, method: method(a), adapted: [adapted('a1', ['widget health interval <arg1:string> 5'], tree('widget/health/interval'))] }, { item: b.id, method: method(b), preconditions: [{ atom_id: 'a1', adjudication_state: 'missing_prerequisite', summary: '功能默认关闭', source_refs: ['先打开功能'] }] }] },
+      { name: 'a value outside the closed set of the record shape, and a conflict nobody signed', refusedByStructure: true, files: ([a, b]) => [{ item: a.id, method: method(a), slots: [{ atom_id: a.fields.atoms[1].id, knowledge_location: 'unspecified', evidence_refs: [], proposal: null }] }, { item: b.id, method: method(b), preconditions: [{ atom_id: 'a1', adjudication_state: 'conflict', summary: '合成冲突', conflicts: ['x', 'y'], conflict_field: 'f' }], open_issues: [gap] }] },
+      { name: 'a rewritten step without its reason, and a gap row with a field the shape does not have', refusedByStructure: true, files: ([a, b]) => [{ item: a.id, method: method(a), adapted: [{ atom: 'a1', action: 'parameter_change', text: '改参数', commands: ['widget health interval pool1 6'], equivalence_refs: [tree('widget/health/interval')] }] }, { item: b.id, method: method(b), open_issues: [{ ...gap, owner: '重组模型' }] }] },
     ];
 
     const exercised = new Set<string>();
@@ -105,7 +105,7 @@ test('check-record reports what the Hub validation says, for each of a set of re
       await rm(dir, { recursive: true, force: true });
     }
     for (const row of sealed) {
-      assert.equal(row.hub, 'support', row.name);
+      assert.equal(row.hub, 'pass', row.name);
       assert.ok(row.local?.includes('full_set'), row.name);
     }
     for (const code of ['missing_input', 'recompose.missing_without_exit', 'recompose.command_syntax', 'recompose.atom_dropped', 'recompose.candidate_signed', SCHEMA])

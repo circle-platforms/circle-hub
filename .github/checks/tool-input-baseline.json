@@ -1,6 +1,9 @@
 {
   "list_task_packs": {
     "fields": {
+      "booking": "object",
+      "booking.run": "string",
+      "booking.workflow": "string",
       "kind": "string",
       "pack_id": "string",
       "offset": "integer"
@@ -103,6 +106,20 @@
   },
   "get_nodes": {
     "fields": {
+      "observability": "any",
+      "observability.anyOf[0]": "object",
+      "observability.anyOf[0].calls": "object",
+      "observability.anyOf[0].calls.user": "string",
+      "observability.anyOf[0].calls.session": "string",
+      "observability.anyOf[0].calls.tool": "string",
+      "observability.anyOf[0].calls.run": "string",
+      "observability.anyOf[0].calls.trace": "string",
+      "observability.anyOf[0].calls.from": "string",
+      "observability.anyOf[0].calls.to": "string",
+      "observability.anyOf[0].calls.cursor": "string",
+      "observability.anyOf[0].calls.limit": "integer",
+      "observability.anyOf[1]": "object",
+      "observability.anyOf[1].trace": "string",
       "memory": "object",
       "memory.scope": "string",
       "memory.document": "string",
@@ -178,13 +195,13 @@
       "items[].oneOf[1].reason": "string",
       "cross_item": "array",
       "cross_item[].oneOf[0]": "object",
-      "cross_item[].oneOf[0].nature": "string",
+      "cross_item[].oneOf[0].epistemic": "string",
       "cross_item[].oneOf[0].statement": "string",
       "cross_item[].oneOf[0].grounds": "array",
       "cross_item[].oneOf[0].code": "string",
       "cross_item[].oneOf[0].rank": "string",
       "cross_item[].oneOf[1]": "object",
-      "cross_item[].oneOf[1].nature": "string",
+      "cross_item[].oneOf[1].epistemic": "string",
       "cross_item[].oneOf[1].statement": "string",
       "cross_item[].oneOf[1].grounds": "array",
       "cross_item[].oneOf[1].premises": "array",

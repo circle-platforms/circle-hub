@@ -96,9 +96,10 @@ function extractItemSteps(raw: Record<string, unknown>): Array<{ stepIndex: numb
   const recomposition = recompositionRecordOf(raw) ?? null;
 
   const adaptedCmds: string[] = [];
-  if (recomposition && isRecord(recomposition.ledgers) && Array.isArray(recomposition.ledgers.adapted)) {
-    for (const row of recomposition.ledgers.adapted) {
-      if (isRecord(row) && Array.isArray(row.commands)) {
+  if (recomposition && isRecord(recomposition.test_inputs) && Array.isArray(recomposition.test_inputs.actions)) {
+    for (const action of recomposition.test_inputs.actions) {
+      const row = isRecord(action) && isRecord(action.adaptation) ? action.adaptation : null;
+      if (row && Array.isArray(row.commands)) {
         for (const cmd of row.commands) {
           if (typeof cmd === 'string' && cmd.trim()) adaptedCmds.push(cmd.trim());
         }
@@ -120,8 +121,11 @@ function extractItemSteps(raw: Record<string, unknown>): Array<{ stepIndex: numb
     }));
   }
 
-  if (recomposition && Array.isArray(recomposition.atoms)) {
-    const actionAtoms = recomposition.atoms
+  const sourceAtoms = recomposition && isRecord(recomposition.traceability) && Array.isArray(recomposition.traceability.source_atoms)
+    ? recomposition.traceability.source_atoms
+    : [];
+  if (sourceAtoms.length > 0) {
+    const actionAtoms = sourceAtoms
       .filter(isRecord)
       .filter((a) => a.kind === 'action' && typeof a.text === 'string' && a.text.trim())
       .map((a) => String(a.text).trim());

@@ -180,10 +180,11 @@
               "verdict": {
                 "type": "string",
                 "enum": [
-                  "support",
-                  "refute",
-                  "unknown",
-                  "abstain"
+                  "none",
+                  "pass",
+                  "inconc",
+                  "fail",
+                  "error"
                 ]
               },
               "code": {
@@ -191,7 +192,7 @@
                 "type": "string"
               },
               "reason": {
-                "description": "why the verdict is unknown: check error, timeout, missing input (V01 R[2])",
+                "description": "why the verdict is inconc, error, or none (V01 R[2])",
                 "type": "string",
                 "enum": [
                   "no_check",
@@ -228,12 +229,11 @@
           "qualifier": {
             "type": "object",
             "properties": {
-              "nature": {
+              "epistemic": {
                 "type": "string",
                 "enum": [
-                  "fact",
-                  "judgment",
-                  "unknown"
+                  "verified",
+                  "model_judgment"
                 ]
               },
               "provenance": {
@@ -342,7 +342,7 @@
               }
             },
             "required": [
-              "nature",
+              "epistemic",
               "provenance",
               "marks"
             ],
@@ -529,10 +529,11 @@
               "verdict": {
                 "type": "string",
                 "enum": [
-                  "support",
-                  "refute",
-                  "unknown",
-                  "abstain"
+                  "none",
+                  "pass",
+                  "inconc",
+                  "fail",
+                  "error"
                 ]
               },
               "code": {
@@ -540,7 +541,7 @@
                 "type": "string"
               },
               "reason": {
-                "description": "why the verdict is unknown: check error, timeout, missing input (V01 R[2])",
+                "description": "why the verdict is inconc, error, or none (V01 R[2])",
                 "type": "string",
                 "enum": [
                   "no_check",
@@ -577,12 +578,11 @@
           "qualifier": {
             "type": "object",
             "properties": {
-              "nature": {
+              "epistemic": {
                 "type": "string",
                 "enum": [
-                  "fact",
-                  "judgment",
-                  "unknown"
+                  "verified",
+                  "model_judgment"
                 ]
               },
               "provenance": {
@@ -691,7 +691,7 @@
               }
             },
             "required": [
-              "nature",
+              "epistemic",
               "provenance",
               "marks"
             ],
@@ -877,10 +877,11 @@
               "verdict": {
                 "type": "string",
                 "enum": [
-                  "support",
-                  "refute",
-                  "unknown",
-                  "abstain"
+                  "none",
+                  "pass",
+                  "inconc",
+                  "fail",
+                  "error"
                 ]
               },
               "code": {
@@ -888,7 +889,7 @@
                 "type": "string"
               },
               "reason": {
-                "description": "why the verdict is unknown: check error, timeout, missing input (V01 R[2])",
+                "description": "why the verdict is inconc, error, or none (V01 R[2])",
                 "type": "string",
                 "enum": [
                   "no_check",
@@ -925,12 +926,11 @@
           "qualifier": {
             "type": "object",
             "properties": {
-              "nature": {
+              "epistemic": {
                 "type": "string",
                 "enum": [
-                  "fact",
-                  "judgment",
-                  "unknown"
+                  "verified",
+                  "model_judgment"
                 ]
               },
               "provenance": {
@@ -1039,7 +1039,7 @@
               }
             },
             "required": [
-              "nature",
+              "epistemic",
               "provenance",
               "marks"
             ],
@@ -1225,10 +1225,11 @@
               "verdict": {
                 "type": "string",
                 "enum": [
-                  "support",
-                  "refute",
-                  "unknown",
-                  "abstain"
+                  "none",
+                  "pass",
+                  "inconc",
+                  "fail",
+                  "error"
                 ]
               },
               "code": {
@@ -1236,7 +1237,7 @@
                 "type": "string"
               },
               "reason": {
-                "description": "why the verdict is unknown: check error, timeout, missing input (V01 R[2])",
+                "description": "why the verdict is inconc, error, or none (V01 R[2])",
                 "type": "string",
                 "enum": [
                   "no_check",
@@ -1273,12 +1274,11 @@
           "qualifier": {
             "type": "object",
             "properties": {
-              "nature": {
+              "epistemic": {
                 "type": "string",
                 "enum": [
-                  "fact",
-                  "judgment",
-                  "unknown"
+                  "verified",
+                  "model_judgment"
                 ]
               },
               "provenance": {
@@ -1387,7 +1387,7 @@
               }
             },
             "required": [
-              "nature",
+              "epistemic",
               "provenance",
               "marks"
             ],

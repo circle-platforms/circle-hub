@@ -100,7 +100,7 @@ describe('help check', () => {
   it('supports the item the projection made, from the frozen group alone', () => {
     const out = project(input({ ...ASK, mode: 'level-b' }, [mine('bed/bed-a/afamx0')])) as { items: Array<Record<string, unknown>>; groups: unknown[] };
     const outcomes = bedOutcomes(subjectOf(out));
-    assert.deepEqual(outcomes.map((o) => o.verdict), ['support']);
+    assert.deepEqual(outcomes.map((o) => o.verdict), ['pass']);
   });
 
   it('refutes an item whose line, key or level is not the frozen question', () => {
@@ -108,7 +108,7 @@ describe('help check', () => {
     for (const [field, value] of [['line', 'widget set demo 2'], ['key', 'bed/bed-a/client0'], ['mode', 'level-b'], ['device', 'client0']] as const) {
       const tampered = { items: [{ ...out.items[0], fields: { ...out.items[0]!.fields, [field]: value } }], context: { groups: out.groups } };
       const outcomes = bedOutcomes(tampered);
-      assert.equal(outcomes[0]!.verdict, 'refute', field);
+      assert.equal(outcomes[0]!.verdict, 'fail', field);
       assert.equal(outcomes[0]!.code, 'test-bed.help_mismatch', field);
     }
   });
@@ -117,7 +117,7 @@ describe('help check', () => {
     const out = project(input(ASK, [mine('bed/bed-a/afamx0')])) as unknown as { items: unknown[]; groups: Array<{ leases: { entries: Row[] } }> };
     out.groups[0]!.leases.entries = [theirs('bed/bed-a/afamx0')];
     const outcomes = bedOutcomes(subjectOf(out));
-    assert.equal(outcomes[0]!.verdict, 'refute');
+    assert.equal(outcomes[0]!.verdict, 'fail');
     assert.equal(outcomes[0]!.code, 'test-bed.help_mismatch');
   });
 });

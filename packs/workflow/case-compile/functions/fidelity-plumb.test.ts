@@ -84,13 +84,18 @@ async function setupWorkspace(caseCount = 1) {
         title: `用例 ${i}`,
         recomposition: {
           record: {
-            schema: 'recompose-record@1',
-            contract: { intent: { text: `意图 ${i}` } },
-            atoms: [
-              { id: '1', kind: 'action', text: '配置接口 eth0 地址 192.0.2.10/24' },
-              { id: '2', kind: 'action', text: '启用接口 eth0' },
-            ],
-            ledgers: { original: [], adapted: [], rebindings: [] },
+            schema: 'recompose-record@2',
+            test_case_identifier: { id: `C${i}` },
+            test_objective: { text: `意图 ${i}`, verbatim: true },
+            traceability: {
+              source_atoms: [
+                { id: '1', kind: 'action', text: '配置接口 eth0 地址 192.0.2.10/24' },
+                { id: '2', kind: 'action', text: '启用接口 eth0' },
+              ],
+            },
+            preconditions: [],
+            test_inputs: { actions: [] },
+            open_issues: [],
           },
         },
       },
@@ -234,15 +239,19 @@ async function addCase(w: { runPath: string; plans: string }, base: string, comm
       title: `用例 ${base}`,
       recomposition: {
         record: {
-          schema: 'recompose-record@1',
-          contract: { intent: { text: '验证超长名字可配置并可查询' } },
-          atoms: [
-            { id: '1', kind: 'action', text: '配置超长名字' },
-            { id: '2', kind: 'action', text: '启用签名功能' },
-            { id: '3', kind: 'action', text: '客户端带验证查询' },
-          ],
-          ledgers: { original: [], adapted: [], rebindings: [] },
-          sources: { states: [{ atom: '2', state: 'missing_prerequisite', prerequisites: ['feature on（手册原话：该功能默认是禁用的）', 'widget signing on 启用签名功能'], reason: '功能默认禁用，签名功能须单独开启' }] },
+          schema: 'recompose-record@2',
+          test_case_identifier: { id: base },
+          test_objective: { text: '验证超长名字可配置并可查询', verbatim: true },
+          traceability: {
+            source_atoms: [
+              { id: '1', kind: 'action', text: '配置超长名字' },
+              { id: '2', kind: 'action', text: '启用签名功能' },
+              { id: '3', kind: 'action', text: '客户端带验证查询' },
+            ],
+          },
+          test_inputs: { actions: [] },
+          preconditions: [{ id: 'pre-2', atom_id: '2', status: 'missing', adjudication_state: 'missing_prerequisite', source_refs: ['feature on（手册原话：该功能默认是禁用的）', 'widget signing on 启用签名功能'], summary: '功能默认禁用，签名功能须单独开启' }],
+          open_issues: [],
         },
       },
     },
@@ -575,7 +584,7 @@ test('--judge jev: earlier steps are cut only past the Jev budget, where Plumb h
     // Three author steps of about a thousand tokens each: the third has two thousand tokens of earlier steps before it.
     await addCase(w, 'long', ['cmd show 1', 'cmd show 2', 'cmd show 3']);
     const run = JSON.parse(await readFile(w.runPath, 'utf8'));
-    const atoms = run.items.find((item: { id: string }) => item.id === 'doc:long').fields.recomposition.record.atoms as Array<{ text: string }>;
+    const atoms = run.items.find((item: { id: string }) => item.id === 'doc:long').fields.recomposition.record.traceability.source_atoms as Array<{ text: string }>;
     for (const [k, atom] of atoms.entries()) atom.text = `${'步骤说明'.repeat(250)}（第${k + 1}步）`;
     await writeFile(w.runPath, JSON.stringify(run));
 

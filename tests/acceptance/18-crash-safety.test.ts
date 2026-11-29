@@ -93,10 +93,10 @@ export default function project(input: unknown): unknown {
 export default function (input: any) {
   const items = input?.subject?.items ?? [];
   if (items.some((it: any) => it.id === 'sample:neg')) {
-    return [{ verdict: 'refute', code: 'crash-review.fail', statement: '样例反驳', grounds: [], tier: 'blocking', item: 'sample:neg' }];
+    return [{ verdict: 'fail', code: 'crash-review.fail', statement: '样例反驳', grounds: [], tier: 'blocking', item: 'sample:neg' }];
   }
   if (items.some((it: any) => it.id === 'sample:pos')) {
-    return [{ verdict: 'support', statement: '样例支持', grounds: [], tier: 'blocking', item: 'sample:pos' }];
+    return [{ verdict: 'pass', statement: '样例支持', grounds: [], tier: 'blocking', item: 'sample:pos' }];
   }
   // Running on actual run evaluation: kill child process mid-function
   process.kill(process.pid, 'SIGKILL');
@@ -109,7 +109,7 @@ export default function (input: any) {
     source: 'author',
     check: 'crash_func',
     subject: { items: [{ id: 'sample:pos' }] },
-    expect: [{ verdict: 'support', item: 'sample:pos', tier: 'blocking' }],
+    expect: [{ verdict: 'pass', item: 'sample:pos', tier: 'blocking' }],
   };
 
   desc.files['samples/negative/crash-bad.json'] = {
@@ -117,7 +117,7 @@ export default function (input: any) {
     source: 'author',
     check: 'crash_func',
     subject: { items: [{ id: 'sample:neg' }] },
-    expect: [{ verdict: 'refute', code: 'crash-review.fail', item: 'sample:neg', tier: 'blocking' }],
+    expect: [{ verdict: 'fail', code: 'crash-review.fail', item: 'sample:neg', tier: 'blocking' }],
   };
 
   await writePack(packDir, desc);
@@ -170,14 +170,15 @@ describe('scenario 18: crash safety when sandbox child process is killed mid-fun
     const result = resultOf(answer);
     assert.ok(result.run === run.run);
 
-    // Each item's requirement layer records an unsettled terminal (unchecked/incomplete) with reason 'check_error'
+    // Each item's requirement layer records an unsettled verdict ('error') with reason 'check_error'
     const reqResult = requirementOf(result, run.items[0].id, 'crash_req');
     assert.ok(reqResult, 'requirement result must be present');
     const staticLayer = reqResult.layers.find((l) => l.layer === 'static');
     assert.ok(staticLayer, 'static layer must be present');
-    assert.ok(
-      staticLayer.terminal === 'unchecked' || staticLayer.terminal === 'incomplete',
-      `terminal should be unchecked or incomplete, got: ${staticLayer.terminal}`,
+    assert.equal(
+      staticLayer.verdict,
+      'error',
+      `verdict should be error, got: ${staticLayer.verdict}`,
     );
     assert.equal(staticLayer.reason, 'check_error');
 

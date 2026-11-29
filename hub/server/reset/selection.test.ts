@@ -182,7 +182,7 @@ test('memory content is knowledge while directory grants, memory grants and quot
 test('current feeding claims validate their exact nested schema instead of matching a run field', () => {
   const claim = (feeding: unknown) => ({ statement: { text: '合成声明', data: { feeding, run: 'run_' + '0'.repeat(26) } },
     grounds: [], warrant: { producer: 'function', id: 'synthetic@1', independence: 'judge_not_author' },
-    qualifier: { nature: 'fact', provenance: 'projected', basis_rank: 'rule_over_observation', marks: [] },
+    qualifier: { epistemic: 'verified', provenance: 'projected', basis_rank: 'rule_over_observation', marks: [] },
     validity: { status: 'valid', bound: [], premises: [] } });
   assert.equal(classifyCurrentRecord(record(1, 'claim', 'claim@1', claim({ schema: 'usage@1', object: hash(20), run: 'run_' + '0'.repeat(26), line: null, at }))), 'history');
   assert.equal(classifyCurrentRecord(record(2, 'claim', 'claim@1', claim({ schema: 'fed-note@1', object: hash(20), product: null,

@@ -44,7 +44,7 @@ test('a projected empty scope does not fabricate a check error', () => {
   const result = projectItems({ inputs: [{ slot: 'impact', sha256: SOURCE, model: view }, facetInput(view)] }) as { items: unknown[]; groups: unknown[] };
   const outcomes = checkOutcomes('in_scope', { items: result.items, note: result.groups[0] });
   assert.equal(outcomes.length, 1, JSON.stringify(outcomes));
-  assert.equal(outcomes[0].verdict, 'support');
+  assert.equal(outcomes[0].verdict, 'pass');
   assert.match(outcomes[0].statement, /回归范围是空的/);
 });
 
@@ -103,41 +103,41 @@ test('the checks say the unknown cases with the next step and support no complet
   const uncovered = outcomesOf(out, 'uncovered_changes');
   const said = uncovered.filter((outcome) => outcome.data?.unknown_entries === 3);
   assert.equal(said.length, 1, JSON.stringify(uncovered));
-  assert.deepEqual([said[0].verdict, said[0].reason, said[0].tier], ['unknown', 'missing_input', 'advisory']);
+  assert.deepEqual([said[0].verdict, said[0].reason, said[0].tier], ['inconc', 'missing_input', 'advisory']);
   assert.match(said[0].statement, /^后一构建有 3 个用例的命令归属未知/);
   assert.match(said[0].statement, /不是 0 个，也不算未归位/);
   assert.match(said[0].statement, /下一步照分面视图的说明补齐它们的命令归属，再重新开始运行/);
   assert.ok(said[0].statement.includes(unknownNote(3)));
   assert.match(said[0].missing ?? '', /^尚未取得本检查所需的事实：/);
   const bare = uncovered.find((outcome) => outcome.statement.includes('/commands/bare（新增）'))!;
-  assert.equal(bare.verdict, 'unknown');
+  assert.equal(bare.verdict, 'inconc');
   assert.match(bare.statement, /另有 3 个用例的命令归属未知，这条路径上可能有其中的用例/);
-  assert.ok(uncovered.filter((outcome) => outcome.verdict === 'support').every((outcome) => outcome.statement.startsWith('命令差共')), 'only the command diff is a fact');
-  assert.ok(uncovered.every((outcome) => outcome.verdict !== 'refute'), 'unknown is never a failure');
-  assert.deepEqual(outcomesOf(out, 'in_scope'), outcomesOf(projectView(review, facetInput(review)), 'in_scope'), 'the cases in scope stay supported');
+  assert.ok(uncovered.filter((outcome) => outcome.verdict === 'pass').every((outcome) => outcome.statement.startsWith('命令差共')), 'only the command diff is a fact');
+  assert.ok(uncovered.every((outcome) => outcome.verdict !== 'fail'), 'inconc is never a failure');
+  assert.deepEqual(outcomesOf(out, 'in_scope'), outcomesOf(projectView(review, facetInput(review)), 'in_scope'), 'the cases in scope stay passed');
 });
 
-test('every changed path covered is no longer a support while unknown cases could sit on one', () => {
+test('every changed path covered is no longer a pass while unknown cases could sit on one', () => {
   const covered = buildImpact([{ path: '/commands/show', change: 'modified', before: [{ name: 'show', help: '旧' }], after: [{ name: 'show', help: '新' }], to: [{ document: 'doc-1', node: 'n1', title: '查看', priority: 1 }] }]);
-  assert.ok(outcomesOf(projectView(covered, facetInput(covered)), 'uncovered_changes').some((outcome) => outcome.verdict === 'support' && outcome.statement.includes('都有用例')));
+  assert.ok(outcomesOf(projectView(covered, facetInput(covered)), 'uncovered_changes').some((outcome) => outcome.verdict === 'pass' && outcome.statement.includes('都有用例')));
   const open = outcomesOf(projectView(covered, facetInput(covered, 0, { unknown: 5 })), 'uncovered_changes');
   assert.ok(!open.some((outcome) => outcome.statement.includes('都有用例')), JSON.stringify(open));
-  assert.deepEqual(open.filter((outcome) => outcome.verdict === 'unknown').map((outcome) => outcome.data?.unknown_entries), [5]);
+  assert.deepEqual(open.filter((outcome) => outcome.verdict === 'inconc').map((outcome) => outcome.data?.unknown_entries), [5]);
 });
 
-test('an empty scope on a considered path is unknown in both checks and in the empty-scope warning', () => {
+test('an empty scope on a considered path is inconc in both checks and in the empty-scope warning', () => {
   const bare = buildImpact([{ path: '/commands/bare', change: 'added', after: [{ name: 'bare' }] }]);
-  assert.equal(outcomesOf(projectView(bare, facetInput(bare)), 'in_scope')[0].verdict, 'support');
+  assert.equal(outcomesOf(projectView(bare, facetInput(bare)), 'in_scope')[0].verdict, 'pass');
   const out = projectView(bare, facetInput(bare, 0, { unknown: 2 }));
   assert.deepEqual(out.items, []);
   const inScope = outcomesOf(out, 'in_scope');
-  assert.deepEqual(inScope.map((outcome) => [outcome.verdict, outcome.reason, outcome.data?.unknown_entries]), [['unknown', 'missing_input', 2]]);
+  assert.deepEqual(inScope.map((outcome) => [outcome.verdict, outcome.reason, outcome.data?.unknown_entries]), [['inconc', 'missing_input', 2]]);
   assert.match(inScope[0].statement, /^投影给出的回归范围里没有用例，但不能据此说回归范围是空的：后一构建有 2 个用例的命令归属未知/);
   const empty = out.warnings.find((warning) => warning.code === 'regression-scope.empty_scope')!;
   assert.equal(empty.message, '比较 Rel_W_1_0_1 与 Rel_W_1_0_2。变更路径上没有命令归属已知的后一构建用例。');
   const filtered = projectView(review, facetInput(review, 0, { unknown: 2 }), { priorities: [9] });
   assert.match(String(filtered.groups[0].message), /按优先级筛选后没有命令归属已知的用例留在回归范围内/);
-  assert.equal(outcomesOf(filtered, 'in_scope')[0].verdict, 'unknown');
+  assert.equal(outcomesOf(filtered, 'in_scope')[0].verdict, 'inconc');
 });
 
 test('unknown cases cannot change a scope without a considered path: the supports stay and the note still says them', () => {

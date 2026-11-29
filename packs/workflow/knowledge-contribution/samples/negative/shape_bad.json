@@ -23,7 +23,7 @@
   },
   "expect": [
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "core.structure.required_empty"
     }
   ]

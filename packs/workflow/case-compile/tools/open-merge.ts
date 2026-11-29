@@ -48,7 +48,7 @@ export function unsatisfied(envelope: Record<string, unknown>, except: string[] 
       items++;
       for (const req of Array.isArray(row.requirements) ? row.requirements.filter(isRecord) : []) {
         if (req.status === 'satisfied' || except.includes(String(req.requirement))) continue;
-        const said = (Array.isArray(req.claims) ? req.claims.filter(isRecord) : []).flatMap((c) => isRecord(c.statement) && typeof c.statement.text === 'string' && c.statement.verdict !== 'support' ? [c.statement.text] : []);
+        const said = (Array.isArray(req.claims) ? req.claims.filter(isRecord) : []).flatMap((c) => isRecord(c.statement) && typeof c.statement.text === 'string' && c.statement.verdict !== 'pass' ? [c.statement.text] : []);
         rows.push({ item: String(row.item), requirement: String(req.requirement), words: [...new Set(said)].slice(0, 3).join('；').slice(0, 900) || `状态 ${String(req.status ?? '没有结论')}` });
       }
     }

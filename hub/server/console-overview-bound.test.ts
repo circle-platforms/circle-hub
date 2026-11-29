@@ -73,7 +73,7 @@ test('the attention list puts the task that waits for someone first and says wha
 test('overview and runs pages use batch statistics, waiting-request batching, hasRoot, and latestAtByRun when provided', async () => {
   const items = Array.from({ length: RECENT }, (_, n) => ({ ...runRecord, run: `run_${String(n).padStart(26, '0')}`, started_at: new Date(NOW.getTime() - n * 60_000).toISOString() }));
   let batchStatsCalls = 0, batchWaitCalls = 0, latestCalls = 0, hasRootCalls = 0, buildCalls = 0, perRunCalls = 0;
-  const stats = items.map((_, i) => ({ result: i === 0 ? 'awaiting' as const : 'passed' as const, pending: i === 0 ? 1 : 0, checks: [], blockers: [] }));
+  const stats = items.map((_, i) => ({ phase: i === 0 ? 'awaiting' as const : 'completed' as const, ...(i === 0 ? {} : { disposition: 'accepted' as const }), summary: { verdict: i === 0 ? 'none' as const : 'pass' as const, counts: { none: 0, pass: i === 0 ? 0 : 1, inconc: 0, fail: 0, error: 0 }, confirmed: i !== 0, unconfirmed_judgments: 0 }, pending: i === 0 ? 1 : 0, checks: [], blockers: [] }));
   const baseCtx = {
     deps: {
       now: () => NOW,

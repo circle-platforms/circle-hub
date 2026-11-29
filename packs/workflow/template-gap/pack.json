@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "template-gap",
-  "version": "1.2.25",
+  "version": "1.2.26",
   "kind": "workflow",
   "title": "模板缺口检查",
   "description": "文档级核验模板 v3 全部 24 类，并从锁定构建的用例索引核验每个已解析命令的 9 类覆盖；缺输入写明补齐动作、对象和期限",
@@ -23,33 +23,33 @@
     },
     {
       "path": "examples/command_partial_shortfall.json",
-      "sha256": "c306efd92d3230b5e5ac6ea0bb1908b3f935944b72182e03c0fc5ebd22bf1adf",
-      "size": 87188
+      "sha256": "65096709dfe32998ff9132aee2a032fd433002666007e642fc39a4b1fd6427bf",
+      "size": 87184
     },
     {
       "path": "examples/command_partial_support.json",
-      "sha256": "9d7ef7fd6f9101bc93e337a66a1e7103d89e6f5d6fea2e2625b99ffef53a1908",
-      "size": 96624
+      "sha256": "64eb6f9e8e7967d609c7ef37e46bfa23775e471d73e995a0fbbdd3aa741a402b",
+      "size": 96617
     },
     {
       "path": "examples/command_unbound.json",
-      "sha256": "1207505ee62e42af937aa57aaff0eeb966916ad63c9f9020f9fbd55df457860b",
-      "size": 71015
+      "sha256": "c91eff1fa82476bb996b3b70405c17db4a4a0dc74509fcc3d82f2dc45ed1c904",
+      "size": 71011
     },
     {
       "path": "examples/command_unknown_commands.json",
-      "sha256": "5d77e2b755298e80a6b62a1c637e6bb0a39d398c9fd6615f8a1dc685cc6023c9",
-      "size": 94900
+      "sha256": "756168550b48cc359ecc6480562058c9df3b035514740e5cf41fd86497c37178",
+      "size": 94895
     },
     {
       "path": "examples/command_unknown_entries.json",
-      "sha256": "87d1caf01bd8d8b035150c970c0a73c95b5ba11f4b905ba545c4c6f1b7472345",
-      "size": 97004
+      "sha256": "00a18dc180093ae01b61f43765b86b7666e0cbb3083031cd0e9c5c724cc64618",
+      "size": 96997
     },
     {
       "path": "examples/command_unmatched.json",
-      "sha256": "5c08a7d85f4bb97b7fb973b6848e3b62644b3feea07e7e2a6f52597cacc8e019",
-      "size": 103270
+      "sha256": "cb9ffdc2436baaf4f2cd8fdabd849b7df9c0f057c3c53d4513a4078ce19bf345",
+      "size": 103263
     },
     {
       "path": "examples/synthetic-gap.km.json",
@@ -58,8 +58,8 @@
     },
     {
       "path": "examples/synthetic-gap.result.json",
-      "sha256": "26c4b2aa7eb0917b92c749c5592311baf156c450a2e31877c87f5b49db655a1e",
-      "size": 55595
+      "sha256": "93c043dc944a11479d12d7e364a5768dec98894b102ddbe7bb3d4335d2c66ddf",
+      "size": 55591
     },
     {
       "path": "functions/cases.ts",
@@ -83,8 +83,8 @@
     },
     {
       "path": "functions/command-check.ts",
-      "sha256": "18731e67de576822ae585e0e06cc5a90a56653d247e05dc4611f9a8b66113026",
-      "size": 13643
+      "sha256": "7ca23a160e34a2af14c97abeabba0b600d13c74c159e47e07aa85e54d4a70ccc",
+      "size": 13636
     },
     {
       "path": "functions/command-identity.ts",
@@ -108,8 +108,8 @@
     },
     {
       "path": "functions/coverage-check.ts",
-      "sha256": "0a1980a3d5f1b9ffb6be65690b55e4746e21c09b04345c83bc9c6400706018d2",
-      "size": 4810
+      "sha256": "df1ef990b575737e043d0782322d8466ab8e12a3191e674f3a5347746c9a7cc3",
+      "size": 4800
     },
     {
       "path": "functions/generated/vocabulary.ts",
@@ -138,8 +138,8 @@
     },
     {
       "path": "functions/tag-declarations.ts",
-      "sha256": "c34840304a43b6e0264f15fb6544162b70030feb996ac886e107059fd2182145",
-      "size": 2357
+      "sha256": "0f8a53a8faae3b1a519a7dadcb52437a43ec3de73a7bd5533950f701e913a299",
+      "size": 2350
     },
     {
       "path": "functions/tags.ts",
@@ -168,78 +168,78 @@
     },
     {
       "path": "samples/negative/command_absent.json",
-      "sha256": "e2b8fab56b7f1cb87510de16115406dfd69bab447dc7afb06e82c4015e5eb493",
-      "size": 3489
+      "sha256": "4116671cc120421217a6445ce772f158ba1201f60087b63e2e3ec34e816788b6",
+      "size": 3487
     },
     {
       "path": "samples/negative/command_none.json",
-      "sha256": "21dbf9451be3e9c09bdf7e1075d79d19871b862b8b4ad5afc28c19150da71f31",
-      "size": 11192
+      "sha256": "81a057217949743cd7db4e565a3990e7efb24e82aaade44bb4d77f2534c147f1",
+      "size": 11190
     },
     {
       "path": "samples/negative/command_rule_mismatch.json",
-      "sha256": "6ebabb920600afbc5d4d3aebe417344d6e928de616a6d6537129c1a3c44593ea",
-      "size": 14694
+      "sha256": "e0a8f4da9afe71f26104c41566c60ca5b9f2a1bfbea563cd850345edb21e1309",
+      "size": 14692
     },
     {
       "path": "samples/negative/command_shortfall.json",
-      "sha256": "a952b60967d7ca17e9c53f8b940c6f8ea9f613ad4e187ace892722159593e0f1",
-      "size": 14620
+      "sha256": "61b56f7de079a1c533b44d475ee8baea6ef78ebcf75704a04b9f96f794c0c6bc",
+      "size": 14618
     },
     {
       "path": "samples/negative/command_upload.json",
-      "sha256": "2a2fe39b179b7534bf91f0d5c1d2034c948ef2907c0ecb2ea16c261baf1c8a33",
-      "size": 14670
+      "sha256": "26ab587fc58e9973c4eb1600df497d0922795ce8af57cc74279180c1afc08a1d",
+      "size": 14668
     },
     {
       "path": "samples/negative/coverage-blank-reason.json",
-      "sha256": "33346f85ddf4f33204fbd1e3e5f1f8f3830034fae75b31c8e4bd6b2cafe9500c",
-      "size": 21632
+      "sha256": "27894564545f2e2eb1827da184a34b252ab8710ea327afc83375c845fee0c746",
+      "size": 21630
     },
     {
       "path": "samples/negative/coverage-nothing-covered.json",
-      "sha256": "5cf15689a1f13f8ac8206af6be0eeec382ef291de83d5dfd109aef9866741c0e",
-      "size": 2160
+      "sha256": "06b72d9ca9324e5fb04718791a6f8aa5be33a97061149e1bcdebb993b8442803",
+      "size": 2158
     },
     {
       "path": "samples/negative/coverage-one-missing.json",
-      "sha256": "c7f4b2848851cfdce376247abc80d34489fe38e8f4671e1af7fa92b9e063543b",
-      "size": 21563
+      "sha256": "b810de0280c5b1b9a7215dc38e995150a77126228dee4d7868672e8d039a745b",
+      "size": 21561
     },
     {
       "path": "samples/negative/coverage-other-category-missing.json",
-      "sha256": "dbc97459f20791d7979b211cacf42d1354b566c17282ee1b6adb2e892c953418",
-      "size": 21565
+      "sha256": "09234ad51969322384374e67aeae64c36b3e848e929f8fdb403e2db3749dfd0c",
+      "size": 21563
     },
     {
       "path": "samples/negative/tag-declaration.json",
-      "sha256": "e97b4ea0967e9a227b399efe14d4e6c763b275e84797da7c721ba7fa29b0be2b",
-      "size": 716
+      "sha256": "e99c1b2ecc0b39e2d28dbfd2aa211dc47d8dc1241466d54ef3e6c9f9de7cd1c2",
+      "size": 713
     },
     {
       "path": "samples/positive/command_all.json",
-      "sha256": "ec0c8cd71108fedfafda1ce8fd784d6d7c18bd0f8fa765ff4b6523ae4f0b8723",
-      "size": 14629
+      "sha256": "390c3ccf7c32ad0b6f1f3159875ea9213469121ebe7af1d3460aaf96b9f4ef99",
+      "size": 14626
     },
     {
       "path": "samples/positive/command_skip.json",
-      "sha256": "b255b493c9feb35dbf246045e7668a8144a28de30f18e7f771ec96f1acfb7c2c",
-      "size": 14677
+      "sha256": "360c691c5723de55db8b1e71e310cfbc10dba6aff777ee1d0e689572005a1ce4",
+      "size": 14674
     },
     {
       "path": "samples/positive/coverage-all-covered.json",
-      "sha256": "a0d023812c0272b753dd107daf0402d1cf7b165176a4f479ac28015b392009b2",
-      "size": 22394
+      "sha256": "22eeaba9b58adc931b589c206951196edff189f03c7f20c167be06af79469805",
+      "size": 22391
     },
     {
       "path": "samples/positive/coverage-skipped-with-reason.json",
-      "sha256": "83a73a295fc01249e824be6f3703a31cf947a9924880368c980ea7cf6d6077fc",
-      "size": 21631
+      "sha256": "32455c0664c1e4ab2545a6f5f9b25785fb5d1fc62c5d7e3fb9fecaa93d74e02b",
+      "size": 21628
     },
     {
       "path": "samples/positive/tag-declaration.json",
-      "sha256": "839f5bfd7b1137fdb102bc389983603783060711e920aa4d3d55b0935812e1ef",
-      "size": 537
+      "sha256": "411bdff1666befb2d935395b542573eccb03031f3a8f7a8f3762fa48f3d9e34a",
+      "size": 534
     },
     {
       "path": "slots.schema.json",

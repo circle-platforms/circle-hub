@@ -37,7 +37,7 @@ const requirements = {
     { key: 'structure', name: 'Structure', description: 'Case structure', target: 'item', required: true, done_rule: 'bookkeeping', layers: ['static'], accepted_producer: 'fact', checks: ['structure'], error_handling: [{ code: '*', action: 'reject' }] },
     {
       key: 'catalog', name: 'Catalog', description: 'Commands exist', target: 'item', required: true, done_rule: 'bookkeeping', layers: ['static'], accepted_producer: 'fact', checks: ['catalog'],
-      expected: { overrides: [{ when: { pointer: '/negative', equals: true }, outcome: 'refute', codes: ['core.catalog.param_out_of_range'] }] },
+      expected: { overrides: [{ when: { pointer: '/negative', equals: true }, outcome: 'fail', codes: ['core.catalog.param_out_of_range'] }] },
       error_handling: [{ code: 'core.catalog.not_member', action: 'repair', max_rounds: 2 }, { code: '*', action: 'unknown' }],
     },
     { key: 'findings', name: 'Findings', description: 'Judged findings', target: 'item', required: true, done_rule: 'bookkeeping', layers: ['static'], accepted_producer: 'independent_judgment', independent_of: 'predecessor', checks: [], error_handling: [] },
@@ -174,10 +174,13 @@ test('projection and expected-source functions exchange parsed models and extern
 });
 
 test('samples carry their source and what the check must say', () => {
-  const sample = { id: 'good_case', source: 'author', check: 'structure', subject: { items: [] }, expect: [{ verdict: 'support' }] };
+  const sample = { id: 'good_case', source: 'author', check: 'structure', subject: { items: [] }, expect: [{ verdict: 'pass' }] };
   assert.ok(PackSample.safeParse(sample).success);
   assert.ok(!PackSample.safeParse({ ...sample, source: 'someone' }).success);
   assert.ok(!PackSample.safeParse({ ...sample, expect: [{ verdict: 'maybe' }] }).success);
+  for (const retired of ['support', 'refute', 'unknown', 'abstain']) {
+    assert.ok(!PackSample.safeParse({ ...sample, expect: [{ verdict: retired }] }).success, retired);
+  }
 });
 
 test('every registered schema key is name@major', () => {

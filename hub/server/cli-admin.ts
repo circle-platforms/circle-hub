@@ -21,7 +21,8 @@ import { basename, isAbsolute, resolve } from 'node:path';
 import { isLeaseOp, labelOf, type BotSecretAction, type BotSecretSlot } from '../../contracts/generated/vocabulary.ts';
 import { HubConfigError, HubEnvironmentError } from '../config/index.ts';
 import { productionShareKey, isSha256, personalOwnerOf, type IssuedToken, type Page, type Principal, type RecordsKit, type SourceArtifact, type SourceArtifactBody, type StoredRecord, type User } from '../records/api.ts';
-import { parsePackRef } from '../runs/api.ts';
+import { parsePackRef, summarizeStored } from '../runs/api.ts';
+import { SHAPE_CHECKS, verifyShapes } from './records-shape.ts';
 import type { CliCommand, CliContext } from './api.ts';
 import { hintOf, messageOf } from './assemble/errors.ts';
 import { tokenBytes, type OperatorTokenStore } from './assemble/operator-token.ts';
@@ -427,10 +428,26 @@ export async function docCommand(session: Session, args: readonly string[]): Pro
   throw new UsageError(`doc 的子命令：${DOC_USAGE}`);
 }
 
+const RECORDS_USAGE='records verify [--kind <记录类型>] [--vault] | records verify --shape [--kind <run|submission|validation_result|claim|action|result_summary>] [--vault]';
+/** 升级后核对：升级前后改过用词的记录类型，经存储读出（旧记录在这里换算，决定 206），再按现行形状核对；只读，不输出正文。 */
+async function shapeCommand(session:Session,kind:string|undefined,vault:boolean):Promise<number>{
+  const known=SHAPE_CHECKS.map(check=>check.kind) as readonly string[];
+  if(kind!==undefined&&!known.includes(kind))throw new UsageError(`--shape 只核对这些记录类型：${known.join('、')}`);
+  const records=await session.records();
+  const report=await verifyShapes(records.store,{...(kind===undefined?{}:{kinds:[kind]}),recompute:(run,result)=>summarizeStored(records.store,run,result)});
+  for(const row of report.counts)session.out(`${row.kind}：读取 ${row.read}；换算 ${row.converted}；已是现行 ${row.current}；拒绝 ${row.refused}${row.outside?`；不在核对范围或读不到 ${row.outside}`:''}`);
+  for(const row of report.refusals)session.out(`拒绝：记录 ${row.id}；摘要 ${row.digest}；${row.kind}；${terminalSafe(row.reason)}`);
+  if(report.refused>report.refusals.length)session.out(`另有 ${report.refused-report.refusals.length} 条拒绝没有列出`);
+  if(report.refused){session.out(`形状核对没有通过：${report.refused} 条记录读不成现行形状；下一步：按上面的记录编号逐条核对（备份恢复，或把摘要交给维护者补换算规则），修好后重跑`);return 1;}
+  session.out('形状核对通过：核对过的记录都能读成现行形状；没有写入任何记录');
+  return vault?vaultVerification(session,records):0;
+}
+
 export async function recordsCommand(session:Session,args:readonly string[]):Promise<number> {
-  const [sub,...rest]=args;if(sub!=='verify')throw new UsageError('records verify [--kind <记录类型>] [--vault]');
-  const {values}=parse(rest,{kind:{type:'string'},as:{type:'string'},vault:{type:'boolean'}},0);
+  const [sub,...rest]=args;if(sub!=='verify')throw new UsageError(RECORDS_USAGE);
+  const {values}=parse(rest,{kind:{type:'string'},as:{type:'string'},vault:{type:'boolean'},shape:{type:'boolean'}},0);
   const viewer=await session.viewer(values.as);if(!isAdmin(viewer))throw new CliError('只有管理员能核对记录完整性');
+  if(values.shape)return shapeCommand(session,values.kind,values.vault===true);
   const kind=values.kind ?? 'action';if(!(RECORD_KINDS as readonly string[]).includes(kind))throw new UsageError('记录类型不在生成的协议词表里');
   const records=await session.records();let cursor:string|null=null,total=0,notes=0;
   do {
@@ -439,14 +456,16 @@ export async function recordsCommand(session:Session,args:readonly string[]):Pro
     cursor=page.next;
   }while(cursor);
   session.out(`已核对记录 ${total}；正文不是规范写法、内容与摘要一致 ${notes}`);
-  if(values.vault){
-    if(!records.vault.verify){session.out('密钥库核验未知：当前密钥库不支持只读逐条核验；下一步：安装支持核验的版本并停写后重试');return 1;}
-    let result;
-    try { result=await records.vault.verify(); } catch {session.out('密钥库核验未知：读取或解密核验未完成；下一步：停写并检查密钥来源和密钥库完整性后重试');return 1;}
-    session.out(`密钥库：已核验 ${result.checked} 条；异常 ${result.failed} 项`);
-    if(result.unknown){session.out('密钥库核验未知：没有可核对的密文条目或缺少必要事实；下一步：确认迁移源含密文条目和正确主密钥，停写后重试');return 1;}
-    if(result.failed){session.out('密钥库核验未通过；下一步：检查备份、密钥及密文条目，停写后重试');return 1;}
-  }
+  return values.vault?vaultVerification(session,records):0;
+}
+
+async function vaultVerification(session:Session,records:RecordsKit):Promise<number>{
+  if(!records.vault.verify){session.out('密钥库核验未知：当前密钥库不支持只读逐条核验；下一步：安装支持核验的版本并停写后重试');return 1;}
+  let result;
+  try { result=await records.vault.verify(); } catch {session.out('密钥库核验未知：读取或解密核验未完成；下一步：停写并检查密钥来源和密钥库完整性后重试');return 1;}
+  session.out(`密钥库：已核验 ${result.checked} 条；异常 ${result.failed} 项`);
+  if(result.unknown){session.out('密钥库核验未知：没有可核对的密文条目或缺少必要事实；下一步：确认迁移源含密文条目和正确主密钥，停写后重试');return 1;}
+  if(result.failed){session.out('密钥库核验未通过；下一步：检查备份、密钥及密文条目，停写后重试');return 1;}
   return 0;
 }
 

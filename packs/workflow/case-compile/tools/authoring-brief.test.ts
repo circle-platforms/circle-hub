@@ -63,15 +63,26 @@ const ITEM = {
     recomposition: {
       receipt: `rec:${digest(7)}`,
       record: {
-        case: { id: 'case-0001', title: '合成用例' }, expectation_slots: [{ slot: 'e1', atom: 'a4' }, { slot: 'e2', atom: 'a5' }],
-        atoms: [{ id: 'a1', kind: 'action', text: 'widget sync to peer-b' }, { id: 'a2', kind: 'action', text: '合成步骤，不是命令' }, { id: 'a3', kind: 'action', text: 'widget sync' }],
-        ledgers: {
-          adapted: [{
-            atom: 'a2', commands: ['widget name "x" 9', 'widget on', 'widget reset'],
-            equivalence_reason: `说明见 tree:${ROOT}/commands/show/widget@${entry} 一条`,
-            equivalence_refs: [`tree:${ROOT}/commands/widget/name@${entry}`, `tree:${ROOT}/manual/guide/two%20words@${entry}`, `tree:${ROOT}/manual/guide/whole%20chapter`, `tree:${OTHER_ROOT}/commands/widget/off@${entry}`, `tree:${ROOT}/commands/widget/gone@${entry}`],
+        schema: 'recompose-record@2',
+        test_case_identifier: { id: 'case-0001', node: 'n/1', source_ref: `src:${digest(8)}/kityminder@1/n/c-1` },
+        test_objective: { text: '合成意图', quote_ref: `src:${digest(8)}/kityminder@1/n/c-1`, verbatim: true },
+        traceability: { source_atoms: [{ id: 'a1', kind: 'action', text: 'widget sync to peer-b', quote_ref: `src:${digest(8)}/kityminder@1/n/s-1` }, { id: 'a2', kind: 'action', text: '合成步骤，不是命令', quote_ref: `src:${digest(8)}/kityminder@1/n/s-2` }, { id: 'a3', kind: 'action', text: 'widget sync', quote_ref: `src:${digest(8)}/kityminder@1/n/s-3` }] },
+        preconditions: [],
+        test_inputs: {
+          actions: [{
+            atom_id: 'a2', text: '合成步骤，不是命令', quote_ref: `src:${digest(8)}/kityminder@1/n/s-2`,
+            adaptation: {
+              action: 'equivalent_form', adapted_text: '改写',
+              commands: ['widget name "x" 9', 'widget on', 'widget reset'],
+              equivalence_reason: `说明见 tree:${ROOT}/commands/show/widget@${entry} 一条`,
+              equivalence_refs: [`tree:${ROOT}/commands/widget/name@${entry}`, `tree:${ROOT}/manual/guide/two%20words@${entry}`, `tree:${ROOT}/manual/guide/whole%20chapter`, `tree:${OTHER_ROOT}/commands/widget/off@${entry}`, `tree:${ROOT}/commands/widget/gone@${entry}`],
+              load_bearing: false, conditions: [],
+            },
+            parameter_bindings: [],
           }],
         },
+        expected_results: { statement: { text: '合成期望一', quote_ref: `src:${digest(8)}/kityminder@1/n/e-1`, verbatim: true }, method: null, slots: [{ slot_id: 'e1', atom_id: 'a4' }, { slot_id: 'e2', atom_id: 'a5' }] },
+        postconditions: [], status: 'pass', open_issues: [],
       },
     },
   },
@@ -198,7 +209,7 @@ test('without a declared policy no inverse is stated; without a record there is 
   assert.ok(plain.text.includes('run.json 里没有产品声明的命令规则（command_policy），下面不列逆操作和只读命令。'));
   assert.ok(!plain.text.includes('逆操作（') && !plain.text.includes('只读前缀 /commands/show 下'));
   assert.equal(authoringBrief({ id: 'doc-1:c-2', fields: { title: '没有重组记录' } }, '01', knowledge, policyOf(POLICY)), null);
-  const none = authoringBrief({ id: 'doc-1:c-3', fields: { title: '没有点到命令', recomposition: { record: { atoms: [{ id: 'a1', text: '合成步骤' }], ledgers: { adapted: [] } } } } }, '02', knowledge, policyOf(POLICY))!;
+  const none = authoringBrief({ id: 'doc-1:c-3', fields: { title: '没有点到命令', recomposition: { record: { schema: 'recompose-record@2', test_case_identifier: { id: 'doc-1:c-3' }, traceability: { source_atoms: [{ id: 'a1', kind: 'action', text: '合成步骤' }] }, test_inputs: { actions: [] }, preconditions: [], open_issues: [] } } } }, '02', knowledge, policyOf(POLICY))!;
   assert.ok(none.text.includes("## 重组记录点到的命令（0 条）\n\n重组记录没有点到命令树里的命令；需要命令写法时调用 cmd-lookup.ts --heads '<命令词前缀>' 与 --param '<命令词>' 查询，不搜原始 knowledge/ 文件。"));
   const wide = structuredClone(knowledge), parent = wide.nodes.get('/commands/widget')!;
   for (let at = 0; at < 10; at++) { const path = `/commands/widget/extra${at}`; parent.children.push({ name: `extra${at}`, path }); wide.nodes.set(path, { path, children: [], entries: [{ kind: 'definition', statement: `widget extra${at}`, reference: `tree:${ROOT}${path}@${entry}` }] }); }
@@ -291,7 +302,7 @@ test('authoringBrief and writeBriefs disclose contract.cleanup rules and ban wri
     id: 'doc-1:c-save',
     fields: {
       title: '运行器收尾命令披露',
-      recomposition: { receipt: 'rec:save', record: { atoms: [], ledgers: { adapted: [{ commands: ['demo save', 'widget health pool1 1'] }] } } },
+      recomposition: { receipt: 'rec:save', record: { schema: 'recompose-record@2', traceability: { source_atoms: [] }, test_inputs: { actions: [{ atom_id: 'a1', adaptation: { commands: ['demo save', 'widget health pool1 1'] } }] }, preconditions: [], open_issues: [] } },
     },
   };
   const contractDoc = structuredClone(CONTRACT_DOC) as Record<string, any>;

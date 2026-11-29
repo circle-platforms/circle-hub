@@ -17,8 +17,12 @@ export function neededShapes(briefText: string, record: unknown): Set<string> {
   const lines: string[] = [];
   const section = /^## 重组记录点到的命令[^\n]*\n([\s\S]*?)(?=^## )/m.exec(briefText)?.[1] ?? '';
   for (const heading of section.matchAll(/^### (.+)$/gm)) lines.push(heading[1]);
-  const states = isRecord(record) && isRecord(record.record) && isRecord(record.record.sources) && Array.isArray(record.record.sources.states) ? record.record.sources.states : [];
-  for (const state of states) if (isRecord(state) && Array.isArray(state.prerequisites)) for (const item of state.prerequisites) if (typeof item === 'string') lines.push(item);
+  const states = isRecord(record) && isRecord(record.record) && Array.isArray(record.record.preconditions) ? record.record.preconditions : [];
+  for (const state of states) {
+    if (!isRecord(state)) continue;
+    if (Array.isArray(state.prerequisites)) for (const item of state.prerequisites) if (typeof item === 'string') lines.push(item);
+    if (Array.isArray(state.source_refs)) for (const item of state.source_refs) if (typeof item === 'string') lines.push(item);
+  }
   return new Set(lines.flatMap(shapesOf));
 }
 

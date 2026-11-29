@@ -11,6 +11,6 @@ export function fixedStatusDeclaration(model:unknown){
 export default function fixedStatus(input:unknown):CheckOutcome[]{
  const raw=object(input)?input:{},subject=object(raw.subject)?raw.subject:{},fields=object(subject.fields)?subject.fields:{},state=object(fields.fixed_status)?fields.fixed_status:{};
  const own=typeof subject.item==='string'?{item:subject.item}:{};
- if(state.declaration_status!=='declared'||!isReleaseStatus(state.status))return [{verdict:'unknown',reason:'missing_input',missing:typeof state.missing==='string'?state.missing:'缺陷的原始结构化发布状态 fixed/known',statement:'已修复状态未声明；下一步：'+STATUS_NEXT,grounds:[],tier:'advisory',...own,data:{declaration_status:'undeclared',status:null,next_action:STATUS_NEXT}}];
- return state.status==='fixed'?[{verdict:'support',statement:'原始结构字段明确声明该缺陷已修复',grounds:[],tier:'advisory',...own,data:state}]:[{verdict:'refute',code:'defect-to-case.not_fixed',statement:'原始结构字段声明 known，不能将其当作已修复缺陷；下一步由运行者选择有明确 fixed 原件的缺陷，或由来源维护者更正后开新运行',grounds:[],tier:'advisory',...own,data:state}];
+ if(state.declaration_status!=='declared'||!isReleaseStatus(state.status))return [{verdict:'inconc',reason:'missing_input',missing:typeof state.missing==='string'?state.missing:'缺陷的原始结构化发布状态 fixed/known',statement:'已修复状态未声明；下一步：'+STATUS_NEXT,grounds:[],tier:'advisory',...own,data:{declaration_status:'undeclared',status:null,next_action:STATUS_NEXT}}];
+ return state.status==='fixed'?[{verdict:'pass',statement:'原始结构字段明确声明该缺陷已修复',grounds:[],tier:'advisory',...own,data:state}]:[{verdict:'fail',code:'defect-to-case.not_fixed',statement:'原始结构字段声明 known，不能将其当作已修复缺陷；下一步由运行者选择有明确 fixed 原件的缺陷，或由来源维护者更正后开新运行',grounds:[],tier:'advisory',...own,data:state}];
 }

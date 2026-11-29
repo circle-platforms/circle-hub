@@ -16,6 +16,7 @@ import { SubjectBlocked, MAX_CHECK_READ_BYTES, type CheckEntry, type Requirement
 import type { ItemProjection, RunRecord } from '../../../contracts/src/run.ts';
 import type { Submission } from '../../../contracts/src/submission.ts';
 import type { RequirementResult, ValidationResult } from '../../../contracts/src/validation.ts';
+import { ieee1044ForAttribution, isUnknownVerdict, summarizeVerdicts } from '../../../contracts/src/validation.ts';
 import type { LoadedWorkflow } from '../../ports.ts';
 import { publishCheckMarks } from '../packs/marks.ts';
 import { sha256Hex, type Principal } from '../../records/api.ts';
@@ -50,6 +51,8 @@ import {
   requirementStatus,
   staticLayer,
   staticTerminal,
+  summarizeLayerVerdicts,
+  summarizePartitionsVerdicts,
   type Handling,
   type JudgedOutcome,
 } from './terminals.ts';
@@ -162,7 +165,7 @@ function sandboxReason(error: SandboxError): Reason {
 /** The unknown outcome a failed subject builder gives, marked as a sandbox failure like runCheck's. */
 export function builderFailure(check: CheckEntry, error: unknown): CheckOutcome {
   if (error instanceof SubjectCopyError) return {
-    verdict: 'unknown', reason: 'check_error', missing: `检查 ${check.id} 的可复制被判对象；下一步：修复复制能力后重核`, tier: check.tier ?? 'advisory', grounds: [],
+    verdict: 'error', reason: 'check_error', missing: `检查 ${check.id} 的可复制被判对象；下一步：修复复制能力后重核`, tier: check.tier ?? 'advisory', grounds: [],
     statement: `Hub 复制检查 ${check.id} 的被判对象数据失败；请 Hub 维护人恢复复制能力后重试`,
     data: { phase: 'subject_copy', module: check.subject?.module ?? null },
   };
@@ -170,7 +173,7 @@ export function builderFailure(check: CheckEntry, error: unknown): CheckOutcome 
   const reason: Reason = sandbox ? sandboxReason(error) : 'check_error';
   const residentMissing = sandbox && error.detail.reason === 'resident_observation_unavailable' ? error.message : undefined;
   return {
-    verdict: 'unknown',
+    verdict: reason === 'timeout' ? 'inconc' : 'error',
     reason,
     missing: residentMissing ?? `检查 ${check.id} 的被判对象；下一步：修复或重试构建后重核`,
     statement: `未知（检查 ${check.id} 的被判对象没有构建出来）：${sandbox ? error.message : '包内函数无法运行'}`,
@@ -184,10 +187,10 @@ export function builderFailure(check: CheckEntry, error: unknown): CheckOutcome 
 function bounded(check: CheckEntry, outcome: CheckOutcome): CheckOutcome {
   if (outcome.data === undefined || tooDeep(outcome.data, MAX_OUTCOME_DATA_DEPTH) === null) return outcome;
   return {
-    verdict: 'unknown',
+    verdict: 'error',
     reason: 'check_error',
     missing: `检查 ${check.id} 在存储深度上限内的判定结果；下一步：包主人修复输出后重跑`,
-    statement: `未知（检查出错）：检查 ${check.id} 给出的 data 嵌套超过 ${MAX_OUTCOME_DATA_DEPTH} 层`,
+    statement: `出错（检查出错）：检查 ${check.id} 给出的 data 嵌套超过 ${MAX_OUTCOME_DATA_DEPTH} 层`,
     grounds: [],
     tier: outcome.tier,
     ...(outcome.item !== undefined ? { item: outcome.item } : {}),
@@ -196,7 +199,7 @@ function bounded(check: CheckEntry, outcome: CheckOutcome): CheckOutcome {
 
 function tableFailure(check: CheckEntry): CheckOutcome {
   return {
-    verdict: 'unknown',
+    verdict: 'error',
     reason: 'check_error',
     missing: `检查 ${check.id} 的可读规则表 ${check.table ?? ''}；下一步：包主人补齐规则表后重跑`,
     statement: `未知（检查出错）：检查 ${check.id} 的表 ${check.table ?? ''} 读不到`,
@@ -654,7 +657,7 @@ async function runChecks(ctx: EngineContext, input: EvaluationInput & {replayChe
 
   const callCheck = async (check: CheckEntry, subject: unknown, texts: ReadonlyMap<string, string>, item?: string): Promise<CheckOutcome[]> => {
     const gap=runtimeCatalogGaps.get(check.id);
-    if(gap)return [{verdict:'unknown',reason:'missing_input',statement:gap.missing,missing:gap.missing,grounds:[],tier:'advisory',data:{fix:gap.next_action}}];
+    if(gap)return [{verdict:'inconc',reason:'missing_input',statement:gap.missing,missing:gap.missing,grounds:[],tier:'advisory',data:{fix:gap.next_action}}];
     let table: unknown = runtimeChecks.get(check.id)?.table;
     if (check.table !== undefined) {
       try {
@@ -703,9 +706,9 @@ async function runChecks(ctx: EngineContext, input: EvaluationInput & {replayChe
           external: narrowed.external ?? null, source: narrowed.reference ?? null, provider_manifest: narrowed.manifest ?? null, unread_sources: narrowed.unread },
       });
       readReceipt = `rec:${receipt.digest}`;
-      // Without any readable narrowed bytes the function cannot establish a refutation either.
+      // Without any readable narrowed bytes the function cannot establish a failure either.
       if (narrowed.text === undefined) return [bounded(check, {
-        verdict: 'unknown', reason: 'missing_input', missing: narrowed.unread.map(row => `${row.missing_fact}；下一步：${row.next_action}`).join('；'), grounds: [], tier: check.tier ?? 'blocking',
+        verdict: 'inconc', reason: 'missing_input', missing: narrowed.unread.map(row => `${row.missing_fact}；下一步：${row.next_action}`).join('；'), grounds: [], tier: check.tier ?? 'blocking',
         statement: narrowed.unread.map(row => `${row.missing_fact}；下一步：${row.next_action}`).join('；'),
         data: { unread_sources: unreadSources, read_manifest: readReceipt },
       })];
@@ -762,7 +765,7 @@ async function runChecks(ctx: EngineContext, input: EvaluationInput & {replayChe
           onError,
         },
       );
-      if (actionKey !== null && outcomes.length > 0 && outcomes.every(o => (o.verdict === 'support' || o.verdict === 'refute') && !o.judgment_sources?.length)) {
+      if (actionKey !== null && outcomes.length > 0 && outcomes.every(o => (o.verdict === 'pass' || o.verdict === 'fail') && !o.judgment_sources?.length)) {
         rememberCheckOutcome(actionKey, outcomes);
       }
     }
@@ -770,10 +773,10 @@ async function runChecks(ctx: EngineContext, input: EvaluationInput & {replayChe
       if(o.judgment_sources?.length){
         const declaration=item?entries.get(item)?.entry:undefined;
         const slots=declaration?.handling==='handled'?declaration.slots:null;
-        if(!submission||!item||o.judgment_sources.some(pointer=>{const value=valueAt(slots,pointer);return !isObject(value)||typeof value.text!=='string'||!value.text;}))return bounded(check,{verdict:'unknown',reason:'missing_input',missing:'缺少本条目原始提交中的模型主张节点及声明模型；下一步：包作者修正 judgment_sources 的槽位指针，运行者完整重交',statement:'无法把判断依据绑定到本条目的原始模型提交；先补原始节点再核验',grounds:[],tier:check.tier??'blocking'});
+        if(!submission||!item||o.judgment_sources.some(pointer=>{const value=valueAt(slots,pointer);return !isObject(value)||typeof value.text!=='string'||!value.text;}))return bounded(check,{verdict:'inconc',reason:'missing_input',missing:'缺少本条目原始提交中的模型主张节点及声明模型；下一步：包作者修正 judgment_sources 的槽位指针，运行者完整重交',statement:'无法把判断依据绑定到本条目的原始模型提交；先补原始节点再核验',grounds:[],tier:check.tier??'blocking'});
       }
-      const outcome = check.reads?.narrow && unreadSources.length && o.verdict === 'support'
-        ? { ...o, verdict: 'unknown' as const, reason: 'missing_input' as const, missing: unreadSources.map(row => `${row.missing_fact}；下一步：${row.next_action}`).join('；'), statement: `读取不完整：${unreadSources.map(row => `${row.missing_fact}；下一步：${row.next_action}`).join('；')}` }
+      const outcome = check.reads?.narrow && unreadSources.length && o.verdict === 'pass'
+        ? { ...o, verdict: 'inconc' as const, reason: 'missing_input' as const, missing: unreadSources.map(row => `${row.missing_fact}；下一步：${row.next_action}`).join('；'), statement: `读取不完整：${unreadSources.map(row => `${row.missing_fact}；下一步：${row.next_action}`).join('；')}` }
         : o;
       return bounded(check, { ...outcome, ...((unreadSources.length || readReceipt) ? { data: { ...outcome.data, ...(unreadSources.length ? { unread_sources: unreadSources } : {}), ...(readReceipt ? { read_manifest: readReceipt } : {}) } } : {}) });
     });
@@ -801,7 +804,7 @@ async function runChecks(ctx: EngineContext, input: EvaluationInput & {replayChe
       const blocked = SubjectBlocked.safeParse(subject);
       if (blocked.success) {
         const rows = blocked.data.blocked;
-        return { failure: { verdict: 'unknown', reason: 'awaiting_step', missing: `前置 ${rows.map(row => `${row.check}${row.pointer}（${row.code}）`).join('；')} 修正后的事实；下一步：修正这些驳回后自动重核`, code: rows[0].code, pointer: rows[0].pointer, statement: `前置驳回：${rows.map(row => `${row.check}${row.pointer}（${row.code}）`).join('；')}。下一步：修正这些驳回后自动重核`, grounds: [], tier: check.tier ?? 'blocking', data: { blocked: rows } } };
+        return { failure: { verdict: 'inconc', reason: 'awaiting_step', missing: `前置 ${rows.map(row => `${row.check}${row.pointer}（${row.code}）`).join('；')} 修正后的事实；下一步：修正这些驳回后自动重核`, code: rows[0].code, pointer: rows[0].pointer, statement: `前置驳回：${rows.map(row => `${row.check}${row.pointer}（${row.code}）`).join('；')}。下一步：修正这些驳回后自动重核`, grounds: [], tier: check.tier ?? 'blocking', data: { blocked: rows } } };
       }
       return { subject };
     } catch (error) {
@@ -842,8 +845,8 @@ async function runChecks(ctx: EngineContext, input: EvaluationInput & {replayChe
       if (o.item !== undefined && itemIds.has(o.item)) own.set(o.item, [...(own.get(o.item) ?? []), o]);
       else loose.push(o);
     }
-    // A check that could not judge an item (an unknown without item) leaves that item unknown, never silently passed.
-    const failing = loose.filter((o) => o.verdict === 'unknown');
+    // A check that could not judge an item (an inconc/error without item) leaves that item unresolved, never silently passed.
+    const failing = loose.filter((o) => o.verdict === 'inconc' || o.verdict === 'error');
     if (failing.length > 0) for (const it of checkItems) if (!own.has(it.id)) own.set(it.id, failing);
     runOutcomes.set(check.id, { own, loose });
   }
@@ -887,9 +890,9 @@ async function runChecks(ctx: EngineContext, input: EvaluationInput & {replayChe
       const passed=sample.expect.length===outcome.length && sample.expect.every((expected,i)=>Object.entries(expected).every(([key,value])=>outcome[i][key as keyof CheckOutcome]===value));
       record.samples.push({item:item.id,expect:sample.expect,source_provenance:proof,outcome,passed,...(proof===null?{missing:`条目 ${item.id} 所在源文件的读取或上传来源记录`,next_action:'由运行者重新读取或上传该源文件，绑定新来源后重验'}:{})});
     }
-    record.admitted=record.samples.length===declared.samples.length && record.samples.length>0 && record.samples.every(sample=>sample.passed && sample.outcome.every(o=>o.verdict==='support'||o.verdict==='refute'))
-      && record.samples.some(sample=>sample.expect.every(e=>e.verdict==='support'))
-      && record.samples.some(sample=>sample.expect.some(e=>e.verdict==='refute'))
+    record.admitted=record.samples.length===declared.samples.length && record.samples.length>0 && record.samples.every(sample=>sample.passed && sample.outcome.every(o=>o.verdict==='pass'||o.verdict==='fail'))
+      && record.samples.some(sample=>sample.expect.every(e=>e.verdict==='pass'))
+      && record.samples.some(sample=>sample.expect.some(e=>e.verdict==='fail'))
       && record.samples.some(sample=>sample.source_provenance?.outside_author);
     if(!record.admitted){record.missing=`要求项 ${record.requirement} 的通过正反对照和至少一份作者之外样例的准入证据`;record.next_action='重读外部来源或由其他账号提供样例，补齐正反对照后重交；本次结论以判断为前提';}
     const bindingGap=runtimeCatalogGaps.get(`@runtime.${index}`);
@@ -1016,7 +1019,7 @@ async function runChecks(ctx: EngineContext, input: EvaluationInput & {replayChe
   const problems = new Set<string>();
   const uncovered = new Set<string>();
   const firm = new Set<string>();
-  const isWait = (o: CheckOutcome): boolean => late !== undefined && o.verdict === 'unknown' && (o.reason === 'awaiting_step' || refreshFailures.has(o));
+  const isWait = (o: CheckOutcome): boolean => late !== undefined && (o.verdict === 'inconc' || o.verdict === 'error') && (o.reason === 'awaiting_step' || refreshFailures.has(o));
   const partitionInputs: PartitionInput[] = [];
   const required = new Set(itemTemplates.filter((t) => t.required).map((t) => t.key));
   const roundsLeftOf = (t: RequirementTemplate): number => Math.max(0, repairRounds(t) - (input.roundsUsed.get(t.key) ?? 0));
@@ -1055,13 +1058,13 @@ async function runChecks(ctx: EngineContext, input: EvaluationInput & {replayChe
         handling: isJudgment(t) ? (exclude.has(it.id) ? 'handled' : handling) : submission !== null && artifactRequirements.has(t.key) ? handling : null,
         expectation,
       });
-      if ((raw.terminal==='pass'||raw.terminal==='judgment') && unruledChecks.some(({check})=>check.requirement===t.key)) raw={...raw,terminal:'judgment'};
+      if (raw.verdict === 'pass' && unruledChecks.some(({check})=>check.requirement===t.key)) raw={...raw,confirmed:false};
       if ((raw.reason === 'declared_skip' || raw.reason === 'not_covered') && roundsLeftOf(t) === 0) raw = {...raw, reason:'repair_exhausted'};
       const routed = applyRouting(raw, t, input.roundsUsed.get(t.key) ?? 0, outcomes);
       const unresolved = t.layers.map((layer) => (layer === 'static' ? staticLayer(routed, expectation) : dynamicLayer(routed)));
       const layers = [] as typeof unresolved;
       for (const layer of unresolved) {
-        if (layer.terminal === 'unchecked' || layer.terminal === 'incomplete' || layer.terminal === 'not_run' || layer.terminal === 'no_verdict' || outcomes.some(o=>o.outcome.verdict==='unknown')) {
+        if (isUnknownVerdict(layer) || outcomes.some(o=>o.outcome.verdict==='inconc'||o.outcome.verdict==='error')) {
           const owner = await ctx.deps.workflows.ownerOf?.(run.pack_digest,run.pack_space) ?? workflow.owner;
           const administrator = administrators[0]?.id;
           const runner = run.runner ?? run.configurer;
@@ -1074,7 +1077,7 @@ async function runChecks(ctx: EngineContext, input: EvaluationInput & {replayChe
           // Only Hub-observed retain-only reads can select administrator acceptance; pack data cannot grant read rights.
           const retained=[...warmedUnread].filter(([,failure])=>failure.reason==='credential_unreadable').map(([reference])=>reference);
           for(const [reference,pending] of boundSourceCache)if((await pending).reason==='credential_unreadable'&&!retained.includes(reference))retained.push(reference);
-          if(retained.length&&outcomes.some(o=>o.outcome.verdict==='unknown'&&(o.outcome.reason==='awaiting_step'||o.outcome.reason==='missing_input'))){
+          if(retained.length&&outcomes.some(o=>(o.outcome.verdict==='inconc'||o.outcome.verdict==='error')&&(o.outcome.reason==='awaiting_step'||o.outcome.reason==='missing_input'))){
             bound.exit={action:'request',request_kind:'disposition',audience:{user:administrator},due:bound.exit?.due??new Date(ctx.now().getTime()+86400000).toISOString()};
             bound.missing=`管理员尚未接受只保留的来源：${retained.join('、')}；${bound.missing??''}`;
           }
@@ -1103,7 +1106,7 @@ async function runChecks(ctx: EngineContext, input: EvaluationInput & {replayChe
         layers,
         hasProducer,
         expectation,
-        expectedRefutation: routed.expectedRefutation,
+        expectedRefutation: routed.expectedFailure,
         independence: t.independent_of !== undefined ? independence : null,
         acceptsDeclared: t.independence_by_account!==true&&t.accepts_declared_independence === true,
         accountVerified:t.independence_by_account===true,
@@ -1140,7 +1143,7 @@ async function runChecks(ctx: EngineContext, input: EvaluationInput & {replayChe
       }
       for (const o of outcomes) {
         const check = checks.get(o.check)!;
-        if(o.outcome.verdict==='support'&&submission&&entry)for(const source of new Set(o.outcome.judgment_sources??[])){
+        if(o.outcome.verdict==='pass'&&submission&&entry)for(const source of new Set(o.outcome.judgment_sources??[])){
           const value=valueAt(entry.entry.handling==='handled'?entry.entry.slots:null,source);
           if(isObject(value)&&typeof value.text==='string'){
             const pointer=pointerOf('items',entry.index,'slots')+source;
@@ -1165,7 +1168,7 @@ async function runChecks(ctx: EngineContext, input: EvaluationInput & {replayChe
           }),
         );
       }
-      results.push({ requirement: t.key, layers, ...status, claims });
+      results.push({ requirement: t.key, layers, ...status, verdict_summary: summarizeLayerVerdicts(layers), claims });
       for (const r of routed.routed) {
         const check = checks.get(r.outcome.check)!;
         const path = submissionPointer(it.id, check, r.outcome.outcome.pointer);
@@ -1176,19 +1179,19 @@ async function runChecks(ctx: EngineContext, input: EvaluationInput & {replayChe
           ...(path !== undefined ? { path } : {}),
           item: it.id,
           requirement: t.key,
-          ...(r.action === 'repair' || r.outcome.outcome.verdict === 'unknown' ? { rounds_left: r.roundsLeft ?? roundsLeftOf(t) } : {}),
+          ...(r.action === 'repair' || r.outcome.outcome.verdict === 'inconc' || r.outcome.outcome.verdict === 'error' ? { rounds_left: r.roundsLeft ?? roundsLeftOf(t) } : {}),
         });
         if (r.action === 'repair') {
           problems.add(t.key);
           if (!isWait(r.outcome.outcome)) firm.add(t.key);
           const runner=run.runner??run.configurer;
           if(path&&runner){
-            const wait=bindRecovery({layer:'static',terminal:'incomplete',reason:'awaiting_step'},{runner,owner:runner,administrator:runner,due:new Date(ctx.now().getTime()+86400000).toISOString(),location:`${it.id} / ${t.key}`});
+            const wait=bindRecovery({layer:'static',verdict:'inconc',reason:'awaiting_step',...ieee1044ForAttribution('transient')},{runner,owner:runner,administrator:runner,due:new Date(ctx.now().getTime()+86400000).toISOString(),location:`${it.id} / ${t.key}`});
             waitingRepairs.push({requirement:t.key,pointer:path,exit:wait.exit!});
           }
         }
       }
-      for (const outcome of outcomes.filter(o => o.outcome.verdict === 'unknown')) {
+      for (const outcome of outcomes.filter(o => o.outcome.verdict === 'inconc' || o.outcome.verdict === 'error')) {
         problems.add(t.key);
         if (!isWait(outcome.outcome)) firm.add(t.key);
         if (routed.routed.some(r => r.outcome === outcome)) continue;
@@ -1293,16 +1296,16 @@ async function runChecks(ctx: EngineContext, input: EvaluationInput & {replayChe
           text: entry.statement,
           ...(entry.code !== undefined ? { code: entry.code } : {}),
           ...(entry.rank !== undefined ? { rank: entry.rank } : {}),
-          ...(entry.nature === 'fact' ? { data: { declared_nature: 'fact' } } : {}),
+          ...(entry.epistemic === 'verified' ? { data: { declared_epistemic: 'verified' } } : {}),
           model: input.origin?.model??submission.model,
           ...(independence !== null ? { independence: warrantIndependence(independence,template?.independence_by_account===true) } : {}),
-          marks: [...(entry.nature === 'fact' ? (['unverified_submission'] as const) : []), ...(template ? marksFor(template) : [])],
+          marks: [...(entry.epistemic === 'verified' ? (['unverified_submission'] as const) : []), ...(template ? marksFor(template) : [])],
           sourceRole: strongestRole(ce.roles),
           coverage:sourceCoverage(run.sources,[...ce.grounds,...ce.bound]),
           grounds: ce.grounds,
           resolutions: ce.resolutions,
           bound: [...crossBound, ...ce.bound, input.submissionDigest],
-          premises: entry.nature === 'judgment' ? (entry.premises ?? []) : [],
+          premises: entry.epistemic === 'model_judgment' ? (entry.premises ?? []) : [],
         }),
       );
     }
@@ -1323,6 +1326,7 @@ async function runChecks(ctx: EngineContext, input: EvaluationInput & {replayChe
     errors,
     rounds: { used: usedRounds, max },
     partitions,
+    verdict_summary: summarizePartitionsVerdicts(partitions),
     cross_item: cross,
     coverage: {
       complete: examined === items.length,

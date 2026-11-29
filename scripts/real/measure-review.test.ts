@@ -1,5 +1,5 @@
 import { canonicalJson } from './gold/compile-check.ts';
-import type { Attribution, StaticTerminal, Reason } from '../../contracts/generated/vocabulary.ts';
+import type { Attribution, Verdict, Reason } from '../../contracts/generated/vocabulary.ts';
 // Tests of the repeated measurement driver (task gold-review step 4) with fake sessions and a fake `run show`: no
 // real client, no real model, no real Hub. The fixtures are synthetic mind maps and run details.
 import assert from 'node:assert/strict';
@@ -11,7 +11,7 @@ import { test } from 'node:test';
 import type { MindNode, MindTree, Planned } from './lib/inject.ts';
 import { judgeRun, measureReview, outAllowed, parseSession, type Drivers, type MeasureOptions, type SessionSpec } from './measure-review.ts';
 
-const staticFixture = (terminal: StaticTerminal, attribution?: Attribution, reason?: Reason) => ({ terminal, ...(attribution === undefined ? {} : { attribution }), ...(reason === undefined ? {} : { reason }) });
+const staticFixture = (verdict: Verdict, attribution?: Attribution, reason?: Reason) => ({ verdict, ...(attribution === undefined ? {} : { attribution, ...(attribution === 'unattributed' ? {} : { anomaly_code: 'IEEE1044.SPEC.DEFECT_CONFLICT' }) }), ...(reason === undefined ? {} : { reason }) });
 
 const leaf = (id: string, text: string): MindNode => ({ data: { id, text }, children: [] });
 const kase = (id: string, text: string, expected: string, tag = 'configuration'): MindNode => ({ data: { id, text, resource: [tag], priority: 2 }, children: [leaf(`${id}e`, expected)] });
@@ -26,7 +26,7 @@ const plan: Planned[] = [{ label: '期望结果缺失', seen_by: 'mechanical', o
 const runDetail = (over: { run?: string; pack?: string; predecessor?: string; items?: number; sources?: Array<{ reference: string }>; acceptance?: string; delivered?: unknown[] }): string =>
   JSON.stringify({
     run: { run: over.run ?? 'rn_1', pack: over.pack ?? 'case-review@1.0.0', items: Array.from({ length: over.items ?? 3 }, () => ({ item: 'x' })), sources: over.sources ?? [], ...(over.predecessor === undefined ? {} : { predecessor: over.predecessor }) },
-    latest: { record: 'rec:1', result: { acceptance: over.acceptance ?? 'accepted', partitions: { delivered: over.delivered ?? [], rejected: [], quarantined: [], incomplete: [] } } },
+    latest: { record: 'rec:1', result: { acceptance: over.acceptance ?? 'accepted', partitions: { accepted: over.delivered ?? [], rejected: [], quarantined: [], pending: [] } } },
   });
 
 const callLine = (run: string | null, acceptance: string | null): string =>
@@ -89,7 +89,7 @@ const copyShaOf = (out: string): string => createHash('sha256').update(readFileS
 test('three valid rounds with the Hub finding everything: exit 0, scores written, screen clean', () => {
   const { out, source, plan: planPath } = fixtures(document(3), plan);
   const delivered = [
-    { item: 'run:x:case:c1', requirements: [{ requirement: 'literal', layers: [staticFixture('violation', 'author_input')], claims: [{ statement: { verdict: 'refute', code: 'core.structure.required_empty' }, qualifier: { nature: 'fact', source_role: 'subject' } }] }] },
+    { item: 'run:x:case:c1', requirements: [{ requirement: 'literal', layers: [staticFixture('fail', 'author_input')], claims: [{ statement: { verdict: 'fail', code: 'core.structure.required_empty' }, qualifier: { epistemic: 'verified', source_role: 'subject' } }] }] },
     { item: 'run:x:case:c2', requirements: [] },
     { item: 'run:x:case:c3', requirements: [] },
   ];
@@ -142,7 +142,7 @@ test('a verify run with the wrong predecessor is invalid with the fixed reason',
   const { out, source, plan: planPath } = fixtures(document(3), plan);
   const calls = callLine('rn_5', 'accepted');
   const draftRun = () => runDetail({ run: 'rn_5', items: 3, sources: [{ reference: `src:${copyShaOf(out)}` }] });
-  const verifyRun = JSON.stringify({ run: { run: 'rn_6', pack: 'case-review-verify@1.0.0', items: [], sources: [], predecessor: 'rn_other' }, latest: { record: 'rec:2', result: { acceptance: 'accepted', partitions: { delivered: [], rejected: [], quarantined: [], incomplete: [] } } } });
+  const verifyRun = JSON.stringify({ run: { run: 'rn_6', pack: 'case-review-verify@1.0.0', items: [], sources: [], predecessor: 'rn_other' }, latest: { record: 'rec:2', result: { acceptance: 'accepted', partitions: { accepted: [], rejected: [], quarantined: [], pending: [] } } } });
   const drivers = fakeDrivers({ drafts: [{ calls, run: draftRun }], verifies: [{ calls, run: () => verifyRun }] });
   const lines: string[] = [];
   const code = measureReview({ ...options(out), source, plan: planPath, verify: { args: [], prompt: '复核 {draft_run}' } }, drivers, (line) => lines.push(line));
@@ -194,7 +194,7 @@ test('node-id refutations on fallback identities are disclosed without failing t
     kase('healthy', '健康用例', '合成期望丁'),
   )) };
   const { out, source, plan: planPath } = fixtures(tree, []);
-  const delivered = ['same#1', 'same#2', '@6'].map(id => ({ item: `doc:${id}`, requirements: [{ requirement: 'literal', layers: [staticFixture('violation', 'author_input')], claims: [{ statement: { verdict: 'refute', code: id.startsWith('@') ? 'core.structure.required_empty' : 'core.structure.duplicate_key' }, qualifier: { nature: 'fact', source_role: 'subject' } }] }] }));
+  const delivered = ['same#1', 'same#2', '@6'].map(id => ({ item: `doc:${id}`, requirements: [{ requirement: 'literal', layers: [staticFixture('fail', 'author_input')], claims: [{ statement: { verdict: 'fail', code: id.startsWith('@') ? 'core.structure.required_empty' : 'core.structure.duplicate_key' }, qualifier: { epistemic: 'verified', source_role: 'subject' } }] }] }));
   delivered.push({ item: 'doc:healthy', requirements: [] });
   const drivers = fakeDrivers({ drafts: [{ calls: callLine('rn_synthetic', 'accepted'), run: () => runDetail({ items: 4, sources: [{ reference: `src:${copyShaOf(out)}` }], delivered }) }] });
   const lines: string[] = [];
@@ -205,7 +205,7 @@ test('node-id refutations on fallback identities are disclosed without failing t
 
 test('measurement reports each catalog mark as lacking an independent answer without judging it', () => {
   const { out, source, plan: planPath } = fixtures(document(1), []);
-  const delivered = [{ item: 'doc:c1', requirements: [{ requirement: 'catalog', layers: [staticFixture('violation', 'author_input')], claims: ['core.catalog.not_member', 'core.catalog.param_out_of_range'].map(code => ({ statement: { verdict: 'refute', code }, qualifier: { nature: 'fact', source_role: 'subject' } })) }] }];
+  const delivered = [{ item: 'doc:c1', requirements: [{ requirement: 'catalog', layers: [staticFixture('fail', 'author_input')], claims: ['core.catalog.not_member', 'core.catalog.param_out_of_range'].map(code => ({ statement: { verdict: 'fail', code }, qualifier: { epistemic: 'verified', source_role: 'subject' } })) }] }];
   const drivers = fakeDrivers({ drafts: [{ calls: callLine('rn_synthetic', 'accepted'), run: () => runDetail({ items: 1, sources: [{ reference: `src:${copyShaOf(out)}` }], delivered }) }] });
   const lines: string[] = [];
   assert.equal(measureReview({ ...options(out), source, plan: planPath }, drivers, line => lines.push(line)), 0);
@@ -216,7 +216,7 @@ test('measurement reports each catalog mark as lacking an independent answer wit
 test('review 1: judgment-only injections never fail the mechanical exit gate', () => {
   const planned: Planned[] = [...plan, { label: '含糊期望', seen_by: 'judgment', op: { kind: 'vague_expected', node: 'c2', text: '正常' } }];
   const f = fixtures(document(3), planned), lines: string[] = [];
-  const delivered = [{ item: 'doc:c1', requirements: [{ requirement: 'literal', layers: [staticFixture('violation', 'author_input')], claims: [{ statement: { verdict: 'refute', code: 'core.structure.required_empty' }, qualifier: { nature: 'fact', source_role: 'subject' } }] }] }];
+  const delivered = [{ item: 'doc:c1', requirements: [{ requirement: 'literal', layers: [staticFixture('fail', 'author_input')], claims: [{ statement: { verdict: 'fail', code: 'core.structure.required_empty' }, qualifier: { epistemic: 'verified', source_role: 'subject' } }] }] }];
   const drivers = fakeDrivers({ drafts: Array.from({ length: 3 }, () => ({ calls: callLine('rn_mixed', 'accepted'), run: () => runDetail({ run: 'rn_mixed', items: 3, sources: [{ reference: `src:${copyShaOf(f.out)}` }], delivered }) })) });
   assert.equal(measureReview({ ...options(f.out), source: f.source, plan: f.plan, repeat: 3 }, drivers, line => lines.push(line)), 0);
   assert.ok(lines.some(line => line.includes('Hub 看得见的注入缺陷全部查出 是')));
@@ -248,8 +248,8 @@ test('review 11: invalid or empty baselines refuse startup and valid rounds are 
   writeFileSync(join(baseline, 'mutated.json'), JSON.stringify(document(2)));
   const sha = createHash('sha256').update(readFileSync(join(baseline, 'mutated.json'))).digest('hex');
   const before = [
-    [{ item: 'doc:c1', requirements: [{ requirement: 'catalog', layers: [staticFixture('violation', 'author_input')], claims: [{ statement: { verdict: 'refute', code: 'core.catalog.not_member' }, qualifier: { nature: 'fact', source_role: 'subject' } }] }] }],
-    [{ item: 'doc:c2', requirements: [{ requirement: 'findings', layers: [], claims: [{ statement: { code: 'synthetic-finding' }, qualifier: { nature: 'judgment' } }] }] }],
+    [{ item: 'doc:c1', requirements: [{ requirement: 'catalog', layers: [staticFixture('fail', 'author_input')], claims: [{ statement: { verdict: 'fail', code: 'core.catalog.not_member' }, qualifier: { epistemic: 'verified', source_role: 'subject' } }] }] }],
+    [{ item: 'doc:c2', requirements: [{ requirement: 'findings', layers: [], claims: [{ statement: { code: 'synthetic-finding' }, qualifier: { epistemic: 'model_judgment' } }] }] }],
   ];
   before.forEach((delivered, i) => { const dir = join(baseline, `r${i + 1}`); mkdirSync(dir); writeFileSync(join(dir, 'score.json'), '{}'); writeFileSync(join(dir, 'draft.run.json'), runDetail({ items: 2, sources: [{ reference: `src:${sha}` }], delivered })); });
   const drivers = fakeDrivers({ drafts: [{ calls: callLine('rn_current', 'accepted'), run: () => runDetail({ run: 'rn_current', items: 2, sources: [{ reference: `src:${copyShaOf(f.out)}` }], delivered: before.flat() }) }] });
@@ -289,7 +289,7 @@ const catalogFixture = (t: { after(fn: () => void): void }, over: { provideSubmi
       const body = Buffer.from(JSON.stringify({ run: 'rn_catalog', items: [{ item: 'doc:c1', handling: 'handled', slots: { findings: [{ text: '合成引用', commands: [{ command: 'widget port 21' }] }] } }] }));
       if (over.provideSubmission !== false) writeFileSync(original.replace('{n}', String(round)), body);
       const code = over.code === undefined ? 'core.catalog.param_out_of_range' : over.code;
-      const delivered = [{ item: 'doc:c1', requirements: [{ requirement: 'catalog', layers: [{ layer: 'static', ...staticFixture('violation', over.negative ? undefined : 'author_input') }], claims: code === null ? [] : [{ pointer: '/phrases/0', statement: { verdict: 'refute', code, data: { command: 'widget port 21' } }, qualifier: { nature: 'fact', source_role: 'subject' } }] }] }];
+      const delivered = [{ item: 'doc:c1', requirements: [{ requirement: 'catalog', layers: [{ layer: 'static', ...staticFixture('fail', over.negative ? undefined : 'author_input') }], claims: code === null ? [] : [{ pointer: '/phrases/0', statement: { verdict: 'fail', code, data: { command: 'widget port 21' } }, qualifier: { epistemic: 'verified', source_role: 'subject' } }] }] }];
       const value = JSON.parse(runDetail({ run: 'rn_catalog', items: 1, sources: [{ reference: `src:${copyShaOf(files.out)}` }], delivered }));
       const manifest = JSON.parse(readFileSync(new URL('../../packs/workflow/case-review/pack.json', import.meta.url), 'utf8'));
       value.run.pack = manifest.id + '@' + manifest.version; value.run.pack_digest = createHash('sha256').update(canonicalJson(manifest)).digest('hex');

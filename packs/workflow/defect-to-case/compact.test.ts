@@ -168,14 +168,14 @@ describe('compact case index and deduplication at real scale', () => {
       catalog: SYNTHETIC_CATALOG,
     });
     assert.equal(unknownOutcome.length, 1);
-    assert.equal(unknownOutcome[0].verdict, 'unknown');
+    assert.equal(unknownOutcome[0].verdict, 'inconc');
     assert.equal(unknownOutcome[0].reason, 'integrity_unproven');
     assert.ok(
       unknownOutcome[0].statement.includes('48000'),
       `unknown statement "${unknownOutcome[0].statement}" must state dropped count`,
     );
 
-    // Case B: Draft DOES match a retained entry -> must still return refute (advisory duplicate)
+    // Case B: Draft DOES match a retained entry -> must still return fail (advisory duplicate)
     const duplicateDraft = makeGoodDraft();
     duplicateDraft.steps = [nativeStep('show health')];
     duplicateDraft.title = '健康检查保留项';
@@ -188,7 +188,7 @@ describe('compact case index and deduplication at real scale', () => {
       catalog: SYNTHETIC_CATALOG,
     });
     assert.equal(refuteOutcome.length, 1);
-    assert.equal(refuteOutcome[0].verdict, 'refute');
+    assert.equal(refuteOutcome[0].verdict, 'fail');
     assert.equal(refuteOutcome[0].code, 'defect-to-case.duplicate_case');
     assert.equal(refuteOutcome[0].tier, 'advisory');
     assert.ok(refuteOutcome[0].statement.includes('node_10'));
@@ -292,7 +292,7 @@ describe('compact case index and deduplication at real scale', () => {
     });
     // An entry without a commands field keeps "no duplicate" unknown (its set is unknown, not empty); the empty-list
     // one never triggers a refutation on its own.
-    assert.equal(outcome[0].verdict, 'unknown', 'a missing commands field keeps the no-duplicate claim unknown');
+    assert.equal(outcome[0].verdict, 'inconc', 'a missing commands field keeps the no-duplicate claim unknown');
     assert.ok(outcome[0].statement.includes('commands 字段'));
   });
 });

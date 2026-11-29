@@ -54,7 +54,7 @@ describe('defect-to-case with a case index truncated by unknown entries', { skip
     const claims = Object.values(result.partitions).flat().flatMap(item => item.requirements).filter(requirement => requirement.requirement === 'not_duplicate').flatMap(requirement => requirement.claims);
     assert.equal(claims.length, 1, JSON.stringify(claims));
     const [claim] = claims;
-    assert.equal(claim.statement.verdict, 'unknown', JSON.stringify(claim.statement));
+    assert.equal(claim.statement.verdict, 'inconc', JSON.stringify(claim.statement));
     assert.match(claim.statement.text, /源索引有 2 个用例缺本次查询所需的事实/);
     assert.match(claim.statement.text, /不能当作没有用例或没有重复/);
     assert.ok(claim.statement.text.includes(UNKNOWN_COMMANDS_NOTE));

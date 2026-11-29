@@ -1,21 +1,24 @@
 import { isRecord, failCall, localMinute, reportStatement } from './text.ts';
 import { movedText, type MovedCase } from './channels.ts';
-import { labelOf, isAttribution, isExitAction, type Attribution } from './generated/vocabulary.ts';
+import type { DeliveryDisposition } from '../../../../contracts/generated/vocabulary.ts';
+import { labelOf, isAttribution, isExitAction, isVerdict, type Attribution, type Verdict } from './generated/vocabulary.ts';
 import {
+  anomalyCodeForAttribution,
   AttributionCallError,
   authorConflictProblems as authorConflictProblemsBase, deviceOutputs as deviceOutputsBase,
   evidenceProblems, executionRefusals, failureLine, LEADING_PROMPT,
   lockedStatements as lockedStatementsBase, LOG_STAMP, longNames, MAX_ROUNDS, ranJob, ranRows,
   readNotes as readNotesBase, runnerAbort, syntaxRejectionBlockMessage, syntaxRejections,
   type AuthorConflict, type CaseNote, type ConflictGround, type DefectCandidate, type ExecutionRefusal,
-  type LongName, type Notes, type RowAudit, type RunnerAbort, type SyntaxRejection,
+  type Ieee1044AnomalyCode, type LongName, type Notes, type RowAudit, type RunnerAbort, type SyntaxRejection,
 } from './generated/skills/failure-attribution/attribution/index.ts';
 
 export {
+  anomalyCodeForAttribution,
   evidenceProblems, executionRefusals, failureLine, LEADING_PROMPT,
   LOG_STAMP, longNames, MAX_ROUNDS, ranJob, ranRows, runnerAbort, syntaxRejections,
   type AuthorConflict, type CaseNote, type ConflictGround, type DefectCandidate, type ExecutionRefusal,
-  type LongName, type Notes, type RowAudit, type RunnerAbort, type SyntaxRejection,
+  type Ieee1044AnomalyCode, type LongName, type Notes, type RowAudit, type RunnerAbort, type SyntaxRejection,
 };
 
 function rethrowAttr<T>(fn: () => T): T {
@@ -34,11 +37,11 @@ export const lockedStatements = (bytes: Uint8Array, run: string, wanted: Readonl
 export const authorConflictProblems = (autoid: string, conflict: AuthorConflict, ground: ConflictGround | undefined, deviceTexts: readonly string[], maxRounds = MAX_ROUNDS): string[] =>
   authorConflictProblemsBase(autoid, conflict, ground, deviceTexts, maxRounds, { sourceHint: '用例重组或脚本编写时的原始用例', manualHint: '脚本编写时使用的手册和命令树' });
 
-export const STATUS = { delivered: '交付', failed: '上机未通过', unsettled: '无结论', unrun: '没有上机' } as const;
+export const STATUS = { accepted: '交付', failed: '上机未通过', unsettled: '无结论', unrun: '没有上机' } as const;
 export type Status = keyof typeof STATUS;
 
 export interface NotExecuted { by: { item: string; step: number | null }; reason: string; next_action: string }
-export interface JobRow { report_check?: { mapped_terminal?: string; [key: string]: unknown }; reported_terminal?: string; qualifier?: { nature: string; marks: string[] }; accepted_as_fact?: boolean; missing_facts?: string[]; missing_fact?: string; next_action?: string; item: string; dynamic_terminal: string; evidence?: { log?: string; sessions?: Record<string, string> }; audit?: RowAudit; not_executed?: NotExecuted }
+export interface JobRow { report_check?: { mapped_verdict?: string; [key: string]: unknown }; reported_verdict?: string | null; qualifier?: { epistemic: string; marks: string[] }; accepted_as_fact?: boolean; missing_facts?: string[]; missing_fact?: string; next_action?: string; item: string; verdict: string; evidence?: { log?: string; sessions?: Record<string, string> }; audit?: RowAudit; not_executed?: NotExecuted }
 export interface ExportedJob { job: string; verification_run: string; plan_run: string; items: string[]; sha256: string; ended: 'done' | 'unknown' | null; outcome: string; frozen: boolean; result: string | null; device_return: string | null; rows: JobRow[] | null;
   missing_facts?: Array<{ fact: string; next_action: string }>; member_missing_facts?: Array<{ fact: string; next_action: string }>; next_action?: string }
 export function neverReachedBed(run: string, jobs: readonly ExportedJob[]): boolean {
@@ -62,7 +65,7 @@ export function parseRunJobs(value: unknown, run: string): ExportedJob[] {
   if (!isRecord(value) || value.schema !== 'run-jobs@1' || value.run !== run || !Array.isArray(value.jobs)) failCall('temporarily_unavailable', `Hub 返回的上机验证信息不完整或不属于本次上机验证`, '请维护者核对 Hub 作业导出的结构和运行绑定后重试');
   return value.jobs.map((job) => {
     if (!isRecord(job) || typeof job.job !== 'string' || !RUN.test(String(job.verification_run)) || !RUN.test(String(job.plan_run)) || !strings(job.items) || !SHA.test(String(job.sha256)) || typeof job.frozen !== 'boolean' || typeof job.outcome !== 'string') failCall('temporarily_unavailable', `Hub 返回的上机验证信息不完整`, '请维护者核对 Hub 作业导出的结构和运行绑定后重试');
-    if (job.rows !== null && (!Array.isArray(job.rows) || job.rows.some((row) => !isRecord(row) || typeof row.item !== 'string' || typeof row.dynamic_terminal !== 'string'))) failCall('temporarily_unavailable', `Hub 返回的原始用例结论不完整`, '请维护者核对 Hub 作业导出的结构和运行绑定后重试');
+    if (job.rows !== null && (!Array.isArray(job.rows) || job.rows.some((row) => !isRecord(row) || typeof row.item !== 'string' || typeof row.verdict !== 'string'))) failCall('temporarily_unavailable', `Hub 返回的原始用例结论不完整`, '请维护者核对 Hub 作业导出的结构和运行绑定后重试');
     return job as unknown as ExportedJob;
   });
 }
@@ -95,7 +98,7 @@ export function settledDispatch(run: string, jobs: ExportedJob[]): Dispatch {
   return { run, job: job.job, plan_run: job.plan_run, sha256: job.sha256, items: [...job.items], rows };
 }
 
-export interface CaseOutcome { autoid: string; status: Status; history: Array<{ report_check?: JobRow['report_check']; qualifier?: JobRow['qualifier']; accepted_as_fact?: boolean; missing_facts?: string[]; missing_fact?: string; next_action?: string; ordinal: number; run: string; job: string; terminal: string; reported_terminal?: string; log?: string; sessions?: Record<string, string>; audit?: RowAudit }>; not_executed?: Array<NotExecuted & { ordinal: number; run: string; job: string; plan_run: string }>; rounds?: number; pending?: string[]; evidence_unverified?: true; basis?: CaseBasis; closing?: Closing; missing?: MissingFact; conflict?: AuthorConflict }
+export interface CaseOutcome { autoid: string; status: Status; history: Array<{ report_check?: JobRow['report_check']; qualifier?: JobRow['qualifier']; accepted_as_fact?: boolean; missing_facts?: string[]; missing_fact?: string; next_action?: string; ordinal: number; run: string; job: string; verdict: string; reported_verdict?: string | null; log?: string; sessions?: Record<string, string>; audit?: RowAudit }>; not_executed?: Array<NotExecuted & { ordinal: number; run: string; job: string; plan_run: string }>; rounds?: number; pending?: string[]; evidence_unverified?: true; basis?: CaseBasis; closing?: Closing; missing?: MissingFact; conflict?: AuthorConflict }
 export interface MissingFact { kind: 'data_gap' | 'repair_exhausted'; request_kind?: string; plan_run: string; requirement: string; missing: string; attributions?: Attribution[]; gaps?: Array<{ reason?: string; missing: string; exit?: unknown }>; exit?: unknown }
 export interface ClarificationQuestion { autoid: string; title: string; plan_run: string; requirement: string; missing: string; audience?: unknown; exit?: unknown }
 export interface ClarificationBatch { schema: 'clarification-batch@1'; count: number; questions: ClarificationQuestion[] }
@@ -133,8 +136,8 @@ export function assemble(population: string[], dispatches: Dispatch[], options?:
   if (!population.length || new Set(population).size !== population.length) failCall('invalid_parameters', '原始用例清单为空或用例 ID 重复', '请提供同一文档范围内、互不重复的上机验证记录');
   if (new Set(dispatches.map((d) => d.run)).size !== dispatches.length) failCall('invalid_parameters', '--runs 中重复选择了同一次上机验证', '请提供同一文档范围内、互不重复的上机验证记录');
   for (const d of dispatches) for (const item of d.items) if (!population.includes(item)) failCall('invalid_parameters', `上机验证包含不在这份原始用例清单里的原始用例 ${item}`, '请提供同一文档范围内、互不重复的上机验证记录');
-  const passedWhole = (d: Dispatch) => d.rows.length > 0 && d.rows.every((r) => r.dynamic_terminal === 'pass');
-  const holds = (k: number) => dispatches.slice(k + 1).every((later) => later.rows.every((r) => r.not_executed !== undefined || !dispatches[k].items.includes(r.item) || r.dynamic_terminal === 'pass'));
+  const passedWhole = (d: Dispatch) => d.rows.length > 0 && d.rows.every((r) => r.verdict === 'pass');
+  const holds = (k: number) => dispatches.slice(k + 1).every((later) => later.rows.every((r) => r.not_executed !== undefined || !dispatches[k].items.includes(r.item) || r.verdict === 'pass'));
   const at = dispatches.findLastIndex((d, k) => passedWhole(d) && holds(k));
   let passRuns: Dispatch[] | undefined;
   if (options?.combineDisjointPasses) {
@@ -147,7 +150,7 @@ export function assemble(population: string[], dispatches: Dispatch[], options?:
         const found = dispatches[k]!.rows.find((r) => r.item === autoid && r.not_executed === undefined);
         if (found) { lastAt = k; lastRow = found; }
       }
-      if (lastAt < 0 || !lastRow || lastRow.dynamic_terminal !== 'pass' || !passedWhole(dispatches[lastAt]!) || !holds(lastAt)) {
+      if (lastAt < 0 || !lastRow || lastRow.verdict !== 'pass' || !passedWhole(dispatches[lastAt]!) || !holds(lastAt)) {
         allPopulationPassed = false;
         break;
       }
@@ -157,18 +160,18 @@ export function assemble(population: string[], dispatches: Dispatch[], options?:
     if (allPopulationPassed && distinctIndices.length > 1) passRuns = distinctIndices.map((idx) => dispatches[idx]!);
   }
   const pass = passRuns ? passRuns.at(-1)! : (at < 0 ? null : dispatches[at]);
-  const delivered = new Set(passRuns ? population : (pass?.items ?? []));
+  const accepted = new Set(passRuns ? population : (pass?.items ?? []));
   const cases: CaseOutcome[] = population.map((autoid) => {
     const skipped: NonNullable<CaseOutcome['not_executed']> = [];
     const history = dispatches.flatMap((d, k) => d.rows.filter((r) => r.item === autoid).flatMap((r) => {
       if (r.not_executed) { skipped.push({ ordinal: k + 1, run: d.run, job: d.job, plan_run: d.plan_run, ...structuredClone(r.not_executed) }); return []; }
-      return [{ ordinal: k + 1, run: d.run, job: d.job, terminal: r.dynamic_terminal, ...(r.report_check ? { report_check: structuredClone(r.report_check) } : {}), ...(r.reported_terminal ? { reported_terminal: r.reported_terminal } : {}), ...(r.qualifier ? { qualifier: r.qualifier } : {}), ...(r.accepted_as_fact === undefined ? {} : { accepted_as_fact: r.accepted_as_fact }), ...(r.missing_facts ? { missing_facts: r.missing_facts } : {}), ...(r.missing_fact ? { missing_fact: r.missing_fact } : {}), ...(r.next_action ? { next_action: r.next_action } : {}), ...(r.evidence?.log ? { log: r.evidence.log } : {}), ...(r.evidence?.sessions ? { sessions: r.evidence.sessions } : {}), ...(r.audit ? { audit: r.audit } : {}) }];
+      return [{ ordinal: k + 1, run: d.run, job: d.job, verdict: r.verdict, ...(r.report_check ? { report_check: structuredClone(r.report_check) } : {}), ...(r.reported_verdict !== undefined ? { reported_verdict: r.reported_verdict } : {}), ...(r.qualifier ? { qualifier: r.qualifier } : {}), ...(r.accepted_as_fact === undefined ? {} : { accepted_as_fact: r.accepted_as_fact }), ...(r.missing_facts ? { missing_facts: r.missing_facts } : {}), ...(r.missing_fact ? { missing_fact: r.missing_fact } : {}), ...(r.next_action ? { next_action: r.next_action } : {}), ...(r.evidence?.log ? { log: r.evidence.log } : {}), ...(r.evidence?.sessions ? { sessions: r.evidence.sessions } : {}), ...(r.audit ? { audit: r.audit } : {}) }];
     }));
     const unexecuted = skipped.length ? { not_executed: skipped } : {};
-    if (delivered.has(autoid)) return { autoid, status: 'delivered' as const, history, ...unexecuted };
+    if (accepted.has(autoid)) return { autoid, status: 'accepted' as const, history, ...unexecuted };
     const latest = history.at(-1);
     if (!latest) return { autoid, status: 'unrun' as const, history, ...unexecuted };
-    return { autoid, status: latest.terminal === 'fail' ? 'failed' as const : 'unsettled' as const, history, ...unexecuted, ...(latest.terminal === 'pass' ? { pending: ['最近一次正确的观察不在已验证整卷中，交付资格尚未核验；保留该观察，下一步把这些用例合成整卷并验证'] } : latest.missing_facts?.length ? { pending: ['设备输出的完整性前提尚未核验'] } : latest.missing_fact ? { pending: [latest.missing_fact] } : {}) };
+    return { autoid, status: latest.verdict === 'fail' ? 'failed' as const : 'unsettled' as const, history, ...unexecuted, ...(latest.verdict === 'pass' ? { pending: ['最近一次正确的观察不在已验证整卷中，交付资格尚未核验；保留该观察，下一步把这些用例合成整卷并验证'] } : latest.missing_facts?.length ? { pending: ['设备输出的完整性前提尚未核验'] } : latest.missing_fact ? { pending: [latest.missing_fact] } : {}) };
   });
   const unpassed = cases.filter((c) => c.status === 'failed' || c.status === 'unsettled').map((c) => c.autoid);
   let unsuccessful: Assembly['unsuccessful'] = null;
@@ -177,13 +180,13 @@ export function assemble(population: string[], dispatches: Dispatch[], options?:
     for (const item of unpassed) sources[item] = dispatches.find((d) => d.run === cases.find((c) => c.autoid === item)!.history.at(-1)!.run)!;
     unsuccessful = { items: unpassed, sources };
   }
-  const totals = { cases: cases.length, delivered: 0, failed: 0, unsettled: 0, unrun: 0 } as Assembly['totals'];
+  const totals = { cases: cases.length, accepted: 0, failed: 0, unsettled: 0, unrun: 0 } as Assembly['totals'];
   for (const c of cases) totals[c.status]++;
   return { cases, pass, ...(passRuns ? { passRuns } : {}), unsuccessful, totals };
 }
 
 export function auditPasses(dispatches: readonly Dispatch[], hits: ReadonlyMap<string, RowAudit>): Dispatch[] {
-  return dispatches.map((d) => ({ ...d, rows: d.rows.map((r) => { const hit = r.dynamic_terminal === 'pass' ? hits.get(auditKey(d.run, r.item)) : undefined; return hit ? { ...r, reported_terminal: r.dynamic_terminal, dynamic_terminal: 'no_verdict', audit: hit } : r; }) }));
+  return dispatches.map((d) => ({ ...d, rows: d.rows.map((r) => { const hit = r.verdict === 'pass' ? hits.get(auditKey(d.run, r.item)) : undefined; return hit ? { ...r, reported_verdict: r.verdict, verdict: 'inconc', audit: hit } : r; }) }));
 }
 export const auditKey = (run: string, item: string): string => `${run}\u0000${item}`;
 
@@ -309,11 +312,12 @@ export function closingLine(outcome: CaseOutcome): string | null {
   return null;
 }
 
-export const terminalLabel = (terminal: string): string => terminal === 'pass' ? '通过' : terminal === 'fail' ? '未通过' : '无结论';
+const SETTLED_VERDICT = { none: false, pass: true, inconc: false, fail: true, error: false } as const satisfies Record<Verdict, boolean>;
+export const terminalLabel = (verdict: string): string => verdict === 'pass' ? '通过' : verdict === 'fail' ? '未通过' : verdict === 'none' ? '未运行' : verdict === 'error' ? '检查出错' : '无结论';
 function observation(h: CaseOutcome['history'][number]): string {
-  const terminal = h.report_check?.mapped_terminal ?? h.reported_terminal ?? h.terminal;
-  if (h.terminal !== 'no_verdict') return terminalLabel(terminal);
-  return terminal === 'pass' ? '运行器报通过，这次结果没有被采用' : terminal === 'fail' ? '运行器报未通过，这次结果没有被采用' : '没有得出结论';
+  const verdict = h.report_check?.mapped_verdict ?? h.reported_verdict ?? h.verdict;
+  if (isVerdict(h.verdict) && SETTLED_VERDICT[h.verdict]) return terminalLabel(verdict);
+  return verdict === 'pass' ? '运行器报通过，这次结果没有被采用' : verdict === 'fail' ? '运行器报未通过，这次结果没有被采用' : h.verdict === 'error' ? '检查过程出错，没有得出结论' : h.verdict === 'none' ? '没有运行，没有得出结论' : '没有得出结论';
 }
 export function timeline(outcome: CaseOutcome, excluded: boolean): string {
   const events = [
@@ -336,7 +340,7 @@ export function modelCheckpointsOf(result: unknown, id: string): ModelCheckpoint
     for (const requirement of entry.requirements) {
       if (!isRecord(requirement) || requirement.requirement !== 'expected_grounded' || !Array.isArray(requirement.claims)) continue;
       for (const claim of requirement.claims) {
-        const data = isRecord(claim) && isRecord(claim.statement) && claim.statement.verdict === 'support' && isRecord(claim.statement.data) ? claim.statement.data : null;
+        const data = isRecord(claim) && isRecord(claim.statement) && claim.statement.verdict === 'pass' && isRecord(claim.statement.data) ? claim.statement.data : null;
         if (!data) continue;
         for (const row of [...(Array.isArray(data.model_criteria) ? data.model_criteria : []), ...(Array.isArray(data.model_expectations) ? data.model_expectations : [])]) {
           if (!isRecord(row) || row.op === 'not_found' || !isRecord(row.quote) || typeof row.quote.text !== 'string' || typeof row.rationale !== 'string') continue;
@@ -455,12 +459,12 @@ function caseParts(input: ReportInput, outcome: CaseOutcome): { what: string; wh
 
   const sourceMissing = [...new Set([...(outcome.basis?.gaps ?? []).flatMap(gap => gap.missing ? [gap.missing] : []), ...(observed?.missing_facts?.length ? ['设备输出的完整性前提尚未核验'] : observed?.missing_fact ? [observed.missing_fact] : [])])];
   if (outcome.pending?.length) return { what: `${observed ? `上机 ${outcome.history.length} 次，最后一次${observation(observed)}` : '没有上机'}，尚不能交付`, why: whyOf(input, outcome, [...new Set([...sourceMissing, ...outcome.pending])]), next: `${exits.length ? exits.join('；') : observed?.missing_facts?.length ? '由测试环境管理员补齐设备输出完整性所需事实后重评' : (observed?.next_action ? publicWords(observed.next_action) : undefined) ?? '由模型将本条计划交给 Hub 取得具名缺失事实；若作者步骤与手册冲突，补齐两段逐字引文交使用者裁定'}；可重入，不表示必须停止编写` };
-  if (outcome.status === 'delivered') return { what: '上机验证通过' };
+  if (outcome.status === 'accepted') return { what: '上机验证通过' };
   const model = outcome.closing === 'author_conflict' || outcome.closing === 'device_defect';
   const versions = outcome.rounds === undefined ? '' : `、写过 ${outcome.rounds} 版自动化用例`;
   const attempts = !outcome.history.length ? `自动化用例没有通过脚本合并的核对${versions ? `（${versions.slice(1)}）` : ''}，没有上机`
-    : `上机 ${outcome.history.length} 次${versions}，${outcome.history.every((h) => h.terminal === 'fail') ? '都没有通过' : '没有得到可采用的通过结论'}`;
-  const status = model || (outcome.closing === 'authoring_failure' && observed?.terminal === 'fail') ? '未确认' : outcome.closing === 'missing_fact' || outcome.status === 'unsettled' || outcome.status === 'unrun' ? '未知' : '未确认';
+    : `上机 ${outcome.history.length} 次${versions}，${outcome.history.every((h) => h.verdict === 'fail') ? '都没有通过' : '没有得到可采用的通过结论'}`;
+  const status = model || (outcome.closing === 'authoring_failure' && observed?.verdict === 'fail') ? '未确认' : outcome.closing === 'missing_fact' || outcome.status === 'unsettled' || outcome.status === 'unrun' ? '未知' : '未确认';
   const conclusion = outcome.closing === 'author_conflict' ? '原始用例与手册冲突' : outcome.closing === 'device_defect' ? '原始用例的期望与设备输出不一致' : outcome.closing === 'authoring_failure' ? attempts : outcome.closing === 'missing_fact' ? '缺少脚本编写所需的资料' : outcome.status === 'failed' ? '上机验证未通过' : '上机验证尚无结论';
   const qualified = model ? '（模型的判断，未经确认）' : status === '未知' && outcome.closing && outcome.closing !== 'authoring_failure' ? (outcome.history.length ? '，无结论' : '，没有上机') : '';
   const ran = model && outcome.history.length ? `上机 ${outcome.history.length} 次，` : '';
@@ -469,7 +473,7 @@ function caseParts(input: ReportInput, outcome: CaseOutcome): { what: string; wh
 }
 
 export function resultLine(input: ReportInput): string {
-  const cases = input.assembly.totals?.cases ?? input.assembly.cases.length, succeeded = input.assembly.totals?.delivered ?? 0;
+  const cases = input.assembly.totals?.cases ?? input.assembly.cases.length, succeeded = input.assembly.totals?.accepted ?? 0;
   const counts = `生成成功 ${succeeded} 条，失败 ${cases - succeeded} 条`;
   return input.scope
     ? `原始脑图共 ${input.scope.totalCases} 条用例，本次范围 ${cases} 条：${counts}；其余 ${input.scope.outOfScope.length} 条不在本次范围内。`
@@ -487,7 +491,7 @@ function head(input: ReportInput): string[] {
     unsuccessful && input.files.unsuccessful ? `自动化用例 Excel unsuccessful_cases.xlsx：${unsuccessful.items.length} 条未通过或无结论的原始用例，各用最后一次写好的自动化用例；这些写法是否上过机见逐条记录，这份 Excel 没有上机验证。` : '没有其他自动化用例 Excel。',
   ];
   if (input.build) lines.push(`构建 ${input.build}。`);
-  if (input.assembly.totals.delivered === 0 && input.assembly.totals.failed > 0) {
+  if (input.assembly.totals.accepted === 0 && input.assembly.totals.failed > 0) {
     const failedCases = input.assembly.cases.filter((c) => c.status === 'failed');
     const attrs = failedCases.map((c) => input.notes.cases[c.autoid]?.attribution).filter((a): a is Attribution => a !== undefined && isAttribution(a));
     const causes = [...new Set(failedCases.map((c) => input.notes.cases[c.autoid]?.cause?.trim() ?? '').filter(Boolean))];
@@ -550,11 +554,11 @@ export function closingHints(cases: CaseOutcome[], notes: Notes, unsent: readonl
   });
 }
 
-export const REPORT_FILES = { report: 'delivery_report.md', unsuccessful: 'unsuccessful_cases.md', summary: 'delivery.json' } as const;
+export const REPORT_FILES = { report: 'delivery_report.md', unsuccessful: 'unsuccessful_cases.md', summary: 'delivery.json', junit: 'junit.xml' } as const;
 
 export function deliveryReport(input: ReportInput): string {
   const lines = [`# 交付报告 — ${input.name}`, `> 生成 ${input.generatedAt}`, '', ...head(input)];
-  const succeeded = input.assembly.cases.filter((outcome) => outcome.status === 'delivered'), others = input.assembly.cases.filter((outcome) => outcome.status !== 'delivered');
+  const succeeded = input.assembly.cases.filter((outcome) => outcome.status === 'accepted'), others = input.assembly.cases.filter((outcome) => outcome.status !== 'accepted');
   if (others.length) {
     lines.push('', `## 失败的用例（${others.length} 条）`);
     for (const outcome of others) lines.push('', ...section(input, outcome, '###'));
@@ -590,7 +594,7 @@ export function deliveryReport(input: ReportInput): string {
 
 const LOG_TAIL = 1500;
 export function unsuccessfulReport(input: ReportInput): string {
-  const others = input.assembly.cases.filter((c) => c.status !== 'delivered');
+  const others = input.assembly.cases.filter((c) => c.status !== 'accepted');
   const lines = [`# 原始用例的错误和未知 — ${input.name}`, `> 生成 ${input.generatedAt}`];
   for (const outcome of others) {
     lines.push('', ...section(input, outcome));
@@ -617,5 +621,168 @@ export function culprits(rows: Iterable<ReturnRowRaw>): Set<string> {
   for (const row of rows) if (isRecord(row.not_executed) && isRecord(row.not_executed.aborted_by)) named.add(String(row.not_executed.aborted_by.item));
   return named;
 }
-export const unjudged = (row: ReturnRowRaw): boolean => row.verdict === 'not_run' || (isRecord(row.report_check) && row.report_check.resolved === false);
+export const unjudged = (row: ReturnRowRaw): boolean => row.verdict === 'none' || (isRecord(row.report_check) && row.report_check.resolved === false);
+
+export type { DeliveryDisposition };
+export interface VerdictSummary {
+  verdict: Verdict;
+  counts: Record<Verdict, number>;
+  confirmed: number;
+  unconfirmed_judgments: number;
+}
+export interface CaseAnomalyClassification {
+  attribution: Attribution;
+  label: string;
+  anomaly_code: Ieee1044AnomalyCode;
+}
+
+const VERDICT_RANK: Record<Verdict, number> = { pass: 0, none: 1, inconc: 2, fail: 3, error: 4 };
+function normalizeVerdict(raw: string | undefined): Verdict {
+  return isVerdict(raw) ? raw : 'inconc';
+}
+
+export function caseVerdict(outcome: CaseOutcome): Verdict {
+  if (outcome.status === 'accepted') return 'pass';
+  if (outcome.status === 'failed') return 'fail';
+  if (outcome.status === 'unrun') return 'none';
+  return normalizeVerdict(outcome.history.at(-1)?.verdict);
+}
+
+export function caseDisposition(outcome: CaseOutcome): DeliveryDisposition {
+  if (outcome.status === 'accepted') return 'accepted';
+  if (outcome.status === 'failed') return 'rejected';
+  if (outcome.status === 'unsettled') return outcome.history.some((h) => Boolean(h.audit)) || Boolean(outcome.closing) ? 'quarantined' : 'pending';
+  return outcome.closing === 'missing_fact' || outcome.closing === 'authoring_failure' || outcome.closing === 'author_conflict' ? 'quarantined' : 'pending';
+}
+
+export function caseAnomalyClassification(outcome: CaseOutcome, notes: Notes): CaseAnomalyClassification[] {
+  if (outcome.status === 'accepted') return [];
+  const raw = new Set<Attribution>();
+  const note = notes.cases[outcome.autoid];
+  for (const attr of outcome.basis?.attributions ?? []) if (isAttribution(attr)) raw.add(attr);
+  for (const attr of outcome.missing?.attributions ?? []) if (isAttribution(attr)) raw.add(attr);
+  if (outcome.missing?.kind === 'data_gap') raw.add('data_gap');
+  if (outcome.missing?.kind === 'repair_exhausted') raw.add('producer_error');
+  if (note && isAttribution(note.attribution)) raw.add(note.attribution);
+  if (outcome.closing === 'author_conflict' || note?.author_conflict) raw.add('author_input');
+  if (outcome.closing === 'device_defect' || note?.defect_candidate) raw.add('target_side');
+  if (outcome.closing === 'missing_fact') raw.add('data_gap');
+  if (raw.size === 0 && (outcome.status === 'failed' || outcome.status === 'unsettled' || Boolean(outcome.closing))) raw.add('unattributed');
+  return [...raw].map((attribution) => ({ attribution, label: labelOf('attribution', attribution), anomaly_code: anomalyCodeForAttribution(attribution) }));
+}
+
+export function caseHasModelJudgment(outcome: CaseOutcome, input: Pick<ReportInput, 'notes' | 'checkpoints'>): boolean {
+  const note = input.notes.cases[outcome.autoid];
+  const checkpoints = input.checkpoints?.[outcome.autoid]?.length ?? 0;
+  const audited = outcome.history.some((h) => h.qualifier?.epistemic === 'model_judgment' || h.accepted_as_fact === false);
+  return checkpoints > 0 || audited || outcome.closing === 'author_conflict' || outcome.closing === 'device_defect' || Boolean(note);
+}
+
+export function assemblyVerdictSummary(cases: readonly CaseOutcome[], input: Pick<ReportInput, 'notes' | 'checkpoints'>): VerdictSummary {
+  const counts: Record<Verdict, number> = { none: 0, pass: 0, inconc: 0, fail: 0, error: 0 };
+  let overall: Verdict = 'none';
+  let confirmed = 0;
+  let unconfirmed = 0;
+  for (const outcome of cases) {
+    const v = caseVerdict(outcome);
+    counts[v] += 1;
+    if (VERDICT_RANK[v] > VERDICT_RANK[overall]) overall = v;
+    if (outcome.status === 'accepted' && !caseHasModelJudgment(outcome, input)) confirmed += 1;
+    else unconfirmed += 1;
+  }
+  return { verdict: overall, counts, confirmed, unconfirmed_judgments: unconfirmed };
+}
+
+function stripXmlControlChars(text: string): string {
+  return text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g, '');
+}
+
+function redactXmlText(text: string, secrets: readonly string[] = []): string {
+  let out = stripXmlControlChars(text);
+  for (const secret of secrets) {
+    if (secret.length >= 4) out = out.split(secret).join('[REDACTED]');
+  }
+  return out.replace(/(Authorization:\s*Bearer\s+)[^\s"'<>]+/gi, '$1[REDACTED]');
+}
+
+function escXmlAttr(text: string, secrets: readonly string[] = []): string {
+  return redactXmlText(text, secrets)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function cdataXml(text: string, secrets: readonly string[] = []): string {
+  return `<![CDATA[${redactXmlText(text, secrets).replace(/]]>/g, ']]]]><![CDATA[>')}]]>`;
+}
+
+export function junitXmlReport(input: ReportInput & { suiteName?: string; secrets?: readonly string[]; timeSec?: number }): string {
+  const secrets = input.secrets ?? [];
+  const suiteName = input.suiteName ?? input.name;
+  const summary = assemblyVerdictSummary(input.assembly.cases, input);
+  const failures = summary.counts.fail;
+  const errors = summary.counts.error;
+  const skipped = summary.counts.inconc + summary.counts.none;
+  const tests = input.assembly.cases.length;
+  const timeAttr = typeof input.timeSec === 'number' && Number.isFinite(input.timeSec) ? input.timeSec.toFixed(3) : '0.000';
+  const lines: string[] = [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    `<testsuites name="${escXmlAttr(input.name, secrets)}" tests="${tests}" failures="${failures}" errors="${errors}" skipped="${skipped}" time="${timeAttr}">`,
+    `  <testsuite name="${escXmlAttr(suiteName, secrets)}" tests="${tests}" failures="${failures}" errors="${errors}" skipped="${skipped}" timestamp="${escXmlAttr(input.generatedAt, secrets)}" time="${timeAttr}">`,
+    '    <properties>',
+    `      <property name="ttcn3_pass" value="${summary.counts.pass}"/>`,
+    `      <property name="ttcn3_fail" value="${summary.counts.fail}"/>`,
+    `      <property name="ttcn3_inconc" value="${summary.counts.inconc}"/>`,
+    `      <property name="ttcn3_error" value="${summary.counts.error}"/>`,
+    `      <property name="ttcn3_none" value="${summary.counts.none}"/>`,
+    `      <property name="confirmed_count" value="${summary.confirmed}"/>`,
+    `      <property name="unconfirmed_count" value="${summary.unconfirmed_judgments}"/>`,
+    ...(input.build ? [`      <property name="build" value="${escXmlAttr(input.build, secrets)}"/>`] : []),
+    '    </properties>',
+  ];
+  for (const outcome of input.assembly.cases) {
+    const verdict = caseVerdict(outcome);
+    const disposition = caseDisposition(outcome);
+    const anomalies = caseAnomalyClassification(outcome, input.notes);
+    const primaryAnomaly = anomalies[0];
+    const checkpoints = input.checkpoints?.[outcome.autoid] ?? [];
+    const confirmed = outcome.status === 'accepted' && !caseHasModelJudgment(outcome, input);
+    const epistemic = checkpoints.length > 0 || outcome.history.some((h) => h.qualifier?.epistemic === 'model_judgment') || outcome.closing === 'author_conflict' || outcome.closing === 'device_defect' ? 'model_judgment' : 'verified';
+    const caseTitle = input.originals[outcome.autoid]?.title ?? '';
+    const displayName = caseTitle ? `${outcome.autoid} ${caseTitle}` : outcome.autoid;
+    const conclusion = caseConclusion(input, outcome);
+    const detailLines = [conclusion];
+    const log = input.logs[outcome.autoid];
+    if (log?.text) detailLines.push('', log.text.slice(-1500));
+    else if (log?.withheld) detailLines.push('', log.withheld);
+    const detailBody = detailLines.join('\n');
+    lines.push(`    <testcase classname="${escXmlAttr(suiteName, secrets)}" name="${escXmlAttr(displayName, secrets)}" id="${escXmlAttr(outcome.autoid, secrets)}" time="0.000">`);
+    lines.push('      <properties>');
+    lines.push(`        <property name="ttcn3_verdict" value="${verdict}"/>`);
+    lines.push(`        <property name="delivery_disposition" value="${disposition}"/>`);
+    lines.push(`        <property name="epistemic_status" value="${epistemic}"/>`);
+    lines.push(`        <property name="confirmation_status" value="${confirmed ? '已确认' : '未确认'}"/>`);
+    if (checkpoints.length > 0) lines.push(`        <property name="model_checkpoints" value="${escXmlAttr(checkpoints.map((c) => c.expectation).join('；'), secrets)}"/>`);
+    if (primaryAnomaly) {
+      lines.push(`        <property name="ieee1044_anomaly_code" value="${primaryAnomaly.anomaly_code}"/>`);
+      lines.push(`        <property name="attribution" value="${primaryAnomaly.attribution}"/>`);
+    }
+    lines.push('      </properties>');
+    if (verdict === 'fail') {
+      const failureType = primaryAnomaly?.anomaly_code ?? 'fail';
+      lines.push(`      <failure type="${escXmlAttr(failureType, secrets)}" message="${escXmlAttr(conclusion, secrets)}">${cdataXml(detailBody, secrets)}</failure>`);
+    } else if (verdict === 'error') {
+      const errorType = primaryAnomaly?.anomaly_code ?? 'error';
+      lines.push(`      <error type="${escXmlAttr(errorType, secrets)}" message="${escXmlAttr(conclusion, secrets)}">${cdataXml(detailBody, secrets)}</error>`);
+    } else if (verdict === 'inconc' || verdict === 'none') {
+      lines.push(`      <skipped type="${verdict}" message="${escXmlAttr(`[${verdict}] ${conclusion}`, secrets)}"/>`);
+      if (detailBody.trim()) lines.push(`      <system-out>${cdataXml(detailBody, secrets)}</system-out>`);
+    }
+    lines.push('    </testcase>');
+  }
+  lines.push('  </testsuite>', '</testsuites>', '');
+  return lines.join('\n');
+}
 export const failed = (row: ReturnRowRaw, blamed: ReadonlySet<string>): boolean => row.verdict !== 'pass' && (blamed.has(String(row.item)) || !unjudged(row));

@@ -118,12 +118,12 @@ describe('vocabulary tables equal the generated vocabulary', () => {
   const axes = AXES as unknown as Record<string, { label: string; values: readonly { code: string; label: string }[] }>;
 
   it('reports a stale row', () => {
-    assert.deepEqual(vocabularyTableProblems('| `partition` | 分区 | 已交付、已拒收、已隔离 |', 'zh', axes), [
-      'partition: values 已交付、已拒收、已隔离, generated 已交付、已拒收、已隔离、未完成',
+    assert.deepEqual(vocabularyTableProblems('| `delivery_disposition` | 交付处置 | 已采纳、已拒收、已隔离 |', 'zh', axes), [
+      'delivery_disposition: values 已采纳、已拒收、已隔离, generated 已采纳、已拒收、已隔离、待完成',
     ]);
-    assert.deepEqual(vocabularyTableProblems('| `nature` | 本性 | 事实、判断、未知 |', 'zh', axes), ['nature: label "本性", generated "性质"']);
-    assert.deepEqual(vocabularyTableProblems('| `nature` | `fact`, `unknown`, `judgment` |', 'en', axes), [
-      'nature: codes fact, unknown, judgment, generated fact, judgment, unknown',
+    assert.deepEqual(vocabularyTableProblems('| `epistemic` | 本性 | 已验证、模型判断 |', 'zh', axes), ['epistemic: label "本性", generated "认知性质"']);
+    assert.deepEqual(vocabularyTableProblems('| `epistemic` | `model_judgment`, `verified` |', 'en', axes), [
+      'epistemic: codes model_judgment, verified, generated verified, model_judgment',
     ]);
     assert.deepEqual(vocabularyTableProblems('| `verdicts` | x | y |', 'zh', axes), ['verdicts: not a vocabulary axis']);
     assert.deepEqual(vocabularyTableProblems('no table', 'zh', axes), ['no vocabulary table row found']);

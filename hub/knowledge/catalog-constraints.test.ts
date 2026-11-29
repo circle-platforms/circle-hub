@@ -20,7 +20,7 @@ test('knowledge production and catalog reading retain an unchecked source constr
  const result=await w.knowledge.produceTree({product:w.product,build:{name,family:'ACME',line:'10.8.1',base:name,platform:null,built_at:null,released_at:null,root:null,sources:{tree:'site:tree:synthetic'}}});assert.equal(result.ok,true,result.reason??'');
  const catalog=await w.knowledge.catalog(result.root!,'catalog@1');assert.ok(catalog);assert.equal(catalog.get(['demo'])!.signatures[0].params[0].unchecked_constraints?.[0].missing,'这种 limit 写法的含义');
  const [outcome]=getInterpreter('catalog@1')!.run({interpreter:'catalog@1',table:{schema:'catalog@1',origin:'synthetic constraint preservation',catalog:'commands',commands:['$.commands']},subject:{commands:['demo 8']},context:{},catalog});
- assert.equal(outcome.verdict,'unknown');assert.equal(outcome.missing,'这种 limit 写法的含义');assert.equal(outcome.exit,undefined);CheckOutcome.parse(outcome);
+ assert.equal(outcome.verdict,'inconc');assert.equal(outcome.missing,'这种 limit 写法的含义');assert.equal(outcome.exit,undefined);CheckOutcome.parse(outcome);
 });
 
 test('catalog impact ignores unchecked constraint locators and recovery wording while retaining raw source changes',async()=>{
@@ -42,5 +42,5 @@ test('R4 unknown native types survive the tree and grammar evidence prevents a c
  const catalog=await w.knowledge.catalog(result.root!,'catalog@1');assert.ok(catalog);assert.equal(catalog.complete,false);
  const param=catalog.get(['demo'])!.signatures[0].params[0];assert.equal(param.type,undefined);assert.equal(param.type_declaration_status,'undeclared');
  const [outcome]=getInterpreter('catalog@1')!.run({interpreter:'catalog@1',table:{schema:'catalog@1',origin:'synthetic R4 native type evidence',catalog:'commands',commands:['$.commands']},subject:{commands:['demo arbitrary']},context:{},catalog});
- assert.equal(outcome.verdict,'unknown');assert.match(outcome.missing??'',/类型/);CheckOutcome.parse(outcome);
+ assert.equal(outcome.verdict,'inconc');assert.match(outcome.missing??'',/类型/);CheckOutcome.parse(outcome);
 });

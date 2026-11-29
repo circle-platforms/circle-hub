@@ -6,9 +6,10 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SYSEXITS, clientErrorExitCode, failExit } from '../functions/sysexits.ts';
 import { isRecord, failCall, CallFailure, localMinute } from '../functions/text.ts';
+import { checkReturnsFormat } from '../functions/returns-format.ts';
 import { generateWorkbookSet, GENERATOR } from '../functions/generate.ts';
 import { volumeOrder, type MovedCase } from '../functions/channels.ts';
-import { deviceOutputs, JUDGE_LINES, repeatsLine, openedJudge, openRecordBelongs, closingHints, modelCheckpointsOf, neverReachedBed, parseSuccessors, ranRows, reportableProse, unsentOf, type Unsent, assemble, auditKey, auditPasses, closeFailed, closeUnrun, caseConclusion, caseBasisOf, REPORT_FILES, CLOSING, resultLine, deliveryReport, evidenceProblems, failureLine, lockedStatements, parseRunJobs, readNotes, reworked, settledDispatch, STATUS, terminalLabel, trailingUnreached, unexecutedAfter, unsuccessfulReport, type CaseNote, type CaseOutcome, type ClarificationBatch, type ClarificationQuestion, type ModelCheckpoint, type ConflictGround, type Dispatch, type JobRow, type MissingFact, type Original, type OutOfScopeCase, type Repeats, type ReportInput, type RowAudit, type ScopeSummary } from '../functions/delivery.ts';
+import { assemblyVerdictSummary, caseAnomalyClassification, caseDisposition, caseVerdict, deviceOutputs, JUDGE_LINES, junitXmlReport, repeatsLine, openedJudge, openRecordBelongs, closingHints, modelCheckpointsOf, neverReachedBed, parseSuccessors, ranRows, reportableProse, unsentOf, type Unsent, assemble, auditKey, auditPasses, closeFailed, closeUnrun, caseConclusion, caseBasisOf, REPORT_FILES, CLOSING, resultLine, deliveryReport, evidenceProblems, failureLine, lockedStatements, parseRunJobs, readNotes, reworked, settledDispatch, STATUS, terminalLabel, trailingUnreached, unexecutedAfter, unsuccessfulReport, type CaseNote, type CaseOutcome, type ClarificationBatch, type ClarificationQuestion, type ModelCheckpoint, type ConflictGround, type Dispatch, type JobRow, type MissingFact, type Original, type OutOfScopeCase, type Repeats, type ReportInput, type RowAudit, type ScopeSummary } from '../functions/delivery.ts';
 import { DELIVERY_PREFIX, latestReturns, NOTES_DIRECTORY, roundDirectories, type CaseView, type StateView } from '../functions/round-position.ts';
 import { canonicalJson } from '../functions/canonical-json.ts';
 import { HubReplyError, RUN_ID, sha256 } from '../functions/generated/skills/run-tools/hub-client/index.ts';
@@ -64,19 +65,21 @@ function neverRanNote(c: CaseView): CaseNote {
     remedy: '由使用者决定：补充停下原因里缺的资料后重新编译这一条，或这次不再编译它。',
   };
 }
-export async function finalNotes(input: { state: string; returns?: string; add?: string[]; drop?: string[] }): Promise<{ notes: { cases: Record<string, CaseNote> }; delivered: string[]; undelivered: Array<{ autoid: string; source: string }> }> {
+export async function finalNotes(input: { state: string; returns?: string; add?: string[]; drop?: string[] }): Promise<{ notes: { cases: Record<string, CaseNote> }; accepted: string[]; undelivered: Array<{ autoid: string; source: string }> }> {
   const raw = await readJsonOrNull(input.state);
   if (!isRecord(raw) || raw.schema !== 'compile-pipeline@1' || !Array.isArray(raw.cases)) failCall('invalid_parameters', `--state ${input.state} 不是流水线的状态文件`, '写 pipeline.json');
   const state = raw as unknown as StateView;
   const record = typeof state.open === 'string' ? await readJsonOrNull(state.open) : null;
   const left = isRecord(record) && Array.isArray(record.exclude) ? record.exclude.filter((value): value is string => typeof value === 'string') : [];
-  const rows = input.returns === undefined ? null : ranRows(await readJsonOrNull(join(input.returns, 'index.json')));
+  const index = input.returns === undefined ? null : await readJsonOrNull(join(input.returns, 'index.json'));
+  if (input.returns !== undefined) checkReturnsFormat(index, join(input.returns, 'index.json'));
+  const rows = input.returns === undefined ? null : ranRows(index);
   const byCase = new Map((rows ?? []).map((row) => [String(row.item), row]));
   const members = state.cases.filter((c) => c.stage === 'ready');
   const whole = rows !== null && members.length > 0 && members.every((c) => byCase.get(c.autoid)?.verdict === 'pass');
-  const delivered = whole ? members.map((c) => c.autoid) : [];
+  const accepted = whole ? members.map((c) => c.autoid) : [];
   const dropped = new Set(input.drop ?? []);
-  const wanted = [...new Set([...state.cases.map((c) => c.autoid), ...left, ...(input.add ?? [])])].filter((autoid) => !delivered.includes(autoid) && !dropped.has(autoid));
+  const wanted = [...new Set([...state.cases.map((c) => c.autoid), ...left, ...(input.add ?? [])])].filter((autoid) => !accepted.includes(autoid) && !dropped.has(autoid));
   const rounds = roundDirectories(state).reverse();
   const candidates: Array<{ autoid: string; source: string; note: CaseNote }> = [];
   for (const autoid of wanted) {
@@ -110,7 +113,7 @@ export async function finalNotes(input: { state: string; returns?: string; add?:
       },
     });
   }
-  return { notes: { cases: Object.fromEntries(candidates.map((row) => [row.autoid, row.note])) }, delivered, undelivered: candidates.map((row) => ({ autoid: row.autoid, source: row.source })) };
+  return { notes: { cases: Object.fromEntries(candidates.map((row) => [row.autoid, row.note])) }, accepted, undelivered: candidates.map((row) => ({ autoid: row.autoid, source: row.source })) };
 }
 const json = (value: unknown) => Buffer.from(JSON.stringify(value, null, 2) + '\n');
 function hubDocument(bytes: Uint8Array): unknown {
@@ -163,8 +166,8 @@ export function lineageKeyOf(sources: unknown): string | null {
 const lineageKey = (run: Record<string, unknown>) => lineageKeyOf(run.sources);
 export function replyText(out: string, files: string[], cases: CaseOutcome[], input: ReportInput): string {
   const at = (name: string): string => join(out, name);
-  const others = cases.filter((outcome) => outcome.status !== 'delivered');
-  const drafted = cases.filter((outcome) => outcome.status === 'delivered').map((outcome) => input.checkpoints?.[outcome.autoid]?.length ?? 0).filter((count) => count > 0);
+  const others = cases.filter((outcome) => outcome.status !== 'accepted');
+  const drafted = cases.filter((outcome) => outcome.status === 'accepted').map((outcome) => input.checkpoints?.[outcome.autoid]?.length ?? 0).filter((count) => count > 0);
   return [
     resultLine(input),
     ...(input.judge ? [JUDGE_LINES[input.judge]] : []),
@@ -521,7 +524,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       if (!markers.length) continue;
       markerCount = Math.max(markerCount ?? 0, markers.length);
       for (const row of d.rows) {
-        if (row.dynamic_terminal !== 'pass') continue;
+        if (row.verdict !== 'pass') continue;
         const text = row.evidence?.log ? await textOf(d.run, row.evidence.log) : null;
         if (text === null) { wordless++; missingOutputs.add(auditKey(d.run,row.item)); continue; }
         read++;
@@ -530,7 +533,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       }
     }
     const audited = auditPasses(dispatches, hits).map(d => ({ ...d, rows: d.rows.map(row => missingOutputs.has(auditKey(d.run, row.item)) ? {
-      ...row, reported_terminal: row.dynamic_terminal, dynamic_terminal: 'no_verdict',
+      ...row, reported_verdict: row.verdict, verdict: 'inconc',
       missing_fact: '缺少已声明执行失败规则所需的完整设备输出，交付资格尚未核验；请从原作业补齐原件后重评',
     } : row) }));
     dispatches.splice(0, dispatches.length, ...audited);
@@ -540,15 +543,15 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       if (!tail) continue;
       const reference = d.rows.find((row) => row.item === tail.last)?.evidence?.log;
       const found = unexecutedAfter(tail, reference ? await textOf(d.run, reference) : null, (item) => originals[item]?.title);
-      if (found.size) dispatches[k] = { ...d, rows: d.rows.map((row) => found.has(row.item) ? { ...row, dynamic_terminal: 'not_run', not_executed: found.get(row.item)! } : row) };
+      if (found.size) dispatches[k] = { ...d, rows: d.rows.map((row) => found.has(row.item) ? { ...row, verdict: 'none', not_executed: found.get(row.item)! } : row) };
     }
     const combineDisjointPasses = dispatches.length > 1 && (
       planMetas.some((m) => m.key !== primaryKey || (isRecord(m.run.parameters) && typeof m.run.parameters.autoid === 'string')) ||
       (new Set(dispatches.map((d) => d.plan_run)).size === 1 && dispatches.every((d, idx) => idx === 0 || !d.items.some((id) => dispatches[idx - 1]!.items.includes(id))))
     );
     const assembly = assemble(inScope, dispatches, { combineDisjointPasses });
-    const undelivered = assembly.cases.filter((c) => c.status !== 'delivered').map((c) => c.autoid);
-    const deliveredIds = assembly.cases.filter((c) => c.status === 'delivered').map((c) => c.autoid);
+    const undelivered = assembly.cases.filter((c) => c.status !== 'accepted').map((c) => c.autoid);
+    const deliveredIds = assembly.cases.filter((c) => c.status === 'accepted').map((c) => c.autoid);
     const rawNotes = notesValue ?? (await finalNotes({
       state: args.state!,
       ...(args.returns ? { returns: args.returns } : {}),
@@ -632,14 +635,14 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     }
 
     const logs: ReportInput['logs'] = {};
-    for (const outcome of assembly.cases.filter((c) => c.status !== 'delivered')) {
+    for (const outcome of assembly.cases.filter((c) => c.status !== 'accepted')) {
       const last = outcome.history.at(-1); const found = last?.log ? /^src:([0-9a-f]{64})$/.exec(last.log) : null;
       if (!last || !found) continue;
       try { const bytes = await getRetrying(`${origin}/run-export/${last.run}/sources/${found[1]}`, bearer, sourceRetry); if (sha256(bytes) !== found[1]) failCall('temporarily_unavailable', '设备输出与保存的原件不一致', '请维护者恢复与原摘要一致的设备输出原件后重试'); logs[outcome.autoid] = { reference: last.log!, job: last.job, text: new TextDecoder('utf-8').decode(bytes) }; }
       catch (error) { if (error instanceof CallFailure) throw error; logs[outcome.autoid] = { reference: last.log!, job: last.job, text: null, withheld: error instanceof HubReplyError && error.status === 403 ? '没有读取这份设备输出的权限' : '没有取得已核验的设备输出原件，缺少来源读取结果' }; }
     }
     const deviceTexts: Record<string, string[]> = {};
-    for (const outcome of assembly.cases.filter((c) => c.status !== 'delivered')) {
+    for (const outcome of assembly.cases.filter((c) => c.status !== 'accepted')) {
       const last = outcome.history.at(-1); if (!last) continue;
       const texts: string[] = []; const logText = logs[outcome.autoid]?.text; if (logText) texts.push(logText);
       for (const reference of Object.values(last.sessions ?? {})) {
@@ -649,7 +652,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       deviceTexts[outcome.autoid] = texts;
     }
     const rounds: Record<string, number> = {};
-    for (const outcome of assembly.cases.filter(reworked)) rounds[outcome.autoid] = new Set(outcome.history.filter((h) => h.terminal === 'fail' || h.audit).map((h) => planDigest(plans.get(dispatches[h.ordinal - 1].plan_run)!, outcome.autoid)).filter((digest): digest is string => digest !== null)).size;
+    for (const outcome of assembly.cases.filter(reworked)) rounds[outcome.autoid] = new Set(outcome.history.filter((h) => h.verdict === 'fail' || h.audit).map((h) => planDigest(plans.get(dispatches[h.ordinal - 1].plan_run)!, outcome.autoid)).filter((digest): digest is string => digest !== null)).size;
     const authored = Object.fromEntries(Object.entries(originals).map(([autoid, original]) => [autoid, original.lines.flatMap((line) => line.expected)]));
     const conflictGround: ConflictGround = {
       authored: Object.fromEntries(Object.entries(originals).map(([autoid, original]) => [autoid, [original.title, ...original.lines.flatMap((line) => [line.text, ...line.expected])].filter((text) => text.length > 0)])),
@@ -657,7 +660,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     };
     const closed = closeFailed(assembly.cases, notes, rounds, authored, deviceTexts, conflictGround);
     const facts: Record<string, MissingFact> = {};
-    const unrun = closed.cases.filter((c) => c.status !== 'delivered').map((c) => c.autoid);
+    const unrun = closed.cases.filter((c) => c.status !== 'accepted').map((c) => c.autoid);
     const bases = new Map<string, NonNullable<ReturnType<typeof caseBasisOf>>>();
     if (unrun.length) {
       const latestFirst = [...planRuns.keys()].sort((a, b) => (planRuns.get(a)! > planRuns.get(b)! ? -1 : planRuns.get(a)! < planRuns.get(b)! ? 1 : a > b ? -1 : 1));
@@ -715,7 +718,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     }
     const hints = closingHints(assembly.cases, notes, unsent);
     const clarificationQuestions: ClarificationQuestion[] = assembly.cases
-      .filter((c) => c.status !== 'delivered' && (c.missing?.request_kind === 'clarification' || (isRecord(c.missing?.exit) && c.missing.exit.request_kind === 'clarification')))
+      .filter((c) => c.status !== 'accepted' && (c.missing?.request_kind === 'clarification' || (isRecord(c.missing?.exit) && c.missing.exit.request_kind === 'clarification')))
       .map((c) => ({
         autoid: c.autoid,
         title: originals[c.autoid]?.title ?? '标题未知',
@@ -730,10 +733,15 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     const repeats = await repeatedDelivery(args.out, dispatches, started);
     const input: ReportInput = { judge, ...(repeats ? { repeats } : {}), ...(Object.keys(userRulings).length?{userRulings}:{}),...(Object.keys(checkpoints).length?{checkpoints}:{}),...(clarificationBatch ? { clarificationBatch } : {}),unsent, name: args.name ?? basename(resolve(args.out)), generatedAt: localMinute(now()), build: typeof lastPlan.build === 'string' ? lastPlan.build : null, assembly, notes, originals, excluded, files: { pass: passFile, unsuccessful: unsuccessfulFile }, logs, passAudit: { markers: markerCount, read, downgraded: hits.size, wordless }, placedLast: { pass: passLast, unsuccessful: unsuccessfulLast }, ...(scopeSummary ? { scope: scopeSummary } : {}) };
     input.artifacts = [...outputs.map(output => output.name), ...Object.values(REPORT_FILES)];
-    outputs.push({ name: REPORT_FILES.report, bytes: Buffer.from(deliveryReport(input)) }, { name: REPORT_FILES.unsuccessful, bytes: Buffer.from(unsuccessfulReport(input)) });
-    const deliveredItems = assembly.passRuns && assembly.passRuns.length > 1 ? inScope.filter((id) => assembly.cases.some((c) => c.autoid === id && c.status === 'delivered')) : (assembly.pass?.items ?? []);
+    outputs.push(
+      { name: REPORT_FILES.report, bytes: Buffer.from(deliveryReport(input)) },
+      { name: REPORT_FILES.unsuccessful, bytes: Buffer.from(unsuccessfulReport(input)) },
+      { name: REPORT_FILES.junit, bytes: Buffer.from(junitXmlReport({ ...input, suiteName: input.name, secrets: bearer ? [bearer] : [] })) },
+    );
+    const acceptedItems = assembly.passRuns && assembly.passRuns.length > 1 ? inScope.filter((id) => assembly.cases.some((c) => c.autoid === id && c.status === 'accepted')) : (assembly.pass?.items ?? []);
     const summary = {
       schema: 'case-delivery@1', generator: GENERATOR, name: input.name, generated_at: now().toISOString(), build: input.build, judge, judge_line: JUDGE_LINES[judge], totals: assembly.totals,
+      verdict_summary: assemblyVerdictSummary(assembly.cases, input),
       ...(scopeSummary ? {
         scope: { source: 'hub_run_parameters', words: scopeSummary.words, cases: scopeSummary.cases },
         in_scope_total: inScope.length,
@@ -745,14 +753,14 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       ...(repeats ? { repeats: { delivery: repeats.delivery, device_run_started_at: repeats.startedAt } } : {}),
       unsent_runs: unsent,
       pass_audit: { markers: markerCount, read, downgraded: [...hits.entries()].map(([key, hit]) => { const [run, item] = key.split('\u0000'); return { run, item, where: hit.where, line: hit.line }; }), wordless },
-      pass_volume: assembly.pass ? { file: 'case.xlsx', sha256: passFile!.sha256, run: assembly.pass.run, ...(assembly.passRuns && assembly.passRuns.length > 1 ? { runs: assembly.passRuns.map((d) => d.run) } : {}), job: assembly.pass.job, plan_run: assembly.pass.plan_run, items: deliveredItems, ...(passLast.length ? { moved_tail: passLast } : {}) } : null,
+      pass_volume: assembly.pass ? { file: 'case.xlsx', sha256: passFile!.sha256, run: assembly.pass.run, ...(assembly.passRuns && assembly.passRuns.length > 1 ? { runs: assembly.passRuns.map((d) => d.run) } : {}), job: assembly.pass.job, plan_run: assembly.pass.plan_run, items: acceptedItems, ...(passLast.length ? { moved_tail: passLast } : {}) } : null,
       unsuccessful_volume: assembly.unsuccessful ? { file: 'unsuccessful_cases.xlsx', sha256: unsuccessfulFile!.sha256, items: assembly.unsuccessful.items.map((autoid) => ({ autoid, plan_run: assembly.unsuccessful!.sources[autoid].plan_run, run: assembly.unsuccessful!.sources[autoid].run })), dispatched: false, ...(unsuccessfulLast.length ? { moved_tail: unsuccessfulLast } : {}) } : null,
       ...(clarificationBatch ? { clarification_batch: clarificationBatch } : {}),
       hints,
       incomplete: hints.length > 0,
       closings: Object.fromEntries((Object.keys(CLOSING) as Array<keyof typeof CLOSING>).map((closing) => [closing, assembly.cases.filter((c) => c.closing === closing).length])),
       artifacts: input.artifacts,
-      cases: assembly.cases.map((c) => ({ autoid: c.autoid, title: originals[c.autoid]?.title ?? null, status: c.status, label: STATUS[c.status], ...(c.closing ? { closing: c.closing, closing_label: CLOSING[c.closing], rounds: c.rounds } : {}), ...(c.missing ? { missing: c.missing } : {}), ...(c.basis ? { basis: c.basis } : {}), ...(notes.cases[c.autoid] ? { model_claims: { ...notes.cases[c.autoid], ...(!c.history.length ? { round: undefined } : {}) } } : {}), ...(c.pending?.length ? { pending: c.pending, reenter: true } : {}), ...(c.not_executed?.length ? { not_executed: c.not_executed } : {}), ...(c.conflict ? { conflict: c.conflict } : {}), ...(userRulings[c.autoid]?.length?{user_rulings:userRulings[c.autoid]}:{}),...(checkpoints[c.autoid]?.length?{model_checkpoints:checkpoints[c.autoid]}:{}), dispatches: c.history.map((h) => ({ run: h.run, job: h.job, terminal: h.terminal, ...(h.report_check ? { report_check: h.report_check } : {}), dynamic_terminal: h.reported_terminal ?? h.terminal, label: terminalLabel(h.terminal), ...(h.audit ? { audit: h.audit } : {}), ...(h.qualifier ? { qualifier: h.qualifier } : {}), ...(h.accepted_as_fact === undefined ? {} : { accepted_as_fact: h.accepted_as_fact }), ...(h.missing_facts ? { missing_facts: h.missing_facts } : {}), ...(h.missing_fact ? { missing_fact: h.missing_fact } : {}), ...(h.next_action ? { next_action: h.next_action } : {}) })) })),
+      cases: assembly.cases.map((c) => ({ autoid: c.autoid, title: originals[c.autoid]?.title ?? null, status: c.status, label: STATUS[c.status], verdict: caseVerdict(c), disposition: caseDisposition(c), anomaly_classification: caseAnomalyClassification(c, notes), ...(c.closing ? { closing: c.closing, closing_label: CLOSING[c.closing], rounds: c.rounds } : {}), ...(c.missing ? { missing: c.missing } : {}), ...(c.basis ? { basis: c.basis } : {}), ...(notes.cases[c.autoid] ? { model_claims: { ...notes.cases[c.autoid], ...(!c.history.length ? { round: undefined } : {}) } } : {}), ...(c.pending?.length ? { pending: c.pending, reenter: true } : {}), ...(c.not_executed?.length ? { not_executed: c.not_executed } : {}), ...(c.conflict ? { conflict: c.conflict } : {}), ...(userRulings[c.autoid]?.length?{user_rulings:userRulings[c.autoid]}:{}),...(checkpoints[c.autoid]?.length?{model_checkpoints:checkpoints[c.autoid]}:{}), dispatches: c.history.map((h) => ({ run: h.run, job: h.job, verdict: h.verdict, reported_verdict: h.reported_verdict ?? h.verdict, label: terminalLabel(h.verdict), ...(h.report_check ? { report_check: h.report_check } : {}), ...(h.audit ? { audit: h.audit } : {}), ...(h.qualifier ? { qualifier: h.qualifier } : {}), ...(h.accepted_as_fact === undefined ? {} : { accepted_as_fact: h.accepted_as_fact }), ...(h.missing_facts ? { missing_facts: h.missing_facts } : {}), ...(h.missing_fact ? { missing_fact: h.missing_fact } : {}), ...(h.next_action ? { next_action: h.next_action } : {}) })) })),
     };
     outputs.push({ name: REPORT_FILES.summary, bytes: json(summary) });
 

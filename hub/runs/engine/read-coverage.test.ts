@@ -20,7 +20,7 @@ before(async()=>{
 });after(async()=>{await h?.close();if(dir)await rm(dir,{recursive:true,force:true});await postgres?.stop();});
 async function pack(expected=false){
   const spec=locatePack();spec.id='synthetic-read-coverage';
-  spec.files['functions/project.ts']=`export default function(input){const s=input.inputs.find(s=>s.slot==='map');return {items:s.model.cases.map((n,i)=>({id:n.id,label:n.id,location:{parser:'json@1',selector:'p/cases/'+i},fields:{document:'docq7',path:['root'],expected:['state']}})),groups:[{nature:'fact',verdict:'support',message:'已读范围的合成说明',grounds:['src:'+s.sha256+'/json@1/p/cases']}],warnings:[]};}`;
+  spec.files['functions/project.ts']=`export default function(input){const s=input.inputs.find(s=>s.slot==='map');return {items:s.model.cases.map((n,i)=>({id:n.id,label:n.id,location:{parser:'json@1',selector:'p/cases/'+i},fields:{document:'docq7',path:['root'],expected:['state']}})),groups:[{epistemic:'verified',verdict:'pass',message:'已读范围的合成说明',grounds:['src:'+s.sha256+'/json@1/p/cases']}],warnings:[]};}`;
   if(expected){
     h.external.put('toy:manual:coverage',{bytes:new TextEncoder().encode('合成 10.6 预期来源'),mediaType:'text/plain'});
     const flow=spec.files['workflow.json'] as {json:Record<string,unknown>};flow.json.expected_sources={module:'functions/expected.ts'};
@@ -54,7 +54,7 @@ test('external input coverage is frozen and passed to item, run and projection f
    const partial='src:'+'a'.repeat(64),full='src:'+'b'.repeat(64);
    const sources=[{reference:partial,role:'subject' as const,coverage},{reference:full,role:'expected' as const,coverage:{complete:true,examined:2,total:2}}];
    const selected=sourceCoverage(sources,[full]);assert.deepEqual(selected,{complete:true,examined:2,total:2});
-   const claim=factClaim({outcome:{verdict:'support',statement:'合成',grounds:[full]},coverage:selected,rule:'synthetic.rule@1.0.0',judges:'subject',overClaims:false,discrimination:false,bound:[]});
+   const claim=factClaim({outcome:{verdict:'pass',statement:'合成',grounds:[full]},coverage:selected,rule:'synthetic.rule@1.0.0',judges:'subject',overClaims:false,discrimination:false,bound:[]});
    assert.ok(!claim.qualifier.marks.includes('partial'));assert.equal(sourceCoverage(sources,['src:'+'c'.repeat(64)]),undefined);
    assert.deepEqual(sourceCoverage(sources,[partial]),coverage);
    assert.deepEqual(sourceCoverage(sources,[partial.slice(4)]),coverage);

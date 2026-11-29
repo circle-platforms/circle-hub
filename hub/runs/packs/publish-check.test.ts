@@ -124,7 +124,7 @@ test('a check compares the new version with the version in use, file by file', a
     'SKILL.md': '# 合成规程\n\n改过的说明。\n',
     'samples/positive/codes-good.json': null,
     'samples/positive/codes-moved.json': base.files['samples/positive/codes-good.json'],
-    'samples/positive/titles-more.json': { id: 'titles_more', source: 'author', check: 'titles', subject: { items: [{ id: 'a', fields: { title: '另一个标题' } }] }, expect: [{ verdict: 'support', item: 'a' }] },
+    'samples/positive/titles-more.json': { id: 'titles_more', source: 'author', check: 'titles', subject: { items: [{ id: 'a', fields: { title: '另一个标题' } }] }, expect: [{ verdict: 'pass', item: 'a' }] },
   });
   const checked = await bed.registry.check(bed.alice, (await bed.write(next)).dir);
   assert.ok(checked.ok, JSON.stringify(rules(checked)));

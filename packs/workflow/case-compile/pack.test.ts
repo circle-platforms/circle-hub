@@ -82,7 +82,7 @@ test('each runtime plan rule has paired positive and negative author samples', (
   const coverage = new Set<string>();
   for (const name of positive) {
     const yes = json(`samples/positive/${name}`); const no = json(`samples/negative/${name}`);
-    assert.equal(yes.check, no.check); coverage.add(yes.check); assert.ok(yes.expect.every((v: any) => v.verdict === 'support')); assert.ok(no.expect.some((v: any) => v.verdict === 'refute' && v.code));
+    assert.equal(yes.check, no.check); coverage.add(yes.check); assert.ok(yes.expect.every((v: any) => v.verdict === 'pass')); assert.ok(no.expect.some((v: any) => v.verdict === 'fail' && v.code));
   }
   assert.deepEqual([...coverage].sort(), json('checks.json').checks.map((v: any) => v.id).sort());
 });
@@ -190,7 +190,7 @@ test('the writer is told that every authored action of the record must be named 
 });
 test('the client skill says that nobody asks the user and in which order a choice is made', () => {
   const skill = read('SKILL.md');
-  for (const phrase of ['除了它返回 `needs_decision` 的那一次，编译全程不问使用者（不调用 `question`）', '有多种做法时依次取：合同构建手册和命令树、保住作者步骤与边界、执行器能判定、改动最小', '`states.reason` 以“模型决定：”开头', '子代理也不问，能查清的自己查，定不了的自行决定并记入记录和报告']) assert.ok(skill.includes(phrase), phrase);
+  for (const phrase of ['除了它返回 `needs_decision` 的那一次，编译全程不问使用者（不调用 `question`）', '有多种做法时依次取：合同构建手册和命令树、保住作者步骤与边界、执行器能判定、改动最小', '`preconditions.summary` 以“模型决定：”开头', '子代理也不问，能查清的自己查，定不了的自行决定并记入记录和报告']) assert.ok(skill.includes(phrase), phrase);
   assert.ok(!/问使用者（设备的问题|先让使用者决定|攒齐问一次/.test(skill), 'the skill no longer sends a choice to the user');
 });
 test('the client skill and the closing procedure carry the reference rules on parameter values, authored negatives and refused commands', () => {
@@ -251,17 +251,17 @@ test('the recompose skill rewrites an author step the manual excludes by the man
     '原始用例要测的正是非法输入、期望就是被拒绝时，不算这种问题',
     '主代理和子代理都不问使用者',
     '有多种改法时依次取：与同构建手册和命令树一致、保住作者步骤与边界、已声明执行器能判定、改动最小',
-    'states.reason 以“模型决定：”开头，写原句、手册原话和改法；state=settled',
+    'preconditions.summary 以“模型决定：”开头，写原句、手册原话和改法；adjudication_state=settled',
     '只用已有字段保存决定，不另造结构',
-    'states.reason 以“使用者决定：”开头，逐字写使用者的话；state=settled',
-    'concretizations.decided_by="模型"',
+    'preconditions.summary 以“使用者决定：”开头，逐字写使用者的话；adjudication_state=settled',
+    'parameter_bindings.decided_by="模型"',
     '不用 conflict: 它要求两个有签发权的来源，原始用例和手册都不是',
   ]) assert.ok(recompose.includes(phrase), phrase);
 });
 
 test('the recompose skill and the attributor name conclusions, causes and deciders by the labels of the generated vocabulary', () => {
   const recompose = read('recompose/SKILL.md'), attributor = read('../../skill/failure-attribution/agents/failure-attributor.md');
-  const conclusions = (['pass', 'fail', 'no_verdict'] as const).map((code) => labelOf('dynamic_terminal', code));
+  const conclusions = (['pass', 'fail', 'inconc'] as const).map((code) => labelOf('verdict', code));
   assert.ok(recompose.includes(`结论只用${conclusions.join('、')}`), 'recompose conclusions');
   assert.ok(recompose.includes(`原因只用生成词表的归因标签：${ATTRIBUTION.map((code) => labelOf('attribution', code)).join('、')}`), 'recompose causes');
   assert.ok(recompose.includes(`决定者用${PRODUCER_KIND.map((code) => labelOf('producer_kind', code)).join('、')}`), 'recompose deciders');
@@ -272,7 +272,7 @@ test('the recompose skill and the attributor name conclusions, causes and decide
 test('the recompose skill leaves opening, checking and submitting to the case-compile tools, and submits a self-check whose remaining problems are all unknown, as the pipeline does', () => {
   const recompose = read('recompose/SKILL.md');
   assert.ok(recompose.includes('在 case-compile 里，开运行由 `open-compile.ts` 做，每条用例的重组任务、自检和提交由 `pipeline.ts` 派发和执行'));
-  assert.ok(recompose.includes('输出 `ok=true`，或剩下的问题全是 `"verdict":"unknown"`（本地读不到的引用，交 Hub 判定）时才提交'));
+  assert.ok(recompose.includes('输出 `ok=true`，或剩下的问题全是 `"verdict":"inconc"`（本地读不到的引用，交 Hub 判定）时才提交'));
   assert.ok(!recompose.includes('inputs.recomposition_run') && !recompose.includes('inputs.recomposition_result'), 'case-compile runs are opened by open-compile.ts only');
   assert.match(recompose, /^---\nname: recompose\ndescription: [^\n]*时使用/);
 });

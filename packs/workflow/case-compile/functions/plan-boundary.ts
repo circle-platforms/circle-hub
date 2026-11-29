@@ -22,7 +22,7 @@ export interface HubCheckCoverage {
  why?:string;problems?:number;
  unread?:Array<{pointer:string;reference:string;why:string}>;
 }
-export interface BoundaryProblem { code?:string;pointer:string;message:string;verdict?:Extract<Verdict,'refute'|'unknown'>;[key:string]:unknown }
+export interface BoundaryProblem { code?:string;pointer:string;message:string;verdict?:Extract<Verdict,'fail'|'inconc'>;[key:string]:unknown }
 export interface BoundaryResult { structure_ok:boolean;problems:BoundaryProblem[];coverage:HubCheckCoverage[] }
 
 function selectionOf(check:typeof CHECKS.checks[number]):((input:unknown)=>unknown)|undefined{
@@ -83,7 +83,7 @@ export function problemsOf(outcome:Outcome):BoundaryProblem[]{
  const code=outcome.code??outcome.reason;
  const gaps=isRecord(outcome.data)&&Array.isArray(outcome.data.problems)?outcome.data.problems.filter(isRecord):[];
  if(gaps.length)return gaps.map(gap=>({...gap,...(code!==undefined?{code}:{}),pointer:String(gap.pointer??''),message:String(gap.message??'')}) as BoundaryProblem);
- return [{...(code!==undefined?{code}:{}),pointer:stripData(outcome.pointer??''),message:outcome.statement,verdict:outcome.verdict as Extract<Verdict,'refute'|'unknown'>}];
+ return [{...(code!==undefined?{code}:{}),pointer:stripData(outcome.pointer??''),message:outcome.statement,verdict:outcome.verdict as Extract<Verdict,'fail'|'inconc'>}];
 }
 
 function quoteCheck(found:QuotePlaces,run:Record<string,unknown>,tree:LockedTree|undefined):{rows:BoundaryProblem[];coverage:Pick<HubCheckCoverage,'ran'|'why'|'problems'|'unread'>}{
@@ -91,7 +91,7 @@ function quoteCheck(found:QuotePlaces,run:Record<string,unknown>,tree:LockedTree
  if(found.kind==='gap')return {rows:[],coverage:{ran:false,why:`前置检查还缺「${String(found.missing)}」，Hub 在补齐前不核引文`}};
  if(found.kind==='unreadable')return {rows:[],coverage:{ran:false,why:'计划槽位、冻结的合约或清单读不出，没有可核的引文；先改结构，或重新下载本次运行'}};
  const done=quoteVerdicts(found.item,found.places,frozenQuoteView(run,tree));
- const rows=done.outcomes.filter(outcome=>outcome.verdict!=='support').flatMap(problemsOf);
+ const rows=done.outcomes.filter(outcome=>outcome.verdict!=='pass').flatMap(problemsOf);
  const unread=done.unread.map(row=>({pointer:row.frozen===true?`冻结条目的 ${row.place}`:`${PLAN_DATA}${row.place}`,reference:row.reference,why:row.why}));
  const reasons=listed([...new Set(unread.map(row=>row.why))],3);
  const decided=found.places.length-unread.length;
@@ -128,7 +128,7 @@ export function planBoundary(input:{run:Record<string,unknown>;item:string;slots
     for(const row of done.rows)add(row);
     coverage.push({check:check.id,requirements,...done.coverage});
    }catch(error){
-    add({code:'check_error',pointer:'',message:`检查 ${check.id} 在本地无法运行：${error instanceof Error?error.message:String(error)}`,verdict:'unknown'});
+    add({code:'check_error',pointer:'',message:`检查 ${check.id} 在本地无法运行：${error instanceof Error?error.message:String(error)}`,verdict:'inconc'});
     coverage.push({check:check.id,requirements,ran:false,why:'本地运行时出错'});
    }
    continue;
@@ -140,10 +140,10 @@ export function planBoundary(input:{run:Record<string,unknown>;item:string;slots
    const built=(MODULES[subject.module][subject.export] as (value:unknown)=>unknown)(raw);
    outcomes=(MODULES[fn.module][fn.export??'default'] as (value:unknown)=>Outcome[])({check:check.id,subject:built,context:{run:input.run.run,requirement:requirements[0],pack:'case-compile',sets:{}},sources:{},unread_sources:[],...(input.objects!==undefined?{objects:input.objects}:{})});
   }catch(error){
-   add({code:'check_error',pointer:'',message:`检查 ${check.id} 在本地无法运行：${error instanceof Error?error.message:String(error)}`,verdict:'unknown'});
+   add({code:'check_error',pointer:'',message:`检查 ${check.id} 在本地无法运行：${error instanceof Error?error.message:String(error)}`,verdict:'inconc'});
    coverage.push({check:check.id,requirements,ran:false,why:'本地运行时出错'});continue;
   }
-  const rows=outcomes.filter(outcome=>outcome.verdict!=='support').flatMap(problemsOf);
+  const rows=outcomes.filter(outcome=>outcome.verdict!=='pass').flatMap(problemsOf);
   for(const row of rows)add(row);
   coverage.push({check:check.id,requirements,ran:true,problems:rows.length});
  }

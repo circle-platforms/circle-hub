@@ -208,7 +208,7 @@ test('a held source request is resubmitted by a round once its source is availab
     const sha = ref.slice(4).split('/')[0];
     const original = h.kit.artifacts.source.bind(h.kit.artifacts);
     h.kit.artifacts.source = async (...args) => { const value = await original(...args); return args[1] === sha && value ? { ...value, bytes: null, readTier: 'retain_only' } : value; };
-    const submission = { run: run.run, model: 'synthetic-model', items: [{ item: run.items[0].id, handling: 'handled', slots: { findings: [{ text: '合成引文', code: 'edge_case_gap', rank: 'major', quotes: [{ reference: run.items[0].location, text: run.items[0].label }], data: { expected_quote: { reference: ref, text: '分区编号 1 到 8' } } }] } }], cross_item: [{ nature: 'judgment', statement: '一般', grounds: [], code: 'draft_level', rank: 'P4' }] };
+    const submission = { run: run.run, model: 'synthetic-model', items: [{ item: run.items[0].id, handling: 'handled', slots: { findings: [{ text: '合成引文', code: 'edge_case_gap', rank: 'major', quotes: [{ reference: run.items[0].location, text: run.items[0].label }], data: { expected_quote: { reference: ref, text: '分区编号 1 到 8' } } }] } }], cross_item: [{ epistemic: 'model_judgment', statement: '一般', grounds: [], code: 'draft_level', rank: 'P4' }] };
     const answer = await h.service.submitResult(h.alice, submission, h.call());
     assert.equal(answer.acceptance, 'accepted', JSON.stringify(answer.errors));
     const held = () => h.service.listRequests!(h.admin, run.run).then((rows) => rows.filter((r) => r.kind === 'disposition' && r.sources?.includes(ref)));
@@ -232,7 +232,7 @@ test('an unchanged source recovery is attempted once even when its request stays
     const ref = run.sources.find((row) => row.external?.startsWith('toy:story:'))!.reference;
     const sha = ref.slice(4).split('/')[0], original = h.kit.artifacts.source.bind(h.kit.artifacts);
     h.kit.artifacts.source = async (...args) => { const value = await original(...args); return args[1] === sha && value ? { ...value, bytes: null, readTier: 'retain_only' } : value; };
-    const submission = { run: run.run, model: 'synthetic-model', items: [{ item: run.items[0].id, handling: 'handled', slots: { findings: [{ text: '合成引文', code: 'edge_case_gap', rank: 'major', quotes: [{ reference: run.items[0].location, text: run.items[0].label }], data: { expected_quote: { reference: ref, text: '分区编号 1 到 8' } } }] } }], cross_item: [{ nature: 'judgment', statement: '一般', grounds: [], code: 'draft_level', rank: 'P4' }] };
+    const submission = { run: run.run, model: 'synthetic-model', items: [{ item: run.items[0].id, handling: 'handled', slots: { findings: [{ text: '合成引文', code: 'edge_case_gap', rank: 'major', quotes: [{ reference: run.items[0].location, text: run.items[0].label }], data: { expected_quote: { reference: ref, text: '分区编号 1 到 8' } } }] } }], cross_item: [{ epistemic: 'model_judgment', statement: '一般', grounds: [], code: 'draft_level', rank: 'P4' }] };
     assert.equal((await h.service.submitResult(h.alice, submission, h.call())).acceptance, 'accepted');
     for (let n = 0; n < 4; n++) await h.service.maintain({ incremental: true });
     h.kit.artifacts.source = async (...args) => { const value = await original(...args); return args[0].role !== 'admin' && args[1] === sha && value ? { ...value, bytes: null, readTier: 'retain_only' } : value; };

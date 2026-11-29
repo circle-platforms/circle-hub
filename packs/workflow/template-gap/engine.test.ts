@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { RunSummary } from '../../../contracts/src/run.ts';
 import { StartRunOutput, SubmitResultOutput } from '../../../contracts/src/tools.ts';
-import { ValidationResult, partitionCountsOf, type ItemResult } from '../../../contracts/src/validation.ts';
+import { ValidationResult, deliveryCountsOf, type ItemResult } from '../../../contracts/src/validation.ts';
 import { osIsolationAvailable } from '../../../hub/rules/api.ts';
 import { createPacksPort, createWorkflowStore, temporaryDirectory, writePack, type StartRunDetail } from '../../../hub/runs/api.ts';
 import { startPostgres, type TemporaryPostgres } from '../../../hub/testing/postgres.ts';
@@ -61,7 +61,7 @@ describe('publication', { skip }, () => {
     const outcome = bed.publication;
     assert.ok(outcome.ok, JSON.stringify(!outcome.ok && outcome.problems, null, 1));
     assert.equal(outcome.created, true);
-    assert.deepEqual([outcome.version.id, outcome.version.version, outcome.version.kind, outcome.version.withdrawn], ['template-gap', '1.2.25', 'workflow', false]);
+    assert.deepEqual([outcome.version.id, outcome.version.version, outcome.version.kind, outcome.version.withdrawn], ['template-gap', '1.2.26', 'workflow', false]);
     assert.deepEqual([outcome.report.samples.total, outcome.report.samples.passed, outcome.report.unsampled], [15, 15, []]);
     assert.deepEqual(outcome.report.checks.map((c) => [c.check, c.positive, c.negative, c.marks]), [['coverage', 2, 4, ['author_samples_only']], ['command_coverage', 2, 5, ['author_samples_only']], ['tag_declarations', 1, 1, ['author_samples_only']]]);
     const store = createWorkflowStore(bed.registry);
@@ -160,39 +160,39 @@ describe('a production run', { skip }, () => {
     assert.equal(tagErrors.length, documents.length);
     assert.ok(commandErrors.every((error) => error.code === 'missing_input' && error.item !== undefined && error.rounds_left === 0 && error.path !== undefined && error.fix?.includes('请求 rec:')));
     assert.ok(tagErrors.every((error) => error.code === 'missing_input' && error.item !== undefined));
-    assert.deepEqual(submitted.counts, { delivered: documents.length, rejected: 0, quarantined: 0, incomplete: 0, unknown: documents.length - 1, pending_unknown: documents.length });
-    assert.deepEqual(submitted.counts, partitionCountsOf(result.partitions));
+    assert.deepEqual(submitted.counts, { accepted: documents.length, rejected: 0, quarantined: 0, pending: 0, unknown: documents.length - 1, pending_unknown: documents.length });
+    assert.deepEqual(submitted.counts, deliveryCountsOf(result.partitions));
     assert.equal(detail.answer.result, undefined, '开始运行时还没有结果');
     const view = await bed.service.getRun(bed.runner, run.run);
     assert.equal(view?.submissions.length, 1);
     assert.deepEqual(view?.latest?.result, submitted.result);
 
-    const warrant = ['fact', 'projected', 'function', `template-gap.coverage@${manifest.version}`] as const;
+    const warrant = ['verified', 'projected', 'function', `template-gap.coverage@${manifest.version}`] as const;
     const satisfied = (item: string): void => {
       const { partition, result: r } = requirementOf(result, item);
-      assert.deepEqual([partition, r.requirement, r.layers, r.status], ['delivered', 'coverage', [{ layer: 'static', terminal: 'judgment' }], 'satisfied'], item);
+      assert.deepEqual([partition, r.requirement, r.layers, r.status], ['accepted', 'coverage', [{ layer: 'static', verdict: 'pass', confirmed: false }], 'satisfied'], item);
       const [claim] = r.claims;
-      assert.equal(claim.statement.verdict, 'support');
-      assert.deepEqual([claim.qualifier.nature, claim.qualifier.provenance, claim.warrant.producer, claim.warrant.id], warrant);
+      assert.equal(claim.statement.verdict, 'pass');
+      assert.deepEqual([claim.qualifier.epistemic, claim.qualifier.provenance, claim.warrant.producer, claim.warrant.id], warrant);
     };
     satisfied(uploadId);
     satisfied('900301');
     satisfied('900302');
     for (const r of removed) {
       const { partition, result: req } = requirementOf(result, r.id);
-      assert.equal(partition, 'delivered', 'a gap is delivered content');
+      assert.equal(partition, 'accepted', 'a gap is delivered content');
       const [claim] = req.claims;
-      assert.deepEqual([claim.qualifier.nature, claim.qualifier.provenance, claim.warrant.producer, claim.warrant.id], warrant);
+      assert.deepEqual([claim.qualifier.epistemic, claim.qualifier.provenance, claim.warrant.producer, claim.warrant.id], warrant);
       assert.ok(claim.grounds.includes(run.items.find((it) => it.id === r.id)!.location), 'the claim rests on the document');
       const item = run.items.find((it) => it.id === r.id)!;
       if (r.category === 'functional') {
         // 渲染把未打类别的标记用例写成 functional，删掉功能用例后这一类仍在，不算缺口。
-        assert.deepEqual([req.status, req.layers], ['satisfied', [{ layer: 'static', terminal: 'judgment' }]], r.category);
+        assert.deepEqual([req.status, req.layers], ['satisfied', [{ layer: 'static', verdict: 'pass', confirmed: false }]], r.category);
         assert.deepEqual(item.fields.missing, []);
         assert.match(item.summary ?? '', /24 个模板类别都已覆盖/);
         continue;
       }
-      assert.deepEqual(req.layers, [{ layer: 'static', terminal: 'violation', code: 'template-gap.category_shortfall', tier: 'advisory', attribution: 'author_input' }], r.category);
+      assert.deepEqual(req.layers, [{ layer: 'static', verdict: 'fail', code: 'template-gap.category_shortfall', tier: 'advisory', attribution: 'author_input', anomaly_code: 'IEEE1044.SPEC.DEFECT_CONFLICT' }], r.category);
       assert.deepEqual([req.status, req.unsatisfied_reason], ['unsatisfied', 'outcome_mismatch']);
       assert.deepEqual(claim.statement.data?.missing, [r.category], `exactly ${r.category} is missing`);
       assert.deepEqual(item.fields.missing, [r.category]);
@@ -243,18 +243,18 @@ describe('a production run', { skip }, () => {
   it('a commentary submission is optional: accepted as a model judgment, the facts recomputed', async () => {
     const detail = await start({ inputs: { documents: [{ external: onAgile('900501', renamed(withoutCategory(baseDocument(), 'negative'), 'r0e2ecomm001')) }] } });
     const run = detail.answer.run!;
-    const answer = await bed.service.submitResult(bed.runner, { run: run.run, model: 'aster-7', items: [], cross_item: [{ nature: 'judgment', statement: '建议补反向用例：缺反向测试', grounds: [run.items[0].location] }] }, bed.call());
+    const answer = await bed.service.submitResult(bed.runner, { run: run.run, model: 'aster-7', items: [], cross_item: [{ epistemic: 'model_judgment', statement: '建议补反向用例：缺反向测试', grounds: [run.items[0].location] }] }, bed.call());
     assert.ok(SubmitResultOutput.safeParse({ ...answer, trace: TRACE }).success);
     assert.equal(answer.acceptance, 'accepted', JSON.stringify(answer.errors));
     assert.equal(detail.production, null, '覆盖是判断，开始运行没有生产结果');
-    assert.deepEqual(answer.counts, partitionCountsOf(answer.result!.partitions));
+    assert.deepEqual(answer.counts, deliveryCountsOf(answer.result!.partitions));
     const comment = answer.result!.cross_item.find((c) => c.warrant.producer === 'model')!;
-    assert.deepEqual([comment.statement.text, comment.qualifier.nature, comment.requirement], ['建议补反向用例：缺反向测试', 'judgment', undefined]);
+    assert.deepEqual([comment.statement.text, comment.qualifier.epistemic, comment.requirement], ['建议补反向用例：缺反向测试', 'model_judgment', undefined]);
     // 空的 coverage 列表是“没有类别判断要报”，槽位接受它，检查仍重算同一层。
     const slots = await bed.service.submitResult(bed.runner, { run: run.run, model: 'aster-7', items: [{ item: '900501', handling: 'handled', slots: { coverage: [] } }] }, bed.call());
     assert.equal(slots.acceptance, 'accepted', JSON.stringify(slots.errors));
     // 只交评论时条目还没处理，覆盖层停在未完成。交了空的类别判断后，检查重算缺类反驳。
-    assert.deepEqual(requirementOf(slots.result!, '900501').result.layers, [{ layer: 'static', terminal: 'violation', code: 'template-gap.category_shortfall', tier: 'advisory', attribution: 'author_input' }]);
+    assert.deepEqual(requirementOf(slots.result!, '900501').result.layers, [{ layer: 'static', verdict: 'fail', code: 'template-gap.category_shortfall', tier: 'advisory', attribution: 'author_input', anomaly_code: 'IEEE1044.SPEC.DEFECT_CONFLICT' }]);
   });
 });
 
@@ -354,7 +354,7 @@ describe('a subject builder that fails', { skip }, () => {
       const id = detail.answer.run!.items[0].id;
       const { result: requirement } = requirementOf(result, id);
       const [layer] = requirement.layers;
-      assert.deepEqual([layer.terminal, layer.reason], ['unchecked', 'check_error'], JSON.stringify(layer));
+      assert.deepEqual([layer.verdict, layer.reason], ['error', 'check_error'], JSON.stringify(layer));
       assert.ok((answer.counts?.unknown ?? 0) >= 1, '主体抛错记成未知，不记成缺输入');
       assert.ok(failing.logs.some((entry) => /coverage subject/.test(entry.what)), JSON.stringify(failing.logs.map((entry) => entry.what)));
     } finally {
@@ -383,9 +383,9 @@ describe("the brief's `* -> unknown` row (记未知保留反驳，归责待定)"
       const { result: coverage } = requirementOf(result, detail.answer.run!.items[0].id);
       // 记未知保留反驳：终态仍是 violation，码是现行的 category_shortfall，归责待定。缺索引的命令覆盖可以另计未知，覆盖反驳本身不进 errors。
       assert.equal(coverage.requirement, 'coverage');
-      assert.deepEqual(coverage.layers, [{ layer: 'static', terminal: 'violation', code: 'template-gap.category_shortfall', tier: 'advisory', attribution: 'unattributed' }]);
+      assert.deepEqual(coverage.layers, [{ layer: 'static', verdict: 'fail', code: 'template-gap.category_shortfall', tier: 'advisory', attribution: 'unattributed', anomaly_code: 'IEEE1044.INVESTIGATION.OPEN' }]);
       assert.equal(coverage.status, 'unsatisfied');
-      assert.equal(coverage.claims[0].qualifier.nature, 'fact', 'while its claim still says it is a fact');
+      assert.equal(coverage.claims[0].qualifier.epistemic, 'verified', 'while its claim still says it is verified');
     } finally {
       await literal.close();
     }
@@ -438,7 +438,7 @@ it('locks the command catalog and judges both requirements over agile documents 
   };
   const completeOne = await one('981001', complete, assignedCases(complete, '981001'));
   assert.equal(completeOne.coverage.status, 'satisfied');
-  assert.deepEqual(completeOne.command.layers, [{ layer: 'static', terminal: 'pass' }]);
+  assert.deepEqual(completeOne.command.layers, [{ layer: 'static', verdict: 'pass' }]);
   const shortOne = await one('981002', short, assignedCases(short, '981002'));
   assert.equal(shortOne.coverage.status, 'unsatisfied');
   assert.equal(shortOne.command.layers[0]!.code, 'template-gap.command_shortfall');
@@ -447,7 +447,7 @@ it('locks the command catalog and judges both requirements over agile documents 
   const missing = await one('981004', absent, []);
   assert.equal(missing.command.layers[0]!.code, 'template-gap.not_indexed');
   const moved = await one('981005', drift, assignedCases(before, '981005'));
-  assert.equal(moved.command.layers[0]!.terminal, 'unchecked');
+  assert.equal(moved.command.layers[0]!.verdict, 'inconc');
   assert.ok(moved.command.claims.some((c) => c.statement.data?.next_action));
   const uploaded = await (async () => {
     const id = detail.answer.run!.items.find((item) => item.id.startsWith('upload-'))!.id;
@@ -489,7 +489,7 @@ it('runs each paired transitional example through the real registry and engine w
     }
     if (!command) throw new Error(sample.id);
     assert.deepEqual(command.claims.map(c => c.statement.verdict), sample.expect.map(e => e.verdict), sample.id);
-    for (const claim of command.claims.filter(c => c.statement.verdict === 'unknown')) {
+    for (const claim of command.claims.filter(c => c.statement.verdict === 'inconc')) {
       const data = claim.statement.data!;
       assert.ok((data.missing as unknown[]).length > 0);
       const recovery = data.recovery as { action: string; object: { document: string }; deadline: string; attempts: number };

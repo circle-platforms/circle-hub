@@ -19,13 +19,13 @@
   },
   "expect": [
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "template-gap.undeclared_tag",
       "item": "synthetic-document",
       "tier": "advisory"
     },
     {
-      "verdict": "unknown",
+      "verdict": "inconc",
       "reason": "missing_input",
       "item": "synthetic-document",
       "tier": "advisory"

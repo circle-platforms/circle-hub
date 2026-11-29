@@ -32,9 +32,9 @@ test('differs chooses the declared exact text comparator and never regular-expre
 });
 test('host observations require an actual declared responder, not a phrase in the author text',()=>{
  const f=fixture(),data=plan([{kind:'OBSERVE_ASSERT',id:'host',call:{object:'client',method:'shell',args:['echo SYNTHETIC_READY'],keywords:{}},assertions:[assertion('hostAssert','host')]}]);
- assert.ok(checkContractShape(f.subject(data)).some(row=>row.verdict==='unknown'&&row.missing?.includes('应答者')));
- data.block_context!.responders=[{output:'host',kind:'bed_service',ref:'server0',quote:quote()}];assert.ok(checkContractShape(f.subject(data)).every(row=>row.verdict==='support'));
- data.block_context!.responders[0].ref='absent';assert.ok(checkContractShape(f.subject(data)).some(row=>row.verdict==='refute'));
+ assert.ok(checkContractShape(f.subject(data)).some(row=>row.verdict==='inconc'&&row.missing?.includes('应答者')));
+ data.block_context!.responders=[{output:'host',kind:'bed_service',ref:'server0',quote:quote()}];assert.ok(checkContractShape(f.subject(data)).every(row=>row.verdict==='pass'));
+ data.block_context!.responders[0].ref='absent';assert.ok(checkContractShape(f.subject(data)).some(row=>row.verdict==='fail'));
 });
 test('a second synthetic product uses the same block rules with independently declared names and grammar',()=>{
  const f=fixture(),raw=structuredClone(f.contractDoc) as any,profile=structuredClone(f.profileDoc),inventory=structuredClone(f.inventory),catalog=structuredClone(f.catalog);
@@ -43,7 +43,7 @@ test('a second synthetic product uses the same block rules with independently de
  raw.effects.command.command_scope=['/commands/GET'];for(const row of profile.allowed)if(row.object==='ORBIT_0')row.object='API_TARGET';profile.seats[0].object='API_TARGET';for(const device of inventory.beds[0].devices)if(device.product)device.product='lumen-api';
  const contract=signTypedRuntime(raw); catalog.entries=[{...catalog.entries[0],words:['GET','/health'],reference:'tree:'+catalog.root+'/commands/GET/%2Fhealth'}];catalog.policy.read_only=['/commands/GET'];catalog.policy.inverse_rules=[];
  const data=positiveBlocks().OBSERVE_ASSERT;data.blocks[0].call={object:'API_TARGET',method:'command',args:['GET /health'],keywords:{}};
- assert.ok(checkContractShape(f.subject(data,{contract,profile,manifest:inventory,command_catalog:catalog})).every(row=>row.verdict==='support'));
+ assert.ok(checkContractShape(f.subject(data,{contract,profile,manifest:inventory,command_catalog:catalog})).every(row=>row.verdict==='pass'));
 });
 test('one raw observation expands multiple literal assertion families without regular-expression meaning',()=>{
  const data=plan([{kind:'OBSERVE_ASSERT',id:'observe',call:call(),assertions:['found','not_found','abs_found','found_times'].map((op,index)=>({...assertion('assert'+index,'observe',op),literal:'a+b.[x]\\tail'}))}]);

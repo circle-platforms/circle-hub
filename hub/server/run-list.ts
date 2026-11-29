@@ -1,9 +1,9 @@
 // Admin inventory of runs already stored. It reads the run and validation-result indexes and derives
 // status, terminal counts and the unknown count. It does not write, and it never returns submission
 // bodies, quotes or credentials.
-import { labelOf, uiLabelOf, PARTITION, type Layer, type StaticTerminal, type DynamicTerminal } from '../../contracts/generated/vocabulary.ts';
+import { DELIVERY_DISPOSITION, labelOf, uiLabelOf, type Layer, type Verdict } from '../../contracts/generated/vocabulary.ts';
 import type { ValidationResult } from '../../contracts/src/validation.ts';
-import { partitionCountsOf } from '../../contracts/src/validation.ts';
+import { deliveryCountsOf } from '../../contracts/src/validation.ts';
 import type { RunRecord } from '../../contracts/src/run.ts';
 import type { Page, Principal, RecordStore, RecordsKit, StoredRecord } from '../records/api.ts';
 import { listRunRecords, resultsOf } from '../runs/api.ts';
@@ -55,18 +55,18 @@ interface Cursor {
   id: string;
 }
 
-function terminalLabel(layer: Layer, terminal: StaticTerminal | DynamicTerminal): string {
-  return layer === 'static' ? labelOf('static_terminal', terminal as StaticTerminal) : labelOf('dynamic_terminal', terminal as DynamicTerminal);
+function terminalLabel(_layer: Layer, verdict: Verdict): string {
+  return labelOf('verdict', verdict);
 }
 
-/** Layer terminals of the newest accepted result, counted per requirement. Empty when that result has no partitions. */
+/** Layer verdicts of the newest accepted result, counted per requirement. Empty when that result has no partitions. */
 export function terminalCounts(result: ValidationResult): RunListTerminal[] {
   const counts = new Map<string, Map<string, number>>();
-  for (const part of PARTITION) {
+  for (const part of DELIVERY_DISPOSITION) {
     for (const item of result.partitions[part]) {
       for (const requirement of item.requirements) {
         for (const layer of requirement.layers) {
-          const label = terminalLabel(layer.layer, layer.terminal);
+          const label = terminalLabel(layer.layer, layer.verdict);
           const byRequirement = counts.get(requirement.requirement) ?? new Map<string, number>();
           byRequirement.set(label, (byRequirement.get(label) ?? 0) + 1);
           counts.set(requirement.requirement, byRequirement);
@@ -148,7 +148,7 @@ async function summarize(store: RecordStore, run: RunRecord, names: Map<string, 
   const newest = results[0] ?? null;
   const accepted = results.find((record) => record.body.acceptance === 'accepted') ?? null;
   const state: RunListState = newest === null ? '进行中' : newest.body.acceptance === 'accepted' ? '受理' : '未受理';
-  const unknown = accepted === null ? 0 : partitionCountsOf(accepted.body.partitions).unknown;
+  const unknown = accepted === null ? 0 : deliveryCountsOf(accepted.body.partitions).unknown;
   return {
     run: run.run,
     pack: run.pack,

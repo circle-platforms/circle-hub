@@ -153,7 +153,7 @@ export default function check(input: unknown): Outcome[] {
   const objects = isRecord(input) ? input.objects : undefined;
   const s: Record<string, unknown> = { ...given, plan_set: opened(given.plan_set), fields: isRecord(given.fields) ? { ...given.fields, command_catalog: opened(given.fields.command_catalog) } : given.fields };
   const item = typeof s.item === 'string' ? s.item : undefined;
-  const unknown = (reason: NonNullable<Outcome['reason']>, statement: string): Outcome[] => [{ verdict: 'unknown', missing: '尚未取得本检查所需的事实：' + (statement), reason, statement, grounds: [], tier: 'blocking', ...(item ? { item } : {}) }];
+  const unknown = (reason: NonNullable<Outcome['reason']>, statement: string): Outcome[] => [{ verdict: 'inconc', missing: '尚未取得本检查所需的事实：' + (statement), reason, statement, grounds: [], tier: 'blocking', ...(item ? { item } : {}) }];
   if (!s.workbook) {
     const identity = parseRuntimeContract(readObjectByRef(objects, s.contract));
     const profileDoc = readObjectByRef(objects, s.profile);
@@ -166,10 +166,10 @@ export default function check(input: unknown): Outcome[] {
   if (!contract.ok || !inventory.ok || !profile?.ok || !slots.ok || !fields || typeof generation.plan_run !== 'string' || typeof generation.build !== 'string' || generation.generator !== FORMAT.generator || typeof s.manifest_sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(s.manifest_sha256)) return unknown('check_error', '缺少执行器规则、测试环境或自动化用例的原始资料；下一步由编写模型重新下载已核对正确的自动化用例和原始资料，再做脚本合并。');
   const qualifier = markers(profile.profile.synthetic, contract.contract); const pointer = '/workbook';
   const grounds = typeof raw.sha256 === 'string' && /^[a-f0-9]{64}$/.test(raw.sha256) ? [`src:${raw.sha256}`, `src:${s.manifest_sha256}`] : [];
-  const fail = (message: string, at = pointer): Outcome[] => [{ verdict: 'refute', code: 'case-compile.workbook_invalid', statement: message + qualifier, grounds, tier: 'blocking', ...(item ? { item } : {}), pointer: at }];
+  const fail = (message: string, at = pointer): Outcome[] => [{ verdict: 'fail', code: 'case-compile.workbook_invalid', statement: message + qualifier, grounds, tier: 'blocking', ...(item ? { item } : {}), pointer: at }];
   const checked = [checkContractShape, checkAddresses, checkExpectedSources].flatMap((fn) => fn({ subject: s, objects }));
-  if (checked.some(v => v.verdict === 'refute')) return fail('自动化用例中的步骤、地址或期望有错误；下一步由编写模型改好自动化用例，再生成自动化用例 Excel');
-  const unverified = checked.find(v => v.verdict === 'unknown');
+  if (checked.some(v => v.verdict === 'fail')) return fail('自动化用例中的步骤、地址或期望有错误；下一步由编写模型改好自动化用例，再生成自动化用例 Excel');
+  const unverified = checked.find(v => v.verdict === 'inconc');
   if (unverified) return [{ ...unverified, statement: '自动化用例 Excel 尚未核对。' + unverified.statement, grounds, ...(item ? { item } : {}) }];
   fields.source_atoms=isRecord(s.fields)?s.fields.source_atoms:undefined;fields.bed_services=s.bed_services;fields.manifest_sha256=s.manifest_sha256 as string;fields.criteria_review=s.criteria_review;fields.expected_nodes=isRecord(s.fields)?s.fields.expected_nodes:undefined;fields.command_identities=isRecord(s.fields)?s.fields.command_identities:undefined;fields.command_catalog=isRecord(s.fields)?s.fields.command_catalog:undefined;
   const own: GenerationInput = { slots: slots.slots, fields, contract: contract.contract, profile: profile.profile, plan_run: generation.plan_run, build: generation.build };
@@ -190,11 +190,11 @@ export default function check(input: unknown): Outcome[] {
   }
   try {
     const forbidden = volumeProblems(recipes).filter((row) => [...row.side_a, ...row.side_b].some((placed) => placed.autoid === fields.autoid));
-    if (forbidden.length) return [{ verdict: 'refute', code: 'case-compile.combination_forbidden', statement: `${forbidden.map(conflictText).join('；')}。${CONFLICT_FIX}。这份自动化用例 Excel 未做上机验证，尚未向设备发送命令${qualifier}`, grounds, tier: 'blocking', ...(item ? { item } : {}), pointer: '/data', data: { conflicts: forbidden } }];
+    if (forbidden.length) return [{ verdict: 'fail', code: 'case-compile.combination_forbidden', statement: `${forbidden.map(conflictText).join('；')}。${CONFLICT_FIX}。这份自动化用例 Excel 未做上机验证，尚未向设备发送命令${qualifier}`, grounds, tier: 'blocking', ...(item ? { item } : {}), pointer: '/data', data: { conflicts: forbidden } }];
     const read = readWorkbook(raw.model, recipes); if (!read.ok) return read.problems.map((v) => fail(`${v.message}；下一步由编写模型改好自动化用例，重新生成自动化用例 Excel 后继续脚本合并`, `/workbook/model${v.pointer}`)[0]);
     const regenerated = generateWorkbookSet(recipes);
     if (typeof raw.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(raw.sha256) || hash(regenerated) !== raw.sha256) return fail('自动化用例 Excel 与重新生成的文件不一致，请重新生成并上传后继续脚本合并');
     const moved = volumeOrder(recipes).moved, titles = new Map(recipes.map((recipe) => [recipe.fields.autoid, recipe.fields.title] as const));
-    return [{ verdict: 'support', statement: '自动化用例 Excel 与自动化用例逐行一致，重新生成的文件也一致，状态已确认，判断正确。决定者程序。' + (moved.length ? `；${movedText(moved, titles)}` : '') + qualifier, grounds, tier: 'blocking', ...(item ? { item } : {}), data: { sha256: raw.sha256, autoids: read.autoids, bed: { id: profile.profile.bed, manifest_sha256: s.manifest_sha256 }, build: generation.build, generator: FORMAT.generator, plan_run: generation.plan_run, ...(moved.length ? { moved_tail: moved } : {}) } }];
+    return [{ verdict: 'pass', statement: '自动化用例 Excel 与自动化用例逐行一致，重新生成的文件也一致，状态已确认，判断正确。决定者程序。' + (moved.length ? `；${movedText(moved, titles)}` : '') + qualifier, grounds, tier: 'blocking', ...(item ? { item } : {}), data: { sha256: raw.sha256, autoids: read.autoids, bed: { id: profile.profile.bed, manifest_sha256: s.manifest_sha256 }, build: generation.build, generator: FORMAT.generator, plan_run: generation.plan_run, ...(moved.length ? { moved_tail: moved } : {}) } }];
   } catch (error) { return fail('自动化用例无法生成自动化用例 Excel。' + (error instanceof Error ? error.message : '无法重算')); }
 }

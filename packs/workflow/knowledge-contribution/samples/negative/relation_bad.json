@@ -35,10 +35,10 @@
   },
   "expect": [
     {
-      "verdict": "support"
+      "verdict": "pass"
     },
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "QUOTE_MISMATCH"
     }
   ]

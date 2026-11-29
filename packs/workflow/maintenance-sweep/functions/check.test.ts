@@ -41,7 +41,7 @@ describe('commandUnchanged field difference formatting in statement', () => {
       },
     ]);
     const outcome = itemOutcome(subject);
-    assert.equal(outcome.verdict, 'refute');
+    assert.equal(outcome.verdict, 'fail');
     assert.equal(outcome.code, 'maintenance-sweep.case.command_changed');
     assert.equal(
       outcome.statement,
@@ -67,7 +67,7 @@ describe('commandUnchanged field difference formatting in statement', () => {
       },
     ]);
     const outcome = itemOutcome(subject);
-    assert.equal(outcome.verdict, 'refute');
+    assert.equal(outcome.verdict, 'fail');
     assert.equal(
       outcome.statement,
       '用例 doc-1:n1（查看）所在命令的定义有变更（/commands/show）。字段差异 3 处：/help 旧 旧帮助 → 新 新帮助；/args/0/name 旧 foo → 新 bar；/args/0/type 旧 string → 新 integer',
@@ -90,7 +90,7 @@ describe('commandUnchanged field difference formatting in statement', () => {
       },
     ]);
     const outcome = itemOutcome(subject);
-    assert.equal(outcome.verdict, 'refute');
+    assert.equal(outcome.verdict, 'fail');
     assert.equal(
       outcome.statement,
       '用例 doc-1:n1（查看）所在命令的定义有变更（/commands/show）。字段差异 5 处：/f1 旧 1 → 新 2；/f2 旧 a → 新 b；/f3 旧 true → 新 false；另有 2 处',
@@ -109,7 +109,7 @@ describe('commandUnchanged field difference formatting in statement', () => {
       },
     ]);
     const outcome = itemOutcome(subject);
-    assert.equal(outcome.verdict, 'refute');
+    assert.equal(outcome.verdict, 'fail');
     assert.equal(
       outcome.statement,
       '用例 doc-1:n1（查看）所在命令的定义有变更（/commands/show）。字段差异 2 处：/added_prop 旧值：无 → 新 added_val；/removed_prop 旧 removed_val → 新值：无',
@@ -130,7 +130,7 @@ describe('commandUnchanged field difference formatting in statement', () => {
       },
     ]);
     const outcome = itemOutcome(subject);
-    assert.equal(outcome.verdict, 'refute');
+    assert.equal(outcome.verdict, 'fail');
     const expectedBefore = `${'a'.repeat(59)}…`;
     const expectedAfter = `${'b'.repeat(59)}…`;
     assert.equal(
@@ -152,7 +152,7 @@ describe('commandUnchanged field difference formatting in statement', () => {
       },
     ]);
     const outcome = itemOutcome(subject);
-    assert.equal(outcome.verdict, 'refute');
+    assert.equal(outcome.verdict, 'fail');
     assert.equal(
       outcome.statement,
       '用例 doc-1:n1（查看）所在命令的定义有变更（/commands/show）。字段差异 1 处：/config 旧 {"k":"val","num":1} → 新 [1,"two",{"three":3}]',
@@ -176,7 +176,7 @@ describe('commandUnchanged field difference formatting in statement', () => {
       },
     ]);
     const outcome = itemOutcome(subject);
-    assert.equal(outcome.verdict, 'refute');
+    assert.equal(outcome.verdict, 'fail');
     assert.equal(
       outcome.statement,
       '用例 doc-1:n1（查看）所在命令的定义有变更（/commands/add、/commands/delete）。/commands/add 字段差异 2 处：/help 旧 加甲 → 新 加乙；/type 旧 int → 新 float；/commands/delete 字段差异 1 处：/confirm 旧 false → 新 true',
@@ -205,7 +205,7 @@ describe('commandUnchanged field difference formatting in statement', () => {
       },
     ]);
     const outcome = itemOutcome(subject);
-    assert.equal(outcome.verdict, 'refute');
+    assert.equal(outcome.verdict, 'fail');
     const baseSentence = '用例 doc-1:n1（查看）所在命令的定义有变更（/commands/show）。';
     assert.ok(outcome.statement.startsWith(baseSentence));
     const section = outcome.statement.slice(baseSentence.length);
@@ -228,23 +228,23 @@ describe('an empty sweep and skipped sources', () => {
     ...extra,
   });
 
-  it('command_exists with zero items and no skipped sources: a deterministic empty-scope support, no unknown', () => {
+  it('command_exists with zero items and no skipped sources: a deterministic empty-scope pass, no inconc', () => {
     const outcomes = checkOutcomes('command_exists', { items: [], note: note() });
     const empty = outcomes.find((o) => o.statement.includes('没有需要维护的用例'));
     assert.ok(empty, JSON.stringify(outcomes));
-    assert.equal(empty.verdict, 'support');
-    assert.equal(outcomes.some((o) => o.verdict === 'unknown'), false, JSON.stringify(outcomes));
+    assert.equal(empty.verdict, 'pass');
+    assert.equal(outcomes.some((o) => o.verdict === 'inconc'), false, JSON.stringify(outcomes));
   });
 
-  it('command_unchanged with zero items and a note: a deterministic empty-scope support', () => {
+  it('command_unchanged with zero items and a note: a deterministic empty-scope pass', () => {
     const outcomes = checkOutcomes('command_unchanged', { items: [], note: note() });
     const empty = outcomes.find((o) => o.statement.includes('没有需要维护的用例'));
     assert.ok(empty, JSON.stringify(outcomes));
-    assert.equal(empty.verdict, 'support');
-    assert.equal(outcomes.some((o) => o.verdict === 'unknown'), false, JSON.stringify(outcomes));
+    assert.equal(empty.verdict, 'pass');
+    assert.equal(outcomes.some((o) => o.verdict === 'inconc'), false, JSON.stringify(outcomes));
   });
 
-  it('skipped_from > 0: one unknown naming the skipped documents the view reports and the next step', () => {
+  it('skipped_from > 0: one inconc naming the skipped documents the view reports and the next step', () => {
     const outcomes = checkOutcomes('command_exists', {
       items: [],
       note: note({
@@ -252,7 +252,7 @@ describe('an empty sweep and skipped sources', () => {
         view_notes: ['构建 10.6.1 的根有 2 份列出的来源没有用上（生产器 case-index），这些来源会给出的条目不在这个根里，是未知，不是没有'],
       }),
     });
-    const unknown = outcomes.find((o) => o.verdict === 'unknown');
+    const unknown = outcomes.find((o) => o.verdict === 'inconc');
     assert.ok(unknown, JSON.stringify(outcomes));
     assert.match(unknown.statement, /2 份/);
     assert.match(unknown.statement, /生产器 case-index/);
@@ -261,10 +261,10 @@ describe('an empty sweep and skipped sources', () => {
     assert.equal(unknown.reason, 'missing_input');
   });
 
-  it('skipped_from = 0 with items present: no unconditional unknown any more', () => {
+  it('skipped_from = 0 with items present: no unconditional inconc any more', () => {
     const subject = makeSubject([{ path: '/commands/show', fields: [{ path: '/help', before: '旧', after: '新' }] }]);
     (subject.note as { [key: string]: unknown }).skipped_from = 0;
     const outcomes = checkOutcomes('command_exists', subject);
-    assert.equal(outcomes.some((o) => o.verdict === 'unknown' && o.statement.includes('索引没有收录的用例')), false, JSON.stringify(outcomes));
+    assert.equal(outcomes.some((o) => o.verdict === 'inconc' && o.statement.includes('索引没有收录的用例')), false, JSON.stringify(outcomes));
   });
 });

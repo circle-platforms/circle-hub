@@ -66,11 +66,11 @@
   },
   "expect": [
     {
-      "verdict": "support",
+      "verdict": "pass",
       "item": "sample:c1"
     },
     {
-      "verdict": "support",
+      "verdict": "pass",
       "item": "sample:c1"
     }
   ]

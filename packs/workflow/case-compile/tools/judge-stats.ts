@@ -7,7 +7,7 @@ import {
   type CalibrationOutcome,
   type JudgeCalibrationRecord,
 } from '../functions/generated/skills/judge-tools/judgment/index.ts';
-import { isDynamicTerminal } from '../functions/generated/vocabulary.ts';
+import { isVerdict } from '../functions/generated/vocabulary.ts';
 import { ExitFailure, SYSEXITS, clientErrorExitCode, type SysExitCode } from '../functions/sysexits.ts';
 import { isRecord, parseCliOptions } from '../functions/text.ts';
 
@@ -18,7 +18,7 @@ async function readJsonSafe(path: string): Promise<unknown> {
   try { return JSON.parse(await h.readFile('utf8')) as unknown; } finally { await h.close(); }
 }
 
-const toOutcome = (raw: unknown): CalibrationOutcome => (isDynamicTerminal(raw) ? raw : 'not_run');
+const toOutcome = (raw: unknown): CalibrationOutcome => (isVerdict(raw) ? raw : 'none');
 
 async function loadDeviceOutcomes(returnsDir: string): Promise<Map<string, CalibrationOutcome>> {
   const raw = await readJsonSafe(join(returnsDir, 'index.json')).catch(() => {
@@ -45,7 +45,7 @@ function collectVerifyRecords(report: unknown, outcomes: ReadonlyMap<string, Cal
   for (const r of report.results.filter(isRecord)) {
     const itemId = typeof r.item === 'string' ? r.item : '';
     const autoid = caseAutoids.get(itemId) ?? (typeof r.autoid === 'string' ? r.autoid : itemId);
-    const actualBase = outcomes.get(autoid) ?? outcomes.get(itemId) ?? 'not_run';
+    const actualBase = outcomes.get(autoid) ?? outcomes.get(itemId) ?? 'none';
     for (const step of Array.isArray(r.steps) ? r.steps.filter(isRecord) : []) {
       const verdict = typeof step.verdict === 'string' ? step.verdict : 'unknown';
       const gateAction = isRecord(step.gate) && (step.gate.action === 'pass' || step.gate.action === 'review' || step.gate.action === 'reject')
@@ -73,7 +73,7 @@ function collectFidelityRecords(doc: unknown, outcomes: ReadonlyMap<string, Cali
   const provider = promptVer.startsWith('jev') ? 'jev' : 'plumb';
   const itemId = typeof doc.item === 'string' ? doc.item : '';
   const autoid = caseAutoids.get(itemId) ?? (typeof doc.autoid === 'string' ? doc.autoid : itemId);
-  const actualBase = outcomes.get(autoid) ?? outcomes.get(itemId) ?? 'not_run';
+  const actualBase = outcomes.get(autoid) ?? outcomes.get(itemId) ?? 'none';
   const records: JudgeCalibrationRecord[] = [];
   for (const row of doc.steps.filter(isRecord)) {
     const verdict = typeof row.verdict === 'string' ? row.verdict : '';

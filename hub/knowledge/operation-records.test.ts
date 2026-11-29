@@ -96,7 +96,7 @@ test('an operation record enters at declaration grade from a client capture and 
   assert.equal(later.feeding_offset?.offset, frozen);
   const claims = await ctx.w.kit.store.find({key:'knowledge.feeding.actor', value:ctx.w.admin.id, kind:'claim', limit:20});
   const recorded = claims.items.map(row => Claim.parse(row.body)).find(body => body.statement.data?.feeding && (body.statement.data.feeding as {schema?:string}).schema === 'fed-observation@1');
-  assert.equal(recorded?.qualifier.nature, 'unknown');
+  assert.equal(recorded?.qualifier.epistemic, 'model_judgment');
   assert.equal(recorded?.qualifier.provenance, 'client_captured');
   assert.equal(recorded?.qualifier.basis_rank, undefined);
   const linked = await ctx.w.kit.store.find({key:'knowledge.contribution.run', value:ctx.run.run, kind:'claim', limit:5});
@@ -156,11 +156,11 @@ test('procedure and pitfall keep the same binding, a contradiction is marked, an
   assert.ok(await ctx.w.kit.store.get(left));
 });
 
-function evidenceClaims(value: unknown, out: Array<{nature: string; grounds: unknown}> = []): Array<{nature: string; grounds: unknown}> {
+function evidenceClaims(value: unknown, out: Array<{epistemic: string; grounds: unknown}> = []): Array<{epistemic: string; grounds: unknown}> {
   if (!value || typeof value !== 'object') return out;
   if (Array.isArray(value)) { for (const item of value) evidenceClaims(item, out); return out; }
-  const row = value as {qualifier?: {nature?: string}; grounds?: unknown};
-  if (typeof row.qualifier?.nature === 'string' && (row.qualifier.nature === 'fact' || row.qualifier.nature === 'judgment')) out.push({nature: row.qualifier.nature, grounds: row.grounds});
+  const row = value as {qualifier?: {epistemic?: string; provenance?: string; basis_rank?: unknown}; grounds?: unknown};
+  if (typeof row.qualifier?.epistemic === 'string' && row.qualifier.provenance !== 'client_captured' && row.qualifier.basis_rank !== undefined) out.push({epistemic: row.qualifier.epistemic, grounds: row.grounds});
   for (const item of Object.values(value as Record<string, unknown>)) evidenceClaims(item, out);
   return out;
 }
@@ -234,8 +234,8 @@ test('a declaration-grade operation record is refused as the ground of another s
   const rows = await ctx.w.knowledge.feeding!.entries(ctx.w.admin, ctx.run.product);
   const operation = rows.filter(row => row.body.schema === 'fed-observation@1');
   assert.ok(operation.length >= 1);
-  assert.ok(operation.every(row => row.claim.qualifier.nature === 'unknown' && row.claim.qualifier.provenance === 'client_captured' && row.claim.qualifier.basis_rank === undefined));
-  assert.ok(!rows.some(row => (row.claim.qualifier.nature === 'fact' || row.claim.qualifier.nature === 'judgment') && (row.body.schema === 'fed-observation@1' || row.body.schema === 'fed-procedure@1' || row.body.schema === 'fed-pitfall@1')));
+  assert.ok(operation.every(row => row.claim.qualifier.epistemic === 'model_judgment' && row.claim.qualifier.provenance === 'client_captured' && row.claim.qualifier.basis_rank === undefined));
+  assert.ok(!rows.some(row => (row.claim.qualifier.epistemic === 'verified' || row.claim.qualifier.basis_rank !== undefined) && (row.body.schema === 'fed-observation@1' || row.body.schema === 'fed-procedure@1' || row.body.schema === 'fed-pitfall@1')));
   assert.ok(!evidenceClaims(answer.result).some(row => JSON.stringify(row.grounds ?? '').includes(digest)));
   const ordinary = await ctx.service.submitResult(ctx.w.admin, {run:ctx.run.run, model:'integration-synthetic@1', items:[{item:'assertion', handling:'handled', slots:{contribution:[{code:'assertion', text:'把上传原件当根据', data:{root:ctx.root, path:'/commands/system/show', source:{reference:`src:${ctx.sha}/text@1/l/1`, quote}}}]}}]}, {...call, traceId:'f'.repeat(32)});
   assert.equal(ordinary.result?.contributions?.stored.length ?? 0, 0);

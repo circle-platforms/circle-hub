@@ -43,7 +43,7 @@ async function reviewed(options: HarnessOptions, prepare?: (h: Harness) => void)
       run: run.run,
       model: 'model-a',
       items: IDS.map((id) => ({ item: id, handling: 'handled', slots: { findings: [] } })),
-      cross_item: [{ nature: 'judgment', statement: '一般', grounds: [], code: 'draft_level', rank: 'P4' }],
+      cross_item: [{ epistemic: 'model_judgment', statement: '一般', grounds: [], code: 'draft_level', rank: 'P4' }],
     },
     h.call(),
   );
@@ -59,26 +59,26 @@ const itemOf = (result: ValidationResult, id: string): { partition: string; item
   throw new Error(id);
 };
 
-test('a check function that throws is unknown (check error, V01 R[6]): unchecked, counted as unknown, never a crash', { skip }, async () => {
+test('a check function that throws is unknown (check error, V01 R[6]): error verdict, counted as unknown, never a crash', { skip }, async () => {
   const { h, result, counts } = await reviewed({ review: { fragile: 'boom' } });
   try {
     for (const id of IDS) {
       const { partition, item } = itemOf(result, id);
       const fragile = item.requirements.find((r) => r.requirement === 'fragile')!;
-      assertLayers(fragile.layers, [{ layer: 'static', terminal: 'unchecked', reason: 'check_error', attribution: 'producer_error' }], id);
+      assertLayers(fragile.layers, [{ layer: 'static', verdict: 'error', reason: 'check_error', attribution: 'producer_error', anomaly_code: 'IEEE1044.PRODUCER.LOGIC_OR_SYNTAX' }], id);
       assert.deepEqual(fragile.layers[0].exit?.audience,{user:h.review.owner});
       assert.equal(fragile.layers[0].exit?.request_kind,'repair');
       assert.equal(fragile.status, 'pending');
-      // an unknown is delivered as it is (V05 R[3]: only incomplete layers make an item incomplete)
-      assert.equal(partition, 'delivered');
+      // an unknown is accepted as it is (V05 R[3]: only pending layers make an item pending)
+      assert.equal(partition, 'accepted');
       const fact = fragile.claims[0];
-      assert.deepEqual([fact.statement.verdict, fact.statement.reason, fact.qualifier.nature, fact.statement.data?.sandbox], ['unknown', 'check_error', 'unknown', 'FUNCTION_THREW']);
+      assert.deepEqual([fact.statement.verdict, fact.statement.reason, fact.qualifier.epistemic, fact.statement.data?.sandbox], ['error', 'check_error', 'verified', 'FUNCTION_THREW']);
       // a claim without grounds is unknown and not on the basis lattice (A02)
       assert.equal(fact.qualifier.basis_rank, undefined);
       assert.ok(!JSON.stringify(fact).includes(h.review.pack.directory) && !JSON.stringify(fact).includes(tmpdir()), 'no host path reaches a claim');
     }
     // the first content line reports every item as having an unknown (D05 R[1], V03 R[4])
-    assert.deepEqual(counts, { delivered: 4, rejected: 0, quarantined: 0, incomplete: 0, unknown: 4 });
+    assert.deepEqual(counts, { accepted: 4, rejected: 0, quarantined: 0, pending: 0, unknown: 4 });
     assert.ok(h.logs.some((l) => l.what === 'check fragile'), 'the error went to the admin log');
   } finally {
     await h.close();
@@ -90,7 +90,7 @@ test('a check function cannot pose as a sandbox failure: the Hub drops data.sand
   try {
     for (const id of IDS) {
       const fragile = itemOf(result, id).item.requirements.find((r) => r.requirement === 'fragile')!;
-      assertLayers(fragile.layers, [{ layer: 'static', terminal: 'unchecked', reason: 'check_error', attribution: 'producer_error' }], id);
+      assertLayers(fragile.layers, [{ layer: 'static', verdict: 'error', reason: 'check_error', attribution: 'producer_error', anomaly_code: 'IEEE1044.PRODUCER.LOGIC_OR_SYNTAX' }], id);
       assert.equal(fragile.layers[0].exit?.action, 'request');
       assert.deepEqual(fragile.layers[0].exit?.audience, { user: h.review.owner });
       assert.equal(fragile.layers[0].exit?.request_kind, 'repair');
@@ -98,7 +98,7 @@ test('a check function cannot pose as a sandbox failure: the Hub drops data.sand
       assert.equal(data?.sandbox, undefined);
       assert.equal(data?.note, '保留');
     }
-    assert.deepEqual(counts, { delivered: 4, rejected: 0, quarantined: 0, incomplete: 0, unknown: 4 });
+    assert.deepEqual(counts, { accepted: 4, rejected: 0, quarantined: 0, pending: 0, unknown: 4 });
   } finally {
     await h.close();
   }
@@ -108,10 +108,10 @@ test('a check function that never returns is ended at its time limit: unknown (t
   const { h, result, counts } = await reviewed({ review: { fragile: 'spin' }, sandboxLimits: { timeoutMs: 1500 } });
   try {
     const fragile = itemOf(result, ITEM.c1).item.requirements.find((r) => r.requirement === 'fragile')!;
-    assertLayers(fragile.layers, [{ layer: 'static', terminal: 'unchecked', reason: 'timeout', attribution: 'transient' }]);
+    assertLayers(fragile.layers, [{ layer: 'static', verdict: 'inconc', reason: 'timeout', attribution: 'transient', anomaly_code: 'IEEE1044.INFRA.TRANSIENT_FAULT' }]);
     assert.equal(fragile.claims[0].statement.data?.sandbox, 'SANDBOX_TIMEOUT');
     assert.equal(counts.unknown, 4);
-    assert.equal(counts.incomplete, 0);
+    assert.equal(counts.pending, 0);
   } finally {
     await h.close();
   }
@@ -122,7 +122,7 @@ test('a check function that needs more memory than the rules default finishes wi
   try {
     const fragile = itemOf(result, ITEM.c1).item.requirements.find((r) => r.requirement === 'fragile')!;
     assert.equal(fragile.claims[0].statement.data?.sandbox, undefined, JSON.stringify(fragile.claims[0].statement));
-    assertLayers(fragile.layers, [{ layer: 'static', terminal: 'pass' }]);
+    assertLayers(fragile.layers, [{ layer: 'static', verdict: 'pass' }]);
   } finally {
     await h.close();
   }
@@ -133,8 +133,8 @@ test('a declared dynamic layer is not run (no check installed) and keeps the req
   try {
     const catalog = itemOf(result, ITEM.c1).item.requirements.find((r) => r.requirement === 'catalog')!;
     assertLayers(catalog.layers, [
-      { layer: 'static', terminal: 'pass' },
-      { layer: 'dynamic', terminal: 'not_run', reason: 'no_check', attribution: 'unattributed' },
+      { layer: 'static', verdict: 'pass' },
+      { layer: 'dynamic', verdict: 'none', reason: 'no_check' },
     ]);
     assert.equal(catalog.status, 'pending');
     // the other requirements declare no dynamic layer: no entry, not applicable
@@ -159,40 +159,40 @@ test('a skipped or uncovered item is incomplete at every layer its requirements 
           { item: ITEM.c2, handling: 'handled', slots: { findings: [] } },
           { item: ITEM.c3, handling: 'skipped', reason: '和 c1 重复' },
         ],
-        cross_item: [{ nature: 'judgment', statement: '一般', grounds: [], code: 'draft_level', rank: 'P4' }],
+        cross_item: [{ epistemic: 'model_judgment', statement: '一般', grounds: [], code: 'draft_level', rank: 'P4' }],
       },
       h.call(),
     );
     assert.equal(answer.acceptance, 'accepted', JSON.stringify(answer.errors));
     const layersOf = (id: string) => itemOf(answer.result!, id).item.requirements.find((r) => r.requirement === 'findings')!.layers;
     assertLayers(layersOf(ITEM.c3), [
-      { layer: 'static', terminal: 'incomplete', reason: 'declared_skip', attribution: 'unattributed' },
-      { layer: 'dynamic', terminal: 'incomplete', reason: 'declared_skip', attribution: 'unattributed' },
+      { layer: 'static', verdict: 'inconc', reason: 'declared_skip', attribution: 'unattributed', anomaly_code: 'IEEE1044.INVESTIGATION.OPEN' },
+      { layer: 'dynamic', verdict: 'inconc', reason: 'declared_skip', attribution: 'unattributed', anomaly_code: 'IEEE1044.INVESTIGATION.OPEN' },
     ]);
     assertLayers(layersOf(ITEM.c4), [
-      { layer: 'static', terminal: 'incomplete', reason: 'not_covered', attribution: 'producer_error' },
-      { layer: 'dynamic', terminal: 'incomplete', reason: 'not_covered', attribution: 'producer_error' },
+      { layer: 'static', verdict: 'inconc', reason: 'not_covered', attribution: 'producer_error', anomaly_code: 'IEEE1044.PRODUCER.LOGIC_OR_SYNTAX' },
+      { layer: 'dynamic', verdict: 'inconc', reason: 'not_covered', attribution: 'producer_error', anomaly_code: 'IEEE1044.PRODUCER.LOGIC_OR_SYNTAX' },
     ]);
     // a handled item: the dynamic layer has no check installed and is not run
-    assertLayers(layersOf(ITEM.c1)[1], { layer: 'dynamic', terminal: 'not_run', reason: 'no_check', attribution: 'unattributed' });
+    assertLayers(layersOf(ITEM.c1)[1], { layer: 'dynamic', verdict: 'none', reason: 'no_check' });
   } finally {
     await h.close();
   }
 });
 
-test('a check whose catalog the root lacks stays unknown (missing input): unchecked, counted as unknown, delivered', { skip }, async () => {
+test('a check whose catalog the root lacks stays unknown (missing input): inconc, counted as unknown, accepted', { skip }, async () => {
   const { h, result, counts } = await reviewed({}, (harness) => harness.knowledge.withoutCatalog.add(ROOTS.meadow329));
   try {
     const catalog = itemOf(result, ITEM.c1);
-    assert.equal(catalog.partition, 'delivered');
+    assert.equal(catalog.partition, 'accepted');
     const r = catalog.item.requirements.find((q) => q.requirement === 'catalog')!;
-    assertLayers(r.layers, [{ layer: 'static', terminal: 'unchecked', reason: 'missing_input', attribution: 'data_gap' }]);
+    assertLayers(r.layers, [{ layer: 'static', verdict: 'inconc', reason: 'missing_input', attribution: 'data_gap', anomaly_code: 'IEEE1044.SPEC.INCOMPLETE_INFO' }]);
     assert.equal(r.status, 'pending');
     assert.equal(counts.unknown, 4);
     // the unknown claim carries no basis rank (A02) and, over a judgment, nothing it would be conditional on
-    for (const claim of r.claims) assert.deepEqual([claim.qualifier.nature, claim.qualifier.basis_rank], ['unknown', undefined]);
+    for (const claim of r.claims) assert.deepEqual([claim.qualifier.epistemic, claim.qualifier.basis_rank], ['verified', undefined]);
     const findings = catalog.item.requirements.find((q) => q.requirement === 'findings')!;
-    const unknownOverClaims = findings.claims.filter((c) => c.qualifier.nature === 'unknown');
+    const unknownOverClaims = findings.claims.filter((c) => c.statement.verdict === 'inconc' || c.statement.verdict === 'error');
     assert.ok(unknownOverClaims.length > 0);
     for (const claim of unknownOverClaims) assert.deepEqual([claim.qualifier.basis_rank, claim.qualifier.marks.includes('conditional_on_judgment'), claim.validity.premises], [undefined, false, []]);
   } finally {

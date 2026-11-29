@@ -42,7 +42,7 @@ interface DetailRow {
 
 interface Outcome {
   missing?: string;
-  verdict: Extract<Verdict, 'support' | 'refute' | 'unknown'>;
+  verdict: Extract<Verdict, 'pass' | 'fail' | 'inconc'>;
   code?: string;
   statement: string;
   grounds: string[];
@@ -91,7 +91,7 @@ function openUnknownOf(subject: unknown): { count: number; notes: string[] } | n
 
 /** An unknown outcome about the unknown cases: what is missing is their command attribution, said with the next step. */
 function unknownOutcome(statement: string, count: number, tier: CheckTier): Outcome {
-  return { verdict: 'unknown', missing: '尚未取得本检查所需的事实：' + statement, reason: 'missing_input', statement, grounds: [], tier, data: { unknown_entries: count } };
+  return { verdict: 'inconc', missing: '尚未取得本检查所需的事实：' + statement, reason: 'missing_input', statement, grounds: [], tier, data: { unknown_entries: count } };
 }
 
 function fieldsOf(value: unknown): ParsedField[] | null {
@@ -226,19 +226,19 @@ function commandExists(subject: unknown): Outcome[] {
     const reasons = reasonsOf(item, details);
     const title = item.label !== '' ? item.label : item.id;
     if (reasons === null) {
-      out.push({ verdict: 'unknown', missing: '尚未取得本检查所需的事实：' + (`用例 ${item.id} 没有可读的维护原因`), reason: 'check_error', statement: `用例 ${item.id} 没有可读的维护原因`, grounds: [], tier: 'blocking', item: item.id });
+      out.push({ verdict: 'inconc', missing: '尚未取得本检查所需的事实：' + (`用例 ${item.id} 没有可读的维护原因`), reason: 'check_error', statement: `用例 ${item.id} 没有可读的维护原因`, grounds: [], tier: 'blocking', item: item.id });
       continue;
     }
     const grounds = groundsOf(item);
     const gone = reasons.filter(removed);
     if (gone.length > 0) {
       if (gone.some((reason) => pathOf(details, reason) === null)) {
-        out.push({ verdict: 'unknown', missing: '尚未取得本检查所需的事实：' + (`用例 ${item.id} 的删除原因点名的运行级详情行不存在（任务包缺陷）`), reason: 'check_error', statement: `用例 ${item.id} 的删除原因点名的运行级详情行不存在（任务包缺陷）`, grounds: [], tier: 'blocking', item: item.id });
+        out.push({ verdict: 'inconc', missing: '尚未取得本检查所需的事实：' + (`用例 ${item.id} 的删除原因点名的运行级详情行不存在（任务包缺陷）`), reason: 'check_error', statement: `用例 ${item.id} 的删除原因点名的运行级详情行不存在（任务包缺陷）`, grounds: [], tier: 'blocking', item: item.id });
         continue;
       }
       const paths = gone.map((reason) => pathOf(details, reason)).join('、');
       out.push({
-        verdict: 'refute',
+        verdict: 'fail',
         code: REMOVED,
         statement: `用例 ${item.id}（${title}）所在的命令已删除（${paths}）。${FIX}`,
         grounds,
@@ -249,7 +249,7 @@ function commandExists(subject: unknown): Outcome[] {
       continue;
     }
     out.push({
-      verdict: 'support',
+      verdict: 'pass',
       statement: `用例 ${item.id} 所在的命令仍在。`,
       grounds,
       tier: 'blocking',
@@ -261,23 +261,23 @@ function commandExists(subject: unknown): Outcome[] {
   if (note !== null) {
     const skipped = typeof note.skipped_from === 'number' && note.skipped_from > 0 ? note.skipped_from : 0;
     // Only skipped documents are an unknown (the view says which sources it could not use); a fully read scope with
-    // no maintenance items is a deterministic empty support, never an unconditional unknown.
+    // no maintenance items is a deterministic empty pass, never an unconditional unknown.
     if (skipped > 0) {
       const viewNotes = Array.isArray(note.view_notes) ? note.view_notes.filter((row): row is string => typeof row === 'string') : [];
       const statement = `较早构建的索引缺少 ${skipped} 份列出的文档，没有维护项并不能证明没有过期的用例${viewNotes.length > 0 ? `（${viewNotes.join('；')}）` : ''}。缺少这些文档里用例的命令归属事实；下一步由集成者按视图说明补齐来源、重新同步知识库后重跑巡检，不能把未读范围当成没有。`;
-      out.push({ verdict: 'unknown', missing: '尚未取得本检查所需的事实：' + (statement), reason: 'missing_input', statement, grounds: [], tier: 'blocking' });
+      out.push({ verdict: 'inconc', missing: '尚未取得本检查所需的事实：' + (statement), reason: 'missing_input', statement, grounds: [], tier: 'blocking' });
     }
     if (note.truncated === true) {
       const total = typeof note.changed_paths === 'number' ? String(note.changed_paths) : '未知';
-      out.push({ verdict: 'unknown', missing: '尚未取得本检查所需的事实：' + (`影响视图被截断，列出的路径不是全部（变更路径共 ${total} 条），完整性无法证明。`), reason: 'integrity_unproven', statement: `影响视图被截断，列出的路径不是全部（变更路径共 ${total} 条），完整性无法证明。`, grounds: [], tier: 'blocking' });
+      out.push({ verdict: 'inconc', missing: '尚未取得本检查所需的事实：' + (`影响视图被截断，列出的路径不是全部（变更路径共 ${total} 条），完整性无法证明。`), reason: 'integrity_unproven', statement: `影响视图被截断，列出的路径不是全部（变更路径共 ${total} 条），完整性无法证明。`, grounds: [], tier: 'blocking' });
     }
     // Like skipped documents: cases of unknown command attribution leave the sweep's completeness unknown.
     const unknown = openUnknownOf(subject);
     if (unknown !== null) out.push(unknownOutcome(`较早构建有 ${unknownSentence(unknown.count, unknown.notes, true)}`, unknown.count, 'blocking'));
   }
   if (out.length === 0) {
-    if (note === null) out.push({ verdict: 'unknown', missing: '尚未取得本检查所需的事实：' + ('维护巡检的检查里没有用例'), reason: 'check_error', statement: '维护巡检的检查里没有用例', grounds: [], tier: 'blocking' });
-    else out.push({ verdict: 'support', statement: '已读来源里没有需要维护的用例，巡检范围是空的。', grounds: [], tier: 'blocking' });
+    if (note === null) out.push({ verdict: 'inconc', missing: '尚未取得本检查所需的事实：' + ('维护巡检的检查里没有用例'), reason: 'check_error', statement: '维护巡检的检查里没有用例', grounds: [], tier: 'blocking' });
+    else out.push({ verdict: 'pass', statement: '已读来源里没有需要维护的用例，巡检范围是空的。', grounds: [], tier: 'blocking' });
   }
   return out;
 }
@@ -321,7 +321,7 @@ function diffSummaries(subject: unknown): Outcome[] {
   const grounds = view === null ? [] : [view];
   const total = rows.length;
   if (total === 0) {
-    return [{ verdict: 'support', statement: '命令差共 0 条：两个构建的命令定义没有差异。', grounds, tier: 'advisory', data: { changed_paths: 0, listed: 0 } }];
+    return [{ verdict: 'pass', statement: '命令差共 0 条：两个构建的命令定义没有差异。', grounds, tier: 'advisory', data: { changed_paths: 0, listed: 0 } }];
   }
   // A truncated view: the head says the whole count and that only the listed part follows; completeness stays unknown.
   const cut = note?.truncated === true && typeof note?.changed_paths === 'number' && note.changed_paths > total ? note.changed_paths : null;
@@ -364,7 +364,7 @@ function diffSummaries(subject: unknown): Outcome[] {
   parts.push(current);
   const m = parts.length;
   return parts.map((partRows, i) => ({
-    verdict: 'support' as const,
+    verdict: 'pass' as const,
     statement: [headOf(i + 1, m), ...partRows].join('\n'),
     grounds,
     tier: 'advisory' as const,
@@ -379,13 +379,13 @@ function commandUnchanged(subject: unknown): Outcome[] {
     const reasons = reasonsOf(item, details);
     const title = item.label !== '' ? item.label : item.id;
     if (reasons === null) {
-      out.push({ verdict: 'unknown', missing: '尚未取得本检查所需的事实：' + (`用例 ${item.id} 没有可读的维护原因`), reason: 'check_error', statement: `用例 ${item.id} 没有可读的维护原因`, grounds: [], tier: 'advisory', item: item.id });
+      out.push({ verdict: 'inconc', missing: '尚未取得本检查所需的事实：' + (`用例 ${item.id} 没有可读的维护原因`), reason: 'check_error', statement: `用例 ${item.id} 没有可读的维护原因`, grounds: [], tier: 'advisory', item: item.id });
       continue;
     }
     const grounds = groundsOf(item);
     const modified = reasons.filter((reason) => reason.change === 'modified');
     if (modified.some((reason) => pathOf(details, reason) === null)) {
-      out.push({ verdict: 'unknown', missing: '尚未取得本检查所需的事实：' + (`用例 ${item.id} 的变更原因点名的运行级详情行不存在（任务包缺陷）`), reason: 'check_error', statement: `用例 ${item.id} 的变更原因点名的运行级详情行不存在（任务包缺陷）`, grounds: [], tier: 'advisory', item: item.id });
+      out.push({ verdict: 'inconc', missing: '尚未取得本检查所需的事实：' + (`用例 ${item.id} 的变更原因点名的运行级详情行不存在（任务包缺陷）`), reason: 'check_error', statement: `用例 ${item.id} 的变更原因点名的运行级详情行不存在（任务包缺陷）`, grounds: [], tier: 'advisory', item: item.id });
       continue;
     }
     const diffs = reasons.filter((reason) => changed(reason, details));
@@ -398,7 +398,7 @@ function commandUnchanged(subject: unknown): Outcome[] {
       const diffText = formatDiffsText(diffs, details);
       const missingNote = missingRows.length > 0 ? `（另有 ${missingRows.reduce((sum, reason) => sum + (details[reason.detail].missing?.length ?? 0), 0)} 个点名的定义条目视图未带出，差异可能不止这些）` : '';
       out.push({
-        verdict: 'refute',
+        verdict: 'fail',
         code: CHANGED,
         statement: `用例 ${item.id}（${title}）所在命令的定义有变更（${paths}）。${diffText}${missingNote}`,
         grounds,
@@ -412,7 +412,7 @@ function commandUnchanged(subject: unknown): Outcome[] {
       const digests = [...new Set(missingRows.flatMap((reason) => details[reason.detail].missing ?? []))];
       const statement = `影响视图没有带出用例 ${item.id} 所在命令定义的条目（${digests.map((digest) => digest.slice(0, 12)).join('、')}），两边是否一致无从核对`;
       out.push({
-        verdict: 'unknown',
+        verdict: 'inconc',
         missing: '尚未取得本检查所需的事实：' + statement + '；下一步：不带 attached_fields 瘦身重读影响视图或提高视图上限，补全该条目后重跑巡检',
         reason: 'missing_input',
         statement,
@@ -424,7 +424,7 @@ function commandUnchanged(subject: unknown): Outcome[] {
       continue;
     }
     out.push({
-      verdict: 'support',
+      verdict: 'pass',
       statement: `用例 ${item.id} 所在命令的定义没有需要维护的差异。`,
       grounds,
       tier: 'advisory',
@@ -434,10 +434,10 @@ function commandUnchanged(subject: unknown): Outcome[] {
   }
   if (out.length === 0) {
     const unknown = openUnknownOf(subject);
-    if (noteOf(subject) === null) out.push({ verdict: 'unknown', missing: '尚未取得本检查所需的事实：' + ('维护巡检的检查里没有用例'), reason: 'check_error', statement: '维护巡检的检查里没有用例', grounds: [], tier: 'advisory' });
+    if (noteOf(subject) === null) out.push({ verdict: 'inconc', missing: '尚未取得本检查所需的事实：' + ('维护巡检的检查里没有用例'), reason: 'check_error', statement: '维护巡检的检查里没有用例', grounds: [], tier: 'advisory' });
     // An empty sweep is not a fact while cases of unknown command attribution could sit on a removed or modified path.
     else if (unknown !== null) out.push(unknownOutcome(`已读来源里命令归属已知的用例没有需要维护的，但不能据此说巡检范围是空的：较早构建有 ${unknownSentence(unknown.count, unknown.notes, true)}`, unknown.count, 'advisory'));
-    else out.push({ verdict: 'support', statement: '已读来源里没有需要维护的用例，巡检范围是空的。', grounds: [], tier: 'advisory' });
+    else out.push({ verdict: 'pass', statement: '已读来源里没有需要维护的用例，巡检范围是空的。', grounds: [], tier: 'advisory' });
   }
   return out;
 }
@@ -445,7 +445,7 @@ function commandUnchanged(subject: unknown): Outcome[] {
 export function checkOutcomes(check: string | null, subject: unknown): Outcome[] {
   if (check === 'command_exists') return commandExists(subject);
   if (check === 'command_unchanged') return [...diffSummaries(subject), ...commandUnchanged(subject)];
-  return [{ verdict: 'unknown', missing: '尚未取得本检查所需的事实：' + ('这个函数没有对应的检查'), reason: 'check_error', statement: '这个函数没有对应的检查', grounds: [], tier: 'advisory' }];
+  return [{ verdict: 'inconc', missing: '尚未取得本检查所需的事实：' + ('这个函数没有对应的检查'), reason: 'check_error', statement: '这个函数没有对应的检查', grounds: [], tier: 'advisory' }];
 }
 
 export default function check(input: unknown): unknown {
@@ -455,6 +455,6 @@ export default function check(input: unknown): unknown {
       const id = typeof raw.check === 'string' ? raw.check : null;
       return checkOutcomes(id, raw.subject);
     },
-    (message): Outcome[] => [{ verdict: 'unknown', missing: '尚未取得本检查所需的事实：' + (`维护巡检的检查出错（任务包缺陷）：${message}`), reason: 'check_error', statement: `维护巡检的检查出错（任务包缺陷）：${message}`, grounds: [], tier: 'advisory' }],
+    (message): Outcome[] => [{ verdict: 'inconc', missing: '尚未取得本检查所需的事实：' + (`维护巡检的检查出错（任务包缺陷）：${message}`), reason: 'check_error', statement: `维护巡检的检查出错（任务包缺陷）：${message}`, grounds: [], tier: 'advisory' }],
   );
 }

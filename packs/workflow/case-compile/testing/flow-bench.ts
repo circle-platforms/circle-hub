@@ -1,4 +1,5 @@
 // A synthetic world for workflows/compile-flow.js using the real pipeline.ts and delivery tools in a scratch directory.
+import { RETURNS_FORMAT } from '../functions/returns-format.ts';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -79,7 +80,7 @@ export async function makeWorld(options: Options = {}) {
     await writeJson(join(out, 'run.json'), { run, sources: Object.entries(DOCS).map(([slot, external]) => ({ slot, external, reference: 'src:' + external.split('@')[1] })) });
   };
 
-  const recordsAnswer = ok('合成答复\n供模型引用\n' + JSON.stringify({ call_result: 'ok', acceptance: 'accepted', result: { partitions: { delivered: Array.from({ length: count }, (_, n) => ({ item: 'n/r' + two(n), requirements: [{ requirement: 'record', status: 'satisfied', claims: [] }] })) } } }));
+  const recordsAnswer = ok('合成答复\n供模型引用\n' + JSON.stringify({ call_result: 'ok', acceptance: 'accepted', result: { partitions: { accepted: Array.from({ length: count }, (_, n) => ({ item: 'n/r' + two(n), requirements: [{ requirement: 'record', status: 'satisfied', claims: [] }] })) } } }));
   const inner: RunTool = async (skill, tool, args) => {
     const word = (name: string) => at(args, name)!;
     pipelineCalls.push(skill + '/' + tool + ' ' + args.join(' '));
@@ -189,7 +190,7 @@ export async function makeWorld(options: Options = {}) {
         const missingRaw = options.unsent?.(tally('device run asked for'));
         if (missingRaw !== undefined) {
           const mf = typeof missingRaw === 'string' ? { fact: missingRaw, next_action: '合成：补齐后重交' } : { fact: missingRaw.fact, next_action: missingRaw.next_action ?? '合成：补齐后重交' };
-          await writeJson(join(out, 'index.json'), { schema: 'device-returns@1', format: 2, run, jobs: [{ outcome: 'not_dispatched', missing_facts: [mf], job: 'bbbb', plan_run: merge.plan, ended: 'done', rows: [] }] });
+          await writeJson(join(out, 'index.json'), { schema: 'device-returns@1', format: RETURNS_FORMAT, run, jobs: [{ outcome: 'not_dispatched', missing_facts: [mf], job: 'bbbb', plan_run: merge.plan, ended: 'done', rows: [] }] });
           const resp = { outcomes: { not_dispatched: 1 }, missing_facts: [mf], message: '有 1 个上机验证作业没有发到设备，不算一轮上机，也不返工', run, out, jobs: 1, ended: ['done'], verdicts: {} };
           return { code: 0, output: lroOut(op, true, { schema: 'device-returns-operation@1', run, out, jobs: 1, ended: ['done'], outcomes: resp.outcomes }, 'response', resp) };
         }
@@ -200,7 +201,7 @@ export async function makeWorld(options: Options = {}) {
           await writeFile(join(out, row.sessions.dut0), 'dut0# widget init\n' + LOG_LINE + '\n');
         }
         const aborted = options.abortedRun ? { by: { item: merge.cases[0], step: 1 }, reason: '运行器断开', next_action: '核对设备残留后重试' } : undefined;
-        await writeJson(join(out, 'index.json'), { schema: 'device-returns@1', format: 2, run, jobs: [{ outcome: 'effective', missing_facts: [], job: folder + 'bbbb', plan_run: merge.plan, ended: 'done', ...(aborted ? { aborted } : {}), rows }] });
+        await writeJson(join(out, 'index.json'), { schema: 'device-returns@1', format: RETURNS_FORMAT, run, jobs: [{ outcome: 'effective', missing_facts: [], job: folder + 'bbbb', plan_run: merge.plan, ended: 'done', ...(aborted ? { aborted } : {}), rows }] });
         const verdicts: Record<string, number> = {}; for (const row of rows) verdicts[row.verdict] = (verdicts[row.verdict] ?? 0) + 1;
         const resp = { outcomes: { effective: 1 }, missing_facts: [], run, out, jobs: 1, ended: ['done'], verdicts, files: rows.length * 2 + 2, withheld: [], syntax_rejected: 0, execution_refused: 0 };
         return { code: 0, output: lroOut(op, true, { schema: 'device-returns-operation@1', run, out, jobs: 1, ended: ['done'], outcomes: resp.outcomes }, 'response', resp) };
@@ -225,7 +226,7 @@ export async function makeWorld(options: Options = {}) {
         const made = options.assemble?.({ words: argv, notes }), out = at(argv, '--out')!;
         if (made === undefined || made.code === 0) await mkdir(out, { recursive: true });
         if (made) return { code: made.code, output: made.out };
-        return { code: 0, output: JSON.stringify({ out, totals: { cases: count, delivered: count, failed: 0, unsettled: 0, unrun: 0 }, files: { 'case.xlsx': 'd'.repeat(64), 'delivery_report.md': 'e'.repeat(64) }, runs: argv[argv.indexOf('--runs') + 1]!.split(','), added_runs: [], hints: [], booking: { run: BOOKING, state: 'released' }, reply: '原始脑图共 ' + count + ' 条用例：生成成功 ' + count + ' 条，失败 0 条。\n自动化用例 Excel：' + out + '/case.xlsx\n交付报告：' + out + '/delivery_report.md\n测试环境的预订已释放。', message: '交付目录已组好：最后回复原样用 reply，不另加表格或逐条重述', cases: Array.from({ length: count }, (_, n) => ({ autoid: autoidOf(n), status: 'delivered', label: '交付' })) }) };
+        return { code: 0, output: JSON.stringify({ out, totals: { cases: count, accepted: count, failed: 0, unsettled: 0, unrun: 0 }, files: { 'case.xlsx': 'd'.repeat(64), 'delivery_report.md': 'e'.repeat(64) }, runs: argv[argv.indexOf('--runs') + 1]!.split(','), added_runs: [], hints: [], booking: { run: BOOKING, state: 'released' }, reply: '原始脑图共 ' + count + ' 条用例：生成成功 ' + count + ' 条，失败 0 条。\n自动化用例 Excel：' + out + '/case.xlsx\n交付报告：' + out + '/delivery_report.md\n测试环境的预订已释放。', message: '交付目录已组好：最后回复原样用 reply，不另加表格或逐条重述', cases: Array.from({ length: count }, (_, n) => ({ autoid: autoidOf(n), status: 'accepted', label: '交付' })) }) };
       }
       throw new Error('the world has no tool ' + tool);
     } finally { inCommand = false; }

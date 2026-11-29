@@ -18,7 +18,7 @@ for (const field of ['title', 'path_labels'] as const) test(`stable node key wit
   const result = run(row => { if (field === 'title') row.title += '（旧版本）'; else row.path_labels = [...row.path_labels, '旧上级节点']; });
   assert.equal(result.item.fields.command_coverage!.unmatched.length, 1);
   const gap = result.outcomes.find(o => o.data?.scope === 'document')!;
-  assert.equal(gap.verdict, 'unknown'); assert.equal(gap.data?.unmatched_cases_count, 1); assert.match(String(gap.data?.next_action), /知识同步.*重跑/);
+  assert.equal(gap.verdict, 'inconc'); assert.equal(gap.data?.unmatched_cases_count, 1); assert.match(String(gap.data?.next_action), /知识同步.*重跑/);
 });
 test('command coverage requires marked even when tagged cases happen to keep matching keys', () => {
   const result = run(() => {}, 'tagged');
@@ -30,7 +30,7 @@ test('command coverage requires marked even when tagged cases happen to keep mat
 test('NFKC and whitespace-only header differences require synchronization', () => {
   const result = run(row => { row.title = `  ${row.title.replaceAll('widget', 'ｗｉｄｇｅｔ')}　`; row.path_labels = row.path_labels.map(label => ` ${label}　`); });
   assert.equal(result.item.fields.command_coverage!.unmatched.length, 1);
-  assert.ok(result.outcomes.some(o => o.verdict === 'unknown'));
+  assert.ok(result.outcomes.some(o => o.verdict === 'inconc'));
 });
 
 test('a complete index missing this document gives the same definite summary and verdict', () => {

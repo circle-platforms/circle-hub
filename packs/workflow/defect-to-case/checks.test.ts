@@ -40,28 +40,28 @@ describe('hand-built drafts and checks coverage', () => {
   it('1. accepts a good draft across all checks', () => {
     const good = makeGoodDraft();
     const shapeOutcomes = checkDraftShape(makeInput({ item: '74001', slots: { cases: [{ text: good.title, data: good }] } }));
-    assert.equal(shapeOutcomes[0].verdict, 'support');
+    assert.equal(shapeOutcomes[0].verdict, 'pass');
 
     const cmdOutcomes = checkCommandsRefutation(makeInput({ item: '74001', slots: { cases: [{ text: good.title, data: good }] } }));
-    assert.equal(cmdOutcomes[0].verdict, 'support');
+    assert.equal(cmdOutcomes[0].verdict, 'pass');
 
     const groundOutcomes = checkGroundedReading(makeInput({ item: '74001', slots: { cases: [{ text: good.title, data: good }] } }));
-    assert.equal(groundOutcomes[0].verdict, 'support');
+    assert.equal(groundOutcomes[0].verdict, 'pass');
 
     // The narrowing now rides the bound URI (narrowed-dedup.test covers its rules); the plain view is complete here.
     const dupOutcomes = checkDuplicate(makeInput({ item: '74001', drafts: [good], indexed_cases: SYNTHETIC_INDEX_VIEW }));
-    assert.equal(dupOutcomes[0].verdict, 'support');
+    assert.equal(dupOutcomes[0].verdict, 'pass');
   });
 
   it('2. refuses an unknown command or parameter out of range in refutation checks', () => {
     const unknownCmd = { ...makeGoodDraft(), steps: [{ command: 'invalid_head_cmd 123' }] };
     const out1 = checkCommandsRefutation(makeInput({ item: '74001', slots: { cases: [{ text: unknownCmd.title, data: unknownCmd }] } }));
-    assert.equal(out1[0].verdict, 'refute');
+    assert.equal(out1[0].verdict, 'fail');
     assert.equal(out1[0].code, 'core.catalog.membership_contradicted');
 
     const outOfRange = { ...makeGoodDraft(), steps: [{ command: 'widget health interval 99999' }] };
     const out2 = checkCommandsRefutation(makeInput({ item: '74001', slots: { cases: [{ text: outOfRange.title, data: outOfRange }] } }));
-    assert.equal(out2[0].verdict, 'refute');
+    assert.equal(out2[0].verdict, 'fail');
     assert.equal(out2[0].code, 'core.catalog.membership_contradicted');
   });
 
@@ -72,7 +72,7 @@ describe('hand-built drafts and checks coverage', () => {
       expected: [{ text: '无引文的结果', quote: undefined as never }],
     };
     const out1 = checkGroundedReading(makeInput({ item: '74001', slots: { cases: [{ text: noQuote.title, data: noQuote }] } }));
-    assert.equal(out1[0].verdict, 'refute');
+    assert.equal(out1[0].verdict, 'fail');
     assert.equal(out1[0].code, CODES.QUOTE_MISSING);
     assert.ok(out1[0].statement.includes('/slots/cases/0/data/expected/0/quote'));
     assert.ok(out1[0].statement.includes('{"text":'));
@@ -99,7 +99,7 @@ describe('hand-built drafts and checks coverage', () => {
         },
       }),
     );
-    assert.equal(out2[0].verdict, 'refute');
+    assert.equal(out2[0].verdict, 'fail');
     assert.equal(out2[0].code, CODES.QUOTE_MISSING);
     assert.ok(out2[0].statement.includes('/slots/cases/0/data/expected/0/quote'));
     assert.ok(out2[0].statement.includes('{"text":'));
@@ -117,7 +117,7 @@ describe('hand-built drafts and checks coverage', () => {
       ],
     };
     const out3 = checkGroundedReading(makeInput({ item: '74001', slots: { cases: [{ text: quoteMissingRef.title, data: quoteMissingRef }] } }));
-    assert.equal(out3[0].verdict, 'refute');
+    assert.equal(out3[0].verdict, 'fail');
     assert.equal(out3[0].code, CODES.QUOTE_MISSING);
     assert.ok(out3[0].statement.includes('/slots/cases/0/data/expected/0/quote'));
     assert.ok(out3[0].statement.includes('{"text":'));
@@ -133,7 +133,7 @@ describe('hand-built drafts and checks coverage', () => {
       ],
     };
     const out4 = checkGroundedReading(makeInput({ item: '74001', slots: { cases: [{ text: secondMissing.title, data: secondMissing }] } }));
-    assert.equal(out4[0].verdict, 'refute');
+    assert.equal(out4[0].verdict, 'fail');
     assert.equal(out4[0].code, CODES.QUOTE_MISSING);
     assert.ok(out4[0].statement.includes('/slots/cases/0/data/expected/1/quote'));
     assert.equal(out4[0].pointer, '/slots/cases/0/data/expected/1/quote');
@@ -150,14 +150,14 @@ describe('hand-built drafts and checks coverage', () => {
       ],
     };
     const out = checkGroundedReading(makeInput({ item: '74001', slots: { cases: [{ text: badEntity.title, data: badEntity }] } }));
-    assert.equal(out[0].verdict, 'refute');
+    assert.equal(out[0].verdict, 'fail');
     assert.equal(out[0].code, CODES.EXPECT_NOT_IN_QUOTE);
   });
 
   it('5. refuses wrong shape drafts', () => {
     const badPrio = { ...makeGoodDraft(), priority: 0 };
     const out = checkDraftShape(makeInput({ item: '74001', slots: { cases: [{ text: badPrio.title, data: badPrio }] } }));
-    assert.equal(out[0].verdict, 'refute');
+    assert.equal(out[0].verdict, 'fail');
     assert.equal(out[0].code, CODES.SHAPE_INVALID);
   });
 
@@ -165,12 +165,12 @@ describe('hand-built drafts and checks coverage', () => {
     // With expects_refutation: true on out-of-range command -> accepted
     const negWithExpect = makeNegativeExpectedRefutationDraft();
     const out1 = checkCommandsRefutation(makeInput({ item: '74001', slots: { cases: [{ text: negWithExpect.title, data: negWithExpect }] } }));
-    assert.equal(out1[0].verdict, 'support');
+    assert.equal(out1[0].verdict, 'pass');
 
     // With expects_refutation: true on valid command -> refuted (negative_accepted)
     const negUnexpectedAccept = makeNegativeUnexpectedAcceptDraft();
     const out2 = checkCommandsRefutation(makeInput({ item: '74001', slots: { cases: [{ text: negUnexpectedAccept.title, data: negUnexpectedAccept }] } }));
-    assert.equal(out2[0].verdict, 'refute');
+    assert.equal(out2[0].verdict, 'fail');
     assert.equal(out2[0].code, 'core.catalog.membership_contradicted');
 
     // Negative draft with expects_refutation: false on out-of-range command -> refuted (unexpected_refutation)
@@ -182,25 +182,25 @@ describe('hand-built drafts and checks coverage', () => {
       steps: [{ command: 'widget health interval 99999' }],
     };
     const out3 = checkCommandsRefutation(makeInput({ item: '74001', slots: { cases: [{ text: negWithoutExpect.title, data: negWithoutExpect }] } }));
-    assert.equal(out3[0].verdict, 'refute');
+    assert.equal(out3[0].verdict, 'fail');
     assert.equal(out3[0].code, 'core.catalog.membership_contradicted');
   });
 
   it('7. duplicate of an indexed case and incomplete index behavior', () => {
     const dup = makeDuplicateDraft();
     const outDup = checkDuplicate(makeInput({ item: '74001', drafts: [dup], indexed_cases: SYNTHETIC_INDEX_VIEW }));
-    assert.equal(outDup[0].verdict, 'refute');
+    assert.equal(outDup[0].verdict, 'fail');
     assert.equal(outDup[0].code, CODES.DUPLICATE_CASE);
 
     const good = makeGoodDraft();
     const outIncomplete = checkDuplicate(makeInput({ item: '74001', drafts: [good], indexed_cases: INCOMPLETE_INDEX_VIEW }));
-    assert.equal(outIncomplete[0].verdict, 'unknown');
+    assert.equal(outIncomplete[0].verdict, 'inconc');
     assert.equal(outIncomplete[0].reason, 'integrity_unproven');
   });
 
   it('8. empty submission for a defect', () => {
     const out = checkDraftShape(makeInput({ item: '74001', slots: { cases: [] } }));
-    assert.equal(out[0].verdict, 'refute');
+    assert.equal(out[0].verdict, 'fail');
     assert.equal(out[0].code, CODES.SHAPE_INVALID);
   });
 });

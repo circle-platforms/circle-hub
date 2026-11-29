@@ -6,7 +6,7 @@ import {historyUsage,capacityUsage,requireCapacity,chargedBytes,safeBytes,type C
 import type {ProtocolError} from '../../contracts/src/common.ts';
 import { KnowledgeShareInput, KnowledgeShareBody, type KnowledgeShareReceipt } from '../../contracts/src/sharing.ts';
 import { SpaceId, SpaceEntryInput, SpaceEntryContent, SpaceEntryBody, SpaceVersionBody, SpaceGrantBody, SpaceQuotaBody, SpaceSourceBody, SpaceTreeNode, TeamSourceAttributionBody,SourceAttributionBody, type SpaceRow, type ClientDeclaration, } from '../../contracts/src/spaces.ts';
-import { SyncModeSchema, KnowledgeEntryStatusSchema, ShareCheckSchema, labelOf, type ShareCheck, type StaticTerminal, type KnowledgeSearchScope, type KnowledgeGrantee, type SourceAttributionStatus, type ReadTier } from '../../contracts/generated/vocabulary.ts';
+import { SyncModeSchema, KnowledgeEntryStatusSchema, ShareCheckSchema, labelOf, type ShareCheck, type Verdict, type KnowledgeSearchScope, type KnowledgeGrantee, type SourceAttributionStatus, type ReadTier } from '../../contracts/generated/vocabulary.ts';
 import { PROTOCOL_CODES, type ProtocolCode, type RecordKind } from '../../contracts/generated/protocol.ts';
 import { noteRecordIntegrity,requestRead,withReadScope,scopedRecordStore,memoReadPort, canonicalize, isSha256, sha256Hex, scanContent, RecordsError, PRODUCT_QUOTA_PREFIX, type Principal, type Transaction, type StoredRecord, type ArtifactSource, type Page, type IngestInput, type SpaceIndexScope, type SpaceIndexState } from '../records/api.ts';
 import { pathOf, pathSegments, parseReference, resolveReference, verifyQuote, type TreeReader, type ReaderIdentity, type TreeRead } from '../refs/api.ts';
@@ -84,7 +84,7 @@ export interface ProductIndexSource {
   contents(entries: readonly string[]): Promise<ReadonlyMap<string, { statement: string; data: unknown }>>;
 }
 type ProductIndex = (mount: SpaceVersionBody['products'][number]) => Promise<ProductIndexSource | null>;
-export interface SharingCheck {check:ShareCheck;state:StaticTerminal;code:ProtocolCode|null;message:string;fix:string}
+export interface SharingCheck {check:ShareCheck;state:Verdict;code:ProtocolCode|null;message:string;fix:string}
 const SHARING_CHECKS=ShareCheckSchema.extract(['grounds','quotations','sources','duplicates','credentials']).options;
 export class KnowledgeSpaces {
   #rawCtx: KnowledgeContext;
@@ -272,7 +272,7 @@ export class KnowledgeSpaces {
   precheckGrant(by:Principal,path:string){return withReadScope(()=>this.#precheckGrant(by,path));}
   async #precheckGrant(by:Principal,path:string){
     by=await this.#user(by);path=pathCheck(path);const version=await this.current(by.id);
-    const checks:SharingCheck[]=ShareCheckSchema.extract(['credentials','personal_sources','local_only']).options.map(check=>({check,state:'unchecked',code:null,message:'',fix:''}));let phase=0;
+    const checks:SharingCheck[]=ShareCheckSchema.extract(['credentials','personal_sources','local_only']).options.map(check=>({check,state:'none',code:null,message:'',fix:''}));let phase=0;
     try{
       if(!version||!version.body.directories.includes(path))fail('SOURCE_UNAVAILABLE');
       const rows=version.body.entries.filter(row=>withinSpacePath(row.path,path)),bodies=await Promise.allSettled(rows.map(row=>this.#entry(row)));
@@ -285,7 +285,7 @@ export class KnowledgeSpaces {
       const grantable=await Promise.allSettled([...entries.flatMap(entry=>entry.grounds.map(ground=>this.#grantableGround(by,ground.reference))),...sources.map(source=>this.#grantableGround(by,'src:'+source.sha256,new Set(),source.artifact))]);
       for(const result of grantable)if(result.status==='rejected')throw result.reason;
       checks[phase++].state='pass';checks[phase].state='pass';
-    }catch(error){const code=error instanceof KnowledgeError&&error.code?error.code:'SOURCE_UNAVAILABLE';checks[phase]={...checks[phase],state:error instanceof KnowledgeError&&code!=='SPACE_CONTENT_UNINSPECTABLE'&&code!=='SHARE_GROUND_UNRESOLVED'?'violation':'incomplete',code,message:error instanceof KnowledgeError?error.message:PROTOCOL_CODES[code].when,fix:PROTOCOL_CODES[code].fix};}
+    }catch(error){const code=error instanceof KnowledgeError&&error.code?error.code:'SOURCE_UNAVAILABLE';checks[phase]={...checks[phase],state:error instanceof KnowledgeError&&code!=='SPACE_CONTENT_UNINSPECTABLE'&&code!=='SHARE_GROUND_UNRESOLVED'?'fail':'inconc',code,message:error instanceof KnowledgeError?error.message:PROTOCOL_CODES[code].when,fix:PROTOCOL_CODES[code].fix};}
     return checks;
   }
   async grant(by: Principal, input: {
@@ -852,7 +852,7 @@ export class KnowledgeSpaces {
   }
   async #inspectSharing(by:Principal,input:z.infer<typeof KnowledgeShareInput>,view:SpaceEntryView,personal:SpaceVersion|null,previous:SpaceVersion|null,teamPath:string,tx?:Transaction){
       const row=personal?.body.entries.find(row=>row.entry===input.entry&&row.path===input.path);
-      const checks:SharingCheck[]=SHARING_CHECKS.map(check=>({check,state:'unchecked',code:null,message:'',fix:''}));let phase=0;
+      const checks:SharingCheck[]=SHARING_CHECKS.map(check=>({check,state:'none',code:null,message:'',fix:''}));let phase=0;
       const sources=new Map<string,{sha256:string;artifact:string;size:number;attribution?:string;team?:boolean}>();let grounds:SpaceEntryBody['grounds']=[];
       let replacement:SpaceRow|undefined;
       try{
@@ -880,7 +880,7 @@ export class KnowledgeSpaces {
         checks[phase].state='pass';
       }catch(error){
         const code=error instanceof KnowledgeError&&error.code?error.code:'SOURCE_UNAVAILABLE';
-        checks[phase]={...checks[phase],state:error instanceof KnowledgeError&&code!=='SPACE_CONTENT_UNINSPECTABLE'&&code!=='SHARE_GROUND_UNRESOLVED'?'violation':'incomplete',code,message:error instanceof KnowledgeError?error.message:PROTOCOL_CODES.SOURCE_UNAVAILABLE.when,fix:PROTOCOL_CODES[code].fix};
+        checks[phase]={...checks[phase],state:error instanceof KnowledgeError&&code!=='SPACE_CONTENT_UNINSPECTABLE'&&code!=='SHARE_GROUND_UNRESOLVED'?'fail':'inconc',code,message:error instanceof KnowledgeError?error.message:PROTOCOL_CODES.SOURCE_UNAVAILABLE.when,fix:PROTOCOL_CODES[code].fix};
         return {sources,grounds,replacement,checks,error};
       }
       return {sources,grounds,replacement,checks,error:null};

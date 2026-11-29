@@ -16,7 +16,7 @@ import {clip} from './text.ts';
 import type {CommandIdentity} from '../../../../contracts/generated/shared-interfaces.ts';
 import type {CatalogEntry} from '../../../../contracts/src/tables.ts';
 import type {CommandParseStatus,Verdict} from '../../../../contracts/generated/vocabulary.ts';
-type CommandVerdict = Extract<Verdict, 'unknown' | 'refute'>;
+type CommandVerdict = Extract<Verdict, 'inconc' | 'fail'>;
 export interface CommandCatalog {policy?:unknown;authority_entries?:CatalogEntry[];root:string;complete:boolean;entries:CatalogEntry[];covered_lines?:string[];value_domains?:unknown[]}
 export interface CommandProblem {document:string;pointer:string;message:string;verdict:CommandVerdict}
 /** Device CLI values of the plan; `answers` are the indexes of confirmation answer steps, which are dialogue, not commands. */
@@ -32,7 +32,7 @@ export function deviceCommandLines(contract:RuntimeContract,profile:RuntimeProfi
  * answer that does not follow its command are refused (a missing answer would leave the device waiting inside the dialogue). */
 export function confirmationSteps(contract:RuntimeContract,profile:RuntimeProfile,slots:PlanSlots,policy:CommandPolicy|null):{answers:Set<number>;problems:CommandProblem[]}{
  const answers=new Set<number>(),problems:CommandProblem[]=[],declared=policy?.confirmations??[];
- const refuse=(pointer:string,message:string)=>problems.push({document:'catalog',pointer,message,verdict:'refute'});
+ const refuse=(pointer:string,message:string)=>problems.push({document:'catalog',pointer,message,verdict:'fail'});
  const steps=slots.steps.map((step,index)=>{
   const entry=runtimeMethod(contract,step.object,step.method),allowed=profile.allowed.find(call=>call.object===step.object&&call.method===step.method);
   if(!entry||!allowed)return null;
@@ -78,8 +78,8 @@ export function planCommands(contract:RuntimeContract,profile:RuntimeProfile,slo
  const dialogue=confirmationSteps(contract,profile,slots,readCommandPolicy(isRecord(raw)?raw.policy:undefined));
  const lines=deviceCommandLines(contract,profile,slots,dialogue.answers),answers=dialogue.answers;
  const evidence=isRecord(raw)?{...(raw.policy!==undefined?{policy:raw.policy}:{}),...(Array.isArray(raw.authority_entries)?{authority_entries:raw.authority_entries}:Array.isArray(raw.entries)?{authority_entries:raw.entries}:{})}:{};
- const problems:CommandProblem[]=[...dialogue.problems],byLine=new Map<string,ResolvedCommand>(),allTemplates:CommandTemplate[]=[];const note=(pointer:string,message:string,verdict:CommandVerdict='unknown')=>problems.push({document:'catalog',pointer,message,verdict});
- const declarations=(identities:CommandIdentity[]):void=>{ if(slots.command_identities!==undefined){if(!Array.isArray(slots.command_identities)){note('/command_identities','模型提交的可选命令身份声明不是列表','refute');return;}const declared=slots.command_identities.map(identityOf);if(declared.some(identity=>identity===null))note('/command_identities','模型提交的命令身份结构或类型化值不一致','refute');else{const supplied=new Set(declared.map(identity=>identityKey(identity!))),actual=new Set(identities.map(identityKey));if(supplied.size!==actual.size||[...actual].some(key=>!supplied.has(key)))note('/command_identities','模型提交的命令身份不等于锁定目录对计划命令的完整解析','refute');}}};
+ const problems:CommandProblem[]=[...dialogue.problems],byLine=new Map<string,ResolvedCommand>(),allTemplates:CommandTemplate[]=[];const note=(pointer:string,message:string,verdict:CommandVerdict='inconc')=>problems.push({document:'catalog',pointer,message,verdict});
+ const declarations=(identities:CommandIdentity[]):void=>{ if(slots.command_identities!==undefined){if(!Array.isArray(slots.command_identities)){note('/command_identities','模型提交的可选命令身份声明不是列表','fail');return;}const declared=slots.command_identities.map(identityOf);if(declared.some(identity=>identity===null))note('/command_identities','模型提交的命令身份结构或类型化值不一致','fail');else{const supplied=new Set(declared.map(identity=>identityKey(identity!))),actual=new Set(identities.map(identityKey));if(supplied.size!==actual.size||[...actual].some(key=>!supplied.has(key)))note('/command_identities','模型提交的命令身份不等于锁定目录对计划命令的完整解析','fail');}}};
  if(!lines.length){declarations([]);return {identities:[],templates:[],byLine,problems,catalog:isRecord(raw)&&typeof raw.root==='string'&&typeof raw.complete==='boolean'?{root:raw.root,complete:raw.complete,entries:[],covered_lines:[],...evidence}:null,answers};}
  if(!isRecord(raw)||typeof raw.root!=='string'||!Array.isArray(raw.entries)||typeof raw.complete!=='boolean'){note('/command_catalog','缺 Hub 按锁定根提供的 commands 目录；不能用用例身份或模型自报身份代替完整解析');return {identities:[],templates:[],byLine,problems,catalog:null,answers};}
  if(typeof raw.missing==='string'){note('/command_catalog',raw.missing);return {identities:[],templates:[],byLine,problems,catalog:null,answers};}
@@ -91,8 +91,8 @@ export function planCommands(contract:RuntimeContract,profile:RuntimeProfile,slo
  }
  const grammar=compileGrammar(definitions);
  for(const {line,pointer,object,method,input_register}of lines){if(catalog.covered_lines&&!catalog.covered_lines.includes(line)){note(pointer,'目录回执未覆盖这条完整计划命令；重新核验计划以取得锁定目录依据');continue;}const state=parseCommandState(grammar,line) as {status:CommandParseStatus;missing?:string},parsed=commandIdentity(grammar,line),identity=input_register?commandTemplate(definitions,line,input_register):parsed?identityOf(parsed):null;
-  const methodRefusal=deviceMethodRefusal(contract,profile,object,method);if(methodRefusal)note(pointer,methodRefusal,'refute');
-  if(identity){byLine.set(line,identity);if(isCommandTemplate(identity))allTemplates.push(identity);const refusal=methodRefusal?null:accessRefusal(contract,profile,catalog,identity,object,method);if(refusal)note(pointer,refusal,'refute');for(const message of valueDomainMessages({...identity,parameters:identity.parameters.filter((parameter):parameter is CommandIdentity['parameters'][number]=>parameter.parsed.kind!=='runtime_cell')},claims))note(pointer,message,'refute');}else if(state.status==='parameters_unchecked'||state.status==='parsed')note(pointer,state.missing??'完整签名缺类型、原始声明或唯一身份；下一步由目录生产器补结构声明后重核');else note(pointer,'不是锁定 /commands 完整语法可解析的命令；逐词、参数类型和完整消费均须满足',catalog.complete?'refute':'unknown');
+  const methodRefusal=deviceMethodRefusal(contract,profile,object,method);if(methodRefusal)note(pointer,methodRefusal,'fail');
+  if(identity){byLine.set(line,identity);if(isCommandTemplate(identity))allTemplates.push(identity);const refusal=methodRefusal?null:accessRefusal(contract,profile,catalog,identity,object,method);if(refusal)note(pointer,refusal,'fail');for(const message of valueDomainMessages({...identity,parameters:identity.parameters.filter((parameter):parameter is CommandIdentity['parameters'][number]=>parameter.parsed.kind!=='runtime_cell')},claims))note(pointer,message,'fail');}else if(state.status==='parameters_unchecked'||state.status==='parsed')note(pointer,state.missing??'完整签名缺类型、原始声明或唯一身份；下一步由目录生产器补结构声明后重核');else note(pointer,'不是锁定 /commands 完整语法可解析的命令；逐词、参数类型和完整消费均须满足',catalog.complete?'fail':'inconc');
  }
  const identities=[...new Map([...byLine.values()].filter((identity):identity is CommandIdentity=>!isCommandTemplate(identity)).map(identity=>[identityKey(identity),identity])).values()],templates=[...new Map(allTemplates.map(template=>[resolvedKey(template),template])).values()];
  declarations(identities);

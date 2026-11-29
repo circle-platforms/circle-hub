@@ -136,7 +136,7 @@ test('run space locks survive later writes and administrator reads remain limite
   const frozenSource = (await spaces.sources(owner.principal))[0];
   assert.ok(frozenSource);
   for(const ground of [locked.reference,'src:'+frozenSource.sha256]){
-    const refused=await client.call('submit_result',{run:run.run,model:'synthetic-scripted@1',items:[],cross_item:[{nature:'judgment',statement:'合成个人依据不得进入共享结果',grounds:[ground]}]});
+    const refused=await client.call('submit_result',{run:run.run,model:'synthetic-scripted@1',items:[],cross_item:[{epistemic:'model_judgment',statement:'合成个人依据不得进入共享结果',grounds:[ground]}]});
     assert.equal(refused.out.errors[0]?.code,'RESULT_GROUNDS_UNREADABLE',refused.text);
     assert.equal(refused.out.acceptance,'not_accepted');
   }

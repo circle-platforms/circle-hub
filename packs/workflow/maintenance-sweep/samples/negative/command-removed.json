@@ -40,13 +40,13 @@
   },
   "expect": [
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "maintenance-sweep.case.command_removed",
       "item": "doc-1:n1",
       "tier": "blocking"
     },
     {
-      "verdict": "unknown",
+      "verdict": "inconc",
       "reason": "missing_input",
       "tier": "blocking"
     }

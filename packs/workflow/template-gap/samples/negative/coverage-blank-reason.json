@@ -874,7 +874,7 @@
   },
   "expect": [
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "template-gap.category_invalid",
       "item": "880001",
       "tier": "advisory"

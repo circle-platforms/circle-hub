@@ -574,7 +574,7 @@ process.exitCode = await main(['token', 'issue', '甲', '--raw'], { keyProvider:
     const detail = {
       run: { run: run0, pack: `review@1.0.0${LS}伪造的行`, started_at: '2026-10-22T08:00:00.000Z', build: `b-2.1${ESC}[2K`, items: [{ id: item, label }], requirements: [{ key: 'structure' }] },
       submissions: [],
-      latest: { record: 'a'.repeat(64), result: { acceptance: 'accepted', partitions: { delivered: [{ item, label, requirements: [] }], rejected: [], quarantined: [], incomplete: [] } } },
+      latest: { record: 'a'.repeat(64), result: { acceptance: 'accepted', partitions: { accepted: [{ item, label, requirements: [] }], rejected: [], quarantined: [], pending: [] } } },
     };
     const assembly: AssemblyModule = {
       assemble: () => Promise.reject(new Error('not used')),

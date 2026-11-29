@@ -12,7 +12,7 @@ test('grounded reading derives the quote identity from a fix_notes reference and
   const draft = makeGoodDraft();
   draft.expected = [{ text: quote, quote: { reference: `src:${sha}/json@1/p/fix_notes/0/comment`, text: quote }, identity: { digest: sha, sha256: sha, parser: 'json@1', path: 'p/fix_notes/0/comment', byte_span: { offset: 0, length: 4 }, after: 1 } }];
   const out = checkGroundedReading({ sources: { ['src:' + sha]: raw }, subject: { item: 'synthetic', slots: { cases: [{ data: draft }] } } });
-  assert.equal(out[0].verdict, 'support');
+  assert.equal(out[0].verdict, 'pass');
 });
 
 test('a manual reference without a byte span is grounded when the quotation is unique', () => {
@@ -22,7 +22,7 @@ test('a manual reference without a byte span is grounded when the quotation is u
   const draft = makeGoodDraft();
   draft.expected = [{ text: quote, quote: { reference: `src:${sha}/markdown@1/h/手册`, text: quote } }];
   const out = checkGroundedReading({ sources: { ['src:' + sha]: raw }, subject: { slots: { cases: [{ data: draft }] } } });
-  assert.equal(out[0].verdict, 'support');
+  assert.equal(out[0].verdict, 'pass');
 });
 
 test('a repeated quotation in one fragment stays unresolved', () => {
@@ -32,7 +32,7 @@ test('a repeated quotation in one fragment stays unresolved', () => {
   const draft = makeGoodDraft();
   draft.expected = [{ text: quote, quote: { reference: `src:${sha}/json@1/p/fix_notes/0/comment`, text: quote } }];
   const out = checkGroundedReading({ sources: { ['src:' + sha]: raw }, subject: { slots: { cases: [{ data: draft }] } } });
-  assert.equal(out[0].verdict, 'unknown');
+  assert.equal(out[0].verdict, 'inconc');
   assert.match(out[0].statement, /唯一的原始字节位置/);
 });
 
@@ -41,7 +41,7 @@ test('a text line reference is grounded without a declared identity', () => {
   const draft = makeGoodDraft();
   draft.expected = [{ text: quote, quote: { reference: `src:${QUOTE_SOURCE}/text@1/l/1`, text: quote } }];
   const out = checkGroundedReading({ sources: { ['src:' + QUOTE_SOURCE]: QUOTE_BYTES }, subject: { slots: { cases: [{ data: draft }] } } });
-  assert.equal(out[0].verdict, 'support');
+  assert.equal(out[0].verdict, 'pass');
 });
 
 test('an empty complete command bucket is not a duplicate and does not need a model identity', () => {
@@ -52,7 +52,7 @@ test('an empty complete command bucket is not a duplicate and does not need a mo
   const path = '/commands/widget/health/interval';
   const view = { ...structuredClone(SYNTHETIC_INDEX_VIEW), keys: {}, entries: {}, only: [path], cut_keys: [], total_keys: 0, total_entries: 0 };
   const out = checkDuplicate({ subject: { item: 'synthetic', drafts: [draft], indexed_cases: view }, catalog: SYNTHETIC_CATALOG })[0];
-  assert.equal(out.verdict, 'support');
+  assert.equal(out.verdict, 'pass');
   assert.match(out.statement, /范围内没有重复/);
 });
 
@@ -68,6 +68,6 @@ test('the same command without a draft structure stays unresolved', () => {
     entries: { [entry]: { entry, kind: 'case', statement: '合成', reference: `tree:${'a'.repeat(64)}/case/x`, data: { document: 'doc', node: 'n', commands: [path] } } },
   };
   const out = checkDuplicate({ subject: { item: 'synthetic', drafts: [draft], indexed_cases: view }, catalog: SYNTHETIC_CATALOG })[0];
-  assert.equal(out.verdict, 'unknown');
+  assert.equal(out.verdict, 'inconc');
   assert.match(out.statement, /同命令/);
 });

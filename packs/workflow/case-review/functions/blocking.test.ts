@@ -70,15 +70,15 @@ describe('the frozen whole-document review scope', () => {
     const group = { kind: REVIEW_SCOPE_GROUP, data: { review_scope: scope } };
     const subject = reviewScopeSubject({ applies: 'run', items: [], context: { groups: [group] } });
     const [supported] = captureReviewScope({ subject }, 'case-review');
-    assert.equal(supported.verdict, 'support');
+    assert.equal(supported.verdict, 'pass');
     assert.deepEqual(supported.data?.review_scope, scope);
     assert.ok(CheckOutcome.safeParse(supported).success);
     const [missing] = captureReviewScope({ subject: { scope: null } }, 'case-review');
-    assert.equal(missing.verdict, 'unknown');
+    assert.equal(missing.verdict, 'error');
     assert.equal(missing.reason, 'check_error');
     assert.ok(CheckOutcome.safeParse(missing).success);
     const [conflict] = captureReviewScope({ subject: reviewScopeSubject({ applies: 'run', items: [], context: { groups: [group, group] } }) }, 'case-review');
-    assert.equal(conflict.verdict, 'refute');
+    assert.equal(conflict.verdict, 'fail');
     assert.equal(conflict.code, 'case-review.scope_conflict');
     assert.ok(CheckOutcome.safeParse(conflict).success);
   });
@@ -102,13 +102,13 @@ describe('the initial severity band', () => {
 
   it('encloses each declared severity interval without inventing a score', () => {
     for (const [rank, good, bad] of [['critical', 'P6', 'P5'], ['major', 'P3', 'P2'], ['minor', 'P2', 'P3']] as const) {
-      assert.equal(check([rank], good)[0].verdict, 'support');
+      assert.equal(check([rank], good)[0].verdict, 'pass');
       const [out] = check([rank], bad);
-      assert.equal(out.verdict, 'refute');
+      assert.equal(out.verdict, 'fail');
       assert.equal(out.code, 'case-review.level_severity_mismatch');
     }
-    assert.equal(check(['minor', 'critical', 'major'], 'P7')[0].verdict, 'support');
-    assert.equal(check([], 'P7')[0].verdict, 'support', 'no findings do not imply a grade');
+    assert.equal(check(['minor', 'critical', 'major'], 'P7')[0].verdict, 'pass');
+    assert.equal(check([], 'P7')[0].verdict, 'pass', 'no findings do not imply a grade');
   });
 
   it('rejects missing severities and does not treat malformed levels as a pass', () => {

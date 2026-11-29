@@ -51,7 +51,7 @@ describe('the pack directory', () => {
   it('pack.json lists every pack file with its SHA-256 and size, and nothing else', async () => {
     assert.deepEqual(await manifestProblems(), []);
     const manifest = await readManifest();
-    assert.deepEqual([manifest.id, manifest.version, manifest.kind], ['template-gap', '1.2.25', 'workflow']);
+    assert.deepEqual([manifest.id, manifest.version, manifest.kind], ['template-gap', '1.2.26', 'workflow']);
     assert.deepEqual(manifest.files, await packFiles());
     for (const own of ['README.md', 'api.ts', 'pack.test.ts', 'engine.test.ts', 'testing/bed.ts', 'functions/project.test.ts']) assert.equal(isPackFile(own), false, own);
     const paths = manifest.files.map((f) => f.path);
@@ -161,8 +161,8 @@ describe('the declaration files', () => {
     const keys = Object.keys(classificationSubject({ item: { id: 'x', location: 'src:x', fields: {} }, context: { groups: [] }, slots: {} })).sort();
     for (const { path, sample } of samples) {
       assert.ok(['coverage', 'command_coverage', 'tag_declarations'].includes(sample.check), path);
-      // 覆盖和命令样例仍不能表达过渡未知。标签负例同时给出未声明闭集的 refute 和缺类型声明的 unknown。
-      if (sample.check !== 'tag_declarations') assert.ok(!sample.expect.some(e => e.verdict === 'unknown'), `${path}: coverage and command samples still cannot express a transitional unknown`);
+      // 覆盖和命令样例仍不能表达过渡未知。标签负例同时给出未声明闭集的 fail 和缺类型声明的 inconc。
+      if (sample.check !== 'tag_declarations') assert.ok(!sample.expect.some(e => e.verdict === 'inconc'), `${path}: coverage and command samples still cannot express a transitional inconc`);
       assert.equal(sample.source, 'author', path);
       if (sample.check === 'coverage') assert.deepEqual(Object.keys(sample.subject as object).sort(), keys, path);
       assert.ok(sample.note !== undefined && HAN.test(sample.note), path);

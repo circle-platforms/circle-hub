@@ -1,9 +1,9 @@
 import { ATTRIBUTION, PRODUCER_KIND } from '../../contracts/generated/vocabulary.ts';
 import { DISPLAY_ORDER } from '../../contracts/generated/protocol.ts';
-import { DYNAMIC_TERMINAL, LAYER, STATIC_TERMINAL, axisLabel, axisUiLabel, labelOf, uiLabelOf, type Attribution, type DynamicTerminal, type ExitAction, type Layer, type ProducerKind, type Reason, type StaticTerminal, type Verdict } from '../../contracts/generated/vocabulary.ts';
+import { LAYER, VERDICT, axisLabel, axisUiLabel, labelOf, uiLabelOf, type Attribution, type Epistemic, type ExitAction, type Layer, type ProducerKind, type Reason, type Verdict } from '../../contracts/generated/vocabulary.ts';
 import type { Claim } from '../../contracts/src/claim.ts';
 import type { Coverage } from '../../contracts/src/common.ts';
-import { EXIT_NOT_RECORDED, isUnknownTerminal, type LayerResult, type RequirementResult } from '../../contracts/src/validation.ts';
+import { EXIT_NOT_RECORDED, isUnknownVerdict, type LayerResult, type RequirementResult } from '../../contracts/src/validation.ts';
 import { toolLocalMinute } from '../telemetry/api.ts';
 
 type DisplayLabel = (typeof DISPLAY_ORDER)[number];
@@ -38,7 +38,7 @@ const fieldsOf = ({ of: labelOf }: Labels) => ({
       c.statement.rank,
       c.statement.reason && labelOf('reason', c.statement.reason),
     ]),
-  性质与依据等级: (c) => join([labelOf('nature', c.qualifier.nature), c.qualifier.basis_rank && labelOf('basis_rank', c.qualifier.basis_rank)]),
+  认知性质与依据等级: (c) => join([labelOf('epistemic', c.qualifier.epistemic), c.qualifier.basis_rank && labelOf('basis_rank', c.qualifier.basis_rank)]),
   限定: (c) =>
     join([
       labelOf('provenance_type', c.qualifier.provenance),
@@ -88,24 +88,23 @@ export function claimFields(claim: Claim, ruleWithdrawn = false, labels: Labels 
  * ran is an unknown too, with the unknown's colour, but it has a mark of its own (issue 241): the question mark says that
  * something was looked at and no conclusion came of it, and is not used for what was not run at all.
  */
-export const SYMBOL = { pass: '✓', failure: '✗', judgment: '◇', unknown: '？', not_run: '○', incomplete: '…' } as const satisfies Partial<Record<StaticTerminal | DynamicTerminal | 'failure' | 'unknown', string>>;
+export const SYMBOL = { pass: '✓', failure: '✗', judgment: '◇', unknown: '？', not_run: '○', incomplete: '…' } as const satisfies Record<'pass' | 'failure' | 'judgment' | 'unknown' | 'not_run' | 'incomplete', string>;
 
 /** What a terminal is for display: the key of its symbol, and of its colour on the console (display rule 5). */
 export type TerminalKind = Exclude<keyof typeof SYMBOL, 'not_run'>;
 
 /** A layer and one of its terminals, as a layer result or an item cell carries them. */
-export type LayerTerminal = { layer: 'static'; terminal: StaticTerminal } | { layer: 'dynamic'; terminal: DynamicTerminal };
+export type LayerTerminal = Pick<LayerResult, 'layer' | 'verdict' | 'confirmed'>;
 
 export function terminalKind(layer: LayerTerminal): TerminalKind {
-  if (isUnknownTerminal(layer as LayerResult)) return 'unknown';
-  if (layer.terminal === 'pass') return 'pass';
-  if (layer.terminal === 'incomplete') return 'incomplete';
-  if (layer.terminal === 'judgment') return 'judgment';
+  if (isUnknownVerdict(layer as LayerResult)) return 'unknown';
+  if (layer.verdict === 'pass' && layer.confirmed === false) return 'judgment';
+  if (layer.verdict === 'pass') return 'pass';
   return 'failure';
 }
 
 export function terminalSymbol(layer: LayerTerminal): string {
-  return layer.layer === 'dynamic' && layer.terminal === 'not_run' ? SYMBOL.not_run : SYMBOL[terminalKind(layer)];
+  return layer.layer === 'dynamic' && layer.verdict === 'none' ? SYMBOL.not_run : SYMBOL[terminalKind(layer)];
 }
 
 /**
@@ -113,28 +112,28 @@ export function terminalSymbol(layer: LayerTerminal): string {
  * beside the label (V07 R[3], display rule 16): “通过（3/3 次未见失败）”, “不通过（间歇：3 次里 1 次失败（第 2 次））”.
  */
 export function terminalLabel(layer: LayerTerminal & { observation?: string }, { of: labelOf }: Labels = MODEL_LABELS): string {
-  const label = layer.layer === 'static' ? labelOf('static_terminal', layer.terminal) : labelOf('dynamic_terminal', layer.terminal);
+  const base = labelOf('verdict', layer.verdict);
+  const label = layer.verdict === 'pass' && layer.confirmed === false ? `${base}（${labelOf('epistemic', 'model_judgment')}）` : base;
   return layer.layer === 'dynamic' && typeof layer.observation === 'string' && layer.observation !== '' ? `${label}（${layer.observation}）` : label;
 }
 
-/** One layer's cell of an item (hub/runs itemCell, V03 R[3]): the conjunction's terminal and the counts of non-pass values. */
+/** One layer's cell of an item (hub/runs itemCell, V03 R[3]): the conjunction's verdict and the counts of non-pass values. */
 export interface CellOfLayer {
-  terminal: string;
-  counts: Partial<Record<string, number>>;
+  verdict: Verdict;
+  counts: Partial<Record<Verdict, number>>;
 }
 
 /**
- * The item cell of one layer as text (display rule 4): symbol, layer and the conjunction's terminal, then how many of the
- * item's requirements show each non-pass value, that terminal first and the rest in vocabulary order, so an unknown is
+ * The item cell of one layer as text (display rule 4): symbol, layer and the conjunction's verdict, then how many of the
+ * item's requirements show each non-pass value, that verdict first and the rest in vocabulary order, so an unknown is
  * never hidden behind a pass or a failure.
  */
 export function cellText(layer: Layer, cell: CellOfLayer, labels: Labels = MODEL_LABELS): string {
-  const shown = { layer, terminal: cell.terminal } as LayerTerminal;
-  const order: readonly string[] = layer === 'static' ? STATIC_TERMINAL : DYNAMIC_TERMINAL;
-  const counted = order.filter((terminal) => (cell.counts[terminal] ?? 0) > 0).sort((a, b) => (a === cell.terminal ? -1 : b === cell.terminal ? 1 : 0));
+  const shown: LayerTerminal = { layer, verdict: cell.verdict };
+  const counted = VERDICT.filter((verdict) => (cell.counts[verdict] ?? 0) > 0).sort((a, b) => (a === cell.verdict ? -1 : b === cell.verdict ? 1 : 0));
   const head = `${terminalSymbol(shown)} ${labels.of('layer', layer)}：${terminalLabel(shown, labels)}`;
   if (counted.length === 0) return head;
-  return `${head}（${counted.map((terminal) => `${terminalLabel({ layer, terminal } as LayerTerminal, labels)} ${cell.counts[terminal]}`).join('，')}）`;
+  return `${head}（${counted.map((verdict) => `${terminalLabel({ layer, verdict }, labels)} ${cell.counts[verdict]}`).join('，')}）`;
 }
 
 /** A layer terminal with its symbol, label, code, tier, reason and attribution. */
@@ -155,8 +154,8 @@ export const NOT_APPLICABLE = '本层不适用';
 
 /** The satisfaction status of a requirement, with the reason when it is unsatisfied. */
 export function statusText(r: Pick<RequirementResult, 'status' | 'unsatisfied_reason'> & Partial<Pick<RequirementResult,'claims'>>, { of: labelOf }: Labels = MODEL_LABELS): string {
-  const judged=r.status==='satisfied'&&r.claims?.some(claim=>claim.qualifier.nature==='judgment'&&claim.warrant.producer==='model'&&claim.statement.data?.judgment_source!==undefined);
-  return `${labelOf('requirement_status', r.status)}${judged?'（'+labelOf('static_terminal','judgment')+'）':''}${r.unsatisfied_reason ? `（${labelOf('unsatisfied_reason', r.unsatisfied_reason)}）` : ''}`;
+  const judged=r.status==='satisfied'&&r.claims?.some(claim=>claim.qualifier.epistemic==='model_judgment'&&claim.warrant.producer==='model'&&claim.statement.data?.judgment_source!==undefined);
+  return `${labelOf('requirement_status', r.status)}${judged?'（'+labelOf('epistemic','model_judgment')+'）':''}${r.unsatisfied_reason ? `（${labelOf('unsatisfied_reason', r.unsatisfied_reason)}）` : ''}`;
 }
 
 /** One requirement of an item: every declared layer's terminal, 本层不适用 for the others (display rule 4), then the status. */
@@ -170,7 +169,7 @@ export const USER_REASON = Object.fromEntries(ATTRIBUTION.map(code => [code, uiL
 
 export const USER_DECIDER = Object.fromEntries(PRODUCER_KIND.map(code => [code, uiLabelOf('producer_kind', code)])) as Record<ProducerKind, string>;
 
-export const USER_VERDICT = { support: '正确', refute: '错误', unknown: null, abstain: null } as const satisfies Record<Verdict, string | null>;
+export const USER_VERDICT = { pass: '正确', fail: '错误', inconc: null, error: null, none: null } as const satisfies Record<Verdict, string | null>;
 
 export function userVerdict(verdict: Verdict | undefined): string | null | undefined {
   return verdict === undefined ? undefined : USER_VERDICT[verdict];
@@ -198,8 +197,8 @@ export function userNextStep(layer: Pick<LayerResult, 'exit'>): string {
 export function userClaimText(claim: Claim): string {
   const verdict = userVerdict(claim.statement.verdict);
   const partial = claim.qualifier.coverage?.complete === false || claim.qualifier.marks.includes('partial');
-  const unknown = partial || claim.qualifier.nature === 'unknown' || claim.validity.status !== 'valid' || verdict === null;
-  const status = unknown ? '未知' : claim.qualifier.nature === 'judgment' || claim.warrant.producer === 'model' ? '未确认' : '已确认';
+  const unknown = partial || claim.validity.status !== 'valid' || verdict === null;
+  const status = unknown ? '未知' : claim.qualifier.epistemic === 'model_judgment' || claim.warrant.producer === 'model' ? '未确认' : '已确认';
   const judgment = unknown ? undefined : verdict;
   const parts = [claim.statement.text, `状态${status}`, judgment === undefined ? undefined : `判断${judgment}`];
   if (unknown || judgment === '错误') {

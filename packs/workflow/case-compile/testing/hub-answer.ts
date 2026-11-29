@@ -14,7 +14,7 @@ export function hubProblems(answer:Awaited<ReturnType<Hub['service']['submitResu
  const checks:unknown[]=[];
  for(const rows of Object.values(answer.result?.partitions??{}))for(const row of rows)if(row.item===item)for(const requirement of row.requirements)if(PLAN_REQUIREMENTS.has(requirement.requirement))for(const entry of requirement.claims){
   const statement=entry.statement as {verdict?:Verdict;code?:string;reason?:string;text?:string;data?:{problems?:Array<Record<string,unknown>>}};
-  if(statement.verdict!=='refute'&&statement.verdict!=='unknown'||statement.reason==='awaiting_step')continue;
+  if(statement.verdict!=='fail'&&statement.verdict!=='inconc'&&statement.verdict!=='error'&&statement.verdict!=='none'||statement.reason==='awaiting_step')continue;
   const code=statement.code??statement.reason,gaps=statement.data?.problems??[];
   if(gaps.length)checks.push(...gaps.map(gap=>({...gap,...(code!==undefined?{code}:{})})));
   else checks.push({...(code!==undefined?{code}:{}),pointer:stripData(String((entry as {pointer?:string}).pointer??'')),message:statement.text,verdict:statement.verdict});

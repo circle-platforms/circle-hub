@@ -538,7 +538,7 @@
   },
   "expect": [
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "case-compile.assertion_in_steps",
       "item": "doc-1:c-1",
       "tier": "blocking"

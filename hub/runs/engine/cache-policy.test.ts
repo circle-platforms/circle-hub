@@ -11,7 +11,7 @@ test('a settled cached receipt cannot revive a run superseded by its own success
   const map=await h.upload(h.alice,toyMap(standardDocument()));
   const input={pack:'toy-review',product:'Meadow',version:'10.6.1',build:'Rel_MEADOW_10_6_1_7',inputs:{map:{reference:map}}};
   const run=(await h.service.startRun(h.alice,input,h.call('original-start'))).run!;
-  const args={run:run.run,model:'synthetic',items:run.items.map(item=>({item:item.id,handling:'handled',slots:{findings:[]}})),cross_item:[{nature:'judgment',statement:'合成等级',grounds:[],code:'draft_level',rank:'P4'}]};
+  const args={run:run.run,model:'synthetic',items:run.items.map(item=>({item:item.id,handling:'handled',slots:{findings:[]}})),cross_item:[{epistemic:'model_judgment',statement:'合成等级',grounds:[],code:'draft_level',rank:'P4'}]};
   const first=await h.service.submitResult(h.alice,args,h.call('original-submit'));
   assert.equal(first.acceptance,'accepted');assert.equal(first.counts!.unknown,0);
   const successor=await h.service.startRun(h.alice,{...input,predecessor:run.run},h.call('successor-start'));

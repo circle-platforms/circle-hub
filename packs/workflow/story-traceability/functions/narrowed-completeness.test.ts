@@ -25,7 +25,7 @@ test('a complete narrowed view proves absence for its requested ids and keeps th
   assert.equal(byId['33001'].coverage_complete, true);
   assert.equal(result.groups[0].view.only_complete, true);
   const outcomes = check({ subject: { items: result.items, context: { groups: result.groups } } }) as any[];
-  assert.ok(outcomes.every(outcome => outcome.verdict === 'support'), JSON.stringify(outcomes.map(o => o.statement)));
+  assert.ok(outcomes.every(outcome => outcome.verdict === 'pass'), JSON.stringify(outcomes.map(o => o.statement)));
   assert.ok(outcomes.every(outcome => outcome.data.coverage.only_complete === true));
 });
 

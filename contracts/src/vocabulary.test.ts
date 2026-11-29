@@ -69,7 +69,11 @@ test('an interface term is written only where it differs from the label, and non
     const terms = axis.values.map((v) => v.ui ?? v.label);
     assert.equal(new Set(terms).size, terms.length, `${axis.axis} has duplicate interface terms`);
   }
-  assert.equal(uiLabelOf('partition', 'quarantined'), '派发结果未确认');
-  assert.equal(uiLabelOf('static_terminal', 'unchecked'), '未检查');
-  assert.equal(labelOf('static_terminal', 'unchecked'), '未核对', 'the model label is unchanged');
+  assert.equal(uiLabelOf('delivery_disposition', 'quarantined'), '派发结果未确认');
+  assert.equal(uiLabelOf('verdict', 'inconc'), '无结论');
+  assert.equal(labelOf('verdict', 'inconc'), '未知', 'the model label stays 未知');
+  assert.equal(uiLabelOf('attribution', 'producer_error'), '编写模型的问题');
+  assert.equal(labelOf('attribution', 'producer_error'), '生产者错误', 'internal label stays unchanged');
+  assert.equal(uiLabelOf('epistemic', 'model_judgment'), '未确认');
+  assert.equal(uiLabelOf('epistemic', 'verified'), '已确认');
 });

@@ -3,7 +3,7 @@
 // withdrawn and unknown give the same null or empty answer; the account is re-read on every call.
 import type { LocalToolsSummary, PackSummary } from '../../../contracts/src/run.ts';
 import type { CallAuthority, LoadedWorkflow, PackCatalogPort, PackHandle, PackListing, PacksPort, ProductHandle, WorkflowAbsence, WorkflowStore } from '../../ports.ts';
-import {withReadScope} from '../../records/api.ts';
+import {IntegrityError,withReadScope} from '../../records/api.ts';
 import type { Principal } from '../../records/api.ts';
 import type { ActiveProduct, PackRegistry } from './registry.ts';
 import type { PackVersionInfo, WorkflowDeclarations } from './types.ts';
@@ -130,7 +130,8 @@ export function createPacksPort(registry: PackRegistry): PacksPort {
       for (const id of await registry.packsFor(account.id)) {
         const info = await registry.latestVersion(id);
         if (info === null || info.kind !== 'workflow') continue;
-        const raw = await registry.declarations(info.digest);
+        const raw = await declarationsOrNull(registry, info.digest);
+        if (raw === null) continue;
         const declarations=raw?.kind==='skill'?raw.method:raw;
         if (declarations?.kind !== 'workflow') continue;
         for (const bound of boundProducts(declarations, active)) out.add(bound.product.id);
@@ -139,6 +140,17 @@ export function createPacksPort(registry: PackRegistry): PacksPort {
      });
     },
   };
+}
+
+/**
+ * The declarations of a published version, or null for one published before model 97 that no longer parses (the registry names it
+ * and tells the admin log): a listing goes on without that pack, and `start_run` on it gives the named refusal.
+ */
+async function declarationsOrNull(registry: PackRegistry, digest: string) {
+  try { return await registry.declarations(digest); } catch (error) {
+    if (error instanceof IntegrityError && error.detail.pack_out_of_date === true) return null;
+    throw error;
+  }
 }
 
 export function createWorkflowStore(registry: PackRegistry): WorkflowStore {
@@ -225,7 +237,8 @@ export function createWorkflowStore(registry: PackRegistry): WorkflowStore {
         const installed=skills.find(p=>p.info.id===id);
         const info = installed?.info ?? await registry.latestVersion(id);
         if (info === null || info.kind !== 'workflow' && info.kind !== 'skill') continue;
-        const raw = await registry.declarations(info.digest);
+        const raw = await declarationsOrNull(registry, info.digest);
+        if (raw === null) continue;
         const declarations=raw?.kind==='skill'?raw.method:raw;
         if (declarations?.kind !== 'workflow') {if(info.kind==='skill')out.push(skillSummary(info));continue;}
         out.push(packSummary(info, declarations, boundProducts(declarations, active)));

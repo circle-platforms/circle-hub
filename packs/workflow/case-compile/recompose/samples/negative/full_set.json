@@ -14,7 +14,7 @@
           "record": [
             {
               "data": {
-                "case": {
+                "test_case_identifier": {
                   "source_ref": "src:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
                   "node": "n/c"
                 }
@@ -27,7 +27,7 @@
   },
   "expect": [
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "tier": "blocking",
       "code": "recompose.atom_dropped"
     }

@@ -204,7 +204,7 @@ describe('scenario 21: model violations handling and error routing', () => {
       run: verifyRun.run,
       model: VERIFIER,
       items: verifyItems,
-      cross_item: [{ nature: 'judgment', statement: '结论 PASS', grounds: [], code: 'PASS', rank: 'P4' }],
+      cross_item: [{ epistemic: 'model_judgment', statement: '结论 PASS', grounds: [], code: 'PASS', rank: 'P4' }],
     };
 
     const verifyAnswer = await client.call('submit_result', verifySub);

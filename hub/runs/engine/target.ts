@@ -149,7 +149,7 @@ function basisClaim(input: {
   return Claim.parse({
     statement: { text: input.text, data: { field: input.field, ...input.data } },
     qualifier: {
-      nature: 'fact',
+      epistemic: 'verified',
       provenance: input.provenance,
       ...(input.provenance === 'projected' ? { basis_rank: 'rule_over_claims' as const } : {}),
       marks: [],

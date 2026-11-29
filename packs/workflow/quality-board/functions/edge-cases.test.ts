@@ -32,7 +32,7 @@ describe('quality-board edge cases', () => {
       },
     });
     const [outcome] = boardOutcomes(subject);
-    assert.deepEqual([outcome.verdict, outcome.code, outcome.tier], ['refute', 'quality-board.counts_inconsistent', 'advisory']);
+    assert.deepEqual([outcome.verdict, outcome.code, outcome.tier], ['fail', 'quality-board.counts_inconsistent', 'advisory']);
     assert.match(outcome.statement, /加起来（11）多于用例总数（10）/);
   });
 
@@ -42,7 +42,7 @@ describe('quality-board edge cases', () => {
       { overrides: { total: 10 } },
     );
     const outcome = totalsOutcome(subject);
-    assert.deepEqual([outcome.verdict, outcome.code], ['refute', 'quality-board.total_undercount']);
+    assert.deepEqual([outcome.verdict, outcome.code], ['fail', 'quality-board.total_undercount']);
     assert.match(outcome.statement, /（9）少于视图声明的用例总数（10）/);
   });
 });

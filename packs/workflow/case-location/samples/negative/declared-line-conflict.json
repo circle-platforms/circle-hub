@@ -54,8 +54,8 @@
     "context": { "product": "famx", "names": ["FAMX", "FAMY"], "parameters": { "line": "10.7.3" } }
   },
   "expect": [
-    { "verdict": "refute", "code": "case-location.declaration_conflict", "item": "24001", "tier": "advisory" },
-    { "verdict": "unknown", "reason": "missing_input", "item": "24004" },
-    { "verdict": "unknown", "reason": "missing_input", "item": "24005" }
+    { "verdict": "fail", "code": "case-location.declaration_conflict", "item": "24001", "tier": "advisory" },
+    { "verdict": "inconc", "reason": "missing_input", "item": "24004" },
+    { "verdict": "inconc", "reason": "missing_input", "item": "24005" }
   ]
 }

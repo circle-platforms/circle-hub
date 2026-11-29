@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import type { ItemProjection, RunSummary } from '../../../contracts/src/run.ts';
 import type { ItemResult, RequirementResult, ValidationResult } from '../../../contracts/src/validation.ts';
-import { PARTITION, type Partition } from '../../../contracts/generated/vocabulary.ts';
+import { DELIVERY_DISPOSITION, type DeliveryDisposition } from '../../../contracts/generated/vocabulary.ts';
 import type { Answer, McpClient, Outputs } from './mcp.ts';
 
 export type Item = ItemProjection;
@@ -37,14 +37,14 @@ export function resultOf(answer: Answer<Outputs['submit_result']>): ValidationRe
   return answer.out.result;
 }
 
-/** Every item of a result with its partition. */
-export function itemsOf(result: ValidationResult): Array<{ partition: Partition; item: ItemResult }> {
-  const out: Array<{ partition: Partition; item: ItemResult }> = [];
-  for (const partition of PARTITION) for (const item of result.partitions[partition] as ItemResult[]) out.push({ partition, item });
+/** Every item of a result with its delivery disposition. */
+export function itemsOf(result: ValidationResult): Array<{ partition: DeliveryDisposition; item: ItemResult }> {
+  const out: Array<{ partition: DeliveryDisposition; item: ItemResult }> = [];
+  for (const partition of DELIVERY_DISPOSITION) for (const item of result.partitions[partition] as ItemResult[]) out.push({ partition, item });
   return out;
 }
 
-export function itemResult(result: ValidationResult, id: string): { partition: Partition; item: ItemResult } {
+export function itemResult(result: ValidationResult, id: string): { partition: DeliveryDisposition; item: ItemResult } {
   const found = itemsOf(result).filter((entry) => entry.item.item === id);
   assert.equal(found.length, 1, `item ${id} is in exactly one partition`);
   return found[0];
@@ -56,17 +56,17 @@ export function requirementOf(result: ValidationResult, id: string, key: string)
   return found;
 }
 
-/** The static layer terminal of one (item, requirement). */
+/** The static layer verdict of one (item, requirement). */
 export function staticLayer(result: ValidationResult, id: string, key: string) {
   const layer = requirementOf(result, id, key).layers.find((l) => l.layer === 'static');
-  assert.ok(layer, `${id}/${key} has a static terminal`);
+  assert.ok(layer, `${id}/${key} has a static verdict`);
   return layer;
 }
 
 /** The codes of the refutations among an (item, requirement)'s claims. */
 export function refutationCodes(result: ValidationResult, id: string, key: string): string[] {
   return requirementOf(result, id, key)
-    .claims.filter((c) => c.statement.verdict === 'refute' && typeof c.statement.code === 'string')
+    .claims.filter((c) => c.statement.verdict === 'fail' && typeof c.statement.code === 'string')
     .map((c) => c.statement.code as string)
     .sort();
 }
@@ -103,7 +103,7 @@ export function finding(item: Item, extra: SlotClaim = {}): SlotClaim {
 
 /** The draft's level, a cross-item judgment of the run-level requirement `level`. */
 export function level(rank = 'P4', grounds: string[] = []): Record<string, unknown> {
-  return { nature: 'judgment', statement: `等级理由：合成的评审，等级 ${rank}；证据缺口：命令的已验证测试事实还没有`, grounds, code: 'level', rank };
+  return { epistemic: 'model_judgment', statement: `等级理由：合成的评审，等级 ${rank}；证据缺口：命令的已验证测试事实还没有`, grounds, code: 'level', rank };
 }
 
 /** A scripted drafting model: every item handled, the given findings where named, an empty list elsewhere. */

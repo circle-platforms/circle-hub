@@ -47,7 +47,7 @@ const entry = (key: string, extra: Record<string, unknown> = {}) => ({ inventory
 const ECHO_SUBJECT = `export default function subject(_input: unknown): unknown { return { items: [], context: {} }; }
 `;
 const ECHO_CHECK = `export default function echo(_input: unknown): unknown {
-  return [{ verdict: 'support', statement: '探针（合成）', grounds: [], tier: 'advisory' }];
+  return [{ verdict: 'pass', statement: '探针（合成）', grounds: [], tier: 'advisory' }];
 }
 `;
 
@@ -123,7 +123,7 @@ describe('a run that reads a device its lineage holds', { skip }, () => {
     const [claim] = claims;
     assert.equal(claim!.statement.text, '在 bed/meadow/dev/1 上读“inspect peers”：设备输出 3 行');
     assert.deepEqual(claim!.statement.data, { label: 'bed/meadow/dev/1', inventory: INVENTORY, device: '/devices/0', line: LINE, has_output: true, output: WORDS, truncated: false, withheld: false });
-    assert.deepEqual([claim!.qualifier.nature, claim!.qualifier.provenance, claim!.qualifier.collected_at], ['fact', 'observed', '2026-10-22T08:00:31.000Z']);
+    assert.deepEqual([claim!.qualifier.epistemic, claim!.qualifier.provenance, claim!.qualifier.collected_at], ['verified', 'observed', '2026-10-22T08:00:31.000Z']);
     assert.deepEqual(claim!.qualifier.marks, ['target_reported', 'local_ops_not_excluded']);
     assert.deepEqual(claim!.grounds, [`src:${'a'.repeat(64)}`, `src:${'b'.repeat(64)}`], 'the stored answer and the text the model may read');
     assert.deepEqual(claim!.warrant, { producer: 'function', id: 'dispatch.device_read@1' });
@@ -178,8 +178,8 @@ describe('a run that reads a device its lineage holds', { skip }, () => {
     assert.equal(refused.answer.call_result, 'ok', JSON.stringify(refused.answer.errors));
     assert.equal(refused.answer.run!.device_reads!.length, 1);
     const [unknown] = refused.answer.run!.device_reads!;
-    assert.equal(unknown!.qualifier.nature, 'unknown');
-    assert.equal(unknown!.statement.verdict, 'unknown');
+    assert.equal(unknown!.qualifier.epistemic, 'verified');
+    assert.equal(unknown!.statement.verdict, 'inconc');
     assert.equal(unknown!.statement.reason, 'missing_input');
     assert.equal(unknown!.statement.text, '没有读设备：bed/meadow/dev/4：这台执行器没有声明可以按请求读设备。下一步：管理员加上声明后再读');
     assert.deepEqual([unknown!.statement.data?.line, unknown!.statement.data?.device, unknown!.statement.data?.sent], [LINE, '/devices/0', false]);
@@ -203,11 +203,11 @@ describe('a run that reads a device its lineage holds', { skip }, () => {
     assert.equal(stopped.answer.call_result, 'ok', JSON.stringify(stopped.answer.errors));
     const [claim] = stopped.answer.run!.device_reads!;
     assert.equal(claim!.statement.text, '没有读成：“inspect peers”这一读连续三次没有取得完整应答。下一步：稍后再读一次');
-    assert.deepEqual([claim!.qualifier.nature, claim!.statement.reason, claim!.statement.data?.sent], ['unknown', 'missing_input', true]);
+    assert.deepEqual([claim!.qualifier.epistemic, claim!.statement.reason, claim!.statement.data?.sent], ['verified', 'missing_input', true]);
     port = async (targets) => targets.map((t) => { const r = answered(t, null); return { ...r, answer: { ...r.answer!, anomaly: '设备输出的文本原件没有存下来', has_output: true }, missing: { fact: '“inspect peers”的输出没能存成原件，所以不呈现', next_action: '管理员检查本地存储后再读' } }; });
     const unstored = await start(h.alice, 'toy-read-5', 's-read-5c', booking);
     const [held] = unstored.answer.run!.device_reads!;
-    assert.deepEqual([held!.qualifier.nature, held!.statement.reason], ['unknown', 'integrity_unproven']);
+    assert.deepEqual([held!.qualifier.epistemic, held!.statement.reason], ['verified', 'integrity_unproven']);
     assert.deepEqual(held!.grounds, [`src:${'a'.repeat(64)}`]);
     assert.equal(held!.statement.data?.output, undefined, 'nothing of the device is presented');
     assert.doesNotMatch(toolText('start_run', unstored.answer), /peer-1/);
@@ -219,7 +219,7 @@ describe('a run that reads a device its lineage holds', { skip }, () => {
     port = async (targets) => targets.map((t) => answered(t, null));
     const silent = (await start(h.alice, 'toy-read-8', 's-read-8b', booking)).answer.run!.device_reads![0]!;
     assert.equal(silent.statement.text, '在 bed/meadow/dev/8 上读“inspect peers”：设备没有输出文字');
-    assert.deepEqual([silent.qualifier.nature, silent.statement.data?.has_output, silent.statement.data?.output], ['fact', false, null]);
+    assert.deepEqual([silent.qualifier.epistemic, silent.statement.data?.has_output, silent.statement.data?.output], ['verified', false, null]);
     port = async (targets) => targets.map((t) => { const r = answered(t); return { ...r, answer: { ...r.answer!, output: null, withheld: true } }; });
     const withheld = (await start(h.alice, 'toy-read-8', 's-read-8c', booking)).answer.run!.device_reads![0]!;
     assert.match(withheld.statement.text, /凭据扫描扣住了这一段，这里不引用；管理员能在原件里看/);

@@ -289,7 +289,7 @@ describe('source-read workflow runs', { skip }, () => {
     // Production result was computed and accepted with zero contradictions
     assert.ok(detail.production);
     assert.equal(detail.production.result.acceptance, 'accepted');
-    assert.deepEqual(detail.production.counts, { delivered: 0, rejected: 0, quarantined: 0, incomplete: 0, unknown: 0 });
+    assert.deepEqual(detail.production.counts, { accepted: 0, rejected: 0, quarantined: 0, pending: 0, unknown: 0 });
     assert.deepEqual(detail.production.result.errors, []);
 
     // Verbatim bytes readable by reference

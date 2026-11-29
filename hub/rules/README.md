@@ -52,10 +52,10 @@ import only `hub/rules/api.ts`.
 
 ### Interpreters (V01)
 
-- Deterministic and total: an invalid table, an odd subject or an internal error gives an `unknown` outcome with a reason from
+- Deterministic and total: an invalid table, an odd subject or an internal error gives an `inconc` outcome with a reason from
   the vocabulary (`check_error`, `missing_input`, `integrity_unproven`, `budget_exhausted`); `run` never throws and always
-  returns at least one outcome. Checks never abstain: `check-outcome@1` allows support, refute and unknown only (V01). When
-  there is nothing in scope to check, the answer is one `support` with `data.checked = 0` (an empty selection is vacuously
+  returns at least one outcome. Checks never abstain: `check-outcome@1` allows `pass`, `fail`, `inconc`, `error` and `none` only (V01). When
+  there is nothing in scope to check, the answer is one `pass` with `data.checked = 0` (an empty selection is vacuously
   satisfied; missing locations the table does not require are listed in `data.missing`); out-of-scope phrases are not
   verdicts (V01 R[0]). `CheckRequest.tier` (set by runCheck from the declaration) replaces the table's tier; negative-case
   outcomes keep the negative tier.
@@ -120,7 +120,7 @@ mask), `port` (0-65535, narrowed by `minimum`/`maximum`), `keyword` (the literal
 catalog?, sources?, context, packDir?, sourceTexts?, sandbox?, onError? })`. Exactly one of `interpreter` and `function`.
 
 - No check is not a verdict (V01 R[1], R[5]): an interpreter that is not installed gives an empty list, never an outcome; the
-  caller records the static terminal unchecked (`no_check`). Otherwise the list is never empty. `getInterpreter(id)` tells the
+  caller records the static layer verdict `none` (`no_check`). Otherwise the list is never empty. `getInterpreter(id)` tells the
   same in advance.
 - Tier: `declaration.tier` replaces the table's tier (for interpreters it is passed in as `CheckRequest.tier`); outcomes
   marked `data.negative_case` keep their own tier. A blocking declaration needs a `basis`, its own or (for an interpreter)
@@ -312,7 +312,7 @@ whose name is not ASCII; all are killed at the end); nothing else is reached.
   implement `CatalogView` (a view must not change after it is built: runCheck shares one entry list per view); `complete` must
   come from the knowledge declaration's completeness scope (C07 R[0]).
 - **runs**: compose the subject the tables select from; call `runCheck`; an empty result means no check is installed: record
-  the static terminal unchecked (`no_check`) and no verdict claim (V01 R[1], R[5]); map verdicts to terminals (V01 R[6]);
+  the static layer verdict `none` (`no_check`) and no verdict claim (V01 R[1], R[5]); map check outcomes to layer verdicts (V01 R[6]);
   apply negative-case expectations from `data.negative_case` and `data.expected`; turn `QUOTE_MISMATCH` into "not accepted";
   pass `context.pack` (required for pack functions), the extracted `packDir`, `sandbox.requireOsIsolation` from
   configuration, the declaration's `tier` and `basis` from `checks.json`, and an `onError` that writes the admin log.

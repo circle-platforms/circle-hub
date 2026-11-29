@@ -121,7 +121,7 @@ describe('the draft review (case-review) and its independent verification (case-
     const item = one(rejects, 'widget health interval pool1 5');
     const story = sourceOf(rejects, 'plm:story:');
     const claims = new Map([[item.id, [{ text: '位置写成了需求', code: 'coverage_gap', rank: 'minor', location: story, grounds: [story] }]]]);
-    const answer = await bed.service.submitResult(bed.reviewer, { run: rejects.run, model: DRAFTER, model_identity:DRAFTER_IDENTITY, items: handled(rejects, 'findings', claims), cross_item: [{ nature: 'judgment', statement: '等级理由：示例', grounds: [], code: 'level', rank: 'P4' }] }, bed.call('sess-rejects'));
+    const answer = await bed.service.submitResult(bed.reviewer, { run: rejects.run, model: DRAFTER, model_identity:DRAFTER_IDENTITY, items: handled(rejects, 'findings', claims), cross_item: [{ epistemic: 'model_judgment', statement: '等级理由：示例', grounds: [], code: 'level', rank: 'P4' }] }, bed.call('sess-rejects'));
     assert.equal(answer.acceptance, 'not_accepted');
     assert.ok(answer.errors.some((e) => e.code === 'REFERENCE_UNRESOLVED' && (e.path ?? '').endsWith('/location')), JSON.stringify(answer.errors).slice(0, 800));
   });
@@ -129,7 +129,7 @@ describe('the draft review (case-review) and its independent verification (case-
   test('a quotation that is not verbatim keeps the whole submission from being accepted', async () => {
     const item = one(rejects, 'widget health interval pool1 5');
     const claims = new Map([[item.id, [{ text: '引文改了字', code: 'literal_issue', rank: 'minor', location: item.location, quotes: [{ reference: item.location, text: 'widget health interval pool1 50' }] }]]]);
-    const answer = await bed.service.submitResult(bed.reviewer, { run: rejects.run, model: DRAFTER, model_identity:DRAFTER_IDENTITY, items: handled(rejects, 'findings', claims), cross_item: [{ nature: 'judgment', statement: '等级理由：示例', grounds: [], code: 'level', rank: 'P4' }] }, bed.call('sess-rejects'));
+    const answer = await bed.service.submitResult(bed.reviewer, { run: rejects.run, model: DRAFTER, model_identity:DRAFTER_IDENTITY, items: handled(rejects, 'findings', claims), cross_item: [{ epistemic: 'model_judgment', statement: '等级理由：示例', grounds: [], code: 'level', rank: 'P4' }] }, bed.call('sess-rejects'));
     assert.equal(answer.acceptance, 'not_accepted');
     assert.ok(answer.errors.some((e) => e.code === 'QUOTE_MISMATCH'));
   });
@@ -143,7 +143,7 @@ describe('the draft review (case-review) and its independent verification (case-
       [normal.id, [finding(normal, 'widget health interval pool1 999')]],
       [negative.id, [finding(negative, 'widget health interval pool1 5')]],
     ]);
-    const answer = await bed.service.submitResult(bed.reviewer, { run: run.run, model: DRAFTER, model_identity:DRAFTER_IDENTITY, items: handled(run, 'findings', claims), cross_item: [{ nature: 'judgment', statement: '等级理由：示例', grounds: [], code: 'level', rank: 'P4' }] }, bed.call('sess-cited'));
+    const answer = await bed.service.submitResult(bed.reviewer, { run: run.run, model: DRAFTER, model_identity:DRAFTER_IDENTITY, items: handled(run, 'findings', claims), cross_item: [{ epistemic: 'model_judgment', statement: '等级理由：示例', grounds: [], code: 'level', rank: 'P4' }] }, bed.call('sess-cited'));
     assert.equal(answer.acceptance, 'accepted', JSON.stringify(answer.errors).slice(0, 1500));
     for (const item of [normal, negative]) {
       const repair = answer.errors.find((e) => e.code === 'case-review.command_not_in_case' && e.item === item.id);
@@ -153,7 +153,7 @@ describe('the draft review (case-review) and its independent verification (case-
     // negative case's expected refutation is neither met nor faked by another case's valid line.
     const normalCatalog = requirement(answer.result!, normal.id, 'catalog');
     assert.equal(normalCatalog.status,'satisfied');
-    assert.equal(normalCatalog.layers[0].terminal,'pass','a settled fact is not rewritten by another requirement repair');
+    assert.equal(normalCatalog.layers[0].verdict,'pass','a settled fact is not rewritten by another requirement repair');
     assert.notEqual(normalCatalog.layers[0].code, 'core.catalog.param_out_of_range');
     const negativeCatalog = requirement(answer.result!, negative.id, 'catalog');
     assert.equal(negativeCatalog.status,'satisfied');
@@ -177,13 +177,13 @@ describe('the draft review (case-review) and its independent verification (case-
         { text: '需求里还测了 HTTPS 探测，这里没有覆盖', code: 'coverage_gap', rank: 'major', location: interval.location, grounds: [story] },
       ]],
     ]);
-    const answer = await bed.service.submitResult(bed.reviewer, { run: draft.run, model: DRAFTER, model_identity:DRAFTER_IDENTITY, items: handled(draft, 'findings', claims), cross_item: [{ nature: 'judgment', statement: '等级理由：覆盖了全部功能，有一些反向用例，兼容性不足；证据缺口：命令的已验证测试事实（足迹）还没有', grounds: [story], code: 'level', rank: 'P4' }] }, bed.call('sess-draft'));
+    const answer = await bed.service.submitResult(bed.reviewer, { run: draft.run, model: DRAFTER, model_identity:DRAFTER_IDENTITY, items: handled(draft, 'findings', claims), cross_item: [{ epistemic: 'model_judgment', statement: '等级理由：覆盖了全部功能，有一些反向用例，兼容性不足；证据缺口：命令的已验证测试事实（足迹）还没有', grounds: [story], code: 'level', rank: 'P4' }] }, bed.call('sess-draft'));
     assert.equal(answer.acceptance, 'accepted', JSON.stringify(answer.errors).slice(0, 2000));
     const result = answer.result!;
     // The negative case cites its out-of-range command line: the expected refutation, shown at advisory tier.
     const catalog = requirement(result, negative.id, 'catalog');
     assert.equal(catalog.status, 'satisfied');
-    assert.deepEqual(catalog.layers.find((l) => l.layer === 'static'), { layer: 'static', terminal: 'violation', code: 'core.catalog.param_out_of_range', tier: 'advisory' });
+    assert.deepEqual(catalog.layers.find((l) => l.layer === 'static'), { layer: 'static', verdict: 'fail', code: 'core.catalog.param_out_of_range', tier: 'advisory' });
     // The strict command grammar (27f1918d) declares the probe argument fully (the {http|tcp} enumeration), so the
     // catalog check of an otherwise valid command completes; the unchecked-constraint gap lives on in the pack's own
     // command-tree tests (an unrecognized limit write stays an unchecked constraint there).
@@ -193,7 +193,7 @@ describe('the draft review (case-review) and its independent verification (case-
     const contradicted = answer.errors.find((e) => e.code === 'core.catalog.membership_contradicted');
     assert.ok(contradicted && contradicted.item === interval.id && contradicted.requirement === 'findings' && (contradicted.rounds_left ?? 0) >= 1, JSON.stringify(answer.errors));
     // With keyword retrieval retired the coverage gap must ground on the bound story source, so no hint-only repair remains.
-    assert.equal(requirement(result, interval.id, 'findings').layers[0].terminal, 'violation');
+    assert.equal(requirement(result, interval.id, 'findings').layers[0].verdict, 'fail');
     // Literal issues are the Hub's facts: the two identical cases of the document are duplicates.
     const duplicates = byTitle(draft, 'show health 显示所有池的状态');
     assert.equal(duplicates.length, 2);
@@ -202,7 +202,7 @@ describe('the draft review (case-review) and its independent verification (case-
     assert.equal(requirement(result,interval.id,'literal').layers[0].code,'case-review.tag_variant');
     // A tag outside the closed set (Configure) is an undeclared tag: advisory, naming the allowed exact spellings;
     // the author picks from them, nothing is inferred (owner R2 2026-10-24).
-    assert.deepEqual(requirement(result, probe.id, 'literal').layers[0], { layer: 'static', terminal: 'violation', code: 'case-review.tag_variant', tier: 'advisory', attribution: 'author_input' });
+    assert.deepEqual(requirement(result, probe.id, 'literal').layers[0], { layer: 'static', verdict: 'fail', code: 'case-review.tag_variant', tier: 'advisory', attribution: 'author_input', anomaly_code: 'IEEE1044.SPEC.DEFECT_CONFLICT' });
     const spelling = requirement(result, probe.id, 'literal').claims.find((c) => c.statement.code === 'case-review.tag_variant');
     assert.ok(spelling && spelling.statement.data?.issues!==undefined && JSON.stringify(spelling.statement.data.issues).includes('Configure') && spelling.statement.text.includes('configuration'), JSON.stringify(spelling?.statement));
     assert.ok(result.cross_item.some((c) => c.requirement === 'level' && c.statement.rank === 'P4'));
@@ -218,7 +218,7 @@ describe('the draft review (case-review) and its independent verification (case-
       [probe.id, [{ text: '期望结果写的是 http，与操作 tcp 不一致', code: 'self_contradiction', rank: 'major', location: probe.location, quotes: [{ reference: probe.location, text: 'widget health probe pool1 tcp' }], commands: [{ command: 'widget health probe pool1 tcp' }] }]],
       [interval.id, [{ text: '需求要求探测间隔 1 到 60 秒，缺少边界值 1 和 60', code: 'edge_case_gap', rank: 'minor', location: interval.location, quotes: [{ reference: interval.location, text: 'widget health interval pool1 5' }], grounds: [story], commands: [{ command: 'widget health interval', present: true }] }]],
     ]);
-    const answer = await bed.service.submitResult(bed.reviewer, { run: draft.run, model: DRAFTER, model_identity:DRAFTER_IDENTITY, items: handled(draft, 'findings', claims), cross_item: [{ nature: 'judgment', statement: '等级理由：覆盖了全部功能，有一些反向用例，兼容性不足；证据缺口：命令的已验证测试事实（足迹）还没有', grounds: [story], code: 'level', rank: 'P4' }] }, bed.call('sess-draft'));
+    const answer = await bed.service.submitResult(bed.reviewer, { run: draft.run, model: DRAFTER, model_identity:DRAFTER_IDENTITY, items: handled(draft, 'findings', claims), cross_item: [{ epistemic: 'model_judgment', statement: '等级理由：覆盖了全部功能，有一些反向用例，兼容性不足；证据缺口：命令的已验证测试事实（足迹）还没有', grounds: [story], code: 'level', rank: 'P4' }] }, bed.call('sess-draft'));
     assert.equal(answer.acceptance, 'accepted');
     assert.deepEqual(answer.errors.filter(error=>error.requirement==='findings'),[],'the corrected findings have no repair errors');
     for(const error of answer.errors){assert.ok(['literal','catalog','expected_quality'].includes(error.requirement??''));assert.ok(['missing_input','repair_exhausted'].includes(error.code));assert.ok(error.fix?.includes('请求 rec:'));}
@@ -271,7 +271,7 @@ describe('the draft review (case-review) and its independent verification (case-
   };
 
   test('the verification from the draft\'s own session and model is not independent', async () => {
-    const answer = await bed.service.submitResult(bed.reviewer, { run: verify.run, model: DRAFTER, model_identity:DRAFTER_IDENTITY, items: handled(verify, 'verification', dispositions(verify, {})), cross_item: [{ nature: 'judgment', statement: '结论 PASS', grounds: [], code: 'PASS', rank: 'P4' }] }, bed.call('sess-draft'));
+    const answer = await bed.service.submitResult(bed.reviewer, { run: verify.run, model: DRAFTER, model_identity:DRAFTER_IDENTITY, items: handled(verify, 'verification', dispositions(verify, {})), cross_item: [{ epistemic: 'model_judgment', statement: '结论 PASS', grounds: [], code: 'PASS', rank: 'P4' }] }, bed.call('sess-draft'));
     assert.equal(answer.acceptance, 'accepted', JSON.stringify(answer.errors).slice(0, 1500));
     const probe = one(verify, 'widget health probe pool1 tcp');
     const status = requirement(answer.result!, probe.id, 'verification');
@@ -281,7 +281,7 @@ describe('the draft review (case-review) and its independent verification (case-
 
   test('a PASS that refutes a draft finding is sent back with a fix; a consistent PARTIAL from another session and model is accepted and independent', async () => {
     const probe = one(verify, 'widget health probe pool1 tcp');
-    const refuted = await bed.service.submitResult(bed.reviewer, { run: verify.run, model: VERIFIER, model_identity:VERIFIER_IDENTITY, items: handled(verify, 'verification', dispositions(verify, { [probe.label]: 'refuted' })), cross_item: [{ nature: 'judgment', statement: '结论 PASS', grounds: [], code: 'PASS', rank: 'P4' }] }, bed.call('sess-verify'));
+    const refuted = await bed.service.submitResult(bed.reviewer, { run: verify.run, model: VERIFIER, model_identity:VERIFIER_IDENTITY, items: handled(verify, 'verification', dispositions(verify, { [probe.label]: 'refuted' })), cross_item: [{ epistemic: 'model_judgment', statement: '结论 PASS', grounds: [], code: 'PASS', rank: 'P4' }] }, bed.call('sess-verify'));
     assert.equal(refuted.acceptance, 'accepted');
     const inconsistent = refuted.errors.find((e) => e.code === 'case-review-verify.pass_with_refuted');
     assert.ok(inconsistent && inconsistent.requirement === 'verification' && (inconsistent.rounds_left ?? 0) >= 1, JSON.stringify(refuted.errors).slice(0, 1500));
@@ -290,7 +290,7 @@ describe('the draft review (case-review) and its independent verification (case-
     const claims = dispositions(verify, {});
     const interval = one(verify, 'widget health interval pool1 5');
     claims.set(interval.id, [...(claims.get(interval.id) ?? []), { text: '缺少探测间隔为 0 的反向用例', code: 'new_finding', rank: 'minor', location: interval.location, quotes: [{ reference: interval.location, text: interval.label }], data: { probe: 'negative_gap' } }]);
-    const partial = await bed.service.submitResult(bed.reviewer, { run: verify.run, model: VERIFIER, model_identity:VERIFIER_IDENTITY, items: handled(verify, 'verification', claims), cross_item: [{ nature: 'judgment', statement: '结论理由：初评基本正确，遗漏了一个反向用例；对初评等级的质疑：P4 合适', grounds: [interval.location], code: 'PARTIAL', rank: 'P4' }, { nature: 'judgment', statement: '补：探测间隔为 0 的反向用例；因为：只覆盖上界外的 61；期望：提示参数超出范围 1-60', grounds: [interval.location], code: 'suggestion', rank: 'minor' }] }, bed.call('sess-verify'));
+    const partial = await bed.service.submitResult(bed.reviewer, { run: verify.run, model: VERIFIER, model_identity:VERIFIER_IDENTITY, items: handled(verify, 'verification', claims), cross_item: [{ epistemic: 'model_judgment', statement: '结论理由：初评基本正确，遗漏了一个反向用例；对初评等级的质疑：P4 合适', grounds: [interval.location], code: 'PARTIAL', rank: 'P4' }, { epistemic: 'model_judgment', statement: '补：探测间隔为 0 的反向用例；因为：只覆盖上界外的 61；期望：提示参数超出范围 1-60', grounds: [interval.location], code: 'suggestion', rank: 'minor' }] }, bed.call('sess-verify'));
     assert.equal(partial.acceptance, 'accepted');
     assert.deepEqual(partial.errors.filter((e) => e.rounds_left !== undefined), [], JSON.stringify(partial.errors).slice(0, 1500));
     const status = requirement(partial.result!, interval.id, 'verification');
@@ -331,11 +331,11 @@ describe('the draft review (case-review) and its independent verification (case-
     const interval = one(second, 'widget health interval pool1 5');
     claims.set(interval.id, (claims.get(interval.id) ?? []).map((c) => ({ ...c, commands: [{ command: 'widget health interval', present: false }] })));
     assert.ok((claims.get(interval.id) ?? []).length > 0, 'the case carries a draft finding');
-    const answer = await bed.service.submitResult(bed.reviewer, { run: second.run, model: VERIFIER, model_identity:VERIFIER_IDENTITY, items: handled(second, 'verification', claims), cross_item: [{ nature: 'judgment', statement: '结论 PASS', grounds: [story.reference], code: 'PASS', rank: 'P4' }] }, bed.call('sess-verify-2'));
+    const answer = await bed.service.submitResult(bed.reviewer, { run: second.run, model: VERIFIER, model_identity:VERIFIER_IDENTITY, items: handled(second, 'verification', claims), cross_item: [{ epistemic: 'model_judgment', statement: '结论 PASS', grounds: [story.reference], code: 'PASS', rank: 'P4' }] }, bed.call('sess-verify-2'));
     assert.equal(answer.acceptance, 'accepted', JSON.stringify(answer.errors).slice(0, 1500));
     const contradicted = answer.errors.find((e) => e.code === 'core.catalog.membership_contradicted');
     assert.ok(contradicted && contradicted.item === interval.id && contradicted.requirement === 'verification' && (contradicted.rounds_left ?? 0) >= 1, JSON.stringify(answer.errors).slice(0, 1500));
-    assert.equal(requirement(answer.result!, interval.id, 'verification').layers[0].terminal, 'violation');
+    assert.equal(requirement(answer.result!, interval.id, 'verification').layers[0].verdict, 'fail');
     const evidence = answer.errors.find((e) => e.code === 'case-review-verify.pass_without_evidence');
     assert.ok(evidence && evidence.requirement === 'verification' && (evidence.rounds_left ?? 0) >= 1, JSON.stringify(answer.errors).slice(0, 1500));
   });
@@ -345,7 +345,7 @@ describe('the draft review (case-review) and its independent verification (case-
     assert.equal((probe.fields.draft_findings as unknown[]).length, 1);
     const claims = disposeEvery(second, (item) => [expectedQuote(item)]);
     const items = second.items.map((i) => (i.id === probe.id ? { item: i.id, handling: 'skipped', reason: '没有时间看这一条' } : { item: i.id, handling: 'handled', slots: { verification: claims.get(i.id) ?? [] } }));
-    const answer = await bed.service.submitResult(bed.reviewer, { run: second.run, model: VERIFIER, model_identity:VERIFIER_IDENTITY, items, cross_item: [{ nature: 'judgment', statement: '结论 PASS', grounds: [], code: 'PASS', rank: 'P4' }] }, bed.call('sess-verify-2'));
+    const answer = await bed.service.submitResult(bed.reviewer, { run: second.run, model: VERIFIER, model_identity:VERIFIER_IDENTITY, items, cross_item: [{ epistemic: 'model_judgment', statement: '结论 PASS', grounds: [], code: 'PASS', rank: 'P4' }] }, bed.call('sess-verify-2'));
     assert.equal(answer.acceptance, 'accepted', JSON.stringify(answer.errors).slice(0, 1500));
     const unverified = answer.errors.find((e) => e.code === 'case-review-verify.pass_with_unverified');
     assert.ok(unverified && unverified.requirement === 'verification' && (unverified.rounds_left ?? 0) >= 1, JSON.stringify(answer.errors).slice(0, 1500));
@@ -356,11 +356,11 @@ describe('the draft review (case-review) and its independent verification (case-
     const negative = byTitle(second, 'widget health retries pool1 0').find((i) => (i.fields.draft_findings as Array<{ rank: string }>).some((f) => f.rank === 'minor'));
     assert.ok(negative, 'the negative case with its minor draft finding');
     const claims = disposeEvery(second, (item) => [expectedQuote(item)], { [negative.label]: 'refuted' });
-    const answer = await bed.service.submitResult(bed.reviewer, { run: second.run, model: VERIFIER, model_identity:VERIFIER_IDENTITY, items: handled(second, 'verification', claims), cross_item: [{ nature: 'judgment', statement: '结论理由：初评基本正确，推翻了一条次要发现；对初评等级的质疑：剩余次要发现对应 P2', grounds: [], code: 'PARTIAL', rank: 'P2' }] }, bed.call('sess-verify-2'));
+    const answer = await bed.service.submitResult(bed.reviewer, { run: second.run, model: VERIFIER, model_identity:VERIFIER_IDENTITY, items: handled(second, 'verification', claims), cross_item: [{ epistemic: 'model_judgment', statement: '结论理由：初评基本正确，推翻了一条次要发现；对初评等级的质疑：剩余次要发现对应 P2', grounds: [], code: 'PARTIAL', rank: 'P2' }] }, bed.call('sess-verify-2'));
     assert.equal(answer.acceptance, 'accepted', JSON.stringify(answer.errors).slice(0, 1500));
     assert.deepEqual(answer.errors.filter((e) => e.rounds_left !== undefined), [], JSON.stringify(answer.errors).slice(0, 1500));
     assert.equal(requirement(answer.result!, negative.id, 'verification').status, 'satisfied');
-    const consistent = answer.result!.cross_item.find((c) => c.requirement === 'final' && c.statement.verdict === 'support');
+    const consistent = answer.result!.cross_item.find((c) => c.requirement === 'final' && c.statement.verdict === 'pass');
     assert.ok(consistent && /PARTIAL/.test(consistent.statement.text), JSON.stringify(answer.result!.cross_item.map((c) => c.statement)).slice(0, 1500));
   });
 
@@ -411,7 +411,7 @@ describe('the second product: REST endpoints reviewed by the same workflow pack'
       [negative.id, [finding(negative, { commands: [{ command: 'GET /v1/pools 500' }] })]],
       [remove.id, [finding(remove, { commands: [{ command: 'DELETE /v1/pools/{id}', present: true }, { command: 'PATCH /v1/pools', present: false }] })]],
     ]);
-    const answer = await bed.service.submitResult(bed.reviewer, { run: latest.run, model: DRAFTER, model_identity:DRAFTER_IDENTITY, items: handled(latest, 'findings', claims), cross_item: [{ nature: 'judgment', statement: '等级理由：示例', grounds: [], code: 'level', rank: 'P5' }] }, bed.call('sess-lumen'));
+    const answer = await bed.service.submitResult(bed.reviewer, { run: latest.run, model: DRAFTER, model_identity:DRAFTER_IDENTITY, items: handled(latest, 'findings', claims), cross_item: [{ epistemic: 'model_judgment', statement: '等级理由：示例', grounds: [], code: 'level', rank: 'P5' }] }, bed.call('sess-lumen'));
     assert.equal(answer.acceptance, 'accepted', JSON.stringify(answer.errors).slice(0, 1500));
     const catalog = requirement(answer.result!, negative.id, 'catalog');
     assert.equal(negative.fields.negative,null);
@@ -422,7 +422,7 @@ describe('the second product: REST endpoints reviewed by the same workflow pack'
     // The known DELETE head is usable, but PATCH absence cannot be established from a partial catalog.
     const removal=requirement(answer.result!,remove.id,'catalog');
     assert.equal(removal.status,'pending');
-    assert.ok(removal.claims.some(claim=>claim.statement.verdict==='unknown'));
+    assert.ok(removal.claims.some(claim=>claim.statement.verdict==='inconc'));
     assert.ok(removal.layers[0].missing);
     // The two identical health cases are duplicates for this product too.
     for (const d of byTitle(latest, 'GET /v1/health')) assert.equal(requirement(answer.result!, d.id, 'literal').layers[0].code, 'core.structure.duplicate_key');
@@ -432,10 +432,10 @@ describe('the second product: REST endpoints reviewed by the same workflow pack'
     const older = runOf(await bed.service.startRun(bed.reviewer, { pack: 'case-review', product: 'Lumen API', version: '2.0', inputs: { subject: { reference: upload } } }, bed.call('sess-lumen')));
     assert.equal(older.build, 'lumen-2.0.4-b30');
     const removeOld = one(older, 'DELETE /v1/pools/{id} true');
-    const oldAnswer = await bed.service.submitResult(bed.reviewer, { run: older.run, model: DRAFTER, model_identity:DRAFTER_IDENTITY, items: handled(older, 'findings', new Map([[removeOld.id, [finding(removeOld, { commands: [{ command: 'DELETE /v1/pools/{id}', present: true }] })]]])), cross_item: [{ nature: 'judgment', statement: '等级理由：示例', grounds: [], code: 'level', rank: 'P5' }] }, bed.call('sess-lumen'));
+    const oldAnswer = await bed.service.submitResult(bed.reviewer, { run: older.run, model: DRAFTER, model_identity:DRAFTER_IDENTITY, items: handled(older, 'findings', new Map([[removeOld.id, [finding(removeOld, { commands: [{ command: 'DELETE /v1/pools/{id}', present: true }] })]]])), cross_item: [{ epistemic: 'model_judgment', statement: '等级理由：示例', grounds: [], code: 'level', rank: 'P5' }] }, bed.call('sess-lumen'));
     const oldCatalog=requirement(oldAnswer.result!,removeOld.id,'catalog');
     assert.equal(oldCatalog.status,'pending');
-    assert.ok(oldCatalog.claims.some(claim=>claim.statement.verdict==='unknown'&&claim.statement.reason==='integrity_unproven'));
+    assert.ok(oldCatalog.claims.some(claim=>claim.statement.verdict==='inconc'&&claim.statement.reason==='integrity_unproven'));
     assert.ok(oldCatalog.layers[0].missing&&oldCatalog.layers[0].exit);
     assert.ok(!oldAnswer.errors.some(error=>error.code==='core.catalog.membership_contradicted'&&error.item===removeOld.id));
   });

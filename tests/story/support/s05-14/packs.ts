@@ -62,7 +62,7 @@ export async function finishRun(client: McpClient, run: RunSummary) {
     model: 'scripted-story-model',
     model_identity: { model_id: 'synthetic-story-model', model_family_id: 'synthetic-story-family' },
     items: run.items.map((item) => ({ item: item.id, handling: 'handled', slots: { findings: [] } })),
-    cross_item: [{ nature: 'judgment', statement: '等级理由：合成的故事测试', grounds: [], code: 'level', rank: 'a' }],
+    cross_item: [{ epistemic: 'model_judgment', statement: '等级理由：合成的故事测试', grounds: [], code: 'level', rank: 'a' }],
   });
 }
 

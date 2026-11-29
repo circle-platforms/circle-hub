@@ -85,7 +85,7 @@ target 必填；按原始子项分表，模型判断与源文件归责事实分�
 - **1.4.1**：
   - 仍按提交 pointer 对照 Hub 的 final 支持事实，但整体结论的 `reference` 使用模型 final 主张在结果记录 `cross_item` 数组中的实际下标；两种下标不能混用。验收场景 26 同时核对支持事实和引用指向的模型结论。
 - **1.4.0**：
-  - 没交付的条目按真实分区名判定（delivered、rejected、quarantined、incomplete 里只要不是 delivered 都算），此前比对的是不存在的分区名 `unfinished`，哪一块都没交付的条目从来不会被列为缺漏；
+  - 没交付的条目按真实分区名判定（accepted、rejected、quarantined、pending 里只要不是 accepted 都算），此前比对的是不存在的分区名 `unfinished`，哪一块都没交付的条目从来不会被列为缺漏；
   - `finalOf` 只采信 Hub 对这块结论给出支持事实（final 要求项、指针对得上）的那一条：被 Hub 驳回或记未知的块，结论记为未知，不再取 cross_item 里第一条带结论码的主张；
   - `finalOf` 的引用改为真实引用（`rec:<结果记录>#/cross_item/<序号>`），写进终稿条目的 `fields.overall.reference`（原来一直是空串）；
   - 缺了块结论（或条目没交付）时 overall 检查记未知（missing_input）并写明原因，不再记驳回；有缺漏条目时整体结论记未知，写明覆盖不完整并列出缺漏条目，不给结论码。等级的并列规则（取第一个最差块的等级）不动，待所有者定。

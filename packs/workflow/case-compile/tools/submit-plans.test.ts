@@ -28,7 +28,7 @@ function checkSent(args: { run: string; items: OfflineSubmissionItem[] }, ids: s
   return checked.checked.map(({ item, rows }) => ({
     item,
     ran: rows.filter(row => row.ran).map(row => row.check),
-    problems: rows.flatMap(row => row.outcomes.filter(outcome => outcome.verdict !== 'support')),
+    problems: rows.flatMap(row => row.outcomes.filter(outcome => outcome.verdict !== 'pass')),
   }));
 }
 function sentFidelity(entry: { item: string; slots: unknown }, fields: Record<string, unknown>, late?: unknown) {
@@ -239,13 +239,19 @@ test('invalid JSON is located by filename with explicit unknown offset, and noth
 
 test('local fidelity precheck blocks missing, stale, or malformed data.fidelity before calling Hub, while valid fidelity and skipped cases pass through', async () => {
   const record = {
-    schema: 'recompose-record@1',
-    atoms: [
-      { id: 'A1', kind: 'action', text: 'Configure interval 60' },
-      { id: 'E1', kind: 'expectation', text: 'Interval is 60' },
-    ],
-    ledgers: { original: [{ atom: 'A1', text: 'Configure interval 60' }], adapted: [], rebindings: [] },
-    contract: { intent: { text: 'Configure interval' } },
+    schema: 'recompose-record@2',
+    test_case_identifier: { id: 'doc:a' },
+    test_objective: { text: 'Configure interval', verbatim: true },
+    traceability: {
+      source_atoms: [
+        { id: 'A1', kind: 'action', text: 'Configure interval 60' },
+        { id: 'E1', kind: 'expectation', text: 'Interval is 60' },
+      ],
+    },
+    preconditions: [],
+    test_inputs: { actions: [{ atom_id: 'A1', text: 'Configure interval 60', parameter_bindings: [] }] },
+    expected_results: { statement: { text: 'Interval is 60', verbatim: true }, method: null, slots: [] },
+    open_issues: [],
   };
   const plan = { bucket: 'bed-0', blocks: [], steps: [{ object: 'Device_0', method: 'cli', args: ['interval 60'], keywords: {} }], expects: [{ text: '60', quote: { text: 'Interval is 60', reference: 'doc:a#1' }, after: 1 }], replacements: [] };
   const brief = fidelityBrief('doc:a', record, plan);
@@ -293,7 +299,7 @@ test('local fidelity precheck blocks missing, stale, or malformed data.fidelity 
     assert.equal(resValid.code, 0, resValid.err);
     assert.equal(stubValid.seen.length, 1);
     const [outcome] = sentFidelity(stubValid.seen[0].body.params.arguments.items[0], { recomposition: { record } });
-    assert.deepEqual([outcome!.verdict, outcome!.data?.brief_sha256], ['support', brief.brief_sha256]);
+    assert.deepEqual([outcome!.verdict, outcome!.data?.brief_sha256], ['pass', brief.brief_sha256]);
 
     const skippedDir = await plans({ '01.json': { item: 'doc:a', handling: 'skipped', reason: '缺执行器声明' } });
     const stubSkipped = await hub(said('受理'));
@@ -431,10 +437,14 @@ test('a malformed Hub address is a parameter failure before reading files or a t
 
 test('a record bound after the run started is the one the Hub resolves now: the local fidelity precheck reads it from the late export', async () => {
   const record = {
-    schema: 'recompose-record@1',
-    atoms: [{ id: 'A1', kind: 'action', text: 'Configure interval 60' }, { id: 'E1', kind: 'expectation', text: 'Interval is 60' }],
-    ledgers: { original: [{ atom: 'A1', text: 'Configure interval 60' }], adapted: [], rebindings: [] },
-    contract: { intent: { text: 'Configure interval' } },
+    schema: 'recompose-record@2',
+    test_case_identifier: { id: 'doc:a' },
+    test_objective: { text: 'Configure interval', verbatim: true },
+    traceability: { source_atoms: [{ id: 'A1', kind: 'action', text: 'Configure interval 60' }, { id: 'E1', kind: 'expectation', text: 'Interval is 60' }] },
+    preconditions: [],
+    test_inputs: { actions: [{ atom_id: 'A1', text: 'Configure interval 60', parameter_bindings: [] }] },
+    expected_results: { statement: { text: 'Interval is 60', verbatim: true }, method: null, slots: [] },
+    open_issues: [],
   };
   const plan = { bucket: 'bed-0', blocks: [], steps: [{ object: 'Device_0', method: 'cli', args: ['interval 60'], keywords: {} }], expects: [{ text: '60', quote: { text: 'Interval is 60', reference: 'doc:a#1' }, after: 1 }], replacements: [] };
   RUN_ITEMS = ['doc:a'];
@@ -455,7 +465,7 @@ test('a record bound after the run started is the one the Hub resolves now: the 
     assert.equal(sent.code, 0, sent.err);
     assert.equal(waiting.seen.length, 1);
     const [outcome] = sentFidelity(waiting.seen[0].body.params.arguments.items[0], {}, (RUN_LATE.items as Array<{ late: unknown }>)[0]!.late);
-    assert.deepEqual([outcome!.verdict, outcome!.reason], ['unknown', 'awaiting_step']);
+    assert.deepEqual([outcome!.verdict, outcome!.reason], ['inconc', 'awaiting_step']);
   } finally { RUN_ITEMS = ['doc:a', 'doc:b']; RUN_LATE = undefined; }
 });
 

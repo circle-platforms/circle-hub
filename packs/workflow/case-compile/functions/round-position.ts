@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path';
 import { MAX_ROUNDS, MAX_VOLUMES, culprits, failed as failedRow, ranJob, unjudged } from './delivery.ts';
 import { readFileName, READS_DIRECTORY } from './device-read-lines.ts';
 import { isRecord } from './text.ts';
+import { checkReturnsFormat } from './returns-format.ts';
 
 /** The names the artifacts of a plan run carry inside its directory ('.' for the first run, rework-<n>, reopen-<n>, deliver-<n> after it). */
 export const PLANS_PREFIX = 'plans-';
@@ -139,6 +140,7 @@ async function readBatchReturns(attemptDir: string): Promise<Array<{ dir: string
   const out: Array<{ dir: string; index: Record<string, unknown> }> = [];
   for (const dir of dirs) {
     const index = await readJson(join(dir, 'index.json'));
+    checkReturnsFormat(index, join(dir, 'index.json'));
     if (isRecord(index) && index.schema === 'device-returns@1' && Array.isArray(index.jobs) && ranJob((index.jobs as unknown[]).filter(isRecord)) !== undefined) {
       out.push({ dir, index });
     }
@@ -150,6 +152,7 @@ async function readBatchReturns(attemptDir: string): Promise<Array<{ dir: string
 export async function latestReturns(round: string): Promise<{ dir: string; index: Record<string, unknown> } | null> {
   for (const attempt of (await numbered(round, RETURNS_PREFIX)).reverse()) {
     const index = await readJson(join(attempt.dir, 'index.json'));
+    checkReturnsFormat(index, join(attempt.dir, 'index.json'));
     if (isRecord(index) && index.schema === 'device-returns@1' && Array.isArray(index.jobs) && ranJob((index.jobs as unknown[]).filter(isRecord)) !== undefined) return { dir: attempt.dir, index };
   }
   return null;
@@ -231,6 +234,7 @@ export async function position(input: { state: string; open: string; recomposeDi
   if (!done) {
     for (const attempt of attempts.slice().reverse()) {
       const idx = await readJson(join(attempt.dir, 'index.json'));
+      checkReturnsFormat(idx, join(attempt.dir, 'index.json'));
       if (!isRecord(idx) || idx.schema !== 'device-returns@1' || !Array.isArray(idx.jobs)) continue;
       const jobs = (idx.jobs as unknown[]).filter(isRecord);
       unsent = jobs.some((job) => job.outcome === 'not_dispatched') && ranJob(jobs) === undefined;

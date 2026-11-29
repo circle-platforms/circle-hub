@@ -1733,7 +1733,7 @@ them (the impact view does not turn truncated for them, or no sweep could start 
 without a root is not attached: it needs a root-bound read, as for the other views. The work is one pass over the root's fed
 cases, as a case facet does, and only the cases that use a path in question become rows; the lists are bounded by
 `MAX_IMPACT_PATHS`, `MAX_IMPACT_ENTRIES` and the byte budget like the tree entries, and a reader sees the fed cases of the
-records the cut lets him read. regression-scope (1.8.13) and maintenance-sweep (1.8.14) read both reference forms; any other
+records the cut lets him read. regression-scope (1.8.14) and maintenance-sweep (1.8.15) read both reference forms; any other
 consumer of an impact view must read `rec:` references too.
 
 ### Re-projection when a seedling pointer moves (fed-case-reprojection)

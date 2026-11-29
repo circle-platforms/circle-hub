@@ -149,7 +149,7 @@ export function buildCaseIdSet(caseRef: string, item?: unknown): Set<string> {
     if (isRecord(item.fields)) {
       if (typeof item.fields.autoid === 'string' && item.fields.autoid.trim()) ids.add(item.fields.autoid.trim());
       const rec = recompositionRecordOf(item);
-      if (rec && isRecord(rec.case) && typeof rec.case.id === 'string' && rec.case.id.trim()) ids.add(rec.case.id.trim());
+      if (rec && isRecord(rec.test_case_identifier) && typeof rec.test_case_identifier.id === 'string' && rec.test_case_identifier.id.trim()) ids.add(rec.test_case_identifier.id.trim());
     }
   }
   return ids;
@@ -1007,7 +1007,7 @@ export function extractCaseDeviceEvidence(params: {
       if (anomalyLines.length < MAX_ANOMALY_LINES) pushAnomaly(tl);
     }
   }
-  const verdict = typeof matchedRow.verdict === 'string' ? matchedRow.verdict : 'unknown';
+  const verdict = typeof matchedRow.verdict === 'string' ? matchedRow.verdict : 'none';
   const runnerVerdict = typeof matchedRow.runner_verdict === 'string' ? matchedRow.runner_verdict : undefined;
   const notExecuted = isRecord(matchedRow.not_executed) && typeof matchedRow.not_executed.reason === 'string' && matchedRow.not_executed.reason.trim()
     ? { reason: matchedRow.not_executed.reason, next_action: typeof matchedRow.not_executed.next_action === 'string' ? matchedRow.not_executed.next_action : '' } : undefined;

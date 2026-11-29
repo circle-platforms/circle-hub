@@ -16,7 +16,7 @@ test('prototype names are unmapped states and outcomes, not inherited dictionary
   const r = await setup({ alter: (name, value) => name === 'read_blob' ? { ...value, rows: [{ id: 'synthetic-case', outcome: 'constructor' }] } : value }); t.after(() => r.close());
   const result = await r.service.dispatch(r.admin, r.run, r.executor.id);
   const source = await r.kit.artifacts.source(r.owner, result.result!.slice(4));
-  assert.equal(JSON.parse(new TextDecoder().decode(source!.bytes!)).rows[0].reported_terminal, null);
+  assert.equal(JSON.parse(new TextDecoder().decode(source!.bytes!)).rows[0].reported_verdict, null);
 });
 
 test('minimum conditions may bind seat counts and topology digest failures prevent all submissions', async t => {
@@ -61,7 +61,7 @@ test('submission content cannot be replaced by a literal or sent through a read-
 test('one artifact proof cannot silently select the first item of a multi-item verification run', async t => {
   const c = await setup(); t.after(() => c.close());
   c.detail.run.items.push({ ...c.detail.run.items[0], id: 'another-synthetic-item' });
-  c.detail.latest!.result.partitions.delivered.push({ ...c.detail.latest!.result.partitions.delivered[0], item: 'another-synthetic-item' });
+  c.detail.latest!.result.partitions.accepted.push({ ...c.detail.latest!.result.partitions.accepted[0], item: 'another-synthetic-item' });
   assert.equal((await c.service.dispatch(c.admin,c.run,c.executor.id)).outcome,'not_dispatched');
   assert.equal(c.calls.includes('send_blob'), false);
 });

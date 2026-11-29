@@ -156,7 +156,7 @@ describe('check-plan against the real Hub: the quotation check',{skip},()=>{
    const isQuote=(row:unknown)=>(row as {code?:string}).code==='QUOTE_MISMATCH';
    const hubQuotes=hubSide.checks.filter(isQuote) as Array<{message:string;verdict:string}>,localQuotes=local.problems.filter(isQuote);
    assert.deepEqual(localQuotes.map(row=>row.message.split('；位置：')[0]).sort(),hubQuotes.map(row=>row.message).sort(),`${label}: the same quote refusals`);
-   for(const row of localQuotes){assert.equal(row.verdict,'refute',label);assert.ok(row.message.includes('位置：/slots/plan/0/data/steps/0/precondition_source/'),`${label}: ${row.message}`);}
+   for(const row of localQuotes){assert.equal(row.verdict,'fail',label);assert.ok(row.message.includes('位置：/slots/plan/0/data/steps/0/precondition_source/'),`${label}: ${row.message}`);}
    assert.deepEqual(unique(local.problems.filter(row=>!isQuote(row))),unique(hubSide.checks.filter(row=>!isQuote(row))),`${label}: the other checks`);
    assert.equal(local.ok,hubSide.checks.length===0,`${label}: the verdict of the Hub`);
    refused+=hubQuotes.length>0?1:0;

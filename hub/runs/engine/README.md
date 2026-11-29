@@ -176,31 +176,16 @@ Before schema diagnostics or any external read, the entry point scans the comple
     digests, sorted by line, built_at, name), frozen in the run record like groups so an evaluation after a restart sees the
     same list. A workflow that did not ask gets nothing and stores nothing; a run bound to no product gets none. The start
     summary and answer never show it.
-13. **Terminals and status** follow V01 R[6], V03 and P11 R[3]: violation > incomplete > unchecked > pass. An unknown outcome
-    is classified by its reason only (`terminals.ts UNKNOWN_TERMINAL`, typed against the vocabulary): a check error, a timeout,
-    missing input or an unproven closed world is unchecked (unknown, counted in `unknown`), whether the check is an interpreter
-    or a pack function and whether it failed in the sandbox or returned an unknown itself; a used-up budget (an interpreter's
-    work limit or the sandbox queue) is incomplete. `data.sandbox` is a display hint (`isSandboxFailure`) and steers nothing.
-    A declared skip is incomplete (`declared_skip`) and an item the submission does not mention is incomplete
-    (`not_covered`) at every requirement, fact or judgment (W07 R[2]-R[3]). Judgments that are handled stay `judgment`
-    unless a check refutes, is unknown or ran
-    out of budget; no slot: unchecked `no_check`, unsatisfied `no_producer`. A requirement that is incomplete for a skipped or
-    uncovered item, used-up repair rounds or budget is incomplete at every layer it declares (W07 R[2]-R[3], W02 R[5], P11
-    R[3]); otherwise a declared dynamic layer is not run (no check installed, V03 R[1]). A violation is satisfied only when
-    every refutation has a code the matching override expects. Status: pending while any declared layer is unsettled,
-    outcome_mismatch on a settled miss, then independence. Attribution by rule tables typed against the vocabulary: violations
-    by the role the refuting check judges (subject author_input, artifact under verification producer_error, expected and
-    hint data_gap, others unattributed), unknown and incomplete by reason.
+13. **Verdicts and disposition** follow V01 R[6], V03 and P11 R[3]: `error > fail > inconc > none > pass`. An unknown outcome
+    is classified by its reason (`terminals.ts REASON_VERDICT` / `ATTRIBUTION_BY_REASON`, typed against the vocabulary): `check_error`, `budget_exhausted` and `output_failed` map to `error`; `timeout`, `missing_input`, `integrity_unproven`, `declared_skip`, `not_covered`, `repair_exhausted`, `awaiting_step` and `no_check` map to `inconc` (`no_check` on `none`). `data.sandbox` is a display hint (`isSandboxFailure`) and steers nothing.
+    A declared skip is `inconc` (`declared_skip`) and an item the submission does not mention is `inconc` (`not_covered`) at every requirement, fact or judgment (W07 R[2]-R[3]). Verified vs model-judgment provenance is orthogonal (`epistemic`, or `confirmed: false` on unconfirmed layers); no slot: `none` (`no_check`), unsatisfied `no_producer`. A requirement with a skipped/uncovered item or used-up repair/budget stays `inconc`/`error` at every layer it declares; otherwise a declared dynamic layer is `none` (`no_check`, V03 R[1]). A refutation is satisfied only when every refutation code matches the negative expectation. Partition placement (`delivery_disposition`): `pending` while any declared layer or unmet premise remains unresolved, `quarantined` on settled outcome/independence mismatch, `rejected` on routed rejection, else `accepted`. Attribution by rule tables typed against the vocabulary (`IEEE1044_*`): refutations by the role the refuting check judges (`subject` `author_input`, artifact under verification `producer_error`, expected/hint `data_gap`, others `unattributed`), `inconc`/`error`/`none` by reason.
 14. **Error table** (W02 F[7], R[5], T03 R[4]): unexpected refutations are routed (exact code, else `*`) where the row applies
     to the role the refuting check judges: repair only to the artifact under verification (only a statement that disagrees
     with what it cites goes back to its producer; the target cannot be repaired through a submission), reject only to a blocking
-    check on it; request and unknown to any. A row that does not apply leaves the violation as delivered content and uses no
-    round. The primary refutation leads when its row applies, else the first routed one: repair keeps the violation and reports
-    `rounds_left`; when the requirement's rounds (the largest `max_rounds` of its repair rows) are used up the terminal is
-    incomplete `repair_exhausted`, the leading code and statement kept. Request is incomplete `awaiting_step` (no request record
-    in milestone 1); unknown keeps the violation unattributed with the code; reject keeps the violation and puts the item in
-    `rejected`. `errors` lists the repair, reject and request refutations (path into the submission for default subjects) and
-    the items not covered (`core.coverage.shortfall`, the contracts' interim code); unrouted violations are only in the partitions.
+    check on it; request and unknown to any. A row that does not apply leaves the refutation in `accepted` content and uses no
+    round. The primary refutation leads when its row applies, else the first routed one: repair keeps `fail` and reports
+    `rounds_left`; when the requirement's rounds (the largest `max_rounds` of its repair rows) are used up the verdict is
+    `inconc` (`repair_exhausted`), the leading code and statement kept. Request is `inconc` (`awaiting_step`); unknown keeps `unattributed` with the code; reject keeps `fail` and puts the item in `rejected`. `errors` lists the repair, reject and request refutations (path into the submission for default subjects) and the items not covered (`core.coverage.shortfall`, the contracts' interim code); unrouted refutations stay in the item results.
 15. **Rounds.** A round of a requirement is a distinct earlier submission of the run in which it had a repair-routed
     refutation, a whole-rejection error inside its statements, or (accepted submissions) an item not covered; `rounds_left` =
     rounds − used. Whole-rejection errors inside a requirement's statements carry its `rounds_left` (scenario 2).
@@ -238,19 +223,19 @@ Before schema diagnostics or any external read, the entry point scans the comple
     two or more letters: a dated alias, another version, a hosting prefix of one model), two families when both have words and
     share none, and cannot be told apart (independence unknown) when a name has no word. A shared generic word makes
     independence `not_independent`, never `independent`.
-20. **Claims.** Model statements: nature judgment, provenance declared, basis rank judgment, marks `semantics_unasserted` (V02
+20. **Claims.** Model statements: `epistemic: 'model_judgment'`, provenance declared, basis rank judgment, marks `semantics_unasserted` (V02
     R[1]), `no_reuse` when the item's slot record came without a context digest (W07 F[1]: written in one go; decision row 18
     (b)), source role the strongest role they cite (expected > subject > artifact under verification > ... > hint), grounds
     (canonical) plus pinned quotations, warrant model with the declared string, resolutions of location, grounds, quotations
     and commands, validity bound to the pack digest, the root, every cited digest, the context digest when it is a SHA-256, and
     the submission digest. Submitted cross-item entries are judgments; a declared fact keeps `unverified_submission` and
-    `data.declared_nature`. Hub facts: every outcome, support included, warrant `function` with `interpreter` or
+    `data.declared_epistemic`. Hub facts: every outcome, `pass` included, warrant `function` with `interpreter` or
     `<pack>.<check>@<version>` and `judge_not_author` (a boundary re-run is an independent ground, A04 R[2]), provenance
     projected, basis `rule_over_observation` or, for checks of the artifact under verification, `rule_over_claims` with
     `conditional_on_judgment` and the judgments it rests on in `validity.premises` (V03 R[6], A02 R[3]: the statement the
     outcome points at, else the item's slot lists, the carried record of a carried item, the cross-item entries for a check
-    over the run, the bound artifacts for a production result); an unknown outcome has nature `unknown`, no basis rank and no
-    premise (A02: not on the lattice); `discrimination_not_established` where the requirement asks for discriminating power
+    over the run, the bound artifacts for a production result); `inconc`/`error` rule outcomes keep `epistemic: 'verified'`, no basis rank and no
+    premise (A02: `statement.verdict` carries `'inconc' | 'error'`); `discrimination_not_established` where the requirement asks for discriminating power
     (V06 R[3]). Cross-item claims are bound to every item digest (V05 F[4]).
 21. **Carry-over** (C08 R[4]): offered only for a pack with item-level judgment slots, from a predecessor of the same pack
     content and root whose latest accepted result came from a submission, not across a handover, for items delivered in that
@@ -337,15 +322,15 @@ judging an item artifact that was never submitted.
 Pack audit (read only; no pack changes in this task):
 
 - `defect-to-case`: `checkDraftShape`, `checkCommandsRefutation` and `checkGroundedReading` explicitly turn null slots
-  into “已声明跳过”的 support; `checkDuplicate` supports zero drafts. The engine no longer calls these paths for a skipped
+  into “已声明跳过”的 `pass`; `checkDuplicate` passes zero drafts. The engine no longer calls these paths for a skipped
   or omitted item. The direct-call compatibility branches remain in the pack.
-- `case-review`: `findings_sources` returns missing_input for absent slots; that extra check claim is no longer made.
-- `case-review-verify`: `dispositionsCheck` returns missing_input for absent slots. Its **run-level** `verdictCheck`
-  depends on all targets' draft findings to reject PASS with undisposed findings on skipped items. Metadata is retained
+- `case-review`: `findings_sources` returns `missing_input` (`inconc`) for absent slots; that extra check claim is no longer made.
+- `case-review-verify`: `dispositionsCheck` returns `missing_input` (`inconc`) for absent slots. Its **run-level** `verdictCheck`
+  depends on all targets' draft findings to fail PASS with undisposed findings on skipped items. Metadata is retained
   for this real final check; the engine must not discard those targets from its coverage calculation.
-- `case-compile`: its item artifact checks can refute missing plan data or fail plan generation on null slots. Those
+- `case-compile`: its item artifact checks can fail missing plan data or fail plan generation on null slots. Those
   checks no longer run for absent artifacts. Catalog/quote checks in these packs likewise no longer produce empty-list
-  support facts for such items.
+  `pass` facts for such items.
 
 `empty-slots.test.ts` checks actual invocation counts, target facts, empty artifact claim lists, both incomplete layers,
 partitions, coverage bookkeeping and the next submission's remaining real repair budget. It covers item/run checks,
@@ -372,13 +357,13 @@ what is wired to it:
   listing and a frozen run cannot disagree. A dispatch row's written count wins over the requirement and the class
   (V07 R[5]); `dispatchCountOf` takes the smallest count among the rows that release the requirement.
 - **Aggregation** (`dispatch-results.ts`): every job of an item is one round, in journal order, and the policy frozen with
-  the run aggregates them. A round whose terminal is settled (pass, or fail with a code) is judged against the
-  requirement's expectation by the same `meets` the status uses; an unsettled round has no judgment. The dynamic layer
-  then carries `rounds`, `distribution {count, by_terminal}`, `intermittent` and one `observation` sentence, and the
-  aggregate's terminal, code and missing fact. Rounds that never ran stay in the denominator and are named as missing,
+  the run aggregates them. A round whose verdict is settled (`pass`, or `fail` with a code) is judged against the
+  requirement's expectation by the same `meets` the disposition uses; an unsettled round has no judgment. The dynamic layer
+  then carries `rounds`, `distribution {count, by_verdict}`, `intermittent` and one `observation` sentence, and the
+  aggregate's verdict, code and missing fact. Rounds that never ran stay in the denominator and are named as missing,
   with the rerun-these-rounds exit (V07 R[0]–R[3]); a determined mix of meeting and missing rounds is `intermittent`, an
   observation and never an attribution (V04 R[0]). A run stored before the field existed aggregates its one round as 1/1.
-- **Display** (`hub/server/claims.ts`): `terminalLabel` puts the observed distribution beside the dynamic terminal
+- **Display** (`hub/server/claims.ts`): `terminalLabel` puts the observed distribution beside the dynamic verdict
   (display rule 16), e.g. `通过（3/3 次未见失败）`.
 
 Per-round dispatch lives in `hub/dispatch`. One `job dispatch` is one job and, in that command, runs every frozen round
@@ -387,10 +372,10 @@ succeeds at most once. A round above the frozen count or the effect row's `repet
 boundary. `first_pass` stops when a round meets the expectation; the rounds that did not run are not effects, stay in
 the denominator, and the observation says which round passed and how many remain. `fresh_context` takes a new gateway
 lease and session for each round. `baseline_first` repeats the environment check and the per-device read-only probe in
-that round's lease; a miss is `not_run` with `integrity_unproven`, not a failure. The window starts when the first
+that round's lease; a miss is `none` (`no_check`) with `integrity_unproven`, not a failure. The window starts when the first
 round's intent is written; a round that would start outside it is not dispatched and stays in the denominator as
-`not_run` / `budget_exhausted`. A gateway result with `complete=false` is `no_verdict` once the status has ended, and
-`incomplete` (still pending, exit is wait or reconcile) when the status never ends. `job resume` only reconciles rounds
+`inconc` / `budget_exhausted`. A gateway result with `complete=false` is `unresolved` once the status has ended, and
+`pending` (exit is wait or reconcile) when the status never ends. `job resume` only reconciles rounds
 already started. `job status` lists each round. A single-round dispatch keeps the one-submit key `dispatch.bytes:<S>:<attempt>`.
 
 The projection's `rounds` array is what aggregation reads, so one job's rounds are not collapsed into a single round.
@@ -489,7 +474,7 @@ read; results, run records and production results over the record limit; queries
 
 ### 生产投影的确定说明
 
-只有显式标记 nature=fact、verdict=support 的组会升格，且每条 grounds 都按本次运行的读取范围核验。说明对象只接收 nature、verdict、message、grounds 和可选 data；considered、details、view 等附加元数据必须显式放在 data 内，不静默丢弃额外键。message 和 grounds 分别进入主张文字和根据，data 原样进入 statement.data。pointer 保留 /groups/<序号> 以回读冻结输出；投影输出不合格的拒绝不伪造调用参数 path，而在消息和包维护人的修正动作中说明位置与规则。
+只有显式标记 epistemic=verified、verdict=pass 的组会升格，且每条 grounds 都按本次运行的读取范围核验。说明对象只接收 epistemic、verdict、message、grounds 和可选 data；considered、details、view 等附加元数据必须显式放在 data 内，不静默丢弃额外键。message 和 grounds 分别进入主张文字和根据，data 原样进入 statement.data。pointer 保留 /groups/<序号> 以回读冻结输出；投影输出不合格的拒绝不伪造调用参数 path，而在消息和包维护人的修正动作中说明位置与规则。
 
 投影说明统一是 cross_item 的提示用途事实，没有 requirement，不参与要求项满足或分区计数。Claim 不承载检查 tier，构造时也不传这个无效字段；回答按上述结构化位置和函数凭据标出“投影说明（提示，不参与要求项）”，不把它和条目检查事实混为同一用途，也不改变根据等级。
 
@@ -1159,3 +1144,7 @@ T9（2026-11-16）：startFresh 已确认前序对调用者可见后，输入绑
 ## A run that builds a knowledge base (goal page step 08 kind 12)
 
 A workflow that declares `knowledge_flow: { slot }` in `workflow.json` is a production run (its requirements are all facts), so `startFresh` computes the accepted result itself. When that result is accepted, `registerKnowledgeFlow` (in `start.ts`) reads the one JSON document bound to the slot as the function reads it and hands it to `knowledge.flows.acceptManifest(runner, document)`, before the run record is stored: a refusal of the knowledge package is the refusal of the start and leaves no run behind, and a repeat of a start with the same `client_key` is answered from the stored run and builds nothing again. The runner is the caller; the document cannot name another maintainer. `StartRunDetail.notices` carries what the Hub did, in words, to the server, which answers with it instead of the verdict on items (nothing here is a case to verify). A neutral `SOURCE_UNAVAILABLE` of the knowledge package keeps its real cause in the administrator's call log only. The notices are not stored in the run record.
+
+## Packs and records of the older vocabulary (decision 206, model 97)
+
+The records of a run, its results and its journal that an older Hub stored are read in the current vocabulary by the record store (see `hub/records/README.md`); the engine sees only current values, and `result-summary.ts` reads a summary record only when it has the current shape and works the summary out again from the result otherwise. A pack version published before model 97 is not converted: `old-pack.ts` finds, by position, the retired words in the samples (`expect[].verdict`) of a pack that has check functions (its functions answer in the words it was written in) and in the range tables (`threshold.empty`) that its checks read, and `start_run` refuses a new run on it and `submit_result` refuses a result for a run locked to it, naming `pack@version` and saying the administrator must load its new version (`SUBMISSION_SCHEMA_VIOLATION`, path `/pack` or `/run`); a version whose declarations no longer parse for the same reason (an `expected.overrides[].outcome` of `refute` in its requirements) is named by the registry (`hub/runs/packs/registry.ts`, `declarations`, which also tells the admin log) and mapped to the same refusal, and the pack listing (`createWorkflowStore`) goes on without it. A pack whose checks are core interpreters only works as it did, whatever its samples say: the frozen packs of the upgrade tests are of that kind. A check function of such a pack that answers in the retired words is named as one by `hub/rules/check.ts`. Reading a run locked to such a pack is not refused.

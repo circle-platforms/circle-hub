@@ -33,11 +33,11 @@ test('a supplied manual must be unique and on the selected version line', () => 
 });
 test('only the configured field of this defect or the bound manual may supply quotations', () => {
   for (const reference of [`src:${defect}/json@1/p/fields/repair_notes`, `src:${defect}/json@1/p/fields/repair_notes:0-6`, `src:${manual}/markdown@1/s/synthetic`, `src:${manual}`]) {
-    assert.equal(checkQuoteSources({ subject: subject(reference) })[0].verdict, 'support', reference);
+    assert.equal(checkQuoteSources({ subject: subject(reference) })[0].verdict, 'pass', reference);
   }
   for (const reference of [`src:${defect}/json@1/p/fields/steps`, `src:${defect}/json@1/p/title`, `src:${defect}`, `src:${defect}/json@1/p/fields/repair_notes/other`, `src:${'d'.repeat(64)}/json@1/p/fields/repair_notes`, `tree:${context.root}/manual`, `rec:${defect}#/fields/repair_notes`]) {
     const out = checkQuoteSources({ subject: subject(reference) });
-    assert.equal(out[0].verdict, 'refute', reference); assert.equal(out[0].tier, 'blocking');
+    assert.equal(out[0].verdict, 'fail', reference); assert.equal(out[0].tier, 'blocking');
     assert.equal(out[0].code, 'defect-to-case.quote_source_forbidden'); assert.match(out[0].statement, /修正/);
   }
 });
@@ -46,14 +46,14 @@ test('a non-empty fix_notes comment is quotable when the configured field is abs
   const out = projected(model); assert.ok(!('error' in out));
   assert.deepEqual(out.items[0].fields.allowed_quote_sources, { defect, fix_field: null, fix_notes: [0], manual });
   const input = { item: { id: '910001', fields: out.items[0].fields }, slots: { cases: [{ data: { expected: [{ text: '合成', quote: { reference: `src:${defect}/json@1/p/fix_notes/0/comment`, text: '合成' } }] } }] } };
-  assert.equal(checkQuoteSources({ subject: quoteSubject(input) })[0].verdict, 'support');
+  assert.equal(checkQuoteSources({ subject: quoteSubject(input) })[0].verdict, 'pass');
   const other = { item: { id: '910001', fields: out.items[0].fields }, slots: { cases: [{ data: { expected: [{ text: '合成', quote: { reference: `src:${defect}/json@1/p/fix_notes/1/comment`, text: '合成' } }] } }] } };
-  assert.equal(checkQuoteSources({ subject: quoteSubject(other) })[0].verdict, 'refute');
+  assert.equal(checkQuoteSources({ subject: quoteSubject(other) })[0].verdict, 'fail');
   const neither = projected({ id: '910001', title: '合成缺陷', fields: { fix: '不能兜底' } });
   assert.ok('error' in neither); assert.match(neither.error.fix, /settings\.bug_fix_actions/);
 });
 test('field names with escaped path characters are matched as one exact selector segment', () => {
   const out = projected({ ...bug, fix_field: 'repair/notes', fields: { 'repair/notes': '合成修复说明' } }); assert.ok(!('error' in out));
   const input = { item: { id: '910001', fields: out.items[0].fields }, slots: { cases: [{ data: { expected: [{ text: '合成', quote: { reference: `src:${defect}/json@1/p/fields/repair%2Fnotes`, text: '合成' } }] } }] } };
-  assert.equal(checkQuoteSources({ subject: quoteSubject(input) })[0].verdict, 'support');
+  assert.equal(checkQuoteSources({ subject: quoteSubject(input) })[0].verdict, 'pass');
 });

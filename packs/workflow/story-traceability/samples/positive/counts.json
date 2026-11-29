@@ -1,5 +1,5 @@
 {
-  "id": "counts_support",
+  "id": "counts_pass",
   "source": "author",
   "check": "counts",
   "note": "合成完整性样例",
@@ -32,7 +32,7 @@
               "case": "c1",
               "title": "用例 c1",
               "document": "24001",
-              "reference": "tree:67e914f22d224053b4e7f968c09058ac4cd4bf88e25abce867dbcb03e15f4591/cases/8ba4c888fc1a@8ba4c888fc1afb81e7325d25d2d2d2188adbb032475f32d83751de87e3e32f5e",
+              "reference": "tree:4f5129fe55f5fcf3d27af34d5233b940bc4f8a20db92862bbd733f95ec9e6794/cases/8ba4c888fc1a@8ba4c888fc1afb81e7325d25d2d2d2188adbb032475f32d83751de87e3e32f5e",
               "stories": [
                 "21"
               ]
@@ -51,10 +51,10 @@
         {
           "product": "famx",
           "build": "Rel_FAMX_10_6_1_57",
-          "root": "67e914f22d224053b4e7f968c09058ac4cd4bf88e25abce867dbcb03e15f4591",
+          "root": "4f5129fe55f5fcf3d27af34d5233b940bc4f8a20db92862bbd733f95ec9e6794",
           "scope": "declared",
           "view": {
-            "source": "src:0527d3cf47b27d3d7ab651a5bce0ea37c017ae627f6f1cf6dccb7b38f5748468",
+            "source": "src:3acdd57bd1eb8a8c2b00a268c4cbfe0067894cbfac56acbbb6726a74c2e29982",
             "truncated": false,
             "skipped": 0,
             "missing": 0,
@@ -72,7 +72,7 @@
   },
   "expect": [
     {
-      "verdict": "support",
+      "verdict": "pass",
       "tier": "advisory"
     }
   ]

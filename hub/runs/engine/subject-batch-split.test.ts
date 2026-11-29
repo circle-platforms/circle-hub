@@ -48,7 +48,7 @@ test('a subject batch too large for one answer is halved, not left to one sandbo
       return child;
     }) as typeof originalSpawn;
     syncBuiltinESMExports();
-    const answer = await h.service.submitResult(h.alice, { run: started.run.run, model: 'synthetic-model', items: started.run.items.map((item) => ({ item: item.id, handling: 'handled', slots: {} })), cross_item: [{ nature: 'judgment', statement: '一般', grounds: [], code: 'draft_level', rank: 'P4' }] }, h.call());
+    const answer = await h.service.submitResult(h.alice, { run: started.run.run, model: 'synthetic-model', items: started.run.items.map((item) => ({ item: item.id, handling: 'handled', slots: {} })), cross_item: [{ epistemic: 'model_judgment', statement: '一般', grounds: [], code: 'draft_level', rank: 'P4' }] }, h.call());
     assert.equal(answer.acceptance, 'accepted', JSON.stringify(answer.errors ?? []).slice(0, 400));
     assert.equal(sizes.length, 3, `one batch of four that is too large, then two batches of two: ${JSON.stringify(sizes)}`);
   } finally {

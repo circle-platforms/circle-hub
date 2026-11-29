@@ -17,16 +17,16 @@ function compare(indexed: string, draftTitle: string) {
 test('titles of any length or spelling are display only for the same structure', () => {
   const title = '合成标题'.repeat(23);
   const shown = displayTitle(title);
-  assert.equal(compare(title, shown).outcomes[0].verdict, 'refute');
-  assert.equal(compare(title, shown.slice(0, 40)).outcomes[0].verdict, 'refute');
+  assert.equal(compare(title, shown).outcomes[0].verdict, 'fail');
+  assert.equal(compare(title, shown.slice(0, 40)).outcomes[0].verdict, 'fail');
   // No folding: a case-insensitive or spacing-variant spelling of the same title is not a duplicate (10-24 rule).
-  assert.equal(compare('Show Health', 'show health').outcomes[0].verdict, 'refute');
-  assert.equal(compare('Show  Health', 'Show Health').outcomes[0].verdict, 'refute');
+  assert.equal(compare('Show Health', 'show health').outcomes[0].verdict, 'fail');
+  assert.equal(compare('Show  Health', 'Show Health').outcomes[0].verdict, 'fail');
 });
 test('the held title stays well-formed display text', () => {
   const title = 'a'.repeat(79) + '😀' + 'Full tail';
   const result = compare(title, displayTitle(title));
-  assert.equal(result.outcomes[0].verdict, 'refute');
+  assert.equal(result.outcomes[0].verdict, 'fail');
   const held = Object.values(result.compact.by_commands)[0][0];
   assert.equal(held.title.isWellFormed(), true);
 });

@@ -34,11 +34,11 @@ const document = JSON.parse(fixtureText('review-150.km.json'));
 
 function originalJudgmentView(result: ReturnType<typeof resultOf>): ReturnType<typeof resultOf> {
   // A4 #13 adds two mechanical facts; expect them separately while retaining the original model-judgment fixture view.
-  assert.deepEqual(result.cross_item.filter((c) => c.qualifier.nature === 'fact').map((c) => [c.requirement, c.statement.code, c.statement.rank, c.qualifier.nature]), [
-    ['level', undefined, undefined, 'fact'],
-    ['level', undefined, undefined, 'fact'],
+  assert.deepEqual(result.cross_item.filter((c) => c.qualifier.epistemic === 'verified').map((c) => [c.requirement, c.statement.code, c.statement.rank, c.qualifier.epistemic]), [
+    ['level', undefined, undefined, 'verified'],
+    ['level', undefined, undefined, 'verified'],
   ]);
-  return { ...result, cross_item: result.cross_item.filter((c) => c.qualifier.nature === 'judgment') };
+  return { ...result, cross_item: result.cross_item.filter((c) => c.qualifier.epistemic === 'model_judgment') };
 }
 
 describe('scenario 22: fact-requirement model independence', () => {
@@ -118,7 +118,7 @@ describe('scenario 22: fact-requirement model independence', () => {
     assert.equal(resultB.run, runB.run);
   });
 
-  test('fact requirements (literal and catalog) produce 100% identical terminals between Model A and Model B', () => {
+  test('fact requirements (literal and catalog) produce 100% identical verdicts between Model A and Model B', () => {
     assert.ok(resultA);
     assert.ok(resultB);
 
@@ -134,9 +134,9 @@ describe('scenario 22: fact-requirement model independence', () => {
       const staticLitB = litB.layers.find((l) => l.layer === 'static')!;
 
       assert.equal(
-        staticLitA.terminal,
-        staticLitB.terminal,
-        `literal terminal mismatch for item ${idA}: Model A=${staticLitA.terminal}, Model B=${staticLitB.terminal}`,
+        staticLitA.verdict,
+        staticLitB.verdict,
+        `literal verdict mismatch for item ${idA}: Model A=${staticLitA.verdict}, Model B=${staticLitB.verdict}`,
       );
       assert.equal(
         staticLitA.code,
@@ -156,9 +156,9 @@ describe('scenario 22: fact-requirement model independence', () => {
       const staticCatB = catB.layers.find((l) => l.layer === 'static')!;
 
       assert.equal(
-        staticCatA.terminal,
-        staticCatB.terminal,
-        `catalog terminal mismatch for item ${idA}`,
+        staticCatA.verdict,
+        staticCatB.verdict,
+        `catalog verdict mismatch for item ${idA}`,
       );
       assert.equal(
         staticCatA.reason,

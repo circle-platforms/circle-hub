@@ -11,12 +11,12 @@ import { readWorkbook } from './workbook.ts';
 import { subjectOf } from './test-support.ts';
 test('merged integer keyword durations stay ordinary values on a command method', () => {
   const value = extraParameterForMerge();
-  assert.equal(checkContractShape(subjectOf(value.recipe.slots, value.raw))[0].verdict, 'support');
+  assert.equal(checkContractShape(subjectOf(value.recipe.slots, value.raw))[0].verdict, 'pass');
   const bytes = generateWorkbook(value.recipe); assert.equal(readWorkbook(coreModel(bytes), value.recipe).ok, true);
 });
 test('merged generator rejects assertion values which runtime cannot satisfy', () => {
   for (const text of ['=bad', '{}', 'first\nsecond']) { const recipe = generationFixture(); recipe.slots.expects[0].text = text; recipe.slots.expects[0].quote.text = text; assert.throws(() => generateWorkbook(recipe), GenerationError); }
 });
 test('decision 35 permits other device interfaces in workbook-bound plans', () => {
-  assert.equal(checkAddresses(addressInput('192.0.2.1'))[0].verdict,'support');
+  assert.equal(checkAddresses(addressInput('192.0.2.1'))[0].verdict,'pass');
 });

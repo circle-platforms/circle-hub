@@ -12,11 +12,14 @@ const CODE='case-compile.author_step_unreferenced';
 const SOURCE='src:'+'a'.repeat(64),RECEIPT='rec:'+'9'.repeat(64),CASE_ID='980000000000044789';
 const atom=(id:string,kind:string,text:string,node:string)=>({id,kind,quote_ref:SOURCE+'/kityminder@1/n/'+node,span:[0,[...text].length],text});
 const record=(extra:Array<Record<string,unknown>>=[])=>({
- case:{id:CASE_ID,node:'n/1',source_ref:SOURCE},
- contract:{intent:{text:'配置组件健康检查间隔'}},
- atoms:[atom('a1','intent','配置组件健康检查间隔','i1'),atom('a2','action','HA 已配置','s2'),atom('a3','action','配置组件健康检查间隔 60','s3'),{id:'a4',kind:'expectation',quote_ref:QUOTE.reference,span:[0,6],text:QUOTE.text},...extra],
- expectation_slots:[{slot:'e1',atom:'a4',evidence:[],knowledge_location:'has_verification_knowledge',proposal:null}],
- ledgers:{original:[],adapted:[],concretizations:[],rebindings:[]},
+ schema:'recompose-record@2',
+ test_case_identifier:{id:CASE_ID,node:'n/1',source_ref:SOURCE},
+ test_objective:{text:'配置组件健康检查间隔',quote_ref:SOURCE+'/kityminder@1/n/i1',verbatim:true},
+ traceability:{source_atoms:[atom('a1','intent','配置组件健康检查间隔','i1'),atom('a2','action','HA 已配置','s2'),atom('a3','action','配置组件健康检查间隔 60','s3'),{id:'a4',kind:'expectation',quote_ref:QUOTE.reference,span:[0,6],text:QUOTE.text},...extra]},
+ expected_results:{statement:{text:QUOTE.text,quote_ref:QUOTE.reference,verbatim:true},method:null,slots:[{slot_id:'e1',atom_id:'a4',evidence_refs:[],knowledge_location:'has_verification_knowledge',proposal:null}]},
+ preconditions:[],
+ test_inputs:{actions:[]},
+ open_issues:[],
 });
 const proof=(rec:Record<string,unknown>=record())=>({receipt:RECEIPT,run:'run_synthetic_recompose',source:SOURCE,conditional_on_judgment:true,record:rec});
 const frozen=(fields:Record<string,unknown>)=>frozenRun({run:'run_synthetic_plan',groups:[baseGroup.group],sources:baseGroup.sources,items:[{id:'doc:case-1',label:'合成用例',location:QUOTE.reference,fields}],root:(COMMAND_CATALOG as {root:string}).root,command_policy:(COMMAND_CATALOG as {policy:unknown}).policy,extra:{pack:'case-compile@3.21.6'}});
@@ -42,12 +45,12 @@ test('an action no step names is refused with its id and text, the steps that do
  assert.equal(result.ok,false);
  const problems=own(result);assert.equal(problems.length,1,JSON.stringify(result.problems));
  const problem=problems[0]!;
- assert.equal(problem.verdict,'refute');assert.equal(problem.pointer,'/steps');
+ assert.equal(problem.verdict,'fail');assert.equal(problem.pointer,'/steps');
  has(problem.message,
   '作者步骤 a2','"HA 已配置"','没有任何计划步骤声明实现它','author_step_refs',
   '/slots/plan/0/data/steps/<序号>/author_step_refs',
   '计划共 3 步','"a3"：第 1 步','没写的是第 2、3 步',
-  '允许：a2、a3','/fields/recomposition/record/atoms',
+  '允许：a2、a3','/fields/recomposition/record/traceability/source_atoms',
   '下一步','在实现它的步骤的 author_step_refs 里加上 "a2"','补上实现它的步骤','最终回复','主代理');
  assert.ok(!problem.message.includes('作者步骤 a3'),'the covered action is not named as a gap: '+problem.message);
  assert.equal(result.hub_checks!.find(entry=>entry.check==='author_step_coverage')!.problems,1);
@@ -77,7 +80,7 @@ test('the intent and the expectation of the record are not author steps: an id n
 });
 
 test('a case whose record holds no authored action, or no record at all, has nothing to cover',()=>{
- const noAction=record();noAction.atoms=noAction.atoms.filter(entry=>entry.kind!=='action');
+ const noAction=record();noAction.traceability.source_atoms=noAction.traceability.source_atoms.filter(entry=>entry.kind!=='action');
  assert.equal(own(check(flat([undefined,undefined,undefined]),{recomposition:proof(noAction)})).length,0);
  const withoutRecord=flat([undefined,undefined,undefined]);delete (withoutRecord.slots as any).plan[0].data.recomposition;
  const result=check(withoutRecord,{});
@@ -94,7 +97,7 @@ function blockRun(rec:Record<string,unknown>){
  return {f,objects:cg.objects,run:frozenRun({run:'run_synthetic_plan',groups:[cg.group],sources:cg.sources,items:[{id:'synthetic-case',label:'合成取格用例',location:f.fields.expected_nodes[0].reference,fields:{...f.fields,recomposition:proof(rec)}}],root:f.catalog.root,command_policy:f.catalog.policy,extra:{pack:'case-compile@3.21.6'}})};
 }
 const blockItem=(data:unknown)=>({item:'synthetic-case',handling:'handled',slots:{plan:[{text:'合成块计划',quotes:[QUOTE],data}]}});
-const blockRecord=()=>{const rec=record();rec.atoms=rec.atoms.map(entry=>entry.id==='a4'?{...entry,quote_ref:cellFixture().fields.expected_nodes[0].reference,text:cellFixture().fields.expected_nodes[0].text}:entry);return rec;};
+const blockRecord=()=>{const rec=record();rec.traceability.source_atoms=rec.traceability.source_atoms.map(entry=>entry.id==='a4'?{...entry,quote_ref:cellFixture().fields.expected_nodes[0].reference,text:cellFixture().fields.expected_nodes[0].text}:entry);return rec;};
 const withRefs=(refs:Array<string[]|undefined>)=>{const data=cellPlan() as unknown as Record<string,any>;refs.forEach((ids,index)=>{if(ids!==undefined)data.blocks[index].author_step_refs=ids;});return data;};
 
 test('a block plan is judged on its blocks: an action no block names is refused at /blocks with the block ids',()=>{
@@ -102,7 +105,7 @@ test('a block plan is judged on its blocks: an action no block names is refused 
  const data=withRefs([['a3'],undefined]);
  const result=checkPlanObject('plan.json',blockItem(data),run,lockedTreeOf(f.catalog),undefined,undefined,objects);
  const problems=own(result);assert.equal(problems.length,1,JSON.stringify(result.problems));
- assert.equal(problems[0]!.verdict,'refute');assert.equal(problems[0]!.pointer,'/blocks');
+ assert.equal(problems[0]!.verdict,'fail');assert.equal(problems[0]!.pointer,'/blocks');
  has(problems[0]!.message,'作者步骤 a2','"HA 已配置"','没有任何计划块声明实现它','/slots/plan/0/data/blocks/<序号>/author_step_refs',`计划共 ${data.blocks.length} 块`,'"a3"：第 1 块','允许：a2、a3','在实现它的块的 author_step_refs 里加上 "a2"');
 });
 

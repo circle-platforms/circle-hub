@@ -16,7 +16,7 @@ EOF
 手工长等待时**必须用 `background` 启动、不给 `timeout`**（前台限 600 秒，到点未完写 AIP-151 长运行摘要并以 `sysexits` 重试码退出、不落盘，同一命令重试继续等）。结束后按答复推进：全过组交付（第 5 节），未过或报告不完整在分析后跑 `pipeline.ts rework`（第 2、4 节）。
 
 - `outcome=not_dispatched` 不算一轮上机；读 `missing_facts` 与 `next_action`（确定性排队未发由工作流用 `submit-plans.ts` 自动原样重交至多 1 次，不重跑合并工具；过期/缺预订/残留/无权限等直接带事实与清理核对停下）。
-- 某步异常中止整本工作簿时，工具把未开跑的后续条目记为 `verdict: "not_run"`、`not_executed`（含 `aborted_by` 与步骤号），作业记 `aborted`（`by`、步骤号与 `next_action`）；未声明规则时保留“未知”，不凭字样自判。
+- 某步异常中止整本工作簿时，工具把未开跑的后续条目记为 `verdict: "none"`、`not_executed`（含 `aborted_by` 与步骤号），作业记 `aborted`（`by`、步骤号与 `next_action`）；未声明规则时保留“未知”，不凭字样自判。
 - 设备输出命中执行器失败原话而期望未核对到这一行时，交付复核保持“未知”并按摘要合并去重；机器字段不逐字转述给使用者。
 
 ## 2. 失败分析

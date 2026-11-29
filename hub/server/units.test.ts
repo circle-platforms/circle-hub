@@ -9,10 +9,10 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import { DISPLAY_ORDER } from '../../contracts/generated/protocol.ts';
-import { DYNAMIC_TERMINAL, PARTITION, STATIC_TERMINAL } from '../../contracts/generated/vocabulary.ts';
+import { DELIVERY_DISPOSITION, VERDICT } from '../../contracts/generated/vocabulary.ts';
 import { accepted } from '../../contracts/src/fixtures.ts';
 import { ListTaskPacksInput, StartRunInput } from '../../contracts/src/tools.ts';
-import { LayerResult, ValidationResult, isUnknownTerminal, type Partitions } from '../../contracts/src/validation.ts';
+import { LayerResult, ValidationResult, isUnknownVerdict, type DeliveryDispositions } from '../../contracts/src/validation.ts';
 import { VIEW_SYSTEM } from '../knowledge/api.ts';
 import { SandboxError } from '../rules/api.ts';
 
@@ -173,8 +173,8 @@ test('claims are shown in DISPLAY_ORDER; unknown terminals have their own symbol
     item: 'doc-1:n7',
     requirement: 'catalog',
     pointer: '/items/0/slots/findings/0',
-    statement: { text: '参数超出范围', verdict: 'refute' as const, code: 'core.catalog.param_out_of_range' },
-    qualifier: { nature: 'fact' as const, provenance: 'projected' as const, basis_rank: 'rule_over_observation' as const, source_role: 'expected' as const, marks: ['partial' as const] },
+    statement: { text: '参数超出范围', verdict: 'fail' as const, code: 'core.catalog.param_out_of_range' },
+    qualifier: { epistemic: 'verified' as const, provenance: 'projected' as const, basis_rank: 'rule_over_observation' as const, source_role: 'expected' as const, marks: ['partial' as const] },
     grounds: [`tree:${'a'.repeat(64)}/catalog`],
     warrant: { producer: 'function' as const, id: 'catalog@1' },
     resolution: 'resolved' as const,
@@ -182,41 +182,41 @@ test('claims are shown in DISPLAY_ORDER; unknown terminals have their own symbol
   };
   const fields = claimFields(claim);
   assert.deepEqual(fields.map(([label]) => label), [...DISPLAY_ORDER]);
-  assert.match(fields[1][1], /参数超出范围，反驳，core\.catalog\.param_out_of_range/);
-  assert.equal(fields[2][1], '事实，观察上的规则');
-  for (const terminal of STATIC_TERMINAL) {
-    const layer = LayerResult.parse({ layer: 'static', terminal, ...(terminal === 'violation' ? { code: 'x' } : {}), ...(['unchecked', 'incomplete'].includes(terminal) ? { reason: 'no_check', missing:'合成观察尚未提供',exit:{action:'request',request_kind:'repair',audience:{user:'usr_00000000000000000000000001'},due:'2026-10-25T00:00:00.000Z'} } : {}) });
+  assert.match(fields[1][1], /参数超出范围，不通过，core\.catalog\.param_out_of_range/);
+  assert.equal(fields[2][1], '已验证，观察上的规则');
+  for (const verdict of VERDICT) {
+    const layer = LayerResult.parse({ layer: 'static', verdict, ...(verdict === 'fail' ? { code: 'x' } : {}), ...(['inconc', 'error'].includes(verdict) ? { reason: 'no_check', missing:'合成观察尚未提供',exit:{action:'request',request_kind:'repair',audience:{user:'usr_00000000000000000000000001'},due:'2026-10-25T00:00:00.000Z'} } : {}) });
     const symbol = terminalSymbol(layer);
-    if (isUnknownTerminal(layer)) assert.equal(symbol, SYMBOL.unknown, terminal);
-    else assert.notEqual(symbol, SYMBOL.unknown, terminal);
+    if (isUnknownVerdict(layer)) assert.equal(symbol, SYMBOL.unknown, verdict);
+    else assert.notEqual(symbol, SYMBOL.unknown, verdict);
     assert.match(terminalText(layer), /^.\s静态：/);
   }
-  for (const terminal of DYNAMIC_TERMINAL) {
-    const layer = LayerResult.parse({ layer: 'dynamic', terminal, ...(terminal === 'fail' ? { code: 'x' } : {}), ...(['no_verdict', 'not_run', 'incomplete'].includes(terminal) ? { reason: 'no_check', missing:'合成观察尚未提供',exit:{action:'request',request_kind:'repair',audience:{user:'usr_00000000000000000000000001'},due:'2026-10-25T00:00:00.000Z'} } : {}) });
+  for (const verdict of VERDICT) {
+    const layer = LayerResult.parse({ layer: 'dynamic', verdict, ...(verdict === 'fail' ? { code: 'x' } : {}), ...(['inconc', 'error'].includes(verdict) ? { reason: 'no_check', missing:'合成观察尚未提供',exit:{action:'request',request_kind:'repair',audience:{user:'usr_00000000000000000000000001'},due:'2026-10-25T00:00:00.000Z'} } : {}) });
     const symbol = terminalSymbol(layer);
     // A layer that never ran is unknown with a mark of its own; the question mark is for a look that reached no conclusion (issue 241).
-    if (terminal === 'not_run') assert.equal(symbol, SYMBOL.not_run, terminal);
-    else if (isUnknownTerminal(layer)) assert.equal(symbol, SYMBOL.unknown, terminal);
-    else assert.ok(symbol !== SYMBOL.unknown && symbol !== SYMBOL.not_run, terminal);
-    if (terminal === 'not_run' || terminal === 'no_verdict') assert.ok(symbol !== SYMBOL.pass && symbol !== SYMBOL.failure);
-    if (terminal === 'not_run') assert.equal(terminalKind(layer), 'unknown', 'its colour is the unknown\'s');
+    if (verdict === 'none') assert.equal(symbol, SYMBOL.not_run, verdict);
+    else if (isUnknownVerdict(layer)) assert.equal(symbol, SYMBOL.unknown, verdict);
+    else assert.ok(symbol !== SYMBOL.unknown && symbol !== SYMBOL.not_run, verdict);
+    if (verdict === 'none' || verdict === 'inconc' || verdict === 'error') assert.ok(symbol !== SYMBOL.pass && symbol !== SYMBOL.failure);
+    if (verdict === 'none') assert.equal(terminalKind(layer), 'unknown', 'its colour is the unknown\'s');
   }
 });
 
 test('the counts line names every partition in vocabulary order and the unknown count', () => {
-  const empty = Object.fromEntries(PARTITION.map((p) => [p, []])) as unknown as Partitions;
-  assert.equal(countsLine('accepted', empty), '回执：已受理；分区：已交付 0，已拒收 0，已隔离 0，未完成 0；未知 0');
+  const empty = Object.fromEntries(DELIVERY_DISPOSITION.map((p) => [p, []])) as unknown as DeliveryDispositions;
+  assert.equal(countsLine('accepted', empty), '回执：已受理；交付处置：已采纳 0，已拒收 0，已隔离 0，待完成 0；未知 0');
   assert.equal(countsLine('not_accepted', undefined), '回执：未受理；没有分区（未受理的提交不分区）');
 });
 
 test('the counts line tells a declared skip from an item the submission did not cover', () => {
   const { partitions } = ValidationResult.parse(accepted);
   const line = countsLine('accepted', partitions);
-  assert.match(line, /未完成 1（模型声明跳过 1）/);
-  assert.doesNotMatch(line, /已交付 2（/, 'a partition whose items carry no reason shows none');
+  assert.match(line, /待完成 1（模型声明跳过 1）/);
+  assert.doesNotMatch(line, /已采纳 2（/, 'a partition whose items carry no reason shows none');
   const mixed = structuredClone(partitions);
-  mixed.incomplete.push({ ...mixed.incomplete[0], item: 'doc-1:n10', reason: 'not_covered' });
-  assert.match(countsLine('accepted', mixed), /未完成 2（模型声明跳过 1，提交未覆盖 1）/);
+  mixed.pending.push({ ...mixed.pending[0], item: 'doc-1:n10', reason: 'not_covered' });
+  assert.match(countsLine('accepted', mixed), /待完成 2（模型声明跳过 1，提交未覆盖 1）/);
 });
 
 test('schema issues become protocol errors with JSON Pointers; an unknown key points at the key', () => {
@@ -294,10 +294,10 @@ test('the body budget takes what fits and gives everything back on release', () 
 });
 
 test('the item cell of a layer: the conjunction terminal first, then the other non-pass values in vocabulary order', () => {
-  assert.equal(cellText('static', { terminal: 'pass', counts: {} }), '✓ 静态：通过');
-  assert.equal(cellText('static', { terminal: 'unchecked', counts: { judgment: 1, unchecked: 2 } }), '？ 静态：未核对（未核对 2，判断 1）');
-  assert.equal(cellText('static', { terminal: 'violation', counts: { unchecked: 1, violation: 1, incomplete: 1 } }), '✗ 静态：不通过（不通过 1，未核对 1，未完成 1）');
-  assert.equal(cellText('dynamic', { terminal: 'not_run', counts: { not_run: 3 } }), '○ 动态：未运行（未运行 3）');
+  assert.equal(cellText('static', { verdict: 'pass', counts: {} }), '✓ 静态：通过');
+  assert.equal(cellText('static', { verdict: 'inconc', counts: { inconc: 2, fail: 1 } }), '？ 静态：未知（未知 2，不通过 1）');
+  assert.equal(cellText('static', { verdict: 'fail', counts: { inconc: 1, fail: 1, error: 1 } }), '✗ 静态：不通过（不通过 1，未知 1，出错 1）');
+  assert.equal(cellText('dynamic', { verdict: 'none', counts: { none: 3 } }), '○ 动态：未触发（未触发 3）');
 });
 
 test('the run of a run-scoped record, by the runs engine\'s shapes; other kinds belong to no run', () => {
@@ -350,7 +350,7 @@ test('the Hub\'s own knowledge views are external object types to bind but no ex
 });
 
 test('historical transitional layers disclose unwritten exits without mutating the result', () => {
-  const legacy = { layer: 'static', terminal: 'unchecked', reason: 'missing_input' } as const;
+  const legacy = { layer: 'static', verdict: 'inconc', reason: 'missing_input' } as const;
   const before = JSON.stringify(legacy);
   assert.match(terminalText(legacy), /下一步处理安排未记录/);
   assert.equal(JSON.stringify(legacy), before);

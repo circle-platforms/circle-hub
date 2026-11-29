@@ -1,10 +1,10 @@
 // Recount the exported index, not the pack's compact buckets. Expected-result equality cannot be reconstructed from these entries.
 import { readFileSync } from 'node:fs';
-import { VERDICT, REASON,labelOf } from '../../../contracts/generated/vocabulary.ts';
+import { labelOf, type Reason } from '../../../contracts/generated/vocabulary.ts';
 import { locatedDrafts, object, parsedDraftCommands, decodeCommandXml } from './command-domains.ts';
 import { normalizeHead } from './regression-doc.ts';
-const [SUPPORT,REFUTE,UNKNOWN] = VERDICT;
-const INTEGRITY = REASON.find(v => v === 'integrity_unproven')!;
+const SUPPORT = 'pass', REFUTE = 'fail', UNKNOWN = 'inconc';
+const INTEGRITY: Reason = 'integrity_unproven';
 const normTitle = (s: string) => s.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
 const head = (s: string) => normalizeHead(s.startsWith('/commands/') ? s.slice(10).split('/').join(' ') : s);
 const setKey = (s: string[]) => JSON.stringify([...new Set(s.map(head).filter(Boolean))].sort());

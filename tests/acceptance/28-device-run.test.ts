@@ -113,7 +113,7 @@ async function plan(booked: string, index = 0, repair = false) {
     } finally { await new Promise<void>((resolve, reject) => scripted.close(e => e ? reject(e) : resolve())); }
   } else accepted = (await client.call('submit_result', sent)).out;
   assert.equal(accepted!.acceptance, 'accepted', JSON.stringify(accepted!.errors));
-  const requirements = accepted!.result!.partitions.delivered[0].requirements;
+  const requirements = accepted!.result!.partitions.accepted[0].requirements;
   assert.ok(requirements.filter(r => r.requirement !== 'workbook_verified').every(r => r.status === 'satisfied'), JSON.stringify(requirements));
   assert.notEqual(requirements.find(r => r.requirement === 'workbook_verified')!.status, 'satisfied');
   const recipe = satisfiedRecipe({ run: started, result: accepted!, submission: sent, contract: bytes(CONTRACT_DOC), profile: bytes(PROFILE_DOC), inventory: bytes(MANIFEST_DOC) });
@@ -416,12 +416,12 @@ describe('scenario 28: published documents to real Hub workbook dispatch and rel
         manifest:'doc:doc:bed-topology@' + sha256Hex(bytes(MANIFEST_DOC)),
       }]);
       const p = await plan(booked, index, index === 0); const v = await verify(p, index);
-      assert.ok(v.result!.result!.partitions.delivered[0].requirements.every(r => r.status === 'satisfied'));
+      assert.ok(v.result!.result!.partitions.accepted[0].requirements.every(r => r.status === 'satisfied'));
       const state = await settled(v); const job = state.job;
       assert.equal(state.outcome, 'effective'); assert.equal(state.frozen, false);
       const binding = await dispatch().journal.binding(job); assert.equal(binding.initiated_by, bed.reviewer.principal.id); assert.equal(binding.acting_by, bed.hub.admin.principal.id);
       assert.deepEqual(latest.payload, p.payload); hashes.push(latest.digest);
-      const report = await resultReport(state); assert.equal(report.rows[0].reported_terminal, 'pass'); assert.equal(report.rows[0].dynamic_terminal, 'no_verdict'); assert.ok(report.rows[0].limits.includes('未排除本地操作'));
+      const report = await resultReport(state); assert.equal(report.rows[0].reported_verdict, 'pass'); assert.equal(report.rows[0].verdict, 'inconc'); assert.ok(report.rows[0].limits.includes('未排除本地操作'));
       const count = submissions; const again = (await client.call('submit_result', v.sent!)).out;
       assert.equal(again.dispatch?.length, 1); assert.match(again.dispatch![0].text, /设备返回 src:[a-f0-9]{64}/); assert.equal(again.dispatch![0].job, job); assert.equal(again.dispatch![0].result, state.result); assert.equal(submissions, count);
       const read = await client.call('get_nodes', { reference: state.result }); assert.equal(read.isError, false);
@@ -443,7 +443,7 @@ describe('scenario 28: published documents to real Hub workbook dispatch and rel
           ? ((item.fields as Record<string, unknown>).atoms as Array<{ reference?: string }>)
           : [];
         const data = recordFor(item, { method: { kind: 'declared', text: '配置健康检查命令后核对预期输出', sources: [atoms[0]?.reference ?? item.location], basis: '作者步骤已给出可执行命令和预期输出' } }, 'synthetic-scripted-model');
-        return { item: item.id, handling: 'handled', slots: { record: [{ text: '合成重组判断', quotes: (data.atoms as Array<{ quote_ref: string; text: string }>).map((a) => ({ reference: a.quote_ref, text: a.text })), data }] } };
+        return { item: item.id, handling: 'handled', slots: { record: [{ text: '合成重组判断', quotes: ((data.traceability as { source_atoms: Array<{ quote_ref: string; text: string }> }).source_atoms).map((a) => ({ reference: a.quote_ref, text: a.text })), data }] } };
       }),
     });
     assert.equal(recompSubmit.out.acceptance, 'accepted', JSON.stringify(recompSubmit.out.errors));
@@ -456,7 +456,7 @@ describe('scenario 28: published documents to real Hub workbook dispatch and rel
     assert.equal(items.length, ids.length, 'every textual-autoid case of the document is an item');
     const planned = (await client.call('submit_result', { run: planRun, model: 'synthetic-scripted-model', items: whole.run!.items.map((item, index) => planItem(index, item.id, false, item, receiptRef)) })).out;
     assert.equal(planned.acceptance, 'accepted', JSON.stringify(planned.errors));
-    for (const row of planned.result!.partitions.delivered) assert.ok(row.requirements.filter(r => r.requirement !== 'workbook_verified').every(r => r.status === 'satisfied'), JSON.stringify(row.requirements));
+    for (const row of planned.result!.partitions.accepted) assert.ok(row.requirements.filter(r => r.requirement !== 'workbook_verified').every(r => r.status === 'satisfied'), JSON.stringify(row.requirements));
     // fetch-run calls this in-process Hub back, so it runs asynchronously: a synchronous child would block the Hub that answers it.
     const directory = await mkdtemp(join(staged, 'whole-mindmap-'));
     const fetching = promisify(execFile)(process.execPath, [join(staged, 'case-compile/tools/fetch-run.ts'), '--hub', bed.hub.mcpUrl, '--run', planRun, '--out', directory], { encoding: 'utf8' });
@@ -479,8 +479,8 @@ describe('scenario 28: published documents to real Hub workbook dispatch and rel
     const sent = { run: verification.run!.run, model: 'synthetic-scripted-model', items: verification.run!.items.map((item, index) => planItem(index, item.id, false, item, receiptRef)) };
     const result = (await client.call('submit_result', sent)).out;
     assert.equal(result.acceptance, 'accepted', JSON.stringify(result.errors));
-    assert.equal(result.result!.partitions.delivered.length, ids.length);
-    for (const row of result.result!.partitions.delivered) assert.ok(row.requirements.every(r => r.status === 'satisfied'), JSON.stringify(row.requirements));
+    assert.equal(result.result!.partitions.accepted.length, ids.length);
+    for (const row of result.result!.partitions.accepted) assert.ok(row.requirements.every(r => r.status === 'satisfied'), JSON.stringify(row.requirements));
     const state = await settled({ run: verification.run!.run, result });
     assert.equal(state.outcome, 'effective'); assert.equal(submissions, before + 1, 'one dispatch carries the whole mindmap');
     assert.deepEqual(latest.ids, ids); assert.deepEqual(latest.payload, payload);
@@ -488,7 +488,7 @@ describe('scenario 28: published documents to real Hub workbook dispatch and rel
     assert.deepEqual(report.rows.map((row: { item: string }) => row.item), ids, 'one verdict row per case of the workbook');
     const returned = await client.call('get_nodes', { reference: state.device_return }); assert.equal(returned.isError, false, JSON.stringify(returned));
     for (const id of ids) assert.ok(JSON.stringify(returned).includes(`${id}：`), 'the device return says each case, so an answer need not send the runner through the whole report');
-    for (const row of report.rows) assert.equal(row.reported_terminal, 'pass');
+    for (const row of report.rows) assert.equal(row.reported_verdict, 'pass');
     const again = (await client.call('submit_result', sent)).out; assert.equal(again.dispatch?.[0]?.job, state.job); assert.equal(submissions, before + 1);
     aliasEcho = false;
     await release(booked);

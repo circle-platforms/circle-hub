@@ -194,7 +194,7 @@ test('all four document outputs enter only after requirements pass, remain outsi
   const args = w.args();
   const answer = await w.service.submitResult(w.admin,args,call);
   assert.equal(answer.acceptance,'accepted',JSON.stringify(answer.errors));
-  assert.equal(answer.counts?.delivered,4,JSON.stringify(answer.result));
+  assert.equal(answer.counts?.accepted,4,JSON.stringify(answer.result));
   assert.ok(SubmitResultOutput.safeParse({...answer,trace:call.traceId}).success);
   const receipt = answer.result!.contributions!;
   assert.equal(receipt.stored.length,4,JSON.stringify(answer.result)); assert.equal(receipt.not_stored.length,0);
@@ -442,7 +442,7 @@ test('a layer write failure rolls back every contribution before the not-accepte
 
 test('ordinary partial cross item errors keep original indexes and do not charge another requirement',async t=>{
   const w=await setup(t,{ordinary:true});
-  const args={...w.args(),cross_item:[{nature:'judgment',statement:'合成无编号项',grounds:[],unexpected:true},{nature:'judgment',statement:'合成第二项',grounds:[],code:'second_code'}]};
+  const args={...w.args(),cross_item:[{epistemic:'model_judgment',statement:'合成无编号项',grounds:[],unexpected:true},{epistemic:'model_judgment',statement:'合成第二项',grounds:[],code:'second_code'}]};
   const result=await w.service.submitResult(w.admin,args,call);
   const error=result.errors.find(e=>e.path==='/cross_item/0/unexpected'); assert.ok(error,JSON.stringify(result.errors));
   assert.equal(error.requirement,undefined); assert.equal(error.rounds_left,undefined);
@@ -533,7 +533,7 @@ test('a missing-session refusal does not become a cached contribution receipt fo
   const inputs={subject:{reference:w.run.sources.find(s=>s.slot==='subject')!.reference},originals:{reference:w.run.sources.find(s=>s.slot==='originals')!.reference}};
   const start=await w.service.startRun(w.admin,{pack:'knowledge-contribution',product:'Acme',build:w.b.name,inputs},call);
   assert.equal(start.call_result,'ok',JSON.stringify(start.errors));
-  const args={...w.args(),run:start.run!.run,cross_item:[{nature:'judgment',statement:'合成独立判断',grounds:[],code:'synthetic'}]};
+  const args={...w.args(),run:start.run!.run,cross_item:[{epistemic:'model_judgment',statement:'合成独立判断',grounds:[],code:'synthetic'}]};
   const missing=await w.service.submitResult(w.admin,args,{...call,sessionId:null});
   assert.equal(missing.acceptance,'not_accepted');
   const corrected=await w.service.submitResult(w.admin,args,call);

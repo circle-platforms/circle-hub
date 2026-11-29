@@ -44,7 +44,7 @@
   },
   "expect": [
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "case-review.quote_missing",
       "item": "sample:c1",
       "tier": "blocking"

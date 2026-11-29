@@ -43,7 +43,7 @@ export async function exportHistoryOf(ctx: EngineContext, user: Principal, store
       if (!jobs.length) continue;
       runs.push({
         run: id, started_at: candidate.started_at, build: candidate.build ?? null,
-        jobs: jobs.map(({ exported: job, ended_at }) => ({ job: job.job, plan_run: job.plan_run || null, ended_at, outcome: 'effective' as const, rows: job.rows ? job.rows.map((row) => ({ item: row.item, dynamic_terminal: row.dynamic_terminal })) : null })),
+        jobs: jobs.map(({ exported: job, ended_at }) => ({ job: job.job, plan_run: job.plan_run || null, ended_at, outcome: 'effective' as const, rows: job.rows ? job.rows.map((row) => ({ item: row.item, verdict: row.verdict })) : null })),
         ended: jobs.map(({ ended_at }) => ended_at ?? '').sort().at(-1) || candidate.started_at,
       });
       if (runs.length >= limit) break scan;

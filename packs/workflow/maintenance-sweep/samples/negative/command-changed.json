@@ -49,11 +49,11 @@
   },
   "expect": [
     {
-      "verdict": "support",
+      "verdict": "pass",
       "tier": "advisory"
     },
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "maintenance-sweep.case.command_changed",
       "item": "doc-1:n1",
       "tier": "advisory"

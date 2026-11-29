@@ -13,14 +13,14 @@ test('same-session submissions reuse the run declaration while raw history and o
     const draftIdentity = { model_id: 'synthetic-draft', model_family_id: 'synthetic-family-a' };
     const draft = await h.service.startRun(h.alice, { pack: 'toy-review', product: 'Meadow', version: '3.2', model_identity: draftIdentity, inputs: { map: { reference: source } } }, h.call('draft-session'));
     assert.equal(draft.call_result, 'ok', JSON.stringify(draft.errors)); assert.deepEqual(draft.run!.model_identity, draftIdentity);
-    const draftInput = { run: draft.run!.run, model: 'draft-display', items: draft.run!.items.map(item => ({ item: item.id, handling: 'handled' as const, slots: { findings: [] } })), cross_item: [{ nature: 'judgment', statement: '合成初评', grounds: [], code: 'draft_level', rank: 'P4' }] };
+    const draftInput = { run: draft.run!.run, model: 'draft-display', items: draft.run!.items.map(item => ({ item: item.id, handling: 'handled' as const, slots: { findings: [] } })), cross_item: [{ epistemic: 'model_judgment', statement: '合成初评', grounds: [], code: 'draft_level', rank: 'P4' }] };
     const submitted = await h.service.submitResult(h.alice, draftInput, h.call('draft-session')); assert.equal(submitted.acceptance, 'accepted', JSON.stringify(submitted.errors));
     const saved = await submissionsOf(h.kit.store, draft.run!.run); assert.equal(saved.length, 1); assert.deepEqual(saved[0].body, draftInput, 'the inherited declaration is not written into the original submission');
     const result = await h.service.getResult(h.alice, draft.run!.run); assert.ok(result);
     const verifyIdentity = { model_id: 'synthetic-verifier', model_family_id: 'synthetic-family-b' };
     const verification = await h.service.startRun(h.alice, { pack: 'toy-verify', product: 'Meadow', version: '3.2', predecessor: draft.run!.run, model_identity: verifyIdentity, inputs: { draft: { reference: `rec:${result.record}` }, map: { reference: source } } }, h.call('verify-session'));
     assert.equal(verification.call_result, 'ok', JSON.stringify(verification.errors)); const run = verification.run!;
-    const input = { run: run.run, model: 'verify-display', items: run.items.map(item => ({ item: item.id, handling: 'handled' as const, slots: { verification: [{ text: '合成复核', code: 'verified', rank: 'minor', location: item.location, grounds: [item.location] }] } })), cross_item: [{ nature: 'judgment', statement: '合成结论', grounds: [], code: 'verdict', rank: 'PASS' }] };
+    const input = { run: run.run, model: 'verify-display', items: run.items.map(item => ({ item: item.id, handling: 'handled' as const, slots: { verification: [{ text: '合成复核', code: 'verified', rank: 'minor', location: item.location, grounds: [item.location] }] } })), cross_item: [{ epistemic: 'model_judgment', statement: '合成结论', grounds: [], code: 'verdict', rank: 'PASS' }] };
     const same = await h.service.submitResult(h.alice, input, h.call('verify-session')); assert.equal(same.acceptance, 'accepted', JSON.stringify(same.errors));
     const claims = Object.values(same.result!.partitions).flat().flatMap(item => item.requirements.flatMap(req => req.claims));
     assert.ok(claims.some(claim => claim.warrant.producer === 'model' && claim.warrant.id === 'synthetic-verifier' && claim.warrant.independence === 'model_family_declared'));

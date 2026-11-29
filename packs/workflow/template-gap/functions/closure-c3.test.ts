@@ -24,6 +24,6 @@ test('a command skip waiting for a current case revision stays visible in fields
   assert.deepEqual(pending, [{ category: 'audit_log', reason: '合成用户声明', command: commandIdentity(legacy) }]);
   const outcomes = commandOutcomes(commandSubject({ item: out.items[0], context: { ...LOCK, groups: out.groups } }));
   const gap = outcomes.find(o => o.data?.scope === 'document')!;
-  assert.equal(gap.verdict, 'unknown'); assert.deepEqual(gap.data?.pending_skips, pending);
+  assert.equal(gap.verdict, 'inconc'); assert.deepEqual(gap.data?.pending_skips, pending);
   assert.match(String(gap.data?.next_action), /知识同步.*重跑/);
 });

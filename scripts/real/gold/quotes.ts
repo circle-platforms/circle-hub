@@ -1,9 +1,9 @@
 // Independent reference and quotation oracle. No judged Hub or pack code is imported.
 import { createHash } from 'node:crypto';
 import { goldQuoteContains } from './quote-widths.ts';
-import { VERDICT, REASON, type Verdict, type Reason } from '../../../contracts/generated/vocabulary.ts';
+import { REASON, type Verdict, type Reason } from '../../../contracts/generated/vocabulary.ts';
 import { locatedDrafts, object, requirementStatus, compareStatus } from './command-domains.ts';
-const [SUPPORT, REFUTE, UNKNOWN] = VERDICT;
+const SUPPORT: Verdict = 'pass', REFUTE: Verdict = 'fail', UNKNOWN: Verdict = 'inconc';
 const reason = (s: Reason) => REASON.find(v => v === s)!;
 export const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 export const quoteMatches = goldQuoteContains;

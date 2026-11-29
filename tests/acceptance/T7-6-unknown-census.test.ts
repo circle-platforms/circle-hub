@@ -2,8 +2,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { RunSummary } from '../../contracts/src/run.ts';
-import { PARTITION } from '../../contracts/generated/vocabulary.ts';
-import { isUnknownTerminal, partitionCountsOf } from '../../contracts/src/validation.ts';
+import { DELIVERY_DISPOSITION } from '../../contracts/generated/vocabulary.ts';
+import { isUnknownVerdict, deliveryCountsOf } from '../../contracts/src/validation.ts';
 import { MissingFact, UnknownExit, RecoveryGap } from '../../contracts/src/recovery.ts';
 import { createRequestService } from '../../hub/requests/api.ts';
 import { listRunInventory, type RunListRow } from '../../hub/server/run-list.ts';
@@ -42,7 +42,7 @@ test('T7-6 every run in the synthetic world is inventoried and every current unk
   const verification=await client.call('start_run',{pack:'case-review-verify',product:bed.second.names[0],version:'2.1',predecessor:runs[1].run,inputs:{target:{reference:subject},draft:{reference:'rec:'+previous}}});
   assert.equal(verification.isError,false,verification.text);
   const verified=verification.out.run!;runs.push(verified);
-  const unknownIdentity=await client.call('submit_result',{run:verified.run,model:'synthetic-legacy-undeclared-family',items:verified.items.map(item=>({item:item.id,handling:'handled',slots:{verification:[]}})),cross_item:[{nature:'judgment',statement:'合成复核 PARTIAL',grounds:[],code:'PARTIAL',rank:'P4'}]});
+  const unknownIdentity=await client.call('submit_result',{run:verified.run,model:'synthetic-legacy-undeclared-family',items:verified.items.map(item=>({item:item.id,handling:'handled',slots:{verification:[]}})),cross_item:[{epistemic:'model_judgment',statement:'合成复核 PARTIAL',grounds:[],code:'PARTIAL',rank:'P4'}]});
   assert.equal(unknownIdentity.out.acceptance,'accepted',unknownIdentity.text);
   const inventory = async (unknown:boolean) => {
     const rows:RunListRow[]=[];
@@ -88,10 +88,10 @@ test('T7-6 every run in the synthetic world is inventoried and every current unk
         assert.ok(MissingFact.safeParse(request.next_action).success);
       }
     }
-    assert.equal(row.unknown,partitionCountsOf(result.partitions).unknown);
+    assert.equal(row.unknown,deliveryCountsOf(result.partitions).unknown);
     if(row.unknown>0)expectedUnknown.push(row.run);
     for(const claim of result.cross_item){
-      if(claim.qualifier.nature!=='unknown'&&claim.statement.verdict!=='unknown')continue;
+      if(claim.statement.verdict!=='inconc'&&claim.statement.verdict!=='error')continue;
       assert.ok(claim.requirement,'a cross-item unknown names its requirement');
       const request=requests.find(r=>r.source===result.submission&&r.requirement===claim.requirement&&r.missing===claim.statement.text);
       assert.ok(request,'a cross-item unknown has a stored request for its exact missing fact');
@@ -99,8 +99,8 @@ test('T7-6 every run in the synthetic world is inventoried and every current unk
       assert.ok(MissingFact.safeParse(request.next_action).success);
       checked++;
     }
-    for(const p of PARTITION)for(const item of result.partitions[p])for(const requirement of item.requirements)for(const layer of requirement.layers){
-      if(isUnknownTerminal(layer)){
+    for(const p of DELIVERY_DISPOSITION)for(const item of result.partitions[p])for(const requirement of item.requirements)for(const layer of requirement.layers){
+      if(isUnknownVerdict(layer)){
         assert.ok(MissingFact.safeParse(layer.missing).success,`${row.run}/${item.item}/${requirement.requirement}: missing fact`);
         assert.ok(UnknownExit.safeParse(layer.exit).success,`${row.run}/${item.item}/${requirement.requirement}: named, scheduled exit`);
         checkExit(layer.missing,layer.exit);

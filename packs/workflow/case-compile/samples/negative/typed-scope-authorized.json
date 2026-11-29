@@ -175,7 +175,7 @@
   },
   "expect": [
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "case-compile.method_forbidden",
       "item": "doc-1:c-1",
       "tier": "blocking"

@@ -3,11 +3,11 @@ export const CALL_ERROR_CATEGORY = ['invalid_parameters', 'permission_denied', '
 export type CallErrorCategory = (typeof CALL_ERROR_CATEGORY)[number];
 export const CALL_ERROR_CATEGORY_LABEL = { 'invalid_parameters': '参数无效', 'permission_denied': '无权限', 'not_found': '不存在', 'occupied': '已被占用', 'temporarily_unavailable': '暂时不可用' } as const satisfies Record<CallErrorCategory, string>;
 export function isCallErrorCategory(value: unknown): value is CallErrorCategory { return typeof value === 'string' && (CALL_ERROR_CATEGORY as readonly string[]).includes(value); }
-export const DYNAMIC_TERMINAL = ['pass', 'fail', 'no_verdict', 'not_run', 'incomplete'] as const;
-export type DynamicTerminal = (typeof DYNAMIC_TERMINAL)[number];
-export const DYNAMIC_TERMINAL_LABEL = { 'pass': '通过', 'fail': '未通过', 'no_verdict': '无结论', 'not_run': '未运行', 'incomplete': '检查未完成' } as const satisfies Record<DynamicTerminal, string>;
-export function isDynamicTerminal(value: unknown): value is DynamicTerminal { return typeof value === 'string' && (DYNAMIC_TERMINAL as readonly string[]).includes(value); }
-export interface AxisValues { call_error_category: CallErrorCategory; dynamic_terminal: DynamicTerminal; }
+export const VERDICT = ['none', 'pass', 'inconc', 'fail', 'error'] as const;
+export type Verdict = (typeof VERDICT)[number];
+export const VERDICT_LABEL = { 'none': '未运行', 'pass': '通过', 'inconc': '无结论', 'fail': '未通过', 'error': '检查出错' } as const satisfies Record<Verdict, string>;
+export function isVerdict(value: unknown): value is Verdict { return typeof value === 'string' && (VERDICT as readonly string[]).includes(value); }
+export interface AxisValues { call_error_category: CallErrorCategory; verdict: Verdict; }
 export type AxisName = keyof AxisValues;
-const LABELS: { [A in AxisName]: Record<AxisValues[A], string> } = { call_error_category: CALL_ERROR_CATEGORY_LABEL, dynamic_terminal: DYNAMIC_TERMINAL_LABEL };
+const LABELS: { [A in AxisName]: Record<AxisValues[A], string> } = { call_error_category: CALL_ERROR_CATEGORY_LABEL, verdict: VERDICT_LABEL };
 export function labelOf<A extends AxisName>(axis: A, code: AxisValues[A]): string { return LABELS[axis][code]; }

@@ -78,7 +78,7 @@
   },
   "expect": [
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "defect-to-case.shape_invalid",
       "item": "74001",
       "tier": "blocking"

@@ -215,7 +215,7 @@ test("the workflow's subject slot exists and the catalogs it requires are valid 
 test('samples exercise declared checks, sit in their folder and expect what their folder says', async () => {
   const sample = base.files['samples/positive/titles-good.json'] as Json;
   await refused(withFiles(base, { 'samples/positive/ghost.json': { ...sample, id: 'ghost_sample', check: 'ghost' } }), 'samples.unknown_check', { file: 'samples/positive/ghost.json', field: '/check' });
-  await refused(withFiles(base, { 'samples/positive/wrong.json': { ...sample, id: 'wrong', expect: [{ verdict: 'refute', code: 'core.structure.required_empty' }] } }), 'samples.polarity', { file: 'samples/positive/wrong.json' });
+  await refused(withFiles(base, { 'samples/positive/wrong.json': { ...sample, id: 'wrong', expect: [{ verdict: 'fail', code: 'core.structure.required_empty' }] } }), 'samples.polarity', { file: 'samples/positive/wrong.json' });
   await refused(withFiles(base, { 'samples/negative/soft.json': { ...sample, id: 'soft' } }), 'samples.polarity', { file: 'samples/negative/soft.json' });
   await refused(withFiles(base, { 'samples/other/x.json': { ...sample, id: 'elsewhere' } }), 'samples.place', { file: 'samples/other/x.json' });
   await refused(withFiles(base, { 'samples/positive/notes.txt': 'x' }), 'samples.format');
@@ -223,10 +223,10 @@ test('samples exercise declared checks, sit in their folder and expect what thei
   const { subject: _subject, ...noSubject } = sample;
   await refused(withFiles(base, { 'samples/positive/nosubject.json': { ...noSubject, id: 'nosubject' } }), 'samples.shape', { field: '/subject' });
   // A subject may be null; whether the check agrees is the publish check's question, not validation's.
-  await accepted(withFiles(base, { 'samples/positive/null-subject.json': { id: 'null_subject', source: 'author', check: 'titles', subject: null, expect: [{ verdict: 'support' }] } }));
+  await accepted(withFiles(base, { 'samples/positive/null-subject.json': { id: 'null_subject', source: 'author', check: 'titles', subject: null, expect: [{ verdict: 'pass' }] } }));
   await refused(withFiles(base, { 'samples/positive/again.json': sample }), 'samples.duplicate_id', { field: '/id' });
   await refused(withFiles(base, { 'samples/positive/empty.json': { ...sample, id: 'empty', expect: [] } }), 'samples.expect_empty');
-  await refused(withFiles(base, { 'samples/negative/abstain.json': { ...sample, id: 'abstains', expect: [{ verdict: 'abstain' }, { verdict: 'refute' }] } }), 'samples.abstain', { field: '/expect/0/verdict' });
+  await refused(withFiles(base, { 'samples/negative/abstain.json': { ...sample, id: 'abstains', expect: [{ verdict: 'none' }, { verdict: 'fail' }] } }), 'samples.none', { field: '/expect/0/verdict' });
 });
 
 test('error handling and expected outcomes name only known codes', async () => {
@@ -234,14 +234,14 @@ test('error handling and expected outcomes name only known codes', async () => {
   await refused(requirements((f) => f.requirements[0].error_handling.unshift({ code: 'core.structure.invented', action: 'unknown' })), 'requirements.unknown_code');
   await refused(requirements((f) => f.requirements[0].error_handling.unshift({ code: 'demo-review.', action: 'unknown' })), 'requirements.unknown_code');
   await refused(
-    requirements((f) => (f.requirements[0].expected = { overrides: [{ when: { pointer: '/negative', equals: true }, outcome: 'refute', codes: ['nobody.knows'] }] })),
+    requirements((f) => (f.requirements[0].expected = { overrides: [{ when: { pointer: '/negative', equals: true }, outcome: 'fail', codes: ['nobody.knows'] }] })),
     'requirements.unknown_code',
     { field: '/requirements/0/expected/overrides/0/codes/0' },
   );
   const known = await accepted(
     requirements((f) => {
       f.requirements[0].error_handling.unshift({ code: 'demo-review.missing_title', action: 'unknown' }, { code: 'QUOTE_MISMATCH', action: 'unknown' }, { code: 'core.structure.duplicate_key', action: 'repair', max_rounds: 1 });
-      f.requirements[0].expected = { overrides: [{ when: { pointer: '/negative', equals: true }, outcome: 'refute', codes: ['core.structure.required_empty'] }] };
+      f.requirements[0].expected = { overrides: [{ when: { pointer: '/negative', equals: true }, outcome: 'fail', codes: ['core.structure.required_empty'] }] };
     }),
   );
   assert.deepEqual(known.pack.warnings, []);
@@ -343,7 +343,7 @@ test('JSON that canonical JSON cannot hold is refused with the field: lone surro
   await refused(raw('{"schema":"structure@1","origin":"\\ud800"}'), 'file.json', { file: 'tables/titles.json', field: '/origin' });
   await refused(raw('{"schema":"structure@1","origin":"x","n":1e400}'), 'file.json', { field: '/n' });
   await refused(raw(`{"schema":"structure@1","deep":${'['.repeat(300)}${']'.repeat(300)}}`), 'file.json', { file: 'tables/titles.json' });
-  await refused(withFiles(base, { 'samples/positive/odd.json': '{"id":"odd","source":"author","check":"titles","subject":{"\\udfff":1},"expect":[{"verdict":"support"}]}' }), 'file.json', { file: 'samples/positive/odd.json', field: '/subject' });
+  await refused(withFiles(base, { 'samples/positive/odd.json': '{"id":"odd","source":"author","check":"titles","subject":{"\\udfff":1},"expect":[{"verdict":"pass"}]}' }), 'file.json', { file: 'samples/positive/odd.json', field: '/subject' });
 });
 
 test('the static scan refuses a module Node would load as CommonJS, which the sandbox refuses', async () => {

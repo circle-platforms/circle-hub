@@ -42,7 +42,7 @@ export function countsOutcome(
 ): CheckOutcome {
   const read = factsOf(subject);
   if (read === null || read.items.length === 0) {
-    return { verdict: 'unknown', missing: '尚未取得本检查所需的事实：' + ('追溯统计的被判对象里没有条目或没有视图事实（任务包缺陷）'), reason: 'check_error', statement: '追溯统计的被判对象里没有条目或没有视图事实（任务包缺陷）', grounds: [], tier: TIER };
+    return { verdict: 'inconc', missing: '尚未取得本检查所需的事实：' + ('追溯统计的被判对象里没有条目或没有视图事实（任务包缺陷）'), reason: 'check_error', statement: '追溯统计的被判对象里没有条目或没有视图事实（任务包缺陷）', grounds: [], tier: TIER };
   }
   const { items, facts } = read;
   const grounds = [facts.views.defects.source, facts.views.cases.source];
@@ -96,7 +96,7 @@ export function countsOutcome(
   };
   const mismatches = [mismatchOf('缺陷索引', facts.views.defects), mismatchOf('用例索引', facts.views.cases)].filter((m): m is string => m !== null);
   if (mismatches.length > 0) {
-    return { verdict: 'refute', code: 'traceability.count_mismatch', statement: `视图的计数自相矛盾，矩阵计数不可信：${mismatches.join('；')}`, grounds, tier: TIER, data };
+    return { verdict: 'fail', code: 'traceability.count_mismatch', statement: `视图的计数自相矛盾，矩阵计数不可信：${mismatches.join('；')}`, grounds, tier: TIER, data };
   }
   let statement = `缺陷 ${defects} 个：已追溯 ${traced} 个，未追溯 ${untraced} 个；其中已关闭缺陷 ${closedDefects} 个：已追溯 ${closedTraced} 个，未追溯 ${closedUntraced} 个；缺陷系统状态未知 ${statusUnknown} 个（不算已关闭也不算未关闭）`;
   if (statusUnread > 0) statement += `；状态未读：系统未接入 ${statusUnread} 个（不算已关闭也不算未关闭）`;
@@ -105,7 +105,7 @@ export function countsOutcome(
   if (facts.views.defects.skipped > 0) statement += `；缺陷索引有 ${facts.views.defects.skipped} 份列出的来源没有读取`;
   if (facts.views.cases.skipped > 0) statement += `；用例索引有 ${facts.views.cases.skipped} 份列出的来源没有读取，其中的用例不在计数里`;
   if (facts.views.defects.truncated || facts.views.cases.truncated) statement += '；视图被截断，计数只覆盖列出的部分';
-  return { verdict: 'support', statement, grounds, tier: TIER, data };
+  return { verdict: 'pass', statement, grounds, tier: TIER, data };
 }
 
 /** Pack check function: PackCheckInput of hub/rules -> a one-element check-outcome@1 array. */
@@ -120,6 +120,6 @@ export default function countsCheck(input: unknown): unknown {
         checkInput.unread_sources as ReadonlyArray<{ reference: string; reason: string }> | undefined,
       ),
     ],
-    (message) => [{ verdict: 'unknown', missing: '尚未取得本检查所需的事实：' + (`追溯统计出错（任务包缺陷）：${message}`), reason: 'check_error', statement: `追溯统计出错（任务包缺陷）：${message}`, grounds: [], tier: TIER }],
+    (message) => [{ verdict: 'inconc', missing: '尚未取得本检查所需的事实：' + (`追溯统计出错（任务包缺陷）：${message}`), reason: 'check_error', statement: `追溯统计出错（任务包缺陷）：${message}`, grounds: [], tier: TIER }],
   );
 }

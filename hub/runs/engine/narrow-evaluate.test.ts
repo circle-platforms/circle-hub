@@ -29,7 +29,7 @@ for (const mode of ['complete', 'missing', 'truncated', 'retain', 'unavailable',
       subject: { module: 'functions/subject.ts' }, function: { module: 'functions/probe.ts' },
       reads: { roles: ['expected'], types: ['knowledge:index'], narrow: { slot: 'lookup', key_path: '/keys', into: '/lookup', max_keys: 5, max_entries: 10 } } }] } };
     spec.files['functions/subject.ts'] = `export default input => ({item:input.item.id, keys:['alpha'], catalog_count:input.catalog?.length??0, lookup:'stale'});`;
-    spec.files['functions/probe.ts'] = `export default input => [{item:input.subject.item, verdict:${JSON.stringify((mode === 'refute' || mode === 'unread-refute') ? 'refute' : 'support')}, ${(mode === 'refute' || mode === 'unread-refute') ? "code:'toy-review.synthetic_duplicate'," : ''} statement:'合成核对', tier:'advisory', grounds:[], data:{lookup:input.subject.lookup, catalog_count:input.subject.catalog_count, sources:Object.keys(input.sources)}}];`;
+    spec.files['functions/probe.ts'] = `export default input => [{item:input.subject.item, verdict:${JSON.stringify((mode === 'refute' || mode === 'unread-refute') ? 'fail' : 'pass')}, ${(mode === 'refute' || mode === 'unread-refute') ? "code:'toy-review.synthetic_duplicate'," : ''} statement:'合成核对', tier:'advisory', grounds:[], data:{lookup:input.subject.lookup, catalog_count:input.subject.catalog_count, sources:Object.keys(input.sources)}}];`;
     await h.workflows.add(await writePack(dir, spec));
     const document = standardDocument(); document.groups = [{ ...document.groups[0], cases: [document.groups[0].cases[0]] }];
     const source = await h.upload(h.alice, toyMap(document));
@@ -55,7 +55,7 @@ for (const mode of ['complete', 'missing', 'truncated', 'retain', 'unavailable',
       submissionDigest: 'd'.repeat(64), exact: null, carried: new Map(), roundsUsed: new Map(), origin: null, author: null, traceId: h.call().traceId,
     });
     const claim = Object.values(checked.result.partitions).flat().flatMap(item => item.requirements).flatMap(requirement => requirement.claims).find(claim => claim.statement.data?.read_manifest)!;
-    assert.ok(claim); assert.equal(reads, 1); assert.equal(claim.statement.verdict, mode === 'complete' ? 'support' : mode === 'refute' ? 'refute' : 'unknown');
+    assert.ok(claim); assert.equal(reads, 1); assert.equal(claim.statement.verdict, mode === 'complete' ? 'pass' : mode === 'refute' ? 'fail' : 'inconc');
     if (!['retain', 'unavailable', 'unread-refute'].includes(mode)) assert.ok((claim.statement.data?.catalog_count as number) > 0);
     const receipts = (await h.kit.store.find<ActionBody>({ key: INDEX.actionRun, value: run.run, kind: 'action' })).items.filter(action => action.body.action === 'read');
     assert.equal(receipts.length, 1); assert.deepEqual(receipts[0].body.detail.keys, ['alpha']); assert.equal(receipts[0].body.detail.slot, 'lookup');
@@ -79,7 +79,7 @@ test('deterministic fact checks hit checkActionCache on repeat evaluate and miss
     const spec = reviewPack(); spec.version = '1.0.2';
     spec.files['requirements.json'] = { json: { schema: 'requirements@1', requirements: [{ ...h.review.requirements[0], checks: ['probe'] }] } };
     spec.files['checks.json'] = { json: { schema: 'checks@1', checks: [{ id: 'probe', applies: 'item', judges: 'subject', tier: 'blocking', basis: '合成测试条款', function: { module: 'functions/probe.ts' } }] } };
-    spec.files['functions/probe.ts'] = `export default (input: any) => [{ item: input.subject.id, verdict: 'support', statement: '合成通过', grounds: [], tier: 'blocking' }];`;
+    spec.files['functions/probe.ts'] = `export default (input: any) => [{ item: input.subject.id, verdict: 'pass', statement: '合成通过', grounds: [], tier: 'blocking' }];`;
     await h.workflows.add(await writePack(dir, spec));
     const document = standardDocument(); document.groups = [{ ...document.groups[0], cases: [document.groups[0].cases[0]] }];
     const source = await h.upload(h.alice, toyMap(document));
@@ -93,18 +93,18 @@ test('deterministic fact checks hit checkActionCache on repeat evaluate and miss
     const probeFile = join(wf.pack.directory, 'functions', 'probe.ts');
     const swapProbe = async (code: string) => { await chmod(join(wf.pack.directory, 'functions'), 0o700); await chmod(probeFile, 0o600); await writeFile(probeFile, code); await chmod(probeFile, 0o444); await chmod(join(wf.pack.directory, 'functions'), 0o555); };
 
-    assert.equal(verdictOf(await runEval()), 'support');
-    await swapProbe(`export default (input: any) => [{ item: input.subject.id, verdict: 'refute', code: 'toy-review.bad', statement: '改写失败', grounds: [], tier: 'blocking' }];`);
-    assert.equal(verdictOf(await runEval()), 'support', 'identical deterministic input hits checkActionCache without spawning sandbox');
+    assert.equal(verdictOf(await runEval()), 'pass');
+    await swapProbe(`export default (input: any) => [{ item: input.subject.id, verdict: 'fail', code: 'toy-review.bad', statement: '改写失败', grounds: [], tier: 'blocking' }];`);
+    assert.equal(verdictOf(await runEval()), 'pass', 'identical deterministic input hits checkActionCache without spawning sandbox');
     const changed = structuredClone(run); (changed.items[0]!.fields as any).title = '变更标题';
-    assert.equal(verdictOf(await runEval(changed)), 'refute', 'changed item input misses checkActionCache');
+    assert.equal(verdictOf(await runEval(changed)), 'fail', 'changed item input misses checkActionCache');
     clearCheckActionCache();
-    assert.equal(verdictOf(await runEval()), 'refute', 'clearing checkActionCache forces fresh execution');
+    assert.equal(verdictOf(await runEval()), 'fail', 'clearing checkActionCache forces fresh execution');
 
-    await swapProbe(`export default (input: any) => [{ item: input.subject.id, verdict: 'unknown', reason: 'missing_input', missing: '缺输入', statement: '未知', grounds: [], tier: 'blocking' }];`);
+    await swapProbe(`export default (input: any) => [{ item: input.subject.id, verdict: 'inconc', reason: 'missing_input', missing: '缺输入', statement: '未知', grounds: [], tier: 'blocking' }];`);
     const fresh = structuredClone(run); (fresh.items[0]!.fields as any).title = '未知不缓存';
-    assert.equal(verdictOf(await runEval(fresh)), 'unknown');
-    await swapProbe(`export default (input: any) => [{ item: input.subject.id, verdict: 'support', statement: '补齐后通过', grounds: [], tier: 'blocking' }];`);
-    assert.equal(verdictOf(await runEval(fresh)), 'support', 'unknown outcomes are never cached in checkActionCache');
+    assert.equal(verdictOf(await runEval(fresh)), 'inconc');
+    await swapProbe(`export default (input: any) => [{ item: input.subject.id, verdict: 'pass', statement: '补齐后通过', grounds: [], tier: 'blocking' }];`);
+    assert.equal(verdictOf(await runEval(fresh)), 'pass', 'unknown outcomes are never cached in checkActionCache');
   } finally { await h.close(); await temp.remove(); }
 });

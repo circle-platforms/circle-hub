@@ -69,7 +69,7 @@ test('the run alone is readable before anything is accepted, and only by the one
 test("the run's jobs come with each item's verdict, and what a job returned is downloadable by its digest", async (t) => {
   const deviceReturn = Buffer.from('作业 j1 的设备返回。逐条结论：\ncase-1：通过\ncase-2：失败\n'), log = Buffer.from('合成日志\n');
   const sha = (value: Buffer) => createHash('sha256').update(value).digest('hex');
-  const job = { job: 'j1', verification_run: RUN, plan_run: 'run_01bbbbbbbbbbbbbbbbbbbbbbbb', items: ['case-1', 'case-2'], sha256: 'c'.repeat(64), ended: 'done', outcome: 'effective', frozen: false, result: `src:${'f'.repeat(64)}`, device_return: `src:${sha(deviceReturn)}`, rows: [{ item: 'case-1', dynamic_terminal: 'pass' }, { item: 'case-2', dynamic_terminal: 'fail', evidence: { log: `src:${sha(log)}` } }] };
+  const job = { job: 'j1', verification_run: RUN, plan_run: 'run_01bbbbbbbbbbbbbbbbbbbbbbbb', items: ['case-1', 'case-2'], sha256: 'c'.repeat(64), ended: 'done', outcome: 'effective', frozen: false, result: `src:${'f'.repeat(64)}`, device_return: `src:${sha(deviceReturn)}`, rows: [{ item: 'case-1', verdict: 'pass' }, { item: 'case-2', verdict: 'fail', evidence: { log: `src:${sha(log)}` } }] };
   const d = deps(false) as unknown as { runs: Record<string, unknown>; records: { artifacts: Record<string, unknown> } };
   d.runs.exportJobs = async (principal: { id: string }, run: string) => principal.id === 'u_runner' && run === RUN ? { run, jobs: [job] } : null;
   d.records.artifacts.source = async (principal: { id: string }, wanted: string) => principal.id !== 'u_runner' ? null : wanted === sha(deviceReturn) ? { bytes: deviceReturn } : wanted === sha(log) ? { bytes: log } : null;
@@ -101,7 +101,7 @@ test("the runs started from a run come back reduced to their lineage, at the rea
 });
 
 test('the earlier verifications of the run\'s subject come back as the service lists them, bounded by the one query the route takes', async (t) => {
-  const history = (limit: number) => ({ schema: 'run-history@1', run: RUN, subjects: ['toy:mindmap:docq7'], limit, complete: true, runs: [{ run: 'run_01bbbbbbbbbbbbbbbbbbbbbbbb', started_at: '2026-11-19T02:00:00.000Z', build: 'synthetic-build', jobs: [{ job: 'c'.repeat(64), plan_run: 'run_01cccccccccccccccccccccccc', ended_at: '2026-11-19T03:00:00.000Z', outcome: 'effective', rows: [{ item: 'case-1', dynamic_terminal: 'pass' }] }] }] });
+  const history = (limit: number) => ({ schema: 'run-history@1', run: RUN, subjects: ['toy:mindmap:docq7'], limit, complete: true, runs: [{ run: 'run_01bbbbbbbbbbbbbbbbbbbbbbbb', started_at: '2026-11-19T02:00:00.000Z', build: 'synthetic-build', jobs: [{ job: 'c'.repeat(64), plan_run: 'run_01cccccccccccccccccccccccc', ended_at: '2026-11-19T03:00:00.000Z', outcome: 'effective', rows: [{ item: 'case-1', verdict: 'pass' }] }] }] });
   const d = deps(false) as unknown as { runs: Record<string, unknown> };
   const asked: Array<{ run: string; options: unknown }> = [];
   d.runs.exportHistory = async (principal: { id: string }, run: string, options: { limit?: number } = {}) => { asked.push({ run, options }); return principal.id === 'u_runner' && run === RUN ? history(options.limit ?? 8) : null; };
@@ -136,7 +136,7 @@ test("a run's job outputs are found with one listing of its jobs, not one per fi
   const sha = (value: Buffer) => createHash('sha256').update(value).digest('hex');
   const files = Array.from({ length: 6 }, (_, i) => Buffer.from(`合成会话 ${i}\n`));
   const later = Buffer.from('合成：作业结束后才有的日志\n');
-  const row = (item: string, file: Buffer) => ({ item, dynamic_terminal: 'pass', evidence: { log: `src:${sha(file)}` } });
+  const row = (item: string, file: Buffer) => ({ item, verdict: 'pass', evidence: { log: `src:${sha(file)}` } });
   const job = { job: 'j1', verification_run: RUN, plan_run: 'run_01bbbbbbbbbbbbbbbbbbbbbbbb', items: [], sha256: 'c'.repeat(64), ended: 'done', outcome: 'effective', frozen: false, result: null, device_return: null, rows: files.map((file, i) => row(`case-${i}`, file)) };
   const d = deps(false) as unknown as { runs: Record<string, unknown>; records: { artifacts: Record<string, unknown> } };
   let listings = 0, rows = job.rows;

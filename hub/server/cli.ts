@@ -15,7 +15,7 @@ import {deletionCheck,deleteMember,DELETION_EFFECT,handoverLines,assetHandoverLi
 import { readFile, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { PARTITION, PERMISSION_ROLE, isPermissionRole, labelOf, uiLabelOf, type PermissionRole } from '../../contracts/generated/vocabulary.ts';
+import { DELIVERY_DISPOSITION, PERMISSION_ROLE, isPermissionRole, labelOf, uiLabelOf, type PermissionRole } from '../../contracts/generated/vocabulary.ts';
 import { HubConfigError, HubEnvironmentError, assertNoRetiredEnvironment, type HubConfig } from '../config/index.ts';
 import { DEFAULT_EVENT_LIMIT, DEFAULT_SINCE_MS, MAX_EVENT_LIMIT, eventLines, healthLines, healthReader, parseSince, type HealthReader } from '../health/api.ts';
 import { PLATFORM_COMMANDS, hubKeyProvider, isPlatformCommand, liveKeyPipe, platformCommands } from '../platform/api.ts';
@@ -639,7 +639,7 @@ export async function runCommand(args: readonly string[], ctx: CliContext, optio
   else {
     out(io, (latest.result.system_input?'系统交付；':'')+countsLine(latest.result.acceptance, latest.result.acceptance === 'accepted' ? latest.result.partitions : undefined));
     if(latest.result.system_input)out(io,'系统交付输入摘要 '+latest.result.submission+'；来源 '+latest.result.system_input);
-    for (const p of PARTITION) for (const item of latest.result.partitions[p]) out(io, `- ${labelOf('partition', p)} ${item.item} ${item.label}`);
+    for (const p of DELIVERY_DISPOSITION) for (const item of latest.result.partitions[p]) out(io, `- ${uiLabelOf('delivery_disposition', p)} ${item.item} ${item.label}`);
   }
   return 0;
 }

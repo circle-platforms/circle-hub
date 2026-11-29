@@ -52,7 +52,7 @@ describe('T2 平台事实端到端验收', () => {
       // The production run directly evaluates facts and returns result
       const prodResult = res.out.result;
       assert.ok(prodResult, 'produced validation result at start_run');
-      assert.ok(prodResult.counts.delivered > 0);
+      assert.ok(prodResult.counts.accepted > 0);
 
       // Read the full validation result record via get_nodes
       const nodeRes = await client.call('get_nodes', { reference: prodResult.reference });
@@ -62,7 +62,7 @@ describe('T2 平台事实端到端验收', () => {
       assert.equal(full.acceptance, 'accepted');
 
       // Verify location claim data
-      const item = full.partitions.delivered[0];
+      const item = full.partitions.accepted[0];
       const locReq = item.requirements.find((r: { requirement: string }) => r.requirement === 'location');
       assert.ok(locReq && locReq.claims.length > 0);
       const locData = locReq.claims[0].statement.data as Record<string, unknown>;
@@ -93,8 +93,8 @@ describe('T2 平台事实端到端验收', () => {
       const nodeRes = await client.call('get_nodes', { reference: prodResult.reference });
       assert.equal(nodeRes.isError, false);
       const full = JSON.parse(nodeRes.out.content!.text!);
-      const delivered = full.partitions.delivered;
-      const conflictItem = delivered.find((it: { requirements: Array<{ layers: Array<{ code?: string }> }> }) =>
+      const accepted = full.partitions.accepted;
+      const conflictItem = accepted.find((it: { requirements: Array<{ layers: Array<{ code?: string }> }> }) =>
         it.requirements.some((r) => r.layers.some((l) => l.code === 'case-location.declaration_conflict')),
       );
       assert.ok(conflictItem, 'found conflict advisory violation in location claims');

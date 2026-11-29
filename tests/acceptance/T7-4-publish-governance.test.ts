@@ -54,7 +54,7 @@ test('T7-4 author-only sample marks and withdrawn-rule labels remain visible wit
  const run=await startReview(client,{product:bed.second.names[0],version:'2.1',inputs:{subject:{reference:subject}}});
  const submitted=await client.call('submit_result',draft(run));assert.equal(submitted.out.acceptance,'accepted');
  const claims=Object.values(submitted.out.result!.partitions).flat().flatMap(item=>item.requirements.flatMap(requirement=>requirement.claims));
- assert.ok(claims.some(claim=>claim.qualifier.nature==='fact'&&claim.qualifier.marks.includes('author_samples_only')));
+ assert.ok(claims.some(claim=>claim.qualifier.epistemic==='verified'&&claim.qualifier.marks.includes('author_samples_only')));
  const detail=(await bed.hub.deps.runs.getRun(bed.reviewer.principal,run.run))!;
  assert.equal(detail.rule_withdrawn,undefined);
  const record=detail.latest!.record,before=JSON.stringify((await bed.hub.records.store.get(record))!.body);

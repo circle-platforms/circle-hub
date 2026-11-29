@@ -51,9 +51,9 @@ describe('the locate check', () => {
     assert.deepEqual(
       outcomes.map((o) => [o.item, o.verdict, o.reason ?? null, o.code ?? null, o.tier]),
       [
-        ['24101', 'support', null, null, 'advisory'],
-        ['24102', 'unknown', 'missing_input', null, 'advisory'],
-        ['24103', 'unknown', 'missing_input', null, 'advisory'],
+        ['24101', 'pass', null, null, 'advisory'],
+        ['24102', 'inconc', 'missing_input', null, 'advisory'],
+        ['24103', 'inconc', 'missing_input', null, 'advisory'],
       ],
     );
     for (const [k, o] of outcomes.entries()) {
@@ -74,14 +74,14 @@ describe('the locate check', () => {
     assert.deepEqual(outcomes[0].data?.id_sources, []);
   });
 
-  it('refutes a declaration that contradicts the tree and stays unknown for what it fills in', () => {
+  it('refutes a declaration that contradicts the tree and stays inconc for what it fills in', () => {
     const outcomes = locateOutcomes(buildSubject(runSubject(BOUND, { line: '10.7.3' })));
     assert.deepEqual(
       outcomes.map((o) => [o.item, o.verdict, o.code ?? o.reason ?? null]),
       [
-        ['24101', 'refute', 'case-location.declaration_conflict'],
-        ['24102', 'unknown', 'missing_input'],
-        ['24103', 'unknown', 'missing_input'],
+        ['24101', 'fail', 'case-location.declaration_conflict'],
+        ['24102', 'inconc', 'missing_input'],
+        ['24103', 'inconc', 'missing_input'],
       ],
     );
     assert.deepEqual(outcomes[0].data?.conflicts, [{ field: 'line', declared: '10.7.3', tree: '10.6.1' }]);
@@ -93,9 +93,9 @@ describe('the locate check', () => {
     assert.deepEqual(
       outcomes.map((o) => [o.verdict, o.data?.product_line, o.data?.product_name]),
       [
-        ['unknown', null, 'FAMY'],
-        ['unknown', null, 'FAMX'],
-        ['unknown', null, 'FAMY'],
+        ['inconc', null, 'FAMY'],
+        ['inconc', null, 'FAMX'],
+        ['inconc', null, 'FAMY'],
       ],
     );
     assert.match(outcomes[0].statement, /运行没有绑定产品线/);
@@ -112,15 +112,15 @@ describe('the locate check', () => {
     assert.ok(Buffer.byteLength(JSON.stringify(outcomes), 'utf8') < DEFAULT_LIMITS.outputBytes, `${Buffer.byteLength(JSON.stringify(outcomes), 'utf8')} bytes`);
   });
 
-  it('answers an empty or malformed subject with one item-less unknown, never a throw', () => {
+  it('answers an empty or malformed subject with one item-less inconc, never a throw', () => {
     assert.deepEqual(
       locateOutcomes({ items: [], context: {} }).map((o) => [o.verdict, o.reason, o.item]),
-      [['unknown', 'check_error', undefined]],
+      [['inconc', 'check_error', undefined]],
     );
     const odd = locateOutcomes({ items: [{ id: 'a', location: 'not a reference', fields: 'x' }, { id: '' }, null] });
     assert.deepEqual(
       odd.map((o) => [o.item, o.verdict, o.grounds]),
-      [['a', 'unknown', []]],
+      [['a', 'inconc', []]],
     );
     for (const [k, input] of hostileInputs().entries()) {
       const out = assertTotal(locateCheck, input, `hostile ${k}`);

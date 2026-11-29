@@ -11,8 +11,8 @@ import { signTypedRuntime } from '../testing/typed-fixtures.ts';
 const mirrored = { schema: 'command-policy@1', read_only: ['/commands/show'], inverse_rules: [{ source_prefix: '/commands/no', inverse_prefix: '/commands' }, { source_prefix: '/commands', inverse_prefix: '/commands/no' }] };
 const shapes: Array<[string, unknown]> = [['one direction', directed], ['declared back as well', mirrored]];
 
-const supported = (value: unknown) => { const rows = checkCommandsKnown(value); assert.ok(rows.length > 0 && rows.every(row => row.verdict === 'support'), JSON.stringify(rows)); };
-const statements = (value: unknown) => checkCommandsKnown(value).filter(row => row.verdict !== 'support').map(row => row.statement).join('\n');
+const supported = (value: unknown) => { const rows = checkCommandsKnown(value); assert.ok(rows.length > 0 && rows.every(row => row.verdict === 'pass'), JSON.stringify(rows)); };
+const statements = (value: unknown) => checkCommandsKnown(value).filter(row => row.verdict !== 'pass').map(row => row.statement).join('\n');
 const named = (text: string) => [...text.matchAll(/配置命令 (\/commands\/[\w/]+)/g)].map(match => match[1]);
 
 for (const [shape, policy] of shapes) {
@@ -85,6 +85,6 @@ test('a removal clears what the same device configures, not what another device 
 test('with the runner clearing the configuration, the removal ahead of it still needs nothing', () => {
   supported(twoDevices([on(A, 'no demo pool add one'), on(A, 'demo pool add one 10')], ['demo pool']));
   const [shape] = checkContractShape(twoDevices([on(A, 'no demo pool add one'), on(A, 'demo pool add one 10')], ['demo pool']));
-  assert.equal(shape?.verdict, 'support', JSON.stringify(shape));
+  assert.equal(shape?.verdict, 'pass', JSON.stringify(shape));
   assert.doesNotMatch(shape!.statement, /no demo pool add one/, 'the removal is not a configuration the runner clears');
 });

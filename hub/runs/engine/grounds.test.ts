@@ -19,7 +19,7 @@ test('memory control actions cannot become grounds through a retained binding or
  }
 });
 test('Hub criterion-review and own-submission metadata do not grant reads of those linked record bodies',()=>{
-  const result=ValidationResult.parse(accepted),item=result.partitions.delivered[0];
+  const result=ValidationResult.parse(accepted),item=result.partitions.accepted[0];
   item.replaced_criteria=[{criterion:'src:'+'a'.repeat(64),old:'合成旧判据',new:'合成新判据',declaration:ref('b'),review:ref('c'),reviewer:'usr_00000000000000000000000000'}];
   const claim=result.cross_item[0];claim.warrant.producer='model';claim.pointer='/items/0/slots/review/0';
   claim.statement.data={judgment_source:{submission:result.submission,pointer:claim.pointer,record:ref('d')},record:ref('e'),request:ref('f'),review:ref('1')};
@@ -44,7 +44,7 @@ test('record refusal and empty withdrawal qualifiers tolerate an absent optional
 test('a successful quote cannot be reclassified as absent after its grant disappears during admission',async()=>{
   const user={id:runRecord.runner,name:'合成提交者',role:'user' as const},reference='src:'+'a'.repeat(64);
   const run=RunRecord.parse({...runRecord,sources:[],items:[]});
-  const proof={...fixtureClaim,resolutions:[],warrant:{producer:'function',id:'quote@1'},grounds:[reference],statement:{text:'合成已核对引文',verdict:'support'},validity:{status:'valid',bound:[],premises:[]}};
+  const proof={...fixtureClaim,resolutions:[],warrant:{producer:'function',id:'quote@1'},grounds:[reference],statement:{text:'合成已核对引文',verdict:'pass'},validity:{status:'valid',bound:[],premises:[]}};
   const value=ValidationResult.parse({...accepted,partitions:partitions({}),cross_item:[proof]});
   const ctx={deps:{records:{principals:{get:async()=>user,list:async()=>[user]},store:{find:async()=>({items:[],next:null})},artifacts:{records:async()=>[],canRead:async()=>false}}}} as unknown as EngineContext;
   assert.equal((await groundsAudience(ctx,run,value,{submitter:user}))?.code,'SOURCE_UNAVAILABLE');assert.equal(value.unavailable_references,undefined);

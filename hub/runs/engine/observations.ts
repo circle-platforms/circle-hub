@@ -15,9 +15,9 @@ export function observationClaims(result: { observed: DeviceObservation[]; missi
       statement: {
         text: o.build !== null ? `${o.label} 装的是 ${o.build}（设备回显，观察于 ${toolLocalMinute(o.observed_at)}）` : `${o.label} 没看出装的是哪个构建：${o.note ?? '版本探针的回显里没有唯一的构建'}`,
         data: { label: o.label, inventory: o.inventory, device: o.device, build: o.build, values: o.values },
-        ...(o.build === null ? { verdict: 'unknown', reason: 'missing_input' } : {}),
+        ...(o.build === null ? { verdict: 'inconc', reason: 'missing_input' } : {}),
       },
-      qualifier: { nature: o.build !== null ? 'fact' : 'unknown', provenance: 'observed', marks: [], collected_at: o.observed_at },
+      qualifier: { epistemic: 'verified', provenance: 'observed', marks: [], collected_at: o.observed_at },
       grounds: sha !== null ? [o.reference] : [],
       warrant: { producer: 'function', id: PROBE_RULE },
       validity: { status: 'valid', bound: sha !== null ? [sha, o.inventory] : [o.inventory], premises: [] },
@@ -26,7 +26,7 @@ export function observationClaims(result: { observed: DeviceObservation[]; missi
   if (result.missing !== null) {
     claims.push(Claim.parse({
       statement: { text: result.missing, data: { missing: result.missing, kind: 'no_command_devices' } },
-      qualifier: { nature: 'fact', provenance: 'projected', marks: [], collected_at: at },
+      qualifier: { epistemic: 'verified', provenance: 'projected', marks: [], collected_at: at },
       grounds: [],
       warrant: { producer: 'function', id: OBSERVE_RULE },
       validity: { status: 'valid', bound: [], premises: [] },
@@ -43,9 +43,9 @@ const HELP_PREMISE = '目标这一版的问位置工具只读：不按回车、�
 export function deviceHelpClaims(results: readonly DeviceHelpResult[], at: string): Claim[] {
   const claims: Claim[] = [];
   const data = (r: DeviceHelpResult) => ({ label: r.label, inventory: r.inventory, device: r.device, line: r.line, mode: r.mode });
-  const unknown = (r: DeviceHelpResult, text: string, fact: string, next: string, reason: Reason, grounds: string[]): Claim => Claim.parse({
-    statement: { text, data: { ...data(r), asked: r.positions.length > 0, missing_fact: fact, next_action: next }, verdict: 'unknown', reason },
-    qualifier: { nature: 'unknown', provenance: 'projected', marks: [], collected_at: at },
+  const inconcClaim = (r: DeviceHelpResult, text: string, fact: string, next: string, reason: Reason, grounds: string[]): Claim => Claim.parse({
+    statement: { text, data: { ...data(r), asked: r.positions.length > 0, missing_fact: fact, next_action: next }, verdict: 'inconc', reason },
+    qualifier: { epistemic: 'verified', provenance: 'projected', marks: [], collected_at: at },
     grounds,
     warrant: { producer: 'function', id: ASK_RULE },
     validity: { status: 'valid', bound: [r.inventory, ...grounds.flatMap((g) => shaOf(g) ?? [])], premises: [] },
@@ -54,7 +54,7 @@ export function deviceHelpClaims(results: readonly DeviceHelpResult[], at: strin
     if (r.positions.length === 0) {
       const fact = r.missing?.fact ?? `${r.label}：没有问成，原因不明`;
       const next = r.missing?.next_action ?? '再问一次';
-      claims.push(unknown(r, `没有向设备问：${fact}。下一步：${next}`, fact, next, 'missing_input', []));
+      claims.push(inconcClaim(r, `没有向设备问：${fact}。下一步：${next}`, fact, next, 'missing_input', []));
       continue;
     }
     const at0 = r.positions.findIndex((p) => p.described);
@@ -72,7 +72,7 @@ export function deviceHelpClaims(results: readonly DeviceHelpResult[], at: strin
     const refs = r.positions.flatMap(groundsOf);
     claims.push(Claim.parse({
       statement: { text: `${r.label} 上问“${r.line}”：${summary}`, data: { ...data(r), kind: 'summary', words: r.words, asked: r.positions.length, described_prefix: answered?.prefix ?? null, next_word: answered?.next_word ?? null } },
-      qualifier: { nature: 'fact', provenance: 'projected', marks: HELP_MARKS, collected_at: r.positions[0]!.observed_at },
+      qualifier: { epistemic: 'verified', provenance: 'projected', marks: HELP_MARKS, collected_at: r.positions[0]!.observed_at },
       grounds: refs,
       warrant: { producer: 'function', id: HELP_RULE },
       validity: { status: 'valid', bound: [r.inventory, ...refs.flatMap((g) => shaOf(g) ?? [])], premises: [HELP_PREMISE] },
@@ -88,14 +88,14 @@ export function deviceHelpClaims(results: readonly DeviceHelpResult[], at: strin
             : `设备在“${p.prefix} ?”处：${none(p)}`;
       const base = { ...data(r), kind: 'position', prefix: p.prefix, words: p.words, next_word: p.next_word, described: p.described, caret_only: p.caret_only, help: p.text, truncated: p.truncated, withheld: p.withheld, anomaly: p.anomaly };
       claims.push(Claim.parse({
-        statement: p.anomaly !== null ? { text, data: base, verdict: 'unknown', reason: 'integrity_unproven' } : { text, data: base },
-        qualifier: { nature: p.anomaly !== null ? 'unknown' : 'fact', provenance: 'observed', marks: p.anomaly !== null ? [] : HELP_MARKS, collected_at: p.observed_at },
+        statement: p.anomaly !== null ? { text, data: base, verdict: 'inconc', reason: 'integrity_unproven' } : { text, data: base },
+        qualifier: { epistemic: 'verified', provenance: 'observed', marks: p.anomaly !== null ? [] : HELP_MARKS, collected_at: p.observed_at },
         grounds: groundsOf(p),
         warrant: { producer: 'function', id: HELP_RULE },
         validity: { status: 'valid', bound: [r.inventory, ...groundsOf(p).flatMap((g) => shaOf(g) ?? [])], premises: p.anomaly !== null ? [] : [HELP_PREMISE] },
       }));
     }
-    if (r.missing !== null) claims.push(unknown(r, `没有问完：${r.missing.fact}。下一步：${r.missing.next_action}`, r.missing.fact, r.missing.next_action, r.positions.some((p) => p.anomaly !== null) ? 'integrity_unproven' : 'missing_input', []));
+    if (r.missing !== null) claims.push(inconcClaim(r, `没有问完：${r.missing.fact}。下一步：${r.missing.next_action}`, r.missing.fact, r.missing.next_action, r.positions.some((p) => p.anomaly !== null) ? 'integrity_unproven' : 'missing_input', []));
   }
   return claims;
 }
@@ -114,8 +114,8 @@ export function deviceReadClaims(results: readonly DeviceReadResult[], at: strin
       const fact = r.missing?.fact ?? `${r.label}：没有读成，原因不明`;
       const next = r.missing?.next_action ?? '再读一次';
       return Claim.parse({
-        statement: { text: `${r.sent ? '没有读成' : '没有读设备'}：${fact}。下一步：${next}`, data: { ...data, sent: r.sent, missing_fact: fact, next_action: next, ...(a === null ? {} : { anomaly: a.anomaly }) }, verdict: 'unknown', reason: a !== null && a.anomaly !== null ? 'integrity_unproven' : 'missing_input' },
-        qualifier: { nature: 'unknown', provenance: 'projected', marks: [], collected_at: a?.observed_at ?? at },
+        statement: { text: `${r.sent ? '没有读成' : '没有读设备'}：${fact}。下一步：${next}`, data: { ...data, sent: r.sent, missing_fact: fact, next_action: next, ...(a === null ? {} : { anomaly: a.anomaly }) }, verdict: 'inconc', reason: a !== null && a.anomaly !== null ? 'integrity_unproven' : 'missing_input' },
+        qualifier: { epistemic: 'verified', provenance: 'projected', marks: [], collected_at: a?.observed_at ?? at },
         grounds,
         warrant: { producer: 'function', id: READ_RULE },
         validity: { status: 'valid', bound, premises: [] },
@@ -129,7 +129,7 @@ export function deviceReadClaims(results: readonly DeviceReadResult[], at: strin
         : '设备没有输出文字';
     return Claim.parse({
       statement: { text: `在 ${r.label} 上读“${r.line}”：${said}`, data: { ...data, has_output: a.has_output, output: a.output, truncated: a.truncated, withheld: a.withheld } },
-      qualifier: { nature: 'fact', provenance: 'observed', marks: READ_MARKS, collected_at: a.observed_at },
+      qualifier: { epistemic: 'verified', provenance: 'observed', marks: READ_MARKS, collected_at: a.observed_at },
       grounds,
       warrant: { producer: 'function', id: READ_RULE },
       validity: { status: 'valid', bound, premises: [READ_PREMISE] },

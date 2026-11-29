@@ -136,7 +136,7 @@
   },
   "expect": [
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "case-compile.expect_not_in_quote",
       "item": "doc-1:c-1",
       "tier": "blocking"

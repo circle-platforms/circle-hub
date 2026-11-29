@@ -1,7 +1,7 @@
-import { isCallErrorCategory, isDynamicTerminal, labelOf, type CallErrorCategory, type DynamicTerminal } from './vocabulary.ts';
+import { isCallErrorCategory, isVerdict, labelOf, type CallErrorCategory, type Verdict } from './vocabulary.ts';
 import type { JevQuestionType, JudgmentGateAction, JudgmentProviderId } from './types.ts';
 
-export type CalibrationOutcome = boolean | DynamicTerminal | 'truncated';
+export type CalibrationOutcome = boolean | Verdict | 'truncated';
 export interface JudgeCalibrationRecord {
   provider: JudgmentProviderId; question_type: JevQuestionType; task: string; case_id?: string;
   predicted_flag?: boolean; gate_action?: JudgmentGateAction; predicted_label?: string;
@@ -17,7 +17,7 @@ export interface CalibrationReport {
   by_task: Record<string, CalibrationBucket>; by_provider: Record<string, CalibrationBucket>;
 }
 
-const OBSERVED_DYNAMIC_TERMINAL: Record<DynamicTerminal, boolean> = { pass: true, fail: true, no_verdict: false, not_run: false, incomplete: false };
+const OBSERVED_VERDICT: Record<Verdict, boolean> = { pass: true, fail: true, inconc: false, none: false, error: false };
 const round6 = (n: number): number => Math.round(n * 1_000_000) / 1_000_000;
 
 export function formatJudgmentCallError(category: CallErrorCategory, fact: string, nextAction: string): string {
@@ -29,7 +29,7 @@ export function formatJudgmentCallError(category: CallErrorCategory, fact: strin
 export function isObservedOutcome(record: JudgeCalibrationRecord): boolean {
   if (record.excluded === true) return false;
   if (typeof record.actual_outcome === 'boolean') return true;
-  return isDynamicTerminal(record.actual_outcome) ? OBSERVED_DYNAMIC_TERMINAL[record.actual_outcome] : false;
+  return isVerdict(record.actual_outcome) ? OBSERVED_VERDICT[record.actual_outcome] : false;
 }
 
 function summarizeRecords(records: readonly JudgeCalibrationRecord[]): CalibrationBucket {

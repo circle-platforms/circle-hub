@@ -180,7 +180,7 @@
   },
   "expect": [
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "case-compile.slots_invalid",
       "item": "synthetic-case",
       "tier": "blocking"

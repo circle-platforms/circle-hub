@@ -45,7 +45,7 @@ export async function groundsAudience(ctx:EngineContext,run:RunRecord,value:Vali
   if(!options.recorded&&submitter){
     for(const reference of grounds)if(!await groundsReadableBy(ctx,run,[reference],submitter,permissionOptions)){
       // Evidence already read successfully cannot become an absent diagnostic after a concurrent grant revocation.
-      if(run.sources.some(source=>source.reference===reference)||claims.some(claim=>claim.warrant.producer==='function'&&claim.warrant.id==='quote@1'&&claim.statement.verdict==='support'&&claim.grounds.includes(reference)))return unavailableError();
+      if(run.sources.some(source=>source.reference===reference)||claims.some(claim=>claim.warrant.producer==='function'&&claim.warrant.id==='quote@1'&&claim.statement.verdict==='pass'&&claim.grounds.includes(reference)))return unavailableError();
       // Submitter-scoped exact validators already saw the same opaque absence. Do not disclose whether it exists.
       diagnostic.add(reference);
     }

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { chooseSiblings, commandWords, neededShapes, planCommandLines, siblingNote } from './sibling-reference.ts';
 
 const brief = ['# 编写简报 03：合成', '', '## 重组记录点到的命令（2 条）', '', '### alpha zone sign', '# /commands/alpha/zone/sign', '· 引用 tree:…', '### show alpha zone', '', '## 这条用例的计划文件外壳', '### not a command of the record'].join('\n');
-const record = { receipt: 'rec:synthetic', record: { sources: { states: [{ state: 'missing_prerequisite', prerequisites: ['alpha on', 'alpha listen 192.0.2.70', 'alpha pool name "p" 1', '由测试环境提供上级服务'] }] } } };
+const record = { receipt: 'rec:synthetic', record: { preconditions: [{ atom_id: 'a1', status: 'missing', prerequisites: ['alpha on', 'alpha listen 192.0.2.70', 'alpha pool name "p" 1', '由测试环境提供上级服务'], source_refs: [] }] } };
 const flat = (...lines: string[]) => ({ slots: { plan: [{ data: { blocks: [], steps: lines.map((line) => ({ object: 'dut0', method: 'cmd_config', args: [line] })) } }] } });
 const blocks = (...lines: string[]) => ({ slots: { plan: [{ data: { steps: [], blocks: lines.map((line, index) => ({ id: 'b' + index, kind: 'CONFIG', call: { object: 'dut0', method: 'cmd_config', args: [line] } })) } }] } });
 

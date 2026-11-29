@@ -48,10 +48,10 @@ export function roundAllowed(round: number, policy: RoundPolicy): boolean {
   return withinCountBudget(round, policy, policy.limit);
 }
 
-/** A pass meets a support expectation; a fail meets only a refute expectation that names its code. */
-export function roundMeets(terminal: string, code: string | undefined, expectation: { outcome: string; codes: readonly string[] }): boolean {
-  if (terminal === 'pass') return expectation.outcome === 'support';
-  if (terminal === 'fail') return expectation.outcome === 'refute' && code !== undefined && expectation.codes.includes(code);
+/** A pass meets a pass expectation; a fail meets only a fail expectation that names its code. */
+export function roundMeets(verdict: string, code: string | undefined, expectation: { outcome: string; codes: readonly string[] }): boolean {
+  if (verdict === 'pass') return expectation.outcome === 'pass';
+  if (verdict === 'fail') return expectation.outcome === 'fail' && code !== undefined && expectation.codes.includes(code);
   return false;
 }
 

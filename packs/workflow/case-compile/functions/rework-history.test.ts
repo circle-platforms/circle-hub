@@ -760,9 +760,9 @@ test('a round whose dispatch did not reach the case is no device error: it makes
   const ids = buildCaseIdSet(CASE_ID);
   const reason = '同一份自动化用例 Excel 中排在前面的原始用例 990000000000000300 合成用例 300 在第 9 步出现异常，运行器中止了整本，本条没有在设备上执行';
   const next_action = '修正前一条后重新上机；本次不算本条的一次上机';
-  const returnsIndex = { schema: 'device-returns@1', run: 'run_01aaaaaaaaaaaaaaaaaaaaaaaa', jobs: [{ job: 'j'.repeat(64), verification_run: 'run_01aaaaaaaaaaaaaaaaaaaaaaaa', rows: [{ item: CASE_ID, verdict: 'not_run', not_executed: { reason, next_action, aborted_by: { item: '990000000000000300', step: 9 } }, log: null, sessions: {} }] }] };
+  const returnsIndex = { schema: 'device-returns@1', run: 'run_01aaaaaaaaaaaaaaaaaaaaaaaa', jobs: [{ job: 'j'.repeat(64), verification_run: 'run_01aaaaaaaaaaaaaaaaaaaaaaaa', rows: [{ item: CASE_ID, verdict: 'none', not_executed: { reason, next_action, aborted_by: { item: '990000000000000300', step: 9 } }, log: null, sessions: {} }] }] };
   const ev = extractCaseDeviceEvidence({ round: 1, returnsIndex, caseIds: ids, sessionTexts: new Map(), logText: null, logPath: null })!;
-  assert.deepEqual(ev.errorSignatures, [], 'no device_verdict:not_run for a case the device never saw');
+  assert.deepEqual(ev.errorSignatures, [], 'no device_verdict:none for a case the device never saw');
   assert.deepEqual(ev.notExecuted, { reason, next_action });
   const rounds = [{ round: 1, deviceEvidence: ev, gateRefusals: [], acceptedNotices: [], attribution: null, errorSignatures: [...ev.errorSignatures] }];
   const streak = analyzeRoundHistory({ currentRound: 2, rounds });

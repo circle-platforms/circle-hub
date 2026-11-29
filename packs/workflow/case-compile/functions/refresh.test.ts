@@ -42,10 +42,10 @@ test('one case accepted alone: its record is laid over its item, named by its di
 
 test('a row absent from the result, an unsatisfied row and a partial record wait; a run that is not the bound one is a problem, not a wait', () => {
   const { records, context, runInput, items } = setup();
-  const partial = { ...records[1], status: 'partial' };
+  const partial = { ...records[1], status: 'inconc' };
   const result = boundRecord('recomposition_result', 'validation_result', resultBody([recordRow('recompose-item-1', null, 'unsatisfied'), recordRow('recompose-item-2', partial)]), 'e'.repeat(64));
   const answer = out(refresh(refreshInput(items, runInput, result, context)));
-  assert.deepEqual(answer.items.map((row) => row.late.recomposition_waiting?.state), ['unsatisfied', 'partial']);
+  assert.deepEqual(answer.items.map((row) => row.late.recomposition_waiting?.state), ['unsatisfied', 'inconc']);
   const uncovered = out(refresh(refreshInput(items, runInput, boundRecord('recomposition_result', 'validation_result', resultBody([]), 'e'.repeat(64)), context)));
   assert.deepEqual(uncovered.items.map((row) => row.late.recomposition_waiting?.state), ['uncovered', 'uncovered']);
   const otherRun = boundRecord('recomposition_run', 'run', { ...(runInput.model as any).body, run: 'run_01otherrecomposeaaaaaaaaaa' }, 'f'.repeat(64));

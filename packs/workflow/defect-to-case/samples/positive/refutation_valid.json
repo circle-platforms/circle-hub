@@ -121,7 +121,7 @@
   },
   "expect": [
     {
-      "verdict": "support",
+      "verdict": "pass",
       "item": "74001"
     }
   ]

@@ -69,8 +69,8 @@ export function commandObligations(operations:readonly Operation[],slots:PlanSlo
  if(!operations.length&&!sourceTexts.length&&!slots.steps.some(step=>step.restore_for!==undefined))return [];
  const policy=readCommandPolicy(isRecord(raw)?raw.policy:undefined);
  const gaps:AuthorityGap[]=[];
- const note=(pointer:string,message:string,verdict:Extract<Verdict,'unknown'|'refute'>='refute',obligation?:Record<string,unknown>)=>gaps.push({document:'catalog',pointer,message,verdict,...(obligation?{obligation}:{})});
- if(!isRecord(raw)||typeof raw.root!=='string'||typeof raw.missing==='string'){note('/command_catalog',isRecord(raw)&&typeof raw.missing==='string'?raw.missing:'缺锁定目录，无法核对作者命令义务','unknown');return gaps;}
+ const note=(pointer:string,message:string,verdict:Extract<Verdict,'inconc'|'fail'>='fail',obligation?:Record<string,unknown>)=>gaps.push({document:'catalog',pointer,message,verdict,...(obligation?{obligation}:{})});
+ if(!isRecord(raw)||typeof raw.root!=='string'||typeof raw.missing==='string'){note('/command_catalog',isRecord(raw)&&typeof raw.missing==='string'?raw.missing:'缺锁定目录，无法核对作者命令义务','inconc');return gaps;}
  const native=definitions(raw),grammar=compileGrammar(native);
  const parseOperation=(line:string,register?:string):ResolvedCommand|null=>register&&(line.includes('{}')||line.includes('{0}'))?commandTemplate(native,line,register):identityOf(commandIdentity(grammar,line));
  const parsed=operations.map(operation=>({...operation,identity:parseOperation(operation.line,operation.input_register)}));
@@ -87,14 +87,14 @@ export function commandObligations(operations:readonly Operation[],slots:PlanSlo
   if(head){const row=named.get(head.path)??{words:head.words,count:0};row.count++;named.set(head.path,row);}
  }
  for(const operation of main){const key=definitionKey(operation.identity!);planned.set(key,(planned.get(key)??0)+1);}
- for(const [key,row]of authored){const actual=planned.get(key)??0;if(actual<row.count)note('/steps',`可以改参数，不可以删命令：${row.identity.path} 作者 ${row.count} 次、计划 ${actual} 次，尚缺 ${row.count-actual} 次`,'refute',{identity:{tree_root:row.identity.tree_root,path:row.identity.path,signature:row.identity.signature},required_count:row.count,planned_count:actual,missing_count:row.count-actual});}
+ for(const [key,row]of authored){const actual=planned.get(key)??0;if(actual<row.count)note('/steps',`可以改参数，不可以删命令：${row.identity.path} 作者 ${row.count} 次、计划 ${actual} 次，尚缺 ${row.count-actual} 次`,'fail',{identity:{tree_root:row.identity.tree_root,path:row.identity.path,signature:row.identity.signature},required_count:row.count,planned_count:actual,missing_count:row.count-actual});}
  for(const [path,row]of named){
   const sent=main.filter(operation=>operation.identity!.path===path).length;
   const owed=[...authored.values()].filter(value=>value.identity.path===path).reduce((sum,value)=>sum+value.count,0);
   const landed=Math.max(0,sent-owed);
-  if(landed<row.count)note('/steps',`可以改参数，不可以删命令：作者写了命令 ${row.words}（没有写出参数）${row.count} 次，计划里这条命令 ${landed} 次，尚缺 ${row.count-landed} 次；换成别的命令不算`,'refute',{identity:{tree_root:raw.root,path},required_count:row.count,planned_count:landed,missing_count:row.count-landed});
+  if(landed<row.count)note('/steps',`可以改参数，不可以删命令：作者写了命令 ${row.words}（没有写出参数）${row.count} 次，计划里这条命令 ${landed} 次，尚缺 ${row.count-landed} 次；换成别的命令不算`,'fail',{identity:{tree_root:raw.root,path},required_count:row.count,planned_count:landed,missing_count:row.count-landed});
  }
- if(!policy){if(operations.length)note('/command_policy','缺锁定根的产品命令范围与逆操作声明；下一步：产品包作者声明产品命令范围与逆操作后，由管理员重新生成该构建的手册和命令树并再核对','unknown');return gaps;}
+ if(!policy){if(operations.length)note('/command_policy','缺锁定根的产品命令范围与逆操作声明；下一步：产品包作者声明产品命令范围与逆操作后，由管理员重新生成该构建的手册和命令树并再核对','inconc');return gaps;}
  const modifies=(identity:Pick<CommandIdentity,'path'>)=>!policy.read_only.some(prefix=>within(identity.path,prefix));
  const selected=[...new Set([...operations.map(operation=>operation.line),...sourceTexts.flatMap(text=>commandLines(text).map(line=>line.text))])];
  const inversesRead=new Set([...selected,...inverseLines(policy,selected)]);
@@ -143,7 +143,7 @@ export function commandObligations(operations:readonly Operation[],slots:PlanSlo
   const inverse=parseOperation(line,isCommandTemplate(identity)?identity.input_register:undefined);
   return inverse&&inverse.path===siblingPath?{identities:[inverse],ambiguous:false}:{identities:[],ambiguous:true};
  };
-type Problem={pointer:string;message:string;verdict:Extract<Verdict,'unknown'|'refute'>;obligation?:Record<string,unknown>};
+type Problem={pointer:string;message:string;verdict:Extract<Verdict,'inconc'|'fail'>;obligation?:Record<string,unknown>};
  const sourceRule=(identity:Pick<ResolvedCommand,'path'>)=>{
   const matches=policy.inverse_rules.filter(rule=>within(identity.path,rule.source_prefix)).sort((a,b)=>pathSegments(b.source_prefix)!.length-pathSegments(a.source_prefix)!.length);
   return matches[0]&&!(matches[1]&&matches[0].source_prefix===matches[1].source_prefix)?matches[0]:null;
@@ -154,17 +154,17 @@ type Problem={pointer:string;message:string;verdict:Extract<Verdict,'unknown'|'r
   const identity=operation.identity!;
   if(received?.restore){
    const step=received.restore,target=step.restore_target,configOrdinal=Number(operation.pointer.split('/')[2])+1;
-   return step.restore_for!==configOrdinal||step.object!==operation.object||!target||target.tree_root!==identity.tree_root?{pointer:operation.pointer,message:'缺同设备、逆序且绑定该配置的捕获恢复守卫',verdict:'refute',obligation:{cleanup_for:operation.pointer,missing_count:1}}:null;
+   return step.restore_for!==configOrdinal||step.object!==operation.object||!target||target.tree_root!==identity.tree_root?{pointer:operation.pointer,message:'缺同设备、逆序且绑定该配置的捕获恢复守卫',verdict:'fail',obligation:{cleanup_for:operation.pointer,missing_count:1}}:null;
   }
   const alternatives=alternativeInverses(identity,received?.identity??undefined);
-  if(alternatives.ambiguous)return {pointer:operation.pointer,message:'声明的枚举互逆不能在同一签名中得到唯一完整身份；下一步由产品包作者修正互逆声明或命令树后重核',verdict:'unknown'};
+  if(alternatives.ambiguous)return {pointer:operation.pointer,message:'声明的枚举互逆不能在同一签名中得到唯一完整身份；下一步由产品包作者修正互逆声明或命令树后重核',verdict:'inconc'};
   const alternative=alternatives.identities[0];
-  if(alternative!==undefined)return !received||received.object!==operation.object||resolvedKey(received.identity!)!==resolvedKey(alternative)?{pointer:operation.pointer,message:`配置命令 ${identity.path} 缺同设备、逆序的清理操作（声明的枚举互逆：${resolvedLine(alternative)}）`,verdict:'refute',obligation:{cleanup_for:operation.pointer,inverse:alternative,missing_count:1}}:null;
-  const rule=sourceRule(identity);if(!rule)return {pointer:operation.pointer,message:`配置命令 ${identity.path} 缺唯一的产品逆操作规则；下一步由产品包作者补声明后重核`,verdict:'unknown'};
+  if(alternative!==undefined)return !received||received.object!==operation.object||resolvedKey(received.identity!)!==resolvedKey(alternative)?{pointer:operation.pointer,message:`配置命令 ${identity.path} 缺同设备、逆序的清理操作（声明的枚举互逆：${resolvedLine(alternative)}）`,verdict:'fail',obligation:{cleanup_for:operation.pointer,inverse:alternative,missing_count:1}}:null;
+  const rule=sourceRule(identity);if(!rule)return {pointer:operation.pointer,message:`配置命令 ${identity.path} 缺唯一的产品逆操作规则；下一步由产品包作者补声明后重核`,verdict:'inconc'};
   const path='/'+[...pathSegments(rule.inverse_prefix)!,...pathSegments(identity.path)!.slice(pathSegments(rule.source_prefix)!.length)].join('/');
   const line=inverseLine(policy,operation.line);
-  if(line!==null&&inversesRead.has(line)&&!native.some(definition=>definition.path===path))return {pointer:operation.pointer,message:`配置命令 ${identity.path} 按产品规则的逆操作 ${path} 不在锁定树里，计划写不出这条清理。不猜逆操作，也不改用范围更大的清除；先换一种在锁定树里有逐对象逆操作的等价写法，没有这样的写法才照实报告这个缺口；下一步由产品包作者声明这条命令的真实逆操作，并由管理员重新生成该构建的手册和命令树后重核`,verdict:'unknown'};
-  if(!received||received.object!==operation.object||received.identity!.path!==path)return {pointer:operation.pointer,message:`配置命令 ${identity.path} 缺同设备、逆序的清理操作 ${path}（清理命令必须由锁定树完整解析）`,verdict:'refute',obligation:{cleanup_for:operation.pointer,inverse_path:path,missing_count:1}};
+  if(line!==null&&inversesRead.has(line)&&!native.some(definition=>definition.path===path))return {pointer:operation.pointer,message:`配置命令 ${identity.path} 按产品规则的逆操作 ${path} 不在锁定树里，计划写不出这条清理。不猜逆操作，也不改用范围更大的清除；先换一种在锁定树里有逐对象逆操作的等价写法，没有这样的写法才照实报告这个缺口；下一步由产品包作者声明这条命令的真实逆操作，并由管理员重新生成该构建的手册和命令树后重核`,verdict:'inconc'};
+  if(!received||received.object!==operation.object||received.identity!.path!==path)return {pointer:operation.pointer,message:`配置命令 ${identity.path} 缺同设备、逆序的清理操作 ${path}（清理命令必须由锁定树完整解析）`,verdict:'fail',obligation:{cleanup_for:operation.pointer,inverse_path:path,missing_count:1}};
   const parameters=[...identity.parameters].sort((a,b)=>a.position-b.position);
   const counts=rule.leading_parameters!==undefined?[rule.leading_parameters]:[...new Set(native.filter(definition=>definition.path===path).flatMap(definition=>definition.signatures.flatMap(signature=>Array.from({length:Math.min(signature.params.length,parameters.length)+1},(_,count)=>count))))];
   const copied=parameters.map((parameter,position)=>{const proposed=received.identity!.parameters.find(value=>value.position===position);return proposed&&commandTokens(parameter.raw)?.[0]?.value===commandTokens(proposed.raw)?.[0]?.value?proposed.raw:parameter.raw;});
@@ -174,11 +174,11 @@ type Problem={pointer:string;message:string;verdict:Extract<Verdict,'unknown'|'r
    // Several leading-parameter counts parse (decision 115: the case author writes the teardown): the plan's own cleanup
    // stands when it is exactly one of them; otherwise the refusal lists every valid form.
    if([...inverses.values()].some(candidate=>resolvedKey(candidate)===resolvedKey(received.identity!)))return null;
-   return {pointer:operation.pointer,message:`配置命令 ${identity.path} 在逆序位置的清理应是下面之一：${[...inverses.values()].map(resolvedLine).join('；')}`,verdict:'refute',obligation:{cleanup_for:operation.pointer,inverse_path:path,missing_count:1}};
+   return {pointer:operation.pointer,message:`配置命令 ${identity.path} 在逆序位置的清理应是下面之一：${[...inverses.values()].map(resolvedLine).join('；')}`,verdict:'fail',obligation:{cleanup_for:operation.pointer,inverse_path:path,missing_count:1}};
   }
-  if(inverses.size!==1)return {pointer:operation.pointer,message:`配置命令 ${identity.path} 的逆操作 ${path} 不能按锁定树完整解析；由产品包作者核对规则与命令树`,verdict:'refute'};
+  if(inverses.size!==1)return {pointer:operation.pointer,message:`配置命令 ${identity.path} 的逆操作 ${path} 不能按锁定树完整解析；由产品包作者核对规则与命令树`,verdict:'fail'};
   const inverse=[...inverses.values()][0];
-  return resolvedKey(received.identity!)!==resolvedKey(inverse)?{pointer:operation.pointer,message:`配置命令 ${identity.path} 在逆序位置的清理参数不等于声明的前导身份参数：${resolvedLine(inverse)}`,verdict:'refute',obligation:{cleanup_for:operation.pointer,inverse,missing_count:1}}:null;
+  return resolvedKey(received.identity!)!==resolvedKey(inverse)?{pointer:operation.pointer,message:`配置命令 ${identity.path} 在逆序位置的清理参数不等于声明的前导身份参数：${resolvedLine(inverse)}`,verdict:'fail',obligation:{cleanup_for:operation.pointer,inverse,missing_count:1}}:null;
  };
  // Net effect, as SyntheticReference tears down only what is alive at the end: an execution step that is exactly the declared inverse of
  // a still-live earlier one on the same device undoes it (delete then re-create), and neither needs cleanup. The latest live
@@ -219,7 +219,7 @@ type Problem={pointer:string;message:string;verdict:Extract<Verdict,'unknown'|'r
    const clears=runnerRule(runner,live.object,live.line)?.clears??[];
    if(!clears.some(line=>{const identity=parseOperation(line);return identity!==null&&resolvedKey(identity)===resolvedKey(operation.identity!);}))continue;
    const inverse=alternativeInverses(live.identity!,undefined).identities[0]!;
-   note(operation.pointer,`清除“${operation.line}”之前必须先执行同设备的产品声明逆操作“${resolvedLine(inverse)}”；第 ${ordinal(live.pointer)+1} 步“${live.line}”仍未撤销`,'refute',{cleanup_for:live.pointer,inverse,before:operation.pointer,missing_count:1});
+   note(operation.pointer,`清除“${operation.line}”之前必须先执行同设备的产品声明逆操作“${resolvedLine(inverse)}”；第 ${ordinal(live.pointer)+1} 步“${live.line}”仍未撤销`,'fail',{cleanup_for:live.pointer,inverse,before:operation.pointer,missing_count:1});
   }
  }
  const configured=replay(main).reverse();

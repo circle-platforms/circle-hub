@@ -125,5 +125,5 @@ test('after the seedling pointer moves, a story index answers definitely through
   assert.match(rows['99'].summary, /无已索引用例（完整视图内）/);
   const outcomes = check({ subject: { items: output.items, context: { groups: output.groups } } }) as Array<{ verdict: string; statement: string }>;
   assert.equal(outcomes.length, 2);
-  assert.ok(outcomes.every((outcome) => outcome.verdict === 'support'), JSON.stringify(outcomes));
+  assert.ok(outcomes.every((outcome) => outcome.verdict === 'pass'), JSON.stringify(outcomes));
 });

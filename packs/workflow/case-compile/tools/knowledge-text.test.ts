@@ -127,7 +127,7 @@ async function hubAccepts(reference: string, quote: string): Promise<boolean> {
   const text = resolved.resolved ? resolved.text ?? undefined : undefined;
   const request: CheckRequest = { interpreter: 'quote@1', table, subject: { quotes: [{ text: quote, reference }] }, sources: { text: (asked: string) => (asked === reference ? text : undefined) }, context: {} };
   const [outcome] = getInterpreter('quote@1')!.run(request);
-  assert.equal(outcome.verdict === 'support', refs, 'the two checks agree');
+  assert.equal(outcome.verdict === 'pass', refs, 'the two checks agree');
   return refs === true;
 }
 
@@ -242,7 +242,7 @@ describe('the words that explain the files to a model', () => {
     }]));
     const example = NODES.find((node) => node.path === '/manual/guide/example')!;
     const cited = referenceOf(example.path, example.entries[0]);
-    const item = { id: 'doc-1:c-1', fields: { title: '合成用例', recomposition: { record: { atoms: [], ledgers: { adapted: [{ atom: 'a1', commands: [], equivalence_refs: [cited] }] } } } } };
+    const item = { id: 'doc-1:c-1', fields: { title: '合成用例', recomposition: { record: { schema: 'recompose-record@2', traceability: { source_atoms: [] }, preconditions: [], test_inputs: { actions: [{ atom_id: 'a1', adaptation: { commands: [], equivalence_refs: [cited] } }] }, open_issues: [] } } } };
     const brief = authoringBrief(item, '00', { root: ROOT, nodes, lines: new Map() }, null)!;
     assert.ok(brief.text.includes('· 引用 tree:…') && brief.text.includes('那是标注，不是原文') && brief.text.includes('按这个原文行号排列') && brief.text.includes('不是手册里的先后'), 'the brief head says what the heading line is, what the source lines on it are for, and when the order is not the manual\'s');
     assert.ok(brief.text.includes(nodeBlock(nodes.get(canonicalPath(example.path))!).join('\n')), 'and quotes the node as the file has it');

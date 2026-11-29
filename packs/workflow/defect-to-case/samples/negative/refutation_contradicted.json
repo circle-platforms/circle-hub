@@ -89,7 +89,7 @@
   },
   "expect": [
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "core.catalog.membership_contradicted",
       "item": "74001"
     }

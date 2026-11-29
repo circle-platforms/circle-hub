@@ -85,7 +85,7 @@
   },
   "expect": [
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "test-bed.force_release_mismatch",
       "tier": "advisory"
     }

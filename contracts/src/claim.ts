@@ -4,8 +4,8 @@ import {
   BasisRankSchema,
   ControlSchema,
   DiscriminatingPowerSchema,
+  EpistemicSchema,
   IndependenceSchema,
-  NatureSchema,
   ProducerKindSchema,
   ProvenanceTypeSchema,
   QualifierMarkSchema,
@@ -28,7 +28,7 @@ export const Warrant = z.strictObject({
 export type Warrant = z.infer<typeof Warrant>;
 
 export const Qualifier = z.strictObject({
-  nature: NatureSchema,
+  epistemic: EpistemicSchema,
   provenance: ProvenanceTypeSchema,
   basis_rank: BasisRankSchema.optional(),
   source_role: SourceRoleSchema.optional(),
@@ -53,7 +53,7 @@ export const Statement = z.strictObject({
   text: z.string(),
   verdict: VerdictSchema.optional(),
   code: z.string().optional().describe('violation code or finding code'),
-  reason: ReasonSchema.optional().describe('why the verdict is unknown: check error, timeout, missing input (V01 R[2])'),
+  reason: ReasonSchema.optional().describe('why the verdict is inconc, error, or none (V01 R[2])'),
   rank: z.string().optional().describe('ranking level from the closed set the pack declares; for sorting and display only (V02)'),
   data: z.record(z.string(), z.unknown()).optional().describe('machine-readable parts of the statement'),
 });

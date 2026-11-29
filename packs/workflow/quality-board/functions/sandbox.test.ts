@@ -55,8 +55,8 @@ describe('pack functions in the Hub sandbox', { skip: available ? false : 'no OS
     assert.deepEqual(
       boardOutcomes.map((o) => [o.item, o.verdict]),
       [
-        ['10.6.1/SSL', 'support'],
-        ['10.6.1/unplaced', 'support'],
+        ['10.6.1/SSL', 'pass'],
+        ['10.6.1/unplaced', 'pass'],
       ],
     );
     const thresholdOutcomes = await runCheck({ id: 'thresholds', function: { module: 'functions/thresholds.ts' }, tier: 'advisory' }, { subject: built, context: { ...context, requirement: 'thresholds' }, packDir, sourceTexts: {} });
@@ -64,17 +64,17 @@ describe('pack functions in the Hub sandbox', { skip: available ? false : 'no OS
     assert.deepEqual(
       thresholdOutcomes.map((o) => [o.item, o.verdict, o.code ?? null]),
       [
-        // 没有期望质量判断时含糊阈值是 unknown，不再把 vague_expected 当成越界。未归位 0/2 仍低于负向下限。
-        ['10.6.1/SSL', 'unknown', null],
-        ['10.6.1/unplaced', 'unknown', null],
-        ['10.6.1/unplaced', 'refute', 'quality-board.negative_share'],
+        // 没有期望质量判断时含糊阈值是 inconc，不再把 vague_expected 当成越界。未归位 0/2 仍低于负向下限。
+        ['10.6.1/SSL', 'inconc', null],
+        ['10.6.1/unplaced', 'inconc', null],
+        ['10.6.1/unplaced', 'fail', 'quality-board.negative_share'],
       ],
     );
     const totalOutcomes = await runCheck({ id: 'totals', function: { module: 'functions/totals.ts' }, tier: 'advisory' }, { subject: built, context: { ...context, requirement: 'totals' }, packDir, sourceTexts: {} });
     assert.deepEqual(totalOutcomes, totals({ subject: built }));
     assert.deepEqual(
       totalOutcomes.map((o) => [o.verdict, o.item ?? null]),
-      [['support', null]],
+      [['pass', null]],
     );
   });
 });

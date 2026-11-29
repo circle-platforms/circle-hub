@@ -88,7 +88,7 @@
   },
   "expect": [
     {
-      "verdict": "refute",
+      "verdict": "fail",
       "code": "core.catalog.param_out_of_range",
       "item": "74001",
       "tier": "blocking"

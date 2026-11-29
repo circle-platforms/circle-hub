@@ -7,6 +7,7 @@ import type { z } from 'zod';
 import type { EntryKind, PackKind, RequestKind, ExitAction } from '../contracts/generated/vocabulary.ts';
 import type { PathChange } from '../contracts/src/views.ts';
 import type { Coverage } from '../contracts/src/common.ts';
+import type { ResultStatistics } from '../contracts/src/result-summary.ts';
 import type { ChecksFile, LedgerFile, KnowledgeFile, SkillDeclaration, PackManifest, RequirementsFile, SlotsFile, WorkflowFile } from '../contracts/src/pack.ts';
 import type { PackSummary } from '../contracts/src/run.ts';
 import type { ProductDeclaration, KnownBuild } from '../contracts/src/product.ts';
@@ -345,12 +346,7 @@ export interface RunHistoryOptions {
 export interface RunListing extends Page<RunRecordView> {requests?:RunRequestView[];overdue_requests?:RunRequestView[];open_runs?:string[]}
 /** Protected result heads for list rows and aggregate charts, without submission/request detail or display qualifiers. */
 export type RunSummary=Pick<RunDetail,'run'|'latest'|'production'|'management'>;
-export interface RunStatistics {
- result:import('../contracts/generated/vocabulary.ts').TaskResult;
- pending:number;
- checks:Array<{layer:import('../contracts/generated/vocabulary.ts').Layer;terminal:import('../contracts/generated/vocabulary.ts').StaticTerminal|import('../contracts/generated/vocabulary.ts').DynamicTerminal;unknown:boolean;count:number}>;
- blockers:Array<{code?:string;reason?:import('../contracts/generated/vocabulary.ts').Reason;count:number}>;
-}
+export type RunStatistics = ResultStatistics;
 
 export interface ExportedSuccessor { run: string; pack: string; started_at: string; predecessor: string | null; parameters: Record<string, unknown>; sources: Array<{ slot: string | null; reference: string }> }
 export interface ExportedJob {
@@ -359,11 +355,11 @@ export interface ExportedJob {
   member_missing_facts?: Array<{ fact: string; next_action: string }>;
   result: string | null; device_return: string | null;
   rows: Array<{
-    item: string; dynamic_terminal: import('../contracts/generated/vocabulary.ts').DynamicTerminal;
-    qualifier?: { nature: import('../contracts/generated/vocabulary.ts').Nature; marks: import('../contracts/generated/vocabulary.ts').QualifierMark[] };
+    item: string; verdict: import('../contracts/generated/vocabulary.ts').Verdict;
+    qualifier?: { epistemic: import('../contracts/generated/vocabulary.ts').Epistemic; marks: import('../contracts/generated/vocabulary.ts').QualifierMark[] };
     accepted_as_fact?: false; missing_facts?: string[]; missing_fact?: string; next_action?: string;
     code?: string; judgment_premises?: import('../contracts/src/claim.ts').Claim[];
-    report_check?: { condition: string; pointer: string; declared_pointer: string; resolved: boolean; present: boolean; actual_sha256: string; result_definition_sha256: string; mapped_terminal?: import('../contracts/generated/vocabulary.ts').DynamicTerminal; missing_fact?: string; next_action?: string };
+    report_check?: { condition: string; pointer: string; declared_pointer: string; resolved: boolean; present: boolean; actual_sha256: string; result_definition_sha256: string; mapped_verdict?: import('../contracts/generated/vocabulary.ts').Verdict; missing_fact?: string; next_action?: string };
     evidence?: { log?: string; sessions?: Record<string, string> };
   }> | null;
 }

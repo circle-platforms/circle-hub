@@ -19,8 +19,8 @@ import {
   type SplitCommand,
 } from '../gold/regression-doc.ts';
 
-import { VERDICT,REASON,labelOf,type Reason } from '../../../contracts/generated/vocabulary.ts';
-const [SUPPORT, REFUTE, UNKNOWN] = VERDICT;
+import { REASON, labelOf, type Reason } from '../../../contracts/generated/vocabulary.ts';
+const SUPPORT = 'pass', REFUTE = 'fail', UNKNOWN = 'inconc';
 const MISSING=REASON.find(reason=>reason==='missing_input')!,NO_CHECK=REASON.find(reason=>reason==='no_check')!;
 import { quotesReport, sha256, type QuoteInputs } from '../gold/quotes.ts';
 import {commandCatalogDeclaration,type CommandCatalogDeclaration} from '../gold/compile-check.ts';
@@ -50,7 +50,7 @@ export interface HeadOverlap {
 
 export interface QuotesReport {
   claims: number;
-  support: number;
+  pass: number;
   problems: string[];
   allVerbatim: boolean;
 }
@@ -185,9 +185,9 @@ function claimsOf(result: unknown): Claim[] {
 
 function quotesReportOf(result: unknown): QuotesReport {
   const claims = claimsOf(result).filter((c) => c.requirement === 'grounded');
-  const support = claims.filter((c) => c.statement?.verdict === SUPPORT).length;
+  const pass = claims.filter((c) => c.statement?.verdict === SUPPORT).length;
   const problems = claims.filter((c) => c.statement?.verdict !== SUPPORT).map((c) => `${c.statement?.verdict ?? '?'}：${c.statement?.text ?? ''}`);
-  return { claims: claims.length, support, problems, allVerbatim: claims.length > 0 && support === claims.length };
+  return { claims: claims.length, pass, problems, allVerbatim: claims.length > 0 && pass === claims.length };
 }
 
 const HUB_DUPLICATE = /起草用例“([^”]+)”与已索引用例重复/;
@@ -262,7 +262,7 @@ export function renderComparison(comparison: Comparison): string {
   lines.push(`   草稿的命令名里已有文档也用到的比例：${percent(h.draftRatio)}；已有文档的命令名里草稿也用到的比例：${percent(h.docRatio)}`);
   lines.push(`   草稿独有 ${h.missingInDoc.length}；文档独有 ${h.missingInDrafts.length}；未识别文档行 ${h.unrecognizedInDoc?.length ?? 0}；未识别草稿行 ${h.unrecognizedInDrafts?.length ?? 0}`);
   lines.push('');
-  lines.push(`2. Hub 引文主张（仅作对照）：grounded 主张 ${q.claims} 条，支持 ${q.support} 条`);
+  lines.push(`2. Hub 引文主张（仅作对照）：grounded 主张 ${q.claims} 条，支持 ${q.pass} 条`);
   lines.push('   独立重判不采信这些主张作为答案');
   lines.push(`   引文问题 ${q.problems.length} 条`);
   lines.push('');
@@ -273,18 +273,18 @@ export function renderComparison(comparison: Comparison): string {
   lines.push(p ? `参数组合（只报告）：相同 ${p.same}；同命令名异参 ${p.different}；文档无命令名 ${p.absent}；文档组合覆盖 ${percent(p.docRatio)}` : `参数：${labelOf('reason',MISSING)}；缺构建命令树原件，需集成者 Claude 导出`);
   if (p) {
     const items = p.domains.items;
-    lines.push(`取值域：支持 ${p.domains.counts.support}；反驳 ${p.domains.counts.refute}；其中目录外 ${p.domains.notMember}；暂态待补证 ${p.domains.counts.unknown}`);
+    lines.push(`取值域：支持 ${p.domains.counts.pass}；反驳 ${p.domains.counts.fail}；其中目录外 ${p.domains.notMember}；暂态待补证 ${p.domains.counts.inconc}`);
     lines.push(`已知差异分组：逐步判 ${p.domains.items.filter(i => i.differenceCategories.includes('negative_step_rule')).length}；简化匹配 ${p.domains.items.filter(i => i.differenceCategories.includes('simplified_refutation_match')).length}（诊断对照，默认仍不通过）`);
     lines.push(`命令与参数：${items.length > 0 && items.every(i => i.comparison === 'equal' && !i.hasUnknown) ? '通过' : '不通过'}；一致 ${items.filter(i => i.comparison === 'equal').length}；不一致 ${items.filter(i => i.comparison === 'different').length}；待补证条目 ${items.filter(i => i.comparison === 'unknown' || i.hasUnknown).length}`);
   }
   const independent = comparison.quoteOracle;
-  lines.push(`引文重判：支持 ${independent.counts.support}；反驳 ${independent.counts.refute}；暂态待补证 ${independent.counts.unknown}；仅必要条件 ${independent.necessaryOnly}`);
+  lines.push(`引文重判：支持 ${independent.counts.pass}；反驳 ${independent.counts.fail}；暂态待补证 ${independent.counts.inconc}；仅必要条件 ${independent.necessaryOnly}`);
   for (const category of ['fix','defect_other','manual','other','unknown_defect_field','unknown_target']) {
     const row = independent.targets[category];
-    lines.push(`引文来源类别 ${category}：支持 ${row.support}；反驳 ${row.refute}；暂态待补证 ${row.unknown}`);
+    lines.push(`引文来源类别 ${category}：支持 ${row.pass}；反驳 ${row.fail}；暂态待补证 ${row.inconc}`);
   }
   lines.push(`期望文字逐字 ${independent.expectedVerbatim}；改写 ${independent.paraphrased}（只报告）`);
-  lines.push(`引文：${independent.shapes.length===0 && independent.details.length > 0 && independent.counts.refute === 0 && independent.counts.unknown === 0 && independent.items.every(i => i.comparison === 'equal') ? '通过' : '不通过'}`);
+  lines.push(`引文：${independent.shapes.length===0 && independent.details.length > 0 && independent.counts.fail === 0 && independent.counts.inconc === 0 && independent.items.every(i => i.comparison === 'equal') ? '通过' : '不通过'}`);
   lines.push(`引文来源：${independent.details.length > 0 && independent.details.every(d => d.category === 'fix' || d.category === 'manual') ? '通过' : '不通过'}`);
   const questions = evidenceQuestions(comparison);
   if(questions.length)lines.push(`待补证 ${questions.length} 项；可补输入 --commands、--sources、--run、--manual、--fix-field、--product`);
@@ -384,7 +384,7 @@ export function main(argv: string[]): number {
     if(value('details')&&evidenceQuestions(comparison).length)process.stdout.write('补证清单已写入 --details，待集成者 Claude 执行\n');
     const parameters=comparison.parameters,quotes=comparison.quoteOracle;
     const passed=!!parameters&&parameters.domains.items.length>0&&parameters.domains.items.every(item=>item.comparison==='equal'&&!item.hasUnknown)
-      &&quotes.shapes.length===0&&quotes.details.length>0&&quotes.counts.refute===0&&quotes.counts.unknown===0&&quotes.items.every(item=>item.comparison==='equal')
+      &&quotes.shapes.length===0&&quotes.details.length>0&&quotes.counts.fail===0&&quotes.counts.inconc===0&&quotes.items.every(item=>item.comparison==='equal')
       &&quotes.details.every(quote=>quote.category==='fix'||quote.category==='manual')&&evidenceQuestions(comparison).length===0;
     return passed?0:1;
   } catch (error) {

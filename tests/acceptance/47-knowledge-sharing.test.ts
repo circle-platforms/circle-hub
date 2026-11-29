@@ -64,7 +64,7 @@ test('personal workflow runs freeze the namespace and require grounds readable b
   await hub.hub.registry.personal!.grant(owner.principal,packId,{audience:'member',member:other.user.id});
   await spaces.grant(owner.principal,{path:'/inputs',audience:'member',member:other.user.id});
   personalEntry=`tree:${started.out.run!.knowledge_spaces!.personal}/basis@${entry.entry}`;
-  const submission={run:privateRun,model:'synthetic-scripted@1',items:[],cross_item:[{nature:'judgment',code:'level',rank:'a',statement:'合成带个人依据的判断',grounds:[personalEntry]}]};
+  const submission={run:privateRun,model:'synthetic-scripted@1',items:[],cross_item:[{epistemic:'model_judgment',code:'level',rank:'a',statement:'合成带个人依据的判断',grounds:[personalEntry]}]};
   const refused=await client.call('submit_result',submission);assert.equal(refused.out.errors[0]?.code,'RESULT_GROUNDS_UNREADABLE',refused.text);assert.match(refused.text,/共享|授权/);
   await spaces.grant(owner.principal,{path:'/basis',audience:'member',member:other.user.id});
   const accepted=await client.call('submit_result',submission);assert.equal(accepted.out.acceptance,'accepted',accepted.text);
@@ -107,7 +107,7 @@ test('withdrawal qualifies an immutable accepted result and rejects a new submis
   await spaces.withdraw(owner.principal,ref.entry!);
   const current=await hub.hub.runs.getRun(owner.principal,privateRun);assert.ok(current?.grounds_withdrawn?.includes(personalEntry));assert.equal(current?.latest?.record,digest);
   const read=await client.call('get_nodes',{reference:resultReference});assert.equal(read.isError,false,read.text);assert.match(read.text,/证据已撤回，当前结论状态未知/);assert.match(read.text,/以下是当时保存的结论/);assert.deepEqual(read.out.content?.structure?.grounds_withdrawn,[personalEntry]);
-  const submit=await client.call('submit_result',{run:privateRun,model:'synthetic-scripted@1',items:[],cross_item:[{nature:'judgment',code:'level',rank:'a',statement:'合成撤回后重交',grounds:[personalEntry]}]});assert.equal(submit.out.errors[0]?.code,'GROUNDS_WITHDRAWN',submit.text);
+  const submit=await client.call('submit_result',{run:privateRun,model:'synthetic-scripted@1',items:[],cross_item:[{epistemic:'model_judgment',code:'level',rank:'a',statement:'合成撤回后重交',grounds:[personalEntry]}]});assert.equal(submit.out.errors[0]?.code,'GROUNDS_WITHDRAWN',submit.text);
 });
 
 test('console owner stages and publishes a generic skill, controls grants and cannot promote without the team publish right',async()=>{
@@ -158,7 +158,7 @@ test('a frozen personal skill keeps its namespace but loses use when the owner r
   await hub.hub.registry.personal!.grant(owner.principal,'synthetic-personal-steps',{audience:'member',member:other.user.id,revoke:true});
   await assert.rejects(hub.hub.parsers.forRun!(run.run,{user:other.user.id,role:'user'}),/授权/);
   assert.equal((await reader.call('get_nodes',{pack:'synthetic-personal-steps',pack_space:owner.user.id})).isError,true);
-  const refused=await reader.call('submit_result',{run:run.run,model:'synthetic-scripted@1',items:[],cross_item:[{nature:'judgment',code:'level',rank:'a',statement:'合成撤权后提交',grounds:[]}]});assert.equal(refused.out.errors[0]?.code,'SOURCE_UNAVAILABLE',refused.text);
+  const refused=await reader.call('submit_result',{run:run.run,model:'synthetic-scripted@1',items:[],cross_item:[{epistemic:'model_judgment',code:'level',rank:'a',statement:'合成撤权后提交',grounds:[]}]});assert.equal(refused.out.errors[0]?.code,'SOURCE_UNAVAILABLE',refused.text);
   assert.ok((await hub.records.store.find({kind:'submission',key:'runs.submission.run',value:run.run,limit:10})).items.length,'a missing skill never discards the received submission');
 });
 
@@ -182,10 +182,10 @@ test('a private workflow with identical team bytes keeps its owner and hides req
   spec.files['slots.schema.json']={schema:'slots@1',item:{},run:{}};
   spec.files['requirements.json']={schema:'requirements@1',requirements:[{key:'probe',name:'合成检查',description:'合成缺失事实',target:'run',required:true,done_rule:'bookkeeping',layers:['static'],accepted_producer:'fact',checks:['probe'],error_handling:[]}]};
   spec.files['checks.json']={schema:'checks@1',checks:[{id:'probe',function:{module:'functions/probe.ts'},applies:'run',judges:'subject',tier:'advisory'}]};
-  spec.files['functions/probe.ts']="export default input => input.subject?.probe==='good'?[{verdict:'support',statement:'合成正例',grounds:[],tier:'advisory'}]:input.subject?.probe==='bad'?[{verdict:'refute',code:'synthetic-private-unknown.sample_refute',statement:'合成反例',grounds:[],tier:'advisory'}]:[{verdict:'unknown',reason:'check_error',missing:'合成私有请求实例',statement:'合成私有检查尚未完成',grounds:[],tier:'advisory'}];";
+  spec.files['functions/probe.ts']="export default input => input.subject?.probe==='good'?[{verdict:'pass',statement:'合成正例',grounds:[],tier:'advisory'}]:input.subject?.probe==='bad'?[{verdict:'fail',code:'synthetic-private-unknown.sample_refute',statement:'合成反例',grounds:[],tier:'advisory'}]:[{verdict:'error',reason:'check_error',missing:'合成私有请求实例',statement:'合成私有检查尚未完成',grounds:[],tier:'advisory'}];";
   for(const path of Object.keys(spec.files))if(path.startsWith('samples/')||path.startsWith('tables/'))delete spec.files[path];
-  spec.files['samples/positive/probe.json']={id:'probe_good',source:'author',check:'probe',subject:{probe:'good'},expect:[{verdict:'support'}]};
-  spec.files['samples/negative/probe.json']={id:'probe_bad',source:'author',check:'probe',subject:{probe:'bad'},expect:[{verdict:'refute',code:'synthetic-private-unknown.sample_refute'}]};
+  spec.files['samples/positive/probe.json']={id:'probe_good',source:'author',check:'probe',subject:{probe:'good'},expect:[{verdict:'pass'}]};
+  spec.files['samples/negative/probe.json']={id:'probe_bad',source:'author',check:'probe',subject:{probe:'bad'},expect:[{verdict:'fail',code:'synthetic-private-unknown.sample_refute'}]};
   const written=await writePack(join(dir,'private-unknown'),spec),team=await hub.hub.registry.publish(hub.admin.principal,written.dir);
   assert.ok(team.ok,JSON.stringify(team));
   const own=await hub.hub.registry.personal!.publish(other.principal,written.dir);assert.ok(own.ok,JSON.stringify(own));assert.equal(own.version.digest,team.version.digest);
@@ -237,7 +237,7 @@ test('rejected raw submissions never disclose copied private quotations through 
   const started=await client.call('start_run',{pack:packId,inputs:{target:{reference:'src:'+input.body.sha256}}});assert.equal(started.isError,false,started.text);const run=started.out.run!;
   for(const by of [other.principal,hub.admin.principal])assert.ok(await hub.hub.runs.getRun(by,run.run),'the counterexample readers otherwise have access to this team run');
   const reference=`tree:${run.knowledge_spaces!.personal}/rejected-private@${personal.entry}`;
-  const refused=await client.call('submit_result',{run:run.run,model:'synthetic-scripted@1',items:[],cross_item:[{nature:'judgment',code:'level',rank:'a',statement:privateQuote,grounds:[reference]}]});
+  const refused=await client.call('submit_result',{run:run.run,model:'synthetic-scripted@1',items:[],cross_item:[{epistemic:'model_judgment',code:'level',rank:'a',statement:privateQuote,grounds:[reference]}]});
   assert.equal(refused.out.errors[0]?.code,'RESULT_GROUNDS_UNREADABLE',refused.text);
   const detail=await hub.hub.runs.getRun(owner.principal,run.run);assert.ok(detail?.submissions.length);const raw='rec:'+detail.submissions[0].record;
   const own=await client.call('get_nodes',{reference:raw});assert.equal(own.isError,false,own.text);assert.ok(own.out.content?.text?.includes(privateQuote),'the received raw submission is preserved for its submitter');

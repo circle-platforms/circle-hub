@@ -7,7 +7,7 @@ import { after, before, describe, test } from 'node:test';
 import type { RunSummary } from '../../contracts/src/run.ts';
 import { actionsOf } from '../../hub/runs/engine/store.ts';
 import type { ValidationResult } from '../../contracts/src/validation.ts';
-import { PARTITION } from '../../contracts/generated/vocabulary.ts';
+import { DELIVERY_DISPOSITION } from '../../contracts/generated/vocabulary.ts';
 import { startPostgres, type TemporaryPostgres } from '../../hub/testing/postgres.ts';
 import {repositorySkillVersion} from '../../hub/testing/skills.ts';
 import { DOCUMENTS } from '../fixtures/agile/index.ts';
@@ -86,7 +86,7 @@ describe('scenario 1: a normal review', () => {
     assert.equal(run.root, produced.root);
     assert.deepEqual(run.target_basis.map(claim=>claim.statement.data?.field),['product','version','build','unversioned_root']);
     const scopeBasis=run.target_basis[3];
-    assert.equal(scopeBasis.qualifier.nature,'fact');assert.equal(scopeBasis.qualifier.provenance,'projected');
+    assert.equal(scopeBasis.qualifier.epistemic,'verified');assert.equal(scopeBasis.qualifier.provenance,'projected');
     // Feeding replaced implicit per-build case indexing. No unversioned source declaration
     // is configured in this bed; absence is disclosed rather than inventing an empty closed root.
     assert.equal(bed.syncs.two!.scope,undefined);
@@ -120,10 +120,10 @@ describe('scenario 1: a normal review', () => {
     assert.equal(answer.out.acceptance, 'accepted');
     result = resultOf(answer);
     receiptText = answer.text;
-    assert.equal(result.partitions.delivered.length, run.items.length);
-    for (const p of PARTITION) if (p !== 'delivered') assert.equal(result.partitions[p].length, 0, `${p} is empty`);
+    assert.equal(result.partitions.accepted.length, run.items.length);
+    for (const p of DELIVERY_DISPOSITION) if (p !== 'accepted') assert.equal(result.partitions[p].length, 0, `${p} is empty`);
     const seenPartitionItems = new Set<string>();
-    for (const p of PARTITION) {
+    for (const p of DELIVERY_DISPOSITION) {
       for (const it of result.partitions[p]) {
         assert.ok(!seenPartitionItems.has(it.item), `item ${it.item} must not appear in multiple partitions`);
         seenPartitionItems.add(it.item);
@@ -133,7 +133,7 @@ describe('scenario 1: a normal review', () => {
     assert.deepEqual(result.coverage, { complete: true, examined: run.items.length, total: run.items.length, note: result.coverage.note });
     // Counts are derived from the partitions, never stored (W08 R[0]).
     const counts = answer.out.counts!;
-    assert.equal(counts.delivered, run.items.length);
+    assert.equal(counts.accepted, run.items.length);
     for (const { item } of itemsOf(result)) {
       assert.deepEqual(item.requirements.map((r) => r.requirement), ['literal', 'catalog', 'findings', 'expected_quality']);
       const quality=item.requirements.find(requirement=>requirement.requirement==='expected_quality')!;
@@ -141,19 +141,19 @@ describe('scenario 1: a normal review', () => {
       assert.ok(quality.claims.every(claim=>claim.warrant.producer!=='model'),'an empty slot invents no model judgment');
       for (const r of item.requirements) {
         assert.deepEqual(r.layers.map((l) => l.layer), ['static'], 'no dynamic entry: not applicable');
-        // V03 F[2]: the status follows from the terminal (no expected-outcome override applies to a normal case).
-        const terminal = r.layers[0].terminal;
-        if (terminal === 'pass' || terminal === 'judgment') assert.equal(r.status, 'satisfied');
-        if (terminal === 'unchecked') assert.equal(r.status, 'pending');
-        if (terminal === 'violation' && r.requirement === 'literal') assert.deepEqual([r.status, r.unsatisfied_reason], ['unsatisfied', 'outcome_mismatch']);
+        // V03 F[2]: the status follows from the verdict (no expected-outcome override applies to a normal case).
+        const verdict = r.layers[0].verdict;
+        if (verdict === 'pass') assert.equal(r.status, 'satisfied');
+        if (verdict === 'inconc') assert.equal(r.status, 'pending');
+        if (verdict === 'fail' && r.requirement === 'literal') assert.deepEqual([r.status, r.unsatisfied_reason], ['unsatisfied', 'outcome_mismatch']);
       }
     }
     // The level is a cross-item claim of the run-level requirement, listed apart.
     // A4 #13 adds two mechanical facts before the original level judgment.
-    assert.deepEqual(result.cross_item.map((c) => [c.requirement, c.statement.code, c.statement.rank, c.qualifier.nature]), [
-      ['level', undefined, undefined, 'fact'],
-      ['level', undefined, undefined, 'fact'],
-      ['level', 'level', 'P4', 'judgment'],
+    assert.deepEqual(result.cross_item.map((c) => [c.requirement, c.statement.code, c.statement.rank, c.qualifier.epistemic]), [
+      ['level', undefined, undefined, 'verified'],
+      ['level', undefined, undefined, 'verified'],
+      ['level', 'level', 'P4', 'model_judgment'],
     ]);
   });
 
@@ -179,7 +179,7 @@ describe('scenario 1: a normal review', () => {
     for (const c of shared) assert.ok(refutationCodes(result, idOf(c), 'literal').includes('core.structure.duplicate_key'));
     // A case without any literal defect and with the document's usual tag spelling passes.
     const clean = cases.find((c) => c.tags.length === 1 && c.tags[0] === 'configuration' && c.expected.length === 1 && c.priority === 2 && !twins.includes(c))!;
-    assert.deepEqual(staticLayer(result, idOf(clean), 'literal'), { layer: 'static', terminal: 'pass' });
+    assert.deepEqual(staticLayer(result, idOf(clean), 'literal'), { layer: 'static', verdict: 'pass' });
     const undeclaredNegative=cases.find(c=>c.tags.includes('Negative'))!;
     assert.equal(run.items[cases.indexOf(undeclaredNegative)].fields.negative,null);
     assert.ok(refutationCodes(result,idOf(undeclaredNegative),'literal').includes('case-review.tag_variant'));
@@ -202,12 +202,12 @@ describe('scenario 1: a normal review', () => {
     for (const n of negatives) {
       const code = negativeCodes.get(n.label);
       assert.ok(code, `negative fixture expectation missing for ${n.label}`);
-      assert.equal(staticLayer(result, n.id, 'catalog').terminal, 'violation');
+      assert.equal(staticLayer(result, n.id, 'catalog').verdict, 'fail');
       const codes = refutationCodes(result, n.id, 'catalog');
       assert.ok(codes.includes(code), `${n.label}: expected ${code}, got ${codes.join(', ')}`);
     }
-    // Judgments are terminal `judgment`, satisfied by the accepted producer.
-    for (const item of run.items) assert.equal(staticLayer(result, item.id, 'findings').terminal, 'judgment');
+    // Judgments are verdict `pass` (epistemic: `model_judgment`), satisfied by the accepted producer.
+    for (const item of run.items) assert.equal(staticLayer(result, item.id, 'findings').verdict, 'pass');
   });
 
   test('the receipt text gives each original case a conclusion and keeps unknown judgments distinct from errors', () => {

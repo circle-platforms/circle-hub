@@ -1,4 +1,4 @@
-import { isAdmin } from '../records/api.ts';
+import { currentExecutorDefinition, currentProjection, isAdmin } from '../records/api.ts';
 import type { Heartbeat, LeaseClock, RemoteLease } from './session-types.ts';
 import * as bedOperations from './bed-lifecycle.ts';
 import * as deviceOperations from './devices.ts';
@@ -18,7 +18,8 @@ import { verifiedContent } from './content.ts';
 import { WHOLE_HUB, canonicalBytes, canonicalize, sha256Hex, type AuthorizationRecord, type ActionBody, type ArtifactSource, type Principal, type RecordsKit, type Transaction } from '../records/api.ts';
 import type { LeaseService, HolderSnapshot } from '../leases/api.ts';
 import type { WorkflowStore } from '../ports.ts';
-import { labelOf, isCallErrorCategory, type CallErrorCategory, type EffectOutcome, type Disposition, type EffectMark, type QualifierMark, type RequestKind, type ActionKind, type ActionResult, type LeaseOp, type EffectClass, type RetrySafety, type Signing, type DynamicTerminal, type Reason, isDisposition, isEffectOutcome, isDynamicTerminal } from '../../contracts/generated/vocabulary.ts';
+import { labelOf, isCallErrorCategory, type CallErrorCategory, type EffectOutcome, type Disposition, type EffectMark, type QualifierMark, type RequestKind, type ActionKind, type ActionResult, type LeaseOp, type EffectClass, type RetrySafety, type Signing, type Verdict, type Reason, VerdictSchema, isDisposition, isEffectOutcome, isVerdict } from '../../contracts/generated/vocabulary.ts';
+import { worseVerdict } from '../../contracts/src/validation.ts';
 import { at, bind, mapped, registrationMissing, type CallRole, type ExecutorDefinition } from './definition.ts';
 import { Redactor } from '../connectors/api.ts';
 import { background, toolLocalMinute } from '../telemetry/api.ts';
@@ -69,7 +70,7 @@ interface BookingDiagnosis {
   missing_resources:number|null;
   declared_device_count:number|null;
 }
-export interface JobStatus { call_error_category?:CallErrorCategory|null; submission_verified?:boolean; booking?:BookingDiagnosis; error_code?:ActionBody['error_code']; member_missing_facts?:Array<{fact:string;next_action:string}>;device_return?:string;request_id?:string;rejection_stage?:string;not_sent?:boolean;report_pending?:boolean;qualifier_marks?:QualifierMark[]; admin_release?:ReleaseCheck[];admin_release_missing?:boolean; unprobed_devices?:Array<{index:number;type:string|null}>; unjudged?:Array<{step:string;seat?:string;check?:string;pointer?:string}>; failed_checks?:Array<{step:string;seat?:string;check?:string;missing_fact:string;next_action:string}>; failed_conditions?:Array<{pointer:string;operator:string}>; requests?:Array<{id:string;question_sha256:string|null;deadline:string|null}>; marks?:EffectMark[];disposition?:Disposition;decided_by?:string;decided_at?:string; rounds?: Array<{ round: number; terminal: DynamicTerminal; reason?: Reason }>; reason?: string; job: string; phase: string; outcome: EffectOutcome; frozen: boolean; result?: string; events: number; next_action?: string; missing_fact?: string; }
+export interface JobStatus { call_error_category?:CallErrorCategory|null; submission_verified?:boolean; booking?:BookingDiagnosis; error_code?:ActionBody['error_code']; member_missing_facts?:Array<{fact:string;next_action:string}>;device_return?:string;request_id?:string;rejection_stage?:string;not_sent?:boolean;report_pending?:boolean;qualifier_marks?:QualifierMark[]; admin_release?:ReleaseCheck[];admin_release_missing?:boolean; unprobed_devices?:Array<{index:number;type:string|null}>; unjudged?:Array<{step:string;seat?:string;check?:string;pointer?:string}>; failed_checks?:Array<{step:string;seat?:string;check?:string;missing_fact:string;next_action:string}>; failed_conditions?:Array<{pointer:string;operator:string}>; requests?:Array<{id:string;question_sha256:string|null;deadline:string|null}>; marks?:EffectMark[];disposition?:Disposition;decided_by?:string;decided_at?:string; rounds?: Array<{ round: number; verdict: Verdict; reason?: Reason }>; reason?: string; job: string; phase: string; outcome: EffectOutcome; frozen: boolean; result?: string; events: number; next_action?: string; missing_fact?: string; }
 interface ReturnedPiece {name:string;text:string|null;}
 interface ExecutionReadback {continuity:boolean;drift?:boolean;lease_interrupted?:boolean;intent:string}
 const operationDefinition = (d:ExecutorDefinition) => ({target:d.target,endpoint:d.endpoint,ca:d.ca,resources:[...d.resources].sort(),manifest_sha256:d.manifest_sha256,actor_header:d.actor?.header.toLowerCase() ?? null,slot:d.proof.slot,payload_argument:d.payload_argument,submit:{tool:d.calls.submit.tool,arguments:d.calls.submit.arguments}});
@@ -216,7 +217,7 @@ export class DispatchService {
     if(typeof note==='string'){try{const bytes=await this.options.records.objects.get(note);if(!bytes||sha256Hex(bytes)!==note)throw new Error('missing');adminRelease=JSON.parse(new TextDecoder().decode(bytes)).checks;}catch{adminReleaseMissing=true;}}
     if(end?.body.detail.admin_release_missing===true)adminReleaseMissing=true;
     const roundRefusal=[...events].reverse().find(event=>event.body.detail.phase==='round'&&event.body.detail.not_started===true&&event.body.error_code);
-    const rounds=roundRecords(events).filter(e=>typeof e.body.detail.terminal==='string').map(e=>({round:Number(e.body.detail.round),terminal:e.body.detail.terminal as DynamicTerminal,...(typeof e.body.detail.reason==='string'?{reason:e.body.detail.reason as Reason}:{})})).sort((a,b)=>a.round-b.round);
+    const rounds=roundRecords(events).filter(e=>typeof e.body.detail.verdict==='string').map(e=>({round:Number(e.body.detail.round),verdict:e.body.detail.verdict as Verdict,...(typeof e.body.detail.reason==='string'?{reason:e.body.detail.reason as Reason}:{})})).sort((a,b)=>a.round-b.round);
     const deviceReturn=projectedResult(events)?.body.detail.device_return;
     const category=end?.body.detail.call_error_category;
     return { job,...(category===null||isCallErrorCategory(category)?{call_error_category:category}:{}),...(end?.body.detail.submission_verified===true?{submission_verified:true}:{}),...(booking?{booking}:{}),...((end?.body.error_code??roundRefusal?.body.error_code)?{error_code:end?.body.error_code??roundRefusal?.body.error_code}:{}),...(memberFacts.length?{member_missing_facts:memberFacts}:{}),...(typeof deviceReturn==='string'?{device_return:deviceReturn}:{}),...(pendingReport?{report_pending:true}:{}),...(modelPremises?.length?{qualifier_marks:['conditional_on_judgment' as const]}:{}),...(adminRelease?{admin_release:adminRelease}:{}),...(adminReleaseMissing?{admin_release_missing:true}:{}),...(rounds.length?{rounds}:{}),...(unprobed?.length?{unprobed_devices:unprobed}:{}),...(failedChecks.length?{failed_checks:failedChecks}:{}),...(unjudged.length?{unjudged}:{}),...(failedConditions.length?{failed_conditions:failedConditions}:{}),requests:openRequests(events).map(e=>({id:e.digest,question_sha256:typeof e.body.detail.question_sha256==='string'?e.body.detail.question_sha256:null,deadline:typeof e.body.detail.deadline==='string'?e.body.detail.deadline:null})),marks,...(isDisposition(choice)?{disposition:choice}:{}),...(typeof decision?.body.detail.decided_by==='string'?{decided_by:decision.body.detail.decided_by}:{}),...(typeof decision?.body.detail.decided_at==='string'?{decided_at:decision.body.detail.decided_at}:{}), ...(typeof end?.body.detail.public_reason === 'string' ? {reason:end.body.detail.public_reason} : {}),...(typeof intent?.body.detail.request_id==='string'?{request_id:intent.body.detail.request_id}:{}),...(rejectionStage!==undefined?{rejection_stage:rejectionStage}:{}),...((end?.body.detail.phase==='complete'||end?.body.detail.correctable===true)&&end.body.detail.outcome==='not_dispatched'&&end.body.detail.submit_invoked===false?{not_sent:true}:{}), phase: String(events.at(-1)!.body.detail.phase),
@@ -229,7 +230,7 @@ export class DispatchService {
     await this.registry.admin(by);const registered=await this.registry.get(executor);
     if(!registered)throw new Error('执行器对当前账户不可用；先用 executor list 核对编号');
     const d=registered.definition;
-    const no_verdict=missingOwnershipCertification(d);
+    const unresolved=missingOwnershipCertification(d);
     try{
       const gate=await prepareEffectGate({records:this.options.records,runs:this.options.runs,workflows:this.options.workflows,by,run,executor,definition:d,resolved_digest:registered.resolved_digest,now:this.now});
       const rows=[];
@@ -240,10 +241,10 @@ export class DispatchService {
       // The gate dispatch applies after every release condition: the run's lineage holds every resource key the executor declares.
       // Reported beside the clause-3 verdict, not inside it: dispatchAccepted picks its executor by `satisfied` and then lets the dispatch itself refuse and tell the runner.
       const coverage=await this.explainCoverage(by,run,d);
-      return {run_sha256:releaseDigest(run),executor_sha256:releaseDigest(executor),satisfied:registered.definition.enabled&&rows.some(row=>row.applicable&&row.checks.every(check=>check.satisfied===true)),checks:[{condition:'executor.enabled',label:'执行器已启用',satisfied:d.enabled,fields:[]} as ReleaseCheck,...(!rows.length?[{condition:'release.rows',label:'冻结包声明了效果行',satisfied:false,fields:[]} as ReleaseCheck]:[])],rows,no_verdict,lease_coverage:coverage};
+      return {run_sha256:releaseDigest(run),executor_sha256:releaseDigest(executor),satisfied:registered.definition.enabled&&rows.some(row=>row.applicable&&row.checks.every(check=>check.satisfied===true)),checks:[{condition:'executor.enabled',label:'执行器已启用',satisfied:d.enabled,fields:[]} as ReleaseCheck,...(!rows.length?[{condition:'release.rows',label:'冻结包声明了效果行',satisfied:false,fields:[]} as ReleaseCheck]:[])],rows,unresolved,lease_coverage:coverage};
     }catch(error){
       const proof=await inspectInput(by,run,d,this.options.records,this.options.runs,this.options.workflows,this.now());
-      return {run_sha256:releaseDigest(run),executor_sha256:releaseDigest(executor),satisfied:false,checks:[...proof.checks,...releaseFailure(error)],rows:[],no_verdict,lease_coverage:null as ReleaseCheck|null};
+      return {run_sha256:releaseDigest(run),executor_sha256:releaseDigest(executor),satisfied:false,checks:[...proof.checks,...releaseFailure(error)],rows:[],unresolved,lease_coverage:null as ReleaseCheck|null};
     }
   }
   /** The lease-coverage clause of explain-release: read-only, names the declared keys the lineage lacks, never contacts the executor. */
@@ -786,7 +787,7 @@ export class DispatchService {
   /** Report absence is a native projected missing fact, not an inference from a legacy gateway spelling. */
   private async reportReadback(_by:Principal,binding:JobBinding,events:readonly Event[]):Promise<ExecutionReadback|null>{
     const intent=eventOf(events,'intent'),result=projectedResult(events),end=eventOf(events,'complete');
-    const count=result?.body.detail.no_verdict;let incomplete=result?.body.detail.report_pending===true||typeof count==='number'&&count>0;
+    const count=result?.body.detail.unresolved;let incomplete=result?.body.detail.report_pending===true||typeof count==='number'&&count>0;
     const skip=(condition:string):null=>{if(incomplete)try{this.options.adminLog?.({traceId:null,run:binding.input?.run??binding.run??null,what:'report resume skipped '+binding.job,detail:JSON.stringify({condition})});}catch{}return null;};
     if(!binding.input)return skip('binding.input');
     if(!intent)return skip('intent');
@@ -800,10 +801,12 @@ export class DispatchService {
     const bytes=await this.options.records.objects.get(reference.slice(4));
     if(!bytes||sha256Hex(bytes)!==reference.slice(4))return skip('result.original_bytes');
     let report:Record<string,unknown>;try{const value=JSON.parse(new TextDecoder().decode(bytes));if(!object(value))return skip('result.json_object');report=value;}catch{return skip('result.json_object');}
+    report=currentProjection(report,reference.slice(4)) as Record<string,unknown>;
     if(report.job!==binding.job)return skip('result.job');
     if(report.sha256!==binding.input.sha256)return skip('result.sha256');
     if(!Array.isArray(report.rows))return skip('result.rows');
-    const missingReport=report.rows.some(row=>object(row)&&typeof row.item==='string'&&binding.input!.items.includes(row.item)&&row.dynamic_terminal==='no_verdict'&&Array.isArray(row.missing_facts)&&(row.missing_facts.includes('report')||row.missing_facts.includes('complete')));
+    const settledVerdict = VerdictSchema.extract(['pass', 'fail']);
+    const missingReport=report.rows.some(row=>object(row)&&typeof row.item==='string'&&binding.input!.items.includes(row.item)&&typeof row.verdict==='string'&&!settledVerdict.safeParse(row.verdict).success&&Array.isArray(row.missing_facts)&&(row.missing_facts.includes('report')||row.missing_facts.includes('complete')));
     incomplete ||= missingReport;
     // A completed transport/read may have a nonempty placeholder result. It does not establish a device verdict.
     // Manual resume is a new authorized read, even when old raw bytes or their old readiness flags are unavailable.
@@ -834,7 +837,7 @@ export class DispatchService {
       await this.journal.append(binding, 'complete', 'validate', 'completed', { done: true, outcome: 'not_dispatched', next_action: '从未写入派发意图，必要时重新核对后派发' });
       return this.status(by, job);
     }
-    if(reportRefresh){const prior=projectedResult(events)!;await this.journal.append(binding,'result','read_back','completed',{reference:prior.body.detail.reference,...(typeof prior.body.detail.items==='number'?{items:prior.body.detail.items}:{}),...(typeof prior.body.detail.no_verdict==='number'?{no_verdict:prior.body.detail.no_verdict}:{}),report_pending:true,execution_integrity:reportRefresh,refresh_of:'rec:'+prior.digest},['rec:'+prior.digest]);}
+    if(reportRefresh){const prior=projectedResult(events)!;await this.journal.append(binding,'result','read_back','completed',{reference:prior.body.detail.reference,...(typeof prior.body.detail.items==='number'?{items:prior.body.detail.items}:{}),...(typeof prior.body.detail.unresolved==='number'?{unresolved:prior.body.detail.unresolved}:{}),report_pending:true,execution_integrity:reportRefresh,refresh_of:'rec:'+prior.digest},['rec:'+prior.digest]);}
     const d = await this.readingDefinition(binding);
     const canReconcileQuery = Boolean(d.reconciliation && d.calls.query);
     const canReconcileResult = !canReconcileQuery && d.result.request_id !== undefined && d.result.ownership !== undefined && d.premises.result_ownership !== undefined && Boolean(d.calls.status && d.calls.result);
@@ -1010,7 +1013,7 @@ export class DispatchService {
       catch { await this.unknown(binding, '提交回执未取得且原请求状态没有可用应答；不得重交', [], { next_action: `请管理员 ${binding.acting_by ?? binding.initiated_by} 恢复只读通道后运行 circle-hub job resume ${binding.job}；不得重交` }); return this.status(by, binding.job); }
       const mapping = mapped(d.status.map, at(state.value, d.status.pointer));
       if (!trustedStatus(mapping)) { await this.unknown(binding, '目标状态不能作为可信终态；下一步管理员对账', [state.source], { reported_state: mapping ?? null }); return this.status(by, binding.job); }
-      if (mapping && (mapping.action_result === 'completed' || mapping.action_result === 'error' || mapping.effect_outcome === 'effective' || mapping.effect_outcome === 'read_back_consistent' || mapping.dynamic_terminal !== undefined)) break;
+      if (mapping && (mapping.action_result === 'completed' || mapping.action_result === 'error' || mapping.effect_outcome === 'effective' || mapping.effect_outcome === 'read_back_consistent' || mapping.verdict !== undefined)) break;
       if (this.now().getTime() >= deadline) { await this.unknown(binding, '最长运行窗口已过且未取得可信终态；下一步管理员对账', [state.source]); return this.status(by, binding.job); }
       await this.sleep(d.poll_ms);
     }
@@ -1137,7 +1140,7 @@ export class DispatchService {
   private async pinned(binding: JobBinding): Promise<ExecutorDefinition> {
     const bytes = await this.options.records.objects.get(binding.executor_digest);
     if (!bytes) throw new Error('冻结的执行器定义缺失');
-    const { ExecutorDefinition: schema } = await import('./definition.ts'); return schema.parse(JSON.parse(new TextDecoder().decode(bytes)));
+    const { ExecutorDefinition: schema } = await import('./definition.ts'); return schema.parse(currentExecutorDefinition(JSON.parse(new TextDecoder().decode(bytes)), binding.executor_digest));
   }
   private async readingDefinition(binding:JobBinding):Promise<ExecutorDefinition> {
     const pinned=await this.pinned(binding);
@@ -1196,8 +1199,8 @@ export class DispatchService {
   private saveText(binding: JobBinding, source: string, text: string, name: string) {
     return this.options.records.artifacts.ingest({ bytes: new TextEncoder().encode(text), mediaType: 'text/plain; charset=utf-8', origin: { generated: { generator: 'dispatch@1', inputs: [source] } }, author: { user: null }, provenanceType: 'projected', visibility: { readers: [binding.user], admins: true, packs: [], shareable: false }, name });
   }
-  private async deviceReturn(binding: JobBinding, source: string, rows: ReadonlyArray<{ item: string; dynamic_terminal: DynamicTerminal }>, returned: ReadonlyMap<string, readonly ReturnedPiece[]>): Promise<string | undefined> {
-    const label = (row: { dynamic_terminal: DynamicTerminal }) => labelOf('dynamic_terminal', row.dynamic_terminal);
+  private async deviceReturn(binding: JobBinding, source: string, rows: ReadonlyArray<{ item: string; verdict: Verdict }>, returned: ReadonlyMap<string, readonly ReturnedPiece[]>): Promise<string | undefined> {
+    const label = (row: { verdict: Verdict }) => labelOf('verdict', row.verdict);
     const lines = [`作业 ${binding.job} 的设备返回。逐条结论：`, ...rows.map(row => `${row.item}：${label(row)}`)];
     const written = new Map<string, string>();
     for (const row of rows) for (const piece of returned.get(row.item) ?? []) {
@@ -1501,12 +1504,12 @@ export class DispatchService {
       }
       const mapping = mapped(d.status.map, at(response.value, d.status.pointer));
       if (!trustedStatus(mapping)) { await this.unknown(binding, '目标状态不能作为可信终态（未映射或缺拒绝阶段、未执行证明）；下一步管理员对账', [response.source], { reported_state: mapping ?? null }); return this.status(by, binding.job); }
-      if (mapping && (mapping.action_result === 'completed' || mapping.action_result === 'error' || mapping.effect_outcome === 'effective' || mapping.effect_outcome === 'read_back_consistent' || mapping.dynamic_terminal !== undefined)) {
+      if (mapping && (mapping.action_result === 'completed' || mapping.action_result === 'error' || mapping.effect_outcome === 'effective' || mapping.effect_outcome === 'read_back_consistent' || mapping.verdict !== undefined)) {
         await this.journal.append(binding, 'terminal', 'read', 'completed', { reported_state: mapping, ...(d.status.exit_code ? { exit_code: at(response.value, d.status.exit_code) ?? null } : {}) }, [response.source]);
         break;
       }
       if (this.now().getTime() >= deadline) {
-        if (options?.round !== undefined) await this.noteRound(binding, { round: options.round, terminal: 'incomplete', meets: null, pending: true });
+        if (options?.round !== undefined) await this.noteRound(binding, { round: options.round, verdict: 'inconc', meets: null, pending: true });
         await this.unknown(binding, '最长运行窗口已过且没有可信终态；下一步管理员对账'); return this.status(by, binding.job);
       }
       await this.sleep(d.poll_ms);
@@ -1562,15 +1565,15 @@ export class DispatchService {
     const projected = input.items.map(id => {
       const carriedRow = reusedRows.get(id);
       if (carriedRow) {
-        return carriedRow as ReturnType<typeof dynamicDisposition> & { item: string; reported_terminal: DynamicTerminal | null; report_check: ReturnType<typeof reportOutcome>['check']; evidence?: { log?: string; sessions?: Record<string, string> }; judgment_premises?: VerifiedInput['judgments']; unmet_premises?: ReturnType<typeof unmetPremises>; missing_fact?: string; next_action?: string; limits: string[] };
+        return carriedRow as ReturnType<typeof dynamicDisposition> & { item: string; reported_verdict: Verdict | null; report_check: ReturnType<typeof reportOutcome>['check']; evidence?: { log?: string; sessions?: Record<string, string> }; judgment_premises?: VerifiedInput['judgments']; unmet_premises?: ReturnType<typeof unmetPremises>; missing_fact?: string; next_action?: string; limits: string[] };
       }
       const resolution=reportOutcome(response.value,d,id,stop,deviceDown),{row,reported}=resolution;
       if(!resolution.check.resolved)try{this.options.adminLog?.({traceId:null,run:binding.input?.run??binding.run??null,what:'result interpretation '+binding.job,detail:JSON.stringify(resolution.check)});}catch{}
       const log = d.result.log ? at(row,d.result.log) : undefined;
       const disposition = dynamicDisposition(reported,{owned:ownership,request:!!d.result.request_id && at(response.value,d.result.request_id) === intent.body.detail.request_id,remote:same(at(response.value,d.result.id),remoteId),digest:at(response.value,d.result.sha256) === input.sha256,complete:(complete && Array.isArray(rows) && rows.length === checkItems.length) || (deviceDown !== null && resolution.check.resolved && reported !== null),unique:resolution.matches === 1,closed:!!d.result.closing_marker && typeof log === 'string' && log.includes(d.result.closing_marker),device:intent.body.detail.device_identity_proven === true && intent.body.detail.device_lease_digest === digestOfValue([remoteLease.id,remoteLease.token]),continuity:options?.execution?.continuity??(!drift&&!leaseInterrupted)},input.judgments?.length?['conditional_on_judgment']:[]);
-      const gaps=disposition.dynamic_terminal==='no_verdict'?unmetPremises(disposition.missing_facts,ownershipUnmet(ownershipObservation,ownershipFailure)):[];
+      const gaps=disposition.verdict==='inconc'?unmetPremises(disposition.missing_facts,ownershipUnmet(ownershipObservation,ownershipFailure)):[];
       const named=gaps.length?{missing_fact:gaps.map(gap=>gap.missing_fact).join('；'),next_action:gaps.map(gap=>gap.next_action).join('；')}:{missing_fact:'动态完整性事实尚不齐全；见 missing_facts 和下一步',next_action:'管理员按 unmet_premises 补齐所列前提；本结果保留无判定，不重交'};
-      return {item:id,reported_terminal:reported,...disposition,report_check:resolution.check,...(evidence.has(id)?{evidence:evidence.get(id)}:{}),...(input.judgments?.length?{judgment_premises:input.judgments}:{}),...(disposition.dynamic_terminal==='no_verdict'?{unmet_premises:gaps,...(!resolution.check.resolved?{missing_fact:resolution.check.missing_fact!,next_action:resolution.check.next_action!}:!ownership?ownershipFailure:named)}:{}),limits:disposition.qualifier.marks.map(mark=>labelOf('qualifier_mark',mark))};
+      return {item:id,reported_verdict:reported,...disposition,report_check:resolution.check,...(evidence.has(id)?{evidence:evidence.get(id)}:{}),...(input.judgments?.length?{judgment_premises:input.judgments}:{}),...(disposition.verdict==='inconc'?{unmet_premises:gaps,...(!resolution.check.resolved?{missing_fact:resolution.check.missing_fact!,next_action:resolution.check.next_action!}:!ownership?ownershipFailure:named)}:{}),limits:disposition.qualifier.marks.map(mark=>labelOf('qualifier_mark',mark))};
     });
     const savedLogs = Array.isArray(rows) ? rows.flatMap(row=>[
       ...(d.result.log && typeof at(row,d.result.log)==='string' ? [String(at(row,d.result.log))] : []),
@@ -1585,9 +1588,9 @@ export class DispatchService {
     const artifact = await this.options.records.artifacts.ingest({ bytes: canonicalBytes({ job: binding.job, sha256: input.sha256, rows: projected,...(pending?{report_pending:true}:{}), ...(roundList.length ? { rounds: roundList } : {}), ownership:ownershipObservation, side_effects:sideEffects, executor_declarations: { provenance: 'declared', definition_sha256: digestOfValue(d), operation_definition_sha256:binding.executor_digest, limitations: d.limitations }, lease_drift:options?.execution?(options.execution.drift??null):drift,lease_interrupted:options?.execution?(options.execution.lease_interrupted??null):leaseInterrupted, qualifier_marks:[...DISPATCH_QUALIFICATIONS,...(input.judgments?.length?['conditional_on_judgment' as const]:[])],limits:[...vocabularyLimits, ...(bed?.limits ?? [])],...(bed?{bed_state:bed}:{}),...(input.judgments?.length?{judgment_premises:input.judgments}:{}) }), mediaType: 'application/json',
       origin: { generated: { generator: 'dispatch@1', inputs: [...new Set([response.source, `src:${input.sha256}`, ...reusedReportRefs])] } }, author: { user: null }, provenanceType: 'projected', visibility: { readers: [binding.user], admins: true, packs: [], shareable: false } });
     const deviceReturn = await this.deviceReturn(binding, response.source, projected, returned);
-    await this.journal.append(binding, 'result', 'read_back', 'completed', {reference:`src:${artifact.body.sha256}`,items:projected.length,...(deviceReturn?{device_return:deviceReturn}:{}),no_verdict:projected.filter(row=>row.dynamic_terminal==='no_verdict').length,report_pending:pending,execution_integrity:options?.execution??{intent:intent.digest,continuity:!drift&&!leaseInterrupted,drift,lease_interrupted:leaseInterrupted}}, [response.source]);
+    await this.journal.append(binding, 'result', 'read_back', 'completed', {reference:`src:${artifact.body.sha256}`,items:projected.length,...(deviceReturn?{device_return:deviceReturn}:{}),unresolved:projected.filter(row=>row.verdict!=='pass'&&row.verdict!=='fail').length,report_pending:pending,execution_integrity:options?.execution??{intent:intent.digest,continuity:!drift&&!leaseInterrupted,drift,lease_interrupted:leaseInterrupted}}, [response.source]);
     if(!options?.execution)await this.release(binding,client,remoteLease);
-    const unresolved=projected.filter(row=>row.dynamic_terminal==='no_verdict');
+    const unresolved=projected.filter(row=>row.verdict!=='pass'&&row.verdict!=='fail');
     const deviceMemberFacts = deviceDown && unresolved.length ? [{
       fact: `设备 ${deviceDown.device} 自 ${toolLocalMinute(deviceDown.since)} 起不可用；未完成条目（${unresolved.map(row => row.item).join('、')}）没有结果，已完成条目照常保留`,
       next_action: `设备 ${deviceDown.device} 自 ${toolLocalMinute(deviceDown.since)} 起不可用；待设备恢复后只对未完成条目（${unresolved.map(row => row.item).join('、')}）重开上机验证，不要重跑已完成条目`,
@@ -1623,25 +1626,24 @@ export class DispatchService {
     await this.journal.append(binding, 'round', 'validate', 'completed', detail);
   }
 
-  private async noteObservedRound(by: Principal, binding: JobBinding, d: ExecutorDefinition, round: number, projected: Array<{ dynamic_terminal: DynamicTerminal; code?: string }>, complete: boolean,pendingReport=false,refresh=false): Promise<void> {
+  private async noteObservedRound(by: Principal, binding: JobBinding, d: ExecutorDefinition, round: number, projected: Array<{ verdict: Verdict; code?: string }>, complete: boolean,pendingReport=false,refresh=false): Promise<void> {
     const events = await this.journal.events(binding.job);
     const previous=roundRecords(events).find(event=>event.body.detail.round===round);
-    if(previous&&(!refresh||!isDynamicTerminal(previous.body.detail.terminal)||previous.body.detail.terminal==='pass'||previous.body.detail.terminal==='fail'))return;
-    const terminals = projected.map(row => row.dynamic_terminal);
-    const terminal: DynamicTerminal = terminals.length > 0 && terminals.every(item => item === 'pass') ? 'pass' : terminals.some(item => item === 'fail') ? 'fail' : terminals.find(item => item === 'incomplete') ?? terminals.find(item => item === 'no_verdict') ?? 'no_verdict';
+    if(previous&&(!refresh||!isVerdict(previous.body.detail.verdict)||previous.body.detail.verdict==='pass'||previous.body.detail.verdict==='fail'))return;
+    const verdict: Verdict = projected.length > 0 ? projected.reduce((acc, row) => worseVerdict(acc, row.verdict), 'none' as Verdict) : 'inconc';
     const code = projected.find(row => typeof row.code === 'string')?.code;
     const detail = binding.input ? await this.options.runs.getRun(by, binding.input.run) : null;
     const workflow = detail ? await this.options.workflows.byDigest(detail.run.pack_digest) : null;
     const template = workflow?.requirements.find(row => row.key === d.proof.requirement);
-    const expectation = template ? expectationFor(template, {}) : { outcome: 'support' as const, codes: [] as string[] };
-    const met = roundMeets(terminal, code, expectation);
-    await this.noteRound(binding, { round, terminal, outcome:'effective', ...(code ? { code } : {}), meets: terminal === 'pass' || terminal === 'fail' ? met : null, rows:projected,...(pendingReport?{report_pending:true,pending:true,reason:'missing_input'}:{}),...(complete?{}:{lost:true}) });
+    const expectation = template ? expectationFor(template, {}) : { outcome: 'pass' as const, codes: [] as string[] };
+    const met = roundMeets(verdict, code, expectation);
+    await this.noteRound(binding, { round, verdict, outcome:'effective', ...(code ? { code } : {}), meets: verdict === 'pass' || verdict === 'fail' ? met : null, rows:projected,...(pendingReport?{report_pending:true,pending:true,reason:'missing_input'}:{}),...(complete?{}:{lost:true}) });
   }
 
   private roundList(events: readonly Event[]) {
     return roundRecords(events).map(event => ({
       round: Number(event.body.detail.round),
-      terminal: event.body.detail.terminal,
+      verdict: event.body.detail.verdict,
       ...(typeof event.body.detail.code === 'string' ? { code: event.body.detail.code } : {}),
       meets: event.body.detail.meets === true ? true : event.body.detail.meets === false ? false : null,
       ...(typeof event.body.detail.reason === 'string' ? { reason: event.body.detail.reason } : {}),
@@ -1696,7 +1698,7 @@ export class DispatchService {
     const notes = roundRecords(events);
     const carried = [...notes].reverse().find(event => Array.isArray(event.body.detail.rows));
     const input = binding.input!;
-    const projected = Array.isArray(carried?.body.detail.rows) ? carried.body.detail.rows : input.items.map(item => ({ item, dynamic_terminal: 'not_run' as const, qualifier: { nature: 'unknown' as const, marks: [...DISPATCH_QUALIFICATIONS,...(input.judgments?.length?['conditional_on_judgment' as const]:[])] }, accepted_as_fact: false as const, missing_facts: ['integrity_unproven'] }));
+    const projected = Array.isArray(carried?.body.detail.rows) ? carried.body.detail.rows : input.items.map(item => ({ item, verdict: 'none' as const, qualifier: { epistemic: 'model_judgment' as const, marks: [...DISPATCH_QUALIFICATIONS,...(input.judgments?.length?['conditional_on_judgment' as const]:[])] }, accepted_as_fact: false as const, missing_facts: ['integrity_unproven'] }));
     const rounds = this.roundList(events);
     const early = notes.filter(event => event.body.detail.early_stop === true);
     const passed = notes.find(event => event.body.detail.meets === true);
@@ -1713,7 +1715,7 @@ export class DispatchService {
   }
 
   private async stopUnstartedRounds(by:Principal,binding:JobBinding,d:ExecutorDefinition,client:RpcClient,remote:RemoteLease,stop:()=>Promise<void>,first:number,count:number,failure:BoundaryFailure,admittedButUnsent=false):Promise<JobStatus> {
-    for(let round=first;round<=count;round++)await this.journal.append(binding,'round','validate','error',{round,terminal:'not_run',meets:null,reason:'missing_input',not_started:true,...(admittedButUnsent&&round===first?{outcome:'not_dispatched',submit_invoked:false}:{})},[],undefined,undefined,failure.code);
+    for(let round=first;round<=count;round++)await this.journal.append(binding,'round','validate','error',{round,verdict:'none',meets:null,reason:'missing_input',not_started:true,...(admittedButUnsent&&round===first?{outcome:'not_dispatched',submit_invoked:false}:{})},[],undefined,undefined,failure.code);
     return this.sealRounds(by,binding,d,client,remote,stop,{round:first,failure});
   }
 
@@ -1730,13 +1732,13 @@ export class DispatchService {
     const { by, binding, d, policy, hold } = args;
     const events = await this.journal.events(binding.job);
     if (policy.aggregation === 'first_pass' && events.some(event => event.body.detail.phase === 'round' && event.body.detail.round === args.round && event.body.detail.meets === true)) {
-      for (let skipped = args.round + 1; skipped <= policy.count; skipped++) await this.noteRound(binding, { round: skipped, terminal: 'not_run', meets: null, early_stop: true });
+      for (let skipped = args.round + 1; skipped <= policy.count; skipped++) await this.noteRound(binding, { round: skipped, verdict: 'none', meets: null, early_stop: true });
       return this.sealRounds(by, binding, d, session, remote, pulse.stop);
     }
     for (let next = args.round + 1; next <= policy.count; next++) {
       await this.options.beforeRound?.(next);
       if (await this.outsideWindow(args.input, policy)) {
-        for (let skipped = next; skipped <= policy.count; skipped++) await this.noteRound(binding, { round: skipped, terminal: 'not_run', meets: null, reason: 'budget_exhausted' });
+        for (let skipped = next; skipped <= policy.count; skipped++) await this.noteRound(binding, { round: skipped, verdict: 'none', meets: null, reason: 'budget_exhausted' });
         break;
       }
       if (!roundAllowed(next, policy)) return this.stopUnstartedRounds(by,binding,d,session,remote,pulse.stop,next,policy.count,deny(4, 'EFFECT_BUDGET_EXHAUSTED', `第 ${next} 轮超过冻结次数或效果行的重复预算；请开始新修订`, args.gate.context.effects.find(row => row.release.requirements.includes(d.proof.requirement))));
@@ -1753,7 +1755,7 @@ export class DispatchService {
       }
       if (policy.baseline_first || policy.fresh_context) {
         const ok = await this.baselineOk(binding, d, session, remote);
-        if (!ok && policy.baseline_first) { await this.noteRound(binding, { round: next, terminal: 'not_run', meets: null, reason: 'integrity_unproven' }); continue; }
+        if (!ok && policy.baseline_first) { await this.noteRound(binding, { round: next, verdict: 'none', meets: null, reason: 'integrity_unproven' }); continue; }
         if (!ok) throw new Error('设备版本、接口或残留核对有误。管理员查看设备输出后重新核对测试环境');
         deviceIdentity = true;
       }
@@ -1764,7 +1766,7 @@ export class DispatchService {
       if (status.report_pending||status.frozen || status.outcome === 'unknown' || status.outcome === 'not_dispatched' || status.outcome === 'target_rejected' || status.outcome === 'proven_not_executed') return status;
       const noted = await this.journal.events(binding.job);
       if (policy.aggregation === 'first_pass' && noted.some(event => event.body.detail.phase === 'round' && event.body.detail.round === next && event.body.detail.meets === true)) {
-        for (let skipped = next + 1; skipped <= policy.count; skipped++) await this.noteRound(binding, { round: skipped, terminal: 'not_run', meets: null, early_stop: true });
+        for (let skipped = next + 1; skipped <= policy.count; skipped++) await this.noteRound(binding, { round: skipped, verdict: 'none', meets: null, early_stop: true });
         break;
       }
     }

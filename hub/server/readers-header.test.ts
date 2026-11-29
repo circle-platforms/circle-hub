@@ -18,7 +18,7 @@ test('reading a run-scoped record decides on the run header, never on the run hi
  const body=RunRecord.parse({...runRecord,run:newId('run'),runner:h.alice.id,pack:`${h.review.pack.id}@${h.review.pack.version}`,pack_digest:h.review.pack.digest,requirements:[],sources:[],items:[],target_basis:[],client_key:'reader-header'});
  const at=new Date(body.started_at).toISOString();
  const stored=await putRun(h.kit.store,body,at);
- const result=ValidationResult.parse({...accepted,run:body.run,submission:stored.digest,cross_item:[],partitions:{delivered:[],rejected:[],incomplete:[],quarantined:[]}});
+ const result=ValidationResult.parse({...accepted,run:body.run,submission:stored.digest,cross_item:[],partitions:{accepted:[],rejected:[],pending:[],quarantined:[]}});
  const production=await putResult(h.kit.store,result,at);
  const HISTORY=24;
  let refused=production;

@@ -110,8 +110,8 @@ describe('regression scope edge cases', () => {
         include_added: true,
       },
     });
-    assert.ok(outcomes.every((outcome) => outcome.verdict !== 'refute'), 'a path with a case in scope is not uncovered');
-    const unknowns = outcomes.filter((outcome) => outcome.verdict === 'unknown');
+    assert.ok(outcomes.every((outcome) => outcome.verdict !== 'fail'), 'a path with a case in scope is not uncovered');
+    const unknowns = outcomes.filter((outcome) => outcome.verdict === 'inconc');
     assert.equal(unknowns.length, 1, JSON.stringify(outcomes));
     assert.equal(unknowns[0].reason, 'missing_input');
     assert.match(unknowns[0].statement, /\/commands\/bare/);

@@ -157,7 +157,7 @@ test('administrator-disabled team memory cannot be revived or copied by re-shari
  const ready=await memory.share(w.user,{...share('latch-next'),check_only:true});assert.equal(ready.ok,true);
  const disabled=await memory.write(w.admin,{space:'team',document:team,expected_version:first.share!.team_version,enabled:false,client_key:'latch-disable'});
  const before=await w.kit.store.watermark!(),plan=await memory.share(w.user,{...share('latch-next'),check_only:true});
- assert.equal(plan.ok,false);assert.equal(plan.checks[0].code,'MEMORY_TEAM_DISABLED');assert.equal(plan.checks[0].message,'团队记忆已被管理员停用，请联系管理员');assert.deepEqual(plan.checks.map(check=>check.state),['violation','unchecked','unchecked']);assert.equal(await w.kit.store.watermark!(),before);
+ assert.equal(plan.ok,false);assert.equal(plan.checks[0].code,'MEMORY_TEAM_DISABLED');assert.equal(plan.checks[0].message,'团队记忆已被管理员停用，请联系管理员');assert.deepEqual(plan.checks.map(check=>check.state),['fail','none','none']);assert.equal(await w.kit.store.watermark!(),before);
  const refused=await memory.share(w.user,share('latch-next'));assert.equal(refused.share?.code,'MEMORY_TEAM_DISABLED');assert.equal(refused.share?.team_document,null);assert.equal((await memory.read(w.admin,team)).version,disabled.version);
  source=await memory.write(w.user,{document:source.document,expected_version:source.version,title:'修订合成约定',markdown:'合成新约定',client_key:'latch-revised'});
  assert.equal((await memory.share(w.user,share('latch-revised'))).ok,false);assert.equal((await memory.items(w.admin,'team')).length,1);

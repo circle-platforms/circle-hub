@@ -18,7 +18,7 @@ export function commandOutcomes(subject: unknown): CheckOutcome[] {
   const base = { tier: TIER, ...(item ? { item } : {}), grounds: typeof s.location === 'string' && s.location.startsWith('src:') ? [s.location] : [] };
   const unknown = (statement: string, missing: string[], data: Record<string, unknown> = {}): CheckOutcome => {
     const action = typeof data.next_action === 'string' ? data.next_action : `补齐缺失事实后重新开始运行文档 ${document}`;
-    return { ...base, verdict: 'unknown', missing: '尚未取得本检查所需的事实：' + (statement), reason: 'missing_input', statement, data: { missing, ...data, next_action: action, recovery: { action, object: { document: document || item || '当前文档', build: lock.build ?? null }, deadline: '本轮最终回报前；补齐事实后立即重跑，单次补读仍不全则报告能力缺口', attempts: 1 } } };
+    return { ...base, verdict: 'inconc', missing: '尚未取得本检查所需的事实：' + (statement), reason: 'missing_input', statement, data: { missing, ...data, next_action: action, recovery: { action, object: { document: document || item || '当前文档', build: lock.build ?? null }, deadline: '本轮最终回报前；补齐事实后立即重跑，单次补读仍不全则报告能力缺口', attempts: 1 } } };
   };
   const retry = `知识同步后，重新读取锁定构建 ${String(lock.build ?? '未提供')} 的 case_index 并重跑文档 ${document}；若同键、字节上限或标题/标签字段截断仍导致取不全，明确报告索引补读能力缺口并交集成者处理`;
   const nodes = isRecord(s.nodes) ? s.nodes : {};
@@ -36,7 +36,7 @@ export function commandOutcomes(subject: unknown): CheckOutcome[] {
   // The source-view receipt stays in frozen groups; facts cite the locked tree, independent of JSON enumeration order.
   const viewGrounds = coverage.root ? [`tree:${coverage.root}/`] : [];
   const data = { document, root: coverage.root, build: coverage.build };
-  const refute = (code: string, statement: string, detail: Record<string, unknown>): CheckOutcome => ({ ...base, verdict: 'refute', code: `template-gap.${code}`, statement, grounds: [...base.grounds, ...viewGrounds], data: { ...data, ...detail } });
+  const refute = (code: string, statement: string, detail: Record<string, unknown>): CheckOutcome => ({ ...base, verdict: 'fail', code: `template-gap.${code}`, statement, grounds: [...base.grounds, ...viewGrounds], data: { ...data, ...detail } });
   if (coverage.uploaded) return [refute('not_indexed', `上传文件 ${document} 不在用例索引里；根 ${String(coverage.root)}，构建 ${String(coverage.build)}。下一步：用敏捷平台的文档编号重跑`, { scope: 'document', next_action: '用敏捷平台的文档编号重跑' })];
   if (coverage.rule_mismatch) return [refute('case_rule_mismatch', '按命令覆盖与索引的用例规则不一致：索引采用 marked；下一步：用默认 case_rule（不写或设为 marked）重跑，知识同步不能修复规则不一致', { scope: 'document', expected_case_rule: 'marked', actual_case_rule: coverage.case_rule, next_action: '用默认 case_rule（不写或设为 marked）重跑' })];
   if (!coverage.bound) {
@@ -65,7 +65,7 @@ export function commandOutcomes(subject: unknown): CheckOutcome[] {
     const details = { ...data, orphaned_keys: coverage.orphaned, command: row.command, case_count: row.caseCount, categories: row.categories, skipped: row.skipped, missing: row.missing, identity: row.identity, unclassified: row.unclassified ?? [], potential_missing: row.potential_missing ?? [] };
     const grounds = [...new Set([...base.grounds, ...viewGrounds, ...row.references])];
     if (row.potential_missing?.length) return { ...unknown(`命令 ${row.command} 的用例尚未全部分类，不能判缺类别；${gap}`, missing, { ...details, missing_categories: [], next_action: '客户端补逐用例类别主张后重新提交' }), grounds };
-    if (!row.missing.length) return { ...base, verdict: 'support', statement: `文档 ${document} 的命令 ${row.command}：${row.categories.length} 个必选类别均有用例或已声明跳过（用例 ${row.caseCount} 个，跳过 ${row.skipped.length} 类）`, grounds, data: details };
+    if (!row.missing.length) return { ...base, verdict: 'pass', statement: `文档 ${document} 的命令 ${row.command}：${row.categories.length} 个必选类别均有用例或已声明跳过（用例 ${row.caseCount} 个，跳过 ${row.skipped.length} 类）`, grounds, data: details };
     if (partial) return { ...unknown(`命令 ${row.command} 的已读用例尚未显示 ${row.missing.join('、')}；${gap}`, missing, { ...gapData, command: row.command, missing_categories: row.missing, scope: 'command' }), grounds };
     return { ...refute('command_shortfall', `文档 ${document} 的命令 ${row.command} 缺少类别 ${row.missing.join('、')}；下一步：补齐该命令的这些类别用例，知识同步后重跑`, { ...details, next_action: '补齐该命令的缺失类别用例，知识同步后重跑' }), grounds };
   });
@@ -82,5 +82,5 @@ export default function (input: unknown): unknown {
     }
     return commandOutcomes(subject);
   }
-  catch { return [{ verdict: 'unknown', missing: '尚未取得本检查所需的事实：' + ('按命令覆盖检查出错；下一步：联系包维护人修复后重跑'), reason: 'check_error', statement: '按命令覆盖检查出错；下一步：联系包维护人修复后重跑', tier: TIER, grounds: [], data: { missing: ['command_coverage_check'], next_action: '联系包维护人修复后重跑', recovery: { action: '联系包维护人修复检查函数后重跑', object: { check: 'template-gap.command_coverage' }, deadline: '本轮最终回报前，修复后立即重跑', attempts: 1 } } }]; }
+  catch { return [{ verdict: 'inconc', missing: '尚未取得本检查所需的事实：' + ('按命令覆盖检查出错；下一步：联系包维护人修复后重跑'), reason: 'check_error', statement: '按命令覆盖检查出错；下一步：联系包维护人修复后重跑', tier: TIER, grounds: [], data: { missing: ['command_coverage_check'], next_action: '联系包维护人修复后重跑', recovery: { action: '联系包维护人修复检查函数后重跑', object: { check: 'template-gap.command_coverage' }, deadline: '本轮最终回报前，修复后立即重跑', attempts: 1 } } }]; }
 }

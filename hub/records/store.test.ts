@@ -226,13 +226,13 @@ test('records and the other history tables are append-only: UPDATE, DELETE and T
 
 test('a stored record whose bytes were altered behind the triggers is refused on read', async (t) => {
   const kit = await openKit(t);
-  const record = await kit.store.put({ kind: 'claim', schema: 'claim@1', provenance: 'observed', body: { verdict: 'refute' }, index: [{ key: 'test.key', value: 'v' }] });
+  const record = await kit.store.put({ kind: 'claim', schema: 'claim@1', provenance: 'observed', body: { verdict: 'fail' }, index: [{ key: 'test.key', value: 'v' }] });
   // Superuser-only bypass of the triggers, to simulate tampering at the storage layer.
   const client = new pg.Client({ ...kit.database, ssl: false });
   await client.connect();
   try {
     await client.query("SET session_replication_role = 'replica'");
-    await client.query(`UPDATE records SET body = '{"verdict":"support"}' WHERE digest = $1`, [record.digest]);
+    await client.query(`UPDATE records SET body = '{"verdict":"pass"}' WHERE digest = $1`, [record.digest]);
   } finally {
     await client.end();
   }
@@ -243,14 +243,14 @@ test('a stored record whose bytes were altered behind the triggers is refused on
 
 test('a record read and remembered as verified is still refused once its bytes change behind the triggers', async (t) => {
   const kit = await openKit(t);
-  const record = await kit.store.put({ kind: 'claim', schema: 'claim@1', provenance: 'observed', body: { verdict: 'refute', remembered: true }, index: [{ key: 'test.remembered', value: 'v' }] });
-  assert.deepEqual((await kit.store.get(record.digest))?.body, { verdict: 'refute', remembered: true });
-  assert.deepEqual((await kit.store.get(record.digest))?.body, { verdict: 'refute', remembered: true }, 'an unchanged row reads the same');
+  const record = await kit.store.put({ kind: 'claim', schema: 'claim@1', provenance: 'observed', body: { verdict: 'fail', remembered: true }, index: [{ key: 'test.remembered', value: 'v' }] });
+  assert.deepEqual((await kit.store.get(record.digest))?.body, { verdict: 'fail', remembered: true });
+  assert.deepEqual((await kit.store.get(record.digest))?.body, { verdict: 'fail', remembered: true }, 'an unchanged row reads the same');
   const client = new pg.Client({ ...kit.database, ssl: false });
   await client.connect();
   try {
     await client.query("SET session_replication_role = 'replica'");
-    await client.query(`UPDATE records SET body = '{"verdict":"support","remembered":true}' WHERE digest = $1`, [record.digest]);
+    await client.query(`UPDATE records SET body = '{"verdict":"pass","remembered":true}' WHERE digest = $1`, [record.digest]);
   } finally {
     await client.end();
   }

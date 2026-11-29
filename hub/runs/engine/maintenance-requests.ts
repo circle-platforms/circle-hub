@@ -1,5 +1,5 @@
 import {EXIT_NOT_RECORDED,MISSING_NOT_RECORDED,MissingFact,RecoveryGap,UnknownExit,type LayerResult,type ValidationResult} from '../../../contracts/src/validation.ts';
-import {PARTITION,isReason} from '../../../contracts/generated/vocabulary.ts';
+import {DELIVERY_DISPOSITION,isReason} from '../../../contracts/generated/vocabulary.ts';
 import type {RunRecord} from '../../../contracts/src/run.ts';
 import {digestOf,type Page,type StoredRecord} from '../../records/api.ts';
 import type {EngineContext} from './deps.ts';
@@ -48,7 +48,7 @@ export async function restoreRecordedRequests(ctx:EngineContext,stored:StoredRec
     cursor=page.next;
   }while(cursor!==null);
   const missing=new Set<string>();
-  for(const partition of PARTITION){
+  for(const partition of DELIVERY_DISPOSITION){
     const items=result.partitions[partition];
     for(let i=0;i<items.length;i++){
       const item=items[i]!;
@@ -70,7 +70,7 @@ export async function restoreRecordedRequests(ctx:EngineContext,stored:StoredRec
   if(!missing.size)return;
   // The normal router derives the same named next action; only the detached copy can be annotated.
   const draft=structuredClone(result);
-  for(const partition of PARTITION){
+  for(const partition of DELIVERY_DISPOSITION){
     const items=draft.partitions[partition];
     for(let i=items.length-1;i>=0;i--){
       const item=items[i]!;

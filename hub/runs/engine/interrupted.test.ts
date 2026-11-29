@@ -12,7 +12,7 @@ after(async()=>{await h?.close();await pg?.stop();});
 test('an internal failure leaves an interrupted action and startup maintenance revalidates the original session', {skip},async()=>{
   const map=await h.upload(h.alice,toyMap(standardDocument()));
   const run=(await h.service.startRun(h.alice,{pack:'toy-review',product:'Meadow',version:'10.6.1',build:'Rel_MEADOW_10_6_1_7',inputs:{map:{reference:map}}},h.call('initial'))).run!;
-  const body={run:run.run,model:'synthetic',items:run.items.map(i=>({item:i.id,handling:'handled',slots:{findings:[]}})),cross_item:[{nature:'judgment',statement:'合成等级',grounds:[],code:'draft_level',rank:'P4'}]};
+  const body={run:run.run,model:'synthetic',items:run.items.map(i=>({item:i.id,handling:'handled',slots:{findings:[]}})),cross_item:[{epistemic:'model_judgment',statement:'合成等级',grounds:[],code:'draft_level',rank:'P4'}]};
   const original=h.workflows.byDigest.bind(h.workflows);
   h.workflows.byDigest=async()=>{throw new Error('synthetic internal interruption detail');};
   let response;

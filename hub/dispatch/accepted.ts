@@ -63,8 +63,8 @@ async function jobNote(service: DispatchService, job: RunJob, retried: boolean, 
   const note = runnerNoted(job, retried, administrative);
   const report = await reportMissingFacts(service.options.records, job, administrative);
   const facts = [...note.missing_facts ?? [], ...report.missing_facts].slice(0, 16);
-  const added = report.no_verdict ? '；'+report.missing_facts.map(fact=>fact.fact).join('；') : '';
-  return { ...note, run:job.verification_run, ...(administrative&&job.executor?{executor:job.executor}:{}), ...(report.no_verdict !== undefined ? { no_verdict: report.no_verdict } : {}), missing_facts: facts, ...(report.no_verdict ? {text:clip(note.text+added), ...(note.pointed!==undefined?{pointed:clip(note.pointed+added)}:{})} : {}) };
+  const added = report.unresolved ? '；'+report.missing_facts.map(fact=>fact.fact).join('；') : '';
+  return { ...note, run:job.verification_run, ...(administrative&&job.executor?{executor:job.executor}:{}), ...(report.unresolved !== undefined ? { unresolved: report.unresolved } : {}), missing_facts: facts, ...(report.unresolved ? {text:clip(note.text+added), ...(note.pointed!==undefined?{pointed:clip(note.pointed+added)}:{})} : {}) };
 }
 
 type Settled = Awaited<ReturnType<DispatchService['dispatchAccepted']>>;

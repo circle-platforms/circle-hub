@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { accepted, ADMIN, runRecord } from '../../../contracts/src/fixtures.ts';
 import { RunRecord } from '../../../contracts/src/run.ts';
-import { ValidationResult } from '../../../contracts/src/validation.ts';
+import { ieee1044ForAttribution, ValidationResult } from '../../../contracts/src/validation.ts';
 import { openTestRecords } from '../../testing/records.ts';
 import { createRequestService } from '../../requests/api.ts';
 import type { EngineContext } from './deps.ts';
@@ -13,17 +13,17 @@ test('recorded exits regain named requests on a real temporary database without 
   t.after(() => kit.close());
   const run = RunRecord.parse({...runRecord, runner:ADMIN});
   const result = ValidationResult.parse(accepted);
-  const item = result.partitions.delivered[0];
+  const item = result.partitions.accepted[0];
   const requirement = item.requirements[0];
   const due = '2099-01-01T00:00:00.000Z';
   const exit = {action:'request' as const,request_kind:'repair' as const,audience:{user:ADMIN},due};
-  requirement.layers = [{layer:'static',terminal:'unchecked',reason:'missing_input',missing:'合成主要缺失事实',exit,
+  requirement.layers = [{layer:'static',verdict:'inconc',reason:'missing_input',...ieee1044ForAttribution('data_gap'),missing:'合成主要缺失事实',exit,
     gaps:[{reason:'missing_input',missing:'合成独立缺失事实',exit:structuredClone(exit)},
       {reason:'missing_input',missing:'缺受众的旧出口',exit:{action:'request'}} as never]}];
   requirement.status = 'pending';
   delete requirement.unsatisfied_reason;
   item.requirements = [requirement];
-  result.partitions = {delivered:[item],rejected:[],quarantined:[],incomplete:[]};
+  result.partitions = {accepted:[item],rejected:[],quarantined:[],pending:[]};
   result.cross_item = [];result.errors = [];
   const storedRun = await kit.store.put({kind:'run',schema:'run@1',provenance:'observed',body:run});
   const storedResult = await kit.store.put({kind:'validation_result',schema:'validation@1',provenance:'projected',body:result});
@@ -48,12 +48,12 @@ test('existing historical repair requests are checked in bounded batches without
   t.after(() => kit.close());
   const run = RunRecord.parse({...runRecord, runner:ADMIN});
   const result = ValidationResult.parse(accepted);
-  const template = result.partitions.delivered[0];
-  result.partitions = {delivered:Array.from({length:150},(_,index)=>{
+  const template = result.partitions.accepted[0];
+  result.partitions = {accepted:Array.from({length:150},(_,index)=>{
     const item=structuredClone(template);item.item='synthetic-'+index;item.requirements=[item.requirements[0]];
-    item.requirements[0].layers=[{layer:'static',terminal:'unchecked',reason:'missing_input'}];
+    item.requirements[0].layers=[{layer:'static',verdict:'inconc',reason:'missing_input'}];
     item.requirements[0].status='pending';delete item.requirements[0].unsatisfied_reason;return item;
-  }),rejected:[],quarantined:[],incomplete:[]};
+  }),rejected:[],quarantined:[],pending:[]};
   result.cross_item=[];result.errors=[];
   const storedRun=await kit.store.put({kind:'run',schema:'run@1',provenance:'observed',body:run});
   const storedResult=await kit.store.put({kind:'validation_result',schema:'validation@1',provenance:'projected',body:result});

@@ -6,7 +6,7 @@ import { readFileSync, writeFileSync, renameSync, existsSync, appendFileSync } f
 import { join, resolve, dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createInterface } from 'node:readline/promises';
-import { EffectOutcomeSchema, DynamicTerminalSchema, labelOf } from '../../../contracts/generated/vocabulary.ts';
+import { EffectOutcomeSchema, VerdictSchema, labelOf } from '../../../contracts/generated/vocabulary.ts';
 import { canonicalBytes, sha256Hex, parseStrictJson } from '../../../hub/records/api.ts';
 import { ExecutorDefinition, ExecutorSource, resolveExecutorValues, type JobStatus } from '../../../hub/dispatch/api.ts';
 import {referencesIn} from '../../../contracts/src/variables.ts';
@@ -56,22 +56,22 @@ export function checkedDefinition(input: unknown, id: string, listed: string,val
   return { definition, digest,resolved_digest };
 }
 
-const qualificationFields = ['missing_fact', 'missing_facts', 'reason', 'next_action', 'qualifier', 'nature', 'provenance', 'marks', 'accepted_as_fact', 'limits', 'limitation'] as const;
+const qualificationFields = ['missing_fact', 'missing_facts', 'reason', 'next_action', 'qualifier', 'epistemic', 'provenance', 'marks', 'accepted_as_fact', 'limits', 'limitation'] as const;
 const copied = (value: Record<string, unknown>, fields: readonly string[]) => Object.fromEntries(fields.filter(field => Object.hasOwn(value, field)).map(field => [field, value[field]]));
 export function reportLines(value: unknown): string[] {
   requireFact(object(value) && Array.isArray(value.rows), '结果源缺少逐用例结论；请管理员补取原作业结果');
   const lines = value.rows.map((r, index) => {
     requireFact(object(r), '逐用例结果形状不符；请管理员核对结果源');
-    // Use the generated vocabulary; target words never become an asserted dynamic verdict here.
-    const verdict = DynamicTerminalSchema.safeParse(r.dynamic_terminal); requireFact(verdict.success, '逐用例结论码不认识；请管理员核对派发版本');
-    const reported = r.reported_terminal == null ? null : DynamicTerminalSchema.safeParse(r.reported_terminal);
+    // Use the generated vocabulary; target words never become an asserted verdict here.
+    const verdict = VerdictSchema.safeParse(r.verdict); requireFact(verdict.success, '逐用例结论码不认识；请管理员核对派发版本');
+    const reported = r.reported_verdict == null ? null : VerdictSchema.safeParse(r.reported_verdict);
     requireFact(reported === null || reported.success, '目标报告的结论码不认识；请管理员按结果源核对，不能据此继续');
-    if (verdict.data === 'no_verdict') {
+    if (verdict.data === 'inconc') {
       const need = (ok: unknown, field: string) => requireFact(ok, `/rows/${index}/${field} 缺少无判定结果的缺口或限定说明；请管理员核对派发服务版本和原作业记录，修复结果导出后重读原作业，保留检查点并暂停本例，不重发`);
       need(text(r.missing_fact).trim() || Array.isArray(r.missing_facts) && r.missing_facts.length > 0 && r.missing_facts.every(v => typeof v === 'string' && v.trim()), 'missing_fact 或 missing_facts');
       need(Array.isArray(r.limits) && r.limits.every(v => typeof v === 'string' && v.trim()) && r.limits.includes(labelOf('qualifier_mark', 'local_ops_not_excluded')), 'limits');
     }
-    return JSON.stringify({ case_index: index + 1, reported_terminal: reported === null ? null : reported.data, dynamic_terminal: verdict.data, ...copied(r, qualificationFields) });
+    return JSON.stringify({ case_index: index + 1, reported_verdict: reported === null ? null : reported.data, verdict: verdict.data, ...copied(r, qualificationFields) });
   });
   // Preserve the entire observation block without inventing events from absent log markers.
   if (Object.hasOwn(value, 'side_effects')) lines.push(JSON.stringify({ side_effects: value.side_effects }));
@@ -134,7 +134,7 @@ export function verification(value: unknown, autoid: string, definition: Pick<Ex
   requireFact(text(run.pack).startsWith('case-compile@') && Array.isArray(run.items) && run.items.length === 1 && object(run.items[0]) && object(run.items[0].fields) && run.items[0].fields.autoid === autoid, '核验运行不是本例的唯一目标条目；请 Circle 按所选编号重开核验');
   requireFact(result.acceptance === 'accepted' && Array.isArray(result.errors) && result.errors.length === 0 && object(result.partitions), '核验结果未受理或仍有反驳；请 Circle 按回执修复');
   const parts = result.partitions; const rows = Object.values(parts).flatMap(v => Array.isArray(v) ? v : []);
-  requireFact(Array.isArray(parts.delivered) && parts.delivered.length === 1 && rows.length === 1 && object(rows[0]) && Array.isArray(rows[0].requirements) && rows[0].requirements.length > 0 && rows[0].requirements.every(r => object(r) && r.status === 'satisfied'), '核验仍有未满足要求；请 Circle 补齐事实、重新生成上传并核验');
+  requireFact(Array.isArray(parts.accepted) && parts.accepted.length === 1 && rows.length === 1 && object(rows[0]) && Array.isArray(rows[0].requirements) && rows[0].requirements.length > 0 && rows[0].requirements.every(r => object(r) && r.status === 'satisfied'), '核验仍有未满足要求；请 Circle 补齐事实、重新生成上传并核验');
   const sources = Array.isArray(run.sources) ? run.sources.filter(object) : [];
   for (const slot of ['contract','profile'] as const) {
     const name = documentName(definition,slot);

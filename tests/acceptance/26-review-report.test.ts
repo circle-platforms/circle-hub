@@ -58,7 +58,7 @@ const finalReferenceOf = async (run: string, verdict: string, rank: string): Pro
   assert.ok(index >= 0,'the block carries the expected model final');
   const claim = result.cross_item[index]!;
   assert.ok(claim.pointer);
-  assert.ok(result.cross_item.some(fact => fact.requirement === 'final' && fact.pointer === claim.pointer && fact.statement.verdict === 'support'),'the Hub supports this exact final at its submission pointer');
+  assert.ok(result.cross_item.some(fact => fact.requirement === 'final' && fact.pointer === claim.pointer && fact.statement.verdict === 'pass'),'the Hub confirms this exact final at its submission pointer');
   return `rec:${receipt}#/cross_item/${index}`;
 };
 
@@ -111,7 +111,7 @@ const verifyBlock = async (options: {
     };
   });
   if(options.freshText&&items[0])items[0].slots.verification.push({text:options.freshText,code:'new_finding',rank:'minor',location:run.items[0].location,quotes:[{reference:run.items[0].location,text:run.items[0].label}],data:{probe:'edge_case_gap'}});
-  const cross:Record<string,unknown>[]=[{nature:'judgment',statement:'结论 '+options.verdict,grounds:[],code:options.verdict,rank:options.level},...(options.suggestions?.(run)??[])];
+  const cross:Record<string,unknown>[]=[{epistemic:'model_judgment',statement:'结论 '+options.verdict,grounds:[],code:options.verdict,rank:options.level},...(options.suggestions?.(run)??[])];
   const payload={run:run.run,model:options.model??VERIFIER,model_identity:options.model_identity??VERIFIER_IDENTITY,items,cross_item:cross};
   if(options.repairSuggestion){
     const bad=structuredClone(payload);bad.cross_item[1].grounds=[];
@@ -129,7 +129,7 @@ const verifyBlock = async (options: {
   assert.equal(answer.out.acceptance, 'accepted', answer.text.slice(0, 500));
   const finalFacts = answer.out.result!.cross_item.filter(c => c.requirement === 'final' && c.statement.verdict !== undefined);
   assert.ok(finalFacts.length > 0);
-  assert.ok(finalFacts.every(c => c.statement.verdict === 'support'), JSON.stringify(finalFacts.map(c => ({pointer:c.pointer,statement:c.statement}))));
+  assert.ok(finalFacts.every(c => c.statement.verdict === 'pass'), JSON.stringify(finalFacts.map(c => ({pointer:c.pointer,statement:c.statement}))));
   return run;
 };
 
@@ -208,7 +208,7 @@ describe('scenario 26: the review report over blocks (steps 6 and 7 of the metho
     assert.equal(reportRun.items[0].id,'report');
     const badSuggestion=await client.call('submit_result',{run:reportRun.run,model:REPORTER,
       items:reportRun.items.map(item=>({item:item.id,handling:'handled',slots:{}})),
-      cross_item:[{nature:'judgment',statement:'简短总体意见',grounds:[],code:'PARTIAL',rank:'P5'},{nature:'judgment',statement:'补：用例；因为：缺口；期望：成功',grounds:[],code:'suggestion',rank:'P5'}]});
+      cross_item:[{epistemic:'model_judgment',statement:'简短总体意见',grounds:[],code:'PARTIAL',rank:'P5'},{epistemic:'model_judgment',statement:'补：用例；因为：缺口；期望：成功',grounds:[],code:'suggestion',rank:'P5'}]});
     assert.equal(badSuggestion.isError,true);assert.equal(badSuggestion.out.acceptance,'not_accepted');
     assert.ok(badSuggestion.out.errors.some(error=>error.code==='SUBMISSION_SCHEMA_VIOLATION'));
 
@@ -228,7 +228,7 @@ describe('scenario 26: the review report over blocks (steps 6 and 7 of the metho
       run: reportRun.run,
       model: REPORTER,
       items: reportRun.items.map((it) => ({ item: it.id, handling: 'handled', slots: {} })),
-      cross_item: [{ nature: 'judgment', statement: '终稿（错误示例）：没有重要问题（合成示例）', grounds: [], code: 'PASS', rank: 'P3' }],
+      cross_item: [{ epistemic: 'model_judgment', statement: '终稿（错误示例）：没有重要问题（合成示例）', grounds: [], code: 'PASS', rank: 'P3' }],
     });
     assert.equal(answer.isError, false, answer.text.slice(0, 400));
     const refutes = await refutesOf(reportRun.run);
@@ -245,9 +245,9 @@ describe('scenario 26: the review report over blocks (steps 6 and 7 of the metho
       model: REPORTER,
       items: reportRun.items.map((it) => ({ item: it.id, handling: 'handled', slots: {} })),
       cross_item: [
-        { nature: 'judgment', statement: '与整体一致的结论', grounds: [], code: 'PARTIAL', rank: 'P5' },
-        { nature: 'judgment', statement: '多余的另一个结论', grounds: [], code: 'PASS', rank: 'P5' },
-        { nature: 'judgment', statement: '缺少合成足迹；下一步：补充版本化观察', grounds: [], code: 'gap', rank: 'P4' },
+        { epistemic: 'model_judgment', statement: '与整体一致的结论', grounds: [], code: 'PARTIAL', rank: 'P5' },
+        { epistemic: 'model_judgment', statement: '多余的另一个结论', grounds: [], code: 'PASS', rank: 'P5' },
+        { epistemic: 'model_judgment', statement: '缺少合成足迹；下一步：补充版本化观察', grounds: [], code: 'gap', rank: 'P4' },
       ],
     });
     assert.equal(answer.isError, false, answer.text.slice(0, 500));
@@ -299,7 +299,7 @@ describe('scenario 26: the review report over blocks (steps 6 and 7 of the metho
           },
         };
       }),
-      cross_item: [{ nature: 'judgment', statement: '结论 PARTIAL', grounds: [], code: 'PARTIAL', rank: 'P4' }],
+      cross_item: [{ epistemic: 'model_judgment', statement: '结论 PARTIAL', grounds: [], code: 'PARTIAL', rank: 'P4' }],
     });
     assert.equal(verified.isError, false, verified.text.slice(0, 400));
 
@@ -323,7 +323,7 @@ describe('scenario 26: the review report over blocks (steps 6 and 7 of the metho
         run: run.run,
         model: REPORTER,
         items: run.items.map((it) => ({ item: it.id, handling: 'handled', slots: {} })),
-        cross_item: [{ nature: 'judgment', statement: '终稿：A 块发现被推翻（合成示例）', grounds: findings, code: 'PARTIAL', rank: 'P4' }],
+        cross_item: [{ epistemic: 'model_judgment', statement: '终稿：A 块发现被推翻（合成示例）', grounds: findings, code: 'PARTIAL', rank: 'P4' }],
       });
       assert.equal(answer.isError, false, answer.text.slice(0, 600));
     };
@@ -407,7 +407,7 @@ describe('scenario 26: the review report over blocks (steps 6 and 7 of the metho
       model: REPORTER,
       items: run.items.map((it) => ({ item: it.id, handling: 'handled', slots: {} })),
       cross_item: [{
-        nature: 'judgment',
+        epistemic: 'model_judgment',
         statement: '终稿：两块合成，共 45 条发现，核对推翻 1 条，证实 43 条，部分正确 1 条，各块发现逐条核对一致',
         grounds: citableMatches,
         code: overallVerdict,
@@ -464,12 +464,12 @@ test('IPv4 subitem tables preserve original cells, dispositions, suggestions and
   const suggestionText='补：补充 IPv4 边界用例；因为：只覆盖了正常值；期望：非法输入被拒绝';
   const blockA=await verifyBlock({draftRun:first,verdict:'PARTIAL',level:'P4',session:'synthetic-tables-a',
     dispositionOf:(_reference,id)=>id===first.items[0].id?'partial':'verified',
-    suggestions:run=>[{nature:'judgment',code:'suggestion',rank:'minor',statement:suggestionText,grounds:[run.items[0].location]}],
+    suggestions:run=>[{epistemic:'model_judgment',code:'suggestion',rank:'minor',statement:suggestionText,grounds:[run.items[0].location]}],
     repairSuggestion:true});
   // A deliberately long accepted model statement forces the raw-table continuation to split a row.
   const longFinding='合成新增判断'.repeat(8000);
   const blockB=await verifyBlock({draftRun:second,verdict:'PARTIAL',level:'P5',session:'synthetic-tables-b',freshText:longFinding,
-    suggestions:run=>[{nature:'judgment',code:'suggestion',rank:'minor',statement:'补：子项的新用例；因为：覆盖缺口；期望：结果可观察',
+    suggestions:run=>[{epistemic:'model_judgment',code:'suggestion',rank:'minor',statement:'补：子项的新用例；因为：覆盖缺口；期望：结果可观察',
       grounds:[run.items[0].location.replace(/n\/[^/]+$/,'n/'+encodeURIComponent(group.data.id))]}]});
   const started=await startReport([await receiptOf(blockA.run),await receiptOf(blockB.run)]);
   assert.equal(started.isError,false,started.text.slice(0,1000));
@@ -505,7 +505,7 @@ test('IPv4 subitem tables preserve original cells, dispositions, suggestions and
 test('report admission rejects an unrepaired accepted verification receipt',async()=>{
   const initial=await startReview(client,{product:bed.product.names[0],version:bed.site.LINE,inputs:{subject:{external:`agile:mindmap:${DOCUMENTS.review}`}},parameters:{slice:{from:1,to:1}}});
   await client.call('submit_result',passDraftOf(initial));
-  const verified=await verifyBlock({draftRun:initial,verdict:'PARTIAL',level:'P4',session:'synthetic-unrepaired',repairSuggestion:true,keepUnrepaired:true,suggestions:run=>[{nature:'judgment',statement:'补：合成边界；因为：仅正常值；期望：非法输入拒绝',grounds:[run.items[0].location],code:'suggestion',rank:'minor'}]});
+  const verified=await verifyBlock({draftRun:initial,verdict:'PARTIAL',level:'P4',session:'synthetic-unrepaired',repairSuggestion:true,keepUnrepaired:true,suggestions:run=>[{epistemic:'model_judgment',statement:'补：合成边界；因为：仅正常值；期望：非法输入拒绝',grounds:[run.items[0].location],code:'suggestion',rank:'minor'}]});
   const final=await startReport([await receiptOf(verified.run)]);assert.equal(final.isError,true);assert.ok(final.out.errors.some(error=>error.code==='case-review-report.block_unsettled'),JSON.stringify(final.out.errors));
 });
 test('report admission rejects a verification made by the drafter model in another session',async()=>{

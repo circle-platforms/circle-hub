@@ -67,12 +67,12 @@ const context = (criteria: unknown[]) => ({command_policy:catalogFor(TYPED_IDENT
 
 test('the typed fixture reaches the expectation rule before any criterion is declared', () => {
   const outcome = checkExpectedSources(typedSubject(typedData(), []))[0];
-  assert.equal(outcome.verdict, 'support', JSON.stringify(outcome));
+  assert.equal(outcome.verdict, 'pass', JSON.stringify(outcome));
 });
 
 test('an expectation taken verbatim from a frozen accepted criterion is grounded and names its review', () => {
   const outcome = checkExpectedSources(typedSubject(cited('页面显示 60 秒'), frozen()))[0];
-  assert.equal(outcome.verdict, 'support', JSON.stringify(outcome));
+  assert.equal(outcome.verdict, 'pass', JSON.stringify(outcome));
   assert.match(outcome.statement, /冻结的已受理判据声明/);
   for (const named of [DECLARATION, REVIEW, 'synthetic-reviewer']) assert.ok(outcome.statement.includes(named), named);
   assert.deepEqual((outcome.data as { accepted_criteria: unknown }).accepted_criteria, [{ declaration: DECLARATION, review: REVIEW, reviewer: 'synthetic-reviewer', expects: [0] }]);
@@ -83,7 +83,7 @@ test('a citation of a declaration this run did not freeze grounds nothing', () =
   // so there are no frozen bytes to compare with and the expectation stays ungrounded.
   for (const criteria of [[], frozen({ item: 'doc-1:another-case' }), frozen({ declaration: `rec:${'9'.repeat(64)}` })]) {
     const outcomes = checkExpectedSources(typedSubject(cited('页面显示 60 秒'), criteria));
-    assert.ok(outcomes.every((outcome) => outcome.verdict !== 'support'), JSON.stringify(criteria));
+    assert.ok(outcomes.every((outcome) => outcome.verdict !== 'pass'), JSON.stringify(criteria));
     assert.ok(outcomes.some((outcome) => outcome.code === 'case-compile.expect_not_in_criterion'), JSON.stringify(outcomes));
   }
   // An invented expectation that quotes a real source is what it was before: refuted as not in its quote.
@@ -100,7 +100,7 @@ test('the frozen bytes decide, never the plan\'s own copy of the criterion', () 
   ];
   for (const [name, data] of cases) {
     const outcomes = checkExpectedSources(typedSubject(data, frozen()));
-    assert.ok(outcomes.every((outcome) => outcome.verdict !== 'support'), name);
+    assert.ok(outcomes.every((outcome) => outcome.verdict !== 'pass'), name);
     assert.ok(outcomes.some((outcome) => outcome.code === 'case-compile.expect_not_in_criterion'), `${name}: ${JSON.stringify(outcomes)}`);
     assert.ok(outcomes.every((outcome) => ['/data/expects/0/text', '/data/expects/0/quote/text'].includes(outcome.pointer ?? '')), name);
   }
@@ -110,7 +110,7 @@ test('an expectation may still quote its own source beside a frozen declaration'
   const data = cited('页面显示 60 秒');
   data.expects.push({ text: QUOTE.text, quote: { ...QUOTE }, after: 1 });
   const outcome = checkExpectedSources(typedSubject(data, frozen()))[0];
-  assert.equal(outcome.verdict, 'support', JSON.stringify(outcome));
+  assert.equal(outcome.verdict, 'pass', JSON.stringify(outcome));
   assert.match(outcome.statement, /1 条出自替换后引文/);
   assert.match(outcome.statement, /1 条逐字取自冻结的已受理判据声明/);
   assert.deepEqual((outcome.data as { accepted_criteria: Array<{ expects: number[] }> }).accepted_criteria[0].expects, [0]);
@@ -130,7 +130,7 @@ test('a frozen declaration is read only by its exact declared fields', () => {
   // A declaration frozen without usable grounds or text is not a criterion this pack can ground an expectation in.
   for (const broken of [frozen({ grounds: [] }), frozen({ new: '' }), frozen({ review: '' }), frozen({ reviewer: '' }), frozen({ grounds: [{ reference: '', quote: '' }] })]) {
     const outcomes = checkExpectedSources(typedSubject(cited('页面显示 60 秒'), broken));
-    assert.ok(outcomes.every((outcome) => outcome.verdict !== 'support'), JSON.stringify(broken));
+    assert.ok(outcomes.every((outcome) => outcome.verdict !== 'pass'), JSON.stringify(broken));
     assert.ok(outcomes.some((outcome) => outcome.code === 'case-compile.expect_not_in_criterion'), JSON.stringify(outcomes));
   }
 });

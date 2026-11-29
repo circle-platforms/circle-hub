@@ -74,7 +74,7 @@ test('an IPv6 draft is compared by its declared structure instead of staying unr
  view.entries={[entry]:{entry,kind:'case',statement:'doc_201:node_7 | 合成对端地址配置',reference:`tree:${'1'.repeat(64)}${PATH}@${entry}`,data:{case_structure:{schema:'case-structure@2',commands:[identity(V6,'ipv6')],expected:[{after:1,quote:expected.identity}]},document:'doc_201',node:'node_7',title:'合成对端地址配置',negative:false,commands:[PATH],expected_texts:[expected.text]}}};
  const draft=(value:string,family:Family)=>goodDraft({id:'draft-'+family,steps:[{command:`widget peer add ${value} 80`,identity:identity(value,family)}],expected:[expected]});
  const same=checkDuplicate({subject:{item:'synthetic',drafts:[draft(V6,'ipv6')],indexed_cases:view},catalog:catalog()})[0];
- assert.equal(same.verdict,'refute',JSON.stringify(same));assert.equal(same.code,CODES.DUPLICATE_CASE);
+ assert.equal(same.verdict,'fail',JSON.stringify(same));assert.equal(same.code,CODES.DUPLICATE_CASE);
  const other=checkDuplicate({subject:{item:'synthetic',drafts:[draft(V4,'ipv4')],indexed_cases:view},catalog:catalog()})[0];
- assert.equal(other.verdict,'support',JSON.stringify(other));
+ assert.equal(other.verdict,'pass',JSON.stringify(other));
 });

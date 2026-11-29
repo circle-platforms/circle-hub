@@ -52,12 +52,12 @@
       },
       "expect": [
         {
-          "verdict": "support",
+          "verdict": "pass",
           "item": "doc1:n1",
           "pointer": "/fields/autoid"
         },
         {
-          "verdict": "support",
+          "verdict": "pass",
           "pointer": "/fields/title"
         }
       ]
@@ -73,7 +73,7 @@
       },
       "expect": [
         {
-          "verdict": "support",
+          "verdict": "pass",
           "pointer": "/fields/title"
         }
       ]
@@ -106,7 +106,7 @@
       },
       "expect": [
         {
-          "verdict": "support",
+          "verdict": "pass",
           "pointer": "/code"
         }
       ]
@@ -141,7 +141,7 @@
       },
       "expect": [
         {
-          "verdict": "support"
+          "verdict": "pass"
         }
       ]
     },
@@ -174,7 +174,7 @@
       },
       "expect": [
         {
-          "verdict": "support"
+          "verdict": "pass"
         }
       ]
     }
@@ -192,12 +192,12 @@
       },
       "expect": [
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "core.pattern.no_match",
           "pointer": "/fields/autoid"
         },
         {
-          "verdict": "support"
+          "verdict": "pass"
         }
       ]
     },
@@ -213,10 +213,10 @@
       },
       "expect": [
         {
-          "verdict": "support"
+          "verdict": "pass"
         },
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "core.pattern.no_match",
           "data": {
             "negate": true
@@ -252,7 +252,7 @@
       },
       "expect": [
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "core.pattern.no_match"
         }
       ]
@@ -287,7 +287,7 @@
       },
       "expect": [
         {
-          "verdict": "refute",
+          "verdict": "fail",
           "code": "core.pattern.no_match"
         }
       ]
