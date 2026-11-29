@@ -1986,6 +1986,78 @@ test('a stop that names a booking its caller does not hold never says the enviro
   }
 });
 
+test('a stop given a booking settles that one and not the one the open record names; given the record\'s own booking or none, it settles the record\'s, as it always did', async (t) => {
+  const { createServer } = await import('node:http');
+  const { stopCompile } = await import('./pipeline.ts');
+  const PLAN_RUN = 'run_01stopplan0000000000000002', RECORDED = 'run_01stopbook0000000000000002', GIVEN = 'run_01stopbook0000000000000003';
+  const asked: Array<{ booking: string; inventory: string }> = [];
+  const srv = createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const c of req) chunks.push(c as Buffer);
+    if (req.url === `/run-export/${PLAN_RUN}/successors`) { res.end(JSON.stringify({ schema: 'run-successors@1', run: PLAN_RUN, successors: [] })); return; }
+    if (req.url === '/mcp') {
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { params?: { name?: string; arguments?: { pack?: string; inputs?: { inventory?: { external?: string } }; parameters?: { booking?: string } } } };
+      if (body.params?.name === 'start_run' && body.params.arguments?.pack === 'test-bed') {
+        asked.push({ booking: String(body.params.arguments.parameters?.booking), inventory: String(body.params.arguments.inputs?.inventory?.external) });
+        res.end(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: '已释放\n供模型引用\n{"call_result":"ok","acceptance":"accepted"}' }], isError: false } }));
+        return;
+      }
+    }
+    res.statusCode = 404; res.end('{}');
+  });
+  await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise<void>((resolve) => srv.close(() => resolve())));
+  const hubUrl = `http://127.0.0.1:${(srv.address() as { port: number }).port}/mcp`;
+  const dir = await mkdtemp(join(tmpdir(), 'pipeline-stop-given-'));
+  // The compile was opened under RECORDED, which its first launch took itself and has long since settled; the stop is given GIVEN.
+  await writeFile(join(dir, 'open-compile.json'), JSON.stringify({ schema: 'open-compile@1', ready: true, plan_run: PLAN_RUN, booking: RECORDED, booking_acquired: true, inventory: 'doc:doc:other-topology' }));
+  const stop = (extra: { booking?: { run: string; acquired: boolean }; keepBooking?: boolean; releaseBooking?: boolean } = {}) => { asked.length = 0; return stopCompile({ statePath: join(dir, 'pipeline.json'), hub: hubUrl, openPath: join(dir, 'open-compile.json'), token: 'tok', ...extra }); };
+
+  const taken = await stop({ booking: { run: GIVEN, acquired: true } });
+  assert.deepEqual(asked, [{ booking: GIVEN, inventory: 'doc:doc:bed-topology' }], 'the one release is for the booking this stop was given, with the default inventory: the record\'s inventory belongs to its own booking');
+  assert.deepEqual([taken.booking, taken.environment_released], [{ run: GIVEN, state: 'released' }, true]);
+  assert.match(taken.message, new RegExp(`测试环境预订 ${GIVEN} 已自动释放`));
+  assert.equal(JSON.parse(readFileSync(join(dir, 'compile-checkpoint.json'), 'utf8')).booking.run, GIVEN, 'the checkpoint says what the answer says');
+
+  const notTaken = await stop({ booking: { run: GIVEN, acquired: false } });
+  assert.deepEqual([asked, notTaken.booking, notTaken.environment_released], [[], { run: GIVEN, state: 'kept', asked: false }, false], 'the record\'s flag is the earlier launch\'s: it does not make the booking of this stop the compile\'s own');
+  assert.match(notTaken.message, new RegExp(`测试环境预订 ${GIVEN} 仍保留（不是本次编译预订的`));
+  const forced = await stop({ booking: { run: GIVEN, acquired: false }, releaseBooking: true });
+  assert.deepEqual([asked, forced.booking], [[{ booking: GIVEN, inventory: 'doc:doc:bed-topology' }], { run: GIVEN, state: 'released' }]);
+  const kept = await stop({ booking: { run: GIVEN, acquired: true }, keepBooking: true });
+  assert.deepEqual([asked, kept.booking], [[], { run: GIVEN, state: 'kept', asked: true }]);
+
+  // The record's own booking, or none: the record says whether the compile took it, and its inventory is the one released with.
+  for (const [name, extra] of [['its own booking', { booking: { run: RECORDED, acquired: false } }], ['none', {}]] as const) {
+    const recorded = await stop(extra);
+    assert.deepEqual([asked, recorded.booking], [[{ booking: RECORDED, inventory: 'doc:doc:other-topology' }], { run: RECORDED, state: 'released' }], name);
+  }
+
+  // A stop before anything was opened has no record to name a booking: the booking it was given is the only one there is.
+  asked.length = 0;
+  const bare = await stopCompile({ statePath: join(dir, 'none', 'pipeline.json'), hub: hubUrl, openPath: join(dir, 'none', 'open-compile.json'), booking: { run: GIVEN, acquired: true }, token: 'tok' });
+  assert.deepEqual([asked, bare.booking], [[{ booking: GIVEN, inventory: 'doc:doc:bed-topology' }], { run: GIVEN, state: 'released' }]);
+
+  // The command line: the two options name the booking, and say it incoherently only before anything is read.
+  asked.length = 0;
+  const viaCli = await main(['stop', '--state', join(dir, 'pipeline.json'), '--hub', hubUrl, '--open', join(dir, 'open-compile.json'), '--booking', GIVEN, '--booking-acquired', 'yes'], async () => ['tok']);
+  assert.deepEqual([viaCli, asked], [0, [{ booking: GIVEN, inventory: 'doc:doc:bed-topology' }]]);
+  for (const [words, said] of [
+    [['--booking-acquired', 'yes'], /--booking-acquired 要和 --booking 一起写/],
+    [['--booking', GIVEN, '--booking-acquired', 'true'], /--booking-acquired 只能写 yes/],
+    [['--booking', 'nope'], /--booking 不是运行编号/],
+  ] as const) {
+    asked.length = 0;
+    const stderr: string[] = [], write = process.stderr.write;
+    process.stderr.write = ((chunk: string | Uint8Array) => { stderr.push(String(chunk)); return true; }) as typeof process.stderr.write;
+    let code: number;
+    try { code = await main(['stop', '--state', join(dir, 'pipeline.json'), '--hub', hubUrl, '--open', join(dir, 'open-compile.json'), ...words], async () => ['tok']); } finally { process.stderr.write = write; }
+    assert.equal(code, 64, words.join(' '));
+    assert.match(stderr.join(''), said, words.join(' '));
+    assert.deepEqual(asked, [], words.join(' '));
+  }
+});
+
 test('toWriter passes --item and --index to refresh-late for on-demand single-case brief creation', async () => {
   await world(2);
   const t = tools((tool) => tool === 'submit-records.ts' ? accepted('n/r00') : undefined);

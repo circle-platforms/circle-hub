@@ -311,12 +311,20 @@ function activeBatchesFor(g, s) {
   return rec.batches.filter((b) => Array.isArray(b.cases) && b.cases.some((id) => !excluded.has(id)))
 }
 
+// The open record names the booking of the launch that opened the compile. A later launch in the same work folder carries on from that state and may be given
+// another booking (the user asked for the case again and the model booked the environment anew): the closing tools settle the booking this launch was given,
+// and the one in the record is not touched. A launch given the record's own booking, or none, leaves it to the record, as every launch did. The delivery has
+// the record in hand and passes the booking only when it differs; a stop has not, so it passes the booking it was given and the tool compares.
+const launchBooking = (recorded) => (ctx.booking !== undefined && ctx.booking !== recorded ? ['--booking ' + q(ctx.booking), ...(ctx.bookingAcquired ? ['--booking-acquired yes'] : [])] : [])
+
 async function deliver(pos, g) {
   phase('交付')
   const s = pos.state, rec = pos.opened?.record
   const batchRuns = ((g?.cp?.batch_merges?.[s.plan_run] ?? []).map((row) => row.merge_run).filter(Boolean))
   const allRuns = [...new Set([...(s.merge_runs ?? []), ...batchRuns])]
-  const words = [HUB, '--runs ' + q(allRuns.join(',')), '--recompose ' + q(s.recompose_run), '--state ' + q(ctx.state), ...(s.returns.done ? ['--returns ' + q(s.returns.done)] : []), '--open ' + q(s.open), '--out ' + q(s.delivery.dir), ...(ctx.keepBooking ? ['--keep-booking yes'] : ctx.releaseBooking ? ['--release-booking yes'] : [])]
+  const given = launchBooking(rec?.booking)
+  if (given.length) log('这次启动给的预订不是开运行记录里的那份：交付后处理这次给的预订，开运行记录里的那份不碰')
+  const words = [HUB, '--runs ' + q(allRuns.join(',')), '--recompose ' + q(s.recompose_run), '--state ' + q(ctx.state), ...(s.returns.done ? ['--returns ' + q(s.returns.done)] : []), '--open ' + q(s.open), '--out ' + q(s.delivery.dir), ...given, ...(ctx.keepBooking ? ['--keep-booking yes'] : ctx.releaseBooking ? ['--release-booking yes'] : [])]
   const ran = await sh(nodeCmd('assemble-delivery.ts') + ' ' + words.join(' ') + ' ' + ONE, '组交付目录'), value = lastJson(ran.output)
   if (value !== null && Array.isArray(value.hints)) {
     if (ran.code === EX.OK && value.hints.length === 0) {
@@ -335,7 +343,7 @@ async function deliver(pos, g) {
 }
 
 async function stopCompile() {
-  const words = ['stop --state ' + q(ctx.state), HUB, '--open ' + q(ctx.open), ...(ctx.keepBooking ? ['--keep-booking yes'] : ctx.releaseBooking ? ['--release-booking yes'] : [])]
+  const words = ['stop --state ' + q(ctx.state), HUB, '--open ' + q(ctx.open), ...launchBooking(undefined), ...(ctx.keepBooking ? ['--keep-booking yes'] : ctx.releaseBooking ? ['--release-booking yes'] : [])]
   const ran = await sh(nodeCmd('pipeline.ts') + ' ' + words.join(' ') + ' ' + ONE, '停下编译'), value = lastJson(ran.output)
   if (ran.code !== EX.OK || value === null) throw toolStop(ran, 'pipeline.ts stop', again)
   log(String(value.message ?? '已停下编译'))
