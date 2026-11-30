@@ -339,13 +339,13 @@ export async function upgradeCommand(session: Session, args: readonly string[]):
   };
   const finish = (resume: boolean): number => {
     if (refusals.length > 0) {
-      session.out(`预演结束：有 ${refusals.length} 处会被拒绝，没有改动任何东西`);
+      session.out(`试运行结束：有 ${refusals.length} 处会被拒绝，没有改动任何东西`);
       return 1;
     }
-    session.out(`预演结束：没有改动任何东西${resume ? '；目标版本已经是当前发布，实际运行只做记录形状、载入包和健康检查' : ''}`);
+    session.out(`试运行结束：没有改动任何东西${resume ? '；目标版本已经是当前发布，实际运行只做记录形状、载入包和健康检查' : ''}`);
     return 0;
   };
-  session.out(`${dry ? '升级预演（不改动任何东西）' : '升级'}：${KIND_TEXT[target.kind]} ${target.path}`);
+  session.out(`${dry ? '升级试运行（不改动任何东西）' : '升级'}：${KIND_TEXT[target.kind]} ${target.path}`);
 
   // 1. the target
   const first = await inspect(session, context, target);

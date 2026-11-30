@@ -388,7 +388,7 @@ describe('the whole command', () => {
     assert.match(lines[5]!, /^\[6\/8\] 记录形状：切换之后读出全部记录/);
     assert.match(lines[6]!, /^\[7\/8\] 载入包：载入 1 个包（版本有变化的 1 个）：demo-check@1\.0\.1$/);
     assert.match(lines[7]!, new RegExp(`^\\[8/8\\] 健康检查：最后确认一次服务应答，并且是发布 ${fixture.next.id}$`));
-    assert.match(result.out.at(-1)!, /^预演结束：没有改动任何东西$/);
+    assert.match(result.out.at(-1)!, /^试运行结束：没有改动任何东西$/);
     assert.deepEqual(fixture.host.calls, [], 'the deploy was not touched');
     assert.deepEqual(await readdir(fixture.layout.releases), before, 'no release was built');
     assert.deepEqual(await packVersions(fixture), ['demo-check@1.0.0'], 'no pack was loaded');
@@ -417,7 +417,7 @@ describe('the whole command', () => {
     const lines = stepLines(result);
     assert.equal(lines.length, 8);
     assert.match(lines[1]!, /^\[2\/8\] 编译和上机作业：会被拒绝：已被占用：仍有 1 项进行中的编译或上机作业：合成成员甲（运行 run_synthetic00000000000001）。等它们结束后重跑/);
-    assert.match(result.out.at(-1)!, /^预演结束：有 1 处会被拒绝，没有改动任何东西$/);
+    assert.match(result.out.at(-1)!, /^试运行结束：有 1 处会被拒绝，没有改动任何东西$/);
     assert.deepEqual(fixture.host.calls, []);
   });
 
@@ -603,7 +603,7 @@ describe('what goes wrong after the upgrade began, and the way back it names', (
     assert.match(stepLines(again)[6]!, /^\[7\/8\] 载入包：没有要载入的：发布包里的 1 个包已是 Hub 里的版本$/);
     const dry = await fixture.run(['--dry-run']);
     assert.equal(dry.code, 0, dry.text);
-    assert.match(dry.out.at(-1)!, /^预演结束：没有改动任何东西；目标版本已经是当前发布，实际运行只做记录形状、载入包和健康检查$/);
+    assert.match(dry.out.at(-1)!, /^试运行结束：没有改动任何东西；目标版本已经是当前发布，实际运行只做记录形状、载入包和健康检查$/);
   });
 
   test('the help lists the command', async () => {
@@ -623,7 +623,7 @@ describe('a release that is built already', () => {
     for (const to of [built, fixture.layout.current, 'current']) {
       const result = await fixture.cli(['upgrade', '--to', to, '--dry-run'], { environment: { CIRCLE_HUB_DATA_DIR: fixture.layout.root }, platform: { layout: fixture.layout, platform: 'darwin', nodePath: process.execPath, codeRoot: built, launchAgentsDir: join(fixture.layout.root, 'agents') }, deployHost: fixture.host, activeCompiles: async () => [] });
       assert.equal(result.code, 0, result.text);
-      assert.match(result.out[0]!, /^升级预演（不改动任何东西）：已建好的发布 /);
+      assert.match(result.out[0]!, /^升级试运行（不改动任何东西）：已建好的发布 /);
       assert.equal(stepLines(result)[0], `[1/8] 目标版本：发布 ${fixture.next.id} 就是当前发布，不切换；只做记录形状、载入包和健康检查`);
     }
     assert.deepEqual(fixture.host.calls, []);
