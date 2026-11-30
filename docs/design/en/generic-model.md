@@ -4,12 +4,12 @@ nav_order: 7
 
 # Generic model
 
-The design authority is [contracts/model.json](https://github.com/circle-platforms/circle-hub/blob/main/contracts/model.json): version 10, 73 elements in 11 groups, the vocabulary axes counted live from the generated files, plus classification rules, display rules, format proposals and the decided pending items. This page is a summary. The definitions, fields and rules of the elements are the model's; read them with `tools/show-element.ts`:
+The design authority is [contracts/model.json](https://github.com/circle-platforms/circle-hub/blob/main/contracts/model.json): version 98, 74 elements in 11 groups, the vocabulary axes counted live from the generated files, plus classification rules, display rules, format proposals and the decided pending items. This page is a summary. The definitions, fields and rules of the elements are the model's; read them with `tools/show-element.ts`:
 
 ```sh
 node tools/show-element.ts B01 W06          # definition, fields and rules of elements
 node tools/show-element.ts --list           # every element
-node tools/show-element.ts --vocab partition
+node tools/show-element.ts --vocab delivery_disposition
 node tools/show-element.ts --pending        # pending items and their decisions
 ```
 
@@ -37,7 +37,7 @@ The Hub is a standard MCP server (D06): a local Circle, a bot and other clients 
 | Three invariants | I01–I03 | see above |
 | Component model | C01–C08 | four homes, ownership classes, two forms and two kinds of executable plugin, table, rule, policy table, catalog, capability declaration |
 | Teaching and verification | T01–T04 | task pack, publish record and publish check, boundary validation, reference resolution ("resolve, don't restrict") |
-| Knowledge | K01–K05 | knowledge tree, knowledge entry, three writer layers, placement proposed by the bot (Jev) and verified by the Hub, pinned fetch and content-hash cache |
+| Knowledge | K01–K06 | knowledge tree, knowledge entry, three writer layers, placement proposed by the bot (Jev) and verified by the Hub, pinned fetch and content-hash cache, a member's own knowledge base |
 | Integration and protocol | D01–D07 | integration specification, target premises, effect class and write declaration, effect safety mechanisms, call contract and uniform response, MCP tool surface, executor resource |
 | People and permissions | R01–R03 | permission role (user, administrator), visibility, bot |
 
@@ -57,7 +57,7 @@ The model folds its elements into seven kernel names. They are groupings, not ne
 | change set | 变更集 | T02 |
 | result | 结果 | B01, W07, W08, V05, V08, W10 |
 
-A run is one revision of a task, and lineage strings the runs that pursue the same goal into a task. "Change set" keeps a single meaning, the publish record, and withdrawal is its revoked state; the assignments, publish-right grants, resource configurations and shares an administrator makes are operations. B08, the call log, is a diagnostic record and stays out of the kernel; group A and V01–V04, V06 and V07 are fields and vocabularies of claims and results; groups P and I, C01–C03, C08, T03, T04, K03–K05, D02–D06 and group R are rules, components and boundaries. The four objects are the four homes of C01; for how the five elements are used see the [object standard](object-standard.md).
+A run is one revision of a task, and lineage strings the runs that pursue the same goal into a task. "Change set" keeps a single meaning, the publish record, and withdrawal is its revoked state; the assignments, publish-right grants, resource configurations and shares an administrator makes are operations. B08, the call log, is a diagnostic record and stays out of the kernel; group A and V01–V04, V06 and V07 are fields and vocabularies of claims and results; groups P and I, C01–C03, C08, T03, T04, K03–K06, D02–D06 and group R are rules, components and boundaries. The four objects are the four homes of C01; for how the five elements are used see the [object standard](object-standard.md).
 
 ## Vocabulary
 
@@ -76,15 +76,15 @@ Every vocabulary axis is a closed set (list them all with `node tools/show-eleme
 | `environment_state` | `available`, `in_use`, `frozen`, `deactivated`, `unknown` |
 | `action_kind` | `read`, `trial`, `parse`, `generate`, `read_back`, `validate`, `dispatch`, `classify`, `move_root`, `lease` |
 
-Values and axes may also carry an interface term (`ui`). The console takes words only through `uiLabelOf(axis, code)` and shows the interface term where there is one (for example `quarantined` as “派发结果未确认”, `inconc` as “无结论”, `none` as “未运行”); the text models read keeps the labels. A task's outcome separates `run_phase`, `delivery_disposition` and the TTCN-3 `VerdictSummary`, and unknown or unconfirmed judgments are never shown as confirmed passed (display rule 20).
+Values and axes may also carry an interface term (`ui`). The console takes words only through `uiLabelOf(axis, code)` and shows the interface term where there is one (for example `quarantined` as “派发结果未确认”, `inconc` as “无结论”, `none` as “未运行”); the text models read keeps the labels. A task's state is shown in three columns, each derived on its own: the run phase, the delivery disposition and the TTCN-3 verdict of the requirements with its non-masking summary; unknown or unconfirmed judgments are never shown as confirmed passed (display rule 20).
 
-Every item lands in exactly one partition: the partitions are pairwise disjoint and their union is the item set; claims across items are listed separately and not counted in the partitions (V05). A requirement has a terminal state only on the layers it declares; other layers read "not applicable" (V03).
+Every item lands in exactly one partition of the delivery disposition (accepted, rejected, quarantined, pending): the partitions are pairwise disjoint and their union is the item set; claims across items are listed separately and not counted in the partitions (V05). A requirement has a terminal state only on the layers it declares; other layers read "not applicable" (V03).
 
-Error codes are registered and generated too, into `contracts/generated/protocol.ts`: the protocol codes `PROTOCOL_CODES` come from the model (for example `QUOTE_MISMATCH` and `SOURCE_UNAVAILABLE`), and the core interpreters' violation codes `CORE_VIOLATION_CODES` (`core.<interpreter>.<code>`) come from `contracts/codes.json`; a pack's own codes sit under the pack name, for example `case-review.<code>`. Something absent and something forbidden both return `SOURCE_UNAVAILABLE`, shown by the tools as “对你不可用” (not available to you) and by the console as “该内容不存在或无权查看” (absent or not visible). References take four forms: `src:` (a source artifact or fragment), `tree:` (a knowledge-tree node), `entry:` (a knowledge entry) and `rec:` (a Hub record).
+Error codes are registered and generated too, into `contracts/generated/protocol.ts`: the protocol codes `PROTOCOL_CODES` come from the model (for example `QUOTE_MISMATCH` and `SOURCE_UNAVAILABLE`), and the violation codes of the core components `CORE_VIOLATION_CODES` (`core.<component>.<code>`) come from `contracts/codes.json`, whose historical field `interpreter` names the core component that emits the code, not an installable interpreter; a pack's own codes sit under the pack name, for example `case-review.<code>`. When the pack check decides whether an error-handling row can be used, a code an interpreter emits is matched against whether that requirement's check uses that interpreter, and a `core.contribution.*` code issued by contribution admission against whether `workflow.contribution.requirement` points at that requirement; the code table gains no fields. What cannot be read is answered by the kind of object (D05 R[3]): for team, product and business-system content, absent is `SOURCE_ABSENT` and present but not readable is `SOURCE_NOT_PERMITTED`, naming who can share or assign; only another member's own content (personal uploads, the documents of a member's own knowledge base included) and personal-credential sources are answered without telling whether they exist, as `SOURCE_UNAVAILABLE`, shown by the tools as “对你不可用” (not available to you). References take four forms: `src:` (a source artifact or fragment), `tree:` (a knowledge-tree node), `entry:` (a knowledge entry) and `rec:` (a Hub record).
 
 ## What milestone 1 uses
 
-Which package implements which elements is in section 4 of the architecture brief. Milestone 1 uses six tools only: `list_task_packs`, `upload_file`, `start_run`, `get_nodes`, `resolve_reference`, `submit_result`. Kept in the contracts and still not implemented: hypothesis sets (V08) and browser executors (the browser part of D07). Effect writes and leases (B06, D04, the write declarations of D03), dispositions and requests (B07), dynamic layer checks (P07), device executors (the executor part of D07) and xlsx and zip parsing were implemented with the real-bed round (see the progress page); the standing obligations of W09 have their first instance in the knowledge sync the Hub runs (see section 6 of the architecture brief). The read part of D03 and the resource part of D07 are implemented by the connectors package. Under decision 25 candidates remain on the client and facts enter through separate contribution runs; there is no own-candidate-layer write entry.
+Which package implements which elements is in section 4 of the architecture brief. Milestone 1 uses six tools only: `list_task_packs`, `upload_file`, `start_run`, `get_nodes`, `resolve_reference`, `submit_result`. Kept in the contracts and still not implemented: browser executors (the browser part of D07). Hypothesis sets (V08) are written as `hypothesis-set@1` claims: one for each request put to the user and one for each item whose dispatch summary misses the expectation, listing only open hypotheses and the residual “其他” (other), never an attribution. Effect writes and leases (B06, D04, the write declarations of D03), dispositions and requests (B07), dynamic layer checks (P07), device executors (the executor part of D07) and xlsx and zip parsing were implemented with the real-bed round (see the progress page); the standing obligations of W09 have their first instance in the knowledge sync the Hub runs (see section 6 of the architecture brief). The read part of D03 and the resource part of D07 are implemented by the connectors package. Under decision 25 candidates remain on the client and facts enter through separate contribution runs; there is no own-candidate-layer write entry.
 
 ## Decisions
 
