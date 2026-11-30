@@ -1194,11 +1194,13 @@ describe('pack', () => {
       // The business system no longer accepts the stored password.
       agile.setPassword(rotated);
       const logins = agile.logins;
-      const published = await expectOk(admin, ['pack', 'publish', next]);
+      const published = await admin.run(['pack', 'publish', next]);
+      assert.equal(published.code, 1, `an enabled resource is left on a version that no longer works: the exit code says so. ${published.text}`);
       assert.match(published.text, /已发布 demo-agile@1\.1\.0/, 'the publication stands');
+      assert.deepEqual(published.err.filter((line) => line.startsWith('注意：发布已完成')), ['注意：发布已完成，但有 1 个启用的资源没有换成新版本，经它们的读取在换成以前都会失败。按上面每个资源写的命令处理']);
       const command = "circle-hub resource update '合成甲' --system-pack demo-agile@1.1.0";
       assert.ok(published.out.includes(`资源 合成甲（环境 测试）：业务系统接入仍是 demo-agile@1.0.0，没有换成 demo-agile@1.1.0：连接失败：登录失败（信封码 1005）（处理：请核对用户名、密码与登录地址（可用公用或个人账号）；同一组失败凭据不会自动重试）；系统包 demo-agile@1.0.0 不可用（未发布、已撤回或已退役），在换成 demo-agile@1.1.0 以前，经这个资源的读取都会失败。改正后执行 ${command}`), published.text);
-      assert.ok(published.out.includes('资源 合成乙（环境 共享）已停用：业务系统接入仍是 demo-agile@1.0.0，没有换成 demo-agile@1.1.0；停用的资源不换。系统包 demo-agile@1.0.0 不可用（未发布、已撤回或已退役），所以它启用不了，resource update 又只改启用中的资源：要继续用它，用 circle-hub resource add demo-agile 重新接入，原来的地址和凭据项见 circle-hub resource list、circle-hub resource show'), published.text);
+      assert.ok(published.out.includes("资源 合成乙（环境 共享）已停用：业务系统接入仍是 demo-agile@1.0.0，没有换成 demo-agile@1.1.0；停用的资源不随发布换。系统包 demo-agile@1.0.0 不可用（未发布、已撤回或已退役），所以它现在启用不了。要继续用它：先执行 circle-hub resource update '合成乙' --system-pack demo-agile@1.1.0，它换了版本仍是停用的；再执行 circle-hub resource enable '合成乙' 启用"), published.text);
       assert.equal(agile.logins, logins + 1, 'one login for the one enabled resource, none for the disabled one, and no second try of the failed one');
       // What the line says is what the administrator sees: the resource is on the replaced version, and the disabled one cannot be enabled.
       const stays = (await expectOk(admin, ['resource', 'list'])).out.find((line) => line.startsWith('合成甲\t'))!;
@@ -1206,7 +1208,7 @@ describe('pack', () => {
       assert.ok(stays.endsWith('登录状态读不出：系统包 demo-agile@1.0.0 不可用（未发布、已撤回或已退役）'), stays);
       const enable = await admin.run(['resource', 'enable', idle]);
       assert.equal(enable.code, 1);
-      assert.match(enable.text, /系统包 demo-agile@1\.0\.0 不可用（未发布、已撤回或已退役）/);
+      assert.ok(enable.text.includes(`系统包 demo-agile@1.0.0 不可用（未发布、已撤回或已退役）。先执行 circle-hub resource update ${idle} --system-pack demo-agile，它换了版本仍是停用的；再启用`), enable.text);
       // The command of the line does not send the failed login again; with a corrected password it moves the resource.
       const argv = ['resource', 'update', '合成甲', '--system-pack', 'demo-agile@1.1.0'];
       const refused = await admin.run(argv);
@@ -1229,6 +1231,63 @@ describe('pack', () => {
     }
   });
 
+  test('a disabled resource that names a replaced version is updated, with the one login of the connection check, and stays disabled; then it is enabled and read through; the publication that names it is not an error', async () => {
+    const admin = await setup();
+    await expectOk(admin, ['pack', 'grant-publish', '根管理员']);
+    await expectOk(admin, ['pack', 'publish', packs.agile]);
+    const id = await addImportResource(admin, 'shared', '合成乙');
+    await expectOk(admin, ['resource', 'disable', id]);
+    const next = (await writePack(join(packRoot, 'agile-next-disabled'), await agilePack('1.1.0'))).dir;
+    const logins = agile.logins;
+    // Nothing reads through a disabled resource: the publication names it, sends nothing and exits 0.
+    const published = await expectOk(admin, ['pack', 'publish', next]);
+    assert.ok(published.out.includes("资源 合成乙（环境 共享）已停用：业务系统接入仍是 demo-agile@1.0.0，没有换成 demo-agile@1.1.0；停用的资源不随发布换。系统包 demo-agile@1.0.0 不可用（未发布、已撤回或已退役），所以它现在启用不了。要继续用它：先执行 circle-hub resource update '合成乙' --system-pack demo-agile@1.1.0，它换了版本仍是停用的；再执行 circle-hub resource enable '合成乙' 启用"), published.text);
+    assert.doesNotMatch(published.err.join('\n'), /注意：发布已完成/);
+    assert.equal(agile.logins, logins);
+    // It cannot be enabled as it is; the refusal says what to run.
+    const refused = await admin.run(['resource', 'enable', id]);
+    assert.equal(refused.code, 1);
+    assert.ok(refused.text.includes(`先执行 circle-hub resource update ${id} --system-pack demo-agile，它换了版本仍是停用的；再启用`), refused.text);
+    // The update works on it, makes the connection check once as for any resource, and leaves it disabled with the new definition.
+    const updated = await expectOk(admin, ['resource', 'update', '合成乙', '--system-pack', 'demo-agile@1.1.0']);
+    assert.match(updated.text, /已更新资源 合成乙（业务系统接入 demo-agile@1\.1\.0，环境 共享）/);
+    assert.ok(updated.out.includes("资源仍是停用的。要用它，执行 circle-hub resource enable '合成乙'"), updated.text);
+    assert.equal(agile.logins, logins + 1, 'the check of the update logged in once: enabling does not check, so the update is where the definition is checked');
+    const listed = (await expectOk(admin, ['resource', 'list'])).out[0].split('\t');
+    assert.deepEqual(listed.slice(0, 4), ['合成乙', 'demo-agile@1.1.0', '共享', '停用']);
+    // The decisions are two, in one transaction: the definition, then the disabling that follows it.
+    await withKit(admin, async (kit) => {
+      const history = await kit.authorizations.history({ permission: 'resource_config', subject: '*', object: id, newestFirst: false, limit: 20 });
+      assert.deepEqual(history.items.map((row) => [row.body.revoked, row.body.bound === null]), [[false, false], [true, true], [false, false], [true, true]], 'added, disabled, then the update and the disabling it carries');
+      assert.equal(history.items[3].body.supersedes, history.items[2].digest);
+    });
+    // Enabled, it reads on the new version.
+    await expectOk(admin, ['resource', 'enable', '合成乙']);
+    assert.equal((await expectOk(admin, ['resource', 'list'])).out[0].split('\t')[3], '启用');
+    await withKit(admin, async (kit) => {
+      const hub = await assembleHub(loadServerConfig(admin.deployment.env), kit, { requireOsIsolation, resourceCacheMs: 0, log: (line) => admin.deployment.printed.push(line) });
+      const by = (await kit.principals.findByName('根管理员'))!;
+      const read = await hub.external.read(`agile:mindmap:${DOCUMENT}`, { principal: { id: by.id, name: by.name, role: by.role }, purpose: '测试' });
+      assert.equal(read.ok, true, read.ok ? '' : read.reason);
+    });
+  });
+
+  test('updating a disabled resource is not checked against the enabled ones: the check is made when it is enabled', async () => {
+    const admin = await setup();
+    await expectOk(admin, ['pack', 'grant-publish', '根管理员']);
+    await expectOk(admin, ['pack', 'publish', packs.agile]);
+    const first = await addImportResource(admin, 'test', '合成甲');
+    await expectOk(admin, ['resource', 'disable', first]);
+    // Another resource of the same environment reads the same type and is enabled now.
+    await addImportResource(admin, 'test', '合成同环境');
+    const renamed = await expectOk(admin, ['resource', 'update', '合成甲', '--name', '合成甲改名']);
+    assert.match(renamed.text, /已更新资源 合成甲改名/, 'a name changes while the resource stays out of the way of the enabled one');
+    assert.equal((await expectOk(admin, ['resource', 'list'])).out.find((line) => line.startsWith('合成甲改名\t'))!.split('\t')[3], '停用');
+    const enable = await admin.run(['resource', 'enable', first]);
+    assert.equal(enable.code, 1);
+    assert.match(enable.text, /已由资源 .* 启用；停用冲突资源或选择其他环境后再配置/);
+  });
+
   test('a lower version published after a higher one leaves the resources on the higher one, which no longer works, and the line says so and names the command that lowers them (decision 204)', async () => {
     const admin = await setup();
     await expectOk(admin, ['pack', 'grant-publish', '根管理员']);
@@ -1238,7 +1297,9 @@ describe('pack', () => {
     const lower = (await writePack(join(packRoot, 'agile-lower'), await agilePack('1.1.0'))).dir;
     assert.ok((await expectOk(admin, ['pack', 'publish', higher])).out.includes('资源 合成丙（环境 测试）：业务系统接入由 demo-agile@1.0.0 换成 demo-agile@1.2.0（换之前做了连接验证：登录 1 次）'));
     const logins = agile.logins;
-    const published = await expectOk(admin, ['pack', 'publish', lower]);
+    const published = await admin.run(['pack', 'publish', lower]);
+    assert.equal(published.code, 1, 'the enabled resource stays on a version that no longer works: the exit code says so');
+    assert.match(published.text, /已发布 demo-agile@1\.1\.0/, 'and the publication stands');
     const command = "circle-hub resource update '合成丙' --system-pack demo-agile@1.1.0";
     assert.ok(published.out.includes(`资源 合成丙（环境 测试）：业务系统接入是更高的版本 demo-agile@1.2.0，没有换成 demo-agile@1.1.0；系统包 demo-agile@1.2.0 不可用（未发布、已撤回或已退役），在换成 demo-agile@1.1.0 以前，经这个资源的读取都会失败。要换成 demo-agile@1.1.0，执行 ${command}`), published.text);
     assert.equal(agile.logins, logins, 'nothing is sent: a version is never lowered by a publication');

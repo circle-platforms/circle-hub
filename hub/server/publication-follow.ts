@@ -140,6 +140,18 @@ export async function followWorkflow(executors: Pick<ExecutorRegistry, 'sources'
   return lines;
 }
 
+/** What a publication of a system pack did to the resources made from its older versions. */
+export interface SystemFollow {
+  /** One line for each resource that moved, or that did not and why; it says nothing of a resource that needed nothing. */
+  lines: string[];
+  /**
+   * The enabled resources it left on a version that is not the one in use because it could not move them (its check or its update
+   * refused), or because they name a higher version that no longer works: reads through each fail until an administrator
+   * acts. A disabled resource is named and not counted: nothing reads through it.
+   */
+  left: number;
+}
+
 /**
  * The resources of a system pack follow the version just published. A resource names the exact version it was made from and
  * a new version replaces the old one, so every read through a resource left on the old version fails ("系统包 … 不可用")
@@ -147,13 +159,17 @@ export async function followWorkflow(executors: Pick<ExecutorRegistry, 'sources'
  * moved by the call `circle-hub resource update <资源> --system-pack <pack>@<version>` makes (updateResourceChecked): the
  * connection check with the addresses and secrets the resource already has, which logs in at most once and never sends a
  * failed login again, and then the update. A resource whose check or update refuses stays as it is and its line says why;
- * a disabled one, which `resource update` does not change, is named. A resource that names the version just published or
- * a higher one that still works is left without a word; one that names a higher version that no longer works (a lower
- * version was published again) is said, and never lowered by itself.
+ * a disabled one is not moved (nothing reads through it, and the publication sends no login for it): it is named with the two
+ * commands that get it onto the version in use, the update, which a disabled resource has and which leaves it disabled, and
+ * the enabling. A resource that names the version just published or a higher one that still works is left without a word;
+ * one that names a higher version that no longer works (a lower version was published again) is said, and never lowered by
+ * itself. The number of enabled resources left on a version that does not work is what the command's exit code answers for.
  */
-export async function followSystem(resources: Pick<ResourceAdmin, 'listResources' | 'describe' | 'verifyConnection' | 'updateResource'>, by: Principal, version: { id: string; version: string; kind: string }): Promise<string[]> {
-  if (version.kind !== 'system') return [];
-  const to = `${version.id}@${version.version}`, lines: string[] = [];
+export async function followSystem(resources: Pick<ResourceAdmin, 'listResources' | 'describe' | 'verifyConnection' | 'updateResource'>, by: Principal, version: { id: string; version: string; kind: string }): Promise<SystemFollow> {
+  const lines: string[] = [];
+  let left = 0;
+  if (version.kind !== 'system') return { lines, left };
+  const to = `${version.id}@${version.version}`;
   const rows = await resources.listResources(by);
   // A command names a resource by its name when one resource has it, by its number when several do.
   const sharing = new Map<string, number>();
@@ -166,18 +182,20 @@ export async function followSystem(resources: Pick<ResourceAdmin, 'listResources
     if (order === 0 || (order > 0 && row.binding_error === undefined)) continue;
     const from = row.system_pack;
     const head = `资源 ${row.name}（环境 ${isEnvironment(row.environment) ? labelOf('environment', row.environment) : row.environment}）`;
-    const update = `circle-hub resource update ${shellWord(sharing.get(row.name) === 1 ? row.name : row.id)} --system-pack ${to}`;
+    const ref = shellWord(sharing.get(row.name) === 1 ? row.name : row.id);
+    const update = `circle-hub resource update ${ref} --system-pack ${to}`;
     // What the resource listing says of a version that is gone: reads through the resource fail with this reason.
     const unavailable = row.binding_error === undefined ? null : `${row.binding_error.message}，在换成 ${to} 以前，经这个资源的读取都会失败`;
     if (!row.enabled) {
-      // A resource whose version is gone cannot be enabled, and resource update changes only an enabled one: it is named with the way that is left.
-      const left = `${head}已停用：业务系统接入仍是 ${from}，没有换成 ${to}；停用的资源不换。`;
-      lines.push(row.binding_error === undefined
-        ? `${left}启用它以后执行 ${update}`
-        : `${left}${row.binding_error.message}，所以它启用不了，resource update 又只改启用中的资源：要继续用它，用 circle-hub resource add ${version.id} 重新接入，原来的地址和凭据项见 circle-hub resource list、circle-hub resource show`);
+      // The update of a disabled resource makes the connection check like any update and leaves the resource disabled; the enabling
+      // is the next command. A resource whose version is gone cannot be enabled before that update.
+      const stays = `${head}已停用：业务系统接入仍是 ${from}，没有换成 ${to}；停用的资源不随发布换。`;
+      const then = `先执行 ${update}，它换了版本仍是停用的；再执行 circle-hub resource enable ${ref} 启用`;
+      lines.push(row.binding_error === undefined ? `${stays}要用它时：${then}` : `${stays}${row.binding_error.message}，所以它现在启用不了。要继续用它：${then}`);
       continue;
     }
     if (order > 0) {
+      left += 1;
       lines.push(`${head}：业务系统接入是更高的版本 ${from}，没有换成 ${to}；${unavailable}。要换成 ${to}，执行 ${update}`);
       continue;
     }
@@ -186,8 +204,9 @@ export async function followSystem(resources: Pick<ResourceAdmin, 'listResources
       const report = done.verified?.report ?? null;
       lines.push(`${head}：业务系统接入由 ${from} 换成 ${done.record.system_pack}${report === null ? '' : `（换之前做了连接验证：${report.auth.sent ? '登录 1 次' : '没有登录'}）`}`);
     } catch (error) {
+      left += 1;
       lines.push(`${head}：业务系统接入仍是 ${from}，没有换成 ${to}：${reasonOf(error)}${unavailable === null ? '' : `；${unavailable}`}。改正后执行 ${update}`);
     }
   }
-  return lines;
+  return { lines, left };
 }
