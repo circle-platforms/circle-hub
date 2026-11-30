@@ -8,6 +8,7 @@ import type { LeaseService } from '../../../hub/leases/api.ts';
 import type { DispatchService } from '../../../hub/dispatch/api.ts';
 import type { HostedEnvironments, HostedRuns, KnownEnvironment, RunGrant } from '../../../hub/ports.ts';
 import { adaptDocuments } from './environment-documents.ts';
+import { localMinute } from './occupancy-text.ts';
 import { DEVICE_NAME, ENVIRONMENT_NAME, inventoryDocumentOf } from './inventory-document.ts';
 import type { AutomationPlatformBacking, BedAuditEntry, BedLeaseState, CallerIdentity, OnboardingProgressRecord, StoredBedRecord } from './types.ts';
 
@@ -205,7 +206,7 @@ export function createHubAutomationBacking(deps: {
         // The member is told who holds it, as the component always told him.
         const holding = (await activeBedEntries(bedId))[0];
         const holder = holding === undefined ? null : await nameOf(holding.user, '另一位成员');
-        return { ok: false, code: 'occupied', message: `已被占用：环境 ${bedId} ${what}没有成功${holder === null ? '' : `：刚被 ${holder} 自 ${holding!.since} 起占用`}（${said}）。请重新查看谁占着，不排队。` };
+        return { ok: false, code: 'occupied', message: `已被占用：环境 ${bedId} ${what}没有成功${holder === null ? '' : `：刚被 ${holder} 自 ${localMinute(holding!.since)} 起占用`}（${said}）。请重新查看谁占着，不排队。` };
       }
       case 'SOURCE_NOT_PERMITTED': return { ok: false, code: 'permission_denied', message: `无权限：${said}` };
       case 'SOURCE_ABSENT': return { ok: false, code: 'not_found', message: `不存在：${said}` };
@@ -400,7 +401,7 @@ export function createHubAutomationBacking(deps: {
       if (existing.length > 0) {
         const first = existing[0]!;
         const holder = await nameOf(first.user, '另一位成员');
-        return { ok: false, code: 'occupied', message: `已被占用：环境 ${bed.inventory.bed_id} 已由 ${holder} 自 ${first.since} 起占用，未设排队。请等待其释放，或经使用者确认后用 bed/force_release。` };
+        return { ok: false, code: 'occupied', message: `已被占用：环境 ${bed.inventory.bed_id} 已由 ${holder} 自 ${localMinute(first.since)} 起占用，未设排队。请等待其释放，或经使用者确认后用 bed/force_release。` };
       }
       if (!isId('usr', caller.user_id)) return { ok: true };
       if (bed.known === undefined && !isBound(coveredBy(await knownNow(), bed.inventory.bed_id))) {
@@ -411,7 +412,7 @@ export function createHubAutomationBacking(deps: {
         const outcome = await deps.leases.acquire({ keys: keys.length > 0 ? keys : [`bed/${bed.inventory.bed_id}`], prefix: 'bed/', holder: { user: caller.user_id, run: bookingId } });
         if (!outcome.ok) {
           const holder = outcome.holder === undefined ? null : await nameOf(outcome.holder.user, '另一位成员');
-          return { ok: false, code: 'occupied', message: `已被占用：环境 ${bed.inventory.bed_id} 刚被别人占用${holder === null ? '' : `（${holder} 自 ${outcome.holder!.acquired_at} 起）`}，没有预订成功。请重新查看谁占着，不排队。` };
+          return { ok: false, code: 'occupied', message: `已被占用：环境 ${bed.inventory.bed_id} 刚被别人占用${holder === null ? '' : `（${holder} 自 ${localMinute(outcome.holder!.acquired_at)} 起）`}，没有预订成功。请重新查看谁占着，不排队。` };
         }
         return { ok: true, bookingId };
       }

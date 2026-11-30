@@ -55,7 +55,10 @@ describe('a forced release is taken on what the member was shown', () => {
     assert.equal(early.ok, false);
     assert.equal(early.ok ? '' : early.code, 'invalid_parameters');
     assert.match(early.text, /成员乙/, 'the holder is named');
-    assert.match(early.text, /2026-11-29T08:00/, 'since when');
+    // Since when is written as people read it: the local time to the minute, and not the instant in UTC with milliseconds.
+    const at = new Date('2026-11-29T08:00:00.000Z'), two = (value: number): string => String(value).padStart(2, '0');
+    assert.ok(early.text.includes(`自 ${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())} ${two(at.getHours())}:${two(at.getMinutes())} 起占用`), early.text);
+    assert.doesNotMatch(early.text, /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/, 'no instant in UTC');
     assert.match(early.text, /已持续 12000 秒/, 'for how long');
     assert.match(early.text, /还没有向使用者说明过/);
     assert.match(early.text, /没有释放/);

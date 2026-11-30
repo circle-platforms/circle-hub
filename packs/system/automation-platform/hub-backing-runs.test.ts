@@ -188,6 +188,11 @@ test('a refusal because somebody holds it says who and since when', async (t) =>
   const refused = await w.store.acquireAsync(w.caller(w.member), { bed_id: 'bed-x' });
   assert.ok(!refused.ok);
   assert.match(refused.text, new RegExp('^已被占用：环境 bed-x .*' + w.member.name + ' 自 .* 起'));
+  // Since when is written as people read it: the local time to the minute, and not the instant in UTC with milliseconds.
+  const since = new Date((await w.leases.view('bed/', true)).entries.find((row) => row.key === 'bed/bed-x/lb0')!.since), two = (value: number): string => String(value).padStart(2, '0');
+  const minute = `${since.getFullYear()}-${two(since.getMonth() + 1)}-${two(since.getDate())} ${two(since.getHours())}:${two(since.getMinutes())}`;
+  assert.ok(refused.text.includes('已由 ' + w.member.name + ' 自 ' + minute + ' 起占用'), refused.text);
+  assert.doesNotMatch(refused.text, /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/, 'no instant in UTC');
 });
 
 test('an instance with no Hub to run anything books by lease rows and says plainly that on-device verification is not possible', async (t) => {

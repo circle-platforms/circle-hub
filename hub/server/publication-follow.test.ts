@@ -110,7 +110,7 @@ test('publishing a workflow version rewrites nothing but the verification functi
   assert.deepEqual(lines, [
     '测试环境 bed-a 的执行器 exe_follow：指定的核验函数由 demo-check.sheet_verified@0.9.0 改为 demo-check.sheet_verified@1.0.0',
     '测试环境 bed-b 的执行器 exe_gone：指定的核验函数是 demo-check.old_check@0.9.0，demo-check 1.0.0 里没有检查 old_check，登记没有改；1.0.0 核验的结果在这个执行器上不放行上机验证。更新：按 1.0.0 的检查名执行 circle-hub executor warrant exe_gone demo-check.<检查名>@1.0.0',
-    '测试环境 bed-a 的执行器 exe_refused：指定的核验函数仍是 demo-check.sheet_verified@0.8.0，没有改成 demo-check.sheet_verified@1.0.0：执行器身份或资源仍被作业 x 占用；1.0.0 核验的结果在这个执行器上不放行上机验证。改正后执行 circle-hub executor update exe_refused <定义文件>',
+    '测试环境 bed-a 的执行器 exe_refused：指定的核验函数仍是 demo-check.sheet_verified@0.8.0，没有改成 demo-check.sheet_verified@1.0.0：执行器身份或资源仍被作业 x 占用；1.0.0 核验的结果在这个执行器上不放行上机验证。改正后执行 circle-hub executor warrant exe_refused demo-check.sheet_verified@1.0.0',
   ]);
   assert.deepEqual(updates, [{ id: 'exe_follow', input: { id: 'exe_follow', enabled: true, target: '${var:TARGET}', proof: { package: 'demo-check', warrant_id: 'demo-check.sheet_verified@1.0.0', slot: 'sheet' }, resources: ['bed/a/1'] }, note: '发布 demo-check@1.0.0 时随版本更新指定的核验函数' }], 'the source definition goes back as it was, variables unresolved, with the one field changed');
 });

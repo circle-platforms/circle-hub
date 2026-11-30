@@ -89,20 +89,22 @@ function nextIdentity(input: NextInput): string {
 
 function nextWarrant(input: NextInput): string {
   const versions = warrantVersions(input.fields);
+  // The verification function and the documents of the input slots are changed on their own (executor warrant, executor documents): no definition file is needed for either.
+  const executor = input.executor ?? '<执行器>';
   if (!versions) {
     return input.callerIsAdmin
-      ? withExplain(input, '核对执行器指定的核验函数和这次核验所用的是不是同一个；不是就用 circle-hub executor update 改正执行器的定义，再发起上机验证')
+      ? withExplain(input, `核对执行器指定的核验函数和这次核验所用的是不是同一个；不是就用 circle-hub executor warrant ${executor} <核验函数@版本> 改成这次核验所用的，再发起上机验证`)
       : '请管理员核对这个测试环境的执行器指定的核验函数；当前账户先不要再发起这次上机验证';
   }
   if (versions.newer) {
     return input.callerIsAdmin
-      ? withExplain(input, `工作流发布了新版本，执行器指定的还是旧版本：用 circle-hub executor update ${input.executor ?? '<执行器>'} <定义文件> 把 /proof/warrant_id 改成 ${versions.actual}，并核对定义里随版本变化的其余部分，再发起上机验证`)
+      ? withExplain(input, `工作流发布了新版本，执行器指定的还是旧版本：先用 circle-hub executor warrant ${executor} ${versions.actual} 把指定的核验函数改成这次核验所用的版本，再用 circle-hub executor show ${executor} 核对输入槽文档，新版本要求的文档名不同或没有登记的，用 circle-hub executor documents ${executor} <槽位>=<文档名> 登记，然后发起上机验证`)
       : '请管理员把这个测试环境的执行器更新到这次核验所用的版本；更新后再发起上机验证，自动化用例不用改';
   }
   // The run's version is the earlier one. Which of the two is in use is not known here: a run started before the newer version
   // was published is started again; an executor changed ahead of the publication is the administrator's to put right.
   return input.callerIsAdmin
-    ? withExplain(input, '这次核验用的版本比执行器指定的早。工作流现行的版本已经是执行器指定的那个时，重新开始运行并重新核验；现行的还是这次核验所用的那个时，是执行器改早了，发布新版本或用 circle-hub executor update 把执行器改回（现行版本用 circle-hub pack list 看）')
+    ? withExplain(input, `这次核验用的版本比执行器指定的早。工作流现行的版本已经是执行器指定的那个时，重新开始运行并重新核验；现行的还是这次核验所用的那个时，是执行器改早了，发布新版本或用 circle-hub executor warrant ${executor} ${versions.actual} 把执行器改回（现行版本用 circle-hub pack list 看）`)
     : '重新开始运行并重新核验，再发起上机验证；重新开始后仍然这样被拒，请管理员核对这个测试环境的执行器指定的版本';
 }
 

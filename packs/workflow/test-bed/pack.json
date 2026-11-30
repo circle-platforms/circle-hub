@@ -8,8 +8,8 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "30412fae5406b196d3d15489f6db644db3d574b4d3012a151a166a816c871afc",
-      "size": 5904
+      "sha256": "305b9e170200199408cd3a3747ef5db1564cfa73e13f4db0318c456b7004f275",
+      "size": 6112
     },
     {
       "path": "checks.json",
@@ -98,8 +98,8 @@
     },
     {
       "path": "functions/ownership.ts",
-      "sha256": "a1b098af339a61ca792c89ab57b5d42b0dc83564ac5128ce19e72af488306e68",
-      "size": 4499
+      "sha256": "8b8cc8be4fee4cb392735c4ff5c915bceac49925adbaa347a593fb6ed706511d",
+      "size": 5947
     },
     {
       "path": "functions/project.ts",

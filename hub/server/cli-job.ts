@@ -33,7 +33,7 @@ export function staleWarrantLine(id: string, proof: { package?: unknown; warrant
   // The test environment comes first: the console shows these lines without executor numbers, and there it is what tells
   // two executors apart. The identity to name follows the version in use; a version that renamed the check names its own.
   const where = typeof target === 'string' && target !== '' && !target.includes('${') ? `测试环境 ${target} 的` : '';
-  return `${where}执行器 ${id}：指定的核验函数是 ${stale.named}，工作流 ${pack} 现行的版本是 ${inUse}；${inUse} 核验的结果在这个执行器上不放行上机验证。更新：对这个执行器执行 circle-hub executor update，把定义里的 /proof/warrant_id 改成 ${stale.wanted}（新版本改了检查名时以新版本的为准），并核对定义里随版本变化的其余部分`;
+  return `${where}执行器 ${id}：指定的核验函数是 ${stale.named}，工作流 ${pack} 现行的版本是 ${inUse}；${inUse} 核验的结果在这个执行器上不放行上机验证。更新：先对这个执行器执行 circle-hub executor warrant <执行器> ${stale.wanted}（新版本改了检查名时以新版本的为准），再用 circle-hub executor show <执行器> 核对输入槽文档，新版本要求的文档名不同或没有登记的，用 circle-hub executor documents <执行器> <槽位>=<文档名> 登记`;
 }
 /**
  * After a workflow version is published: the enabled executors of that workflow that name another version of its
