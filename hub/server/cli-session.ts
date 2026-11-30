@@ -12,11 +12,14 @@ import { OPERATOR_TOKEN_VARIABLE, deploymentKeyService, fileOperatorTokens, take
 import { DEFAULT_ADMIN_NAME } from '../records/api.ts';
 import { terminalSafe } from './assemble/terminal.ts';
 import { CliError } from './errors.ts';
+import type { UpgradeOverrides } from './cli-upgrade.ts';
 
 export interface AdminCommandOptions {
   tokens?: (config: HubConfig, service: string) => OperatorTokenStore;
   readSecret?: (label: string) => Promise<string>;
   assembly?: AssemblyOptions;
+  /** What `upgrade` may be given in a test: the platform context, the deploy host, the running compiles, the last health check. */
+  upgrade?: UpgradeOverrides;
 }
 
 const USER_ID = /^usr_[0-9a-z]{26}$/;

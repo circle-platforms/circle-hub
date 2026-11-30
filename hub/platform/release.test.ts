@@ -6,7 +6,7 @@ import { after, test } from 'node:test';
 import { exists, listFiles } from './files.ts';
 import { ensureLayout, layoutAt, type Layout } from './layout.ts';
 import { runCommand } from './process.ts';
-import { prepareRelease, readCurrentRelease, readReleaseFile, RELEASE_FILE, switchCurrent } from './release.ts';
+import { planRelease, prepareRelease, readCurrentRelease, readReleaseFile, RELEASE_FILE, switchCurrent } from './release.ts';
 import { exit, ok, recordingRunner, removeDir, tempDir, type Call } from './test-support.ts';
 
 const roots: string[] = [];
@@ -229,4 +229,85 @@ test('current switches between complete releases only and is read back', async (
   await symlink('releases/not-a-release', layout.current);
   await assert.rejects(readCurrentRelease(layout), /不是一个完整的发布/);
   assert.equal(await readFile(join(release.dir, 'package.json'), 'utf8'), '{"name":"synthetic","type":"module"}\n');
+});
+
+test('planRelease says what prepareRelease would make of a source and builds nothing; it refuses what prepareRelease refuses', async () => {
+  const layout = await freshLayout();
+  const source = await syntheticSource();
+  const { runner, calls } = fakeNpm();
+  const plan = await planRelease({ path: source, copy: true }, { layout, runner });
+  assert.equal(plan.kind, 'copy');
+  assert.equal(plan.reused, false);
+  assert.ok(plan.tree && !plan.commit && plan.version === undefined);
+  assert.deepEqual(await readdir(layout.releases), [], 'nothing was built');
+  assert.equal(calls.length, 0, 'no command ran');
+
+  const release = await prepareRelease({ path: source, copy: true }, { layout, runner });
+  assert.equal(release.id, plan.id);
+  assert.equal(release.dir, plan.dir);
+  assert.deepEqual(await planRelease({ path: source, copy: true }, { layout, runner }), { ...plan, reused: true });
+
+  // A private file is no part of the release, so it is no part of the plan either.
+  await addPrivateFiles(source);
+  assert.equal((await planRelease({ path: source, copy: true }, { layout, runner })).id, plan.id);
+
+  const { rm } = await import('node:fs/promises');
+  await rm(join(release.dir, RELEASE_FILE));
+  await assert.rejects(planRelease({ path: source, copy: true }, { layout, runner }), /已存在但不是完整的发布/);
+  const plain = await scratch();
+  await assert.rejects(planRelease({ path: plain }, { layout, runner }), /不是 git 工作区/);
+});
+
+test('planRelease of a commit asks git for the commit and for nothing else', async () => {
+  const layout = await freshLayout();
+  const tree = await syntheticSource();
+  await mkdir(join(tree, '.git'));
+  const commit = 'c0ffee'.padEnd(40, '0');
+  const messages: string[] = [];
+  const { runner, calls } = recordingRunner(async (call: Call) => {
+    if (call.command === 'git' && call.args[2] === 'rev-parse') return ok(`${commit}\n`);
+    if (call.command === 'git' && call.args[2] === 'status') return ok(' M something\n');
+    throw new Error(`unexpected command ${call.command}`);
+  });
+  const plan = await planRelease({ path: tree }, { layout, runner, log: (line) => messages.push(line) });
+  assert.equal(plan.kind, 'git');
+  assert.equal(plan.id, commit.slice(0, 12));
+  assert.equal(plan.commit, commit);
+  assert.equal(plan.reused, false);
+  assert.deepEqual(calls.map((call) => call.args[2]), ['rev-parse', 'status']);
+  assert.match(messages.join('\n'), /未提交的改动/, 'the plan says what the deploy would leave out, as the deploy does');
+  assert.deepEqual(await readdir(layout.releases), [], 'nothing was built');
+});
+
+test('a complete release of the data root is a source as it is: planned and prepared without a build, by its directory or through current', async () => {
+  const layout = await freshLayout();
+  const source = await syntheticSource();
+  const { runner, calls } = fakeNpm();
+  const built = await prepareRelease({ path: source, copy: true }, { layout, runner });
+  await switchCurrent(layout, built.id);
+  const npm = calls.length;
+  for (const path of [built.dir, layout.current]) {
+    const plan = await planRelease({ path, release: true }, { layout, runner });
+    assert.equal(plan.kind, 'release');
+    assert.equal(plan.id, built.id);
+    assert.equal(plan.dir, built.dir);
+    assert.equal(plan.reused, true);
+    assert.equal(plan.tree, built.file.tree_sha256);
+    const prepared = await prepareRelease({ path, release: true }, { layout, runner });
+    assert.deepEqual({ id: prepared.id, dir: prepared.dir, reused: prepared.reused }, { id: built.id, dir: built.dir, reused: true });
+  }
+  assert.equal(calls.length, npm, 'nothing ran: a release that is built is not built again');
+});
+
+test('a directory that is no complete release of this data root is refused as a release', async () => {
+  const layout = await freshLayout();
+  const source = await syntheticSource();
+  const built = await prepareRelease({ path: source, copy: true }, { layout, runner: fakeNpm().runner });
+  await assert.rejects(planRelease({ path: source, release: true }, { layout }), /不是一个完整的发布（没有 release\.json）/);
+  // A copy of a release made somewhere else is a release of that place, not of this data root.
+  const elsewhere = await scratch();
+  const { cp } = await import('node:fs/promises');
+  await cp(built.dir, join(elsewhere, 'copy'), { recursive: true });
+  await assert.rejects(planRelease({ path: join(elsewhere, 'copy'), release: true }, { layout }), /不在这个数据根的 releases\/ 里/);
+  await assert.rejects(prepareRelease({ path: join(elsewhere, 'copy'), release: true }, { layout }), /不在这个数据根的 releases\/ 里/);
 });

@@ -42,22 +42,34 @@ export { BACKUP_SCHEMA, MANIFEST_FILE, backupPath, createBackup, listBackups, pr
 export { TABLE_DIGEST } from './sql.ts';
 export { restoreBackup, setAside, type RestoreReport } from './restore.ts';
 export { launchAgent, renderPlist, serviceDefinition, serviceEnvironment, type ServiceDefinition, type ServiceStatus } from './launchd.ts';
-export { readCurrentRelease, RELEASE_FILE, type ReleaseRef, type ReleaseSource } from './release.ts';
+export { planRelease, readCurrentRelease, RELEASE_FILE, type ReleasePlan, type ReleaseRef, type ReleaseSource } from './release.ts';
 export {
+  activeCompilesInCluster,
   deploy,
+  deployLogPath,
+  formatCompiles,
   MIGRATE_ARGUMENTS,
+  progressText,
+  readDeployments,
   readProgress,
   rollback,
   runDeploy,
   runRollback,
+  stepText,
+  waitForActiveCompiles,
+  type ActiveCompile,
+  type CompileWatcher,
   type DeployHost,
+  type DeployOptions,
   type DeployReport,
+  type DeployStepEvent,
+  type DeploymentEntry,
   type OperationProgress,
 } from './deploy.ts';
 export { checkHealth, HEALTH_PATH, waitForHealth, type HealthResult } from './health.ts';
 export { rehearse, type RehearsalReport } from './rehearse.ts';
 export { verifyPostgres, type VerifyResult } from './verify.ts';
-export { isPlatformCommand, main, platformCommands, PLATFORM_COMMAND_METADATA, PLATFORM_COMMANDS, runPlatformCommand, type PlatformCommand, type PlatformCommandMetadata, type PlatformIo } from './cli.ts';
+export { deployNode, isPlatformCommand, main, platformCommands, PLATFORM_COMMAND_METADATA, PLATFORM_COMMANDS, runPlatformCommand, type PlatformCommand, type PlatformCommandMetadata, type PlatformIo } from './cli.ts';
 export { fdIsKeyPipe, liveKeyPipe, readKeyStdin, type KeyPipe } from './key-transfer.ts';
 export { deploymentKeyNames, ensureHubDatabase, hubKeyProvider } from './service.ts';
 export {

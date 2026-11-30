@@ -8,7 +8,7 @@ import { PLATFORM_COMMAND_METADATA } from '../platform/api.ts';
 import { PERMISSION_ROLE } from '../../contracts/generated/vocabulary.ts';
 import { DEFAULT_ADMIN_NAME } from '../records/api.ts';
 import { DEFAULT_EVENT_LIMIT } from '../health/api.ts';
-import { SERVE_USAGE, SECRET_USAGE, ORIGINAL_USAGE, LEASE_USAGE, SHARE_USAGE, UNSHARE_USAGE, INIT_ADMIN_USAGE, OPERATOR_TOKEN_USAGE } from './cli-command-usage.ts';
+import { SERVE_USAGE, SECRET_USAGE, ORIGINAL_USAGE, LEASE_USAGE, SHARE_USAGE, UNSHARE_USAGE, INIT_ADMIN_USAGE, OPERATOR_TOKEN_USAGE, UPGRADE_USAGE } from './cli-command-usage.ts';
 import { packCommand, PACK_USAGE } from './cli-pack.ts';
 import { resourceCommand, RESOURCE_USAGE } from './cli-resource.ts';
 import { knowledgeCommand, KNOWLEDGE_USAGE } from './cli-knowledge.ts';
@@ -58,6 +58,7 @@ const administrative: { name: string; summary: string; handler: AdminHandler; br
   { name: 'trace', summary: TRACE_USAGE.slice('trace '.length), handler: traceCommand },
   { name: 'component', summary: COMPONENT_USAGE.slice('component '.length), handler: componentCommand },
   { name: 'doc', summary: commandParameterHelp('doc.put').slice('doc '.length) + ' | list | show <名字>', bridge: true, handler: (session,args) => import('./cli-admin.ts').then(module => module.docCommand(session,args)) },
+  { name: 'upgrade', summary: UPGRADE_USAGE.slice('upgrade '.length), handler: (session,args) => import('./cli-upgrade.ts').then(module => module.upgradeCommand(session,args)) },
   { name: 'init-admin', reserved: '初始化管理员', summary: INIT_ADMIN_USAGE.slice('init-admin '.length), handler: (session,args) => import('./cli-admin.ts').then(module => module.initAdminCommand(session,args)) },
   { name: 'operator-token', reserved: '管理操作令牌', summary: OPERATOR_TOKEN_USAGE.slice('operator-token '.length), handler: (session,args) => import('./cli-admin.ts').then(module => module.operatorTokenCommand(session,args)) },
 ];

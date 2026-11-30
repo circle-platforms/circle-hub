@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { describe, test } from 'node:test';
 import { createContext } from './context.ts';
-import { deploy, guardSignals, OperationProgress, rollback, runDeploy, runRollback, type ActiveCompile, type DeployHost, type DeploymentEntry } from './deploy.ts';
+import { deploy, guardSignals, OperationProgress, rollback, runDeploy, runRollback, waitForActiveCompiles, type ActiveCompile, type DeployHost, type DeploymentEntry, type DeployStepEvent } from './deploy.ts';
 import { PlatformError } from './errors.ts';
 import { ensureLayout, layoutAt } from './layout.ts';
 import type { ReleaseRef } from './release.ts';
@@ -785,5 +785,61 @@ describe('active compile guard during deploy', () => {
     assert.equal(host.progress, undefined, 'no operation progress was written');
     assert.equal(host.loaded, true);
     assert.equal(host.current?.id, V1.id);
+  });
+});
+
+describe('what a deploy tells its caller', () => {
+  test('every completed step is reported with what it made: the release that was built and the backup that was taken', async () => {
+    const host = new FakeHost(V1);
+    const events: DeployStepEvent[] = [];
+    const report = await runDeploy(host, now, { onStep: (event) => events.push(event) });
+    assert.deepEqual(events.map((event) => event.step), report.steps, 'one report for each step, in the order they ran');
+    assert.deepEqual(events.find((event) => event.step === 'prepare-release'), { step: 'prepare-release', detail: V2.id });
+    assert.deepEqual(events.find((event) => event.step === 'backup'), { step: 'backup', detail: '1-pre-deploy' });
+    for (const event of events.filter((item) => !['prepare-release', 'backup'].includes(item.step))) assert.equal(event.detail, undefined, event.step);
+  });
+
+  test('a step that failed is not reported, and a watcher that throws does not fail the deploy', async () => {
+    const failing = new FakeHost(V1);
+    failing.failAt.add('stopDatabase:' + V1.id);
+    const seen: string[] = [];
+    await assert.rejects(runDeploy(failing, now, { onStep: (event) => seen.push(event.step) }), /在“停止数据库”这一步失败/);
+    assert.ok(seen.includes('backup') && !seen.includes('stop-database'), seen.join());
+    const host = new FakeHost(V1);
+    const report = await runDeploy(host, now, { onStep: () => { throw new Error('a broken watcher'); } });
+    assert.equal(report.release, V2.id);
+    assert.equal(host.current, V2);
+  });
+
+  test('the refusal because of compiles names the command to run again, the deploy by default and the caller\'s when it says so', async () => {
+    const compiles = async (): Promise<ActiveCompile[]> => [{ kind: 'lease', run: 'run_active000000000000000001', user: 'usr_a', userName: '王五' }];
+    const by = new FakeHost(V1);
+    by.onActiveCompiles = compiles;
+    await assert.rejects(runDeploy(by, now, { compileGraceMs: 0, retry: 'circle-hub upgrade --to /synthetic/release' }), (error: unknown) => {
+      assert.match(hintOf(error), /等待这些编译结束后重跑 circle-hub upgrade --to \/synthetic\/release；服务、数据库和当前版本/);
+      return true;
+    });
+    const plain = new FakeHost(V1);
+    plain.onActiveCompiles = compiles;
+    await assert.rejects(runDeploy(plain, now, { compileGraceMs: 0 }), (error: unknown) => {
+      assert.match(hintOf(error), /等待这些编译结束后重跑 circle-hub deploy（或重跑 install\.sh）；/);
+      return true;
+    });
+  });
+
+  test('waiting for compiles needs no deploy: a watcher with the compiles, a log and a signal is enough', async () => {
+    const lines: string[] = [];
+    let asked = 0;
+    const watcher = {
+      activeCompiles: async (): Promise<ActiveCompile[]> => (asked++ === 0 ? [{ kind: 'dispatch', run: null, job: 'job_busy1', user: 'usr_b', userName: '赵六' }] : []),
+      log: async () => {},
+      note: (message: string) => lines.push(message),
+      interrupted: () => undefined,
+    };
+    await waitForActiveCompiles(watcher, V1, 200, 5);
+    assert.equal(asked, 2);
+    assert.match(lines[0] ?? '', /赵六（作业 job_busy1）/);
+    const quiet = { activeCompiles: async (): Promise<ActiveCompile[]> => [{ kind: 'lease', run: 'run_a', user: 'usr_a', userName: '王五' }], log: async () => {}, interrupted: () => undefined };
+    await assert.rejects(waitForActiveCompiles(quiet, V1, 0, 5, 'circle-hub upgrade --to /x'), /仍有 1 项进行中的编译未结束/);
   });
 });
