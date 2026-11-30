@@ -651,7 +651,7 @@ test('a job that was not dispatched is no device round; a round all cases passed
   const passed = await afterDevice((ids) => ids.map((item) => ({ item, verdict: 'pass' })));
   const all = await rework(passed.state, OPENED, 'returns-1', undefined, gates(passed.t.run));
   assert.deepEqual([all.actions.length, all.reworked, passed.t.calls.length, passed.state.plan_run], [0, [], 0, OPEN.plan_run]);
-  assert.match(all.message, /^这一轮上机 3 条全部通过，没有要返工的$/, 'the closing step is named');
+  assert.match(all.message, /^这一轮上机验证 3 条全部通过，没有要返工的$/, 'the closing step is named');
 });
 
 test('a round with no failure but incomplete reports opens the delivery volume without them, and the cases that passed are verified again as one workbook', async () => {
@@ -659,14 +659,14 @@ test('a round with no failure but incomplete reports opens the delivery volume w
   const [a, b, c] = state.cases.map((row) => row.autoid);
   const step = await rework(state, OPENED, 'returns-1', undefined, gates(t.run));
   assert.deepEqual([step.reworked, step.carried, step.actions.length, state.volume, state.plan_run], [[], ['00'], 0, { n: 1 }, NEXT_PLAN]);
-  assert.match(step.message, /^第 1 次交付卷：2 条不进卷（01、02），1 条已原样结转到新开的脚本编写运行 run_01planplanplanplanplan01（deliver-1\/open-compile\.json）。就绪 1 条，不进卷 2 条$/);
+  assert.match(step.message, /^第 1 次交付用的上机验证：2 条不放进自动化用例 Excel（01、02），1 条已原样结转到新开的脚本编写运行 run_01planplanplanplanplan01（deliver-1\/open-compile\.json）。就绪 1 条，2 条不放进自动化用例 Excel$/);
   assert.deepEqual(state.cases.map((row) => [row.stage, row.excluded]), [['ready', undefined], ['excluded', '上机第 1 轮的报告不完整、没有结论（判定 inconc）'], ['excluded', '上机第 1 轮的报告不完整、没有结论（判定 none）']]);
   const opened = t.calls.find((call) => call.tool === 'case-compile/open-compile.ts')!.args;
   assert.equal(opened[opened.indexOf('--exclude') + 1], [b, c].join(','), 'the cases without a verdict are left out of the new run');
   assert.deepEqual(state.cases.map((row) => row.device_rounds ?? 0), [1, 0, 0], 'a case without a verdict used no device round');
   await returned('returns-2', [{ item: a, verdict: 'pass' }]);
   const verified = await rework(state, { ...OPENED, plan_run: NEXT_PLAN }, 'returns-2', undefined, gates(t.run));
-  assert.match(verified.message, /^交付卷整体通过：1 条在同一次上机里逐条正确（另有 2 条不进卷）$/, 'what is not delivered is counted');
+  assert.match(verified.message, /^交付用的自动化用例 Excel 整份上机验证正确：1 条在同一次上机验证里逐条正确（另有 2 条不放进这份 Excel）$/, 'what is not delivered is counted');
 });
 
 test('a case that stops again after its one retry leaves this compile: reopen opens a plan run without it, carries the others, and later tasks read their brief where the new run put it', async () => {
@@ -689,7 +689,7 @@ test('a case that stops again after its one retry leaves this compile: reopen op
   assert.match(told.message, /停下 1 条（1 条已重试）$/);
   await assert.rejects(retry(state, '01', '模型决定：再来', gates(run)), /01 在这次脚本编写运行里 retry 过一次又停下，不再 retry/);
   const step = await reopen(state, OPENED, undefined, gates(run));
-  assert.match(step.message, /^新开脚本编写运行 run_01planplanplanplanplan01（reopen-1\/open-compile\.json）：2 条就绪的计划已原样结转；retry 后又停下的 1 条不进这次编译（01）。就绪 2 条，不进卷 1 条$/);
+  assert.match(step.message, /^新开脚本编写运行 run_01planplanplanplanplan01（reopen-1\/open-compile\.json）：2 条就绪的计划已原样结转；retry 后又停下的 1 条不进这次编译（01）。就绪 2 条，1 条不放进自动化用例 Excel$/);
   assert.deepEqual([state.plan_run, state.open, s.stage, s.excluded], [NEXT_PLAN, join('reopen-1', 'open-compile.json'), 'excluded', 'retry 后仍停下：脚本编写 5 次仍未通过：合成第二次']);
   const opened = t.calls.find((call) => call.tool === 'case-compile/open-compile.ts')!.args;
   assert.equal(opened[opened.indexOf('--exclude') + 1], b);
@@ -705,7 +705,7 @@ test('a case that stops again after its one retry leaves this compile: reopen op
   assert.equal(reopened[reopened.indexOf('--exclude') + 1], b, 'a later round keeps the case out');
   const task = t.calls.filter((call) => call.tool === 'case-compile/task-brief.ts').at(-1)!.args;
   assert.deepEqual([task[task.indexOf('--brief') + 1], task[task.indexOf('--out') + 1]], [join('rework-2', 'plan-run', 'briefs', '01.md'), join('cases', '02', 'plan', '02.json')]);
-  await assert.rejects(retry(state, '01', '模型决定：再写一次', gates(run)), /01 不在交付卷里（retry 后仍停下：/);
+  await assert.rejects(retry(state, '01', '模型决定：再写一次', gates(run)), /01 不在交付用的自动化用例 Excel 里（retry 后仍停下：/);
 });
 
 test('a merge the Hub refuses in the merge run is reopened by code: a new plan run, the other plans carried, the refused ones written again with the Hub words', async () => {
@@ -741,7 +741,7 @@ test('a case that used its last round leaves the delivery volume, which is opene
   assert.deepEqual(state.cases.map((row) => [row.stage, row.excluded]), [['ready', undefined], ['excluded', '上机 3 轮仍未通过（最后一轮判定 fail）'], ['ready', undefined]]);
   assert.deepEqual([state.volume, state.plan_run, state.plan_dir, state.cases.map((row) => row.device_rounds ?? 0)], [{ n: 1 }, NEXT_PLAN, join('deliver-1', 'plan-run'), [1, 3, 1]]);
   assert.equal(state.open, join('deliver-1', 'open-compile.json'));
-  assert.match(ended.message, /^第 1 次交付卷：1 条不进卷（01），2 条已原样结转到新开的脚本编写运行 run_01planplanplanplanplan01（deliver-1\/open-compile\.json）。就绪 2 条，不进卷 1 条$/);
+  assert.match(ended.message, /^第 1 次交付用的上机验证：1 条不放进自动化用例 Excel（01），2 条已原样结转到新开的脚本编写运行 run_01planplanplanplanplan01（deliver-1\/open-compile\.json）。就绪 2 条，1 条不放进自动化用例 Excel$/);
   assert.deepEqual(ended.excluded, [{ label: `01 ${b}`, reason: '上机 3 轮仍未通过（最后一轮判定 fail）' }]);
   const opened = t.calls.find((call) => call.tool === 'case-compile/open-compile.ts')!.args;
   assert.deepEqual(opened.slice(opened.indexOf('--exclude'), opened.indexOf('--exclude') + 2), ['--exclude', b], 'the new plan run is opened without the case that did not pass');
@@ -753,13 +753,13 @@ test('a case that used its last round leaves the delivery volume, which is opene
   assert.equal(t.calls.some((call) => call.tool === 'case-compile/task-brief.ts'), false, 'nothing is written again');
   const collected = await collect(state, 'plans-v1');
   assert.deepEqual([collected.copied, collected.excluded, readdirSync('plans-v1').sort()], [2, [{ autoid: b, reason: '上机 3 轮仍未通过（最后一轮判定 fail）' }], ['00.json', '02.json']]);
-  await assert.rejects(retry(state, '01', '模型决定：再写一次', gates(t.run)), /01 不在交付卷里（上机 3 轮仍未通过（最后一轮判定 fail）），不再重写；它照实进报告/);
+  await assert.rejects(retry(state, '01', '模型决定：再写一次', gates(t.run)), /01 不在交付用的自动化用例 Excel 里（上机 3 轮仍未通过（最后一轮判定 fail）），不再重写；它照实进报告/);
   await returned('returns-2', [{ item: a, verdict: 'pass' }, { item: c, verdict: 'pass' }]);
   const calls = t.calls.length;
   const verified = await rework(state, { ...OPENED, plan_run: NEXT_PLAN }, 'returns-2', undefined, gates(t.run));
-  assert.match(verified.message, /^交付卷整体通过：2 条在同一次上机里逐条正确（另有 1 条不进卷）$/);
+  assert.match(verified.message, /^交付用的自动化用例 Excel 整份上机验证正确：2 条在同一次上机验证里逐条正确（另有 1 条不放进这份 Excel）$/);
   assert.deepEqual([state.volume, t.calls.length, state.cases.map((row) => row.device_rounds ?? 0), verified.actions.length], [{ n: 1, result: 'passed' }, calls, [1, 3, 1], 0]);
-  await assert.rejects(rework(state, { ...OPENED, plan_run: NEXT_PLAN }, 'returns-2', undefined, gates(t.run)), /交付卷已经整体通过，不再返工/);
+  await assert.rejects(rework(state, { ...OPENED, plan_run: NEXT_PLAN }, 'returns-2', undefined, gates(t.run)), /交付用的自动化用例 Excel 已经整份上机验证正确，不再返工/);
 });
 
 test('a delivery volume in which a case fails is opened once more without it; a second one that fails ends the device runs', async () => {
@@ -769,8 +769,8 @@ test('a delivery volume in which a case fails is opened once more without it; a 
   await rework(state, OPENED, 'returns-1', undefined, gates(t.run));
   await returned('returns-2', [{ item: a, verdict: 'pass' }, { item: c, verdict: 'fail' }]);
   const second = await rework(state, { ...OPENED, plan_run: NEXT_PLAN }, 'returns-2', undefined, gates(t.run));
-  assert.match(second.message, /^第 2 次交付卷：1 条不进卷（02），1 条已原样结转到新开的脚本编写运行 run_01planplanplanplanplan02（deliver-2\/open-compile\.json）/);
-  assert.deepEqual(state.cases.map((row) => [row.stage, row.excluded]), [['ready', undefined], ['excluded', '上机 3 轮仍未通过（最后一轮判定 fail）'], ['excluded', '交付卷第 1 次上机没有通过（判定 fail）']]);
+  assert.match(second.message, /^第 2 次交付用的上机验证：1 条不放进自动化用例 Excel（02），1 条已原样结转到新开的脚本编写运行 run_01planplanplanplanplan02（deliver-2\/open-compile\.json）/);
+  assert.deepEqual(state.cases.map((row) => [row.stage, row.excluded]), [['ready', undefined], ['excluded', '上机 3 轮仍未通过（最后一轮判定 fail）'], ['excluded', '交付用的上机验证第 1 次没有通过（判定 fail）']]);
   assert.deepEqual([state.volume, state.plan_run, state.cases.map((row) => row.device_rounds ?? 0)], [{ n: 2 }, 'run_01planplanplanplanplan02', [1, 3, 1]], 'a volume verification is no writing round');
   const opened = t.calls.filter((call) => call.tool === 'case-compile/open-compile.ts').at(-1)!.args;
   assert.equal(opened[opened.indexOf('--exclude') + 1], [b, c].join(','), 'both cases outside the volume are excluded from the new run');
@@ -778,9 +778,9 @@ test('a delivery volume in which a case fails is opened once more without it; a 
   await returned('returns-3', [{ item: a, verdict: 'fail' }]);
   const calls = t.calls.length;
   const over = await rework(state, { ...OPENED, plan_run: 'run_01planplanplanplanplan02' }, 'returns-3', undefined, gates(t.run));
-  assert.match(over.message, /^第 2 次交付卷仍有 1 条没有通过（00），上机到此为止：没有整体核验通过的交付卷$/);
+  assert.match(over.message, /^第 2 次交付用的上机验证仍有 1 条没有通过（00），上机验证到此为止：没有整份核对正确的交付用自动化用例 Excel$/);
   assert.deepEqual([state.volume?.result, t.calls.length, existsSync('deliver-3')], ['failed', calls, false]);
-  await assert.rejects(rework(state, { ...OPENED, plan_run: 'run_01planplanplanplanplan02' }, 'returns-3', undefined, gates(t.run)), /交付卷两次上机都没有整体通过，上机到此为止/);
+  await assert.rejects(rework(state, { ...OPENED, plan_run: 'run_01planplanplanplanplan02' }, 'returns-3', undefined, gates(t.run)), /交付用的自动化用例 Excel 两次上机验证都没有整份正确，上机验证到此为止/);
 });
 
 test('no delivery volume when nothing passed; a carry that refuses leaves nothing behind; a plan the carry does not take passes the gates of the new run again', async () => {
@@ -1969,8 +1969,8 @@ test('a stop that names a booking its caller does not hold never says the enviro
   await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise<void>((resolve) => srv.close(() => resolve())));
   const hubUrl = `http://127.0.0.1:${(srv.address() as { port: number }).port}/mcp`;
-  const dir = await mkdtemp(join(tmpdir(), 'pipeline-stop-named-'));
-  await writeFile(join(dir, 'open-compile.json'), JSON.stringify({ schema: 'open-compile@1', ready: true, plan_run: PLAN_RUN, booking: BOOKING_RUN, booking_acquired: true, inventory: 'doc:doc:bed-topology' }));
+  const folder = async () => { const dir = await mkdtemp(join(tmpdir(), 'pipeline-stop-named-')); await writeFile(join(dir, 'open-compile.json'), JSON.stringify({ schema: 'open-compile@1', ready: true, plan_run: PLAN_RUN, booking: BOOKING_RUN, booking_acquired: true, inventory: 'doc:doc:bed-topology' })); return dir; };
+  // Each view is asked in a work folder of its own: a folder whose checkpoint records the booking as released asks the Hub nothing (below).
   for (const [shown, state, released, said] of [
     ['held', 'not_released', false, /测试环境预订 \S+ 未释放（.*仍被持有，没有释放）/],
     ['free', 'released', true, /测试环境预订 \S+ 已自动释放/],
@@ -1978,15 +1978,29 @@ test('a stop that names a booking its caller does not hold never says the enviro
     ['refused', 'unknown', false, /测试环境预订 \S+ 是否已释放未知（.*读不到这个预订的设备在 Hub 里还被不被持有）/],
   ] as const) {
     view = shown; asked.length = 0;
+    const dir = await folder();
     const result = await stopCompile({ statePath: join(dir, 'pipeline.json'), hub: hubUrl, openPath: join(dir, 'open-compile.json'), token: 'tok' });
     assert.deepEqual([result.booking?.state, result.environment_released], [state, released], shown);
     assert.match(result.message, said, shown);
     assert.deepEqual(asked, ['start_run', 'list_task_packs'], shown);
     assert.equal(JSON.parse(readFileSync(join(dir, 'compile-checkpoint.json'), 'utf8')).environment_released, released, `${shown}: the checkpoint says what the answer says`);
+    assert.deepEqual(JSON.parse(readFileSync(join(dir, 'compile-checkpoint.json'), 'utf8')).released_bookings ?? [], released ? [BOOKING_RUN] : [], `${shown}: only a booking that is released is recorded as released`);
   }
+
+  // A booking the checkpoint records as released is not asked of the Hub again: the Hub would refuse (the stop holds nothing), the call log would keep the refusal, and the
+  // answer would say "released" of a booking this stop did not release. It says what is true: it was released before.
+  view = 'free'; asked.length = 0;
+  const again = await folder(), stopAgain = () => stopCompile({ statePath: join(again, 'pipeline.json'), hub: hubUrl, openPath: join(again, 'open-compile.json'), token: 'tok' });
+  const first = await stopAgain();
+  assert.deepEqual([first.booking?.state, first.environment_released, asked], ['released', true, ['start_run', 'list_task_packs']]);
+  asked.length = 0;
+  const second = await stopAgain();
+  assert.deepEqual([second.booking, second.bookings, second.environment_released, asked], [{ run: BOOKING_RUN, state: 'released_before' }, [{ role: 'ran_on', run: BOOKING_RUN, state: 'released_before' }], true, []], 'nothing is asked of the Hub');
+  assert.match(second.message, new RegExp(`测试环境预订 ${BOOKING_RUN} 在此前已释放，这次没有再释放`));
+  assert.equal(JSON.parse(readFileSync(join(again, 'compile-checkpoint.json'), 'utf8')).environment_released, true);
 });
 
-test('a stop given a booking settles that one and not the one the open record names; given the record\'s own booking or none, it settles the record\'s, as it always did', async (t) => {
+test('a stop settles the booking the compile ran on and the one its launch was given when that is another, each released only when the compile or the launch took it itself or the user asks; the record\'s own booking, or none, leaves the record\'s to say', async (t) => {
   const { createServer } = await import('node:http');
   const { stopCompile } = await import('./pipeline.ts');
   const PLAN_RUN = 'run_01stopplan0000000000000002', RECORDED = 'run_01stopbook0000000000000002', GIVEN = 'run_01stopbook0000000000000003';
@@ -2008,40 +2022,56 @@ test('a stop given a booking settles that one and not the one the open record na
   await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise<void>((resolve) => srv.close(() => resolve())));
   const hubUrl = `http://127.0.0.1:${(srv.address() as { port: number }).port}/mcp`;
-  const dir = await mkdtemp(join(tmpdir(), 'pipeline-stop-given-'));
-  // The compile was opened under RECORDED, which its first launch took itself and has long since settled; the stop is given GIVEN.
-  await writeFile(join(dir, 'open-compile.json'), JSON.stringify({ schema: 'open-compile@1', ready: true, plan_run: PLAN_RUN, booking: RECORDED, booking_acquired: true, inventory: 'doc:doc:other-topology' }));
-  const stop = (extra: { booking?: { run: string; acquired: boolean }; keepBooking?: boolean; releaseBooking?: boolean } = {}) => { asked.length = 0; return stopCompile({ statePath: join(dir, 'pipeline.json'), hub: hubUrl, openPath: join(dir, 'open-compile.json'), token: 'tok', ...extra }); };
+  const RECORDED_CALL = { booking: RECORDED, inventory: 'doc:doc:other-topology' }, GIVEN_CALL = { booking: GIVEN, inventory: 'doc:doc:bed-topology' };
+  // Every case has a work folder of its own: what one stop releases its checkpoint records, and a later stop in the same folder does not ask the Hub for it again.
+  // The compile was opened under RECORDED, which its first launch took itself; the stop is given GIVEN.
+  const folder = async (record: Record<string, unknown> = { booking_acquired: true }) => {
+    const dir = await mkdtemp(join(tmpdir(), 'pipeline-stop-given-'));
+    await writeFile(join(dir, 'open-compile.json'), JSON.stringify({ schema: 'open-compile@1', ready: true, plan_run: PLAN_RUN, booking: RECORDED, inventory: 'doc:doc:other-topology', ...record }));
+    return dir;
+  };
+  const stop = async (extra: { booking?: { run: string; acquired: boolean }; keepBooking?: boolean; releaseBooking?: boolean } = {}, record?: Record<string, unknown>) => {
+    const dir = await folder(record); asked.length = 0;
+    return { dir, result: await stopCompile({ statePath: join(dir, 'pipeline.json'), hub: hubUrl, openPath: join(dir, 'open-compile.json'), token: 'tok', ...extra }) };
+  };
+  const checkpoint = (dir: string) => JSON.parse(readFileSync(join(dir, 'compile-checkpoint.json'), 'utf8'));
 
-  const taken = await stop({ booking: { run: GIVEN, acquired: true } });
-  assert.deepEqual(asked, [{ booking: GIVEN, inventory: 'doc:doc:bed-topology' }], 'the one release is for the booking this stop was given, with the default inventory: the record\'s inventory belongs to its own booking');
-  assert.deepEqual([taken.booking, taken.environment_released], [{ run: GIVEN, state: 'released' }, true]);
-  assert.match(taken.message, new RegExp(`测试环境预订 ${GIVEN} 已自动释放`));
-  assert.equal(JSON.parse(readFileSync(join(dir, 'compile-checkpoint.json'), 'utf8')).booking.run, GIVEN, 'the checkpoint says what the answer says');
+  const both = await stop({ booking: { run: GIVEN, acquired: true } });
+  assert.deepEqual(asked, [RECORDED_CALL, GIVEN_CALL], 'the booking the compile ran on is released with its own inventory, then the one this stop was given, with the default one: the record\'s inventory belongs to its own booking');
+  assert.deepEqual([both.result.booking, both.result.environment_released], [{ run: GIVEN, state: 'released' }, true]);
+  assert.deepEqual(both.result.bookings, [{ role: 'ran_on', run: RECORDED, state: 'released' }, { role: 'given', run: GIVEN, state: 'released' }]);
+  assert.match(both.result.message, new RegExp(`测试环境预订 ${RECORDED} 已自动释放；测试环境预订 ${GIVEN} 已自动释放`));
+  assert.deepEqual([checkpoint(both.dir).booking.run, checkpoint(both.dir).released_bookings], [GIVEN, [RECORDED, GIVEN]], 'the checkpoint says what the answer says, and records both as released');
 
-  const notTaken = await stop({ booking: { run: GIVEN, acquired: false } });
-  assert.deepEqual([asked, notTaken.booking, notTaken.environment_released], [[], { run: GIVEN, state: 'kept', asked: false }, false], 'the record\'s flag is the earlier launch\'s: it does not make the booking of this stop the compile\'s own');
-  assert.match(notTaken.message, new RegExp(`测试环境预订 ${GIVEN} 仍保留（不是本次编译预订的`));
+  const brought = await stop({ booking: { run: GIVEN, acquired: false } });
+  assert.deepEqual([asked, brought.result.bookings, brought.result.environment_released], [[RECORDED_CALL], [{ role: 'ran_on', run: RECORDED, state: 'released' }, { role: 'given', run: GIVEN, state: 'kept', asked: false }], false], 'the compile took its own booking and releases it; the booking this launch brought is left where it is');
+  assert.match(brought.result.message, new RegExp(`测试环境预订 ${GIVEN} 仍保留（不是本次编译预订的`));
+  assert.deepEqual(checkpoint(brought.dir).released_bookings, [RECORDED]);
   const forced = await stop({ booking: { run: GIVEN, acquired: false }, releaseBooking: true });
-  assert.deepEqual([asked, forced.booking], [[{ booking: GIVEN, inventory: 'doc:doc:bed-topology' }], { run: GIVEN, state: 'released' }]);
+  assert.deepEqual([asked, forced.result.bookings.map((b) => b.state)], [[RECORDED_CALL, GIVEN_CALL], ['released', 'released']], 'a release the user asks for counts for both');
   const kept = await stop({ booking: { run: GIVEN, acquired: true }, keepBooking: true });
-  assert.deepEqual([asked, kept.booking], [[], { run: GIVEN, state: 'kept', asked: true }]);
+  assert.deepEqual([asked, kept.result.bookings.map((b) => [b.state, b.asked]), kept.result.environment_released], [[], [['kept', true], ['kept', true]], false], 'keeping counts for both');
+  // The compile did not take its own booking: only the one this launch took itself is released.
+  const mine = await stop({ booking: { run: GIVEN, acquired: true } }, { booking_acquired: undefined });
+  assert.deepEqual([asked, mine.result.bookings.map((b) => [b.run, b.state])], [[GIVEN_CALL], [[RECORDED, 'kept'], [GIVEN, 'released']]]);
 
   // The record's own booking, or none: the record says whether the compile took it, and its inventory is the one released with.
   for (const [name, extra] of [['its own booking', { booking: { run: RECORDED, acquired: false } }], ['none', {}]] as const) {
     const recorded = await stop(extra);
-    assert.deepEqual([asked, recorded.booking], [[{ booking: RECORDED, inventory: 'doc:doc:other-topology' }], { run: RECORDED, state: 'released' }], name);
+    assert.deepEqual([asked, recorded.result.booking, recorded.result.bookings.length], [[RECORDED_CALL], { run: RECORDED, state: 'released' }, 1], name);
   }
 
   // A stop before anything was opened has no record to name a booking: the booking it was given is the only one there is.
   asked.length = 0;
-  const bare = await stopCompile({ statePath: join(dir, 'none', 'pipeline.json'), hub: hubUrl, openPath: join(dir, 'none', 'open-compile.json'), booking: { run: GIVEN, acquired: true }, token: 'tok' });
-  assert.deepEqual([asked, bare.booking], [[{ booking: GIVEN, inventory: 'doc:doc:bed-topology' }], { run: GIVEN, state: 'released' }]);
+  const none = await mkdtemp(join(tmpdir(), 'pipeline-stop-none-'));
+  const bare = await stopCompile({ statePath: join(none, 'pipeline.json'), hub: hubUrl, openPath: join(none, 'open-compile.json'), booking: { run: GIVEN, acquired: true }, token: 'tok' });
+  assert.deepEqual([asked, bare.booking, bare.bookings], [[GIVEN_CALL], { run: GIVEN, state: 'released' }, [{ role: 'given', run: GIVEN, state: 'released' }]]);
 
   // The command line: the two options name the booking, and say it incoherently only before anything is read.
+  const dir = await folder();
   asked.length = 0;
   const viaCli = await main(['stop', '--state', join(dir, 'pipeline.json'), '--hub', hubUrl, '--open', join(dir, 'open-compile.json'), '--booking', GIVEN, '--booking-acquired', 'yes'], async () => ['tok']);
-  assert.deepEqual([viaCli, asked], [0, [{ booking: GIVEN, inventory: 'doc:doc:bed-topology' }]]);
+  assert.deepEqual([viaCli, asked], [0, [RECORDED_CALL, GIVEN_CALL]]);
   for (const [words, said] of [
     [['--booking-acquired', 'yes'], /--booking-acquired 要和 --booking 一起写/],
     [['--booking', GIVEN, '--booking-acquired', 'true'], /--booking-acquired 只能写 yes/],
@@ -2056,6 +2086,147 @@ test('a stop given a booking settles that one and not the one the open record na
     assert.match(stderr.join(''), said, words.join(' '));
     assert.deepEqual(asked, [], words.join(' '));
   }
+});
+
+// The end of a launch that delivers nothing (pipeline.ts stop --end): a compile that opened and has nothing to deliver is settled as a stop settles it; a launch that did not get to open
+// its compile releases the booking it took itself, and nothing else.
+async function bookingServer(t: { after: (fn: () => Promise<void>) => void }, plans: string[] = []) {
+  const { createServer } = await import('node:http');
+  const asked: Array<{ booking: string; inventory: string }> = [], paths: string[] = [];
+  const srv = createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const c of req) chunks.push(c as Buffer);
+    paths.push(req.url ?? '');
+    const successors = /^\/run-export\/(run_\w+)\/successors$/.exec(req.url ?? '');
+    if (successors && plans.includes(successors[1]!)) { res.end(JSON.stringify({ schema: 'run-successors@1', run: successors[1], successors: [] })); return; }
+    if (req.url === '/mcp') {
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { params?: { name?: string; arguments?: { pack?: string; inputs?: { inventory?: { external?: string } }; parameters?: { booking?: string } } } };
+      if (body.params?.name === 'start_run' && body.params.arguments?.pack === 'test-bed') {
+        asked.push({ booking: String(body.params.arguments.parameters?.booking), inventory: String(body.params.arguments.inputs?.inventory?.external) });
+        res.end(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: '已释放\n供模型引用\n{"call_result":"ok","acceptance":"accepted"}' }], isError: false } }));
+        return;
+      }
+    }
+    res.statusCode = 404; res.end('{}');
+  });
+  await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise<void>((resolve) => srv.close(() => resolve())));
+  return { asked, paths, url: `http://127.0.0.1:${(srv.address() as { port: number }).port}/mcp` };
+}
+
+test('a compile that opened and has nothing to deliver settles its bookings as a stop does, says it in sentences without a run number, and writes what it released into the checkpoint', async (t) => {
+  const { settleCompile } = await import('./pipeline.ts');
+  const PLAN_RUN = 'run_01setlplan0000000000000001', RECORDED = 'run_01setlbook0000000000000001', GIVEN = 'run_01setlbook0000000000000002';
+  const hub = await bookingServer(t, [PLAN_RUN]);
+  const folder = async (record: Record<string, unknown> = { booking_acquired: true }) => {
+    const dir = await mkdtemp(join(tmpdir(), 'pipeline-settle-'));
+    await writeFile(join(dir, 'open-compile.json'), JSON.stringify({ schema: 'open-compile@1', ready: true, plan_run: PLAN_RUN, booking: RECORDED, inventory: 'doc:doc:other-topology', ...record }));
+    return dir;
+  };
+  const settle = async (extra: { booking?: { run: string; acquired: boolean }; keepBooking?: boolean; releaseBooking?: boolean } = {}, record?: Record<string, unknown>) => {
+    const dir = await folder(record); hub.asked.length = 0;
+    return { dir, result: await settleCompile({ statePath: join(dir, 'pipeline.json'), hub: hub.url, openPath: join(dir, 'open-compile.json'), token: 'tok', end: 'nothing_delivered', ...extra }) };
+  };
+
+  const taken = await settle();
+  assert.deepEqual(hub.asked, [{ booking: RECORDED, inventory: 'doc:doc:other-topology' }], 'the booking the compile took itself is released, with the inventory it was opened with');
+  assert.deepEqual([taken.result.schema, taken.result.end, taken.result.environment_released, taken.result.booking, taken.result.lines], ['compile-settle@1', 'nothing_delivered', true, { run: RECORDED, state: 'released' }, ['测试环境的预订已释放。']]);
+  assert.deepEqual(JSON.parse(readFileSync(join(taken.dir, 'compile-checkpoint.json'), 'utf8')).released_bookings, [RECORDED]);
+  assert.ok(!JSON.stringify(taken.result.lines).includes(RECORDED), 'no run number in what the user reads');
+  assert.equal(JSON.parse(readFileSync(join(taken.dir, 'compile-checkpoint.json'), 'utf8')).stopped_by_user, undefined, 'it is no stop the user asked for');
+
+  // The compile did not take its booking: it stays, and says so; the user's own word to release counts, and so does his word to keep.
+  const brought = await settle({}, { booking_acquired: undefined });
+  assert.deepEqual([hub.asked, brought.result.lines, brought.result.environment_released], [[], ['测试环境的预订仍保留（不是这次编译预订的）。不再使用时请要求释放。'], false]);
+  const forced = await settle({ releaseBooking: true }, { booking_acquired: undefined });
+  assert.deepEqual([hub.asked.length, forced.result.lines], [1, ['测试环境的预订已释放。']]);
+  const kept = await settle({ keepBooking: true });
+  assert.deepEqual([hub.asked, kept.result.lines], [[], ['测试环境的预订按要求保留。']]);
+
+  // This launch was given another booking: both are settled, the compile's first, and one the checkpoint records as released is not asked of the Hub again.
+  const both = await settle({ booking: { run: GIVEN, acquired: true } });
+  assert.deepEqual(hub.asked.map((row) => row.booking), [RECORDED, GIVEN]);
+  assert.deepEqual(both.result.lines, ['两份测试环境的预订都已释放。']);
+  hub.asked.length = 0;
+  const later = await settleCompile({ statePath: join(both.dir, 'pipeline.json'), hub: hub.url, openPath: join(both.dir, 'open-compile.json'), token: 'tok', end: 'nothing_delivered', booking: { run: GIVEN, acquired: true } });
+  assert.deepEqual([hub.asked, later.lines, later.environment_released], [[], ['两份测试环境的预订在此前都已释放，这次没有再释放。'], true]);
+
+  // Devices that may still run hold the bookings: the Hub cannot say the jobs ended (no answer for the plan run named by the record: not found), so nothing is released.
+  const unsure = await mkdtemp(join(tmpdir(), 'pipeline-settle-'));
+  await writeFile(join(unsure, 'open-compile.json'), JSON.stringify({ schema: 'open-compile@1', ready: true, plan_run: 'run_01setlplan0000000000000002', booking: RECORDED, booking_acquired: true, inventory: 'doc:doc:bed-topology' }));
+  hub.asked.length = 0;
+  const held = await settleCompile({ statePath: join(unsure, 'pipeline.json'), hub: hub.url, openPath: join(unsure, 'open-compile.json'), token: 'tok', end: 'nothing_delivered' });
+  assert.deepEqual([hub.asked, held.environment_released, held.active_remote_jobs_unknown, held.lines], [[], false, true, ['测试环境的预订暂未释放（查不清设备上还有没有没做完的上机验证）。不再使用时请要求释放。']]);
+});
+
+test('a launch that did not get to open its compile releases the booking it took itself and no other: what the record names, a booking it brought, a release it is asked for and keeping are all left alone', async (t) => {
+  const { settleCompile } = await import('./pipeline.ts');
+  const GIVEN = 'run_01setlbook0000000000000003', OTHER = 'run_01setlbook0000000000000004';
+  const hub = await bookingServer(t);
+  const empty = async () => mkdtemp(join(tmpdir(), 'pipeline-notopened-'));
+  const close = async (extra: Record<string, unknown>, dir?: string) => { const here = dir ?? await empty(); hub.asked.length = 0; hub.paths.length = 0; return { dir: here, result: await settleCompile({ statePath: join(here, 'pipeline.json'), hub: hub.url, openPath: join(here, 'open-compile.json'), token: 'tok', end: 'not_opened', ...extra } as Parameters<typeof settleCompile>[0]) }; };
+
+  const taken = await close({ booking: { run: GIVEN, acquired: true } });
+  assert.deepEqual(hub.asked, [{ booking: GIVEN, inventory: 'doc:doc:bed-topology' }], 'the default inventory: nothing was opened that named one');
+  assert.deepEqual([taken.result.environment_released, taken.result.bookings, taken.result.lines], [true, [{ role: 'given', run: GIVEN, state: 'released' }], ['测试环境的预订已释放。']]);
+  assert.deepEqual(hub.paths.filter((path) => path.startsWith('/run-export/')), [], 'nothing was opened, so there are no devices to ask about');
+  assert.throws(() => readFileSync(join(taken.dir, 'compile-checkpoint.json'), 'utf8'), { code: 'ENOENT' }, 'nothing was opened, so there is no checkpoint to write into');
+  assert.match(taken.result.message, /^这次编译没有开成：测试环境预订 \S+ 已自动释放。$/);
+
+  const brought = await close({ booking: { run: GIVEN, acquired: false } });
+  assert.deepEqual([hub.asked, brought.result.lines], [[], ['测试环境的预订仍保留（不是这次编译预订的）。不再使用时请要求释放。']]);
+  const asked = await close({ booking: { run: GIVEN, acquired: true }, keepBooking: true });
+  assert.deepEqual([hub.asked, asked.result.lines], [[], ['测试环境的预订按要求保留。']]);
+  const forced = await close({ booking: { run: GIVEN, acquired: false }, releaseBooking: true });
+  assert.deepEqual([hub.asked, forced.result.lines], [[], ['测试环境的预订仍保留（不是这次编译预订的）。不再使用时请要求释放。']], 'a release asked for is for a compile that is done, not for one that never opened');
+  const none = await close({});
+  assert.deepEqual([hub.asked, none.result.booking, none.result.bookings, none.result.lines, none.result.environment_released], [[], null, [], [], false]);
+
+  // A compile that is open is not over: the open record names runs that hang under the booking, so nothing is released whatever the launch says.
+  const open = await empty();
+  await writeFile(join(open, 'open-compile.json'), JSON.stringify({ schema: 'open-compile@1', ready: true, plan_run: 'run_01setlplan0000000000000003', booking: OTHER, booking_acquired: true }));
+  const going = await close({ booking: { run: GIVEN, acquired: true } }, open);
+  assert.deepEqual([hub.asked, going.result.bookings.map((row) => [row.role, row.state, row.reason])], [[], [['ran_on', 'kept', '这次编译已经开出运行，还要接着做'], ['given', 'kept', '这次编译已经开出运行，还要接着做']]]);
+  assert.deepEqual(going.result.lines, ['两份测试环境的预订都暂未释放（这次编译已经开出运行，还要接着做）。不再使用时请要求释放。']);
+
+  // The command line.
+  const stdout: string[] = [], write = process.stdout.write, stderr: string[] = [], writeErr = process.stderr.write;
+  process.stdout.write = ((chunk: string | Uint8Array) => { stdout.push(String(chunk)); return true; }) as typeof process.stdout.write;
+  process.stderr.write = ((chunk: string | Uint8Array) => { stderr.push(String(chunk)); return true; }) as typeof process.stderr.write;
+  try {
+    const dir = await empty();
+    const given = ['--state', join(dir, 'pipeline.json'), '--hub', hub.url, '--open', join(dir, 'open-compile.json')];
+    hub.asked.length = 0;
+    assert.equal(await main(['stop', ...given, '--end', 'not_opened', '--booking', GIVEN, '--booking-acquired', 'yes'], async () => ['tok']), 0);
+    assert.deepEqual(hub.asked.map((row) => row.booking), [GIVEN]);
+    assert.equal(JSON.parse(stdout.join('')).schema, 'compile-settle@1');
+    for (const [words, said] of [
+      [['--end', 'sometime'], /--end 只能写 nothing_delivered 或 not_opened（收到 sometime）/],
+      [['--end', 'not_opened', '--release-booking', 'yes', '--booking', GIVEN], /--release-booking 不能和 --end not_opened 一起写/],
+      [['--end', 'nothing_delivered', '--keep-booking', 'yes', '--release-booking', 'yes'], /--keep-booking 和 --release-booking 不能一起写/],
+      [['--end', 'nothing_delivered', '--booking-acquired', 'yes'], /--booking-acquired 要和 --booking 一起写/],
+    ] as const) {
+      hub.asked.length = 0; stderr.length = 0;
+      assert.equal(await main(['stop', ...given, ...words], async () => ['tok']), 64, words.join(' '));
+      assert.match(stderr.join('') + stdout.join(''), said, words.join(' '));
+      assert.deepEqual(hub.asked, [], words.join(' '));
+    }
+  } finally { process.stdout.write = write; process.stderr.write = writeErr; }
+});
+
+test('the checkpoint the flow writes whole keeps the bookings a closing tool recorded as released since it read it, and takes in nothing that is not a booking', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'pipeline-checkpoint-'));
+  const RELEASED = 'run_01chkpbook0000000000000001', LATER = 'run_01chkpbook0000000000000002';
+  const base = { schema: 'compile-checkpoint@1', node: 'deliver', idempotency: {}, refusals: 0, verified: 0, counted_refusals: [] };
+  const write = (checkpoint: unknown) => main(['checkpoint', '--state', join(dir, 'pipeline.json'), '--result', Buffer.from(JSON.stringify(checkpoint)).toString('base64')]);
+  const read = () => JSON.parse(readFileSync(join(dir, 'compile-checkpoint.json'), 'utf8'));
+  assert.equal(await write(base), 0);
+  assert.equal(read().released_bookings, undefined, 'a checkpoint nothing was released from says nothing of it');
+  await writeFile(join(dir, 'compile-checkpoint.json'), JSON.stringify({ ...base, released_bookings: [RELEASED] }));
+  assert.equal(await write({ ...base, node: 'wait_returns' }), 0);
+  assert.deepEqual([read().node, read().released_bookings], ['wait_returns', [RELEASED]], 'the flow\'s own copy knows nothing of what was released; the file does');
+  assert.equal(await write({ ...base, released_bookings: [LATER, 'not a booking', RELEASED, 7] }), 0);
+  assert.deepEqual(read().released_bookings, [RELEASED, LATER], 'each once, the recorded first, and only what is a booking run');
 });
 
 test('toWriter passes --item and --index to refresh-late for on-demand single-case brief creation', async () => {

@@ -172,6 +172,24 @@ test('each booking supplies its own documents, and wrong documents, absent decla
   }
 });
 
+test('a booking whose executor registers no rule or configuration document is refused with the environment named and the administrator\'s command written out, without the name of a slot beyond the command', async () => {
+  const { root, at } = await setup();
+  const held = { leases: [{ prefix: 'bed/', packs: ['test-bed@1.0.0'], registrations: [], held: [{ key: 'bed/bed-a/dut0', since: '2026-11-26T00:00:00.000Z', until: null, run: BOOKING, jobs: [], mine: true }] }], observations: [] };
+  const COMMAND = '请管理员在 Hub 所在的机器上运行 circle-hub executor documents <执行器> contract=<文档名> profile=<文档名>（<执行器> 写覆盖这套测试环境的执行器的名字），或在控制台的「连接」页填写，再开编译。';
+  for (const [name, row, missing, extra] of [
+    ['both', { inputs: {}, manifest: BED_DOCS.inventory }, '执行器规则和运行环境配置', { context: held }],
+    ['the rule', { inputs: { profile: BED_DOCS.profile }, manifest: BED_DOCS.inventory }, '执行器规则', { context: held }],
+    ['the configuration', { inputs: { contract: BED_DOCS.contract }, manifest: BED_DOCS.inventory }, '运行环境配置', { context: held }],
+    ['no lease to name the environment by', { inputs: {}, manifest: BED_DOCS.inventory }, '执行器规则和运行环境配置', {}],
+  ] as const) {
+    const h = hub({ list_task_packs: packs(undefined, undefined, [row], extra) }), result = await run(argv(at(name)), h.connect, root);
+    assert.equal(result.code, 69, name);
+    assert.equal(result.out.trimEnd(), `暂时不可用：${name.startsWith('no lease') ? '这次预订的测试环境' : '测试环境 bed-a'}的执行器没有登记${missing}的文档。${COMMAND}`, name);
+    assert.ok(!/槽位|slot|inputs/.test(result.out), `${name}: no internal name in the sentence`);
+    assert.deepEqual(h.calls.map((c) => c.name), ['list_task_packs'], `${name}: nothing was opened`);
+  }
+});
+
 test('judge selection: default plumb vs explicit model vs explicit jev and stdin positioning', async () => {
   const { root, at, read } = await setup();
   const answers = { list_task_packs: packs(), 'start_run:recompose': RECOMPOSED, 'start_run:case-compile': PLANNED };

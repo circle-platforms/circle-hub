@@ -51,12 +51,12 @@
     {
       "code": "case-compile.address_off_bed",
       "when": "字面地址或替换目标不在任何设备接口所在网段，也不是本血缘租约地址",
-      "fix": "环境不可达，整卷不跑。换用有触发设备的网段里的接口地址，或先取得本血缘租约后再编译"
+      "fix": "环境不可达，这份自动化用例 Excel 不会上机验证。换用有触发设备的网段里的接口地址，或先取得本血缘租约后再编译"
     },
     {
       "code": "case-compile.environment_unreachable",
       "when": "计划地址落在没有触发设备的盲网段",
-      "fix": "环境不可达，整卷不跑。把计划地址改到有触发设备的网段，或在该网段补一台触发设备后重新冻结清单再编译"
+      "fix": "环境不可达，这份自动化用例 Excel 不会上机验证。把计划地址改到有触发设备的网段，或在该网段补一台触发设备后重新冻结清单再编译"
     },
     {
       "code": "case-compile.driver_no_path",
@@ -135,8 +135,8 @@
     },
     {
       "code": "case-compile.combination_forbidden",
-      "when": "产品命令规则声明互斥的两侧命令出现在同一卷里：同一个用例的计划里，或同一份自动化用例 Excel 的不同用例里；返回结果写明两侧的用例、命令和产品文档的依据",
-      "fix": "互斥的两侧不放同一卷：把其中一侧的用例写进 parameters.exclude 后重新开计划运行，另开运行用 autoid 单独编；作者要测的正是这个组合时，是作者步骤与产品文档冲突，按“问用户”处理，不自己改"
+      "when": "产品命令规则声明互斥的两侧命令出现在同一份自动化用例 Excel 里：同一个用例的计划里，或不同用例里；返回结果写明两侧的用例、命令和产品文档的依据",
+      "fix": "互斥的两侧不放进同一份自动化用例 Excel：把其中一侧的用例写进 parameters.exclude 后重新开计划运行，另开运行用 autoid 单独编；作者要测的正是这个组合时，是作者步骤与产品文档冲突，按“问用户”处理，不自己改"
     },
     {
       "code": "case-compile.expect_not_in_criterion",
@@ -146,12 +146,12 @@
     {
       "code": "case-compile.fidelity_missing",
       "when": "计划没带场景保真审计判断（data.fidelity）",
-      "fix": "用保真简报生成器算出简报并交给独立盲审子代理核对，把判断原样写进 data.fidelity 再交卷"
+      "fix": "用保真简报生成器算出简报并交给独立盲审子代理核对，把判断原样写进 data.fidelity 再做脚本合并"
     },
     {
       "code": "case-compile.fidelity_stale",
       "when": "审计判断针对的简报不是这份计划的",
-      "fix": "计划改过就重算简报、重新审计，再交卷"
+      "fix": "计划改过就重算简报、重新审计，再做脚本合并"
     },
     {
       "code": "case-compile.fidelity_shape",
@@ -161,12 +161,12 @@
     {
       "code": "case-compile.scenario_changed",
       "when": "审计判某条作者步骤的场景被改了",
-      "fix": "对照作者原文和审计引用的证据，保住作者写的约束，改计划后重新审计再交卷"
+      "fix": "对照作者原文和审计引用的证据，保住作者写的约束，改计划后重新审计再做脚本合并"
     },
     {
       "code": "case-compile.author_step_unrealized",
       "when": "审计判某条作者步骤没有计划步骤实现",
-      "fix": "补上实现它的步骤后重新审计再交卷，或报告它实现不了的原因"
+      "fix": "补上实现它的步骤后重新审计再做脚本合并，或报告它实现不了的原因"
     },
     {
       "code": "case-compile.author_step_unbound",

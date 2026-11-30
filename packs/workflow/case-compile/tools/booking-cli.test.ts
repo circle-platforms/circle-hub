@@ -52,3 +52,22 @@ test('the guard lets --booking and --booking-acquired through for the delivery a
     }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('the guard lets pipeline.ts stop --end through as the flow writes it, with the booking options, each with its one value, and refuses it with another stdin, without the value or joined with =', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'booking-cli-'));
+  try {
+    const home = join(dir, 'home'); const { workdir } = writeHome({ home, profile: 'ops', hubUrl: 'http://127.0.0.1:7420/mcp' }, endpoint, 'synthetic');
+    const tools = join(home, 'skills', 'case-compile', 'tools'); mkdirSync(tools, { recursive: true }); writeFileSync(join(tools, '..', 'SKILL.md'), '# Synthetic\n');
+    writeFileSync(join(tools, 'pipeline.ts'), 'export const syntheticEntry = true;');
+    writeFileSync(join(tools, 'pipeline.cli.json'), readFileSync(new URL('./pipeline.cli.json', import.meta.url)));
+    const env = environment(home, workdir, 'ops-allow.declaration.json');
+    const call = async (command: string) => decisionOf(await decideRaw(env, JSON.stringify({ hook_event_name: 'PreToolUse', cwd: workdir, tool_name: 'execute', tool_input: { command } })));
+    const settle = (extra: string, stdin = '%HUB_TOKEN%') => `node '${join(tools, 'pipeline.ts')}' stop --state 'pipeline.json' --hub %HUB_URL% --open 'open-compile.json'${extra} <<'EOF'\n${stdin}\nEOF`;
+    const booking = " --booking 'run_01aaaaaaaaaaaaaaaaaaaaaaaa'";
+    for (const command of [settle(' --end nothing_delivered'), settle(' --end not_opened' + booking + ' --booking-acquired yes'), settle(' --end nothing_delivered' + booking + ' --keep-booking yes'), settle(' --end nothing_delivered --release-booking yes')]) assert.deepEqual(await call(command), {}, command);
+    for (const command of [settle(' --end'), settle(' --end=nothing_delivered'), settle(' --end nothing_delivered --keep-booking'), settle(' --end nothing_delivered' + booking + ' --booking-acquired'), settle(' --end nothing_delivered', '%HUB_TOKEN%\n%PLUMB_API_KEY%')]) {
+      const refused = await call(command);
+      assert.equal(refused.decision, 'deny', command); assert.ok(['invalid_parameters', 'permission_denied'].includes(refused.refusal?.category ?? ''), command);
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

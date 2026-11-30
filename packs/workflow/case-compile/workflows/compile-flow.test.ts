@@ -3,11 +3,13 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import { labelOf } from '../functions/generated/vocabulary.ts';
 import { MAX_ROUNDS, MAX_VOLUMES } from '../functions/delivery.ts';
 import { SYSEXITS } from '../functions/sysexits.ts';
 import { lookupFixture, writeLookupDownload } from '../testing/lookup-fixture.ts';
+import { commandApproved } from '../testing/circle-approval.ts';
+import { renderTaskBrief, SUBAGENT_ROLES } from '../functions/subagent-roles.ts';
 import { autoidOf, BOOKING, LOG_LINE, makeWorld, RECOMPOSE_RUN, SECRETS, SKILL, startArgs, type Options } from '../testing/flow-bench.ts';
 
 const SOURCE = readFileSync(new URL('./compile-flow.js', import.meta.url), 'utf8');
@@ -450,7 +452,8 @@ test('a stop tells the stop tool the booking its launch was given, and a stop gi
   assert.deepEqual([seen[2]!.includes('--booking'), seen[2]!.includes('--booking-acquired')], [false, false]);
 });
 
-test('a stop given another booking than the compile was opened under releases the booking it was given, and a stop given the record\'s own booking releases that one, as before', async (t) => {
+// A Hub that answers what the closing tools ask it: no successors of any plan run (nothing runs on the devices), and the release of a test-bed booking, which it keeps.
+async function bookingHub(t: TestContext) {
   const { createServer } = await import('node:http');
   const released: string[] = [];
   const srv = createServer(async (req, res) => {
@@ -470,13 +473,146 @@ test('a stop given another booking than the compile was opened under releases th
   });
   await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise<void>((resolve) => srv.close(() => resolve())));
-  const world = await makeWorld({ hubUrl: `http://127.0.0.1:${(srv.address() as { port: number }).port}/mcp` });
-  writeFileSync(join(world.dir, 'open-compile.json'), JSON.stringify({ schema: 'open-compile@1', ready: true, recompose_run: RECOMPOSE_RUN, plan_run: 'run_01plan00000000000000000000', booking: BOOKING, booking_acquired: true, inventory: 'doc:doc:bed-topology' }));
+  return { released, url: `http://127.0.0.1:${(srv.address() as { port: number }).port}/mcp` };
+}
 
+test('a stop given another booking than the compile was opened under releases both, the one the compile ran on and the one it was given, and a stop given the record\'s own booking releases that one, as before', async (t) => {
+  const hub = await bookingHub(t), { released } = hub;
+  const opened = (world: Awaited<ReturnType<typeof makeWorld>>) => writeFileSync(join(world.dir, 'open-compile.json'), JSON.stringify({ schema: 'open-compile@1', ready: true, recompose_run: RECOMPOSE_RUN, plan_run: 'run_01plan00000000000000000000', booking: BOOKING, booking_acquired: true, inventory: 'doc:doc:bed-topology' }));
+  const world = await makeWorld({ hubUrl: hub.url });
+  opened(world);
   const another = await world.run(startArgs({ stop: true, booking: OTHER_BOOKING }));
   assertMatchesWorkflowCommands(world.commands);
-  assert.deepEqual([another.status, another.environment_released, (another.booking as { run: string }).run, released], ['stopped', true, OTHER_BOOKING, [OTHER_BOOKING]]);
+  assert.deepEqual([another.status, another.environment_released, (another.booking as { run: string }).run, released], ['stopped', true, OTHER_BOOKING, [BOOKING, OTHER_BOOKING]]);
+  assert.deepEqual(another.bookings, [{ role: 'ran_on', run: BOOKING, state: 'released' }, { role: 'given', run: OTHER_BOOKING, state: 'released' }]);
+  // A stop again in the same folder asks the Hub for neither: the checkpoint says they are released, and the answer says so.
   released.length = 0;
-  const same = await world.run(startArgs({ stop: true }));
+  const twice = await world.run(startArgs({ stop: true, booking: OTHER_BOOKING }));
+  assert.deepEqual([twice.environment_released, released, (twice.bookings as Array<{ state: string }>).map((b) => b.state)], [true, [], ['released_before', 'released_before']]);
+
+  released.length = 0;
+  const own = await makeWorld({ hubUrl: hub.url });
+  opened(own);
+  const same = await own.run(startArgs({ stop: true }));
   assert.deepEqual([same.environment_released, (same.booking as { run: string }).run, released], [true, BOOKING, [BOOKING]]);
+});
+
+test('a compile that ends with nothing to deliver settles its bookings as a delivery does, and the reply says what became of them; the booking of the member stays', async (t) => {
+  const hub = await bookingHub(t), { released } = hub;
+  const world = await makeWorld({ cases: 1, writes: () => false, hubUrl: hub.url });
+  const done = await world.run(startArgs());
+  assertMatchesWorkflowCommands(world.commands);
+  assert.deepEqual([done.status, done.delivery, released, done.booking], ['done', null, [BOOKING], { run: BOOKING, state: 'released' }]);
+  assert.deepEqual(done.bookings, [{ role: 'ran_on', run: BOOKING, state: 'released' }]);
+  assert.equal(String(done.reply).split('\n').at(-1), '测试环境的预订已释放。');
+  assert.ok(!String(done.reply).includes('仍保留'), 'it no longer says the booking stays');
+  assert.ok(!String(done.reply).includes(BOOKING), 'no run number in what the user reads');
+  const settle = world.commands.find((command) => command.includes('--end nothing_delivered'))!;
+  assert.ok(settle.includes("--end nothing_delivered") && settle.includes("--booking '" + BOOKING + "' --booking-acquired yes"), settle);
+
+  // The same folder again, this launch given another booking it took itself: the one the compile ran on was released before, and only the new one is asked of the Hub.
+  released.length = 0;
+  const again = await world.run(startArgs({ booking: OTHER_BOOKING }));
+  assertMatchesWorkflowCommands(world.commands);
+  assert.deepEqual([again.status, released], ['done', [OTHER_BOOKING]]);
+  assert.deepEqual(String(again.reply).split('\n').slice(-2), ['编译开始时用的测试环境预订在此前已释放，这次没有再释放。', '这次启动给的测试环境预订已释放。']);
+
+  // A booking the member brought is never released by the flow, and the reply says it stays; keeping it on request is said as asked.
+  released.length = 0;
+  const brought = await (await makeWorld({ cases: 1, writes: () => false, hubUrl: hub.url })).run(startArgs({ booking_acquired: false }));
+  assert.deepEqual([brought.status, released, String(brought.reply).split('\n').at(-1)], ['done', [], '测试环境的预订仍保留（不是这次编译预订的）。不再使用时请要求释放。']);
+  const asked = await (await makeWorld({ cases: 1, writes: () => false, hubUrl: hub.url })).run(startArgs({ keep_booking: true }));
+  assert.deepEqual([released, String(asked.reply).split('\n').at(-1)], [[], '测试环境的预订按要求保留。']);
+  // The member who asks for it to be released has it released: that is his word, not the flow's.
+  const forced = await (await makeWorld({ cases: 1, writes: () => false, hubUrl: hub.url })).run(startArgs({ booking_acquired: false, release_booking: true }));
+  assert.deepEqual([released, String(forced.reply).split('\n').at(-1)], [[BOOKING], '测试环境的预订已释放。']);
+
+  // The tool that settles does not answer: what became of the booking is not known, and the reply says so.
+  const silent = await makeWorld({ cases: 1, writes: () => false, intercept: (tool, argv) => (tool === 'pipeline.ts' && argv[0] === 'stop' && argv.includes('--end') ? { code: SYSEXITS.EX_UNAVAILABLE, output: '暂时不可用：Hub 不可达（fetch failed）；核对 --hub 和网络后重跑本工具' } : undefined) });
+  const unknown = await silent.run(startArgs());
+  assert.equal(unknown.status, 'done');
+  assert.equal(String(unknown.reply).split('\n').at(-1), '测试环境的预订是否已释放未知：暂时不可用：Hub 不可达（fetch failed）；核对 --hub 和网络后重跑本工具。请再要求释放一次，或请管理员核对。');
+});
+
+test('a launch that cannot open its compile releases the booking it took itself and says that a new one is needed; the next step is no longer to start again unchanged', async (t) => {
+  const hub = await bookingHub(t), { released } = hub;
+  const refusal = '暂时不可用：测试环境 bed-a 的执行器没有登记执行器规则的文档。请管理员在 Hub 所在的机器上运行 circle-hub executor documents <执行器> contract=<文档名> profile=<文档名>（<执行器> 写覆盖这套测试环境的执行器的名字），或在控制台的「连接」页填写，再开编译。';
+  const refused = (tool: string) => (tool === 'open-compile.ts' ? { code: SYSEXITS.EX_UNAVAILABLE, output: refusal } : undefined);
+  const world = await makeWorld({ hubUrl: hub.url, intercept: refused });
+  const stopped = await world.run(startArgs());
+  assertMatchesWorkflowCommands(world.commands);
+  assert.equal(stopped.status, 'stopped'); assert.match(String(stopped.reason), CATEGORY_RE);
+  assert.deepEqual(released, [BOOKING]);
+  assert.equal(stopped.reason, refusal + '测试环境的预订已释放。处理这一行说的问题后，先重新预订测试环境，再启动 compile-flow：booking 写新预订的编号，booking_acquired 写 true，其余参数不变。');
+  assert.ok(!String(stopped.reason).includes('参数不变），它从状态接着做'), 'the next step is not to start again unchanged: the booking it names is released');
+  assert.deepEqual(shape(world.commands), ['pipeline.ts position', 'open-compile.ts', 'pipeline.ts stop']);
+  const settle = world.commands[2]!;
+  assert.ok(settle.includes('--end not_opened') && settle.includes("--booking '" + BOOKING + "' --booking-acquired yes"), settle);
+  assert.ok(!settle.includes('--release-booking'), 'only a booking this launch took is released, whatever else was said');
+
+  // A booking the member brought stays: nothing is asked of the Hub, and the stop says what it said before.
+  released.length = 0;
+  const brought = await makeWorld({ hubUrl: hub.url, intercept: refused });
+  const kept = await brought.run(startArgs({ booking_acquired: false, release_booking: true }));
+  assert.deepEqual([released, shape(brought.commands), kept.reason], [[], ['pipeline.ts position', 'open-compile.ts'], refusal + '处理这一行说的问题后再启动 compile-flow（参数不变），它从状态接着做。']);
+  const asked = await (await makeWorld({ hubUrl: hub.url, intercept: refused })).run(startArgs({ keep_booking: true }));
+  assert.deepEqual([released, asked.reason], [[], kept.reason]);
+
+  // The tool that closes the launch does not answer: what became of the booking is not known, the stop says so, and its next step is the one it had.
+  const mute = await makeWorld({ intercept: (tool, argv) => (tool === 'open-compile.ts' ? { code: SYSEXITS.EX_UNAVAILABLE, output: refusal } : tool === 'pipeline.ts' && argv[0] === 'stop' ? { code: SYSEXITS.EX_UNAVAILABLE, output: '暂时不可用：Hub 不可达（fetch failed）' } : undefined) });
+  const unknown = await mute.run(startArgs());
+  assert.equal(unknown.reason, refusal + '测试环境的预订是否已释放未知：暂时不可用：Hub 不可达（fetch failed）。请再要求释放一次，或请管理员核对。处理这一行说的问题后再启动 compile-flow（参数不变），它从状态接着做。');
+
+  // A compile that is open is not over: the stop of a launch that got as far as downloading its runs leaves the booking alone, as every stop of it did.
+  const going = await makeWorld({ hubUrl: hub.url, intercept: (tool) => (tool === 'download-run.ts' ? { code: SYSEXITS.EX_UNAVAILABLE, output: '暂时不可用：Hub 503' } : undefined) });
+  const paused = await going.run(startArgs());
+  assert.equal(paused.status, 'stopped');
+  assert.deepEqual([released, going.commands.some((command) => command.includes(' --end '))], [[], false]);
+});
+
+test('a delivery that cannot be made again because the pack was upgraded stops with the step that can succeed, not with a start again unchanged', async () => {
+  const line = '参数无效：自动化用例 Excel 的生成工具与脚本编写所用的工具版本不符。这个工作目录里的编译是用 case-compile 3.0.1 核对的，现在装的是 case-compile 3.0.2，沿用现有状态再做一次不会成功：在新的工作目录里重新编译。';
+  const world = await makeWorld({ assemble: () => ({ code: SYSEXITS.EX_DATAERR, out: line }) });
+  const stopped = await world.run(startArgs());
+  assert.equal(stopped.status, 'stopped'); assert.match(String(stopped.reason), CATEGORY_RE);
+  assert.equal(stopped.reason, line, 'the tool\'s words are the whole of it');
+  assert.ok(!String(stopped.reason).includes('参数不变'));
+  // Another failure of the delivery tool keeps the next step it always had.
+  const other = await (await makeWorld({ assemble: () => ({ code: SYSEXITS.EX_DATAERR, out: '参数无效：合成：别的原因。请改好后重试。' }) })).run(startArgs());
+  assert.equal(other.reason, '参数无效：合成：别的原因。请改好后重试。再启动 compile-flow（参数不变），它从状态接着做。');
+});
+
+// What the member approves when the workflow starts (meta.commands and meta.tools of Circle 1.19.0): the commands the script runs and those its subagents run, and the file tools the
+// subagents work with. The card shows the form of a command with secrets as `%NAME%`, and the lines of a heredoc are commands of their own to the rule that matches them
+// (testing/circle-approval.ts). Nothing is declared that no command or role needs, and nothing that runs is left out.
+test('meta declares exactly the commands and tools the flow and its subagents run, so that a member who approves the workflow once is not asked call by call', async () => {
+  const literal = SOURCE.slice('export const meta = '.length, SOURCE.indexOf('\n}\n') + 2);
+  const { commands, tools } = new Function('return ' + literal)() as { commands: string[]; tools: string[] };
+  assert.ok(commands.length > 0 && tools.length > 0);
+  assert.deepEqual(commands, [...new Set(commands)], 'no pattern twice');
+
+  // The commands of the script: the ones a compile of three device rounds runs, and one of each kind that compile-flow.commands.json declares.
+  const world = await makeWorld(failFirstTwo);
+  assert.equal((await world.run(startArgs())).status, 'done');
+  const render = (spec: (typeof COMMANDS_DECL.commands)[number]): string => {
+    const skill = spec.tool.startsWith('recompose/') ? 'recompose' : 'case-compile';
+    const words = [...(spec.subcommand === null ? [] : [spec.subcommand]), ...Object.entries(spec.options).flatMap(([name, value]) => ['--' + name, value.startsWith('%') ? value : "'" + value + "'"])];
+    return "node '" + SKILL.replace(/[^/]+$/, skill) + '/' + spec.tool.replace(/^[^/]+\//, '') + "' " + words.join(' ') + (spec.stdin.length ? " <<'EOF'\n" + spec.stdin.join('\n') + '\nEOF' : '');
+  };
+  const declared = COMMANDS_DECL.commands.map(render);
+  // The commands of the subagents: those the task file of each role gives them, as the code that writes it says them.
+  const asked = SUBAGENT_ROLES.filter((role) => role.tools.includes('execute')).flatMap((role) => [...renderTaskBrief({ role, caseRef: 'case-101', briefPath: 'briefs/01.md', outPath: 'out.json', skillDir: SKILL, scopeText: '范围', frozenRunDir: 'plan-run' }).matchAll(/`(node '[^`]+)`/g)].map((found) => found[1]!));
+  assert.deepEqual(asked.map((command) => /\/tools\/([a-z-]+\.ts)/.exec(command)![1]).sort(), ['check-plan.ts', 'check-plan.ts', 'check-record.ts', 'cmd-lookup.ts', 'cmd-lookup.ts', 'contract-lookup.ts'], 'the four checks and look-ups the task files of the three roles give');
+  const samples = [...world.commands, ...declared, ...asked];
+  for (const command of samples) assert.ok(commandApproved(command, commands), command);
+  for (const [n, pattern] of commands.entries()) {
+    const others = commands.filter((_, other) => other !== n);
+    assert.ok(samples.some((command) => !commandApproved(command, others)), `nothing the flow or its subagents run needs ${pattern}`);
+  }
+  // Nothing else is covered, and a command with another command after it is not covered by what the first one is.
+  for (const command of ['rm -rf out', "node '/x/tools/unknown.ts' a", "node '/x/tools/pipeline.ts' evil --state s", "node -e 'process.exit()'", 'curl http://192.0.2.1/', "node '/x/tools/check-plan.ts' --brief b", declared[0] + '; rm -rf out', declared[0] + ' && curl http://192.0.2.1/', "node '/x/tools/pipeline.ts' position --state s | tee out"]) assert.ok(!commandApproved(command, commands), command);
+
+  // The file tools the subagents work with are the ones the roles list, execute apart: its commands are the ones above, and all of execute is not declared.
+  assert.deepEqual([...tools].sort(), [...new Set(SUBAGENT_ROLES.flatMap((role) => role.tools).filter((tool) => tool !== 'execute'))].sort());
+  assert.ok(!tools.includes('execute') && !commands.includes('*'));
 });
