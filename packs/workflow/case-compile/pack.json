@@ -69,8 +69,8 @@
   "files": [
     {
       "path": "SKILL.md",
-      "sha256": "5f270f77682d0a94998165ef549c6617875e3b2d82ca6264ed6c879f9bc02977",
-      "size": 9526
+      "sha256": "17ff422e16645366f116566706900263946a4400467e0adad7e39ed2c825fe5f",
+      "size": 10368
     },
     {
       "path": "agents/compile-recomposer.md",
@@ -1234,8 +1234,8 @@
     },
     {
       "path": "tools/open-compile.ts",
-      "sha256": "6b355aad4e822d549dc4d15d35062888f460ee6539e5ce877398d7bb7089221c",
-      "size": 57789
+      "sha256": "2e355536704925e0593ee8ddb6fd86bb00701dee7c0578a887464f4d8ab955d1",
+      "size": 61109
     },
     {
       "path": "tools/open-merge.cli.json",
