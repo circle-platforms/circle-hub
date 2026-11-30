@@ -161,6 +161,20 @@ test('workflow: the subject names an input slot; slots and parameters are unique
   assert.ok(!WorkflowFile.safeParse({ ...workflow, projection: { module: '../project.ts' } }).success);
 });
 
+test('workflow: the word its items are called is one short word, and a workflow may declare none', () => {
+  const workflow = {
+    schema: 'workflow@1',
+    inputs: [{ slot: 'subject', role: 'subject', description: 'The mind map', accepts: ['application/json'], required: true, many: false }],
+    parameters: [],
+    product: { catalogs: [] },
+    subject: 'subject',
+    projection: { module: 'functions/project.ts' },
+  };
+  assert.ok(WorkflowFile.safeParse(workflow).success, 'declaring none is the default: the Hub says 条目');
+  for (const label of ['原始用例', '测试环境', 'case', 'x'.repeat(20)]) assert.ok(WorkflowFile.safeParse({ ...workflow, item_label: label }).success, label);
+  for (const label of ['', 'x'.repeat(21), '原始 用例', '原始用例：', '用例，', '（用例）', 'a\nb', 7, null]) assert.ok(!WorkflowFile.safeParse({ ...workflow, item_label: label }).success, JSON.stringify(label));
+});
+
 test('projection and expected-source functions exchange parsed models and external ids', () => {
   const context = { product: 'widget', names: ['Widget', 'Gadget'], line: '1.2', build: 'Rel_1_2_3', root: sha, parameters: {}, groups: [] };
   const input = { inputs: [{ slot: 'subject', external: 'agile:mindmap:90001', sha256: sha, media_type: 'application/json', parser: 'kityminder@1', model: { root: {} }, meta: { title: 't', ancestors: ['a', 'b'] } }], parameters: {}, context };

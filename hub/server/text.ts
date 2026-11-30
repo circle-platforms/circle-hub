@@ -10,7 +10,7 @@ import { Submission } from '../../contracts/src/submission.ts';
 import { StartRunInput, type GetNodesOutput, type ListTaskPacksOutput, type ResolveReferenceOutput, type StartRunOutput, type SubmitResultOutput, type UploadFileOutput } from '../../contracts/src/tools.ts';
 import { DeliveryCounts, StoredValidationResult, StoredPartitionItem, DeliveryDispositions, ValidationResult, deliveryCountsOf, isUnknownVerdict, type ItemResult, type RequirementResult } from '../../contracts/src/validation.ts';
 import { oneLine, type Entry, type Omission } from './budget.ts';
-import { MODEL_LABELS, NOT_APPLICABLE, coverageText, terminalLabel, terminalSymbol, userClaimText, userVerdict, userReason, userNextStep, USER_DECIDER, USER_REASON, type Labels, type LayerTerminal } from './claims.ts';
+import { DEFAULT_ITEM_LABEL, MODEL_LABELS, NOT_APPLICABLE, coverageText, terminalLabel, terminalSymbol, userClaimText, userVerdict, userReason, userNextStep, USER_DECIDER, USER_REASON, type Labels, type LayerTerminal } from './claims.ts';
 import { callErrorFact, callErrorNext } from './call-error-category.ts';
 import { SOURCE_UNKNOWN_CODES, callErrorCategoryOf, errorPresentationOf } from './error-reasons.ts';
 import { fixByRole, proseByRole, type CallerRole } from './fix-by-role.ts';
@@ -18,6 +18,7 @@ import { packListHead } from './pack-words.ts';
 import { isEscalatedError } from './refusal-escalate.ts';
 import { UNAVAILABLE_MESSAGE } from '../refs/api.ts';
 import { toolLocalMinute } from '../telemetry/api.ts';
+import { memberProse } from './member-prose.ts';
 
 type ListOut = z.infer<typeof ListTaskPacksOutput>;
 type UploadOut = z.infer<typeof UploadFileOutput>;
@@ -54,6 +55,20 @@ export interface TextContext {
   searchQuery?: { search: string; scope: string };
   nodeContext?: { version?: string };
   caller?: { role: CallerRole; name?: string };
+  /** What the workflow of the run calls its items (workflow.json item_label); absent: the model's word 条目. */
+  itemLabel?: string;
+}
+
+/** How an answer speaks of the run it is about: the word for one of its items and what a reader may see of a generated sentence. */
+interface Voice {
+  /** What the run's workflow calls one of its items (workflow.json item_label), else the model's word 条目. */
+  word: string;
+  /** A generated sentence as its reader may see it: an administrator reads it whole, a member without the Hub's identifiers. */
+  say: (text: string) => string;
+}
+
+function voiceOf(context: TextContext): Voice {
+  return { word: context.itemLabel ?? DEFAULT_ITEM_LABEL, say: callerRole(context) === 'admin' ? (text) => text : memberProse };
 }
 
 function callerRole(context: TextContext): CallerRole {
@@ -165,9 +180,14 @@ export function errorLine(e: ProtocolError): string {
   return parts.join('；');
 }
 
-/** One claim on one line: its fields in DISPLAY_ORDER, as label：text. */
-export function claimLine(claim: Claim): string {
-  return userClaimText(claim);
+/** One claim on one line: its fields in DISPLAY_ORDER, as label：text. `item` is what the run's workflow calls its items. */
+export function claimLine(claim: Claim, item: string = DEFAULT_ITEM_LABEL): string {
+  return userClaimText(claim, item);
+}
+
+/** One claim as a sentence for the reader of this answer: the statement without identifiers a member may not see. */
+function claimFor(claim: Claim, voice: Voice): string {
+  return userClaimText({ ...claim, statement: { ...claim.statement, text: voice.say(claim.statement.text) } }, voice.word);
 }
 
 /** The reasons of the items a partition holds with a reason (held back, incomplete), counted in order of first use: （模型声明跳过 47，提交未覆盖 3）; nothing when none carries one. */
@@ -295,6 +315,7 @@ function submitErrorBlocks(
 ): string[] {
   const role = callerRole(context);
   const account = callerName(context);
+  const voice = voiceOf(context);
   type Row = { error: ProtocolError; fact: string; category: string | null; fix: string | undefined; escalated: boolean };
   const groups = new Map<string, { label: string; rows: Row[]; rounds?: number }>();
 
@@ -313,10 +334,10 @@ function submitErrorBlocks(
     const factCore = !missingRecord && category !== null && D3_FACT_REWRITE.has(error.code) && original === undefined
       ? callErrorFact(error.code, error.message)
       : message;
-    const labelled = original === undefined ? factCore : `${caseName(original, original.label)}，${factCore}`;
+    const labelled = original === undefined ? factCore : `${caseName(original, original.label, voice)}，${factCore}`;
     const key = error.item ?? `\0${error.path ?? ''}\0${error.code}\0${error.message}`;
     const group = groups.get(key) ?? {
-      label: original ? caseName(original, original.label) : '',
+      label: original ? caseName(original, original.label, voice) : '',
       rows: [],
       rounds: undefined,
     };
@@ -331,9 +352,9 @@ function submitErrorBlocks(
         : (fix ?? '缺少来源声明的下一步处理资料');
     group.rows.push({
       error,
-      fact: labelled,
+      fact: voice.say(labelled),
       category,
-      fix: resolvedFix,
+      fix: resolvedFix === undefined ? undefined : voice.say(resolvedFix),
       escalated,
     });
     if (error.rounds_left !== undefined) {
@@ -389,27 +410,29 @@ function errorText(v: { errors: ProtocolError[]; trace: string }, context: TextC
   const account = callerName(context);
   const allUnknown = v.errors.length > 0 && v.errors.every(unknownError);
   const lead = allUnknown ? '资料尚未取得。' : null;
+  const voice = voiceOf(context);
   const lines = v.errors.map((error): CallErrorParts | string => {
     const escalated = isEscalatedError(error);
     const registrationRead = error.code === 'SOURCE_READ_FAILED' && error.path === '/booking/run';
-    const fix = escalated || registrationRead ? error.fix : fixByRole(error.code, role, error.fix, account);
+    const said = (text: string | undefined): string | undefined => (text === undefined ? undefined : voice.say(text));
+    const fix = said(escalated || registrationRead ? error.fix : fixByRole(error.code, role, error.fix, account));
     const presentation = errorPresentationOf(error.code);
     if (presentation.kind === 'unavailable') {
-      return conclusionErrorLine(error, error.message, fix);
+      return conclusionErrorLine(error, voice.say(error.message), fix);
     }
     const category = callErrorCategoryOf(error.code);
     if (category !== null) {
-      const fact = D3_FACT_REWRITE.has(error.code)
+      const fact = voice.say(D3_FACT_REWRITE.has(error.code)
         ? callErrorFact(error.code, error.message)
-        : error.message.replace(CATEGORY_HEAD, '');
+        : error.message.replace(CATEGORY_HEAD, ''));
       const next = escalated
         ? fix
         : D3_FACT_REWRITE.has(error.code)
-          ? callErrorNext(error.code, role, fix, error.message, account, error.path)
+          ? said(callErrorNext(error.code, role, fix, error.message, account, error.path))
           : (fix ?? '由使用者核对输入资料');
       return callErrorParts(category, fact, next, error.rounds_left);
     }
-    return conclusionErrorLine(error, error.message, fix);
+    return conclusionErrorLine(error, voice.say(error.message), fix);
   });
   return [lead, ...callErrorLines(lines)].filter((part): part is string => part !== null && part.length > 0).join('\n');
 }
@@ -622,8 +645,9 @@ function itemSummary(item: ItemProjection): string {
   return item.summary || '等待核对';
 }
 
-function caseName(item: ItemProjection | undefined, label: string): string {
-  if (item && isRecord(item.fields.review_counts)) return label;
+/** How an answer names one item: what its workflow calls items, then the case number and title when it has them, else its label. */
+function caseName(item: ItemProjection | undefined, label: string, voice: Voice): string {
+  if (item && isRecord(item.fields.review_counts)) return voice.say(label);
   const id = item?.fields.autoid ?? item?.fields.case_id;
   const titled = item?.fields.title;
   const title = typeof titled === 'string' && titled.length > 0
@@ -631,14 +655,15 @@ function caseName(item: ItemProjection | undefined, label: string): string {
     : item?.fields.case_id !== undefined && item.fields.title === undefined
       ? '标题未知'
       : label;
-  return `原始用例 ${typeof id === 'string' || typeof id === 'number' ? `${id} ` : ''}${title}`;
+  return voice.say(`${voice.word} ${typeof id === 'string' || typeof id === 'number' ? `${id} ` : ''}${title}`);
 }
 
 function conclusionStatements(texts: readonly string[]): string[] {
   return [...new Set(texts.filter((text) => text.length > 0))];
 }
 
-function itemConclusion(item: ItemResult, original: ItemProjection | undefined, dispatchRunning = false): string {
+function itemConclusion(item: ItemResult, original: ItemProjection | undefined, voice: Voice, dispatchRunning = false): string {
+  const word = voice.word;
   const pending = item.requirements.some(requirement => requirement.status === 'pending' || requirement.unsatisfied_reason === 'independence_unknown');
   const wrong = item.requirements.filter(requirement => requirement.status === 'unsatisfied' && requirement.unsatisfied_reason === 'outcome_mismatch');
   const claims = item.requirements.flatMap(requirement => requirement.claims);
@@ -659,7 +684,7 @@ function itemConclusion(item: ItemResult, original: ItemProjection | undefined, 
     return [...fromLayers, ...fromClaims];
   }).filter((text) => text.length > 0))];
   const inFlight = unknown && !partial && dispatchRunning && layers.length > 0 && layers.every((layer) => layer.layer === 'dynamic');
-  const statement = determined
+  const statement = voice.say(determined
     ? conclusionStatements([
       ...wrong.map((requirement) => messageOf(requirement)).filter((text): text is string => Boolean(text)),
       ...gapFacts,
@@ -668,9 +693,9 @@ function itemConclusion(item: ItemResult, original: ItemProjection | undefined, 
       ? '上机验证还在进行，还没有设备输出'
       : unknown
         ? (gapFacts.length > 0 ? gapFacts.join('；') : '还没有确认结论')
-        : conclusionStatements(claims.map(claim => claim.statement.text)).join('；') || '已按要求核对';
+        : conclusionStatements(claims.map(claim => claim.statement.text)).join('；') || '已按要求核对');
   const statedNext = statement.includes('下一步');
-  const parts = [`${caseName(original, item.label)}：${statement}`, `状态${status}`];
+  const parts = [`${caseName(original, item.label, voice)}：${statement}`, `状态${status}`];
   if (judgment !== null) parts.push(`判断${judgment}`);
   if (inFlight) {
     parts.push('下一步由模型在上机验证结束后读取设备输出');
@@ -680,39 +705,41 @@ function itemConclusion(item: ItemResult, original: ItemProjection | undefined, 
   } else if (unknown) {
     parts.push(`原因${partial ? USER_REASON.data_gap : [...new Set(layers.map(userReason))].join('、') || USER_REASON.unattributed}`);
     if (!statedNext) {
-      const exits = layers.filter((layer) => layer.exit !== undefined).map(userNextStep);
+      const exits = layers.filter((layer) => layer.exit !== undefined).map((layer) => userNextStep(layer, word));
       const next = exits.length > 0 ? exits : [
-        partial ? '使用者补齐资料后重新交给 Hub 检查' : userNextStep({}),
+        partial ? '使用者补齐资料后重新交给 Hub 检查' : userNextStep({}, word),
       ];
       parts.push(`下一步${conclusionStatements(next).join('；')}`);
     }
   }
   const quotes = [...new Set(claims.flatMap(claim => claim.resolutions?.filter(value => !value.references.includes(value.text)).map(value => value.text) ?? []))].filter((text) => !statement.includes(text));
   if (quotes.length) parts.push(`证据${quotes.join('；')}`);
-  if (item.replaced_criteria?.length) parts.push(...item.replaced_criteria.map(change => `原始用例的要求由${change.old}改为${change.new}`));
+  if (item.replaced_criteria?.length) parts.push(...item.replaced_criteria.map(change => `${word}的要求由${change.old}改为${change.new}`));
   parts.push(`决定者${[...new Set(claims.map(claim => USER_DECIDER[claim.warrant.producer]))].join('、') || USER_DECIDER.function}`);
   return parts.join('；');
 }
 
-function resultConclusions(result: ValidationResult, originals: readonly ItemProjection[] = [], dispatchRunning = false): string[] {
+function resultConclusions(result: ValidationResult, originals: readonly ItemProjection[], voice: Voice, dispatchRunning = false): string[] {
   const items = new Map(originals.map(item => [item.id, item]));
-  const conclusions = itemsOf(result.partitions).map(({ item }) => itemConclusion(item, items.get(item.item), dispatchRunning));
-  return result.acceptance === 'accepted' && conclusions.length === 0 ? ['没有需要核对的原始用例。'] : conclusions;
+  const conclusions = itemsOf(result.partitions).map(({ item }) => itemConclusion(item, items.get(item.item), voice, dispatchRunning));
+  return result.acceptance === 'accepted' && conclusions.length === 0 ? [`没有需要核对的${voice.word}。`] : conclusions;
 }
 
 function startText(v: StartOut, context: TextContext): string {
   if (v.call_result === 'error' || v.run === undefined) return errorText(v, context);
-  if (context.done !== undefined && context.done.length > 0) return context.done.join('\n');
+  const voice = voiceOf(context);
+  if (context.done !== undefined && context.done.length > 0) return context.done.map(voice.say).join('\n');
   const run = v.run;
-  const lines = [run.build === undefined ? '资料已读取。' : `资料已读取，本次核对采用构建 ${run.build}。`, ...(context.notices ?? [])];
-  if (context.production !== undefined && context.production !== null) lines.push(...resultConclusions(context.production, run.items), ...context.production.cross_item.map(claimLine));
-  else lines.push(...run.items.map(item => `${caseName(item, item.label)}，${itemSummary(item)}；状态未知；原因缺资料；下一步由模型按说明核对原始用例；决定者程序`));
-  for (const source of run.sources) if (source.coverage?.complete === false) lines.push('原始用例或资料尚未读全；状态未知；原因缺资料；下一步由使用者补齐资料。');
-  for (const gap of context.unavailable ?? []) lines.push(`状态未知；原因缺资料；下一步由使用者提供可读取的${gap.role === 'subject' ? '原始用例' : '资料'}。`);
+  const word = voice.word;
+  const lines = [run.build === undefined ? '资料已读取。' : `资料已读取，本次核对采用构建 ${run.build}。`, ...(context.notices ?? []).map(voice.say)];
+  if (context.production !== undefined && context.production !== null) lines.push(...resultConclusions(context.production, run.items, voice), ...context.production.cross_item.map(claim => claimFor(claim, voice)));
+  else lines.push(...run.items.map(item => `${caseName(item, item.label, voice)}，${voice.say(itemSummary(item))}；状态未知；原因缺资料；下一步由模型按说明核对${word}；决定者程序`));
+  for (const source of run.sources) if (source.coverage?.complete === false) lines.push(`${word}或资料尚未读全；状态未知；原因缺资料；下一步由使用者补齐资料。`);
+  for (const gap of context.unavailable ?? []) lines.push(`状态未知；原因缺资料；下一步由使用者提供可读取的${gap.role === 'subject' ? word : '资料'}。`);
   for (const change of run.criterion_changes ?? []) {
     const item = run.items.find(item => item.id === change.item);
     const state = change.superseded_by ? '已有新的修改意见' : change.accepted === true ? '修改意见已确认' : change.accepted === false ? `修改意见未确认，${change.reason}` : change.expired ? '修改意见已过期' : '修改意见尚未确认';
-    lines.push(`${caseName(item, item?.label ?? '')}，${change.assertion}；${state}；状态${change.accepted === true ? '已确认' : '未确认'}；下一步${change.next_action}；决定者使用者`);
+    lines.push(`${caseName(item, item?.label ?? '', voice)}，${change.assertion}；${state}；状态${change.accepted === true ? '已确认' : '未确认'}；下一步${change.next_action}；决定者使用者`);
   }
   for (const observation of run.device_observations ?? []) {
     const data = observation.statement.data;
@@ -722,17 +749,17 @@ function startText(v: StartOut, context: TextContext): string {
     }
     if (typeof data?.label === 'string') {
       const text = `测试环境 ${data.label}，${typeof data.build === 'string' ? `构建 ${data.build}` : '构建未知'}${observation.qualifier.collected_at ? `，读取时间 ${toolLocalMinute(observation.qualifier.collected_at)}` : ''}`;
-      lines.push(claimLine({ ...observation, statement: { ...observation.statement, text } }));
-    } else lines.push(claimLine(observation));
+      lines.push(claimFor({ ...observation, statement: { ...observation.statement, text } }, voice));
+    } else lines.push(claimFor(observation, voice));
   }
   if (run.device_help?.length || run.device_reads?.length) lines.push('设备输出仅供参考，不能作为原始用例的期望依据。');
   for (const claim of run.device_help ?? []) {
-    lines.push(claimLine(claim));
+    lines.push(claimFor(claim, voice));
     const words = claim.statement.data?.help;
     if (typeof words === 'string') lines.push('设备输出', ...words.split(/\r\n|\r|\n/).map(visibly));
   }
   for (const claim of run.device_reads ?? []) {
-    lines.push(claimLine(claim));
+    lines.push(claimFor(claim, voice));
     const words = claim.statement.data?.output;
     if (typeof words === 'string') lines.push('设备输出', ...words.split(/\r\n|\r|\n/).map(visibly));
   }
@@ -823,6 +850,7 @@ function supplementLines(supplements: NonNullable<NodesOut['supplements']>): str
 
 function nodesText(v: NodesOut, context: TextContext): string {
   if (v.call_result === 'error') return errorText(v, context);
+  const voice = voiceOf(context);
   if (v.skill_file) return v.skill_file.text;
   if (v.observability) return observationText(v.observability);
   if (v.memory_document) return `${v.memory_document.title}\n${MEMORY_NOTE}\n${v.memory_document.markdown}`;
@@ -835,11 +863,11 @@ function nodesText(v: NodesOut, context: TextContext): string {
     const head = context.searchQuery
       ? `用关键词「${context.searchQuery.search}」检索过${scopeLabel}，找到 ${v.matches.length} 份相关资料，仅作参考。`
       : `找到 ${v.matches.length} 份相关资料，仅作参考。`;
-    return [head, ...v.matches.map(hit => hit.statement), ...(v.warnings ?? []).map(warning => `${warning.message}；下一步${warning.fix ?? '使用者核对资料'}`)].join('\n');
+    return [head, ...v.matches.map(hit => hit.statement), ...(v.warnings ?? []).map(warning => voice.say(`${warning.message}；下一步${warning.fix ?? '使用者核对资料'}`))].join('\n');
   }
   if (v.call_status) {
     const status = v.call_status;
-    return [`正在处理 ${status.active_total} 次，已结束 ${status.completed.length} 次。`, ...(status.active.map(call => `开始时间 ${toolLocalMinute(call.started_at)}`)), ...(status.missing ? [`状态未知；原因缺资料；${status.missing}`] : []), `下一步${status.next_action}`].join('\n');
+    return [`正在处理 ${status.active_total} 次，已结束 ${status.completed.length} 次。`, ...(status.active.map(call => `开始时间 ${toolLocalMinute(call.started_at)}`)), ...(status.missing ? [voice.say(`状态未知；原因缺资料；${status.missing}`)] : []), voice.say(`下一步${status.next_action}`)].join('\n');
   }
   if (v.content !== undefined) {
     const content = v.content, status = content.structure?.entry_status;
@@ -866,25 +894,27 @@ function insidePair(text: string, at: number): boolean {
 }
 
 function contentText(c: Content, _trace: string, context: TextContext): string {
+  const voice = voiceOf(context);
   if (c.text === undefined) {
     if (c.read_tier === 'retain_only') {
-      return `${c.note ? `${c.note}；` : ''}原文尚未读出；状态未知；原因缺资料；下一步：这份来源只保留，不会放开；需要其中的内容时，按原对象重新读取，得到一份可读的新记录。`;
+      return `${c.note ? `${voice.say(c.note)}；` : ''}原文尚未读出；状态未知；原因缺资料；下一步：这份来源只保留，不会放开；需要其中的内容时，按原对象重新读取，得到一份可读的新记录。`;
     }
-    return `${c.note ? `${c.note}；` : ''}${proseByRole(callerRole(context), 'content_unread')}`;
+    return `${c.note ? `${voice.say(c.note)}；` : ''}${proseByRole(callerRole(context), 'content_unread')}`;
   }
   if (c.reference.startsWith('rec:')) {
+    const word = voice.word;
     let value: unknown;
     try { value = JSON.parse(c.text); } catch { return c.text; }
     if (typeof value === 'string') return value;
     const result = StoredValidationResult.safeParse(value);
-    if (result.success) return [...resultConclusions(result.data, context.items), ...result.data.cross_item.map(claimLine)].join('\n');
+    if (result.success) return [...resultConclusions(result.data, context.items ?? [], voice), ...result.data.cross_item.map(claim => claimFor(claim, voice))].join('\n');
     const shape = z.union(DELIVERY_DISPOSITION.map(partition => StoredPartitionItem[partition]));
     const item = shape.safeParse(value);
-    if (item.success) return itemConclusion(item.data, context.items?.find(original => original.id === item.data.item));
+    if (item.success) return itemConclusion(item.data, context.items?.find(original => original.id === item.data.item), voice);
     const items = shape.array().safeParse(value);
-    if (items.success) return items.data.length ? items.data.map(item => itemConclusion(item, context.items?.find(original => original.id === item.item))).join('\n') : '没有原始用例。';
+    if (items.success) return items.data.length ? items.data.map(item => itemConclusion(item, context.items?.find(original => original.id === item.item), voice)).join('\n') : `没有${word}。`;
     const originals = ItemProjection.array().safeParse(value);
-    if (originals.success) return originals.data.length ? originals.data.map(item => caseName(item, item.label)).join('\n') : '没有原始用例。';
+    if (originals.success) return originals.data.length ? originals.data.map(item => caseName(item, item.label, voice)).join('\n') : `没有${word}。`;
     return '资料已读取，完整内容在机器可读答复中。';
   }
   const lines = c.text.split('\n');
@@ -985,22 +1015,23 @@ function submitLead(v: Pick<SubmitOut, 'acceptance' | 'step_name'>): string {
 }
 
 function submitText(v: SubmitOut, context: TextContext): string {
+  const voice = voiceOf(context);
   const notes: readonly DispatchNote[] = v.dispatch ?? [];
   const lines = [submitLead(v)];
   const represented = new Set(v.acceptance === 'accepted' && v.result !== undefined ? itemsOf(v.result.partitions).map(({ item }) => item.item) : []);
   if (v.acceptance === 'accepted' && v.result !== undefined) {
-    lines.push(...resultConclusions(v.result, context.items, notes.some((note) => note.ended === null)));
-    lines.push(...v.result.cross_item.map(claimLine));
+    lines.push(...resultConclusions(v.result, context.items ?? [], voice, notes.some((note) => note.ended === null)));
+    lines.push(...v.result.cross_item.map(claim => claimFor(claim, voice)));
   }
   if (v.result?.contributions) {
     const saved = v.result.contributions;
     lines.push(`资料已保存 ${saved.stored.length} 条，未保存 ${saved.not_stored.length} 条。`);
     for (const rejected of saved.not_stored) {
       const original = context.items?.find(item => item.id === rejected.item);
-      lines.push(`${original ? caseName(original, original.label) : '资料未保存'}，${rejected.reason}；状态已确认；判断错误；原因缺资料；下一步由使用者补齐资料。`);
+      lines.push(`${original ? caseName(original, original.label, voice) : '资料未保存'}，${voice.say(rejected.reason)}；状态已确认；判断错误；原因缺资料；下一步由使用者补齐资料。`);
     }
   }
-  lines.push(...sayOnce(notes.map(dispatchNoteLine)));
+  lines.push(...sayOnce(notes.map((note) => voice.say(dispatchNoteLine(note)))));
   lines.push(...submitErrorBlocks(v.errors, context, represented));
   return lines.join('\n');
 }

@@ -262,6 +262,13 @@
       "pattern": "^[a-z][a-z0-9_]*$",
       "description": "the input slot that holds the judged source"
     },
+    "item_label": {
+      "description": "what members call one item of this workflow in the Hub’s answers, for example 原始用例 or 测试环境; absent: 条目, the model’s own word (W01). Core code names no workflow term, so a workflow whose items are named things says it here",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 20,
+      "pattern": "^[^\\s\\u0000-\\u001f\\u007f：；，。（）()]+$"
+    },
     "projection": {
       "type": "object",
       "properties": {

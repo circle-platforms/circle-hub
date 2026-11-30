@@ -64,6 +64,8 @@ export interface FakePack {
   expectedSources?: boolean;
   /** The workflow declares a hub_template effect row, so an accepted submit_result can make the Hub dispatch (decision 105). */
   hubTemplate?: boolean;
+  /** What the workflow calls its items (workflow.json item_label); absent: the Hub says 条目. */
+  itemLabel?: string;
 }
 
 const REQUIREMENTS: PackSummary['requirements'] = [
@@ -75,7 +77,7 @@ const REQUIREMENTS: PackSummary['requirements'] = [
  * A synthetic workflow pack with one subject input slot that accepts `accepts`. `factsOnly`: its requirements are facts
  * only, so the fake run service computes its result at start_run (a production run).
  */
-export function fakeWorkflowPack(id: string, title: string, accepts: string[], options: { expectedSources?: boolean; factsOnly?: boolean; hubTemplate?: boolean } = {}): FakePack {
+export function fakeWorkflowPack(id: string, title: string, accepts: string[], options: { expectedSources?: boolean; factsOnly?: boolean; hubTemplate?: boolean; itemLabel?: string } = {}): FakePack {
   const version = '1.0.0';
   return {
     id,
@@ -87,6 +89,7 @@ export function fakeWorkflowPack(id: string, title: string, accepts: string[], o
     owner: null,
     ...(options.expectedSources ? { expectedSources: true } : {}),
     ...(options.hubTemplate ? { hubTemplate: true } : {}),
+    ...(options.itemLabel === undefined ? {} : { itemLabel: options.itemLabel }),
     summary: {
       pack: `${id}@${version}`,
       id,
@@ -106,8 +109,8 @@ export function fakeWorkflowPack(id: string, title: string, accepts: string[], o
 /** The synthetic packs: a workflow pack that reads an external system, one that takes uploads only, a product and a system pack. */
 export function defaultPacks(): FakePack[] {
   return [
-    fakeWorkflowPack('review', '合成评审', ['application/json', 'tracker:document']),
-    fakeWorkflowPack('local-review', '合成本地评审', ['application/json', 'text/markdown']),
+    fakeWorkflowPack('review', '合成评审', ['application/json', 'tracker:document'], { itemLabel: '原始用例' }),
+    fakeWorkflowPack('local-review', '合成本地评审', ['application/json', 'text/markdown'], { itemLabel: '原始用例' }),
     { id: PRODUCT.id, version: '1.0.0', kind: 'product', title: PRODUCT.title, description: '合成产品包', digest: sha('pack:line-a@1.0.0'), owner: null, summary: null },
     { id: 'tracker-system', version: '1.0.0', kind: 'system', title: '合成跟踪系统', description: '合成系统包', digest: sha('pack:tracker-system@1.0.0'), owner: null, summary: null },
   ];
@@ -208,6 +211,7 @@ function loaded(pack: FakePack): LoadedWorkflow {
     parameters: [],
     product: { id: PRODUCT.id, catalogs: [] },
     subject: 'subject',
+    ...(pack.itemLabel === undefined ? {} : { item_label: pack.itemLabel }),
     projection: { module: 'functions/project.ts' },
     ...(pack.expectedSources ? { expected_sources: { module: 'functions/expected.ts' } } : {}),
   };
