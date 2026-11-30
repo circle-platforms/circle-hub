@@ -697,6 +697,13 @@ export const WorkflowInput = z.strictObject({
 });
 export type WorkflowInput = z.infer<typeof WorkflowInput>;
 
+/**
+ * The word a workflow gives its items in the answers members read (W01 calls them 条目): one short word, no spaces, controls
+ * or sentence marks, because the Hub sets it inside sentences and in front of a name or a number.
+ */
+export const ItemLabel = z.string().min(1).max(20).regex(/^[^\s\u0000-\u001f\u007f：；，。（）()]+$/, 'one short word: no spaces, control characters or sentence marks');
+export type ItemLabel = z.infer<typeof ItemLabel>;
+
 export const WorkflowParameter = z.strictObject({
   name: Key,
   description: z.string().min(1),
@@ -726,6 +733,7 @@ export const WorkflowFile = z
       .optional()
       .describe('the run-context parts this workflow asks for beyond the defaults, for example builds: the knowledge base builds of the bound product, frozen with the run'),
     subject: Key.describe('the input slot that holds the judged source'),
+    item_label: ItemLabel.optional().describe('what members call one item of this workflow in the Hub\u2019s answers, for example 原始用例 or 测试环境; absent: 条目, the model\u2019s own word (W01). Core code names no workflow term, so a workflow whose items are named things says it here'),
     projection: PackFunctionRef.describe('ProjectionInput -> ProjectionOutput: the items of the run (W01)'),
     refresh: ItemRefreshRef.optional().describe('ItemRefreshInput -> ItemRefreshOutput: the per-item overlay item.late from the run results bound after the start (W06 R[7]), called once per evaluation and run export; required exactly when an input declares from_runs.after_start'),
     expected_sources: PackFunctionRef.optional().describe('ExpectedSourcesInput -> ExpectedSourcesOutput: external objects to bind as expected sources'),

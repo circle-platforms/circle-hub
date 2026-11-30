@@ -98,7 +98,7 @@ test('a record that holds both vocabularies, and one whose old word needs a fact
   for (const [name, row, problem] of [['mixed', mixed, 'mixed'], ['undecided', undecided, 'undecidable']] as const) {
     await assert.rejects(() => h.kit.store.get(row.digest), (error: unknown) => {
       assert.ok(error instanceof IntegrityError, name);
-      assert.equal(error.code, 'SOURCE_INTEGRITY_UNPROVEN');
+      assert.equal(error.code, 'RECORD_VOCABULARY_UNREADABLE', 'the code registered for this refusal, not the nearest one of model 97');
       assert.equal(error.detail.problem, problem);
       assert.equal(error.detail.digest, row.digest);
       assert.match(String(error.detail.record), /^rcd_/);

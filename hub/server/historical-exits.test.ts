@@ -10,7 +10,7 @@ test('historical result reads explicitly report unwritten exits without inventin
   for(const items of Object.values(old.partitions))for(const item of items)for(const r of item.requirements)for(const layer of r.layers){delete layer.exit;delete layer.missing;}
   const original=canonicalJson(old);
   const answer=GetNodesOutput.parse({call_result:'ok',errors:[],content:{reference:`rec:${'a'.repeat(64)}`,read_tier:'model_readable',readable:true,text:original},trace:TRACE});
-  const text=toolText('get_nodes',answer);
+  const text=toolText('get_nodes',answer,{itemLabel:'原始用例'});
   assert.match(text,/原始用例 未改动的用例：还没有确认结论；状态未知；原因缺资料；下一步使用者核对资料后重新交给 Hub 检查/);
   assert.doesNotMatch(text,/出口未写|缺失事实未写|usr_|2026-11-01/);
   assert.equal(answer.content?.text,original);
@@ -19,7 +19,7 @@ test('historical result reads explicitly report unwritten exits without inventin
 test('system delivery text identifies the reproducible system input instead of a user submission receipt',()=>{
   const result={...structuredClone(accepted),system_input:`rec:${'b'.repeat(64)}`};
   const answer=GetNodesOutput.parse({call_result:'ok',errors:[],content:{reference:`rec:${'a'.repeat(64)}`,read_tier:'model_readable',readable:true,text:canonicalJson(result)},trace:TRACE});
-  const text=toolText('get_nodes',answer);
+  const text=toolText('get_nodes',answer,{itemLabel:'原始用例'});
   const stored=JSON.parse(answer.content!.text!);
   assert.equal(stored.submission,result.submission);
   assert.equal(stored.system_input,result.system_input);

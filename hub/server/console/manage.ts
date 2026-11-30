@@ -207,6 +207,25 @@ export const ACTIONS: Record<string, Action> = {
   'executor-disable': { title: '停用执行器', back: RESOURCES, build: (form) => fromRegistration('executor-disable', form) },
   'executor-add': { title: '登记测试环境执行器', back: `${RESOURCES}?tab=environments`, active: 'connections', build: (form) => fromRegistration('executor-add', form) },
   'executor-update': { title: '更新测试环境执行器', back: `${RESOURCES}?tab=environments`, active: 'connections', build: (form) => fromRegistration('executor-update', form) },
+  // Only the input documents of the stored definition change (`executor documents`): the lines of the form are the
+  // `<slot>=<document>` words of the command and the slots to drop its `--remove`. The command refuses what does not hold.
+  'executor-documents': {
+    title: '更新执行器的输入槽文档',
+    back: `${RESOURCES}?tab=environments`,
+    active: 'connections',
+    build: (form) => {
+      const lines = (name: string, label: string): string[] => {
+        const found = form.get(name).split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+        for (const line of found) if (line.startsWith('-') || /[\u0000-\u001f\u007f]/.test(line) || line.length > 512) throw new FormError(`${label}的写法不对：${line.slice(0, 80)}`);
+        return found;
+      };
+      const documents = lines('documents', '输入槽文档');
+      for (const line of documents) if (line.indexOf('=') <= 0) throw new FormError(`输入槽文档每行写成 槽位=文档名：${line.slice(0, 80)}`);
+      const remove = lines('remove', '去掉的输入槽');
+      if (documents.length === 0 && remove.length === 0) throw new FormError('请写出要改的输入槽文档，或要去掉的输入槽');
+      return { argv: ['executor', 'documents', word(form, 'executor', '执行器'), ...documents, ...remove.map((slot) => flag('remove', slot))] };
+    },
+  },
   'executor-assign': {
     title: '分配测试环境',
     back: `${RESOURCES}?tab=environments`,

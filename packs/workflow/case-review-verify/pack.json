@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "case-review-verify",
-  "version": "1.1.15",
+  "version": "1.1.16",
   "kind": "workflow",
   "title": "测试脑图评审（独立复核）",
   "description": "按团队的复核方法（review-verifier）独立复核 case-review 的初评：逐条处置初评发现、用七个探针找遗漏、质疑等级，给出 PASS、PARTIAL 或 FAIL 和最终等级；只能由与初评不同的会话和模型完成",
@@ -263,8 +263,8 @@
     },
     {
       "path": "workflow.json",
-      "sha256": "1447025d1f9b5dc194d67a45d5be1e9b3607dd0b6fe58a2f80caef240990e403",
-      "size": 5217
+      "sha256": "0af964a4cd6f9fa185bb6fbe8f725b9b3f1a466f53eeab4f52324d389e662bc8",
+      "size": 5249
     }
   ]
 }

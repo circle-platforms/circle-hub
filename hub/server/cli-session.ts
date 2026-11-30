@@ -12,11 +12,16 @@ import { OPERATOR_TOKEN_VARIABLE, deploymentKeyService, fileOperatorTokens, take
 import { DEFAULT_ADMIN_NAME } from '../records/api.ts';
 import { terminalSafe } from './assemble/terminal.ts';
 import { CliError } from './errors.ts';
+import type { UpgradeOverrides } from './cli-upgrade.ts';
 
 export interface AdminCommandOptions {
   tokens?: (config: HubConfig, service: string) => OperatorTokenStore;
   readSecret?: (label: string) => Promise<string>;
   assembly?: AssemblyOptions;
+  /** What `upgrade` may be given in a test: the platform context, the deploy host, the running compiles, the last health check. */
+  upgrade?: UpgradeOverrides;
+  /** Tests only: how long the Hub waits for the bot host to answer the question who has a request queued or running; the limit of callBot when not given. */
+  botHostTimeoutMs?: number;
 }
 
 const USER_ID = /^usr_[0-9a-z]{26}$/;

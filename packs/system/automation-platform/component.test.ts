@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { labelOf } from '../../../contracts/generated/vocabulary.ts';
 import { LeaseService } from '../../../hub/leases/api.ts';
 import type { HostedComponent } from '../../../hub/ports.ts';
 import { Database, createPool, newId, type Principal } from '../../../hub/records/api.ts';
@@ -464,5 +465,239 @@ describe('what the component says of itself on the administrator\'s page of comp
     }
     await hub.records.principals.setDisabled(hub.admin, hub.colleague.id, true);
     await assert.rejects(component.facts!(hub.colleague), /disabled or gone/);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------- what a member is told of the environments he may use
+
+/** The minute a text names for an instant: the local time of the Hub, written as people write it. */
+const minuteOf = (iso: string): string => {
+  const at = new Date(iso);
+  const two = (n: number): string => String(n).padStart(2, '0');
+  return at.getFullYear() + '-' + two(at.getMonth() + 1) + '-' + two(at.getDate()) + ' ' + two(at.getHours()) + ':' + two(at.getMinutes());
+};
+/** The line of a listing that names an environment. */
+const lineOf = (text: string, bed: string): string => text.split('\n').find((line) => line.startsWith(bed + '：')) ?? '';
+/** Since when the leases hold an environment, as the Hub's leases say it: the earliest of its rows. */
+const heldSince = async (hub: { leases: LeaseService }, bed: string): Promise<string> =>
+  (await hub.leases.view('bed/', true)).entries.filter((row) => row.key.startsWith('bed/' + bed + '/')).map((row) => row.since).sort()[0]!;
+/** What says since when or for how long an environment is held: told to a member who may use it, never to one who may not. */
+const SINCE_OR_LENGTH = /自 .* 起|已持续|\d{4}-\d{2}-\d{2}|T\d\d:\d\d/;
+
+describe('what the text of bed/list says (a model that reads the text alone has to be able to answer)', () => {
+  const AVAILABLE = labelOf('environment_state', 'available');
+  const IN_USE = labelOf('environment_state', 'in_use');
+
+  test('one line for each environment he may use: its name, whether it is available or in use, who holds it and since when; his own booking is said to be his own, and no number or address is in it', async (t) => {
+    const hub = await launch(t);
+    const component = await hub.start();
+    for (const bed of ['bed-a', 'bed-b', 'bed-c']) assert.equal((await ask(component, hub.owner, 'bed/register', { inventory: inventory(bed) })).isError, false);
+    for (const bed of ['bed-b', 'bed-c']) assert.equal((await ask(component, hub.owner, 'bed/share', { bed_id: bed, target_kind: 'user', target_id: hub.colleague.id, op: 'grant' })).isError, false);
+    assert.equal((await ask(component, hub.colleague, 'bed/acquire', { bed_id: 'bed-b' })).isError, false);
+    assert.equal((await ask(component, hub.owner, 'bed/acquire', { bed_id: 'bed-c' })).isError, false);
+    const [sinceB, sinceC] = [await heldSince(hub, 'bed-b'), await heldSince(hub, 'bed-c')];
+
+    const owner = await ask(component, hub.owner, 'bed/list');
+    assert.equal(owner.isError, false, owner.text);
+    assert.equal(owner.text.split('\n')[0], '当前账户能用的测试环境共 3 套：');
+    assert.equal(lineOf(owner.text, 'bed-a'), 'bed-a：' + AVAILABLE + '，现在没有人占用');
+    assert.equal(lineOf(owner.text, 'bed-b'), 'bed-b：' + IN_USE + '，由 乙 占用，自 ' + minuteOf(sinceB) + ' 起');
+    assert.equal(lineOf(owner.text, 'bed-c'), 'bed-c：' + IN_USE + '，是当前账户自己预订的，自 ' + minuteOf(sinceC) + ' 起');
+    assert.doesNotMatch(owner.text, /run_|usr_|192\.0\.2\.|已列出授权可访问环境/);
+    assert.equal(owner.data.count, 3);
+
+    // The same environments, read by the colleague: what is his own booking is his, and what is not listed to him is not in the text.
+    const colleague = await ask(component, hub.colleague, 'bed/list');
+    assert.equal(colleague.text.split('\n')[0], '当前账户能用的测试环境共 2 套：');
+    assert.equal(lineOf(colleague.text, 'bed-b'), 'bed-b：' + IN_USE + '，是当前账户自己预订的，自 ' + minuteOf(sinceB) + ' 起');
+    assert.equal(lineOf(colleague.text, 'bed-c'), 'bed-c：' + IN_USE + '，由 甲 占用，自 ' + minuteOf(sinceC) + ' 起');
+    assert.equal(colleague.text.includes('bed-a'), false);
+
+    // Let go, it is available again.
+    assert.equal((await ask(component, hub.colleague, 'bed/release', { bed_id: 'bed-b' })).isError, false);
+    assert.equal(lineOf((await ask(component, hub.owner, 'bed/list')).text, 'bed-b'), 'bed-b：' + AVAILABLE + '，现在没有人占用');
+  });
+
+  test('a member who may use none is told so and what he can do; an administrator is told of all', async (t) => {
+    const hub = await launch(t);
+    const component = await hub.start();
+    await ask(component, hub.owner, 'bed/register', { inventory: inventory('bed-a') });
+    await ask(component, hub.owner, 'bed/register', { inventory: inventory('bed-b') });
+    const none = await ask(component, hub.outsider, 'bed/list');
+    assert.equal(none.isError, false, none.text);
+    assert.equal(none.data.count, 0);
+    assert.match(none.text, /^当前账户现在没有能用的测试环境。/);
+    assert.equal(none.text.includes('bed-'), false);
+    const everything = await ask(component, hub.admin, 'bed/list');
+    assert.equal(everything.text.split('\n')[0], '当前账户能用的测试环境共 2 套：');
+    assert.deepEqual(['bed-a', 'bed-b'].map((bed) => lineOf(everything.text, bed)), ['bed-a：' + AVAILABLE + '，现在没有人占用', 'bed-b：' + AVAILABLE + '，现在没有人占用']);
+  });
+
+  test('the tool says what its text holds', () => {
+    const tool = AUTOMATION_PLATFORM_TOOL_DEFINITIONS.find((one) => one.name === 'bed/list')!;
+    assert.match(tool.description, /text names each environment/);
+  });
+});
+
+describe('a member who already holds an environment', () => {
+  test('is handed that booking back by bed/acquire, in a later session too, and nothing is taken or done again; another member is refused and never given its number', async (t) => {
+    const hub = await launch(t);
+    let component = await hub.start();
+    await ask(component, hub.owner, 'bed/register', { inventory: inventory('bed-a') });
+    await ask(component, hub.owner, 'bed/share', { bed_id: 'bed-a', target_kind: 'user', target_id: hub.colleague.id, op: 'grant' });
+    const first = await ask(component, hub.owner, 'bed/acquire', { bed_id: 'bed-a' });
+    assert.equal(first.isError, false, first.text);
+    assert.equal(first.data.already_held, undefined);
+    const booking = String(first.data.booking_id);
+    const rows = (await hub.leases.view('bed/', true)).entries;
+    // A later session: another process over the same Hub, and the member asks for the environment he booked this morning.
+    component = await hub.start();
+    const again = await ask(component, hub.owner, 'bed/acquire', { bed_id: 'bed-a' });
+    assert.equal(again.isError, false, again.text);
+    assert.equal(again.data.booking_id, booking, 'his booking, with its number');
+    assert.equal(again.data.already_held, true);
+    assert.equal(again.text, '当前账户已经预订着环境 bed-a（预订号 ' + booking + '，自 ' + minuteOf(String(first.data.since)) + ' 起）：这次沿用这一份，没有再订。');
+    assert.deepEqual((await hub.leases.view('bed/', true)).entries, rows, 'the lease rows are what they were');
+    assert.deepEqual((await trail(hub.records, 'bed-a')).map((entry) => entry.action), ['register', 'share', 'acquire'], 'asking again is not something that was done');
+    // The colleague is told who holds it, not the number of a booking that is not his.
+    const refused = await ask(component, hub.colleague, 'bed/acquire', { bed_id: 'bed-a' });
+    assert.equal(refused.code, 'occupied');
+    assert.match(refused.text, /甲/);
+    assert.equal((refused.text + JSON.stringify(refused.data)).includes(booking), false);
+    // After he let it go it is a new booking.
+    assert.equal((await ask(component, hub.owner, 'bed/release', { bed_id: 'bed-a' })).isError, false);
+    const next = await ask(component, hub.owner, 'bed/acquire', { bed_id: 'bed-a' });
+    assert.equal(next.isError, false, next.text);
+    assert.notEqual(next.data.booking_id, booking);
+    assert.equal(next.data.already_held, undefined);
+  });
+
+  test('is handed back the booking he made through the test-bed workflow on the same devices, with the number of that booking', async (t) => {
+    const hub = await launch(t);
+    const component = await hub.start();
+    await ask(component, hub.owner, 'bed/register', { inventory: inventory('bed-a') });
+    const workflow = newId('run');
+    assert.equal((await hub.leases.acquire({ keys: ['bed/bed-a/client0', 'bed/bed-a/dut0'], prefix: 'bed/', holder: { user: hub.owner.id, run: workflow } })).ok, true);
+    const answer = await ask(component, hub.owner, 'bed/acquire', { bed_id: 'bed-a' });
+    assert.equal(answer.isError, false, answer.text);
+    assert.equal(answer.data.booking_id, workflow);
+    assert.equal(answer.data.already_held, true);
+    assert.ok(answer.text.includes(workflow), 'the number is said in the text');
+    assert.doesNotMatch(answer.text, /已被占用|force_release/);
+    assert.equal((await hub.leases.view('bed/', true)).entries.length, 2, 'no row was added');
+  });
+
+  test('is handed back the run that is the booking of an environment an executor covers: no second run is started', async (t) => {
+    const hub = await launch(t);
+    hub.booking.known.push({ environment: 'bed-a', executors: [{ id: 'exe_0123456789abcdefghjkmnpqrs', enabled: true }], owner: null, document: null, devices: [], assigned: { users: [], teams: [], everyone: false } });
+    const component = await hub.start();
+    assert.equal((await ask(component, hub.owner, 'bed/register', { inventory: inventory('bed-a') })).isError, false);
+    const first = await ask(component, hub.owner, 'bed/acquire', { bed_id: 'bed-a' });
+    assert.equal(first.isError, false, first.text);
+    const again = await ask(component, hub.owner, 'bed/acquire', { bed_id: 'bed-a' });
+    assert.equal(again.isError, false, again.text);
+    assert.equal(again.data.booking_id, first.data.booking_id);
+    assert.equal(again.data.already_held, true);
+    assert.deepEqual(hub.booking.started.map((run) => run.parameters.action), ['acquire'], 'one run was started, the booking itself');
+  });
+
+  test('is handed it back by bed/match too: the number and whether the environment fits are in own_bookings and in the text, free environments are counted as before, and nobody else is given the number', async (t) => {
+    const hub = await launch(t);
+    const component = await hub.start();
+    for (const bed of ['bed-a', 'bed-b']) {
+      await ask(component, hub.owner, 'bed/register', { inventory: inventory(bed) });
+      await ask(component, hub.owner, 'bed/share', { bed_id: bed, target_kind: 'user', target_id: hub.colleague.id, op: 'grant' });
+    }
+    const booked = await ask(component, hub.owner, 'bed/acquire', { bed_id: 'bed-a' });
+    assert.equal(booked.isError, false, booked.text);
+    const booking = String(booked.data.booking_id);
+    const since = await heldSince(hub, 'bed-a');
+    const mine = await ask(component, hub.owner, 'bed/match', { need: { devices: { 'load-balancer': 1 } } });
+    assert.equal(mine.isError, false, mine.text);
+    assert.deepEqual(mine.data.own_bookings, [{ bed_id: 'bed-a', booking_id: booking, since, eligible: true }]);
+    assert.ok(mine.text.includes('当前账户已预订着：bed-a（预订号 ' + booking + '，自 ' + minuteOf(since) + ' 起，能力符合，直接沿用这份预订，不用再订）'), mine.text);
+    assert.equal(mine.data.available_count, 1, 'bed-b is free');
+    const lacking = await ask(component, hub.owner, 'bed/match', { need: { devices: { 'load-balancer': 3 } } });
+    assert.deepEqual(lacking.data.own_bookings, [{ bed_id: 'bed-a', booking_id: booking, since, eligible: false }]);
+    assert.match(lacking.text, /bed-a（预订号 .*，自 .* 起，但能力不符合这次的需求）/);
+    // The colleague sees the booking as somebody else's: who holds it and since when, and not its number.
+    const colleague = await ask(component, hub.colleague, 'bed/match', {});
+    assert.deepEqual(colleague.data.own_bookings, []);
+    assert.equal((colleague.text + JSON.stringify(colleague.data)).includes(booking), false);
+    const seen = (colleague.data.beds as Array<{ bed_id: string; occupancy: { holder: string; held_by_caller: boolean } | null }>).find((bed) => bed.bed_id === 'bed-a')!;
+    assert.deepEqual([seen.occupancy?.holder, seen.occupancy?.held_by_caller], ['甲', false]);
+  });
+});
+
+describe('what a member is told of who holds an environment that is not assigned to him', () => {
+  /** Three environments of the owner, all held by him: bed-a is shared with the colleague, bed-b with a team of the outsider, bed-c with nobody. */
+  async function threeHeld(t: { after(fn: () => unknown): void }) {
+    const hub = await launch(t);
+    const component = await hub.start();
+    const team = await hub.records.teams.create(hub.admin, 'team-net');
+    await hub.records.teams.add(hub.admin, team.id, hub.outsider.id);
+    for (const bed of ['bed-a', 'bed-b', 'bed-c']) assert.equal((await ask(component, hub.owner, 'bed/register', { inventory: inventory(bed) })).isError, false);
+    assert.equal((await ask(component, hub.owner, 'bed/share', { bed_id: 'bed-a', target_kind: 'user', target_id: hub.colleague.id, op: 'grant' })).isError, false);
+    assert.equal((await ask(component, hub.owner, 'bed/share', { bed_id: 'bed-b', target_kind: 'team', target_id: team.id, op: 'grant' })).isError, false);
+    for (const bed of ['bed-a', 'bed-b', 'bed-c']) assert.equal((await ask(component, hub.owner, 'bed/acquire', { bed_id: bed })).isError, false);
+    return { hub, component };
+  }
+  const bedsOf = (answer: Answer, key: string): string[] => ((answer.data[key] as Array<{ bed_id: string }> | undefined) ?? []).map((bed) => bed.bed_id);
+  const saidBy = (answer: Answer): string => answer.text + JSON.stringify(answer.data);
+
+  test('a list and a match show the occupancy of what is assigned to him, shared with him or given to his team, with who holds it and since when, and not a word of the others', async (t) => {
+    const { hub, component } = await threeHeld(t);
+    const colleague = [await ask(component, hub.colleague, 'bed/list'), await ask(component, hub.colleague, 'bed/match', {})] as const;
+    assert.deepEqual([bedsOf(colleague[0], 'beds'), bedsOf(colleague[1], 'beds'), bedsOf(colleague[1], 'occupied_beds')], [['bed-a'], ['bed-a'], ['bed-a']]);
+    assert.match(lineOf(colleague[0].text, 'bed-a'), /由 甲 占用，自 .* 起/, 'what is his shows who holds it and since when');
+    for (const answer of colleague) assert.equal(/bed-b|bed-c/.test(saidBy(answer)), false, 'nothing of what is not his');
+    const member = [await ask(component, hub.outsider, 'bed/list'), await ask(component, hub.outsider, 'bed/match', {})] as const;
+    assert.deepEqual([bedsOf(member[0], 'beds'), bedsOf(member[1], 'beds'), bedsOf(member[1], 'occupied_beds')], [['bed-b'], ['bed-b'], ['bed-b']], 'what his team was given is his');
+    for (const answer of member) assert.equal(/bed-a|bed-c/.test(saidBy(answer)), false);
+    const nobody = [await ask(component, await hub.member('丁'), 'bed/list'), await ask(component, await hub.member('戊'), 'bed/match', {})] as const;
+    assert.deepEqual([bedsOf(nobody[0], 'beds'), nobody[1].code], [[], 'permission_denied']);
+    for (const answer of nobody) assert.equal(/bed-|甲/.test(saidBy(answer)), false, 'a member who may use none is told nothing of who holds what');
+    assert.deepEqual(bedsOf(await ask(component, hub.admin, 'bed/list'), 'beds'), ['bed-a', 'bed-b', 'bed-c'], 'an administrator sees every one');
+  });
+
+  test('somebody who may not use an environment that is held is told, when he tries to book it, force it free or register it, whose it is and who holds it, and never since when or for how long', async (t) => {
+    const { hub, component } = await threeHeld(t);
+    const refusals = [
+      await ask(component, hub.colleague, 'bed/acquire', { bed_id: 'bed-c' }),
+      await ask(component, hub.colleague, 'bed/force_release', { bed_id: 'bed-c', reason: '合成：同事要用', confirmed: true }),
+      await ask(component, hub.colleague, 'bed/register', { inventory: inventory('bed-c') }),
+    ];
+    for (const refused of refusals) {
+      assert.equal(refused.code, 'permission_denied');
+      assert.match(refused.text, /甲/);
+      assert.match(refused.text, /现在由 甲 占着/);
+      assert.doesNotMatch(saidBy(refused), SINCE_OR_LENGTH);
+    }
+    assert.equal((await hub.leases.view('bed/', true)).entries.filter((row) => row.key.startsWith('bed/bed-c/')).every((row) => row.user === hub.owner.id), true, 'nothing was taken from the holder');
+    // Somebody it is shared with is told since when: it is his to know.
+    const shared = await ask(component, hub.colleague, 'bed/force_release', { bed_id: 'bed-a', reason: '合成：同事要用' });
+    assert.match(shared.text, /自 .* 起占用/);
+  });
+
+  test('an environment the Hub knows through executors that somebody holds: a member it is not given to is told who holds it by his registration, and not since when; the member it is given to is told since when', async (t) => {
+    const hub = await launch(t);
+    hub.booking.known.push({
+      environment: 'declared-bed',
+      executors: [{ id: 'exe_0123456789abcdefghjkmnpqrs', enabled: true }],
+      owner: null,
+      document: 'bed-topology',
+      devices: [{ name: 'lb0', type: 'load-balancer', addresses: ['192.0.2.30/26'], build: 'Rel_X_1' }],
+      assigned: { users: [hub.colleague.id], teams: [], everyone: false },
+    });
+    const component = await hub.start();
+    assert.equal((await hub.leases.acquire({ keys: ['bed/declared-bed/lb0'], prefix: 'bed/', holder: { user: hub.owner.id, run: newId('run') } })).ok, true);
+    const declared = inventory('declared-bed', { dut: 'lb0' });
+    const stranger = await ask(component, hub.outsider, 'bed/register', { inventory: declared });
+    assert.equal(stranger.code, 'permission_denied');
+    assert.match(stranger.text, /现在由 甲 占着/);
+    assert.doesNotMatch(stranger.text + JSON.stringify(stranger.data), SINCE_OR_LENGTH);
+    const given = await ask(component, hub.colleague, 'bed/register', { inventory: declared });
+    assert.equal(given.code, 'occupied');
+    assert.match(given.text, /甲 自 .* 起占用/);
   });
 });

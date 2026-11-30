@@ -109,9 +109,21 @@ export interface ActiveCompile {
   since?: string;
 }
 
+/** A step of a deploy that has completed. */
+export interface DeployStepEvent {
+  /** The name of the step; `stepText` gives its words. */
+  step: string;
+  /** What the step made when that is a name: the id of the release `prepare-release` built, the name of the backup of `backup`. */
+  detail?: string;
+}
+
 export interface DeployOptions {
   compileGraceMs?: number;
   compilePollMs?: number;
+  /** What the refusal because of running compiles tells the operator to run again; default `circle-hub deploy`, or the installer. */
+  retry?: string;
+  /** Called when a step has completed. An observer that throws does not fail the deploy. */
+  onStep?: (event: DeployStepEvent) => void;
 }
 
 export const DEFAULT_COMPILE_GRACE_MS = 15_000;
@@ -195,7 +207,14 @@ class Interrupted extends PlatformError {
   }
 }
 
-function stepper(host: DeployHost, progress: Progress, onBegin: (step: string) => Promise<void> = async () => {}) {
+/** The name a step made: a string it returned, or the id of the release it returned. */
+function detailOf(value: unknown): string | undefined {
+  if (typeof value === 'string') return value;
+  const id = typeof value === 'object' && value !== null ? (value as { id?: unknown }).id : undefined;
+  return typeof id === 'string' ? id : undefined;
+}
+
+function stepper(host: DeployHost, progress: Progress, onBegin: (step: string) => Promise<void> = async () => {}, onDone?: (event: DeployStepEvent) => void) {
   return async <T>(name: string, fn: () => Promise<T>): Promise<T> => {
     const signal = host.interrupted();
     if (signal !== undefined) throw new Interrupted(signal, progress.steps.at(-1));
@@ -205,6 +224,12 @@ function stepper(host: DeployHost, progress: Progress, onBegin: (step: string) =
     const value = await fn();
     progress.steps.push(name);
     await host.log({ step: name, phase: 'done' });
+    try {
+      const detail = detailOf(value);
+      onDone?.({ step: name, ...(detail === undefined ? {} : { detail }) });
+    } catch {
+      // Whoever watches a deploy cannot fail it.
+    }
     return value;
   };
 }
@@ -297,8 +322,8 @@ async function recoverDeploy(host: DeployHost, s: DeployRecovery, notes: string[
 }
 
 /** Builds and checks the release; nothing changes yet, so a failure leaves the running Hub as it was. */
-async function buildRelease(host: DeployHost, progress: Progress, previous: ReleaseRef | undefined): Promise<ReleaseRef> {
-  const step = stepper(host, progress);
+async function buildRelease(host: DeployHost, progress: Progress, previous: ReleaseRef | undefined, onDone?: (event: DeployStepEvent) => void): Promise<ReleaseRef> {
+  const step = stepper(host, progress, undefined, onDone);
   const unchanged = async (error: unknown) => {
     await host.log({ event: 'deploy', phase: 'failed', step: progress.step, message: messageOf(error), changed: false });
     return new PlatformError(headline('部署', error, progress.step), '还没有改动任何东西：服务、数据与 current 都照旧');
@@ -323,7 +348,7 @@ async function buildRelease(host: DeployHost, progress: Progress, previous: Rele
   return next;
 }
 
-function formatCompiles(compiles: readonly ActiveCompile[]): string {
+export function formatCompiles(compiles: readonly ActiveCompile[]): string {
   const seen = new Set<string>();
   const labels: string[] = [];
   for (const compile of compiles) {
@@ -336,11 +361,16 @@ function formatCompiles(compiles: readonly ActiveCompile[]): string {
   return labels.join('、');
 }
 
-async function waitForActiveCompiles(
-  host: DeployHost,
+/** What waiting for running compiles needs of a host: the compiles, the way to speak, and a signal that ends the waiting. */
+export type CompileWatcher = Pick<DeployHost, 'log' | 'interrupted'> & Partial<Pick<DeployHost, 'note' | 'activeCompiles'>>;
+
+/** Waits up to `graceMs` for the running compiles and device jobs to end, then refuses, naming them, with nothing changed. */
+export async function waitForActiveCompiles(
+  host: CompileWatcher,
   previous: ReleaseRef | undefined,
   graceMs: number,
   pollMs: number,
+  retry = 'circle-hub deploy（或重跑 install.sh）',
 ): Promise<void> {
   if (!host.activeCompiles) return;
   let active = await host.activeCompiles();
@@ -370,7 +400,7 @@ async function waitForActiveCompiles(
   await host.log({ event: 'deploy', phase: 'refused-active-compiles', count: active.length, summary: finalSummary });
   throw new PlatformError(
     `仍有 ${active.length} 项进行中的编译未结束，已拒绝停机打断：${finalSummary}`,
-    `等待这些编译结束后重跑 circle-hub deploy（或重跑 install.sh）；服务、数据库和当前版本（${previous?.id ?? '无'}）均未改动`,
+    `等待这些编译结束后重跑 ${retry}；服务、数据库和当前版本（${previous?.id ?? '无'}）均未改动`,
   );
 }
 
@@ -385,12 +415,13 @@ export async function runDeploy(
   const serviceWasLoaded = await host.serviceLoaded();
   const progress: Progress = { step: 'start', steps: [] };
   await host.log({ event: 'deploy', phase: 'begin', previous: previous?.id ?? null });
-  const next = await buildRelease(host, progress, previous);
+  const next = await buildRelease(host, progress, previous, options.onStep);
   await waitForActiveCompiles(
     host,
     previous,
     options.compileGraceMs ?? DEFAULT_COMPILE_GRACE_MS,
     options.compilePollMs ?? DEFAULT_COMPILE_POLL_MS,
+    options.retry,
   );
 
   // From here on things change; the progress file says how far they got.
@@ -412,7 +443,7 @@ export async function runDeploy(
   const step = stepper(host, progress, async (name) => {
     began = true;
     await save({ step: name });
-  });
+  }, options.onStep);
   let switched = false;
   let databaseDown = false;
   try {

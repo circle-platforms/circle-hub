@@ -139,6 +139,19 @@ function personSupplied(artifact: SourceArtifact): boolean {
   return !fromHub(artifact.body.origin, artifact.body.author);
 }
 
+/**
+ * The member whose own an ordinary upload is: what `upload_file` stores for a run, a `declared` upload of a person, kept outside
+ * a personal space and made shareable for administrators (B04 R[3]). An administrator does not read it until a run he may see
+ * binds it (B02 R[3], R[7]; decision 206 and the owner's ruling of 2026-11-30). The other uploads keep the audience they were
+ * stored with: an operation capture (`client_captured`) feeds the team's knowledge, and the Hub's own uploads (a bed's
+ * observation, a copy held for the team) are made for administrators to read.
+ */
+export function ordinaryUploaderOf(artifact: SourceArtifact): string | null {
+  const body = artifact.body;
+  if (!('upload' in body.origin) || body.author.user === null || body.personal_scope !== undefined || !body.visibility.shareable) return null;
+  return artifact.provenance === 'declared' && body.provenance_type === 'declared' ? body.author.user : null;
+}
+
 /** The record a read is pinned to (`options.record`), or null. */
 function pinned(record: unknown): string | null {
   if (record === undefined || record === null) return null;
@@ -403,6 +416,37 @@ export class RecordArtifacts implements Artifacts {
     for(const record of matches){const body=SpaceSourceBody.parse(record.body);if(body.space!=='team'&&body.artifact===artifact)return false;}
     return true;
   }
+  /**
+   * Whether a run, as it was frozen, is visible to this reader (R02): a private member run to its runner alone whatever his role,
+   * the run of a team pack to administrators, a run of his own that the Hub did not run, and a run shared with him. `stored` is
+   * false for the prospective snapshot of a run that is not written yet.
+   */
+  async #runVisible(viewer: Viewer, snapshot: RunRecord, stored: boolean): Promise<boolean> {
+    if (snapshot.private_member_run === true && snapshot.runner !== viewer.id) return false;
+    if (snapshot.pack_space && snapshot.pack_space !== 'team' && snapshot.runner !== viewer.id && !await this.#viewer({ id: snapshot.pack_space, name: '', role: 'user' })) {
+      const owner = (await this.#db.query('SELECT deleted_at FROM users WHERE id=$1', [snapshot.pack_space])).rows[0];
+      if (!owner?.deleted_at || !stored || !(await this.#db.query('SELECT 1 FROM run_pack_records WHERE owner=$1 AND digest=$2', [snapshot.pack_space, snapshot.pack_digest])).rowCount) return false;
+    }
+    return (!snapshot.pack_space || snapshot.pack_space === 'team') && isAdmin(viewer) || snapshot.host !== 'hub' && snapshot.runner === viewer.id || await runIsSharedWith(this.#store, viewer.id, snapshot, this.#options.now(), viewer.role);
+  }
+
+  /**
+   * The uploader of an ordinary upload that no run this reader may see has bound, else null (B02 R[3]). Until a run binds it
+   * the upload is its uploader's alone; a run that binds it with his declaration (R[7]) lends it to those who may see that run:
+   * that is what "the run's visibility applies" comes to. A private run lends it to nobody but its runner.
+   */
+  async #looseUploader(viewer: Viewer, artifact: SourceArtifact): Promise<string | null> {
+    const uploader = ordinaryUploaderOf(artifact);
+    if (uploader === null) return null;
+    const declared = await this.#db.query<{ run_record: string }>('SELECT run_record FROM run_upload_declarations WHERE artifact = $1 AND uploader = $2', [artifact.digest, uploader]);
+    for (const row of declared.rows) {
+      const stored = await this.#store.get(String(row.run_record));
+      const snapshot = stored?.kind === 'run' && stored.schema === 'run@1' ? RunRecord.safeParse(stored.body) : null;
+      if (snapshot?.success && await this.#runVisible(viewer, snapshot.data, true)) return null;
+    }
+    return uploader;
+  }
+
   async #runSources(principal: Principal, sha256: string, run: string, options: {consumer?: ProducerKind;record?:string;pending?:import('../../contracts/src/run.ts').RunRecord} = {}): Promise<SourceArtifact[] | null> {
     const consumer = options.consumer ?? MODEL;
     if (!isProducerKind(consumer)) throw new TypeError('consumer must be a producer kind');
@@ -415,11 +459,7 @@ export class RecordArtifacts implements Artifacts {
     const parsed = RunRecord.safeParse(record?.body??options.pending);
     if (!parsed.success || parsed.data.run !== run) return null;
     const snapshot = parsed.data;
-    if(snapshot.pack_space&&snapshot.pack_space!=='team'&&snapshot.runner!==viewer.id&&!await this.#viewer({id:snapshot.pack_space,name:'',role:'user'})){
-      const owner=(await this.#db.query('SELECT deleted_at FROM users WHERE id=$1',[snapshot.pack_space])).rows[0];
-      if(!owner?.deleted_at||!record||!(await this.#db.query('SELECT 1 FROM run_pack_records WHERE owner=$1 AND digest=$2',[snapshot.pack_space,snapshot.pack_digest])).rowCount)return null;
-    }
-    const visible = (!snapshot.pack_space||snapshot.pack_space==='team')&&isAdmin(viewer) || snapshot.host !== 'hub' && snapshot.runner === viewer.id || await runIsSharedWith(this.#store,viewer.id,snapshot,this.#options.now(),viewer.role);
+    const visible = await this.#runVisible(viewer, snapshot, record!==undefined);
     if (!visible || ![...snapshot.sources.map(binding=>binding.reference),...snapshot.items.map(item=>item.location)].some(reference => /^src:([0-9a-f]{64})(?:\/|$)/.exec(reference)?.[1] === sha256)) return null;
     const captures=[...new Set(snapshot.sources.filter(binding=>binding.artifact!==undefined&&/^src:([0-9a-f]{64})(?:\/|$)/.exec(binding.reference)?.[1]===sha256).map(binding=>binding.artifact!))];
     const requested=pinned(options.record);if(requested&&!captures.includes(requested))return null;
@@ -585,7 +625,8 @@ export class RecordArtifacts implements Artifacts {
     const isPrivateRestricted = async (): Promise<boolean> => {
       checkedPrivate = true;
       if (isAuthorOrPersonal || visibility.packs.length > 0) return false;
-      const privateOwner = await this.#privateOwner(artifact.digest);
+      // An administrator reads a member's ordinary upload only when a run he may see binds it, or the member shared it.
+      const privateOwner = (await this.#privateOwner(artifact.digest)) ?? (isAdmin(viewer) ? await this.#looseUploader(viewer, artifact) : null);
       if (privateOwner === null || privateOwner === viewer.id) return false;
       if (visibility.shareable && (await this.#authorizations.isSharedWith(viewer.id, artifactShareKey(artifact)))) return false;
       return !(await this.#isTeamSharedSource(artifact, privateOwner));

@@ -148,7 +148,9 @@ Before schema diagnostics or any external read, the entry point scans the comple
    cannot check is a structure violation, never an unchecked value.
 9. **Scope of exact values** (T04 R[4]): `src:` into a source bound to the run (inputs, expected sources, the bytes of bound
    records), `tree:` under the locked root, `rec:` of bound records and of the predecessor's results; `entry:` never.
-   Out of scope is `REFERENCE_UNRESOLVED` (message neutral). Quotations must match the resolved fragment text with hub/refs
+   Out of scope is `REFERENCE_UNRESOLVED` (message neutral); when the `src:` is an ordinary upload of the submitter's that no run binds
+   (`ordinaryUploaderOf`, B02 R[3]) the sentence says it is an upload only its uploader reads and that the next step is a new
+   `start_run` binding it as an input (`ownUploadProblem` in `exact.ts`; the ruling of 2026-11-30). Quotations must match the resolved fragment text with hub/refs
    `quoteMatches`; their grounds are the reference pinned to the quotation's byte range. Commands (T04 R[5]): verbatim in the
    item's fragment or the statement's quotations, then the longest catalog head of the locked catalogs, then verbatim in any
    bound source; a catalog menu of several heads found in no source is `REFERENCE_AMBIGUOUS` with the heads as options;

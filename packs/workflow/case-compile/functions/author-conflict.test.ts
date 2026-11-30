@@ -114,7 +114,7 @@ test('the report names the closing and what was and was not checked, in plain wo
   assert.equal(CLOSING.author_conflict, '作者步骤与手册冲突（待作者或用户裁定）');
   const ran = closingLine(at(1))!;
   assert.ok(ran.startsWith('作者步骤与手册冲突（待作者或用户裁定）：模型判断作者的步骤要的取值或写法，在产品自己的手册说明里被排除了。'), ran);
-  assert.match(ran, /作者原句和手册原句已逐字核对（见下），工具只核了这两段原文确实存在，没有核它们是否真的对不上，也没有判谁对：是按手册改作者的步骤，还是作者就要照原样测，由作者或用户裁定。它已上机 1 次（已核验 1 份不同内容），裁定前不再为它上机，也不为凑满 3 轮再跑一卷。下面“怎么判断的”是模型自述，不是裁定。$/);
+  assert.match(ran, /作者原句和手册原句已逐字核对（见下），工具只核了这两段原文确实存在，没有核它们是否真的对不上，也没有判谁对：是按手册改作者的步骤，还是作者就要照原样测，由作者或用户裁定。它已上机 1 次（已核验 1 份不同内容），裁定前不再为它上机，也不为凑满 3 轮再上机验证一次。下面“怎么判断的”是模型自述，不是裁定。$/);
   assert.match(closingLine({ ...failed('c3', 'unrun'), closing: 'author_conflict', conflict: CONFLICT })!, /。它没有上机，裁定前不再为它上机/);
   assert.match(closingLine({ ...failed('c1', 'unsettled'), closing: 'author_conflict', conflict: CONFLICT })!, /。它已上机 1 次，裁定前不再为它上机/, 'no authored rounds are counted for a case with no verdict, so none is claimed');
   assert.equal(closingLine({ ...failed('c1'), closing: 'authoring_failure', rounds: 3 })!.startsWith('所记录的核验尚未通过：已核验 3 份不同内容'), true, 'recorded failures do not claim a model cause');

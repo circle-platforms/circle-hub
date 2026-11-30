@@ -6,10 +6,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { PROTOCOL_CODES, callErrorCategory, formatCallError } from '../../contracts/generated/protocol.ts';
-import { labelOf } from '../../contracts/generated/vocabulary.ts';
+import { labelOf, uiLabelOf } from '../../contracts/generated/vocabulary.ts';
 import type { BotConversationStatus, BotEnabledScope } from '../../contracts/src/bot.ts';
 import { ConflictError, RecordsError } from '../records/api.ts';
-import { askWhoWorks, refuseWhileRunning, type CancelScene, type HostAnswer } from './bot-running.ts';
+import { askWhoWorks, refuseWhileRunning, type CancelScene, type Cancelling, type HostAnswer } from './bot-running.ts';
 
 const ALICE = 'usr_' + 'a'.repeat(26);
 const BOB = 'usr_' + 'b'.repeat(26);
@@ -114,9 +114,16 @@ test('a host that names many members is believed for all of them: the Hub does n
   assert.equal((asked as { members: ReadonlySet<string> }).members.size, 300);
 });
 
-test('no host on this machine (no socket, or nobody listens on it) is told from a host that does not answer', async () => {
+test('no host on this machine is told from a socket nobody answers on (a host taken as stopped, the ruling of 2026-11-30), and both from a host that is there and gives no usable answer', async () => {
+  // No runtime folder or socket: no host, and the answer is silent about it.
   assert.deepEqual(await askWhoWorks(async () => ({ status: 503, body: {}, adminDetail: 'no socket', socketAbsent: true })), { kind: 'no-host' });
-  assert.deepEqual(await askWhoWorks(async () => ({ status: 503, body: {}, adminDetail: 'refused', connectionRefused: true })), { kind: 'no-host' });
+  // The socket is there and nobody listens on it (a host that died and left it behind), or nothing answers within the limit of the call: not running, and said so.
+  assert.deepEqual(await askWhoWorks(async () => ({ status: 503, body: {}, adminDetail: 'refused', connectionRefused: true })), { kind: 'taken-as-stopped', why: '套接字还在，但没有进程在听' });
+  assert.deepEqual(await askWhoWorks(async () => ({ status: 503, body: {}, adminDetail: 'aborted', timedOut: true })), { kind: 'taken-as-stopped', why: '没有按时回答' });
+  // Whatever else goes wrong is not known: the folder is not trusted, the connection broke, the answer is no JSON or an error.
+  for (const answer of [{ status: 503, body: {}, adminDetail: 'bot-runtime 异常' }, { status: 503, body: {}, adminDetail: 'reset' }, { status: 500, body: {} }] as const) {
+    assert.equal((await askWhoWorks(async () => answer)).kind, 'no-answer');
+  }
 });
 
 test('a host that is there and gives no usable answer is a host that did not answer, and the reason says which kind of silence it was', async () => {
@@ -126,7 +133,7 @@ test('a host that is there and gives no usable answer is a host that did not ans
     ['answers 200 with nothing', async () => ({ status: 200, body: null }), '它的回答里没有成员清单'],
     ['answers an error (an older host does not know the question)', async () => ({ status: 400, body: { code: 'invalid_request' } }), '它回答了错误，状态 400'],
     ['answers a failure', async () => ({ status: 500, body: { message: 'secret-host-text' } }), '它回答了错误，状态 500'],
-    ['could not be reached or did not answer in time', async () => ({ status: 503, body: {}, adminDetail: 'timed out' }), '没有连上它，或它没有按时回答'],
+    ['could not be reached, or whose answer is no JSON', async () => ({ status: 503, body: {}, adminDetail: 'connection reset' }), '没有连上它，或它的回答不能用'],
     ['makes the call itself fail', async () => Promise.reject(new Error('secret-host-text')), '向它提问时出了错'],
   ];
   for (const [what, call, why] of cases) {
@@ -199,7 +206,7 @@ test('a host that does not answer leaves the Hub not knowing: the bot is not can
   const silences: Array<[HostAnswer, string]> = [
     [{ status: 500, body: {} }, '它回答了错误，状态 500'],
     [{ status: 200, body: { ok: true } }, '它的回答里没有成员清单'],
-    [{ status: 503, body: {}, adminDetail: 'x' }, '没有连上它，或它没有按时回答'],
+    [{ status: 503, body: {}, adminDetail: 'x' }, '没有连上它，或它的回答不能用'],
   ];
   for (const [host, why] of silences) {
     const w = world({ host });
@@ -298,4 +305,194 @@ test('removing the model connection when there is none, and the host naming nobo
   await refuseWhileRunning(idle.scene, { what: 'model' });
   const unknown = world({ host: answered('usr_' + 'z'.repeat(26)) });
   await refuseWhileRunning(unknown.scene, { what: 'model' });
+});
+
+// ---- since when the task runs ----------------------------------------------------------------------------------------------------------
+
+const answeredSince = (since: Record<string, unknown>, ...members: string[]): HostAnswer => ({ status: 200, body: { members, since } });
+const HOST_SINCE = '2026-11-29T08:30:15.000Z';
+
+test('the instants the host gives are believed for the members it names, as valid UTC instants, and for no one else', async () => {
+  const asked = await askWhoWorks(async () =>
+    answeredSince({ [ALICE]: HOST_SINCE, [BOB]: 'yesterday', [CAROL]: 42, [DAVE]: HOST_SINCE, [ELLEN]: '2026-11-29T08:30:15+08:00', stranger: HOST_SINCE }, ALICE, BOB, CAROL, ELLEN),
+  );
+  assert.equal(asked.kind, 'named');
+  assert.deepEqual([...(asked as { since: ReadonlyMap<string, string> }).since], [[ALICE, HOST_SINCE]], 'a text that is no instant, a number, an offset instead of Z, a member it did not name: none of them');
+  const silent = await askWhoWorks(async () => answered(ALICE));
+  assert.equal(silent.kind, 'named');
+  assert.equal((silent as { since: ReadonlyMap<string, string> }).since.size, 0, 'a host that does not say since when (an older one) gives none');
+  const wrong = await askWhoWorks(async () => ({ status: 200, body: { members: [ALICE], since: [HOST_SINCE] } }));
+  assert.equal((wrong as { since: ReadonlyMap<string, string> }).since.size, 0, 'a list is not a table of instants');
+});
+
+test('the host says since when a member\'s task runs: the refusal gives that time, not the latest time the Hub recorded him running', async () => {
+  const w = world({ host: answeredSince({ [ALICE]: HOST_SINCE }, ALICE) });
+  w.kept.set(ALICE, [{ status: 'running', updated_at: '2026-11-29T10:41:10.000Z' }]);
+  const error = await refusal(refuseWhileRunning(w.scene, ALICE_ASKED));
+  assert.ok(error instanceof ConflictError);
+  words(error, 'BOT_CONFLICT', `成员 合成成员甲 的机器人正在运行任务，它从 ${minute(HOST_SINCE)} 开始运行，这次操作会取消它`, NEXT_WHILE_RUNNING);
+  assert.doesNotMatch(error.message, /最近一次记下/, 'the time of the host replaces the time of the last report');
+});
+
+test('each member is dated by what there is for him: the start the host gave, else the latest time the Hub recorded him at work, else that nothing is known', async () => {
+  const w = world({ host: answeredSince({ [ALICE]: HOST_SINCE }, CAROL, BOB, ALICE) });
+  w.kept.set(ALICE, [{ status: 'running', updated_at: '2026-11-29T10:41:10.000Z' }]);
+  w.kept.set(CAROL, [{ status: 'queued', updated_at: '2026-11-29T09:05:00.000Z' }]);
+  const error = await refusal(refuseWhileRunning(w.scene, { what: 'model' }));
+  words(
+    error,
+    'BOT_CONFLICT',
+    `这 3 位成员的机器人正在运行任务，这次操作会取消它们：合成成员甲（它从 ${minute(HOST_SINCE)} 开始运行）、合成成员乙（Hub 没有记下它是什么时候开始运行的）、合成成员丙（Hub 最近一次记下它在运行是 ${minute('2026-11-29T09:05:00.000Z')}）`,
+    NEXT_WHILE_RUNNING,
+  );
+});
+
+test('a start the Hub cannot believe is not shown: the refusal dates the task by what the Hub recorded', async () => {
+  for (const given of ['yesterday', 42, '2026-11-29T08:30:15+08:00', '2026-11-29 08:30:15', null]) {
+    const w = world({ host: answeredSince({ [ALICE]: given }, ALICE) });
+    w.kept.set(ALICE, [{ status: 'running', updated_at: '2026-11-29T10:41:10.000Z' }]);
+    const error = await refusal(refuseWhileRunning(w.scene, ALICE_ASKED));
+    assert.match(error.message, new RegExp(`Hub 最近一次记下它在运行是 ${minute('2026-11-29T10:41:10.000Z')}`), String(given));
+    assert.doesNotMatch(error.message, /开始运行，/, String(given));
+  }
+});
+
+// ---- the commands the owner's ruling of 2026-11-30 adds ---------------------------------------------------------------------------------
+
+const ALICE_ACCOUNT = { id: ALICE, name: '合成成员甲' };
+/** The five actions the ruling adds, with what each says it does to a bot that works, and what the administrator does once the task is over. */
+const ADDED: ReadonlyArray<readonly [string, Cancelling, string, string]> = [
+  ['bot set', { what: 'model-replace' }, '这次操作会换掉它正在用的模型连接', '换模型连接'],
+  ['user disable', { what: 'account', action: 'disable', member: ALICE_ACCOUNT }, '这次操作会停用他的账号，机器人用的凭据随之失效', '停用账号'],
+  ['user delete', { what: 'account', action: 'delete', member: ALICE_ACCOUNT }, '这次操作会永久删除他的账号，机器人用的凭据随之失效', '删除账号'],
+  ['reset', { what: 'reset' }, '这次重置会先停掉 Hub，它用的凭据随之失效', '重置'],
+];
+/** Every action the rule holds back. */
+const ALL_ACTIONS: ReadonlyArray<readonly [string, Cancelling]> = [
+  ['bot member-disable', ALICE_ASKED],
+  ['bot scope selected', { what: 'scope-selected' }],
+  ['bot disable', { what: 'model' }],
+  ...ADDED.map(([what, cancelling]) => [what, cancelling] as const),
+];
+
+test('bot set, user disable, user delete and reset are refused while the bot works, each in its own words: whose bot, since when, what the action would do, and when to try again', async () => {
+  for (const [what, cancelling, effect, verb] of ADDED) {
+    const w = world({ host: answeredSince({ [ALICE]: HOST_SINCE }, ALICE) });
+    const error = await refusal(refuseWhileRunning(w.scene, cancelling));
+    assert.ok(error instanceof ConflictError, what);
+    words(error, 'BOT_CONFLICT', `成员 合成成员甲 的机器人正在运行任务，它从 ${minute(HOST_SINCE)} 开始运行，${effect}`, `请等任务结束后再试；成员自己可以停止他的任务，停止后就可以${verb}。`);
+    assert.deepEqual(w.asked, [{ owner: '_hub', op: { action: 'working' } }], what + '：the host was asked once, and nothing else was told to it');
+  }
+});
+
+test('bot set and a reset name every member who works, in one answer, in the order of their ids', async () => {
+  const w = world({ host: answeredSince({ [CAROL]: HOST_SINCE }, CAROL, ALICE) });
+  const set = await refusal(refuseWhileRunning(w.scene, { what: 'model-replace' }));
+  words(
+    set,
+    'BOT_CONFLICT',
+    `这 2 位成员的机器人正在运行任务，这次操作会换掉它们正在用的模型连接：合成成员甲（Hub 没有记下它是什么时候开始运行的）、合成成员丙（它从 ${minute(HOST_SINCE)} 开始运行）`,
+    '请等任务结束后再试；成员自己可以停止他的任务，停止后就可以换模型连接。',
+  );
+  const reset = await refusal(refuseWhileRunning(w.scene, { what: 'reset' }));
+  words(
+    reset,
+    'BOT_CONFLICT',
+    `这 2 位成员的机器人正在运行任务，这次重置会先停掉 Hub，它们用的凭据随之失效：合成成员甲（Hub 没有记下它是什么时候开始运行的）、合成成员丙（它从 ${minute(HOST_SINCE)} 开始运行）`,
+    '请等任务结束后再试；成员自己可以停止他的任务，停止后就可以重置。',
+  );
+});
+
+test('the account of a member whose bot does not work is stopped and deleted as before: the host does not name him, whoever else it names', async () => {
+  for (const [what, cancelling] of ADDED.filter(([, cancelling]) => cancelling.what === 'account')) {
+    const w = world({ host: answered(BOB, CAROL) });
+    w.kept.set(ALICE, [{ status: 'running', updated_at: '2026-11-29T10:00:00.000Z' }]);
+    assert.equal(await refuseWhileRunning(w.scene, cancelling), null, what);
+    assert.equal(w.asked.length, 1, what);
+  }
+});
+
+test('a host that does not answer holds back these too, and the answer says what was left undone', async () => {
+  const undone: Record<string, string> = {
+    'bot set': 'Hub 不知道有没有成员的机器人正在运行任务，所以没有换模型连接',
+    'user disable': 'Hub 不知道成员 合成成员甲 的机器人是不是正在运行任务，所以没有停用他的账号',
+    'user delete': 'Hub 不知道成员 合成成员甲 的机器人是不是正在运行任务，所以没有删除他的账号',
+    reset: 'Hub 不知道有没有成员的机器人正在运行任务，所以没有重置',
+  };
+  for (const [what, cancelling] of ADDED) {
+    const w = world({ host: { status: 500, body: {} } });
+    const error = await refusal(refuseWhileRunning(w.scene, cancelling));
+    words(error, 'BOT_UPSTREAM_UNAVAILABLE', `机器人宿主没有回答 Hub 的提问：现在谁有任务在排队或运行（它回答了错误，状态 500），${undone[what]}`, NEXT_UNANSWERED);
+  }
+});
+
+test('the host is not asked when the action disturbs nobody\'s bot: no model connection to replace, an account that is stopped or deleted, a member whose bot is not enabled', async () => {
+  const noModel = world({ model: false, host: answered(ALICE) });
+  assert.equal(await refuseWhileRunning(noModel.scene, { what: 'model-replace' }), null);
+  assert.equal(noModel.asked.length, 0, 'the first model connection has no bot under it');
+  for (const [what, arrange, id] of [
+    ['his bot is not enabled for him', (w: ReturnType<typeof world>) => w.explicit.set(ALICE, false), ALICE],
+    ['his account is stopped', () => undefined, DAVE],
+    ['his account is deleted', () => undefined, ELLEN],
+    ['the Hub has no model connection', (w: ReturnType<typeof world>) => void (w.state.model = false), ALICE],
+  ] as const) {
+    for (const action of ['disable', 'delete'] as const) {
+      const w = world({ host: answered(id) });
+      arrange(w);
+      assert.equal(await refuseWhileRunning(w.scene, { what: 'account', action, member: { id, name: '合成成员' } }), null, what + ' ' + action);
+      assert.equal(w.asked.length, 0, what + ' ' + action);
+    }
+  }
+});
+
+test('a reset is held back by every member the host names, whatever the stores say of his bot: switched off, stopped, deleted, or with no account the Hub can find', async () => {
+  const STRANGER = 'usr_' + 'f'.repeat(26);
+  const w = world({ model: false, host: answered(ELLEN, STRANGER, DAVE, BOB) });
+  w.explicit.set(BOB, false);
+  w.kept.set(BOB, [{ status: 'awaiting_decision', updated_at: '2026-11-29T07:20:00.000Z' }]);
+  const error = await refusal(refuseWhileRunning(w.scene, { what: 'reset' }));
+  words(
+    error,
+    'BOT_CONFLICT',
+    `这 4 位成员的机器人正在运行任务，这次重置会先停掉 Hub，它们用的凭据随之失效：合成成员乙（Hub 最近一次记下它在运行是 ${minute('2026-11-29T07:20:00.000Z')}）、合成成员丁（Hub 没有记下它是什么时候开始运行的）、${uiLabelOf('account_display_name', 'deleted_member')}（Hub 没有记下它是什么时候开始运行的）、一位 Hub 里找不到账号的成员（Hub 没有记下它是什么时候开始运行的）`,
+    '请等任务结束后再试；成员自己可以停止他的任务，停止后就可以重置。',
+  );
+  assert.equal(w.asked.length, 1, 'asked even with no model connection: a reset does not decide by the stores');
+  const nobody = world({ host: answered() });
+  assert.equal(await refuseWhileRunning(nobody.scene, { what: 'reset' }), null, 'nobody works: the reset goes on');
+});
+
+// ---- a socket nobody answers on is a host that is stopped -----------------------------------------------------------------------------------
+
+test('a socket nobody answers on is a host that is stopped: every action goes on, and the answer says that the host did not answer and was taken as stopped', async () => {
+  const silences: Array<[HostAnswer, string]> = [
+    [{ status: 503, body: {}, adminDetail: 'connect ECONNREFUSED', connectionRefused: true }, '套接字还在，但没有进程在听'],
+    [{ status: 503, body: {}, adminDetail: 'The operation was aborted', timedOut: true }, '没有按时回答'],
+  ];
+  for (const [host, why] of silences) {
+    for (const [what, cancelling] of ALL_ACTIONS) {
+      const w = world({ host });
+      w.kept.set(ALICE, [{ status: 'running', updated_at: '2026-11-29T10:00:00.000Z' }]);
+      const stopped = await refuseWhileRunning(w.scene, cancelling);
+      const fact = `机器人宿主没有回答 Hub 的提问（${why}），Hub 把它当作已经停止，照常做了这次操作`;
+      const next = '宿主应该在运行时，请检查并重启宿主进程';
+      assert.deepEqual(stopped, { fact, next, text: `${fact}。${next}。` }, what + '：' + why);
+      assert.equal(w.asked.length, 1, what);
+    }
+  }
+});
+
+test('with no host at all the answer is silent, as it was: nothing is said about a host that is not there', async () => {
+  for (const [what, cancelling] of ALL_ACTIONS) {
+    const w = world({ host: { status: 503, body: {}, adminDetail: 'no socket', socketAbsent: true } });
+    w.kept.set(ALICE, [{ status: 'running', updated_at: '2026-11-29T10:00:00.000Z' }]);
+    assert.equal(await refuseWhileRunning(w.scene, cancelling), null, what);
+  }
+});
+
+test('nothing is said when no member works either: the words are only for a host that did not answer', async () => {
+  for (const [what, cancelling] of ALL_ACTIONS) {
+    const w = world({ host: answered() });
+    assert.equal(await refuseWhileRunning(w.scene, cancelling), null, what);
+  }
 });

@@ -3,16 +3,36 @@ import type { LeaseOp } from '../../../../contracts/generated/vocabulary.ts';
 import type { FrozenLeases, Normalized, PlanFailure } from './conclude.ts';
 import type { ManifestBed } from './manifest.ts';
 
+/**
+ * The minute an instant falls in, in UTC: a pack function runs with its zone fixed to UTC (the sandbox sets TZ), so it cannot write the local time of
+ * whoever reads it, and what it writes must not depend on the machine that checks it again. The sentence that uses it says the zone.
+ */
+export function minuteUtc(iso:string):string{
+  const at=new Date(iso);
+  if(Number.isNaN(at.getTime()))return iso;
+  const two=(value:number):string=>String(value).padStart(2,'0');
+  return `${at.getUTCFullYear()}-${two(at.getUTCMonth()+1)}-${two(at.getUTCDate())} ${two(at.getUTCHours())}:${two(at.getUTCMinutes())}`;
+}
+
+/**
+ * What a member is told of who holds the devices of an environment. The owner's ruling of 2026-11-30: a member sees the occupancy, who holds it and
+ * since when, only of the environments assigned to him or his team. The Hub marks the holder on a row of the lease view only for a member who may act on
+ * its key (an administrator, the owner of the registration, whom an executor of the environment is given to), so a row with a holder is told in full
+ * and a row without one is told only to be taken. The number of a run is the Hub's, not a member's: it is in no line, and neither is the number of a job.
+ */
 export function occupancyText(bed:ManifestBed,frozen:FrozenLeases):string[]{
   const prefix=`bed/${bed.name}/`;
   const registered=frozen.registrations?.find(row=>row.prefix===prefix);
   const lines=[registered?.mine?'你登记的':registered?'有主人':'未登记'];
+  let withheld=false;
   for(const device of bed.devices){
     const row=frozen.entries.find(r=>r.key===prefix+device.name&&(r.until===null||Date.parse(r.until)>Date.parse(frozen.now)));
     if(!row){lines.push(`${device.name}：Hub 记录里空闲（未排除本地操作）`);continue;}
-    lines.push(`${device.name}：Hub 记录里${row.holder?'被 '+row.holder.name+' 的运行 ':'被运行 '}${row.run??'（历史记录未提供运行号，需重开运行读取）'} 占用，自 ${row.since??'（历史记录未提供起始时刻，需重开运行读取）'} 起（未排除本地操作）`);
-    for(const job of row.jobs??[])lines.push(`作业 ${job} 还没有终态`);
+    if(row.holder===undefined){withheld=true;lines.push(`${device.name}：Hub 记录里被占用（未排除本地操作）`);continue;}
+    lines.push(`${device.name}：Hub 记录里被 ${row.holder.name} 占用，${row.since===undefined?'起始时刻历史记录未提供，需重开运行读取':`自 ${minuteUtc(row.since)}（UTC）起`}（未排除本地操作）`);
+    if((row.jobs??[]).length>0)lines.push(`${device.name} 上有 ${row.jobs!.length} 个作业还没有终态`);
   }
+  if(withheld)lines.push('谁占用、自何时起，只对分配了这套环境的成员说明');
   return lines;
 }
 

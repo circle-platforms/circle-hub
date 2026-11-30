@@ -14,6 +14,7 @@ import { html, link, page } from './html.ts';
 import { performPersonalPackAction } from './personal-packs.ts';
 import { recoverEditor } from './form-recovery.ts';
 import { performMemoryAction } from './memory.ts';
+import { executorDefinitionDownload } from './executor-definition.ts';
 import { neutralPage, type PageContext, type PageResult } from './context.ts';
 import type { ConsoleSession } from './session.ts';
 import { spaceActionFailure, performSpaceAction } from './spaces.ts';
@@ -62,6 +63,8 @@ export async function handleAuthenticatedConsole(
       if (source.bytes.length !== source.size || sha256Hex(source.bytes) !== sha) throw new IntegrityError('原文完整性暂不可核对');
       setCommonHeaders(response); response.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': "attachment; filename=\"original\"; filename*=UTF-8''" + encodeURIComponent(source.artifact.body.name || '原文').replace(/['()*]/g, ch => '%' + ch.charCodeAt(0).toString(16).toUpperCase()), 'content-length': String(source.bytes.length), 'content-security-policy': "default-src 'none'; sandbox; frame-ancestors 'none'", 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }); response.end(source.bytes); return;
     }
+    // The stored definition of an executor as a file: the output of `executor show <executor> --json`, for administrators.
+    if (segments.join('/') === 'connections/definition') return await executorDefinitionDownload(response, url, options, ctx, session);
     if (isKnowledgeAction) {
       if (!sameOrigin(request, options.ownOrigins())) { request.resume(); return forbidden(response, '表单只能从本控制台提交'); }
       let values: URLSearchParams | Map<string, string>;

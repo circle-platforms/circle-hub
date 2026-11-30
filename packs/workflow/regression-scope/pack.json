@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "regression-scope",
-  "version": "1.8.14",
+  "version": "1.8.15",
   "kind": "workflow",
   "title": "回归范围",
   "description": "按两个构建的影响视图（限定命令目录：catalog=commands@1；瘦身：attached_fields=document,node,title,priority,negative）先按路径列出整个命令差（变更种类、后一构建用例数），再列出后一构建里放在新增或修改路径上的用例；没有用例的变更路径记为未知而不是失败。一次最多 4,000 条。只含事实要求项，开始运行时由 Hub 直接算出结果",
@@ -98,8 +98,8 @@
     },
     {
       "path": "workflow.json",
-      "sha256": "cac085c954b25538797d7555bee5905b9eb04701967c4e338620b444188d1b67",
-      "size": 2437
+      "sha256": "03bd3b4c3e2edf0bcbfe61c73c83745809ec07471716209cccc4bb6e591d6f4b",
+      "size": 2469
     }
   ]
 }

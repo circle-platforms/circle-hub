@@ -20,6 +20,7 @@
 //  - It never adds what the old record did not hold (a verdict summary, an attribution) and drops only what the current shape
 //    forbids (the attribution of a verdict that was not run).
 import { ATTRIBUTION_TO_IEEE1044 } from '../generated/protocol.ts';
+import type { ProtocolCode } from '../generated/protocol.ts';
 import type { Attribution, Epistemic, Reason, Verdict } from '../generated/vocabulary.ts';
 import { REASON_VERDICT } from './validation.ts';
 
@@ -28,8 +29,13 @@ const isObj = (value: unknown): value is Obj => typeof value === 'object' && val
 
 export type StoredVocabularyProblem = 'mixed' | 'undecidable';
 
+/** The protocol code registered for a stored record that cannot be read in the current vocabulary (model 98). */
+export const STORED_VOCABULARY_CODE = 'RECORD_VOCABULARY_UNREADABLE' as const satisfies ProtocolCode;
+
 /** A stored body that cannot be read in the current vocabulary: it mixes the two, or the body does not say what an old value comes to. */
 export class StoredVocabularyError extends Error {
+  /** The registered code of the refusal that reading this body gives. */
+  readonly code = STORED_VOCABULARY_CODE;
   readonly problem: StoredVocabularyProblem;
   /** JSON Pointer, in the stored body, of the node the conversion stopped at. */
   readonly at: string;

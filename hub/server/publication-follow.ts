@@ -25,7 +25,7 @@ const reasonOf = (error: unknown): string => {
 export type WarrantFollow =
   | { kind: 'follow'; from: string; to: string }
   | { kind: 'left'; named: string; why: 'check_gone'; check: string }
-  | { kind: 'left'; named: string; why: 'documents_missing'; slots: string[] };
+  | { kind: 'left'; named: string; why: 'documents_missing'; slots: string[]; to: string };
 
 /**
  * What the publication of `version` of the workflow `pack` means for one executor: its verification function follows when
@@ -39,7 +39,8 @@ export function warrantFollow(proof: unknown, inputDocuments: unknown, pack: str
   if (!checks.has(named.check)) return { kind: 'left', named: from, why: 'check_gone', check: named.check };
   const registered = isRecord(inputDocuments) ? inputDocuments : {};
   const slots = documentSlots.filter((slot) => typeof registered[slot] !== 'string' || registered[slot] === '');
-  return slots.length > 0 ? { kind: 'left', named: from, why: 'documents_missing', slots } : { kind: 'follow', from, to: `${named.pack}.${named.check}@${version}` };
+  const to = `${named.pack}.${named.check}@${version}`;
+  return slots.length > 0 ? { kind: 'left', named: from, why: 'documents_missing', slots, to } : { kind: 'follow', from, to };
 }
 
 /** The workflows in use that name this skill among their dependencies, as `id@version`. */
@@ -125,18 +126,30 @@ export async function followWorkflow(executors: Pick<ExecutorRegistry, 'sources'
     const blocked = `${version} 核验的结果在这个执行器上不放行上机验证`;
     if (follow.kind === 'left') {
       lines.push(follow.why === 'check_gone'
-        ? `${head}：指定的核验函数是 ${follow.named}，${ref} 里没有检查 ${follow.check}，登记没有改；${blocked}。更新：按 ${version} 的检查名改定义里的 /proof/warrant_id，再执行 circle-hub executor update ${entry.id} <定义文件>`
-        : `${head}：指定的核验函数是 ${follow.named}，${ref} 要求执行器登记输入槽 ${follow.slots.join('、')} 用的命名文档，这台执行器的登记里没有，登记没有改；${blocked}。更新：在定义的 /input_documents 里写上这些输入槽的文档名，再执行 circle-hub executor update ${entry.id} <定义文件>，之后重新发布这个版本，核验函数随之更新`);
+        ? `${head}：指定的核验函数是 ${follow.named}，${ref} 里没有检查 ${follow.check}，登记没有改；${blocked}。更新：按 ${version} 的检查名执行 circle-hub executor warrant ${entry.id} ${id}.<检查名>@${version}`
+        : `${head}：指定的核验函数是 ${follow.named}，${ref} 要求执行器登记输入槽 ${follow.slots.join('、')} 用的命名文档，这台执行器的登记里没有，登记没有改；${blocked}。更新：先执行 circle-hub executor warrant ${entry.id} ${follow.to}，再执行 circle-hub executor documents ${entry.id} ${follow.slots.map((slot) => `${slot}=<文档名>`).join(' ')}。先改核验函数：它现在指着被换掉的版本，输入槽没法按那个版本核对`);
       continue;
     }
     try {
       await executors.update(by, entry.id, { ...source, proof: { ...(source.proof as Record<string, unknown>), warrant_id: follow.to } }, `发布 ${id}@${version} 时随版本更新指定的核验函数`);
       lines.push(`${head}：指定的核验函数由 ${follow.from} 改为 ${follow.to}`);
     } catch (error) {
-      lines.push(`${head}：指定的核验函数仍是 ${follow.from}，没有改成 ${follow.to}：${reasonOf(error)}；${blocked}。改正后执行 circle-hub executor update ${entry.id} <定义文件>`);
+      lines.push(`${head}：指定的核验函数仍是 ${follow.from}，没有改成 ${follow.to}：${reasonOf(error)}；${blocked}。改正后执行 circle-hub executor warrant ${entry.id} ${follow.to}`);
     }
   }
   return lines;
+}
+
+/** What a publication of a system pack did to the resources made from its older versions. */
+export interface SystemFollow {
+  /** One line for each resource that moved, or that did not and why; it says nothing of a resource that needed nothing. */
+  lines: string[];
+  /**
+   * The enabled resources it left on a version that is not the one in use because it could not move them (its check or its update
+   * refused), or because they name a higher version that no longer works: reads through each fail until an administrator
+   * acts. A disabled resource is named and not counted: nothing reads through it.
+   */
+  left: number;
 }
 
 /**
@@ -146,13 +159,17 @@ export async function followWorkflow(executors: Pick<ExecutorRegistry, 'sources'
  * moved by the call `circle-hub resource update <资源> --system-pack <pack>@<version>` makes (updateResourceChecked): the
  * connection check with the addresses and secrets the resource already has, which logs in at most once and never sends a
  * failed login again, and then the update. A resource whose check or update refuses stays as it is and its line says why;
- * a disabled one, which `resource update` does not change, is named. A resource that names the version just published or
- * a higher one that still works is left without a word; one that names a higher version that no longer works (a lower
- * version was published again) is said, and never lowered by itself.
+ * a disabled one is not moved (nothing reads through it, and the publication sends no login for it): it is named with the two
+ * commands that get it onto the version in use, the update, which a disabled resource has and which leaves it disabled, and
+ * the enabling. A resource that names the version just published or a higher one that still works is left without a word;
+ * one that names a higher version that no longer works (a lower version was published again) is said, and never lowered by
+ * itself. The number of enabled resources left on a version that does not work is what the command's exit code answers for.
  */
-export async function followSystem(resources: Pick<ResourceAdmin, 'listResources' | 'describe' | 'verifyConnection' | 'updateResource'>, by: Principal, version: { id: string; version: string; kind: string }): Promise<string[]> {
-  if (version.kind !== 'system') return [];
-  const to = `${version.id}@${version.version}`, lines: string[] = [];
+export async function followSystem(resources: Pick<ResourceAdmin, 'listResources' | 'describe' | 'verifyConnection' | 'updateResource'>, by: Principal, version: { id: string; version: string; kind: string }): Promise<SystemFollow> {
+  const lines: string[] = [];
+  let left = 0;
+  if (version.kind !== 'system') return { lines, left };
+  const to = `${version.id}@${version.version}`;
   const rows = await resources.listResources(by);
   // A command names a resource by its name when one resource has it, by its number when several do.
   const sharing = new Map<string, number>();
@@ -165,18 +182,20 @@ export async function followSystem(resources: Pick<ResourceAdmin, 'listResources
     if (order === 0 || (order > 0 && row.binding_error === undefined)) continue;
     const from = row.system_pack;
     const head = `资源 ${row.name}（环境 ${isEnvironment(row.environment) ? labelOf('environment', row.environment) : row.environment}）`;
-    const update = `circle-hub resource update ${shellWord(sharing.get(row.name) === 1 ? row.name : row.id)} --system-pack ${to}`;
+    const ref = shellWord(sharing.get(row.name) === 1 ? row.name : row.id);
+    const update = `circle-hub resource update ${ref} --system-pack ${to}`;
     // What the resource listing says of a version that is gone: reads through the resource fail with this reason.
     const unavailable = row.binding_error === undefined ? null : `${row.binding_error.message}，在换成 ${to} 以前，经这个资源的读取都会失败`;
     if (!row.enabled) {
-      // A resource whose version is gone cannot be enabled, and resource update changes only an enabled one: it is named with the way that is left.
-      const left = `${head}已停用：业务系统接入仍是 ${from}，没有换成 ${to}；停用的资源不换。`;
-      lines.push(row.binding_error === undefined
-        ? `${left}启用它以后执行 ${update}`
-        : `${left}${row.binding_error.message}，所以它启用不了，resource update 又只改启用中的资源：要继续用它，用 circle-hub resource add ${version.id} 重新接入，原来的地址和凭据项见 circle-hub resource list、circle-hub resource show`);
+      // The update of a disabled resource makes the connection check like any update and leaves the resource disabled; the enabling
+      // is the next command. A resource whose version is gone cannot be enabled before that update.
+      const stays = `${head}已停用：业务系统接入仍是 ${from}，没有换成 ${to}；停用的资源不随发布换。`;
+      const then = `先执行 ${update}，它换了版本仍是停用的；再执行 circle-hub resource enable ${ref} 启用`;
+      lines.push(row.binding_error === undefined ? `${stays}要用它时：${then}` : `${stays}${row.binding_error.message}，所以它现在启用不了。要继续用它：${then}`);
       continue;
     }
     if (order > 0) {
+      left += 1;
       lines.push(`${head}：业务系统接入是更高的版本 ${from}，没有换成 ${to}；${unavailable}。要换成 ${to}，执行 ${update}`);
       continue;
     }
@@ -185,8 +204,9 @@ export async function followSystem(resources: Pick<ResourceAdmin, 'listResources
       const report = done.verified?.report ?? null;
       lines.push(`${head}：业务系统接入由 ${from} 换成 ${done.record.system_pack}${report === null ? '' : `（换之前做了连接验证：${report.auth.sent ? '登录 1 次' : '没有登录'}）`}`);
     } catch (error) {
+      left += 1;
       lines.push(`${head}：业务系统接入仍是 ${from}，没有换成 ${to}：${reasonOf(error)}${unavailable === null ? '' : `；${unavailable}`}。改正后执行 ${update}`);
     }
   }
-  return lines;
+  return { lines, left };
 }

@@ -22,7 +22,8 @@ import type { LoadedWorkflow } from '../ports.ts';
 import { canonicalJson, recordDigest, resolveReference, type RecordRead } from '../refs/api.ts';
 import { slotSchemaOf } from '../runs/engine/api.ts';
 import { startPostgres, type TemporaryPostgres } from '../testing/postgres.ts';
-import { fallbackText, modelReferencesText, pageCursor, pageCursorProblem, startRunExample, submitExample, toolText, type TextContext } from './text.ts';
+import { claimLine, fallbackText, modelReferencesText, pageCursor, pageCursorProblem, startRunExample, submitExample, toolText as renderText, type TextContext } from './text.ts';
+import { userNextStep } from './claims.ts';
 import { formatCallError } from '../../contracts/generated/protocol.ts';
 import { runnerNote } from '../dispatch/accepted.ts';
 import { BOOKING_NEXT, releaseMissingFacts, statusDiagnostics } from '../dispatch/reasons.ts';
@@ -40,6 +41,9 @@ const RESULT_RECORD = `rec:${H('9')}`;
 const NOTE = /^部分：/;
 const SIZES = [5, 62, 400, 3000];
 const PAGING: TextContext = { paging: true };
+/** The toy review workflow of this file declares 原始用例 for its items (workflow.json item_label), as the case workflows do. */
+const ITEM_LABEL = '原始用例';
+const toolText = (tool: string, value: unknown, context: TextContext = {}): string => renderText(tool, value, { itemLabel: ITEM_LABEL, ...context });
 
 /** A small seeded generator, so that a failing property run can be replayed from its seed. */
 function random(seed: number): () => number {
@@ -1287,5 +1291,134 @@ describe('what the Hub did and what the version lacks (08-12, 15-4)', () => {
     assert.match(text, /补充来源「空来源」是你为这个版本设的，里面现在没有可读的内容；状态未知；原因缺资料；下一步由使用者核对这个知识库的来源。/);
     assert.doesNotMatch(text, /rec:|usr_|kb-spec|src:/, 'neither a number nor a reference is said to the member; the model has them in its own block');
     assert.doesNotMatch(toolText('get_nodes', GetNodesOutput.parse({ ...answer, supplements: undefined })), /补充来源/);
+  });
+});
+
+describe('the word for an item: what the workflow declares, else 条目 (workflow.json item_label)', () => {
+  test('a workflow that declares no word has its items called 条目 in every answer that names them', () => {
+    const list = items(3), result = resultOf(list);
+    const started = renderText('start_run', startAnswer(runOf(list)));
+    assert.match(started, /^条目 CASE-0 合成用例 0，优先级 0，期望结果 0 条；状态未知；原因缺资料；下一步由模型按说明核对条目；决定者程序$/m);
+    assert.doesNotMatch(started, /原始用例/);
+    const production = renderText('start_run', startAnswer(runOf(list, { production: true })), { production: resultOf(list, { production: true }) });
+    assert.match(production, /^条目 CASE-0 合成用例 0：/m);
+    const submitted = renderText('submit_result', submitAnswer(result), { items: list });
+    assert.match(submitted, /^条目 CASE-0 合成用例 0：/m);
+    assert.doesNotMatch(submitted, /原始用例/);
+    assert.match(renderText('get_nodes', contentAnswer(RESULT_RECORD, canonicalJson(result)), { items: list }), /^条目 CASE-0 合成用例 0：/m);
+    assert.equal(renderText('get_nodes', contentAnswer(RESULT_RECORD + '#/partitions/rejected', '[]')), '没有条目。');
+    assert.match(renderText('submit_result', submitAnswer(resultWith({ accepted: [] }))), /^没有需要核对的条目。$/m);
+  });
+
+  test('a declared word is said instead, and only the declared one: 测试环境 for what a booking is about', () => {
+    const list = items(3), result = resultOf(list);
+    const context = { itemLabel: '测试环境' };
+    const started = renderText('start_run', startAnswer(runOf(list)), context);
+    assert.match(started, /^测试环境 CASE-0 合成用例 0，优先级 0，期望结果 0 条；状态未知；原因缺资料；下一步由模型按说明核对测试环境；决定者程序$/m);
+    assert.doesNotMatch(started, /原始用例|条目/);
+    const submitted = renderText('submit_result', submitAnswer(result), { ...context, items: list });
+    assert.match(submitted, /^测试环境 CASE-0 合成用例 0：/m);
+    assert.doesNotMatch(submitted, /原始用例|条目/);
+    assert.equal(renderText('get_nodes', contentAnswer(RESULT_RECORD + '#/partitions/rejected', '[]'), context), '没有测试环境。');
+    assert.match(renderText('submit_result', submitAnswer(resultWith({ accepted: [] })), context), /^没有需要核对的测试环境。$/m);
+  });
+
+  test('the word reaches the sentences that say what is missing and what to do next', () => {
+    const run = runOf(items(2));
+    run.sources[0] = { ...run.sources[0], coverage: { complete: false, examined: 1, total: 2 } };
+    const unavailable = [{ external: 'toy:inventory:x', role: 'subject' as const }, { external: 'toy:manual:x', role: 'expected' as const }];
+    for (const [context, word] of [[{ unavailable }, '条目'], [{ unavailable, itemLabel: '测试环境' }, '测试环境']] as const) {
+      const text = renderText('start_run', startAnswer(run), context);
+      assert.match(text, new RegExp(`^${word}或资料尚未读全；状态未知；原因缺资料；下一步由使用者补齐资料。$`, 'm'));
+      assert.match(text, new RegExp(`下一步由使用者提供可读取的${word}。`));
+      assert.match(text, /下一步由使用者提供可读取的资料。/, 'a source that is not the judged one stays 资料');
+    }
+    const rerun = { exit: { action: 'rerun' } } as never;
+    assert.equal(userNextStep(rerun), '使用者重新核对条目');
+    assert.equal(userNextStep(rerun, '测试环境'), '使用者重新核对测试环境');
+    const claim = fact('doc7:n0', 'structure', '合成结论', 'core.structure.required_empty');
+    assert.match(claimLine(claim), /下一步由使用者核对条目和资料/);
+    assert.match(claimLine(claim, '测试环境'), /下一步由使用者核对测试环境和资料/);
+    const list = items(1), result = resultOf(list), row = result.partitions.accepted[0];
+    row.replaced_criteria = [{ criterion: SUBJECT, old: '合成旧值', new: '合成新值', declaration: 'rec:' + H('8') + '#/criterion_changes/0', review: 'rec:' + H('7'), reviewer: 'usr_' + '1'.repeat(26) }];
+    assert.match(renderText('submit_result', submitAnswer(result), { items: list }), /条目的要求由合成旧值改为合成新值/);
+    assert.match(renderText('submit_result', submitAnswer(result), { items: list, itemLabel: '测试环境' }), /测试环境的要求由合成旧值改为合成新值/);
+  });
+
+  test('the word is the workflow\'s own: an answer about a test environment never calls it an original case, and the structured answer does not carry the word', () => {
+    const list = items(2, (i) => `预订 bed-${i}`).map((item) => ({ ...item, fields: { action: 'acquire', bed: 'bed-0' } }));
+    const result = resultOf(list, { production: true });
+    const answer = startAnswer(runOf(list, { production: true }), { result: { reference: RESULT_RECORD, counts: deliveryCountsOf(result.partitions) } });
+    const text = renderText('start_run', answer, { production: result, itemLabel: '测试环境' });
+    assert.match(text, /^测试环境 预订 bed-0：/m);
+    assert.doesNotMatch(text, /原始用例/);
+    assert.equal(JSON.stringify(answer).includes('item_label'), false);
+    assert.equal(modelReferencesText(answer, { itemLabel: '测试环境', items: list }).includes('测试环境'), false);
+  });
+});
+
+describe('what a member is not told: the Hub\'s identifiers stay in the machine-readable answer', () => {
+  const member = { caller: { role: 'user' as const } }, admin = { caller: { role: 'admin' as const } };
+  const refusal = (tool: 'start_run' | 'get_nodes', code: string, message: string, fix: string, path: string) =>
+    (tool === 'start_run' ? StartRunOutput : GetNodesOutput).parse({ call_result: 'error', errors: [{ code, message, fix, path }], trace: TRACE });
+
+  test('a refusal that names a run, a source or a record says which kind of object, not its number', () => {
+    const cases: [string, string, string, string][] = [
+      ['SOURCE_ABSENT', `Hub 里没有运行 ${RUN}`, '核对运行号；运行号来自 start_run 的回答', '不存在：Hub 里没有这次运行。核对运行号；运行号来自 start_run 的回答。'],
+      ['SOURCE_NOT_PERMITTED', `运行 ${RUN} 存在，你没有读取权限`, '读你自己的运行，或请这个运行的运行者分享给你', '无权限：这次运行存在，你没有读取权限。读你自己的运行，或请这个运行的运行者分享给你。'],
+      ['SOURCE_NOT_PERMITTED', `原件 ${SUBJECT} 存在，你没有读取权限`, '请上传者把这份原件分享给你', '无权限：这份原件存在，你没有读取权限。请上传者把这份原件分享给你。'],
+      ['SOURCE_ABSENT', `Hub 里没有记录 ${H('d')}`, '核对引用', '不存在：Hub 里没有这条记录。核对引用。'],
+      ['SOURCE_ABSENT', `Hub 里没有知识树根 ${H('e')}`, '核对知识根', '不存在：Hub 里没有这个知识树根。核对知识根。'],
+    ];
+    for (const [code, message, fix, expected] of cases) {
+      const answer = refusal('get_nodes', code, message, fix, '/run');
+      assert.equal(renderText('get_nodes', answer, member), expected);
+      assert.equal(renderText('get_nodes', answer, admin), `${code === 'SOURCE_ABSENT' ? '不存在' : '无权限'}：${message}。${fix}。`, 'an administrator reads the sentence whole');
+      assert.equal(answer.errors[0].message, message, 'the structured answer keeps the number');
+      assert.equal(JSON.parse(modelReferencesText(answer, member).slice('供模型引用\n'.length)).errors[0].message, message, 'and so does the block the model reads');
+    }
+  });
+
+  test('a conclusion, a note and what the Hub did are said without the numbers inside them', () => {
+    const list = items(1);
+    const result = resultWith({ accepted: [{ item: list[0].id, label: list[0].label, location: list[0].location, requirements: [{ requirement: 'structure', layers: [{ layer: 'static', verdict: 'pass' }], status: 'satisfied', claims: [fact(list[0].id, 'structure', `释放 bed-01 的预订 ${RUN}，设备 dev1；记录 ${RESULT_RECORD}`)] }] }] });
+    const submitted = renderText('submit_result', submitAnswer(result), { ...member, items: list });
+    assert.match(submitted, /^条目 CASE-0 合成用例 0：释放 bed-01 的预订，设备 dev1；这条记录；/m);
+    assert.doesNotMatch(submitted, /run_|rec:|[0-9a-f]{64}/);
+    assert.match(renderText('submit_result', submitAnswer(result), { ...admin, items: list }), new RegExp(`预订 ${RUN}，设备 dev1；记录 ${RESULT_RECORD}`), 'an administrator is shown the sentence whole');
+    const done = [`知识库已建好，登记在 ${RESULT_RECORD}。`];
+    assert.equal(renderText('start_run', startAnswer(runOf(list)), { ...member, done }), '知识库已建好，登记在。');
+    const retained = GetNodesOutput.parse({ call_result: 'ok', errors: [], content: { reference: RESULT_RECORD, read_tier: 'retain_only', readable: false, note: `喂入根据已失效；撤回及来源修订记录：${H('3')}` }, trace: TRACE });
+    assert.doesNotMatch(renderText('get_nodes', retained, member), /[0-9a-f]{64}/);
+    assert.match(renderText('get_nodes', retained, admin), new RegExp(H('3')));
+  });
+
+  test('the name of an item whose label carries a number (a release names its booking) is said without it', () => {
+    const list = items(1, () => `释放预订 ${RUN}`).map((item) => ({ ...item, fields: { action: 'release' } }));
+    const result = resultOf(list, { production: true });
+    const answer = startAnswer(runOf(list, { production: true }), { result: { reference: RESULT_RECORD, counts: deliveryCountsOf(result.partitions) } });
+    const context = { production: result, itemLabel: '测试环境' };
+    assert.match(renderText('start_run', answer, { ...context, ...member }), /^测试环境 释放预订：/m);
+    assert.doesNotMatch(renderText('start_run', answer, { ...context, ...member }), /run_/);
+    assert.match(renderText('start_run', answer, { ...context, ...admin }), new RegExp(`^测试环境 释放预订 ${RUN}：`, 'm'));
+    assert.equal(list[0].label, `释放预订 ${RUN}`, 'the structured answer keeps the label as the pack wrote it');
+  });
+
+  test('what a member quotes from a source is not touched: only the sentences the Hub writes are', () => {
+    const list = items(1);
+    const result = resultWith({ accepted: [{ item: list[0].id, label: list[0].label, location: list[0].location, requirements: [{ requirement: 'findings', layers: [{ layer: 'static', verdict: 'pass', confirmed: false }], status: 'satisfied', claims: [claim(list[0].id, 'findings', '期望结果缺失', { resolutions: [{ pointer: '/items/0/slots/findings/0/quote', text: `原文写着 ${H('a')}`, resolution: 'resolved', references: [`${SUBJECT}/kityminder@1/n/n0`] }] })] }] }] });
+    assert.match(renderText('submit_result', submitAnswer(result), { ...member, items: list }), new RegExp(`证据原文写着 ${H('a')}`));
+  });
+});
+
+describe('a key the system pack refused (ReadDeclaration.key_description)', () => {
+  test('is told as invalid parameters, with the pack\'s own words and the next step, and nothing of the system', () => {
+    const message = '外部对象 manual:cli:configured 的键不符合这类对象的写法，没有向业务系统发出任何请求。这类对象的键：版本线，例如 7.1；键里没有版本号读不了';
+    const fix = '照上面的写法改正键，再用同样的其他输入重新开始';
+    const answer = StartRunOutput.parse({ call_result: 'error', errors: [{ code: 'SUBMISSION_SCHEMA_VIOLATION', message, fix, path: '/inputs/subject' }], trace: TRACE });
+    for (const caller of [{ role: 'user' as const }, { role: 'admin' as const }]) {
+      assert.equal(renderText('start_run', answer, { caller }), `参数无效：${message}。${fix}。`);
+    }
+    assert.doesNotMatch(renderText('start_run', answer), /读取失败|暂时不可用|管理员/, 'not the neutral failure the member used to get');
   });
 });

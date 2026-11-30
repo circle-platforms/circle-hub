@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { createServer } from 'node:http';
 import { mkdtemp, mkdir, writeFile, rm, readFile, stat, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -14,7 +17,7 @@ import { withSession } from '../../platform/api.ts';
 import { exit, recordingRunner, freePort, socketPort, libpqAvailable, LIBPQ_MISSING } from '../../platform/test-support.ts';
 import { createResetConfigurationPorts } from '../api.ts';
 import { resetCommand } from './cli.ts';
-import { resetData, previewReset, resetRecordTally } from './host.ts';
+import { resetData, previewReset, resetRecordTally, ResetBlocked } from './host.ts';
 import { RecoveryConflictError, recoverPendingReset } from './recovery.ts';
 import { protectedFiles } from './protected-files.ts';
 import { ResetFailure, type ResetStage } from './operation.ts';
@@ -223,6 +226,8 @@ test('native reset refuses a role-owned table before accepting a standard backup
 
 test('H2: all/config reset without keepConfig cleans bot-runtime files and staging while history reset and failed rollback preserve them', { timeout: 120_000, skip: libpq ? false : LIBPQ_MISSING }, async t => {
   const f = await fixture(); t.after(() => f.close());
+  // The folder the Hub makes for the bot host is private: a reset asks the host who works through it (bot-work.ts) and does not go through a folder it does not trust.
+  await mkdir(join(f.layout.root, 'bot-runtime'), { mode: 0o700 });
   const botFiles = join(f.layout.root, 'bot-runtime', 'files', '0'.repeat(64));
   const staging = join(f.layout.root, 'bot-runtime', 'channel-staging', 'sub1');
   await mkdir(botFiles, { recursive: true });
@@ -569,4 +574,165 @@ test('M1: resetCommand surfaces RecoveryConflictError with path, reason, remedia
   assert.equal(statusAfter.loaded, false);
   assert.ok(launchctlCalls.some(args => args[0] === 'bootout'));
   assert.ok(!launchctlCalls.some(args => args[0] === 'bootstrap' || args[0] === 'kickstart'));
+});
+
+// ---- a reset is held back while a member's bot works (the owner's ruling of 2026-11-30; bot-running.ts, bot-work.ts) ------------------------------------------------
+
+/** The instant a task began, as the host says it. */
+const STARTED = '2026-11-29T08:30:15.000Z';
+/** An instant as the administrator reads it: the local time, to the minute (written here on its own, not with the code under test). */
+const minuteOf = (iso: string): string => {
+  const at = new Date(iso);
+  const two = (n: number): string => String(n).padStart(2, '0');
+  return `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())} ${two(at.getHours())}:${two(at.getMinutes())}`;
+};
+const WHILE_RUNNING = '请等任务结束后再试；成员自己可以停止他的任务，停止后就可以重置。';
+
+/** A host on its private socket under the data root, which answers the question who has a request queued or running as the test says. */
+async function standInHost(root: string, working: () => { status?: number; body: unknown }) {
+  const folder = join(root, 'bot-runtime');
+  await mkdir(folder, { recursive: true, mode: 0o700 });
+  const host = { working, asked: 0 };
+  const server = createServer(async (request, response) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of request) chunks.push(chunk as Buffer);
+    const frame = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { op?: { action?: string } };
+    const answer = frame.op?.action === 'working' ? host.working() : { body: { ok: true } };
+    if (frame.op?.action === 'working') host.asked += 1;
+    response.statusCode = answer.status ?? 200;
+    response.end(JSON.stringify(answer.body));
+  });
+  await new Promise<void>((resolve) => server.listen(join(folder, 'host.sock'), resolve));
+  return {
+    host,
+    async close() {
+      server.closeAllConnections?.();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    },
+  };
+}
+
+/** A host that was killed leaves its socket file behind: the file is there and connecting to it is refused. */
+async function leaveDeadSocket(root: string): Promise<void> {
+  const folder = join(root, 'bot-runtime');
+  await mkdir(folder, { recursive: true, mode: 0o700 });
+  const child = spawn(process.execPath, ['-e', "require('node:net').createServer().listen(process.argv[1], () => process.stdout.write('up\\n'))", join(folder, 'host.sock')], { stdio: ['ignore', 'pipe', 'inherit'] });
+  await new Promise<void>((resolve, reject) => {
+    child.once('error', reject);
+    child.stdout.once('data', () => resolve());
+  });
+  const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()));
+  child.kill('SIGKILL');
+  await exited;
+}
+
+/** The id of the one account of the fixture. */
+async function accountOf(f: Awaited<ReturnType<typeof fixture>>): Promise<string> {
+  const [row] = await withSession(f.postgres.connector, f.postgres.target.database, (session) => session.query('SELECT id FROM users'));
+  return String(row!.id);
+}
+
+const untouched = async (f: Awaited<ReturnType<typeof fixture>>): Promise<void> => {
+  const [archives] = await withSession(f.postgres.connector, 'postgres', (session) => session.query("SELECT count(*)::int AS n FROM pg_database WHERE datname LIKE '%_archive_%'"));
+  assert.equal(archives!.n, 0, 'no database was archived');
+  assert.deepEqual(await readdir(f.layout.backups), [], 'no backup was made');
+  const [users] = await withSession(f.postgres.connector, f.postgres.target.database, (session) => session.query('SELECT count(*)::int AS n FROM users'));
+  assert.equal(users!.n, 1);
+  assert.deepEqual(await protectedFiles(f.layout), f.originals);
+};
+
+test('a reset is refused while a member\'s bot works, whatever the scope, before anything is backed up, stopped or archived: the preview and the command say whose bot, since when and what to do', { timeout: 120_000, skip: libpq ? false : LIBPQ_MISSING }, async t => {
+  const f = await fixture(); t.after(() => f.close());
+  const admin = await accountOf(f);
+  const stand = await standInHost(f.layout.root, () => ({ body: { members: [admin], since: { [admin]: STARTED } } }));
+  t.after(() => stand.close());
+  const reason = `已被占用：成员 合成重建管理员 的机器人正在运行任务，它从 ${minuteOf(STARTED)} 开始运行，这次重置会先停掉 Hub，它用的凭据随之失效。`;
+  for (const scopes of [['history'], ['knowledge'], ['packs'], ['config'], 'all'] satisfies Array<ResetDataScope[] | 'all'>) {
+    const preview = await previewReset(f.context, { scopes, keepConfig: false });
+    assert.deepEqual(preview.blocked, [{ reason, nextAction: WHILE_RUNNING }], JSON.stringify(scopes));
+  }
+  const out: string[] = [], err: string[] = [];
+  const code = await resetCommand(['--scope', 'history'], f.context, { cwd: f.layout.root, env: {}, stdout: line => out.push(line), stderr: line => err.push(line) });
+  assert.equal(code, 1);
+  assert.deepEqual(err, [reason, '下一步：', WHILE_RUNNING], 'the command says whose bot, since when, and what to do');
+  assert.deepEqual(out, []);
+  await assert.rejects(resetData(f.context, { scopes: 'all', keepConfig: false }), (error: unknown) => error instanceof ResetBlocked && error.problems.length === 1 && error.problems[0]!.reason === reason);
+  await untouched(f);
+  // The task is over: the same reset goes through.
+  stand.host.working = () => ({ body: { members: [] } });
+  const report = await resetData(f.context, { scopes: ['history'], keepConfig: false });
+  assert.ok(report.archive);
+});
+
+test('a reset dates the task by what the Hub recorded when the host does not say since when, and says so when the Hub recorded nothing', { timeout: 120_000, skip: libpq ? false : LIBPQ_MISSING }, async t => {
+  const f = await fixture(); t.after(() => f.close());
+  const admin = await accountOf(f);
+  const stand = await standInHost(f.layout.root, () => ({ body: { members: [admin] } }));
+  t.after(() => stand.close());
+  const said = (when: string): string => `已被占用：成员 合成重建管理员 的机器人正在运行任务，${when}，这次重置会先停掉 Hub，它用的凭据随之失效。`;
+  assert.deepEqual((await previewReset(f.context, { scopes: ['history'], keepConfig: false })).blocked.map((problem) => problem.reason), [said('Hub 没有记下它是什么时候开始运行的')]);
+  const recorded = '2026-11-29T10:41:10.000Z';
+  await withSession(f.postgres.connector, f.postgres.target.database, async (session) => {
+    await session.query("INSERT INTO bot_conversation_states (owner, conversation_id, status, updated_at) VALUES ($1, $2, 'idle', $3)", [admin, randomUUID(), '2026-11-29T12:00:00.000Z']);
+    await session.query("INSERT INTO bot_conversation_states (owner, conversation_id, status, updated_at) VALUES ($1, $2, 'running', $3)", [admin, randomUUID(), recorded]);
+  });
+  assert.deepEqual((await previewReset(f.context, { scopes: ['history'], keepConfig: false })).blocked.map((problem) => problem.reason), [said(`Hub 最近一次记下它在运行是 ${minuteOf(recorded)}`)]);
+});
+
+test('a bot that starts working while the backup is made holds the reset back before the service is stopped, and the command says whose bot', { timeout: 120_000, skip: libpq ? false : LIBPQ_MISSING }, async t => {
+  const f = await fixture(); t.after(() => f.close());
+  const admin = await accountOf(f);
+  const stand = await standInHost(f.layout.root, () => ({ body: { members: [] } }));
+  t.after(() => stand.close());
+  let stops = 0;
+  await assert.rejects(
+    resetData(f.context, { scopes: ['history'], keepConfig: false }, {
+      hostTransform: (inner) => ({
+        ...inner,
+        backup: async () => { stand.host.working = () => ({ body: { members: [admin] } }); await inner.backup(); },
+        stop: async () => { stops += 1; await inner.stop(); },
+      }),
+    }),
+    (error: unknown) => error instanceof ResetBlocked && error.problems.length === 1 && /^已被占用：成员 合成重建管理员 的机器人正在运行任务/.test(error.problems[0]!.reason),
+  );
+  assert.equal(stand.host.asked, 2, 'asked before the backup and again after it');
+  const [archives] = await withSession(f.postgres.connector, 'postgres', (session) => session.query("SELECT count(*)::int AS n FROM pg_database WHERE datname LIKE '%_archive_%'"));
+  assert.equal(archives!.n, 0, 'nothing was archived');
+  assert.equal(stops, 0, 'the service was never stopped');
+  assert.deepEqual(await protectedFiles(f.layout), f.originals);
+});
+
+test('a host that is there and gives no usable answer holds a reset back too, and the answer says what is missing', { timeout: 120_000, skip: libpq ? false : LIBPQ_MISSING }, async t => {
+  const f = await fixture(); t.after(() => f.close());
+  const stand = await standInHost(f.layout.root, () => ({ status: 500, body: { message: 'host exploded' } }));
+  t.after(() => stand.close());
+  const err: string[] = [];
+  const code = await resetCommand(['--scope', 'knowledge'], f.context, { cwd: f.layout.root, env: {}, stdout: () => {}, stderr: line => err.push(line) });
+  assert.equal(code, 1);
+  assert.deepEqual(err, [
+    '暂时不可用：机器人宿主没有回答 Hub 的提问：现在谁有任务在排队或运行（它回答了错误，状态 500），Hub 不知道有没有成员的机器人正在运行任务，所以没有重置。',
+    '下一步：',
+    '请管理员检查机器人宿主（「Bot 管理」页上的运行状态），宿主回答以后再试。',
+  ]);
+  await untouched(f);
+});
+
+test('a socket nobody answers on is a host that is stopped: the reset goes on, and its report says that the host did not answer and was taken as stopped', { timeout: 120_000, skip: libpq ? false : LIBPQ_MISSING }, async t => {
+  const f = await fixture(); t.after(() => f.close());
+  await leaveDeadSocket(f.layout.root);
+  const out: string[] = [];
+  const code = await resetCommand(['--scope', 'history'], f.context, { cwd: f.layout.root, env: {}, stdout: line => out.push(line), stderr: () => {} });
+  assert.equal(code, 0);
+  assert.ok(
+    out.includes('机器人宿主没有回答 Hub 的提问（套接字还在，但没有进程在听），Hub 把它当作已经停止，照常做了这次操作；下一步：宿主应该在运行时，请检查并重启宿主进程'),
+    out.join('\n'),
+  );
+});
+
+test('with no host at all a reset says nothing about it, as before', { timeout: 120_000, skip: libpq ? false : LIBPQ_MISSING }, async t => {
+  const f = await fixture(); t.after(() => f.close());
+  const out: string[] = [];
+  const code = await resetCommand(['--scope', 'history'], f.context, { cwd: f.layout.root, env: {}, stdout: line => out.push(line), stderr: () => {} });
+  assert.equal(code, 0);
+  assert.ok(!out.join('\n').includes('机器人宿主没有回答'), out.join('\n'));
 });

@@ -7,11 +7,12 @@ import { WHOLE_HUB, parseStrictJson } from '../records/api.ts';
 import { messageOf } from './assemble/errors.ts';
 import { updateResourceChecked } from './resource-update.ts';
 import { vaultKeyProblem } from './assemble/vault.ts';
+import { shellWord } from './console/commands.ts';
 import { CliError, UsageError } from './errors.ts';
 import { parse, decided } from './cli-arguments.ts';
 import type { Session } from './cli-session.ts';
 import { RUNNING_HUB_LOGIN } from './cli-session.ts';
-export const RESOURCE_USAGE = 'resource assign|unassign <资源ID> (--team=<团队名或ID> | --all) | add <业务系统接入> --name <名字> --environment <环境> --origin <角色>=<地址> [--allow-plaintext <角色>] [--all | --team=<团队名或ID>] [--credential <凭据项>=<密钥名>…（包声明项必填）] [--setting <键>=<文字> | --setting-json <键>=<JSON> | --setting-var <键>=<变量名>] | update <资源> [--system-pack <业务系统接入>] [--name <名字>] [--environment <环境>] [--origin <角色>=<地址>…] [--allow-plaintext <角色>… | --clear-plaintext] [--credential <凭据项>=<密钥名>] [--setting <键>=<文字> | --setting-json <键>=<JSON> | --setting-var <键>=<变量名>] [--unset-setting <键>]（地址整项替换，设置逐键修改） | show <资源> [--values] | read <资源> <读取名> <键> [--events] | list | disable <资源> | enable <资源> | reset-login <资源>';
+export const RESOURCE_USAGE = 'resource assign|unassign <资源ID> (--team=<团队名或ID> | --all) | add <业务系统接入> --name <名字> --environment <环境> --origin <角色>=<地址> [--allow-plaintext <角色>] [--all | --team=<团队名或ID>] [--credential <凭据项>=<密钥名>…（包声明项必填）] [--setting <键>=<文字> | --setting-json <键>=<JSON> | --setting-var <键>=<变量名>] | update <资源> [--system-pack <业务系统接入>] [--name <名字>] [--environment <环境>] [--origin <角色>=<地址>…] [--allow-plaintext <角色>… | --clear-plaintext] [--credential <凭据项>=<密钥名>] [--setting <键>=<文字> | --setting-json <键>=<JSON> | --setting-var <键>=<变量名>] [--unset-setting <键>]（地址整项替换，设置逐键修改；停用的资源也能改，改完仍是停用的） | show <资源> [--values] | read <资源> <读取名> <键> [--events] | list | disable <资源> | enable <资源> | reset-login <资源>';
 function pairs(values: readonly string[] | undefined, flag: string): [string, string][] {
   return (values ?? []).map((value) => {
     const at = value.indexOf('=');
@@ -229,9 +230,15 @@ export async function resourceCommand(session: Session, args: readonly string[])
       const admin = await session.admin();
       const hub = await session.hub();
       const id = await resolveResourceId(hub, admin, positionals[0]);
-      const { record, clearedRoles, notInVault } = await updateResourceChecked(hub.connectors.admin, admin, id, changes);
+      const { record, clearedRoles, notInVault, enabled } = await updateResourceChecked(hub.connectors.admin, admin, id, changes);
       for(const item of notInVault)session.out(`原值不在密钥库里：接着用 circle-hub secret set --name ${changes.credentials![item.name]} 设置`);
       session.out(`已更新资源 ${record.name}（业务系统接入 ${record.system_pack}，环境 ${labelOf('environment', record.environment)}）`);
+      // An update does not put a disabled resource back in use. The command names the resource as the listing does; a name that two
+      // resources share is no command, so the number takes its place.
+      if (!enabled) {
+        const shared = (await hub.resources.list(admin)).filter((row) => row.name === record.name).length > 1;
+        session.out(`资源仍是停用的。要用它，执行 circle-hub resource enable ${shellWord(shared ? record.id : record.name)}`);
+      }
       if (values['clear-plaintext']) session.out('已清空所有明文放行');
       else if (clearedRoles.length > 0) session.out(`已清掉角色 ${clearedRoles.sort().join('、')} 的明文放行`);
       await resourceWarnings(session,record);

@@ -11,7 +11,7 @@ The design authority is the generic model in [contracts/model.json](https://gith
 
 | Document | What it answers |
 |---|---|
-| **[Generic model](generic-model.md)** | **73 elements in 11 groups, three invariants, the vocabulary, the seven kernel names, and what milestone 1 uses** |
+| **[Generic model](generic-model.md)** | **74 elements in 11 groups, three invariants, the vocabulary, the seven kernel names, and what milestone 1 uses** |
 | [Object standard: the five-element checklist](object-standard.md) | The four objects are the four homes; the five elements are a design checklist and a record-page layout, not storage partitions |
 
 Two earlier principles still hold: determined content is given to scripts, and the rest is given to the model to judge and disclosed in full (ADR 0024); local cancel, remote stop and task delivery are recorded separately (ADR 0025).

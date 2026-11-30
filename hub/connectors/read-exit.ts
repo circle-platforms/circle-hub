@@ -6,7 +6,7 @@
 import { secretNameOf } from '../../contracts/src/variables.ts';
 import { CONNECTOR_ERRORS, type ConnectorErrorCode } from './errors.ts';
 
-export type ReadExitProtocol = 'SOURCE_READ_FAILED' | 'SOURCE_READ_LIMIT' | 'SOURCE_REDIRECT_REFUSED' | 'SOURCE_RETRYABLE' | 'SOURCE_UNAVAILABLE' | 'SOURCE_NOT_PERMITTED';
+export type ReadExitProtocol = 'SOURCE_READ_FAILED' | 'SOURCE_READ_LIMIT' | 'SOURCE_REDIRECT_REFUSED' | 'SOURCE_RETRYABLE' | 'SOURCE_UNAVAILABLE' | 'SOURCE_NOT_PERMITTED' | 'SUBMISSION_SCHEMA_VIOLATION';
 
 export interface CallerExit {
   protocol: ReadExitProtocol;
@@ -87,6 +87,11 @@ export const READ_EXITS: Record<ConnectorErrorCode, ReadExit> = {
   CREDENTIAL_REFUSED: { caller: systemCredentialCallerExit('CREDENTIAL_REFUSED', '该业务系统')!, admin: 'reset-login' },
   CREDENTIAL_MISSING: { caller: systemCredentialCallerExit('CREDENTIAL_MISSING', '该业务系统')!, admin: 'reset-login' },
   PLAN_INVALID: { caller: caller('SOURCE_READ_FAILED', CONNECTOR_ERRORS.PLAN_INVALID, '缺少符合契约的完整读取计划；由系统包负责人核对规划函数与路由，修复后重读'), admin: 'show' },
+  // The one read failure that is the caller's own input and nothing else: the system pack's own description of its keys rejects
+  // the key before any request is sent (ReadDeclaration.key_description). The reader's answer says which key and shows that
+  // description (readKeyRefusal); no credential, host or other member's content is in it, and D05 R[3] is unchanged for a read
+  // that sent a request.
+  KEY_INVALID: { caller: caller('SUBMISSION_SCHEMA_VIOLATION', CONNECTOR_ERRORS.KEY_INVALID, '照上面的写法改正键，再用同样的其他输入重新开始'), admin: 'show' },
   PROJECTION_FAILED: { caller: caller('SOURCE_READ_FAILED', CONNECTOR_ERRORS.PROJECTION_FAILED, '缺少符合投影契约的出件；由系统包负责人核对投影输入、输出与回读，修复后重读'), admin: 'show' },
   FUNCTION_FAILED: { caller: caller('SOURCE_READ_FAILED', CONNECTOR_ERRORS.FUNCTION_FAILED, '缺少包函数的成功出件；由系统包负责人修复函数后重读'), admin: 'show' },
   // The Hub's own sandbox could not run or watch the function (decision 114): Hub already retried once, nothing is wrong with the pack.
