@@ -506,10 +506,11 @@ export interface AutomationPreflightResult {
   recheck?: AutomationRecheckResponse;
 }
 
-/** The bookings the caller holds, as the component marks them: its own list, or the occupancy of each environment where it gives none. */
+/** The bookings the caller holds, as the component marks them: its own list, and the occupancy of each environment that says the booking is his and the list left out. */
 function ownBookingsOf(matched: AutomationMatchResponse): AutomationOwnBooking[] {
-  if (matched.own_bookings !== undefined) return matched.own_bookings;
-  return matched.beds.flatMap((bed) => (bed.occupancy?.held_by_caller === true && typeof bed.occupancy.booking_id === 'string' ? [{ bed_id: bed.bed_id, booking_id: bed.occupancy.booking_id, since: bed.occupancy.since, eligible: bed.eligible }] : []));
+  const listed = matched.own_bookings ?? [];
+  const marked = matched.beds.flatMap((bed) => (bed.occupancy?.held_by_caller === true && typeof bed.occupancy.booking_id === 'string' && !listed.some((own) => own.bed_id === bed.bed_id) ? [{ bed_id: bed.bed_id, booking_id: bed.occupancy.booking_id, since: bed.occupancy.since, eligible: bed.eligible }] : []));
+  return [...listed, ...marked];
 }
 
 /** An instant as the member reads it: the local time to the minute; what is not a time is returned as it came. */
@@ -556,7 +557,8 @@ export async function preflightAutomationEnvironment(
   } else {
     const freeEligible = matched.beds.filter((b) => b.eligible && b.occupancy === null);
     if (matched.available_count === 0 || freeEligible.length === 0) {
-      const busyEligible = matched.beds.filter((b) => b.eligible && b.occupancy !== null);
+      // What he holds himself is not taken by somebody else, whether it fits or not.
+      const busyEligible = matched.beds.filter((b) => b.eligible && b.occupancy !== null && b.occupancy.held_by_caller !== true);
       if (busyEligible.length > 0) {
         const occupiedList = busyEligible.map((b) => ({ bed_id: b.bed_id, ...b.occupancy! }));
         const desc = occupiedList.map((o) => `${o.bed_id}（${o.holder} 自 ${minuteOf(o.since)} 起，已占 ${o.duration_seconds} 秒）`).join('；');

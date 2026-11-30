@@ -450,6 +450,9 @@ test('preflightAutomationEnvironment: exactly one fitting environment is already
   // A free environment that fits does not make him book another one: he holds one that fits.
   const withFree = await preflightAutomationEnvironment({ match: async () => MATCH([BED('bed-a', true, HELD_BY_ME(BOOKING)), BED('bed-c', true, null)], [OWN('bed-a', BOOKING, true)]) });
   assert.deepEqual([withFree.ready, withFree.selected_bed_id, withFree.selection_mode, withFree.booking_id], [true, 'bed-a', 'own_booking', BOOKING]);
+  // A list that leaves his booking out while the occupancy of the environment says it is his is read as his.
+  const left = await preflightAutomationEnvironment({ match: async () => MATCH([BED('bed-a', true, HELD_BY_ME(BOOKING)), BED('bed-b', true, HELD_BY_OTHER)], []) });
+  assert.deepEqual([left.ready, left.selected_bed_id, left.booking_id], [true, 'bed-a', BOOKING]);
   // Of the bookings he holds, the one that does not fit is not the one used.
   const mixed = await preflightAutomationEnvironment({ match: async () => MATCH([BED('bed-a', false, HELD_BY_ME(BOOKING)), BED('bed-b', true, HELD_BY_ME(BOOKING_B))], [OWN('bed-a', BOOKING, false), OWN('bed-b', BOOKING_B, true)]) });
   assert.deepEqual([mixed.ready, mixed.selected_bed_id, mixed.booking_id], [true, 'bed-b', BOOKING_B]);
