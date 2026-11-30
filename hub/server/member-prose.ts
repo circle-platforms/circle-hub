@@ -19,11 +19,14 @@ const QUOTED = /(["“「])([^"”」\n]{0,400})(["”」])/g;
 const ANY = new RegExp(`[ \\u3000]?${IDENTIFIER}`, 'g');
 const HAS_IDENTIFIER = new RegExp(IDENTIFIER);
 
-/** The sentence as a member may read it: the Hub's identifiers left out, and an object they named said as "this run", "this record". */
+/**
+ * The sentence as a member may read it: the Hub's identifiers left out, and an object they named said as "this run", "this record".
+ * An object the sentence already tells apart (后续的运行) keeps its own words.
+ */
 export function memberProse(text: string): string {
   if (!HAS_IDENTIFIER.test(text)) return text;
   return text
-    .replace(NAMED, (_all, noun: string) => NAMED_OBJECT[noun]!)
+    .replace(NAMED, (_all, noun: string, offset: number, whole: string) => (whole[offset - 1] === '的' ? noun : NAMED_OBJECT[noun]!))
     .replace(QUOTED, (all, open: string, inner: string, close: string) => (HAS_IDENTIFIER.test(inner) ? `${open}…${close}` : all))
     .replace(ANY, '')
     .replace(/[（(]\s*[）)]/g, '')

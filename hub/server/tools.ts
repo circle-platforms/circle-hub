@@ -838,6 +838,8 @@ const MAX_ITEM_LABELS = 256;
  * be loaded again, or one that declares none, leaves the model's own word to the text; an answer is never refused for it.
  */
 async function itemLabelOf(deps: ServerDeps, run: { pack_digest: string; pack_space?: string }, note: (reason: string) => void): Promise<string | undefined> {
+  // A run row without a frozen workflow version (or a Hub assembled without workflows) has no word of its own to offer.
+  if (deps.workflows === undefined || !isSha256(run.pack_digest)) return undefined;
   const known = ITEM_LABELS.get(deps.workflows) ?? new Map<string, string | null>();
   ITEM_LABELS.set(deps.workflows, known);
   const key = `${run.pack_space ?? 'team'}/${run.pack_digest}`;

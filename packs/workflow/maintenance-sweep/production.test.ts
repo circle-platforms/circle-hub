@@ -10,6 +10,7 @@ import { startPostgres, type TemporaryPostgres } from '../../../hub/testing/post
 import { buildImpact, reviewSweep, facetInput } from './functions/test-support.ts';
 import { createPacksPort } from '../../../hub/runs/api.ts';
 import { callTool } from '../../../hub/server/tools.ts';
+import { createWorkflowStore } from '../../../hub/runs/api.ts';
 import { EmptyKnowledge, call, openHub, type Hub } from './test-hub.ts';
 
 const skip = (await osIsolationAvailable()) ? false : 'no OS network isolation on this machine (sandbox-exec)';
@@ -221,6 +222,7 @@ describe('a production run of maintenance-sweep', { skip }, () => {
       records: hub.kit,
       runs: hub.service,
       packs: createPacksPort(hub.registry),
+      workflows: createWorkflowStore(hub.registry),
       knowledge: new EmptyKnowledge(),
       now: () => new Date(),
     };

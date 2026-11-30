@@ -30,6 +30,7 @@ test('an object a refusal named by its number is said as which kind of object it
   assert.equal(memberProse(`Hub 里没有记录 ${H('b')}。`), 'Hub 里没有这条记录。');
   assert.equal(memberProse(`Hub 里没有知识树根 ${H('b')}`), 'Hub 里没有这个知识树根');
   assert.equal(memberProse(`预订运行 ${RUN}：不存在`), '这次预订：不存在');
+  assert.equal(memberProse(`这次运行已有后续的运行 ${RUN}，不再接受提交`), '这次运行已有后续的运行，不再接受提交', 'an object the sentence already tells apart is not called this one');
   assert.equal(memberProse(`你没有持有这个预订（${RUN}）：没有未过期的租约行`), '你没有持有这个预订：没有未过期的租约行', 'a bracket left empty goes too');
   assert.equal(memberProse(`释放 bed-01 的预订 ${RUN}，设备 dev1`), '释放 bed-01 的预订，设备 dev1');
 });
