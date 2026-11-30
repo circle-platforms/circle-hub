@@ -478,7 +478,7 @@ export class AutomationPlatformStore {
     // What the Hub knows through executors is nobody's registration here: whose it is, is for the lease registration and the claim to say.
     if (existing !== undefined && existing.known === undefined && existing.owner.user_id !== caller.user_id) {
       // S11-13 rule: stop regardless of approval mode when owned or occupied by someone else.
-      const occ = existing.occupancy === null ? '' : mayUse ? `（正由 ${existing.occupancy.holder_display} 自 ${existing.occupancy.since} 起占用）` : `（现在由 ${existing.occupancy.holder_display} 占着）`;
+      const occ = existing.occupancy === null ? '' : mayUse ? `（正由 ${existing.occupancy.holder_display} 自 ${localMinute(existing.occupancy.since)} 起占用）` : `（现在由 ${existing.occupancy.holder_display} 占着）`;
       return {
         ok: false,
         code: 'permission_denied',
@@ -501,7 +501,7 @@ export class AutomationPlatformStore {
       return {
         ok: false,
         code: 'occupied',
-        text: `已被占用：自动化测试环境 ${input.inventory.bed_id} 当前由 ${existing.occupancy.holder_display} 自 ${existing.occupancy.since} 起占用。请确认释放后再重新登记。`,
+        text: `已被占用：自动化测试环境 ${input.inventory.bed_id} 当前由 ${existing.occupancy.holder_display} 自 ${localMinute(existing.occupancy.since)} 起占用。请确认释放后再重新登记。`,
       };
     }
 
@@ -606,7 +606,7 @@ export class AutomationPlatformStore {
       return {
         ok: false,
         code: 'occupied',
-        text: `已被占用：环境 ${input.bed_id} 当前由 ${occ.holder} 自 ${occ.since} 起占用（已持续 ${occ.duration_seconds} 秒），未设排队。请等待其释放，或经用户确认后执行 bed/force_release。`,
+        text: `已被占用：环境 ${input.bed_id} 当前由 ${occ.holder} 自 ${localMinute(occ.since)} 起占用（已持续 ${occ.duration_seconds} 秒），未设排队。请等待其释放，或经用户确认后执行 bed/force_release。`,
         data: { bed_id: input.bed_id, occupancy: occ },
       };
     }
@@ -769,7 +769,7 @@ export class AutomationPlatformStore {
       return {
         ok: false,
         code: 'occupied',
-        text: `已被占用：环境 ${input.bed_id} 尚有未终态远端作业 ${bed.active_remote_jobs.join('、')}（由 ${occ.holder} 自 ${occ.since} 起占用），强制释放无法终止设备侧运行；请等待或先查清作业状态后再释放。`,
+        text: `已被占用：环境 ${input.bed_id} 尚有未终态远端作业 ${bed.active_remote_jobs.join('、')}（由 ${occ.holder} 自 ${localMinute(occ.since)} 起占用），强制释放无法终止设备侧运行；请等待或先查清作业状态后再释放。`,
         data: { bed_id: input.bed_id, active_remote_jobs: [...bed.active_remote_jobs] },
       };
     }
@@ -781,7 +781,7 @@ export class AutomationPlatformStore {
     const shownBefore = this.#told.get(toldKey);
     if (input.confirmed !== true || shownBefore !== holding) {
       this.#told.set(toldKey, holding);
-      const facts = `环境 ${input.bed_id} 当前由 ${occ.holder} 自 ${occ.since} 起占用（已持续 ${occ.duration_seconds} 秒）`;
+      const facts = `环境 ${input.bed_id} 当前由 ${occ.holder} 自 ${localMinute(occ.since)} 起占用（已持续 ${occ.duration_seconds} 秒）`;
       const text =
         input.confirmed !== true
           ? formatCallError('invalid_parameters', `${facts}，尚未获得强制释放确认，没有释放`, '请向使用者展示这些，问他是否继续，他确认以后带 confirmed=true 重新调用')
@@ -801,7 +801,7 @@ export class AutomationPlatformStore {
     });
     return {
       ok: true,
-      text: `已强制释放环境 ${input.bed_id}（原占有人 ${prev.holder_display}，自 ${prev.since} 起；理由：${input.reason}）`,
+      text: `已强制释放环境 ${input.bed_id}（原占有人 ${prev.holder_display}，自 ${localMinute(prev.since)} 起；理由：${input.reason}）`,
       data: { bed_id: input.bed_id, forced: true, previous_holder: prev.holder_display, reason: input.reason },
     };
   }
@@ -1523,7 +1523,7 @@ export class AutomationPlatformStore {
       return {
         ok: false,
         code: 'occupied',
-        text: `已被占用：环境 ${input.bed_id} 当前正由 ${occ.holder} 自 ${occ.since} 起占用（已持续 ${occ.duration_seconds} 秒），不允许在他人占用期间升级版本。请等对方释放或协调确认后再试。`,
+        text: `已被占用：环境 ${input.bed_id} 当前正由 ${occ.holder} 自 ${localMinute(occ.since)} 起占用（已持续 ${occ.duration_seconds} 秒），不允许在他人占用期间升级版本。请等对方释放或协调确认后再试。`,
       };
     }
     const upgradeTargets = bed.inventory.devices
