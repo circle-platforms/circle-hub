@@ -278,3 +278,36 @@ test('planRelease of a commit asks git for the commit and for nothing else', asy
   assert.match(messages.join('\n'), /未提交的改动/, 'the plan says what the deploy would leave out, as the deploy does');
   assert.deepEqual(await readdir(layout.releases), [], 'nothing was built');
 });
+
+test('a complete release of the data root is a source as it is: planned and prepared without a build, by its directory or through current', async () => {
+  const layout = await freshLayout();
+  const source = await syntheticSource();
+  const { runner, calls } = fakeNpm();
+  const built = await prepareRelease({ path: source, copy: true }, { layout, runner });
+  await switchCurrent(layout, built.id);
+  const npm = calls.length;
+  for (const path of [built.dir, layout.current]) {
+    const plan = await planRelease({ path, release: true }, { layout, runner });
+    assert.equal(plan.kind, 'release');
+    assert.equal(plan.id, built.id);
+    assert.equal(plan.dir, built.dir);
+    assert.equal(plan.reused, true);
+    assert.equal(plan.tree, built.file.tree_sha256);
+    const prepared = await prepareRelease({ path, release: true }, { layout, runner });
+    assert.deepEqual({ id: prepared.id, dir: prepared.dir, reused: prepared.reused }, { id: built.id, dir: built.dir, reused: true });
+  }
+  assert.equal(calls.length, npm, 'nothing ran: a release that is built is not built again');
+});
+
+test('a directory that is no complete release of this data root is refused as a release', async () => {
+  const layout = await freshLayout();
+  const source = await syntheticSource();
+  const built = await prepareRelease({ path: source, copy: true }, { layout, runner: fakeNpm().runner });
+  await assert.rejects(planRelease({ path: source, release: true }, { layout }), /不是一个完整的发布（没有 release\.json）/);
+  // A copy of a release made somewhere else is a release of that place, not of this data root.
+  const elsewhere = await scratch();
+  const { cp } = await import('node:fs/promises');
+  await cp(built.dir, join(elsewhere, 'copy'), { recursive: true });
+  await assert.rejects(planRelease({ path: join(elsewhere, 'copy'), release: true }, { layout }), /不在这个数据根的 releases\/ 里/);
+  await assert.rejects(prepareRelease({ path: join(elsewhere, 'copy'), release: true }, { layout }), /不在这个数据根的 releases\/ 里/);
+});

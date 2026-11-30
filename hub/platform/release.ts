@@ -2,7 +2,7 @@
 // `current` symlink that the service runs. A release directory is built beside its final name and renamed into place
 // only when complete, so a directory named after a release is always usable.
 import { randomBytes } from 'node:crypto';
-import { cp, mkdir, readFile, readdir, readlink, rename, rm, stat } from 'node:fs/promises';
+import { cp, mkdir, readFile, readdir, readlink, realpath, rename, rm, stat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { z } from 'zod';
 import { IsoTime } from '../../contracts/src/common.ts';
@@ -80,6 +80,8 @@ export interface ReleaseSource {
   copy?: boolean;
   /** `path` is an unpacked release bundle: its `app/` is the release as is, node_modules included, without npm ci. */
   bundle?: boolean;
+  /** `path` is a complete release of this data root (releases/<id>, or `current`): it is used as it is, nothing is built. */
+  release?: boolean;
 }
 
 export interface ReleaseOptions {
@@ -153,7 +155,7 @@ async function run(runner: CommandRunner, command: string, args: string[], optio
 
 /** What a source is as a release, found without building anything (`planRelease`). */
 export interface ReleasePlan extends ReleaseRef {
-  kind: 'bundle' | 'git' | 'copy';
+  kind: 'bundle' | 'git' | 'copy' | 'release';
   /** The commit a git source or a bundle names. */
   commit?: string;
   /** The tree digest of a directory copy. */
@@ -173,6 +175,14 @@ interface ReleaseIdentity extends ReleasePlan {
 /** The id of a source and where its release is kept: a commit or a tree digest is read, an unpacked bundle is checked, nothing is built. */
 async function identify(source: ReleaseSource, options: ReleaseOptions): Promise<ReleaseIdentity> {
   const { layout } = options;
+  if (source.release) {
+    const path = await realpath(source.path).catch(() => source.path);
+    const file = await readReleaseFile(path);
+    if (!file) throw new PlatformError(`${source.path} 不是一个完整的发布（没有 ${RELEASE_FILE}）`, '给 releases/<发布> 里的一个目录，或 current');
+    const dir = releaseDir(layout, file.id);
+    if ((await realpath(dir).catch(() => dir)) !== path) throw new PlatformError(`${source.path} 不在这个数据根的 releases/ 里`, '给这个数据根 releases/<发布> 里的目录，或 current');
+    return { id: file.id, dir, kind: 'release', ...(file.commit ? { commit: file.commit } : {}), ...(file.tree_sha256 ? { tree: file.tree_sha256 } : {}), files: [], existing: file, reused: true };
+  }
   if (source.bundle) {
     const bundle = await readBundle(source.path, options.bundlePlatform === undefined ? hostBundlePlatform() : options.bundlePlatform);
     const id = bundle.commit.slice(0, 12);

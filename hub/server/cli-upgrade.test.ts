@@ -55,13 +55,16 @@ describe('the arguments and the target', () => {
     assert.throws(() => parseUpgradeArguments(['--to', 'x', 'extra']), UsageError);
   });
 
-  test('a directory with bundle.json is a bundle, one with .git a work tree, any other a copy; a missing one is not found', async () => {
+  test('a directory with bundle.json is a bundle, one with release.json a built release, one with .git a work tree, any other a copy; a missing one is not found', async () => {
     const root = await scratch();
     const bundle = join(root, 'bundle');
+    const built = join(root, 'built');
     const tree = join(root, 'tree');
     const plain = join(root, 'plain');
-    for (const dir of [join(bundle, 'app'), join(tree, '.git'), plain]) await mkdir(dir, { recursive: true });
+    for (const dir of [join(bundle, 'app'), built, join(tree, '.git'), plain]) await mkdir(dir, { recursive: true });
     await writeFile(join(bundle, 'bundle.json'), '{}');
+    await writeFile(join(built, 'release.json'), '{}');
+    assert.deepEqual(await resolveTarget('built', root), { path: built, kind: 'release', source: { path: built, release: true }, appRoot: built });
     assert.deepEqual(await resolveTarget('bundle', root), { path: bundle, kind: 'bundle', source: { path: bundle, bundle: true }, appRoot: join(bundle, 'app') });
     assert.deepEqual(await resolveTarget(tree, root), { path: tree, kind: 'git', source: { path: tree }, appRoot: tree });
     assert.deepEqual(await resolveTarget('plain', root), { path: plain, kind: 'copy', source: { path: plain, copy: true }, appRoot: plain });
@@ -290,8 +293,8 @@ interface Fixture {
   next: ReleaseRef;
   host: FakeHost;
   run(args: string[], overrides?: UpgradeOverrides): Promise<RunResult>;
-  /** Runs any command of the CLI against the deployment. */
-  cli(argv: string[]): Promise<RunResult>;
+  /** Runs any command of the CLI against the deployment, with what the upgrade command is given. */
+  cli(argv: string[], upgrade?: UpgradeOverrides): Promise<RunResult>;
   /** What the database holds, as its owner. */
   owner<T>(use: (client: pg.Client) => Promise<T>): Promise<T>;
 }
@@ -343,7 +346,7 @@ async function openFixture(options: { migrate?: boolean } = {}): Promise<Fixture
   const healthy = async (release: string): Promise<HealthResult> => ({ ok: true, status: 200, release });
   return {
     deployment, tokens, layout, target, next, host,
-    cli: (argv) => cli(argv),
+    cli: (argv, upgrade) => cli(argv, upgrade),
     run: (args, overrides = {}) => cli(['upgrade', '--to', target, ...args], { environment: { CIRCLE_HUB_DATA_DIR: layout.root }, platform, deployHost: host, activeCompiles: async () => [], health: healthy, ...overrides }),
     async owner(use) {
       const client = new pg.Client({ host: harness.postgres.socketDir, port: harness.postgres.config.port, user: harness.postgres.config.user, database: deployment.env.CIRCLE_HUB_DATABASE_NAME });
@@ -607,5 +610,43 @@ describe('what goes wrong after the upgrade began, and the way back it names', (
     const fixture = await openFixture();
     const help = await fixture.cli(['help']);
     assert.match(help.text, /\n  upgrade\s+--to <目录> \[--wait <秒>\] \[--node <路径>\] \[--dry-run\]/);
+  });
+});
+
+describe('a release that is built already', () => {
+  test('the release in force is a target by its directory and by current: the upgrade checks and loads, and says what the target is', async () => {
+    const fixture = await openFixture();
+    await fixture.host.prepareRelease();
+    await fixture.host.switchCurrent(fixture.next);
+    fixture.host.calls.length = 0;
+    const built = join(fixture.layout.releases, fixture.next.id);
+    for (const to of [built, fixture.layout.current, 'current']) {
+      const result = await fixture.cli(['upgrade', '--to', to, '--dry-run'], { environment: { CIRCLE_HUB_DATA_DIR: fixture.layout.root }, platform: { layout: fixture.layout, platform: 'darwin', nodePath: process.execPath, codeRoot: built, launchAgentsDir: join(fixture.layout.root, 'agents') }, deployHost: fixture.host, activeCompiles: async () => [] });
+      assert.equal(result.code, 0, result.text);
+      assert.match(result.out[0]!, /^升级预演（不改动任何东西）：已建好的发布 /);
+      assert.equal(stepLines(result)[0], `[1/8] 目标版本：发布 ${fixture.next.id} 就是当前发布，不切换；只做记录形状、载入包和健康检查`);
+    }
+    assert.deepEqual(fixture.host.calls, []);
+  });
+
+  test('a release of another data root, or a directory that is not a release, is refused as the target with what to give instead', async () => {
+    const fixture = await openFixture();
+    const elsewhere = join(await scratch(), 'copy');
+    await mkdir(elsewhere, { recursive: true });
+    await writeFile(join(elsewhere, 'release.json'), JSON.stringify({ schema: 'circle-hub-release@1', id: 'cccccccccccc', created_at: '2026-11-01T00:00:00.000Z' }));
+    const result = await fixture.cli(['upgrade', '--to', elsewhere], { environment: { CIRCLE_HUB_DATA_DIR: fixture.layout.root }, platform: { layout: fixture.layout, platform: 'darwin', nodePath: process.execPath, codeRoot: elsewhere }, deployHost: fixture.host, activeCompiles: async () => [] });
+    assert.equal(result.code, 1, result.text);
+    assert.match(result.err.join('\n'), /错误：参数无效：.*不在这个数据根的 releases\/ 里/);
+    assert.match(result.err.join('\n'), /处理：给这个数据根 releases\/<发布> 里的目录，或 current/);
+  });
+
+  test('an instance that was not deployed by the platform is refused, with the other way to upgrade it', async () => {
+    const fixture = await openFixture();
+    await rm(fixture.layout.current, { force: true });
+    const result = await fixture.run([]);
+    assert.equal(result.code, 1, result.text);
+    assert.match(result.err.join('\n'), /错误：未找到：这个数据根里没有部署过的发布（没有 current），不是平台命令部署的实例/);
+    assert.match(result.err.join('\n'), /处理：这条命令只升级 circle-hub deploy 或安装脚本部署的实例；手写系统单元的实例按管理员手册的路线 B 升级/);
+    assert.deepEqual(fixture.host.calls, []);
   });
 });

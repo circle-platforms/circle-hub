@@ -393,7 +393,8 @@ without `main`, or a `main` that returns no integer, ends with exit 1 and a mess
    no database name, so backups record them and restores compare them.
 13. **The pieces `circle-hub upgrade` is made of** (2026-11-30; the command is the server's, `hub/server/cli-upgrade.ts`).
    `planRelease(source, options)` says what `prepareRelease` would make of a source: the id of its release, its kind (bundle,
-   git work tree or directory copy), the commit or the tree digest, the version a bundle declares and whether
+   git work tree, directory copy or a complete release of the data root that is used as it is: `ReleaseSource.release`, for
+   `releases/<id>` or `current`), the commit or the tree digest, the version a bundle declares and whether
    `releases/<id>` is complete already. It refuses what prepare refuses (a bundle of another platform or with a changed tree,
    a work tree given as a copy, an incomplete release directory) and builds and writes nothing under `releases/`; both
    functions find the identity of a source with one and the same function. `DeployOptions.onStep` reports each step of a

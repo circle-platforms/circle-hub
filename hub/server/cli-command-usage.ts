@@ -13,6 +13,6 @@ export const OPERATOR_TOKEN_USAGE =
 
 
 export const UPGRADE_SYNOPSIS = 'upgrade --to <目录> [--wait <秒>] [--node <路径>] [--dry-run]';
-export const UPGRADE_USAGE = `${UPGRADE_SYNOPSIS}   把这个实例升级到目录里的版本（解开的发布包、git 工作区或源码目录；要用这个版本自己的 circle-hub 运行）：按顺序检查进行中的编译和上机作业、数据库迁移，备份、切换，核对记录形状，载入版本有变化的包，最后确认健康；每步一行，第一处失败就停下并写明退路；--wait 等进行中的编译结束；--dry-run 只列出每一步要做什么，不改动任何东西`;
+export const UPGRADE_USAGE = `${UPGRADE_SYNOPSIS}   把这个实例升级到目录里的版本（解开的发布包、已建好的发布或 current、git 工作区或源码目录；要用这个版本自己的 circle-hub 运行）：按顺序检查进行中的编译和上机作业、数据库迁移，备份、切换，核对记录形状，载入版本有变化的包，最后确认健康；每步一行，第一处失败就停下并写明退路；--wait 等进行中的编译结束；--dry-run 只列出每一步要做什么，不改动任何东西`;
 
 export const SERVE_USAGE = 'serve [--migrate-only] [--migrate]   启动 Hub（默认只监听本机；配置了内置 HTTPS 时另开 HTTPS）；--migrate-only 以拥有表的角色应用迁移后退出；--migrate 用连接角色先迁移（单角色的开发环境）';

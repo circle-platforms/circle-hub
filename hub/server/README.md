@@ -1532,8 +1532,9 @@ An administrator reads the documents of a member's own knowledge base only when 
 
 `circle-hub upgrade --to <directory> [--wait <seconds>] [--node <path>] [--dry-run]` (`cli-upgrade.ts`; an administrator command
 of the assembly module, so a test gives it the token store and `upgrade` overrides through `AdminCommandOptions`) upgrades the
-instance of the data root to the release in `<directory>`: an unpacked release bundle (it has `bundle.json`), a git work
-tree (deployed at the commit it is checked out at) or any other directory (copied, as `deploy --copy`). Eight steps, in this
+instance of the data root to the release in `<directory>`: an unpacked release bundle (it has `bundle.json`), a release of this data root that is
+built already (`releases/<id>`, or `current`, which as the argument `--to current` is the release in force of the data root and not a directory of that name here, that is `./current`; it has `release.json` and is used as it is, nothing is built), a git work tree (deployed at the
+commit it is checked out at) or any other directory (copied, as `deploy --copy`). Eight steps, in this
 order, one line each (`[n/8] <step>：…`); the first failure stops it and names the way back:
 
 1. **Target**: its release id, whether the release is built already, the release in force, and the refusals that need no
@@ -1575,7 +1576,7 @@ step that fails (the shapes, the packs, the health) leaves the switch as it is, 
 the error says: `circle-hub rollback` (back to the previous release, restoring the backup of this upgrade by name; what was written after
 it is not kept), or the same `circle-hub upgrade --to …` again once the cause is removed. A target that is the release in force is not
 switched again: the command then does steps 6 to 8 only, so it finishes an upgrade that stopped there and loads the packs of a release
-that was deployed with `deploy`; a second run loads nothing.
+that was deployed with `deploy` (`circle-hub upgrade --to current` from the installed command, whose code is the release in force); a second run loads nothing.
 
 Not built: handing over to the target's `circle-hub` from another release (the command names it); unpacking a bundle that is still an archive
 (`install.sh` does); the executors and the resources are moved by the publication, not by this command; the console does not run it (it

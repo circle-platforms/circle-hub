@@ -87,23 +87,27 @@ export function parseUpgradeArguments(args: readonly string[]): UpgradeArguments
 export interface UpgradeTarget {
   /** The directory that was given, absolute. */
   path: string;
-  kind: 'bundle' | 'git' | 'copy';
+  kind: 'bundle' | 'release' | 'git' | 'copy';
   source: ReleaseSource;
   /** The directory with the code the release runs: app/ of a bundle, else the directory itself. */
   appRoot: string;
 }
 
-/** An unpacked bundle (it has bundle.json), a git work tree (deployed at HEAD, as it is checked out) or any other directory (copied). */
+/**
+ * An unpacked bundle (it has bundle.json), a release that is built already in this data root (it has release.json: releases/<id>,
+ * or current), a git work tree (deployed at HEAD, as it is checked out) or any other directory (copied).
+ */
 export async function resolveTarget(to: string, cwd: string): Promise<UpgradeTarget> {
   const path = resolve(cwd, to);
   const info = await stat(path).catch(() => null);
-  if (info === null || !info.isDirectory()) throw new CliError(`未找到：${path} 不是一个目录`, '--to 写目标版本的目录：解开的发布包，或源码目录');
+  if (info === null || !info.isDirectory()) throw new CliError(`未找到：${path} 不是一个目录`, '--to 写目标版本的目录：解开的发布包、已建好的发布目录，或源码目录');
   if (await exists(join(path, 'bundle.json'))) return { path, kind: 'bundle', source: { path, bundle: true }, appRoot: join(path, 'app') };
+  if (await exists(join(path, 'release.json'))) return { path, kind: 'release', source: { path, release: true }, appRoot: path };
   if (await exists(join(path, '.git'))) return { path, kind: 'git', source: { path }, appRoot: path };
   return { path, kind: 'copy', source: { path, copy: true }, appRoot: path };
 }
 
-const KIND_TEXT = { bundle: '发布包', git: 'git 工作区的当前提交', copy: '目录' } as const;
+const KIND_TEXT = { bundle: '发布包', release: '已建好的发布', git: 'git 工作区的当前提交', copy: '目录' } as const;
 
 async function sameDirectory(left: string, right: string): Promise<boolean> {
   try {
@@ -295,7 +299,9 @@ class StepFailed extends CliError {}
 
 async function inspect(session: Session, context: PlatformContext, target: UpgradeTarget): Promise<Inspection | Refusal> {
   const current = await readCurrentRelease(context.layout);
-  if (current === undefined) return { message: '未找到：还没有部署过任何发布，没有可升级的实例', hint: '先运行 circle-hub deploy，或重新运行安装脚本' };
+  if (current === undefined) {
+    return { message: '未找到：这个数据根里没有部署过的发布（没有 current），不是平台命令部署的实例', hint: '这条命令只升级 circle-hub deploy 或安装脚本部署的实例；手写系统单元的实例按管理员手册的路线 B 升级，第一次部署用 circle-hub deploy' };
+  }
   const pending = await readProgress(context.layout);
   if (pending !== undefined) return { message: `已被占用：${progressText(pending)}`, hint: `先运行 circle-hub ${pending.operation} 完成它` };
   if (!(await sameDirectory(context.codeRoot, target.appRoot))) {
@@ -314,9 +320,10 @@ export async function upgradeCommand(session: Session, args: readonly string[]):
   const values = parseUpgradeArguments(args);
   const dry = values.dryRun;
   const overrides = session.options.upgrade ?? {};
-  const target = await resolveTarget(values.to, session.ctx.io.cwd);
   // The session took the operator token out of this environment: nothing the platform starts sees it.
   const context = createContext(overrides.environment ?? session.ctx.io.env, { log: (line) => session.out(line), ...overrides.platform });
+  // `current` is the release in force of this data root (a directory of that name here is ./current).
+  const target = await resolveTarget(values.to === 'current' ? context.layout.current : values.to, session.ctx.io.cwd);
   const settings = await settingsOf(context);
   const retry = `circle-hub upgrade --to ${target.path}`;
   const say = (index: number, text: string): void => session.out(`[${index + 1}/${STEPS.length}] ${STEPS[index]}：${text}`);
