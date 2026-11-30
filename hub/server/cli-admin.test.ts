@@ -10,6 +10,7 @@ import { startPostgres, type TemporaryPostgres } from '../testing/postgres.ts';
 import { memoryOperatorTokens } from './assemble/operator-token.ts';
 import { createCommandBridge } from './command-bridge.ts';
 import { wordingProblems } from './console/testing-wording.ts';
+import { disableBot } from './personal-bot.ts';
 import { CSS } from './console/style.ts';
 import { createTestServer, testConsoleCredentials } from './testing.ts';
 
@@ -561,18 +562,24 @@ test('D1 + H1 + S8 + S12 CLI & Console: bot-secret-change@1 audits, reviewer rem
     assert.ok(await hub.records.vault.has('personal-bot.model'), 'the model connection is still there');
 
     await chmod(botRuntimeDir, 0o755);
-    const setBadDir = await bridge.run(['bot', 'set'], {
-      token: hub.admin.token,
-      secrets: {
-        'bot-model': JSON.stringify({
-          name: '目录错误测试',
-          protocol: 'openai',
-          model: 'demo-model',
-          endpoint: 'https://model.example.invalid/v1',
-          key: modelKey,
-        }),
-      },
-    });
+    const badDirModel = {
+      'bot-model': JSON.stringify({
+        name: '目录错误测试',
+        protocol: 'openai',
+        model: 'demo-model',
+        endpoint: 'https://model.example.invalid/v1',
+        key: modelKey,
+      }),
+    };
+    // The model connection is there (set500 saved it), so since the owner's ruling of 2026-11-30 `bot set` asks the host who works first, as `bot disable` does: a runtime
+    // folder the Hub does not trust is a host it cannot ask, and the connection is not replaced.
+    const refusedBadDir = await bridge.run(['bot', 'set'], { token: hub.admin.token, secrets: badDirModel });
+    assert.equal(refusedBadDir.code, 1);
+    assert.match(refusedBadDir.stderr.join('\n'), /^错误：暂时不可用：机器人宿主没有回答 Hub 的提问：现在谁有任务在排队或运行（没有连上它，或它的回答不能用），Hub 不知道有没有成员的机器人正在运行任务，所以没有换模型连接。/);
+    assert.ok(!refusedBadDir.stderr.join('\n').includes(modelKey));
+    // With no model connection nobody has a bot to disturb, so the host is not asked, and a failure to tell it is reported as it always was.
+    await disableBot(hub.records.vault);
+    const setBadDir = await bridge.run(['bot', 'set'], { token: hub.admin.token, secrets: badDirModel });
     assert.equal(setBadDir.code, 0);
     assert.match(setBadDir.stdout.join('\n'), /机器人模型配置已保存（通知宿主失败：bot-runtime 异常：权限为 0755（须为 0700））/);
     assert.ok(!setBadDir.stdout.join('\n').includes('宿主当前未连接'));
@@ -580,7 +587,7 @@ test('D1 + H1 + S8 + S12 CLI & Console: bot-secret-change@1 audits, reviewer rem
     // The Hub does not talk to a runtime folder it does not trust, so it cannot ask who works: refused, until the folder is right.
     const disableBadDir = await bridge.run(['bot', 'disable'], { token: hub.admin.token });
     assert.equal(disableBadDir.code, 1);
-    assert.match(disableBadDir.stderr.join('\n'), /^错误：暂时不可用：机器人宿主没有回答 Hub 的提问：现在谁有任务在排队或运行（没有连上它，或它没有按时回答）/);
+    assert.match(disableBadDir.stderr.join('\n'), /^错误：暂时不可用：机器人宿主没有回答 Hub 的提问：现在谁有任务在排队或运行（没有连上它，或它的回答不能用）/);
     assert.ok(await hub.records.vault.has('personal-bot.model'), 'the model connection is still there');
     await chmod(botRuntimeDir, 0o700);
   } finally {

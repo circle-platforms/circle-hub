@@ -16,6 +16,7 @@ import { inspectCurrentState, clearOfflineSelection, assertCurrentForeignKeys, t
 import { classifyCurrentRecord, currentRecordReferences, resolveCurrentRecordScopes, type CurrentRecord } from './selection.ts';
 import { inspectReset, resetRequestProblems } from './inspection.ts';
 import { runReset, ResetFailure, type ResetHost } from './operation.ts';
+import { botWork, type BotWork } from './bot-work.ts';
 import { parseResetRequest, resetScopes, RESET_DATA_SCOPE, type ResetPlan, type ResetPorts, type ResetProblem, type ResetRequest, type ResetReport, type ResetCount, type ResetDataScope } from './types.ts';
 
 export class ResetBlocked extends Error {
@@ -29,7 +30,8 @@ export interface ResetRecordTally {
   counts: readonly ResetCount[];
   unclassifiedRetainedRecords: number;
 }
-export type CountedResetPlan = ResetPlan & { countsUnit: 'records'; unclassifiedRetainedRecords: number | null };
+/** `botWork` is set when the bot host's answer changes what the reset may do: it blocked the reset, or it did not answer and was taken as stopped. */
+export type CountedResetPlan = ResetPlan & { countsUnit: 'records'; unclassifiedRetainedRecords: number | null; botWork?: BotWork };
 export type CountedResetReport = ResetReport & ResetRecordTally;
 export function resetRecordTally(records: readonly CurrentRecord[], cleared: ReadonlySet<string> = new Set()): ResetRecordTally {
   const aliases = new Map<string, string>();
@@ -86,11 +88,14 @@ function definitionHelpPath(context: PlatformContext, request: ResetRequest): st
 }
 export async function previewReset(context: PlatformContext, input: ResetRequest, ports: ResetPorts = {}): Promise<CountedResetPlan> {
   const request = parseResetRequest(input), inspection = await inspectReset(context);
-  const blocked = resetRequestProblems(inspection, request, ports, definitionHelpPath(context, request));
+  // A reset stops the Hub: not while a member's bot works (bot-work.ts). The plan carries what the bot host said, for the report.
+  const bots = await botWork(context);
+  const bot = bots.problems.length || bots.notice !== null ? { botWork: bots } : {};
+  const blocked = [...resetRequestProblems(inspection, request, ports, definitionHelpPath(context, request)), ...bots.problems];
   const counts = RESET_DATA_SCOPE.map(scope => ({ scope, retained: 0, cleared: null as number | null }));
-  if (request.scopes === 'all' || blocked.length) return { request, inspection, counts, blocked, countsUnit: 'records', unclassifiedRetainedRecords: null };
+  if (request.scopes === 'all' || blocked.length) return { request, inspection, counts, blocked, countsUnit: 'records', unclassifiedRetainedRecords: null, ...bot };
   const state = await currentState(context, request);
-  return { request, inspection, ...resetRecordTally(state.records, new Set(state.selection.cleared)), blocked: state.blocked.map(problem => ({ ...problem, name: problem.name && /^[0-9a-f]{64}$/.test(problem.name) ? undefined : problem.name })) };
+  return { request, inspection, ...resetRecordTally(state.records, new Set(state.selection.cleared)), blocked: state.blocked.map(problem => ({ ...problem, name: problem.name && /^[0-9a-f]{64}$/.test(problem.name) ? undefined : problem.name })), ...bot };
 }
 
 async function vaultNotices(context: PlatformContext): Promise<ResetProblem[]> {
@@ -131,11 +136,13 @@ export async function resetData(context: PlatformContext, input: ResetRequest, p
       }
     };
     let observedTally: ResetRecordTally | undefined;
-    let state: CurrentResetState | undefined, plan: ResetPlan | undefined;
+    let state: CurrentResetState | undefined, plan: CountedResetPlan | undefined;
     let backup: ResetBackup | undefined, wasRunning = false, wasLoaded = false, archived = false, created = false;
     let originalOid = '';
     let originals: ProtectedFile[] = [], notices: ResetProblem[] = [], definitionPath: string | undefined;
     let definitionProblem: ResetBlocked | undefined;
+    // A member's bot works: what the reset says when it is refused for that (bot-work.ts). A stage of the reset turns what it throws into ResetFailure, which says no more than the stage.
+    let botProblem: ResetBlocked | undefined;
     const guard = guardSignals(context.log);
     const checkpoint = () => { if (guard.received()) throw new Error('收到停止请求，自动恢复原状态'); };
     const maintenance = <T>(fn: (session: SqlSession) => Promise<T>) => withSession(postgres.connector, 'postgres', fn);
@@ -156,7 +163,11 @@ export async function resetData(context: PlatformContext, input: ResetRequest, p
         checkpoint();
         await recoverPendingReset(context);
         plan = await previewReset(context, request, ports);
-        if (plan.blocked.length) throw new ResetBlocked(plan.blocked);
+        if (plan.blocked.length) {
+          const blocked = new ResetBlocked(plan.blocked);
+          if (plan.botWork?.problems.length) botProblem = blocked;
+          throw blocked;
+        }
         if (request.definitionFile) {
           definitionPath = definitionHelpPath(context, request);
           try {
@@ -171,10 +182,15 @@ export async function resetData(context: PlatformContext, input: ResetRequest, p
         const [identity] = await maintenance(session => session.query('SELECT oid::text FROM pg_database WHERE datname=$1', [database]));
         if (!identity) throw new Error('数据库身份未能核对'); originalOid = String(identity.oid);
         originals = await protectedFiles(context.layout);
-        notices = await vaultNotices(context);
+        notices = [...await vaultNotices(context), ...(plan.botWork?.notice ? [plan.botWork.notice] : [])];
         const service = await agent.status(); wasRunning = service.running; wasLoaded = service.loaded;
       },
-      async backup() { checkpoint(); backup = await nativeResetBackup(context, postgres); },
+      async backup() {
+        checkpoint(); backup = await nativeResetBackup(context, postgres);
+        // The backup takes a while, and a bot may have started working meanwhile: asked again before the service is stopped.
+        const again = await botWork(context);
+        if (again.problems.length) { botProblem = new ResetBlocked(again.problems); throw botProblem; }
+      },
       async stop() {
         checkpoint(); await save(); await agent.stop();
         if ((await agent.status()).running || await portOccupied(settings.port)) throw new Error('原服务仍运行，不能归档数据');
@@ -264,6 +280,7 @@ export async function resetData(context: PlatformContext, input: ResetRequest, p
       try { await writeFileAtomic(resultPath, JSON.stringify({ completed: false, restored: error instanceof ResetFailure && error.rollback === 'succeeded', notices }), 0o600); }
       catch { try { context.log('重建报告未能写入；恢复结果以命令返回为准，不输出原始异常'); } catch {} }
       if (definitionProblem && error instanceof ResetFailure && error.stage === 'inspect') throw definitionProblem;
+      if (botProblem && error instanceof ResetFailure && (error.stage === 'inspect' || error.stage === 'backup')) throw botProblem;
       throw error;
     } finally { guard.release(); }
   });

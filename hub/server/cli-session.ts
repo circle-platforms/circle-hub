@@ -17,6 +17,8 @@ export interface AdminCommandOptions {
   tokens?: (config: HubConfig, service: string) => OperatorTokenStore;
   readSecret?: (label: string) => Promise<string>;
   assembly?: AssemblyOptions;
+  /** Tests only: how long the Hub waits for the bot host to answer the question who has a request queued or running; the limit of callBot when not given. */
+  botHostTimeoutMs?: number;
 }
 
 const USER_ID = /^usr_[0-9a-z]{26}$/;

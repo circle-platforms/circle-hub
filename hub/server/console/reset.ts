@@ -100,7 +100,7 @@ function planPanel(context: RebuildConsoleContext): Html {
   const blocked = plan.blocked;
   const counts = plan.counts.map((row) => html`<li>${RESET_SCOPE_LABEL[row.scope]}：保留 ${row.retained}，清除 ${row.cleared === null ? '待定' : row.cleared}</li>`);
   return html`<section class="ch-section"><h2 class="ch-section-label">预检结果</h2>
-${blocked.length ? callout('warn', html`<span>当前不能执行：${blocked.map((row) => row.reason).join('；')}</span>`) : callout('info', html`<span>预检正确，可以确认执行。</span>`)}
+${blocked.length ? callout('warn', html`<span>当前不能执行：${blocked.map((row) => `${row.reason} ${row.nextAction}`).join('；')}</span>`) : callout('info', html`<span>预检正确，可以确认执行。</span>`)}
 <ul class="ch-meta">${counts}</ul>
 </section>`;
 }

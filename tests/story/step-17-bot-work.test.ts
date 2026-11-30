@@ -17,7 +17,7 @@ import { after, before, test } from 'node:test';
 import type { TestUser } from '../../hub/server/testing-real.ts';
 import { startPostgres, type TemporaryPostgres } from '../../hub/testing/postgres.ts';
 import {
-  botCall, botManagementPage, boundMember, channelCall, channelMessage, conversationOn, discover, enableBot, formsOf, getFile, history, issuedComputer, mcpAccepts, newModelKey, openBotHub, openChannel,
+  BOT_MODEL, botCall, botManagementPage, boundMember, channelCall, channelMessage, conversationOn, discover, enableBot, formsOf, getFile, history, issuedComputer, mcpAccepts, newModelKey, openBotHub, openChannel,
   openWecomHub, send, signedInComputer, stop, submit, whereItAppears,
   type BotAnswer,
 } from './support/bot.ts';
@@ -743,7 +743,9 @@ test('S17-3 宿主不在的时候，别的成员拿他的会话编号改审批�
 // 管理员取消成员的机器人（circle-hub bot member-disable，或「Bot 管理」页上的表单），而机器人正在做他交代的活。所有者 2026-11-29 定了：成员的机器人在跑的时候不允许取消。
 // Hub 一侧：命令和页上的表单都被拒绝，给出同一个回答——是谁的机器人、Hub 最近一次记下它在运行是什么时候、管理员可以怎么办（等任务结束；成员自己可以停止他的任务）。
 // 被拒绝的取消不动他的机器人：他照常说话，也照常说停；活做完或他停下以后，同样的取消就做得了；没有在做活的成员照常被取消。宿主不回答的时候 Hub 不知道有没有活在做，
-// 同样不取消，回答写明缺的是什么、下一步做什么；宿主这台机器上根本没有（没有进程在听）就没有活在做，取消照旧。取消的是机器人，不是他的账号；换模型连接（换密钥）不是取消。
+// 同样不取消，回答写明缺的是什么、下一步做什么；宿主这台机器上根本没有（没有进程在听）就没有活在做，取消照旧。取消的是机器人，不是他的账号。
+// 所有者 2026-11-30 又定了：换模型连接（`bot set`）、停用账号（`user disable`）、删除账号（`user delete`）和重置（`reset`）同样在机器人做活的时候拒绝（重置在 hub/server/reset 的测试里）；
+// 宿主在而没有人听（套接字还留着）或没有按时回答，算宿主已经停止，照常做，并在回答里说宿主没有回答、已当作停止。
 /** Two members with the bot, each with a long job running on the host; the administrator is about to cancel the first one's bot. */
 async function runningScene(t: { after(fn: () => Promise<void>): void }) {
   const { story, host } = await openWorkHub(t, { postgres });
@@ -951,11 +953,58 @@ test('S17-5 「只有启用的成员才有机器人」和「停用机器人模�
   for (const member of [s.a, s.b, s.c]) assert.equal((await discover(s.story, member.token)).status, 503, member.user.name + ' 没有启用');
 });
 
-test('S17-5 换模型连接不是取消：甲的机器人在做活的时候，管理员保存新的模型连接（换密钥），保存得了，甲的机器人和他的活照常', SLOW, async (t) => {
+// 所有者 2026-11-30 把换模型连接从「不是取消」里拿出来（issue 381 的「机器人」一节）：下面这条原先说换模型连接（换密钥）在机器人做活的时候保存得了，现在说被拒绝。
+test('S17-5 换模型连接也不允许：甲和乙的机器人在做活的时候，管理员保存新的模型连接（换密钥）被拒绝，回答点他们两位的名、说明这次操作会换掉什么、什么时候再试，新密钥不在回答里；他们的机器人和活照常；活做完以后保存得了', SLOW, async (t) => {
   const s = await runningScene(t);
-  await saveModel(s.story);
-  assert.equal((await send(s.story, s.a.token, s.conversations.a, '换了密钥以后我接着说')).status, 200, '甲的机器人照常');
+  const key = newModelKey();
+  const configured = (): number => s.host.frames.filter((frame) => frame.op.action === 'configure').length;
+  const toldBefore = configured();
+  const refused = await s.story.circleHub(['bot', 'set'], { secrets: { 'bot-model': JSON.stringify({ ...BOT_MODEL, key }) } });
+  assert.equal(refused.code, 1, '换模型连接被拒绝，退出码 1：' + refused.text);
+  const wanted = {
+    '类别词（已被占用）': /已被占用/,
+    '点名甲': new RegExp(A),
+    '说明机器人正在运行任务': /正在运行任务/,
+    '点名乙': new RegExp(B),
+    'Hub 最近一次记下甲的机器人在运行的时间': new RegExp(await lastRecordedRunning(s.story, s.a)),
+    '说明这次操作会换掉他们的机器人正在用的模型连接': /会换掉它们正在用的模型连接/,
+    '说明管理员可以等任务结束': /等任务结束/,
+    '说明成员自己可以停止他的任务': /成员自己可以停止他的任务/,
+  };
+  // The model connection is under every bot: both members' jobs run, so both are named in one answer.
+  assert.deepEqual(lacks(refused.text, wanted), [], '回答没有说明这些事实：\n' + refused.text);
+  assert.ok(!refused.text.includes(key), '新密钥不在回答里');
+  assert.equal(refused.stdout.length, 0, '没有保存，命令没有报告已保存：' + refused.stdout.join('\n'));
+  assert.equal(configured(), toldBefore, '宿主没有收到新的配置');
+  assert.equal((await send(s.story, s.a.token, s.conversations.a, '换密钥被拒绝以后我接着说')).status, 200, '甲的机器人照常');
   assert.deepEqual([...s.host.jobs().running].sort(), [s.a.user.id, s.b.user.id].sort(), '两个人的活都还在做');
+  s.host.finishJob(s.a.user.id);
+  s.host.finishJob(s.b.user.id);
+  await saveModel(s.story, key);
+  assert.equal((await send(s.story, s.a.token, s.conversations.a, '换了密钥以后我接着说')).status, 200, '活做完以后保存得了，甲的机器人照常');
+});
+
+test('S17-5 停用账号也不允许：管理员停用甲的账号，而甲的机器人正在做活：命令被拒绝，回答说明是谁的机器人、这次操作会停用他的账号、什么时候再试；甲的登录照常能用；活做完以后停用得了，他的令牌立即失效', SLOW, async (t) => {
+  const s = await runningScene(t);
+  const refused = await s.story.circleHub(['user', 'disable', A]);
+  assert.equal(refused.code, 1, '停用被拒绝，退出码 1：' + refused.text);
+  const wanted = {
+    '类别词（已被占用）': /已被占用/,
+    '点名甲': new RegExp(A),
+    '说明机器人正在运行任务': /正在运行任务/,
+    'Hub 最近一次记下它在运行的时间': new RegExp(await lastRecordedRunning(s.story, s.a)),
+    '说明这次操作会停用他的账号': /会停用他的账号/,
+    '说明管理员可以等任务结束': /等任务结束/,
+    '说明成员自己可以停止他的任务': /成员自己可以停止他的任务/,
+  };
+  assert.deepEqual(lacks(refused.text, wanted), [], '回答没有说明这些事实：\n' + refused.text);
+  assert.doesNotMatch(refused.text, new RegExp(B), '回答只说甲，不提乙');
+  assert.equal(await mcpAccepts(s.story, s.a.token), true, '甲的登录照常能用：账号没有被停用');
+  assert.equal((await send(s.story, s.a.token, s.conversations.a, '停用被拒绝以后我接着说')).status, 200, '甲的机器人照常');
+  s.host.finishJob(s.a.user.id);
+  await disableAccount(s.story, s.a);
+  assert.equal(await mcpAccepts(s.story, s.a.token), false, '活做完以后停用得了：他的令牌立即失效');
+  assert.equal(await mcpAccepts(s.story, s.b.token), true, '乙的账号不受影响');
 });
 
 // ------------------------------------------------------------------------------------------------------------------ S17-4
