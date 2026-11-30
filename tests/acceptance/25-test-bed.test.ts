@@ -338,9 +338,12 @@ describe('scenario 25: test-bed search, facts and acquire through the real Hub',
     assert.equal(before.expires_at,null);
     const ownSearch=runId(await call(ca,{action:'search'}));const authorizedSearch=runId(await call(cc,{action:'search'}));
     const ownText=JSON.stringify(await claimsOf(bed,ownSearch));const authorizedText=JSON.stringify(await claimsOf(bed,authorizedSearch));
-    // 09-2 (briefs/agy-1127-goal.md): both owner and authorized colleagues see holder identity, while unassigned members remain excluded.
-    assert.ok(ownText.includes(b.user.name)&&ownText.includes(booking)&&ownText.includes(before.run));
-    assert.ok(authorizedText.includes(b.user.name)&&authorizedText.includes(booking)&&authorizedText.includes(before.run));
+    // 09-2 (briefs/agy-1127-goal.md): both owner and authorized colleagues see holder identity, while unassigned members remain excluded. The owner's ruling of
+    // 2026-11-30 replaces the rest of what was asserted here: they see who holds it and since when, and the number of the booking or of the lease's run is in no sentence.
+    for(const text of [ownText,authorizedText]){
+      assert.ok(text.includes(b.user.name)&&text.includes('自 ')&&text.includes('（UTC）起'),text);
+      assert.ok(!text.includes(booking)&&!text.includes(before.run),'no number of a run in what a member reads: '+text);
+    }
     const deniedSearch=await call(cd,{action:'search'});
     assert.equal(deniedSearch.isError,true);assert.ok(!deniedSearch.text.includes(b.user.name)&&!deniedSearch.text.includes(b.user.id));
     const invoke=async(args:string[])=>{
