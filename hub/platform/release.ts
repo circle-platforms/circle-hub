@@ -151,19 +151,38 @@ async function run(runner: CommandRunner, command: string, args: string[], optio
   return result;
 }
 
-/**
- * Builds releases/<id> from a commit or a directory copy and runs npm ci in it, or from an unpacked bundle as it is; an
- * existing complete release is reused.
- */
-export async function prepareRelease(source: ReleaseSource, options: ReleaseOptions): Promise<PreparedRelease> {
-  if (source.bundle) return prepareBundleRelease(source.path, options);
+/** What a source is as a release, found without building anything (`planRelease`). */
+export interface ReleasePlan extends ReleaseRef {
+  kind: 'bundle' | 'git' | 'copy';
+  /** The commit a git source or a bundle names. */
+  commit?: string;
+  /** The tree digest of a directory copy. */
+  tree?: string;
+  /** The version a bundle declares. */
+  version?: string;
+  /** releases/<id> is already a complete release: preparing it builds nothing. */
+  reused: boolean;
+}
+
+interface ReleaseIdentity extends ReleasePlan {
+  /** The files a directory copy takes. */
+  files: string[];
+  existing?: ReleaseFile;
+}
+
+/** The id of a source and where its release is kept: a commit or a tree digest is read, an unpacked bundle is checked, nothing is built. */
+async function identify(source: ReleaseSource, options: ReleaseOptions): Promise<ReleaseIdentity> {
   const { layout } = options;
+  if (source.bundle) {
+    const bundle = await readBundle(source.path, options.bundlePlatform === undefined ? hostBundlePlatform() : options.bundlePlatform);
+    const id = bundle.commit.slice(0, 12);
+    const dir = releaseDir(layout, id);
+    const existing = await readReleaseFile(dir);
+    return { id, dir, kind: 'bundle', commit: bundle.commit, version: bundle.version, files: [], ...(existing ? { existing } : {}), reused: existing !== undefined };
+  }
   const runner = options.runner ?? runCommand;
   const env = inheritedEnvironment(options.env ?? process.env);
   const git = options.git ?? 'git';
-  const npm = options.npm ?? 'npm';
-  const tar = options.tar ?? 'tar';
-  const now = options.now ?? (() => new Date());
   const log = options.log ?? (() => {});
   const workTree = await exists(join(source.path, '.git'));
   // A copy of a work tree would carry ignored files (.env, local data) that git archive leaves out.
@@ -191,8 +210,37 @@ export async function prepareRelease(source: ReleaseSource, options: ReleaseOpti
   const id = (commit ?? tree!).slice(0, 12);
   const dir = releaseDir(layout, id);
   const existing = await readReleaseFile(dir);
-  if (existing) return { id, dir, file: existing, reused: true };
+  return { id, dir, kind: useGit ? 'git' : 'copy', ...(commit ? { commit } : {}), ...(tree ? { tree } : {}), files, ...(existing ? { existing } : {}), reused: existing !== undefined };
+}
+
+/**
+ * What `prepareRelease` would make of a source: its id, whether that release exists already, and the errors it would refuse
+ * with, without building or writing anything under releases/ (a git source is read with rev-parse and status, a directory is
+ * read and hashed, a bundle is checked against its digest).
+ */
+export async function planRelease(source: ReleaseSource, options: ReleaseOptions): Promise<ReleasePlan> {
+  const { files: _files, existing: _existing, ...plan } = await identify(source, options);
+  if (!plan.reused && (await exists(plan.dir))) throw new PlatformError(`${plan.dir} 已存在但不是完整的发布`, '手动检查后删除它再部署');
+  return plan;
+}
+
+/**
+ * Builds releases/<id> from a commit or a directory copy and runs npm ci in it, or from an unpacked bundle as it is; an
+ * existing complete release is reused.
+ */
+export async function prepareRelease(source: ReleaseSource, options: ReleaseOptions): Promise<PreparedRelease> {
+  const identity = await identify(source, options);
+  const { id, dir, commit, tree, files } = identity;
+  if (identity.existing) return { id, dir, file: identity.existing, reused: true };
   if (await exists(dir)) throw new PlatformError(`${dir} 已存在但不是完整的发布`, '手动检查后删除它再部署');
+  if (identity.kind === 'bundle') return buildBundleRelease(source.path, identity, options);
+  const { layout } = options;
+  const runner = options.runner ?? runCommand;
+  const env = inheritedEnvironment(options.env ?? process.env);
+  const git = options.git ?? 'git';
+  const npm = options.npm ?? 'npm';
+  const tar = options.tar ?? 'tar';
+  const now = options.now ?? (() => new Date());
 
   await mkdir(layout.releases, { recursive: true, mode: 0o700 });
   const partial = join(layout.releases, `.partial-${id}-${randomBytes(4).toString('hex')}`);
@@ -319,15 +367,10 @@ export async function readBundle(dir: string, platform: BundlePlatform | null = 
 }
 
 /** releases/<id> from an unpacked bundle: `app/` copied with its symlinks, never npm ci; the id is the bundle's commit. */
-async function prepareBundleRelease(path: string, options: ReleaseOptions): Promise<PreparedRelease> {
+async function buildBundleRelease(path: string, identity: ReleaseIdentity, options: ReleaseOptions): Promise<PreparedRelease> {
   const { layout } = options;
   const now = options.now ?? (() => new Date());
-  const bundle = await readBundle(path, options.bundlePlatform === undefined ? hostBundlePlatform() : options.bundlePlatform);
-  const id = bundle.commit.slice(0, 12);
-  const dir = releaseDir(layout, id);
-  const existing = await readReleaseFile(dir);
-  if (existing) return { id, dir, file: existing, reused: true };
-  if (await exists(dir)) throw new PlatformError(`${dir} 已存在但不是完整的发布`, '手动检查后删除它再部署');
+  const { id, dir, commit } = identity;
   await mkdir(layout.releases, { recursive: true, mode: 0o700 });
   const partial = join(layout.releases, `.partial-${id}-${randomBytes(4).toString('hex')}`);
   try {
@@ -335,7 +378,7 @@ async function prepareBundleRelease(path: string, options: ReleaseOptions): Prom
     await assertLinksInside(partial);
     if (!(await exists(join(partial, 'bin', 'circle-hub')))) throw new PlatformError('发布包里没有 bin/circle-hub');
     if (!(await exists(join(partial, 'node_modules')))) throw new PlatformError('发布包里没有 node_modules');
-    const file = ReleaseFile.parse({ schema: RELEASE_SCHEMA, id, commit: bundle.commit, created_at: now().toISOString() });
+    const file = ReleaseFile.parse({ schema: RELEASE_SCHEMA, id, commit, created_at: now().toISOString() });
     await writeFileAtomic(join(partial, RELEASE_FILE), `${JSON.stringify(file, null, 2)}\n`, 0o644);
     await rename(partial, dir);
     return { id, dir, file, reused: false };
