@@ -778,6 +778,7 @@ circle-hub run show <run> [--json] [--as <account>]                   # the asse
 circle-hub setup-code                                                 # no admin yet: a one-time code for /console/setup, shown once
 circle-hub trace list|show|top …                                      # administrators: traces, step trees and totals (hub/telemetry/README.md)
 circle-hub component list [--json] [--as <admin>]                     # administrators: the hosted components, whether the running Hub serves them, what they say of themselves
+circle-hub upgrade --to <dir> [--wait <seconds>] [--node <path>] [--dry-run]   # administrators: the upgrade of the instance as one command (below)
 circle-hub <platform command>                                         # init, db, key, service, backup, restore, deploy, rollback, rehearse, status, tls
 circle-hub pack|resource|secret|knowledge|init-admin|operator-token … # registered by the assembly module
 circle-hub knowledge retract (--entry <记录摘要> | --run <运行> | --object <对象摘要>)… --reason <一行原因>
@@ -1526,3 +1527,58 @@ An administrator reads the documents of a member's own knowledge base only when 
 ## `records verify --shape` (decision 206, model 97)
 
 `circle-hub records verify --shape [--kind <run|submission|validation_result|claim|action|result_summary>] [--vault]` (`cli-admin.ts`, `records-shape.ts`): reads every stored record of the changed kinds through the record store (the boundary every reader uses, which converts the older ones), validates it against the current shape (`RunRecord`, `Submission`, `StoredValidationResult`, `Claim`, `ResultSummaryBody`; an older result summary counts as converted when its result can be read and its summary worked out again), and prints per kind how many records were read, converted, already current and refused, naming the first five refusals by record id, digest and reason. Read-only, no body content (a reason is a position and a kind of problem, never a value), and a non-zero exit code when anything is refused.
+
+## `circle-hub upgrade` (2026-11-30)
+
+`circle-hub upgrade --to <directory> [--wait <seconds>] [--node <path>] [--dry-run]` (`cli-upgrade.ts`; an administrator command
+of the assembly module, so a test gives it the token store and `upgrade` overrides through `AdminCommandOptions`) upgrades the
+instance of the data root to the release in `<directory>`: an unpacked release bundle (it has `bundle.json`), a git work
+tree (deployed at the commit it is checked out at) or any other directory (copied, as `deploy --copy`). Eight steps, in this
+order, one line each (`[n/8] <step>：…`); the first failure stops it and names the way back:
+
+1. **Target**: its release id, whether the release is built already, the release in force, and the refusals that need no
+   database: no deployment yet, an unfinished deploy or rollback (`releases/operation.json`), and a process that does not run the
+   code of the target.
+2. **Compiles and device jobs**: refused while a lease is held or a dispatch job has no final state (`activeCompilesInCluster`);
+   `--wait <seconds>` waits that long first (`waitForActiveCompiles`). Nothing is built, stopped or backed up before this.
+3. **Migrations**: the journal of the database against the migrations of the code that runs the command, which are the target's
+   (`diagnoseRecordsSchema`): none pending, the versions pending, unknown (the database cannot be read) or refused (a migration the
+   target does not know, which means the database is newer; a changed one; a gap).
+4. **Backup** and 5. **switch**: the platform's `deploy` (stop, backup, switch `current`, migrate, start, health, record) with its
+   own recovery: when a step fails it restores the backup, points `current` back, starts the previous release again and says so.
+   The backup is taken at its place in the deploy, once the service is stopped, whether or not a migration is pending: the
+   deploy's recovery and `rollback` restore it. So "backup when a migration is pending" holds, and a deployment without a backup,
+   which `rollback` could not undo, is not offered (platform README, decision 13).
+6. **Record shapes**: `verifyShapes`, which `records verify --shape` runs, over every stored record of the changed kinds.
+7. **Packs**: the packs of the release whose version the Hub does not have, for a pack the Hub has in another version, with what they
+   depend on and the Hub lacks (`planPackLoad`). A version the Hub has with other content is a refusal, a pack the Hub has in a higher
+   version is not replaced, a pack the Hub never had is not added. They are published as one folder with `pack publish --stage`
+   (every pack checked before the first is written, dependencies first), so the publication moves the installed skills, the
+   executors and the resources as it always does; what it says is printed two spaces in under the step.
+8. **Health**: the loopback health check, which names the release.
+
+`--dry-run` prints the same eight lines as what each step would do and the refusals it would meet (the exit code is 1 when there is
+one), and changes nothing: no release is built, no pack is loaded. Where the database is not at the schema of the target yet, the
+packs are unknown (the records of the target cannot be opened before the migration), and it says so.
+
+**The target's own code runs the command.** The shape check reads the older records through the code that has to read them
+afterwards, and the packs are checked and published by the code that will run them, so a process of another release would answer
+about the wrong code: it is refused (`冲突`), naming the command to run (`<bundle>/node/bin/node <bundle>/app/bin/circle-hub upgrade --to <bundle>`
+for a bundle, as the installer runs `deploy --bundle`). **Nothing opens the records before the switch** when the database lacks a
+migration: the records refuse to open on a database that is not at their schema. Only the journal is read (`diagnoseRecordsSchema`),
+and the platform's own queries. The operator token is looked for before the switch (an absent one is refused then); whether it is the
+token of an administrator is found out at step 7. A pack that cannot be loaded (another content under a version the Hub has, a missing
+dependency) is found before the switch when the database can be read, and refuses the upgrade there.
+
+**The way back.** Before the switch it is "nothing changed". Inside the deploy it is the deploy's own recovery. After the switch, a
+step that fails (the shapes, the packs, the health) leaves the switch as it is, since the data already belongs to the new release, and
+the error says: `circle-hub rollback` (back to the previous release, restoring the backup of this upgrade by name; what was written after
+it is not kept), or the same `circle-hub upgrade --to …` again once the cause is removed. A target that is the release in force is not
+switched again: the command then does steps 6 to 8 only, so it finishes an upgrade that stopped there and loads the packs of a release
+that was deployed with `deploy`; a second run loads nothing.
+
+Not built: handing over to the target's `circle-hub` from another release (the command names it); unpacking a bundle that is still an archive
+(`install.sh` does); the executors and the resources are moved by the publication, not by this command; the console does not run it (it
+stops and starts the service that serves the console). `cli-upgrade.test.ts` runs the command in-process on a temporary PostgreSQL with the
+platform's deploy driven against an in-memory host, with the real release plan, journal, shape check and pack publication; the system host
+(launchd, systemd, a platform-managed cluster) is covered by the deploy's own tests.

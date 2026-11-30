@@ -22,7 +22,7 @@ import { isLeaseOp, labelOf, type BotSecretAction, type BotSecretSlot } from '..
 import { HubConfigError, HubEnvironmentError } from '../config/index.ts';
 import { productionShareKey, isSha256, personalOwnerOf, type IssuedToken, type Page, type Principal, type RecordsKit, type SourceArtifact, type SourceArtifactBody, type StoredRecord, type User } from '../records/api.ts';
 import { parsePackRef, summarizeStored } from '../runs/api.ts';
-import { SHAPE_CHECKS, verifyShapes } from './records-shape.ts';
+import { SHAPE_CHECKS, verifyShapes, type ShapeReport } from './records-shape.ts';
 import type { CliCommand, CliContext } from './api.ts';
 import { hintOf, messageOf } from './assemble/errors.ts';
 import { tokenBytes, type OperatorTokenStore } from './assemble/operator-token.ts';
@@ -429,15 +429,21 @@ export async function docCommand(session: Session, args: readonly string[]): Pro
 }
 
 const RECORDS_USAGE='records verify [--kind <记录类型>] [--vault] | records verify --shape [--kind <run|submission|validation_result|claim|action|result_summary>] [--vault]';
+/** The lines of a shape report: per kind what was read, converted, current and refused, then the first refusals by record, digest and reason. */
+export function shapeReportLines(report:ShapeReport):string[]{
+  const lines:string[]=[];
+  for(const row of report.counts)lines.push(`${row.kind}：读取 ${row.read}；换算 ${row.converted}；已是现行 ${row.current}；拒绝 ${row.refused}${row.outside?`；另有 ${row.outside} 条是其他格式，不在核对范围`:''}`);
+  for(const row of report.refusals)lines.push(`拒绝：记录 ${row.id}；摘要 ${row.digest}；${row.kind}；${terminalSafe(row.reason)}`);
+  if(report.refused>report.refusals.length)lines.push(`另有 ${report.refused-report.refusals.length} 条拒绝没有列出`);
+  return lines;
+}
 /** 升级后核对：升级前后改过用词的记录类型，经存储读出（旧记录在这里换算，决定 206），再按现行形状核对；只读，不输出正文。 */
 async function shapeCommand(session:Session,kind:string|undefined,vault:boolean):Promise<number>{
   const known=SHAPE_CHECKS.map(check=>check.kind) as readonly string[];
   if(kind!==undefined&&!known.includes(kind))throw new UsageError(`--shape 只核对这些记录类型：${known.join('、')}`);
   const records=await session.records();
   const report=await verifyShapes(records.store,{...(kind===undefined?{}:{kinds:[kind]}),recompute:(run,result)=>summarizeStored(records.store,run,result)});
-  for(const row of report.counts)session.out(`${row.kind}：读取 ${row.read}；换算 ${row.converted}；已是现行 ${row.current}；拒绝 ${row.refused}${row.outside?`；另有 ${row.outside} 条是其他格式，不在核对范围`:''}`);
-  for(const row of report.refusals)session.out(`拒绝：记录 ${row.id}；摘要 ${row.digest}；${row.kind}；${terminalSafe(row.reason)}`);
-  if(report.refused>report.refusals.length)session.out(`另有 ${report.refused-report.refusals.length} 条拒绝没有列出`);
+  for(const line of shapeReportLines(report))session.out(line);
   if(report.refused){session.out(`形状核对没有通过：${report.refused} 条记录读不成现行形状；下一步：按上面的记录编号逐条核对（备份恢复，或把摘要交给维护者补换算规则），修好后重跑`);return 1;}
   session.out('形状核对通过：核对过的记录都能读成现行形状；没有写入任何记录');
   return vault?vaultVerification(session,records):0;
