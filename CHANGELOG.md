@@ -4,6 +4,8 @@ All notable changes to circle-hub are listed here, newest first. Repository rele
 
 ## Unreleased
 
+- Update parse5 to 8.1.1, read-excel-file to 9.3.20, hono to 4.13.18 and `@hono/node-server` to 2.1.8 (Dependabot; the Hub's dependencies). parse5 8.1.1 fixes security-relevant issues in its tokenizer and serializer; the `html-format` skill parses the HTML of business-system pages with it. hono and its Node server come with the MCP SDK. The documentation site's `addressable` goes to 2.9.1 and its `setup-ruby` action to the next patch release.
+
 ## 0.4.0 - 2026-11-30
 
 The first published release of the redesigned Hub (0.3.0 was tagged and its release page stayed a draft), with the work of 2026-11-04 to 2026-11-30: a whole compile run as one durable workflow up to device verification and delivery, the test-standards vocabulary of model 97 with older records converted when they are read, team packs with one version in force, MCP resources beside the six tools, generic components hosted in the Hub's own process, the member's bot and knowledge bases, password checks and a direct sign-in for the Circle extension, and a documentation skill shipped with the Hub. An upgrade from 0.3.0, or from any commit deployed since, keeps every record as written; `circle-hub records verify --shape` checks afterwards that the older ones read in the current shape.
