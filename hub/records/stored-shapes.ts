@@ -7,8 +7,8 @@ import { IntegrityError } from './errors.ts';
 
 /**
  * The error of a stored body that cannot be read in the current vocabulary: it holds the old and the current words together,
- * or it leaves an old word's meaning to a fact it does not record. The nearest registered code is SOURCE_INTEGRITY_UNPROVEN; a
- * code that says "a stored record mixes two vocabularies" is what would fit, and is asked of the contracts owner.
+ * or it leaves an old word's meaning to a fact it does not record. Its code is the one registered for this refusal in model 98
+ * (`StoredVocabularyError.code`); model 97 used the nearest code it had, SOURCE_INTEGRITY_UNPROVEN.
  * `what` names the thing read (for example "记录 rcd_… 的 validation_result" or "执行器定义 <摘要>").
  */
 export function vocabularyRefusal(what: string, detail: Record<string, unknown>, error: StoredVocabularyError): IntegrityError {
@@ -18,7 +18,7 @@ export function vocabularyRefusal(what: string, detail: Record<string, unknown>,
       ? `${where} 同时写着升级前后两套用词，不是任何一版 Hub 写出的；本次读取没有执行`
       : `${where} 的旧用词没有写明换成哪个现行值；Hub 不猜，本次读取没有执行`,
     {
-      code: 'SOURCE_INTEGRITY_UNPROVEN',
+      code: error.code,
       fix: error.problem === 'mixed'
         ? '请管理员核对这份内容是否被改动过，从备份恢复它后重读；可用 circle-hub records verify --shape 列出全部这类记录'
         : '请管理员把这份内容的摘要交给维护者：旧用词需要的原因或来源没有写下来，换算规则要先补上；可用 circle-hub records verify --shape 列出全部这类记录；执行器定义可以用 executor update 按现行用词重新登记',

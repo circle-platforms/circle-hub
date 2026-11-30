@@ -7,13 +7,17 @@
 // that member does. What he still does without reading a word: counting and listing (who built which base, how much room a space
 // uses), and the call log, which holds no content either. The public space is as it was: he reads what the members shared there.
 //
+// The owner ruled on 2026-11-30 that the same holds for an upload that is in no knowledge base and bound by no run: only the
+// uploader reads it; a run that binds it lends it to the readers of that run.
+//
 // A test whose name ends with （今天已有） describes what the Hub does today and must keep doing; the others fail on the code before
-// the decision was built. A test.todo waits for a decision that is not made, and says for which one.
+// the decision was built.
 // Run: TZ=UTC node --test --test-concurrency=1 tests/story/step-08-own-knowledge.test.ts
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { startPostgres, type TemporaryPostgres } from '../../hub/testing/postgres.ts';
 import { ANSWER_PAGE, cleanup, exportCallLog, openQuestionStory, readOriginal, searchKnowledge, shareAnswer } from './support/knowledge.ts';
+import { buildFlow, flowDefinition } from './support/knowledge-flow.ts';
 import { OWN, SECRETS, cliDoors, consoleDoors, gaveAway, keptBack, leaksOf, mcpDoors, openOwnKnowledge, shareSpace, type OwnKnowledge } from './support/own-knowledge.ts';
 
 const cleanups = cleanup();
@@ -89,7 +93,7 @@ test('S08-12 他自己在每个入口都读得到自己放进去的东西：原�
   const s = await scene();
   const mcp = await mcpDoors(s.owner, s);
   assert.deepEqual(
-    keptBack(mcp, { 'get_nodes 按引用读他的原文': OWN.original, 'get_nodes 按引用读他的条目': OWN.entry, 'get_nodes 按引用读没有依据的草稿': OWN.draft, 'get_nodes 按成员读他的空间': OWN.entry, 'get_nodes 按引用读他知识库登记的上传文档': OWN.document, 'get_nodes 按词「个人条目」搜（all）': OWN.entry }),
+    keptBack(mcp, { 'get_nodes 按引用读他的原文': OWN.original, 'get_nodes 按引用读他的条目': OWN.entry, 'get_nodes 按引用读没有依据的草稿': OWN.draft, 'get_nodes 按成员读他的空间': OWN.entry, 'get_nodes 按引用读他知识库登记的上传文档': OWN.document, 'get_nodes 按引用读他上传了没放进知识库的文件': OWN.loose, 'get_nodes 按词「个人条目」搜（all）': OWN.entry }),
     [],
     '他自己读不到的入口',
   );
@@ -114,6 +118,7 @@ test('S08-12 他把整个知识库分享给全体管理员：管理员在 MCP、
   const commands = await cliDoors(s.admin, s);
   assert.deepEqual(keptBack(commands, { 'original export 他的原文': OWN.original }), [], '分享以后，管理员用命令导得出这份原件');
   assert.ok(![...mcp, ...web, ...commands].some((door) => door.said.includes(OWN.document)), '分享的是他的知识库空间，不是他知识库登记的那份上传文档');
+  assert.ok(![...mcp, ...web, ...commands].some((door) => door.said.includes(OWN.loose)), '也不是他上传了没放进知识库的那份文件');
   assert.deepEqual(gaveAway((await mcpDoors(s.other, s)).filter((door) => !door.door.includes('上传文档'))), [], '分享给管理员，不等于分享给别的成员');
   assert.equal(await shareSpace(s, { withAdministrators: true }, true), 303, '他收回分享');
   assert.deepEqual(gaveAway([...(await mcpDoors(s.admin, s)), ...(await consoleDoors(s.admin, s)), ...(await cliDoors(s.admin, s))]), [], '收回以后，管理员在每个入口又读不到');
@@ -143,7 +148,28 @@ test('S08-12 他的知识库在定义里登记了一份他上传的文档，没�
   assert.deepEqual(keptBack(await consoleDoors(s.owner, s), { 他知识库登记的上传文档的原文页: OWN.document }), [], '他在控制台也读得到');
 });
 
-test.todo('S08-12 他上传了一份文档，还没有放进他的知识库，也没有绑给任何运行：管理员读不读得到？等所有者定：一份只上传了的文档要不要先只给上传的人（今天上传的人和管理员都读得到，B02 R[3]；改了，引用它的结果在运行绑它以前会被拒收）');
+test('S08-12 他上传了一份文件，没有放进他的知识库，也没有绑给运行（所有者 2026-11-30 的裁定）：管理员用 MCP 工具按引用读、在控制台打开原文页和下载、用命令导出，都得不到内容，和另一位成员得到的一样；他自己读得到', SLOW, async () => {
+  const s = await scene();
+  const wanted = (doors: Awaited<ReturnType<typeof mcpDoors>>) => doors.filter((door) => door.door.includes('上传了没放进知识库的文件'));
+  const mcp = wanted(await mcpDoors(s.admin, s)), web = wanted(await consoleDoors(s.admin, s)), commands = wanted(await cliDoors(s.admin, s));
+  assert.ok(mcp.length === 2 && web.length === 2 && commands.length === 1, '三种入口都问到了：' + [mcp, web, commands].map((doors) => doors.length).join('、'));
+  assert.deepEqual(gaveAway([...mcp, ...web, ...commands]), [], '管理员得到了他上传了没放进知识库的文件');
+  assert.ok([...mcp, ...web, ...commands].every((door) => door.refused), '都被拒绝，不是空答复');
+  const asOther = wanted(await mcpDoors(s.other, s));
+  assert.deepEqual(mcp.map((door) => [door.door, door.refused, door.codes.join()]), asOther.map((door) => [door.door, door.refused, door.codes.join()]), '管理员和另一位成员在每个入口得到同一个答复码');
+  assert.deepEqual(keptBack(await mcpDoors(s.owner, s), { 'get_nodes 按引用读他上传了没放进知识库的文件': OWN.loose }), [], '他自己读得到');
+});
+
+test('S08-12 他上传的文件被他自己的私人运行（建知识库的运行）绑定：私人运行只有他自己看得到，管理员仍然读不到这份文件', SLOW, async (t) => {
+  const s = await openOwnKnowledge(cleanups, postgres);
+  t.after(() => s.story.close().catch(() => undefined));
+  const bound = await buildFlow(s.owner, flowDefinition('plain_text', { id: 'kb-bound', maintainer: s.owner.user.user.id, references: [s.loose.reference] }), [s.loose.reference]);
+  assert.equal(bound.isError, false, bound.text);
+  const doors = (await mcpDoors(s.admin, s)).filter((door) => door.door.includes('上传了没放进知识库的文件'));
+  assert.equal(doors.length, 2);
+  assert.deepEqual(gaveAway(doors), [], '管理员读不到');
+  assert.ok(doors.every((door) => door.refused));
+});
 
 test('S08-12 公共空间没有变：他把一条结论分享到公共空间以后，管理员和别的成员读得到公共空间里的这一条（分享以前他自己空间里的那条管理员读不到）（今天已有）', SLOW, async () => {
   const q = await openQuestionStory(cleanups, postgres);
