@@ -117,6 +117,7 @@ export const PROTOCOL_CODES = {
   BOT_CONFLICT: { when: '机器人请求与现有记录状态冲突', fix: '核对当前记录状态后使用一致的请求重试' },
   BOT_BUSY: { when: '当前机器人会话排队消息已满', fix: '等待排队中的消息处理完成后再发送' },
   BOT_INVALID_REQUEST: { when: '机器人请求内容不符合接口格式与大小约束', fix: '按接口要求修正请求参数与内容长度后重试' },
+  RECORD_VOCABULARY_UNREADABLE: { when: '存下的记录同时写着升级前后两套用词，或带着一个没有写明换成哪个现行用词的旧用词，读不成现行的形状', fix: '请管理员核对这份记录是否被改动过并从备份恢复，或把摘要告诉维护者，请他补上换算规则；可用 circle-hub records verify --shape 列出全部这类记录' },
 } as const satisfies Record<ProtocolCode, { readonly when: string; readonly fix: string }>;
 
 /** Formats caller-supplied facts and actions; never classifies a message or invents missing facts. */

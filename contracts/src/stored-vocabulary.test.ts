@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { ATTRIBUTION_TO_IEEE1044 } from '../generated/protocol.ts';
+import { ATTRIBUTION_TO_IEEE1044, CALL_ERROR_CATEGORY_BY_CODE, PROTOCOL_CODES, callErrorCategory } from '../generated/protocol.ts';
 import { REASON, VERDICT } from '../generated/vocabulary.ts';
 import { Claim } from './claim.ts';
 import { RunRecord } from './run.ts';
@@ -14,6 +14,7 @@ import {
   VERDICT_BY_OLD_ROUND_TERMINAL,
   VERDICT_BY_OLD_VERDICT,
   RETIRED_VERDICTS,
+  STORED_VOCABULARY_CODE,
   retiredVerdictsReturned,
   retiredVocabularyInPackFile,
   translateRecordPointer,
@@ -440,4 +441,18 @@ test('every layer the older engine could write reads as a layer the current shap
     const parsed = StoredValidationResult.safeParse(converted.body);
     assert.ok(parsed.success, JSON.stringify(layer) + ' -> ' + JSON.stringify(parsed.error?.issues[0]));
   }
+});
+
+// Model 98: the refusal of a record the current vocabulary cannot read has a protocol code of its own, which the error carries.
+test('the refusal of a stored record that holds both vocabularies or leaves an old word undecided carries its own registered code', () => {
+  assert.equal(STORED_VOCABULARY_CODE, 'RECORD_VOCABULARY_UNREADABLE');
+  assert.ok(Object.hasOwn(PROTOCOL_CODES, STORED_VOCABULARY_CODE), 'registered in the model, not borrowed from SOURCE_INTEGRITY_UNPROVEN');
+  assert.match(PROTOCOL_CODES[STORED_VOCABULARY_CODE].when, /用词/);
+  assert.match(PROTOCOL_CODES[STORED_VOCABULARY_CODE].fix, /records verify --shape/);
+  assert.equal(CALL_ERROR_CATEGORY_BY_CODE[STORED_VOCABULARY_CODE], 'temporarily_unavailable');
+  assert.equal(callErrorCategory(STORED_VOCABULARY_CODE), 'temporarily_unavailable');
+  const mixed = clone(oldClaim({ nature: 'fact' })) as { qualifier: Record<string, unknown> };
+  mixed.qualifier.epistemic = 'verified';
+  assert.throws(() => convert('claim', 'claim@1', mixed), (error: unknown) => error instanceof StoredVocabularyError && error.problem === 'mixed' && error.code === STORED_VOCABULARY_CODE);
+  assert.throws(() => convert('claim', 'claim@1', oldClaim({ verdict: 'unknown', nature: 'fact' })), (error: unknown) => error instanceof StoredVocabularyError && error.problem === 'undecidable' && error.code === STORED_VOCABULARY_CODE);
 });
