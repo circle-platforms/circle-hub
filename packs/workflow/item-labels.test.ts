@@ -28,6 +28,9 @@ const DECLARED: Readonly<Record<string, string>> = {
   'case-compile/recompose': '原始用例',
   'case-review': '原始用例',
   'case-review-verify': '原始用例',
+  // An item is one case in the regression scope between two builds, or one case the sweep found to need maintenance.
+  'maintenance-sweep': '原始用例',
+  'regression-scope': '原始用例',
   // An item is one test environment, or one booking of it (what the bed inventory names).
   'test-bed': '测试环境',
 };
