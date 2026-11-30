@@ -187,7 +187,7 @@ version 的单个提取值须逐字等于锁定构建的名字、基础名或知
 
 ## 管理命令
 
-- `executor add <文件> --name=<管理员明确指定的名字>`、`executor name <已有编号> <明确名字>`、`update <编号> <文件>`、`list`、`disable <编号>`；执行器命令不读密钥，密钥只经 `circle-hub secret set` 的标准输入写入。
+- `executor add <文件> --name=<管理员明确指定的名字>`、`executor name <已有编号> <明确名字>`、`update <编号> <文件>`、`list`、`disable <编号>`；执行器命令不读密钥，密钥只经 `circle-hub secret set` 的标准输入写入。没有定义文件时：`show <编号> [--json]` 读出存着的定义（引用不解析，没有密钥的值），`documents <编号> <槽位>=<文档名> …` 只改 `/input_documents`，`warrant <编号> <核验函数@版本>` 只改 `/proof/warrant_id`（`hub/server/cli-executor-definition.ts`）。后两条经 `ExecutorRegistry.amend(by, id, change, note)`：`change` 拿到现行源定义的副本，返回新的源定义，或返回 null 表示没有要改的（不写）；读、核对（输入槽按指定的核验函数所属的工作流版本核对）和写与 `update` 是同一段代码，写只在定义仍是 `change` 所依据的那一份时成立（`update` 原有的摘要守卫），读出后别人改过的不会被改回去。`views()` 另给每个执行器登记着的 `documents` 和 `warrant`，供控制台的运行环境详情列出。
 - `job precheck --executor <编号> [--booking <运行>] [--save <仓库外目录>]`。
 - `job conformance --executor <编号> [--save <仓库外目录>]`。
 - `job dispatch --run <核验运行> --executor <编号>`；`status|resume <作业摘要>`。

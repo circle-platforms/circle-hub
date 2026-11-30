@@ -3,7 +3,9 @@
 // reaches the business system (the system pack, the environment, the addresses, the plaintext declarations or the
 // credentials) is checked against it first, and the new definition is saved only when that check holds. The check is
 // verifyConnection of the connectors: the login the definition needs is sent once, a login that failed is never sent
-// again, and nothing is saved on a failure.
+// again, and nothing is saved on a failure. A disabled resource is checked and updated the same way and stays disabled: that is how it
+// gets off a pack version that a newer one replaced, the version it can no longer be enabled with, and enabling does not check the
+// connection, so the update is the one place a definition is checked before it is in use.
 import type { Environment } from '../../contracts/generated/vocabulary.ts';
 import type { ResourceRecord } from '../../contracts/src/resources.ts';
 import type { CredentialDescription, ResourceAdmin, SystemVerifyResult, UpdateResourceInput } from '../connectors/api.ts';
@@ -19,6 +21,8 @@ export interface ResourceUpdated {
   notInVault: CredentialDescription[];
   /** The connection check made before the definition was saved; null when the change needed none. */
   verified: SystemVerifyResult | null;
+  /** Whether the resource is in use: an update does not enable a disabled one. */
+  enabled: boolean;
 }
 
 /** The checked update of one resource. A refusal of the check or of the update is a CliError carrying the reason and the fix; any other failure is thrown as it came. */
@@ -68,5 +72,5 @@ export async function updateResourceChecked(
     if (!verified.ok) throw new CliError(verified.reason ?? '更新后的业务系统连接验证失败，未保存修改', verified.hint);
   }
   const record = await decided(() => connectors.updateResource(by, id, changes));
-  return { record, clearedRoles, notInVault, verified };
+  return { record, clearedRoles, notInVault, verified, enabled: previous?.enabled !== false };
 }

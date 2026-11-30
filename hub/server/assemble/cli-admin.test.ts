@@ -1021,6 +1021,66 @@ describe('pack publish --dry-run', () => {
 });
 
 describe('pack', () => {
+  test('an executor registration is read out and repaired without its definition file, against the workflow versions the Hub has published: show, then warrant and documents (open item of 2026-11-30)', async () => {
+    const admin = await setup();
+    await expectOk(admin, ['pack', 'grant-publish', '根管理员']);
+    // A workflow that declares two input slots as documents of the executor.
+    const documentSlot = (slot: string) => ({ slot, role: 'expected', description: `合成文档 ${slot}`, accepts: ['doc:doc'], required: false, many: false, executor_document: true });
+    const withDocumentSlots = (version: string) => {
+      const pack = reviewPack(version);
+      const workflow = pack.files['workflow.json'] as { inputs: unknown[] };
+      return withFiles(pack, { 'workflow.json': { ...workflow, inputs: [...workflow.inputs, documentSlot('rules'), documentSlot('profile')] } });
+    };
+    await expectOk(admin, ['pack', 'publish', (await writePack(join(packRoot, 'documents-1'), withDocumentSlots('1.0.0'))).dir]);
+    const base = executorDefinition('http://127.0.0.1:9/mcp');
+    const id = await withKit(admin, async (kit) => (await new ExecutorRegistry(kit).add((await kit.principals.findByName('根管理员'))!, { ...base, credential: '${secret:DEMO_EXECUTOR_KEY}', proof: { ...base.proof, package: 'demo-check', warrant_id: 'demo-check.titles@1.0.0' } })).id);
+    const stored = () => withKit(admin, async (kit) => (await new ExecutorRegistry(kit).readSource(id))!.source as unknown as Record<string, unknown>);
+    const first = await stored();
+    // The definition is read out as it is stored; the credential is the name of a secret.
+    const shown = await expectOk(admin, ['executor', 'show', id, '--json']);
+    assert.deepEqual(JSON.parse(shown.out.join('\n')), first);
+    assert.equal((JSON.parse(shown.out.join('\n')) as { credential: string }).credential, '${secret:DEMO_EXECUTOR_KEY}');
+    const summary = await expectOk(admin, ['executor', 'show', id]);
+    assert.ok(summary.out.includes('指定的核验函数 demo-check.titles@1.0.0') && summary.out.includes('输入槽文档 没有登记'), summary.text);
+    // A slot the workflow does not declare as a document of the executor is refused, as executor update refuses it.
+    const refused = await admin.run(['executor', 'documents', id, 'map=some-document']);
+    assert.equal(refused.code, 1, refused.text);
+    assert.match(refused.text, /参数无效：input_documents 中的 map 未被工作流 demo-check@1\.0\.0 声明为执行器文档槽。可声明的槽位：rules、profile/);
+    assert.deepEqual(await stored(), first, 'a refused change writes nothing');
+    // The version of the workflow in use moves on: the executor, which has no documents, stays behind and the publication says what to run.
+    const published = await expectOk(admin, ['pack', 'publish', (await writePack(join(packRoot, 'documents-2'), withDocumentSlots('1.1.0'))).dir]);
+    const line = published.out.find((text) => text.includes(`执行器 ${id}：`));
+    assert.equal(line, `测试环境 synthetic-bed 的执行器 ${id}：指定的核验函数是 demo-check.titles@1.0.0，demo-check 1.1.0 要求执行器登记输入槽 rules、profile 用的命名文档，这台执行器的登记里没有，登记没有改；1.1.0 核验的结果在这个执行器上不放行上机验证。更新：先执行 circle-hub executor warrant ${id} demo-check.titles@1.1.0，再执行 circle-hub executor documents ${id} rules=<文档名> profile=<文档名>。先改核验函数：它现在指着被换掉的版本，输入槽没法按那个版本核对`, published.text);
+    assert.deepEqual(await stored(), first, 'the publication did not touch it');
+    // The version it names is replaced now: slots are checked against a version the Hub still has, so the function comes first.
+    const stale = await admin.run(['executor', 'documents', id, 'rules=rules-a', 'profile=profile-a']);
+    assert.equal(stale.code, 1, stale.text);
+    assert.match(stale.text, /未找到：没有已发布的工作流 demo-check@1\.0\.0/);
+    assert.match(stale.text, new RegExp(`处理：这台执行器指定的核验函数是 demo-check\\.titles@1\\.0\\.0。它指着的版本已被新版本换掉的话，先执行 circle-hub executor warrant ${id} <现行版本的核验函数>，再执行这条命令。`));
+    assert.deepEqual(await stored(), first);
+    const moved = await expectOk(admin, ['executor', 'warrant', id, 'demo-check.titles@1.1.0']);
+    assert.ok(moved.out.includes('指定的核验函数由 demo-check.titles@1.0.0 改为 demo-check.titles@1.1.0'), moved.text);
+    const done = await expectOk(admin, ['executor', 'documents', id, 'rules=rules-a', 'profile=profile-a']);
+    assert.ok(done.out.includes('输入槽文档 profile=profile-a、rules=rules-a'), done.text);
+    // Nothing else in the definition changed in the two commands, and nothing printed holds the secret's name's value.
+    const repaired = await stored();
+    assert.deepEqual(repaired, { ...first, input_documents: { rules: 'rules-a', profile: 'profile-a' }, proof: { ...(first.proof as object), warrant_id: 'demo-check.titles@1.1.0' } });
+    // A slot is dropped by its name, and a name the workflow no longer declares as a document is refused.
+    assert.equal((await expectOk(admin, ['executor', 'documents', id, '--remove=profile'])).code, 0);
+    assert.deepEqual((await stored()).input_documents, { rules: 'rules-a' });
+    const gone = await admin.run(['executor', 'documents', id, 'unknown_slot=some-document']);
+    assert.equal(gone.code, 1);
+    assert.match(gone.text, /input_documents 中的 unknown_slot 未被工作流 demo-check@1\.1\.0 声明为执行器文档槽/);
+    // A change by someone who is no administrator is refused, and the definition is unread by him.
+    const userToken = await userWithToken(admin, '丙');
+    for (const argv of [['executor', 'show', id], ['executor', 'documents', id, 'rules=rules-b'], ['executor', 'warrant', id, 'demo-check.titles@1.1.0']]) {
+      const denied = await admin.run(argv, { [OPERATOR_TOKEN_VARIABLE]: userToken });
+      assert.equal(denied.code, 1, argv.join(' '));
+      assert.match(denied.text, /只有管理员能执行/);
+    }
+    assert.deepEqual((await stored()).input_documents, { rules: 'rules-a' });
+  });
+
   test('publishing a workflow version takes its enabled executors along: one that names an older version of a check the version still has follows it, one that cannot is told why (decision 204)', async () => {
     const admin = await setup();
     await expectOk(admin, ['pack', 'grant-publish', '根管理员']);
@@ -1036,7 +1096,7 @@ describe('pack', () => {
     const published = await expectOk(admin, ['pack', 'publish', packs.review]);
     assert.match(published.text, /已发布 demo-check@1\.0\.0/);
     assert.ok(published.out.includes(`测试环境 synthetic-bed 的执行器 ${ids.behind}：指定的核验函数由 demo-check.titles@0.9.0 改为 demo-check.titles@1.0.0`), published.text);
-    assert.ok(published.out.includes(`测试环境 synthetic-bed 的执行器 ${ids.gone}：指定的核验函数是 demo-check.no_such_check@0.9.0，demo-check 1.0.0 里没有检查 no_such_check，登记没有改；1.0.0 核验的结果在这个执行器上不放行上机验证。更新：按 1.0.0 的检查名改定义里的 /proof/warrant_id，再执行 circle-hub executor update ${ids.gone} <定义文件>`), published.text);
+    assert.ok(published.out.includes(`测试环境 synthetic-bed 的执行器 ${ids.gone}：指定的核验函数是 demo-check.no_such_check@0.9.0，demo-check 1.0.0 里没有检查 no_such_check，登记没有改；1.0.0 核验的结果在这个执行器上不放行上机验证。更新：按 1.0.0 的检查名执行 circle-hub executor warrant ${ids.gone} demo-check.<检查名>@1.0.0`), published.text);
     assert.ok(!published.text.includes(ids.current) && !published.text.includes(ids.off), 'an executor that names this version, and a disabled one, are not mentioned');
     // The definition that followed differs in the one field; the others are what they were.
     const after = await sources();
@@ -1134,11 +1194,13 @@ describe('pack', () => {
       // The business system no longer accepts the stored password.
       agile.setPassword(rotated);
       const logins = agile.logins;
-      const published = await expectOk(admin, ['pack', 'publish', next]);
+      const published = await admin.run(['pack', 'publish', next]);
+      assert.equal(published.code, 1, `an enabled resource is left on a version that no longer works: the exit code says so. ${published.text}`);
       assert.match(published.text, /已发布 demo-agile@1\.1\.0/, 'the publication stands');
+      assert.deepEqual(published.err.filter((line) => line.startsWith('注意：发布已完成')), ['注意：发布已完成，但有 1 个启用的资源没有换成新版本，经它们的读取在换成以前都会失败。按上面每个资源写的命令处理']);
       const command = "circle-hub resource update '合成甲' --system-pack demo-agile@1.1.0";
       assert.ok(published.out.includes(`资源 合成甲（环境 测试）：业务系统接入仍是 demo-agile@1.0.0，没有换成 demo-agile@1.1.0：连接失败：登录失败（信封码 1005）（处理：请核对用户名、密码与登录地址（可用公用或个人账号）；同一组失败凭据不会自动重试）；系统包 demo-agile@1.0.0 不可用（未发布、已撤回或已退役），在换成 demo-agile@1.1.0 以前，经这个资源的读取都会失败。改正后执行 ${command}`), published.text);
-      assert.ok(published.out.includes('资源 合成乙（环境 共享）已停用：业务系统接入仍是 demo-agile@1.0.0，没有换成 demo-agile@1.1.0；停用的资源不换。系统包 demo-agile@1.0.0 不可用（未发布、已撤回或已退役），所以它启用不了，resource update 又只改启用中的资源：要继续用它，用 circle-hub resource add demo-agile 重新接入，原来的地址和凭据项见 circle-hub resource list、circle-hub resource show'), published.text);
+      assert.ok(published.out.includes("资源 合成乙（环境 共享）已停用：业务系统接入仍是 demo-agile@1.0.0，没有换成 demo-agile@1.1.0；停用的资源不随发布换。系统包 demo-agile@1.0.0 不可用（未发布、已撤回或已退役），所以它现在启用不了。要继续用它：先执行 circle-hub resource update '合成乙' --system-pack demo-agile@1.1.0，它换了版本仍是停用的；再执行 circle-hub resource enable '合成乙' 启用"), published.text);
       assert.equal(agile.logins, logins + 1, 'one login for the one enabled resource, none for the disabled one, and no second try of the failed one');
       // What the line says is what the administrator sees: the resource is on the replaced version, and the disabled one cannot be enabled.
       const stays = (await expectOk(admin, ['resource', 'list'])).out.find((line) => line.startsWith('合成甲\t'))!;
@@ -1146,7 +1208,7 @@ describe('pack', () => {
       assert.ok(stays.endsWith('登录状态读不出：系统包 demo-agile@1.0.0 不可用（未发布、已撤回或已退役）'), stays);
       const enable = await admin.run(['resource', 'enable', idle]);
       assert.equal(enable.code, 1);
-      assert.match(enable.text, /系统包 demo-agile@1\.0\.0 不可用（未发布、已撤回或已退役）/);
+      assert.ok(enable.text.includes(`系统包 demo-agile@1.0.0 不可用（未发布、已撤回或已退役）。先执行 circle-hub resource update ${idle} --system-pack demo-agile，它换了版本仍是停用的；再启用`), enable.text);
       // The command of the line does not send the failed login again; with a corrected password it moves the resource.
       const argv = ['resource', 'update', '合成甲', '--system-pack', 'demo-agile@1.1.0'];
       const refused = await admin.run(argv);
@@ -1169,6 +1231,63 @@ describe('pack', () => {
     }
   });
 
+  test('a disabled resource that names a replaced version is updated, with the one login of the connection check, and stays disabled; then it is enabled and read through; the publication that names it is not an error', async () => {
+    const admin = await setup();
+    await expectOk(admin, ['pack', 'grant-publish', '根管理员']);
+    await expectOk(admin, ['pack', 'publish', packs.agile]);
+    const id = await addImportResource(admin, 'shared', '合成乙');
+    await expectOk(admin, ['resource', 'disable', id]);
+    const next = (await writePack(join(packRoot, 'agile-next-disabled'), await agilePack('1.1.0'))).dir;
+    const logins = agile.logins;
+    // Nothing reads through a disabled resource: the publication names it, sends nothing and exits 0.
+    const published = await expectOk(admin, ['pack', 'publish', next]);
+    assert.ok(published.out.includes("资源 合成乙（环境 共享）已停用：业务系统接入仍是 demo-agile@1.0.0，没有换成 demo-agile@1.1.0；停用的资源不随发布换。系统包 demo-agile@1.0.0 不可用（未发布、已撤回或已退役），所以它现在启用不了。要继续用它：先执行 circle-hub resource update '合成乙' --system-pack demo-agile@1.1.0，它换了版本仍是停用的；再执行 circle-hub resource enable '合成乙' 启用"), published.text);
+    assert.doesNotMatch(published.err.join('\n'), /注意：发布已完成/);
+    assert.equal(agile.logins, logins);
+    // It cannot be enabled as it is; the refusal says what to run.
+    const refused = await admin.run(['resource', 'enable', id]);
+    assert.equal(refused.code, 1);
+    assert.ok(refused.text.includes(`先执行 circle-hub resource update ${id} --system-pack demo-agile，它换了版本仍是停用的；再启用`), refused.text);
+    // The update works on it, makes the connection check once as for any resource, and leaves it disabled with the new definition.
+    const updated = await expectOk(admin, ['resource', 'update', '合成乙', '--system-pack', 'demo-agile@1.1.0']);
+    assert.match(updated.text, /已更新资源 合成乙（业务系统接入 demo-agile@1\.1\.0，环境 共享）/);
+    assert.ok(updated.out.includes("资源仍是停用的。要用它，执行 circle-hub resource enable '合成乙'"), updated.text);
+    assert.equal(agile.logins, logins + 1, 'the check of the update logged in once: enabling does not check, so the update is where the definition is checked');
+    const listed = (await expectOk(admin, ['resource', 'list'])).out[0].split('\t');
+    assert.deepEqual(listed.slice(0, 4), ['合成乙', 'demo-agile@1.1.0', '共享', '停用']);
+    // The decisions are two, in one transaction: the definition, then the disabling that follows it.
+    await withKit(admin, async (kit) => {
+      const history = await kit.authorizations.history({ permission: 'resource_config', subject: '*', object: id, newestFirst: false, limit: 20 });
+      assert.deepEqual(history.items.map((row) => [row.body.revoked, row.body.bound === null]), [[false, false], [true, true], [false, false], [true, true]], 'added, disabled, then the update and the disabling it carries');
+      assert.equal(history.items[3].body.supersedes, history.items[2].digest);
+    });
+    // Enabled, it reads on the new version.
+    await expectOk(admin, ['resource', 'enable', '合成乙']);
+    assert.equal((await expectOk(admin, ['resource', 'list'])).out[0].split('\t')[3], '启用');
+    await withKit(admin, async (kit) => {
+      const hub = await assembleHub(loadServerConfig(admin.deployment.env), kit, { requireOsIsolation, resourceCacheMs: 0, log: (line) => admin.deployment.printed.push(line) });
+      const by = (await kit.principals.findByName('根管理员'))!;
+      const read = await hub.external.read(`agile:mindmap:${DOCUMENT}`, { principal: { id: by.id, name: by.name, role: by.role }, purpose: '测试' });
+      assert.equal(read.ok, true, read.ok ? '' : read.reason);
+    });
+  });
+
+  test('updating a disabled resource is not checked against the enabled ones: the check is made when it is enabled', async () => {
+    const admin = await setup();
+    await expectOk(admin, ['pack', 'grant-publish', '根管理员']);
+    await expectOk(admin, ['pack', 'publish', packs.agile]);
+    const first = await addImportResource(admin, 'test', '合成甲');
+    await expectOk(admin, ['resource', 'disable', first]);
+    // Another resource of the same environment reads the same type and is enabled now.
+    await addImportResource(admin, 'test', '合成同环境');
+    const renamed = await expectOk(admin, ['resource', 'update', '合成甲', '--name', '合成甲改名']);
+    assert.match(renamed.text, /已更新资源 合成甲改名/, 'a name changes while the resource stays out of the way of the enabled one');
+    assert.equal((await expectOk(admin, ['resource', 'list'])).out.find((line) => line.startsWith('合成甲改名\t'))!.split('\t')[3], '停用');
+    const enable = await admin.run(['resource', 'enable', first]);
+    assert.equal(enable.code, 1);
+    assert.match(enable.text, /已由资源 .* 启用；停用冲突资源或选择其他环境后再配置/);
+  });
+
   test('a lower version published after a higher one leaves the resources on the higher one, which no longer works, and the line says so and names the command that lowers them (decision 204)', async () => {
     const admin = await setup();
     await expectOk(admin, ['pack', 'grant-publish', '根管理员']);
@@ -1178,7 +1297,9 @@ describe('pack', () => {
     const lower = (await writePack(join(packRoot, 'agile-lower'), await agilePack('1.1.0'))).dir;
     assert.ok((await expectOk(admin, ['pack', 'publish', higher])).out.includes('资源 合成丙（环境 测试）：业务系统接入由 demo-agile@1.0.0 换成 demo-agile@1.2.0（换之前做了连接验证：登录 1 次）'));
     const logins = agile.logins;
-    const published = await expectOk(admin, ['pack', 'publish', lower]);
+    const published = await admin.run(['pack', 'publish', lower]);
+    assert.equal(published.code, 1, 'the enabled resource stays on a version that no longer works: the exit code says so');
+    assert.match(published.text, /已发布 demo-agile@1\.1\.0/, 'and the publication stands');
     const command = "circle-hub resource update '合成丙' --system-pack demo-agile@1.1.0";
     assert.ok(published.out.includes(`资源 合成丙（环境 测试）：业务系统接入是更高的版本 demo-agile@1.2.0，没有换成 demo-agile@1.1.0；系统包 demo-agile@1.2.0 不可用（未发布、已撤回或已退役），在换成 demo-agile@1.1.0 以前，经这个资源的读取都会失败。要换成 demo-agile@1.1.0，执行 ${command}`), published.text);
     assert.equal(agile.logins, logins, 'nothing is sent: a version is never lowered by a publication');

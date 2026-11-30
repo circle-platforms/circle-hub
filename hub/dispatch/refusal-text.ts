@@ -179,7 +179,7 @@ export function releaseNextStep(check: RefusedCheck, input: NextInput): string {
   if (undeclaredInputDocument(check)) {
     const slot = check.condition.slice('proof.input_document_declared.'.length);
     return input.callerIsAdmin
-      ? withExplain(input, `用 circle-hub executor update 在执行器的 input_documents 里补上槽位 ${slot} 的文档名，再发起上机验证`)
+      ? withExplain(input, `用 circle-hub executor documents ${input.executor ?? '<执行器>'} ${slot}=<文档名> 补上槽位 ${slot} 的文档名，再发起上机验证`)
       : DECLARE_INPUT_DOCUMENT;
   }
   if (wrongInputDocument(check)) return REOPEN_WITH_DECLARED_DOCUMENTS;

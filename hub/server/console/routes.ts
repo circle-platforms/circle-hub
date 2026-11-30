@@ -32,6 +32,8 @@ export const knowledgeDoPath = (action: string): string => `/console/knowledge/d
 export const knowledgeDownloadPath = (): string => '/console/knowledge/download';
 
 export const connectionsPath = (): string => '/console/connections';
+/** The download of an executor's stored definition (query `executor`): the output of `circle-hub executor show <executor> --json`. */
+export const executorDefinitionPath = (): string => '/console/connections/definition';
 export const recordsPath = (): string => '/console/records';
 export const teamPath = (memberId?: string): string => (memberId === undefined ? '/console/team' : `/console/team/${enc(memberId)}`);
 export const teamsPath = (): string => '/console/teams';

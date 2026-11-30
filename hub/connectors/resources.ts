@@ -207,14 +207,16 @@ export class ResourceRegistry {
   }
 
   /**
-   * A new definition for an enabled resource, preserving unchanged named references. `system_pack`
+   * A new definition for a resource, preserving unchanged named references. `system_pack`
    * given as `id` binds the latest published version now; left out, the bound version stays. Shared named values are
    * preserved when a declaration changes; legacy owned entries are retired only after the configuration commits.
+   * A disabled resource is updated too and stays disabled: a resource that names a system pack version a newer one replaced
+   * cannot be enabled (its pack no longer resolves by name), so this is how it gets to the version in use; `enable` then
+   * puts it back in use, and the check that no other enabled resource of the environment reads the same type is made there.
    */
   async update(by: Principal, id: string, changes: UpdateResourceInput): Promise<ResourceRecord> {
     const admin = await this.#admin(by);
     const state = await this.#state(id);
-    if (!state.enabled) throw new ConnectorError('RESOURCE_INVALID', `资源 ${id} 已停用；先启用再修改`, { detail: { resource: id } });
     const current = state.resource;
     const bound = await this.#bind(changes.system_pack ?? current.system_pack);
     if (changes.system_pack === undefined && bound.system_pack_digest !== current.system_pack_digest) {
@@ -273,7 +275,7 @@ export class ResourceRegistry {
     }
     if (new Set(writes.map(v=>v.name)).size !== writes.length) throw new ConnectorError('RESOURCE_INVALID','一次迁移的凭据项须使用不同名字');
     const prepared = writes.length ? await this.#o.variables.prepareSecrets(admin,writes,`从资源 ${id} 的凭据项迁移来`) : undefined;
-    await this.#configure(admin, record, note ?? null, prepared);
+    await this.#configure(admin, record, note ?? null, prepared, !state.enabled);
     try {
       for (const [name,entry] of Object.entries(current.credentials))
         if(entry===credentialEntry(id,name) && (record.credentials[name]!==entry || current.credential_digests[name]!==record.credential_digests[name]))await this.#o.vault.remove(entry);
@@ -322,7 +324,17 @@ export class ResourceRegistry {
     const admin = await this.#admin(by);
     const state = await this.#state(id);
     if (state.enabled) return;
-    await this.#configure(admin, state.resource, note ?? null);
+    try {
+      await this.#configure(admin, state.resource, note ?? null);
+    } catch (error) {
+      // The pack version it names was replaced (or is gone): the resource cannot be enabled as it is, and its update, which a
+      // disabled resource has, puts it on the version in use. The refusal says so.
+      if (error instanceof ConnectorError && error.code === 'PACK_UNAVAILABLE') {
+        const pack = state.resource.system_pack.split('@')[0];
+        throw new ConnectorError('PACK_UNAVAILABLE', `${error.message}。先执行 circle-hub resource update ${id} --system-pack ${pack}，它换了版本仍是停用的；再启用`, { layer: error.layer, detail: { ...error.detail }, cause: error });
+      }
+      throw error;
+    }
     this.invalidate();
     this.#event('resource_enabled', { resource: id });
   }
@@ -455,7 +467,8 @@ export class ResourceRegistry {
       throw new ConnectorError('RESOURCE_INVALID',`凭据项 ${c.name} 缺少密钥名字：用 --credential <凭据项>=<密钥名>`);
     }));
   }
-  async #configure(admin: User, record: ResourceRecord, note: string | null, prepared?: PreparedSecrets): Promise<void> {
+  /** `disabled`: the definition is written for a resource that stays disabled (an update of one): it is not checked against the enabled ones. */
+  async #configure(admin: User, record: ResourceRecord, note: string | null, prepared?: PreparedSecrets, disabled = false): Promise<void> {
     const names = [...new Set(Object.values(record.credentials).map(secretNameOf).filter((name): name is string => name !== null))];
     await this.#o.variables.recentSecrets(names);
     const refs = referencesIn(record.settings);
@@ -466,7 +479,7 @@ export class ResourceRegistry {
     const bound=await this.#o.profiles.load(record.system_pack);
     if(bound.pack.digest!==record.system_pack_digest)throw new ConnectorError('PACK_UNAVAILABLE','缺少资源绑定的原包；请管理员恢复原包或重新配置后启用');
     await this.#configuration(async tx => {
-      await this.#unique(record,bound.profile,tx);
+      if (!disabled) await this.#unique(record,bound.profile,tx);
       await this.#o.variables.lockNames(refs.map(r=>r.name),tx);
       for (const ref of refs) {
         const rows = await this.#o.store.find<AuthorizationRecord['body']>({key:'authz.key',value:`resource_config|${WHOLE_HUB}|var:${ref.name}`,kind:'authorization',newestFirst:true,limit:1},tx);
@@ -474,6 +487,8 @@ export class ResourceRegistry {
       }
       if (prepared) await this.#o.variables.commitSecrets(admin,prepared,tx);
       await this.#o.authorizations.configureResourceInTransaction(admin,record.id,stored.sha256,note ?? '',tx);
+      // The definition is in force from this decision; the next one, in the same transaction, disables it again, so that no read sees it enabled.
+      if (disabled) await this.#o.authorizations.configureResourceInTransaction(admin,record.id,null,note ?? '',tx,true);
     });
     this.invalidate();
   }

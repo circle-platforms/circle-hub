@@ -18,7 +18,7 @@ import { field } from './presentation.ts';
 import { byId, shownVersion } from './packs.ts';
 import { componentEndpointPath } from '../component-path.ts';
 import { componentRows } from './components-page.ts';
-import { componentsPath } from './routes.ts';
+import { componentsPath, executorDefinitionPath } from './routes.ts';
 
 export type Circle = ConnectedClient;
 
@@ -194,6 +194,37 @@ function executorForms(csrf: string, id: string, enabled: boolean): { update: Ht
   };
 }
 
+const bySlot = ([a]: readonly [string, string], [b]: readonly [string, string]): number => (a < b ? -1 : a > b ? 1 : 0);
+
+/**
+ * What the registration of an executor says for the repair of a verification that is refused: the named documents it declares
+ * for the workflow's input slots and the verification function it names. A view that carries neither says 未知.
+ */
+export function executorRegistrationFacts(view: ExecutorView): Array<[string, unknown]> {
+  const documents = view.documents === undefined
+    ? html`<span class="t-unknown">未知</span>`
+    : Object.keys(view.documents).length === 0
+      ? '没有登记'
+      : html`${Object.entries(view.documents).sort(bySlot).map(([slot, name]) => html`<div>${slot}：${evidence(name)}</div>`)}`;
+  const warrant = view.warrant === undefined ? html`<span class="t-unknown">未知</span>` : view.warrant === null ? '没有指定' : code(view.warrant);
+  return [['输入槽文档', documents], ['指定的核验函数', warrant]];
+}
+
+/**
+ * The form that changes only the input documents of an executor's registration: it runs `circle-hub executor documents`, whose
+ * words are the lines of the first field (`<slot>=<document>`) and whose `--remove` are the lines of the second. Nothing else in
+ * the definition is asked for, so no definition file is needed.
+ */
+export function executorDocumentsForm(csrf: string, view: ExecutorView): Html {
+  const lines = Object.entries(view.documents ?? {}).sort(bySlot).map(([slot, name]) => `${slot}=${name}`).join('\n');
+  return postForm({
+    action: '/console/admin/do/executor-documents',
+    csrf,
+    submit: '更新输入槽文档',
+    fields: html`<input type="hidden" name="executor" value="${view.id}">${field('输入槽文档', html`<textarea name="documents" rows="3" autocomplete="off">${lines}</textarea>`, '每行写成 槽位=文档名。只改写在这里的输入槽，别的输入槽和定义的其余部分都不动。')}${field('去掉的输入槽', html`<textarea name="remove" rows="2" autocomplete="off"></textarea>`, '每行一个槽位。没有写在这里的输入槽不会被去掉。')}`,
+  });
+}
+
 function executorsByTarget(executors: readonly ExecutorView[]): Array<{ target: string; rows: ExecutorView[] }> {
   const order: string[] = [];
   const map = new Map<string, ExecutorView[]>();
@@ -362,10 +393,10 @@ export async function connectionsPage(ctx:PageContext):Promise<PageResult>{
  const dialogs:CommandDialog[]=[];let inspector:Html;
  if(chosen){const toggle=commands.resourceToggle(chosen),relogin=commands.resourceResetLogin(chosen);dialogs.push(toggle,relogin);inspector=html`<div data-inspector-content><div class="ch-actions"><span class="ch-tag">业务系统</span>${chip(systemState(chosen).text,systemState(chosen).tone)}</div><h2 class="ch-panel-title">${chosen.name}</h2>${facts([['环境',isEnvironment(chosen.environment)?uiLabelOf('environment',chosen.environment):chosen.environment],['使用范围',audienceById.get(chosen.id)??'未知'],['访问方式','只读'],['访问地址',html`${Object.values(chosen.origins??{}).map(origin=>html`<p>${origin}</p>`)}`],['近 24 小时读取',reads===null?'暂不可用':readsText(reads.get(chosen.id))]])}${technical(html`${code(chosen.id)} ${code(chosen.system_pack)}`)}<footer class="ch-inspector-actions">${commandLink(toggle,chosen.enabled?'停用…':'启用…',chosen.enabled?'ch-btn ch-btn--danger':'ch-btn ch-btn--secondary')}${commandLink(relogin,'重新认证…')}</footer></div>`;
  }else if(circle){const revoke=commands.tokenRevoke(circle.token,circle.owner);if(ctx.admin)dialogs.push(revoke);inspector=html`<div data-inspector-content>${clientInspector(circle)}<footer class="ch-inspector-actions">${ctx.admin?commandLink(revoke,'断开…','ch-btn ch-btn--danger'):ownDisconnect(circle)}</footer></div>`;
- }else if(environment){const state=environmentState(environment),{update,disable}=executorForms(ctx.csrf??'',environment.id,environment.enabled),actions:Html[]=[update,...(disable?[disable]:[])];
+ }else if(environment){const state=environmentState(environment),{update,disable}=executorForms(ctx.csrf??'',environment.id,environment.enabled),actions:Html[]=[update,...(disable?[disable]:[]),button(executorDefinitionPath(),'下载定义',{params:{executor:environment.id},hint:'定义里的凭据只是密钥的名字，没有密钥的值；改好以后用上面的「更新」上传整份定义'})];
   if(environment.state?.bed_hold){const clear=commands.bedHoldClear(environment);dialogs.push(clear);actions.push(commandLink(clear,'确认已恢复…'));}
   const frozen=environment.state?.holding?.find(job=>job.frozen);if(frozen){const dispose=commands.jobDispose(frozen.job);dialogs.push(dispose);actions.push(commandLink(dispose,'处置执行结果…','ch-btn ch-btn--danger'));if(frozen.run)actions.push(link('/console/runs/'+frozen.run,'查看任务'));}
-  inspector=html`<div data-inspector-content><div class="ch-actions"><span class="ch-tag">运行环境</span>${chip(state.text,state.tone)}</div><h2 class="ch-panel-title">${environment.target}</h2>${state.detail.map(line=>html`<p>${line}</p>`)}${facts([...environmentCheckFacts(environment),['资源',environment.resources.length],['网关',environment.endpoint]])}${technicalCode(environment.id)}<footer class="ch-inspector-actions">${actions}</footer></div>`;
+  inspector=html`<div data-inspector-content><div class="ch-actions"><span class="ch-tag">运行环境</span>${chip(state.text,state.tone)}</div><h2 class="ch-panel-title">${environment.target}</h2>${state.detail.map(line=>html`<p>${line}</p>`)}${facts([...environmentCheckFacts(environment),['资源',environment.resources.length],['网关',environment.endpoint],...executorRegistrationFacts(environment)])}${executorDocumentsForm(ctx.csrf??'',environment)}${technicalCode(environment.id)}<footer class="ch-inspector-actions">${actions}</footer></div>`;
  }else inspector=html``;
  // Decision 151: with nothing selected there is no pane. The figures it repeated stand in the row at the top of the page.
  const selected=!!(chosen||circle||environment);
