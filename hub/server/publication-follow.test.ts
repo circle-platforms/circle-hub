@@ -23,8 +23,8 @@ test('an executor follows a published version when it names an older version of 
 
 test('an executor is left as it is, with the reason, when the version dropped its check or binds a document it has not registered', () => {
   assert.deepEqual(warrantFollow(proof('demo-check.old_check@0.9.0'), undefined, 'demo-check', '1.0.0', CHECKS, []), { kind: 'left', named: 'demo-check.old_check@0.9.0', why: 'check_gone', check: 'old_check' });
-  assert.deepEqual(warrantFollow(proof('demo-check.sheet_verified@0.9.0'), undefined, 'demo-check', '1.0.0', CHECKS, ['contract', 'profile']), { kind: 'left', named: 'demo-check.sheet_verified@0.9.0', why: 'documents_missing', slots: ['contract', 'profile'] });
-  assert.deepEqual(warrantFollow(proof('demo-check.sheet_verified@0.9.0'), { contract: 'runner-contract', profile: '' }, 'demo-check', '1.0.0', CHECKS, ['contract', 'profile']), { kind: 'left', named: 'demo-check.sheet_verified@0.9.0', why: 'documents_missing', slots: ['profile'] });
+  assert.deepEqual(warrantFollow(proof('demo-check.sheet_verified@0.9.0'), undefined, 'demo-check', '1.0.0', CHECKS, ['contract', 'profile']), { kind: 'left', named: 'demo-check.sheet_verified@0.9.0', why: 'documents_missing', slots: ['contract', 'profile'], to: 'demo-check.sheet_verified@1.0.0' });
+  assert.deepEqual(warrantFollow(proof('demo-check.sheet_verified@0.9.0'), { contract: 'runner-contract', profile: '' }, 'demo-check', '1.0.0', CHECKS, ['contract', 'profile']), { kind: 'left', named: 'demo-check.sheet_verified@0.9.0', why: 'documents_missing', slots: ['profile'], to: 'demo-check.sheet_verified@1.0.0' });
 });
 
 type Published = { id: string; version: string; kind: string; dependencies?: Array<{ pack: string; version?: string; space?: string }> };
@@ -109,7 +109,7 @@ test('publishing a workflow version rewrites nothing but the verification functi
   const lines = await followWorkflow(executors, opened(), BY);
   assert.deepEqual(lines, [
     '测试环境 bed-a 的执行器 exe_follow：指定的核验函数由 demo-check.sheet_verified@0.9.0 改为 demo-check.sheet_verified@1.0.0',
-    '测试环境 bed-b 的执行器 exe_gone：指定的核验函数是 demo-check.old_check@0.9.0，demo-check 1.0.0 里没有检查 old_check，登记没有改；1.0.0 核验的结果在这个执行器上不放行上机验证。更新：按 1.0.0 的检查名改定义里的 /proof/warrant_id，再执行 circle-hub executor update exe_gone <定义文件>',
+    '测试环境 bed-b 的执行器 exe_gone：指定的核验函数是 demo-check.old_check@0.9.0，demo-check 1.0.0 里没有检查 old_check，登记没有改；1.0.0 核验的结果在这个执行器上不放行上机验证。更新：按 1.0.0 的检查名执行 circle-hub executor warrant exe_gone demo-check.<检查名>@1.0.0',
     '测试环境 bed-a 的执行器 exe_refused：指定的核验函数仍是 demo-check.sheet_verified@0.8.0，没有改成 demo-check.sheet_verified@1.0.0：执行器身份或资源仍被作业 x 占用；1.0.0 核验的结果在这个执行器上不放行上机验证。改正后执行 circle-hub executor update exe_refused <定义文件>',
   ]);
   assert.deepEqual(updates, [{ id: 'exe_follow', input: { id: 'exe_follow', enabled: true, target: '${var:TARGET}', proof: { package: 'demo-check', warrant_id: 'demo-check.sheet_verified@1.0.0', slot: 'sheet' }, resources: ['bed/a/1'] }, note: '发布 demo-check@1.0.0 时随版本更新指定的核验函数' }], 'the source definition goes back as it was, variables unresolved, with the one field changed');
@@ -125,7 +125,7 @@ test('a version that binds documents to the executor takes along only the execut
   const lines = await followWorkflow(executors, opened(['contract', 'profile']), BY);
   assert.deepEqual(updated, ['exe_with']);
   assert.equal(lines[0], '执行器 exe_with：指定的核验函数由 demo-check.sheet_verified@0.9.0 改为 demo-check.sheet_verified@1.0.0', 'without a resolved target the line names the executor alone');
-  assert.equal(lines[1], '执行器 exe_without：指定的核验函数是 demo-check.sheet_verified@0.9.0，demo-check 1.0.0 要求执行器登记输入槽 contract、profile 用的命名文档，这台执行器的登记里没有，登记没有改；1.0.0 核验的结果在这个执行器上不放行上机验证。更新：在定义的 /input_documents 里写上这些输入槽的文档名，再执行 circle-hub executor update exe_without <定义文件>，之后重新发布这个版本，核验函数随之更新');
+  assert.equal(lines[1], '执行器 exe_without：指定的核验函数是 demo-check.sheet_verified@0.9.0，demo-check 1.0.0 要求执行器登记输入槽 contract、profile 用的命名文档，这台执行器的登记里没有，登记没有改；1.0.0 核验的结果在这个执行器上不放行上机验证。更新：先执行 circle-hub executor warrant exe_without demo-check.sheet_verified@1.0.0，再执行 circle-hub executor documents exe_without contract=<文档名> profile=<文档名>。先改核验函数：它现在指着被换掉的版本，输入槽没法按那个版本核对');
   assert.deepEqual(await followWorkflow(executors, { info: { id: 'demo-format', version: '1.0.0' }, declarations: { kind: 'skill' } } as unknown as OpenedPack, BY), [], 'another kind of pack has no executors to take along');
 });
 

@@ -750,6 +750,20 @@ appears on a page.
 Knowledge sync runs as a background job of this process (`JobStore`, the last 50, listed with their output; they end
 with the process, their records stay). A token issued here is shown once on the result page.
 
+An executor's registration on the connections page (open item of 2026-11-30: a session that met a registration without a
+document name had no way to read the definition out, and the console's 更新 took a whole definition file). The pane of a
+runtime environment (`/console/connections?environment=<executor>`) lists the input documents and the verification
+function the executor is registered with (`ExecutorView.documents` and `warrant`, from `ExecutorRegistry.views`: literal in
+every registration, so listed as registered; a view without them is shown as 未知), the form `executor-documents`
+(`console/manage.ts`, `executorDocumentsForm`) and a download. The form runs `executor documents`: the lines of its first field
+are the `<slot>=<document>` words, the lines of its second the `--remove` slots, and a line that would be read as an option,
+one that is no `slot=document` and a form with nothing in it never reach the command. The download is
+`GET /console/connections/definition?executor=<id>` (`console/executor-definition.ts`, administrators only, a member gets the
+page that is not there; an id of another shape runs nothing): it runs `executor show <id> --json` through the bridge as the
+signed-in administrator and answers its output as `application/json` with `content-disposition: attachment` and
+`cache-control: no-store`; a command that failed answers its own result page, with no file. Nothing here runs a command of its own:
+the page shows what the dispatch view reads, and every change is the command.
+
 The first administrator: `circle-hub setup-code` (refused once an administrator exists) prints a one-time code and
 keeps its SHA-256 in `<data dir>/config/setup-code.json` (0600, 24 hours). `/console/setup` takes the code, a username (pre-filled with `admin`, `DEFAULT_ADMIN_NAME` of
 `hub/records/api.ts`, and editable) and an optional password
@@ -781,7 +795,23 @@ circle-hub component list [--json] [--as <admin>]                     # administ
 circle-hub <platform command>                                         # init, db, key, service, backup, restore, deploy, rollback, rehearse, status, tls
 circle-hub pack|resource|secret|knowledge|init-admin|operator-token … # registered by the assembly module
 circle-hub knowledge retract (--entry <记录摘要> | --run <运行> | --object <对象摘要>)… --reason <一行原因>
+circle-hub executor show <executor> [--json]                          # administrators: the stored definition of an executor
+circle-hub executor documents <executor> [<slot>=<document> …] [--remove=<slot> …]   # only /input_documents of that definition
+circle-hub executor warrant <executor> <function>@<version>            # only /proof/warrant_id of that definition
 ```
+
+`executor show`, `documents` and `warrant` (`cli-executor-definition.ts`, open item of 2026-11-30) are for the administrator who has no
+definition file. `show` prints the source definition the registry stores, never the definition it resolves to: a credential is the
+reference to a named secret (`${secret:NAME}`) and an ordinary variable stays `${var:NAME}`, and `ExecutorRegistry.readSource`
+refuses to read a definition that holds anything that looks like a credential, so no value of a secret is printed (without
+`--json` it prints what a repair looks at, with it the whole JSON, line by line, passed through `jsonSafe`; it needs no vault
+key). `documents` and `warrant` change one field and nothing else: `ExecutorRegistry.amend` gives the change the source in force,
+checks and writes the result as `update` does (the document slots against the workflow version the verification function names,
+the references, the credentials), and holds the write to the definition the change was made on, so that a change made
+meanwhile (a publication moving the verification function) is refused and never taken back. A change that changes nothing
+writes nothing. A slot is checked against the workflow version the executor's verification function names, and a newer version
+replaces the one it names on its publication: the function is moved first (`warrant`), then the documents (`documents`);
+`documents` says so when the version is gone, and so does the line a publication prints for an executor that lacks documents.
 
 `knowledge retract` is an administrator command (the operator token, same as `knowledge sync`). It appends one `retraction@1` per target kind through `FeedingLayer.retract`. A retraction does not delete or rewrite the original record; the read side then shows the grounds as withdrawn. A target that already has a retraction record is not appended again. `--entry` takes a feeding record or any knowledge contribution record, including one grounded directly in tree entries. `--run` also lists, as entries of the same command, the contribution records the run's accepted results stored (`contributions.stored`), and prints how many it added; a run an older record retracted alone gets one entries record when the command is run again.
 

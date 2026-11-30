@@ -1021,6 +1021,66 @@ describe('pack publish --dry-run', () => {
 });
 
 describe('pack', () => {
+  test('an executor registration is read out and repaired without its definition file, against the workflow versions the Hub has published: show, then warrant and documents (open item of 2026-11-30)', async () => {
+    const admin = await setup();
+    await expectOk(admin, ['pack', 'grant-publish', '根管理员']);
+    // A workflow that declares two input slots as documents of the executor.
+    const documentSlot = (slot: string) => ({ slot, role: 'expected', description: `合成文档 ${slot}`, accepts: ['doc:doc'], required: false, many: false, executor_document: true });
+    const withDocumentSlots = (version: string) => {
+      const pack = reviewPack(version);
+      const workflow = pack.files['workflow.json'] as { inputs: unknown[] };
+      return withFiles(pack, { 'workflow.json': { ...workflow, inputs: [...workflow.inputs, documentSlot('rules'), documentSlot('profile')] } });
+    };
+    await expectOk(admin, ['pack', 'publish', (await writePack(join(packRoot, 'documents-1'), withDocumentSlots('1.0.0'))).dir]);
+    const base = executorDefinition('http://127.0.0.1:9/mcp');
+    const id = await withKit(admin, async (kit) => (await new ExecutorRegistry(kit).add((await kit.principals.findByName('根管理员'))!, { ...base, credential: '${secret:DEMO_EXECUTOR_KEY}', proof: { ...base.proof, package: 'demo-check', warrant_id: 'demo-check.titles@1.0.0' } })).id);
+    const stored = () => withKit(admin, async (kit) => (await new ExecutorRegistry(kit).readSource(id))!.source as unknown as Record<string, unknown>);
+    const first = await stored();
+    // The definition is read out as it is stored; the credential is the name of a secret.
+    const shown = await expectOk(admin, ['executor', 'show', id, '--json']);
+    assert.deepEqual(JSON.parse(shown.out.join('\n')), first);
+    assert.equal((JSON.parse(shown.out.join('\n')) as { credential: string }).credential, '${secret:DEMO_EXECUTOR_KEY}');
+    const summary = await expectOk(admin, ['executor', 'show', id]);
+    assert.ok(summary.out.includes('指定的核验函数 demo-check.titles@1.0.0') && summary.out.includes('输入槽文档 没有登记'), summary.text);
+    // A slot the workflow does not declare as a document of the executor is refused, as executor update refuses it.
+    const refused = await admin.run(['executor', 'documents', id, 'map=some-document']);
+    assert.equal(refused.code, 1, refused.text);
+    assert.match(refused.text, /参数无效：input_documents 中的 map 未被工作流 demo-check@1\.0\.0 声明为执行器文档槽。可声明的槽位：rules、profile/);
+    assert.deepEqual(await stored(), first, 'a refused change writes nothing');
+    // The version of the workflow in use moves on: the executor, which has no documents, stays behind and the publication says what to run.
+    const published = await expectOk(admin, ['pack', 'publish', (await writePack(join(packRoot, 'documents-2'), withDocumentSlots('1.1.0'))).dir]);
+    const line = published.out.find((text) => text.includes(`执行器 ${id}：`));
+    assert.equal(line, `测试环境 synthetic-bed 的执行器 ${id}：指定的核验函数是 demo-check.titles@1.0.0，demo-check 1.1.0 要求执行器登记输入槽 rules、profile 用的命名文档，这台执行器的登记里没有，登记没有改；1.1.0 核验的结果在这个执行器上不放行上机验证。更新：先执行 circle-hub executor warrant ${id} demo-check.titles@1.1.0，再执行 circle-hub executor documents ${id} rules=<文档名> profile=<文档名>。先改核验函数：它现在指着被换掉的版本，输入槽没法按那个版本核对`, published.text);
+    assert.deepEqual(await stored(), first, 'the publication did not touch it');
+    // The version it names is replaced now: slots are checked against a version the Hub still has, so the function comes first.
+    const stale = await admin.run(['executor', 'documents', id, 'rules=rules-a', 'profile=profile-a']);
+    assert.equal(stale.code, 1, stale.text);
+    assert.match(stale.text, /未找到：没有已发布的工作流 demo-check@1\.0\.0/);
+    assert.match(stale.text, new RegExp(`处理：这台执行器指定的核验函数是 demo-check\\.titles@1\\.0\\.0。它指着的版本已被新版本换掉的话，先执行 circle-hub executor warrant ${id} <现行版本的核验函数>，再执行这条命令。`));
+    assert.deepEqual(await stored(), first);
+    const moved = await expectOk(admin, ['executor', 'warrant', id, 'demo-check.titles@1.1.0']);
+    assert.ok(moved.out.includes('指定的核验函数由 demo-check.titles@1.0.0 改为 demo-check.titles@1.1.0'), moved.text);
+    const done = await expectOk(admin, ['executor', 'documents', id, 'rules=rules-a', 'profile=profile-a']);
+    assert.ok(done.out.includes('输入槽文档 profile=profile-a、rules=rules-a'), done.text);
+    // Nothing else in the definition changed in the two commands, and nothing printed holds the secret's name's value.
+    const repaired = await stored();
+    assert.deepEqual(repaired, { ...first, input_documents: { rules: 'rules-a', profile: 'profile-a' }, proof: { ...(first.proof as object), warrant_id: 'demo-check.titles@1.1.0' } });
+    // A slot is dropped by its name, and a name the workflow no longer declares as a document is refused.
+    assert.equal((await expectOk(admin, ['executor', 'documents', id, '--remove=profile'])).code, 0);
+    assert.deepEqual((await stored()).input_documents, { rules: 'rules-a' });
+    const gone = await admin.run(['executor', 'documents', id, 'unknown_slot=some-document']);
+    assert.equal(gone.code, 1);
+    assert.match(gone.text, /input_documents 中的 unknown_slot 未被工作流 demo-check@1\.1\.0 声明为执行器文档槽/);
+    // A change by someone who is no administrator is refused, and the definition is unread by him.
+    const userToken = await userWithToken(admin, '丙');
+    for (const argv of [['executor', 'show', id], ['executor', 'documents', id, 'rules=rules-b'], ['executor', 'warrant', id, 'demo-check.titles@1.1.0']]) {
+      const denied = await admin.run(argv, { [OPERATOR_TOKEN_VARIABLE]: userToken });
+      assert.equal(denied.code, 1, argv.join(' '));
+      assert.match(denied.text, /只有管理员能执行/);
+    }
+    assert.deepEqual((await stored()).input_documents, { rules: 'rules-a' });
+  });
+
   test('publishing a workflow version takes its enabled executors along: one that names an older version of a check the version still has follows it, one that cannot is told why (decision 204)', async () => {
     const admin = await setup();
     await expectOk(admin, ['pack', 'grant-publish', '根管理员']);
@@ -1036,7 +1096,7 @@ describe('pack', () => {
     const published = await expectOk(admin, ['pack', 'publish', packs.review]);
     assert.match(published.text, /已发布 demo-check@1\.0\.0/);
     assert.ok(published.out.includes(`测试环境 synthetic-bed 的执行器 ${ids.behind}：指定的核验函数由 demo-check.titles@0.9.0 改为 demo-check.titles@1.0.0`), published.text);
-    assert.ok(published.out.includes(`测试环境 synthetic-bed 的执行器 ${ids.gone}：指定的核验函数是 demo-check.no_such_check@0.9.0，demo-check 1.0.0 里没有检查 no_such_check，登记没有改；1.0.0 核验的结果在这个执行器上不放行上机验证。更新：按 1.0.0 的检查名改定义里的 /proof/warrant_id，再执行 circle-hub executor update ${ids.gone} <定义文件>`), published.text);
+    assert.ok(published.out.includes(`测试环境 synthetic-bed 的执行器 ${ids.gone}：指定的核验函数是 demo-check.no_such_check@0.9.0，demo-check 1.0.0 里没有检查 no_such_check，登记没有改；1.0.0 核验的结果在这个执行器上不放行上机验证。更新：按 1.0.0 的检查名执行 circle-hub executor warrant ${ids.gone} demo-check.<检查名>@1.0.0`), published.text);
     assert.ok(!published.text.includes(ids.current) && !published.text.includes(ids.off), 'an executor that names this version, and a disabled one, are not mentioned');
     // The definition that followed differs in the one field; the others are what they were.
     const after = await sources();

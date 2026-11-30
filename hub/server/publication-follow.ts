@@ -25,7 +25,7 @@ const reasonOf = (error: unknown): string => {
 export type WarrantFollow =
   | { kind: 'follow'; from: string; to: string }
   | { kind: 'left'; named: string; why: 'check_gone'; check: string }
-  | { kind: 'left'; named: string; why: 'documents_missing'; slots: string[] };
+  | { kind: 'left'; named: string; why: 'documents_missing'; slots: string[]; to: string };
 
 /**
  * What the publication of `version` of the workflow `pack` means for one executor: its verification function follows when
@@ -39,7 +39,8 @@ export function warrantFollow(proof: unknown, inputDocuments: unknown, pack: str
   if (!checks.has(named.check)) return { kind: 'left', named: from, why: 'check_gone', check: named.check };
   const registered = isRecord(inputDocuments) ? inputDocuments : {};
   const slots = documentSlots.filter((slot) => typeof registered[slot] !== 'string' || registered[slot] === '');
-  return slots.length > 0 ? { kind: 'left', named: from, why: 'documents_missing', slots } : { kind: 'follow', from, to: `${named.pack}.${named.check}@${version}` };
+  const to = `${named.pack}.${named.check}@${version}`;
+  return slots.length > 0 ? { kind: 'left', named: from, why: 'documents_missing', slots, to } : { kind: 'follow', from, to };
 }
 
 /** The workflows in use that name this skill among their dependencies, as `id@version`. */
@@ -125,8 +126,8 @@ export async function followWorkflow(executors: Pick<ExecutorRegistry, 'sources'
     const blocked = `${version} 核验的结果在这个执行器上不放行上机验证`;
     if (follow.kind === 'left') {
       lines.push(follow.why === 'check_gone'
-        ? `${head}：指定的核验函数是 ${follow.named}，${ref} 里没有检查 ${follow.check}，登记没有改；${blocked}。更新：按 ${version} 的检查名改定义里的 /proof/warrant_id，再执行 circle-hub executor update ${entry.id} <定义文件>`
-        : `${head}：指定的核验函数是 ${follow.named}，${ref} 要求执行器登记输入槽 ${follow.slots.join('、')} 用的命名文档，这台执行器的登记里没有，登记没有改；${blocked}。更新：在定义的 /input_documents 里写上这些输入槽的文档名，再执行 circle-hub executor update ${entry.id} <定义文件>，之后重新发布这个版本，核验函数随之更新`);
+        ? `${head}：指定的核验函数是 ${follow.named}，${ref} 里没有检查 ${follow.check}，登记没有改；${blocked}。更新：按 ${version} 的检查名执行 circle-hub executor warrant ${entry.id} ${id}.<检查名>@${version}`
+        : `${head}：指定的核验函数是 ${follow.named}，${ref} 要求执行器登记输入槽 ${follow.slots.join('、')} 用的命名文档，这台执行器的登记里没有，登记没有改；${blocked}。更新：先执行 circle-hub executor warrant ${entry.id} ${follow.to}，再执行 circle-hub executor documents ${entry.id} ${follow.slots.map((slot) => `${slot}=<文档名>`).join(' ')}。先改核验函数：它现在指着被换掉的版本，输入槽没法按那个版本核对`);
       continue;
     }
     try {

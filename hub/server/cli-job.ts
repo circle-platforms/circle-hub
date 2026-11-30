@@ -15,8 +15,9 @@ import { ResourceAssignmentSubject, UserId } from '../../contracts/src/common.ts
 import { CliError, UsageError } from './errors.ts';
 import { decided } from './cli-arguments.ts';
 import { teamOf } from './cli-team.ts';
+import { changeDocuments, changeWarrant, showExecutor } from './cli-executor-definition.ts';
 import type { DispatchView } from './api.ts';
-export const EXECUTOR_USAGE = 'add --name=<名字> (<定义文件> | --reference=src:<摘要>) | name <现有执行器编号> <明确名字> | update <执行器> (<定义文件> | --reference=src:<摘要>) | assign|unassign <执行器> (--team=<团队名或ID> | --user=<账户>) | list | disable <执行器>（定义里的 credential 引用命名密钥；换值用 secret set --name）';
+export const EXECUTOR_USAGE = 'add --name=<名字> (<定义文件> | --reference=src:<摘要>) | name <现有执行器编号> <明确名字> | update <执行器> (<定义文件> | --reference=src:<摘要>) | show <执行器> [--json] | documents <执行器> [<槽位>=<文档名> …] [--remove=<槽位> …] | warrant <执行器> <核验函数@版本> | assign|unassign <执行器> (--team=<团队名或ID> | --user=<账户>) | list | disable <执行器>（定义里的 credential 引用命名密钥；换值用 secret set --name）';
 export const JOB_USAGE = 'list --executor <执行器> | conformance --executor <执行器> [--save <目录>] | precheck --executor <执行器> [--booking <运行>] [--save <目录>] | dispatch --run <核验运行> --executor <执行器> | explain-release --run <核验运行> --executor <执行器> | status|resume <作业摘要> | dispose <作业摘要> --reconcile <编号> | --keep-unknown | --mark-failed --reason <原因> [--accept-possible-duplicate-effects] [--numeric-id（对账编号显式为整数）]';
 /** The version of a pack that is in use (the highest published and not retired); null when there is none. */
 export interface PackVersionsInUse { latestVersion(packId: string): Promise<{ version: string } | null> }
@@ -117,8 +118,13 @@ async function executorLine(s:JobCommandSession,registry:ExecutorRegistry,by:imp
 export async function executorCommand(s: JobCommandSession, args: readonly string[]): Promise<number> {
   const [sub, ...rest] = args;
   let parsed;
-  try { parsed = parseArgs({ args: [...rest], options: { secret: { type: 'boolean' }, reference: { type: 'string' }, name: { type: 'string' }, team: { type: 'string' }, user: { type: 'string' } }, allowPositionals: true, strict: true }); } catch { throw new UsageError('命令参数写法无效；密钥只从标准输入读取'); }
+  try { parsed = parseArgs({ args: [...rest], options: { secret: { type: 'boolean' }, reference: { type: 'string' }, name: { type: 'string' }, team: { type: 'string' }, user: { type: 'string' }, json: { type: 'boolean' }, remove: { type: 'string', multiple: true } }, allowPositionals: true, strict: true }); } catch { throw new UsageError('命令参数写法无效；密钥只从标准输入读取'); }
   if(parsed.values.secret)throw new UsageError('--secret 已退役：用 circle-hub secret set --name <名字> 换钥匙，引用它的执行器下次开会话用新版本');
+  if (parsed.values.json !== undefined && sub !== 'show') throw new UsageError('参数无效：--json 只用于 show。去掉 --json，或写成 executor show <执行器> --json。');
+  if (parsed.values.remove !== undefined && sub !== 'documents') throw new UsageError('参数无效：--remove 只用于 documents。写成 executor documents <执行器> --remove=<槽位>。');
+  if (sub === 'show' && parsed.positionals.length !== 1) throw new UsageError('参数无效：show 要给一个执行器。写成 executor show <执行器> [--json]。');
+  if (sub === 'documents' && parsed.positionals.length < 1) throw new UsageError('参数无效：documents 要先给执行器。写成 executor documents <执行器> <槽位>=<文档名> …。');
+  if (sub === 'warrant' && parsed.positionals.length !== 2) throw new UsageError('参数无效：warrant 要给执行器和核验函数。写成 executor warrant <执行器> <核验函数@版本>。');
   const assignment = sub === 'assign' || sub === 'unassign';
   if (assignment) {
     if (parsed.positionals.length !== 1 || parsed.values.reference !== undefined || (parsed.values.team !== undefined) === (parsed.values.user !== undefined)) throw new UsageError('执行器分配须且只能指定 --team=<团队名或ID> 或 --user=<账户>');
@@ -131,7 +137,7 @@ export async function executorCommand(s: JobCommandSession, args: readonly strin
   if (reference !== undefined && (fileCount === null || parsed.positionals.length !== fileCount - 1) || fileCount !== null && reference === undefined && parsed.positionals.length !== fileCount) throw new UsageError('定义文件和 --reference 必须且只能提供一种；引用只用于 add/update');
   if (reference !== undefined && (!reference.startsWith('src:') || !isSha256(reference.slice(4)))) throw new UsageError('上传引用须为 src:<完整摘要>');
   const by = assignment && s.member ? await s.member() : await s.admin();
-  const hub = await s.hub(sub === 'add' || sub === 'update'); const registry = hub.executorRegistry;
+  const hub = await s.hub(sub === 'add' || sub === 'update' || sub === 'documents' || sub === 'warrant'); const registry = hub.executorRegistry;
   if(sub==='name'){
     const result=await new ExecutorNames(hub.records).assign(by,parsed.positionals[0],parsed.positionals[1]);
     s.out(`执行器名字 ${result.binding.name} ${result.created?'已登记':'已存在'}；源定义和历史未改变`);return 0;
@@ -211,6 +217,13 @@ export async function executorCommand(s: JobCommandSession, args: readonly strin
     const e = await registry.update(by, id, definition);
     await executorLine(s,registry,by,e); return 0;
   }
+  // The stored definition read out, and one field of it changed without the file (cli-executor-definition.ts).
+  if (sub === 'show') { await showExecutor(s, registry, parsed.positionals[0], parsed.values.json === true); return 0; }
+  if (sub === 'documents') {
+    const [id, ...words] = parsed.positionals;
+    await changeDocuments(s, registry, by, id, words, parsed.values.remove ?? [], (e) => executorLine(s, registry, by, e)); return 0;
+  }
+  if (sub === 'warrant') { await changeWarrant(s, registry, by, parsed.positionals[0], parsed.positionals[1], (e) => executorLine(s, registry, by, e)); return 0; }
   throw new UsageError(`executor 的子命令：${EXECUTOR_USAGE}`);
 }
 async function exportPrecheck(s: JobCommandSession, dispatch: DispatchService, job: string, destination: string): Promise<number> {
