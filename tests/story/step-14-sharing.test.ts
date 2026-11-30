@@ -15,6 +15,7 @@
 // Run: TZ=UTC node --test --test-concurrency=1 tests/story/step-14-sharing.test.ts
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import { labelOf } from '../../contracts/generated/vocabulary.ts';
 import { DAY, HOUR, MINUTE, asksTheAdministrator, lacking, openLab, statesHoldingTime, statesMoment, type Lab, type Told } from './support/environments.ts';
 import { NOT_HIS, attemptToTake, hostedMember, inventoryOf, leaseOwnersOf, makeTeam, openHosted, provideHosted, stepsOf, type HostedMember, type NotHis, type Takeover } from './support/hosted-component.ts';
 import { seenIn, statesHeld, withPlatform, type PlatformScene } from './support/platform-beds.ts';
@@ -837,9 +838,16 @@ test('S14-3 占用没有时间限制（经组件）：占得再久也不会被�
   lab.clock.advance(400 * DAY);
   const listed = await w.holder.list();
   const view = seenIn(listed, w.bed);
+  // The holder is told of his own booking, 400 days on, what he was told on the first day: the state, that it is his own, and since when (the
+  // local time to the minute). Every line of the list has that shape and no more: no length of time held, no warning, no request to give it back.
+  const two = (value: number): string => String(value).padStart(2, '0');
+  const since = `${w.since.getFullYear()}-${two(w.since.getMonth() + 1)}-${two(w.since.getDate())} ${two(w.since.getHours())}:${two(w.since.getMinutes())}`;
+  const plain = new RegExp(`^[^：]+：(?:${labelOf('environment_state', 'available')}，现在没有人占用|${labelOf('environment_state', 'in_use')}，(?:是当前账户自己预订的|由 .+ 占用)，自 \\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2} 起)$`);
+  const lines = listed.text.split('\n');
   assert.deepEqual(
     lacking({
-      '占用的人没有错误或提醒': !listed.isError && listed.text === '已列出授权可访问环境 ' + listed.beds.length + ' 套',
+      '占用的人没有错误或提醒': !listed.isError && lines[0] === '当前账户能用的测试环境共 ' + listed.beds.length + ' 套：' && lines.length === listed.beds.length + 1 && lines.slice(1).every((line) => plain.test(line)),
+      '写明这份预订是他自己的，和从什么时候起': lines.includes(`${w.bed}：${labelOf('environment_state', 'in_use')}，是当前账户自己预订的，自 ${since} 起`),
       ['还占着的是 ' + w.b.name]: view?.holder === w.b.name,
       '占用的时间一直往下算': view?.heldFor === Math.floor((lab.clock.now().getTime() - w.since.getTime()) / 1000),
     }),
