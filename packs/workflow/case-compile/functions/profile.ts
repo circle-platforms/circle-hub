@@ -102,7 +102,7 @@ export function parseProfile(value: unknown, contract: RuntimeContract, beds: re
     if (!Number.isSafeInteger(raw.ordinal) || (raw.ordinal as number) < 0 || ordinals.has(raw.ordinal as number)) issue(`${at}/ordinal`, '网关序号不是非负整数或重复');
     const type=bed?.devices.find(device=>device.name===raw.device)?.type;
     const capacity=Math.min(bed?.devices.filter(device=>device.type===(type??'load-balancer')).length??0,Number(value.device_count));
-    if(bed&&Number.isSafeInteger(value.device_count)&&Number(value.device_count)>0&&Number.isSafeInteger(raw.ordinal)&&Number(raw.ordinal)>=capacity)problems.push({pointer:`${at}/ordinal`,message:`框架取不到那台设备，整卷不跑：对象 ${String(raw.object)} 的零基序号 ${String(raw.ordinal)} 超出 ${type??'load-balancer'} 容量 ${capacity}`,fix:'按冻结自动化测试环境清单与预检设备数量修正对象映射后整卷重编译',capacityExceeded:true});
+    if(bed&&Number.isSafeInteger(value.device_count)&&Number(value.device_count)>0&&Number.isSafeInteger(raw.ordinal)&&Number(raw.ordinal)>=capacity)problems.push({pointer:`${at}/ordinal`,message:`框架取不到那台设备，这份自动化用例 Excel 不会上机验证：对象 ${String(raw.object)} 的零基序号 ${String(raw.ordinal)} 超出 ${type??'load-balancer'} 容量 ${capacity}`,fix:'按冻结自动化测试环境清单与预检设备数量修正对象映射后重新编译整份自动化用例 Excel',capacityExceeded:true});
     objects.add(String(raw.object)); devices.add(String(raw.device)); ordinals.add(raw.ordinal as number);
     seats.push({ object: String(raw.object), device: String(raw.device), ordinal: raw.ordinal as number });
   }
@@ -118,7 +118,7 @@ export function parseProfile(value: unknown, contract: RuntimeContract, beds: re
     const device=bed?.devices.find(device=>device.name===raw.device);
     if(raw.ordinal!==undefined){
       if(!Number.isSafeInteger(raw.ordinal)||Number(raw.ordinal)<0)issue(at+'/ordinal','对象序号必须是显式安全非负整数');
-      else if(device&&Number(raw.ordinal)>=bed!.devices.filter(member=>member.type===device.type).length)problems.push({pointer:at+'/ordinal',message:`框架取不到那台设备，整卷不跑：对象 ${String(raw.object)} 的零基序号 ${raw.ordinal} 超出 ${device.type} 容量`,fix:'按冻结自动化测试环境同类型设备数量修正序号后整卷重编译',capacityExceeded:true});
+      else if(device&&Number(raw.ordinal)>=bed!.devices.filter(member=>member.type===device.type).length)problems.push({pointer:at+'/ordinal',message:`框架取不到那台设备，这份自动化用例 Excel 不会上机验证：对象 ${String(raw.object)} 的零基序号 ${raw.ordinal} 超出 ${device.type} 容量`,fix:'按冻结自动化测试环境同类型设备数量修正序号后重新编译整份自动化用例 Excel',capacityExceeded:true});
     }
     hosts.push({ object: String(raw.object), method: String(raw.method), device: String(raw.device),...(typeof raw.ordinal==='number'?{ordinal:raw.ordinal}:{}) });
   }

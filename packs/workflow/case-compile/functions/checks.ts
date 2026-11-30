@@ -177,8 +177,8 @@ export function checkAddresses(input: unknown): Outcome[] {
     if(source&&!sourceValues.has(source))out.push(refute(s,'replacement_invalid',replacementSourceText({replacement,index:i,allowed:allowedSources(),record:isRecord(s.recomposition)&&isRecord(s.recomposition.record)?s.recomposition.record:s.recomposition,catalog:s.command_catalog}),at));
     if(source&&target&&source!==target&&slots.replacements.some((other,j)=>j!==i&&addressKey(other.case)===target))out.push(refute(s,'replacement_invalid','替换映射不能形成链或环',at));
     if(source)from.add(source);if(target)to.add(target);
-    if(readAddress(bed,s.leases,s.now,replacement.bed).kind==='off_bed')out.push(refute(s,'address_off_bed','环境不可达，整卷不跑。该地址不在任何设备接口所在网段，也不是本血缘租约地址。下一步：换用有触发设备的网段里的接口地址，或先取得本血缘租约后再编译',at));
-    else if(inBlindSegment(bed,replacement.bed,triggerTypes))out.push(refute(s,'environment_unreachable','环境不可达，整卷不跑。该地址落在没有触发设备的盲网段。下一步：把计划地址改到有触发设备的网段，或在该网段补一台触发设备后重新冻结清单再编译',at));
+    if(readAddress(bed,s.leases,s.now,replacement.bed).kind==='off_bed')out.push(refute(s,'address_off_bed','环境不可达，这份自动化用例 Excel 不会上机验证。该地址不在任何设备接口所在网段，也不是本血缘租约地址。下一步：换用有触发设备的网段里的接口地址，或先取得本血缘租约后再编译',at));
+    else if(inBlindSegment(bed,replacement.bed,triggerTypes))out.push(refute(s,'environment_unreachable','环境不可达，这份自动化用例 Excel 不会上机验证。该地址落在没有触发设备的盲网段。下一步：把计划地址改到有触发设备的网段，或在该网段补一台触发设备后重新冻结清单再编译',at));
   }
   for(const use of uses){
     if(use.value===null){
@@ -193,8 +193,8 @@ export function checkAddresses(input: unknown): Outcome[] {
     if(!off&&!blind)continue;
     // As the reference implementation does: an address the author wrote is kept and disclosed; only one the plan made up is refused.
     const key=addressKey(value);if(key&&authored.has(key)){if(!kept.includes(value))kept.push(value);continue;}
-    if(off)out.push(refute(s,'address_off_bed','环境不可达，整卷不跑。该地址不在任何设备接口所在网段，也不是本血缘租约地址，也不是作者原文命令里的地址（作者写的地址照原值保留并披露，只拒计划自己改出来的）。下一步：换用有触发设备的网段里的接口地址，或用作者原文里的地址，或先取得本血缘租约后再编译',use.pointer));
-    else out.push(refute(s,'environment_unreachable','环境不可达，整卷不跑。该地址落在没有触发设备的盲网段，也不是作者原文命令里的地址。下一步：把计划地址改到有触发设备的网段，或用作者原文里的地址，或在该网段补一台触发设备后重新冻结清单再编译',use.pointer));
+    if(off)out.push(refute(s,'address_off_bed','环境不可达，这份自动化用例 Excel 不会上机验证。该地址不在任何设备接口所在网段，也不是本血缘租约地址，也不是作者原文命令里的地址（作者写的地址照原值保留并披露，只拒计划自己改出来的）。下一步：换用有触发设备的网段里的接口地址，或用作者原文里的地址，或先取得本血缘租约后再编译',use.pointer));
+    else out.push(refute(s,'environment_unreachable','环境不可达，这份自动化用例 Excel 不会上机验证。该地址落在没有触发设备的盲网段，也不是作者原文命令里的地址。下一步：把计划地址改到有触发设备的网段，或用作者原文里的地址，或在该网段补一台触发设备后重新冻结清单再编译',use.pointer));
   }
   for(const [index,step]of slots.steps.entries()){
     const host=s.profile!.hosts.find(h=>h.object===step.object&&h.method===step.method);

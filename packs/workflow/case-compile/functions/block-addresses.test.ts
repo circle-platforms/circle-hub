@@ -55,9 +55,9 @@ test('capacity excess refuses a block plan before the volume runs and valid ordi
  const profile=structuredClone(f.profileDoc);profile.seats[0].ordinal=2;
  const out=checkAddresses(f.subject(data,{profile}));
  assert.ok(out.some(row=>row.code==='case-compile.bed_unknown'&&row.verdict==='fail'&&row.pointer==='/profile/seats/0/ordinal'));
- assert.ok(out.some(row=>row.statement.includes('框架取不到那台设备，整卷不跑')));
+ assert.ok(out.some(row=>row.statement.includes('框架取不到那台设备，这份自动化用例 Excel 不会上机验证')));
  const projected=projectItems({inputs:[{slot:'subject',sha256:'f'.repeat(64),parser:'kityminder@1',model:MINDMAP_MODEL},{slot:'contract',parser:'json@1',model:f.contractDoc},{slot:'profile',model:profile},{slot:'inventory',parser:'json@1',model:f.inventory}],parameters:{autoid:AUTOID}}) as {error?:{message:string};items?:unknown[]};
- assert.ok(projected.error?.message.includes('框架取不到那台设备，整卷不跑'));assert.equal(projected.items?.length??0,0);
+ assert.ok(projected.error?.message.includes('框架取不到那台设备，这份自动化用例 Excel 不会上机验证'));assert.equal(projected.items?.length??0,0);
 });
 
 test('addresses inside a parsed block command use the same closed command-role declaration',()=>{

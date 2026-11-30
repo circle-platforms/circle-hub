@@ -15,12 +15,13 @@ import { canonicalJson } from '../functions/canonical-json.ts';
 import { HubReplyError, RUN_ID, sha256 } from '../functions/generated/skills/run-tools/hub-client/index.ts';
 import { fetchBytesRetrying, getRetrying, downloadRetryControl, KNOWLEDGE_MAX_BYTES, KNOWLEDGE_TIMEOUT_MS, readSubmittedFileBytes, readTokenFromStdin, requireBearerToken, type RetryControl } from '../functions/hub-retry.ts';
 import { fetchRunInputs, type RunInputs } from '../functions/fetch-run.ts';
-import { passReviewInputs, satisfiedRecipes } from '../functions/generate-workbook.ts';
+import { GENERATOR_MISMATCH, passReviewInputs, satisfiedRecipes } from '../functions/generate-workbook.ts';
 import { parsedPlanFile } from './submit-plans.ts';
-import { givenBookingOf, hubTools, NotReady, openedBooking, refusalWords, releaseBooking, settledBooking, type CallTool, type GivenBooking, type Settled } from './open-compile.ts';
+import { givenBookingOf, hubTools, NotReady, openedBooking, refusalWords, releaseBooking, type GivenBooking } from './open-compile.ts';
+import { bookingJson, bookingLines, bookingNext, bookingsToSettle, carryOut, decide, inventoryOrDefault, recordReleased, releasedBookings, requireInventories } from '../functions/booking.ts';
 
 const OPTIONS = { hub: true, runs: true, notes: false, state: false, returns: false, out: true, open: true, recompose: false, name: false, 'keep-booking': false, 'release-booking': false, booking: false, 'booking-acquired': false } as const;
-const BOOKING_OPTIONS = '；预订另有可选的 --keep-booking yes（保留）和 --release-booking yes（释放），不能一起写；--booking 写这次启动给的预订，--booking-acquired yes 说它是这次编译自己预订的：它不是 --open 的开运行记录里的那份时，保留或释放的就是它';
+const BOOKING_OPTIONS = '；预订另有可选的 --keep-booking yes（保留）和 --release-booking yes（释放），不能一起写；--booking 写这次启动给的预订，--booking-acquired yes 说它是这次启动自己预订的：它不是 --open 的开运行记录里的那份时，记录里的那份（编译实际上机用的）和它都要处理，各按谁预订的来释放，保留和释放的要求对两份都算';
 function options(argv: string[]): Record<string, string> {
   const values: Record<string, string> = {};
   for (let i = 0; i < argv.length; i += 2) {
@@ -106,8 +107,8 @@ export async function finalNotes(input: { state: string; returns?: string; add?:
     candidates.push({
       autoid, source: 'pipeline',
       note: {
-        judged: passed ? '无结论：这条在最近一次上机验证里通过，但这次没有整体通过的交付卷，尚不能交付。' : '无结论：这条在最近一次上机验证里没有通过，失败分析没有交回可采用的结论。',
-        cause: passed ? '最近一次上机通过，但交付卷没有整体通过，没有整卷核验通过的交付卷。' : '最近一次上机没有通过，失败分析没有交回可采用的结论。',
+        judged: passed ? '无结论：这条在最近一次上机验证里通过，但交付用的自动化用例 Excel 没有整份上机验证正确，尚不能交付。' : '无结论：这条在最近一次上机验证里没有通过，失败分析没有交回可采用的结论。',
+        cause: passed ? '最近一次上机验证通过，但交付用的自动化用例 Excel 没有整份上机验证正确，没有核对正确的交付用自动化用例 Excel。' : '最近一次上机没有通过，失败分析没有交回可采用的结论。',
         remedy: '由使用者核对设备输出后决定下一步。',
         ...(evidence === undefined ? {} : { evidence }),
       },
@@ -259,17 +260,31 @@ async function citedStatements(origin: string, bearer: string, cited: ReadonlySe
 
 const DELIVERY_NAME = new RegExp(`^${DELIVERY_PREFIX}([0-9]+)$`);
 const jobKey = (run: unknown, job: unknown): string => `${String(run)}\u0000${String(job)}`;
+/** The finished deliveries beside this one that were made before it (the summary of a delivery that still had hints says it was not finished), earliest first, with their summaries. */
+async function finishedDeliveriesBefore(out: string): Promise<Array<{ name: string; summary: Record<string, unknown> }>> {
+  const here = resolve(out), folder = dirname(here), own = DELIVERY_NAME.exec(basename(here))?.[1];
+  const earlier = (await readdir(folder).catch(() => [] as string[])).flatMap((name) => { const n = DELIVERY_NAME.exec(name)?.[1]; return n !== undefined && join(folder, name) !== here && (own === undefined || Number(n) < Number(own)) ? [{ name, n: Number(n) }] : []; }).sort((a, b) => a.n - b.n);
+  const finished: Array<{ name: string; summary: Record<string, unknown> }> = [];
+  for (const { name } of earlier) {
+    const summary = await readJsonOrNull(join(folder, name, REPORT_FILES.summary));
+    if (isRecord(summary) && summary.schema === 'case-delivery@1' && summary.incomplete === false) finished.push({ name, summary });
+  }
+  return finished;
+}
+/** The failure of a delivery whose generator is not the one that checked the compile, with the finished delivery of this work folder named when there is one: it stays as it was made. */
+async function withFinishedDelivery(error: unknown, out: string | undefined): Promise<unknown> {
+  if (!(error instanceof CallFailure) || error.fact !== GENERATOR_MISMATCH || out === undefined) return error;
+  const latest = (await finishedDeliveriesBefore(out)).at(-1);
+  return latest === undefined ? error : new CallFailure(error.category, error.fact, `${error.next_action}；这个工作目录里已有完整的交付 ${latest.name}，它不受影响，可以直接用`, { path: error.path, legal_form: error.legal_form });
+}
 /**
  * The earliest finished delivery beside this one that holds every device run this one holds: then this delivery did not run on the devices again, it repeats the
  * device result that one delivered. A delivery that still had hints was not a result handed over, and one that cannot be read says nothing.
  */
 async function repeatedDelivery(out: string, dispatches: readonly Dispatch[], started: ReadonlyMap<string, string>): Promise<Repeats | null> {
   if (!dispatches.length) return null;
-  const here = resolve(out), folder = dirname(here), own = DELIVERY_NAME.exec(basename(here))?.[1];
-  const earlier = (await readdir(folder).catch(() => [] as string[])).flatMap((name) => { const n = DELIVERY_NAME.exec(name)?.[1]; return n !== undefined && join(folder, name) !== here && (own === undefined || Number(n) < Number(own)) ? [{ name, n: Number(n) }] : []; }).sort((a, b) => a.n - b.n);
-  for (const { name } of earlier) {
-    const summary = await readJsonOrNull(join(folder, name, REPORT_FILES.summary));
-    if (!isRecord(summary) || summary.schema !== 'case-delivery@1' || summary.incomplete !== false || !Array.isArray(summary.dispatches)) continue;
+  for (const { name, summary } of await finishedDeliveriesBefore(out)) {
+    if (!Array.isArray(summary.dispatches)) continue;
     const held = new Set(summary.dispatches.flatMap((d) => (isRecord(d) ? [jobKey(d.run, d.job)] : [])));
     if (!dispatches.every((d) => held.has(jobKey(d.run, d.job)))) continue;
     const times = dispatches.map((d) => Date.parse(started.get(d.run) ?? '')).filter(Number.isFinite);
@@ -279,31 +294,12 @@ async function repeatedDelivery(out: string, dispatches: readonly Dispatch[], st
 }
 
 const RELEASE_TIMEOUT_MS = 60_000;
-function bookingSettlement(booking: NonNullable<ReturnType<typeof openedBooking>>, args: Record<string, string>, call: CallTool): () => Promise<Settled> {
-  const keep = args['keep-booking'] !== undefined;
-  if (keep || (!booking.acquired && args['release-booking'] === undefined)) {
-    return async () => ({ run: booking.run, state: 'kept', asked: keep });
-  }
-  const { run, inventory } = booking;
-  if (typeof inventory !== 'string' || !inventory) failCall('invalid_parameters', '开编译记录没有绑定的设备清单', '使用带本次预订清单的开编译记录');
-  return () => releaseBooking(call, run, inventory);
-}
-const bookingJson = (settled: Settled) => ({ run: settled.run, state: settled.state, ...('reason' in settled && settled.reason ? { reason: settled.reason } : {}) });
-function bookingReply(settled: Settled): string {
-  if (settled.state === 'released') return '测试环境的预订已释放。';
-  if (settled.state === 'kept') return settled.asked ? '测试环境的预订按要求保留。' : '测试环境的预订仍保留（不是这次编译预订的）。不再使用时请要求释放。';
-  return `测试环境的预订${settled.state === 'unknown' ? '是否已释放未知' : '没有释放'}：${settled.reason.replace(/。+$/u, '')}。请再要求释放一次，或请管理员核对。`;
-}
-function bookingNext(settled: Settled): string[] {
-  if (settled.state === 'kept' && !settled.asked) return [`预订 ${settled.run} 不是这次编译预订的，没有释放；使用者要求时在重跑时加 --release-booking yes，或按 test-bed 技能的 release 释放`];
-  if (settled.state === 'not_released') return [`预订 ${settled.run} 没有释放（原因见 booking.reason）：按 test-bed 技能的 release 再试一次，仍被拒绝就把原话告诉使用者`];
-  if (settled.state === 'unknown') return [`预订 ${settled.run} 是否已释放未知（原因见 booking.reason）：按 test-bed 技能的 release 再试一次；答复说没有持有这个预订的，不能当成已经释放，把原话告诉使用者，请预订的持有人或管理员核对`];
-  return [];
-}
 
 export async function main(argv: string[], readToken: () => Promise<string> = readTokenFromStdin, now: () => Date = () => new Date(), retry?: RetryControl): Promise<number> {
+  let outDirectory: string | undefined;
   try {
     const args = options(argv);
+    outDirectory = args.out;
     const runs = [...new Set(args.runs.split(',').map((v) => v.trim()).filter(Boolean))];
     if (!runs.length || runs.some((run) => !RUN_ID.test(run)) || (args.recompose !== undefined && !RUN_ID.test(args.recompose))) failCall('invalid_parameters', '--runs 请按上机验证的先后顺序填写编号，以逗号分隔；--recompose 请填写用例重组的编号', '请核对运行、范围、产物身份和原始输入，修正后重试');
     const notesValue = args.notes ? parsedPlanFile(`说明文件 ${basename(args.notes)}`, await readSubmittedFileBytes(args.notes, 'notes')) : null;
@@ -311,8 +307,8 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     // The record that opened this compile says who judged its commands and scenarios (no field means Plumb); the report says it in a line the program writes.
     const openRecord = parsedPlanFile(`开运行记录 ${basename(args.open)}`, await readSubmittedFileBytes(args.open, 'open'));
     const judge = openedJudge(openRecord);
-    const booking = settledBooking(openedBooking(openRecord), givenBooking(args));
-    if (args['release-booking'] !== undefined && booking === null) failCall('invalid_parameters', '--release-booking 没有预订可释放：--open 的开运行记录里没有预订的运行编号（booking）', '--open 写这一轮用的 open-compile.json（pipeline.json 的 open），不手改');
+    const bookings = bookingsToSettle(openedBooking(openRecord), givenBooking(args));
+    if (args['release-booking'] !== undefined && !bookings.length) failCall('invalid_parameters', '--release-booking 没有预订可释放：--open 的开运行记录里没有预订的运行编号（booking）', '--open 写这一轮用的 open-compile.json（pipeline.json 的 open），不手改');
     await emptyOrAbsent(args.out);
     const origin = parseHubOrigin(args.hub);
     const bearer = await requireBearerToken(readToken);
@@ -508,8 +504,8 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
         binding = { sha256: sha256(generateWorkbookSet(recipes)), autoids: recipes.map(recipe => String(recipe.fields.autoid)).sort() };
         workbookBindings.set(dispatch.plan_run, binding);
       }
-      if (canonicalJson(binding.autoids) !== canonicalJson([...dispatch.items].sort())) failCall('temporarily_unavailable', '上机验证用例清单与其实际工作簿的完整用例清单不一致，交付物尚未写入', '请维护者核对派发工作簿、逐条结果和脚本编写运行绑定，恢复一致的原始记录后重试');
-      if (dispatch.sha256 !== binding.sha256) failCall('temporarily_unavailable', '上机验证工作簿摘要与其脚本编写结果不一致，交付物尚未写入', '请维护者核对派发产物与原脚本编写结果，恢复对应的原始工作簿和记录后重试');
+      if (canonicalJson(binding.autoids) !== canonicalJson([...dispatch.items].sort())) failCall('temporarily_unavailable', '上机验证用例清单与其实际自动化用例 Excel 的完整用例清单不一致，交付物尚未写入', '请维护者核对上机验证用的自动化用例 Excel、逐条结果和脚本编写运行绑定，恢复一致的原始记录后重试');
+      if (dispatch.sha256 !== binding.sha256) failCall('temporarily_unavailable', '上机验证用的自动化用例 Excel 摘要与其脚本编写结果不一致，交付物尚未写入', '请维护者核对上机验证用的自动化用例 Excel 与原脚本编写结果，恢复对应的原始自动化用例 Excel 和记录后重试');
     }
 
     const texts = new Map<string, string | null>();
@@ -580,7 +576,7 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
         catch (error) { if (error instanceof HubReplyError && (error.status === 409 || error.status === 404)) continue; throw error; }
         const ids = (plan.run.items as unknown[]).map(autoidOf);
         if (!assembly.unsuccessful.items.some(id => !selected.has(id) && ids.includes(id))) continue;
-        if (canonicalScopeKey(frozenScopeOf(plan.run, run)) !== canonicalScopeKey(activeScope)) failCall('invalid_parameters', '最近受理的写法与本次冻结范围不一致，不能混入未成功卷', '请选择同一冻结范围的编译运行，范围变化后重新编写和核验，不用本地参数缩小范围');
+        if (canonicalScopeKey(frozenScopeOf(plan.run, run)) !== canonicalScopeKey(activeScope)) failCall('invalid_parameters', '最近受理的写法与本次冻结范围不一致，不能混入未通过的自动化用例 Excel', '请选择同一冻结范围的编译运行，范围变化后重新编写和核验，不用本地参数缩小范围');
         for (const autoid of assembly.unsuccessful.items) {
           if (selected.has(autoid) || !ids.includes(autoid)) continue;
           const source = dispatches.filter(d => d.plan_run === run && d.items.includes(autoid)).at(-1) ?? unsent.filter(d => d.plan_run === run && d.items.includes(autoid)).at(-1);
@@ -764,14 +760,18 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
     };
     outputs.push({ name: REPORT_FILES.summary, bytes: json(summary) });
 
-    const settleBooking = booking && !hints.length ? bookingSettlement(booking, args, hubTools(origin, bearer, RELEASE_TIMEOUT_MS)) : null;
+    // What the flow state already records as released is not asked of the Hub again; what is still to be released needs its inventory before anything is written.
+    const decisions = bookings.length && !hints.length ? decide(bookings, { keep: args['keep-booking'] !== undefined, release: args['release-booking'] !== undefined }, await releasedBookings(args.state)) : [];
+    requireInventories(decisions);
     await emptyOrAbsent(args.out);
     await mkdir(args.out, { recursive: true, mode: 0o700 });
     const written: string[] = []; const files: Record<string, string> = {};
     try { for (const { name, bytes } of outputs) { const path = join(args.out, name); await writeFile(path, bytes, { flag: 'wx', mode: 0o600 }); written.push(path); files[name] = sha256(bytes); } if (canonicalJson(Object.keys(files).sort()) !== canonicalJson(input.artifacts.slice().sort())) failCall('invalid_parameters', '实际写出的文件与报告清单不一致，交付目录已撤回', '请核对运行、范围、产物身份和原始输入，修正后重试'); }
     catch (error) { await Promise.all(written.map((path) => rm(path, { force: true }))); throw error; }
     const out = resolve(args.out);
-    const bookingOutcome = settleBooking ? await settleBooking() : null;
+    const bookingOutcomes = await carryOut(decisions, (run, inventory) => releaseBooking(hubTools(origin, bearer, RELEASE_TIMEOUT_MS), run, inventory), inventoryOrDefault);
+    // The flow state is told what was released, so that a later delivery from the same state does not release it again; the delivery stands whether or not this is written.
+    if (args.state !== undefined) await recordReleased(args.state, bookingOutcomes.filter(({ settled }) => settled.state === 'released').map(({ settled }) => settled.run)).catch(() => undefined);
     process.stdout.write(JSON.stringify({
       out,
       totals: assembly.totals,
@@ -782,11 +782,11 @@ export async function main(argv: string[], readToken: () => Promise<string> = re
       cases: assembly.cases.map((c) => ({ autoid: c.autoid, title: originals[c.autoid]?.title ?? null, status: c.status, label: STATUS[c.status], ...(c.closing ? { closing: c.closing, closing_label: CLOSING[c.closing] } : {}) })),
       ...(clarificationBatch ? { clarification_batch: clarificationBatch } : {}),
       hints,
-      ...(bookingOutcome ? { booking: bookingJson(bookingOutcome) } : {}),
-      reply: [replyText(out, Object.keys(files), assembly.cases, input), ...(bookingOutcome ? [bookingReply(bookingOutcome)] : [])].join('\n'),
-      message: [hints.length ? `交付目录还缺 ${hints.length} 项（见 hints）` : '交付目录已组好', ...(bookingOutcome ? bookingNext(bookingOutcome) : [])].join('。'),
+      ...(bookingOutcomes.length ? { booking: bookingJson(bookingOutcomes.at(-1)!.settled), bookings: bookingOutcomes.map(({ role, settled }) => ({ role, ...bookingJson(settled) })) } : {}),
+      reply: [replyText(out, Object.keys(files), assembly.cases, input), ...bookingLines(bookingOutcomes)].join('\n'),
+      message: [hints.length ? `交付目录还缺 ${hints.length} 项（见 hints）` : '交付目录已组好', ...bookingOutcomes.flatMap(({ settled }) => bookingNext(settled))].join('。'),
     }) + '\n');
     return hints.length ? SYSEXITS.EX_DATAERR : SYSEXITS.EX_OK;
-  } catch (error) { process.stderr.write(formatClientCallError(error) + '\n'); return clientErrorExitCode(error); }
+  } catch (error) { process.stderr.write(formatClientCallError(await withFinishedDelivery(error, outDirectory)) + '\n'); return clientErrorExitCode(error); }
 }
 if (process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url))) process.exitCode = await main(process.argv.slice(2));

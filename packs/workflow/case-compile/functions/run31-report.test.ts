@@ -73,7 +73,7 @@ test('run31 a writing that appears earlier in the actual history is not describe
   const outcome: CaseOutcome={autoid:'a',status:'failed',history:[{ordinal:1,run:'r1',job:'j1',verdict:'fail'},{ordinal:2,run:'r2',job:'j2',verdict:'fail'}]};
   const input=inputOf(outcome);input.assembly.unsuccessful={items:['a'],sources:{a:{plan_run:'p1',run:'r1'}}};input.files.unsuccessful={sha256:'a'.repeat(64)};
   const text=deliveryReport(input);
-  assert.match(text,/本卷这条写法已在第 1 次上机验证中执行/);
+  assert.match(text,/这份 Excel 里这条的写法已在第 1 次上机验证中执行/);
   assert.doesNotMatch(text,/这份写法尚未发到设备/);
 });
 

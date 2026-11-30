@@ -32,7 +32,7 @@ EOF
 
 重新编写要保住原始用例的范围和每一项期望，不删弱检查换“通过”。`pipeline.ts rework` 用 `open-compile.ts` 新开一次脚本编写运行（沿用预订与重组），并调用 `functions/carry-plans.ts` 原样结转通过的计划与保真判断；禁止往已锁定旧运行或合并运行交改动。合并被拒或排除停下条目时由 `pipeline.ts reopen` 同样新开结转。
 
-每条原始用例最多编写并上机 3 轮（同一份重跑及 `not_executed` 条目不计入轮次）。第 3 轮仍未过即停止该条上机，跑 `pipeline.ts rework` 留在交付卷外（第 4 节），严禁第 4 轮；无归因写还没查清。只有设备与原句冲突证据齐备才可提前下结论；正式上机验证只能经 Hub、`test-bed` 或自动化平台到达，禁止绕过 Hub 用终端直连被测设备跑测试；接入或离线运维跳板机可使用自带 `ssh` 与 `scp` 传包安装并校验版本。
+每条原始用例最多编写并上机 3 轮（同一份重跑及 `not_executed` 条目不计入轮次）。第 3 轮仍未过即停止该条上机，跑 `pipeline.ts rework` 不放进交付用的自动化用例 Excel（第 4 节），严禁第 4 轮；无归因写还没查清。只有设备与原句冲突证据齐备才可提前下结论；正式上机验证只能经 Hub、`test-bed` 或自动化平台到达，禁止绕过 Hub 用终端直连被测设备跑测试；接入或离线运维跳板机可使用自带 `ssh` 与 `scp` 传包安装并校验版本。
 
 否定要求（不存在/无残留/不再包含）不把这句话当设备输出去找，也不删掉这项检查；检查设备输出里没有对应记录（常量用 `OBSERVE_ASSERT/op=not_found`，动态值先 `CAPTURE` 再 `EXPECT_FROM/op=not_found`，不写 `criteria`）。报告存在不意味着未知条目必须提前停止编写；作者冲突或未决定项可用 `parameters.exclude 排除尚未决定的原始用例`，未交付条目均进逐条报告、缺失事实保留未知。缺陷候选或作者冲突仅在原句逐字核对通过后记录。
 
@@ -42,7 +42,7 @@ EOF
 
 ## 4. 最后一次上机验证
 
-交付卷必须是整份一起上机、逐条正确且未被后续观察推翻的原工作簿。若最后一轮未全过或报告不完整，由 `pipeline.ts rework` 开交付卷：它排除没通过的条目、新开一次脚本编写运行（禁止往已锁定的上一轮运行提交变更）、把通过的自动化用例连同已有的保真判断原样结转，随后合并上机（最多 2 次，仍失败即停下）。
+交付用的自动化用例 Excel 必须是整份一起上机验证、逐条正确且未被后续观察推翻的原工作簿。若最后一轮未全过或报告不完整，由 `pipeline.ts rework` 开交付用的上机验证：它排除没通过的条目、新开一次脚本编写运行（禁止往已锁定的上一轮运行提交变更）、把通过的自动化用例连同已有的保真判断原样结转，随后合并上机（最多 2 次，仍失败即停下）。
 
 ## 5. 组交付目录
 
@@ -53,6 +53,6 @@ node '<技能目录>/tools/assemble-delivery.ts' --hub %HUB_URL% --runs '<脚本
 EOF
 ```
 
-`--open` 必填，工具从中读取判断方式（缺省为 Plumb）与范围并严格核对各轮一致；工作流传入 `--state` 直接汇总最终说明，自动发现同重组下的全部运行（未派发运行单列、不计轮次）。仅对应卷存在时写出 `case.xlsx`、`unsuccessful_cases.xlsx`、`delivery_report.md`、`unsuccessful_cases.md`、`delivery.json`；模型检查点在报告单列“需要复核的检查点”，回复仅报条数。
+`--open` 必填，工具从中读取判断方式（缺省为 Plumb）与范围并严格核对各轮一致；工作流传入 `--state` 直接汇总最终说明，自动发现同重组下的全部运行（未派发运行单列、不计轮次）。对应的自动化用例 Excel 存在时才写出 `case.xlsx`、`unsuccessful_cases.xlsx`、`delivery_report.md`、`unsuccessful_cases.md`、`delivery.json`；模型检查点在报告单列“需要复核的检查点”，回复仅报条数。
 
 退出码 0 且 `hints` 为空时直接采用 `reply`，并按 `open-compile.json` 的 `booking_acquired` 释放本次取得的预订（保留传 `--keep-booking yes`，释放沿用传 `--release-booking yes`；释放结果入 `booking` 与末行，有 hints 不释放）。这次启动给的预订不是 `open-compile.json` 里的那份时，工作流多传 `--booking`（这次自己预订的再传 `--booking-acquired yes`），保留或释放的就是这份，开运行记录里的不碰。交付带的上机验证与同目录里较早一份完整交付的相同时，`reply` 和 `delivery_report.md` 开头有「这次没有再上机验证」一句（沿用哪一份、最近一次上机验证何时开始），`delivery.json` 记 `repeats`。`author_conflict` 会读取 `scope.md` 中具名使用者决定写“等作者裁定原始用例”并留机器 `user_rulings`。

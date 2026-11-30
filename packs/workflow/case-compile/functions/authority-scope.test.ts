@@ -52,8 +52,8 @@ test('selection grows with the submitted and source commands and their rule line
 
 test('capacity is derived from the frozen device type inventory, and excess ordinals refuse the whole compile',()=>{
  const profile=structuredClone(PROFILE_DOC);profile.seats[0].ordinal=2;
- const read=parseProfile(profile,contractOf(),bedsOf());assert.equal(read.ok,false);if(!read.ok)assert.ok(read.problems.some(problem=>problem.capacityExceeded&&problem.message.includes('框架取不到那台设备，整卷不跑')));
- const result=checkContractShape(subjectOf(goodData(),{profileDoc:profile}));assert.ok(result.some(row=>row.verdict==='fail'&&row.statement.includes('整卷不跑')));
+ const read=parseProfile(profile,contractOf(),bedsOf());assert.equal(read.ok,false);if(!read.ok)assert.ok(read.problems.some(problem=>problem.capacityExceeded&&problem.message.includes('框架取不到那台设备，这份自动化用例 Excel 不会上机验证')));
+ const result=checkContractShape(subjectOf(goodData(),{profileDoc:profile}));assert.ok(result.some(row=>row.verdict==='fail'&&row.statement.includes('这份自动化用例 Excel 不会上机验证')));
 });
 
 test('a fixed-size scope contract accepts newly declared paths in a ten-thousand-command tree',()=>{
@@ -97,7 +97,7 @@ test('author commands cannot be moved into cleanup to erase their execution obli
 test('an out-of-range device mapping refuses projection before any item of the document is admitted',()=>{
  const profile={...structuredClone(PROFILE_DOC),seats:[{...PROFILE_DOC.seats[0],ordinal:2}]};
  const projected=projectItems({inputs:[{slot:'subject',sha256:'f'.repeat(64),parser:'kityminder@1',model:MINDMAP_MODEL},{slot:'contract',parser:'json@1',model:CONTRACT_DOC},{slot:'profile',model:profile},{slot:'inventory',parser:'json@1',model:MANIFEST_DOC}],parameters:{autoid:AUTOID}}) as {error?:{message:string};items?:unknown[]};
- assert.ok(projected.error?.message.includes('框架取不到那台设备，整卷不跑'));assert.equal(projected.items?.length??0,0);
+ assert.ok(projected.error?.message.includes('框架取不到那台设备，这份自动化用例 Excel 不会上机验证'));assert.equal(projected.items?.length??0,0);
  const host={...structuredClone(PROFILE_DOC),hosts:[{...PROFILE_DOC.hosts[0],ordinal:1}]};
  assert.ok(checkContractShape(subjectOf(goodData(),{profileDoc:host})).some(row=>row.verdict==='fail'&&row.statement.includes('client')));
 });

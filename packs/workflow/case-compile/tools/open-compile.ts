@@ -98,7 +98,8 @@ export function settledBooking(recorded: OpenedBooking | null, given: GivenBooki
   if (given === null || given.run === recorded?.run) return recorded;
   return { run: given.run, acquired: given.acquired, inventory: DEFAULT_DOCS.inventory };
 }
-export type Settled = { run: string; state: 'released'; reason?: string } | { run: string; state: 'kept'; asked: boolean; reason?: string } | { run: string; state: 'not_released'; reason: string } | { run: string; state: 'unknown'; reason: string };
+/** `released_before`: the flow state already records the booking as released, so nothing was asked of the Hub. */
+export type Settled = { run: string; state: 'released'; reason?: string } | { run: string; state: 'released_before' } | { run: string; state: 'kept'; asked: boolean; reason?: string } | { run: string; state: 'not_released'; reason: string } | { run: string; state: 'unknown'; reason: string };
 /** What this account's view of the leases says about the booking: 'held' while a row of it is held by anyone, 'free' when the bed leases are listed and none is, null when the view cannot tell. */
 async function bookingHeld(call: CallTool, run: string): Promise<'held' | 'free' | null> {
   let answer: ToolAnswer;
@@ -192,7 +193,7 @@ async function checkReadiness(packs: Array<Record<string, unknown>>, skillsRoot:
   const keyMissing = plumbCheck.some((p) => p.includes('没有 Plumb 密钥')) || jevCheck.length > 0, serviceMissing = workflow.length > 0 || plumbCheck.some((p) => !p.includes('没有 Plumb 密钥'));
   throw new NotReady(problems.join('；另：'), keyMissing && !serviceMissing ? SYSEXITS.EX_CONFIG : SYSEXITS.EX_UNAVAILABLE);
 }
-function bookingDocuments(value: unknown, options: OpenOptions, bookingRun?: Record<string, unknown> | null): CompileDocuments {
+function bookingDocuments(value: unknown, options: OpenOptions, bookingRun?: Record<string, unknown> | null, environments: readonly string[] = []): CompileDocuments {
   if (value === undefined) {
     for (const slot of ['contract', 'inventory', 'profile'] as const) {
       const requested = options[slot];
@@ -209,10 +210,13 @@ function bookingDocuments(value: unknown, options: OpenOptions, bookingRun?: Rec
   if (!Array.isArray(value) || !value.length) throw new BookingRefusal('temporarily_unavailable', '没有找到覆盖本次预订资源的启用执行器', '请确认预订仍有效，并请管理员核对执行器登记');
   if (value.length !== 1) throw new BookingRefusal('temporarily_unavailable', '覆盖本次预订的执行器声明了不同的文档', '请管理员核对这些登记后再开编译');
   const row = value[0], labels = { contract: '执行器规则', inventory: '设备清单', profile: '运行环境配置' };
+  // A member's model cannot register the documents of an executor: the refusal names the environment and says who does what where, in the words of the command the administrator runs.
+  const unregistered = (['contract', 'profile'] as const).filter((slot) => typeof row?.inputs?.[slot] !== 'string');
+  if (unregistered.length) throw new BookingRefusal('temporarily_unavailable', `${environments.length ? `测试环境 ${environments.join('、')}` : '这次预订的测试环境'}的执行器没有登记${unregistered.map((slot) => labels[slot]).join('和')}的文档`, '请管理员在 Hub 所在的机器上运行 circle-hub executor documents <执行器> contract=<文档名> profile=<文档名>（<执行器> 写覆盖这套测试环境的执行器的名字），或在控制台的「连接」页填写，再开编译');
   const bookedInv = Array.isArray(bookingRun?.sources) ? bookingRun.sources.find((s) => isRecord(s) && s.slot === 'inventory' && typeof s.external === 'string')?.external : undefined;
   const read = (slot: keyof CompileDocuments): string => {
     const ref = slot === 'inventory' ? (row?.manifest ?? row?.inputs?.inventory ?? (typeof bookedInv === 'string' ? bookedInv : undefined)) : row?.inputs?.[slot];
-    if (typeof ref !== 'string') throw new BookingRefusal('temporarily_unavailable', slot === 'inventory' ? '预订绑定的命名文档与执行器登记的清单摘要无法唯一对应' : `执行器没有声明${labels[slot]}文档`, slot === 'inventory' ? '请管理员核对清单登记，再用相应清单预订' : `请管理员在执行器登记中填写 ${slot} 槽位的命名文档，再开编译`);
+    if (typeof ref !== 'string') throw new BookingRefusal('temporarily_unavailable', '预订绑定的命名文档与执行器登记的清单摘要无法唯一对应', '请管理员核对清单登记，再用相应清单预订');
     const [name, revision] = ref.split('@');
     if (!revision) throw new BookingRefusal('not_found', `${labels[slot]}文档 ${name} 没有已发布的修订`, `请管理员发布 ${name} 后再开编译`);
     const requested = options[slot];
@@ -333,7 +337,7 @@ export async function resolveCompileContext(call: CallTool, options: OpenOptions
   await checkReadiness(packs, skillsRoot, plumb, jev);
   if (options.autoid !== undefined && (options.scope !== undefined || options.exclude?.length)) throw new NotReady('--autoid 只编译单条用例，不能和 --scope 或 --exclude 一起用', SYSEXITS.EX_USAGE);
   const needsRun = options.build === undefined || (options.inventory === undefined && Array.isArray(listedAnswer.envelope?.booking_documents) && !(isRecord(listedAnswer.envelope.booking_documents[0]) && typeof listedAnswer.envelope.booking_documents[0].manifest === 'string'));
-  const bookingRun = needsRun ? await readRun(booking) : null, documents = bookingDocuments(listedAnswer.envelope?.booking_documents, options, bookingRun), build = options.build ?? resolveBookedBuild(booking, listedAnswer.envelope, bookingRun);
+  const bookingRun = needsRun ? await readRun(booking) : null, documents = bookingDocuments(listedAnswer.envelope?.booking_documents, options, bookingRun, [...(activeBookingsOf(listedAnswer.envelope).get(booking)?.beds ?? [])]), build = options.build ?? resolveBookedBuild(booking, listedAnswer.envelope, bookingRun);
   const reuseRun = options.reuse !== undefined && options.product === undefined ? await readRun(options.reuse.run) : null, { product, version, undecided } = await resolveProductAndVersion(call, packs, options, reuseRun);
   return { booking, ...(product !== undefined ? { product } : {}), build, ...(version ? { version } : {}), documents, ...(undecided ? { undecided } : {}) };
 }
