@@ -16,7 +16,7 @@ import { SlotClaim, type ResolvedEvidence } from '../../../contracts/src/pack.ts
 import type { ItemProjection, RunRecord } from '../../../contracts/src/run.ts';
 import type { CriterionChange, Submission } from '../../../contracts/src/submission.ts';
 import type { LateInputRow } from '../../../contracts/src/validation.ts';
-import { canonicalize, sha256Hex, type Principal } from '../../records/api.ts';
+import { canonicalize, ordinaryUploaderOf, sha256Hex, type Principal } from '../../records/api.ts';
 import type { LoadedWorkflow } from '../../ports.ts';
 import {
   ReferenceSyntaxError,
@@ -344,6 +344,11 @@ export function createResolver(ctx: EngineContext, scope: RunScope, consumer: Ex
   const { store, artifacts } = ctx.deps.records;
   const cache = new Map<string, Promise<ValueOutcome>>();
   const resolving = new Set<string>();
+  /** B02 R[3]: an upload of the submitter's own that no run binds is read by its uploader alone, so the sentence says that and how to bind it. */
+  const ownUploadProblem = async (ref: Reference): Promise<string | null> =>
+    ref.scheme === 'src' && scope.reader.run !== undefined && scope.reader.user !== undefined && (await artifacts.records(ref.sha256)).some((record) => ordinaryUploaderOf(record) === scope.reader.user)
+      ? '引用的上传没有绑定到本次运行，只有上传的人读得到；要引用它，先用 start_run 开一个新的运行，把它绑定为输入'
+      : null;
   // Documents may be evicted between groups. Retain only bounded successful
   // reference results; source access is checked against the current request's permission snapshot.
   const prepared = new Map<string, { result: Extract<ValueOutcome,{ok:true}>; tier:string }>();
@@ -385,7 +390,7 @@ export function createResolver(ctx: EngineContext, scope: RunScope, consumer: Ex
         if(spaceRoot&&scope.reader.run&&ref.scheme==='tree')problem=await spaces!.runAllows({id:scope.reader.user!,role:scope.reader.role,name:''},ref.root,ref.path,scope.reader.run)?null:(scopeProblem(ref,scope)??'引用的知识树根不是本次运行锁定的根');
         if(ref.scheme==='src'&&spaces&&scope.reader.run&&await spaces.spaceSource({id:scope.reader.user!,role:scope.reader.role,name:''},ref.sha256,scope.reader.run))problem=null;
         if(problem!==null&&ref.scheme==='src'&&scope.reader.run&&await ctx.deps.personalPacks?.source({id:scope.reader.user!,role:scope.reader.role,name:''},ref.sha256,scope.reader.run))problem=null;
-        if (problem !== null) return { ok: false, code:'REFERENCE_UNRESOLVED', message: problem };
+        if (problem !== null) return { ok: false, code:'REFERENCE_UNRESOLVED', message: await ownUploadProblem(ref) ?? problem };
         if(ref.scheme==='rec'&&scope.indexedFeedingRecords?.has(ref.record)){
           const position=await store.position?.(ref.record),feeding=ctx.deps.knowledge.feeding;
           if(position===undefined||position===null||scope.feedingOffset===undefined||position>scope.feedingOffset||!feeding)return {ok:false,code:'REFERENCE_UNRESOLVED',message:'喂入记录不在本次运行冻结的序号内；重新绑定当前索引后开新运行'};

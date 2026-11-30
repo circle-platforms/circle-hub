@@ -21,9 +21,10 @@ export const OWN = {
   entry: '合成个人条目密语乙',
   draft: '合成个人草稿密语丙',
   document: '合成知识库文档密语戊',
+  loose: '合成未绑定上传密语己',
 } as const;
 /** What a door must not hand over (a search echoes the words it was asked for, so these are never a search word). */
-export const SECRETS: readonly string[] = [OWN.original, '7777 毫秒', OWN.entry, OWN.draft, OWN.document];
+export const SECRETS: readonly string[] = [OWN.original, '7777 毫秒', OWN.entry, OWN.draft, OWN.document, OWN.loose];
 /** Words that find the above without being any of them. */
 export const SEARCH_WORDS = ['重传间隔上限', '个人条目', '草稿'] as const;
 
@@ -49,6 +50,8 @@ export interface OwnKnowledge {
   base: { id: string; run: string };
   /** An upload that a second base names without binding it to its run. */
   named: { reference: string; sha256: string; artifact: string };
+  /** An upload in no knowledge base and bound by no run (the ruling of 2026-11-30). */
+  loose: { reference: string; sha256: string; artifact: string };
 }
 
 /** One door's answer: what it said, whether it refused and with which codes. */
@@ -84,6 +87,9 @@ export async function openOwnKnowledge(on: Pick<Cleanup, 'after'>, postgres: Tem
   const named = { reference: uploaded.out.reference!, sha256: uploaded.out.sha256!, artifact: uploaded.out.artifact! };
   const second = await buildFlow(owner, flowDefinition('plain_text', { id: 'kb-named', maintainer: owner.user.user.id, references: [named.reference] }), []);
   if (second.isError) throw new Error('the second base was not built: ' + second.text);
+  const looseUpload = await owner.circle.call('upload_file', { file_path: base64('# 未绑定的上传\n\n' + OWN.loose + '。\n'), name: 'loose.md', media_type: 'text/markdown' });
+  if (looseUpload.isError) throw new Error('the loose upload was not made: ' + looseUpload.text);
+  const loose = { reference: looseUpload.out.reference!, sha256: looseUpload.out.sha256!, artifact: looseUpload.out.artifact! };
   const entryReceipt = written.out.personal_entry!;
   return {
     story, owner, other, admin, original,
@@ -91,6 +97,7 @@ export async function openOwnKnowledge(on: Pick<Cleanup, 'after'>, postgres: Tem
     draft: { reference: drafted.out.personal_entry!.reference },
     base: { id: 'kb-own', run: built.out.run.run },
     named,
+    loose,
   };
 }
 
@@ -98,7 +105,7 @@ export async function openOwnKnowledge(on: Pick<Cleanup, 'after'>, postgres: Tem
 
 /** Every way the MCP tools offer to read what he keeps, as this person: by reference, by root, by space, by words and by the run of his base. */
 export async function mcpDoors(by: Person, scene: OwnKnowledge): Promise<Door[]> {
-  const { original, entry, draft, base, owner, named } = scene;
+  const { original, entry, draft, base, owner, named, loose } = scene;
   const asks: Array<[string, 'get_nodes' | 'resolve_reference', Record<string, unknown>]> = [
     ['get_nodes 按引用读他的原文', 'get_nodes', { reference: original.reference }],
     ['get_nodes 按引用读他的原文，带着他建知识库的运行', 'get_nodes', { reference: original.reference, run: base.run }],
@@ -110,6 +117,8 @@ export async function mcpDoors(by: Person, scene: OwnKnowledge): Promise<Door[]>
     ['get_nodes 按成员和知识根读他的空间', 'get_nodes', { space: owner.user.user.id, root: entry.root, paths: ['/'], depth: 3 }],
     ['get_nodes 按他建知识库的运行读', 'get_nodes', { run: base.run }],
     ['get_nodes 按引用读他知识库登记的上传文档', 'get_nodes', { reference: named.reference }],
+    ['get_nodes 按引用读他上传了没放进知识库的文件', 'get_nodes', { reference: loose.reference }],
+    ['get_nodes 按引用读他上传了没放进知识库的文件，带着他建知识库的运行', 'get_nodes', { reference: loose.reference, run: base.run }],
     ['resolve_reference 按知识根核对原文里的一句话', 'resolve_reference', { root: entry.root, text: OWN.quote }],
     ['resolve_reference 按他建知识库的运行核对原文里的一句话', 'resolve_reference', { run: base.run, text: OWN.quote }],
     ...(['all', 'personal', 'shared', 'team'] as const).flatMap((scope) => SEARCH_WORDS.map((words): [string, 'get_nodes', Record<string, unknown>] => ['get_nodes 按词「' + words + '」搜（' + scope + '）', 'get_nodes', { search: words, scope }])),
@@ -125,7 +134,7 @@ export async function mcpDoors(by: Person, scene: OwnKnowledge): Promise<Door[]>
 
 /** Every page of the console that shows or links to what he keeps, as this person. A refused page is a page too. */
 export async function consoleDoors(by: Person, scene: OwnKnowledge): Promise<Door[]> {
-  const { original, entry, base, owner, named } = scene;
+  const { original, entry, base, owner, named, loose } = scene;
   const id = owner.user.user.id;
   const pages: Array<[string, string]> = [
     ['空间页', '/console/knowledge/space?space=' + id],
@@ -136,6 +145,8 @@ export async function consoleDoors(by: Person, scene: OwnKnowledge): Promise<Doo
     ['原文下载', '/console/knowledge/download?sha256=' + original.sha256 + '&artifact=' + original.artifact],
     ['他知识库登记的上传文档的原文页', '/console/knowledge/source?sha256=' + named.sha256 + '&artifact=' + named.artifact],
     ['他知识库登记的上传文档的下载', '/console/knowledge/download?sha256=' + named.sha256 + '&artifact=' + named.artifact],
+    ['他上传了没放进知识库的文件的原文页', '/console/knowledge/source?sha256=' + loose.sha256 + '&artifact=' + loose.artifact],
+    ['他上传了没放进知识库的文件的下载', '/console/knowledge/download?sha256=' + loose.sha256 + '&artifact=' + loose.artifact],
     ['原文列表', '/console/knowledge/sources?scope=all'],
     ['知识树页', '/console/knowledge/tree?root=' + entry.root],
     ['知识根页', '/console/knowledge/root?root=' + entry.root],
@@ -157,7 +168,7 @@ export async function consoleDoors(by: Person, scene: OwnKnowledge): Promise<Doo
 /** The commands of circle-hub that take an original out (the administrator's own token runs them). */
 export async function cliDoors(by: Person, scene: OwnKnowledge): Promise<Door[]> {
   const doors: Door[] = [];
-  for (const [door, sha256] of [['original export 他的原文', scene.original.sha256], ['original export 他知识库登记的上传文档', scene.named.sha256]] as const) {
+  for (const [door, sha256] of [['original export 他的原文', scene.original.sha256], ['original export 他知识库登记的上传文档', scene.named.sha256], ['original export 他上传了没放进知识库的文件', scene.loose.sha256]] as const) {
     const done = await exportOriginal(scene.story, sha256, { token: by.user.token });
     doors.push({ door, said: (done.bytes ?? '') + '\n' + done.command.text, refused: done.bytes === null, codes: [] });
   }
