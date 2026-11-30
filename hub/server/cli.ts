@@ -27,6 +27,7 @@ import { RecordsError, openRecords, type CallLogLine, type Principal, type Recor
 import type { AssemblyModule, CliCommand, CliContext, CliIo, RegisterCommand, ServerDeps } from './api.ts';
 import { OPERATOR_TOKEN_VARIABLE, takeEnvironmentToken, type OperatorTokenStore } from './assemble/operator-token.ts';
 import { jsonSafe, terminalSafe } from './assemble/terminal.ts';
+import type { Cancelling, StoppedHost } from './bot-running.ts';
 import type { OperatorAct } from './cli-admin.ts';
 import { AssemblyMissingError, CliError, UsageError, isAssemblyMissing } from './errors.ts';
 import { deploymentEnvironment, loadServerConfig, prepareDatabase, serve, type ServeOptions } from './main.ts';
@@ -102,6 +103,11 @@ async function tokenRules(options: CliOptions) {
     act: (ctx: CliContext): Promise<OperatorAct> => rules.operatorAct(ctx, tokens),
     /** Who a built-in read-only command reads as: the operator token's account, else --as or the only enabled admin. */
     viewer: (ctx: CliContext, as: string | undefined): Promise<Principal> => rules.operatorViewer(ctx, tokens, as),
+    /**
+     * The rule of bot-running.ts for a built-in command that stops or deletes an account: throws while the member's bot runs a task, and returns the words to
+     * add to the answer when the bot host did not answer and was taken as stopped.
+     */
+    refuseWhileBotRuns: (ctx: CliContext, cancelling: Cancelling): Promise<StoppedHost | null> => rules.refuseWhileBotRuns(ctx, tokens, cancelling),
   };
 }
 
@@ -202,7 +208,10 @@ export async function userCommand(args: readonly string[], ctx: CliContext, opti
     const user = await requireUser(kit, positionals[0]);
     let releasedKeys: string[] = [];
     let changed: User;
+    let stopped: StoppedHost | null = null;
     if (sub === 'disable') {
+      // His account is not stopped while his bot runs a task: the credential the bot acts with would stop at once (bot-running.ts).
+      stopped = await (await tokenRules(options)).refuseWhileBotRuns(ctx, { what: 'account', action: 'disable', member: { id: user.id, name: user.name } });
       const leaseDb = new Database(createPool(ctx.config().database, 2));
       try {
         const leases = new LeaseService(leaseDb, { records: kit.store, ...(options.now ? { now: async () => options.now!() } : {}) });
@@ -234,6 +243,7 @@ export async function userCommand(args: readonly string[], ctx: CliContext, opti
     }
     const leaseNote = releasedKeys.length ? `；已自动释放 ${releasedKeys.length} 个租约（${releasedKeys.join('、')}）` : '';
     out(io, `${changed.name}（${changed.id}）${labelOf('account_status', changed.disabled ? 'disabled' : 'enabled')}${changed.disabled ? `：它的令牌立即失效${leaseNote}` : ''}`);
+    if (stopped !== null) out(io, stopped.text);
     if (changed.disabled) await sayIfLost(io, act);
     return 0;
   };
@@ -302,9 +312,13 @@ export async function userCommand(args: readonly string[], ctx: CliContext, opti
         return 0;
       }
       if(!values['operation-id'])throw new UsageError('确认须带上检查结果中的 --operation-id');
+      // Only the deletion itself is held back; the check above changes nothing. Not while his bot runs a task: the credential the bot acts with would end at once (bot-running.ts).
+      const stopped=await (await tokenRules(options)).refuseWhileBotRuns(ctx,{what:'account',action:'delete',member:{id:member,name:(await kit.principals.get(member))?.name??'该成员'}});
       const receipt=await deleteMember(kit,by,member,values['operation-id'],values['expected-state'],values.epoch,handoverTo===undefined?undefined:{handoverTo});
       if(values.json)io.stdout(JSON.stringify(receipt));
       else out(io,`${labelOf('account_status','deleted')}（${member}）；私人内容已清除，私人工作流和技能、团队包与租约前缀登记按检查结果转给接收管理员，活动租约已释放，审计记录 ${receipt.record}`);
+      // The words to add go to the other stream when the answer is JSON, so that it stays one document.
+      if(stopped!==null){if(values.json)io.stderr(terminalSafe(stopped.text));else out(io,stopped.text);}
       return 0;
     }finally{await leaseDb.end();}
   },

@@ -106,6 +106,27 @@ test('renderRebuildPage is a pure document for the lightweight server', () => {
   assert.match(running, /href="\/console\/reset\/status\/11111111-1111-1111-1111-111111111111"/);
 });
 
+test('the preview of a reset that is held back (a member\'s bot works) says why and what to do, and offers no way to confirm it', () => {
+  const reason = '已被占用：成员 合成成员甲 的机器人正在运行任务，Hub 没有记下它是什么时候开始运行的，这次重置会先停掉 Hub，它用的凭据随之失效。';
+  const nextAction = '请等任务结束后再试；成员自己可以停止他的任务，停止后就可以重置。';
+  const page = renderRebuildPage({
+    authorized: true,
+    csrf: 'auth-csrf',
+    actionId: 'action-1',
+    rebuildNeeded: { reason: '库结构与本版本不一致。' },
+    plan: {
+      request: { scopes: 'all', keepConfig: false },
+      inspection: { available: true, compatible: true, needsRebuild: false, diagnostics: [], canKeepConfig: true, choices: [{ scopes: 'all', keepConfig: false, definitionAllowed: false }] },
+      counts: [{ scope: 'history', retained: 0, cleared: null }],
+      blocked: [{ reason, nextAction }],
+    },
+  });
+  assert.match(page, new RegExp(`当前不能执行：${reason}`), 'the reason, with the next step beside it');
+  assert.ok(page.includes(nextAction), 'what to do and when to try again');
+  assert.doesNotMatch(page, /action="\/console\/rebuild\/execute"/, 'no way to confirm a reset that is held back');
+  assert.doesNotMatch(page, /预检正确，可以确认执行/, 'the page does not call the preview good');
+});
+
 test('overview banner names the rebuild page', () => {
   const body = String(rebuildNeededBanner({ reason: '库结构与本版本不一致。' }));
   assert.match(body, /需要重建/);

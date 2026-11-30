@@ -1059,13 +1059,13 @@ pages and tools described elsewhere in this README are what exists.
     passed through the Hub is not known to it until his computer, or a message of his chat account, has the host report on the conversation; an answer
     to it that names no conversation is refused until then. The words "同意" or "不同意" typed as text in a message with no `interaction` are words to the host;
     the Hub does not read them.
-27. **A member's bot is not cancelled while it runs a task** (`bot-running.ts`, `cli-admin.ts`; the owner's decision of 2026-11-29, 「成员的机器人在跑的时候不允许取消」).
+27. **A member's bot is not cancelled while it runs a task** (`bot-running.ts`, `cli-admin.ts`; the owner's decision of 2026-11-29, 「成员的机器人在跑的时候不允许取消」; widened by decision 28).
     The three commands that take a bot away from members ask the host before they write anything: `bot member-disable <member>`, `bot scope selected`
     (every member who is not enabled one by one loses the bot) and `bot disable` (the model connection, so every member loses it). The console's forms run
     these commands (decision 122), so the command line and the console refuse alike and the answer is the same. Not refused: `member-enable` and
-    `scope all`, `bot set` (the connection is replaced, the bot stays, and a leaked key must stay replaceable while members work), `bot limit`, the channel and
-    identity commands, his own `stop` (a call of his at the member door, which a cancelled member could no longer make), and what happens to his account
-    (`user disable` and `user delete` cut his credentials at once, as before). `reset` is the platform's and runs with the Hub stopped; it is not asked.
+    `scope all`, `bot limit`, the channel and identity commands, and his own `stop` (a call of his at the member door, which a cancelled member could no
+    longer make). When this decision was made `bot set` (a leaked key must stay replaceable while members work), `user disable`, `user delete` and `reset` were
+    not refused either; the owner's ruling of 2026-11-30 took them in (decision 28).
     (1) **How the Hub knows.** Only the host does. The Hub asks it the question of its renewal (decision 24, `WORKING_QUESTION`: `{ owner: '_hub', op: { action:
     'working' } }`, answered with `{ members }`, the members who have a request queued or running) and believes the ids of the form it gives, with no cap on their
     number. What the Hub keeps of a conversation (`bot_conversation_states`: the status of the host's latest report, and when it came) can be old, so it never
@@ -1075,17 +1075,47 @@ pages and tools described elsewhere in this README are what exists.
     `call-error-category.ts`): 「已被占用：成员 X 的机器人正在运行任务，Hub 最近一次记下它在运行是 <time>，这次操作会取消它。」「请等任务结束后再试；成员自己可以停止他的任务，停止后就可以取消。」
     A member the action would not take the bot from is not named (one enabled one by one under the narrower scope, one already switched off, an account stopped or
     deleted); several who work are named in one answer, in the order of their ids.
-    (3) **Since when.** The host reports no time at which a request began and the Hub keeps none: `updated_at` of a conversation is rewritten by every report. So the
-    time is the latest time the Hub recorded one of his conversations as at work, said as that, and the answer says when it recorded none (「没有记下它是什么时候开始运行的」).
-    An exact start needs the host to say it (in the answer to `working`) or a column the Hub writes when the status changes (a migration); neither is built.
-    (4) **When the Hub cannot tell.** A host that is there and gives no usable answer (an error, no list of members, no answer in 20 seconds, a runtime folder
+    (3) **Since when.** The Hub keeps no time at which a request began: `updated_at` of a conversation is rewritten by every report. So the time is the latest time
+    the Hub recorded one of his conversations as at work, said as that, and the answer says when it recorded none (「没有记下它是什么时候开始运行的」). The exact start
+    is the host's to say (decision 28); a column the Hub writes when the status changes would be a migration of `records`, which this package does not make.
+    (4) **When the Hub cannot tell.** A host that is there and gives no usable answer (an error, no list of members, an answer that is no JSON, a runtime folder
     the Hub does not trust) leaves it not knowing: `RecordsError` with `BOT_UPSTREAM_UNAVAILABLE`, nothing is taken away, and the answer names the missing fact and
     the next step (「暂时不可用：机器人宿主没有回答 Hub 的提问：…」「请管理员检查机器人宿主…」). A host older than decision 24 answers the question with an error, so with such a
-    host no bot can be cancelled until it is updated.
-    (5) **No host.** With no runtime folder or socket (`socketAbsent` of `callBot`), or a socket nobody listens on (`connectionRefused`, as after a host that died), nothing
-    can run a task, as `bot-renewal.ts` already reads it, and the commands go on as before: otherwise an administrator could not withdraw a bot from a host that is
-    down. Limits: the check and the write are two steps, and a member can send his message between them (the task then runs on with the bot cancelled, as it
-    did before); the command and the member door share no lock.
+    host none of these commands can be done until it is updated.
+    (5) **No host.** With no runtime folder or socket (`socketAbsent` of `callBot`) nothing can run a task, as `bot-renewal.ts` already reads it, and the commands go on as
+    before: otherwise an administrator could not withdraw a bot from a host that is down. A socket nobody answers on is read the same way since decision 28. Limits: the
+    check and the write are two steps, and a member can send his message between them (the task then runs on with the bot cancelled, as it did before); the command and
+    the member door share no lock.
+28. **The rule of decision 27 holds for seven actions, the host may say since when, and a socket nobody answers on is a host that is stopped** (`bot-running.ts`,
+    `reset/bot-work.ts`, `cli-admin.ts`, `cli.ts`, `personal-bot.ts`; the owner's ruling of 2026-11-30, the section 「机器人」 of the open items of issue 381; the integrator records
+    it in `docs/hub-r4-progress.md`).
+    (1) **Four more actions.** `bot set`: the model connection is replaced under every member's bot, so every member who has the bot and works is named, as for `bot disable`;
+    the first connection has no bot under it, so the host is not asked then. `user disable` and `user delete --confirm`: his account goes and the credential his bot acts
+    with ends at once, so the member whose bot works, and only he (`ownerOfBot`: the check is skipped for an account stopped or deleted already, which keeps a retry of a
+    deletion that began going on). The check of `user delete` (no `--confirm`) changes nothing and is not held back. `reset`: the Hub is stopped, so every member the host
+    names holds it back, whether the bot is enabled for him or not and whatever scope is chosen (his name from the database when it can be read, 「一位 Hub 里找不到账号的成员」 when it
+    cannot). The question is asked in `previewReset`, which the console's preview, `resetData` and the worker all call, so the console's plan says 「当前不能执行：…」 with the
+    refusal and its next step; `resetData` asks again after the backup and before the service is stopped, since the backup takes a while. Both come out as `ResetBlocked`
+    (a stage of the reset turns what it throws into `ResetFailure`, so `resetData` throws the refusal itself, as it does for a definition file it cannot read); a
+    reset that was refused has stopped nothing, archived nothing and left no journal of a stop. A runtime folder the Hub does not trust is a host it cannot ask, for a reset as
+    for the other commands: the fixture of the reset test that made one by hand now makes it private. Each action has its own words for what it would do to the bot and for the
+    next step (`wordingOf`): 「这次操作会换掉它正在用的模型连接」「这次操作会停用他的账号，机器人用的凭据随之失效」「这次操作会永久删除他的账号，…」「这次重置会先停掉 Hub，它用的凭据随之失效」, and
+    「请等任务结束后再试；成员自己可以停止他的任务，停止后就可以换模型连接 / 停用账号 / 删除账号 / 重置」. The built-in commands (`user …`) print a `RecordsError` as its message
+    alone, so `refuseWhileBotRuns` of `cli-admin.ts` hands them the refusal as a `CliError` that carries its next step.
+    (2) **Since when.** The answer of the host to `working` may carry, beside `members`, `since`: a table from member id to the instant (ISO 8601, UTC, ending in `Z`) at which his
+    earliest request that is still queued or running began. The Hub believes a valid instant for a member the host named and nothing else, and then says 「它从 <time> 开始运行」
+    instead of the latest time it recorded (`askWhoWorks`, `sinceOf`). **Needs from Circle's bot host** (`RemoteBot.working()` of `src/remote_bot.ts`, answered by
+    `remote_bot_service.ts`): `since` in the answer to `working`, from the time the host accepted the request (the `at` of the member's message of that request in its own
+    record, or the time it was queued), the earliest of the member's live requests; `members` stays a list of ids, so an older Hub reads the answer as before and a newer Hub
+    reads an older host's answer without `since`. Until the host sends it the refusals date the task as decision 27 did. A start the Hub could keep itself would be a column
+    of `bot_conversation_states` written when the status changes (a migration of `records`, with the compatibility lines that come with one); it is not built here.
+    (3) **A socket nobody answers on.** `callBot` says `timedOut` when its limit (`BOT_CALL_TIMEOUT_MS`, 20 seconds, unchanged) ran out, beside `connectionRefused` for a socket
+    nobody listens on. Both are `taken-as-stopped` in `askWhoWorks`: the action goes on, and the answer ends with the host's words 「机器人宿主没有回答 Hub 的提问（<套接字还在，但没有进程在听 | 没有按时回答>），
+    Hub 把它当作已经停止，照常做了这次操作。宿主应该在运行时，请检查并重启宿主进程。」 (a line of stdout; stderr when the answer is JSON; the notice of a reset's report). No runtime folder or
+    socket stays silent, and what else goes wrong with a host that is there (a reset connection, an answer that is no JSON, an error, a folder not trusted) is still not knowing and
+    still refuses; the words for those no longer say 「或它没有按时回答」, which a time-out never reaches now: 「没有连上它，或它的回答不能用」. Limit: a host that is alive and too busy to
+    answer within the limit is taken as stopped; that is the ruling, and the limit is the one `callBot` always had. `AdminCommandOptions.botHostTimeoutMs` is for tests, which
+    use a short one with a host that takes the call and says nothing.
 
 ## Limits
 
@@ -1124,7 +1154,7 @@ in-memory operator tokens and loopback only:
 - `http.test.ts`, `console.test.ts`, `cli.test.ts`, `units.test.ts`: `/healthz`/`release.json`, request-target/Host/Origin/DNS-rebinding guards, body budget/graceful close, CSP/CSRF/cookie security and read-only console views, operator-token/user/log/run CLI escaping, and unit parsers.
 - `run-export.test.ts`, `local-tools.test.ts`, `cli-local-tools.test.ts`: raw artifact/knowledge/local-tool export, `Cache-Control: private, max-age=31536000, immutable`, auth-gated `If-None-Match` (`304`), `Vary: accept`, and deterministic `application/gzip` tarball packing/unpacking.
 - `bot-mode.test.ts`, `bot-pending.test.ts`: the approval mode and the decisions of the member's bot (decisions 21, 22 and 26), against a stand-in bot host on the private socket that works with the mode it was told and asks before it acts when that mode is manual: a question that waits until the host has taken the answer, an answer that comes by the chat platform's channel under the same record and rule as one from Circle, and the mode a message of the chat platform carries.
-- `bot-running.test.ts`, `bot-cancel-running.test.ts` and step 17 of `tests/story`: a member's bot is not cancelled while it runs a task (decision 27): the question to the host and how its answer is read, the words of the refusals, and the three commands against a host on a real socket that answers, is silent, is absent or died, with the console's form beside the command.
+- `bot-running.test.ts`, `bot-cancel-running.test.ts`, `reset/host.test.ts` and step 17 of `tests/story`: a member's bot is not cancelled, replaced, stopped or reset away while it runs a task (decisions 27 and 28): the question to the host and how its answer is read (since when included), the words of the refusals, and the commands against a host on a real socket that answers, is silent, is absent or died, with the console's form and preview beside the command.
 - Assembly tests are in `assemble/README.md`; `start_run` engine answers are tested in `hub/runs/engine/start-result.test.ts`.
 
 ## Deviations from the brief

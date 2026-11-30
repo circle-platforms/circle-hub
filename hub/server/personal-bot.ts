@@ -456,11 +456,29 @@ export async function probeBotSocket(directory: string, service: 'host' | 'chann
   });
 }
 
+/** How long a frame to the host may wait for its answer. */
+export const BOT_CALL_TIMEOUT_MS = 20_000;
+
+/** What a frame to the host came back with. */
+export interface BotCallResult {
+  status: number;
+  body: unknown;
+  /** Set when the call itself failed (no connection, no answer in time, an answer that is no JSON, a runtime folder the Hub does not trust). */
+  adminDetail?: string;
+  /** The runtime folder or the socket in it is not there. */
+  socketAbsent?: boolean;
+  /** The socket is there and nobody listens on it: a host that died without taking it away. */
+  connectionRefused?: boolean;
+  /** Nothing answered within the limit (BOT_CALL_TIMEOUT_MS, or the one the caller gave). */
+  timedOut?: boolean;
+}
+
 export async function callBot(
   directory: string,
   frame: unknown,
   service: 'host' | 'channel' = 'host',
-): Promise<{ status: number; body: unknown; adminDetail?: string; socketAbsent?: boolean; connectionRefused?: boolean }> {
+  options: { timeoutMs?: number } = {},
+): Promise<BotCallResult> {
   const dirCheck = await inspectBotRuntimeDir(directory);
   if (!dirCheck.ok) {
     return {
@@ -471,8 +489,10 @@ export async function callBot(
     };
   }
   const bytes = Buffer.from(JSON.stringify(frame));
+  const limit = AbortSignal.timeout(options.timeoutMs ?? BOT_CALL_TIMEOUT_MS);
   return new Promise((resolve) => {
     // socketAbsent: the folder or the socket is not there. connectionRefused (only when it is so): the socket is there and nobody listens on it, as after a host that died.
+    // timedOut: the limit ran out before the host answered, whatever the call was doing then.
     const unavailable = (detail?: string, socketAbsent = false, connectionRefused = false) =>
       resolve({
         status: 503,
@@ -480,13 +500,14 @@ export async function callBot(
         ...(detail ? { adminDetail: detail } : {}),
         socketAbsent,
         ...(connectionRefused ? { connectionRefused } : {}),
+        ...(limit.aborted ? { timedOut: true } : {}),
       });
     const req = unixRequest(
       {
         socketPath: join(directory, 'bot-runtime', service + '.sock'),
         path: '/chat',
         method: 'POST',
-        signal: AbortSignal.timeout(20000),
+        signal: limit,
         headers: { 'content-type': 'application/json', 'content-length': bytes.length },
       },
       (res) => {

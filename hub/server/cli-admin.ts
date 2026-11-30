@@ -31,7 +31,7 @@ import { readSecret as readSecretFromStdin } from './assemble/secret-input.ts';
 import { terminalSafe } from './assemble/terminal.ts';
 import { CliError, UsageError } from './errors.ts';
 import { parse, decided } from './cli-arguments.ts';
-import { refuseWhileRunning, type CancelScene } from './bot-running.ts';
+import { refuseWhileRunning, type CancelScene, type Cancelling, type StoppedHost } from './bot-running.ts';
 import { Session, REISSUE_LABEL, REISSUE, REMOVE_ITEM, type AdminCommandOptions, type OperatorAct } from './cli-session.ts';
 import { packIdOf } from './cli-pack.ts';
 import {
@@ -594,13 +594,29 @@ async function readSecretJson(
 }
 
 /** What bot-running.ts reads of this Hub: its stores, and the host on its private socket. */
-function cancelScene(session: Session, kit: RecordsKit, bot: NonNullable<RecordsKit['bot']>): CancelScene {
+function cancelScene(dataDir: string, kit: RecordsKit, bot: NonNullable<RecordsKit['bot']>, options: AdminCommandOptions): CancelScene {
   return {
     modelConfigured: () => isBotEnabled(kit.vault),
     bot,
     principals: kit.principals,
-    callHost: (frame) => callBot(session.config().dataDir, frame),
+    callHost: (frame) => callBot(dataDir, frame, 'host', options.botHostTimeoutMs === undefined ? {} : { timeoutMs: options.botHostTimeoutMs }),
   };
+}
+
+/**
+ * The rule of bot-running.ts for a command of the server CLI that is not a `bot` command (`user disable`, `user delete`): refuses, by an error, while the member's bot
+ * runs a task. Returns the words to add to the answer when the host did not answer and was taken as stopped, else null.
+ */
+export async function refuseWhileBotRuns(ctx: CliContext, options: AdminCommandOptions, cancelling: Cancelling): Promise<StoppedHost | null> {
+  const kit = await ctx.records();
+  // A Hub without the bot's store has no member who has a bot.
+  if (!kit.bot) return null;
+  try {
+    return await refuseWhileRunning(cancelScene(ctx.config().dataDir, kit, kit.bot, options), cancelling);
+  } catch (error) {
+    // The built-in commands print a RecordsError as its message alone; the refusal has a next step too, which a CliError carries.
+    throw terminalSafeError(error);
+  }
 }
 
 export async function botCommand(session: Session, args: readonly string[]): Promise<number> {
@@ -629,9 +645,10 @@ export async function botCommand(session: Session, args: readonly string[]): Pro
     const kit = await session.records();
     if (!kit.bot) throw new CliError('Bot 管理存储未初始化');
     // The narrower scope takes the bot from every member who is not enabled one by one: not while one of them works (bot-running.ts).
-    if (rest[0] === 'selected') await refuseWhileRunning(cancelScene(session, kit, kit.bot), { what: 'scope-selected' });
+    const stopped = rest[0] === 'selected' ? await refuseWhileRunning(cancelScene(session.config().dataDir, kit, kit.bot, session.options), { what: 'scope-selected' }) : null;
     await decided(() => kit.bot!.setScope(admin, rest[0] as 'all' | 'selected'));
     session.out(rest[0] === 'all' ? '已将 Bot 使用范围设为：全部成员可用' : '已将 Bot 使用范围设为：仅已启用成员可用');
+    if (stopped !== null) session.out(stopped.text);
     return 0;
   }
   if (sub === 'limit') {
@@ -657,9 +674,10 @@ export async function botCommand(session: Session, args: readonly string[]): Pro
     if (!target || target.deleted_at) throw new CliError(`没有用户 ${rest[0]}`);
     const enabled = sub === 'member-enable';
     // His bot is not cancelled while it runs a task (bot-running.ts); enabling is never refused.
-    if (!enabled) await refuseWhileRunning(cancelScene(session, kit, kit.bot), { what: 'member', member: { id: target.id, name: target.name } });
+    const stopped = enabled ? null : await refuseWhileRunning(cancelScene(session.config().dataDir, kit, kit.bot, session.options), { what: 'member', member: { id: target.id, name: target.name } });
     await decided(() => kit.bot!.setMemberEnabled(admin, target.id, enabled));
     session.out(enabled ? `已启用成员 ${target.name}（${target.id}）的 Bot 使用权限` : `已停用成员 ${target.name}（${target.id}）的 Bot 使用权限`);
+    if (stopped !== null) session.out(stopped.text);
     return 0;
   }
   if (args.length !== 1) {
@@ -716,7 +734,7 @@ export async function botCommand(session: Session, args: readonly string[]): Pro
   }
   if (sub === 'disable') {
     // Without the model connection no member has a bot: not while one of them works (bot-running.ts).
-    if (kit.bot) await refuseWhileRunning(cancelScene(session, kit, kit.bot), { what: 'model' });
+    const stopped = kit.bot ? await refuseWhileRunning(cancelScene(session.config().dataDir, kit, kit.bot, session.options), { what: 'model' }) : null;
     const prior = await readBotProfile(vault).catch(() => null);
     await disableBot(vault);
     const hostSync = await refreshHost(
@@ -733,10 +751,13 @@ export async function botCommand(session: Session, args: readonly string[]): Pro
           ? '机器人模型已停用（宿主当前未连接，将在下次调用时同步）'
           : `机器人模型已停用（通知宿主失败：${hostSync.detail ?? '未知错误'}）`,
     );
+    if (stopped !== null) session.out(stopped.text);
     return 0;
   }
   if (sub === 'set') {
     const settings = await readSecretJson(readSecret, 'bot-model', '请输入机器人模型配置 JSON');
+    // The connection is replaced under every member's bot: not while one of them works (bot-running.ts). The first connection has no bot under it.
+    const stopped = kit.bot ? await refuseWhileRunning(cancelScene(session.config().dataDir, kit, kit.bot, session.options), { what: 'model-replace' }) : null;
     await setBotProfile(vault, settings);
     const hostSync = await refreshHost(session.config().dataDir, vault, (msg) => session.err(msg));
     await recordBotSecretChange(store, 'model', 'set', admin.id, new Date().toISOString());
@@ -747,6 +768,7 @@ export async function botCommand(session: Session, args: readonly string[]): Pro
           ? '机器人模型配置已保存（宿主当前未连接，将在下次调用时同步）'
           : `机器人模型配置已保存（通知宿主失败：${hostSync.detail ?? '未知错误'}）`,
     );
+    if (stopped !== null) session.out(stopped.text);
     return 0;
   }
   const { config, configVersion } = await readBotConfigState(vault);
