@@ -105,6 +105,7 @@
   ],
   "product": { "catalogs": ["commands@1"] },
   "subject": "target",
+  "item_label": "原始用例",
   "projection": { "module": "functions/projection.ts" },
   "expected_sources": { "module": "functions/expected.ts" }
 }

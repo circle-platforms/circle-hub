@@ -53,7 +53,7 @@ test('a nonempty production run persists grounded projection facts and renders p
   assert.deepEqual(note.grounds,[`${source}/json@1/p/cases`]);assert.ok(note.validity.bound.includes(source.slice(4)));
   assert.ok(ValidationResult.safeParse(result).success);
   assert.deepEqual((await h.service.getResult(h.alice,detail.answer.run!.run))!.result,result);
-  const text=toolText('start_run',{...detail.answer,trace:result.trace},{production:result,record:`rec:${detail.runRecord}`,paging:true});
+  const text=toolText('start_run',{...detail.answer,trace:result.trace},{production:result,record:`rec:${detail.runRecord}`,paging:true,itemLabel:'原始用例'});
   assert.match(text,/有 2 个用例解析不出命令；状态已确认；判断正确/);assert.equal(text.split('\n').filter(line=>line.startsWith('原始用例 ')).length,3);assert.doesNotMatch(text,/生产运行说明/);
   assert.ok(!text.includes('可能有遗漏的普通 warning'));
   const repeated=await h.service.startRunDetailed(h.alice,args,h.call('notes-session'));

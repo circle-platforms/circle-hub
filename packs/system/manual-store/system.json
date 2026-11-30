@@ -58,6 +58,7 @@
       "name": "file",
       "external": "manual:file",
       "description": "按路径读一个文件",
+      "key_description": "文件在手册库里的路径，例如 spec/a.md；路径不能为空，不超过 2000 个字符，也不能含空的、. 或 .. 的段",
       "plan": {
         "module": "functions/webdav.ts",
         "export": "filePlan"
@@ -68,6 +69,7 @@
       "name": "cli",
       "external": "manual:cli",
       "description": "一个版本线的 CLI 手册；键写版本线，也可以写构建名或更长的版本号（按它所属的版本线读）",
+      "key_description": "版本线，例如 7.1；也可以写更长的版本号或以版本号结尾的构建名，例如 7.1.0.345、x-7.1.0.345，按它所属的版本线读；键里没有版本号读不了",
       "plan": {
         "module": "functions/webdav.ts",
         "export": "manualPlan"
@@ -85,6 +87,7 @@
       "name": "app",
       "external": "manual:app",
       "description": "一个版本线的应用手册；键写版本线，也可以写构建名或更长的版本号（按它所属的版本线读）",
+      "key_description": "版本线，例如 7.1；也可以写更长的版本号或以版本号结尾的构建名，例如 7.1.0.345、x-7.1.0.345，按它所属的版本线读；键里没有版本号读不了",
       "plan": {
         "module": "functions/webdav.ts",
         "export": "manualPlan"

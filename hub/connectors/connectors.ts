@@ -54,7 +54,9 @@ function exposeRead(
   const label = redact(formatSystemLabel(resource, systemTitle));
   const callerExit = systemCredentialCallerExit(outcome.code, label) ?? exit.caller;
   const redirect = outcome.redirect ? { redirect: outcome.redirect } : {};
-  const message = outcome.redirect ? `来源明确给出 HTTP ${outcome.redirect.status} 重定向；本次没有跟随该地址` : callerExit.message;
+  // A refused key is told as it was made (the key and the pack's description of valid keys); every other code has its fixed words.
+  const refusedKey = outcome.code === 'KEY_INVALID' && typeof outcome.message === 'string' && outcome.message !== '';
+  const message = outcome.redirect ? `来源明确给出 HTTP ${outcome.redirect.status} 重定向；本次没有跟随该地址` : refusedKey ? outcome.message! : callerExit.message;
   const protocol = outcome.retry ? 'SOURCE_RETRYABLE' : outcome.redirect ? 'SOURCE_REDIRECT_REFUSED' : callerExit.protocol;
   return { ok: false, id, manifest: outcome.manifest, reason, ...retry, ...redirect, inputError: { code: protocol, message, fix: callerExit.fix } };
 }

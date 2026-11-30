@@ -894,7 +894,7 @@ describe('paging through the server', () => {
 
 describe('start_run with the engine\'s detail', () => {
   test('a production run answers each original case with its judgment and keeps the full result machine-readable', async () => {
-    const packs = [...defaultPacks(), fakeWorkflowPack('locate', '合成定位', ['application/json'], { factsOnly: true })];
+    const packs = [...defaultPacks(), fakeWorkflowPack('locate', '合成定位', ['application/json'], { factsOnly: true, itemLabel: '原始用例' })];
     const other = await createTestServer({ postgres, packs });
     try {
       const user = await other.createUser('定位者');
@@ -1487,5 +1487,55 @@ describe("the caller's own token in a request (issue #105)", () => {
     const fileText = (await Promise.all(files.map((f) => readFile(join(server.records.config.logDir, f), 'utf8')))).join('\n');
     const stored = await server.records.store.list({ kind: 'call_log', limit: 500 });
     for (const text of [JSON.stringify(lines), fileText, JSON.stringify(stored.items)]) assert.ok(!text.includes(user.token), 'no log holds the token');
+  });
+});
+
+describe('the words of an answer: the item word its workflow declares, and what a member is not told', () => {
+  test('a production run and the stored result it names call the items what the workflow declares, 条目 when it declares none', async () => {
+    const packs = [...defaultPacks(), fakeWorkflowPack('plain', '合成无叫法', ['application/json'], { factsOnly: true }), fakeWorkflowPack('beds', '合成环境', ['application/json'], { factsOnly: true, itemLabel: '测试环境' })];
+    const other = await createTestServer({ postgres, packs });
+    try {
+      const user = await other.createUser('预订者');
+      for (const pack of ['plain', 'beds']) await other.assign(user.principal, pack);
+      const client = await other.client(user.token);
+      const reference = String((await client.call('upload_file', { file_path: b64(MINDMAP) })).structuredContent.reference);
+      const loads: string[] = [];
+      const byDigest = other.fakes.workflows.byDigest.bind(other.fakes.workflows);
+      other.fakes.workflows.byDigest = async (digest: string) => { loads.push(digest); return byDigest(digest); };
+      for (const [pack, word] of [['plain', '条目'], ['beds', '测试环境']] as const) {
+        const started = await client.call('start_run', { pack, inputs: { subject: { reference } } });
+        assert.equal(started.isError, false, started.content[0].text);
+        const text = started.content[0].text ?? '';
+        assert.equal(text.split('\n')[1], `${word} 合成用例一：已按要求核对；状态已确认；判断正确；决定者程序`, pack);
+        assert.doesNotMatch(text, /^原始用例 /m, pack);
+        const result = started.structuredContent.result as { reference: string };
+        const read = await client.call('get_nodes', { reference: result.reference });
+        assert.match(read.content[0].text ?? '', new RegExp(`^${word} 合成用例二：[^\\n]*状态已确认；判断错误`, 'm'), `${pack}: the stored result, read by its reference alone`);
+        assert.equal(JSON.stringify(started.structuredContent).includes('item_label'), false, 'the word is a way of speaking, not part of the answer');
+      }
+      assert.equal(loads.length, 2, 'a published version never changes: its word is read once, however many answers name a run of it');
+      await client.close();
+    } finally {
+      await other.close();
+    }
+  });
+
+  test('a refusal that names a run in the structured answer names its kind in the text, for a member; an administrator reads it whole', async () => {
+    const absentRun = 'run_7zzzzzzzzzzzzzzzzzzzzzzzzz';
+    const member = await person(['review']);
+    const admin = await person([], 'admin');
+    const memberClient = await connect(member);
+    const adminClient = await connect(admin);
+    for (const call of [() => memberClient.call('get_nodes', { run: absentRun }), () => memberClient.call('submit_result', { run: absentRun, model: 'm', items: [] })]) {
+      const answer = await call();
+      assert.equal(firstError(answer).code, 'SOURCE_ABSENT');
+      assert.ok(firstError(answer).message.includes(absentRun), 'the structured answer keeps the number');
+      assert.ok(modelReference(answer).errors !== undefined && JSON.stringify(modelReference(answer)).includes(absentRun), 'and so does the block the model reads');
+      assert.doesNotMatch(answer.content[0].text ?? '', /run_|[0-9a-f]{64}/);
+      assert.match(answer.content[0].text ?? '', /^不存在：Hub 里没有这次运行。/m);
+    }
+    const adminAnswer = await adminClient.call('get_nodes', { run: absentRun });
+    assert.ok((adminAnswer.content[0].text ?? '').includes(absentRun), 'an administrator is told the number');
+    await Promise.all([memberClient.close(), adminClient.close()]);
   });
 });

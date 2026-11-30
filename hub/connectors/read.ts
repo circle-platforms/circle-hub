@@ -182,6 +182,20 @@ export function externalSizeReason(id: string): string | null {
   return bytes > MAX_EXTERNAL_ID_BYTES ? `外部对象标识是 ${bytes} 字节，超过 ${MAX_EXTERNAL_ID_BYTES} 字节上限；缩短读取键后重读` : null;
 }
 
+/** The most of a key a refusal repeats: the whole key is in the manifest and the administrator's reason. */
+const MAX_KEY_SHOWN = 60;
+
+/**
+ * What a caller is told when the key does not fit the pack's own description of its keys (ReadDeclaration.key_description): which
+ * object type, the key as given, that nothing was sent and the pack's words for a valid key. The key is the caller's own input;
+ * no host, credential or content of the system is in it.
+ */
+export function readKeyRefusal(subject: ReadSubject, description: string, redactor: Pick<Redactor, 'text'>): string {
+  const key = [...subject.key];
+  const shown = key.length > MAX_KEY_SHOWN ? `${key.slice(0, MAX_KEY_SHOWN).join('')}…` : subject.key;
+  return redactor.text(`外部对象 ${subject.system}:${subject.type}:${shown} 的键不符合这类对象的写法，没有向业务系统发出任何请求。这类对象的键：${description}`);
+}
+
 export function parseExternal(id: string): ReadSubject | null {
   const subject = externalShape(id);
   return subject === null || externalSizeReason(id) !== null ? null : subject;
@@ -793,7 +807,13 @@ export class ReadEngine {
       }
       if (!done) throw new ConnectorError('PLAN_INVALID', `规划函数 ${MAX_READ_ROUNDS} 轮后仍没有给出 done`, { layer: 'plugin' });
       if (original === null || !responses.has(original)) {
-        const failed = new ConnectorError('PLAN_INVALID', '规划没有给出原件请求（第一轮的第一个请求，或 original）', { layer: 'plugin' });
+        // A pack that publishes how its keys are written (key_description) declares that its planner ends without any request
+        // exactly when the key does not fit it: the caller's own input, said before anything is sent. Any other pack's plan that
+        // gives no original request stays a plan the pack got wrong.
+        const keyRefused = depth === 0 && order.length === 0 && nestedOrder.length === 0 && read.key_description !== undefined;
+        const failed = keyRefused
+          ? new ConnectorError('KEY_INVALID', readKeyRefusal(subject, read.key_description!, this.#o.redactor), { layer: 'plugin' })
+          : new ConnectorError('PLAN_INVALID', '规划没有给出原件请求（第一轮的第一个请求，或 original）', { layer: 'plugin' });
         // A terminal plan that sent nothing can explain its refusal through the existing projection error shape.
         // No response is invented: this sentinel names no original, and no successful projection or artifact is accepted.
         if (order.length === 0 && nestedOrder.length === 0 && read.project !== undefined) {

@@ -53,6 +53,7 @@
 
 ## 历史
 
+- 2026-11-30：`workflow.json` 多一个可选的 `item_label`（工作流给自己的条目起的叫法，一个短词，不写就叫「条目」），`system.json` 的读取声明多一个可选的 `key_description`（系统包自己对键写法的说明；写了就是声明这个读取的规划函数在第一轮没有任何请求、也没有嵌套读取时，当且仅当键不合这段说明，Hub 这时在发请求之前按「参数无效」答复）。两处都是可选成员：`workflow@1` 和 `system@1` 的名字不变，已发布的包照旧有效；通用模型仍是第 97 版，没有新的记录种类、协议码、环境变量或数据库迁移。随之有新的版本：`case-compile` 3.30.8、`recompose` 1.3.7、`recompose-adjudication` 1.1.23、`recompose-authority` 1.1.23（这几个包里 `recompose-evidence.ts` 的可接受版本表加上新的 `recompose` 版本）、`case-review` 1.1.31、`case-review-verify` 1.1.16、`test-bed` 1.4.6、`manual-store` 1.0.7、`openkm` 1.0.6。
 - 2026-11-30：`v0.3.0` 的草稿发行页删除，标签保留（决定 209）；现状表里 circle-hub 一行相应改写。
 - 2026-11-30：Circle 1.19.0 发行（circle#606、circle#608）。Circle 一行里「1.18.1 之后的 Circle 发布」写明为 1.19.0：工作流脚本运行命令的 `execute()`、工作流 `meta` 里 `commands` 与 `tools` 的预先批准声明、Hub 本地工具的自动安装和子代理文件的 `sessionPrompt` 键从这一版起有，`compile-flow` 要 1.19.0 或更新的 Circle。Hub 一侧没有改动。
 - 2026-11-30：发行 hub v0.4.0：2026-11-04 以来的全部改动（CHANGELOG 的 0.4.0 一节），通用模型第 97 版，带 macOS 和 Linux 的安装包。更正 2026-11-04 一条：v0.3.0 打了标签，发行页一直是草稿，没有公开发布，所以一键安装从 0.4.0 起可用。从 0.3.0 或其后任何一个部署过的提交升级，都不重建、不重置：升级前写下的记录读的时候换算（决定 206），升级后用 `circle-hub records verify --shape` 核对。

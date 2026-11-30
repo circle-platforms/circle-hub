@@ -234,6 +234,7 @@
     "leases"
   ],
   "subject": "subject",
+  "item_label": "原始用例",
   "projection": {
     "module": "functions/project.ts"
   },

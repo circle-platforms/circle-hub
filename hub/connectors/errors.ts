@@ -26,6 +26,7 @@ export const CONNECTOR_ERRORS = {
   CREDENTIAL_REFUSED: '来源拒绝了静态凭据；管理员重新设置凭据或重置之前不再发送',
   CREDENTIAL_MISSING: '密钥库里没有这项凭据',
   PLAN_INVALID: '系统包的读取规划函数给出的计划无效',
+  KEY_INVALID: '读取键不符合系统包公布的写法，没有发出任何请求',
   PROJECTION_FAILED: '系统包的投影函数失败',
   FUNCTION_FAILED: '系统包的函数没能在沙箱里运行完',
   SANDBOX_UNAVAILABLE: 'Hub 的沙箱这次没能运行系统包函数（不是函数的错）',

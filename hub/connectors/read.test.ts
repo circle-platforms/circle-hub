@@ -756,3 +756,86 @@ test('issue 109: per-capture retention is preserved without treating it as a glo
  assert.equal(entry.cached,true);assert.equal(entry.ok,true);assert.equal(w.agile.count('/agile/get_child_node_task/'),count);
  assert.ok(!JSON.stringify(inputs).includes(held.digest),'the retained capture is never substituted for the pinned original');
 });
+
+// A system pack that publishes how its keys are written (key_description) and whose planner sends nothing for a key that does
+// not fit it: the key is the caller's own input, answered as invalid parameters before any request, with the pack's own words.
+function guideSystem(): Record<string, unknown> {
+  const base = docStoreSystem() as { reads: Record<string, unknown>[] };
+  return {
+    ...base,
+    title: '合成带键说明的手册库',
+    reads: [
+      { name: 'guide', external: 'manual:guide', plan: { module: 'functions/docstore.ts', export: 'echoPath' }, key_description: '手册的名字：小写字母、数字和连字符，例如 widget-list' },
+      { name: 'plain', external: 'manual:plain', plan: { module: 'functions/docstore.ts', export: 'echoPath' } },
+    ],
+  };
+}
+
+/** Round 1 sends nothing for a key that starts with bad-, sends one listing for half- and then names an original that was never planned, else reads the manual of the key. */
+const guidePlanner: PackFunctionRunner = async (_target, input, kind) => {
+  const { external, round } = input as { external: { key: string }; round: number };
+  if (kind !== 'plan') return { artifacts: [] };
+  if (external.key.startsWith('bad-')) return { requests: [], done: true };
+  if (external.key.startsWith('half-')) return round === 1 ? { requests: [{ key: 'list', route: 'list', params: { path: 'spec' } }], done: false } : { requests: [], done: true, original: 'missing' };
+  return { requests: [{ key: 'original', route: 'file', params: { path: `spec/${external.key}.md` } }], done: true };
+};
+
+async function guideWorld(t: Parameters<typeof world>[0]): Promise<{ w: World; guide: ResourceRecord }> {
+  const w = await world(t, { callFunction: guidePlanner });
+  w.k.packs.set(await writePack(w.k.packRoot, { id: 'guide-docs', system: guideSystem(), functions: DOCSTORE_FUNCTIONS }));
+  const guide = await addSyntheticResource(w.k.records, w.k.packs, w.k.connectors, w.k.admin, { system_pack: 'guide-docs', name: '合成指南库', environment: 'test', origins: { 'manual-store': w.dav.origin }, allow_plaintext: [w.dav.origin] });
+  return { w, guide };
+}
+
+test('a key the pack\'s own description of its keys refuses is answered as invalid parameters, with that description, before any request', async (t) => {
+  const { w, guide } = await guideWorld(t);
+  const before = w.dav.requests.length;
+  const refused = await w.k.connectors.reader.read('manual:guide:bad-name', w.ctx);
+  assert.equal(refused.ok, false);
+  const error = !refused.ok ? refused.inputError : undefined;
+  assert.equal(error?.code, 'SUBMISSION_SCHEMA_VIOLATION');
+  assert.equal(error?.message, '外部对象 manual:guide:bad-name 的键不符合这类对象的写法，没有向业务系统发出任何请求。这类对象的键：手册的名字：小写字母、数字和连字符，例如 widget-list');
+  assert.equal(error?.fix, '照上面的写法改正键，再用同样的其他输入重新开始');
+  assert.equal(w.dav.requests.length, before, 'nothing was sent');
+  assert.equal(readExit('KEY_INVALID').caller?.protocol, 'SUBMISSION_SCHEMA_VIOLATION');
+  // Nothing of the resource, its host or what the planner answered to the administrator is in what the caller is told.
+  assert.doesNotMatch(`${error?.message} ${error?.fix}`, new RegExp(`${w.dav.origin.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}|res_|settings|synthetic`));
+  // The administrator's reason and the manifest keep the code; the manifest records that no request was made.
+  const reason = !refused.ok ? refused.reason : '';
+  assert.match(reason, /^KEY_INVALID：/);
+  assert.match(reason, /下一步：circle-hub resource show /);
+  const stored = await w.k.records.store.find<ReadManifest>({ key: 'connectors.external', value: 'manual:guide:bad-name', kind: 'action' });
+  assert.equal(stored.items.length, 1);
+  assert.equal(stored.items[0].body.error_code, 'KEY_INVALID');
+  assert.deepEqual(stored.items[0].body.requests, []);
+  assert.equal(stored.items[0].body.resource, guide.id);
+  await manifestsParse(w);
+  // The outcome of a read made by name is the code, with the same words.
+  const outcome = await w.k.connectors.executeRead(guide.id, 'guide', { id: 'bad-name' }, w.ctx);
+  assert.equal(!outcome.ok && outcome.code, 'KEY_INVALID');
+  // A key the planner accepts is read as before.
+  success(await w.k.connectors.reader.read('manual:guide:widget-list', w.ctx));
+});
+
+test('the same refusal of a read that publishes no key description, and a plan that sent a request first, stay plans the pack got wrong', async (t) => {
+  const { w, guide } = await guideWorld(t);
+  const plain = await w.k.connectors.reader.read('manual:plain:bad-name', w.ctx);
+  assert.equal(plain.ok, false);
+  assert.equal(!plain.ok && plain.inputError?.code, 'SOURCE_READ_FAILED', 'a pack that did not say its planner refuses keys is not taken at its empty plan');
+  assert.match(!plain.ok ? plain.reason : '', /^PLAN_INVALID：/);
+  const half = await w.k.connectors.reader.read('manual:guide:half-way', w.ctx);
+  assert.equal(half.ok, false);
+  assert.equal(!half.ok && half.inputError?.code, 'SOURCE_READ_FAILED', 'a request was sent, so the key is not what refused it');
+  assert.equal((await w.k.connectors.executeRead(guide.id, 'guide', { id: 'half-way' }, w.ctx)).ok, false);
+});
+
+test('a refused key shows the key as given and no more than a bounded part of it, and never a credential the key carried', async (t) => {
+  const { w } = await guideWorld(t);
+  const long = `bad-${'x'.repeat(400)}`;
+  const refused = await w.k.connectors.reader.read(`manual:guide:${long}`, w.ctx);
+  const message = !refused.ok ? refused.inputError?.message ?? '' : '';
+  assert.ok(message.includes(`manual:guide:bad-${'x'.repeat(56)}…`), message);
+  assert.ok(!message.includes('x'.repeat(100)), 'the key is clipped in what the caller reads');
+  const stored = await w.k.records.store.find<ReadManifest>({ key: 'connectors.external', value: `manual:guide:${long}`, kind: 'action' });
+  assert.equal(stored.items.length, 1, 'the whole key is in the manifest');
+});

@@ -497,6 +497,7 @@ export const ReadDeclaration = z
     plan: PackFunctionRef.optional().describe('ReadPlanInput -> ReadPlanOutput, called again with the responses so far, at most 5 rounds'),
     request: ReadRequestTemplate.optional().describe('one declared request instead of a planner'),
     project: PackFunctionRef.optional().describe('ReadProjectionInput -> ReadProjectionOutput: derived artifacts such as content and meta'),
+    key_description: Description.optional().describe('how a key of this external type is written (the part after system:type:), in the words a member reads. Declaring it states that the planner sends no request, in its first round and without nested reads, exactly when the key does not fit this description; the Hub then answers that read as invalid parameters, before any request, and shows this text. Leave it out when a planner can also end without a request for another reason, such as a missing setting'),
     object_route: RouteId.optional().describe('the JSON route whose successful answer is this object itself, not a lookup or a list: held for suspected credentials it still shows the object exists (D05 R[3]); without it a held answer stays neutral'),
     absent_codes:z.array(z.string().min(1).max(100)).min(1).max(20).optional().describe('Projection error codes that explicitly mean this whole object is absent; valid only with fully readable supporting responses'),
     max_requests: z.number().int().min(1).max(MAX_READ_REQUESTS).optional(),

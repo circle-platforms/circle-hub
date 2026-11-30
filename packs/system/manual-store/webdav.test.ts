@@ -30,6 +30,11 @@ describe('the profile', () => {
     assert.ok(profile.routes.find((r) => r.method === 'PROPFIND')?.path.endsWith('/'), 'a collection URL keeps its trailing slash');
   });
 
+  test('publishes how the keys of the reads that take a path or a version are written, and only of those', () => {
+    const published = profile.reads.filter((read) => read.key_description !== undefined).map((read) => read.name);
+    assert.deepEqual(published, ['file', 'cli', 'app'], 'the searches and the list end without a request for a missing setting too, so they say nothing of their keys');
+  });
+
   test('declares the spec search and the test-strategy search with the same functions', () => {
     const reads = new Map(profile.reads.map((r) => [r.name, r]));
     assert.deepEqual(reads.get('qa-search')?.plan, reads.get('spec-search')?.plan);
@@ -292,6 +297,18 @@ describe('reads through the connectors', () => {
     const noVersion = await read('manual:cli:configured');
     assert.equal(noVersion.ok, false);
     assert.equal(dav.requests.length, before, 'nothing is asked of the store for a key that names no version');
+    // The member is told what is wrong with the key and how it is written, in the pack's own words, as a refusal of the input.
+    const error = !noVersion.ok ? noVersion.inputError : undefined;
+    assert.equal(error?.code, 'SUBMISSION_SCHEMA_VIOLATION');
+    assert.match(error?.message ?? '', /^外部对象 manual:cli:configured 的键不符合这类对象的写法，没有向业务系统发出任何请求。这类对象的键：版本线，例如 7\.1；.*键里没有版本号读不了$/);
+    assert.match(error?.fix ?? '', /重新开始/);
+    const path = await read('manual:file:spec/../etc');
+    assert.equal(!path.ok && path.inputError?.code, 'SUBMISSION_SCHEMA_VIOLATION', 'a path with a .. segment is the same kind of refusal');
+    assert.match(!path.ok ? path.inputError?.message ?? '' : '', /这类对象的键：文件在手册库里的路径/);
+    assert.equal(dav.requests.length, before, 'and sends nothing');
+    // A read whose empty plan can have another cause (a missing setting) does not say its key is wrong.
+    const settingless = await read('manual:spec-list:configured');
+    assert.notEqual(!settingless.ok && settingless.inputError?.code, 'SUBMISSION_SCHEMA_VIOLATION');
   });
 
   test('the spec search lists the members of the folder and reads no file', async () => {
