@@ -123,7 +123,9 @@ test('a workflow version the executor was not updated to: the administrator gets
   assert.match(admin, /放行条件里有 1 条错误/);
   assert.match(admin, /「核验函数身份等于执行器指定身份」判定为错误/);
   assert.match(admin, /执行器指定的核验函数是 synthetic-flow\.sheet_verified@3\.20\.4，这次核验用的是 synthetic-flow\.sheet_verified@3\.26\.8/);
-  assert.match(admin, new RegExp(`circle-hub executor update ${EXEC} <定义文件> 把 /proof/warrant_id 改成 synthetic-flow\\.sheet_verified@3\\.26\\.8`));
+  // The verification function first, then the documents of the input slots, each by its own command: no definition file is asked for.
+  assert.match(admin, new RegExp(`先用 circle-hub executor warrant ${EXEC} synthetic-flow\\.sheet_verified@3\\.26\\.8 把指定的核验函数改成这次核验所用的版本，再用 circle-hub executor show ${EXEC} 核对输入槽文档，新版本要求的文档名不同或没有登记的，用 circle-hub executor documents ${EXEC} <槽位>=<文档名> 登记`));
+  assert.doesNotMatch(admin, /executor update|定义文件/);
   assert.match(admin, new RegExp(`circle-hub job explain-release --run ${RUN} --executor ${EXEC}`));
   assert.match(admin, /另有 2 条因为上面的错误还没有核对/);
   assert.match(member, /这次核验用的核验函数是 synthetic-flow\.sheet_verified@3\.26\.8，执行器指定的是更早的版本/);
@@ -139,7 +141,8 @@ test('a run verified by an earlier version than the executor names: start again,
   const member = formatReleaseRefusal({ checks, run: RUN, executor: EXEC, callerIsAdmin: false });
   // Which of the two versions is in use is not known where the text is written: both ways out are named.
   assert.match(admin, /这次核验用的版本比执行器指定的早。工作流现行的版本已经是执行器指定的那个时，重新开始运行并重新核验/);
-  assert.match(admin, /现行的还是这次核验所用的那个时，是执行器改早了，发布新版本或用 circle-hub executor update 把执行器改回（现行版本用 circle-hub pack list 看）/);
+  assert.match(admin, new RegExp(`现行的还是这次核验所用的那个时，是执行器改早了，发布新版本或用 circle-hub executor warrant ${EXEC} synthetic-flow\\.sheet_verified@3\\.20\\.4 把执行器改回（现行版本用 circle-hub pack list 看）`));
+  assert.doesNotMatch(admin, /executor update/);
   assert.match(member, /执行器指定的是更新的版本/);
   assert.match(member, /现在可以做：重新开始运行并重新核验，再发起上机验证；重新开始后仍然这样被拒，请管理员核对这个测试环境的执行器指定的版本/);
   assert.doesNotMatch(member, /circle-hub|3\.26\.8/);
@@ -151,6 +154,8 @@ test('another function than the one the executor names stays digests and names n
   const member = formatReleaseRefusal({ checks, run: RUN, executor: EXEC, callerIsAdmin: false });
   assert.match(admin, /proof\.claims\.0\.warrant\.id 执行器或放行所需摘要 [0-9a-f]{12}，这次核对摘要 [0-9a-f]{12}/);
   assert.match(admin, /核对执行器指定的核验函数和这次核验所用的是不是同一个/);
+  assert.match(admin, new RegExp(`不是就用 circle-hub executor warrant ${EXEC} <核验函数@版本> 改成这次核验所用的，再发起上机验证`));
+  assert.doesNotMatch(admin, /executor update|定义文件/);
   assert.match(member, /这次核验里没有执行器指定的核验函数给出的结论/);
   assert.match(member, /请管理员核对这个测试环境的执行器指定的核验函数/);
   assert.doesNotMatch(admin + member, /private-source-marker|3\.26\.8/);
@@ -160,7 +165,8 @@ test('the next step of a single check reads the versions from that check', () =>
   const check = warrantError('synthetic-flow.sheet_verified@3.20.4', 'synthetic-flow.sheet_verified@3.26.8');
   assert.match(releaseNextStep(check, { callerIsAdmin: false }), /^请管理员把这个测试环境的执行器更新到这次核验所用的版本/);
   const admin = releaseNextStep(check, { callerIsAdmin: true });
-  assert.match(admin, /circle-hub executor update <执行器> <定义文件> 把 \/proof\/warrant_id 改成 synthetic-flow\.sheet_verified@3\.26\.8/);
+  assert.match(admin, /先用 circle-hub executor warrant <执行器> synthetic-flow\.sheet_verified@3\.26\.8 把指定的核验函数改成这次核验所用的版本，再用 circle-hub executor show <执行器> 核对输入槽文档.*circle-hub executor documents <执行器> <槽位>=<文档名> 登记/);
+  assert.doesNotMatch(admin, /executor update|定义文件/);
   assert.doesNotMatch(admin, /explain-release|undefined/, 'without the run and executor no command is half written');
   for (const callerIsAdmin of [true, false]) {
     const next = releaseNextStep(check, { run: RUN, executor: EXEC, callerIsAdmin });

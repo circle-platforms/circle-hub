@@ -185,7 +185,7 @@ Circle Hub 用**重置和重建**处理不兼容版本更新、配置混乱或�
   - **恢复方法**：先看数据目录里的 `objects/` 和 `knowledge-cache/manifests/` 还在不在（重置不动它们；换了机器、只靠 `backup` 恢复时清单不在）：还在时，`circle-hub apply` 对它启用的产品包，在还没有知识根的版本上不联网用它们重建知识；缓存里没有的版本，再根据来源类型运行 `circle-hub knowledge sync --product <产品> --line <版本线>`，或通过离线基准来源运行 `circle-hub knowledge seed --product <产品> --line <版本线> --build <构建> --basis <一句理由>`，直至目标产品线版本树就绪。
 - **F9. 包发布、启用、分配与核验函数身份（`proof.warrant_id`）**
   - **缺失后果**：若依赖技能或任务包未完整发布/安装/启用/分配，运行或知识读取会报包不可用；若包升级后与执行器声明不一致，放行检查会在「核验函数身份等于执行器指定身份」条目上拒绝派发。
-  - **恢复方法**：确认 `apply` 已发布全部包（若遇到未发布包缺 `directory` 的跨库限制，手工补跑 `circle-hub pack install <通用技能@版本>`、`circle-hub pack publish <包目录>`、`pack activate <产品知识来源>` 与 `pack assign`），再核对执行器 `proof.warrant_id`，必要时通过 `circle-hub executor update <执行器> <定义文件>` 对齐最新版本身份。
+  - **恢复方法**：确认 `apply` 已发布全部包（若遇到未发布包缺 `directory` 的跨库限制，手工补跑 `circle-hub pack install <通用技能@版本>`、`circle-hub pack publish <包目录>`、`pack activate <产品知识来源>` 与 `pack assign`），再核对执行器 `proof.warrant_id`（`circle-hub executor show <执行器>` 读出），必要时先用 `circle-hub executor warrant <执行器> <核验函数@版本>` 对齐最新版本身份，再用 `circle-hub executor documents <执行器> <槽位>=<文档名>` 登记输入槽文档，都不用整份定义文件。
 - **F10. 在职管理员与发起人账号及客户端令牌**
   - **缺失后果**：没有在职管理员会导致 `apply` 与派发入口直接拒绝（「没有在职管理员负责作业未知结果的处置」）；即使 `apply` 恢复了账号行，旧库的 OAuth 令牌、控制台会话密码散列与用户授权关系也不会迁过来。
   - **恢复方法**：按三步恢复路径先完成 `circle-hub init-admin <管理员> --password-stdin`，再为使用人签发一次性邀请或令牌（`circle-hub user invite <用户>` / `circle-hub token issue <用户>`），并让各客户端 Circle 重新完成 MCP 登录授权。

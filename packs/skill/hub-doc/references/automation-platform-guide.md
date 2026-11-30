@@ -26,7 +26,7 @@
    circle-hub job conformance --executor <执行器>
    circle-hub job precheck --executor <执行器> [--booking <运行>]
    ```
-   - **重要联动**：工作流（`case-compile`、`bed-install`）发布新版本时，启用中的执行器指定的核验函数（`/proof/warrant_id`）随之改到新版本，发布的输出逐台写明；输出里写“登记没有改”的执行器（新版本没有它指定的检查，或新版本要求登记的输入槽文档名它没有登记），按那一行补齐后用 `circle-hub executor update` 更新，再重新发布这个版本；`bed-topology` 更新后，绑定了旧清单摘要的环境变量或定义也须一并更新并运行 `circle-hub executor list` 核对。
+   - **重要联动**：工作流（`case-compile`、`bed-install`）发布新版本时，启用中的执行器指定的核验函数（`/proof/warrant_id`）随之改到新版本，发布的输出逐台写明；输出里写“登记没有改”的执行器（新版本没有它指定的检查，或新版本要求登记的输入槽文档名它没有登记），按那一行写的命令补齐：先用 `circle-hub executor warrant <执行器> <核验函数@版本>` 改指定的核验函数，再用 `circle-hub executor documents <执行器> <槽位>=<文档名>` 登记输入槽文档（`circle-hub executor show <执行器>` 读出现在登记着的），都不用整份定义文件，补齐后用 `circle-hub executor list` 核对；`bed-topology` 更新后，绑定了旧清单摘要的环境变量或定义也须一并更新并运行 `circle-hub executor list` 核对。
    - **工作流授权**：向使用成员或团队分配 `test-bed`、`bed-install`、`case-compile`（`circle-hub pack assign <工作流> --team=<团队名或ID>`）。
 
 ---

@@ -134,7 +134,7 @@ export async function followWorkflow(executors: Pick<ExecutorRegistry, 'sources'
       await executors.update(by, entry.id, { ...source, proof: { ...(source.proof as Record<string, unknown>), warrant_id: follow.to } }, `发布 ${id}@${version} 时随版本更新指定的核验函数`);
       lines.push(`${head}：指定的核验函数由 ${follow.from} 改为 ${follow.to}`);
     } catch (error) {
-      lines.push(`${head}：指定的核验函数仍是 ${follow.from}，没有改成 ${follow.to}：${reasonOf(error)}；${blocked}。改正后执行 circle-hub executor update ${entry.id} <定义文件>`);
+      lines.push(`${head}：指定的核验函数仍是 ${follow.from}，没有改成 ${follow.to}：${reasonOf(error)}；${blocked}。改正后执行 circle-hub executor warrant ${entry.id} ${follow.to}`);
     }
   }
   return lines;
