@@ -1,6 +1,6 @@
 import type { CallResult } from '../../../contracts/generated/vocabulary.ts';
 // callPackFunction: runs one pure pack function in a fresh, isolated child process and returns its JSON output.
-// Layers: pre-flight scan of the pack (no links, no special files), CPU-time ulimit, sandbox-exec on macOS, the Node permission
+// Layers: pre-flight scan of the pack (no links, no special files), a POSIX CPU-time ulimit, the parent's wall-clock limit on every platform, sandbox-exec on macOS, the Node permission
 // model, the bootstrap's lockdown and import policy, and the parent's wall-clock, memory (resident size) and output limits.
 // Every failure is a SandboxError; the parent kills the child's whole process group and keeps working. stopAll ends every
 // running child (also when the Hub process exits); sweepOrphans (orphans.ts) ends those an earlier Hub process left behind.

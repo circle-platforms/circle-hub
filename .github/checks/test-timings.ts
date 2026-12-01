@@ -32,7 +32,9 @@ function attributes(text: string): Record<string, string> {
 /** The file as the repository names it; Node writes absolute paths. */
 function repositoryPath(file: string, root: string): string {
   const inside = relative(root, file);
-  return isAbsolute(file) && !inside.startsWith('..') && !isAbsolute(inside) ? inside : file;
+  return isAbsolute(file) && !inside.startsWith('..') && !isAbsolute(inside)
+    ? inside.replaceAll('\\', '/')
+    : file.replaceAll('\\', '/');
 }
 
 /**

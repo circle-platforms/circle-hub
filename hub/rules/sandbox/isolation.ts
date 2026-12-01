@@ -1,4 +1,4 @@
-// Command line of the sandboxed child: a CPU-time limit (ulimit -t, a backstop if the Hub dies), macOS sandbox-exec denying
+// Command line of the sandboxed child: a CPU-time limit on POSIX (ulimit -t, a backstop if the Hub dies) and the parent's wall-clock limit on every platform, macOS sandbox-exec denying
 // network, writes, forks, exec, signals and inspection of other processes, then Node under the permission model with read access
 // to the bootstrap, the extracted pack and the declared dependencies only. Node 24's permission model does not restrict the
 // network, so the operating-system layer is required unless a caller explicitly accepts running without it.
@@ -229,6 +229,7 @@ export function isolatedCommand(options: { entry: string; reads: string[]; heapM
       ? [AA_EXEC, '-p', LAUNCH_PROFILE, '--', BWRAP, ...linuxBubblewrapArgs(NODE, node, [options.entry, POLICY, ...options.reads], linuxProbe ? [options.probeDir!] : [])]
       : [SANDBOX_EXEC, '-p', sandboxProfile(), NODE, ...node]
     : [NODE, ...node];
+  if (!options.os && process.platform === 'win32') return { command: NODE, args: node, os: false };
   return {
     command: '/bin/sh',
     args: ['-c', 'ulimit -t "$1" || exit 70; shift; exec "$@"', 'sh', String(options.cpuSeconds), ...program],

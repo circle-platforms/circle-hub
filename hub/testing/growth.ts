@@ -50,24 +50,36 @@ export interface Growth {
 function timeOnce(run: () => unknown): number {
   collect();
   const start = process.threadCpuUsage();
-  try {
-    run();
-  } catch {
-    // A refusal (for example a parser limit) is a valid outcome here; the caller checks the outcome separately.
-  }
-  return cpuMs(start);
+  let iterations = 0, elapsed = 0;
+  const resolution = process.platform === 'win32' ? 64 : 0;
+  do {
+    try {
+      run();
+    } catch {
+      // A refusal (for example a parser limit) is a valid outcome here; the caller checks the outcome separately.
+    }
+    iterations++;
+    elapsed = cpuMs(start);
+  } while (elapsed < resolution && iterations < 128);
+  return elapsed / iterations;
 }
 
 /** The same for work that is awaited: only what the calling thread does until it settles counts, not time spent waiting. */
 async function timeOnceAsync(run: () => Promise<unknown>): Promise<number> {
   collect();
   const start = process.threadCpuUsage();
-  try {
-    await run();
-  } catch {
-    // As in timeOnce.
-  }
-  return cpuMs(start);
+  let iterations = 0, elapsed = 0;
+  const resolution = process.platform === 'win32' ? 64 : 0;
+  do {
+    try {
+      await run();
+    } catch {
+      // As in timeOnce.
+    }
+    iterations++;
+    elapsed = cpuMs(start);
+  } while (elapsed < resolution && iterations < 128);
+  return elapsed / iterations;
 }
 
 function cpuMs(start: NodeJS.CpuUsage): number {

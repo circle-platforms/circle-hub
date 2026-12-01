@@ -18,7 +18,7 @@ export async function originalCore(){
     await writeFile(path,bytes);
   }
   await writeFile(join(root,'package.json'),'{"type":"module"}');
-  await symlink(fileURLToPath(new URL('../../../../node_modules',import.meta.url)),join(root,'node_modules'),'dir');
+  await symlink(fileURLToPath(new URL('../../../../node_modules',import.meta.url)),join(root,'node_modules'),process.platform === 'win32' ? 'junction' : 'dir');
   const loaded=await import(pathToFileURL(join(root,'hub/refs/parsers/xml.ts')).href);
   return {parser:loaded.xmlParser as Parser,close:()=>rm(root,{recursive:true,force:true})};
  }catch(error){await rm(root,{recursive:true,force:true});throw error;}

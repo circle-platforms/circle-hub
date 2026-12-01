@@ -153,7 +153,7 @@ function testPatterns(script: string): string[] {
 export function suiteTestFiles(root = ROOT): string[] {
   const scripts = readPackageScripts(root);
   const patterns = [...UNIT_PATTERNS, ...ACCEPTANCE_PATTERNS, ...docsSuitePatterns(scripts), ...testPatterns(scripts['test:references'] ?? '')];
-  return [...new Set(globSync(patterns, { cwd: root }))].sort();
+  return [...new Set(globSync(patterns, { cwd: root }).map((file) => file.replaceAll('\\', '/')))].sort();
 }
 
 export function trackedTestFiles(root = ROOT): string[] {

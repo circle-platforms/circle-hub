@@ -1,6 +1,7 @@
 // Resident memory of the sandboxed children, measured by one shared poller: one round per interval for every running child (on
-// macOS a single /bin/ps for all of them), instead of one process per child per tick.
-import { spawn, spawnSync } from 'node:child_process';
+// macOS a single /bin/ps for all of them, on Windows one persistent PowerShell query for all of them), instead of one process per child per tick.
+import { spawn, spawnSync, type ChildProcessByStdio } from 'node:child_process';
+import type { Readable, Writable } from 'node:stream';
 import { readFile, readdir, stat } from 'node:fs/promises';
 import type { SandboxErrorCode } from './errors.ts';
 
@@ -73,11 +74,52 @@ const linuxResidentSizes = createLinuxResidentMeasure({
   pageBytes: pageSize(),
 });
 
+let windowsProcess: ChildProcessByStdio<Writable, Readable, null> | undefined;
+const windowsQueries: Array<(text: string) => void> = [];
+
+function windowsHost(): ChildProcessByStdio<Writable, Readable, null> {
+  if (windowsProcess) return windowsProcess;
+  const child = spawn('powershell.exe', ['-NoProfile', '-NoLogo', '-NonInteractive', '-Command', '-'], { stdio: ['pipe', 'pipe', 'ignore'] });
+  windowsProcess = child;
+  let text = '';
+  child.stdout.setEncoding('utf8');
+  child.stdout.on('data', (chunk: string) => {
+    text += chunk;
+    for (;;) {
+      const end = text.indexOf('\n');
+      if (end < 0) break;
+      const line = text.slice(0, end).trim();
+      text = text.slice(end + 1);
+      if (line.startsWith('{') || line.startsWith('[')) windowsQueries.shift()?.(line || '[]');
+    }
+  });
+  const flush = (): void => {
+    for (const resolve of windowsQueries.splice(0)) resolve('[]');
+  };
+  child.once('error', flush);
+  child.once('close', () => {
+    windowsProcess = undefined;
+    flush();
+  });
+  process.once('exit', () => child.kill());
+  return child;
+}
+
 export const residentSizes: Measure = async (pids) => {
   const sizes = new Map<number, number>();
   if (pids.length === 0) return sizes;
-  if (process.platform === 'linux') {
-    return linuxResidentSizes(pids);
+  if (process.platform === 'linux') return linuxResidentSizes(pids);
+  if (process.platform === 'win32') {
+    let host = windowsHost();
+    const answer = await new Promise<string>((resolve) => {
+      windowsQueries.push(resolve);
+      host.stdin.write(`if (($rows = Get-Process -Id ${pids.join(',')} -ErrorAction SilentlyContinue) -eq $null) { '[]' } else { $rows | Select-Object Id,WorkingSet64 | ConvertTo-Json -Compress }\n`);
+    });
+    try {
+      const parsed = JSON.parse(answer || '[]') as { Id: number; WorkingSet64: number } | Array<{ Id: number; WorkingSet64: number }>;
+      for (const row of Array.isArray(parsed) ? parsed : [parsed]) sizes.set(Number(row.Id), Number(row.WorkingSet64));
+    } catch {}
+    return sizes;
   }
   return new Promise((resolve) => {
     const ps = spawn('/bin/ps', ['-o', 'pid=,rss=', '-p', pids.join(',')], { stdio: ['ignore', 'pipe', 'ignore'], env: {} });

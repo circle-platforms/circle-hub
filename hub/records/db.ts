@@ -56,6 +56,7 @@ class CountedClient extends pg.Client {
  */
 export function createPool(config: DatabaseConfig, max = 10, options: { statementTimeoutMs?: number } = {}): pg.Pool {
   const password = config.password;
+  const stream = (config as DatabaseConfig & { stream?: pg.ClientConfig['stream'] }).stream;
   const pool = new pg.Pool({
     Client: CountedClient as unknown as pg.PoolConfig['Client'],
     host: config.host,
@@ -67,6 +68,7 @@ export function createPool(config: DatabaseConfig, max = 10, options: { statemen
       return password;
     },
     ssl: false,
+    ...(stream === undefined ? {} : { stream }),
     application_name: 'circle-hub',
     client_encoding: 'UTF8',
     options: '-c TimeZone=UTC',

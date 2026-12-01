@@ -16,6 +16,7 @@ import { withSession } from './sql.ts';
 import { captureIo, exit, freePort, libpqAvailable, LIBPQ_MISSING, ok, ownerTables, recordingRunner, removeDir, socketPort, tempDir, type Call } from './test-support.ts';
 
 const KEY = /[0-9a-f]{64}/;
+const HOST_DEPLOYMENT = process.platform === 'win32' && 'persistent deployment requires macOS or Linux';
 const WORKTREE = fileURLToPath(new URL('../../', import.meta.url));
 const libpq = await libpqAvailable();
 /** The operating-system account, whose role owns the Hub database. */
@@ -64,6 +65,11 @@ describe('platform CLI', () => {
     return { code, out: captured.out.join('\n'), err: captured.err.join('\n'), lines: captured.out };
   };
   const run = (...argv: string[]) => runWith({}, ...argv);
+  const prepareSettings = async () => {
+    const layout = layoutAt(root);
+    await ensureLayout(layout);
+    await writeFile(settingsPath(layout), JSON.stringify(newSettingsFile({ environment: ENVIRONMENT[0], port: Number(port), database: { port: Number(databasePort) } })));
+  };
 
   before(async () => {
     parent = await tempDir();
@@ -159,7 +165,7 @@ describe('platform CLI', () => {
     assert.ok(await isMissingOrEmpty(join(root, 'db')), 'and no cluster was made');
   });
 
-  test('init writes and pins every value of the deployment, then runs a cluster; db start, stop and status', async () => {
+  test('init writes and pins every value of the deployment, then runs a cluster; db start, stop and status', { skip: HOST_DEPLOYMENT }, async () => {
     const first = await run('init', '--environment', 'test', '--port', port);
     assert.equal(first.code, 0, first.err);
     assert.match(first.out, /已写入部署设置/);
@@ -194,7 +200,7 @@ describe('platform CLI', () => {
     assert.match((await run('db', 'start')).out, /本来就在运行/);
   });
 
-  test('a variable that disagrees with the deployment settings is refused by name and changes nothing', async () => {
+  test('a variable that disagrees with the deployment settings is refused by name and changes nothing', { skip: HOST_DEPLOYMENT }, async () => {
     const wrongPort = await runWith({ CIRCLE_HUB_PORT: String(Number(port) + 1) }, 'status');
     assert.equal(wrongPort.code, 1);
     assert.match(wrongPort.err, /CIRCLE_HUB_PORT 是 \d+，部署设置里是 \d+/);
@@ -214,7 +220,7 @@ describe('platform CLI', () => {
     assert.ok(!databases.some((row) => row.datname === 'circle_hub_dev'), 'no stray database was created');
   });
 
-  test('key init refuses a nonempty vault before writing a key file', async () => {
+  test('key init refuses a nonempty vault before writing a key file', { skip: HOST_DEPLOYMENT }, async () => {
     const vault = join(root, 'vault'); await mkdir(vault, { recursive: true });
     const entry = join(vault, 'synthetic-sealed-entry'); await writeFile(entry, 'synthetic sealed content');
     const before = system.calls.length;
@@ -225,7 +231,7 @@ describe('platform CLI', () => {
     } finally { await rm(entry); }
   });
 
-  test('key init and status never print the key and refuse to replace it', async () => {
+  test('key init and status never print the key and refuse to replace it', { skip: HOST_DEPLOYMENT }, async () => {
     const absent = await run('key', 'status');
     assert.equal(absent.code, 3);
     assert.match(absent.out, /密钥库主密钥：没有（.*\/root\/keys，服务 circle-hub，账户 vault-master-key）/);
@@ -244,6 +250,7 @@ describe('platform CLI', () => {
   });
 
   test('review 7: a healthy nonempty vault receives conditional recovery guidance without touching the key file', async () => {
+    await prepareSettings();
     const entry = join(root, 'vault', 'synthetic-healthy-entry');
     await writeFile(entry, 'synthetic sealed content');
     const before = system.calls.length;
@@ -259,6 +266,7 @@ describe('platform CLI', () => {
   });
 
   test('service install needs a release; then install, status and stop go through launchctl only', async () => {
+    await prepareSettings();
     const early = await run('service', 'install');
     assert.equal(early.code, 1);
     assert.match(early.err, /还没有部署任何发布/);
@@ -266,8 +274,8 @@ describe('platform CLI', () => {
     await mkdir(join(root, 'releases', id, 'bin'), { recursive: true });
     await writeFile(join(root, 'releases', id, 'release.json'), JSON.stringify({ schema: RELEASE_SCHEMA, id, created_at: '2026-10-21T12:00:00.000Z' }));
     // A real release always has its own node_modules (npm ci); link this checkout's.
-    await symlink(join(WORKTREE, 'node_modules'), join(root, 'releases', id, 'node_modules'));
-    await symlink(join('releases', id), join(root, 'current'));
+    await symlink(join(WORKTREE, 'node_modules'), join(root, 'releases', id, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir');
+    await symlink(process.platform === 'win32' ? join(root, 'releases', id) : join('releases', id), join(root, 'current'), process.platform === 'win32' ? 'junction' : 'dir');
     const installed = await run('service', 'install');
     assert.equal(installed.code, 0, installed.err);
     const plist = await readFile(join(parent, 'home', 'Library', 'LaunchAgents', 'io.github.circle-platforms.circle-hub.plist'), 'utf8');
@@ -280,7 +288,7 @@ describe('platform CLI', () => {
     assert.ok(system.calls.filter((call) => call.command.endsWith('launchctl')).every((call) => call.command === '/bin/launchctl'));
   });
 
-  test('status summarises settings, release, database, key, service, backups and health', async () => {
+  test('status summarises settings, release, database, key, service, backups and health', { skip: HOST_DEPLOYMENT }, async () => {
     const status = await run('status');
     assert.equal(status.code, 0, status.err);
     for (const line of [
@@ -300,7 +308,7 @@ describe('platform CLI', () => {
     }
   });
 
-  test('status names an application role that owns an object, with the fix; the owner shown is the one the cluster reports', async () => {
+  test('status names an application role that owns an object, with the fix; the owner shown is the one the cluster reports', { skip: HOST_DEPLOYMENT }, async () => {
     const control = postgresFor(createContext({ CIRCLE_HUB_DATA_DIR: root }, { runner: system.runner }));
     const owner = control.target.user;
     // A large object the application role made itself: the Hub keeps running, backups and deploys refuse.
@@ -385,6 +393,7 @@ describe('platform CLI', () => {
   });
 
   test('an unfinished deploy is shown by status, and backup and restore refuse until it is finished', async () => {
+    await prepareSettings();
     const progress = join(root, 'releases', 'operation.json');
     await writeFile(
       progress,
@@ -417,7 +426,7 @@ describe('platform CLI', () => {
   });
 });
 
-test('Linux restore reports systemd when a loaded service would race the database', async () => {
+test('Linux restore reports systemd when a loaded service would race the database', { skip: process.platform !== 'linux' }, async () => {
   const parent=await tempDir();
   try {
     const root=join(parent,'root');const captured=captureIo({CIRCLE_HUB_DATA_DIR:root},parent);
@@ -443,7 +452,7 @@ describe('service commands on settings that give the vault master key the operat
       const id = 'abcdefabcdef';
       await mkdir(join(layout.releases, id), { recursive: true });
       await writeFile(join(layout.releases, id, 'release.json'), JSON.stringify({ schema: RELEASE_SCHEMA, id, created_at: '2026-10-21T12:00:00.000Z' }));
-      await symlink(join('releases', id), layout.current);
+      await symlink(process.platform === 'win32' ? join(layout.root, 'releases', id) : join('releases', id), layout.current, process.platform === 'win32' ? 'junction' : 'dir');
       const system = fakeSystem();
       const agents = join(parent, 'home', 'Library', 'LaunchAgents');
       const overrides = { platform: 'darwin' as const, home: join(parent, 'home'), runner: system.runner, launchAgentsDir: agents, uid: 501, nodePath: process.execPath };
@@ -485,21 +494,21 @@ async function keyAsideWorld(t: {after(fn:()=>Promise<void>):void},port?:number)
  await writeFile(join(layout.vault,'sealed'),'synthetic sealed bytes');await writeFile(join(layout.db,'sentinel'),'synthetic database');await writeFile(join(layout.objects,'sentinel'),'synthetic object');
  return{parent,layout,system,run,key,plantKey};
 }
-test('closure key init flag archives only the vault under the platform lock and initializes a missing key',async t=>{
+test('closure key init flag archives only the vault under the platform lock and initializes a missing key',{ skip: HOST_DEPLOYMENT },async t=>{
  const w=await keyAsideWorld(t);const before=await w.run('key','init');assert.equal(before.code,1);assert.match(before.err,/--set-aside-vault/);assert.equal(w.system.calls.length,0);
  await mkdir(join(w.layout.setAside,'20261023T000000Z-key-loss'),{recursive:true});await writeFile(join(w.layout.setAside,'20261023T000000Z-key-loss','sentinel'),'keep prior archive');
  const result=await w.run('key','init','--set-aside-vault');assert.equal(result.code,0,result.err);assert.ok(await w.key());
  assert.equal(await readFile(join(w.layout.setAside,'20261023T000000Z-key-loss-2','vault','sealed'),'utf8'),'synthetic sealed bytes');assert.deepEqual(await readdir(w.layout.vault),[]);assert.equal((await stat(w.layout.vault)).mode & 0o777,0o700);
  for(const area of [w.layout.db,w.layout.objects])assert.match(await readFile(join(area,'sentinel'),'utf8'),/synthetic/);assert.doesNotMatch(result.out+result.err,KEY);
 });
-test('closure key init flag refuses a loaded service before any key file is written or the vault moved',async t=>{
+test('closure key init flag refuses a loaded service before any key file is written or the vault moved',{ skip: HOST_DEPLOYMENT },async t=>{
  const w=await keyAsideWorld(t);w.system.state.loaded=true;const result=await w.run('key','init','--set-aside-vault');assert.equal(result.code,1);assert.match(result.err,/service stop/);assert.equal(await w.key(),undefined);assert.equal(await readFile(join(w.layout.vault,'sealed'),'utf8'),'synthetic sealed bytes');
 });
-test('closure key init flag preserves a healthy existing key and its current vault',async t=>{
+test('closure key init flag preserves a healthy existing key and its current vault',{ skip: HOST_DEPLOYMENT },async t=>{
  const w=await keyAsideWorld(t);await w.plantKey(Buffer.alloc(32,0xaa));const result=await w.run('key','init','--set-aside-vault');assert.equal(result.code,1);assert.equal(await readFile(join(w.layout.vault,'sealed'),'utf8'),'synthetic sealed bytes');assert.equal(await w.key(),'aa'.repeat(32));
 });
 
-test('closure key init flag refuses a manually occupied configured port before touching the vault or the key file',async t=>{
+test('closure key init flag refuses a manually occupied configured port before touching the vault or the key file',{ skip: HOST_DEPLOYMENT },async t=>{
  const {createServer}=await import('node:net');const server=createServer(socket=>socket.end());
  await new Promise<void>(done=>server.listen(0,'127.0.0.1',done));t.after(()=>new Promise<void>(done=>server.close(()=>done())));
  const address=server.address();assert.ok(address && typeof address!=='string');const w=await keyAsideWorld(t,address.port);
@@ -507,7 +516,7 @@ test('closure key init flag refuses a manually occupied configured port before t
  assert.equal(await w.key(),undefined);assert.equal(await readFile(join(w.layout.vault,'sealed'),'utf8'),'synthetic sealed bytes');
 });
 
-test('a listener at an earlier address still blocks restore and vault recovery without changing bytes',async t=>{
+test('a listener at an earlier address still blocks restore and vault recovery without changing bytes',{ skip: HOST_DEPLOYMENT },async t=>{
  const {createServer}=await import('node:net');const server=createServer(socket=>socket.end());
  await new Promise<void>(done=>server.listen(0,'127.0.0.1',done));t.after(()=>new Promise<void>(done=>server.close(()=>done())));
  const address=server.address();assert.ok(address && typeof address!=='string');const w=await keyAsideWorld(t,address.port);

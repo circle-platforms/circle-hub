@@ -26,7 +26,7 @@ test('each allowed third-party file exists and is the only kind of exception', (
 });
 
 test('a percent-encoded pathname is not the file path that fileURLToPath gives', () => {
-  const url = new URL('file:///tmp/%E5%BC%80%E5%8F%91/x.ts');
+  const url = new URL(process.platform === 'win32' ? 'file:///C:/tmp/%E5%BC%80%E5%8F%91/x.ts' : 'file:///tmp/%E5%BC%80%E5%8F%91/x.ts');
   assert.notEqual(url.pathname, fileURLToPath(url));
-  assert.equal(fileURLToPath(url), '/tmp/开发/x.ts');
+  assert.equal(fileURLToPath(url), join(process.platform === 'win32' ? 'C:/tmp' : '/tmp', '开发', 'x.ts'));
 });

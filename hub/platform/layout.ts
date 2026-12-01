@@ -1,7 +1,7 @@
 // The data root of one Hub deployment and its fixed directories.
 import { chmod, mkdir } from 'node:fs/promises';
 import { homedir, userInfo } from 'node:os';
-import { isAbsolute, join, resolve } from 'node:path';
+import { isAbsolute, join, normalize, resolve } from 'node:path';
 import { PLATFORM_VARIABLES } from './environment.ts';
 import { PlatformError } from './errors.ts';
 
@@ -73,10 +73,11 @@ export function reportsDirectory(root: string): string {
 
 export function layoutAt(root: string): Layout {
   if (!isAbsolute(root)) throw new PlatformError(`数据根必须是绝对路径：${root}`);
-  if (UNSAFE_PATH.test(root)) {
+  const base = root.endsWith('/') || root.endsWith('\\') ? resolve(root) : normalize(root);
+  const unsafe = process.platform === 'win32' ? /["$`','\n\r\0]/ : UNSAFE_PATH;
+  if (unsafe.test(base)) {
     throw new PlatformError(`数据根路径含有不支持的字符（双引号、$、反引号、反斜杠、逗号、单引号或换行）：${root}`, '换一个只含字母、数字、空格和常见标点的路径');
   }
-  const base = resolve(root);
   return {
     root: base,
     db: join(base, 'db'),
@@ -102,7 +103,7 @@ export function resolveLayout(env: NodeJS.ProcessEnv = process.env, home: string
   if (value === undefined) return layoutAt(defaultDataRoot(home, env, host));
   if (value.trim() === '') throw new PlatformError(`${DATA_ROOT_VARIABLE} 设成了空值`, '删掉它或设成绝对路径');
   if (!isAbsolute(value)) throw new PlatformError(`${DATA_ROOT_VARIABLE} 必须是绝对路径：${value}`);
-  return layoutAt(resolve(value));
+  return layoutAt(value);
 }
 
 export async function ensureLayout(layout: Layout): Promise<void> {

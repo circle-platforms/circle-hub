@@ -217,12 +217,20 @@ describe('tracked blobs are never skipped because of NULs or symbolic links', ()
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 
-  it('checks a dangling symlink target without following it', () => {
+  it('checks a dangling symlink target without following it', (t) => {
     const dir = mkdtempSync(join(tmpdir(), 'hub-hygiene-link-'));
     try {
       const path = join(dir, 'fixture.md');
       const target = '/' + 'Users/operator/missing';
-      symlinkSync(target, path);
+      try {
+        symlinkSync(target, path);
+      } catch (error) {
+        if (process.platform === 'win32' && (error as NodeJS.ErrnoException).code === 'EPERM') {
+          t.skip('creating a file symlink needs Windows Developer Mode or elevation');
+          return;
+        }
+        throw error;
+      }
       assert.equal(trackedFileText(path), target);
       assert.equal(localPathProblems('fixture.md', trackedFileText(path)!).length, 1);
     } finally { rmSync(dir, { recursive: true, force: true }); }

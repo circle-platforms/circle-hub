@@ -25,12 +25,12 @@
     },
     {
       "pack": "run-tools",
-      "version": "1.0.4",
+      "version": "1.0.5",
       "module": "hub-client"
     },
     {
       "pack": "run-tools",
-      "version": "1.0.4",
+      "version": "1.0.5",
       "module": "http-resilience"
     },
     {
@@ -50,7 +50,7 @@
     },
     {
       "pack": "judge-tools",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "module": "judgment"
     },
     {

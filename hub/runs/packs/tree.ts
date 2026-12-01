@@ -6,6 +6,7 @@ import { sha256Hex } from '../../records/api.ts';
 
 export const FILE_MODE = 0o400;
 export const DIRECTORY_MODE = 0o500;
+const POSIX_MODES = process.platform !== 'win32';
 
 export interface TreeFile {
   path: string;
@@ -55,8 +56,8 @@ export interface TreeCheck {
 const octal = (mode: number | bigint): string => `0${(Number(mode) & 0o777).toString(8)}`;
 
 /**
- * Compares a tree with the expected files: nothing missing, nothing extra, no links or special files, read-only modes, one
- * link per file, and every file's size and SHA-256.
+ * Compares a tree with the expected files: nothing missing, nothing extra, no links or special files, one link per file,
+ * every file's size and SHA-256, and POSIX read-only modes on platforms that have them.
  */
 export async function verifyTree(root: string, expected: readonly ExpectedFile[]): Promise<TreeCheck> {
   const problems: string[] = [];
@@ -70,7 +71,7 @@ export async function verifyTree(root: string, expected: readonly ExpectedFile[]
       problems.push(`${relative || '包目录'} 不是目录`);
       return;
     }
-    if ((info.mode & 0o777) !== DIRECTORY_MODE) problems.push(`目录 ${relative || '（包根）'} 的权限是 ${octal(info.mode)}，应为 0500`);
+    if (POSIX_MODES && (info.mode & 0o777) !== DIRECTORY_MODE) problems.push(`目录 ${relative || '（包根）'} 的权限是 ${octal(info.mode)}，应为 0500`);
     for (const name of (await readdir(absolute)).sort()) {
       const path = relative === '' ? name : `${relative}/${name}`;
       const child = join(absolute, name);
@@ -94,7 +95,7 @@ export async function verifyTree(root: string, expected: readonly ExpectedFile[]
         continue;
       }
       seen.add(path);
-      if ((entry.mode & 0o777) !== FILE_MODE) problems.push(`${path} 的权限是 ${octal(entry.mode)}，应为 0400`);
+      if (POSIX_MODES && (entry.mode & 0o777) !== FILE_MODE) problems.push(`${path} 的权限是 ${octal(entry.mode)}，应为 0400`);
       if (entry.nlink !== 1) problems.push(`${path} 有 ${entry.nlink} 个硬链接`);
       if (entry.size !== want.size) {
         problems.push(`${path} 有 ${entry.size} 字节，应为 ${want.size} 字节`);

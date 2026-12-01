@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { ensureLayout, layoutAt, type Layout } from './layout.ts';
-import { createPostgres, heapLimitMb, majorOf, managedConf, managedHba, managedIdent, statementStatisticsLibrary, tuningLines } from './postgres.ts';
+import { binaryPackage, createPostgres, heapLimitMb, majorOf, managedConf, managedHba, managedIdent, resolveBinaries, statementStatisticsLibrary, tuningLines } from './postgres.ts';
 import { exit, ok, recordingRunner, removeDir, tempDir, type Call } from './test-support.ts';
 import type { CommandResult } from './process.ts';
 
@@ -43,6 +44,19 @@ test('the heap limit is a quarter of memory, at least 2 GB and at most 8 GB', ()
   const GiB = 1024 ** 3;
   assert.deepEqual([1, 4, 8, 9, 12, 16, 32, 33, 128].map((size) => heapLimitMb(size * GiB)), [2048, 2048, 2048, 2304, 3072, 4096, 8192, 8192, 8192]);
   assert.equal(heapLimitMb(0), 2048, 'an unknown size gets the floor');
+});
+
+test('the native binary package resolves actual executable files on Windows', async (t) => {
+  assert.equal(binaryPackage(), `@embedded-postgres/${process.platform === 'win32' ? 'windows' : process.platform}-${process.arch}`);
+  if (process.platform !== 'win32') {
+    t.skip('the optional package installed in this checkout is Windows x64');
+    return;
+  }
+  const tools = await resolveBinaries();
+  for (const file of Object.values(tools)) {
+    assert.equal(file.endsWith('.exe'), true, file);
+    assert.match(execFileSync(file, ['--version'], { encoding: 'utf8' }), /PostgreSQL/, file);
+  }
 });
 
 test('majorOf reads the major version of PostgreSQL tools', () => {
@@ -107,7 +121,7 @@ test('start writes the socket-only configuration and waits for pg_ctl', async ()
   const conf = await readFile(join(layout.db, 'circle-hub.conf'), 'utf8');
   assert.match(conf, /^listen_addresses = ''$/m);
   assert.match(conf, /^port = 5544$/m);
-  assert.ok(conf.includes(`unix_socket_directories = '${layout.run}'`));
+  assert.ok(conf.includes(`unix_socket_directories = '${layout.run.replaceAll('\\', '/')}'`));
   assert.match(conf, /^unix_socket_permissions = 0700$/m);
   assert.equal(await readFile(join(layout.db, 'pg_ident.conf'), 'utf8'), managedIdent('owner', 'circle_hub'));
   assert.ok(!start?.options.env?.PGPASSWORD && !start?.options.env?.PGHOST, 'no PG* settings leak into the tools');
@@ -219,5 +233,5 @@ test('resource settings are sized from memory between floors and ceilings, and s
   const conf = managedConf(layout, 5432, { memoryBytes: 16 * GiB, statementStatistics: false });
   assert.ok(conf.startsWith(managedConf(layout, 5432).trimEnd()), 'the resource settings follow the fixed lines');
   assert.match(conf, /^shared_buffers = '2048MB'$/m);
-  assert.equal(statementStatisticsLibrary({ initdb: '/r/bin/initdb', pg_ctl: '/r/bin/pg_ctl', postgres: '/r/bin/postgres' }), `/r/lib/postgresql/pg_stat_statements${process.platform === 'darwin' ? '.dylib' : '.so'}`);
+  assert.equal(statementStatisticsLibrary({ initdb: '/r/bin/initdb', pg_ctl: '/r/bin/pg_ctl', postgres: '/r/bin/postgres' }), `/r/lib/postgresql/pg_stat_statements${process.platform === 'win32' ? '.dll' : process.platform === 'darwin' ? '.dylib' : '.so'}`);
 });

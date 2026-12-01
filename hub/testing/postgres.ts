@@ -4,12 +4,12 @@
 // The unit runner may publish one already-migrated cluster through HUB_UNIT_PG_* (not CIRCLE_HUB_*, which the Hub refuses
 // when unknown). startPostgres then clones a database with CREATE DATABASE ... TEMPLATE and stop() drops only those
 // databases. A test that asks for its own socket still gets a private postmaster.
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { rmSync } from 'node:fs';
+import { closeSync, openSync, readFileSync, rmSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { createServer } from 'node:net';
+import { createServer, Socket } from 'node:net';
 import type { AddressInfo } from 'node:net';
 import { arch, platform, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -64,14 +64,107 @@ interface Binaries {
 
 const DATABASE_NAME = /^[a-z][a-z0-9_]{0,40}$/;
 const running = new Set<{ child: ChildProcess; root: string }>();
+const watchdogs = new Map<ChildProcess, ChildProcess>();
 let exitHookInstalled = false;
+
+function watchPostgres(child: ChildProcess, root: string): ChildProcess {
+  const script = `
+const owner = Number(process.argv[1]), root = process.argv[3], module = process.argv[4];
+for (;;) {
+  try { process.kill(owner, 0); } catch { break; }
+  await new Promise((resolve) => setTimeout(resolve, 100));
+}
+const { cleanupPostgresProcess } = await import(module);
+cleanupPostgresProcess(Number(process.argv[2]), root);
+`;
+  const errorsPath = join(root, 'watchdog.stderr');
+  const errors = openSync(errorsPath, 'w');
+  const watchdog = spawn(process.execPath, ['--input-type=module', '-e', script, String(process.pid), String(child.pid), root, import.meta.url], { stdio: ['ignore', 'ignore', errors], detached: true, windowsHide: true });
+  closeSync(errors);
+  watchdog.once('exit', () => {
+    try {
+      const text = readFileSync(errorsPath, 'utf8');
+      if (text) console.error('PostgreSQL 看门进程', text);
+    } catch {}
+  });
+  watchdog.unref();
+  return watchdog;
+}
+
+function stopWatchdog(child: ChildProcess): void {
+  watchdogs.get(child)?.kill();
+  watchdogs.delete(child);
+}
+
+function killPostgresDescendants(root: number): number[] {
+  const listed = spawnSync('powershell.exe', [
+    '-NoProfile',
+    '-NonInteractive',
+    '-Command',
+    "Get-CimInstance Win32_Process -Filter \"Name='postgres.exe'\" | Select-Object ProcessId,ParentProcessId | ConvertTo-Json -Compress",
+  ], { encoding: 'utf8' });
+  if (listed.status !== 0) throw new Error('无法列出 PostgreSQL 的子进程');
+  const parsed = JSON.parse(listed.stdout.trim() || '[]') as { ProcessId: number; ParentProcessId: number } | Array<{ ProcessId: number; ParentProcessId: number }>;
+  const rows = Array.isArray(parsed) ? parsed : [parsed];
+  const descendants = new Set<number>();
+  const parents = new Set([root]);
+  for (let depth = 0; depth < rows.length && parents.size > 0; depth++) {
+    for (const row of rows) {
+      if (parents.has(row.ParentProcessId) && !descendants.has(row.ProcessId)) {
+        descendants.add(row.ProcessId);
+        parents.add(row.ProcessId);
+      }
+    }
+  }
+  for (const pid of [...descendants].reverse()) {
+    const result = spawnSync('taskkill', ['/pid', String(pid), '/f'], { stdio: 'ignore' });
+    if (result.status !== 0 && result.status !== 128) throw new Error(`无法结束 PostgreSQL 子进程 ${pid}`);
+  }
+  return [...descendants];
+}
+
+async function waitForExit(pids: readonly number[]): Promise<void> {
+  const deadline = Date.now() + 15_000;
+  for (const pid of pids) {
+    for (;;) {
+      let alive = true;
+      try {
+        process.kill(pid, 0);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ESRCH') alive = false;
+        else throw error;
+      }
+      if (!alive) break;
+      if (Date.now() >= deadline) throw new Error(`PostgreSQL 子进程 ${pid} 仍未退出`);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  }
+}
+
+function killTreeSync(child: ChildProcess): number[] {
+  if (child.pid === undefined) return [];
+  const killed = platform() === 'win32' ? killPostgresDescendants(child.pid) : [];
+  const result = platform() === 'win32'
+    ? spawnSync('taskkill', ['/pid', String(child.pid), '/t', '/f'], { stdio: 'ignore' })
+    : { status: child.kill('SIGQUIT') ? 0 : 1 };
+  if (result.status !== 0 && result.status !== 128) throw new Error(`无法结束 PostgreSQL 进程 ${child.pid}`);
+  if (platform() === 'win32') killed.push(...killPostgresDescendants(child.pid));
+  return killed;
+}
+
+export function cleanupPostgresProcess(pid: number, root: string): void {
+  killTreeSync({ pid } as ChildProcess);
+  rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+}
 
 /** Immediate shutdown and removal of every cluster still running in this process. */
 function killAll(): void {
   for (const instance of running) {
     try {
-      instance.child.kill('SIGQUIT');
-    } catch {}
+      killTreeSync(instance.child);
+    } catch (error) {
+      console.error('PostgreSQL 清理失败', error);
+    }
     try {
       rmSync(instance.root, { recursive: true, force: true, maxRetries: 3 });
     } catch {}
@@ -83,11 +176,12 @@ const TERMINATING_SIGNALS = ['SIGTERM', 'SIGINT', 'SIGHUP'] as const;
 let handlingSignal = false;
 
 async function stopAllOnSignal(): Promise<void> {
-  await Promise.allSettled([...running].map(async (instance) => {
-    await stopChild(instance.child);
+  const settled = await Promise.allSettled([...running].map(async (instance) => {
+    await stopChild(instance.child, false);
     await rm(instance.root, { recursive: true, force: true, maxRetries: 3 });
     running.delete(instance);
   }));
+  for (const result of settled) if (result.status === 'rejected') console.error('PostgreSQL 清理失败', result.reason);
   // Retry only unfinished cleanup, after the bounded child shutdowns have settled.
   killAll();
 }
@@ -112,8 +206,12 @@ function installExitHook(): void {
   }
 }
 
+export function postgresBinaryPackage(platform: NodeJS.Platform, arch: string): string {
+  return `@embedded-postgres/${platform === 'win32' ? 'windows' : platform}-${arch}`;
+}
+
 async function binaries(): Promise<Binaries> {
-  const name = `@embedded-postgres/${platform()}-${arch()}`;
+  const name = postgresBinaryPackage(platform(), arch());
   let module: Record<string, unknown>;
   try {
     module = (await import(name)) as Record<string, unknown>;
@@ -156,9 +254,22 @@ function run(command: string, args: string[], timeoutMs: number): Promise<void> 
   });
 }
 
+class WindowsUnixSocket extends Socket {
+  private readonly socketPath: string;
+  constructor(socketPath: string) {
+    super();
+    this.socketPath = socketPath;
+  }
+  connect(..._args: unknown[]): this {
+    return super.connect(this.socketPath);
+  }
+}
+
 function clientConfig(config: DatabaseConfig): pg.ClientConfig {
   const password = config.password;
+  const stream = (config as DatabaseConfig & { stream?: pg.ClientConfig['stream'] }).stream;
   return {
+    ...(stream === undefined ? {} : { stream }),
     host: config.host,
     port: config.port,
     user: config.user,
@@ -193,6 +304,9 @@ async function waitReady(config: DatabaseConfig, child: ChildProcess, output: ()
       await withClient(config, (client) => client.query('SELECT 1'));
       return;
     } catch (error) {
+      if (platform() === 'win32' && config.host !== '127.0.0.1' && (error as NodeJS.ErrnoException).code === 'EACCES') {
+        throw new Error('Windows 拒绝连接 PostgreSQL 的 Unix socket（EACCES）；免密码本地连接不能降级为 TCP', { cause: error });
+      }
       if (Date.now() > deadline) throw new Error(`PostgreSQL 在 ${timeoutMs} 毫秒内没有就绪：${output().trim()}`, { cause: error });
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
@@ -346,9 +460,13 @@ export async function startPostgres(options: StartPostgresOptions = {}): Promise
       output = (output + chunk.toString('utf8')).slice(-8000);
     });
     instance = { child, root };
+    if (platform() === 'win32') watchdogs.set(child, watchPostgres(child, root));
     running.add(instance);
     installExitHook();
     const config: DatabaseConfig = { host: socket ? socketDir : '127.0.0.1', port, database: 'postgres', user, ...(passwordless ? {} : { password }) };
+    if (socket && platform() === 'win32') {
+      Object.assign(config, { stream: () => new WindowsUnixSocket(join(socketDir, `.s.PGSQL.${port}`)) });
+    }
     await waitReady(config, child, () => output, timeoutMs);
     // A forgotten stop() must not keep the test process alive; stop() takes the reference back while it waits.
     child.unref();
@@ -388,7 +506,21 @@ export async function startPostgres(options: StartPostgresOptions = {}): Promise
   }
 }
 
-async function stopChild(child: ChildProcess): Promise<void> {
+async function killTree(child: ChildProcess): Promise<void> {
+  await waitForExit(killTreeSync(child));
+}
+
+async function stopChild(child: ChildProcess, stopWatch = true): Promise<void> {
+  if (stopWatch) stopWatchdog(child);
+  if (platform() === 'win32') {
+    child.ref();
+    const exited = child.exitCode !== null || child.signalCode !== null
+      ? Promise.resolve()
+      : new Promise<void>((resolve) => child.once('exit', () => resolve()));
+    await Promise.all([killTree(child), exited]);
+    if (child.pid !== undefined) await waitForExit(killPostgresDescendants(child.pid));
+    return;
+  }
   if (child.exitCode !== null || child.signalCode !== null) return;
   child.ref();
   const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()));
