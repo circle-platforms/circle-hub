@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { join, resolve } from 'node:path';
 import {
   checkPlanFile, concurrencyLimit, parseArguments, planFanOut, planFileName, runPool, strayFiles, WRITER_DESCRIPTION, WRITER_NAME, WRITER_SYSTEM_PROMPT, WRITER_TOOLS, writerMessage,
   type RunCase,
@@ -28,7 +29,7 @@ test('a plan file name depends on the item alone, is a plain file name and tells
 test('arguments: directories are resolved against the workspace, only and notes are checked as written', () => {
   const ok = parseArguments({ run_directory: 'run', plans_directory: '/abs/plans', skill_directory: 'skill', only: ['3', '3', '07'], notes: { '07': '上一轮设备拒绝了第二条命令' } }, '/work');
   assert.ok(ok.ok); if (!ok.ok) return;
-  assert.deepEqual([ok.value.runDirectory, ok.value.plansDirectory, ok.value.skillDirectory], ['/work/run', '/abs/plans', '/work/skill']);
+  assert.deepEqual([ok.value.runDirectory, ok.value.plansDirectory, ok.value.skillDirectory], [resolve('/work/run'), resolve('/abs/plans'), resolve('/work/skill')]);
   assert.deepEqual(ok.value.only, ['3', '07'], 'a repeated index is one writer');
   assert.deepEqual([...ok.value.notes], [['07', '上一轮设备拒绝了第二条命令']]);
   const bare = parseArguments({ run_directory: 'run', plans_directory: 'plans', skill_directory: 'skill' }, '/work');
@@ -55,7 +56,7 @@ test('one writer per case that has a brief; a case without one is listed with th
   const plan = planFanOut({ cases: cases(), only: null, notes: new Map(), plansDirectory: '/work/plans', existing: new Set([planFileName('doc:c-1')]) });
   assert.deepEqual(plan.problems, []);
   assert.deepEqual(plan.planned.map((value) => [value.index, value.item, value.title, value.exists]), [['00', 'doc:c-0', '第一条', false], ['01', 'doc:c-1', '带 换行 的 标题', true], ['06', 'doc:c-6', '合成用例', false]]);
-  assert.deepEqual(plan.planned.map((value) => value.path), plan.planned.map((value) => `/work/plans/${planFileName(value.item)}`));
+  assert.deepEqual(plan.planned.map((value) => value.path), plan.planned.map((value) => join('/work/plans', planFileName(value.item))));
   assert.deepEqual(plan.planned.map((value) => value.brief), ['# 编写简报 00\n合成简报零\n', '# 编写简报 01\n合成简报一\n', '合成简报六'], 'each writer holds its own brief, byte for byte');
   assert.deepEqual(plan.skipped.map((value) => [value.index, value.item]), [['02', 'doc:c-2'], ['03', null], ['04', null], ['05', 'doc:c-5']]);
   assert.ok(plan.skipped[0]!.reason.includes('第 02 份原始用例缺少重组后的用例或手册'));
@@ -64,7 +65,7 @@ test('one writer per case that has a brief; a case without one is listed with th
 
 test('an item that already has a file in the plans directory keeps that file, whatever it is called', () => {
   const plan = planFanOut({ cases: cases(), only: ['1', '0'], notes: new Map(), plansDirectory: '/p', existing: new Set(['01.json']), fileOfItem: new Map([['doc:c-1', '01.json']]) });
-  assert.deepEqual(plan.planned.map((value) => [value.index, value.file, value.path, value.exists]), [['00', planFileName('doc:c-0'), `/p/${planFileName('doc:c-0')}`, false], ['01', '01.json', '/p/01.json', true]]);
+  assert.deepEqual(plan.planned.map((value) => [value.index, value.file, value.path, value.exists]), [['00', planFileName('doc:c-0'), join('/p', planFileName('doc:c-0')), false], ['01', '01.json', join('/p', '01.json'), true]]);
 });
 
 test('only picks cases by index number, notes go to the writer of their index, and a mistaken index or note stops the call before anything starts', () => {
@@ -86,7 +87,7 @@ test('a writer is told the case, the three directories, the file to write and it
   const [first, second] = plan.planned.map((value) => writerMessage(value, where)) as [string, string];
   assert.equal(first.split('\n')[0], '脚本编写 00：第一条', 'the first line names the case: Circle titles the subagent session from the start of the text');
   for (const text of [first, second]) {
-    assert.ok(text.includes('/work/run') && text.includes('/skills/case-compile') && text.includes('/work/plans/'));
+    assert.ok(text.includes(where.runDirectory) && text.includes(where.skillDirectory) && text.includes(join('/work/plans', '')));
     assert.ok(text.includes('只写这一个文件'));
   }
   assert.ok(first.endsWith('## 编写简报\n\n# 编写简报 00\n合成简报零\n'));

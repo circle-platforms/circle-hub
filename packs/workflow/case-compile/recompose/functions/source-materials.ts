@@ -33,7 +33,7 @@ export function sourceMaterialNames(bindings: readonly Record<string, unknown>[]
     const slot = typeof binding.slot === 'string' ? binding.slot : 'source';
     const ordinal = counts.get(slot) ?? 0;
     counts.set(slot, ordinal + 1);
-    const name = join('sources', sourceFileName(slot, binding.media_type, ordinal));
+    const name = `sources/${sourceFileName(slot, binding.media_type, ordinal)}`;
     objects.set(digest, name);
     return name;
   });

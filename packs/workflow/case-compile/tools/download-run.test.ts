@@ -410,7 +410,12 @@ test('a reworked round whose compile fetched no history asks for none and says s
   assert.equal(reworked.code, 0, reworked.stderr);
   const report = JSON.parse(reworked.stdout).history;
   assert.deepEqual([report.status, report.runs, report.downloaded], ['unavailable_from_hub', 0, 0]);
-  assert.match(report.reason, /这次编译开始时没有取到上机历史（history\/history\.json 不存在），返工新开的运行不再向 Hub 取/);
+  assert.ok(
+    report.reason.includes(
+      `这次编译开始时没有取到上机历史（${join('history', 'history.json')} 不存在），返工新开的运行不再向 Hub 取`,
+    ),
+    report.reason,
+  );
   assert.equal(JSON.parse(await readFile(join(workdir, 'rework', 'round-2', 'plan-run', 'history.json'), 'utf8')).status, 'unavailable');
   assert.deepEqual(h.paths.filter((path) => path.includes('/history') || path.endsWith('/jobs')), [], 'the Hub is not asked');
   await assert.rejects(readdir(join(workdir, 'history')));

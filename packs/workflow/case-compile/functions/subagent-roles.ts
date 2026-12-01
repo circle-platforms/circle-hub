@@ -1,6 +1,7 @@
 import { ATTRIBUTION, labelOf } from './generated/vocabulary.ts';
 import { FAILURE_ATTRIBUTOR_ROLE } from './generated/skills/failure-attribution/attribution/index.ts';
 import { FIDELITY_AUDITOR_ROLE } from './generated/skills/case-fidelity/fidelity-audit/index.ts';
+import { dirname, join } from 'node:path';
 import { CallFailure } from './text.ts';
 import { renderPrerequisiteLines, renderPriorDeviceHistoryLines, renderBedFactsLines, renderSupplementaryDisclosureLines, type CompileBriefV1 } from './authoring-brief.ts';
 import {
@@ -127,7 +128,7 @@ export const SUBAGENT_ROLES: readonly SubagentRoleSpec[] = [
       hasGrep: true,
       hasExecute: true,
       executeRule:
-        '`execute` 唯一允许形式：按本次任务文件「本次执行」一节给出的单行单引号命令执行，只有两种：`check-record.ts --file` 自检，和 `command-tools` 的 `cmd-lookup.ts` 查询（`--param`/`--heads`/`--check` 查命令写法与校验）（选项与值空格隔开，禁止 `=`/`"`/`\\`）；严禁通过 `execute` 运行 `ls`/`cat`/`wc`/`grep`/`find`/`mkdir`/`cp`/`mv`/`rm`/`python3`/`node -e`、`task-brief.ts` 或其它脚本。',
+        '`execute` 唯一允许形式：按本次任务文件「本次执行」一节给出的单行命令执行，只有两种：`check-record.ts --file` 自检，和 `command-tools` 的 `cmd-lookup.ts` 查询（`--param`/`--heads`/`--check` 查命令写法与校验）（选项与值空格隔开，禁止 `=`/`"`/`\\`）；严禁通过 `execute` 运行 `ls`/`cat`/`wc`/`grep`/`find`/`mkdir`/`cp`/`mv`/`rm`/`python3`/`node -e`、`task-brief.ts` 或其它脚本。',
     })}
 2. 不接触 Hub、令牌与测试环境：不调用任何 Hub 工具、\`test-bed\`、\`question\` 或交付工具，不读取或写入令牌，也不预订或释放测试环境。不询问使用者，也不把问题留给主代理去问：定不了的按「内容铁律」第 4 条自行决定，写入本条结果的 \`preconditions\` / \`open_issues\`。
 3. 形状参照：输出 JSON **只写精简格式**（参照主技能 \`recompose/SKILL.md\` 与本次任务文件「技能目录与参考文件路径」给出的 \`tables/recompose-format.json\` 路径），顶层仅允许 \`item\`、\`method\`（必填 \`{"kind":"declared|recomposed|missing","text":"怎么验证","sources":["<引用>"],"basis":"为什么这样验证"}\`）及可选 \`slots\`/\`preconditions\`/\`adapted\`/\`parameter_bindings\`/\`postconditions\`/\`open_issues\`；**严禁写**完整记录结构的 \`schema\`/\`test_case_identifier\`/\`test_objective\`/\`traceability\`/\`test_inputs\`/\`expected_results\`/\`handling\`（\`submit-records.ts\` 会自动补齐外层结构），严格写到任务指定的路径。
@@ -175,7 +176,7 @@ export const SUBAGENT_ROLES: readonly SubagentRoleSpec[] = [
       hasGrep: false,
       hasExecute: true,
       executeRule:
-        '`execute` 唯一允许形式：按本次任务文件「本次执行」一节给出的单行单引号命令执行，只有三类：`check-plan.ts --file` 自检、`command-tools` 的 `cmd-lookup.ts` 查询（`--param`/`--heads`/`--check` 查命令写法与校验）和 `contract-lookup.ts` 查询（`--method`/`--methods`/`--block` 查执行器规则与块字段）（选项与值空格隔开，禁止 `=`/`"`/`\\`）；严禁通过 `execute` 运行 `ls`/`cat`/`wc`/`grep`/`find`/`mkdir`/`cp`/`mv`/`rm`/`python3`/`node -e` 或 `task-brief.ts`。',
+        '`execute` 唯一允许形式：按本次任务文件「本次执行」一节给出的单行命令执行，只有三类：`check-plan.ts --file` 自检、`command-tools` 的 `cmd-lookup.ts` 查询（`--param`/`--heads`/`--check` 查命令写法与校验）和 `contract-lookup.ts` 查询（`--method`/`--methods`/`--block` 查执行器规则与块字段）（选项与值空格隔开，禁止 `=`/`"`/`\\`）；严禁通过 `execute` 运行 `ls`/`cat`/`wc`/`grep`/`find`/`mkdir`/`cp`/`mv`/`rm`/`python3`/`node -e` 或 `task-brief.ts`。',
     })}
 4. 不碰令牌、不调 Hub、不调 \`test-bed\`；子代理不问使用者：定不了的问题或资料缺口按规则写进计划的 \`unmet\`/\`missing\`，在最终回复写给主代理的报告。
 
@@ -300,7 +301,15 @@ export function renderTaskBrief(input: TaskBriefInput): string {
     throw new CallFailure('invalid_parameters', `参数无效：第 ${round} 轮 ${role.stageLabel} 缺少上一轮计划、设备返还或机械规则/失败分析历史，禁止无历史重派。请补充 --prior-plans、--prior-returns 或 --prior-answers 后重调`, "请核对角色输入、盲审隔离与当前轮次历史，再重新生成任务文件");
   }
 
-  const quote = (value: string) => { if (/[\r\n']/.test(value)) throw new CallFailure('invalid_parameters', '参数无效：自检路径含换行或单引号，不能生成守卫允许的命令', "请核对角色输入、盲审隔离与当前轮次历史，再重新生成任务文件"); return `'${value}'`; };
+  const quote = (value: string) => {
+    const portable = value.replaceAll('\\', '/');
+    if (process.platform === 'win32') {
+      if (/["\r\n]/.test(portable)) throw new CallFailure('invalid_parameters', '参数无效：自检路径含换行或引号，不能生成守卫允许的命令', "请核对角色输入、盲审隔离与当前轮次历史，再重新生成任务文件");
+      return `"${portable}"`;
+    }
+    if (/[\r\n']/.test(portable)) throw new CallFailure('invalid_parameters', '参数无效：自检路径含换行或单引号，不能生成守卫允许的命令', "请核对角色输入、盲审隔离与当前轮次历史，再重新生成任务文件");
+    return `'${portable}'`;
+  };
   const resolvedReferences =
     input.resolvedReferences ??
     role.referenceFiles.map((ref) => ({
@@ -308,7 +317,7 @@ export function renderTaskBrief(input: TaskBriefInput): string {
       relPath: ref.relPath,
       fullPath: resolveSkillReferencePath(skillDir, ref.relPath),
     }));
-  const siblingDir = (skill: string): string => `${(skillDir.endsWith('/') ? skillDir.slice(0, -1) : skillDir).replace(/\/[^/]+$/, '')}/${skill}`;
+  const siblingDir = (skill: string): string => join(dirname(skillDir.replace(/[\\/]+$/, '')), skill);
   const checkPlanRef = resolvedReferences.find((ref) => ref.relPath === 'tools/check-plan.ts');
   const checkSkillDir = role.localCheck?.skill ? siblingDir(role.localCheck.skill) : skillDir;
   const checkScriptPath = checkPlanRef?.fullPath ?? (role.localCheck ? resolveSkillReferencePath(checkSkillDir, `tools/${role.localCheck.script}`) : null);

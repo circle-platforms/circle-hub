@@ -12,7 +12,7 @@ import { coreModel } from '../testing/workbook-model.ts';
 import { generationFixture } from '../testing/workbook.ts';
 import { GENERATOR, generateWorkbook } from '../functions/generate.ts';
 import type { CallTool, ToolAnswer } from './open-compile.ts';
-import { MERGE_STATE_SCHEMA, SUBMIT_SECONDS, main, openMerge, unsatisfied, type OpenMergeDeps } from './open-merge.ts';
+import { MERGE_STATE_SCHEMA, SUBMIT_SECONDS, main, openMerge, openMergeStep, unsatisfied, type OpenMergeDeps } from './open-merge.ts';
 
 const PLAN = 'run_01planplanplanplanplan00', RECOMPOSE = 'run_01recomposerecompose00', MERGE = 'run_01mergemergemergemerge0';
 const WORKBOOK = Buffer.from(generateWorkbook(generationFixture())), DIGEST = createHash('sha256').update(WORKBOOK).digest('hex');
@@ -29,7 +29,7 @@ async function world(openExtra: Record<string, unknown> = {}) {
   return dir;
 }
 const ids = ['990000000000000001', '990000000000000002', '990000000000000009'];
-function makeDeps(answers: { plan: string; merge: string }, parameters: Record<string, unknown> = { exclude: [ids[2]] }, references = false) {
+function makeDeps(answers: { plan: string; merge: string }, parameters: Record<string, unknown> = { exclude: [ids[2]] }, references = false, lateResult?: string, sourceResult?: string) {
   const calls: Array<{ fn: string; run?: string; timeoutSec?: number }> = [];
   let n = 0;
   const deps: OpenMergeDeps = {
@@ -49,8 +49,10 @@ function makeDeps(answers: { plan: string; merge: string }, parameters: Record<s
         { slot: 'inventory', reference: 'src:' + '3'.repeat(64), external: 'doc:doc:bed-topology@' + '3'.repeat(64) },
         { slot: 'profile', reference: 'src:' + '4'.repeat(64), external: 'doc:doc:runtime-profile@' + '4'.repeat(64) },
         { slot: 'recomposition_run', reference: 'rec:' + 'a'.repeat(64) },
+        ...(sourceResult ? [{ slot: 'recomposition_result', reference: sourceResult }] : []),
       ].map((source) => references ? { slot: source.slot, reference: source.reference } : source) }));
       await writeFile(join(input.out, 'result.json'), '{}'); await writeFile(join(input.out, 'submission.json'), '{}');
+      if (lateResult) await writeFile(join(input.out, 'late.json'), JSON.stringify({ schema: 'run-late@1', run: PLAN, resolved_at: '2026-01-01T00:00:00.000Z', late: { inputs: [{ slot: 'recomposition_result', run: RECOMPOSE, reference: lateResult }], refresh: null }, items: [] }));
       return { run: input.run, files: {} };
     },
     generateWorkbook: async (input) => {
@@ -61,7 +63,7 @@ function makeDeps(answers: { plan: string; merge: string }, parameters: Record<s
   };
   return { deps, calls };
 }
-function hub(answers: Partial<Record<string, ToolAnswer>>, planItems = ['900001:1', '900001:2']) {
+function hub(answers: Partial<Record<string, ToolAnswer>>, planItems = ['900001:1', '900001:2'], lateResult?: string) {
   const calls: Array<{ name: string; args: Record<string, unknown> }> = [];
   const delivered = planItems.map((item) => ({ item, requirements: [
     { requirement: 'plan', status: 'satisfied', claims: [{ statement: { data: generationFixture().slots } }] },
@@ -79,7 +81,13 @@ function hub(answers: Partial<Record<string, ToolAnswer>>, planItems = ['900001:
     const answer = answers[name];
     assert.ok(answer, `unexpected call ${name}`);
     if (name === 'start_run') {
-      const items = project(args);
+      const inputs = args.inputs;
+      let request = args;
+      if (lateResult) {
+        assert.ok(inputs !== null && typeof inputs === 'object' && !Array.isArray(inputs));
+        request = { ...args, inputs: { ...inputs, recomposition_result: { run: RECOMPOSE } } };
+      }
+      const items = project(request);
       assert.deepEqual(items.map((item) => item.id), planItems);
       if (!answer.failed) return said({ ...answer.envelope, run: { run: MERGE, items } });
     }
@@ -132,6 +140,31 @@ test('segmented merge executes one bounded step per call using AIP-151 LRO and m
 
   const idempotent = await step(dir, h.connect, d.deps);
   assert.deepEqual([idempotent.code, idempotent.json.done, idempotent.json.metadata.resumed, d.calls.length], [0, true, true, 4]);
+});
+
+test('merge keeps the late-bound recomposition result used by the plan', async () => {
+  const dir = await world(), reference = 'rec:' + 'd'.repeat(64);
+  const d = makeDeps({ plan: answerOf(ROWS('pending')), merge: answerOf(ROWS('satisfied')) }, undefined, false, reference);
+  const h = hub({ upload_file: UPLOADED, start_run: STARTED }, undefined, reference);
+  assert.equal((await step(dir, h.connect, d.deps)).code, 0);
+  assert.equal((await step(dir, h.connect, d.deps)).code, 0);
+  const third = await openMergeStep(h.connect(), { hub: 'http://127.0.0.1:9/mcp', origin: 'http://127.0.0.1:9', open: JSON.parse(await readFile(join(dir, 'open-compile.json'), 'utf8')), openFile: 'open-compile.json', plans: join(dir, 'plans'), model: 'synthetic-model', out: join(dir, 'merge'), token: 'synthetic-token-1234' }, d.deps);
+  assert.equal(third.done, false);
+  assert.equal((await step(dir, h.connect, d.deps)).code, 0);
+  const start = h.calls[1]!.args as { inputs: Record<string, unknown> };
+  assert.deepEqual(start.inputs.recomposition_result, { reference });
+});
+
+test('merge uses the frozen recomposition result when there is no late file', async () => {
+  const dir = await world(), reference = 'rec:' + 'd'.repeat(64);
+  const d = makeDeps({ plan: answerOf(ROWS('pending')), merge: answerOf(ROWS('satisfied')) }, undefined, false, undefined, reference);
+  const h = hub({ upload_file: UPLOADED, start_run: STARTED }, undefined, reference);
+  assert.equal((await step(dir, h.connect, d.deps)).code, 0);
+  assert.equal((await step(dir, h.connect, d.deps)).code, 0);
+  const third = await openMergeStep(h.connect(), { hub: 'http://127.0.0.1:9/mcp', origin: 'http://127.0.0.1:9', open: JSON.parse(await readFile(join(dir, 'open-compile.json'), 'utf8')), openFile: 'open-compile.json', plans: join(dir, 'plans'), model: 'synthetic-model', out: join(dir, 'merge'), token: 'synthetic-token-1234' }, d.deps);
+  assert.equal(third.done, false);
+  const start = h.calls[1]!.args as { inputs: Record<string, unknown> };
+  assert.deepEqual(start.inputs.recomposition_result, { reference });
 });
 
 test('crashed start_merge_run resumption never re-opens a second merge_run on Hub', async () => {

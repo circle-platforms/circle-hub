@@ -50,8 +50,8 @@
     },
     {
       "path": "functions/modules/jev-client/files.ts",
-      "sha256": "ce8234a2d13eb431d95eb56b289df2b2848f50939c5e6e1792e7d66f2e58f3b9",
-      "size": 1545
+      "sha256": "6465f296fd0e5753efd37dcfe109994c22887f1bf46f2ee7a339ca24855f0659",
+      "size": 2095
     },
     {
       "path": "functions/modules/jev-client/index.ts",

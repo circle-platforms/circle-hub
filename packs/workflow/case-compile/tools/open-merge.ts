@@ -10,6 +10,7 @@ import { fetchRunToDir } from '../functions/fetch-run.ts';
 import { generateWorkbookFile } from '../functions/generate-workbook.ts';
 import { ExitFailure, SYSEXITS, clientErrorExitCode, type SysExitCode } from '../functions/sysexits.ts';
 import { isRecord, parseCliOptions } from '../functions/text.ts';
+import { readLateFile } from '../functions/late.ts';
 import { envelopeOf, hubTools, readStdinLines, refusalWords, type CallTool, type ToolAnswer } from './open-compile.ts';
 import { submitPlansDir } from './submit-plans.ts';
 
@@ -165,6 +166,9 @@ export async function openMergeStep(
     if (state.merge_run) return saveOp({ ...state, step: 'submit_merge' }, 'start_merge_run', 'submit_merge', { merge_run: state.merge_run, workbook: state.workbook, xlsx: state.xlsx, resumed: true });
     const frozen = JSON.parse(await readFile(join(options.out, 'plan-run', 'run.json'), 'utf8')) as Record<string, unknown>;
     const sources = Array.isArray(frozen.sources) ? frozen.sources.filter(isRecord) : [];
+    const lateResult = readLateFile(join(options.out, 'plan-run'), planRun)?.late.inputs.find((row) => row.slot === 'recomposition_result' && row.run === recomposeRun && row.reference !== undefined);
+    const sourceResult = sources.find((row) => row.slot === 'recomposition_result' && row.reference !== undefined);
+    const boundResult = lateResult?.reference ?? sourceResult?.reference;
     const record = sources.find((row) => row.slot === 'recomposition_run');
     if (typeof record?.reference !== 'string') throw new MergeRefused('脚本编写运行没有绑定用例重组运行的记录，开不了脚本合并运行');
     if (!state.workbook) throw new MergeRefused('合并状态缺少已上传的工作簿引用');
@@ -173,7 +177,7 @@ export async function openMergeStep(
       parameters: { ...(isRecord(frozen.parameters) ? frozen.parameters : {}), plan_run: planRun, ...(resolvedBatch.batch ? { batch: resolvedBatch.batch } : {}) },
       inputs: {
         subject: inputOf(sources, 'subject'), contract: inputOf(sources, 'contract'), inventory: inputOf(sources, 'inventory'), profile: inputOf(sources, 'profile'),
-        recomposition_run: { reference: record.reference }, recomposition_result: { run: recomposeRun }, plan_result: { run: planRun }, workbook: { reference: state.workbook },
+        recomposition_run: { reference: record.reference }, recomposition_result: boundResult ? { reference: boundResult } : { run: recomposeRun }, plan_result: { run: planRun }, workbook: { reference: state.workbook },
       },
     });
     const mergeRun = runOf(started);

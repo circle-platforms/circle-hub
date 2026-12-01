@@ -76,7 +76,7 @@ test('check-record supports --help and accepts valid single lite record and dire
   });
 });
 
-test('check-record rejects bad UTF-8, broken JSON, full schema misuse, missing item/method, duplicate item, incomplete run, and symlinks', async () => {
+test('check-record rejects bad UTF-8, broken JSON, full schema misuse, missing item/method, duplicate item, incomplete run, and symlinks', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'rc-check-bad-'));
   try {
     const badUtf8 = join(root, 'bad-utf8.json');
@@ -146,7 +146,15 @@ test('check-record rejects bad UTF-8, broken JSON, full schema misuse, missing i
     assert.match(rMissing.err, /^不存在：/);
 
     const linkPath = join(root, 'link.json');
-    await symlink(noItem, linkPath);
+    try {
+      await symlink(noItem, linkPath);
+    } catch (error) {
+      if (process.platform === 'win32' && (error as NodeJS.ErrnoException).code === 'EPERM') {
+        t.skip('creating a file symlink needs Windows Developer Mode or elevation');
+        return;
+      }
+      throw error;
+    }
     const rLink = await runCli(['--file', linkPath]);
     assert.equal(rLink.code, 1);
     assert.match(rLink.err, /^参数无效：.*符号链接/);
@@ -279,7 +287,7 @@ test('--run is the run directory: its run.json file, a missing directory and a l
     await writeFile(join(recDir, '01.json'), JSON.stringify(lite(frozen.items[0])), 'utf8');
     const runDir = join(root, 'recompose-run');
     await writeFrozenRun(runDir, frozen);
-    await symlink(runDir, join(root, 'link-run'));
+    await symlink(runDir, join(root, 'link-run'), process.platform === 'win32' ? 'junction' : undefined);
     const form = "合法写法：--run '<运行目录>'（放 run.json 的目录，不是 run.json 文件）。";
     for (const [value, fact] of [[join(runDir, 'run.json'), /^参数无效：--run 路径 .*run\.json 必须是普通目录/], [join(root, 'nothing'), /^不存在：找不到 --run 运行目录 /], [join(root, 'link-run'), /^参数无效：--run 路径 .*link-run 必须是普通目录/]] as const) {
       const refused = await runCli(['--file', recDir, '--run', value]);

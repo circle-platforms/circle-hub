@@ -52,7 +52,7 @@ test('the local tool writes only a private new file and never prints the origina
     await writeFile(located,JSON.stringify([{ordinal:1,item:'d:case',quotes:[quote]}]));await writeFile(choices,JSON.stringify([choice]));await writeFile(id,JSON.stringify(identity));
     const staged=join(dir,'pack');await stagePack(staged);const tool=join(staged,'tools/prepare-claims.ts');
     const invoke=()=>spawnSync(process.execPath,[tool,'--located',located,'--choices',choices,'--identity',id,'--out',out],{encoding:'utf8'});
-    const first=invoke();assert.equal(first.status,0,first.stderr);assert.ok(!first.stdout.includes(quote.text));assert.equal((await stat(out)).mode&0o777,0o600);
+    const first=invoke();assert.equal(first.status,0,first.stderr);assert.ok(!first.stdout.includes(quote.text));if(process.platform!=='win32')assert.equal((await stat(out)).mode&0o777,0o600);
     const saved=await readFile(out,'utf8');assert.equal(JSON.parse(saved)[0].data.quote.text,quote.text);
     assert.notEqual(invoke().status,0);assert.equal(await readFile(out,'utf8'),saved);
     await writeFile(located,JSON.stringify([{ordinal:1,item:'d:case',quotes:[quote,quote]}]));

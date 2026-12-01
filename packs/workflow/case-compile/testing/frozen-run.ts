@@ -59,7 +59,7 @@ export async function writeSources(directory:string,sources:unknown,objects:Reco
    if(!file){
     const slot=typeof row.slot==='string'?row.slot:'source';
     const ordinal=counts.get(slot)??0;counts.set(slot,ordinal+1);
-    file=join('sources',sourceFileName(slot,'application/json',ordinal));
+    file=`sources/${sourceFileName(slot,'application/json',ordinal)}`;
     await writeFile(join(directory,file),JSON.stringify(objects[sha]));
     seen.set(sha,file);
    }

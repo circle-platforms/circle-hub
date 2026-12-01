@@ -18,8 +18,8 @@
     },
     {
       "path": "functions/modules/hub-client/index.ts",
-      "sha256": "bcc0a10bd3012c2f73981dc6a385b09bbb2e12d216d079df024aec4de8e75c86",
-      "size": 37246
+      "sha256": "251d59ff37039f5a3fce71a2c873b0bd644cde433cfe86aa3fcaa438877c7c1b",
+      "size": 37242
     },
     {
       "path": "functions/modules/hub-client/vocabulary.ts",

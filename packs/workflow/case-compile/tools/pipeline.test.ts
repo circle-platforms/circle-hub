@@ -156,14 +156,14 @@ test('before a case is written the booked device is asked, without waiting, for 
   assert.deepEqual(step.actions.map((a) => a.label), ['编写 00']);
   assert.equal(w.calls.some((c) => c.tool === 'case-compile/device-read.ts'), false, 'no read is waited for: the dispatch is not held');
   assert.deepEqual(w.started.map((s) => [s.tool, s.args, s.stdin]), ['show widget name', 'show widget size'].map((line) => ['case-compile/device-read.ts', ['--hub', 'http://127.0.0.1:9/mcp', '--booking', 'run_01bookingbookingbooking0', '--inventory', 'doc:doc:selected-inventory', '--device', 'dev0', '--line', line, '--out', join('device-reads', line.replaceAll(' ', '-') + '.txt'), '--bed', 'bed-a'], 'synthetic-token-1234\n']), 'the command with only optional parameters is asked for as its words alone; the token goes on standard input');
-  assert.match(w.noteOf()!, /供参考：设备 dev0 对本条简报里这些只读命令的输出，“show widget name”读到后在 device-reads\/show-widget-name\.txt，“show widget size”读到后在 device-reads\/show-widget-size\.txt；刚发出读取的，稍后没有这个文件就是没读成。/);
+  assert.match(w.noteOf()!, /供参考：设备 dev0 对本条简报里这些只读命令的输出，“show widget name”读到后在 device-reads[\\/]show-widget-name\.txt，“show widget size”读到后在 device-reads[\\/]show-widget-size\.txt；刚发出读取的，稍后没有这个文件就是没读成。/);
   await mkdir(join('cases', '00', 'plan'), { recursive: true }); await writeFile(join('cases', '00', 'plan', '00.json'), '{}');
   const later = await w.again({ ...gates(w.run), start: w.start });
   assert.equal(w.started.length, 2, 'each line is asked for once a compile');
-  assert.match(later!, /“show widget name”在 device-reads\/show-widget-name\.txt（2 行），“show widget size”读到后在 device-reads\/show-widget-size\.txt；/);
+  assert.match(later!, /“show widget name”在 device-reads[\\/]show-widget-name\.txt（2 行），“show widget size”读到后在 device-reads[\\/]show-widget-size\.txt；/);
   w.state.device_reads!.asked['show widget size'] = Date.now() - 200_000;
   const last = await w.again({ run: w.run });
-  assert.match(last!, /“show widget name”在 device-reads\/show-widget-name\.txt（2 行）。读的时候/);
+  assert.match(last!, /“show widget name”在 device-reads[\\/]show-widget-name\.txt（2 行）。读的时候/);
   assert.doesNotMatch(last!, /show widget size/);
 });
 test('a test bed that offers no read is not asked again once three lines had their time with no output, and a start that breaks never stops the dispatch', async () => {
@@ -372,7 +372,7 @@ test('a completed writer that wrote no plan is replaced with the missing path in
   const ended = await next(state, '编写 00', gates(t.run));
   assert.deepEqual([ended.actions.map((a) => a.label), c.attempts.write], [['编写 00'], 2]);
   const note = t.calls.filter((x) => x.tool === 'case-compile/task-brief.ts').at(-1)!.args;
-  assert.match(note[note.indexOf('--note') + 1]!, /没有写出 cases\/00\/plan\/00\.json/);
+  assert.match(note[note.indexOf('--note') + 1]!, /没有写出 cases[\\/]00[\\/]plan[\\/]00\.json/);
 });
 
 test('a gate Plumb cannot serve wakes the backend, runs once more, and then waits without an attempt until a later next finds Plumb back', async () => {
@@ -445,7 +445,7 @@ test('a judgment Plumb holds for review goes to the blind auditor once; one Plum
   const second = await next(state, '编写 00', gates(t.run));
   assert.deepEqual([second.actions.map((a) => [a.label, a.subagent_type]), c.attempts.write], [[['审计 00', 'case-fidelity:fidelity-auditor']], 1], 'a second opinion, not another writer');
   assert.deepEqual(readdirSync(audit).sort(), ['00.aaaa1111.brief.json', '00.aaaa1111.plumb-review.json'], 'the Plumb judgment is kept beside the brief');
-  assert.match(c.review![0]!, /^场景保真：第 1 版计划里有 Plumb 拿不准、标为“待人工复核”的步骤；本次无人值守，改由独立盲审给出结论（Plumb 的原判断保存在 cases\/00\/audit\/[^）]+\.plumb-review\.json）$/);
+  assert.match(c.review![0]!, /^场景保真：第 1 版计划里有 Plumb 拿不准、标为“待人工复核”的步骤；本次无人值守，改由独立盲审给出结论（Plumb 的原判断保存在 cases[\\/]00[\\/]audit[\\/][^）]+\.plumb-review\.json）$/);
   await writeFile(join(audit, '00.aaaa1111.verdict.json'), JSON.stringify({ steps: [{ n: 'a2', verdict: 'changed', step_indices: [1], rationale: '合成：盲审也判改变' }] }));
   const back = await next(state, '审计 00', gates(t.run));
   assert.deepEqual([back.actions.map((a) => a.label), c.attempts.write], [['编写 00'], 2]);
@@ -532,7 +532,7 @@ test('a device round is reworked by code: a new plan run, what passed carried, w
   const step = await rework(state, OPENED, 'returns-1', 'notes', gates(t.run));
   assert.deepEqual([step.round, step.carried, step.reworked, step.actions.map((a) => a.label)], [2, ['00', '02'], ['01'], ['编写 01']], 'the case that ended the run is written again; the one never reached is carried, its plan was not shown wrong');
   assert.deepEqual([state.plan_run, state.plan_dir, state.plan_history], [NEXT_PLAN, join('rework-2', 'plan-run'), [{ run: OPEN.plan_run, dir: 'plan-run' }]]);
-  assert.match(step.message, /^第 2 轮返工：新开脚本编写运行 run_01planplanplanplanplan01（rework-2\/open-compile\.json），2 条通过的已结转，1 条没通过的带着上一轮计划和设备回传重新派编写。待派 1 个子代理/);
+  assert.match(step.message, /^第 2 轮返工：新开脚本编写运行 run_01planplanplanplanplan01（rework-2[\\/]open-compile\.json），2 条通过的已结转，1 条没通过的带着上一轮计划和设备回传重新派编写。待派 1 个子代理/);
   assert.equal(state.open, join('rework-2', 'open-compile.json'));
   const downloaded = t.calls.filter((c) => c.tool === 'case-compile/download-run.ts');
   assert.deepEqual(downloaded.map((c) => c.args.slice(c.args.indexOf('--run'))), [['--run', NEXT_PLAN, '--out', join('rework-2', 'plan-run'), '--history-reuse', 'history']]);
@@ -659,7 +659,7 @@ test('a round with no failure but incomplete reports opens the delivery volume w
   const [a, b, c] = state.cases.map((row) => row.autoid);
   const step = await rework(state, OPENED, 'returns-1', undefined, gates(t.run));
   assert.deepEqual([step.reworked, step.carried, step.actions.length, state.volume, state.plan_run], [[], ['00'], 0, { n: 1 }, NEXT_PLAN]);
-  assert.match(step.message, /^第 1 次交付卷：2 条不进卷（01、02），1 条已原样结转到新开的脚本编写运行 run_01planplanplanplanplan01（deliver-1\/open-compile\.json）。就绪 1 条，不进卷 2 条$/);
+  assert.match(step.message, /^第 1 次交付卷：2 条不进卷（01、02），1 条已原样结转到新开的脚本编写运行 run_01planplanplanplanplan01（deliver-1[\\/]open-compile\.json）。就绪 1 条，不进卷 2 条$/);
   assert.deepEqual(state.cases.map((row) => [row.stage, row.excluded]), [['ready', undefined], ['excluded', '上机第 1 轮的报告不完整、没有结论（判定 inconc）'], ['excluded', '上机第 1 轮的报告不完整、没有结论（判定 none）']]);
   const opened = t.calls.find((call) => call.tool === 'case-compile/open-compile.ts')!.args;
   assert.equal(opened[opened.indexOf('--exclude') + 1], [b, c].join(','), 'the cases without a verdict are left out of the new run');
@@ -689,7 +689,7 @@ test('a case that stops again after its one retry leaves this compile: reopen op
   assert.match(told.message, /停下 1 条（1 条已重试）$/);
   await assert.rejects(retry(state, '01', '模型决定：再来', gates(run)), /01 在这次脚本编写运行里 retry 过一次又停下，不再 retry/);
   const step = await reopen(state, OPENED, undefined, gates(run));
-  assert.match(step.message, /^新开脚本编写运行 run_01planplanplanplanplan01（reopen-1\/open-compile\.json）：2 条就绪的计划已原样结转；retry 后又停下的 1 条不进这次编译（01）。就绪 2 条，不进卷 1 条$/);
+  assert.match(step.message, /^新开脚本编写运行 run_01planplanplanplanplan01（reopen-1[\\/]open-compile\.json）：2 条就绪的计划已原样结转；retry 后又停下的 1 条不进这次编译（01）。就绪 2 条，不进卷 1 条$/);
   assert.deepEqual([state.plan_run, state.open, s.stage, s.excluded], [NEXT_PLAN, join('reopen-1', 'open-compile.json'), 'excluded', 'retry 后仍停下：脚本编写 5 次仍未通过：合成第二次']);
   const opened = t.calls.find((call) => call.tool === 'case-compile/open-compile.ts')!.args;
   assert.equal(opened[opened.indexOf('--exclude') + 1], b);
@@ -720,7 +720,7 @@ test('a merge the Hub refuses in the merge run is reopened by code: a new plan r
   assert.equal(t.calls.length, 0, 'nothing is opened before the state allows it');
   const step = await reopen(state, OPENED, 'refused.json', gates(t.run));
   assert.deepEqual([step.actions.map((x) => x.label), state.plan_run, state.open, state.cases.map((row) => row.stage)], [['编写 01'], NEXT_PLAN, join('reopen-1', 'open-compile.json'), ['ready', 'writing', 'ready']]);
-  assert.match(step.message, /^新开脚本编写运行 run_01planplanplanplanplan01（reopen-1\/open-compile\.json）：2 条就绪的计划已原样结转，1 条带着 Hub 的原话重新派编写。待派 1 个子代理/);
+  assert.match(step.message, /^新开脚本编写运行 run_01planplanplanplanplan01（reopen-1[\\/]open-compile\.json）：2 条就绪的计划已原样结转，1 条带着 Hub 的原话重新派编写。待派 1 个子代理/);
   const opened = t.calls.find((call) => call.tool === 'case-compile/open-compile.ts')!.args;
   assert.equal(opened.includes('--exclude'), false);
   const carry = t.calls.find((call) => call.tool === 'case-compile/carry-plans.ts')!.args;
@@ -741,7 +741,7 @@ test('a case that used its last round leaves the delivery volume, which is opene
   assert.deepEqual(state.cases.map((row) => [row.stage, row.excluded]), [['ready', undefined], ['excluded', '上机 3 轮仍未通过（最后一轮判定 fail）'], ['ready', undefined]]);
   assert.deepEqual([state.volume, state.plan_run, state.plan_dir, state.cases.map((row) => row.device_rounds ?? 0)], [{ n: 1 }, NEXT_PLAN, join('deliver-1', 'plan-run'), [1, 3, 1]]);
   assert.equal(state.open, join('deliver-1', 'open-compile.json'));
-  assert.match(ended.message, /^第 1 次交付卷：1 条不进卷（01），2 条已原样结转到新开的脚本编写运行 run_01planplanplanplanplan01（deliver-1\/open-compile\.json）。就绪 2 条，不进卷 1 条$/);
+  assert.match(ended.message, /^第 1 次交付卷：1 条不进卷（01），2 条已原样结转到新开的脚本编写运行 run_01planplanplanplanplan01（deliver-1[\\/]open-compile\.json）。就绪 2 条，不进卷 1 条$/);
   assert.deepEqual(ended.excluded, [{ label: `01 ${b}`, reason: '上机 3 轮仍未通过（最后一轮判定 fail）' }]);
   const opened = t.calls.find((call) => call.tool === 'case-compile/open-compile.ts')!.args;
   assert.deepEqual(opened.slice(opened.indexOf('--exclude'), opened.indexOf('--exclude') + 2), ['--exclude', b], 'the new plan run is opened without the case that did not pass');
@@ -769,7 +769,7 @@ test('a delivery volume in which a case fails is opened once more without it; a 
   await rework(state, OPENED, 'returns-1', undefined, gates(t.run));
   await returned('returns-2', [{ item: a, verdict: 'pass' }, { item: c, verdict: 'fail' }]);
   const second = await rework(state, { ...OPENED, plan_run: NEXT_PLAN }, 'returns-2', undefined, gates(t.run));
-  assert.match(second.message, /^第 2 次交付卷：1 条不进卷（02），1 条已原样结转到新开的脚本编写运行 run_01planplanplanplanplan02（deliver-2\/open-compile\.json）/);
+  assert.match(second.message, /^第 2 次交付卷：1 条不进卷（02），1 条已原样结转到新开的脚本编写运行 run_01planplanplanplanplan02（deliver-2[\\/]open-compile\.json）/);
   assert.deepEqual(state.cases.map((row) => [row.stage, row.excluded]), [['ready', undefined], ['excluded', '上机 3 轮仍未通过（最后一轮判定 fail）'], ['excluded', '交付卷第 1 次上机没有通过（判定 fail）']]);
   assert.deepEqual([state.volume, state.plan_run, state.cases.map((row) => row.device_rounds ?? 0)], [{ n: 2 }, 'run_01planplanplanplanplan02', [1, 3, 1]], 'a volume verification is no writing round');
   const opened = t.calls.filter((call) => call.tool === 'case-compile/open-compile.ts').at(-1)!.args;
@@ -1084,7 +1084,7 @@ test('judge model: a case that stops again leaves this compile through reopen, w
   const b = state.cases[1]!;
   b.stage = 'stopped'; b.attempts = { recompose: 1, write: 5 }; b.stopped = '脚本编写 5 次仍未通过：合成原因'; b.retried = OPEN.plan_run;
   const step = await reopen(state, { ...OPENED, judge: 'model' }, undefined, withoutPlumb(t.run));
-  assert.match(step.message, /^新开脚本编写运行 run_01planplanplanplanplan01（reopen-1\/open-compile\.json）：2 条就绪的计划已原样结转；retry 后又停下的 1 条不进这次编译（01）/);
+  assert.match(step.message, /^新开脚本编写运行 run_01planplanplanplanplan01（reopen-1[\\/]open-compile\.json）：2 条就绪的计划已原样结转；retry 后又停下的 1 条不进这次编译（01）/);
   const opened = t.calls.find((c) => c.tool === 'case-compile/open-compile.ts')!;
   assert.deepEqual(opened.args.slice(0, 4), ['--hub', 'http://127.0.0.1:9/mcp', '--judge', 'model']);
   assert.equal(opened.args.includes('--plumb'), false);
@@ -1203,7 +1203,7 @@ test('judge jev: a written case runs the command check and the fidelity audit wi
   assert.equal(c.review!.length, 3);
   assert.match(c.review![0]!, /^判断方式：这次按使用者选定的方式由 Jev（TypeSafe 的线上判断服务）判断命令核验和场景保真，这条用例的原始用例步骤、写出的命令和手册片段发给 TypeSafe（从第一次问 Jev 起）；Jev 的回答是模型的判断，未经确认，一律只作参考，不放行也不拒绝/);
   assert.match(c.review![1]!, /^命令核验：第 1 版计划有 3 步命令由 Jev 判断，一律只作参考，报告里每一步标需人工复核并带 Jev 给的概率；命令树核对不通过的已经挡住$/);
-  assert.match(c.review![2]!, /^场景保真：第 1 版计划的 Jev 判断（未确认）一律只作参考，逐条交独立盲审；本次无人值守，由独立盲审给出结论（Jev 的原判断保存在 cases\/00\/audit\/[^）]+\.jev-review\.json）$/);
+  assert.match(c.review![2]!, /^场景保真：第 1 版计划的 Jev 判断（未确认）一律只作参考，逐条交独立盲审；本次无人值守，由独立盲审给出结论（Jev 的原判断保存在 cases[\\/]00[\\/]audit[\\/][^）]+\.jev-review\.json）$/);
   assert.ok(c.review!.every((line) => !/Plumb 拿不准/.test(line)), 'no text says Plumb was unsure');
   await writeFile(join(audit, '00.aaaa1111.verdict.json'), JSON.stringify({ steps: [{ n: 'a2', verdict: 'preserved', step_indices: [1], rationale: '合成：盲审判保住' }] }));
   ready = true;

@@ -256,7 +256,7 @@ export async function downloadRunRetrying(origin: string, bearer: string, run: s
       try { const bytes = await getRetrying(`${origin}/run-export/${run}/sources/${digest}`, bearer, control); if (sha256(bytes) !== digest) throw new HubCallError('invalid_parameters', '来源字节与运行绑定摘要不一致', '重新获取与声明摘要一致的原件后重试'); fetched.set(digest, bytes); }
       catch (error) { if (!(error instanceof HubReplyError && error.status === 403)) throw error; fetched.set(digest, 'withheld'); withheld.push(digest); }
     }
-    const bytes = fetched.get(digest)!, file = bytes === 'withheld' ? null : (names ? names[index] ?? null : join('sources', digest));
+    const bytes = fetched.get(digest)!, file = bytes === 'withheld' ? null : (names ? names[index] ?? null : `sources/${digest}`);
     if (file && !outputs.some((o) => o.name === file)) outputs.push({ name: file, bytes: bytes as Uint8Array });
     manifest.push({ slot: str(b.slot), role: str(b.role), reference: String(b.reference), label: str(b.label), media_type: str(b.media_type), file, sha256: digest, ...(bytes === 'withheld' ? { withheld: '你的读取层级不给这份原件的字节' } : {}) });
   }

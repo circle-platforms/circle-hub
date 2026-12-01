@@ -56,7 +56,7 @@ describe('the pack and its manifest', () => {
   it('lists every file that is a pack file, and tests, the readme and the test helpers are not', async () => {
     const onDisk = (await readdir(PACK_DIR, { recursive: true, withFileTypes: true }))
       .filter((entry) => entry.isFile())
-      .map((entry) => join(entry.parentPath, entry.name).slice(PACK_DIR.length))
+      .map((entry) => join(entry.parentPath, entry.name).slice(PACK_DIR.length).replaceAll('\\', '/'))
       .filter((rel) => rel !== 'pack.json' && isPackFile(rel))
       .sort();
     assert.deepEqual(onDisk, PACK_FILES);

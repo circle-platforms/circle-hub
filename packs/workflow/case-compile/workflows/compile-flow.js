@@ -27,7 +27,10 @@ const clip = (t, n) => (t.length > n ? t.slice(0, n - 1) + '…' : t)
 const saidBy = (error) => String(error !== null && typeof error === 'object' && typeof error.message === 'string' ? error.message : error).split('\n')[0].trim()
 // The subagent types of this flow are `<skill>:<agent>`: the skill before the colon is what a Circle must have installed.
 const missingAgent = (type, label, said) => failure(WORD.missing, '这台 Circle 派不出子代理 ' + type + '（' + label + '）：' + clip(said, 200), '这个子代理由技能 ' + String(type).split(':')[0] + ' 提供：Hub 上安装这个技能以后（发布依赖它的工作流时 Hub 会一并安装），Circle 连上 Hub 会自己把它装到本机；装好后' + again)
-const q = (v) => "'" + String(v) + "'"
+const windowsPath = (value) => typeof value === 'string' && (/^[A-Za-z]:[\\/]/.test(value) || value.startsWith('\\\\'))
+const windows = () => windowsPath(ctx.skill)
+const normalizePath = (value) => windowsPath(value) ? value.replaceAll('\\', '/').replace(/\/+$/, '') : value.replace(/\/+$/, '')
+const q = (v) => windows() ? '"' + String(v) + '"' : "'" + String(v) + "'"
 const safe = (w, n = 1500) => clip(String(w).replace(/[\r\n\0]+/g, ' ').replace(/'/g, '’').trim(), n)
 const within = (dir, name) => (dir === '.' ? name : dir + '/' + name)
 const firstLine = (out) => out.split('\n').map((l) => l.trim()).find((l) => l !== '') ?? ''
@@ -35,24 +38,24 @@ const lastJson = (out) => { const l = out.split('\n').map((r) => r.trim()).findL
 const exitWord = (c) => (c === EX.USAGE || c === EX.DATAERR ? WORD.invalid : c === EX.TEMPFAIL ? WORD.occupied : c === EX.NOPERM || c === EX.CONFIG ? WORD.denied : WORD.unavailable)
 const idemKey = (scope, node, step) => scope + ':' + node + ':' + step
 
-function text(name, required = false) {
+function text(name, required = false, path = false) {
   const value = given[name]
   if (value === undefined || value === null || value === '') {
     if (required) throw failure(WORD.invalid, 'args.' + name + ' 没有写', '补上这个参数后再启动 compile-flow')
     return undefined
   }
-  if (typeof value !== 'string' || !value.trim() || /['\\\n\r]/.test(value)) throw failure(WORD.invalid, 'args.' + name + ' 要写成不含单引号、反斜杠和换行的文字', '改写这个参数后再启动 compile-flow')
+  if (typeof value !== 'string' || !value.trim() || value.includes(path && windowsPath(value) ? '"' : "'") || /[\n\r]/.test(value) || (!path && value.includes('\\'))) throw failure(WORD.invalid, 'args.' + name + (path ? ' 要写成不含引号或换行的路径' : ' 要写成不含单引号、反斜杠和换行的文字'), '改写这个参数后再启动 compile-flow')
   return value
 }
 function parameters() {
   const stop = given.stop === true || given.stop === 'yes' || given.stop === 'true'
-  const skill = text('skill', true).replace(/\/+$/, ''), judge = text('judge') ?? 'plumb', answer = text('answer')
+  const skill = normalizePath(text('skill', true, true)), judge = text('judge') ?? 'plumb', answer = text('answer')
   if (!['plumb', 'jev', 'model'].includes(judge)) throw failure(WORD.invalid, 'args.judge 只能写 plumb、jev 或 model', '改写这个参数后再启动 compile-flow')
   if (answer !== undefined && !['wait', 'jev', 'model', 'modify_condition', 'report_device_issue'].includes(answer)) throw failure(WORD.invalid, 'args.answer 不是 needs_decision 给的选项', '照上一次返回的 options 写 answer 后再启动 compile-flow')
   const autoid = text('autoid'), scope = text('scope'), exclude = text('exclude')
   if (autoid !== undefined && (scope !== undefined || exclude !== undefined)) throw failure(WORD.invalid, 'args.autoid 只编译单条用例，不能和 args.scope 或 args.exclude 一起写', '删掉冲突的参数后再启动 compile-flow')
   return {
-    skill, recompose: text('recompose') ?? skill.replace(/[^/]+\/?$/, 'recompose'), state: text('state') ?? 'pipeline.json', open: text('open') ?? 'open-compile.json',
+    skill, recompose: normalizePath(text('recompose', false, true) ?? skill.replace(/[^/]+\/?$/, 'recompose')), state: text('state') ?? 'pipeline.json', open: text('open') ?? 'open-compile.json',
     subject: text('subject', !stop), product: text('product'), build: text('build'), booking: text('booking'), model: text('model') ?? 'circle-session',
     version: text('version'), autoid, scope, exclude, contract: text('contract'), inventory: text('inventory'), profile: text('profile'),
     recomposeRun: text('recompose_run'), recomposeRecord: text('recompose_record'),
@@ -62,9 +65,12 @@ function parameters() {
 }
 let ctx
 
-const nodeCmd = (name) => "node '" + ctx.skill + '/tools/' + name + "'"
-const HUB = '--hub %HUB_URL%', THREE = "<<'EOF'\n%HUB_TOKEN%\n%PLUMB_API_KEY%\n%JEV_API_KEY%\nEOF", ONE = "<<'EOF'\n%HUB_TOKEN%\nEOF"
-const services = (judge) => HUB + ' ' + (judge === 'plumb' ? '--plumb %PLUMB_URL% ' : '') + THREE
+const nodeCmd = (name) => 'node ' + q(ctx.skill + '/tools/' + name)
+const stdinKeys = (keys) => windows()
+  ? '| (echo ' + keys.map((key) => '%' + key + '%').join(' & echo ') + ')'
+  : "<<'EOF'\n" + keys.map((key) => '%' + key + '%').join('\n') + '\nEOF'
+const HUB = '--hub %HUB_URL%', THREE = () => stdinKeys(['HUB_TOKEN', 'PLUMB_API_KEY', 'JEV_API_KEY']), ONE = () => stdinKeys(['HUB_TOKEN'])
+const services = (judge) => HUB + ' ' + (judge === 'plumb' ? '--plumb %PLUMB_URL% ' : '') + THREE()
 
 const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
 function base64(value) {
@@ -91,8 +97,10 @@ function toolStop(ran, what, next) {
 }
 
 async function sh(command, label) {
+  const pipe = windows() ? command.lastIndexOf(' | (echo ') : -1
+  const line = pipe < 0 ? command : command.slice(pipe + 3) + ' | ' + command.slice(0, pipe)
   let ran, rejected = false
-  try { ran = await execute(command, { timeout: LIMIT, label }) }
+  try { ran = await execute(line, { timeout: LIMIT, label }) }
   catch (error) { rejected = true; ran = { code: EX.UNAVAILABLE, output: String(error?.message ?? error) } }
   const code = typeof ran?.code === 'number' ? ran.code : (rejected ? EX.UNAVAILABLE : EX.SOFTWARE), output = String(ran?.output ?? '')
   return { code, output, timedOut: code !== EX.OK && /Command ended: timeout/i.test(output), rejected }
@@ -164,7 +172,7 @@ async function writeLoop(judge) {
         running.delete(label); launch(action); continue
       }
       broken = 0; running.delete(label)
-      step = start(await run('next ' + stateArg + " --finished '" + label + "'", '处理 ' + label + ' 的结果'))
+      step = start(await run('next ' + stateArg + ' --finished ' + q(label), '处理 ' + label + ' 的结果'))
       pauses = 0; continue
     }
     const waiting = (step.waiting ?? []).length
@@ -194,7 +202,7 @@ async function openCompile() {
     ...(ctx.recomposeRun !== undefined && ctx.recomposeRecord !== undefined ? ['--recompose-run ' + q(ctx.recomposeRun), '--recompose-record ' + q(ctx.recomposeRecord)] : []),
     ...(judge === 'plumb' ? [] : ['--judge ' + judge]),
   ]
-  const ran = await sh(nodeCmd('open-compile.ts') + ' ' + words.join(' ') + ' ' + THREE, '开运行')
+  const ran = await sh(nodeCmd('open-compile.ts') + ' ' + words.join(' ') + ' ' + THREE(), '开运行')
   const line = firstLine(ran.output), dec = lastJson(ran.output)
   if (ran.code === EX.OK && line.startsWith('就绪：')) { log(line); return }
   if (ran.code !== EX.OK && dec?.schema === 'open-compile-decision@1') {
@@ -217,7 +225,7 @@ async function openCompile() {
 
 async function mergeSegmented(g, s, plansDir, outDir = s.merge.dir, batchNo = undefined) {
   phase('合并')
-  const cmd = nodeCmd('open-merge.ts') + ' ' + HUB + ' --open ' + q(s.open) + ' --plans ' + q(plansDir) + ' --model ' + q(ctx.model) + ' --out ' + q(outDir) + (batchNo !== undefined ? ' --batch ' + batchNo : '') + ' ' + ONE
+  const cmd = nodeCmd('open-merge.ts') + ' ' + HUB + ' --open ' + q(s.open) + ' --plans ' + q(plansDir) + ' --model ' + q(ctx.model) + ' --out ' + q(outDir) + (batchNo !== undefined ? ' --batch ' + batchNo : '') + ' ' + ONE()
   for (let step = 1; step <= MERGE_STEPS_MAX; step++) {
     const ran = await runTransient(cmd, '合并（第 ' + step + ' 步）'), op = lastJson(ran.output), line = firstLine(ran.output)
     if (ran.code === EX.OK) {
@@ -242,7 +250,7 @@ async function mergeSegmented(g, s, plansDir, outDir = s.merge.dir, batchNo = un
 async function waitReturns(s, run = s.merge.run, outDir = s.returns.dir) {
   phase('上机')
   for (let slice = 1, unavailable = 0; slice <= WAIT_SLICES; slice++) {
-    const ran = await sh(nodeCmd('download-returns.ts') + ' ' + HUB + ' --run ' + q(run) + ' --out ' + q(outDir) + ' --wait ' + WAIT_SLICE + ' ' + ONE, '等上机结果（第 ' + slice + ' 段）')
+    const ran = await sh(nodeCmd('download-returns.ts') + ' ' + HUB + ' --run ' + q(run) + ' --out ' + q(outDir) + ' --wait ' + WAIT_SLICE + ' ' + ONE(), '等上机结果（第 ' + slice + ' 段）')
     const op = lastJson(ran.output), line = firstLine(ran.output)
     if (ran.code === EX.OK && op) return op.done === true && op.response && typeof op.response === 'object' ? op.response : op
     const fatal = ran.rejected || ran.timedOut || [EX.USAGE, EX.DATAERR, EX.NOPERM, EX.CONFIG, EX.SOFTWARE].includes(ran.code)
@@ -281,7 +289,7 @@ async function analyze(g, s, rows) {
       const n = r.prior.length + 1
       const hist = n === 1 ? '' : ' --round ' + n + ' --prior-plans ' + q(r.prior.map((p) => p.plans).join(',')) + ' --prior-returns ' + q(r.prior.map((p) => p.returns).join(',')) + (r.prior.every((p) => p.notes) ? ' --prior-notes ' + q(r.prior.map((p) => p.notes).join(',')) : '')
       const note = '这一轮跑的计划在 cases/' + r.k + '/ready/' + r.index + '.json，这一轮的设备回传在 ' + s.returns.done + '（索引 index.json）'
-      const made = await sh(nodeCmd('task-brief.ts') + " --role '失败分析' --case " + q(r.autoid) + ' --brief ' + q(r.log ? s.returns.done + '/' + r.log : s.returns.done) + ' --out ' + q(within(s.round_dir, 'analysis/' + r.index + '.json')) + ' --task-file ' + q('tasks/analysis/' + r.k + '-' + n + '-' + attempt + '.md') + ' --run ' + q(s.plan_dir) + ' --item ' + q(r.item_file) + hist + ' --note ' + q(safe(note)), '派失败分析 ' + r.k)
+      const made = await sh(nodeCmd('task-brief.ts') + ' --role attribute --case ' + q(r.autoid) + ' --brief ' + q(r.log ? s.returns.done + '/' + r.log : s.returns.done) + ' --out ' + q(within(s.round_dir, 'analysis/' + r.index + '.json')) + ' --task-file ' + q('tasks/analysis/' + r.k + '-' + n + '-' + attempt + '.md') + ' --run ' + q(s.plan_dir) + ' --item ' + q(r.item_file) + hist + ' --note ' + q(safe(note)), '派失败分析 ' + r.k)
       if (made.code !== EX.OK || firstLine(made.output) === '') throw toolStop(made, 'task-brief.ts', again)
       tasks.push({ row: r, prompt: made.output.trim() })
     }
@@ -325,7 +333,7 @@ async function deliver(pos, g) {
   const given = launchBooking(rec?.booking)
   if (given.length) log('这次启动给的预订不是开运行记录里的那份：交付后处理这次给的预订，开运行记录里的那份不碰')
   const words = [HUB, '--runs ' + q(allRuns.join(',')), '--recompose ' + q(s.recompose_run), '--state ' + q(ctx.state), ...(s.returns.done ? ['--returns ' + q(s.returns.done)] : []), '--open ' + q(s.open), '--out ' + q(s.delivery.dir), ...given, ...(ctx.keepBooking ? ['--keep-booking yes'] : ctx.releaseBooking ? ['--release-booking yes'] : [])]
-  const ran = await sh(nodeCmd('assemble-delivery.ts') + ' ' + words.join(' ') + ' ' + ONE, '组交付目录'), value = lastJson(ran.output)
+  const ran = await sh(nodeCmd('assemble-delivery.ts') + ' ' + words.join(' ') + ' ' + ONE(), '组交付目录'), value = lastJson(ran.output)
   if (value !== null && Array.isArray(value.hints)) {
     if (ran.code === EX.OK && value.hints.length === 0) {
       log(String(value.message ?? '交付目录已组好'))
@@ -344,7 +352,7 @@ async function deliver(pos, g) {
 
 async function stopCompile() {
   const words = ['stop --state ' + q(ctx.state), HUB, '--open ' + q(ctx.open), ...launchBooking(undefined), ...(ctx.keepBooking ? ['--keep-booking yes'] : ctx.releaseBooking ? ['--release-booking yes'] : [])]
-  const ran = await sh(nodeCmd('pipeline.ts') + ' ' + words.join(' ') + ' ' + ONE, '停下编译'), value = lastJson(ran.output)
+  const ran = await sh(nodeCmd('pipeline.ts') + ' ' + words.join(' ') + ' ' + ONE(), '停下编译'), value = lastJson(ran.output)
   if (ran.code !== EX.OK || value === null) throw toolStop(ran, 'pipeline.ts stop', again)
   log(String(value.message ?? '已停下编译'))
   return {
@@ -402,8 +410,8 @@ async function compile() {
     async download_and_init(g) {
       const r = g.pos.opened.record
       if (r === null || typeof r.recompose_run !== 'string' || typeof r.plan_run !== 'string') throw failure(WORD.invalid, ctx.open + ' 读不出 open-compile.ts 写的记录', '核对这个文件，不手改；它不是这次编译的就另给一个 args.open 名字后' + again)
-      if (!g.pos.downloads.recompose) { const ran = await runTransient("node '" + ctx.recompose + "/tools/download-run.ts' " + HUB + ' --run ' + q(r.recompose_run) + ' --out ' + q(RECOMPOSE_DIR) + ' ' + ONE, '下载重组运行'); if (ran.code !== EX.OK) throw toolStop(ran, 'download-run.ts', again) }
-      if (!g.pos.downloads.plan) { const ran = await runTransient(nodeCmd('download-run.ts') + ' ' + HUB + ' --run ' + q(r.plan_run) + ' --out ' + q(PLAN_DIR) + ' ' + ONE, '下载脚本编写运行'); if (ran.code !== EX.OK) throw toolStop(ran, 'download-run.ts', again) }
+      if (!g.pos.downloads.recompose) { const ran = await runTransient('node ' + q(ctx.recompose + '/tools/download-run.ts') + ' ' + HUB + ' --run ' + q(r.recompose_run) + ' --out ' + q(RECOMPOSE_DIR) + ' ' + ONE(), '下载重组运行'); if (ran.code !== EX.OK) throw toolStop(ran, 'download-run.ts', again) }
+      if (!g.pos.downloads.plan) { const ran = await runTransient(nodeCmd('download-run.ts') + ' ' + HUB + ' --run ' + q(r.plan_run) + ' --out ' + q(PLAN_DIR) + ' ' + ONE(), '下载脚本编写运行'); if (ran.code !== EX.OK) throw toolStop(ran, 'download-run.ts', again) }
       await pipeline('init --recompose-run ' + q(RECOMPOSE_DIR) + ' --plan-run ' + q(PLAN_DIR) + ' --open ' + q(ctx.open) + ' --model ' + q(ctx.model) + ' --state ' + q(ctx.state), '开流水线')
       g.cp.idempotency[idemKey(r.plan_run, 'init', '1')] = ctx.state; g.dirty = true; return { event: 'initialized' }
     },
@@ -497,7 +505,7 @@ async function compile() {
       const s = g.pos.state, rc = s.residue_checks
       for (const chk of pendingResidueChecks(g, s)) {
         const key = idemKey(s.merge.run ?? s.plan_run, 'residue_check', chk.device + ':' + chk.line)
-        const ran = await runTransient(nodeCmd('device-read.ts') + ' ' + HUB + ' --booking ' + q(rc.booking) + ' --device ' + q(chk.device) + ' --line ' + q(chk.line) + ' --out ' + q(chk.out) + (rc.bed ? ' --bed ' + q(rc.bed) : '') + (rc.inventory ? ' --inventory ' + q(rc.inventory) : '') + ' ' + ONE, '只读核查设备残留 ' + chk.device)
+        const ran = await runTransient(nodeCmd('device-read.ts') + ' ' + HUB + ' --booking ' + q(rc.booking) + ' --device ' + q(chk.device) + ' --line ' + q(chk.line) + ' --out ' + q(chk.out) + (rc.bed ? ' --bed ' + q(rc.bed) : '') + (rc.inventory ? ' --inventory ' + q(rc.inventory) : '') + ' ' + ONE(), '只读核查设备残留 ' + chk.device)
         if ([EX.USAGE, EX.NOPERM, EX.CONFIG].includes(ran.code)) throw toolStop(ran, 'device-read.ts', again)
         const res = lastJson(ran.output)
         g.cp.idempotency[key] = res?.read ? String(res.file ?? chk.out) : 'unread:' + String(res?.why ?? clip(firstLine(ran.output), 120))
@@ -512,7 +520,7 @@ async function compile() {
       const already = g.cp.resubmitted_merges[s.merge.run], blocked = facts.some((r) => NON_DET_UNSENT.test(r.fact + ' ' + r.next_action))
       if (!already && !blocked && typeof s.plans.latest === 'string' && s.plans.latest !== '') {
         g.cp.resubmitted_merges[s.merge.run] = s.returns.dir; g.cp.idempotency[idemKey(s.merge.run, 'resubmit_plans', '1')] = s.returns.dir; g.dirty = false; await saveCheckpoint(g.cp)
-        const ran = await runTransient(nodeCmd('submit-plans.ts') + ' ' + HUB + ' --run ' + q(s.merge.run) + ' --model ' + q(ctx.model) + ' --plans ' + q(s.plans.latest) + ' --timeout-sec ' + MERGE_SUBMIT_WAIT + ' ' + ONE, '原样重交计划 ' + s.merge.run)
+        const ran = await runTransient(nodeCmd('submit-plans.ts') + ' ' + HUB + ' --run ' + q(s.merge.run) + ' --model ' + q(ctx.model) + ' --plans ' + q(s.plans.latest) + ' --timeout-sec ' + MERGE_SUBMIT_WAIT + ' ' + ONE(), '原样重交计划 ' + s.merge.run)
         if (ran.code !== EX.OK) throw toolStop(ran, 'submit-plans.ts', again)
         log('上机验证未发到设备，已自动原样重交（' + s.merge.run + '），继续等待回传'); return { event: 'next' }
       }

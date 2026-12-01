@@ -46,14 +46,23 @@ test('a corrupt owned regular cache entry refetches and recovers without trustin
     await fetchBytesRetrying(url, credential, 100, c.value); assert.equal(c.calls(), 2); assert.deepEqual(await readFile(entry(root)), bytes);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
-test('symlinked cache roots and entries are never read through or overwritten', async () => {
+test('symlinked cache roots and entries are never read through or overwritten', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'cc-cache-link-'));
   try {
     const cache = join(root, 'cache'), outside = join(root, 'outside'); await writeFile(outside, 'outside untouched');
-    const c = control(cache); await fetchBytesRetrying(url, credential, 100, c.value); await unlink(entry(cache)); await symlink(outside, entry(cache));
+    const c = control(cache); await fetchBytesRetrying(url, credential, 100, c.value); await unlink(entry(cache));
+    try {
+      await symlink(outside, entry(cache));
+    } catch (error) {
+      if (process.platform === 'win32' && (error as NodeJS.ErrnoException).code === 'EPERM') {
+        t.skip('creating a file symlink needs Windows Developer Mode or elevation');
+        return;
+      }
+      throw error;
+    }
     await fetchBytesRetrying(url, credential, 100, c.value); assert.equal(c.calls(), 2); assert.equal(await readFile(outside, 'utf8'), 'outside untouched');
     await unlink(entry(cache)); await link(outside, entry(cache)); await fetchBytesRetrying(url, credential, 100, c.value); assert.equal(c.calls(), 3); assert.equal(await readFile(outside, 'utf8'), 'outside untouched');
-    const linkedRoot = join(root, 'linked'); await symlink(cache, linkedRoot); const linked = control(linkedRoot); await fetchBytesRetrying(url, credential, 100, linked.value); assert.equal(linked.calls(), 1);
+    const linkedRoot = join(root, 'linked'); await symlink(cache, linkedRoot, process.platform === 'win32' ? 'junction' : undefined); const linked = control(linkedRoot); await fetchBytesRetrying(url, credential, 100, linked.value); assert.equal(linked.calls(), 1);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 test('cache hits obey the current read limit and a wrong network source is never cached', async () => {
