@@ -225,6 +225,8 @@ export async function packCommand(session: Session, args: readonly string[]): Pr
       // Multi-pack bundles validate every target completely before writing any pack publication.
       if (isBundle || publishTargets.length > 1) await precheckTargets(false);
 
+      // The enabled resources a publication of a system pack left on a version that does not work, over every pack it published.
+      let stranded = 0;
       for (const item of publishTargets) {
         const staged = values.stage === true ? await stagePackDirectory(item.dir, item.ref ?? undefined) : null;
         let outcome;
@@ -278,11 +280,20 @@ export async function packCommand(session: Session, args: readonly string[]): Pr
           // version of the pack follow it (decision 204); one that cannot is told why.
           try {
             const inUse = (await hub.registry.latestVersion(version.id))?.version ?? null;
-            if (inUse === version.version) for (const line of await followSystem(hub.connectors.admin, admin, version)) session.out(line);
+            if (inUse === version.version) {
+              const followed = await followSystem(hub.connectors.admin, admin, version);
+              for (const line of followed.lines) session.out(line);
+              stranded += followed.left;
+            }
           } catch {
             session.err('注意：没有读到资源的登记或业务系统接入现行的版本，没有核对资源用的是不是现行版本；用 circle-hub resource list 核对');
           }
         }
+      }
+      // The publication stands, and the lines above say what is left to do; the exit code says there is something.
+      if (stranded > 0) {
+        session.err(`注意：发布已完成，但有 ${stranded} 个启用的资源没有换成新版本，经它们的读取在换成以前都会失败。按上面每个资源写的命令处理`);
+        return 1;
       }
       return 0;
     }

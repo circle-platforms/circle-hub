@@ -391,6 +391,22 @@ without `main`, or a `main` that returns no integer, ends with exit 1 and a mess
    database, directly, through `PUBLIC` or through a membership: `database CONNECT`, `schema public USAGE`, `table public.records INSERT`,
    `column public.users.role UPDATE` (only where the table privilege is missing), sequences and functions; sorted, with
    no database name, so backups record them and restores compare them.
+13. **The pieces `circle-hub upgrade` is made of** (2026-11-30; the command is the server's, `hub/server/cli-upgrade.ts`).
+   `planRelease(source, options)` says what `prepareRelease` would make of a source: the id of its release, its kind (bundle,
+   git work tree, directory copy or a complete release of the data root that is used as it is: `ReleaseSource.release`, for
+   `releases/<id>` or `current`), the commit or the tree digest, the version a bundle declares and whether
+   `releases/<id>` is complete already. It refuses what prepare refuses (a bundle of another platform or with a changed tree,
+   a work tree given as a copy, an incomplete release directory) and builds and writes nothing under `releases/`; both
+   functions find the identity of a source with one and the same function. `DeployOptions.onStep` reports each step of a
+   deploy when it has completed (`{ step, detail }`: the release id of `prepare-release`, the name of the backup of
+   `backup`); a watcher that throws never fails the deploy. `DeployOptions.retry` is what the refusal because of running
+   compiles tells the operator to run again (default `circle-hub deploy`, or the installer). `waitForActiveCompiles` (which
+   needs only a `CompileWatcher`: the compiles, a log, a signal) and `formatCompiles` are exported so that a caller can
+   ask before it builds a release, `activeCompilesInCluster`, `deployLogPath`, `progressText`, `readDeployments` and
+   `stepText` for the same caller, and `deployNode` is the one place that chooses the Node a deploy or a rollback runs
+   with (`--node`; chosen always on Linux). The deploy and the rollback themselves are unchanged. In particular the deploy
+   backs up whether or not a migration is pending: its recovery and `rollback` restore that backup, and a deployment
+   record without one would make `rollback` a different operation.
 
 ## Limits
 

@@ -17,7 +17,7 @@ function legacy(){
 }
 function render(ref:string,value:unknown,cursor?:string){
   const answer=GetNodesOutput.parse({call_result:'ok',errors:[],content:{reference:ref,read_tier:'model_readable',readable:true,text:canonicalJson(value)},trace:TRACE});
-  return toolText('get_nodes',answer,{paging:true,...(cursor?{cursor}:{})});
+  return toolText('get_nodes',answer,{paging:true,itemLabel:'原始用例',...(cursor?{cursor}:{})});
 }
 
 test('historical results retain each original case conclusion and its unknown state',()=>{

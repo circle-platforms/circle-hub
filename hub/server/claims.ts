@@ -181,20 +181,29 @@ const REASON_ATTRIBUTION = {
   repair_exhausted: 'unattributed', budget_exhausted: 'unattributed', integrity_unproven: 'data_gap',
 } as const satisfies Record<Reason, Attribution>;
 
+/**
+ * What a workflow's items are called when it declares no word of its own (workflow.json item_label): the model's term for
+ * the smallest unit of work (W01). The Hub's answers say it wherever they name the items of a run.
+ */
+export const DEFAULT_ITEM_LABEL = '条目';
+
 const NEXT_STEP = {
   reread: '程序重新读取资料', reconcile: '程序重新核对资料', observe: '程序重新观察',
-  request: '使用者补齐资料', rerun: '使用者重新核对原始用例', reevaluate: '程序重新核对结论',
-} as const satisfies Record<ExitAction, string>;
+  request: '使用者补齐资料', rerun: (item: string) => `使用者重新核对${item}`, reevaluate: '程序重新核对结论',
+} as const satisfies Record<ExitAction, string | ((item: string) => string)>;
 
 export function userReason(layer: Pick<LayerResult, 'attribution' | 'reason'>): string {
   return USER_REASON[layer.attribution ?? (layer.reason !== undefined ? REASON_ATTRIBUTION[layer.reason] : 'unattributed')];
 }
 
-export function userNextStep(layer: Pick<LayerResult, 'exit'>): string {
-  return layer.exit === undefined ? '使用者核对资料后重新交给 Hub 检查' : NEXT_STEP[layer.exit.action];
+export function userNextStep(layer: Pick<LayerResult, 'exit'>, item: string = DEFAULT_ITEM_LABEL): string {
+  if (layer.exit === undefined) return '使用者核对资料后重新交给 Hub 检查';
+  const step = NEXT_STEP[layer.exit.action];
+  return typeof step === 'function' ? step(item) : step;
 }
 
-export function userClaimText(claim: Claim): string {
+/** One claim as a sentence for a member; `item` is what the run's workflow calls its items. */
+export function userClaimText(claim: Claim, item: string = DEFAULT_ITEM_LABEL): string {
   const verdict = userVerdict(claim.statement.verdict);
   const partial = claim.qualifier.coverage?.complete === false || claim.qualifier.marks.includes('partial');
   const unknown = partial || claim.validity.status !== 'valid' || verdict === null;
@@ -202,7 +211,7 @@ export function userClaimText(claim: Claim): string {
   const judgment = unknown ? undefined : verdict;
   const parts = [claim.statement.text, `状态${status}`, judgment === undefined ? undefined : `判断${judgment}`];
   if (unknown || judgment === '错误') {
-    parts.push(`原因${USER_REASON[partial ? 'data_gap' : claim.statement.reason === undefined ? 'unattributed' : REASON_ATTRIBUTION[claim.statement.reason]]}`, '下一步由使用者核对原始用例和资料');
+    parts.push(`原因${USER_REASON[partial ? 'data_gap' : claim.statement.reason === undefined ? 'unattributed' : REASON_ATTRIBUTION[claim.statement.reason]]}`, `下一步由使用者核对${item}和资料`);
   }
   const quotes = claim.resolutions?.filter(value => !value.references.includes(value.text)).map(value => value.text) ?? [];
   if (quotes.length) parts.push(`证据${quotes.join('；')}`);

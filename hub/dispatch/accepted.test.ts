@@ -105,7 +105,8 @@ test('an administrator who reads a member\'s refused run gets the administrator\
   const [admin] = await acceptedDispatch(c.kit, c.service, c.run, true, undefined, c.admin);
   assert.equal(admin.executor, c.executor.id);
   assert.match(admin.text, new RegExp(`执行器指定的核验函数是 ${old.replaceAll('.', '\\.')}，这次核验用的是 ${fresh.replaceAll('.', '\\.')}`));
-  assert.match(admin.text, new RegExp(`circle-hub executor update ${c.executor.id} <定义文件> 把 /proof/warrant_id 改成 ${fresh.replaceAll('.', '\\.')}`));
+  assert.match(admin.text, new RegExp(`先用 circle-hub executor warrant ${c.executor.id} ${fresh.replaceAll('.', '\\.')} 把指定的核验函数改成这次核验所用的版本，再用 circle-hub executor show ${c.executor.id} 核对输入槽文档.*circle-hub executor documents ${c.executor.id} <槽位>=<文档名> 登记`));
+  assert.doesNotMatch(admin.text, /executor update|定义文件/);
   assert.equal(c.calls.includes('send_blob'), false);
 });
 

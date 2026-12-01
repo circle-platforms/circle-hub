@@ -39,6 +39,7 @@ const NON_STANDALONE_GET_ROUTES: Readonly<Record<string, string>> = {
   knowledgeSpaceDiffPath: 'requires from/to sha256 parameters',
   knowledgeSourcePath: 'requires sha256 parameter',
   knowledgeDownloadPath: 'file download route requiring sha256/artifact',
+  executorDefinitionPath: 'file download route requiring the executor parameter',
   authorizePath: 'OAuth interactive authorization flow',
   authorizeRequestPath: 'OAuth authorization request id flow',
   devicePath: 'OAuth device flow',

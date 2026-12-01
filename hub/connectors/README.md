@@ -500,6 +500,8 @@ source).
 
 Pack sandbox error messages reach only the internal administrator-note reason channel after redaction, never persisted read-manifest reasons, nested pack inputs or public tool output (nested diagnostics stay in the administrator log); a terminal plan with no requests or nested reads may use its existing projection error to explain the refusal (the original sentinel is `unavailable`, and no projected success or artifact is accepted).
 
+A read that publishes `key_description` (`ReadDeclaration`) declares that its planner sends no request, in its first round and without nested reads, exactly when a key does not fit what the description says. At the top level such a terminal plan is `KEY_INVALID`, not `PLAN_INVALID`: the caller's own input, said before anything is sent, not even a login. The caller is told as `SUBMISSION_SCHEMA_VIOLATION` (参数无效, an `inputError`) which key was refused (as given, at most 60 characters of it, redacted) and the pack's own description of its keys, with the step 改正键后重新开始; no host, credential, resource or answer of the system is in it. The administrator's reason and the `error_code` of the read manifest say `KEY_INVALID`, and the projection's own explanation of the refusal stays in the administrator's reason. A pack whose planner can also end without a request for another reason (a missing setting) must not declare it: its empty plan stays `PLAN_INVALID`, as does a plan that sent a request first, and D05 R[3] is unchanged for every failure after a request went out. `manual-store` 1.0.7 and `openkm` 1.0.6 declare it for `file`, `cli` and `app`; the searches and the list, whose empty plan can mean a missing `spec_folders`, do not.
+
 ## Counted external identity failures
 
 A single MAX_EXTERNAL_ID_BYTES budget is used by external parsing and entry refusals. Strict parseExternal still refuses
@@ -531,6 +533,8 @@ ReadPlanOutput.concurrency 可为一个计划指定更低的在途上限，实�
 缺席观察（hub-read-absence）：HTTP 404/410 的原件仍先保存；仅当它是本次对象的原件请求，才形成 SOURCE_ABSENT。系统包可在读取声明的 absent_codes 中列出表示整份对象缺席的投影错误码；代码不在声明里则仍是投影错误。ReadProjectionOutput.absent 也会核对系统、对象和应答键。支持应答必须本次已存且可读，401/403、凭据保留、超时或其他失败不能作缺席根据。Hub 以自己的读取时刻写规范 JSON 观察为 content，生成血缘指向支持应答，ReadOutcome/ExternalRead 同时带 absent；这类观察不进入嵌套缓存。必填输入直接答 SOURCE_ABSENT，期望来源则绑定该可读观察，供声明 reads 的检查读取。缺席不等同于对被测行为的通过或驳回。
 
 资源启用的唯一性：同一环境类别内，每个外部类型至多一个启用资源，跨系统包也一样。新增、修改和启用在记录库业务锁下核对当前已提交的配置，与配置授权在同一事务里写入；同一连接池的其他配置调用在取数据库连接前排队。默认配置调用的行为保留，可选事务只用于这条核对。绑定包损坏或丢失时，缺少可核验的读取类型，拒绝新的冲突核对并说明恢复原包或停用旧资源的动作。读取的绑定错误进入私有诊断与管理员资源列表，普通读者列表不带这些原因。
+
+停用的资源也能改（2026-11-30 的待办项「资源随业务系统接入换版本的两处不足」）：`updateResource` 对停用的资源照样写新定义，写完它仍是停用的。新定义和紧跟着的停用是同一个事务里的两条 `resource_config` 决定（先配置、再撤销），读取方看不到中间的启用；这一步不做启用唯一性核对，因为它不在用，核对在 `enable` 时做。绑定着已被新版本换掉的系统包版本的停用资源，包按名字解析不到，启用不了：先用 `updateResource` 的 `system_pack` 换到现行版本，再 `enable`；`enable` 因包不可用被拒绝时，答复写着这个顺序（`circle-hub resource update <资源> --system-pack <包>`，再启用）。不给 `system_pack` 时更新仍绑定原来的版本，原来的包不可用就照旧拒绝。
 
 分页与重定向：路由的 pagination.max_pages 约束该路由在一次对象读取中的显式分页请求数，仍受整份 max_requests、字节预算和规划轮数约束，超限拒绝，不能截断后答完成。重定向由 HttpSource 以 manual 接收并先存应答，安全的 Location 作为观察写入读清单和规划输入。只有源路由声明 redirects.same_origin、未超过 max_hops，且下一条规划请求以 against 指向该应答、href 逐字采用 Location，才跟随；同源、角色根路径、目标路由、参数和凭据规则逐项重验，不自动复用请求或跟随网络跳转。已跟随到成功应答的跳转计入完整覆盖。未声明、越源或超限的跳转给 SOURCE_REDIRECT_REFUSED，保留状态、可公开的 Location 和管理员核对动作；含凭据或不可安全公开的值不回显、不另存其摘要。
 

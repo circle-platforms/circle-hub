@@ -172,6 +172,24 @@ test('each booking supplies its own documents, and wrong documents, absent decla
   }
 });
 
+test('a booking whose executor registers no rule or configuration document is refused with the environment named and the administrator\'s command written out, without the name of a slot beyond the command', async () => {
+  const { root, at } = await setup();
+  const held = { leases: [{ prefix: 'bed/', packs: ['test-bed@1.0.0'], registrations: [], held: [{ key: 'bed/bed-a/dut0', since: '2026-11-26T00:00:00.000Z', until: null, run: BOOKING, jobs: [], mine: true }] }], observations: [] };
+  const COMMAND = '请管理员在 Hub 所在的机器上运行 circle-hub executor documents <执行器> contract=<文档名> profile=<文档名>（<执行器> 写覆盖这套测试环境的执行器的名字），或在控制台的「连接」页填写，再开编译。';
+  for (const [name, row, missing, extra] of [
+    ['both', { inputs: {}, manifest: BED_DOCS.inventory }, '执行器规则和运行环境配置', { context: held }],
+    ['the rule', { inputs: { profile: BED_DOCS.profile }, manifest: BED_DOCS.inventory }, '执行器规则', { context: held }],
+    ['the configuration', { inputs: { contract: BED_DOCS.contract }, manifest: BED_DOCS.inventory }, '运行环境配置', { context: held }],
+    ['no lease to name the environment by', { inputs: {}, manifest: BED_DOCS.inventory }, '执行器规则和运行环境配置', {}],
+  ] as const) {
+    const h = hub({ list_task_packs: packs(undefined, undefined, [row], extra) }), result = await run(argv(at(name)), h.connect, root);
+    assert.equal(result.code, 69, name);
+    assert.equal(result.out.trimEnd(), `暂时不可用：${name.startsWith('no lease') ? '这次预订的测试环境' : '测试环境 bed-a'}的执行器没有登记${missing}的文档。${COMMAND}`, name);
+    assert.ok(!/槽位|slot|inputs/.test(result.out), `${name}: no internal name in the sentence`);
+    assert.deepEqual(h.calls.map((c) => c.name), ['list_task_packs'], `${name}: nothing was opened`);
+  }
+});
+
 test('judge selection: default plumb vs explicit model vs explicit jev and stdin positioning', async () => {
   const { root, at, read } = await setup();
   const answers = { list_task_packs: packs(), 'start_run:recompose': RECOMPOSED, 'start_run:case-compile': PLANNED };
@@ -401,6 +419,121 @@ test('preflightAutomationEnvironment: enforces 09-1 guidance, 09-2 auto-selectio
   const ready = await preflightAutomationEnvironment({ match: async () => ({ schema: 'automation-bed-match-output@1', available_count: 1, beds: [{ bed_id: 'bed-free', ips: ['192.0.2.20'], installed_builds: ['b1'], licenses: ['LIC_HTTP2'], eligible: true, occupancy: null }], capability_gaps: [] }), recheck: async (bedId) => ({ bed_id: bedId, rules_changed: false, rules_identity_sha256: 'a'.repeat(64), diffs: [] }), precheck: async (bedId, layer) => ({ schema: 'env-precheck-contract@1', bed_id: bedId, layer, ready: true, findings: [] }) }, { expectedRulesIdentitySha256: 'a'.repeat(64) });
   assert.equal(ready.ready, true); assert.equal(ready.selected_bed_id, 'bed-free'); assert.equal(ready.selection_mode, 'model_auto_select');
 });
+
+// What the component answers for a member who already holds an environment (bed/match: his booking in own_bookings and in the occupancy of the
+// environment), as the compile's preflight reads it. The member's own booking is not somebody else's: it is the environment to use.
+const BED = (bed: string, eligible: boolean, occupancy: { holder: string; since: string; duration_seconds: number; held_by_caller?: boolean; booking_id?: string } | null) => ({ bed_id: bed, ips: ['192.0.2.20'], installed_builds: ['b1'], licenses: ['LIC_HTTP2'], eligible, occupancy });
+const SINCE = '2026-11-29T08:00:00.000Z';
+const HELD_BY_ME = (booking: string) => ({ holder: '成员甲', since: SINCE, duration_seconds: 7200, held_by_caller: true, booking_id: booking });
+const HELD_BY_OTHER = { holder: '成员乙', since: SINCE, duration_seconds: 3600 };
+const OWN = (bed: string, booking: string, eligible: boolean) => ({ bed_id: bed, booking_id: booking, since: SINCE, eligible });
+const MATCH = (beds: ReturnType<typeof BED>[], own?: ReturnType<typeof OWN>[]) => ({ schema: 'automation-bed-match-output@1' as const, available_count: beds.filter((bed) => bed.eligible && bed.occupancy === null).length, beds, ...(own === undefined ? {} : { own_bookings: own }), capability_gaps: [] });
+const FORCING = /强放|强制释放|force_release/;
+
+test('preflightAutomationEnvironment: exactly one fitting environment is already booked by the member: his booking is used, nothing is asked, nothing else is taken and no forced release is suggested', async () => {
+  const { preflightAutomationEnvironment } = await import('./open-compile.ts');
+  const asked: string[] = [];
+  const rechecked = async (bedId: string) => { asked.push('recheck ' + bedId); return { bed_id: bedId, rules_changed: false, rules_identity_sha256: null, diffs: [] }; };
+  const prechecked = async (bedId: string, layer: 'pre_compile_19' | 'pre_dispatch_bed_6') => { asked.push('precheck ' + bedId); return { schema: 'env-precheck-contract@1' as const, bed_id: bedId, layer, ready: true, findings: [] }; };
+  // The answer the preflight used to call "all occupied": his own booking is the only one that fits, the other one that fits is held by somebody else.
+  const onlyHis = MATCH([BED('bed-a', true, HELD_BY_ME(BOOKING)), BED('bed-b', true, HELD_BY_OTHER)], [OWN('bed-a', BOOKING, true)]);
+  const taken = await preflightAutomationEnvironment({ match: async () => onlyHis, recheck: rechecked, precheck: prechecked });
+  assert.equal(taken.ready, true, taken.message);
+  assert.deepEqual([taken.selected_bed_id, taken.selection_mode, taken.booking_id, taken.reason], ['bed-a', 'own_booking', BOOKING, undefined]);
+  assert.deepEqual(asked, ['recheck bed-a', 'precheck bed-a'], 'the checks before the compile are made on his environment and no other');
+  assert.match(taken.message, /沿用这份预订/);
+  assert.doesNotMatch(taken.message, FORCING);
+  assert.doesNotMatch(taken.message, /run_/, 'the number of the booking is in the data and not in the sentence');
+  // A component that gives no list of bookings still marks his booking in the occupancy of the environment.
+  const marked = await preflightAutomationEnvironment({ match: async () => MATCH([BED('bed-a', true, HELD_BY_ME(BOOKING)), BED('bed-b', true, HELD_BY_OTHER)]) });
+  assert.deepEqual([marked.ready, marked.selected_bed_id, marked.selection_mode, marked.booking_id], [true, 'bed-a', 'own_booking', BOOKING]);
+  // A free environment that fits does not make him book another one: he holds one that fits.
+  const withFree = await preflightAutomationEnvironment({ match: async () => MATCH([BED('bed-a', true, HELD_BY_ME(BOOKING)), BED('bed-c', true, null)], [OWN('bed-a', BOOKING, true)]) });
+  assert.deepEqual([withFree.ready, withFree.selected_bed_id, withFree.selection_mode, withFree.booking_id], [true, 'bed-a', 'own_booking', BOOKING]);
+  // A list that leaves his booking out while the occupancy of the environment says it is his is read as his.
+  const left = await preflightAutomationEnvironment({ match: async () => MATCH([BED('bed-a', true, HELD_BY_ME(BOOKING)), BED('bed-b', true, HELD_BY_OTHER)], []) });
+  assert.deepEqual([left.ready, left.selected_bed_id, left.booking_id], [true, 'bed-a', BOOKING]);
+  // Of the bookings he holds, the one that does not fit is not the one used.
+  const mixed = await preflightAutomationEnvironment({ match: async () => MATCH([BED('bed-a', false, HELD_BY_ME(BOOKING)), BED('bed-b', true, HELD_BY_ME(BOOKING_B))], [OWN('bed-a', BOOKING, false), OWN('bed-b', BOOKING_B, true)]) });
+  assert.deepEqual([mixed.ready, mixed.selected_bed_id, mixed.booking_id], [true, 'bed-b', BOOKING_B]);
+});
+
+test('preflightAutomationEnvironment: several fitting environments are already booked by the member: which one is his to say, and nothing is checked or booked until he has', async () => {
+  const { preflightAutomationEnvironment } = await import('./open-compile.ts');
+  const asked: string[] = [];
+  const match = async () => MATCH([BED('bed-a', true, HELD_BY_ME(BOOKING)), BED('bed-b', true, HELD_BY_ME(BOOKING_B)), BED('bed-c', true, HELD_BY_OTHER), BED('bed-d', true, null)], [OWN('bed-a', BOOKING, true), OWN('bed-b', BOOKING_B, true)]);
+  const several = await preflightAutomationEnvironment({ match, recheck: async (bed) => { asked.push(bed); throw new Error('not asked'); }, precheck: async (bed) => { asked.push(bed); throw new Error('not asked'); } });
+  assert.equal(several.ready, false);
+  assert.equal(several.reason, 'several_own_bookings');
+  assert.deepEqual(several.own_bookings?.map((own) => [own.bed_id, own.booking_id]), [['bed-a', BOOKING], ['bed-b', BOOKING_B]]);
+  assert.equal(several.selected_bed_id, undefined, 'nothing is chosen for him');
+  assert.deepEqual(asked, []);
+  assert.match(several.message, /2 套符合这次需求的测试环境：bed-a.*bed-b/);
+  assert.match(several.message, /请使用者选这次用哪一套，不替他选/);
+  assert.doesNotMatch(several.message, FORCING);
+  assert.doesNotMatch(several.message, /run_|bed-c|bed-d/, 'the sentence names the environments he holds and no number of a booking');
+});
+
+test('preflightAutomationEnvironment: a member who holds nothing that fits is told what he was told before, and a forced release is offered only then', async () => {
+  const { preflightAutomationEnvironment } = await import('./open-compile.ts');
+  // His booking does not fit and the one that fits is held by somebody else: nothing of his is the environment, so it is all occupied, as before.
+  const busy = await preflightAutomationEnvironment({ match: async () => MATCH([BED('bed-a', false, HELD_BY_ME(BOOKING)), BED('bed-b', true, HELD_BY_OTHER)], [OWN('bed-a', BOOKING, false)]) });
+  assert.equal(busy.ready, false);
+  assert.equal(busy.reason, 'all_occupied');
+  assert.deepEqual(busy.occupied_beds?.map((bed) => bed.bed_id), ['bed-b'], 'his own booking is not among the environments somebody else holds');
+  assert.match(busy.message, /成员乙 自 .* 起，已占 3600 秒/);
+  assert.match(busy.message, FORCING);
+  assert.doesNotMatch(busy.message, /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/, 'the time is the local time to the minute');
+  // A free environment that fits is taken as before, and it is not his own booking.
+  const free = await preflightAutomationEnvironment({ match: async () => MATCH([BED('bed-a', false, HELD_BY_ME(BOOKING)), BED('bed-c', true, null)], [OWN('bed-a', BOOKING, false)]) });
+  assert.deepEqual([free.ready, free.selected_bed_id, free.selection_mode, free.booking_id], [true, 'bed-c', 'model_auto_select', undefined]);
+  // His own booking that fits is checked like any environment: a precheck that does not let it through is told with his environment named.
+  const blocked = await preflightAutomationEnvironment({
+    match: async () => MATCH([BED('bed-a', true, HELD_BY_ME(BOOKING))], [OWN('bed-a', BOOKING, true)]),
+    precheck: async (bedId, layer) => ({ schema: 'env-precheck-contract@1', bed_id: bedId, layer, ready: false, findings: [{ key: 'result_channel', title_zh: '上机结果回读通道', severity: '严重问题', evidence: '双通道不可达', next_action: '恢复通道后重试' }] }),
+  });
+  assert.deepEqual([blocked.ready, blocked.reason, blocked.selected_bed_id], [false, 'precheck_failed', 'bed-a']);
+});
+
+test('the compile and the component together: the booking the member holds is the one the compile opens under, without a question; the open tool asks only when it is left to pick among several', async () => {
+  const { preflightAutomationEnvironment } = await import('./open-compile.ts');
+  const { AutomationPlatformStore } = await import('../../../system/automation-platform/store.ts');
+  const ME = { user_id: 'usr_me', display_name: '成员甲', teams: [], is_admin: false }, OTHER = { user_id: 'usr_other', display_name: '成员乙', teams: [], is_admin: false };
+  const inventory = (bed: string, licenses: string[]) => ({
+    schema: 'automation-bed-inventory@1' as const, bed_id: bed, jump_host: '192.0.2.50', gateway_endpoint: 'http://192.0.2.50:8443/mcp',
+    devices: [{ name: 'dut0', role: 'dut', model: 'M-1', management_ip: '192.0.2.20', interfaces: ['192.0.2.20/26'], installed_build: 'Rel_SYN_1', dispatch_target: true, health: 'healthy' as const }],
+    capabilities: { labels: {}, licenses }, reserved_ips: [],
+  });
+  const store = new AutomationPlatformStore({ now: () => new Date(SINCE) });
+  const seat = (bed: string, licenses: string[], holder: typeof ME | null, booking: string) => store.seed({
+    inventory: inventory(bed, licenses), owner: { user_id: ME.user_id, display_name: ME.display_name }, visibility: 'shared', shared_users: [OTHER.user_id], shared_teams: [],
+    rules_identity_sha256: null, active_remote_jobs: [], foreign_activity: [], residual_items: [],
+    occupancy: holder === null ? null : { holder_id: holder.user_id, holder_display: holder.display_name, since: SINCE, booking_id: booking },
+  });
+  // bed-a fits and he holds it; bed-b fits and somebody else holds it; bed-c is his too, and lacks the licence the cases need.
+  seat('bed-a', ['LIC_X'], ME, BOOKING); seat('bed-b', ['LIC_X'], OTHER, 'run_01otherotherotherother00'); seat('bed-c', [], ME, BOOKING_B);
+  const client = { match: async (input: { target_build?: string; case_requirements?: unknown[] }) => store.match(ME, input as never).data as never };
+  const need = { caseRequirements: [{ autoid: 'TC-1', licenses: ['LIC_X'] }] };
+  const decided = await preflightAutomationEnvironment(client as never, need);
+  assert.equal(decided.ready, true, decided.message);
+  assert.deepEqual([decided.selected_bed_id, decided.selection_mode, decided.booking_id], ['bed-a', 'own_booking', BOOKING]);
+  assert.doesNotMatch(decided.message, FORCING);
+
+  // The open tool, given that booking, opens the compile under it and asks nothing; left to pick among his two bookings it asks, naming both.
+  const { root, at } = await setup();
+  const held = (run: string, key: string) => ({ key, since: '2026-11-26T00:00:00.000Z', until: '2099-01-01T00:00:00.000Z', run, jobs: [], mine: true });
+  const listed = () => packs(undefined, undefined, [bookingRow()], { context: { leases: [{ prefix: 'bed/', packs: ['test-bed@1.0.0'], registrations: [], held: [held(BOOKING, 'bed/bed-a/dut0'), held(BOOKING_B, 'bed/bed-c/dut0')] }], observations: [] } });
+  const given = hub({ list_task_packs: listed(), 'start_run:recompose': RECOMPOSED, 'start_run:case-compile': PLANNED });
+  const opened = await run(argv(at('own.json')).map((word) => (word === BOOKING ? decided.booking_id! : word)), given.connect, root);
+  assert.equal(opened.code, 0, opened.out);
+  assert.equal(given.calls.find((call) => call.name === 'start_run' && call.args.pack === 'case-compile')?.args.predecessor, BOOKING, 'the compile hangs under the booking he holds');
+  assert.equal(opened.out.includes('open-compile-decision'), false, 'nothing was asked');
+  const left = hub({ list_task_packs: listed() });
+  const asked = await run(autoArgv(at('asked.json')), left.connect, root);
+  assert.equal(asked.code, 65);
+  assert.deepEqual(JSON.parse(asked.out.trimEnd().split('\n').at(-1)!).options.map((option: { booking: string }) => option.booking), [BOOKING, BOOKING_B]);
+});
+
 
 test('a launch settles the booking it was given when the open record names another, and the record\'s when it was given none or the record\'s own; the options that give it are read whole or refused', () => {
   const recorded = { run: BOOKING, acquired: true, inventory: 'doc:doc:other-topology' };

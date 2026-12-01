@@ -92,6 +92,13 @@ export interface ExecutorView {
   enabled: boolean;
   resources: string[];
   /**
+   * The named documents the registration declares for the workflow's input slots (slot to document name) and the
+   * verification function it names (`/proof/warrant_id`), as registered; absent where a view does not carry them, which the
+   * console shows as unknown.
+   */
+  documents?: Readonly<Record<string, string>>;
+  warrant?: string | null;
+  /**
    * Occupancy, freezing, the bed hold, the latest dispatch and the reported version, as the dispatch journal establishes
    * them; absent when this process cannot read them (no dispatch service, or the read failed), which the console shows as
    * unknown.

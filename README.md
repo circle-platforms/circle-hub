@@ -33,7 +33,7 @@ macOS and Linux only (arm64, x64):
 curl -fsSL https://raw.githubusercontent.com/circle-platforms/circle-hub/main/install.sh | bash
 ```
 
-Release bundles start with 0.4.0 (0.3.0 was tagged and its release page stayed a draft); for a version without bundles the command stops at the download step and says so.
+Release bundles start with 0.4.0 (0.3.0 was tagged and never published); for a version without bundles the command stops at the download step and says so.
 
 For other computers on the internal network, add this machine's address: `… | bash -s -- --https-host 192.0.2.20` (and optionally `--hostname hub.example.lan`). The script downloads the release bundle for this machine (Node 24, the Hub and PostgreSQL), checks it against the release's SHA256SUMS and sets the Hub up: data root and database, HTTP on loopback, HTTPS with the Hub's own certificate authority, deploy and service. When there is no administrator yet it asks for the first administrator's username (Enter takes the default `admin`) and an optional password (left empty, an initial password is generated and has to be changed at the first sign-in); members, workflows, business systems and settings are managed in the web console from then on. macOS uses the current account (a LaunchAgent; the keys are private files under the data root, as on Linux) and Homebrew for the PostgreSQL client the backups need (without Homebrew, set `CIRCLE_HUB_LIBPQ_BIN` to a directory holding PostgreSQL 18's `pg_dump` and `pg_restore`); Linux uses a dedicated `circle-hub` account with a systemd user service and needs sudo once (the account, bubblewrap and the AppArmor policy, the PostgreSQL 18 client). Running it again upgrades: deploy backs up first and rolls back on failure.
 

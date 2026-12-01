@@ -248,6 +248,14 @@
       "multiple": false,
       "placeholder": "yes",
       "type": "text"
+    },
+    {
+      "name": "end",
+      "required": false,
+      "kind": "string",
+      "multiple": false,
+      "placeholder": "<nothing_delivered|not_opened>",
+      "type": "text"
     }
   ]
 }

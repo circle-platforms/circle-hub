@@ -37,13 +37,15 @@ const CONFIRMATION_ARGS_META = 'circle/confirmationArguments';
 export const AUTOMATION_PLATFORM_TOOL_DEFINITIONS = [
   {
     name: 'bed/list',
-    description: 'List authorized automation test environments with IP, build, license, and current occupancy summary.',
+    description:
+      "List the automation test environments the caller may use, with IP, build, license and current occupancy. The text names each environment, whether it is available or in use, who holds it and since when; the data has the rest. The booking number of a booking the caller holds himself is in the data (occupancy.booking_id, held_by_caller true); the number of another member's booking is never given.",
     inputSchema: { type: 'object', additionalProperties: false, properties: {} },
     annotations: { ...READ_ANNOTATIONS },
   },
   {
     name: 'bed/match',
-    description: 'Match authorized test environments against required devices, licenses, labels, and cases (09-2/09-4).',
+    description:
+      'Match authorized test environments against required devices, licenses, labels, and cases (09-2/09-4). A booking the caller already holds is handed back (own_bookings, with its booking id and whether the environment fits): he uses it and books no other environment for the same work.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -91,7 +93,8 @@ export const AUTOMATION_PLATFORM_TOOL_DEFINITIONS = [
   },
   {
     name: 'bed/acquire',
-    description: 'Acquire an idle authorized automation bed without timeout or queueing, blocking on capacity gaps unless partial compile confirmed (09-2/09-4).',
+    description:
+      'Acquire an idle authorized automation bed without timeout or queueing, blocking on capacity gaps unless partial compile confirmed (09-2/09-4). When the caller already holds the environment nothing is booked again: the booking he holds is handed back (already_held true, the same booking_id), whoever made it and by whatever route.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -329,8 +332,7 @@ export function createAutomationPlatformMcpServer(deps: AutomationServerDeps, in
       await deps.store.refresh();
 
       if (name === 'bed/list') {
-        const beds = deps.store.list(caller);
-        return mcpReply({ ok: true, text: `已列出授权可访问环境 ${beds.length} 套`, data: { count: beds.length, beds } });
+        return mcpReply(deps.store.listAnswer(caller));
       }
 
       if (name === 'bed/match') {

@@ -117,10 +117,31 @@ export class ExecutorRegistry {
       return this.configure(by,source,undefined,undefined,explicit,note);
     }
     async update(by: Principal, id: string, input: unknown, note?: string): Promise<RegisteredExecutor> {
+        return (await this.replace(by, id, () => input, note))!;
+    }
+    /**
+     * Changes one part of a registered executor's stored definition and nothing else: `change` is given a copy of the source
+     * in force and returns the new source, or null when there is nothing to change. The new source is read, checked and written
+     * as `update` does, and the write holds only while the definition is still the one `change` was given (the guard of
+     * `update`), so a change made meanwhile is never taken back. Returns the source it started from and the registration it
+     * wrote, null when `change` had nothing to change.
+     */
+    async amend(by: Principal, id: string, change: (source: ExecutorSource) => ExecutorSource | null, note?: string): Promise<{ before: ExecutorSource; after: RegisteredExecutor | null }> {
+        let before: ExecutorSource | undefined;
+        const after = await this.replace(by, id, (current) => {
+            before = structuredClone(current);
+            return change(structuredClone(current));
+        }, note);
+        return { before: before!, after };
+    }
+    private async replace(by: Principal, id: string, make: (current: ExecutorSource) => unknown, note?: string): Promise<RegisteredExecutor | null> {
         await this.admin(by);
         const current = await this.readSource(id);
         if (!current)
             throw new Error('执行器对当前账户不可用');
+        const input = make(current.source);
+        if (input === null)
+            return null;
         refuseBuildBaseline(input);
         const source = this.validate({ ...input as object, id });
         await this.checkDocumentSlots(source);
@@ -201,13 +222,18 @@ export class ExecutorRegistry {
     }
     /**
      * What the console's pages list of each executor (administrators only): the target, the address and the keys as values. A
-     * registration may write them through ordinary variables; its own text is listed only while those cannot be read.
+     * registration may write them through ordinary variables; its own text is listed only while those cannot be read. The
+     * named documents it declares for the workflow's input slots and the verification function it names are literal in every
+     * registration (no variable stands there), so they are listed as registered.
      */
-    async views(by: Principal): Promise<Array<{ id: string; target: string; endpoint: string; enabled: boolean; resources: string[] }>> {
+    async views(by: Principal): Promise<Array<{ id: string; target: string; endpoint: string; enabled: boolean; resources: string[]; documents: Record<string, string>; warrant: string | null }>> {
         await this.admin(by);
         return Promise.all((await this.internalSources()).map(async (entry) => {
             const resolved = await resolveExecutor(this.records, entry.source).then((found) => found.definition, () => null);
-            return { id: entry.id, target: resolved?.target ?? entry.source.target, endpoint: resolved?.endpoint ?? entry.source.endpoint, enabled: entry.source.enabled, resources: [...(resolved?.resources ?? entry.source.resources)] };
+            return {
+                id: entry.id, target: resolved?.target ?? entry.source.target, endpoint: resolved?.endpoint ?? entry.source.endpoint, enabled: entry.source.enabled, resources: [...(resolved?.resources ?? entry.source.resources)],
+                documents: { ...(entry.source.input_documents ?? {}) }, warrant: entry.source.proof.warrant_id,
+            };
         }));
     }
     /** Every enabled executor that declares version probes and an inventory, read without borrowing a caller's privileges: for the Hub's own device observations (decision 112). */

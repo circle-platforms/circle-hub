@@ -100,7 +100,8 @@ test('a slot the workflow requires but the registration does not declare is the 
   const check = result.checks.find(check => check.condition === 'proof.input_document_declared.rules')!;
   assert.equal(check.satisfied, false);
   assert.equal(releaseNextStep(check, { callerIsAdmin: false }), '请管理员给这个测试环境的执行器补上文档声明，再发起上机验证');
-  assert.match(releaseNextStep(check, { callerIsAdmin: true }), /circle-hub executor update 在执行器的 input_documents 里补上槽位 rules 的文档名/);
+  assert.match(releaseNextStep(check, { callerIsAdmin: true }), /^用 circle-hub executor documents <执行器> rules=<文档名> 补上槽位 rules 的文档名，再发起上机验证$/);
+  assert.match(releaseNextStep(check, { callerIsAdmin: true, run: 'run_synthetic', executor: c.executor.id }), new RegExp(`^用 circle-hub executor documents ${c.executor.id} rules=<文档名> 补上槽位 rules 的文档名，再发起上机验证。逐条对照：`), 'with the executor, the command is the one to run');
 });
 
 test('registering document bindings against a workflow version that is not published answers that it is absent', async t => {

@@ -187,7 +187,7 @@ version 的单个提取值须逐字等于锁定构建的名字、基础名或知
 
 ## 管理命令
 
-- `executor add <文件> --name=<管理员明确指定的名字>`、`executor name <已有编号> <明确名字>`、`update <编号> <文件>`、`list`、`disable <编号>`；执行器命令不读密钥，密钥只经 `circle-hub secret set` 的标准输入写入。
+- `executor add <文件> --name=<管理员明确指定的名字>`、`executor name <已有编号> <明确名字>`、`update <编号> <文件>`、`list`、`disable <编号>`；执行器命令不读密钥，密钥只经 `circle-hub secret set` 的标准输入写入。没有定义文件时：`show <编号> [--json]` 读出存着的定义（引用不解析，没有密钥的值），`documents <编号> <槽位>=<文档名> …` 只改 `/input_documents`，`warrant <编号> <核验函数@版本>` 只改 `/proof/warrant_id`（`hub/server/cli-executor-definition.ts`）。后两条经 `ExecutorRegistry.amend(by, id, change, note)`：`change` 拿到现行源定义的副本，返回新的源定义，或返回 null 表示没有要改的（不写）；读、核对（输入槽按指定的核验函数所属的工作流版本核对）和写与 `update` 是同一段代码，写只在定义仍是 `change` 所依据的那一份时成立（`update` 原有的摘要守卫），读出后别人改过的不会被改回去。`views()` 另给每个执行器登记着的 `documents` 和 `warrant`，供控制台的运行环境详情列出。
 - `job precheck --executor <编号> [--booking <运行>] [--save <仓库外目录>]`。
 - `job conformance --executor <编号> [--save <仓库外目录>]`。
 - `job dispatch --run <核验运行> --executor <编号>`；`status|resume <作业摘要>`。
@@ -342,7 +342,7 @@ effect@1 随意图、回执、终局与处置追加快照，保存上个快照�
 
 另有一条不属于第 3 款、但派发在放行之后必然检查的条件 `lease.coverage`（同一谱系持有执行器声明的全部资源键，且租约覆盖整个派发窗口）。它与派发共用同一个判断（`DispatchService.coverage`），只读租约持有记录；缺键时 `missing_fact` 直接写出缺哪几把键（这是管理员专用的诊断，键名是管理员登记的执行器资源，不是字段原文）和共声明几把，`next_action` 说明执行器的目标是这些键所在的整个自动化测试环境、要在本运行的预订谱系里整台预订。前提尚未核对通过或读不到租约记录时它是 null（未知，不当作通过）。它作为单独的字段 `lease_coverage` 返回，不并入 `checks`，顶层 `satisfied` 仍只表示第 3 款放行条件满足：`dispatchAccepted` 用它挑选执行器，随后由派发自己在租约边界拒绝并向执行人写明“Hub 没有派发”的原因，这条路径不能因为诊断变严而消失。命令行在 `放行条件满足` 之后另打一行 `租约覆盖`，只有放行条件满足且租约覆盖为 true 时退出码才是 0，所以不再出现“诊断通过而派发被拒”的静默情形。test-bed 在预订时提示“派发需整台预订”并提供整台预订，尚未做（#36 的第二部分）。
 
-同一个工作流登记了几个启用的执行器、又都不放行时，`dispatchAccepted` 告诉运行者的是离这次运行最近的那个执行器的条件（`refusalRankOf`）：先看身份条件，成立的在前（它声明的正是这次核验的测试环境和清单），没有判定的其次，判错的最后（它声明的是另一个测试环境或清单）；同一档里清单绑定在这次运行上的在前，其余按登记顺序。此前一律取登记在最前面的那个，为第二个测试环境核验的运行会被告知测试环境不一致。核验函数版本不一致时，给管理员的理由写出两个版本和要执行的 `executor update`，给成员的理由写哪一侧落后、由谁处理（`refusal-text.ts`）。`dispatchAccepted` 的理由按运行者的角色措辞；管理员读一个成员的运行时，`acceptedDispatch` 用同一组条件按管理员的写法重写。
+同一个工作流登记了几个启用的执行器、又都不放行时，`dispatchAccepted` 告诉运行者的是离这次运行最近的那个执行器的条件（`refusalRankOf`）：先看身份条件，成立的在前（它声明的正是这次核验的测试环境和清单），没有判定的其次，判错的最后（它声明的是另一个测试环境或清单）；同一档里清单绑定在这次运行上的在前，其余按登记顺序。此前一律取登记在最前面的那个，为第二个测试环境核验的运行会被告知测试环境不一致。核验函数版本不一致时，给管理员的理由写出两个版本和要执行的 `executor warrant`（新版本要求的输入槽文档要跟着登记时，再执行 `executor documents`），给成员的理由写哪一侧落后、由谁处理（`refusal-text.ts`）。`dispatchAccepted` 的理由按运行者的角色措辞；管理员读一个成员的运行时，`acceptedDispatch` 用同一组条件按管理员的写法重写。
 
 工作流发布新版本后，`pack publish` 和 `executor list` 列出仍指定别的版本的启用执行器，写出它的测试环境和该改成的身份（`hub/server/cli-job.ts` 的 `staleWarrantLine`）；控制台显示命令输出时会去掉执行器编号，所以这一行以测试环境开头。只比较包函数形式的身份；核心解释器的规则没有包版本，不比较。该改成的身份按现行版本和原来的检查名拼出，新版本改了检查名时以新版本的为准。
 

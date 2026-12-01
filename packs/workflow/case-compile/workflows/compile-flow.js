@@ -1,11 +1,47 @@
 export const meta = {
   name: 'compile-flow',
-  description: '把一份脑图编成自动化用例 Excel 并上机验证到交付：开运行、重组和编写（子代理）、分段合并、上机、失败分析与返工、组交付目录，最后只交回一份结果（done、needs_decision 或 stopped）',
+  description: '把一份脑图编成自动化用例 Excel 并上机验证到交付：开运行、用例重组和脚本编写（子代理）、脚本合并、上机验证、失败分析与返工、组交付目录，最后返回一份结果（done、needs_decision 或 stopped）',
   whenToUse: 'case-compile：写好 scope.md 且已有 test-bed 预订后启动一次（只需给 subject 和可选用例范围；model 默认沿用 Circle 当前会话模型，其余由工具自动推导）；返回 needs_decision 时问使用者，带着答复再启动一次；返回 stopped 照它的下一步办',
   phases: [{ title: '开运行' }, { title: '重组' }, { title: '编写' }, { title: '审计' }, { title: '合并' }, { title: '上机' }, { title: '失败分析' }, { title: '交付' }],
+  commands: [
+    'node */tools/open-compile.ts *',
+    'node */tools/download-run.ts *',
+    'node */tools/pipeline.ts position *',
+    'node */tools/pipeline.ts checkpoint *',
+    'node */tools/pipeline.ts init *',
+    'node */tools/pipeline.ts resume *',
+    'node */tools/pipeline.ts next *',
+    'node */tools/pipeline.ts collect *',
+    'node */tools/pipeline.ts retry *',
+    'node */tools/pipeline.ts rework *',
+    'node */tools/pipeline.ts reopen *',
+    'node */tools/pipeline.ts note *',
+    'node */tools/pipeline.ts stop *',
+    'node */tools/open-merge.ts *',
+    'node */tools/download-returns.ts *',
+    'node */tools/submit-plans.ts *',
+    'node */tools/device-read.ts *',
+    'node */tools/task-brief.ts *',
+    'node */tools/assemble-delivery.ts *',
+    'node */tools/check-plan.ts --file *',
+    'node */tools/check-record.ts --file *',
+    'node */tools/cmd-lookup.ts --run *',
+    'node */tools/contract-lookup.ts --run *',
+    '%HUB_TOKEN%',
+    '%PLUMB_API_KEY%',
+    '%JEV_API_KEY%',
+    'echo %HUB_TOKEN%',
+    'echo %PLUMB_API_KEY%',
+    'echo %JEV_API_KEY%',
+    'EOF',
+  ],
+  tools: ['read_file', 'write_file', 'edit_file', 'ls', 'glob', 'grep'],
 }
 // Durable deterministic state graph for one compile inside the workflow VM: side effects go through CLI tools, checkpoints
 // persist in compile-checkpoint.json via pipeline.ts checkpoint, sysexits & AIP-151 envelopes drive retries and stops.
+// What meta declares is what a member would otherwise be asked about call by call: the commands of this script (each of its tools, and the subcommands of pipeline.ts one by one,
+// as compile-flow.commands.json lists them), the checks and look-ups the subagents run (the task file of each gives them), the words of the heredoc after the command (Circle reads each
+// line of it as a command of its own; Windows uses the corresponding three echo forms for stdin), and the file tools of the subagents. Nothing is declared that the flow does not run.
 
 const EX = { OK: 0, USAGE: 64, DATAERR: 65, UNAVAILABLE: 69, SOFTWARE: 70, TEMPFAIL: 75, NOPERM: 77, CONFIG: 78 }
 const LIMIT = 600, MERGE_SUBMIT_WAIT = 480, MERGE_STEPS_MAX = 8, WAIT_SLICE = 420, WAIT_SLICES = 12
@@ -17,12 +53,16 @@ const NON_DET_UNSENT = /过期|重新预订|先预订|联系管理员|未登记�
 const PLUMB_NOT_READY = /Plumb 判定服务没有就绪|问不到 Plumb 状态/
 const HAND_BACK = '结论用结构化输出交回：judged、cause、remedy、evidence 必填；evidence 从这条用例这一轮的一个设备输出文件（log.txt 或一份设备会话）里连续复制一段原话，不改写、不拼接、不缩短；有 defect_candidate 或 author_conflict 才填。'
 const again = '再启动 compile-flow（参数不变），它从状态接着做'
+// What the delivery tool says when the generator that checked the compile's plans is not the one installed now: it names the step that can succeed.
+const VERSION_MISMATCH = /自动化用例 Excel 的生成工具与脚本编写所用的工具版本不符/
 const DELIVERY_NEXT = '逐条补齐后' + again + '；交付会写进新的目录，已写出的这个目录不代表收尾完成，测试环境的预订也还没有释放'
 
 const given = args ?? {}
 class Stop extends Error { constructor(result) { super(result.reason ?? result.question ?? 'stop'); this.result = result } }
 const sentence = (t) => String(t).trim().replace(/[。．.!！;；]+$/u, '') + '。'
-const failure = (word, fact, next) => new Stop({ status: 'stopped', reason: word + '：' + sentence(fact) + sentence(next) })
+// A stop says its fact and then its next step; a next step of null is for a fact that already carries the step that can succeed.
+const tail = (next) => (next === null ? '' : sentence(next))
+const failure = (word, fact, next, between = '') => new Stop({ status: 'stopped', reason: word + '：' + sentence(fact) + between + tail(next) })
 const clip = (t, n) => (t.length > n ? t.slice(0, n - 1) + '…' : t)
 const saidBy = (error) => String(error !== null && typeof error === 'object' && typeof error.message === 'string' ? error.message : error).split('\n')[0].trim()
 // The subagent types of this flow are `<skill>:<agent>`: the skill before the colon is what a Circle must have installed.
@@ -89,11 +129,11 @@ function base64(value) {
   return out
 }
 
-function toolStop(ran, what, next) {
+function toolStop(ran, what, next, between = '') {
   const raw = clip(firstLine(ran.output), 800)
-  if (!raw) return failure(exitWord(ran.code), what + '没有给出结果（退出码 ' + ran.code + '）', next)
-  if (CATEGORY_PREFIX.test(raw)) return new Stop({ status: 'stopped', reason: sentence(raw) + sentence(next) })
-  return failure(exitWord(ran.code), raw, next)
+  if (!raw) return failure(exitWord(ran.code), what + '没有给出结果（退出码 ' + ran.code + '）', next, between)
+  if (CATEGORY_PREFIX.test(raw)) return new Stop({ status: 'stopped', reason: sentence(raw) + between + tail(next) })
+  return failure(exitWord(ran.code), raw, next, between)
 }
 
 async function sh(command, label) {
@@ -220,7 +260,11 @@ async function openCompile() {
       pass_back: '把使用者的选择写成 answer（wait、jev 或 model），其余参数不变，再启动 compile-flow',
     })
   }
-  throw toolStop(ran, 'open-compile.ts', '处理这一行说的问题后' + again)
+  // This launch did not get to open its compile: no run hangs under its booking and there is nothing to go on with, so a booking it took itself is released,
+  // and the next step says that a new one is needed. A stop that leaves the booking where it is says what became of it all the same.
+  const closed = ctx.bookingAcquired && ctx.booking !== undefined && !ctx.keepBooking ? await settleBookings('not_opened') : null
+  if (closed === null) throw toolStop(ran, 'open-compile.ts', '处理这一行说的问题后' + again)
+  throw toolStop(ran, 'open-compile.ts', closed.environment_released === true ? REBOOK_NEXT : '处理这一行说的问题后' + again, closed.lines.join(''))
 }
 
 async function mergeSegmented(g, s, plansDir, outDir = s.merge.dir, batchNo = undefined) {
@@ -325,13 +369,25 @@ function activeBatchesFor(g, s) {
 // the record in hand and passes the booking only when it differs; a stop has not, so it passes the booking it was given and the tool compares.
 const launchBooking = (recorded) => (ctx.booking !== undefined && ctx.booking !== recorded ? ['--booking ' + q(ctx.booking), ...(ctx.bookingAcquired ? ['--booking-acquired yes'] : [])] : [])
 
+// The end of a launch that delivers nothing: pipeline.ts stop --end releases the bookings that are this compile's own (the one it ran on and the one this launch was given,
+// each only when whoever made it was the compile), leaves the user's own, and says in sentences what became of them. When it does not answer, the user is told that
+// what became of the booking is not known.
+const settleWords = (end) => ['stop --state ' + q(ctx.state), HUB, '--open ' + q(ctx.open), '--end ' + end, ...launchBooking(undefined), ...(ctx.keepBooking ? ['--keep-booking yes'] : end === 'nothing_delivered' && ctx.releaseBooking ? ['--release-booking yes'] : [])]
+async function settleBookings(end) {
+  const ran = await sh(nodeCmd('pipeline.ts') + ' ' + settleWords(end).join(' ') + ' ' + ONE(), '处理测试环境的预订'), value = lastJson(ran.output)
+  if (ran.code === EX.OK && value !== null && Array.isArray(value.lines)) { log(String(value.message ?? '已处理测试环境的预订')); return value }
+  const said = clip(firstLine(ran.output) || '处理预订的工具没有给出结果（退出码 ' + ran.code + '）', 300).replace(/[。.]+$/u, '')
+  return { lines: ['测试环境的预订是否已释放未知：' + said + '。请再要求释放一次，或请管理员核对。'], environment_released: false, booking: null, bookings: [] }
+}
+const REBOOK_NEXT = '处理这一行说的问题后，先重新预订测试环境，再启动 compile-flow：booking 写新预订的编号，booking_acquired 写 true，其余参数不变'
+
 async function deliver(pos, g) {
   phase('交付')
   const s = pos.state, rec = pos.opened?.record
   const batchRuns = ((g?.cp?.batch_merges?.[s.plan_run] ?? []).map((row) => row.merge_run).filter(Boolean))
   const allRuns = [...new Set([...(s.merge_runs ?? []), ...batchRuns])]
   const given = launchBooking(rec?.booking)
-  if (given.length) log('这次启动给的预订不是开运行记录里的那份：交付后处理这次给的预订，开运行记录里的那份不碰')
+  if (given.length) log('这次启动给的预订不是开运行记录里的那份：交付后两份预订都处理，各按它是不是这次编译自己预订的来释放')
   const words = [HUB, '--runs ' + q(allRuns.join(',')), '--recompose ' + q(s.recompose_run), '--state ' + q(ctx.state), ...(s.returns.done ? ['--returns ' + q(s.returns.done)] : []), '--open ' + q(s.open), '--out ' + q(s.delivery.dir), ...given, ...(ctx.keepBooking ? ['--keep-booking yes'] : ctx.releaseBooking ? ['--release-booking yes'] : [])]
   const ran = await sh(nodeCmd('assemble-delivery.ts') + ' ' + words.join(' ') + ' ' + ONE(), '组交付目录'), value = lastJson(ran.output)
   if (value !== null && Array.isArray(value.hints)) {
@@ -339,6 +395,7 @@ async function deliver(pos, g) {
       log(String(value.message ?? '交付目录已组好'))
       return {
         status: 'done', delivery: value.out, reply: value.reply, totals: value.totals, files: Object.keys(value.files ?? {}), cases: value.cases, booking: value.booking, judge: s.judge, reviewed: s.reviewed, excluded: s.excluded,
+        ...(Array.isArray(value.bookings) ? { bookings: value.bookings } : {}),
         ...(value.clarification_batch ? { clarification_batch: value.clarification_batch } : {}),
         ...(typeof rec?.estimated_minutes === 'number' ? { estimated_minutes: rec.estimated_minutes } : {}),
         ...(Array.isArray(rec?.batches) ? { batches: rec.batches } : {}),
@@ -347,7 +404,8 @@ async function deliver(pos, g) {
     const shown = value.hints.slice(0, 5).map((h) => h.autoid + '：' + h.missing).join('；')
     throw new Stop({ status: 'stopped', reason: sentence(WORD.unavailable + '：交付目录还缺 ' + value.hints.length + ' 项（' + clip(shown, 600) + '）') + sentence(DELIVERY_NEXT + (value.hints[0]?.next_action ? '；第一项的下一步：' + value.hints[0].next_action : '')), hints: value.hints, delivery: value.out })
   }
-  throw toolStop(ran, 'assemble-delivery.ts', again)
+  // The tool's own words say what to do when the compile's tool version is not the installed one: start again in a new work folder. "Start again unchanged" cannot succeed then.
+  throw toolStop(ran, 'assemble-delivery.ts', VERSION_MISMATCH.test(ran.output) ? null : again)
 }
 
 async function stopCompile() {
@@ -363,14 +421,21 @@ async function stopCompile() {
     ...(value.active_remote_jobs_unknown ? { active_remote_jobs_unknown: true } : {}),
     environment_released: value.environment_released === true,
     booking: value.booking ?? null,
+    ...(Array.isArray(value.bookings) ? { bookings: value.bookings } : {}),
     reason: sentence(String(value.message ?? '已停下编译')),
     message: value.message,
   }
 }
 
-function nothingDelivered(pos) {
+// Nothing was delivered and the compile is over: its bookings are settled as a delivery settles them, and the reply says what became of each.
+async function nothingDelivered(pos) {
   const s = pos.state, n = s.excluded.length, lines = s.excluded.map((r) => '- 原始用例 ' + r.autoid + ' ' + r.title + '：' + r.reason)
-  return { status: 'done', delivery: null, reply: ['原始脑图共 ' + n + ' 条用例：生成成功 0 条，失败 ' + n + ' 条。', '没有生成成功的用例，没有自动化用例 Excel。', '', '失败的 ' + n + ' 条：', ...lines, '', '测试环境的预订仍保留。不再使用时请要求释放。'].join('\n'), totals: { cases: n, accepted: 0, failed: 0, unsettled: 0, unrun: n }, files: [], judge: s.judge, reviewed: s.reviewed, excluded: s.excluded }
+  const closed = await settleBookings('nothing_delivered')
+  return {
+    status: 'done', delivery: null, reply: ['原始脑图共 ' + n + ' 条用例：生成成功 0 条，失败 ' + n + ' 条。', '没有生成成功的用例，没有自动化用例 Excel。', '', '失败的 ' + n + ' 条：', ...lines, ...(closed.lines.length ? ['', ...closed.lines] : [])].join('\n'),
+    totals: { cases: n, accepted: 0, failed: 0, unsettled: 0, unrun: n }, files: [], judge: s.judge, reviewed: s.reviewed, excluded: s.excluded,
+    ...(closed.booking ? { booking: closed.booking, bookings: closed.bookings } : {}),
+  }
 }
 
 const refusedTooOften = (w) => failure(WORD.unavailable, 'Hub 一再不接受脚本合并，重交 ' + REFUSALS_MAX + ' 次仍没有判正确（' + clip(String(w), 600) + '）', '这几条的写法要使用者或维护者看过 Hub 的原话后再定；定好后' + again)
@@ -426,7 +491,7 @@ async function compile() {
           question: '第 ' + cf.prior_rejection.round + ' 轮设备拒收与保真审计冲突（' + cf.autoid + ' 作者步骤 ' + cf.step_n + '：' + (cf.reason || cf.fidelity_rationale) + '）。怎么裁决？',
           options: [
             { answer: 'modify_condition', label: '按修改条件继续：允许编写器按设备约束修改条件并说明理由后重走核对' },
-            { answer: 'report_device_issue', label: '上报设备问题：将本条标为不进卷，在交付报告里按设备拒收与保真冲突披露' },
+            { answer: 'report_device_issue', label: '上报设备问题：将本条标为不放进自动化用例 Excel，在交付报告里按设备拒收与保真冲突披露' },
           ],
           pass_back: { conflict: cf },
         })
@@ -441,7 +506,7 @@ async function compile() {
     },
     async write_cases(g) { await writeLoop(g.pos.state.judge); return { event: 'next' } },
     async resolve_conflict(g) {
-      const s = g.pos.state, cf = s.conflicts[0], note = ctx.decision_note || (ctx.answer === 'modify_condition' ? '按设备限制调整作者步骤条件' : '上报设备不支持，按不进卷披露')
+      const s = g.pos.state, cf = s.conflicts[0], note = ctx.decision_note || (ctx.answer === 'modify_condition' ? '按设备限制调整作者步骤条件' : '上报设备不支持，按不放进自动化用例 Excel 披露')
       await pipeline('retry --state ' + q(ctx.state) + ' --case ' + q(cf.k) + ' --ruling ' + ctx.answer + ' --note ' + q(note), '裁决冲突 ' + cf.k)
       g.cp.idempotency[idemKey(s.plan_run, 'conflict', cf.k + ':' + cf.step_n)] = ctx.answer; g.dirty = true; return { event: 'next' }
     },
@@ -489,13 +554,13 @@ async function compile() {
           g.cp.idempotency[key] = 'effective'; g.dirty = true
         }
         g.lastUnsent = anyUnsent
-        if (!anyUnsent && ++g.cp.verified > s.limits.device_rounds + s.limits.volumes) { g.dirty = true; await saveCheckpoint(g.cp); throw failure(WORD.unavailable, '上机验证已经做了 ' + (g.cp.verified - 1) + ' 次，超过了每条用例最多 ' + s.limits.device_rounds + ' 轮加交付卷最多 ' + s.limits.volumes + ' 次', '请维护者看一眼状态文件（' + ctx.state + '）；' + again) }
+        if (!anyUnsent && ++g.cp.verified > s.limits.device_rounds + s.limits.volumes) { g.dirty = true; await saveCheckpoint(g.cp); throw failure(WORD.unavailable, '上机验证已经做了 ' + (g.cp.verified - 1) + ' 次，超过了每条用例最多 ' + s.limits.device_rounds + ' 轮，再加交付用的上机验证最多 ' + s.limits.volumes + ' 次', '请维护者看一眼状态文件（' + ctx.state + '）；' + again) }
         return { event: 'next' }
       }
       const waited = await waitReturns(s), unsentOnly = Number(waited?.outcomes?.not_dispatched ?? 0) > 0 && !Number(waited?.outcomes?.effective ?? 0)
       g.lastUnsent = unsentOnly ? waited : null
       if (!unsentOnly) {
-        if (++g.cp.verified > s.limits.device_rounds + s.limits.volumes) { g.dirty = true; await saveCheckpoint(g.cp); throw failure(WORD.unavailable, '上机验证已经做了 ' + (g.cp.verified - 1) + ' 次，超过了每条用例最多 ' + s.limits.device_rounds + ' 轮加交付卷最多 ' + s.limits.volumes + ' 次', '请维护者看一眼状态文件（' + ctx.state + '）；' + again) }
+        if (++g.cp.verified > s.limits.device_rounds + s.limits.volumes) { g.dirty = true; await saveCheckpoint(g.cp); throw failure(WORD.unavailable, '上机验证已经做了 ' + (g.cp.verified - 1) + ' 次，超过了每条用例最多 ' + s.limits.device_rounds + ' 轮，再加交付用的上机验证最多 ' + s.limits.volumes + ' 次', '请维护者看一眼状态文件（' + ctx.state + '）；' + again) }
         g.cp.idempotency[idemKey(s.merge.run, 'returns', s.returns.dir)] = 'effective'; g.dirty = true
       }
       return { event: 'next' }
@@ -536,7 +601,7 @@ async function compile() {
     },
     async deliver(g) {
       const s = g.pos.state
-      if (s.counts.ready === 0 && s.merge_runs.length === 0) return { terminal: nothingDelivered(g.pos) }
+      if (s.counts.ready === 0 && s.merge_runs.length === 0) return { terminal: await nothingDelivered(g.pos) }
       const result = await deliver(g.pos, g)
       g.cp.idempotency[idemKey('compile', 'deliver', s.delivery.dir)] = 'done'; g.cp.node = 'deliver'; g.dirty = false; await saveCheckpoint(g.cp)
       return { terminal: result }

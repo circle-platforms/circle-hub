@@ -7,7 +7,7 @@ import { get as hubGet, HubReplyError, RUN_ID } from '../functions/generated/ski
 import { requireBearerToken } from '../functions/hub-retry.ts';
 import { parseHubOrigin } from '../functions/client-cli.ts';
 import { SYSEXITS, clientErrorExitCode, httpStatusExitCode, type SysExitCode } from '../functions/sysexits.ts';
-import { CallFailure, failCall, formatCallError, isRecord, parseCliOptions } from '../functions/text.ts';
+import { CallFailure, failCall, formatCallError, isRecord, localMinute, parseCliOptions } from '../functions/text.ts';
 
 export const DEFAULT_DOCS = { contract: 'doc:doc:runner-contract', inventory: 'doc:doc:bed-topology', profile: 'doc:doc:runtime-profile' } as const;
 const CALL_TIMEOUT_MS = 180_000, PLUMB_KEY_PLACEHOLDER = /^%[A-Z][A-Z0-9_]*%$/;
@@ -98,7 +98,8 @@ export function settledBooking(recorded: OpenedBooking | null, given: GivenBooki
   if (given === null || given.run === recorded?.run) return recorded;
   return { run: given.run, acquired: given.acquired, inventory: DEFAULT_DOCS.inventory };
 }
-export type Settled = { run: string; state: 'released'; reason?: string } | { run: string; state: 'kept'; asked: boolean; reason?: string } | { run: string; state: 'not_released'; reason: string } | { run: string; state: 'unknown'; reason: string };
+/** `released_before`: the flow state already records the booking as released, so nothing was asked of the Hub. */
+export type Settled = { run: string; state: 'released'; reason?: string } | { run: string; state: 'released_before' } | { run: string; state: 'kept'; asked: boolean; reason?: string } | { run: string; state: 'not_released'; reason: string } | { run: string; state: 'unknown'; reason: string };
 /** What this account's view of the leases says about the booking: 'held' while a row of it is held by anyone, 'free' when the bed leases are listed and none is, null when the view cannot tell. */
 async function bookingHeld(call: CallTool, run: string): Promise<'held' | 'free' | null> {
   let answer: ToolAnswer;
@@ -192,7 +193,7 @@ async function checkReadiness(packs: Array<Record<string, unknown>>, skillsRoot:
   const keyMissing = plumbCheck.some((p) => p.includes('没有 Plumb 密钥')) || jevCheck.length > 0, serviceMissing = workflow.length > 0 || plumbCheck.some((p) => !p.includes('没有 Plumb 密钥'));
   throw new NotReady(problems.join('；另：'), keyMissing && !serviceMissing ? SYSEXITS.EX_CONFIG : SYSEXITS.EX_UNAVAILABLE);
 }
-function bookingDocuments(value: unknown, options: OpenOptions, bookingRun?: Record<string, unknown> | null): CompileDocuments {
+function bookingDocuments(value: unknown, options: OpenOptions, bookingRun?: Record<string, unknown> | null, environments: readonly string[] = []): CompileDocuments {
   if (value === undefined) {
     for (const slot of ['contract', 'inventory', 'profile'] as const) {
       const requested = options[slot];
@@ -209,10 +210,13 @@ function bookingDocuments(value: unknown, options: OpenOptions, bookingRun?: Rec
   if (!Array.isArray(value) || !value.length) throw new BookingRefusal('temporarily_unavailable', '没有找到覆盖本次预订资源的启用执行器', '请确认预订仍有效，并请管理员核对执行器登记');
   if (value.length !== 1) throw new BookingRefusal('temporarily_unavailable', '覆盖本次预订的执行器声明了不同的文档', '请管理员核对这些登记后再开编译');
   const row = value[0], labels = { contract: '执行器规则', inventory: '设备清单', profile: '运行环境配置' };
+  // A member's model cannot register the documents of an executor: the refusal names the environment and says who does what where, in the words of the command the administrator runs.
+  const unregistered = (['contract', 'profile'] as const).filter((slot) => typeof row?.inputs?.[slot] !== 'string');
+  if (unregistered.length) throw new BookingRefusal('temporarily_unavailable', `${environments.length ? `测试环境 ${environments.join('、')}` : '这次预订的测试环境'}的执行器没有登记${unregistered.map((slot) => labels[slot]).join('和')}的文档`, '请管理员在 Hub 所在的机器上运行 circle-hub executor documents <执行器> contract=<文档名> profile=<文档名>（<执行器> 写覆盖这套测试环境的执行器的名字），或在控制台的「连接」页填写，再开编译');
   const bookedInv = Array.isArray(bookingRun?.sources) ? bookingRun.sources.find((s) => isRecord(s) && s.slot === 'inventory' && typeof s.external === 'string')?.external : undefined;
   const read = (slot: keyof CompileDocuments): string => {
     const ref = slot === 'inventory' ? (row?.manifest ?? row?.inputs?.inventory ?? (typeof bookedInv === 'string' ? bookedInv : undefined)) : row?.inputs?.[slot];
-    if (typeof ref !== 'string') throw new BookingRefusal('temporarily_unavailable', slot === 'inventory' ? '预订绑定的命名文档与执行器登记的清单摘要无法唯一对应' : `执行器没有声明${labels[slot]}文档`, slot === 'inventory' ? '请管理员核对清单登记，再用相应清单预订' : `请管理员在执行器登记中填写 ${slot} 槽位的命名文档，再开编译`);
+    if (typeof ref !== 'string') throw new BookingRefusal('temporarily_unavailable', '预订绑定的命名文档与执行器登记的清单摘要无法唯一对应', '请管理员核对清单登记，再用相应清单预订');
     const [name, revision] = ref.split('@');
     if (!revision) throw new BookingRefusal('not_found', `${labels[slot]}文档 ${name} 没有已发布的修订`, `请管理员发布 ${name} 后再开编译`);
     const requested = options[slot];
@@ -333,7 +337,7 @@ export async function resolveCompileContext(call: CallTool, options: OpenOptions
   await checkReadiness(packs, skillsRoot, plumb, jev);
   if (options.autoid !== undefined && (options.scope !== undefined || options.exclude?.length)) throw new NotReady('--autoid 只编译单条用例，不能和 --scope 或 --exclude 一起用', SYSEXITS.EX_USAGE);
   const needsRun = options.build === undefined || (options.inventory === undefined && Array.isArray(listedAnswer.envelope?.booking_documents) && !(isRecord(listedAnswer.envelope.booking_documents[0]) && typeof listedAnswer.envelope.booking_documents[0].manifest === 'string'));
-  const bookingRun = needsRun ? await readRun(booking) : null, documents = bookingDocuments(listedAnswer.envelope?.booking_documents, options, bookingRun), build = options.build ?? resolveBookedBuild(booking, listedAnswer.envelope, bookingRun);
+  const bookingRun = needsRun ? await readRun(booking) : null, documents = bookingDocuments(listedAnswer.envelope?.booking_documents, options, bookingRun, [...(activeBookingsOf(listedAnswer.envelope).get(booking)?.beds ?? [])]), build = options.build ?? resolveBookedBuild(booking, listedAnswer.envelope, bookingRun);
   const reuseRun = options.reuse !== undefined && options.product === undefined ? await readRun(options.reuse.run) : null, { product, version, undecided } = await resolveProductAndVersion(call, packs, options, reuseRun);
   return { booking, ...(product !== undefined ? { product } : {}), build, ...(version ? { version } : {}), documents, ...(undecided ? { undecided } : {}) };
 }
@@ -419,6 +423,12 @@ export interface AutomationCaseRequirement {
   labels?: Record<string, string>;
 }
 
+/** Who holds an environment and since when, as the component's list and match give it; `held_by_caller` and the booking number are given only for the caller's own booking. */
+export interface AutomationOccupancy { holder: string; since: string; duration_seconds: number; held_by_caller?: boolean; booking_id?: string }
+
+/** A booking the caller already holds (`own_bookings` of bed/match): its number, since when, and whether the environment fits what was asked. */
+export interface AutomationOwnBooking { bed_id: string; booking_id: string; since: string; eligible: boolean }
+
 export interface AutomationMatchResponse {
   schema: 'automation-bed-match-output@1';
   available_count: number;
@@ -431,9 +441,11 @@ export interface AutomationMatchResponse {
     licenses: string[];
     capability_labels?: Record<string, string>;
     eligible: boolean;
-    occupancy: { holder: string; since: string; duration_seconds: number } | null;
+    occupancy: AutomationOccupancy | null;
   }>;
-  occupied_beds?: Array<{ bed_id: string; holder: string; since: string; duration_seconds: number }>;
+  occupied_beds?: Array<{ bed_id: string } & AutomationOccupancy>;
+  /** The bookings the caller holds. A component that does not give them says nothing of any; the occupancy of a bed then still says whose it is. */
+  own_bookings?: AutomationOwnBooking[];
   capability_gaps: Array<{
     bed_id: string;
     missing_devices: string[];
@@ -480,19 +492,37 @@ export interface AutomationPreflightOptions {
 
 export interface AutomationPreflightResult {
   ready: boolean;
-  reason?: 'no_authorized_environments' | 'all_occupied' | 'capability_gap' | 'precheck_failed' | 'rules_identity_mismatch';
+  reason?: 'no_authorized_environments' | 'all_occupied' | 'capability_gap' | 'precheck_failed' | 'rules_identity_mismatch' | 'several_own_bookings';
   selected_bed_id?: string;
-  selection_mode?: 'model_auto_select';
+  /** The booking of the environment selected when it is the caller's own (`selection_mode` own_booking): the compile goes on under it, and it is his, never one this launch took. */
+  booking_id?: string;
+  selection_mode?: 'model_auto_select' | 'own_booking';
   message: string;
+  /** The fitting bookings the caller holds, when there are several and he is to say which one is used. */
+  own_bookings?: AutomationOwnBooking[];
   capability_gaps?: AutomationMatchResponse['capability_gaps'];
-  occupied_beds?: Array<{ bed_id: string; holder: string; since: string; duration_seconds: number }>;
+  occupied_beds?: Array<{ bed_id: string } & AutomationOccupancy>;
   precheck?: AutomationPrecheckResponse;
   recheck?: AutomationRecheckResponse;
 }
 
+/** The bookings the caller holds, as the component marks them: its own list, and the occupancy of each environment that says the booking is his and the list left out. */
+function ownBookingsOf(matched: AutomationMatchResponse): AutomationOwnBooking[] {
+  const listed = matched.own_bookings ?? [];
+  const marked = matched.beds.flatMap((bed) => (bed.occupancy?.held_by_caller === true && typeof bed.occupancy.booking_id === 'string' && !listed.some((own) => own.bed_id === bed.bed_id) ? [{ bed_id: bed.bed_id, booking_id: bed.occupancy.booking_id, since: bed.occupancy.since, eligible: bed.eligible }] : []));
+  return [...listed, ...marked];
+}
+
+/** An instant as the member reads it: the local time to the minute; what is not a time is returned as it came. */
+const minuteOf = (iso: string): string => { const at = new Date(iso); return Number.isNaN(at.getTime()) ? iso : localMinute(at); };
+
 /**
  * Self-contained read-only planning preflight helper aligning case-compile with automation-platform
  * (09-1, 09-2, 09-4, 11-3, 13-2/T13) without introducing device side effects into start_run (D06 F[2]).
+ *
+ * A booking the member already holds is his environment: when exactly one of the bookings he holds fits what was asked, that one is used, whether
+ * or not another environment is free, without a question and without a second booking; when several fit, which one is his to say. His own booking
+ * is never counted as taken by somebody else, so nothing here suggests forcing another member's environment free while he holds a fitting one.
  */
 export async function preflightAutomationEnvironment(
   client: AutomationEnvironmentClient,
@@ -510,31 +540,48 @@ export async function preflightAutomationEnvironment(
     };
   }
 
-  const freeEligible = matched.beds.filter((b) => b.eligible && b.occupancy === null);
-  if (matched.available_count === 0 || freeEligible.length === 0) {
-    const busyEligible = matched.beds.filter((b) => b.eligible && b.occupancy !== null);
-    if (busyEligible.length > 0) {
-      const occupiedList = busyEligible.map((b) => ({ bed_id: b.bed_id, ...b.occupancy! }));
-      const desc = occupiedList.map((o) => `${o.bed_id}（${o.holder} 自 ${o.since} 起，已占 ${o.duration_seconds} 秒）`).join('；');
-      return {
-        ready: false,
-        reason: 'all_occupied',
-        occupied_beds: occupiedList,
-        message: `可用测试环境当前均被占用（无排队）：${desc}。可等待释放、经用户确认强放或另接环境。`,
-      };
-    }
+  const fitting = ownBookingsOf(matched).filter((own) => own.eligible);
+  if (fitting.length > 1) {
     return {
       ready: false,
-      reason: 'capability_gap',
-      capability_gaps: matched.capability_gaps,
-      message: `测试环境能力或版本不满足当前用例需求（${matched.capability_gaps.map((g) => `${g.bed_id}: 缺设备[${g.missing_devices.join('、')}] 缺许可[${g.missing_licenses.join('、')}] 受阻用例[${g.blocked_autoids.join('、')}]`).join('；')}）。`,
+      reason: 'several_own_bookings',
+      own_bookings: fitting,
+      message: `当前账户同时预订着 ${fitting.length} 套符合这次需求的测试环境：${fitting.map((own) => `${own.bed_id}（自 ${minuteOf(own.since)} 起）`).join('、')}。请使用者选这次用哪一套，不替他选；选定后把那一套的预订号写进启动参数 booking。`,
     };
   }
+  const own = fitting[0];
 
-  const selected = freeEligible[0]!;
+  let selectedBedId: string;
+  if (own !== undefined) {
+    selectedBedId = own.bed_id;
+  } else {
+    const freeEligible = matched.beds.filter((b) => b.eligible && b.occupancy === null);
+    if (matched.available_count === 0 || freeEligible.length === 0) {
+      // What he holds himself is not taken by somebody else, whether it fits or not.
+      const busyEligible = matched.beds.filter((b) => b.eligible && b.occupancy !== null && b.occupancy.held_by_caller !== true);
+      if (busyEligible.length > 0) {
+        const occupiedList = busyEligible.map((b) => ({ bed_id: b.bed_id, ...b.occupancy! }));
+        const desc = occupiedList.map((o) => `${o.bed_id}（${o.holder} 自 ${minuteOf(o.since)} 起，已占 ${o.duration_seconds} 秒）`).join('；');
+        return {
+          ready: false,
+          reason: 'all_occupied',
+          occupied_beds: occupiedList,
+          message: `可用测试环境当前均被占用（无排队）：${desc}。可等待释放、经用户确认强放或另接环境。`,
+        };
+      }
+      return {
+        ready: false,
+        reason: 'capability_gap',
+        capability_gaps: matched.capability_gaps,
+        message: `测试环境能力或版本不满足当前用例需求（${matched.capability_gaps.map((g) => `${g.bed_id}: 缺设备[${g.missing_devices.join('、')}] 缺许可[${g.missing_licenses.join('、')}] 受阻用例[${g.blocked_autoids.join('、')}]`).join('；')}）。`,
+      };
+    }
+    selectedBedId = freeEligible[0]!.bed_id;
+  }
+
   let recheck: AutomationRecheckResponse | undefined;
   if (client.recheck) {
-    recheck = await client.recheck(selected.bed_id);
+    recheck = await client.recheck(selectedBedId);
     const idMismatch = Boolean(
       options.expectedRulesIdentitySha256 &&
         recheck.rules_identity_sha256 &&
@@ -544,33 +591,34 @@ export async function preflightAutomationEnvironment(
       return {
         ready: false,
         reason: 'rules_identity_mismatch',
-        selected_bed_id: selected.bed_id,
+        selected_bed_id: selectedBedId,
         recheck,
-        message: `环境 ${selected.bed_id} 开编前重核发现网关规则身份（rules_identity）或设备拓扑变化，请确认更新后再开编。`,
+        message: `环境 ${selectedBedId} 开编前重核发现网关规则身份（rules_identity）或设备拓扑变化，请确认更新后再开编。`,
       };
     }
   }
 
   let precheck: AutomationPrecheckResponse | undefined;
   if (client.precheck) {
-    precheck = await client.precheck(selected.bed_id, options.precheckLayer ?? 'pre_compile_19');
+    precheck = await client.precheck(selectedBedId, options.precheckLayer ?? 'pre_compile_19');
     const bad = precheck.findings.filter((f) => f.severity === '严重问题' || f.unknown_from_checker_error);
     if (!precheck.ready || bad.length > 0) {
       return {
         ready: false,
         reason: 'precheck_failed',
-        selected_bed_id: selected.bed_id,
+        selected_bed_id: selectedBedId,
         precheck,
-        message: `环境 ${selected.bed_id} 预检查未放行：${bad.map((b) => `${b.title_zh}（${b.evidence}）`).join('；') || '存在阻断项'}`,
+        message: `环境 ${selectedBedId} 预检查未放行：${bad.map((b) => `${b.title_zh}（${b.evidence}）`).join('；') || '存在阻断项'}`,
       };
     }
   }
 
   return {
     ready: true,
-    selected_bed_id: selected.bed_id,
-    selection_mode: 'model_auto_select',
-    message: `已自动选定空闲环境 ${selected.bed_id} 并通过开编前核验`,
+    selected_bed_id: selectedBedId,
+    ...(own !== undefined
+      ? { selection_mode: 'own_booking' as const, booking_id: own.booking_id, message: `当前账户已预订着符合需求的环境 ${selectedBedId}（自 ${minuteOf(own.since)} 起）：沿用这份预订，不再订别的环境，也不用问使用者；已通过开编前核验` }
+      : { selection_mode: 'model_auto_select' as const, message: `已自动选定空闲环境 ${selectedBedId} 并通过开编前核验` }),
     ...(precheck ? { precheck } : {}),
     ...(recheck ? { recheck } : {}),
   };

@@ -42,7 +42,8 @@ async function world(): Promise<World> {
 async function subject(w: Pick<World, 'h'> | Harness, external: string | null, text = '合成文档'): Promise<RunRecord['sources']> {
   const h = 'h' in w ? w.h : w;
   const artifact = await h.kit.artifacts.ingest({ bytes: new TextEncoder().encode(text), mediaType: 'application/json', origin: { upload: { session: 'synthetic' } }, author: { user: h.alice.id }, provenanceType: 'declared', visibility: { readers: [h.alice.id, h.bob.id], admins: true, packs: [], shareable: false } });
-  return [{ reference: `src:${artifact.body.sha256}`, role: 'subject', slot: 'map', ...(external === null ? {} : { external }), media_type: 'application/json' }];
+  // As the engine binds an upload of its runner's own: the capture and the uploader's declaration (B02 R[7]).
+  return [{ reference: `src:${artifact.body.sha256}`, artifact: artifact.digest, upload_declaration: { by: h.alice.id }, role: 'subject', slot: 'map', ...(external === null ? {} : { external }), media_type: 'application/json' }];
 }
 interface Dispatched { runner?: Principal; sources?: RunRecord['sources']; build?: string; ended?: RunJob['ended']; outcome?: EffectOutcome; ended_at?: string; verdicts?: Record<string, 'pass' | 'fail'>; projection?: 'own' | 'withheld' | 'none' }
 async function dispatched(w: World, at: string, options: Dispatched = {}): Promise<{ run: string; plan: string; job: string }> {

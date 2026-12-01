@@ -65,6 +65,7 @@ export function reviewPack(version = '1.0.0'): PackDescription {
         parameters: [],
         product: { catalogs: [] },
         subject: 'map',
+        item_label: '原始用例',
         projection: { module: 'functions/project.ts' },
       },
       'requirements.json': {

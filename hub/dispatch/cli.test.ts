@@ -35,11 +35,13 @@ test('executor list and the lines after a publication name an enabled executor w
   base.lines.length = 0;
   assert.equal(await executorCommand(s, ['list']), 0);
   const line = base.lines.find(text => text.includes('指定的核验函数'));
-  assert.equal(line, `测试环境 synthetic-bed 的执行器 ${c.executor.id}：指定的核验函数是 synthetic-workflow.sheet_verified@1.0.0，工作流 synthetic-workflow 现行的版本是 1.1.0；1.1.0 核验的结果在这个执行器上不放行上机验证。更新：对这个执行器执行 circle-hub executor update，把定义里的 /proof/warrant_id 改成 synthetic-workflow.sheet_verified@1.1.0（新版本改了检查名时以新版本的为准），并核对定义里随版本变化的其余部分`);
+  assert.equal(line, `测试环境 synthetic-bed 的执行器 ${c.executor.id}：指定的核验函数是 synthetic-workflow.sheet_verified@1.0.0，工作流 synthetic-workflow 现行的版本是 1.1.0；1.1.0 核验的结果在这个执行器上不放行上机验证。更新：先对这个执行器执行 circle-hub executor warrant <执行器> synthetic-workflow.sheet_verified@1.1.0（新版本改了检查名时以新版本的为准），再用 circle-hub executor show <执行器> 核对输入槽文档，新版本要求的文档名不同或没有登记的，用 circle-hub executor documents <执行器> <槽位>=<文档名> 登记`);
   // The console shows command output without executor numbers: the line still says which test environment and what to change.
   const shown = scrubInternalIds(line!);
   assert.match(shown, /^测试环境 synthetic-bed 的执行器 指定的核验函数是 synthetic-workflow\.sheet_verified@1\.0\.0/);
-  assert.match(shown, /把定义里的 \/proof\/warrant_id 改成 synthetic-workflow\.sheet_verified@1\.1\.0/);
+  // The warrant is changed by its own command and then the documents of the input slots: neither takes a definition file, and the line names no executor number.
+  assert.match(shown, /circle-hub executor warrant <执行器> synthetic-workflow\.sheet_verified@1\.1\.0（.*），再用 circle-hub executor show <执行器> .*circle-hub executor documents <执行器> <槽位>=<文档名> 登记$/);
+  assert.doesNotMatch(shown, /executor update|定义文件|\/proof\/warrant_id/);
   assert.doesNotMatch(shown, /exe_/);
   assert.deepEqual(asked.filter(pack => pack === 'synthetic-workflow').length, 2, 'the version in use is read once per list');
   assert.deepEqual(await staleExecutorLines(c.kit, c.admin, 'synthetic-workflow', '1.1.0'), [line]);

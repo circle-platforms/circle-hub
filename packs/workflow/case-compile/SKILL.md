@@ -11,7 +11,7 @@ description: 使用者要把一份测试脑图的原始用例编成自动化用�
 
 ## 1. 启动前
 
-开编前先核对环境：无可用环境时提示用户选接入现成地址环境（`11-1`）、依 `hub-doc` `references/env-build-guide.md` 从头搭，或列出名下环境；已有空闲匹配环境时直接择一占用开编，不弹窗让用户手选。
+开编前先用自动化环境管理组件的 `bed/match`（`case_requirements` 写这份脑图用例要的设备、许可和能力）核对环境，先看 `own_bookings`：使用者自己已经预订着的环境里，符合要求（`eligible` 为 true）的恰好一套，就直接用这一份，不问使用者，不再订别的，也不建议强制释放别人占用的环境；`available_count` 只数空闲的，是 0 不等于没有可用环境。他还预订着别的环境时，启动要写这一份的 `booking`（不传 `booking_acquired`），不写会让开运行工具拿他全部预订来问他。符合要求的有几套，就按环境名问他这次用哪一套，不替他选。他名下没有符合要求的预订时：有空闲的匹配环境就直接择一占用开编，不弹窗让用户手选；匹配的环境都被别人占着，才把谁占着、自何时起告诉他，由他选等待、强制释放还是另接环境；没有可用环境时提示用户选接入现成地址环境（`11-1`）、依 `hub-doc` `references/env-build-guide.md` 从头搭，或列出名下环境。
 
 先在工作目录写 `scope.md`：首行 `# 使用者原话，由主会话记录`，正文逐字抄录范围，变更逐字追加，不改写或缩减；没有它 `compile-flow` 不开运行。首次只做部分用例时另写范围文件 `{"words":"<范围原话>","cases":["<autoid>",...]}`（`words` 与 `scope.md` 同原话），启动时给 `scope`；中途换或扩范围要重新开运行。单条范围可按 `## <autoid>` 或 `## <item_id>` 分节。使用者的决定只认 `scope.md` 里标题 `## 全局` 或 `## 用例 <完整ID>` 下的 `使用者决定：<原话>`，非明确标题不按全局解释。
 
@@ -23,16 +23,16 @@ description: 使用者要把一份测试脑图的原始用例编成自动化用�
 workflow({"name":"case-compile:compile-flow","args":{"skill":"<技能目录>","subject":"agile:mindmap:<文档号>"}})
 ```
 
-启动只需 `subject`（或 `src:`）；`booking`、`build`、`product`/`version` 和 `inventory`/`contract`/`profile` 由开运行工具从当前账户有效预订、设备版本观察与工作流绑定自动推导，`model` 可选（默认沿用 Circle 当前会话模型），仅多个有效 `booking` 或多产品无法区分时停下 `needs_decision` 问使用者。`booking_acquired:true` 仅在这次编译自己预订时传，返工期间预订照旧保留，交付完整后自动释放。同一个工作目录里再启动一次、给的是另一个预订时，释放的是这次给的预订，不碰较早的那个；已经交付的上机验证结果不会重做，回复里会写明这次沿用的是哪一份交付。其余可选参数：`autoid`/`scope`/`exclude`、`recompose_run`+`recompose_record`（沿用已有重组）、`keep_booking:true`、`release_booking:true`、`model`，或 `needs_decision` 回填的 `booking`/`product`/`build`/`version`/`contract`/`inventory`/`profile`。别的时候要释放预订，使用者要求了才发 `{"pack":"test-bed","inputs":{"inventory":{"external":"doc:doc:bed-topology"}},"predecessor":"<预订号>","parameters":{"action":"release","booking":"<同一预订号>"}}`。它在后台运行，期间不查、不等，结束通知里的 `Result` 就是下面三种之一。
+启动只需 `subject`（或 `src:`）；`booking`、`build`、`product`/`version` 和 `inventory`/`contract`/`profile` 由开运行工具从当前账户有效预订、设备版本观察与工作流绑定自动推导，`model` 可选（默认沿用 Circle 当前会话模型），仅多个有效 `booking` 或多产品无法区分时停下 `needs_decision` 问使用者。`booking_acquired:true` 仅在这次编译自己预订时传，返工期间预订照旧保留，交付完整后自动释放；什么都没交付就结束时，这次启动自己预订的也释放，回复写明；使用者自己的预订不由它释放。同一个工作目录里再启动一次、给的是另一个预订时，编译开始时用的和这次给的两份都处理，各按是不是编译自己预订的来释放，已经释放过的不再释放；已经交付的上机验证结果不会重做，回复里会写明这次沿用的是哪一份交付。其余可选参数：`autoid`/`scope`/`exclude`、`recompose_run`+`recompose_record`（沿用已有重组）、`keep_booking:true`、`release_booking:true`、`model`，或 `needs_decision` 回填的 `booking`/`product`/`build`/`version`/`contract`/`inventory`/`profile`。别的时候要释放预订，使用者要求了才发 `{"pack":"test-bed","inputs":{"inventory":{"external":"doc:doc:bed-topology"}},"predecessor":"<预订号>","parameters":{"action":"release","booking":"<同一预订号>"}}`。它在后台运行，期间不查、不等，结束通知里的 `Result` 就是下面三种之一。
 
-执行器规则、运行环境配置和设备清单由预订决定：通常省略 `contract`、`inventory` 和 `profile`；给出时，开运行工具会逐项核对测试环境声明的名字和本次绑定的修订。返工、重新开启和交付卷使用首次开编译时冻结的名字和摘要；同名规则或配置重新发布后，按原修订继续。收到文档不符或登记不全的答复时，按答复中的文档名或管理员操作处理，原样告诉使用者，不换参数重试。
+执行器规则、运行环境配置和设备清单由预订决定：通常省略 `contract`、`inventory` 和 `profile`；给出时，开运行工具会逐项核对测试环境声明的名字和本次绑定的修订。返工、重新开启和交付用的上机验证使用首次开编译时冻结的名字和摘要；同名规则或配置重新发布后，按原修订继续。收到文档不符或登记不全的答复时，按答复中的文档名或管理员操作处理，原样告诉使用者，不换参数重试。
 
 判断方式默认是 Plumb。使用者明确说这次用 Jev，才给 `"judge":"jev"`；明确说这次不经 Plumb，才给 `"judge":"model"`。Jev 是 TypeSafe 的线上判断服务，原始用例的步骤、写出的命令和手册片段会发给它；它的回答是模型的判断，未经确认，一律只作参考：命令核验每一步标需人工复核，命令树核对不通过的照样挡住，场景保真逐条交独立盲审。model 的命令核验只做命令树的程序核对，场景保真由独立盲审判断。标准输入的三行密钥由客户端展开，主代理不碰。Plumb 没就绪时不自行改用 jev 或 model，由使用者决定。
 
 ## 3. 它返回什么
 
 - `needs_decision`：编译还没有往下走，等使用者的决定。把 `question` 和 `options` 的 `label` 原样问使用者，不替他选；把他选的 `answer` 写进 `args`，其余参数不变，再启动一次。它从文件接着做，不重做已经做完的（预订或产品多选按 `pass_back` 补 `booking`/`product`）。
-- `stopped`：把 `reason` 原样告诉使用者（它已写明事实和下一步），不分析、不提问、不换参数重试。使用者处理之后，或下一步写的是“再启动”时，用同样的参数再启动一次，它从状态接着做。
+- `stopped`：把 `reason` 原样告诉使用者（它已写明事实和下一步），不分析、不提问、不换参数重试。使用者处理之后，或下一步写的是“再启动”时，按它写的参数再启动一次，它从状态接着做；它说预订已释放时，先重新预订，再写新的 `booking`。
 - `done`：最后回复原样用 `reply`（原始脑图共几条用例、生成成功几条、失败几条，自动化用例 Excel 的路径，每条失败用例一行，报告路径、测试环境预订的结果），不另加表格或逐条重述，细节在报告里；判断方式不是 Plumb 时，把 `reviewed` 里每条用例的复核说明照录。`delivery` 为空表示没有一条用例写到能上机，`reply` 已写明每条停下的原因。
 
 除了它返回 `needs_decision` 的那一次，编译全程不问使用者（不调用 `question`）：子代理也不问，能查清的自己查，定不了的自行决定并记入记录和报告。

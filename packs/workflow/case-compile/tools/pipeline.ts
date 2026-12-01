@@ -17,7 +17,8 @@ import { isPlanIr, resolvePlanWithRunDir } from '../functions/plan-ir.ts';
 import { extractPriorDeviceRejections, findRepeatedDeviceRejection, type PriorDeviceRejection } from '../functions/rework-history.ts';
 import { writeTaskBrief } from './task-brief.ts';
 import { runCheckPlan } from './check-plan.ts';
-import { DEFAULT_DOCS, givenBookingOf, hubTools, NotReady, openCompileToFile, openedBooking, releaseBooking, settledBooking, type GivenBooking, type Settled } from './open-compile.ts';
+import { givenBookingOf, hubTools, NotReady, openCompileToFile, openedBooking, releaseBooking, type GivenBooking, type Settled } from './open-compile.ts';
+import { bookingLines, bookingsToSettle, carryOut, decide, holdAll, inventoryOrDefault, isReleased, recordReleased, releasedBookings, unionReleased, type BookingRole, type SettledBooking } from '../functions/booking.ts';
 import { downloadRunToDir } from './download-run.ts';
 import { JEV_LOG_FAILED, JEV_STATE_BUDGET_EST_TOKENS } from '../functions/plumb-cli.ts';
 import { collapseJsonText } from '../functions/length-literals.ts';
@@ -725,7 +726,7 @@ export function summary(state: PipelineState, actions: Action[]): Step {
     queued ? `排队 ${queued} 条` : '',
     `就绪 ${ready.length} 条`,
     stopped.length ? `停下 ${stopped.length} 条${retried ? `（${retried} 条已重试）` : ''}` : '',
-    excluded.length ? `不进卷 ${excluded.length} 条` : '',
+    excluded.length ? `${excluded.length} 条不放进自动化用例 Excel` : '',
     waiting.length ? `等待 ${waiting.length} 条` : '',
   ].filter(Boolean).join('，');
   const conflicts = state.cases.filter((c) => c.stage === 'stopped' && c.conflict).map((c) => ({ k: c.k, autoid: c.autoid, reason: c.stopped ?? '', ...c.conflict! }));
@@ -775,7 +776,7 @@ export async function resume(state: PipelineState, g: Gates): Promise<Step> {
 export async function retry(state: PipelineState, which: string, decision: string, g: Pick<Gates, 'run'> & Partial<Gates>, ruling?: 'modify_condition' | 'report_device_issue'): Promise<Step> {
   const key = which.trim(), c = state.cases.find((row) => row.k === key || row.autoid === key || row.plan.item === key);
   if (!c) throw new ExitFailure('invalid_parameters', `--case 写状态文件里的序号、autoid 或 Hub 答复里的 item（看到 ${which.slice(0, 40)}）`, '传入状态文件里的条目编号后重试', { exitCode: SYSEXITS.EX_USAGE });
-  if (c.stage === 'excluded') throw new CallFailure('invalid_parameters', `${c.k} 不在交付卷里（${c.excluded ?? '没有通过上机'}），不再重写；它照实进报告`, '继续后续步骤');
+  if (c.stage === 'excluded') throw new CallFailure('invalid_parameters', `${c.k} 不在交付用的自动化用例 Excel 里（${c.excluded ?? '没有通过上机'}），不再重写；它照实进报告`, '继续后续步骤');
   if (c.stage !== 'stopped' && c.stage !== 'ready') throw new CallFailure('invalid_parameters', `${c.k} 现在是 ${c.stage}，子代理还在做；只有停下的和已就绪的条目能 retry`, '等待当前步骤结束后再试');
   if (c.stage === 'stopped' && c.retried === state.plan_run) throw new CallFailure('invalid_parameters', `${c.k} 在这次脚本编写运行里 retry 过一次又停下，不再 retry`, '等待其余条目结束后由 reopen 排除这一条');
   if (!decision.trim()) throw new ExitFailure('invalid_parameters', '--note 写对这一条的决定或 Hub 退回它的原话', '补充 --note 内容后重试', { exitCode: SYSEXITS.EX_USAGE });
@@ -966,16 +967,16 @@ async function openVolume(state: PipelineState, open: Record<string, unknown>, i
   const members = inPlay.filter((c) => !out.includes(c));
   if (!members.length) { for (const c of out) exclude(c, why(c)); return done(`共有 ${state.cases.length} 条，全部未通过上机验证，没有可交付的自动化用例`); }
   const n = (state.volume?.n ?? 0) + 1, base = `deliver-${n}`;
-  if (existsSync(base)) throw new ExitFailure('occupied', `${base} 已经存在：第 ${n} 次交付卷已经开过`, '继续未完成的交付卷步骤', { exitCode: SYSEXITS.EX_TEMPFAIL });
+  if (existsSync(base)) throw new ExitFailure('occupied', `${base} 已经存在：第 ${n} 次交付用的上机验证已经开过`, '继续未完成的交付用的上机验证步骤', { exitCode: SYSEXITS.EX_TEMPFAIL });
   const excluded = [...state.cases.filter((c) => c.stage === 'excluded'), ...out].map((c) => c.autoid);
-  const { opened, carriedBy } = await stageCarriedRun(state, open, base, excluded, '交付卷的脚本编写运行', members, ['--exclude', excluded.join(',')], g);
+  const { opened, carriedBy } = await stageCarriedRun(state, open, base, excluded, '交付用的上机验证的脚本编写运行', members, ['--exclude', excluded.join(',')], g);
   await switchRun(state, opened.target, opened.planDir, opened.openFile);
   state.volume = { n };
   for (const c of out) exclude(c, why(c));
   const actions: Action[] = [];
   const { carried, regated } = await takeCarried(state, members, carriedBy, g, actions);
   const step = summary(state, actions);
-  const message = `第 ${n} 次交付卷：${out.length} 条不进卷（${out.map((c) => c.k).join('、')}），${carried.length} 条已原样结转到新开的脚本编写运行 ${opened.target}（${opened.openFile}）${regated ? `，${regated} 条重新过关口` : ''}。${step.message}`;
+  const message = `第 ${n} 次交付用的上机验证：${out.length} 条不放进自动化用例 Excel（${out.map((c) => c.k).join('、')}），${carried.length} 条已原样结转到新开的脚本编写运行 ${opened.target}（${opened.openFile}）${regated ? `，${regated} 条重新过关口` : ''}。${step.message}`;
   return { ...step, message, round: n, carried, reworked: [], gave_up: out.filter((c) => c.gave_up).map((c) => ({ label: `${c.k} ${c.autoid}`, reason: c.gave_up! })) };
 }
 
@@ -983,7 +984,7 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
   const inPlay = state.cases.filter((c) => c.stage !== 'excluded');
   const unfinished = inPlay.filter((c) => c.stage !== 'ready');
   if (unfinished.length) throw new CallFailure('invalid_parameters', `还有 ${unfinished.length} 条不是就绪（${unfinished.map((c) => c.k).join('、')}）；返工在一轮上机回来之后做`, '等待所有条目完成后重试');
-  if (state.volume?.result) throw new CallFailure('invalid_parameters', state.volume.result === 'passed' ? `交付卷已经整体通过，不再返工：共有 ${state.cases.length} 条（其中 ${state.cases.length - inPlay.length} 条不进卷）` : `交付卷两次上机都没有整体通过，上机到此为止（共 ${state.cases.length} 条）`, '直接组装交付目录');
+  if (state.volume?.result) throw new CallFailure('invalid_parameters', state.volume.result === 'passed' ? `交付用的自动化用例 Excel 已经整份上机验证正确，不再返工：共有 ${state.cases.length} 条（其中 ${state.cases.length - inPlay.length} 条不放进这份 Excel）` : `交付用的自动化用例 Excel 两次上机验证都没有整份正确，上机验证到此为止（共 ${state.cases.length} 条）`, '直接组装交付目录');
   checkOpen(state, open);
   const rows = await deviceRows(returnsDir);
   const blamed = culprits(rows.values());
@@ -1017,18 +1018,18 @@ export async function rework(state: PipelineState, open: Record<string, unknown>
     const notPassed = inPlay.filter((c) => verdictOf(c) !== 'pass');
     if (!notPassed.length) {
       state.volume.result = 'passed';
-      return done(`交付卷整体通过：${inPlay.length} 条在同一次上机里逐条正确${state.cases.length - inPlay.length ? `（另有 ${state.cases.length - inPlay.length} 条不进卷）` : ''}`);
+      return done(`交付用的自动化用例 Excel 整份上机验证正确：${inPlay.length} 条在同一次上机验证里逐条正确${state.cases.length - inPlay.length ? `（另有 ${state.cases.length - inPlay.length} 条不放进这份 Excel）` : ''}`);
     }
     if (state.volume.n >= MAX_VOLUMES) {
       state.volume.result = 'failed';
-      return done(`第 ${state.volume.n} 次交付卷仍有 ${notPassed.length} 条没有通过（${notPassed.map((c) => c.k).join('、')}），上机到此为止：没有整体核验通过的交付卷`);
+      return done(`第 ${state.volume.n} 次交付用的上机验证仍有 ${notPassed.length} 条没有通过（${notPassed.map((c) => c.k).join('、')}），上机验证到此为止：没有整份核对正确的交付用自动化用例 Excel`);
     }
     const out = failed.length ? failed : notPassed, verified = state.volume.n;
-    return openVolume(state, open, inPlay, out, (c) => `交付卷第 ${verified} 次上机${failed.length ? '没有通过' : '的报告不完整、没有结论'}（判定 ${verdictOf(c)}）`, g, done, !failed.length);
+    return openVolume(state, open, inPlay, out, (c) => `交付用的上机验证第 ${verified} 次${failed.length ? '没有通过' : '的报告不完整、没有结论'}（判定 ${verdictOf(c)}）`, g, done, !failed.length);
   }
   if (!failed.length) {
     const unsettled = inPlay.filter((c) => verdictOf(c) !== 'pass');
-    if (!unsettled.length) return done(`这一轮上机 ${inPlay.length} 条全部通过${state.cases.length - inPlay.length ? `（另有 ${state.cases.length - inPlay.length} 条不进卷）` : ''}，没有要返工的`);
+    if (!unsettled.length) return done(`这一轮上机验证 ${inPlay.length} 条全部通过${state.cases.length - inPlay.length ? `（另有 ${state.cases.length - inPlay.length} 条不放进自动化用例 Excel）` : ''}，没有要返工的`);
     return openVolume(state, open, inPlay, unsettled, (c) => `上机第 ${round - 1} 轮的报告不完整、没有结论（判定 ${verdictOf(c)}）`, g, done, true);
   }
   if (gaveUp.length) return openVolume(state, open, inPlay, failed, (c) => c.gave_up ?? `上机第 ${c.device_rounds} 轮没有通过（判定 ${verdictOf(c)}），同一轮已有条目用完 ${MAX_ROUNDS} 轮，不再开返工轮`, g, done);
@@ -1075,7 +1076,7 @@ async function refusedCases(state: PipelineState, path: string): Promise<Map<Cas
 }
 
 export async function reopen(state: PipelineState, open: Record<string, unknown>, refusedFile: string | undefined, g: Gates): Promise<Step> {
-  if (state.volume?.result) throw new CallFailure('invalid_parameters', `交付卷已结束，不再重开`, '直接组装交付目录');
+  if (state.volume?.result) throw new CallFailure('invalid_parameters', `交付用的上机验证已经结束，不再重开`, '直接组装交付目录');
   checkOpen(state, open);
   const busy = state.cases.filter((c) => c.stage !== 'ready' && c.stage !== 'stopped' && c.stage !== 'excluded');
   if (busy.length) throw new CallFailure('invalid_parameters', `还有 ${busy.length} 条没走完流水线（${busy.map((c) => c.k).join('、')}）；等它们结束再新开`, '等待所有条目走完流水线后再试');
@@ -1153,6 +1154,9 @@ const STOP_STEP_NAMES: Record<string, string> = {
 };
 
 export interface ActiveRemoteJob { run: string; job: string; items: string[] }
+type BookingJson = { run: string; state: Settled['state']; asked?: boolean; reason?: string };
+const bookingFacts = (settled: Settled): BookingJson => ({ run: settled.run, state: settled.state, ...('asked' in settled ? { asked: settled.asked } : {}), ...('reason' in settled && settled.reason ? { reason: settled.reason } : {}) });
+const bookingsJson = (outcomes: readonly SettledBooking[]): Array<BookingJson & { role: BookingRole }> => outcomes.map(({ role, settled }) => ({ role, ...bookingFacts(settled) }));
 export interface StopCompileResult {
   schema: 'compile-stop@1';
   stopped: true;
@@ -1160,31 +1164,44 @@ export interface StopCompileResult {
   stopped_at_step: string;
   active_remote_jobs: ActiveRemoteJob[];
   active_remote_jobs_unknown?: true;
+  /** True when every booking the stop settled is released now, by the stop or before it. */
   environment_released: boolean;
-  booking: { run: string; state: Settled['state']; asked?: boolean; reason?: string } | null;
+  /** The booking of this launch (the one it was given when that is another than the compile's own), or the compile's, or none. */
+  booking: BookingJson | null;
+  /** Every booking the stop settled: the one the compile ran on first, then the one the launch was given when it is another. */
+  bookings: Array<BookingJson & { role: BookingRole }>;
   message: string;
 }
+/** How a launch that ends without a delivery closes: the compile opened and found nothing to deliver, or it never opened at all. */
+export type SettleEnd = 'nothing_delivered' | 'not_opened';
+export interface SettleCompileResult {
+  schema: 'compile-settle@1';
+  end: SettleEnd;
+  active_remote_jobs: ActiveRemoteJob[];
+  active_remote_jobs_unknown?: true;
+  environment_released: boolean;
+  booking: BookingJson | null;
+  bookings: Array<BookingJson & { role: BookingRole }>;
+  /** What the user reads about the bookings, one sentence each, without run numbers. */
+  lines: string[];
+  message: string;
+}
+interface Closing { origin: string; state: PipelineState | null; openRecord: unknown; existingCp: unknown }
+interface ClosingInput { statePath: string; hub: string; openPath?: string; runs?: string[]; keepBooking?: boolean; releaseBooking?: boolean; booking?: GivenBooking; token: string }
+interface ClosingDeps { retry?: RetryControl; release?: (run: string, inventory: string) => Promise<Settled> }
 
-export async function stopCompile(
-  input: { statePath: string; hub: string; openPath?: string; runs?: string[]; keepBooking?: boolean; releaseBooking?: boolean; booking?: GivenBooking; token: string },
-  deps: { retry?: RetryControl; release?: (run: string, inventory: string) => Promise<Settled> } = {},
-): Promise<StopCompileResult> {
+async function readClosing(input: ClosingInput): Promise<Closing> {
   const origin = parseHubOrigin(input.hub);
   const state = existsSync(input.statePath) ? ((await readJson(input.statePath)) as PipelineState) : null;
   const openFile = input.openPath ?? state?.open ?? 'open-compile.json';
   const openRecord = existsSync(openFile) ? await readJson(openFile).catch(() => null) : null;
   const cpPath = join(dirname(input.statePath), 'compile-checkpoint.json');
   const existingCp = existsSync(cpPath) ? await readJson(cpPath).catch(() => null) : null;
+  return { origin, state, openRecord, existingCp };
+}
 
-  let stoppedAtStep = '开运行前';
-  if (isRecord(existingCp) && typeof existingCp.node === 'string' && STOP_STEP_NAMES[existingCp.node] && existingCp.node !== 'load_position') {
-    stoppedAtStep = STOP_STEP_NAMES[existingCp.node]!;
-  } else if (state) {
-    stoppedAtStep = state.cases.some((c) => RUNNING.includes(c.stage)) ? '用例重组与脚本编写' : '编写后待合并或交付';
-  } else if (isRecord(openRecord)) {
-    stoppedAtStep = '开运行后等待下一步';
-  }
-
+/** The device jobs of the compile that have not ended, from the merge runs it kept and the ones the Hub names as successors of its plan runs. */
+async function remoteJobsOf(input: ClosingInput, { origin, state, openRecord }: Closing, retry?: RetryControl): Promise<{ active: ActiveRemoteJob[]; unknown: boolean }> {
   const mergeRuns = new Set<string>(input.runs ?? []);
   for (const r of mergeRuns) {
     if (!RUN_ID.test(r)) throw new ExitFailure('invalid_parameters', `--runs 里的 ${r} 不是运行编号`, '只传有效的 merge run 编号后重试', { exitCode: SYSEXITS.EX_USAGE });
@@ -1206,110 +1223,136 @@ export async function stopCompile(
   if (typeof state?.plan_run === 'string' && RUN_ID.test(state.plan_run)) planRuns.add(state.plan_run);
   if (isRecord(openRecord) && typeof openRecord.plan_run === 'string' && RUN_ID.test(openRecord.plan_run)) planRuns.add(openRecord.plan_run);
 
-  let remoteJobsUnknown = false;
+  let unknown = false;
   for (const planRun of planRuns) {
     try {
-      const raw = JSON.parse(new TextDecoder('utf-8').decode(await getRetrying(`${origin}/run-export/${encodeURIComponent(planRun)}/successors`, input.token, deps.retry)));
+      const raw = JSON.parse(new TextDecoder('utf-8').decode(await getRetrying(`${origin}/run-export/${encodeURIComponent(planRun)}/successors`, input.token, retry)));
       for (const succ of parseSuccessors(raw, planRun)) {
         if (succ.pack.split('@')[0] === 'case-compile' && Array.isArray(succ.sources) && succ.sources.some((s) => isRecord(s) && s.slot === 'workbook')) {
           mergeRuns.add(succ.run);
         }
       }
     } catch {
-      remoteJobsUnknown = true;
+      unknown = true;
     }
   }
 
-  const activeRemoteJobs: ActiveRemoteJob[] = [];
+  const active: ActiveRemoteJob[] = [];
   for (const run of mergeRuns) {
     try {
-      const raw = JSON.parse(new TextDecoder('utf-8').decode(await getRetrying(`${origin}/run-export/${encodeURIComponent(run)}/jobs`, input.token, deps.retry)));
+      const raw = JSON.parse(new TextDecoder('utf-8').decode(await getRetrying(`${origin}/run-export/${encodeURIComponent(run)}/jobs`, input.token, retry)));
       for (const job of parseRunJobs(raw, run)) {
-        if (job.verification_run === run && job.ended === null) activeRemoteJobs.push({ run, job: job.job, items: [...job.items] });
+        if (job.verification_run === run && job.ended === null) active.push({ run, job: job.job, items: [...job.items] });
       }
     } catch {
-      remoteJobsUnknown = true;
+      unknown = true;
     }
   }
+  return { active, unknown };
+}
 
-  // The booking this stop was given is the one it settles when the open record names another: that is the booking of the launch that opened the compile.
-  const bookingInfo = settledBooking(openedBooking(openRecord), input.booking ?? null);
-  let bookingOutcome: Settled | null = null;
-  let environmentReleased = false;
-  if (bookingInfo) {
-    if (activeRemoteJobs.length > 0 || remoteJobsUnknown) {
-      bookingOutcome = {
-        run: bookingInfo.run,
-        state: 'kept',
-        asked: false,
-        reason: activeRemoteJobs.length > 0 ? '设备上仍有未结束的验证作业' : '无法确认设备上是否还有未结束的验证作业',
-      };
-    } else if (input.keepBooking) {
-      bookingOutcome = { run: bookingInfo.run, state: 'kept', asked: true };
-    } else if (bookingInfo.acquired || input.releaseBooking) {
-      // A record written before the open tool named the inventory has none; its booking was made with the default one.
-      const inventory = typeof bookingInfo.inventory === 'string' && bookingInfo.inventory ? bookingInfo.inventory : DEFAULT_DOCS.inventory;
-      const doRelease = deps.release ?? ((run: string, inventory: string) => releaseBooking(hubTools(origin, input.token, 60_000), run, inventory));
-      bookingOutcome = await doRelease(bookingInfo.run, inventory);
-      environmentReleased = bookingOutcome.state === 'released';
-    } else {
-      bookingOutcome = { run: bookingInfo.run, state: 'kept', asked: false };
-    }
+const jobsReason = (jobs: { active: ActiveRemoteJob[]; unknown: boolean }): string | undefined => (jobs.active.length > 0 ? '设备上仍有没做完的上机验证' : jobs.unknown ? '查不清设备上还有没有没做完的上机验证' : undefined);
+
+/**
+ * Settles the bookings of the launch by the rules of booking.ts: the one the compile ran on and the one this launch was given when that is another, each released only
+ * when this compile took it itself (or the user asked), none while a device job runs or cannot be told to have ended, none the flow state records as released already.
+ */
+async function settleBookings(input: ClosingInput, { origin, openRecord }: Closing, held: string | undefined, deps: ClosingDeps): Promise<SettledBooking[]> {
+  const toSettle = bookingsToSettle(openedBooking(openRecord), input.booking ?? null);
+  let decisions = decide(toSettle, { keep: input.keepBooking === true, release: input.releaseBooking === true }, await releasedBookings(input.statePath));
+  if (held !== undefined) decisions = holdAll(decisions, held);
+  const release = deps.release ?? ((run: string, inventory: string) => releaseBooking(hubTools(origin, input.token, 60_000), run, inventory));
+  return carryOut(decisions, release, inventoryOrDefault);
+}
+
+const releasedRuns = (outcomes: readonly SettledBooking[]): string[] => outcomes.filter(({ settled }) => settled.state === 'released').map(({ settled }) => settled.run);
+const allReleased = (outcomes: readonly SettledBooking[]): boolean => outcomes.length > 0 && outcomes.every(({ settled }) => isReleased(settled));
+/** What a settled booking comes to, for the machine part of an answer that names its run. */
+function environmentLine(settled: Settled): string {
+  if (settled.state === 'released') return `测试环境预订 ${settled.run} 已自动释放`;
+  if (settled.state === 'released_before') return `测试环境预订 ${settled.run} 在此前已释放，这次没有再释放`;
+  if (settled.state === 'kept') return settled.reason !== undefined ? `测试环境预订 ${settled.run} 暂未释放（${settled.reason}）` : settled.asked ? `测试环境预订 ${settled.run} 按要求保留` : `测试环境预订 ${settled.run} 仍保留（不是本次编译预订的，不再使用时可要求释放）`;
+  return `测试环境预订 ${settled.run} ${settled.state === 'unknown' ? '是否已释放未知' : '未释放'}（${settled.reason}）`;
+}
+const environmentLines = (outcomes: readonly SettledBooking[]): string => (outcomes.length ? outcomes.map(({ settled }) => environmentLine(settled)).join('；') : '本次编译未登记测试环境预订');
+
+export async function stopCompile(input: ClosingInput, deps: ClosingDeps = {}): Promise<StopCompileResult> {
+  const closing = await readClosing(input);
+  const { state, openRecord, existingCp } = closing;
+
+  let stoppedAtStep = '开运行前';
+  if (isRecord(existingCp) && typeof existingCp.node === 'string' && STOP_STEP_NAMES[existingCp.node] && existingCp.node !== 'load_position') {
+    stoppedAtStep = STOP_STEP_NAMES[existingCp.node]!;
+  } else if (state) {
+    stoppedAtStep = state.cases.some((c) => RUNNING.includes(c.stage)) ? '用例重组与脚本编写' : '编写后待合并或交付';
+  } else if (isRecord(openRecord)) {
+    stoppedAtStep = '开运行后等待下一步';
   }
 
-  const jobLine = activeRemoteJobs.length > 0
-    ? `设备上仍有 ${activeRemoteJobs.length} 个未跑完的验证作业（${activeRemoteJobs.map((j) => `${j.run}/${j.job}`).join('、')}），跑完后可用该运行继续组装交付，或确认不再使用后释放测试环境`
-    : remoteJobsUnknown
-      ? '暂时无法从 Hub 核清设备上是否还有未跑完的验证作业'
-      : '设备上没有正在运行的验证作业';
-  const envLine = !bookingOutcome
-    ? '本次编译未登记测试环境预订'
-    : bookingOutcome.state === 'released'
-      ? `测试环境预订 ${bookingOutcome.run} 已自动释放`
-      : bookingOutcome.state === 'kept'
-        ? activeRemoteJobs.length > 0 || remoteJobsUnknown
-          ? `测试环境预订 ${bookingOutcome.run} 暂未释放（${bookingOutcome.reason}）`
-          : bookingOutcome.asked
-            ? `测试环境预订 ${bookingOutcome.run} 按要求保留`
-            : `测试环境预订 ${bookingOutcome.run} 仍保留（不是本次编译预订的，不再使用时可要求释放）`
-        : `测试环境预订 ${bookingOutcome.run} ${bookingOutcome.state === 'unknown' ? '是否已释放未知' : '未释放'}（${bookingOutcome.reason}）`;
+  const jobs = await remoteJobsOf(input, closing, deps.retry);
+  // The bookings this stop settles are the one the compile ran on and the one it was given when that is another: the open record names the booking of the launch that opened the compile.
+  const outcomes = await settleBookings(input, closing, jobsReason(jobs), deps);
+  const environmentReleased = allReleased(outcomes);
 
-  const message = `已按要求停在「${stoppedAtStep}」步骤，之后不再继续派发。${jobLine}；${envLine}。`;
-  const bookingJson = bookingOutcome
-    ? { run: bookingOutcome.run, state: bookingOutcome.state, ...('asked' in bookingOutcome ? { asked: bookingOutcome.asked } : {}), ...('reason' in bookingOutcome && bookingOutcome.reason ? { reason: bookingOutcome.reason } : {}) }
-    : null;
+  const jobLine = jobs.active.length > 0
+    ? `设备上仍有 ${jobs.active.length} 个没做完的上机验证（${jobs.active.map((j) => `${j.run}/${j.job}`).join('、')}），跑完后可用该运行继续组装交付，或确认不再使用后释放测试环境`
+    : jobs.unknown
+      ? '暂时无法从 Hub 查清设备上是否还有没做完的上机验证'
+      : '设备上没有正在做的上机验证';
+  const message = `已按要求停在「${stoppedAtStep}」步骤，之后不再继续发起上机验证。${jobLine}；${environmentLines(outcomes)}。`;
+  const last = outcomes.at(-1);
+  const bookingJson = last ? bookingFacts(last.settled) : null;
   const result: StopCompileResult = {
     schema: 'compile-stop@1',
     stopped: true,
     stopped_by_user: true,
     stopped_at_step: stoppedAtStep,
-    active_remote_jobs: activeRemoteJobs,
-    ...(remoteJobsUnknown ? { active_remote_jobs_unknown: true } : {}),
+    active_remote_jobs: jobs.active,
+    ...(jobs.unknown ? { active_remote_jobs_unknown: true } : {}),
     environment_released: environmentReleased,
     booking: bookingJson,
+    bookings: bookingsJson(outcomes),
     message,
   };
   if (state || isRecord(openRecord)) {
-    const nextCp = {
-      schema: 'compile-checkpoint@1',
-      idempotency: {},
-      refusals: 0,
-      verified: 0,
-      counted_refusals: [],
-      resubmitted_merges: {},
-      stopped_unsent: {},
-      ...(isRecord(existingCp) ? existingCp : {}),
+    await recordReleased(input.statePath, releasedRuns(outcomes), {
       stopped_by_user: true,
       stopped_at_step: stoppedAtStep,
-      active_remote_jobs: activeRemoteJobs,
-      ...(remoteJobsUnknown ? { active_remote_jobs_unknown: true } : {}),
+      active_remote_jobs: jobs.active,
+      ...(jobs.unknown ? { active_remote_jobs_unknown: true } : {}),
       environment_released: environmentReleased,
       booking: bookingJson,
-    };
-    await mkdir(dirname(cpPath), { recursive: true, mode: 0o700 });
-    await writeFile(cpPath, JSON.stringify(nextCp, null, 2) + '\n', { mode: 0o600 });
+    });
   }
   return result;
+}
+
+/**
+ * The end of a launch that delivers nothing, and is not a stop the user asked for. A compile that opened and has no case to deliver is over: the bookings of the
+ * launch are settled as a stop settles them, the user's word to keep or release counting. A launch that did not get to open its compile has no runs under its
+ * booking and nothing to go on with: the booking this launch took itself is released, and no other (a compile that is open is not over, so none is released then).
+ */
+export async function settleCompile(input: ClosingInput & { end: SettleEnd }, deps: ClosingDeps = {}): Promise<SettleCompileResult> {
+  const closing = await readClosing(input);
+  const { state, openRecord } = closing;
+  const notOpened = input.end === 'not_opened';
+  const jobs = await remoteJobsOf(input, closing, deps.retry);
+  const held = notOpened && isRecord(openRecord) ? '这次编译已经开出运行，还要接着做' : jobsReason(jobs);
+  const outcomes = await settleBookings(notOpened ? { ...input, releaseBooking: false } : input, closing, held, deps);
+  const environmentReleased = allReleased(outcomes);
+  const last = outcomes.at(-1);
+  if (state || isRecord(openRecord)) await recordReleased(input.statePath, releasedRuns(outcomes));
+  return {
+    schema: 'compile-settle@1',
+    end: input.end,
+    active_remote_jobs: jobs.active,
+    ...(jobs.unknown ? { active_remote_jobs_unknown: true } : {}),
+    environment_released: environmentReleased,
+    booking: last ? bookingFacts(last.settled) : null,
+    bookings: bookingsJson(outcomes),
+    lines: bookingLines(outcomes),
+    message: `${notOpened ? '这次编译没有开成' : '没有一条用例可以交付，编译到此结束'}：${environmentLines(outcomes)}。`,
+  };
 }
 
 // The three stdin lines are read by position (token, Plumb key, Jev key): a blank line stays a line, so a key that expands to
@@ -1401,21 +1444,28 @@ export async function main(argv: string[], readStdin = readStdinLines, run?: Run
       const checkpoint = decodeJson(a.result, '检查点状态');
       if (!isRecord(checkpoint) || checkpoint.schema !== 'compile-checkpoint@1') throw new ExitFailure('invalid_parameters', '--result 不是 compile-checkpoint@1 检查点 JSON', '使用有效的 compile-checkpoint@1 检查点重试', { exitCode: SYSEXITS.EX_DATAERR });
       const target = join(dirname(a.state), 'compile-checkpoint.json');
+      // The flow keeps the checkpoint it read and writes it whole; the bookings a closing tool recorded as released since are not in it and are not lost by it.
+      const recorded = await readJson(target).catch(() => null);
+      const released = unionReleased(isRecord(recorded) ? recorded.released_bookings : undefined, checkpoint.released_bookings);
       await mkdir(dirname(target), { recursive: true, mode: 0o700 });
-      await writeFile(target, JSON.stringify(checkpoint, null, 2) + '\n', { mode: 0o600 });
+      await writeFile(target, JSON.stringify(released.length ? { ...checkpoint, released_bookings: released } : checkpoint, null, 2) + '\n', { mode: 0o600 });
       process.stdout.write(JSON.stringify({ schema: 'compile-checkpoint@1', written: target, node: checkpoint.node }) + '\n');
       return SYSEXITS.EX_OK;
     }
     if (command === 'stop') {
-      const a = parseCliOptions(rest, { state: true, hub: true, open: false, runs: false, 'keep-booking': false, 'release-booking': false, booking: false, 'booking-acquired': false }, 'pipeline.ts stop --state <文件> --hub <MCP地址> [--open <open-compile 文件>] [--runs <运行,...>] [--keep-booking yes|--release-booking yes] [--booking <test-bed 预订号> [--booking-acquired yes]]') as Record<string, string>;
+      // Without --end this stops the compile as the user asked; with it, it closes the launch of a compile that ends without a delivery (settleCompile).
+      const a = parseCliOptions(rest, { state: true, hub: true, end: false, open: false, runs: false, 'keep-booking': false, 'release-booking': false, booking: false, 'booking-acquired': false }, 'pipeline.ts stop --state <文件> --hub <MCP地址> [--end nothing_delivered|not_opened] [--open <open-compile 文件>] [--runs <运行,...>] [--keep-booking yes|--release-booking yes] [--booking <test-bed 预订号> [--booking-acquired yes]]') as Record<string, string>;
+      if (a.end !== undefined && a.end !== 'nothing_delivered' && a.end !== 'not_opened') throw new ExitFailure('invalid_parameters', `--end 只能写 nothing_delivered 或 not_opened（收到 ${a.end.slice(0, 40)}）`, '改写 --end 后重试，或不写它（使用者要求停下）', { exitCode: SYSEXITS.EX_USAGE });
       if (a['keep-booking'] !== undefined && a['release-booking'] !== undefined) throw new ExitFailure('invalid_parameters', '--keep-booking 和 --release-booking 不能一起写', '只写其中一个或都不写后重试', { exitCode: SYSEXITS.EX_USAGE });
       if (a['keep-booking'] !== undefined && a['keep-booking'] !== 'yes') throw new ExitFailure('invalid_parameters', '--keep-booking 只能写 yes', '写 --keep-booking yes 或省略该选项后重试', { exitCode: SYSEXITS.EX_USAGE });
       if (a['release-booking'] !== undefined && a['release-booking'] !== 'yes') throw new ExitFailure('invalid_parameters', '--release-booking 只能写 yes', '写 --release-booking yes 或省略该选项后重试', { exitCode: SYSEXITS.EX_USAGE });
+      if (a.end === 'not_opened' && a['release-booking'] !== undefined) throw new ExitFailure('invalid_parameters', '--release-booking 不能和 --end not_opened 一起写：没有开成的编译只释放这次启动自己预订的那一份', '去掉 --release-booking 后重试', { exitCode: SYSEXITS.EX_USAGE });
       const booking = givenBookingOf(a);
       if ('problem' in booking) throw new ExitFailure('invalid_parameters', booking.problem, booking.fix, { exitCode: SYSEXITS.EX_USAGE });
       const [token] = await readStdin();
       if (!token) throw new ExitFailure('permission_denied', '标准输入第一行必须传 %HUB_TOKEN%', '从标准输入传入展开后的 %HUB_TOKEN% 后重试', { exitCode: SYSEXITS.EX_CONFIG });
-      const out = await stopCompile({ statePath: a.state!, hub: a.hub!, openPath: a.open, runs: splitCsv(a.runs), keepBooking: a['keep-booking'] === 'yes', releaseBooking: a['release-booking'] === 'yes', ...(booking.given ? { booking: booking.given } : {}), token });
+      const closing = { statePath: a.state!, hub: a.hub!, openPath: a.open, runs: splitCsv(a.runs), keepBooking: a['keep-booking'] === 'yes', releaseBooking: a['release-booking'] === 'yes', ...(booking.given ? { booking: booking.given } : {}), token };
+      const out = a.end === undefined ? await stopCompile(closing) : await settleCompile({ ...closing, end: a.end as SettleEnd });
       process.stdout.write(JSON.stringify(out) + '\n');
       return SYSEXITS.EX_OK;
     }

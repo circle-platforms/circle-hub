@@ -829,6 +829,34 @@ async function upload(deps: ServerDeps, call: ToolCall, args: Record<string, unk
 /** A record digest as a rec: reference, or null for anything that is not a digest. */
 const recordReference = (digest: unknown): string | null => (typeof digest === 'string' && isSha256(digest) ? `rec:${digest}` : null);
 
+/** The word a published version declares for its items, by space and digest: a version never changes, so it is read once. */
+const ITEM_LABELS = new WeakMap<object, Map<string, string | null>>();
+const MAX_ITEM_LABELS = 256;
+
+/**
+ * What the workflow a run froze calls its items (workflow.json item_label), for the words of the answer. A version that cannot
+ * be loaded again, or one that declares none, leaves the model's own word to the text; an answer is never refused for it.
+ */
+async function itemLabelOf(deps: ServerDeps, run: { pack_digest: string; pack_space?: string }, note: (reason: string) => void): Promise<string | undefined> {
+  // A run row without a frozen workflow version (or a Hub assembled without workflows) has no word of its own to offer.
+  if (deps.workflows === undefined || !isSha256(run.pack_digest)) return undefined;
+  const known = ITEM_LABELS.get(deps.workflows) ?? new Map<string, string | null>();
+  ITEM_LABELS.set(deps.workflows, known);
+  const key = `${run.pack_space ?? 'team'}/${run.pack_digest}`;
+  const seen = known.get(key);
+  if (seen !== undefined) return seen ?? undefined;
+  try {
+    const loaded = await deps.workflows.byDigest(run.pack_digest, run.pack_space);
+    if (loaded === null) return undefined;
+    if (known.size >= MAX_ITEM_LABELS) known.clear();
+    known.set(key, loaded.workflow.item_label ?? null);
+    return loaded.workflow.item_label;
+  } catch (error) {
+    note(`the item label of the workflow of a run was not read: ${describeError(error)}`.slice(0, 500));
+    return undefined;
+  }
+}
+
 /**
  * start_run through the engine's startRunDetailed when the assembly gives it (ServerDeps.runsDetail), so the text can name the
  * run record, list the problems of a production result and the evidence gaps; else RunsService.startRun.
@@ -1201,6 +1229,12 @@ async function readReference(deps: ServerDeps, call: ToolCall, reference: string
   const spaceNote=spaceEntry?'状态 '+labelOf('knowledge_entry_status',spaceEntry.row.status)+(spaceEntry.grounds_withdrawn.length||spaceEntry.grounds_withdrawn_hidden_count?'；'+labelOf('validity_status','grounds_withdrawn'):'')+(spaceEntry.grounds_withdrawn_hidden_count?`；另有 ${spaceEntry.grounds_withdrawn_hidden_count} 项依据不可读取`:'')+(spaceEntry.body.grounds.length?'；已逐条核对引文与路径':'；未提供依据，内容未核验'):null;
   const recordView=parsed.scheme==='rec'?await deps.records.store.get(parsed.record):null;
   const resultView=recordView?.kind==='validation_result'&&deps.runs.resultState?await deps.runs.resultState(call.principal,recordView.body as import('../../contracts/src/validation.ts').ValidationResult):null;
+  // A stored result is read by its reference alone, without the run: its words are those of the workflow of the run it belongs to
+  // (one lookup of the run record; the reader can read the result, and the word is the workflow's own, not data of the run).
+  const resultRun=recordView?.kind==='validation_result'?(recordView.body as { run?: unknown }).run:undefined;
+  const runRecord=typeof resultRun==='string'&&RunId.safeParse(resultRun).success&&deps.records?.store?await deps.records.store.find<{ pack_digest?: unknown; pack_space?: string }>({ key: 'runs.id', value: resultRun, kind: 'run', limit: 1 }).catch(()=>null):null;
+  const frozen=runRecord?.items[0]?.body;
+  const itemLabel=frozen!==undefined&&isSha256(frozen.pack_digest)?await itemLabelOf(deps,{ pack_digest: frozen.pack_digest, pack_space: frozen.pack_space },note):undefined;
   const groundsNote=resultView?.grounds_withdrawn?.length||resultView?.grounds_withdrawn_hidden_count?labelOf('validity_status','grounds_withdrawn')+(resultView?.grounds_withdrawn_hidden_count?`；另有 ${resultView.grounds_withdrawn_hidden_count} 项依据不可读取`:''):null;
   const derivedNote=[groundsNote,result.note,contributionNote,spaceNote,feedingState?.validity==='invalid'?'喂入根据已失效；撤回及来源修订记录：'+feedingState.retractions.join('、'):null].filter(Boolean).join('；');
   const content = {
@@ -1212,7 +1246,7 @@ async function readReference(deps: ServerDeps, call: ToolCall, reference: string
     ...(result.summary!==null||feedingState||spaceEntry||groundsNote?{structure:{...result.summary,...(groundsNote?{grounds_withdrawn:resultView?.grounds_withdrawn,...(resultView?.grounds_withdrawn_hidden_count?{grounds_withdrawn_hidden_count:resultView.grounds_withdrawn_hidden_count}:{})}:{}),...(feedingState?{feeding_state:feedingState}:{}),...(spaceEntry?{entry_status:spaceEntry.row.status,grounds:spaceEntry.body.grounds,grounds_withdrawn:spaceEntry.grounds_withdrawn,...(spaceEntry.grounds_withdrawn_hidden_count?{grounds_withdrawn_hidden_count:spaceEntry.grounds_withdrawn_hidden_count}:{}),data:spaceEntry.body.content.data,applicability:spaceEntry.body.content.applicability,...(spaceEntry.cited_count!==null?{cited_count:spaceEntry.cited_count}:{})}:{})}}:{}),
     ...(derivedNote?{note:derivedNote}:{}),
   };
-  return { answer: { call_result: 'ok', errors: [], content,...(feedingReceipt?{feeding_objects:feedingReceipt.objects,feeding_pending:feedingReceipt.pending}:{}) }, text: { cursor } };
+  return { answer: { call_result: 'ok', errors: [], content,...(feedingReceipt?{feeding_objects:feedingReceipt.objects,feeding_pending:feedingReceipt.pending}:{}) }, text: { cursor, ...(itemLabel===undefined?{}:{ itemLabel }) } };
 }
 
 const HANDLERS: Record<ToolName, { run: Handler; cancellableRead: boolean }> = {
@@ -1311,7 +1345,9 @@ async function callToolWithPermissions(deps: ServerDeps, call: ToolCall, name: s
       }
     }
   }
-  const context: TextContext = { ...reply.text, paging: PAGING, items: feedRun?.run.items, caller: { role, name: accountName } };
+  // What the run's workflow calls its items: from the run the call names, else from the run a stored result belongs to (readReference).
+  const itemLabel = reply.text?.itemLabel ?? (feedRun ? await itemLabelOf(deps, feedRun.run, call.context.adminNote) : undefined);
+  const context: TextContext = { ...reply.text, paging: PAGING, items: feedRun?.run.items, ...(itemLabel === undefined ? {} : { itemLabel }), caller: { role, name: accountName } };
   let text: string;
   try {
     text = toolText(name, value, context);

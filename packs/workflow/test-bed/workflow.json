@@ -152,6 +152,7 @@
     "prefix": "bed/"
   },
   "subject": "inventory",
+  "item_label": "测试环境",
   "projection": {
     "module": "functions/project.ts"
   }

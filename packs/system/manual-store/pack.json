@@ -1,7 +1,7 @@
 {
   "schema": "pack@1",
   "id": "manual-store",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "kind": "system",
   "title": "手册库（系统包）",
   "description": "手册库的只读系统包（WebDAV）：按版本线读 CLI 与应用手册、按路径读文件、列出规格书与测试策略目录的成员（关键词检索已退役：不打分、不选文件、不读文件）",
@@ -13,8 +13,8 @@
     },
     {
       "path": "system.json",
-      "sha256": "df1f8499b0fd1a44a18a64b9515b971978a5b6d39028b2a9339186b5f1fcc233",
-      "size": 5165
+      "sha256": "8d9374f6b9cbc990595d21d015c298fde16a6433c8c7f00d3d0c9122d5a70c01",
+      "size": 5756
     }
   ]
 }

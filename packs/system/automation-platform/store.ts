@@ -17,6 +17,7 @@ import {
   type PrecheckLayer,
   type WorkbookLayer2Probe,
 } from './precheck.ts';
+import { listText, localMinute, ownBookingText, ownBookingsText, type OccupancyView, type OwnBooking } from './occupancy-text.ts';
 import type { CallErrorCategory, KnowledgeGrantAction } from '../../../contracts/generated/vocabulary.ts';
 import type {
   AutomationBedInventory,
@@ -243,14 +244,29 @@ export class AutomationPlatformStore {
     return bed.shared_teams.some((team) => caller.teams.includes(team));
   }
 
-  #occupancyView(bed: StoredBedRecord) {
+  /**
+   * What is shown of who holds an environment: his name, since when and for how long. With the caller given, the view also says whether the
+   * booking is the caller's own and, only then, carries its number: the number of a booking is for the member who holds it.
+   */
+  #occupancyView(bed: StoredBedRecord, caller?: CallerIdentity): OccupancyView | null {
     if (bed.occupancy === null) return null;
     const durationSeconds = Math.max(0, Math.floor((this.#now().getTime() - Date.parse(bed.occupancy.since)) / 1000));
-    return {
+    const view: OccupancyView = {
       holder: bed.occupancy.holder_display,
       since: bed.occupancy.since,
       duration_seconds: durationSeconds,
     };
+    if (caller === undefined) return view;
+    const own = this.#holdsBooking(bed, caller);
+    return { ...view, held_by_caller: own, ...(own ? { booking_id: bed.occupancy.booking_id } : {}) };
+  }
+
+  /**
+   * Whether the caller holds the environment: its live booking, as the leases say it (read when the tool was asked for), is his own. An
+   * environment whose lease rows are held by several members at once counts as held by the holder of the earliest of them, as everywhere here.
+   */
+  #holdsBooking(bed: StoredBedRecord, caller: CallerIdentity): boolean {
+    return bed.occupancy !== null && bed.occupancy.holder_id === caller.user_id;
   }
 
   #recordAudit(action: BedAuditEntry['action'], bedId: string, actorId: string, detail: Record<string, unknown>): BedAuditEntry {
@@ -259,7 +275,11 @@ export class AutomationPlatformStore {
     return entry;
   }
 
-  list(caller: CallerIdentity) {
+  /**
+   * The environments the caller may use, as data. With `own` the occupancy of each also says whether the booking is the caller's own and
+   * carries its number then (the answer of bed/list); the read route of an instance of its own gets no more than it always did.
+   */
+  list(caller: CallerIdentity, options: { own?: boolean } = {}) {
     const visible = [...this.#beds.values()]
       .filter((bed) => this.isAuthorized(bed, caller))
       .sort((a, b) => a.inventory.bed_id.localeCompare(b.inventory.bed_id));
@@ -270,9 +290,18 @@ export class AutomationPlatformStore {
       ips: bed.inventory.devices.map((d) => d.management_ip),
       installed_builds: [...new Set(bed.inventory.devices.map((d) => d.installed_build).filter((b): b is string => typeof b === 'string' && b !== ''))],
       licenses: [...bed.inventory.capabilities.licenses],
-      occupancy: this.#occupancyView(bed),
+      occupancy: this.#occupancyView(bed, options.own === true ? caller : undefined),
       devices: bed.inventory.devices.map((d) => ({ name: d.name, role: d.role, model: d.model, management_ip: d.management_ip, health: d.health })),
     }));
+  }
+
+  /**
+   * The answer of bed/list: the environments the caller may use as data, and in the text each one with its state, who holds it and since
+   * when (a model that reads only the text can answer). What he may not use is not listed, nor who holds it.
+   */
+  listAnswer(caller: CallerIdentity): PlatformToolResult {
+    const beds = this.list(caller, { own: true });
+    return { ok: true, text: listText(beds), data: { count: beds.length, beds } };
   }
 
   #checkSpec(
@@ -371,7 +400,7 @@ export class AutomationPlatformStore {
 
     const beds = accessible.map((bed) => {
       const evaluated = this.#evaluateNeed(bed, need);
-      const occ = this.#occupancyView(bed);
+      const occ = this.#occupancyView(bed, caller);
       return {
         bed_id: bed.inventory.bed_id,
         owner: bed.owner.display_name,
@@ -393,6 +422,10 @@ export class AutomationPlatformStore {
     const occupiedBeds = beds
       .filter((b) => b.occupancy !== null)
       .map((b) => ({ bed_id: b.bed_id, ...b.occupancy! }));
+    // The bookings the caller already holds are handed back with their numbers: they are not free, and they are what he is to use.
+    const ownBookings: OwnBooking[] = beds.flatMap((b) =>
+      b.occupancy?.held_by_caller === true && b.occupancy.booking_id !== undefined ? [{ bed_id: b.bed_id, booking_id: b.occupancy.booking_id, since: b.occupancy.since, eligible: b.eligible }] : [],
+    );
     const capabilityGaps = beds
       .filter((b) => b._missingDevices.length > 0 || b._missingLicenses.length > 0 || b._blockedAutoids.length > 0)
       .map((b) => ({
@@ -405,8 +438,10 @@ export class AutomationPlatformStore {
 
     const outBeds = beds.map(({ _missingDevices: _md, _missingLicenses: _ml, _blockedAutoids: _ba, _compileableAutoids: _ca, ...rest }) => rest);
     let summaryText = `匹配到授权环境 ${outBeds.length} 套，其中当前空闲且能力符合 ${availableFree.length} 套`;
-    if (availableFree.length === 0 && occupiedBeds.length > 0) {
-      const details = occupiedBeds.map((o) => `${o.bed_id} 由 ${o.holder} 自 ${o.since} 起占用（已持续 ${o.duration_seconds} 秒）`).join('；');
+    if (ownBookings.length > 0) summaryText += `；${ownBookingsText(ownBookings)}`;
+    const heldByOthers = occupiedBeds.filter((o) => o.held_by_caller !== true);
+    if (availableFree.length === 0 && heldByOthers.length > 0) {
+      const details = heldByOthers.map((o) => `${o.bed_id} 由 ${o.holder} 自 ${localMinute(o.since)} 起占用（已持续 ${o.duration_seconds} 秒）`).join('；');
       summaryText += `；占用明细（无排队）：${details}`;
     }
 
@@ -419,6 +454,7 @@ export class AutomationPlatformStore {
         selection_mode: availableFree.length > 0 ? 'model_auto_select' : 'blocked_or_occupied',
         beds: outBeds,
         occupied_beds: occupiedBeds,
+        own_bookings: ownBookings,
         capability_gaps: capabilityGaps,
       },
     };
@@ -436,10 +472,13 @@ export class AutomationPlatformStore {
     },
   ): PlatformToolResult {
     const existing = this.#beds.get(input.inventory.bed_id);
+    // How much a refusal says of who holds the environment goes by his assignment: since when is for somebody who may use it, and
+    // somebody who may not is told whose it is and who holds it now (D06 R[9]) and no more.
+    const mayUse = existing !== undefined && this.isAuthorized(existing, caller);
     // What the Hub knows through executors is nobody's registration here: whose it is, is for the lease registration and the claim to say.
     if (existing !== undefined && existing.known === undefined && existing.owner.user_id !== caller.user_id) {
       // S11-13 rule: stop regardless of approval mode when owned or occupied by someone else.
-      const occ = existing.occupancy ? `（正由 ${existing.occupancy.holder_display} 自 ${existing.occupancy.since} 起占用）` : '';
+      const occ = existing.occupancy === null ? '' : mayUse ? `（正由 ${existing.occupancy.holder_display} 自 ${localMinute(existing.occupancy.since)} 起占用）` : `（现在由 ${existing.occupancy.holder_display} 占着）`;
       return {
         ok: false,
         code: 'permission_denied',
@@ -447,10 +486,22 @@ export class AutomationPlatformStore {
       };
     }
     if (existing?.occupancy !== null && existing?.occupancy !== undefined && existing.occupancy.holder_id !== caller.user_id) {
+      // An environment the Hub knows that is not given to him: he may not register it and is not told more of it than a refusal tells.
+      if (!mayUse) {
+        return {
+          ok: false,
+          code: 'permission_denied',
+          text: formatCallError(
+            'permission_denied',
+            `自动化测试环境 ${input.inventory.bed_id} 不是当前账户的（${this.#whoseAndWhoHolds(existing)}），也没有分配给当前账户，不能登记到当前账户名下`,
+            '请联系环境主人分享或请 Hub 管理员分配；要登记自己的环境，请换一个环境名',
+          ),
+        };
+      }
       return {
         ok: false,
         code: 'occupied',
-        text: `已被占用：自动化测试环境 ${input.inventory.bed_id} 当前由 ${existing.occupancy.holder_display} 自 ${existing.occupancy.since} 起占用。请确认释放后再重新登记。`,
+        text: `已被占用：自动化测试环境 ${input.inventory.bed_id} 当前由 ${existing.occupancy.holder_display} 自 ${localMinute(existing.occupancy.since)} 起占用。请确认释放后再重新登记。`,
       };
     }
 
@@ -548,13 +599,22 @@ export class AutomationPlatformStore {
         text: `无权限：当前账户未获授权使用环境 ${input.bed_id}（${this.#whoseAndWhoHolds(bed)}）。请联系环境主人分享或请 Hub 管理员分配使用权限。`,
       };
     }
-    if (bed.occupancy !== null) {
+    // A member who already holds the environment does not find it taken: the booking is his, and it is handed back below.
+    const own = this.#holdsBooking(bed, caller) ? bed.occupancy : null;
+    if (bed.occupancy !== null && own === null) {
       const occ = this.#occupancyView(bed)!;
       return {
         ok: false,
         code: 'occupied',
-        text: `已被占用：环境 ${input.bed_id} 当前由 ${occ.holder} 自 ${occ.since} 起占用（已持续 ${occ.duration_seconds} 秒），未设排队。请等待其释放，或经用户确认后执行 bed/force_release。`,
+        text: `已被占用：环境 ${input.bed_id} 当前由 ${occ.holder} 自 ${localMinute(occ.since)} 起占用（已持续 ${occ.duration_seconds} 秒），未设排队。请等待其释放，或经用户确认后执行 bed/force_release。`,
         data: { bed_id: input.bed_id, occupancy: occ },
+      };
+    }
+    if (own !== null && input.booking_id !== undefined && input.booking_id !== own.booking_id) {
+      return {
+        ok: false,
+        code: 'invalid_parameters',
+        text: formatCallError('invalid_parameters', `写的预订号 ${input.booking_id} 不是当前账户现在预订着环境 ${input.bed_id} 的那一份（${own.booking_id}）`, '要沿用现在的预订，不用写预订号'),
       };
     }
     const mergedNeed: MatchNeedInput | undefined =
@@ -579,9 +639,17 @@ export class AutomationPlatformStore {
         return {
           ok: false,
           code: 'invalid_parameters',
-          text: `参数无效：环境 ${input.bed_id} 能力不足，未占用环境（${parts.join('；')}）。可先改用满足条件的环境、补齐能力，或明确选择仅编译可编用例（${evaluated.compileableAutoids.length} 条）带 allow_partial_cases=true 预订。`,
+          text:
+            own === null
+              ? `参数无效：环境 ${input.bed_id} 能力不足，未占用环境（${parts.join('；')}）。可先改用满足条件的环境、补齐能力，或明确选择仅编译可编用例（${evaluated.compileableAutoids.length} 条）带 allow_partial_cases=true 预订。`
+              : formatCallError(
+                  'invalid_parameters',
+                  `环境 ${input.bed_id} 能力不足（${parts.join('；')}）。当前账户仍预订着它（预订号 ${own.booking_id}），这次没有动这份预订`,
+                  `可先改用满足条件的环境、补齐能力，或明确选择仅编译可编用例（${evaluated.compileableAutoids.length} 条）带 allow_partial_cases=true 沿用这份预订`,
+                ),
           data: {
             bed_id: input.bed_id,
+            ...(own === null ? {} : { booking_id: own.booking_id }),
             missing_devices: evaluated.missingDevices,
             missing_licenses: evaluated.missingLicenses,
             blocked_autoids: evaluated.blockedAutoids,
@@ -592,6 +660,14 @@ export class AutomationPlatformStore {
       if (evaluated.hasCases) {
         partialSummary = { compileable_autoids: evaluated.compileableAutoids, blocked_autoids: evaluated.blockedAutoids };
       }
+    }
+    if (own !== null) {
+      // Nothing is booked, changed or done: the booking he holds is what he gets, with its number.
+      return {
+        ok: true,
+        text: ownBookingText(input.bed_id, own.booking_id, own.since),
+        data: { bed_id: input.bed_id, booking_id: own.booking_id, holder: caller.display_name, since: own.since, already_held: true, ...(partialSummary ?? {}) },
+      };
     }
     const bookingId = input.booking_id ?? this.#backing?.newBookingId?.() ?? `run_syn_${++this.#seq}`;
     const since = this.#now().toISOString();
@@ -693,7 +769,7 @@ export class AutomationPlatformStore {
       return {
         ok: false,
         code: 'occupied',
-        text: `已被占用：环境 ${input.bed_id} 尚有未终态远端作业 ${bed.active_remote_jobs.join('、')}（由 ${occ.holder} 自 ${occ.since} 起占用），强制释放无法终止设备侧运行；请等待或先查清作业状态后再释放。`,
+        text: `已被占用：环境 ${input.bed_id} 尚有未终态远端作业 ${bed.active_remote_jobs.join('、')}（由 ${occ.holder} 自 ${localMinute(occ.since)} 起占用），强制释放无法终止设备侧运行；请等待或先查清作业状态后再释放。`,
         data: { bed_id: input.bed_id, active_remote_jobs: [...bed.active_remote_jobs] },
       };
     }
@@ -705,7 +781,7 @@ export class AutomationPlatformStore {
     const shownBefore = this.#told.get(toldKey);
     if (input.confirmed !== true || shownBefore !== holding) {
       this.#told.set(toldKey, holding);
-      const facts = `环境 ${input.bed_id} 当前由 ${occ.holder} 自 ${occ.since} 起占用（已持续 ${occ.duration_seconds} 秒）`;
+      const facts = `环境 ${input.bed_id} 当前由 ${occ.holder} 自 ${localMinute(occ.since)} 起占用（已持续 ${occ.duration_seconds} 秒）`;
       const text =
         input.confirmed !== true
           ? formatCallError('invalid_parameters', `${facts}，尚未获得强制释放确认，没有释放`, '请向使用者展示这些，问他是否继续，他确认以后带 confirmed=true 重新调用')
@@ -725,7 +801,7 @@ export class AutomationPlatformStore {
     });
     return {
       ok: true,
-      text: `已强制释放环境 ${input.bed_id}（原占有人 ${prev.holder_display}，自 ${prev.since} 起；理由：${input.reason}）`,
+      text: `已强制释放环境 ${input.bed_id}（原占有人 ${prev.holder_display}，自 ${localMinute(prev.since)} 起；理由：${input.reason}）`,
       data: { bed_id: input.bed_id, forced: true, previous_holder: prev.holder_display, reason: input.reason },
     };
   }
@@ -1306,6 +1382,8 @@ export class AutomationPlatformStore {
     const out = this.acquire(caller, input);
     const made = this.#audit.slice(mark);
     if (!out.ok) return out;
+    // His own booking handed back: nothing was taken, so the Hub is asked for no run and no lease and nothing is recorded as done.
+    if (out.data.already_held === true) return out;
     const bed = this.#beds.get(input.bed_id)!;
     const bookingId = String((out.data as { booking_id: string }).booking_id);
     if (this.#backing?.onAcquire) {
@@ -1445,7 +1523,7 @@ export class AutomationPlatformStore {
       return {
         ok: false,
         code: 'occupied',
-        text: `已被占用：环境 ${input.bed_id} 当前正由 ${occ.holder} 自 ${occ.since} 起占用（已持续 ${occ.duration_seconds} 秒），不允许在他人占用期间升级版本。请等对方释放或协调确认后再试。`,
+        text: `已被占用：环境 ${input.bed_id} 当前正由 ${occ.holder} 自 ${localMinute(occ.since)} 起占用（已持续 ${occ.duration_seconds} 秒），不允许在他人占用期间升级版本。请等对方释放或协调确认后再试。`,
       };
     }
     const upgradeTargets = bed.inventory.devices

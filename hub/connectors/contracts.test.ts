@@ -28,6 +28,19 @@ test('the synthetic system profiles are valid system@1', () => {
   }
 });
 
+test('a read may publish how its keys are written, in one description of at most 500 characters', () => {
+  const profile = () => clone(docStoreSystem()) as { reads: Record<string, unknown>[] };
+  const declared = profile();
+  declared.reads[0].key_description = '手册的路径，例如 spec/a.md';
+  assert.deepEqual(problems(SystemProfile.safeParse(declared)), []);
+  for (const bad of ['', 'x'.repeat(501), 7, null]) {
+    const refused = profile();
+    refused.reads[0].key_description = bad;
+    assert.equal(SystemProfile.safeParse(refused).success, false, JSON.stringify(bad).slice(0, 20));
+  }
+  assert.deepEqual(problems(SystemProfile.safeParse(profile())), [], 'a read that publishes none is as valid as before');
+});
+
 test('a read names as its object route only a declared JSON route', () => {
   const profile = () => clone(plmSystem()) as { routes: { id: string; response: string }[]; reads: Record<string, unknown>[] };
   const declared = profile();

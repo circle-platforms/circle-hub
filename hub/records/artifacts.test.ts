@@ -310,6 +310,58 @@ test('a run reading its bound generated record on its own authority takes the ne
   assert.deepEqual({ tier: held?.readTier, bytes: held?.bytes }, { tier: 'retain_only', bytes: null });
 });
 
+test('an ordinary upload is its uploader\'s own: an administrator reads it only when a run he may see binds it, or when it is shared or held by the team (B02 R[3], R[7]; decision 206, ruling of 2026-11-30)', async (t) => {
+  const { kit, admin, uploader, other } = await openArtifacts(t);
+  const second = await kit.principals.createUser(admin, '二号管理员', 'admin');
+  const secondAdmin: Principal = { id: second.id, name: second.name, role: 'admin' };
+  const loose = await kit.artifacts.ingest(upload(uploader, Buffer.from('synthetic loose upload')));
+  const sha = loose.body.sha256;
+  // Loose: uploaded, in no knowledge base, bound by no run. Only the uploader reads it, and no door says it exists to the others.
+  const readers: Array<[string, Principal, boolean]> = [['uploader', uploader, true], ['administrator', admin, false], ['another administrator', secondAdmin, false], ['another member', other, false]];
+  for (const [name, who, allowed] of readers) {
+    assert.equal(await kit.artifacts.canRead(who, loose), allowed, `${name} reading`);
+    assert.equal((await kit.artifacts.readable(who, sha))?.digest ?? null, allowed ? loose.digest : null, `${name} readable`);
+    assert.equal((await kit.artifacts.text(who, sha))?.artifact.digest ?? null, allowed ? loose.digest : null, `${name} text`);
+    assert.equal((await kit.artifacts.source(who, sha))?.artifact.digest ?? null, allowed ? loose.digest : null, `${name} source`);
+  }
+  // An administrator's own upload is his own in the same way; an operation capture feeds the team's knowledge and keeps its audience.
+  const adminsOwn = await kit.artifacts.ingest(upload(admin, Buffer.from('synthetic loose upload of an administrator')));
+  assert.equal(await kit.artifacts.canRead(admin, adminsOwn), true);
+  assert.equal(await kit.artifacts.canRead(secondAdmin, adminsOwn), false);
+  const capture = await kit.artifacts.ingest({ ...upload(uploader, Buffer.from('synthetic operation capture')), provenanceType: 'client_captured' });
+  assert.equal(await kit.artifacts.canRead(admin, capture), true);
+  // A private member run that binds it lends it to nobody but its runner, whatever his role.
+  const binding = { role: 'subject' as const, slot: 'map', reference: `src:${sha}`, artifact: loose.digest, upload_declaration: { by: uploader.id } };
+  const privateRun = { ...runRecord, run: 'run_01arzte2b0dy6pj8cd4avj118v', runner: uploader.id, private_member_run: true, sources: [binding] };
+  await kit.store.put({ kind: 'run', schema: 'run@1', provenance: 'declared', body: privateRun, index: [{ key: 'runs.id', value: privateRun.run }] });
+  assert.equal(await kit.artifacts.sourceForRun(admin, sha, privateRun.run), null, 'a private member run is its runner\'s alone');
+  assert.ok(await kit.artifacts.sourceForRun(uploader, sha, privateRun.run));
+  assert.equal(await kit.artifacts.canRead(admin, loose), false, 'bound by a run he may not see, it is still its uploader\'s alone');
+  // A run of the team that binds it: the run's visibility applies. The administrator reads it, in the run and outside it; a member
+  // the run is not shared with does not, and one it is shared with reads it in the run only (R[7]).
+  const bound = { ...runRecord, run: 'run_01arzte2b0dy6pj8cd4avj118t', runner: uploader.id, sources: [binding] };
+  await kit.store.put({ kind: 'run', schema: 'run@1', provenance: 'declared', body: bound, index: [{ key: 'runs.id', value: bound.run }] });
+  assert.ok(await kit.artifacts.sourceForRun(admin, sha, bound.run), 'the administrator reads it in the run that bound it');
+  assert.ok(await kit.artifacts.sourceForRun(uploader, sha, bound.run));
+  assert.equal(await kit.artifacts.sourceForRun(other, sha, bound.run), null);
+  assert.equal(await kit.artifacts.canRead(admin, loose), true, 'a run he may see binds it');
+  assert.equal((await kit.artifacts.source(secondAdmin, sha))?.artifact.digest, loose.digest);
+  assert.equal(await kit.artifacts.canRead(other, loose), false);
+  await kit.authorizations.share(admin, bound.run, [other.id]);
+  assert.ok(await kit.artifacts.sourceForRun(other, sha, bound.run));
+  assert.equal(await kit.artifacts.source(other, sha), null, 'a member the run is shared with reads it in the run, as before');
+  // Another upload of the same bytes by another member is not bound by it: it stays that member\'s own.
+  const rival = await kit.artifacts.ingest({ ...upload(other, Buffer.from('synthetic loose upload')), origin: { upload: { session: 'sess-synthetic-2', message: null } } });
+  assert.equal(await kit.artifacts.canRead(admin, rival), false);
+  // The uploader's own sharing: bytes he put into the team space are the team's, so an administrator reads the upload too.
+  await kit.store.put({
+    kind: 'knowledge_space_source', schema: 'knowledge-space-source@1', provenance: 'declared',
+    body: { space: 'team', path: '/', sha256: sha, artifact: loose.digest, size: loose.body.size, by: uploader.id, at: new Date().toISOString() },
+    index: [{ key: 'knowledge.space.source_hash', value: sha }],
+  });
+  assert.equal(await kit.artifacts.canRead(admin, rival), false, 'the team space holds the bytes the uploader put there, not another member\'s upload of them');
+});
+
 test('a share covers the shared record only: other uploads of the same bytes stay private (B02 R[3], B04 R[3])', async (t) => {
   const { kit, admin, uploader: dave, other: bob, shared: carol } = await openArtifacts(t);
   const same = Buffer.from('shared synthetic bytes');
@@ -326,8 +378,9 @@ test('a share covers the shared record only: other uploads of the same bytes sta
 });
 
 test('reads re-read the account: a disabled or demoted admin loses access at once', async (t) => {
-  const { kit, admin, uploader } = await openArtifacts(t);
-  const artifact = await kit.artifacts.ingest(upload(uploader, Buffer.from('synthetic upload for admins')));
+  const { kit, admin } = await openArtifacts(t);
+  // What the team reads (a connector read through the team's own resource): an upload is its uploader's, not the administrators' (B02 R[3]).
+  const artifact = await kit.artifacts.ingest({ bytes: Buffer.from('synthetic team read for admins'), mediaType: 'text/plain', origin: { read: { object: 'plm:bug:synthetic-reread@1', resource: 'plm-team' } }, author: { user: null }, provenanceType: 'observed', visibility: { readers: [], admins: true, packs: [], shareable: false } });
   const second = await kit.principals.createUser(admin, '二号管理员', 'admin');
   const stale: Principal = { id: second.id, name: second.name, role: 'admin' };
   assert.equal(await kit.artifacts.canRead(stale, artifact), true);
@@ -372,17 +425,18 @@ test('visibility matrix (B02 R[3]); absent and forbidden are indistinguishable',
   const { admin, uploader, other, packUser, shared } = who;
   await kit.authorizations.assign(admin, packUser.id, 'case-review');
   const bytes = () => Buffer.from(`synthetic ${randomBytes(8).toString('hex')}`);
+  // An ordinary upload is its uploader's own: an administrator reads it only when it is shared (decision 206, ruling of 2026-11-30).
   const runUpload = await kit.artifacts.ingest(upload(uploader, bytes()));
   const excerpt = await kit.artifacts.ingest(upload(uploader, bytes(), { admins: false, shareable: false }));
   const readIngest = (object: string, resource: string, visibility: typeof adminVis & { admins: boolean; packs: string[]; readers: string[] }) =>
     kit.artifacts.ingest({ bytes: bytes(), mediaType: 'text/plain', origin: { read: { object, resource } }, author: { user: null }, provenanceType: 'observed', visibility });
   const personalRead = await readIngest('plm:story:9001@2', 'plm-personal', { readers: [uploader.id], admins: false, packs: [], shareable: false });
   const packRead = await readIngest('build:catalog:synthetic-build@1', 'build-site', { readers: [], admins: true, packs: ['case-review'], shareable: false });
-  // An admin share widens a shareable upload; a share of a connector read changes nothing.
+  // A share widens a shareable upload; a share of a connector read changes nothing.
   await kit.authorizations.share(admin, artifactShareKey(runUpload), [shared.id]);
   await kit.authorizations.share(admin, artifactShareKey(packRead), [shared.id]);
   const expected: Record<string, Record<string, boolean>> = {
-    runUpload: { admin: true, uploader: true, other: false, packUser: false, shared: true },
+    runUpload: { admin: false, uploader: true, other: false, packUser: false, shared: true },
     excerpt: { admin: false, uploader: true, other: false, packUser: false, shared: false },
     personalRead: { admin: false, uploader: true, other: false, packUser: false, shared: false },
     packRead: { admin: true, uploader: false, other: false, packUser: true, shared: false },

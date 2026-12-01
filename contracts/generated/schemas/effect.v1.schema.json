@@ -331,7 +331,8 @@
                 "BOT_REQUEST_TIMEOUT",
                 "BOT_CONFLICT",
                 "BOT_BUSY",
-                "BOT_INVALID_REQUEST"
+                "BOT_INVALID_REQUEST",
+                "RECORD_VOCABULARY_UNREADABLE"
               ]
             },
             "row": {

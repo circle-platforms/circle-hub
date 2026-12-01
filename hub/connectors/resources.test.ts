@@ -106,11 +106,31 @@ test('disable and enable are decisions; a disabled resource reads nothing', asyn
   assert.equal(await k.connectors.reader.accepts('agile:mindmap:abc'), false);
   const read = await k.connectors.reader.read('agile:mindmap:abc', { principal: k.user, purpose: 'test' });
   assert.equal(read.ok, false);
-  assert.equal(await code(k.connectors.admin.updateResource(k.admin, record.id, { name: 'x' })), 'RESOURCE_INVALID');
   await k.connectors.admin.enable(k.admin, record.id);
   assert.equal(await k.connectors.reader.accepts('agile:mindmap:abc'), true);
   const history = await k.records.authorizations.history({ permission: 'resource_config', object: record.id });
   assert.deepEqual(history.items.map((r) => r.body.revoked), [false, true, false], 'grant, revoke, grant (newest first)');
+});
+
+test('a disabled resource is updated and stays disabled: the new definition and the disabling that follows it are decided in one transaction (open item of 2026-11-30)', async (t) => {
+  const { k, record } = await setupAgile(t);
+  await k.connectors.admin.disable(k.admin, record.id, '维护');
+  assert.equal(await code(k.connectors.admin.updateResource(k.user, record.id, { name: 'x' })), 'ACCESS_DENIED');
+  const updated = await k.connectors.admin.updateResource(k.admin, record.id, { name: '停用时改名' });
+  assert.equal(updated.name, '停用时改名');
+  const [listed] = await k.connectors.admin.listResources(k.admin);
+  assert.equal(listed.enabled, false, 'it is still disabled');
+  assert.equal(listed.name, '停用时改名', 'and the definition in force is the new one');
+  assert.equal(await k.connectors.reader.accepts('agile:mindmap:abc'), false, 'it still reads nothing');
+  assert.equal(await k.records.authorizations.resourceConfig(record.id), null, 'no configuration is in force');
+  const history = await k.records.authorizations.history({ permission: 'resource_config', object: record.id });
+  assert.deepEqual(history.items.map((r) => [r.body.revoked, r.body.bound === null]), [[true, true], [false, false], [true, true], [false, false]], 'added, disabled, the update and the disabling it carries (newest first)');
+  assert.equal(history.items[0].body.supersedes, history.items[1].digest, 'the disabling follows the definition');
+  assert.equal(history.items[1].body.bound, sha256Hex(canonicalBytes(updated)));
+  await k.connectors.admin.enable(k.admin, record.id);
+  assert.equal((await k.connectors.admin.listResources(k.admin))[0].enabled, true);
+  assert.equal(await k.connectors.reader.accepts('agile:mindmap:abc'), true);
+  assert.equal((await k.connectors.admin.describe(k.admin, record.id))!.name, '停用时改名', 'it is enabled with the definition the update wrote');
 });
 
 test('an update is a new definition under the same id with the same vault entries', async (t) => {

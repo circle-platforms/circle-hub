@@ -228,8 +228,12 @@ describe('deploy through the system host', { skip: libpq ? false : LIBPQ_MISSING
 
   test('a good deploy followed by rollback returns to the previous release and its data', async () => {
     const v1 = await readCurrentRelease(layout);
-    const report = await deploy(context, { path: await source(parent, 'v2'), copy: true });
+    const steps: { step: string; detail?: string }[] = [];
+    const report = await deploy(context, { path: await source(parent, 'v2'), copy: true }, undefined, { onStep: (event) => steps.push(event) });
     assert.equal(report.previous, v1?.id);
+    assert.deepEqual(steps.map((event) => event.step), report.steps, 'the real host reports every step as it completes');
+    assert.deepEqual(steps.find((event) => event.step === 'prepare-release'), { step: 'prepare-release', detail: report.release });
+    assert.deepEqual(steps.find((event) => event.step === 'backup'), { step: 'backup', detail: report.backup });
     assert.deepEqual((await marks()).sort(), [v1!.id, report.release].sort());
     const back = await rollback(context);
     assert.equal(back.release, v1?.id);

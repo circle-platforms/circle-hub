@@ -2,6 +2,7 @@ import type {Environment} from '../../contracts/generated/vocabulary.ts';
 import assert from 'node:assert/strict';
 import {after,before,test} from 'node:test';
 import {startPostgres,type TemporaryPostgres} from '../testing/postgres.ts';
+import {ConnectorError} from './errors.ts';
 import {openConnectorKit} from './testing/kit.ts';
 import {writePack} from './testing/packs.ts';
 let postgres:TemporaryPostgres;
@@ -65,4 +66,30 @@ test('a resource whose pack the Hub no longer holds at all still stops the confi
  await assert.rejects(cold.admin.addResource(w.kit.admin,{system_pack:'unique-three',name:'unique-three',environment:'test',origins:{source:'http://192.0.2.1'}}),(error:unknown)=>error instanceof Error&&error.message.includes(gone.id)&&error.message.includes('绑定读取类型'));
  await cold.admin.disable(w.kit.admin,gone.id);
  assert.equal((await cold.admin.addResource(w.kit.admin,{system_pack:'unique-three',name:'unique-three',environment:'test',origins:{source:'http://192.0.2.1'}})).system_pack,'unique-three@1.0.0','after the unreadable resource is disabled, as the refusal says');
+});
+test('a disabled resource bound to a replaced version cannot be enabled as it is: the refusal says what to run, its update moves it and leaves it disabled, and then it is enabled',async t=>{
+  const w=await world(t);
+  const stale=await w.add();await w.kit.connectors.admin.disable(w.kit.admin,stale.id);
+  w.kit.packs.replace(await writePack(w.kit.packRoot,{id:'unique-one',version:'1.0.1',system:systemOf('fixture:item')}));w.kit.connectors.refresh();
+  assert.equal(await w.kit.packs.pack('unique-one@1.0.0'),null);
+  await assert.rejects(w.kit.connectors.admin.enable(w.kit.admin,stale.id),(error:unknown)=>error instanceof ConnectorError&&error.code==='PACK_UNAVAILABLE'&&error.message===`系统包 unique-one@1.0.0 不可用（未发布、已撤回或已退役）。先执行 circle-hub resource update ${stale.id} --system-pack unique-one，它换了版本仍是停用的；再启用`);
+  assert.equal((await w.kit.connectors.admin.listResources(w.kit.admin))[0].enabled,false,'the refused enabling changed nothing');
+  // Without the version the update has nothing to bind to; with it the resource moves and is still disabled.
+  await assert.rejects(w.kit.connectors.admin.updateResource(w.kit.admin,stale.id,{name:'合成改名'}),(error:unknown)=>error instanceof ConnectorError&&error.code==='PACK_UNAVAILABLE');
+  const moved=await w.kit.connectors.admin.updateResource(w.kit.admin,stale.id,{system_pack:'unique-one@1.0.1'});
+  assert.equal(moved.system_pack,'unique-one@1.0.1');
+  const [row]=await w.kit.connectors.admin.listResources(w.kit.admin);
+  assert.equal(row.enabled,false);assert.equal(row.system_pack,'unique-one@1.0.1');assert.equal(row.binding_error,undefined);
+  await w.kit.connectors.admin.enable(w.kit.admin,stale.id);
+  assert.equal((await w.kit.connectors.admin.listResources(w.kit.admin))[0].enabled,true);
+});
+test('the update of a disabled resource is not checked against the enabled resources of its environment; its enabling is',async t=>{
+  const w=await world(t);
+  const first=await w.add();await w.kit.connectors.admin.disable(w.kit.admin,first.id);
+  await w.add('unique-two');
+  const renamed=await w.kit.connectors.admin.updateResource(w.kit.admin,first.id,{name:'合成停用改名'});
+  assert.equal(renamed.name,'合成停用改名','the update of a resource that stays disabled takes nothing from the enabled one');
+  assert.equal((await w.kit.connectors.admin.listResources(w.kit.admin)).find(row=>row.id===first.id)!.enabled,false);
+  await assert.rejects(w.kit.connectors.admin.enable(w.kit.admin,first.id),/fixture:item/);
+  assert.equal((await w.kit.connectors.admin.listResources(w.kit.admin)).filter(row=>row.enabled).length,1,'the enabling that conflicts is refused');
 });

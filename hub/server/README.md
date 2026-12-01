@@ -334,6 +334,10 @@ Every tool call:
    result's run and submission digest. A missing or failed lookup is retried once; each miss records a private `defect.result_lookup_miss metric=1` event. Exhaustion preserves the receipt and result, adds a structured SOURCE_RETRYABLE diagnostic naming the missing reference, next retry time and console/admin recovery, and never charges a repair round.
    Without `runsDetail` start_run uses `RunsService.startRun` and the texts name the console page instead of records.
 
+   The **word for an item** (`TextContext.itemLabel`): the answers name the items of a run (the `CASE-0 …` lines, `没有需要核对的…`, `…尚未读全`, the next steps) with the word the workflow the run froze declares in `workflow.json` `item_label` (W01 calls an item 条目, the word used when a workflow declares none). The server reads it with `WorkflowStore.byDigest(run.pack_digest, run.pack_space)` for the run the call names, and, for a stored result read by its reference alone, from the run that result belongs to (`readReference`); the word of a version is read once per workflow store, a published version never changing; a version that cannot be loaded again leaves the default and the answer is never refused for it. Still written 原始用例 in `text.ts` because they speak of original cases, not of the items of the run: the count of the cases a review report holds (`itemSummary`, the `review_counts` of `case-review-report`), the caveat that device words are no basis for the expected result of an original case, and the note on memory. The vocabulary's own label `author_input` → 「原始用例的问题」 is not ours to change, and the `original_cases` member of the references block is read by `case-compile`, so it keeps its name.
+
+   The **member's sentences** (`member-prose.ts`): in the sentences the Hub writes for a member (refusals and their next steps, the statements of conclusions and claims, dispatch notes, notes, warnings and what the Hub did) no identifier of its own stands: an entity id (`run_…`), a reference with its selector, a bare SHA-256 and a pointer into a record. A refusal that named one says which kind of object it was (`这次运行`, `这份原件`, `这条记录`). An administrator reads the sentence whole. What a reader quotes from a source (evidence, manual text, device output, source texts) is never touched, and `structuredContent`, the references block (`供模型引用`) and the call log keep every identifier. Short digests of twelve characters, the lease keys of a test environment and the stage names of an administrator's dispatch note are not shapes the contracts register, so they stay where a pack or the dispatch package wrote them.
+
 Trace id: the trace-id of a valid W3C `traceparent` (version 00 exactly four fields, not `ff`, no all-zero ids), else a
 new random one per request. Session id: the `Circle-Session-Id` header, kept when it is 1-200 printable ASCII
 characters, else `sha256:<hex>` (the call log's rule, so runs and call-log lines agree).
@@ -750,6 +754,20 @@ appears on a page.
 Knowledge sync runs as a background job of this process (`JobStore`, the last 50, listed with their output; they end
 with the process, their records stay). A token issued here is shown once on the result page.
 
+An executor's registration on the connections page (open item of 2026-11-30: a session that met a registration without a
+document name had no way to read the definition out, and the console's 更新 took a whole definition file). The pane of a
+runtime environment (`/console/connections?environment=<executor>`) lists the input documents and the verification
+function the executor is registered with (`ExecutorView.documents` and `warrant`, from `ExecutorRegistry.views`: literal in
+every registration, so listed as registered; a view without them is shown as 未知), the form `executor-documents`
+(`console/manage.ts`, `executorDocumentsForm`) and a download. The form runs `executor documents`: the lines of its first field
+are the `<slot>=<document>` words, the lines of its second the `--remove` slots, and a line that would be read as an option,
+one that is no `slot=document` and a form with nothing in it never reach the command. The download is
+`GET /console/connections/definition?executor=<id>` (`console/executor-definition.ts`, administrators only, a member gets the
+page that is not there; an id of another shape runs nothing): it runs `executor show <id> --json` through the bridge as the
+signed-in administrator and answers its output as `application/json` with `content-disposition: attachment` and
+`cache-control: no-store`; a command that failed answers its own result page, with no file. Nothing here runs a command of its own:
+the page shows what the dispatch view reads, and every change is the command.
+
 The first administrator: `circle-hub setup-code` (refused once an administrator exists) prints a one-time code and
 keeps its SHA-256 in `<data dir>/config/setup-code.json` (0600, 24 hours). `/console/setup` takes the code, a username (pre-filled with `admin`, `DEFAULT_ADMIN_NAME` of
 `hub/records/api.ts`, and editable) and an optional password
@@ -778,10 +796,27 @@ circle-hub run show <run> [--json] [--as <account>]                   # the asse
 circle-hub setup-code                                                 # no admin yet: a one-time code for /console/setup, shown once
 circle-hub trace list|show|top …                                      # administrators: traces, step trees and totals (hub/telemetry/README.md)
 circle-hub component list [--json] [--as <admin>]                     # administrators: the hosted components, whether the running Hub serves them, what they say of themselves
+circle-hub upgrade --to <dir> [--wait <seconds>] [--node <path>] [--dry-run]   # administrators: the upgrade of the instance as one command (below)
 circle-hub <platform command>                                         # init, db, key, service, backup, restore, deploy, rollback, rehearse, status, tls
 circle-hub pack|resource|secret|knowledge|init-admin|operator-token … # registered by the assembly module
 circle-hub knowledge retract (--entry <记录摘要> | --run <运行> | --object <对象摘要>)… --reason <一行原因>
+circle-hub executor show <executor> [--json]                          # administrators: the stored definition of an executor
+circle-hub executor documents <executor> [<slot>=<document> …] [--remove=<slot> …]   # only /input_documents of that definition
+circle-hub executor warrant <executor> <function>@<version>            # only /proof/warrant_id of that definition
 ```
+
+`executor show`, `documents` and `warrant` (`cli-executor-definition.ts`, open item of 2026-11-30) are for the administrator who has no
+definition file. `show` prints the source definition the registry stores, never the definition it resolves to: a credential is the
+reference to a named secret (`${secret:NAME}`) and an ordinary variable stays `${var:NAME}`, and `ExecutorRegistry.readSource`
+refuses to read a definition that holds anything that looks like a credential, so no value of a secret is printed (without
+`--json` it prints what a repair looks at, with it the whole JSON, line by line, passed through `jsonSafe`; it needs no vault
+key). `documents` and `warrant` change one field and nothing else: `ExecutorRegistry.amend` gives the change the source in force,
+checks and writes the result as `update` does (the document slots against the workflow version the verification function names,
+the references, the credentials), and holds the write to the definition the change was made on, so that a change made
+meanwhile (a publication moving the verification function) is refused and never taken back. A change that changes nothing
+writes nothing. A slot is checked against the workflow version the executor's verification function names, and a newer version
+replaces the one it names on its publication: the function is moved first (`warrant`), then the documents (`documents`);
+`documents` says so when the version is gone, and so does the line a publication prints for an executor that lacks documents.
 
 `knowledge retract` is an administrator command (the operator token, same as `knowledge sync`). It appends one `retraction@1` per target kind through `FeedingLayer.retract`. A retraction does not delete or rewrite the original record; the read side then shows the grounds as withdrawn. A target that already has a retraction record is not appended again. `--entry` takes a feeding record or any knowledge contribution record, including one grounded directly in tree entries. `--run` also lists, as entries of the same command, the contribution records the run's accepted results stored (`contributions.stored`), and prints how many it added; a run an older record retracted alone gets one entries record when the command is run again.
 
@@ -1028,13 +1063,13 @@ pages and tools described elsewhere in this README are what exists.
     passed through the Hub is not known to it until his computer, or a message of his chat account, has the host report on the conversation; an answer
     to it that names no conversation is refused until then. The words "同意" or "不同意" typed as text in a message with no `interaction` are words to the host;
     the Hub does not read them.
-27. **A member's bot is not cancelled while it runs a task** (`bot-running.ts`, `cli-admin.ts`; the owner's decision of 2026-11-29, 「成员的机器人在跑的时候不允许取消」).
+27. **A member's bot is not cancelled while it runs a task** (`bot-running.ts`, `cli-admin.ts`; the owner's decision of 2026-11-29, 「成员的机器人在跑的时候不允许取消」; widened by decision 28).
     The three commands that take a bot away from members ask the host before they write anything: `bot member-disable <member>`, `bot scope selected`
     (every member who is not enabled one by one loses the bot) and `bot disable` (the model connection, so every member loses it). The console's forms run
     these commands (decision 122), so the command line and the console refuse alike and the answer is the same. Not refused: `member-enable` and
-    `scope all`, `bot set` (the connection is replaced, the bot stays, and a leaked key must stay replaceable while members work), `bot limit`, the channel and
-    identity commands, his own `stop` (a call of his at the member door, which a cancelled member could no longer make), and what happens to his account
-    (`user disable` and `user delete` cut his credentials at once, as before). `reset` is the platform's and runs with the Hub stopped; it is not asked.
+    `scope all`, `bot limit`, the channel and identity commands, and his own `stop` (a call of his at the member door, which a cancelled member could no
+    longer make). When this decision was made `bot set` (a leaked key must stay replaceable while members work), `user disable`, `user delete` and `reset` were
+    not refused either; the owner's ruling of 2026-11-30 took them in (decision 28).
     (1) **How the Hub knows.** Only the host does. The Hub asks it the question of its renewal (decision 24, `WORKING_QUESTION`: `{ owner: '_hub', op: { action:
     'working' } }`, answered with `{ members }`, the members who have a request queued or running) and believes the ids of the form it gives, with no cap on their
     number. What the Hub keeps of a conversation (`bot_conversation_states`: the status of the host's latest report, and when it came) can be old, so it never
@@ -1044,17 +1079,47 @@ pages and tools described elsewhere in this README are what exists.
     `call-error-category.ts`): 「已被占用：成员 X 的机器人正在运行任务，Hub 最近一次记下它在运行是 <time>，这次操作会取消它。」「请等任务结束后再试；成员自己可以停止他的任务，停止后就可以取消。」
     A member the action would not take the bot from is not named (one enabled one by one under the narrower scope, one already switched off, an account stopped or
     deleted); several who work are named in one answer, in the order of their ids.
-    (3) **Since when.** The host reports no time at which a request began and the Hub keeps none: `updated_at` of a conversation is rewritten by every report. So the
-    time is the latest time the Hub recorded one of his conversations as at work, said as that, and the answer says when it recorded none (「没有记下它是什么时候开始运行的」).
-    An exact start needs the host to say it (in the answer to `working`) or a column the Hub writes when the status changes (a migration); neither is built.
-    (4) **When the Hub cannot tell.** A host that is there and gives no usable answer (an error, no list of members, no answer in 20 seconds, a runtime folder
+    (3) **Since when.** The Hub keeps no time at which a request began: `updated_at` of a conversation is rewritten by every report. So the time is the latest time
+    the Hub recorded one of his conversations as at work, said as that, and the answer says when it recorded none (「没有记下它是什么时候开始运行的」). The exact start
+    is the host's to say (decision 28); a column the Hub writes when the status changes would be a migration of `records`, which this package does not make.
+    (4) **When the Hub cannot tell.** A host that is there and gives no usable answer (an error, no list of members, an answer that is no JSON, a runtime folder
     the Hub does not trust) leaves it not knowing: `RecordsError` with `BOT_UPSTREAM_UNAVAILABLE`, nothing is taken away, and the answer names the missing fact and
     the next step (「暂时不可用：机器人宿主没有回答 Hub 的提问：…」「请管理员检查机器人宿主…」). A host older than decision 24 answers the question with an error, so with such a
-    host no bot can be cancelled until it is updated.
-    (5) **No host.** With no runtime folder or socket (`socketAbsent` of `callBot`), or a socket nobody listens on (`connectionRefused`, as after a host that died), nothing
-    can run a task, as `bot-renewal.ts` already reads it, and the commands go on as before: otherwise an administrator could not withdraw a bot from a host that is
-    down. Limits: the check and the write are two steps, and a member can send his message between them (the task then runs on with the bot cancelled, as it
-    did before); the command and the member door share no lock.
+    host none of these commands can be done until it is updated.
+    (5) **No host.** With no runtime folder or socket (`socketAbsent` of `callBot`) nothing can run a task, as `bot-renewal.ts` already reads it, and the commands go on as
+    before: otherwise an administrator could not withdraw a bot from a host that is down. A socket nobody answers on is read the same way since decision 28. Limits: the
+    check and the write are two steps, and a member can send his message between them (the task then runs on with the bot cancelled, as it did before); the command and
+    the member door share no lock.
+28. **The rule of decision 27 holds for seven actions, the host may say since when, and a socket nobody answers on is a host that is stopped** (`bot-running.ts`,
+    `reset/bot-work.ts`, `cli-admin.ts`, `cli.ts`, `personal-bot.ts`; the owner's ruling of 2026-11-30, the section 「机器人」 of the open items of issue 381; the integrator records
+    it in `docs/hub-r4-progress.md`).
+    (1) **Four more actions.** `bot set`: the model connection is replaced under every member's bot, so every member who has the bot and works is named, as for `bot disable`;
+    the first connection has no bot under it, so the host is not asked then. `user disable` and `user delete --confirm`: his account goes and the credential his bot acts
+    with ends at once, so the member whose bot works, and only he (`ownerOfBot`: the check is skipped for an account stopped or deleted already, which keeps a retry of a
+    deletion that began going on). The check of `user delete` (no `--confirm`) changes nothing and is not held back. `reset`: the Hub is stopped, so every member the host
+    names holds it back, whether the bot is enabled for him or not and whatever scope is chosen (his name from the database when it can be read, 「一位 Hub 里找不到账号的成员」 when it
+    cannot). The question is asked in `previewReset`, which the console's preview, `resetData` and the worker all call, so the console's plan says 「当前不能执行：…」 with the
+    refusal and its next step; `resetData` asks again after the backup and before the service is stopped, since the backup takes a while. Both come out as `ResetBlocked`
+    (a stage of the reset turns what it throws into `ResetFailure`, so `resetData` throws the refusal itself, as it does for a definition file it cannot read); a
+    reset that was refused has stopped nothing, archived nothing and left no journal of a stop. A runtime folder the Hub does not trust is a host it cannot ask, for a reset as
+    for the other commands: the fixture of the reset test that made one by hand now makes it private. Each action has its own words for what it would do to the bot and for the
+    next step (`wordingOf`): 「这次操作会换掉它正在用的模型连接」「这次操作会停用他的账号，机器人用的凭据随之失效」「这次操作会永久删除他的账号，…」「这次重置会先停掉 Hub，它用的凭据随之失效」, and
+    「请等任务结束后再试；成员自己可以停止他的任务，停止后就可以换模型连接 / 停用账号 / 删除账号 / 重置」. The built-in commands (`user …`) print a `RecordsError` as its message
+    alone, so `refuseWhileBotRuns` of `cli-admin.ts` hands them the refusal as a `CliError` that carries its next step.
+    (2) **Since when.** The answer of the host to `working` may carry, beside `members`, `since`: a table from member id to the instant (ISO 8601, UTC, ending in `Z`) at which his
+    earliest request that is still queued or running began. The Hub believes a valid instant for a member the host named and nothing else, and then says 「它从 <time> 开始运行」
+    instead of the latest time it recorded (`askWhoWorks`, `sinceOf`). **Needs from Circle's bot host** (`RemoteBot.working()` of `src/remote_bot.ts`, answered by
+    `remote_bot_service.ts`): `since` in the answer to `working`, from the time the host accepted the request (the `at` of the member's message of that request in its own
+    record, or the time it was queued), the earliest of the member's live requests; `members` stays a list of ids, so an older Hub reads the answer as before and a newer Hub
+    reads an older host's answer without `since`. Until the host sends it the refusals date the task as decision 27 did. A start the Hub could keep itself would be a column
+    of `bot_conversation_states` written when the status changes (a migration of `records`, with the compatibility lines that come with one); it is not built here.
+    (3) **A socket nobody answers on.** `callBot` says `timedOut` when its limit (`BOT_CALL_TIMEOUT_MS`, 20 seconds, unchanged) ran out, beside `connectionRefused` for a socket
+    nobody listens on. Both are `taken-as-stopped` in `askWhoWorks`: the action goes on, and the answer ends with the host's words 「机器人宿主没有回答 Hub 的提问（<套接字还在，但没有进程在听 | 没有按时回答>），
+    Hub 把它当作已经停止，照常做了这次操作。宿主应该在运行时，请检查并重启宿主进程。」 (a line of stdout; stderr when the answer is JSON; the notice of a reset's report). No runtime folder or
+    socket stays silent, and what else goes wrong with a host that is there (a reset connection, an answer that is no JSON, an error, a folder not trusted) is still not knowing and
+    still refuses; the words for those no longer say 「或它没有按时回答」, which a time-out never reaches now: 「没有连上它，或它的回答不能用」. Limit: a host that is alive and too busy to
+    answer within the limit is taken as stopped; that is the ruling, and the limit is the one `callBot` always had. `AdminCommandOptions.botHostTimeoutMs` is for tests, which
+    use a short one with a host that takes the call and says nothing.
 
 ## Limits
 
@@ -1093,7 +1158,7 @@ in-memory operator tokens and loopback only:
 - `http.test.ts`, `console.test.ts`, `cli.test.ts`, `units.test.ts`: `/healthz`/`release.json`, request-target/Host/Origin/DNS-rebinding guards, body budget/graceful close, CSP/CSRF/cookie security and read-only console views, operator-token/user/log/run CLI escaping, and unit parsers.
 - `run-export.test.ts`, `local-tools.test.ts`, `cli-local-tools.test.ts`: raw artifact/knowledge/local-tool export, `Cache-Control: private, max-age=31536000, immutable`, auth-gated `If-None-Match` (`304`), `Vary: accept`, and deterministic `application/gzip` tarball packing/unpacking.
 - `bot-mode.test.ts`, `bot-pending.test.ts`: the approval mode and the decisions of the member's bot (decisions 21, 22 and 26), against a stand-in bot host on the private socket that works with the mode it was told and asks before it acts when that mode is manual: a question that waits until the host has taken the answer, an answer that comes by the chat platform's channel under the same record and rule as one from Circle, and the mode a message of the chat platform carries.
-- `bot-running.test.ts`, `bot-cancel-running.test.ts` and step 17 of `tests/story`: a member's bot is not cancelled while it runs a task (decision 27): the question to the host and how its answer is read, the words of the refusals, and the three commands against a host on a real socket that answers, is silent, is absent or died, with the console's form beside the command.
+- `bot-running.test.ts`, `bot-cancel-running.test.ts`, `reset/host.test.ts` and step 17 of `tests/story`: a member's bot is not cancelled, replaced, stopped or reset away while it runs a task (decisions 27 and 28): the question to the host and how its answer is read (since when included), the words of the refusals, and the commands against a host on a real socket that answers, is silent, is absent or died, with the console's form and preview beside the command.
 - Assembly tests are in `assemble/README.md`; `start_run` engine answers are tested in `hub/runs/engine/start-result.test.ts`.
 
 ## Deviations from the brief
@@ -1521,8 +1586,64 @@ An administrator reads the documents of a member's own knowledge base only when 
 - Closed before and after, pinned: his own space (originals, entries with and without a ground, folders, versions, search in every scope, `resolve_reference` by root or by run), a run that bound them (not even the run is his to open), the console pages that show or link to them, and the call log, which holds argument digests and no content. The refusal is the code a member gets (`SOURCE_UNAVAILABLE` for a source and a space; a root that is not his is as absent to him as to any member).
 - `circle-hub original export` (`cli-admin.ts`) followed only the visibility of the capture. It now also exports an original the member shared with the administrator (the knowledge space's own rule, `mayReadSource`: a folder given to all administrators or to him by name, until the member takes it back), and a held (`retain_only`) original is no longer the administrator's when it is one member's own capture (`personalOwnerOf`).
 - The uploads a base names (`flowSourceReferences` of `knowledge-flow@1`) are marked private to the maintainer when the run that registers the base is stored (`runs/engine/flow-documents.ts`, the same `private_member_artifacts` the inputs of a private run go into), bound to the run or not.
-- Not decided: an upload that no base names and no run binds stays readable by its uploader and by administrators (B02 R[3]; the `test.todo` of the story file). Making it the uploader's alone would make a result that cites such an upload, unbound, a result an administrator cannot read, which the Hub refuses (`RESULT_GROUNDS_UNREADABLE`).
+- An upload that no base names and no run binds is its uploader's alone too (the owner's ruling of 2026-11-30, B02 R[3]; the story `S08-12 他上传了一份文件，没有放进他的知识库，也没有绑给运行`). "Ordinary upload" is what `upload_file` stores: `declared`, by a person, outside a personal space, `shareable` (`ordinaryUploaderOf` in `records/artifacts.ts`). `RecordArtifacts.#mayRead` does not let an administrator read it unless a run he may see binds it with the uploader's declaration (a row of `run_upload_declarations`: the run's visibility applies, a private member run to its runner alone), or the uploader's bytes are held in the team space, or a share names the record; the stored visibility, the dedupe key and the digest of the upload are as they were, so uploads made before the ruling read by the same rule. The answer to the reader who may not read it is the one for an upload he may not read (`SOURCE_NOT_PERMITTED`, the same for an administrator and another member); the neutral answer stays with the documents a base names and with what a private run bound. Operation captures (`client_captured`), the Hub's own uploads (a bed's observation, the copy held for the team) and what an administrator uploads for his own command keep the audience they were stored with. A result that cites such an upload while its run does not bind it is refused where every `src:` ground is checked against the run (`REFERENCE_UNRESOLVED`, `exact.ts`): the sentence says it is an upload only its uploader reads and that the next step is a new `start_run` binding it. Limits: an administrator's share of the record (`artifactShareKey`, B04) still opens it, as it did, but no command, page or tool creates such a share today; the lookup of the runs that bound an upload scans `run_upload_declarations` by artifact (no index on that column).
 
 ## `records verify --shape` (decision 206, model 97)
 
 `circle-hub records verify --shape [--kind <run|submission|validation_result|claim|action|result_summary>] [--vault]` (`cli-admin.ts`, `records-shape.ts`): reads every stored record of the changed kinds through the record store (the boundary every reader uses, which converts the older ones), validates it against the current shape (`RunRecord`, `Submission`, `StoredValidationResult`, `Claim`, `ResultSummaryBody`; an older result summary counts as converted when its result can be read and its summary worked out again), and prints per kind how many records were read, converted, already current and refused, naming the first five refusals by record id, digest and reason. Read-only, no body content (a reason is a position and a kind of problem, never a value), and a non-zero exit code when anything is refused.
+
+## `circle-hub upgrade` (2026-11-30)
+
+`circle-hub upgrade --to <directory> [--wait <seconds>] [--node <path>] [--dry-run]` (`cli-upgrade.ts`; an administrator command
+of the assembly module, so a test gives it the token store and `upgrade` overrides through `AdminCommandOptions`) upgrades the
+instance of the data root to the release in `<directory>`: an unpacked release bundle (it has `bundle.json`), a release of this data root that is
+built already (`releases/<id>`, or `current`, which as the argument `--to current` is the release in force of the data root and not a directory of that name here, that is `./current`; it has `release.json` and is used as it is, nothing is built), a git work tree (deployed at the
+commit it is checked out at) or any other directory (copied, as `deploy --copy`). Eight steps, in this
+order, one line each (`[n/8] <step>：…`); the first failure stops it and names the way back:
+
+1. **Target**: its release id, whether the release is built already, the release in force, and the refusals that need no
+   database: no deployment yet, an unfinished deploy or rollback (`releases/operation.json`), and a process that does not run the
+   code of the target.
+2. **Compiles and device jobs**: refused while a lease is held or a dispatch job has no final state (`activeCompilesInCluster`);
+   `--wait <seconds>` waits that long first (`waitForActiveCompiles`). Nothing is built, stopped or backed up before this.
+3. **Migrations**: the journal of the database against the migrations of the code that runs the command, which are the target's
+   (`diagnoseRecordsSchema`): none pending, the versions pending, unknown (the database cannot be read) or refused (a migration the
+   target does not know, which means the database is newer; a changed one; a gap).
+4. **Backup** and 5. **switch**: the platform's `deploy` (stop, backup, switch `current`, migrate, start, health, record) with its
+   own recovery: when a step fails it restores the backup, points `current` back, starts the previous release again and says so.
+   The backup is taken at its place in the deploy, once the service is stopped, whether or not a migration is pending: the
+   deploy's recovery and `rollback` restore it. So "backup when a migration is pending" holds, and a deployment without a backup,
+   which `rollback` could not undo, is not offered (platform README, decision 13).
+6. **Record shapes**: `verifyShapes`, which `records verify --shape` runs, over every stored record of the changed kinds.
+7. **Packs**: the packs of the release whose version the Hub does not have, for a pack the Hub has in another version, with what they
+   depend on and the Hub lacks (`planPackLoad`). A version the Hub has with other content is a refusal, a pack the Hub has in a higher
+   version is not replaced, a pack the Hub never had is not added. They are published as one folder with `pack publish --stage`
+   (every pack checked before the first is written, dependencies first), so the publication moves the installed skills, the
+   executors and the resources as it always does; what it says is printed two spaces in under the step.
+8. **Health**: the loopback health check, which names the release.
+
+`--dry-run` prints the same eight lines as what each step would do and the refusals it would meet (the exit code is 1 when there is
+one), and changes nothing: no release is built, no pack is loaded. Where the database is not at the schema of the target yet, the
+packs are unknown (the records of the target cannot be opened before the migration), and it says so.
+
+**The target's own code runs the command.** The shape check reads the older records through the code that has to read them
+afterwards, and the packs are checked and published by the code that will run them, so a process of another release would answer
+about the wrong code: it is refused (`冲突`), naming the command to run (`<bundle>/node/bin/node <bundle>/app/bin/circle-hub upgrade --to <bundle>`
+for a bundle, as the installer runs `deploy --bundle`). **Nothing opens the records before the switch** when the database lacks a
+migration: the records refuse to open on a database that is not at their schema. Only the journal is read (`diagnoseRecordsSchema`),
+and the platform's own queries. The operator token is looked for before the switch (an absent one is refused then); whether it is the
+token of an administrator is found out at step 7. A pack that cannot be loaded (another content under a version the Hub has, a missing
+dependency) is found before the switch when the database can be read, and refuses the upgrade there.
+
+**The way back.** Before the switch it is "nothing changed". Inside the deploy it is the deploy's own recovery. After the switch, a
+step that fails (the shapes, the packs, the health) leaves the switch as it is, since the data already belongs to the new release, and
+the error says: `circle-hub rollback` (back to the previous release, restoring the backup of this upgrade by name; what was written after
+it is not kept), or the same `circle-hub upgrade --to …` again once the cause is removed. A target that is the release in force is not
+switched again: the command then does steps 6 to 8 only, so it finishes an upgrade that stopped there and loads the packs of a release
+that was deployed with `deploy` (`circle-hub upgrade --to current` from the installed command, whose code is the release in force); a second run loads nothing.
+
+Not built: handing over to the target's `circle-hub` from another release (the command names it); unpacking a bundle that is still an archive
+(`install.sh` does); the executors and the resources are moved by the publication, not by this command; the console does not run it (it
+stops and starts the service that serves the console). `cli-upgrade.test.ts` runs the command in-process on a temporary PostgreSQL with the
+platform's deploy driven against an in-memory host, with the real release plan, journal, shape check and pack publication; the system host
+(launchd, systemd, a platform-managed cluster) is covered by the deploy's own tests.

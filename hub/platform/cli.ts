@@ -350,6 +350,11 @@ async function selectedNode(context: PlatformContext, configured: string | undef
   }
 }
 
+/** The Node a deploy or rollback runs the service and the migrations with: always chosen on Linux, elsewhere only when `--node` names one. */
+export async function deployNode(context: PlatformContext, explicit: string | undefined): Promise<string | undefined> {
+  return context.platform === 'linux' || explicit !== undefined ? (await selectedNode(context, (await settingsOf(context)).node, explicit)).node : undefined;
+}
+
 const service: Handler = async (args, context, io) => {
   const [action, ...rest] = args;
   const {values, positionals} = parse(rest, {node:{type:'string'}});
@@ -478,7 +483,7 @@ const deployCommand: Handler = async (args, context, io) => {
       ...(values.copy ? { copy: true } : {}),
     };
   io.stdout(`数据根：${context.layout.root}`);
-  const node = context.platform === 'linux' || values.node !== undefined ? (await selectedNode(context, (await settingsOf(context)).node, values.node)).node : undefined;
+  const node = await deployNode(context, values.node);
   const report = await deploy(node === undefined ? context : { ...context, nodePath: node }, source, undefined, compileGraceMs === undefined ? {} : { compileGraceMs });
   io.stdout(`部署完成：发布 ${report.release}${report.previous ? `（上一版 ${report.previous}）` : ''}`);
   io.stdout(`部署前备份：${backupPath(context.layout, report.backup)}`);
@@ -490,7 +495,7 @@ const rollbackCommand: Handler = async (args, context, io) => {
   const { values, positionals } = parse(args, {node:{type:'string'}});
   noArguments(positionals);
   io.stdout(`数据根：${context.layout.root}`);
-  const node = context.platform === 'linux' || values.node !== undefined ? (await selectedNode(context, (await settingsOf(context)).node, values.node)).node : undefined;
+  const node = await deployNode(context, values.node);
   const report = await rollback(node === undefined ? context : { ...context, nodePath: node });
   io.stdout(`回滚完成：现在运行发布 ${report.release}（回滚自 ${report.previous}）`);
   io.stdout(`回滚前备份：${backupPath(context.layout, report.backup)}`);
