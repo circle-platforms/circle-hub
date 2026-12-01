@@ -12,11 +12,11 @@ test('an empty task list hides filters and zero counts, while an active filter r
   const deps = { knowledge: {}, runs: { listRuns: async () => ({ items: [], next: null }) } };
   const empty = String((await runsPage(context(deps, '/console/runs'))).body);
   assert.match(empty, /尚无任务/);
-  assert.doesNotMatch(empty, /name="pack"|本页 0 个任务|按任务结果筛选/);
+  assert.doesNotMatch(empty, /name="pack"|本页 0 次运行|按任务结果筛选/);
   for (const query of ['?pack=missing', '?phase=completed']) {
     const filtered = String((await runsPage(context(deps, `/console/runs${query}`))).body);
     assert.match(filtered, /name="pack"/);
-    assert.match(filtered, /本页 0 个任务，筛选后 0 个/);
+    assert.match(filtered, /本页 0 次运行，筛选后 0 次/);
     assert.match(filtered, /按开始时间排列/);
   }
 });
@@ -75,7 +75,7 @@ test('the requests of the listed tasks name their audience and put overdue reque
   assert.match(body,/共 2 条，内容相同的归并为 2 类/);
   const tasksView=String((await runsPage(context(deps,'/console/runs'))).body);
   assert.doesNotMatch(tasksView,/合成逾期事实|data-requests/,'the task list carries no request table');
-  assert.match(tasksView,/2 条请求等待回应中/,'and says per task how many requests wait');
+  assert.match(tasksView,/2 项请求等待回应中/,'and says per task how many requests wait');
   assert.match(tasksView,/等待回应中的请求 <span class="ch-count">2<\/span>/);
   assert.doesNotMatch(tasksView,/aria-label="概况"/,'no summary pane repeats the list');
   const detailDeps={records:{callLog:{query:async()=>({items:[],next:null})}},runs:{getRun:async()=>({run:runRecord,latest:null,production:null,submissions:[],requests:[request,future,{...flagged,answered_by:'a'.repeat(64)}]})}};

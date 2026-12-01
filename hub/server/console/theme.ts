@@ -1,10 +1,12 @@
 import { INTERACTION_SCRIPT } from './interaction.ts';
+/** Where the browser keeps the chosen theme. */
+export const THEME_KEY = 'circle-hub-theme';
 /** Only theme restoration blocks paint; controls and interactions load from the deferred immutable asset. */
-export const THEME_BOOTSTRAP = `(() => { let value; try { value = localStorage.getItem('circle-hub-theme'); } catch {} if (value === 'dark' || value === 'light') document.documentElement.setAttribute('data-theme', value); else document.documentElement.removeAttribute('data-theme'); })();`;
+export const THEME_BOOTSTRAP = `(() => { let value; try { value = localStorage.getItem('${THEME_KEY}'); } catch {} if (value === 'dark' || value === 'light') document.documentElement.setAttribute('data-theme', value); else document.documentElement.removeAttribute('data-theme'); })();`;
 // A fixed deferred classic script for theme controls and page interactions. The bootstrap above restores before paint.
 // CSS handles system changes, including when storage is unavailable or scripts are disabled.
 export const THEME_SCRIPT = `(() => {
-  const key = 'circle-hub-theme';
+  const key = '${THEME_KEY}';
   const root = document.documentElement;
   let choice = 'system';
   const valid = (value) => value === 'dark' || value === 'light' || value === 'system';

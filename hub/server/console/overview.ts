@@ -11,6 +11,9 @@ import { html, table, link, liveModule, page, pageLayout, type Html } from './ht
 import type { PageContext, PageResult } from './context.ts';
 import { readableLines } from './pages.ts';
 import { isCleanPass, taskChip } from './status.ts';
+import { TASK_RULE, currentRuns, owedOf, worksOf, type Work } from './work.ts';
+import { groupRequests } from './requests.ts';
+import { runPath, taskRunsPath } from './routes.ts';
 import { loadTasks, packTitles, taskTitle, waitingRequests, type TaskRow } from './tasks.ts';
 import { sizeText, storageFacts } from './settings.ts';
 import { readsText, systemReads } from './trial.ts';
@@ -110,21 +113,24 @@ export async function overviewPage(ctx: PageContext): Promise<PageResult> {
     step('list-runs', () => loadOverviewWindow(ctx, days)),
     packTitles(ctx),
   ]);
-  const settled = tasks.filter((task) => task.phase !== null && task.phase !== 'awaiting');
-  const passed = settled.filter((task) => task.statistics !== null && task.statistics.phase === 'completed' && task.statistics.disposition === 'accepted' && task.statistics.pending === 0 && task.statistics.summary.confirmed && task.statistics.summary.verdict === 'pass').length;
-  const pending = tasks.reduce((n, task) => n + task.pending, 0);
-  const requests = await step('list-requests', () => waitingRequests(ctx, tasks));
-  const scope = more ? `最近 ${days} 天内最近的 ${RECENT_LIMIT} 个任务` : `最近 ${days} 天`;
-  const awaiting = tasks.filter((task) => task.phase === 'awaiting').length;
-  const kinds = new Set(requests.map((request) => request.missing)).size;
-  const perRun = new Map<string, number>();
-  for (const request of requests) if (request.run) perRun.set(request.run, (perRun.get(request.run) ?? 0) + 1);
+  // A task is one piece of work: runs of one member and one workflow on the same items of one subject are its rounds, and
+  // every figure below counts each item by the newest run that handed in a result (work.ts). Nothing is written to an
+  // earlier run; its own page shows it as it was.
+  const works = worksOf(tasks), current = currentRuns(works);
+  const currentTasks = tasks.filter((task) => current.has(task.run.run));
+  const items = works.reduce((n, work) => n + work.items, 0), delivered = works.reduce((n, work) => n + work.delivered, 0);
+  const pending = works.reduce((n, work) => n + work.pending, 0);
+  const requests = await step('list-requests', () => waitingRequests(ctx, currentTasks));
+  const scope = more ? `最近 ${days} 天内最近的 ${RECENT_LIMIT} 次运行` : `最近 ${days} 天`;
+  const awaiting = works.filter((work) => work.lead.phase === 'awaiting').length;
+  const asked = groupRequests(requests, now);
+  const owed = new Map(works.map((work) => [work, owedOf(work, asked)]));
   // The four figures of the page; each says what it counts, and the first leads to the list it counts.
   const kpis = html`<section class="ch-tiles" data-overview-kpis>
-${tile(kpi('任务', count(tasks.length), { unit: '个', note: `${scope}共 ${count(tasks.length)} 个${awaiting > 0 ? ` · ${uiLabelOf('run_phase', 'awaiting')} ${count(awaiting)}` : ''}`, state: 'info' }), '/console/runs', '查看任务列表')}
-${tile(kpi(uiLabelOf('verdict', 'pass'), settled.length === 0 ? '暂无数据' : count(passed), { unit: settled.length === 0 ? '' : `/ ${count(settled.length)}`, note: `已有结果的 ${count(settled.length)} 个任务中 ${count(passed)} 个`, state: settled.length===0?'idle':'ok' }))}
-${tile(kpi('未决项', count(pending), { unit: '项', hint: '已交付结果中尚无结论的要求项', state: pending > 0 ? 'unknown' : 'idle', ...(pending > 0 ? { tone: 'unk' as const } : {}) }))}
-${tile(kpi(uiLabelOf('request_status','waiting')+'的请求', count(requests.length), { unit: '条', hint: '在接收人的客户端中处理', ...(kinds > 0 ? { note: `内容相同的归并后 ${count(kinds)} 类` } : {}), state: requests.length > 0 ? 'warn' : 'idle' }))}
+${tile(kpi('任务', count(works.length), { unit: '个', note: `${scope}共运行 ${count(tasks.length)} 次${awaiting > 0 ? ` · ${uiLabelOf('run_phase', 'awaiting')} ${count(awaiting)}` : ''}`, hint: TASK_RULE + '。', state: 'info' }), '/console/runs', '查看任务列表')}
+${tile(kpi('已交付条目', items === 0 ? '暂无数据' : count(delivered), { unit: items === 0 ? '' : `/ ${count(items)}`, hint: '每个条目按最新一次交回结果的运行计，已放弃或尚未提交的运行不改变已有的结果；一次运行里有条目没有交付时，这次运行的条目都不计入。', state: items === 0 ? 'idle' : delivered === items ? 'ok' : 'info' }))}
+${tile(kpi('未决项', count(pending), { unit: '项', hint: '各任务当前结果中尚无结论的要求项；已被之后的结果取代的运行不计', state: pending > 0 ? 'unknown' : 'idle', ...(pending > 0 ? { tone: 'unk' as const } : {}) }))}
+${tile(kpi(uiLabelOf('request_status','waiting')+'的请求', count(asked.length), { unit: '项', hint: '只计各任务当前结果和进行中的运行下发的请求，在接收人的客户端中处理；已被之后的结果取代的运行不计', ...(requests.length > asked.length ? { note: `共 ${count(requests.length)} 条，内容相同的合并计` } : {}), state: asked.length > 0 ? 'warn' : 'idle' }))}
 </section>`;
   // Each day's results: a column per day stacked by run phase, the held phase only while one exists.
   const shown = RUN_PHASE.filter((phase) => phase !== 'held' || tasks.some((task) => task.phase === 'held'));
@@ -132,11 +138,12 @@ ${tile(kpi(uiLabelOf('request_status','waiting')+'的请求', count(requests.len
     const d = new Date(start);
     return { label: `${d.getMonth() + 1}/${d.getDate()}`, parts: shown.map((phase) => inDay.filter((task) => task.phase === phase).length), all: inDay.length, unread: inDay.filter((task) => task.phase === null).length };
   });
-  const daily=chart('每日任务数量',columns.map((column)=>({label:column.label,values:[column.all]})),[{label:'任务',column:'任务数',unit:'个任务'}],'bar',scope);
+  // The chart counts runs, a day at a time: a task run twice in a day is two of them, and the chart says 运行.
+  const daily=chart('每日运行次数',columns.map((column)=>({label:column.label,values:[column.all]})),[{label:'运行',column:'运行次数',unit:'次运行'}],'bar',scope);
   const resultsTable=html`<details class="ch-tableview"><summary>按结果以表格查看</summary>${table(['日期',...shown.map(phase=>uiLabelOf('run_phase',phase)),'结果暂不可用'],columns.map((column)=>[column.label,...column.parts,column.unread]))}</details>`;
-  const checks=checkCounts(tasks),checkTotal=checks.reduce((sum,item)=>sum+item.value,0);
-  const checkCard=box({title:'检查项结果',meta:`共 ${count(checkTotal)} 项`,hint:scope+'全部结果中的检查项；等待判定中不计入正确，未知与检查未完成单独统计，不计入错误。'},parts(checks.map(item=>({label:item.label,value:item.value,className:item.fill})),'检查项结果分布'));
-  const stuck=blockers(tasks);
+  const checks=checkCounts(currentTasks),checkTotal=checks.reduce((sum,item)=>sum+item.value,0);
+  const checkCard=box({title:'检查项结果',meta:`共 ${count(checkTotal)} 项`,hint:scope+'各任务当前结果中的检查项；等待判定中不计入正确，未知与检查未完成单独统计，不计入错误。'},parts(checks.map(item=>({label:item.label,value:item.value,className:item.fill})),'检查项结果分布'));
+  const stuck=blockers(currentTasks);
   const stuckCard=stuck.length?box({title:'主要阻塞原因',hint:scope+'被退回或未完成的条目，按原因汇总'},comparisons('主要阻塞原因',stuck,undefined,{rows:'原因',column:'条目数',unit:'个条目'})):html``;
   const { resources, reads } = await step('read-systems', async () => {
     const resources = ctx.admin ? await ctx.deps.resources.list(ctx.principal) : [];
@@ -164,22 +171,25 @@ ${tile(kpi(uiLabelOf('request_status','waiting')+'的请求', count(requests.len
     state = box({ title: '知识库', meta: '当前快照', hint: '按产品线统计，成员可读分配给自己的工作流所绑定的产品线。', tail: link('/console/knowledge', '打开知识库') }, html`<div class="ch-stats">${kpi('产品线',lines.length)}${kpi('已有知识的产品线',current)}</div>`);
   }
   const periods = segments('时间范围', PERIODS.map((n) => ({ href: `/console/overview?days=${n}`, label: `${n} 天`, current: n === days })));
-  const waiting=new Set(requests.map(request=>request.run));
-  // First what waits for someone (a request or an undecided requirement), then what is not finished, then the rest; newest first within each.
-  const attention=(task:TaskRow)=>waiting.has(task.run.run)||task.pending>0?0:task.phase!=='abandoned'&&!(task.statistics&&isCleanPass(task.statistics))?1:2;
-  const recent=tasks.map((task,index)=>({task,index})).sort((a,b)=>attention(a.task)-attention(b.task)||a.index-b.index).slice(0,8).map(({task})=>task);
-  const owing=(task:TaskRow)=>[task.pending>0?`${count(task.pending)} 项未决`:'',perRun.has(task.run.run)?`${count(perRun.get(task.run.run)!)} 条请求${uiLabelOf('request_status','waiting')}`:''].filter(Boolean).join(' · ');
-  const rows=await Promise.all(recent.map(async task=>{
+  // One row a task, by the run it speaks by. First what waits for someone (a request or an undecided requirement), then
+  // what is not finished, then the rest; newest first within each.
+  const owes=(work:Work)=>owed.get(work)!;
+  const attention=(work:Work)=>owes(work).requests>0||owes(work).pending>0?0:work.current.some(task=>task.phase!=='abandoned'&&!(task.statistics&&isCleanPass(task.statistics)))?1:2;
+  const recent=works.map((work,index)=>({work,index})).sort((a,b)=>attention(a.work)-attention(b.work)||a.index-b.index).slice(0,8).map(({work})=>work);
+  const owing=(work:Work)=>[work.rounds.length>1&&work.items>0?`${count(work.delivered)} / ${count(work.items)} 个条目已交付`:'',owes(work).pending>0?`${count(owes(work).pending)} 项未决`:'',owes(work).requests>0?`${count(owes(work).requests)} 项请求${uiLabelOf('request_status','waiting')}`:''].filter(Boolean).join(' · ');
+  const rows=await Promise.all(recent.map(async work=>{
+    const task=work.lead,newest=work.rounds[0];
     const who=task.run.runner?await ctx.userName(task.run.runner):uiLabelOf('execution_host',task.run.host);
-    return html`<a class="ch-row" href="${'/console/runs/'+task.run.run}"><span class="ch-row-body"><b>${taskTitle(task.run,titles)}</b> <span class="ch-meta">${who} · ${when(task.run.started_at)}</span></span> <span class="ch-row-end">${task.statistics===null?html`<span class="ch-meta">结果暂不可用</span>`:taskChip(task.statistics)}${owing(task)?html` <span class="ch-meta">${owing(task)}</span>`:''}</span></a>`;
+    // The row opens the run it speaks by, or the list of the task's runs when what it owes lies on another of them.
+    return html`<a class="ch-row" href="${owes(work).elsewhere?taskRunsPath(task.run.run):runPath(task.run.run)}"><span class="ch-row-body"><b>${taskTitle(task.run,titles)}</b> <span class="ch-meta">${who} · ${when(newest.run.started_at)}${work.rounds.length>1?` · 共运行 ${count(work.rounds.length)} 次${newest===task?'':`，最近一次${uiLabelOf('run_phase','abandoned')}`}`:''}</span></span> <span class="ch-row-end">${taskChip(task.statistics)}${owing(work)?html` <span class="ch-meta">${owing(work)}</span>`:''}</span></a>`;
   }));
-  const taskList=html`<section class="ch-section" data-overview-tasks>${box({title:'需要处理',meta:scope,hint:'优先列出有等待回应中的请求、未决项或尚未完成的任务，最多 8 个'},recent.length?html`<div class="ch-list">${rows}</div>`:html`<section class="ch-empty"><h3 class="ch-empty-title">所选时段没有任务</h3><p class="ch-empty-text">在客户端中运行工作流后，这里显示任务。</p>${link('/console/workflows','查看工作流')}</section>`,{flush:recent.length>0,...(recent.length?{foot:link('/console/runs','查看全部任务')}:{})})}</section>`;
+  const taskList=html`<section class="ch-section" data-overview-tasks>${box({title:'需要处理',meta:scope,hint:'每个任务一行，按它最新一次没有放弃的运行显示；优先列出有等待回应中的请求、未决项或尚未完成的任务，最多 8 个'},recent.length?html`<div class="ch-list">${rows}</div>`:html`<section class="ch-empty"><h3 class="ch-empty-title">所选时段没有任务</h3><p class="ch-empty-text">在客户端中运行工作流后，这里显示任务。</p>${link('/console/workflows','查看工作流')}</section>`,{flush:recent.length>0,...(recent.length?{foot:link('/console/runs','查看全部任务')}:{})})}</section>`;
   // One question per page (decision 151): what needs attention. The figures first, the tasks beside their statistics; no
   // folded sections and nothing that is only planned.
   const rebuild = ctx.rebuildNeeded ? rebuildNeededBanner(ctx.rebuildNeeded) : '';
   const body = html`${rebuild}${liveModule('overview-kpis', ['task.updated', 'request.updated'], kpis)}
 <div class="ch-board">${liveModule('overview-priority', ['task.updated','request.updated'],taskList)}
-<div class="ch-stack" data-overview-side>${liveModule('overview-results', ['task.updated'], html`<div class="ch-stack">${checkCard}${box({title:'每日任务',meta:scope},html`${daily}${resultsTable}`)}${stuckCard}</div>`)}
+<div class="ch-stack" data-overview-side>${liveModule('overview-results', ['task.updated'], html`<div class="ch-stack">${checkCard}${box({title:'每日运行',meta:scope},html`${daily}${resultsTable}`)}${stuckCard}</div>`)}
 ${liveModule('overview-state', ['task.updated', 'system.added', 'system.status', 'knowledge.published'], html`<div class="ch-stack">${systems}${state}</div>`)}</div></div>`;
   return {
     status: 200,

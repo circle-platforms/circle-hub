@@ -224,7 +224,7 @@ export async function componentsPage(ctx: PageContext, log: (line: string) => vo
   const servedCount = rows.filter((row) => row.component !== null).length;
   const sub = rows.length === 0 ? undefined : `共 ${count(rows.length)} 个 · ${count(servedCount)} 个在服务${servedCount < rows.length ? ` · ${count(rows.length - servedCount)} 个没有启动` : ''}`;
   const chrome = ctx.chrome('组件', {
-    active: 'components',
+    active: 'connections',
     hint: 'Hub 在自己的进程里托管的组件，每个是一个标准 MCP 服务器，有自己的一组工具，不在 Hub 自己的 /mcp 里。这一页只读：随 Hub 启动哪些组件由装配决定，这里不能开关。',
     ...(sub === undefined ? {} : { sub }),
   });

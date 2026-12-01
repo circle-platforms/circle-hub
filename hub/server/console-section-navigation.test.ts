@@ -13,7 +13,7 @@ test('the connections page is one list a tab, each tab an address of its own, an
  const admin=await openConsole(hub,hub.admin.token);
  const tabsOf=(body:string)=>[...(/<nav class="ch-seg" aria-label="连接内容" data-connection-tabs>([\s\S]*?)<\/nav>/.exec(body)?.[1]??'').matchAll(/<a href="([^"]+)"( aria-current="page")?>([^<]+)/g)].map(match=>[match[1],!!match[2],match[3].trim()]);
  const first=await admin.get('/console/connections');assert.equal(first.status,200,first.body);
- assert.deepEqual(tabsOf(first.body),[['/console/connections',true,'业务系统'],['/console/connections?tab=packs',false,'业务系统接入'],['/console/connections?tab=clients',false,'客户端'],['/console/connections?tab=environments',false,'运行环境']]);
+ assert.deepEqual(tabsOf(first.body),[['/console/connections',true,'业务系统'],['/console/connections?tab=packs',false,'业务系统接入'],['/console/connections?tab=clients',false,'客户端'],['/console/connections?tab=environments',false,'运行环境'],['/console/components',false,'组件']]);
  // Decision 151: no directory of anchors down one long page, no diagram that repeats two of its lists, nothing planned.
  assert.doesNotMatch(first.body,/ch-page-toc|本页内容|已登记的连接关系|多终端协同|消息通知|ch-stats/);
  const lists={systems:'live-systems',packs:'live-system-sources',clients:'live-circles',environments:'live-environments'};
@@ -21,9 +21,18 @@ test('the connections page is one list a tab, each tab an address of its own, an
   const reply=await admin.get('/console/connections'+(tab==='systems'?'':'?tab='+tab));assert.equal(reply.status,200,tab);
   for(const [other,otherId] of Object.entries(lists))assert.equal(reply.body.includes(' id="'+otherId+'"'),other===tab,tab+' shows '+other);
   assert.deepEqual(tabsOf(reply.body).filter(row=>row[1]).map(row=>row[0]),['/console/connections'+(tab==='systems'?'':'?tab='+tab)],tab);
-  assert.match(reply.body,/data-theme-switch/);
+  assert.doesNotMatch(reply.body,/data-theme-switch/,'the theme is chosen in the settings');
  }
  assert.match((await admin.get('/console/connections?tab=packs')).body,/业务系统接入，再在连接页配置具体系统/);
+ // The registry of environments is read only for the tab that shows it: the other lists do not wait for it.
+ let executorReads=0;const dispatch=hub.deps.dispatch;
+ hub.deps.dispatch={...(dispatch??{}),executors:async()=>{executorReads++;return [];}} as unknown as typeof hub.deps.dispatch;
+ for(const tab of ['','?tab=packs','?tab=clients'])assert.equal((await admin.get('/console/connections'+tab)).status,200,tab);
+ assert.equal(executorReads,0,'the lists of systems, of their packs and of clients read no environment');
+ const environments=await admin.get('/console/connections?tab=environments');assert.equal(environments.status,200);assert.equal(executorReads,1);
+ assert.match(environments.body,/<a href="\/console\/connections\?tab=environments" aria-current="page">运行环境 <span class="ch-count">0<\/span><\/a>/,'its number stands on its own tab');
+ assert.doesNotMatch(first.body,/运行环境 <span class="ch-count">/,'and on no other, where it was not read');
+ hub.deps.dispatch=dispatch;
  const member=await openConsole(hub,user.token);
  const memberHome=await member.get('/console/connections');assert.equal(memberHome.status,200);
  assert.deepEqual(tabsOf(memberHome.body),[['/console/connections',true,'客户端'],['/console/connections?tab=environments',false,'运行环境']]);

@@ -170,6 +170,21 @@ test('teamDetailPage for an admin shows members, assignments and delete counts',
   assert.deepEqual(wordingProblems(body), []);
 });
 
+test('teamDetailPage reads the registry of environments only for a team that has an environment assigned', async () => {
+  let reads = 0;
+  const withDispatch = (teams: ConsoleTeams): PageContext => {
+    const ctx = context(ADMIN, teams, `${TEAMS}/${TEAM_A.id}`);
+    (ctx.deps as unknown as { dispatch: { executors: () => Promise<unknown[]> } }).dispatch = { executors: async () => { reads++; return []; } };
+    return ctx;
+  };
+  // The default synthetic team has a workflow and a business system and no environment: the page does not wait for the registry.
+  assert.equal((await teamDetailPage(withDispatch(fakeTeams()), TEAM_A.id)).status, 200);
+  assert.equal(reads, 0);
+  const assigned = fakeTeams({ assignments: async () => ({ packs: [], resources: [grantRow('exe_01aryz0123456789abcdefghjk', '2026-11-13T04:00:00.000Z')] }) });
+  assert.equal((await teamDetailPage(withDispatch(assigned), TEAM_A.id)).status, 200);
+  assert.equal(reads, 1, 'an assigned environment is named from the registry');
+});
+
 test('teamDetailPage lists executor assignments under 测试环境 with target names', async () => {
   const executor = 'exe_01aryz0123456789abcdefghjk';
   const teams = fakeTeams({

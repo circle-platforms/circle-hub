@@ -6,6 +6,8 @@ export const searchPath = (): string => '/console/search';
 
 export const runsPath = (): string => '/console/runs';
 export const runPath = (runId: string): string => `/console/runs/${enc(runId)}`;
+/** The runs of the task one run belongs to. */
+export const taskRunsPath = (runId: string): string => `/console/runs?task=${enc(runId)}`;
 
 export const resultsPath = (): string => '/console/results';
 export const resultPath = (runId: string): string => `/console/results/${enc(runId)}`;

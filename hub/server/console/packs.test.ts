@@ -1,7 +1,8 @@
 // Cards distinguish namespace ownership from grants and team assignment presentation.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {packsPage,packPage} from './packs.ts';
+import {packsPage,packPage,skillInstallation,teamWorkflowTitles} from './packs.ts';
+import type { PackListing } from '../../ports.ts';
 import type { PageContext } from './context.ts';
 
 const detailContext=(kind:string,checks:unknown[]=[])=>{
@@ -92,4 +93,31 @@ test('member team scopes reveal neither assignment counts nor member names on ca
   assert.deepEqual([...detail.matchAll(/使用范围：([^<]*)/g)].map(match=>match[1]),['团队 合成团队甲']);
   for(const body of [cards,detail]){assert.doesNotMatch(body,/名成员|尚未指定成员/);for(const id of hidden)assert.ok(!body.includes(id));}
  }
+});
+
+test('a team skill says whether it can be used now: installed, another version installed, not installed, brought by the Hub, or unreadable', () => {
+ const skill = (over: Partial<PackListing> = {}): PackListing => ({ id: 'synthetic-skill', version: '1.2.0', kind: 'skill', title: '合成通用技能', owner: 'admin', digest: 'a'.repeat(64), published_at: '2026-11-02T00:00:00.000Z', withdrawn: false, active: false, samples: {}, ...over });
+ const state = (pack: PackListing, installed: ReadonlyMap<string, string> | null) => { const found = skillInstallation(pack, installed); return [found.state, found.label?.text ?? null]; };
+ assert.deepEqual(state(skill(), new Map([['synthetic-skill', '1.2.0']])), ['installed', '已安装']);
+ assert.deepEqual(state(skill(), new Map([['synthetic-skill', '1.1.0']])), ['other', '已安装其他版本']);
+ assert.deepEqual(state(skill(), new Map([['another-skill', '1.2.0']])), ['none', '未安装']);
+ assert.deepEqual(state(skill(), null), ['unknown', '安装状态暂不可读'], 'a registry that cannot be read is unknown, never 未安装');
+ assert.deepEqual(state(skill({ id: 'hub-doc' }), new Map()), ['bundled', '随 Hub 提供'], 'what the Hub brings itself needs no installation');
+ // Installation is of team skills only: a workflow, or a member's own skill, has no such state.
+ assert.deepEqual(state(skill({ kind: 'workflow' }), new Map()), [null, null]);
+ assert.deepEqual(state(skill({ space: 'usr_synthetic' as never }), new Map()), [null, null]);
+ // A retired version is neither installed nor installable: its page says 已退役 and nothing about installation.
+ assert.deepEqual(state(skill({ withdrawn: true }), new Map([['synthetic-skill', '1.2.0']])), [null, null]);
+ assert.deepEqual(state(skill({ withdrawn: true }), null), [null, null]);
+});
+
+test('a warrant is named by the team workflow of its id, never by a personal copy or a pack of another kind under that id', () => {
+ const pack = (over: Partial<PackListing>): PackListing => ({ id: 'synthetic-flow', version: '1.0.0', kind: 'workflow', title: '合成团队工作流', owner: 'admin', digest: 'a'.repeat(64), published_at: '2026-11-02T00:00:00.000Z', withdrawn: false, active: false, samples: {}, ...over });
+ const titles = teamWorkflowTitles([
+  pack({ space: 'usr_synthetic' as never, title: '合成个人副本', version: '9.0.0' }),
+  pack({ version: '1.0.0', title: '合成旧名称', withdrawn: true }),
+  pack({ version: '1.1.0' }),
+  pack({ id: 'synthetic-skill', kind: 'skill', title: '合成技能' }),
+ ]);
+ assert.deepEqual([...titles], [['synthetic-flow', '合成团队工作流']]);
 });

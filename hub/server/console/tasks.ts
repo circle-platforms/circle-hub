@@ -14,7 +14,7 @@ import type { RunDetail, RunRequestView, RunStatistics } from '../../ports.ts';
 import type { CallLogLine } from '../../records/api.ts';
 import {runStatistics} from '../../runs/api.ts';
 import { code, html, link, type Html } from './html.ts';
-import { confirmationChip, pendingCount, phaseOf, primaryResult, statisticsDot, statisticsFill } from './status.ts';
+import { pendingCount, phaseOf, primaryResult, statisticsDot, statisticsFill, taskChip } from './status.ts';
 import { card, kpi, chip, duration, when, fullTime, clock, localMinute, type DotState } from './ui.ts';
 import type { PageContext } from './context.ts';
 import { environmentState } from './connections.ts';
@@ -71,13 +71,24 @@ export async function waitingRequests(ctx: PageContext, tasks: readonly TaskRow[
   return (await pooled(tasks, 4, (task) => ctx.deps.runs.listRequests!(ctx.principal, task.run.run, { waiting: true }))).flat().filter((r) => r.answered_by === null);
 }
 
-/** `id@version` to the pack's title, for the packs the reader may list. */
+/**
+ * `id@version` to the pack's title, for the packs the reader may list, and the id alone to the title of its newest listed
+ * version: a task that ran on a version no longer listed keeps the name the workflow has now.
+ */
 export async function packTitles(ctx: PageContext): Promise<Map<string, string>> {
   const titles = new Map<string, string>();
+  const newest = new Map<string, string>();
   try {
     for (const pack of await ctx.deps.packs.list(ctx.principal)){
-      titles.set(`${pack.space??'team'}/${pack.id}@${pack.version}`,pack.title);
-      if(!pack.space||pack.space==='team')titles.set(`${pack.id}@${pack.version}`,pack.title);
+      const space=pack.space??'team';
+      titles.set(`${space}/${pack.id}@${pack.version}`,pack.title);
+      if(space==='team')titles.set(`${pack.id}@${pack.version}`,pack.title);
+      const known=newest.get(`${space}/${pack.id}`);
+      if(known===undefined||known.localeCompare(pack.version,undefined,{numeric:true})<0){
+        newest.set(`${space}/${pack.id}`,pack.version);
+        titles.set(`${space}/${pack.id}`,pack.title);
+        if(space==='team')titles.set(pack.id,pack.title);
+      }
     }
   } catch {
     // Titles are a convenience: without them the pack id is shown.
@@ -88,14 +99,15 @@ export async function packTitles(ctx: PageContext): Promise<Map<string, string>>
 export const packIdOf = (ref: string): string => (ref.includes('@') ? ref.slice(0, ref.lastIndexOf('@')) : ref);
 
 export function taskTitle(run: Pick<RunRecordView, 'pack'|'pack_space'>, titles: ReadonlyMap<string, string>): string {
-  return titles.get(`${run.pack_space??'team'}/${run.pack}`) ?? ((!run.pack_space||run.pack_space==='team')?titles.get(run.pack):undefined) ?? '工作流名称暂不可读';
+  const space=run.pack_space??'team', id=packIdOf(run.pack);
+  return titles.get(`${space}/${run.pack}`) ?? (space==='team'?titles.get(run.pack):undefined) ?? titles.get(`${space}/${id}`) ?? (space==='team'?titles.get(id):undefined) ?? '工作流名称暂不可读';
 }
 
 export function resultCell(row: Pick<TaskRow, 'statistics' | 'pending' | 'lastActivityAt'>): Html {
   const awaiting = row.statistics?.phase === 'awaiting' && row.lastActivityAt
     ? html` <span class="ch-meta">还没有提交结果（最近一次活动 ${localMinute(row.lastActivityAt)}）</span>`
     : '';
-  return html`${confirmationChip(row.statistics)}${row.statistics?.disposition === 'accepted' && row.pending > 0 ? html` ${chip(`${row.pending} 项未决`, 'unknown')}` : ''}${awaiting}`;
+  return html`${taskChip(row.statistics)}${row.statistics?.disposition === 'accepted' && row.pending > 0 ? html` ${chip(`${row.pending} 项未决`, 'unknown')}` : ''}${awaiting}`;
 }
 
 // ---------------------------------------------------------------- the head of one task

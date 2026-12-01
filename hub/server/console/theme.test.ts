@@ -125,8 +125,9 @@ test('anonymous, setup and signed-in pages render exactly the fixed CSP-allowed 
     assert.ok(CONTENT_SECURITY_POLICY.includes("style-src 'self'"));
     assert.doesNotMatch(CONTENT_SECURITY_POLICY, /unsafe|\*|https?:/);
     assert.doesNotMatch(body, /\sstyle=|\sonclick=|<script>stored text/);
-    assert.match(body, /<noscript><span class="ch-meta">主题跟随系统<\/span><\/noscript>/);
-    assert.match(body, /data-theme-switch hidden role="radiogroup" aria-label="主题"/);
+    // Before sign-in the theme control is at the foot of the panel; a signed-in page has it only on the settings' appearance tab.
+    assert.equal(/<noscript><span class="ch-meta">主题跟随系统<\/span><\/noscript>/.test(body), user === null);
+    assert.equal(/data-theme-switch hidden role="radiogroup" aria-label="主题"/.test(body), user === null);
     assert.doesNotMatch(body, /(?:共享给我的|未核验|已核验|暂无数据|等待你|交给你)/);
     const document = parse(body);
     const walk = (node: typeof document | (typeof document.childNodes)[number]): void => {

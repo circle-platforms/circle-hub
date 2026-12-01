@@ -12,7 +12,6 @@ import {CONSOLE_CSS,CONSOLE_THEME,CONSOLE_LIVE} from './assets.ts';
 import { count } from './numbers.ts';
 import {
   botPath,
-  componentsPath,
   connectionsPath,
   healthPath,
   knowledgePath,
@@ -188,10 +187,10 @@ export function secureConsoleResponse(body:Html,policy=CONTENT_SECURITY_POLICY):
 }
 
 /**
- * The ten places (decision 151: skills left the workflows place and the places stand in four groups); only the current
- * place may expand its authorized navigation.
+ * The places of the navigation (decision 151: skills left the workflows place and the places stand in four groups); only
+ * the current place may expand its authorized navigation. The components of the Hub are a tab of the connections.
  */
-export type NavKey = 'overview' | 'tasks' | 'knowledge' | 'workflows' | 'skills' | 'connections' | 'records' | 'team' | 'settings' | 'health' | 'bot' | 'components';
+export type NavKey = 'overview' | 'tasks' | 'knowledge' | 'workflows' | 'skills' | 'connections' | 'records' | 'team' | 'settings' | 'health' | 'bot';
 /** The name of the skills place. The kind it lists keeps its vocabulary name (pack_kind skill). */
 export const SKILLS_PLACE = '技能';
 
@@ -262,26 +261,22 @@ export function icon(name: keyof typeof ICONS, cls = 'ico'): Html {
   return html`<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[name]}"></path></svg>`;
 }
 
-const NAV: readonly (readonly [NavKey, string, string, keyof typeof ICONS])[] = [
-  ['overview', '总览', overviewPath(), 'home'],
-  ['tasks', '任务', runsPath(), 'review'],
-  ['knowledge', '知识库', knowledgePath(), 'book'],
-  ['workflows', uiLabelOf('pack_kind', 'workflow'), workflowsPath(), 'pack'],
-  ['skills', SKILLS_PLACE, skillsPath(), 'skill'],
-  ['connections', '连接', connectionsPath(), 'sys'],
-  ['team', '团队', teamPath(), 'users'],
-  ['records', '记录', recordsPath(), 'rec'],
-  ['settings', '设置', settingsPath(), 'gear'],
-  ['health', '运行状况', healthPath(), 'flow'],
-  ['bot', 'Bot 管理', botPath(), 'chat'],
-  ['components', '组件', componentsPath(), 'pack'],
-];
+type Place = readonly [NavKey, string, string, keyof typeof ICONS];
 
-/** The first place of each later group: the overview, the work, the team and its connections, the Hub itself. A line separates the groups. */
-const GROUP_STARTS: ReadonlySet<NavKey> = new Set<NavKey>(['tasks', 'connections', 'settings']);
+/**
+ * The places in four named groups: the work, what the work uses, who and what is connected, and the Hub itself. Every
+ * place has its own line icon; the current one takes the colour of its area where it has one.
+ */
+const NAV_GROUPS: readonly (readonly [string, readonly Place[]])[] = [
+  ['工作', [['overview', '总览', overviewPath(), 'home'], ['tasks', '任务', runsPath(), 'review']]],
+  ['内容', [['knowledge', '知识库', knowledgePath(), 'book'], ['workflows', uiLabelOf('pack_kind', 'workflow'), workflowsPath(), 'pack'], ['skills', SKILLS_PLACE, skillsPath(), 'skill']]],
+  ['接入', [['connections', '连接', connectionsPath(), 'sys'], ['team', '团队', teamPath(), 'users']]],
+  ['系统', [['records', '记录', recordsPath(), 'rec'], ['health', '运行状况', healthPath(), 'flow'], ['bot', 'Bot 管理', botPath(), 'chat'], ['settings', '设置', settingsPath(), 'gear']]],
+];
+const NAV: readonly Place[] = NAV_GROUPS.flatMap(([, places]) => places);
 
 /** A place only an administrator's navigation lists; its page answers a member as any other administrators' page does. */
-const ADMIN_PLACES: ReadonlySet<NavKey> = new Set<NavKey>(['health', 'bot', 'components']);
+const ADMIN_PLACES: ReadonlySet<NavKey> = new Set<NavKey>(['health', 'bot']);
 
 function htmlDocument(title: string, body: Html, script = false): Html {
   return html`<!doctype html>
@@ -309,7 +304,7 @@ export function page(chrome: PageChrome, body: unknown): Html {
   const top = html`${layout.detail?'':notice}${crumbs ?? ''}<header class="ch-page-head"><div><h1 class="ch-title">${title}</h1>${chrome.sub === undefined ? '' : html`<p class="ch-meta" id="page-sub">${chrome.sub}</p>`}${layout.detail ? '' : state}</div>${actions === undefined ? '' : html`<div class="ch-actions">${actions}</div>`}</header>`;
   if (user === null) return htmlDocument(chrome.title, html`<main class="ch-pane" data-sign-in${chrome.wide ? html` data-wide` : ''}>${brand()}${top}<div class="ch-section" data-sign-in-content>${content}</div><footer class="ch-actions">${themeSwitch()}</footer></main>`);
   const area = areaClass(chrome.active);
-  const nav = NAV.filter(([key]) => user.admin || !ADMIN_PLACES.has(key)).map(([key, label, path]) => html`${GROUP_STARTS.has(key) ? html`<hr class="ch-nav-sep">` : ''}<a class="ch-nav-item${areaClass(key) ? ' ' + areaClass(key) : ''}" href="${path}"${key === chrome.active ? html` aria-current="page"` : ''}><span class="ch-dot" aria-hidden="true"></span><span>${label}</span></a>${key === chrome.active ? layout.sidebar ?? scopeNavigation(key) : ''}`);
+  const nav = NAV_GROUPS.map(([group, places]) => html`<div class="ch-nav-label">${group}</div>${places.filter(([key]) => user.admin || !ADMIN_PLACES.has(key)).map(([key, label, path, glyph]) => html`<a class="ch-nav-item${areaClass(key) ? ' ' + areaClass(key) : ''}" href="${path}"${key === chrome.active ? html` aria-current="page"` : ''}>${icon(glyph)}<span>${label}</span></a>${key === chrome.active ? layout.sidebar ?? scopeNavigation(key) : ''}`)}`);
   const inspector = layout.inspector;
   return htmlDocument(chrome.title, html`<a class="ch-skip" href="#console-main">跳到主要内容</a><div class="ch-app${area ? ' ' + area : ''}${layout.detail && inspector ? ' is-detail' : ''}"${inspector ? '' : html` data-without-inspector`}>
 <nav class="ch-nav" aria-label="主导航">
@@ -317,7 +312,7 @@ export function page(chrome: PageChrome, body: unknown): Html {
 <div class="ch-brand">${logo()}<span>circle-hub</span><label class="ch-icon-btn" for="console-navigation-toggle" title="展开导航" aria-label="展开导航">${icon('menu')}</label></div>
 <form role="search" method="get" action="${searchPath()}"><label class="ch-input">${icon('search')}<input id="console-search" type="search" name="q" maxlength="100" placeholder="搜索" aria-label="搜索"><span class="ch-kbd" aria-hidden="true">⌘K</span></label></form>
 <div class="ch-nav-list" id="console-navigation-links">${nav}</div>
-<div class="ch-nav-foot"><div class="ch-actions"><span class="ch-avatar" aria-hidden="true">${[...user.name][0] ?? ''}</span><div class="ch-section"><span data-evidence title="${user.name}">${user.name}</span><span class="ch-meta">${user.role}</span></div><form method="post" action="${logoutPath()}">${csrfField(chrome.csrf ?? '')}<button type="submit" class="ch-icon-btn" aria-label="退出登录" title="退出登录">${icon('logout')}</button></form></div>${themeSwitch()}</div>
+<div class="ch-nav-foot"><div class="ch-actions"><span class="ch-avatar" aria-hidden="true">${[...user.name][0] ?? ''}</span><div class="ch-section"><span data-evidence title="${user.name}">${user.name}</span><span class="ch-meta">${user.role}</span></div><form method="post" action="${logoutPath()}">${csrfField(chrome.csrf ?? '')}<button type="submit" class="ch-icon-btn" aria-label="退出登录" title="退出登录">${icon('logout')}</button></form></div></div>
 </nav>
 <main class="ch-pane" id="console-main" tabindex="-1">${top}<div class="ch-section" data-area-content>${content}</div></main>
 ${inspector ? html`<aside class="ch-inspector" aria-label="${layout.detail ? '详情' : '概况'}">${layout.detail ? html`<h1 class="ch-visually-hidden ch-detail-heading">${heading}</h1>` : ''}${layout.detail && layout.back ? html`<nav class="ch-crumbs" aria-label="返回列表">${layout.back}</nav>` : ''}${layout.detail ? html`${notice}${state}` : ''}${inspector}</aside>` : ''}
@@ -328,7 +323,11 @@ function brand(): Html {
   return html`<div class="ch-brand">${logo()}<span>circle-hub</span></div>`;
 }
 
-function themeSwitch(): Html {
+/**
+ * The theme of this browser: before sign-in at the foot of the panel, after it on the appearance tab of the settings. The
+ * fixed script shows it and keeps the choice in the browser; without scripts the page follows the system.
+ */
+export function themeSwitch(): Html {
   return html`<div class="ch-seg" data-theme-switch hidden role="radiogroup" aria-label="主题"><button type="button" role="radio" data-theme-choice="system" aria-checked="true" tabindex="0">跟随系统</button><button type="button" role="radio" data-theme-choice="light" aria-checked="false" tabindex="-1">浅色</button><button type="button" role="radio" data-theme-choice="dark" aria-checked="false" tabindex="-1">深色</button></div><noscript><span class="ch-meta">主题跟随系统</span></noscript>`;
 }
 
