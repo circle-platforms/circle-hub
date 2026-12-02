@@ -1224,7 +1224,7 @@ The token handed to the model (R01 R[16], decision 213). A row of `tokens` is on
 writes one, and `authenticateAccessToken` says so (`model`) when it comes back. `calledWith` is the id of the token the call came
 with: it is read `FOR SHARE` where the new token is written, so a token revoked meanwhile (its revocation takes that row `FOR UPDATE`
 and then ends the tokens handed to the model) either comes first and nothing is issued, or finds the new one and ends it. A token
-handed to the model ends in four ways, none of which touches a record of another kind:
+handed to the model ends in four ways:
 
 - by itself, twelve hours after it was issued: it is not marked revoked, the `issue` record names its end, and it is not listed
   any more (`tokens` and `tokensMany` leave out every token past its `expires_at`, revoked or not, so that no page and no
