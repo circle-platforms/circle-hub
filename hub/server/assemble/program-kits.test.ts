@@ -155,11 +155,11 @@ test('the jump host fetches the script and the files of its grant by the code, a
   const grant = downloads.open({ kit, environment: 'bed-a', owner: 'usr_a', origin: base, facts: { PROGRAM_ENVIRONMENT: 'bed-a' } });
   const at = base + '/program-kits/' + grant.code;
   assert.equal((await fetch(at + '/bootstrap.sh', { method: 'HEAD' })).status, 200);
-  assert.equal(grant.fetchedFrom, null, 'asking for the head of the script is not fetching it');
+  assert.deepEqual(grant.fetchedFrom, [], 'asking for the head of the script is not fetching it');
   const script = await fetch(at + '/bootstrap.sh');
   assert.equal(script.status, 200);
   assert.equal(await script.text(), bootstrapScript(grant));
-  assert.equal(grant.fetchedFrom, '127.0.0.1', 'the Hub keeps where the script was fetched from');
+  assert.deepEqual(grant.fetchedFrom, ['127.0.0.1'], 'the Hub keeps where the script was fetched from');
   const file = await fetch(at + '/files/payload.bin');
   assert.equal(file.status, 200);
   assert.equal(file.headers.get('content-length'), String(kit.files[1]!.size));
@@ -295,7 +295,7 @@ test('the script fetches the files, checks each against the digest the Hub named
   assert.equal(first.status, 0, first.stdout + first.stderr);
   assert.deepEqual(first.stdout.trimEnd().split('\n'), ['for bed-a on 192.0.2.50', 'key digest ' + sha('a key'), 'devices [{"name":"it\'s","type":null}]', 'payload ' + payload, 'RECEIPT {"ok":true}']);
   assert.deepEqual(fetched, ['bootstrap.sh', 'files/install.sh', 'files/payload.bin']);
-  assert.equal(grant.fetchedFrom, '127.0.0.1', 'the Hub saw it fetched');
+  assert.deepEqual(grant.fetchedFrom, ['127.0.0.1'], 'the Hub saw it fetched');
   assert.deepEqual((await readdir(cached)).sort(), ['install.sh', 'payload.bin'], 'no half-fetched file is left');
   assert.equal(await readFile(join(cached, 'payload.bin'), 'utf8'), payload);
   for (const name of ['', 'install.sh', 'payload.bin']) assert.equal((await stat(join(cached, name))).mode & 0o077, 0, 'what is kept is the account\'s alone: ' + name);

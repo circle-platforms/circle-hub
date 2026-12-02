@@ -54,12 +54,8 @@ export const INSTALLED_KIT = 'installed_kit';
 export const programKeyName = (environment: string): string => `PROGRAM_KEY_${environment.toUpperCase().replaceAll('-', '_')}`;
 /** The target the program installed for one environment is registered under: by it the environment's own program is found again, and it names no environment an executor covers. */
 export const installedProgramTarget = (environment: string): string => `program-${environment}`;
-/** A jump host as it can be written into a command and compared with an address: a host name or an IP address, nothing else. */
-const NAME_OF_HOST = /^(?=.{1,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/;
-/** A host as it is compared: lower case, no brackets around an IPv6 address, no dot at the end of a name. */
+/** A host as it is compared: lower case, no brackets around an IPv6 address, no dot at the end of a name. A jump host is an IP address. */
 const hostOf = (text: string): string => text.trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
-/** A host name or an IP address, and nothing with it (no port, no path). */
-const isHost = (host: string): boolean => isIP(host) !== 0 || NAME_OF_HOST.test(host);
 /** An address only this machine, or only its own link, answers at: the Hub neither installs to it nor calls it for a member. */
 const isLocal = (host: string): boolean => {
   if (host === 'localhost' || host.endsWith('.localhost')) return true;
@@ -275,7 +271,9 @@ export function createHostedEnvironments(deps: HostedEnvironmentsDeps): HostedEn
         if (kits.length > 1) return { ok: false, said: 'Hub 上有 ' + kits.length + ' 份验证程序的安装包，不能确定用哪一份。缺的是管理员只留一份。' };
         const kit = kits[0]!;
         const jump = hostOf(host);
-        if (!isHost(jump)) return { ok: false, said: '这套环境登记的跳板机不是一个主机名或 IP 地址（不带端口），写不成安装命令。请把跳板机改成它的地址后重新登记。' };
+        // The Hub knows which machine ran the installation by the address its script was fetched from, which is an IP address: a jump
+        // host written as a name could never be matched with it.
+        if (isIP(jump) === 0) return { ok: false, said: '这套环境登记的跳板机不是一个 IP 地址（不带端口）。Hub 按取走安装脚本的来源地址核对安装是在哪台机器上做的，所以这里要写 IP 地址，不写主机名。请把跳板机改成它的 IP 地址后重新登记。' };
         if (isLocal(jump)) return { ok: false, said: '这套环境登记的跳板机是本机或链路本地地址，Hub 不向这类地址安装和调用验证程序。请把跳板机改成它在网络上的地址后重新登记。' };
         // The jump host fetches from the address the member's client reached the Hub by: one that only this machine answers at is of no use to it.
         let reached: string;
@@ -326,12 +324,12 @@ export function createHostedEnvironments(deps: HostedEnvironmentsDeps): HostedEn
       const jump = hostOf(host);
       const at = hostOf(url.hostname);
       // The key goes to the jump host the environment is registered with and to no other address a member writes.
-      if (!isHost(jump) || isLocal(jump) || at !== jump) return { ok: false, kind: 'receipt', said: '安装回执里的地址不在这套环境登记的跳板机上，Hub 不向别的地址发送密钥。请在登记的那台跳板机上执行安装命令，或先把环境的跳板机改对后重新登记。' };
+      if (isIP(jump) === 0 || isLocal(jump) || at !== jump) return { ok: false, kind: 'receipt', said: '安装回执里的地址不在这套环境登记的跳板机上，Hub 不向别的地址发送密钥。请在登记的那台跳板机上执行安装命令，或先把环境的跳板机改对后重新登记。' };
       // And only to a machine that fetched this environment's installation from the Hub: the receipt of an installation the Hub
       // handed out, not an address somebody would like the Hub to call.
       const grant = programs.downloads.of(environment);
-      if (grant === null || grant.owner !== owner.id || grant.fetchedFrom === null) return { ok: false, kind: 'receipt', said: 'Hub 没有这套环境近一小时内取过安装脚本的记录（安装命令已过期、Hub 重启过，或命令还没有在跳板机上执行）。请重新登记这套环境取得安装命令，在跳板机上执行后，把新的 RECEIPT 填进 receipt。' };
-      if (hostOf(grant.fetchedFrom) !== at) return { ok: false, kind: 'receipt', said: '安装脚本是从另一个地址取走的，不是回执里写的这台跳板机：Hub 不向没有执行过安装的地址发送密钥。请在这套环境登记的跳板机上执行安装命令（跳板机访问 Hub 时要用它登记的这个地址出网）。' };
+      if (grant === null || grant.owner !== owner.id || grant.fetchedFrom.length === 0) return { ok: false, kind: 'receipt', said: 'Hub 没有这套环境近一小时内取过安装脚本的记录（安装命令已过期、Hub 重启过，或命令还没有在跳板机上执行）。请重新登记这套环境取得安装命令，在跳板机上执行后，把新的 RECEIPT 填进 receipt。' };
+      if (!grant.fetchedFrom.some((from) => hostOf(from) === at)) return { ok: false, kind: 'receipt', said: '安装脚本是从另一个地址取走的，不是回执里写的这台跳板机：Hub 不向没有执行过安装的地址发送密钥。请在这套环境登记的跳板机上执行安装命令（跳板机访问 Hub 时要用它登记的这个地址出网）。' };
       return serialized(environment, async () => {
         try {
           const admin = await administrator();

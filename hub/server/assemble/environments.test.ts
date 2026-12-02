@@ -400,7 +400,7 @@ async function installing(t: { after(fn: () => unknown): void }, options: { kits
   const prepare = (patch: Partial<Parameters<Installing['prepareProgram']>[0]> = {}) => environments.prepareProgram({ owner, environment: 'bed-x', host: JUMP_HOST, devices: DEVICES, origin: ORIGIN, ...patch });
   const attach = (patch: Partial<Parameters<Installing['attachProgram']>[0]> = {}) => environments.attachProgram({ owner, environment: 'bed-x', host: JUMP_HOST, endpoint: RECEIPT_ENDPOINT, certificateSha256: digestOf(CERTIFICATE), ...patch });
   /** The jump host runs the command: the Hub saw the script of the environment's command fetched from this address. */
-  const fetched = (from = JUMP_HOST, environment = 'bed-x'): void => { downloads.of(environment)!.fetchedFrom = from; };
+  const fetched = (from = JUMP_HOST, environment = 'bed-x'): void => { downloads.of(environment)!.fetchedFrom = [from]; };
   /** A command asked for and run on the jump host. */
   const ready = async (patch: Partial<Parameters<Installing['prepareProgram']>[0]> = {}) => {
     const offered = await prepare(patch);
@@ -513,24 +513,26 @@ test('a kit file whose bytes are not the ones its manifest names is not handed t
   assert.equal(w.downloads.of('bed-x'), null);
 });
 
-test('a jump host that is no host name or address cannot be written into a command: it is refused in words, a port included, and nothing is made', async (t) => {
+test('a jump host that is not an IP address cannot install: a name, a port or anything else is refused in words, and nothing is made', async (t) => {
   const w = await installing(t);
   const hosts = ["x'; rm -rf", "x'", '$(id)', 'a b', 'a/b', 'host\nname', '', '   ', '-lead', 'trail-', '.dot', 'ü.example', 'h'.repeat(300), 'jump..example.test', 'jump_host.example.test', 'user@jump.example.test', 'http://jump.example.test',
-    'jump.example.test:8443', JUMP_HOST + ':22', '[2001:db8::50]:22'];
+    'jump.example.test:8443', JUMP_HOST + ':22', '[2001:db8::50]:22',
+    // A name is not taken either, whatever it resolves to: the Hub knows the machine that installed by the address it fetched from.
+    'jump.example.test', 'Jump-1', 'x', 'localhost.example.test', 'notlocalhost', 'localhost', 'LOCALHOST', 'localhost.', 'app.localhost'];
   for (const host of hosts) {
     const offered = await w.prepare({ host });
     assert.ok(!offered.ok, JSON.stringify(host));
-    assert.match(offered.said, /^这套环境登记的跳板机不是一个主机名或 IP 地址（不带端口），写不成安装命令。请把跳板机改成它的地址后重新登记。$/, JSON.stringify(host));
+    assert.equal(offered.said, '这套环境登记的跳板机不是一个 IP 地址（不带端口）。Hub 按取走安装脚本的来源地址核对安装是在哪台机器上做的，所以这里要写 IP 地址，不写主机名。请把跳板机改成它的 IP 地址后重新登记。', JSON.stringify(host));
   }
   assert.deepEqual(w.set, []);
   assert.equal(w.downloads.of('bed-x'), null);
-  // What is a host name or an address is offered a command, a private network's included.
-  for (const host of ['jump.example.test', JUMP_HOST, '2001:db8::50', 'Jump-1', 'x', ip4(10, 1, 2, 3), ip4(192, 168, 1, 5), ip4(172, 16, 0, 9), ip4(100, 64, 0, 1), ip4(128, 0, 0, 1), 'fd00::1', 'localhost.example.test', 'notlocalhost']) assert.ok((await w.prepare({ host })).ok, host);
+  // An address is offered a command, a private network's included, in either family and with brackets or blanks round it.
+  for (const host of [JUMP_HOST, ' ' + JUMP_HOST + ' ', '2001:db8::50', '[2001:DB8::50]', ip4(10, 1, 2, 3), ip4(192, 168, 1, 5), ip4(172, 16, 0, 9), ip4(100, 64, 0, 1), ip4(128, 0, 0, 1), 'fd00::1']) assert.ok((await w.prepare({ host })).ok, host);
 });
 
 test('a jump host or a Hub address that only this machine or its own link answers at is refused in words: the Hub installs to no such address and nothing is made', async (t) => {
   const w = await installing(t);
-  const locals = ['localhost', 'LOCALHOST', 'localhost.', 'app.localhost', '127.0.0.1', '127.255.255.254', ip4(0, 0, 0, 0), ip4(169, 254, 169, 254), ip4(224, 0, 0, 1), ip4(239, 255, 255, 250), ip4(255, 255, 255, 255), '::1', '[::1]', '::', 'fe80::1', 'febf::1', 'ff02::1', '::ffff:127.0.0.1', '::ffff:' + ip4(169, 254, 169, 254),
+  const locals = ['127.0.0.1', '127.255.255.254', ip4(0, 0, 0, 0), ip4(169, 254, 169, 254), ip4(224, 0, 0, 1), ip4(239, 255, 255, 250), ip4(255, 255, 255, 255), '::1', '[::1]', '::', 'fe80::1', 'febf::1', 'ff02::1', '::ffff:127.0.0.1', '::ffff:' + ip4(169, 254, 169, 254),
     // The same addresses as a URL parser writes an IPv4 address that is written as IPv6: in hexadecimal.
     '::ffff:7f00:1', '::ffff:7fff:fffe', '::ffff:a9fe:a9fe', '::ffff:e000:1', '::ffff:0:1'];
   for (const host of locals) {
@@ -582,7 +584,7 @@ test('the command fetches the kit by a code the Hub holds and runs the script on
   assert.equal(grant.kit.id, 'kit-a');
   assert.equal(grant.owner, w.member.id);
   assert.equal(grant.origin, ORIGIN);
-  assert.equal(grant.fetchedFrom, null, 'nobody has run it yet');
+  assert.deepEqual(grant.fetchedFrom, [], 'nobody has run it yet');
   // One secret was set, under the name of the environment's program, by an administrator, for a reason that names the member and the environment.
   assert.equal(w.set.length, 1);
   assert.deepEqual(w.set[0]!.names, ['PROGRAM_KEY_BED_X']);
@@ -599,8 +601,8 @@ test('the command fetches the kit by a code the Hub holds and runs the script on
   assert.deepEqual(JSON.parse(grant.facts.PROGRAM_DEVICES!), DEVICES);
   for (const text of [JSON.stringify(grant.facts), offered.command, bootstrapScript(grant), w.set[0]!.reason, JSON.stringify(offered), w.logs.join('\n')]) assert.ok(!text.includes(key), 'the key is nowhere in what the jump host, the member or the operator is given');
   assert.equal((await w.registered()).length, 0, 'nothing is registered yet: that is attachProgram, once the program answers');
-  // The host is written into the command as the Hub compares it later: without blanks, in lower case, without brackets or a dot at the end.
-  for (const [written, kept] of [[' Jump.Example.Test. ', 'jump.example.test'], ['[2001:DB8::50]', '2001:db8::50'], [JUMP_HOST, JUMP_HOST]] as const) {
+  // The host is written into the command as the Hub compares it later: without blanks, in lower case and without brackets.
+  for (const [written, kept] of [[' ' + JUMP_HOST + ' ', JUMP_HOST], ['[2001:DB8::50]', '2001:db8::50'], ['2001:DB8:0:0::50', '2001:db8:0:0::50'], [JUMP_HOST, JUMP_HOST]] as const) {
     assert.ok((await w.prepare({ host: written })).ok, written);
     assert.equal(w.downloads.of('bed-x')!.facts.PROGRAM_HOST, kept);
   }
@@ -745,7 +747,7 @@ test('the address of the program a member hands in is refused, without anything 
 
 test('the host of the program is the jump host when it is the same host written another way, and not when it merely looks like it', async (t) => {
   const w = await installing(t);
-  assert.ok((await w.prepare({ host: 'jump.example.test' })).ok);
+  assert.ok((await w.prepare({ host: JUMP_HOST })).ok);
   w.answers.certificate = null;
   // The script was fetched from the host as the Hub compares it. (What the Hub sees of the machine that fetches is an address; this test is
   // about how the two are compared once the Hub has them.)
@@ -757,19 +759,19 @@ test('the host of the program is the jump host when it is the same host written 
     assert.ok(!refused.ok, endpoint);
     return w.asked.certificate.length === before ? undefined : w.asked.certificate.at(-1);
   };
-  // The same host: letters of either case, the default port, brackets round an IPv6 address or none, a dot at the end of a name; the
-  // certificate is asked of it, by the host in lower case.
-  assert.deepEqual(await seen('Jump.Example.Test', 'https://JUMP.example.TEST:8443/mcp'), { host: 'jump.example.test', port: 8443 });
-  assert.deepEqual(await seen(' jump.example.test ', 'https://jump.example.test/mcp'), { host: 'jump.example.test', port: 443 });
-  assert.deepEqual(await seen('jump.example.test', 'https://jump.example.test./mcp'), { host: 'jump.example.test', port: 443 });
-  assert.deepEqual(await seen('jump.example.test.', 'https://jump.example.test:8443/mcp'), { host: 'jump.example.test', port: 8443 });
+  // The same host: blanks round it, the default port, brackets round an IPv6 address or none, letters of either case; the certificate
+  // is asked of it, by the address in lower case.
+  assert.deepEqual(await seen(JUMP_HOST, 'https://' + JUMP_HOST + ':8443/mcp'), { host: JUMP_HOST, port: 8443 });
+  assert.deepEqual(await seen(' ' + JUMP_HOST + ' ', 'https://' + JUMP_HOST + '/mcp'), { host: JUMP_HOST, port: 443 });
   assert.deepEqual(await seen('2001:db8::50', 'https://[2001:db8::50]:8443/mcp'), { host: '2001:db8::50', port: 8443 });
   assert.deepEqual(await seen('[2001:DB8::50]', 'https://[2001:db8::50]:8443/mcp'), { host: '2001:db8::50', port: 8443 });
-  // Not the same: a name that goes on, one that only begins like it, a parent domain, a name that is another one.
-  for (const endpoint of ['https://jump.example.test.evil.example/mcp', 'https://xjump.example.test/mcp', 'https://example.test/mcp', 'https://jump.example/mcp', 'https://[2001:db8::51]:8443/mcp']) {
-    assert.equal(await seen('jump.example.test', endpoint), undefined, endpoint);
+  // Not the same: another address of either family, an address that only begins like it, and a name where the environment has an address.
+  for (const endpoint of ['https://192.0.2.51:8443/mcp', 'https://192.0.2.5:8443/mcp', 'https://[2001:db8::50]:8443/mcp', 'https://jump.example.test:8443/mcp', 'https://' + JUMP_HOST + '.example.test:8443/mcp']) {
+    assert.equal(await seen(JUMP_HOST, endpoint), undefined, endpoint);
   }
   assert.equal(await seen('2001:db8::50', 'https://[2001:db8::51]:8443/mcp'), undefined);
+  // A jump host written as a name is not one the Hub hands a key to, even when the receipt names the same name and it was noted as the fetcher.
+  for (const name of ['jump.example.test', 'Jump.Example.Test', 'jump.example.test.']) assert.equal(await seen(name, 'https://jump.example.test:8443/mcp', 'jump.example.test'), undefined, name);
   assert.equal(w.asked.ping.length, 0);
 });
 

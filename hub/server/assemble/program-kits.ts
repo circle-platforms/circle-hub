@@ -118,12 +118,17 @@ export interface ProgramGrant {
   /** What the kit's script reads from its environment, by name. */
   facts: Readonly<Record<string, string>>;
   expiresAt: number;
-  /** The address the script was last fetched from, as the Hub saw it: the machine that ran the command. Null until it is fetched. */
-  fetchedFrom: string | null;
+  /**
+   * The addresses the script was fetched from, as the Hub saw them, in the order they first came: the machine that ran the command, and
+   * any that read the script without running it. Empty until it is fetched.
+   */
+  fetchedFrom: string[];
 }
 
 const CODE = /^[A-Za-z0-9_-]{43}$/;
 const DEFAULT_TTL_MS = 60 * 60 * 1000;
+/** How many addresses a command remembers having been fetched from: the jump host and whoever read the script first; the first ones stay. */
+const FETCHERS_KEPT = 16;
 const MAX_GRANTS = 256;
 
 /** The grants of this process, in memory: a restart forgets them, and the member asks for the command again. */
@@ -152,7 +157,7 @@ export class ProgramDownloads {
       if (oldest === undefined) break;
       this.#grants.delete(oldest);
     }
-    const grant: ProgramGrant = { ...input, code: randomBytes(32).toString('base64url'), expiresAt: this.#now().getTime() + this.#ttlMs, fetchedFrom: null };
+    const grant: ProgramGrant = { ...input, code: randomBytes(32).toString('base64url'), expiresAt: this.#now().getTime() + this.#ttlMs, fetchedFrom: [] };
     this.#grants.set(grant.code, grant);
     return grant;
   }
@@ -243,7 +248,10 @@ export async function handleProgramKit(request: IncomingMessage, response: Serve
   if (grant === null) return gone();
   if (parts.length === 4 && parts[3] === 'bootstrap.sh') {
     const body = Buffer.from(bootstrapScript(grant));
-    if (request.method === 'GET') grant.fetchedFrom = (request.socket.remoteAddress ?? '').replace(/^::ffff:/, '') || null;
+    if (request.method === 'GET') {
+      const from = (request.socket.remoteAddress ?? '').replace(/^::ffff:/, '');
+      if (from !== '' && !grant.fetchedFrom.includes(from) && grant.fetchedFrom.length < FETCHERS_KEPT) grant.fetchedFrom.push(from);
+    }
     response.writeHead(200, { 'content-type': 'text/x-shellscript; charset=utf-8', 'content-length': String(body.byteLength), 'cache-control': 'no-store' });
     response.end(request.method === 'HEAD' ? undefined : body);
     return;

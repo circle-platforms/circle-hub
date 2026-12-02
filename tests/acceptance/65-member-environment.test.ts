@@ -496,7 +496,7 @@ describe('scenario 65: a member\'s environment is one environment for the compon
     const grant = downloads.of(KIT_ENVIRONMENT)!;
     assert.equal(grant.facts.PROGRAM_KEY_SHA256, sha256(key), 'the jump host holds the digest of the key');
     assert.ok(!offered.command.includes(key) && !JSON.stringify(grant.facts).includes(key), 'and never the key');
-    grant.fetchedFrom = written.jump_host;
+    grant.fetchedFrom = [written.jump_host];
     const endpoint = 'https://' + written.jump_host + ':8443/mcp';
     const handed = await installer.attachProgram({ owner, environment: KIT_ENVIRONMENT, host: written.jump_host, endpoint, certificateSha256: sha256(certificate.raw) });
     assert.deepEqual(handed, { ok: true, endpoint });
