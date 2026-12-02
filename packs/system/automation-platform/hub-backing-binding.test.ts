@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { LeaseService } from '../../../hub/leases/api.ts';
+import type { HostedEnvironments } from '../../../hub/ports.ts';
 import { Database, createPool } from '../../../hub/records/api.ts';
 import { startPostgres, type TemporaryPostgres } from '../../../hub/testing/postgres.ts';
 import { openTestRecords } from '../../../hub/testing/records.ts';
@@ -89,4 +90,222 @@ test('registering the same environment again binds it again, and it is still the
   assert.ok((await w.store.registerAsync(w.owner, { inventory: inventory('bed-x') })).ok);
   assert.ok((await w.store.registerAsync(w.owner, { inventory: inventory('bed-x') })).ok);
   assert.equal(w.scripted.bound.length, 2, 'the Hub is asked each time; it is the Hub that makes it one executor');
+});
+
+// ---------------------------------------------------------------- the member installs the program himself (D06 R[9])
+//
+// When no program is registered at the address the environment names and the Hub holds a kit, the answer of the registration carries the command that
+// installs one on the jump host, and the receipt of that installation is handed in with bed/program (the store's programAsync). The environments port
+// is scripted again; what the real one checks before it registers a program is hub/server/assemble/environments.test.ts, and the tool as a model
+// calls it is component.test.ts.
+
+const ORIGIN = 'http://192.0.2.1:7420';
+const COMMAND = `curl -fsS '${ORIGIN}/program-kits/${'k'.repeat(43)}/bootstrap.sh' | bash`;
+const EXPIRES = '2026-12-02T01:00:00.000Z';
+const RECEIVED = { endpoint: 'https://192.0.2.250:8443/mcp', certificate_sha256: 'c'.repeat(64) };
+type Verification = { bound: boolean; said: string; install?: { command: string; expires_at: string } };
+
+async function installingWorld(t: { after(fn: () => unknown): void }, options: { withoutAttach?: boolean } = {}) {
+  const records = await openTestRecords({ postgres });
+  t.after(() => records.close());
+  const db = new Database(createPool(records.database, 2));
+  t.after(() => db.end());
+  const leases = new LeaseService(db, { records: records.store });
+  const admin = (await records.principals.bootstrapAdmin('合成管理员')).user;
+  const adminPrincipal = { id: admin.id, name: admin.name, role: admin.role };
+  const caller = async (name: string): Promise<CallerIdentity> => {
+    const user = await records.principals.createUser(adminPrincipal, name, 'user');
+    return { user_id: user.id, display_name: user.name, teams: [], is_admin: false };
+  };
+  const owner = await caller('合成成员甲');
+  const other = await caller('合成成员乙');
+  const scripted = scriptedBooking(leases);
+  const prepared: Array<Parameters<NonNullable<HostedEnvironments['prepareProgram']>>[0]> = [];
+  const attached: Array<Parameters<NonNullable<HostedEnvironments['attachProgram']>>[0]> = [];
+  const say: {
+    prepare: HostedEnvironments['prepareProgram'];
+    attach: HostedEnvironments['attachProgram'];
+  } = {
+    prepare: async () => ({ ok: true, command: COMMAND, expires_at: EXPIRES, title: '合成验证程序' }),
+    // As the Hub does once the program answers: it is registered at the address the receipt names.
+    attach: async (input) => {
+      scripted.programs.push({ id: 'exe_installed_program', endpoint: input.endpoint, documents: { contract: CONTRACT, profile: Buffer.from(JSON.stringify(PROFILE)) } });
+      return { ok: true, endpoint: input.endpoint };
+    },
+  };
+  const environments: HostedEnvironments = {
+    ...scripted.environments,
+    prepareProgram: async (input) => { prepared.push(input); return say.prepare!(input); },
+    ...(options.withoutAttach === true ? {} : { attachProgram: async (input: Parameters<NonNullable<HostedEnvironments['attachProgram']>>[0]) => { attached.push(input); return say.attach!(input); } }),
+  };
+  const store = new AutomationPlatformStore({ backing: createHubAutomationBacking({ records, leases, runs: scripted.runs, environments }) });
+  await store.init();
+  return { store, scripted, owner, other, administrator: { user_id: admin.id, display_name: admin.name, teams: [], is_admin: true } satisfies CallerIdentity, prepared, attached, say };
+}
+
+const verificationOf = (answer: { data?: unknown }): Verification => (answer.data as { on_device_verification: Verification }).on_device_verification;
+const UNREGISTERED = 'http://127.0.0.1:2/mcp';
+
+test('where no program answers to the address and the Hub holds a kit, the registration carries the command, says where the receipt goes and asks nothing of an administrator', async (t) => {
+  const w = await installingWorld(t);
+  const registered = await w.store.registerAsync(w.owner, { inventory: inventory('bed-x', UNREGISTERED) }, { origin: ORIGIN });
+  assert.ok(registered.ok, registered.text);
+  assert.equal(verificationOf(registered).bound, false);
+  assert.deepEqual(verificationOf(registered).install, { command: COMMAND, expires_at: EXPIRES });
+  assert.match(registered.text, /^已将自动化测试环境 bed-x 登记到/);
+  assert.match(registered.text, /环境 bed-x 已登记。现在还不能上机验证：这套环境的跳转机上还没有 Hub 登记的验证程序。Hub 备有安装包（合成验证程序），不需要管理员/);
+  assert.match(registered.text, /在跳转机 192\.0\.2\.250 上，以运行测试框架的那个账户执行下面这一条命令（不用 sudo，只装在这个账户自己的目录里，不改动测试框架本身）/);
+  assert.match(registered.text, /最后一行以 RECEIPT 开头，把这一行原样交给 bed\/program/);
+  assert.ok(registered.text.endsWith(`：\n${COMMAND}`), 'the command is the last line, to be copied');
+  assert.doesNotMatch(registered.text, /要管理员来做/);
+  // What the Hub was asked: the member, the environment, its jump host, its devices as the inventory says them, and the address of the Hub.
+  assert.deepEqual(w.prepared, [{
+    owner: { id: w.owner.user_id, name: w.owner.display_name },
+    environment: 'bed-x',
+    host: '192.0.2.250',
+    devices: [
+      { name: 'lb0', type: 'load-balancer', addresses: ['192.0.2.10/26'], build: null },
+      { name: 'client0', type: 'client', addresses: ['192.0.2.11/26'], build: null },
+    ],
+    origin: ORIGIN,
+  }]);
+  assert.deepEqual(w.scripted.bound, []);
+  assert.equal(w.store.getRaw('bed-x')?.owner.user_id, w.owner.user_id, 'it is registered, and it is his');
+});
+
+test('a device that reports its build is told to the Hub with it', async (t) => {
+  const w = await installingWorld(t);
+  const named = inventory('bed-x', UNREGISTERED);
+  named.devices[0]!.installed_build = 'Rel_SYN_1';
+  assert.ok((await w.store.registerAsync(w.owner, { inventory: named }, { origin: ORIGIN })).ok);
+  assert.deepEqual(w.prepared[0]!.devices.map((device) => [device.name, device.build]), [['lb0', 'Rel_SYN_1'], ['client0', null]]);
+});
+
+test('without the address of the Hub no command is offered, the Hub is not asked for one, and the answer is the administrator\'s as it was', async (t) => {
+  const w = await installingWorld(t);
+  const registered = await w.store.registerAsync(w.owner, { inventory: inventory('bed-x', UNREGISTERED) });
+  assert.ok(registered.ok, registered.text);
+  assert.equal(verificationOf(registered).bound, false);
+  assert.equal(verificationOf(registered).install, undefined);
+  assert.match(registered.text, /缺的是这个验证程序的登记，要管理员来做/);
+  assert.doesNotMatch(registered.text, /bed\/program/);
+  assert.deepEqual(w.prepared, []);
+});
+
+test('when the Hub cannot offer an installation either, the member is told that too, after what the administrator would have to do', async (t) => {
+  const w = await installingWorld(t);
+  w.say.prepare = async () => ({ ok: false, said: 'Hub 上没有验证程序的安装包。缺的是管理员把安装包放到 Hub 上。' });
+  const registered = await w.store.registerAsync(w.owner, { inventory: inventory('bed-x', UNREGISTERED) }, { origin: ORIGIN });
+  assert.ok(registered.ok, registered.text);
+  assert.equal(verificationOf(registered).bound, false);
+  assert.equal(verificationOf(registered).install, undefined);
+  assert.match(registered.text, /环境 bed-x 已登记。现在还不能上机验证：Hub 里没有登记地址是 http:\/\/127\.0\.0\.1:2\/mcp 的验证程序。缺的是这个验证程序的登记，要管理员来做/);
+  assert.match(registered.text, / 成员自己安装也还做不了：Hub 上没有验证程序的安装包。缺的是管理员把安装包放到 Hub 上。$/);
+  assert.doesNotMatch(registered.text, /RECEIPT/);
+  assert.equal(w.prepared.length, 1);
+});
+
+test('an address a program is registered at is bound as it always was, and no installation is asked for', async (t) => {
+  const w = await installingWorld(t);
+  w.scripted.programs.push({ id: 'exe_scripted_program', endpoint: ENDPOINT, documents: { contract: CONTRACT, profile: Buffer.from(JSON.stringify(PROFILE)) } });
+  const registered = await w.store.registerAsync(w.owner, { inventory: inventory('bed-x') }, { origin: ORIGIN });
+  assert.ok(registered.ok, registered.text);
+  assert.equal(verificationOf(registered).bound, true);
+  assert.equal(verificationOf(registered).install, undefined);
+  assert.deepEqual(w.prepared, []);
+  assert.equal(w.scripted.bound.length, 1);
+});
+
+test('the receipt of an installation registers the program, binds the environment to it and keeps its address with the environment; registered again at that address, the environment is bound again and no command is offered', async (t) => {
+  const w = await installingWorld(t);
+  assert.ok((await w.store.registerAsync(w.owner, { inventory: inventory('bed-x', UNREGISTERED) }, { origin: ORIGIN })).ok);
+  const done = await w.store.programAsync(w.owner, { bed_id: 'bed-x', endpoint: RECEIVED.endpoint, certificate_sha256: RECEIVED.certificate_sha256 });
+  assert.ok(done.ok, done.text);
+  assert.equal(done.text, '环境 bed-x 的验证程序已由 Hub 核对并登记，环境已绑定它，上机验证可以做了。');
+  assert.deepEqual(done.data, { bed_id: 'bed-x', on_device_verification: { bound: true, said: done.text } });
+  assert.deepEqual(w.attached, [{ owner: { id: w.owner.user_id, name: w.owner.display_name }, environment: 'bed-x', host: '192.0.2.250', endpoint: RECEIVED.endpoint, certificateSha256: RECEIVED.certificate_sha256 }]);
+  // Bound to the program that was registered, with the devices of the environment and the profile that names the environment.
+  assert.equal(w.scripted.bound.length, 1);
+  const bound = w.scripted.bound[0]!;
+  assert.deepEqual([bound.environment, bound.program, bound.devices, bound.resources], ['bed-x', 'exe_installed_program', ['lb0', 'client0'], ['bed/bed-x/lb0', 'bed/bed-x/client0']]);
+  assert.equal(JSON.parse(Buffer.from(bound.documents.profile!).toString()).bed, 'bed-x');
+  // The address is kept with the environment: what the store holds, and what a store started afterwards reads.
+  assert.equal(w.store.getRaw('bed-x')!.inventory.gateway_endpoint, RECEIVED.endpoint);
+  const asked = w.prepared.length;
+  const again = await w.store.registerAsync(w.owner, { inventory: inventory('bed-x', w.store.getRaw('bed-x')!.inventory.gateway_endpoint) }, { origin: ORIGIN });
+  assert.ok(again.ok, again.text);
+  assert.equal(verificationOf(again).bound, true);
+  assert.equal(verificationOf(again).install, undefined);
+  assert.equal(w.prepared.length, asked, 'no new installation');
+  assert.equal(w.scripted.bound.length, 2, 'the Hub is asked to bind each time; it is the Hub that makes it one executor');
+});
+
+test('a program that is registered but cannot be bound to the environment is registered all the same: the member is told what is missing and the address is kept', async (t) => {
+  const w = await installingWorld(t);
+  // The profile of the program names a device the environment does not have.
+  const lacking = inventory('bed-x', UNREGISTERED, ['lb0', 'other0']);
+  assert.ok((await w.store.registerAsync(w.owner, { inventory: lacking }, { origin: ORIGIN })).ok);
+  const done = await w.store.programAsync(w.owner, { bed_id: 'bed-x', endpoint: RECEIVED.endpoint, certificate_sha256: RECEIVED.certificate_sha256 });
+  assert.ok(done.ok, done.text);
+  assert.equal(verificationOf(done).bound, false);
+  assert.match(done.text, /^环境 bed-x 的验证程序已由 Hub 核对并登记，但环境还没有绑上：环境 bed-x 已登记。现在还不能上机验证：验证程序的运行配置（profile）点名了环境 bed-x 里没有的设备：client0/);
+  assert.deepEqual(w.scripted.bound, []);
+  assert.equal(w.store.getRaw('bed-x')!.inventory.gateway_endpoint, RECEIVED.endpoint, 'the program is registered, so the address is the environment\'s');
+});
+
+test('a receipt the Hub does not accept registers nothing: the member is told why, nothing is bound and the address stays as he wrote it', async (t) => {
+  const w = await installingWorld(t);
+  assert.ok((await w.store.registerAsync(w.owner, { inventory: inventory('bed-x', UNREGISTERED) }, { origin: ORIGIN })).ok);
+  w.say.attach = async () => ({ ok: false, said: '这个地址上的程序出示的证书不是安装回执里的那一张，Hub 没有向它发送密钥。请重新执行安装命令，把新的 RECEIPT 交回。' });
+  const refused = await w.store.programAsync(w.owner, { bed_id: 'bed-x', endpoint: RECEIVED.endpoint, certificate_sha256: RECEIVED.certificate_sha256 });
+  assert.ok(refused.ok, 'the answer is whether on-device verification is possible, and what is missing');
+  assert.equal(verificationOf(refused).bound, false);
+  assert.equal(refused.text, '环境 bed-x 的验证程序还没有登记：这个地址上的程序出示的证书不是安装回执里的那一张，Hub 没有向它发送密钥。请重新执行安装命令，把新的 RECEIPT 交回。');
+  assert.deepEqual(w.scripted.bound, []);
+  assert.equal(w.store.getRaw('bed-x')!.inventory.gateway_endpoint, UNREGISTERED);
+});
+
+test('who may hand in a receipt: the owner of the environment, and an administrator; not another member, not for an environment nobody registered, not for one an administrator registered', async (t) => {
+  const w = await installingWorld(t);
+  assert.ok((await w.store.registerAsync(w.owner, { inventory: inventory('bed-x', UNREGISTERED) }, { origin: ORIGIN })).ok);
+  const receipt = { bed_id: 'bed-x', endpoint: RECEIVED.endpoint, certificate_sha256: RECEIVED.certificate_sha256 };
+  const stranger = await w.store.programAsync(w.other, receipt);
+  assert.ok(!stranger.ok);
+  assert.equal(stranger.code, 'permission_denied');
+  assert.match(stranger.text, /^无权限：环境 bed-x 的验证程序只有登记这套环境的主人或管理员能登记。请联系主人。/);
+  const missing = await w.store.programAsync(w.owner, { ...receipt, bed_id: 'bed-none' });
+  assert.ok(!missing.ok);
+  assert.equal(missing.code, 'not_found');
+  assert.match(missing.text, /^不存在：自动化平台未找到环境 bed-none。请先用 bed\/register 登记这套环境。/);
+  assert.deepEqual(w.attached, [], 'the Hub was asked about neither');
+  // An environment an administrator registered (the Hub knows it through its executors) is not registered by the member.
+  w.scripted.known.push({ environment: 'bed-known', executors: [{ id: 'exe_0123456789abcdefghjkmnpqrs', enabled: true }], owner: null, document: null, devices: [], assigned: { users: [w.other.user_id], teams: [], everyone: false } });
+  await w.store.refresh();
+  const known = await w.store.programAsync(w.administrator, { ...receipt, bed_id: 'bed-known' });
+  assert.ok(!known.ok);
+  assert.equal(known.code, 'invalid_parameters');
+  assert.match(known.text, /^参数无效：环境 bed-known 是管理员登记的，它的验证程序由管理员登记/);
+  assert.deepEqual(w.attached, []);
+  // An administrator may.
+  const byAdmin = await w.store.programAsync(w.administrator, receipt);
+  assert.ok(byAdmin.ok, byAdmin.text);
+  assert.equal(w.attached.length, 1);
+});
+
+test('where the Hub offers no way to register a program, or the component has no Hub, the answer says it is unavailable and nothing changes', async (t) => {
+  const without = await installingWorld(t, { withoutAttach: true });
+  assert.ok((await without.store.registerAsync(without.owner, { inventory: inventory('bed-x', UNREGISTERED) }, { origin: ORIGIN })).ok);
+  const refused = await without.store.programAsync(without.owner, { bed_id: 'bed-x', endpoint: RECEIVED.endpoint, certificate_sha256: RECEIVED.certificate_sha256 });
+  assert.ok(!refused.ok);
+  assert.equal(refused.code, 'temporarily_unavailable');
+  assert.match(refused.text, /^暂时不可用：这里没有接到 Hub 的执行器登记，登记不了验证程序/);
+  assert.equal(without.store.getRaw('bed-x')!.inventory.gateway_endpoint, UNREGISTERED);
+  // An instance of its own, with no backing at all.
+  const alone = new AutomationPlatformStore();
+  const owner: CallerIdentity = { user_id: 'usr_synthetic', display_name: '合成成员', teams: [], is_admin: false };
+  assert.ok(alone.register(owner, { inventory: inventory('bed-x', UNREGISTERED) }).ok);
+  const none = await alone.programAsync(owner, { bed_id: 'bed-x', endpoint: RECEIVED.endpoint, certificate_sha256: RECEIVED.certificate_sha256 });
+  assert.ok(!none.ok);
+  assert.equal(none.code, 'temporarily_unavailable');
+  assert.match(none.text, /^暂时不可用：这里没有接到 Hub，登记不了验证程序/);
 });
