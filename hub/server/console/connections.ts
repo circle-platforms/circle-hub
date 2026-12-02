@@ -19,14 +19,10 @@ import { byId, shownVersion, teamWorkflowTitles } from './packs.ts';
 import { componentEndpointPath } from '../component-path.ts';
 import { componentRows } from './components-page.ts';
 import { packWarrant } from '../../dispatch/api.ts';
+import { adminConnectionTabs, CONNECTION_TABS, CONNECTION_TAB_LABEL, type ConnectionTab } from './connection-tabs.ts';
 import { componentsPath, executorDefinitionPath } from './routes.ts';
 
 export type Circle = ConnectedClient;
-
-/** The tabs of the connections page, in the order shown. */
-const CONNECTION_TABS = ['systems', 'packs', 'clients', 'environments'] as const;
-type ConnectionTab = typeof CONNECTION_TABS[number];
-const CONNECTION_TAB_LABEL: Record<ConnectionTab, string> = { systems: '业务系统', packs: uiLabelOf('pack_kind', 'system'), clients: '客户端', environments: '运行环境' };
 
 const DAY = 86_400_000;
 
@@ -382,7 +378,7 @@ export async function connectionsPage(ctx:PageContext):Promise<PageResult>{
  const counts:Partial<Record<ConnectionTab,number>>={systems:resources.length,packs:systemPacks.size,clients:circles.length,...(environmentsShown?{environments:readinessTargets.length}:{})};
  const memberTabs=([{href:href('/console/connections'),label:CONNECTION_TAB_LABEL.clients,count:counts.clients,current:tab==='clients'},{href:href('/console/connections',{tab:'environments'}),label:CONNECTION_TAB_LABEL.environments,count:counts.environments,current:tab==='environments'}] as const);
  const tabs=ctx.admin
-  ?liveModule('connections',['member.connected','system.added','system.status','environment.status'],segments('连接内容',[...CONNECTION_TABS.map(key=>({href:href('/console/connections',key==='systems'?{}:{tab:key}),label:CONNECTION_TAB_LABEL[key],count:counts[key],current:key===tab})),{href:componentsPath(),label:'组件',count:componentRows(ctx.deps).length,current:false}],'data-connection-tabs'))
+  ?liveModule('connections',['member.connected','system.added','system.status','environment.status'],adminConnectionTabs(tab,{...counts,components:componentRows(ctx.deps).length}))
   :liveModule('connections',['member.connected','environment.status'],segments('连接内容',[...memberTabs],'data-connection-tabs'));
  // The reads of the last day are worked out only where they show: the list of systems, or the pane of a selected one.
  const reads=tab==='systems'?await systemReads(ctx,resources.map(resource=>resource.id)):new Map<string,never>();

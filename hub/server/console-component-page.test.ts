@@ -103,6 +103,7 @@ describe('the page of components', () => {
     const page = await admin.get('/console/components');
     assert.equal(page.status, 200, page.body);
     assert.match(page.body, /<a class="ch-nav-item[^"]*" href="\/console\/connections" aria-current="page">/, 'its page stands in the connections');
+    assert.match(page.body, /<nav class="ch-seg" aria-label="连接内容" data-connection-tabs>.*<a href="\/console\/connections">业务系统<\/a>.*<a href="\/console\/components" aria-current="page">组件 <span class="ch-count">1<\/span><\/a><\/nav>/, 'the tabs of the connections are there, with the components the one shown');
     assert.match(page.body, /<nav class="ch-crumbs" aria-label="位置"><ol><li><a href="\/console\/connections">连接<\/a><\/li><li><a href="" aria-current="page">组件<\/a><\/li><\/ol><\/nav>/, 'under the way back to them');
     const box = boxOf(page.body, '合成组件甲');
     assert.match(box, /<code>demo-one<\/code>/);
