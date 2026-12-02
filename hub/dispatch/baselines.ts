@@ -79,6 +79,15 @@ export async function recordBaseline(this: RecordBaselineContext, by: Principal,
     });
   }
 
+/**
+ * Keeps what the dispatch gate read as the baseline of a probe (bed-lifecycle.ts decides when: the first dispatch to an environment a
+ * member registered), in the name of the member whose job it is. It asks for no administrator: what an administrator registers
+ * himself goes through recordBaseline and setBaseline.
+ */
+export async function adoptBaseline(this: BaselineContext, by: Principal, executor: string, probeId: string, text: string, reason: string, observed: readonly string[]): Promise<BedBaselineRecord> {
+    return keepBaseline(this, by, executor, probeId, text, reason, observed);
+  }
+
 export async function setBaseline(this: BaselineContext, by: Principal, executor: string, probeId: string, text: string, reason?: string | null): Promise<BedBaselineRecord> {
     await this.registry.admin(by);
     return keepBaseline(this, by, executor, probeId, text, reason, []);

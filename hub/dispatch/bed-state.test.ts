@@ -477,6 +477,59 @@ test('raw capture probe without registered baseline blocks dispatch with unregis
   assert.match(state.next_action ?? '', /raw_probe/);
 });
 
+test('the first dispatch to an environment a member registered keeps the state its devices are in as the baseline, in his name, and a later dispatch is held against it', async t => {
+  const rawProbe = {
+    id: 'raw_probe',
+    call: { tool: 'show_bed', arguments: { ticket: { $value: 'lease_id' }, item: 'raw' }, timeout_ms: 30000 },
+    output: '/output',
+    lead: ['show interfaces'],
+    trail: ['DEVICE#'],
+    cleanup: { actor: '合成管理员', command: 'synthetic-cleanup-probe' },
+  };
+  const clean = { output: 'show interfaces\nport1 192.0.2.1/24\nDEVICE#' }, dirty = { output: 'show interfaces\nport1 192.0.2.9/24\nDEVICE#' };
+  // Every reading of the first job sees the clean state; the second job finds another address on the port.
+  let state: typeof clean = clean;
+  const c = await setup({ extraTools: ['show_bed'], alter: (name, value) => name === 'show_bed' ? state : value });
+  t.after(() => c.close());
+  const stored = await c.kit.artifacts.ingest({
+    bytes: canonicalBytes({ id: 'synthetic-bed', devices: [1, 2].map(n => ({ interfaces: [{ address: `192.0.2.${n}/24` }] })), bed }),
+    mediaType: 'application/json',
+    origin: { upload: { session: 'synthetic' } },
+    author: { user: c.owner.id },
+    provenanceType: 'declared',
+    visibility: { readers: [c.owner.id], admins: true, packs: [], shareable: false },
+  });
+  c.detail.run.sources = c.detail.run.sources.map(s => s.slot === 'synthetic-manifest' ? { ...s, reference: `src:${stored.body.sha256}` } : s);
+  (c.detail.latest!.result.partitions.accepted[0].requirements[0].claims[0].statement.data as { bed: { manifest_sha256: string } }).bed.manifest_sha256 = stored.body.sha256;
+  c.effectDocument.effects[0].parameters.values.manifest_sha256 = [stored.body.sha256];
+  // The executor was made from a verification program for a member's environment: that is what its precheck context says.
+  await c.registry.update(c.admin, c.executor.id, {
+    ...c.executor.definition,
+    manifest_sha256: stored.body.sha256,
+    allowed_tools: [...c.executor.definition.allowed_tools, 'show_bed'],
+    bed_state: { bed: '/bed', items: [rawProbe] },
+    precheck_context: { ...c.executor.definition.precheck_context, bound_program: 'exe_0123456789abcdefghjkmnpqrs' },
+  });
+  await c.freezeExecutor();
+  assert.equal(await c.service.getBaseline(c.executor.id, 'raw_probe'), null, 'nobody registered a baseline');
+
+  const first = await c.service.dispatch(c.admin, c.run, c.executor.id);
+  assert.notEqual(first.outcome, 'not_dispatched', JSON.stringify(first));
+  const kept = await c.service.getBaseline(c.executor.id, 'raw_probe');
+  assert.ok(kept, 'the state the gate read is the baseline now');
+  assert.equal(kept.text, 'port1 192.0.2.1/24');
+  assert.equal(kept.recorded_by, c.detail.run.runner, 'in the name of the member whose job it is');
+  assert.equal(kept.reason, '成员登记的环境第一次上机验证：没有登记过基线，以派发前读到的设备状态为基线');
+
+  // Residue is caught from then on, like on an environment an administrator registered.
+  state = dirty;
+  await rotate(c, 'synthetic verified bytes for the second job');
+  const second = await c.service.dispatch(c.admin, c.run, c.executor.id);
+  assert.equal(second.outcome, 'not_dispatched');
+  assert.match([second.missing_fact, JSON.stringify(second.member_missing_facts ?? [])].join(' '), /与登记基线不一致|未恢复|配置或残留不符合/);
+  assert.equal((await c.service.getBaseline(c.executor.id, 'raw_probe'))?.text, 'port1 192.0.2.1/24', 'the baseline is not replaced by what a later job finds');
+});
+
 test('raw capture probe with baseline mismatch blocks dispatch, lists diff lines, and provides exits', async t => {
   const rawProbe = {
     id: 'raw_probe',
