@@ -8,14 +8,20 @@ import {specificationScope} from './specifications.ts';
 // - the newest build of each version line and name family on the main platform, released or not (a line under test may have
 //   no release yet: such a build has released_at null), and likewise the newest build of each version line, name family
 //   and platform of an opted-in page, released or not (a Beta build under test may have no release yet);
+// - the builds pinned by name (options.pinned, the pack variable FAMX_PINNED_BUILDS) on an opted-in page, released or not;
+// - the builds the Hub requires (options.required_builds: the build a run asked for on demand, and the bases that listed aliases
+//   rest on) on any read page of the lines asked for, mainline or opted-in, released or not, newest or not: an entry whose build
+//   name, or whose device display spelling (deviceSpelling), equals a required name exactly. A required name no read page lists
+//   is reported in the note and never guessed;
 // - the base of every listed alias, so that an FAMY name resolves to the build whose tree it uses.
 // A build with its own command tree (an FAMX name, or an FAMY name of the newest lines) is its own base and carries the
 // sources tree (and fixed_bugs when linked); an FAMY name without a tree is an alias of the build its "based on" chain ends
-// in and carries no sources. Options: include, exclude (globs over page names) and lines (set by the caller); case_index
-// and min_line (cases-sync.ts; product.json leaves case_index off): with case_index on, every build with its own tree also
-// lists its case documents (case_documents) and the agile tree they were located in (case_tree), read from
-// agile:tree:roots (fetched in round 1); while that tree is not read, unreadable or incomplete, the builds with their own
-// tree on min_line or later are not listed (they would list documents), the others are.
+// in and carries no sources. A listed build that is its own base also gets its device display spelling as a name-only alias.
+// Options: include, exclude (globs over page names) and lines (set by the caller); pinned and required_builds (exact build
+// names; the latter is set by the Hub); case_index and min_line (cases-sync.ts; product.json leaves case_index off): with
+// case_index on, every build with its own tree also lists its case documents (case_documents) and the agile tree they were
+// located in (case_tree), read from agile:tree:roots (fetched in round 1); while that tree is not read, unreadable or
+// incomplete, the builds with their own tree on min_line or later are not listed (they would list documents), the others are.
 import type { BuildInfo, SyncPlanInput, SyncPlanOutput } from '../../../../contracts/src/product.ts';
 import { hasCommandTree } from './builds.ts';
 import { CASE_TREE_ID } from './cases-rules.ts';
@@ -51,10 +57,10 @@ function newestFirst(a: Build, b: Build): number {
   return compareNullable(b.built, a.built) || compareDotted(b.number, a.number) || compareText(a.name, b.name);
 }
 
-function optionsOf(value: unknown): { include: string[]; exclude: string[]; mainline_page_words:string[]; lines: Set<string> | null; pinned: string[] } {
+function optionsOf(value: unknown): { include: string[]; exclude: string[]; mainline_page_words:string[]; lines: Set<string> | null; pinned: string[]; required: string[] } {
   const options = isRecord(value) ? value : {};
   const lines = Array.isArray(options.lines) ? new Set(asStrings(options.lines).map(lineKey)) : null;
-  return { include: asStrings(options.include), exclude: asStrings(options.exclude), mainline_page_words:asStrings(options.mainline_page_words), lines, pinned: asStrings(options.pinned) };
+  return { include: asStrings(options.include), exclude: asStrings(options.exclude), mainline_page_words:asStrings(options.mainline_page_words), lines, pinned: asStrings(options.pinned), required: asStrings(options.required_builds) };
 }
 
 export function planBuilds(input: SyncPlanInput): SyncPlanOutput {
@@ -160,6 +166,21 @@ export function planBuilds(input: SyncPlanInput): SyncPlanOutput {
         if (pageOf.get(build.name)?.kind === 'mainline') continue;
         chosen.set(build.name, build);
         pinnedFound.add(build.name);
+      }
+    }
+    // Builds the Hub requires (the reserved plan option required_builds: the build a run asked for on demand, and the bases that listed
+    // aliases rest on): on any read page, mainline or opted-in, an entry of the lines asked for whose build name or whose device display
+    // spelling equals a member exactly (no transformation of any kind, not even case folding) is chosen as a build of its own tree,
+    // released or not, newest or not. Chosen here, before the bases are resolved, it gets its sources, its base and its device spelling
+    // as an alias like any other chosen build. A required name the read pages do not list is reported in the note, never guessed.
+    const requiredSet = new Set(options.required);
+    const requiredListed = new Set<string>();
+    if (requiredSet.size > 0) {
+      for (const build of ofProduct) {
+        const named = [build.name, deviceSpelling(build.name)].filter((name) => requiredSet.has(name));
+        if (named.length === 0) continue;
+        for (const name of named) requiredListed.add(name);
+        if (onLines(build)) chosen.set(build.name, build);
       }
     }
     // The base of every chosen alias.
@@ -278,6 +299,10 @@ export function planBuilds(input: SyncPlanInput): SyncPlanOutput {
     if (pinnedSet.size > 0) {
       const absent = options.pinned.filter((name) => !pinnedFound.has(name) && !chosen.has(name));
       if (absent.length > 0) summary.push(absent.map((name) => `点名的构建 ${name} 在选入页里没有`).join('；'));
+    }
+    if (requiredSet.size > 0) {
+      const absent = [...requiredSet].filter((name) => !requiredListed.has(name));
+      if (absent.length > 0) summary.push(`Hub 要求列出的构建 ${absent.slice(0, 5).join('、')}${absent.length > 5 ? ' 等' : ''} 在已读到的页面里没有`);
     }
     if (options.lines !== null) summary.push(`只列版本线 ${[...options.lines].join('、')}`);
     if (notes.length > 0) summary.push(notes.slice(0, 3).join('；'));
