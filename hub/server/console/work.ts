@@ -123,16 +123,20 @@ export function currentRuns(works: readonly Work[]): Set<string> {
 }
 
 /**
- * What a piece of work still owes: its undecided requirements and the kinds of request waiting on its current runs (the
- * groups of requests.ts, each counted once however many of the runs put it). `elsewhere` says that some of it lies on a
- * run other than the one the work speaks by, so a row that opens that run alone would not show it.
+ * What a piece of work still owes: its undecided requirements, which follow the items (those of the current runs), and the
+ * kinds of request waiting on any run of it (the groups of requests.ts, each counted once however many of the runs put it).
+ * A request waits until the engine closes it, whichever run later handed in over the same items: the engine answers only
+ * the continuation requests of the run a revision names as its predecessor and leaves the others open, even on a run that
+ * was superseded (hub/runs/engine/README.md, Supersession). The page reads the waiting requests of every run it holds and
+ * leaves it to the engine to say which are closed. `elsewhere` says that some of what is owed lies on a run other than the
+ * one the work speaks by, so a row that opens that run alone would not show it.
  */
 export function owedOf(work: Work, groups: readonly RequestGroup[]): { pending: number; requests: number; elsewhere: boolean } {
-  const lead = work.lead.run.run, runs = new Set(work.current.map((task) => task.run.run));
+  const lead = work.lead.run.run, runs = new Set(work.rounds.map((task) => task.run.run));
   const waiting = groups.filter((group) => group.runs.some((run) => runs.has(run)));
   return {
     pending: work.pending,
     requests: waiting.length,
-    elsewhere: work.current.some((task) => task !== work.lead && task.pending > 0) || waiting.some((group) => !group.runs.includes(lead)),
+    elsewhere: work.current.some((task) => task !== work.lead && task.pending > 0) || waiting.some((group) => group.runs.some((run) => run !== lead && runs.has(run))),
   };
 }

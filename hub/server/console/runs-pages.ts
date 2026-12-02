@@ -14,7 +14,7 @@ import { INTERFACE_LABELS, NOT_APPLICABLE, cellText, statusText, claimFields, co
 import { countsLine, countsText } from '../text.ts';
 import { code, definitions, emptyBlock, html, href, link, liveModule, page, pageLayout, pre, section, table, type Html } from './html.ts';
 import { pendingCount, phaseOf, dispositionOf, taskChip } from './status.ts';
-import { TASK_RULE, currentRuns, owedOf, worksOf } from './work.ts';
+import { TASK_RULE, owedOf, worksOf } from './work.ts';
 import { runStatistics } from '../../runs/api.ts';
 import { loadTasks, packIdOf, packTitles, resultCell, runLink, taskTitle, taskWaterfall, toolCell, waitingRequests } from './tasks.ts';
 import { box, chip, pills, when } from './ui.ts';
@@ -68,20 +68,21 @@ function taskTabs(current: 'tasks' | 'runs' | 'requests', pack: string | undefin
 }
 
 /**
- * The tasks, one row each (work.ts), and the requests of the runs each task counts: the same reading as the overview, so
- * the two pages give the same figures. A row opens the run the task speaks by; what it owes on another run links to the
- * list of the task's runs, where every figure stands on the run that has it. Every run keeps its own row under 全部运行.
+ * The tasks, one row each (work.ts), and the requests still waiting on any run of them. A row opens the run the task speaks
+ * by; what it owes on another run links to the list of the task's runs, where every figure stands on the run that has it.
+ * Every run keeps its own row under 全部运行.
  */
 async function tasksView(ctx: PageContext, view: 'tasks' | 'requests'): Promise<PageResult> {
   const listing = await ctx.deps.runs.listRuns(ctx.principal, { limit: TASK_WINDOW, cursor: null, requests: false });
   const [tasks, titles] = await Promise.all([loadTasks(ctx, listing.items), packTitles(ctx)]);
-  const works = worksOf(tasks), current = currentRuns(works);
-  const requests = await waitingRequests(ctx, tasks.filter((task) => current.has(task.run.run)));
+  const works = worksOf(tasks);
+  // A request waits until the engine closes it, whichever run handed in since: every run read is asked, not only those the items count by.
+  const requests = await waitingRequests(ctx, tasks);
   const asked = groupRequests(requests, (ctx.deps.now?.() ?? new Date()).getTime());
   const tabs = taskTabs(view, undefined, { tasks: works.length, requests: asked.length });
   const chrome = ctx.chrome('任务', { active: 'tasks', hint: TASKS_HINT });
   if (view === 'requests') {
-    const waitingList = requests.length === 0 ? box(null, emptyBlock({ title: `没有${uiLabelOf('request_status', 'waiting')}的请求`, text: '各任务当前计入的运行下发的请求都已回应或已作废。' })) : await awaitingRequests(ctx, requests, true);
+    const waitingList = requests.length === 0 ? box(null, emptyBlock({ title: `没有${uiLabelOf('request_status', 'waiting')}的请求`, text: '读到的各次运行下发的请求都已回应或已作废。' })) : await awaitingRequests(ctx, requests, true);
     return { status: 200, body: page(chrome, pageLayout(html`${tabs}${liveModule('task-requests', ['request.updated'], waitingList)}`, { inspector: null })) };
   }
   const rows = await Promise.all(works.map(async (work) => {

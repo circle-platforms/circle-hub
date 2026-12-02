@@ -12,12 +12,13 @@ import { runsPage } from './console/runs-pages.ts';
 const NOW = new Date('2026-11-04T08:00:00.000Z');
 const id = (n: number): string => `run_${String(n).padStart(26, '0')}`;
 const stat = (phase: RunStatistics['phase'], disposition?: RunStatistics['disposition'], pending = 0): RunStatistics => ({ phase, ...(disposition ? { disposition } : {}), summary: { verdict: 'pass', counts: { none: 0, pass: 1, inconc: 0, fail: 0, error: 0 }, confirmed: true, unconfirmed_judgments: 0 }, pending, checks: [], blockers: [] });
-interface Round { items: string[]; statistics: RunStatistics; requests?: string[] }
+interface Round { items: string[]; statistics: RunStatistics; requests?: string[]; /** Requests the engine closed (answered), which a listing of the waiting ones leaves out. */ closed?: string[]; /** The index of the round this one names as its predecessor. */ predecessor?: number }
 
 /** The runs of one member with one workflow on one subject, the first the newest, and the pages a reader opens on them. */
 function hub(rounds: readonly Round[]) {
-  const runs = rounds.map((round, n) => ({ ...runRecord, run: id(n), started_at: new Date(NOW.getTime() - n * 3_600_000).toISOString(), items: round.items.map((item) => ({ ...runRecord.items[0], id: item })) }));
-  const requests = rounds.flatMap((round, n) => (round.requests ?? []).map((missing, at) => ({ record: `${n}${at}`.padStart(64, '0'), run: id(n), kind: 'clarification', audience: runRecord.runner, due: '2026-11-05T00:00:00.000Z', missing, next_action: '合成后续处理', source: 'e'.repeat(64), code: 'awaiting_step', answered_by: null })));
+  const runs = rounds.map((round, n) => ({ ...runRecord, run: id(n), started_at: new Date(NOW.getTime() - n * 3_600_000).toISOString(), items: round.items.map((item) => ({ ...runRecord.items[0], id: item })), ...(round.predecessor === undefined ? {} : { predecessor: id(round.predecessor) }) }));
+  const request = (n: number, at: number, missing: string, answered_by: string | null) => ({ record: `${n}${at}`.padStart(64, '0'), run: id(n), kind: 'clarification', audience: runRecord.runner, due: '2026-11-05T00:00:00.000Z', missing, next_action: '合成后续处理', source: 'e'.repeat(64), code: 'awaiting_step', answered_by });
+  const requests = rounds.flatMap((round, n) => [...(round.requests ?? []).map((missing, at) => request(n, at, missing, null)), ...(round.closed ?? []).map((missing, at) => request(n, 10 + at, missing, 'c'.repeat(64)))]);
   const asked: string[][] = [];
   const deps = {
     now: () => NOW,
@@ -30,7 +31,7 @@ function hub(rounds: readonly Round[]) {
       listRuns: async () => ({ items: runs, next: null }),
       getRun: async () => null,
       getRunStatisticsBatch: async (_by: unknown, wanted: readonly string[]) => new Map(wanted.map((run) => [run, rounds[runs.findIndex((row) => row.run === run)].statistics])),
-      listWaitingRequestsForRuns: async (_by: unknown, wanted: readonly string[]) => { asked.push([...wanted]); return requests.filter((row) => wanted.includes(row.run)); },
+      listWaitingRequestsForRuns: async (_by: unknown, wanted: readonly string[]) => { asked.push([...wanted]); return requests.filter((row) => wanted.includes(row.run) && row.answered_by === null); },
     },
   };
   const ctx = (path: string): PageContext => ({ deps: deps as unknown as ServerDeps, principal: { id: runRecord.runner, name: '合成用户', role: 'user' }, admin: false, url: new URL(path, 'http://127.0.0.1'), userName: async () => '合成用户', chrome: (title: string, extra?: object) => ({ title, ...extra, user: { name: '合成用户', role: '成员', admin: false }, csrf: null }) }) as PageContext;
@@ -117,6 +118,79 @@ test('once the re-run hands in, its result stands and the earlier run counts no 
   const row = rowOf((await pages.tasks()).body);
   assert.match(row, /<td>0 \/ 2<\/td>/);
   assert.match(row, /未完成/);
-  assert.doesNotMatch(row, /项未决|项请求/, 'what the earlier result owed is history');
-  assert.deepEqual(pages.asked.at(-1), [id(0)]);
+  assert.doesNotMatch(row, /项未决/, 'the undecided requirements of the earlier result are history');
+  // A request the first run issued waits until the engine closes it: the second result does not.
+  assert.match(row, /1 项请求等待回应中/);
+  assert.deepEqual(pages.asked.at(-1), [id(0), id(1)]);
+});
+
+test('a request still waiting on an earlier run stays on the task after a later run that names no predecessor hands in over the same items', async () => {
+  const pages = hub([
+    { items: ['a', 'b'], statistics: stat('completed', 'accepted') },
+    { items: ['a', 'b'], statistics: stat('completed', 'accepted', 2), requests: ['合成待回应事项'] },
+  ]);
+  const list = await pages.tasks(), row = rowOf(list.body), runs = `/console/runs?task=${id(0)}`;
+  assert.match(list.body, /1 个任务，共运行 2 次/);
+  assert.match(row, /<td>2 \/ 2<\/td>/, 'the items count by the second run, which handed in');
+  assert.doesNotMatch(row, /项未决/, 'the undecided requirements of the first run are history: the second result stands for its items');
+  assert.match(row, /1 项请求等待回应中/, 'the engine does not close what the first run asked, and the second run does not name it');
+  assert.ok(row.includes(`<a href="${runs}" title="在之前的运行中">`), 'the figure leads to the runs of the task, where the request stands on the run it waits on');
+  assert.deepEqual(pages.asked.at(-1), [id(0), id(1)], 'the requests of every run read are asked for, not only of those that count the items');
+
+  // The tab of requests lists it, linked to the run it waits on.
+  const waiting = await pages.tasks('?view=requests');
+  assert.match(waiting.body, /合成待回应事项/);
+  assert.doesNotMatch(waiting.body, /没有等待回应中的请求/);
+  assert.match(waiting.body, new RegExp(`<a href="/console/runs/${id(1)}" aria-describedby="request-kind-0">查看任务</a>`));
+
+  // The overview counts it and its row leads to the runs of the task.
+  const overview = await pages.overview();
+  assert.deepEqual([tile(overview, '已交付条目'), tile(overview, '未决项'), tile(overview, '等待回应中的请求')], ['2', '0', '1']);
+  const attention = overview.slice(overview.indexOf('data-overview-tasks'), overview.indexOf('data-overview-side'));
+  assert.ok(attention.includes(`<a class="ch-row" href="${runs}">`), 'the row of a task that waits for someone is the first and leads to the runs');
+  assert.match(attention, /1 项请求等待回应中/);
+
+  // The runs of the task say which run each request waits on.
+  const page = await pages.tasks('?task=' + id(0));
+  const rows = [...rowOf(page.body).matchAll(/<tr data-row-href="\/console\/runs\/(run_\d+)">(.*?)<\/tr>/gs)].map((match) => [match[1], match[2]]);
+  assert.deepEqual(rows.map(([run]) => run), [id(0), id(1)]);
+  assert.doesNotMatch(rows[0][1], /项请求/);
+  assert.match(rows[1][1], /1 项请求等待回应中/);
+});
+
+test('what the engine closed when a run names the earlier one as its predecessor leaves the task, and what it leaves open stays', async () => {
+  // The engine answers a continuation request (a disposition to run again) with the revision that names the run; its other
+  // requests wait on, and keep the run open (hub/runs/engine/README.md, requests.test.ts).
+  const pages = hub([
+    { items: ['a'], statistics: stat('completed', 'accepted'), predecessor: 1 },
+    { items: ['a'], statistics: stat('completed', 'accepted', 1), requests: ['合成仍待回应事项'], closed: ['合成已由续跑回应事项'] },
+  ]);
+  const waiting = await pages.tasks('?view=requests');
+  assert.match(waiting.body, /合成仍待回应事项/, 'a request on the run the revision names, which the engine did not close');
+  assert.doesNotMatch(waiting.body, /合成已由续跑回应事项/, 'one the engine closed is no longer waiting');
+  assert.match(rowOf((await pages.tasks()).body), /1 项请求等待回应中/);
+  assert.equal(tile(await pages.overview(), '等待回应中的请求'), '1');
+  // With nothing left open the task owes nothing.
+  const quiet = hub([{ items: ['a'], statistics: stat('completed', 'accepted'), predecessor: 1 }, { items: ['a'], statistics: stat('completed', 'accepted'), closed: ['合成已由续跑回应事项'] }]);
+  assert.doesNotMatch(rowOf((await quiet.tasks()).body), /项请求/);
+  assert.match((await quiet.tasks('?view=requests')).body, /没有等待回应中的请求/);
+  assert.equal(tile(await quiet.overview(), '等待回应中的请求'), '0');
+});
+
+test('a kind of request that waits on several runs of a task links each of them, the first few by name', async () => {
+  const two = hub([
+    { items: ['a'], statistics: stat('completed', 'accepted'), requests: ['合成待回应事项'] },
+    { items: ['a'], statistics: stat('completed', 'accepted'), requests: ['合成待回应事项'] },
+  ]);
+  const waiting = (await two.tasks('?view=requests')).body;
+  assert.match(waiting, /2 个任务/);
+  for (const [at, run] of [id(0), id(1)].entries()) assert.ok(waiting.includes(`<a href="/console/runs/${run}" aria-describedby="request-kind-0">第 ${at + 1} 个</a>`), run);
+  // Many runs: the first few are named and the rest counted.
+  const many = hub(Array.from({ length: 5 }, () => ({ items: ['a'], statistics: stat('completed', 'accepted'), requests: ['合成待回应事项'] })));
+  const crowded = (await many.tasks('?view=requests')).body;
+  assert.match(crowded, /5 个任务：.*第 3 个<\/a> 等/);
+  assert.doesNotMatch(crowded, /第 4 个/);
+  // One run keeps its one link.
+  const one = hub([{ items: ['a'], statistics: stat('completed', 'accepted'), requests: ['合成待回应事项'] }]);
+  assert.ok((await one.tasks('?view=requests')).body.includes(`<a href="/console/runs/${id(0)}" aria-describedby="request-kind-0">查看任务</a>`));
 });
