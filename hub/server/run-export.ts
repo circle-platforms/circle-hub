@@ -6,7 +6,7 @@ import { RunId } from '../../contracts/src/common.ts';
 import { RUN_HISTORY_MAX_RUNS } from '../../contracts/src/run.ts';
 import { canonicalBytes, sha256Hex, type CallLogInput, type Principal } from '../records/api.ts';
 import type { ServerDeps } from './api.ts';
-import { authenticateAccessOnly, CONSOLE_SESSION_REFUSED } from './access-auth.ts';
+import { ACCEPT_MODEL_TOKEN, authenticateAccessOnly, CONSOLE_SESSION_REFUSED } from './access-auth.ts';
 import { finishConditionalResponse, ifNoneMatchHit } from './http.ts';
 import { digestHeader } from './local-tools.ts';
 import { newTraceId } from './trace.ts';
@@ -78,7 +78,8 @@ export async function handleRunExport(request: IncomingMessage, response: Server
   const headers: Record<string, string> = { 'content-type': 'text/plain; charset=utf-8' };
   request.resume();
   try {
-    const access = await authenticateAccessOnly(deps.records.principals, typeof request.headers.authorization === 'string' ? request.headers.authorization : null);
+    // The local tools of a run read it back from here with the token a start_run answer hands the model (R01 R[16]).
+    const access = await authenticateAccessOnly(deps.records.principals, typeof request.headers.authorization === 'string' ? request.headers.authorization : null, ACCEPT_MODEL_TOKEN);
     if (!access.ok) {
       if (access.reason === 'console_session') { status = 403; bytes = CONSOLE_REFUSED; note = '控制台会话令牌'; }
       else { status = 401; bytes = UNAUTHENTICATED; note = '令牌不可用'; headers['www-authenticate'] = 'Bearer realm="circle-hub"'; }

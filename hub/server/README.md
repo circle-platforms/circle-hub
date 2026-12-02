@@ -171,6 +171,19 @@ token,revoke}`; `/console/**`; anything else 404. Responses carry `nosniff`,
 `no-referrer`: under `no-referrer` a browser sends `Origin: null` with every form POST (Fetch, "append a request Origin
 header"), so nobody could sign in to the console; requests to other origins still get no referrer.
 
+**The token a start_run answer hands the model** (`client_token`, R01 R[16]) is the member's own for twelve hours and is taken only
+where the model acts as the member or fetches what its tools need: `POST /mcp` (and its resource stream), `POST /components/<id>/mcp`,
+`/local-tools` and `/run-export`. Every other route that takes an access token refuses it the way it refuses a console session's token,
+before any body is read and before any effect: the interfaces of the member himself (`/api/bot/v1` with its files, sessions, shares and
+saved secrets) with 403 `BOT_CLIENT_FORBIDDEN`, and the personal sync API (`/api/sync/v1/**`) with its 401 `SOURCE_UNAVAILABLE` and the
+same sentence as `detail`: "无权限：发给模型的短期令牌只用于一次运行的工具和本地工具，不能用于此入口。请使用成员自己的访问令牌。" (`MODEL_TOKEN_REFUSED`);
+the console takes console sessions only. The rule has one place, `authenticateAccessOnly` in `access-auth.ts`: it answers `model_token`
+unless the call passes `ACCEPT_MODEL_TOKEN`, which the four routes above do and nothing else does, so a route added later refuses the token
+until somebody decides otherwise there. `model-token-routes.test.ts` lists the routes from the code's own tables, checks both answers for
+each, and fails for a file of this package that authenticates an access token and is not listed. Not a route, and left as it was: the
+`circle-hub` commands on the Hub's own machine check the token they are given (`CIRCLE_HUB_TOKEN`) with `principals.authenticate`, which
+takes any live token, a model token included; they need the database and the data root, which a client on another machine does not have.
+
 **Body budget.** Each `/mcp` body may be as large as `limits.maxRequestBytes`; over all requests the process holds at most
 `AppOptions.maxInflightBodyBytes` (default four times the request cap) of request bodies, from reading until the request is
 answered. A declared body that does not fit, or a chunked one that stops fitting, is answered 503 with `Retry-After: 5`

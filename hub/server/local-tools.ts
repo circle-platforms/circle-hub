@@ -6,7 +6,7 @@ import { PackManifest, packPathProblem } from '../../contracts/src/pack.ts';
 import { canonicalBytes, sha256Hex, type CallLogInput, type Principal } from '../records/api.ts';
 import { parsePackRef } from '../runs/api.ts';
 import type { ServerDeps } from './api.ts';
-import { authenticateAccessOnly, CONSOLE_SESSION_REFUSED } from './access-auth.ts';
+import { ACCEPT_MODEL_TOKEN, authenticateAccessOnly, CONSOLE_SESSION_REFUSED } from './access-auth.ts';
 import { packTarGz } from './archive.ts';
 import { finishConditionalResponse, ifNoneMatchHit, wantsGzipBundle } from './http.ts';
 import { absentPackRefusal, unassignedPackRefusal, uninstalledPackRefusal, withdrawnPackRefusal } from './pack-words.ts';
@@ -101,7 +101,8 @@ export async function handleLocalTools(request: IncomingMessage, response: Serve
   const headers: Record<string, string> = { 'content-type': 'text/plain; charset=utf-8' };
   request.resume();
   try {
-    const access = await authenticateAccessOnly(deps.records.principals, typeof request.headers.authorization === 'string' ? request.headers.authorization : null);
+    // The token a start_run answer hands the model is for exactly this download (R01 R[16]).
+    const access = await authenticateAccessOnly(deps.records.principals, typeof request.headers.authorization === 'string' ? request.headers.authorization : null, ACCEPT_MODEL_TOKEN);
     if (!access.ok) {
       if (access.reason === 'console_session') { status = 403; bytes = CONSOLE_REFUSED; note = '控制台会话令牌'; }
       else { status = 401; bytes = UNAUTHENTICATED; note = '令牌不可用'; headers['www-authenticate'] = 'Bearer realm="circle-hub"'; }
