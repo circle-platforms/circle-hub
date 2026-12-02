@@ -1,7 +1,9 @@
-// One piece of work as a reader sees it: the runs one member started with one workflow on the same items of the same
-// subject. This is worked out when a page is read, from the runs and statistics the page already holds, and nothing is
-// written to any run. Runs that share no item, or work on another subject, are separate pieces of work, so two mind maps
-// compiled with one workflow stay apart even when both number their items alike.
+// One piece of work as a reader sees it: the runs one member started with one workflow, on the same items, with the same
+// inputs and the same start parameters. This is worked out when a page is read, from the runs and statistics the page already
+// holds, and nothing is written to any run. Runs that share no item, or were given other inputs, or were asked to do something
+// else with them, are separate pieces of work, so two mind maps compiled with one workflow stay apart even when both number
+// their items alike, and so do a search and a booking against one inventory.
+import type { SourceBinding } from '../../../contracts/src/run.ts';
 import { canonicalize } from '../../records/api.ts';
 import { subjectIdentities } from '../../runs/api.ts';
 import type { RequestGroup } from './requests.ts';
@@ -31,7 +33,7 @@ export interface Work {
 }
 
 /** How runs become tasks and what a task's figures count, in the words every page that lists tasks says it with. */
-export const TASK_RULE = '同一成员用同一工作流对同一来源的同一批条目多次运行，算一个任务；每个条目按最新一次交回结果的运行计，已放弃或尚未提交的运行不改变已有的结果';
+export const TASK_RULE = '同一成员用同一工作流，以同样的输入和启动参数对同一批条目多次运行，算一个任务；每个条目按已读到的运行里开始得最晚、且提交了结果的那次运行计，已放弃或尚未提交的运行不改变已有的结果';
 
 const startedAt = (task: TaskRow): number => Date.parse(task.run.started_at);
 const delivered = (task: TaskRow): boolean => task.statistics?.phase === 'completed' && task.statistics.disposition === 'accepted';
@@ -39,30 +41,45 @@ const delivered = (task: TaskRow): boolean => task.statistics?.phase === 'comple
 const handedIn = (task: TaskRow): boolean => task.phase === 'completed' || task.phase === 'held';
 const notAbandoned = (task: TaskRow): boolean => task.phase !== 'abandoned';
 
+const compare = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
 /**
- * What a run works on: the sources bound as its subject (an external object whatever its revision, or the uploaded bytes),
- * and for a run that binds none the parameters it was started with. An item id is unique within one run only, so the same
- * id under another subject is another item.
+ * What a run was asked to do, and with what: the identity of every source it binds as an input, whatever role the workflow
+ * gives the slot (the document judged, the declaration reviewed, the inventory a booking reads), and the parameters it was
+ * started with, which are only those the workflow declares. An item id is unique within one run only, so the same id over
+ * another input is another item, and the same input asked another way (a search, a booking) is another piece of work.
+ *
+ * An input is named as a subject is named everywhere (subjectIdentities of the runs package: an external object whatever its
+ * revision, uploaded bytes by their reference). That function reads the sources whose role is subject, so each input is handed
+ * to it as one, slot by slot. A source the pack bound itself (an expected source) carries no slot and is not an input.
  */
-function subjectOf(run: TaskRow['run']): string {
-  const subjects = subjectIdentities(run);
-  return subjects.length ? JSON.stringify(subjects) : canonicalize(run.parameters ?? {});
+function askedOf(run: TaskRow['run']): string {
+  const slots = new Map<string, SourceBinding[]>();
+  for (const source of run.sources ?? []) {
+    if (source.slot === undefined && source.role !== 'subject') continue;
+    const slot = source.slot ?? '', held = slots.get(slot);
+    if (held) held.push(source); else slots.set(slot, [source]);
+  }
+  const inputs = [...slots].map(([slot, sources]) => [slot, subjectIdentities({ sources: sources.map((source) => ({ ...source, role: 'subject' as const })) })] as const).sort(([a], [b]) => compare(a, b));
+  // An input bound after the start is the run it reads again at every evaluation: the run names it, not a record.
+  const late = (run.late_inputs ?? []).map((row) => [row.slot, row.run] as const).sort(([a], [b]) => compare(a, b));
+  return canonicalize({ inputs, late, parameters: run.parameters ?? {} });
 }
 
 /** The pieces of work among these runs, the one with the newest run first. */
 export function worksOf(tasks: readonly TaskRow[]): Work[] {
   const ordered = [...tasks].sort((a, b) => startedAt(b) - startedAt(a));
-  // Runs of one member and one workflow that share an item of one subject are one piece of work (union by item).
+  // Runs of one member and one workflow that share an item, asked the same of the same inputs, are one piece of work (union by item).
   const parent = ordered.map((_, index) => index);
   const find = (index: number): number => { while (parent[index] !== index) { parent[index] = parent[parent[index]]; index = parent[index]; } return index; };
   const owners = ordered.map(({ run }) => JSON.stringify([run.runner ?? 'host:' + run.host, run.pack_space ?? 'team', packIdOf(run.pack)]));
   const holder = new Map<string, number>(), at = new Map<string, number>();
   ordered.forEach((task, index) => {
-    const run = task.run, subject = subjectOf(run);
+    const run = task.run, asked = askedOf(run);
     at.set(run.run, index);
     // A run without items stands for itself: nothing says it repeats another.
     for (const item of run.items) {
-      const key = JSON.stringify([owners[index], subject, item.id]), first = holder.get(key);
+      const key = JSON.stringify([owners[index], asked, item.id]), first = holder.get(key);
       if (first === undefined) holder.set(key, index); else parent[find(index)] = find(first);
     }
   });
