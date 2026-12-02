@@ -4,7 +4,7 @@ import { Ground } from '../../../contracts/src/reference.ts';
 import type { RunRecord } from '../../../contracts/src/run.ts';
 import { ValidationResult } from '../../../contracts/src/validation.ts';
 import { verifiedBodyDigest } from '../../records/api.ts';
-import { parseReference } from '../../refs/api.ts';
+import { ReferenceSyntaxError, parseReference } from '../../refs/api.ts';
 
 /**
  * What a stored record names as grounds depends on its content alone, and its digest stands for that content: the store
@@ -25,6 +25,14 @@ function remembered(key:string|undefined,compute:()=>string[]):string[]{
 }
 /** Drops what is kept, for a test that counts the work. */
 export function forgetExtractedGrounds():void{extracted.clear();}
+
+/**
+ * Whether the reference parser takes a string the contract took for a ground. The contract's pattern admits more than the
+ * parser does (an escape where none is needed): a string the parser refuses cites nothing.
+ */
+export function groundParses(reference:string):boolean{
+  try{parseReference(reference);return true;}catch(error){if(!(error instanceof ReferenceSyntaxError))throw error;return false;}
+}
 
 export function groundsOf(value:unknown):string[]{
   // Only one verified body is kept: a list of values is walked as one, in the order it always was.
