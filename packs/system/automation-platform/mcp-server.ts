@@ -9,7 +9,15 @@ import { z } from 'zod';
 import { KNOWLEDGE_GRANT_ACTION, KnowledgeGrantActionSchema } from '../../../contracts/generated/vocabulary.ts';
 import type { UpgradeExecutorHooks, VersionServerClient } from '../version-server/api.ts';
 import { AutomationPlatformStore, type PlatformToolResult, type PrecheckProbeInput, type RecheckProbeSnapshot } from './store.ts';
+import { argumentRefusal, publishedSchema } from './argument-problems.ts';
 import { AutomationBedInventorySchema, CallerIdentitySchema, CaseRequirementSpecSchema, MatchNeedInputSchema, type CallerIdentity } from './types.ts';
+
+// What a call is parsed with is what tools/list shows: a model that is told only `object` can only guess.
+const INVENTORY_SCHEMA = publishedSchema(AutomationBedInventorySchema);
+const NEED_SCHEMA = publishedSchema(MatchNeedInputSchema);
+/** bed/acquire parses the list by itself; bed/match parses it as the field of the need, where it has a bound. */
+const CASE_REQUIREMENTS_SCHEMA = publishedSchema(z.array(CaseRequirementSpecSchema));
+const MATCH_CASE_REQUIREMENTS_SCHEMA = publishedSchema(MatchNeedInputSchema.shape.case_requirements.unwrap());
 
 const READ_ANNOTATIONS = {
   readOnlyHint: true,
@@ -50,21 +58,22 @@ export const AUTOMATION_PLATFORM_TOOL_DEFINITIONS = [
       type: 'object',
       additionalProperties: false,
       properties: {
-        need: { type: 'object' },
-        case_requirements: { type: 'array', items: { type: 'object' } },
+        need: NEED_SCHEMA,
+        case_requirements: MATCH_CASE_REQUIREMENTS_SCHEMA,
       },
     },
     annotations: { ...READ_ANNOTATIONS },
   },
   {
     name: 'bed/register',
-    description: 'Register an onboarded automation bed inventory after foreign activity scan and user confirmation (11-2/11-4).',
+    description:
+      'Register an environment (a jump host and the devices behind it) in the caller\'s name, after the foreign activity scan and the user\'s confirmation (11-2/11-4). `inventory` is written by the caller from what was read of the environment, in the shape its schema gives: every field of it is named there. An environment that already has an owner is not registered again under the same name; a new environment takes a name of its own.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
       required: ['inventory'],
       properties: {
-        inventory: { type: 'object' },
+        inventory: INVENTORY_SCHEMA,
         rules_identity_sha256: { type: 'string' },
         foreign_activity: { type: 'array', items: { type: 'string' } },
         foreign_activity_confirmed: { type: 'boolean' },
@@ -102,8 +111,8 @@ export const AUTOMATION_PLATFORM_TOOL_DEFINITIONS = [
       properties: {
         bed_id: { type: 'string' },
         booking_id: { type: 'string' },
-        need: { type: 'object' },
-        case_requirements: { type: 'array', items: { type: 'object' } },
+        need: NEED_SCHEMA,
+        case_requirements: CASE_REQUIREMENTS_SCHEMA,
         allow_partial_cases: { type: 'boolean' },
       },
     },
@@ -343,17 +352,18 @@ export function createAutomationPlatformMcpServer(deps: AutomationServerDeps, in
               ? { case_requirements: args.case_requirements }
               : undefined;
         const needParsed = rawNeed === undefined ? { success: true as const, data: {} } : MatchNeedInputSchema.safeParse(rawNeed);
-        if (!needParsed.success) return mcpReply({ ok: false, code: 'invalid_parameters', text: '参数无效：bed/match 的 need 形状不合要求。请核对设备、许可或用例条件后重试。' });
+        // Without `need` the parsed value is { case_requirements }: its problems are named from the arguments' own root.
+        if (!needParsed.success) return mcpReply(args.need !== undefined ? argumentRefusal('need', needParsed.error, rawNeed) : argumentRefusal('', needParsed.error, rawNeed));
         const combined = args.need !== undefined && args.case_requirements !== undefined
           ? MatchNeedInputSchema.safeParse({ ...(needParsed.data), case_requirements: args.case_requirements })
           : needParsed;
-        if (!combined.success) return mcpReply({ ok: false, code: 'invalid_parameters', text: '参数无效：case_requirements 形状不合要求。请核对用例能力列表后重试。' });
+        if (!combined.success) return mcpReply(argumentRefusal('', combined.error, { case_requirements: args.case_requirements }));
         return mcpReply(deps.store.match(caller, combined.data));
       }
 
       if (name === 'bed/register') {
         const inv = AutomationBedInventorySchema.safeParse(args.inventory);
-        if (!inv.success) return mcpReply({ ok: false, code: 'invalid_parameters', text: '参数无效：inventory 不符合 automation-bed-inventory@1。请补齐设备与能力清单后重试。' });
+        if (!inv.success) return mcpReply(argumentRefusal('inventory', inv.error, args.inventory));
         return mcpReply(
           await deps.store.registerAsync(caller, {
             inventory: inv.data,
@@ -380,9 +390,9 @@ export function createAutomationPlatformMcpServer(deps: AutomationServerDeps, in
       if (name === 'bed/acquire') {
         if (typeof args.bed_id !== 'string' || args.bed_id === '') return mcpReply({ ok: false, code: 'invalid_parameters', text: '参数无效：bed/acquire 需要指定 bed_id。请选择要预订的环境后重试。' });
         const needParsed = args.need === undefined ? undefined : MatchNeedInputSchema.safeParse(args.need);
-        if (needParsed && !needParsed.success) return mcpReply({ ok: false, code: 'invalid_parameters', text: '参数无效：bed/acquire 的 need 形状不合要求。' });
+        if (needParsed && !needParsed.success) return mcpReply(argumentRefusal('need', needParsed.error, args.need));
         const reqsParsed = args.case_requirements === undefined ? undefined : z.array(CaseRequirementSpecSchema).safeParse(args.case_requirements);
-        if (reqsParsed && !reqsParsed.success) return mcpReply({ ok: false, code: 'invalid_parameters', text: '参数无效：bed/acquire 的 case_requirements 形状不合要求。' });
+        if (reqsParsed && !reqsParsed.success) return mcpReply(argumentRefusal('case_requirements', reqsParsed.error, args.case_requirements));
         return mcpReply(
           await deps.store.acquireAsync(caller, {
             bed_id: args.bed_id,
