@@ -308,7 +308,7 @@ export async function assembleHub(config: HubConfig, records: RecordsKit, option
   // starts nothing; a component that declared a grant gets its own over the engine when it is started.
   const componentDeps: HostedComponentDeps | null = leases === undefined || dispatch === null
     ? null
-    : { records, leases, dispatch, runs: createComponentRuns(undefined, undefined), environments: createHostedEnvironments({ records, docs, leases, executors: executorRegistry, programs: { directory: join(config.dataDir, PROGRAM_KITS_DIRECTORY), downloads: programDownloads, secrets: records.variables, log: line => notes.log(line) } }), now: now ?? (() => new Date()), log: line => notes.log(line) };
+    : { records, leases, dispatch, runs: createComponentRuns(undefined, undefined), environments: createHostedEnvironments({ records, docs, leases, executors: executorRegistry, programs: { directory: join(config.dataDir, PROGRAM_KITS_DIRECTORY), downloads: programDownloads, secrets: records.variables, hasSecret: async name => (await records.vault.secretMetadata(name)) !== null, log: line => notes.log(line) } }), now: now ?? (() => new Date()), log: line => notes.log(line) };
   const hosted: readonly HostedComponent[] = options.command === true || options.components === false || componentDeps === null
     ? []
     : await startComponents(componentDeps, options.components, { attempts: componentAttempts, engine: runs });

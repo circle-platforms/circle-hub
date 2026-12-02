@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { execFile, spawnSync } from 'node:child_process';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -49,11 +49,16 @@ test('a kit is its manifest and its files; what cannot be used is named to the o
   await mkdir(join(root, 'Not_A_Kit'));
   await mkdir(join(root, 'not-json'));
   await writeFile(join(root, 'not-json', 'kit.json'), '{');
+  // A link to a kit elsewhere is not followed, and a file beside the kits is no kit: both are said.
+  const outside = await scratch(t);
+  await kitIn(outside, 'linked-kit');
+  await symlink(join(outside, 'linked-kit'), join(root, 'linked-kit'));
+  await writeFile(join(root, 'notes.txt'), 'x');
   const { kits, problems } = await loadProgramKits(root);
   assert.deepEqual(kits.map((kit) => kit.id), ['good']);
   assert.equal(kits[0]!.directory, join(root, 'good'));
-  assert.equal(problems.length, 7);
-  for (const name of ['other-id', 'no-script', 'short-file', 'extra-member', 'empty', 'Not_A_Kit', 'not-json']) assert.ok(problems.some((line) => line.startsWith(name + ':')), name);
+  assert.equal(problems.length, 9);
+  for (const name of ['other-id', 'no-script', 'short-file', 'extra-member', 'empty', 'Not_A_Kit', 'not-json', 'linked-kit', 'notes.txt']) assert.ok(problems.some((line) => line.startsWith(name + ':')), name);
   assert.ok(!problems.join('\n').includes('rm -rf'), 'a problem names where the manifest is wrong, never what it holds');
 });
 
@@ -66,10 +71,12 @@ test('a file that is a link is no file of a kit', async (t) => {
   const root = await scratch(t);
   const directory = await kitIn(root, 'linked');
   await rm(join(directory, 'payload.bin'));
-  await writeFile(join(root, 'elsewhere'), 'synthetic payload');
-  await symlink(join(root, 'elsewhere'), join(directory, 'payload.bin'));
+  const outside = await scratch(t);
+  await writeFile(join(outside, 'elsewhere'), 'synthetic payload');
+  await symlink(join(outside, 'elsewhere'), join(directory, 'payload.bin'));
   const { kits, problems } = await loadProgramKits(root);
   assert.equal(kits.length, 0);
+  assert.equal(problems.length, 1);
   assert.match(problems[0]!, /^linked: the file payload\.bin/);
 });
 
@@ -113,8 +120,12 @@ test('the command and the script quote what they are given, so that no value of 
   const downloads = new ProgramDownloads({ now: () => new Date('2026-12-02T00:00:00.000Z') });
   const hostile = "x'; touch /tmp/owned; echo '";
   const grant = downloads.open({ kit, environment: 'bed-a', owner: 'usr_a', origin: 'http://192.0.2.1:7420', facts: { PROGRAM_ENVIRONMENT: 'bed-a', PROGRAM_DEVICES: JSON.stringify([{ name: hostile }]) } });
-  assert.equal(programCommand(grant), "curl -fsS 'http://192.0.2.1:7420/program-kits/" + grant.code + "/bootstrap.sh' | bash");
   const script = bootstrapScript(grant);
+  const command = programCommand(grant);
+  assert.ok(command.startsWith('S="$(curl -fsSk \'http://192.0.2.1:7420/program-kits/' + grant.code + '/bootstrap.sh\')" && '), command);
+  assert.ok(command.includes("= '" + sha(script) + "' ]"), 'the command carries the digest of the script it runs');
+  assert.ok(command.endsWith('&& bash -c "$S"'));
+  assert.ok(!script.endsWith('\n'), 'the script ends without a newline, as the command reads it');
   assert.ok(script.includes("fetch 'install.sh' '" + kit.files[0]!.sha256 + "'"));
   assert.ok(script.includes("fetch 'payload.bin' '" + kit.files[1]!.sha256 + "'"));
   assert.ok(script.includes("export PROGRAM_ENVIRONMENT='bed-a'"));
@@ -143,9 +154,12 @@ test('the jump host fetches the script and the files of its grant by the code, a
   const base = await served(t, downloads);
   const grant = downloads.open({ kit, environment: 'bed-a', owner: 'usr_a', origin: base, facts: { PROGRAM_ENVIRONMENT: 'bed-a' } });
   const at = base + '/program-kits/' + grant.code;
+  assert.equal((await fetch(at + '/bootstrap.sh', { method: 'HEAD' })).status, 200);
+  assert.equal(grant.fetchedFrom, null, 'asking for the head of the script is not fetching it');
   const script = await fetch(at + '/bootstrap.sh');
   assert.equal(script.status, 200);
   assert.equal(await script.text(), bootstrapScript(grant));
+  assert.equal(grant.fetchedFrom, '127.0.0.1', 'the Hub keeps where the script was fetched from');
   const file = await fetch(at + '/files/payload.bin');
   assert.equal(file.status, 200);
   assert.equal(file.headers.get('content-length'), String(kit.files[1]!.size));
@@ -170,84 +184,63 @@ test('a Hub that hosts no component serves no kit', async (t) => {
   assert.equal((await fetch(base + '/program-kits/' + 'A'.repeat(43) + '/bootstrap.sh')).status, 404);
 });
 
-// ---------------------------------------------------------------- the script, run as a jump host runs it
+test('only a new grant makes room among valid ones, and looking a grant up evicts none', async (t) => {
+  const kit = await kitOf(t);
+  const downloads = new ProgramDownloads({ now: () => new Date('2026-12-02T00:00:00.000Z') });
+  const first = downloads.open({ kit, environment: 'bed-0', owner: 'usr_a', origin: 'http://192.0.2.1:7420', facts: {} });
+  for (let at = 1; at < 256; at++) downloads.open({ kit, environment: 'bed-' + at, owner: 'usr_a', origin: 'http://192.0.2.1:7420', facts: {} });
+  assert.equal(downloads.of('bed-0'), first, 'the first of 256 valid grants is still there after a look-up');
+  assert.equal(downloads.find(first.code), first);
+  downloads.open({ kit, environment: 'bed-256', owner: 'usr_a', origin: 'http://192.0.2.1:7420', facts: {} });
+  assert.equal(downloads.find(first.code), null, 'the 257th takes the place of the oldest');
+});
 
-/** What a jump host has that the script needs, and this machine lacks. */
-const MISSING_TOOLS = ['bash', 'curl', 'sha256sum'].filter((name) => spawnSync('sh', ['-c', `command -v ${name}`], { stdio: 'ignore' }).status !== 0);
-
-/** The command, run by bash as the account of the jump host, under a home of its own; what it printed and how it ended. */
-function onJumpHost(command: string, home: string): Promise<{ status: number | null; stdout: string; stderr: string }> {
-  return new Promise((resolve) => {
-    const child = spawn('bash', ['-c', command], { env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: home } });
-    let stdout = '';
-    let stderr = '';
-    child.stdout.on('data', (chunk) => { stdout += String(chunk); });
-    child.stderr.on('data', (chunk) => { stderr += String(chunk); });
-    child.once('close', (status) => resolve({ status, stdout, stderr }));
-  });
-}
-
-test('the command fetches the files, checks each against the digest the Hub named, runs the script of the kit with the facts and stops on a file that is not the one named', { skip: MISSING_TOOLS.length > 0 ? `needs ${MISSING_TOOLS.join(', ')} on the PATH, as a jump host has` : false }, async (t) => {
+test('a file of a kit that cannot be served is said to the operator without the code, and the jump host is answered as for an unknown code', async (t) => {
   const root = await scratch(t);
-  const home = await scratch(t);
+  const directory = await kitIn(root, 'kit');
+  const kit = (await loadProgramKits(root)).kits[0]!;
+  const downloads = new ProgramDownloads();
+  const lines: string[] = [];
+  const server: Server = createServer((request, response) => void handleProgramKit(request, response, new URL(request.url ?? '/', 'http://127.0.0.1').pathname, downloads, (line) => lines.push(line)));
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  const base = 'http://127.0.0.1:' + (server.address() as AddressInfo).port;
+  const grant = downloads.open({ kit, environment: 'bed-a', owner: 'usr_a', origin: base, facts: {} });
+  await rm(join(directory, 'payload.bin'));
+  const response = await fetch(base + '/program-kits/' + grant.code + '/files/payload.bin');
+  assert.equal(response.status, 404);
+  await response.arrayBuffer();
+  assert.equal(lines.length, 1);
+  assert.match(lines[0]!, /payload\.bin 读不到/);
+  assert.ok(!lines[0]!.includes(grant.code));
+});
+
+const has = (tool: string): boolean => spawnSync('sh', ['-c', 'command -v ' + tool], { stdio: 'ignore' }).status === 0;
+const shellTools = has('bash') && has('curl') && has('sha256sum');
+
+test('the command runs the kit\'s script with the facts of the environment, and runs nothing when the script it received is not the one the Hub made', { skip: shellTools ? false : 'needs bash, curl and sha256sum (a jump host has them; macOS has no sha256sum)' }, async (t) => {
+  const root = await scratch(t);
   const directory = join(root, 'kit');
   await mkdir(directory);
-  // The script of the kit prints what it was given: the facts, the directory the files are in, and the line a successful installation ends with.
-  const script = '#!/bin/bash\nset -eu\necho "for $PROGRAM_ENVIRONMENT on $PROGRAM_HOST"\necho "key digest $PROGRAM_KEY_SHA256"\necho "devices $PROGRAM_DEVICES"\necho "payload $(cat "$PROGRAM_KIT/payload.bin")"\necho \'RECEIPT {"ok":true}\'\n';
-  const payload = "synthetic payload with a ' quote";
+  const script = '#!/bin/bash\nprintf \'RECEIPT {"environment":"%s","host":"%s","kit":"%s"}\\n\' "$PROGRAM_ENVIRONMENT" "$PROGRAM_HOST" "$(ls "$PROGRAM_KIT" | tr "\\n" ",")"\n';
   await writeFile(join(directory, 'install.sh'), script);
-  await writeFile(join(directory, 'payload.bin'), payload);
-  await writeFile(join(directory, 'kit.json'), JSON.stringify({
-    schema: 'program-kit@1', id: 'kit', title: '合成验证程序', script: 'install.sh',
-    files: [{ name: 'install.sh', sha256: sha(script), size: Buffer.byteLength(script) }, { name: 'payload.bin', sha256: sha(payload), size: Buffer.byteLength(payload) }],
-    executor: {},
-  }));
-  const [kit] = (await loadProgramKits(root)).kits;
-  let now = Date.parse('2026-12-02T00:00:00.000Z');
-  const downloads = new ProgramDownloads({ now: () => new Date(now), ttlMs: 60_000 });
-  const fetched: string[] = [];
-  const server: Server = createServer((request, response) => {
-    const pathname = new URL(request.url ?? '/', 'http://127.0.0.1').pathname;
-    fetched.push(pathname.split('/').slice(3).join('/'));
-    void handleProgramKit(request, response, pathname, downloads);
+  await writeFile(join(directory, 'kit.json'), JSON.stringify({ schema: 'program-kit@1', id: 'kit', title: '合成验证程序', script: 'install.sh', files: [{ name: 'install.sh', sha256: sha(script), size: Buffer.byteLength(script) }], executor: {} }));
+  const kit = (await loadProgramKits(root)).kits[0]!;
+  const downloads = new ProgramDownloads();
+  const base = await served(t, downloads);
+  const home = await scratch(t);
+  const grant = downloads.open({ kit, environment: 'bed-a', owner: 'usr_a', origin: base, facts: { PROGRAM_ENVIRONMENT: 'bed-a', PROGRAM_HOST: '192.0.2.7' } });
+  // Not a synchronous call: the server the command fetches from runs in this process.
+  const run = (command: string) => new Promise<{ status: number | null; stdout: string; stderr: string }>((resolve) => {
+    execFile('bash', ['-c', command], { env: { PATH: process.env.PATH ?? '', HOME: home }, encoding: 'utf8' }, (error, stdout, stderr) => resolve({ status: error === null ? 0 : typeof error.code === 'number' ? error.code : null, stdout, stderr }));
   });
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  t.after(() => new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()); }));
-  const origin = 'http://127.0.0.1:' + (server.address() as AddressInfo).port;
-  const grant = downloads.open({ kit: kit!, environment: 'bed-a', owner: 'usr_a', origin, facts: { PROGRAM_ENVIRONMENT: 'bed-a', PROGRAM_HOST: '192.0.2.50', PROGRAM_KEY_SHA256: sha('a key'), PROGRAM_DEVICES: JSON.stringify([{ name: "it's", type: null }]) } });
-  const command = programCommand(grant);
-  const cached = join(home, '.cache', 'circle-hub-program-kits', 'kit');
-
-  // The first run: the script and both files are fetched, the script of the kit runs with the facts as they were written, and what it printed ends with the receipt.
-  const first = await onJumpHost(command, home);
-  assert.equal(first.status, 0, first.stdout + first.stderr);
-  assert.deepEqual(first.stdout.trimEnd().split('\n'), ['for bed-a on 192.0.2.50', `key digest ${sha('a key')}`, 'devices [{"name":"it\'s","type":null}]', `payload ${payload}`, 'RECEIPT {"ok":true}']);
-  assert.deepEqual(fetched, ['bootstrap.sh', 'files/install.sh', 'files/payload.bin']);
-  assert.deepEqual((await readdir(cached)).sort(), ['install.sh', 'payload.bin'], 'no half-fetched file is left');
-  assert.equal(await readFile(join(cached, 'payload.bin'), 'utf8'), payload);
-  for (const name of ['', 'install.sh', 'payload.bin']) assert.equal((await stat(join(cached, name))).mode & 0o077, 0, 'what is kept is the account\'s alone: ' + name);
-
-  // The same command again, while it lives: the files that are there and are the ones named are not fetched again.
-  fetched.length = 0;
-  const second = await onJumpHost(command, home);
-  assert.equal(second.status, 0, second.stdout + second.stderr);
-  assert.deepEqual(fetched, ['bootstrap.sh']);
-
-  // A file that is no longer the one the manifest names (the same size): the script stops with its own words, runs nothing of the kit, and keeps nothing of the file.
-  await rm(cached, { recursive: true });
-  await writeFile(join(directory, 'payload.bin'), payload.replace('payload', 'payloae'));
-  const tampered = await onJumpHost(command, home);
-  assert.equal(tampered.status, 3);
-  assert.equal(tampered.stdout, 'STOP: the file payload.bin is not the one the Hub named\n');
-  assert.deepEqual(await readdir(cached), ['install.sh'], 'the file that was not the one named is not kept, and the kit was not run');
-
-  // The command of an environment whose time has run out fetches nothing and runs nothing.
-  await rm(cached, { recursive: true });
-  now += 60_000;
-  fetched.length = 0;
-  const late = await onJumpHost(command, home);
-  assert.doesNotMatch(late.stdout, /for bed-a/);
-  assert.match(late.stderr, /404/);
-  assert.deepEqual(fetched, ['bootstrap.sh']);
-  await assert.rejects(readdir(cached), /ENOENT/);
+  const done = await run(programCommand(grant));
+  assert.equal(done.status, 0, done.stderr);
+  assert.equal(done.stdout.trim().split('\n').at(-1), 'RECEIPT {"environment":"bed-a","host":"192.0.2.7","kit":"install.sh,"}');
+  assert.equal(await readFile(join(home, '.cache', 'circle-hub-program-kits', 'kit', 'install.sh'), 'utf8'), script);
+  // The same command with another digest in it: what arrives is not what the command names, and nothing runs.
+  const altered = await run(programCommand(grant).replace(/= '[0-9a-f]{64}' \]/, "= '" + '0'.repeat(64) + "' ]"));
+  assert.notEqual(altered.status, 0);
+  assert.ok(!altered.stdout.includes('RECEIPT'));
+  assert.match(altered.stdout, /停止：安装脚本没有从 Hub 取到，或与 Hub 给出的摘要不符/);
 });

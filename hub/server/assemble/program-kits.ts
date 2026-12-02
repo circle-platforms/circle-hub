@@ -43,18 +43,24 @@ export interface ProgramKit extends z.infer<typeof ProgramKitManifest> {
   directory: string;
 }
 
-/** The kits under a directory, and what is wrong with the ones that are not usable (one line each, for the operator: no file content). */
+const causeOf = (error: unknown): string => (error as NodeJS.ErrnoException).code ?? (error instanceof Error ? error.name : 'Error');
+
+/**
+ * The kits under a directory, and what is wrong with the ones that are not usable (one line each, for the operator: no file
+ * content). It never throws: a directory that cannot be read is a problem line and no kit.
+ */
 export async function loadProgramKits(root: string): Promise<{ kits: ProgramKit[]; problems: string[] }> {
-  let names: string[];
-  try {
-    names = (await readdir(root, { withFileTypes: true })).filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { kits: [], problems: [] };
-    throw error;
-  }
   const kits: ProgramKit[] = [];
   const problems: string[] = [];
-  for (const name of names) {
+  let entries: Array<{ name: string; directory: boolean }>;
+  try {
+    entries = (await readdir(root, { withFileTypes: true })).map((entry) => ({ name: entry.name, directory: entry.isDirectory() })).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { kits, problems };
+    return { kits, problems: ['the directory of the kits could not be read (' + causeOf(error) + ')'] };
+  }
+  for (const { name, directory: isDirectory } of entries) {
+    if (!isDirectory) { problems.push(name.slice(0, 40) + ': not a directory (a link to one is not followed)'); continue; }
     if (!KIT_ID.test(name)) { problems.push(name.slice(0, 40) + ': the directory name is no kit id'); continue; }
     const directory = join(root, name);
     try {
@@ -72,20 +78,30 @@ export async function loadProgramKits(root: string): Promise<{ kits: ProgramKit[
       if (wrong !== null) { problems.push(name + ': the file ' + wrong + ' is missing, is no regular file or has another size'); continue; }
       kits.push({ ...parsed.data, directory });
     } catch (error) {
-      problems.push(name + ': ' + (error instanceof SyntaxError ? 'kit.json is no JSON' : 'could not be read (' + ((error as NodeJS.ErrnoException).code ?? (error instanceof Error ? error.name : 'Error')) + ')'));
+      problems.push(name + ': ' + (error instanceof SyntaxError ? 'kit.json is no JSON' : 'could not be read (' + causeOf(error) + ')'));
     }
   }
   return { kits, problems };
 }
 
+/** Digests already computed, by path, size and modification time: a kit of tens of megabytes is not hashed again for every command. */
+const digests = new Map<string, string>();
+
 /** The SHA-256 of one file, read as a stream. */
 async function digestOf(path: string): Promise<string> {
+  const stat = await lstat(path);
+  const key = path + '\0' + stat.size + '\0' + stat.mtimeMs;
+  const known = digests.get(key);
+  if (known !== undefined) return known;
   const hash = createHash('sha256');
   await pipeline(createReadStream(path), hash);
-  return hash.digest('hex');
+  const digest = hash.digest('hex');
+  if (digests.size >= 256) digests.clear();
+  digests.set(key, digest);
+  return digest;
 }
 
-/** The first file of a kit whose bytes are not the ones its manifest names, or null: a jump host is handed nothing else. */
+/** The first file of a kit whose bytes are not the ones its manifest names, or null: a jump host is handed nothing else. A file that cannot be read rejects. */
 export async function alteredFile(kit: ProgramKit): Promise<string | null> {
   for (const file of kit.files) if ((await digestOf(join(kit.directory, file.name))) !== file.sha256) return file.name;
   return null;
@@ -102,6 +118,8 @@ export interface ProgramGrant {
   /** What the kit's script reads from its environment, by name. */
   facts: Readonly<Record<string, string>>;
   expiresAt: number;
+  /** The address the script was last fetched from, as the Hub saw it: the machine that ran the command. Null until it is fetched. */
+  fetchedFrom: string | null;
 }
 
 const CODE = /^[A-Za-z0-9_-]{43}$/;
@@ -119,28 +137,29 @@ export class ProgramDownloads {
     this.#ttlMs = options.ttlMs ?? DEFAULT_TTL_MS;
   }
 
-  #prune(): void {
+  #expire(): void {
     const now = this.#now().getTime();
     for (const [code, grant] of this.#grants) if (grant.expiresAt <= now) this.#grants.delete(code);
+  }
+
+  /** A new grant; an earlier one of the same environment is dropped, so that one environment has one command at a time. */
+  open(input: Omit<ProgramGrant, 'code' | 'expiresAt' | 'fetchedFrom'>): ProgramGrant {
+    this.#expire();
+    for (const [code, grant] of this.#grants) if (grant.environment === input.environment) this.#grants.delete(code);
+    // Only a new grant makes room, and only when every place is taken by one that is still valid.
     while (this.#grants.size >= MAX_GRANTS) {
       const oldest = this.#grants.keys().next().value;
       if (oldest === undefined) break;
       this.#grants.delete(oldest);
     }
-  }
-
-  /** A new grant; an earlier one of the same environment is dropped, so that one environment has one command at a time. */
-  open(input: Omit<ProgramGrant, 'code' | 'expiresAt'>): ProgramGrant {
-    this.#prune();
-    for (const [code, grant] of this.#grants) if (grant.environment === input.environment) this.#grants.delete(code);
-    const grant: ProgramGrant = { ...input, code: randomBytes(32).toString('base64url'), expiresAt: this.#now().getTime() + this.#ttlMs };
+    const grant: ProgramGrant = { ...input, code: randomBytes(32).toString('base64url'), expiresAt: this.#now().getTime() + this.#ttlMs, fetchedFrom: null };
     this.#grants.set(grant.code, grant);
     return grant;
   }
 
   /** The live grant of an environment, or null. */
   of(environment: string): ProgramGrant | null {
-    this.#prune();
+    this.#expire();
     for (const grant of this.#grants.values()) if (grant.environment === environment) return grant;
     return null;
   }
@@ -155,38 +174,46 @@ export class ProgramDownloads {
 /** A value inside single quotes of a POSIX shell. */
 const quoted = (value: string): string => "'" + value.replaceAll("'", "'\\''") + "'";
 
-/** The one command a member runs on the jump host. */
-export function programCommand(grant: ProgramGrant): string {
-  return 'curl -fsS ' + quoted(grant.origin + '/program-kits/' + grant.code + '/bootstrap.sh') + ' | bash';
-}
-
 /**
  * What the jump host runs: it fetches the files of the kit into a directory of the account, checks each against the digest the
  * manifest names, and runs the kit's own script with the facts of the environment. Nothing here knows what the kit installs.
+ * A Hub that serves HTTPS with its own certificate is not known to a jump host, so the transfers do not verify the server
+ * (-k): what is run is decided by digests instead, the script's by the one in the command and each file's by the one in the
+ * script. It ends without a newline, so that the command can compare what it received with its digest.
  */
 export function bootstrapScript(grant: ProgramGrant): string {
   const base = grant.origin + '/program-kits/' + grant.code;
   const lines = [
-    '#!/bin/bash',
-    '# Written by the Hub for the environment ' + grant.environment + '; the address it fetches from stops answering at ' + new Date(grant.expiresAt).toISOString() + '.',
+    '# Written by the Hub for one environment; the address it fetches from stops answering at ' + new Date(grant.expiresAt).toISOString() + '.',
     'set -eu',
     'umask 077',
+    'command -v sha256sum > /dev/null || { echo "停止：跳板机上没有 sha256sum，核对不了安装包；请先装上它"; exit 3; }',
     'BASE=' + quoted(base),
     'D="$HOME/.cache/circle-hub-program-kits/"' + quoted(grant.kit.id),
     'mkdir -p "$D"',
     'fetch() {',
     '  if [ -f "$D/$1" ] && [ "$(sha256sum "$D/$1" | cut -d" " -f1)" = "$2" ]; then return 0; fi',
-    '  curl -fsS -o "$D/$1.part" "$BASE/files/$1" || { echo "STOP: the file $1 could not be fetched from the Hub"; exit 3; }',
-    '  [ "$(sha256sum "$D/$1.part" | cut -d" " -f1)" = "$2" ] || { rm -f "$D/$1.part"; echo "STOP: the file $1 is not the one the Hub named"; exit 3; }',
+    '  curl -fsSk -o "$D/$1.part" "$BASE/files/$1" || { echo "停止：安装包的文件 $1 没有从 Hub 取到（安装命令可能已过期，或跳板机连不上 Hub）；请重新登记环境取得新的安装命令"; exit 3; }',
+    '  [ "$(sha256sum "$D/$1.part" | cut -d" " -f1)" = "$2" ] || { rm -f "$D/$1.part"; echo "停止：取到的文件 $1 与 Hub 给出的摘要不符，没有使用"; exit 3; }',
     '  mv -f "$D/$1.part" "$D/$1"',
     '}',
     ...grant.kit.files.map((file) => 'fetch ' + quoted(file.name) + ' ' + quoted(file.sha256)),
     'export PROGRAM_KIT="$D"',
     ...Object.entries(grant.facts).map(([name, value]) => 'export ' + name + '=' + quoted(value)),
     'exec bash "$D/"' + quoted(grant.kit.script) + ' install',
-    '',
   ];
   return lines.join('\n');
+}
+
+/**
+ * The one command a member runs on the jump host. It runs the script only when all of it arrived and is the one the Hub made
+ * (its digest is in the command, which reached the member through his own authenticated connection): a transfer that failed,
+ * stopped half-way or was altered runs nothing and says so.
+ */
+export function programCommand(grant: ProgramGrant): string {
+  const digest = createHash('sha256').update(bootstrapScript(grant), 'utf8').digest('hex');
+  return 'S="$(curl -fsSk ' + quoted(grant.origin + '/program-kits/' + grant.code + '/bootstrap.sh') + ')" && [ "$(printf \'%s\' "$S" | sha256sum | cut -d" " -f1)" = ' + quoted(digest)
+    + ' ] || { echo ' + quoted('停止：安装脚本没有从 Hub 取到，或与 Hub 给出的摘要不符（安装命令可能已过期，或跳板机连不上 Hub）；什么也没有安装。请重新登记环境取得新的安装命令') + '; false; } && bash -c "$S"';
 }
 
 const GONE = Buffer.from('没有这个安装包，或它的下载地址已经过期；请重新登记环境取得新的安装命令\n');
@@ -195,8 +222,18 @@ export function programKitTarget(pathname: string | undefined): boolean {
   return pathname !== undefined && pathname.startsWith('/program-kits/');
 }
 
-/** GET /program-kits/<code>/bootstrap.sh and /program-kits/<code>/files/<name>: no token, the code is what the Hub made for one environment. */
-export async function handleProgramKit(request: IncomingMessage, response: ServerResponse, pathname: string, downloads: ProgramDownloads | undefined): Promise<void> {
+/** A request's path with the code of a grant left out: what a log line may hold. */
+export function programKitLabel(pathname: string): string {
+  const parts = pathname.split('/');
+  return '/program-kits/…' + (parts.length > 3 ? '/' + parts.slice(3).join('/').slice(0, 160) : '');
+}
+
+/**
+ * GET /program-kits/<code>/bootstrap.sh and /program-kits/<code>/files/<name>: no token, the code is what the Hub made for one
+ * environment. A file that cannot be served is said to the operator (never the code), and the caller is answered as for a code
+ * that is not known.
+ */
+export async function handleProgramKit(request: IncomingMessage, response: ServerResponse, pathname: string, downloads: ProgramDownloads | undefined, log: (line: string) => void = () => undefined): Promise<void> {
   request.resume();
   const gone = (): void => { response.writeHead(404, { 'content-type': 'text/plain; charset=utf-8', 'content-length': String(GONE.byteLength), 'cache-control': 'no-store' }); response.end(GONE); };
   if (request.method !== 'GET' && request.method !== 'HEAD') { response.writeHead(405, { allow: 'GET, HEAD', 'content-length': '0' }); response.end(); return; }
@@ -206,6 +243,7 @@ export async function handleProgramKit(request: IncomingMessage, response: Serve
   if (grant === null) return gone();
   if (parts.length === 4 && parts[3] === 'bootstrap.sh') {
     const body = Buffer.from(bootstrapScript(grant));
+    if (request.method === 'GET') grant.fetchedFrom = (request.socket.remoteAddress ?? '').replace(/^::ffff:/, '') || null;
     response.writeHead(200, { 'content-type': 'text/x-shellscript; charset=utf-8', 'content-length': String(body.byteLength), 'cache-control': 'no-store' });
     response.end(request.method === 'HEAD' ? undefined : body);
     return;
@@ -213,13 +251,24 @@ export async function handleProgramKit(request: IncomingMessage, response: Serve
   const file = parts.length === 5 && parts[3] === 'files' ? grant.kit.files.find((one) => one.name === parts[4]) : undefined;
   if (file === undefined) return gone();
   const path = join(grant.kit.directory, file.name);
-  const stat = await lstat(path).catch(() => null);
-  if (stat === null || !stat.isFile() || stat.size !== file.size) return gone();
+  let stat: Awaited<ReturnType<typeof lstat>>;
+  try {
+    stat = await lstat(path);
+  } catch (error) {
+    log('验证程序安装包 ' + grant.kit.id + ' 的文件 ' + file.name + ' 读不到（' + causeOf(error) + '），没有交给跳板机');
+    return gone();
+  }
+  if (!stat.isFile() || stat.size !== file.size) {
+    log('验证程序安装包 ' + grant.kit.id + ' 的文件 ' + file.name + ' 不是普通文件或大小变了，没有交给跳板机');
+    return gone();
+  }
   response.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': String(file.size), 'cache-control': 'no-store' });
   if (request.method === 'HEAD') { response.end(); return; }
   try {
     await pipeline(createReadStream(path), response);
-  } catch {
+  } catch (error) {
+    // A jump host that went away is no fault of the kit; a file that could not be read is.
+    if ((error as NodeJS.ErrnoException).code !== 'ERR_STREAM_PREMATURE_CLOSE') log('验证程序安装包 ' + grant.kit.id + ' 的文件 ' + file.name + ' 没有传完（' + causeOf(error) + '）');
     response.destroy();
   }
 }

@@ -142,7 +142,7 @@ describe('scenario 64: the Hub brings up the automation environment component by
   test('a member\'s Bearer client gets the component\'s tools at its endpoint; /mcp lists exactly its six and none of them', async () => {
     const component = await door(COMPONENT, owner);
     assert.deepEqual(await component.tools(), TOOLS);
-    assert.equal(TOOLS.length, 13);
+    assert.equal(TOOLS.length, 14);
     const hub = await door('/mcp', owner);
     assert.deepEqual(await hub.tools(), SIX);
     await assert.rejects(hub.call('bed/list'), /没有这个工具/);

@@ -5,8 +5,9 @@ import { MODEL_VERSION } from '../generated/protocol.ts';
 import { TokenIssuanceBody } from './tokens.ts';
 import { SERVER_INSTRUCTIONS, StartRunOutput } from './tools.ts';
 
-// Model 99 holds two rulings of the owner of 2026-12-02: decision 212 retires invitation codes (R01 R[12]), and decision 213
-// lets a start_run answer hand the model a short-lived token of the caller (R01 R[16]).
+// Model 99 holds three rulings of the owner of 2026-12-02: decision 212 retires invitation codes (R01 R[12]), decision 213 lets
+// a start_run answer hand the model a short-lived token of the caller (R01 R[16]), and decision 214 lets a member install the
+// verification program of his own environment (D06 R[9]).
 type Element = { id: string; rules: string[]; changes99?: string[] };
 const model = JSON.parse(readFileSync(new URL('../model.json', import.meta.url), 'utf8')) as { version: number; elements: Element[] };
 const roles = model.elements.find((element) => element.id === 'R01')!;
@@ -43,6 +44,16 @@ test('the start_run answer may carry client_token, only beside a started run, an
   const field = published.outputSchema.properties.client_token;
   assert.deepEqual(Object.keys(field.properties ?? {}).sort(), ['expires_at', 'token']);
   assert.deepEqual([...(field.required ?? [])].sort(), ['expires_at', 'token']);
+});
+
+test('D06 R[9] lets a member install the verification program of his own environment and says where its key may go', () => {
+  const tools = model.elements.find((element) => element.id === 'D06')!;
+  const rule = tools.rules[9];
+  assert.match(rule, /成员可以自己安装，不再要管理员逐套登记/);
+  assert.match(rule, /只把密钥的摘要交给安装/);
+  assert.match(rule, /Hub 只在这套环境登记的跳板机地址上读取程序出示的证书，与回执里的摘要核对一致后才用这把密钥调用它一次/);
+  assert.match(rule, /这把密钥只发往这一个地址，只对这一个程序有效/);
+  assert.ok((tools.changes99 ?? []).length > 0, 'D06 records the change of model 99');
 });
 
 test('the paragraph of the server instructions on the client token starts within the first 1,500 characters, whole, where a client that shows 2,000 of them shows it', () => {

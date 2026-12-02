@@ -75,7 +75,7 @@ export const AUTOMATION_PLATFORM_TOOL_DEFINITIONS = [
   {
     name: 'bed/register',
     description:
-      'Register an environment (a jump host and the devices behind it) in the caller\'s name, after the foreign activity scan and the user\'s confirmation (11-2/11-4). `inventory` is written by the caller from what was read of the environment, in the shape its schema gives: every field of it is named there. An environment that already has an owner is not registered again under the same name; a new environment takes a name of its own.',
+      'Register an environment (a jump host and the devices behind it) in the caller\'s name, after the foreign activity scan and the user\'s confirmation (11-2/11-4). `inventory` is written by the caller from what was read of the environment, in the shape its schema gives: every field of it is named there. An environment that already has an owner is not registered again under the same name; a new environment takes a name of its own. The answer says whether on-device verification is possible for the environment (on_device_verification). When it is not and the Hub holds an installation kit, the answer carries one command (on_device_verification.install.command, also in the text): run it on the jump host and hand the last line of its output to bed/program; no administrator and no package from elsewhere is needed. Devices under test are written with every interface address they have, since the Hub compares them with what the device shows before a verification.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -407,10 +407,10 @@ export function createAutomationPlatformMcpServer(deps: AutomationServerDeps, in
         let receipt: unknown = args.receipt;
         if (typeof receipt === 'string') {
           const text = receipt.trim().replace(/^RECEIPT\s*/, '');
-          try { receipt = JSON.parse(text); } catch { return mcpReply({ ok: false, code: 'invalid_parameters', text: '参数无效：/receipt 不是安装命令输出的 RECEIPT 那一行（RECEIPT 后面是一个 JSON 对象）。请把那一行原样交回。' }); }
+          try { receipt = JSON.parse(text); } catch { return mcpReply({ ok: false, code: 'invalid_parameters', text: '参数无效：/receipt 不是安装命令输出的 RECEIPT 那一行（RECEIPT 后面是一个 JSON 对象）。请把那一行原样填进 receipt。' }); }
         }
         if (receipt !== null && typeof receipt === 'object' && (receipt as { ok?: unknown }).ok === false) {
-          return mcpReply({ ok: false, code: 'invalid_parameters', text: '参数无效：这份回执写的是安装没有成功（ok 为 false），不能用来登记。请看安装命令输出里 STOP 那一行写的原因，改正后重新执行安装命令，再把新的 RECEIPT 交回。' });
+          return mcpReply({ ok: false, code: 'invalid_parameters', text: '参数无效：这份回执写的是安装没有成功（ok 为 false），不能用来登记。请看安装命令输出里 STOP 或“停止”那一行写的原因，改正后重新执行安装命令，再把新的 RECEIPT 填进 receipt。' });
         }
         const parsed = ProgramReceiptSchema.safeParse(receipt);
         if (!parsed.success) return mcpReply(argumentRefusal('receipt', parsed.error, receipt));
