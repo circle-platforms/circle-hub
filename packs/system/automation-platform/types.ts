@@ -27,7 +27,7 @@ export const AutomationBedInventorySchema = z.strictObject({
   schema: z.literal('automation-bed-inventory@1'),
   bed_id: z.string().min(1).max(128).describe(`the name of the environment, chosen by the member who registers it; a Hub that books it takes a name that matches ${ENVIRONMENT_NAME.source} and says so when it is registered`),
   jump_host: z.string().min(1).max(255).describe('the address or host name of the jump host the devices are reached through'),
-  gateway_endpoint: z.string().min(1).max(255).describe('the address of the on-device verification program of this environment. It only says which program an administrator registered is meant: no credential is sent to it, and an environment whose program is not registered yet is registered all the same, with an answer that says what is missing'),
+  gateway_endpoint: z.string().min(1).max(255).describe('the address of the on-device verification program of this environment, when it has one (the address bed/program answered, or the one an administrator gave). It only says which registered program is meant: nothing is sent to an address written here. When the environment has no program yet, write a few words that say so (for instance 未安装): the environment is registered all the same, and the answer says what is missing or carries the command that installs the program'),
   devices: z.array(BedDeviceSchema).min(1).max(256).describe('every device of the environment, the jump host or console included when cases use it'),
   capabilities: BedCapabilitiesSchema,
   reserved_ips: z.array(z.string().min(1).max(100)).max(256).default([]).describe('addresses cases must not use: one address, or a range "first-last"'),

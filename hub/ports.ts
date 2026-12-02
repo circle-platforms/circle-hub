@@ -617,11 +617,12 @@ export interface HostedEnvironments {
    */
   publishInventory(input: { owner: { id: string; name: string }; environment: string; manifest: unknown }): Promise<{ ok: true; document: string; sha256: string } | { ok: false; message: string }>;
   /**
-   * The verification program an administrator registered at the address a member's environment names, with the documents it reads. The
-   * member names an address only to say which program he means: a credential is sent to no address a member names, so an address no
-   * administrator registered is no program. `said` is what the member is told, in words: what is missing and who can supply it.
+   * The verification program a member's environment means, with the documents it reads: the one an administrator registered at the
+   * address the environment names, or the one the member installed for this very environment (`attachProgram`), whatever address
+   * the registration writes. An address only says which program is meant: nothing is sent to an address because a registration
+   * writes it. `said` is what the member is told, in words: what is missing and who can supply it.
    */
-  program(input: { endpoint: string; environment: string }): Promise<{ ok: true; program: { id: string; documents: Readonly<Record<string, Uint8Array>> } } | { ok: false; said: string }>;
+  program(input: { endpoint: string; environment: string }): Promise<{ ok: true; program: { id: string; documents: Readonly<Record<string, Uint8Array>> } } | { ok: false; said: string; /** True when no program is registered for the environment at all: the one case in which an installation is offered. */ unregistered?: true }>;
   /**
    * Binds the environment to the program: publishes the environment's own copy of each document the program reads, registers the
    * executor that verifies on the environment's devices, and gives it to the owner. All of it is the Hub's own act with the owner named.
@@ -652,9 +653,10 @@ export interface HostedEnvironments {
   }): Promise<{ ok: true; command: string; expires_at: string; title: string } | { ok: false; said: string }>;
   /**
    * Registers the program a member installed with that command as a verification program at its address: the Hub's own act with the
-   * member named. The address must be on the jump host the environment is registered with; the Hub reads the certificate the
-   * program presents there, compares it with the digest the installation reported, calls the program once with the key it made
-   * for it, and only then registers it. The key goes to that address and nowhere else, and it opens nothing but this program.
+   * member named. The address must be on the jump host the environment is registered with, and that host must be the machine that
+   * fetched this environment's installation from the Hub while its command was valid; the Hub reads the certificate the program
+   * presents there, compares it with the digest the installation reported, calls the program once with the key it made for it,
+   * and only then registers it. The key goes to that address and nowhere else, and it opens nothing but this program.
    */
   attachProgram?(input: {
     owner: { id: string; name: string };
@@ -662,7 +664,7 @@ export interface HostedEnvironments {
     host: string;
     endpoint: string;
     certificateSha256: string;
-  }): Promise<{ ok: true; endpoint: string } | { ok: false; said: string }>;
+  }): Promise<{ ok: true; endpoint: string } | { ok: false; said: string; /** What kind of refusal it is: the receipt is not one the Hub can take, the program does not answer, or the Hub itself lacks something. */ kind: 'receipt' | 'unreachable' | 'setup' }>;
   bind(input: {
     owner: { id: string; name: string };
     environment: string;

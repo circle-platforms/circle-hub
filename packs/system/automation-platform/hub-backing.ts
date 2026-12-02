@@ -189,21 +189,20 @@ export function createHubAutomationBacking(deps: {
     if (deps.environments === undefined) return { bound: false, said: `环境 ${environment} 已登记。现在还不能上机验证：这里没有接到 Hub 的执行器登记。缺的是把组件接到 Hub 上（装好的 Hub 自带），要管理员来做。` };
     const registered = await deps.environments.program({ endpoint: bed.inventory.gateway_endpoint, environment });
     if (!registered.ok) {
-      // No program is registered for it: when the Hub holds an installation kit, the member is handed the one command that puts the
-      // program on his jump host, and nothing more is asked of an administrator.
-      const offered = origin === undefined || deps.environments.prepareProgram === undefined
-        ? null
-        : await deps.environments.prepareProgram({
-            owner,
-            environment,
-            host: bed.inventory.jump_host,
-            devices: bed.inventory.devices.map((device) => ({ name: device.name, type: device.role, addresses: [...device.interfaces], build: device.installed_build ?? null })),
-            origin,
-          });
-      if (offered === null || !offered.ok) return { bound: false, said: `环境 ${environment} 已登记。${registered.said}${offered === null ? '' : ` 成员自己安装也还做不了：${offered.said}`}` };
+      // Only when no program is registered for the environment at all is an installation offered: a program that is there and cannot
+      // be bound (its documents are missing, it is bound elsewhere) is said as it is, and nobody is told to install over it.
+      if (registered.unregistered !== true || origin === undefined || deps.environments.prepareProgram === undefined) return { bound: false, said: `环境 ${environment} 已登记。${registered.said}` };
+      const offered = await deps.environments.prepareProgram({
+        owner,
+        environment,
+        host: bed.inventory.jump_host,
+        devices: bed.inventory.devices.map((device) => ({ name: device.name, type: device.role, addresses: [...device.interfaces], build: device.installed_build ?? null })),
+        origin,
+      });
+      if (!offered.ok) return { bound: false, said: `环境 ${environment} 已登记。现在还不能上机验证：这套环境的跳板机上还没有 Hub 登记的验证程序，成员自己安装也还做不了：${offered.said}` };
       return {
         bound: false,
-        said: `环境 ${environment} 已登记。现在还不能上机验证：这套环境的跳转机上还没有 Hub 登记的验证程序。Hub 备有安装包（${offered.title}），不需要管理员：在跳转机 ${bed.inventory.jump_host} 上，以运行测试框架的那个账户执行下面这一条命令（不用 sudo，只装在这个账户自己的目录里，不改动测试框架本身）；它输出的最后一行以 RECEIPT 开头，把这一行原样交给 bed/program，Hub 核对后自己登记验证程序并绑定这套环境。命令在 ${localMinute(offered.expires_at)} 前有效：\n${offered.command}`,
+        said: `环境 ${environment} 已登记。现在还不能上机验证：这套环境的跳板机上还没有 Hub 登记的验证程序。Hub 备有安装包（${offered.title}），不需要管理员：在跳板机 ${bed.inventory.jump_host} 上，以运行测试框架的那个账户执行下面这一条命令；它输出的最后一行以 RECEIPT 开头，把这一行原样填进 bed/program 的 receipt，Hub 核对后自己登记验证程序并绑定这套环境。命令停在 STOP 或“停止”时，按那一行写的原因改正后重新执行。命令在 ${localMinute(offered.expires_at)} 前有效：\n${offered.command}`,
         install: { command: offered.command, expires_at: offered.expires_at },
       };
     }
@@ -414,24 +413,30 @@ export function createHubAutomationBacking(deps: {
       return { ok: true, verification: await bindToProgram(bed, named, published.sha256, origin) };
     },
 
-    async onProgram({ bed, owner, endpoint, certificateSha256 }) {
+    async onProgram({ bed, endpoint, certificateSha256 }) {
       const environment = bed.inventory.bed_id;
       if (deps.environments?.attachProgram === undefined) return { ok: false, code: 'temporarily_unavailable', message: '暂时不可用：这里没有接到 Hub 的执行器登记，登记不了验证程序。请管理员核对组件是否由 Hub 托管。' };
-      const named = { id: owner.user_id, name: owner.display_name };
+      // The environment's own owner is the member named, whoever hands the receipt in (an administrator may, for him).
+      const named = { id: bed.owner.user_id, name: bed.owner.display_name };
       const attached = await deps.environments.attachProgram({ owner: named, environment, host: bed.inventory.jump_host, endpoint, certificateSha256 });
-      if (!attached.ok) return { ok: true, bound: false, said: `环境 ${environment} 的验证程序还没有登记：${attached.said}` };
+      if (!attached.ok) {
+        return attached.kind === 'receipt'
+          ? { ok: false, code: 'invalid_parameters', message: `参数无效：环境 ${environment} 的验证程序没有登记。${attached.said}` }
+          : { ok: false, code: 'temporarily_unavailable', message: `暂时不可用：环境 ${environment} 的验证程序没有登记。${attached.said}` };
+      }
       // The program is registered at that address: the environment is bound to it with the inventory it is registered with.
+      const checked = `环境 ${environment} 的验证程序已登记（Hub 在登记的跳板机上读到的证书与回执一致，并用为它生成的密钥调用成功）`;
       const withProgram: StoredBedRecord = { ...bed, inventory: { ...bed.inventory, gateway_endpoint: attached.endpoint } };
       const document = inventoryDocumentOf(withProgram.inventory);
-      if (!document.ok) return { ok: false, code: 'invalid_parameters', message: document.message };
+      if (!document.ok) return { ok: true, bound: false, endpoint: attached.endpoint, said: `${checked}，但环境还没有绑上：${document.message}` };
       const published = await deps.environments.publishInventory({ owner: named, environment, manifest: document.manifest });
-      if (!published.ok) return { ok: false, code: 'invalid_parameters', message: published.message };
+      if (!published.ok) return { ok: true, bound: false, endpoint: attached.endpoint, said: `${checked}，但环境还没有绑上：${published.message}` };
       const verification = await bindToProgram(withProgram, named, published.sha256);
       return {
         ok: true,
         bound: verification.bound,
         endpoint: attached.endpoint,
-        said: verification.bound ? `环境 ${environment} 的验证程序已由 Hub 核对并登记，环境已绑定它，上机验证可以做了。` : `环境 ${environment} 的验证程序已由 Hub 核对并登记，但环境还没有绑上：${verification.said}`,
+        said: verification.bound ? `${checked}，环境已绑定它，上机验证可以做了。` : `${checked}，但环境还没有绑上：${verification.said}`,
       };
     },
 
