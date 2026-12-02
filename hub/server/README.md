@@ -256,7 +256,9 @@ RFC 8414, 7591, 8707, 9728, 7009, 9207), in `oauth.ts`, with no new dependency.
   every step between: a wrong password and a refused new password (policy, confirmation) show their form again with it,
   the password form posts it as a field, an expired sign-in or password form and a password page without a session link
   or send to the sign-in that leads back to it, and so does the link after the change (`signInAddress`,
-  `console/console-http.ts`). Invitation codes are retired: `circle-hub user invite`, the console's
+  `console/console-http.ts`). The pages that tell a member how to connect (我能做的事, and 添加成员 for the administrator) say
+  that a client of the device code shows a code to type after the sign-in and that a client of the authorization code shows
+  none and goes to the confirm page. Invitation codes are retired: `circle-hub user invite`, the console's
   签发邀请码 and the `invitations` table (dropped by migration 7) are gone. Requests and codes live in memory and end
   with the process, like console sessions.
 

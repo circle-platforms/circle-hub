@@ -709,7 +709,7 @@ error. A source reference without the authorized run continues to use the reader
 
 ## MCP 标准授权的存储（决定 125，2026-11-01）
 
-迁移 7 `standard_authorization` 追加三处可变存储，已应用迁移 1–6 的 SQL 不变（`migrations.snapshot.test.ts` 把 6、7 也固定下来，并更新文件摘要）：
+决定 125 当时追加三处可变存储。迁移合并成一份基线以后，它们按 `migrations.ts` 现在的编号落在：`oauth_clients` 和 `tokens.client_id` 在基线（迁移 1）里，`invitations` 也在基线里、由迁移 7 `drop_invitations` 删除，`tokens.scope` 由迁移 3 `token_scope` 加上。已应用迁移的 SQL 不变（`migrations.snapshot.test.ts` 固定每一条的名字和摘要，以及 `migrations.ts` 的文件摘要）：
 
 - `oauth_clients`：客户端自己登记的名字（1–100 字，无控制字符）和 1–10 个回调地址；`registerClient` 在 10 分钟窗口内最多接受 100 次登记，超出抛 `LimitError`（按 `CLIENT_LOCK` 串行，并发时也不超），并顺带删除一天内没换到令牌的客户端（每次至多 100 个）。`client(id)` 查找。
 - `invitations`：邀请码随决定 212（所有者 2026-12-02）停用，迁移 7 删除这张表，`invite`、`checkInvitation`、`takeInvitation` 和 `invitations` 不再存在；标准授权的账号是浏览器登录控制台的账号。
