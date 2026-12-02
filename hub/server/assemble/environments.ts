@@ -81,7 +81,7 @@ export function createHostedEnvironments(deps: HostedEnvironmentsDeps): HostedEn
     return found === undefined ? null : { id: found.id, name: found.name, role: found.role };
   };
 
-  return {
+  const port: HostedEnvironments = {
     async publishInventory({ owner, environment, manifest }) {
       const document = inventoryDocumentName(environment);
       if (!DOC_NAME.test(document)) return { ok: false, message: `环境编号 ${environment.slice(0, 40)} 做不成文档名（小写字母、数字和连字符，至多 40 个字符）` };
@@ -372,6 +372,26 @@ export function createHostedEnvironments(deps: HostedEnvironmentsDeps): HostedEn
       }
       return { ok: true, executor: executor.id, check: null };
     },
+  };
+
+  // Calls that register something for one environment run one after another. Each looks for what an earlier one registered before it
+  // adds or changes anything, so two that ran together would both find nothing and add the same program, or the same executor, twice:
+  // a client asks again when a call is slow, and the call that hands in a receipt can be repeated.
+  const queued = new Map<string, Promise<void>>();
+  const oneAtATime = async <T>(environment: string, work: () => Promise<T>): Promise<T> => {
+    const mine = (queued.get(environment) ?? Promise.resolve()).then(work);
+    const finished = mine.then(() => undefined, () => undefined);
+    queued.set(environment, finished);
+    try {
+      return await mine;
+    } finally {
+      if (queued.get(environment) === finished) queued.delete(environment);
+    }
+  };
+  return {
+    ...port,
+    attachProgram: (input) => oneAtATime(input.environment, () => port.attachProgram!(input)),
+    bind: (input) => oneAtATime(input.environment, () => port.bind(input)),
   };
 }
 

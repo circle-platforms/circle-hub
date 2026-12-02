@@ -821,3 +821,24 @@ test('the program installed for an environment is that environment\'s: another e
   assert.notEqual(own.program.id, installed!.id);
   assert.equal((await w.executors.readSource(own.program.id))!.source.target, 'program-bed-y');
 });
+
+test('receipts handed in together for one environment register one program, and the environment bound together is given one executor', async (t) => {
+  const w = await installing(t);
+  const db = new Database(createPool(w.kit.database, 2));
+  t.after(() => db.end());
+  const leased = await new LeaseService(db, { records: w.kit.store }).register({ prefix: 'bed/bed-x/', declaredPrefix: 'bed/', owner: w.member.id, by: w.member.id, reason: '合成登记' });
+  assert.ok(leased.ok);
+  assert.ok((await w.prepare()).ok);
+  // A client that gives up on a call that is still being answered asks again: the same receipt arrives while the first is being checked.
+  const attached = await Promise.all([w.attach(), w.attach(), w.attach()]);
+  for (const one of attached) assert.ok(one.ok);
+  const programs = await w.registered();
+  assert.equal(programs.length, 1, 'one program for the environment, however many receipts arrived together');
+  const bound = await Promise.all([1, 2, 3].map(() => w.environments.bind(request(w, programs[0]!.id, ['lb0', 'client0'], 'bed-x'))));
+  const executors = bound.map((one) => (one.ok ? one.executor : null));
+  assert.ok(executors.every((id) => id !== null));
+  assert.equal(new Set(executors).size, 1, 'one executor for the environment');
+  assert.equal((await w.executors.sources(w.admin)).length, 2, 'the program and the executor of the environment, and nothing else');
+  // The one program is found for the environment, so that it is not told to wait for an administrator.
+  assert.ok((await w.environments.program({ endpoint: 'http://127.0.0.1:2/mcp', environment: 'bed-x' })).ok);
+});
