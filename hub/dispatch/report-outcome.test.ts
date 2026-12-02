@@ -121,8 +121,10 @@ test('a complete report is read as before', () => {
   assert.equal(withItems[1].condition, 'result.item_outcome');
 });
 
-test('device_down resolves cleanly finished items and names device and UTC minute on unfinished ones', () => {
+test('device_down resolves cleanly finished items and names device and the minute, in the Hub\'s own time zone, on unfinished ones', () => {
   const down = { device: 'dut1', since: '2026-11-27T03:47:09.000Z' };
+  // The text gives the minute as the Hub's own clock shows it: the same instant read in the zone this process runs in.
+  const at = new Date(down.since), minute = `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`;
   const value = {
     ...report([
       { case_id: ITEMS[0], result: 'PASS', log: closed(ITEMS[0]) },
@@ -140,9 +142,9 @@ test('device_down resolves cleanly finished items and names device and UTC minut
   for (const unresolved of checks.slice(1)) {
     assert.equal(unresolved.resolved, false);
     assert.match(unresolved.missing_fact!, /dut1/);
-    assert.match(unresolved.missing_fact!, /03:47/);
+    assert.ok(unresolved.missing_fact!.includes(minute), unresolved.missing_fact!);
     assert.match(unresolved.next_action!, /dut1/);
-    assert.match(unresolved.next_action!, /03:47/);
+    assert.ok(unresolved.next_action!.includes(minute), unresolved.next_action!);
     assert.match(unresolved.next_action!, /不要重跑已完成条目/);
   }
   const truncated = { ...report([{ case_id: ITEMS[0], result: 'PASS', log: closed(ITEMS[0]) }]), device_down: down };
@@ -151,7 +153,7 @@ test('device_down resolves cleanly finished items and names device and UTC minut
   assert.equal(partialChecks[0].mapped_verdict, 'pass');
   assert.equal(partialChecks[1].resolved, false);
   assert.match(partialChecks[1].missing_fact!, /dut1/);
-  assert.match(partialChecks[1].missing_fact!, /03:47/);
+  assert.ok(partialChecks[1].missing_fact!.includes(minute), partialChecks[1].missing_fact!);
   const unclosedValue = { ...report([{ case_id: ITEMS[0], result: 'PASS', log: unclosed(ITEMS[0]) }]), device_down: down };
   assert.equal(reportOutcome(unclosedValue, declared(), ITEMS[0], null, parsed).check.resolved, false);
 });

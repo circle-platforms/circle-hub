@@ -1,33 +1,36 @@
 // Generic contracts for the 5th universal platform: automation-platform MCP server & store.
 import { z } from 'zod';
 import type { CallErrorCategory, KnowledgeGrantAction, LeaseOp } from '../../../contracts/generated/vocabulary.ts';
+import { DEVICE_TYPES } from '../../workflow/test-bed/functions/manifest.ts';
+import { DEVICE_NAME, ENVIRONMENT_NAME } from './inventory-document.ts';
 
+// The descriptions are what tools/list shows a model: the schema a call is parsed with is the schema it is told.
 export const BedDeviceSchema = z.strictObject({
-  name: z.string().min(1).max(128),
-  role: z.string().min(1).max(64),
-  model: z.string().max(128).optional(),
-  management_ip: z.string().min(1).max(64),
-  interfaces: z.array(z.string().min(1).max(64)).max(64),
-  installed_build: z.string().max(200).optional(),
-  dispatch_target: z.boolean(),
-  health: z.enum(['healthy', 'degraded', 'unreachable', 'unknown']),
+  name: z.string().min(1).max(128).describe(`device name, unique in the environment; a Hub that books the environment takes names that match ${DEVICE_NAME.source} and says which one does not when it is registered`),
+  role: z.string().min(1).max(64).describe(`what the device is, one of: ${DEVICE_TYPES.join(', ')}. A device under test (dispatch_target true) is booked as a load-balancer whatever its role says`),
+  model: z.string().max(128).optional().describe('hardware or product model, when known'),
+  management_ip: z.string().min(1).max(64).describe('the address the device is managed at, without a prefix length'),
+  interfaces: z.array(z.string().min(1).max(64)).max(64).describe('every interface address of the device as "address/prefix", IPv4 or IPv6, for example "192.0.2.10/26"; a Hub that books the environment needs at least one for each device and no address on two devices, and says so when it is registered'),
+  installed_build: z.string().max(200).optional().describe('the build the device reports now, for a device under test'),
+  dispatch_target: z.boolean().describe('true for a device under test: a build is installed on it and cases run against it'),
+  health: z.enum(['healthy', 'degraded', 'unreachable', 'unknown']).describe('what was observed when the device was looked at; unknown when it was not'),
 });
 export type BedDevice = z.infer<typeof BedDeviceSchema>;
 
 export const BedCapabilitiesSchema = z.strictObject({
-  labels: z.record(z.string(), z.string().max(128)).default({}),
-  licenses: z.array(z.string().min(1).max(128)).max(128).default([]),
+  labels: z.record(z.string(), z.string().max(128)).default({}).describe('labels of the environment, name to value; {} when there are none'),
+  licenses: z.array(z.string().min(1).max(128)).max(128).default([]).describe('licences the devices have; [] when none is known'),
 });
 export type BedCapabilities = z.infer<typeof BedCapabilitiesSchema>;
 
 export const AutomationBedInventorySchema = z.strictObject({
   schema: z.literal('automation-bed-inventory@1'),
-  bed_id: z.string().min(1).max(128),
-  jump_host: z.string().min(1).max(255),
-  gateway_endpoint: z.string().min(1).max(255),
-  devices: z.array(BedDeviceSchema).min(1).max(256),
+  bed_id: z.string().min(1).max(128).describe(`the name of the environment, chosen by the member who registers it; a Hub that books it takes a name that matches ${ENVIRONMENT_NAME.source} and says so when it is registered`),
+  jump_host: z.string().min(1).max(255).describe('the address or host name of the jump host the devices are reached through'),
+  gateway_endpoint: z.string().min(1).max(255).describe('the address of the on-device verification program of this environment. It only says which program an administrator registered is meant: no credential is sent to it, and an environment whose program is not registered yet is registered all the same, with an answer that says what is missing'),
+  devices: z.array(BedDeviceSchema).min(1).max(256).describe('every device of the environment, the jump host or console included when cases use it'),
   capabilities: BedCapabilitiesSchema,
-  reserved_ips: z.array(z.string().min(1).max(100)).max(256).default([]),
+  reserved_ips: z.array(z.string().min(1).max(100)).max(256).default([]).describe('addresses cases must not use: one address, or a range "first-last"'),
 });
 export type AutomationBedInventory = z.infer<typeof AutomationBedInventorySchema>;
 
@@ -49,8 +52,8 @@ export const BedOccupancySchema = z.strictObject({
 export type BedOccupancy = z.infer<typeof BedOccupancySchema>;
 
 export const CaseRequirementSpecSchema = z.strictObject({
-  autoid: z.string().min(1).max(128),
-  devices: z.record(z.string(), z.number().int().min(1)).default({}),
+  autoid: z.string().min(1).max(128).describe('the id of the case'),
+  devices: z.record(z.string(), z.number().int().min(1)).default({}).describe('how many devices of each role the case needs, role to count, for example {"load-balancer": 2, "client": 1}'),
   models: z.record(z.string(), z.string().min(1).max(128)).optional(),
   device_models: z.array(z.strictObject({ role: z.string().min(1).max(64), model: z.string().min(1).max(128), count: z.number().int().min(1).optional() })).optional(),
   licenses: z.array(z.string().min(1).max(128)).default([]),
@@ -59,8 +62,8 @@ export const CaseRequirementSpecSchema = z.strictObject({
 export type CaseRequirementSpec = z.infer<typeof CaseRequirementSpecSchema>;
 
 export const MatchNeedInputSchema = z.strictObject({
-  target_build: z.string().min(1).max(200).optional(),
-  devices: z.record(z.string(), z.number().int().min(1)).optional(),
+  target_build: z.string().min(1).max(200).optional().describe('the build the devices under test must have installed'),
+  devices: z.record(z.string(), z.number().int().min(1)).optional().describe('how many devices of each role are needed, role to count, for example {"load-balancer": 2, "client": 1}; an object, not a list'),
   models: z.record(z.string(), z.string().min(1).max(128)).optional(),
   device_models: z.array(z.strictObject({ role: z.string().min(1).max(64), model: z.string().min(1).max(128), count: z.number().int().min(1).optional() })).optional(),
   licenses: z.array(z.string().min(1).max(128)).optional(),
