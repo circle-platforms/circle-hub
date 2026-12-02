@@ -172,3 +172,47 @@ test('the token handed to the model is the caller\'s own, labelled, ends after t
   assert.deepEqual(await kit.principals.authenticate(`Bearer ${own.token}`), asPrincipal(member));
   await assert.rejects(kit.principals.issueModelToken!(asPrincipal(member), 'cli_' + '0'.repeat(26)), ConflictError);
 });
+
+test('a token past its end is not listed as a client, whether or not it was revoked (R01 R[16])', async (t) => {
+  let clock = Date.parse('2026-12-02T08:00:00.000Z');
+  const kit = await openTestRecords({ postgres, now: () => new Date(clock) });
+  t.after(() => kit.close());
+  const { user: adminUser } = await kit.principals.bootstrapAdmin('管理员');
+  const member = await kit.principals.createUser(asPrincipal(adminUser), '成员');
+  const own = await kit.principals.issueToken(asPrincipal(member), member.id, '合成笔记本');
+  const handed = await kit.principals.issueModelToken!(asPrincipal(member), null, own.id);
+  const revoked = await kit.principals.issueModelToken!(asPrincipal(member), null, own.id);
+  assert.equal(await kit.principals.revokeToken(asPrincipal(member), revoked.id), true);
+  const listed = async () => (await kit.principals.tokens(member.id)).map((info) => info.label).sort();
+  const listedMany = async () => (await kit.principals.tokensMany!([member.id])).get(member.id)!.map((info) => info.label).sort();
+  assert.deepEqual(await listed(), ['合成笔记本', MODEL_TOKEN_LABEL, MODEL_TOKEN_LABEL].sort(), 'live and revoked tokens are listed while they have not ended');
+  assert.deepEqual(await listedMany(), await listed());
+  // Both tokens handed to the model are past their end, the revoked one as well; the member's own token has none.
+  clock = Date.parse('2026-12-02T20:00:00.000Z');
+  assert.deepEqual(await listed(), ['合成笔记本']);
+  assert.deepEqual(await listedMany(), ['合成笔记本']);
+  clock = Date.parse('2027-12-02T20:00:00.000Z');
+  assert.deepEqual(await listed(), ['合成笔记本'], 'a token without an end stays listed');
+});
+
+test('checking whether a token that was handed out is live reads only: it is not a use of the token (R01 R[16])', async (t) => {
+  const kit = await openTestRecords({ postgres, now: () => new Date(Date.parse('2026-12-02T08:00:00.000Z')) });
+  t.after(() => kit.close());
+  const { user: adminUser } = await kit.principals.bootstrapAdmin('管理员');
+  const member = await kit.principals.createUser(asPrincipal(adminUser), '成员');
+  const own = await kit.principals.issueToken(asPrincipal(member), member.id, '合成笔记本');
+  const handed = await kit.principals.issueModelToken!(asPrincipal(member), null, own.id);
+  const revoked = await kit.principals.issueModelToken!(asPrincipal(member), null, own.id);
+  assert.equal(await kit.principals.revokeToken(asPrincipal(member), revoked.id), true);
+  const lastUse = async (id: string) => (await kit.principals.tokens(member.id)).find((info) => info.id === id)?.last_used_at;
+  assert.equal(await kit.principals.tokenIsLive!('Bearer ' + handed.token), true);
+  assert.equal(await kit.principals.tokenIsLive!('Bearer ' + revoked.token), false, 'a revoked token is not live');
+  assert.equal(await kit.principals.tokenIsLive!('Bearer ' + own.token), true);
+  for (const nothing of [null, undefined, '', 'Bearer', 'Bearer short', 'Basic ' + handed.token]) assert.equal(await kit.principals.tokenIsLive!(nothing), false);
+  assert.equal(await lastUse(handed.id), null, 'a check is not a use');
+  assert.equal(await lastUse(own.id), null);
+  assert.notEqual(await kit.principals.authenticate('Bearer ' + handed.token), null);
+  assert.notEqual(await lastUse(handed.id), null, 'a call with the token is');
+  await kit.principals.setDisabled(asPrincipal(adminUser), member.id, true);
+  assert.equal(await kit.principals.tokenIsLive!('Bearer ' + own.token), false, 'the account of the token is enabled');
+});

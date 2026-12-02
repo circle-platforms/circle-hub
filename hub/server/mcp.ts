@@ -38,10 +38,10 @@ import type { ClientDeclaration } from '../../contracts/src/spaces.ts';
 import { callTool, internalError, listTools, supportsReadCancellation, type CallState, type ToolCall } from './tools.ts';
 import { beginObservedCall } from './inflight-calls.ts';
 import { retainReadReply } from './read-replies.ts';
-import { authenticateAccessOnly, CONSOLE_SESSION_REFUSED, type AccessAuthResult } from './access-auth.ts';
+import { ACCEPT_MODEL_TOKEN, authenticateAccessOnly, CONSOLE_SESSION_REFUSED, type AccessAuthResult } from './access-auth.ts';
 import { identifyRequest } from './request-entry.ts';
 import { privateDiagnosticScope, rejectedDiagnostics } from './call-diagnostics.ts';
-import { bearerToken } from './token-echo.ts';
+import { quotedToken } from './token-echo.ts';
 import {
   getResourceBroker,
   handleResourceStream,
@@ -263,9 +263,11 @@ export function sendUnauthenticated(request: IncomingMessage, response: ServerRe
  * Who is calling the Hub's MCP endpoint or the endpoint of a hosted component: the access token of the Bearer header or, as the bot
  * host's, the short-lived credential the Hub gave it for a member (bot-delegation.ts). The caller is that member with his rights and no
  * more, and a console session's token is refused. Both endpoints take their callers from here, so that they accept exactly the same.
+ * They are also where the token a start_run answer hands the model is accepted (R01 R[16]): the model acts as the member through
+ * them, as it does at /local-tools and /run-export, and at no other route (access-auth.ts).
  */
 export async function authenticateCaller(options: Pick<McpOptions, 'deps' | 'verifyBotDelegation'>, credential: string | null): Promise<AccessAuthResult> {
-  const access = await authenticateAccessOnly(options.deps.records.principals, credential);
+  const access = await authenticateAccessOnly(options.deps.records.principals, credential, ACCEPT_MODEL_TOKEN);
   if (access.ok || access.reason !== 'unauthenticated' || !options.verifyBotDelegation) return access;
   const delegated = await options.verifyBotDelegation(credential);
   return delegated ? { ok: true, ...delegated } : access;
@@ -347,9 +349,10 @@ export async function handleMcp(request: IncomingMessage, response: ServerRespon
     } catch {
       return await refuse(400, -32700, 'Parse error: 请求体不是 UTF-8 编码的 JSON', 'request body is not UTF-8');
     }
-    // The caller's own token in the body refuses all of it, before anything in it is handled or stored (issue #105).
-    const token = bearerToken(authorization);
-    if (token !== null && text.includes(token)) return await refuse(400, -32602, TOKEN_IN_REQUEST, "the request body held the caller's own Hub token; nothing in it was handled or stored");
+    // The caller's own token in the body refuses all of it, before anything in it is handled or stored (issue #105); so does a token
+    // the Hub handed him for the model (R01 R[16]), which a model could write into a submission.
+    const quoted = await quotedToken(deps, principal, authorization, text);
+    if (quoted !== null) return await refuse(400, -32602, TOKEN_IN_REQUEST, quoted);
     let parsed: unknown;
     try {
       parsed = JSON.parse(text);

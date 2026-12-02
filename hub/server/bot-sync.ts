@@ -12,7 +12,7 @@ import {
 import { IsoTime, UserId } from '../../contracts/src/common.ts';
 import { ConflictError, type Principal } from '../records/api.ts';
 import type { ServerDeps } from './api.ts';
-import { authenticateAccessOnly, botError, CONSOLE_SESSION_REFUSED, sendBotJson } from './access-auth.ts';
+import { botError, CONSOLE_SESSION_REFUSED, requireMemberAccessBearer, sendBotJson } from './access-auth.ts';
 import { isBotEnabledForPrincipal, maskVaultSecrets } from './personal-bot.ts';
 import { mediaTypeOf, readBody, type BodyBudget } from './http.ts';
 
@@ -41,22 +41,9 @@ const CreateShareInput = z.strictObject({
   messages: SharedSessionSnapshot.shape.messages,
 });
 
-async function requireMemberAccessToken(
-  req: IncomingMessage,
-  res: ServerResponse,
-  deps: ServerDeps,
-): Promise<Principal | null> {
-  const access = await authenticateAccessOnly(deps.records.principals, req.headers.authorization ?? null);
-  if (!access.ok) {
-    req.resume();
-    if (access.reason === 'console_session') {
-      sendBotJson(res, 403, botError('BOT_CLIENT_FORBIDDEN', '控制台登录凭证不能用于此入口', '请使用访问令牌'));
-      return null;
-    }
-    sendBotJson(res, 401, botError('BOT_UNAUTHENTICATED'), { 'www-authenticate': 'Bearer' });
-    return null;
-  }
-  return access.principal;
+/** The member's own access token: not a console session's, and not the token a start_run answer hands the model. */
+function requireMemberAccessToken(req: IncomingMessage, res: ServerResponse, deps: ServerDeps): Promise<Principal | null> {
+  return requireMemberAccessBearer(req, res, deps.records.principals);
 }
 
 async function readSyncJson(

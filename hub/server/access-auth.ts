@@ -55,14 +55,38 @@ export const CONSOLE_SESSION_REFUSED = formatCallError(
   '请使用访问令牌',
 );
 
+/**
+ * What a route that does not take a token handed to the model (R01 R[16]) says to it. That token is for the tools of a run and the
+ * files they name; every other route, the interfaces of the member himself (bot, sync) first of all, takes his own token only.
+ */
+export const MODEL_TOKEN_FACT = '发给模型的短期令牌只用于一次运行的工具和本地工具，不能用于此入口';
+export const MODEL_TOKEN_NEXT = '请使用成员自己的访问令牌';
+export const MODEL_TOKEN_REFUSED = formatCallError(callErrorCategory('BOT_CLIENT_FORBIDDEN')!, MODEL_TOKEN_FACT, MODEL_TOKEN_NEXT);
+
 export type AccessAuthResult =
   | { ok: true; principal: Principal; token_id: string | null; client_id: string | null; scope: readonly TokenScope[]; model?: boolean }
-  | { ok: false; reason: 'unauthenticated' | 'console_session' };
+  | { ok: false; reason: 'unauthenticated' | 'console_session' | 'model_token' };
 
-export async function authenticateAccessOnly(principals: Principals, authorization: string | null | undefined): Promise<AccessAuthResult> {
+/**
+ * What a route does with a token handed to the model. The default is to refuse it ('model_token'): the token grants nothing beyond
+ * what the model already does through MCP (R01 R[16]), so only the routes where the model acts as the member or fetches what its
+ * tools need say 'accept' (ACCEPT_MODEL_TOKEN): /mcp, /components/<id>/mcp, /local-tools and /run-export. A route added later
+ * refuses it until somebody decides otherwise here, in one place.
+ */
+export interface AccessAuthOptions {
+  modelToken?: 'accept';
+}
+export const ACCEPT_MODEL_TOKEN = { modelToken: 'accept' } as const satisfies AccessAuthOptions;
+
+export async function authenticateAccessOnly(
+  principals: Principals,
+  authorization: string | null | undefined,
+  options: AccessAuthOptions = {},
+): Promise<AccessAuthResult> {
   if (principals.authenticateAccessToken) {
     const access = await principals.authenticateAccessToken(authorization);
     if (access) {
+      if (access.model === true && options.modelToken !== 'accept') return { ok: false, reason: 'model_token' };
       return {
         ok: true,
         principal: access.principal,
@@ -89,6 +113,39 @@ export interface BotGate {
   disabledBody: () => { code: ProtocolCode; message: string };
 }
 
+/**
+ * The answer of a bot interface (and of the member's own sync of sessions and saved secrets) to a credential it does not take, sent
+ * before any body is read: a console session's token and a token handed to the model are 403, anything else 401.
+ */
+export function refuseBotCredential(
+  request: IncomingMessage,
+  response: ServerResponse,
+  reason: 'unauthenticated' | 'console_session' | 'model_token',
+): void {
+  request.resume();
+  if (reason === 'console_session') {
+    sendBotJson(response, 403, botError('BOT_CLIENT_FORBIDDEN', '控制台登录凭证不能用于此入口', '请使用访问令牌'));
+  } else if (reason === 'model_token') {
+    sendBotJson(response, 403, botError('BOT_CLIENT_FORBIDDEN', MODEL_TOKEN_FACT, MODEL_TOKEN_NEXT));
+  } else {
+    sendBotJson(response, 401, botError('BOT_UNAUTHENTICATED'), { 'www-authenticate': 'Bearer' });
+  }
+}
+
+/** The member behind the access token of a bot interface, or null after the refusal was sent (never a token handed to the model). */
+export async function requireMemberAccessBearer(
+  request: IncomingMessage,
+  response: ServerResponse,
+  principals: Principals,
+): Promise<Principal | null> {
+  const access = await authenticateAccessOnly(principals, request.headers.authorization ?? null);
+  if (!access.ok) {
+    refuseBotCredential(request, response, access.reason);
+    return null;
+  }
+  return access.principal;
+}
+
 export async function requireDirectAccessBearer(
   request: IncomingMessage,
   response: ServerResponse,
@@ -97,16 +154,7 @@ export async function requireDirectAccessBearer(
 ): Promise<Principal | null> {
   const access = await authenticateAccessOnly(principals, request.headers.authorization ?? null);
   if (!access.ok) {
-    request.resume();
-    if (access.reason === 'console_session') {
-      sendBotJson(
-        response,
-        403,
-        botError('BOT_CLIENT_FORBIDDEN', '控制台登录凭证不能用于此入口', '请使用访问令牌'),
-      );
-      return null;
-    }
-    sendBotJson(response, 401, botError('BOT_UNAUTHENTICATED'), { 'www-authenticate': 'Bearer' });
+    refuseBotCredential(request, response, access.reason);
     return null;
   }
   if (!canAccessBot(access)) {

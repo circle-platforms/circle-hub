@@ -16,7 +16,7 @@ const digest = sha256Hex(canonicalBytes(manifest)); const calls: CallLogInput[] 
 let directory: string; let url: string; let app: ReturnType<typeof createApp>; let revoked = false;
 before(async () => {
   directory = await mkdtemp(join(tmpdir(), 'local-tools-')); await mkdir(join(directory, 'tools')); await writeFile(join(directory, 'tools/fixture.ts'), content); await writeFile(join(directory, 'product.json'), '{}'); await writeFile(join(directory, 'pack.json'), canonicalBytes(manifest));
-  const deps = { config: { host: '127.0.0.1', port: 0, limits: { maxRequestBytes: 1024 } }, records: { principals: { authenticate: async (token: string) => token === 'Bearer fixture-token' && !revoked ? { id: 'fixture-user', name: 'fixture', role: 'user' } : null }, callLog: { append: async (input: CallLogInput) => { calls.push(input); } } }, workflows: { forUser: async (_user: unknown, ref: string) => { traffic.opens += 1; return ref === 'fixture-tools@10.6.0' ? { pack: { digest, directory }, manifest } : ref === 'no-tools@10.6.0' ? { pack: { digest, directory }, manifest: { ...manifest, files: manifest.files.slice(0, 1) } } : null; }, absence: async (_user: unknown, ref: string) => { traffic.checks += 1; if (held !== null && ref === 'fixture-tools@10.6.0') return held; if (ref === 'fixture-tools@10.6.0' || ref === 'no-tools@10.6.0') return null; if (ref.startsWith('unassigned@')) return 'unassigned'; if (ref.startsWith('withdrawn@')) return 'withdrawn'; if (ref.startsWith('uninstalled@')) return 'uninstalled'; return 'unknown'; } } } as unknown as ServerDeps;
+  const deps = { config: { host: '127.0.0.1', port: 0, limits: { maxRequestBytes: 1024 } }, records: { principals: { authenticate: async (token: string) => token === 'Bearer fixture-token' && !revoked ? { id: 'fixture-user', name: 'fixture', role: 'user' } : null, authenticateAccessToken: async (token: string) => (token === 'Bearer fixture-token' || token === 'Bearer model-token') && !revoked ? { principal: { id: 'fixture-user', name: 'fixture', role: 'user' }, token_id: token === 'Bearer model-token' ? 'tok_model' : 'tok_fixture', client_id: null, scope: [], model: token === 'Bearer model-token' } : null }, callLog: { append: async (input: CallLogInput) => { calls.push(input); } } }, workflows: { forUser: async (_user: unknown, ref: string) => { traffic.opens += 1; return ref === 'fixture-tools@10.6.0' ? { pack: { digest, directory }, manifest } : ref === 'no-tools@10.6.0' ? { pack: { digest, directory }, manifest: { ...manifest, files: manifest.files.slice(0, 1) } } : null; }, absence: async (_user: unknown, ref: string) => { traffic.checks += 1; if (held !== null && ref === 'fixture-tools@10.6.0') return held; if (ref === 'fixture-tools@10.6.0' || ref === 'no-tools@10.6.0') return null; if (ref.startsWith('unassigned@')) return 'unassigned'; if (ref.startsWith('withdrawn@')) return 'withdrawn'; if (ref.startsWith('uninstalled@')) return 'uninstalled'; return 'unknown'; } } } as unknown as ServerDeps;
   app = createApp(deps, { log: (line) => logs.push(line), codeRoot: directory }); url = (await app.listen()).url;
 });
 after(async () => { await app?.close(); await rm(directory, { recursive: true, force: true }); });
@@ -29,6 +29,15 @@ test('authorized manifest and every listed dependency retain canonical identity 
   const result = await get('/local-tools/fixture-tools@10.6.0'); assert.equal(result.status, 200); assert.equal(sha256Hex(result.bytes), digest); assert.deepEqual(result.bytes, Buffer.from(canonicalBytes(manifest))); assert.equal(result.headers['content-digest'], digestHeader(result.bytes)); assert.equal(result.headers.etag, `"${digest}"`);
   const file = await get('/local-tools/fixture-tools@10.6.0/tools/fixture.ts'); assert.equal(file.status, 200); assert.deepEqual(file.bytes, content); assert.equal(file.headers['content-digest'], digestHeader(content));
   assert.equal((await get('/local-tools/fixture-tools@10.6.0/product.json')).bytes.toString(), '{}');
+});
+test('the token a start_run answer hands the model downloads the manifest and the files of a version as his own token does (R01 R[16])', async () => {
+  const handed = await get('/local-tools/fixture-tools@10.6.0', 'GET', 'model-token');
+  assert.equal(handed.status, 200);
+  assert.deepEqual(handed.bytes, Buffer.from(canonicalBytes(manifest)));
+  const file = await get('/local-tools/fixture-tools@10.6.0/tools/fixture.ts', 'GET', 'model-token');
+  assert.equal(file.status, 200);
+  assert.deepEqual(file.bytes, content);
+  assert.equal(file.headers['content-digest'], digestHeader(content));
 });
 test('no-tool outside traversal encoded-slash and malformed-reference requests have identical answers', async () => {
   const paths = ['no-tools@10.6.0', 'fixture-tools@10.6.0/tools/absent.ts', 'fixture-tools@10.6.0/../product.json', 'fixture-tools@10.6.0/tools%2ffixture.ts', 'not-a-version'];

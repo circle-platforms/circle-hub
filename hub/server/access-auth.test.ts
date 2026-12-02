@@ -153,3 +153,53 @@ test('requireAccessBearer is removed and requireDirectAccessBearer accepts direc
   const customNextErr = botError('BOT_CLIENT_FORBIDDEN', '缺少有效来源', '请核对请求来源后重试');
   assert.equal(customNextErr.message, '无权限：缺少有效来源。请核对请求来源后重试。');
 });
+
+// R01 R[16]: the token a start_run answer hands the model is accepted where the model acts as the member and refused elsewhere.
+const handedToModel = async (authorization: string | null | undefined) =>
+  authorization === 'Bearer model'
+    ? { principal: admin, token_id: 'tok_m', client_id: 'cli_' + '1'.repeat(26), scope: [], model: true }
+    : authorization === 'Bearer access'
+      ? { principal: admin, token_id: 'tok_a', client_id: null, scope: [], model: false }
+      : null;
+
+test('authenticateAccessOnly refuses a token handed to the model unless the route says it takes one', async () => {
+  const principals = { authenticateAccessToken: handedToModel, identify: async () => null } as unknown as Principals;
+  assert.deepEqual(await authenticateAccessOnly(principals, 'Bearer model'), { ok: false, reason: 'model_token' });
+  assert.deepEqual(await authenticateAccessOnly(principals, 'Bearer model', {}), { ok: false, reason: 'model_token' });
+  assert.deepEqual(await authenticateAccessOnly(principals, 'Bearer model', accessAuth.ACCEPT_MODEL_TOKEN), {
+    ok: true,
+    principal: admin,
+    token_id: 'tok_m',
+    client_id: 'cli_' + '1'.repeat(26),
+    scope: [],
+    model: true,
+  });
+  // An ordinary access token is the same either way, and a token nobody knows stays unauthenticated.
+  const ordinary = { ok: true, principal: admin, token_id: 'tok_a', client_id: null, scope: [] };
+  assert.deepEqual(await authenticateAccessOnly(principals, 'Bearer access'), ordinary);
+  assert.deepEqual(await authenticateAccessOnly(principals, 'Bearer access', accessAuth.ACCEPT_MODEL_TOKEN), ordinary);
+  assert.deepEqual(await authenticateAccessOnly(principals, 'Bearer unknown', accessAuth.ACCEPT_MODEL_TOKEN), { ok: false, reason: 'unauthenticated' });
+});
+
+test('the bot interfaces refuse a token handed to the model with the 403 a console session gets and say what the token is for', async () => {
+  const { requireDirectAccessBearer, requireMemberAccessBearer, botError } = accessAuth;
+  const principals = { authenticateAccessToken: handedToModel, identify: async () => null } as unknown as Principals;
+  const botGate: accessAuth.BotGate = { enabled: async () => true, disabledBody: () => botError('BOT_DISABLED') };
+  assert.match(accessAuth.MODEL_TOKEN_REFUSED, /^无权限：发给模型的短期令牌只用于一次运行的工具和本地工具，不能用于此入口。.+。$/);
+  assert.equal(accessAuth.MODEL_TOKEN_REFUSED.includes('Bearer'), false);
+  for (const require of [
+    (pair: ReturnType<typeof fakePair>) => requireDirectAccessBearer(pair.req, pair.res, principals, botGate),
+    (pair: ReturnType<typeof fakePair>) => requireMemberAccessBearer(pair.req, pair.res, principals),
+  ]) {
+    const model = fakePair('Bearer model');
+    assert.equal(await require(model), null);
+    assert.equal(model.result().status, 403);
+    assert.equal(model.result().headers['www-authenticate'], undefined);
+    assert.equal(model.result().json.code, 'BOT_CLIENT_FORBIDDEN');
+    assert.equal(model.result().json.message, accessAuth.MODEL_TOKEN_REFUSED);
+    assert.equal(/tok_m|Bearer model/.test(JSON.stringify(model.result().json)), false, 'neither the token nor its id is repeated');
+    const ordinary = fakePair('Bearer access');
+    assert.deepEqual(await require(ordinary), admin);
+    assert.equal(ordinary.result().status, 0, 'nothing was sent to an ordinary access token');
+  }
+});

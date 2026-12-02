@@ -17,6 +17,7 @@ import { createAuthority, issueServerCertificate } from '../platform/tls.ts';
 import type { HostedComponent } from '../ports.ts';
 import type { Principal } from '../records/api.ts';
 import { startPostgres, type TemporaryPostgres } from '../testing/postgres.ts';
+import { MODEL_TOKEN_LABEL } from '../records/principals.ts';
 import { CONSOLE_SESSION_REFUSED } from './access-auth.ts';
 import type { ServerDeps } from './api.ts';
 import { createApp } from './app.ts';
@@ -109,6 +110,37 @@ test('the member door hands the host the Hub address with the credential, and th
   await listPacksWith(forBob);
   assert.equal(await callsOf(hub, bob, 'list_task_packs'), 1);
   assert.equal(await callsOf(hub, alice, 'list_task_packs'), 1);
+});
+
+test('a call made with the credential the host acts as a member with has no token of its own to hand: its start_run answer carries no client_token, the member\'s own call does (R01 R[16])', async (t) => {
+  const { hub, frames, alice } = await openHub(t);
+  await hub.assign(alice.principal, 'review');
+  assert.equal((await memberCall(hub.url, alice.token, { action: 'discover' })).status, 200);
+  const credential = lastFor(frames, alice).mcpDelegation;
+  assert.ok(credential);
+  const mindmap = JSON.stringify({ root: { data: { id: 'n1', text: '合成用例集' }, children: [] }, template: 'default', theme: 'fresh-blue', version: '1.4.43' });
+  const started = async (client: Client): Promise<Record<string, unknown>> => {
+    const uploaded = await client.callTool({ name: 'upload_file', arguments: { file_path: Buffer.from(mindmap).toString('base64') } });
+    assert.notEqual(uploaded.isError, true);
+    const reference = String((uploaded.structuredContent as Record<string, unknown>).reference);
+    const answer = await client.callTool({ name: 'start_run', arguments: { pack: 'review', inputs: { subject: { reference } } } });
+    assert.notEqual(answer.isError, true);
+    return answer.structuredContent as Record<string, unknown>;
+  };
+  const host = new Client({ name: 'synthetic-bot-host', version: '0.0.0' });
+  await host.connect(new StreamableHTTPClientTransport(new URL(credential.url), { requestInit: { headers: { authorization: 'Bearer ' + credential.token } } }));
+  try {
+    const delegated = await started(host);
+    assert.ok(delegated.run, 'the run was started as the member');
+    assert.equal(delegated.client_token, undefined, 'a call made with the host\'s credential has no token of the Hub\'s to be handed one for');
+  } finally {
+    await host.close();
+  }
+  assert.equal((await hub.records.principals.tokens(alice.user.id)).some((info) => info.label === MODEL_TOKEN_LABEL), false, 'and none was issued');
+  const own = await hub.client(alice.token);
+  t.after(() => own.close());
+  const mine = await started(own.client);
+  assert.match(String((mine.client_token as { token: string }).token), /^[A-Za-z0-9_-]{43}$/, 'the same hub hands his own call one');
 });
 
 test('the url is not a secret and the token is: what masks the Hub\'s logs and records still removes the token and leaves the address', async (t) => {
