@@ -510,6 +510,30 @@ describe('start_run, get_nodes, resolve_reference, submit_result', () => {
     await client.close();
   });
 
+  test('revoking the token a call came with ends the token handed to the model, it is not handed again, and handing the same one again is not a use of it (R01 R[16])', async () => {
+    const user = await person(['review']);
+    const second = await server.issueToken(user.principal);
+    const first = await connect(user);
+    const uploaded = await upload(first, MINDMAP);
+    const subject = String(uploaded.structuredContent.reference);
+    const handed = (await startRun(first, subject)).structuredContent.client_token as { token: string };
+    assert.deepEqual((await startRun(first, subject)).structuredContent.client_token, handed);
+    assert.deepEqual((await startRun(first, subject)).structuredContent.client_token, handed);
+    const ofModel = () => server.records.principals.tokens(user.user.id).then((all) => all.filter((info) => info.label === MODEL_TOKEN_LABEL));
+    assert.equal((await ofModel()).length, 1);
+    assert.equal((await ofModel())[0]!.last_used_at, null, 'the Hub looked at the token to hand it again, which is not the holder using it');
+    const firstId = (await server.records.principals.identify!('Bearer ' + user.token))!.token_id;
+    assert.equal(await server.records.principals.revokeToken(user.principal, firstId), true);
+    assert.equal(await server.records.principals.authenticate('Bearer ' + handed.token), null, 'the token handed to the model ended with the token of the call');
+    const other = await connect({ ...user, token: second });
+    const renewed = (await startRun(other, subject)).structuredContent.client_token as { token: string };
+    assert.match(renewed.token, /^[A-Za-z0-9_-]{43}$/);
+    assert.notEqual(renewed.token, handed.token, 'the token that ended is not handed again');
+    assert.notEqual(await server.records.principals.authenticate('Bearer ' + renewed.token), null);
+    await first.close().catch(() => undefined);
+    await other.close();
+  });
+
   test('start_run with an uploaded input and with an external object; a bad argument is a schema violation', async () => {
     const user = await person(['review']);
     const client = await connect(user, { sessionId: 'sess-start-1' });

@@ -1202,7 +1202,7 @@ the record with `provenance: observed`, `created_at` equal to the body's `at`, u
 happens at most once per token or invitation; a second write is an `IntegrityError`) and index entries
 `token.issuance.user` and `token.issuance.subject`. It is called inside the transaction that changes the row:
 `#issue` (bootstrap, `issueToken`, console sessions), `revokeToken`, `revokeTokenValue` (now one transaction),
-`#replacePassword` (the console sessions a password change or reset revokes, one record each). A refused change writes nothing, and a failing record write rolls the row change back
+`#revokeSessionTokens` (the console sessions, plugin logins and tokens handed to the model that a password change, a reset or disabling the account revokes, one record each). A refused change writes nothing, and a failing record write rolls the row change back
 (`token-issuance.test.ts`). `PgPrincipals` takes the kit's record store; constructed without one, it writes through a
 store on the same database, so no caller can skip the records. A search of the TypeScript sources finds no other INSERT
 or UPDATE on `tokens`.
@@ -1218,6 +1218,29 @@ member row, a concurrent revocation the token row, so the set cannot change), ca
 those tokens now carry the deletion's time and actor, and appends one `revoke` record per token with `member_deletion`
 set to the operation id, in the same transaction. That id is the unique key of the later `member_deletion` record, which
 links the two. A repeated `prepare` of the same operation returns before revoking and writes nothing.
+
+The token handed to the model (R01 R[16], decision 213). A row of `tokens` is one when it has the label `发给模型的短期令牌`
+(`MODEL_TOKEN_LABEL`), an end (`expires_at`) and is no console session; `issueModelToken(by, client, calledWith)` is the only path that
+writes one, and `authenticateAccessToken` says so (`model`) when it comes back. `calledWith` is the id of the token the call came
+with: it is read `FOR SHARE` where the new token is written, so a token revoked meanwhile (its revocation takes that row `FOR UPDATE`
+and then ends the tokens handed to the model) either comes first and nothing is issued, or finds the new one and ends it. A token
+handed to the model ends in four ways, none of which touches a record of another kind:
+
+- by itself, twelve hours after it was issued: it is not marked revoked, the `issue` record names its end, and it is not listed
+  any more (`tokens` and `tokensMany` leave out every token past its `expires_at`, revoked or not, so that no page and no
+  `token list` shows it as a live client);
+- with a token it was handed for: `revokeToken` and `revokeTokenValue` end **every** live token handed to the model for the account
+  when the token they revoke is neither a console session nor itself a token handed to the model, in the same transaction, one
+  `revoke` record each (`by` as for the token revoked). The table has no column that says for which token each was minted, and
+  adding one would need a migration, so the effect is wider than it has to be: the next start_run of a client that still has a
+  token of its own hands it a new one, and the Hub's in-process memory of what it handed out is checked against the table each time
+  (`tokenIsLive`), so it never hands out one that ended;
+- with the login: a password change, an administrator's reset and disabling the account end them with the console sessions and
+  plugin logins (`#revokeSessionTokens`), one record each; enabling the account again does not bring them back;
+- with the member: member deletion revokes every live token of the member, these included, as above.
+
+`tokenIsLive(authorization)` reads whether an access token is live without recording a use of it: the Hub's own check of a token it
+handed out must not look like its holder's calls in `last_used_at`.
 
 History before model 38 is not backfilled: issuance and revocation before this change are recorded only in the
 `tokens` rows (`created_by`, `created_at`, `revoked_by`, `revoked_at`), which remain the record for that period;

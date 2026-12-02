@@ -305,6 +305,39 @@ describe('users, tokens and logs', () => {
     }
   });
 
+  test('token list does not print a token past its end as valid: the token handed to the model is never revoked when it runs out (R01 R[16])', async () => {
+    const env = await migrated();
+    const root = await run(['user', 'create', '根管理员', '--role', 'admin'], env);
+    const operator = tokensIn(memoryOperatorTokens(root.out.find((line) => /^[A-Za-z0-9_-]{43}$/.test(line))!, '测试令牌存储'));
+    assert.equal((await run(['user', 'create', '甲'], env, operator)).code, 0);
+    const kit = await openRecords(loadServerConfig(env), { migrate: false });
+    try {
+      const alice = (await kit.principals.findByName('甲'))!;
+      const ofAlice = { id: alice.id, name: alice.name, role: alice.role };
+      const own = await kit.principals.issueToken(ofAlice, alice.id, '笔记本');
+      const handed = await kit.principals.issueModelToken!(ofAlice, null, own.id);
+      const listed = async () => (await run(['token', 'list', '甲'], env)).out;
+      const status = (lines: string[], id: string) => lines.find((line) => line.startsWith(id + '\t'))?.split('\t').at(-1);
+      const before = await listed();
+      assert.equal(status(before, handed.id), '有效');
+      assert.equal(status(before, own.id), '有效');
+      // Time passes for the token that ends by itself: the database's owner role moves its end into the past.
+      const client = new pg.Client({ host: postgres.socketDir, port: postgres.config.port, user: postgres.config.user, database: String(env.CIRCLE_HUB_DATABASE_NAME) });
+      await client.connect();
+      try {
+        await client.query("UPDATE tokens SET expires_at = now() - interval '1 minute' WHERE id = $1", [handed.id]);
+      } finally {
+        await client.end();
+      }
+      const after = await listed();
+      assert.equal(status(after, handed.id), undefined, 'an expired token is not listed, let alone as valid');
+      assert.equal(status(after, own.id), '有效');
+      assert.equal(after.some((line) => line.includes('发给模型的短期令牌')), false);
+    } finally {
+      await kit.close();
+    }
+  });
+
   test('user create without a name bootstraps the first admin as the default name; once an admin exists a name is required', async () => {
     const env = await migrated();
     const early = await run(['user', 'create'], env);

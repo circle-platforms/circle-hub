@@ -929,14 +929,15 @@ const handedTokens = new Map<string, { token: string; expires_at: string }>();
 async function clientToken(deps: ServerDeps, call: ToolCall): Promise<{ token: string; expires_at: string } | null> {
   const caller = call.context.token;
   const principals = deps.records.principals;
-  if (caller === undefined || caller.model || principals.issueModelToken === undefined) return null;
+  if (caller === undefined || caller.model || principals.issueModelToken === undefined || principals.tokenIsLive === undefined) return null;
   const now = (deps.now?.() ?? new Date()).getTime();
   for (const [key, kept] of handedTokens) if (Date.parse(kept.expires_at) <= now) handedTokens.delete(key);
   const key = call.principal.id + '\0' + caller.id;
   const kept = handedTokens.get(key);
-  if (kept !== undefined && Date.parse(kept.expires_at) - now > CLIENT_TOKEN_REUSE_MS && (await principals.authenticate(`Bearer ${kept.token}`)) !== null) return kept;
+  // A revoked token is not handed again; the check only reads, so that it does not look like the holder's own use of the token.
+  if (kept !== undefined && Date.parse(kept.expires_at) - now > CLIENT_TOKEN_REUSE_MS && (await principals.tokenIsLive(`Bearer ${kept.token}`))) return kept;
   try {
-    const issued = await principals.issueModelToken(call.principal, caller.client);
+    const issued = await principals.issueModelToken(call.principal, caller.client, caller.id);
     if (issued.expires_at === undefined) return null;
     const handed = { token: issued.token, expires_at: issued.expires_at };
     handedTokens.set(key, handed);

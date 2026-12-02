@@ -8,6 +8,7 @@ import type { TemporaryPostgres } from '../testing/postgres.ts';
 import { openTestRecords } from '../testing/records.ts';
 import type { TestRecordsKit } from '../testing/records.ts';
 import type { Principal } from './api.ts';
+import { ConflictError } from './errors.ts';
 import { Database, createPool } from './db.ts';
 import { sha256Hex } from './digest.ts';
 import { grantRuntime } from './migrations.ts';
@@ -213,12 +214,14 @@ test('member deletion revokes the live tokens with one record each, naming its o
   const verified = await kit.principals.verifyPassword(member.name, PASSWORD);
   const session = await kit.principals.openConsoleSession(member.id, verified!.revision);
   assert.ok(session);
+  // The token handed to the model is one of the live tokens the deletion ends (R01 R[16]); it needs no rule of its own.
+  const handed = await kit.principals.issueModelToken!(asPrincipal(member), null, kept.id);
   const deletions = kit.memberDeletions!;
   const preview = await deletions.preview(admin, member.id);
   const operation = randomUUID();
   const intent = await deletions.prepare(admin, { ...preview, operation_id: operation });
   const revocations = (await records(kit)).filter((row) => row.action === 'revoke' && row.user === member.id);
-  assert.deepEqual(revocations.filter((row) => 'member_deletion' in row), [kept.id, session.id].sort().map((token) => ({ action: 'revoke', token, user: member.id, by: admin.id, at: intent.at, member_deletion: operation })));
+  assert.deepEqual(revocations.filter((row) => 'member_deletion' in row), [kept.id, session.id, handed.id].sort().map((token) => ({ action: 'revoke', token, user: member.id, by: admin.id, at: intent.at, member_deletion: operation })));
   assert.equal(revocations.filter((row) => 'token' in row && row.token === earlier.id).length, 1, 'an earlier revocation is not recorded again');
   assert.equal((await db.query('SELECT count(*)::int AS n FROM tokens WHERE user_id = $1 AND revoked_at IS NULL', [member.id])).rows[0].n, 0);
   // Repeating the prepared operation and finishing it revoke nothing more and write no further record; the records stay.
@@ -244,4 +247,113 @@ test('the runtime role writes the records with its existing grants', async (t) =
   const token = await principals.issueToken(asPrincipal(member), member.id, client.name, client.id);
   assert.equal(await principals.revokeToken(admin, token.id), true);
   assert.deepEqual((await records(kit)).map((row) => row.action), ['issue', 'issue', 'revoke']);
+});
+
+test('the tokens handed to the model end with the token they were handed for, with a password change or reset and with disabling the account, one record each (R01 R[16])', async (t) => {
+  const { kit, tick } = await world(t);
+  const admin = asPrincipal((await kit.principals.bootstrapAdmin('合成管理员')).user);
+  const member = await kit.principals.createUser(admin, '合成成员', 'user', { password: PASSWORD, mustChange: false });
+  const other = await kit.principals.createUser(admin, '合成他人', 'user', { password: PASSWORD, mustChange: false });
+  const phone = await kit.principals.issueToken(admin, member.id, '合成手机');
+  const laptop = await kit.principals.issueToken(admin, member.id, '合成笔记本');
+  const ofMember = asPrincipal(member);
+  const handed = (parent: { id: string }) => kit.principals.issueModelToken!(ofMember, null, parent.id);
+  const live = (...tokens: Array<{ token: string }>) => Promise.all(tokens.map(async (one) => (await kit.principals.authenticate('Bearer ' + one.token)) !== null));
+  type Revocation = Extract<TokenIssuanceBody, { action: 'revoke' }>;
+  const revocations = async (): Promise<Revocation[]> => (await records(kit)).filter((row): row is Revocation => row.action === 'revoke' && row.user === member.id);
+  const stranger = await kit.principals.issueModelToken!(asPrincipal(other), null);
+
+  // Revoking a token of the account ends every token handed to the model for it (the table does not say for which each was minted),
+  // and nothing of another account or of the account's other tokens; each revocation is a record of its own, by whoever revoked.
+  const first = await handed(phone);
+  const second = await handed(laptop);
+  tick();
+  assert.equal(await kit.principals.revokeToken(ofMember, phone.id), true);
+  assert.deepEqual(await live(phone, first, second, laptop, stranger), [false, false, false, true, true]);
+  const afterPhone = await revocations();
+  assert.deepEqual(afterPhone.map((row) => row.token).sort(), [phone.id, first.id, second.id].sort());
+  assert.ok(afterPhone.every((row) => row.by === member.id && row.at === afterPhone[0]!.at && !('member_deletion' in row)));
+  assert.equal(await kit.principals.revokeToken(ofMember, first.id), false, 'a token already revoked is not revoked or recorded again');
+  assert.equal((await revocations()).length, 3);
+
+  // The same by the value of the token (RFC 7009), as the holder.
+  const third = await handed(laptop);
+  tick();
+  assert.equal(await kit.principals.revokeTokenValue(phone.token), false);
+  assert.deepEqual(await live(third), [true], 'a token that was revoked before revokes nothing more');
+  assert.equal(await kit.principals.revokeTokenValue(laptop.token), true);
+  assert.deepEqual(await live(laptop, third), [false, false]);
+  assert.equal((await revocations()).length, 5);
+
+  // A token handed to the model ends alone, and so does a console session: neither is what the others were handed for.
+  const own = await kit.principals.issueToken(admin, member.id, '合成平板');
+  const fourth = await kit.principals.issueModelToken!(ofMember, null, own.id);
+  const fifth = await kit.principals.issueModelToken!(ofMember, null, own.id);
+  const verified = (await kit.principals.verifyPassword(member.name, PASSWORD))!;
+  const session = (await kit.principals.openConsoleSession(member.id, verified.revision))!;
+  tick();
+  assert.equal(await kit.principals.revokeToken(ofMember, fourth.id), true);
+  assert.equal(await kit.principals.revokeToken(ofMember, session.id), true);
+  assert.deepEqual(await live(own, fourth, fifth), [true, false, true]);
+  assert.equal((await revocations()).length, 7);
+
+  // A password change ends them, with the console sessions and plugin logins it ends already; the member's own tokens stay.
+  const sixth = await handed(own);
+  tick();
+  assert.equal(await kit.principals.changePassword(ofMember, PASSWORD, PASSWORD + 'x'), true);
+  assert.deepEqual(await live(own, fifth, sixth), [true, false, false]);
+  const changed = (await revocations()).slice(7);
+  assert.deepEqual(changed.map((row) => row.token).sort(), [fifth.id, sixth.id].sort());
+  assert.ok(changed.every((row) => row.by === member.id));
+
+  // An administrator's reset ends them too, by the administrator.
+  const seventh = await handed(own);
+  tick();
+  await kit.principals.resetPassword(admin, member.id);
+  assert.deepEqual(await live(own, seventh), [true, false]);
+  const reset = (await revocations()).slice(9);
+  assert.deepEqual(reset.map((row) => row.token), [seventh.id]);
+  assert.ok(reset.every((row) => row.by === admin.id));
+
+  // So does disabling the account, and enabling it again does not bring them back, as it does not bring back a console session.
+  const eighth = await handed(own);
+  tick();
+  await kit.principals.setDisabled(admin, member.id, true);
+  const disabled = (await revocations()).slice(10);
+  assert.deepEqual(disabled.map((row) => row.token), [eighth.id]);
+  assert.ok(disabled.every((row) => row.by === admin.id));
+  await kit.principals.setDisabled(admin, member.id, false);
+  assert.deepEqual(await live(own, eighth, stranger), [true, false, true]);
+});
+
+test('a token is handed to the model only for a call whose own token is still live where the new one is written (R01 R[16])', async (t) => {
+  const { kit, db, now, tick } = await world(t);
+  const admin = asPrincipal((await kit.principals.bootstrapAdmin('合成管理员')).user);
+  const member = asPrincipal(await kit.principals.createUser(admin, '合成成员'));
+  const other = await kit.principals.createUser(admin, '合成他人');
+  const parent = await kit.principals.issueToken(admin, member.id, '合成手机');
+  const foreign = await kit.principals.issueToken(admin, other.id, '合成他人的');
+  const count = async () => (await records(kit)).length;
+  const issued = await kit.principals.issueModelToken!(member, null, parent.id);
+  assert.notEqual(await kit.principals.authenticate('Bearer ' + issued.token), null);
+  tick();
+  assert.equal(await kit.principals.revokeToken(member, parent.id), true);
+  const before = await count();
+  // A call made with a token that is live is handed one, as before.
+  const another = await kit.principals.issueModelToken!(member, null, (await kit.principals.issueToken(admin, member.id, '合成平板')).id);
+  assert.notEqual(await kit.principals.authenticate('Bearer ' + another.token), null);
+  const created = await count();
+  // One whose token was revoked meanwhile, someone else's, an unknown one: no token is made and nothing is written.
+  for (const calledWith of [parent.id, foreign.id, 'tok_' + '0'.repeat(26)]) {
+    await assert.rejects(kit.principals.issueModelToken!(member, null, calledWith), ConflictError, calledWith);
+  }
+  await assert.rejects(kit.principals.issueModelToken!(member, null, 'not-a-token-id'), TypeError);
+  assert.equal(await count(), created);
+  assert.ok(before < created);
+  const rows = (await db.query("SELECT count(*)::int AS n FROM tokens WHERE label = '发给模型的短期令牌'")).rows[0];
+  assert.equal(rows.n, 2, 'only the two tokens the calls with a live token were handed');
+  // A call whose token has ended on its own gets none either.
+  const ended = await kit.principals.issueToken(admin, member.id, '合成会过期');
+  await db.query('UPDATE tokens SET expires_at = $2 WHERE id = $1', [ended.id, new Date(now().getTime() - 1000).toISOString()]);
+  await assert.rejects(kit.principals.issueModelToken!(member, null, ended.id), ConflictError);
 });

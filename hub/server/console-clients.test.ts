@@ -133,3 +133,24 @@ test('success messages count merged and refused shares and name the action',()=>
  assert.equal(actionNotice('packs','retire',values({})),'已退役这个版本');
  assert.equal(actionNotice('knowledge','unknown',values({})),null);
 });
+
+test('a token handed to the model that has run out is not a connected client on the settings, connections and team pages (R01 R[16])', async t => {
+ let clock = Date.parse('2026-12-02T08:00:00.000Z');
+ const hub = await createTestHub({...options, now: () => new Date(clock)});t.after(() => hub.close());
+ const owner = await hub.createUser('合成模型令牌成员');
+ await hub.records.principals.issueModelToken!(owner.principal, null);
+ // Eleven hours on, he signs in; his console session outlasts the token, which has an hour left.
+ clock += 11 * 3600_000;
+ const admin = await openConsole(hub, hub.admin.token), member = await openConsole(hub, owner.token);
+ const pages = [[member, '/console/settings'], [admin, '/console/connections?tab=clients'], [admin, '/console/team?tab=clients']] as const;
+ for (const [who, path] of pages) {
+  const live = await who.get(path);assert.equal(live.status, 200, path);
+  assert.match(live.body, /发给模型的短期令牌/, path + ' lists the token while it lasts');
+ }
+ clock += 2 * 3600_000;
+ for (const [who, path] of pages) {
+  const ended = await who.get(path);assert.equal(ended.status, 200, path);
+  assert.doesNotMatch(ended.body, /发给模型的短期令牌/, path + ' does not list a token that has run out');
+ }
+ assert.match((await member.get('/console/settings')).body, /我的客户端/);
+});

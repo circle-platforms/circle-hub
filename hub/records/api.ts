@@ -182,15 +182,25 @@ export interface Principals {
   history(userId: string): Promise<UserChange[]>;
   /** Admins issue tokens for anyone; a user only for themselves. `client` is the registered client it goes to, if any. */
   issueToken(by: Principal, userId: string, label?: string, client?: string, scope?: readonly TokenScope[]): Promise<IssuedToken>;
-  /** The caller's own token for the model (R01 R[16]): his rights, labelled as such, ending MODEL_TOKEN_MS after it was issued. */
-  issueModelToken?(by: Principal, client: string | null): Promise<IssuedToken>;
-  /** Admins revoke any token; a user only their own. False when the token does not exist or was already revoked. */
+  /**
+   * The caller's own token for the model (R01 R[16]): his rights, labelled as such, ending MODEL_TOKEN_MS after it was issued.
+   * `calledWith` is the id of the token the call came with: when it is not live where the new one is written, nothing is issued.
+   */
+  issueModelToken?(by: Principal, client: string | null, calledWith?: string): Promise<IssuedToken>;
+  /**
+   * Admins revoke any token; a user only their own. False when the token does not exist or was already revoked. Revoking a token
+   * that is neither a console session nor itself a token handed to the model also ends every live token handed to the model for the
+   * account (R01 R[16]): the table does not say for which token each was minted, so the next start_run hands out a new one.
+   */
   revokeToken(by: Principal, tokenId: string): Promise<boolean>;
-  /** Revokes the live token with this value (RFC 7009: whoever holds a token may revoke it). False when there is none. */
+  /** Revokes the live token with this value (RFC 7009: whoever holds a token may revoke it), with the same effect as revokeToken. False when there is none. */
   revokeTokenValue(token: string): Promise<boolean>;
+  /** The account's tokens, newest first; console sessions and tokens past their end are not listed (an expired token is not a client). */
   tokens(userId: string): Promise<TokenInfo[]>;
   /** Same public metadata and ordering as tokens; console-session credentials remain excluded. */
   tokensMany?(userIds:readonly string[]):Promise<Map<string,TokenInfo[]>>;
+  /** Whether an access token is live now (not revoked or expired, its account enabled), read without recording a use of it. */
+  tokenIsLive?(authorization:string|null|undefined):Promise<boolean>;
   /** Registers a client; refused (LimitError) while too many registered in the last minutes. */
   registerClient(name: string, redirectUris: readonly string[]): Promise<OAuthClient>;
   client(clientId: string): Promise<OAuthClient | null>;
