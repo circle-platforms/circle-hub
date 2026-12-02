@@ -232,6 +232,38 @@ test('member deletion revokes the live tokens with one record each, naming its o
   assert.equal((await kit.store.list({ kind: 'member_deletion' })).items.length, 1);
 });
 
+test('the runtime role hands out, checks, lists and ends the tokens handed to the model with its existing grants (R01 R[16])', async (t) => {
+  const { kit, db } = await world(t);
+  const role = 'synthetic_model_tokens_' + randomBytes(4).toString('hex'), password = randomBytes(20).toString('hex');
+  await db.query(`CREATE ROLE ${role} LOGIN PASSWORD '${password}'`);
+  await db.query('REVOKE TEMPORARY ON DATABASE "' + kit.database.database + '" FROM PUBLIC');
+  await grantRuntime(db, role);
+  const runtime = new Database(createPool({ ...kit.database, user: role, password }));
+  t.after(() => runtime.end());
+  const principals = new PgPrincipals(runtime, () => new Date());
+  const admin = asPrincipal((await principals.bootstrapAdmin('合成管理员')).user);
+  const member = await principals.createUser(admin, '合成成员', 'user', { password: PASSWORD, mustChange: false });
+  const own = await principals.issueToken(asPrincipal(member), member.id, '合成笔记本');
+  const other = await principals.issueToken(asPrincipal(member), member.id, '合成平板');
+  const handed = await principals.issueModelToken!(asPrincipal(member), null, own.id);
+  assert.equal(await principals.tokenIsLive!('Bearer ' + handed.token), true);
+  assert.deepEqual((await principals.tokens(member.id)).map((row) => row.label).sort(), ['合成平板', '合成笔记本', '发给模型的短期令牌'].sort());
+  assert.equal(await principals.revokeToken(asPrincipal(member), own.id), true, 'the revocation takes the tokens handed to the model with it');
+  assert.equal(await principals.tokenIsLive!('Bearer ' + handed.token), false);
+  const again = await principals.issueModelToken!(asPrincipal(member), null, other.id);
+  assert.equal(await principals.revokeTokenValue(other.token), true);
+  assert.equal(await principals.tokenIsLive!('Bearer ' + again.token), false);
+  const third = await principals.issueModelToken!(asPrincipal(member), null);
+  assert.equal(await principals.changePassword(asPrincipal(member), PASSWORD, PASSWORD + 'x'), true);
+  assert.equal(await principals.tokenIsLive!('Bearer ' + third.token), false);
+  const fourth = await principals.issueModelToken!(asPrincipal(member), null);
+  await principals.setDisabled(admin, member.id, true);
+  await principals.setDisabled(admin, member.id, false);
+  assert.equal(await principals.tokenIsLive!('Bearer ' + fourth.token), false, 'disabling ended it');
+  const revoked = (await records(kit)).filter((row) => row.action === 'revoke').map((row) => 'token' in row ? row.token : '').sort();
+  assert.deepEqual(revoked, [own.id, handed.id, other.id, again.id, third.id, fourth.id].sort());
+});
+
 test('the runtime role writes the records with its existing grants', async (t) => {
   const { kit, db } = await world(t);
   const role = 'synthetic_tokens_' + randomBytes(4).toString('hex'), password = randomBytes(20).toString('hex');
