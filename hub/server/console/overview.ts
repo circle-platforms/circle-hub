@@ -115,9 +115,9 @@ export async function overviewPage(ctx: PageContext): Promise<PageResult> {
     step('list-runs', () => loadOverviewWindow(ctx, days)),
     packTitles(ctx),
   ]);
-  // A task is one piece of work: runs of one member and one workflow on the same items of one subject are its rounds, and
-  // every figure below counts each item by the newest run that handed in a result (work.ts). Nothing is written to an
-  // earlier run; its own page shows it as it was.
+  // A task is one piece of work: runs of one member and one workflow on the same items, with the same inputs and start
+  // parameters, are its rounds, and every figure below counts each item by the run, of those read, that started last and handed
+  // in a result (work.ts). Nothing is written to an earlier run; its own page shows it as it was.
   const works = worksOf(tasks), current = currentRuns(works);
   const currentTasks = tasks.filter((task) => current.has(task.run.run));
   const items = works.reduce((n, work) => n + work.items, 0), delivered = works.reduce((n, work) => n + work.delivered, 0);
@@ -133,8 +133,8 @@ export async function overviewPage(ctx: PageContext): Promise<PageResult> {
   // The four figures of the page; each says what it counts, and the first leads to the list it counts.
   const kpis = html`<section class="ch-tiles" data-overview-kpis>
 ${tile(kpi('任务', count(works.length), { unit: '个', note: `${scope}共运行 ${count(tasks.length)} 次${awaiting > 0 ? ` · ${uiLabelOf('run_phase', 'awaiting')} ${count(awaiting)}` : ''}`, hint: TASK_RULE + '。', state: 'info' }), '/console/runs', '查看任务列表')}
-${tile(kpi('已交付条目', items === 0 ? '暂无数据' : count(delivered), { unit: items === 0 ? '' : `/ ${count(items)}`, hint: '每个条目按最新一次交回结果的运行计，已放弃或尚未提交的运行不改变已有的结果；一次运行里有条目没有交付时，这次运行的条目都不计入。', state: items === 0 ? 'idle' : delivered === items ? 'ok' : 'info' }))}
-${tile(kpi('未决项', count(pending), { unit: '项', hint: '各任务当前结果中尚无结论的要求项；已被之后的结果取代的运行不计', state: pending > 0 ? 'unknown' : 'idle', ...(pending > 0 ? { tone: 'unk' as const } : {}) }))}
+${tile(kpi('已交付条目', items === 0 ? '暂无数据' : count(delivered), { unit: items === 0 ? '' : `/ ${count(items)}`, hint: '每个条目按读到的运行里开始得最晚、且提交了结果的那次运行计，已放弃或尚未提交的运行不改变已有的结果；一次运行里有条目没有交付时，这次运行的条目都不计入。', state: items === 0 ? 'idle' : delivered === items ? 'ok' : 'info' }))}
+${tile(kpi('未决项', count(pending), { unit: '项', hint: '各任务按条目计入的运行里尚无结论的要求项；条目已被之后的结果取代的运行不计', state: pending > 0 ? 'unknown' : 'idle', ...(pending > 0 ? { tone: 'unk' as const } : {}) }))}
 ${tile(kpi(uiLabelOf('request_status','waiting')+'的请求', count(asked.length), { unit: '项', hint: '计读到的每次运行下发、至今没有回应的请求，在接收人的客户端中处理；已回应的、被同一次运行之后的结果作废的不计', ...(askedTotals.rows > askedTotals.kinds ? { note: `共 ${count(askedTotals.rows)} 条，内容相同的合并计` } : {}), state: asked.length > 0 ? 'warn' : 'idle' }))}
 </section>`;
   // Each day's results: a column per day stacked by run phase, the held phase only while one exists.
@@ -188,7 +188,7 @@ ${tile(kpi(uiLabelOf('request_status','waiting')+'的请求', count(asked.length
     // The row opens the run it speaks by, or the list of the task's runs when what it owes lies on another of them.
     return html`<a class="ch-row" href="${owes(work).elsewhere?taskRunsPath(task.run.run):runPath(task.run.run)}"><span class="ch-row-body"><b>${taskTitle(task.run,titles)}</b> <span class="ch-meta">${who} · ${when(newest.run.started_at)}${work.rounds.length>1||cut?` · ${runsText(work.rounds.length,cut)}${newest===task?'':`，最近一次${uiLabelOf('run_phase','abandoned')}`}${cut?`，${NOT_READ}`:''}`:''}</span></span> <span class="ch-row-end">${taskChip(task.statistics)}${owing(work)?html` <span class="ch-meta">${owing(work)}</span>`:''}</span></a>`;
   }));
-  const taskList=html`<section class="ch-section" data-overview-tasks>${box({title:'需要处理',meta:scope,hint:'每个任务一行，按它最新一次没有放弃的运行显示；优先列出有等待回应中的请求、未决项或尚未完成的任务，最多 8 个'},recent.length?html`<div class="ch-list">${rows}</div>`:html`<section class="ch-empty"><h3 class="ch-empty-title">所选时段没有任务</h3><p class="ch-empty-text">在客户端中运行工作流后，这里显示任务。</p>${link('/console/workflows','查看工作流')}</section>`,{flush:recent.length>0,...(recent.length?{foot:link('/console/runs','查看全部任务')}:{})})}</section>`;
+  const taskList=html`<section class="ch-section" data-overview-tasks>${box({title:'需要处理',meta:scope,hint:'每个任务一行，按它读到的运行里开始得最晚、没有放弃的那次运行显示；优先列出有等待回应中的请求、未决项或尚未完成的任务，最多 8 个'},recent.length?html`<div class="ch-list">${rows}</div>`:html`<section class="ch-empty"><h3 class="ch-empty-title">所选时段没有任务</h3><p class="ch-empty-text">在客户端中运行工作流后，这里显示任务。</p>${link('/console/workflows','查看工作流')}</section>`,{flush:recent.length>0,...(recent.length?{foot:link('/console/runs','查看全部任务')}:{})})}</section>`;
   // One question per page (decision 151): what needs attention. The figures first, the tasks beside their statistics; no
   // folded sections and nothing that is only planned.
   const rebuild = ctx.rebuildNeeded ? rebuildNeededBanner(ctx.rebuildNeeded) : '';

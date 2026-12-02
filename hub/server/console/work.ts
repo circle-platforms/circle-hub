@@ -11,20 +11,20 @@ import { requestTotals, type RequestGroup } from './requests.ts';
 import { packIdOf, type TaskRow } from './tasks.ts';
 
 export interface Work {
-  /** Every run of the work, newest first. */
+  /** Every run of the work the page read, newest first by start time. */
   rounds: TaskRow[];
   /**
-   * The runs the figures of the work count, newest first: for each item the newest run that handed in a result, and a
-   * newer run still open on it.
+   * The runs the figures of the work count, newest first: for each item the run among those read that started last and
+   * handed in a result, and a newer run still open on it.
    */
   current: TaskRow[];
-  /** The run the work speaks by, one of the current: the newest that was not abandoned, or the newest when all were. */
+  /** The run the work speaks by, one of the current: the one that started last and was not abandoned, or the last when all were. */
   lead: TaskRow;
-  /** How many items the work counts by each run: the items that run is the newest result of. */
+  /** How many items the work counts by each run: the items that run is the standing result of, the last to hand in among the runs read. */
   holds: ReadonlyMap<string, number>;
   /** The distinct items of all rounds. */
   items: number;
-  /** The items whose newest result is a completed run with every item delivered. A run that delivered only some of its items counts none. */
+  /** The items whose standing result, the last to hand in among the runs read, is a completed run with every item delivered. A run that delivered only some of its items counts none. */
   delivered: number;
   /**
    * Undecided requirements of the current runs. The statistics of a run count its requirements together, so a run that
