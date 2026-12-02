@@ -1,14 +1,14 @@
 {
   "schema": "pack@1",
   "id": "judge-tools",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "kind": "skill",
   "title": "统一判断与标定统计",
   "description": "通用模型判断接口与标定统计：对齐 hub/jev 题型与记录结构，强制未标定题型只作参考，按合成或真实记录只读计算精确率、召回率、F1 与 Cohen's κ，不代 Hub 调用模型。",
   "embeds": [
     {
       "pack": "run-tools",
-      "version": "1.0.4",
+      "version": "1.0.5",
       "module": "http-resilience"
     }
   ],
