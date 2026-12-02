@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -167,4 +168,86 @@ test('the jump host fetches the script and the files of its grant by the code, a
 test('a Hub that hosts no component serves no kit', async (t) => {
   const base = await served(t, undefined);
   assert.equal((await fetch(base + '/program-kits/' + 'A'.repeat(43) + '/bootstrap.sh')).status, 404);
+});
+
+// ---------------------------------------------------------------- the script, run as a jump host runs it
+
+/** What a jump host has that the script needs, and this machine lacks. */
+const MISSING_TOOLS = ['bash', 'curl', 'sha256sum'].filter((name) => spawnSync('sh', ['-c', `command -v ${name}`], { stdio: 'ignore' }).status !== 0);
+
+/** The command, run by bash as the account of the jump host, under a home of its own; what it printed and how it ended. */
+function onJumpHost(command: string, home: string): Promise<{ status: number | null; stdout: string; stderr: string }> {
+  return new Promise((resolve) => {
+    const child = spawn('bash', ['-c', command], { env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: home } });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (chunk) => { stdout += String(chunk); });
+    child.stderr.on('data', (chunk) => { stderr += String(chunk); });
+    child.once('close', (status) => resolve({ status, stdout, stderr }));
+  });
+}
+
+test('the command fetches the files, checks each against the digest the Hub named, runs the script of the kit with the facts and stops on a file that is not the one named', { skip: MISSING_TOOLS.length > 0 ? `needs ${MISSING_TOOLS.join(', ')} on the PATH, as a jump host has` : false }, async (t) => {
+  const root = await scratch(t);
+  const home = await scratch(t);
+  const directory = join(root, 'kit');
+  await mkdir(directory);
+  // The script of the kit prints what it was given: the facts, the directory the files are in, and the line a successful installation ends with.
+  const script = '#!/bin/bash\nset -eu\necho "for $PROGRAM_ENVIRONMENT on $PROGRAM_HOST"\necho "key digest $PROGRAM_KEY_SHA256"\necho "devices $PROGRAM_DEVICES"\necho "payload $(cat "$PROGRAM_KIT/payload.bin")"\necho \'RECEIPT {"ok":true}\'\n';
+  const payload = "synthetic payload with a ' quote";
+  await writeFile(join(directory, 'install.sh'), script);
+  await writeFile(join(directory, 'payload.bin'), payload);
+  await writeFile(join(directory, 'kit.json'), JSON.stringify({
+    schema: 'program-kit@1', id: 'kit', title: '合成验证程序', script: 'install.sh',
+    files: [{ name: 'install.sh', sha256: sha(script), size: Buffer.byteLength(script) }, { name: 'payload.bin', sha256: sha(payload), size: Buffer.byteLength(payload) }],
+    executor: {},
+  }));
+  const [kit] = (await loadProgramKits(root)).kits;
+  let now = Date.parse('2026-12-02T00:00:00.000Z');
+  const downloads = new ProgramDownloads({ now: () => new Date(now), ttlMs: 60_000 });
+  const fetched: string[] = [];
+  const server: Server = createServer((request, response) => {
+    const pathname = new URL(request.url ?? '/', 'http://127.0.0.1').pathname;
+    fetched.push(pathname.split('/').slice(3).join('/'));
+    void handleProgramKit(request, response, pathname, downloads);
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()); }));
+  const origin = 'http://127.0.0.1:' + (server.address() as AddressInfo).port;
+  const grant = downloads.open({ kit: kit!, environment: 'bed-a', owner: 'usr_a', origin, facts: { PROGRAM_ENVIRONMENT: 'bed-a', PROGRAM_HOST: '192.0.2.50', PROGRAM_KEY_SHA256: sha('a key'), PROGRAM_DEVICES: JSON.stringify([{ name: "it's", type: null }]) } });
+  const command = programCommand(grant);
+  const cached = join(home, '.cache', 'circle-hub-program-kits', 'kit');
+
+  // The first run: the script and both files are fetched, the script of the kit runs with the facts as they were written, and what it printed ends with the receipt.
+  const first = await onJumpHost(command, home);
+  assert.equal(first.status, 0, first.stdout + first.stderr);
+  assert.deepEqual(first.stdout.trimEnd().split('\n'), ['for bed-a on 192.0.2.50', `key digest ${sha('a key')}`, 'devices [{"name":"it\'s","type":null}]', `payload ${payload}`, 'RECEIPT {"ok":true}']);
+  assert.deepEqual(fetched, ['bootstrap.sh', 'files/install.sh', 'files/payload.bin']);
+  assert.deepEqual((await readdir(cached)).sort(), ['install.sh', 'payload.bin'], 'no half-fetched file is left');
+  assert.equal(await readFile(join(cached, 'payload.bin'), 'utf8'), payload);
+  for (const name of ['', 'install.sh', 'payload.bin']) assert.equal((await stat(join(cached, name))).mode & 0o077, 0, 'what is kept is the account\'s alone: ' + name);
+
+  // The same command again, while it lives: the files that are there and are the ones named are not fetched again.
+  fetched.length = 0;
+  const second = await onJumpHost(command, home);
+  assert.equal(second.status, 0, second.stdout + second.stderr);
+  assert.deepEqual(fetched, ['bootstrap.sh']);
+
+  // A file that is no longer the one the manifest names (the same size): the script stops with its own words, runs nothing of the kit, and keeps nothing of the file.
+  await rm(cached, { recursive: true });
+  await writeFile(join(directory, 'payload.bin'), payload.replace('payload', 'payloae'));
+  const tampered = await onJumpHost(command, home);
+  assert.equal(tampered.status, 3);
+  assert.equal(tampered.stdout, 'STOP: the file payload.bin is not the one the Hub named\n');
+  assert.deepEqual(await readdir(cached), ['install.sh'], 'the file that was not the one named is not kept, and the kit was not run');
+
+  // The command of an environment whose time has run out fetches nothing and runs nothing.
+  await rm(cached, { recursive: true });
+  now += 60_000;
+  fetched.length = 0;
+  const late = await onJumpHost(command, home);
+  assert.doesNotMatch(late.stdout, /for bed-a/);
+  assert.match(late.stderr, /404/);
+  assert.deepEqual(fetched, ['bootstrap.sh']);
+  await assert.rejects(readdir(cached), /ENOENT/);
 });
