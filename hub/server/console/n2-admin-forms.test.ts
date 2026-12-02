@@ -19,7 +19,7 @@ const resource = 'res_0123456789abcdefghjkmnpqrs';
 
 test('N2 registered actions cover member, pack install, and environment registration commands', () => {
   for (const action of [
-    'user-invite', 'token-issue', 'password-reset', 'user-disable', 'user-enable', 'user-set-role',
+    'token-issue', 'password-reset', 'user-disable', 'user-enable', 'user-set-role',
     'pack-install', 'pack-uninstall', 'pack-activate', 'pack-deactivate',
     'executor-add', 'executor-update', 'executor-disable', 'executor-assign', 'doc-put',
   ] as const) {
@@ -62,10 +62,11 @@ test('executor-assign accepts several executors in one form for the same subject
   ]);
 });
 
-test('member invite and team batch assign forms post to admin actions', () => {
-  const invite = String(registeredActionForm('user-invite', 'csrf', '签发', { values: { user: 'usr_synthetic' } }));
-  assert.match(invite, /action="\/console\/admin\/do\/user-invite"/);
-  assert.match(invite, /name="user" value="usr_synthetic"/);
+test('member token and team batch assign forms post to admin actions', () => {
+  const issue = String(registeredActionForm('token-issue', 'csrf', '签发', { values: { user: 'usr_synthetic' } }));
+  assert.match(issue, /action="\/console\/admin\/do\/token-issue"/);
+  assert.match(issue, /name="user" value="usr_synthetic"/);
+  assert.equal(Object.hasOwn(ACTIONS, 'user-invite'), false, 'invitation codes are retired (decision 212)');
   assert.match(String(commandFields('pack.install', {}, { pack: 'x@1' })), /通用技能版本/);
   const batch = TEAM_ACTIONS['pack-assign-team'].build(formOf({
     team: 'tm_0123456789abcdefghjkmnpqrs',

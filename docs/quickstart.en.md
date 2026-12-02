@@ -90,7 +90,7 @@ unset CIRCLE_HUB_TOKEN
 curl -sS http://127.0.0.1:7420/healthz
 ```
 
-Console: `http://127.0.0.1:7420/console/`. Prefer ordinary MCP authorization (no hand-issued Bearer token): desktop Hub extension with account/password, or a `settings.json` MCP entry **without** an `Authorization` header, then `/mcp` / `/mcp reload` and sign in. Optional: `user invite` for members; `token issue … --raw` only for scripts.
+Console: `http://127.0.0.1:7420/console/`. Prefer ordinary MCP authorization (no hand-issued Bearer token): desktop Hub extension with account/password, or a `settings.json` MCP entry **without** an `Authorization` header, then `/mcp` / `/mcp reload` and sign in. Optional: `user create` for members, who sign in on the web page to confirm their client; `token issue … --raw` only for scripts.
 
 ---
 

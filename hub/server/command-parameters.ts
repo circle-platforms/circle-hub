@@ -143,7 +143,6 @@ export const COMMAND_PARAMETERS = {
   'user.rename': define(['user', 'rename'], '修改账户名', sources.user, [user(), positional('name', '新名称', '由原账户服务核对名称和重名')], { as }),
   'user.set-role': define(['user', 'set-role'], '修改角色', sources.user, [user(), positional('role', '角色', '管理员或普通成员', true, { type: 'string', enum: [...PERMISSION_ROLE] }, false, PERMISSION_ROLE.map(value => ({ value, label: labelOf('permission_role', value) })))], { as }),
   'user.password-reset': define(['user', 'password-reset'], '重置初始密码', sources.user, [user()], { as }, { sensitiveOutput: true }),
-  'user.invite': define(['user', 'invite'], '签发邀请码', sources.user, [user()], { as }, { sensitiveOutput: true }),
   'user.delete': define(['user', 'delete'], '检查并确认删除账户', sources.user, [positional('user', '成员编号', '永久删除只接受成员编号', true, userSchema, true)], { 'dry-run': flag('只检查', '不能和 --confirm 同时使用'), json: flag('JSON 输出', '输出检查或回执'), confirm: flag('确认删除', '确认须带原检查的 operation-id'), 'operation-id': text('操作编号', '照抄检查返回的编号'), 'expected-state': text('检查状态', '照抄检查返回值'), epoch: text('检查代数', '照抄检查返回值'), 'handover-to': text('接收管理员', '可选，默认最早在职管理员；可写用户名或成员编号'), as }, { rules: [{ not: { required: ['confirm', 'dry-run'], properties: { confirm: { const: true }, 'dry-run': { const: true } } } }], validationNotes: ['永久删除的预览、确认、operation-id 校验仍全部由原处理函数执行'] }),
   'team.create': define(['team', 'create'], '建立团队', sources.team, [positional('name', '团队名', '由 records 校验名称，团队不嵌套')], {}),
   'team.list': define(['team', 'list'], '列出团队', sources.team, [], {}),

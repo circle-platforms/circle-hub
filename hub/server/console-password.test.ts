@@ -47,9 +47,8 @@ test('initial passwords cannot bypass the first change through pages, APIs, mana
   const next='synthetic-changed-password';
   assert.equal((await send('/console/password','POST',{current:initial,password:next,confirm:next,csrf:'wrong'},session)).status,403);
   const changed=await send('/console/password','POST',{current:initial,password:next,confirm:next,csrf:csrf(form.body)},session);
-  assert.equal(changed.status,200);assert.match(changed.body,/密码已修改；该账户其他的控制台会话已失效/);
-  const continued=cookie(changed,'circle_hub_session');assert.ok(continued && continued!==session && continued!==elsewhere);
-  assert.equal((await send('/console/overview','GET',undefined,continued)).status,200,'the change continues in a fresh session without a second sign-in');
+  assert.equal(changed.status,200);assert.match(changed.body,/密码已修改，请用新密码重新登录/);
+  assert.match(String(changed.headers['set-cookie']),/^circle_hub_session=; Path=\/console; HttpOnly; SameSite=Strict; Max-Age=0$/,'the first change ends the session: the new password signs in');
   assert.equal((await send('/console/team','GET',undefined,session)).status,303,'old console session is revoked');
   assert.equal((await send('/console/team','GET',undefined,elsewhere)).status,303,'every other console session of the account is revoked');
   assert.equal((await login({username:user.name,password:initial})).status,401);

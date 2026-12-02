@@ -268,8 +268,8 @@ the epoch they ended.
   (RFC 8707) naming the protected resource `<issuer>/mcp`; the resource and its authorization server are discovered
   from `<issuer>/.well-known/oauth-protected-resource/mcp` (RFC 9728) and
   `<issuer>/.well-known/oauth-authorization-server` (RFC 8414). The same token authenticates the sync API. Access
-  tokens an administrator issues for an account are accepted too. Console sign-in sessions, cookies and setup or
-  invitation codes are not.
+  tokens an administrator issues for an account are accepted too. Console sign-in sessions, cookies and setup codes
+  are not.
 - Version 1 tokens carry no per-route scopes: whoever holds an account's access token may sync that account. Purging
   the server's copy additionally needs the account holder's confirmation where the server advertises
   `purge-confirmation` (section 15), so a token held by a model-facing MCP client cannot purge alone.

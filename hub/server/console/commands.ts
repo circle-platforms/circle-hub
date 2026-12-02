@@ -38,8 +38,6 @@ export const commands = {
     cmd('user-enable', user.id, `启用成员 ${user.name}`, '启用后，私人空间和仍有效的分享恢复可用，已收回的分享不会恢复。未吊销且未过期的客户端访问令牌恢复可用；已关闭的控制台会话需要重新登录。', command('user', 'enable', user.id)),
   tokenRevoke: (token: { id: string; label: string }, owner: string): CommandDialog =>
     cmd('token-revoke', token.id, `断开 ${owner} 的客户端`, `吊销令牌 ${token.id}${token.label ? `（${token.label}）` : ''}：使用该令牌的客户端与控制台会话立即断开，其他令牌不受影响。`, command('token', 'revoke', token.id)),
-  userInvite: (user: { id: string; name: string }): CommandDialog =>
-    cmd('user-invite', user.id, `签发邀请码：${user.name}`, '邀请码 24 小时内有效，仅可使用一次，只在签发时显示；该成员的客户端打开连接确认页时输入，即以该成员的身份完成连接。', command('user', 'invite', user.id)),
   tokenIssue: (user: { id: string; name: string }): CommandDialog =>
     cmd('token-issue', user.id, `签发客户端访问令牌：${user.name}`, '新令牌仅在签发时显示一次，只用于连接客户端，不能登录控制台；所有账户都用用户名和密码登录控制台。', command('token', 'issue', user.id, '--label=客户端')),
   // The masking dictionary (B02 R[11]): rules are set, tried and removed on the server; the page lists them.

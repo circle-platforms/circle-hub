@@ -6,7 +6,7 @@ import {test} from 'node:test';
 import {createTestHub} from './testing-real.ts';
 import {openConsole} from '../../tests/acceptance/support/console.ts';
 import {wordingProblems} from './console/testing-wording.ts';
-import {identityPage,confirmPage} from './console/authorize.ts';
+import {confirmPage} from './console/authorize.ts';
 import {disconnectRef} from './console/circles.ts';
 import {shareFeedback,actionNotice} from './console/feedback.ts';
 import {UNNAMED_CLIENT,type AuthorizationRequest} from './oauth.ts';
@@ -19,13 +19,13 @@ const visible=(markup:string)=>markup.replace(/<script[\s\S]*?<\/script>|<style[
 const section=(body:string,marker:string)=>{const start=body.indexOf(marker);assert.ok(start>=0,marker);return body.slice(start,body.indexOf('</ul>',start));};
 
 test('the authorization page names the client by its registered name, or 客户端 when it registered none',()=>{
- const base:AuthorizationRequest={id:'synthetic-request',client:{id:'synthetic-client',name:'合成编辑器'},redirectUri:'http://127.0.0.1:43123/callback',redirectSent:true,state:null,challenge:'s'.repeat(43),peer:'127.0.0.1',resource:'http://127.0.0.1/mcp',issuer:'http://127.0.0.1',secure:false,created:0,csrf:'synthetic-csrf',browser:'synthetic-browser',invitation:null,failures:0} as AuthorizationRequest;
- const named=identityPage(base,null).text,unnamed=identityPage({...base,client:{id:'synthetic-client',name:UNNAMED_CLIENT}},null).text;
+ const base:AuthorizationRequest={id:'synthetic-request',client:{id:'synthetic-client',name:'合成编辑器'},redirectUri:'http://127.0.0.1:43123/callback',redirectSent:true,state:null,challenge:'s'.repeat(43),peer:'127.0.0.1',resource:'http://127.0.0.1/mcp',issuer:'http://127.0.0.1',secure:false,created:0,csrf:'synthetic-csrf',browser:'synthetic-browser'} as AuthorizationRequest,account={id:'synthetic-account',name:'合成成员',role:'成员'};
+ const named=confirmPage(base,account,'synthetic-csrf',null).text,unnamed=confirmPage({...base,client:{id:'synthetic-client',name:UNNAMED_CLIENT}},account,'synthetic-csrf',null).text;
  assert.match(named,/<h1 class="ch-title">[\s\S]*允许 <span data-evidence>合成编辑器<\/span> 连接/);
  assert.match(named,/<title>允许客户端连接 · circle-hub<\/title>/,'the browser tab never carries a recorded name');
  assert.match(unnamed,/<h1 class="ch-title">[\s\S]*允许客户端连接/);
  assert.ok(!unnamed.includes(UNNAMED_CLIENT),'the Hub placeholder is shown as 客户端');
- const confirm=confirmPage({...base,client:{id:'synthetic-client',name:UNNAMED_CLIENT}},{id:'synthetic-account',name:'合成成员',role:'成员'},'session','synthetic-csrf',null).text;
+ const confirm=unnamed;
  assert.match(confirm,/允许 <b>客户端<\/b> 连接本 Hub/);
  // A member disconnects his own clients on the settings page himself; only an administrator's disconnect of a client is a generated command.
  assert.match(confirm,/成员在设置页查看并断开本人的客户端/);

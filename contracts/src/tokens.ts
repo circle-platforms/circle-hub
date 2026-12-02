@@ -1,6 +1,7 @@
 // Model 38, R01 R[12] (decision 136 ⑫): the append-only record of every token and invitation issuance, use and revocation.
 // Bodies carry identifiers, accounts, times, the label and the client id only: never a token, an invitation code or a hash
-// of either, so nothing in a record can be replayed as a credential.
+// of either, so nothing in a record can be replayed as a credential. Model 99 (decision 212) retired invitation codes:
+// the two invitation shapes describe the records written before, and nothing writes them any more.
 import { z } from 'zod';
 import { TokenActionSchema, TokenScopeSchema } from '../generated/vocabulary.ts';
 import { IsoTime, TokenId, UserId, idOf } from './common.ts';

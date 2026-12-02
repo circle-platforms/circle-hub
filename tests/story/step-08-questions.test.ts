@@ -155,7 +155,8 @@ test('S08-1 他问的是通用组件怎么用（加 Hub 成员）：文档里写
   assert.deepEqual(
     lacks(doc.all, {
       '建账号的命令（circle-hub user create）': /circle-hub\s+user\s+create/,
-      '让成员连上 Hub 的办法（邀请码或令牌）': /user\s+invite|token\s+issue/,
+      '让成员连上 Hub 的办法（登录后确认连接）': /重新登录，再确认连接/,
+      '让成员连上 Hub 的办法（令牌）': /token\s+issue/,
     }),
     [],
     '文档里没有写明这些。',
@@ -167,15 +168,12 @@ test('S08-1 他问的是通用组件怎么用（加 Hub 成员）：照文档里
   const doc = await loadHubDoc(await story.mcp(await story.member('synthetic-reader', [])));
   const commands = [...documentedCommands(doc.all), ...inlineCommands(doc.all)];
   const create = commands.find((command) => /^circle-hub user create\b/.test(command.text));
-  const invite = commands.find((command) => /^circle-hub user invite\b/.test(command.text));
   const issue = commands.find((command) => /^circle-hub token issue\b/.test(command.text));
-  assert.ok(create !== undefined && invite !== undefined && issue !== undefined, '文档里要有建账号、签发邀请码和签发令牌的命令：' + commands.map((command) => command.text).join('；'));
+  assert.ok(create !== undefined && issue !== undefined, '文档里要有建账号和签发令牌的命令：' + commands.map((command) => command.text).join('；'));
   const name = 'synthetic-new-member';
   const filled = (command: Documented): string[] => requiredWords(command.words).map((word) => word.replace('<名字>', name).replace('<用户>', name));
-  for (const command of [create, invite]) {
-    const done = await runDocumented(story, command, { words: filled(command) });
-    assert.equal(done.code, 0, '文档里的命令 ' + command.text + ' 照着执行：\n' + done.text);
-  }
+  const done = await runDocumented(story, create, { words: filled(create) });
+  assert.equal(done.code, 0, '文档里的命令 ' + create.text + ' 照着执行：\n' + done.text);
   const issued = await runDocumented(story, issue, { words: filled(issue) });
   assert.equal(issued.code, 0, '文档里的命令 ' + issue.text + ' 照着执行：\n' + issued.text);
   const token = issued.stdout.at(-1) ?? '';

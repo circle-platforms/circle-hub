@@ -53,7 +53,6 @@ export { decodeCursor } from './db.ts';
 export { canonicalize, canonicalBytes, canonicalByteLength, createCanonicalEncoder, CanonicalizationError } from './canonical.ts';
 export { sha256Hex, digestOf, recordDigest, isSha256, SHA256_PATTERN } from './digest.ts';
 export { newId, ulid, idTime, isId } from './ids.ts';
-export { INVITATION_TTL_MS, normalizeInvitation } from './principals.ts';
 export { initialPassword, PASSWORD_POLICY_RULES, passwordPolicyProblem, validPassword } from './password.ts';
 export type { VaultReadinessIssue } from './errors.ts';
 export { RecordsError, IntegrityError, LimitError, AccessError, ConflictError, MigrationError, VaultError, VaultReadinessError } from './errors.ts';
@@ -130,24 +129,6 @@ export interface OAuthClient {
   created_at: string;
 }
 
-/** An invitation as listed; its code is shown once when issued and never stored. */
-export interface InvitationInfo {
-  id: string;
-  user: string;
-  created_at: string;
-  created_by: string;
-  expires_at: string;
-  used_at: string | null;
-  used_by_client: string | null;
-}
-
-export interface IssuedInvitation extends InvitationInfo {
-  code: string;
-}
-
-/** What an invitation code names: its invitation and account, or why it cannot be used. */
-export type InvitationCheck = { ok: true; invitation: string; user: User; expires_at: string } | { ok: false; reason: 'absent' | 'used' | 'expired' | 'disabled' };
-
 /** Result of checking an account name and password; only exact password match on a non-deleted disabled account surfaces `disabled`. */
 export type PasswordCheck =
   | { status: 'ok'; user: User; revision: number; mustChange: boolean }
@@ -206,13 +187,6 @@ export interface Principals {
   tokens(userId: string): Promise<TokenInfo[]>;
   /** Same public metadata and ordering as tokens; console-session credentials remain excluded. */
   tokensMany?(userIds:readonly string[]):Promise<Map<string,TokenInfo[]>>;
-  /** Admins invite an enabled account: a code valid INVITATION_TTL_MS that the authorization page takes once. */
-  invite(by: Principal, userId: string): Promise<IssuedInvitation>;
-  /** Looks a code up without using it. */
-  checkInvitation(code: string): Promise<InvitationCheck>;
-  /** Marks the invitation used by `clientId`; null when it was used meanwhile, expired, or its account was disabled. */
-  takeInvitation(invitationId: string, clientId: string): Promise<User | null>;
-  invitations(userId: string): Promise<InvitationInfo[]>;
   /** Registers a client; refused (LimitError) while too many registered in the last minutes. */
   registerClient(name: string, redirectUris: readonly string[]): Promise<OAuthClient>;
   client(clientId: string): Promise<OAuthClient | null>;

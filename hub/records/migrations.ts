@@ -1950,6 +1950,7 @@ export const MIGRATIONS: readonly Migration[] = Object.freeze([
    CONSTRAINT private_member_artifacts_digest_check CHECK (artifact ~ '^[0-9a-f]{64}$')
  );
  CREATE INDEX private_member_artifacts_owner_idx ON public.private_member_artifacts USING btree (owner);` },
+  { version: 7, name: 'drop_invitations', sql: `DROP TABLE public.invitations;` },
 ]);
 
 /** Tables and what the runtime role may do with them; nothing else (DELETE only on what is not history, no TRUNCATE, no DDL, not the owner). */
@@ -2007,7 +2008,6 @@ export const RUNTIME_GRANTS: Readonly<Record<string, string>> = Object.freeze({
   users: "SELECT, INSERT, UPDATE (name, role, disabled, updated_at, password_hash, password_must_change, password_revision)",
   tokens: "SELECT, INSERT, UPDATE (last_used_at, revoked_at, revoked_by)",
   oauth_clients: "SELECT, INSERT, DELETE",
-  invitations: "SELECT, INSERT, UPDATE (used_at, used_by_client)",
   pointers: "SELECT, INSERT, UPDATE (target, version, moved_at, action_digest)",
   lease_registrations: "SELECT, INSERT, UPDATE, DELETE",
   leases: "SELECT, INSERT, UPDATE (lease_id, run_id, user_id, token, acquired_at, expires_at, released_at)",

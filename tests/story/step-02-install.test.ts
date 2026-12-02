@@ -128,7 +128,10 @@ test('S02-3 初始密码没记下来：admin 在服务器上用一条命令重�
   assert.match(visibleText(form.body), /首次登录必须修改密码/);
   const changed = await next.submit('/console/password', '/console/password', { current: fresh, password: STRONG_PASSWORD, confirm: STRONG_PASSWORD });
   assert.equal(changed.status, 200, visibleText(changed.body));
-  assert.equal((await next.get('/console/overview')).status, 200, '改完密码就能用控制台了');
+  assert.match(visibleText(changed.body), /密码已修改，请用新密码重新登录/);
+  assert.equal((await next.get('/console/overview')).status, 303, '改完密码就被退出，要用新密码重新登录');
+  assert.equal((await next.signIn(admin.name, STRONG_PASSWORD)).status, 303, '新密码能登录');
+  assert.equal((await next.get('/console/overview')).status, 200, '用新密码登录后就能用控制台了');
 
   const shown = JSON.stringify(await hub.accounts()) + visibleText((await next.get('/console/team')).body);
   assert.ok(!shown.includes(fresh), '这个初始密码之后在哪里都不再显示');

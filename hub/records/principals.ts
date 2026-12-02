@@ -2,16 +2,15 @@ import { isAdmin } from './permissions.ts';
 import {retireReadScope} from './read-scope.ts';
 // Users and long-lived revocable tokens (R01; adapted from the earlier hashed-token auth). A token is 32 random bytes shown
 // once; only its SHA-256 is stored. Every change to a user is recorded as an append-only snapshot in user_history.
-// The MCP standard authorization (decision 125) adds the clients that registered themselves and the invitation codes an
-// administrator issues: a code is twelve characters shown once, kept as its SHA-256, valid INVITATION_TTL_MS and used once,
-// by the client it authorized; a token issued through the authorization names its client.
-// Model 38 (R01 R[12], decision 136 ⑫): every issuance, use and revocation also appends a token_issuance record in the
+// The MCP standard authorization (decision 125) adds the clients that registered themselves; a token issued through the
+// authorization names its client.
+// Model 38 (R01 R[12], decision 136 ⑫): every issuance and revocation also appends a token_issuance record in the
 // same transaction as the row change (token-issuance.ts); the rows remain the working state and the earlier history.
 import { createHmac, randomBytes } from 'node:crypto';
 import { MemberExternalIdentityAudit } from '../../contracts/src/resources.ts';
 import { TokenActionSchema, isPermissionRole, isTokenScope, labelOf } from '../../contracts/generated/vocabulary.ts';
 import type { PermissionRole, TokenScope } from '../../contracts/generated/vocabulary.ts';
-import type { InvitationCheck, InvitationInfo, IssuedInvitation, IssuedToken, OAuthClient, PasswordCheck, PasswordVerifyResult, Principal, Principals, RecordStore, TokenInfo, User, UserChange, Transaction } from './api.ts';
+import type { IssuedToken, OAuthClient, PasswordCheck, PasswordVerifyResult, Principal, Principals, RecordStore, TokenInfo, User, UserChange, Transaction } from './api.ts';
 import { iso, isoOrNull } from './db.ts';
 import type { Database, PgTransaction, Row } from './db.ts';
 import { sha256Hex } from './digest.ts';
@@ -39,30 +38,13 @@ const CONSOLE_SESSION_MS = 12 * 60 * 60 * 1000;
 /** Bound of the private record store used when no shared store is given; a token_issuance body is a few hundred bytes. */
 const TOKEN_RECORD_BYTES = 64 * 1024;
 const ISSUE = TokenActionSchema.enum.issue;
-const USE = TokenActionSchema.enum.use;
 const REVOKE = TokenActionSchema.enum.revoke;
-export const INVITATION_TTL_MS = 24 * 60 * 60 * 1000;
-const INVITATION_ID = /^inv_[0-9a-z]{26}$/;
 const CLIENT_ID = /^cli_[0-9a-z]{26}$/;
-/** Crockford base32 without I, L, O and U: easy to read out and type. */
-const CODE_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
-const CODE = /^[0-9A-HJKMNP-TV-Z]{12}$/;
 /** Registrations are open to anyone who reaches the Hub, so their rate is bounded: at most CLIENT_BURST per window. */
 const CLIENT_BURST = 100;
 const CLIENT_WINDOW_MS = 10 * 60 * 1000;
-/** A client that obtained no token and used no invitation within this time is removed at a later registration. */
+/** A client that obtained no token within this time is removed at a later registration. */
 const UNUSED_CLIENT_MS = 24 * 60 * 60 * 1000;
-
-/** Upper case without the dashes and spaces typed between the groups; O, I and L read as the digits they look like. */
-export function normalizeInvitation(text: string): string {
-  return text.toUpperCase().replace(/[\s-]/g, '').replace(/O/g, '0').replace(/[IL]/g, '1');
-}
-
-/** Twelve characters in three groups (60 bits): 32 divides 256, so every character is uniform. */
-function invitationCode(): string {
-  const plain = [...randomBytes(12)].map((byte) => CODE_ALPHABET[byte % 32]).join('');
-  return `${plain.slice(0, 4)}-${plain.slice(4, 8)}-${plain.slice(8)}`;
-}
 
 type ExternalIdentityAuditBody = ReturnType<typeof MemberExternalIdentityAudit.parse>;
 
@@ -149,18 +131,6 @@ function tokenOf(row: Row): TokenInfo {
     created_by: row.created_by === null ? null : String(row.created_by),
     last_used_at: isoOrNull(row.last_used_at),
     revoked_at: isoOrNull(row.revoked_at),
-  };
-}
-
-function invitationOf(row: Row): InvitationInfo {
-  return {
-    id: String(row.id),
-    user: String(row.user_id),
-    created_at: iso(row.created_at),
-    created_by: String(row.created_by),
-    expires_at: iso(row.expires_at),
-    used_at: isoOrNull(row.used_at),
-    used_by_client: row.used_by_client === null ? null : String(row.used_by_client),
   };
 }
 
@@ -609,66 +579,6 @@ export class PgPrincipals implements Principals {
     for(const row of rows)out.get(String(row.user_id))!.push(tokenOf(row));return out;
   }
 
-  async invite(by: Principal, userId: string): Promise<IssuedInvitation> {
-    return this.#db.transaction(async (tx) => {
-      const decider = await this.#decider(tx, by, true);
-      const target = await this.#locked(tx, userId);
-      if (target.disabled) throw new ConflictError(`用户${labelOf('account_status','disabled')}，不能邀请`);
-      const code = invitationCode();
-      const at = this.#now();
-      const row = (
-        await this.#db.query(
-          'INSERT INTO invitations (id, user_id, sha256, created_at, created_by, expires_at) VALUES ($1, $2, $3, $4, $5, $6) RETURNING *',
-          [newId('inv'), target.id, sha256Hex(normalizeInvitation(code)), at.toISOString(), decider.id, new Date(at.getTime() + INVITATION_TTL_MS).toISOString()],
-          tx,
-        )
-      ).rows[0];
-      const issued = invitationOf(row);
-      await appendTokenIssuance(this.#store, { action: ISSUE, invitation: issued.id, user: issued.user, by: issued.created_by, at: issued.created_at, expires_at: issued.expires_at }, tx);
-      return { ...issued, code };
-    });
-  }
-
-  async checkInvitation(code: string): Promise<InvitationCheck> {
-    const plain = typeof code === 'string' && code.length <= 64 ? normalizeInvitation(code) : '';
-    if (!CODE.test(plain)) return { ok: false, reason: 'absent' };
-    const row = (await this.#db.query('SELECT id, user_id, expires_at, used_at FROM invitations WHERE sha256 = $1', [sha256Hex(plain)])).rows[0];
-    if (row === undefined) return { ok: false, reason: 'absent' };
-    if (row.used_at !== null) return { ok: false, reason: 'used' };
-    if (new Date(row.expires_at as string).getTime() <= this.#now().getTime()) return { ok: false, reason: 'expired' };
-    const user = await this.get(String(row.user_id));
-    if (user === null || user.disabled) return { ok: false, reason: 'disabled' };
-    return { ok: true, invitation: String(row.id), user, expires_at: iso(row.expires_at) };
-  }
-
-  async takeInvitation(invitationId: string, clientId: string): Promise<User | null> {
-    if (typeof invitationId !== 'string' || !INVITATION_ID.test(invitationId) || typeof clientId !== 'string' || !CLIENT_ID.test(clientId)) return null;
-    return this.#db.transaction(async (tx) => {
-      const at = this.#now().toISOString();
-      const taken = (
-        await this.#db.query(
-          'UPDATE invitations SET used_at = $3, used_by_client = $2 WHERE id = $1 AND used_at IS NULL AND expires_at > $3 RETURNING user_id',
-          [invitationId, clientId, at],
-          tx,
-        )
-      ).rows[0];
-      if (taken === undefined) return null;
-      const user = await this.#locked(tx, String(taken.user_id));
-      // A disabled account leaves the invitation unused: the update is rolled back with the transaction.
-      if (user.disabled) throw new ConflictError(`用户${labelOf('account_status','disabled')}`);
-      await appendTokenIssuance(this.#store, { action: USE, invitation: invitationId, user: user.id, client: clientId, at }, tx);
-      return user;
-    }).catch((error: unknown) => {
-      if (error instanceof ConflictError) return null;
-      throw error;
-    });
-  }
-
-  async invitations(userId: string): Promise<InvitationInfo[]> {
-    if (typeof userId !== 'string' || !USER_ID.test(userId)) return [];
-    return (await this.#db.query('SELECT * FROM invitations WHERE user_id = $1 ORDER BY created_at DESC, id DESC', [userId])).rows.map(invitationOf);
-  }
-
   async registerClient(name: string, redirectUris: readonly string[]): Promise<OAuthClient> {
     if (typeof name !== 'string' || !NAME.test(name)) throw new TypeError('client names are 1 to 100 characters without control characters or surrounding spaces');
     if (!Array.isArray(redirectUris) || redirectUris.length < 1 || redirectUris.length > 10 || redirectUris.some((uri) => typeof uri !== 'string' || uri.length > 2000)) {
@@ -683,7 +593,6 @@ export class PgPrincipals implements Principals {
            SELECT c.id FROM oauth_clients c
             WHERE c.created_at < $1
               AND NOT EXISTS (SELECT 1 FROM tokens t WHERE t.client_id = c.id)
-              AND NOT EXISTS (SELECT 1 FROM invitations i WHERE i.used_by_client = c.id)
             ORDER BY c.created_at LIMIT 100)`,
         [new Date(at.getTime() - UNUSED_CLIENT_MS).toISOString()],
         tx,

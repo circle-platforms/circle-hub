@@ -11,16 +11,15 @@ import {PgMemberDeletions} from './member-deletions.ts';
 import {INITIAL_PERSONAL_EPOCH} from './api.ts';
 async function world(t:any){const kit=await openTestRecords();t.after(()=>kit.close());const {user:admin}=await kit.principals.bootstrapAdmin('synthetic-admin');const member=await kit.principals.createUser(admin,'synthetic-member','user',{password:'Synthetic-member-password-71!',mustChange:false});const db=new Database(createPool(kit.database));t.after(()=>db.end());return {kit,admin,member,db,deletions:kit.memberDeletions!};}
 async function prepare(w:Awaited<ReturnType<typeof world>>){const preview=await w.deletions.preview(w.admin,w.member.id);return {preview,intent:await w.deletions.prepare(w.admin,{...preview,operation_id:randomUUID()})};}
-test('an irreversible tombstone invalidates passwords, sessions, tokens, invitations and epochs while preserving team and other owners',async t=>{
+test('an irreversible tombstone invalidates passwords, sessions, tokens and epochs while preserving team and other owners',async t=>{
  const w=await world(t),{kit,member,admin,db,deletions}=w;
- const token=await kit.principals.issueToken(admin,member.id,'synthetic-client'),invitation=await kit.principals.invite(admin,member.id),credentials=await kit.principals.verifyPassword(member.name,'Synthetic-member-password-71!');assert.ok(credentials);
+ const token=await kit.principals.issueToken(admin,member.id,'synthetic-client'),credentials=await kit.principals.verifyPassword(member.name,'Synthetic-member-password-71!');assert.ok(credentials);
  const session=await kit.principals.openConsoleSession(member.id,credentials.revision);assert.ok(session);
  const put=(space:string,markdown:string)=>kit.store.put({kind:'memory_version',schema:'memory-version@1',provenance:'declared',body:{space,markdown}});
  const personal=await put(member.id,'synthetic-private-body'),team=await put('team','synthetic-team-body'),other=await put(admin.id,'synthetic-other-body');
  const attribution=await kit.store.put({kind:'knowledge_source_attribution',schema:'knowledge-source-attribution@1',provenance:'declared',body:{space:member.id,by:member.id,source:'a'.repeat(64),artifact:'b'.repeat(64),sha256:'c'.repeat(64),at:'2026-11-03T00:00:00.000Z',audience:'team'}});
  const {intent}=await prepare(w);assert.equal((await kit.principals.get(member.id))?.deleted_at,intent.at);assert.equal((await kit.principals.history(member.id)).at(-1)?.deleted_at,intent.at);
  assert.equal(await kit.principals.verifyPassword(member.name,'Synthetic-member-password-71!'),null);assert.equal(await kit.principals.authenticate('Bearer '+token.token),null);assert.equal(await kit.principals.authenticate('Bearer '+session.token),null);assert.equal(await kit.principals.openConsoleSession(member.id,credentials.revision),null);
- assert.equal((await kit.principals.checkInvitation(invitation.code)).ok,false);
  await assert.rejects(kit.principals.setDisabled(admin,member.id,false));await assert.rejects(kit.principals.setDisabled(admin,member.id,true));await assert.rejects(kit.principals.setRole(admin,member.id,'user'));await assert.rejects(kit.principals.resetPassword(admin,member.id));
  const receipt=await deletions.finish(admin,member.id,intent.operation_id);assert.equal(receipt.purge_manifest,intent.purge_manifest);assert.equal(await kit.store.get(personal.digest),null);assert.equal(await kit.store.get(attribution.digest),null);assert.ok(await kit.store.get(team.digest));assert.ok(await kit.store.get(other.digest));
  assert.equal((await db.query('SELECT count(*)::int n FROM personal_payloads WHERE owner=$1',[member.id])).rows[0].n,0);

@@ -73,8 +73,20 @@ export async function handleConsole(request: IncomingMessage, response: ServerRe
     if (segments[0] === 'api') return sendJson(response, 403, { code: null, message: '首次登录必须修改密码', fix: '前往 /console/password 修改密码' });
     return redirect(response, '/console/password?next=' + encodeURIComponent(safeNext(url.pathname + url.search)));
   }
-  if (segments[0] === 'authorize') return authorizePage(request, response, options, session, secure, segments.slice(1));
-  if (segments[0] === 'device' && segments.length === 1) return devicePage(request, response, url, options, secure);
+  // A session cookie the store no longer knows, or one whose token stopped working: the login page says the sign-in ended.
+  const toLogin = (back: string | null): void => {
+    if (session !== null) options.sessions.close(session.token);
+    const sent = cookiesOf(request).get(secure ? SECURE_SESSION_COOKIE : SESSION_COOKIE) !== undefined;
+    const cookies = sent ? [cookie(secure ? SECURE_SESSION_COOKIE : SESSION_COOKIE, '', '/console', 0, secure), cookie(secure ? SECURE_ENDED_COOKIE : ENDED_COOKIE, '1', '/console/login', 120, secure)] : [];
+    redirect(response, back === null || back === HOME ? '/console/login' : `/console/login?next=${encodeURIComponent(back)}`, cookies);
+  };
+  if (segments[0] === 'authorize' || (segments[0] === 'device' && segments.length === 1)) {
+    if (signedIn === null) {
+      request.resume();
+      return toLogin(safeNext(`${url.pathname}${url.search}`));
+    }
+    return segments[0] === 'authorize' ? authorizePage(request, response, options, signedIn, secure, segments.slice(1)) : devicePage(request, response, url, options, secure);
+  }
   if (segments[0] === 'api') return api(request, response, url, options, session, secure, segments.slice(1));
   const isAction = segments.length === 3 && segments[0] === 'admin' && segments[1] === 'do';
   const isKnowledgeAction = segments.length === 3 && (segments[0] === 'knowledge' || segments[0] === 'workflows' || segments[0] === 'skills') && segments[1] === 'do';
@@ -88,13 +100,8 @@ export async function handleConsole(request: IncomingMessage, response: ServerRe
   const principal: Principal | null = session === null ? null : await principalOfConsoleSession(options.deps.records.principals, session.token);
   if (principal === null) {
     if (isAction || isKnowledgeAction || isMemberPost) request.resume();
-    if (session !== null) options.sessions.close(session.token);
-    // A session cookie the store no longer knows, or one whose token stopped working: the login page says the sign-in ended.
-    const sent = cookiesOf(request).get(secure ? SECURE_SESSION_COOKIE : SESSION_COOKIE) !== undefined;
-    const cookies = sent ? [cookie(secure ? SECURE_SESSION_COOKIE : SESSION_COOKIE, '', '/console', 0, secure), cookie(secure ? SECURE_ENDED_COOKIE : ENDED_COOKIE, '1', '/console/login', 120, secure)] : [];
     // After signing in, a page leads back to itself (an action to its page, not to the form's target).
-    const back = isAction || isKnowledgeAction || isMemberPost || segments.length === 0 ? null : safeNext(`${url.pathname}${url.search}`);
-    return redirect(response, back === null || back === HOME ? '/console/login' : `/console/login?next=${encodeURIComponent(back)}`, cookies);
+    return toLogin(isAction || isKnowledgeAction || isMemberPost || segments.length === 0 ? null : safeNext(`${url.pathname}${url.search}`));
   }
   if (segments.length === 0) return redirect(response, principal.role === 'admin' ? HOME : '/console/me');
   const ctx = pageContext(options, request, url, principal, session!, secure);

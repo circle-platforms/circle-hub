@@ -1,5 +1,5 @@
-// Model 38, R01 R[12] (decision 136 ⑫): every token and invitation issuance, use and revocation appends exactly one
-// token_issuance record in the transaction of its row change, never holds replayable material, and stays append-only.
+// Model 38, R01 R[12] (decision 136 ⑫): every token issuance and revocation appends exactly one token_issuance record in
+// the transaction of its row change, never holds replayable material, and stays append-only.
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { after, before, test } from 'node:test';
@@ -7,7 +7,7 @@ import { startPostgres } from '../testing/postgres.ts';
 import type { TemporaryPostgres } from '../testing/postgres.ts';
 import { openTestRecords } from '../testing/records.ts';
 import type { TestRecordsKit } from '../testing/records.ts';
-import { normalizeInvitation, type Principal } from './api.ts';
+import type { Principal } from './api.ts';
 import { Database, createPool } from './db.ts';
 import { sha256Hex } from './digest.ts';
 import { grantRuntime } from './migrations.ts';
@@ -60,7 +60,7 @@ function assertNoSecret(text: string, secrets: readonly string[]): void {
   for (const secret of secrets) assert.equal(text.includes(secret), false, 'a token_issuance record holds replayable material');
 }
 
-test('each issuance, use and revocation path writes exactly one record with its fields and no token, code or hash', async (t) => {
+test('each issuance and revocation path writes exactly one record with its fields and no token or hash', async (t) => {
   const { kit, db, tick } = await world(t);
   const boot = await kit.principals.bootstrapAdmin('合成管理员');
   const admin = asPrincipal(boot.user);
@@ -74,18 +74,6 @@ test('each issuance, use and revocation path writes exactly one record with its 
   const issued = await kit.principals.issueToken(admin, member.id, '合成笔记本');
   secrets.push(issued.token, sha256Hex(issued.token));
   expected.push({ action: 'issue', token: issued.id, user: member.id, by: admin.id, at: issued.created_at, label: '合成笔记本', client: null, console_session: false, expires_at: null });
-  assert.deepEqual(await records(kit), expected);
-
-  tick();
-  const invitation = await kit.principals.invite(admin, member.id);
-  secrets.push(invitation.code, normalizeInvitation(invitation.code), sha256Hex(normalizeInvitation(invitation.code)));
-  expected.push({ action: 'issue', invitation: invitation.id, user: member.id, by: admin.id, at: invitation.created_at, expires_at: invitation.expires_at });
-  assert.deepEqual(await records(kit), expected);
-
-  tick();
-  const usedAt = new Date(Date.parse(invitation.created_at) + 1000).toISOString();
-  assert.equal((await kit.principals.takeInvitation(invitation.id, client.id))?.id, member.id);
-  expected.push({ action: 'use', invitation: invitation.id, user: member.id, client: client.id, at: usedAt });
   assert.deepEqual(await records(kit), expected);
 
   tick();
@@ -157,7 +145,6 @@ test('each issuance, use and revocation path writes exactly one record with its 
   // Exactly one record per row change, findable by the account and by the subject.
   assert.equal((await kit.store.findMany({ key: 'token.issuance.user', values: [member.id], kind: 'token_issuance' })).length, expected.filter((row) => row.user === member.id).length);
   assert.equal((await kit.store.findMany({ key: 'token.issuance.subject', values: [issued.id], kind: 'token_issuance' })).length, 2);
-  assert.equal((await kit.store.getByKey<TokenIssuanceBody>('token_issuance', `${invitation.id}:use`))?.body.action, 'use');
   assertNoSecret(await storedText(db), secrets);
 });
 
@@ -166,12 +153,10 @@ test('a refused or failed change writes no record, and a failing record write un
   const admin = asPrincipal((await kit.principals.bootstrapAdmin('合成管理员')).user);
   const member = await kit.principals.createUser(admin, '合成成员');
   const other = await kit.principals.createUser(admin, '合成他人');
-  const client = await kit.principals.registerClient('合成客户端', LOOPBACK);
   const token = await kit.principals.issueToken(admin, member.id, '合成');
-  const invitation = await kit.principals.invite(admin, member.id);
   const baseline = (await records(kit)).length;
 
-  // Refusals: someone else's token, an unknown or already revoked token, a disabled account, a used invitation.
+  // Refusals: someone else's token, an unknown or already revoked token, a disabled account.
   assert.equal(await kit.principals.revokeToken(asPrincipal(other), token.id), false);
   await assert.rejects(kit.principals.issueToken(asPrincipal(other), member.id, '越权'));
   assert.equal(await kit.principals.revokeTokenValue(randomBytes(32).toString('base64url')), false);
@@ -182,32 +167,23 @@ test('a refused or failed change writes no record, and a failing record write un
   assert.equal((await records(kit)).length, baseline + 1);
   await kit.principals.setDisabled(admin, member.id, true);
   await assert.rejects(kit.principals.issueToken(admin, member.id, '停用后'));
-  await assert.rejects(kit.principals.invite(admin, member.id));
-  assert.equal(await kit.principals.takeInvitation(invitation.id, client.id), null);
   assert.equal((await records(kit)).length, baseline + 1);
-  assert.equal((await kit.principals.invitations(member.id))[0].used_at, null);
   await kit.principals.setDisabled(admin, member.id, false);
 
-  // The same transaction: when the record cannot be appended, the token and invitation rows do not change either.
+  // The same transaction: when the record cannot be appended, the token rows do not change either.
   const sessionUser = await kit.principals.createUser(admin, '合成会话', 'user', { password: PASSWORD, mustChange: false });
   const check = await kit.principals.verifyPassword(sessionUser.name, PASSWORD);
   assert.ok(await kit.principals.openConsoleSession(sessionUser.id, check!.revision));
   const live = await kit.principals.issueToken(admin, member.id, '合成二');
   const tokens = (await db.query('SELECT * FROM tokens ORDER BY id')).rows;
-  const invitations = (await db.query('SELECT * FROM invitations ORDER BY id')).rows;
   const users = (await db.query('SELECT * FROM users ORDER BY id')).rows;
   const count = (await records(kit)).length;
-  // On the world's clock: on the wall clock the invitation made at the world's time would have
-  // expired a day later, and taking it would refuse before it reached the record write.
   const failing = new PgPrincipals(db, now, { put: async () => { throw new Error('synthetic record failure'); } });
   await assert.rejects(failing.issueToken(admin, member.id, '失败'), /synthetic record failure/);
   await assert.rejects(failing.revokeToken(admin, live.id), /synthetic record failure/);
   await assert.rejects(failing.revokeTokenValue(live.token), /synthetic record failure/);
-  await assert.rejects(failing.invite(admin, member.id), /synthetic record failure/);
-  await assert.rejects(failing.takeInvitation(invitation.id, client.id), /synthetic record failure/);
   await assert.rejects(failing.resetPassword(admin, sessionUser.id), /synthetic record failure/);
   assert.deepEqual((await db.query('SELECT * FROM tokens ORDER BY id')).rows, tokens);
-  assert.deepEqual((await db.query('SELECT * FROM invitations ORDER BY id')).rows, invitations);
   assert.deepEqual((await db.query('SELECT * FROM users ORDER BY id')).rows, users, 'the reset that could not record its revocation changed no password');
   assert.equal((await records(kit)).length, count);
 });
@@ -265,9 +241,7 @@ test('the runtime role writes the records with its existing grants', async (t) =
   const admin = asPrincipal((await principals.bootstrapAdmin('合成管理员')).user);
   const member = await principals.createUser(admin, '合成成员');
   const client = await principals.registerClient('合成客户端', LOOPBACK);
-  const invitation = await principals.invite(admin, member.id);
-  assert.ok(await principals.takeInvitation(invitation.id, client.id));
   const token = await principals.issueToken(asPrincipal(member), member.id, client.name, client.id);
   assert.equal(await principals.revokeToken(admin, token.id), true);
-  assert.deepEqual((await records(kit)).map((row) => row.action), ['issue', 'issue', 'use', 'issue', 'revoke']);
+  assert.deepEqual((await records(kit)).map((row) => row.action), ['issue', 'issue', 'revoke']);
 });
