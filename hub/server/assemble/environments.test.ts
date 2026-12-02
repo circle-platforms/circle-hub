@@ -774,3 +774,23 @@ test('a command whose facts are no longer the environment\'s is not handed out a
   assert.deepEqual(await w.prepare({ host: '192.0.2.60', devices: longer }), grown);
   assert.equal(w.set.length, sets);
 });
+
+
+test('a directory of kits that cannot be read does not stop the member: he is told there is nothing to install from, and the operator why', async (t) => {
+  const w = await installing(t, { kits: [] });
+  // A file where the directory should be.
+  await rm(w.directory, { recursive: true });
+  await writeFile(w.directory, 'not a directory');
+  const offered = await w.prepare();
+  assert.ok(!offered.ok);
+  assert.match(offered.said, /读不了验证程序的安装包/);
+  assert.match(offered.said, /管理员/);
+  assert.equal(w.logs.length, 1);
+  assert.match(w.logs[0]!, /^验证程序安装包的目录读不了：ENOTDIR$/);
+  const attached = await w.attach();
+  assert.ok(!attached.ok);
+  assert.match(attached.said, /读不了验证程序的安装包/);
+  assert.deepEqual(w.set, []);
+  assert.equal(w.downloads.of('bed-x'), null);
+  assert.deepEqual(w.reached(), { certificate: 0, ping: 0 });
+});

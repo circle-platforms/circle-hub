@@ -48,6 +48,15 @@ export const INSTALLED_KIT = 'installed_kit';
 export const programKeyName = (environment: string): string => `PROGRAM_KEY_${environment.toUpperCase().replaceAll('-', '_')}`;
 /** The target a program installed for one environment is registered under, until it is bound: it names no environment an executor covers. */
 export const installedProgramTarget = (environment: string): string => `program-${environment}`;
+/** The kits in the directory the Hub was given, or, when it cannot be read, what the member is told; the cause is for the operator's log. */
+async function kitsIn(programs: { directory: string; log?: (line: string) => void }): Promise<{ ok: true; kits: ProgramKit[]; problems: string[] } | { ok: false; said: string }> {
+  try {
+    return { ok: true, ...(await loadProgramKits(programs.directory)) };
+  } catch (error) {
+    programs.log?.('验证程序安装包的目录读不了：' + ((error as NodeJS.ErrnoException).code ?? (error instanceof Error ? error.name : 'Error')));
+    return { ok: false, said: 'Hub 读不了验证程序的安装包（数据目录的 program-kits）。缺的是管理员核对它的权限和内容。' };
+  }
+}
 /** A jump host as it can be written into a command and compared with an address: a host name or an IP address, nothing else. */
 const HOST = /^[A-Za-z0-9]([A-Za-z0-9.:-]{0,253}[A-Za-z0-9])?$/;
 const hostOf = (text: string): string => text.trim().toLowerCase().replace(/^\[|\]$/g, '');
@@ -228,7 +237,9 @@ export function createHostedEnvironments(deps: HostedEnvironmentsDeps): HostedEn
       if (programs === undefined) return { ok: false, said: '这个 Hub 没有可以交给成员安装的验证程序。缺的是验证程序的登记，要管理员来做。' };
       const admin = await administrator();
       if (admin === null) return { ok: false, said: `现在还不能上机验证：${NO_ADMIN}。` };
-      const { kits, problems } = await loadProgramKits(programs.directory);
+      const loaded = await kitsIn(programs);
+      if (!loaded.ok) return loaded;
+      const { kits, problems } = loaded;
       for (const problem of problems) programs.log?.('验证程序安装包不可用：' + problem);
       if (kits.length === 0) return { ok: false, said: 'Hub 上没有验证程序的安装包。缺的是管理员把安装包放到 Hub 上（数据目录的 program-kits 下），或者直接登记一个验证程序。' };
       if (kits.length > 1) return { ok: false, said: 'Hub 上有 ' + kits.length + ' 份验证程序的安装包，不能确定用哪一份。缺的是管理员只留一份。' };
@@ -280,7 +291,9 @@ export function createHostedEnvironments(deps: HostedEnvironmentsDeps): HostedEn
       // The key goes to the jump host the environment is registered with and to no other address a member writes.
       if (hostOf(url.hostname) !== hostOf(host)) return { ok: false, said: '安装回执里的地址不在这套环境登记的跳转机上，Hub 不向别的地址发送密钥。请在登记的那台跳转机上安装，或先把环境的跳转机改对。' };
       if (!/^[0-9a-f]{64}$/.test(certificateSha256)) return { ok: false, said: '安装回执里的证书摘要不是 64 位十六进制。请把安装命令最后一行 RECEIPT 原样交回。' };
-      const { kits } = await loadProgramKits(programs.directory);
+      const loaded = await kitsIn(programs);
+      if (!loaded.ok) return loaded;
+      const { kits } = loaded;
       if (kits.length !== 1) return { ok: false, said: kits.length === 0 ? 'Hub 上没有验证程序的安装包，登记不了。缺的是管理员把安装包放到 Hub 上。' : 'Hub 上有 ' + kits.length + ' 份验证程序的安装包，不能确定用哪一份。缺的是管理员只留一份。' };
       const kit: ProgramKit = kits[0]!;
       const name = programKeyName(environment);
