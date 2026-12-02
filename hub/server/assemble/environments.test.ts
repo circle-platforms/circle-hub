@@ -22,7 +22,7 @@ import { createHubAutomationBacking } from '../../../packs/system/automation-pla
 import { AutomationPlatformStore } from '../../../packs/system/automation-platform/store.ts';
 import type { AutomationBedInventory, CallerIdentity } from '../../../packs/system/automation-platform/types.ts';
 import { createDocs } from '../docs.ts';
-import { INSTALLED_KIT, createHostedEnvironments, documentCopyName, installedProgramTarget, inventoryDocumentName, programKeyName } from './environments.ts';
+import { INSTALLED_KIT, createHostedEnvironments, proofInUse, documentCopyName, installedProgramTarget, inventoryDocumentName, programKeyName } from './environments.ts';
 import { ProgramDownloads, bootstrapScript, loadProgramKits, programCommand } from './program-kits.ts';
 
 let postgres: TemporaryPostgres;
@@ -1260,4 +1260,21 @@ test('the component\'s backing over this port: the registration is given the rea
   assert.equal(w.set.length, 1);
   assert.equal((await w.registered()).length, 1);
   assert.equal((await w.executors.sources(w.admin)).filter((entry) => entry.source.resources.length > 0).length, 1);
+});
+
+test('a kit\'s definition is registered with its verification function at the version of the workflow in use, whichever version the kit was made with', async () => {
+  const asked: string[] = [];
+  const versionOf = (inUse: string | null) => async (pack: string): Promise<string | null> => { asked.push(pack); return inUse; };
+  const proof = { package: 'demo-check', warrant_id: 'demo-check.sheet_verified@1.4.2', slot: 'sheet' };
+  // An older and a newer version of the kit both become the version in use; nothing else of the proof changes.
+  assert.deepEqual(await proofInUse(proof, versionOf('1.5.0')), { package: 'demo-check', warrant_id: 'demo-check.sheet_verified@1.5.0', slot: 'sheet' });
+  assert.deepEqual(await proofInUse(proof, versionOf('1.4.0')), { package: 'demo-check', warrant_id: 'demo-check.sheet_verified@1.4.0', slot: 'sheet' });
+  assert.deepEqual(asked, ['demo-check', 'demo-check'], 'the Hub is asked for the workflow the function belongs to');
+  // The version in use, a workflow the Hub has not published, a Hub that cannot say and a proof that names no function of a workflow are left as written.
+  assert.equal(await proofInUse(proof, versionOf('1.4.2')), proof);
+  assert.equal(await proofInUse(proof, versionOf(null)), proof);
+  assert.equal(await proofInUse(proof, undefined), proof);
+  const hand = { package: 'demo-check', warrant_id: 'checked by hand' };
+  assert.equal(await proofInUse(hand, versionOf('1.5.0')), hand);
+  for (const other of [undefined, null, 'text', ['list']]) assert.equal(await proofInUse(other, versionOf('1.5.0')), other);
 });

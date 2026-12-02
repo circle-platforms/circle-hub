@@ -10,7 +10,7 @@
 // registered with, to the machine that fetched the installation, once its certificate matches the receipt.
 import { createHash, randomBytes } from 'node:crypto';
 import { isIP } from 'node:net';
-import { ExecutorRegistry, deriveExecutor, isProgram, programOf, programReach, registrationMissing, sameAddress, type ProgramReach } from '../../dispatch/api.ts';
+import { ExecutorRegistry, deriveExecutor, isProgram, packWarrant, programOf, programReach, registrationMissing, sameAddress, type ProgramReach } from '../../dispatch/api.ts';
 import type { LeaseService } from '../../leases/api.ts';
 import { canonicalBytes, isAdmin, sha256Hex, type Principal, type RecordsKit } from '../../records/api.ts';
 import type { HostedEnvironments, KnownEnvironment } from '../../ports.ts';
@@ -44,8 +44,24 @@ export interface HostedEnvironmentsDeps {
     /** Whether the vault holds a secret of this name: asked before one is read, so that a vault that cannot be read is not taken for a name that is not there. */
     hasSecret: (name: string) => Promise<boolean>;
     reach?: ProgramReach;
+    /** The version in use of a workflow, or null when none is published: a kit's definition is registered at it (proofInUse). */
+    workflowVersion?: (pack: string) => Promise<string | null>;
     log?: (line: string) => void;
   };
+}
+
+/**
+ * The proof of a kit's definition, with its verification function at the version of the workflow that is in use now. A kit
+ * names the version it was made with, and a version that is no longer in use cannot be registered; afterwards the program
+ * follows each publication like any executor (publication-follow.ts). Anything that is not `<workflow>.<check>@<version>`,
+ * and a workflow the Hub has not published, is left as the kit wrote it: the registration then says what is wrong with it.
+ */
+export async function proofInUse(proof: unknown, versionOf: ((pack: string) => Promise<string | null>) | undefined): Promise<unknown> {
+  if (versionOf === undefined || proof === null || typeof proof !== 'object' || Array.isArray(proof)) return proof;
+  const named = packWarrant((proof as Record<string, unknown>).warrant_id);
+  if (named === null) return proof;
+  const inUse = await versionOf(named.pack);
+  return inUse === null || inUse === named.version ? proof : { ...proof, warrant_id: `${named.pack}.${named.check}@${inUse}` };
 }
 
 /** The key under which the executor of a program installed from a kit names the kit. */
@@ -360,6 +376,8 @@ export function createHostedEnvironments(deps: HostedEnvironmentsDeps): HostedEn
           const note = '成员 ' + owner.name + ' 的环境 ' + environment + ' 的验证程序，由成员在跳板机上安装、Hub 核对后代为登记';
           const source = {
             ...kit.executor,
+            // At the version of the workflow in use now, whichever the kit was made with.
+            ...(kit.executor.proof === undefined ? {} : { proof: await proofInUse(kit.executor.proof, programs.workflowVersion) }),
             enabled: false,
             resources: [],
             manifest_sha256: null,
